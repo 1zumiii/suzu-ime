@@ -89,7 +89,8 @@ class SetupActivity : AppCompatActivity() {
                 settingsSheet(
                     icon = "alert_circle_outline",
                     title = getString(R.string.setup__skip),
-                    message = getString(R.string.setup__skip_hint),
+                    // 键盘还没启用时说明这一点，而不是提模型下载
+                    message = getString(if (SetupPage.hasUndonePage()) R.string.setup__skip_hint_keyboard else R.string.setup__skip_hint),
                     confirm = SheetButton(getString(R.string.setup__skip_hint_yes), ::completeSetup),
                     cancel = getString(R.string.setup__skip_hint_no),
                 ).show()
@@ -117,8 +118,8 @@ class SetupActivity : AppCompatActivity() {
                 override fun onPageSelected(position: Int) = updateButtons()
             },
         )
-        // Skip to undone page
-        firstUndonePage()?.let { viewPager.currentItem = it.ordinal }
+        // Skip to undone page（转屏重建时 ViewPager2 会恢复用户所在的页，不再跳）
+        if (savedInstanceState == null) firstUndonePage()?.let { viewPager.currentItem = it.ordinal }
         updateButtons()
         shown = true
         createNotificationChannel(
@@ -170,7 +171,8 @@ class SetupActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
-        if (SetupPage.hasUndonePage()) {
+        // 用户点了跳过（页面正在关闭）或只是转屏时不提醒
+        if (!isFinishing && !isChangingConfigurations && SetupPage.hasUndonePage()) {
             NotificationCompat
                 .Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_trime_status)

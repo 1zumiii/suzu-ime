@@ -85,7 +85,9 @@ internal object SettingsBackup {
         val rules = settings(PreferenceManager.getDefaultSharedPreferences(context))
         return values.mapNotNull { (key, value) ->
             val rule = rules[key] ?: return@mapNotNull null
-            key to requireNotNull((value as? JsonPrimitive)?.let { rule.read(it) })
+            // 单个值不合法（如跨版本改了取值范围）只跳过这一项，和 apply() 一致，不让整份备份作废
+            val read = (value as? JsonPrimitive)?.let { rule.read(it) } ?: return@mapNotNull null
+            key to read
         }.toMap()
     }
 

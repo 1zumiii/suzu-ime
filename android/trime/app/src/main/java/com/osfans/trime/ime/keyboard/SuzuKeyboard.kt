@@ -147,9 +147,12 @@ class SuzuKeyboard(
         service.postRimeJob { container.post { repaint() } }
     }
 
-    /** 数字类输入框进数字页，密码类输入框留在当前页并临时切到英文，其余回到字母页 */
+    /** 数字类输入框进数字页，密码类输入框留在当前页并临时切到英文（但停在数字页时回字母页），其余回到字母页 */
     fun startInput(wantsNumbers: Boolean, wantsAscii: Boolean) {
-        if (!wantsAscii) show(if (wantsNumbers) Pages.NUMBER else Pages.DEFAULT)
+        when {
+            !wantsAscii -> show(if (wantsNumbers) Pages.NUMBER else Pages.DEFAULT)
+            !wantsNumbers && current?.page?.id == Pages.NUMBER -> show(Pages.DEFAULT)
+        }
         val ascii = rime.run { statusCached }.isAsciiMode
         if (wantsNumbers || wantsAscii) {
             if (savedAsciiMode == null) savedAsciiMode = ascii

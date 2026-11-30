@@ -66,7 +66,8 @@ class KeyCapView(
         }
         onRelease = { behavior, fromLongPress ->
             if (fromLongPress) {
-                if (isRepeatable) spec.activeCommand(host.state())?.let(host::run)
+                // 连按循环每一下都以 CLICK 送来；松手时补发的 LONG_CLICK 不再执行，否则会多删一个字或多移一格
+                if (isRepeatable && behavior == KeyBehavior.CLICK) spec.activeCommand(host.state())?.let(host::run)
             } else {
                 commandFor(behavior)?.let(host::run)
                 setKeyPressed(false)

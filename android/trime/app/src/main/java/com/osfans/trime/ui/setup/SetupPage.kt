@@ -7,6 +7,7 @@ package com.osfans.trime.ui.setup
 
 import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.fragment.app.FragmentActivity
@@ -128,7 +129,12 @@ enum class SetupPage(val required: Boolean) {
         // 用户在引导里主动选择了启动，把 AI 开关记为开启（没有这个文件时守护进程也默认开启，这里写明确的选择）
         DataManager.userDataDir.resolve("ai_enabled.state").writeText("1")
         AiDaemonLauncher.start(activity) { result ->
-            aiStarted = true
+            // 启动失败不能标成完成：说明原因，这一步保持未完成，用户可以重试或跳过
+            if (result is AiDaemonLauncher.Result.Failed) {
+                Toast.makeText(activity, "AI 未能启动：${result.reason}", Toast.LENGTH_LONG).show()
+            } else {
+                aiStarted = true
+            }
             (activity as? SetupActivity)?.refreshCurrentFragment()
         }
     }

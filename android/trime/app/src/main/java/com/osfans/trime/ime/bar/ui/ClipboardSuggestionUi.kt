@@ -57,6 +57,9 @@ class ClipboardSuggestionUi(
             imageDrawable = drawable(R.drawable.ic_outline_cancel_24)!!.apply {
                 setTint(scope.colors.candidateTextColor)
             }
+            // 图标仍是 20dp，四周留出 8dp 触摸区，免得想关掉时点偏成上屏或采纳
+            val pad = dp(8)
+            setPadding(pad, pad, pad, pad)
         }
 
     private val layout =
@@ -81,9 +84,9 @@ class ClipboardSuggestionUi(
             )
             add(
                 dismiss,
-                lParams(dp(20), dp(20)) {
-                    after(text, spacing)
-                    endOfParent(spacing)
+                lParams(dp(36), dp(36)) {
+                    after(text)
+                    endOfParent()
                     centerVertically()
                 },
             )

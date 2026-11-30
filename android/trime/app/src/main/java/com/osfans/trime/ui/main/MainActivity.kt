@@ -5,6 +5,10 @@
 
 package com.osfans.trime.ui.main
 
+import androidx.core.content.edit
+
+import androidx.preference.PreferenceManager
+
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
@@ -158,7 +162,7 @@ class MainActivity : AppCompatActivity() {
 
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         processIntent(intent)
-        checkNotificationPermission()
+        if (savedInstanceState == null) checkNotificationPermission()
         lifecycleScope.launch {
             AppUpdater.autoCheck(this@MainActivity)
             refreshUpdateItem()
@@ -273,9 +277,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun checkNotificationPermission() {
-        if (XXPermissions.isGranted(this, Permission.POST_NOTIFICATIONS)) {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        // 只问一次：用户点过取消或拒绝后不再每次打开设置都弹，需要时可到系统设置里开
+        if (XXPermissions.isGranted(this, Permission.POST_NOTIFICATIONS) || prefs.getBoolean(NOTIFICATION_ASKED, false)) {
             return
         } else {
+            prefs.edit { putBoolean(NOTIFICATION_ASKED, true) }
             settingsSheet(
                 icon = "bell_outline",
                 title = getString(R.string.notification_permission_title),
@@ -292,6 +299,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
+        private const val NOTIFICATION_ASKED = "suzu_notification_permission_asked"
         const val EXTRA_SETTINGS_ROUTE = "${BuildConfig.APPLICATION_ID}.EXTRA_SETTINGS_ROUTE"
     }
 }

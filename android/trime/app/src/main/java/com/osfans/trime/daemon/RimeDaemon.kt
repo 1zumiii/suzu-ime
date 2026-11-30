@@ -181,6 +181,23 @@ object RimeDaemon {
         realRime.finalize()
     }
 
+    /**
+     * 关掉 Rime 再执行 [block]，结束后重新启动。用于覆盖 .userdb 等引擎打开着的文件。
+     * Rime 正在启动或部署时无法安全关闭，直接报错，由调用方提示失败，不在引擎运行中改文件。
+     */
+    fun <T> withRimeStopped(block: () -> T): T = lock.withLock {
+        val wasRunning = realRime.lifecycle.currentState != RimeLifecycle.State.STOPPED
+        if (wasRunning) {
+            realRime.finalize()
+            check(realRime.lifecycle.currentState == RimeLifecycle.State.STOPPED) { "Rime is busy" }
+        }
+        try {
+            block()
+        } finally {
+            if (wasRunning) realRime.startup()
+        }
+    }
+
     private suspend fun handleRimeMessage(it: RimeMessage<*>) {
         if (it is RimeMessage.DeployMessage) {
             when (it.data) {

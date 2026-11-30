@@ -132,7 +132,6 @@ class AppPrefs(
             const val SPEAK_ON_COMMIT = "speak_on_commit"
             const val POPUP_ON_KEY_PRESS = "show_key_popup"
             const val SWIPE_TRAVEL = "key_swipe_travel"
-            const val SWIPE_VELOCITY = "key_swipe_velocity"
             const val LONG_PRESS_TIMEOUT = "key_long_press_timeout"
             const val REPEAT_INTERVAL = "key_repeat_interval"
             const val DOUBLE_TAP_TIMEOUT = "key_double_tap_timeout"
@@ -267,17 +266,6 @@ class AppPrefs(
             10,
             R.string.disable,
             useMinAsDefault = true,
-        )
-
-        val swipeVelocity = int(
-            R.string.key_swipe_velocity,
-            SWIPE_VELOCITY,
-            0,
-            0,
-            10000,
-            "dp/s",
-            100,
-            R.string.disable,
         )
 
         val longPressTimeout = int(

@@ -75,6 +75,7 @@
     <string name="setup__step_two">第 2 步</string>
     <string name="setup__skip">跳過</string>
     <string name="setup__skip_hint">之後可在「設定 → 模型」中下載模型。</string>
+    <string name="setup__skip_hint_keyboard">鍵盤還沒有啟用，之後可在系統的鍵盤設定裡啟用 Suzu。</string>
     <string name="setup__skip_hint_yes">略過</string>
     <string name="setup__skip_hint_no">繼續設定</string>
     <string name="follow_system_day_night_color">跟隨系統設定主題色調</string>
@@ -82,7 +83,6 @@
     <string name="hook_ctrl_cv">攔截 Ctrl+C/V/X</string>
     <string name="hook_ctrl_lr">攔截 Ctrl+Left/Right</string>
     <string name="hook_ctrl_zy">攔截 Ctrl+Z/Y</string>
-    <string name="key_swipe_velocity">觸發按鍵滑動手勢的速度（距離/速度滿足其一即可）</string>
     <string name="build_info">建構資訊</string>
     <string name="quick_bar">快捷欄</string>
     <string name="copy_done">已複製</string>

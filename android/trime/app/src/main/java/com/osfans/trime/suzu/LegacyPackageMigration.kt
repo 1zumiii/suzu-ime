@@ -8,6 +8,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
 import com.google.android.material.button.MaterialButton
 import com.osfans.trime.R
+import com.osfans.trime.core.RimeMaintenanceMutex
 import com.osfans.trime.ui.common.SheetButton
 import com.osfans.trime.ui.common.settingsSheet
 import kotlinx.coroutines.CancellationException
@@ -24,12 +25,18 @@ internal class LegacyPackageMigration(
 ) {
     private var replaceExisting = false
 
+    private val prefs get() = PreferenceManager.getDefaultSharedPreferences(activity)
+
+    // 选文件期间系统可能回收并重建界面，用户选的“覆盖”要存下来，否则回来后会悄悄变成不覆盖
     private val backupPicker = activity.registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        replaceExisting = prefs.getBoolean(PICKER_REPLACE, replaceExisting)
+        prefs.edit { remove(PICKER_REPLACE) }
         if (uri == null) show(replaceExisting) else migrate { LegacyRimeFiles.fromZip(activity, uri, replaceExisting) }
     }
 
     companion object {
         private const val COMPLETE = "suzu_legacy_package_migration_handled"
+        private const val PICKER_REPLACE = "suzu_legacy_package_migration_picker_replace"
         private val migrationLock = Mutex()
 
         fun shouldOffer(context: Context): Boolean =
@@ -87,11 +94,12 @@ internal class LegacyPackageMigration(
             val progress = ProgressDialog(activity, activity.getString(R.string.legacy_migration_title))
             val result = try {
                 withContext(Dispatchers.IO) {
-                    migrationLock.withLock {
+                    // 和部署、同步用户数据互斥，免得迁移中途有部署在读写用户目录
+                    RimeMaintenanceMutex.withLock { migrationLock.withLock {
                         val files = copyFiles()
                         val settings = activity.importLegacySettings(replace = replaceExisting)
                         settings to files
-                    }
+                    } }
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
@@ -123,6 +131,7 @@ internal class LegacyPackageMigration(
         }
 
     private fun openZipPicker() {
+        prefs.edit { putBoolean(PICKER_REPLACE, replaceExisting) }
         backupPicker.launch(arrayOf("application/zip", "application/x-zip-compressed"))
     }
 

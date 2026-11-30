@@ -21,6 +21,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import timber.log.Timber
@@ -89,7 +90,8 @@ object SuzuAssets {
     fun state(asset: SuzuAsset): State = _states.value.getValue(asset)
 
     private fun set(asset: SuzuAsset, state: State) {
-        _states.value = _states.value + (asset to state)
+        // 两项同时下载时各自的协程都会写，原子更新，免得一方用旧快照把另一方的结果覆盖回“下载中”
+        _states.update { it + (asset to state) }
     }
 
     /** 在后台下载，离开页面也继续。重复调用不会重复下载 */
@@ -235,11 +237,13 @@ object SuzuAssets {
             runCatching {
                 val (name, size) = resolver.query(uri, null, null, null, null)?.use { c ->
                     check(c.moveToFirst()) { appContext.getString(R.string.suzu_file_unreadable) }
+                    // 有的云盘、文件管理器不给 SIZE 或给 0：这时不预先判断大小，复制完再按实际长度检查
+                    val sizeCol = c.getColumnIndex(OpenableColumns.SIZE)
                     c.getString(c.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) to
-                        c.getLong(c.getColumnIndexOrThrow(OpenableColumns.SIZE))
+                        (if (sizeCol >= 0 && !c.isNull(sizeCol)) c.getLong(sizeCol) else 0L)
                 } ?: error(appContext.getString(R.string.suzu_file_unreadable))
                 check(name.endsWith(".gram")) { appContext.getString(R.string.suzu_grammar_file_required) }
-                check(size >= MIN_GRAMMAR_BYTES) { appContext.getString(R.string.suzu_grammar_file_too_small) }
+                check(size <= 0 || size >= MIN_GRAMMAR_BYTES) { appContext.getString(R.string.suzu_grammar_file_too_small) }
                 userDir.mkdirs()
                 set(asset, State.Downloading(0, size))
                 resolver.openInputStream(uri)!!.use { input ->
@@ -304,7 +308,20 @@ object SuzuAssets {
 
     /** 删除资源和没下完的部分，对应的功能随之关闭 */
     fun delete(asset: SuzuAsset) {
+        val running = jobs[asset]?.takeIf { !it.isCompleted }
         cancel(asset)
+        deleteFiles(asset)
+        // 取消只是请求，下载协程可能在收到取消前把文件存好。等它真正结束后再删一次（期间没有重新开始下载才删）
+        if (running != null) {
+            scope.launch {
+                running.join()
+                if (jobs[asset]?.isCompleted != false) deleteFiles(asset)
+            }
+        }
+        requestDeploy()
+    }
+
+    private fun deleteFiles(asset: SuzuAsset) {
         for (name in asset.fileNames) {
             userDir.resolve(name).delete()
             userDir.resolve(name + ".part").delete()
@@ -320,7 +337,6 @@ object SuzuAssets {
             userDir.resolve(GRAMMAR_PART_DIGEST).delete()
             userDir.resolve("$GRAMMAR_FILE.import").delete()
         }
-        requestDeploy()
     }
 
     /** 输入法服务没在运行时广播会被忽略，下次启动时 Rime 也会读到新文件 */
@@ -353,7 +369,11 @@ object SuzuAssets {
                             coroutineContext.ensureActive()
                             val n = input.read(buf)
                             if (n < 0) break
-                            if (dictionary && done + n > file.size) error("词库文件大小与名录不符")
+                            if (dictionary && done + n > file.size) {
+                                // 坏的临时文件要删掉，不然下次续传还是同一份坏数据
+                                part.delete()
+                                error("词库文件大小与名录不符")
+                            }
                             out.write(buf, 0, n)
                             done += n
                             if (done - reported >= 131072) {

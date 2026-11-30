@@ -161,7 +161,15 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
                 await(on)
             }
             AiBlock.DaemonOffline -> if (on) startDaemon() else refresh()
-            AiBlock.NeedsPermission -> if (on) AiDaemonLauncher.requestPermission { startDaemon() } else refresh()
+            AiBlock.NeedsPermission -> if (on) {
+                // 用户拒绝授权：开关退回关闭，和实际状态一致
+                AiDaemonLauncher.requestPermission(onDenied = {
+                    SuzuFeatures.aiMaster = false
+                    if (isAdded) refresh()
+                }) { if (isAdded) startDaemon() }
+            } else {
+                refresh()
+            }
             else -> refresh()
         }
     }

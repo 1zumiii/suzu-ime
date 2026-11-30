@@ -71,7 +71,6 @@ object SettingsSections {
                         Keyboard.REPEAT_INTERVAL,
                         Keyboard.DOUBLE_TAP_TIMEOUT,
                         Keyboard.SWIPE_TRAVEL,
-                        Keyboard.SWIPE_VELOCITY,
                         Keyboard.SLIDE_STEP_SIZE,
                     ),
                 ),

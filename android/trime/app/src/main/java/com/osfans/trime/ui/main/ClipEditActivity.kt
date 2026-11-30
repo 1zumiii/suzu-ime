@@ -5,6 +5,8 @@
 
 package com.osfans.trime.ui.main
 
+import com.osfans.trime.TrimeApplication
+
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
@@ -44,7 +46,8 @@ class ClipEditActivity : Activity() {
 
     private fun finishEditing() {
         val str = editText.editableText.toString()
-        scope.launch {
+        // 用应用级协程写库：页面随即关闭，页面自己的协程会被取消，修改可能来不及保存
+        TrimeApplication.getInstance().coroutineScope.launch {
             when (clipType) {
                 FROM_CLIPBOARD -> ClipboardHelper.updateText(beanId, str)
                 FROM_COLLECTION -> CollectionHelper.updateText(beanId, str)

@@ -75,6 +75,7 @@
     <string name="setup__step_two">Step 2</string>
     <string name="setup__skip">Skip</string>
     <string name="setup__skip_hint">You can download models later in Settings → Models.</string>
+    <string name="setup__skip_hint_keyboard">Suzu is not enabled yet. You can enable it later in the system keyboard settings.</string>
     <string name="setup__skip_hint_yes">Skip</string>
     <string name="setup__skip_hint_no">Continue setup</string>
     <string name="follow_system_day_night_color">Follow system day/night color</string>
@@ -82,7 +83,6 @@
     <string name="hook_ctrl_cv">Hook Ctrl+C/V/X</string>
     <string name="hook_ctrl_lr">Hook Ctrl+Left/Right</string>
     <string name="hook_ctrl_zy">Hook Ctrl+Z/Y</string>
-    <string name="key_swipe_velocity">The speed of triggering the button swipe gesture (the distance/velocity is sufficient)</string>
     <string name="build_info">Build Info</string>
     <string name="quick_bar">Quick bar</string>
     <string name="copy_done">Copied to clipboard!</string>

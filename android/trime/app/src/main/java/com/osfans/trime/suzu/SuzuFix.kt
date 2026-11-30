@@ -55,7 +55,8 @@ object SuzuFix {
         @Volatile var cache: Pair<String, Map<String, Double>>? = null
     }
 
-    class Suggestion(val pick: Pick, val best: String, val right: String, val cursor: Int, val margin: Double)
+    // right 是打分用的右文（截到第一个词表外的字符为止），tail 是原词后面到光标的全部文字，替换时用它核对和拼接
+    class Suggestion(val pick: Pick, val best: String, val right: String, val tail: String, val cursor: Int, val margin: Double)
 
     /**
      * 光标换词：options 已按整句分从高到低排好；margins 为各候选比原词高多少（打不了分时为 null）。
@@ -115,11 +116,26 @@ object SuzuFix {
 
     // Suzu 词表里的字符。词表外的字符（句号、问号、数字、英文等）会让守护进程把整段记成无效分（-1e12），
     // 所以右文截到第一个词表外的字符为止，原词与候选含词表外字符的不比较。读不到词表时不截，靠分数检查兜底。
-    private val vocab: Set<String>? by lazy {
-        runCatching {
-            File(DataManager.userDataDir, "suzu.vocab.txt").readLines().map { it.substringBefore('\t') }.toHashSet()
-        }.getOrNull()
-    }
+    // 下载、更换或删除模型后词表会变，所以按文件的修改时间和大小判断是否重读。读盘放在后台线程，读完之前沿用旧词表（没有就不截）
+    @Volatile private var vocabSet: Set<String>? = null
+    @Volatile private var vocabStamp: Long? = null
+    private val vocab: Set<String>?
+        get() {
+            val f = File(DataManager.userDataDir, "suzu.vocab.txt")
+            val stamp = if (f.isFile) f.lastModified() * 31 + f.length() else -1L
+            if (stamp != vocabStamp) {
+                vocabStamp = stamp
+                if (stamp == -1L) {
+                    vocabSet = null
+                } else {
+                    worker.execute {
+                        val set = runCatching { f.readLines().map { it.substringBefore('\t') }.toHashSet() }.getOrNull()
+                        if (vocabStamp == stamp) vocabSet = set
+                    }
+                }
+            }
+            return vocabSet
+        }
     private const val INVALID = -1e11
 
     private fun inVocab(t: String): Boolean {
@@ -144,7 +160,10 @@ object SuzuFix {
         return t.substring(0, i)
     }
 
-    // 进入一个输入框（密码框、无痕模式等不查）或离开
+    // 收起键盘：只清状态，不动屏蔽。同一个密码框再弹出键盘时系统只回调 onStartInputView，不会重新判断
+    fun clear() = reset(blocked)
+
+    // 进入一个输入框（密码框、无痕模式等不查）
     fun reset(block: Boolean) {
         blocked = block
         picks.clear()
@@ -448,7 +467,7 @@ object SuzuFix {
         return true
     }
 
-    private class Job(val pick: Pick, val left: String, val right: String)
+    private class Job(val pick: Pick, val left: String, val right: String, val tail: String)
 
     private fun runCheck() {
         val g = gen
@@ -465,7 +484,8 @@ object SuzuFix {
                 picks.remove(p)   // 前面的文字改过了，位置对不上
                 continue
             }
-            val right = vocabPrefix(before.substring(off + p.word.length).take(RIGHT_MAX))
+            val tail = before.substring(off + p.word.length)
+            val right = vocabPrefix(tail.take(RIGHT_MAX))
             if (right.isEmpty() || right == p.scoredRight || !inVocab(p.word)) continue
             p.scoredRight = right
             // 同页候选里没有词表内的词：没有可比的对象，单独记 no_cands
@@ -479,7 +499,7 @@ object SuzuFix {
                 diag("short_ctx", 0.0, p.word.length, right.length, p.aiChanged)
                 continue
             }
-            jobs += Job(p, left, right)
+            jobs += Job(p, left, right, tail)
             if (jobs.size >= PER_PAUSE) break
         }
         if (jobs.isEmpty()) return
@@ -543,23 +563,23 @@ object SuzuFix {
         var bi = 1
         for (i in 2 until minOf(all.size, 5)) if (tot[i] > tot[bi]) bi = i
         if (tot[bi] == Double.NEGATIVE_INFINITY) return null
-        return Suggestion(j.pick, all[bi], j.right, cur, tot[bi] - tot[0])
+        return Suggestion(j.pick, all[bi], j.right, j.tail, cur, tot[bi] - tot[0])
     }
 
-    /** 点了提示：核对光标前的文字仍是“原词 + 右文”，再整段替换。返回是否替换了 */
+    /** 点了提示：核对光标前的文字仍是“原词 + 后面到光标的文字”，再整段替换。返回是否替换了 */
     fun accept(replace: (Int, String) -> Boolean): Boolean {
         val s = current ?: return false
         current = null
         listener?.invoke(null)
         val ic = inputConnection()
-        val want = s.pick.word + s.right
+        val want = s.pick.word + s.tail
         val now = runCatching { ic?.getTextBeforeCursor(want.length, 0)?.toString() }.getOrNull()
         if (cursor != s.cursor || now != want) {
             stat("stale", s)
             return false
         }
         picks.remove(s.pick)
-        val ok = replace(want.length, s.best + s.right)
+        val ok = replace(want.length, s.best + s.tail)
         stat(if (ok) "accepted" else "stale", s)
         return ok
     }

@@ -396,6 +396,11 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
             ActivityInfo.CONFIG_UI_MODE
         val diff = lastKnownConfig.diff(newConfig)
         Timber.d("onConfigurationChanged diff=$diff")
+        // 系统切换深浅色后，各应用记下的深浅色多半跟着变了，作废缓存重新判断
+        if (diff and ActivityInfo.CONFIG_UI_MODE != 0) {
+            resetEditorColor()
+            if (isInputViewShown) currentInputEditorInfo?.let(::requestEditorColor)
+        }
         if (diff and keyboardUiModeMask != diff) {
             super.onConfigurationChanged(newConfig)
         }
@@ -662,7 +667,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         currentInputConnection?.finishComposingText()
         composingText = ""
         SuzuAppContext.clear()
-        SuzuFix.reset(false)
+        SuzuFix.clear()
         postRimeJob {
             clearComposition()
         }

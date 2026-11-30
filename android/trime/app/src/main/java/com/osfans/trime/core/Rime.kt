@@ -341,7 +341,11 @@ class Rime :
         when (it) {
             // 部署结束后模式可能变了，但不一定有选项消息
             is RimeMessage.DeployMessage -> {
-                if (it.data == RimeMessage.DeployMessage.State.Success) statusCached = getRimeStatus()
+                when (it.data) {
+                    RimeMessage.DeployMessage.State.Start -> OpenCCDictManager.buildOpenCCDict()
+                    RimeMessage.DeployMessage.State.Success -> statusCached = getRimeStatus()
+                    else -> {}
+                }
             }
 
             is RimeMessage.SchemaMessage -> {
@@ -356,12 +360,6 @@ class Rime :
                 updateSchemaCached(status)
                 if (it.data.option == "ascii_mode") {
                     showAsciiSwitchTips(status)
-                }
-            }
-
-            is RimeMessage.DeployMessage -> {
-                if (it.data == RimeMessage.DeployMessage.State.Start) {
-                    OpenCCDictManager.buildOpenCCDict()
                 }
             }
 
@@ -416,7 +414,8 @@ class Rime :
         asciiSwitchTipsJob?.cancel()
         asciiSwitchTipsJob = lifecycleScope.launch {
             delay(1000L)
-            val ctx = getRimeContext()
+            // librime 只能在 Rime 线程上调用
+            val ctx = withRimeContext { getRimeContext() }
             handleRimeMessage(6, arrayOf(ctx.composition))
         }
     }

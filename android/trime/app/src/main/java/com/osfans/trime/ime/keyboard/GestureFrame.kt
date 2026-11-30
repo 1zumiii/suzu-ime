@@ -25,7 +25,6 @@ open class GestureFrame(context: Context) : FrameLayout(context) {
     private var startX = 0f
     private var startY = 0f
     private var lastX = 0f
-    private var startTime = 0L
 
     private var isLongPressed = false
     private var slideActivated = false
@@ -97,7 +96,6 @@ open class GestureFrame(context: Context) : FrameLayout(context) {
                 startX = x
                 startY = y
                 lastX = startX
-                startTime = SystemClock.elapsedRealtime()
 
                 isLongPressed = false
                 slideActivated = false
@@ -135,7 +133,7 @@ open class GestureFrame(context: Context) : FrameLayout(context) {
                     }
 
                     if (slideActivated) {
-                        val step = getNStep(lastX, x, slideStepSize.toFloat())
+                        val step = getNStep(lastX, x, slideStepSize * resources.displayMetrics.density)
                         if (step != 0) {
                             onSlide?.invoke(step, x, y)
                             slideStepped = true
@@ -148,9 +146,8 @@ open class GestureFrame(context: Context) : FrameLayout(context) {
                     val behavior = detectSwipe(dx, dy)
                     if (behavior != lastSwipeBehavior) {
                         lastSwipeBehavior = behavior
-                        if (behavior != KeyBehavior.CLICK) {
-                            onSwipe?.invoke(behavior)
-                        }
+                        // 滑出后又移回键帽中心（变回 CLICK）也要通知，让预览改回主键，和松手时实际输入的一致
+                        onSwipe?.invoke(behavior)
                     }
                 }
 
@@ -267,17 +264,8 @@ open class GestureFrame(context: Context) : FrameLayout(context) {
         val absDy = abs(dy)
 
         val distance = if (absDx > absDy) absDx else absDy
-        val elapsed = SystemClock.elapsedRealtime() - startTime
-
-        val velocity = if (elapsed > 0) {
-            (distance / elapsed) * 1000f
-        } else {
-            0f
-        }
-
-        val isSwipe =
-            (swipeTravel > 0 && distance >= swipeTravelPx) ||
-                (swipeVelocity > 0 && velocity >= swipeVelocity * resources.displayMetrics.density)
+        // 只按滑动距离判断手势（原来的“触发速度”选项已移除，它和距离、步长容易混淆）
+        val isSwipe = swipeTravel > 0 && distance >= swipeTravelPx
         swipeTriggered = isSwipe
 
         if (!isSwipe) return KeyBehavior.CLICK
@@ -336,7 +324,6 @@ open class GestureFrame(context: Context) : FrameLayout(context) {
 
     companion object {
         private val swipeTravel by AppPrefs.defaultInstance().keyboard.swipeTravel
-        private val swipeVelocity by AppPrefs.defaultInstance().keyboard.swipeVelocity
         private val longPressTimeout by AppPrefs.defaultInstance().keyboard.longPressTimeout
         private val repeatInterval by AppPrefs.defaultInstance().keyboard.repeatInterval
         private val doubleTapTimeout by AppPrefs.defaultInstance().keyboard.doubleTapTimeout

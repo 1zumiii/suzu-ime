@@ -95,7 +95,9 @@ class UserDictionaryFragment : PaddingPreferenceFragment() {
     private fun backup(dictName: String) {
         lifecycleScope.launch {
             val success = withContext(Dispatchers.IO) { UserDictManager.backupUserDict(dictName) }
-            if (success) showSnackBar(getString(R.string.backed_up_x_to_sync_dir, dictName))
+            if (!isAdded) return@launch
+            // 失败也要告诉用户，免得以为已经备份好了
+            showSnackBar(if (success) getString(R.string.backed_up_x_to_sync_dir, dictName) else getString(R.string.failure))
         }
     }
 
@@ -129,6 +131,8 @@ class UserDictionaryFragment : PaddingPreferenceFragment() {
                     if (result.isSuccess) {
                         showSnackBar(ctx.getString(R.string.restored_from_x, doc.name))
                         if (isAdded) build()
+                    } else {
+                        result.exceptionOrNull()?.let { ctx.importErrorDialog(it) }
                     }
                 } else {
                     val count = StorageAccess.readFile(doc.uri) { ins ->

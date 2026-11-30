@@ -354,6 +354,8 @@ class InputBarDelegate(override val di: DI) :
         val suggestions = response.inlineSuggestions
         if (suggestions.isEmpty()) {
             isInlineSuggestionPresent = false
+            // 之前显示着内联建议时，要切回其他内容，否则工具栏停在空白页
+            evalAlwaysUiState()
             return true
         }
         var pinned: InlineSuggestion? = null

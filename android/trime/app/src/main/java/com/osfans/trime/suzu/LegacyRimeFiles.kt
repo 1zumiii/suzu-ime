@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import com.osfans.trime.R
+import com.osfans.trime.daemon.RimeDaemon
 import rikka.shizuku.Shizuku
 import java.io.File
 import java.io.InputStream
@@ -95,9 +96,12 @@ internal object LegacyRimeFiles {
         check(stage.delete() && stage.mkdir())
         try {
             fill(stage, target)
-            return requireNotNull(stage.listFiles()).sumOf { entry ->
-                moveEntry(entry, target.resolve(entry.name), replaceExisting)
+            val entries = requireNotNull(stage.listFiles())
+            val move = {
+                entries.sumOf { entry -> moveEntry(entry, target.resolve(entry.name), replaceExisting) }
             }
+            // 覆盖时会替换 Rime 正打开着的 .userdb，先关掉引擎，免得 LevelDB 被热替换或被内存里的旧状态写回
+            return if (replaceExisting) RimeDaemon.withRimeStopped(move) else move()
         } finally {
             stage.deleteRecursively()
         }
@@ -119,8 +123,7 @@ internal object LegacyRimeFiles {
         if (entry.isDirectory && destination.isDirectory) {
             if (isUserDb(entry.name)) {
                 if (!replaceExisting) return 0
-                check(destination.deleteRecursively())
-                return if (moveOne(entry, destination, replaceExisting = false)) 1 else 0
+                return if (replaceDirectory(entry, destination)) 1 else 0
             }
             return entry.listFiles().orEmpty().sumOf { child ->
                 moveEntry(child, destination.resolve(child.name), replaceExisting)
@@ -129,6 +132,27 @@ internal object LegacyRimeFiles {
         if (!replaceExisting) return 0
         if (destination.isDirectory) check(destination.deleteRecursively())
         return if (moveOne(entry, destination, replaceExisting = true)) 1 else 0
+    }
+
+    /** 旧目录先改名备份，新目录移进来后再删备份。中途失败就把备份改回原名，原有词库不受影响 */
+    private fun replaceDirectory(source: File, destination: File): Boolean {
+        val backup = destination.resolveSibling(destination.name + ".suzu-old")
+        if (backup.exists()) check(backup.deleteRecursively())
+        check(destination.renameTo(backup))
+        val moved = try {
+            moveOne(source, destination, replaceExisting = false)
+        } catch (error: Throwable) {
+            destination.deleteRecursively()
+            backup.renameTo(destination)
+            throw error
+        }
+        if (!moved) {
+            destination.deleteRecursively()
+            check(backup.renameTo(destination))
+            return false
+        }
+        backup.deleteRecursively()
+        return true
     }
 
     private fun moveOne(source: File, destination: File, replaceExisting: Boolean): Boolean =

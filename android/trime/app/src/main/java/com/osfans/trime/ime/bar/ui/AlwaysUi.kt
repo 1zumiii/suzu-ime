@@ -133,7 +133,6 @@ class AlwaysUi(
             lParams(matchConstraints, matchParent) {
                 after(aiStatusButton)
                 before(rightMostButton)
-                endOfParent()
                 centerVertically()
             },
         )

@@ -13,6 +13,7 @@ import android.util.Log
 import com.osfans.trime.data.base.DataManager
 import rikka.shizuku.Shizuku
 import java.io.File
+import java.util.concurrent.Executors
 
 /**
  * 通过 Shizuku 在手机上直接拉起 AI 重排守护进程 rimellmd（不依赖电脑）。
@@ -32,6 +33,9 @@ object AiDaemonLauncher {
     private const val STUDENT_MODEL = "suzu.gguf"          // 放在 Trime 用户目录里即启用 Suzu 学生模型（需配套词表）
     private const val STUDENT_VOCAB = "suzu.vocab.txt"
     private val main = Handler(Looper.getMainLooper())
+
+    // 启动、重载、删除副本都经 Shizuku 改同一个目录、抢同一个端口，排成一队依次执行
+    private val serial = Executors.newSingleThreadExecutor()
 
     @Volatile
     var lastAttemptMs = 0L
@@ -99,7 +103,10 @@ object AiDaemonLauncher {
         fi
         cp "$libDir/librimellmd.so" ${'$'}D/rimellmd.new && chmod 755 ${'$'}D/rimellmd.new && mv -f ${'$'}D/rimellmd.new ${'$'}D/rimellmd || { echo COPY_FAIL; exit 12; }
         [ -f "$rimeDir/$STUDENT_MODEL" ] && [ -f "$rimeDir/$STUDENT_VOCAB" ] || { echo NO_MODEL; exit 13; }
-        cp "$rimeDir/$STUDENT_MODEL" ${'$'}D/suzu.gguf && cp "$rimeDir/$STUDENT_VOCAB" ${'$'}D/suzu.vocab.txt || { echo MODEL_COPY_FAIL; exit 14; }
+        # 先复制成临时文件再改名，复制到一半失败也不会留下半截的模型
+        cp "$rimeDir/$STUDENT_MODEL" ${'$'}D/suzu.gguf.new && cp "$rimeDir/$STUDENT_VOCAB" ${'$'}D/suzu.vocab.txt.new &&
+          mv -f ${'$'}D/suzu.gguf.new ${'$'}D/suzu.gguf && mv -f ${'$'}D/suzu.vocab.txt.new ${'$'}D/suzu.vocab.txt ||
+          { rm -f ${'$'}D/suzu.gguf.new ${'$'}D/suzu.vocab.txt.new; echo MODEL_COPY_FAIL; exit 14; }
         rm -f ${'$'}D/model.gguf                              # 旧版回退用的 Qwen 副本，不再使用
         cd ${'$'}D
         echo "${'$'}ARGS ${'$'}TAIL" > ${'$'}D/args
@@ -115,7 +122,7 @@ object AiDaemonLauncher {
      */
     fun stopAndRemoveCopies(context: Context) {
         if (availability() != Availability.READY) return
-        Thread {
+        serial.execute {
             runCatching {
                 val method =
                     Shizuku::class.java.getDeclaredMethod("newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java)
@@ -132,7 +139,7 @@ object AiDaemonLauncher {
                 proc.waitFor()
                 Log.i(TAG, "已停止 AI 服务并删除模型副本")
             }.onFailure { Log.w(TAG, "删除 AI 服务的模型副本失败：${it.message}") }
-        }.start()
+        }
     }
 
     /** 在后台线程里经 Shizuku 以 shell 身份启动守护进程，结果回到主线程。 */
@@ -146,7 +153,7 @@ object AiDaemonLauncher {
 
     private fun execute(context: Context, onlyIfRunning: Boolean, onResult: (Result) -> Unit) {
         lastAttemptMs = System.currentTimeMillis()
-        Thread {
+        serial.execute {
             var replaced = false
             var notRunning = false
             val result =
@@ -185,7 +192,7 @@ object AiDaemonLauncher {
                 } catch (e: Throwable) {
                     Result.Failed("${e.javaClass.simpleName}: ${e.message?.take(100)}")
                 }
-            if (notRunning) return@Thread
+            if (notRunning) return@execute
             lastResult =
                 when (result) {
                     Result.Started -> if (replaced) "已更新并重新启动" else "已启动"
@@ -194,7 +201,7 @@ object AiDaemonLauncher {
                 }
             if (result is Result.Failed) Log.w(TAG, lastResult) else Log.i(TAG, lastResult)
             main.post { onResult(result) }
-        }.start()
+        }
     }
 
     /**
