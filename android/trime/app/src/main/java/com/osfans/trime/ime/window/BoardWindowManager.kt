@@ -116,9 +116,14 @@ class BoardWindowManager(override val di: DI) : DIAware {
         broadcaster.onWindowAttached(window)
     }
 
-    /** Restyles the window currently on screen after a scheme switch. */
+    /**
+     * 配色切换后重设颜色：当前窗口，加上已建好视图的常驻窗口。
+     * 常驻窗口（如符号面板）不在屏幕上时视图仍被缓存，只刷新当前窗口会让它下次打开时还是旧配色。
+     */
     fun refreshColors() {
-        currentWindow?.refreshColors()
+        val windows = cachedResidentWindows.values.mapNotNull { (window, view) -> window.takeIf { view != null } } +
+            listOfNotNull(currentWindow)
+        windows.distinct().forEach { it.refreshColors() }
     }
 
     val view: FrameLayout by lazy { context.frameLayout(R.id.input_window) }
