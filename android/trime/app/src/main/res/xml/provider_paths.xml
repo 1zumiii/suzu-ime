@@ -6,32 +6,9 @@ SPDX-FileCopyrightText: 2024 Rime community
 SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
+<!-- 只用于检查更新：把下载到 cache/updates/ 的安装包交给系统安装器，别的目录不对外提供 -->
 <paths>
-    <files-path
-        name="files_path"
-        path="." />
-
     <cache-path
-        name="cache_path"
-        path="." />
-
-    <external-path
-        name="external_path"
-        path="." />
-
-    <external-files-path
-        name="external_files_path"
-        path="." />
-
-    <external-cache-path
-        name="external_cache_path"
-        path="." />
-
-    <external-media-path
-        name="external_media_path"
-        path="." />
-
-    <root-path
-        name="root-path"
-        path="" />
+        name="updates"
+        path="updates/" />
 </paths>

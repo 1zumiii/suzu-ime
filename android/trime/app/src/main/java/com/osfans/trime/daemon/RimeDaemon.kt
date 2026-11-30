@@ -113,7 +113,8 @@ object RimeDaemon {
         sessions -= name
         if (sessions.isEmpty()) {
             pendingStop?.cancel()
-            pendingStop = TrimeApplication.getInstance().coroutineScope.launch {
+            // 关引擎要阻塞等 Rime 线程把手头的任务做完，放到后台线程，免得卡住主线程
+            pendingStop = TrimeApplication.getInstance().coroutineScope.launch(Dispatchers.IO) {
                 delay(IDLE_STOP_MS)
                 lock.withLock {
                     if (sessions.isEmpty()) {
@@ -211,12 +212,15 @@ object RimeDaemon {
                 }
 
                 RimeMessage.DeployMessage.State.Failure -> {
+                    // 读日志要等子进程结束，不在主线程上做
+                    val log = withContext(Dispatchers.IO) {
+                        runCatching {
+                            subprocess("logcat", "-v", "brief", "-s", "rime.trime:W", "-d").readText()
+                        }.getOrDefault("")
+                    }
                     val intent =
                         Intent(appContext, LogActivity::class.java).apply {
                             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-                            val log =
-                                subprocess("logcat", "-v", "brief", "-s", "rime.trime:W", "-d")
-                                    .readText()
                             putExtra(LogActivity.FROM_DEPLOY, true)
                             putExtra(LogActivity.DEPLOY_FAILURE_TRACE, log)
                         }

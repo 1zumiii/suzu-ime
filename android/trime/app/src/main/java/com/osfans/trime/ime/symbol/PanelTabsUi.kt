@@ -77,7 +77,11 @@ class PanelTabsUi(
 
         override fun onBindViewHolder(holder: Holder, position: Int) {
             holder.ui.bind(labels[position], position == selected)
-            holder.ui.root.onClick = { onTabClick?.invoke(holder.bindingAdapterPosition) }
+            holder.ui.root.onClick = {
+                // 标签列表刚刷新、这一项已被移除时位置是 NO_POSITION（-1），点了不处理，免得越界
+                val pos = holder.bindingAdapterPosition
+                if (pos != RecyclerView.NO_POSITION) onTabClick?.invoke(pos)
+            }
         }
     }
 

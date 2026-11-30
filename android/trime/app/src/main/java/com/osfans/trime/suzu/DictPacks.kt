@@ -55,10 +55,13 @@ object DictPacks {
     }
 
     /** 包说明（pack、commit、license 等），读不到时为空 */
-    fun sizeOf(pack: String): Long = dirOf(pack).walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    // 包可能还带一个 <目录>_cell 细胞词库目录（PackInstaller 允许解压），统计大小和删除时一并算上
+    private fun dirsOf(pack: String) = listOf(dirOf(pack), userDir.resolve(dirName(pack) + "_cell"))
+
+    fun sizeOf(pack: String): Long = dirsOf(pack).sumOf { d -> d.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
 
     /** 删除一个已下载、但不在使用的词库包 */
-    fun delete(pack: String): Boolean = pack != active() && dirOf(pack).deleteRecursively()
+    fun delete(pack: String): Boolean = pack != active() && dirsOf(pack).map { it.deleteRecursively() }.all { it }
 
     fun info(pack: String): Map<String, String> = readLock(dirOf(pack).resolve(PACK_LOCK))
 

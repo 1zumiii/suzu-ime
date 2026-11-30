@@ -78,9 +78,17 @@ object PackInstaller {
             lock.writeText((metadata.filterNot { it.startsWith("title\t") || it.startsWith("schema_label\t") } +
                 listOf("title\t${entry.title}", "schema_label\t${entry.schemaLabel}")).joinToString("\n", postfix = "\n"))
             for (dir in tmp.listFiles().orEmpty()) {
+                // 旧目录先改名备份，新目录移进来后再删。移动失败就恢复旧目录，不让原来能用的词库丢掉
                 val target = userDir.resolve(dir.name)
-                target.deleteRecursively()
-                check(dir.renameTo(target)) { "无法保存词库，请检查存储空间后重试" }
+                val backup = userDir.resolve(".${dir.name}.old")
+                backup.deleteRecursively()
+                if (target.exists()) check(target.renameTo(backup)) { "无法保存词库，请检查存储空间后重试" }
+                if (!dir.renameTo(target)) {
+                    target.deleteRecursively()
+                    backup.renameTo(target)
+                    error("无法保存词库，请检查存储空间后重试")
+                }
+                backup.deleteRecursively()
             }
         } finally {
             tmp.deleteRecursively()

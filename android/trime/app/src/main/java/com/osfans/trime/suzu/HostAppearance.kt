@@ -22,6 +22,7 @@ object HostAppearance {
 
     /** 单线程，查询排队执行，回调里自己判断结果是否已经过时 */
     private val executor = Executors.newSingleThreadExecutor { Thread(it, "SuzuHostAppearance").apply { isDaemon = true } }
+    private val watchdog = Executors.newSingleThreadScheduledExecutor { Thread(it, "SuzuHostAppearanceTimeout").apply { isDaemon = true } }
 
     /**
      * 在后台查一次，[onResult] 在后台线程回调：true 深色，false 浅色，null 判断不出
@@ -41,9 +42,15 @@ object HostAppearance {
                         )
                     method.isAccessible = true
                     val proc = method.invoke(null, arrayOf("sh", "-c", COMMAND), null, null) as Process
-                    val out = proc.inputStream.bufferedReader().readText()
-                    if (!proc.waitFor(2, TimeUnit.SECONDS)) proc.destroy()
-                    parse(out, pkg)
+                    // readText 会一直等到子进程关闭输出。子进程卡住时由看门狗 2 秒后结束它，不让它堵死这个单线程队列
+                    val killer = watchdog.schedule({ proc.destroy() }, 2, TimeUnit.SECONDS)
+                    try {
+                        val out = proc.inputStream.bufferedReader().readText()
+                        if (!proc.waitFor(2, TimeUnit.SECONDS)) proc.destroy()
+                        parse(out, pkg)
+                    } finally {
+                        killer.cancel(false)
+                    }
                 }.onFailure { Log.w(TAG, "读取宿主窗口外观失败：${it.message}") }.getOrNull()
             onResult(dark)
         }

@@ -11,11 +11,14 @@ class RimeConfig private constructor(
     private var peer: Long,
 ) : AutoCloseable {
 
-    fun getInt(key: String) = getRimeConfigInt(peer, key)
+    // 打开失败时 native 返回 0，关闭后也置 0：这时读取一律当作没有这一项，写入什么都不做，
+    // 免得把空指针或已释放的指针交给 librime
+    fun getInt(key: String): Int? = if (peer == 0L) null else getRimeConfigInt(peer, key)
 
-    fun getString(key: String) = getRimeConfigString(peer, key)
+    fun getString(key: String): String? = if (peer == 0L) null else getRimeConfigString(peer, key)
 
     fun <E : Any> getList(key: String, getAction: RimeConfig.(String) -> E?): List<E> {
+        if (peer == 0L) return emptyList()
         val paths = getRimeConfigListItemPath(peer, key)
         val values = ArrayList<E>(paths.size)
         for (path in paths) {
@@ -29,10 +32,15 @@ class RimeConfig private constructor(
         return values
     }
 
-    fun setBool(key: String, value: Boolean) = setRimeConfigBool(peer, key, value)
+    fun setBool(key: String, value: Boolean) {
+        if (peer != 0L) setRimeConfigBool(peer, key, value)
+    }
 
     override fun close() {
-        closeRimeConfig(peer)
+        val p = peer
+        if (p == 0L) return
+        peer = 0L
+        closeRimeConfig(p)
     }
 
     companion object {
