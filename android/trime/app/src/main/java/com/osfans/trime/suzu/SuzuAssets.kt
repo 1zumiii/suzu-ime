@@ -85,13 +85,11 @@ object SuzuAssets {
 
     fun isGrammarEnabled() = !userDir.resolve(GRAMMAR_PATCH).exists()
 
-    /** 开关语法模型：写入或删除补丁后重新部署。返回是否成功 */
+    /** 开关语法模型：写入或删除补丁，返回是否成功。重新部署由调用方经 [SettingsDeploy] 发起 */
     fun setGrammarEnabled(on: Boolean): Boolean {
         val patch = userDir.resolve(GRAMMAR_PATCH)
-        val ok = runCatching { if (on) !patch.exists() || patch.delete() else { patch.writeText(GRAMMAR_OFF_PATCH); true } }
+        return runCatching { if (on) !patch.exists() || patch.delete() else { patch.writeText(GRAMMAR_OFF_PATCH); true } }
             .getOrDefault(false)
-        if (ok) requestDeploy()
-        return ok
     }
 
     fun installedGrammarDescription(context: Context): String {

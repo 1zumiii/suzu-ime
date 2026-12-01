@@ -54,6 +54,11 @@ class ModelFragment : PaddingPreferenceFragment() {
                 if (isAdded) render()
             }
         }
+        lifecycleScope.launch {
+            SettingsDeploy.running.drop(1).collect {
+                if (isAdded) render()
+            }
+        }
         // 先拉最新的模型列表，打开选择面板时就是新的
         lifecycleScope.launch(Dispatchers.IO) { SuzuModels.refresh() }
     }
@@ -85,10 +90,16 @@ class ModelFragment : PaddingPreferenceFragment() {
                         isSingleLineTitle = false
                         mdiIcon("file_document_outline")
                         setOnPreferenceChangeListener { _, value ->
-                            val ok = SuzuAssets.setGrammarEnabled(value as Boolean)
-                            if (!ok) Toast.makeText(ctx, "无法切换语法模型，请稍后重试", Toast.LENGTH_SHORT).show()
-                            view?.post { if (isAdded) render() }
-                            ok
+                            if (SettingsDeploy.running.value) return@setOnPreferenceChangeListener false
+                            if (!SuzuAssets.setGrammarEnabled(value as Boolean)) {
+                                Toast.makeText(ctx, "无法切换语法模型，请稍后重试", Toast.LENGTH_SHORT).show()
+                                return@setOnPreferenceChangeListener false
+                            }
+                            // 部署期间开关不可用，部署结束（或超时）后恢复，见 SettingsDeploy
+                            SettingsDeploy.start(viewModel.rime) { ok ->
+                                if (!ok) Toast.makeText(ctx.applicationContext, "重新部署失败，重启输入法后生效", Toast.LENGTH_LONG).show()
+                            }
+                            true
                         }
                     }.also(::addPreference)
                 } else {
@@ -152,6 +163,7 @@ class ModelFragment : PaddingPreferenceFragment() {
             return
         }
         grammarSwitch?.apply {
+            isEnabled = !SettingsDeploy.running.value
             isChecked = SuzuAssets.isGrammarEnabled()
             summary = "改善整句组词效果"
         }

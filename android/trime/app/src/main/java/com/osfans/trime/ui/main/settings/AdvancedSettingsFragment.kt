@@ -18,6 +18,7 @@ import androidx.preference.SwitchPreferenceCompat
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.prefs.PreferenceDelegate
 import com.osfans.trime.data.prefs.PreferenceDelegateFragment
+import com.osfans.trime.suzu.SettingsDeploy
 import com.osfans.trime.suzu.SuzuFeatures
 import com.osfans.trime.ui.main.MainViewModel
 import com.osfans.trime.util.addCategory
@@ -47,27 +48,31 @@ class AdvancedSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInst
 
     private val viewModel: MainViewModel by activityViewModels()
 
-    // 诊断记录：用户目录里的 .enabled 文件。Lua 在部署时读取，所以改完重新部署一次
+    private val diagSwitches = mutableListOf<SwitchPreferenceCompat>()
+
+    // 诊断记录：用户目录里的 .enabled 文件。Lua 在部署时读取，所以改完重新部署一次。
+    // 部署期间这几个开关都不可用（离开页面再回来也一样），部署结束或超时后恢复，见 SettingsDeploy
     override fun onPreferenceUiCreated(screen: PreferenceScreen) {
+        diagSwitches.clear()
         screen.addCategory("诊断记录") {
             for (d in SuzuFeatures.Diag.entries) {
                 addPreference(
-                    SwitchPreferenceCompat(context).apply {
+                    SwitchPreferenceCompat(context).also(diagSwitches::add).apply {
                         isPersistent = false
                         isIconSpaceReserved = false
                         title = d.title
                         summary = d.summary + "。文件只在本机"
                         isChecked = SuzuFeatures.isOn(d)
-                        setOnPreferenceChangeListener { pref, v ->
+                        isEnabled = !SettingsDeploy.running.value
+                        setOnPreferenceChangeListener { _, v ->
+                            if (SettingsDeploy.running.value) return@setOnPreferenceChangeListener false
                             if (!SuzuFeatures.set(d, v as Boolean)) {
                                 context.toast("无法修改${d.title}的开关文件")
                                 return@setOnPreferenceChangeListener false
                             }
-                            (pref as SwitchPreferenceCompat).isEnabled = false
-                            lifecycleScope.launch {
-                                runCatching { viewModel.rime.runOnReady { deploy() } }
-                                    .onFailure { context.toast("重新部署失败，重启输入法后生效") }
-                                pref.isEnabled = true
+                            val app = context.applicationContext
+                            SettingsDeploy.start(viewModel.rime) { ok ->
+                                if (!ok) app.toast("重新部署失败，重启输入法后生效")
                             }
                             true
                         }
@@ -80,6 +85,9 @@ class AdvancedSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInst
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         uiMode.registerOnChangeListener(onUiModeChange)
+        lifecycleScope.launch {
+            SettingsDeploy.running.collect { busy -> diagSwitches.forEach { it.isEnabled = !busy } }
+        }
         showAppIcon.registerOnChangeListener(onShowAppIconChange)
     }
 
