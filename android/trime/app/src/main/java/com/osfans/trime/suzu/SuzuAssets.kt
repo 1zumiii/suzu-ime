@@ -44,6 +44,14 @@ enum class SuzuAsset(val title: String, val fileNames: List<String>, val sizeMb:
 private const val MIN_GRAMMAR_BYTES = 1_048_576L
 private const val GRAMMAR_FILE = "wanxiang-lts-zh-hans.gram"
 private const val GRAMMAR_INFO = "wanxiang.grammar.json"
+// 关闭语法模型时写入用户目录的补丁（方案末尾以 suzu_grammar:/patch? 引用），打开时删除。
+// grammar/language 为空时 octagram 不加载模型、查询直接跳过，这是插件支持的用法，模型文件不动
+private const val GRAMMAR_PATCH = "suzu_grammar.yaml"
+private const val GRAMMAR_OFF_PATCH = """patch:
+  grammar/language: ""
+  translator/contextual_suggestions: false
+  model_badge_filter/badge: ""
+"""
 private const val GRAMMAR_PART_DIGEST = "$GRAMMAR_FILE.part.sha256"
 private const val GRAMMAR_REPO = "amzxyz/rime-wanxiang-data"
 private const val GRAMMAR_RELEASE_API = "https://api.github.com/repos/$GRAMMAR_REPO/releases/tags/LTS"
@@ -74,6 +82,17 @@ object SuzuAssets {
     private val userDir get() = DataManager.userDataDir
 
     fun isInstalled(asset: SuzuAsset) = asset.fileNames.all { userDir.resolve(it).isFile }
+
+    fun isGrammarEnabled() = !userDir.resolve(GRAMMAR_PATCH).exists()
+
+    /** 开关语法模型：写入或删除补丁后重新部署。返回是否成功 */
+    fun setGrammarEnabled(on: Boolean): Boolean {
+        val patch = userDir.resolve(GRAMMAR_PATCH)
+        val ok = runCatching { if (on) !patch.exists() || patch.delete() else { patch.writeText(GRAMMAR_OFF_PATCH); true } }
+            .getOrDefault(false)
+        if (ok) requestDeploy()
+        return ok
+    }
 
     fun installedGrammarDescription(context: Context): String {
         val target = userDir.resolve(GRAMMAR_FILE)
@@ -336,6 +355,8 @@ object SuzuAssets {
             userDir.resolve(GRAMMAR_INFO).delete()
             userDir.resolve(GRAMMAR_PART_DIGEST).delete()
             userDir.resolve("$GRAMMAR_FILE.import").delete()
+            // 删掉模型时开关也复位，以后重新下载就是开着的
+            userDir.resolve(GRAMMAR_PATCH).delete()
         }
     }
 

@@ -12,6 +12,7 @@ import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
 import com.osfans.trime.R
 import androidx.preference.Preference
+import androidx.preference.SwitchPreferenceCompat
 import com.osfans.trime.suzu.ai.AiBackend
 import com.osfans.trime.suzu.ai.AiBackends
 import com.osfans.trime.ui.common.PaddingPreferenceFragment
@@ -39,6 +40,7 @@ class ModelFragment : PaddingPreferenceFragment() {
 
     private var card: ModelCardPreference? = null
     private var grammarPref: AssetPreference? = null
+    private var grammarSwitch: SwitchPreferenceCompat? = null
     private var storagePref: Preference? = null
 
     override fun onCreatePreferences(
@@ -74,15 +76,33 @@ class ModelFragment : PaddingPreferenceFragment() {
                 )
             }
             addCategory("语法模型") {
-                grammarPref = AssetPreference(ctx).apply {
-                    title = "万象语法模型"
-                    isSingleLineTitle = false
-                    mdiIcon("file_document_outline")
-                    setOnPreferenceClickListener {
-                        onGrammarClick()
-                        true
-                    }
-                }.also(::addPreference)
+                // 已下载时是开关（删除统一在“存储”里），没下载时点按下载或导入
+                if (SuzuAssets.isInstalled(SuzuAsset.Grammar)) {
+                    grammarPref = null
+                    grammarSwitch = SwitchPreferenceCompat(ctx).apply {
+                        isPersistent = false
+                        title = "万象语法模型"
+                        isSingleLineTitle = false
+                        mdiIcon("file_document_outline")
+                        setOnPreferenceChangeListener { _, value ->
+                            val ok = SuzuAssets.setGrammarEnabled(value as Boolean)
+                            if (!ok) Toast.makeText(ctx, "无法切换语法模型，请稍后重试", Toast.LENGTH_SHORT).show()
+                            view?.post { if (isAdded) render() }
+                            ok
+                        }
+                    }.also(::addPreference)
+                } else {
+                    grammarSwitch = null
+                    grammarPref = AssetPreference(ctx).apply {
+                        title = "万象语法模型"
+                        isSingleLineTitle = false
+                        mdiIcon("file_document_outline")
+                        setOnPreferenceClickListener {
+                            onGrammarClick()
+                            true
+                        }
+                    }.also(::addPreference)
+                }
             }
             addCategory("存储") {
                 storagePref = Preference(ctx).apply {
@@ -125,6 +145,16 @@ class ModelFragment : PaddingPreferenceFragment() {
                 }
             }
             update()
+        }
+        // 下载完成或在“存储”里删除后，开关和下载项要互换
+        if (SuzuAssets.isInstalled(SuzuAsset.Grammar) != (grammarSwitch != null)) {
+            build()
+            return
+        }
+        grammarSwitch?.apply {
+            val on = SuzuAssets.isGrammarEnabled()
+            isChecked = on
+            summary = if (on) SuzuAssets.installedGrammarDescription(requireContext()) else "已关闭，整句组词不参考语法模型"
         }
         grammarPref?.apply {
             val g = SuzuAssets.state(SuzuAsset.Grammar)
@@ -173,7 +203,7 @@ class ModelFragment : PaddingPreferenceFragment() {
         val asset = SuzuAsset.Grammar
         when {
             SuzuAssets.state(asset) is SuzuAssets.State.Downloading -> SuzuAssets.cancel(asset)
-            SuzuAssets.isInstalled(asset) -> confirmDelete(asset)
+            SuzuAssets.isInstalled(asset) -> return
             else ->
                 requireContext().actionSheet(
                     icon = "file_document_outline",

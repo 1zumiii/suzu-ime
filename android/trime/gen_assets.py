@@ -88,7 +88,8 @@ def make_suzu(src, shared, schema_label):
     # 在方案根上按路径应用补丁。若先合成到 .custom 的 patch 内，schema/name
     # 会先变成 schema: {name: ...}，后续应用时替换掉整个 schema 节点。
     text = text.replace("\n__patch:\n  - rime_ice.custom:/patch?\n  - suzu_pack:/patch?\n", "\n")
-    text += "\n__patch:\n  - suzu.custom:/patch?\n  - suzu_pack:/patch?\n  - suzu_model:/patch?\n"
+    # suzu_grammar.yaml 由 App 在关闭语法模型时写入用户目录，打开时删除
+    text += "\n__patch:\n  - suzu.custom:/patch?\n  - suzu_pack:/patch?\n  - suzu_model:/patch?\n  - suzu_grammar:/patch?\n"
     write(os.path.join(shared, f"{SCHEMA}.schema.yaml"), text)
     os.remove(os.path.join(shared, f"{BASE}.schema.yaml"))
 
