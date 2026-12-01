@@ -19,6 +19,7 @@ import androidx.preference.Preference
 import androidx.preference.SwitchPreferenceCompat
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.osfans.trime.R
+import com.osfans.trime.TrimeApplication
 import com.osfans.trime.ui.common.SheetButton
 import com.osfans.trime.ui.common.PaddingPreferenceFragment
 import com.osfans.trime.ui.common.SheetAction
@@ -206,7 +207,7 @@ class DictPackFragment : PaddingPreferenceFragment() {
             confirm = SheetButton("删除") {
                 lifecycleScope.launch {
                     val ok = withContext(Dispatchers.IO) { runCatching(delete).getOrDefault(false) }
-                    if (!ok) requireContext().toast("删除失败")
+                    whenAttached { if (!ok) it.toast("删除失败") }
                     if (isAdded) build()
                 }
             },
@@ -245,23 +246,28 @@ class DictPackFragment : PaddingPreferenceFragment() {
             cancel = getString(android.R.string.cancel),
             confirm = SheetButton(if (enable) "启用" else "关闭") {
                 val dialog = ProgressDialog(ctx, addon.title)
-                lifecycleScope.launch {
+                val ok = ctx.getString(android.R.string.ok)
+                val rime = viewModel.rime
+                // 编译放在应用级协程里，离开页面也会做完；结束时页面已关闭就不再弹窗
+                TrimeApplication.getInstance().coroutineScope.launch {
                     val result = runCatching {
-                        viewModel.rime.runOnReady {
+                        rime.runOnReady {
                             DictAddons.setEnabled(this, addon, enable) { text, percent ->
                                 lifecycleScope.launch(Dispatchers.Main) { dialog.update(text, percent) }
                             }
                         }
                     }
                     withContext(Dispatchers.Main) {
-                        dialog.dismiss()
-                        result.onFailure {
-                            ctx.settingsSheet(
-                                icon = "alert_circle_outline",
-                                title = "词库更新失败",
-                                message = it.message ?: it.toString(),
-                                confirm = SheetButton(getString(android.R.string.ok)),
-                            ).show()
+                        runCatching { dialog.dismiss() }
+                        result.onFailure { e ->
+                            whenAttached {
+                                it.settingsSheet(
+                                    icon = "alert_circle_outline",
+                                    title = "词库更新失败",
+                                    message = e.message ?: e.toString(),
+                                    confirm = SheetButton(ok),
+                                ).show()
+                            }
                         }
                         if (isAdded) build()
                     }
@@ -270,28 +276,38 @@ class DictPackFragment : PaddingPreferenceFragment() {
         ).show()
     }
 
+    /** 后台任务结束时页面可能已经关了，只在页面还在时弹窗 */
+    private inline fun whenAttached(block: (Context) -> Unit) {
+        val c = context
+        if (isAdded && c != null) block(c)
+    }
+
     private fun switch(name: String) {
         val ctx = requireContext()
         val dialog = ProgressDialog(ctx, PackInstaller.title(name))
-        lifecycleScope.launch {
+        val ok = ctx.getString(android.R.string.ok)
+        val rime = viewModel.rime
+        TrimeApplication.getInstance().coroutineScope.launch {
             val result = runCatching {
-                viewModel.rime.runOnReady {
+                rime.runOnReady {
                     PackInstaller.switchTo(this, name) { text, percent ->
                         lifecycleScope.launch(Dispatchers.Main) { dialog.update(text, percent) }
                     }
                 }
             }
             withContext(Dispatchers.Main) {
-                dialog.dismiss()
+                runCatching { dialog.dismiss() }
                 result
-                    .onSuccess { ctx.toast("已切换到${PackInstaller.title(name)}") }
-                    .onFailure {
-                        ctx.settingsSheet(
-                            icon = "alert_circle_outline",
-                            title = "词库切换失败",
-                            message = it.message ?: it.toString(),
-                            confirm = SheetButton(getString(android.R.string.ok)),
-                        ).show()
+                    .onSuccess { ctx.applicationContext.toast("已切换到${PackInstaller.title(name)}") }
+                    .onFailure { e ->
+                        whenAttached {
+                            it.settingsSheet(
+                                icon = "alert_circle_outline",
+                                title = "词库切换失败",
+                                message = e.message ?: e.toString(),
+                                confirm = SheetButton(ok),
+                            ).show()
+                        }
                     }
                 if (isAdded) build()
             }

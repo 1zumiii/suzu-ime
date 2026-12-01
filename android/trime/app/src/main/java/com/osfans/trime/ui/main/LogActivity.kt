@@ -6,6 +6,7 @@
 package com.osfans.trime.ui.main
 
 import android.content.ClipData
+import android.content.res.Configuration
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
@@ -48,6 +49,11 @@ class LogActivity : AppCompatActivity() {
         const val DEPLOY_FAILURE_TRACE = "deploy_failure_trace"
     }
 
+    override fun onSupportNavigateUp(): Boolean {
+        finish()
+        return true
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -64,9 +70,12 @@ class LogActivity : AppCompatActivity() {
             }
             windowInsets
         }
-        WindowCompat
-            .getInsetsController(window, window.decorView)
-            .isAppearanceLightStatusBars = false
+        // 顶栏和页面同色，状态栏图标跟着深浅色走：浅色主题用深色图标
+        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !night
+            isAppearanceLightNavigationBars = !night
+        }
 
         setContentView(binding.root)
         with(binding) {

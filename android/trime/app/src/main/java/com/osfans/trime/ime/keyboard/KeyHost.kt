@@ -50,7 +50,28 @@ class KeyPalette {
 
     private fun drawable(name: String?): Drawable? = name?.let { ColorManager.getDrawable(it) }
 
+    private data class LookKey(val back: String?, val text: String?, val functional: Boolean, val pressed: Boolean, val on: Boolean)
+
+    // 每次重绘都要取配色，ColorManager 每次返回新的 Drawable；按主题和配色方案代号缓存，换主题或方案时清空。
+    // 同一个 Drawable 会被多个按键共用，KeyCapView 在绘制前设置圆角和边界，绘制都在主线程，互不影响
+    private val looks = HashMap<LookKey, KeyLook>()
+    private var generation = -1L
+    private var scope: Any? = null
+
     fun lookFor(spec: KeySpec, pressed: Boolean, on: Boolean): KeyLook {
+        val gen = ColorManager.colorGeneration
+        val current = ColorManager.currentScope()
+        if (gen != generation || current !== scope) {
+            looks.clear()
+            generation = gen
+            scope = current
+        }
+        return looks.getOrPut(LookKey(spec.tone.back, spec.tone.text, spec.functional, pressed, on)) {
+            resolve(spec, pressed, on)
+        }
+    }
+
+    private fun resolve(spec: KeySpec, pressed: Boolean, on: Boolean): KeyLook {
         val baseBack = drawable(spec.tone.back) ?: drawable("key_back_color")
         val pressedBack = drawable("hilited_key_back_color")
         val baseText = color(spec.tone.text) { ColorManager.getColor("key_text_color") }

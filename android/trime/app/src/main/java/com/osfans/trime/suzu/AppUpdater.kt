@@ -101,8 +101,9 @@ object AppUpdater {
     suspend fun check(context: Context): Result =
         withContext(Dispatchers.IO) {
             runCatching {
-                prefs(context).edit { putLong(PREF_LAST_CHECK, System.currentTimeMillis()) }
                 val latest = fetchLatest(supportsI8mm())
+                // 只在成功拿到结果后才记检查时间，断网失败时下次打开还会重查
+                prefs(context).edit { putLong(PREF_LAST_CHECK, System.currentTimeMillis()) }
                 if (latest != null && compareVersions(latest.version, currentVersion) > 0) {
                     Result.Available(latest)
                 } else {

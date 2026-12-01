@@ -14,7 +14,7 @@ import android.graphics.PorterDuffColorFilter
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import com.mikepenz.iconics.IconicsDrawable
-import com.mikepenz.iconics.utils.sizeDp
+import com.mikepenz.iconics.utils.sizePx
 import com.osfans.trime.util.sp
 import splitties.dimensions.dp
 
@@ -160,7 +160,7 @@ class KeyCapView(
     private fun drawIcon(canvas: Canvas, label: String, size: Int, color: Int) {
         val name = label.toIconName()
         val drawable = icon.takeIf { iconName == name }
-            ?: IconicsDrawable(context, name).apply { sizeDp = size }.also {
+            ?: IconicsDrawable(context, name).apply { sizePx = size }.also {
                 icon = it
                 iconName = name
             }

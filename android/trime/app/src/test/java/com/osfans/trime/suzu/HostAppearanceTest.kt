@@ -22,14 +22,14 @@ class HostAppearanceTest : StringSpec({
             """.trimIndent()
         HostAppearance.parse(dump, "com.example.app") shouldBe false
     }
-    "只看顶部的区域" {
+    "分屏时分不清焦点应用在哪块，不给结果" {
         val dump =
             """
                 mFocusedWindow=Window{1 u0 com.example.app/.Main}
                   AppearanceRegion{ bounds=[0,1200][1080,2400]}
                   AppearanceRegion{LIGHT_STATUS_BARS bounds=[0,0][1080,1200]}
             """.trimIndent()
-        HostAppearance.parse(dump, "com.example.app") shouldBe false
+        HostAppearance.parse(dump, "com.example.app") shouldBe null
     }
     "焦点窗口不是当前应用时不给结果" {
         HostAppearance.parse(darkWeChat, "com.discord") shouldBe null

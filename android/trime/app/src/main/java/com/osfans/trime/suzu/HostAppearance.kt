@@ -62,14 +62,15 @@ object HostAppearance {
     /**
      * 从 dumpsys 输出判断 [pkg] 的深浅色。只在焦点窗口属于 [pkg] 时给结果。
      * 取顶边从 0 开始的外观区域（状态栏所在），有 LIGHT_STATUS_BARS 就是浅色应用，没有就是深色。
+     * 分屏或小窗时有多个外观区域，区域里没有包名，分不清哪块属于焦点应用，这时不给结果，改用别的信号。
      * 导航栏外观不用：键盘弹出时导航栏归输入法管。
      */
     internal fun parse(dump: String, pkg: String): Boolean? {
         val focused = focusedRegex.find(dump)?.groupValues?.get(1) ?: return null
         if (focused != pkg) return null
-        val region =
-            regionRegex.findAll(dump).firstOrNull { it.groupValues[3].toIntOrNull() == 0 }
-                ?: return null
+        val regions = regionRegex.findAll(dump).distinctBy { it.value }.toList()
+        if (regions.size != 1) return null
+        val region = regions.single().takeIf { it.groupValues[3].toIntOrNull() == 0 } ?: return null
         val flags = region.groupValues[1].split(' ', '|').filter { it.isNotBlank() }
         return "LIGHT_STATUS_BARS" !in flags
     }
