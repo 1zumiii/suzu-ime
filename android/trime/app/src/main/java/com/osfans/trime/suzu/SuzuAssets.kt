@@ -194,6 +194,8 @@ object SuzuAssets {
     }
 
     private fun writeGrammarInfo(target: File, name: String, date: String, digest: String) {
+        // 刚下载或导入的模型默认打开
+        userDir.resolve(GRAMMAR_PATCH).delete()
         runCatching {
             userDir.resolve(GRAMMAR_INFO).writeText(
                 JSONObject()
