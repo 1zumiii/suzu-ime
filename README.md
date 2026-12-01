@@ -1,147 +1,334 @@
-# suzu-ime
+# Suzu IME
+
+**让输入法理解语境，而不只是识别拼音。**
+
+Suzu 是基于 Rime 的本地 AI 拼音输入法，通过语言模型理解输入语境，优化候选词排序、补全简拼，并辅助修正选错的同音词。
+
+模型专为输入法场景设计，兼顾准确率、推理延迟与资源占用。所有推理均在设备本地完成，无需云端服务，输入内容不离开设备。
 
 <p align="center">
-  <img src="docs/preview.png" alt="Android 预览：GBoard 风格键盘、选错修正提示、光标换词、AI 重排的简拼候选" width="900"><br>
-  <sub>Android 预览：GBoard 风格布局。左：打完后面的字，工具栏提示把选错的“背”改成“被”。中：光标点到“心”上，候选栏按整句分列出同音字。右：简拼 <code>thyl</code> 按上文排出“太好用了”，<code>◇</code> 表示模型参与了这次排序。</sub>
+  <img src="docs/preview.png" alt="Suzu Android：选错修正、光标换词与 AI 简拼重排" width="900">
 </p>
 
-基于 Rime 的本地 AI 拼音输入法：包含 Android App（改版同文输入法）和 macOS、Windows 共用的推理核心，按上文重排候选、补全简拼。
+<p align="center">
+  <sub>Android 版预览：选错修正、光标换词及 AI 简拼重排。候选栏中的 ◇ 表示模型参与了本次排序。</sub>
+</p>
 
-Android 版可从 [发布页](https://github.com/1zumiii/suzu-ime/releases/latest) 下载。其他平台的配置和安装包见 [rime-suzu](https://github.com/1zumiii/rime-suzu)，模型说明与训练见 [Suzu](https://github.com/1zumiii/Suzu)。
+**[Android 下载](https://github.com/1zumiii/suzu-ime/releases/latest) · [macOS / Windows 安装](https://github.com/1zumiii/rime-suzu#安装) · [模型与训练](https://github.com/1zumiii/Suzu)**
 
-Suzu 根据光标前的文字为同音候选打分，也会补充 Rime 未给出的简拼候选。Android 默认使用 6 层的 Suzu-UER6-PG200（约 52.8 MB），桌面默认使用 12 层的 Suzu-UER12-PG100（约 98.2 MB）。PG100 的首选准确率较高，单次打分耗时约为 PG200 的两倍。三端均在本机推理，输入内容不出设备。
+## 核心功能
 
-## 效果
+### AI 输入辅助
 
-同一批固定候选只按模型分排序，首选准确率为正确答案排在第一位的题目占比：
+- **上下文重排**：结合光标前的文字为同音候选打分，优先展示更符合语境的候选词。
+- **智能简拼**：在简拼及混合输入时，根据语境补充 Rime 未给出的候选词，减少完整拼音输入的需要。
+- **个人化排序**：综合 Rime 原始排序、语言模型评分与个人输入习惯，让候选词更贴近自己的表达方式。
+- **本地推理**：使用专为输入法训练的轻量语言模型，无需联网推理。模型未加载、服务不可用或推理超时时，仍可正常输入。
 
-| 评测 | 题数 | Suzu-UER6-PG200（Android 默认） | Suzu-UER12-PG100（桌面默认） | Suzu-UER6-KD500（上一版） |
-|---|---:|---:|---:|---:|
-| 两字母简拼，每题 48 个候选 | 2,400 | 61.9% | 63.7% | 59.5% |
-| 全拼同音词，每题最多 5 个候选 | 1,293 | 93.43% | 93.50% | 92.81% |
+AI 与 Rime 原有的排序机制协同工作。关闭 AI 后，仍保留 Rime 原始排序和个人习惯。
 
-在鼠须管的 librime 中逐键输入两字母简拼题，首位门控 1.5。按帖子划分的验证集上，首选准确率如下：
+### Android 特性
 
-| 设置 | 题数 | 首选 |
-|---|---:|---:|
-| 不用模型分（同一批候选按 Rime 原名次排序） | 1,195 | 28.5% |
-| Suzu-UER6-KD500（上一版） | 1,190 | 54.0% |
-| Suzu-UER6-PG200（Android 默认） | 1,195 | **56.4%** |
-| Suzu-UER12-PG100（桌面默认） | 1,190 | **58.2%** |
+Android 版基于同文输入法（Trime）开发，在共用的 AI 推理核心之外，提供独立的键盘交互、输入辅助及管理功能。
 
-三个模型的验证集按同一规则划分，题数略有差别，不是逐题配对。评测条件见模型卡：[PG200](https://huggingface.co/IzumiThe3rd/Suzu-UER6-PG200)、[PG100](https://huggingface.co/IzumiThe3rd/Suzu-UER12-PG100)。
-
-延迟与内存：
-
-| 平台 | 条件 | Suzu-UER6-PG200 | Suzu-UER12-PG100 |
-|---|---|---|---|
-| Android | ASUS Zenfone 10，守护进程 2 线程，每组 10 个候选 | 打分加生成的 P99 约 20 ms，与 KD500 相差 1 ms 以内，常驻内存约 150 MiB | 约慢一倍，连续输入时约 12% 的请求超过 45 ms 时限，常驻内存约 282 MiB |
-| Windows | 桌面 4 线程，每题 10 个候选 | 上文已缓存时 P50 / P99 为 5.6 / 7.7 ms，现场解码上文时为 9.6 / 22.7 ms | 上文已缓存时 10.5 / 14.4 ms，现场解码上文时为 19.0 / 46.2 ms |
-
-推理请求设有等待时限，超时后当次输入继续使用已有候选。各平台的按键仿真见 [技术报告](docs/technical-report.md)。
-
-Android 真实使用中的打分耗时（同一台 ASUS Zenfone 10，取自守护进程的统计）：
-
-| | 旧核心 | 新核心，优化前 | 新核心，优化后 |
-|---|---:|---:|---:|
-| 中位数 | 17～30 ms | 8.5 ms | 6.6 ms |
-| p99 | 未统计 | 35.9 ms | 31.1 ms |
-| 最大 | 105 ms | 62.6 ms | 41.4 ms |
-
-优化后一段用的是 KD500，其余两段是 Suzu 字符级模型。各段的条件和优化内容见 [技术报告：Android 真实使用对比](docs/technical-report.md#android-真实使用对比)。
-
-## 功能
-
-- 重排：按上文为同一拼音的候选打分，调整顺序。
-- 候选生成：简拼和混合输入时，从词典中按上文筛选 Rime 未给出的词，补充到候选窗。
-- 统一排序：总分 = Rime 名次先验 + 上文权重 × 模型分 + 个人习惯。关闭 AI 时上文权重为 0，其余项保持不变。
-- 个人习惯：最近使用、词对和纠错记忆均只保存在本机。
-- 选错修正（Android）：停顿后检查句中刚选过的词。换成同页的同音候选后整句更通顺时，工具栏提示“A → B”，点按才替换。光标点到文字上时，候选栏列出可替换的同音候选，点选后只替换对应片段。
-- 输入事件流：默认关闭，开启后在本机记录选词、上屏与删除，用于校准参数。
-- 设置与状态（Android）：“设置 → AI 与输入辅助”可单独开关以上各项，默认全部开启。功能状态页显示 AI 服务、排序方式和各类记录的状态。
-- 键盘配色（Android）：“虚拟键盘”可开启“跟随应用深浅色”。Android 14 及以上若能取得当前输入框的文字颜色，键盘会据此切换深浅色。
-- 词库管理（Android）：在线名录提供词库包和附加词库。口语句式可补充“解没解决”一类正反问候选。
-- 设置备份（Android）：“配置与迁移”可导出和导入应用设置，也可导出包含词库与模型的 Rime 数据 ZIP。
-
-## 平台
-
-三端共用 `core/` 里的同一份推理与调度代码。没有模型文件时不重排，输入不受影响。
-
-| 平台 | 前端 | 运行方式 |
-|---|---|---|
-| macOS | 鼠须管 | 进程内加载 `rime_llm.so` |
-| Windows | 小狼毫 0.17 | 进程内加载 `rime_llm.dll` |
-| Android | 改版同文输入法（Trime） | 常驻守护进程 `rimellmd`，须经 adb 或 Shizuku 启动 |
+- **选错修正**：在输入停顿后结合整句语境检查刚选过的词，发现更合适的同音候选时主动提供修正建议，经确认后才替换。
+- **光标换词**：将光标移至已输入的文字，候选栏会根据整句语境提供同音替换候选，无需删除并重新输入整段文字。
+- **应用内推理**：AI 推理在应用自己的独立进程中运行，随输入法自动启动，无需 Shizuku 或 adb。
+- **动态配色**：支持跟随系统或当前应用切换深浅色配色。跟随应用配色需要 Android 14 及以上，并取决于应用提供的外观信息。
+- **模型与词库管理**：在应用内下载、切换和管理语言模型、语法模型、词库包及附加词库。
+- **口语输入**：通过扩展词库补充“解没解决”等常见口语句式。
+- **配置与迁移**：支持备份与恢复应用设置、用户词典及 Rime 数据，也可将词库与模型一同导出。
+- **AI 功能管理**：独立控制各项 AI 输入辅助功能，查看服务状态、排序方式及相关记录。
 
 ## 快速开始
 
-### macOS 与 Windows
-
-安装整套输入法（配置、词库、模型和推理核心）请用 [rime-suzu](https://github.com/1zumiii/rime-suzu#安装) 的一行安装命令，无需自己编译。
-
 ### Android
 
-从 [发布页](https://github.com/1zumiii/suzu-ime/releases/latest) 下载 APK，支持 arm64、Android 11 及以上。
+支持 arm64 设备，Android 11 及以上。
 
-1. 安装后按引导启用并选择输入法，这时已经可以正常打字。
-2. 在引导页或“设置 → 模型”下载打分模型，列表从新到旧排列，默认选最新的模型。
-3. 安装并启动 [Shizuku](https://shizuku.rikka.app/)，再点工具栏的 AI 徽标启动 AI 服务。手机重启后要先启动 Shizuku，再启动 AI 服务。
+1. 从 [Releases](https://github.com/1zumiii/suzu-ime/releases/latest) 下载并安装 APK。
+2. 按引导启用并选择 Suzu 输入法，此时即可正常输入。
+3. 在引导页或“设置 → 模型”中下载语言模型。
+4. 下载完成后，AI 服务随输入法自动启动。键盘工具栏中的 AI 徽标为红色时，点击即可重新启动。
 
-词库在“设置 → 词库”中切换，详见 [Android 说明](android/README.md)。
+模型下载和 AI 服务均为可选项，不启用 AI 也可正常使用输入法。
 
-Android 应用名为 `suzu-ime`，包名为 `izumiii.suzu.ime`。从旧版 Suzu 升级时，先覆盖安装 v0.5.2 过渡版，再安装并打开新版迁移。应用设置、用户词典和已下载的词库与模型均可保留。[迁移步骤](android/README.md#从旧包名迁移)
+AI 推理默认在应用内运行，手机重启后无需手动启动。也可在“设置 → 模型 → 推理方式”中改用 Shizuku 守护进程。词库可在“设置 → 词库”中管理。
 
-### 手动安装推理核心
+更多信息见 [Android 使用与技术说明](android/README.md)。
 
-已有自己的 Rime 配置，或想自己编译时，按以下步骤安装：
+#### 从旧版迁移
 
-1. 下载 [Suzu-UER6-PG200](https://huggingface.co/IzumiThe3rd/Suzu-UER6-PG200) 或 [Suzu-UER12-PG100](https://huggingface.co/IzumiThe3rd/Suzu-UER12-PG100) 的 GGUF 权重和配套词表，分别保存为 `suzu.gguf` 和 `suzu.vocab.txt`。两个文件要成对使用，换模型时一起替换。
-2. 按平台安装推理核心：
-   - macOS：`macos/install_llm.sh core/build/rime_llm.so suzu.gguf suzu.vocab.txt`，详见 [macos/README.md](macos/README.md)
-   - Windows：见 [windows/README.md](windows/README.md)
-3. 核心的构建与接口见 [core/README.md](core/README.md)。
+当前 Android 应用名为 `suzu-ime`，包名为 `izumiii.suzu.ime`。
 
-### 接入已有的 Rime 配置
+从旧包名的 Suzu 迁移时，请先覆盖安装 v0.5.2 过渡版，再安装并打开新版进行迁移。应用设置、用户词典及已下载的词库与模型均可保留。
 
-先按上一节装好推理核心、权重和词表，再接入方案。将 `rime/lua/` 下的 Lua 文件放入 Rime 用户目录的 `lua/`，将 `rime/suzu_ime.yaml` 放入用户目录，再在目标方案的 `<方案名>.custom.yaml` 中添加：
+详见 [迁移步骤](android/README.md#从旧包名迁移)。
+
+### macOS 与 Windows
+
+桌面端可通过 [rime-suzu](https://github.com/1zumiii/rime-suzu#安装) 提供的一行安装命令安装完整输入方案，包含 Rime 配置、词库、语言模型及推理核心，无需自行编译。
+
+已有自己的 Rime 配置时，也可以仅安装推理核心，将 AI 输入辅助接入现有拼音方案，详见下文“接入已有 Rime 方案”。
+
+## 效果与性能
+
+Suzu 使用专为拼音候选排序训练的语言模型，在有限的计算资源下尽可能提高候选首选准确率。
+
+当前提供两款默认模型：
+
+| 模型 | 层数 | 权重大小 | 默认平台 |
+|---|---:|---:|---|
+| [Suzu-UER6-PG200](https://huggingface.co/IzumiThe3rd/Suzu-UER6-PG200) | 6 | 52.8 MB | Android |
+| [Suzu-UER12-PG100](https://huggingface.co/IzumiThe3rd/Suzu-UER12-PG100) | 12 | 98.2 MB | macOS、Windows |
+
+PG200 更侧重推理效率，适合移动设备。PG100 具有更高的首选准确率，单次打分耗时约为 PG200 的两倍。
+
+### 实际输入链路评测
+
+在 macOS 鼠须管的 librime 中逐键输入两字母简拼，比较启用模型前后的首选准确率。
+
+首选准确率指正确答案排在候选栏第一位的题目占比。
+
+| 排序方式 | 题数 | 首选准确率 |
+|---|---:|---:|
+| Rime 原始排序 | 1,195 | 28.5% |
+| Suzu-UER6-KD500（上一版） | 1,190 | 54.0% |
+| Suzu-UER6-PG200 | 1,195 | **56.4%** |
+| Suzu-UER12-PG100 | 1,190 | **58.2%** |
+
+评测使用按帖子划分的验证集，首位门控为 1.5。Rime 原始排序使用相同候选集的原始名次，不计入模型评分。
+
+各模型的验证集按相同规则划分，但题目数量略有差异，并非逐题配对。
+
+### 固定候选集评测
+
+在相同的固定候选集上，仅使用模型评分排序，以评估模型自身的候选区分能力。
+
+| 评测 | 题数 | KD500 | PG200 | PG100 |
+|---|---:|---:|---:|---:|
+| 两字母简拼，每题 48 个候选 | 2,400 | 59.5% | 61.9% | **63.7%** |
+| 全拼同音词，每题最多 5 个候选 | 1,293 | 92.81% | 93.43% | **93.50%** |
+
+完整评测条件及模型说明见 [PG200 模型卡](https://huggingface.co/IzumiThe3rd/Suzu-UER6-PG200) 和 [PG100 模型卡](https://huggingface.co/IzumiThe3rd/Suzu-UER12-PG100)。
+
+### 推理延迟与内存
+
+**Android**
+
+测试设备：ASUS Zenfone 10，推理进程使用 2 线程，每组 10 个候选。
+
+| 指标 | PG200 | PG100 |
+|---|---|---|
+| 推理延迟 | 打分与候选生成 P99 约 20 ms | 约为 PG200 的两倍 |
+| 常驻内存 | 约 150 MiB | 约 282 MiB |
+
+PG200 的打分与生成耗时相比上一版 KD500 相差不超过 1 ms。PG100 在连续输入时约有 12% 的请求超过 45 ms 时限，因此 Android 默认使用 PG200。
+
+应用内推理与 Shizuku 守护进程的打分耗时基本一致：同一设备上两者的中位耗时相同，较慢请求相差 1～2 ms。
+
+**Windows**
+
+测试条件：桌面 CPU，4 线程，每组 10 个候选。
+
+| 推理条件 | PG200 P50 / P99 | PG100 P50 / P99 |
+|---|---:|---:|
+| 上文已缓存 | 5.6 / 7.7 ms | 10.5 / 14.4 ms |
+| 现场解码上文 | 9.6 / 22.7 ms | 19.0 / 46.2 ms |
+
+推理请求设有等待时限，超时后当次输入继续使用已有候选，避免长时间阻塞键盘响应。
+
+各平台的完整按键仿真、内存测量及测试条件见 [技术报告](docs/technical-report.md)。
+
+### 推理核心优化
+
+以下为同一台 ASUS Zenfone 10 在不同阶段真实使用时记录的打分耗时。
+
+| 指标 | 旧核心 | 新核心（优化前） | 新核心（优化后） |
+|---|---:|---:|---:|
+| P50 | 17～30 ms | 8.5 ms | 6.6 ms |
+| P99 | 未统计 | 35.9 ms | 31.1 ms |
+| 最大值 | 105 ms | 62.6 ms | 41.4 ms |
+
+优化后的记录使用 KD500，其余两组使用 Suzu 字符级模型。由于模型及运行条件存在差异，以上数据仅用于展示各阶段的实际使用表现。
+
+完整测试条件及优化内容见 [Android 真实使用对比](docs/technical-report.md#android-真实使用对比)。
+
+## 隐私
+
+Suzu 将输入数据的处理与语言模型推理保留在设备本地。
+
+- **本地推理**：候选排序、候选生成及 AI 输入辅助不依赖云端推理服务。
+- **本地个人化**：最近使用、词对及纠错记忆仅保存在本机。
+- **敏感输入保护**：Android 版在密码框及无痕模式下不读取输入框上文，也不执行选错修正。
+- **可选输入记录**：输入事件流默认关闭。启用后，选词、上屏及删除等记录仅保存在本机，用于参数校准。
+- **个人训练数据**：用于个人化微调的语料及权重不包含在公开发布的模型中。公开模型仅使用公开语料训练。
+
+模型、词库等资源的在线下载与本地推理相互独立。
+
+Android AI 服务通过本地回环地址与输入法通信，并使用令牌认证。
+
+个人化语料的记录方式、存储内容及清除方法见 [个人化说明](docs/personalization.md)。
+
+## 推理核心与平台支持
+
+Android、macOS 和 Windows 共用 `core/` 中的推理及调度代码，并通过统一的 Lua 接口接入 Rime。
+
+| 平台 | 输入法前端 | 运行方式 |
+|---|---|---|
+| Android | 改版同文输入法（Trime） | 默认在应用内的独立推理进程中运行，也可改用 Shizuku 或 adb 启动的守护进程 `rimellmd` |
+| macOS | 鼠须管 | 进程内加载 `rime_llm.so` |
+| Windows | 小狼毫 0.17 | 进程内加载 `rime_llm.dll` |
+
+桌面端直接在输入法进程中运行推理核心。Android 版将推理放在独立进程中，输入法侧仅保留轻量客户端。推理进程退出后由系统重建，期间仍可正常输入。
+
+没有模型文件或 AI 服务不可用时，输入法仍可使用原有候选完成输入。
+
+### 排序机制
+
+Suzu 将语言模型作为 Rime 原有排序机制的补充，同时保留用户输入习惯。
+
+统一排序由以下三部分组成：
+
+```text
+总分 = Rime 名次先验 + 上文权重 × 模型分 + 个人习惯
+```
+
+关闭 AI 时，上文权重设为 0，其余排序项保持不变。
+
+候选生成与重排共用排序机制，使 Rime 原有候选和模型补充的候选能够在同一候选栏中排序。
+
+推理核心的架构、调度机制、缓存策略及接口设计见 [推理核心设计说明](docs/design/core-design.md)。
+
+## 接入已有 Rime 方案
+
+Suzu 的推理核心不绑定特定拼音方案，可通过 Lua 和方案补丁接入已有的 Rime 配置。
+
+如果已经通过 rime-suzu 安装完整输入方案，无需重复执行以下步骤。
+
+### 1. 安装推理核心
+
+下载以下任一模型的 GGUF 权重及配套词表：
+
+- [Suzu-UER6-PG200](https://huggingface.co/IzumiThe3rd/Suzu-UER6-PG200)
+- [Suzu-UER12-PG100](https://huggingface.co/IzumiThe3rd/Suzu-UER12-PG100)
+
+将权重及词表分别保存为：
+
+```text
+suzu.gguf
+suzu.vocab.txt
+```
+
+**模型权重与词表必须成对使用，更换模型时需同时替换两个文件。**
+
+macOS 安装命令：
+
+```bash
+macos/install_llm.sh core/build/rime_llm.so suzu.gguf suzu.vocab.txt
+```
+
+各平台的安装及构建说明：
+
+- [macOS](macos/README.md)
+- [Windows](windows/README.md)
+- [Android](android/README.md)
+- [推理核心构建与接口](core/README.md)
+
+### 2. 接入拼音方案
+
+将 `rime/lua/` 中的 Lua 文件复制至 Rime 用户目录下的 `lua/`，再将 `rime/suzu_ime.yaml` 复制至 Rime 用户目录。
+
+在目标方案的 `<方案名>.custom.yaml` 中添加：
 
 ```yaml
 patch:
   __include: suzu_ime:/patch
 ```
 
-重新部署后，方案即接入处理器、过滤器、AI 开关和快捷键（Control+Shift+5）。引用须放在 `patch` 下，并使用 `__include`。若使用 `__patch`，会替换方案原有的整个处理器与过滤器列表。若写在文件顶层，则不生效。
+重新部署后，即可接入 Suzu 的处理器、过滤器、AI 开关及快捷键 `Control+Shift+5`。
 
-Lua 从 2 个字母起重排，每组打分 10 个候选，统一排序的名次先验系数为 0.05。开启候选生成时，把每组放大到 20 或 30 个候选，Suzu-2.4 在 1,600 道两字母简拼题上的首选没有变化（34.7%、34.6%、34.6%），手机上每多一个候选约多 0.5 ms，所以保持 10 个。Suzu-UER 系列的首位门控默认值为 1.5。继续使用 Suzu-2.4 时，可在同一个 `patch` 下将 `llm_rerank/unified/top_gate` 设为 2.5。其他配置键见 `rime/lua/ai_rerank_filter.lua` 和 `rank_unified.lua`。
+引用必须位于 `patch` 下，并使用 `__include`。
 
-## 文档
+使用 `__patch` 会替换方案原有的整个处理器及过滤器列表。将引用写在文件顶层则不会生效。
+
+### 3. 排序参数
+
+默认配置：
+
+| 参数 | 默认值 |
+|---|---:|
+| 开始重排的拼音字母数 | 2 |
+| 每组打分候选数 | 10 |
+| Rime 名次先验系数 | 0.05 |
+| Suzu-UER 系列首位门控 | 1.5 |
+
+每组候选数默认为 10，以控制推理延迟。
+
+早期使用 Suzu-2.4 的测试中，开启候选生成后，将每组候选数设为 10、20 和 30，在 1,600 道两字母简拼题上的首选准确率分别为 34.7%、34.6% 和 34.6%。手机上每增加一个候选，推理耗时约增加 0.5 ms。
+
+继续使用 Suzu-2.4 时，可将首位门控设为 2.5：
+
+```yaml
+patch:
+  __include: suzu_ime:/patch
+  llm_rerank/unified/top_gate: 2.5
+```
+
+其他配置参数见 `rime/lua/ai_rerank_filter.lua` 和 `rime/lua/rank_unified.lua`。
+
+## 技术文档
 
 | 文档 | 内容 |
 |---|---|
-| [技术报告](docs/technical-report.md) | 各平台延迟与内存、候选生成对照、未验证项目 |
-| [设计说明](docs/design/core-design.md) | 推理核心的结构与取舍 |
-| [测量报告](docs/design/core-measurements.md) | 新旧核心对照、优化分项与故障注入 |
-| [个人化](docs/personalization.md) | 个人习惯的记录与使用 |
-| [多模型](docs/multi-model.md) | 多模型设计草案 |
+| [技术报告](docs/technical-report.md) | 各平台推理延迟、内存占用、候选生成评测及未验证项目 |
+| [推理核心设计](docs/design/core-design.md) | 核心架构、调度机制及设计取舍 |
+| [推理核心测量](docs/design/core-measurements.md) | 新旧核心对照、各项优化的测量结果及故障注入测试 |
+| [个人化](docs/personalization.md) | 个人输入习惯、语料记录与模型微调 |
+| [多模型设计](docs/multi-model.md) | 多模型支持的设计草案 |
+| [Android](android/README.md) | Android 前端、应用内推理服务、守护进程、部署与构建 |
+| [macOS](macos/README.md) | macOS 推理核心的安装与部署 |
+| [Windows](windows/README.md) | Windows 推理核心的安装与部署 |
+| [推理核心](core/README.md) | 推理核心的构建与接口 |
 
-## 目录
+## 仓库结构
 
-| 路径 | 内容 |
+| 目录 | 内容 |
 |---|---|
-| `core/` | 推理核心：推理层、调度层、Lua 模块、守护进程与客户端 |
-| `rime/lua/` | Rime 的 Lua 过滤器与处理器 |
-| `rime/suzu_ime.yaml` | 方案补丁：把上述组件接到任意拼音方案上 |
-| `android/` | 改版 Trime 源码、APK 构建脚本、守护进程部署脚本 |
-| `macos/`、`windows/` | 各平台的安装、部署与回滚脚本 |
-| `tests/` | 全部测试，`tests/run_all.sh` 一键运行 |
-| `tools/` | 按键仿真、选词语料分析、离线回放、链路审计、基准 |
+| `core/` | 推理层、调度层、Lua 模块、守护进程、应用内推理入口及客户端 |
+| `android/` | Android 前端源码、APK 构建及守护进程部署脚本 |
+| `macos/` | macOS 安装、部署及回滚脚本 |
+| `windows/` | Windows 安装、部署及回滚脚本 |
+| `rime/lua/` | Rime Lua 处理器及过滤器 |
+| `rime/suzu_ime.yaml` | AI 输入辅助的 Rime 方案补丁 |
+| `docs/` | 技术报告、设计说明及测量结果 |
+| `tests/` | 测试用例，可通过 `tests/run_all.sh` 一键运行 |
+| `tools/` | 按键仿真、语料分析、离线回放、链路审计及性能基准工具 |
 
 ## 相关仓库
 
-- 模型与训练：[Suzu](https://github.com/1zumiii/Suzu)。
-- 配置与词库包：[rime-suzu](https://github.com/1zumiii/rime-suzu)，其中的重排 Lua 由本仓库的 `rime/lua/` 同步而来。
-- 原项目：本项目起步于 [rime-llm-rerank](https://github.com/zhanghaozhecn/rime-llm-rerank)，推理核心已重写，Windows 的光标上文读取和部分 Lua 仍取自该项目。Android 前端硬分叉自 [osfans/trime](https://github.com/osfans/trime)。署名见 [NOTICE.md](NOTICE.md)。
+Suzu 由三个仓库组成，分别维护输入法与推理核心、输入方案与词库，以及语言模型。
 
-## 许可
+| 仓库 | 内容 |
+|---|---|
+| **[suzu-ime](https://github.com/1zumiii/suzu-ime)** | Android 输入法、跨平台推理核心及 Rime 集成 |
+| [rime-suzu](https://github.com/1zumiii/rime-suzu) | Rime 输入方案、词库及桌面端安装包 |
+| [Suzu](https://github.com/1zumiii/Suzu) | 语言模型、训练代码及模型评测 |
 
-代码按 GPL-3.0 许可（[LICENSE](LICENSE)）。模型权重的许可见 Suzu 仓库。
+rime-suzu 中的 AI 重排 Lua 由本仓库的 `rime/lua/` 同步维护。
+
+## 致谢
+
+Suzu 最初基于 [rime-llm-rerank](https://github.com/zhanghaozhecn/rime-llm-rerank) 开发。目前推理核心已重写，Windows 光标上文读取及部分 Lua 代码仍源自该项目。
+
+Android 前端独立分叉自 [Trime（同文输入法）](https://github.com/osfans/trime)。
+
+感谢 Rime、同文输入法及相关开源项目的开发者与贡献者。
+
+完整署名及来源说明见 [NOTICE.md](NOTICE.md)。
+
+## 许可证
+
+本仓库代码采用 [GPL-3.0](LICENSE) 许可证。
+
+语言模型权重的许可证见 [Suzu](https://github.com/1zumiii/Suzu) 仓库及对应模型卡。

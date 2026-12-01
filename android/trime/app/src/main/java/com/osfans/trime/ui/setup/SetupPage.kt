@@ -17,6 +17,8 @@ import com.osfans.trime.suzu.AiDaemonLauncher
 import com.osfans.trime.suzu.SuzuAsset
 import com.osfans.trime.suzu.SuzuAssets
 import com.osfans.trime.suzu.SuzuModel
+import com.osfans.trime.suzu.ai.AiBackends
+import com.osfans.trime.suzu.ai.AppAiConnection
 import com.osfans.trime.data.base.DataManager
 import com.osfans.trime.util.InputMethodUtils
 import com.osfans.trime.util.appContext
@@ -71,6 +73,7 @@ enum class SetupPage(val required: Boolean) {
         Grammar -> context.getString(R.string.suzu_setup_grammar_hint, SuzuAsset.Grammar.sizeMb) + stateText(context, SuzuAsset.Grammar)
         Ai -> when {
             !SuzuAssets.isInstalled(SuzuAsset.Model) -> context.getString(R.string.suzu_setup_ai_needs_model)
+            AiBackends.current(context).isAppService -> context.getString(R.string.suzu_setup_ai_app)
             else -> when (AiDaemonLauncher.availability()) {
                 AiDaemonLauncher.Availability.READY -> context.getString(R.string.suzu_setup_ai_ready)
                 AiDaemonLauncher.Availability.NEEDS_PERMISSION -> context.getString(R.string.suzu_setup_ai_permission)
@@ -89,7 +92,7 @@ enum class SetupPage(val required: Boolean) {
         Enable -> context.getText(R.string.setup__enable_ime)
         Select -> context.getText(R.string.setup__select_ime)
         Model, Grammar -> context.getText(if (SuzuAssets.state(asset!!) is SuzuAssets.State.Downloading) R.string.suzu_cancel_download else R.string.suzu_download)
-        Ai -> when (AiDaemonLauncher.availability()) {
+        Ai -> if (AiBackends.current(context).isAppService) context.getText(R.string.suzu_start_ai) else when (AiDaemonLauncher.availability()) {
             AiDaemonLauncher.Availability.READY -> context.getText(R.string.suzu_start_ai)
             AiDaemonLauncher.Availability.NEEDS_PERMISSION -> context.getText(R.string.suzu_grant_permission)
             AiDaemonLauncher.Availability.SHIZUKU_NOT_RUNNING -> context.getText(R.string.suzu_open_shizuku)
@@ -117,7 +120,7 @@ enum class SetupPage(val required: Boolean) {
                     SuzuAssets.start(downloadAsset, model)
                 }
             }
-            Ai -> when (AiDaemonLauncher.availability()) {
+            Ai -> if (AiBackends.current(activity).isAppService) startAi(activity) else when (AiDaemonLauncher.availability()) {
                 AiDaemonLauncher.Availability.READY -> startAi(activity)
                 AiDaemonLauncher.Availability.NEEDS_PERMISSION -> AiDaemonLauncher.requestPermission { startAi(activity) }
                 AiDaemonLauncher.Availability.SHIZUKU_NOT_RUNNING -> openShizuku(activity)
@@ -128,6 +131,15 @@ enum class SetupPage(val required: Boolean) {
     private fun startAi(activity: FragmentActivity) {
         // 用户在引导里主动选择了启动，把 AI 开关记为开启（没有这个文件时守护进程也默认开启，这里写明确的选择）
         DataManager.userDataDir.resolve("ai_enabled.state").writeText("1")
+        val backend = AiBackends.current(activity)
+        if (backend.isAppService) {
+            AiBackends.switchTo(activity, backend) { message ->
+                aiStarted = AppAiConnection.readyPid > 0
+                Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
+                (activity as? SetupActivity)?.refreshCurrentFragment()
+            }
+            return
+        }
         AiDaemonLauncher.start(activity) { result ->
             // 启动失败不能标成完成：说明原因，这一步保持未完成，用户可以重试或跳过
             if (result is AiDaemonLauncher.Result.Failed) {

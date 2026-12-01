@@ -13,6 +13,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceCategory
 import androidx.preference.SwitchPreferenceCompat
 import com.osfans.trime.suzu.SuzuFeatures.AiBlock
+import com.osfans.trime.suzu.ai.AiBackends
+import com.osfans.trime.suzu.ai.AppAiConnection
 import com.osfans.trime.suzu.SuzuFeatures.Feature
 import com.osfans.trime.ui.common.PaddingPreferenceFragment
 import com.osfans.trime.ui.main.MainViewModel
@@ -177,7 +179,19 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
     private fun startDaemon() {
         SuzuFeatures.saveAiChoice(true)
         await(true, START_MS)
-        AiDaemonLauncher.start(requireContext().applicationContext) { r ->
+        val app = requireContext().applicationContext
+        val backend = AiBackends.current(app)
+        if (backend.isAppService) {
+            AiBackends.switchTo(app, backend) { msg ->
+                if (AppAiConnection.readyPid <= 0) {
+                    aiTarget = null
+                    context?.toast(msg)
+                }
+                if (isAdded) refresh()
+            }
+            return
+        }
+        AiDaemonLauncher.start(app) { r ->
             if (r is AiDaemonLauncher.Result.Failed) {
                 aiTarget = null
                 context?.toast(r.reason)

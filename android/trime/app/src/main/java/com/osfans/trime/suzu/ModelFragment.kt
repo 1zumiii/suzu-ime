@@ -6,14 +6,18 @@
 package com.osfans.trime.suzu
 
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
 import com.osfans.trime.R
 import androidx.preference.Preference
+import com.osfans.trime.suzu.ai.AiBackend
+import com.osfans.trime.suzu.ai.AiBackends
 import com.osfans.trime.ui.common.PaddingPreferenceFragment
 import com.osfans.trime.ui.common.SheetAction
 import com.osfans.trime.ui.common.SheetOption
+import com.osfans.trime.ui.common.radioSheet
 import com.osfans.trime.ui.common.actionSheet
 import com.osfans.trime.ui.common.choiceSheet
 import com.osfans.trime.ui.common.mdiIcon
@@ -56,6 +60,19 @@ class ModelFragment : PaddingPreferenceFragment() {
         val ctx = requireContext()
         preferenceScreen = preferenceManager.createPreferenceScreen(ctx).apply {
             card = ModelCardPreference(ctx) { onModelCardClick() }.also(::addPreference)
+            addCategory("AI 推理") {
+                addPreference(
+                    Preference(ctx).apply {
+                        title = "推理方式"
+                        summary = AiBackends.current(ctx).title
+                        mdiIcon("chip")
+                        setOnPreferenceClickListener {
+                            chooseBackend()
+                            true
+                        }
+                    },
+                )
+            }
             addCategory("语法模型") {
                 grammarPref = AssetPreference(ctx).apply {
                     title = "万象语法模型"
@@ -123,6 +140,23 @@ class ModelFragment : PaddingPreferenceFragment() {
         storagePref?.summary = SuzuAsset.entries.count(SuzuAssets::isInstalled).let { n ->
             val base = if (n == 0) "还没有下载模型" else "$n 个模型"
             if (partial > 0) "$base，$partial 项未下载完" else base
+        }
+    }
+
+    /** 在应用内推理与 Shizuku 守护进程之间切换，不需要重装。选当前这一项等于重启推理服务 */
+    private fun chooseBackend() {
+        val ctx = requireContext()
+        val all = AiBackend.entries
+        ctx.radioSheet(
+            icon = "chip",
+            title = "AI 推理方式",
+            options = all.map { SheetOption(it.title, it.summary, it.badge) },
+            selected = all.indexOf(AiBackends.current(ctx)),
+        ) { which ->
+            AiBackends.switchTo(ctx, all[which]) { msg ->
+                Toast.makeText(ctx.applicationContext, msg, Toast.LENGTH_LONG).show()
+                if (isAdded) build()
+            }
         }
     }
 

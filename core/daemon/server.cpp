@@ -175,7 +175,7 @@ struct Worker {
             } else if (op == 'H') {
                 if (f.size() >= 2 && token_ok(f[1])) {
                     authed = true;
-                    reply = {"OK", std::to_string((int)getpid()), ipc::kVersion};
+                    reply = {"OK", std::to_string((int)getpid()), ipc::kVersion, opt.embedded ? "app" : "shell"};
                 } else {
                     ipc::send_frame(fd, {"ERR", "auth"}, 1000);
                     break;
@@ -223,6 +223,8 @@ struct Worker {
                     if (i) j += ",";
                     j += "\"" + std::string(ipc::kClientCounterNames[i]) + "\":" + std::to_string(atoll(f[i + 1].c_str()));
                 }
+                if (f.size() > ipc::kClientCounterCount + 1)
+                    j += ",\"pid\":" + std::to_string(atoll(f[ipc::kClientCounterCount + 1].c_str()));
                 j += "}";
                 std::lock_guard<std::mutex> lk(st.client_mu);
                 st.client_report = j;
@@ -279,6 +281,27 @@ std::string make_token() {
     return t;
 }
 
+// 监听 127.0.0.1:port，失败返回 -1（errno 保留）
+int listen_loopback(int port) {
+    int lfd = socket(AF_INET, SOCK_STREAM, 0);   // SOCK_CLOEXEC 与 accept4 在 macOS 上没有，统一用 fcntl 设置
+    if (lfd < 0) return -1;
+    fcntl(lfd, F_SETFD, FD_CLOEXEC);
+    int one = 1;
+    setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons((uint16_t)port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(lfd, (struct sockaddr *)&a, sizeof a) != 0 || listen(lfd, 8) != 0) {
+        int e = errno;
+        close(lfd);
+        errno = e;
+        return -1;
+    }
+    return lfd;
+}
+
 std::string guess_vocab(const std::string & model) {
     if (model.size() > 5 && model.compare(model.size() - 5, 5, ".gguf") == 0) {
         std::string v = model.substr(0, model.size() - 5) + ".vocab.txt";
@@ -290,12 +313,14 @@ std::string guess_vocab(const std::string & model) {
 }  // namespace
 
 int run_worker(const Options & opt) {
-    signal(SIGPIPE, SIG_IGN);
-    struct sigaction sa;
-    memset(&sa, 0, sizeof sa);
-    sa.sa_handler = on_term;
-    sigaction(SIGTERM, &sa, nullptr);
-    sigaction(SIGINT, &sa, nullptr);
+    signal(SIGPIPE, SIG_IGN);   // 嵌入方式也要：对端断开时 send 不能杀掉宿主进程
+    if (!opt.embedded) {
+        struct sigaction sa;
+        memset(&sa, 0, sizeof sa);
+        sa.sa_handler = on_term;
+        sigaction(SIGTERM, &sa, nullptr);
+        sigaction(SIGINT, &sa, nullptr);
+    }
     mkdir(opt.log_dir.c_str(), 0775);
     log_set_dir(opt.log_dir);
 
@@ -327,21 +352,28 @@ int run_worker(const Options & opt) {
     if (c.vocab_path.empty()) log_event("no student vocab: reranking stays off (only Suzu models are supported)");
 
     w.token = make_token();
-    write_file_atomic(token_path(opt), w.token, 0660);
-
-    int lfd = socket(AF_INET, SOCK_STREAM, 0);   // SOCK_CLOEXEC 与 accept4 在 macOS 上没有，统一用 fcntl 设置
-    if (lfd >= 0) fcntl(lfd, F_SETFD, FD_CLOEXEC);
-    int one = 1;
-    setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-    struct sockaddr_in a;
-    memset(&a, 0, sizeof a);
-    a.sin_family = AF_INET;
-    a.sin_port = htons((uint16_t)opt.port);
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (bind(lfd, (struct sockaddr *)&a, sizeof a) != 0 || listen(lfd, 8) != 0) {
-        fprintf(stderr, "bind/listen 127.0.0.1:%d failed: %s\n", opt.port, strerror(errno));
+    int lfd = listen_loopback(opt.port);
+    if (lfd < 0 && opt.embedded) {
+        log_event("bind/listen 127.0.0.1:%d failed (%s); retrying every 2s", opt.port, strerror(errno));
+        while (lfd < 0 && !g_stop.load()) {
+            usleep(2000 * 1000);
+            lfd = listen_loopback(opt.port);
+        }
+        if (lfd >= 0) log_event("port %d is free now", opt.port);
+    }
+    if (lfd < 0) {
+        int error = errno;
+        fprintf(stderr, "bind/listen 127.0.0.1:%d failed: %s\n", opt.port, strerror(error));
         log_event("bind/listen 127.0.0.1:%d failed", opt.port);
-        return 2;
+        return opt.child && error == EADDRINUSE ? kPortOccupiedExit : 2;
+    }
+    // 只有持有监听端口的宿主可以发布令牌，两种切换方向遵守同一顺序。
+    if (!opt.rime_dir.empty() && !write_file_atomic(token_path(opt), w.token, 0660)) {
+        log_event("cannot publish worker token");
+        if (opt.embedded) {
+            close(lfd);
+            return 2;
+        }
     }
     log_event("listening on 127.0.0.1:%d threads=%d idle=%ds restarts=%d last_exit=%s", opt.port, opt.threads,
               opt.idle_sec, opt.restarts, opt.last_exit.c_str());

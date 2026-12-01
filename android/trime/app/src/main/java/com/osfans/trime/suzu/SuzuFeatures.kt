@@ -9,6 +9,7 @@ import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import com.osfans.trime.core.RimeApi
 import com.osfans.trime.data.base.DataManager
+import com.osfans.trime.suzu.ai.AiBackends
 import com.osfans.trime.util.appContext
 import org.json.JSONObject
 
@@ -112,6 +113,8 @@ object SuzuFeatures {
         if (online) {
             return AiState(null, j!!.optBoolean("enabled", true), j.optBoolean("model_loaded"))
         }
+        // 应用内推理不需要 Shizuku：服务不在就是离线，开启时绑定启动
+        if (AiBackends.current(appContext).isAppService) return AiState(AiBlock.DaemonOffline)
         return when (AiDaemonLauncher.availability()) {
             AiDaemonLauncher.Availability.SHIZUKU_NOT_RUNNING -> AiState(AiBlock.ShizukuNotRunning)
             AiDaemonLauncher.Availability.NEEDS_PERMISSION -> AiState(AiBlock.NeedsPermission)

@@ -29,24 +29,24 @@ bool read_enabled_state(const Options & o, bool * enabled) {
     return true;
 }
 
-void write_file_atomic(const std::string & path, const std::string & data, mode_t mode) {
-    if (path.empty()) return;
+bool write_file_atomic(const std::string & path, const std::string & data, mode_t mode) {
+    if (path.empty()) return false;
     std::string tmp = path + ".tmp";
     int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode);
     if (fd >= 0) {
         ssize_t w = write(fd, data.data(), data.size());
         fchmod(fd, mode);
         close(fd);
-        if (w == (ssize_t)data.size() && rename(tmp.c_str(), path.c_str()) == 0) return;
+        if (w == (ssize_t)data.size() && rename(tmp.c_str(), path.c_str()) == 0) return true;
         unlink(tmp.c_str());
     }
     // /sdcard 上 rename 偶尔失败：退回直接写
     fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode);
     if (fd >= 0) {
         ssize_t w = write(fd, data.data(), data.size());
-        (void)w;
-        close(fd);
+        return close(fd) == 0 && w == (ssize_t)data.size();
     }
+    return false;
 }
 
 std::string json_escape(const std::string & s) {
@@ -96,13 +96,14 @@ std::string build_daemon_status(const Options & opt, DaemonState & st, Engine & 
              "\"scores\":%llu,\"skipped\":%llu,\"skip_unprepared\":0,\"skip_busy\":0,\"skip_timeout\":%llu,"
              "\"no_context\":%llu,\"last_score_ms\":%d,\"avg_score_ms\":%.1f,\"max_score_ms\":%.0f,"
              "\"student\":true,\"screen\":\"%s\",\"idle_unload_sec\":%d,\"restarts\":%d,\"last_exit\":\"%s\","
-             "\"last_request_s\":%lld,\"port\":%d,",
+             "\"last_request_s\":%lld,\"port\":%d,\"host\":\"%s\",",
              (long long)time(nullptr), state, (int)getpid(), ipc::kVersion, up, engine.enabled() ? "true" : "false",
              model.layers > 0 ? "true" : "false", read_rss_kb(), st.clients.load(), st.requests.load(),
              st.errors.load(), (unsigned long long)es.ok, (unsigned long long)es.skipped(),
              (unsigned long long)es.skip_timeout, (unsigned long long)es.no_context, st.last_score_ms.load(),
              es.wait_ms.mean(), es.wait_ms.max(), st.screen_off.load() ? "off" : "on", cfg.idle_unload_sec,
-             opt.restarts, json_escape(opt.last_exit).c_str(), st.last_request_s.load(), opt.port);
+             opt.restarts, json_escape(opt.last_exit).c_str(), st.last_request_s.load(), opt.port,
+             opt.embedded ? "app" : "shell");
     return std::string(head) + "\"model\":" + model_json + ",\"engine\":{" + engine.status_fields() + "},\"client\":" + client + "}";
 }
 

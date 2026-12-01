@@ -285,6 +285,7 @@
     <string name="suzu_grammar_download_lts">下载万象 LTS（约 %1$d MB）</string>
     <string name="suzu_grammar_metadata_unavailable">无法取得万象 LTS 的校验信息。请重试，或选择已下载的文件。</string>
     <string name="suzu_setup_ai_needs_model">启动 AI 服务前需下载 Suzu 模型。</string>
+    <string name="suzu_setup_ai_app">点按下方按钮启动 AI 服务，无需 Shizuku。</string>
     <string name="suzu_setup_ai_ready">Shizuku 已就绪，点按下方按钮启动 AI 服务。手机重启后，需先重新启动 Shizuku。</string>
     <string name="suzu_setup_ai_permission">请授予 Shizuku 权限，以启动 AI 服务。</string>
     <string name="suzu_setup_ai_shizuku">请安装并启动 Shizuku，再返回启动 AI 服务。</string>

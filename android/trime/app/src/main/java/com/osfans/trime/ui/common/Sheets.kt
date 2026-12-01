@@ -225,7 +225,99 @@ fun Context.pickSheet(
 class SheetOption(
     val title: CharSequence,
     val subtitle: CharSequence? = null,
+    /** 标题右侧的小标签，如“实验性” */
+    val badge: CharSequence? = null,
 )
+
+private fun Context.badge(label: CharSequence) =
+    text(label, MR.attr.textAppearanceLabelMedium, MR.attr.colorOnSurfaceVariant).apply {
+        background = rounded(themeColor(MR.attr.colorSurfaceContainerHighest), 12)
+        setPadding(dp(10), dp(3), dp(10), dp(3))
+    }
+
+/** 分隔线，和操作列表的行间线一致 */
+private fun Context.divider() =
+    View(this).apply { setBackgroundColor(themeColor(MR.attr.colorOutlineVariant)) }
+
+/**
+ * 单选列表底部弹窗：每行一个单选项（标题、可选标签、说明），行间有分隔线，点一行立即选中并关闭。
+ * 和 [actionSheet] 同一套排版，用于切换方式、模式这类即选即用的设置。
+ */
+fun Context.radioSheet(
+    icon: String,
+    title: CharSequence,
+    options: List<SheetOption>,
+    selected: Int,
+    onPick: (Int) -> Unit,
+) {
+    val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    sheetHeader(icon, title, null).forEach(content::addView)
+    lateinit var dialog: BottomSheetDialog
+    val list = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(16)
+        }
+    }
+    options.forEachIndexed { i, opt ->
+        if (i > 0) {
+            list.addView(
+                divider(),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, dp(1) / 2)).apply {
+                    marginStart = dp(8)
+                    marginEnd = dp(8)
+                },
+            )
+        }
+        val heading = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(text(opt.title, MR.attr.textAppearanceTitleMedium))
+            opt.badge?.let {
+                addView(
+                    badge(it),
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) },
+                )
+            }
+        }
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(heading)
+            opt.subtitle?.let {
+                addView(
+                    text(it, MR.attr.textAppearanceBodyMedium, MR.attr.colorOnSurfaceVariant),
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) },
+                )
+            }
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(72)
+            setPadding(dp(4), dp(12), dp(8), dp(12))
+            addView(MaterialRadioButton(context).apply {
+                isChecked = i == selected
+                isClickable = false
+                isFocusable = false
+            })
+            addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
+            val tv = TypedValue()
+            theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
+            setBackgroundResource(tv.resourceId)
+            setOnClickListener {
+                dialog.dismiss()
+                onPick(i)
+            }
+        }
+        list.addView(row)
+    }
+    content.addView(list)
+    val cancel = textButton(getString(android.R.string.cancel))
+    content.addView(buttonRow(cancel))
+    dialog = newSheet(content)
+    cancel.setOnClickListener { dialog.dismiss() }
+    dialog.show()
+}
 
 /**
  * 单选底部弹窗：[initial] 是打开时选中的项，[current] 是正在使用的项（选它时确认按钮不可点）。

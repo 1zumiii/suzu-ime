@@ -8,9 +8,11 @@
 
 ## 安装后设置
 
-安装改版 APK 后，按引导启用并选择输入法。后续三个步骤均可跳过：下载 Suzu 模型、下载或导入语法模型、通过 Shizuku 启动 AI 服务。之后可在“设置 → 模型”和“设置 → 词库”中分别管理。
+安装改版 APK 后，按引导启用并选择输入法。后续三个步骤均可跳过：下载 Suzu 模型、下载或导入语法模型、启动 AI 服务。之后可在“设置 → 模型”和“设置 → 词库”中分别管理。
 
-手机重启后，须先启动 Shizuku，再通过工具栏的 AI 徽标启动 AI 服务。未启动服务时仍可正常输入，只是不使用 AI 重排。也可从电脑通过 adb 启动，技术说明见下文。
+AI 推理默认在应用内的独立进程中运行，随输入法自动启动，手机重启后无需手动操作。未启动服务时仍可正常输入，只是不使用 AI 重排。
+
+在“设置 → 模型 → 推理方式”中可改用 Shizuku 守护进程。该方式在手机重启后须先启动 Shizuku，再通过工具栏的 AI 徽标启动 AI 服务。也可从电脑通过 adb 启动，技术说明见下文。
 
 工具栏三个点的面板提供“配色”“词库”“重新加载配置”和“功能状态”等入口。“重新加载配置”只读取本机配置；获取新版内置配置须更新 APK。
 
@@ -62,6 +64,8 @@ Trime（改版 APK）                              rimellmd（shell 身份，由
 - 自动启动：徽标为红色（离线）时，点按即可经 Shizuku 以 shell 身份启动守护进程，首次会弹出 Shizuku 的授权请求。启动前比对程序、模型和启动参数（记在 `/data/local/tmp/rimellm/args`），任何一项与安装包不同就先结束所有 `rimellmd` 进程，5 秒内不退出的强制结束，确认都退出后再启动新的。键盘弹出时若发现离线，每分钟最多自动尝试一次。手机重启后，须先启动 Shizuku。
 - 孤儿保护：Trime 被卸载后，其数据目录随之消失，无法再通过它关闭守护进程。守护进程检测到该目录连续 10 分钟不存在（可用 `--orphan-sec` 调整）时自行退出，监督进程收到退出码 77 后同样结束，不再重启。退出前删除 App 复制到 `/data/local/tmp/rimellm` 的程序、模型、词表、参数记录和日志（约 60 MB），同目录里的其他文件不动。重新安装 Trime 后，点按红色徽标即可再次启动。已用临时目录和另一个端口验证：目录删除 15 秒后，两个进程均退出。
 - 熄屏联动：Trime 在亮屏或熄屏时设置 Rime 选项 `screen_off`，由 Lua 转交给守护进程。默认不设单独的熄屏时限，仅保留该接口。
+- 推理方式在“设置 → 模型 → 推理方式”中切换，默认为应用内推理。两种方式共用推理协议，切换无须重装。若旧守护进程仍在运行，需要 Shizuku 授权才能停止它。从 0.6.1 及以前升级时，首次启动输入法会经 Shizuku 停掉旧守护进程并改用应用内推理。Shizuku 不可用时继续使用 Shizuku 方式。输入法核对工作进程的令牌、宿主类型和进程号后提示切换成功。输入法尚未启用时只保存选择。
+- 应用内服务在独立进程 `:suzu_ai` 中运行。输入法通过 `BIND_AUTO_CREATE` 绑定服务，Android 在工作进程退出后重建服务。进入原生服务 10 秒后，连续 3 次探测失败或该进程连续 3 次未回复打分请求时，看门狗会结束该进程。缺少模型时可在模型页重新下载，再点按 AI 徽标重试。高优先级档使用 `BIND_IMPORTANT` 并请求 `THREAD_PRIORITY_DISPLAY`。状态文件中 `host=app` 表示应用内服务，启动和退出记录见 `Android/data/<包名>/files/rimellm/service_events.txt`。
 
 ## 文件与代码入口
 
@@ -69,10 +73,11 @@ Trime（改版 APK）                              rimellmd（shell 身份，由
 | --- | --- |
 | `core/daemon/`、`core/client/`、`core/ipc/` | 守护进程、客户端库与线路协议（源码在推理核心目录） |
 | `daemon/rimellmctl.sh` | 电脑端的 `deploy`、`start`、`stop`、`restart`、`status`、`log` |
+| `tests/test_embedded.py` | 应用内推理服务所用嵌入入口的主机测试：端口被占时等待、令牌在监听成功后才写、`host` 字段、被杀后不自行重启 |
 | `tests/test_daemon.py` | 端到端测试：认证、非法输入、时限、正确性、并发；加 `--chaos` 还会做 `kill -9`、`SIGSTOP` 与删除模型的恢复测试；`--host` 在电脑上跑 |
 | `tools/bench_daemon.py` | 真实打分延迟基准（每次更换新候选） |
 | `trime/` | 改版 Trime 的完整源码，2026-11-01 由上游 `ad5a14be` 硬分叉而来，不再跟随上游。librime、OpenCC 等第三方源码是固定提交的子模块 |
-| `trime/app/src/main/java/com/osfans/trime/suzu/` | 本项目新增的代码：AI 徽标、Shizuku 启动、光标上文、选错修正、模块状态页。上游文件中的其他改动可用 `git diff 9338bb3 -- android/trime` 查看 |
+| `trime/app/src/main/java/com/osfans/trime/suzu/` | 本项目新增的代码：AI 徽标、Shizuku 启动、应用内推理服务（`ai/`）、光标上文、选错修正、模块状态页。上游文件中的其他改动可用 `git diff 9338bb3 -- android/trime` 查看 |
 | `trime/app/src/main/java/com/osfans/trime/suzu/SuzuAppContext.kt` | 光标上文：没有未上屏编码时用 `getTextBeforeCursor` 读光标前最多 60 个字，经 JNI 写进客户端库，Lua 的 `llm_context` 读取（`rime/lua/ai_rerank_app_ctx.lua`），读不到退回上屏历史；密码框、数字框、电话框和无痕模式不读，文字只在内存里 |
 | `trime/app/src/main/java/com/osfans/trime/suzu/SuzuFix.kt`、`FixChoicesUi.kt` | 选错修正建议（试验）：每次整段选词，Lua 把所选词和同页候选登记到客户端库（`fix_note`），上屏时由 `SuzuFix` 领取；停顿 1.5 秒后补上右侧已打的文字，给句中最近的几个词与各自的候选打整句分（经单独的连接请求守护进程），某个候选高出门控时在工具栏提示“A → B”，点了才核对并替换。门控：选了 AI 改过的首位为 5，其他为 8。光标换词：光标点到文字上时，在候选栏列出可替换的同音候选，点了只替换对应的一段。词库分不清光标处是词还是单字，要改的文字也可能本身有错，所以不判断边界：Lua 查出从光标处开始和跨过光标的 1 到 4 字各段的同音词，`SuzuFix` 逐段打整句分，统一按“比原文高多少”排序。替换结果相同的只留范围小的，比原文低 8 分以上的不列（暂定值），至少列 3 个，最多 8 个。最近整段选过的词还会列出选词时的同页候选。领取、定位、打分、出现、采纳、忽略等事件只记数字，写入用户目录的 `fix_stats.tsv`；密码框和无痕模式不查 |
 | `trime/app/src/main/java/com/osfans/trime/suzu/SuzuFeatures.kt`、`SuzuFeatureFragment.kt` | “设置 → AI 与输入辅助”：各功能的开关与开启条件。AI 重排开关与选错修正的停顿时间（`suzu_fix_pause_ms`，0.5～5 秒，步长 0.5 秒）存在 App 偏好里。Lua 侧的功能在每次进入输入框时写成运行时选项（`ai_stage2`、`suzu_gen_off`、`suzu_recent_off`、`suzu_pairs_off`、`suzu_corr_off`），桌面端没有这些选项，功能照常开着。AI 重排以 `ai_status.json` 为准，条件不满足时开关为关且不可点。诊断记录的三个 `.enabled` 文件由“高级”页开关，切换后重新部署 |

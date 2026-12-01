@@ -286,6 +286,7 @@
     <string name="suzu_grammar_download_lts">Download Wanxiang LTS (about %1$d MB)</string>
     <string name="suzu_grammar_metadata_unavailable">Could not retrieve the Wanxiang LTS checksum. Try again or choose a downloaded file.</string>
     <string name="suzu_setup_ai_needs_model">Download the Suzu model before starting the AI service.</string>
+    <string name="suzu_setup_ai_app">Tap below to start the AI service. Shizuku is not required.</string>
     <string name="suzu_setup_ai_ready">Shizuku is ready. Tap below to start the AI service. After restarting the phone, start Shizuku again first.</string>
     <string name="suzu_setup_ai_permission">Allow Shizuku access to start the AI service.</string>
     <string name="suzu_setup_ai_shizuku">Install and start Shizuku, then return to start the AI service.</string>
