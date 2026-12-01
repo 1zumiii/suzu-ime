@@ -118,28 +118,73 @@ object AddonRules {
     }
 }
 
-/** 叠加在词库包之上的词库。文件在就算启用，所有词库包共用 */
+/**
+ * 叠加在词库包之上的词库，所有词库包共用。
+ * 词库文件始终是 `<id>.dict.yaml`，下载了就在；是否启用只看 [STATE] 这份列表，由它决定主词典导入哪些词库。
+ * Rime 只编译被方案或 import_tables 引用的词典，没启用的 .dict.yaml 放在目录里不会被读。
+ */
 object DictAddons {
     private val dir get() = DataManager.userDataDir.resolve(AddonRules.DIR)
 
-    private fun fileOf(addon: DictAddon) = dir.resolve("${addon.id}.dict.yaml")
+    /** 启用的附加词库 id，一行一个。放在词库目录里，导出 Rime 数据时随词库一起带走 */
+    private const val STATE = "enabled.txt"
 
-    /** 关闭时把词库挪到这里（不以 .dict.yaml 结尾，Rime 不会读），再打开时不用重新下载 */
-    private fun offOf(addon: DictAddon) = dir.resolve("${addon.id}.dict.yaml.off")
+    /** 0.7.0 以前关闭时把词库改成这个名字。读到就迁移成新格式（见 [normalize]） */
+    private const val LEGACY_OFF = ".dict.yaml.off"
+
+    private fun fileOf(addon: DictAddon) = dir.resolve("${addon.id}.dict.yaml")
 
     /** 基准尺度（白霜）的原稿。不以 .dict.yaml 结尾，Rime 不会读；切换词库包时从它重新换算 */
     private fun refOf(id: String) = dir.resolve("$id.ref.yaml")
 
-    fun isEnabled(addon: DictAddon) = fileOf(addon).isFile
+    fun isEnabled(addon: DictAddon) = addon.id in enabledIds()
 
-    fun isDownloaded(addon: DictAddon) = fileOf(addon).isFile || offOf(addon).isFile
+    fun isDownloaded(addon: DictAddon) = run { normalize(); fileOf(addon).isFile }
 
     fun downloadedBytes(addon: DictAddon): Long =
-        listOf(fileOf(addon), offOf(addon), refOf(addon.id)).filter { it.isFile }.sumOf { it.length() }
+        listOf(fileOf(addon), refOf(addon.id)).filter { it.isFile }.sumOf { it.length() }
 
     /** 删除已关闭的附加词库的本地文件；开着的不删 */
     fun deleteDownloaded(addon: DictAddon): Boolean =
-        !isEnabled(addon) && offOf(addon).delete().also { if (it) refOf(addon.id).delete() }
+        !isEnabled(addon) && fileOf(addon).delete().also { if (it) refOf(addon.id).delete() }
+
+    private fun readState(): Set<String> = runCatching {
+        dir.resolve(STATE).readLines().map { it.trim() }.filter { it.isNotEmpty() && DictCatalog.validId(it) }.toSet()
+    }.getOrDefault(emptySet())
+
+    private fun writeState(ids: Set<String>) {
+        dir.mkdirs()
+        val tmp = dir.resolve("$STATE.tmp")
+        tmp.writeText(ids.sorted().joinToString("") { "$it\n" })
+        check(tmp.renameTo(dir.resolve(STATE))) { "无法保存附加词库的开关状态" }
+    }
+
+    /**
+     * 把旧格式整理成新格式。旧版靠文件名表示开关：`.dict.yaml` 是开，`.dict.yaml.off` 是关。
+     * 没有状态文件时，现有的 `.dict.yaml` 都按开启记下；`.off` 文件改回 `.dict.yaml` 并记为关闭。
+     * 导入 0.7.0 以前导出的 Rime 数据时也可能带进 `.off` 文件，所以每次读状态前都检查一遍。
+     */
+    @Synchronized
+    private fun normalize() {
+        if (!dir.isDirectory) return
+        val offs = localIds(LEGACY_OFF)
+        val stateMissing = !dir.resolve(STATE).isFile
+        if (offs.isEmpty() && !stateMissing) return
+        val enabled = (if (stateMissing) localIds(".dict.yaml").toSet() else readState()).toMutableSet()
+        for (id in offs) {
+            val off = dir.resolve("$id$LEGACY_OFF")
+            val file = dir.resolve("$id.dict.yaml")
+            if (file.isFile) off.delete() else moveFile(off, file)
+            enabled -= id
+        }
+        writeState(enabled)
+    }
+
+    @Synchronized
+    private fun setState(id: String, on: Boolean) {
+        normalize()
+        writeState(if (on) readState() + id else readState() - id)
+    }
 
     /**
      * 按当前词库包的权重尺度重写已启用的附加词库，在主词典生成前调用。
@@ -189,12 +234,16 @@ object DictAddons {
         .filter(DictCatalog::validId)
         .sorted()
 
-    /** 启用状态以文件为准，名录下架、断网和升级都不会取消导入。 */
-    fun enabledIds(): List<String> = localIds(".dict.yaml")
+    /** 启用状态以状态文件为准（文件不在的不算），名录下架、断网和升级都不会取消导入。 */
+    fun enabledIds(): List<String> {
+        normalize()
+        return readState().filter { dir.resolve("$it.dict.yaml").isFile }.sorted()
+    }
 
     fun options(): List<DictAddon> {
         val entries = DictCatalog.current.addons
-        val local = (enabledIds() + localIds(".dict.yaml.off")).distinct().filter { id -> entries.none { it.id == id } }
+        normalize()
+        val local = localIds(".dict.yaml").filter { id -> entries.none { it.id == id } }
         return entries + local.map { id ->
             DictCatalog.builtinAddon(id)?.copy(remote = null) ?: DictAddon(id, id, "", "", null)
         }
@@ -204,19 +253,14 @@ object DictAddons {
     suspend fun setEnabled(rime: RimeApi, addon: DictAddon, enabled: Boolean, stage: (String, Int?) -> Unit) {
         val pack = DictPacks.active() ?: error("请先选择一个词库包，再启用附加词库")
         if (enabled == isEnabled(addon)) return
-        if (enabled) {
-            if (offOf(addon).isFile) {
-                withContext(Dispatchers.IO) { moveFile(offOf(addon), fileOf(addon)) }
-            } else {
-                val remote = addon.remote ?: error("找不到该附加词库的下载信息")
-                stage("正在下载${addon.title}词库", 0)
-                install(addon, remote) { done ->
-                    stage("正在下载${addon.title}词库", (done * 100 / remote.size).toInt().coerceIn(0, 100))
-                }
+        if (enabled && !isDownloaded(addon)) {
+            val remote = addon.remote ?: error("找不到该附加词库的下载信息")
+            stage("正在下载${addon.title}词库", 0)
+            install(addon, remote) { done ->
+                stage("正在下载${addon.title}词库", (done * 100 / remote.size).toInt().coerceIn(0, 100))
             }
-        } else {
-            withContext(Dispatchers.IO) { if (fileOf(addon).isFile) moveFile(fileOf(addon), offOf(addon)) }
         }
+        withContext(Dispatchers.IO) { setState(addon.id, enabled) }
         try {
             withContext(Dispatchers.IO) { DictPacks.activate(pack) }
             stage("正在编译词库，请稍候", null)
@@ -224,11 +268,7 @@ object DictAddons {
         } catch (e: Exception) {
             stage("编译失败，正在恢复", null)
             withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
-                if (enabled) {
-                    if (fileOf(addon).isFile) moveFile(fileOf(addon), offOf(addon))
-                } else {
-                    if (offOf(addon).isFile) moveFile(offOf(addon), fileOf(addon))
-                }
+                setState(addon.id, !enabled)
                 DictPacks.activate(pack)
                 runCatching { rime.deploy() }
             }
