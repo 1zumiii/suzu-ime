@@ -149,10 +149,10 @@ class AiStatusButton(
             handler.removeCallbacks(tick)
             handler.postDelayed(tick, FAST_MS)
             AiDaemonLauncher.info("启动应用内推理服务：userInitiated=$userInitiated")
-            if (userInitiated) {
+            if (userInitiated && !AiBackends.legacyShell) {
                 AiBackends.switchTo(context, backend) { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
             } else {
-                AppAiConnection.bind(context, backend)
+                AiBackends.attach(context)
             }
             return
         }
@@ -227,7 +227,8 @@ class AiStatusButton(
         val age = if (j != null) System.currentTimeMillis() / 1000 - j.optLong("ts", 0) else Long.MAX_VALUE
         // 守护进程退出时最后写一份 state=stopped：时间戳虽新，进程已经不在，按离线处理
         val stopped = j?.optString("state") == "stopped"
-        val sameHost = if (backend.isAppService) {
+        // 应用内推理暂由旧版守护进程代管（[AiBackends.legacyShell]）时，按旧守护进程的状态显示
+        val sameHost = if (backend.isAppService && !AiBackends.legacyShell) {
             AppAiConnection.readyPid > 0 && j?.optString("host") == "app" && j.optInt("pid") == AppAiConnection.readyPid
         } else j?.optString("host") != "app"
         val fresh = j != null && age <= STALE_S && !stopped && sameHost

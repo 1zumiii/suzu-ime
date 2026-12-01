@@ -62,6 +62,14 @@ object AiBackends {
     private var transition: Job? = null
     private var imeActive = false
     val switching get() = transition?.isActive == true
+
+    /**
+     * 选了应用内推理，但端口仍被旧版 Shizuku 守护进程占着、又没法经 Shizuku 停掉它（多见于从 0.6.1 升级）。
+     * 这时不启动应用内服务（免得两份模型同时占内存），AI 先由旧守护进程提供，协议相同照常可用。
+     * 旧守护进程随手机重启消失，之后打开键盘时自动接上应用内推理。
+     */
+    var legacyShell = false
+        private set
     val locked get() = TrimeApplication.getInstance().isDirectBootMode
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -76,33 +84,30 @@ object AiBackends {
         imeActive = true
         if (locked) return
         val app = context.applicationContext
-        if (!prefs(app).contains(KEY)) {
-            migrate(app)
-            return
-        }
-        val backend = current(app)
-        if (backend.isAppService && !switching) AppAiConnection.bind(app, backend)
+        // 还没选过（新装，或从 0.6.1 及以前升级）：一律用默认的应用内推理
+        if (!prefs(app).contains(KEY)) prefs(app).edit().putString(KEY, AiBackend.DEFAULT.id).apply()
+        if (current(app).isAppService && !switching) attach(app)
     }
 
     /**
-     * 还没选过推理方式（新装，或从 0.6.1 及以前升级）：默认用应用内推理。
-     * 升级的用户可能还有 Shizuku 拉起的旧守护进程占着端口，先经 Shizuku 停掉它再切换。
-     * Shizuku 当前不可用、停不掉时继续用 Shizuku 方案，用户可在模型页改。
+     * 绑定应用内推理服务。先看端口：旧版 Shizuku 守护进程占着时，Shizuku 可用就先停掉它；
+     * 不可用就记为 [legacyShell]，暂不绑定，下次打开键盘或点 AI 徽标时再看。
      */
-    private fun migrate(app: Context) {
+    fun attach(context: Context) {
+        val app = context.applicationContext
+        if (locked || switching || AppAiConnection.isBound()) return
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val shell = withContext(Dispatchers.IO) { PortProbe.owner(DataManager.userDataDir)?.host == "shell" }
-            transition = null
-            when {
-                !shell -> {
-                    prefs(app).edit().putString(KEY, AiBackend.DEFAULT.id).apply()
-                    if (imeActive) AppAiConnection.bind(app, AiBackend.DEFAULT)
-                }
-                AiDaemonLauncher.availability() == AiDaemonLauncher.Availability.READY ->
-                    switchTo(app, AiBackend.DEFAULT) { AiEvents.append(app, "migrate: $it") }
-                else -> prefs(app).edit().putString(KEY, AiBackend.SHIZUKU.id).apply()
+            if (shell && AiDaemonLauncher.availability() == AiDaemonLauncher.Availability.READY) {
+                val stop = AiDaemonLauncher.stop()
+                AiEvents.append(app, "attach: stop legacy shell -> $stop")
             }
-            AiEvents.append(app, "migrate shell=$shell -> ${current(app).id}")
+            val stillShell = shell && withContext(Dispatchers.IO) { PortProbe.owner(DataManager.userDataDir)?.host == "shell" }
+            legacyShell = stillShell
+            transition = null
+            val backend = current(app)
+            if (!stillShell && imeActive && backend.isAppService) AppAiConnection.bind(app, backend)
+            AiEvents.append(app, "attach shell=$shell legacy=$stillShell")
         }
         // 判断期间按“正在切换”处理，AI 徽标不会抢先绑定
         transition = job
@@ -160,6 +165,7 @@ object AiBackends {
             return "推理端口仍被占用，请确认 Shizuku 已授权并停止旧服务后重试"
         }
         prefs(app).edit().putString(KEY, target.id).apply()
+        legacyShell = false
         if (target.isAppService) {
             if (!imeActive) return "已保存${target.title}，启用输入法后启动"
             if (!AppAiConnection.bind(app, target)) return AppAiConnection.problem ?: "绑定推理服务失败"
