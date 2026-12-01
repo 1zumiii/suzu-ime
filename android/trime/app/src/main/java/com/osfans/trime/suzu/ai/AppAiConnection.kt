@@ -14,6 +14,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import com.osfans.trime.data.base.DataManager
@@ -28,6 +29,7 @@ import kotlinx.coroutines.withContext
 object AppAiConnection {
     private const val BEAT_MS = 3000L
     private const val GRACE_MS = 10_000L
+    private const val STALL_MS = 15_000L
     private val scope = MainScope()
     private val clientLoaded by lazy { runCatching { System.loadLibrary("rime_llm") }.isSuccess }
     private var binding: Binding? = null
@@ -35,6 +37,30 @@ object AppAiConnection {
         private set
     var problem: String? = null
         private set
+
+    /** 键盘是否弹出（输入法服务在 onStartInputView / onFinishInputView 里设置） */
+    @Volatile
+    var inputVisible = false
+
+    private var boundAt = 0L
+    private var lastReadyAt = 0L
+    private var lastKickAt = 0L
+
+    /**
+     * 键盘弹出时发现绑定着却一直离线（进程死后系统按退避间隔慢慢重启，最长可达十几分钟）：
+     * 解绑再绑定，跳过系统的重启退避，立即重建推理进程。离线不足 [STALL_MS] 或刚重绑过的不处理
+     */
+    fun kickIfStalled(context: Context, backend: AiBackend) {
+        if (binding == null || readyPid > 0 || problem != null) return
+        val now = SystemClock.uptimeMillis()
+        val offlineSince = maxOf(boundAt, lastReadyAt)
+        if (now - offlineSince < STALL_MS || now - lastKickAt < STALL_MS) return
+        lastKickAt = now
+        val app = context.applicationContext
+        AiEvents.append(app, "kick: offline ${(now - offlineSince) / 1000}s, rebind")
+        unbind()
+        bind(app, backend)
+    }
 
     @JvmStatic
     private external fun nativeTimeoutStreak(token: String): Int
@@ -52,6 +78,7 @@ object AppAiConnection {
             (if (backend == AiBackend.APP_SERVICE_BOOSTED) Context.BIND_IMPORTANT else 0)
         problem = null
         binding = next
+        boundAt = SystemClock.uptimeMillis()
         val ok = runCatching { app.bindService(intent, next, flags) }.getOrDefault(false)
         if (!ok) {
             unbind()
@@ -127,10 +154,25 @@ object AppAiConnection {
         }
 
         private fun monitor(service: IBinder, pid: Int) {
-            val graceUntil = SystemClock.uptimeMillis() + GRACE_MS
+            var graceUntil = SystemClock.uptimeMillis() + GRACE_MS
+            val power = app.getSystemService(Context.POWER_SERVICE) as PowerManager
             watch = scope.launch {
                 var failures = 0
+                var paused = false
                 while (binding === this@Binding && binder === service) {
+                    // 息屏或键盘收起时不探测：这时系统可能冻结推理进程，探测不到不代表卡死。
+                    // 以前照常计数，息屏一会儿就被当成卡死杀掉，系统又按退避间隔越拖越久才重启
+                    if (!inputVisible || !power.isInteractive) {
+                        paused = true
+                        failures = 0
+                        delay(BEAT_MS)
+                        continue
+                    }
+                    if (paused) {
+                        // 刚亮屏或弹出键盘，进程可能还在解冻，重新给一段宽限
+                        paused = false
+                        graceUntil = maxOf(graceUntil, SystemClock.uptimeMillis() + GRACE_MS)
+                    }
                     val (owner, timeouts) = withContext(Dispatchers.IO) {
                         val peer = PortProbe.owner(DataManager.userDataDir)
                         val streak = if (peer?.host == "app" && peer.pid == pid && clientLoaded)
@@ -140,6 +182,7 @@ object AppAiConnection {
                     if (binding !== this@Binding || binder !== service || !service.isBinderAlive) return@launch
                     val ours = owner?.host == "app" && owner.pid == pid
                     readyPid = if (ours) pid else 0
+                    if (ours) lastReadyAt = SystemClock.uptimeMillis()
                     problem = if (owner != null && !ours) "端口仍由其他推理进程占用，请重新切换" else null
                     if (SystemClock.uptimeMillis() >= graceUntil) {
                         failures = if (owner == null) failures + 1 else 0

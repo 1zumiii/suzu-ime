@@ -150,7 +150,10 @@ class AiStatusButton(
             handler.postDelayed(tick, FAST_MS)
             AiDaemonLauncher.info("启动应用内推理服务：userInitiated=$userInitiated")
             if (userInitiated && !AiBackends.legacyShell) {
-                AiBackends.switchTo(context, backend) { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+                // 点按徽标是重启服务：成功时徽标变绿即可，只在失败时提示原因
+                AiBackends.switchTo(context, backend) { msg ->
+                    if (AppAiConnection.readyPid <= 0) Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                }
             } else {
                 AiBackends.attach(context)
             }
@@ -271,9 +274,10 @@ class AiStatusButton(
                 return
             }
             // 键盘弹出时发现守护进程不在：每分钟最多自动经 Shizuku 拉起一次（授权过的情况下）。
-            // 应用内方案只在没绑定时补绑（绑定着时进程的重建归 Android 与看门狗）
+            // 应用内方案没绑定时补绑；绑定着却离线太久时重绑，不等系统越拖越久的重启退避
             if (backend.isAppService) {
                 if (!AppAiConnection.isBound()) startDaemon(userInitiated = false)
+                else if (!AiBackends.switching) AppAiConnection.kickIfStalled(context, backend)
             } else if (System.currentTimeMillis() - AiDaemonLauncher.lastAttemptMs > AUTO_RETRY_MS &&
                 AiDaemonLauncher.availability() == AiDaemonLauncher.Availability.READY
             ) {

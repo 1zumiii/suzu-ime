@@ -71,6 +71,7 @@ import com.osfans.trime.suzu.SuzuFeatures
 import com.osfans.trime.suzu.SuzuFix
 import com.osfans.trime.suzu.SuzuAppContext
 import com.osfans.trime.suzu.ai.AiBackends
+import com.osfans.trime.suzu.ai.AppAiConnection
 
 /** [輸入法][InputMethodService]主程序  */
 
@@ -580,6 +581,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         attribute: EditorInfo,
         restarting: Boolean,
     ) {
+        AppAiConnection.inputVisible = true
         Timber.d("onStartInputView: restarting=$restarting")
         InputFeedbackManager.startInput()
         postRimeJob {
@@ -665,6 +667,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        AppAiConnection.inputVisible = false
         Timber.d("onFinishInputView: finishingInput=$finishingInput")
         inputView?.dismissCandidateActionMenu()
         currentInputConnection?.finishComposingText()

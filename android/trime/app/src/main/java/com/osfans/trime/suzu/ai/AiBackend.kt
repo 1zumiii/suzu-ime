@@ -186,7 +186,7 @@ object AiBackends {
                 } else if (withContext(Dispatchers.IO) { PortProbe.owner(DataManager.userDataDir)?.host == "shell" }) break
                 delay(200)
             }
-            "已切换到${target.title}"
+            if (old == target) "已重新启动 AI 服务" else "已切换到${target.title}"
         } ?: "已保存${target.title}，尚未确认服务就绪，请查看 AI 徽标"
     }
 }
