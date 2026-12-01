@@ -152,9 +152,8 @@ class ModelFragment : PaddingPreferenceFragment() {
             return
         }
         grammarSwitch?.apply {
-            val on = SuzuAssets.isGrammarEnabled()
-            isChecked = on
-            summary = if (on) SuzuAssets.installedGrammarDescription(requireContext()) else "已关闭，整句组词不参考语法模型"
+            isChecked = SuzuAssets.isGrammarEnabled()
+            summary = "改善整句组词效果"
         }
         grammarPref?.apply {
             val g = SuzuAssets.state(SuzuAsset.Grammar)
