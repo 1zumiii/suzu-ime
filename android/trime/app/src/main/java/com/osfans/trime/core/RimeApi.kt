@@ -88,4 +88,6 @@ interface RimeApi {
         limit: Int,
     ): Array<CandidateProto>
 
+    /** 执行 block，并返回执行期间 Rime 发出的全部消息，按发出顺序排列 */
+    suspend fun <T> withMessageCapture(block: suspend RimeApi.() -> T): Pair<T, List<RimeMessage<*>>>
 }

@@ -1,0 +1,85 @@
+// SPDX-FileCopyrightText: 2026 1zumiii
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package com.osfans.trime.suzu.kbd
+
+import com.osfans.trime.ime.keyboard.KeyCommand
+import kotlinx.coroutines.CoroutineScope
+
+/** 生产环境的组合根，也是测试框架驱动的对象 */
+class KeyboardCore(
+    val session: InputSession,
+    val controller: KeyboardController,
+) : SessionUnderTest {
+    override fun startInput(editor: EditorSpec, restarting: Boolean) {
+        session.startInput(editor, restarting)
+        controller.onStartInput(editor)
+    }
+
+    override fun startInputView(editor: EditorSpec, restarting: Boolean) =
+        session.startInputView(editor, restarting)
+
+    override fun updateSelection(
+        oldStart: Int,
+        oldEnd: Int,
+        newStart: Int,
+        newEnd: Int,
+        composingStart: Int,
+        composingEnd: Int,
+    ) = session.updateSelection(oldStart, oldEnd, newStart, newEnd, composingStart, composingEnd)
+
+    override fun onKey(command: KeyCommand) = controller.onKey(command)
+
+    override fun onNightModeChanged(night: Boolean) = session.onNightModeChanged(night)
+
+    override fun onPreferenceChanged(key: String) {
+        session.onPreferenceChanged(key)
+        controller.onPreferenceChanged(key)
+    }
+
+    override fun finishInputView() = session.finishInputView()
+
+    override fun finishInput() = session.finishInput()
+
+    companion object {
+        fun create(
+            editor: EditorPort,
+            engine: EngineGateway,
+            hostColors: HostColorSource,
+            renderer: KeyboardRenderer,
+            prefs: KeyboardPrefsPort,
+            effects: EffectLog,
+            clock: Clock,
+            scope: CoroutineScope,
+            config: SessionConfig,
+            host: HostActions = HostActions.NoOp,
+            onPanel: (KeyCommand) -> Unit = {},
+            onUnhandled: (KeyCommand) -> Unit = {},
+        ): KeyboardCore {
+            lateinit var ctrl: KeyboardController
+            val sess = InputSession(
+                editor = editor,
+                engine = engine,
+                hostColors = hostColors,
+                renderer = renderer,
+                effects = effects,
+                clock = clock,
+                scope = scope,
+                config = config,
+                host = host,
+                onUnhandled = onUnhandled,
+                onEngineState = { ascii, composing -> ctrl.onEngineState(ascii, composing) },
+            )
+            ctrl = KeyboardController(
+                session = sess,
+                renderer = renderer,
+                prefs = prefs,
+                effects = effects,
+                forward = sess::onKey,
+                onPanel = onPanel,
+            )
+            return KeyboardCore(sess, ctrl)
+        }
+    }
+}

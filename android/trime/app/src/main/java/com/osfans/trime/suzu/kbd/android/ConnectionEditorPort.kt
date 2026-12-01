@@ -1,0 +1,119 @@
+// SPDX-FileCopyrightText: 2026 1zumiii
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package com.osfans.trime.suzu.kbd.android
+
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
+import android.view.inputmethod.InputConnection
+import com.osfans.trime.suzu.kbd.EditorPort
+import com.osfans.trime.suzu.kbd.Effect
+import com.osfans.trime.suzu.kbd.EffectLog
+
+class ConnectionEditorPort(
+    private val connection: () -> InputConnection?,
+    private val effects: EffectLog,
+) : EditorPort {
+    override fun commitText(text: String) {
+        connection()?.commitText(text, 1)
+    }
+
+    override fun setComposingText(text: String) {
+        val ic = connection() ?: return
+        ic.beginBatchEdit()
+        try {
+            if (!ic.getSelectedText(0).isNullOrEmpty()) {
+                ic.deleteSurroundingText(1, 0)
+            }
+            ic.setComposingText(text, 1)
+            if (text.isEmpty()) {
+                ic.finishComposingText()
+            }
+        } finally {
+            ic.endBatchEdit()
+        }
+    }
+
+    override fun finishComposing() {
+        connection()?.finishComposingText()
+    }
+
+    override fun sendKey(keyCode: Int, metaState: Int) {
+        val ic = connection() ?: return
+        val eventTime = SystemClock.uptimeMillis()
+        if (metaState and KeyEvent.META_ALT_ON != 0) {
+            sendKeyEvent(ic, eventTime, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ALT_LEFT, 0)
+        }
+        if (metaState and KeyEvent.META_CTRL_ON != 0) {
+            sendKeyEvent(ic, eventTime, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CTRL_LEFT, 0)
+        }
+        if (metaState and KeyEvent.META_SHIFT_ON != 0) {
+            sendKeyEvent(ic, eventTime, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, 0)
+        }
+        if (metaState and KeyEvent.META_META_ON != 0) {
+            sendKeyEvent(ic, eventTime, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_META_LEFT, 0)
+        }
+        if (metaState and KeyEvent.META_SYM_ON != 0) {
+            sendKeyEvent(ic, eventTime, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SYM, 0)
+        }
+        sendKeyEvent(ic, eventTime, KeyEvent.ACTION_DOWN, keyCode, metaState)
+        sendKeyEvent(ic, eventTime, KeyEvent.ACTION_UP, keyCode, metaState)
+        if (metaState and KeyEvent.META_SYM_ON != 0) {
+            sendKeyEvent(ic, eventTime, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SYM, 0)
+        }
+        if (metaState and KeyEvent.META_META_ON != 0) {
+            sendKeyEvent(ic, eventTime, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_META_LEFT, 0)
+        }
+        if (metaState and KeyEvent.META_SHIFT_ON != 0) {
+            sendKeyEvent(ic, eventTime, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT, 0)
+        }
+        if (metaState and KeyEvent.META_CTRL_ON != 0) {
+            sendKeyEvent(ic, eventTime, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_CTRL_LEFT, 0)
+        }
+        if (metaState and KeyEvent.META_ALT_ON != 0) {
+            sendKeyEvent(ic, eventTime, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ALT_LEFT, 0)
+        }
+    }
+
+    override fun performEditorAction(action: Int) {
+        connection()?.performEditorAction(action)
+    }
+
+    override fun performContextMenuAction(id: Int): Boolean =
+        connection()?.performContextMenuAction(id) ?: false
+
+    override fun textBeforeCursor(maxChars: Int): String? {
+        effects.record(Effect.HOST_TEXT_READ, "maxChars=$maxChars")
+        return try {
+            connection()?.getTextBeforeCursor(maxChars, 0)?.toString()
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun sendKeyEvent(
+        ic: InputConnection,
+        downTime: Long,
+        action: Int,
+        keyCode: Int,
+        metaState: Int,
+    ) {
+        ic.sendKeyEvent(
+            KeyEvent(
+                downTime,
+                SystemClock.uptimeMillis(),
+                action,
+                keyCode,
+                0,
+                metaState,
+                KeyCharacterMap.VIRTUAL_KEYBOARD,
+                0,
+                KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE,
+                InputDevice.SOURCE_KEYBOARD,
+            ),
+        )
+    }
+}

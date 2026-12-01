@@ -87,6 +87,22 @@ class Rime :
         block()
     }
 
+    override suspend fun <T> withMessageCapture(
+        block: suspend RimeApi.() -> T,
+    ): Pair<T, List<RimeMessage<*>>> = withRimeContext {
+        val captured = mutableListOf<RimeMessage<*>>()
+        val handler: (RimeMessage<*>) -> Unit = { message ->
+            captured.add(message)
+        }
+        registerRimeMessageHandler(handler)
+        try {
+            val result = block()
+            result to captured.toList()
+        } finally {
+            unregisterRimeMessageHandler(handler)
+        }
+    }
+
     override suspend fun isEmpty(): Boolean = withRimeContext {
         getCurrentRimeSchema() == ".default" // 無方案
     }

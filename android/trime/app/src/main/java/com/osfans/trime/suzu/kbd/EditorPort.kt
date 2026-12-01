@@ -1,0 +1,18 @@
+// SPDX-FileCopyrightText: 2026 1zumiii
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package com.osfans.trime.suzu.kbd
+
+/** InputConnection 的最小封装，新键盘只通过它改宿主文本 */
+interface EditorPort {
+    fun commitText(text: String)
+    fun setComposingText(text: String)
+    fun finishComposing()
+    fun sendKey(keyCode: Int, metaState: Int = 0)
+    fun performEditorAction(action: Int)
+    fun performContextMenuAction(id: Int): Boolean
+
+    /** 受限输入框禁止调用 */
+    fun textBeforeCursor(maxChars: Int): String?
+}
