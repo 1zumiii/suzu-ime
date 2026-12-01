@@ -66,14 +66,22 @@ class SuzuKeyboard(
     override var metrics: KeyMetrics = buildMetrics()
         private set
 
-    // 间距和键帽提示在设置或菜单里改了以后立即重新排版，不用重开键盘
     @Keep
-    private val onLayoutPrefChange = PreferenceDelegate.OnChangeListener<Any> { _, _ -> relayout() }
+    private val onLayoutPrefChange = PreferenceDelegate.OnChangeListener<Int> { _, _ -> relayout() }
+
+    @Keep
+    private val onHintsPrefChange = PreferenceDelegate.OnChangeListener<Boolean> { _, _ ->
+        val updated = buildMetrics()
+        if (updated.hideHint != metrics.hideHint || updated.hideCorner != metrics.hideCorner) {
+            metrics = updated
+            repaint()
+        }
+    }
 
     init {
         prefs.keyVerticalGap.registerOnChangeListener(onLayoutPrefChange)
-        prefs.hideKeySymbol.registerOnChangeListener(onLayoutPrefChange)
-        prefs.hideKeyHint.registerOnChangeListener(onLayoutPrefChange)
+        prefs.hideKeySymbol.registerOnChangeListener(onHintsPrefChange)
+        prefs.hideKeyHint.registerOnChangeListener(onHintsPrefChange)
     }
 
     private fun buildMetrics(): KeyMetrics {
@@ -219,10 +227,7 @@ class SuzuKeyboard(
             KeyCommand.PasteClipboard -> clipboardManager.primaryClip?.getItemAt(0)?.coerceToText(service)?.let { service.commitText(it.toString()) }
             KeyCommand.OpenSettings -> AppUtils.launchMainActivity(service)
             KeyCommand.Hide -> service.requestHideSelf(0)
-            KeyCommand.ToggleKeyHints -> {
-                prefs.hideKeySymbol.setValue(!prefs.hideKeySymbol.getValue())
-                prefs.hideKeyHint.setValue(!prefs.hideKeyHint.getValue())
-            }
+            KeyCommand.ToggleKeyHints -> prefs.toggleKeyHints()
             KeyCommand.InsertDateTime -> service.commitText(customFormatDateTime(DATE_TIME_FORMAT))
         }
         if (command != KeyCommand.Shift && command != KeyCommand.ShiftLock && !keepsShift(command)) consumeShift()

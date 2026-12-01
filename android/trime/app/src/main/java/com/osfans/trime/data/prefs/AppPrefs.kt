@@ -199,6 +199,15 @@ class AppPrefs(
         val hideKeySymbol = switch(R.string.hide_key_symbol, HIDE_KEY_SYMBOL, false)
         val hideKeyHint = switch(R.string.hide_key_hint, HIDE_KEY_HINT, false)
 
+        fun toggleKeyHints() {
+            val hideSymbol = !hideKeySymbol.getValue()
+            val hideHint = !hideKeyHint.getValue()
+            sharedPreferences.edit {
+                putBoolean(HIDE_KEY_SYMBOL, hideSymbol)
+                putBoolean(HIDE_KEY_HINT, hideHint)
+            }
+        }
+
         val soundOnKeyPress = switch(R.string.sound_on_keypress, SOUND_ON_KEYPRESS, false)
         val soundVolume = int(
             R.string.sound_volume,

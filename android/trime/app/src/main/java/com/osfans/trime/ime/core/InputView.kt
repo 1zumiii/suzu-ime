@@ -166,7 +166,6 @@ class InputView(
     fun refreshColors() {
         keyboardBackground.imageDrawable = scope.drawable("keyboard_background")
         popup.refreshColors()
-        keyboardWindow.refreshColors()
         inputBar.refreshColors()
         preedit.refreshColors()
         windowManager.refreshColors()

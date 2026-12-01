@@ -18,7 +18,8 @@ import java.util.concurrent.TimeUnit
  */
 object HostAppearance {
     private const val TAG = "SuzuColor"
-    private const val COMMAND = "dumpsys window displays | grep -E 'mFocusedWindow=|AppearanceRegion\\{'"
+    private const val COMMAND =
+        "dumpsys window displays | grep -E 'Display: mDisplayId=|DisplayFrames w=|mFocusedWindow=|mTopFullscreenOpaqueWindowState=|AppearanceRegion\\{'"
 
     /** 单线程，查询排队执行，回调里自己判断结果是否已经过时 */
     private val executor = Executors.newSingleThreadExecutor { Thread(it, "SuzuHostAppearance").apply { isDaemon = true } }
@@ -56,22 +57,32 @@ object HostAppearance {
         }
     }
 
-    private val focusedRegex = Regex("""mFocusedWindow=Window\{\S+ u\d+ ([^/\s}]+)""")
-    private val regionRegex = Regex("""AppearanceRegion\{([^}]*?)\s*bounds=\[(-?\d+),(-?\d+)]""")
+    private val displayHeader = Regex("""(?m)^[ \t]*Display: mDisplayId=\d+.*$""")
+    private val displaySize = Regex("""DisplayFrames w=(\d+) h=(\d+)""")
+    private val focusedWindow = Regex("""mFocusedWindow=Window\{(\S+) u\d+ ([^/\s}]+)""")
+    private val topOpaqueWindow = Regex("""mTopFullscreenOpaqueWindowState=Window\{(\S+) """)
+    private val appearanceRegion = Regex("""AppearanceRegion\{([^}]*?)\s*bounds=\[(-?\d+),(-?\d+)]\[(-?\d+),(-?\d+)]""")
 
     /**
-     * 从 dumpsys 输出判断 [pkg] 的深浅色。只在焦点窗口属于 [pkg] 时给结果。
-     * 取顶边从 0 开始的外观区域（状态栏所在），有 LIGHT_STATUS_BARS 就是浅色应用，没有就是深色。
-     * 分屏或小窗时有多个外观区域，区域里没有包名，分不清哪块属于焦点应用，这时不给结果，改用别的信号。
-     * 导航栏外观不用：键盘弹出时导航栏归输入法管。
+     * 只使用焦点应用所在显示屏的状态栏外观。分屏或浮窗里，状态栏有时仍只有
+     * 一个区域，只有焦点窗口本身提供全屏背景，或该区域覆盖整屏时才采用。
      */
     internal fun parse(dump: String, pkg: String): Boolean? {
-        val focused = focusedRegex.find(dump)?.groupValues?.get(1) ?: return null
-        if (focused != pkg) return null
-        val regions = regionRegex.findAll(dump).distinctBy { it.value }.toList()
-        if (regions.size != 1) return null
-        val region = regions.single().takeIf { it.groupValues[3].toIntOrNull() == 0 } ?: return null
-        val flags = region.groupValues[1].split(' ', '|').filter { it.isNotBlank() }
+        val display = displayHeader.split(dump).drop(1).singleOrNull {
+            focusedWindow.find(it)?.groupValues?.get(2) == pkg
+        } ?: return null
+        val focused = focusedWindow.find(display) ?: return null
+        val region = appearanceRegion.findAll(display).distinctBy { it.value }.singleOrNull() ?: return null
+        val (appearance, left, top, right, bottom) = region.destructured
+        if (top != "0") return null
+        val opaque = topOpaqueWindow.find(display)?.groupValues?.get(1)
+        if (opaque != null) {
+            if (opaque != focused.groupValues[1]) return null
+        } else {
+            val (width, height) = displaySize.find(display)?.destructured ?: return null
+            if (left != "0" || right != width || bottom != height) return null
+        }
+        val flags = appearance.split(' ', '|')
         return "LIGHT_STATUS_BARS" !in flags
     }
 }

@@ -124,7 +124,7 @@ open class PreferenceDelegate<T : Any>(
     fun notifyChange() {
         if (!::listeners.isInitialized || listeners.isEmpty()) return
         val newValue = getValue()
-        listeners.forEach { it.onChange(key, newValue) }
+        listeners.toList().forEach { it.onChange(key, newValue) }
     }
 }
 
