@@ -83,19 +83,36 @@ internal object SettingsBackup {
         require(version != null && !version.isString && version.intOrNull == FORMAT_VERSION)
         val values = backup["settings"] as? JsonObject ?: throw IllegalArgumentException("Missing Suzu settings")
         val rules = settings(PreferenceManager.getDefaultSharedPreferences(context))
-        return values.mapNotNull { (key, value) ->
+        val decoded = values.mapNotNull { (key, value) ->
             val rule = rules[key] ?: return@mapNotNull null
             // 单个值不合法（如跨版本改了取值范围）只跳过这一项，和 apply() 一致，不让整份备份作废
             val read = (value as? JsonPrimitive)?.let { rule.read(it) } ?: return@mapNotNull null
             key to read
-        }.toMap()
+        }.toMap(mutableMapOf())
+        if (AppPrefs.Keyboard.FOLLOW_APP_COLORS !in decoded) {
+            fun oldSwitch(key: String) = (values[key] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+            AppPrefs.Keyboard.legacyAppColors(
+                oldSwitch(AppPrefs.Keyboard.LEGACY_FOLLOW_EDITOR_COLORS),
+                oldSwitch(AppPrefs.Keyboard.LEGACY_FOLLOW_HOST_THEME),
+            )?.let { decoded[AppPrefs.Keyboard.FOLLOW_APP_COLORS] = it }
+        }
+        return decoded
     }
 
     fun apply(context: Context, values: Map<String, Any>, replace: Boolean): Boolean {
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)
         val editor = prefs.edit()
         val rules = settings(prefs)
-        for ((key, raw) in values) {
+        val legacyColors = AppPrefs.Keyboard.legacyAppColors(
+            values[AppPrefs.Keyboard.LEGACY_FOLLOW_EDITOR_COLORS] as? Boolean,
+            values[AppPrefs.Keyboard.LEGACY_FOLLOW_HOST_THEME] as? Boolean,
+        )
+        val imported = if (legacyColors != null && AppPrefs.Keyboard.FOLLOW_APP_COLORS !in values) {
+            values + (AppPrefs.Keyboard.FOLLOW_APP_COLORS to legacyColors)
+        } else {
+            values
+        }
+        for ((key, raw) in imported) {
             if (!replace && prefs.contains(key)) continue
             val rule = rules[key] ?: continue
             val value = raw.toPrimitive()?.let { rule.read(it) } ?: continue

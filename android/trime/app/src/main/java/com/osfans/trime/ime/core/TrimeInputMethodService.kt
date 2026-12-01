@@ -67,6 +67,7 @@ import splitties.systemservices.clipboardManager
 import splitties.systemservices.inputMethodManager
 import timber.log.Timber
 import com.osfans.trime.suzu.HostAppearance
+import com.osfans.trime.suzu.HostTheme
 import com.osfans.trime.suzu.SuzuFeatures
 import com.osfans.trime.suzu.SuzuFix
 import com.osfans.trime.suzu.SuzuAppContext
@@ -97,13 +98,15 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     private val editorDarkByPackage = HashMap<String, EditorDark>()
 
     /** 每次弹出键盘加一，异步结果只认发起时的这一次 */
-    private var editorColorSession = 0
+    @Volatile private var editorColorSession = 0
 
     /** 本次弹出已经从输入框字色拿到结果，状态栏外观的结果不再用 */
     private var editorColorFromText = false
+    private var editorBackground: HostTheme.Colors? = null
+    private var editorFallbackDark: Boolean? = null
 
     @Keep
-    private val onFollowEditorColorsChange = PreferenceDelegate.OnChangeListener<Boolean> { _, enabled ->
+    private val onFollowAppColorsChange = PreferenceDelegate.OnChangeListener<Boolean> { _, enabled ->
         if (!enabled) resetEditorColor()
     }
 
@@ -219,7 +222,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         recreateInputViewPrefs.forEach {
             it.registerOnChangeListener(recreateInputViewListener)
         }
-        prefs.keyboard.followEditorColors.registerOnChangeListener(onFollowEditorColorsChange)
+        prefs.keyboard.followAppColors.registerOnChangeListener(onFollowAppColorsChange)
         // ensure theme and color managers are initialized after rime is ready
         lifecycleScope.launch {
             rime.runOnReady {
@@ -356,7 +359,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
             it.unregisterOnChangeListener(recreateInputViewListener)
         }
         ColorManager.removeOnChangedListener(onColorChangeListener)
-        prefs.keyboard.followEditorColors.unregisterOnChangeListener(onFollowEditorColorsChange)
+        prefs.keyboard.followAppColors.unregisterOnChangeListener(onFollowAppColorsChange)
         resetEditorColor()
         super.onDestroy()
         unregisterReceiver(rimeIntentReceiver)
@@ -531,10 +534,11 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
                         )
                 )
         // 光标上文：上面这些框和应用的无痕模式（IME_FLAG_NO_PERSONALIZED_LEARNING）都不读
-        SuzuAppContext.start(noLog || attribute.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+        val privateEditor = noLog || attribute.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+        SuzuAppContext.start(privateEditor)
         SuzuFix.inputConnection = { currentInputConnection }
         SuzuFix.requestLookup = { postRimeJob { setRuntimeOption("suzu_fix_lookup", true) } }
-        SuzuFix.reset(noLog || attribute.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+        SuzuFix.reset(privateEditor)
         refreshAppContext()
         postRimeJob {
             setRuntimeOption("ai_no_log", noLog)
@@ -589,7 +593,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
 
     private fun requestEditorColor(attribute: EditorInfo) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
-            !prefs.keyboard.followEditorColors.getValue() ||
+            !prefs.keyboard.followAppColors.getValue() ||
             prefs.keyboard.colorMode.getValue() != AppPrefs.Keyboard.ColorMode.FOLLOW_SYSTEM
         ) {
             return
@@ -603,8 +607,9 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         // 先套用上次的结果，没记录过的应用回到全局配色，等异步结果再定
         val session = ++editorColorSession
         editorColorFromText = false
+        editorBackground = null
         val cached = editorDarkByPackage[pkg]
-        ColorManager.setEditorDarkMode(cached?.dark)
+        applyEditorColor(cached?.dark)
         val accepted = currentInputConnection?.requestCursorUpdates(
             InputConnection.CURSOR_UPDATE_IMMEDIATE,
             InputConnection.CURSOR_UPDATE_FILTER_TEXT_APPEARANCE,
@@ -613,18 +618,21 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         if (BuildConfig.DEBUG) {
             Timber.d("Editor colors requested: package=%s accepted=%s cached=%s", pkg, accepted, cached)
         }
-        // 输入框字色更可靠，以前从字色判断过的应用不再查状态栏
-        if (cached?.fromText == true) return
-        HostAppearance.query(pkg) { dark ->
+        HostAppearance.query(applicationContext, pkg, { session == editorColorSession }) { dark, colors ->
             ContextCompat.getMainExecutor(this).execute {
-                if (session != editorColorSession || editorColorFromText || dark == null) return@execute
-                if (currentInputEditorInfo?.packageName != pkg) return@execute
-                if (!prefs.keyboard.followEditorColors.getValue()) return@execute
-                if (BuildConfig.DEBUG) Timber.d("Host appearance: package=%s dark=%s", pkg, dark)
-                editorDarkByPackage[pkg] = EditorDark(dark, fromText = false)
-                ColorManager.setEditorDarkMode(dark)
+                if (session != editorColorSession || currentInputEditorInfo?.packageName != pkg) return@execute
+                if (prefs.keyboard.colorMode.getValue() != AppPrefs.Keyboard.ColorMode.FOLLOW_SYSTEM) return@execute
+                editorBackground = colors
+                val useStatusBar = dark != null && !editorColorFromText && cached?.fromText != true
+                if (dark != null && useStatusBar) editorDarkByPackage[pkg] = EditorDark(dark, fromText = false)
+                applyEditorColor(if (useStatusBar) dark else editorFallbackDark)
             }
         }
+    }
+
+    private fun applyEditorColor(fallbackDark: Boolean?) {
+        editorFallbackDark = fallbackDark
+        ColorManager.setEditorAppearance(fallbackDark, editorBackground)
     }
 
     override fun onUpdateCursorAnchorInfo(info: CursorAnchorInfo) {
@@ -651,17 +659,20 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         if (dark == null) return
         editorColorFromText = true
         editorDarkByPackage[pkg] = EditorDark(dark, fromText = true)
-        ColorManager.setEditorDarkMode(dark)
+        applyEditorColor(dark)
     }
 
     private fun resetEditorColor() {
         awaitingEditorColorPackage = null
         editorColorSession++
         editorDarkByPackage.clear()
-        ColorManager.setEditorDarkMode(null)
+        editorBackground = null
+        applyEditorColor(null)
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        awaitingEditorColorPackage = null
+        editorColorSession++
         Timber.d("onFinishInputView: finishingInput=$finishingInput")
         inputView?.dismissCandidateActionMenu()
         currentInputConnection?.finishComposingText()

@@ -22,6 +22,7 @@ import androidx.collection.LruCache
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.math.MathUtils
 import com.osfans.trime.data.base.DataManager
+import com.osfans.trime.suzu.HostTheme
 import com.osfans.trime.util.ColorUtils
 import com.osfans.trime.util.NinePatchBitmapFactory
 import com.osfans.trime.util.WeakHashSet
@@ -42,6 +43,7 @@ object ColorManager {
 
     private var isNightMode = false
     private var editorDarkMode: Boolean? = null
+    private var editorBackground: HostTheme.Colors? = null
 
     private val colorMode = AppPrefs.defaultInstance().keyboard.colorMode
     private val keyBackground = AppPrefs.defaultInstance().keyboard.keyBackground
@@ -110,9 +112,10 @@ object ColorManager {
         activateScheme(notify = true)
     }
 
-    fun setEditorDarkMode(dark: Boolean?) {
-        if (editorDarkMode == dark) return
+    fun setEditorAppearance(dark: Boolean?, background: HostTheme.Colors?) {
+        if (editorDarkMode == dark && editorBackground == background) return
         editorDarkMode = dark
+        editorBackground = background
         activateScheme(notify = true)
     }
 
@@ -140,7 +143,10 @@ object ColorManager {
             AppPrefs.Keyboard.ColorMode.DARK -> true
         }
         val base = theme.presetColorSchemes.getValue(if (dark) BuiltinTheme.DARK_SCHEME else BuiltinTheme.LIGHT_SCHEME)
-        return if (keyBackground.getValue()) base + BuiltinTheme.keyBackgroundOverlay(dark) else base
+        val scheme = if (keyBackground.getValue()) base + BuiltinTheme.keyBackgroundOverlay(dark) else base
+        if (colorMode.getValue() != AppPrefs.Keyboard.ColorMode.FOLLOW_SYSTEM) return scheme
+        val tint = editorBackground?.tint(dark) ?: return scheme
+        return HostTint.apply(scheme, tint)
     }
 
     /**

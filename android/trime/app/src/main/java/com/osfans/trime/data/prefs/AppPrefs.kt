@@ -58,6 +58,13 @@ class AppPrefs(
         private var defaultInstance: AppPrefs? = null
 
         fun initDefault(sharedPreferences: SharedPreferences): AppPrefs {
+            val stored = sharedPreferences.all
+            if (Keyboard.FOLLOW_APP_COLORS !in stored) {
+                Keyboard.legacyAppColors(
+                    stored[Keyboard.LEGACY_FOLLOW_EDITOR_COLORS] as? Boolean,
+                    stored[Keyboard.LEGACY_FOLLOW_HOST_THEME] as? Boolean,
+                )?.let { enabled -> sharedPreferences.edit { putBoolean(Keyboard.FOLLOW_APP_COLORS, enabled) } }
+            }
             val instance = AppPrefs(sharedPreferences)
             defaultInstance = instance
             sharedPreferences.registerOnSharedPreferenceChangeListener(
@@ -114,7 +121,12 @@ class AppPrefs(
             const val HIDE_KEY_SYMBOL = "hide_key_symbol"
             const val HIDE_KEY_HINT = "hide_key_hint"
             const val COLOR_MODE = "color_mode"
-            const val FOLLOW_EDITOR_COLORS = "follow_editor_colors"
+            const val FOLLOW_APP_COLORS = "follow_app_colors"
+            internal const val LEGACY_FOLLOW_EDITOR_COLORS = "follow_editor_colors"
+            internal const val LEGACY_FOLLOW_HOST_THEME = "follow_host_theme"
+
+            internal fun legacyAppColors(lightDark: Boolean?, theme: Boolean?): Boolean? =
+                if (lightDark == null && theme == null) null else lightDark == true || theme == true
             const val KEY_BACKGROUND = "key_background"
             const val KEYBOARD_HEIGHT = "keyboard_height"
             const val KEY_VERTICAL_GAP = "key_vertical_gap"
@@ -169,22 +181,21 @@ class AppPrefs(
 
         val colorMode = enum(R.string.color_mode, COLOR_MODE, ColorMode.FOLLOW_SYSTEM)
 
-        /** 跟随应用深浅色用不了的原因，能用时为 null */
-        private val followEditorColorsBlocker: () -> Int? = {
+        private val followAppColorsBlocker: () -> Int? = {
             when {
-                Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> R.string.follow_editor_colors_unsupported
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> R.string.follow_app_colors_unsupported
                 (shared.getString(COLOR_MODE, null) ?: ColorMode.FOLLOW_SYSTEM.name) != ColorMode.FOLLOW_SYSTEM.name ->
-                    R.string.follow_editor_colors_needs_follow_system
+                    R.string.follow_app_colors_needs_follow_system
                 else -> null
             }
         }
 
-        val followEditorColors = switch(
-            R.string.follow_editor_colors,
-            FOLLOW_EDITOR_COLORS,
+        val followAppColors = switch(
+            R.string.follow_app_colors,
+            FOLLOW_APP_COLORS,
             false,
-            enableUiOn = { followEditorColorsBlocker() == null },
-            summaryOn = { followEditorColorsBlocker() ?: R.string.follow_editor_colors_summary },
+            enableUiOn = { followAppColorsBlocker() == null },
+            summaryOn = { followAppColorsBlocker() ?: R.string.follow_app_colors_summary },
         )
 
         /** 按键画圆角背景。默认画（GBoard 风格），关闭后是无键帽的样式 */
