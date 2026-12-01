@@ -287,10 +287,8 @@ class AiStatusButton(
             alpha = 1f
         }
 
-        val restarts = j?.optInt("restarts", 0) ?: 0
-        val lastExit = j?.optString("last_exit", "none") ?: "none"
-        // 长按详情用 Toast 显示，系统最多显示 2 行、每行约 24 个汉字，超出会被截断；所以每种状态都写成 2 行以内
-        val history = (if (j?.optString("host") == "app") "·应用内" else "") + (if (restarts > 0) "·重启$restarts" else "")
+        // 长按详情用 Toast 显示：第一行是状态，第二行只在需要用户操作时写怎么做。
+        // 内存、耗时、重启次数等诊断数字不放这里，见“功能状态”页
         val model = j?.optJSONObject("model")
         val modelName = loadedModelName(model?.optString("name").orEmpty(), model?.optString("sha256_prefix").orEmpty())
         when {
@@ -299,24 +297,20 @@ class AiStatusButton(
             !fresh ->
                 show(
                     RED,
-                    (if (stopped) "AI 服务：已停止$history" else "AI 服务：离线$history") +
+                    (if (stopped) "AI 服务：已停止" else "AI 服务：离线") +
                         if (backend.isAppService) "\n点按重新启动应用内推理服务" else "\n点按通过 Shizuku 启动",
                 )
             j!!.optString("role") == "supervisor" ->
-                show(YELLOW, "AI 服务：正在重启\n上次退出 $lastExit，共 $restarts 次")
+                show(YELLOW, "AI 服务：正在重启")
             loaded ->
-                show(
-                    GREEN,
-                    "AI 服务：在线（$modelName）\n${j.optLong("rss_kb") / 1024} MB·均${"%.0f".format(j.optDouble("avg_score_ms"))} ms·" +
-                        "跳${j.optLong("skipped")}错${j.optLong("errors")}$history",
-                )
+                show(GREEN, "AI 服务：在线（$modelName）")
             loading -> {
                 blinkOn = !blinkOn
                 alpha = if (blinkOn) 1f else 0.35f
                 show(YELLOW, "AI 服务：正在加载模型…", "◐ AI")
             }
             else ->
-                show(GREEN, "AI 服务：待机，模型已卸载$history\n点按立即加载，输入时也会自动加载", "○ AI")
+                show(GREEN, "AI 服务：待机，模型已卸载\n点按立即加载，输入时也会自动加载", "○ AI")
         }
     }
 
