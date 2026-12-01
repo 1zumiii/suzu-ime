@@ -91,11 +91,14 @@ class TrimeApplication : Application() {
             getExternalFilesDir(null) ?: filesDir
         }
 
+    private var isAiProcess = false
+
     override fun onCreate() {
         super.onCreate()
+        isAiProcess = isAiServiceProcess()
         // 应用自己的 AI 推理服务（独立进程 :suzu_ai）只跑推理：不初始化偏好、数据库与广播接收器，
         // 否则会改写主进程记下的 pid、并发打开剪贴板数据库
-        if (isAiServiceProcess()) return
+        if (isAiProcess) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && !userManager.isUserUnlocked) {
             isDirectBootMode = true
             registerReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_UNLOCKED))
@@ -208,6 +211,8 @@ class TrimeApplication : Application() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        // AI 推理进程没有初始化偏好，碰 ColorManager 会在类初始化时抛 Error 导致进程崩溃
+        if (isAiProcess) return
         try {
             ColorManager.onSystemNightModeChange(newConfig.isNightMode())
         } catch (e: Exception) {

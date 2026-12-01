@@ -163,6 +163,11 @@ class MainActivity : AppCompatActivity() {
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         processIntent(intent)
         if (savedInstanceState == null) checkNotificationPermission()
+    }
+
+    // 放在 onStart：从后台回到设置也会检查，上次断网失败的检查能在联网后补上。成功后 24 小时内不再请求
+    override fun onStart() {
+        super.onStart()
         lifecycleScope.launch {
             AppUpdater.autoCheck(this@MainActivity)
             refreshUpdateItem()

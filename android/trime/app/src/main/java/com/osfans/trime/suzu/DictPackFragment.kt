@@ -7,6 +7,7 @@ package com.osfans.trime.suzu
 
 import android.content.Context
 import android.os.Bundle
+import android.text.format.Formatter
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -56,7 +57,8 @@ class DictPackFragment : PaddingPreferenceFragment() {
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) { DictCatalog.refresh() }
     }
 
-    private fun mb(bytes: Long) = (bytes + 524288) / 1048576
+    // 按系统语言格式化，小文件显示 KB，不会四舍五入成 0 MB
+    private fun sizeText(bytes: Long) = Formatter.formatShortFileSize(requireContext(), bytes)
 
     private fun build() {
         val ctx = requireContext()
@@ -91,7 +93,7 @@ class DictPackFragment : PaddingPreferenceFragment() {
                             isChecked = on
                             if (!on) {
                                 summary = if (DictAddons.isDownloaded(addon)) getString(R.string.suzu_downloaded)
-                                    else addon.remote?.let { getString(R.string.suzu_addon_needs_download, mb(it.size)) }
+                                    else addon.remote?.let { getString(R.string.suzu_addon_needs_download, sizeText(it.size)) }
                             }
                             // 开关只发起确认，真正改完后整页重建
                             setOnPreferenceChangeListener { _, value ->
@@ -107,7 +109,7 @@ class DictPackFragment : PaddingPreferenceFragment() {
                     Preference(ctx).apply {
                         title = getString(R.string.suzu_manage_dicts)
                         val n = installed.size + addons.count(DictAddons::isDownloaded)
-                        summary = if (n == 0) getString(R.string.suzu_no_dicts) else getString(R.string.suzu_items_count, n)
+                        summary = if (n == 0) getString(R.string.suzu_no_dicts) else resources.getQuantityString(R.plurals.suzu_items_count, n, n)
                         mdiIcon("harddisk")
                         setOnPreferenceClickListener {
                             manageDownloaded()
@@ -150,7 +152,7 @@ class DictPackFragment : PaddingPreferenceFragment() {
                     when {
                         n == active -> getString(R.string.suzu_in_use)
                         n in installed -> getString(R.string.suzu_downloaded)
-                        entry != null -> getString(R.string.suzu_needs_download_size_s, mb(entry.size))
+                        entry != null -> getString(R.string.suzu_needs_download_size_s, sizeText(entry.size))
                         else -> null
                     },
                 )
@@ -171,7 +173,7 @@ class DictPackFragment : PaddingPreferenceFragment() {
                 add(
                     SheetAction(
                         title = PackInstaller.title(name),
-                        subtitle = if (inUse) getString(R.string.suzu_in_use) else getString(R.string.suzu_downloaded_size, mb(DictPacks.sizeOf(name))),
+                        subtitle = if (inUse) getString(R.string.suzu_in_use) else getString(R.string.suzu_downloaded_size, sizeText(DictPacks.sizeOf(name))),
                         leadingIcon = "bookshelf",
                         trailingIcon = if (inUse) null else "delete_outline",
                         trailingOnly = true,
@@ -183,7 +185,7 @@ class DictPackFragment : PaddingPreferenceFragment() {
                 add(
                     SheetAction(
                         title = getString(R.string.suzu_addon_item, addon.title),
-                        subtitle = if (on) getString(R.string.suzu_addon_on_cannot_delete) else getString(R.string.suzu_addon_off_size, mb(DictAddons.downloadedBytes(addon))),
+                        subtitle = if (on) getString(R.string.suzu_addon_on_cannot_delete) else getString(R.string.suzu_addon_off_size, sizeText(DictAddons.downloadedBytes(addon))),
                         leadingIcon = "book_open_outline",
                         trailingIcon = if (on) null else "delete_outline",
                         trailingOnly = true,

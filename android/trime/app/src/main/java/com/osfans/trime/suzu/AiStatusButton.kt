@@ -27,10 +27,14 @@ object AiStatusButtonAction {
     const val TOGGLE = "ai_toggle"
 }
 
-internal fun loadedModelName(name: String, hash: String): String =
+internal fun loadedModelName(
+    name: String,
+    hash: String,
+    unknown: () -> String = { appContext.getString(R.string.suzu_unknown_model) },
+): String =
     when {
-        hash.isEmpty() -> name.ifBlank { appContext.getString(R.string.suzu_unknown_model) }
-        else -> SuzuModels.titleForHash(hash) ?: "${name.ifBlank { appContext.getString(R.string.suzu_unknown_model) }}·$hash"
+        hash.isEmpty() -> name.ifBlank(unknown)
+        else -> SuzuModels.titleForHash(hash) ?: "${name.ifBlank(unknown)}·$hash"
     }
 
 /**
