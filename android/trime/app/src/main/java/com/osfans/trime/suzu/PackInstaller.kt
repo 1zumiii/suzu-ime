@@ -5,6 +5,7 @@
 
 package com.osfans.trime.suzu
 
+import com.osfans.trime.R
 import com.osfans.trime.core.RimeApi
 import com.osfans.trime.data.base.DataManager
 import com.osfans.trime.util.appContext
@@ -64,15 +65,15 @@ object PackInstaller {
             ZipFile(zip).use { zf ->
                 for (e in zf.entries()) {
                     val name = e.name
-                    check(name.startsWith("$prefix/") || name.startsWith("${prefix}_cell/")) { "词库包内容不符，无法安装" }
-                    check(!name.contains("..")) { "词库包包含不安全的文件路径，无法安装" }
+                    check(name.startsWith("$prefix/") || name.startsWith("${prefix}_cell/")) { appContext.getString(R.string.suzu_pack_content_mismatch) }
+                    check(!name.contains("..")) { appContext.getString(R.string.suzu_pack_unsafe_path) }
                     if (e.isDirectory) continue
                     val out = tmp.resolve(name)
                     out.parentFile?.mkdirs()
                     zf.getInputStream(e).use { i -> out.outputStream().use { o -> i.copyTo(o) } }
                 }
             }
-            check(tmp.resolve(prefix).resolve("pack.main.yaml").isFile) { "词库包缺少必要文件，请重新下载" }
+            check(tmp.resolve(prefix).resolve("pack.main.yaml").isFile) { appContext.getString(R.string.suzu_pack_missing_files) }
             val lock = tmp.resolve(prefix).resolve("pack.lock")
             val metadata = if (lock.isFile) lock.readLines() else listOf("pack\t$pack", "commit\t${entry.commit}")
             lock.writeText((metadata.filterNot { it.startsWith("title\t") || it.startsWith("schema_label\t") } +
@@ -82,11 +83,11 @@ object PackInstaller {
                 val target = userDir.resolve(dir.name)
                 val backup = userDir.resolve(".${dir.name}.old")
                 backup.deleteRecursively()
-                if (target.exists()) check(target.renameTo(backup)) { "无法保存词库，请检查存储空间后重试" }
+                if (target.exists()) check(target.renameTo(backup)) { appContext.getString(R.string.suzu_dict_save_failed_storage) }
                 if (!dir.renameTo(target)) {
                     target.deleteRecursively()
                     backup.renameTo(target)
-                    error("无法保存词库，请检查存储空间后重试")
+                    error(appContext.getString(R.string.suzu_dict_save_failed_storage))
                 }
                 backup.deleteRecursively()
             }
@@ -102,25 +103,25 @@ object PackInstaller {
      */
     suspend fun switchTo(rime: RimeApi, pack: String, stage: (String, Int?) -> Unit) {
         if (pack !in DictPacks.installed()) {
-            val entry = catalog.firstOrNull { it.name == pack } ?: error("找不到词库包 $pack 的下载信息")
-            stage("正在下载 ${entry.title}", 0)
+            val entry = catalog.firstOrNull { it.name == pack } ?: error(appContext.getString(R.string.suzu_pack_no_remote, pack))
+            stage(appContext.getString(R.string.suzu_downloading_item, entry.title), 0)
             download(entry) { done, total ->
-                stage("正在下载 ${entry.title}：${done / 1048576} / ${total / 1048576} MB", (done * 100 / total).toInt().coerceIn(0, 100))
+                stage(appContext.getString(R.string.suzu_downloading_item_progress, entry.title, (done / 1048576).toInt(), (total / 1048576).toInt()), (done * 100 / total).toInt().coerceIn(0, 100))
             }
         }
         val previous = DictPacks.active()
         withContext(Dispatchers.IO) { DictPacks.activate(pack) }
-        stage("正在编译词库，请稍候", null)
+        stage(appContext.getString(R.string.suzu_compiling_dict), null)
         try {
             rime.deploy()
         } catch (e: Exception) {
             Timber.w(e, "Deploy failed after switching to %s", pack)
             if (previous != null && previous != pack) {
-                stage("编译失败，正在恢复 ${title(previous)}", null)
+                stage(appContext.getString(R.string.suzu_compile_failed_restoring_item, title(previous)), null)
                 withContext(Dispatchers.IO) { DictPacks.activate(previous) }
                 runCatching { rime.deploy() }
             }
-            throw IllegalStateException("词库编译失败，请重新选择词库后重试", e)
+            throw IllegalStateException(appContext.getString(R.string.suzu_dict_compile_failed_rechoose), e)
         }
     }
 }

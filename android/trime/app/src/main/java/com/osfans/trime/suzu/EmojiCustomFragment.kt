@@ -5,6 +5,7 @@
 
 package com.osfans.trime.suzu
 
+import com.osfans.trime.R
 import android.os.Bundle
 import android.widget.LinearLayout
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -79,11 +80,11 @@ class EmojiCustomFragment : PaddingPreferenceFragment() {
         val ctx = requireContext()
         val list = EmojiCustom.load()
         preferenceScreen = preferenceManager.createPreferenceScreen(ctx).apply {
-            addCategory("自定义候选") {
+            addCategory(getString(R.string.suzu_cat_custom_candidates)) {
                 for ((i, e) in list.withIndex()) {
                     addPreference("${e.key} → ${e.emoji}") { edit(list, i) }
                 }
-                addPreference("添加映射") { edit(list, null) }
+                addPreference(getString(R.string.suzu_add_mapping)) { edit(list, null) }
                 getPreference(preferenceCount - 1).mdiIcon("plus")
             }
         }
@@ -92,8 +93,8 @@ class EmojiCustomFragment : PaddingPreferenceFragment() {
     private fun edit(list: List<EmojiCustom.Entry>, index: Int?) {
         val ctx = requireContext()
         val old = index?.let { list[it] }
-        val key = LabeledField(ctx, "拼音或词", old?.key.orEmpty(), "如 shang 或 尴尬")
-        val emoji = LabeledField(ctx, "候选内容", old?.emoji.orEmpty(), helper = "多个候选用空格分隔")
+        val key = LabeledField(ctx, getString(R.string.suzu_mapping_key), old?.key.orEmpty(), getString(R.string.suzu_mapping_key_hint))
+        val emoji = LabeledField(ctx, getString(R.string.suzu_mapping_value), old?.emoji.orEmpty(), helper = getString(R.string.suzu_mapping_value_helper))
         val pad = (24 * ctx.resources.displayMetrics.density).toInt()
         lateinit var dialog: BottomSheetDialog
         val box = LinearLayout(ctx).apply {
@@ -107,7 +108,7 @@ class EmojiCustomFragment : PaddingPreferenceFragment() {
             )
             if (index != null) {
                 addView(
-                    ctx.dialogActionRow("delete_outline", "删除这条映射") {
+                    ctx.dialogActionRow("delete_outline", getString(R.string.suzu_delete_mapping)) {
                         dialog.dismiss()
                         save(list.filterIndexed { i, _ -> i != index })
                     },
@@ -121,10 +122,10 @@ class EmojiCustomFragment : PaddingPreferenceFragment() {
         fun candidateValue() = EmojiCustom.normalizeEmoji(emoji.input.text.toString())
         dialog = ctx.settingsSheet(
             icon = "emoticon_outline",
-            title = if (old == null) "添加映射" else "编辑映射",
-            message = "拼音匹配时插在首选后，词匹配时插在该词后。",
+            title = getString(if (old == null) R.string.suzu_add_mapping else R.string.suzu_edit_mapping),
+            message = getString(R.string.suzu_mapping_message),
             body = box,
-            confirm = SheetButton("保存") {
+            confirm = SheetButton(getString(R.string.suzu_save)) {
                 val k = keyValue() ?: return@SheetButton
                 val e = candidateValue() ?: return@SheetButton
                 val next = list.toMutableList()
@@ -147,7 +148,7 @@ class EmojiCustomFragment : PaddingPreferenceFragment() {
 
     private fun save(list: List<EmojiCustom.Entry>) {
         runCatching { EmojiCustom.save(list) }
-            .onFailure { requireContext().toast("保存失败：${it.message}") }
+            .onFailure { context?.let { c -> c.toast(c.getString(R.string.suzu_save_failed, it.message)) } }
         build()
     }
 }

@@ -5,6 +5,7 @@
 
 package com.osfans.trime.suzu.ai
 
+import com.osfans.trime.R
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.app.Service
@@ -85,7 +86,7 @@ class AppAiService : Service() {
             val args = buildArgs(ctx, rimeDir, restarts, lastExit)
             if (args == null) {
                 AiEvents.append(ctx, "service: model files missing or copy failed")
-                publish(FAILED, "模型文件缺失或复制失败，请检查存储空间并在模型页重新下载")
+                publish(FAILED, ctx.getString(R.string.suzu_ai_model_missing))
                 return@Thread
             }
             val code =
@@ -98,7 +99,7 @@ class AppAiService : Service() {
                     -1
                 }
             AiEvents.append(ctx, "service: native exited with $code")
-            publish(FAILED, "推理服务启动失败（错误码 $code），点按徽标重试")
+            publish(FAILED, ctx.getString(R.string.suzu_ai_service_failed, code))
         }, "suzu-ai-worker").start()
     }
 

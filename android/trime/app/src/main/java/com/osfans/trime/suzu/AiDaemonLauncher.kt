@@ -5,6 +5,8 @@
 
 package com.osfans.trime.suzu
 
+import com.osfans.trime.util.appContext
+import com.osfans.trime.R
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Handler
@@ -205,8 +207,8 @@ object AiDaemonLauncher {
                 val (out, err, code) = runShell(stopScript)
                 when {
                     out.contains("STOPPED") || out.contains("NOT_RUNNING") -> Result.Started
-                    out.contains("KILL_FAIL") -> Result.Failed("Shizuku 守护进程停不下来，请重启手机后再试")
-                    else -> Result.Failed("停止 Shizuku 守护进程失败（错误码 $code）：${(out + " " + err).trim().take(120)}")
+                    out.contains("KILL_FAIL") -> Result.Failed(appContext.getString(R.string.suzu_shizuku_stop_stuck))
+                    else -> Result.Failed(appContext.getString(R.string.suzu_shizuku_stop_failed, code, (out + " " + err).trim().take(120)))
                 }
             } catch (e: Throwable) {
                 Result.Failed("${e.javaClass.simpleName}: ${e.message?.take(100)}")
@@ -218,7 +220,7 @@ object AiDaemonLauncher {
     /** 在后台线程里经 Shizuku 以 shell 身份启动守护进程，结果回到主线程。 */
     fun start(context: Context, onResult: (Result) -> Unit) {
         if (AiBackends.locked || AiBackends.switching || AiBackends.current(context) != AiBackend.SHIZUKU) {
-            onResult(Result.Failed("当前推理方式未使用 Shizuku，或正在切换"))
+            onResult(Result.Failed(context.getString(R.string.suzu_shizuku_not_in_use)))
             return
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) { onResult(startShell(context)) }
@@ -232,7 +234,7 @@ object AiDaemonLauncher {
                 val libDir = context.applicationInfo.nativeLibraryDir
                 val rimeDir = DataManager.userDataDir.absolutePath
                 if (!File(libDir, "librimellmd.so").exists()) {
-                    Result.Failed("安装包缺少 AI 服务组件，请重新安装完整版本")
+                    Result.Failed(context.getString(R.string.suzu_apk_missing_ai))
                 } else {
                     val (out, err, code) = runShell(shellScript(libDir, rimeDir, onlyIfRunning))
                     if (out.contains("NOT_RUNNING")) return@withContext Result.AlreadyRunning
@@ -241,10 +243,10 @@ object AiDaemonLauncher {
                         out.contains("RUNNING") -> Result.AlreadyRunning
                         out.contains("STARTED") -> Result.Started
                         out.contains("KILL_FAIL") ->
-                            Result.Failed("旧版 AI 服务停不下来，请重启手机后再试")
+                            Result.Failed(context.getString(R.string.suzu_old_ai_stuck))
                         out.contains("NO_MODEL") ->
-                            Result.Failed("模型文件不完整，请到“设置 → 模型”重新下载 Suzu 模型")
-                        else -> Result.Failed("AI 服务启动失败（错误码 $code）：${(out + " " + err).trim().take(120)}")
+                            Result.Failed(context.getString(R.string.suzu_model_incomplete))
+                        else -> Result.Failed(context.getString(R.string.suzu_ai_start_failed_code, code, (out + " " + err).trim().take(120)))
                     }
                 }
             } catch (e: Throwable) {

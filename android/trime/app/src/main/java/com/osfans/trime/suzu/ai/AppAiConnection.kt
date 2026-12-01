@@ -5,6 +5,8 @@
 
 package com.osfans.trime.suzu.ai
 
+import com.osfans.trime.util.appContext
+import com.osfans.trime.R
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -82,7 +84,7 @@ object AppAiConnection {
         val ok = runCatching { app.bindService(intent, next, flags) }.getOrDefault(false)
         if (!ok) {
             unbind()
-            problem = "无法绑定应用内推理服务，请点按重试"
+            problem = appContext.getString(R.string.suzu_ai_bind_retry)
         }
         AiEvents.append(app, "bind backend=${backend.id} ok=$ok")
         return ok
@@ -116,7 +118,7 @@ object AppAiConnection {
             val replies = Messenger(Handler(Looper.getMainLooper()) { msg ->
                 if (binding === this && binder === service) {
                     if ((msg.arg2 == 1) != (backend == AiBackend.APP_SERVICE_BOOSTED)) {
-                        problem = "进程仍在使用上一次的优先级，请重新切换"
+                        problem = appContext.getString(R.string.suzu_ai_priority_stale)
                         return@Handler true
                     }
                     when (msg.what) {
@@ -132,7 +134,7 @@ object AppAiConnection {
             })
             val subscribe = Message.obtain(null, AppAiService.SUBSCRIBE).apply { replyTo = replies }
             runCatching { Messenger(service).send(subscribe) }
-                .onFailure { problem = "无法连接应用内推理服务，请点按重试" }
+                .onFailure { problem = appContext.getString(R.string.suzu_ai_connect_retry) }
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
@@ -150,7 +152,7 @@ object AppAiConnection {
         override fun onNullBinding(name: ComponentName) {
             if (binding !== this) return
             unbind()
-            problem = "应用内推理服务拒绝绑定，请点按重试"
+            problem = appContext.getString(R.string.suzu_ai_bind_refused)
         }
 
         private fun monitor(service: IBinder, pid: Int) {
@@ -183,7 +185,7 @@ object AppAiConnection {
                     val ours = owner?.host == "app" && owner.pid == pid
                     readyPid = if (ours) pid else 0
                     if (ours) lastReadyAt = SystemClock.uptimeMillis()
-                    problem = if (owner != null && !ours) "端口仍由其他推理进程占用，请重新切换" else null
+                    problem = if (owner != null && !ours) appContext.getString(R.string.suzu_ai_port_other) else null
                     if (SystemClock.uptimeMillis() >= graceUntil) {
                         failures = if (owner == null) failures + 1 else 0
                         if (failures >= 3 || timeouts >= 3) {

@@ -5,6 +5,7 @@
 
 package com.osfans.trime.suzu
 
+import com.osfans.trime.R
 import com.osfans.trime.data.base.DataManager
 import com.osfans.trime.util.appContext
 import kotlinx.serialization.json.JsonPrimitive
@@ -75,7 +76,7 @@ object DictPacks {
     /** 启用一个已装好的包：只写用户目录的三个文件，词库重新编译由调用方触发部署 */
     fun activate(pack: String) {
         val dir = dirOf(pack)
-        require(dir.resolve(PACK_MAIN).isFile) { "词库包 $pack 没有装好" }
+        require(dir.resolve(PACK_MAIN).isFile) { appContext.getString(R.string.suzu_pack_not_installed, pack) }
         DictAddons.rescaleEnabled(pack)
         writeAtomically(userDir.resolve(MAIN_DICT), AddonRules.composeMainDict(dir.resolve(PACK_MAIN).readText(), DictAddons.enabledIds()))
         writeAtomically(userDir.resolve(LOCK), dir.resolve(PACK_LOCK).takeIf { it.isFile }?.readText() ?: "pack\t$pack\n")

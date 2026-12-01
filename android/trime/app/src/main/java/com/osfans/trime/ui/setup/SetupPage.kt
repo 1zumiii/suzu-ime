@@ -143,7 +143,7 @@ enum class SetupPage(val required: Boolean) {
         AiDaemonLauncher.start(activity) { result ->
             // 启动失败不能标成完成：说明原因，这一步保持未完成，用户可以重试或跳过
             if (result is AiDaemonLauncher.Result.Failed) {
-                Toast.makeText(activity, "AI 未能启动：${result.reason}", Toast.LENGTH_LONG).show()
+                Toast.makeText(activity, activity.getString(R.string.suzu_setup_ai_failed, result.reason), Toast.LENGTH_LONG).show()
             } else {
                 aiStarted = true
             }

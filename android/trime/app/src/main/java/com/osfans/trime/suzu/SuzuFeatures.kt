@@ -5,6 +5,8 @@
 
 package com.osfans.trime.suzu
 
+import androidx.annotation.StringRes
+import com.osfans.trime.R
 import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import com.osfans.trime.core.RimeApi
@@ -25,17 +27,21 @@ import org.json.JSONObject
 object SuzuFeatures {
     enum class Feature(
         val key: String,
-        val title: String,
-        val summary: String,
+        @StringRes private val titleRes: Int,
+        @StringRes private val summaryRes: Int,
         val needsAi: Boolean,
     ) {
-        Stage2("suzu_feature_stage2", "两段推理", "长输入分段生成整句候选", true),
-        Generate("suzu_feature_generate", "候选生成", "简拼时补充 Rime 没给出的词", true),
-        FixHint("suzu_feature_fix_hint", "选错修正提示", "停顿后在工具栏提示“A → B”，点按才替换", true),
-        CursorSwap("suzu_feature_cursor_swap", "光标换词", "光标点到文字上时，在候选栏列出同音候选", true),
-        Recent("suzu_feature_recent", "最近使用优先", "最近上屏过的词排得更靠前", false),
-        Pairs("suzu_feature_pairs", "个人词对", "常用的前后搭配再次出现时优先", false),
-        Corr("suzu_feature_corr", "纠错记忆", "在同样的前一个词和拼音下，优先选过的词", false),
+        Stage2("suzu_feature_stage2", R.string.suzu_f_stage2, R.string.suzu_f_stage2_summary, true),
+        Generate("suzu_feature_generate", R.string.suzu_f_generate, R.string.suzu_f_generate_summary, true),
+        FixHint("suzu_feature_fix_hint", R.string.suzu_f_fixhint, R.string.suzu_f_fixhint_summary, true),
+        CursorSwap("suzu_feature_cursor_swap", R.string.suzu_f_cursor, R.string.suzu_f_cursor_summary, true),
+        Recent("suzu_feature_recent", R.string.suzu_f_recent, R.string.suzu_f_recent_summary, false),
+        Pairs("suzu_feature_pairs", R.string.suzu_f_pairs, R.string.suzu_f_pairs_summary, false),
+        Corr("suzu_feature_corr", R.string.suzu_f_corr, R.string.suzu_f_corr_summary, false),
+        ;
+
+        val title: String get() = appContext.getString(titleRes)
+        val summary: String get() = appContext.getString(summaryRes)
     }
 
     /** 由设置页接管、不在三个点面板里显示的方案开关 */
@@ -131,12 +137,16 @@ object SuzuFeatures {
 
     enum class Diag(
         val file: String,
-        val title: String,
-        val summary: String,
+        @StringRes private val titleRes: Int,
+        @StringRes private val summaryRes: Int,
     ) {
-        SelectStats("select_stats.enabled", "选词统计", "只记数字：选了第几个候选、AI 是否改过首位等，写入 select_stats.tsv"),
-        SelectCorpus("select_corpus.enabled", "选词语料", "记录选中的词和上文末尾几个字，写入 select_corpus.tsv，用于以后微调模型"),
-        InputLog("input_log.enabled", "输入事件流", "记录选词、上屏与删除，写入 input_log.jsonl，用于校准参数"),
+        SelectStats("select_stats.enabled", R.string.suzu_d_stats, R.string.suzu_d_stats_summary),
+        SelectCorpus("select_corpus.enabled", R.string.suzu_d_corpus, R.string.suzu_d_corpus_summary),
+        InputLog("input_log.enabled", R.string.suzu_d_inputlog, R.string.suzu_d_inputlog_summary),
+        ;
+
+        val title: String get() = appContext.getString(titleRes)
+        val summary: String get() = appContext.getString(summaryRes)
     }
 
     fun isOn(d: Diag) = DataManager.userDataDir.resolve(d.file).isFile

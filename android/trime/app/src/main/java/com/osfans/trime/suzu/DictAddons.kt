@@ -5,6 +5,8 @@
 
 package com.osfans.trime.suzu
 
+import com.osfans.trime.util.appContext
+import com.osfans.trime.R
 import com.osfans.trime.core.RimeApi
 import com.osfans.trime.data.base.DataManager
 import kotlinx.coroutines.Dispatchers
@@ -113,7 +115,7 @@ object AddonRules {
     fun composeMainDict(main: String, addons: List<String>): String {
         if (addons.isEmpty()) return main
         val lines = addons.joinToString("") { "  - $DIR/$it\n" }
-        check("import_tables:\n" in main) { "词库配置不完整，无法添加附加词库" }
+        check("import_tables:\n" in main) { appContext.getString(R.string.suzu_dict_config_incomplete) }
         return main.replaceFirst("import_tables:\n", "import_tables:\n$lines")
     }
 }
@@ -156,7 +158,7 @@ object DictAddons {
         dir.mkdirs()
         val tmp = dir.resolve("$STATE.tmp")
         tmp.writeText(ids.sorted().joinToString("") { "$it\n" })
-        check(tmp.renameTo(dir.resolve(STATE))) { "无法保存附加词库的开关状态" }
+        check(tmp.renameTo(dir.resolve(STATE))) { appContext.getString(R.string.suzu_addon_state_save_failed) }
     }
 
     /**
@@ -211,7 +213,7 @@ object DictAddons {
                             }
                         }
                     }
-                    check(tmp.renameTo(target)) { "无法保存词库" }
+                    check(tmp.renameTo(target)) { appContext.getString(R.string.suzu_dict_save_failed) }
                     changed = true
                 } finally {
                     tmp.delete()
@@ -251,28 +253,28 @@ object DictAddons {
 
     /** 开关一个附加词库并重新编译；编译失败时恢复原状并抛出原因 */
     suspend fun setEnabled(rime: RimeApi, addon: DictAddon, enabled: Boolean, stage: (String, Int?) -> Unit) {
-        val pack = DictPacks.active() ?: error("请先选择一个词库包，再启用附加词库")
+        val pack = DictPacks.active() ?: error(appContext.getString(R.string.suzu_choose_pack_first))
         if (enabled == isEnabled(addon)) return
         if (enabled && !isDownloaded(addon)) {
-            val remote = addon.remote ?: error("找不到该附加词库的下载信息")
-            stage("正在下载${addon.title}词库", 0)
+            val remote = addon.remote ?: error(appContext.getString(R.string.suzu_addon_no_remote))
+            stage(appContext.getString(R.string.suzu_downloading_addon, addon.title), 0)
             install(addon, remote) { done ->
-                stage("正在下载${addon.title}词库", (done * 100 / remote.size).toInt().coerceIn(0, 100))
+                stage(appContext.getString(R.string.suzu_downloading_addon, addon.title), (done * 100 / remote.size).toInt().coerceIn(0, 100))
             }
         }
         withContext(Dispatchers.IO) { setState(addon.id, enabled) }
         try {
             withContext(Dispatchers.IO) { DictPacks.activate(pack) }
-            stage("正在编译词库，请稍候", null)
+            stage(appContext.getString(R.string.suzu_compiling_dict), null)
             rime.deploy()
         } catch (e: Exception) {
-            stage("编译失败，正在恢复", null)
+            stage(appContext.getString(R.string.suzu_compile_failed_restoring), null)
             withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
                 setState(addon.id, !enabled)
                 DictPacks.activate(pack)
                 runCatching { rime.deploy() }
             }
-            throw IllegalStateException("词库编译失败，请检查词库状态后重试", e)
+            throw IllegalStateException(appContext.getString(R.string.suzu_dict_compile_failed_check), e)
         }
     }
 
@@ -292,9 +294,9 @@ object DictAddons {
                     }
                 }
             }
-            check(hasEntries) { "附加词库没有可用词条" }
+            check(hasEntries) { appContext.getString(R.string.suzu_addon_no_entries) }
             // 先存基准尺度的原稿，再复制一份启用；随后的 DictPacks.activate 会按当前包换算
-            check(tmp.renameTo(refOf(addon.id))) { "无法保存词库，请检查存储空间后重试" }
+            check(tmp.renameTo(refOf(addon.id))) { appContext.getString(R.string.suzu_dict_save_failed_storage) }
             refOf(addon.id).copyTo(fileOf(addon), overwrite = true)
         } finally {
             source.delete()

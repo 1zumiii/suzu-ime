@@ -5,6 +5,7 @@
 
 package com.osfans.trime.suzu
 
+import com.osfans.trime.R
 import android.os.Build
 import android.util.AtomicFile
 import com.osfans.trime.BuildConfig
@@ -74,7 +75,7 @@ object DictCatalog {
 
     /** GitHub Release 会转到官方附件域。每次跳转都检查，目标文件仍须通过 SHA-256 校验。 */
     fun openDownload(value: String, have: Long): HttpURLConnection {
-        check(allowedDownload(value)) { "词库下载地址不受支持" }
+        check(allowedDownload(value)) { appContext.getString(R.string.suzu_dict_url_unsupported) }
         var target = URI(value)
         repeat(5) {
             val conn = connection(target, 30_000)
@@ -84,7 +85,7 @@ object DictCatalog {
                 val next = uri(target.resolve(requireNotNull(conn.getHeaderField("Location"))).toString())
                 check(next != null && (allowedDownload(next.toString()) ||
                     next.host.equals("release-assets.githubusercontent.com", ignoreCase = true))) {
-                    "词库下载跳转地址不受支持"
+                    appContext.getString(R.string.suzu_dict_redirect_unsupported)
                 }
                 target = next
             } catch (e: Exception) {
@@ -93,7 +94,7 @@ object DictCatalog {
             }
             conn.disconnect()
         }
-        error("词库下载跳转次数过多")
+        error(appContext.getString(R.string.suzu_dict_redirects))
     }
 
     private fun connection(target: URI, timeout: Int) = (target.toURL().openConnection() as HttpURLConnection).apply {

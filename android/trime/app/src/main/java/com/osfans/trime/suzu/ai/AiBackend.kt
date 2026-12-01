@@ -5,6 +5,9 @@
 
 package com.osfans.trime.suzu.ai
 
+import androidx.annotation.StringRes
+import com.osfans.trime.util.appContext
+import com.osfans.trime.R
 import android.app.ActivityManager
 import android.content.Context
 import com.osfans.trime.TrimeApplication
@@ -29,24 +32,28 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 enum class AiBackend(
     val id: String,
-    val title: String,
-    val summary: String,
+    @StringRes private val titleRes: Int,
+    @StringRes private val summaryRes: Int,
     /** 选择列表里标题旁的小标签 */
-    val badge: String? = null,
+    @StringRes private val badgeRes: Int = 0,
 ) {
     // 列表按这个顺序显示，默认的放第一个
 
     /** 默认：应用自己的推理服务，独立进程 :suzu_ai 里的绑定服务，进程的重启交给 Android */
-    APP_SERVICE("app", "应用内推理", "默认方式，无需 Shizuku，由系统管理推理进程"),
+    APP_SERVICE("app", R.string.suzu_backend_app, R.string.suzu_backend_app_summary),
 
     /** 同上，加 BIND_IMPORTANT，推理线程优先级提到 THREAD_PRIORITY_DISPLAY。实测与默认差别在 1～2 ms 内 */
-    APP_SERVICE_BOOSTED("app_boosted", "高优先级推理", "无需 Shizuku，提高进程及线程优先级", badge = "实验性"),
+    APP_SERVICE_BOOSTED("app_boosted", R.string.suzu_backend_boosted, R.string.suzu_backend_boosted_summary, R.string.suzu_badge_experimental),
 
     /** 0.6.1 及以前的方式：Shizuku 以 shell 身份拉起 rimellmd（监督进程 + 工作进程），重启设备后要重新经 Shizuku 启动 */
-    SHIZUKU("shizuku", "Shizuku 守护进程", "需要 Shizuku，重启设备后需重新启动 Shizuku"),
+    SHIZUKU("shizuku", R.string.suzu_backend_shizuku, R.string.suzu_backend_shizuku_summary),
     ;
 
     val isAppService get() = this != SHIZUKU
+
+    val title: String get() = appContext.getString(titleRes)
+    val summary: String get() = appContext.getString(summaryRes)
+    val badge: String? get() = if (badgeRes != 0) appContext.getString(badgeRes) else null
 
     companion object {
         val DEFAULT = APP_SERVICE
@@ -122,7 +129,7 @@ object AiBackends {
     /** 所有入口在主线程调用。新选择取消旧切换，已经发出的 shell 命令按提交顺序执行。 */
     fun switchTo(context: Context, target: AiBackend, onDone: (String) -> Unit) {
         if (locked) {
-            onDone("请先解锁设备")
+            onDone(context.getString(R.string.suzu_ai_unlock_first))
             return
         }
         val app = context.applicationContext
@@ -133,7 +140,7 @@ object AiBackends {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                "切换失败（${e.javaClass.simpleName}）"
+                app.getString(R.string.suzu_ai_switch_failed, e.javaClass.simpleName)
             }
             AiEvents.append(app, message)
             transition = null
@@ -144,7 +151,7 @@ object AiBackends {
     }
 
     private suspend fun change(app: Context, target: AiBackend): String {
-        if (target.isAppService && !SuzuAssets.isInstalled(SuzuAsset.Model)) return "请先在模型页下载 Suzu 模型"
+        if (target.isAppService && !SuzuAssets.isInstalled(SuzuAsset.Model)) return app.getString(R.string.suzu_ai_need_model)
         val old = current(app)
         AiEvents.append(app, "switch ${old.id} -> ${target.id}")
         AppAiConnection.unbind()
@@ -154,7 +161,7 @@ object AiBackends {
             while (withContext(Dispatchers.IO) { am.runningAppProcesses?.any { it.processName == name } == true }) delay(150)
             true
         }
-        if (exited == null) return "应用内推理进程尚未退出，请稍后重试"
+        if (exited == null) return app.getString(R.string.suzu_ai_process_busy)
 
         val shellReady = AiDaemonLauncher.availability() == AiDaemonLauncher.Availability.READY
         if (shellReady && (target.isAppService || old == AiBackend.SHIZUKU)) {
@@ -162,15 +169,15 @@ object AiBackends {
             if (stop is AiDaemonLauncher.Result.Failed) return stop.reason
         }
         if (target.isAppService && withContext(Dispatchers.IO) { PortProbe.occupied() }) {
-            return "推理端口仍被占用，请确认 Shizuku 已授权并停止旧服务后重试"
+            return app.getString(R.string.suzu_ai_port_busy)
         }
         prefs(app).edit().putString(KEY, target.id).apply()
         legacyShell = false
         if (target.isAppService) {
-            if (!imeActive) return "已保存${target.title}，启用输入法后启动"
-            if (!AppAiConnection.bind(app, target)) return AppAiConnection.problem ?: "绑定推理服务失败"
+            if (!imeActive) return app.getString(R.string.suzu_ai_saved_wait_ime, target.title)
+            if (!AppAiConnection.bind(app, target)) return AppAiConnection.problem ?: app.getString(R.string.suzu_ai_bind_failed)
         } else {
-            if (!shellReady) return "已保存 Shizuku 方案，Shizuku 就绪后点按 AI 徽标启动"
+            if (!shellReady) return app.getString(R.string.suzu_ai_saved_shizuku)
             val start = AiDaemonLauncher.startShell(app)
             if (start is AiDaemonLauncher.Result.Failed) return start.reason
         }
@@ -178,7 +185,7 @@ object AiBackends {
         return withTimeoutOrNull(15_000) {
             while (true) {
                 if (target.isAppService) {
-                    if (!imeActive) return@withTimeoutOrNull "已保存${target.title}，启用输入法后启动"
+                    if (!imeActive) return@withTimeoutOrNull app.getString(R.string.suzu_ai_saved_wait_ime, target.title)
                     // 等待期间输入法可能已销毁又重新创建。
                     if (!AppAiConnection.isBound() && AppAiConnection.problem == null) AppAiConnection.bind(app, target)
                     AppAiConnection.problem?.let { return@withTimeoutOrNull it }
@@ -186,7 +193,7 @@ object AiBackends {
                 } else if (withContext(Dispatchers.IO) { PortProbe.owner(DataManager.userDataDir)?.host == "shell" }) break
                 delay(200)
             }
-            if (old == target) "已重新启动 AI 服务" else "已切换到${target.title}"
-        } ?: "已保存${target.title}，尚未确认服务就绪，请查看 AI 徽标"
+            if (old == target) app.getString(R.string.suzu_ai_restarted) else app.getString(R.string.suzu_ai_switched, target.title)
+        } ?: app.getString(R.string.suzu_ai_saved_unconfirmed, target.title)
     }
 }

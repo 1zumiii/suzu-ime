@@ -5,6 +5,7 @@
 
 package com.osfans.trime.suzu
 
+import com.osfans.trime.R
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -54,12 +55,12 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
         val ctx = requireContext()
         preferenceScreen =
             preferenceManager.createPreferenceScreen(ctx).apply {
-                addCategory("AI 重排") {
+                addCategory(getString(R.string.suzu_cat_ai_rerank)) {
                     aiSwitch =
                         SwitchPreferenceCompat(ctx).apply {
                             isPersistent = false
                             isIconSpaceReserved = false
-                            title = "AI 重排"
+                            title = getString(R.string.suzu_cat_ai_rerank)
                             setOnPreferenceChangeListener { _, v ->
                                 toggleAi(v as Boolean)
                                 false // 以守护进程的实际状态为准，由 refresh() 更新
@@ -68,8 +69,8 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
                     addPreference(aiSwitch)
                     addFeatures(Feature.Stage2, Feature.Generate)
                 }
-                addCategory("修正") { addFeatures(Feature.FixHint, Feature.CursorSwap) }
-                addCategory("个人习惯") { addFeatures(Feature.Recent, Feature.Pairs, Feature.Corr) }
+                addCategory(getString(R.string.suzu_cat_correction)) { addFeatures(Feature.FixHint, Feature.CursorSwap) }
+                addCategory(getString(R.string.suzu_cat_habits)) { addFeatures(Feature.Recent, Feature.Pairs, Feature.Corr) }
             }
         refresh()
     }
@@ -119,22 +120,22 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
         aiSwitch.isEnabled = waiting == null && st.block != AiBlock.NoModel && st.block != AiBlock.ShizukuNotRunning
         aiSwitch.summary =
             when {
-                waiting == true -> if (online) "正在开启…" else "正在启动 AI 服务…"
-                waiting == false -> "正在关闭…"
-                st.block == AiBlock.NoModel -> "需要先在“模型”页下载 Suzu 模型"
-                st.block == AiBlock.ShizukuNotRunning -> "AI 服务未运行，需要先启动 Shizuku"
-                !master -> "已关闭，工具栏不显示 AI 徽标"
-                st.block == AiBlock.NeedsPermission -> "AI 服务未运行。开启时会请求 Shizuku 授权"
-                st.block == AiBlock.DaemonOffline -> "AI 服务未运行。开启时启动"
-                !st.enabled -> "已暂停。点按工具栏的 AI 徽标可恢复"
-                st.loaded -> "已开启"
-                else -> "已开启，模型在打字时加载"
+                waiting == true -> getString(if (online) R.string.suzu_ai_turning_on else R.string.suzu_ai_starting_service)
+                waiting == false -> getString(R.string.suzu_turning_off)
+                st.block == AiBlock.NoModel -> getString(R.string.suzu_ai_need_model_page)
+                st.block == AiBlock.ShizukuNotRunning -> getString(R.string.suzu_ai_need_shizuku)
+                !master -> getString(R.string.suzu_ai_master_off)
+                st.block == AiBlock.NeedsPermission -> getString(R.string.suzu_ai_will_request_permission)
+                st.block == AiBlock.DaemonOffline -> getString(R.string.suzu_ai_will_start)
+                !st.enabled -> getString(R.string.suzu_ai_paused)
+                st.loaded -> getString(R.string.suzu_on)
+                else -> getString(R.string.suzu_ai_on_lazy)
             }
         for ((f, sw) in featureSwitches) {
             if (f.needsAi && !working) {
                 sw.isEnabled = false
                 sw.isChecked = false
-                sw.summary = "需要先开启 AI 重排"
+                sw.summary = getString(R.string.suzu_needs_ai_rerank)
             } else {
                 sw.isEnabled = true
                 sw.isChecked = SuzuFeatures.isOn(f)

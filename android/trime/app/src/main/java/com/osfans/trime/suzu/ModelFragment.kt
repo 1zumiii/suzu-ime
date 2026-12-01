@@ -67,10 +67,10 @@ class ModelFragment : PaddingPreferenceFragment() {
         val ctx = requireContext()
         preferenceScreen = preferenceManager.createPreferenceScreen(ctx).apply {
             card = ModelCardPreference(ctx) { onModelCardClick() }.also(::addPreference)
-            addCategory("AI 推理") {
+            addCategory(getString(R.string.suzu_cat_ai_inference)) {
                 addPreference(
                     Preference(ctx).apply {
-                        title = "推理方式"
+                        title = getString(R.string.suzu_inference_mode)
                         summary = AiBackends.current(ctx).title
                         mdiIcon("chip")
                         setOnPreferenceClickListener {
@@ -80,24 +80,24 @@ class ModelFragment : PaddingPreferenceFragment() {
                     },
                 )
             }
-            addCategory("语法模型") {
+            addCategory(getString(R.string.suzu_cat_grammar)) {
                 // 已下载时是开关（删除统一在“存储”里），没下载时点按下载或导入
                 if (SuzuAssets.isInstalled(SuzuAsset.Grammar)) {
                     grammarPref = null
                     grammarSwitch = SwitchPreferenceCompat(ctx).apply {
                         isPersistent = false
-                        title = "万象语法模型"
+                        title = getString(R.string.suzu_grammar_title)
                         isSingleLineTitle = false
                         mdiIcon("file_document_outline")
                         setOnPreferenceChangeListener { _, value ->
                             if (SettingsDeploy.running.value) return@setOnPreferenceChangeListener false
                             if (!SuzuAssets.setGrammarEnabled(value as Boolean)) {
-                                Toast.makeText(ctx, "无法切换语法模型，请稍后重试", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(ctx, R.string.suzu_grammar_switch_failed, Toast.LENGTH_SHORT).show()
                                 return@setOnPreferenceChangeListener false
                             }
                             // 部署期间开关不可用，部署结束（或超时）后恢复，见 SettingsDeploy
                             SettingsDeploy.start(viewModel.rime) { ok ->
-                                if (!ok) Toast.makeText(ctx.applicationContext, "重新部署失败，重启输入法后生效", Toast.LENGTH_LONG).show()
+                                if (!ok) Toast.makeText(ctx.applicationContext, R.string.suzu_redeploy_failed, Toast.LENGTH_LONG).show()
                             }
                             true
                         }
@@ -105,7 +105,7 @@ class ModelFragment : PaddingPreferenceFragment() {
                 } else {
                     grammarSwitch = null
                     grammarPref = AssetPreference(ctx).apply {
-                        title = "万象语法模型"
+                        title = getString(R.string.suzu_grammar_title)
                         isSingleLineTitle = false
                         mdiIcon("file_document_outline")
                         setOnPreferenceClickListener {
@@ -115,9 +115,9 @@ class ModelFragment : PaddingPreferenceFragment() {
                     }.also(::addPreference)
                 }
             }
-            addCategory("存储") {
+            addCategory(getString(R.string.suzu_cat_storage)) {
                 storagePref = Preference(ctx).apply {
-                    title = "管理已下载的模型"
+                    title = getString(R.string.suzu_manage_models)
                     mdiIcon("harddisk")
                     setOnPreferenceClickListener {
                         manageDownloaded()
@@ -135,24 +135,24 @@ class ModelFragment : PaddingPreferenceFragment() {
             percent = (state as? SuzuAssets.State.Downloading)?.percent
             when {
                 state is SuzuAssets.State.Downloading -> {
-                    label = "Suzu 模型 · 正在下载 ${state.percent}%（${state.doneMb} / ${state.totalMb} MB）"
-                    name = state.model?.title ?: "Suzu 模型"
-                    action = "取消下载"
+                    label = getString(R.string.suzu_model_card_downloading, state.percent, state.doneMb, state.totalMb)
+                    name = state.model?.title ?: getString(R.string.suzu_model_name)
+                    action = getString(R.string.suzu_cancel_download_short)
                 }
                 SuzuAssets.isInstalled(SuzuAsset.Model) -> {
-                    label = "Suzu 模型 · 正在使用"
-                    name = SuzuAssets.installedModelTitle() ?: "Suzu 模型"
-                    action = "选择模型"
+                    label = getString(R.string.suzu_model_card_in_use)
+                    name = SuzuAssets.installedModelTitle() ?: getString(R.string.suzu_model_name)
+                    action = getString(R.string.suzu_choose_model)
                 }
                 state is SuzuAssets.State.Failed -> {
-                    label = "Suzu 模型 · 下载失败"
+                    label = getString(R.string.suzu_model_card_failed)
                     name = state.message
-                    action = "选择模型重新下载"
+                    action = getString(R.string.suzu_choose_model_retry)
                 }
                 else -> {
-                    label = "Suzu 模型 · 未安装，AI 重排已关闭"
-                    name = "尚未选择模型"
-                    action = "选择模型并下载"
+                    label = getString(R.string.suzu_model_card_missing)
+                    name = getString(R.string.suzu_model_none)
+                    action = getString(R.string.suzu_choose_model_download)
                 }
             }
             update()
@@ -165,22 +165,22 @@ class ModelFragment : PaddingPreferenceFragment() {
         grammarSwitch?.apply {
             isEnabled = !SettingsDeploy.running.value
             isChecked = SuzuAssets.isGrammarEnabled()
-            summary = "改善整句组词效果"
+            summary = getString(R.string.suzu_grammar_switch_summary)
         }
         grammarPref?.apply {
             val g = SuzuAssets.state(SuzuAsset.Grammar)
             percent = (g as? SuzuAssets.State.Downloading)?.percent
             summary = when {
-                g is SuzuAssets.State.Downloading -> "正在下载 ${g.percent}%（${g.doneMb} / ${g.totalMb} MB），点按取消"
+                g is SuzuAssets.State.Downloading -> getString(R.string.suzu_downloading_tap_cancel, g.percent, g.doneMb, g.totalMb)
                 SuzuAssets.isInstalled(SuzuAsset.Grammar) -> SuzuAssets.installedGrammarDescription(requireContext())
-                g is SuzuAssets.State.Failed -> "下载失败：${g.message}\n点按重试"
+                g is SuzuAssets.State.Failed -> getString(R.string.suzu_download_failed_retry, g.message)
                 else -> getString(R.string.suzu_grammar_available, SuzuAsset.Grammar.sizeMb)
             }
         }
         val partial = SuzuAssets.leftovers().size
         storagePref?.summary = SuzuAsset.entries.count(SuzuAssets::isInstalled).let { n ->
-            val base = if (n == 0) "还没有下载模型" else "$n 个模型"
-            if (partial > 0) "$base，$partial 项未下载完" else base
+            val base = if (n == 0) getString(R.string.suzu_no_models) else getString(R.string.suzu_models_count, n)
+            if (partial > 0) getString(R.string.suzu_models_partial, base, partial) else base
         }
     }
 
@@ -190,7 +190,7 @@ class ModelFragment : PaddingPreferenceFragment() {
         val all = AiBackend.entries
         ctx.radioSheet(
             icon = "chip",
-            title = "AI 推理方式",
+            title = getString(R.string.suzu_ai_inference_mode),
             options = all.map { SheetOption(it.title, it.summary, it.badge) },
             selected = all.indexOf(AiBackends.current(ctx)),
         ) { which ->
@@ -218,7 +218,7 @@ class ModelFragment : PaddingPreferenceFragment() {
             else ->
                 requireContext().actionSheet(
                     icon = "file_document_outline",
-                    title = "万象语法模型",
+                    title = getString(R.string.suzu_grammar_title),
                     actions = listOf(
                         SheetAction(getString(R.string.suzu_grammar_download_lts, asset.sizeMb), leadingIcon = "download_outline") {
                             SuzuAssets.start(asset)
@@ -243,14 +243,14 @@ class ModelFragment : PaddingPreferenceFragment() {
         val current = models.indexOfFirst { installed && it.title == currentTitle }.takeIf { it >= 0 }
         requireContext().choiceSheet(
             icon = "chip",
-            title = "选择 Suzu 模型",
+            title = getString(R.string.suzu_choose_suzu_model),
             message = null,
             options = models.mapIndexed { i, m ->
-                SheetOption(m.title, if (i == current) "正在使用" else "需下载 · 约 ${m.sizeMb} MB")
+                SheetOption(m.title, if (i == current) getString(R.string.suzu_in_use) else getString(R.string.suzu_needs_download_size, m.sizeMb))
             },
             current = current,
             initial = models.indices.firstOrNull { it != current } ?: 0,
-            confirmLabel = { "下载并使用" },
+            confirmLabel = { getString(R.string.suzu_download_and_use) },
         ) { which ->
             SuzuAssets.start(SuzuAsset.Model, models[which])
             if (isAdded) render()
@@ -263,8 +263,8 @@ class ModelFragment : PaddingPreferenceFragment() {
             if (SuzuAssets.isInstalled(SuzuAsset.Model)) {
                 add(
                     SheetAction(
-                        title = SuzuAssets.installedModelTitle() ?: "Suzu 模型",
-                        subtitle = "正在使用",
+                        title = SuzuAssets.installedModelTitle() ?: getString(R.string.suzu_model_name),
+                        subtitle = getString(R.string.suzu_in_use),
                         leadingIcon = "chip",
                         trailingIcon = "delete_outline",
                         trailingOnly = true,
@@ -274,7 +274,7 @@ class ModelFragment : PaddingPreferenceFragment() {
             if (SuzuAssets.isInstalled(SuzuAsset.Grammar)) {
                 add(
                     SheetAction(
-                        title = "万象语法模型",
+                        title = getString(R.string.suzu_grammar_title),
                         subtitle = SuzuAssets.installedGrammarDescription(ctx),
                         leadingIcon = "file_document_outline",
                         trailingIcon = "delete_outline",
@@ -286,8 +286,8 @@ class ModelFragment : PaddingPreferenceFragment() {
         for (l in SuzuAssets.leftovers()) {
             actions.add(
                 SheetAction(
-                    title = "${l.title}（未下载完）",
-                    subtitle = "约 ${(l.bytes + 524_288) / 1_048_576} MB，重新下载时可续传",
+                    title = getString(R.string.suzu_incomplete_item, l.title),
+                    subtitle = getString(R.string.suzu_incomplete_size, (l.bytes + 524_288) / 1_048_576),
                     leadingIcon = "download_outline",
                     trailingIcon = "delete_outline",
                     trailingOnly = true,
@@ -297,19 +297,19 @@ class ModelFragment : PaddingPreferenceFragment() {
                 },
             )
         }
-        ctx.actionSheet("harddisk", "已下载的模型", actions, "完成", emptyText = "还没有下载模型。")
+        ctx.actionSheet("harddisk", getString(R.string.suzu_downloaded_models), actions, getString(R.string.suzu_done), emptyText = getString(R.string.suzu_no_models_period))
     }
 
     private fun confirmDelete(asset: SuzuAsset) {
         val ctx = requireContext()
-        val name = if (asset == SuzuAsset.Model) SuzuAssets.installedModelTitle() ?: asset.title else "万象语法模型"
+        val name = if (asset == SuzuAsset.Model) SuzuAssets.installedModelTitle() ?: asset.title else getString(R.string.suzu_grammar_title)
         ctx.settingsSheet(
             icon = "delete_outline",
-            title = "删除 $name？",
-            message = if (asset == SuzuAsset.Model) "删除后将关闭 AI 重排。" else "删除后，整句选字将停用语法模型。",
+            title = getString(R.string.suzu_delete_title, name),
+            message = getString(if (asset == SuzuAsset.Model) R.string.suzu_delete_model_message else R.string.suzu_delete_grammar_message),
             cancel = getString(android.R.string.cancel),
             destructive = true,
-            confirm = SheetButton("删除") {
+            confirm = SheetButton(getString(R.string.suzu_delete)) {
                 if (asset == SuzuAsset.Model) {
                     lifecycleScope.launch { viewModel.rime.runOnReady { setRuntimeOption("ai_rerank", false) } }
                 }

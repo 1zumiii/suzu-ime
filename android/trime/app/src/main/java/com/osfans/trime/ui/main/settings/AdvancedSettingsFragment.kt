@@ -5,6 +5,7 @@
 
 package com.osfans.trime.ui.main.settings
 
+import com.osfans.trime.R
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
@@ -54,25 +55,25 @@ class AdvancedSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInst
     // 部署期间这几个开关都不可用（离开页面再回来也一样），部署结束或超时后恢复，见 SettingsDeploy
     override fun onPreferenceUiCreated(screen: PreferenceScreen) {
         diagSwitches.clear()
-        screen.addCategory("诊断记录") {
+        screen.addCategory(screen.context.getString(R.string.suzu_cat_diagnostics)) {
             for (d in SuzuFeatures.Diag.entries) {
                 addPreference(
                     SwitchPreferenceCompat(context).also(diagSwitches::add).apply {
                         isPersistent = false
                         isIconSpaceReserved = false
                         title = d.title
-                        summary = d.summary + "。文件只在本机"
+                        summary = context.getString(R.string.suzu_diag_local_only, d.summary)
                         isChecked = SuzuFeatures.isOn(d)
                         isEnabled = !SettingsDeploy.running.value
                         setOnPreferenceChangeListener { _, v ->
                             if (SettingsDeploy.running.value) return@setOnPreferenceChangeListener false
                             if (!SuzuFeatures.set(d, v as Boolean)) {
-                                context.toast("无法修改${d.title}的开关文件")
+                                context.toast(context.getString(R.string.suzu_diag_toggle_failed, d.title))
                                 return@setOnPreferenceChangeListener false
                             }
                             val app = context.applicationContext
                             SettingsDeploy.start(viewModel.rime) { ok ->
-                                if (!ok) app.toast("重新部署失败，重启输入法后生效")
+                                if (!ok) app.toast(app.getString(R.string.suzu_redeploy_failed))
                             }
                             true
                         }

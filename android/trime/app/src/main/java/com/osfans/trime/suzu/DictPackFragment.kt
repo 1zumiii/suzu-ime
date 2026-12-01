@@ -66,11 +66,11 @@ class DictPackFragment : PaddingPreferenceFragment() {
         val names = (PackInstaller.catalog.map { it.name } + installed).distinct()
         val activeEntry = active?.let(DictCatalog::pack)
         preferenceScreen = preferenceManager.createPreferenceScreen(ctx).apply {
-            addCategory("词库包") {
+            addCategory(getString(R.string.suzu_cat_dict_pack)) {
                 addPreference(
                     Preference(ctx).apply {
-                        title = active?.let(PackInstaller::title) ?: "未选择词库包"
-                        summary = if (active != null) "正在使用" else "点按选择"
+                        title = active?.let(PackInstaller::title) ?: getString(R.string.suzu_no_pack)
+                        summary = getString(if (active != null) R.string.suzu_in_use else R.string.suzu_tap_to_choose)
                         mdiIcon("bookshelf")
                         widgetLayoutResource = R.layout.preference_widget_unfold
                         setOnPreferenceClickListener {
@@ -80,7 +80,7 @@ class DictPackFragment : PaddingPreferenceFragment() {
                     },
                 )
             }
-            addCategory("附加词库") {
+            addCategory(getString(R.string.suzu_cat_addons)) {
                 for (addon in addons) {
                     val on = DictAddons.isEnabled(addon)
                     addPreference(
@@ -90,8 +90,8 @@ class DictPackFragment : PaddingPreferenceFragment() {
                             title = addon.title
                             isChecked = on
                             if (!on) {
-                                summary = if (DictAddons.isDownloaded(addon)) "已下载"
-                                    else addon.remote?.let { "开启需下载约 ${mb(it.size)} MB" }
+                                summary = if (DictAddons.isDownloaded(addon)) getString(R.string.suzu_downloaded)
+                                    else addon.remote?.let { getString(R.string.suzu_addon_needs_download, mb(it.size)) }
                             }
                             // 开关只发起确认，真正改完后整页重建
                             setOnPreferenceChangeListener { _, value ->
@@ -102,12 +102,12 @@ class DictPackFragment : PaddingPreferenceFragment() {
                     )
                 }
             }
-            addCategory("存储") {
+            addCategory(getString(R.string.suzu_cat_storage)) {
                 addPreference(
                     Preference(ctx).apply {
-                        title = "管理已下载的词库"
+                        title = getString(R.string.suzu_manage_dicts)
                         val n = installed.size + addons.count(DictAddons::isDownloaded)
-                        summary = if (n == 0) "还没有下载词库" else "$n 项"
+                        summary = if (n == 0) getString(R.string.suzu_no_dicts) else getString(R.string.suzu_items_count, n)
                         mdiIcon("harddisk")
                         setOnPreferenceClickListener {
                             manageDownloaded()
@@ -116,11 +116,11 @@ class DictPackFragment : PaddingPreferenceFragment() {
                     },
                 )
             }
-            addCategory("词库信息") {
+            addCategory(getString(R.string.suzu_cat_dict_info)) {
                 addPreference(
                     Preference(ctx).apply {
-                        title = "版本与许可"
-                        summary = activeEntry?.license ?: "未知"
+                        title = getString(R.string.suzu_version_license)
+                        summary = activeEntry?.license ?: getString(R.string.suzu_unknown)
                         mdiIcon("information_outline")
                         setOnPreferenceClickListener {
                             showPackInfo(active, activeEntry)
@@ -141,23 +141,23 @@ class DictPackFragment : PaddingPreferenceFragment() {
         val entries = names.map { n -> PackInstaller.catalog.firstOrNull { it.name == n } }
         requireContext().choiceSheet(
             icon = "bookshelf",
-            title = "切换词库",
-            message = "编译期间暂停输入。已学习的词会保留。",
+            title = getString(R.string.suzu_switch_dict),
+            message = getString(R.string.suzu_switch_dict_message),
             options = names.mapIndexed { i, n ->
                 val entry = entries[i]
                 SheetOption(
                     PackInstaller.title(n),
                     when {
-                        n == active -> "正在使用"
-                        n in installed -> "已下载"
-                        entry != null -> "需下载 · 约 ${mb(entry.size)} MB"
+                        n == active -> getString(R.string.suzu_in_use)
+                        n in installed -> getString(R.string.suzu_downloaded)
+                        entry != null -> getString(R.string.suzu_needs_download_size_s, mb(entry.size))
                         else -> null
                     },
                 )
             },
             current = current,
             initial = names.indices.firstOrNull { it != current } ?: 0,
-            confirmLabel = { i -> if (names[i] in installed) "切换" else "下载并切换" },
+            confirmLabel = { i -> getString(if (names[i] in installed) R.string.suzu_switch else R.string.suzu_download_and_switch) },
         ) { i -> switch(names[i]) }
     }
 
@@ -171,7 +171,7 @@ class DictPackFragment : PaddingPreferenceFragment() {
                 add(
                     SheetAction(
                         title = PackInstaller.title(name),
-                        subtitle = if (inUse) "正在使用" else "已下载 · ${mb(DictPacks.sizeOf(name))} MB",
+                        subtitle = if (inUse) getString(R.string.suzu_in_use) else getString(R.string.suzu_downloaded_size, mb(DictPacks.sizeOf(name))),
                         leadingIcon = "bookshelf",
                         trailingIcon = if (inUse) null else "delete_outline",
                         trailingOnly = true,
@@ -182,8 +182,8 @@ class DictPackFragment : PaddingPreferenceFragment() {
                 val on = DictAddons.isEnabled(addon)
                 add(
                     SheetAction(
-                        title = "${addon.title}（附加词库）",
-                        subtitle = if (on) "已开启，关掉开关后才能删除" else "已关闭 · ${mb(DictAddons.downloadedBytes(addon))} MB",
+                        title = getString(R.string.suzu_addon_item, addon.title),
+                        subtitle = if (on) getString(R.string.suzu_addon_on_cannot_delete) else getString(R.string.suzu_addon_off_size, mb(DictAddons.downloadedBytes(addon))),
                         leadingIcon = "book_open_outline",
                         trailingIcon = if (on) null else "delete_outline",
                         trailingOnly = true,
@@ -191,7 +191,7 @@ class DictPackFragment : PaddingPreferenceFragment() {
                 )
             }
         }
-        ctx.actionSheet("harddisk", "已下载的词库", actions, "完成", emptyText = "还没有下载词库。")
+        ctx.actionSheet("harddisk", getString(R.string.suzu_downloaded_dicts), actions, getString(R.string.suzu_done), emptyText = getString(R.string.suzu_no_dicts_period))
     }
 
     private fun confirmDelete(
@@ -200,14 +200,14 @@ class DictPackFragment : PaddingPreferenceFragment() {
     ) {
         requireContext().settingsSheet(
             icon = "delete_outline",
-            title = "删除$title？",
-            message = "再次使用时需重新下载。",
+            title = getString(R.string.suzu_delete_title_nospace, title),
+            message = getString(R.string.suzu_redownload_needed),
             cancel = getString(android.R.string.cancel),
             destructive = true,
-            confirm = SheetButton("删除") {
+            confirm = SheetButton(getString(R.string.suzu_delete)) {
                 lifecycleScope.launch {
                     val ok = withContext(Dispatchers.IO) { runCatching(delete).getOrDefault(false) }
-                    whenAttached { if (!ok) it.toast("删除失败") }
+                    whenAttached { if (!ok) it.toast(it.getString(R.string.suzu_delete_failed)) }
                     if (isAdded) build()
                 }
             },
@@ -220,9 +220,9 @@ class DictPackFragment : PaddingPreferenceFragment() {
     ) {
         val commit = active?.let { DictPacks.info(it)["commit"] } ?: entry?.commit
         val lines = listOfNotNull(
-            active?.let { "词库包：${PackInstaller.title(it)}" },
-            entry?.license?.let { "许可：$it" },
-            commit?.let { "来源提交：${it.take(7)}" },
+            active?.let { getString(R.string.suzu_info_pack, PackInstaller.title(it)) },
+            entry?.license?.let { getString(R.string.suzu_info_license, it) },
+            commit?.let { getString(R.string.suzu_info_commit, it.take(7)) },
         )
         val sources = DictAddons.options().mapNotNull { addon ->
             listOf(addon.source, addon.license).filter(String::isNotBlank).takeIf { it.isNotEmpty() }?.let {
@@ -231,8 +231,8 @@ class DictPackFragment : PaddingPreferenceFragment() {
         }
         requireContext().settingsSheet(
             icon = "information_outline",
-            title = "版本与许可",
-            message = (listOf(lines.joinToString("\n").ifEmpty { "没有词库包信息。" }) + sources).joinToString("\n\n"),
+            title = getString(R.string.suzu_version_license),
+            message = (listOf(lines.joinToString("\n").ifEmpty { getString(R.string.suzu_no_pack_info) }) + sources).joinToString("\n\n"),
             confirm = SheetButton(getString(android.R.string.ok)),
         ).show()
     }
@@ -241,12 +241,13 @@ class DictPackFragment : PaddingPreferenceFragment() {
         val ctx = requireContext()
         ctx.settingsSheet(
             icon = "bookshelf",
-            title = if (enable) "启用 ${addon.title}？" else "关闭 ${addon.title}？",
-            message = "编译期间暂停输入。简拼补全将在 AI 服务下次启动后更新。",
+            title = getString(if (enable) R.string.suzu_addon_enable_title else R.string.suzu_addon_disable_title, addon.title),
+            message = getString(R.string.suzu_addon_message),
             cancel = getString(android.R.string.cancel),
-            confirm = SheetButton(if (enable) "启用" else "关闭") {
+            confirm = SheetButton(getString(if (enable) R.string.suzu_turn_on else R.string.suzu_turn_off)) {
                 val dialog = ProgressDialog(ctx, addon.title)
                 val ok = ctx.getString(android.R.string.ok)
+                val failTitle = ctx.getString(R.string.suzu_dict_update_failed)
                 val rime = viewModel.rime
                 // 编译放在应用级协程里，离开页面也会做完；结束时页面已关闭就不再弹窗
                 TrimeApplication.getInstance().coroutineScope.launch {
@@ -263,7 +264,7 @@ class DictPackFragment : PaddingPreferenceFragment() {
                             whenAttached {
                                 it.settingsSheet(
                                     icon = "alert_circle_outline",
-                                    title = "词库更新失败",
+                                    title = failTitle,
                                     message = e.message ?: e.toString(),
                                     confirm = SheetButton(ok),
                                 ).show()
@@ -286,6 +287,8 @@ class DictPackFragment : PaddingPreferenceFragment() {
         val ctx = requireContext()
         val dialog = ProgressDialog(ctx, PackInstaller.title(name))
         val ok = ctx.getString(android.R.string.ok)
+        val failTitle = ctx.getString(R.string.suzu_dict_switch_failed)
+        val doneText = ctx.getString(R.string.suzu_switched_to, PackInstaller.title(name))
         val rime = viewModel.rime
         TrimeApplication.getInstance().coroutineScope.launch {
             val result = runCatching {
@@ -298,12 +301,12 @@ class DictPackFragment : PaddingPreferenceFragment() {
             withContext(Dispatchers.Main) {
                 runCatching { dialog.dismiss() }
                 result
-                    .onSuccess { ctx.applicationContext.toast("已切换到${PackInstaller.title(name)}") }
+                    .onSuccess { ctx.applicationContext.toast(doneText) }
                     .onFailure { e ->
                         whenAttached {
                             it.settingsSheet(
                                 icon = "alert_circle_outline",
-                                title = "词库切换失败",
+                                title = failTitle,
                                 message = e.message ?: e.toString(),
                                 confirm = SheetButton(ok),
                             ).show()
@@ -317,7 +320,7 @@ class DictPackFragment : PaddingPreferenceFragment() {
 
 /** 词库下载和编译时的弹窗：知道进度时显示百分比，不知道时显示滚动的进度条 */
 internal class ProgressDialog(context: Context, title: String) {
-    private val text = TextView(context).apply { text = "准备中" }
+    private val text = TextView(context).apply { text = context.getString(R.string.suzu_preparing) }
     private val waiting = LinearProgressIndicator(context).apply { isIndeterminate = true }
     private val progress = LinearProgressIndicator(context).apply {
         max = 100

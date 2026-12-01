@@ -5,6 +5,8 @@
 
 package com.osfans.trime.suzu
 
+import com.osfans.trime.util.appContext
+import com.osfans.trime.R
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
@@ -27,8 +29,8 @@ object AiStatusButtonAction {
 
 internal fun loadedModelName(name: String, hash: String): String =
     when {
-        hash.isEmpty() -> name.ifBlank { "未知模型" }
-        else -> SuzuModels.titleForHash(hash) ?: "${name.ifBlank { "未知模型" }}·$hash"
+        hash.isEmpty() -> name.ifBlank { appContext.getString(R.string.suzu_unknown_model) }
+        else -> SuzuModels.titleForHash(hash) ?: "${name.ifBlank { appContext.getString(R.string.suzu_unknown_model) }}·$hash"
     }
 
 /**
@@ -93,7 +95,7 @@ class AiStatusButton(
             pendingTarget = target
             pendingUntil = SystemClock.uptimeMillis() + PENDING_MS
             pop()
-            if (target) show(YELLOW, "AI 服务：正在加载模型…", "◐ AI") else show(GRAY, "AI 服务：正在关闭…", "○ AI")
+            if (target) show(YELLOW, context.getString(R.string.suzu_ai_loading), "◐ AI") else show(GRAY, context.getString(R.string.suzu_ai_closing), "○ AI")
             handler.removeCallbacks(tick)
             handler.postDelayed(tick, FAST_MS)
         }
@@ -144,7 +146,7 @@ class AiStatusButton(
         val backend = AiBackends.current(context)
         if (backend.isAppService) {
             startingUntil = SystemClock.uptimeMillis() + START_MS
-            show(YELLOW, "AI 服务：正在启动…", "◐ AI")
+            show(YELLOW, context.getString(R.string.suzu_ai_starting), "◐ AI")
             if (userInitiated) pop()
             handler.removeCallbacks(tick)
             handler.postDelayed(tick, FAST_MS)
@@ -163,7 +165,7 @@ class AiStatusButton(
             AiDaemonLauncher.Availability.SHIZUKU_NOT_RUNNING ->
                 if (userInitiated) {
                     AiDaemonLauncher.log("点按启动：Shizuku 未运行或尚未连上")
-                    Toast.makeText(context, "Shizuku 未运行，请先启动 Shizuku", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, R.string.suzu_shizuku_not_running, Toast.LENGTH_LONG).show()
                 }
             AiDaemonLauncher.Availability.NEEDS_PERMISSION ->
                 if (userInitiated) {
@@ -172,7 +174,7 @@ class AiStatusButton(
                 }
             AiDaemonLauncher.Availability.READY -> {
                 startingUntil = SystemClock.uptimeMillis() + START_MS
-                show(YELLOW, "AI 服务：正在启动…", "◐ AI")
+                show(YELLOW, context.getString(R.string.suzu_ai_starting), "◐ AI")
                 if (userInitiated) pop()
                 handler.removeCallbacks(tick)
                 handler.postDelayed(tick, FAST_MS)
@@ -208,7 +210,7 @@ class AiStatusButton(
         }
         if (AiBackends.switching) {
             offlineNow = true
-            show(YELLOW, "正在切换 AI 推理方式", "◐ AI")
+            show(YELLOW, context.getString(R.string.suzu_ai_switching), "◐ AI")
             return
         }
         val f = DataManager.userDataDir.resolve("ai_status.json")
@@ -250,9 +252,9 @@ class AiStatusButton(
                     if (target) {
                         blinkOn = !blinkOn
                         alpha = if (blinkOn) 1f else 0.35f          // 加载中：闪烁
-                        show(YELLOW, "AI 服务：正在加载模型…", "◐ AI")
+                        show(YELLOW, context.getString(R.string.suzu_ai_loading), "◐ AI")
                     } else {
-                        show(GRAY, "AI 服务：正在关闭…", "○ AI")
+                        show(GRAY, context.getString(R.string.suzu_ai_closing), "○ AI")
                     }
                     return
                 }
@@ -270,7 +272,7 @@ class AiStatusButton(
             if (now < startingUntil) {                    // 刚经 Shizuku 启动，等它写出第一份状态
                 blinkOn = !blinkOn
                 alpha = if (blinkOn) 1f else 0.35f
-                show(YELLOW, "AI 服务：正在启动…", "◐ AI")
+                show(YELLOW, context.getString(R.string.suzu_ai_starting), "◐ AI")
                 return
             }
             // 键盘弹出时发现守护进程不在：每分钟最多自动经 Shizuku 拉起一次（授权过的情况下）。
@@ -293,24 +295,24 @@ class AiStatusButton(
         val modelName = loadedModelName(model?.optString("name").orEmpty(), model?.optString("sha256_prefix").orEmpty())
         when {
             fresh && !enabled ->
-                show(GRAY, "AI 服务：已关闭\n点按开启，当前未加载模型", "○ AI")
+                show(GRAY, context.getString(R.string.suzu_ai_off), "○ AI")
             !fresh ->
                 show(
                     RED,
-                    (if (stopped) "AI 服务：已停止" else "AI 服务：离线") +
-                        if (backend.isAppService) "\n点按重新启动应用内推理服务" else "\n点按通过 Shizuku 启动",
+                    context.getString(if (stopped) R.string.suzu_ai_stopped else R.string.suzu_ai_offline) + "\n" +
+                        context.getString(if (backend.isAppService) R.string.suzu_ai_tap_restart_app else R.string.suzu_ai_tap_start_shizuku),
                 )
             j!!.optString("role") == "supervisor" ->
-                show(YELLOW, "AI 服务：正在重启")
+                show(YELLOW, context.getString(R.string.suzu_ai_restarting))
             loaded ->
-                show(GREEN, "AI 服务：在线（$modelName）")
+                show(GREEN, context.getString(R.string.suzu_ai_online, modelName))
             loading -> {
                 blinkOn = !blinkOn
                 alpha = if (blinkOn) 1f else 0.35f
-                show(YELLOW, "AI 服务：正在加载模型…", "◐ AI")
+                show(YELLOW, context.getString(R.string.suzu_ai_loading), "◐ AI")
             }
             else ->
-                show(GREEN, "AI 服务：待机，模型已卸载\n点按立即加载，输入时也会自动加载", "○ AI")
+                show(GREEN, context.getString(R.string.suzu_ai_standby), "○ AI")
         }
     }
 

@@ -45,7 +45,7 @@ class FixHintPreference(
         if (!show) return
 
         val ms = SuzuFeatures.fixPauseMs
-        label.text = "停顿时间（秒）：${seconds(ms)}"
+        label.text = context.getString(R.string.suzu_fix_pause_label, seconds(ms))
         arrow.setImageDrawable(context.mdi(if (expanded) "chevron_up" else "chevron_down", context.themeColor(android.R.attr.textColorSecondary), 20))
         header.setOnClickListener {
             expanded = !expanded
@@ -54,11 +54,11 @@ class FixHintPreference(
 
         slider.clearOnChangeListeners()
         slider.value = ms / 1000f
-        slider.setLabelFormatter { v -> "${seconds((v * 1000).toLong())} 秒" }
+        slider.setLabelFormatter { v -> context.getString(R.string.suzu_seconds, seconds((v * 1000).toLong())) }
         slider.addOnChangeListener { _, v, fromUser ->
             if (!fromUser) return@addOnChangeListener
             SuzuFeatures.fixPauseMs = (v * 1000).toLong()
-            label.text = "停顿时间（秒）：${seconds(SuzuFeatures.fixPauseMs)}"
+            label.text = context.getString(R.string.suzu_fix_pause_label, seconds(SuzuFeatures.fixPauseMs))
         }
     }
 }

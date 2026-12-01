@@ -154,6 +154,8 @@ class ModuleStatusActivity : Activity() {
         body.addView(v, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
     }
 
+    private fun s(id: Int, vararg args: Any): String = getString(id, *args)
+
     private fun lines(f: File): Int =
         try {
             if (!f.exists()) {
@@ -171,7 +173,7 @@ class ModuleStatusActivity : Activity() {
         val dir = DataManager.userDataDir
         val on = dir.resolve(flag).exists()
         val rows = data?.let { lines(dir.resolve(it)) }
-        add(Item.Row(if (on) GREEN else GRAY, name, (if (on) "已开启" else "关闭") + (rows?.let { "，$it 行" } ?: "")))
+        add(Item.Row(if (on) GREEN else GRAY, name, s(if (on) R.string.suzu_ms_on else R.string.suzu_ms_off) + (rows?.let { s(R.string.suzu_ms_rows, it) } ?: "")))
     }
 
     private fun render(items: List<Item>) {
@@ -184,10 +186,10 @@ class ModuleStatusActivity : Activity() {
                 Item.RetryMigration ->
                     add(
                         Button(this).apply {
-                            text = "下次启动时重试"
+                            text = context.getString(R.string.suzu_ms_retry_next_start)
                             setOnClickListener {
                                 SuzuMigration.clearFailure()
-                                Toast.makeText(context, "已安排重试，请重新部署或重启手机", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, R.string.suzu_ms_retry_scheduled, Toast.LENGTH_SHORT).show()
                             }
                         },
                     )
@@ -201,7 +203,7 @@ class ModuleStatusActivity : Activity() {
         out += Item.Title(getString(R.string.suzu_module_status))
         val dir = DataManager.userDataDir
 
-        out += Item.Section("AI 重排")
+        out += Item.Section(s(R.string.suzu_cat_ai_rerank))
         val j =
             try {
                 JSONObject(dir.resolve("ai_status.json").readText())
@@ -210,15 +212,15 @@ class ModuleStatusActivity : Activity() {
             }
         val age = if (j != null) System.currentTimeMillis() / 1000 - j.optLong("ts", 0) else Long.MAX_VALUE
         if (j == null || age > 30) {
-            out += Item.Row(RED, "AI 服务", if (j == null) "尚未获取到状态" else "状态未更新（${age} 秒前）")
+            out += Item.Row(RED, s(R.string.suzu_ms_ai_service), if (j == null) s(R.string.suzu_ms_no_status) else s(R.string.suzu_ms_stale, age))
         } else {
             val loaded = j.optBoolean("model_loaded")
             val enabled = j.optBoolean("enabled", true)
             val color = if (!enabled) GRAY else if (loaded) GREEN else YELLOW
-            val value = if (!enabled) "已关闭" else if (loaded) "模型在线" else "模型未加载"
-            out += Item.Row(color, "AI 服务", value)
+            val value = s(if (!enabled) R.string.suzu_ms_off else if (loaded) R.string.suzu_ms_model_online else R.string.suzu_ms_model_unloaded)
+            out += Item.Row(color, s(R.string.suzu_ms_ai_service), value)
             val up = j.optLong("uptime_s")
-            out += Item.Row(GREEN, "运行时间 / 内存", "${up / 3600} 时 ${up % 3600 / 60} 分 / ${j.optLong("rss_kb") / 1024} MB")
+            out += Item.Row(GREEN, s(R.string.suzu_ms_uptime_mem), s(R.string.suzu_ms_uptime_value, up / 3600, up % 3600 / 60, j.optLong("rss_kb") / 1024))
             val e = j.optJSONObject("engine")
             val c = j.optJSONObject("client")
             if (e != null) {
@@ -226,84 +228,84 @@ class ModuleStatusActivity : Activity() {
                 val skipped = e.optInt("skipped")
                 val total = ok + skipped
                 val rate = if (total > 0) "%.1f%%".format(skipped * 100.0 / total) else "-"
-                out += Item.Row(if (total > 0 && skipped * 100.0 / total > 5) YELLOW else GREEN, "打分 / 跳过", "$ok / $skipped（$rate）")
-                out += Item.Row(GREEN, "上文不足（不计入跳过）", "${e.optInt("no_context")}")
+                out += Item.Row(if (total > 0 && skipped * 100.0 / total > 5) YELLOW else GREEN, s(R.string.suzu_ms_scored_skipped), "$ok / $skipped ($rate)")
+                out += Item.Row(GREEN, s(R.string.suzu_ms_no_context), "${e.optInt("no_context")}")
                 val w = e.optJSONObject("wait_ms")
                 if (w != null) {
                     val p99 = w.optDouble("p99")
-                    out += Item.Row(if (p99 > 50) YELLOW else GREEN, "等待 p50 / p99", "%.0f / %.0f ms".format(w.optDouble("p50"), p99))
+                    out += Item.Row(if (p99 > 50) YELLOW else GREEN, s(R.string.suzu_ms_wait_pct), "%.0f / %.0f ms".format(w.optDouble("p50"), p99))
                 }
             }
             if (c != null) {
                 val over = c.optInt("wait_over_50ms")
-                out += Item.Row(if (over > 0) YELLOW else GREEN, "等待超过 50 ms", "$over 次")
+                out += Item.Row(if (over > 0) YELLOW else GREEN, s(R.string.suzu_ms_wait_over), s(R.string.suzu_ms_times, over))
             }
         }
         val sz = when (AiDaemonLauncher.availability()) {
-            AiDaemonLauncher.Availability.READY -> GREEN to "已授权"
-            AiDaemonLauncher.Availability.NEEDS_PERMISSION -> YELLOW to "运行中，待授权"
-            AiDaemonLauncher.Availability.SHIZUKU_NOT_RUNNING -> GRAY to "未运行"
+            AiDaemonLauncher.Availability.READY -> GREEN to s(R.string.suzu_ms_authorized)
+            AiDaemonLauncher.Availability.NEEDS_PERMISSION -> YELLOW to s(R.string.suzu_ms_running_needs_auth)
+            AiDaemonLauncher.Availability.SHIZUKU_NOT_RUNNING -> GRAY to s(R.string.suzu_ms_not_running)
         }
-        out += Item.Row(sz.first, "Shizuku（启动 AI 服务）", sz.second)
+        out += Item.Row(sz.first, s(R.string.suzu_ms_shizuku), sz.second)
 
-        out += Item.Section("排序")
+        out += Item.Section(s(R.string.suzu_ms_ranking))
         val schema = dir.resolve("build/${DictPacks.SCHEMA}.schema.yaml")
         val ranker =
             try {
                 // 方案里没写 ranker 时用代码里的默认值：统一排序
                 Regex("""ranker:\s*(\w+)""").find(schema.readText())?.groupValues?.get(1) ?: "unified"
             } catch (e: Exception) {
-                "未知"
+                s(R.string.suzu_unknown)
             }
-        out += Item.Row(if (ranker == "unified") GREEN else GRAY, "排序方式", if (ranker == "unified") "统一排序" else "旧排序（$ranker）")
+        out += Item.Row(if (ranker == "unified") GREEN else GRAY, s(R.string.suzu_ms_ranker), if (ranker == "unified") s(R.string.suzu_ms_unified) else s(R.string.suzu_ms_legacy_ranker, ranker))
         val gen = j?.optJSONObject("engine")?.optJSONObject("gen")
         if (gen == null) {
-            out += Item.Row(GRAY, "候选生成", "AI 服务离线或不支持此功能")
+            out += Item.Row(GRAY, s(R.string.suzu_ms_generation), s(R.string.suzu_ms_generation_offline))
         } else {
-            out += Item.Row(GREEN, "候选生成", "成功 ${gen.optInt("ok")} 次，超时 ${gen.optInt("timeout")} 次")
+            out += Item.Row(GREEN, s(R.string.suzu_ms_generation), s(R.string.suzu_ms_generation_value, gen.optInt("ok"), gen.optInt("timeout")))
         }
         val gram = dir.resolve("wanxiang-lts-zh-hans.gram")
         out += Item.Row(
             if (gram.exists() && SuzuAssets.isGrammarEnabled()) GREEN else GRAY,
-            "语法模型",
+            s(R.string.suzu_grammar_short),
             when {
-                !gram.exists() -> "没有"
-                !SuzuAssets.isGrammarEnabled() -> "已关闭"
+                !gram.exists() -> s(R.string.suzu_ms_none)
+                !SuzuAssets.isGrammarEnabled() -> s(R.string.suzu_ms_off)
                 else -> "${gram.length() / 1048576} MB"
             },
         )
         val weird = lines(dir.resolve("weird_words.tsv"))
-        out += Item.Row(GRAY, "已降低排序的候选", "$weird 个")
+        out += Item.Row(GRAY, s(R.string.suzu_ms_lowered), s(R.string.suzu_ms_count, weird))
 
-        out += Item.Section("记录（只在本机）")
-        out.toggle("输入过程记录", "input_log.enabled", "input_log.jsonl")
-        out.toggle("选词样本", "select_corpus.enabled", "select_corpus.tsv")
-        out.toggle("选词统计", "select_stats.enabled", "select_stats.tsv")
-        out += Item.Row(GRAY, "最近使用词 / 词对", "${lines(dir.resolve("recent_words.tsv"))} / ${lines(dir.resolve("recent_pairs.tsv"))}")
+        out += Item.Section(s(R.string.suzu_ms_logs))
+        out.toggle(s(R.string.suzu_ms_input_log), "input_log.enabled", "input_log.jsonl")
+        out.toggle(s(R.string.suzu_ms_select_corpus), "select_corpus.enabled", "select_corpus.tsv")
+        out.toggle(s(R.string.suzu_d_stats), "select_stats.enabled", "select_stats.tsv")
+        out += Item.Row(GRAY, s(R.string.suzu_ms_recent), "${lines(dir.resolve("recent_words.tsv"))} / ${lines(dir.resolve("recent_pairs.tsv"))}")
 
-        out += Item.Section("方案与词库")
+        out += Item.Section(s(R.string.suzu_ms_schema_dicts))
         val sources = runCatching { assets.open("suzu_sources.txt").bufferedReader().readLines() }.getOrDefault(emptyList())
         for (line in sources.filter { !it.startsWith("词库包 ") }) {
             val (name, rev) = line.split(' ', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
-            out += Item.Row(if (rev.endsWith("-dirty")) YELLOW else GRAY, name, rev.ifEmpty { "未知" })
+            out += Item.Row(if (rev.endsWith("-dirty")) YELLOW else GRAY, name, rev.ifEmpty { s(R.string.suzu_unknown) })
         }
         val pack = DictPacks.active()
         out +=
             Item.Row(
                 if (pack != null) GREEN else RED,
-                "词库包",
-                pack?.let { "${PackInstaller.title(it)} ${DictPacks.info(it)["commit"]?.take(7).orEmpty()}" } ?: "没有启用",
+                s(R.string.suzu_cat_dict_pack),
+                pack?.let { "${PackInstaller.title(it)} ${DictPacks.info(it)["commit"]?.take(7).orEmpty()}" } ?: s(R.string.suzu_ms_not_enabled),
             )
         val migration = SuzuMigration.state()
         val failed = migration["failed"]
         when {
             failed != null -> {
-                out += Item.Row(RED, "旧数据迁移", "未完成，仍使用旧配置。原因：$failed")
+                out += Item.Row(RED, s(R.string.suzu_ms_migration), s(R.string.suzu_ms_migration_failed, failed))
                 out += Item.RetryMigration
             }
             migration["merged"] == "1" ->
-                out += Item.Row(GREEN, "旧数据迁移", "已完成，用户词典 ${migration["count.suzu"]} 条")
-            else -> out += Item.Row(GRAY, "旧数据迁移", "不需要")
+                out += Item.Row(GREEN, s(R.string.suzu_ms_migration), s(R.string.suzu_ms_migration_done, migration["count.suzu"].orEmpty()))
+            else -> out += Item.Row(GRAY, s(R.string.suzu_ms_migration), s(R.string.suzu_ms_not_needed))
         }
         // Rime 先读用户目录：这里有同名文件就会盖住 APK 自带的配置
         val shared = DataManager.sharedDataDir
@@ -313,8 +315,8 @@ class ModuleStatusActivity : Activity() {
         out +=
             Item.Row(
                 if (overriding.isEmpty()) GREEN else YELLOW,
-                "自定义配置覆盖",
-                if (overriding.isEmpty()) "没有" else "${overriding.size} 个文件优先于内置配置：${overriding.joinToString("、")}",
+                s(R.string.suzu_ms_overrides),
+                if (overriding.isEmpty()) s(R.string.suzu_ms_none) else s(R.string.suzu_ms_overrides_value, overriding.size, overriding.joinToString(", ")),
             )
         return out
     }

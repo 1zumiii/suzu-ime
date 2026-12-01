@@ -5,6 +5,7 @@
 
 package com.osfans.trime.suzu
 
+import androidx.annotation.StringRes
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -36,9 +37,12 @@ import kotlin.coroutines.coroutineContext
  * 不打进 APK 的可选资源。文件在就算启用：没有模型时 AI 不启动，没有语法模型时 Rime 不用它，
  * 所以取消下载或删除文件就等于关闭对应的功能。
  */
-enum class SuzuAsset(val title: String, val fileNames: List<String>, val sizeMb: Long) {
-    Model("Suzu 模型", SuzuModels.BUILTIN.first().files.map { it.name }, SuzuModels.BUILTIN.first().sizeMb),
-    Grammar("语法模型", listOf(GRAMMAR_FILE), 400),
+enum class SuzuAsset(@StringRes private val titleRes: Int, val fileNames: List<String>, val sizeMb: Long) {
+    Model(R.string.suzu_model_name, SuzuModels.BUILTIN.first().files.map { it.name }, SuzuModels.BUILTIN.first().sizeMb),
+    Grammar(R.string.suzu_grammar_short, listOf(GRAMMAR_FILE), 400),
+    ;
+
+    val title: String get() = appContext.getString(titleRes)
 }
 
 private const val MIN_GRAMMAR_BYTES = 1_048_576L
@@ -318,7 +322,7 @@ object SuzuAssets {
             val parts = listOf(userDir.resolve("$GRAMMAR_FILE.part"), userDir.resolve("$GRAMMAR_FILE.import"), userDir.resolve(GRAMMAR_PART_DIGEST))
                 .filter { it.isFile }
             val bytes = parts.sumOf { it.length() }
-            if (bytes > 0) out += Leftover("万象语法模型", bytes, parts)
+            if (bytes > 0) out += Leftover(appContext.getString(R.string.suzu_grammar_title), bytes, parts)
         }
         return out
     }
@@ -393,7 +397,7 @@ object SuzuAssets {
                             if (dictionary && done + n > file.size) {
                                 // 坏的临时文件要删掉，不然下次续传还是同一份坏数据
                                 part.delete()
-                                error("词库文件大小与名录不符")
+                                error(appContext.getString(R.string.suzu_dict_size_mismatch))
                             }
                             out.write(buf, 0, n)
                             done += n
