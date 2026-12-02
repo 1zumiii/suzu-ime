@@ -1,4 +1,4 @@
-// 键盘页面的布局。符号、表情、颜文字在符号面板里（ime/symbol/SymbolWindow.kt），编辑面板见 EditorWindow.kt
+// 键盘页面的布局。符号、表情、颜文字在符号面板里（SymbolPanel.kt），编辑面板见 EditorPanel.kt
 
 package com.osfans.trime.ime.keyboard
 

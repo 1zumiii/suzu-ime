@@ -139,7 +139,6 @@ class AppPrefs(
 
             const val HOOK_CTRL_A = "hook_ctrl_a"
             const val HOOK_CTRL_CV = "hook_ctrl_cv"
-            const val HOOK_CTRL_LR = "hook_ctrl_lr"
             const val HOOK_CTRL_ZY = "hook_ctrl_zy"
 
             const val MAX_SPAN_COUNT = "max_span_count"
@@ -344,7 +343,6 @@ class AppPrefs(
 
         val hookCtrlA = switch(R.string.hook_ctrl_a, HOOK_CTRL_A, false)
         val hookCtrlCV = switch(R.string.hook_ctrl_cv, HOOK_CTRL_CV, false)
-        val hookCtrlLR = switch(R.string.hook_ctrl_lr, HOOK_CTRL_LR, false)
         val hookCtrlZY = switch(R.string.hook_ctrl_zy, HOOK_CTRL_ZY, false)
     }
 

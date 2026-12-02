@@ -218,7 +218,7 @@ class SuzuInputView(
     var currentPageView: KeyPageView? = null
         private set
 
-    // 候选栏部件（照搬 CompactCandidateDelegate）
+    // 候选栏部件（参见 c4acfb7 的 CompactCandidateDelegate.kt:81）
     private var layoutMinWidth = 0
     private var layoutFlexGrow = 0f
     private var secondLayoutPassNeeded = false
@@ -330,7 +330,7 @@ class SuzuInputView(
         )
     }
 
-    // 预编辑栏部件（照搬 PreeditDelegate）
+    // 预编辑栏部件（参见 c4acfb7 的 PreeditDelegate.kt:76）
     val preeditUi = PreeditUi(
         themedContext,
         themeScope,

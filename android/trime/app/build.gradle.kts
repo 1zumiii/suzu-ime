@@ -156,7 +156,6 @@ dependencies {
     implementation(libs.bravh)
     implementation(libs.timber)
     implementation(libs.xxpermissions)
-    implementation(libs.kodein.di)
     implementation(libs.kaml)
     implementation(libs.storageaccess)
     implementation(libs.splitties.bitflags)

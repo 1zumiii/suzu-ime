@@ -81,7 +81,6 @@
     <string name="follow_system_day_night_color">Follow system day/night color</string>
     <string name="hook_ctrl_a">Hook Ctrl+A</string>
     <string name="hook_ctrl_cv">Hook Ctrl+C/V/X</string>
-    <string name="hook_ctrl_lr">Hook Ctrl+Left/Right</string>
     <string name="hook_ctrl_zy">Hook Ctrl+Z/Y</string>
     <string name="build_info">Build Info</string>
     <string name="quick_bar">Quick bar</string>

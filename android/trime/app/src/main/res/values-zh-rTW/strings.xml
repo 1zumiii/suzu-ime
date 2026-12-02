@@ -81,7 +81,6 @@
     <string name="follow_system_day_night_color">跟隨系統設定主題色調</string>
     <string name="hook_ctrl_a">攔截 Ctrl+A</string>
     <string name="hook_ctrl_cv">攔截 Ctrl+C/V/X</string>
-    <string name="hook_ctrl_lr">攔截 Ctrl+Left/Right</string>
     <string name="hook_ctrl_zy">攔截 Ctrl+Z/Y</string>
     <string name="build_info">建構資訊</string>
     <string name="quick_bar">快捷欄</string>

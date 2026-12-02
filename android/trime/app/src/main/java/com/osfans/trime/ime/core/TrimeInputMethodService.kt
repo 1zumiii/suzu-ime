@@ -18,16 +18,12 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputType
-import android.view.InputDevice
-import android.view.KeyCharacterMap
-import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
 import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InlineSuggestionsRequest
 import android.view.inputmethod.InlineSuggestionsResponse
 import android.view.inputmethod.InputConnection
@@ -72,7 +68,6 @@ import com.osfans.trime.suzu.kbd.android.followHostColors
 import com.osfans.trime.suzu.kbd.android.from
 import com.osfans.trime.suzu.kbd.android.view.AndroidKeyboardRenderer
 import com.osfans.trime.suzu.kbd.android.view.panel.PanelHost
-import com.osfans.trime.util.findSectionFrom
 import com.osfans.trime.util.isNightMode
 import com.osfans.trime.util.styledFloat
 import kotlinx.coroutines.CoroutineScope
@@ -82,8 +77,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.launch
-import splitties.systemservices.clipboardManager
-import splitties.systemservices.inputMethodManager
 import timber.log.Timber
 
 /** [輸入法][InputMethodService]主程序  */
@@ -91,7 +84,7 @@ import timber.log.Timber
 open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
     override val scope: CoroutineScope get() = lifecycleScope
     private lateinit var rime: RimeSession
-    private val jobs = Channel<Job>(capacity = Channel.UNLIMITED)
+    private val runtimeOptionJobs = Channel<Job>(capacity = Channel.UNLIMITED)
 
     private val prefs = AppPrefs.defaultInstance()
     private lateinit var decorView: View
@@ -105,10 +98,6 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
     internal lateinit var keyboardRenderer: AndroidKeyboardRenderer
     internal lateinit var keyboardCore: KeyboardCore
     private var prefRelay: PreferenceRelay? = null
-
-    private var lastCommittedText: String = ""
-    private var composingText: String = ""
-    private var lastOwnEditAt = 0L
 
     private fun startPrefRelay() {
         if (prefRelay != null) return
@@ -124,23 +113,11 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
         prefRelay = null
     }
 
-    private fun postJob(
-        scope: CoroutineScope,
-        block: suspend () -> Unit,
-    ): Job {
-        val job = scope.launch(start = CoroutineStart.LAZY) { block() }
-        jobs.trySend(job)
-        return job
+    // 屏幕广播和输入生命周期回调须按到达顺序更新 Rime 选项。
+    private fun enqueueRuntimeOptions(block: suspend RimeApi.() -> Unit) {
+        val job = rime.lifecycleScope.launch(start = CoroutineStart.LAZY) { rime.runOnReady(block) }
+        runtimeOptionJobs.trySend(job)
     }
-
-    /**
-     * Post a rime operation to [jobs] to be executed
-     *
-     * Unlike `rime.runOnReady` or `rime.launchOnReady` where
-     * subsequent operations can start if the prior operation is not finished (suspended),
-     * [postRimeJob] ensures that operations are executed sequentially.
-     */
-    fun postRimeJob(block: suspend RimeApi.() -> Unit) = postJob(rime.lifecycleScope) { rime.runOnReady(block) }
 
     private suspend fun updateRimeOption(api: RimeApi) {
         try {
@@ -155,8 +132,8 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
         object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 when (intent?.action) {
-                    Intent.ACTION_SCREEN_OFF -> postRimeJob { setRuntimeOption("screen_off", true) }
-                    Intent.ACTION_SCREEN_ON -> postRimeJob { setRuntimeOption("screen_off", false) }
+                    Intent.ACTION_SCREEN_OFF -> enqueueRuntimeOptions { setRuntimeOption("screen_off", true) }
+                    Intent.ACTION_SCREEN_ON -> enqueueRuntimeOptions { setRuntimeOption("screen_off", false) }
                 }
             }
         }
@@ -188,7 +165,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
         rime = RimeDaemon.createSession(javaClass.name)
         AiBackends.onImeCreate(this)   // 选了应用内推理服务时绑定它；默认的 Shizuku 方案不受影响
         lifecycleScope.launch {
-            jobs.consumeEach { it.join() }
+            runtimeOptionJobs.consumeEach { it.join() }
         }
 
         val effects = EffectLog.NoOp
@@ -386,7 +363,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
         val spec = EditorSpec.from(attribute)
         keyboardCore.startInput(spec, restarting)
         val isNullType = attribute.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_NULL
-        postRimeJob {
+        enqueueRuntimeOptions {
             SuzuFeatures.applyRuntimeOptions(this)
             if (!SuzuFeatures.aiMaster) {
                 if (getRuntimeOption("ai_rerank")) setRuntimeOption("ai_rerank", false)
@@ -419,7 +396,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
         AppAiConnection.inputVisible = true
         Timber.d("onStartInputView: restarting=$restarting")
         InputFeedbackManager.startInput()
-        postRimeJob {
+        enqueueRuntimeOptions {
             updateRimeOption(this)
         }
         keyboardCore.startInputView(EditorSpec.from(attribute), restarting)
@@ -444,381 +421,6 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
         keyboardCore.finishInputView()
         SuzuAppContext.clear()
         InputFeedbackManager.finishInput()
-    }
-
-    // 选错修正建议被采纳：删掉光标前 n 个字符，换成新文字（算作输入法自己的编辑，不触发清空上文）
-    fun replaceBeforeCursor(n: Int, text: String): Boolean {
-        val ic = currentInputConnection ?: return false
-        lastOwnEditAt = SystemClock.uptimeMillis()
-        ic.beginBatchEdit()
-        val ok = ic.deleteSurroundingText(n, 0) && ic.commitText(text, 1)
-        ic.endBatchEdit()
-        return ok
-    }
-
-    // 光标换词：把 [start, end) 整段换成 text，光标停在新词之后
-    fun replaceRange(start: Int, end: Int, text: String): Boolean {
-        val ic = currentInputConnection ?: return false
-        lastOwnEditAt = SystemClock.uptimeMillis()
-        ic.beginBatchEdit()
-        val ok = ic.setComposingRegion(start, end) && ic.commitText(text, 1)
-        ic.endBatchEdit()
-        return ok
-    }
-
-    fun commitText(text: String) {
-        val ic = currentInputConnection ?: return
-        lastOwnEditAt = SystemClock.uptimeMillis()
-
-        // when composing text equals commit content, finish composing text as-is
-        if (composingText.isNotEmpty() && composingText == text) {
-            ic.finishComposingText()
-        } else {
-            ic.commitText(text, 1)
-        }
-        lastCommittedText = text
-        SuzuAppContext.append(text)
-        composingText = ""
-        InputFeedbackManager.textCommitSpeak(text)
-    }
-
-    /**
-     * Constructs a meta state integer flag which can be used for setting the `metaState` field when sending a KeyEvent
-     * to the input connection. If this method is called without a meta modifier set to true, the default value `0` is
-     * returned.
-     *
-     * @param ctrl Set to true to enable the CTRL meta modifier. Defaults to false.
-     * @param alt Set to true to enable the ALT meta modifier. Defaults to false.
-     * @param shift Set to true to enable the SHIFT meta modifier. Defaults to false.
-     *
-     * @return An integer containing all meta flags passed and formatted for use in a [KeyEvent].
-     */
-    fun meta(
-        alt: Boolean = false,
-        ctrl: Boolean = false,
-        shift: Boolean = false,
-        meta: Boolean = false,
-        sym: Boolean = false,
-    ): Int {
-        var metaState = 0
-        if (alt) metaState = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON
-        if (ctrl) metaState = metaState or KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
-        if (shift) metaState = metaState or KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
-        if (meta) metaState = metaState or KeyEvent.META_META_ON or KeyEvent.META_META_LEFT_ON
-        if (sym) metaState = metaState or KeyEvent.META_SYM_ON
-        return metaState
-    }
-
-    private fun sendDownKeyEvent(
-        eventTime: Long,
-        keyEventCode: Int,
-        metaState: Int = 0,
-    ): Boolean {
-        val ic = currentInputConnection ?: return false
-        lastOwnEditAt = SystemClock.uptimeMillis()
-        return ic.sendKeyEvent(
-            KeyEvent(
-                eventTime,
-                eventTime,
-                KeyEvent.ACTION_DOWN,
-                keyEventCode,
-                0,
-                metaState,
-                KeyCharacterMap.VIRTUAL_KEYBOARD,
-                0,
-                KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE,
-                InputDevice.SOURCE_KEYBOARD,
-            ),
-        )
-    }
-
-    private fun sendUpKeyEvent(
-        eventTime: Long,
-        keyEventCode: Int,
-        metaState: Int = 0,
-    ): Boolean {
-        val ic = currentInputConnection ?: return false
-        lastOwnEditAt = SystemClock.uptimeMillis()
-        return ic.sendKeyEvent(
-            KeyEvent(
-                eventTime,
-                SystemClock.uptimeMillis(),
-                KeyEvent.ACTION_UP,
-                keyEventCode,
-                0,
-                metaState,
-                KeyCharacterMap.VIRTUAL_KEYBOARD,
-                0,
-                KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE,
-                InputDevice.SOURCE_KEYBOARD,
-            ),
-        )
-    }
-
-    /**
-     * Same as [InputMethodService.sendDownUpKeyEvents] but also allows to set meta state.
-     *
-     * @param keyEventCode The key code to send, use a key code defined in Android's [KeyEvent].
-     * @param metaState Flags indicating which meta keys are currently pressed.
-     *
-     * @return True on success, false if an error occurred or the input connection is invalid.
-     */
-    fun sendDownUpKeyEvent(
-        keyEventCode: Int,
-        metaState: Int = meta(),
-    ): Boolean {
-        val eventTime = SystemClock.uptimeMillis()
-        if (metaState and KeyEvent.META_ALT_ON != 0) {
-            sendDownKeyEvent(eventTime, KeyEvent.KEYCODE_ALT_LEFT)
-        }
-        if (metaState and KeyEvent.META_CTRL_ON != 0) {
-            sendDownKeyEvent(eventTime, KeyEvent.KEYCODE_CTRL_LEFT)
-        }
-        if (metaState and KeyEvent.META_SHIFT_ON != 0) {
-            sendDownKeyEvent(eventTime, KeyEvent.KEYCODE_SHIFT_LEFT)
-        }
-        if (metaState and KeyEvent.META_META_ON != 0) {
-            sendDownKeyEvent(eventTime, KeyEvent.KEYCODE_META_LEFT)
-        }
-        if (metaState and KeyEvent.META_SYM_ON != 0) {
-            sendDownKeyEvent(eventTime, KeyEvent.KEYCODE_SYM)
-        }
-        sendDownKeyEvent(eventTime, keyEventCode, metaState)
-        sendUpKeyEvent(eventTime, keyEventCode, metaState)
-        if (metaState and KeyEvent.META_SYM_ON != 0) {
-            sendUpKeyEvent(eventTime, KeyEvent.KEYCODE_SYM)
-        }
-        if (metaState and KeyEvent.META_META_ON != 0) {
-            sendUpKeyEvent(eventTime, KeyEvent.KEYCODE_META_LEFT)
-        }
-        if (metaState and KeyEvent.META_SHIFT_ON != 0) {
-            sendUpKeyEvent(eventTime, KeyEvent.KEYCODE_SHIFT_LEFT)
-        }
-        if (metaState and KeyEvent.META_CTRL_ON != 0) {
-            sendUpKeyEvent(eventTime, KeyEvent.KEYCODE_CTRL_LEFT)
-        }
-        if (metaState and KeyEvent.META_ALT_ON != 0) {
-            sendUpKeyEvent(eventTime, KeyEvent.KEYCODE_ALT_LEFT)
-        }
-        return true
-    }
-
-    fun switchToPrevIme() {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                switchToPreviousInputMethod()
-            } else {
-                @Suppress("DEPRECATION")
-                inputMethodManager.switchToLastInputMethod(window.window!!.attributes.token)
-            }
-        } catch (e: Exception) {
-            Timber.e(e, "Unable to switch to the previous IME.")
-            inputMethodManager.showInputMethodPicker()
-        }
-    }
-
-    fun switchToNextIme() {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                switchToNextInputMethod(false)
-            } else {
-                @Suppress("DEPRECATION")
-                inputMethodManager.switchToNextInputMethod(window.window!!.attributes.token, false)
-            }
-        } catch (e: Exception) {
-            Timber.e(e, "Unable to switch to the next IME.")
-            inputMethodManager.showInputMethodPicker()
-        }
-    }
-
-    fun shareText(): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val ic = currentInputConnection ?: return false
-            val cs = ic.getSelectedText(0)
-            if (cs == null) ic.performContextMenuAction(android.R.id.selectAll)
-            return ic.performContextMenuAction(android.R.id.shareText)
-        }
-        return false
-    }
-
-    /** 編輯操作 */
-    fun hookKeyboard(
-        code: Int,
-        mask: Int,
-    ): Boolean {
-        val ic = currentInputConnection ?: return false
-        // 没按下 Ctrl 键
-        if (mask != KeyEvent.META_CTRL_ON) {
-            return false
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            if (prefs.keyboard.hookCtrlZY.getValue()) {
-                when (code) {
-                    KeyEvent.KEYCODE_Y -> return ic.performContextMenuAction(android.R.id.redo)
-                    KeyEvent.KEYCODE_Z -> return ic.performContextMenuAction(android.R.id.undo)
-                }
-            }
-        }
-
-        when (code) {
-            KeyEvent.KEYCODE_A -> {
-                // 全选
-                return if (prefs.keyboard.hookCtrlA.getValue()) {
-                    ic.performContextMenuAction(android.R.id.selectAll)
-                } else {
-                    false
-                }
-            }
-
-            KeyEvent.KEYCODE_X -> {
-                // 剪切
-                if (prefs.keyboard.hookCtrlCV.getValue()) {
-                    val etr = ExtractedTextRequest()
-                    etr.token = 0
-                    val et = ic.getExtractedText(etr, 0)
-                    if (et != null) {
-                        if (et.selectionStart != et.selectionEnd) return ic.performContextMenuAction(android.R.id.cut)
-                    }
-                }
-                Timber.w("hookKeyboard cut fail")
-                return false
-            }
-
-            KeyEvent.KEYCODE_C -> {
-                // 复制
-                if (prefs.keyboard.hookCtrlCV.getValue()) {
-                    val etr = ExtractedTextRequest()
-                    etr.token = 0
-                    val et = ic.getExtractedText(etr, 0)
-                    if (et != null) {
-                        if (et.selectionStart != et.selectionEnd) {
-                            ic.performContextMenuAction(android.R.id.copy).also { result ->
-                                if (result) {
-                                    clearTextSelection()
-                                }
-                                return result
-                            }
-                        }
-                    }
-                }
-                Timber.w("hookKeyboard copy fail")
-                return false
-            }
-
-            KeyEvent.KEYCODE_V -> {
-                // 粘贴
-                if (prefs.keyboard.hookCtrlCV.getValue()) {
-                    val etr = ExtractedTextRequest()
-                    etr.token = 0
-                    val et = ic.getExtractedText(etr, 0)
-                    if (et == null) {
-                        Timber.d("hookKeyboard paste, et == null, try commitText")
-                        val clipboardText = clipboardManager.primaryClip?.getItemAt(0)?.coerceToText(this)
-                        if (ic.commitText(clipboardText, 1)) {
-                            return true
-                        }
-                    } else if (ic.performContextMenuAction(android.R.id.paste)) {
-                        return true
-                    }
-                    Timber.w("hookKeyboard paste fail")
-                }
-                return false
-            }
-
-            KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                if (prefs.keyboard.hookCtrlLR.getValue()) {
-                    val etr = ExtractedTextRequest()
-                    etr.token = 0
-                    val et = ic.getExtractedText(etr, 0)
-                    if (et != null) {
-                        val moveTo = et.text.findSectionFrom(et.startOffset + et.selectionEnd)
-                        ic.setSelection(moveTo, moveTo)
-                        return true
-                    }
-                }
-            }
-
-            KeyEvent.KEYCODE_DPAD_LEFT ->
-                if (prefs.keyboard.hookCtrlLR.getValue()) {
-                    val etr = ExtractedTextRequest()
-                    etr.token = 0
-                    val et = ic.getExtractedText(etr, 0)
-                    if (et != null) {
-                        val moveTo = et.text.findSectionFrom(et.startOffset + et.selectionStart, true)
-                        ic.setSelection(moveTo, moveTo)
-                        return true
-                    }
-                }
-        }
-        return false
-    }
-
-    fun clearTextSelection() {
-        val ic = currentInputConnection ?: return
-        val etr = ExtractedTextRequest().apply { token = 0 }
-        val et = currentInputConnection.getExtractedText(etr, 0)
-        et?.let {
-            if (it.selectionStart != it.selectionEnd) {
-                ic.setSelection(it.selectionEnd, it.selectionEnd)
-            }
-        }
-    }
-
-    internal fun updateComposingText(text: String) {
-        val ic = currentInputConnection ?: return
-        lastOwnEditAt = SystemClock.uptimeMillis()
-        ic.beginBatchEdit()
-        if (composingText.isNotEmpty() || text.isNotEmpty()) {
-            if (!ic.getSelectedText(0).isNullOrEmpty()) {
-                ic.deleteSurroundingText(1, 0)
-            }
-            ic.setComposingText(text, 1)
-            if (text.isEmpty()) {
-                ic.finishComposingText()
-            }
-        }
-        composingText = text
-        ic.endBatchEdit()
-    }
-
-    fun getActiveText(type: Int): String {
-        val rimeComposition = rime.run { compositionCached }
-        val selected = currentInputConnection?.getSelectedText(0)?.toString()
-        val commitPreview = rimeComposition.commitTextPreview
-        val preedit = rimeComposition.preedit ?: ""
-        val beforeCursor = getTextAroundCursor(1024, before = true) ?: ""
-        val afterCursor = getTextAroundCursor(before = false) ?: ""
-        val lastCommitted = lastCommittedText
-
-        return sequenceOf(
-            when (type) {
-                2 -> preedit
-                3 -> selected
-                4 -> beforeCursor
-                1 -> lastCommitted
-                else -> null
-            },
-            commitPreview,
-            selected,
-            lastCommitted,
-            beforeCursor,
-            afterCursor,
-        )
-            .firstOrNull { it?.isNotEmpty() == true } ?: ""
-    }
-
-    private fun getTextAroundCursor(
-        initialStep: Int = 1024,
-        before: Boolean,
-    ): String? {
-        val ic = currentInputConnection ?: return null
-        var step = initialStep
-        while (true) {
-            val text = (if (before) ic.getTextBeforeCursor(step, 0) else ic.getTextAfterCursor(step, 0)) ?: return ""
-            if (text.length < step) return text.toString()
-            step *= 2
-        }
     }
 
     override fun onEvaluateFullscreenMode(): Boolean = false

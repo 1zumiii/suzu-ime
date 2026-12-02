@@ -80,7 +80,7 @@ object SettingsSections {
                 ),
                 Section(
                     R.string.section_shortcuts,
-                    listOf(Keyboard.HOOK_CTRL_A, Keyboard.HOOK_CTRL_CV, Keyboard.HOOK_CTRL_LR, Keyboard.HOOK_CTRL_ZY),
+                    listOf(Keyboard.HOOK_CTRL_A, Keyboard.HOOK_CTRL_CV, Keyboard.HOOK_CTRL_ZY),
                 ),
             )
             is Clipboard -> listOf(

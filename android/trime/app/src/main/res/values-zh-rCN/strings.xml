@@ -77,7 +77,6 @@
     <string name="follow_system_day_night_color">跟随系统夜间模式</string>
     <string name="hook_ctrl_a">拦截 Ctrl+A</string>
     <string name="hook_ctrl_cv">拦截 Ctrl+C/V/X</string>
-    <string name="hook_ctrl_lr">拦截 Ctrl+Left/Right</string>
     <string name="hook_ctrl_zy">拦截 Ctrl+Z/Y</string>
     <string name="build_info">构建信息</string>
     <string name="quick_bar">快捷栏</string>
