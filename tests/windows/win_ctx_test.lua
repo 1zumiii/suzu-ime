@@ -22,10 +22,15 @@ _G.ai_rerank_context_get = function() return "上屏历史" end   -- 共用 proc
 
 -- 模拟 Rime 的 context 与按键
 local options, notifiers = { ai_rerank = true }, {}
+local option_notify
 local ctx = { input = "" }
 function ctx:get_option(n) return options[n] end
 function ctx:set_option(n, v) options[n] = v end
 ctx.commit_notifier = { connect = function(_, f) notifiers[#notifiers + 1] = f end }
+ctx.option_update_notifier = { connect = function(_, f)
+  option_notify = f
+  return { disconnect = function() option_notify = nil end }
+end }
 local env = { engine = { context = ctx, schema = { config = { get_string = function() return nil end } } } }
 local function key(repr, mods)
   mods = mods or {}
@@ -120,13 +125,41 @@ check("back in Chinese mode: prepare uses app text", state.prepared[#state.prepa
 state.text = "今天天气很"
 -- 9) 上屏后 kick
 check("commit hook registered", #notifiers == 1)
-notifiers[1]()
+notifiers[1](ctx)
 check("commit kicks the snapshot", state.kicks == 1)
+-- Trime 更新光标快照后，下一键到来前可以请求预解码。
+local function notify_prepare()
+  ctx:set_option("ai_ctx_prepare", true)
+  option_notify(ctx, "ai_ctx_prepare")
+end
+state.text = "编辑后的上文"
+local nprep = #state.prepared
+notify_prepare()
+check("snapshot notification prepares before the next key", state.prepared[nprep + 1] == "编辑后的上文")
+check("snapshot notification resets the option", options.ai_ctx_prepare == false)
+notify_prepare()
+glue.func(key("n"), env)
+check("snapshot notification and next key share deduplication", #state.prepared == nprep + 1)
+state.text = "新的光标上文"
+ctx.input = "ni"
+notify_prepare()
+ctx.input = ""
+options.ascii_mode = true
+notify_prepare()
+options.ascii_mode = nil
+state.text = nil
+notify_prepare()
+check("snapshot notification skips composing, ASCII and missing app text", #state.prepared == nprep + 1)
 -- 10) 关 AI 时什么都不做
 options.ai_rerank = false
 state.click = true
 glue.func(key("f"), env)
 check("AI off: click untouched", state.click == true)
+state.text = "关闭时的快照"
+notify_prepare()
+check("AI off: no snapshot prepare", #state.prepared == nprep + 1)
+glue.fini(env)
+check("snapshot notification disconnects", option_notify == nil)
 
 if fails > 0 then print(fails .. " failed"); os.exit(1) end
 print("ALL OK")

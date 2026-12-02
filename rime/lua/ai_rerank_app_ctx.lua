@@ -6,7 +6,7 @@
 --   1) 把 _G.ai_rerank_context_get 换成“先读应用文字、读不到退回上屏历史”的版本（净化后再给 filter 与预解码）；
 --   2) 点击鼠标、切换前台应用时，用 ai_rerank_processor 现成的运行时选项 ai_ctx_reset 清空它的上屏历史；
 --      退格、方向键等编辑键、点击之后让快照失效并延迟重读；上屏后立刻重读（kick）。
---      Android 的光标移动由 Trime 自己置 ai_ctx_reset，快照在每次上屏、编辑后由 Trime 刷新；
+--      Android 的光标移动由 Trime 自己置 ai_ctx_reset，快照刷新后置 ai_ctx_prepare 触发预解码。
 --   3) 预解码：上屏通知里按“光标前文 + 刚上屏的字”提前预解码下一段上文；每次按键再按“filter 实际会用的上文”补一次
 --      （ai_rerank_processor 也经 _G.ai_rerank_context_get 取同一段上文，两边请求相同，核心会去重）。
 -- 位置：engine/processors 里放在 ai_rerank_processor 之后（预解码要以本文件的为准）。
@@ -79,10 +79,12 @@ local history_mode = false      -- llm_rerank/context_source = history
 local base_get = nil            -- 共用 processor 原来的上文函数
 local wrapped = nil             -- 本文件换上去的版本
 local last_prep = nil
+local last_prep_t = 0
+local PREP_TTL = 30             -- 超过 30 秒允许同上文再次预解码，覆盖守护进程空闲卸载或缓存淘汰
 
 -- extra：还没进快照与上屏历史的文字（上屏通知里刚上屏的字）。上屏后下一次按键时，
 -- 快照与历史都已追加了这段文字，用同样的规则取出的上文与这里一致，预解码就能命中
-local function ctx_text(extra)
+local function app_context_text(extra)
     extra = extra or ""
     local llm = _G.ai_rerank_llm
     if not history_mode and llm and llm.llm_context then
@@ -92,14 +94,22 @@ local function ctx_text(extra)
             if han_count(c) >= 2 then return c end
         end
     end
-    return clean_ctx((base_get and base_get() or "") .. extra)
+end
+
+local function ctx_text(extra)
+    extra = extra or ""
+    return app_context_text(extra) or clean_ctx((base_get and base_get() or "") .. extra)
 end
 
 local function prepare_text(c)
     local llm = _G.ai_rerank_llm
     c = (c or ""):gsub("%s+", "")      -- 与 filter 一致（它对取到的上文去空白）
-    if llm and llm.prepare and c ~= last_prep then
-        if llm.prepare(c) then last_prep = c end
+    local now = os.time()
+    if llm and llm.prepare and (c ~= last_prep or now - last_prep_t >= PREP_TTL) then
+        if llm.prepare(c) then
+            last_prep = c
+            last_prep_t = now
+        end
     end
 end
 
@@ -111,6 +121,20 @@ local function ensure_wrapped()
         wrapped = function() return ctx_text() end
         _G.ai_rerank_context_get = wrapped
     end
+end
+
+local function on_option(c, name)
+    if name == "ai_ctx_reset" and c:get_option(name) then
+        last_prep = nil
+        last_prep_t = 0
+        return
+    end
+    if name ~= "ai_ctx_prepare" or not c:get_option(name) then return end
+    c:set_option(name, false)
+    if c.input ~= "" or c:get_option("ascii_mode") or not c:get_option("ai_rerank") then return end
+    ensure_wrapped()
+    local text = app_context_text()
+    if text then prepare_text(text) end
 end
 
 -- 上屏通知（每个会话在 init 里挂、fini 里断开；以前用全局标志只挂一次，挂在第一个会话上，之后新建的会话都收不到）
@@ -174,10 +198,13 @@ return setmetatable({
         local ok, src = pcall(function() return env.engine.schema.config:get_string("llm_rerank/context_source") end)
         history_mode = ok and src == "history"
         env.app_ctx_conn = env.engine.context.commit_notifier:connect(on_commit)
+        env.app_ctx_option_conn = env.engine.context.option_update_notifier:connect(on_option)
     end,
     fini = function(env)
         if env.app_ctx_conn then pcall(function() env.app_ctx_conn:disconnect() end) end
         env.app_ctx_conn = nil
+        if env.app_ctx_option_conn then pcall(function() env.app_ctx_option_conn:disconnect() end) end
+        env.app_ctx_option_conn = nil
     end,
     func = processor,
 }, { __call = function(_, key, env) return processor(key, env) end })

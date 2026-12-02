@@ -12,13 +12,18 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.ShapeDrawable
 import android.graphics.drawable.shapes.RectShape
 import android.os.Build
+import android.util.Size
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.WindowInsets
+import android.view.inputmethod.InlineSuggestion
+import android.view.inputmethod.InlineSuggestionsResponse
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.ViewAnimator
+import android.widget.inline.InlineContentView
+import androidx.annotation.RequiresApi
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
@@ -27,6 +32,7 @@ import com.google.android.flexbox.FlexboxLayoutManager
 import com.osfans.trime.R
 import com.osfans.trime.core.CandidateProto
 import com.osfans.trime.core.CompositionProto
+import com.osfans.trime.data.db.ClipboardHelper
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.theme.BuiltinTheme
 import com.osfans.trime.data.theme.Theme
@@ -45,13 +51,23 @@ import com.osfans.trime.ime.keyboard.KeyPageView
 import com.osfans.trime.ime.keyboard.KeyState
 import com.osfans.trime.ime.keyboard.KeyboardPrefs.isLandscapeMode
 import com.osfans.trime.ime.keyboard.Pages
+import com.osfans.trime.suzu.FixChoicesUi
+import com.osfans.trime.suzu.SuzuFix
 import com.osfans.trime.suzu.kbd.BuiltinThemes
 import com.osfans.trime.suzu.kbd.Candidate
 import com.osfans.trime.suzu.kbd.Composition
 import com.osfans.trime.suzu.kbd.HostColors
 import com.osfans.trime.suzu.kbd.KeyboardActions
 import com.osfans.trime.suzu.kbd.ThemeSelector
+import com.osfans.trime.ui.main.ClipEditActivity
+import com.osfans.trime.util.AppUtils
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import splitties.dimensions.dp
 import splitties.views.dsl.constraintlayout.above
 import splitties.views.dsl.constraintlayout.below
@@ -77,6 +93,8 @@ import splitties.views.dsl.recyclerview.recyclerView
 import splitties.views.horizontalPadding
 import splitties.views.imageDrawable
 import timber.log.Timber
+import java.util.concurrent.Executor
+import kotlin.coroutines.resume
 import kotlin.math.max
 
 @SuppressLint("ViewConstructor")
@@ -91,11 +109,51 @@ class SuzuInputView(
 ) : ConstraintLayout(context) {
     val themedContext = context.withTheme(android.R.style.Theme_DeviceDefault_Settings)
 
-    val themeScope = ThemeScope(BuiltinTheme.theme).apply {
+    private var darkPalette = run {
         val initialDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
-        val dark = ThemeSelector.isDark(prefs.keyboard.colorMode.getValue(), initialDark, null)
-        updateScheme(BuiltinThemes.scheme(dark = dark, keyBackground = prefs.keyboard.keyBackground.getValue()))
+        ThemeSelector.isDark(prefs.keyboard.colorMode.getValue(), initialDark, null)
+    }
+
+    val themeScope = ThemeScope(BuiltinTheme.theme).apply {
+        updateScheme(BuiltinThemes.scheme(dark = darkPalette, keyBackground = prefs.keyboard.keyBackground.getValue()))
+    }
+
+    private var hasInputCandidates = false
+    private var hasFixChoices = false
+    private var hasFixSuggestion = false
+    private var hasClipboardSuggestion = false
+    private var hasInlineSuggestions = false
+    private var clipboardTimeoutJob: Job? = null
+    private var inlineSuggestionsJob: Job? = null
+
+    private val clipboardListener = ClipboardHelper.OnClipboardUpdateListener { bean ->
+        scope.launch {
+            if (!isAttachedToWindow || !prefs.clipboard.clipboardSuggestion.getValue()) return@launch
+            val text = bean.text
+            if (text.isNullOrEmpty()) {
+                dismissClipboardSuggestion()
+            } else {
+                alwaysUi.clipboardUi.text.text = text.take(CLIPBOARD_PREVIEW_LENGTH)
+                hasClipboardSuggestion = true
+                startClipboardTimeout()
+                updateToolbar()
+            }
+        }
+    }
+
+    private val fixSuggestionListener: (SuzuFix.Suggestion?) -> Unit = { suggestion ->
+        hasFixSuggestion = suggestion != null
+        if (suggestion != null) {
+            alwaysUi.fixUi.text.text = "${suggestion.pick.word} → ${suggestion.best}"
+        }
+        updateToolbar()
+    }
+
+    private val fixChoicesListener: (SuzuFix.Choices?) -> Unit = { choices ->
+        hasFixChoices = !choices?.options.isNullOrEmpty()
+        if (choices != null) fixChoicesUi.show(choices.options)
+        updateBar()
     }
 
     private val theme: Theme get() = themeScope.theme
@@ -141,12 +199,17 @@ class SuzuInputView(
     private var secondLayoutPassNeeded = false
     private var secondLayoutPassDone = false
 
+    private val candidateActionMenu = CandidateActionMenu(context) { index ->
+        actions().deleteCandidate(index)
+    }
+
     val candidateAdapter = CompactCandidateViewAdapter(themeScope).apply {
         setOnItemClickListener { _, _, position ->
             actions().selectCandidate(position)
         }
-        setOnItemLongClickListener { _, _, position ->
-            Timber.d("SuzuInputView: candidate long click deferred to stage 5c (pos=$position)")
+        setOnItemLongClickListener { _, anchor, position ->
+            val item = items.getOrNull(position) ?: return@setOnItemLongClickListener false
+            candidateActionMenu.show(position, item.text, item.comment.orEmpty(), anchor, darkPalette)
             true
         }
     }
@@ -206,11 +269,32 @@ class SuzuInputView(
         hideKeyboardButton.setOnClickListener { actions().onKey(KeyCommand.Hide) }
         aiToggle = { actions().toggleAiRerank() }
         aiLoad = { actions().loadAi() }
+        clipboardUi.suggestionView.setOnClickListener {
+            ClipboardHelper.lastBean?.text?.let { actions().commitText(it) }
+            dismissClipboardSuggestion()
+        }
+        clipboardUi.suggestionView.setOnLongClickListener {
+            ClipboardHelper.lastBean?.let { AppUtils.launchClipEdit(themedContext, it.id, ClipEditActivity.FROM_CLIPBOARD) }
+            true
+        }
+        clipboardUi.dismiss.setOnClickListener { dismissClipboardSuggestion() }
+        fixUi.suggestionView.setOnClickListener {
+            SuzuFix.accept { n, text -> actions().replaceBeforeCursor(n, text) }
+        }
+        fixUi.dismiss.setOnClickListener { SuzuFix.dismiss() }
+    }
+
+    private val fixChoicesUi = FixChoicesUi(themedContext, themeScope).apply {
+        onChoose = { i -> SuzuFix.choose(i) { start, end, text -> actions().replaceRange(start, end, text) } }
+        dismiss.setOnClickListener { SuzuFix.dismiss() }
     }
 
     val barAnimator = ViewAnimator(themedContext).apply {
         add(alwaysUi.root, lParams(matchParent, matchParent))
         add(candidateUi.root, lParams(matchParent, matchParent))
+        // 第三个位置留给阶段 6 的标签栏。
+        add(View(themedContext), lParams(matchParent, matchParent))
+        add(fixChoicesUi.root, lParams(matchParent, matchParent))
         visibility = if (prefs.keyboard.hideInputBar.getValue()) View.GONE else View.VISIBLE
         background = themeScope.decorDrawable(
             "candidate_background",
@@ -366,6 +450,10 @@ class SuzuInputView(
         val mode = prefs.keyboard.colorMode.getValue()
         val keyBackground = prefs.keyboard.keyBackground.getValue()
         val dark = ThemeSelector.isDark(mode, night, colors)
+        if (dark != darkPalette) {
+            darkPalette = dark
+            dismissCandidateActionMenu()
+        }
         val scheme = BuiltinThemes.scheme(dark = dark, keyBackground = keyBackground)
         themeScope.updateScheme(scheme)
         keyHost.updateTheme(BuiltinThemes.of(dark = dark, keyBackground = keyBackground))
@@ -379,6 +467,7 @@ class SuzuInputView(
         )
         keyPreview.refreshColors()
         alwaysUi.refreshColors()
+        fixChoicesUi.refreshColors()
         candidateUi.refreshColors()
         candidateSeparator.paint.color = themeScope.colors.candidateSeparatorColor
         candidateAdapter.notifyDataSetChanged()
@@ -466,12 +555,89 @@ class SuzuInputView(
         }
         candidateAdapter.updateLayoutParams(layoutMinWidth, layoutFlexGrow)
         candidateAdapter.updateCandidates(protos, total, highlighted)
-        if (protos.isEmpty()) {
-            updateUnrollVisibility(0)
-            barAnimator.displayedChild = BAR_INDEX_TOOLBAR
-        } else {
-            barAnimator.displayedChild = BAR_INDEX_CANDIDATES
+        hasInputCandidates = protos.isNotEmpty()
+        if (!hasInputCandidates) updateUnrollVisibility(0)
+        updateBar()
+    }
+
+    private fun updateBar() {
+        val child = when {
+            hasInputCandidates -> BAR_INDEX_CANDIDATES
+            hasFixChoices -> BAR_INDEX_FIX_CHOICES
+            else -> BAR_INDEX_TOOLBAR
         }
+        if (child != barAnimator.displayedChild) barAnimator.displayedChild = child
+    }
+
+    private fun updateToolbar() {
+        val state = when {
+            hasFixSuggestion -> AlwaysUi.State.FixSuggestion
+            hasClipboardSuggestion -> AlwaysUi.State.Clipboard
+            hasInlineSuggestions -> AlwaysUi.State.InlineSuggestion
+            else -> AlwaysUi.State.Toolbar
+        }
+        if (state != alwaysUi.currentState) alwaysUi.updateState(state)
+    }
+
+    private fun startClipboardTimeout() {
+        clipboardTimeoutJob?.cancel()
+        val timeout = prefs.clipboard.clipboardSuggestionTimeout.getValue() * 1000L
+        clipboardTimeoutJob = if (timeout >= 0L) {
+            scope.launch {
+                delay(timeout)
+                hasClipboardSuggestion = false
+                updateToolbar()
+            }
+        } else {
+            null
+        }
+    }
+
+    private fun dismissClipboardSuggestion() {
+        clipboardTimeoutJob?.cancel()
+        clipboardTimeoutJob = null
+        hasClipboardSuggestion = false
+        updateToolbar()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    fun handleInlineSuggestions(response: InlineSuggestionsResponse): Boolean {
+        clearInlineSuggestions()
+        val suggestions = response.inlineSuggestions
+        if (suggestions.isEmpty()) return true
+
+        val pinned = suggestions.firstOrNull { it.info.isPinned }
+        val scrollable = suggestions.filter { it !== pinned }.partition { it.info.isPinned }
+        hasInlineSuggestions = true
+        updateToolbar()
+        inlineSuggestionsJob = scope.launch {
+            launch {
+                alwaysUi.inlineSuggestionsUi.setPinnedView(pinned?.let { inflateInlineContentView(it) })
+            }
+            val views = (scrollable.first + scrollable.second).map { suggestion ->
+                async { inflateInlineContentView(suggestion) }
+            }.awaitAll()
+            alwaysUi.inlineSuggestionsUi.setScrollableViews(views)
+        }
+        return true
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private suspend fun inflateInlineContentView(suggestion: InlineSuggestion): InlineContentView? =
+        suspendCancellableCoroutine { continuation ->
+            val size = Size(ViewGroup.LayoutParams.WRAP_CONTENT, dp(themedBarHeightDp))
+            suggestion.inflate(themedContext, size, Executor { it.run() }) { view -> continuation.resume(view) }
+        }
+
+    fun clearInlineSuggestions() {
+        inlineSuggestionsJob?.cancel()
+        inlineSuggestionsJob = null
+        hasInlineSuggestions = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            alwaysUi.inlineSuggestionsUi.setPinnedView(null)
+            alwaysUi.inlineSuggestionsUi.setScrollableViews(emptyList())
+        }
+        updateToolbar()
     }
 
     fun applyOptions(options: Map<String, Boolean>) {
@@ -483,6 +649,8 @@ class SuzuInputView(
     fun dismissPreviews() {
         keyPreview.dismissAll()
     }
+
+    fun dismissCandidateActionMenu() = candidateActionMenu.dismiss()
 
     fun onLayoutPreferenceChanged(key: String) {
         when (key) {
@@ -544,10 +712,21 @@ class SuzuInputView(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        ClipboardHelper.addOnUpdateListener(clipboardListener)
+        SuzuFix.listener = fixSuggestionListener
+        SuzuFix.choicesListener = fixChoicesListener
+        fixSuggestionListener(SuzuFix.current)
+        fixChoicesListener(SuzuFix.choices)
         requestApplyInsets()
     }
 
     override fun onDetachedFromWindow() {
+        dismissCandidateActionMenu()
+        ClipboardHelper.removeOnUpdateListener(clipboardListener)
+        if (SuzuFix.listener === fixSuggestionListener) SuzuFix.listener = null
+        if (SuzuFix.choicesListener === fixChoicesListener) SuzuFix.choicesListener = null
+        dismissClipboardSuggestion()
+        clearInlineSuggestions()
         keyPreview.dismissAll()
         runCatching { touchEventReceiverWindow.dismiss() }
         super.onDetachedFromWindow()
@@ -614,6 +793,8 @@ class SuzuInputView(
     companion object {
         const val BAR_INDEX_TOOLBAR = 0
         const val BAR_INDEX_CANDIDATES = 1
+        private const val BAR_INDEX_FIX_CHOICES = 3
+        private const val CLIPBOARD_PREVIEW_LENGTH = 42
         private const val FALLBACK_NAVBAR_HEIGHT = 16
         const val PREF_KEYBOARD_HEIGHT = "keyboard_height"
         const val PREF_KEY_VERTICAL_GAP = "key_vertical_gap"

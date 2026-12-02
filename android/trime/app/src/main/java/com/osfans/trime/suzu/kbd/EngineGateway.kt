@@ -45,12 +45,14 @@ interface EngineGateway {
     suspend fun processKey(keyval: Int, modifiers: Int = 0): EngineResult
     suspend fun simulateSequence(sequence: String): EngineResult
     suspend fun selectCandidate(index: Int): EngineResult
+    suspend fun deleteCandidate(index: Int): EngineResult
     suspend fun changePage(backward: Boolean): EngineResult
     suspend fun moveCursor(position: Int)
     suspend fun clearComposition()
     suspend fun commitComposition(): EngineResult
     suspend fun setOption(name: String, value: Boolean)
-    suspend fun setContext(textBeforeCursor: String)
+    /** 上文已改变且非空时返回 true。 */
+    suspend fun setContext(textBeforeCursor: String): Boolean
 
     /** 读取运行选项的当前值，结果并入 snapshot.options。工具栏建好后调用一次 */
     suspend fun readOptions(names: Set<String>)

@@ -24,11 +24,12 @@ object SuzuAppContext {
     @JvmStatic
     private external fun nativeSet(utf8: ByteArray)
 
-    private fun push(s: String) {
-        if (!loaded || s == last) return
-        last = s
+    private fun push(s: String): Boolean {
+        if (!loaded || s == last) return false
         // 传 UTF-8 字节：JNI 的 GetStringUTFChars 给的是改良 UTF-8，emoji 等字符在 Lua 里会成为非法序列
-        runCatching { nativeSet(s.toByteArray(Charsets.UTF_8)) }
+        if (runCatching { nativeSet(s.toByteArray(Charsets.UTF_8)) }.isFailure) return false
+        last = s
+        return s.isNotEmpty()
     }
 
     // 进入一个输入框：密码框、数字框、无痕模式等不读上文
@@ -37,14 +38,11 @@ object SuzuAppContext {
         push("")
     }
 
-    fun set(text: CharSequence?) {
+    fun set(text: CharSequence?): Boolean =
         push(if (blocked) "" else (text?.toString() ?: "").takeLast(MAX_CHARS))
-    }
 
     // 上屏后先把上屏的文字接到旧快照后面，等 onUpdateSelection 再换成输入框里的真实文字
-    fun append(text: String) {
-        if (!blocked) push((last + text).takeLast(MAX_CHARS))
-    }
+    fun append(text: String): Boolean = !blocked && push((last + text).takeLast(MAX_CHARS))
 
     fun clear() = push("")
 

@@ -43,7 +43,6 @@ import com.osfans.trime.core.asciiTipsText
 import com.osfans.trime.daemon.RimeDaemon
 import com.osfans.trime.daemon.RimeSession
 import com.osfans.trime.data.prefs.AppPrefs
-import com.osfans.trime.data.theme.ColorManager
 import com.osfans.trime.data.theme.ThemeManager
 import com.osfans.trime.ime.keyboard.InputFeedbackManager
 import com.osfans.trime.receiver.RimeIntentReceiver
@@ -58,6 +57,7 @@ import com.osfans.trime.suzu.kbd.Clock
 import com.osfans.trime.suzu.kbd.EditorSpec
 import com.osfans.trime.suzu.kbd.EffectLog
 import com.osfans.trime.suzu.kbd.KeyboardCore
+import com.osfans.trime.suzu.kbd.android.SuzuFixBridge
 import com.osfans.trime.suzu.kbd.SessionConfig
 import com.osfans.trime.suzu.kbd.android.AndroidHostActions
 import com.osfans.trime.suzu.kbd.android.AppPrefsKeyboardPort
@@ -251,7 +251,10 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
             host = hostActions,
             onPanel = { cmd -> Timber.d("Panel command deferred to stage 6: %s", cmd) },
             onCommitted = { text -> InputFeedbackManager.textCommitSpeak(text) },
+            observer = SuzuFixBridge,
         )
+        SuzuFix.inputConnection = { currentInputConnection }
+        SuzuFix.requestLookup = { keyboardCore.session.requestOption("suzu_fix_lookup", true) }
 
         // ensure theme and color managers are initialized after rime is ready (for panels/inline suggestions until stage 6)
         lifecycleScope.launch {
@@ -396,12 +399,13 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     @RequiresApi(Build.VERSION_CODES.R)
     override fun onCreateInlineSuggestionsRequest(uiExtras: Bundle): InlineSuggestionsRequest? {
         if (!inlineSuggestions) return null
-        val colors = ColorManager.currentScope()?.colors ?: return null
+        val colors = keyboardRenderer.inputView?.themeScope?.colors ?: return null
         return InlineSuggestions.createRequest(this, colors)
     }
 
-    @SuppressLint("NewApi")
-    override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean = false
+    @RequiresApi(Build.VERSION_CODES.R)
+    override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean =
+        keyboardRenderer.inputView?.handleInlineSuggestions(response) ?: false
 
     override fun onStartInputView(
         attribute: EditorInfo,
@@ -469,7 +473,6 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         }
         lastCommittedText = text
         SuzuAppContext.append(text)
-        SuzuFix.onCommit(text)
         composingText = ""
         InputFeedbackManager.textCommitSpeak(text)
     }

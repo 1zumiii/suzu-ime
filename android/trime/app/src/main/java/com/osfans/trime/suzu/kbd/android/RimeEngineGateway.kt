@@ -48,6 +48,9 @@ class RimeEngineGateway(
     override suspend fun selectCandidate(index: Int): EngineResult =
         runCaptured { selectCandidate(index, global = true) }
 
+    override suspend fun deleteCandidate(index: Int): EngineResult =
+        runCaptured { deleteCandidate(index, global = true) }
+
     override suspend fun changePage(backward: Boolean): EngineResult =
         runCaptured { changeCandidatePage(backward) }
 
@@ -75,9 +78,8 @@ class RimeEngineGateway(
         }
     }
 
-    override suspend fun setContext(textBeforeCursor: String) {
+    override suspend fun setContext(textBeforeCursor: String): Boolean =
         SuzuAppContext.set(textBeforeCursor)
-    }
 
     override suspend fun readOptions(names: Set<String>) {
         if (names.isEmpty()) return

@@ -33,6 +33,14 @@ class KeyboardCore(
 
     override fun selectCandidate(index: Int) = session.selectCandidate(index)
 
+    override fun deleteCandidate(index: Int) = session.deleteCandidate(index)
+
+    override fun commitText(text: String) = session.commitText(text)
+
+    override fun replaceBeforeCursor(n: Int, text: String) = session.replaceBeforeCursor(n, text)
+
+    override fun replaceRange(start: Int, end: Int, text: String) = session.replaceRange(start, end, text)
+
     override fun moveCompositionCursor(position: Int) = session.moveCompositionCursor(position)
 
     override fun toggleAiRerank(): Boolean = session.toggleAiRerank()
@@ -69,6 +77,7 @@ class KeyboardCore(
             onPanel: (KeyCommand) -> Unit = {},
             onUnhandled: (KeyCommand) -> Unit = {},
             onCommitted: (String) -> Unit = {},
+            observer: SessionObserver = SessionObserver.NoOp,
         ): KeyboardCore {
             lateinit var ctrl: KeyboardController
             val sess = InputSession(
@@ -85,6 +94,7 @@ class KeyboardCore(
                 onEngineState = { ascii, composing -> ctrl.onEngineState(ascii, composing) },
                 onCommitted = onCommitted,
                 onSchemaChanged = { ctrl.onSchemaChanged() },
+                observer = observer,
             )
             ctrl = KeyboardController(
                 session = sess,

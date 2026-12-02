@@ -55,6 +55,7 @@ class InputSession(
     private val onEngineState: (asciiMode: Boolean, composing: Boolean) -> Unit = { _, _ -> },
     private val onCommitted: (String) -> Unit = {},
     private val onSchemaChanged: () -> Unit = {},
+    private val observer: SessionObserver = SessionObserver.NoOp,
 ) : SessionUnderTest, SessionControl {
     private data class EngineJob(
         val generation: Int,
@@ -125,6 +126,7 @@ class InputSession(
         if (config.followHostColors()) {
             requestHostColors(editor)
         }
+        observer.onStartInput(editor)
     }
 
     override fun startInputView(editor: EditorSpec, restarting: Boolean) {
@@ -152,7 +154,9 @@ class InputSession(
         if (jumped) {
             enqueueOption("ai_ctx_reset", true)
         }
-        if (composingStart == composingEnd) {
+        val hasComposition = composingStart != composingEnd
+        observer.onSelection(newStart, newEnd, hasComposition, jumped)
+        if (!hasComposition) {
             current?.let(::refreshContext)
             return
         }
@@ -355,6 +359,41 @@ class InputSession(
         }
     }
 
+    fun replaceBeforeCursor(n: Int, text: String): Boolean =
+        replaceHostText { editor.replaceBeforeCursor(n, text) }
+
+    fun replaceRange(start: Int, end: Int, text: String): Boolean =
+        replaceHostText { editor.replaceRange(start, end, text) }
+
+    private inline fun replaceHostText(replace: () -> Boolean): Boolean {
+        val active = current ?: return false
+        if (!replace()) return false
+        lastOwnEditAt = clock.uptimeMillis()
+        refreshContext(active)
+        return true
+    }
+
+    fun commitText(text: String) {
+        enqueue(sessionScoped = true) {
+            if (current == null) return@enqueue
+            if (engine.snapshot.value.isComposing) {
+                val result = engine.commitComposition()
+                applyEngineOutput(result.commits)
+            }
+            if (current != null) commitTextToHost(text)
+        }
+    }
+
+    fun requestOption(name: String, value: Boolean) = enqueueOption(name, value, sessionScoped = true)
+
+    fun deleteCandidate(index: Int) {
+        enqueue(sessionScoped = true) {
+            if (current == null) return@enqueue
+            val result = engine.deleteCandidate(index)
+            applyEngineOutput(result.commits)
+        }
+    }
+
     override fun finishInputView() {
         if (composing.isNotEmpty()) {
             editor.finishComposing()
@@ -365,6 +404,7 @@ class InputSession(
             viewAttached = false
             renderer.detach()
         }
+        observer.onFinishInputView()
     }
 
     override fun finishInput() {
@@ -420,8 +460,8 @@ class InputSession(
         )
     }
 
-    private fun enqueueOption(name: String, value: Boolean) {
-        enqueue {
+    private fun enqueueOption(name: String, value: Boolean, sessionScoped: Boolean = false) {
+        enqueue(sessionScoped = sessionScoped) {
             effects.record(Effect.ENGINE_OPTION, "$name=$value")
             engine.setOption(name, value)
             notifyEngineState(engine.snapshot.value)
@@ -477,6 +517,7 @@ class InputSession(
             renderer.apply(RenderUpdate.Composition(snap.composition))
         }
         notifyEngineState(snap)
+        observer.onCandidates(snap.candidates.isNotEmpty())
     }
 
     private fun notifyEngineState(snap: EngineSnapshot) {
@@ -522,28 +563,27 @@ class InputSession(
         composing = ""
         lastOwnEditAt = clock.uptimeMillis()
         onCommitted(text)
+        observer.onCommitted(text)
         val active = current ?: return
         if (!active.isRestricted) {
             contextText = (contextText + text).takeLast(MAX_CONTEXT_CHARS)
             val updatedContext = contextText
-            enqueue {
-                engine.setContext(updatedContext)
-            }
+            enqueueContext(updatedContext)
         }
     }
 
     private fun refreshContext(spec: EditorSpec) {
-        if (spec.isRestricted) {
-            contextText = ""
-            enqueue {
-                engine.setContext("")
-            }
-            return
+        contextText = if (spec.isRestricted) {
+            ""
+        } else {
+            (editor.textBeforeCursor(MAX_CONTEXT_CHARS) ?: "").takeLast(MAX_CONTEXT_CHARS)
         }
-        val before = (editor.textBeforeCursor(MAX_CONTEXT_CHARS) ?: "").takeLast(MAX_CONTEXT_CHARS)
-        contextText = before
+        enqueueContext(contextText)
+    }
+
+    private fun enqueueContext(text: String) {
         enqueue {
-            engine.setContext(before)
+            if (engine.setContext(text)) engine.setOption("ai_ctx_prepare", true)
         }
     }
 

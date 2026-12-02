@@ -10,6 +10,13 @@ interface KeyboardActions {
     fun onKey(command: KeyCommand)
 
     fun selectCandidate(index: Int)
+    fun deleteCandidate(index: Int)
+
+    fun commitText(text: String)
+
+    fun replaceBeforeCursor(n: Int, text: String): Boolean
+
+    fun replaceRange(start: Int, end: Int, text: String): Boolean
 
     /** 点预编辑栏移动光标 */
     fun moveCompositionCursor(position: Int)

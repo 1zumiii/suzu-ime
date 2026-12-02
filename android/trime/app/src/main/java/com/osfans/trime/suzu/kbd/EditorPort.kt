@@ -12,6 +12,8 @@ interface EditorPort {
     fun sendKey(keyCode: Int, metaState: Int = 0)
     fun performEditorAction(action: Int)
     fun performContextMenuAction(id: Int): Boolean
+    fun replaceBeforeCursor(n: Int, text: String): Boolean
+    fun replaceRange(start: Int, end: Int, text: String): Boolean
 
     /** 受限输入框禁止调用 */
     fun textBeforeCursor(maxChars: Int): String?

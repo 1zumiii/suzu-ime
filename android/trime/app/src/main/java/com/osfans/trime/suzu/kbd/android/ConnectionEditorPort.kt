@@ -85,6 +85,22 @@ class ConnectionEditorPort(
     override fun performContextMenuAction(id: Int): Boolean =
         connection()?.performContextMenuAction(id) ?: false
 
+    override fun replaceBeforeCursor(n: Int, text: String): Boolean =
+        batchEdit { deleteSurroundingText(n, 0) && commitText(text, 1) }
+
+    override fun replaceRange(start: Int, end: Int, text: String): Boolean =
+        batchEdit { setComposingRegion(start, end) && commitText(text, 1) }
+
+    private inline fun batchEdit(edit: InputConnection.() -> Boolean): Boolean {
+        val ic = connection() ?: return false
+        ic.beginBatchEdit()
+        return try {
+            ic.edit()
+        } finally {
+            ic.endBatchEdit()
+        }
+    }
+
     override fun textBeforeCursor(maxChars: Int): String? {
         effects.record(Effect.HOST_TEXT_READ, "maxChars=$maxChars")
         return try {

@@ -61,6 +61,8 @@ class AndroidKeyboardRenderer(
     override fun detach() {
         effects.record(Effect.VIEW_DETACH, "detach")
         inputView?.dismissPreviews()
+        inputView?.dismissCandidateActionMenu()
+        inputView?.clearInlineSuggestions()
         onDetachPrefs()
     }
 
