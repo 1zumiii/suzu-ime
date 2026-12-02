@@ -21,6 +21,9 @@ import android.view.WindowInsets
 import android.view.inputmethod.InlineSuggestion
 import android.view.inputmethod.InlineSuggestionsResponse
 import android.widget.FrameLayout
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.widget.ProgressBar
 import android.widget.ImageView
 import android.widget.ViewAnimator
 import android.widget.inline.InlineContentView
@@ -176,6 +179,27 @@ class SuzuInputView(
         layoutDirection = View.LAYOUT_DIRECTION_LTR
         isClickable = false
         isFocusable = false
+    }
+
+    private val deployProgress = ProgressBar(themedContext, null, android.R.attr.progressBarStyleHorizontal).apply {
+        isIndeterminate = true
+    }
+
+    /** 重新部署期间盖住顶栏和按键区，拦下所有触摸 */
+    private val deployOverlay = FrameLayout(themedContext).apply {
+        visibility = View.GONE
+        isClickable = true
+        isFocusable = false
+        setBackgroundColor(Color.argb(0x99, 0x80, 0x80, 0x80))
+        addView(deployProgress, FrameLayout.LayoutParams(dp(180), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+    }
+
+    fun setDeploying(deploying: Boolean) {
+        if (deploying) {
+            deployProgress.indeterminateTintList = ColorStateList.valueOf(themeScope.colors.keyTextColor)
+            dismissCandidateActionMenu()
+        }
+        deployOverlay.visibility = if (deploying) View.VISIBLE else View.GONE
     }
 
     val keyPreview = KeyPreview(
@@ -442,6 +466,15 @@ class SuzuInputView(
                     startToEndOf(leftPaddingSpace)
                     endToStartOf(rightPaddingSpace)
                     bottomOfParent()
+                },
+            )
+            add(
+                deployOverlay,
+                lParams(0, 0) {
+                    topOfParent()
+                    bottomOfParent()
+                    startOfParent()
+                    endOfParent()
                 },
             )
         }
