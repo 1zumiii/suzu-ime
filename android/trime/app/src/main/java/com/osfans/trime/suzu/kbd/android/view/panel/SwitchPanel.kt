@@ -9,7 +9,6 @@ import android.content.Intent
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
-import android.widget.PopupMenu
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.osfans.trime.R
@@ -27,8 +26,10 @@ import com.osfans.trime.suzu.ModuleStatusActivity
 import com.osfans.trime.suzu.SuzuFeatures
 import com.osfans.trime.suzu.kbd.KeyboardActions
 import com.osfans.trime.suzu.kbd.SchemaSwitch
+import com.osfans.trime.suzu.kbd.android.view.KeyboardPopupMenu
 import com.osfans.trime.suzu.kbd.switchEntryLabel
 import com.osfans.trime.util.AppUtils
+import com.osfans.trime.util.ColorUtils
 import splitties.dimensions.dp
 
 internal class SwitchPanel(
@@ -44,7 +45,7 @@ internal class SwitchPanel(
     private var keys = state
     private var values = options
     private var switches = emptyList<SchemaSwitch>()
-    private var popup: PopupMenu? = null
+    private val popup = KeyboardPopupMenu(context)
     private var open = false
     private var loadVersion = 0
 
@@ -81,8 +82,7 @@ internal class SwitchPanel(
 
     override fun onClose() {
         open = false
-        popup?.dismiss()
-        popup = null
+        popup.dismiss()
     }
 
     override fun applyKeys(state: KeyState) {
@@ -169,16 +169,11 @@ internal class SwitchPanel(
             actions().applySwitch(mapOf(switch.name to (values[switch.name] != true)))
             return
         }
-        popup?.dismiss()
-        popup = PopupMenu(context, anchor).apply {
-            switch.states.forEachIndexed { index, state ->
-                menu.add(state).setOnMenuItemClickListener {
-                    actions().applySwitch(switch.options.withIndex().associate { it.value to (it.index == index) })
-                    true
-                }
+        val entries = switch.states.mapIndexed { index, state ->
+            KeyboardPopupMenu.Entry(state) {
+                actions().applySwitch(switch.options.withIndex().associate { it.value to (it.index == index) })
             }
-            setOnDismissListener { if (popup === it) popup = null }
-            show()
         }
+        popup.show(anchor = anchor, dark = ColorUtils.isContrastedDark(themeScope.colors.backColor), entries = entries)
     }
 }

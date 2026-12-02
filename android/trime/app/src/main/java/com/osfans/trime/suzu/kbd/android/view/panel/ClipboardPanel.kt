@@ -5,14 +5,16 @@
 
 package com.osfans.trime.suzu.kbd.android.view.panel
 
-import android.app.AlertDialog
+import android.app.Dialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
 import android.view.View
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.viewpager2.widget.ViewPager2
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.osfans.trime.R
 import com.osfans.trime.data.db.ClipboardHelper
 import com.osfans.trime.data.db.CollectionHelper
@@ -27,8 +29,10 @@ import com.osfans.trime.ime.clipboard.ClipboardPagesAdapter
 import com.osfans.trime.ime.core.InputTabLayout
 import com.osfans.trime.suzu.kbd.KeyboardActions
 import com.osfans.trime.suzu.kbd.Panel
+import com.osfans.trime.suzu.kbd.android.view.createKeyboardThemeContext
 import com.osfans.trime.ui.main.ClipEditActivity
 import com.osfans.trime.util.AppUtils
+import com.osfans.trime.util.ColorUtils
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -204,8 +208,12 @@ internal class ClipboardPanel(
         host.startActivity(chooser)
     }
 
+    private var deleteAllDialog: Dialog? = null
+
     private fun promptDeleteAll(action: suspend () -> Unit) {
-        val dialog = AlertDialog.Builder(context)
+        val dark = ColorUtils.isContrastedDark(scope.colors.backColor)
+        val dialogContext = createKeyboardThemeContext(context, dark)
+        val dialog = MaterialAlertDialogBuilder(dialogContext, R.style.ThemeOverlay_Trime_MaterialAlertDialog)
             .setTitle(R.string.delete_all)
             .setMessage(R.string.ask_to_delete_all)
             .setPositiveButton(R.string.ok) { _, _ ->
@@ -214,6 +222,11 @@ internal class ClipboardPanel(
                 }
             }.setNegativeButton(R.string.cancel, null)
             .create()
+        // AppCompat 对话框默认按应用级夜间模式重设 uiMode，这里固定为键盘当前深浅色，否则深色背景配浅色字色
+        dialog.delegate.localNightMode =
+            if (dark) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
+        deleteAllDialog?.dismiss()
+        deleteAllDialog = dialog
         host.showDialog(dialog)
     }
 
@@ -258,6 +271,8 @@ internal class ClipboardPanel(
         clipboardLayout.viewPager.unregisterOnPageChangeCallback(tabListener)
         clipboardBeansAdapter.dismissPopupMenu()
         collectionBeansAdapter.dismissPopupMenu()
+        deleteAllDialog?.dismiss()
+        deleteAllDialog = null
         clipboardBeansSubmitJob?.cancel()
         collectionBeansSubmitJob?.cancel()
     }

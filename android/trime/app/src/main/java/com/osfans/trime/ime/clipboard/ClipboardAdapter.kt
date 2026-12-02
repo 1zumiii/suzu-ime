@@ -5,18 +5,15 @@
 
 package com.osfans.trime.ime.clipboard
 
-import android.os.Build
 import android.view.ViewGroup
-import android.widget.PopupMenu
 import androidx.paging.PagingDataAdapter
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import com.osfans.trime.R
 import com.osfans.trime.data.db.DatabaseBean
 import com.osfans.trime.data.theme.ThemeScope
-import com.osfans.trime.util.DeviceUtils
-import com.osfans.trime.util.item
-import splitties.resources.styledColor
+import com.osfans.trime.suzu.kbd.android.view.KeyboardPopupMenu
+import com.osfans.trime.util.ColorUtils
 import kotlin.math.min
 
 abstract class ClipboardAdapter(
@@ -60,7 +57,7 @@ abstract class ClipboardAdapter(
         }
     }
 
-    private var popupMenu: PopupMenu? = null
+    private var popupMenu: KeyboardPopupMenu? = null
 
     class ViewHolder(
         val ui: ClipboardBeanUi,
@@ -83,45 +80,39 @@ abstract class ClipboardAdapter(
                 onPaste(bean)
             }
             root.setOnLongClickListener {
-                val popup = PopupMenu(ctx, it)
-                val menu = popup.menu
-                val iconTint = ctx.styledColor(android.R.attr.colorControlNormal)
-                menu.item(R.string.edit, R.drawable.ic_baseline_edit_24, iconTint) {
-                    onEdit(bean.id)
-                }
-                menu.item(R.string.share, R.drawable.ic_baseline_share_24, iconTint) {
-                    onShare(bean)
-                }
-                menu.item(R.string.word_segment, R.drawable.ic_baseline_view_comfy_24, iconTint) {
-                    onSegment(bean)
-                }
-
-                if (enableCollection) {
-                    menu.item(R.string.collect, R.drawable.ic_baseline_star_24, iconTint) {
-                        onCollect(bean)
-                    }
-                    if (bean.pinned) {
-                        menu.item(R.string.simple_key_unpin, R.drawable.ic_outline_push_pin_24, iconTint) {
-                            onUnpin(bean.id)
-                        }
-                    } else {
-                        menu.item(R.string.simple_key_pin, R.drawable.ic_baseline_push_pin_24, iconTint) {
-                            onPin(bean.id)
+                val entries = buildList {
+                    add(KeyboardPopupMenu.Entry(ctx.getText(R.string.edit), R.drawable.ic_baseline_edit_24) {
+                        onEdit(bean.id)
+                    })
+                    add(KeyboardPopupMenu.Entry(ctx.getText(R.string.share), R.drawable.ic_baseline_share_24) {
+                        onShare(bean)
+                    })
+                    add(KeyboardPopupMenu.Entry(ctx.getText(R.string.word_segment), R.drawable.ic_baseline_view_comfy_24) {
+                        onSegment(bean)
+                    })
+                    if (enableCollection) {
+                        add(KeyboardPopupMenu.Entry(ctx.getText(R.string.collect), R.drawable.ic_baseline_star_24) {
+                            onCollect(bean)
+                        })
+                        if (bean.pinned) {
+                            add(KeyboardPopupMenu.Entry(ctx.getText(R.string.simple_key_unpin), R.drawable.ic_outline_push_pin_24) {
+                                onUnpin(bean.id)
+                            })
+                        } else {
+                            add(KeyboardPopupMenu.Entry(ctx.getText(R.string.simple_key_pin), R.drawable.ic_baseline_push_pin_24) {
+                                onPin(bean.id)
+                            })
                         }
                     }
+                    add(KeyboardPopupMenu.Entry(ctx.getText(R.string.delete), R.drawable.ic_baseline_delete_24) {
+                        onDelete(bean.id)
+                    })
                 }
-                menu.item(R.string.delete, R.drawable.ic_baseline_delete_24, iconTint) {
-                    onDelete(bean.id)
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !DeviceUtils.isSamsungOneUI) {
-                    popup.setForceShowIcon(true)
-                }
-                popup.setOnDismissListener { p ->
-                    if (p === popupMenu) popupMenu = null
-                }
+                val isDark = ColorUtils.isContrastedDark(scope.colors.backColor)
                 popupMenu?.dismiss()
-                popupMenu = popup
-                popup.show()
+                popupMenu = KeyboardPopupMenu(ctx).apply {
+                    show(anchor = it, dark = isDark, entries = entries)
+                }
                 true
             }
         }

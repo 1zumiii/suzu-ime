@@ -452,7 +452,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
             it.setDimAmount(styledFloat(android.R.attr.backgroundDimAmount))
         }
         dialog.setOnDismissListener {
-            showingDialog = null
+            if (showingDialog === dialog) showingDialog = null
         }
         dialog.show()
         showingDialog = dialog
