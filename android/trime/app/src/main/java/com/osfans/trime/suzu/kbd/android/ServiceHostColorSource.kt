@@ -7,6 +7,7 @@ package com.osfans.trime.suzu.kbd.android
 import com.osfans.trime.suzu.kbd.EditorSpec
 import com.osfans.trime.suzu.kbd.HostColorSource
 import com.osfans.trime.suzu.kbd.HostColors
+import com.osfans.trime.suzu.kbd.ThemeSelector
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -20,6 +21,7 @@ class ServiceHostColorSource(
     private val requestTextAppearance: () -> Boolean,
     private val shizukuDark: (pkg: String, (Boolean?) -> Unit) -> Unit,
     private val sdkInt: Int,
+    private val shizukuAvailable: () -> Boolean = { true },
 ) : HostColorSource {
     private data class PendingTextColor(
         val pkg: String,
@@ -39,10 +41,19 @@ class ServiceHostColorSource(
 
     override suspend fun query(editor: EditorSpec): HostColors? = coroutineScope {
         val textDeferred = async { queryTextColor(editor.packageName) }
-        val shizukuDeferred = async { queryShizuku(editor.packageName) }
+        val shizukuDeferred = if (shizukuAvailable()) {
+            async { queryShizuku(editor.packageName) }
+        } else {
+            null
+        }
 
         val textColor = textDeferred.await()
-        val dark = shizukuDeferred.await()
+        if (textColor != null && ThemeSelector.decideFromText(textColor) != null) {
+            shizukuDeferred?.cancel()
+            return@coroutineScope HostColors(background = null, text = textColor)
+        }
+
+        val dark = shizukuDeferred?.await()
         if (textColor == null && dark == null) {
             null
         } else {

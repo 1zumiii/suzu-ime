@@ -78,4 +78,6 @@ data class EditorSpec(
             else -> labels.default
         }
     }
+
+    companion object
 }

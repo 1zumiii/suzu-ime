@@ -13,7 +13,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
-import android.graphics.Color
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Bundle
@@ -33,47 +32,55 @@ import android.view.inputmethod.InlineSuggestionsRequest
 import android.view.inputmethod.InlineSuggestionsResponse
 import android.view.inputmethod.InputConnection
 import android.widget.FrameLayout
-import androidx.annotation.ChecksSdkIntAtLeast
-import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
-import androidx.core.graphics.ColorUtils
 import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.lifecycleScope
-import com.osfans.trime.BuildConfig
+import androidx.preference.PreferenceManager
 import com.osfans.trime.core.KeyModifiers
 import com.osfans.trime.core.RimeApi
-import com.osfans.trime.core.RimeKeyMapping
-import com.osfans.trime.core.RimeMessage
+import com.osfans.trime.core.asciiTipsText
 import com.osfans.trime.daemon.RimeDaemon
 import com.osfans.trime.daemon.RimeSession
 import com.osfans.trime.data.prefs.AppPrefs
-import com.osfans.trime.data.prefs.PreferenceDelegate
 import com.osfans.trime.data.theme.ColorManager
 import com.osfans.trime.data.theme.ThemeManager
-import com.osfans.trime.data.theme.ThemeScope
 import com.osfans.trime.ime.keyboard.InputFeedbackManager
 import com.osfans.trime.receiver.RimeIntentReceiver
-import com.osfans.trime.util.any
+import com.osfans.trime.suzu.AiDaemonLauncher
+import com.osfans.trime.suzu.HostAppearance
+import com.osfans.trime.suzu.SuzuAppContext
+import com.osfans.trime.suzu.SuzuFeatures
+import com.osfans.trime.suzu.SuzuFix
+import com.osfans.trime.suzu.ai.AiBackends
+import com.osfans.trime.suzu.ai.AppAiConnection
+import com.osfans.trime.suzu.kbd.Clock
+import com.osfans.trime.suzu.kbd.EditorSpec
+import com.osfans.trime.suzu.kbd.EffectLog
+import com.osfans.trime.suzu.kbd.KeyboardCore
+import com.osfans.trime.suzu.kbd.SessionConfig
+import com.osfans.trime.suzu.kbd.android.AndroidHostActions
+import com.osfans.trime.suzu.kbd.android.AppPrefsKeyboardPort
+import com.osfans.trime.suzu.kbd.android.ConnectionEditorPort
+import com.osfans.trime.suzu.kbd.android.PreferenceRelay
+import com.osfans.trime.suzu.kbd.android.RimeEngineGateway
+import com.osfans.trime.suzu.kbd.android.ServiceHostColorSource
+import com.osfans.trime.suzu.kbd.android.followHostColors
+import com.osfans.trime.suzu.kbd.android.from
+import com.osfans.trime.suzu.kbd.android.view.AndroidKeyboardRenderer
 import com.osfans.trime.util.findSectionFrom
+import com.osfans.trime.util.isNightMode
 import com.osfans.trime.util.styledFloat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.consumeEach
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import splitties.bitflags.hasFlag
 import splitties.systemservices.clipboardManager
 import splitties.systemservices.inputMethodManager
 import timber.log.Timber
-import com.osfans.trime.suzu.HostAppearance
-import com.osfans.trime.suzu.SuzuFeatures
-import com.osfans.trime.suzu.SuzuFix
-import com.osfans.trime.suzu.SuzuAppContext
-import com.osfans.trime.suzu.ai.AiBackends
-import com.osfans.trime.suzu.ai.AppAiConnection
 
 /** [輸入法][InputMethodService]主程序  */
 
@@ -85,63 +92,32 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     private lateinit var decorView: View
     private lateinit var contentView: FrameLayout
     private lateinit var lastKnownConfig: Configuration
-    private var inputView: InputView? = null
     private val navBarManager = NavigationBarManager()
     private val rimeIntentReceiver = RimeIntentReceiver()
-    /** 正在等哪个应用回字色，null 表示没在等 */
-    private var awaitingEditorColorPackage: String? = null
 
-    // 只用上次判断结果填补当前窗口的信号到达前的空档。
-    private val editorDarkByPackage = HashMap<String, Boolean>()
-    private var prefetchedEditorColor: EditorInfo? = null
-
-    /** 每次弹出键盘加一，异步结果只认发起时的这一次 */
-    private var editorColorSession = 0
-
-    /** 本次弹出已经从输入框字色拿到结果，状态栏外观的结果不再用 */
-    private var editorColorFromText = false
-
-    @Keep
-    private val onFollowEditorColorsChange = PreferenceDelegate.OnChangeListener<Boolean> { _, enabled ->
-        if (!enabled) resetEditorColor()
-    }
+    private lateinit var engineGateway: RimeEngineGateway
+    private lateinit var hostColorSource: ServiceHostColorSource
+    internal lateinit var keyboardRenderer: AndroidKeyboardRenderer
+    internal lateinit var keyboardCore: KeyboardCore
+    private var prefRelay: PreferenceRelay? = null
 
     private var lastCommittedText: String = ""
-
     private var composingText: String = ""
-
-    private var cursorUpdateIndex = 0
-
-    // 输入法自己最近一次编辑输入框的时间；光标变化发生在它之后很久，说明是用户点击或拖动了光标
     private var lastOwnEditAt = 0L
 
-    private val recreateInputViewPrefs: Array<PreferenceDelegate<*>> = arrayOf(
-        prefs.keyboard.hideInputBar,
-        prefs.advanced.ignoreSystemGestureInsets,
-    )
-
-    private val themeScope: ThemeScope?
-        get() = ColorManager.currentScope()
-
-    @Keep
-    private val recreateInputViewListener =
-        PreferenceDelegate.OnChangeListener<Any> { _, _ ->
-            themeScope?.let { replaceInputView(it) }
+    private fun startPrefRelay() {
+        if (prefRelay != null) return
+        val sharedPrefs = PreferenceManager.getDefaultSharedPreferences(this)
+        prefRelay = PreferenceRelay(sharedPrefs) { key ->
+            keyboardCore.onPreferenceChanged(key)
+            keyboardRenderer.onLayoutPreferenceChanged(key)
         }
+    }
 
-    @Keep
-    private val onColorChangeListener =
-        ColorManager.OnColorChangeListener {
-            ContextCompat.getMainExecutor(this).execute {
-                // A scheme-only change restyles the tree in place; theme
-                // switches rebuild it through onThemeChangeListener.
-                val scope = themeScope ?: return@execute
-                inputView?.refreshColors()
-                window.window?.let {
-                    navBarManager.evaluate(it, true, scope.colors)
-                }
-            }
-        }
+    private fun stopPrefRelay() {
+        prefRelay?.close()
+        prefRelay = null
+    }
 
     private fun postJob(
         scope: CoroutineScope,
@@ -209,25 +185,78 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         lifecycleScope.launch {
             jobs.consumeEach { it.join() }
         }
-        lifecycleScope.launch {
-            rime.run { messageFlow }.collect {
-                handleRimeMessage(it)
-            }
-        }
-        recreateInputViewPrefs.forEach {
-            it.registerOnChangeListener(recreateInputViewListener)
-        }
-        prefs.keyboard.followEditorColors.registerOnChangeListener(onFollowEditorColorsChange)
-        // ensure theme and color managers are initialized after rime is ready
+
+        val effects = EffectLog.NoOp
+        engineGateway = RimeEngineGateway(rime)
+        val editorPort = ConnectionEditorPort({ currentInputConnection }, effects)
+        hostColorSource = ServiceHostColorSource(
+            requestTextAppearance = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    currentInputConnection?.requestCursorUpdates(
+                        InputConnection.CURSOR_UPDATE_IMMEDIATE,
+                        InputConnection.CURSOR_UPDATE_FILTER_TEXT_APPEARANCE,
+                    ) == true
+                } else {
+                    false
+                }
+            },
+            shizukuDark = { pkg, cb -> HostAppearance.query(pkg, cb) },
+            sdkInt = Build.VERSION.SDK_INT,
+            shizukuAvailable = { AiDaemonLauncher.availability() == AiDaemonLauncher.Availability.READY },
+        )
+        val hostActions = AndroidHostActions(this, prefs)
+        val prefsPort = AppPrefsKeyboardPort(prefs)
+        val coreScope = CoroutineScope(lifecycleScope.coroutineContext + Dispatchers.Main.immediate)
+
+        keyboardRenderer = AndroidKeyboardRenderer(
+            service = this,
+            actions = { keyboardCore },
+            prefs = prefs,
+            effects = effects,
+            onPalette = { scope ->
+                window?.window?.let {
+                    navBarManager.evaluate(it, true, scope.colors)
+                }
+            },
+            keyStateProvider = { keyboardCore.controller.state.keyState() },
+            preeditProvider = {
+                engineGateway.snapshot.value.preedit.ifEmpty {
+                    engineGateway.snapshot.value.composition.text
+                }
+            },
+            onReadOptions = { names -> keyboardCore.readOptions(names) },
+            onAttachPrefs = { startPrefRelay() },
+            onDetachPrefs = { stopPrefRelay() },
+            scope = coreScope,
+        )
+
+        keyboardCore = KeyboardCore.create(
+            editor = editorPort,
+            engine = engineGateway,
+            hostColors = hostColorSource,
+            renderer = keyboardRenderer,
+            prefs = prefsPort,
+            effects = effects,
+            clock = Clock { SystemClock.uptimeMillis() },
+            scope = coreScope,
+            config = SessionConfig(
+                followHostColors = { followHostColors(prefs) },
+                initialNight = resources.configuration.isNightMode(),
+                asciiSwitchTips = { prefs.general.asciiSwitchTips.getValue() },
+                asciiTipsText = { ascii ->
+                    val schemaName = runCatching { rime.run { statusCached }.schemaName }.getOrDefault("")
+                    asciiTipsText(ascii, schemaName)
+                },
+            ),
+            host = hostActions,
+            onPanel = { cmd -> Timber.d("Panel command deferred to stage 6: %s", cmd) },
+            onCommitted = { text -> InputFeedbackManager.textCommitSpeak(text) },
+        )
+
+        // ensure theme and color managers are initialized after rime is ready (for panels/inline suggestions until stage 6)
         lifecycleScope.launch {
             rime.runOnReady {
                 ThemeManager.init(resources.configuration)
-                ColorManager.addOnChangedListener(onColorChangeListener)
-            }
-            // 键盘先于 Rime 就绪弹出时建不了视图，而上面的初始化不会通知监听器，这里补建，否则一直白屏
-            if (isInputViewShown && inputView == null) {
-                ensureInputView()
-                currentInputEditorInfo?.let { inputView?.startInput(it, false) }
             }
         }
         InputFeedbackManager.init(this)
@@ -241,121 +270,9 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         lastKnownConfig = Configuration(resources.configuration)
     }
 
-    private fun handleRimeMessage(it: RimeMessage<*>) {
-        when (it) {
-            is RimeMessage.CommitTextMessage -> {
-                if (!it.data.text.isNullOrEmpty()) {
-                    commitText(it.data.text)
-                }
-            }
-
-            is RimeMessage.InlinePreeditMessage -> {
-                updateComposingText(it.data)
-            }
-
-            is RimeMessage.KeyMessage ->
-                it.data.let msg@{
-                    if (it.isVirtual) {
-                        when (it.value.value) {
-                            RimeKeyMapping.RimeKey_Return ->
-                                if (it.modifiers.isReturnChord()) {
-                                    sendDownUpKeyEvent(
-                                        it.value.keyCode,
-                                        it.modifiers.metaState or meta(
-                                            alt = it.modifiers.alt,
-                                            shift = it.modifiers.shift,
-                                            ctrl = it.modifiers.ctrl,
-                                            meta = it.modifiers.meta,
-                                        ),
-                                    )
-                                } else {
-                                    handleReturnKey()
-                                }
-
-                            else -> {
-                                val keyCode = it.value.keyCode
-                                if (keyCode != KeyEvent.KEYCODE_UNKNOWN) {
-                                    // recognized keyCode
-                                    sendDownUpKeyEvent(
-                                        keyCode,
-                                        it.modifiers.metaState or meta(
-                                            alt = it.modifiers.alt,
-                                            shift = it.modifiers.shift,
-                                            ctrl = it.modifiers.ctrl,
-                                            meta = it.modifiers.meta,
-                                        ),
-                                    )
-                                    if (it.modifiers.ctrl && keyCode == KeyEvent.KEYCODE_C) clearTextSelection()
-                                } else {
-                                    if (it.value.value > 0) {
-                                        runCatching {
-                                            commitText(Character.toString(it.value.value))
-                                        }.getOrElse { t -> Timber.w(t, "Unhandled Virtual KeyEvent: $it") }
-                                    } else {
-                                        Timber.w("Unhandled Virtual KeyEvent: $it")
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        val keyCode = it.value.keyCode
-                        if (keyCode != KeyEvent.KEYCODE_UNKNOWN) {
-                            // recognized keyCode
-                            val eventTime = SystemClock.uptimeMillis()
-                            if (it.modifiers.release) {
-                                sendUpKeyEvent(eventTime, keyCode, it.modifiers.metaState)
-                            } else {
-                                sendDownKeyEvent(eventTime, keyCode, it.modifiers.metaState)
-                            }
-                        } else {
-                            if (!it.modifiers.release && it.value.value > 0) {
-                                runCatching {
-                                    commitText(Character.toString(it.value.value))
-                                }.getOrElse { t -> Timber.w(t, "Unhandled Rime KeyEvent: $it") }
-                            } else {
-                                Timber.w("Unhandled Rime KeyEvent: $it")
-                            }
-                        }
-                    }
-                }
-
-            is RimeMessage.DeployMessage -> {
-                if (it.data == RimeMessage.DeployMessage.State.Success) inputView?.refreshColors()
-            }
-
-            else -> {}
-        }
-    }
-
-    private fun replaceInputView(scope: ThemeScope): InputView {
-        val newInputView = InputView(this, rime, scope)
-        // 只有屏幕键盘，视图建好就接收 Rime 的消息（原先由 InputDeviceManager 打开）
-        newInputView.handleMessages = true
-        setInputView(newInputView)
-        inputView = newInputView
-        return newInputView
-    }
-
-    private fun replaceInputViews(scope: ThemeScope) {
-        navBarManager.evaluate(window.window!!, true, scope.colors)
-        replaceInputView(scope)
-        inputView?.updateEnterKeyLabel(currentInputEditorInfo)
-    }
-
-    private fun ensureInputView() {
-        if (inputView != null) return
-        themeScope?.let { replaceInputViews(it) }
-    }
-
     override fun onDestroy() {
+        stopPrefRelay()
         InputFeedbackManager.destroy()
-        inputView = null
-        recreateInputViewPrefs.forEach {
-            it.unregisterOnChangeListener(recreateInputViewListener)
-        }
-        ColorManager.removeOnChangedListener(onColorChangeListener)
-        prefs.keyboard.followEditorColors.unregisterOnChangeListener(onFollowEditorColorsChange)
-        resetEditorColor()
         super.onDestroy()
         unregisterReceiver(rimeIntentReceiver)
         unregisterReceiver(screenStateReceiver)
@@ -363,42 +280,23 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         AiBackends.onImeDestroy()
     }
 
-    private fun handleReturnKey() {
-        currentInputEditorInfo.run {
-            if (inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_NULL ||
-                imeOptions.hasFlag(EditorInfo.IME_FLAG_NO_ENTER_ACTION)
-            ) {
-                sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
-                return
-            }
-            if (!actionLabel.isNullOrEmpty() && actionId != EditorInfo.IME_ACTION_UNSPECIFIED) {
-                currentInputConnection.performEditorAction(actionId)
-                return
-            }
-            when (val action = imeOptions and EditorInfo.IME_MASK_ACTION) {
-                EditorInfo.IME_ACTION_UNSPECIFIED,
-                EditorInfo.IME_ACTION_NONE,
-                -> sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
-
-                else -> currentInputConnection.performEditorAction(action)
-            }
-        }
-    }
-
     /**
      * https://github.com/fcitx5-android/fcitx5-android/blob/fe3a618c8fd18842305d2f8ec2880fcc67ec1679/app/src/main/java/org/fcitx/fcitx5/android/input/FcitxInputMethodService.kt#L523-#L547
      */
     override fun onConfigurationChanged(newConfig: Configuration) {
-        postRimeJob { clearComposition() }
         val keyboardUiModeMask = ActivityInfo.CONFIG_KEYBOARD or
             ActivityInfo.CONFIG_KEYBOARD_HIDDEN or
             ActivityInfo.CONFIG_UI_MODE
         val diff = lastKnownConfig.diff(newConfig)
         Timber.d("onConfigurationChanged diff=$diff")
-        // 系统切换深浅色后，各应用记下的深浅色多半跟着变了，作废缓存重新判断
+        if (diff and ActivityInfo.CONFIG_UI_MODE.inv() != 0) {
+            keyboardCore.clearComposition()
+        }
         if (diff and ActivityInfo.CONFIG_UI_MODE != 0) {
-            resetEditorColor()
-            if (isInputViewShown) currentInputEditorInfo?.let(::requestEditorColor)
+            keyboardCore.onNightModeChanged(newConfig.isNightMode())
+        }
+        if (diff and ActivityInfo.CONFIG_ORIENTATION != 0) {
+            keyboardRenderer.inputView?.updateKeyboardSize()
         }
         if (diff and keyboardUiModeMask != diff) {
             super.onConfigurationChanged(newConfig)
@@ -422,50 +320,20 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
             candidatesStart,
             candidatesEnd,
         )
-        cursorUpdateIndex += 1
-        // 光标位置变了、而且不是输入法自己的编辑引起的（用户点击或拖动了光标，例如回头补充内容），
-        // 或者光标回到了 0（如发出消息后应用清空了输入框）：通知 Lua 清空 AI 重排的上文和个人词对的“前一个词”
-        val jumped = SuzuAppContext.cursorJumped(oldSelStart, newSelStart, SystemClock.uptimeMillis() - lastOwnEditAt)
-        if (jumped) {
-            postRimeJob { setRuntimeOption("ai_ctx_reset", true) }
-        }
-        // 没有未上屏编码时（上屏、退格、移动光标之后），重读光标前的文字作 AI 重排的上文；有编码时读到的会含编码
-        if (candidatesStart == candidatesEnd) refreshAppContext()
-        SuzuFix.onSelection(newSelStart, newSelEnd, candidatesStart != candidatesEnd, jumped)
-        handleCursorUpdate(newSelStart, newSelEnd, candidatesStart, candidatesEnd, cursorUpdateIndex)
-        inputView?.updateSelection(newSelStart, newSelEnd)
-    }
-
-    private fun handleCursorUpdate(
-        newSelStart: Int,
-        newSelEnd: Int,
-        candidatesStart: Int,
-        candidatesEnd: Int,
-        updateIndex: Int,
-    ) {
-        if (newSelStart != newSelEnd) return
-        if (candidatesStart == candidatesEnd) return
-        if (newSelStart in candidatesStart..candidatesEnd) {
-            val position = newSelStart - candidatesStart
-            if (position != composingText.length) {
-                postRimeJob {
-                    if (updateIndex != cursorUpdateIndex) return@postRimeJob
-                    Timber.d("handleCursorUpdate: move rime cursor to $position")
-                    moveCursorPos(position)
-                }
-            }
-        } else {
-            Timber.d("handleCursorUpdate: clear composition")
-            postRimeJob {
-                clearComposition()
-            }
-        }
+        keyboardCore.updateSelection(
+            oldStart = oldSelStart,
+            oldEnd = oldSelEnd,
+            newStart = newSelStart,
+            newEnd = newSelEnd,
+            composingStart = candidatesStart,
+            composingEnd = candidatesEnd,
+        )
     }
 
     private val inputViewLocation = intArrayOf(0, 0)
 
     override fun onComputeInsets(outInsets: Insets) {
-        inputView?.keyboardView?.getLocationInWindow(inputViewLocation)
+        keyboardRenderer.inputView?.keyboardView?.getLocationInWindow(inputViewLocation)
         outInsets.apply {
             contentTopInsets = inputViewLocation[1]
             visibleTopInsets = inputViewLocation[1]
@@ -479,13 +347,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
 
     override fun onCreateInputView(): View? {
         Timber.d("onCreateInputView")
-        val scope = themeScope
-        if (scope == null) {
-            Timber.w("ThemeScope is not ready yet; deferring input view creation")
-            return null
-        }
-        replaceInputViews(scope)
-        // We will call `setInputView` by ourselves. This is fine.
+        // 视图由 AndroidKeyboardRenderer.create() 设置
         return null
     }
 
@@ -512,48 +374,18 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         attribute: EditorInfo,
         restarting: Boolean,
     ) {
-        prefetchedEditorColor = attribute.takeIf(::requestEditorColor)
-        composingText = ""
         Timber.d("onStartInput: restarting=$restarting")
+        val spec = EditorSpec.from(attribute)
+        keyboardCore.startInput(spec, restarting)
         val isNullType = attribute.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_NULL
-        // 密码框、数字框、电话框：通知 Lua 不记录输入事件、选词统计与语料（运行时选项 ai_no_log）
-        val inputClass = attribute.inputType and InputType.TYPE_MASK_CLASS
-        val inputVariation = attribute.inputType and InputType.TYPE_MASK_VARIATION
-        val noLog =
-            inputClass == InputType.TYPE_CLASS_NUMBER ||
-                inputClass == InputType.TYPE_CLASS_PHONE ||
-                (
-                    inputClass == InputType.TYPE_CLASS_TEXT &&
-                        (
-                            inputVariation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-                                inputVariation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
-                                inputVariation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
-                        )
-                )
-        // 光标上文：上面这些框和应用的无痕模式（IME_FLAG_NO_PERSONALIZED_LEARNING）都不读
-        SuzuAppContext.start(noLog || attribute.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
-        SuzuFix.inputConnection = { currentInputConnection }
-        SuzuFix.requestLookup = { postRimeJob { setRuntimeOption("suzu_fix_lookup", true) } }
-        SuzuFix.reset(noLog || attribute.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
-        refreshAppContext()
         postRimeJob {
-            setRuntimeOption("ai_no_log", noLog)
             SuzuFeatures.applyRuntimeOptions(this)
-            // 设置页可能改过 AI 开关：设置页关闭了 AI 就关掉方案开关；否则按守护进程的实际状态对齐（守护进程不在时不动）
             if (!SuzuFeatures.aiMaster) {
                 if (getRuntimeOption("ai_rerank")) setRuntimeOption("ai_rerank", false)
             } else {
                 SuzuFeatures.aiState().takeIf { it.block == null }?.let {
                     if (getRuntimeOption("ai_rerank") != it.enabled) setRuntimeOption("ai_rerank", it.enabled)
                 }
-            }
-            // 换了输入框，或者应用重新开始了输入（很多聊天软件点发送后会这样清空输入框）：
-            // 之前的上屏历史不再是光标前的内容，清空 AI 重排的上文和个人词对的“前一个词”。
-            // 输入框里如果还有文字，上面 refreshAppContext() 读到的光标前文字照常作为上文
-            setRuntimeOption("ai_ctx_reset", true)
-            if (restarting) {
-                // when input restarts in the same editor, clear previous composition
-                clearComposition()
             }
             setNullInputType(isNullType)
         }
@@ -564,14 +396,12 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     @RequiresApi(Build.VERSION_CODES.R)
     override fun onCreateInlineSuggestionsRequest(uiExtras: Bundle): InlineSuggestionsRequest? {
         if (!inlineSuggestions) return null
-        val colors = themeScope?.colors ?: return null
+        val colors = ColorManager.currentScope()?.colors ?: return null
         return InlineSuggestions.createRequest(this, colors)
     }
 
     @SuppressLint("NewApi")
-    override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean {
-        return inputView?.handleInlineSuggestions(response) == true
-    }
+    override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean = false
 
     override fun onStartInputView(
         attribute: EditorInfo,
@@ -583,134 +413,28 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         postRimeJob {
             updateRimeOption(this)
         }
-        val pkg = attribute.packageName
-        if (attribute !== prefetchedEditorColor) {
-            requestEditorColor(attribute)
-        } else if (pkg != null && !editorColorFromText && followsEditorColors()) {
-            requestEditorTextColor(pkg)
-        }
-        prefetchedEditorColor = null
-        ensureInputView()
-        inputView?.startInput(attribute, restarting)
+        keyboardCore.startInputView(EditorSpec.from(attribute), restarting)
     }
-
-    @ChecksSdkIntAtLeast(api = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    private fun followsEditorColors() =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
-            prefs.keyboard.followEditorColors.getValue() &&
-            prefs.keyboard.colorMode.getValue() == AppPrefs.Keyboard.ColorMode.FOLLOW_SYSTEM
-
-    private fun requestEditorColor(attribute: EditorInfo): Boolean {
-        if (!followsEditorColors()) return false
-        val pkg = attribute.packageName
-        if (pkg == null) {
-            resetEditorColor()
-            return false
-        }
-        val session = ++editorColorSession
-        editorColorFromText = false
-        ColorManager.setEditorDarkMode(editorDarkByPackage[pkg])
-        requestEditorTextColor(pkg)
-        requestHostEditorColor(pkg, session, retriesLeft = 2)
-        return true
-    }
-
-    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    private fun requestEditorTextColor(pkg: String) {
-        awaitingEditorColorPackage = pkg
-        val accepted = currentInputConnection?.requestCursorUpdates(
-            InputConnection.CURSOR_UPDATE_IMMEDIATE,
-            InputConnection.CURSOR_UPDATE_FILTER_TEXT_APPEARANCE,
-        ) == true
-        if (!accepted) awaitingEditorColorPackage = null
-        if (BuildConfig.DEBUG) {
-            Timber.d("Editor colors requested: package=%s accepted=%s cached=%s", pkg, accepted, editorDarkByPackage[pkg])
-        }
-    }
-
-    private fun requestHostEditorColor(pkg: String, session: Int, retriesLeft: Int) {
-        if (!needsHostEditorColor(pkg, session)) return
-        HostAppearance.query(pkg) { dark ->
-            lifecycleScope.launch {
-                if (!needsHostEditorColor(pkg, session)) return@launch
-                if (dark != null) {
-                    if (BuildConfig.DEBUG) Timber.d("Host appearance: package=%s dark=%s", pkg, dark)
-                    editorDarkByPackage[pkg] = dark
-                    ColorManager.setEditorDarkMode(dark)
-                } else if (retriesLeft > 0) {
-                    // 焦点已切换时，状态栏外观可能还没更新。
-                    delay(if (retriesLeft == 2) 120L else 300L)
-                    requestHostEditorColor(pkg, session, retriesLeft - 1)
-                }
-            }
-        }
-    }
-
-    private fun needsHostEditorColor(pkg: String, session: Int) =
-        session == editorColorSession && !editorColorFromText &&
-            currentInputEditorInfo?.packageName == pkg && followsEditorColors()
 
     override fun onUpdateCursorAnchorInfo(info: CursorAnchorInfo) {
         super.onUpdateCursorAnchorInfo(info)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
-        val pkg = awaitingEditorColorPackage ?: return
-        // 回调晚到、输入框已经换到别的应用时不用它
-        if (currentInputEditorInfo?.packageName != pkg || !followsEditorColors()) {
-            awaitingEditorColorPackage = null
-            return
-        }
         val color = info.textAppearanceInfo?.textColor ?: return
-        awaitingEditorColorPackage = null
-        // 半透明字色在黑底和白底上合成，只有整个亮度范围足够亮或暗时才切换。
-        // 判断不出（字色是中间灰）时保持当前的配色
-        val dark = when {
-            Color.luminance(ColorUtils.compositeColors(color, Color.BLACK)) >= 0.65f -> true
-            Color.luminance(ColorUtils.compositeColors(color, Color.WHITE)) <= 0.18f -> false
-            else -> null
-        }
-        if (BuildConfig.DEBUG) {
-            Timber.d("Editor colors returned: package=%s color=%08X dark=%s", pkg, color, dark)
-        }
-        if (dark == null) return
-        editorColorFromText = true
-        editorDarkByPackage[pkg] = dark
-        ColorManager.setEditorDarkMode(dark)
-    }
-
-    private fun resetEditorColor() {
-        finishEditorColorRequest()
-        editorDarkByPackage.clear()
-        ColorManager.setEditorDarkMode(null)
-    }
-
-    private fun finishEditorColorRequest() {
-        prefetchedEditorColor = null
-        awaitingEditorColorPackage = null
-        editorColorSession++
+        val pkg = currentInputEditorInfo?.packageName ?: return
+        hostColorSource.onTextColor(pkg, color)
     }
 
     override fun onFinishInput() {
-        finishEditorColorRequest()
+        keyboardCore.finishInput()
         super.onFinishInput()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
         AppAiConnection.inputVisible = false
         Timber.d("onFinishInputView: finishingInput=$finishingInput")
-        inputView?.dismissCandidateActionMenu()
-        currentInputConnection?.finishComposingText()
-        composingText = ""
+        keyboardCore.finishInputView()
         SuzuAppContext.clear()
-        SuzuFix.clear()
-        postRimeJob {
-            clearComposition()
-        }
         InputFeedbackManager.finishInput()
-    }
-
-    private fun refreshAppContext() {
-        val ic = currentInputConnection ?: return SuzuAppContext.clear()
-        SuzuAppContext.set(runCatching { ic.getTextBeforeCursor(SuzuAppContext.MAX_CHARS, 0) }.getOrNull())
     }
 
     // 选错修正建议被采纳：删掉光标前 n 个字符，换成新文字（算作输入法自己的编辑，不触发清空上文）

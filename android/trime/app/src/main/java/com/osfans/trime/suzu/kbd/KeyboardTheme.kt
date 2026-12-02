@@ -6,6 +6,7 @@ package com.osfans.trime.suzu.kbd
 
 import com.osfans.trime.data.theme.BuiltinTheme
 import com.osfans.trime.data.theme.ColorKey
+import com.osfans.trime.data.theme.ColorScheme
 import com.osfans.trime.data.theme.ColorTable
 import com.osfans.trime.ime.keyboard.Tone
 
@@ -74,15 +75,20 @@ object BuiltinThemes {
     val light: KeyboardTheme by lazy { of(dark = false, keyBackground = true) }
     val dark: KeyboardTheme by lazy { of(dark = true, keyBackground = true) }
 
-    fun of(dark: Boolean, keyBackground: Boolean = true): KeyboardTheme {
+    fun scheme(dark: Boolean, keyBackground: Boolean = true): ColorScheme {
         val theme = BuiltinTheme.theme
         val schemeName = if (dark) BuiltinTheme.DARK_SCHEME else BuiltinTheme.LIGHT_SCHEME
         val baseScheme = theme.presetColorSchemes.getValue(schemeName)
-        val activeScheme = if (keyBackground) {
+        return if (keyBackground) {
             baseScheme + BuiltinTheme.keyBackgroundOverlay(dark)
         } else {
             baseScheme
         }
+    }
+
+    fun of(dark: Boolean, keyBackground: Boolean = true): KeyboardTheme {
+        val theme = BuiltinTheme.theme
+        val activeScheme = scheme(dark = dark, keyBackground = keyBackground)
 
         val resolved = LinkedHashMap<String, Int>()
         val allKeys = LinkedHashSet<String>().apply {

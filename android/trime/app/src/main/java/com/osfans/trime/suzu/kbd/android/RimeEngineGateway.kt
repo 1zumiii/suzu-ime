@@ -5,20 +5,39 @@
 package com.osfans.trime.suzu.kbd.android
 
 import com.osfans.trime.core.RimeApi
+import com.osfans.trime.core.RimeMessage
 import com.osfans.trime.daemon.RimeSession
 import com.osfans.trime.suzu.SuzuAppContext
 import com.osfans.trime.suzu.kbd.EngineGateway
 import com.osfans.trime.suzu.kbd.EngineResult
 import com.osfans.trime.suzu.kbd.EngineSnapshot
+import com.osfans.trime.suzu.kbd.OutOfBand
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flow
 
 class RimeEngineGateway(
     private val rime: RimeSession,
 ) : EngineGateway {
     private val _snapshot = MutableStateFlow(EngineSnapshot())
     override val snapshot: StateFlow<EngineSnapshot> = _snapshot.asStateFlow()
+
+    override val outOfBand: Flow<OutOfBand> = flow {
+        val messages = rime.runOnReady { messageFlow }
+        messages.collect { message ->
+            when (message) {
+                is RimeMessage.SchemaMessage -> emit(OutOfBand.SchemaChanged)
+                is RimeMessage.DeployMessage -> {
+                    if (message.data == RimeMessage.DeployMessage.State.Success) {
+                        emit(OutOfBand.Deployed)
+                    }
+                }
+                else -> Unit
+            }
+        }
+    }
 
     override suspend fun processKey(keyval: Int, modifiers: Int): EngineResult =
         runCaptured { processKey(keyval, modifiers.toUInt()) }
@@ -58,6 +77,40 @@ class RimeEngineGateway(
 
     override suspend fun setContext(textBeforeCursor: String) {
         SuzuAppContext.set(textBeforeCursor)
+    }
+
+    override suspend fun readOptions(names: Set<String>) {
+        if (names.isEmpty()) return
+        val (values, messages) = rime.runOnReady {
+            withMessageCapture {
+                names.associateWith { name -> getRuntimeOption(name) }
+            }
+        }
+        val prev = _snapshot.value
+        val (mapped, _) = RimeOutput.map(
+            previous = prev,
+            handled = true,
+            messages = messages,
+            rawInput = prev.rawInput,
+        )
+        val mergedOptions = mapped.options + values
+        val nextAscii = values["ascii_mode"] ?: mapped.asciiMode
+        _snapshot.value = mapped.copy(
+            asciiMode = nextAscii,
+            options = mergedOptions,
+        )
+    }
+
+    override suspend fun refresh() {
+        val status = rime.runOnReady { statusCached }
+        val prev = _snapshot.value
+        val (nextSnapshot, _) = RimeOutput.map(
+            previous = prev,
+            handled = true,
+            messages = listOf(RimeMessage.StatusMessage(status)),
+            rawInput = prev.rawInput,
+        )
+        _snapshot.value = nextSnapshot
     }
 
     private suspend fun runCaptured(action: suspend RimeApi.() -> Boolean): EngineResult {

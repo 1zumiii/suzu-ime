@@ -30,7 +30,10 @@ object HostAppearance {
      * （Shizuku 不可用、焦点窗口不是 [pkg]、输出格式不认识）。
      */
     fun query(pkg: String, onResult: (Boolean?) -> Unit) {
-        if (AiDaemonLauncher.availability() != AiDaemonLauncher.Availability.READY) return
+        if (AiDaemonLauncher.availability() != AiDaemonLauncher.Availability.READY) {
+            onResult(null)
+            return
+        }
         executor.execute {
             val dark =
                 runCatching {

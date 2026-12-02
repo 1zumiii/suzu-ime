@@ -18,16 +18,17 @@ object ThemeSelector {
             if (host == null) {
                 systemNight
             } else {
-                val fromText = host.text?.let { textColor ->
-                    when {
-                        luminance(compositeColors(textColor, BLACK)) >= 0.65f -> true
-                        luminance(compositeColors(textColor, WHITE)) <= 0.18f -> false
-                        else -> null
-                    }
-                }
+                val fromText = host.text?.let(::decideFromText)
                 fromText ?: host.background?.let { luminance(it) < 0.5f } ?: systemNight
             }
         }
+    }
+
+    /** 仅凭字色判断深浅：能明确判定返回 true(深色)/false(浅色)，中间灰返回 null */
+    fun decideFromText(textColor: Int): Boolean? = when {
+        luminance(compositeColors(textColor, BLACK)) >= 0.65f -> true
+        luminance(compositeColors(textColor, WHITE)) <= 0.18f -> false
+        else -> null
     }
 
     /** 纯 Kotlin 实现 Porter-Duff SRC_OVER 叠加，与 ColorUtils.compositeColors 一致 */

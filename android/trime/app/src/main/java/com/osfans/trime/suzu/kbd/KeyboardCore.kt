@@ -11,7 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 class KeyboardCore(
     val session: InputSession,
     val controller: KeyboardController,
-) : SessionUnderTest {
+) : SessionUnderTest, KeyboardActions {
     override fun startInput(editor: EditorSpec, restarting: Boolean) {
         session.startInput(editor, restarting)
         controller.onStartInput(editor)
@@ -30,6 +30,18 @@ class KeyboardCore(
     ) = session.updateSelection(oldStart, oldEnd, newStart, newEnd, composingStart, composingEnd)
 
     override fun onKey(command: KeyCommand) = controller.onKey(command)
+
+    override fun selectCandidate(index: Int) = session.selectCandidate(index)
+
+    override fun moveCompositionCursor(position: Int) = session.moveCompositionCursor(position)
+
+    override fun toggleAiRerank(): Boolean = session.toggleAiRerank()
+
+    override fun loadAi() = session.loadAi()
+
+    fun readOptions(names: Set<String>) = session.readOptions(names)
+
+    fun clearComposition() = session.clearComposition()
 
     override fun onNightModeChanged(night: Boolean) = session.onNightModeChanged(night)
 
@@ -56,6 +68,7 @@ class KeyboardCore(
             host: HostActions = HostActions.NoOp,
             onPanel: (KeyCommand) -> Unit = {},
             onUnhandled: (KeyCommand) -> Unit = {},
+            onCommitted: (String) -> Unit = {},
         ): KeyboardCore {
             lateinit var ctrl: KeyboardController
             val sess = InputSession(
@@ -70,6 +83,8 @@ class KeyboardCore(
                 host = host,
                 onUnhandled = onUnhandled,
                 onEngineState = { ascii, composing -> ctrl.onEngineState(ascii, composing) },
+                onCommitted = onCommitted,
+                onSchemaChanged = { ctrl.onSchemaChanged() },
             )
             ctrl = KeyboardController(
                 session = sess,

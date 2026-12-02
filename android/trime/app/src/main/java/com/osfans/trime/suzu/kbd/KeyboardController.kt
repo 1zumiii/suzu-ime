@@ -128,6 +128,12 @@ class KeyboardController(
         )
     }
 
+    fun onSchemaChanged() {
+        if (state.pageId != Pages.DEFAULT) {
+            update(state.copy(pageId = Pages.DEFAULT))
+        }
+    }
+
     fun onPreferenceChanged(key: String) {
         if (key == PREF_HIDE_KEY_HINT || key == PREF_HIDE_KEY_SYMBOL) {
             update(

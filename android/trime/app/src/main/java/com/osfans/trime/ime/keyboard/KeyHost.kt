@@ -10,9 +10,13 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import com.osfans.trime.data.theme.ColorManager
 
+interface KeyLooks {
+    fun lookFor(spec: KeySpec, pressed: Boolean, on: Boolean): KeyLook
+}
+
 /** 按键视图依赖的全部外部能力，按键本身不接触 Rime 和窗口 */
 interface KeyHost {
-    val palette: KeyPalette
+    val palette: KeyLooks
     val metrics: KeyMetrics
 
     fun state(): KeyState
@@ -44,7 +48,7 @@ class KeyMetrics(
 class KeyLook(val background: Drawable?, val text: Int, val corner: Int)
 
 /** 按键配色，按颜色名取自当前的配色方案（BuiltinTheme 内置浅色和深色两套） */
-class KeyPalette {
+class KeyPalette : KeyLooks {
     private fun color(name: String?, fallback: () -> Int): Int =
         name?.let { runCatching { ColorManager.getColor(it) }.getOrNull() } ?: fallback()
 
@@ -58,7 +62,7 @@ class KeyPalette {
     private var generation = -1L
     private var scope: Any? = null
 
-    fun lookFor(spec: KeySpec, pressed: Boolean, on: Boolean): KeyLook {
+    override fun lookFor(spec: KeySpec, pressed: Boolean, on: Boolean): KeyLook {
         val gen = ColorManager.colorGeneration
         val current = ColorManager.currentScope()
         if (gen != generation || current !== scope) {

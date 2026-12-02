@@ -310,14 +310,8 @@ class Rime :
         return handled
     }
 
-    private fun asciiTipsText(status: StatusProto): String = when {
-        status.isAsciiMode -> "En"
-
-        status.schemaName.isNotEmpty() && !status.schemaName.startsWith('.') ->
-            status.schemaName.take(2)
-
-        else -> ""
-    }
+    private fun asciiTipsText(status: StatusProto): String =
+        asciiTipsText(status.isAsciiMode, status.schemaName)
 
     private fun emitResponse(commit: CommitProto? = null) {
         val response = getRimeResponse(false)
@@ -613,4 +607,10 @@ class Rime :
             rimeMessageHandlers.remove(handler)
         }
     }
+}
+
+fun asciiTipsText(isAsciiMode: Boolean, schemaName: String): String = when {
+    isAsciiMode -> "En"
+    schemaName.isNotEmpty() && !schemaName.startsWith('.') -> schemaName.take(2)
+    else -> ""
 }

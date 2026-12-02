@@ -13,7 +13,9 @@ import com.osfans.trime.suzu.SuzuAppContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import timber.log.Timber
 
@@ -33,6 +35,10 @@ data class SessionConfig(
     val followHostColors: () -> Boolean,
     /** 进入时的系统深浅色 */
     val initialNight: Boolean,
+    /** 切换中英文时在预编辑栏显示提示 */
+    val asciiSwitchTips: () -> Boolean = { false },
+    /** 根据目标中英文状态生成提示文字，生产环境复用 Rime.asciiTipsText */
+    val asciiTipsText: (asciiMode: Boolean) -> String = { if (it) "En" else "拼音" },
 )
 
 class InputSession(
@@ -47,6 +53,8 @@ class InputSession(
     private val host: HostActions = HostActions.NoOp,
     private val onUnhandled: (KeyCommand) -> Unit = {},
     private val onEngineState: (asciiMode: Boolean, composing: Boolean) -> Unit = { _, _ -> },
+    private val onCommitted: (String) -> Unit = {},
+    private val onSchemaChanged: () -> Unit = {},
 ) : SessionUnderTest, SessionControl {
     private data class EngineJob(
         val generation: Int,
@@ -66,6 +74,9 @@ class InputSession(
     private var contextText: String = ""
     private var lastNotifiedAscii: Boolean = false
     private var lastNotifiedComposing: Boolean = false
+    private var lastAppliedComposition: Composition = Composition()
+    private var lastAppliedOptions: Map<String, Boolean> = emptyMap()
+    private var asciiTipsJob: Job? = null
     private val preferenceHistory = mutableListOf<String>()
 
     private val engineQueue = Channel<EngineJob>(Channel.UNLIMITED)
@@ -84,6 +95,17 @@ class InputSession(
                         handler.handleException(scope.coroutineContext, e)
                     } else {
                         Timber.w(e, "InputSession: engine queue job failed")
+                    }
+                }
+            }
+        }
+        scope.launch {
+            engine.outOfBand.collect { event ->
+                enqueue {
+                    engine.refresh()
+                    applySnapshot(engine.snapshot.value)
+                    if (event == OutOfBand.SchemaChanged) {
+                        onSchemaChanged()
                     }
                 }
             }
@@ -190,7 +212,7 @@ class InputSession(
                 enqueue {
                     if (command.text.isNotEmpty()) {
                         val asciiPrintable = command.text[0].code in 0x20..0x7E
-                        if (!asciiPrintable && (engine.snapshot.value.preedit.isNotEmpty() || composing.isNotEmpty())) {
+                        if (!asciiPrintable && engine.snapshot.value.isComposing) {
                             val committed = engine.commitComposition()
                             applyEngineOutput(committed.commits)
                         }
@@ -282,6 +304,55 @@ class InputSession(
 
     override fun onPreferenceChanged(key: String) {
         preferenceHistory += key
+        if (key == PREF_COLOR_MODE || key == PREF_KEY_BACKGROUND || key == PREF_FOLLOW_EDITOR_COLORS) {
+            if (viewAttached) {
+                val cached = current?.let { hostColorCache[it.packageName] }
+                renderer.apply(RenderUpdate.Palette(colors = cached, night = night))
+            }
+        }
+    }
+
+    fun selectCandidate(index: Int) {
+        enqueue {
+            val result = engine.selectCandidate(index)
+            applyEngineOutput(result.commits)
+        }
+    }
+
+    fun moveCompositionCursor(position: Int) {
+        enqueue {
+            engine.moveCursor(position)
+            applyEngineOutput()
+        }
+    }
+
+    fun toggleAiRerank(): Boolean {
+        val target = !(engine.snapshot.value.options["ai_rerank"] ?: false)
+        enqueue {
+            effects.record(Effect.ENGINE_OPTION, "_ai_manual=true")
+            engine.setOption("_ai_manual", true)
+            effects.record(Effect.ENGINE_OPTION, "ai_rerank=$target")
+            engine.setOption("ai_rerank", target)
+            notifyEngineState(engine.snapshot.value)
+        }
+        return target
+    }
+
+    fun loadAi() {
+        enqueue {
+            effects.record(Effect.ENGINE_OPTION, "_ai_manual=true")
+            engine.setOption("_ai_manual", true)
+            effects.record(Effect.ENGINE_OPTION, "ai_rerank=true")
+            engine.setOption("ai_rerank", true)
+            notifyEngineState(engine.snapshot.value)
+        }
+    }
+
+    fun readOptions(names: Set<String>) {
+        enqueue {
+            engine.readOptions(names)
+            notifyEngineState(engine.snapshot.value)
+        }
     }
 
     override fun finishInputView() {
@@ -308,6 +379,10 @@ class InputSession(
         }
     }
 
+    fun clearComposition() {
+        enqueueClearComposition(sessionScoped = false, detail = "clearComposition")
+    }
+
     override fun setAsciiMode(on: Boolean) {
         enqueueOption("ascii_mode", on)
     }
@@ -318,9 +393,9 @@ class InputSession(
             val nextAscii = !before.asciiMode
             effects.record(Effect.ENGINE_OPTION, "ascii_mode=$nextAscii")
             engine.setOption("ascii_mode", nextAscii)
-            val pending = before.rawInput.ifEmpty { before.preedit }
-            if (pending.isNotEmpty()) {
-                if (current != null) {
+            val pending = before.rawInput.ifEmpty { before.preedit }.ifEmpty { before.composition.text }
+            if (before.isComposing || pending.isNotEmpty()) {
+                if (pending.isNotEmpty() && current != null) {
                     commitTextToHost(pending)
                 }
                 effects.record(Effect.ENGINE_CLEAR, "toggleAscii")
@@ -379,16 +454,62 @@ class InputSession(
             lastOwnEditAt = clock.uptimeMillis()
         }
         renderer.apply(RenderUpdate.Preedit(snap.preedit, snap.cursor))
-        renderer.apply(RenderUpdate.Candidates(snap.candidates, snap.pageIndex, snap.isLastPage))
+        renderer.apply(
+            RenderUpdate.Candidates(
+                items = snap.candidates,
+                pageIndex = snap.pageIndex,
+                isLastPage = snap.isLastPage,
+                highlighted = snap.highlighted,
+                total = snap.total,
+            ),
+        )
+        if (snap.composition != lastAppliedComposition) {
+            if (snap.isComposing || snap.composition.text.isNotEmpty()) {
+                asciiTipsJob?.cancel()
+                asciiTipsJob = null
+            }
+            lastAppliedComposition = snap.composition
+            renderer.apply(RenderUpdate.Composition(snap.composition))
+        } else if (snap.isComposing && asciiTipsJob?.isActive == true) {
+            asciiTipsJob?.cancel()
+            asciiTipsJob = null
+            lastAppliedComposition = snap.composition
+            renderer.apply(RenderUpdate.Composition(snap.composition))
+        }
         notifyEngineState(snap)
     }
 
     private fun notifyEngineState(snap: EngineSnapshot) {
-        val isComposing = snap.preedit.isNotEmpty()
-        if (snap.asciiMode != lastNotifiedAscii || isComposing != lastNotifiedComposing) {
+        if (snap.options != lastAppliedOptions) {
+            lastAppliedOptions = snap.options
+            renderer.apply(RenderUpdate.Options(snap.options))
+        }
+        val isComposing = snap.isComposing
+        val asciiChanged = snap.asciiMode != lastNotifiedAscii
+        if (asciiChanged || isComposing != lastNotifiedComposing) {
             lastNotifiedAscii = snap.asciiMode
             lastNotifiedComposing = isComposing
             onEngineState(snap.asciiMode, isComposing)
+        }
+        if (asciiChanged && config.asciiSwitchTips() && !isComposing && snap.composition.text.isEmpty()) {
+            val tips = config.asciiTipsText(snap.asciiMode)
+            if (tips.isNotEmpty()) {
+                asciiTipsJob?.cancel()
+                val tipComp = Composition(
+                    text = tips,
+                    cursor = tips.length,
+                    selStart = tips.length,
+                    selEnd = tips.length,
+                )
+                lastAppliedComposition = tipComp
+                renderer.apply(RenderUpdate.Composition(tipComp))
+                asciiTipsJob = scope.launch {
+                    delay(ASCII_TIPS_DURATION_MS)
+                    val restored = engine.snapshot.value.composition
+                    lastAppliedComposition = restored
+                    renderer.apply(RenderUpdate.Composition(restored))
+                }
+            }
         }
     }
 
@@ -400,6 +521,7 @@ class InputSession(
         }
         composing = ""
         lastOwnEditAt = clock.uptimeMillis()
+        onCommitted(text)
         val active = current ?: return
         if (!active.isRestricted) {
             contextText = (contextText + text).takeLast(MAX_CONTEXT_CHARS)
@@ -486,5 +608,9 @@ class InputSession(
 
     companion object {
         private const val MAX_CONTEXT_CHARS = 60
+        private const val ASCII_TIPS_DURATION_MS = 1000L
+        const val PREF_COLOR_MODE = "color_mode"
+        const val PREF_KEY_BACKGROUND = "key_background"
+        const val PREF_FOLLOW_EDITOR_COLORS = "follow_editor_colors"
     }
 }

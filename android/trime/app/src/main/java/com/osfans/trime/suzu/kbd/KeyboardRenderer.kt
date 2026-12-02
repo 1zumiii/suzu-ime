@@ -13,7 +13,15 @@ sealed interface RenderUpdate {
     data class Page(val pageId: String) : RenderUpdate
     data class Keys(val state: KeyState) : RenderUpdate
     data class Preedit(val text: String, val cursor: Int) : RenderUpdate
-    data class Candidates(val items: List<Candidate>, val pageIndex: Int, val isLastPage: Boolean) : RenderUpdate
+    data class Candidates(
+        val items: List<Candidate>,
+        val pageIndex: Int,
+        val isLastPage: Boolean,
+        val highlighted: Int = 0,
+        val total: Int = -1,
+    ) : RenderUpdate
+    data class Composition(val composition: com.osfans.trime.suzu.kbd.Composition) : RenderUpdate
+    data class Options(val options: Map<String, Boolean>) : RenderUpdate
 }
 
 interface KeyboardRenderer {
