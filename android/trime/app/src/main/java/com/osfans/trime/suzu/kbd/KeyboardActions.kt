@@ -9,6 +9,16 @@ import com.osfans.trime.ime.keyboard.KeyCommand
 interface KeyboardActions {
     fun onKey(command: KeyCommand)
 
+    fun showPanel(panel: Panel)
+    fun closePanel()
+    fun cycleColorMode()
+
+    suspend fun loadCandidates(start: Int, limit: Int): List<Candidate>
+    fun loadSwitches(onLoaded: (List<SchemaSwitch>, Map<String, Boolean>) -> Unit)
+    fun applySwitch(changes: Map<String, Boolean>)
+    fun previewComposing(text: String)
+    fun endPreview()
+
     fun selectCandidate(index: Int)
     fun deleteCandidate(index: Int)
 

@@ -23,6 +23,12 @@ class AppPrefsKeyboardPort(
     override fun toggleKeyHints() {
         prefs.keyboard.toggleKeyHints()
     }
+
+    override fun cycleColorMode() {
+        val mode = prefs.keyboard.colorMode
+        val modes = AppPrefs.Keyboard.ColorMode.entries
+        mode.setValue(modes[(mode.getValue().ordinal + 1) % modes.size])
+    }
 }
 
 class PreferenceRelay(

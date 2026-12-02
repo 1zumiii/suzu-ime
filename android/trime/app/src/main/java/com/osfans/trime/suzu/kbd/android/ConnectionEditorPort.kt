@@ -25,7 +25,7 @@ class ConnectionEditorPort(
         val ic = connection() ?: return
         ic.beginBatchEdit()
         try {
-            if (!ic.getSelectedText(0).isNullOrEmpty()) {
+            if (ic.hasSelectedText()) {
                 ic.deleteSurroundingText(1, 0)
             }
             ic.setComposingText(text, 1)
@@ -40,6 +40,10 @@ class ConnectionEditorPort(
     override fun finishComposing() {
         connection()?.finishComposingText()
     }
+
+    override fun hasSelection(): Boolean = connection()?.hasSelectedText() == true
+
+    private fun InputConnection.hasSelectedText(): Boolean = !getSelectedText(0).isNullOrEmpty()
 
     override fun sendKey(keyCode: Int, metaState: Int) {
         val ic = connection() ?: return

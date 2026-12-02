@@ -5,6 +5,7 @@
 package com.osfans.trime.suzu.kbd
 
 import android.view.KeyEvent
+import com.osfans.trime.core.RimeKeyMapping
 import com.osfans.trime.ime.keyboard.Nav
 
 /** 纯 Kotlin 的 Nav / 键名到 Rime X11 keysym 与 Android 键码映射，不依赖 JNI */
@@ -37,6 +38,9 @@ object Keysyms {
         if (nav != null) return of(nav)
         throw IllegalArgumentException("Unknown keysym name: $name")
     }
+
+    /** 可打印字符对应的 Android 键码，没有时为 KEYCODE_UNKNOWN。与 0.7.1 的 KeyValue.keyCode 同一张表 */
+    fun charKeyCode(c: Char): Int = RimeKeyMapping.valToKeyCode(c.code)
 
     fun androidKeyCode(name: String): Int {
         if (name.length == 1) {

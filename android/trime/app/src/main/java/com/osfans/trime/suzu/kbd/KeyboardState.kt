@@ -16,6 +16,7 @@ data class KeyboardState(
     val enterLabel: String = "",
     val showHints: Boolean = true,
     val showSymbols: Boolean = true,
+    val panel: Panel = Panel.None,
 ) {
     /** 交给 KeySpec.displayLabel 等旧函数使用 */
     fun keyState() = KeyState(asciiMode, composing, shift.isActive, enterLabel)

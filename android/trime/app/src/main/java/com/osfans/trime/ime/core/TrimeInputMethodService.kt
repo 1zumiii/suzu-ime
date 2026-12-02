@@ -32,16 +32,19 @@ import android.view.inputmethod.InlineSuggestionsRequest
 import android.view.inputmethod.InlineSuggestionsResponse
 import android.view.inputmethod.InputConnection
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
+import com.osfans.trime.R
 import com.osfans.trime.core.KeyModifiers
 import com.osfans.trime.core.RimeApi
 import com.osfans.trime.core.asciiTipsText
 import com.osfans.trime.daemon.RimeDaemon
 import com.osfans.trime.daemon.RimeSession
+import com.osfans.trime.daemon.launchOnReady
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.theme.ThemeManager
 import com.osfans.trime.ime.keyboard.InputFeedbackManager
@@ -68,6 +71,7 @@ import com.osfans.trime.suzu.kbd.android.ServiceHostColorSource
 import com.osfans.trime.suzu.kbd.android.followHostColors
 import com.osfans.trime.suzu.kbd.android.from
 import com.osfans.trime.suzu.kbd.android.view.AndroidKeyboardRenderer
+import com.osfans.trime.suzu.kbd.android.view.panel.PanelHost
 import com.osfans.trime.util.findSectionFrom
 import com.osfans.trime.util.isNightMode
 import com.osfans.trime.util.styledFloat
@@ -84,7 +88,8 @@ import timber.log.Timber
 
 /** [輸入法][InputMethodService]主程序  */
 
-open class TrimeInputMethodService : LifecycleInputMethodService() {
+open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
+    override val scope: CoroutineScope get() = lifecycleScope
     private lateinit var rime: RimeSession
     private val jobs = Channel<Job>(capacity = Channel.UNLIMITED)
 
@@ -210,6 +215,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
 
         keyboardRenderer = AndroidKeyboardRenderer(
             service = this,
+            panelHost = this,
             actions = { keyboardCore },
             prefs = prefs,
             effects = effects,
@@ -249,7 +255,6 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
                 },
             ),
             host = hostActions,
-            onPanel = { cmd -> Timber.d("Panel command deferred to stage 6: %s", cmd) },
             onCommitted = { text -> InputFeedbackManager.textCommitSpeak(text) },
             observer = SuzuFixBridge,
         )
@@ -820,7 +825,16 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
 
     private var showingDialog: Dialog? = null
 
-    fun showDialog(dialog: Dialog) {
+    override fun updateConfig() {
+        rime.launchOnReady { api ->
+            api.updateConfig()
+            lifecycleScope.launch {
+                Toast.makeText(this@TrimeInputMethodService, R.string.done, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    override fun showDialog(dialog: Dialog) {
         showingDialog?.dismiss()
         dialog.window?.also {
             it.attributes.apply {

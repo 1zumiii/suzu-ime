@@ -11,10 +11,12 @@ import com.osfans.trime.ime.keyboard.KeyCommand
 import com.osfans.trime.ime.keyboard.Nav
 import com.osfans.trime.suzu.SuzuAppContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -70,6 +72,7 @@ class InputSession(
     private var night: Boolean = config.initialNight
     private val hostColorCache = mutableMapOf<String, HostColors>()
     private var composing: String = ""
+    private var previewText: String = ""
     private var selectionIndex: Int = 0
     private var lastOwnEditAt: Long = 0L
     private var contextText: String = ""
@@ -115,6 +118,7 @@ class InputSession(
 
     override fun startInput(editor: EditorSpec, restarting: Boolean) {
         generation += 1
+        if (!restarting) previewText = ""
         current = editor
         enqueueOption("ai_no_log", editor.isRestricted)
         enqueueOption("ai_ctx_reset", true)
@@ -156,6 +160,7 @@ class InputSession(
         }
         val hasComposition = composingStart != composingEnd
         observer.onSelection(newStart, newEnd, hasComposition, jumped)
+        if (previewText.isNotEmpty() && !lastNotifiedComposing) return
         if (!hasComposition) {
             current?.let(::refreshContext)
             return
@@ -191,6 +196,9 @@ class InputSession(
                         engine.processKey(c.code)
                     }
                     applyEngineOutput(result.commits)
+                    if (!result.handled) {
+                        handleUnhandledChar(c)
+                    }
                 }
             }
             is KeyCommand.Special -> {
@@ -394,7 +402,59 @@ class InputSession(
         }
     }
 
+    suspend fun loadCandidates(start: Int, limit: Int): List<Candidate> {
+        val requestedGeneration = generation
+        val response = CompletableDeferred<List<Candidate>>(currentCoroutineContext()[Job])
+        enqueue {
+            if (!response.isActive) return@enqueue
+            try {
+                val candidates = if (generation == requestedGeneration) engine.candidatesRange(start, limit) else emptyList()
+                response.complete(if (generation == requestedGeneration) candidates else emptyList())
+            } catch (e: CancellationException) {
+                response.cancel(e)
+                throw e
+            } catch (e: Exception) {
+                response.completeExceptionally(e)
+            }
+        }
+        return response.await()
+    }
+
+    fun loadSwitches(onLoaded: (List<SchemaSwitch>, Map<String, Boolean>) -> Unit) {
+        val requestedGeneration = generation
+        enqueue(sessionScoped = true) {
+            val switches = engine.schemaSwitches()
+            val names = switches.flatMap { if (it.name.isNotEmpty()) listOf(it.name) else it.options }.toSet()
+            engine.readOptions(names)
+            if (generation == requestedGeneration) onLoaded(switches, engine.snapshot.value.options.filterKeys { it in names })
+        }
+    }
+
+    fun applySwitch(changes: Map<String, Boolean>) {
+        enqueue(sessionScoped = true) {
+            changes.forEach { (name, value) -> effects.record(Effect.ENGINE_OPTION, "$name=$value") }
+            engine.applySwitch(changes)
+            notifyEngineState(engine.snapshot.value)
+        }
+    }
+
+    fun previewComposing(text: String) {
+        if (current == null || composing.isNotEmpty() || lastNotifiedComposing || (text.isEmpty() && previewText.isEmpty())) return
+        lastOwnEditAt = clock.uptimeMillis()
+        previewText = text
+        editor.setComposingText(text)
+        if (text.isEmpty()) editor.finishComposing()
+    }
+
+    fun endPreview() {
+        if (previewText.isEmpty()) return
+        lastOwnEditAt = clock.uptimeMillis()
+        previewText = ""
+        editor.finishComposing()
+    }
+
     override fun finishInputView() {
+        endPreview()
         if (composing.isNotEmpty()) {
             editor.finishComposing()
             composing = ""
@@ -409,6 +469,7 @@ class InputSession(
 
     override fun finishInput() {
         generation += 1
+        previewText = ""
         current = null
     }
 
@@ -486,6 +547,7 @@ class InputSession(
 
     private fun applySnapshot(snap: EngineSnapshot) {
         if (snap.preedit != composing) {
+            previewText = ""
             editor.setComposingText(snap.preedit)
             if (snap.preedit.isEmpty()) {
                 editor.finishComposing()
@@ -605,6 +667,16 @@ class InputSession(
             }
             hostColorCache[reqPkg] = colors
             renderer.apply(RenderUpdate.Palette(colors = colors, night = night))
+        }
+    }
+
+    /** 照搬 0.7.1 服务对未处理按键的处理：有键码时发按键事件，大写字母带 Shift，否则直接上屏 */
+    private fun handleUnhandledChar(c: Char) {
+        val keyCode = Keysyms.charKeyCode(c)
+        if (keyCode != KeyEvent.KEYCODE_UNKNOWN) {
+            editor.sendKey(keyCode, if (c in 'A'..'Z') KeyEvent.META_SHIFT_ON else 0)
+        } else if (current != null) {
+            commitTextToHost(c.toString())
         }
     }
 

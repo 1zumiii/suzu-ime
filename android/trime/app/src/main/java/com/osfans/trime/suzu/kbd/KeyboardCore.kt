@@ -14,7 +14,7 @@ class KeyboardCore(
 ) : SessionUnderTest, KeyboardActions {
     override fun startInput(editor: EditorSpec, restarting: Boolean) {
         session.startInput(editor, restarting)
-        controller.onStartInput(editor)
+        controller.onStartInput(editor, restarting)
     }
 
     override fun startInputView(editor: EditorSpec, restarting: Boolean) =
@@ -30,6 +30,23 @@ class KeyboardCore(
     ) = session.updateSelection(oldStart, oldEnd, newStart, newEnd, composingStart, composingEnd)
 
     override fun onKey(command: KeyCommand) = controller.onKey(command)
+
+    override fun showPanel(panel: Panel) = controller.showPanel(panel)
+
+    override fun closePanel() = controller.closePanel()
+
+    override fun cycleColorMode() = controller.cycleColorMode()
+
+    override suspend fun loadCandidates(start: Int, limit: Int) = session.loadCandidates(start, limit)
+
+    override fun loadSwitches(onLoaded: (List<SchemaSwitch>, Map<String, Boolean>) -> Unit) =
+        session.loadSwitches(onLoaded)
+
+    override fun applySwitch(changes: Map<String, Boolean>) = session.applySwitch(changes)
+
+    override fun previewComposing(text: String) = session.previewComposing(text)
+
+    override fun endPreview() = session.endPreview()
 
     override fun selectCandidate(index: Int) = session.selectCandidate(index)
 
@@ -94,7 +111,12 @@ class KeyboardCore(
                 onEngineState = { ascii, composing -> ctrl.onEngineState(ascii, composing) },
                 onCommitted = onCommitted,
                 onSchemaChanged = { ctrl.onSchemaChanged() },
-                observer = observer,
+                observer = object : SessionObserver by observer {
+                    override fun onCandidates(available: Boolean) {
+                        ctrl.onCandidates(available)
+                        observer.onCandidates(available)
+                    }
+                },
             )
             ctrl = KeyboardController(
                 session = sess,

@@ -15,6 +15,7 @@ import android.os.Build
 import android.util.Size
 import android.view.View
 import android.view.ViewGroup
+import android.view.Gravity
 import android.view.ViewOutlineProvider
 import android.view.WindowInsets
 import android.view.inputmethod.InlineSuggestion
@@ -28,6 +29,9 @@ import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
 import androidx.recyclerview.widget.RecyclerView
+import androidx.transition.Slide
+import androidx.transition.TransitionManager
+import androidx.transition.TransitionSet
 import com.google.android.flexbox.FlexboxLayoutManager
 import com.osfans.trime.R
 import com.osfans.trime.core.CandidateProto
@@ -41,6 +45,7 @@ import com.osfans.trime.data.theme.ThemePrefs
 import com.osfans.trime.data.theme.ThemeScope
 import com.osfans.trime.ime.bar.ui.AlwaysUi
 import com.osfans.trime.ime.bar.ui.CandidateUi
+import com.osfans.trime.ime.bar.ui.TabUi
 import com.osfans.trime.ime.candidates.compact.CompactCandidateMode
 import com.osfans.trime.ime.candidates.compact.CompactCandidateViewAdapter
 import com.osfans.trime.ime.candidates.unrolled.decoration.FlexboxVerticalDecoration
@@ -58,7 +63,16 @@ import com.osfans.trime.suzu.kbd.Candidate
 import com.osfans.trime.suzu.kbd.Composition
 import com.osfans.trime.suzu.kbd.HostColors
 import com.osfans.trime.suzu.kbd.KeyboardActions
+import com.osfans.trime.suzu.kbd.Panel
 import com.osfans.trime.suzu.kbd.ThemeSelector
+import com.osfans.trime.suzu.kbd.android.view.panel.ClipboardPanel
+import com.osfans.trime.suzu.kbd.android.view.panel.EditorPanel
+import com.osfans.trime.suzu.kbd.android.view.panel.KeyboardPanel
+import com.osfans.trime.suzu.kbd.android.view.panel.PanelHost
+import com.osfans.trime.suzu.kbd.android.view.panel.SegmentsPanel
+import com.osfans.trime.suzu.kbd.android.view.panel.SwitchPanel
+import com.osfans.trime.suzu.kbd.android.view.panel.SymbolPanel
+import com.osfans.trime.suzu.kbd.android.view.panel.UnrolledCandidatesPanel
 import com.osfans.trime.ui.main.ClipEditActivity
 import com.osfans.trime.util.AppUtils
 import kotlinx.coroutines.CoroutineScope
@@ -92,7 +106,6 @@ import splitties.views.dsl.core.wrapContent
 import splitties.views.dsl.recyclerview.recyclerView
 import splitties.views.horizontalPadding
 import splitties.views.imageDrawable
-import timber.log.Timber
 import java.util.concurrent.Executor
 import kotlin.coroutines.resume
 import kotlin.math.max
@@ -105,6 +118,7 @@ class SuzuInputView(
     private val scope: CoroutineScope,
     private val keyStateProvider: () -> KeyState,
     private val preeditProvider: () -> String,
+    private val panelHost: PanelHost,
     private val onPalette: (ThemeScope) -> Unit = {},
 ) : ConstraintLayout(context) {
     val themedContext = context.withTheme(android.R.style.Theme_DeviceDefault_Settings)
@@ -189,6 +203,17 @@ class SuzuInputView(
 
     // 键盘页面缓存（按 pageId）
     val keyboardContainer: FrameLayout = FrameLayout(themedContext)
+    private val boardFrame = FrameLayout(themedContext).apply {
+        addView(keyboardContainer, FrameLayout.LayoutParams(matchParent, matchParent))
+    }
+    private var activePanel: KeyboardPanel? = null
+    private var shownPanel: Panel = Panel.None
+    private var symbolPanel: SymbolPanel? = null
+    private var panelChange = 0
+    private var compactCandidateCount = 0
+    private var isLastCandidatePage = true
+    private var currentOptions = emptyMap<String, Boolean>()
+    internal val currentPanelView: View? get() = activePanel?.view
     private val pageCache = HashMap<String, KeyPageView>()
     var currentPageView: KeyPageView? = null
         private set
@@ -229,16 +254,15 @@ class SuzuInputView(
             super.onLayoutCompleted(state)
             val cnt = childCount
             if (secondLayoutPassNeeded) {
-                if (cnt < candidateAdapter.itemCount) {
-                    if (secondLayoutPassDone) return
+                if (cnt >= candidateAdapter.itemCount) {
+                    secondLayoutPassNeeded = false
+                } else if (!secondLayoutPassDone) {
                     secondLayoutPassDone = true
                     for (i in 0 until cnt) {
                         getChildAt(i)?.updateLayoutParams<LayoutParams> {
                             flexGrow = 1f
                         }
                     }
-                } else {
-                    secondLayoutPassNeeded = false
                 }
             }
             updateUnrollVisibility(cnt)
@@ -259,7 +283,7 @@ class SuzuInputView(
 
     val candidateUi = CandidateUi(themedContext, themeScope, candidateRecyclerView).apply {
         unrollButton.setOnClickListener {
-            Timber.d("SuzuInputView: unrolled candidate window deferred to stage 6")
+            if (shownPanel == Panel.Candidates) actions().closePanel() else actions().showPanel(Panel.Candidates)
         }
     }
 
@@ -289,11 +313,13 @@ class SuzuInputView(
         dismiss.setOnClickListener { SuzuFix.dismiss() }
     }
 
+    private val tabUi = TabUi(themedContext, themeScope)
+    private val emptyPanelBar = View(themedContext)
+
     val barAnimator = ViewAnimator(themedContext).apply {
         add(alwaysUi.root, lParams(matchParent, matchParent))
         add(candidateUi.root, lParams(matchParent, matchParent))
-        // 第三个位置留给阶段 6 的标签栏。
-        add(View(themedContext), lParams(matchParent, matchParent))
+        add(tabUi.root, lParams(matchParent, matchParent))
         add(fixChoicesUi.root, lParams(matchParent, matchParent))
         visibility = if (prefs.keyboard.hideInputBar.getValue()) View.GONE else View.VISIBLE
         background = themeScope.decorDrawable(
@@ -319,6 +345,7 @@ class SuzuInputView(
     }
 
     private val touchEventReceiverWindow = TouchEventReceiverWindow(preeditUi.root)
+    private var currentPreedit: CompositionProto? = null
 
     private val keyboardBackground = imageView {
         scaleType = ImageView.ScaleType.CENTER_CROP
@@ -403,7 +430,7 @@ class SuzuInputView(
                 },
             )
             add(
-                keyboardContainer,
+                boardFrame,
                 lParams(0, computeKeyboardHeightPx()) {
                     below(barAnimator)
                     above(bottomPaddingSpace)
@@ -469,9 +496,14 @@ class SuzuInputView(
         alwaysUi.refreshColors()
         fixChoicesUi.refreshColors()
         candidateUi.refreshColors()
+        tabUi.refreshColors()
+        activePanel?.refreshColors()
+        symbolPanel?.takeIf { it !== activePanel }?.refreshColors()
+        (activePanel as? SwitchPanel)?.refreshPreferences()
         candidateSeparator.paint.color = themeScope.colors.candidateSeparatorColor
         candidateAdapter.notifyDataSetChanged()
         preeditUi.refreshColors()
+        currentPreedit?.let(preeditUi::update)
         setupPreeditBackground(preeditUi.preedit)
         currentPageView?.repaint()
         onPalette(themeScope)
@@ -494,11 +526,78 @@ class SuzuInputView(
 
     fun repaintKeys() {
         currentPageView?.repaint()
+        activePanel?.applyKeys(keyStateProvider())
     }
 
     fun applyVisual(showHints: Boolean, showSymbols: Boolean) {
         keyHost.updateVisual(showHints, showSymbols)
         currentPageView?.repaint()
+        (activePanel as? SwitchPanel)?.refreshPreferences()
+    }
+
+    internal fun showPanel(panel: Panel, animate: Boolean = true) {
+        if (panel == shownPanel) return
+        val previous = activePanel
+        shownPanel = panel
+        if (panel is Panel.Symbols && previous is SymbolPanel) {
+            previous.show(panel.group)
+            return
+        }
+        if (panel is Panel.Clipboard && previous is ClipboardPanel) {
+            previous.showTab(panel.tab)
+            return
+        }
+        dismissPreviews()
+        dismissCandidateActionMenu()
+        val next = when (panel) {
+            Panel.None -> null
+            is Panel.Symbols -> (symbolPanel ?: SymbolPanel(themedContext, themeScope, actions).also { symbolPanel = it }).apply {
+                show(panel.group)
+            }
+            is Panel.Clipboard -> ClipboardPanel(themedContext, themeScope, actions, panelHost, panel.tab)
+            is Panel.Segments -> SegmentsPanel(themedContext, themeScope, actions, panelHost, panel.text)
+            Panel.Switches -> SwitchPanel(themedContext, themeScope, panelHost, actions, keyStateProvider(), currentOptions)
+            Panel.Editor -> EditorPanel(themedContext, themeScope, actions)
+            Panel.Candidates -> UnrolledCandidatesPanel(themedContext, themeScope, panelHost.scope, actions) { index, text, comment, anchor ->
+                candidateActionMenu.show(index, text, comment, anchor, darkPalette)
+            }
+        }
+        val version = ++panelChange
+        val canAnimate = animate && boardFrame.isLaidOut && isAttachedToWindow
+        TransitionManager.endTransitions(boardFrame)
+        if (canAnimate && (previous?.animated == true || next?.animated == true)) {
+            val transition = TransitionSet().apply {
+                duration = PANEL_TRANSITION_MS
+                if (previous?.animated == true) addTransition(Slide(Gravity.TOP).addTarget(previous.view))
+                if (next?.animated == true) addTransition(Slide(Gravity.TOP).addTarget(next.view))
+            }
+            TransitionManager.beginDelayedTransition(boardFrame, transition)
+        }
+        tabUi.removeExternal()
+        tabUi.setTitle("")
+        tabUi.setBackButtonOnClickListener {}
+        previous?.onClose()
+        previous?.let { boardFrame.removeView(it.view) }
+        activePanel = next
+        val deferKeyboard = canAnimate && previous?.animated == true && next == null
+        keyboardContainer.visibility = if (next == null && !deferKeyboard) View.VISIBLE else View.INVISIBLE
+        if (deferKeyboard) {
+            boardFrame.postDelayed({
+                if (version == panelChange) keyboardContainer.visibility = View.VISIBLE
+            }, PANEL_TRANSITION_MS)
+        }
+        if (next != null) {
+            boardFrame.addView(next.view, FrameLayout.LayoutParams(matchParent, matchParent))
+            if (panel != Panel.Candidates) {
+                tabUi.setTitle(next.title)
+                tabUi.setBackButtonOnClickListener { actions().closePanel() }
+                tabUi.addExternal(next.barView ?: emptyPanelBar, next.showTitle)
+            }
+            next.applyKeys(keyStateProvider())
+            next.onOpen()
+        }
+        updateUnrollVisibility(compactCandidateCount)
+        updateBar()
     }
 
     fun applyComposition(composition: Composition) {
@@ -509,6 +608,7 @@ class SuzuInputView(
             selEnd = composition.selEnd,
             preedit = composition.text.ifEmpty { null },
         )
+        currentPreedit = proto.takeIf { it.length > 0 }
         preeditUi.update(proto)
         preeditUi.root.visibility = if (preeditUi.visible) View.VISIBLE else View.INVISIBLE
         if (composition.text.isNotEmpty()) {
@@ -520,7 +620,7 @@ class SuzuInputView(
         }
     }
 
-    fun applyCandidates(items: List<Candidate>, highlighted: Int, total: Int) {
+    fun applyCandidates(items: List<Candidate>, highlighted: Int, total: Int, isLastPage: Boolean = true) {
         val protos = Array(items.size) { i ->
             val item = items[i]
             CandidateProto(text = item.text, comment = item.comment ?: "", label = "")
@@ -554,14 +654,18 @@ class SuzuInputView(
             }
         }
         candidateAdapter.updateLayoutParams(layoutMinWidth, layoutFlexGrow)
+        val contentChanged = candidateAdapter.items != protos.toList()
+        isLastCandidatePage = isLastPage
         candidateAdapter.updateCandidates(protos, total, highlighted)
         hasInputCandidates = protos.isNotEmpty()
         if (!hasInputCandidates) updateUnrollVisibility(0)
+        if (hasInputCandidates && contentChanged) refreshUnrolledCandidates(candidatesChanged = true)
         updateBar()
     }
 
     private fun updateBar() {
         val child = when {
+            shownPanel != Panel.None && shownPanel != Panel.Candidates -> BAR_INDEX_TABS
             hasInputCandidates -> BAR_INDEX_CANDIDATES
             hasFixChoices -> BAR_INDEX_FIX_CHOICES
             else -> BAR_INDEX_TOOLBAR
@@ -641,9 +745,11 @@ class SuzuInputView(
     }
 
     fun applyOptions(options: Map<String, Boolean>) {
+        currentOptions = options
         for ((option, enabled) in options) {
             alwaysUi.updateButtonsStyle(option, enabled)
         }
+        (activePanel as? SwitchPanel)?.applyOptions(options)
     }
 
     fun dismissPreviews() {
@@ -655,7 +761,7 @@ class SuzuInputView(
     fun onLayoutPreferenceChanged(key: String) {
         when (key) {
             PREF_KEYBOARD_HEIGHT -> {
-                keyboardContainer.updateLayoutParams {
+                boardFrame.updateLayoutParams {
                     height = computeKeyboardHeightPx()
                 }
             }
@@ -677,7 +783,7 @@ class SuzuInputView(
     }
 
     fun updateKeyboardSize() {
-        keyboardContainer.updateLayoutParams {
+        boardFrame.updateLayoutParams {
             height = computeKeyboardHeightPx()
         }
         bottomPaddingSpace.updateLayoutParams {
@@ -688,7 +794,7 @@ class SuzuInputView(
         if (sidePadding == 0) {
             leftPaddingSpace.visibility = View.GONE
             rightPaddingSpace.visibility = View.GONE
-            keyboardContainer.updateLayoutParams<LayoutParams> {
+            boardFrame.updateLayoutParams<LayoutParams> {
                 startToEnd = unset
                 endToStart = unset
                 startOfParent()
@@ -699,7 +805,7 @@ class SuzuInputView(
             rightPaddingSpace.visibility = View.VISIBLE
             leftPaddingSpace.updateLayoutParams { width = sidePadding }
             rightPaddingSpace.updateLayoutParams { width = sidePadding }
-            keyboardContainer.updateLayoutParams<LayoutParams> {
+            boardFrame.updateLayoutParams<LayoutParams> {
                 startToStart = unset
                 endToEnd = unset
                 startToEndOf(leftPaddingSpace)
@@ -721,6 +827,7 @@ class SuzuInputView(
     }
 
     override fun onDetachedFromWindow() {
+        showPanel(Panel.None, animate = false)
         dismissCandidateActionMenu()
         ClipboardHelper.removeOnUpdateListener(clipboardListener)
         if (SuzuFix.listener === fixSuggestionListener) SuzuFix.listener = null
@@ -768,9 +875,23 @@ class SuzuInputView(
     }
 
     private fun updateUnrollVisibility(displayedCount: Int) {
+        compactCandidateCount = displayedCount
         val total = candidateAdapter.total
-        val hasMore = total > displayedCount && displayedCount > 0
-        candidateUi.unrollButton.visibility = if (hasMore) View.VISIBLE else View.INVISIBLE
+        val hasMore = displayedCount > 0 && if (total >= 0) {
+            total > displayedCount
+        } else {
+            candidateAdapter.itemCount > displayedCount || !isLastCandidatePage
+        }
+        val expanded = shownPanel == Panel.Candidates && hasInputCandidates
+        candidateUi.unrollButton.setIcon(if (expanded) R.drawable.ic_baseline_expand_less_24 else R.drawable.ic_baseline_expand_more_24)
+        candidateUi.unrollButton.visibility = if (expanded || hasMore) View.VISIBLE else View.INVISIBLE
+        refreshUnrolledCandidates()
+    }
+
+    private fun refreshUnrolledCandidates(candidatesChanged: Boolean = false) {
+        (activePanel as? UnrolledCandidatesPanel)?.refresh(
+            compactCandidateCount, candidateAdapter.total, candidateAdapter.highlightedIdx, candidatesChanged,
+        )
     }
 
     private fun setupPreeditBackground(view: View) {
@@ -793,6 +914,8 @@ class SuzuInputView(
     companion object {
         const val BAR_INDEX_TOOLBAR = 0
         const val BAR_INDEX_CANDIDATES = 1
+        private const val BAR_INDEX_TABS = 2
+        private const val PANEL_TRANSITION_MS = 60L
         private const val BAR_INDEX_FIX_CHOICES = 3
         private const val CLIPBOARD_PREVIEW_LENGTH = 42
         private const val FALLBACK_NAVBAR_HEIGHT = 16

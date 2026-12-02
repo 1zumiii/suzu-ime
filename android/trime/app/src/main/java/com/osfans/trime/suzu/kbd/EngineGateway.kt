@@ -9,6 +9,24 @@ import kotlinx.coroutines.flow.StateFlow
 
 data class Candidate(val text: String, val comment: String? = null)
 
+data class SchemaSwitch(val name: String, val states: List<String>, val options: List<String>)
+
+fun switchEntryLabel(
+    switch: SchemaSwitch,
+    settingsOnlySwitches: Set<String>,
+    valueOf: (String) -> Boolean,
+): String? {
+    val labels = switch.states
+    if (labels.size <= 1 || switch.name in settingsOnlySwitches) return null
+    if (switch.name.isNotEmpty()) {
+        if (labels.size != 2) return null
+        val (off, on) = labels
+        return if (valueOf(switch.name)) "$on → $off" else "$off → $on"
+    }
+    if (switch.options.size != labels.size) return null
+    return labels[switch.options.indexOfFirst(valueOf).coerceAtLeast(0)]
+}
+
 data class Composition(
     val text: String = "",
     val cursor: Int = 0,
@@ -46,6 +64,9 @@ interface EngineGateway {
     suspend fun simulateSequence(sequence: String): EngineResult
     suspend fun selectCandidate(index: Int): EngineResult
     suspend fun deleteCandidate(index: Int): EngineResult
+    suspend fun candidatesRange(start: Int, limit: Int): List<Candidate>
+    suspend fun schemaSwitches(): List<SchemaSwitch>
+    suspend fun applySwitch(changes: Map<String, Boolean>)
     suspend fun changePage(backward: Boolean): EngineResult
     suspend fun moveCursor(position: Int)
     suspend fun clearComposition()

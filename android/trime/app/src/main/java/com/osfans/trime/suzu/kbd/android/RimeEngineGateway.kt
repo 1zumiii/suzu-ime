@@ -5,13 +5,16 @@
 package com.osfans.trime.suzu.kbd.android
 
 import com.osfans.trime.core.RimeApi
+import com.osfans.trime.core.RimeConfig
 import com.osfans.trime.core.RimeMessage
 import com.osfans.trime.daemon.RimeSession
 import com.osfans.trime.suzu.SuzuAppContext
+import com.osfans.trime.suzu.kbd.Candidate
 import com.osfans.trime.suzu.kbd.EngineGateway
 import com.osfans.trime.suzu.kbd.EngineResult
 import com.osfans.trime.suzu.kbd.EngineSnapshot
 import com.osfans.trime.suzu.kbd.OutOfBand
+import com.osfans.trime.suzu.kbd.SchemaSwitch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +23,14 @@ import kotlinx.coroutines.flow.flow
 
 class RimeEngineGateway(
     private val rime: RimeSession,
+    private val savedSwitchNames: () -> Set<String> = {
+        RimeConfig.openConfig("default").use { it.getList("switcher/save_options", RimeConfig::getString).toSet() }
+    },
+    private val saveSwitchValues: (Map<String, Boolean>) -> Unit = { values ->
+        RimeConfig.openUserConfig("user").use { config ->
+            values.forEach { (name, value) -> config.setBool("var/option/$name", value) }
+        }
+    },
 ) : EngineGateway {
     private val _snapshot = MutableStateFlow(EngineSnapshot())
     override val snapshot: StateFlow<EngineSnapshot> = _snapshot.asStateFlow()
@@ -50,6 +61,22 @@ class RimeEngineGateway(
 
     override suspend fun deleteCandidate(index: Int): EngineResult =
         runCaptured { deleteCandidate(index, global = true) }
+
+    override suspend fun candidatesRange(start: Int, limit: Int): List<Candidate> =
+        rime.runOnReady { getCandidates(start, limit).map { Candidate(it.text, it.comment) } }
+
+    override suspend fun schemaSwitches(): List<SchemaSwitch> =
+        rime.runOnReady { currentSchema().switches.map { SchemaSwitch(it.name, it.states, it.options) } }
+
+    override suspend fun applySwitch(changes: Map<String, Boolean>) {
+        runCaptured {
+            val saved = savedSwitchNames()
+            changes.forEach { (name, value) -> setRuntimeOption(name, value) }
+            val valuesToSave = changes.filterKeys { it in saved }
+            if (valuesToSave.isNotEmpty()) saveSwitchValues(valuesToSave)
+            true
+        }
+    }
 
     override suspend fun changePage(backward: Boolean): EngineResult =
         runCaptured { changeCandidatePage(backward) }

@@ -17,6 +17,8 @@ interface KeyboardPrefsPort {
 
     /** 同时切换两项，对应 AppPrefs.toggleKeyHints */
     fun toggleKeyHints()
+
+    fun cycleColorMode()
 }
 
 class KeyboardController(
@@ -36,10 +38,12 @@ class KeyboardController(
 
     private var savedAsciiMode: Boolean? = null
 
-    fun onStartInput(editor: EditorSpec) {
+    fun onStartInput(editor: EditorSpec, restarting: Boolean = false) {
+        if (!restarting) closePanel()
         val wantsNumbers = editor.isNumeric
         val forcedAscii = editor.isForcedAscii
         val targetPage = when {
+            restarting && state.panel != Panel.None -> state.pageId
             !forcedAscii -> if (wantsNumbers) Pages.NUMBER else Pages.DEFAULT
             state.pageId == Pages.NUMBER -> Pages.DEFAULT
             else -> state.pageId
@@ -79,16 +83,16 @@ class KeyboardController(
             }
             is KeyCommand.ShowPage -> switchPage(command.id)
             is KeyCommand.ShowKeyboard -> {
+                closePanel()
                 onPanel(command)
                 switchPage(command.page)
             }
             KeyCommand.ToggleAscii -> session.toggleAscii()
             KeyCommand.ToggleKeyHints -> prefs.toggleKeyHints()
-            is KeyCommand.OpenSymbols,
-            KeyCommand.OpenEditor,
-            KeyCommand.OpenMenu,
-            KeyCommand.OpenClipboard,
-            -> onPanel(command)
+            is KeyCommand.OpenSymbols -> openPanelFromKey(Panel.Symbols(command.group), command)
+            KeyCommand.OpenEditor -> openPanelFromKey(Panel.Editor, command)
+            KeyCommand.OpenMenu -> openPanelFromKey(Panel.Switches, command)
+            KeyCommand.OpenClipboard -> openPanelFromKey(Panel.Clipboard(), command)
             is KeyCommand.Char -> {
                 val c = command.char
                 val outgoing = if (state.shift.isActive && c in 'a'..'z') {
@@ -107,7 +111,7 @@ class KeyboardController(
             KeyCommand.OpenSettings,
             KeyCommand.Hide,
             KeyCommand.InsertDateTime,
-            -> forward(command)
+            -> forward(applyEditorSelection(command))
         }
         if (!keepsShift(command)) {
             val nextShift = state.shift.afterKey()
@@ -118,7 +122,7 @@ class KeyboardController(
     }
 
     fun onEngineState(asciiMode: Boolean, composing: Boolean) {
-        val nextShift = if (state.asciiMode && !asciiMode) ShiftState.Off else state.shift
+        val nextShift = if (state.asciiMode && !asciiMode && state.panel == Panel.None) ShiftState.Off else state.shift
         update(
             state.copy(
                 asciiMode = asciiMode,
@@ -129,8 +133,34 @@ class KeyboardController(
     }
 
     fun onSchemaChanged() {
-        if (state.pageId != Pages.DEFAULT) {
-            update(state.copy(pageId = Pages.DEFAULT))
+        update(state.copy(pageId = Pages.DEFAULT, panel = Panel.None))
+    }
+
+    fun onCandidates(nonEmpty: Boolean) {
+        if (!nonEmpty && state.panel == Panel.Candidates) closePanel()
+    }
+
+    fun showPanel(panel: Panel) = update(state.copy(panel = panel))
+
+    fun closePanel() = showPanel(Panel.None)
+
+    fun cycleColorMode() = prefs.cycleColorMode()
+
+    private fun openPanelFromKey(panel: Panel, command: KeyCommand) {
+        showPanel(panel)
+        onPanel(command)
+    }
+
+    private fun applyEditorSelection(command: KeyCommand): KeyCommand {
+        if (state.panel != Panel.Editor || !state.shift.isActive) return command
+        return when (command) {
+            is KeyCommand.Special -> if (command.nav.movesCursor) {
+                KeyCommand.Chord(command.nav.rimeName, shift = true, repeats = command.nav.repeats)
+            } else {
+                command
+            }
+            is KeyCommand.Chord -> if (command.key == "Left" || command.key == "Right") command.copy(shift = true) else command
+            else -> command
         }
     }
 
@@ -169,7 +199,9 @@ class KeyboardController(
     }
 
     private fun keepsShift(command: KeyCommand): Boolean =
-        command is KeyCommand.ShowPage ||
+        state.panel != Panel.None ||
+            command is KeyCommand.ShowPage ||
+            command is KeyCommand.ShowKeyboard ||
             (command is KeyCommand.Chord && command.repeats) ||
             (command is KeyCommand.Special && command.nav.movesCursor)
 
@@ -192,6 +224,7 @@ class KeyboardController(
         if (visualChanged) {
             renderer.apply(RenderUpdate.Visual(new.showHints, new.showSymbols))
         }
+        if (new.panel != old.panel) renderer.apply(RenderUpdate.PanelChanged(new.panel))
     }
 
     companion object {

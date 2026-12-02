@@ -14,7 +14,9 @@ import com.osfans.trime.suzu.kbd.Effect
 import com.osfans.trime.suzu.kbd.EffectLog
 import com.osfans.trime.suzu.kbd.KeyboardActions
 import com.osfans.trime.suzu.kbd.KeyboardRenderer
+import com.osfans.trime.suzu.kbd.Panel
 import com.osfans.trime.suzu.kbd.RenderUpdate
+import com.osfans.trime.suzu.kbd.android.view.panel.PanelHost
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,6 +27,7 @@ class AndroidKeyboardRenderer(
     private val prefs: AppPrefs,
     private val effects: EffectLog,
     private val onPalette: (ThemeScope) -> Unit,
+    private val panelHost: PanelHost,
     private val keyStateProvider: () -> KeyState = { KeyState(false, false, false, "") },
     private val preeditProvider: () -> String = { "" },
     private val onReadOptions: (Set<String>) -> Unit = {},
@@ -33,6 +36,7 @@ class AndroidKeyboardRenderer(
     private val scope: CoroutineScope =
         (service as? LifecycleOwner)?.lifecycleScope ?: CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) : KeyboardRenderer {
+    private var panel: Panel = Panel.None
     var inputView: SuzuInputView? = null
         private set
 
@@ -46,6 +50,7 @@ class AndroidKeyboardRenderer(
             scope = scope,
             keyStateProvider = keyStateProvider,
             preeditProvider = preeditProvider,
+            panelHost = panelHost,
             onPalette = onPalette,
         )
         inputView = view
@@ -55,18 +60,23 @@ class AndroidKeyboardRenderer(
     override fun attach() {
         effects.record(Effect.VIEW_ATTACH, "attach")
         onAttachPrefs()
-        inputView?.let { onReadOptions(it.toolbarOptionNames()) }
+        inputView?.let {
+            it.showPanel(panel, animate = false)
+            onReadOptions(it.toolbarOptionNames())
+        }
     }
 
     override fun detach() {
         effects.record(Effect.VIEW_DETACH, "detach")
         inputView?.dismissPreviews()
+        inputView?.showPanel(Panel.None, animate = false)
         inputView?.dismissCandidateActionMenu()
         inputView?.clearInlineSuggestions()
         onDetachPrefs()
     }
 
     override fun apply(update: RenderUpdate) {
+        if (update is RenderUpdate.PanelChanged) panel = update.panel
         val view = inputView ?: return
         when (update) {
             is RenderUpdate.Palette -> {
@@ -81,6 +91,7 @@ class AndroidKeyboardRenderer(
                 effects.record(Effect.KEYS_REDRAW, "state=${update.state}")
                 view.repaintKeys()
             }
+            is RenderUpdate.PanelChanged -> view.showPanel(update.panel)
             is RenderUpdate.Visual -> {
                 effects.record(Effect.VISUAL_APPLY, "hints=${update.showHints},symbols=${update.showSymbols}")
                 view.applyVisual(update.showHints, update.showSymbols)
@@ -91,7 +102,7 @@ class AndroidKeyboardRenderer(
                 view.applyComposition(update.composition)
             }
             is RenderUpdate.Candidates -> {
-                view.applyCandidates(update.items, update.highlighted, update.total)
+                view.applyCandidates(update.items, update.highlighted, update.total, update.isLastPage)
             }
             is RenderUpdate.Options -> {
                 effects.record(Effect.OPTIONS_APPLY, "count=${update.options.size}")
