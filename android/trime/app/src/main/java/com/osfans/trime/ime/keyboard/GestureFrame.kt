@@ -323,13 +323,14 @@ open class GestureFrame(context: Context) : FrameLayout(context) {
     private val swipeTravelPx get() = swipeTravel * resources.displayMetrics.density
 
     companion object {
-        private val swipeTravel by AppPrefs.defaultInstance().keyboard.swipeTravel
-        private val longPressTimeout by AppPrefs.defaultInstance().keyboard.longPressTimeout
-        private val repeatInterval by AppPrefs.defaultInstance().keyboard.repeatInterval
-        private val doubleTapTimeout by AppPrefs.defaultInstance().keyboard.doubleTapTimeout
-        private val slideStepSize by AppPrefs.defaultInstance().keyboard.slideStepSize
-        private val vibrateOnKeyPress by AppPrefs.defaultInstance().keyboard.vibrateOnKeyPress
-        private val vibrateOnKeyRelease by AppPrefs.defaultInstance().keyboard.vibrateOnKeyRelease
-        private val vibrateOnKeyRepeat by AppPrefs.defaultInstance().keyboard.vibrateOnKeyRepeat
+        private val keyboardPrefs get() = AppPrefs.defaultInstance().keyboard
+        private val swipeTravel get() = keyboardPrefs.swipeTravel.getValue()
+        private val longPressTimeout get() = keyboardPrefs.longPressTimeout.getValue()
+        private val repeatInterval get() = keyboardPrefs.repeatInterval.getValue()
+        private val doubleTapTimeout get() = keyboardPrefs.doubleTapTimeout.getValue()
+        private val slideStepSize get() = keyboardPrefs.slideStepSize.getValue()
+        private val vibrateOnKeyPress get() = keyboardPrefs.vibrateOnKeyPress.getValue()
+        private val vibrateOnKeyRelease get() = keyboardPrefs.vibrateOnKeyRelease.getValue()
+        private val vibrateOnKeyRepeat get() = keyboardPrefs.vibrateOnKeyRepeat.getValue()
     }
 }

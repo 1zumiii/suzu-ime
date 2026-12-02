@@ -758,6 +758,28 @@ class SuzuInputView(
 
     fun dismissCandidateActionMenu() = candidateActionMenu.dismiss()
 
+    private var lastIgnoreGestureInsets = prefs.advanced.ignoreSystemGestureInsets.getValue()
+
+    fun syncLayoutPreferences() {
+        val targetHeight = computeKeyboardHeightPx()
+        if (boardFrame.layoutParams?.height != targetHeight) {
+            boardFrame.updateLayoutParams { height = targetHeight }
+        }
+        val targetGapPx = dp(prefs.keyboard.keyVerticalGap.getValue())
+        if (keyHost.metrics.verticalGapPx != targetGapPx) {
+            onLayoutPreferenceChanged(PREF_KEY_VERTICAL_GAP)
+        }
+        val targetBarVis = if (prefs.keyboard.hideInputBar.getValue()) View.GONE else View.VISIBLE
+        if (barAnimator.visibility != targetBarVis) {
+            barAnimator.visibility = targetBarVis
+        }
+        val ignoreGesture = prefs.advanced.ignoreSystemGestureInsets.getValue()
+        if (lastIgnoreGestureInsets != ignoreGesture) {
+            lastIgnoreGestureInsets = ignoreGesture
+            requestApplyInsets()
+        }
+    }
+
     fun onLayoutPreferenceChanged(key: String) {
         when (key) {
             PREF_KEYBOARD_HEIGHT -> {
@@ -777,6 +799,7 @@ class SuzuInputView(
                 barAnimator.visibility = if (prefs.keyboard.hideInputBar.getValue()) View.GONE else View.VISIBLE
             }
             PREF_IGNORE_SYSTEM_GESTURE_INSETS -> {
+                lastIgnoreGestureInsets = prefs.advanced.ignoreSystemGestureInsets.getValue()
                 requestApplyInsets()
             }
         }

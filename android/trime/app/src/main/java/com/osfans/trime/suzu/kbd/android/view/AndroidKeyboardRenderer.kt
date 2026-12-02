@@ -61,6 +61,7 @@ class AndroidKeyboardRenderer(
         effects.record(Effect.VIEW_ATTACH, "attach")
         onAttachPrefs()
         inputView?.let {
+            it.syncLayoutPreferences()
             it.showPanel(panel, animate = false)
             onReadOptions(it.toolbarOptionNames())
         }

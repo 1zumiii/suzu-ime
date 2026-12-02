@@ -280,11 +280,11 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
         if (diff and ActivityInfo.CONFIG_UI_MODE != 0) {
             keyboardCore.onNightModeChanged(newConfig.isNightMode())
         }
-        if (diff and ActivityInfo.CONFIG_ORIENTATION != 0) {
-            keyboardRenderer.inputView?.updateKeyboardSize()
-        }
         if (diff and keyboardUiModeMask != diff) {
             super.onConfigurationChanged(newConfig)
+        }
+        if (diff and ActivityInfo.CONFIG_ORIENTATION != 0) {
+            keyboardRenderer.inputView?.updateKeyboardSize()
         }
         lastKnownConfig.setTo(newConfig)
     }
@@ -332,11 +332,14 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
 
     override fun onCreateInputView(): View? {
         Timber.d("onCreateInputView")
-        // 视图由 AndroidKeyboardRenderer.create() 设置
-        return null
+        // 首次由 AndroidKeyboardRenderer.create() 设置；屏幕旋转等配置变更重建窗口时，把已有视图重新挂回
+        val view = if (::keyboardRenderer.isInitialized) keyboardRenderer.inputView else null
+        (view?.parent as? ViewGroup)?.removeView(view)
+        return view
     }
 
     override fun setInputView(view: View) {
+        (view.parent as? ViewGroup)?.removeView(view)
         super.setInputView(view)
         val inputArea = contentView.findViewById<FrameLayout>(android.R.id.inputArea)
         inputArea.updateLayoutParams<ViewGroup.LayoutParams> {
