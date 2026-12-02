@@ -13,12 +13,13 @@
 
 ## 二、积累语料
 
-所有记录均以明文保存在本机，可随时停止记录并清空。记录开关为用户目录中的空文件（Mac 为 `~/Library/Rime`，手机为 Trime 的 `files/rime`）：
+所有记录均以明文保存在本机，可随时停止记录并清空。记录开关为用户目录中的空文件（Mac 为 `~/Library/Rime`，手机为应用的 `files/rime`）。手机上也可在“设置 → 高级 → 诊断记录”中开关，切换后自动重新部署。密码框、数字框、电话框和无痕模式下不记录。
 
 | 开关文件 | 产生的文件 | 内容 |
 |---|---|---|
 | `select_stats.enabled` | `select_stats.tsv` | 纯数字的选词位次，用于评估，不含任何文字 |
-| `select_corpus.enabled` | `select_corpus.tsv` | 训练样本（明文），见下 |
+| `select_corpus.enabled` | `select_corpus.tsv`、`select_replay.jsonl` | 训练样本（明文），见下。`select_replay.jsonl` 记录同一批样本的打分细节，供 `tools/replay.py` 离线换参数重排 |
+| `input_log.enabled` | `input_log.jsonl` | 输入事件流（明文）：选词、上屏、删除与失步，用于校准排序参数。超过 2 MB 分卷压缩，分卷默认保留 30 天 |
 
 `select_corpus.tsv` 每行 10 列，制表符分隔：
 
@@ -31,8 +32,8 @@
 | 所选词 | 用户选中的候选 |
 | 最终首位 | 重排后排在第一位的候选 |
 | 原首位 | Rime 原顺序排在第一位的候选 |
-| 类型 | `hard`：所选不是最终首位（模型排错或用户有意选了别的），全部记录；`anchor`：选了最终首位，按 `llm_rerank/select_anchor_rate`（默认 0.1）随机抽样 |
-| 距上次上屏秒数 | 越大，上文越可能已不对 |
+| 类型 | `hard`：所选不是最终首位（模型排错或用户有意选择了其他候选），全部记录；`anchor`：选了最终首位，按 `llm_rerank/select_anchor_rate`（默认 0.1）随机抽样 |
+| 距上次上屏秒数 | 数值越大，上文越可能已失效 |
 | 模型 | `s` 为 Suzu，`-` 为核心未加载或取不到状态；旧记录里的 `q` 是已移除的 Qwen |
 
 选词后 3 秒内按退格，会追加一行 `revise<Tab>id`，表示该条可能选错了，训练时应丢弃或降权。
@@ -44,7 +45,7 @@
 记录基于输入法自己看到的上屏顺序，而不是文档里的实际文字。移动光标后补充内容时：
 
 - 用方向键、退格、回车移动：上文会被清空，不会记错。
-- 用手指或鼠标点击移动：Mac 看不到点击，上文可能不对，此时“距上次上屏秒数”会较大，训练时可据此过滤；安卓端的改版 Trime 能检测到光标被用户点动并清空上文。
+- 用手指或鼠标点击移动：Mac 看不到点击，上文可能不对，此时“距上次上屏秒数”会较大，训练时可据此过滤。Android 端的改版 Trime 能检测到点击导致的光标移动，并清空上文。
 
 ## 三、微调
 
@@ -59,4 +60,4 @@
 
 ## 四、清空
 
-删除对应的 `.enabled` 文件即停止记录，删除 `select_stats.tsv`、`select_corpus.tsv`（及其 `.part-*.tsv.gz` 分卷）即清空。
+删除对应的 `.enabled` 文件即停止记录，删除 `select_stats.tsv`、`select_corpus.tsv`（及其 `.part-*.tsv.gz` 分卷）、`select_replay.jsonl` 和 `input_log.jsonl`（及其分卷）即清空。

@@ -72,7 +72,7 @@
 | `use_repack` | llama.cpp 的 CPU 权重重排，加载前设置才生效 |
 | `log_dir` | 日志目录，日志文件为 `rime_llm_log.txt` |
 | `budget_ms`、`sync_budget_ms` | 新增：两种打分请求的时限 |
-| `lexicon_dir` | 候选生成的词典目录（雾凇的 `cn_dicts`）；空为不生成。从一个目录换成另一个目录只重读词典索引，不重载模型，换的期间生成返回 `no_lexicon`。再次设成同一个目录时，核对词典文件（含旁边 `suzu_addons/` 里的附加词库）的清单、大小与修改时间，有变化才重读，重读期间继续用旧索引。守护进程没有这个属性，客户端用 `set_lexicon(目录名)` 指定 rime 目录下的子目录。词典索引在模型就绪后由单独的线程加载，打分不必等它；主机上 36.7 万词约 0.5 秒，常驻内存约多 17 MB |
+| `lexicon_dir` | 候选生成的词典目录（雾凇的 `cn_dicts`）；空为不生成。从一个目录换成另一个目录只重读词典索引，不重载模型，切换期间候选生成返回 `no_lexicon`。再次设成同一个目录时，核对词典文件（含旁边 `suzu_addons/` 里的附加词库）的清单、大小与修改时间，有变化才重读，重读期间继续用旧索引。守护进程没有这个属性，客户端用 `set_lexicon(目录名)` 指定 rime 目录下的子目录。词典索引在模型就绪后由单独的线程加载，打分不必等它；主机上 36.7 万词约 0.5 秒，常驻内存约多 17 MB |
 | `gen_beam` | 候选生成每层最多展开的节点数（两字词即展开的首字数）；0 为不生成。序列池按它的 2 倍预留 |
 | `max_ctx`、`min_tokens`、`n_ctx` | 旧脚本会设置的属性。赋值被接受并忽略，读取得到 `nil` |
 
@@ -137,7 +137,7 @@ cmake -G Ninja -S core -B core\build -DCMAKE_BUILD_TYPE=Release
 cmake --build core\build --target rime_llm
 ```
 
-产物为 `core\build\rime_llm.dll`。小狼毫不导出 `lua_*`，因此与原项目做法相同，Lua 源码编进 DLL。光标上文读取的代码在 `platform/windows/ctxlink_win.cpp`，移自原项目。Lua 脚本使用原项目的 `llm_filter.lua`、`llm_processor.lua` 加本仓库的 [windows/rime-llm-rerank-windows.patch](../windows/rime-llm-rerank-windows.patch)。
+产物为 `core\build\rime_llm.dll`。小狼毫不导出 `lua_*`，因此与原项目做法相同，Lua 源码编进 DLL。光标上文读取的代码在 `platform/windows/ctxlink_win.cpp`，移自原项目。Lua 脚本已切换为与 macOS、Android 共用的 `ai_rerank_*` 系列（原项目的 `llm_filter.lua`、`llm_processor.lua` 及 [windows/rime-llm-rerank-windows.patch](../windows/rime-llm-rerank-windows.patch) 仅保留作回退）。
 
 指令集基线固定为 AVX2，另启用 FMA、F16C，关闭 AVX-512，不使用 `GGML_NATIVE`。在支持 AVX-512 的 CPU 上，`GGML_NATIVE` 构建的 DLL 会包含 AVX-512 指令。若在不支持的 CPU 上加载，小狼毫服务进程会立即崩溃，导致新打开的窗口无响应。
 
@@ -155,13 +155,13 @@ cmake -G Ninja -S core -B build_android \
 cmake --build build_android --target rimellmd rime_llm_client
 ```
 
-交叉编译默认使用 `armv8.2-a+dotprod+fp16`（约 2018 年以后的 arm64 芯片），可用 `-DSUZU_ANDROID_ARM_ARCH=...` 改。不加 i8mm：没有 i8mm 的手机（约 2022 年以前的芯片）运行带 i8mm 的守护进程会直接崩溃，而在骁龙 8 Gen 2 上实测，带不带 i8mm 打分延迟没有可见差别。守护进程的命令行参数、令牌文件与状态文件的旧字段与旧版相同，改版 Trime 的启动脚本与 AI 徽标无需改动。
+交叉编译默认使用 `armv8.2-a+dotprod+fp16`（约 2018 年以后的 arm64 芯片），可用 `-DSUZU_ANDROID_ARM_ARCH=...` 修改。不加 i8mm：没有 i8mm 的手机（约 2022 年以前的芯片）运行带 i8mm 的守护进程会直接崩溃，而在骁龙 8 Gen 2 上实测，带不带 i8mm 打分延迟没有可见差别。守护进程的命令行参数、令牌文件与状态文件的旧字段与旧版相同，改版 Trime 的启动脚本与 AI 徽标无需改动。
 
 ## 发布
 
 1. 用发布配置构建（`SUZU_TEST_HOOKS` 保持 OFF）。
-2. 在 Linux 或 macOS 上跑 `tests/run_all.sh`，结果须为 `ALL OK`，其中留出集首选一致率不低于 99.9%（基准是 Suzu-2.4 的，用别的权重时这一项跳过）。
+2. 在 Linux 或 macOS 上跑 `tests/run_all.sh`，结果须为 `ALL OK`，其中留出集首选一致率不低于 99.9%（基准基于 Suzu-2.4，使用其他权重时跳过该项）。
 3. macOS：`macos/install_llm.sh` 安装后重启鼠须管，用 `status()` 确认 `"state":"ready"`。
 4. Android：`android/trime/build_apk.sh` 出包并安装，点 AI 徽标启动守护进程，长按徽标确认在线；`ai_status.json` 的 `engine` 与 `client` 两个对象记录新核心的统计。
 5. Windows：按上一节构建并实测。
-6. 配置仓库 rime-suzu 用 `tools/sync_core.sh` 同步 `rime/lua/`（本次重构未改 Lua 脚本）。
+6. 配置仓库 rime-suzu 用 `tools/sync_core.sh` 同步 `rime/lua/`。

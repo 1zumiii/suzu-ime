@@ -24,4 +24,4 @@ Lua 过滤器与 Rime 的配置约定来自雾凇拼音 [rime-ice](https://githu
 
 ## 模型
 
-Suzu 模型由 Qwen3.5 系列蒸馏得到，权重按 CC BY-SA 4.0 发布，数据来源与署名见 [Suzu](https://github.com/1zumiii/Suzu) 仓库的 `NOTICE.md`。
+当前默认的 Suzu-UER 系列（Suzu-UER6-PG200、Suzu-UER12-PG100）基于 UER 预训练权重继续训练，因上游未明确权重许可，暂不标注许可。早期的 Suzu-2.x 系列由 Qwen3.5 蒸馏得到，权重按 CC BY-SA 4.0 发布。详细的数据来源、许可与署名见 [Suzu](https://github.com/1zumiii/Suzu) 仓库的 `NOTICE.md`。
