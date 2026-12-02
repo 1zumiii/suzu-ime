@@ -459,13 +459,13 @@
     <string name="suzu_f_corr">Correction memory</string>
     <string name="suzu_f_corr_summary">With the same previous word and pinyin, prefers the word you chose before</string>
     <string name="suzu_d_stats">Selection statistics</string>
-    <string name="suzu_d_stats_summary">Numbers only: which candidate was chosen, whether AI changed the top one, etc. Written to select_stats.tsv</string>
+    <string name="suzu_d_stats_summary">Records which candidate was chosen and how AI reranking went. Typed text is not recorded</string>
     <string name="suzu_d_corpus">Selection corpus</string>
-    <string name="suzu_d_corpus_summary">Records chosen words and the last few characters before them in select_corpus.tsv, for fine-tuning later</string>
+    <string name="suzu_d_corpus_summary">Records chosen words with part of the preceding text, for personalizing the model</string>
     <string name="suzu_d_inputlog">Input event log</string>
-    <string name="suzu_d_inputlog_summary">Records selections, commits and deletions in input_log.jsonl, for tuning parameters</string>
-    <string name="suzu_cat_diagnostics">Diagnostic logs</string>
-    <string name="suzu_diag_local_only">%1$s. Files stay on this device.</string>
+    <string name="suzu_d_inputlog_summary">Records selections, commits and deletions, for tuning ranking parameters</string>
+    <string name="suzu_cat_diagnostics">Diagnostic logs (stored on this device only)</string>
+    <string name="suzu_diag_local_only">%1$s.</string>
     <string name="suzu_diag_toggle_failed">Could not change the switch file for %1$s</string>
     <string name="suzu_grammar_short">Grammar model</string>
     <string name="suzu_fix_pause_label">Pause (seconds): %1$s</string>
@@ -494,7 +494,7 @@
         <item quantity="other">%1$d items</item>
     </plurals>
     <string name="suzu_cat_dict_info">Dictionary info</string>
-    <string name="suzu_version_license">Version and license</string>
+    <string name="suzu_version_license">Sources and licenses</string>
     <string name="suzu_unknown">Unknown</string>
     <string name="suzu_switch_dict">Switch dictionary</string>
     <string name="suzu_switch_dict_message">Typing pauses while compiling. Learned words are kept.</string>

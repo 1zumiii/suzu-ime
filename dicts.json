@@ -34,7 +34,7 @@
     {
       "id": "moegirl",
       "title": "萌娘百科",
-      "source": "词条来自萌娘百科，由 mw2fcitx 项目整理",
+      "source": "词条来自萌娘百科，由 mw2fcitx 项目整理。",
       "license": "CC BY-NC-SA",
       "url": "https://github.com/outloudvi/mw2fcitx/releases/download/20261024/moegirl.dict.yaml",
       "sha256": "f7ed0e76e6bab529c43ff1fb59252e003267c4a339d83972b5b112d025e1b314",
@@ -44,7 +44,7 @@
     {
       "id": "colloquial",
       "title": "口语句式",
-      "source": "常用词库没有收录的口语句式，目前收录“解没解决”“同不同意”这类正反问。由 Suzu 从 MNBVC 公开口语语料（知乎、天涯、树洞）统计，只收出现 5 次以上的组合",
+      "source": "补充“解没解决”“同不同意”等常见口语句式，由 Suzu 基于 MNBVC 公开口语语料整理，仅收录出现至少 5 次的组合。",
       "license": "GPL-3.0",
       "url": "https://github.com/1zumiii/rime-suzu/releases/download/dict-packs/colloquial-409dc9c.dict.yaml",
       "sha256": "1e02865005eb3c6f41388a0444d6457b89386e67f9fdbeb9cee31d458cd3e150",

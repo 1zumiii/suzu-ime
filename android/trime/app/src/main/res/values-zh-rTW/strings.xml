@@ -459,13 +459,13 @@
     <string name="suzu_f_corr">糾錯記憶</string>
     <string name="suzu_f_corr_summary">在同樣的前一個詞和拼音下，優先選過的詞</string>
     <string name="suzu_d_stats">選詞統計</string>
-    <string name="suzu_d_stats_summary">只記數字：選了第幾個候選、AI 是否改過首位等，寫入 select_stats.tsv</string>
+    <string name="suzu_d_stats_summary">記錄候選詞選擇位置及 AI 重排情況，不記錄輸入文字</string>
     <string name="suzu_d_corpus">選詞語料</string>
-    <string name="suzu_d_corpus_summary">記錄選中的詞和上文末尾幾個字，寫入 select_corpus.tsv，用於以後微調模型</string>
-    <string name="suzu_d_inputlog">輸入事件流</string>
-    <string name="suzu_d_inputlog_summary">記錄選詞、上屏與刪除，寫入 input_log.jsonl，用於校準引數</string>
-    <string name="suzu_cat_diagnostics">診斷記錄</string>
-    <string name="suzu_diag_local_only">%1$s。檔案只在本機</string>
+    <string name="suzu_d_corpus_summary">記錄選中的詞及部分上文，用於模型個人化訓練</string>
+    <string name="suzu_d_inputlog">輸入事件記錄</string>
+    <string name="suzu_d_inputlog_summary">記錄選詞、上屏及刪除事件，用於排序參數校準</string>
+    <string name="suzu_cat_diagnostics">診斷記錄（檔案只存在本機）</string>
+    <string name="suzu_diag_local_only">%1$s。</string>
     <string name="suzu_diag_toggle_failed">無法修改%1$s的開關檔案</string>
     <string name="suzu_grammar_short">語法模型</string>
     <string name="suzu_fix_pause_label">停頓時間（秒）：%1$s</string>
@@ -494,7 +494,7 @@
         <item quantity="other">%1$d 項</item>
     </plurals>
     <string name="suzu_cat_dict_info">詞庫資訊</string>
-    <string name="suzu_version_license">版本與許可</string>
+    <string name="suzu_version_license">來源與授權</string>
     <string name="suzu_unknown">未知</string>
     <string name="suzu_switch_dict">切換詞庫</string>
     <string name="suzu_switch_dict_message">編譯期間暫停輸入。已學習的詞會保留。</string>
@@ -511,7 +511,7 @@
     <string name="suzu_redownload_needed">再次使用時需重新下載。</string>
     <string name="suzu_delete_failed">刪除失敗</string>
     <string name="suzu_info_pack">詞庫包：%1$s</string>
-    <string name="suzu_info_license">許可：%1$s</string>
+    <string name="suzu_info_license">授權條款：%1$s</string>
     <string name="suzu_info_commit">來源提交：%1$s</string>
     <string name="suzu_no_pack_info">沒有詞庫包資訊。</string>
     <string name="suzu_addon_enable_title">啟用 %1$s？</string>

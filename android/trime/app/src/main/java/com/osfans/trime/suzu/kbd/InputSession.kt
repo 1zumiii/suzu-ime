@@ -71,6 +71,9 @@ class InputSession(
     private var viewAttached: Boolean = false
     private var night: Boolean = config.initialNight
     private val hostColorCache = mutableMapOf<String, HostColors>()
+
+    /** 正在进行的取色请求属于哪一代输入框，没有时为 -1 */
+    private var colorRequestGen = -1
     private var composing: String = ""
     private var previewText: String = ""
     private var selectionIndex: Int = 0
@@ -111,6 +114,9 @@ class InputSession(
                     if (event == OutOfBand.SchemaChanged) {
                         onSchemaChanged()
                     }
+                    if (event == OutOfBand.Deployed) {
+                        refreshHostColors()
+                    }
                 }
             }
         }
@@ -142,7 +148,20 @@ class InputSession(
             viewAttached = true
             renderer.attach()
         }
+        val cached = hostColorCache[editor.packageName]
+        renderer.apply(RenderUpdate.Palette(colors = cached, night = night))
+        // startInput 时视图可能还没建好，取到的颜色没能用上，这里补取一次
+        if (cached == null && colorRequestGen != generation && config.followHostColors()) {
+            requestHostColors(editor)
+        }
+    }
+
+    /** 重新部署会重载主题，部署完成后按当前输入框重新取色 */
+    private fun refreshHostColors() {
+        if (!viewAttached) return
+        val editor = current ?: return
         renderer.apply(RenderUpdate.Palette(colors = hostColorCache[editor.packageName], night = night))
+        if (config.followHostColors()) requestHostColors(editor)
     }
 
     override fun updateSelection(
@@ -653,6 +672,7 @@ class InputSession(
         val reqGen = generation
         val reqPkg = spec.packageName
         val reqFieldId = spec.fieldId
+        colorRequestGen = reqGen
         scope.launch {
             val colors = try {
                 hostColors.query(spec)
@@ -660,6 +680,8 @@ class InputSession(
                 throw e
             } catch (_: Throwable) {
                 null
+            } finally {
+                if (colorRequestGen == reqGen) colorRequestGen = -1
             } ?: return@launch
             val active = current ?: return@launch
             if (generation != reqGen || active.packageName != reqPkg || active.fieldId != reqFieldId) {

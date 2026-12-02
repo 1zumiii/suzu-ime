@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ~ SPDX-FileCopyrightText: 2026 1zumiii
+  ~ SPDX-License-Identifier: GPL-2.0-or-later
+  -->
+
+<!-- 词库页读到名录之前显示的占位行 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:minHeight="72dp"
+    android:orientation="vertical"
+    android:paddingHorizontal="24dp"
+    android:paddingVertical="16dp">
+
+    <View
+        android:layout_width="160dp"
+        android:layout_height="14dp"
+        android:background="@drawable/skeleton_bar" />
+
+    <View
+        android:layout_width="96dp"
+        android:layout_height="12dp"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/skeleton_bar" />
+
+</LinearLayout>
