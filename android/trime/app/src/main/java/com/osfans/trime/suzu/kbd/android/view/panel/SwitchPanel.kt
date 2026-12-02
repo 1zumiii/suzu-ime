@@ -8,24 +8,20 @@ import android.content.Context
 import android.content.Intent
 import android.view.Gravity
 import android.view.View
-import android.widget.FrameLayout
+import android.widget.LinearLayout
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.osfans.trime.R
-import com.osfans.trime.core.RimeSchema
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.theme.ThemeScope
 import com.osfans.trime.ime.bar.ui.ToolButton
 import com.osfans.trime.ime.keyboard.KeyCommand
 import com.osfans.trime.ime.keyboard.KeyState
-import com.osfans.trime.ime.keyboard.SymbolGroup
-import com.osfans.trime.ime.switches.SwitchOptionAdapter
-import com.osfans.trime.ime.switches.SwitchOptionEntry
-import com.osfans.trime.ime.switches.SwitchOptionEntry.Static
 import com.osfans.trime.suzu.ModuleStatusActivity
 import com.osfans.trime.suzu.SuzuFeatures
 import com.osfans.trime.suzu.kbd.KeyboardActions
 import com.osfans.trime.suzu.kbd.SchemaSwitch
+import com.osfans.trime.suzu.kbd.android.followHostColors
 import com.osfans.trime.suzu.kbd.android.view.KeyboardPopupMenu
 import com.osfans.trime.suzu.kbd.switchEntryLabel
 import com.osfans.trime.util.AppUtils
@@ -42,36 +38,62 @@ internal class SwitchPanel(
 ) : KeyboardPanel {
     override val title = "菜单"
     private val prefs = AppPrefs.defaultInstance().keyboard
-    private var keys = state
     private var values = options
     private var switches = emptyList<SchemaSwitch>()
     private val popup = KeyboardPopupMenu(context)
     private var open = false
     private var loadVersion = 0
 
-    private val adapter = object : SwitchOptionAdapter() {
-        override val scope = themeScope
+    // 中英切换和 AI 重排在键盘与工具栏上已有入口，菜单里不重复显示
+    private val duplicatedSwitches = setOf("ascii_mode", "ai_rerank")
 
-        override fun onItemClick(view: View, entry: SwitchOptionEntry) {
-            when (entry) {
-                is Static -> handleStatic(entry.type)
-                is SwitchOptionEntry.Custom -> handleSwitch(view, entry.switch)
-            }
+    private companion object {
+        /** 有专门标题的方案开关，按菜单里的顺序排列 */
+        val KNOWN_SWITCHES = listOf("emoji", "traditionalization", "full_shape", "ascii_punct", "search_single_char")
+    }
+
+    private val adapter = MenuGridAdapter(themeScope)
+
+    override val view = RecyclerView(context).apply {
+        layoutManager = GridLayoutManager(context, MenuGridAdapter.SPAN_COUNT).apply {
+            spanSizeLookup = this@SwitchPanel.adapter.spanSizeLookup
+        }
+        adapter = this@SwitchPanel.adapter
+        val pad = dp(8)
+        // 底部多留一些，避开屏幕圆角
+        setPadding(pad, dp(4), pad, dp(16))
+        clipToPadding = false
+        addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top != oldBottom - oldTop) post { fitRows() }
         }
     }
 
-    override val view = RecyclerView(context).apply {
-        layoutManager = GridLayoutManager(context, 4)
-        adapter = this@SwitchPanel.adapter
+    /** 顶栏右侧的入口，从左往右：重载配置、虚拟键盘、功能状态、词库、设置 */
+    private val barButtons = listOf(
+        R.drawable.ic_baseline_sync_24 to { host.updateConfig() },
+        R.drawable.ic_baseline_keyboard_24 to { AppUtils.launchMainToKeyboard(context) },
+        R.drawable.ic_monitor_heart_24 to {
+            host.startActivity(Intent(context, ModuleStatusActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        },
+        R.drawable.ic_baseline_book_24 to { AppUtils.launchMainToDictPacks(context) },
+        R.drawable.ic_baseline_settings_24 to { AppUtils.launchMainActivity(context) },
+    ).map { (icon, action) ->
+        ToolButton(context, icon, themeScope).apply { setOnClickListener { action() } }
     }
 
-    private val settingsButton = ToolButton(context, R.drawable.ic_baseline_settings_24, themeScope).apply {
-        setOnClickListener { AppUtils.launchMainActivity(context) }
-    }
-
-    override val barView = FrameLayout(context).apply {
+    override val barView = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.END or Gravity.CENTER_VERTICAL
         val size = dp(themeScope.theme.style.run { candidateViewHeight + commentHeight })
-        addView(settingsButton, FrameLayout.LayoutParams(size, size, Gravity.END or Gravity.CENTER_VERTICAL))
+        barButtons.forEach { addView(it, LinearLayout.LayoutParams(size, size)) }
+    }
+
+    /** 按面板实际高度均分行高，放不下最小行高时改为滚动 */
+    private fun fitRows() {
+        val rows = adapter.rowCount()
+        val available = view.height - view.paddingTop - view.paddingBottom
+        if (rows == 0 || available <= 0) return
+        adapter.updateRowHeight(available / rows - view.dp(MenuGridAdapter.ROW_MARGIN_DP))
     }
 
     override fun onOpen() {
@@ -85,11 +107,7 @@ internal class SwitchPanel(
         popup.dismiss()
     }
 
-    override fun applyKeys(state: KeyState) {
-        if (keys.asciiMode == state.asciiMode) return
-        keys = state
-        render()
-    }
+    override fun applyKeys(state: KeyState) = Unit
 
     fun applyOptions(options: Map<String, Boolean>) {
         values = options
@@ -101,7 +119,7 @@ internal class SwitchPanel(
 
     override fun refreshColors() {
         adapter.refreshColors()
-        settingsButton.refreshColors()
+        barButtons.forEach { it.refreshColors() }
     }
 
     private fun reload() {
@@ -116,55 +134,59 @@ internal class SwitchPanel(
     }
 
     private fun render() {
-        val ascii = keys.asciiMode
         val hints = !prefs.hideKeySymbol.getValue()
-        val ai = values["ai_rerank"] == true
-        adapter.submitList(buildList {
-            add(Static(if (ascii) "英文 → 中文" else "中文 → 英文", 0, Static.Type.AsciiMode, if (ascii) "En" else "中"))
-            if (SuzuFeatures.aiMaster) add(Static(if (ai) "AI 重排：开" else "AI 重排：关", 0, Static.Type.AiRerank, "AI"))
-            add(Static(if (hints) "键帽提示：开" else "键帽提示：关", 0, Static.Type.KeyHints, "¹a"))
-            add(Static("符号", 0, Static.Type.Symbols, "#"))
-            add(Static("表情", 0, Static.Type.Emoji, "☺"))
-            add(Static("颜文字", 0, Static.Type.Kaomoji, "^_^"))
-            val color = context.getString(prefs.colorMode.getValue().stringRes)
-            add(Static(context.getString(R.string.suzu_current_color, color), R.drawable.ic_baseline_color_lens_24, Static.Type.ColorMode))
-            add(Static(context.getString(R.string.dict_packs), R.drawable.ic_round_view_list_24, Static.Type.DictPacks))
-            add(Static(context.getString(R.string.update_config), R.drawable.ic_baseline_sync_24, Static.Type.UpdateConfig))
-            add(Static(context.getString(R.string.suzu_module_status), R.drawable.ic_baseline_list_alt_24, Static.Type.ModuleStatus))
-            add(Static(context.getString(R.string.virtual_keyboard), R.drawable.ic_baseline_keyboard_24, Static.Type.Keyboard))
-            for (entry in switches) {
-                val label = switchEntryLabel(entry, SuzuFeatures.settingsOnlySwitches) { values[it] == true } ?: continue
-                val model = RimeSchema.Switch(name = entry.name, options = entry.options, states = entry.states)
-                add(SwitchOptionEntry.Custom(model, label, 0))
-            }
-        })
-    }
-
-    private fun handleStatic(type: Static.Type) {
-        when (type) {
-            Static.Type.AsciiMode -> actions().onKey(KeyCommand.ToggleAscii)
-            Static.Type.AiRerank -> actions().toggleAiRerank()
-            Static.Type.KeyHints -> {
-                actions().onKey(KeyCommand.ToggleKeyHints)
-                render()
-            }
-            Static.Type.Symbols -> actions().onKey(KeyCommand.OpenSymbols(SymbolGroup.Symbols))
-            Static.Type.Emoji -> actions().onKey(KeyCommand.OpenSymbols(SymbolGroup.Emoji))
-            Static.Type.Kaomoji -> actions().onKey(KeyCommand.OpenSymbols(SymbolGroup.Kaomoji))
-            Static.Type.DictPacks -> AppUtils.launchMainToDictPacks(context)
-            Static.Type.UpdateConfig -> host.updateConfig()
-            Static.Type.ModuleStatus -> host.startActivity(
-                Intent(context, ModuleStatusActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-            Static.Type.Keyboard -> AppUtils.launchMainToKeyboard(context)
-            Static.Type.ColorMode -> {
-                actions().cycleColorMode()
-                render()
-            }
+        val tiles = mutableListOf<MenuItem>()
+        tiles += MenuItem.Tile("键帽提示", onOff(hints), "¹a", 0, hints) {
+            actions().onKey(KeyCommand.ToggleKeyHints)
+            render()
         }
+        val known = switches.filter { it.name in KNOWN_SWITCHES && it.states.size == 2 }
+        known.firstOrNull { it.name == "emoji" }?.let { tiles += switchTile(it) }
+        tiles += MenuItem.Wide("键盘配色", colorModeText(), R.drawable.ic_baseline_color_lens_24) {
+            actions().cycleColorMode()
+            render()
+        }
+        for (name in KNOWN_SWITCHES) {
+            if (name == "emoji") continue
+            known.firstOrNull { it.name == name }?.let { tiles += switchTile(it) }
+        }
+        for (entry in switches) {
+            if (entry.name in KNOWN_SWITCHES || entry.name in duplicatedSwitches) continue
+            val label = switchEntryLabel(entry, SuzuFeatures.settingsOnlySwitches) { values[it] == true } ?: continue
+            val on = entry.name.isNotEmpty() && values[entry.name] == true
+            val current = if (entry.name.isNotEmpty()) entry.states[if (on) 1 else 0] else label
+            tiles += MenuItem.Tile(entry.states.joinToString("/"), current, current.take(1), 0, on) { handleSwitch(it, entry) }
+        }
+        adapter.submit(tiles)
+        fitRows()
     }
 
-    private fun handleSwitch(anchor: View, switch: RimeSchema.Switch) {
+    private fun switchTile(switch: SchemaSwitch): MenuItem.Tile {
+        val on = values[switch.name] == true
+        val label = switch.states[if (on) 1 else 0]
+        val (title, state, glyph) = when (switch.name) {
+            "emoji" -> Triple("Emoji 候选", onOff(on), null)
+            "traditionalization" -> Triple("简繁转换", if (on) "繁体" else "简体", label)
+            "full_shape" -> Triple("字符宽度", label, label.take(1))
+            "ascii_punct" -> Triple("中英标点", if (on) "英文" else "中文", label)
+            "search_single_char" -> Triple("单字优先", onOff(on), "字")
+            else -> Triple(switch.name, label, label.take(1))
+        }
+        val icon = if (glyph == null) R.drawable.ic_baseline_emoji_emotions_24 else 0
+        return MenuItem.Tile(title, state, glyph, icon, on) { handleSwitch(it, switch) }
+    }
+
+    private fun onOff(on: Boolean) = if (on) "已开启" else "已关闭"
+
+    /** 跟随系统且开着“跟随应用深浅色”时，配色实际跟随的是当前应用 */
+    private fun colorModeText(): String =
+        if (followHostColors()) {
+            context.getString(R.string.color_mode_follow_app)
+        } else {
+            context.getString(prefs.colorMode.getValue().stringRes)
+        }
+
+    private fun handleSwitch(anchor: View, switch: SchemaSwitch) {
         if (switch.name.isNotEmpty()) {
             actions().applySwitch(mapOf(switch.name to (values[switch.name] != true)))
             return
