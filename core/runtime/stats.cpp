@@ -35,7 +35,8 @@ std::string EngineStats::json() const {
     char b[1280];
     snprintf(b, sizeof b,
              "\"requests\":%llu,\"ok\":%llu,\"cache_hits\":%llu,\"skipped\":%llu,"
-             "\"skip\":{\"timeout\":%llu,\"loading\":%llu,\"no_model\":%llu,\"off\":%llu,\"error\":%llu},"
+             "\"skip\":{\"timeout\":%llu,\"loading\":%llu,\"no_model\":%llu,\"off\":%llu,\"error\":%llu,\"busy\":%llu,\"fault\":%llu},"
+             "\"aborts\":%llu,"
              "\"no_context\":%llu,\"few_candidates\":%llu,"
              "\"prepares\":%llu,\"jobs_dropped\":%llu,\"loads\":%llu,\"load_failures\":%llu,\"unloads\":%llu,"
              "\"decode_failures\":%llu,\"ctx\":{\"hit\":%llu,\"partial\":%llu,\"full\":%llu,\"full_long\":%llu},"
@@ -43,6 +44,7 @@ std::string EngineStats::json() const {
              (unsigned long long)requests, (unsigned long long)ok, (unsigned long long)cache_hits,
              (unsigned long long)skipped(), (unsigned long long)skip_timeout, (unsigned long long)skip_loading,
              (unsigned long long)skip_no_model, (unsigned long long)skip_off, (unsigned long long)skip_error,
+             (unsigned long long)skip_busy, (unsigned long long)skip_fault, (unsigned long long)aborts,
              (unsigned long long)no_context, (unsigned long long)few_candidates, (unsigned long long)prepares,
              (unsigned long long)jobs_dropped, (unsigned long long)loads, (unsigned long long)load_failures,
              (unsigned long long)unloads, (unsigned long long)decode_failures, (unsigned long long)ctx_hit,

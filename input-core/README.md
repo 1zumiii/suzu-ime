@@ -64,14 +64,69 @@ macOS 前端工程见 [`macos/SuzuInput`](../macos/SuzuInput/CMakeLists.txt)，�
 - 按键路径上只有 AI 重排的同步等待，受 40/70 ms 时限约束。模型加载、下载和读取宿主上文都不在按键路径上。
 - 设置函数 `suzu_settings_*` 只读写用户目录里的覆盖文件，不需要核心实例。设置 App 可以直接调用，不必启动 Rime。
 
+## AI 熔断
+
+AI 出问题时，核心少发或停发模型请求，按纯 Rime 输入，打字不受影响。实现在 `src/ai_breaker.cpp`。机器忙只暂停，不当作故障，编译等任务占满 CPU 时不会长时间关掉 AI。四种情况分开处理：
+
+| 情况 | 判断方法 | 处理 | 恢复 |
+|---|---|---|---|
+| 单次超时 | 一次打分或生成等满时限（40/70 ms） | 这次按键按 Rime 原序，只计数 | 下一次拿到结果就清零 |
+| 机器忙 | 连续 6 次超时，工作线程仍有进展 | 暂停模型请求与预解码，模型留在内存里。状态为 `SUZU_AI_BUSY` | 暂停 5 秒起，连续再忙就翻倍，最长 60 秒。暂停结束后的下一次请求是试探，拿到结果就恢复，又超时就进入下一档 |
+| 疑似停滞 | 超时时，正在算的任务已经 10 秒没有进展 | 关闭故障闸门，新请求立即返回，并取消该任务 | 任务退出后，下一次请求或输入框激活时解除闸门，先按最长一档暂停再试探。任务一直不退出就保持纯 Rime |
+| 崩溃 | 状态目录里的运行标记：AI 开着时写 `A`，关着写 `R`，`suzu_core_destroy` 写 `C`，`suzu_core_mark_planned_exit` 写 `P`。下次启动读到 `A` 记一次崩溃 | 连续 3 次后熔断，状态为 `SUZU_AI_TRIPPED` | 手动恢复，或换了新构建 |
+
+- 恢复靠下一次有效输入触发，不依赖输入框重新激活，也没有后台轮询。
+- 任务进展来自 llama.cpp 的 abort 回调：每算完一个计算图节点，心跳加一。取消也走这个回调。被取消的任务在工作线程上重置模型的上文缓存，之后的请求照常出分。
+- 模型资源只归工作线程所有。任务退出之前，核心不释放模型。`suzu_core_destroy` 最多等工作线程 2 秒，超时就让它留在后台，进程随后退出。
+- 打分队列最多积压 4 个任务。超出时丢掉已放弃的旧任务。旧任务很晚才算完时，结果只进缓存，不影响后面的按键。
+- 崩溃熔断后 AI 关着，崩溃不再计数，不会循环崩溃。AI 开着连续运行满 10 分钟，崩溃计数清零。干净退出和计划内退出不计数，也不清零。
+- 跨进程只保存崩溃熔断的状态，存在 `state_dir/suzu_ai_breaker.txt`，删除它等于手动恢复。忙和超时只记在内存里。
+- 手动恢复（`suzu_core_ai_reset_breaker`）清除崩溃熔断和暂停。疑似停滞的任务还没退出时，故障闸门保持关闭。
+
+前端负责三件事：
+
+- 升级或退出时，在 SIGTERM 处理函数里调用 `suzu_core_mark_planned_exit`。
+- 收到 `SUZU_EVENT_AI_STATE_CHANGED` 时读 `suzu_core_ai_get_status`，按状态提示。`SUZU_AI_BUSY` 只需轻提示，`busy_until_unix_ms` 是暂停结束的时刻。
+- 菜单里提供“恢复 AI”，调用 `suzu_core_ai_reset_breaker`。
+
+超时与进展由推理引擎报告：`Engine::set_wait_observer` 在每次 `score`、`generate`、`score_gen` 返回时回调一次，`Engine::stall_ms` 给出当前任务多久没有进展。
+
+## 设置读写
+
+`src/settings.cpp` 与 rime-suzu 的 `tools/settings/suzu_settings.py` 用同一套文件约定，两边写出的 `suzu_settings.yaml` 逐字节相同，可以交替使用：
+
+- 覆盖值写在 `suzu_settings.yaml`，`rime_ice.custom.yaml` 的 patch 末尾用 `__patch: suzu_settings:/patch?` 引用它。没有这一行时自动加上，原文件先备份成 `.bak-before-settings`。
+- 当前值依次取覆盖值、编译产物 `build/rime_ice.schema.yaml` 里的生效值、内置默认值。
+- 字段、范围和校验文案与 Python 版一致。写入后要重新部署才生效，由调用方调用 `suzu_core_deploy`。
+
+过渡期的 Python 设置页可以指向独立客户端的用户目录：
+
+```bash
+python3 tools/settings/suzu_settings.py --rime-dir <用户目录> --deploy-cmd "<部署命令>" --log-dir <日志目录>
+```
+
+## 测试
+
+| 测试 | 内容 |
+|---|---|
+| `suzu_abi_smoke` | 以 C99 编译头文件，调用全部生命周期函数 |
+| `suzu_core_unit_tests` | 熔断器（假时钟、假引擎）、设置读写与校验、JSON |
+| `suzu_breaker_crash_test` | 经 C ABI 在子进程里制造段错误、被杀和计划内退出，检查熔断、恢复与开关 |
+| `suzu_breaker_engine_test` | 接真实推理引擎，用故障注入模拟短时尖峰、持续高负载与恢复、可取消的停滞、取消失败且旧任务很晚才退出，以及退出时工作线程仍未返回。需要模型，没有时跳过 |
+
+```bash
+SUZU_TEST_MODEL=~/Library/Rime/suzu.gguf SUZU_TEST_VOCAB=~/Library/Rime/suzu.vocab.txt \
+  ctest --test-dir tmp/build-input-core --output-on-failure
+```
+
 ## 当前进度
 
 - T1（ime-105）：完成工程骨架、依赖集成与窄 C ABI 契约。
 - T2（ime-106）：完成 Rime 串行后端（部署/同步/配置 JSON/方案列表/会话/按键/命令/选项/UTF-16 快照）、宿主上文推入层（`ctxlink_host.cpp`，取代 `ctxlink_stub.cpp`）、`rime_llm.so -> libsuzu_input_core.dylib` 共用引擎链接，以及 `tests/replay/` 无 UI 命令行确定性回放基线。
+- T3（ime-107）：完成 AI 熔断（忙时暂停、停滞闸门与崩溃持久化、`suzu_core_ai_*`、`suzu_core_mark_planned_exit`、诊断 JSON）、设置读写（`suzu_settings_*`）与事件投递队列（`src/event_queue.cpp`）。推理引擎相应增加了暂停、故障闸门、任务取消、进展心跳和限时退出。
 
-后续任务按头文件的契约填实现，不改函数签名：
+后续任务按头文件的契约继续推进：
 
 | 任务 | 内容 |
 |---|---|
-| T3（ime-107） | 熔断（`suzu_core_ai_*`、`suzu_core_mark_planned_exit`）与设置读写（`suzu_settings_*`） |
 | T4（ime-108） | 前端键码转换、预编辑、候选窗，调用以上接口 |

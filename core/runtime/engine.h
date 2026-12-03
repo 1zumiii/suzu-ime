@@ -11,8 +11,10 @@
 // 模型的生命周期：按需加载（第一次 prepare / score 时）；可选的空闲卸载由工作线程自己计时完成。
 #pragma once
 
+#include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -38,6 +40,8 @@ enum class ScoreStatus {
     Error,           // 推理出错
     NoLexicon,       // 生成：没有词典索引（未配置、读不到或加载失败）
     NotApplicable,   // 生成：输入不适用（全拼、切分不出、字数超出范围）
+    Busy,            // 机器忙：熔断器暂时停发模型请求，模型仍在内存里
+    Fault,           // 推理任务疑似卡死：熔断器关上了闸门
 };
 
 // 返回给 Lua 的原因码（Ok 为空串）
@@ -91,6 +95,14 @@ struct EngineConfig {
 enum class EngineState { Idle, Loading, Ready, Failed, Disabled };
 const char * state_name(EngineState s);
 
+// 一次带时限的请求（score、generate、score_gen 各算一次）对调用方意味着什么，供 AI 熔断计数
+enum class WaitOutcome {
+    Ok,        // 拿到了结果（含命中缓存）
+    Timeout,   // 等到时限仍没算完：调用方白等了一个完整的时限
+    Other,     // 没等：关闭、加载中、无模型、上文或候选不足、输入不适用、出错
+};
+using WaitObserver = std::function<void(WaitOutcome)>;
+
 class Engine {
 public:
     Engine();
@@ -129,8 +141,35 @@ public:
     EngineStats stats() const;
     ModelIdentity model_identity() const;
 
-    // 停止工作线程并释放模型（可再次使用：下一个请求会重新启动工作线程）
+    // 停止工作线程并释放模型（可再次使用：下一个请求会重新启动工作线程）。
+    // 进程共用的实例（shared_engine）先请求取消正在算的任务，最多等 2 秒：工作线程仍不退出就放弃等待，
+    // 让进程能够退出（这个实例故意不析构，不会被已放手的线程访问到已释放的内存）
     void shutdown();
+
+    // 每次 score / generate / score_gen 返回前在调用线程上回调一次（不持引擎的锁），空函数表示不观察。
+    // 回调里不要再调用本引擎的请求接口
+    void set_wait_observer(WaitObserver observer);
+
+    // ---- AI 熔断用的闸门。两者都不卸载模型，也不碰工作线程上的模型资源
+    // 暂停 ms 毫秒：期间请求立即以 Busy 返回，预解码不排队，已放弃的排队任务丢掉。<= 0 取消暂停
+    void pause_for(double ms);
+    // 故障闸门：开着时请求立即以 Fault 返回；打开时若有任务在算，请求取消它（由解码回调执行，算完当前节点即停）。
+    // 被取消的任务以失败结束，工作线程随后清空模型的上文缓存
+    void set_fault(bool on);
+    // 工作线程正在算的任务多久没有进展了（毫秒）：从任务开始或上次观察到解码心跳算起，没有任务时为 0。
+    // 心跳只在调用本函数时采样，所以结果只会偏小，不会把有进展的任务算成卡住
+    double stall_ms();
+    bool job_running() const;
+    size_t queue_length() const;       // 排队中的打分与生成任务数（诊断用）
+
+    // 测试用的故障注入：每个任务开始前停顿 stall_ms 毫秒。abortable 为 true 时停顿期间响应取消；
+    // progress 为 true 时停顿期间照常产生心跳（慢但在推进），否则没有心跳（卡住）
+    struct FaultInjection {
+        double stall_ms = 0;
+        bool abortable = true;
+        bool progress = false;
+    };
+    void set_fault_injection(const FaultInjection & f);
 
 private:
     struct ScoreJob;
@@ -166,6 +205,13 @@ private:
     int classify_miss_locked(const TokenSeq & ctx, double t_ms) const;
     void clear_prep_track_locked();
     void fail_queue_locked();
+    void notify_wait(WaitOutcome outcome);
+    bool paused_locked() const;
+    void drop_abandoned_locked();
+    void push_job_locked(const std::shared_ptr<ScoreJob> & job);
+    bool injected_stall();             // 工作线程上，锁外调用：返回 true 表示停顿期间被取消
+    ScoreGenResult score_gen_impl(const std::string & context, const std::vector<std::string> & cands,
+                                  const std::string & input, int k, ScoreGenMode mode, double budget_ms);
 
     mutable std::mutex mu_;
     std::condition_variable cv_;       // 唤醒工作线程
@@ -203,6 +249,22 @@ private:
     ResultCache cache_;
     EngineStats stats_;
     double last_use_ms_ = 0;
+
+    std::mutex observer_mu_;
+    std::shared_ptr<const WaitObserver> observer_;
+
+    double pause_until_ms_ = 0;
+    bool fault_ = false;
+    double running_since_ms_ = 0;      // 正在算的任务的开始时刻，0 = 空闲
+    uint64_t beat_sample_ = 0;         // stall_ms 上次采样的心跳值与时刻
+    double beat_sample_ms_ = 0;
+    std::atomic<bool> abort_flag_{false};
+    std::atomic<uint64_t> heartbeat_{0};
+    bool worker_exited_ = true;
+    bool worker_abandoned_ = false;    // shutdown 等不到卡住的线程退出，已放手
+    std::condition_variable exit_cv_;
+    std::mutex inject_mu_;
+    FaultInjection inject_;
 };
 
 // 进程内共用的实例（Lua 模块与守护进程都用它；宿主里可能有多个 Lua 状态，但只该有一份模型）

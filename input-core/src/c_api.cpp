@@ -1,23 +1,33 @@
 // suzu_core.h 的 C ABI 胶水层。
 //
-// Rime 会话、部署、快照与宿主上文实现拆在 rime_backend.cpp / ctxlink_host.cpp（T2，ime-106）。
-// 熔断与设置读写留待 T3（ime-107）接入，均不改动 suzu_core.h 里的契约。
+// Rime 会话、部署、快照与宿主上文拆在 rime_backend.cpp / ctxlink_host.cpp（T2，ime-106），
+// AI 熔断、事件队列与设置读写拆在 ai_breaker.cpp / event_queue.cpp / settings.cpp（T3，ime-107），
+// 本文件只做组装与转发。
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <new>
 #include <string>
 
+#include "ai_breaker.h"
 #include "build_config.h"
 #include "core_internal.h"
 #include "ctxlink_host.h"
+#include "event_queue.h"
+#include "json_lite.h"
 #include "rime_backend.h"
+#include "settings.h"
 #include "snapshot_builder.h"
 #include "suzu_core.h"
 
 #if defined(SUZU_HAS_RIME)
 #include <rime_api.h>
+#endif
+#if defined(SUZU_HAS_AI)
+#include "runtime/engine.h"
 #endif
 
 using suzu::input::SnapshotData;
@@ -40,9 +50,30 @@ void read_host_context(SuzuSession * s, int32_t & out_source, std::string & out_
     out_text = s->ctx_text;
 }
 
+int32_t current_ai_state(const SuzuCore * core) {
+    if (!core || !core->breaker) return SUZU_AI_DISABLED;
+    const suzu::input::BreakerStatus b = core->breaker->status();
+    if (!b.available || !b.user_enabled) return SUZU_AI_DISABLED;
+    if (b.trip != suzu::input::BreakerTrip::None) return SUZU_AI_TRIPPED;
+    if (b.busy) return SUZU_AI_BUSY;
+#if defined(SUZU_HAS_AI)
+    suzu::Engine & e = suzu::shared_engine();
+    switch (e.state()) {
+        case suzu::EngineState::Ready: return SUZU_AI_READY;
+        case suzu::EngineState::Loading: return SUZU_AI_LOADING;
+        case suzu::EngineState::Failed: return SUZU_AI_NO_MODEL;
+        case suzu::EngineState::Disabled: return SUZU_AI_DISABLED;
+        case suzu::EngineState::Idle:  // 按需加载：配了模型就是下一次请求时加载
+            return e.config().model_path.empty() ? SUZU_AI_NO_MODEL : SUZU_AI_LOADING;
+    }
+#endif
+    return SUZU_AI_DISABLED;
+}
+
 SuzuStatus emit(SuzuSession * s, SnapshotData data, const SuzuSnapshot ** out) {
     if (!out) return SUZU_E_INVALID_ARGUMENT;
     *out = nullptr;
+    data.ai_state = current_ai_state(s->core);
     const uint32_t changed = suzu::input::diff_changes(s->last.get(), data);
     const SuzuSnapshot * snap = suzu::input::build_snapshot(data, ++s->serial, changed);
     if (!snap) return SUZU_E_INTERNAL;
@@ -50,6 +81,19 @@ SuzuStatus emit(SuzuSession * s, SnapshotData data, const SuzuSnapshot ** out) {
     s->last = std::make_unique<SnapshotData>(std::move(data));
     *out = snap;
     return SUZU_OK;
+}
+
+suzu::input::BreakerOutcome to_breaker(int outcome) {
+#if defined(SUZU_HAS_AI)
+    switch ((suzu::WaitOutcome)outcome) {
+        case suzu::WaitOutcome::Ok: return suzu::input::BreakerOutcome::Ok;
+        case suzu::WaitOutcome::Timeout: return suzu::input::BreakerOutcome::Timeout;
+        case suzu::WaitOutcome::Other: break;
+    }
+#else
+    (void)outcome;
+#endif
+    return suzu::input::BreakerOutcome::Other;
 }
 
 }  // namespace
@@ -102,9 +146,44 @@ extern "C" SuzuStatus suzu_core_create(const SuzuCoreConfig * config, SuzuCore *
     core->distribution_version = copy_str(config->distribution_version);
     core->event_callback = config->event_callback;
     core->event_user_data = config->event_user_data;
+    core->events = std::make_unique<suzu::input::EventQueue>(core->event_callback, core->event_user_data);
+
+    // AI 熔断：先读状态再放行模型请求，上一次在 AI 开着时崩溃的，这里就记上
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::u8path(core->state_dir), ec);
+#if defined(SUZU_HAS_AI)
+    const bool ai_available = true;
+#else
+    const bool ai_available = false;
+#endif
+    suzu::input::AiBreaker::Hooks hooks;
+#if defined(SUZU_HAS_AI)
+    hooks.apply = [](bool allowed) { suzu::shared_engine().set_enabled(allowed); };
+    hooks.pause = [](int64_t ms) { suzu::shared_engine().pause_for((double)ms); };
+    hooks.set_fault = [](bool on) { suzu::shared_engine().set_fault(on); };
+    hooks.stall_ms = [] { return suzu::shared_engine().stall_ms(); };
+    hooks.job_running = [] { return suzu::shared_engine().job_running(); };
+#endif
+    suzu::input::EventQueue * events = core->events.get();
+    hooks.changed = [events] { events->post(SUZU_EVENT_AI_STATE_CHANGED); };
+    core->breaker = std::make_unique<suzu::input::AiBreaker>(
+        core->state_dir, std::string(SUZU_CORE_VERSION_STRING) + "-" + SUZU_GIT_COMMIT_STRING, ai_available,
+        suzu::input::BreakerPolicy{}, std::move(hooks));
+    core->breaker->start();  // 状态目录不可写时熔断只在本进程内有效，不影响创建
+#if defined(SUZU_HAS_AI)
+    suzu::input::AiBreaker * breaker = core->breaker.get();
+    suzu::shared_engine().set_wait_observer([breaker](suzu::WaitOutcome o) { breaker->on_outcome(to_breaker((int)o)); });
+#endif
 
     SuzuStatus st = suzu::input::rime_core_init(core.get(), core->rime);
-    if (st != SUZU_OK) return st;
+    if (st != SUZU_OK) {
+#if defined(SUZU_HAS_AI)
+        suzu::shared_engine().set_wait_observer(nullptr);
+#endif
+        core->breaker->clean_exit();
+        core->events->stop();
+        return st;
+    }
 
     *out_core = core.release();
     return SUZU_OK;
@@ -113,10 +192,18 @@ extern "C" SuzuStatus suzu_core_create(const SuzuCoreConfig * config, SuzuCore *
 extern "C" void suzu_core_destroy(SuzuCore * core) {
     if (!core) return;
     suzu::input::rime_core_shutdown(core->rime.get());
+#if defined(SUZU_HAS_AI)
+    suzu::shared_engine().set_wait_observer(nullptr);
+    suzu::shared_engine().shutdown();
+#endif
+    if (core->breaker) core->breaker->clean_exit();
+    if (core->events) core->events->stop();
     delete core;
 }
 
-extern "C" void suzu_core_mark_planned_exit(SuzuCore *) {}
+extern "C" void suzu_core_mark_planned_exit(SuzuCore * core) {
+    if (core && core->breaker) core->breaker->mark_planned_exit();
+}
 
 // ------------------------------------------------------------------ 部署
 
@@ -152,25 +239,38 @@ extern "C" SuzuStatus suzu_core_schema_list_json(SuzuCore * core, char ** out_js
 
 extern "C" SuzuStatus suzu_core_ai_get_status(SuzuCore * core, SuzuAiStatus * out) {
     if (!core || !out || !SUZU_HAS_FIELD(out, SuzuAiStatus, tripped_at_unix_ms)) return SUZU_E_INVALID_ARGUMENT;
-    out->state = suzu::input::rime_core_ai_state();
-    out->trip_reason = SUZU_TRIP_NONE;
-    out->consecutive_crashes = 0;
-    out->consecutive_timeouts = 0;
-    out->tripped_at_unix_ms = 0;
+    const suzu::input::BreakerStatus b = core->breaker->status();
+    out->state = current_ai_state(core);
+    out->trip_reason = (int32_t)b.trip;
+    out->consecutive_crashes = b.consecutive_crashes;
+    out->consecutive_timeouts = b.consecutive_timeouts;
+    out->tripped_at_unix_ms = b.trip != suzu::input::BreakerTrip::None ? b.tripped_at_unix_ms : 0;
+    if (SUZU_HAS_FIELD(out, SuzuAiStatus, busy_until_unix_ms)) out->busy_until_unix_ms = b.busy ? b.busy_until_unix_ms : 0;
     return SUZU_OK;
 }
 
-extern "C" SuzuStatus suzu_core_ai_set_enabled(SuzuCore * core, bool) {
-    return core ? SUZU_E_NOT_IMPLEMENTED : SUZU_E_INVALID_ARGUMENT;
+extern "C" SuzuStatus suzu_core_ai_set_enabled(SuzuCore * core, bool enabled) {
+    if (!core) return SUZU_E_INVALID_ARGUMENT;
+    core->breaker->set_user_enabled(enabled);
+    return SUZU_OK;
 }
 
 extern "C" SuzuStatus suzu_core_ai_reset_breaker(SuzuCore * core) {
-    return core ? SUZU_E_NOT_IMPLEMENTED : SUZU_E_INVALID_ARGUMENT;
+    if (!core) return SUZU_E_INVALID_ARGUMENT;
+    core->breaker->reset();
+    return SUZU_OK;
 }
 
 extern "C" SuzuStatus suzu_core_diagnostics_json(SuzuCore * core, char ** out_json) {
     if (out_json) *out_json = nullptr;
-    return core && out_json ? SUZU_E_NOT_IMPLEMENTED : SUZU_E_INVALID_ARGUMENT;
+    if (!core || !out_json) return SUZU_E_INVALID_ARGUMENT;
+    std::string j = "{\"breaker\":" + core->breaker->diagnostics_json();
+#if defined(SUZU_HAS_AI)
+    j += ",\"engine\":{" + suzu::shared_engine().status_fields() + "}";
+#endif
+    j += "}";
+    *out_json = suzu::input::json::dup(j);
+    return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
 }
 
 // ------------------------------------------------------------------ 会话与快照
@@ -204,6 +304,9 @@ extern "C" SuzuStatus suzu_session_activate(SuzuSession * session, const SuzuHos
     if (!session || !host || !SUZU_HAS_FIELD(host, SuzuHostInfo, secure_input)) return SUZU_E_INVALID_ARGUMENT;
     session->app_id = copy_str(host->app_id);
     session->secure_input = host->secure_input;
+    if (session->core && session->core->breaker) {
+        session->core->breaker->on_activate();  // 卡住的任务退出了，就在这里解除闸门
+    }
     int32_t ctx_source = SUZU_CONTEXT_NONE;
     std::string ctx_text;
     read_host_context(session, ctx_source, ctx_text);
@@ -304,17 +407,34 @@ extern "C" SuzuStatus suzu_session_set_host_context(SuzuSession * session, const
 
 extern "C" SuzuStatus suzu_settings_describe_json(char ** out_json) {
     if (!out_json) return SUZU_E_INVALID_ARGUMENT;
-    *out_json = nullptr;
-    return SUZU_E_NOT_IMPLEMENTED;
+    *out_json = suzu::input::json::dup(suzu::input::settings::describe_json());
+    return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
 }
 
 extern "C" SuzuStatus suzu_settings_read_json(const char * user_data_dir, char ** out_json) {
     if (out_json) *out_json = nullptr;
-    return user_data_dir && out_json ? SUZU_E_NOT_IMPLEMENTED : SUZU_E_INVALID_ARGUMENT;
+    if (!user_data_dir || !out_json) return SUZU_E_INVALID_ARGUMENT;
+    try {
+        std::string j;
+        SuzuStatus st = suzu::input::settings::read_json(user_data_dir, &j);
+        if (st != SUZU_OK) return st;
+        *out_json = suzu::input::json::dup(j);
+        return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
 }
 
 extern "C" SuzuStatus suzu_settings_write_json(const char * user_data_dir, const char * changes_json,
                                                char ** out_errors_json) {
     if (out_errors_json) *out_errors_json = nullptr;
-    return user_data_dir && changes_json ? SUZU_E_NOT_IMPLEMENTED : SUZU_E_INVALID_ARGUMENT;
+    if (!user_data_dir || !changes_json) return SUZU_E_INVALID_ARGUMENT;
+    try {
+        std::string errors;
+        SuzuStatus st = suzu::input::settings::write_json(user_data_dir, changes_json, &errors);
+        if (st == SUZU_E_VALIDATION && out_errors_json) *out_errors_json = suzu::input::json::dup(errors);
+        return st;
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
 }

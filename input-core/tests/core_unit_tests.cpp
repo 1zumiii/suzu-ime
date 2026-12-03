@@ -1,0 +1,629 @@
+// 熔断器、设置读写与最小 JSON 的单元测试。直接编译 src/ 里的源文件，不经过动态库。
+// 用法：suzu_core_unit_tests <临时目录>（目录会被清空重建）
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "ai_breaker.h"
+#include "json_lite.h"
+#include "settings.h"
+
+namespace fs = std::filesystem;
+using namespace suzu::input;
+
+namespace {
+
+int g_failed = 0, g_checks = 0;
+const char * g_case = "";
+
+#define CHECK(cond)                                                                       \
+    do {                                                                                  \
+        g_checks++;                                                                       \
+        if (!(cond)) {                                                                    \
+            g_failed++;                                                                   \
+            std::fprintf(stderr, "FAIL [%s] %s:%d: %s\n", g_case, __FILE__, __LINE__, #cond); \
+        }                                                                                 \
+    } while (0)
+
+#define CHECK_EQ(a, b)                                                                              \
+    do {                                                                                            \
+        g_checks++;                                                                                 \
+        auto va_ = (a);                                                                             \
+        auto vb_ = (b);                                                                             \
+        if (!(va_ == vb_)) {                                                                        \
+            g_failed++;                                                                             \
+            std::ostringstream o_;                                                                  \
+            o_ << va_ << " != " << vb_;                                                             \
+            std::fprintf(stderr, "FAIL [%s] %s:%d: %s == %s (%s)\n", g_case, __FILE__, __LINE__, #a, #b, \
+                         o_.str().c_str());                                                         \
+        }                                                                                           \
+    } while (0)
+
+fs::path g_root;
+
+fs::path fresh_dir(const char * name) {
+    fs::path p = g_root / name;
+    fs::remove_all(p);
+    fs::create_directories(p);
+    return p;
+}
+
+std::string slurp(const fs::path & p) {
+    std::ifstream in(p, std::ios::binary);
+    std::ostringstream o;
+    o << in.rdbuf();
+    return o.str();
+}
+
+void spit(const fs::path & p, const std::string & s) {
+    fs::create_directories(p.parent_path());
+    std::ofstream out(p, std::ios::binary);
+    out << s;
+}
+
+char marker(const fs::path & dir) {
+    std::string s = slurp(dir / AiBreaker::run_file_name());
+    return s.empty() ? 0 : s[0];
+}
+
+// ---------------------------------------------------------------- 熔断器
+
+struct Harness {
+    fs::path dir;
+    int64_t clock = 1'700'000'000'000;
+    std::vector<bool> applied;
+    std::vector<int64_t> pauses;     // 每次 pause 钩子收到的毫秒数
+    std::vector<bool> faults;        // 每次 set_fault 钩子收到的值
+    double stall = 0;                // 假引擎：正在算的任务多久没有进展
+    bool running = false;            // 假引擎：工作线程是否在算任务
+    int changed = 0;
+    BreakerPolicy policy;
+
+    explicit Harness(fs::path d) : dir(std::move(d)) {
+        policy.crash_threshold = 3;
+        policy.soft_threshold = 4;
+        policy.pause_first_ms = 1'000;
+        policy.pause_max_ms = 6'000;    // 1、2、4、6 秒
+        policy.hang_ms = 10'000;
+        policy.stable_ms = 10'000;
+    }
+    std::unique_ptr<AiBreaker> make(const std::string & build = "b1", bool available = true) {
+        AiBreaker::Hooks h;
+        h.now_ms = [this] { return clock; };
+        h.apply = [this](bool a) { applied.push_back(a); };
+        h.pause = [this](int64_t ms) { pauses.push_back(ms); };
+        h.set_fault = [this](bool on) { faults.push_back(on); };
+        h.stall_ms = [this] { return stall; };
+        h.job_running = [this] { return running; };
+        h.changed = [this] { changed++; };
+        return std::make_unique<AiBreaker>(dir.string(), build, available, policy, std::move(h));
+    }
+};
+
+void timeouts(AiBreaker & b, int n) {
+    for (int i = 0; i < n; i++) b.on_outcome(BreakerOutcome::Timeout);
+}
+
+// 机器忙：慢但在推进。只暂停，不卸载模型（apply 不变），不依赖激活，暂停逐级加长、封顶，拿到结果就清零
+void test_breaker_busy() {
+    g_case = "breaker_busy";
+    Harness h(fresh_dir("busy"));
+    auto b = h.make();
+    CHECK(b->start());
+    CHECK_EQ(h.applied.size(), (size_t)1);
+    CHECK(h.applied.back());
+    CHECK_EQ(marker(h.dir), 'A');
+
+    // 交互超时：不连续就只计数
+    timeouts(*b, 3);
+    b->on_outcome(BreakerOutcome::Ok);
+    b->on_outcome(BreakerOutcome::Other);
+    timeouts(*b, 3);
+    CHECK(!b->status().busy);
+    CHECK_EQ(b->status().consecutive_timeouts, 3u);
+    CHECK(h.pauses.empty());
+
+    // 连续 4 次：暂停 1 秒，模型不动
+    h.stall = 300;   // 任务在推进（远小于 hang_ms）
+    b->on_outcome(BreakerOutcome::Timeout);
+    BreakerStatus s = b->status();
+    CHECK(s.busy);
+    CHECK(s.allowed);
+    CHECK(s.trip == BreakerTrip::None);
+    CHECK_EQ(s.busy_until_unix_ms, h.clock + 1'000);
+    CHECK_EQ(h.pauses.size(), (size_t)1);
+    CHECK_EQ(h.pauses.back(), (int64_t)1'000);
+    CHECK_EQ(h.applied.size(), (size_t)1);      // 没有关闭或卸载
+    CHECK(h.faults.empty());
+    CHECK_EQ(h.changed, 1);
+    CHECK_EQ(marker(h.dir), 'A');
+
+    // 暂停期间请求立即返回（Other），不影响状态；到点后不用激活，状态自动回到不忙
+    b->on_outcome(BreakerOutcome::Other);
+    h.clock += 1'000;
+    CHECK(!b->status().busy);
+
+    // 试探：一次超时就进入下一档（2 秒），之后 4、6、6 秒封顶
+    const int64_t expect[] = {2'000, 4'000, 6'000, 6'000};
+    for (int64_t ms : expect) {
+        b->on_outcome(BreakerOutcome::Timeout);
+        CHECK_EQ(h.pauses.back(), ms);
+        CHECK(b->status().busy);
+        h.clock += ms;
+    }
+    CHECK_EQ(b->status().pause_level, 5u);
+
+    // 负载恢复：试探拿到结果，立即恢复，档位清零，下一次要重新攒满 4 次超时
+    const int changed_before = h.changed;
+    b->on_outcome(BreakerOutcome::Ok);
+    s = b->status();
+    CHECK(!s.busy);
+    CHECK_EQ(s.pause_level, 0u);
+    CHECK_EQ(h.pauses.back(), (int64_t)0);   // 取消引擎侧的暂停
+    CHECK_EQ(h.changed, changed_before + 1);
+    timeouts(*b, 3);
+    CHECK(!b->status().busy);
+    b->on_outcome(BreakerOutcome::Timeout);
+    CHECK_EQ(h.pauses.back(), (int64_t)1'000);
+
+    // 忙不写盘、不跨进程：新进程不忙
+    CHECK(slurp(h.dir / AiBreaker::state_file_name()).find("trip=0") != std::string::npos);
+    b->clean_exit();
+    auto b2 = h.make();
+    b2->start();
+    CHECK(!b2->status().busy);
+    CHECK_EQ(b2->status().consecutive_timeouts, 0u);
+}
+
+// 疑似卡死：只看进展，不看墙钟。关闸门、请求取消；任务退出前不恢复，退出后先暂停最长一档再试探
+void test_breaker_stall() {
+    g_case = "breaker_stall";
+    Harness h(fresh_dir("stall"));
+    auto b = h.make();
+    b->start();
+
+    // 墙钟很长但有进展（stall 小）：只算忙
+    h.running = true;
+    h.stall = 9'999;
+    timeouts(*b, 4);
+    CHECK(b->status().busy);
+    CHECK(b->status().trip == BreakerTrip::None);
+    CHECK(h.faults.empty());
+    h.clock += 1'000;
+
+    // 进展停了 10 秒：卡死
+    h.stall = 10'000;
+    b->on_outcome(BreakerOutcome::Timeout);
+    BreakerStatus s = b->status();
+    CHECK(s.trip == BreakerTrip::Stalled);
+    CHECK(!s.busy);
+    CHECK(s.allowed);                       // 用户开关与模型都不动
+    CHECK_EQ(s.tripped_at_unix_ms, h.clock);
+    CHECK_EQ(h.faults.size(), (size_t)1);
+    CHECK(h.faults.back());
+    CHECK_EQ(h.applied.size(), (size_t)1);  // 没有卸载
+    CHECK_EQ(s.total_stalls, 1u);
+
+    // 取消失败、任务仍在算：激活、请求、手动恢复都不解除闸门
+    h.clock += 60'000;
+    b->on_activate();
+    b->on_outcome(BreakerOutcome::Other);
+    b->reset();
+    CHECK(b->status().trip == BreakerTrip::Stalled);
+    CHECK_EQ(h.faults.size(), (size_t)1);
+
+    // 卡死不跨进程（新进程是新线程），累计计数跨进程
+    {
+        Harness h2(h.dir);
+        auto other = h2.make();
+        other->start();
+        CHECK(other->status().trip == BreakerTrip::None);
+        CHECK_EQ(other->status().total_stalls, 1u);
+        other->clean_exit();
+    }
+
+    // 旧任务终于退出：下一次请求时解除闸门，先暂停最长一档（6 秒）
+    h.running = false;
+    h.stall = 0;
+    const int changed_before = h.changed;
+    b->on_outcome(BreakerOutcome::Other);
+    s = b->status();
+    CHECK(s.trip == BreakerTrip::None);
+    CHECK_EQ(h.faults.back(), false);
+    CHECK(s.busy);
+    CHECK_EQ(h.pauses.back(), (int64_t)6'000);
+    CHECK_EQ(h.changed, changed_before + 1);
+    h.clock += 6'000;
+    b->on_outcome(BreakerOutcome::Ok);
+    CHECK(!b->status().busy);
+
+    // 激活也能解除闸门；手动恢复在任务已退出时立即放行，不等暂停
+    h.running = true;
+    h.stall = 20'000;
+    b->on_outcome(BreakerOutcome::Timeout);
+    CHECK(b->status().trip == BreakerTrip::Stalled);
+    h.running = false;
+    b->on_activate();
+    CHECK(b->status().trip == BreakerTrip::None);
+    CHECK(b->status().busy);
+    h.running = true;
+    b->on_outcome(BreakerOutcome::Timeout);   // 还在暂停的试探期：stall 仍然很大，再次卡死
+    CHECK(b->status().trip == BreakerTrip::Stalled);
+    h.running = false;
+    b->reset();
+    CHECK(b->status().trip == BreakerTrip::None);
+    CHECK(!b->status().busy);
+    CHECK_EQ(h.pauses.back(), (int64_t)0);
+    b->clean_exit();
+}
+
+void test_breaker_crashes() {
+    g_case = "breaker_crashes";
+    Harness h(fresh_dir("crashes"));
+    // 三次“AI 开着时没有干净退出”
+    for (uint32_t i = 0; i < 3; i++) {
+        auto b = h.make();
+        b->start();
+        CHECK_EQ(b->status().consecutive_crashes, i);
+        CHECK(b->status().allowed);
+        CHECK_EQ(marker(h.dir), 'A');
+        // 不调用 clean_exit，相当于崩溃
+    }
+    {
+        auto b = h.make();
+        b->start();
+        BreakerStatus s = b->status();
+        CHECK_EQ(s.consecutive_crashes, 3u);
+        CHECK(s.trip == BreakerTrip::Crashes);
+        CHECK(!s.allowed);
+        CHECK_EQ(h.applied.back(), false);
+        CHECK_EQ(marker(h.dir), 'R');
+        CHECK_EQ(h.changed, 0);   // 启动时的状态不算变化，由前端主动读取
+        // 熔断中激活不会自动重试
+        h.clock += 24LL * 3600 * 1000;
+        b->on_activate();
+        CHECK(!b->status().allowed);
+    }
+    // AI 关着时再崩溃不计数：不会因为一直崩溃而越记越多
+    {
+        auto b = h.make();
+        b->start();
+        CHECK_EQ(b->status().consecutive_crashes, 3u);
+        CHECK(b->status().trip == BreakerTrip::Crashes);
+        // 手动恢复
+        b->reset();
+        CHECK(b->status().allowed);
+        CHECK_EQ(b->status().consecutive_crashes, 0u);
+        CHECK_EQ(h.applied.back(), true);
+        CHECK_EQ(h.changed, 1);
+        b->clean_exit();
+        CHECK_EQ(marker(h.dir), 'C');
+    }
+    {
+        auto b = h.make();
+        b->start();
+        CHECK_EQ(b->status().consecutive_crashes, 0u);
+        CHECK(b->status().allowed);
+        b->mark_planned_exit();   // 升级重启
+        CHECK_EQ(marker(h.dir), 'P');
+    }
+    {
+        auto b = h.make();
+        b->start();
+        CHECK_EQ(b->status().consecutive_crashes, 0u);   // 计划内退出不算崩溃
+    }
+    {
+        auto b = h.make();
+        b->start();
+        CHECK_EQ(b->status().consecutive_crashes, 1u);   // 上面那次没有干净退出
+        b->clean_exit();
+    }
+    {
+        auto b = h.make();
+        b->start();
+        CHECK_EQ(b->status().consecutive_crashes, 1u);   // 干净退出不计数，也不清零
+    }
+    {
+        // 稳定运行够久：清零
+        auto b = h.make();
+        b->start();
+        CHECK_EQ(b->status().consecutive_crashes, 2u);
+        h.clock += 9'999;
+        b->on_outcome(BreakerOutcome::Ok);
+        CHECK_EQ(b->status().consecutive_crashes, 2u);
+        h.clock += 1;
+        b->on_outcome(BreakerOutcome::Ok);
+        CHECK_EQ(b->status().consecutive_crashes, 0u);
+        CHECK(slurp(h.dir / AiBreaker::state_file_name()).find("crashes=0") != std::string::npos);
+    }
+}
+
+void test_breaker_build_and_switch() {
+    g_case = "breaker_build_and_switch";
+    Harness h(fresh_dir("build"));
+    for (int i = 0; i < 4; i++) {
+        auto b = h.make("old");
+        b->start();
+    }
+    {
+        auto b = h.make("old");
+        b->start();
+        CHECK(b->status().trip == BreakerTrip::Crashes);
+    }
+    {
+        // 新构建：给一次机会
+        auto b = h.make("new");
+        b->start();
+        CHECK(b->status().trip == BreakerTrip::None);
+        CHECK(b->status().allowed);
+        CHECK_EQ(b->status().consecutive_crashes, 0u);
+        // 用户关掉 AI：不发请求，崩溃也不计
+        b->set_user_enabled(false);
+        CHECK(!b->status().allowed);
+        CHECK_EQ(h.applied.back(), false);
+        CHECK_EQ(marker(h.dir), 'R');
+        CHECK_EQ(h.changed, 1);
+    }
+    {
+        auto b = h.make("new");
+        b->start();
+        CHECK(!b->status().user_enabled);   // 开关跨进程保留
+        CHECK_EQ(b->status().consecutive_crashes, 0u);
+        b->set_user_enabled(true);
+        CHECK(b->status().allowed);
+        CHECK_EQ(marker(h.dir), 'A');
+        b->clean_exit();
+    }
+    {
+        // 不含推理核心的构建：永远不允许，也不计崩溃
+        Harness h2(fresh_dir("noai"));
+        for (int i = 0; i < 5; i++) {
+            auto b = h2.make("b", false);
+            b->start();
+            CHECK(!b->status().allowed);
+            CHECK_EQ(b->status().consecutive_crashes, 0u);
+        }
+    }
+    {
+        // 状态目录不可用：start 报告失败，熔断仍在内存里工作
+        Harness h3(g_root / "missing" / "dir");
+        auto b = h3.make();
+        CHECK(!b->start());
+        CHECK(b->status().allowed);
+        CHECK(!b->status().persisted);
+        timeouts(*b, 4);
+        CHECK(b->status().busy);
+        b->mark_planned_exit();   // 没有打开的文件也不出错
+        b->clean_exit();
+    }
+    {
+        // 诊断 JSON 是合法的一层对象以外的结构，至少能找到关键字段
+        Harness h4(fresh_dir("diag"));
+        auto b = h4.make();
+        b->start();
+        std::string d = b->diagnostics_json();
+        CHECK(d.front() == '{' && d.back() == '}');
+        CHECK(d.find("\"trip\":\"none\"") != std::string::npos);
+        CHECK(d.find("\"soft_threshold\":4") != std::string::npos);
+    }
+}
+
+// ---------------------------------------------------------------- JSON
+
+void test_json() {
+    g_case = "json";
+    std::vector<std::pair<std::string, json::Value>> kv;
+    std::string err;
+    CHECK(json::parse_flat_object(R"( {"a": 1.5, "b": true, "c": null, "d": "x\"\u4e2d\ud83d\ude00", "e": [1, {"f": 2}], "a": -2e1} )", &kv, &err));
+    CHECK_EQ(kv.size(), (size_t)5);
+    CHECK_EQ(kv[0].first, std::string("a"));
+    CHECK_EQ(kv[0].second.num, -20.0);   // 重复的键取最后一个
+    CHECK(kv[1].second.kind == json::Value::Bool && kv[1].second.b);
+    CHECK(kv[2].second.kind == json::Value::Null);
+    CHECK_EQ(kv[3].second.str, std::string("x\"中😀"));
+    CHECK(kv[4].second.kind == json::Value::Nested);
+    CHECK(json::parse_flat_object("{}", &kv, &err) && kv.empty());
+    for (const char * bad : {"", "[]", "{", "{\"a\"}", "{\"a\":}", "{\"a\":1,}", "{\"a\":01}", "{\"a\":1} x", "{\"a\":tru}",
+                             "{\"a\":\"\\ud800\"}", "{a:1}", "{\"a\":1 \"b\":2}"}) {
+        bool ok = json::parse_flat_object(bad, &kv, &err);
+        CHECK(!ok);
+        if (ok) std::fprintf(stderr, "  accepted: %s\n", bad);
+    }
+    CHECK_EQ(json::quote("a\n\"\\\x01"), std::string("\"a\\n\\\"\\\\\\u0001\""));
+    CHECK_EQ(json::number(0.05), std::string("0.05"));
+    CHECK_EQ(json::number(72), std::string("72"));
+}
+
+// ---------------------------------------------------------------- 设置
+
+const char * kCustom =
+    "patch:\n"
+    "  \"engine/filters/@before 4\": lua_filter@*recent_boost_filter\n"
+    "  recent_boost_filter:\n"
+    "    idx: 2             # 提升到第几个候选位置\n"
+    "    window_hours: 72\n"
+    "  llm_rerank:\n"
+    "    max_candidates: 10   # 注释里有冒号: 不影响\n"
+    "    unified:\n"
+    "      alpha: 0.05\n"
+    "      top_gate: 2.5\n";
+
+const char * kBuilt =
+    "__build_info:\n"
+    "  rime_version: 1.16.0\n"
+    "llm_rerank:\n"
+    "  badge: \"◇\"\n"
+    "  max_candidates: 12\n"
+    "  stage2: false\n"
+    "  unified:\n"
+    "    alpha: 0.05\n"
+    "    top_gate: 2.5\n"
+    "recent_boost_filter:\n"
+    "  idx: 2\n"
+    "  window_hours: 72\n"
+    "switches:\n"
+    "  - name: ascii_mode\n"
+    "    states: [中, Ａ]\n";
+
+std::string read_settings(const fs::path & dir) {
+    std::string j;
+    CHECK_EQ(settings::read_json(dir.string(), &j), SUZU_OK);
+    return j;
+}
+
+void test_settings_describe_and_read() {
+    g_case = "settings_read";
+    std::string d = settings::describe_json();
+    CHECK(d.front() == '[' && d.back() == ']');
+    size_t n = 0;
+    for (size_t p = d.find("\"key\":"); p != std::string::npos; p = d.find("\"key\":", p + 1)) n++;
+    CHECK_EQ(n, (size_t)10);
+    CHECK(d.find(R"("key":"llm_rerank/stage2","group":"AI 排序","type":"bool")") != std::string::npos);
+    CHECK(d.find(R"("default":1.5,"min":0,"max":10,"step":0.1)") != std::string::npos);
+
+    fs::path dir = fresh_dir("settings_read");
+    // 空目录：内置默认值
+    std::string j = read_settings(dir);
+    CHECK(j.find(R"("llm_rerank/unified/top_gate":1.5)") != std::string::npos);
+    CHECK(j.find(R"("llm_rerank/stage2":true)") != std::string::npos);
+    CHECK(j.find(R"("recent_boost_filter/window_hours":72)") != std::string::npos);
+    // 有编译产物：取生效值
+    spit(dir / "build" / "rime_ice.schema.yaml", kBuilt);
+    j = read_settings(dir);
+    CHECK(j.find(R"("llm_rerank/unified/top_gate":2.5)") != std::string::npos);
+    CHECK(j.find(R"("llm_rerank/max_candidates":12)") != std::string::npos);
+    CHECK(j.find(R"("llm_rerank/stage2":false)") != std::string::npos);
+    // 覆盖值优先（Python 设置页写出的格式，带注释、引号）
+    spit(dir / "suzu_settings.yaml",
+         "# 由 Suzu 设置页生成\npatch:\n  \"llm_rerank/unified/top_gate\": 3.0\n  \"llm_rerank/stage2\": true  # 注释\n"
+         "  \"llm_rerank/unknown\": 1\n  \"recent_boost_filter/idx\": abc\n");
+    j = read_settings(dir);
+    CHECK(j.find(R"("llm_rerank/unified/top_gate":3)") != std::string::npos);
+    CHECK(j.find(R"("llm_rerank/stage2":true)") != std::string::npos);
+    CHECK(j.find(R"("recent_boost_filter/idx":2)") != std::string::npos);   // 写坏的值回落到生效值
+    CHECK(j.find("unknown") == std::string::npos);
+
+    std::string tmp;
+    CHECK_EQ(settings::read_json((g_root / "no_such_dir").string(), &tmp), SUZU_E_NOT_FOUND);
+}
+
+void test_settings_write() {
+    g_case = "settings_write";
+    fs::path dir = fresh_dir("settings_write");
+    spit(dir / "rime_ice.custom.yaml", kCustom);
+    std::string errors;
+
+    CHECK_EQ(settings::write_json(dir.string(), R"({"llm_rerank/unified/top_gate": 2, "recent_boost_filter/idx": 3, "llm_rerank/stage2": false, "llm_rerank/unified/alpha": 0.1234567})", &errors),
+             SUZU_OK);
+    CHECK(errors.empty());
+    CHECK_EQ(slurp(dir / "suzu_settings.yaml"),
+             std::string("# 由 Suzu 设置页生成，请在设置页里修改。经 rime_ice.custom.yaml 末尾的 __patch 引用，优先于其中的同名设置。\n"
+                         "patch:\n"
+                         "  \"llm_rerank/unified/top_gate\": 2.0\n"
+                         "  \"llm_rerank/unified/alpha\": 0.123457\n"
+                         "  \"llm_rerank/stage2\": false\n"
+                         "  \"recent_boost_filter/idx\": 3\n"));
+    // 接入行加在 patch 末尾，原文不动，备份一次
+    CHECK_EQ(slurp(dir / "rime_ice.custom.yaml"),
+             std::string(kCustom) + "\n  # Suzu 设置页的覆盖值（suzu_settings.yaml），文件不存在时不影响部署\n  __patch: suzu_settings:/patch?\n");
+    CHECK_EQ(slurp(dir / "rime_ice.custom.yaml.bak-before-settings"), std::string(kCustom));
+
+    // 再写：合并已有覆盖值，null 删除一项，接入行不重复
+    CHECK_EQ(settings::write_json(dir.string(), R"({"recent_boost_filter/idx": null, "llm_rerank/max_candidates": 8})", &errors), SUZU_OK);
+    std::string s = slurp(dir / "suzu_settings.yaml");
+    CHECK(s.find("top_gate\": 2.0") != std::string::npos);
+    CHECK(s.find("max_candidates\": 8") != std::string::npos);
+    CHECK(s.find("recent_boost_filter/idx") == std::string::npos);
+    std::string custom = slurp(dir / "rime_ice.custom.yaml");
+    CHECK_EQ(custom.find("__patch: suzu_settings"), custom.rfind("__patch: suzu_settings"));
+    std::string j = read_settings(dir);
+    CHECK(j.find(R"("llm_rerank/max_candidates":8)") != std::string::npos);
+    CHECK(j.find(R"("recent_boost_filter/idx":2)") != std::string::npos);
+
+    // 校验失败：全部报出，什么都不写
+    const std::string before = slurp(dir / "suzu_settings.yaml");
+    CHECK_EQ(settings::write_json(dir.string(),
+                                  R"({"llm_rerank/unified/top_gate": 11, "llm_rerank/max_candidates": 3.5, "llm_rerank/stage2": 1,
+                                      "recent_boost_filter/idx": "2", "bogus": 1, "llm_rerank/freq_beta": 1})",
+                                  &errors),
+             SUZU_E_VALIDATION);
+    CHECK(errors.find(R"("llm_rerank/unified/top_gate":"首位门控 须在 0 到 10 之间")") != std::string::npos);
+    CHECK(errors.find(R"("llm_rerank/max_candidates":"参与重排的候选数 须为整数")") != std::string::npos);
+    CHECK(errors.find(R"("llm_rerank/stage2":"四字两阶段 须为开或关")") != std::string::npos);
+    CHECK(errors.find(R"("recent_boost_filter/idx":"提升到第几位 须为数字")") != std::string::npos);
+    CHECK(errors.find(R"("bogus":"未知设置：bogus")") != std::string::npos);
+    CHECK(errors.find("freq_beta") == std::string::npos);
+    CHECK_EQ(slurp(dir / "suzu_settings.yaml"), before);
+
+    CHECK_EQ(settings::write_json(dir.string(), "{not json", &errors), SUZU_E_INVALID_ARGUMENT);
+    CHECK_EQ(settings::write_json((g_root / "no_such_dir").string(), "{}", &errors), SUZU_E_NOT_FOUND);
+}
+
+void test_settings_hook() {
+    g_case = "settings_hook";
+    std::string errors;
+    {
+        // 没有 custom.yaml：新建
+        fs::path dir = fresh_dir("hook_new");
+        CHECK_EQ(settings::write_json(dir.string(), R"({"llm_rerank/freq_beta": 2})", &errors), SUZU_OK);
+        CHECK_EQ(slurp(dir / "rime_ice.custom.yaml"), std::string("# 由 Suzu 设置页创建\npatch:\n  __patch: suzu_settings:/patch?\n"));
+    }
+    {
+        // 已经接入（缩进 4、不带问号）：不改
+        fs::path dir = fresh_dir("hook_ok");
+        const std::string text = "patch:\n    foo: 1\n    __patch: suzu_settings:/patch\n";
+        spit(dir / "rime_ice.custom.yaml", text);
+        CHECK_EQ(settings::write_json(dir.string(), R"({"llm_rerank/freq_beta": 2})", &errors), SUZU_OK);
+        CHECK_EQ(slurp(dir / "rime_ice.custom.yaml"), text);
+        CHECK(!fs::exists(dir / "rime_ice.custom.yaml.bak-before-settings"));
+    }
+    {
+        // patch 下的缩进是 4、文件末尾没有换行：按 4 缩进追加
+        fs::path dir = fresh_dir("hook_indent");
+        spit(dir / "rime_ice.custom.yaml", "# 注释\npatch:\n    foo: 1");
+        CHECK_EQ(settings::write_json(dir.string(), R"({"llm_rerank/freq_beta": 2})", &errors), SUZU_OK);
+        std::string t = slurp(dir / "rime_ice.custom.yaml");
+        CHECK(t.find("foo: 1\n\n    # Suzu") != std::string::npos);
+        CHECK(t.find("\n    __patch: suzu_settings:/patch?\n") != std::string::npos);
+    }
+    for (const char * manual : {"patch:\n  foo: 1\nother: 2\n",                  // patch 不是最后一个顶层键
+                                "patch:\n  __patch: [a, b]\n  foo: 1\n",         // patch 里已有别的 __patch
+                                "foo: 1\n"}) {                                   // 没有 patch
+        fs::path dir = fresh_dir("hook_manual");
+        spit(dir / "rime_ice.custom.yaml", manual);
+        CHECK_EQ(settings::write_json(dir.string(), R"({"llm_rerank/freq_beta": 2})", &errors), SUZU_E_VALIDATION);
+        CHECK(errors.find("\"__patch\":") != std::string::npos);
+        CHECK(!fs::exists(dir / "suzu_settings.yaml"));
+        CHECK_EQ(slurp(dir / "rime_ice.custom.yaml"), std::string(manual));
+    }
+}
+
+}  // namespace
+
+int main(int argc, char ** argv) {
+    if (argc < 2) {
+        std::fprintf(stderr, "usage: suzu_core_unit_tests <scratch-dir>\n");
+        return 2;
+    }
+    g_root = fs::u8path(argv[1]);
+    fs::remove_all(g_root);
+    fs::create_directories(g_root);
+
+    test_breaker_busy();
+    test_breaker_stall();
+    test_breaker_crashes();
+    test_breaker_build_and_switch();
+    test_json();
+    test_settings_describe_and_read();
+    test_settings_write();
+    test_settings_hook();
+
+    std::printf("%d checks, %d failed\n", g_checks, g_failed);
+    if (g_failed == 0) fs::remove_all(g_root);
+    return g_failed ? 1 : 0;
+}

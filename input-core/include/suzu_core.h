@@ -160,13 +160,14 @@ typedef enum SuzuAiState {
   SUZU_AI_NO_MODEL = 1,   /* 未配置模型、文件缺失或加载失败 */
   SUZU_AI_LOADING = 2,
   SUZU_AI_READY = 3,
-  SUZU_AI_TRIPPED = 4     /* 已熔断：停发模型请求，按纯 Rime 输入 */
+  SUZU_AI_TRIPPED = 4,    /* 已熔断：停发模型请求，按纯 Rime 输入，原因见 trip_reason */
+  SUZU_AI_BUSY = 5        /* 机器忙：暂停模型请求，模型仍在内存里，到 busy_until_unix_ms 后自动试探恢复 */
 } SuzuAiState;
 
 typedef enum SuzuTripReason {
   SUZU_TRIP_NONE = 0,
-  SUZU_TRIP_CRASHES = 1,  /* 连续多次未干净退出 */
-  SUZU_TRIP_TIMEOUTS = 2  /* 连续多次打分等到时限上限 */
+  SUZU_TRIP_CRASHES = 1,  /* AI 开着时连续多次未干净退出。手动恢复或换新构建才解除 */
+  SUZU_TRIP_STALLED = 2   /* 推理任务长时间没有进展，疑似卡死。任务退出后自动恢复，不退出则保持到进程结束 */
 } SuzuTripReason;
 
 typedef struct SuzuAiStatus {
@@ -176,6 +177,7 @@ typedef struct SuzuAiStatus {
   uint32_t consecutive_crashes;
   uint32_t consecutive_timeouts;
   int64_t tripped_at_unix_ms;     /* 熔断时刻，未熔断时为 0 */
+  int64_t busy_until_unix_ms;     /* state 为 SUZU_AI_BUSY 时暂停到何时，否则为 0 */
 } SuzuAiStatus;
 
 /* 调用方先用 SUZU_STRUCT_INIT 初始化 out。 */
@@ -329,8 +331,9 @@ SUZU_CORE_API SuzuStatus suzu_settings_describe_json(char **out_json);
 /* 当前取值 JSON：{"键": 值}，未写过的字段给默认值。 */
 SUZU_CORE_API SuzuStatus suzu_settings_read_json(const char *user_data_dir, char **out_json);
 
-/* 按 changes_json（{"键": 值}）校验并写入覆盖文件。校验失败返回 SUZU_E_VALIDATION，
- * out_errors_json 为 {"键": "原因"}，此时不写入任何字段。out_errors_json 可为 NULL。 */
+/* 按 changes_json（{"键": 值}）校验并写入覆盖文件，值为 null 表示删除该项覆盖，未出现的键保持原样。
+ * 校验失败返回 SUZU_E_VALIDATION，out_errors_json 为 {"键": "原因"}，此时不写入任何字段。
+ * out_errors_json 可为 NULL。 */
 SUZU_CORE_API SuzuStatus suzu_settings_write_json(const char *user_data_dir,
                                                   const char *changes_json,
                                                   char **out_errors_json);

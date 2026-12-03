@@ -31,7 +31,7 @@ endif()
 
 option(SUZU_INPUT_CORE_WITH_RIME "链接 librime 与 librime-lua" ON)
 option(SUZU_INPUT_CORE_WITH_AI   "链入进程内推理核心 core/runtime 与 Lua 模块 rime_llm（需要 WITH_RIME）" ON)
-option(SUZU_INPUT_CORE_TESTS     "构建 ABI 冒烟测试" ON)
+option(SUZU_INPUT_CORE_TESTS     "构建 ABI 冒烟测试、单元测试与熔断故障注入测试" ON)
 
 if(SUZU_INPUT_CORE_WITH_AI AND NOT SUZU_INPUT_CORE_WITH_RIME)
   message(FATAL_ERROR "SUZU_INPUT_CORE_WITH_AI 需要 SUZU_INPUT_CORE_WITH_RIME（Lua 符号来自 librime-lua）")
@@ -53,7 +53,13 @@ add_library(suzu_input_core SHARED
   src/c_api.cpp
   src/ctxlink_host.cpp
   src/rime_backend.cpp
-  src/snapshot_builder.cpp)
+  src/snapshot_builder.cpp
+  src/ai_breaker.cpp
+  src/event_queue.cpp
+  src/json_lite.cpp
+  src/settings.cpp)
+find_package(Threads REQUIRED)
+target_link_libraries(suzu_input_core PRIVATE Threads::Threads)
 target_include_directories(suzu_input_core
   PUBLIC  "${CMAKE_CURRENT_SOURCE_DIR}/include"
   PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -128,5 +134,35 @@ if(SUZU_INPUT_CORE_TESTS)
         set_target_properties(suzu_replay PROPERTIES BUILD_RPATH "${SUZU_RIME_LIB_DIR};${SUZU_RIME_LIB_DIR}/rime-plugins;${CMAKE_CURRENT_BINARY_DIR}")
       endif()
     endif()
+  endif()
+
+  # 熔断器、设置读写与 JSON 的单元测试：直接编译源文件，不经过动态库
+  add_executable(suzu_core_unit_tests
+    tests/core_unit_tests.cpp src/ai_breaker.cpp src/json_lite.cpp src/settings.cpp)
+  target_include_directories(suzu_core_unit_tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  add_test(NAME suzu_core_unit_tests
+    COMMAND suzu_core_unit_tests "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/unit")
+
+  if(SUZU_INPUT_CORE_WITH_AI AND NOT WIN32)
+    # 崩溃熔断的故障注入：经过 C ABI，在子进程里制造段错误、被杀与计划内退出
+    add_executable(suzu_breaker_crash_test tests/breaker_crash_test.c)
+    set_target_properties(suzu_breaker_crash_test PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
+    target_compile_options(suzu_breaker_crash_test PRIVATE -Wall -Wextra)
+    target_link_libraries(suzu_breaker_crash_test PRIVATE suzu_input_core)
+    if(APPLE)
+      set_target_properties(suzu_breaker_crash_test PROPERTIES BUILD_RPATH "${SUZU_RIME_LIB_DIR};${SUZU_RIME_LIB_DIR}/rime-plugins;${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
+    add_test(NAME suzu_breaker_crash_test
+      COMMAND suzu_breaker_crash_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/crash")
+    set_tests_properties(suzu_breaker_crash_test PROPERTIES SKIP_RETURN_CODE 77)
+
+    # 超时熔断接真实推理引擎。需要模型：环境变量 SUZU_TEST_MODEL、SUZU_TEST_VOCAB，没有时跳过
+    add_executable(suzu_breaker_engine_test tests/breaker_engine_test.cpp src/ai_breaker.cpp src/json_lite.cpp)
+    target_include_directories(suzu_breaker_engine_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(suzu_breaker_engine_test PRIVATE suzu_runtime)
+    add_test(NAME suzu_breaker_engine_test
+      COMMAND suzu_breaker_engine_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/engine")
+    set_tests_properties(suzu_breaker_engine_test PROPERTIES SKIP_RETURN_CODE 77)
   endif()
 endif()

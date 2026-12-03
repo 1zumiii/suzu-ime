@@ -218,14 +218,13 @@ void on_rime_notification(void * context_object, RimeSessionId session_id, const
         if (it != st->sessions.end()) session = it->second;
     }
 
-    SuzuEventCallback cb = st->core->event_callback;
-    void * ud = st->core->event_user_data;
-    if (cb) {
-        cb(ud, ev_type, session, detail);
+    if (st->core->events) {
+        st->core->events->post(ev_type, session, detail ? std::string(detail) : std::string());
     }
 }
 
 RimeTraits make_traits(const SuzuCore * core, const std::string & log_dir) {
+    static const char * kModulesWithLua[] = {"default", "lua", nullptr};
     RIME_STRUCT(RimeTraits, traits);
     traits.shared_data_dir = core->shared_data_dir.c_str();
     traits.user_data_dir = core->user_data_dir.c_str();
@@ -235,6 +234,9 @@ RimeTraits make_traits(const SuzuCore * core, const std::string & log_dir) {
         core->distribution_code_name.empty() ? "Suzu" : core->distribution_code_name.c_str();
     traits.distribution_version =
         core->distribution_version.empty() ? SUZU_CORE_VERSION_STRING : core->distribution_version.c_str();
+    if (RimeApi * api = rime(); api && RIME_API_AVAILABLE(api, find_module) && api->find_module("lua") != nullptr) {
+        traits.modules = kModulesWithLua;
+    }
     traits.min_log_level = 1;  // WARNING
     traits.log_dir = log_dir.c_str();
     return traits;
@@ -529,9 +531,6 @@ void rime_core_shutdown(RimeCoreState * state) {
         std::lock_guard<std::mutex> lock(state->sessions_mu);
         state->sessions.clear();
     }
-#if defined(SUZU_HAS_AI)
-    suzu::shared_engine().shutdown();
-#endif
 }
 
 SuzuStatus rime_core_deploy(RimeCoreState * state, bool full_check) {

@@ -1,4 +1,4 @@
-// SuzuCore 与 SuzuSession 的内部结构体定义，供 c_api.cpp、rime_backend.cpp（以及后续 T3 模块）共享。
+// SuzuCore 与 SuzuSession 的内部结构体定义，供 c_api.cpp、rime_backend.cpp 与 T3 模块共享。
 #pragma once
 
 #include <cstdint>
@@ -6,6 +6,8 @@
 #include <mutex>
 #include <string>
 
+#include "ai_breaker.h"
+#include "event_queue.h"
 #include "rime_backend.h"
 #include "snapshot_builder.h"
 #include "suzu_core.h"
@@ -22,6 +24,8 @@ struct SuzuCore {
     SuzuEventCallback event_callback = nullptr;
     void * event_user_data = nullptr;
 
+    std::unique_ptr<suzu::input::EventQueue> events;
+    std::unique_ptr<suzu::input::AiBreaker> breaker;
     suzu::input::RimeCoreStatePtr rime;
 };
 
