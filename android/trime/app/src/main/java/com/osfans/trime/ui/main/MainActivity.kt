@@ -45,7 +45,7 @@ import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.soundeffect.SoundEffectManager
 import com.osfans.trime.databinding.ActivityMainBinding
 import com.osfans.trime.suzu.AppUpdater
-import com.osfans.trime.suzu.LegacyPackageMigration
+import com.osfans.trime.suzu.migration.LegacyPackageMigration
 import com.osfans.trime.ui.common.SheetButton
 import com.osfans.trime.ui.common.mdi
 import com.osfans.trime.ui.common.settingsSheet

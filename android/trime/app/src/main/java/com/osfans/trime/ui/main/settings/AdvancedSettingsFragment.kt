@@ -19,7 +19,7 @@ import androidx.preference.SwitchPreferenceCompat
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.prefs.PreferenceDelegate
 import com.osfans.trime.data.prefs.PreferenceDelegateFragment
-import com.osfans.trime.suzu.SettingsDeploy
+import com.osfans.trime.suzu.settings.SettingsDeploy
 import com.osfans.trime.suzu.SuzuFeatures
 import com.osfans.trime.ui.main.MainViewModel
 import com.osfans.trime.util.addCategory

@@ -17,7 +17,7 @@ import com.osfans.trime.data.theme.ThemeScope
 import com.osfans.trime.ime.bar.ui.ToolButton
 import com.osfans.trime.ime.keyboard.KeyCommand
 import com.osfans.trime.ime.keyboard.KeyState
-import com.osfans.trime.suzu.ModuleStatusActivity
+import com.osfans.trime.suzu.settings.ModuleStatusActivity
 import com.osfans.trime.suzu.SuzuFeatures
 import com.osfans.trime.suzu.kbd.KeyboardActions
 import com.osfans.trime.suzu.kbd.SchemaSwitch

@@ -3,8 +3,13 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-package com.osfans.trime.suzu
+package com.osfans.trime.suzu.settings
 
+import com.osfans.trime.suzu.dict.PackInstaller
+import com.osfans.trime.suzu.AiDaemonLauncher
+import com.osfans.trime.suzu.SuzuAssets
+import com.osfans.trime.suzu.dict.DictPacks
+import com.osfans.trime.suzu.migration.SuzuMigration
 import android.app.Activity
 import android.content.res.Configuration
 import android.graphics.Color

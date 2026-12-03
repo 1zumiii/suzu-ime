@@ -2,6 +2,7 @@
 
 package com.osfans.trime.suzu
 
+import com.osfans.trime.suzu.dict.DictCatalog
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 

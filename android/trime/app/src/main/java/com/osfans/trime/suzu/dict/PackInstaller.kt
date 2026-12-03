@@ -3,8 +3,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-package com.osfans.trime.suzu
+package com.osfans.trime.suzu.dict
 
+import com.osfans.trime.suzu.RemoteFile
+import com.osfans.trime.suzu.SuzuAssets
 import com.osfans.trime.R
 import com.osfans.trime.core.RimeApi
 import com.osfans.trime.data.base.DataManager

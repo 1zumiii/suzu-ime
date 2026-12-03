@@ -1,4 +1,4 @@
-package com.osfans.trime.suzu
+package com.osfans.trime.suzu.migration
 
 import android.content.Context
 import android.content.pm.PackageManager

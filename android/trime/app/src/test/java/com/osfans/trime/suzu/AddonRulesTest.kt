@@ -4,6 +4,7 @@
 
 package com.osfans.trime.suzu
 
+import com.osfans.trime.suzu.dict.AddonRules
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldNotContain

@@ -1,5 +1,7 @@
-package com.osfans.trime.suzu
+package com.osfans.trime.suzu.migration
 
+import com.osfans.trime.suzu.AiDaemonLauncher
+import com.osfans.trime.suzu.dict.ProgressDialog
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts

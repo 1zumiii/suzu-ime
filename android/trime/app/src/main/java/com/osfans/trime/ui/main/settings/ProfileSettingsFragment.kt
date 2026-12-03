@@ -14,8 +14,8 @@ import com.google.android.material.checkbox.MaterialCheckBox
 import com.osfans.trime.R
 import com.osfans.trime.data.base.DataManager
 import com.osfans.trime.data.prefs.SettingsBackup
-import com.osfans.trime.suzu.LegacyPackageMigration
-import com.osfans.trime.suzu.RimeMigrationArchive
+import com.osfans.trime.suzu.migration.LegacyPackageMigration
+import com.osfans.trime.suzu.migration.RimeMigrationArchive
 import com.osfans.trime.ui.common.PaddingPreferenceFragment
 import com.osfans.trime.ui.common.SheetButton
 import com.osfans.trime.ui.common.mdiIcon

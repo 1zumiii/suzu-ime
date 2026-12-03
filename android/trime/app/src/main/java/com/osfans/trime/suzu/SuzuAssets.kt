@@ -5,6 +5,7 @@
 
 package com.osfans.trime.suzu
 
+import com.osfans.trime.suzu.dict.DictCatalog
 import androidx.annotation.StringRes
 import android.content.Context
 import android.content.Intent

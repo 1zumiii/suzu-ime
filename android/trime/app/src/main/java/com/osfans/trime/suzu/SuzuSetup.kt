@@ -5,6 +5,9 @@
 
 package com.osfans.trime.suzu
 
+import com.osfans.trime.suzu.dict.DictCatalog
+import com.osfans.trime.suzu.dict.DictPacks
+import com.osfans.trime.suzu.migration.SuzuMigration
 import timber.log.Timber
 
 /** Rime 准备好之后、开始部署之前的步骤：迁移旧数据，确保启用了一个词库包。出错只记日志，不挡住 Rime 启动 */

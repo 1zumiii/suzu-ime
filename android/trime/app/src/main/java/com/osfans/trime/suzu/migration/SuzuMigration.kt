@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-package com.osfans.trime.suzu
+package com.osfans.trime.suzu.migration
 
+import com.osfans.trime.suzu.dict.DictPacks
 import com.osfans.trime.R
 import com.osfans.trime.core.Rime
 import com.osfans.trime.data.base.DataManager

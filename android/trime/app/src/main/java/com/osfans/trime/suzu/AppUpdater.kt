@@ -5,6 +5,7 @@
 
 package com.osfans.trime.suzu
 
+import com.osfans.trime.suzu.dict.ProgressDialog
 import android.app.Activity
 import android.content.Context
 import android.content.Intent

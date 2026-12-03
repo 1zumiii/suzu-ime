@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-package com.osfans.trime.suzu
+package com.osfans.trime.suzu.settings
 
 import com.osfans.trime.R
 import android.os.Bundle

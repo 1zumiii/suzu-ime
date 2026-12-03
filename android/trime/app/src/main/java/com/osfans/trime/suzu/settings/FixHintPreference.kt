@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-package com.osfans.trime.suzu
+package com.osfans.trime.suzu.settings
 
+import com.osfans.trime.suzu.SuzuFeatures
 import android.content.Context
 import android.view.View
 import android.widget.ImageView
