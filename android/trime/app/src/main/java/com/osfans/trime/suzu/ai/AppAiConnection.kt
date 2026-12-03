@@ -20,59 +20,75 @@ import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import com.osfans.trime.data.base.DataManager
+import com.osfans.trime.suzu.SuzuFeatures
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** 绑定和生命周期回调均在主线程处理。每次 Binder 连接独占一次探测任务。 */
-object AppAiConnection {
-    private const val BEAT_MS = 3000L
-    private const val GRACE_MS = 10_000L
-    private const val STALL_MS = 15_000L
-    private val scope = MainScope()
+internal object AppAiConnection : AppAiConnectionManager() {
     private val clientLoaded by lazy { runCatching { System.loadLibrary("rime_llm") }.isSuccess }
+
+    override suspend fun probe(pid: Int): ProbeResult = withContext(Dispatchers.IO) {
+        val owner = PortProbe.owner(DataManager.userDataDir)
+        val timeouts = if (owner?.host == "app" && owner.pid == pid && clientLoaded) nativeTimeoutStreak(owner.token) else 0
+        ProbeResult(owner, timeouts)
+    }
+
+    override fun killProcess(pid: Int) = Process.killProcess(pid)
+
+    @JvmStatic
+    private external fun nativeTimeoutStreak(token: String): Int
+}
+
+/** 绑定、生命周期回调和恢复决策均在主线程处理。 */
+internal abstract class AppAiConnectionManager {
+    protected data class ProbeResult(val owner: PortProbe.Owner?, val timeouts: Int = 0)
+
+    protected abstract suspend fun probe(pid: Int): ProbeResult
+
+    protected abstract fun killProcess(pid: Int)
+
+    private val scope = MainScope()
     private var binding: Binding? = null
     var readyPid = 0
         private set
     var problem: String? = null
         private set
 
-    /** 键盘是否弹出（输入法服务在 onStartInputView / onFinishInputView 里设置） */
-    @Volatile
     var inputVisible = false
+        set(visible) {
+            if (field == visible) return
+            field = visible
+            updateMonitoring()
+        }
 
-    private var boundAt = 0L
-    private var lastReadyAt = 0L
-    private var lastKickAt = 0L
+    var switchingProbe = false
+        set(active) {
+            if (field == active) return
+            field = active
+            updateMonitoring()
+        }
 
-    /**
-     * 键盘弹出时发现绑定着却一直离线（进程死后系统按退避间隔慢慢重启，最长可达十几分钟）：
-     * 解绑再绑定，跳过系统的重启退避，立即重建推理进程。离线不足 [STALL_MS] 或刚重绑过的不处理
-     */
-    fun kickIfStalled(context: Context, backend: AiBackend) {
-        if (binding == null || readyPid > 0 || problem != null) return
-        val now = SystemClock.uptimeMillis()
-        val offlineSince = maxOf(boundAt, lastReadyAt)
-        if (now - offlineSince < STALL_MS || now - lastKickAt < STALL_MS) return
-        lastKickAt = now
-        val app = context.applicationContext
-        AiEvents.append(app, "kick: offline ${(now - offlineSince) / 1000}s, rebind")
-        unbind()
-        bind(app, backend)
+    val isPreparing: Boolean
+        get() = binding?.isPreparing == true
+
+    fun updateMonitoring() {
+        binding?.updateMonitoring()
     }
-
-    @JvmStatic
-    private external fun nativeTimeoutStreak(token: String): Int
 
     fun isBound() = binding != null
 
-    fun bind(context: Context, backend: AiBackend): Boolean {
+    fun bind(context: Context, backend: AiBackend) = bind(context, backend, STALL_MS)
+
+    private fun bind(context: Context, backend: AiBackend, retryDelayMs: Long): Boolean {
         if (binding != null) return true
         val app = context.applicationContext
-        val next = Binding(app, backend)
+        val next = Binding(app, backend, retryDelayMs)
         val intent = Intent(app, AppAiService::class.java)
             .putExtra(AppAiService.EXTRA_RIME_DIR, DataManager.userDataDir.absolutePath)
             .putExtra(AppAiService.EXTRA_BOOSTED, backend == AiBackend.APP_SERVICE_BOOSTED)
@@ -80,9 +96,10 @@ object AppAiConnection {
             (if (backend == AiBackend.APP_SERVICE_BOOSTED) Context.BIND_IMPORTANT else 0)
         problem = null
         binding = next
-        boundAt = SystemClock.uptimeMillis()
         val ok = runCatching { app.bindService(intent, next, flags) }.getOrDefault(false)
-        if (!ok) {
+        if (ok) {
+            next.updateMonitoring()
+        } else {
             unbind()
             problem = appContext.getString(R.string.suzu_ai_bind_retry)
         }
@@ -98,35 +115,88 @@ object AppAiConnection {
         AiEvents.append(old.app, "unbind")
     }
 
-    private class Binding(val app: Context, val backend: AiBackend) : ServiceConnection {
+    private inner class Binding(
+        val app: Context,
+        val backend: AiBackend,
+        private var retryDelayMs: Long,
+    ) : ServiceConnection {
+        private val power = app.getSystemService(Context.POWER_SERVICE) as PowerManager
         private var binder: IBinder? = null
+        private var servingPid = 0
+        private var failed = false
+        private var invalidated = false
         private var watch: Job? = null
+        private var unreadyForegroundMs = 0L
+        private var unreadySince: Long? = null
 
-        fun disconnect() {
+        private fun stopMonitoring() {
+            unreadySince?.let { unreadyForegroundMs += SystemClock.uptimeMillis() - it }
+            unreadySince = null
             watch?.cancel()
             watch = null
+        }
+
+        private fun resetRecoveryWindow() {
+            unreadyForegroundMs = 0L
+            unreadySince = null
+        }
+
+        val isPreparing: Boolean
+            get() = binding === this && !failed && binder?.isBinderAlive == true && servingPid == 0
+
+        private fun canMonitor(): Boolean {
+            if (binding !== this || failed) return false
+            if (switchingProbe) return true
+            return inputVisible && power.isInteractive && SuzuFeatures.aiMaster
+        }
+
+        fun updateMonitoring() {
+            if (!canMonitor()) {
+                stopMonitoring()
+            } else if (watch?.isActive != true) {
+                watch = scope.launch { monitor() }
+            }
+        }
+
+        fun disconnect() {
+            stopMonitoring()
+            resetRecoveryWindow()
             binder = null
+            servingPid = 0
+            failed = false
+            invalidated = false
             readyPid = 0
             problem = null
+        }
+
+        private fun fail(message: String) {
+            failed = true
+            stopMonitoring()
+            readyPid = 0
+            problem = message
         }
 
         override fun onServiceConnected(name: ComponentName, service: IBinder) {
             if (binding !== this) return
             disconnect()
             binder = service
+            updateMonitoring()
             AiEvents.append(app, "connected")
             val replies = Messenger(Handler(Looper.getMainLooper()) { msg ->
-                if (binding === this && binder === service) {
+                if (binding === this && binder === service && !failed) {
                     if ((msg.arg2 == 1) != (backend == AiBackend.APP_SERVICE_BOOSTED)) {
-                        problem = appContext.getString(R.string.suzu_ai_priority_stale)
+                        fail(appContext.getString(R.string.suzu_ai_priority_stale))
                         return@Handler true
                     }
                     when (msg.what) {
-                        AppAiService.SERVING -> if (watch == null) monitor(service, msg.arg1)
+                        AppAiService.SERVING -> if (servingPid != msg.arg1) {
+                            servingPid = msg.arg1
+                            stopMonitoring()
+                            resetRecoveryWindow()
+                            updateMonitoring()
+                        }
                         AppAiService.FAILED -> {
-                            watch?.cancel()
-                            readyPid = 0
-                            problem = msg.data.getString("error")
+                            fail(msg.data.getString("error") ?: appContext.getString(R.string.suzu_ai_connect_retry))
                         }
                     }
                 }
@@ -134,19 +204,21 @@ object AppAiConnection {
             })
             val subscribe = Message.obtain(null, AppAiService.SUBSCRIBE).apply { replyTo = replies }
             runCatching { Messenger(service).send(subscribe) }
-                .onFailure { problem = appContext.getString(R.string.suzu_ai_connect_retry) }
+                .onFailure { fail(appContext.getString(R.string.suzu_ai_connect_retry)) }
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
             if (binding !== this) return
             disconnect()
             AiEvents.append(app, "disconnected (process died)")
+            updateMonitoring()
         }
 
         override fun onBindingDied(name: ComponentName) {
             if (binding !== this) return
-            unbind()
-            bind(app, backend)
+            disconnect()
+            invalidated = true
+            updateMonitoring()
         }
 
         override fun onNullBinding(name: ComponentName) {
@@ -155,48 +227,73 @@ object AppAiConnection {
             problem = appContext.getString(R.string.suzu_ai_bind_refused)
         }
 
-        private fun monitor(service: IBinder, pid: Int) {
-            var graceUntil = SystemClock.uptimeMillis() + GRACE_MS
-            val power = app.getSystemService(Context.POWER_SERVICE) as PowerManager
-            watch = scope.launch {
-                var failures = 0
-                var paused = false
-                while (binding === this@Binding && binder === service) {
-                    // 息屏或键盘收起时不探测：这时系统可能冻结推理进程，探测不到不代表卡死。
-                    // 以前照常计数，息屏一会儿就被当成卡死杀掉，系统又按退避间隔越拖越久才重启
-                    if (!inputVisible || !power.isInteractive) {
-                        paused = true
-                        failures = 0
-                        delay(BEAT_MS)
-                        continue
-                    }
-                    if (paused) {
-                        // 刚亮屏或弹出键盘，进程可能还在解冻，重新给一段宽限
-                        paused = false
-                        graceUntil = maxOf(graceUntil, SystemClock.uptimeMillis() + GRACE_MS)
-                    }
-                    val (owner, timeouts) = withContext(Dispatchers.IO) {
-                        val peer = PortProbe.owner(DataManager.userDataDir)
-                        val streak = if (peer?.host == "app" && peer.pid == pid && clientLoaded)
-                            nativeTimeoutStreak(peer.token) else 0
-                        peer to streak
-                    }
-                    if (binding !== this@Binding || binder !== service || !service.isBinderAlive) return@launch
-                    val ours = owner?.host == "app" && owner.pid == pid
-                    readyPid = if (ours) pid else 0
-                    if (ours) lastReadyAt = SystemClock.uptimeMillis()
-                    problem = if (owner != null && !ours) appContext.getString(R.string.suzu_ai_port_other) else null
-                    if (SystemClock.uptimeMillis() >= graceUntil) {
-                        failures = if (owner == null) failures + 1 else 0
-                        if (failures >= 3 || timeouts >= 3) {
-                            AiEvents.append(app, "watchdog kill pid=$pid probes=$failures timeouts=$timeouts")
-                            Process.killProcess(pid)
-                            return@launch
-                        }
-                    }
-                    delay(BEAT_MS)
-                }
+        private suspend fun monitor() {
+            val service = binder
+            val pid = servingPid
+            while (canMonitor()) {
+                val result = if (pid > 0 && service?.isBinderAlive == true) probe(pid) else null
+                currentCoroutineContext().ensureActive()
+                if (binding !== this || binder !== service || servingPid != pid) return
+                if (!canMonitor()) break
+                val liveBinder = service?.isBinderAlive == true
+                if (observe(pid, result?.takeIf { liveBinder }, preparing = liveBinder && pid == 0)) return
+                delay(if (switchingProbe) SWITCH_BEAT_MS else BEAT_MS)
             }
+            stopMonitoring()
         }
+
+        /** 返回 true 表示已触发恢复，当前探测任务可以退出。 */
+        private fun observe(pid: Int, result: ProbeResult?, preparing: Boolean): Boolean {
+            val owner = result?.owner
+            val ours = owner?.host == "app" && owner.pid == pid
+            val timeouts = result?.timeouts ?: 0
+            readyPid = if (ours) pid else 0
+            problem = if (owner != null && !ours) appContext.getString(R.string.suzu_ai_port_other) else null
+
+            if (problem != null || (ours && timeouts < 3)) {
+                resetRecoveryWindow()
+                if (ours) retryDelayMs = STALL_MS
+                return false
+            }
+
+            if (!SuzuFeatures.aiMaster || AiBackends.switching || switchingProbe) {
+                resetRecoveryWindow()
+                return false
+            }
+
+            val now = SystemClock.uptimeMillis()
+            val since = unreadySince ?: now.also { unreadySince = it }
+            val unreadyMs = unreadyForegroundMs + now - since
+            val waitMs = when {
+                preparing -> PREPARATION_MS
+                ours && retryDelayMs == STALL_MS -> GRACE_MS
+                else -> retryDelayMs
+            }
+            val canReplaceInvalidBinding = invalidated && retryDelayMs == STALL_MS
+            if (!canReplaceInvalidBinding && unreadyMs < waitMs) return false
+
+            val nextDelayMs = (retryDelayMs * 2).coerceAtMost(MAX_RETRY_MS)
+            if (ours) {
+                retryDelayMs = nextDelayMs
+                resetRecoveryWindow()
+                AiEvents.append(app, "watchdog kill pid=$pid timeouts=$timeouts")
+                killProcess(pid)
+            } else {
+                AiEvents.append(app, "rebind: unready in foreground ${unreadyMs / 1000}s invalidated=$invalidated")
+                unbind()
+                bind(app, backend, nextDelayMs)
+            }
+            return true
+        }
+    }
+
+    private companion object {
+        const val BEAT_MS = 3000L
+        const val SWITCH_BEAT_MS = 300L
+        const val GRACE_MS = 10_000L
+        const val STALL_MS = 15_000L
+        const val MAX_RETRY_MS = 60_000L
+        // Binder 连接后，推理进程要先复制模型与词表，再通知 SERVING。
+        const val PREPARATION_MS = 120_000L
     }
 }

@@ -53,7 +53,6 @@ import com.osfans.trime.suzu.SuzuAppContext
 import com.osfans.trime.suzu.SuzuFeatures
 import com.osfans.trime.suzu.SuzuFix
 import com.osfans.trime.suzu.ai.AiBackends
-import com.osfans.trime.suzu.ai.AppAiConnection
 import com.osfans.trime.suzu.kbd.Clock
 import com.osfans.trime.suzu.kbd.BuiltinThemes
 import com.osfans.trime.suzu.kbd.ThemeSelector
@@ -141,8 +140,14 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
         object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 when (intent?.action) {
-                    Intent.ACTION_SCREEN_OFF -> enqueueRuntimeOptions { setRuntimeOption("screen_off", true) }
-                    Intent.ACTION_SCREEN_ON -> enqueueRuntimeOptions { setRuntimeOption("screen_off", false) }
+                    Intent.ACTION_SCREEN_OFF -> {
+                        AiBackends.onScreenStateChanged(this@TrimeInputMethodService, screenOn = false)
+                        enqueueRuntimeOptions { setRuntimeOption("screen_off", true) }
+                    }
+                    Intent.ACTION_SCREEN_ON -> {
+                        AiBackends.onScreenStateChanged(this@TrimeInputMethodService, screenOn = true)
+                        enqueueRuntimeOptions { setRuntimeOption("screen_off", false) }
+                    }
                 }
             }
         }
@@ -419,7 +424,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
         attribute: EditorInfo,
         restarting: Boolean,
     ) {
-        AppAiConnection.inputVisible = true
+        AiBackends.onInputVisibilityChanged(this, visible = true)
         Timber.d("onStartInputView: restarting=$restarting")
         InputFeedbackManager.startInput()
         enqueueRuntimeOptions {
@@ -442,7 +447,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
-        AppAiConnection.inputVisible = false
+        AiBackends.onInputVisibilityChanged(this, visible = false)
         Timber.d("onFinishInputView: finishingInput=$finishingInput")
         keyboardCore.finishInputView()
         SuzuAppContext.clear()

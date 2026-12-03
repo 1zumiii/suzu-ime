@@ -64,6 +64,7 @@ class AiStatusButton(
     // 守护进程离线时，点一下 = 经 Shizuku 启动它；启动期间显示"启动中"
     private var offlineNow = false
     private var startingUntil = 0L
+    private var appWaitingSince: Long? = null
 
     // 开着但模型已卸载（待机）：点一下 = 立即加载，而不是关掉
     private var standbyNow = false
@@ -141,6 +142,12 @@ class AiStatusButton(
         visibility = VISIBLE
     }
 
+    // 黄色过渡状态闪烁
+    private fun blink() {
+        blinkOn = !blinkOn
+        alpha = if (blinkOn) 1f else 0.35f
+    }
+
     /**
      * 启动推理服务。Shizuku 方案经 Shizuku 拉起守护进程；应用内方案绑定推理服务，绑着却离线就让它重建。
      * userInitiated = 用户点的（可以弹授权/提示）；否则是静默的自动重试。
@@ -149,11 +156,8 @@ class AiStatusButton(
         if (AiBackends.locked || AiBackends.switching) return
         val backend = AiBackends.current(context)
         if (backend.isAppService) {
-            startingUntil = SystemClock.uptimeMillis() + START_MS
-            show(YELLOW, context.getString(R.string.suzu_ai_starting), "◐ AI")
-            if (userInitiated) pop()
-            handler.removeCallbacks(tick)
-            handler.postDelayed(tick, FAST_MS)
+            appWaitingSince = null
+            beginStartup(userInitiated)
             AiDaemonLauncher.info("启动应用内推理服务：userInitiated=$userInitiated")
             if (userInitiated && !AiBackends.legacyShell) {
                 // 点按徽标是重启服务：成功时徽标变绿即可，只在失败时提示原因
@@ -177,11 +181,7 @@ class AiStatusButton(
                     AiDaemonLauncher.requestPermission { startDaemon(true) }   // 弹出 Shizuku 的授权请求
                 }
             AiDaemonLauncher.Availability.READY -> {
-                startingUntil = SystemClock.uptimeMillis() + START_MS
-                show(YELLOW, context.getString(R.string.suzu_ai_starting), "◐ AI")
-                if (userInitiated) pop()
-                handler.removeCallbacks(tick)
-                handler.postDelayed(tick, FAST_MS)
+                beginStartup(userInitiated)
                 AiDaemonLauncher.start(context) { r ->
                     if (r is AiDaemonLauncher.Result.Failed) {
                         startingUntil = 0
@@ -190,6 +190,14 @@ class AiStatusButton(
                 }
             }
         }
+    }
+
+    private fun beginStartup(userInitiated: Boolean) {
+        startingUntil = SystemClock.uptimeMillis() + START_MS
+        show(YELLOW, context.getString(R.string.suzu_ai_starting), "◐ AI")
+        if (userInitiated) pop()
+        handler.removeCallbacks(tick)
+        handler.postDelayed(tick, FAST_MS)
     }
 
     // 完成：弹一下并轻震一下确认；不弹提示（徽标颜色已经说明了状态）。超时放弃等待时安静收尾
@@ -205,24 +213,29 @@ class AiStatusButton(
     private fun refresh() {
         // 设置页关闭了 AI 重排：不显示徽标，也不自动启动 AI 服务
         if (!SuzuFeatures.aiMaster) {
+            alpha = 1f
             visibility = GONE
             return
         }
         if (AiBackends.locked) {
+            alpha = 1f
             visibility = GONE
             return
         }
         if (AiBackends.switching) {
             offlineNow = true
+            alpha = 1f
             show(YELLOW, context.getString(R.string.suzu_ai_switching), "◐ AI")
             return
         }
         val f = DataManager.userDataDir.resolve("ai_status.json")
         val backend = AiBackends.current(context)
+        val appService = backend.isAppService && !AiBackends.legacyShell
         // 从没部署过守护进程：Shizuku 方案只有 Shizuku 在运行时才显示（红色，点一下就能启动）；否则隐藏
         if (!f.exists() && backend == AiBackend.SHIZUKU &&
             AiDaemonLauncher.availability() == AiDaemonLauncher.Availability.SHIZUKU_NOT_RUNNING
         ) {
+            alpha = 1f
             visibility = GONE
             return
         }
@@ -237,25 +250,28 @@ class AiStatusButton(
         // 守护进程退出时最后写一份 state=stopped：时间戳虽新，进程已经不在，按离线处理
         val stopped = j?.optString("state") == "stopped"
         // 应用内推理暂由旧版守护进程代管（[AiBackends.legacyShell]）时，按旧守护进程的状态显示
-        val sameHost = if (backend.isAppService && !AiBackends.legacyShell) {
+        val sameHost = if (appService) {
             AppAiConnection.readyPid > 0 && j?.optString("host") == "app" && j.optInt("pid") == AppAiConnection.readyPid
         } else j?.optString("host") != "app"
         val fresh = j != null && age <= STALE_S && !stopped && sameHost
+        if (fresh || !appService) appWaitingSince = null
+        if (fresh) startingUntil = 0L
         val enabled = j?.optBoolean("enabled", true) ?: true
         val loaded = j?.optBoolean("model_loaded") ?: false
         val loading = j?.optJSONObject("engine")?.optString("state") == "loading"
-        standbyNow = fresh && enabled && !loaded && !loading && j?.optString("role") != "supervisor"
+        standbyNow = fresh && enabled && !loaded && !loading && j.optString("role") != "supervisor"
 
-        // 点击之后：状态文件还没追上之前，显示"进行中"，追上了就收尾；超时则放弃等待，按真实状态显示
+        offlineNow = !fresh
+        // 点击之后：状态文件还没追上之前，显示"进行中"，追上了就收尾；超时或掉线则放弃等待，按真实状态显示
         pendingTarget?.let { target ->
             val done = fresh && enabled == target && (!target || loaded)
             when {
+                !fresh -> finishPending(quiet = true)
                 done -> finishPending()
                 SystemClock.uptimeMillis() > pendingUntil -> finishPending(quiet = true)
                 else -> {
                     if (target) {
-                        blinkOn = !blinkOn
-                        alpha = if (blinkOn) 1f else 0.35f          // 加载中：闪烁
+                        blink()
                         show(YELLOW, context.getString(R.string.suzu_ai_loading), "◐ AI")
                     } else {
                         show(GRAY, context.getString(R.string.suzu_ai_closing), "○ AI")
@@ -265,34 +281,46 @@ class AiStatusButton(
             }
         }
 
-        offlineNow = !fresh
-        if (!fresh && backend.isAppService && AppAiConnection.problem != null) {
-            alpha = 1f
-            show(RED, AppAiConnection.problem!!)
-            return
-        }
         if (!fresh) {
             val now = SystemClock.uptimeMillis()
-            if (now < startingUntil) {                    // 刚经 Shizuku 启动，等它写出第一份状态
-                blinkOn = !blinkOn
-                alpha = if (blinkOn) 1f else 0.35f
-                show(YELLOW, context.getString(R.string.suzu_ai_starting), "◐ AI")
-                return
-            }
-            // 键盘弹出时发现守护进程不在：每分钟最多自动经 Shizuku 拉起一次（授权过的情况下）。
-            // 应用内方案没绑定时补绑；绑定着却离线太久时重绑，不等系统越拖越久的重启退避
-            if (backend.isAppService) {
-                if (!AppAiConnection.isBound()) startDaemon(userInitiated = false)
-                else if (!AiBackends.switching) AppAiConnection.kickIfStalled(context, backend)
-            } else if (System.currentTimeMillis() - AiDaemonLauncher.lastAttemptMs > AUTO_RETRY_MS &&
+            // Shizuku 已授权时每分钟最多试一次。应用内方案由连接管理器恢复。
+            if (!backend.isAppService && now >= startingUntil &&
+                System.currentTimeMillis() - AiDaemonLauncher.lastAttemptMs > AUTO_RETRY_MS &&
                 AiDaemonLauncher.availability() == AiDaemonLauncher.Availability.READY
             ) {
                 startDaemon(userInitiated = false)
             }
-        } else {
-            alpha = 1f
+            if (backend.isAppService) {
+                AppAiConnection.problem?.let {
+                    appWaitingSince = null
+                    alpha = 1f
+                    show(RED, it)
+                    return
+                }
+            }
+            if (appService && AppAiConnection.isBound()) {
+                if (AppAiConnection.isPreparing) {
+                    appWaitingSince = null
+                    blink()
+                    show(YELLOW, context.getString(R.string.suzu_ai_starting), "◐ AI")
+                    return
+                }
+                // Android 会在保留绑定的情况下重建服务，等新进程写出状态文件。
+                val since = appWaitingSince ?: now.also { appWaitingSince = it }
+                if (now - since < START_MS) {
+                    val status = if (j?.optString("host") == "app") R.string.suzu_ai_restarting else R.string.suzu_ai_starting
+                    blink()
+                    show(YELLOW, context.getString(status), "◐ AI")
+                    return
+                }
+            } else if (now < startingUntil) {
+                blink()
+                show(YELLOW, context.getString(R.string.suzu_ai_starting), "◐ AI")
+                return
+            }
         }
 
+        alpha = 1f
         // 长按详情用 Toast 显示：第一行是状态，第二行只在需要用户操作时写怎么做。
         // 内存、耗时、重启次数等诊断数字不放这里，见“功能状态”页
         val model = j?.optJSONObject("model")
@@ -306,13 +334,12 @@ class AiStatusButton(
                     context.getString(if (stopped) R.string.suzu_ai_stopped else R.string.suzu_ai_offline) + "\n" +
                         context.getString(if (backend.isAppService) R.string.suzu_ai_tap_restart_app else R.string.suzu_ai_tap_start_shizuku),
                 )
-            j!!.optString("role") == "supervisor" ->
-                show(YELLOW, context.getString(R.string.suzu_ai_restarting))
+            j.optString("role") == "supervisor" ->
+                show(YELLOW, context.getString(R.string.suzu_ai_restarting), "◐ AI")
             loaded ->
                 show(GREEN, context.getString(R.string.suzu_ai_online, modelName))
             loading -> {
-                blinkOn = !blinkOn
-                alpha = if (blinkOn) 1f else 0.35f
+                blink()
                 show(YELLOW, context.getString(R.string.suzu_ai_loading), "◐ AI")
             }
             else ->

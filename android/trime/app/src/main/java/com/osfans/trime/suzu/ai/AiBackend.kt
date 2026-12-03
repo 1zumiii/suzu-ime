@@ -15,6 +15,7 @@ import com.osfans.trime.data.base.DataManager
 import com.osfans.trime.suzu.AiDaemonLauncher
 import com.osfans.trime.suzu.SuzuAsset
 import com.osfans.trime.suzu.SuzuAssets
+import com.osfans.trime.suzu.SuzuFeatures
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -96,6 +97,22 @@ object AiBackends {
         if (current(app).isAppService && !switching) attach(app)
     }
 
+    fun onInputVisibilityChanged(context: Context, visible: Boolean) {
+        AppAiConnection.inputVisible = visible
+        if (visible) attachIfNeeded(context)
+    }
+
+    fun onScreenStateChanged(context: Context, screenOn: Boolean) {
+        AppAiConnection.updateMonitoring()
+        if (screenOn && AppAiConnection.inputVisible) attachIfNeeded(context)
+    }
+
+    private fun attachIfNeeded(context: Context) {
+        if (imeActive && SuzuFeatures.aiMaster && current(context).isAppService && AppAiConnection.problem == null) {
+            attach(context)
+        }
+    }
+
     /**
      * 绑定应用内推理服务。先看端口：旧版 Shizuku 守护进程占着时，Shizuku 可用就先停掉它；
      * 不可用就记为 [legacyShell]，暂不绑定，下次打开键盘或点 AI 徽标时再看。
@@ -123,6 +140,7 @@ object AiBackends {
 
     fun onImeDestroy() {
         imeActive = false
+        AppAiConnection.inputVisible = false
         AppAiConnection.unbind()
     }
 
@@ -182,18 +200,23 @@ object AiBackends {
             if (start is AiDaemonLauncher.Result.Failed) return start.reason
         }
 
-        return withTimeoutOrNull(15_000) {
-            while (true) {
-                if (target.isAppService) {
-                    if (!imeActive) return@withTimeoutOrNull app.getString(R.string.suzu_ai_saved_wait_ime, target.title)
-                    // 等待期间输入法可能已销毁又重新创建。
-                    if (!AppAiConnection.isBound() && AppAiConnection.problem == null) AppAiConnection.bind(app, target)
-                    AppAiConnection.problem?.let { return@withTimeoutOrNull it }
-                    if (AppAiConnection.readyPid > 0) break
-                } else if (withContext(Dispatchers.IO) { PortProbe.owner(DataManager.userDataDir)?.host == "shell" }) break
-                delay(200)
-            }
-            if (old == target) app.getString(R.string.suzu_ai_restarted) else app.getString(R.string.suzu_ai_switched, target.title)
-        } ?: app.getString(R.string.suzu_ai_saved_unconfirmed, target.title)
+        if (target.isAppService) AppAiConnection.switchingProbe = true
+        return try {
+            withTimeoutOrNull(15_000) {
+                while (true) {
+                    if (target.isAppService) {
+                        if (!imeActive) return@withTimeoutOrNull app.getString(R.string.suzu_ai_saved_wait_ime, target.title)
+                        // 等待期间输入法可能已销毁又重新创建。
+                        if (!AppAiConnection.isBound() && AppAiConnection.problem == null) AppAiConnection.bind(app, target)
+                        AppAiConnection.problem?.let { return@withTimeoutOrNull it }
+                        if (AppAiConnection.readyPid > 0) break
+                    } else if (withContext(Dispatchers.IO) { PortProbe.owner(DataManager.userDataDir)?.host == "shell" }) break
+                    delay(200)
+                }
+                if (old == target) app.getString(R.string.suzu_ai_restarted) else app.getString(R.string.suzu_ai_switched, target.title)
+            } ?: app.getString(R.string.suzu_ai_saved_unconfirmed, target.title)
+        } finally {
+            if (target.isAppService) AppAiConnection.switchingProbe = false
+        }
     }
 }

@@ -151,6 +151,7 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
             return
         }
         SuzuFeatures.aiMaster = on
+        AppAiConnection.updateMonitoring()
         if (!on) SuzuFeatures.saveAiChoice(false)
         when (st.block) {
             null -> {
