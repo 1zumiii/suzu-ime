@@ -44,7 +44,7 @@ enum CoreBridge {
 final class CoreHandle: @unchecked Sendable {
     let raw: OpaquePointer
 
-    init?(sharedDataDir: String, userDataDir: String) {
+    init?(sharedDataDir: String, userDataDir: String, eventCallback: SuzuEventCallback? = nil) {
         var out: OpaquePointer?
         let status = sharedDataDir.withCString { shared in
             userDataDir.withCString { user in
@@ -54,6 +54,7 @@ final class CoreHandle: @unchecked Sendable {
                     config.shared_data_dir = shared
                     config.user_data_dir = user
                     config.app_name = appName
+                    config.event_callback = eventCallback
                     return suzu_core_create(&config, &out)
                 }
             }
@@ -65,11 +66,32 @@ final class CoreHandle: @unchecked Sendable {
     deinit { suzu_core_destroy(raw) }
 
     func makeSession() -> SessionHandle? { SessionHandle(core: self) }
+    var isDeploying: Bool { suzu_core_deploy_state(raw) == SUZU_DEPLOY_RUNNING }
+
+    func aiStatus() -> SuzuAiStatus? {
+        var status = SuzuAiStatus()
+        status.struct_size = UInt32(MemoryLayout<SuzuAiStatus>.size)
+        return suzu_core_ai_get_status(raw, &status) == SUZU_OK ? status : nil
+    }
+
+    func resetAI() { _ = suzu_core_ai_reset_breaker(raw) }
+
+    func handleSIGTERM() -> any DispatchSourceSignal {
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global(qos: .userInitiated))
+        signal(SIGTERM, SIG_IGN)
+        source.setEventHandler { [self] in
+            suzu_core_mark_planned_exit(raw)
+            _exit(EXIT_SUCCESS)
+        }
+        source.activate()
+        return source
+    }
 }
 
-/// 一个宿主输入会话，归前端主线程所有。持有 core 的强引用，保证核心晚于会话销毁。
-final class SessionHandle {
-    let raw: OpaquePointer
+/// 会话操作在主线程串行调用，只有 setHostContext 可由后台调用。
+/// 后台持有本对象期间，C 会话和核心都保持有效。
+final class SessionHandle: @unchecked Sendable {
+    private let raw: OpaquePointer
     private let core: CoreHandle
 
     fileprivate init?(core: CoreHandle) {
@@ -97,6 +119,21 @@ final class SessionHandle {
         take { suzu_session_process_key(raw, keycode, modifiers, $0) }
     }
 
+    func command(_ command: SuzuCommand, _ argument: Int32 = 0) -> Snapshot? {
+        take { suzu_session_command(raw, Int32(command.rawValue), argument, $0) }
+    }
+
+    func setHostContext(_ text: String?, generation: UInt64) {
+        withOptionalCString(text) { content in
+            var context = SuzuHostContext()
+            context.struct_size = UInt32(MemoryLayout<SuzuHostContext>.size)
+            context.text_before_cursor = content
+            context.source = Int32((text == nil ? SUZU_CONTEXT_NONE : SUZU_CONTEXT_AX).rawValue)
+            context.generation = generation
+            _ = suzu_session_set_host_context(raw, &context)
+        }
+    }
+
     private func take(_ call: (UnsafeMutablePointer<UnsafePointer<SuzuSnapshot>?>) -> SuzuStatus) -> Snapshot? {
         var ptr: UnsafePointer<SuzuSnapshot>?
         guard call(&ptr) == SUZU_OK, let ptr else { return nil }
@@ -116,7 +153,18 @@ final class Snapshot {
     var changed: UInt32 { ptr.pointee.changed }
     var commitText: String? { ptr.pointee.commit_text.map { String(cString: $0) } }
     var preedit: String { String(cString: ptr.pointee.preedit) }
+    var rawInput: String? {
+        guard ptr.pointee.struct_size >= MemoryLayout<SuzuSnapshot>.size else { return nil }
+        return ptr.pointee.raw_input.map { String(cString: $0) }
+    }
+    var caret: Int { Int(ptr.pointee.preedit_caret) }
+    var selectedStart: Int { Int(ptr.pointee.preedit_sel_start) }
+    var selectedEnd: Int { Int(ptr.pointee.preedit_sel_end) }
+    var composing: Bool { ptr.pointee.composing }
     var candidateCount: Int { Int(ptr.pointee.candidate_count) }
+    var highlighted: Int { Int(ptr.pointee.highlighted) }
+    var page: Int { Int(ptr.pointee.page_no) }
+    var isLastPage: Bool { ptr.pointee.is_last_page }
 
     func candidate(at i: Int) -> (text: String, comment: String?, label: String?) {
         precondition(i >= 0 && i < candidateCount)

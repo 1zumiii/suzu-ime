@@ -1,0 +1,184 @@
+import AppKit
+import Carbon
+
+@main
+struct FrontendChecks {
+    static func main() throws {
+        let arguments = CommandLine.arguments
+        if arguments.count == 4, arguments[1] == "--wait-for-term" {
+            try waitForTermination(shared: arguments[2], user: arguments[3])
+            return
+        }
+        try check(arguments.count == 2, "Expected a scratch directory")
+        let root = URL(fileURLWithPath: arguments[1]).appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try keys()
+        try geometry()
+        try composition()
+        let shared = try fixture(in: root)
+        try rime(shared: shared, user: root.appendingPathComponent("user"))
+        try termination(shared: shared, user: root.appendingPathComponent("signal"))
+        print("Passed: key translation, panel geometry, UTF-16 and host actions, Rime paging and commit, SIGTERM")
+    }
+
+    private struct Failure: LocalizedError {
+        let detail: String
+        var errorDescription: String? { detail }
+    }
+
+    private static func check(_ condition: Bool, _ detail: String) throws {
+        if !condition { throw Failure(detail: detail) }
+    }
+
+    private static func keys() throws {
+        func key(_ code: Int, _ text: String? = nil, flags: NSEvent.ModifierFlags = [],
+                 base: String? = nil) -> RimeKey? {
+            RimeKeyTranslator.translateKeyDown(UInt16(code), flags: flags, characters: text, unmodified: base)
+        }
+        try check(key(kVK_ANSI_A, "a") == RimeKey(code: 0x61, modifiers: 0), "ASCII letter")
+        try check(key(kVK_ANSI_Slash, "?", flags: .shift, base: "?") == RimeKey(code: 0x3f, modifiers: 1), "Shift punctuation")
+        try check(key(kVK_ANSI_J, "\n", flags: .control, base: "j") == RimeKey(code: 0x6a, modifiers: 4), "Control shortcut")
+        try check(key(kVK_ANSI_V, "v", flags: .command) == nil, "Pass Command shortcuts through")
+        try check(key(kVK_LeftArrow)?.code == 0xff51 && key(kVK_Return)?.code == 0xff0d, "Navigation and return")
+        try check(key(kVK_ANSI_KeypadEnter)?.code == 0xff8d && key(kVK_PageDown)?.code == 0xff56, "Keypad and paging")
+        try check(key(kVK_ANSI_A, "😀")?.code == 0x0101f600, "Unicode keysym")
+        var keys = RimeKeyTranslator()
+        try check(keys.translateModifier(UInt16(kVK_Shift), flags: .shift) == RimeKey(code: 0xffe1, modifiers: 1), "Shift press")
+        try check(keys.translateModifier(UInt16(kVK_Shift), flags: []) == RimeKey(code: 0xffe1, modifiers: 1 << 30), "Shift release")
+        try check(keys.translateModifier(UInt16(kVK_CapsLock), flags: .capsLock) == RimeKey(code: 0xffe5, modifiers: 0), "Caps Lock old mask")
+    }
+
+    private static func geometry() throws {
+        let left = NSRect(x: -1280, y: -140, width: 1280, height: 900)
+        let right = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let anchor = NSRect(x: -16, y: -120, width: 2, height: 18)
+        let size = NSSize(width: 260, height: 188)
+        let above = PanelPlacement.frame(size: size, anchor: anchor, visible: left, scale: 2)
+        try check(PanelPlacement.screenIndex(for: anchor, frames: [left, right]) == 0, "Secondary display")
+        try check(left.contains(above) && above.minY > anchor.maxY, "Flip above and clamp at the right edge")
+        let top = NSRect(x: 43.2, y: 800, width: 2, height: 18)
+        let below = PanelPlacement.frame(size: size, anchor: top, visible: right, scale: 2)
+        try check(right.contains(below) && below.maxY < top.minY && below.minX * 2 == 86, "Place below and pixel-align")
+        try check(PanelPlacement.screenIndex(for: .zero, frames: [left, right]) == nil, "Invalid host anchor")
+    }
+
+    @MainActor
+    private static func composition() throws {
+        let inline = InlinePresenter()
+        let value = InlineComposition(text: "😀 ni", caret: 2, selectedStart: 0, selectedEnd: 2)
+        let empty = InlineComposition(text: "", caret: 0, selectedStart: 0, selectedEnd: 0)
+        try check(value.rawCaret(at: 2, in: "😀ni") == 4, "A surrogate pair maps to four UTF-8 bytes")
+        try check(value.rawCaret(at: 3, in: "😀ni") == 4, "Display-only spaces do not advance the raw caret")
+        try check(value.rawCaret(at: 1, in: "😀ni") == nil, "Refuse a position inside a surrogate pair")
+        try check(value.rawCaret(at: 2, in: "xiaoni") == nil, "Refuse an ambiguous converted span")
+        var calls: [String] = []
+        let mark: InlinePresenter.Mark = { text, selection, replacement in
+            if let attributed = text as? NSAttributedString {
+                calls.append("mark:\(attributed.string):\(selection.location):\(replacement.location):\(replacement.length)")
+            } else {
+                calls.append("clear")
+            }
+        }
+        let insert: (Any, NSRange) -> Void = { text, range in calls.append("commit:\(text):\(range.location):\(range.length)") }
+        inline.apply(commit: nil, composition: value, insert: insert, mark: mark)
+        inline.apply(commit: nil, composition: value, insert: insert, mark: mark)
+        inline.apply(commit: "你好", composition: empty, insert: insert, mark: mark)
+        inline.apply(commit: nil, composition: value, insert: insert, mark: mark)
+        inline.clear(mark: mark)
+        inline.clear(mark: mark)
+        let marked = "mark:😀 ni:2:\(NSNotFound):0"
+        try check(calls == [marked, "commit:你好:\(NSNotFound):0", marked, "clear"], "Deduplicate marked text and never clear a new commit")
+    }
+
+    private static func fixture(in root: URL) throws -> URL {
+        let shared = root.appendingPathComponent("shared")
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        let files = [
+            "default.yaml": """
+                config_version: '1.0'
+                schema_list:
+                  - schema: frontend
+                """,
+            "frontend.schema.yaml": """
+                schema: {schema_id: frontend, name: Frontend, version: '1.0'}
+                switches:
+                  - {name: ascii_mode, reset: 0}
+                menu: {page_size: 2}
+                engine:
+                  processors: [speller, selector, navigator, express_editor]
+                  segmentors: [abc_segmentor]
+                  translators: [script_translator]
+                speller: {alphabet: zyxwvutsrqponmlkjihgfedcba}
+                translator: {dictionary: frontend}
+                """,
+            "frontend.dict.yaml": """
+                ---
+                name: frontend
+                version: '1.0'
+                sort: by_weight
+                ...
+                你好\tni hao\t100
+                拟好\tni hao\t50
+                你号\tni hao\t30
+                """,
+        ]
+        for (name, contents) in files {
+            try (contents + "\n").write(to: shared.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        return shared
+    }
+
+    private static func rime(shared: URL, user: URL) throws {
+        guard let core = CoreHandle(sharedDataDir: shared.path, userDataDir: user.path),
+              let session = core.makeSession() else { throw Failure(detail: "Create Rime session") }
+        let deadline = ProcessInfo.processInfo.systemUptime + 5
+        while core.isDeploying && ProcessInfo.processInfo.systemUptime < deadline { Thread.sleep(forTimeInterval: 0.01) }
+        try check(!core.isDeploying, "Rime fixture deployment did not finish")
+        try check(session.activate(appID: "com.apple.TextEdit", secureInput: false) != nil, "Activate a test host")
+        var result: Snapshot?
+        for code in "nihao".utf8 {
+            result = session.processKey(keycode: Int32(code), modifiers: 0)
+            try check(result?.handled == true, "Rime consumes spelling keys")
+        }
+        try check(result?.rawInput == "nihao" && result?.composing == true, "Swift sees the original input and composition")
+        try check(result?.candidateCount == 2 && result?.page == 0 && result?.isLastPage == false, "First page")
+        let first = result?.candidate(at: 0).text
+        guard let next = session.command(SUZU_CMD_PAGE_DOWN), next.page == 1, next.isLastPage, next.candidateCount > 0 else {
+            throw Failure(detail: "Go to last page")
+        }
+        try check(next.candidate(at: 0).text != first, "Paging changes the displayed rows")
+        try check(session.command(SUZU_CMD_PAGE_UP)?.page == 0, "Return to first page")
+        try check(session.command(SUZU_CMD_SET_CARET, 2)?.caret == 2, "Move the Rime caret from a raw byte position")
+        _ = session.command(SUZU_CMD_SET_CARET, 5)
+        let chosen = session.command(SUZU_CMD_SELECT, 0)
+        try check(chosen?.commitText == first && chosen?.candidateCount == 0, "Click selection commits the shown candidate")
+        try check(session.deactivate()?.commitText == nil, "Deactivate without duplicate commit")
+    }
+
+    private static func termination(shared: URL, user: URL) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+        process.arguments = ["--wait-for-term", shared.path, user.path]
+        try process.run()
+        defer { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
+        let ready = user.appendingPathComponent("ready")
+        let deadline = ProcessInfo.processInfo.systemUptime + 5
+        while process.isRunning && !FileManager.default.fileExists(atPath: ready.path) &&
+                ProcessInfo.processInfo.systemUptime < deadline { Thread.sleep(forTimeInterval: 0.01) }
+        try check(process.isRunning && FileManager.default.fileExists(atPath: ready.path), "Wait for the SIGTERM handler")
+        process.terminate()
+        while process.isRunning && ProcessInfo.processInfo.systemUptime < deadline + 2 { Thread.sleep(forTimeInterval: 0.01) }
+        try check(!process.isRunning && process.terminationReason == .exit && process.terminationStatus == 0,
+                  "SIGTERM should exit cleanly from the background handler")
+        let marker = try String(contentsOf: user.appendingPathComponent("suzu_ai_run"), encoding: .utf8)
+        try check(marker == "P\n", "Persist the planned-exit marker before exiting")
+    }
+
+    private static func waitForTermination(shared: String, user: String) throws {
+        guard let core = CoreHandle(sharedDataDir: shared, userDataDir: user) else { throw Failure(detail: "Initialize signal test") }
+        let handler = core.handleSIGTERM()
+        try Data().write(to: URL(fileURLWithPath: user).appendingPathComponent("ready"), options: .atomic)
+        withExtendedLifetime(handler) { _ = DispatchSemaphore(value: 0).wait(timeout: .now() + 10) }
+        throw Failure(detail: "SIGTERM was not handled")
+    }
+}
