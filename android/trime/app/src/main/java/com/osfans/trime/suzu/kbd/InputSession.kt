@@ -356,24 +356,12 @@ class InputSession(
         }
     }
 
-    fun toggleAiRerank(): Boolean {
-        val target = !(engine.snapshot.value.options["ai_rerank"] ?: false)
+    fun setAiRerankEnabled(enabled: Boolean) {
         enqueue {
             effects.record(Effect.ENGINE_OPTION, "_ai_manual=true")
             engine.setOption("_ai_manual", true)
-            effects.record(Effect.ENGINE_OPTION, "ai_rerank=$target")
-            engine.setOption("ai_rerank", target)
-            notifyEngineState(engine.snapshot.value)
-        }
-        return target
-    }
-
-    fun loadAi() {
-        enqueue {
-            effects.record(Effect.ENGINE_OPTION, "_ai_manual=true")
-            engine.setOption("_ai_manual", true)
-            effects.record(Effect.ENGINE_OPTION, "ai_rerank=true")
-            engine.setOption("ai_rerank", true)
+            effects.record(Effect.ENGINE_OPTION, "ai_rerank=$enabled")
+            engine.setOption("ai_rerank", enabled)
             notifyEngineState(engine.snapshot.value)
         }
     }

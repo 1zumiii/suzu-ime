@@ -315,8 +315,7 @@ class SuzuInputView(
         actions().onKey(command)
     }.apply {
         hideKeyboardButton.setOnClickListener { actions().onKey(KeyCommand.Hide) }
-        aiToggle = { actions().toggleAiRerank() }
-        aiLoad = { actions().loadAi() }
+        onSetAiEnabled = { enabled -> actions().setAiRerankEnabled(enabled) }
         clipboardUi.suggestionView.setOnClickListener {
             ClipboardHelper.lastBean?.text?.let { actions().commitText(it) }
             dismissClipboardSuggestion()

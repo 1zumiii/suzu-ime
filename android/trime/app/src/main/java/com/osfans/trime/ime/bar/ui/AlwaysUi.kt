@@ -95,9 +95,8 @@ class AlwaysUi(
     )
 
     // AI 重排守护进程状态：紧靠左侧按钮（没部署守护进程时自动隐藏）
-    var aiToggle: (() -> Boolean)? = null
-    var aiLoad: (() -> Unit)? = null
-    private val aiStatusButton = AiStatusButton(ctx, { aiToggle?.invoke() ?: false }, { aiLoad?.invoke() })
+    var onSetAiEnabled: ((Boolean) -> Unit)? = null
+    private val aiStatusButton = AiStatusButton(ctx) { enabled -> onSetAiEnabled?.invoke(enabled) }
 
     // 徽标自己按守护进程状态控制显隐，有自动填充建议时由外层容器整体隐藏，把位置让给建议
     private val aiStatusSlot = FrameLayout(ctx).apply {

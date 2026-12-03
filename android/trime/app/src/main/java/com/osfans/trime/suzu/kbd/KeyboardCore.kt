@@ -60,9 +60,7 @@ class KeyboardCore(
 
     override fun moveCompositionCursor(position: Int) = session.moveCompositionCursor(position)
 
-    override fun toggleAiRerank(): Boolean = session.toggleAiRerank()
-
-    override fun loadAi() = session.loadAi()
+    override fun setAiRerankEnabled(enabled: Boolean) = session.setAiRerankEnabled(enabled)
 
     fun readOptions(names: Set<String>) = session.readOptions(names)
 

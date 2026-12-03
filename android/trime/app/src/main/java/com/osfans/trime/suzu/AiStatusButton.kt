@@ -43,15 +43,11 @@ internal fun loadedModelName(
  *   绿● 在线（点 = 关闭）；绿○ 开着但模型已卸载（点 = 立即加载）；黄◐ 加载中/启动中/重启中；
  *   灰○ 已关闭（点 = 开启）；红● 守护进程不在或已停止（点 = 经 Shizuku 启动）。
  * 点一下立刻有触感和动画；长按：看详情。从没部署过守护进程（文件不存在）时不显示。
- */
-/**
- * [onToggle] 执行开关切换并返回切换后的目标状态（以输入法方案开关的真实值为准，不看徽标当前显示什么）；
- * [onLoad] 保持开启并让守护进程立刻加载模型。
+ * [onSetEnabled] 将徽标确认的目标值同步到当前输入方案。
  */
 class AiStatusButton(
     context: Context,
-    private val onToggle: () -> Boolean,
-    private val onLoad: () -> Unit,
+    private val onSetEnabled: (Boolean) -> Unit,
 ) : TextView(context) {
     private val handler = Handler(Looper.getMainLooper())
     private var detail = ""
@@ -59,21 +55,23 @@ class AiStatusButton(
     // 点击后等待守护进程真正切换完成：目标状态 + 截止时间
     private var pendingTarget: Boolean? = null
     private var pendingUntil = 0L
-    private var blinkOn = false
+    private var animationStartedAt: Long? = null
 
     // 守护进程离线时，点一下 = 经 Shizuku 启动它；启动期间显示"启动中"
     private var offlineNow = false
     private var startingUntil = 0L
     private var appWaitingSince: Long? = null
 
-    // 开着但模型已卸载（待机）：点一下 = 立即加载，而不是关掉
-    private var standbyNow = false
+    private var enableOnClick = true
 
-    private val tick = object : Runnable {
-        override fun run() {
-            refresh()
-            handler.postDelayed(this, if (pendingTarget != null) FAST_MS else POLL_MS)
-        }
+    private val tick = Runnable {
+        refresh()
+        scheduleTick()
+    }
+
+    private fun scheduleTick() {
+        handler.removeCallbacks(tick)
+        handler.postDelayed(tick, if (pendingTarget != null || animationStartedAt != null) FAST_MS else POLL_MS)
     }
 
     init {
@@ -84,28 +82,25 @@ class AiStatusButton(
         setPadding(dpToPx(6), 0, dpToPx(6), 0)
         visibility = GONE
         setOnClickListener {
+            if (!isClickable) return@setOnClickListener
             performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-            AiDaemonLauncher.info("点按徽标：offline=$offlineNow standby=$standbyNow pending=$pendingTarget")
             if (offlineNow) {
+                AiDaemonLauncher.info("点按徽标：offline=true")
                 startDaemon(userInitiated = true)
                 return@setOnClickListener
             }
-            val target =
-                if (standbyNow) {
-                    onLoad()
-                    true
-                } else {
-                    onToggle()
-                }
+            val target = pendingTarget?.not() ?: enableOnClick
+            AiDaemonLauncher.info("点按徽标：target=$target pending=$pendingTarget")
+            onSetEnabled(target)
             pendingTarget = target
             pendingUntil = SystemClock.uptimeMillis() + PENDING_MS
             pop()
-            if (target) show(YELLOW, context.getString(R.string.suzu_ai_loading), "◐ AI") else show(GRAY, context.getString(R.string.suzu_ai_closing), "○ AI")
-            handler.removeCallbacks(tick)
-            handler.postDelayed(tick, FAST_MS)
+            if (target) show(YELLOW, context.getString(R.string.suzu_ai_loading)) else show(GRAY, context.getString(R.string.suzu_ai_closing), "○ AI")
+            scheduleTick()
         }
         setOnLongClickListener {
             refresh()
+            scheduleTick()
             Toast.makeText(context, detail, Toast.LENGTH_LONG).show()
             true
         }
@@ -131,21 +126,24 @@ class AiStatusButton(
         AiDaemonLauncher.info("徽标卸载")
         handler.removeCallbacks(tick)
         animate().cancel()
-        alpha = 1f
+        animationStartedAt = null
         super.onDetachedFromWindow()
     }
 
     private fun show(color: Int, detailText: String, glyph: String = "● AI") {
-        text = glyph
+        if (color == YELLOW) {
+            val now = SystemClock.uptimeMillis()
+            val startedAt = animationStartedAt ?: now.also { animationStartedAt = it }
+            val frame = (now - startedAt) / FAST_MS
+            text = TRANSITION_FRAMES[(frame % TRANSITION_FRAMES.size).toInt()]
+        } else {
+            animationStartedAt = null
+            text = glyph
+        }
         setTextColor(color)
         detail = detailText
+        isClickable = color != YELLOW
         visibility = VISIBLE
-    }
-
-    // 黄色过渡状态闪烁
-    private fun blink() {
-        blinkOn = !blinkOn
-        alpha = if (blinkOn) 1f else 0.35f
     }
 
     /**
@@ -158,8 +156,8 @@ class AiStatusButton(
         if (backend.isAppService) {
             appWaitingSince = null
             beginStartup(userInitiated)
-            AiDaemonLauncher.info("启动应用内推理服务：userInitiated=$userInitiated")
-            if (userInitiated && !AiBackends.legacyShell) {
+            AiDaemonLauncher.info("点按启动应用内推理服务")
+            if (!AiBackends.legacyShell) {
                 // 点按徽标是重启服务：成功时徽标变绿即可，只在失败时提示原因
                 AiBackends.switchTo(context, backend) { msg ->
                     if (AppAiConnection.readyPid <= 0) Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
@@ -194,16 +192,16 @@ class AiStatusButton(
 
     private fun beginStartup(userInitiated: Boolean) {
         startingUntil = SystemClock.uptimeMillis() + START_MS
-        show(YELLOW, context.getString(R.string.suzu_ai_starting), "◐ AI")
-        if (userInitiated) pop()
-        handler.removeCallbacks(tick)
-        handler.postDelayed(tick, FAST_MS)
+        if (userInitiated) {
+            show(YELLOW, context.getString(R.string.suzu_ai_starting))
+            pop()
+            scheduleTick()
+        }
     }
 
     // 完成：弹一下并轻震一下确认；不弹提示（徽标颜色已经说明了状态）。超时放弃等待时安静收尾
     private fun finishPending(quiet: Boolean = false) {
         pendingTarget = null
-        alpha = 1f
         if (!quiet) {
             pop()
             performHapticFeedback(HapticFeedbackConstants.CONFIRM)
@@ -213,19 +211,18 @@ class AiStatusButton(
     private fun refresh() {
         // 设置页关闭了 AI 重排：不显示徽标，也不自动启动 AI 服务
         if (!SuzuFeatures.aiMaster) {
-            alpha = 1f
+            animationStartedAt = null
             visibility = GONE
             return
         }
         if (AiBackends.locked) {
-            alpha = 1f
+            animationStartedAt = null
             visibility = GONE
             return
         }
         if (AiBackends.switching) {
             offlineNow = true
-            alpha = 1f
-            show(YELLOW, context.getString(R.string.suzu_ai_switching), "◐ AI")
+            show(YELLOW, context.getString(R.string.suzu_ai_switching))
             return
         }
         val f = DataManager.userDataDir.resolve("ai_status.json")
@@ -235,7 +232,7 @@ class AiStatusButton(
         if (!f.exists() && backend == AiBackend.SHIZUKU &&
             AiDaemonLauncher.availability() == AiDaemonLauncher.Availability.SHIZUKU_NOT_RUNNING
         ) {
-            alpha = 1f
+            animationStartedAt = null
             visibility = GONE
             return
         }
@@ -259,7 +256,10 @@ class AiStatusButton(
         val enabled = j?.optBoolean("enabled", true) ?: true
         val loaded = j?.optBoolean("model_loaded") ?: false
         val loading = j?.optJSONObject("engine")?.optString("state") == "loading"
-        standbyNow = fresh && enabled && !loaded && !loading && j.optString("role") != "supervisor"
+        if (fresh) {
+            val standby = enabled && !loaded && !loading && j.optString("role") != "supervisor"
+            enableOnClick = !enabled || standby
+        }
 
         offlineNow = !fresh
         // 点击之后：状态文件还没追上之前，显示"进行中"，追上了就收尾；超时或掉线则放弃等待，按真实状态显示
@@ -271,8 +271,7 @@ class AiStatusButton(
                 SystemClock.uptimeMillis() > pendingUntil -> finishPending(quiet = true)
                 else -> {
                     if (target) {
-                        blink()
-                        show(YELLOW, context.getString(R.string.suzu_ai_loading), "◐ AI")
+                        show(YELLOW, context.getString(R.string.suzu_ai_loading))
                     } else {
                         show(GRAY, context.getString(R.string.suzu_ai_closing), "○ AI")
                     }
@@ -293,7 +292,6 @@ class AiStatusButton(
             if (backend.isAppService) {
                 AppAiConnection.problem?.let {
                     appWaitingSince = null
-                    alpha = 1f
                     show(RED, it)
                     return
                 }
@@ -301,26 +299,22 @@ class AiStatusButton(
             if (appService && AppAiConnection.isBound()) {
                 if (AppAiConnection.isPreparing) {
                     appWaitingSince = null
-                    blink()
-                    show(YELLOW, context.getString(R.string.suzu_ai_starting), "◐ AI")
+                    show(YELLOW, context.getString(R.string.suzu_ai_starting))
                     return
                 }
                 // Android 会在保留绑定的情况下重建服务，等新进程写出状态文件。
                 val since = appWaitingSince ?: now.also { appWaitingSince = it }
                 if (now - since < START_MS) {
                     val status = if (j?.optString("host") == "app") R.string.suzu_ai_restarting else R.string.suzu_ai_starting
-                    blink()
-                    show(YELLOW, context.getString(status), "◐ AI")
+                    show(YELLOW, context.getString(status))
                     return
                 }
             } else if (now < startingUntil) {
-                blink()
-                show(YELLOW, context.getString(R.string.suzu_ai_starting), "◐ AI")
+                show(YELLOW, context.getString(R.string.suzu_ai_starting))
                 return
             }
         }
 
-        alpha = 1f
         // 长按详情用 Toast 显示：第一行是状态，第二行只在需要用户操作时写怎么做。
         // 内存、耗时、重启次数等诊断数字不放这里，见“功能状态”页
         val model = j?.optJSONObject("model")
@@ -335,13 +329,11 @@ class AiStatusButton(
                         context.getString(if (backend.isAppService) R.string.suzu_ai_tap_restart_app else R.string.suzu_ai_tap_start_shizuku),
                 )
             j.optString("role") == "supervisor" ->
-                show(YELLOW, context.getString(R.string.suzu_ai_restarting), "◐ AI")
+                show(YELLOW, context.getString(R.string.suzu_ai_restarting))
             loaded ->
                 show(GREEN, context.getString(R.string.suzu_ai_online, modelName))
-            loading -> {
-                blink()
-                show(YELLOW, context.getString(R.string.suzu_ai_loading), "◐ AI")
-            }
+            loading ->
+                show(YELLOW, context.getString(R.string.suzu_ai_loading))
             else ->
                 show(GREEN, context.getString(R.string.suzu_ai_standby), "○ AI")
         }
@@ -354,6 +346,7 @@ class AiStatusButton(
         private const val START_MS = 20000L
         private const val AUTO_RETRY_MS = 60000L
         private const val STALE_S = 15
+        private val TRANSITION_FRAMES = arrayOf("○ AI", "◐ AI", "◑ AI")
         private val GREEN = Color.rgb(0x2E, 0xA0, 0x43)
         private val GRAY = Color.rgb(0x8A, 0x8A, 0x8A)
         private val YELLOW = Color.rgb(0xD9, 0xA4, 0x06)
