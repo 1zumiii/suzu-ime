@@ -84,10 +84,16 @@ object DictPacks {
         Timber.i("Dict pack activated: %s", pack)
     }
 
-    /** 还没有启用任何包时启用默认包；返回是否改了文件 */
+    /** 还没有启用任何包时启用默认包；覆盖升级带入新词库包时也同步激活。返回是否改了文件 */
     fun ensureActive(): Boolean {
         val active = active()
         if (active != null) {
+            val packCommit = info(active)["commit"]
+            val activeCommit = readLock(userDir.resolve(LOCK))["commit"]
+            if (packCommit != null && packCommit != activeCommit && dirOf(active).resolve(PACK_MAIN).isFile) {
+                activate(active)
+                return true
+            }
             // 升级后第一次启动：旧版装的附加词库补上原稿并按当前包换算，主词典的导入列表不变
             val rescaled = DictAddons.rescaleEnabled(active)
             val patch = userDir.resolve(PATCH)

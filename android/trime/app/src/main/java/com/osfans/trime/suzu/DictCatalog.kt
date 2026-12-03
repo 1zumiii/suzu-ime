@@ -180,13 +180,18 @@ object DictCatalog {
             .also { if (it == null) Timber.w("Dictionary catalog override is invalid, ignored") }
     }
 
+    private val appLastUpdateTime: Long
+        get() = runCatching {
+            appContext.packageManager.getPackageInfo(appContext.packageName, 0).lastUpdateTime
+        }.getOrDefault(0L)
+
     /** 只读本地文件，不碰网络，冷启动时 Rime 线程也会调用 */
     @Synchronized
     fun loadCache() {
         if (mutable.value != null) return
-        mutable.value = loadOverride()
-            ?: runCatching { cache.openRead().use(::readText).let(::parse) }.getOrNull()
-            ?: builtin
+        val cached = cache.baseFile.takeIf { it.isFile && it.lastModified() >= appLastUpdateTime }
+            ?.let { runCatching { cache.openRead().use(::readText).let(::parse) }.getOrNull() }
+        mutable.value = loadOverride() ?: cached ?: builtin
     }
 
     /**
