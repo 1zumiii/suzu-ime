@@ -72,7 +72,8 @@ class AndroidKeyboardRenderer(
         inputView?.dismissPreviews()
         inputView?.showPanel(Panel.None, animate = false)
         inputView?.dismissCandidateActionMenu()
-        inputView?.clearInlineSuggestions()
+        // 切换输入框时也会走到这里，延迟清空，新建议到了就直接替换
+        inputView?.scheduleClearInlineSuggestions()
         onDetachPrefs()
     }
 

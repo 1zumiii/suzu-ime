@@ -47,6 +47,7 @@ class InputSession(
     private val editor: EditorPort,
     private val engine: EngineGateway,
     private val hostColors: HostColorSource,
+    private val hostColorCache: HostColorCache = HostColorCache.InMemory(),
     private val renderer: KeyboardRenderer,
     private val effects: EffectLog,
     private val clock: Clock,
@@ -70,7 +71,6 @@ class InputSession(
     private var viewCreated: Boolean = false
     private var viewAttached: Boolean = false
     private var night: Boolean = config.initialNight
-    private val hostColorCache = mutableMapOf<String, HostColors>()
 
     /** 正在进行的取色请求属于哪一代输入框，没有时为 -1 */
     private var colorRequestGen = -1
@@ -148,7 +148,7 @@ class InputSession(
             viewAttached = true
             renderer.attach()
         }
-        val cached = hostColorCache[editor.packageName]
+        val cached = hostColorCache.get(editor.packageName, night)
         renderer.apply(RenderUpdate.Palette(colors = cached, night = night))
         // startInput 时视图可能还没建好，取到的颜色没能用上，这里补取一次
         if (cached == null && colorRequestGen != generation && config.followHostColors()) {
@@ -160,7 +160,7 @@ class InputSession(
     private fun refreshHostColors() {
         if (!viewAttached) return
         val editor = current ?: return
-        renderer.apply(RenderUpdate.Palette(colors = hostColorCache[editor.packageName], night = night))
+        renderer.apply(RenderUpdate.Palette(colors = hostColorCache.get(editor.packageName, night), night = night))
         if (config.followHostColors()) requestHostColors(editor)
     }
 
@@ -324,9 +324,8 @@ class InputSession(
 
     override fun onNightModeChanged(night: Boolean) {
         this.night = night
-        hostColorCache.clear()
         if (viewAttached) {
-            renderer.apply(RenderUpdate.Palette(colors = null, night = night))
+            renderer.apply(RenderUpdate.Palette(colors = current?.let { hostColorCache.get(it.packageName, night) }, night = night))
             if (config.followHostColors()) {
                 current?.let(::requestHostColors)
             }
@@ -337,7 +336,7 @@ class InputSession(
         preferenceHistory += key
         if (key == PREF_COLOR_MODE || key == PREF_KEY_BACKGROUND || key == PREF_FOLLOW_EDITOR_COLORS) {
             if (viewAttached) {
-                val cached = current?.let { hostColorCache[it.packageName] }
+                val cached = current?.let { hostColorCache.get(it.packageName, night) }
                 renderer.apply(RenderUpdate.Palette(colors = cached, night = night))
             }
         }
@@ -672,6 +671,7 @@ class InputSession(
         val reqGen = generation
         val reqPkg = spec.packageName
         val reqFieldId = spec.fieldId
+        val reqNight = night
         colorRequestGen = reqGen
         scope.launch {
             val colors = try {
@@ -687,7 +687,7 @@ class InputSession(
             if (generation != reqGen || active.packageName != reqPkg || active.fieldId != reqFieldId) {
                 return@launch
             }
-            hostColorCache[reqPkg] = colors
+            hostColorCache.put(reqPkg, reqNight, colors)
             renderer.apply(RenderUpdate.Palette(colors = colors, night = night))
         }
     }

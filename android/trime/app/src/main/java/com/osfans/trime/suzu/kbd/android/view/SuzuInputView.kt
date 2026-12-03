@@ -737,26 +737,46 @@ class SuzuInputView(
         updateToolbar()
     }
 
+    /**
+     * 切换输入框时系统先结束旧输入框（会调 [scheduleClearInlineSuggestions]），再发新建议。
+     * 旧建议先留着，新卡片填充好后原地替换，顶栏不经过工具栏状态，避免闪一下。
+     */
     @RequiresApi(Build.VERSION_CODES.R)
     fun handleInlineSuggestions(response: InlineSuggestionsResponse): Boolean {
-        clearInlineSuggestions()
-        val suggestions = response.inlineSuggestions
-        if (suggestions.isEmpty()) return true
-
-        val pinned = suggestions.firstOrNull { it.info.isPinned }
-        val scrollable = suggestions.filter { it !== pinned }.partition { it.info.isPinned }
-        hasInlineSuggestions = true
-        updateToolbar()
+        // 固定项通常是服务商的应用图标，和列表里的“打开 xxx”重复，不显示
+        val scrollable = response.inlineSuggestions.filterNot { it.info.isPinned }
+        if (scrollable.isEmpty()) {
+            scheduleClearInlineSuggestions()
+            return true
+        }
+        inlineSuggestionsJob?.cancel()
+        val wasShowing = hasInlineSuggestions
+        if (!wasShowing) {
+            // 卡片的 Surface 要挂在可见的建议栏下面，所以第一次显示时先切状态再填充
+            hasInlineSuggestions = true
+            updateToolbar()
+        }
         inlineSuggestionsJob = scope.launch {
-            launch {
-                alwaysUi.inlineSuggestionsUi.setPinnedView(pinned?.let { inflateInlineContentView(it) })
-            }
-            val views = (scrollable.first + scrollable.second).map { suggestion ->
+            val views = scrollable.map { suggestion ->
                 async { inflateInlineContentView(suggestion) }
             }.awaitAll()
             alwaysUi.inlineSuggestionsUi.setScrollableViews(views)
+            if (wasShowing && !hasInlineSuggestions) {
+                hasInlineSuggestions = true
+                updateToolbar()
+            }
         }
         return true
+    }
+
+    /** 稍后清空建议；期间收到新建议就取消，用于切换输入框时不闪 */
+    fun scheduleClearInlineSuggestions() {
+        if (!hasInlineSuggestions) return
+        inlineSuggestionsJob?.cancel()
+        inlineSuggestionsJob = scope.launch {
+            delay(INLINE_CLEAR_DELAY_MS)
+            clearInlineSuggestions()
+        }
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
@@ -771,7 +791,6 @@ class SuzuInputView(
         inlineSuggestionsJob = null
         hasInlineSuggestions = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            alwaysUi.inlineSuggestionsUi.setPinnedView(null)
             alwaysUi.inlineSuggestionsUi.setScrollableViews(emptyList())
         }
         updateToolbar()
@@ -968,6 +987,7 @@ class SuzuInputView(
     }
 
     companion object {
+        private const val INLINE_CLEAR_DELAY_MS = 300L
         const val BAR_INDEX_TOOLBAR = 0
         const val BAR_INDEX_CANDIDATES = 1
         private const val BAR_INDEX_TABS = 2

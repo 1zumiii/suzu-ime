@@ -56,6 +56,7 @@ import com.osfans.trime.suzu.kbd.Clock
 import com.osfans.trime.suzu.kbd.EditorSpec
 import com.osfans.trime.suzu.kbd.EffectLog
 import com.osfans.trime.suzu.kbd.KeyboardCore
+import com.osfans.trime.suzu.kbd.android.PrefsHostColorCache
 import com.osfans.trime.suzu.kbd.android.SuzuFixBridge
 import com.osfans.trime.suzu.kbd.SessionConfig
 import com.osfans.trime.suzu.kbd.android.AndroidHostActions
@@ -221,6 +222,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
             editor = editorPort,
             engine = engineGateway,
             hostColors = hostColorSource,
+            hostColorCache = PrefsHostColorCache(this),
             renderer = keyboardRenderer,
             prefs = prefsPort,
             effects = effects,

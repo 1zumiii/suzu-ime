@@ -7,6 +7,8 @@ package com.osfans.trime.ime.bar.ui
 
 import com.osfans.trime.ime.keyboard.KeyCommand
 import android.content.Context
+import android.view.View
+import android.widget.FrameLayout
 import android.widget.ViewAnimator
 import androidx.annotation.DrawableRes
 import androidx.constraintlayout.widget.ConstraintLayout
@@ -73,7 +75,9 @@ class AlwaysUi(
 
     val clipboardUi = ClipboardSuggestionUi(ctx, scope)
 
-    val inlineSuggestionsUi = InlineSuggestionsUi(ctx)
+    val inlineSuggestionsUi = InlineSuggestionsUi(ctx) {
+        runCatching { scope.color("candidate_background") }.getOrElse { scope.colors.backColor }
+    }
 
     // 选错修正建议“A → B”（SuzuFix）
     val fixUi = ClipboardSuggestionUi(ctx, scope, R.drawable.ic_baseline_edit_24)
@@ -94,6 +98,11 @@ class AlwaysUi(
     var aiToggle: (() -> Boolean)? = null
     var aiLoad: (() -> Unit)? = null
     private val aiStatusButton = AiStatusButton(ctx, { aiToggle?.invoke() ?: false }, { aiLoad?.invoke() })
+
+    // 徽标自己按守护进程状态控制显隐，有自动填充建议时由外层容器整体隐藏，把位置让给建议
+    private val aiStatusSlot = FrameLayout(ctx).apply {
+        addView(aiStatusButton, FrameLayout.LayoutParams(wrapContent, matchParent))
+    }
 
     private val animator =
         ViewAnimator(ctx).apply {
@@ -122,7 +131,7 @@ class AlwaysUi(
             },
         )
         add(
-            aiStatusButton,
+            aiStatusSlot,
             lParams(wrapContent, leftHeight) {
                 after(leftMostButton)
                 centerVertically()
@@ -131,7 +140,7 @@ class AlwaysUi(
         add(
             animator,
             lParams(matchConstraints, matchParent) {
-                after(aiStatusButton)
+                after(aiStatusSlot)
                 before(rightMostButton)
                 centerVertically()
             },
@@ -156,6 +165,7 @@ class AlwaysUi(
         Timber.d("Switch always ui to $state")
         animator.displayedChild = state.ordinal
         currentState = state
+        aiStatusSlot.visibility = if (state == State.InlineSuggestion) View.GONE else View.VISIBLE
         updateRightMostButton(state)
         updateLeftMostButton(state)
     }
@@ -167,6 +177,7 @@ class AlwaysUi(
         buttonsUi.refreshColors()
         clipboardUi.refreshColors()
         fixUi.refreshColors()
+        inlineSuggestionsUi.refreshColors()
     }
 
     private fun updateRightMostButton(state: State) {
