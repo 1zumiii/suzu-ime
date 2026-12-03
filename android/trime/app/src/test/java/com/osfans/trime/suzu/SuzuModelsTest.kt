@@ -60,4 +60,8 @@ class SuzuModelsTest : StringSpec({
         SuzuModels.parse(catalog(entry(), schema = 2), appVersion = 1).shouldBeNull()
         SuzuModels.parse("not json").shouldBeNull()
     }
+    "按芯片指令集推荐默认模型：支持 i8mm 推 PG100，否则推 PG200" {
+        SuzuModels.recommended(SuzuModels.BUILTIN, supportsI8mm = true).id shouldBe "PG100"
+        SuzuModels.recommended(SuzuModels.BUILTIN, supportsI8mm = false).id shouldBe "PG200"
+    }
 })

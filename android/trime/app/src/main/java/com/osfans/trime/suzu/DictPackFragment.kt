@@ -126,6 +126,20 @@ class DictPackFragment : PaddingPreferenceFragment() {
                         }
                     },
                 )
+                val pendingUpdate = active?.let(PackInstaller::updateAvailable)
+                if (pendingUpdate != null) {
+                    addPreference(
+                        Preference(ctx).apply {
+                            title = getString(R.string.suzu_update_dict)
+                            summary = getString(R.string.suzu_dict_update_available, sizeText(pendingUpdate.size))
+                            mdiIcon("update")
+                            setOnPreferenceClickListener {
+                                confirmUpdate(pendingUpdate)
+                                true
+                            }
+                        },
+                    )
+                }
             }
             addCategory(getString(R.string.suzu_cat_addons)) {
                 for (addon in addons) {
@@ -360,6 +374,48 @@ class DictPackFragment : PaddingPreferenceFragment() {
     private inline fun whenAttached(block: (Context) -> Unit) {
         val c = context
         if (isAdded && c != null) block(c)
+    }
+
+    private fun confirmUpdate(entry: PackInstaller.Entry) {
+        val ctx = requireContext()
+        ctx.settingsSheet(
+            icon = "update",
+            title = getString(R.string.suzu_update_dict_title, entry.title),
+            message = getString(R.string.suzu_switch_dict_message),
+            cancel = getString(android.R.string.cancel),
+            confirm = SheetButton(getString(R.string.suzu_update_dict)) {
+                val dialog = ProgressDialog(ctx, entry.title)
+                val ok = ctx.getString(android.R.string.ok)
+                val failTitle = ctx.getString(R.string.suzu_dict_update_failed)
+                val doneText = ctx.getString(R.string.suzu_dict_updated, entry.title)
+                val rime = viewModel.rime
+                TrimeApplication.getInstance().coroutineScope.launch {
+                    val result = runCatching {
+                        rime.runOnReady {
+                            PackInstaller.update(this, entry) { text, percent ->
+                                lifecycleScope.launch(Dispatchers.Main) { dialog.update(text, percent) }
+                            }
+                        }
+                    }
+                    withContext(Dispatchers.Main) {
+                        runCatching { dialog.dismiss() }
+                        result
+                            .onSuccess { ctx.applicationContext.toast(doneText) }
+                            .onFailure { e ->
+                                whenAttached {
+                                    it.settingsSheet(
+                                        icon = "alert_circle_outline",
+                                        title = failTitle,
+                                        message = e.message ?: e.toString(),
+                                        confirm = SheetButton(ok),
+                                    ).show()
+                                }
+                            }
+                        if (isAdded) build()
+                    }
+                }
+            },
+        ).show()
     }
 
     private fun switch(name: String) {

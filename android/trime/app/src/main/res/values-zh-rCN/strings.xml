@@ -434,6 +434,8 @@
     <string name="suzu_in_use">正在使用</string>
     <string name="suzu_needs_download_size">需下载 · 约 %1$d MB</string>
     <string name="suzu_download_and_use">下载并使用</string>
+    <string name="suzu_use_model">使用此模型</string>
+    <string name="suzu_recommended">推荐</string>
     <string name="suzu_incomplete_item">%1$s（未下载完）</string>
     <string name="suzu_incomplete_size">约 %1$d MB，重新下载时可续传</string>
     <string name="suzu_downloaded_models">已下载的模型</string>
@@ -497,6 +499,10 @@
     <string name="suzu_unknown">未知</string>
     <string name="suzu_switch_dict">切换词库</string>
     <string name="suzu_switch_dict_message">编译期间暂停输入。已学习的词会保留。</string>
+    <string name="suzu_update_dict">更新词库</string>
+    <string name="suzu_dict_update_available">有新版本 · 约 %1$s</string>
+    <string name="suzu_update_dict_title">更新%1$s</string>
+    <string name="suzu_dict_updated">已更新%1$s</string>
     <string name="suzu_needs_download_size_s">需下载 · 约 %1$s</string>
     <string name="suzu_switch">切换</string>
     <string name="suzu_download_and_switch">下载并切换</string>

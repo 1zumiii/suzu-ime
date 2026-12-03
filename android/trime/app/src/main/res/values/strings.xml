@@ -435,6 +435,8 @@
     <string name="suzu_in_use">In use</string>
     <string name="suzu_needs_download_size">Download needed · about %1$d MB</string>
     <string name="suzu_download_and_use">Download and use</string>
+    <string name="suzu_use_model">Use this model</string>
+    <string name="suzu_recommended">Recommended</string>
     <string name="suzu_incomplete_item">%1$s (incomplete)</string>
     <string name="suzu_incomplete_size">About %1$d MB. Resumes when downloaded again.</string>
     <string name="suzu_downloaded_models">Downloaded models</string>
@@ -498,6 +500,10 @@
     <string name="suzu_unknown">Unknown</string>
     <string name="suzu_switch_dict">Switch dictionary</string>
     <string name="suzu_switch_dict_message">Typing pauses while compiling. Learned words are kept.</string>
+    <string name="suzu_update_dict">Update dictionary</string>
+    <string name="suzu_dict_update_available">Update available · about %1$s</string>
+    <string name="suzu_update_dict_title">Update %1$s</string>
+    <string name="suzu_dict_updated">Updated %1$s</string>
     <string name="suzu_needs_download_size_s">Download needed · about %1$s</string>
     <string name="suzu_switch">Switch</string>
     <string name="suzu_download_and_switch">Download and switch</string>

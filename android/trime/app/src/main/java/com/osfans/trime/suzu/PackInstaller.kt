@@ -97,6 +97,28 @@ object PackInstaller {
         Timber.i("Dict pack installed: %s", pack)
     }
 
+    /** 本地已装词库包的 commit 与在线名录不同时返回可更新的远程条目，否则返回 null */
+    fun updateAvailable(pack: String): Entry? {
+        val remote = DictCatalog.pack(pack) ?: return null
+        val local = DictPacks.info(pack)["commit"] ?: return null
+        return remote.takeIf { it.commit != local }
+    }
+
+    /**
+     * 更新已装的 [entry]：下载并原子替换词库目录，若是当前启用包则重新激活并编译。
+     */
+    suspend fun update(rime: RimeApi, entry: Entry, stage: (String, Int?) -> Unit) {
+        stage(appContext.getString(R.string.suzu_downloading_item, entry.title), 0)
+        download(entry) { done, total ->
+            stage(appContext.getString(R.string.suzu_downloading_item_progress, entry.title, (done / 1048576).toInt(), (total / 1048576).toInt()), (done * 100 / total).toInt().coerceIn(0, 100))
+        }
+        if (DictPacks.active() == entry.name) {
+            withContext(Dispatchers.IO) { DictPacks.activate(entry.name) }
+            stage(appContext.getString(R.string.suzu_compiling_dict), null)
+            rime.deploy()
+        }
+    }
+
     /**
      * 切换到 [pack]：没装就先下载，启用后重新部署（编译词库）。部署失败就启用原来的包再部署一次，并抛出原因。
      * 旧包的文件不删，下次切回来不用再下载。

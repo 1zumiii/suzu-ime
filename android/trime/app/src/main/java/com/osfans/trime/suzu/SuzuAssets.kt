@@ -63,6 +63,7 @@ private const val GRAMMAR_DOWNLOAD = "https://github.com/$GRAMMAR_REPO/releases/
 private val SHA256_HEX = Regex("[0-9a-f]{64}")
 private const val MODEL_PATCH = "suzu_model.yaml"
 private const val MODEL_DOWNLOADS = ".suzu-model-downloads"
+private const val MODEL_STORE = ".suzu-models"
 
 object SuzuAssets {
     sealed interface State {
@@ -82,8 +83,42 @@ object SuzuAssets {
     private val jobs = HashMap<SuzuAsset, Job>()
     private val _states = MutableStateFlow(SuzuAsset.entries.associateWith<SuzuAsset, State> { State.Idle })
     val states: StateFlow<Map<SuzuAsset, State>> = _states.asStateFlow()
+    private val _revision = MutableStateFlow(0)
+    val revision: StateFlow<Int> = _revision.asStateFlow()
 
     private val userDir get() = DataManager.userDataDir
+
+    private fun modelStoreDir(id: String) = userDir.resolve(MODEL_STORE).resolve(id)
+
+    fun isModelCached(model: SuzuModel): Boolean {
+        if (isInstalled(SuzuAsset.Model) && installedModelTitle() == model.title) return false
+        val dir = modelStoreDir(model.id)
+        return model.files.all { f ->
+            val target = dir.resolve(f.name)
+            target.isFile && target.length() == f.size
+        }
+    }
+
+    class CachedModel(val id: String, val title: String, val bytes: Long, internal val dir: File)
+
+    fun cachedModels(): List<CachedModel> {
+        val activeId = SuzuModels.byTitle(installedModelTitle())?.id
+        val root = userDir.resolve(MODEL_STORE)
+        return root.listFiles()?.filter { it.isDirectory && it.name != activeId }?.mapNotNull { dir ->
+            val files = SuzuAsset.Model.fileNames.map { dir.resolve(it) }
+            if (!files.all { it.isFile && it.length() > 0 }) return@mapNotNull null
+            val bytes = files.sumOf { it.length() }
+            val title = SuzuModels.byId(dir.name)?.title
+                ?: runCatching { dir.resolve("suzu.name").readLines().firstOrNull()?.trim() }.getOrNull()?.ifBlank { null }
+                ?: dir.name
+            CachedModel(dir.name, title, bytes, dir)
+        }?.sortedBy { it.title } ?: emptyList()
+    }
+
+    fun deleteCachedModel(id: String) {
+        modelStoreDir(id).deleteRecursively()
+        _revision.update { it + 1 }
+    }
 
     fun isInstalled(asset: SuzuAsset) = asset.fileNames.all { userDir.resolve(it).isFile }
 
@@ -115,25 +150,50 @@ object SuzuAssets {
         _states.update { it + (asset to state) }
     }
 
-    /** 在后台下载，离开页面也继续。重复调用不会重复下载 */
+    /** 在后台下载或切换已缓存模型，离开页面也继续。重复调用不会重复启动 */
     @Synchronized
     fun start(asset: SuzuAsset, model: SuzuModel = SuzuModels.default) {
         if (jobs[asset]?.isCompleted == false) return
-        // 模型已装时只有换成另一个模型才下载
+        // 模型已装时只有换成另一个模型才切换或下载
         if (isInstalled(asset) && (asset != SuzuAsset.Model || installedModelTitle() == model.title)) return
         val selectedModel = model.takeIf { asset == SuzuAsset.Model }
         val estimatedTotal = selectedModel?.files?.sumOf { it.size } ?: asset.sizeMb * 1_048_576
-        set(asset, State.Downloading(0, estimatedTotal, selectedModel))
+        val cached = selectedModel != null && isModelCached(selectedModel)
+        if (!cached) {
+            set(asset, State.Downloading(0, estimatedTotal, selectedModel))
+        }
         jobs[asset] = scope.launch {
             runCatching {
-                if (selectedModel == null) downloadGrammar() else downloadModel(selectedModel, estimatedTotal)
+                when {
+                    selectedModel == null -> downloadGrammar()
+                    cached -> activateOrDownloadModel(selectedModel, estimatedTotal)
+                    else -> downloadModel(selectedModel, estimatedTotal)
+                }
                 requestDeploy()
             }.onSuccess {
                 set(asset, State.Idle)
+                _revision.update { it + 1 }
             }.onFailure {
                 Timber.w(it, "Download of %s failed", asset)
                 set(asset, if (it is kotlinx.coroutines.CancellationException) State.Idle else State.Failed(it.message ?: it.toString()))
+                _revision.update { it + 1 }
             }
+        }
+    }
+
+    private suspend fun activateOrDownloadModel(model: SuzuModel, total: Long) {
+        val dir = modelStoreDir(model.id)
+        val intact = model.files.all { f ->
+            val target = dir.resolve(f.name)
+            target.isFile && target.length() == f.size && sha256(target) == f.sha256
+        }
+        if (intact) {
+            coroutineContext.ensureActive()
+            installModel(model, dir)
+        } else {
+            dir.deleteRecursively()
+            set(SuzuAsset.Model, State.Downloading(0, total, model))
+            downloadModel(model, total)
         }
     }
 
@@ -211,7 +271,41 @@ object SuzuAssets {
         }.onFailure { Timber.w(it, "Failed to save grammar model information") }
     }
 
+    private fun moveFile(src: File, dst: File): Boolean {
+        dst.parentFile?.mkdirs()
+        if (dst.exists()) dst.delete()
+        if (src.renameTo(dst)) return true
+        return runCatching {
+            src.copyTo(dst, overwrite = true)
+            src.delete()
+            true
+        }.getOrDefault(false)
+    }
+
+    /** 切换模型前把当前在用的已知模型归档到 .suzu-models/<id>/，避免下次切回重新下载 */
+    private fun archiveCurrentModel(excludeId: String) {
+        if (!isInstalled(SuzuAsset.Model)) return
+        val current = SuzuModels.byTitle(installedModelTitle()) ?: return
+        if (current.id == excludeId) return
+        val dst = modelStoreDir(current.id)
+        dst.mkdirs()
+        for (name in SuzuAsset.Model.fileNames) {
+            val src = userDir.resolve(name)
+            val target = dst.resolve(name)
+            if (src.isFile && (!target.isFile || target.length() != src.length())) {
+                if (!moveFile(src, target)) {
+                    dst.deleteRecursively()
+                    return
+                }
+            }
+        }
+        runCatching { dst.resolve("suzu.name").writeText("${current.title}\n") }
+    }
+
     private fun installModel(model: SuzuModel, staging: File) {
+        val prevModel = SuzuModels.byTitle(installedModelTitle())?.takeIf { it.id != model.id }
+        val prevArchive = prevModel?.let { modelStoreDir(it.id) }
+        archiveCurrentModel(excludeId = model.id)
         staging.resolve("suzu.name").writeText("${model.title}\n")
         staging.resolve(MODEL_PATCH).writeText("patch:\n  llm_rerank/unified/top_gate: ${model.topGate}\n")
         val names = model.files.map { it.name } + listOf("suzu.name", MODEL_PATCH)
@@ -222,19 +316,25 @@ object SuzuAssets {
             for (name in names) {
                 val target = userDir.resolve(name)
                 if (target.exists()) target.copyTo(backups.resolve(name), overwrite = true)
-                check(staging.resolve(name).renameTo(target)) { appContext.getString(R.string.suzu_file_save_failed) }
+                check(moveFile(staging.resolve(name), target)) { appContext.getString(R.string.suzu_file_save_failed) }
                 installed.add(name)
             }
         } catch (e: Exception) {
             for (name in installed.asReversed()) {
                 val backup = backups.resolve(name)
                 val target = userDir.resolve(name)
-                if (backup.exists()) backup.renameTo(target) else target.delete()
+                if (backup.exists()) moveFile(backup, target) else target.delete()
+            }
+            if (prevArchive != null && prevArchive.isDirectory) {
+                for (name in SuzuAsset.Model.fileNames) {
+                    val archived = prevArchive.resolve(name)
+                    if (archived.isFile && !userDir.resolve(name).isFile) moveFile(archived, userDir.resolve(name))
+                }
             }
             throw e
         }
         staging.deleteRecursively()
-        // 换好模型后，其他模型没下完的部分用不上了，一并删掉
+        // 换好模型后，清理未下完的临时下载目录，但保留 .suzu-models 中已完整缓存的其他模型
         userDir.resolve(MODEL_DOWNLOADS).listFiles()?.forEach { it.deleteRecursively() }
         // AI 服务正在跑时重启它，换上新模型
         AiDaemonLauncher.reloadIfRunning(appContext)
@@ -362,6 +462,7 @@ object SuzuAssets {
             // 删掉模型时开关也复位，以后重新下载就是开着的
             userDir.resolve(GRAMMAR_PATCH).delete()
         }
+        _revision.update { it + 1 }
     }
 
     /** 输入法服务没在运行时广播会被忽略，下次启动时 Rime 也会读到新文件 */

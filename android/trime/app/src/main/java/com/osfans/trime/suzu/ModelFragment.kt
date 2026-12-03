@@ -48,9 +48,14 @@ class ModelFragment : PaddingPreferenceFragment() {
         rootKey: String?,
     ) {
         build()
-        // 下载进度变化时只刷新这几项，不重建页面
+        // 下载进度或本地模型缓存变化时只刷新这几项，不重建页面
         lifecycleScope.launch {
             SuzuAssets.states.drop(1).collect {
+                if (isAdded) render()
+            }
+        }
+        lifecycleScope.launch {
+            SuzuAssets.revision.drop(1).collect {
                 if (isAdded) render()
             }
         }
@@ -178,7 +183,8 @@ class ModelFragment : PaddingPreferenceFragment() {
             }
         }
         val partial = SuzuAssets.leftovers().size
-        storagePref?.summary = SuzuAsset.entries.count(SuzuAssets::isInstalled).let { n ->
+        val downloadedCount = SuzuAsset.entries.count(SuzuAssets::isInstalled) + SuzuAssets.cachedModels().size
+        storagePref?.summary = downloadedCount.let { n ->
             val base = if (n == 0) getString(R.string.suzu_no_models) else getString(R.string.suzu_models_count, n)
             if (partial > 0) getString(R.string.suzu_models_partial, base, partial) else base
         }
@@ -234,23 +240,34 @@ class ModelFragment : PaddingPreferenceFragment() {
         render()
     }
 
-    /** 从模型列表（从新到旧）里选一个，下载并换用 */
+    /** 从模型列表里选一个，已下载的直接切换，未下载的下载后换用 */
     private fun chooseModel() {
         val models = SuzuModels.list.value
         if (models.isEmpty()) return
         val installed = SuzuAssets.isInstalled(SuzuAsset.Model)
         val currentTitle = SuzuAssets.installedModelTitle()
         val current = models.indexOfFirst { installed && it.title == currentTitle }.takeIf { it >= 0 }
+        val recommendedId = SuzuModels.default.id
+        val cached = models.map(SuzuAssets::isModelCached)
+        val defaultInitial = models.indexOfFirst { it.id == recommendedId }.takeIf { it >= 0 } ?: 0
         requireContext().choiceSheet(
             icon = "chip",
             title = getString(R.string.suzu_choose_suzu_model),
             message = null,
             options = models.mapIndexed { i, m ->
-                SheetOption(m.title, if (i == current) getString(R.string.suzu_in_use) else getString(R.string.suzu_needs_download_size, m.sizeMb))
+                val subtitle = when {
+                    i == current -> getString(R.string.suzu_in_use)
+                    cached[i] -> getString(R.string.suzu_downloaded_size, "${m.sizeMb} MB")
+                    else -> getString(R.string.suzu_needs_download_size, m.sizeMb)
+                }
+                val badge = if (m.id == recommendedId) getString(R.string.suzu_recommended) else null
+                SheetOption(m.title, subtitle, badge)
             },
             current = current,
-            initial = models.indices.firstOrNull { it != current } ?: 0,
-            confirmLabel = { getString(R.string.suzu_download_and_use) },
+            initial = if (current == null) defaultInitial else models.indices.firstOrNull { it != current } ?: 0,
+            confirmLabel = { which ->
+                getString(if (cached[which]) R.string.suzu_use_model else R.string.suzu_download_and_use)
+            },
         ) { which ->
             SuzuAssets.start(SuzuAsset.Model, models[which])
             if (isAdded) render()
@@ -269,6 +286,18 @@ class ModelFragment : PaddingPreferenceFragment() {
                         trailingIcon = "delete_outline",
                         trailingOnly = true,
                     ) { confirmDelete(SuzuAsset.Model) },
+                )
+            }
+            for (c in SuzuAssets.cachedModels()) {
+                val mb = (c.bytes + 500_000) / 1_000_000
+                add(
+                    SheetAction(
+                        title = c.title,
+                        subtitle = getString(R.string.suzu_downloaded_size, "$mb MB"),
+                        leadingIcon = "chip",
+                        trailingIcon = "delete_outline",
+                        trailingOnly = true,
+                    ) { confirmDeleteCached(c) },
                 )
             }
             if (SuzuAssets.isInstalled(SuzuAsset.Grammar)) {
@@ -298,6 +327,21 @@ class ModelFragment : PaddingPreferenceFragment() {
             )
         }
         ctx.actionSheet("harddisk", getString(R.string.suzu_downloaded_models), actions, getString(R.string.suzu_done), emptyText = getString(R.string.suzu_no_models_period))
+    }
+
+    private fun confirmDeleteCached(model: SuzuAssets.CachedModel) {
+        val ctx = requireContext()
+        ctx.settingsSheet(
+            icon = "delete_outline",
+            title = getString(R.string.suzu_delete_title, model.title),
+            message = getString(R.string.suzu_redownload_needed),
+            cancel = getString(android.R.string.cancel),
+            destructive = true,
+            confirm = SheetButton(getString(R.string.suzu_delete)) {
+                SuzuAssets.deleteCachedModel(model.id)
+                if (isAdded) render()
+            },
+        ).show()
     }
 
     private fun confirmDelete(asset: SuzuAsset) {

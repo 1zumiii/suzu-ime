@@ -88,9 +88,13 @@ class SetupFragment : Fragment() {
             val showModels = page == SetupPage.Model && !done && models.isNotEmpty()
             modelOptions.visibility = if (showModels) View.VISIBLE else View.GONE
             if (showModels) {
+                val recommendedId = SuzuModels.default.id
                 ctx.fillRadioCards(
                     modelOptions,
-                    models.map { SheetOption(it.title, "${it.sizeMb} MB") },
+                    models.map {
+                        val badge = if (it.id == recommendedId) getString(R.string.suzu_recommended) else null
+                        SheetOption(it.title, "${it.sizeMb} MB", badge)
+                    },
                     models.indexOfFirst { it.id == selectedModel.id },
                     enabled = SuzuAssets.state(SuzuAsset.Model) !is SuzuAssets.State.Downloading,
                 ) { i ->

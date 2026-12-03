@@ -76,9 +76,26 @@ object SuzuModels {
     private val _list = MutableStateFlow(BUILTIN)
     val list: StateFlow<List<SuzuModel>> = _list.asStateFlow()
 
-    val default: SuzuModel get() = _list.value.first()
+    /** 按指令集推荐默认模型：支持 i8mm（主流较新芯片）优先推荐 PG100，否则推荐轻量模型 PG200 */
+    fun recommended(
+        models: List<SuzuModel> = _list.value,
+        supportsI8mm: Boolean = deviceSupportsI8mm(),
+    ): SuzuModel {
+        val preferredId = if (supportsI8mm) "PG100" else "PG200"
+        return models.firstOrNull { it.id == preferredId } ?: models.first()
+    }
+
+    val default: SuzuModel get() = recommended()
+
+    private fun deviceSupportsI8mm(): Boolean =
+        runCatching {
+            File("/proc/cpuinfo").readLines().any { it.startsWith("Features") && " i8mm" in "$it " }
+        }.getOrDefault(false)
 
     fun byId(id: String?): SuzuModel? = id?.let { i -> _list.value.firstOrNull { it.id == i } ?: BUILTIN.firstOrNull { it.id == i } }
+
+    fun byTitle(title: String?): SuzuModel? =
+        title?.let { t -> (_list.value + BUILTIN).firstOrNull { it.title == t } }
 
     /**
      * 已从名录撤下的模型（有了明显更好的替代）：只用来在徽标上显示名字，不能再下载。
