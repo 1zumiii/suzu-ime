@@ -42,6 +42,8 @@ import com.osfans.trime.daemon.RimeDaemon
 import com.osfans.trime.daemon.RimeSession
 import com.osfans.trime.daemon.launchOnReady
 import com.osfans.trime.data.prefs.AppPrefs
+import com.osfans.trime.data.theme.BuiltinTheme
+import com.osfans.trime.data.theme.ThemeScope
 import com.osfans.trime.data.theme.ThemeManager
 import com.osfans.trime.ime.keyboard.InputFeedbackManager
 import com.osfans.trime.receiver.RimeIntentReceiver
@@ -53,6 +55,8 @@ import com.osfans.trime.suzu.SuzuFix
 import com.osfans.trime.suzu.ai.AiBackends
 import com.osfans.trime.suzu.ai.AppAiConnection
 import com.osfans.trime.suzu.kbd.Clock
+import com.osfans.trime.suzu.kbd.BuiltinThemes
+import com.osfans.trime.suzu.kbd.ThemeSelector
 import com.osfans.trime.suzu.kbd.EditorSpec
 import com.osfans.trime.suzu.kbd.EffectLog
 import com.osfans.trime.suzu.kbd.KeyboardCore
@@ -222,7 +226,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
             editor = editorPort,
             engine = engineGateway,
             hostColors = hostColorSource,
-            hostColorCache = PrefsHostColorCache(this),
+            hostColorCache = hostColorCache,
             renderer = keyboardRenderer,
             prefs = prefsPort,
             effects = effects,
@@ -365,12 +369,18 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
         win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
     }
 
+    private var lastEditorPackage: String? = null
+
     override fun onStartInput(
         attribute: EditorInfo,
         restarting: Boolean,
     ) {
         Timber.d("onStartInput: restarting=$restarting")
         val spec = EditorSpec.from(attribute)
+        if (lastEditorPackage != spec.packageName) {
+            keyboardRenderer.inputView?.clearInlineSuggestions()
+            lastEditorPackage = spec.packageName
+        }
         keyboardCore.startInput(spec, restarting)
         val isNullType = attribute.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_NULL
         enqueueRuntimeOptions {
@@ -387,12 +397,18 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
     }
 
     private val inlineSuggestions by prefs.general.inlineSuggestions
+    private val hostColorCache by lazy { PrefsHostColorCache(this) }
 
     @RequiresApi(Build.VERSION_CODES.R)
     override fun onCreateInlineSuggestionsRequest(uiExtras: Bundle): InlineSuggestionsRequest? {
         if (!inlineSuggestions) return null
-        val colors = keyboardRenderer.inputView?.themeScope?.colors ?: return null
-        return InlineSuggestions.createRequest(this, colors)
+        val adaptive = followHostColors(prefs)
+        val night = resources.configuration.isNightMode()
+        val host = if (adaptive) currentInputEditorInfo?.packageName?.let { hostColorCache.get(it, night) } else null
+        val dark = ThemeSelector.isDark(prefs.keyboard.colorMode.getValue(), night, host)
+        val scheme = BuiltinThemes.scheme(dark, prefs.keyboard.keyBackground.getValue())
+        val colors = ThemeScope(BuiltinTheme.theme).apply { updateScheme(scheme) }.colors
+        return InlineSuggestions.createRequest(this, colors, adaptive)
     }
 
     @RequiresApi(Build.VERSION_CODES.R)

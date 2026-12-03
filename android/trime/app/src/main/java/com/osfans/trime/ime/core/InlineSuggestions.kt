@@ -33,25 +33,29 @@ object InlineSuggestions {
     fun createRequest(
         ctx: Context,
         colors: ThemeColors,
+        adaptive: Boolean,
     ): InlineSuggestionsRequest {
         val textColor = colors.candidateTextColor
-        val altTextColor = colors.commentTextColor
         val isDark = ColorUtils.isContrastedDark(colors.backColor)
-        val chipDrawable = if (isDark) {
-            R.drawable.bg_inline_suggestion_dark
-        } else {
-            R.drawable.bg_inline_suggestion_light
+        val altTextColor = when {
+            !adaptive -> colors.commentTextColor
+            isDark -> Color.rgb(215, 218, 224)
+            else -> Color.rgb(63, 65, 71)
         }
-        // 样式在系统请求时就定下，此时可能还没取到宿主配色，深浅判断可能和随后的顶栏相反。
-        // 底色用不透明色（字色按原透明度叠在背景色上），猜反了文字也看得清。
-        // 资源里底色为白色（浅色版描边略深），按 MULTIPLY 着色后底色即为 chipFill。
-        val chipFill = AndroidXColorUtils.compositeColors(
-            AndroidXColorUtils.setAlphaComponent(textColor, if (isDark) 0x26 else 0x10),
-            AndroidXColorUtils.setAlphaComponent(colors.backColor, 0xFF),
-        )
-        val chipBg = Icon.createWithResource(ctx, chipDrawable).apply {
-            setTint(chipFill)
-            setTintMode(PorterDuff.Mode.MULTIPLY)
+        val chipDrawable = when {
+            adaptive && isDark -> R.drawable.bg_inline_suggestion_host_dark
+            adaptive -> R.drawable.bg_inline_suggestion_host_light
+            isDark -> R.drawable.bg_inline_suggestion_dark
+            else -> R.drawable.bg_inline_suggestion_light
+        }
+        val chipBg = Icon.createWithResource(ctx, chipDrawable)
+        if (!adaptive) {
+            val chipFill = AndroidXColorUtils.compositeColors(
+                AndroidXColorUtils.setAlphaComponent(textColor, if (isDark) 0x26 else 0x10),
+                AndroidXColorUtils.setAlphaComponent(colors.backColor, 0xFF),
+            )
+            chipBg.setTint(chipFill)
+            chipBg.setTintMode(PorterDuff.Mode.MULTIPLY)
         }
         val style = InlineSuggestionUi.newStyleBuilder()
             .setSingleIconChipStyle(

@@ -750,29 +750,25 @@ class SuzuInputView(
             return true
         }
         inlineSuggestionsJob?.cancel()
-        val wasShowing = hasInlineSuggestions
-        if (!wasShowing) {
-            // 卡片的 Surface 要挂在可见的建议栏下面，所以第一次显示时先切状态再填充
-            hasInlineSuggestions = true
-            updateToolbar()
-        }
         inlineSuggestionsJob = scope.launch {
             val views = scrollable.map { suggestion ->
                 async { inflateInlineContentView(suggestion) }
-            }.awaitAll()
-            alwaysUi.inlineSuggestionsUi.setScrollableViews(views)
-            if (wasShowing && !hasInlineSuggestions) {
-                hasInlineSuggestions = true
-                updateToolbar()
+            }.awaitAll().filterNotNull()
+            if (views.isEmpty()) {
+                clearInlineSuggestions()
+                return@launch
             }
+            alwaysUi.inlineSuggestionsUi.setScrollableViews(views)
+            hasInlineSuggestions = true
+            updateToolbar()
         }
         return true
     }
 
     /** 稍后清空建议；期间收到新建议就取消，用于切换输入框时不闪 */
     fun scheduleClearInlineSuggestions() {
-        if (!hasInlineSuggestions) return
         inlineSuggestionsJob?.cancel()
+        if (!hasInlineSuggestions) return
         inlineSuggestionsJob = scope.launch {
             delay(INLINE_CLEAR_DELAY_MS)
             clearInlineSuggestions()
@@ -791,7 +787,7 @@ class SuzuInputView(
         inlineSuggestionsJob = null
         hasInlineSuggestions = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            alwaysUi.inlineSuggestionsUi.setScrollableViews(emptyList())
+            alwaysUi.inlineSuggestionsUi.clear()
         }
         updateToolbar()
     }
