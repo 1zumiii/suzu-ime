@@ -94,6 +94,12 @@ local function user_dir()
     return nil
 end
 
+local function shared_dir()
+    local ok, sd = pcall(function() return rime_api.get_shared_data_dir() end)
+    if ok and sd and sd ~= "" then return sd end
+    return nil
+end
+
 -- 诊断日志（只写事件名与错误信息，不含任何输入和候选文字）：初始化与选词统计出问题时用来定位
 local function diag_line(msg)
     local ud = user_dir()
@@ -232,8 +238,30 @@ local function apply_config(env, cpp)
         local gb = sc:get_int("llm_rerank/gen_beam") or 20
         local lex = sc:get_string("llm_rerank/lexicon_dir")
         if not lex or not lex:match("^[%w_%-]+$") then lex = "cn_dicts" end
-        if cpp.set_lexicon then pcall(cpp.set_lexicon, lex)
-        elseif ud then pcall(function() cpp.lexicon_dir = ud .. "/" .. lex end) end
+        if cpp.set_lexicon then
+            pcall(cpp.set_lexicon, lex)
+        else
+            local function has_lexicon(dir)
+                if not dir then return false end
+                for _, probe in ipairs({ "8105.dict.yaml", "base.dict.yaml" }) do
+                    local fh = io.open(dir .. "/" .. probe, "rb")
+                    if fh then fh:close() return true end
+                end
+                return false
+            end
+            local lex_path = nil
+            if ud and has_lexicon(ud .. "/" .. lex) then
+                lex_path = ud .. "/" .. lex
+            else
+                local sd = shared_dir()
+                if sd and has_lexicon(sd .. "/" .. lex) then
+                    lex_path = sd .. "/" .. lex
+                elseif ud then
+                    lex_path = ud .. "/" .. lex
+                end
+            end
+            if lex_path then pcall(function() cpp.lexicon_dir = lex_path end) end
+        end
         pcall(function() cpp.gen_beam = gb end)
     end
     -- 空闲多少分钟没用就卸载模型，下次打字时自动加载回来（期间不重排）。0 = 不卸载，这是默认值：Suzu 只占一百多 MB，常驻即可。

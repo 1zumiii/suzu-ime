@@ -18,7 +18,8 @@ struct FrontendChecks {
         let shared = try fixture(in: root)
         try rime(shared: shared, user: root.appendingPathComponent("user"))
         try termination(shared: shared, user: root.appendingPathComponent("signal"))
-        print("Passed: key translation, panel geometry, UTF-16 and host actions, Rime paging and commit, SIGTERM")
+        try migration(in: root)
+        print("Passed: key translation, panel geometry, UTF-16 and host actions, Rime paging and commit, SIGTERM, migration")
     }
 
     private struct Failure: LocalizedError {
@@ -45,6 +46,11 @@ struct FrontendChecks {
         var keys = RimeKeyTranslator()
         try check(keys.translateModifier(UInt16(kVK_Shift), flags: .shift) == RimeKey(code: 0xffe1, modifiers: 1), "Shift press")
         try check(keys.translateModifier(UInt16(kVK_Shift), flags: []) == RimeKey(code: 0xffe1, modifiers: 1 << 30), "Shift release")
+        // 先按 Shift 再按 Command（如 Shift+Command+1 截图热键）时，松开 Shift 不应触发单按释放
+        try check(keys.translateModifier(UInt16(kVK_Shift), flags: .shift) == RimeKey(code: 0xffe1, modifiers: 1), "Chord Shift press")
+        _ = keys.translateModifier(UInt16(kVK_Command), flags: [.shift, .command])
+        _ = keys.translateModifier(UInt16(kVK_Command), flags: .shift)
+        try check(keys.translateModifier(UInt16(kVK_Shift), flags: []) == nil, "Chord Shift release suppressed")
         try check(keys.translateModifier(UInt16(kVK_CapsLock), flags: .capsLock) == RimeKey(code: 0xffe5, modifiers: 0), "Caps Lock old mask")
     }
 
@@ -180,5 +186,38 @@ struct FrontendChecks {
         try Data().write(to: URL(fileURLWithPath: user).appendingPathComponent("ready"), options: .atomic)
         withExtendedLifetime(handler) { _ = DispatchSemaphore(value: 0).wait(timeout: .now() + 10) }
         throw Failure(detail: "SIGTERM was not handled")
+    }
+
+    private static func migration(in root: URL) throws {
+        let fm = FileManager.default
+        let fakeRime = root.appendingPathComponent("fake-rime", isDirectory: true)
+        let fakeSuzu = root.appendingPathComponent("fake-suzu", isDirectory: true)
+        let db = fakeRime.appendingPathComponent("rime_ice.userdb", isDirectory: true)
+        try fm.createDirectory(at: db, withIntermediateDirectories: true)
+        try "ldb".write(to: db.appendingPathComponent("000001.ldb"), atomically: true, encoding: .utf8)
+        try "CURRENT".write(to: db.appendingPathComponent("CURRENT"), atomically: true, encoding: .utf8)
+        try "".write(to: db.appendingPathComponent("LOCK"), atomically: true, encoding: .utf8)
+        try "pair\t1\n".write(to: fakeRime.appendingPathComponent("recent_pairs.tsv"), atomically: true, encoding: .utf8)
+        try "gguf".write(to: fakeRime.appendingPathComponent("suzu.gguf"), atomically: true, encoding: .utf8)
+        try "vocab\n".write(to: fakeRime.appendingPathComponent("suzu.vocab.txt"), atomically: true, encoding: .utf8)
+
+        let info = SquirrelMigrator.inspect(rimeDir: fakeRime, suzuDir: fakeSuzu)
+        try check(info.rimeDirExists && info.hasUserDB && info.userDBEntryCount == 2, "Inspect userdb excluding LOCK")
+        try check(info.habitFiles == ["recent_pairs.tsv"] && info.hasModel && info.hasVocab, "Inspect habits and model")
+
+        let report = SquirrelMigrator.migrate(rimeDir: fakeRime, suzuDir: fakeSuzu, options: SquirrelMigrationOptions())
+        try check(report.succeeded && report.migrated.count == 3, "Migrate userdb, habits, and model links")
+        let dstDB = fakeSuzu.appendingPathComponent("rime_ice.userdb", isDirectory: true)
+        try check(fm.fileExists(atPath: dstDB.appendingPathComponent("000001.ldb").path), "Copied ldb")
+        try check(!fm.fileExists(atPath: dstDB.appendingPathComponent("LOCK").path), "Skipped LOCK file")
+        try check(fm.fileExists(atPath: fakeSuzu.appendingPathComponent("recent_pairs.tsv").path), "Copied habits")
+        let linked = try fm.destinationOfSymbolicLink(atPath: fakeSuzu.appendingPathComponent("suzu.gguf").path)
+        try check(linked == fakeRime.appendingPathComponent("suzu.gguf").path, "Symlinked model to source")
+
+        let autoDir = root.appendingPathComponent("auto-link", isDirectory: true)
+        try fm.createDirectory(at: autoDir, withIntermediateDirectories: true)
+        try check(CoreBridge.ensureModelSymlinksIfAvailable(userDataDir: autoDir, rimeDir: fakeRime), "Auto symlink model")
+        let autoTarget = try fm.destinationOfSymbolicLink(atPath: autoDir.appendingPathComponent("suzu.vocab.txt").path)
+        try check(autoTarget == fakeRime.appendingPathComponent("suzu.vocab.txt").path, "Auto symlinked vocab")
     }
 }

@@ -31,6 +31,7 @@ struct SnapshotData {
     int32_t preedit_sel_start = 0;
     int32_t preedit_sel_end = 0;
     std::optional<std::string> commit_preview;
+    std::optional<std::string> raw_input;
 
     std::vector<CandidateData> candidates;
     int32_t highlighted = -1;

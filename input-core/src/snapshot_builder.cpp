@@ -36,7 +36,7 @@ uint32_t diff_changes(const SnapshotData * prev, const SnapshotData & cur) {
     if (!prev) return c | SUZU_CHANGED_PREEDIT | SUZU_CHANGED_CANDIDATES | SUZU_CHANGED_STATUS;
     if (prev->preedit != cur.preedit || prev->preedit_caret != cur.preedit_caret ||
         prev->preedit_sel_start != cur.preedit_sel_start || prev->preedit_sel_end != cur.preedit_sel_end ||
-        prev->commit_preview != cur.commit_preview) {
+        prev->commit_preview != cur.commit_preview || prev->raw_input != cur.raw_input) {
         c |= SUZU_CHANGED_PREEDIT;
     }
     if (prev->candidates != cur.candidates || prev->highlighted != cur.highlighted ||
@@ -56,7 +56,7 @@ const SuzuSnapshot * build_snapshot(const SnapshotData & d, uint64_t serial, uin
     const size_t head = align_up(sizeof(SuzuSnapshot), alignof(SuzuCandidate));
     const size_t cands = d.candidates.size() * sizeof(SuzuCandidate);
     size_t strings = str_bytes(d.commit_text) + str_bytes(d.preedit) + str_bytes(d.commit_preview) +
-                     str_bytes(d.schema_id) + str_bytes(d.schema_name);
+                     str_bytes(d.schema_id) + str_bytes(d.schema_name) + str_bytes(d.raw_input);
     for (const auto & c : d.candidates) strings += str_bytes(c.text) + str_bytes(c.comment) + str_bytes(c.label);
 
     auto * block = static_cast<char *>(std::malloc(head + cands + strings));
@@ -100,6 +100,7 @@ const SuzuSnapshot * build_snapshot(const SnapshotData & d, uint64_t serial, uin
     snap->simplified = d.simplified;
     snap->ascii_punct = d.ascii_punct;
     snap->ai_state = d.ai_state;
+    snap->raw_input = arena.put(d.raw_input);
     return snap;
 }
 

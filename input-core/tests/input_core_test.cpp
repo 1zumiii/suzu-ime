@@ -342,6 +342,10 @@ int main() {
     CHECK(suzu_session_activate(session, &host, &snap) == SUZU_OK);
     suzu_snapshot_release(snap);
 
+    hctx.text_before_cursor = "异步结果在进入密码框后到达";
+    hctx.generation = 6;
+    CHECK(suzu_session_set_host_context(session, &hctx) == SUZU_OK);
+
     snap = send_text_keys(session, "ctxprobe");
     CHECK(snap && snap->candidate_count >= 1);
     if (snap && snap->candidate_count >= 1) {
@@ -353,6 +357,14 @@ int main() {
     // 失焦时自动上屏未完成组合（当前高亮候选为 "OK:nil:nil"）
     CHECK(suzu_session_deactivate(session, &snap) == SUZU_OK);
     CHECK(snap && snap->commit_text && std::strcmp(snap->commit_text, "OK:nil:nil") == 0);
+    suzu_snapshot_release(snap);
+
+    // Leaving the secure field must not revive the context that arrived while it was active.
+    host.secure_input = false;
+    CHECK(suzu_session_activate(session, &host, &snap) == SUZU_OK);
+    suzu_snapshot_release(snap);
+    snap = send_text_keys(session, "ctxprobe");
+    CHECK(snap && snap->candidate_count >= 1 && std::strcmp(snap->candidates[0].text, "OK:nil:nil") == 0);
     suzu_snapshot_release(snap);
 
     suzu_session_destroy(session);

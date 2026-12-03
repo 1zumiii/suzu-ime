@@ -303,7 +303,14 @@ extern "C" SuzuStatus suzu_session_activate(SuzuSession * session, const SuzuHos
                                             const SuzuSnapshot ** out_snapshot) {
     if (!session || !host || !SUZU_HAS_FIELD(host, SuzuHostInfo, secure_input)) return SUZU_E_INVALID_ARGUMENT;
     session->app_id = copy_str(host->app_id);
-    session->secure_input = host->secure_input;
+    {
+        std::lock_guard<std::mutex> lock(session->ctx_mu);
+        session->secure_input = host->secure_input;
+        if (session->secure_input) {
+            session->ctx_source = SUZU_CONTEXT_NONE;
+            session->ctx_text.clear();
+        }
+    }
     if (session->core && session->core->breaker) {
         session->core->breaker->on_activate();  // 卡住的任务退出了，就在这里解除闸门
     }
@@ -387,19 +394,13 @@ extern "C" SuzuStatus suzu_session_select_schema(SuzuSession * session, const ch
 
 extern "C" SuzuStatus suzu_session_set_host_context(SuzuSession * session, const SuzuHostContext * context) {
     if (!session || !context || !SUZU_HAS_FIELD(context, SuzuHostContext, generation)) return SUZU_E_INVALID_ARGUMENT;
-    int32_t source = SUZU_CONTEXT_NONE;
-    std::string text;
-    {
-        std::lock_guard<std::mutex> lock(session->ctx_mu);
-        if (context->generation < session->ctx_generation) return SUZU_OK;  // 比已收到的旧，丢弃
-        session->ctx_generation = context->generation;
-        session->ctx_source = context->source;
-        session->ctx_text =
-            context->source == SUZU_CONTEXT_NONE ? std::string() : copy_str(context->text_before_cursor);
-        source = session->ctx_source;
-        text = session->ctx_text;
-    }
-    suzu::input::ctxlink_update_host_context(session, session->secure_input, source, text);
+    std::lock_guard<std::mutex> lock(session->ctx_mu);
+    if (context->generation < session->ctx_generation) return SUZU_OK;  // 比已收到的旧，丢弃
+    session->ctx_generation = context->generation;
+    session->ctx_source = session->secure_input ? SUZU_CONTEXT_NONE : context->source;
+    session->ctx_text =
+        session->ctx_source == SUZU_CONTEXT_NONE ? std::string() : copy_str(context->text_before_cursor);
+    suzu::input::ctxlink_update_host_context(session, session->secure_input, session->ctx_source, session->ctx_text);
     return SUZU_OK;
 }
 

@@ -1,6 +1,11 @@
 // Suzu Input Core 的 Swift 薄封装。只做 C 句柄与 Swift 类型之间的转换，不含输入逻辑。
 import Foundation
 
+enum SuzuNotifications {
+    static let deploy = Notification.Name("izumiii.suzu.inputmethod.Suzu.deploy")
+    static let sync = Notification.Name("izumiii.suzu.inputmethod.Suzu.sync")
+}
+
 enum CoreBridge {
     /// 握手：确认核心的 ABI 主版本与前端一致。
     static func handshake() -> (status: SuzuStatus, info: SuzuBuildInfo) {
@@ -8,6 +13,37 @@ enum CoreBridge {
         info.struct_size = UInt32(MemoryLayout<SuzuBuildInfo>.size)
         let status = suzu_core_handshake(UInt32(SUZU_CORE_ABI_VERSION), &info)
         return (status, info)
+    }
+
+    /// 首次启动时若 Suzu 用户目录尚无模型文件，尝试只读软链复用 ~/Library/Rime 下的 suzu.gguf / suzu.vocab.txt。
+    /// 绝不修改 ~/Library/Rime。
+    @discardableResult
+    static func ensureModelSymlinksIfAvailable(userDataDir: URL, rimeDir: URL? = nil) -> Bool {
+        let fm = FileManager.default
+        let sourceDir = rimeDir ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Rime", isDirectory: true)
+        let dstModel = userDataDir.appendingPathComponent("suzu.gguf")
+        let dstVocab = userDataDir.appendingPathComponent("suzu.vocab.txt")
+        let srcModel = sourceDir.appendingPathComponent("suzu.gguf")
+        let srcVocab = sourceDir.appendingPathComponent("suzu.vocab.txt")
+
+        var linkedAny = false
+        if !fm.fileExists(atPath: dstModel.path) && !isBrokenSymlink(dstModel.path),
+           fm.fileExists(atPath: srcModel.path) {
+            if (try? fm.createSymbolicLink(at: dstModel, withDestinationURL: srcModel)) != nil {
+                linkedAny = true
+            }
+        }
+        if !fm.fileExists(atPath: dstVocab.path) && !isBrokenSymlink(dstVocab.path),
+           fm.fileExists(atPath: srcVocab.path) {
+            if (try? fm.createSymbolicLink(at: dstVocab, withDestinationURL: srcVocab)) != nil {
+                linkedAny = true
+            }
+        }
+        return linkedAny
+    }
+
+    private static func isBrokenSymlink(_ path: String) -> Bool {
+        (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) != nil
     }
 
     /// `Suzu --handshake`：不注册输入法，只走一遍握手、创建核心与会话、按键和释放快照。
@@ -68,13 +104,42 @@ final class CoreHandle: @unchecked Sendable {
     func makeSession() -> SessionHandle? { SessionHandle(core: self) }
     var isDeploying: Bool { suzu_core_deploy_state(raw) == SUZU_DEPLOY_RUNNING }
 
+    @discardableResult
+    func deploy(fullCheck: Bool = true) -> SuzuStatus {
+        suzu_core_deploy(raw, fullCheck)
+    }
+
+    @discardableResult
+    func syncUserData() -> SuzuStatus {
+        suzu_core_sync_user_data(raw)
+    }
+
     func aiStatus() -> SuzuAiStatus? {
         var status = SuzuAiStatus()
         status.struct_size = UInt32(MemoryLayout<SuzuAiStatus>.size)
         return suzu_core_ai_get_status(raw, &status) == SUZU_OK ? status : nil
     }
 
+    @discardableResult
+    func setAIEnabled(_ enabled: Bool) -> SuzuStatus {
+        suzu_core_ai_set_enabled(raw, enabled)
+    }
+
     func resetAI() { _ = suzu_core_ai_reset_breaker(raw) }
+
+    func schemaListJSON() -> String? {
+        var ptr: UnsafeMutablePointer<CChar>?
+        guard suzu_core_schema_list_json(raw, &ptr) == SUZU_OK, let ptr else { return nil }
+        defer { suzu_string_free(ptr) }
+        return String(cString: ptr)
+    }
+
+    func diagnosticsJSON() -> String? {
+        var ptr: UnsafeMutablePointer<CChar>?
+        guard suzu_core_diagnostics_json(raw, &ptr) == SUZU_OK, let ptr else { return nil }
+        defer { suzu_string_free(ptr) }
+        return String(cString: ptr)
+    }
 
     func handleSIGTERM() -> any DispatchSourceSignal {
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global(qos: .userInitiated))
@@ -123,6 +188,28 @@ final class SessionHandle: @unchecked Sendable {
         take { suzu_session_command(raw, Int32(command.rawValue), argument, $0) }
     }
 
+    func snapshot() -> Snapshot? {
+        take { suzu_session_snapshot(raw, $0) }
+    }
+
+    func getOption(_ name: String) -> Bool? {
+        var value = false
+        let status = name.withCString { suzu_session_get_option(raw, $0, &value) }
+        return status == SUZU_OK ? value : nil
+    }
+
+    func setOption(_ name: String, value: Bool) -> Snapshot? {
+        name.withCString { cName in
+            take { suzu_session_set_option(raw, cName, value, $0) }
+        }
+    }
+
+    func selectSchema(_ schemaID: String) -> Snapshot? {
+        schemaID.withCString { cID in
+            take { suzu_session_select_schema(raw, cID, $0) }
+        }
+    }
+
     func setHostContext(_ text: String?, generation: UInt64) {
         withOptionalCString(text) { content in
             var context = SuzuHostContext()
@@ -165,6 +252,13 @@ final class Snapshot {
     var highlighted: Int { Int(ptr.pointee.highlighted) }
     var page: Int { Int(ptr.pointee.page_no) }
     var isLastPage: Bool { ptr.pointee.is_last_page }
+    var schemaID: String { ptr.pointee.schema_id.map { String(cString: $0) } ?? "" }
+    var schemaName: String { ptr.pointee.schema_name.map { String(cString: $0) } ?? "" }
+    var asciiMode: Bool { ptr.pointee.ascii_mode }
+    var fullShape: Bool { ptr.pointee.full_shape }
+    var simplified: Bool { ptr.pointee.simplified }
+    var asciiPunct: Bool { ptr.pointee.ascii_punct }
+    var aiState: Int32 { ptr.pointee.ai_state }
 
     func candidate(at i: Int) -> (text: String, comment: String?, label: String?) {
         precondition(i >= 0 && i < candidateCount)

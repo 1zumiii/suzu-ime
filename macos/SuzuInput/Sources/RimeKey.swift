@@ -9,6 +9,7 @@ struct RimeKey: Equatable {
 struct RimeKeyTranslator {
     private var lastFlags: NSEvent.ModifierFlags = []
     private var pressedModifiers: Set<UInt16> = []
+    private var taintedModifiers: Set<UInt16> = []
 
     private static let modifiers: [(code: UInt16, flag: NSEvent.ModifierFlags, keysym: Int32)] = [
         (UInt16(kVK_Shift), .shift, 0xffe1), (UInt16(kVK_RightShift), .shift, 0xffe2),
@@ -46,6 +47,9 @@ struct RimeKeyTranslator {
         let flags = event.modifierFlags
         if event.type == .flagsChanged { return translateModifier(event.keyCode, flags: flags) }
         guard event.type == .keyDown else { return nil }
+        // 任何按键按下（包括被透传的 Command 快捷键）都会污染当前已按住的修饰键，
+        // 防止松开 Shift 时误触发 Rime 的单按 Shift 切英文/拼音上屏。
+        taintedModifiers.formUnion(pressedModifiers)
         return Self.translateKeyDown(event.keyCode, flags: flags, characters: event.characters,
                                      unmodified: event.charactersIgnoringModifiers)
     }
@@ -76,13 +80,25 @@ struct RimeKeyTranslator {
             return changed.contains(.capsLock) ? RimeKey(code: key.keysym, modifiers: mask ^ (1 << 1)) : nil
         }
         if !flags.contains(key.flag) {
+            var wasTainted = false
             for modifier in Self.modifiers where modifier.flag == key.flag {
                 pressedModifiers.remove(modifier.code)
+                if taintedModifiers.remove(modifier.code) != nil {
+                    wasTainted = true
+                }
             }
+            if wasTainted { return nil }
             return RimeKey(code: key.keysym, modifiers: mask | (1 << 30))
         }
         if pressedModifiers.remove(key.code) != nil {
+            if taintedModifiers.remove(key.code) != nil { return nil }
             return RimeKey(code: key.keysym, modifiers: mask | (1 << 30))
+        }
+        // 已经按着其他修饰键时又按下新修饰键（如先 Shift 再 Command 触发截图热键），
+        // 把已按住和新按下的修饰键都标记为组合键，松开时不再向 Rime 发单按释放。
+        if !pressedModifiers.isEmpty {
+            taintedModifiers.formUnion(pressedModifiers)
+            taintedModifiers.insert(key.code)
         }
         pressedModifiers.insert(key.code)
         return RimeKey(code: key.keysym, modifiers: mask)

@@ -1,11 +1,16 @@
 import AppKit
 import Carbon
 import InputMethodKit
+import os
 
 @objc(SuzuInputController)
 @MainActor
 final class SuzuInputController: IMKInputController, @unchecked Sendable {
     private nonisolated static let busyMessage = "AI 重排已暂停"
+    private nonisolated static let signposter = OSSignposter(
+        subsystem: "izumiii.suzu.inputmethod.Suzu",
+        category: "performance"
+    )
     private weak var host: IMKTextInput?
     private var appID: String?
     private var session: SessionHandle?
@@ -18,6 +23,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
     private let inline = InlinePresenter()
     private var secure = false
     private var anchor: NSRect?
+    private var statusMessage: String?
     private var statusUntil: TimeInterval = 0
     private var applying = false
 
@@ -46,6 +52,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         MainActor.assumeIsolated {
             if SuzuApp.active === self { SuzuApp.panel.hide() }
             anchor = nil
+            statusMessage = nil
             statusUntil = 0
         }
     }
@@ -73,7 +80,12 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
             if event.type == .keyDown { reader?.invalidate() }
             return false
         }
-        guard let next = session.processKey(keycode: key.code, modifiers: key.modifiers) else { return false }
+        let keyInterval = Self.signposter.beginInterval("key_to_panel")
+        defer { Self.signposter.endInterval("key_to_panel", keyInterval) }
+        let coreInterval = Self.signposter.beginInterval("core_process_key")
+        let next = session.processKey(keycode: key.code, modifiers: key.modifiers)
+        Self.signposter.endInterval("core_process_key", coreInterval)
+        guard let next else { return false }
         apply(next, to: client)
         if event.type == .keyDown, !next.handled { reader?.invalidate() }
         return next.handled
@@ -84,27 +96,175 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
     }
 
     override func menu() -> NSMenu! {
+        nonisolated(unsafe) var built: NSMenu?
+        MainActor.assumeIsolated { built = buildMenu() }
+        return built
+    }
+
+    private func buildMenu() -> NSMenu? {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        let status = MainActor.assumeIsolated { SuzuApp.core?.aiStatus() }
-        if status?.state == Int32(SUZU_AI_TRIPPED.rawValue) {
-            let stalled = status?.trip_reason == Int32(SUZU_TRIP_STALLED.rawValue)
-            let item = NSMenuItem(title: stalled ? "AI 推理无响应" : "恢复 AI 重排",
-                                  action: #selector(restoreAI), keyEquivalent: "")
-            item.target = self
-            item.isEnabled = !stalled
-            menu.addItem(item)
-        } else if status?.state == Int32(SUZU_AI_BUSY.rawValue) {
-            let item = NSMenuItem(title: Self.busyMessage, action: nil, keyEquivalent: "")
-            item.isEnabled = false
-            menu.addItem(item)
+
+        let isASCII = session?.getOption("ascii_mode") ?? snapshot?.asciiMode ?? false
+        let modeItem = NSMenuItem(
+            title: isASCII ? "切换为中文输入" : "切换为英文输入",
+            action: #selector(toggleAsciiMode),
+            keyEquivalent: ""
+        )
+        modeItem.target = self
+        modeItem.isEnabled = session != nil
+        menu.addItem(modeItem)
+
+        let isTraditional = session?.getOption("traditionalization") ?? false
+        let simpItem = NSMenuItem(
+            title: isTraditional ? "切换为简体中文" : "切换为繁体中文",
+            action: #selector(toggleTraditionalization),
+            keyEquivalent: ""
+        )
+        simpItem.target = self
+        simpItem.isEnabled = session != nil
+        menu.addItem(simpItem)
+
+        menu.addItem(NSMenuItem.separator())
+
+        let status = SuzuApp.core?.aiStatus()
+        let aiStatusTitle = Self.aiStatusLabel(status)
+        let statusItem = NSMenuItem(title: aiStatusTitle, action: nil, keyEquivalent: "")
+        statusItem.isEnabled = false
+        menu.addItem(statusItem)
+
+        if let status {
+            let state = status.state
+            if state == Int32(SUZU_AI_TRIPPED.rawValue) {
+                let stalled = status.trip_reason == Int32(SUZU_TRIP_STALLED.rawValue)
+                let restoreItem = NSMenuItem(
+                    title: stalled ? "AI 推理无响应" : "恢复 AI 重排",
+                    action: #selector(restoreAI),
+                    keyEquivalent: ""
+                )
+                restoreItem.target = self
+                restoreItem.isEnabled = !stalled
+                menu.addItem(restoreItem)
+            } else {
+                let disabled = state == Int32(SUZU_AI_DISABLED.rawValue)
+                let toggleAIItem = NSMenuItem(
+                    title: disabled ? "开启 AI 重排" : "关闭 AI 重排",
+                    action: #selector(toggleAI),
+                    keyEquivalent: ""
+                )
+                toggleAIItem.target = self
+                toggleAIItem.isEnabled = SuzuApp.core != nil
+                menu.addItem(toggleAIItem)
+            }
         }
+
+        menu.addItem(NSMenuItem.separator())
+
+        let settingsItem = NSMenuItem(title: "Suzu 设置…", action: #selector(openSettings), keyEquivalent: "")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+
+        menu.addItem(NSMenuItem.separator())
+
+        let deployItem = NSMenuItem(
+            title: SuzuApp.core?.isDeploying == true ? "正在重新部署…" : "重新部署",
+            action: #selector(triggerDeploy),
+            keyEquivalent: ""
+        )
+        deployItem.target = self
+        deployItem.isEnabled = SuzuApp.core != nil && SuzuApp.core?.isDeploying != true
+        menu.addItem(deployItem)
+
+        let syncItem = NSMenuItem(title: "同步用户数据", action: #selector(triggerSync), keyEquivalent: "")
+        syncItem.target = self
+        syncItem.isEnabled = SuzuApp.core != nil && SuzuApp.core?.isDeploying != true
+        menu.addItem(syncItem)
+
+        let dirItem = NSMenuItem(title: "打开用户数据目录", action: #selector(openUserDataDir), keyEquivalent: "")
+        dirItem.target = self
+        dirItem.isEnabled = SuzuApp.userDataURL != nil
+        menu.addItem(dirItem)
+
         // IMK throws on an empty menu while building the menus dictionary, then drops the client
         // connection and deactivates the server. Return nil, as IMKInputController does by default.
         return menu.items.isEmpty ? nil : menu
     }
 
-    @objc private func restoreAI() { SuzuApp.core?.resetAI() }
+    private static func aiStatusLabel(_ status: SuzuAiStatus?) -> String {
+        guard let status else { return "AI 重排：未初始化" }
+        switch status.state {
+        case Int32(SUZU_AI_READY.rawValue): return "AI 重排：已就绪"
+        case Int32(SUZU_AI_LOADING.rawValue): return "AI 重排：加载中"
+        case Int32(SUZU_AI_NO_MODEL.rawValue): return "AI 重排：未找到模型"
+        case Int32(SUZU_AI_DISABLED.rawValue): return "AI 重排：已关闭"
+        case Int32(SUZU_AI_BUSY.rawValue): return "AI 重排：忙时暂停"
+        case Int32(SUZU_AI_TRIPPED.rawValue):
+            let stalled = status.trip_reason == Int32(SUZU_TRIP_STALLED.rawValue)
+            return stalled ? "AI 重排：推理无响应" : "AI 重排：已熔断"
+        default: return "AI 重排：未知状态"
+        }
+    }
+
+    @objc private func toggleAsciiMode() {
+        MainActor.assumeIsolated {
+            guard let session else { return }
+            let nextVal = !(session.getOption("ascii_mode") ?? snapshot?.asciiMode ?? false)
+            if let next = session.setOption("ascii_mode", value: nextVal), let host {
+                apply(next, to: host)
+            }
+            showNotice(nextVal ? "英文模式" : "中文模式", duration: 1.0)
+        }
+    }
+
+    @objc private func toggleTraditionalization() {
+        MainActor.assumeIsolated {
+            guard let session else { return }
+            let nextVal = !(session.getOption("traditionalization") ?? false)
+            if let next = session.setOption("traditionalization", value: nextVal), let host {
+                apply(next, to: host)
+            }
+            showNotice(nextVal ? "繁体中文" : "简体中文", duration: 1.0)
+        }
+    }
+
+    @objc private func toggleAI() {
+        MainActor.assumeIsolated {
+            guard let core = SuzuApp.core, let status = core.aiStatus() else { return }
+            let enable = status.state == Int32(SUZU_AI_DISABLED.rawValue)
+            _ = core.setAIEnabled(enable)
+            if let session, let next = session.setOption("ai_rerank", value: enable), let host {
+                apply(next, to: host)
+            }
+            showNotice(enable ? "AI 重排已开启" : "AI 重排已关闭", duration: 1.2)
+        }
+    }
+
+    @objc private func restoreAI() {
+        MainActor.assumeIsolated {
+            SuzuApp.core?.resetAI()
+            showNotice("已恢复 AI 重排", duration: 1.2)
+        }
+    }
+
+    @objc private func openSettings() {
+        MainActor.assumeIsolated { SuzuApp.openSettingsApp() }
+    }
+
+    @objc private func triggerDeploy() {
+        MainActor.assumeIsolated { SuzuApp.requestDeploy(fullCheck: true) }
+    }
+
+    @objc private func triggerSync() {
+        MainActor.assumeIsolated { SuzuApp.requestSync() }
+    }
+
+    @objc private func openUserDataDir() {
+        MainActor.assumeIsolated {
+            if let url = SuzuApp.userDataURL {
+                NSWorkspace.shared.open(url)
+            }
+        }
+    }
 
     fileprivate func endIfFrontmostChanged(to bundleID: String?) {
         if let appID, appID != bundleID { finish(commit: false) }
@@ -117,6 +277,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         defer { applying = wasApplying }
         stopReader()
         activation = UUID()
+        statusMessage = nil
         statusUntil = 0
         anchor = nil
         SuzuApp.active = nil
@@ -138,13 +299,20 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
     }
 
     fileprivate func showBusyNotice() {
+        showNotice(Self.busyMessage, duration: 1.6)
+    }
+
+    fileprivate func showNotice(_ text: String, duration: TimeInterval = 1.6) {
         guard !applying, !updatePrivacy(), let host else { return }
-        let deadline = ProcessInfo.processInfo.systemUptime + 1.6
+        let deadline = ProcessInfo.processInfo.systemUptime + duration
+        statusMessage = text
         statusUntil = deadline
         updatePanel(for: host)
+        let waitMs = Int((duration + 0.05) * 1000)
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(1650))
+            try? await Task.sleep(for: .milliseconds(waitMs))
             guard let self, SuzuApp.active === self, self.statusUntil == deadline, let host = self.host else { return }
+            self.statusMessage = nil
             self.statusUntil = 0
             self.updatePanel(for: host)
         }
@@ -195,6 +363,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
             if eventIsSecure { stopReader() } else { reader?.invalidate() }
             SuzuApp.panel.hide()
             anchor = nil
+            statusMessage = nil
             statusUntil = 0
             snapshot = nil
             candidates = nil
@@ -229,11 +398,13 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         reader?.setComposing(next.composing)
         let composition = InlineComposition(text: next.preedit, caret: next.caret,
                                             selectedStart: next.selectedStart, selectedEnd: next.selectedEnd)
+        let inlineInterval = Self.signposter.beginInterval("inline_apply")
         inline.apply(commit: next.commitText, composition: composition,
                      insert: client.insertText(_:replacementRange:),
                      mark: client.setMarkedText(_:selectionRange:replacementRange:)) { [weak self] style, range in
             self?.mark(forStyle: style, at: range) as? [NSAttributedString.Key: Any]
         }
+        Self.signposter.endInterval("inline_apply", inlineInterval)
         if next.commitText != nil { reader?.invalidate() }
         if updatePanel, SuzuApp.active === self { self.updatePanel(for: client) }
     }
@@ -272,7 +443,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
 
     private func updatePanel(for client: IMKTextInput) {
         let page = candidates
-        let notice = statusUntil > ProcessInfo.processInfo.systemUptime ? Self.busyMessage : nil
+        let notice = statusUntil > ProcessInfo.processInfo.systemUptime ? statusMessage : nil
         guard !secure, page != nil || notice != nil else {
             SuzuApp.panel.hide()
             anchor = nil
@@ -307,14 +478,74 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
 @MainActor
 enum SuzuApp {
     static var core: CoreHandle?
+    static var userDataURL: URL?
     static weak var active: SuzuInputController?
     static let panel = CandidatePanel()
     private static var lastAIState: Int32?
+    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Suzu", category: "app")
+
+    static func handleCoreEvent(_ type: SuzuEventType, detail: String?) {
+        switch type {
+        case SUZU_EVENT_AI_STATE_CHANGED:
+            aiStateChanged()
+        case SUZU_EVENT_DEPLOY_STARTED:
+            logger.info("Rime deploy started")
+            active?.showNotice("正在重新部署…", duration: 1.5)
+        case SUZU_EVENT_DEPLOY_SUCCEEDED:
+            logger.info("Rime deploy succeeded")
+            active?.showNotice("部署完成", duration: 1.5)
+        case SUZU_EVENT_DEPLOY_FAILED:
+            logger.error("Rime deploy failed: \(detail ?? "-")")
+            active?.showNotice("部署失败，请检查日志", duration: 2.5)
+        default:
+            break
+        }
+    }
 
     static func aiStateChanged() {
         guard let state = core?.aiStatus()?.state, state != lastAIState else { return }
         lastAIState = state
         if state == Int32(SUZU_AI_BUSY.rawValue) { active?.showBusyNotice() }
+    }
+
+    static func requestDeploy(fullCheck: Bool = true) {
+        guard let core else { return }
+        let st = core.deploy(fullCheck: fullCheck)
+        if st == SUZU_E_NOT_READY {
+            active?.showNotice("正在部署中，请稍候", duration: 1.2)
+        }
+    }
+
+    static func requestSync() {
+        guard let core else { return }
+        let st = core.syncUserData()
+        if st == SUZU_OK {
+            active?.showNotice("已同步用户数据", duration: 1.5)
+        } else if st == SUZU_E_NOT_READY {
+            active?.showNotice("正在部署中，无法同步", duration: 1.5)
+        } else {
+            active?.showNotice("同步失败", duration: 1.8)
+        }
+    }
+
+    static func openSettingsApp() {
+        let helperURL = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Helpers/SuzuSettings.app", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: helperURL.path) else {
+            logger.error("SuzuSettings.app not found at \(helperURL.path)")
+            active?.showNotice("未找到 Suzu 设置应用", duration: 1.8)
+            return
+        }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.openApplication(at: helperURL, configuration: config) { _, error in
+            if let error {
+                Task { @MainActor in
+                    logger.error("Failed to open SuzuSettings.app: \(error.localizedDescription)")
+                    active?.showNotice("无法打开 Suzu 设置", duration: 1.8)
+                }
+            }
+        }
     }
 
     static func observeHostChanges() {
@@ -336,6 +567,26 @@ enum SuzuApp {
                 if sourceID != bundleID && !sourceID.hasPrefix(bundleID + ".") {
                     active?.finish(commit: false)
                 }
+            }
+        }
+        DistributedNotificationCenter.default().addObserver(
+            forName: SuzuNotifications.deploy,
+            object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in requestDeploy(fullCheck: true) }
+        }
+        DistributedNotificationCenter.default().addObserver(
+            forName: SuzuNotifications.sync,
+            object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in requestSync() }
+        }
+        DistributedNotificationCenter.default().addObserver(
+            forName: AppearanceSettings.changedNotification,
+            object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in
+                panel.reloadAppearance(from: userDataURL ?? AppearanceSettings.defaultUserDataDir)
             }
         }
     }

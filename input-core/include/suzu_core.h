@@ -246,6 +246,7 @@ typedef struct SuzuSnapshot {
   bool simplified;
   bool ascii_punct;
   int32_t ai_state;                /* SuzuAiState */
+  const char *raw_input;           /* Rime 原始输入，用于把可映射的预编辑位置换算成字节；可能为 NULL */
 } SuzuSnapshot;
 
 /* 释放快照。NULL 无操作。每份快照只释放一次。 */

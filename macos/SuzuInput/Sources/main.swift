@@ -6,6 +6,18 @@ import os
 if CommandLine.arguments.contains("--handshake") {
     exit(CoreBridge.runHandshakeCheck() ? 0 : 1)
 }
+if CommandLine.arguments.contains("--reload") {
+    DistributedNotificationCenter.default().postNotificationName(
+        SuzuNotifications.deploy, object: nil, userInfo: nil, deliverImmediately: true
+    )
+    exit(0)
+}
+if CommandLine.arguments.contains("--sync") {
+    DistributedNotificationCenter.default().postNotificationName(
+        SuzuNotifications.sync, object: nil, userInfo: nil, deliverImmediately: true
+    )
+    exit(0)
+}
 
 guard CoreBridge.handshake().status == SUZU_OK else {
     fatalError("Suzu Input Core 的 ABI 版本与前端不一致")
@@ -20,11 +32,29 @@ do {
         .error("Could not create the Suzu user directory: \(error.localizedDescription)")
     exit(EXIT_FAILURE)
 }
+
+// 首次启动时若 ~/Library/Rime 已有模型权重，自动只读软链到 Suzu 用户目录（不修改 ~/Library/Rime）
+CoreBridge.ensureModelSymlinksIfAvailable(userDataDir: support)
+
+// C 事件回调由 input-core 的后台 EventQueue 线程触发，必须显式 nonisolated，
+// 否则 Swift 6 会按 main.swift 顶层上下文推断为 @MainActor 并在后台线程触发 SIGTRAP。
+nonisolated private func coreEventTrampoline(
+    _: UnsafeMutableRawPointer?,
+    _ event: SuzuEventType,
+    _: OpaquePointer?,
+    _ detail: UnsafePointer<CChar>?
+) {
+    let detailStr = detail.map { String(cString: $0) }
+    DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+            SuzuApp.handleCoreEvent(event, detail: detailStr)
+        }
+    }
+}
+
+SuzuApp.userDataURL = support
 let shared = Bundle.main.bundleURL.appendingPathComponent("Contents/SharedSupport", isDirectory: true)
-guard let core = CoreHandle(sharedDataDir: shared.path, userDataDir: support.path, eventCallback: { _, event, _, _ in
-    guard event == SUZU_EVENT_AI_STATE_CHANGED else { return }
-    Task { @MainActor in SuzuApp.aiStateChanged() }
-}) else {
+guard let core = CoreHandle(sharedDataDir: shared.path, userDataDir: support.path, eventCallback: coreEventTrampoline) else {
     Logger(subsystem: Bundle.main.bundleIdentifier ?? "Suzu", category: "startup").error("Could not initialize Suzu Input Core")
     exit(EXIT_FAILURE)
 }

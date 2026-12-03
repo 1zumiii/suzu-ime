@@ -224,7 +224,7 @@ void on_rime_notification(void * context_object, RimeSessionId session_id, const
 }
 
 RimeTraits make_traits(const SuzuCore * core, const std::string & log_dir) {
-    static const char * kModulesWithLua[] = {"default", "lua", nullptr};
+    static const char * kModulesWithLua[] = {"default", "deployer", "lua", nullptr};
     RIME_STRUCT(RimeTraits, traits);
     traits.shared_data_dir = core->shared_data_dir.c_str();
     traits.user_data_dir = core->user_data_dir.c_str();
@@ -319,6 +319,10 @@ SnapshotData capture_snapshot_locked(RimeApi * api, RimeSessionId id, bool handl
     d.handled = handled;
     d.ai_state = rime_core_ai_state();
     if (!api || id == 0) return d;
+
+    if (RIME_API_AVAILABLE(api, get_input)) {
+        if (const char * input = api->get_input(id); input && *input) d.raw_input = input;
+    }
 
     RIME_STRUCT(RimeCommit, commit);
     if (api->get_commit(id, &commit)) {

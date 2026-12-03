@@ -1,5 +1,6 @@
 import AppKit
 import CoreText
+import os
 
 struct CandidatePage: Equatable {
     struct Row: Equatable {
@@ -12,6 +13,13 @@ struct CandidatePage: Equatable {
     let highlighted: Int
     let number: Int
     let last: Bool
+
+    init(rows: [Row], highlighted: Int, number: Int, last: Bool) {
+        self.rows = rows
+        self.highlighted = highlighted
+        self.number = number
+        self.last = last
+    }
 
     init(_ snapshot: Snapshot) {
         rows = (0..<snapshot.candidateCount).map {
@@ -54,22 +62,57 @@ final class CandidatePanel: NSPanel {
         case select(Int), previous, next
     }
 
-    @MainActor
-    private enum Theme {
-        // 参考用户自调的微信键盘横向配色（Rime BGR 0x75B100 -> RGB #00B175）
-        static let panelBackground = NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
-        static let highlightBackground = NSColor(srgbRed: 0x00 / 255.0, green: 0xB1 / 255.0, blue: 0x75 / 255.0, alpha: 1.0)
-        static let textColor = NSColor(srgbRed: 0x42 / 255.0, green: 0x42 / 255.0, blue: 0x42 / 255.0, alpha: 1.0)
-        static let labelColor = NSColor(srgbRed: 0x7A / 255.0, green: 0x7A / 255.0, blue: 0x7A / 255.0, alpha: 1.0)
-        static let commentColor = NSColor(srgbRed: 0x99 / 255.0, green: 0x99 / 255.0, blue: 0x99 / 255.0, alpha: 1.0)
-        static let highlightTextColor = NSColor.white
-        static let highlightLabelColor = NSColor(white: 1.0, alpha: 0.85)
-        static let highlightCommentColor = NSColor(white: 1.0, alpha: 0.85)
-        static let textFont = NSFont(name: "PingFangSC-Regular", size: 17) ?? NSFont.systemFont(ofSize: 17)
-        static let highlightTextFont = NSFont(name: "PingFangSC-Medium", size: 17) ?? NSFont.systemFont(ofSize: 17, weight: .medium)
-        static let labelFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        static let commentFont = NSFont(name: "PingFangSC-Regular", size: 12) ?? NSFont.systemFont(ofSize: 12)
+    private struct ResolvedTheme {
+        let panelBackground: NSColor
+        let highlightBackground: NSColor
+        let textColor: NSColor
+        let labelColor: NSColor
+        let commentColor: NSColor
+        let highlightTextColor: NSColor
+        let highlightLabelColor: NSColor
+        let highlightCommentColor: NSColor
+        let textFont: NSFont
+        let highlightTextFont: NSFont
+        let labelFont: NSFont
+        let commentFont: NSFont
+        let cornerRadius: CGFloat
+        let itemHeight: CGFloat
+        let itemPaddingX: CGFloat
+        let itemSpacing: CGFloat
+        let padX: CGFloat
+        let padY: CGFloat
+        let showPagination: Bool
+
+        init(_ s: AppearanceSettings) {
+            panelBackground = AppearanceSettings.nsColor(hex: s.panelBackgroundHex, fallback: .white)
+            highlightBackground = AppearanceSettings.nsColor(
+                hex: s.highlightBackgroundHex,
+                fallback: NSColor(srgbRed: 0, green: 0xB1 / 255.0, blue: 0x75 / 255.0, alpha: 1)
+            )
+            textColor = AppearanceSettings.nsColor(hex: s.textColorHex, fallback: NSColor(white: 0.26, alpha: 1))
+            labelColor = AppearanceSettings.nsColor(hex: s.labelColorHex, fallback: NSColor(white: 0.48, alpha: 1))
+            commentColor = AppearanceSettings.nsColor(hex: s.commentColorHex, fallback: NSColor(white: 0.6, alpha: 1))
+            highlightTextColor = AppearanceSettings.nsColor(hex: s.highlightTextColorHex, fallback: .white)
+            highlightLabelColor = highlightTextColor.withAlphaComponent(0.85)
+            highlightCommentColor = highlightTextColor.withAlphaComponent(0.85)
+            textFont = s.resolvedTextFont(bold: false)
+            highlightTextFont = s.resolvedTextFont(bold: s.boldHighlight)
+            labelFont = s.resolvedLabelFont()
+            commentFont = s.resolvedLabelFont()
+            cornerRadius = CGFloat(s.cornerRadius)
+            itemHeight = CGFloat(s.itemHeight)
+            itemPaddingX = CGFloat(s.itemPaddingX)
+            itemSpacing = CGFloat(s.itemSpacing)
+            padX = CGFloat(s.panelPaddingX)
+            padY = CGFloat(s.panelPaddingY)
+            showPagination = s.showPagination
+        }
     }
+
+    private var appearanceSettings: AppearanceSettings
+    private var theme: ResolvedTheme
+    private var themeVersion: UInt64 = 0
+    private var renderedThemeVersion: UInt64 = 0
 
     private let background = NSView()
     private let list = NSScrollView()
@@ -83,15 +126,14 @@ final class CandidatePanel: NSPanel {
     private var noticeText: String?
     private var onAction: ((Action) -> Void)?
     private var totalItemsWidth: CGFloat = 0
-    private let itemHeight: CGFloat = 30
-    private let itemSpacing: CGFloat = 4
-    private let padX: CGFloat = 5
-    private let padY: CGFloat = 4
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
     init() {
+        let initial = AppearanceSettings.load()
+        self.appearanceSettings = initial
+        self.theme = ResolvedTheme(initial)
         super.init(contentRect: NSRect(x: 0, y: 0, width: 1, height: 1),
                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         isOpaque = false
@@ -103,9 +145,6 @@ final class CandidatePanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .transient]
 
         background.wantsLayer = true
-        background.layer?.backgroundColor = Theme.panelBackground.cgColor
-        background.layer?.cornerRadius = 8
-        background.layer?.masksToBounds = true
         contentView = background
 
         list.drawsBackground = false
@@ -116,14 +155,43 @@ final class CandidatePanel: NSPanel {
         background.addSubview(list)
         configure(previous, title: "上一页", action: #selector(previousPage))
         configure(next, title: "下一页", action: #selector(nextPage))
-        notice.font = Theme.commentFont
-        notice.textColor = Theme.commentColor
         notice.lineBreakMode = .byTruncatingTail
         background.addSubview(notice)
+        applyThemeChrome()
     }
+
+    func reloadAppearance(from userDataDir: URL = AppearanceSettings.defaultUserDataDir) {
+        let nextAppearance = AppearanceSettings.load(from: userDataDir)
+        guard nextAppearance != appearanceSettings else { return }
+        appearanceSettings = nextAppearance
+        theme = ResolvedTheme(nextAppearance)
+        themeVersion &+= 1
+        applyThemeChrome()
+        if let currentPage = page {
+            rebuildRows(currentPage.rows)
+            refreshHighlight(currentPage.highlighted)
+        }
+    }
+
+    private func applyThemeChrome() {
+        background.layer?.backgroundColor = theme.panelBackground.cgColor
+        background.layer?.cornerRadius = theme.cornerRadius
+        background.layer?.masksToBounds = true
+        previous.contentTintColor = theme.labelColor
+        next.contentTintColor = theme.labelColor
+        notice.font = theme.commentFont
+        notice.textColor = theme.commentColor
+    }
+
+    private nonisolated static let signposter = OSSignposter(
+        subsystem: "izumiii.suzu.inputmethod.Suzu",
+        category: "performance"
+    )
 
     func show(page newPage: CandidatePage?, message: String?, anchor: NSRect, hostLevel: Int,
               onAction: @escaping (Action) -> Void) {
+        let renderInterval = Self.signposter.beginInterval("panel_render")
+        defer { Self.signposter.endInterval("panel_render", renderInterval) }
         let screens = NSScreen.screens
         guard let index = PanelPlacement.screenIndex(for: anchor, frames: screens.map(\.frame)) else {
             hide()
@@ -131,26 +199,28 @@ final class CandidatePanel: NSPanel {
         }
         let screen = screens[index]
         self.onAction = onAction
-        let needsLayout = page != newPage || noticeText != message
-        if page?.rows != newPage?.rows || page?.number != newPage?.number {
+        let themeChanged = renderedThemeVersion != themeVersion
+        let needsLayout = themeChanged || page != newPage || noticeText != message
+        if themeChanged || page?.rows != newPage?.rows || page?.number != newPage?.number {
             rebuildRows(newPage?.rows ?? [])
         }
         if needsLayout {
+            renderedThemeVersion = themeVersion
             page = newPage
             noticeText = message
             refreshHighlight(newPage?.highlighted)
         }
         let hasRows = !buttons.isEmpty
-        let pagination = newPage.map { $0.number > 0 || !$0.last } ?? false
+        let pagination = theme.showPagination && (newPage.map { $0.number > 0 || !$0.last } ?? false)
         let pagerWidth: CGFloat = pagination ? 46 : 0
-        let noticeHeight: CGFloat = message != nil ? 20 : 0
+        let noticeHeight: CGFloat = message != nil ? 18 : 0
         let messageWidth = message.map { measuredWidth(NSAttributedString(string: $0, attributes: [
-            .font: Theme.commentFont,
+            .font: theme.commentFont,
         ])) + 8 } ?? 0
         let contentWidth = max(totalItemsWidth + pagerWidth, messageWidth)
-        let contentHeight = (hasRows ? itemHeight : 0) + (hasRows && noticeHeight > 0 ? 2 : 0) + noticeHeight
-        let size = NSSize(width: max(80, contentWidth + 2 * padX),
-                          height: max(itemHeight + 2 * padY, contentHeight + 2 * padY))
+        let contentHeight = (hasRows ? theme.itemHeight : 0) + (hasRows && noticeHeight > 0 ? 2 : 0) + noticeHeight
+        let size = NSSize(width: max(60, contentWidth + 2 * theme.padX),
+                          height: max(theme.itemHeight + 2 * theme.padY, contentHeight + 2 * theme.padY))
         let frame = PanelPlacement.frame(size: size, anchor: anchor, visible: screen.visibleFrame,
                                          scale: screen.backingScaleFactor)
         let nextLevel = NSWindow.Level(rawValue: max(NSWindow.Level.popUpMenu.rawValue, hostLevel + 1))
@@ -188,17 +258,17 @@ final class CandidatePanel: NSPanel {
             button.alignment = .center
             button.cell?.lineBreakMode = .byTruncatingTail
             button.wantsLayer = true
-            button.layer?.cornerRadius = 6
+            button.layer?.cornerRadius = theme.cornerRadius
             button.tag = index
             let title = rowTitle(row, index: index, selected: false)
-            let w = ceil(measuredWidth(title)) + 18
+            let w = ceil(measuredWidth(title)) + theme.itemPaddingX
             itemWidths.append(w)
             totalItemsWidth += w
             document.addSubview(button)
             return button
         }
         if rows.count > 1 {
-            totalItemsWidth += CGFloat(rows.count - 1) * itemSpacing
+            totalItemsWidth += CGFloat(rows.count - 1) * theme.itemSpacing
         }
     }
 
@@ -207,48 +277,48 @@ final class CandidatePanel: NSPanel {
         for (i, button) in buttons.enumerated() {
             let selected = index == i
             button.attributedTitle = rowTitle(page.rows[i], index: i, selected: selected)
-            button.layer?.backgroundColor = selected ? Theme.highlightBackground.cgColor : nil
+            button.layer?.backgroundColor = selected ? theme.highlightBackground.cgColor : nil
             button.setAccessibilitySelected(selected)
         }
     }
 
     private func layoutContents(_ size: NSSize, hasRows: Bool, noticeHeight: CGFloat, pagination: Bool, pagerWidth: CGFloat) {
-        let topOffset = noticeHeight > 0 ? (padY + noticeHeight + (hasRows ? 2 : 0)) : padY
-        let listWidth = max(0, size.width - 2 * padX - pagerWidth)
-        list.frame = NSRect(x: padX, y: topOffset, width: listWidth, height: hasRows ? itemHeight : 0)
-        document.frame = NSRect(x: 0, y: 0, width: max(listWidth, totalItemsWidth), height: hasRows ? itemHeight : 0)
+        let topOffset = noticeHeight > 0 ? (theme.padY + noticeHeight + (hasRows ? 2 : 0)) : theme.padY
+        let listWidth = max(0, size.width - 2 * theme.padX - pagerWidth)
+        list.frame = NSRect(x: theme.padX, y: topOffset, width: listWidth, height: hasRows ? theme.itemHeight : 0)
+        document.frame = NSRect(x: 0, y: 0, width: max(listWidth, totalItemsWidth), height: hasRows ? theme.itemHeight : 0)
         var x: CGFloat = 0
         for (index, button) in buttons.enumerated() {
             let w = itemWidths[index]
-            button.frame = NSRect(x: x, y: 0, width: w, height: itemHeight)
-            x += w + itemSpacing
+            button.frame = NSRect(x: x, y: 0, width: w, height: theme.itemHeight)
+            x += w + theme.itemSpacing
         }
-        let pagerY = topOffset + (itemHeight - 22) / 2
-        previous.frame = NSRect(x: size.width - padX - 44, y: pagerY, width: 20, height: 22)
-        next.frame = NSRect(x: size.width - padX - 22, y: pagerY, width: 20, height: 22)
+        let pagerY = topOffset + (theme.itemHeight - 22) / 2
+        previous.frame = NSRect(x: size.width - theme.padX - 44, y: pagerY, width: 20, height: 22)
+        next.frame = NSRect(x: size.width - theme.padX - 22, y: pagerY, width: 20, height: 22)
         previous.isHidden = !pagination
         next.isHidden = !pagination
         previous.isEnabled = (page?.number ?? 0) > 0
         next.isEnabled = page?.last == false
-        notice.frame = NSRect(x: padX + 4, y: padY, width: max(0, size.width - 2 * padX - 8), height: noticeHeight)
+        notice.frame = NSRect(x: theme.padX + 4, y: theme.padY, width: max(0, size.width - 2 * theme.padX - 8), height: noticeHeight)
         notice.stringValue = noticeText ?? ""
         notice.isHidden = noticeText == nil
     }
 
     private func rowTitle(_ row: CandidatePage.Row, index: Int, selected: Bool) -> NSAttributedString {
         let title = NSMutableAttributedString(string: "\(row.label ?? String(index + 1)) ", attributes: [
-            .font: Theme.labelFont,
-            .foregroundColor: selected ? Theme.highlightLabelColor : Theme.labelColor,
+            .font: theme.labelFont,
+            .foregroundColor: selected ? theme.highlightLabelColor : theme.labelColor,
             .baselineOffset: 1.0,
         ])
         title.append(NSAttributedString(string: row.text, attributes: [
-            .font: selected ? Theme.highlightTextFont : Theme.textFont,
-            .foregroundColor: selected ? Theme.highlightTextColor : Theme.textColor,
+            .font: selected ? theme.highlightTextFont : theme.textFont,
+            .foregroundColor: selected ? theme.highlightTextColor : theme.textColor,
         ]))
         if let comment = row.comment, !comment.isEmpty {
             title.append(NSAttributedString(string: " \(comment)", attributes: [
-                .font: Theme.commentFont,
-                .foregroundColor: selected ? Theme.highlightCommentColor : Theme.commentColor,
+                .font: theme.commentFont,
+                .foregroundColor: selected ? theme.highlightCommentColor : theme.commentColor,
             ]))
         }
         return title
@@ -263,7 +333,7 @@ final class CandidatePanel: NSPanel {
         button.target = self
         button.action = action
         button.font = NSFont.systemFont(ofSize: 14, weight: .medium)
-        button.contentTintColor = Theme.labelColor
+        button.contentTintColor = theme.labelColor
         button.setAccessibilityLabel(title)
         background.addSubview(button)
     }
