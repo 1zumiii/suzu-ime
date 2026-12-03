@@ -50,4 +50,7 @@ class DictCatalogTest : StringSpec({
         entries.addons.size shouldBe 1
         checkNotNull(DictCatalog.parse(document(addon.replace("\"moegirl\"", "\"../bad\"")))).addons.size shouldBe 0
     }
+    "相同名录内容解析出的快照值相等，避免刷新后整页重建闪烁" {
+        DictCatalog.parse(document()) shouldBe DictCatalog.parse(document())
+    }
 })

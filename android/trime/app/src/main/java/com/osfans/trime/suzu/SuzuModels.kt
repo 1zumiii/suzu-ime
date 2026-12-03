@@ -21,7 +21,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
-class RemoteFile(val name: String, val url: String, val sha256: String, val size: Long)
+data class RemoteFile(val name: String, val url: String, val sha256: String, val size: Long)
 
 /** 一个可下载的 Suzu 模型。权重与词表都放在 Hugging Face 的 IzumiThe3rd 名下，按固定 revision 下载 */
 data class SuzuModel(
