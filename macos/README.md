@@ -2,6 +2,8 @@
 
 鼠须管在进程内加载推理核心 `rime_llm.so`，由 Lua 处理器 `ai_rerank_processor.lua` 与过滤器 `ai_rerank_filter.lua` 调用，用 Suzu 模型按上文重排候选。核心的源码、接口与构建见 [core/README.md](../core/README.md)；本目录只有安装脚本。
 
+开发中的独立客户端在 [SuzuInput/](SuzuInput/CMakeLists.txt)，输入核心见 [input-core/README.md](../input-core/README.md)。两者与鼠须管方案并存，不影响本文的安装步骤。
+
 ## 安装
 
 先按 core/README.md 的 macOS 一节构建 `rime_llm.so`，再执行：
