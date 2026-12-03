@@ -65,9 +65,12 @@ add_custom_command(TARGET SuzuInput POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E create_symlink "$<TARGET_FILE_NAME:suzu_input_core>" "${_fw}/rime_llm.so"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SUZU_RIME_LIB_DIR}/librime.1.dylib" "${_fw}/"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SUZU_RIME_LIB_DIR}/rime-plugins/librime-lua.dylib" "${_fw}/"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Resources/AppIcon.icns" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Resources/suzu_menu.pdf" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Resources/en.lproj" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/en.lproj"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Resources/zh-Hans.lproj" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/zh-Hans.lproj"
-  COMMENT "复制 Suzu Input Core、librime 与本地化资源到应用包")
+  COMMENT "复制 Suzu Input Core、librime 与图标/本地化资源到应用包")
 
 # 独立按需启动的 SwiftUI 设置 App（打包到 Suzu.app/Contents/Helpers/SuzuSettings.app）
 add_executable(SuzuSettings MACOSX_BUNDLE
@@ -90,7 +93,9 @@ target_compile_options(SuzuSettings PRIVATE
   "$<$<COMPILE_LANGUAGE:Swift>:${CMAKE_CURRENT_SOURCE_DIR}/Sources/SuzuInput-Bridging-Header.h>")
 target_link_libraries(SuzuSettings PRIVATE suzu_input_core "-framework AppKit" "-framework SwiftUI")
 add_custom_command(TARGET SuzuSettings POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E rm -f "$<TARGET_FILE:SuzuSettings>.d")
+  COMMAND ${CMAKE_COMMAND} -E rm -f "$<TARGET_FILE:SuzuSettings>.d"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Resources/AppIcon.icns" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/")
 
 set(_helpers "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Helpers")
 add_custom_target(SuzuHelpers ALL

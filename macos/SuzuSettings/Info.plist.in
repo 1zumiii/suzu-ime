@@ -6,6 +6,8 @@
 	<string>zh-Hans</string>
 	<key>CFBundleDisplayName</key>
 	<string>Suzu 设置</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleExecutable</key>
 	<string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
 	<key>CFBundleIdentifier</key>
