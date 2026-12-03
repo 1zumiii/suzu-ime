@@ -2,7 +2,7 @@
 // 主机上编译运行，不需要 NDK：
 //   J=android/trime/app/src/main/jni
 //   c++ -std=c++17 -I$J/librime/src -I$J/librime/include -I$J/librime_jni \
-//       tests/android_jni_offsets_test.cc -o /tmp/jni_offsets && /tmp/jni_offsets
+//       tests/android/android_jni_offsets_test.cc -o /tmp/jni_offsets && /tmp/jni_offsets
 #include <cstdio>
 #include <cstring>
 

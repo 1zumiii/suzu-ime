@@ -18,7 +18,7 @@
 
 处理器在退格、回车、方向键之后清空上文，标点上屏后上文也常常只有一两个字。这之后的每次打分请求都属于这一类。
 
-仿真结果（`tests/keysim.lua`，旧核心、守护进程模式，120 个词）：守护进程报 `skipped` 84 次，占全部打分请求的 25%，`skip_unprepared` 与 `skip_busy` 均为 0。这 84 次全部是上文不足 2 个字的请求；上文合格的请求 218 次，全部拿到了结果。手机实测的 157 /（683 + 157）= 18.7% 与这个构成相符，比例的差别来自编辑键的频率。
+仿真结果（`tests/keysim/keysim.lua`，旧核心、守护进程模式，120 个词）：守护进程报 `skipped` 84 次，占全部打分请求的 25%，`skip_unprepared` 与 `skip_busy` 均为 0。这 84 次全部是上文不足 2 个字的请求；上文合格的请求 218 次，全部拿到了结果。手机实测的 157 /（683 + 157）= 18.7% 与这个构成相符，比例的差别来自编辑键的频率。
 
 新核心把这类请求单列为 `no_context`，`skipped` 只统计真正的跳过（时限内没算完、模型未就绪、出错、连不上）。真机上对比这两个字段，即可确认上述判断。
 
@@ -123,7 +123,7 @@ runtime::Engine ── 队列（微秒级的锁）──▶ 工作线程 ──�
 | 跳过构成的判断（1.1 节） | 装新版后正常使用数小时，看 `ai_status.json` 的 `skipped`、`no_context`、`engine.skip`、`client` |
 | 打分时上文没命中的原因分布 | 正常使用一天左右，看 `ai_status.json` 的 `ctx_miss`（桌面端看日志里的 `ctx_miss` 行），长上文多落在哪一类 |
 | 手机亮屏 p99 不超过 50 ms、最大不超过 100 ms | `client.wait_max_ms`、`wait_over_50ms`、`wait_over_100ms` 与 `engine.wait_ms`；`tools/bench_daemon.py` |
-| macOS p99 不超过 20 ms | `status()` 的 `wait_ms`，或在 Mac 上跑 `tests/keysim.lua` |
+| macOS p99 不超过 20 ms | `status()` 的 `wait_ms`，或在 Mac 上跑 `tests/keysim/keysim.lua` |
 | 守护进程默认时限（45 ms、70 ms）是否合适 | 查看 `skip.timeout`，若占比偏高则调大 `--budget-ms` |
 | 线程池自旋程度 0 的耗电与延迟 | 与 `poll` 50 交替对比 |
 | Windows 构建与光标上文 | 见 core/README.md 的 Windows 一节 |

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """嵌入方式的工作进程（Android 应用自己的推理服务走的路径）在主机上的端到端测试。
 
-用法：python3 -I tests/test_embedded.py <rimellm_embedded> <suzu.gguf> <suzu.vocab.txt>
+用法：python3 -I tests/daemon/test_embedded.py <rimellm_embedded> <suzu.gguf> <suzu.vocab.txt>
   rimellm_embedded 是 core/ 主机构建里的小程序（daemon/embedded_host.cpp），与 Android 的 JNI 入口
   （daemon/jni_service.cpp）调用同一个 run_embedded。端口 17951，临时目录测完删除。
 

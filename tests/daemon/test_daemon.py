@@ -2,9 +2,9 @@
 """rimellmd 端到端测试：协议、认证、非法输入、打分正确性、时限、并发；加 --chaos 再做破坏性测试。
 
 两种运行方式：
-  手机：python3 -I tests/test_daemon.py [--chaos]
+  手机：python3 -I tests/daemon/test_daemon.py [--chaos]
         守护进程已在手机上运行（rimellmctl.sh start 或经 Shizuku），经 adb forward 访问。
-  主机：python3 -I tests/test_daemon.py --host <rimellmd> <suzu.gguf> <suzu.vocab.txt> [--chaos]
+  主机：python3 -I tests/daemon/test_daemon.py --host <rimellmd> <suzu.gguf> <suzu.vocab.txt> [--chaos]
         在本机临时目录里以「监督进程 + 工作进程」方式起一个守护进程（端口 17950），测完自动结束。
 
 --chaos：kill -9 工作进程、SIGSTOP 冻结工作进程、删除模型文件后重启，验证监督进程自动恢复、令牌更换、

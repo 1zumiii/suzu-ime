@@ -8,7 +8,7 @@
 
 ### 1.1 按键仿真
 
-`tests/keysim.lua` 用模拟的 Rime 环境驱动真实的处理器、过滤器与核心，调用方式与线上一致。打字节奏：
+`tests/keysim/keysim.lua` 用模拟的 Rime 环境驱动真实的处理器、过滤器与核心，调用方式与线上一致。打字节奏：
 
 - 按键间隔 100～300 ms，其中 15% 为 40～80 ms 的快速连按；
 - 输入中途 8% 的概率退格改字；
@@ -103,7 +103,7 @@ python3 -I tools/keysim_summary.py out.txt --markdown
 
 | 场景 | 结果 | 测试 |
 |---|---|---|
-| 打字过程中依次 kill -9 工作进程、SIGSTOP 冻结 3 秒、删除模型并重启、恢复模型并重启 | 按键最大 50.7 ms，没有超过 100 ms 的按键；最后 20 个词 32 次打分中 30 次拿到结果（恢复后正常） | `keysim.lua chaos=tests/chaos_daemon.sh` |
+| 打字过程中依次 kill -9 工作进程、SIGSTOP 冻结 3 秒、删除模型并重启、恢复模型并重启 | 按键最大 50.7 ms，没有超过 100 ms 的按键；最后 20 个词 32 次打分中 30 次拿到结果（恢复后正常） | `keysim.lua chaos=tests/keysim/chaos_daemon.sh` |
 | kill -9 工作进程 | 监督进程 2.4 秒内重启，记录原因与次数，换发新令牌 | `test_daemon.py --chaos` |
 | SIGSTOP 冻结工作进程 | 监督进程约 22 秒内判定无响应并替换 | 同上 |
 | 删除模型文件 | 打分请求立即应答 `no_model`（0 ms），状态显示未加载；恢复后重启即恢复打分 | 同上 |

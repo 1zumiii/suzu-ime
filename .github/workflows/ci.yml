@@ -53,12 +53,12 @@ jobs:
             if [ "$rc" -eq 0 ] && ! grep -q "^FAIL" <<<"$out"; then echo "ok    $name"
             else echo "FAIL  $name (exit $rc)"; echo "$out" | tail -40; fails=$((fails + 1)); fi
           }
-          run smoke_test         "$LUA" smoke_test.lua "$B" "$T/smoke"
-          run pairs_test         "$LUA" pairs_test.lua "$GITHUB_WORKSPACE" "$T/pairs"
-          run select_stats_test  "$LUA" select_stats_test.lua "$GITHUB_WORKSPACE" "$T/select"
-          run input_log_test     "$LUA" input_log_test.lua "$GITHUB_WORKSPACE" "$T/ilog"
-          run unified_order_test "$LUA" unified_order_test.lua "$GITHUB_WORKSPACE" "$T/uorder"
-          run session_test       "$LUA" session_test.lua "$GITHUB_WORKSPACE" "$T/session"
+          run smoke_test         "$LUA" lua/smoke_test.lua "$B" "$T/smoke"
+          run pairs_test         "$LUA" lua/pairs_test.lua "$GITHUB_WORKSPACE" "$T/pairs"
+          run select_stats_test  "$LUA" lua/select_stats_test.lua "$GITHUB_WORKSPACE" "$T/select"
+          run input_log_test     "$LUA" lua/input_log_test.lua "$GITHUB_WORKSPACE" "$T/ilog"
+          run unified_order_test "$LUA" lua/unified_order_test.lua "$GITHUB_WORKSPACE" "$T/uorder"
+          run session_test       "$LUA" lua/session_test.lua "$GITHUB_WORKSPACE" "$T/session"
           [ "$fails" -eq 0 ]
 
       - name: 守护进程能启动并打印用法

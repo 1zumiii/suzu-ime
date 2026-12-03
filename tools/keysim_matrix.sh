@@ -27,7 +27,7 @@ run_daemon() {   # run_daemon <构建目录> <降速> <标签> <种子>
     --n-seq-max 10 --rime-dir "$W/rime" --log-dir "$W" --port $port --threads 2 --idle-sec 0 > "$W/daemon.out" 2>&1 &
   local sup=$!
   for _ in $(seq 50); do [[ -f "$W/rime/llm_token" ]] && break; sleep 0.1; done
-  KEYSIM_UD="$W/rime" KEYSIM_PORT=$port "$LUA" "$REPO/tests/keysim.lua" "$REPO" "$W/so" "$CASES" "$N" \
+  KEYSIM_UD="$W/rime" KEYSIM_PORT=$port "$LUA" "$REPO/tests/keysim/keysim.lua" "$REPO" "$W/so" "$CASES" "$N" \
     mode=daemon rime_dir="$W/rime" seed="$seed" label="$label" 2>/dev/null | grep -v " status "
   kill $sup; sleep 1; pkill -f "rimellmd.*--port $port " 2>/dev/null
   rm -rf "$W"
@@ -37,7 +37,7 @@ for rep in $(seq "$REPS"); do
   for slow in $SLOWS; do
     for spec in "$@"; do
       name="${spec%%=*}"; B="$(cd "${spec#*=}" && pwd)"
-      SUZU_SLOWDOWN=$slow RIME_LLM_SLOWDOWN=$slow "$LUA" "$REPO/tests/keysim.lua" "$REPO" "$B" "$CASES" "$N" \
+      SUZU_SLOWDOWN=$slow RIME_LLM_SLOWDOWN=$slow "$LUA" "$REPO/tests/keysim/keysim.lua" "$REPO" "$B" "$CASES" "$N" \
         model="$MODEL" vocab="$VOCAB" threads=2 seed="$rep" label="$name-inproc-x$slow-r$rep" 2>/dev/null | grep -v " status " >> "$OUT"
       run_daemon "$B" "$slow" "$name-daemon-x$slow-r$rep" "$rep" >> "$OUT"
     done

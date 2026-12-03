@@ -73,14 +73,14 @@ Trime（改版 APK）                              rimellmd（shell 身份，由
 | --- | --- |
 | `core/daemon/`、`core/client/`、`core/ipc/` | 守护进程、客户端库与线路协议（源码在推理核心目录） |
 | `daemon/rimellmctl.sh` | 电脑端的 `deploy`、`start`、`stop`、`restart`、`status`、`log` |
-| `tests/test_embedded.py` | 应用内推理服务所用嵌入入口的主机测试：端口被占时等待、令牌在监听成功后才写、`host` 字段、被杀后不自行重启 |
-| `tests/test_daemon.py` | 端到端测试：认证、非法输入、时限、正确性、并发；加 `--chaos` 还会做 `kill -9`、`SIGSTOP` 与删除模型的恢复测试；`--host` 在电脑上跑 |
+| `tests/daemon/test_embedded.py` | 应用内推理服务所用嵌入入口的主机测试：端口被占时等待、令牌在监听成功后才写、`host` 字段、被杀后不自行重启 |
+| `tests/daemon/test_daemon.py` | 端到端测试：认证、非法输入、时限、正确性、并发；加 `--chaos` 还会做 `kill -9`、`SIGSTOP` 与删除模型的恢复测试；`--host` 在电脑上跑 |
 | `tools/bench_daemon.py` | 真实打分延迟基准（每次更换新候选） |
 | `trime/` | 改版 Trime 的完整源码，2026-11-01 由上游 `ad5a14be` 硬分叉而来，不再跟随上游。librime、OpenCC 等第三方源码是固定提交的子模块 |
 | `trime/app/src/main/java/com/osfans/trime/suzu/` | 本项目新增的代码：AI 徽标、Shizuku 启动、应用内推理服务（`ai/`）、光标上文、选错修正、模块状态页。上游文件中的其他改动可用 `git diff 9338bb3 -- android/trime` 查看 |
 | `trime/app/src/main/java/com/osfans/trime/suzu/SuzuAppContext.kt` | 光标上文：没有未上屏编码时用 `getTextBeforeCursor` 读光标前最多 60 个字，经 JNI 写进客户端库，Lua 的 `llm_context` 读取（`rime/lua/ai_rerank_app_ctx.lua`），读不到退回上屏历史；密码框、数字框、电话框和无痕模式不读，文字只在内存里 |
 | `trime/app/src/main/java/com/osfans/trime/suzu/SuzuFix.kt`、`FixChoicesUi.kt` | 选错修正建议（试验）：每次整段选词，Lua 把所选词和同页候选登记到客户端库（`fix_note`），上屏时由 `SuzuFix` 领取；停顿 1.5 秒后补上右侧已打的文字，给句中最近的几个词与各自的候选打整句分（经单独的连接请求守护进程），某个候选高出门控时在工具栏提示“A → B”，点了才核对并替换。门控：选了 AI 改过的首位为 5，其他为 8。光标换词：光标点到文字上时，在候选栏列出可替换的同音候选，点了只替换对应的一段。词库分不清光标处是词还是单字，要改的文字也可能本身有错，所以不判断边界：Lua 查出从光标处开始和跨过光标的 1 到 4 字各段的同音词，`SuzuFix` 逐段打整句分，统一按“比原文高多少”排序。替换结果相同的只留范围小的，比原文低 8 分以上的不列（暂定值），至少列 3 个，最多 8 个。最近整段选过的词还会列出选词时的同页候选。领取、定位、打分、出现、采纳、忽略等事件只记数字，写入用户目录的 `fix_stats.tsv`；密码框和无痕模式不查 |
-| `trime/app/src/main/java/com/osfans/trime/suzu/SuzuFeatures.kt`、`SuzuFeatureFragment.kt` | “设置 → AI 与输入辅助”：各功能的开关与开启条件。AI 重排开关与选错修正的停顿时间（`suzu_fix_pause_ms`，0.5～5 秒，步长 0.5 秒）存在 App 偏好里。Lua 侧的功能在每次进入输入框时写成运行时选项（`ai_stage2`、`suzu_gen_off`、`suzu_recent_off`、`suzu_pairs_off`、`suzu_corr_off`），桌面端没有这些选项，相关功能默认开启。AI 重排以 `ai_status.json` 为准，条件不满足时开关为关且不可点。诊断记录的三个 `.enabled` 文件由“高级”页开关，切换后重新部署。密码框、数字框、电话框和无痕模式下，键盘设置运行时选项 `ai_no_log`，Lua 不写诊断记录 |
+| `trime/app/src/main/java/com/osfans/trime/suzu/SuzuFeatures.kt`、`settings/SuzuFeatureFragment.kt` | “设置 → AI 与输入辅助”：各功能的开关与开启条件。AI 重排开关与选错修正的停顿时间（`suzu_fix_pause_ms`，0.5～5 秒，步长 0.5 秒）存在 App 偏好里。Lua 侧的功能在每次进入输入框时写成运行时选项（`ai_stage2`、`suzu_gen_off`、`suzu_recent_off`、`suzu_pairs_off`、`suzu_corr_off`），桌面端没有这些选项，相关功能默认开启。AI 重排以 `ai_status.json` 为准，条件不满足时开关为关且不可点。诊断记录的三个 `.enabled` 文件由“高级”页开关，切换后重新部署。密码框、数字框、电话框和无痕模式下，键盘设置运行时选项 `ai_no_log`，Lua 不写诊断记录 |
 | `trime/app/src/main/java/com/osfans/trime/suzu/kbd/` | 虚拟键盘层（1.0.0 重写）。不依赖 Android 的部分：`InputSession.kt` 是输入会话，处理按键、组字、上屏和宿主配色请求。`KeyboardController.kt` 与 `KeyboardState.kt` 管理当前页、Shift 和面板状态。`KeyboardTheme.kt` 与 `ThemeSelector.kt` 是纯数据的主题和深浅色判断。`EngineGateway.kt` 是 Rime 引擎的接口。`KeyboardCore.kt` 把以上各部分组装起来。`android/` 是 Rime、输入框、取色和视图的 Android 实现，`android/view/panel/` 是符号、剪贴板、分词、菜单、编辑和展开候选面板 |
 | `trime/app/src/main/java/com/osfans/trime/ime/keyboard/` | 按键与布局：`KeyModel.kt` 是按键数据、类型化的动作和纯函数的布局计算，`MainPages.kt` 是主键盘、数字页和数字小键盘的布局，`KeyPageView.kt` 摆放一页按键，`KeyCapView.kt` 只负责手势和绘制。数字页和小键盘用 `AsciiPolicy.Follow`：进出时不改中英文状态，中文模式下进入时先上屏未完成的输入，避免数字键选中候选 |
 | `trime/app/src/main/java/com/osfans/trime/ime/symbol/` | 符号数据：`SymbolData.kt` 的符号取自 `symbols_v.yaml` 与旧主题数据并按分类去重，表情按 Unicode 标准顺序分组。面板本身是 `suzu/kbd/android/view/panel/SymbolPanel.kt`，把符号、表情和颜文字合成一个面板，每组记住上次的分类和最近用过的条目。条目原样上屏，不经 Rime 的标点映射，与中英文状态无关。`PanelBottomBar.kt` 是符号面板的底栏 |
@@ -145,7 +145,7 @@ adb push ./suzu-rime-backup.zip /sdcard/Download/
 
 单独编译守护进程和客户端的命令见 [core/README.md](../core/README.md) 的 Android 一节。`SUZU_LUA_HOST_LIB` 指向 Trime 的 `librime_jni.so`，使加载器把客户端中的 `lua_*` 符号解析到它。
 
-没有 NDK 时，守护进程与客户端可以在 Linux 上做主机构建并测试（`tests/run_all.sh`、`tests/test_daemon.py --host`），协议与行为与手机上相同。
+没有 NDK 时，守护进程与客户端可以在 Linux 上做主机构建并测试（`tests/run_all.sh`、`tests/daemon/test_daemon.py --host`），协议与行为与手机上相同。
 
 `bench_android.lua`、`sweep.sh`、`prep_bench.sh` 是手机端的基准脚本，经 `adb push` 放到 `/data/local/tmp` 后由 `adb shell` 运行。`elfsyms.py` 用于在没有 `nm` 时读取 ELF 动态符号表。
 
