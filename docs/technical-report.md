@@ -1,6 +1,6 @@
 # 技术报告：实测结果
 
-本文记录延迟、内存、候选生成和新旧核心对照的测量结果。下文的候选生成对照与延迟数据主要使用 Suzu-2.1。当前默认模型是 Android 用的 [Suzu-UER6-PG200](https://huggingface.co/IzumiThe3rd/Suzu-UER6-PG200) 和 macOS、Windows 用的 [Suzu-UER12-PG100](https://huggingface.co/IzumiThe3rd/Suzu-UER12-PG100)，评测与测量条件见各自的模型卡。推理核心的设计与测量见 [设计文档](design/README.md)。
+本文记录延迟、内存、候选生成和新旧核心对照的测量结果。下文的候选生成对照与延迟数据主要使用 Suzu-2.1。当前提供两款模型：轻量模型 [Suzu-UER6-PG200](https://huggingface.co/IzumiThe3rd/Suzu-UER6-PG200) 和高精度模型 [Suzu-UER12-PG100](https://huggingface.co/IzumiThe3rd/Suzu-UER12-PG100)。桌面端默认使用 PG100，Android 端支持 i8mm 的设备优先推荐 PG100，其余设备推荐 PG200。评测与测量条件见各自的模型卡，推理核心的设计与测量见 [设计文档](design/README.md)。
 
 ## 实测结果
 
