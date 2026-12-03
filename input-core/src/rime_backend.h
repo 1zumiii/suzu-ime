@@ -1,0 +1,75 @@
+// Rime 核心与会话后端：串行封装 librime 生命周期、部署、配置读取、会话管理与快照构建。
+// 独立于 c_api.cpp，便于与 T3（熔断与设置读写）并行开发。
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <string>
+
+#include "snapshot_builder.h"
+#include "suzu_core.h"
+
+struct SuzuCore;
+struct SuzuSession;
+
+namespace suzu::input {
+
+struct RimeCoreState;
+struct RimeSessionState;
+
+struct RimeCoreStateDeleter {
+    void operator()(RimeCoreState * p) const;
+};
+struct RimeSessionStateDeleter {
+    void operator()(RimeSessionState * p) const;
+};
+
+using RimeCoreStatePtr = std::unique_ptr<RimeCoreState, RimeCoreStateDeleter>;
+using RimeSessionStatePtr = std::unique_ptr<RimeSessionState, RimeSessionStateDeleter>;
+
+// UTF-8 字节偏移换算为 UTF-16 码元偏移（供测试直接验证）。
+int32_t utf8_byte_offset_to_utf16(const std::string & utf8, int byte_offset);
+
+// 核心生命周期
+SuzuStatus rime_core_init(SuzuCore * core, RimeCoreStatePtr & out_state);
+void rime_core_shutdown(RimeCoreState * state);
+
+// 部署与同步
+SuzuStatus rime_core_deploy(RimeCoreState * state, bool full_check);
+SuzuDeployState rime_core_deploy_state(const RimeCoreState * state);
+SuzuStatus rime_core_sync_user_data(RimeCoreState * state);
+
+// 配置与方案列表（输出 malloc 分配的 JSON 字符串，由 suzu_string_free 释放）
+SuzuStatus rime_core_config_get_json(RimeCoreState * state, const char * config_id, const char * key,
+                                     char ** out_json);
+SuzuStatus rime_core_schema_list_json(RimeCoreState * state, char ** out_json);
+
+// 当前 AI 状态（不含熔断覆盖；无 AI 构建时返回 SUZU_AI_DISABLED）
+int32_t rime_core_ai_state();
+
+// 会话生命周期与输入操作
+RimeSessionStatePtr rime_session_create(RimeCoreState * core_state, SuzuSession * owner);
+void rime_session_destroy(RimeCoreState * core_state, RimeSessionState * session_state);
+
+SnapshotData rime_session_activate(RimeCoreState * core_state, RimeSessionState * session_state,
+                                   const SuzuSession * owner, const std::string & app_id, bool secure_input,
+                                   int32_t ctx_source, const std::string & ctx_text);
+SnapshotData rime_session_deactivate(RimeCoreState * core_state, RimeSessionState * session_state,
+                                     const SuzuSession * owner);
+SnapshotData rime_session_process_key(RimeCoreState * core_state, RimeSessionState * session_state,
+                                      const SuzuSession * owner, const std::string & app_id, bool secure_input,
+                                      int32_t ctx_source, const std::string & ctx_text, int32_t keycode,
+                                      int32_t modifiers);
+SuzuStatus rime_session_command(RimeCoreState * core_state, RimeSessionState * session_state,
+                                const SuzuSession * owner, const std::string & app_id, bool secure_input,
+                                int32_t ctx_source, const std::string & ctx_text, int32_t command, int32_t arg,
+                                SnapshotData & out_data);
+SnapshotData rime_session_snapshot(RimeCoreState * core_state, RimeSessionState * session_state);
+SuzuStatus rime_session_set_option(RimeCoreState * core_state, RimeSessionState * session_state,
+                                   const char * option, bool value, SnapshotData & out_data);
+SuzuStatus rime_session_get_option(RimeCoreState * core_state, RimeSessionState * session_state,
+                                   const char * option, bool * out_value);
+SuzuStatus rime_session_select_schema(RimeCoreState * core_state, RimeSessionState * session_state,
+                                      const char * schema_id, SnapshotData & out_data);
+
+}  // namespace suzu::input

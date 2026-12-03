@@ -51,6 +51,8 @@ configure_file(src/build_config.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/buil
 # ---------------------------------------------------------------- 输入核心
 add_library(suzu_input_core SHARED
   src/c_api.cpp
+  src/ctxlink_host.cpp
+  src/rime_backend.cpp
   src/snapshot_builder.cpp)
 target_include_directories(suzu_input_core
   PUBLIC  "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -81,12 +83,19 @@ if(SUZU_INPUT_CORE_WITH_AI)
   set(SUZU_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
   add_subdirectory("${SUZU_REPO_ROOT}/core" suzu_core EXCLUDE_FROM_ALL)
   # Lua 模块与核心编进同一个库：Lua 脚本与 C ABI 看到同一个 shared_engine()。
-  # 宿主上文暂用桩实现，T2 换成由 suzu_session_set_host_context 推入的实现。
+  # 宿主上文由 src/ctxlink_host.cpp 实现（经 suzu_session_set_host_context 推入）。
   target_sources(suzu_input_core PRIVATE
-    "${SUZU_REPO_ROOT}/core/lua/rime_llm_module.cpp"
-    "${SUZU_REPO_ROOT}/core/platform/ctxlink_stub.cpp")
+    "${SUZU_REPO_ROOT}/core/lua/rime_llm_module.cpp")
   target_link_libraries(suzu_input_core PRIVATE suzu_runtime suzu_lua_common)
   target_compile_definitions(suzu_input_core PRIVATE SUZU_HAS_AI=1)
+  if(NOT WIN32)
+    # 同目录放 rime_llm.so -> libsuzu_input_core.dylib 符号链接，Lua 经 package.cpath
+    # require("rime_llm") 时由 dyld 解析到同一已加载镜像，保证共用 suzu::shared_engine()。
+    add_custom_command(TARGET suzu_input_core POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E create_symlink "$<TARGET_FILE_NAME:suzu_input_core>"
+              "$<TARGET_FILE_DIR:suzu_input_core>/rime_llm.so"
+      COMMENT "创建 rime_llm.so -> $<TARGET_FILE_NAME:suzu_input_core> 符号链接")
+  endif()
 endif()
 
 # ---------------------------------------------------------------- 测试
@@ -103,4 +112,21 @@ if(SUZU_INPUT_CORE_TESTS)
     set_target_properties(suzu_abi_smoke PROPERTIES BUILD_RPATH "${SUZU_RIME_LIB_DIR};${SUZU_RIME_LIB_DIR}/rime-plugins;${CMAKE_CURRENT_BINARY_DIR}")
   endif()
   add_test(NAME suzu_abi_smoke COMMAND suzu_abi_smoke)
+
+  if(SUZU_INPUT_CORE_WITH_RIME)
+    add_executable(suzu_input_core_test tests/input_core_test.cpp)
+    target_link_libraries(suzu_input_core_test PRIVATE suzu_input_core)
+    if(APPLE)
+      set_target_properties(suzu_input_core_test PROPERTIES BUILD_RPATH "${SUZU_RIME_LIB_DIR};${SUZU_RIME_LIB_DIR}/rime-plugins;${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
+    add_test(NAME suzu_input_core_test COMMAND suzu_input_core_test)
+
+    if(EXISTS "${SUZU_REPO_ROOT}/tests/replay/suzu_replay.cpp")
+      add_executable(suzu_replay "${SUZU_REPO_ROOT}/tests/replay/suzu_replay.cpp")
+      target_link_libraries(suzu_replay PRIVATE suzu_input_core)
+      if(APPLE)
+        set_target_properties(suzu_replay PROPERTIES BUILD_RPATH "${SUZU_RIME_LIB_DIR};${SUZU_RIME_LIB_DIR}/rime-plugins;${CMAKE_CURRENT_BINARY_DIR}")
+      endif()
+    endif()
+  endif()
 endif()

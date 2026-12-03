@@ -66,17 +66,12 @@ macOS 前端工程见 [`macos/SuzuInput`](../macos/SuzuInput/CMakeLists.txt)，�
 
 ## 当前进度
 
-T1（ime-105）只搭了骨架：
-
-- 握手、句柄和快照的生命周期是真实实现。
-- 按键一律交还宿主（`handled` 为 `false`）。
-- 部署、选项、方案、AI 控制和设置读写返回 `SUZU_E_NOT_IMPLEMENTED`。
-- 宿主上文暂用 `core/platform/ctxlink_stub.cpp`。
+- T1（ime-105）：完成工程骨架、依赖集成与窄 C ABI 契约。
+- T2（ime-106）：完成 Rime 串行后端（部署/同步/配置 JSON/方案列表/会话/按键/命令/选项/UTF-16 快照）、宿主上文推入层（`ctxlink_host.cpp`，取代 `ctxlink_stub.cpp`）、`rime_llm.so -> libsuzu_input_core.dylib` 共用引擎链接，以及 `tests/replay/` 无 UI 命令行确定性回放基线。
 
 后续任务按头文件的契约填实现，不改函数签名：
 
 | 任务 | 内容 |
 |---|---|
-| T2（ime-106） | Rime 会话、部署和快照内容。把 `ctxlink` 换成由 `suzu_session_set_host_context` 推入的实现 |
 | T3（ime-107） | 熔断（`suzu_core_ai_*`、`suzu_core_mark_planned_exit`）与设置读写（`suzu_settings_*`） |
 | T4（ime-108） | 前端键码转换、预编辑、候选窗，调用以上接口 |
