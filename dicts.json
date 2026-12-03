@@ -44,7 +44,7 @@
     {
       "id": "colloquial",
       "title": "口语句式",
-      "source": "补充“解没解决”“同不同意”等常见口语句式，由 Suzu 基于 MNBVC 公开口语语料整理，仅收录出现至少 5 次的组合。",
+      "source": "由 Suzu 整理的口语补充句式。",
       "license": "GPL-3.0",
       "url": "https://github.com/1zumiii/rime-suzu/releases/download/dict-packs/colloquial-409dc9c.dict.yaml",
       "sha256": "1e02865005eb3c6f41388a0444d6457b89386e67f9fdbeb9cee31d458cd3e150",
