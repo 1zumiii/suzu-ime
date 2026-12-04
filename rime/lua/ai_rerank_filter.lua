@@ -1156,6 +1156,36 @@ local function inner(translation, env)
     finish()
 end
 
+-- === 候选异常诊断 ===
+-- 只记数字与候选类型，不记拼音和候选文字，写进用户目录的 suzu_diag.txt（与核心的诊断同一个文件）。
+-- 纯拼音输入（2～12 个字母，不以 i、u、v 开头）时：进过滤器时 capture 没复位、上游送来的候选不足 3 个、或准备输出的比上游少且不足 3 个，
+-- 就写一次，连同最近 16 次过滤调用的摘要。每 30 秒最多一次，进程内最多 200 次。
+local diag = { ring = {}, next = 1, last = 0, dumps = 0 }
+
+local function diag_note(rec)
+    diag.ring[diag.next] = rec
+    diag.next = diag.next % 16 + 1
+end
+
+local function diag_dump(why, rec)
+    local now = os.time()
+    if diag.dumps >= 200 or now - diag.last < 30 then return end
+    diag.last = now
+    diag.dumps = diag.dumps + 1
+    local ok, ud = pcall(function() return rime_api.get_user_data_dir() end)
+    if not ok or not ud or ud == "" then return end
+    local path = ud .. "/suzu_diag.txt"
+    local f = io.open(path, "a")
+    if not f then return end
+    f:write(string.format("=== %s lua anomaly=%s %s\n", os.date("%m-%d %H:%M:%S"), why, rec))
+    f:write("recent filter calls (oldest first): time input_len native(types) cap ok stuck exhausted\n")
+    for i = 0, 15 do
+        local r = diag.ring[(diag.next + i - 1) % 16 + 1]
+        if r then f:write("  ", r, "\n") end
+    end
+    f:close()
+end
+
 -- === 外层包装 ===
 -- 开关关闭：原样惰性透传（不取尽候选）。
 -- 开关打开：只取前 scan_limit 个候选做重排（雾凇词库大，输入单个字母时候选数以万计，
@@ -1163,6 +1193,7 @@ end
 -- inner 出错时退回原生顺序，不让候选窗变空。
 return function(translation0, env)
     use_config(env)
+    local diag_stuck = capture ~= nil   -- 上一次调用没走到 capture = nil：说明有重入或中途退出
     -- 读入候选时先跳过画不出的：不占重排名额，选词统计里的位次也与实际显示一致
     if okgg then pcall(gg.refresh) end
     local translation = translation0
@@ -1246,6 +1277,30 @@ return function(translation0, env)
         append_line("llm_latency.txt", string.format("%d|%.1f|%d|s1=%s|s2=%s|shr=%s", #input,
             (os.clock() - t0) * 1000, (_G.llm_infer_n or 0) - n0,
             flags.s1 or "-", flags.s2 or "-", flags.shr or "-"))
+    end
+
+    do
+        local input = env.engine.context.input or ""
+        local types, tn = {}, {}
+        for _, c in ipairs(native) do
+            local ty = c.type or "?"
+            if not types[ty] then types[ty] = 0; tn[#tn + 1] = ty end
+            types[ty] = types[ty] + 1
+        end
+        table.sort(tn)
+        local parts = {}
+        for _, ty in ipairs(tn) do parts[#parts + 1] = ty .. ":" .. types[ty] end
+        local rec = string.format("%s len=%d native=%d(%s) cap=%d ok=%d stuck=%d exhausted=%d",
+            os.date("%H:%M:%S"), #input, #native, table.concat(parts, ","), #cap, ok and 1 or 0,
+            diag_stuck and 1 or 0, #native < cfg.scan_limit and 1 or 0)
+        diag_note(rec)
+        if #input >= 2 and #input <= 12 and input:match("^[a-hj-tw-z][a-z']*$") then   -- 不以 i、u、v 开头
+            local why = nil
+            if diag_stuck then why = "stuck"
+            elseif #native < 3 then why = "native"
+            elseif #cap < 3 and #cap < #native then why = "cap" end
+            if why then pcall(diag_dump, why, rec) end
+        end
     end
 
     for _, c in ipairs(cap) do yield(c) end
