@@ -74,21 +74,28 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         host = client
         guard !updatePrivacy(), let session else { return false }
         if event.type == .leftMouseDown {
+            keys.markModifiersUsed()
             return handleClick(in: client)
         }
-        guard let key = keys.translate(event) else {
+        let rimeKeys = keys.translate(event)
+        guard !rimeKeys.isEmpty else {
             if event.type == .keyDown { reader?.invalidate() }
             return false
         }
-        let keyInterval = Self.signposter.beginInterval("key_to_panel")
-        defer { Self.signposter.endInterval("key_to_panel", keyInterval) }
-        let coreInterval = Self.signposter.beginInterval("core_process_key")
-        let next = session.processKey(keycode: key.code, modifiers: key.modifiers)
-        Self.signposter.endInterval("core_process_key", coreInterval)
-        guard let next else { return false }
-        apply(next, to: client)
-        if event.type == .keyDown, !next.handled { reader?.invalidate() }
-        return next.handled
+        var anyHandled = false
+        for key in rimeKeys {
+            let keyInterval = Self.signposter.beginInterval("key_to_panel")
+            let coreInterval = Self.signposter.beginInterval("core_process_key")
+            let next = session.processKey(keycode: key.code, modifiers: key.modifiers)
+            Self.signposter.endInterval("core_process_key", coreInterval)
+            Self.signposter.endInterval("key_to_panel", keyInterval)
+            if let next {
+                apply(next, to: client)
+                if next.handled { anyHandled = true }
+            }
+        }
+        if event.type == .keyDown, !anyHandled { reader?.invalidate() }
+        return anyHandled
     }
 
     override func commitComposition(_ sender: Any!) {

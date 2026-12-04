@@ -7,9 +7,15 @@ struct RimeKey: Equatable {
 }
 
 struct RimeKeyTranslator {
+    /// 左/右 Shift 只有按住时长不超过此阈值、且期间未按其他键或修饰键时，松开才会向 Rime 发送单按切换。
+    static let shortShiftThreshold: TimeInterval = 0.35
+
     private var lastFlags: NSEvent.ModifierFlags = []
     private var pressedModifiers: Set<UInt16> = []
     private var taintedModifiers: Set<UInt16> = []
+    private var shiftDownAt: TimeInterval?
+    private var shiftDownKey: (code: UInt16, keysym: Int32)?
+    private var shiftTainted = false
 
     private static let modifiers: [(code: UInt16, flag: NSEvent.ModifierFlags, keysym: Int32)] = [
         (UInt16(kVK_Shift), .shift, 0xffe1), (UInt16(kVK_RightShift), .shift, 0xffe2),
@@ -43,15 +49,27 @@ struct RimeKeyTranslator {
         UInt16(kVK_F19): 0xffd0, UInt16(kVK_F20): 0xffd1,
     ]
 
-    mutating func translate(_ event: NSEvent) -> RimeKey? {
-        let flags = event.modifierFlags
-        if event.type == .flagsChanged { return translateModifier(event.keyCode, flags: flags) }
-        guard event.type == .keyDown else { return nil }
-        // 任何按键按下（包括被透传的 Command 快捷键）都会污染当前已按住的修饰键，
-        // 防止松开 Shift 时误触发 Rime 的单按 Shift 切英文/拼音上屏。
+    /// 标记当前已按住的修饰键已参与组合操作（如按键、鼠标点击），松开时不再触发单按切换。
+    mutating func markModifiersUsed() {
         taintedModifiers.formUnion(pressedModifiers)
-        return Self.translateKeyDown(event.keyCode, flags: flags, characters: event.characters,
-                                     unmodified: event.charactersIgnoringModifiers)
+        if shiftDownKey != nil {
+            shiftTainted = true
+        }
+    }
+
+    mutating func translate(_ event: NSEvent,
+                            now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> [RimeKey] {
+        let flags = event.modifierFlags
+        if event.type == .flagsChanged { return translateModifier(event.keyCode, flags: flags, now: now) }
+        guard event.type == .keyDown else { return [] }
+        // 任何按键按下（包括被透传的 Command 快捷键）都会污染当前已按住的修饰键，
+        // 防止按住 Shift 打问号/感叹号或组合快捷键后松开时误切英文。
+        markModifiersUsed()
+        if let key = Self.translateKeyDown(event.keyCode, flags: flags, characters: event.characters,
+                                           unmodified: event.charactersIgnoringModifiers) {
+            return [key]
+        }
+        return []
     }
 
     static func translateKeyDown(_ code: UInt16, flags: NSEvent.ModifierFlags,
@@ -70,14 +88,59 @@ struct RimeKeyTranslator {
         return RimeKey(code: value <= 0xff ? value : 0x01000000 | value, modifiers: mask)
     }
 
-    mutating func translateModifier(_ code: UInt16, flags: NSEvent.ModifierFlags) -> RimeKey? {
+    mutating func translateModifier(_ code: UInt16, flags: NSEvent.ModifierFlags,
+                                    now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> [RimeKey] {
         let changed = lastFlags.symmetricDifference(flags).intersection(.deviceIndependentFlagsMask)
         lastFlags = flags
         guard let key = Self.modifiers.first(where: { $0.code == code })
-                ?? Self.modifiers.first(where: { changed == $0.flag }) else { return nil }
+                ?? Self.modifiers.first(where: { changed == $0.flag }) else { return [] }
         let mask = Self.rimeMask(flags)
         if key.flag == .capsLock {
-            return changed.contains(.capsLock) ? RimeKey(code: key.keysym, modifiers: mask ^ (1 << 1)) : nil
+            if shiftDownKey != nil { shiftTainted = true }
+            return changed.contains(.capsLock) ? [RimeKey(code: key.keysym, modifiers: mask ^ (1 << 1))] : []
+        }
+        if key.flag == .shift {
+            if !flags.contains(.shift) {
+                let downAt = shiftDownAt
+                let downKey = shiftDownKey
+                let tainted = shiftTainted
+                shiftDownAt = nil
+                shiftDownKey = nil
+                shiftTainted = false
+                // 只有干净短按（未按其他键/修饰键、且时长 <= shortShiftThreshold）才在松开时补发 press+release 给 Rime。
+                if !tainted, let downAt, let downKey, now - downAt <= Self.shortShiftThreshold {
+                    return [
+                        RimeKey(code: downKey.keysym, modifiers: mask | (1 << 0)),
+                        RimeKey(code: downKey.keysym, modifiers: mask | (1 << 30)),
+                    ]
+                }
+                return []
+            }
+            // Shift 按下：暂不发给 Rime，避免与 Rime 内部 ascii_composer 状态失步。
+            // Electron/Chromium 应用按住 Shift 时常会重复发送同一个 keyCode 的 flagsChanged(.shift)，直接忽略重复事件。
+            let otherMods = !flags.intersection([.control, .option, .command]).isEmpty || !pressedModifiers.isEmpty
+            if otherMods {
+                shiftTainted = true
+                taintedModifiers.formUnion(pressedModifiers)
+                if shiftDownKey == nil {
+                    shiftDownKey = (key.code, key.keysym)
+                    shiftDownAt = now
+                }
+            } else if let existing = shiftDownKey {
+                if existing.code != key.code {
+                    // 左右两个 Shift 同时按下视为组合键，松开不切换。
+                    shiftTainted = true
+                }
+            } else {
+                shiftDownKey = (key.code, key.keysym)
+                shiftDownAt = now
+                shiftTainted = false
+            }
+            return []
+        }
+        // 非 Shift 修饰键变化时，如果正按着 Shift，则标记 Shift 已参与组合键（如 Shift+Command+4 截图）。
+        if shiftDownKey != nil {
+            shiftTainted = true
         }
         if !flags.contains(key.flag) {
             var wasTainted = false
@@ -87,21 +150,19 @@ struct RimeKeyTranslator {
                     wasTainted = true
                 }
             }
-            if wasTainted { return nil }
-            return RimeKey(code: key.keysym, modifiers: mask | (1 << 30))
+            if wasTainted { return [] }
+            return [RimeKey(code: key.keysym, modifiers: mask | (1 << 30))]
         }
         if pressedModifiers.remove(key.code) != nil {
-            if taintedModifiers.remove(key.code) != nil { return nil }
-            return RimeKey(code: key.keysym, modifiers: mask | (1 << 30))
+            if taintedModifiers.remove(key.code) != nil { return [] }
+            return [RimeKey(code: key.keysym, modifiers: mask | (1 << 30))]
         }
-        // 已经按着其他修饰键时又按下新修饰键（如先 Shift 再 Command 触发截图热键），
-        // 把已按住和新按下的修饰键都标记为组合键，松开时不再向 Rime 发单按释放。
         if !pressedModifiers.isEmpty {
             taintedModifiers.formUnion(pressedModifiers)
             taintedModifiers.insert(key.code)
         }
         pressedModifiers.insert(key.code)
-        return RimeKey(code: key.keysym, modifiers: mask)
+        return [RimeKey(code: key.keysym, modifiers: mask)]
     }
 
     private static func rimeMask(_ flags: NSEvent.ModifierFlags) -> Int32 {
