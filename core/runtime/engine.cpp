@@ -28,6 +28,7 @@ namespace {
 
 constexpr double kRetryFailedLoadMs = 30000;   // 同一配置加载失败后，30 秒内不再重试（避免每次按键都去读盘）
 constexpr int kCandidateMaxChars = 32;   // 评分深度：候选最多打分的字数（ime-113：12 改 32，长句 Top-1 提高约 9 个百分点）
+constexpr int kNoContextMinChars = 6;   // 上文不足 2 个字时，最长候选至少这么多字才打分，上文只用开头标记（ime-116：短词没有上文时模型不如词频，整句仍有句内搭配可用）
 constexpr int kContextSlots = 2;               // 第一阶段与第二阶段的上文各占一条
 constexpr size_t kGenMaxWords = 4000;          // 生成时一次输入最多考虑的词（按词频取前面的），防止极端输入拖慢
 constexpr int kGenMinChars = 2, kGenMaxChars = 3;
@@ -415,6 +416,18 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_score(const std::string & contex
     job->cands.assign(cands.begin(), cands.begin() + (long)std::min(cands.size(), (size_t)max_cands));
     for (auto & c : job->cands) job->cand_tokens.push_back(vocab->encode_candidate(c));
     res->cands = job->cands;
+    if (job->ctx.empty()) {
+        int longest = 0;
+        for (const auto & c : job->cands) {
+            int n = 0;
+            for (unsigned char ch : c) n += (ch & 0xC0) != 0x80;
+            longest = std::max(longest, n);
+        }
+        if (longest >= kNoContextMinChars) {
+            job->ctx = vocab->encode(context);
+            job->ctx.insert(job->ctx.begin(), kBosToken);
+        }
+    }
     // 含词表外字（编成 <unk>）的候选：模型分不可信。<unk> 在训练语料里很常见，单个 <unk> 的对数概率远高于
     // 任何真实的词，生僻字候选会因此排到首位。这类候选记为无效分，由 Lua 排到同组末尾。
     job->oov.assign(job->cand_tokens.size(), 0);

@@ -7,11 +7,14 @@
 --   s      模型分；λ 为 0 时不参与。模型在用而某候选无效分（如含词表外字）时，总分为 −∞
 --   dw     词在词典里的权重（词频），核心的 word_freq 给出；单字、四字以上等不在索引里的取 dw_unknown
 --   U      fb·ln(1+会话词频) + pg·ln(1+词对) + cg·ln(1+纠错记忆) + mu·最近用过
---   λ      上文不足 2 个汉字或不用模型时为 0；随上文汉字数线性增长，lam_ctx_full 个汉字时达到 lam_max
+--   λ      不用模型时为 0；随上文汉字数线性增长，lam_ctx_full 个汉字时达到 lam_max
 --          （只数汉字：英文、代码、终端边框对字符级学生模型都是未知字，算进字数会让模型对着无用上文改首位）；
+--          上文不足 2 个汉字时，候选不少于 nc_min_chars 个字取 lam_max，否则为 0（短词没有上文时模型不如词频，
+--          整句仍有句内搭配可用：Neutral v5 +2.38 个百分点，真实回放不变，见私有文档 ime/2026-12-04-ime116-decision-layer-audit.md）；
 --          输入只有 1～2 个字母时再乘 lam_short
 -- 首位门控（top_gate，默认 1.5；0 为关闭）：模型把首位换成别的词时，新首位的模型分要比“不用模型时的首位”高出 top_gate
--- 以上才换，否则不用模型时的首位留在第一位，其余位置照新顺序。真实使用里分差不到 3 时 AI 改首位约一半是错的
+-- 以上才换，否则不用模型时的首位留在第一位，其余位置照新顺序。有上文且候选不超过 short_chars 个字时改用 short_gate
+-- （2.5；真实回放 Mac +0.51、手机 +0.32 个百分点，简拼收益最大，见 ime-116 报告）。真实使用里分差不到 3 时 AI 改首位约一半是错的
 -- （用户顺手接受后又删掉改回），见私有文档 ime/2026-10-22-ai-top-gate.md。
 -- 关 AI 等价于 λ = 0：开与关只差 λ·模型分 这一项。
 local M = {}
@@ -24,7 +27,13 @@ local M = {}
 M.defaults = {
     alpha = 0.05, beta = 0, dw_unknown = 3000, mu = 0.6, fb = 0, pg = 1.5, cg = 3.0, fp = 3.0,
     lam_max = 1.0, lam_ctx_full = 4, lam_short = 0.5, top_gate = 1.5,
+    short_chars = 3, short_gate = 2.5, nc_min_chars = 6,
 }
+
+-- 候选的字数（UTF-8 码位数）。打分组内候选覆盖同一段输入，取组内 Rime 首位的字数即可
+function M.chars(t)
+    return utf8.len(t or "") or #(t or "")
+end
 
 -- 读 llm_rerank/unified/<名字>，没写的取默认值
 function M.load(sc)
@@ -45,9 +54,17 @@ function M.han_count(t)
     return n
 end
 
-function M.lam(p, ctx_chars, input_len, use_model)
-    if not use_model or ctx_chars < 2 then return 0 end
-    local l = p.lam_max * math.min(1, (ctx_chars - 1) / math.max(1, p.lam_ctx_full - 1))
+-- cand_chars：组内候选的字数；不给时按旧规则，上文不足 2 个汉字一律为 0
+function M.lam(p, ctx_chars, input_len, use_model, cand_chars)
+    if not use_model then return 0 end
+    local l
+    if ctx_chars < 2 then
+        local need = p.nc_min_chars or 0
+        if not cand_chars or need <= 0 or cand_chars < need then return 0 end
+        l = p.lam_max
+    else
+        l = p.lam_max * math.min(1, (ctx_chars - 1) / math.max(1, p.lam_ctx_full - 1))
+    end
     if input_len <= 2 then l = l * p.lam_short end
     return l
 end
@@ -82,12 +99,21 @@ function M.order(feats, p, lam)
     return out, tot
 end
 
+-- 这一组用的首位门槛：有上文且候选不超过 short_chars 个字时用 short_gate，否则用 top_gate
+function M.gate_for(p, ctx_chars, cand_chars)
+    if ctx_chars and cand_chars and ctx_chars >= 2 and cand_chars <= (p.short_chars or 0) and p.short_gate then
+        return p.short_gate
+    end
+    return p.top_gate or 0
+end
+
 -- 首位门控：sorted 为 order(feats, p, lam) 的结果，base 为不用模型时的首位（order(feats, p, 0)[1]）。
--- 需要时把 base 移回第一位（原地修改 sorted），返回是否动过
-function M.gate_top(sorted, base, p, lam)
-    if lam <= 0 or (p.top_gate or 0) <= 0 or sorted[1] == base then return false end
+-- gate 不给时用 p.top_gate。需要时把 base 移回第一位（原地修改 sorted），返回是否动过
+function M.gate_top(sorted, base, p, lam, gate)
+    gate = gate or p.top_gate or 0
+    if lam <= 0 or gate <= 0 or sorted[1] == base then return false end
     local s1, s0 = sorted[1].s, base.s
-    if s1 and s0 and s1 - s0 >= p.top_gate then return false end
+    if s1 and s0 and s1 - s0 >= gate then return false end
     for i = 2, #sorted do
         if sorted[i] == base then
             table.remove(sorted, i)

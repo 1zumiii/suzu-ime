@@ -63,7 +63,8 @@ def stage1(g, inp, p):
 
 
 U_DEFAULTS = {"alpha": 0.05, "beta": 0, "dw_unknown": 3000, "mu": 0.6, "fb": 0, "pg": 1.5, "cg": 3.0, "fp": 3.0,
-              "lam_max": 1.0, "lam_ctx_full": 4, "lam_short": 0.5, "top_gate": 1.5}
+              "lam_max": 1.0, "lam_ctx_full": 4, "lam_short": 0.5, "top_gate": 1.5,
+              "short_chars": 3, "short_gate": 2.5, "nc_min_chars": 6}
 
 
 def han_count(t):
@@ -78,11 +79,34 @@ def ctx_han(rp):
     return hn if isinstance(hn, int) else min(han_count(rp.get("c", "")), 30)
 
 
-def u_lam(p, ctx_chars, input_len, use_model):
-    if not use_model or ctx_chars < 2:
+def u_lam(p, ctx_chars, input_len, use_model, cand_chars=None):
+    """与 rank_unified.lua 的 M.lam 相同。cand_chars 不给时按旧规则：上文不足 2 个汉字一律为 0。"""
+    if not use_model:
         return 0.0
-    lam = p["lam_max"] * min(1.0, (ctx_chars - 1) / max(1, p["lam_ctx_full"] - 1))
+    if ctx_chars < 2:
+        need = p.get("nc_min_chars", 0)
+        if cand_chars is None or need <= 0 or cand_chars < need:
+            return 0.0
+        lam = p["lam_max"]
+    else:
+        lam = p["lam_max"] * min(1.0, (ctx_chars - 1) / max(1, p["lam_ctx_full"] - 1))
     return lam * p["lam_short"] if input_len <= 2 else lam
+
+
+def u_gate(p, ctx_chars, cand_chars):
+    """与 rank_unified.lua 的 M.gate_for 相同。"""
+    if ctx_chars >= 2 and cand_chars is not None and cand_chars <= p.get("short_chars", 0) and "short_gate" in p:
+        return p["short_gate"]
+    return p.get("top_gate", 0)
+
+
+def cand_chars(rp, g):
+    """组内候选的字数：新记录有 cc，旧记录取组内 Rime 原首位的字数。"""
+    cc = rp.get("cc")
+    if isinstance(cc, int):
+        return cc
+    first = min(g, key=lambda e: e.get("r", 1 << 30))
+    return len(first["t"])
 
 
 def u_score(e, p, lam, smax):
@@ -117,14 +141,16 @@ def unified_top(rec, p):
         return (rec["of"], True) if rp.get("uni") else (None, False)
     g, _ = u_feats(g)
     use_model = any(e.get("s") is not None for e in g)
-    lam = u_lam(p, ctx_han(rp), len(rec["input"]), use_model)
+    cc = cand_chars(rp, g)
+    lam = u_lam(p, ctx_han(rp), len(rec["input"]), use_model, cc)
+    gate = u_gate(p, ctx_han(rp), cc)
     smax = max((e["s"] for e in g if e.get("s") is not None), default=NEG)
     order = sorted(g, key=lambda e: (-u_score(e, p, lam, smax), e["r"]))
-    if lam > 0 and p.get("top_gate", 0) > 0:      # 首位门控，与 rank_unified.gate_top 相同
+    if lam > 0 and gate > 0:      # 首位门控，与 rank_unified.gate_top 相同
         base = sorted(g, key=lambda e: (-u_score(e, p, 0.0, smax), e["r"]))[0]
         if order[0] is not base:
             s1, s0 = order[0].get("s"), base.get("s")
-            if s1 is None or s0 is None or s1 - s0 < p["top_gate"]:
+            if s1 is None or s0 is None or s1 - s0 < gate:
                 order.remove(base)
                 order.insert(0, base)
     w1 = order[0]["t"]
@@ -196,6 +222,7 @@ CONFIGS = [
     ("统一排序 mu=1.2", {"mode": "unified", "mu": 1.2}),
     ("统一排序 fb=1.5", {"mode": "unified", "fb": 1.5}),
     ("统一排序 top_gate=3", {"mode": "unified", "top_gate": 3}),
+    ("统一排序 ime-116 之前的规则", {"mode": "unified", "short_chars": 0, "nc_min_chars": 0}),
 ]
 
 
@@ -209,6 +236,11 @@ def evaluate(rec, over, base_w1):
         p = dict(U_DEFAULTS)
         if not over and rp.get("ucfg"):
             p.update(rp["ucfg"])
+            # ime-116 之前的记录没有这两项：当时短候选与长句同一个门槛，上文不足 2 个汉字不用模型
+            if "short_gate" not in rp["ucfg"]:
+                p["short_chars"] = 0
+            if "nc_min_chars" not in rp["ucfg"]:
+                p["nc_min_chars"] = 0
         p.update({k: v for k, v in over.items() if k != "mode"})
         return unified_top(rec, p)
     p = base_params(rp)
