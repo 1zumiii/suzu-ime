@@ -1064,7 +1064,7 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
 
     if (model_ && !job->lattice.empty()) {
         if (job->ctx != lattice_word_ctx_ || job->lex_gen != lattice_word_lex_gen_ ||
-            lattice_word_cache_.size() > 4096) {
+            lattice_word_cache_.size() > kLatticeWordCacheMax) {
             lattice_word_cache_.clear();
             lattice_word_ctx_ = job->ctx;
             lattice_word_lex_gen_ = job->lex_gen;
