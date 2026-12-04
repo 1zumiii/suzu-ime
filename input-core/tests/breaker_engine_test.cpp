@@ -145,6 +145,13 @@ int main(int argc, char ** argv) {
     CHECK(breaker.status().busy);
     CHECK(breaker.status().trip == BreakerTrip::None);
     CHECK(engine.is_ready());                          // 模型仍在内存里
+    {
+        // 词图束搜索同样受暂停约束：立即返回，不排队占用模型
+        auto t_lat = Steady::now();
+        LatticeResult lr = engine.lattice_decode("今天天气", "womenyiqiquchifan", 2, 7, 70);
+        CHECK(lr.status == ScoreStatus::Busy);
+        CHECK(ms_since(t_lat) < 5.0);
+    }
     double worst = 0, w = 0;
     for (int i = 0; i < 100; i++) {
         CHECK_STATUS(key(engine, 70, &w), ScoreStatus::Busy);

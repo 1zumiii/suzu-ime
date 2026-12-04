@@ -158,7 +158,7 @@ public:
     // 让进程能够退出（这个实例故意不析构，不会被已放手的线程访问到已释放的内存）
     void shutdown();
 
-    // 每次 score / generate / score_gen 返回前在调用线程上回调一次（不持引擎的锁），空函数表示不观察。
+    // 每次 score / generate / score_gen / lattice_decode 返回前在调用线程上回调一次（不持引擎的锁），空函数表示不观察。
     // 回调里不要再调用本引擎的请求接口
     void set_wait_observer(WaitObserver observer);
 
@@ -194,6 +194,8 @@ private:
     void start_lexicon_load_locked(const EngineConfig & cfg, uint64_t gen);
     void run_score(const std::shared_ptr<ScoreJob> & job);
     void run_lattice(const std::shared_ptr<ScoreJob> & job);
+    LatticeResult lattice_decode_impl(const std::string & context, const std::string & input, int beam,
+                                      int max_homophones, double budget_ms);
     std::shared_ptr<ScoreJob> begin_score(const std::string & context, const std::vector<std::string> & cands,
                                           Clock::time_point t0, ScoreResult * res, bool enqueue = true);
     void finish_score(const std::shared_ptr<ScoreJob> & job, Clock::time_point deadline, double budget_ms, ScoreResult * res);

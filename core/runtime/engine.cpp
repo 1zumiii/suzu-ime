@@ -601,6 +601,13 @@ GenResult Engine::generate(const std::string & context, const std::string & inpu
 
 LatticeResult Engine::lattice_decode(const std::string & context, const std::string & input, int beam,
                                      int max_homophones, double budget_ms) {
+    LatticeResult res = lattice_decode_impl(context, input, beam, max_homophones, budget_ms);
+    notify_wait(wait_outcome(res.status));
+    return res;
+}
+
+LatticeResult Engine::lattice_decode_impl(const std::string & context, const std::string & input, int beam,
+                                          int max_homophones, double budget_ms) {
     const Clock::time_point t0 = Clock::now();
     const Clock::time_point deadline =
         t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(budget_ms));
@@ -620,6 +627,8 @@ LatticeResult Engine::lattice_decode(const std::string & context, const std::str
         std::lock_guard<std::mutex> lk(mu_);
         last_use_ms_ = now_ms();
         if (!enabled_) { res.status = ScoreStatus::Disabled; return res; }
+        if (fault_) { res.status = ScoreStatus::Fault; return res; }
+        if (paused_locked()) { res.status = ScoreStatus::Busy; return res; }
         if (state_ != EngineState::Ready) {
             request_load_locked();
             res.status = state_ == EngineState::Loading ? ScoreStatus::Loading : ScoreStatus::NoModel;
@@ -668,8 +677,10 @@ LatticeResult Engine::lattice_decode(const std::string & context, const std::str
     {
         std::lock_guard<std::mutex> lk(mu_);
         if (state_ != EngineState::Ready) { res.status = ScoreStatus::Loading; return res; }
+        if (fault_) { res.status = ScoreStatus::Fault; return res; }        // 构词图期间熔断器可能已关闸
+        if (paused_locked()) { res.status = ScoreStatus::Busy; return res; }
         job->submitted = Clock::now();
-        score_queue_.push_back(job);
+        push_job_locked(job);
         cv_.notify_all();
     }
 

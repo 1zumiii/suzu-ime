@@ -89,7 +89,7 @@ AI 出问题时，核心少发或停发模型请求，按纯 Rime 输入，打�
 - 收到 `SUZU_EVENT_AI_STATE_CHANGED` 时读 `suzu_core_ai_get_status`，按状态提示。`SUZU_AI_BUSY` 只需轻提示，`busy_until_unix_ms` 是暂停结束的时刻。
 - 菜单里提供“恢复 AI”，调用 `suzu_core_ai_reset_breaker`。
 
-超时与进展由推理引擎报告：`Engine::set_wait_observer` 在每次 `score`、`generate`、`score_gen` 返回时回调一次，`Engine::stall_ms` 给出当前任务多久没有进展。
+超时与进展由推理引擎报告：`Engine::set_wait_observer` 在每次 `score`、`generate`、`score_gen`、`lattice_decode` 返回时回调一次，`Engine::stall_ms` 给出当前任务多久没有进展。
 
 ## 设置读写
 
