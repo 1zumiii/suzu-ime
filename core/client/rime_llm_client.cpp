@@ -40,7 +40,7 @@ Connection & conn() {
 int g_budget_ms = 45;
 int g_sync_budget_ms = 70;
 std::string g_model_path;   // 只记录：模型由守护进程的启动参数决定
-long long g_n_threads = 2, g_idle_unload_sec = 0, g_n_seq_max = 12;
+long long g_n_threads = 2, g_idle_unload_sec = 0, g_n_seq_max = 17;
 
 long long g_ready_at = -100000;
 bool g_ready = false;

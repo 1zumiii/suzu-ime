@@ -218,8 +218,10 @@ local function apply_config(env, cpp)
     -- 手机守护进程的上限由启动参数 --n-seq-max 决定，这里改不了，过滤器发现不够时自动降到核心上限（_G.llm_cand_cap）
     if not cpp.set_enabled then
         local mc = sc:get_int("llm_rerank/max_candidates") or 10
+        local smc = sc:get_int("llm_rerank/sentence_max_candidates") or 16
+        local need = math.max(mc, smc) + 1
         pcall(function()
-            if (tonumber(cpp.n_seq_max) or 0) < mc + 1 then cpp.n_seq_max = mc + 1 end
+            if (tonumber(cpp.n_seq_max) or 0) < need then cpp.n_seq_max = need end
         end)
     end
     _G.llm_cand_cap = nil

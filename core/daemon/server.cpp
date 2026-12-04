@@ -334,7 +334,7 @@ int run_worker(const Options & opt) {
     c.model_path = opt.model;
     c.vocab_path = opt.student_vocab.empty() ? guess_vocab(opt.model) : opt.student_vocab;
     c.n_threads = opt.threads;
-    c.max_candidates = opt.n_seq_max > 2 ? opt.n_seq_max - 1 : 11;
+    c.max_candidates = opt.n_seq_max > 2 ? opt.n_seq_max - 1 : 16;
     c.repack = opt.repack;
     c.poll = opt.poll;
     c.idle_unload_sec = opt.idle_sec;

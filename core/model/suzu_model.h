@@ -32,7 +32,7 @@ struct ModelOptions {
     std::string model_path;
     std::string vocab_path;
     int n_threads = 4;
-    int max_candidates = 11;     // 一次最多打分的候选数
+    int max_candidates = 16;     // 一次最多打分的候选数
     int gen_beam = 0;            // 候选生成每层最多展开的节点数（0 = 不生成）；序列池按 2 倍预留
     int context_slots = 2;       // 缓存几条上文
     int candidate_max_chars = 12;
