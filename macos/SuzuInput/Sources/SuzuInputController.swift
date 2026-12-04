@@ -125,6 +125,16 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         simpItem.isEnabled = session != nil
         menu.addItem(simpItem)
 
+        let isAsciiPunct = session?.getOption("ascii_punct") ?? snapshot?.asciiPunct ?? false
+        let punctItem = NSMenuItem(
+            title: isAsciiPunct ? "切换为中文标点" : "切换为英文标点",
+            action: #selector(toggleAsciiPunct),
+            keyEquivalent: ""
+        )
+        punctItem.target = self
+        punctItem.isEnabled = session != nil
+        menu.addItem(punctItem)
+
         menu.addItem(NSMenuItem.separator())
 
         let status = SuzuApp.core?.aiStatus()
@@ -224,6 +234,17 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
                 apply(next, to: host)
             }
             showNotice(nextVal ? "繁体中文" : "简体中文", duration: 1.0)
+        }
+    }
+
+    @objc private func toggleAsciiPunct() {
+        MainActor.assumeIsolated {
+            guard let session else { return }
+            let nextVal = !(session.getOption("ascii_punct") ?? snapshot?.asciiPunct ?? false)
+            if let next = session.setOption("ascii_punct", value: nextVal), let host {
+                apply(next, to: host)
+            }
+            showNotice(nextVal ? "英文标点" : "中文标点", duration: 1.0)
         }
     }
 

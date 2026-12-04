@@ -155,6 +155,8 @@ struct RimeCoreState {
     std::string resolved_log_dir;
     bool has_global_ascii_mode = false;
     bool global_ascii_mode = false;
+    bool has_global_ascii_punct = false;
+    bool global_ascii_punct = false;
 };
 
 struct RimeSessionState {
@@ -661,6 +663,9 @@ SnapshotData rime_session_activate(RimeCoreState * core_state, RimeSessionState 
         if (core_state->has_global_ascii_mode) {
             api->set_option(id, "ascii_mode", core_state->global_ascii_mode ? True : False);
         }
+        if (core_state->has_global_ascii_punct) {
+            api->set_option(id, "ascii_punct", core_state->global_ascii_punct ? True : False);
+        }
         apply_app_options_locked(api, id, app_id);
         apply_secure_input_locked(api, session_state, secure_input);
     }
@@ -698,6 +703,8 @@ SnapshotData rime_session_process_key(RimeCoreState * core_state, RimeSessionSta
     const bool handled = api->process_key(id, keycode, modifiers) != False;
     core_state->global_ascii_mode = api->get_option(id, "ascii_mode") != False;
     core_state->has_global_ascii_mode = true;
+    core_state->global_ascii_punct = api->get_option(id, "ascii_punct") != False;
+    core_state->has_global_ascii_punct = true;
     return capture_snapshot_locked(api, id, handled);
 }
 
@@ -778,6 +785,9 @@ SuzuStatus rime_session_set_option(RimeCoreState * core_state, RimeSessionState 
     if (std::strcmp(option, "ascii_mode") == 0) {
         core_state->global_ascii_mode = value;
         core_state->has_global_ascii_mode = true;
+    } else if (std::strcmp(option, "ascii_punct") == 0) {
+        core_state->global_ascii_punct = value;
+        core_state->has_global_ascii_punct = true;
     }
     out_data = capture_snapshot_locked(api, id, /*handled=*/true);
     return SUZU_OK;
