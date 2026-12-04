@@ -47,6 +47,10 @@ Android 版基于同文输入法（Trime）开发，在共用的 AI 推理核心
 
 ### macOS 特性
 
+<p align="center">
+  <img src="docs/preview-sentence.gif" alt="Suzu for macOS 整句输入" width="600">
+</p>
+
 Suzu for macOS 是围绕本地 AI 设计的原生输入法。从输入处理、候选生成到模型推理采用统一的单进程架构，让 AI 更深入地参与输入过程，同时兼顾准确率与响应速度。
 
 - **AI 原生输入架构**：在独立进程内深度整合 Rime 输入引擎与 Suzu 推理核心，无跨进程通信开销，并原生读取光标前文字作为语境，为上下文重排、智能简拼及 AI 整句输入提供统一运行环境。
