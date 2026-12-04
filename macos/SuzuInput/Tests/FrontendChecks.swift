@@ -224,18 +224,24 @@ struct FrontendChecks {
         try check(info.habitFiles == ["recent_pairs.tsv"] && info.hasModel && info.hasVocab, "Inspect habits and model")
 
         let report = SquirrelMigrator.migrate(rimeDir: fakeRime, suzuDir: fakeSuzu, options: SquirrelMigrationOptions())
-        try check(report.succeeded && report.migrated.count == 3, "Migrate userdb, habits, and model links")
+        try check(report.succeeded && report.migrated.count == 3, "Migrate userdb, habits, and model files")
         let dstDB = fakeSuzu.appendingPathComponent("rime_ice.userdb", isDirectory: true)
         try check(fm.fileExists(atPath: dstDB.appendingPathComponent("000001.ldb").path), "Copied ldb")
         try check(!fm.fileExists(atPath: dstDB.appendingPathComponent("LOCK").path), "Skipped LOCK file")
         try check(fm.fileExists(atPath: fakeSuzu.appendingPathComponent("recent_pairs.tsv").path), "Copied habits")
-        let linked = try fm.destinationOfSymbolicLink(atPath: fakeSuzu.appendingPathComponent("suzu.gguf").path)
-        try check(linked == fakeRime.appendingPathComponent("suzu.gguf").path, "Symlinked model to source")
+        let copiedModel = fakeSuzu.appendingPathComponent("suzu.gguf")
+        try check((try? fm.destinationOfSymbolicLink(atPath: copiedModel.path)) == nil
+                  && fm.contentsEqual(atPath: copiedModel.path, andPath: fakeRime.appendingPathComponent("suzu.gguf").path),
+                  "Copied model into Suzu")
 
-        let autoDir = root.appendingPathComponent("auto-link", isDirectory: true)
-        try fm.createDirectory(at: autoDir, withIntermediateDirectories: true)
-        try check(CoreBridge.ensureModelSymlinksIfAvailable(userDataDir: autoDir, rimeDir: fakeRime), "Auto symlink model")
-        let autoTarget = try fm.destinationOfSymbolicLink(atPath: autoDir.appendingPathComponent("suzu.vocab.txt").path)
-        try check(autoTarget == fakeRime.appendingPathComponent("suzu.vocab.txt").path, "Auto symlinked vocab")
+        // 早先迁移留下的软链要换成实体文件
+        let vocab = fakeSuzu.appendingPathComponent("suzu.vocab.txt")
+        try fm.removeItem(at: vocab)
+        try fm.createSymbolicLink(at: vocab, withDestinationURL: fakeRime.appendingPathComponent("suzu.vocab.txt"))
+        _ = SquirrelMigrator.migrate(rimeDir: fakeRime, suzuDir: fakeSuzu,
+                                     options: SquirrelMigrationOptions(copyUserDB: false, copyHabits: false, linkModel: true))
+        try check((try? fm.destinationOfSymbolicLink(atPath: vocab.path)) == nil
+                  && fm.contentsEqual(atPath: vocab.path, andPath: fakeRime.appendingPathComponent("suzu.vocab.txt").path),
+                  "Replaced model symlink with a copy")
     }
 }

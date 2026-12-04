@@ -32,7 +32,7 @@ struct SquirrelMigrationReport: Sendable {
 /// 受控的鼠须管首次迁移工具：
 /// - 源目录（默认为 ~/Library/Rime）严格只读，绝不修改鼠须管文件；
 /// - 用户词频（rime_ice.userdb）采用只读快照复制（排除 LOCK），不与鼠须管共用同一 userdb；
-/// - 模型权重采用只读软链（symlink），不重复占用磁盘空间；
+/// - 模型权重和语法模型复制进 Suzu 目录，迁移后可以卸载鼠须管；
 /// - 不迁移第三方 Lua 或魔改 yaml，保留随时切回鼠须管的能力。
 enum SquirrelMigrator {
     static let defaultRimeDir: URL = FileManager.default.homeDirectoryForCurrentUser
@@ -75,7 +75,9 @@ enum SquirrelMigrator {
             return fm.fileExists(atPath: p)
         }
 
-        let hasModel = fm.fileExists(atPath: rimeDir.appendingPathComponent("suzu.gguf").path)
+        let hasModel = ["suzu.gguf", "wanxiang-lts-zh-hans.gram"].contains {
+            fm.fileExists(atPath: rimeDir.appendingPathComponent($0).path)
+        }
         let hasVocab = fm.fileExists(atPath: rimeDir.appendingPathComponent("suzu.vocab.txt").path)
         let targetHasModel = fm.fileExists(atPath: suzuDir.appendingPathComponent("suzu.gguf").path)
         let targetHasUserDB = fm.fileExists(atPath: suzuDir.appendingPathComponent("rime_ice.userdb").path)
@@ -102,7 +104,7 @@ enum SquirrelMigrator {
         do {
             try fm.createDirectory(at: suzuDir, withIntermediateDirectories: true)
         } catch {
-            report.errors.append("无法创建 Suzu 用户目录：\(error.localizedDescription)")
+            report.errors.append(String(localized: "无法创建 Suzu 用户目录：\(error.localizedDescription)"))
             return report
         }
 
@@ -115,7 +117,7 @@ enum SquirrelMigrator {
             migrateHabits(fm: fm, rimeDir: rimeDir, suzuDir: suzuDir, stamp: stamp, report: &report)
         }
         if options.linkModel {
-            migrateModelLinks(fm: fm, rimeDir: rimeDir, suzuDir: suzuDir, report: &report)
+            migrateModelFiles(fm: fm, rimeDir: rimeDir, suzuDir: suzuDir, report: &report)
         }
         return report
     }
@@ -130,7 +132,7 @@ enum SquirrelMigrator {
         let src = rimeDir.appendingPathComponent("rime_ice.userdb", isDirectory: true)
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: src.path, isDirectory: &isDir), isDir.boolValue else {
-            report.skipped.append("未找到鼠须管用户词库（rime_ice.userdb）")
+            report.skipped.append(String(localized: "未找到鼠须管用户词库（rime_ice.userdb）"))
             return
         }
 
@@ -151,7 +153,7 @@ enum SquirrelMigrator {
                 copied += 1
             }
             guard copied > 0 else {
-                report.skipped.append("鼠须管用户词库为空，已跳过")
+                report.skipped.append(String(localized: "鼠须管用户词库为空，已跳过"))
                 return
             }
             if fm.fileExists(atPath: dst.path) {
@@ -159,9 +161,9 @@ enum SquirrelMigrator {
                 try fm.moveItem(at: dst, to: backup)
             }
             try fm.moveItem(at: staging, to: dst)
-            report.migrated.append("已复制用户词频（rime_ice.userdb，共 \(copied) 个数据文件）")
+            report.migrated.append(String(localized: "已复制用户词频（rime_ice.userdb，共 \(copied) 个数据文件）"))
         } catch {
-            report.errors.append("复制用户词频失败：\(error.localizedDescription)")
+            report.errors.append(String(localized: "复制用户词频失败：\(error.localizedDescription)"))
         }
     }
 
@@ -185,48 +187,50 @@ enum SquirrelMigrator {
                 try fm.copyItem(at: src, to: dst)
                 copiedNames.append(name)
             } catch {
-                report.errors.append("复制 \(name) 失败：\(error.localizedDescription)")
+                report.errors.append(String(localized: "复制 \(name) 失败：\(error.localizedDescription)"))
             }
         }
         if !copiedNames.isEmpty {
-            report.migrated.append("已复制个人习惯与短语（\(copiedNames.joined(separator: "、"))）")
+            report.migrated.append(String(localized: "已复制个人习惯与短语（\(copiedNames.joined(separator: "、"))）"))
         } else {
-            report.skipped.append("未找到可迁移的个人习惯文件")
+            report.skipped.append(String(localized: "未找到可迁移的个人习惯文件"))
         }
     }
 
-    private static func migrateModelLinks(
+    /// 模型文件复制进 Suzu 目录，删掉鼠须管后仍可使用。之前留下的指向鼠须管的软链换成实体文件。
+    static let modelFileNames = ["suzu.gguf", "suzu.vocab.txt", "wanxiang-lts-zh-hans.gram"]
+
+    private static func migrateModelFiles(
         fm: FileManager,
         rimeDir: URL,
         suzuDir: URL,
         report: inout SquirrelMigrationReport
     ) {
-        var linked: [String] = []
-        for name in ["suzu.gguf", "suzu.vocab.txt"] {
+        var copied: [String] = []
+        for name in modelFileNames {
             let src = rimeDir.appendingPathComponent(name)
             guard fm.fileExists(atPath: src.path) else { continue }
             let dst = suzuDir.appendingPathComponent(name)
+            let isLink = (try? fm.destinationOfSymbolicLink(atPath: dst.path)) != nil
+            if !isLink && fm.fileExists(atPath: dst.path) {
+                report.skipped.append(String(localized: "Suzu 目录已有 \(name)，保持原文件不变"))
+                continue
+            }
+            let staging = suzuDir.appendingPathComponent(".\(name).migrate-\(UUID().uuidString)")
             do {
-                if let existingTarget = try? fm.destinationOfSymbolicLink(atPath: dst.path) {
-                    if existingTarget == src.path {
-                        report.skipped.append("\(name) 已链接到鼠须管模型")
-                        continue
-                    }
-                    try fm.removeItem(at: dst)
-                } else if fm.fileExists(atPath: dst.path) {
-                    report.skipped.append("Suzu 目录已有独立 \(name)，保持原文件不变")
-                    continue
-                }
-                try fm.createSymbolicLink(at: dst, withDestinationURL: src)
-                linked.append(name)
+                try fm.copyItem(at: src.resolvingSymlinksInPath(), to: staging)
+                if isLink { try fm.removeItem(at: dst) }
+                try fm.moveItem(at: staging, to: dst)
+                copied.append(name)
             } catch {
-                report.errors.append("链接 \(name) 失败：\(error.localizedDescription)")
+                try? fm.removeItem(at: staging)
+                report.errors.append(String(localized: "复制 \(name) 失败：\(error.localizedDescription)"))
             }
         }
-        if !linked.isEmpty {
-            report.migrated.append("已只读链接模型权重（\(linked.joined(separator: "、"))）")
+        if !copied.isEmpty {
+            report.migrated.append(String(localized: "已复制模型文件（\(copied.joined(separator: "、"))）"))
         } else if !fm.fileExists(atPath: rimeDir.appendingPathComponent("suzu.gguf").path) {
-            report.skipped.append("鼠须管目录未找到 suzu.gguf")
+            report.skipped.append(String(localized: "鼠须管目录未找到 suzu.gguf"))
         }
     }
 

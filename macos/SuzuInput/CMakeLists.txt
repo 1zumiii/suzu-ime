@@ -9,7 +9,7 @@
 # Contents/Helpers/ 里放按需启动的 SuzuSettings.app，Contents/SharedSupport/ 里放内置 Suzu 简体方案。
 cmake_minimum_required(VERSION 3.20)
 set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "")
-set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "")
+set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING "")
 project(SuzuInput VERSION 0.1.0 LANGUAGES C CXX Swift)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -55,6 +55,21 @@ target_compile_options(SuzuInput PRIVATE
 target_link_libraries(SuzuInput PRIVATE suzu_input_core "-framework InputMethodKit" "-framework AppKit"
   "-framework Carbon" "-framework ApplicationServices" "-framework CoreText")
 
+# macOS 26 起，图标要用 Icon Composer 格式（Suzu.icon）编译成 Assets.car，
+# 否则系统会把旧式图标缩小一号、垫上浅色底板。AppIcon.icns 留作没有 Assets.car 时的备用。
+set(_icon_src "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Suzu.icon")
+set(_icon_out "${CMAKE_CURRENT_BINARY_DIR}/icon")
+add_custom_command(OUTPUT "${_icon_out}/Assets.car"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${_icon_out}"
+  COMMAND xcrun actool "${_icon_src}" --compile "${_icon_out}" --platform macosx
+    --minimum-deployment-target ${CMAKE_OSX_DEPLOYMENT_TARGET} --app-icon Suzu
+    --output-partial-info-plist "${_icon_out}/partial.plist" --output-format human-readable-text
+  DEPENDS "${_icon_src}/icon.json" "${_icon_src}/Assets/suzu.png"
+  COMMENT "编译应用图标 Suzu.icon")
+add_custom_target(SuzuIconAssets DEPENDS "${_icon_out}/Assets.car")
+add_dependencies(SuzuInput SuzuIconAssets)
+set_property(TARGET SuzuInput APPEND PROPERTY LINK_DEPENDS "${_icon_out}/Assets.car")
+
 # 把动态库放进应用包
 set(_fw "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Frameworks")
 add_custom_command(TARGET SuzuInput POST_BUILD
@@ -65,8 +80,9 @@ add_custom_command(TARGET SuzuInput POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E create_symlink "$<TARGET_FILE_NAME:suzu_input_core>" "${_fw}/rime_llm.so"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SUZU_RIME_LIB_DIR}/librime.1.dylib" "${_fw}/"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SUZU_RIME_LIB_DIR}/rime-plugins/librime-lua.dylib" "${_fw}/"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SUZU_RIME_LIB_DIR}/rime-plugins/librime-octagram.dylib" "${_fw}/"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Resources/AppIcon.icns" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Resources/AppIcon.icns" "${_icon_out}/Assets.car" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Resources/suzu_menu.pdf" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Resources/en.lproj" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/en.lproj"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Resources/zh-Hans.lproj" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/zh-Hans.lproj"
@@ -76,6 +92,9 @@ add_custom_command(TARGET SuzuInput POST_BUILD
 add_executable(SuzuSettings MACOSX_BUNDLE
   Sources/AppearanceSettings.swift
   ../SuzuSettings/Sources/SettingsBridge.swift
+  ../SuzuSettings/Sources/ModelLibrary.swift
+  ../SuzuSettings/Sources/ModelSettingsView.swift
+  ../SuzuSettings/Sources/SetupGuideView.swift
   ../SuzuSettings/Sources/SquirrelMigrator.swift
   ../SuzuSettings/Sources/SuzuSettingsApp.swift)
 set_target_properties(SuzuSettings PROPERTIES
@@ -91,11 +110,20 @@ target_compile_options(SuzuSettings PRIVATE
   "-target" "${_swift_target}"
   "$<$<COMPILE_LANGUAGE:Swift>:-import-objc-header>"
   "$<$<COMPILE_LANGUAGE:Swift>:${CMAKE_CURRENT_SOURCE_DIR}/Sources/SuzuInput-Bridging-Header.h>")
-target_link_libraries(SuzuSettings PRIVATE suzu_input_core "-framework AppKit" "-framework SwiftUI")
+target_link_libraries(SuzuSettings PRIVATE suzu_input_core "-framework AppKit" "-framework SwiftUI" "-framework Carbon")
+set(_model_catalog "${CMAKE_CURRENT_SOURCE_DIR}/../../models.json")
+set(_settings_strings "${CMAKE_CURRENT_SOURCE_DIR}/../SuzuSettings/Resources/zh-Hans.lproj/Localizable.strings")
+set_property(TARGET SuzuSettings APPEND PROPERTY LINK_DEPENDS "${_model_catalog}" "${_settings_strings}" "${_icon_out}/Assets.car")
+add_dependencies(SuzuSettings SuzuIconAssets)
 add_custom_command(TARGET SuzuSettings POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E rm -f "$<TARGET_FILE:SuzuSettings>.d"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Resources/AppIcon.icns" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/")
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    "${CMAKE_CURRENT_SOURCE_DIR}/Resources/AppIcon.icns" "${_model_catalog}" "${_icon_out}/Assets.car"
+    "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/zh-Hans.lproj"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_settings_strings}"
+    "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/zh-Hans.lproj/")
 
 set(_helpers "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Helpers")
 add_custom_target(SuzuHelpers ALL

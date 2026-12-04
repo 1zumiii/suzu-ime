@@ -73,11 +73,11 @@ enum SettingsBridgeError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .coreFailed(let status):
-            return "设置核心调用失败（错误码 \(status.rawValue)）"
+            return String(localized: "设置核心调用失败（错误码 \(status.rawValue)）")
         case .validationFailed(let errs):
             return errs.values.sorted().joined(separator: "；")
         case .invalidJSON(let msg):
-            return "设置数据解析失败：\(msg)"
+            return String(localized: "设置数据解析失败：\(msg)")
         }
     }
 }
@@ -139,7 +139,7 @@ enum SettingsBridge {
         }
         let jsonData = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         guard let jsonString = String(data: jsonData, encoding: .utf8) else {
-            throw SettingsBridgeError.invalidJSON("无法编码 JSON")
+            throw SettingsBridgeError.invalidJSON(String(localized: "无法编码 JSON"))
         }
 
         var errPtr: UnsafeMutablePointer<CChar>?
@@ -156,7 +156,7 @@ enum SettingsBridge {
                let dict = try? JSONDecoder().decode([String: String].self, from: errData) {
                 throw SettingsBridgeError.validationFailed(dict)
             }
-            throw SettingsBridgeError.validationFailed(["_": "参数校验未通过"])
+            throw SettingsBridgeError.validationFailed(["_": String(localized: "参数校验未通过")])
         }
         guard status == SUZU_OK else {
             throw SettingsBridgeError.coreFailed(status)
@@ -241,7 +241,7 @@ enum SettingsBridge {
             if rk.isEmpty && rv.isEmpty { continue }
             guard let k = normalizeEmojiKey(entry.key),
                   let v = normalizeEmojiCandidates(entry.candidates) else {
-                throw SettingsBridgeError.validationFailed(["emoji": "每一行都要有键和候选，且不能含 Tab 或换行"])
+                throw SettingsBridgeError.validationFailed(["emoji": String(localized: "每一行都要有键和候选，且不能含 Tab 或换行")])
             }
             lines.append("\(k)\t\(v)\n")
         }
@@ -267,8 +267,7 @@ enum SettingsBridge {
 
     static func inspectStatus(userDataDir: URL) -> StatusInfo {
         let fm = FileManager.default
-        let modelURL = userDataDir.appendingPathComponent("suzu.gguf")
-        let vocabURL = userDataDir.appendingPathComponent("suzu.vocab.txt")
+        let selectedFiles = ModelLibrary(userDataDir: userDataDir).selectedFiles
         let builtURL = userDataDir.appendingPathComponent("build/rime_ice.schema.yaml")
         let breakerURL = userDataDir.appendingPathComponent("suzu_ai_breaker.txt")
         let logDir = userDataDir.appendingPathComponent("logs")
@@ -276,19 +275,14 @@ enum SettingsBridge {
         var modelExists = false
         var modelSizeMB: Double?
         var modelIsSymlink = false
-        if let linkAttrs = try? fm.attributesOfItem(atPath: modelURL.path),
-           let ftype = linkAttrs[.type] as? FileAttributeType,
-           ftype == .typeSymbolicLink {
-            modelIsSymlink = true
-        }
-        let resolvedModel = modelURL.resolvingSymlinksInPath()
-        if let attrs = try? fm.attributesOfItem(atPath: resolvedModel.path),
-           let size = attrs[.size] as? NSNumber {
+        if let modelURL = selectedFiles?.weights,
+           let size = ModelLibrary.Files.fileSize(modelURL) {
+            modelIsSymlink = (try? fm.destinationOfSymbolicLink(atPath: modelURL.path)) != nil
             modelExists = true
-            modelSizeMB = (size.doubleValue / 1_000_000.0 * 10).rounded() / 10
+            modelSizeMB = (Double(size) / 100_000.0).rounded() / 10
         }
 
-        let vocabExists = fm.fileExists(atPath: vocabURL.resolvingSymlinksInPath().path)
+        let vocabExists = selectedFiles.map { (ModelLibrary.Files.fileSize($0.vocab) ?? 0) > 0 } ?? false
         let builtAt = (try? fm.attributesOfItem(atPath: builtURL.path))?[.modificationDate] as? Date
         var breakerTripped = false
         if let text = try? String(contentsOf: breakerURL, encoding: .utf8),

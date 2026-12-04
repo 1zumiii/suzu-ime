@@ -15,7 +15,7 @@ cmake_minimum_required(VERSION 3.20)
 if(APPLE)
   # 与 core/ 一致：Apple Silicon，macOS 13 起（必须在 project() 之前设置）
   set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "")
-  set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "")
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING "")
 endif()
 project(suzu_input_core VERSION 0.1.0 LANGUAGES C CXX)
 
@@ -78,7 +78,7 @@ endif()
 
 if(SUZU_INPUT_CORE_WITH_RIME)
   include(cmake/librime.cmake)
-  target_link_libraries(suzu_input_core PRIVATE suzu::librime suzu::librime_lua)
+  target_link_libraries(suzu_input_core PRIVATE suzu::librime suzu::librime_lua suzu::librime_octagram)
   target_compile_definitions(suzu_input_core PRIVATE SUZU_HAS_RIME=1)
 endif()
 

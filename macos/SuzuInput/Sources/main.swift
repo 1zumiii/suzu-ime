@@ -33,8 +33,6 @@ do {
     exit(EXIT_FAILURE)
 }
 
-// 首次启动时若 ~/Library/Rime 已有模型权重，自动只读软链到 Suzu 用户目录（不修改 ~/Library/Rime）
-CoreBridge.ensureModelSymlinksIfAvailable(userDataDir: support)
 
 // C 事件回调由 input-core 的后台 EventQueue 线程触发，必须显式 nonisolated，
 // 否则 Swift 6 会按 main.swift 顶层上下文推断为 @MainActor 并在后台线程触发 SIGTRAP。
@@ -69,6 +67,7 @@ guard let server = IMKServer(name: connectionName, bundleIdentifier: Bundle.main
 }
 SuzuApp.observeHostChanges()
 SuzuApp.aiStateChanged()
+AccessibilityStatusReporter.shared.start(userDataDir: support)
 withExtendedLifetime((server, termination)) {
     NSApplication.shared.run()
 }
