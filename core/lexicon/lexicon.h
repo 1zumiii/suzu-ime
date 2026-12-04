@@ -45,7 +45,7 @@ public:
               std::string * err);
 
     size_t size() const { return entries_.size(); }
-    size_t lattice_keys() const { return lattice_exact_.size(); }
+    size_t lattice_keys() const { return lat_groups_.size(); }
     int min_chars() const { return min_chars_; }
     int max_chars() const { return max_chars_; }
 
@@ -87,7 +87,6 @@ private:
         int32_t weight;
     };
     static uint64_t hash_tokens(const uint16_t * t, size_t n);
-    static void append_syl_id(std::string * key, uint16_t id);
 
     std::vector<Entry> entries_;
     std::vector<FreqEntry> freq_;                              // 按 key 排序，供 word_weight 二分查找
@@ -95,8 +94,33 @@ private:
     std::unordered_map<std::string, uint16_t> syllable_id_;
     std::vector<char> initial_ok_;                             // 可作声母的首字母（a～z）
     std::unordered_map<std::string, std::vector<uint32_t>> buckets_;   // 各位置首字母拼成的键 → 词条（按词频降序）
-    std::unordered_map<std::string, std::vector<LatticeWord>> lattice_exact_;   // 音节 ID 序列 → 同音词（至多 15 条）
-    std::unordered_map<std::string, std::vector<LatticeWord>> lattice_initial_; // 声母（a-z/zh/ch/sh）→ 单字（至多 15 条）
+
+    // 词图索引用紧凑存储：字编号和音节编号放进共用的 uint16 数组，词文本在出词时由字编号拼回（词表里字与编号一一对应）。
+    struct LatWord {
+        uint32_t tok_off;   // lat_toks_ 里的起点
+        int32_t weight;
+        uint8_t n;          // 字数
+    };
+    struct LatGroup {
+        uint32_t key_off;   // lat_keys_ 里的起点（音节编号序列）
+        uint32_t begin;     // lat_words_ 里的起点，组内按词频降序、已按词去重
+        uint8_t key_n;
+        uint8_t count;      // 至多 kLatticeKeepMax
+    };
+    struct LatRange {
+        uint32_t begin = 0;
+        uint32_t count = 0;
+    };
+    const LatGroup * find_group(const uint16_t * ids, size_t n) const;
+    LatticeWord make_word(const LatWord & w) const;
+    void append_words(uint32_t begin, size_t count, std::vector<LatticeWord> * dst) const;
+
+    std::vector<uint16_t> lat_keys_;
+    std::vector<uint16_t> lat_toks_;
+    std::vector<LatWord> lat_words_;
+    std::vector<LatGroup> lat_groups_;                           // 音节编号序列 → 同音词，按键排序供二分查找
+    std::unordered_map<std::string, LatRange> lat_initial_;      // 声母（a-z/zh/ch/sh）→ 单字（至多 15 条）
+    std::vector<std::string> token_text_;                        // 字编号 → UTF-8 文本
     size_t max_syllable_len_ = 0;
     int min_chars_ = 2, max_chars_ = 3;
 };

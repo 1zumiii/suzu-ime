@@ -264,6 +264,8 @@ private:
     // 词图神经束搜索的逐词分数缓存（只在工作线程上访问，无锁）
     TokenSeq lattice_word_ctx_;
     uint64_t lattice_word_lex_gen_ = 0;
+    // 超过上限时在下一次请求开始前整体清空。每条约 150 字节，长句每键会新增数千条，上限太小会让长句每键都从头算
+    static constexpr size_t kLatticeWordCacheMax = 65536;
     std::unordered_map<std::string, double> lattice_word_cache_;
 
     // 词图神经束搜索的完整结果快照缓存（受 mu_ 保护；退格或重输同一编码时秒回）
