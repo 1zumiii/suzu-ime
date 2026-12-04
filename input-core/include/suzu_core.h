@@ -1,0 +1,346 @@
+/*
+ * suzu_core.h：Suzu Input Core 的窄 C ABI（ABI 版本 1）。
+ *
+ * 平台前端（macOS 的 Swift IMK，以后 Windows 的 TSF）只通过本文件调用输入核心。
+ * 核心用 C++ 实现，封装 librime 会话、进程内推理、AI 熔断与配置读写，Rime 是唯一数据源。
+ *
+ * 约定
+ *   - 纯 C：只有不透明句柄、平坦结构体、定宽整数、bool 和 UTF-8 字符串，不出现 C++ 类型。
+ *   - 字符串一律 UTF-8，以 NUL 结尾。预编辑里的位置一律按 UTF-16 码元计（与 NSString、TSF 一致）。
+ *   - 调用方传入的结构体首个字段是 struct_size，用 SUZU_STRUCT_INIT 初始化。
+ *     核心按 struct_size 判断调用方认识哪些字段，以后只在结构体末尾追加字段。
+ *   - 返回 SuzuStatus 的函数：SUZU_OK 表示成功，失败时输出参数保持为 NULL 或不变。
+ *   - 所有权：
+ *       SuzuSnapshot  由核心分配，只读，用 suzu_snapshot_release 释放，可跨线程读取与释放。
+ *       char *        由核心分配的字符串（JSON 等），用 suzu_string_free 释放。
+ *       const char *  出现在快照、构建信息和回调参数里的字符串归核心所有，调用方不释放，
+ *                     有效期分别为快照释放前、进程生命期、回调返回前。
+ *
+ * 线程
+ *   - SuzuCore 的函数可在任意线程调用，核心内部串行化对 librime 和用户词库的访问。
+ *   - 同一个 SuzuSession 同一时刻只能有一个线程调用（通常是前端主线程）。不同会话可以并发。
+ *   - suzu_session_process_key 可能为 AI 重排同步等待，等待受配置的时限约束（默认 40/70 ms）。
+ *     模型加载、下载和读取宿主上文从不在这条路径上等待。
+ *   - 事件回调在核心的内部线程上触发，须尽快返回。回调里可以调用 suzu_core_*，
+ *     不要调用 suzu_session_*（会话归前端线程所有）。
+ */
+#ifndef SUZU_CORE_H_
+#define SUZU_CORE_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h> /* SUZU_STRUCT_INIT 用到 memset */
+
+#if defined(_WIN32)
+#  if defined(SUZU_CORE_BUILDING)
+#    define SUZU_CORE_API __declspec(dllexport)
+#  else
+#    define SUZU_CORE_API __declspec(dllimport)
+#  endif
+#else
+#  define SUZU_CORE_API __attribute__((visibility("default")))
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ------------------------------------------------------------------ 版本与握手 */
+
+/* 主版本不同即不兼容。只在结构体末尾追加字段、追加函数或枚举值时不改版本。 */
+#define SUZU_CORE_ABI_VERSION 1
+
+#define SUZU_STRUCT_INIT(type, var) \
+  do { memset(&(var), 0, sizeof(type)); (var).struct_size = (uint32_t)sizeof(type); } while (0)
+
+typedef enum SuzuStatus {
+  SUZU_OK = 0,
+  SUZU_E_INVALID_ARGUMENT = 1, /* 空指针、struct_size 过小、下标越界等 */
+  SUZU_E_ABI_MISMATCH = 2,     /* 握手时主版本不一致 */
+  SUZU_E_NOT_READY = 3,        /* 核心正在部署或尚未初始化，稍后重试 */
+  SUZU_E_NOT_FOUND = 4,        /* 方案、配置项或选项不存在 */
+  SUZU_E_IO = 5,               /* 读写文件失败 */
+  SUZU_E_VALIDATION = 6,       /* 设置校验未通过，详情见输出的错误 JSON */
+  SUZU_E_NOT_IMPLEMENTED = 7,  /* 本构建尚未实现该接口 */
+  SUZU_E_INTERNAL = 8          /* 其他内部错误，详情写入核心日志 */
+} SuzuStatus;
+
+typedef struct SuzuBuildInfo {
+  uint32_t struct_size;
+  uint32_t abi_version;          /* 核心实现的 SUZU_CORE_ABI_VERSION */
+  const char *core_version;      /* 例如 "0.1.0" */
+  const char *git_commit;        /* 构建时的 suzu-ime 提交，可能是 "unknown" */
+  const char *librime_version;   /* librime 报告的版本，未链接 librime 时为 NULL */
+  bool has_rime;                 /* 本构建链接了 librime 与 librime-lua */
+  bool has_ai;                   /* 本构建链接了进程内推理核心（core/runtime） */
+} SuzuBuildInfo;
+
+/* 前端启动时先调用一次。client_abi_version 传 SUZU_CORE_ABI_VERSION。
+ * 主版本一致时返回 SUZU_OK 并填写 out（out 可为 NULL），否则返回 SUZU_E_ABI_MISMATCH。
+ * 不初始化任何东西，可在任意线程反复调用。 */
+SUZU_CORE_API SuzuStatus suzu_core_handshake(uint32_t client_abi_version, SuzuBuildInfo *out);
+
+/* 释放核心分配的字符串。NULL 无操作。 */
+SUZU_CORE_API void suzu_string_free(char *s);
+
+/* ------------------------------------------------------------------ 核心实例 */
+
+typedef struct SuzuCore SuzuCore;
+typedef struct SuzuSession SuzuSession;
+
+typedef enum SuzuEventType {
+  SUZU_EVENT_DEPLOY_STARTED = 1,
+  SUZU_EVENT_DEPLOY_SUCCEEDED = 2,
+  SUZU_EVENT_DEPLOY_FAILED = 3,      /* detail 为原因，可能为 NULL */
+  SUZU_EVENT_AI_STATE_CHANGED = 4,   /* 用 suzu_core_ai_get_status 读取新状态 */
+  SUZU_EVENT_SCHEMA_CHANGED = 5,     /* session 非空，detail 为 "方案 ID/方案名" */
+  SUZU_EVENT_OPTION_CHANGED = 6      /* session 非空，detail 为选项名，关闭时前缀 "!" */
+} SuzuEventType;
+
+/* session 为 NULL 表示与具体会话无关的事件。detail 只在回调返回前有效。 */
+typedef void (*SuzuEventCallback)(void *user_data, SuzuEventType type,
+                                  SuzuSession *session, const char *detail);
+
+typedef struct SuzuCoreConfig {
+  uint32_t struct_size;
+  const char *shared_data_dir;   /* 随应用发布的只读数据（方案、词典、Lua），必填 */
+  const char *user_data_dir;     /* 用户目录（补丁、用户词库、文本 Lua），必填 */
+  const char *log_dir;           /* 日志目录，NULL 时用 user_data_dir 下的默认位置 */
+  const char *state_dir;         /* 熔断计数等需要跨进程保留的状态，NULL 时同 user_data_dir */
+  const char *app_name;          /* 写入 Rime traits，例如 "rime.suzu" */
+  const char *distribution_name; /* 例如 "Suzu" */
+  const char *distribution_code_name;
+  const char *distribution_version;
+  SuzuEventCallback event_callback; /* 可为 NULL */
+  void *event_user_data;
+} SuzuCoreConfig;
+
+/* 创建核心：初始化 Rime、读入熔断状态并在后台开始部署检查，不等待部署完成。
+ * 一个进程只应创建一个核心。部署完成前创建的会话可以使用，按键会返回未处理。 */
+SUZU_CORE_API SuzuStatus suzu_core_create(const SuzuCoreConfig *config, SuzuCore **out_core);
+
+/* 正常退出：停止推理线程，结束 Rime，并记为“干净退出”（不计入崩溃熔断）。NULL 无操作。
+ * 调用前须先销毁全部会话。 */
+SUZU_CORE_API void suzu_core_destroy(SuzuCore *core);
+
+/* 计划内退出（升级、用户退出）但来不及走 suzu_core_destroy 时调用，例如 SIGTERM 处理函数里。
+ * 只写入一个预先打开的状态文件，异步信号安全，不释放任何资源。 */
+SUZU_CORE_API void suzu_core_mark_planned_exit(SuzuCore *core);
+
+/* ------------------------------------------------------------------ 部署 */
+
+typedef enum SuzuDeployState {
+  SUZU_DEPLOY_IDLE = 0,       /* 没有在部署，上一次部署成功或从未部署 */
+  SUZU_DEPLOY_RUNNING = 1,
+  SUZU_DEPLOY_FAILED = 2      /* 上一次部署失败，仍在使用上一套可用配置 */
+} SuzuDeployState;
+
+/* 在后台重新部署。full_check 为 true 时检查全部方案与词典（对应“重新部署”菜单）。
+ * 立即返回，进度通过事件回调和 suzu_core_deploy_state 获得。 */
+SUZU_CORE_API SuzuStatus suzu_core_deploy(SuzuCore *core, bool full_check);
+SUZU_CORE_API SuzuDeployState suzu_core_deploy_state(SuzuCore *core);
+
+/* 同步用户词库与用户数据（对应“同步”菜单），在后台执行，立即返回。 */
+SUZU_CORE_API SuzuStatus suzu_core_sync_user_data(SuzuCore *core);
+
+/* 读取已部署配置里的一个节点，以 JSON 输出（标量、数组或对象）。
+ * config_id 例如 "suzu"（前端外观等），key 为 Rime 路径，例如 "style/candidate_list_layout"。
+ * key 为 NULL 或空串时输出整个配置。节点不存在返回 SUZU_E_NOT_FOUND。 */
+SUZU_CORE_API SuzuStatus suzu_core_config_get_json(SuzuCore *core, const char *config_id,
+                                                   const char *key, char **out_json);
+
+/* 已部署的方案列表，JSON 数组：[{"id": "...", "name": "..."}]。 */
+SUZU_CORE_API SuzuStatus suzu_core_schema_list_json(SuzuCore *core, char **out_json);
+
+/* ------------------------------------------------------------------ AI 状态与熔断 */
+
+typedef enum SuzuAiState {
+  SUZU_AI_DISABLED = 0,   /* 用户关闭了 AI，或本构建不含推理核心 */
+  SUZU_AI_NO_MODEL = 1,   /* 未配置模型、文件缺失或加载失败 */
+  SUZU_AI_LOADING = 2,
+  SUZU_AI_READY = 3,
+  SUZU_AI_TRIPPED = 4,    /* 已熔断：停发模型请求，按纯 Rime 输入，原因见 trip_reason */
+  SUZU_AI_BUSY = 5        /* 机器忙：暂停模型请求，模型仍在内存里，到 busy_until_unix_ms 后自动试探恢复 */
+} SuzuAiState;
+
+typedef enum SuzuTripReason {
+  SUZU_TRIP_NONE = 0,
+  SUZU_TRIP_CRASHES = 1,  /* AI 开着时连续多次未干净退出。手动恢复或换新构建才解除 */
+  SUZU_TRIP_STALLED = 2   /* 推理任务长时间没有进展，疑似卡死。任务退出后自动恢复，不退出则保持到进程结束 */
+} SuzuTripReason;
+
+typedef struct SuzuAiStatus {
+  uint32_t struct_size;
+  int32_t state;                  /* SuzuAiState */
+  int32_t trip_reason;            /* SuzuTripReason，未熔断时为 SUZU_TRIP_NONE */
+  uint32_t consecutive_crashes;
+  uint32_t consecutive_timeouts;
+  int64_t tripped_at_unix_ms;     /* 熔断时刻，未熔断时为 0 */
+  int64_t busy_until_unix_ms;     /* state 为 SUZU_AI_BUSY 时暂停到何时，否则为 0 */
+} SuzuAiStatus;
+
+/* 调用方先用 SUZU_STRUCT_INIT 初始化 out。 */
+SUZU_CORE_API SuzuStatus suzu_core_ai_get_status(SuzuCore *core, SuzuAiStatus *out);
+
+/* 用户开关 AI。关闭时不加载模型，已加载的按配置卸载。 */
+SUZU_CORE_API SuzuStatus suzu_core_ai_set_enabled(SuzuCore *core, bool enabled);
+
+/* 手动恢复：清零熔断计数并重新允许模型请求。 */
+SUZU_CORE_API SuzuStatus suzu_core_ai_reset_breaker(SuzuCore *core);
+
+/* 诊断信息 JSON（推理统计、跳过原因、熔断记录等，只含数字与状态，不含输入内容）。 */
+SUZU_CORE_API SuzuStatus suzu_core_diagnostics_json(SuzuCore *core, char **out_json);
+
+/* ------------------------------------------------------------------ 会话与快照 */
+
+typedef struct SuzuCandidate {
+  const char *text;
+  const char *comment;   /* 无注释时为 NULL */
+  const char *label;     /* 选词标签，例如 "1"，无标签时为 NULL */
+  uint32_t flags;        /* 预留，ABI 1 恒为 0 */
+} SuzuCandidate;
+
+/* 快照相对上一份快照的变化，前端据此跳过不必要的重绘。 */
+enum {
+  SUZU_CHANGED_PREEDIT = 1u << 0,
+  SUZU_CHANGED_CANDIDATES = 1u << 1,  /* 候选、高亮或页码 */
+  SUZU_CHANGED_STATUS = 1u << 2,      /* 方案、选项或 AI 状态 */
+  SUZU_CHANGED_COMMIT = 1u << 3       /* 本次有上屏文字 */
+};
+
+/* 一次调用后的完整、不可变的界面状态与待执行动作。前端按以下顺序处理：
+ *   1. commit_text 非空：向宿主上屏这段文字。
+ *   2. 更新宿主里的预编辑：preedit 为空串时清除。
+ *   3. candidate_count 为 0 时收起候选窗，否则按快照绘制。
+ * handled 为 false 时把原按键交还宿主。 */
+typedef struct SuzuSnapshot {
+  uint32_t struct_size;
+  uint64_t serial;                 /* 会话内单调递增 */
+  uint32_t changed;                /* SUZU_CHANGED_* 的组合 */
+  bool handled;                    /* 按键是否被输入法消费 */
+
+  const char *commit_text;         /* 本次要上屏的文字，没有时为 NULL */
+
+  /* 预编辑（嵌入宿主的标记文字），位置按 UTF-16 码元计 */
+  const char *preedit;             /* 没有组合时为 ""，不为 NULL */
+  int32_t preedit_caret;
+  int32_t preedit_sel_start;       /* 已转换部分与未转换部分的分界，供高亮 */
+  int32_t preedit_sel_end;
+  const char *commit_preview;      /* 选中候选上屏后的样子，没有时为 NULL */
+
+  /* 当前页候选 */
+  const SuzuCandidate *candidates;
+  uint32_t candidate_count;
+  int32_t highlighted;             /* 当前页内的高亮下标，没有候选时为 -1 */
+  uint32_t page_size;
+  uint32_t page_no;                /* 从 0 起 */
+  bool is_last_page;
+
+  /* 状态 */
+  const char *schema_id;           /* 未就绪时为 "" */
+  const char *schema_name;
+  bool composing;
+  bool ascii_mode;
+  bool full_shape;
+  bool simplified;
+  bool ascii_punct;
+  int32_t ai_state;                /* SuzuAiState */
+  const char *raw_input;           /* Rime 原始输入，用于把可映射的预编辑位置换算成字节；可能为 NULL */
+} SuzuSnapshot;
+
+/* 释放快照。NULL 无操作。每份快照只释放一次。 */
+SUZU_CORE_API void suzu_snapshot_release(const SuzuSnapshot *snapshot);
+
+/* 每个宿主输入会话（macOS 上每个 IMKInputController）创建一个。 */
+SUZU_CORE_API SuzuStatus suzu_session_create(SuzuCore *core, SuzuSession **out_session);
+SUZU_CORE_API void suzu_session_destroy(SuzuSession *session);
+
+typedef struct SuzuHostInfo {
+  uint32_t struct_size;
+  const char *app_id;     /* macOS 为宿主的 bundle ID，用于按应用的选项（例如默认英文） */
+  bool secure_input;      /* 密码框或安全输入：不读上文、不发模型请求、不记录 */
+} SuzuHostInfo;
+
+/* 输入框获得焦点。返回的快照带有按应用调整后的状态。 */
+SUZU_CORE_API SuzuStatus suzu_session_activate(SuzuSession *session, const SuzuHostInfo *host,
+                                               const SuzuSnapshot **out_snapshot);
+
+/* 输入框失去焦点。未完成的组合按配置上屏或清除，结果在快照的 commit_text 里。 */
+SUZU_CORE_API SuzuStatus suzu_session_deactivate(SuzuSession *session,
+                                                 const SuzuSnapshot **out_snapshot);
+
+/* 按键。keycode 与 modifiers 用 Rime（X11 keysym）的编码，modifiers 含 Rime 的
+ * kReleaseMask 等位。平台键码到 keysym 的转换由前端完成。 */
+SUZU_CORE_API SuzuStatus suzu_session_process_key(SuzuSession *session, int32_t keycode,
+                                                  int32_t modifiers,
+                                                  const SuzuSnapshot **out_snapshot);
+
+typedef enum SuzuCommand {
+  SUZU_CMD_SELECT = 1,               /* arg：当前页内下标，选词（鼠标点击等） */
+  SUZU_CMD_HIGHLIGHT = 2,            /* arg：当前页内下标，只移动高亮（鼠标悬停） */
+  SUZU_CMD_FORGET = 3,               /* arg：当前页内下标，删除用户词 */
+  SUZU_CMD_PAGE_UP = 4,
+  SUZU_CMD_PAGE_DOWN = 5,
+  SUZU_CMD_COMMIT_COMPOSITION = 6,   /* 上屏当前组合 */
+  SUZU_CMD_CLEAR_COMPOSITION = 7,
+  SUZU_CMD_SET_CARET = 8             /* arg：输入串内的位置（字节，按 Rime 的 caret_pos） */
+} SuzuCommand;
+
+/* 非按键的操作，参数含义见 SuzuCommand。 */
+SUZU_CORE_API SuzuStatus suzu_session_command(SuzuSession *session, int32_t command,
+                                              int32_t arg, const SuzuSnapshot **out_snapshot);
+
+/* 不改变状态，只取当前快照（例如重绘）。 */
+SUZU_CORE_API SuzuStatus suzu_session_snapshot(SuzuSession *session,
+                                               const SuzuSnapshot **out_snapshot);
+
+SUZU_CORE_API SuzuStatus suzu_session_set_option(SuzuSession *session, const char *option,
+                                                 bool value, const SuzuSnapshot **out_snapshot);
+SUZU_CORE_API SuzuStatus suzu_session_get_option(SuzuSession *session, const char *option,
+                                                 bool *out_value);
+SUZU_CORE_API SuzuStatus suzu_session_select_schema(SuzuSession *session, const char *schema_id,
+                                                    const SuzuSnapshot **out_snapshot);
+
+typedef enum SuzuContextSource {
+  SUZU_CONTEXT_NONE = 0,   /* 读不到，核心回落到 Rime 的上屏历史 */
+  SUZU_CONTEXT_AX = 1,     /* macOS 辅助功能接口 */
+  SUZU_CONTEXT_UIA = 2,    /* Windows UI Automation */
+  SUZU_CONTEXT_TSF = 3     /* Windows TSF 文本存储 */
+} SuzuContextSource;
+
+typedef struct SuzuHostContext {
+  uint32_t struct_size;
+  const char *text_before_cursor; /* 光标前文字，可截短，source 为 NONE 时忽略 */
+  int32_t source;                 /* SuzuContextSource */
+  uint64_t generation;            /* 前端递增的序号，核心丢弃比已收到的更旧的上文 */
+} SuzuHostContext;
+
+/* 前端在自己的后台线程读到宿主上文后推给核心（这是唯一允许不在会话线程上调用的
+ * suzu_session_* 函数），立即返回，不等待推理。核心用它做 AI 上文和预解码。 */
+SUZU_CORE_API SuzuStatus suzu_session_set_host_context(SuzuSession *session,
+                                                       const SuzuHostContext *context);
+
+/* ------------------------------------------------------------------ 设置（不需要核心实例） */
+
+/* 设置函数只读写 user_data_dir 里的 Suzu 设置覆盖文件，不启动 Rime，
+ * 独立的设置 App 和过渡期的设置页都直接调用。写入后由调用方触发重新部署。 */
+
+/* 字段定义 JSON：每个字段的键、类型、默认值、取值范围与说明。 */
+SUZU_CORE_API SuzuStatus suzu_settings_describe_json(char **out_json);
+
+/* 当前取值 JSON：{"键": 值}，未写过的字段给默认值。 */
+SUZU_CORE_API SuzuStatus suzu_settings_read_json(const char *user_data_dir, char **out_json);
+
+/* 按 changes_json（{"键": 值}）校验并写入覆盖文件，值为 null 表示删除该项覆盖，未出现的键保持原样。
+ * 校验失败返回 SUZU_E_VALIDATION，out_errors_json 为 {"键": "原因"}，此时不写入任何字段。
+ * out_errors_json 可为 NULL。 */
+SUZU_CORE_API SuzuStatus suzu_settings_write_json(const char *user_data_dir,
+                                                  const char *changes_json,
+                                                  char **out_errors_json);
+
+#ifdef __cplusplus
+}  /* extern "C" */
+#endif
+
+#endif  /* SUZU_CORE_H_ */

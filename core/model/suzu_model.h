@@ -13,6 +13,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <future>
 #include <memory>
@@ -100,6 +101,10 @@ public:
     // 丢弃全部缓存的上文
     void reset();
 
+    // 取消与进展：解码过程中 llama.cpp 每算完一个计算图节点回调一次，回调里给 beats 加一（进展心跳），
+    // flag 为 true 时中止本次解码（本次打分或生成以失败返回）。两个指针都可为空，须比本对象活得久
+    void set_abort(const std::atomic<bool> * flag, std::atomic<uint64_t> * beats);
+
 private:
     SuzuModel() = default;
     ModelIdentity identity_;
@@ -125,6 +130,8 @@ private:
     ggml_threadpool * pool_ = nullptr;
     int n_vocab_ = 0;
     int n_ctx_train_ = 0;
+    const std::atomic<bool> * abort_flag_ = nullptr;
+    std::atomic<uint64_t> * beats_ = nullptr;
     std::vector<ContextSlot> slots_;
     std::vector<int> free_seqs_;
     uint64_t tick_ = 0;

@@ -1,0 +1,168 @@
+# Suzu Input Core：跨平台输入核心，对前端只暴露 include/suzu_core.h 的窄 C ABI。
+#
+# 产物 suzu_input_core 是一个动态库（macOS 上为 libsuzu_input_core.dylib），里面有：
+#   - C ABI 的实现（src/）
+#   - 进程内推理核心 core/runtime（静态链入，含 llama.cpp）
+#   - Lua 模块 rime_llm（core/lua/rime_llm_module.cpp）。librime-lua 里的 Lua 脚本通过
+#     package.cpath 找到本库并调用 luaopen_rime_llm，与 C ABI 共用同一个推理引擎实例。
+# 本库直接链接 librime 与 librime-lua（Lua 的 lua_* 符号由 librime-lua 导出）。
+#
+# 依赖位置与 core/ 相同：环境变量 IME_DEPS，其次 ~/Dev/ime-deps。librime 用
+# scripts/fetch_librime.sh 取固定版本 1.18.0。
+#
+# 可以单独构建，也可以被前端工程（macos/SuzuInput）用 add_subdirectory 引入。
+cmake_minimum_required(VERSION 3.20)
+if(APPLE)
+  # 与 core/ 一致：Apple Silicon，macOS 13 起（必须在 project() 之前设置）
+  set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "")
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING "")
+endif()
+project(suzu_input_core VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+set(CMAKE_C_VISIBILITY_PRESET hidden)
+set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+
+option(SUZU_INPUT_CORE_WITH_RIME "链接 librime 与 librime-lua" ON)
+option(SUZU_INPUT_CORE_WITH_AI   "链入进程内推理核心 core/runtime 与 Lua 模块 rime_llm（需要 WITH_RIME）" ON)
+option(SUZU_INPUT_CORE_TESTS     "构建 ABI 冒烟测试、单元测试与熔断故障注入测试" ON)
+
+if(SUZU_INPUT_CORE_WITH_AI AND NOT SUZU_INPUT_CORE_WITH_RIME)
+  message(FATAL_ERROR "SUZU_INPUT_CORE_WITH_AI 需要 SUZU_INPUT_CORE_WITH_RIME（Lua 符号来自 librime-lua）")
+endif()
+
+set(SUZU_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." CACHE INTERNAL "")
+
+# ---------------------------------------------------------------- 构建信息
+execute_process(
+  COMMAND git -C "${SUZU_REPO_ROOT}" rev-parse --short=12 HEAD
+  OUTPUT_VARIABLE SUZU_GIT_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(NOT SUZU_GIT_COMMIT)
+  set(SUZU_GIT_COMMIT "unknown")
+endif()
+configure_file(src/build_config.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/build_config.h" @ONLY)
+
+# ---------------------------------------------------------------- 输入核心
+add_library(suzu_input_core SHARED
+  src/c_api.cpp
+  src/ctxlink_host.cpp
+  src/rime_backend.cpp
+  src/snapshot_builder.cpp
+  src/ai_breaker.cpp
+  src/event_queue.cpp
+  src/json_lite.cpp
+  src/settings.cpp)
+find_package(Threads REQUIRED)
+target_link_libraries(suzu_input_core PRIVATE Threads::Threads)
+target_include_directories(suzu_input_core
+  PUBLIC  "${CMAKE_CURRENT_SOURCE_DIR}/include"
+  PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_compile_definitions(suzu_input_core PRIVATE SUZU_CORE_BUILDING=1)
+if(MSVC)
+  target_compile_options(suzu_input_core PRIVATE /utf-8)
+endif()
+if(APPLE)
+  # 构建目录里也只带 @loader_path：放进应用包后从同一目录找 librime，不会回头加载开发机上的依赖
+  set_target_properties(suzu_input_core PROPERTIES
+    INSTALL_NAME_DIR "@rpath"
+    BUILD_WITH_INSTALL_NAME_DIR ON
+    INSTALL_RPATH "@loader_path"
+    BUILD_WITH_INSTALL_RPATH ON)
+endif()
+
+if(SUZU_INPUT_CORE_WITH_RIME)
+  include(cmake/librime.cmake)
+  target_link_libraries(suzu_input_core PRIVATE suzu::librime suzu::librime_lua suzu::librime_octagram)
+  target_compile_definitions(suzu_input_core PRIVATE SUZU_HAS_RIME=1)
+endif()
+
+if(SUZU_INPUT_CORE_WITH_AI)
+  # 推理核心按 core/ 自己的 CMakeLists 构建，只取静态库，不构建鼠须管用的 rime_llm.so
+  set(SUZU_BUILD_LUA_MODULE OFF CACHE BOOL "" FORCE)
+  set(SUZU_BUILD_DAEMON OFF CACHE BOOL "" FORCE)
+  set(SUZU_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+  add_subdirectory("${SUZU_REPO_ROOT}/core" suzu_core EXCLUDE_FROM_ALL)
+  # Lua 模块与核心编进同一个库：Lua 脚本与 C ABI 看到同一个 shared_engine()。
+  # 宿主上文由 src/ctxlink_host.cpp 实现（经 suzu_session_set_host_context 推入）。
+  target_sources(suzu_input_core PRIVATE
+    "${SUZU_REPO_ROOT}/core/lua/rime_llm_module.cpp")
+  target_link_libraries(suzu_input_core PRIVATE suzu_runtime suzu_lua_common)
+  target_compile_definitions(suzu_input_core PRIVATE SUZU_HAS_AI=1)
+  if(NOT WIN32)
+    # 同目录放 rime_llm.so -> libsuzu_input_core.dylib 符号链接，Lua 经 package.cpath
+    # require("rime_llm") 时由 dyld 解析到同一已加载镜像，保证共用 suzu::shared_engine()。
+    add_custom_command(TARGET suzu_input_core POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E create_symlink "$<TARGET_FILE_NAME:suzu_input_core>"
+              "$<TARGET_FILE_DIR:suzu_input_core>/rime_llm.so"
+      COMMENT "创建 rime_llm.so -> $<TARGET_FILE_NAME:suzu_input_core> 符号链接")
+  endif()
+endif()
+
+# ---------------------------------------------------------------- 测试
+if(SUZU_INPUT_CORE_TESTS)
+  enable_testing()
+  # 用纯 C（C99、pedantic）编译头文件，保证 ABI 里没有混进 C++
+  add_executable(suzu_abi_smoke tests/abi_smoke.c)
+  set_target_properties(suzu_abi_smoke PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  if(NOT MSVC)
+    target_compile_options(suzu_abi_smoke PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  target_link_libraries(suzu_abi_smoke PRIVATE suzu_input_core)
+  if(APPLE AND SUZU_INPUT_CORE_WITH_RIME)
+    set_target_properties(suzu_abi_smoke PROPERTIES BUILD_RPATH "${SUZU_RIME_LIB_DIR};${SUZU_RIME_LIB_DIR}/rime-plugins;${CMAKE_CURRENT_BINARY_DIR}")
+  endif()
+  add_test(NAME suzu_abi_smoke COMMAND suzu_abi_smoke)
+
+  if(SUZU_INPUT_CORE_WITH_RIME)
+    add_executable(suzu_input_core_test tests/input_core_test.cpp)
+    target_link_libraries(suzu_input_core_test PRIVATE suzu_input_core)
+    if(APPLE)
+      set_target_properties(suzu_input_core_test PROPERTIES BUILD_RPATH "${SUZU_RIME_LIB_DIR};${SUZU_RIME_LIB_DIR}/rime-plugins;${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
+    add_test(NAME suzu_input_core_test COMMAND suzu_input_core_test)
+
+    if(EXISTS "${SUZU_REPO_ROOT}/tests/replay/suzu_replay.cpp")
+      add_executable(suzu_replay "${SUZU_REPO_ROOT}/tests/replay/suzu_replay.cpp")
+      target_link_libraries(suzu_replay PRIVATE suzu_input_core)
+      if(APPLE)
+        set_target_properties(suzu_replay PROPERTIES BUILD_RPATH "${SUZU_RIME_LIB_DIR};${SUZU_RIME_LIB_DIR}/rime-plugins;${CMAKE_CURRENT_BINARY_DIR}")
+      endif()
+    endif()
+  endif()
+
+  # 熔断器、设置读写与 JSON 的单元测试：直接编译源文件，不经过动态库
+  add_executable(suzu_core_unit_tests
+    tests/core_unit_tests.cpp src/ai_breaker.cpp src/json_lite.cpp src/settings.cpp)
+  target_include_directories(suzu_core_unit_tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  add_test(NAME suzu_core_unit_tests
+    COMMAND suzu_core_unit_tests "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/unit")
+
+  if(SUZU_INPUT_CORE_WITH_AI AND NOT WIN32)
+    # 崩溃熔断的故障注入：经过 C ABI，在子进程里制造段错误、被杀与计划内退出
+    add_executable(suzu_breaker_crash_test tests/breaker_crash_test.c)
+    set_target_properties(suzu_breaker_crash_test PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
+    target_compile_options(suzu_breaker_crash_test PRIVATE -Wall -Wextra)
+    target_link_libraries(suzu_breaker_crash_test PRIVATE suzu_input_core)
+    if(APPLE)
+      set_target_properties(suzu_breaker_crash_test PROPERTIES BUILD_RPATH "${SUZU_RIME_LIB_DIR};${SUZU_RIME_LIB_DIR}/rime-plugins;${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
+    add_test(NAME suzu_breaker_crash_test
+      COMMAND suzu_breaker_crash_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/crash")
+    set_tests_properties(suzu_breaker_crash_test PROPERTIES SKIP_RETURN_CODE 77)
+
+    # 超时熔断接真实推理引擎。需要模型：环境变量 SUZU_TEST_MODEL、SUZU_TEST_VOCAB，没有时跳过
+    add_executable(suzu_breaker_engine_test tests/breaker_engine_test.cpp src/ai_breaker.cpp src/json_lite.cpp)
+    target_include_directories(suzu_breaker_engine_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(suzu_breaker_engine_test PRIVATE suzu_runtime)
+    add_test(NAME suzu_breaker_engine_test
+      COMMAND suzu_breaker_engine_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/engine")
+    set_tests_properties(suzu_breaker_engine_test PROPERTIES SKIP_RETURN_CODE 77)
+  endif()
+endif()

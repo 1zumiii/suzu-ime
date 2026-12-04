@@ -176,6 +176,21 @@ std::unique_ptr<SuzuModel> SuzuModel::load(const ModelOptions & opt, std::string
     return self;
 }
 
+void SuzuModel::set_abort(const std::atomic<bool> * flag, std::atomic<uint64_t> * beats) {
+    abort_flag_ = flag;
+    beats_ = beats;
+    if (!ctx_) return;
+    if (!flag && !beats) {
+        llama_set_abort_callback(ctx_, nullptr, nullptr);
+        return;
+    }
+    llama_set_abort_callback(ctx_, [](void * data) -> bool {
+        auto * self = static_cast<SuzuModel *>(data);
+        if (self->beats_) self->beats_->fetch_add(1, std::memory_order_relaxed);
+        return self->abort_flag_ && self->abort_flag_->load(std::memory_order_relaxed);
+    }, this);
+}
+
 SuzuModel::~SuzuModel() {
     if (ctx_) {
         if (pool_) llama_detach_threadpool(ctx_);

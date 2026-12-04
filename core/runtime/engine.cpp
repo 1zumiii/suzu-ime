@@ -72,9 +72,19 @@ const char * score_reason(ScoreStatus s) {
         case ScoreStatus::Error: return "error";
         case ScoreStatus::NoLexicon: return "no_lexicon";
         case ScoreStatus::NotApplicable: return "not_applicable";
+        case ScoreStatus::Busy: return "busy";
+        case ScoreStatus::Fault: return "fault";
     }
     return "error";
 }
+
+namespace {
+WaitOutcome wait_outcome(ScoreStatus s) {
+    if (s == ScoreStatus::Ok) return WaitOutcome::Ok;
+    if (s == ScoreStatus::Timeout) return WaitOutcome::Timeout;
+    return WaitOutcome::Other;
+}
+}  // namespace
 
 const char * state_name(EngineState s) {
     switch (s) {
@@ -235,11 +245,12 @@ bool Engine::enabled() const {
 }
 
 void Engine::ensure_worker_locked() {
-    if (worker_running_) return;
+    if (worker_running_ || worker_abandoned_) return;
     static bool log_quieted = false;
     if (!log_quieted) { log_quieted = true; quiet_llama_log(); }
     stop_ = false;
     worker_running_ = true;
+    worker_exited_ = false;
     worker_ = std::thread([this] { worker_main(); });
 }
 
@@ -309,6 +320,7 @@ bool Engine::prepare(const std::string & context) {
         std::lock_guard<std::mutex> lk(mu_);
         last_use_ms_ = now_ms();
         if (!enabled_) return false;
+        if (fault_ || paused_locked()) return false;   // 熔断器让出 CPU：预解码也停
         if (state_ != EngineState::Ready) { request_load_locked(); return false; }
         vocab = vocab_;
         chars = cfg_.context_chars;
@@ -390,6 +402,8 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_score(const std::string & contex
         stats_.requests++;
         last_use_ms_ = now_ms();
         if (!enabled_) { stats_.skip_off++; res->status = ScoreStatus::Disabled; return nullptr; }
+        if (fault_) { stats_.skip_fault++; res->status = ScoreStatus::Fault; return nullptr; }
+        if (paused_locked()) { stats_.skip_busy++; res->status = ScoreStatus::Busy; return nullptr; }
         if (cands.size() < 2) { stats_.few_candidates++; res->status = ScoreStatus::FewCandidates; return nullptr; }
         if (state_ != EngineState::Ready) {
             request_load_locked();
@@ -442,7 +456,7 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_score(const std::string & contex
     if (state_ != EngineState::Ready) { stats_.skip_loading++; res->status = ScoreStatus::Loading; return nullptr; }
     job->submitted = Clock::now();
     if (enqueue) {
-        score_queue_.push_back(job);
+        push_job_locked(job);
         cv_.notify_all();
     }
     return job;
@@ -495,6 +509,8 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_generate(const std::string & con
         stats_.gen_requests++;
         last_use_ms_ = now_ms();
         if (!enabled_) { res->status = ScoreStatus::Disabled; return nullptr; }
+        if (fault_) { res->status = ScoreStatus::Fault; return nullptr; }
+        if (paused_locked()) { res->status = ScoreStatus::Busy; return nullptr; }
         if (state_ != EngineState::Ready) {
             request_load_locked();
             res->status = state_ == EngineState::Loading ? ScoreStatus::Loading : ScoreStatus::NoModel;
@@ -541,7 +557,7 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_generate(const std::string & con
     if (state_ != EngineState::Ready) { res->status = ScoreStatus::Loading; return nullptr; }
     job->submitted = Clock::now();
     if (enqueue) {
-        score_queue_.push_back(job);
+        push_job_locked(job);
         cv_.notify_all();
     }
     return job;
@@ -569,6 +585,7 @@ ScoreResult Engine::score(const std::string & context, const std::vector<std::st
     auto job = begin_score(context, cands, t0, &res);
     if (job) finish_score(job, t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(budget_ms)),
                           budget_ms, &res);
+    notify_wait(wait_outcome(res.status));
     return res;
 }
 
@@ -578,11 +595,19 @@ GenResult Engine::generate(const std::string & context, const std::string & inpu
     auto job = begin_generate(context, input, k, t0, &res);
     if (job) finish_generate(job, t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(budget_ms)),
                              budget_ms, &res);
+    notify_wait(wait_outcome(res.status));
     return res;
 }
 
 LatticeResult Engine::lattice_decode(const std::string & context, const std::string & input, int beam,
                                      int max_homophones, double budget_ms) {
+    LatticeResult res = lattice_decode_impl(context, input, beam, max_homophones, budget_ms);
+    notify_wait(wait_outcome(res.status));
+    return res;
+}
+
+LatticeResult Engine::lattice_decode_impl(const std::string & context, const std::string & input, int beam,
+                                          int max_homophones, double budget_ms) {
     const Clock::time_point t0 = Clock::now();
     const Clock::time_point deadline =
         t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(budget_ms));
@@ -602,6 +627,8 @@ LatticeResult Engine::lattice_decode(const std::string & context, const std::str
         std::lock_guard<std::mutex> lk(mu_);
         last_use_ms_ = now_ms();
         if (!enabled_) { res.status = ScoreStatus::Disabled; return res; }
+        if (fault_) { res.status = ScoreStatus::Fault; return res; }
+        if (paused_locked()) { res.status = ScoreStatus::Busy; return res; }
         if (state_ != EngineState::Ready) {
             request_load_locked();
             res.status = state_ == EngineState::Loading ? ScoreStatus::Loading : ScoreStatus::NoModel;
@@ -650,8 +677,10 @@ LatticeResult Engine::lattice_decode(const std::string & context, const std::str
     {
         std::lock_guard<std::mutex> lk(mu_);
         if (state_ != EngineState::Ready) { res.status = ScoreStatus::Loading; return res; }
+        if (fault_) { res.status = ScoreStatus::Fault; return res; }        // 构词图期间熔断器可能已关闸
+        if (paused_locked()) { res.status = ScoreStatus::Busy; return res; }
         job->submitted = Clock::now();
-        score_queue_.push_back(job);
+        push_job_locked(job);
         cv_.notify_all();
     }
 
@@ -671,6 +700,18 @@ LatticeResult Engine::lattice_decode(const std::string & context, const std::str
 
 ScoreGenResult Engine::score_gen(const std::string & context, const std::vector<std::string> & cands,
                                  const std::string & input, int k, ScoreGenMode mode, double budget_ms) {
+    ScoreGenResult out = score_gen_impl(context, cands, input, k, mode, budget_ms);
+    // 一次调用只算一次：任一部分超时就是白等了时限；否则任一部分拿到结果算成功
+    const WaitOutcome so = out.score_tried ? wait_outcome(out.score.status) : WaitOutcome::Other;
+    const WaitOutcome go = out.gen_tried ? wait_outcome(out.gen.status) : WaitOutcome::Other;
+    if (so == WaitOutcome::Timeout || go == WaitOutcome::Timeout) notify_wait(WaitOutcome::Timeout);
+    else if (so == WaitOutcome::Ok || go == WaitOutcome::Ok) notify_wait(WaitOutcome::Ok);
+    else notify_wait(WaitOutcome::Other);
+    return out;
+}
+
+ScoreGenResult Engine::score_gen_impl(const std::string & context, const std::vector<std::string> & cands,
+                                      const std::string & input, int k, ScoreGenMode mode, double budget_ms) {
     const Clock::time_point t0 = Clock::now();
     const Clock::time_point deadline =
         t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(budget_ms));
@@ -708,10 +749,10 @@ ScoreGenResult Engine::score_gen(const std::string & context, const std::vector<
         if (sj && gj && cfg_.share_decode && sj->ctx == gj->ctx) {
             sj->partner = gj;
             stats_.shared_jobs++;
-            score_queue_.push_back(sj);
+            push_job_locked(sj);
         } else {
-            if (sj) score_queue_.push_back(sj);
-            if (gj) score_queue_.push_back(gj);
+            if (sj) push_job_locked(sj);
+            if (gj) push_job_locked(gj);
         }
         if (sj || gj) cv_.notify_all();
     }
@@ -734,14 +775,136 @@ ScoreGenResult Engine::score_gen(const std::string & context, const std::vector<
     return out;
 }
 
+void Engine::set_wait_observer(WaitObserver observer) {
+    std::shared_ptr<const WaitObserver> p;
+    if (observer) p = std::make_shared<const WaitObserver>(std::move(observer));
+    std::lock_guard<std::mutex> lk(observer_mu_);
+    observer_ = std::move(p);
+}
+
+void Engine::notify_wait(WaitOutcome outcome) {
+    std::shared_ptr<const WaitObserver> p;
+    {
+        std::lock_guard<std::mutex> lk(observer_mu_);
+        p = observer_;
+    }
+    if (p) (*p)(outcome);
+}
+
+bool Engine::paused_locked() const { return pause_until_ms_ > 0 && now_ms() < pause_until_ms_; }
+
+// 等待方已放弃的排队任务一律丢掉（结果没人要，只会继续占 CPU）
+void Engine::drop_abandoned_locked() {
+    for (auto it = score_queue_.begin(); it != score_queue_.end();) {
+        auto & job = *it;
+        if (!job->abandoned) { ++it; continue; }
+        job->done = true;
+        job->done_cv.notify_all();
+        if (job->partner) { job->partner->done = true; job->partner->done_cv.notify_all(); }
+        stats_.jobs_dropped++;
+        it = score_queue_.erase(it);
+    }
+}
+
+// 入队并限制积压：工作线程慢或卡住时，每次按键都会留下一个已放弃的任务，超过上限就先丢掉它们
+void Engine::push_job_locked(const std::shared_ptr<ScoreJob> & job) {
+    constexpr size_t kMaxQueued = 4;
+    if (score_queue_.size() >= kMaxQueued) drop_abandoned_locked();
+    score_queue_.push_back(job);
+}
+
+void Engine::pause_for(double ms) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (ms <= 0) {
+        if (pause_until_ms_ > 0) log_event("pause cleared");
+        pause_until_ms_ = 0;
+        return;
+    }
+    pause_until_ms_ = now_ms() + ms;
+    drop_abandoned_locked();
+    if (prepare_pending_) {
+        prepare_pending_ = false;
+        track_prep_locked(prepare_ctx_, kPrepReplaced, now_ms());
+    }
+    log_event("paused %.0f ms (busy)", ms);
+}
+
+void Engine::set_fault(bool on) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (fault_ == on) return;
+    fault_ = on;
+    if (!on) {
+        log_event("fault cleared");
+        return;
+    }
+    drop_abandoned_locked();
+    prepare_pending_ = false;
+    if (running_since_ms_ > 0) abort_flag_.store(true, std::memory_order_relaxed);
+    log_event("fault: job stalled %.0f ms, abort requested", running_since_ms_ > 0 ? now_ms() - running_since_ms_ : 0.0);
+}
+
+double Engine::stall_ms() {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (running_since_ms_ <= 0) return 0;
+    const double t = now_ms();
+    const uint64_t b = heartbeat_.load(std::memory_order_relaxed);
+    if (b != beat_sample_) {
+        beat_sample_ = b;
+        beat_sample_ms_ = t;
+    }
+    return t - beat_sample_ms_;
+}
+
+size_t Engine::queue_length() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return score_queue_.size();
+}
+
+bool Engine::job_running() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return running_since_ms_ > 0;
+}
+
+void Engine::set_fault_injection(const FaultInjection & f) {
+    std::lock_guard<std::mutex> lk(inject_mu_);
+    inject_ = f;
+}
+
+bool Engine::injected_stall() {
+    FaultInjection f;
+    {
+        std::lock_guard<std::mutex> lk(inject_mu_);
+        f = inject_;
+    }
+    if (f.stall_ms <= 0) return false;
+    const double t0 = now_ms();
+    while (now_ms() - t0 < f.stall_ms) {
+        if (f.abortable && abort_flag_.load(std::memory_order_relaxed)) return true;
+        if (f.progress) heartbeat_.fetch_add(1, std::memory_order_relaxed);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return false;
+}
+
 void Engine::shutdown() {
     std::thread t;
+    const bool shared = this == &shared_engine();
     {
-        std::lock_guard<std::mutex> lk(mu_);
-        if (!worker_running_) return;
+        std::unique_lock<std::mutex> lk(mu_);
+        if (!worker_running_ || worker_abandoned_) return;
         stop_ = true;
         cv_.notify_all();
         t = std::move(worker_);
+        if (shared) {
+            // 正在算的任务可能卡住：先请求取消，最多等 2 秒
+            if (running_since_ms_ > 0) abort_flag_.store(true, std::memory_order_relaxed);
+            if (!exit_cv_.wait_for(lk, std::chrono::seconds(2), [this] { return worker_exited_; })) {
+                log_event("WARN: worker did not exit within 2 s, detaching");
+                t.detach();   // 实例不析构，线程以后醒来也只访问仍然有效的内存
+                worker_abandoned_ = true;   // 不再起新的工作线程，免得与旧线程同时碰模型
+                return;
+            }
+        }
     }
     if (t.joinable()) t.join();
     if (lexicon_thread_.joinable()) lexicon_thread_.join();
@@ -806,10 +969,33 @@ void Engine::worker_main() {
             }
             stats_.queue_ms.add(ms_between(job->submitted, Clock::now()));
             job->miss_kind = classify_miss_locked(job->ctx, now_ms());   // 按开始这一刻的准备状态归因
+            running_since_ms_ = beat_sample_ms_ = now_ms();
+            beat_sample_ = heartbeat_.load(std::memory_order_relaxed);
             lk.unlock();
-            if (job->is_lattice) run_lattice(job);
-            else run_score(job);
+            if (injected_stall()) {
+                // 停顿期间被取消：按失败结束，不进模型
+                lk.lock();
+                job->done = true;
+                job->ok = false;
+                job->done_cv.notify_all();
+                if (job->partner) { job->partner->done = true; job->partner->ok = false; job->partner->done_cv.notify_all(); }
+                lk.unlock();
+            } else if (job->is_lattice) {
+                run_lattice(job);
+            } else {
+                run_score(job);
+            }
+            // 被取消的解码可能停在半途：清空模型的上文缓存（只有本线程碰模型，这里是安全的）
+            const bool aborted = abort_flag_.exchange(false, std::memory_order_relaxed);
+            if (aborted && model_) model_->reset();
             lk.lock();
+            running_since_ms_ = 0;
+            if (aborted) {
+                stats_.aborts++;
+                last_prepared_.clear();
+                clear_prep_track_locked();
+                log_event("job aborted, context cache cleared");
+            }
             continue;
         }
         if (prepare_pending_) {
@@ -819,9 +1005,19 @@ void Engine::worker_main() {
                 track_prep_locked(ctx, kPrepDone, now_ms());
                 continue;
             }
+            running_since_ms_ = beat_sample_ms_ = now_ms();
+            beat_sample_ = heartbeat_.load(std::memory_order_relaxed);
             lk.unlock();
-            run_prepare(ctx);
+            if (!injected_stall()) run_prepare(ctx);
+            const bool aborted = abort_flag_.exchange(false, std::memory_order_relaxed);
+            if (aborted && model_) model_->reset();
             lk.lock();
+            running_since_ms_ = 0;
+            if (aborted) {
+                stats_.aborts++;
+                last_prepared_.clear();
+                clear_prep_track_locked();
+            }
             continue;
         }
         // 空闲：按需等到空闲卸载的时刻
@@ -843,6 +1039,9 @@ void Engine::worker_main() {
     fail_queue_locked();
     lk.unlock();
     model_.reset();
+    lk.lock();
+    worker_exited_ = true;
+    exit_cv_.notify_all();
 }
 
 void Engine::do_load(const EngineConfig & cfg) {
@@ -878,6 +1077,7 @@ void Engine::do_load(const EngineConfig & cfg) {
         std::vector<double> sc;
         m->score(warm, {{kUnkToken}, {kUnkToken, kUnkToken}}, &sc, nullptr);
         m->reset();
+        m->set_abort(&abort_flag_, &heartbeat_);   // 熔断器取消任务、观察进展都经由它
     }
     double ms = ms_between(t0, Clock::now());
 

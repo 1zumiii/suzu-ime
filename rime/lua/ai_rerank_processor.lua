@@ -94,6 +94,12 @@ local function user_dir()
     return nil
 end
 
+local function shared_dir()
+    local ok, sd = pcall(function() return rime_api.get_shared_data_dir() end)
+    if ok and sd and sd ~= "" then return sd end
+    return nil
+end
+
 -- 诊断日志（只写事件名与错误信息，不含任何输入和候选文字）：初始化与选词统计出问题时用来定位
 local function diag_line(msg)
     local ud = user_dir()
@@ -183,8 +189,25 @@ local function load_module()
     return cpp
 end
 
-local applied_schema = nil
-local function apply_config(env, cpp)
+local applied_schema, applied_selection
+
+local function model_selection()
+    local ud = user_dir()
+    local file = ud and io.open(ud .. "/.suzu-models/selection", "r")
+    if not file then return nil end
+    local selection = file:read("*l")
+    file:close()
+    return selection or "disabled"
+end
+
+local function model_file_exists(path)
+    local file = path and io.open(path, "rb")
+    if not file then return false end
+    file:close()
+    return true
+end
+
+local function apply_config(env, cpp, selection)
     local ud = user_dir()
     local sc = env.engine.schema.config
     applied_schema = schema_id(env)
@@ -192,19 +215,25 @@ local function apply_config(env, cpp)
     -- 也可用 llm_rerank/student_model、llm_rerank/student_vocab 指定路径。两个文件不全时退回 llm_rerank/model_path
     -- （词表按同名规则找）；都没有时核心返回 no_model，输入不受影响。核心只支持 Suzu。
     -- 安卓不走这里：守护进程启动时自己按同名文件找模型。
-    if not cpp.set_enabled then
-        local function exists(path)
-            local fh = path and io.open(path, "rb")
-            if fh then fh:close() return true end
-            return false
-        end
+    if cpp.set_model and selection and selection ~= "legacy" then
+        local revision = selection:match("^[%w_%-]+%-([0-9a-f]+)$")
+        local dir = ud and revision and #revision == 40 and (ud .. "/.suzu-models/" .. selection)
+        local sm = dir and (dir .. "/suzu.gguf")
+        local sv = dir and (dir .. "/suzu.vocab.txt")
+        if model_file_exists(sm) and model_file_exists(sv) then cpp.set_model(sm, sv)
+        else cpp.set_model("", "") end
+    elseif not cpp.set_enabled then
         local sm = sc:get_string("llm_rerank/student_model")
         local sv = sc:get_string("llm_rerank/student_vocab")
         if (not sm or sm == "") and ud then sm = ud .. "/suzu.gguf" end
         if (not sv or sv == "") and ud then sv = ud .. "/suzu.vocab.txt" end
-        if exists(sm) and exists(sv) then
-            cpp.model_path = sm
-            cpp.student_vocab = sv
+        if model_file_exists(sm) and model_file_exists(sv) then
+            if cpp.set_model then
+                cpp.set_model(sm, sv)
+            else
+                cpp.model_path = sm
+                cpp.student_vocab = sv
+            end
         else
             local mp = sc:get_string("llm_rerank/model_path")
             if not mp or mp == "" then mp = sm end
@@ -234,8 +263,30 @@ local function apply_config(env, cpp)
         local gb = sc:get_int("llm_rerank/gen_beam") or 20
         local lex = sc:get_string("llm_rerank/lexicon_dir")
         if not lex or not lex:match("^[%w_%-]+$") then lex = "cn_dicts" end
-        if cpp.set_lexicon then pcall(cpp.set_lexicon, lex)
-        elseif ud then pcall(function() cpp.lexicon_dir = ud .. "/" .. lex end) end
+        if cpp.set_lexicon then
+            pcall(cpp.set_lexicon, lex)
+        else
+            local function has_lexicon(dir)
+                if not dir then return false end
+                for _, probe in ipairs({ "8105.dict.yaml", "base.dict.yaml" }) do
+                    local fh = io.open(dir .. "/" .. probe, "rb")
+                    if fh then fh:close() return true end
+                end
+                return false
+            end
+            local lex_path = nil
+            if ud and has_lexicon(ud .. "/" .. lex) then
+                lex_path = ud .. "/" .. lex
+            else
+                local sd = shared_dir()
+                if sd and has_lexicon(sd .. "/" .. lex) then
+                    lex_path = sd .. "/" .. lex
+                elseif ud then
+                    lex_path = ud .. "/" .. lex
+                end
+            end
+            if lex_path then pcall(function() cpp.lexicon_dir = lex_path end) end
+        end
         pcall(function() cpp.gen_beam = gb end)
     end
     -- 空闲多少分钟没用就卸载模型，下次打字时自动加载回来（期间不重排）。0 = 不卸载，这是默认值：Suzu 只占一百多 MB，常驻即可。
@@ -300,9 +351,15 @@ end
 local function load_llm(env)
     local cpp = load_module()
     if not cpp then return end
-    if applied_schema ~= schema_id(env) then
-        local ok, err = pcall(apply_config, env, cpp)
-        if not ok then diag_line("apply_config error: " .. tostring(err)) end
+    local selection = cpp.set_model and model_selection() or nil
+    if applied_schema ~= schema_id(env) or applied_selection ~= selection then
+        local ok, err = pcall(apply_config, env, cpp, selection)
+        if ok then
+            applied_selection = selection
+        else
+            applied_schema = nil
+            diag_line("apply_config error: " .. tostring(err))
+        end
     end
     wire_session(env, cpp)
 end

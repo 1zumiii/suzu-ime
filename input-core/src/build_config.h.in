@@ -1,0 +1,5 @@
+// 由 CMake 生成，不要手改
+#pragma once
+
+#define SUZU_CORE_VERSION_STRING "@PROJECT_VERSION@"
+#define SUZU_GIT_COMMIT_STRING "@SUZU_GIT_COMMIT@"

@@ -1,0 +1,621 @@
+import AppKit
+import Carbon
+import InputMethodKit
+import os
+
+@objc(SuzuInputController)
+@MainActor
+final class SuzuInputController: IMKInputController, @unchecked Sendable {
+    private nonisolated static let busyMessage = "AI 重排已暂停"
+    private nonisolated static let signposter = OSSignposter(
+        subsystem: "izumiii.suzu.inputmethod.Suzu",
+        category: "performance"
+    )
+    private weak var host: IMKTextInput?
+    private var appID: String?
+    private var session: SessionHandle?
+    private var reader: HostContextReader?
+    private var generation: UInt64 = 0
+    private var activation = UUID()
+    private var snapshot: Snapshot?
+    private var candidates: CandidatePage?
+    private var keys = RimeKeyTranslator()
+    private let inline = InlinePresenter()
+    private var secure = false
+    private var anchor: NSRect?
+    private var statusMessage: String?
+    private var statusUntil: TimeInterval = 0
+    private var applying = false
+
+    override func activateServer(_ sender: Any!) {
+        super.activateServer(sender)
+        // IMK delivers these Objective-C callbacks on the input server's main run loop.
+        nonisolated(unsafe) let client = sender as? IMKTextInput
+        MainActor.assumeIsolated {
+            if let client { start(client) }
+        }
+    }
+
+    override func deactivateServer(_ sender: Any!) {
+        MainActor.assumeIsolated {
+            finish(commit: !secure && !IsSecureEventInputEnabled() && reader?.fieldIsSecure != true)
+        }
+        super.deactivateServer(sender)
+    }
+
+    override func inputControllerWillClose() {
+        MainActor.assumeIsolated { finish(commit: false) }
+        super.inputControllerWillClose()
+    }
+
+    override func hidePalettes() {
+        MainActor.assumeIsolated {
+            if SuzuApp.active === self { SuzuApp.panel.hide() }
+            anchor = nil
+            statusMessage = nil
+            statusUntil = 0
+        }
+    }
+
+    override func recognizedEvents(_ sender: Any!) -> Int {
+        Int(NSEvent.EventTypeMask([.keyDown, .flagsChanged, .leftMouseDown]).rawValue)
+    }
+
+    override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
+        guard let event, let client = sender as? IMKTextInput else { return false }
+        nonisolated(unsafe) let callbackClient = client
+        nonisolated(unsafe) let callbackEvent = event
+        return MainActor.assumeIsolated { handleEvent(callbackEvent, in: callbackClient) }
+    }
+
+    private func handleEvent(_ event: NSEvent, in client: IMKTextInput) -> Bool {
+        guard !applying else { return false }
+        if SuzuApp.active !== self { start(client) }
+        host = client
+        guard !updatePrivacy(), let session else { return false }
+        if event.type == .leftMouseDown {
+            keys.markModifiersUsed()
+            return handleClick(in: client)
+        }
+        let rimeKeys = keys.translate(event)
+        guard !rimeKeys.isEmpty else {
+            if event.type == .keyDown { reader?.invalidate() }
+            return false
+        }
+        var anyHandled = false
+        for key in rimeKeys {
+            let keyInterval = Self.signposter.beginInterval("key_to_panel")
+            let coreInterval = Self.signposter.beginInterval("core_process_key")
+            let next = session.processKey(keycode: key.code, modifiers: key.modifiers)
+            Self.signposter.endInterval("core_process_key", coreInterval)
+            Self.signposter.endInterval("key_to_panel", keyInterval)
+            if let next {
+                apply(next, to: client)
+                if next.handled { anyHandled = true }
+            }
+        }
+        if event.type == .keyDown, !anyHandled { reader?.invalidate() }
+        return anyHandled
+    }
+
+    override func commitComposition(_ sender: Any!) {
+        MainActor.assumeIsolated { run(SUZU_CMD_COMMIT_COMPOSITION) }
+    }
+
+    override func menu() -> NSMenu! {
+        nonisolated(unsafe) var built: NSMenu?
+        MainActor.assumeIsolated { built = buildMenu() }
+        return built
+    }
+
+    private func buildMenu() -> NSMenu? {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+
+        let isASCII = session?.getOption("ascii_mode") ?? snapshot?.asciiMode ?? false
+        let modeItem = NSMenuItem(
+            title: isASCII ? "切换为中文输入" : "切换为英文输入",
+            action: #selector(toggleAsciiMode),
+            keyEquivalent: ""
+        )
+        modeItem.target = self
+        modeItem.isEnabled = session != nil
+        menu.addItem(modeItem)
+
+        let isTraditional = session?.getOption("traditionalization") ?? false
+        let simpItem = NSMenuItem(
+            title: isTraditional ? "切换为简体中文" : "切换为繁体中文",
+            action: #selector(toggleTraditionalization),
+            keyEquivalent: ""
+        )
+        simpItem.target = self
+        simpItem.isEnabled = session != nil
+        menu.addItem(simpItem)
+
+        let isAsciiPunct = session?.getOption("ascii_punct") ?? snapshot?.asciiPunct ?? false
+        let punctItem = NSMenuItem(
+            title: isAsciiPunct ? "切换为中文标点" : "切换为英文标点",
+            action: #selector(toggleAsciiPunct),
+            keyEquivalent: ""
+        )
+        punctItem.target = self
+        punctItem.isEnabled = session != nil
+        menu.addItem(punctItem)
+
+        menu.addItem(NSMenuItem.separator())
+
+        let status = SuzuApp.core?.aiStatus()
+        let aiStatusTitle = Self.aiStatusLabel(status)
+        let statusItem = NSMenuItem(title: aiStatusTitle, action: nil, keyEquivalent: "")
+        statusItem.isEnabled = false
+        menu.addItem(statusItem)
+
+        if let status {
+            let state = status.state
+            if state == Int32(SUZU_AI_TRIPPED.rawValue) {
+                let stalled = status.trip_reason == Int32(SUZU_TRIP_STALLED.rawValue)
+                let restoreItem = NSMenuItem(
+                    title: stalled ? "AI 推理无响应" : "恢复 AI 重排",
+                    action: #selector(restoreAI),
+                    keyEquivalent: ""
+                )
+                restoreItem.target = self
+                restoreItem.isEnabled = !stalled
+                menu.addItem(restoreItem)
+            } else {
+                let disabled = state == Int32(SUZU_AI_DISABLED.rawValue)
+                let toggleAIItem = NSMenuItem(
+                    title: disabled ? "开启 AI 重排" : "关闭 AI 重排",
+                    action: #selector(toggleAI),
+                    keyEquivalent: ""
+                )
+                toggleAIItem.target = self
+                toggleAIItem.isEnabled = SuzuApp.core != nil
+                menu.addItem(toggleAIItem)
+            }
+        }
+
+        menu.addItem(NSMenuItem.separator())
+
+        let settingsItem = NSMenuItem(title: "Suzu 设置…", action: #selector(openSettings), keyEquivalent: "")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+
+        menu.addItem(NSMenuItem.separator())
+
+        let deployItem = NSMenuItem(
+            title: SuzuApp.core?.isDeploying == true ? "正在重新部署…" : "重新部署",
+            action: #selector(triggerDeploy),
+            keyEquivalent: ""
+        )
+        deployItem.target = self
+        deployItem.isEnabled = SuzuApp.core != nil && SuzuApp.core?.isDeploying != true
+        menu.addItem(deployItem)
+
+        let syncItem = NSMenuItem(title: "同步用户数据", action: #selector(triggerSync), keyEquivalent: "")
+        syncItem.target = self
+        syncItem.isEnabled = SuzuApp.core != nil && SuzuApp.core?.isDeploying != true
+        menu.addItem(syncItem)
+
+        let dirItem = NSMenuItem(title: "打开用户数据目录", action: #selector(openUserDataDir), keyEquivalent: "")
+        dirItem.target = self
+        dirItem.isEnabled = SuzuApp.userDataURL != nil
+        menu.addItem(dirItem)
+
+        // IMK throws on an empty menu while building the menus dictionary, then drops the client
+        // connection and deactivates the server. Return nil, as IMKInputController does by default.
+        return menu.items.isEmpty ? nil : menu
+    }
+
+    private static func aiStatusLabel(_ status: SuzuAiStatus?) -> String {
+        guard let status else { return "AI 重排：未初始化" }
+        switch status.state {
+        case Int32(SUZU_AI_READY.rawValue): return "AI 重排：已就绪"
+        case Int32(SUZU_AI_LOADING.rawValue): return "AI 重排：加载中"
+        case Int32(SUZU_AI_NO_MODEL.rawValue): return "AI 重排：未找到模型"
+        case Int32(SUZU_AI_DISABLED.rawValue): return "AI 重排：已关闭"
+        case Int32(SUZU_AI_BUSY.rawValue): return "AI 重排：忙时暂停"
+        case Int32(SUZU_AI_TRIPPED.rawValue):
+            let stalled = status.trip_reason == Int32(SUZU_TRIP_STALLED.rawValue)
+            return stalled ? "AI 重排：推理无响应" : "AI 重排：已熔断"
+        default: return "AI 重排：未知状态"
+        }
+    }
+
+    @objc private func toggleAsciiMode() {
+        MainActor.assumeIsolated {
+            guard let session else { return }
+            let nextVal = !(session.getOption("ascii_mode") ?? snapshot?.asciiMode ?? false)
+            if let next = session.setOption("ascii_mode", value: nextVal), let host {
+                apply(next, to: host)
+            }
+            showNotice(nextVal ? "英文模式" : "中文模式", duration: 1.0)
+        }
+    }
+
+    @objc private func toggleTraditionalization() {
+        MainActor.assumeIsolated {
+            guard let session else { return }
+            let nextVal = !(session.getOption("traditionalization") ?? false)
+            if let next = session.setOption("traditionalization", value: nextVal), let host {
+                apply(next, to: host)
+            }
+            showNotice(nextVal ? "繁体中文" : "简体中文", duration: 1.0)
+        }
+    }
+
+    @objc private func toggleAsciiPunct() {
+        MainActor.assumeIsolated {
+            guard let session else { return }
+            let nextVal = !(session.getOption("ascii_punct") ?? snapshot?.asciiPunct ?? false)
+            if let next = session.setOption("ascii_punct", value: nextVal), let host {
+                apply(next, to: host)
+            }
+            showNotice(nextVal ? "英文标点" : "中文标点", duration: 1.0)
+        }
+    }
+
+    @objc private func toggleAI() {
+        MainActor.assumeIsolated {
+            guard let core = SuzuApp.core, let status = core.aiStatus() else { return }
+            let enable = status.state == Int32(SUZU_AI_DISABLED.rawValue)
+            _ = core.setAIEnabled(enable)
+            if let session, let next = session.setOption("ai_rerank", value: enable), let host {
+                apply(next, to: host)
+            }
+            showNotice(enable ? "AI 重排已开启" : "AI 重排已关闭", duration: 1.2)
+        }
+    }
+
+    @objc private func restoreAI() {
+        MainActor.assumeIsolated {
+            SuzuApp.core?.resetAI()
+            showNotice("已恢复 AI 重排", duration: 1.2)
+        }
+    }
+
+    @objc private func openSettings() {
+        MainActor.assumeIsolated { SuzuApp.openSettingsApp() }
+    }
+
+    @objc private func triggerDeploy() {
+        MainActor.assumeIsolated { SuzuApp.requestDeploy(fullCheck: true) }
+    }
+
+    @objc private func triggerSync() {
+        MainActor.assumeIsolated { SuzuApp.requestSync() }
+    }
+
+    @objc private func openUserDataDir() {
+        MainActor.assumeIsolated {
+            if let url = SuzuApp.userDataURL {
+                NSWorkspace.shared.open(url)
+            }
+        }
+    }
+
+    fileprivate func endIfFrontmostChanged(to bundleID: String?) {
+        if let appID, appID != bundleID { finish(commit: false) }
+    }
+
+    fileprivate func finish(commit: Bool) {
+        guard SuzuApp.active === self else { return }
+        let wasApplying = applying
+        applying = true
+        defer { applying = wasApplying }
+        stopReader()
+        activation = UUID()
+        statusMessage = nil
+        statusUntil = 0
+        anchor = nil
+        SuzuApp.active = nil
+        SuzuApp.panel.hide()
+        if let session {
+            if !commit { _ = session.command(SUZU_CMD_CLEAR_COMPOSITION) }
+            let final = session.deactivate()
+            if commit, let final, let host {
+                apply(final, to: host, updatePanel: false)
+            }
+        }
+        clearMarkedText()
+        snapshot = nil
+        candidates = nil
+        host = nil
+        appID = nil
+        secure = false
+        keys = RimeKeyTranslator()
+    }
+
+    fileprivate func showBusyNotice() {
+        showNotice(Self.busyMessage, duration: 1.6)
+    }
+
+    fileprivate func showNotice(_ text: String, duration: TimeInterval = 1.6) {
+        guard !applying, !updatePrivacy(), let host else { return }
+        let deadline = ProcessInfo.processInfo.systemUptime + duration
+        statusMessage = text
+        statusUntil = deadline
+        updatePanel(for: host)
+        let waitMs = Int((duration + 0.05) * 1000)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(waitMs))
+            guard let self, SuzuApp.active === self, self.statusUntil == deadline, let host = self.host else { return }
+            self.statusMessage = nil
+            self.statusUntil = 0
+            self.updatePanel(for: host)
+        }
+    }
+
+    private func start(_ client: IMKTextInput) {
+        SuzuApp.active?.finish(commit: false)
+        activation = UUID()
+        SuzuApp.active = self
+        host = client
+        appID = client.bundleIdentifier()
+        secure = IsSecureEventInputEnabled()
+        session = session ?? SuzuApp.core?.makeSession()
+        if let initial = session?.activate(appID: appID, secureInput: secure), !secure { apply(initial, to: client) }
+        if !secure { startReader() }
+    }
+
+    private func startReader() {
+        guard reader == nil, let session, let appID,
+              let frontmost = NSWorkspace.shared.frontmostApplication,
+              frontmost.bundleIdentifier == appID else { return }
+        let current = activation
+        reader = HostContextReader(session: session, pid: frontmost.processIdentifier, generation: generation) {
+            Task { @MainActor in
+                guard let active = SuzuApp.active, active.activation == current else { return }
+                active.updatePrivacy()
+            }
+        }
+    }
+
+    private func stopReader() {
+        if let reader {
+            generation = reader.stop()
+            self.reader = nil
+        }
+    }
+
+    @discardableResult
+    private func updatePrivacy() -> Bool {
+        let eventIsSecure = IsSecureEventInputEnabled()
+        let nowSecure = eventIsSecure || reader?.fieldIsSecure == true
+        guard nowSecure != secure else {
+            if !nowSecure { startReader() }
+            return nowSecure
+        }
+        secure = nowSecure
+        if nowSecure {
+            if eventIsSecure { stopReader() } else { reader?.invalidate() }
+            SuzuApp.panel.hide()
+            anchor = nil
+            statusMessage = nil
+            statusUntil = 0
+            snapshot = nil
+            candidates = nil
+            keys = RimeKeyTranslator()
+            _ = session?.command(SUZU_CMD_CLEAR_COMPOSITION)
+            _ = session?.activate(appID: appID, secureInput: true)
+            applying = true
+            clearMarkedText()
+            applying = false
+        } else {
+            // Start with an empty Rime history when returning from a secure field.
+            stopReader()
+            _ = session?.deactivate()
+            session = SuzuApp.core?.makeSession()
+            activation = UUID()
+            if let initial = session?.activate(appID: appID, secureInput: false), let host {
+                apply(initial, to: host)
+            }
+            startReader()
+        }
+        return nowSecure
+    }
+
+    private func apply(_ next: Snapshot, to client: IMKTextInput, updatePanel: Bool = true) {
+        let wasApplying = applying
+        applying = true
+        defer { applying = wasApplying }
+        if snapshot == nil || next.changed & UInt32(SUZU_CHANGED_CANDIDATES) != 0 {
+            candidates = next.candidateCount > 0 ? CandidatePage(next) : nil
+        }
+        snapshot = next
+        reader?.setComposing(next.composing)
+        let composition = InlineComposition(text: next.preedit, caret: next.caret,
+                                            selectedStart: next.selectedStart, selectedEnd: next.selectedEnd)
+        let inlineInterval = Self.signposter.beginInterval("inline_apply")
+        inline.apply(commit: next.commitText, composition: composition,
+                     insert: client.insertText(_:replacementRange:),
+                     mark: client.setMarkedText(_:selectionRange:replacementRange:)) { [weak self] style, range in
+            self?.mark(forStyle: style, at: range) as? [NSAttributedString.Key: Any]
+        }
+        Self.signposter.endInterval("inline_apply", inlineInterval)
+        if next.commitText != nil { reader?.invalidate() }
+        if updatePanel, SuzuApp.active === self { self.updatePanel(for: client) }
+    }
+
+    private func run(_ command: SuzuCommand, _ arg: Int32 = 0) {
+        guard !applying, SuzuApp.active === self, !updatePrivacy(), let host,
+              let next = session?.command(command, arg) else { return }
+        apply(next, to: host)
+    }
+
+    private func clearMarkedText() {
+        inline.clear { [weak host] text, selection, replacement in
+            host?.setMarkedText(text, selectionRange: selection, replacementRange: replacement)
+        }
+    }
+
+    private func handleClick(in client: IMKTextInput) -> Bool {
+        reader?.invalidate()
+        guard let marked = inline.marked else { return false }
+        var inside: ObjCBool = false
+        let index = client.characterIndex(for: NSEvent.mouseLocation, tracking: kIMKNearestBoundaryMode,
+                                          inMarkedRange: &inside)
+        if inside.boolValue {
+            let documentRange = client.markedRange()
+            if documentRange.location != NSNotFound, index >= documentRange.location,
+               let raw = snapshot?.rawInput,
+               let offset = marked.rawCaret(at: index - documentRange.location, in: raw) {
+                run(SUZU_CMD_SET_CARET, offset)
+                return true
+            }
+            return false
+        }
+        run(SUZU_CMD_COMMIT_COMPOSITION)
+        return false
+    }
+
+    private func updatePanel(for client: IMKTextInput) {
+        let page = candidates
+        let notice = statusUntil > ProcessInfo.processInfo.systemUptime ? statusMessage : nil
+        guard !secure, page != nil || notice != nil else {
+            SuzuApp.panel.hide()
+            anchor = nil
+            return
+        }
+        var rect = NSRect.zero
+        _ = client.attributes(forCharacterIndex: 0, lineHeightRectangle: &rect)
+        let displays = NSScreen.screens.map(\.frame)
+        if PanelPlacement.screenIndex(for: rect, frames: displays) == nil {
+            let marked = client.markedRange()
+            let index = marked.location != NSNotFound ? marked.location : client.selectedRange().location
+            if index != NSNotFound {
+                rect = client.firstRect(forCharacterRange: NSRange(location: index, length: 0), actualRange: nil)
+            }
+        }
+        if PanelPlacement.screenIndex(for: rect, frames: displays) != nil { anchor = rect }
+        guard SuzuApp.active === self, let anchor else {
+            SuzuApp.panel.hide()
+            return
+        }
+        SuzuApp.panel.show(page: page, message: notice, anchor: anchor, hostLevel: Int(client.windowLevel())) { [weak self] action in
+            guard let self else { return }
+            switch action {
+            case .select(let index): self.run(SUZU_CMD_SELECT, Int32(index))
+            case .previous: self.run(SUZU_CMD_PAGE_UP)
+            case .next: self.run(SUZU_CMD_PAGE_DOWN)
+            }
+        }
+    }
+}
+
+@MainActor
+enum SuzuApp {
+    static var core: CoreHandle?
+    static var userDataURL: URL?
+    static weak var active: SuzuInputController?
+    static let panel = CandidatePanel()
+    private static var lastAIState: Int32?
+    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Suzu", category: "app")
+
+    static func handleCoreEvent(_ type: SuzuEventType, detail: String?) {
+        switch type {
+        case SUZU_EVENT_AI_STATE_CHANGED:
+            aiStateChanged()
+        case SUZU_EVENT_DEPLOY_STARTED:
+            logger.info("Rime deploy started")
+            active?.showNotice("正在重新部署…", duration: 1.5)
+        case SUZU_EVENT_DEPLOY_SUCCEEDED:
+            logger.info("Rime deploy succeeded")
+            active?.showNotice("部署完成", duration: 1.5)
+        case SUZU_EVENT_DEPLOY_FAILED:
+            logger.error("Rime deploy failed: \(detail ?? "-")")
+            active?.showNotice("部署失败，请检查日志", duration: 2.5)
+        default:
+            break
+        }
+    }
+
+    static func aiStateChanged() {
+        guard let state = core?.aiStatus()?.state, state != lastAIState else { return }
+        lastAIState = state
+        if state == Int32(SUZU_AI_BUSY.rawValue) { active?.showBusyNotice() }
+    }
+
+    static func requestDeploy(fullCheck: Bool = true) {
+        guard let core else { return }
+        let st = core.deploy(fullCheck: fullCheck)
+        if st == SUZU_E_NOT_READY {
+            active?.showNotice("正在部署中，请稍候", duration: 1.2)
+        }
+    }
+
+    static func requestSync() {
+        guard let core else { return }
+        let st = core.syncUserData()
+        if st == SUZU_OK {
+            active?.showNotice("已同步用户数据", duration: 1.5)
+        } else if st == SUZU_E_NOT_READY {
+            active?.showNotice("正在部署中，无法同步", duration: 1.5)
+        } else {
+            active?.showNotice("同步失败", duration: 1.8)
+        }
+    }
+
+    static func openSettingsApp() {
+        let helperURL = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Helpers/SuzuSettings.app", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: helperURL.path) else {
+            logger.error("SuzuSettings.app not found at \(helperURL.path)")
+            active?.showNotice("未找到 Suzu 设置应用", duration: 1.8)
+            return
+        }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.openApplication(at: helperURL, configuration: config) { _, error in
+            if let error {
+                Task { @MainActor in
+                    logger.error("Failed to open SuzuSettings.app: \(error.localizedDescription)")
+                    active?.showNotice("无法打开 Suzu 设置", duration: 1.8)
+                }
+            }
+        }
+    }
+
+    static func observeHostChanges() {
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+                                                          object: nil, queue: .main) { _ in
+            Task { @MainActor in
+                active?.endIfFrontmostChanged(to: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+            }
+        }
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
+            object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in
+                guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
+                      let rawID = TISGetInputSourceProperty(source, kTISPropertyInputSourceID),
+                      let bundleID = Bundle.main.bundleIdentifier else { return }
+                let sourceID = Unmanaged<CFString>.fromOpaque(rawID).takeUnretainedValue() as String
+                if sourceID != bundleID && !sourceID.hasPrefix(bundleID + ".") {
+                    active?.finish(commit: false)
+                }
+            }
+        }
+        DistributedNotificationCenter.default().addObserver(
+            forName: SuzuNotifications.deploy,
+            object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in requestDeploy(fullCheck: true) }
+        }
+        DistributedNotificationCenter.default().addObserver(
+            forName: SuzuNotifications.sync,
+            object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in requestSync() }
+        }
+        DistributedNotificationCenter.default().addObserver(
+            forName: AppearanceSettings.changedNotification,
+            object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in
+                panel.reloadAppearance(from: userDataURL ?? AppearanceSettings.defaultUserDataDir)
+            }
+        }
+    }
+}

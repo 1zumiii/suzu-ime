@@ -36,6 +36,9 @@ struct EngineStats {
     uint64_t skip_no_model = 0;   // 没有模型文件、加载失败或未配置
     uint64_t skip_off = 0;        // 手动关闭
     uint64_t skip_error = 0;      // 推理出错（已自愈）
+    uint64_t skip_busy = 0;       // 机器忙，熔断器暂停了模型请求（模型仍在内存里）
+    uint64_t skip_fault = 0;      // 推理任务疑似卡死，熔断器关上了闸门
+    uint64_t aborts = 0;          // 应熔断器要求取消的任务
     uint64_t no_context = 0;      // 上文不足 2 个字：不打分，不算跳过
     uint64_t few_candidates = 0;  // 候选不足 2 个：不打分，不算跳过
     uint64_t gen_requests = 0;    // 候选生成的调用（不计入上面的 requests）
@@ -65,7 +68,7 @@ struct EngineStats {
     LatencyStats prepare_ms;      // 工作线程处理一次预解码的时间
     double last_load_ms = 0;
 
-    uint64_t skipped() const { return skip_timeout + skip_loading + skip_no_model + skip_off + skip_error; }
+    uint64_t skipped() const { return skip_timeout + skip_loading + skip_no_model + skip_off + skip_error + skip_busy + skip_fault; }
     std::string json() const;     // 不含外层花括号的字段列表
 };
 

@@ -1,0 +1,465 @@
+import AppKit
+import Carbon
+import SwiftUI
+
+/// 输入法进程定时写入的辅助功能授权状态（见 SuzuInput 的 AccessibilityStatusReporter）。
+/// nil 表示还没有记录，通常是 Suzu 输入法这次开机后还没被用过。
+enum AccessibilityStatus {
+    static func read(userDataDir: URL) -> Bool? {
+        let url = userDataDir.appendingPathComponent("suzu_ax_status.txt")
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        switch text.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "1": return true
+        case "0": return false
+        default: return nil
+        }
+    }
+
+    /// 让正在运行的输入法进程向系统申请权限，系统会按输入法当前的签名登记条目并弹出提示。
+    /// 输入法没在运行时返回 false，此时只能打开系统设置。
+    @discardableResult
+    static func request(inputBundleID: String) -> Bool {
+        guard !NSRunningApplication.runningApplications(withBundleIdentifier: inputBundleID).isEmpty else {
+            return false
+        }
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("izumiii.suzu.inputmethod.Suzu.requestAccessibility"),
+            object: nil, userInfo: nil, deliverImmediately: true
+        )
+        return true
+    }
+
+    static func openSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}
+
+private enum SetupStep: Int, CaseIterable, Identifiable {
+    case enable, permissions, model
+
+    var id: Int { rawValue }
+
+    var label: String {
+        switch self {
+        case .enable: return String(localized: "添加输入法")
+        case .permissions: return String(localized: "辅助功能")
+        case .model: return String(localized: "下载模型")
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .enable: return String(localized: "把 Suzu 添加到输入法")
+        case .permissions: return String(localized: "允许读取输入上下文")
+        case .model: return String(localized: "下载本地模型")
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .enable: return String(localized: "添加后，就可以在菜单栏或用 Control-空格键切换到 Suzu。")
+        case .permissions: return String(localized: "Suzu 会参考光标前的文字给候选排序。这一步可以跳过，不影响正常输入。")
+        case .model: return String(localized: "模型都在本机运行。不下载也能输入，下载后候选和整句会更准。")
+        }
+    }
+}
+
+struct SetupGuideView: View {
+    @ObservedObject var models: ModelStore
+    let finish: () -> Void
+    let showModels: () -> Void
+
+    @State private var step: SetupStep = .enable
+    @State private var inputEnabled = false
+    @State private var axTrusted: Bool?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar
+                .frame(width: 228)
+                .background(Color.primary.opacity(0.035))
+            Divider()
+            VStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        header
+                        stepContent.padding(.top, 24)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 36)
+                    .padding(.top, 36)
+                    .padding(.bottom, 24)
+                }
+                Divider()
+                footer
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 14)
+            }
+        }
+        .frame(width: 760, height: 520)
+        .onAppear {
+            refreshInputSource()
+            refreshAccessibility()
+            models.refresh()
+        }
+        .task {
+            // 授权在系统设置里完成，这里定时刷新，切回来时状态已是最新。
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                refreshAccessibility()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshInputSource()
+            refreshAccessibility()
+        }
+        .onReceive(DistributedNotificationCenter.default().publisher(
+            for: .init(kTISNotifyEnabledKeyboardInputSourcesChanged as String))) { _ in
+            refreshInputSource()
+        }
+    }
+
+    // MARK: 左侧步骤栏
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 52, height: 52)
+                .accessibilityHidden(true)
+            Text("欢迎使用 Suzu")
+                .font(.title3.weight(.semibold))
+                .padding(.top, 12)
+            Text("完成下面几步就可以开始输入。")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 4)
+
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(SetupStep.allCases) { item in
+                    stepRow(item)
+                }
+            }
+            .padding(.top, 28)
+
+            Spacer(minLength: 16)
+            Button("稍后设置", action: finish)
+                .buttonStyle(.link)
+                .keyboardShortcut(.cancelAction)
+        }
+        .padding(24)
+    }
+
+    private func stepRow(_ item: SetupStep) -> some View {
+        let current = item == step
+        let done = isDone(item)
+        return Button {
+            step = item
+        } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(done || current ? Color.accentColor : Color.clear)
+                    Circle()
+                        .strokeBorder(done || current ? Color.clear : Color.secondary.opacity(0.6), lineWidth: 1.5)
+                    if done {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white)
+                    } else {
+                        Text("\(item.rawValue + 1)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(current ? Color.white : Color.secondary)
+                    }
+                }
+                .frame(width: 24, height: 24)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.label)
+                        .fontWeight(current ? .semibold : .regular)
+                        .foregroundStyle(.primary)
+                    Text(stepStatus(item))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(current ? Color.accentColor.opacity(0.12) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("第 \(item.rawValue + 1) 步，\(item.label)，\(stepStatus(item))")
+        .accessibilityAddTraits(current ? .isSelected : [])
+    }
+
+    private func isDone(_ item: SetupStep) -> Bool {
+        switch item {
+        case .enable: return inputEnabled
+        case .permissions: return axTrusted == true
+        case .model: return models.activeTitle != nil && models.hasCurrentFiles
+        }
+    }
+
+    private func stepStatus(_ item: SetupStep) -> String {
+        switch item {
+        case .enable: return inputEnabled ? String(localized: "已添加") : String(localized: "必需")
+        case .permissions: return axTrusted == true ? String(localized: "已允许") : String(localized: "可选")
+        case .model: return isDone(.model) ? String(localized: "已就绪") : String(localized: "可选")
+        }
+    }
+
+    // MARK: 右侧内容
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("第 \(step.rawValue + 1) 步，共 \(SetupStep.allCases.count) 步")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(Color.accentColor)
+            Text(step.title)
+                .font(.largeTitle.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            Text(step.summary)
+                .font(.title3)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private var stepContent: some View {
+        switch step {
+        case .enable: enableContent
+        case .permissions: permissionsContent
+        case .model: modelContent
+        }
+    }
+
+    private var enableContent: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            SetupCard {
+                StatusLine(symbol: "keyboard", title: String(localized: "Suzu 输入法"),
+                           state: inputEnabled ? .done(String(localized: "已添加")) : .waiting(String(localized: "尚未添加"))) {
+                    if !inputEnabled {
+                        Button("打开键盘设置") {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+            if !inputEnabled {
+                NumberedSteps(items: [
+                    String(localized: "点按“打开键盘设置”。"),
+                    String(localized: "在“文本输入”的“输入法”旁点按“编辑…”，再点按左下角的“+”。"),
+                    String(localized: "在“简体中文”里选择 Suzu，点按“添加”。添加后这里会自动更新。"),
+                ])
+            }
+        }
+    }
+
+    private var permissionsContent: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            SetupCard {
+                StatusLine(symbol: "accessibility", title: String(localized: "辅助功能权限"), state: axState) {
+                    if axTrusted != true {
+                        Button("请求授权") {
+                            if !AccessibilityStatus.request(inputBundleID: inputBundleID) {
+                                AccessibilityStatus.openSettings()
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                FactLine(symbol: "text.cursor", text: String(localized: "只读取光标前的少量文字，用来判断哪个候选更合适。"))
+                FactLine(symbol: "lock", text: String(localized: "文字只在本机处理，不会上传。"))
+                FactLine(symbol: "keyboard", text: String(localized: "不开启也可以正常输入，只是候选不参考上下文。"))
+            }
+            if axTrusted == false {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("点按“请求授权”后，在系统弹出的提示里打开系统设置，再打开 Suzu 的开关。列表里已有 Suzu 但这里仍显示未允许时，先选中它点按“−”删除，再请求一次。")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("打开辅助功能设置") { AccessibilityStatus.openSettings() }
+                        .buttonStyle(.link)
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var axState: SetupStatus {
+        switch axTrusted {
+        case true?: return .done(String(localized: "已允许"))
+        case false?: return .waiting(String(localized: "未允许"))
+        case nil: return .waiting(String(localized: "切换到 Suzu 打几个字后显示状态"))
+        }
+    }
+
+    private var modelContent: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            SetupCard(padding: 0) {
+                VStack(spacing: 0) {
+                    if let model = featuredModel {
+                        CatalogModelRow(store: models, model: model)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                        Divider().padding(.leading, 16)
+                    }
+                    GrammarModelRow(store: models)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                }
+            }
+            ModelStatusMessage(store: models)
+            HStack(spacing: 4) {
+                Text("其他模型和开关在设置的“模型”页。")
+                    .foregroundStyle(.secondary)
+                Button("前往“模型”页", action: showModels)
+                    .buttonStyle(.link)
+            }
+            .font(.callout)
+        }
+    }
+
+    /// 已在使用的模型优先，否则展示推荐模型。
+    private var featuredModel: CatalogModel? {
+        models.models.first(where: { models.isSelected($0) }) ?? models.recommendedModel
+    }
+
+    private var footer: some View {
+        HStack(spacing: 10) {
+            if let previous = SetupStep(rawValue: step.rawValue - 1) {
+                Button("上一步") { step = previous }
+            }
+            Spacer()
+            if let next = SetupStep(rawValue: step.rawValue + 1) {
+                Button("继续") { step = next }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+            } else {
+                Button("完成", action: finish)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .controlSize(.large)
+    }
+
+    // MARK: 状态
+
+    private var inputBundleID: String { String(sourceID.dropLast(".Hans".count)) }
+
+    private var sourceID: String {
+        Bundle.main.object(forInfoDictionaryKey: "SuzuInputSourceID") as? String ?? "izumiii.suzu.inputmethod.Suzu.Hans"
+    }
+
+    private func refreshInputSource() {
+        let query = [kTISPropertyInputSourceID as String: sourceID] as CFDictionary
+        let sources = TISCreateInputSourceList(query, false)?.takeRetainedValue() as? [TISInputSource]
+        inputEnabled = sources?.isEmpty == false
+    }
+
+    private func refreshAccessibility() {
+        let value = AccessibilityStatus.read(userDataDir: models.userDataDir)
+        if value != axTrusted { axTrusted = value }
+    }
+}
+
+// MARK: - 引导页组件
+
+private struct SetupCard<Content: View>: View {
+    var padding: CGFloat = 16
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        content()
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color(nsColor: .separatorColor)))
+    }
+}
+
+/// 卡片里的一行状态：图标、名称、当前状态（图标加文字），右侧放操作按钮。
+private enum SetupStatus {
+    case done(String), waiting(String)
+}
+
+private struct StatusLine<Action: View>: View {
+    let symbol: String
+    let title: String
+    let state: SetupStatus
+    @ViewBuilder let action: () -> Action
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 40, height: 40)
+                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.headline)
+                switch state {
+                case .done(let text):
+                    Label(text, systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(Color(nsColor: .systemGreen))
+                case .waiting(let text):
+                    Label(text, systemImage: "circle.dashed")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .font(.callout)
+            Spacer(minLength: 12)
+            action()
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+private struct NumberedSteps: View {
+    let items: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(items.enumerated()), id: \.offset) { index, text in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text("\(index + 1)")
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                        .background(Color.secondary.opacity(0.15), in: Circle())
+                    Text(text)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+}
+
+private struct FactLine: View {
+    let symbol: String
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: symbol)
+                .foregroundStyle(.secondary)
+                .frame(width: 18)
+                .accessibilityHidden(true)
+            Text(text)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
