@@ -8,7 +8,7 @@
 # 本库直接链接 librime 与 librime-lua（Lua 的 lua_* 符号由 librime-lua 导出）。
 #
 # 依赖位置与 core/ 相同：环境变量 IME_DEPS，其次 ~/Dev/ime-deps。librime 用
-# scripts/fetch_librime.sh 取固定版本 1.16.0。
+# scripts/fetch_librime.sh 取固定版本 1.17.0。
 #
 # 可以单独构建，也可以被前端工程（macos/SuzuInput）用 add_subdirectory 引入。
 cmake_minimum_required(VERSION 3.20)

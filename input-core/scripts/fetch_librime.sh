@@ -4,10 +4,10 @@
 # 依赖根目录默认取环境变量 IME_DEPS，其次 ~/Dev/ime-deps，与 core/cmake/deps.cmake 一致。
 set -euo pipefail
 
-VERSION=1.16.0
-COMMIT=a251145
+VERSION=1.17.0
+COMMIT=33e7814
 ASSET="rime-${COMMIT}-macOS-universal.tar.bz2"
-SHA256=e4c9a8767a456f2550f1242921b7656c6e6be088c89a921274bd5d4404f58b99
+SHA256=11d8dc663c6ec06d5ccb6111ba664a9e7b631b703ac6acd07cffbac664021850
 URL="https://github.com/rime/librime/releases/download/${VERSION}/${ASSET}"
 
 DEPS_ROOT="${1:-${IME_DEPS:-$HOME/Dev/ime-deps}}"
