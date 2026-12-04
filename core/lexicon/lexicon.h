@@ -25,6 +25,19 @@ struct InputUnit {
 };
 using Segmentation = std::vector<InputUnit>;
 
+struct LatticeWord {
+    std::string text;
+    TokenSeq tokens;
+    int32_t weight = 0;
+};
+
+struct LatticeSpan {
+    size_t end = 0;                   // 清理掉分隔符后的字节偏移
+    std::vector<LatticeWord> words;   // 按词频降序，已按文本去重
+};
+
+using Lattice = std::vector<std::vector<LatticeSpan>>;
+
 class Lexicon {
 public:
     // 读取词典文件；词典里的字须能用 vocab 编码（含词表外字的词不收）。失败时 err 里写原因（只含路径与数字）。
@@ -32,6 +45,7 @@ public:
               std::string * err);
 
     size_t size() const { return entries_.size(); }
+    size_t lattice_keys() const { return lattice_exact_.size(); }
     int min_chars() const { return min_chars_; }
     int max_chars() const { return max_chars_; }
 
@@ -42,6 +56,10 @@ public:
     // 匹配所有切分的词，按词去重，按词频降序返回词条下标（即词频名次的顺序）。
     std::vector<uint32_t> match(const std::vector<Segmentation> & segs) const;
 
+    // 构造整句词图（全拼精确 DAG；无法纯全拼到达终点时补充声母单字边兜底）。
+    // 返回空表示输入不合法或无法覆盖完整输入。
+    Lattice build_lattice(const std::string & input, int max_homophones = 7) const;
+
     TokenSeq tokens(uint32_t e) const;
     int weight(uint32_t e) const { return entries_[e].weight; }
 
@@ -49,6 +67,9 @@ public:
     int word_weight(const TokenSeq & toks) const;
 
 private:
+    static constexpr int kLatticeMaxChars = 8;
+    static constexpr size_t kLatticeKeepMax = 15;
+
     struct Entry {
         uint16_t tok[3];   // 字的编号（词表不超过 65535 个字）
         uint16_t syl[3];   // 音节编号
@@ -66,6 +87,7 @@ private:
         int32_t weight;
     };
     static uint64_t hash_tokens(const uint16_t * t, size_t n);
+    static void append_syl_id(std::string * key, uint16_t id);
 
     std::vector<Entry> entries_;
     std::vector<FreqEntry> freq_;                              // 按 key 排序，供 word_weight 二分查找
@@ -73,6 +95,8 @@ private:
     std::unordered_map<std::string, uint16_t> syllable_id_;
     std::vector<char> initial_ok_;                             // 可作声母的首字母（a～z）
     std::unordered_map<std::string, std::vector<uint32_t>> buckets_;   // 各位置首字母拼成的键 → 词条（按词频降序）
+    std::unordered_map<std::string, std::vector<LatticeWord>> lattice_exact_;   // 音节 ID 序列 → 同音词（至多 15 条）
+    std::unordered_map<std::string, std::vector<LatticeWord>> lattice_initial_; // 声母（a-z/zh/ch/sh）→ 单字（至多 15 条）
     size_t max_syllable_len_ = 0;
     int min_chars_ = 2, max_chars_ = 3;
 };

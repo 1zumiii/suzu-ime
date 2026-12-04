@@ -52,6 +52,10 @@ local DEFAULTS = {
     stage2_min_rest = 4,        -- 剩余拼音至少 N 个字母才跑第二阶段（输入过程中的半截拼音不值得推理）
     generate = true,            -- 候选生成（只在统一排序下）；processor 据此给核心设置词典目录与 gen_beam
     gen_k = 10,                 -- 每次生成的词数
+    lattice_beam = nil,         -- 词图神经束搜索束宽（nil = 按平台默认：桌面 2、Android 1；0 = 关闭）
+    lattice_min_chars = 6,      -- 首条全码候选至少这么多字才启用词图束搜索（短词沿用快速路径）
+    lattice_homophones = 7,     -- 词图每个音节跨度的同音词上限
+    lattice_budget_ms = 80,     -- 单键词图束搜索时限（ms）
     ranker = "unified",         -- unified：统一排序（rank_unified.lua），关 AI 时也排序；legacy：旧的融合与门控
     badge = "◇",       -- 模型改了首位
     badge_dim = true,  -- 模型参与了排序、首位没变时挂暗标记（badge 后加 U+FE0E）
@@ -326,6 +330,14 @@ local function init_config(env)
     if gv ~= nil then cfg.generate = gv end
     v = sc:get_int("llm_rerank/gen_k")
     if v then cfg.gen_k = math.max(1, v) end
+    v = sc:get_int("llm_rerank/lattice_beam")
+    if v ~= nil then cfg.lattice_beam = math.max(0, math.min(8, v)) end
+    v = sc:get_int("llm_rerank/lattice_min_chars")
+    if v then cfg.lattice_min_chars = math.max(2, v) end
+    v = sc:get_int("llm_rerank/lattice_homophones")
+    if v then cfg.lattice_homophones = math.max(1, math.min(15, v)) end
+    v = sc:get_int("llm_rerank/lattice_budget_ms")
+    if v then cfg.lattice_budget_ms = math.max(10, v) end
     local rk = sc:get_string("llm_rerank/ranker")
     if rk ~= nil and rk ~= "" then cfg.ranker = rk end
     if okru then cfg.uni = ru.load(sc) end
@@ -573,6 +585,74 @@ local function add_generated(feats, cand_of, all, n, has_model, best_e, input, c
         end
     end
     return skip_tail
+end
+
+-- 整句词图神经束搜索（ime-119 混合方案）：长句且模型就绪时，从词图生成 1～2 条整句候选并入打分组重排。
+local function add_lattice(feats, cand_of, all, n, has_model, best_e, cc, input, context, llm, skip_tail)
+    if not (has_model and best_e == #input and llm and llm.lattice) then return end
+    if cc < cfg.lattice_min_chars then return end
+    local beam = cfg.lattice_beam
+    if beam == nil then beam = llm.set_lexicon and 1 or 2 end
+    if beam <= 0 then return end
+    local okl, ll = pcall(llm.lattice, context, input, beam, cfg.lattice_homophones, cfg.lattice_budget_ms)
+    if not okl or type(ll) ~= "table" or #ll == 0 then return end
+
+    local have, pos = {}, {}
+    for _, f in ipairs(feats) do have[f.t] = f end
+    for i, c in ipairs(all) do if not pos[c.text] then pos[c.text] = i end end
+
+    local novel = {}
+    local novel_fallback = {}
+    for _, item in ipairs(ll) do
+        local w = item and item.w
+        if type(w) == "string" and w ~= "" and not have[w] and not is_weird(w) and drawable(w) then
+            novel[#novel + 1] = w
+            novel_fallback[w] = item.s
+        end
+    end
+    if #novel == 0 then return end
+
+    -- 补打深度 32 模型分，与原生候选分数口径对齐；附带原生首位凑够 >=2 条避免 FewCandidates
+    local novel_scores = {}
+    if llm.score and all[1] then
+        local req = { all[1].text }
+        for _, w in ipairs(novel) do req[#req + 1] = w end
+        local oks, res = pcall(llm.score, context, req, false)
+        if oks and type(res) == "table" then
+            novel_scores = get_scores(llm, novel) or {}
+        end
+    end
+
+    local hints = _G.rank_hints
+    local rec = (hints and hints.input == input) and hints.rec or {}
+    local freq_eff = _G.ai_rerank_freq_eff
+    local prev_any = okpp and pp.prev() or nil
+    local st0 = all[1] and all[1]._start
+    local extra_rank = n
+    for _, w in ipairs(novel) do
+        local s = novel_scores[w]
+        if type(s) ~= "number" or s <= -1e9 then s = novel_fallback[w] end
+        if type(s) == "number" and s > -1e9 then
+            local i = pos[w]
+            local cand
+            if i then
+                cand, skip_tail[i] = all[i], true
+            else
+                local okc, c = pcall(Candidate, "sentence", type(st0) == "number" and st0 or 0, #input, w, "")
+                cand = okc and c or nil
+            end
+            if cand then
+                extra_rank = extra_rank + 1
+                local f = { t = w, s = s, ty = cand.type, r = i or extra_rank,
+                            inr = i and 1 or 0, dw = word_dw(w), fq = freq_eff and freq_eff(w) or 0,
+                            pr = pp_raw("eff", prev_any, w), ch = pp_raw("choice_eff", prev_any, input, w),
+                            fz = 0, wd = 0, rec = rec[w] or 0 }
+                feats[#feats + 1] = f
+                cand_of[f] = cand
+                have[w] = f
+            end
+        end
+    end
 end
 
 -- 第一阶段合并请求（核心提供 score_gen 时）：打分与生成一次提交，共用第一阶段时限。
@@ -836,6 +916,7 @@ local function inner(translation, env)
         local cand_of = {}
         for i = 1, n do cand_of[feats[i]] = all[i] end
         local skip_tail = add_generated(feats, cand_of, all, n, has_model, best_e, input, context, llm, rp, gen_pre)
+        add_lattice(feats, cand_of, all, n, has_model, best_e, cc, input, context, llm, skip_tail)
         local sorted = ru.order(feats, p, lam)
         local base_top = lam > 0 and ru.order(feats, p, 0)[1] or sorted[1]
         if ru.gate_top(sorted, base_top, p, lam, ru.gate_for(p, hn, cc)) then flags.gated = 1 end

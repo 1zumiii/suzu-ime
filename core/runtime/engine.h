@@ -19,6 +19,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include "lexicon/lexicon.h"
@@ -61,6 +62,14 @@ struct GenResult {
     std::vector<double> scores;        // 与 words 对齐
     std::vector<int> ranks;            // 词频名次（在这次输入匹配到的全部词里，从 1 起）
     int matched = 0;                   // 匹配到的词数
+    bool cache_hit = false;
+};
+
+// 整句词图神经束搜索结果：按路径对数概率降序的前 beam 条整句候选
+struct LatticeResult {
+    ScoreStatus status = ScoreStatus::Error;
+    std::vector<std::string> texts;
+    std::vector<double> scores;        // 与 texts 对齐
     bool cache_hit = false;
 };
 
@@ -130,6 +139,9 @@ public:
     // 打分加生成：一次提交，总共最多等 budget_ms。结果与分别调用 score、generate 相同（缓存也共用）
     ScoreGenResult score_gen(const std::string & context, const std::vector<std::string> & cands, const std::string & input,
                              int k, ScoreGenMode mode, double budget_ms);
+    // 整句词图神经束搜索：在词图上用 PG200 逐词打分并按束宽保留前 beam 条完整整句候选（允许无上文）。
+    LatticeResult lattice_decode(const std::string & context, const std::string & input, int beam,
+                                 int max_homophones, double budget_ms);
     // 词的词典权重（词频先验）；词典未就绪或词不在索引里返回 -1。
     int word_weight(const std::string & word) const;
     void touch();                      // 刷新“最近使用”时间（空闲卸载用）
@@ -181,6 +193,7 @@ private:
     void do_unload(const char * why);
     void start_lexicon_load_locked(const EngineConfig & cfg, uint64_t gen);
     void run_score(const std::shared_ptr<ScoreJob> & job);
+    void run_lattice(const std::shared_ptr<ScoreJob> & job);
     std::shared_ptr<ScoreJob> begin_score(const std::string & context, const std::vector<std::string> & cands,
                                           Clock::time_point t0, ScoreResult * res, bool enqueue = true);
     void finish_score(const std::shared_ptr<ScoreJob> & job, Clock::time_point deadline, double budget_ms, ScoreResult * res);
@@ -247,6 +260,20 @@ private:
     double miss_logged_ms_ = 0;                            // 上次把归因计数写进日志的时刻
 
     ResultCache cache_;
+
+    // 词图神经束搜索的逐词分数缓存（只在工作线程上访问，无锁）
+    TokenSeq lattice_word_ctx_;
+    uint64_t lattice_word_lex_gen_ = 0;
+    std::unordered_map<std::string, double> lattice_word_cache_;
+
+    // 词图神经束搜索的完整结果快照缓存（受 mu_ 保护；退格或重输同一编码时秒回）
+    struct LatticeSnapshot {
+        std::vector<std::string> texts;
+        std::vector<double> scores;
+    };
+    TokenSeq lattice_snap_ctx_;
+    uint64_t lattice_snap_lex_gen_ = 0;
+    std::unordered_map<std::string, LatticeSnapshot> lattice_snap_cache_;
     EngineStats stats_;
     double last_use_ms_ = 0;
 

@@ -140,6 +140,24 @@ bool do_generate(const std::string & ctx, const std::string & input, long long k
     return true;
 }
 
+// 词图神经束搜索请求（L）
+bool do_lattice(const std::string & ctx, const std::string & input, long long beam, long long max_h, int budget,
+                std::string * why, std::vector<std::string> * texts, std::vector<double> * scores) {
+    std::vector<std::string> rep;
+    bool ok = conn().rpc({"L", std::to_string(budget), std::to_string(beam), std::to_string(max_h), ctx, input},
+                         budget + kMarginMs, &rep);
+    if (!ok) { *why = "down"; return false; }
+    if (rep.empty() || rep[0] != "R") {
+        *why = (!rep.empty() && rep[0] == "ERR") ? "unsupported" : (rep.size() >= 2 ? rep[1] : "");
+        return false;
+    }
+    for (size_t i = 1; i + 1 < rep.size(); i += 2) {
+        texts->push_back(rep[i]);
+        scores->push_back(atof(rep[i + 1].c_str()));
+    }
+    return true;
+}
+
 int l_score(lua_State * L) {
     size_t cl = 0;
     const char * ctx = luaL_checklstring(L, 1, &cl);
@@ -171,6 +189,31 @@ int l_generate(lua_State * L) {
                      &words, &scores, &ranks))
         return sl::push_skip(L, why.c_str());
     return sl::push_generated(L, words, scores, ranks, (int)words.size());
+}
+
+// lattice(上文, 输入串, beam = 1, max_h = 7, budget_ms = g_budget_ms)：词图神经束搜索，与进程内模块同一接口
+int l_lattice(lua_State * L) {
+    size_t cl = 0, il = 0;
+    const char * ctx = luaL_checklstring(L, 1, &cl);
+    const char * in = luaL_checklstring(L, 2, &il);
+    lua_Integer beam = luaL_optinteger(L, 3, 1);
+    lua_Integer max_h = luaL_optinteger(L, 4, 7);
+    int budget = lua_isnumber(L, 5) ? (int)lua_tointeger(L, 5) : g_budget_ms;
+    std::string why;
+    std::vector<std::string> texts;
+    std::vector<double> scores;
+    if (!do_lattice(std::string(ctx, cl), std::string(in, il), beam, max_h, budget, &why, &texts, &scores))
+        return sl::push_skip(L, why.c_str());
+    lua_createtable(L, (int)texts.size(), 0);
+    for (size_t i = 0; i < texts.size(); i++) {
+        lua_createtable(L, 0, 2);
+        lua_pushlstring(L, texts[i].data(), texts[i].size());
+        lua_setfield(L, -2, "w");
+        lua_pushnumber(L, scores[i]);
+        lua_setfield(L, -2, "s");
+        lua_rawseti(L, -2, (lua_Integer)(i + 1));
+    }
+    return 1;
 }
 
 // 合并请求（U，守护进程版本 4 起）。返回 false 表示守护进程不认识 U（应答 ERR op），由调用方改走 Q 与 W
@@ -460,7 +503,7 @@ int l_gc(lua_State *) { conn().close(); return 0; }
 extern "C" __attribute__((visibility("default"))) int luaopen_rime_llm(lua_State * L) {
     lua_newtable(L);
     static const sl::Fn fns[] = {
-        {"score", l_score}, {"generate", l_generate}, {"score_gen", l_score_gen}, {"get_scores", l_get_scores}, {"prepare", l_prepare}, {"is_ready", l_is_ready},
+        {"score", l_score}, {"generate", l_generate}, {"lattice", l_lattice}, {"score_gen", l_score_gen}, {"get_scores", l_get_scores}, {"prepare", l_prepare}, {"is_ready", l_is_ready},
         {"touch", l_touch}, {"screen_off", l_screen_off}, {"set_enabled", l_set_enabled}, {"set_lexicon", l_set_lexicon}, {"status", l_status},
         {"connected", l_connected}, {"llm_context", l_llm_context}, {"kick_context", l_noop}, {"edit_reset_context", l_noop}, {"invalidate_context", l_noop},
         {"fg_changed", l_false}, {"click_happened", l_false}, {"match_code", sl::l_match_code},

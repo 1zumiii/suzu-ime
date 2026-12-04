@@ -132,6 +132,20 @@ struct Worker {
         return out;
     }
 
+    std::vector<std::string> lattice(const std::string & ctx, const std::string & input, int beam, int max_h,
+                                     int budget) {
+        LatticeResult r = engine.lattice_decode(ctx, input, beam, max_h, budget);
+        if (r.status != ScoreStatus::Ok) return {"N", score_reason(r.status)};
+        std::vector<std::string> out = {"R"};
+        for (size_t i = 0; i < r.texts.size(); i++) {
+            char buf[40];
+            snprintf(buf, sizeof buf, "%.9g", r.scores[i]);
+            out.push_back(r.texts[i]);
+            out.push_back(buf);
+        }
+        return out;
+    }
+
     void configure(const std::string & key, long long v) {
         EngineConfig c = engine.config();
         if (key == "enabled") {
@@ -196,6 +210,10 @@ struct Worker {
                 int budget = atoi(f[1].c_str());
                 if (budget <= 0 || budget > kMaxBudgetMs) budget = opt.budget_ms;
                 reply = generate(f[3], f[4], atoi(f[2].c_str()), budget);
+            } else if (op == 'L' && f.size() >= 6) {
+                int budget = atoi(f[1].c_str());
+                if (budget <= 0 || budget > kMaxBudgetMs) budget = opt.budget_ms;
+                reply = lattice(f[4], f[5], atoi(f[2].c_str()), atoi(f[3].c_str()), budget);
             } else if (op == 'U' && f.size() >= 6) {
                 int budget = atoi(f[1].c_str());
                 if (budget <= 0 || budget > kMaxBudgetMs) budget = opt.budget_ms;
