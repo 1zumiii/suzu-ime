@@ -194,7 +194,7 @@ adb push ./suzu-rime-backup.zip /sdcard/Download/
 
 Trime 的 nightly 构建（arm64，v3.3.12-73）：
 
-- 内嵌 librime 1.17.0、librime-lua（Lua 5.4.6）、librime-octagram 和 librime-predict，均静态链接在 `librime_jni.so` 中。
+- 内嵌 librime 1.18.0、librime-lua（Lua 5.4.6）、librime-octagram 和 librime-predict，均静态链接在 `librime_jni.so` 中。
 - `librime_jni.so` 导出 155 个 Lua 符号（`lua_*`、`luaL_*`、`luaopen_*`），`rime_llm.so` 所需符号全部在内。它同时导入了 `dlopen` 和 `dlsym`，说明内嵌的 Lua 启用了 C 模块的动态加载。
 - 该移植版本的用户数据目录为 `/sdcard/Android/data/com.osfans.trime/files/rime`。当前 Suzu 使用 `/sdcard/Android/data/izumiii.suzu.ime/files/rime`。
 - 该数据目录挂载为 `noexec`，`.so` 不能放在其中加载。将其打包进 APK 的原生库目录，再用 `package.loadlib("librime_llm.so", ...)` 即可加载，后面的方案以此为基础。
@@ -208,6 +208,6 @@ Trime 的 nightly 构建（arm64，v3.3.12-73）：
 | 主词典 `table.bin` 大小 | 60,656,260 字节 | 60,656,260 字节 |
 | 拼写规则 / 简拼规则 | 55 / 2 | 55 / 2 |
 | 过滤器、处理器顺序 | 一致 | |
-| librime 版本 | 1.17.0 | 1.16.0 |
+| librime 版本 | 1.18.0 | 1.16.0 |
 
-Trime 的 librime 1.17.0 比鼠须管的 1.16.0 新，因此 `translator/max_sentences`（长句候选数）可在手机端启用。
+Trime 的 librime 1.18.0 比鼠须管的 1.16.0 新，因此 `translator/max_sentences`（长句候选数）可在手机端启用。

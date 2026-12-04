@@ -22,7 +22,7 @@ STRIP="$NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-strip"
 ARM_ARCH="${ARM_ARCH:-armv8.2-a+dotprod+fp16}"
 
 # 1. 第三方源码（librime、OpenCC 等）是固定提交的子模块，缺了就拉取
-if [[ ! -f "$SRC/app/src/main/jni/librime/deps/glog/CMakeLists.txt" ]]; then
+if [[ ! -f "$SRC/app/src/main/jni/librime/deps/spdlog/CMakeLists.txt" ]]; then
   git -C "$REPO" submodule update --init --recursive --depth 1
 fi
 printf 'sdk.dir=%s\ncmake.dir=%s\n' "$HOME/Library/Android/sdk" "$CMAKE_DIR" > "$SRC/local.properties"
