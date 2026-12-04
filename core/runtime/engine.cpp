@@ -98,6 +98,11 @@ struct Engine::ScoreJob {
     bool abandoned = false;    // 等待方已超时返回
     bool ok = false;
     std::vector<double> scores;
+    bool is_lattice = false;
+    Lattice lattice;
+    uint64_t lex_gen = 0;
+    std::string lattice_snap_key;
+    std::vector<std::string> lattice_texts;
     Clock::time_point t0;      // 调用方开始等待的时刻
     std::vector<char> oov;     // 打分：含词表外字的候选
     // 生成任务
@@ -151,7 +156,7 @@ void Engine::set_config(const EngineConfig & cfg) {
 // 候选生成读哪些文件：base 与 ext；目录里有 extra.dict.yaml（本项目自己的补充词条，由词库包安装脚本放入）就一并读；
 // 再加上词库目录旁边 suzu_addons/ 里的附加词库（App 下载，所有词库包共用）。顺序固定，签名才可比较
 static std::vector<std::string> lexicon_files(const std::string & dir) {
-    std::vector<std::string> files = {dir + "/base.dict.yaml", dir + "/ext.dict.yaml"};
+    std::vector<std::string> files = {dir + "/8105.dict.yaml", dir + "/base.dict.yaml", dir + "/ext.dict.yaml"};
     if (FILE * fx = fopen((dir + "/extra.dict.yaml").c_str(), "rb")) { fclose(fx); files.push_back(dir + "/extra.dict.yaml"); }
     std::error_code ec;
     std::vector<std::string> extra;
@@ -209,6 +214,8 @@ void Engine::set_enabled(bool on) {
     if (!on) {
         vocab_.reset();
         cache_.clear();
+        lattice_snap_cache_.clear();
+        lattice_snap_ctx_.clear();
         last_prepared_.clear();
         clear_prep_track_locked();
         state_ = EngineState::Disabled;
@@ -574,6 +581,94 @@ GenResult Engine::generate(const std::string & context, const std::string & inpu
     return res;
 }
 
+LatticeResult Engine::lattice_decode(const std::string & context, const std::string & input, int beam,
+                                     int max_homophones, double budget_ms) {
+    const Clock::time_point t0 = Clock::now();
+    const Clock::time_point deadline =
+        t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(budget_ms));
+    LatticeResult res;
+    if (beam <= 0 || input.empty()) {
+        res.status = ScoreStatus::NotApplicable;
+        return res;
+    }
+    beam = std::min(beam, 8);
+    if (max_homophones <= 0) max_homophones = 7;
+
+    std::shared_ptr<const Vocab> vocab;
+    std::shared_ptr<const Lexicon> lex;
+    int chars = 30;
+    uint64_t lex_gen = 0;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        last_use_ms_ = now_ms();
+        if (!enabled_) { res.status = ScoreStatus::Disabled; return res; }
+        if (state_ != EngineState::Ready) {
+            request_load_locked();
+            res.status = state_ == EngineState::Loading ? ScoreStatus::Loading : ScoreStatus::NoModel;
+            return res;
+        }
+        vocab = vocab_;
+        lex = lexicon_;
+        lex_gen = lexicon_gen_;
+        chars = cfg_.context_chars;
+    }
+    if (!lex || !vocab) { res.status = ScoreStatus::NoLexicon; return res; }
+
+    TokenSeq ctx = vocab->encode(context);
+    if (chars > 0 && (int)ctx.size() > chars) ctx.erase(ctx.begin(), ctx.end() - chars);
+    ctx.insert(ctx.begin(), kBosToken);
+
+    const std::string snap_key = input + "|" + std::to_string(beam) + "|" + std::to_string(max_homophones);
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (ctx == lattice_snap_ctx_ && lex_gen == lattice_snap_lex_gen_) {
+            auto it = lattice_snap_cache_.find(snap_key);
+            if (it != lattice_snap_cache_.end()) {
+                res.texts = it->second.texts;
+                res.scores = it->second.scores;
+                res.status = ScoreStatus::Ok;
+                res.cache_hit = true;
+                return res;
+            }
+        }
+    }
+
+    // 锁外构词图（词典索引只读）
+    Lattice lattice = lex->build_lattice(input, max_homophones);
+    if (lattice.empty()) { res.status = ScoreStatus::NotApplicable; return res; }
+
+    auto job = std::make_shared<ScoreJob>();
+    job->t0 = t0;
+    job->is_lattice = true;
+    job->ctx = std::move(ctx);
+    job->beam = beam;
+    job->lex_gen = lex_gen;
+    job->lattice_snap_key = snap_key;
+    job->lattice = std::move(lattice);
+    job->vocab = vocab;
+
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (state_ != EngineState::Ready) { res.status = ScoreStatus::Loading; return res; }
+        job->submitted = Clock::now();
+        score_queue_.push_back(job);
+        cv_.notify_all();
+    }
+
+    std::unique_lock<std::mutex> lk(mu_);
+    wait_job(lk, job, deadline, budget_ms);
+    if (!job->done) {
+        job->abandoned = true;
+        res.status = ScoreStatus::Timeout;
+        return res;
+    }
+    if (!job->ok) { res.status = ScoreStatus::Error; return res; }
+    res.texts = std::move(job->lattice_texts);
+    res.scores = std::move(job->scores);
+    res.status = ScoreStatus::Ok;
+    return res;
+}
+
 ScoreGenResult Engine::score_gen(const std::string & context, const std::vector<std::string> & cands,
                                  const std::string & input, int k, ScoreGenMode mode, double budget_ms) {
     const Clock::time_point t0 = Clock::now();
@@ -681,7 +776,7 @@ void Engine::worker_main() {
         }
         if (relex_requested_) {
             relex_requested_ = false;
-            if (state_ == EngineState::Ready && model_ && !cfg_.lexicon_dir.empty() && cfg_.gen_beam > 0) {
+            if (state_ == EngineState::Ready && model_ && !cfg_.lexicon_dir.empty()) {
                 EngineConfig cfg = cfg_;
                 uint64_t gen = loaded_gen_;
                 lk.unlock();
@@ -712,7 +807,8 @@ void Engine::worker_main() {
             stats_.queue_ms.add(ms_between(job->submitted, Clock::now()));
             job->miss_kind = classify_miss_locked(job->ctx, now_ms());   // 按开始这一刻的准备状态归因
             lk.unlock();
-            run_score(job);
+            if (job->is_lattice) run_lattice(job);
+            else run_score(job);
             lk.lock();
             continue;
         }
@@ -812,7 +908,7 @@ void Engine::do_load(const EngineConfig & cfg) {
     stats_.last_load_ms = ms;
     last_use_ms_ = now_ms();
     log_event("model ready in %.0f ms (threads=%d max_candidates=%d)", ms, model_->options().n_threads, cfg.max_candidates);
-    if (mo.gen_beam > 0) start_lexicon_load_locked(cfg, gen);
+    if (!cfg.lexicon_dir.empty()) start_lexicon_load_locked(cfg, gen);
 }
 
 // 候选生成的词典索引：模型就绪之后在单独的线程里读，打分与预解码不必等它；读不到或加载失败只影响生成。
@@ -843,10 +939,15 @@ void Engine::start_lexicon_load_locked(const EngineConfig & cfg, uint64_t gen) {
 void Engine::do_unload(const char * why) {
     bool had = model_ != nullptr;
     model_.reset();
+    lattice_word_cache_.clear();
+    lattice_word_ctx_.clear();
+    lattice_word_lex_gen_ = 0;
     std::lock_guard<std::mutex> lk(mu_);
     vocab_.reset();
     lexicon_.reset();
     cache_.clear();
+    lattice_snap_cache_.clear();
+    lattice_snap_ctx_.clear();
     last_prepared_.clear();
     clear_prep_track_locked();
     fail_queue_locked();
@@ -951,6 +1052,182 @@ void Engine::run_score(const std::shared_ptr<ScoreJob> & job) {
         log_event("slow score compute=%.1f ctx=%.1f(%d tok, hit=%d) cand=%.1f(%d tok, %d decodes) abandoned=%d",
                   ms, st.ctx_ms, st.ctx_tokens, st.ctx_hit ? 1 : 0, st.cand_ms, st.cand_tokens, st.decode_calls,
                   job->abandoned ? 1 : 0);
+}
+
+void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
+    const Clock::time_point t0 = Clock::now();
+    bool ok = false;
+    bool cancelled = false;
+    std::vector<std::string> out_texts;
+    std::vector<double> out_scores;
+    DecodeStats total_st;
+
+    if (model_ && !job->lattice.empty()) {
+        if (job->ctx != lattice_word_ctx_ || job->lex_gen != lattice_word_lex_gen_ ||
+            lattice_word_cache_.size() > 4096) {
+            lattice_word_cache_.clear();
+            lattice_word_ctx_ = job->ctx;
+            lattice_word_lex_gen_ = job->lex_gen;
+        }
+
+        const size_t N = job->lattice.size() - 1;
+        const int beam_w = std::max(1, job->beam);
+        const int max_cands = std::max(1, model_->options().max_candidates);
+        const int max_prefix = std::max(2, std::min(31, model_->n_ctx_train() - 12));
+
+        struct BeamState {
+            TokenSeq tokens;
+            std::string text;
+            double score = 0.0;
+        };
+
+        auto prune = [&](std::vector<BeamState> & vec) {
+            if (vec.empty()) return;
+            std::sort(vec.begin(), vec.end(),
+                      [](const BeamState & a, const BeamState & b) { return a.score > b.score; });
+            std::vector<BeamState> kept;
+            kept.reserve((size_t)beam_w);
+            for (auto & s : vec) {
+                bool dup = false;
+                for (const auto & k : kept) {
+                    if (k.text == s.text) { dup = true; break; }
+                }
+                if (dup) continue;
+                kept.push_back(std::move(s));
+                if ((int)kept.size() >= beam_w) break;
+            }
+            vec.swap(kept);
+        };
+
+        auto make_prefix = [&](const TokenSeq & full) -> TokenSeq {
+            if ((int)full.size() <= max_prefix) return full;
+            TokenSeq p;
+            p.reserve((size_t)max_prefix);
+            p.push_back(kBosToken);
+            p.insert(p.end(), full.end() - (max_prefix - 1), full.end());
+            return p;
+        };
+
+        auto make_word_key = [](const TokenSeq & prefix, const TokenSeq & word) -> std::string {
+            std::string key;
+            key.reserve((prefix.size() + word.size() + 1) * 2);
+            for (Token t : prefix) {
+                key.push_back(static_cast<char>(t & 0xFF));
+                key.push_back(static_cast<char>((t >> 8) & 0xFF));
+            }
+            key.push_back(static_cast<char>(0xFF));
+            key.push_back(static_cast<char>(0xFF));
+            for (Token t : word) {
+                key.push_back(static_cast<char>(t & 0xFF));
+                key.push_back(static_cast<char>((t >> 8) & 0xFF));
+            }
+            return key;
+        };
+
+        std::vector<std::vector<BeamState>> beams(N + 1);
+        beams[0].push_back({job->ctx, "", 0.0});
+        bool failed = false;
+
+        for (size_t pos = 0; pos < N && !failed && !cancelled; pos++) {
+            prune(beams[pos]);
+            if (beams[pos].empty() || job->lattice[pos].empty()) continue;
+
+            // 已被等待方放弃且队列里已有新请求时提前中止，避免把算力浪费在过期按键上
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                if (job->abandoned && !score_queue_.empty()) {
+                    cancelled = true;
+                    break;
+                }
+            }
+
+            for (const auto & st : beams[pos]) {
+                const TokenSeq prefix = make_prefix(st.tokens);
+                for (const auto & span : job->lattice[pos]) {
+                    if (span.words.empty()) continue;
+                    std::vector<double> wscores(span.words.size(), 0.0);
+                    std::vector<size_t> miss_idx;
+                    std::vector<TokenSeq> miss_toks;
+                    std::vector<std::string> miss_keys;
+                    for (size_t i = 0; i < span.words.size(); i++) {
+                        std::string wk = make_word_key(prefix, span.words[i].tokens);
+                        auto it = lattice_word_cache_.find(wk);
+                        if (it != lattice_word_cache_.end()) {
+                            wscores[i] = it->second;
+                        } else {
+                            miss_idx.push_back(i);
+                            miss_toks.push_back(span.words[i].tokens);
+                            miss_keys.push_back(std::move(wk));
+                        }
+                    }
+                    for (size_t off = 0; off < miss_toks.size(); off += (size_t)max_cands) {
+                        const size_t cnt = std::min<size_t>((size_t)max_cands, miss_toks.size() - off);
+                        std::vector<TokenSeq> batch(miss_toks.begin() + (long)off,
+                                                    miss_toks.begin() + (long)(off + cnt));
+                        std::vector<double> sc;
+                        DecodeStats dst;
+                        if (!model_->score(prefix, batch, &sc, &dst) || sc.size() != cnt) {
+                            failed = true;
+                            break;
+                        }
+                        total_st.cand_tokens += dst.cand_tokens;
+                        total_st.decode_calls += dst.decode_calls;
+                        for (size_t j = 0; j < cnt; j++) {
+                            wscores[miss_idx[off + j]] = sc[j];
+                            lattice_word_cache_[miss_keys[off + j]] = sc[j];
+                        }
+                    }
+                    if (failed) break;
+                    auto & dst_beam = beams[span.end];
+                    for (size_t i = 0; i < span.words.size(); i++) {
+                        BeamState nxt;
+                        nxt.tokens = st.tokens;
+                        nxt.tokens.insert(nxt.tokens.end(), span.words[i].tokens.begin(), span.words[i].tokens.end());
+                        nxt.text = st.text + span.words[i].text;
+                        nxt.score = st.score + wscores[i];
+                        dst_beam.push_back(std::move(nxt));
+                    }
+                }
+                if (failed) break;
+            }
+        }
+
+        if (!failed && !cancelled) {
+            prune(beams[N]);
+            if (!beams[N].empty()) {
+                ok = true;
+                for (auto & s : beams[N]) {
+                    out_texts.push_back(std::move(s.text));
+                    out_scores.push_back(s.score);
+                }
+            }
+        }
+    }
+
+    const double ms = ms_between(t0, Clock::now());
+    std::lock_guard<std::mutex> lk(mu_);
+    stats_.cand_tokens += (uint64_t)total_st.cand_tokens;
+    stats_.decode_calls += (uint64_t)total_st.decode_calls;
+    if (ok) {
+        if (job->ctx != lattice_snap_ctx_ || job->lex_gen != lattice_snap_lex_gen_ ||
+            lattice_snap_cache_.size() >= 64) {
+            lattice_snap_cache_.clear();
+            lattice_snap_ctx_ = job->ctx;
+            lattice_snap_lex_gen_ = job->lex_gen;
+        }
+        lattice_snap_cache_[job->lattice_snap_key] = {out_texts, out_scores};
+        job->lattice_texts = std::move(out_texts);
+        job->scores = std::move(out_scores);
+    } else if (cancelled) {
+        stats_.jobs_dropped++;
+    }
+    job->ok = ok;
+    job->done = true;
+    job->done_cv.notify_all();
+    if (ms > 80) {
+        log_event("slow lattice compute=%.1f beam=%d tok=%d decodes=%d cancelled=%d",
+                  ms, job->beam, total_st.cand_tokens, total_st.decode_calls, cancelled ? 1 : 0);
+    }
 }
 
 void Engine::run_prepare(const TokenSeq & ctx) {
