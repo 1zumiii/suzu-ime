@@ -83,7 +83,7 @@ struct EngineConfig {
     std::string vocab_path;
     int n_threads = 4;
     int context_chars = 30;
-    int max_candidates = 11;
+    int max_candidates = 16;
     bool repack = false;
     int poll = 0;                      // 常驻线程池做完一批后自旋等待的程度（0~100）
     int idle_unload_sec = 0;           // 0 = 不自动卸载

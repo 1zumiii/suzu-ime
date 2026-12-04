@@ -261,6 +261,29 @@ int main() {
     CHECK(suzu_session_get_option(session, "ascii_mode", &opt_val) == SUZU_OK);
     CHECK(!opt_val);
 
+    // 跨输入框（不同 session）应沿用全局中英文状态，切到另一个输入框不会跳回旧英文状态
+    SuzuSession * session2 = nullptr;
+    CHECK(suzu_session_create(core, &session2) == SUZU_OK && session2 != nullptr);
+    SuzuHostInfo host2 = host;
+    host2.app_id = "com.example.OtherApp";
+    CHECK(suzu_session_activate(session2, &host2, &snap) == SUZU_OK);
+    CHECK(snap && !snap->ascii_mode);
+    suzu_snapshot_release(snap);
+    CHECK(suzu_session_set_option(session2, "ascii_mode", true, &snap) == SUZU_OK);
+    CHECK(snap && snap->ascii_mode);
+    suzu_snapshot_release(snap);
+    // 回到 session 切回中文，再切到 session2 时应保持中文
+    CHECK(suzu_session_activate(session, &host, &snap) == SUZU_OK);
+    suzu_snapshot_release(snap);
+    CHECK(suzu_session_set_option(session, "ascii_mode", false, &snap) == SUZU_OK);
+    suzu_snapshot_release(snap);
+    CHECK(suzu_session_activate(session2, &host2, &snap) == SUZU_OK);
+    CHECK(snap && !snap->ascii_mode);
+    suzu_snapshot_release(snap);
+    suzu_session_destroy(session2);
+    CHECK(suzu_session_activate(session, &host, &snap) == SUZU_OK);
+    suzu_snapshot_release(snap);
+
     // 1) 基本拼音组字 + 翻页 + 选词上屏
     snap = send_text_keys(session, "nihao");
     CHECK(snap->handled);

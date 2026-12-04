@@ -1,20 +1,10 @@
 # Suzu macOS 独立客户端默认配置（可在 ~/Library/Application Support/Suzu/suzu.custom.yaml 中覆盖）
 config_version: '0.1.0'
 
-app_options:
-  com.apple.Spotlight:
-    ascii_mode: true
-  com.apple.Terminal:
-    ascii_mode: true
-  com.googlecode.iterm2:
-    ascii_mode: true
-  com.mitchellh.ghostty:
-    ascii_mode: true
-  dev.warp.Warp-Stable:
-    ascii_mode: true
-  com.apple.dt.Xcode:
-    ascii_mode: true
-  com.raycast.macos:
-    ascii_mode: true
-  com.runningwithcrayons.Alfred:
-    ascii_mode: true
+# 默认不在切换应用/输入框时自动切换中英文，如需为特定应用指定初始状态可取消注释：
+# app_options:
+#   com.apple.Spotlight:
+#     ascii_mode: true
+#   com.apple.Terminal:
+#     ascii_mode: true
+app_options: {}

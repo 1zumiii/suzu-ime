@@ -38,6 +38,7 @@
 local DEFAULTS = {
     code_pattern = '[a-z]{2,}',
     max_candidates = 10,
+    sentence_max_candidates = 16,   -- 整句候选组参与重排的上限（短词仍用 max_candidates）
     expected_length_weight = 0,
     freq_beta = 1.5,
     pair_gamma = 1.5,
@@ -303,6 +304,8 @@ local function init_config(env)
     if v ~= nil then cfg.gate_margin_short = math.max(0, v) end
     v = sc:get_int("llm_rerank/max_candidates")
     if v then cfg.max_candidates = v end
+    v = sc:get_int("llm_rerank/sentence_max_candidates")
+    if v then cfg.sentence_max_candidates = v end
     v = get_config_number(sc, "llm_rerank/fuzzy_penalty")
     if v ~= nil then cfg.fuzzy_penalty = math.max(0, v) end
     v = sc:get_int("llm_rerank/scan_limit")
@@ -374,10 +377,12 @@ local function get_scores(llm, cands)
 end
 
 -- 打分组大小：llm_rerank/max_candidates，超过核心上限时降到核心上限（_G.llm_cand_cap 由打分时发现，processor 重读配置时清掉）
-local function cand_limit()
+local function cand_limit(is_sentence)
+    local want = cfg.max_candidates
+    if is_sentence and cfg.sentence_max_candidates > want then want = cfg.sentence_max_candidates end
     local cap = _G.llm_cand_cap
-    if cap and cap < cfg.max_candidates then return cap end
-    return cfg.max_candidates
+    if cap and cap < want then return cap end
+    return want
 end
 
 -- yield 包装：capture 非空时把候选收集起来，否则直接 yield
@@ -750,7 +755,7 @@ local function inner(translation, env)
     if _G.ai_rerank_context_get then ctx_text = _G.ai_rerank_context_get() end
     local context = (ctx_text or ""):gsub('%s+', '')
     if rp then rp.c = tail_chars(context, 30) end   -- 模型实际看到的上文（核心只取最后 30 个字）
-    local kmax = cand_limit()
+    local kmax = cand_limit(all[1] and all[1].type == "sentence")
     local cands = {}
     for i, c in ipairs(all) do
         if i > kmax then break end
