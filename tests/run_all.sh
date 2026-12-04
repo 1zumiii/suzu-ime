@@ -72,6 +72,7 @@ lua_tests() {
   run "input_log_test"        "$LUA" lua/input_log_test.lua "$REPO" "$(d ilog)"
   run "replay_test"           "$LUA" lua/replay_test.lua "$REPO" "$B" "$MODEL" "$VOCAB" "$(d replay)"
   run "unified_order_test"    "$LUA" lua/unified_order_test.lua "$REPO" "$(d uorder)"
+  run "rank_rules_test"       "$LUA" lua/rank_rules_test.lua "$REPO"
   run "ab_question_test"      "$LUA" lua/ab_question_test.lua "$REPO"
   run "session_test"          "$LUA" lua/session_test.lua "$REPO" "$(d session)"
   run "filter_test"           "$LUA" lua/filter_test.lua "$REPO" "$UD" "$UD/suzu.gguf"
