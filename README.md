@@ -1,6 +1,9 @@
 # Suzu IME
 
-**让输入法理解语境，而不只是识别拼音。**
+<p align="center">
+  <img src="docs/slogan-dark.svg#gh-dark-mode-only" width="720" alt="让输入法理解语境，而不只是识别拼音。">
+  <img src="docs/slogan-light.svg#gh-light-mode-only" width="720" alt="让输入法理解语境，而不只是识别拼音。">
+</p>
 
 Suzu 是基于 Rime 的本地 AI 拼音输入法，通过语言模型理解输入语境，优化候选词排序、补全简拼，并辅助修正选错的同音词。
 
@@ -14,7 +17,9 @@ Suzu 是基于 Rime 的本地 AI 拼音输入法，通过语言模型理解输�
   <sub>Android 版预览：选错修正、光标换词及 AI 简拼重排。候选栏中的 ◇ 表示模型参与了本次排序。</sub>
 </p>
 
-**[Android 下载](https://github.com/1zumiii/suzu-ime/releases/latest) · [macOS 下载（预览版）](https://github.com/1zumiii/suzu-ime/releases/latest) · [Windows 安装](https://github.com/1zumiii/rime-suzu#安装) · [模型与训练](https://github.com/1zumiii/Suzu)**
+<p align="center">
+  <b><a href="https://github.com/1zumiii/suzu-ime/releases/latest">Android 下载</a> · <a href="https://github.com/1zumiii/suzu-ime/releases/latest">macOS 下载（预览版）</a> · <a href="https://github.com/1zumiii/rime-suzu#安装">Windows 安装</a> · <a href="https://github.com/1zumiii/Suzu">模型与训练</a></b>
+</p>
 
 ## 核心功能
 

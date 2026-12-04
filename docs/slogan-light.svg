@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 120" width="900" height="120" role="img" aria-label="让输入法理解语境，而不只是识别拼音。">
+  <defs>
+    <linearGradient id="suzu-grad-light" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2D1B4E"/>
+      <stop offset="55%" stop-color="#5B3494"/>
+      <stop offset="100%" stop-color="#7E55B4"/>
+    </linearGradient>
+    <linearGradient id="suzu-bar-light" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#6A42A3"/>
+      <stop offset="50%" stop-color="#9A72D2"/>
+      <stop offset="100%" stop-color="#6A42A3"/>
+    </linearGradient>
+  </defs>
+  <text x="450" y="64" text-anchor="middle" fill="url(#suzu-grad-light)"
+        font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif'
+        font-size="34" font-weight="700" letter-spacing="1.5">让输入法理解语境，而不只是识别拼音。</text>
+  <rect x="414" y="88" width="72" height="4" rx="2" fill="url(#suzu-bar-light)"/>
+</svg>
