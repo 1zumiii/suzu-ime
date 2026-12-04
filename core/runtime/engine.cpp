@@ -27,7 +27,7 @@ constexpr double kOovScore = -1e12;   // 低于 Lua 端的有效分下限（-1e9
 namespace {
 
 constexpr double kRetryFailedLoadMs = 30000;   // 同一配置加载失败后，30 秒内不再重试（避免每次按键都去读盘）
-constexpr int kCandidateMaxChars = 12;
+constexpr int kCandidateMaxChars = 32;   // 评分深度：候选最多打分的字数（ime-113：12 改 32，长句 Top-1 提高约 9 个百分点）
 constexpr int kContextSlots = 2;               // 第一阶段与第二阶段的上文各占一条
 constexpr size_t kGenMaxWords = 4000;          // 生成时一次输入最多考虑的词（按词频取前面的），防止极端输入拖慢
 constexpr int kGenMinChars = 2, kGenMaxChars = 3;
