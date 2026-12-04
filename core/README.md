@@ -1,6 +1,6 @@
 # core：推理核心
 
-本目录包含输入法候选重排的推理核心，仅支持 Suzu 模型，并为 Rime 的 Lua 脚本提供 `rime_llm` 模块。macOS 鼠须管与 Windows 小狼毫在进程内加载模块；Android 同文输入法通过守护进程 `rimellmd` 与客户端库 `librime_llm.so` 调用。三端共用同一份推理与调度代码。
+本目录包含输入法候选重排的推理核心，仅支持 Suzu 模型，并为 Rime 的 Lua 脚本提供 `rime_llm` 模块。Suzu for macOS 通过 `input-core` 在进程内使用本核心，鼠须管与 Windows 小狼毫在进程内加载模块。Android 同文输入法通过守护进程 `rimellmd` 与客户端库 `librime_llm.so` 调用。三端共用同一份推理与调度代码。
 
 设计说明见 [docs/design/core-design.md](../docs/design/core-design.md)，测量报告见 [docs/design/core-measurements.md](../docs/design/core-measurements.md)。
 
