@@ -184,6 +184,9 @@ struct RimeSessionState {
     RimeSessionId rime_id = 0;
     bool secure_saved_ai_valid = false;
     bool secure_saved_ai_rerank = true;
+    // 最近一次激活或按键时的宿主应用与安全输入状态；会话被清掉后重建时据此补回选项
+    std::string app_id;
+    bool secure_input = false;
     uint32_t diag_sid = 0;
     int64_t diag_last_key_ms = 0;
     int64_t diag_created_ms = 0;
@@ -281,7 +284,21 @@ void unregister_session_mapping(RimeCoreState * st, RimeSessionId id) {
     st->sessions.erase(id);
 }
 
+void apply_app_options_locked(RimeApi * api, RimeSessionId id, const std::string & app_id);
+void apply_secure_input_locked(RimeApi * api, RimeSessionState * ss, bool secure_input);
+
+// 把全局中英文状态、按应用的选项和安全输入应用到会话（已持有 rime_mu）
+void apply_session_options_locked(RimeCoreState * st, RimeSessionState * ss, RimeApi * api) {
+    const RimeSessionId id = ss->rime_id;
+    if (id == 0) return;
+    if (st->has_global_ascii_mode) api->set_option(id, "ascii_mode", st->global_ascii_mode ? True : False);
+    if (st->has_global_ascii_punct) api->set_option(id, "ascii_punct", st->global_ascii_punct ? True : False);
+    apply_app_options_locked(api, id, ss->app_id);
+    apply_secure_input_locked(api, ss, ss->secure_input);
+}
+
 // 在已持有 st->rime_mu 时调用：确保会话拥有有效的 RimeSessionId。
+// 部署和同步会清掉全部 Rime 会话，这里按需重建，并补回宿主相关的选项。
 RimeSessionId ensure_session_locked(RimeCoreState * st, RimeSessionState * ss) {
     RimeApi * api = rime();
     if (!api) return 0;
@@ -289,14 +306,18 @@ RimeSessionId ensure_session_locked(RimeCoreState * st, RimeSessionState * ss) {
     if (ss->rime_id != 0 && api->find_session(ss->rime_id)) {
         return ss->rime_id;
     }
+    const bool recreated = ss->rime_id != 0 || !ss->app_id.empty();
     if (ss->rime_id != 0) {
         unregister_session_mapping(st, ss->rime_id);
         ss->rime_id = 0;
     }
+    // 旧会话保存的 AI 开关已随会话失效，新会话从方案默认值开始
+    ss->secure_saved_ai_valid = false;
     RimeSessionId id = api->create_session();
     if (id != 0) {
         ss->rime_id = id;
         register_session_mapping(st, id, ss->owner);
+        if (recreated) apply_session_options_locked(st, ss, api);
     }
     return id;
 }
@@ -722,6 +743,9 @@ SuzuStatus rime_core_deploy(RimeCoreState * state, bool full_check) {
         return SUZU_E_NOT_READY;
     }
     state->deploy_state.store(SUZU_DEPLOY_RUNNING, std::memory_order_release);
+    // 部署会关闭各会话共用的词典文件，留下的会话只剩用户词库可查（鼠须管、小狼毫同样在部署前清掉会话）。
+    // 会话在下次按键时由 ensure_session_locked 重建。
+    api->cleanup_all_sessions();
     if (RIME_API_AVAILABLE(api, deploy_config_file)) {
         api->deploy_config_file("suzu.yaml", "config_version");
     }
@@ -828,18 +852,11 @@ SnapshotData rime_session_activate(RimeCoreState * core_state, RimeSessionState 
                                    int32_t ctx_source, const std::string & ctx_text) {
     ctxlink_bind_session(owner, app_id, secure_input, ctx_source, ctx_text, /*mark_fg_change=*/true);
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
+    session_state->app_id = app_id;
+    session_state->secure_input = secure_input;
     RimeSessionId id = ensure_session_locked(core_state, session_state);
     RimeApi * api = rime();
-    if (id != 0 && api) {
-        if (core_state->has_global_ascii_mode) {
-            api->set_option(id, "ascii_mode", core_state->global_ascii_mode ? True : False);
-        }
-        if (core_state->has_global_ascii_punct) {
-            api->set_option(id, "ascii_punct", core_state->global_ascii_punct ? True : False);
-        }
-        apply_app_options_locked(api, id, app_id);
-        apply_secure_input_locked(api, session_state, secure_input);
-    }
+    if (id != 0 && api) apply_session_options_locked(core_state, session_state, api);
     return capture_snapshot_locked(api, id, /*handled=*/false);
 }
 
@@ -863,6 +880,8 @@ SnapshotData rime_session_process_key(RimeCoreState * core_state, RimeSessionSta
                                       int32_t modifiers) {
     ctxlink_bind_session(owner, app_id, secure_input, ctx_source, ctx_text, /*mark_fg_change=*/false);
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
+    session_state->app_id = app_id;
+    session_state->secure_input = secure_input;
     RimeSessionId id = ensure_session_locked(core_state, session_state);
     RimeApi * api = rime();
     if (!api || id == 0) {
@@ -887,6 +906,8 @@ SuzuStatus rime_session_command(RimeCoreState * core_state, RimeSessionState * s
                                 SnapshotData & out_data) {
     ctxlink_bind_session(owner, app_id, secure_input, ctx_source, ctx_text, /*mark_fg_change=*/false);
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
+    session_state->app_id = app_id;
+    session_state->secure_input = secure_input;
     RimeSessionId id = ensure_session_locked(core_state, session_state);
     RimeApi * api = rime();
     if (!api || id == 0) {

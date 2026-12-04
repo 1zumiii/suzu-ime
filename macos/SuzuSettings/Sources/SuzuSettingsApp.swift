@@ -1117,8 +1117,7 @@ private func runSelfCheck(dirPath: String) -> Int32 {
             fputs("emoji roundtrip mismatch\n", stderr)
             return 1
         }
-        SettingsBridge.notifyDeploy()
-        AppearanceSettings.notifyChanged()
+        // 自检只读写临时目录，不发部署和外观通知：通知是全局的，会让正在运行的输入法重新部署
         print("SuzuSettings self-check passed: \(fields.count) fields, wrote \(yamlPath), appearance.json & emoji_custom.txt")
         return 0
     } catch {

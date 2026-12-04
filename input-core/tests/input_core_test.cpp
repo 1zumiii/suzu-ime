@@ -389,6 +389,40 @@ int main() {
     snap = send_text_keys(session, "ctxprobe");
     CHECK(snap && snap->candidate_count >= 1 && std::strcmp(snap->candidates[0].text, "OK:nil:nil") == 0);
     suzu_snapshot_release(snap);
+    CHECK(suzu_session_command(session, SUZU_CMD_CLEAR_COMPOSITION, 0, &snap) == SUZU_OK);
+    suzu_snapshot_release(snap);
+
+    // 重新部署后，部署前就存在的会话照常出词：librime 部署时会关闭各会话共用的词典文件，
+    // 核心须在部署前清掉全部会话，按键时自动重建并补回按应用的选项（否则只剩用户词库里的词）
+    {
+        SuzuSession * term = nullptr;
+        CHECK(suzu_session_create(core, &term) == SUZU_OK);
+        SuzuHostInfo term_host;
+        SUZU_STRUCT_INIT(SuzuHostInfo, term_host);
+        term_host.app_id = "com.apple.Terminal";
+        CHECK(suzu_session_activate(term, &term_host, &snap) == SUZU_OK);
+        CHECK(snap && snap->ascii_mode);
+        suzu_snapshot_release(snap);
+        CHECK(suzu_session_activate(session, &host, &snap) == SUZU_OK);
+        suzu_snapshot_release(snap);
+
+        CHECK(suzu_core_deploy(core, true) == SUZU_OK);
+        wait_deploy_done(core);
+        CHECK(suzu_core_deploy_state(core) == SUZU_DEPLOY_IDLE);
+
+        snap = send_text_keys(session, "nihao");
+        CHECK(snap && snap->candidate_count == 3);
+        CHECK(snap && snap->candidate_count >= 1 && std::strcmp(snap->candidates[0].text, "你好") == 0);
+        suzu_snapshot_release(snap);
+        CHECK(suzu_session_command(session, SUZU_CMD_CLEAR_COMPOSITION, 0, &snap) == SUZU_OK);
+        suzu_snapshot_release(snap);
+
+        // 重建后的会话仍按宿主应用的选项（Terminal 默认英文）
+        CHECK(suzu_session_process_key(term, 'a', 0, &snap) == SUZU_OK);
+        CHECK(snap && snap->ascii_mode);
+        suzu_snapshot_release(snap);
+        suzu_session_destroy(term);
+    }
 
     suzu_session_destroy(session);
     suzu_core_destroy(core);
