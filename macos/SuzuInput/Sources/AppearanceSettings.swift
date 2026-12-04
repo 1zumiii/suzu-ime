@@ -13,22 +13,34 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
 
     // 配色（#RRGGBB）
     var panelBackgroundHex: String = "#FFFFFF"
-    var highlightBackgroundHex: String = "#00B175"
+    var highlightBackgroundHex: String = "#7E55B4"
     var textColorHex: String = "#424242"
     var highlightTextColorHex: String = "#FFFFFF"
     var labelColorHex: String = "#7A7A7A"
     var commentColorHex: String = "#999999"
 
     // 尺寸与布局
-    var cornerRadius: Double = 5
-    var itemHeight: Double = 24
+    var cornerRadius: Double = 7
+    var itemHeight: Double = 25
     var itemPaddingX: Double = 12
-    var itemSpacing: Double = 2
-    var panelPaddingX: Double = 4
-    var panelPaddingY: Double = 2
-    var showPagination: Bool = false
+    var itemSpacing: Double = 3
+    var panelPaddingX: Double = 5
+    var panelPaddingY: Double = 3
+    var showPagination: Bool = true
 
-    static let wechatDefault = AppearanceSettings()
+    static let suzuDefault = AppearanceSettings()
+
+    static let wechatDefault: AppearanceSettings = {
+        var s = AppearanceSettings()
+        s.highlightBackgroundHex = "#00B175"
+        s.cornerRadius = 5
+        s.itemHeight = 24
+        s.itemSpacing = 2
+        s.panelPaddingX = 4
+        s.panelPaddingY = 2
+        s.showPagination = false
+        return s
+    }()
 
     static let lightMinimal: AppearanceSettings = {
         var s = AppearanceSettings()
@@ -67,7 +79,7 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         let url = fileURL(in: userDataDir)
         guard let data = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode(AppearanceSettings.self, from: data) else {
-            return .wechatDefault
+            return .suzuDefault
         }
         return decoded.clamped()
     }

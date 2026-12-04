@@ -344,6 +344,7 @@ private struct AppearanceView: View {
             Form {
                 Section("预设配色") {
                     HStack(spacing: 8) {
+                        Button("Suzu 默认") { store.applyPreset(.suzuDefault) }
                         Button("微信键盘") { store.applyPreset(.wechatDefault) }
                         Button("浅色极简") { store.applyPreset(.lightMinimal) }
                         Button("深色极简") { store.applyPreset(.darkMinimal) }
