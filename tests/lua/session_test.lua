@@ -148,5 +148,51 @@ local envc = mk_env(ctx1, "c", {})
 check("方案 c 没有配置：用默认值 10，不沿用上一个方案的", run(envc) == 10, tostring(log.scored))
 check("测试脚本拿到的是当前方案的配置表", _G.ai_rerank_cfg.max_candidates == 10)
 
+-- ---------- 四、桌面端重建同方案会话时重新读取模型选择 ----------
+package.loaded["ai_rerank_processor"] = nil
+package.loaded["rime_llm"] = nil
+local model_paths = {}
+package.preload["rime_llm"] = function()
+  return { set_model = function(weights, vocab) model_paths = { weights, vocab } end }
+end
+local desktop = require("ai_rerank_processor")
+local function write(path, value)
+  local file = assert(io.open(path, "wb"))
+  file:write(value)
+  file:close()
+end
+local function init_desktop()
+  local env = mk_env(mk_ctx(), "mac")
+  desktop.init(env)
+  desktop.fini(env)
+end
+local root = tmp .. "/.suzu-models"
+local id = "PG200-" .. string.rep("a", 40)
+local installed = root .. "/" .. id
+assert(os.execute("mkdir -p '" .. installed .. "'"))
+write(tmp .. "/suzu.gguf", "GGUF")
+write(tmp .. "/suzu.vocab.txt", "词\n")
+init_desktop()
+check("无模型选择文件时使用原有权重与词表",
+      model_paths[1] == tmp .. "/suzu.gguf" and model_paths[2] == tmp .. "/suzu.vocab.txt")
+write(root .. "/selection", id .. "\n")
+init_desktop()
+check("模型缺少文件时不加载", model_paths[1] == "" and model_paths[2] == "")
+write(installed .. "/suzu.gguf", "GGUF")
+write(installed .. "/suzu.vocab.txt", "词\n")
+write(root .. "/selection", "legacy\n")
+init_desktop()
+write(root .. "/selection", id .. "\n")
+init_desktop()
+check("同方案的新会话切换到同一目录下的权重与词表",
+      model_paths[1] == installed .. "/suzu.gguf" and model_paths[2] == installed .. "/suzu.vocab.txt")
+write(root .. "/selection", "disabled\n")
+init_desktop()
+check("停用模型时同时清空权重与词表路径", model_paths[1] == "" and model_paths[2] == "")
+write(root .. "/selection", "legacy\n")
+init_desktop()
+check("恢复原有模型时重新使用原有权重与词表",
+      model_paths[1] == tmp .. "/suzu.gguf" and model_paths[2] == tmp .. "/suzu.vocab.txt")
+
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)

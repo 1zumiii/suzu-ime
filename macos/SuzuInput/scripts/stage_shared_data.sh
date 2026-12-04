@@ -61,7 +61,7 @@ if [[ -f "$RIME_CONFIG_DIR/rime_ice.custom.yaml" ]]; then
 fi
 
 # 改写 rime_ice.schema.yaml 顶部的 __patch 顺序：
-#   suzu_rime_ice -> suzu_pack -> rime_ice.custom -> suzu_settings
+#   suzu_rime_ice -> suzu_pack -> rime_ice.custom -> suzu_settings -> suzu_grammar
 awk '
   BEGIN { in_patch = 0; replaced = 0 }
   /^__patch:/ && !replaced {
@@ -70,6 +70,7 @@ awk '
     print "  - suzu_pack:/patch?"
     print "  - rime_ice.custom:/patch?"
     print "  - suzu_settings:/patch?"
+    print "  - suzu_grammar:/patch?"
     in_patch = 1
     replaced = 1
     next

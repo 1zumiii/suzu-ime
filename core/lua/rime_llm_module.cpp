@@ -228,10 +228,24 @@ int l_newindex(lua_State * L) {
     return 0;
 }
 
+int l_set_model(lua_State * L) {
+    const char * model = luaL_checkstring(L, 1);
+    const char * vocab = luaL_checkstring(L, 2);
+    auto config = engine().config();
+    config.model_path = model;
+    config.vocab_path = vocab;
+    engine().set_config(config);
+    return 0;
+}
+
+// librime-lua 的主 Lua 状态。会话清掉后，脚本里的 Memory 等对象要等 Lua 回收才会关闭用户词库。
+lua_State * g_main_state = nullptr;
+
 // 模块表被回收（Lua 状态关闭、或 package.loaded 被清掉后的重新初始化）
 int l_gc(lua_State *) {
     if (--g_open_count <= 0) {
         g_open_count = 0;
+        g_main_state = nullptr;
         engine().shutdown();
     }
     return 0;
@@ -239,10 +253,20 @@ int l_gc(lua_State *) {
 
 }  // namespace
 
+// 同步用户数据前调用（调用方已持有 Rime 锁，Lua 不会并发运行）：回收已关闭会话留下的脚本对象，
+// 让它们持有的用户词库句柄关闭，否则同步时打不开 LevelDB。
+SUZU_EXPORT void suzu_lua_collect_garbage() {
+    if (g_main_state) lua_gc(g_main_state, LUA_GCCOLLECT, 0);
+}
+
 SUZU_EXPORT int luaopen_rime_llm(lua_State * L) {
     g_open_count++;
+    lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_MAINTHREAD);
+    g_main_state = lua_tothread(L, -1);
+    lua_pop(L, 1);
     lua_newtable(L);
     static const sl::Fn fns[] = {
+        {"set_model", l_set_model},
         {"score", l_score}, {"generate", l_generate}, {"lattice", l_lattice}, {"score_gen", l_score_gen}, {"get_scores", l_get_scores}, {"word_freq", l_word_freq}, {"prepare", l_prepare}, {"is_ready", l_is_ready},
         {"status", l_status}, {"touch", l_touch}, {"now_ms", sl::l_now_ms}, {"sleep_ms", sl::l_sleep_ms},
         {"match_code", sl::l_match_code}, {"llm_context", l_llm_context}, {"kick_context", l_kick_context},

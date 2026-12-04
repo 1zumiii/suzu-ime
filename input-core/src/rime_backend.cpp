@@ -27,6 +27,9 @@
 
 #if defined(SUZU_HAS_AI)
 #include "runtime/engine.h"
+
+// core/lua/rime_llm_module.cpp，与本文件编进同一个库。
+extern "C" void suzu_lua_collect_garbage();
 #endif
 
 // SuzuCore 的部分字段需要从这里读取；定义在 core_internal.h 中共享
@@ -254,7 +257,7 @@ void on_rime_notification(void * context_object, RimeSessionId session_id, const
 }
 
 RimeTraits make_traits(const SuzuCore * core, const std::string & log_dir) {
-    static const char * kModulesWithLua[] = {"default", "deployer", "lua", nullptr};
+    static const char * kModules[] = {"default", "deployer", "lua", "octagram", nullptr};
     RIME_STRUCT(RimeTraits, traits);
     traits.shared_data_dir = core->shared_data_dir.c_str();
     traits.user_data_dir = core->user_data_dir.c_str();
@@ -265,7 +268,7 @@ RimeTraits make_traits(const SuzuCore * core, const std::string & log_dir) {
     traits.distribution_version =
         core->distribution_version.empty() ? SUZU_CORE_VERSION_STRING : core->distribution_version.c_str();
     if (RimeApi * api = rime(); api && RIME_API_AVAILABLE(api, find_module) && api->find_module("lua") != nullptr) {
-        traits.modules = kModulesWithLua;
+        traits.modules = kModules;
     }
     traits.min_log_level = 1;  // WARNING
     traits.log_dir = log_dir.c_str();
@@ -767,6 +770,11 @@ SuzuStatus rime_core_sync_user_data(RimeCoreState * state) {
 
     std::lock_guard<std::mutex> lock(state->rime_mu);
     if (api->is_maintenance_mode()) return SUZU_E_NOT_READY;
+    // 会话清掉后，Lua 脚本（如 search.lua 的 Memory）仍持有用户词库，要先回收，同步才能打开 LevelDB。
+    api->cleanup_all_sessions();
+#if defined(SUZU_HAS_AI)
+    suzu_lua_collect_garbage();
+#endif
     return api->sync_user_data() ? SUZU_OK : SUZU_E_INTERNAL;
 }
 

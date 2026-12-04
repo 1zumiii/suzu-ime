@@ -22,10 +22,11 @@ set(SUZU_RIME_LIB_DIR "${SUZU_RIME_DIR}/lib" CACHE INTERNAL "")
 if(APPLE)
   set(_rime_lib "${SUZU_RIME_LIB_DIR}/librime.1.dylib")
   set(_rime_lua_lib "${SUZU_RIME_LIB_DIR}/rime-plugins/librime-lua.dylib")
+  set(_rime_octagram_lib "${SUZU_RIME_LIB_DIR}/rime-plugins/librime-octagram.dylib")
 else()
   message(FATAL_ERROR "目前只配置了 macOS 的 librime 发布包。Windows 在客户端开工时补上")
 endif()
-foreach(_f IN ITEMS "${_rime_lib}" "${_rime_lua_lib}")
+foreach(_f IN ITEMS "${_rime_lib}" "${_rime_lua_lib}" "${_rime_octagram_lib}")
   if(NOT EXISTS "${_f}")
     message(FATAL_ERROR "librime 发布包不完整，缺少 ${_f}")
   endif()
@@ -42,4 +43,9 @@ set_target_properties(suzu::librime PROPERTIES
 add_library(suzu::librime_lua SHARED IMPORTED GLOBAL)
 set_target_properties(suzu::librime_lua PROPERTIES
   IMPORTED_LOCATION "${_rime_lua_lib}"
+  INTERFACE_LINK_LIBRARIES suzu::librime)
+
+add_library(suzu::librime_octagram SHARED IMPORTED GLOBAL)
+set_target_properties(suzu::librime_octagram PROPERTIES
+  IMPORTED_LOCATION "${_rime_octagram_lib}"
   INTERFACE_LINK_LIBRARIES suzu::librime)
