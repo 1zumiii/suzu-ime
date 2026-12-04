@@ -21,8 +21,8 @@ Suzu 独立客户端的跨平台输入核心。平台前端（macOS 的 IMK，�
 
 | 依赖 | 版本 | 位置 |
 |---|---|---|
-| librime | 1.17.0（`33e7814`），与 Android 端一致，支持多条整句候选 | `~/Dev/ime-deps/librime-1.17.0/dist` |
-| librime-lua | `68f9c36`，内嵌 Lua 5.4.8，随 librime 发布包提供 | 同上，`lib/rime-plugins/` |
+| librime | 1.18.0（`1c0a468`），与 Android 端一致，支持多条整句候选 | `~/Dev/ime-deps/librime-1.18.0/dist` |
+| librime-lua | 发布包构建时取的 master，按日期应为 `6da5d6c`，内嵌 Lua 5.4.8，随 librime 发布包提供 | 同上，`lib/rime-plugins/` |
 | llama.cpp、Lua 头文件 | 与 `core/` 相同 | 见 `core/cmake/deps.cmake` |
 
 依赖根目录默认取环境变量 `IME_DEPS`，其次 `~/Dev/ime-deps`。librime 用脚本下载官方发布包并校验 sha256：

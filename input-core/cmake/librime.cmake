@@ -1,16 +1,16 @@
-# 固定版本的 librime 与 librime-lua（rime/librime 1.17.0 的 macOS 发布包，提交 33e7814，
-# 内含 hchunhui/librime-lua ec52e48）。1.17.0 起支持 translator/max_sentences（多条整句候选），
-# 与 Android 端 Trime 的 librime 版本一致。
+# 固定版本的 librime 与 librime-lua（rime/librime 1.18.0 的 macOS 发布包，提交 1c0a468，
+# 内含构建当天的 hchunhui/librime-lua master，按日期应为 6da5d6c）。1.17.0 起支持 translator/max_sentences（多条整句候选）。
+# 与 Android 端 Trime 的 librime 版本一致。1.18.0 改了词库索引格式，旧版编出的 prism.bin 须重新部署。
 # 取包：input-core/scripts/fetch_librime.sh
 #
 # 导出两个导入目标：suzu::librime、suzu::librime_lua，以及变量 SUZU_RIME_LIB_DIR（打包时复制动态库用）。
 
 if(DEFINED ENV{IME_DEPS})
-  set(_suzu_rime_default "$ENV{IME_DEPS}/librime-1.17.0/dist")
+  set(_suzu_rime_default "$ENV{IME_DEPS}/librime-1.18.0/dist")
 else()
-  set(_suzu_rime_default "$ENV{HOME}/Dev/ime-deps/librime-1.17.0/dist")
+  set(_suzu_rime_default "$ENV{HOME}/Dev/ime-deps/librime-1.18.0/dist")
 endif()
-set(SUZU_RIME_DIR "${_suzu_rime_default}" CACHE PATH "librime 1.17.0 发布包的 dist 目录")
+set(SUZU_RIME_DIR "${_suzu_rime_default}" CACHE PATH "librime 1.18.0 发布包的 dist 目录")
 
 if(NOT EXISTS "${SUZU_RIME_DIR}/include/rime_api.h")
   message(FATAL_ERROR "找不到 librime：${SUZU_RIME_DIR}\n"
