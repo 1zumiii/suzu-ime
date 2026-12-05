@@ -1,0 +1,120 @@
+// r      候选在打分组内的 Rime 原名次（最近使用提升之前），1 起
+// s      模型分；λ 为 0 时不参与。模型在用而某候选无效分（如含词表外字）时，总分为 −∞
+// dw     词在词典里的权重（词频）；单字、四字以上等不在索引里的取 dw_unknown
+// λ      不用模型时为 0；随上文汉字数线性增长，lam_ctx_full 个汉字时达到 lam_max。
+//        上文不足 2 个汉字时，候选不少于 nc_min_chars 个字取 lam_max，否则为 0；输入只有 1～2 个字母时再乘 lam_short
+// 首位门控（top_gate）：模型把首位换成别的词时，新首位的模型分要比不用模型时的首位高出门槛以上才换。
+// 有上文且候选不超过 short_chars 个字时改用 short_gate。关 AI 等价于 λ = 0。
+#include "logic/rank_unified.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+#include "logic/utf8.h"
+
+namespace suzu::logic {
+
+namespace {
+constexpr double kNegInf = -std::numeric_limits<double>::infinity();
+}
+
+const std::vector<std::string> & UnifiedParams::names() {
+    static const std::vector<std::string> n = {"alpha", "beta", "dw_unknown", "mu", "fb", "pg", "cg", "fp",
+                                               "lam_max", "lam_ctx_full", "lam_short", "top_gate", "short_chars",
+                                               "short_gate", "nc_min_chars", "stick"};
+    return n;
+}
+
+bool UnifiedParams::set(const std::string & k, double v) {
+    double * t = nullptr;
+    if (k == "alpha") t = &alpha; else if (k == "beta") t = &beta; else if (k == "dw_unknown") t = &dw_unknown;
+    else if (k == "mu") t = &mu; else if (k == "fb") t = &fb; else if (k == "pg") t = &pg; else if (k == "cg") t = &cg;
+    else if (k == "fp") t = &fp; else if (k == "lam_max") t = &lam_max; else if (k == "lam_ctx_full") t = &lam_ctx_full;
+    else if (k == "lam_short") t = &lam_short; else if (k == "top_gate") t = &top_gate;
+    else if (k == "short_chars") t = &short_chars; else if (k == "short_gate") t = &short_gate;
+    else if (k == "nc_min_chars") t = &nc_min_chars; else if (k == "stick") t = &stick;
+    if (!t) return false;
+    *t = v;
+    return true;
+}
+
+int unified_chars(const std::string & t) {
+    int n = utf8_len(t);
+    return n < 0 ? static_cast<int>(t.size()) : n;
+}
+
+int unified_han_count(const std::string & t) { return han_count(t); }
+
+double unified_lam(const UnifiedParams & p, int ctx_chars, int input_len, bool use_model, int cand_chars) {
+    if (!use_model) return 0;
+    double l;
+    if (ctx_chars < 2) {
+        const double need = p.nc_min_chars;
+        if (cand_chars < 0 || need <= 0 || cand_chars < need) return 0;
+        l = p.lam_max;
+    } else {
+        l = p.lam_max * std::min(1.0, (ctx_chars - 1) / std::max(1.0, p.lam_ctx_full - 1));
+    }
+    if (input_len <= 2) l = l * p.lam_short;
+    return l;
+}
+
+double unified_score(const Feat & f, const UnifiedParams & p, double lam, double smax) {
+    if (f.wd) return kNegInf;
+    double t = -p.alpha * std::log(static_cast<double>(f.r));
+    if (p.beta != 0) t = t + p.beta * std::log(1 + (f.dw ? *f.dw : p.dw_unknown));
+    if (lam > 0) {
+        if (!f.s) return kNegInf;
+        t = t + lam * (*f.s - smax);
+    }
+    t = t + p.fb * std::log(1 + f.fq) + p.pg * std::log(1 + f.pr) + p.cg * std::log(1 + f.ch) + p.mu * f.rec;
+    if (f.fz) t = t - p.fp;
+    if (f.stk) t = t + p.stick;
+    return t;
+}
+
+Ordered unified_order(const std::vector<Feat> & feats, const UnifiedParams & p, double lam) {
+    double smax = kNegInf;
+    for (const auto & f : feats) if (f.s && *f.s > smax) smax = *f.s;
+    std::vector<std::pair<int, double>> arr;
+    arr.reserve(feats.size());
+    for (size_t i = 0; i < feats.size(); i++) arr.emplace_back(static_cast<int>(i), unified_score(feats[i], p, lam, smax));
+    // Lua 的 table.sort 不稳定；比较函数在总分与原名次都相同时无先后。这里用稳定排序，
+    // 打分组内原名次各不相同，结果与 Lua 一致
+    std::stable_sort(arr.begin(), arr.end(), [&](const auto & a, const auto & b) {
+        if (a.second != b.second) return a.second > b.second;
+        return feats[a.first].r < feats[b.first].r;
+    });
+    Ordered o;
+    for (auto & [i, t] : arr) { o.idx.push_back(i); o.total.push_back(t); }
+    return o;
+}
+
+double unified_gate_for(const UnifiedParams & p, int ctx_chars, int cand_chars) {
+    if (ctx_chars >= 2 && cand_chars >= 0 && cand_chars <= p.short_chars) return p.short_gate;
+    return p.top_gate;
+}
+
+bool unified_gate_top(std::vector<int> & order, int base, const std::vector<Feat> & feats, const UnifiedParams & p,
+                      double lam, double gate) {
+    if (gate < 0) gate = p.top_gate;
+    if (lam <= 0 || gate <= 0 || order.empty() || order[0] == base) return false;
+    const auto & s1 = feats[order[0]].s;
+    const auto & s0 = feats[base].s;
+    if (s1 && s0 && *s1 - *s0 >= gate) return false;
+    for (size_t i = 1; i < order.size(); i++) {
+        if (order[i] == base) {
+            order.erase(order.begin() + i);
+            order.insert(order.begin(), base);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool unified_stage2_wins(const UnifiedParams & p, double lam, std::optional<double> s_n, std::optional<double> s_x) {
+    return lam > 0 && s_n && s_x && lam * (*s_x - *s_n) > p.alpha * std::log(2.0);
+}
+
+}  // namespace suzu::logic
