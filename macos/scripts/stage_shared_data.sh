@@ -87,6 +87,12 @@ mv "$STAGE_TMP/rime_ice.schema.yaml.new" "$STAGE_TMP/rime_ice.schema.yaml"
 
 # 3. 覆盖本仓库 rime/lua/ 最新 Suzu AI Lua 组件
 mkdir -p "$STAGE_TMP/lua"
+for legacy in "$REPO_ROOT/rime/lua-legacy/"*.lua; do
+  name="${legacy##*/}"
+  if [[ ! -f "$REPO_ROOT/rime/lua/$name" ]]; then
+    rm -f "$STAGE_TMP/lua/$name"
+  fi
+done
 cp -p "$REPO_ROOT/rime/lua/"*.lua "$STAGE_TMP/lua/"
 
 # 4. 只读复制白霜/雾凇简体词库

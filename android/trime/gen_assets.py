@@ -131,9 +131,16 @@ def make_suzu(src, shared, schema_label):
 
 def overlay_lua(repo, shared):
     src = os.path.join(repo, "rime", "lua")
+    dest = os.path.join(shared, "lua")
+    legacy = os.path.join(repo, "rime", "lua-legacy")
+    for name in os.listdir(legacy):
+        if name.endswith(".lua") and not os.path.isfile(os.path.join(src, name)):
+            old = os.path.join(dest, name)
+            if os.path.isfile(old):
+                os.remove(old)
     for name in sorted(os.listdir(src)):
         if name.endswith(".lua"):
-            shutil.copy2(os.path.join(src, name), os.path.join(shared, "lua", name))
+            shutil.copy2(os.path.join(src, name), os.path.join(dest, name))
 
 
 def build_pack(src, pack, dest):

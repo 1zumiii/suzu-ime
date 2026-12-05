@@ -14,9 +14,9 @@ local function filter(translation, env)
         return
     end
     local nat = {}
-    local it = translation:iter()
+    local it, source = translation:iter()
     local out, tail = f:run(function()
-        local c = it()
+        local c = it(source)
         if not c then return nil end
         nat[#nat + 1] = c
         return c.text, c.type, c.comment, c.preedit, c.start, c._end, c.quality
