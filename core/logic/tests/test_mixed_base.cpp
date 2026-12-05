@@ -1,0 +1,87 @@
+// 小写中英混输的比较基线：词图纯中文分认不出 Rime 能容错的拼写时，取实际中文首选的模型分
+#include "test_util.h"
+
+#include <map>
+#include <memory>
+
+#include "fakes.h"
+#include "logic/rerank_filter.h"
+#include "logic/shared.h"
+
+using namespace suzu::logic;
+
+namespace {
+
+Cand sent(const std::string & text, size_t end) {
+    Cand c;
+    c.text = text;
+    c.start = 0;
+    c.end = end;
+    c.type = "sentence";
+    return c;
+}
+
+// 跑一次过滤器，返回输出的候选文字
+std::vector<std::string> run(const std::string & input, const std::vector<Cand> & native,
+                             const std::map<std::string, double> & scores, const std::string & mixed_text,
+                             double mixed_score, double plain, bool use_base) {
+    t::FakeHost host;
+    host.ud = "/nonexistent/suzu-mixed-base";
+    host.cfg.v["translator/dictionary"] = "suzu";
+    if (!use_base) host.cfg.v["llm_rerank/mixed_lower_base"] = "false";
+    host.sid = use_base ? "mixed_base_on" : "mixed_base_off";   // 过滤器配置按方案缓存，两种配置用不同的方案名
+    host.in = input;
+    host.opts["ai_rerank"] = true;
+    t::FakeBackend ai;
+    ai.score_of = [&](const std::string & s) -> std::optional<double> {
+        auto it = scores.find(s);
+        if (it == scores.end()) return std::nullopt;
+        return it->second;
+    };
+    MixedOutcome m;
+    m.ok = true;
+    m.paths.push_back({mixed_text, mixed_score});
+    m.plain = plain;
+    ai.mix = m;
+    shared().filter_cache.reset();
+    shared().cand_cap.reset();
+    auto st = std::make_unique<SessionState>();
+    st->history = {"今天天气不错"};
+    std::vector<Cand> cands = native;
+    for (size_t i = 0; i < cands.size(); i++) cands[i].src = static_cast<int>(i);
+    RerankFilter filter(host, *st, &ai);
+    size_t k = 0;
+    auto head = filter.begin([&]() -> std::optional<Cand> {
+        if (k >= cands.size()) return std::nullopt;
+        return cands[k++];
+    });
+    std::vector<std::string> out;
+    for (auto & c : head) out.push_back(c.text);    return out;
+}
+
+bool has(const std::vector<std::string> & v, const std::string & s) {
+    for (auto & x : v) if (x == s) return true;
+    return false;
+}
+
+}  // namespace
+
+TCASE("mixed_lower_base") {
+    // dianzhondian：词图认不出 zhon，纯中文分很差（-40）；实际首选“典中典”模型分 -20，混输路径 -25
+    const std::vector<Cand> zh = {sent("典中典", 12), sent("店中店", 12)};
+    const std::map<std::string, double> zs = {{"典中典", -20}, {"店中店", -22}};
+    auto oldb = run("dianzhondian", zh, zs, "点赞hon点", -25, -40, false);
+    CHECK(!oldb.empty() && oldb[0] == "点赞 hon 点");   // 旧基线：分差 15，置顶
+    auto newb = run("dianzhondian", zh, zs, "点赞hon点", -25, -40, true);    CHECK(!newb.empty() && newb[0] == "典中典");
+    CHECK(!has(newb, "点赞 hon 点"));                    // 新基线：分差 -5，不显示
+
+    // 真正夹英文的：中文首选本身分低（-27），混输 -18，分差 9 ≥ 置顶门槛 8
+    const std::vector<Cand> en = {sent("今天的特色太过了", 18), sent("今天的", 9)};
+    const std::map<std::string, double> es = {{"今天的特色太过了", -27}, {"今天的", -12}};
+    auto pos = run("jintiandetestguole", en, es, "今天的test过了", -18, -30, true);
+    CHECK(!pos.empty() && pos[0] == "今天的 test 过了");
+
+    // 分差在展示与置顶门槛之间（1 ≤ 3 < 8）：放第二位
+    auto mid = run("jintiandetestguole", en, es, "今天的test过了", -24, -30, true);
+    CHECK(mid.size() >= 2 && mid[0] == "今天的特色太过了" && mid[1] == "今天的 test 过了");
+}
