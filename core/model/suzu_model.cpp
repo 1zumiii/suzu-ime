@@ -40,7 +40,7 @@ double log_prob(const float * logits, Token target, float m, double lse) {
 // 简单的批次封装：llama_batch 需要成对释放
 struct Batch {
     llama_batch b;
-    explicit Batch(int n) : b(llama_batch_init(n, 0, 1)) { b.n_tokens = 0; }
+    explicit Batch(int n, int n_seq = 1) : b(llama_batch_init(n, 0, n_seq)) { b.n_tokens = 0; }
     ~Batch() { llama_batch_free(b); }
     void add(Token tok, int pos, int seq, bool logits) {
         int i = b.n_tokens++;
@@ -48,6 +48,15 @@ struct Batch {
         b.pos[i] = pos;
         b.n_seq_id[i] = 1;
         b.seq_id[i][0] = seq;
+        b.logits[i] = logits ? 1 : 0;
+    }
+    // 一个字同时属于多条序列（共享存储下只写一份 KV），seqs 不超过构造时的 n_seq
+    void add(Token tok, int pos, const std::vector<int> & seqs, bool logits) {
+        int i = b.n_tokens++;
+        b.token[i] = tok;
+        b.pos[i] = pos;
+        b.n_seq_id[i] = (int)seqs.size();
+        for (size_t k = 0; k < seqs.size(); k++) b.seq_id[i][k] = seqs[k];
         b.logits[i] = logits ? 1 : 0;
     }
 };
@@ -424,7 +433,7 @@ bool SuzuModel::score_groups_chunk(const std::vector<ScoreGroup> & groups, size_
     // 1. 解析前文：每条前文落到一个上文槽或前文池条目上，缺的字合成一次解码
     std::vector<const ContextSlot *> slot_of(g1 - g0, nullptr);
     std::vector<char> busy(pool_seqs_.size(), 0);   // 本轮用到的池条目（作结果或作来源）不能被覆盖
-    struct Ext { int entry; const TokenSeq * tokens; size_t keep; };
+    struct Ext { int entry; const TokenSeq * tokens; size_t keep; int src_seq; };
     std::vector<Ext> exts;
     auto find_exact = [&](const TokenSeq & p) -> const ContextSlot * {
         for (size_t i = 0; i < pool_seqs_.size(); i++)
@@ -481,22 +490,76 @@ bool SuzuModel::score_groups_chunk(const std::vector<ScoreGroup> & groups, size_
         dst.valid = false;
         dst.tokens = *pl.p;
         dst.last_use = tick_;
-        exts.push_back({best, pl.p, pl.keep});
+        exts.push_back({best, pl.p, pl.keep, pl.src ? pl.src->seq : -1});
     }
-    if (!exts.empty()) {
-        auto t0 = std::chrono::steady_clock::now();
-        int n = 0;
-        for (auto & e : exts) n += (int)(e.tokens->size() - e.keep);
-        Batch batch(n);
+    // 每组的前文：完全命中的上文槽或池条目，或本轮新解码的第 k 条（ext_of）
+    std::vector<int> ext_of(g1 - g0, -1);
+    for (size_t g = g0; g < g1; g++) {
+        if (slot_of[g - g0]) continue;
+        for (size_t k = 0; k < exts.size(); k++)
+            if (*exts[k].tokens == *groups[g].prefix) { ext_of[g - g0] = (int)k; break; }
+        if (ext_of[g - g0] < 0) return false;
+        slot_of[g - g0] = &pool_seqs_[(size_t)exts[(size_t)ext_of[g - g0]].entry];
+    }
+
+    // 2. 各组的词建前缀树。第一次解码同时算前文的新增字和各组词的第一层：新增字除了写进池条目，
+    //    也写进以它为前文的候选序列（候选序列先从来源复制公共前缀），候选的第一个字排在新增字之后。
+    //    这样每个位置少一次串行解码。之后各组按层合批
+    struct GroupTree { PrefixTree tree; std::vector<double> lp; int ctx_len; };
+    std::vector<GroupTree> trees;
+    trees.reserve(g1 - g0);
+    for (size_t g = g0; g < g1; g++) {
+        const int ctx_len = (int)groups[g].prefix->size();
+        const int max_chars = std::min(opt_.candidate_max_chars, n_ctx_train_ - ctx_len);
+        trees.push_back({PrefixTree(*groups[g].words, max_chars, true), {}, ctx_len});
+        trees.back().lp.assign(trees.back().tree.nodes().size(), 0.0);
+    }
+    struct Pending { size_t g; int node; int seq; int idx; };
+    std::vector<Pending> frontier;
+    auto open_first_layer = [&]() -> bool {
+        for (size_t g = g0; g < g1; g++) {
+            const auto & nodes = trees[g - g0].tree.nodes();
+            const int k = ext_of[g - g0];
+            for (int ch : nodes[0].children) {
+                if (nodes[ch].children.empty()) continue;
+                int q = acquire_seq();
+                if (q < 0) return false;
+                if (k >= 0) {
+                    const Ext & e = exts[(size_t)k];
+                    if (e.keep > 0) llama_memory_seq_cp(mem, e.src_seq, q, 0, (llama_pos)e.keep);
+                } else {
+                    llama_memory_seq_cp(mem, slot_of[g - g0]->seq, q, -1, -1);
+                }
+                frontier.push_back({g - g0, ch, q, -1});
+            }
+        }
+        return true;
+    };
+    auto t0 = std::chrono::steady_clock::now();
+    int n_ext = 0;
+    for (auto & e : exts) n_ext += (int)(e.tokens->size() - e.keep);
+    if (!open_first_layer()) return false;
+    bool have_logits = false;
+    if (n_ext > 0 || !frontier.empty()) {
+        std::vector<std::vector<int>> ext_seqs(exts.size());
+        for (size_t k = 0; k < exts.size(); k++) ext_seqs[k].push_back(pool_seqs_[(size_t)exts[k].entry].seq);
+        for (auto & p : frontier) if (ext_of[p.g] >= 0) ext_seqs[(size_t)ext_of[p.g]].push_back(p.seq);
+        size_t n_seq = 1;
+        for (auto & v : ext_seqs) n_seq = std::max(n_seq, v.size());
+        Batch batch(n_ext + (int)frontier.size(), (int)n_seq);
         std::vector<int> last(exts.size());
         for (size_t k = 0; k < exts.size(); k++) {
             const auto & e = exts[k];
-            const int seq = pool_seqs_[(size_t)e.entry].seq;
-            for (size_t j = e.keep; j < e.tokens->size(); j++) batch.add((*e.tokens)[j], (int)j, seq, j + 1 == e.tokens->size());
+            for (size_t j = e.keep; j < e.tokens->size(); j++) batch.add((*e.tokens)[j], (int)j, ext_seqs[k], j + 1 == e.tokens->size());
             last[k] = batch.b.n_tokens - 1;
         }
+        for (auto & p : frontier) {
+            const auto & nd = trees[p.g].tree.nodes()[(size_t)p.node];
+            p.idx = batch.b.n_tokens;
+            batch.add(nd.token, trees[p.g].ctx_len + nd.depth - 1, p.seq, true);
+        }
         int rc = decode(ctx_, batch.b);
-        if (st) { st->ctx_ms += ms_since(t0); st->ctx_tokens += n; st->decode_calls++; }
+        if (st) { st->ctx_ms += ms_since(t0); st->ctx_tokens += n_ext; st->cand_tokens += (int)frontier.size(); st->decode_calls++; }
         if (rc != 0) return false;
         for (size_t k = 0; k < exts.size(); k++) {
             const float * lg = llama_get_logits_ith(ctx_, last[k]);
@@ -505,56 +568,39 @@ bool SuzuModel::score_groups_chunk(const std::vector<ScoreGroup> & groups, size_
             dst.logits.assign(lg, lg + n_vocab_);
             dst.valid = true;
         }
-        for (size_t g = g0; g < g1; g++) {
-            if (slot_of[g - g0]) continue;
-            for (auto & e : exts)
-                if (*e.tokens == *groups[g].prefix) { slot_of[g - g0] = &pool_seqs_[(size_t)e.entry]; break; }
-            if (!slot_of[g - g0]) return false;
-        }
+        have_logits = !frontier.empty();
     }
-
-    // 2. 各组的词建前缀树，第 1 个字用前文末位的 logits，之后所有组按层合成批次
-    struct GroupTree { PrefixTree tree; std::vector<double> lp; int ctx_len; };
-    std::vector<GroupTree> trees;
-    trees.reserve(g1 - g0);
-    struct Pending { size_t g; int node; int seq; };
-    std::vector<Pending> frontier;
+    // 第 1 个字：用前文末位的 logits
     for (size_t g = g0; g < g1; g++) {
         const ContextSlot & s = *slot_of[g - g0];
-        const int ctx_len = (int)groups[g].prefix->size();
-        const int max_chars = std::min(opt_.candidate_max_chars, n_ctx_train_ - ctx_len);
-        trees.push_back({PrefixTree(*groups[g].words, max_chars, true), {}, ctx_len});
-        auto & gt = trees.back();
+        auto & gt = trees[g - g0];
         const auto & nodes = gt.tree.nodes();
-        gt.lp.assign(nodes.size(), 0.0);
         float m; double lse;
         log_normalizer(s.logits.data(), n_vocab_, &m, &lse);
-        for (int ch : nodes[0].children) {
-            gt.lp[ch] = log_prob(s.logits.data(), nodes[ch].token, m, lse);
-            if (nodes[ch].children.empty()) continue;
-            int q = acquire_seq();
-            if (q < 0) return false;
-            llama_memory_seq_cp(mem, s.seq, q, -1, -1);
-            frontier.push_back({g - g0, ch, q});
-        }
+        for (int ch : nodes[0].children) gt.lp[ch] = log_prob(s.logits.data(), nodes[ch].token, m, lse);
     }
     auto t1 = std::chrono::steady_clock::now();
     bool ok = true;
     while (ok && !frontier.empty()) {
-        Batch batch((int)frontier.size());
-        for (auto & p : frontier) {
-            const auto & nd = trees[p.g].tree.nodes()[(size_t)p.node];
-            batch.add(nd.token, trees[p.g].ctx_len + nd.depth - 1, p.seq, true);
+        if (!have_logits) {
+            Batch batch((int)frontier.size());
+            for (size_t k = 0; k < frontier.size(); k++) {
+                auto & p = frontier[k];
+                const auto & nd = trees[p.g].tree.nodes()[(size_t)p.node];
+                p.idx = (int)k;
+                batch.add(nd.token, trees[p.g].ctx_len + nd.depth - 1, p.seq, true);
+            }
+            int rc = decode(ctx_, batch.b);
+            if (st) { st->decode_calls++; st->cand_tokens += (int)frontier.size(); }
+            if (rc != 0) { ok = false; break; }
         }
-        int rc = decode(ctx_, batch.b);
-        if (st) { st->decode_calls++; st->cand_tokens += (int)frontier.size(); }
-        if (rc != 0) { ok = false; break; }
+        have_logits = false;
         std::vector<Pending> next;
         for (size_t k = 0; k < frontier.size() && ok; k++) {
             const Pending & p = frontier[k];
             auto & gt = trees[p.g];
             const auto & nodes = gt.tree.nodes();
-            const float * lg = llama_get_logits_ith(ctx_, (int)k);
+            const float * lg = llama_get_logits_ith(ctx_, p.idx);
             if (!lg) { ok = false; break; }
             float m; double lse;
             log_normalizer(lg, n_vocab_, &m, &lse);
@@ -562,11 +608,11 @@ bool SuzuModel::score_groups_chunk(const std::vector<ScoreGroup> & groups, size_
             for (int ch : nodes[(size_t)p.node].children) {
                 gt.lp[ch] = gt.lp[p.node] + log_prob(lg, nodes[ch].token, m, lse);
                 if (nodes[ch].children.empty()) continue;
-                if (!seq_taken) { next.push_back({p.g, ch, p.seq}); seq_taken = true; continue; }
+                if (!seq_taken) { next.push_back({p.g, ch, p.seq, -1}); seq_taken = true; continue; }
                 int q = acquire_seq();
                 if (q < 0) { ok = false; break; }
                 llama_memory_seq_cp(mem, p.seq, q, -1, -1);
-                next.push_back({p.g, ch, q});
+                next.push_back({p.g, ch, q, -1});
             }
             if (!seq_taken) release_seq(p.seq);
         }
