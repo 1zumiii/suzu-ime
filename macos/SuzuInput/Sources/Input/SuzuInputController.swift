@@ -28,6 +28,8 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
     private var applying = false
     private let swapper = CursorSwapper()
     private var caretObserver: CaretObserver?
+    /// 编辑计数：上屏、替换和会改文字的按键各加一，供 CaretObserver 区分光标移动的来源
+    private var editSerial: UInt64 = 0
 
     override func activateServer(_ sender: Any!) {
         super.activateServer(sender)
@@ -78,7 +80,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         // 光标换词的候选正列着：数字键替换，Esc 收起，其他键收起后照常处理
         if let offer = swapper.offer, event.type == .keyDown {
             if let i = CursorSwapper.digitIndex(event), i < offer.options.count {
-                caretObserver?.mute(for: 0.5)
+                editSerial &+= 1
                 swapper.choose(i, client: client)
                 SuzuApp.panel.hide()
                 return true
@@ -95,6 +97,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
             if !handled, inline.marked == nil { scheduleSwap(client) }
             return handled
         }
+        if event.type == .keyDown, !CursorSwapper.movesCaret(event) { editSerial &+= 1 }
         let rimeKeys = keys.translate(event)
         guard !rimeKeys.isEmpty else {
             if event.type == .keyDown { reader?.invalidate() }
@@ -113,6 +116,10 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
             }
         }
         if event.type == .keyDown, !anyHandled { reader?.invalidate() }
+        if CursorSwapper.movesCaret(event) {
+            Logger(subsystem: "izumiii.suzu.inputmethod.Suzu", category: "cursor-swap")
+                .info("arrow key: handled \(anyHandled) composing \(self.snapshot?.composing == true)")
+        }
         if !anyHandled, CursorSwapper.movesCaret(event), snapshot?.composing != true { scheduleSwap(client) }
         return anyHandled
     }
@@ -389,8 +396,11 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
                 active.updatePrivacy()
             }
         }
+        Logger(subsystem: "izumiii.suzu.inputmethod.Suzu", category: "cursor-swap")
+            .info("startReader: cursor swap enabled \(SuzuApp.cursorSwapEnabled)")
         if SuzuApp.cursorSwapEnabled {
-            caretObserver = CaretObserver(pid: frontmost.processIdentifier) { [weak self] caret in
+            caretObserver = CaretObserver(pid: frontmost.processIdentifier,
+                                          editSerial: { [weak self] in self?.editSerial ?? 0 }) { [weak self] caret in
                 guard let self, SuzuApp.active === self, self.activation == current else { return }
                 self.caretMoved(to: caret)
             }
@@ -451,6 +461,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
             candidates = next.candidateCount > 0 ? CandidatePage(next) : nil
         }
         snapshot = next
+        if next.commitText != nil { editSerial &+= 1 }
         reader?.setComposing(next.composing)
         let composition = InlineComposition(text: next.preedit, caret: next.caret,
                                             selectedStart: next.selectedStart, selectedEnd: next.selectedEnd)
@@ -480,13 +491,21 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
 
     /// 辅助功能通知：用户移动了光标（鼠标点击不会送到输入法，靠它发现）
     fileprivate func caretMoved(to caret: Int) {
-        guard !secure, snapshot?.composing != true, let host else { return }
+        guard !secure, snapshot?.composing != true, let host else {
+            Logger(subsystem: "izumiii.suzu.inputmethod.Suzu", category: "cursor-swap")
+                .info("caretMoved ignored: secure \(self.secure) composing \(self.snapshot?.composing == true) host \(self.host != nil)")
+            return
+        }
         if swapper.offer?.caret == caret || swapper.pendingCaret == caret { return }
         scheduleSwap(host)
     }
 
     private func scheduleSwap(_ client: IMKTextInput) {
-        guard !secure, SuzuApp.active === self else { return }
+        guard !secure, SuzuApp.active === self else {
+            Logger(subsystem: "izumiii.suzu.inputmethod.Suzu", category: "cursor-swap")
+                .info("scheduleSwap ignored: secure \(self.secure) active \(SuzuApp.active === self)")
+            return
+        }
         swapper.schedule(client: client, focused: caretObserver?.focused) { [weak self] offer in
             guard let self, SuzuApp.active === self, !self.secure, self.snapshot?.composing != true,
                   let host = self.host else { self?.swapper.cancel(); return }
@@ -495,7 +514,12 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
     }
 
     private func showSwap(_ offer: CursorSwapper.Offer, on client: IMKTextInput) {
-        let rect = client.firstRect(forCharacterRange: NSRange(location: offer.caret, length: 0), actualRange: nil)
+        // 按整行的行高矩形定位，候选窗放在这一行下面，不挡住正在看的字
+        var rect = NSRect.zero
+        _ = client.attributes(forCharacterIndex: offer.caret, lineHeightRectangle: &rect)
+        if rect.height < 1 {
+            rect = client.firstRect(forCharacterRange: NSRange(location: offer.caret, length: 1), actualRange: nil)
+        }
         guard PanelPlacement.screenIndex(for: rect, frames: NSScreen.screens.map(\.frame)) != nil else {
             swapper.cancel()
             return
@@ -504,7 +528,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         SuzuApp.panel.show(page: swapper.page(offer), message: nil, anchor: rect,
                            hostLevel: Int(client.windowLevel())) { [weak self] action in
             guard let self, case .select(let index) = action, let host = self.host else { return }
-            self.caretObserver?.mute(for: 0.5)
+            self.editSerial &+= 1
             self.swapper.choose(index, client: host)
             SuzuApp.panel.hide()
         }

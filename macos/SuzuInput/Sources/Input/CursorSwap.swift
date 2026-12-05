@@ -6,19 +6,21 @@ import os
 private let swapLog = Logger(subsystem: "izumiii.suzu.inputmethod.Suzu", category: "cursor-swap")
 
 /// 监听宿主的光标移动（事件驱动，不轮询）：AXObserver 订阅焦点变化与当前输入框的选区变化。
-/// 选区变成一个光标、位置变了且文字总长没变时，认为是用户点击或用方向键移动了光标（打字会改变总长）。
-/// 回调在主线程上。宿主不发这些通知时什么也不做。
+/// 选区通知的来源按编辑计数区分（与 Android 用“是不是输入法自己的编辑”区分相同）：输入法每次上屏、替换，
+/// 用户每按一个会改文字的键，计数加一。通知到来时计数变过，是编辑带动的光标移动，不算；计数没变而光标位置变了，
+/// 才是用户点击移动了光标。不用文字总长判断：有的宿主报的总长随光标变化。回调在主线程上。宿主不发这些通知时什么也不做。
 @MainActor
 final class CaretObserver {
     private let app: AXUIElement
     private let observer: AXObserver
     private let moved: (Int) -> Void
+    private let editSerial: () -> UInt64
     private(set) var focused: AXUIElement?
     private var lastCaret: Int?
     private var lastCount: Int?
-    private var muteUntil: TimeInterval = 0
+    private var seenEdits: UInt64 = 0
 
-    init?(pid: pid_t, moved: @escaping (Int) -> Void) {
+    init?(pid: pid_t, editSerial: @escaping () -> UInt64, moved: @escaping (Int) -> Void) {
         guard AXIsProcessTrusted() else { return nil }
         var created: AXObserver?
         let callback: AXObserverCallback = { _, element, notification, refcon in
@@ -28,13 +30,20 @@ final class CaretObserver {
             let name = notification as String
             MainActor.assumeIsolated { me.handle(el, name) }
         }
-        guard AXObserverCreate(pid, callback, &created) == .success, let created else { return nil }
+        let status = AXObserverCreate(pid, callback, &created)
+        guard status == .success, let created else {
+            swapLog.info("observer: create failed \(status.rawValue)")
+            return nil
+        }
         app = AXUIElementCreateApplication(pid)
         observer = created
         self.moved = moved
+        self.editSerial = editSerial
+        seenEdits = editSerial()
         AXUIElementSetMessagingTimeout(app, 0.05)
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
-        AXObserverAddNotification(observer, app, kAXFocusedUIElementChangedNotification as CFString, refcon)
+        let added = AXObserverAddNotification(observer, app, kAXFocusedUIElementChangedNotification as CFString, refcon)
+        swapLog.info("observer: started, focus notification \(added.rawValue)")
         watchFocused()
     }
 
@@ -49,11 +58,6 @@ final class CaretObserver {
         focused = nil
     }
 
-    /// 输入法自己改了文字（替换）后短时间内不当作用户移动光标
-    func mute(for seconds: TimeInterval) {
-        muteUntil = ProcessInfo.processInfo.systemUptime + seconds
-    }
-
     private func watchFocused() {
         if let focused {
             AXObserverRemoveNotification(observer, focused, kAXSelectedTextChangedNotification as CFString)
@@ -62,17 +66,24 @@ final class CaretObserver {
         lastCaret = nil
         lastCount = nil
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &value) == .success,
-              let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return }
+        let fs = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &value)
+        guard fs == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
+            swapLog.info("observer: no focused element \(fs.rawValue)")
+            return
+        }
         let element = value as! AXUIElement
         AXUIElementSetMessagingTimeout(element, 0.05)
         var subrole: CFTypeRef?
         AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole)
         guard subrole as? String != kAXSecureTextFieldSubrole as String else { return }
-        guard AXObserverAddNotification(observer, element, kAXSelectedTextChangedNotification as CFString, refcon)
-            == .success else { return }
+        let st = AXObserverAddNotification(observer, element, kAXSelectedTextChangedNotification as CFString, refcon)
+        guard st == .success else {
+            swapLog.info("observer: selection notification refused \(st.rawValue)")
+            return
+        }
         focused = element
         (lastCaret, lastCount) = Self.caret(of: element)
+        swapLog.info("observer: watching field, caret \(self.lastCaret ?? -1) count \(self.lastCount ?? -1)")
     }
 
     private func handle(_ element: AXUIElement, _ name: String) {
@@ -82,9 +93,12 @@ final class CaretObserver {
         }
         guard name == kAXSelectedTextChangedNotification as String, let focused, CFEqual(element, focused) else { return }
         let (caret, count) = Self.caret(of: focused)
+        let edits = editSerial()
+        let byEdit = edits != seenEdits
+        seenEdits = edits
+        swapLog.info("observer: selection changed caret \(caret ?? -1) (was \(self.lastCaret ?? -1)) by edit \(byEdit)")
         defer { (lastCaret, lastCount) = (caret, count) }
-        guard let caret, let count, let lastCaret, let lastCount, caret != lastCaret, count == lastCount,
-              ProcessInfo.processInfo.systemUptime >= muteUntil, !IsSecureEventInputEnabled() else { return }
+        guard !byEdit, let caret, let lastCaret, caret != lastCaret, !IsSecureEventInputEnabled() else { return }
         moved(caret)
     }
 
@@ -152,13 +166,20 @@ final class CursorSwapper {
     /// 稍等宿主更新选区，再读光标附近的文字去查；查到可列的候选时回调 show
     func schedule(client: IMKTextInput, focused: AXUIElement?, show: @escaping @MainActor (Offer) -> Void) {
         cancel()
-        guard SuzuApp.cursorSwapEnabled, let core = SuzuApp.core else { return }
+        guard SuzuApp.cursorSwapEnabled, let core = SuzuApp.core else {
+            swapLog.info("schedule: disabled or no core")
+            return
+        }
+        swapLog.info("schedule")
         let current = token
         nonisolated(unsafe) let host = client
         nonisolated(unsafe) let element = focused
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(Self.delayMs))
-            guard let self, self.token == current else { return }
+            guard let self, self.token == current else {
+                swapLog.info("schedule: superseded before read")
+                return
+            }
             guard let read = Self.read(host: host, element: element) else { return }
             self.pendingCaret = read.caret
             var before = read.before, after = read.after
