@@ -1,0 +1,171 @@
+import AppKit
+import SwiftUI
+
+enum SettingsSection: String, CaseIterable, Identifiable {
+    case appearance = "外观"
+    case aiAndRanking = "AI 与排序"
+    case models = "模型"
+    case emojiMapping = "候选映射"
+    case migration = "迁移"
+    case status = "状态与诊断"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .appearance: return String(localized: "外观")
+        case .aiAndRanking: return String(localized: "AI 与排序")
+        case .models: return String(localized: "模型")
+        case .emojiMapping: return String(localized: "候选映射")
+        case .migration: return String(localized: "迁移")
+        case .status: return String(localized: "状态与诊断")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .appearance: return "paintbrush"
+        case .aiAndRanking: return "sparkles"
+        case .models: return "cpu"
+        case .emojiMapping: return "text.badge.plus"
+        case .migration: return "arrow.right.doc.on.clipboard"
+        case .status: return "stethoscope"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .appearance: return String(localized: "调整候选栏的字体、颜色和间距。改动即时生效。")
+        case .aiAndRanking: return String(localized: "调整候选排序和生成参数。保存后重新部署。")
+        case .models: return String(localized: "管理本地 AI 排序模型和 Rime 语法模型。")
+        case .emojiMapping: return String(localized: "为常用拼音或词语添加自定义候选。")
+        case .migration: return String(localized: "从鼠须管导入用户词库、个人习惯和模型。")
+        case .status: return String(localized: "查看数据、部署和 AI 熔断状态。")
+        }
+    }
+}
+
+@MainActor
+
+struct SettingsRootView: View {
+    @ObservedObject var store: SettingsStore
+    @StateObject private var models: ModelStore
+    @AppStorage("didDismissSetupGuide") private var didDismissSetupGuide = false
+    @State private var selection: SettingsSection? = .appearance
+    @State private var showGuide = false
+    @State private var didCheckGuide = false
+
+    init(store: SettingsStore) {
+        self.store = store
+        _models = StateObject(wrappedValue: ModelStore(userDataDir: store.userDataDir, rimeDir: store.rimeDir))
+    }
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $selection) {
+                Section("输入体验") {
+                    sidebarRow(.appearance)
+                    sidebarRow(.emojiMapping)
+                }
+                Section("本地 AI") {
+                    sidebarRow(.aiAndRanking)
+                    sidebarRow(.models)
+                }
+                Section("维护") {
+                    sidebarRow(.migration)
+                    sidebarRow(.status)
+                }
+            }
+            .listStyle(.sidebar)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    Divider()
+                    Button {
+                        showGuide = true
+                    } label: {
+                        Label("使用引导", systemImage: "questionmark.circle")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .padding(12)
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 165, ideal: 184, max: 224)
+        } detail: {
+            let section = selection ?? .appearance
+            VStack(spacing: 0) {
+                pageHeader(section)
+                Divider()
+                Group {
+                    switch section {
+                    case .appearance:
+                        AppearanceView(store: store)
+                    case .aiAndRanking:
+                        ParametersView(store: store)
+                    case .models:
+                        ModelSettingsView(store: models)
+                    case .emojiMapping:
+                        EmojiMappingView(store: store)
+                    case .migration:
+                        MigrationView(store: store)
+                    case .status:
+                        StatusView(store: store, showGuide: { showGuide = true })
+                    }
+                }
+                .frame(maxWidth: 840, maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(NoInitialFocus(trigger: section))
+        }
+        .frame(minWidth: 720, minHeight: 520)
+        .onAppear {
+            guard !didCheckGuide else { return }
+            didCheckGuide = true
+            showGuide = !didDismissSetupGuide
+        }
+        .sheet(isPresented: $showGuide, onDismiss: { didDismissSetupGuide = true }) {
+            SetupGuideView(models: models, finish: { showGuide = false }) {
+                selection = .models
+                showGuide = false
+            }
+        }
+    }
+
+    private func sidebarRow(_ section: SettingsSection) -> some View {
+        Label(section.title, systemImage: section.symbol)
+            .padding(.vertical, 3)
+            .tag(section)
+    }
+
+    private func pageHeader(_ section: SettingsSection) -> some View {
+        HStack(spacing: 12) {
+            SettingsSymbol(name: section.symbol)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(section.title)
+                    .font(.title2.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(section.subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            if section == .aiAndRanking {
+                Button("管理模型") { selection = .models }
+            } else if section == .appearance {
+                Menu {
+                    Button("复制外观参数 JSON") { store.copyAppearanceJSON() }
+                } label: {
+                    Label("外观操作", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                }
+                .fixedSize()
+                .help("外观操作")
+            }
+        }
+        .frame(maxWidth: 840)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 16)
+    }
+}
+
+/// 窗口打开或切换页面时，AppKit 会把焦点放进第一个输入框。这里把焦点清掉，用户点了输入框才进入编辑。

@@ -1,6 +1,6 @@
 // glyph_scan.swift — 找出本机字体画不出的字，写成鼠须管用户目录的 glyph_missing.txt（rime/lua/glyph_guard.lua 读取）。
 // 含这些字的候选不再显示（否则会显示成方框或问号）。升级 macOS 或装了新字体后重跑一次；install_llm.sh 会自动运行。
-// 用法：swift macos/glyph_scan.swift [输出文件]   默认 ~/Library/Rime/glyph_missing.txt
+// 用法：swift macos/squirrel/glyph_scan.swift [输出文件]   默认 ~/Library/Rime/glyph_missing.txt
 // 判断方法：从 PingFang SC 出发让 CoreText 选回退字体，回退到 LastResort 或取不到字形的算画不出。
 // 扫描范围与 Android 的 GlyphScan.kt 一致：符号与表情、CJK 基本区与扩展区、兼容汉字。
 import Foundation

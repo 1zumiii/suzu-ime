@@ -2,7 +2,7 @@
 # Suzu macOS 客户端发布签名、Hardened Runtime、公证装订与 .pkg 打包脚本。
 #
 # 用法：
-#   macos/SuzuInput/scripts/package_release.sh [--local | --release] [--scope user|system] [--notarize]
+#   macos/scripts/package_release.sh [--local | --release] [--scope user|system] [--notarize]
 #
 # 环境变量：
 #   SUZU_BUILD_APP          源 Suzu.app 路径（默认 tmp/build-macos/Suzu.app）
@@ -14,8 +14,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
-ENTITLEMENTS="$REPO_ROOT/macos/SuzuInput/Resources/Suzu.entitlements"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+ENTITLEMENTS="$REPO_ROOT/macos/Shared/Resources/Suzu.entitlements"
 
 MODE="local"
 SCOPE="user"

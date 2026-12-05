@@ -121,7 +121,7 @@ tests/run_all.sh core/build <suzu.gguf> <suzu.vocab.txt>
 ```bash
 cmake -G Ninja -S core -B core/build
 cmake --build core/build --target rime_llm
-macos/install_llm.sh core/build/rime_llm.so <suzu.gguf> <suzu.vocab.txt>
+macos/squirrel/install_llm.sh core/build/rime_llm.so <suzu.gguf> <suzu.vocab.txt>
 ```
 
 指令集基线固定为 M1（`armv8.4-a+dotprod+fp16`），不用 `-mcpu=native`，这样在新芯片上编出的模块也能在 M1 上运行。在 M1 Pro 上与 `-mcpu=native` 对比，延迟没有差别。
@@ -161,7 +161,7 @@ cmake --build build_android --target rimellmd rime_llm_client
 
 1. 用发布配置构建（`SUZU_TEST_HOOKS` 保持 OFF）。
 2. 在 Linux 或 macOS 上跑 `tests/run_all.sh`，结果须为 `ALL OK`，其中留出集首选一致率不低于 99.9%（基准基于 Suzu-2.4，使用其他权重时跳过该项）。
-3. macOS：`macos/install_llm.sh` 安装后重启鼠须管，用 `status()` 确认 `"state":"ready"`。
+3. macOS：`macos/squirrel/install_llm.sh` 安装后重启鼠须管，用 `status()` 确认 `"state":"ready"`。
 4. Android：`android/trime/build_apk.sh` 出包并安装，点 AI 徽标启动守护进程，长按徽标确认在线；`ai_status.json` 的 `engine` 与 `client` 两个对象记录新核心的统计。
 5. Windows：按上一节构建并实测。
 6. 配置仓库 rime-suzu 用 `tools/sync_core.sh` 同步 `rime/lua/`。

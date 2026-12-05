@@ -1,6 +1,6 @@
 # macOS
 
-Suzu for macOS 是基于 macOS 原生输入法框架开发的独立输入法，内置 Rime 输入方案、本地推理核心及设置应用，无需安装鼠须管。目前处于预览阶段。源码在 [SuzuInput/](SuzuInput/CMakeLists.txt)（输入法）和 [SuzuSettings/](SuzuSettings/)（设置应用），输入核心见 [input-core/README.md](../input-core/README.md)。
+Suzu for macOS 是基于 macOS 原生输入法框架开发的独立输入法，内置 Rime 输入方案、本地推理核心及设置应用，无需安装鼠须管。目前处于预览阶段。源码结构见下方“目录结构”，输入核心见 [input-core/README.md](../input-core/README.md)。
 
 ## 安装
 
@@ -17,13 +17,25 @@ Suzu for macOS 是基于 macOS 原生输入法框架开发的独立输入法，�
 依赖的 librime、llama.cpp 等的准备方法见 [input-core/README.md](../input-core/README.md)。在仓库根目录执行：
 
 ```bash
-cmake -G Ninja -S macos/SuzuInput -B tmp/build-macos
+cmake -G Ninja -S macos -B tmp/build-macos
 cmake --build tmp/build-macos
 ctest --test-dir tmp/build-macos          # 前端与设置应用的自检
-macos/SuzuInput/scripts/install_dev.sh    # 签名后装到 ~/Library/Input Methods，并切换一次输入源
+macos/scripts/install_dev.sh              # 签名后装到 ~/Library/Input Methods，并切换一次输入源
 ```
 
-`install_dev.sh` 优先使用本机的“Suzu Local Dev Signing”证书签名。签名身份不变，辅助功能授权在重装后仍然有效。打安装包用 `macos/SuzuInput/scripts/package_release.sh --local --scope system`，产物在 `tmp/release-macos`。
+`install_dev.sh` 优先使用本机的“Suzu Local Dev Signing”证书签名。签名身份不变，辅助功能授权在重装后仍然有效。打安装包用 `macos/scripts/package_release.sh --local --scope system`，产物在 `tmp/release-macos`。
+
+## 目录结构
+
+| 路径 | 内容 |
+|---|---|
+| `CMakeLists.txt` | 顶层工程，构建 Suzu.app、内嵌的 SuzuSettings.app 和前端检查 |
+| `SuzuInput/` | 输入法 Suzu.app。`Sources/App` 是入口和辅助功能状态上报，`Sources/Core` 是 C ABI 的 Swift 封装，`Sources/Input` 是 IMK 控制器、键码转换、行内组字和宿主上文读取，`Sources/UI` 是候选窗 |
+| `SuzuSettings/` | 设置应用。`Sources/App` 是入口和无窗口自检，`Sources/Bridge` 封装 `suzu_settings_*`，`Sources/Settings` 是各设置页，`Sources/Models`、`Sources/Migration`、`Sources/Setup` 分别是模型管理、鼠须管迁移和首次使用引导 |
+| `Shared/` | 两个应用共用的源码（外观设置、桥接头文件）和资源（图标、签名权限） |
+| `Tests/` | 无窗口的前端检查 |
+| `scripts/` | 开发安装、打包、组装内置方案、生成图标、提取设置文案 |
+| `squirrel/` | 鼠须管方案用的安装脚本和字形扫描，与独立客户端无关 |
 
 ## 用户数据
 
@@ -53,7 +65,7 @@ AI 读取光标前的文字作为上文时，需要在“系统设置 → 隐私
 先按 core/README.md 的 macOS 一节构建 `rime_llm.so`，再执行：
 
 ```bash
-macos/install_llm.sh core/build/rime_llm.so <suzu.gguf> <suzu.vocab.txt>
+macos/squirrel/install_llm.sh core/build/rime_llm.so <suzu.gguf> <suzu.vocab.txt>
 ```
 
 脚本将 `rime_llm.so` 安装到 `~/Library/Rime/lua/`，将模型与词表分别以 `suzu.gguf`、`suzu.vocab.txt` 命名，放入 `~/Library/Rime/`。处理器检测到这两个文件后即启用 Suzu；文件缺失时不重排，输入不受影响。

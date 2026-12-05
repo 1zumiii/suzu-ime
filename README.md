@@ -274,7 +274,7 @@ suzu.vocab.txt
 macOS（鼠须管）安装命令：
 
 ```bash
-macos/install_llm.sh core/build/rime_llm.so suzu.gguf suzu.vocab.txt
+macos/squirrel/install_llm.sh core/build/rime_llm.so suzu.gguf suzu.vocab.txt
 ```
 
 各平台的安装及构建说明：

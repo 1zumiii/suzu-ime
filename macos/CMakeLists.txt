@@ -1,7 +1,7 @@
 # Suzu 独立 macOS 客户端（IMK 输入法 Suzu.app 与按需启动的 SuzuSettings.app）。
 # 与鼠须管方案并存，不改动 core/ 与鼠须管的安装链路。
 #
-#   cmake -G Ninja -S macos/SuzuInput -B tmp/build-macos
+#   cmake -G Ninja -S macos -B tmp/build-macos
 #   cmake --build tmp/build-macos
 #   tmp/build-macos/Suzu.app/Contents/MacOS/Suzu --handshake
 #
@@ -17,7 +17,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 set(SUZU_INPUT_CORE_TESTS OFF CACHE BOOL "" FORCE)
-add_subdirectory(../../input-core input-core)
+add_subdirectory(../input-core input-core)
 
 set(SUZU_BUNDLE_ID "izumiii.suzu.inputmethod.Suzu" CACHE STRING "应用包 ID（TIS 要求含 .inputmethod.）")
 set(SUZU_SETTINGS_BUNDLE_ID "izumiii.suzu.settings" CACHE STRING "独立设置应用包 ID")
@@ -27,20 +27,48 @@ set(SUZU_DICT_PACK_DIR "" CACHE PATH "只读简体词库源目录（含 cn_dicts
 
 # The Ninja Swift driver otherwise defaults to the build machine's macOS version.
 set(_swift_target "${CMAKE_OSX_ARCHITECTURES}-apple-macosx${CMAKE_OSX_DEPLOYMENT_TARGET}")
+set(_bridging_header "${CMAKE_CURRENT_SOURCE_DIR}/Shared/Sources/SuzuCore-Bridging-Header.h")
+set(_shared_res "${CMAKE_CURRENT_SOURCE_DIR}/Shared/Resources")
+set(_input_res "${CMAKE_CURRENT_SOURCE_DIR}/SuzuInput/Resources")
+set(_settings_res "${CMAKE_CURRENT_SOURCE_DIR}/SuzuSettings/Resources")
 
-add_executable(SuzuInput MACOSX_BUNDLE
-  Sources/main.swift
-  Sources/CoreBridge.swift
-  Sources/AppearanceSettings.swift
-  Sources/RimeKey.swift
-  Sources/InlineComposition.swift
-  Sources/HostContextReader.swift
-  Sources/CandidatePanel.swift
-  Sources/SuzuInputController.swift)
+# 两个应用共用的 Swift 源码
+set(SUZU_SHARED_SOURCES
+  Shared/Sources/AppearanceSettings.swift)
+
+set(SUZU_INPUT_SOURCES
+  SuzuInput/Sources/App/main.swift
+  SuzuInput/Sources/App/AccessibilityStatusReporter.swift
+  SuzuInput/Sources/Core/CoreBridge.swift
+  SuzuInput/Sources/Input/RimeKey.swift
+  SuzuInput/Sources/Input/InlineComposition.swift
+  SuzuInput/Sources/Input/HostContextReader.swift
+  SuzuInput/Sources/Input/SuzuInputController.swift
+  SuzuInput/Sources/UI/CandidatePanel.swift)
+
+set(SUZU_SETTINGS_SOURCES
+  SuzuSettings/Sources/App/SuzuSettingsApp.swift
+  SuzuSettings/Sources/App/SelfCheck.swift
+  SuzuSettings/Sources/Bridge/SettingsBridge.swift
+  SuzuSettings/Sources/Settings/SettingsStore.swift
+  SuzuSettings/Sources/Settings/SettingsRootView.swift
+  SuzuSettings/Sources/Settings/Components.swift
+  SuzuSettings/Sources/Settings/AppearanceView.swift
+  SuzuSettings/Sources/Settings/ParametersView.swift
+  SuzuSettings/Sources/Settings/EmojiMappingView.swift
+  SuzuSettings/Sources/Settings/StatusView.swift
+  SuzuSettings/Sources/Models/ModelLibrary.swift
+  SuzuSettings/Sources/Models/ModelStore.swift
+  SuzuSettings/Sources/Models/ModelSettingsView.swift
+  SuzuSettings/Sources/Migration/SquirrelMigrator.swift
+  SuzuSettings/Sources/Migration/MigrationView.swift
+  SuzuSettings/Sources/Setup/SetupGuideView.swift)
+
+add_executable(SuzuInput MACOSX_BUNDLE ${SUZU_INPUT_SOURCES} ${SUZU_SHARED_SOURCES})
 set_target_properties(SuzuInput PROPERTIES
   OUTPUT_NAME "Suzu"
   Swift_LANGUAGE_VERSION 6
-  MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in"
+  MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/SuzuInput/Info.plist.in"
   MACOSX_BUNDLE_GUI_IDENTIFIER "${SUZU_BUNDLE_ID}"
   MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
   MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
@@ -51,13 +79,13 @@ set_target_properties(SuzuInput PROPERTIES
 target_compile_options(SuzuInput PRIVATE
   "-target" "${_swift_target}"
   "$<$<COMPILE_LANGUAGE:Swift>:-import-objc-header>"
-  "$<$<COMPILE_LANGUAGE:Swift>:${CMAKE_CURRENT_SOURCE_DIR}/Sources/SuzuInput-Bridging-Header.h>")
+  "$<$<COMPILE_LANGUAGE:Swift>:${_bridging_header}>")
 target_link_libraries(SuzuInput PRIVATE suzu_input_core "-framework InputMethodKit" "-framework AppKit"
   "-framework Carbon" "-framework ApplicationServices" "-framework CoreText")
 
 # macOS 26 起，图标要用 Icon Composer 格式（Suzu.icon）编译成 Assets.car，
 # 否则系统会把旧式图标缩小一号、垫上浅色底板。AppIcon.icns 留作没有 Assets.car 时的备用。
-set(_icon_src "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Suzu.icon")
+set(_icon_src "${_shared_res}/Suzu.icon")
 set(_icon_out "${CMAKE_CURRENT_BINARY_DIR}/icon")
 add_custom_command(OUTPUT "${_icon_out}/Assets.car"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${_icon_out}"
@@ -82,25 +110,18 @@ add_custom_command(TARGET SuzuInput POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SUZU_RIME_LIB_DIR}/rime-plugins/librime-lua.dylib" "${_fw}/"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SUZU_RIME_LIB_DIR}/rime-plugins/librime-octagram.dylib" "${_fw}/"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Resources/AppIcon.icns" "${_icon_out}/Assets.car" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Resources/suzu_menu.pdf" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/"
-  COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Resources/en.lproj" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/en.lproj"
-  COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Resources/zh-Hans.lproj" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/zh-Hans.lproj"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_shared_res}/AppIcon.icns" "${_icon_out}/Assets.car" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_input_res}/suzu_menu.pdf" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${_input_res}/en.lproj" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/en.lproj"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${_input_res}/zh-Hans.lproj" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/zh-Hans.lproj"
   COMMENT "复制 Suzu Input Core、librime 与图标/本地化资源到应用包")
 
 # 独立按需启动的 SwiftUI 设置 App（打包到 Suzu.app/Contents/Helpers/SuzuSettings.app）
-add_executable(SuzuSettings MACOSX_BUNDLE
-  Sources/AppearanceSettings.swift
-  ../SuzuSettings/Sources/SettingsBridge.swift
-  ../SuzuSettings/Sources/ModelLibrary.swift
-  ../SuzuSettings/Sources/ModelSettingsView.swift
-  ../SuzuSettings/Sources/SetupGuideView.swift
-  ../SuzuSettings/Sources/SquirrelMigrator.swift
-  ../SuzuSettings/Sources/SuzuSettingsApp.swift)
+add_executable(SuzuSettings MACOSX_BUNDLE ${SUZU_SETTINGS_SOURCES} ${SUZU_SHARED_SOURCES})
 set_target_properties(SuzuSettings PROPERTIES
   OUTPUT_NAME "SuzuSettings"
   Swift_LANGUAGE_VERSION 6
-  MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/../SuzuSettings/Info.plist.in"
+  MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/SuzuSettings/Info.plist.in"
   MACOSX_BUNDLE_GUI_IDENTIFIER "${SUZU_SETTINGS_BUNDLE_ID}"
   MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
   MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
@@ -109,17 +130,17 @@ set_target_properties(SuzuSettings PROPERTIES
 target_compile_options(SuzuSettings PRIVATE
   "-target" "${_swift_target}"
   "$<$<COMPILE_LANGUAGE:Swift>:-import-objc-header>"
-  "$<$<COMPILE_LANGUAGE:Swift>:${CMAKE_CURRENT_SOURCE_DIR}/Sources/SuzuInput-Bridging-Header.h>")
+  "$<$<COMPILE_LANGUAGE:Swift>:${_bridging_header}>")
 target_link_libraries(SuzuSettings PRIVATE suzu_input_core "-framework AppKit" "-framework SwiftUI" "-framework Carbon")
-set(_model_catalog "${CMAKE_CURRENT_SOURCE_DIR}/../../models.json")
-set(_settings_strings "${CMAKE_CURRENT_SOURCE_DIR}/../SuzuSettings/Resources/zh-Hans.lproj/Localizable.strings")
+set(_model_catalog "${SUZU_REPO_ROOT}/models.json")
+set(_settings_strings "${_settings_res}/zh-Hans.lproj/Localizable.strings")
 set_property(TARGET SuzuSettings APPEND PROPERTY LINK_DEPENDS "${_model_catalog}" "${_settings_strings}" "${_icon_out}/Assets.car")
 add_dependencies(SuzuSettings SuzuIconAssets)
 add_custom_command(TARGET SuzuSettings POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E rm -f "$<TARGET_FILE:SuzuSettings>.d"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${CMAKE_CURRENT_SOURCE_DIR}/Resources/AppIcon.icns" "${_model_catalog}" "${_icon_out}/Assets.car"
+    "${_shared_res}/AppIcon.icns" "${_model_catalog}" "${_icon_out}/Assets.car"
     "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/zh-Hans.lproj"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_settings_strings}"
@@ -143,7 +164,7 @@ if(SUZU_MAC_SHARED_DATA_DIR AND EXISTS "${SUZU_MAC_SHARED_DATA_DIR}/rime_ice.sch
 else()
   set(_cfg_dir "${SUZU_RIME_CONFIG_DIR}")
   if(NOT _cfg_dir)
-    get_filename_component(_default_cfg "${CMAKE_CURRENT_SOURCE_DIR}/../../../rime-suzu" ABSOLUTE)
+    get_filename_component(_default_cfg "${SUZU_REPO_ROOT}/../rime-suzu" ABSOLUTE)
     if(EXISTS "${_default_cfg}/rime_ice.schema.yaml")
       set(_cfg_dir "${_default_cfg}")
     endif()
@@ -174,19 +195,19 @@ if(SUZU_MAC_FRONTEND_TESTS)
   enable_testing()
   add_executable(SuzuFrontendChecks
     Tests/FrontendChecks.swift
-    Sources/CoreBridge.swift
-    Sources/AppearanceSettings.swift
-    Sources/RimeKey.swift
-    Sources/InlineComposition.swift
-    Sources/CandidatePanel.swift
-    ../SuzuSettings/Sources/SquirrelMigrator.swift)
+    SuzuInput/Sources/Core/CoreBridge.swift
+    SuzuInput/Sources/Input/RimeKey.swift
+    SuzuInput/Sources/Input/InlineComposition.swift
+    SuzuInput/Sources/UI/CandidatePanel.swift
+    SuzuSettings/Sources/Migration/SquirrelMigrator.swift
+    ${SUZU_SHARED_SOURCES})
   set_target_properties(SuzuFrontendChecks PROPERTIES
     Swift_LANGUAGE_VERSION 6
     BUILD_WITH_INSTALL_RPATH ON
     INSTALL_RPATH "@executable_path/Suzu.app/Contents/Frameworks")
   target_compile_options(SuzuFrontendChecks PRIVATE
     "-target" "${_swift_target}"
-    "-import-objc-header" "${CMAKE_CURRENT_SOURCE_DIR}/Sources/SuzuInput-Bridging-Header.h")
+    "-import-objc-header" "${_bridging_header}")
   target_link_libraries(SuzuFrontendChecks PRIVATE suzu_input_core "-framework AppKit" "-framework Carbon" "-framework CoreText")
   add_dependencies(SuzuFrontendChecks SuzuInput SuzuHelpers)
   add_test(NAME suzu_frontend_checks COMMAND SuzuFrontendChecks "${CMAKE_CURRENT_BINARY_DIR}/frontend-test")

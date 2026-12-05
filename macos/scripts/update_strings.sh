@@ -1,28 +1,38 @@
 #!/bin/bash
-# 从设置 App 的 Swift 源码提取界面文案，更新 Resources/zh-Hans.lproj/Localizable.strings。
+# 从设置 App 的 Swift 源码提取界面文案，更新 SuzuSettings/Resources/zh-Hans.lproj/Localizable.strings。
 # 键是代码里的原文，值是界面实际显示的文字。润色时只改等号右边的值；
 # 再次运行时已有的值保留不变，新文案追加到文件末尾，代码里已删除的条目会列出来。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-REPO="$(cd "$SCRIPT_DIR/../../.." && pwd)"
-STRINGS="$SCRIPT_DIR/../Resources/zh-Hans.lproj/Localizable.strings"
+REPO="$(cd "$SCRIPT_DIR/../.." && pwd)"
+STRINGS="$SCRIPT_DIR/../SuzuSettings/Resources/zh-Hans.lproj/Localizable.strings"
 WORK="$REPO/tmp/strings-extract"
 
 rm -rf "$WORK"
 mkdir -p "$WORK" "$(dirname "$STRINGS")"
 cd "$REPO"
 SOURCES=(
-  macos/SuzuInput/Sources/AppearanceSettings.swift
-  macos/SuzuSettings/Sources/SettingsBridge.swift
-  macos/SuzuSettings/Sources/ModelLibrary.swift
-  macos/SuzuSettings/Sources/ModelSettingsView.swift
-  macos/SuzuSettings/Sources/SetupGuideView.swift
-  macos/SuzuSettings/Sources/SquirrelMigrator.swift
-  macos/SuzuSettings/Sources/SuzuSettingsApp.swift
+  macos/Shared/Sources/AppearanceSettings.swift
+  macos/SuzuSettings/Sources/App/SuzuSettingsApp.swift
+  macos/SuzuSettings/Sources/App/SelfCheck.swift
+  macos/SuzuSettings/Sources/Bridge/SettingsBridge.swift
+  macos/SuzuSettings/Sources/Settings/SettingsStore.swift
+  macos/SuzuSettings/Sources/Settings/SettingsRootView.swift
+  macos/SuzuSettings/Sources/Settings/Components.swift
+  macos/SuzuSettings/Sources/Settings/AppearanceView.swift
+  macos/SuzuSettings/Sources/Settings/ParametersView.swift
+  macos/SuzuSettings/Sources/Settings/EmojiMappingView.swift
+  macos/SuzuSettings/Sources/Settings/StatusView.swift
+  macos/SuzuSettings/Sources/Models/ModelLibrary.swift
+  macos/SuzuSettings/Sources/Models/ModelStore.swift
+  macos/SuzuSettings/Sources/Models/ModelSettingsView.swift
+  macos/SuzuSettings/Sources/Migration/SquirrelMigrator.swift
+  macos/SuzuSettings/Sources/Migration/MigrationView.swift
+  macos/SuzuSettings/Sources/Setup/SetupGuideView.swift
 )
 swiftc -c -wmo -module-name SuzuSettings -swift-version 6 -target arm64-apple-macosx15.0 \
-  -import-objc-header macos/SuzuInput/Sources/SuzuInput-Bridging-Header.h -I input-core/include \
+  -import-objc-header macos/Shared/Sources/SuzuCore-Bridging-Header.h -I input-core/include \
   -emit-localized-strings -emit-localized-strings-path "$WORK" -o "$WORK/SuzuSettings.o" "${SOURCES[@]}"
 
 python3 -I - "$WORK" "$STRINGS" "${SOURCES[@]}" <<'PY'
@@ -61,7 +71,7 @@ for source in sources:
         order.append((Path(source).name, keys))
 
 lines = ['/* Suzu 设置的界面文案。键是代码里的原文，润色时只改等号右边。',
-         '   %@、%lld 等是程序填入的内容，要原样保留。由 macos/SuzuSettings/scripts/update_strings.sh 生成。 */', '']
+         '   %@、%lld 等是程序填入的内容，要原样保留。由 macos/scripts/update_strings.sh 生成。 */', '']
 added = 0
 for name, keys in order:
     lines.append(f'/* {name} */')

@@ -1,5 +1,5 @@
 -- glyph_guard.lua — 本机字体画不出的字（显示成方框或问号的字）
--- 清单：用户目录的 glyph_missing.txt，由各平台按本机字体生成（macOS：macos/glyph_scan.swift；Android：App 启动时
+-- 清单：用户目录的 glyph_missing.txt，由各平台按本机字体生成（macOS：macos/squirrel/glyph_scan.swift；Android：App 启动时
 --       在后台用 Paint.hasGlyph 扫描，见 suzu/GlyphScan.kt）。每行一个码位或一个区间（十六进制，如 2A6E0-2A6FF），# 开头为注释。
 --       文件不存在时什么都不拦（Windows 暂未生成清单）。
 -- 用法：每次过滤调用一次 refresh()，再对候选文字调用 bad(text)。由 ai_rerank_filter 在输入和输出两处调用，

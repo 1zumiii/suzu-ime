@@ -1,10 +1,10 @@
 #!/bin/bash
 # 把 AI 重排需要的推理核心与 Suzu 模型放进鼠须管用户目录。Lua 与配置由配置仓库的 install.sh 安装。
-# 用法：macos/install_llm.sh [rime_llm.so 路径] [suzu.gguf 路径] [suzu.vocab.txt 路径]
+# 用法：macos/squirrel/install_llm.sh [rime_llm.so 路径] [suzu.gguf 路径] [suzu.vocab.txt 路径]
 #   rime_llm.so 由 core/ 构建（见 core/README.md），默认取 core/build/rime_llm.so
 set -euo pipefail
 
-REPO="$(cd "$(dirname "$0")/.." && pwd)"
+REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 DEST="${RIME_DIR:-$HOME/Library/Rime}"
 SO="${1:-$REPO/core/build/rime_llm.so}"
 MODEL="${2:-$DEST/suzu.gguf}"
@@ -39,5 +39,5 @@ for pair in "$MODEL:suzu.gguf" "$VOCAB:suzu.vocab.txt"; do
   rm -f "$dst"; cp "$src" "$dst"; echo "已复制 $dst"
 done
 # 本机字体画不出的字：含这些字的候选不显示（见 rime/lua/glyph_guard.lua）。升级 macOS 后可单独重跑这一步
-swift "$REPO/macos/glyph_scan.swift" "$DEST/glyph_missing.txt" 2>/dev/null || echo "警告：字形扫描失败（需要 Xcode 命令行工具），候选里可能出现方框"
+swift "$REPO/macos/squirrel/glyph_scan.swift" "$DEST/glyph_missing.txt" 2>/dev/null || echo "警告：字形扫描失败（需要 Xcode 命令行工具），候选里可能出现方框"
 echo "完成。重启输入法后生效；AI 重排默认开启，Control+Shift+5 可在当前输入框临时开关。"

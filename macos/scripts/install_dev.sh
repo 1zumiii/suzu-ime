@@ -5,7 +5,7 @@
 # 3. killall Suzu 后绝不手动 open，改用 TISSelectInputSource 切换一次输入源触发系统按需拉起。
 #
 # 用法：
-#   macos/SuzuInput/scripts/install_dev.sh [build/Suzu.app 路径]
+#   macos/scripts/install_dev.sh [build/Suzu.app 路径]
 # 可选环境变量：
 #   SUZU_SIGN_IDENTITY  覆盖签名证书名（默认优先 "Suzu Local Dev Signing"，未找到时回退 "-"）
 #   SUZU_SKIP_SWITCH=1  跳过自动切换输入源
@@ -13,7 +13,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SRC_APP="${1:-$REPO_ROOT/tmp/build-macos/Suzu.app}"
 DST_DIR="$HOME/Library/Input Methods"
 DST_APP="$DST_DIR/Suzu.app"
