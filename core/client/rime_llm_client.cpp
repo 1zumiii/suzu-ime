@@ -218,6 +218,55 @@ int l_lattice(lua_State * L) {
     return 1;
 }
 
+// mixed(上文, 输入串, beam = 1, max_h = 7, budget_ms = g_budget_ms, 选项表)：中英混输（M），与进程内模块同一接口。
+// 旧守护进程不认识 M，应答 ERR，返回 nil, "unsupported"
+int l_mixed(lua_State * L) {
+    size_t cl = 0, il = 0;
+    const char * ctx = luaL_checklstring(L, 1, &cl);
+    const char * in = luaL_checklstring(L, 2, &il);
+    lua_Integer beam = luaL_optinteger(L, 3, 1);
+    lua_Integer max_h = luaL_optinteger(L, 4, 7);
+    int budget = lua_isnumber(L, 5) ? (int)lua_tointeger(L, 5) : g_budget_ms;
+    std::vector<std::string> req = {"M", std::to_string(budget), std::to_string(beam), std::to_string(max_h),
+                                    std::string(ctx, cl), std::string(in, il)};
+    static const char * const keys[] = {"dict_letter", "unk_letter", "edge", "cap_pinyin", "case_variant", "ctx_mode"};
+    for (const char * k : keys) {
+        std::string v;
+        if (lua_istable(L, 6)) {
+            lua_getfield(L, 6, k);
+            if (lua_isnumber(L, -1)) {
+                char buf[40];
+                snprintf(buf, sizeof buf, "%.9g", (double)lua_tonumber(L, -1));
+                v = buf;
+            }
+            lua_pop(L, 1);
+        }
+        req.push_back(v);
+    }
+    std::vector<std::string> rep;
+    if (!conn().rpc(req, budget + kMarginMs, &rep)) return sl::push_skip(L, "down");
+    if (rep.size() < 2 || rep[0] != "R") {
+        return sl::push_skip(L, (!rep.empty() && rep[0] == "ERR") ? "unsupported" : (rep.size() >= 2 ? rep[1].c_str() : ""));
+    }
+    lua_createtable(L, 0, 2);
+    lua_createtable(L, (int)(rep.size() / 2), 0);
+    int n = 0;
+    for (size_t i = 2; i + 1 < rep.size(); i += 2) {
+        lua_createtable(L, 0, 2);
+        lua_pushlstring(L, rep[i].data(), rep[i].size());
+        lua_setfield(L, -2, "w");
+        lua_pushnumber(L, atof(rep[i + 1].c_str()));
+        lua_setfield(L, -2, "s");
+        lua_rawseti(L, -2, ++n);
+    }
+    lua_setfield(L, -2, "paths");
+    if (rep[1] != "-") {
+        lua_pushnumber(L, atof(rep[1].c_str()));
+        lua_setfield(L, -2, "plain");
+    }
+    return 1;
+}
+
 // 合并请求（U，守护进程版本 4 起）。返回 false 表示守护进程不认识 U（应答 ERR op），由调用方改走 Q 与 W
 bool score_gen_u(const std::string & ctx, const std::vector<std::string> & cands, const std::string & input, long long k,
                  bool gen_first, int budget, sl::ScoreGenOut * o) {
@@ -506,7 +555,7 @@ int l_gc(lua_State *) { conn().close(); return 0; }
 extern "C" __attribute__((visibility("default"))) int luaopen_rime_llm(lua_State * L) {
     lua_newtable(L);
     static const sl::Fn fns[] = {
-        {"score", l_score}, {"generate", l_generate}, {"lattice", l_lattice}, {"score_gen", l_score_gen}, {"get_scores", l_get_scores}, {"prepare", l_prepare}, {"is_ready", l_is_ready},
+        {"score", l_score}, {"generate", l_generate}, {"lattice", l_lattice}, {"mixed", l_mixed}, {"score_gen", l_score_gen}, {"get_scores", l_get_scores}, {"prepare", l_prepare}, {"is_ready", l_is_ready},
         {"touch", l_touch}, {"screen_off", l_screen_off}, {"set_enabled", l_set_enabled}, {"set_lexicon", l_set_lexicon}, {"status", l_status},
         {"connected", l_connected}, {"llm_context", l_llm_context}, {"kick_context", l_noop}, {"edit_reset_context", l_noop}, {"invalidate_context", l_noop},
         {"fg_changed", l_false}, {"click_happened", l_false}, {"match_code", sl::l_match_code},

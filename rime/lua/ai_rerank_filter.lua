@@ -56,6 +56,10 @@ local DEFAULTS = {
     lattice_min_chars = 6,      -- 首条全码候选至少这么多字才启用词图束搜索（短词沿用快速路径）
     lattice_homophones = 7,     -- 词图每个音节跨度的同音词上限
     lattice_budget_ms = 80,     -- 单键词图束搜索时限（ms）
+    mixed = true,               -- 中英混输：输入含大写字母时用混合词图给出整句候选
+    mixed_budget_ms = 120,      -- 混合词图搜索时限（ms，含纯拼音对照的一次）
+    mixed_margin = 0,           -- 混合整句比纯拼音最好的整句高出这么多分才排第一，否则排第二
+    mixed_opts = {},            -- 传给核心的先验分（字段见 MixedOptions），空表用核心默认值
     lattice_abbrev = 0,         -- 词图里含简拼的词边每条保留几个词（0 = 与 lattice_homophones 相同）。调大能补上“医院”（y+y）这类词，
                                 -- 但词图变慢：240 道长句逐键回放，20 时停顿 60 ms 内首选反而少 6 题，400 ms 时多 2 题，默认不开
     long_sentence_chars = 6,    -- 覆盖整串、至少这么多字的整句候选算“长句”
@@ -425,6 +429,19 @@ local function init_config(env)
     if v then cfg.long_sentence_chars = math.max(2, v) end
     v = sc:get_int("llm_rerank/long_sentence_keep")
     if v then cfg.long_sentence_keep = math.max(0, v) end
+    local mb = sc:get_bool("llm_rerank/mixed")
+    if mb ~= nil then cfg.mixed = mb end
+    v = sc:get_int("llm_rerank/mixed_budget_ms")
+    if v then cfg.mixed_budget_ms = math.max(20, v) end
+    local mv = sc:get_double("llm_rerank/mixed_margin")
+    if mv ~= nil then cfg.mixed_margin = mv end
+    cfg.mixed_opts = {}
+    for _, k in ipairs({ "dict_letter", "unk_letter", "edge", "cap_pinyin", "case_variant" }) do
+        local x = sc:get_double("llm_rerank/mixed_" .. k)
+        if x ~= nil then cfg.mixed_opts[k] = x end
+    end
+    v = sc:get_int("llm_rerank/mixed_ctx_mode")
+    if v ~= nil then cfg.mixed_opts.ctx_mode = v end
     local rk = sc:get_string("llm_rerank/ranker")
     if rk ~= nil and rk ~= "" then cfg.ranker = rk end
     if okru then cfg.uni = ru.load(sc) end
@@ -816,13 +833,75 @@ local function score_gen(llm, context, cands, input, mode)
     return true, nil, r.why, gen
 end
 
+-- 中英混输（输入含大写字母，如 wolaishishiMacshurufa）：核心在词图上加英文边搜整句，英文原样保留、不进模型。
+-- 最好的整句含英文且比纯拼音最好的整句高出 mixed_margin 分时排第一，否则排第二，Rime 原来的首选保留在第一。
+-- 返回重排后的候选表；不适用时返回 nil，由调用方照原样输出
+local function mixed_spaces(s)
+    s = s:gsub("([\228-\233][\128-\191]-)([%w%p])", "%1 %2")
+    s = s:gsub("([%w%p])([\228-\233][\128-\191]-)", "%1 %2")
+    return s
+end
+
+local function mixed_insert(all, input, env, llm)
+    if not (cfg.mixed and llm and llm.mixed and all[1]) then return nil end
+    if not input:find("%u") or not input:match("^[%a']+$") then return nil end
+    local okst, st0 = pcall(function() return all[1]._start end)
+    if not okst or st0 ~= 0 then return nil end
+    local ctx_text = _G.ai_rerank_context_get and _G.ai_rerank_context_get() or ""
+    local context = (ctx_text or ""):gsub('%s+', '')
+    local beam = cfg.lattice_beam
+    if beam == nil or beam <= 0 then beam = llm.set_lexicon and 1 or 2 end
+    local ok, r = pcall(llm.mixed, context, input, beam, cfg.lattice_homophones, cfg.mixed_budget_ms, cfg.mixed_opts)
+    if not ok or type(r) ~= "table" or type(r.paths) ~= "table" or not r.paths[1] then
+        dbg("mixed: no result " .. tostring(r))
+        return nil
+    end
+    local best = r.paths[1]
+    if type(best.w) ~= "string" or best.w == "" then return nil end
+    local text, pos, margin
+    if best.w:find("%a") then
+        text = mixed_spaces(best.w)
+        margin = type(r.plain) == "number" and (best.s - r.plain) or math.huge
+        pos = margin >= cfg.mixed_margin and 1 or 2
+    else
+        -- 最好的整句是纯中文（大写的是拼音，如 Woxianghuijia）：Rime 把大写字母当成了字母，首选里夹着字母时排第一
+        text, margin = best.w, 0
+        pos = all[1].text:find("%a") and 1 or 2
+    end
+    local found
+    for i, c in ipairs(all) do
+        if c.text == text or c.text == best.w then found = i; break end
+    end
+    local cand = found and all[found]
+    if not cand then
+        local okc, c = pcall(Candidate, "sentence", 0, #input, text, "")
+        if not okc then return nil end
+        cand = c
+    end
+    local out = {}
+    for i, c in ipairs(all) do if i ~= found then out[#out + 1] = c end end
+    table.insert(out, math.min(pos, #out + 1), cand)
+    dbg(string.format("mixed: pos=%d margin=%.2f", pos, margin == math.huge and 999 or margin))
+    return out
+end
+
 local function inner(translation, env)
     weird_load()
     use_config(env)
 
     local all = {}
     for cand in translation:iter() do table.insert(all, cand) end
-    if #all < 2 then dbg("skip: <2 candidates"); for _, c in ipairs(all) do Y(c) end; return end
+    if #all < 2 then
+        -- 大写开头的输入 Rime 可能只给一个候选（如 Jintian… 只出 J）：仍试一下中英混输词图
+        local in0 = env.engine.context.input or ""
+        local llm0 = _G.ai_rerank_llm
+        local mixed = #all == 1 and cfg.ranker == "unified" and llm0 and env.engine.context:get_option("ai_rerank")
+            and mixed_insert(all, in0, env, llm0) or nil
+        if not mixed then dbg("skip: <2 candidates") end
+        for _, c in ipairs(mixed or all) do Y(c) end
+        return
+    end
+
 
     local input = env.engine.context.input or ""
     -- 输入串变短 = 用户在退格改字：跳过第二阶段（它要现场解码，约 100 ms），改完再往后打时恢复。
@@ -848,7 +927,11 @@ local function inner(translation, env)
     gen_off = opt_off(env.engine.context, "suzu_gen_off")
     if unified then
         -- 统一排序：只处理普通拼音输入；不用模型（关 AI、编码不匹配、模块未加载）时 λ = 0，照样按先验与个人习惯排序
-        if not input:match("^[a-z' ]+$") then for _, c in ipairs(all) do Y(c) end; return end
+        if not input:match("^[a-z' ]+$") then
+            local mixed = use_model and mixed_insert(all, input, env, llm) or nil
+            for _, c in ipairs(mixed or all) do Y(c) end
+            return
+        end
         if use_model and not match_code_pattern(llm, input) then
             use_model = false
             -- 编码不匹配（如两个字母的简拼）：开了候选生成时先试探，能生成才用模型（全拼由核心判定为不适用，行为不变）

@@ -92,6 +92,53 @@ int l_lattice(lua_State * L) {
     return 1;
 }
 
+// mixed(上文, 输入串, beam = 2, max_h = 7, budget_ms = g_budget_ms, 选项表)：中英混输词图搜索。
+// 选项表字段同 MixedOptions（dict_letter、unk_letter、edge、cap_pinyin、case_variant、ctx_mode），缺省用默认值。
+// 返回 { paths = { {w, s}, … }, plain = 纯拼音最好的分数或 nil }；失败返回 nil, 原因
+int l_mixed(lua_State * L) {
+    size_t cl = 0, il = 0;
+    const char * ctx = luaL_checklstring(L, 1, &cl);
+    const char * in = luaL_checklstring(L, 2, &il);
+    lua_Integer beam = luaL_optinteger(L, 3, 2);
+    lua_Integer max_h = luaL_optinteger(L, 4, 7);
+    double budget = lua_isnumber(L, 5) ? lua_tonumber(L, 5) : (double)g_budget_ms;
+    suzu::MixedOptions opt;
+    if (lua_istable(L, 6)) {
+        auto num = [&](const char * k, float * dst) {
+            lua_getfield(L, 6, k);
+            if (lua_isnumber(L, -1)) *dst = (float)lua_tonumber(L, -1);
+            lua_pop(L, 1);
+        };
+        num("dict_letter", &opt.dict_letter);
+        num("unk_letter", &opt.unk_letter);
+        num("edge", &opt.edge);
+        num("cap_pinyin", &opt.cap_pinyin);
+        num("case_variant", &opt.case_variant);
+        lua_getfield(L, 6, "ctx_mode");
+        if (lua_isnumber(L, -1)) opt.ctx_mode = (int)lua_tointeger(L, -1);
+        lua_pop(L, 1);
+    }
+    suzu::MixedResult r = engine().mixed_decode(std::string(ctx, cl), std::string(in, il), (int)beam, (int)max_h,
+                                                budget, opt);
+    if (r.status != ScoreStatus::Ok) return sl::push_skip(L, suzu::score_reason(r.status));
+    lua_createtable(L, 0, 2);
+    lua_createtable(L, (int)r.texts.size(), 0);
+    for (size_t i = 0; i < r.texts.size(); i++) {
+        lua_createtable(L, 0, 2);
+        lua_pushlstring(L, r.texts[i].data(), r.texts[i].size());
+        lua_setfield(L, -2, "w");
+        lua_pushnumber(L, r.scores[i]);
+        lua_setfield(L, -2, "s");
+        lua_rawseti(L, -2, (lua_Integer)(i + 1));
+    }
+    lua_setfield(L, -2, "paths");
+    if (r.has_plain) {
+        lua_pushnumber(L, r.plain);
+        lua_setfield(L, -2, "plain");
+    }
+    return 1;
+}
+
 // score_gen(上文, 候选表, 输入串, k = 10, 模式 = "both" | "gen_first")：第一阶段的打分与生成合成一次请求，
 // 共用第一阶段时限 budget_ms。返回一张表，字段见 lua_common.h 的 push_score_gen
 int l_score_gen(lua_State * L) {
@@ -270,7 +317,7 @@ SUZU_EXPORT int luaopen_rime_llm(lua_State * L) {
     lua_newtable(L);
     static const sl::Fn fns[] = {
         {"set_model", l_set_model},
-        {"score", l_score}, {"generate", l_generate}, {"lattice", l_lattice}, {"score_gen", l_score_gen}, {"get_scores", l_get_scores}, {"word_freq", l_word_freq}, {"prepare", l_prepare}, {"is_ready", l_is_ready},
+        {"score", l_score}, {"generate", l_generate}, {"lattice", l_lattice}, {"mixed", l_mixed}, {"score_gen", l_score_gen}, {"get_scores", l_get_scores}, {"word_freq", l_word_freq}, {"prepare", l_prepare}, {"is_ready", l_is_ready},
         {"status", l_status}, {"touch", l_touch}, {"now_ms", sl::l_now_ms}, {"sleep_ms", sl::l_sleep_ms},
         {"match_code", sl::l_match_code}, {"llm_context", l_llm_context}, {"kick_context", l_kick_context},
         {"edit_reset_context", l_edit_reset_context}, {"invalidate_context", l_invalidate_context}, {"fg_changed", l_fg_changed},

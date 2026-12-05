@@ -29,6 +29,19 @@ struct LatticeWord {
     std::string text;
     TokenSeq tokens;
     int32_t weight = 0;
+    bool english = false;   // 英文边：不进模型打分，分数只取 prior
+    float prior = 0.f;      // 加在这条边上的先验分（与模型对数概率同一口径）
+};
+
+// 中英混输词图的先验分（与模型对数概率同一口径，均为负数或 0）。英文边不进模型，分数 = edge + 每字母分 × 字母数；
+// 中文边上每个大写字母扣 cap_pinyin（大写是英文意图的强信号，但不排除大写的拼音）
+struct MixedOptions {
+    float dict_letter = -0.6f;    // 英文词典里有的词，每个字母
+    float unk_letter = -2.0f;     // 词典里没有的英文，每个字母（-1.2 时英文会吞掉后面的拼音）
+    float edge = -2.0f;           // 每条英文边（语言切换）
+    float cap_pinyin = -2.0f;     // 中文边上每个大写字母
+    float case_variant = -0.5f;   // 用词典的标准大小写代替用户输入的大小写
+    int ctx_mode = 2;             // 英文边之后模型看到的上文：0 截断，1 跳过英文，2 用逗号占位，3 用 [UNK] 占位
 };
 
 struct LatticeSpan {
@@ -61,6 +74,16 @@ public:
     // 2～3 字词边改留 max_abbrev 个（<= 0 时同 max_homophones，至多 kLatticeAbbrevMax）：一个声母对上的词远多于一个全拼音节，
     // 只留几个时“医院”（y+y）这类常用词就排不进来
     Lattice build_lattice(const std::string & input, int max_homophones = 7, int max_abbrev = 0) const;
+
+    // 中英混输整句词图：输入含大写字母时，在拼音边之外加英文边（起点是大写字母，或紧跟大写字母、词典里有的小写字母，
+    // 终点取词典的每个匹配长度与未知英文的每个位置），英文边之间的中文段用 build_lattice 构图后合并。
+    // 不含大写字母、没有英文边或无法覆盖整个输入时返回空
+    Lattice build_mixed_lattice(const std::string & input, int max_homophones, int max_abbrev,
+                                const MixedOptions & opt) const;
+
+    // 英文词典（雾凇的 en_dicts，每行“词\t编码[\t词频]”）。只收编码全是字母、长度不超过 kEnglishMaxLen 的词
+    void load_english(const std::vector<std::string> & files);
+    size_t english_size() const { return en_.size(); }
 
     TokenSeq tokens(uint32_t e) const;
     int weight(uint32_t e) const { return entries_[e].weight; }
@@ -131,6 +154,9 @@ private:
     std::unordered_map<uint16_t, std::vector<uint16_t>> char_syl_;   // 字编号 → 读音（单字词条，按词频降序，至多 3 种）
     size_t max_syllable_len_ = 0;
     int min_chars_ = 2, max_chars_ = 3;
+
+    static constexpr size_t kEnglishMaxLen = 24;
+    std::unordered_map<std::string, std::pair<std::string, int32_t>> en_;   // 小写编码 → (词典里的写法, 词频)
 };
 
 }  // namespace suzu

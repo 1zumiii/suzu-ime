@@ -73,6 +73,15 @@ struct LatticeResult {
     bool cache_hit = false;
 };
 
+// 中英混输词图搜索：混合词图的前 beam 条整句，以及把整个输入当拼音时最好的整句分数（比较置信度用）
+struct MixedResult {
+    ScoreStatus status = ScoreStatus::Error;
+    std::vector<std::string> texts;
+    std::vector<double> scores;
+    bool has_plain = false;
+    double plain = 0.0;
+};
+
 // 第一阶段合并请求：打分与生成一次提交，共用一个时限
 enum class ScoreGenMode {
     Both,       // 打分与生成一起排队（打分在前）；打分当场失败时不生成
@@ -144,6 +153,10 @@ public:
                              int k, ScoreGenMode mode, double budget_ms);
     // 整句词图神经束搜索：在词图上用 PG200 逐词打分并按束宽保留前 beam 条完整整句候选（允许无上文）。
     // max_abbrev：含简拼的词边每条保留的词数（见 Lexicon::build_lattice），<= 0 时与 max_homophones 相同
+    // 中英混输：输入含大写字母时在词图上加英文边（见 Lexicon::build_mixed_lattice），英文边不进模型。
+    // 再把整个输入转小写按纯拼音搜一次，给出 plain 分数。两次共用 budget_ms
+    MixedResult mixed_decode(const std::string & context, const std::string & input, int beam, int max_homophones,
+                             double budget_ms, const MixedOptions & opt);
     LatticeResult lattice_decode(const std::string & context, const std::string & input, int beam,
                                  int max_homophones, double budget_ms, int max_abbrev = 0);
     // 词的词典权重（词频先验）；词典未就绪或词不在索引里返回 -1。
@@ -205,7 +218,7 @@ private:
     void run_score(const std::shared_ptr<ScoreJob> & job);
     void run_lattice(const std::shared_ptr<ScoreJob> & job);
     LatticeResult lattice_decode_impl(const std::string & context, const std::string & input, int beam,
-                                      int max_homophones, double budget_ms, int max_abbrev);
+                                      int max_homophones, double budget_ms, int max_abbrev, const MixedOptions * mixed = nullptr);
     std::shared_ptr<ScoreJob> begin_score(const std::string & context, const std::vector<std::string> & cands,
                                           Clock::time_point t0, ScoreResult * res, bool enqueue = true);
     void finish_score(const std::shared_ptr<ScoreJob> & job, Clock::time_point deadline, double budget_ms, ScoreResult * res);

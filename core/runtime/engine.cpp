@@ -110,6 +110,8 @@ struct Engine::ScoreJob {
     std::vector<double> scores;
     bool is_lattice = false;
     Lattice lattice;
+    int ctx_mode = 1;                  // 英文边之后的上文处理（MixedOptions::ctx_mode）
+    Token punct_token = kUnkToken;     // ctx_mode = 2 时占位用的逗号
     uint64_t lex_gen = 0;
     std::string lattice_snap_key;
     std::vector<std::string> lattice_texts;
@@ -620,6 +622,30 @@ GenResult Engine::generate(const std::string & context, const std::string & inpu
     return res;
 }
 
+MixedResult Engine::mixed_decode(const std::string & context, const std::string & input, int beam,
+                                 int max_homophones, double budget_ms, const MixedOptions & opt) {
+    const Clock::time_point t0 = Clock::now();
+    MixedResult out;
+    LatticeResult m = lattice_decode_impl(context, input, beam, max_homophones, budget_ms, 0, &opt);
+    out.status = m.status;
+    if (m.status == ScoreStatus::Ok) {
+        out.texts = std::move(m.texts);
+        out.scores = std::move(m.scores);
+        std::string lower = input;
+        for (char & c : lower) if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        const double left = budget_ms - ms_between(t0, Clock::now());
+        if (left > 5) {
+            LatticeResult p = lattice_decode_impl(context, lower, 1, max_homophones, left, 0);
+            if (p.status == ScoreStatus::Ok && !p.scores.empty()) {
+                out.has_plain = true;
+                out.plain = p.scores[0];
+            }
+        }
+    }
+    notify_wait(wait_outcome(out.status));
+    return out;
+}
+
 LatticeResult Engine::lattice_decode(const std::string & context, const std::string & input, int beam,
                                      int max_homophones, double budget_ms, int max_abbrev) {
     LatticeResult res = lattice_decode_impl(context, input, beam, max_homophones, budget_ms, max_abbrev);
@@ -628,7 +654,8 @@ LatticeResult Engine::lattice_decode(const std::string & context, const std::str
 }
 
 LatticeResult Engine::lattice_decode_impl(const std::string & context, const std::string & input, int beam,
-                                          int max_homophones, double budget_ms, int max_abbrev) {
+                                          int max_homophones, double budget_ms, int max_abbrev,
+                                          const MixedOptions * mixed) {
     const Clock::time_point t0 = Clock::now();
     const Clock::time_point deadline =
         t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(budget_ms));
@@ -666,8 +693,14 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
     if (chars > 0 && (int)ctx.size() > chars) ctx.erase(ctx.begin(), ctx.end() - chars);
     ctx.insert(ctx.begin(), kBosToken);
 
-    const std::string snap_key = input + "|" + std::to_string(beam) + "|" + std::to_string(max_homophones) + "|" +
-                                 std::to_string(max_abbrev);
+    std::string snap_key = input + "|" + std::to_string(beam) + "|" + std::to_string(max_homophones) + "|" +
+                           std::to_string(max_abbrev);
+    if (mixed) {
+        char buf[160];
+        std::snprintf(buf, sizeof(buf), "|mixed %.3f %.3f %.3f %.3f %.3f %d", mixed->dict_letter, mixed->unk_letter,
+                      mixed->edge, mixed->cap_pinyin, mixed->case_variant, mixed->ctx_mode);
+        snap_key += buf;
+    }
     {
         std::lock_guard<std::mutex> lk(mu_);
         if (ctx == lattice_snap_ctx_ && lex_gen == lattice_snap_lex_gen_) {
@@ -683,7 +716,8 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
     }
 
     // 锁外构词图（词典索引只读）
-    Lattice lattice = lex->build_lattice(input, max_homophones, max_abbrev);
+    Lattice lattice = mixed ? lex->build_mixed_lattice(input, max_homophones, max_abbrev, *mixed)
+                            : lex->build_lattice(input, max_homophones, max_abbrev);
     if (lattice.empty()) { res.status = ScoreStatus::NotApplicable; return res; }
 
     auto job = std::make_shared<ScoreJob>();
@@ -694,6 +728,11 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
     job->lex_gen = lex_gen;
     job->lattice_snap_key = snap_key;
     job->lattice = std::move(lattice);
+    if (mixed) {
+        job->ctx_mode = mixed->ctx_mode;
+        const TokenSeq comma = vocab->encode("，");
+        if (comma.size() == 1) job->punct_token = comma[0];
+    }
     job->vocab = vocab;
 
     {
@@ -1164,6 +1203,11 @@ void Engine::start_lexicon_load_locked(const EngineConfig & cfg, uint64_t gen) {
         std::string err;
         std::vector<std::string> files = lexicon_files(cfg.lexicon_dir);
         bool ok = lex->load(files, *vocab, kGenMinChars, kGenMaxChars, &err);
+        if (ok) {
+            // 中英混输用的英文词典：在词库目录旁边的 en_dicts/（与 cn_dicts 同为雾凇方案的一部分）
+            const std::filesystem::path en = std::filesystem::path(cfg.lexicon_dir).parent_path() / "en_dicts";
+            lex->load_english({(en / "en.dict.yaml").string(), (en / "en_ext.dict.yaml").string()});
+        }
         double ms = ms_between(tl, Clock::now());
         std::lock_guard<std::mutex> lk(mu_);
         if (!ok) { log_event("WARN: %s", err.c_str()); return; }
@@ -1174,7 +1218,7 @@ void Engine::start_lexicon_load_locked(const EngineConfig & cfg, uint64_t gen) {
 #if defined(__GLIBC__)
         malloc_trim(0);   // 解析词典时的临时内存还给系统（glibc 默认留着不还）
 #endif
-        log_event("lexicon ready: %zu words in %.0f ms", lexicon_->size(), ms);
+        log_event("lexicon ready: %zu words, %zu English in %.0f ms", lexicon_->size(), lexicon_->english_size(), ms);
     });
 }
 
@@ -1392,6 +1436,7 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
                     std::vector<TokenSeq> miss_toks;
                     std::vector<std::string> miss_keys;
                     for (size_t i = 0; i < span.words.size(); i++) {
+                        if (span.words[i].english) continue;   // 英文边不进模型
                         std::string wk = make_word_key(prefix, span.words[i].tokens);
                         auto it = lattice_word_cache_.find(wk);
                         if (it != lattice_word_cache_.end()) {
@@ -1422,11 +1467,20 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
                     if (failed) break;
                     auto & dst_beam = beams[span.end];
                     for (size_t i = 0; i < span.words.size(); i++) {
+                        const LatticeWord & w = span.words[i];
                         BeamState nxt;
                         nxt.tokens = st.tokens;
-                        nxt.tokens.insert(nxt.tokens.end(), span.words[i].tokens.begin(), span.words[i].tokens.end());
-                        nxt.text = st.text + span.words[i].text;
-                        nxt.score = st.score + wscores[i];
+                        if (!w.english) {
+                            nxt.tokens.insert(nxt.tokens.end(), w.tokens.begin(), w.tokens.end());
+                        } else if (job->ctx_mode == 0) {
+                            nxt.tokens.assign(1, kBosToken);
+                        } else if (job->ctx_mode == 2) {
+                            nxt.tokens.push_back(job->punct_token);
+                        } else if (job->ctx_mode == 3) {
+                            nxt.tokens.push_back(kUnkToken);
+                        }
+                        nxt.text = st.text + w.text;
+                        nxt.score = st.score + (w.english ? 0.0 : wscores[i]) + (double)w.prior;
                         dst_beam.push_back(std::move(nxt));
                     }
                 }

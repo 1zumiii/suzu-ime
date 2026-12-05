@@ -1,6 +1,7 @@
 #include "lexicon/lexicon.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <fstream>
 #include <map>
 #include <set>
@@ -742,6 +743,153 @@ std::vector<std::string> Lexicon::homophones(const TokenSeq & toks, size_t max) 
         if (done) break;
     }
     return out;
+}
+
+void Lexicon::load_english(const std::vector<std::string> & files) {
+    en_.clear();
+    for (const auto & path : files) {
+        std::ifstream in(path, std::ios::binary);
+        if (!in) continue;
+        std::string line;
+        bool body = false;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (!body) {
+                if (line.rfind("...", 0) == 0) body = true;
+                continue;
+            }
+            if (line.empty() || line[0] == '#') continue;
+            auto f = split(line, '\t');
+            if (f.size() < 2 || f[0].empty() || f[1].empty() || f[1].size() > kEnglishMaxLen) continue;
+            std::string key;
+            bool ok = true;
+            for (char c : f[1]) {
+                if (c >= 'A' && c <= 'Z') key.push_back((char)(c - 'A' + 'a'));
+                else if (c >= 'a' && c <= 'z') key.push_back(c);
+                else { ok = false; break; }
+            }
+            if (!ok) continue;
+            const int32_t w = f.size() >= 3 ? (int32_t)std::atoi(f[2].c_str()) : 0;
+            auto it = en_.find(key);
+            if (it == en_.end()) en_.emplace(std::move(key), std::make_pair(f[0], w));
+            else if (w > it->second.second) it->second = {f[0], w};
+        }
+    }
+}
+
+Lattice Lexicon::build_mixed_lattice(const std::string & input, int max_homophones, int max_abbrev,
+                                     const MixedOptions & opt) const {
+    std::string clean, typed;
+    std::vector<char> upper;
+    std::vector<char> brk(input.size() + 1, 0);
+    for (char c : input) {
+        if (c >= 'a' && c <= 'z') {
+            clean.push_back(c); typed.push_back(c); upper.push_back(0);
+        } else if (c >= 'A' && c <= 'Z') {
+            clean.push_back((char)(c - 'A' + 'a')); typed.push_back(c); upper.push_back(1);
+        } else if (c == '\'') {
+            if (!clean.empty()) brk[clean.size()] = 1;
+        } else {
+            return {};
+        }
+    }
+    const size_t N = clean.size();
+    if (N == 0 || N > 64 || std::find(upper.begin(), upper.end(), 1) == upper.end()) return {};
+    auto crosses_break = [&](size_t u, size_t v) {
+        for (size_t k = u + 1; k < v; k++) if (brk[k]) return true;
+        return false;
+    };
+
+    // 英文边
+    std::vector<std::map<size_t, std::vector<LatticeWord>>> spans(N);
+    std::set<size_t> en_starts, en_ends;
+    auto add_word = [](std::vector<LatticeWord> & dst, LatticeWord w) {
+        for (const auto & x : dst) if (x.text == w.text) return;
+        dst.push_back(std::move(w));
+    };
+    for (size_t u = 0; u < N; u++) {
+        // 大写起点：大写串的开头，或大写串里紧跟小写字母的那个大写（GPTChat 的 C）；小写起点：后面紧跟大写（iPhone）
+        const bool upper_start = upper[u] && (u == 0 || !upper[u - 1] || (u + 1 < N && !upper[u + 1]));
+        const bool lower_start = !upper[u] && u + 1 < N && upper[u + 1] && (u == 0 || !upper[u - 1]);
+        if (!upper_start && !lower_start) continue;
+        for (size_t len = 1; len <= kEnglishMaxLen && u + len <= N; len++) {
+            const size_t v = u + len;
+            if (crosses_break(u, v)) break;
+            bool has_upper = false;
+            for (size_t k = u; k < v; k++) if (upper[k]) { has_upper = true; break; }
+            if (!has_upper) continue;
+            const std::string sub = typed.substr(u, len);
+            auto it = en_.find(clean.substr(u, len));
+            if (it != en_.end()) {
+                LatticeWord w;
+                w.text = sub;
+                w.english = true;
+                w.prior = opt.edge + opt.dict_letter * (float)len;
+                if (it->second.first != sub) {
+                    LatticeWord c = w;
+                    c.text = it->second.first;
+                    c.prior += opt.case_variant;
+                    add_word(spans[u][v], std::move(c));
+                }
+                add_word(spans[u][v], std::move(w));
+            } else if (upper_start) {
+                LatticeWord w;
+                w.text = sub;
+                w.english = true;
+                w.prior = opt.edge + opt.unk_letter * (float)len;
+                add_word(spans[u][v], std::move(w));
+            } else {
+                continue;
+            }
+            en_starts.insert(u);
+            en_ends.insert(v);
+        }
+    }
+    if (en_starts.empty()) return {};
+
+    // 中文段：起点是 0 或某条英文边的终点，终点是 N 或某条英文边的起点
+    std::set<size_t> from = en_ends, to = en_starts;
+    from.insert(0);
+    to.insert(N);
+    for (size_t a : from) {
+        for (size_t b : to) {
+            if (b <= a) continue;
+            std::string raw;
+            for (size_t k = a; k < b; k++) {
+                if (k > a && brk[k]) raw.push_back('\'');
+                raw.push_back(clean[k]);
+            }
+            Lattice sub = build_lattice(raw, max_homophones, max_abbrev);
+            if (sub.empty()) continue;
+            for (size_t p = 0; p < sub.size(); p++) {
+                for (auto & sp : sub[p]) {
+                    const size_t u = a + p, v = a + sp.end;
+                    int caps = 0;
+                    for (size_t k = u; k < v; k++) caps += upper[k];
+                    auto & dst = spans[u][v];
+                    for (auto & w : sp.words) {
+                        w.prior = opt.cap_pinyin * (float)caps;
+                        add_word(dst, std::move(w));
+                    }
+                }
+            }
+        }
+    }
+
+    Lattice lattice(N + 1);
+    for (size_t u = 0; u < N; u++) {
+        for (auto & kv : spans[u]) {
+            if (!kv.second.empty()) lattice[u].push_back({kv.first, std::move(kv.second)});
+        }
+    }
+    std::vector<char> fwd(N + 1, 0);
+    fwd[0] = 1;
+    for (size_t u = 0; u < N; u++) {
+        if (!fwd[u]) continue;
+        for (const auto & sp : lattice[u]) fwd[sp.end] = 1;
+    }
+    if (!fwd[N]) return {};
+    return lattice;
 }
 
 }  // namespace suzu

@@ -146,6 +146,23 @@ struct Worker {
         return out;
     }
 
+    // 中英混输（M）：应答 R、纯拼音最好的分数（没有时为 -）、再接 {整句, 分数}…
+    std::vector<std::string> mixed(const std::string & ctx, const std::string & input, int beam, int max_h, int budget,
+                                   const MixedOptions & mo) {
+        MixedResult r = engine.mixed_decode(ctx, input, beam, max_h, budget, mo);
+        if (r.status != ScoreStatus::Ok) return {"N", score_reason(r.status)};
+        char buf[40];
+        std::vector<std::string> out = {"R"};
+        if (r.has_plain) { snprintf(buf, sizeof buf, "%.9g", r.plain); out.push_back(buf); }
+        else out.push_back("-");
+        for (size_t i = 0; i < r.texts.size(); i++) {
+            snprintf(buf, sizeof buf, "%.9g", r.scores[i]);
+            out.push_back(r.texts[i]);
+            out.push_back(buf);
+        }
+        return out;
+    }
+
     void configure(const std::string & key, long long v) {
         EngineConfig c = engine.config();
         if (key == "enabled") {
@@ -215,6 +232,15 @@ struct Worker {
                 if (budget <= 0 || budget > kMaxBudgetMs) budget = opt.budget_ms;
                 reply = lattice(f[4], f[5], atoi(f[2].c_str()), atoi(f[3].c_str()), budget,
                                 f.size() >= 7 ? atoi(f[6].c_str()) : 0);   // 第 7 段：含简拼词边的保留数（可省）
+            } else if (op == 'M' && f.size() >= 12) {
+                // M 时限 beam max_h 上文 输入串 dict_letter unk_letter edge cap_pinyin case_variant ctx_mode（空段用默认值）
+                int budget = atoi(f[1].c_str());
+                if (budget <= 0 || budget > kMaxBudgetMs) budget = opt.budget_ms;
+                MixedOptions mo;
+                float * fields[] = {&mo.dict_letter, &mo.unk_letter, &mo.edge, &mo.cap_pinyin, &mo.case_variant};
+                for (int k = 0; k < 5; k++) if (!f[6 + k].empty()) *fields[k] = (float)atof(f[6 + k].c_str());
+                if (!f[11].empty()) mo.ctx_mode = atoi(f[11].c_str());
+                reply = mixed(f[4], f[5], atoi(f[2].c_str()), atoi(f[3].c_str()), budget, mo);
             } else if (op == 'U' && f.size() >= 6) {
                 int budget = atoi(f[1].c_str());
                 if (budget <= 0 || budget > kMaxBudgetMs) budget = opt.budget_ms;
