@@ -72,8 +72,10 @@ struct FakeHost : SessionHost {
         if (it == reverse.end()) return std::nullopt;
         return it->second;
     }
+    int queries = 0;
     std::vector<Cand> query(const std::string & input, QuerySegment, int max_scan, bool & ok) override {
         ok = true;
+        queries++;
         auto it = tails.find(input);
         if (it == tails.end()) return {};
         std::vector<Cand> out;
@@ -117,6 +119,16 @@ struct FakeBackend : AiBackend {
         return r;
     }
     bool has_fix_note() const override { return fixnote; }
+    std::optional<std::string> host_ctx;                                   // 有值时提供宿主上文
+    bool clicked = false, fg = false;
+    int kicks = 0, resets = 0, invalidates = 0;
+    bool has_host_context() const override { return host_ctx.has_value(); }
+    std::optional<std::string> llm_context() override { return host_ctx; }
+    void kick_context() override { kicks++; }
+    void edit_reset_context() override { resets++; }
+    void invalidate_context() override { invalidates++; }
+    bool fg_changed() override { bool r = fg; fg = false; return r; }
+    bool click_happened() override { bool r = clicked; clicked = false; return r; }
     bool match_code(const std::string &, const std::string & code) override {
         if (code.size() < 2) return false;
         for (char c : code) if (c < 'a' || c > 'z') return false;

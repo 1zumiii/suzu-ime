@@ -251,7 +251,7 @@ void RerankProcessor::init() {
     if (!ud.empty()) {
         stats_on_ = file_exists(ud + "/select_stats.enabled");
         corpus_on_ = file_exists(ud + "/select_corpus.enabled");
-        if (stats_on_ || corpus_on_) shared().select_stats_on = true;
+        shared().select_stats_on = stats_on_ || corpus_on_;   // 与 Lua 一致：以最近初始化的会话为准
         if (stats_on_ || corpus_on_) {
             spath_ = ud + "/select_stats.tsv";
             cpath_ = ud + "/select_corpus.tsv";
