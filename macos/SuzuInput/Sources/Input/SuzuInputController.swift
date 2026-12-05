@@ -112,10 +112,6 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
             }
         }
         if event.type == .keyDown, !anyHandled { reader?.invalidate() }
-        if CursorSwapper.movesCaret(event) {
-            Logger(subsystem: "izumiii.suzu.inputmethod.Suzu", category: "cursor-swap")
-                .info("arrow key: handled \(anyHandled) composing \(self.snapshot?.composing == true)")
-        }
         if !anyHandled, CursorSwapper.movesCaret(event), snapshot?.composing != true { scheduleSwap(client) }
         return anyHandled
     }
@@ -392,8 +388,6 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
                 active.updatePrivacy()
             }
         }
-        Logger(subsystem: "izumiii.suzu.inputmethod.Suzu", category: "cursor-swap")
-            .info("startReader: cursor swap enabled \(SuzuApp.cursorSwapEnabled)")
         if SuzuApp.cursorSwapEnabled, !CursorSwapper.unsupported(appID) {
             caretObserver = CaretObserver(pid: frontmost.processIdentifier) { [weak self] caret in
                 guard let self, SuzuApp.active === self, self.activation == current else { return }
@@ -486,8 +480,6 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
     /// 辅助功能通知：用户移动了光标（鼠标点击不会送到输入法，靠它发现）
     fileprivate func caretMoved(to caret: Int) {
         guard !secure, snapshot?.composing != true, let host else {
-            Logger(subsystem: "izumiii.suzu.inputmethod.Suzu", category: "cursor-swap")
-                .info("caretMoved ignored: secure \(self.secure) composing \(self.snapshot?.composing == true) host \(self.host != nil)")
             return
         }
         if swapper.offer?.caret == caret || swapper.pendingCaret == caret { return }
@@ -496,8 +488,6 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
 
     private func scheduleSwap(_ client: IMKTextInput) {
         guard !secure, SuzuApp.active === self, !CursorSwapper.unsupported(appID) else {
-            Logger(subsystem: "izumiii.suzu.inputmethod.Suzu", category: "cursor-swap")
-                .info("scheduleSwap ignored: secure \(self.secure) active \(SuzuApp.active === self)")
             return
         }
         swapper.schedule(client: client, focused: caretObserver?.focused) { [weak self] offer in

@@ -1,9 +1,6 @@
 import AppKit
 import ApplicationServices
 import InputMethodKit
-import os
-
-private let swapLog = Logger(subsystem: "izumiii.suzu.inputmethod.Suzu", category: "cursor-swap")
 
 /// 监听宿主的光标移动（事件驱动，不轮询）：AXObserver 订阅焦点变化与当前输入框的选区变化。
 /// 区分“用户移动了光标”和“编辑带动光标”靠文字本身：每次记下光标两侧的一小段文字，选区通知到来时按原位置重读，
@@ -34,7 +31,6 @@ final class CaretObserver {
         }
         let status = AXObserverCreate(pid, callback, &created)
         guard status == .success, let created else {
-            swapLog.info("observer: create failed \(status.rawValue)")
             return nil
         }
         app = AXUIElementCreateApplication(pid)
@@ -51,7 +47,6 @@ final class CaretObserver {
         guard !stopped, !appWatched else { return }
         let st = AXObserverAddNotification(observer, app, kAXFocusedUIElementChangedNotification as CFString, refcon)
         appWatched = st == .success || st == .notificationAlreadyRegistered
-        swapLog.info("observer: focus notification \(st.rawValue)")
         if appWatched {
             watchFocused()
         } else if retry {
@@ -78,7 +73,6 @@ final class CaretObserver {
         var value: CFTypeRef?
         let fs = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &value)
         guard fs == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
-            swapLog.info("observer: no focused element \(fs.rawValue)")
             return
         }
         let element = value as! AXUIElement
@@ -88,12 +82,10 @@ final class CaretObserver {
         guard subrole as? String != kAXSecureTextFieldSubrole as String else { return }
         let st = AXObserverAddNotification(observer, element, kAXSelectedTextChangedNotification as CFString, refcon)
         guard st == .success || st == .notificationAlreadyRegistered else {
-            swapLog.info("observer: selection notification refused \(st.rawValue)")
             return
         }
         focused = element
         baseline = Self.snapshot(element)
-        swapLog.info("observer: watching field, caret \(self.baseline?.caret ?? -1)")
     }
 
     private func handle(_ element: AXUIElement, _ name: String) {
@@ -108,7 +100,6 @@ final class CaretObserver {
         guard let old, let now, now.caret != old.caret, !IsSecureEventInputEnabled() else { return }
         // 按原位置重读：文字没变才是用户移动了光标
         let same = Self.string(focused, NSRange(location: old.start, length: old.text.utf16.count)) == old.text
-        swapLog.info("observer: caret \(old.caret) -> \(now.caret), text unchanged \(same)")
         if same { moved(now.caret) }
     }
 
@@ -206,17 +197,14 @@ final class CursorSwapper {
     func schedule(client: IMKTextInput, focused: AXUIElement?, show: @escaping @MainActor (Offer) -> Void) {
         cancel()
         guard SuzuApp.cursorSwapEnabled, let core = SuzuApp.core else {
-            swapLog.info("schedule: disabled or no core")
             return
         }
-        swapLog.info("schedule")
         let current = token
         nonisolated(unsafe) let host = client
         nonisolated(unsafe) let element = focused
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(Self.delayMs))
             guard let self, self.token == current else {
-                swapLog.info("schedule: superseded before read")
                 return
             }
             guard let read = Self.read(host: host, element: element) else { return }
@@ -232,19 +220,12 @@ final class CursorSwapper {
             let scalars = Array(text.unicodeScalars)
             func han(_ i: Int) -> Bool { i >= 0 && i < scalars.count && (0x4E00...0x9FFF).contains(scalars[i].value) }
             guard han(cursor) || han(cursor - 1) else {
-                swapLog.info("skip: no Han next to caret (cursor \(cursor) of \(scalars.count))")
                 return
             }
             let viaAX = read.viaAX
             DispatchQueue.global(qos: .userInitiated).async {
-                let t0 = Date()
                 let options = core.cursorSwap(text: text, cursor: cursor)
-                let ms = Int(Date().timeIntervalSince(t0) * 1000)
                 Task { @MainActor [weak self] in
-                    swapLog.info("""
-                        core: \(options?.count ?? -1) options in \(ms) ms (cursor \(cursor) of \(scalars.count), \
-                        han \(han(cursor - 1)) \(han(cursor)), ax \(viaAX))
-                        """)
                     guard let self, self.token == current, let options, !options.isEmpty,
                           Self.read(host: host, element: element)?.caret == caret else { return }
                     self.pendingCaret = nil
@@ -277,14 +258,12 @@ final class CursorSwapper {
     private static func read(host: IMKTextInput, element: AXUIElement?) -> Read? {
         if let element {
             guard let caret = CaretObserver.caret(of: element) else {
-                swapLog.info("skip: AX has no caret")
                 return nil
             }
             let count = CaretObserver.count(of: element) ?? (caret + readAfter)
             let start = max(0, caret - readBefore)
             let end = min(max(count, caret), caret + readAfter)
             guard let before = CaretObserver.string(element, NSRange(location: start, length: caret - start)) else {
-                swapLog.info("skip: AX gives no text")
                 return nil
             }
             let after = end > caret ? CaretObserver.string(element, NSRange(location: caret, length: end - caret)) ?? "" : ""
@@ -292,13 +271,11 @@ final class CursorSwapper {
         }
         let selection = host.selectedRange()
         guard selection.location != NSNotFound, selection.length == 0 else {
-            swapLog.info("skip: IMK selection unavailable")
             return nil
         }
         let caret = selection.location
         let start = max(0, caret - readBefore)
         guard let before = host.attributedSubstring(from: NSRange(location: start, length: caret - start))?.string else {
-            swapLog.info("skip: host gives no text")
             return nil
         }
         // 光标后的文字不按 length() 截：有的宿主（如 Electron 应用）报的总长不对。按需要的长度读，读不到逐步缩短
@@ -309,7 +286,6 @@ final class CursorSwapper {
                 break
             }
         }
-        swapLog.info("imk read: before \(before.utf16.count) after \(after.utf16.count) (length() \(host.length()))")
         return Read(caret: caret, before: before, after: after, viaAX: false)
     }
 
@@ -346,16 +322,13 @@ final class CursorSwapper {
         if let element = offer.element {
             guard CaretObserver.caret(of: element) == offer.caret,
                   CaretObserver.string(element, range) == offer.originals[i] else {
-                swapLog.info("choose: text changed, not replaced (ax)")
                 return false
             }
             let ok = CaretObserver.replace(element, range, with: word)
-            if !ok { swapLog.info("choose: AX replace failed") }
             return ok
         }
         guard client.selectedRange().location == offer.caret,
               client.attributedSubstring(from: range)?.string == offer.originals[i] else {
-            swapLog.info("choose: text changed, not replaced")
             return false
         }
         client.insertText(word, replacementRange: range)
