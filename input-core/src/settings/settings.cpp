@@ -1,4 +1,4 @@
-#include "settings.h"
+#include "settings/settings.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -11,7 +11,7 @@
 #include <sstream>
 #include <vector>
 
-#include "json_lite.h"
+#include "util/json_lite.h"
 
 namespace fs = std::filesystem;
 

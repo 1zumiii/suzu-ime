@@ -12,15 +12,15 @@
 #include <new>
 #include <string>
 
-#include "ai_breaker.h"
+#include "ai/ai_breaker.h"
 #include "build_config.h"
-#include "core_internal.h"
-#include "ctxlink_host.h"
-#include "event_queue.h"
-#include "json_lite.h"
-#include "rime_backend.h"
-#include "settings.h"
-#include "snapshot_builder.h"
+#include "api/core_internal.h"
+#include "ai/ctxlink_host.h"
+#include "api/event_queue.h"
+#include "util/json_lite.h"
+#include "rime/rime_backend.h"
+#include "settings/settings.h"
+#include "rime/snapshot_builder.h"
 #include "suzu_core.h"
 
 #if defined(SUZU_HAS_RIME)

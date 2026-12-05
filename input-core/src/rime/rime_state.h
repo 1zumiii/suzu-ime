@@ -1,0 +1,80 @@
+// librime 后端的内部状态。rime_backend.cpp、key_diagnostics.cpp 与 config_json.cpp 共用，其他模块不直接包含。
+#pragma once
+
+#if defined(SUZU_HAS_RIME)
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include <rime_api.h>
+
+#include "rime/rime_backend.h"
+#include "rime/snapshot_builder.h"
+
+struct SuzuCore;
+struct SuzuSession;
+
+namespace suzu::input {
+
+struct RimeCoreState {
+    SuzuCore * core = nullptr;
+    std::mutex rime_mu;  // 串行化全部 librime 调用
+
+    std::mutex sessions_mu;  // 仅保护 rime_id -> SuzuSession* 映射，供通知回调快速查询
+    std::unordered_map<RimeSessionId, SuzuSession *> sessions;
+
+    std::atomic<int> deploy_state{SUZU_DEPLOY_IDLE};
+    std::string resolved_log_dir;
+    bool has_global_ascii_mode = false;
+    bool global_ascii_mode = false;
+    bool has_global_ascii_punct = false;
+    bool global_ascii_punct = false;
+
+    // 候选异常诊断：最近按键的数字摘要（环形），出现异常时连同 Rime 状态写进 suzu_diag.txt（已持有 rime_mu）
+    struct KeyDiag {
+        int64_t wall_ms = 0;
+        int64_t gap_ms = 0;        // 距本会话上一次按键
+        uint32_t sid = 0;          // 会话序号（进程内递增）
+        char key = '?';            // 按键类别，不记具体字母
+        bool handled = false;
+        bool last_page = false;
+        uint16_t input_len = 0;
+        int16_t page_no = 0, count = 0, page_size = 0, highlighted = 0;
+        int32_t ai = 0;
+    };
+    std::vector<KeyDiag> diag_ring;
+    size_t diag_next = 0;
+    uint32_t diag_sid_seq = 0;
+    int64_t diag_last_dump_ms = 0;
+    uint32_t diag_dumps = 0;
+};
+
+struct RimeSessionState {
+    SuzuSession * owner = nullptr;
+    RimeSessionId rime_id = 0;
+    bool secure_saved_ai_valid = false;
+    bool secure_saved_ai_rerank = true;
+    // 最近一次激活或按键时的宿主应用与安全输入状态；会话被清掉后重建时据此补回选项
+    std::string app_id;
+    bool secure_input = false;
+    uint32_t diag_sid = 0;
+    int64_t diag_last_key_ms = 0;
+    int64_t diag_created_ms = 0;
+};
+
+// 按键后检查候选是否异常，异常时把最近按键摘要写进用户目录的 suzu_diag.txt（key_diagnostics.cpp）。
+// 调用方已持有 rime_mu。
+void diag_after_key_locked(RimeCoreState * st, RimeSessionState * ss, RimeApi * api, RimeSessionId id,
+                           int32_t keycode, int32_t modifiers, bool handled, const SnapshotData & d);
+
+// 把 Rime 配置节点序列化成 JSON，追加到 out（config_json.cpp）。key 为空时取根节点
+bool serialize_config_node(RimeApi * api, RimeConfig * cfg, const char * key, std::string & out, int depth);
+
+}  // namespace suzu::input
+
+#endif  // SUZU_HAS_RIME

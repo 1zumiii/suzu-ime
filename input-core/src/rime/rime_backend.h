@@ -6,7 +6,7 @@
 #include <memory>
 #include <string>
 
-#include "snapshot_builder.h"
+#include "rime/snapshot_builder.h"
 #include "suzu_core.h"
 
 struct SuzuCore;

@@ -8,7 +8,7 @@
 
 ### 测量方法
 
-- macOS：用 `tests/replay` 的 `suzu_replay` 驱动 Suzu for macOS 的输入核心（librime 1.18、与 App 相同的方案与 Lua），用户目录为空，只放模型和语法模型。每题先推入上文，再以 20 ms 间隔逐键输入，记录最后一个按键后的候选和该按键在输入法线程上的耗时。各组依次单独运行。测试设备为 Apple M1 Pro，推理 4 线程。
+- macOS：用 `input-core/tests/replay` 的 `suzu_replay` 驱动 Suzu for macOS 的输入核心（librime 1.18、与 App 相同的方案与 Lua），用户目录为空，只放模型和语法模型。每题先推入上文，再以 20 ms 间隔逐键输入，记录最后一个按键后的候选和该按键在输入法线程上的耗时。各组依次单独运行。测试设备为 Apple M1 Pro，推理 4 线程。
 - Android：推理核心基准程序在 ASUS Zenfone 10（骁龙 8 Gen 2，i8mm 版）上运行，2 线程，每组 10 个候选，PG200 与 PG100 交替先后各测两轮取平均。测试期间电池温度 28～30 ℃，未降频。
 
 ### 整句输入

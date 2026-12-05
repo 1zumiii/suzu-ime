@@ -1,4 +1,7 @@
-#include "rime_backend.h"
+#include "rime/rime_backend.h"
+
+// json_lite.h 要在 rime_api.h 之前：rime_api.h 把 Bool 定义成宏
+#include "util/json_lite.h"
 
 #include <atomic>
 #include <chrono>
@@ -18,7 +21,9 @@
 #endif
 
 #include "build_config.h"
-#include "ctxlink_host.h"
+#include "ai/ctxlink_host.h"
+#include "api/core_internal.h"
+#include "rime/rime_state.h"
 #include "suzu_core.h"
 
 #if defined(SUZU_HAS_RIME)
@@ -32,8 +37,6 @@
 extern "C" void suzu_lua_collect_garbage();
 #endif
 
-// SuzuCore 的部分字段需要从这里读取；定义在 core_internal.h 中共享
-#include "core_internal.h"
 
 namespace suzu::input {
 
@@ -89,39 +92,6 @@ int32_t rime_core_ai_state() {
 
 namespace {
 
-char * dup_cstr(const std::string & s) {
-    char * p = static_cast<char *>(std::malloc(s.size() + 1));
-    if (!p) return nullptr;
-    std::memcpy(p, s.data(), s.size());
-    p[s.size()] = '\0';
-    return p;
-}
-
-void json_append_escaped(std::string & out, const std::string & s) {
-    out.push_back('"');
-    for (unsigned char c : s) {
-        switch (c) {
-            case '"':  out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\b': out += "\\b"; break;
-            case '\f': out += "\\f"; break;
-            case '\n': out += "\\n"; break;
-            case '\r': out += "\\r"; break;
-            case '\t': out += "\\t"; break;
-            default:
-                if (c < 0x20) {
-                    char buf[8];
-                    std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(c));
-                    out += buf;
-                } else {
-                    out.push_back(static_cast<char>(c));
-                }
-                break;
-        }
-    }
-    out.push_back('"');
-}
-
 // 让 librime-lua 启动 Lua VM 时能在 package.cpath 里找到本库同目录下的 rime_llm.so（指向本 dylib 的符号链接），
 // 从而 Lua require("rime_llm") 与 C ABI 共用同一个 suzu::shared_engine() 单例。
 void ensure_lua_cpath_for_self() {
@@ -148,52 +118,6 @@ void ensure_lua_cpath_for_self() {
 }  // namespace
 
 #if defined(SUZU_HAS_RIME)
-
-struct RimeCoreState {
-    SuzuCore * core = nullptr;
-    std::mutex rime_mu;  // 串行化全部 librime 调用
-
-    std::mutex sessions_mu;  // 仅保护 rime_id -> SuzuSession* 映射，供通知回调快速查询
-    std::unordered_map<RimeSessionId, SuzuSession *> sessions;
-
-    std::atomic<int> deploy_state{SUZU_DEPLOY_IDLE};
-    std::string resolved_log_dir;
-    bool has_global_ascii_mode = false;
-    bool global_ascii_mode = false;
-    bool has_global_ascii_punct = false;
-    bool global_ascii_punct = false;
-
-    // 候选异常诊断：最近按键的数字摘要（环形），出现异常时连同 Rime 状态写进 suzu_diag.txt（已持有 rime_mu）
-    struct KeyDiag {
-        int64_t wall_ms = 0;
-        int64_t gap_ms = 0;        // 距本会话上一次按键
-        uint32_t sid = 0;          // 会话序号（进程内递增）
-        char key = '?';            // 按键类别，不记具体字母
-        bool handled = false;
-        bool last_page = false;
-        uint16_t input_len = 0;
-        int16_t page_no = 0, count = 0, page_size = 0, highlighted = 0;
-        int32_t ai = 0;
-    };
-    std::vector<KeyDiag> diag_ring;
-    size_t diag_next = 0;
-    uint32_t diag_sid_seq = 0;
-    int64_t diag_last_dump_ms = 0;
-    uint32_t diag_dumps = 0;
-};
-
-struct RimeSessionState {
-    SuzuSession * owner = nullptr;
-    RimeSessionId rime_id = 0;
-    bool secure_saved_ai_valid = false;
-    bool secure_saved_ai_rerank = true;
-    // 最近一次激活或按键时的宿主应用与安全输入状态；会话被清掉后重建时据此补回选项
-    std::string app_id;
-    bool secure_input = false;
-    uint32_t diag_sid = 0;
-    int64_t diag_last_key_ms = 0;
-    int64_t diag_created_ms = 0;
-};
 
 namespace {
 
@@ -440,237 +364,6 @@ SnapshotData capture_snapshot_locked(RimeApi * api, RimeSessionId id, bool handl
     return d;
 }
 
-// ---- 候选异常诊断 ----
-// 只记数字与按键类别，不记拼音、候选文字和上文。规则：一个小写字母键被处理、输入串是纯拼音（2～12 个字母，不以 i、u、v 开头）时，
-// 候选窗不在第一页、高亮不在第一项、没有候选，或短输入（不超过 6 个字母）的候选不满 3 个，都算异常。
-// 同一进程每 30 秒最多写一次，最多 200 次；文件超过 256 KB 时换成 .old。
-constexpr size_t kDiagRing = 24;
-
-int64_t diag_wall_ms() {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
-        .count();
-}
-
-char diag_key_class(int32_t keycode, int32_t modifiers) {
-    if (modifiers & (1 << 30)) return 'r';                       // 松开
-    if (keycode >= 0xffe1 && keycode <= 0xffee) return 'M';      // 修饰键
-    if (modifiers & ~((1 << 0) | (1 << 1))) return 'C';          // 带 Ctrl / Alt / Cmd 的组合键
-    if (keycode >= 'a' && keycode <= 'z') return (modifiers & 1) ? 'U' : 'L';
-    if (keycode >= 'A' && keycode <= 'Z') return 'U';
-    if (keycode >= '0' && keycode <= '9') return 'D';
-    switch (keycode) {
-        case 0x20: return 'S';
-        case 0xff08: return 'B';
-        case 0xff1b: return 'E';
-        case 0xff0d: return 'R';
-        case 0xff09: return 'T';
-        case 0xff51: case 0xff52: case 0xff53: case 0xff54: return 'A';
-        case 0xff55: case 0xff56: case 0xff50: case 0xff57: return 'G';
-        default: break;
-    }
-    return keycode < 0x7f ? 'P' : 'O';
-}
-
-bool diag_pinyin_input(const std::string & s) {
-    if (s.size() < 2 || s.size() > 12) return false;
-    if (s[0] == 'i' || s[0] == 'u' || s[0] == 'v') return false;   // 拼音不以这三个字母开头：v 是符号模式等前缀输入
-    for (char c : s) {
-        if (!((c >= 'a' && c <= 'z') || c == '\'')) return false;
-    }
-    return true;
-}
-
-std::string diag_time_text(int64_t wall_ms) {
-    std::time_t t = (std::time_t)(wall_ms / 1000);
-    std::tm tm{};
-#if defined(_WIN32)
-    localtime_s(&tm, &t);
-#else
-    localtime_r(&t, &tm);
-#endif
-    char buf[32];
-    std::strftime(buf, sizeof buf, "%m-%d %H:%M:%S", &tm);
-    char out[48];
-    std::snprintf(out, sizeof out, "%s.%03d", buf, (int)(wall_ms % 1000));
-    return out;
-}
-
-void diag_after_key_locked(RimeCoreState * st, RimeSessionState * ss, RimeApi * api, RimeSessionId id,
-                           int32_t keycode, int32_t modifiers, bool handled, const SnapshotData & d) {
-    if (!st || !ss || !api || id == 0) return;
-    const int64_t now = diag_wall_ms();
-    const std::string raw = d.raw_input.value_or(std::string());
-    if (ss->diag_sid == 0) {
-        ss->diag_sid = ++st->diag_sid_seq;
-        if (ss->diag_created_ms == 0) ss->diag_created_ms = now;
-    }
-    RimeCoreState::KeyDiag r;
-    r.wall_ms = now;
-    r.gap_ms = ss->diag_last_key_ms > 0 ? now - ss->diag_last_key_ms : -1;
-    r.sid = ss->diag_sid;
-    r.key = diag_key_class(keycode, modifiers);
-    r.handled = handled;
-    r.last_page = d.is_last_page;
-    r.input_len = (uint16_t)std::min<size_t>(raw.size(), 0xffff);
-    r.page_no = (int16_t)std::min<uint32_t>(d.page_no, 0x7fff);
-    r.count = (int16_t)std::min<size_t>(d.candidates.size(), 0x7fff);
-    r.page_size = (int16_t)std::min<uint32_t>(d.page_size, 0x7fff);
-    r.highlighted = (int16_t)d.highlighted;
-    r.ai = d.ai_state;
-    if (r.key != 'r' && r.key != 'M') ss->diag_last_key_ms = now;
-    if (st->diag_ring.size() < kDiagRing) {
-        st->diag_ring.push_back(r);
-    } else {
-        st->diag_ring[st->diag_next] = r;
-    }
-    st->diag_next = (st->diag_next + 1) % kDiagRing;
-
-    if (r.key != 'L' || !handled || !diag_pinyin_input(raw)) return;
-    std::string why;
-    if (d.page_no != 0) why += "page ";
-    if (d.highlighted > 0) why += "highlight ";
-    if (d.candidates.empty()) why += "empty ";
-    else if (raw.size() <= 6 && d.candidates.size() < std::min<uint32_t>(3, d.page_size ? d.page_size : 3))
-        why += "few ";
-    if (why.empty()) return;
-    if (st->diag_dumps >= 200 || (st->diag_last_dump_ms > 0 && now - st->diag_last_dump_ms < 30'000)) return;
-    st->diag_last_dump_ms = now;
-    st->diag_dumps++;
-
-    // Rime 侧的补充状态：整个候选列表有多少条（至多数到 300）、几个开关、存活会话数
-    int total = 0;
-    RimeCandidateListIterator it{};
-    if (api->candidate_list_begin(id, &it)) {
-        while (total < 300 && api->candidate_list_next(&it)) total++;
-        api->candidate_list_end(&it);
-    }
-    static const char * kOpts[] = {"ascii_mode", "ascii_punct", "ai_rerank", "ai_stage2", "search_single_char",
-                                   "traditionalization", "emoji", "full_shape", "ai_no_log"};
-    std::string opts;
-    for (const char * o : kOpts) {
-        opts += ' ';
-        opts += o;
-        opts += '=';
-        opts += api->get_option(id, o) ? '1' : '0';
-    }
-    size_t live = 0;
-    {
-        std::lock_guard<std::mutex> lock(st->sessions_mu);
-        live = st->sessions.size();
-    }
-
-    if (!st->core) return;
-    const std::filesystem::path path = std::filesystem::path(st->core->user_data_dir) / "suzu_diag.txt";
-    std::error_code ec;
-    if (std::filesystem::file_size(path, ec) > 256 * 1024 && !ec) {
-        std::filesystem::path old = path;
-        old += ".old";
-        std::filesystem::rename(path, old, ec);
-    }
-    FILE * f = std::fopen(path.string().c_str(), "a");
-    if (!f) return;
-    std::fprintf(f, "=== %s core anomaly=%s sid=%u age_s=%lld input_len=%zu page=%u count=%zu page_size=%u "
-                    "highlight=%d last_page=%d total=%d%s ai=%d schema=%s sessions=%zu dump=%u\n",
-                 diag_time_text(now).c_str(), why.c_str(), ss->diag_sid,
-                 (long long)((now - ss->diag_created_ms) / 1000), raw.size(), d.page_no,
-                 d.candidates.size(), d.page_size, d.highlighted, d.is_last_page ? 1 : 0, total,
-                 total >= 300 ? "+" : "", d.ai_state, d.schema_id.c_str(), live, st->diag_dumps);
-    std::fprintf(f, "opts:%s\n", opts.c_str());
-    std::fprintf(f, "recent keys (oldest first): time gap_ms sid key handled input_len page count/page_size "
-                    "highlight last_page ai\n");
-    const size_t n = st->diag_ring.size();
-    for (size_t i = 0; i < n; i++) {
-        const auto & k = st->diag_ring[(st->diag_next + i) % n];
-        std::fprintf(f, "  %s %lld s%u %c %d %u %d %d/%d %d %d %d\n", diag_time_text(k.wall_ms).c_str(),
-                     (long long)k.gap_ms, k.sid, k.key, k.handled ? 1 : 0, k.input_len, k.page_no, k.count,
-                     k.page_size, k.highlighted, k.last_page ? 1 : 0, k.ai);
-    }
-    std::fclose(f);
-}
-
-bool serialize_config_node(RimeApi * api, RimeConfig * cfg, const char * key, std::string & out, int depth) {
-    if (depth > 32) return false;
-    const char * k = (key && key[0] != '\0') ? key : "";
-
-    // 1. Map
-    RimeConfigIterator it{};
-    if (api->config_begin_map(&it, cfg, k)) {
-        out.push_back('{');
-        bool first = true;
-        while (api->config_next(&it)) {
-            if (!first) out.push_back(',');
-            first = false;
-            json_append_escaped(out, it.key ? it.key : "");
-            out.push_back(':');
-            std::string val;
-            if (!it.path || !serialize_config_node(api, cfg, it.path, val, depth + 1)) {
-                out += "null";
-            } else {
-                out += val;
-            }
-        }
-        api->config_end(&it);
-        out.push_back('}');
-        return true;
-    }
-
-    // 2. List
-    if (api->config_begin_list(&it, cfg, k)) {
-        out.push_back('[');
-        bool first = true;
-        while (api->config_next(&it)) {
-            if (!first) out.push_back(',');
-            first = false;
-            std::string val;
-            if (!it.path || !serialize_config_node(api, cfg, it.path, val, depth + 1)) {
-                out += "null";
-            } else {
-                out += val;
-            }
-        }
-        api->config_end(&it);
-        out.push_back(']');
-        return true;
-    }
-
-    // 3. Scalar
-    const char * raw = api->config_get_cstring(cfg, k);
-    if (!raw) return false;
-
-    // 区分字面布尔、整数、浮点与字符串，避免把 "0"/"1" 误判为布尔
-    if (std::strcmp(raw, "true") == 0 || std::strcmp(raw, "True") == 0) {
-        out += "true";
-        return true;
-    }
-    if (std::strcmp(raw, "false") == 0 || std::strcmp(raw, "False") == 0) {
-        out += "false";
-        return true;
-    }
-    int iv = 0;
-    if (api->config_get_int(cfg, k, &iv)) {
-        // 确认整个字符串就是该整数（排除 "12abc" 或带小数点）
-        char * end = nullptr;
-        long long parsed = std::strtoll(raw, &end, 10);
-        if (end && *end == '\0' && end != raw && parsed == static_cast<long long>(iv)) {
-            out += std::to_string(iv);
-            return true;
-        }
-    }
-    double dv = 0.0;
-    if (api->config_get_double(cfg, k, &dv) && std::isfinite(dv)) {
-        char * end = nullptr;
-        (void)std::strtod(raw, &end);
-        if (end && *end == '\0' && end != raw) {
-            char buf[64];
-            std::snprintf(buf, sizeof(buf), "%.15g", dv);
-            out += buf;
-            return true;
-        }
-    }
-    json_append_escaped(out, raw);
-    return true;
-}
-
 }  // namespace
 
 SuzuStatus rime_core_init(SuzuCore * core, RimeCoreStatePtr & out_state) {
@@ -797,7 +490,7 @@ SuzuStatus rime_core_config_get_json(RimeCoreState * state, const char * config_
     api->config_close(&cfg);
     if (!ok) return SUZU_E_NOT_FOUND;
 
-    *out_json = dup_cstr(json);
+    *out_json = json::dup(json);
     return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
 }
 
@@ -812,22 +505,22 @@ SuzuStatus rime_core_schema_list_json(RimeCoreState * state, char ** out_json) {
 
     RimeSchemaList list{};
     if (!api->get_schema_list(&list)) {
-        *out_json = dup_cstr("[]");
+        *out_json = json::dup("[]");
         return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
     }
     std::string json = "[";
     for (size_t i = 0; i < list.size; ++i) {
         if (i > 0) json.push_back(',');
         json += "{\"id\":";
-        json_append_escaped(json, list.list[i].schema_id ? list.list[i].schema_id : "");
+        json += json::quote(list.list[i].schema_id ? list.list[i].schema_id : "");
         json += ",\"name\":";
-        json_append_escaped(json, list.list[i].name ? list.list[i].name : "");
+        json += json::quote(list.list[i].name ? list.list[i].name : "");
         json.push_back('}');
     }
     json.push_back(']');
     api->free_schema_list(&list);
 
-    *out_json = dup_cstr(json);
+    *out_json = json::dup(json);
     return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
 }
 

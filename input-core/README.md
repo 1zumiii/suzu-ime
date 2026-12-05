@@ -17,6 +17,22 @@ Suzu 独立客户端的跨平台输入核心。平台前端（macOS 的 IMK，�
 - librime-lua 加载时就向 librime 注册 Rime 模块 `lua`，不依赖插件目录扫描。
 - librime-lua 导出全部 `lua_*` 符号，`rime_llm` 在加载时解析这些符号，不需要 `-undefined dynamic_lookup`。
 
+## 目录结构
+
+| 路径 | 内容 |
+|---|---|
+| `include/suzu_core.h` | 对前端公开的 C ABI，唯一的公开头文件 |
+| `src/api/` | C ABI 的实现（`c_api.cpp`）、核心与会话的内部结构（`core_internal.h`）和事件投递队列 |
+| `src/rime/` | librime 后端：会话与按键（`rime_backend.cpp`）、快照组装、配置转 JSON、候选异常诊断。`rime_state.h` 是这几个文件共用的内部状态 |
+| `src/ai/` | AI 熔断（`ai_breaker.cpp`）和宿主上文推入（`ctxlink_host.cpp`，实现 `core/platform/ctxlink.h`） |
+| `src/settings/` | 设置读写（`suzu_settings_*`） |
+| `src/util/` | 最小 JSON 读写 |
+| `tests/` | ABI 冒烟、单元测试、熔断故障注入、端到端输入测试 |
+| `tests/replay/` | 无界面回放工具 `suzu_replay` 与对照脚本，见其 README |
+| `cmake/`、`scripts/` | librime 的查找与下载 |
+
+源码里的 `#include` 一律从 `src/` 写起，如 `#include "rime/rime_backend.h"`。推理核心的头文件从 `core/` 写起，如 `runtime/engine.h`。
+
 ## 依赖
 
 | 依赖 | 版本 | 位置 |
@@ -51,7 +67,7 @@ ctest --test-dir tmp/build-input-core
 | `SUZU_INPUT_CORE_WITH_AI` | `ON` | 链入推理核心与 `rime_llm`，需要 `WITH_RIME` |
 | `SUZU_INPUT_CORE_TESTS` | `ON` | 构建 ABI 冒烟测试 |
 
-macOS 前端工程见 [`macos/SuzuInput`](../macos/SuzuInput/CMakeLists.txt)，它用 `add_subdirectory` 引入本目录。
+macOS 前端工程见 [`macos/`](../macos/README.md)，它用 `add_subdirectory` 引入本目录。
 
 ## ABI 约定
 
@@ -66,7 +82,7 @@ macOS 前端工程见 [`macos/SuzuInput`](../macos/SuzuInput/CMakeLists.txt)，�
 
 ## AI 熔断
 
-AI 出问题时，核心少发或停发模型请求，按纯 Rime 输入，打字不受影响。实现在 `src/ai_breaker.cpp`。机器忙只暂停，不当作故障，编译等任务占满 CPU 时不会长时间关掉 AI。四种情况分开处理：
+AI 出问题时，核心少发或停发模型请求，按纯 Rime 输入，打字不受影响。实现在 `src/ai/ai_breaker.cpp`。机器忙只暂停，不当作故障，编译等任务占满 CPU 时不会长时间关掉 AI。四种情况分开处理：
 
 | 情况 | 判断方法 | 处理 | 恢复 |
 |---|---|---|---|
@@ -93,7 +109,7 @@ AI 出问题时，核心少发或停发模型请求，按纯 Rime 输入，打�
 
 ## 设置读写
 
-`src/settings.cpp` 与 rime-suzu 的 `tools/settings/suzu_settings.py` 用同一套文件约定，两边写出的 `suzu_settings.yaml` 逐字节相同，可以交替使用：
+`src/settings/settings.cpp` 与 rime-suzu 的 `tools/settings/suzu_settings.py` 用同一套文件约定，两边写出的 `suzu_settings.yaml` 逐字节相同，可以交替使用：
 
 - 覆盖值写在 `suzu_settings.yaml`，`rime_ice.custom.yaml` 的 patch 末尾用 `__patch: suzu_settings:/patch?` 引用它。没有这一行时自动加上，原文件先备份成 `.bak-before-settings`。
 - 当前值依次取覆盖值、编译产物 `build/rime_ice.schema.yaml` 里的生效值、内置默认值。
@@ -118,15 +134,3 @@ python3 tools/settings/suzu_settings.py --rime-dir <用户目录> --deploy-cmd "
 SUZU_TEST_MODEL=~/Library/Rime/suzu.gguf SUZU_TEST_VOCAB=~/Library/Rime/suzu.vocab.txt \
   ctest --test-dir tmp/build-input-core --output-on-failure
 ```
-
-## 当前进度
-
-- T1（ime-105）：完成工程骨架、依赖集成与窄 C ABI 契约。
-- T2（ime-106）：完成 Rime 串行后端（部署/同步/配置 JSON/方案列表/会话/按键/命令/选项/UTF-16 快照）、宿主上文推入层（`ctxlink_host.cpp`，取代 `ctxlink_stub.cpp`）、`rime_llm.so -> libsuzu_input_core.dylib` 共用引擎链接，以及 `tests/replay/` 无 UI 命令行确定性回放基线。
-- T3（ime-107）：完成 AI 熔断（忙时暂停、停滞闸门与崩溃持久化、`suzu_core_ai_*`、`suzu_core_mark_planned_exit`、诊断 JSON）、设置读写（`suzu_settings_*`）与事件投递队列（`src/event_queue.cpp`）。推理引擎相应增加了暂停、故障闸门、任务取消、进展心跳和限时退出。
-
-后续任务按头文件的契约继续推进：
-
-| 任务 | 内容 |
-|---|---|
-| T4（ime-108） | 前端键码转换、预编辑、候选窗，调用以上接口 |

@@ -15,7 +15,7 @@
 #include <thread>
 #include <vector>
 
-#include "ai_breaker.h"
+#include "ai/ai_breaker.h"
 #include "runtime/engine.h"
 
 namespace fs = std::filesystem;

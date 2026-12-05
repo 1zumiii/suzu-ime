@@ -1,4 +1,4 @@
-# Suzu Input Core 无 UI 确定性回放测试（`tests/replay`）
+# Suzu Input Core 无 UI 确定性回放测试
 
 本目录提供无 UI 的命令行回放工具 `suzu_replay` 与对照验证脚本 `run_replay_baseline.py`，直接通过 `input-core/include/suzu_core.h` 窄 C ABI 驱动 `libsuzu_input_core.dylib`。
 
@@ -12,7 +12,7 @@ cmake --build tmp/build-input-core --target suzu_replay
 ## 运行全链路对照与基线回放
 
 ```bash
-python3 tests/replay/run_replay_baseline.py \
+python3 input-core/tests/replay/run_replay_baseline.py \
   --replay-bin tmp/build-input-core/suzu_replay \
   --corpus-limit 80 \
   --key-interval-ms 5

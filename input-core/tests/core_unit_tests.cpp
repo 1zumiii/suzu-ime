@@ -9,9 +9,9 @@
 #include <string>
 #include <vector>
 
-#include "ai_breaker.h"
-#include "json_lite.h"
-#include "settings.h"
+#include "ai/ai_breaker.h"
+#include "util/json_lite.h"
+#include "settings/settings.h"
 
 namespace fs = std::filesystem;
 using namespace suzu::input;

@@ -10,10 +10,10 @@
 # 依赖位置与 core/ 相同：环境变量 IME_DEPS，其次 ~/Dev/ime-deps。librime 用
 # scripts/fetch_librime.sh 取固定版本 1.18.0。
 #
-# 可以单独构建，也可以被前端工程（macos/SuzuInput）用 add_subdirectory 引入。
+# 可以单独构建，也可以被前端工程（macos/）用 add_subdirectory 引入。
 cmake_minimum_required(VERSION 3.20)
 if(APPLE)
-  # 与 core/ 一致：Apple Silicon，macOS 13 起（必须在 project() 之前设置）
+  # Apple Silicon，macOS 15 起，与 macos/ 前端一致（必须在 project() 之前设置）
   set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "")
   set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING "")
 endif()
@@ -50,14 +50,16 @@ configure_file(src/build_config.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/buil
 
 # ---------------------------------------------------------------- 输入核心
 add_library(suzu_input_core SHARED
-  src/c_api.cpp
-  src/ctxlink_host.cpp
-  src/rime_backend.cpp
-  src/snapshot_builder.cpp
-  src/ai_breaker.cpp
-  src/event_queue.cpp
-  src/json_lite.cpp
-  src/settings.cpp)
+  src/api/c_api.cpp
+  src/api/event_queue.cpp
+  src/rime/rime_backend.cpp
+  src/rime/config_json.cpp
+  src/rime/key_diagnostics.cpp
+  src/rime/snapshot_builder.cpp
+  src/ai/ai_breaker.cpp
+  src/ai/ctxlink_host.cpp
+  src/settings/settings.cpp
+  src/util/json_lite.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(suzu_input_core PRIVATE Threads::Threads)
 target_include_directories(suzu_input_core
@@ -89,7 +91,7 @@ if(SUZU_INPUT_CORE_WITH_AI)
   set(SUZU_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
   add_subdirectory("${SUZU_REPO_ROOT}/core" suzu_core EXCLUDE_FROM_ALL)
   # Lua 模块与核心编进同一个库：Lua 脚本与 C ABI 看到同一个 shared_engine()。
-  # 宿主上文由 src/ctxlink_host.cpp 实现（经 suzu_session_set_host_context 推入）。
+  # 宿主上文由 src/ai/ctxlink_host.cpp 实现（经 suzu_session_set_host_context 推入）。
   target_sources(suzu_input_core PRIVATE
     "${SUZU_REPO_ROOT}/core/lua/rime_llm_module.cpp")
   target_link_libraries(suzu_input_core PRIVATE suzu_runtime suzu_lua_common)
@@ -127,18 +129,16 @@ if(SUZU_INPUT_CORE_TESTS)
     endif()
     add_test(NAME suzu_input_core_test COMMAND suzu_input_core_test)
 
-    if(EXISTS "${SUZU_REPO_ROOT}/tests/replay/suzu_replay.cpp")
-      add_executable(suzu_replay "${SUZU_REPO_ROOT}/tests/replay/suzu_replay.cpp")
-      target_link_libraries(suzu_replay PRIVATE suzu_input_core)
-      if(APPLE)
-        set_target_properties(suzu_replay PROPERTIES BUILD_RPATH "${SUZU_RIME_LIB_DIR};${SUZU_RIME_LIB_DIR}/rime-plugins;${CMAKE_CURRENT_BINARY_DIR}")
-      endif()
+    add_executable(suzu_replay tests/replay/suzu_replay.cpp)
+    target_link_libraries(suzu_replay PRIVATE suzu_input_core)
+    if(APPLE)
+      set_target_properties(suzu_replay PROPERTIES BUILD_RPATH "${SUZU_RIME_LIB_DIR};${SUZU_RIME_LIB_DIR}/rime-plugins;${CMAKE_CURRENT_BINARY_DIR}")
     endif()
   endif()
 
   # 熔断器、设置读写与 JSON 的单元测试：直接编译源文件，不经过动态库
   add_executable(suzu_core_unit_tests
-    tests/core_unit_tests.cpp src/ai_breaker.cpp src/json_lite.cpp src/settings.cpp)
+    tests/core_unit_tests.cpp src/ai/ai_breaker.cpp src/util/json_lite.cpp src/settings/settings.cpp)
   target_include_directories(suzu_core_unit_tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src")
   add_test(NAME suzu_core_unit_tests
@@ -158,7 +158,7 @@ if(SUZU_INPUT_CORE_TESTS)
     set_tests_properties(suzu_breaker_crash_test PROPERTIES SKIP_RETURN_CODE 77)
 
     # 超时熔断接真实推理引擎。需要模型：环境变量 SUZU_TEST_MODEL、SUZU_TEST_VOCAB，没有时跳过
-    add_executable(suzu_breaker_engine_test tests/breaker_engine_test.cpp src/ai_breaker.cpp src/json_lite.cpp)
+    add_executable(suzu_breaker_engine_test tests/breaker_engine_test.cpp src/ai/ai_breaker.cpp src/util/json_lite.cpp)
     target_include_directories(suzu_breaker_engine_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(suzu_breaker_engine_test PRIVATE suzu_runtime)
     add_test(NAME suzu_breaker_engine_test

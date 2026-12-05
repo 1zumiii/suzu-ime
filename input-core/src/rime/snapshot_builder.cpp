@@ -1,4 +1,4 @@
-#include "snapshot_builder.h"
+#include "rime/snapshot_builder.h"
 
 #include <cstdlib>
 #include <cstring>

@@ -6,10 +6,10 @@
 #include <mutex>
 #include <string>
 
-#include "ai_breaker.h"
-#include "event_queue.h"
-#include "rime_backend.h"
-#include "snapshot_builder.h"
+#include "ai/ai_breaker.h"
+#include "api/event_queue.h"
+#include "rime/rime_backend.h"
+#include "rime/snapshot_builder.h"
 #include "suzu_core.h"
 
 struct SuzuCore {

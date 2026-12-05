@@ -1,4 +1,4 @@
-#include "ai_breaker.h"
+#include "ai/ai_breaker.h"
 
 #include <algorithm>
 #include <chrono>
@@ -17,7 +17,7 @@
 #include <unistd.h>
 #endif
 
-#include "json_lite.h"
+#include "util/json_lite.h"
 
 namespace suzu::input {
 
