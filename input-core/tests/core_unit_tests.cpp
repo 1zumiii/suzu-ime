@@ -557,8 +557,8 @@ void test_settings_write() {
                                   &errors),
              SUZU_E_VALIDATION);
     CHECK(errors.find(R"("llm_rerank/unified/top_gate":"首位门控 须在 0 到 10 之间")") != std::string::npos);
-    CHECK(errors.find(R"("llm_rerank/max_candidates":"参与重排的候选数 须为整数")") != std::string::npos);
-    CHECK(errors.find(R"("llm_rerank/stage2":"四字两阶段 须为开或关")") != std::string::npos);
+    CHECK(errors.find(R"("llm_rerank/max_candidates":"重排候选数 须为整数")") != std::string::npos);
+    CHECK(errors.find(R"("llm_rerank/stage2":"四字两阶段排序 须为开或关")") != std::string::npos);
     CHECK(errors.find(R"("recent_boost_filter/idx":"提升到第几位 须为数字")") != std::string::npos);
     CHECK(errors.find(R"("bogus":"未知设置：bogus")") != std::string::npos);
     CHECK(errors.find("freq_beta") == std::string::npos);

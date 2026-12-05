@@ -166,40 +166,42 @@ struct FieldRowView: View {
             .toggleStyle(.switch)
 
         case .int:
-            let lo = Int(field.min ?? 0)
-            let hi = Int(field.max ?? 100)
-            let step = max(1, Int(field.step ?? 1))
-            let cur = Int(store.value(for: field).doubleValue.rounded())
-            HStack(spacing: 6) {
-                NumericField(title: field.label, value: Double(cur), range: Double(lo)...Double(hi),
-                             step: Double(step), defaultValue: field.defaultValue.doubleValue) {
-                    store.setNumber(field, $0)
-                }
-                Stepper(field.label, value: Binding(
-                    get: { cur },
-                    set: { store.setNumber(field, Double($0)) }
-                ), in: lo...hi, step: step)
-                .labelsHidden()
-            }
+            NumberControl(field: field, store: store, range: (field.min ?? 0)...(field.max ?? 100),
+                          step: max(1, (field.step ?? 1).rounded()))
 
         case .float:
-            let lo = field.min ?? 0
-            let hi = field.max ?? 10
-            let step = field.step ?? 0.1
-            let cur = store.value(for: field).doubleValue
-            HStack(spacing: 8) {
-                Slider(value: Binding(
-                    get: { cur },
-                    set: { store.setNumber(field, $0) }
-                ), in: lo...hi, step: step)
-                .frame(width: 140)
-                .accessibilityLabel(field.label)
-                NumericField(title: field.label, value: cur, range: lo...hi, step: step,
-                             defaultValue: field.defaultValue.doubleValue) {
-                    store.setNumber(field, $0)
-                }
+            NumberControl(field: field, store: store, range: (field.min ?? 0)...(field.max ?? 10),
+                          step: field.step ?? 0.1)
+        }
+    }
+}
+
+/// 数值设置项：可直接编辑的输入框（确认或失去焦点时提交）加上下箭头，整数与小数共用
+private struct NumberControl: View {
+    let field: SettingField
+    @ObservedObject var store: SettingsStore
+    let range: ClosedRange<Double>
+    let step: Double
+
+    var body: some View {
+        let cur = store.value(for: field).doubleValue
+        HStack(spacing: 6) {
+            NumericField(title: field.label, value: cur, range: range, step: step,
+                         defaultValue: field.defaultValue.doubleValue) {
+                store.setNumber(field, $0)
             }
+            Stepper(field.label, value: Binding(
+                get: { cur },
+                set: { store.setNumber(field, snap($0)) }
+            ), in: range, step: step)
+            .labelsHidden()
         }
     }
 
+    /// 按步长取整，避免 0.1 累加出 0.30000000000000004
+    private func snap(_ v: Double) -> Double {
+        guard step > 0 else { return v }
+        let n = ((v - range.lowerBound) / step).rounded()
+        return min(max(range.lowerBound + n * step, range.lowerBound), range.upperBound)
+    }
 }
