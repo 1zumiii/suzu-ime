@@ -303,11 +303,11 @@
     <string name="suzu_features">AI 與輸入輔助</string>
     <string name="suzu_ranking">排序參數</string>
     <string name="suzu_cat_long_sentence">整句輸入</string>
-    <string name="suzu_rank_stick">前綴防抖</string>
-    <string name="suzu_rank_stick_summary">目前 %1$s。新首選要改掉已顯示的前半句時，模型分須高出這麼多。0 為關閉。</string>
-    <string name="suzu_rank_long_keep">長句顯示幾條</string>
-    <string name="suzu_rank_long_keep_summary">目前 %1$s。6 字及以上的整句候選只顯示排在最前的幾條。0 為不限。</string>
-    <string name="suzu_rank_hint">預設 %1$s，範圍 %2$s～%3$s，留空恢復預設</string>
+    <string name="suzu_rank_stick">前綴穩定性</string>
+    <string name="suzu_rank_stick_summary">目前值：%1$s。數值越大，長句輸入時已顯示的前綴越穩定。0 為停用。</string>
+    <string name="suzu_rank_long_keep">長句候選上限</string>
+    <string name="suzu_rank_long_keep_summary">目前值：%1$s。限制 6 字以上（含 6 字）整句候選的顯示數量。0 為不限。</string>
+    <string name="suzu_rank_hint">預設值：%1$s，範圍：%2$s～%3$s。留空即可恢復預設值。</string>
     <string name="suzu_module_status">功能狀態</string>
     <string name="suzu_mark_word">降低此 AI 候選的排序</string>
     <string name="suzu_unmark_word">取消降低排序</string>

@@ -28,7 +28,7 @@ M.defaults = {
     alpha = 0.05, beta = 0, dw_unknown = 3000, mu = 0.6, fb = 0, pg = 1.5, cg = 3.0, fp = 3.0,
     lam_max = 1.0, lam_ctx_full = 4, lam_short = 0.5, top_gate = 1.5,
     short_chars = 3, short_gate = 2.5, nc_min_chars = 6,
-    stick = 1.5,   -- 前缀防抖：候选以上一键首选（去掉末字）开头时加分，新首选要明显更好才改掉已显示的前缀
+    stick = 1.5,   -- 前缀稳定性：候选以上一键首选（去掉末字）开头时加分，新首选要明显更好才改掉已显示的前缀
 }
 
 -- 候选的字数（UTF-8 码位数）。打分组内候选覆盖同一段输入，取组内 Rime 首位的字数即可
