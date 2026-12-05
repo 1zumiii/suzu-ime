@@ -179,7 +179,8 @@ class CandidateItemUi(
         val badge = commentText.isNotEmpty() && commentText.all { it in BADGES || it == DIM_MARK }
         // 标记后跟 U+FE0E 表示模型参与了但没改首位：去掉这个不可见字符，标记画成半透明
         val dim = badge && DIM_MARK in commentText
-        comment.text = if (dim) commentText.replace(DIM_MARK.toString(), "") else commentText
+        // ❖ 与 ◇ 同时出现时画成一个组合标记（ComboBadgeSpan）
+        comment.text = ComboBadgeSpan.apply(if (dim) commentText.replace(DIM_MARK.toString(), "") else commentText)
         comment.setTextColor(
             when {
                 dim -> ColorUtils.setAlphaComponent(tColor, (Color.alpha(tColor) * DIM_BADGE_ALPHA).toInt())

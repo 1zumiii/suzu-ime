@@ -316,10 +316,9 @@ final class CandidatePanel: NSPanel {
             .foregroundColor: selected ? theme.highlightTextColor : theme.textColor,
         ]))
         if let comment = row.comment, !comment.isEmpty {
-            title.append(NSAttributedString(string: " \(comment)", attributes: [
-                .font: theme.commentFont,
-                .foregroundColor: selected ? theme.highlightCommentColor : theme.commentColor,
-            ]))
+            // ❖ 与 ◇ 同时出现时画成一个组合标记（BadgeGlyph）
+            title.append(BadgeGlyph.attributed(" " + comment, font: theme.commentFont,
+                                               color: selected ? theme.highlightCommentColor : theme.commentColor))
         }
         return title
     }

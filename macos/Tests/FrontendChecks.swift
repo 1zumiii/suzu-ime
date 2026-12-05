@@ -15,6 +15,7 @@ struct FrontendChecks {
         try keys()
         try geometry()
         try composition()
+        try badges()
         let shared = try fixture(in: root)
         try rime(shared: shared, user: root.appendingPathComponent("user"))
         try termination(shared: shared, user: root.appendingPathComponent("signal"))
@@ -112,6 +113,24 @@ struct FrontendChecks {
         inline.clear(mark: mark)
         let marked = "mark:😀 ni:2:\(NSNotFound):0"
         try check(calls == [marked, "commit:你好:\(NSNotFound):0", marked, "clear"], "Deduplicate marked text and never clear a new commit")
+    }
+
+    private static func badges() throws {
+        let font = NSFont.systemFont(ofSize: 13)
+        func attachments(_ s: NSAttributedString) -> Int {
+            var n = 0
+            s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length)) { v, _, _ in if v != nil { n += 1 } }
+            return n
+        }
+        let both = BadgeGlyph.attributed(" ❖ ◇", font: font, color: .black)
+        try check(attachments(both) == 1 && !both.string.contains("◇") && !both.string.contains("❖"),
+                  "Grammar and Suzu badges merge into one glyph")
+        let dim = BadgeGlyph.attributed("❖ ◇\u{FE0E}", font: font, color: .black)
+        try check(attachments(dim) == 1 && dim.length == 1, "Dim marker is consumed with the merged glyph")
+        let single = BadgeGlyph.attributed(" ◇", font: font, color: .black)
+        try check(attachments(single) == 0 && single.string == " ◇", "A single badge stays text")
+        let box = BadgeGlyph.diamondBox(font: font)
+        try check(box.width > 6 && box.height > 6, "Badge box follows the fallback font")
     }
 
     private static func fixture(in root: URL) throws -> URL {

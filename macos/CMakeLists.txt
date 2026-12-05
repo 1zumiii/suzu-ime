@@ -44,7 +44,8 @@ set(SUZU_INPUT_SOURCES
   SuzuInput/Sources/Input/InlineComposition.swift
   SuzuInput/Sources/Input/HostContextReader.swift
   SuzuInput/Sources/Input/SuzuInputController.swift
-  SuzuInput/Sources/UI/CandidatePanel.swift)
+  SuzuInput/Sources/UI/CandidatePanel.swift
+  SuzuInput/Sources/UI/BadgeGlyph.swift)
 
 set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/App/SuzuSettingsApp.swift
@@ -199,6 +200,7 @@ if(SUZU_MAC_FRONTEND_TESTS)
     SuzuInput/Sources/Input/RimeKey.swift
     SuzuInput/Sources/Input/InlineComposition.swift
     SuzuInput/Sources/UI/CandidatePanel.swift
+    SuzuInput/Sources/UI/BadgeGlyph.swift
     SuzuSettings/Sources/Migration/SquirrelMigrator.swift
     ${SUZU_SHARED_SOURCES})
   set_target_properties(SuzuFrontendChecks PROPERTIES
