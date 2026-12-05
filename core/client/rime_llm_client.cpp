@@ -142,10 +142,11 @@ bool do_generate(const std::string & ctx, const std::string & input, long long k
 
 // 词图神经束搜索请求（L）
 bool do_lattice(const std::string & ctx, const std::string & input, long long beam, long long max_h, int budget,
-                std::string * why, std::vector<std::string> * texts, std::vector<double> * scores) {
+                long long max_abbrev, std::string * why, std::vector<std::string> * texts, std::vector<double> * scores) {
     std::vector<std::string> rep;
-    bool ok = conn().rpc({"L", std::to_string(budget), std::to_string(beam), std::to_string(max_h), ctx, input},
-                         budget + kMarginMs, &rep);
+    std::vector<std::string> req = {"L", std::to_string(budget), std::to_string(beam), std::to_string(max_h), ctx, input};
+    if (max_abbrev > 0) req.push_back(std::to_string(max_abbrev));   // 旧守护进程忽略多出来的一段
+    bool ok = conn().rpc(req, budget + kMarginMs, &rep);
     if (!ok) { *why = "down"; return false; }
     if (rep.empty() || rep[0] != "R") {
         *why = (!rep.empty() && rep[0] == "ERR") ? "unsupported" : (rep.size() >= 2 ? rep[1] : "");
@@ -191,7 +192,7 @@ int l_generate(lua_State * L) {
     return sl::push_generated(L, words, scores, ranks, (int)words.size());
 }
 
-// lattice(上文, 输入串, beam = 1, max_h = 7, budget_ms = g_budget_ms)：词图神经束搜索，与进程内模块同一接口
+// lattice(上文, 输入串, beam = 1, max_h = 7, budget_ms = g_budget_ms, max_abbrev = 0)：词图神经束搜索，与进程内模块同一接口
 int l_lattice(lua_State * L) {
     size_t cl = 0, il = 0;
     const char * ctx = luaL_checklstring(L, 1, &cl);
@@ -199,10 +200,11 @@ int l_lattice(lua_State * L) {
     lua_Integer beam = luaL_optinteger(L, 3, 1);
     lua_Integer max_h = luaL_optinteger(L, 4, 7);
     int budget = lua_isnumber(L, 5) ? (int)lua_tointeger(L, 5) : g_budget_ms;
+    lua_Integer max_abbrev = luaL_optinteger(L, 6, 0);
     std::string why;
     std::vector<std::string> texts;
     std::vector<double> scores;
-    if (!do_lattice(std::string(ctx, cl), std::string(in, il), beam, max_h, budget, &why, &texts, &scores))
+    if (!do_lattice(std::string(ctx, cl), std::string(in, il), beam, max_h, budget, max_abbrev, &why, &texts, &scores))
         return sl::push_skip(L, why.c_str());
     lua_createtable(L, (int)texts.size(), 0);
     for (size_t i = 0; i < texts.size(); i++) {
@@ -473,6 +475,7 @@ int l_index(lua_State * L) {
     else if (!strcmp(k, "log_dir")) lua_pushstring(L, conn().token_dir().c_str());
     else if (!strcmp(k, "port")) lua_pushinteger(L, conn().port());
     else if (!strcmp(k, "budget_ms")) lua_pushinteger(L, g_budget_ms);
+    else if (!strcmp(k, "timeouts")) lua_pushinteger(L, (lua_Integer)sl::timeouts());
     else if (!strcmp(k, "sync_budget_ms")) lua_pushinteger(L, g_sync_budget_ms);
     else if (!strcmp(k, "use_repack")) lua_pushboolean(L, 0);
     else lua_pushnil(L);

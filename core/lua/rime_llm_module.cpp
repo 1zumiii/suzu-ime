@@ -185,6 +185,7 @@ int l_index(lua_State * L) {
     else if (!strcmp(k, "gen_beam")) lua_pushinteger(L, c.gen_beam);
     else if (!strcmp(k, "log_dir")) lua_pushstring(L, suzu::log_dir().c_str());
     else if (!strcmp(k, "budget_ms")) lua_pushnumber(L, g_budget_ms);
+    else if (!strcmp(k, "timeouts")) lua_pushinteger(L, (lua_Integer)sl::timeouts());
     else if (!strcmp(k, "sync_budget_ms")) lua_pushnumber(L, g_sync_budget_ms);
     else lua_pushnil(L);
     return 1;

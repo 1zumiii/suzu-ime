@@ -133,8 +133,8 @@ struct Worker {
     }
 
     std::vector<std::string> lattice(const std::string & ctx, const std::string & input, int beam, int max_h,
-                                     int budget) {
-        LatticeResult r = engine.lattice_decode(ctx, input, beam, max_h, budget);
+                                     int budget, int max_abbrev) {
+        LatticeResult r = engine.lattice_decode(ctx, input, beam, max_h, budget, max_abbrev);
         if (r.status != ScoreStatus::Ok) return {"N", score_reason(r.status)};
         std::vector<std::string> out = {"R"};
         for (size_t i = 0; i < r.texts.size(); i++) {
@@ -213,7 +213,8 @@ struct Worker {
             } else if (op == 'L' && f.size() >= 6) {
                 int budget = atoi(f[1].c_str());
                 if (budget <= 0 || budget > kMaxBudgetMs) budget = opt.budget_ms;
-                reply = lattice(f[4], f[5], atoi(f[2].c_str()), atoi(f[3].c_str()), budget);
+                reply = lattice(f[4], f[5], atoi(f[2].c_str()), atoi(f[3].c_str()), budget,
+                                f.size() >= 7 ? atoi(f[6].c_str()) : 0);   // 第 7 段：含简拼词边的保留数（可省）
             } else if (op == 'U' && f.size() >= 6) {
                 int budget = atoi(f[1].c_str());
                 if (budget <= 0 || budget > kMaxBudgetMs) budget = opt.budget_ms;

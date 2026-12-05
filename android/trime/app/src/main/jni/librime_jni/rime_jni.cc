@@ -127,6 +127,12 @@ class Rime {
     return rime->get_option(session(), key.data());
   }
 
+  std::string getProperty(std::string_view key) {
+    char buf[64] = {0};
+    if (!rime->get_property(session(), key.data(), buf, sizeof(buf))) buf[0] = 0;
+    return buf;
+  }
+
   std::string currentSchemaId() {
     char result[MAX_BUFFER_LENGTH];
     return rime->get_current_schema(session(), result, MAX_BUFFER_LENGTH)
@@ -259,6 +265,8 @@ extern "C" JNIEXPORT void JNICALL Java_com_osfans_trime_core_Rime_prepareRime(
     if (strcmp(message_type, "schema") == 0) {
       type = 1;
     } else if (strcmp(message_type, "option") == 0) {
+      // 超时补刷切换的内部选项只用来触发重算，不通知上层
+      if (message_value && strstr(message_value, "_suzu_refresh")) return;
       type = 2;
     } else if (strcmp(message_type, "deploy") == 0) {
       type = 3;
@@ -362,6 +370,13 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_com_osfans_trime_core_Rime_getRimeOption(JNIEnv* env, jclass /* thiz */,
                                               jstring option) {
   return Rime::Instance().getOption(*CString(env, option));
+}
+
+// 会话属性（Lua 用 context:set_property 写入），不存在时返回空串
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_osfans_trime_core_Rime_getRimeProperty(JNIEnv* env, jclass /* thiz */,
+                                                jstring prop) {
+  return env->NewStringUTF(Rime::Instance().getProperty(*CString(env, prop)).c_str());
 }
 
 extern "C" JNIEXPORT jobjectArray JNICALL

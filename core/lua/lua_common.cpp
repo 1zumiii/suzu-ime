@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <mutex>
 #include <numeric>
 #include <regex>
@@ -39,7 +40,14 @@ void push_ranking(lua_State * L, const std::vector<std::string> & cands, const s
     }
 }
 
+namespace {
+long long g_timeouts = 0;
+}
+
+long long timeouts() { return g_timeouts; }
+
 int push_skip(lua_State * L, const char * reason) {
+    if (reason && !strcmp(reason, "timeout")) g_timeouts++;
     lua_pushnil(L);
     if (reason && *reason) { lua_pushstring(L, reason); return 2; }
     return 1;
@@ -63,6 +71,7 @@ int push_generated(lua_State * L, const std::vector<std::string> & words, const 
 }
 
 int push_score_gen(lua_State * L, const ScoreGenOut & r) {
+    if ((r.score_tried && !r.score_ok && r.why == "timeout") || (r.gen_tried && !r.gen_ok && r.gen_why == "timeout")) g_timeouts++;
     if (r.score_ok) remember_scores(r.cands, r.scores);
     lua_createtable(L, 0, 8);
     lua_pushboolean(L, r.score_ok ? 1 : 0);

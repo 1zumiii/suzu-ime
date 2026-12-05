@@ -1402,10 +1402,32 @@ return function(translation0, env)
     local k = 0
     local proxy = { iter = function() return function() k = k + 1; return native[k] end end }
 
+    -- 超时补刷：前端切换内部选项 _suzu_refresh 触发按原输入重算。这一轮模型请求只给很短的时限，
+    -- 结果已在缓存里就直接用，还没算完就照原样返回，不拖住下一个按键
+    local ctx0 = env.engine.context
+    local rv = ctx0:get_option("_suzu_refresh")
+    local refreshing = _G.ai_refresh_opt ~= nil and _G.ai_refresh_opt ~= rv
+    _G.ai_refresh_opt = rv
+    local saved_budget, saved_lat
+    if refreshing and llm0 then
+        saved_budget, saved_lat = llm0.budget_ms, cfg.lattice_budget_ms
+        pcall(function() llm0.budget_ms = 10 end)
+        cfg.lattice_budget_ms = 10
+    end
+    local to0 = llm0 and tonumber(llm0.timeouts) or nil
+
     capture = {}
     local ok, err = pcall(inner, proxy, env)
     local cap = capture
     capture = nil
+
+    if saved_budget then
+        pcall(function() llm0.budget_ms = saved_budget end)
+        cfg.lattice_budget_ms = saved_lat
+    end
+    -- 这一轮有模型请求超时：留给前端判断要不要补刷（Android 读这个属性；桌面由核心的完成通知驱动）
+    local to1 = llm0 and tonumber(llm0.timeouts) or nil
+    ctx0:set_property("_suzu_stale", (to0 and to1 and to1 > to0) and "1" or "")
     if not ok and cfg.debug_latency then
         append_line("llm_errors.txt", os.date("%H:%M:%S") .. " " .. tostring(err))
     end

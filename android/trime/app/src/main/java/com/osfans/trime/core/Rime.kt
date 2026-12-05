@@ -11,6 +11,7 @@ import com.osfans.trime.suzu.SuzuSetup
 import com.osfans.trime.data.opencc.OpenCCDictManager
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.ime.core.InlinePreeditMode
+import android.os.SystemClock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -299,8 +300,10 @@ class Rime :
 
     private fun processKeyInner(value: Int, modifiers: Int, isVirtual: Boolean): Boolean {
         lastAsciiTipsText = asciiTipsText(getRimeStatus())
+        val before = getRimeRawInput()
         val handled = processRimeKey(value, modifiers)
         emitResponse()
+        scheduleRefresh(before)
         if (!handled) {
             handleRimeMessage(
                 10, // RimeMessage.MessageType.Key,
@@ -308,6 +311,36 @@ class Rime :
             )
         }
         return handled
+    }
+
+    private var refreshJob: Job? = null
+
+    /**
+     * 超时补刷：这一键的模型请求超时（Lua 写入会话属性 _suzu_stale）时，结果仍在守护进程里算完并进缓存。
+     * 稍后按原输入重算一次候选。输入变了、光标不在末尾、翻过页，或超过时限时不刷。在 Rime 线程上调用
+     */
+    private fun scheduleRefresh(before: String) {
+        refreshJob?.cancel()
+        refreshJob = null
+        val input = getRimeRawInput()
+        if (input.isEmpty() || input == before || getRimeProperty("_suzu_stale") != "1") return
+        val t0 = SystemClock.uptimeMillis()
+        refreshJob = lifecycleScope.launch {
+            for (i in 0 until REFRESH_MAX) {
+                delay(if (i == 0) REFRESH_FIRST_MS else REFRESH_NEXT_MS)
+                val again = withRimeContext {
+                    val untouched = getRimeRawInput() == input && getRimeCaretPos() == input.length && !paging &&
+                        SystemClock.uptimeMillis() - t0 <= REFRESH_WINDOW_MS
+                    if (untouched) {
+                        // 输入不变时 librime 不重算候选。切换内部选项让它按原输入重跑过滤器（命中缓存）
+                        setRimeOption("_suzu_refresh", !getRimeOption("_suzu_refresh"))
+                        emitResponse()
+                    }
+                    untouched && getRimeProperty("_suzu_stale") == "1"
+                }
+                if (!again) break
+            }
+        }
     }
 
     private fun asciiTipsText(status: StatusProto): String =
@@ -464,6 +497,11 @@ class Rime :
     }
 
     companion object {
+        private const val REFRESH_MAX = 3
+        private const val REFRESH_FIRST_MS = 60L
+        private const val REFRESH_NEXT_MS = 80L
+        private const val REFRESH_WINDOW_MS = 400L
+
         private val messageFlow_ =
             MutableSharedFlow<RimeMessage<*>>(
                 extraBufferCapacity = 15,
@@ -537,6 +575,9 @@ class Rime :
 
         @JvmStatic
         external fun getRimeOption(option: String): Boolean
+
+        @JvmStatic
+        external fun getRimeProperty(prop: String): String
 
         @JvmStatic
         external fun getRimeSchemaList(): Array<SchemaItem>
