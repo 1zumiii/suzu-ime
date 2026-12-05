@@ -28,7 +28,6 @@ import android.view.inputmethod.InlineSuggestionsRequest
 import android.view.inputmethod.InlineSuggestionsResponse
 import android.view.inputmethod.InputConnection
 import android.widget.FrameLayout
-import android.widget.Toast
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.core.view.updateLayoutParams
@@ -483,10 +482,8 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
                 finished.await()
             } finally {
                 finished.cancel()
-                lifecycleScope.launch {
-                    setDeploying(false)
-                    Toast.makeText(this@TrimeInputMethodService, R.string.done, Toast.LENGTH_SHORT).show()
-                }
+                // 部署结果由通知显示（成功、失败和失败日志入口），这里不再弹 Toast
+                lifecycleScope.launch { setDeploying(false) }
             }
         }
     }
