@@ -7,7 +7,7 @@
 // 约定：
 //   - 所有回调都用 lua_pcall，出错按“没有结果”处理；绑定函数自己从不抛 Lua 错误（longjmp 会跳过 C++ 析构）。
 //   - 回调用当前调用者的 lua_State（过滤器在 librime-lua 的协程里运行），由 Entry 记在线程局部变量里。
-//   - 会话状态与原 Lua 一样是进程级的（原来的 _G.* 与模块级变量），所有输入框共用一份。
+//   - 同一个 Lua 虚拟机内的输入框共用原先存于 _G 和模块中的状态。重建虚拟机时重新建立绑定。
 #include "lua/logic_binding.h"
 
 #include <algorithm>
@@ -61,11 +61,6 @@ int guarded(lua_State * L, F && f) {
         lua_pushnil(L);
         return 1;
     }
-}
-
-SessionState & state() {
-    static SessionState s;
-    return s;
 }
 
 std::string to_str(lua_State * L, int idx) {
@@ -632,7 +627,26 @@ private:
     std::vector<std::string> fns_;
 };
 
-std::unique_ptr<LuaBackend> g_backend;
+struct Binding {
+    SessionState state;
+    std::optional<LuaBackend> backend;
+
+    AiBackend * ai() { return backend ? &*backend : nullptr; }
+};
+
+const char kBindingKey = 0;
+
+Binding * binding(lua_State * L) {
+    lua_rawgetp(L, LUA_REGISTRYINDEX, &kBindingKey);
+    auto * value = static_cast<Binding *>(lua_touserdata(L, -1));
+    lua_pop(L, 1);
+    return value;
+}
+
+int binding_gc(lua_State * L) {
+    static_cast<Binding *>(lua_touserdata(L, 1))->~Binding();
+    return 0;
+}
 
 // ---------------------------------------------------------------- 暴露给 Lua 的对象
 int new_ref(lua_State * L, int idx) {
@@ -784,7 +798,8 @@ int l_processor(lua_State * L) {
     return guarded(L, [&] {
         auto * o = make<Proc>(L, kProcMethods);
         o->host = std::make_unique<LuaHost>(new_ref(L, 1));
-        o->p = std::make_unique<RerankProcessor>(*o->host, state(), g_backend.get());
+        auto & b = *binding(L);
+        o->p = std::make_unique<RerankProcessor>(*o->host, b.state, b.ai());
         return 1;
     });
 }
@@ -794,7 +809,8 @@ int l_app_ctx(lua_State * L) {
     return guarded(L, [&] {
         auto * o = make<Proc>(L, kProcMethods);
         o->host = std::make_unique<LuaHost>(new_ref(L, 1));
-        o->a = std::make_unique<AppContext>(*o->host, state(), g_backend.get());
+        auto & b = *binding(L);
+        o->a = std::make_unique<AppContext>(*o->host, b.state, b.ai());
         o->a->init();
         return 1;
     });
@@ -827,7 +843,8 @@ int filter_run(lua_State * L) {
     auto * o = self<Filt>(L);
     if (!o || !lua_isfunction(L, 2)) return 0;
     return guarded(L, [&] {
-        auto f = std::make_shared<RerankFilter>(*o->host, state(), g_backend.get());
+        auto & b = *binding(L);
+        auto f = std::make_shared<RerankFilter>(*o->host, b.state, b.ai());
         int k = 0;
         auto head = f->begin([&]() -> std::optional<Cand> {
             const int top = lua_gettop(L);
@@ -929,7 +946,7 @@ int recent_filter(lua_State * L) {
         std::vector<int> order;
         if (!o->rw.filter(to_str(L, 2), buf, sw, hints, order)) return 0;
         hints.valid = true;
-        state().rank_hints = hints;
+        binding(L)->state.rank_hints = std::move(hints);
         lua_createtable(L, static_cast<int>(order.size()), 0);
         for (size_t i = 0; i < order.size(); i++) {
             lua_pushinteger(L, order[i] + 1);
@@ -1007,14 +1024,25 @@ int l_ab(lua_State * L) {
 int l_set_backend(lua_State * L) {
     if (!lua_istable(L, 1)) return 0;
     return guarded(L, [&] {
-        if (g_backend) {
-            lua_rawgeti(L, LUA_REGISTRYINDEX, g_backend->ref());
+        auto & backend = binding(L)->backend;
+        if (backend) {
+            lua_rawgeti(L, LUA_REGISTRYINDEX, backend->ref());
             const bool same = lua_rawequal(L, -1, 1);
             lua_pop(L, 1);
             if (same) return 0;
-            luaL_unref(L, LUA_REGISTRYINDEX, g_backend->ref());
         }
-        g_backend = std::make_unique<LuaBackend>(new_ref(L, 1));
+        const int old_ref = backend ? backend->ref() : LUA_NOREF;
+        const int ref = new_ref(L, 1);
+        try {
+            // 已创建的组件持有后端地址，换模块表时在原处更新对象。
+            backend = LuaBackend(ref);
+        } catch (...) {
+            luaL_unref(L, LUA_REGISTRYINDEX, ref);
+            throw;
+        }
+        luaL_unref(L, LUA_REGISTRYINDEX, old_ref);
+        RerankProcessor::reset_globals();
+        shared().filter_cache.reset();
         return 0;
     });
 }
@@ -1022,6 +1050,14 @@ int l_set_backend(lua_State * L) {
 }  // namespace
 
 void push_logic(lua_State * L) {
+    if (!binding(L)) {
+        new (lua_newuserdatauv(L, sizeof(Binding), 0)) Binding();
+        lua_newtable(L);
+        lua_pushcfunction(L, binding_gc);
+        lua_setfield(L, -2, "__gc");
+        lua_setmetatable(L, -2);
+        lua_rawsetp(L, LUA_REGISTRYINDEX, &kBindingKey);
+    }
     static const luaL_Reg fns[] = {{"set_backend", l_set_backend}, {"processor", l_processor}, {"app_ctx", l_app_ctx},
                                    {"filter", l_filter},           {"recent", l_recent},       {"ab", l_ab},
                                    {nullptr, nullptr}};

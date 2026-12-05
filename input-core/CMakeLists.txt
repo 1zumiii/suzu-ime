@@ -145,6 +145,13 @@ if(SUZU_INPUT_CORE_TESTS)
     COMMAND suzu_core_unit_tests "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/unit")
 
   if(SUZU_INPUT_CORE_WITH_AI AND NOT WIN32)
+    add_executable(suzu_lua_binding_test tests/lua_binding_test.cpp)
+    target_link_libraries(suzu_lua_binding_test PRIVATE suzu_lua_common suzu::librime_lua)
+    if(APPLE)
+      set_target_properties(suzu_lua_binding_test PROPERTIES BUILD_RPATH "${SUZU_RIME_LIB_DIR};${SUZU_RIME_LIB_DIR}/rime-plugins")
+    endif()
+    add_test(NAME suzu_lua_binding_test COMMAND suzu_lua_binding_test)
+
     # 崩溃熔断的故障注入：经过 C ABI，在子进程里制造段错误、被杀与计划内退出
     add_executable(suzu_breaker_crash_test tests/breaker_crash_test.c)
     set_target_properties(suzu_breaker_crash_test PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
