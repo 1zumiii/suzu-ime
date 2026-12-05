@@ -93,7 +93,7 @@ int l_lattice(lua_State * L) {
 }
 
 // mixed(上文, 输入串, beam = 2, max_h = 7, budget_ms = g_budget_ms, 选项表)：中英混输词图搜索。
-// 选项表字段同 MixedOptions（dict_letter、unk_letter、edge、cap_pinyin、case_variant、ctx_mode），缺省用默认值。
+// 选项表字段同 MixedOptions（dict_letter、unk_letter、edge、cap_pinyin、case_variant、ctx_mode、lower、lower_extra），缺省用默认值。
 // 返回 { paths = { {w, s}, … }, plain = 纯拼音最好的分数或 nil }；失败返回 nil, 原因
 int l_mixed(lua_State * L) {
     size_t cl = 0, il = 0;
@@ -114,8 +114,12 @@ int l_mixed(lua_State * L) {
         num("edge", &opt.edge);
         num("cap_pinyin", &opt.cap_pinyin);
         num("case_variant", &opt.case_variant);
+        num("lower_extra", &opt.lower_extra);
         lua_getfield(L, 6, "ctx_mode");
         if (lua_isnumber(L, -1)) opt.ctx_mode = (int)lua_tointeger(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, 6, "lower");
+        opt.lower = lua_toboolean(L, -1) != 0;
         lua_pop(L, 1);
     }
     suzu::MixedResult r = engine().mixed_decode(std::string(ctx, cl), std::string(in, il), (int)beam, (int)max_h,

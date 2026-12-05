@@ -243,6 +243,22 @@ int l_mixed(lua_State * L) {
         }
         req.push_back(v);
     }
+    bool lower = false;
+    std::string lower_extra;
+    if (lua_istable(L, 6)) {
+        lua_getfield(L, 6, "lower");
+        lower = lua_toboolean(L, -1) != 0;
+        lua_pop(L, 1);
+        lua_getfield(L, 6, "lower_extra");
+        if (lua_isnumber(L, -1)) {
+            char buf[40];
+            snprintf(buf, sizeof buf, "%.9g", (double)lua_tonumber(L, -1));
+            lower_extra = buf;
+        }
+        lua_pop(L, 1);
+    }
+    req.push_back(lower ? "1" : "0");
+    req.push_back(lower_extra);
     std::vector<std::string> rep;
     if (!conn().rpc(req, budget + kMarginMs, &rep)) return sl::push_skip(L, "down");
     if (rep.size() < 2 || rep[0] != "R") {

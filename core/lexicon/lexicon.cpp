@@ -745,6 +745,41 @@ std::vector<std::string> Lexicon::homophones(const TokenSeq & toks, size_t max) 
     return out;
 }
 
+bool Lexicon::full_pinyin(const std::string & s) const {
+    const size_t n = s.size();
+    std::vector<char> ok(n + 1, 0);
+    ok[0] = 1;
+    for (size_t i = 0; i < n; i++) {
+        if (!ok[i]) continue;
+        for (size_t len = 1; len <= max_syllable_len_ && i + len <= n; len++) {
+            if (syllable_id_.count(s.substr(i, len))) ok[i + len] = 1;
+        }
+    }
+    return ok[n];
+}
+
+// 全拼加上最后一个没打完的音节（如 zhegew 的 w）：用户在正常打拼音，全小写输入时不找英文
+bool Lexicon::pinyin_with_tail(const std::string & s) const {
+    const size_t n = s.size();
+    std::vector<char> ok(n + 1, 0);
+    ok[0] = 1;
+    for (size_t i = 0; i < n; i++) {
+        if (!ok[i]) continue;
+        for (size_t len = 1; len <= max_syllable_len_ && i + len <= n; len++) {
+            if (syllable_id_.count(s.substr(i, len))) ok[i + len] = 1;
+        }
+    }
+    if (ok[n]) return true;
+    for (size_t i = 0; i < n; i++) {
+        if (!ok[i] || n - i > max_syllable_len_) continue;
+        const std::string tail = s.substr(i);
+        for (const auto & syl : syllables_) {
+            if (syl.size() > tail.size() && syl.compare(0, tail.size(), tail) == 0) return true;
+        }
+    }
+    return false;
+}
+
 void Lexicon::load_english(const std::vector<std::string> & files) {
     en_.clear();
     for (const auto & path : files) {
@@ -794,7 +829,8 @@ Lattice Lexicon::build_mixed_lattice(const std::string & input, int max_homophon
         }
     }
     const size_t N = clean.size();
-    if (N == 0 || N > 64 || std::find(upper.begin(), upper.end(), 1) == upper.end()) return {};
+    const bool any_upper = std::find(upper.begin(), upper.end(), 1) != upper.end();
+    if (N == 0 || N > 64 || (!any_upper && !opt.lower)) return {};
     auto crosses_break = [&](size_t u, size_t v) {
         for (size_t k = u + 1; k < v; k++) if (brk[k]) return true;
         return false;
@@ -817,7 +853,7 @@ Lattice Lexicon::build_mixed_lattice(const std::string & input, int max_homophon
             if (crosses_break(u, v)) break;
             bool has_upper = false;
             for (size_t k = u; k < v; k++) if (upper[k]) { has_upper = true; break; }
-            if (!has_upper) continue;
+            if (!has_upper) continue;   // 全小写的在下面单独处理
             const std::string sub = typed.substr(u, len);
             auto it = en_.find(clean.substr(u, len));
             if (it != en_.end()) {
@@ -843,6 +879,26 @@ Lattice Lexicon::build_mixed_lattice(const std::string & input, int max_homophon
             }
             en_starts.insert(u);
             en_ends.insert(v);
+        }
+    }
+    if (opt.lower && (any_upper || !pinyin_with_tail(clean))) {
+        for (size_t u = 0; u < N; u++) {
+            if (upper[u]) continue;
+            for (size_t len = (size_t)std::max(1, opt.lower_min_len); len <= kEnglishMaxLen && u + len <= N; len++) {
+                const size_t v = u + len;
+                if (crosses_break(u, v)) break;
+                if (upper[v - 1]) break;   // 全小写的词；含大写的已由上面处理
+                const std::string sub = clean.substr(u, len);
+                auto it = en_.find(sub);
+                if (it == en_.end() || full_pinyin(sub)) continue;
+                LatticeWord w;
+                w.text = sub;
+                w.english = true;
+                w.prior = opt.edge + opt.dict_letter * (float)len + opt.lower_extra;
+                add_word(spans[u][v], std::move(w));
+                en_starts.insert(u);
+                en_ends.insert(v);
+            }
         }
     }
     if (en_starts.empty()) return {};

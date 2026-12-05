@@ -60,6 +60,10 @@ local DEFAULTS = {
     mixed_budget_ms = 120,      -- 混合词图搜索时限（ms，含纯拼音对照的一次）
     mixed_margin = 0,           -- 混合整句比纯拼音最好的整句高出这么多分才排第一，否则排第二
     mixed_opts = {},            -- 传给核心的先验分（字段见 MixedOptions），空表用核心默认值
+    mixed_lower = true,         -- 全小写输入里也认英文词典里不能切成全拼的小写词（bug、test）
+    mixed_lower_show = 5,       -- 全小写输入：混合整句比纯拼音最好的整句高出这么多分才露面（排第二）
+    mixed_lower_first = 10.5,   -- 高出这么多分才排第一（调参时小写英文句最低 11.7，240 道纯拼音长句最高 9.8）
+    mixed_debug = false,        -- 调试：在混合候选的注释里写分差
     lattice_abbrev = 0,         -- 词图里含简拼的词边每条保留几个词（0 = 与 lattice_homophones 相同）。调大能补上“医院”（y+y）这类词，
                                 -- 但词图变慢：240 道长句逐键回放，20 时停顿 60 ms 内首选反而少 6 题，400 ms 时多 2 题，默认不开
     long_sentence_chars = 6,    -- 覆盖整串、至少这么多字的整句候选算“长句”
@@ -440,6 +444,16 @@ local function init_config(env)
         local x = sc:get_double("llm_rerank/mixed_" .. k)
         if x ~= nil then cfg.mixed_opts[k] = x end
     end
+    local ml = sc:get_bool("llm_rerank/mixed_lower")
+    if ml ~= nil then cfg.mixed_lower = ml end
+    for _, k in ipairs({ "mixed_lower_show", "mixed_lower_first" }) do
+        local x = sc:get_double("llm_rerank/" .. k)
+        if x ~= nil then cfg[k] = x end
+    end
+    local md = sc:get_bool("llm_rerank/mixed_debug")
+    if md ~= nil then cfg.mixed_debug = md end
+    local le = sc:get_double("llm_rerank/mixed_lower_extra")
+    if le ~= nil then cfg.mixed_opts.lower_extra = le end
     v = sc:get_int("llm_rerank/mixed_ctx_mode")
     if v ~= nil then cfg.mixed_opts.ctx_mode = v end
     local rk = sc:get_string("llm_rerank/ranker")
@@ -842,16 +856,23 @@ local function mixed_spaces(s)
     return s
 end
 
-local function mixed_insert(all, input, env, llm)
+-- lower_only：全小写输入（由过滤器出口调用），混合整句要比纯拼音高出 mixed_lower_show 分才露面
+local function mixed_insert(all, input, env, llm, lower_only)
     if not (cfg.mixed and llm and llm.mixed and all[1]) then return nil end
-    if not input:find("%u") or not input:match("^[%a']+$") then return nil end
+    if lower_only then
+        if not (cfg.mixed_lower and input:match("^[a-z']+$")) then return nil end
+    elseif not input:find("%u") or not input:match("^[%a']+$") then
+        return nil
+    end
     local okst, st0 = pcall(function() return all[1]._start end)
     if not okst or st0 ~= 0 then return nil end
     local ctx_text = _G.ai_rerank_context_get and _G.ai_rerank_context_get() or ""
     local context = (ctx_text or ""):gsub('%s+', '')
     local beam = cfg.lattice_beam
     if beam == nil or beam <= 0 then beam = llm.set_lexicon and 1 or 2 end
-    local ok, r = pcall(llm.mixed, context, input, beam, cfg.lattice_homophones, cfg.mixed_budget_ms, cfg.mixed_opts)
+    local opts = { lower = cfg.mixed_lower }
+    for k, x in pairs(cfg.mixed_opts) do opts[k] = x end
+    local ok, r = pcall(llm.mixed, context, input, beam, cfg.lattice_homophones, cfg.mixed_budget_ms, opts)
     if not ok or type(r) ~= "table" or type(r.paths) ~= "table" or not r.paths[1] then
         dbg("mixed: no result " .. tostring(r))
         return nil
@@ -859,7 +880,15 @@ local function mixed_insert(all, input, env, llm)
     local best = r.paths[1]
     if type(best.w) ~= "string" or best.w == "" then return nil end
     local text, pos, margin
-    if best.w:find("%a") then
+    if lower_only then
+        if not best.w:find("%a") then return nil end
+        text = mixed_spaces(best.w)
+        margin = type(r.plain) == "number" and (best.s - r.plain) or math.huge
+        if margin == math.huge then pos = 2   -- 纯拼音搜不出整句（多是打到一半）：不抢第一
+        elseif margin >= cfg.mixed_lower_first then pos = 1
+        elseif margin >= cfg.mixed_lower_show then pos = 2
+        else return nil end
+    elseif best.w:find("%a") then
         text = mixed_spaces(best.w)
         margin = type(r.plain) == "number" and (best.s - r.plain) or math.huge
         pos = margin >= cfg.mixed_margin and 1 or 2
@@ -874,7 +903,8 @@ local function mixed_insert(all, input, env, llm)
     end
     local cand = found and all[found]
     if not cand then
-        local okc, c = pcall(Candidate, "sentence", 0, #input, text, "")
+        local note = cfg.mixed_debug and string.format("m%.2f", margin == math.huge and 999 or margin) or ""
+        local okc, c = pcall(Candidate, "sentence", 0, #input, text, note)
         if not okc then return nil end
         cand = c
     end
@@ -1515,6 +1545,14 @@ return function(translation0, env)
         append_line("llm_errors.txt", os.date("%H:%M:%S") .. " " .. tostring(err))
     end
     if not ok or #cap == 0 then cap = native end
+    -- 全小写输入里的英文（这个 bug 很奇怪）：排序之后再看混合词图，分差够才放进前两位
+    if ok and cfg.mixed_lower and cfg.ranker == "unified" and llm0 and ctx0:get_option("ai_rerank") then
+        local inp = env.engine.context.input or ""
+        if #inp >= 3 and inp:match("^[a-z']+$") then
+            local m = mixed_insert(cap, inp, env, llm0, true)
+            if m then cap = m end
+        end
+    end
     -- 长句只留排在最前的 long_sentence_keep 条（惰性透传的部分在最后同样处理）
     local input_now = env.engine.context.input or ""
     local long_seen = 0
