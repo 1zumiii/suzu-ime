@@ -1,10 +1,128 @@
 import AppKit
+import ApplicationServices
 import InputMethodKit
 import os
 
-/// 光标换词：不在打字时，用户用鼠标或方向键把光标移到已输入的文字上，候选窗列出可替换的同音词，
-/// 按数字键或点击替换对应的一段。查词和打分在核心里（suzu_core_cursor_swap），这里只读写宿主文字。
-/// 替换前核对光标没动、原文还在原处；宿主不支持按范围替换时什么也不改。
+private let swapLog = Logger(subsystem: "izumiii.suzu.inputmethod.Suzu", category: "cursor-swap")
+
+/// 监听宿主的光标移动（事件驱动，不轮询）：AXObserver 订阅焦点变化与当前输入框的选区变化。
+/// 选区变成一个光标、位置变了且文字总长没变时，认为是用户点击或用方向键移动了光标（打字会改变总长）。
+/// 回调在主线程上。宿主不发这些通知时什么也不做。
+@MainActor
+final class CaretObserver {
+    private let app: AXUIElement
+    private let observer: AXObserver
+    private let moved: (Int) -> Void
+    private(set) var focused: AXUIElement?
+    private var lastCaret: Int?
+    private var lastCount: Int?
+    private var muteUntil: TimeInterval = 0
+
+    init?(pid: pid_t, moved: @escaping (Int) -> Void) {
+        guard AXIsProcessTrusted() else { return nil }
+        var created: AXObserver?
+        let callback: AXObserverCallback = { _, element, notification, refcon in
+            guard let refcon else { return }
+            let me = Unmanaged<CaretObserver>.fromOpaque(refcon).takeUnretainedValue()
+            nonisolated(unsafe) let el = element
+            let name = notification as String
+            MainActor.assumeIsolated { me.handle(el, name) }
+        }
+        guard AXObserverCreate(pid, callback, &created) == .success, let created else { return nil }
+        app = AXUIElementCreateApplication(pid)
+        observer = created
+        self.moved = moved
+        AXUIElementSetMessagingTimeout(app, 0.05)
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        AXObserverAddNotification(observer, app, kAXFocusedUIElementChangedNotification as CFString, refcon)
+        watchFocused()
+    }
+
+    private var refcon: UnsafeMutableRawPointer { Unmanaged.passUnretained(self).toOpaque() }
+
+    func stop() {
+        if let focused {
+            AXObserverRemoveNotification(observer, focused, kAXSelectedTextChangedNotification as CFString)
+        }
+        AXObserverRemoveNotification(observer, app, kAXFocusedUIElementChangedNotification as CFString)
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        focused = nil
+    }
+
+    /// 输入法自己改了文字（替换）后短时间内不当作用户移动光标
+    func mute(for seconds: TimeInterval) {
+        muteUntil = ProcessInfo.processInfo.systemUptime + seconds
+    }
+
+    private func watchFocused() {
+        if let focused {
+            AXObserverRemoveNotification(observer, focused, kAXSelectedTextChangedNotification as CFString)
+        }
+        focused = nil
+        lastCaret = nil
+        lastCount = nil
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &value) == .success,
+              let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return }
+        let element = value as! AXUIElement
+        AXUIElementSetMessagingTimeout(element, 0.05)
+        var subrole: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole)
+        guard subrole as? String != kAXSecureTextFieldSubrole as String else { return }
+        guard AXObserverAddNotification(observer, element, kAXSelectedTextChangedNotification as CFString, refcon)
+            == .success else { return }
+        focused = element
+        (lastCaret, lastCount) = Self.caret(of: element)
+    }
+
+    private func handle(_ element: AXUIElement, _ name: String) {
+        if name == kAXFocusedUIElementChangedNotification as String {
+            watchFocused()
+            return
+        }
+        guard name == kAXSelectedTextChangedNotification as String, let focused, CFEqual(element, focused) else { return }
+        let (caret, count) = Self.caret(of: focused)
+        defer { (lastCaret, lastCount) = (caret, count) }
+        guard let caret, let count, let lastCaret, let lastCount, caret != lastCaret, count == lastCount,
+              ProcessInfo.processInfo.systemUptime >= muteUntil, !IsSecureEventInputEnabled() else { return }
+        moved(caret)
+    }
+
+    /// 光标位置（有选区时为 nil）与文字总长
+    static func caret(of element: AXUIElement) -> (Int?, Int?) {
+        var sel: CFTypeRef?
+        var count: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, kAXNumberOfCharactersAttribute as CFString, &count)
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &sel) == .success,
+              let sel, CFGetTypeID(sel) == AXValueGetTypeID() else { return (nil, count as? Int) }
+        var range = CFRange()
+        guard AXValueGetValue(sel as! AXValue, .cfRange, &range), range.length == 0 else { return (nil, count as? Int) }
+        return (range.location, count as? Int)
+    }
+
+    static func string(_ element: AXUIElement, _ range: NSRange) -> String? {
+        var r = CFRange(location: range.location, length: range.length)
+        guard let param = AXValueCreate(.cfRange, &r) else { return nil }
+        var out: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(element, kAXStringForRangeParameterizedAttribute as CFString,
+                                                         param, &out) == .success else { return nil }
+        return out as? String
+    }
+
+    /// 选中 range 再写入新文字（宿主不支持 IMK 按范围替换时用）
+    static func replace(_ element: AXUIElement, _ range: NSRange, with text: String) -> Bool {
+        var r = CFRange(location: range.location, length: range.length)
+        guard let value = AXValueCreate(.cfRange, &r),
+              AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, value) == .success else {
+            return false
+        }
+        return AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success
+    }
+}
+
+/// 光标换词：不在打字时，用户把光标移到已输入的文字上，候选窗列出可替换的同音词，
+/// 按数字键或点击替换对应的一段。查词和打分在核心里（suzu_core_cursor_swap），这里只读写宿主文字：
+/// 先用 IMK，宿主不给文字时改用辅助功能。替换前核对光标没动、原文还在原处，否则什么也不改。
 @MainActor
 final class CursorSwapper {
     struct Offer {
@@ -12,16 +130,16 @@ final class CursorSwapper {
         let options: [CoreHandle.SwapOption]
         let ranges: [NSRange]                // 各候选在宿主文档里的替换范围
         let originals: [String]              // 各候选替换掉的原文
+        let element: AXUIElement?            // 非空：文字是经辅助功能读的，替换也走辅助功能
     }
 
     private static let readBefore = 40
     private static let readAfter = 24
-    private static let delayMs = 120
+    private static let delayMs = 60
 
     private(set) var offer: Offer?
     private(set) var pendingCaret: Int?
     private var token = 0
-    private static let log = Logger(subsystem: "izumiii.suzu.inputmethod.Suzu", category: "cursor-swap")
 
     /// 作废进行中的查询和已列出的候选
     func cancel() {
@@ -31,54 +149,45 @@ final class CursorSwapper {
         SuzuApp.core?.cancelCursorSwap()
     }
 
-    /// 光标移动后稍等宿主更新选区，再读光标附近的文字去查；查到可列的候选时回调 show
-    func schedule(client: IMKTextInput, show: @escaping @MainActor (Offer) -> Void) {
+    /// 稍等宿主更新选区，再读光标附近的文字去查；查到可列的候选时回调 show
+    func schedule(client: IMKTextInput, focused: AXUIElement?, show: @escaping @MainActor (Offer) -> Void) {
         cancel()
-        guard SuzuApp.cursorSwapEnabled, let core = SuzuApp.core else {
-            Self.log.info("skip: disabled or no core")
-            return
-        }
+        guard SuzuApp.cursorSwapEnabled, let core = SuzuApp.core else { return }
         let current = token
         nonisolated(unsafe) let host = client
+        nonisolated(unsafe) let element = focused
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(Self.delayMs))
             guard let self, self.token == current else { return }
-            let selection = host.selectedRange()
-            guard selection.location != NSNotFound, selection.length == 0 else {
-                Self.log.info("skip: selection \(selection.location) len \(selection.length)")
-                return
-            }
-            let caret = selection.location
-            self.pendingCaret = caret
-            let total = host.length()
-            let start = max(0, caret - Self.readBefore)
-            let end = total > 0 ? min(total, caret + Self.readAfter) : caret + Self.readAfter
-            guard var before = host.attributedSubstring(from: NSRange(location: start, length: caret - start))?.string
-            else {
-                Self.log.info("skip: host returned no text before caret \(caret) (length \(total))")
-                return
-            }
-            var after = end > caret ? host.attributedSubstring(from: NSRange(location: caret, length: end - caret))?.string ?? "" : ""
+            guard let read = Self.read(host: host, element: element) else { return }
+            self.pendingCaret = read.caret
+            var before = read.before, after = read.after
             // 读取范围可能切开代理对：去掉开头、结尾不完整的字
             if let first = before.utf16.first, UTF16.isTrailSurrogate(first) { before = String(before.dropFirst()) }
             if let last = after.utf16.last, UTF16.isLeadSurrogate(last) { after = String(after.dropLast()) }
             let text = before + after
             let cursor = before.unicodeScalars.count
+            let caret = read.caret
             let base = caret - before.utf16.count
-            guard text.unicodeScalars.contains(where: { (0x4E00...0x9FFF).contains($0.value) }) else {
-                Self.log.info("skip: no Han text near caret (\(text.utf16.count) units)")
+            let scalars = Array(text.unicodeScalars)
+            func han(_ i: Int) -> Bool { i >= 0 && i < scalars.count && (0x4E00...0x9FFF).contains(scalars[i].value) }
+            guard han(cursor) || han(cursor - 1) else {
+                swapLog.info("skip: no Han next to caret (cursor \(cursor) of \(scalars.count))")
                 return
             }
+            let viaAX = read.viaAX
             DispatchQueue.global(qos: .userInitiated).async {
                 let t0 = Date()
                 let options = core.cursorSwap(text: text, cursor: cursor)
                 let ms = Int(Date().timeIntervalSince(t0) * 1000)
                 Task { @MainActor [weak self] in
-                    Self.log.info("core: \(options?.count ?? -1) options in \(ms) ms")
+                    swapLog.info("""
+                        core: \(options?.count ?? -1) options in \(ms) ms (cursor \(cursor) of \(scalars.count), \
+                        han \(han(cursor - 1)) \(han(cursor)), ax \(viaAX))
+                        """)
                     guard let self, self.token == current, let options, !options.isEmpty,
-                          host.selectedRange().location == caret else { return }
+                          Self.read(host: host, element: element)?.caret == caret else { return }
                     self.pendingCaret = nil
-                    let scalars = Array(text.unicodeScalars)
                     func utf16(_ n: Int) -> Int { scalars.prefix(n).reduce(0) { $0 + $1.utf16.count } }
                     var ranges: [NSRange] = []
                     var originals: [String] = []
@@ -88,12 +197,54 @@ final class CursorSwapper {
                         ranges.append(NSRange(location: base + s, length: utf16(o.end) - s))
                         originals.append(String(String.UnicodeScalarView(scalars[o.start..<o.end])))
                     }
-                    let offer = Offer(caret: caret, options: options, ranges: ranges, originals: originals)
+                    let offer = Offer(caret: caret, options: options, ranges: ranges, originals: originals,
+                                      element: viaAX ? element : nil)
                     self.offer = offer
                     show(offer)
                 }
             }
         }
+    }
+
+    private struct Read {
+        let caret: Int
+        let before: String
+        let after: String
+        let viaAX: Bool
+    }
+
+    /// 光标前后的文字：先问 IMK，宿主不给时改用辅助功能
+    private static func read(host: IMKTextInput, element: AXUIElement?) -> Read? {
+        let selection = host.selectedRange()
+        if selection.location != NSNotFound, selection.length == 0 {
+            let caret = selection.location
+            let start = max(0, caret - readBefore)
+            if let before = host.attributedSubstring(from: NSRange(location: start, length: caret - start))?.string,
+               !before.isEmpty || caret == 0 {
+                let total = host.length()
+                let end = total > caret ? min(total, caret + readAfter) : caret
+                let after = end > caret
+                    ? host.attributedSubstring(from: NSRange(location: caret, length: end - caret))?.string ?? "" : ""
+                return Read(caret: caret, before: before, after: after, viaAX: false)
+            }
+        }
+        guard let element else {
+            swapLog.info("skip: host gives no text and no AX element")
+            return nil
+        }
+        let (caretAX, countAX) = CaretObserver.caret(of: element)
+        guard let caret = caretAX, let count = countAX else {
+            swapLog.info("skip: AX has no caret")
+            return nil
+        }
+        let start = max(0, caret - readBefore)
+        let end = min(count, caret + readAfter)
+        guard let before = CaretObserver.string(element, NSRange(location: start, length: caret - start)) else {
+            swapLog.info("skip: AX gives no text")
+            return nil
+        }
+        let after = end > caret ? CaretObserver.string(element, NSRange(location: caret, length: end - caret)) ?? "" : ""
+        return Read(caret: caret, before: before, after: after, viaAX: true)
     }
 
     /// 候选窗内容：替换范围不全相同时在注释里标出各自替换的原文
@@ -112,12 +263,23 @@ final class CursorSwapper {
         guard let offer, i >= 0, i < offer.options.count else { return false }
         cancel()
         let range = offer.ranges[i]
+        let word = offer.options[i].text
+        if let element = offer.element {
+            guard CaretObserver.caret(of: element).0 == offer.caret,
+                  CaretObserver.string(element, range) == offer.originals[i] else {
+                swapLog.info("choose: text changed, not replaced (ax)")
+                return false
+            }
+            let ok = CaretObserver.replace(element, range, with: word)
+            if !ok { swapLog.info("choose: AX replace failed") }
+            return ok
+        }
         guard client.selectedRange().location == offer.caret,
               client.attributedSubstring(from: range)?.string == offer.originals[i] else {
-            Self.log.info("choose: host text changed, not replaced")
+            swapLog.info("choose: text changed, not replaced")
             return false
         }
-        client.insertText(offer.options[i].text, replacementRange: range)
+        client.insertText(word, replacementRange: range)
         return true
     }
 

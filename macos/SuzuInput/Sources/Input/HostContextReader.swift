@@ -20,8 +20,6 @@ final class HostContextReader: Sendable {
     /// This reference is only read and written on the serial AX worker.
     private final class Focus: @unchecked Sendable {
         var element: AXUIElement?
-        var caret: Int?          // 上次读到的光标位置（无选区时）与文字总长，用来认出用户移动了光标
-        var count: Int?
     }
 
     private static let worker = DispatchQueue(label: "suzu.host-context", qos: .userInitiated)
@@ -34,15 +32,11 @@ final class HostContextReader: Sendable {
     private let focus = Focus()
     private let timer: any DispatchSourceTimer
     private let privacyChanged: @Sendable () -> Void
-    private let caretMoved: @Sendable (Int) -> Void
 
-    /// caretMoved：不在打字时光标位置变了、文字总长没变（用户点击或用方向键移动了光标），在工作线程上回调新位置
-    init(session: SessionHandle, pid: pid_t, generation: UInt64, privacyChanged: @escaping @Sendable () -> Void,
-         caretMoved: @escaping @Sendable (Int) -> Void = { _ in }) {
+    init(session: SessionHandle, pid: pid_t, generation: UInt64, privacyChanged: @escaping @Sendable () -> Void) {
         self.session = session
         self.pid = pid
         self.privacyChanged = privacyChanged
-        self.caretMoved = caretMoved
         state = OSAllocatedUnfairLock(initialState: State(generation: generation))
         timer = DispatchSource.makeTimerSource(queue: Self.worker)
         timer.setEventHandler { [weak self] in self?.sample() }
@@ -92,14 +86,8 @@ final class HostContextReader: Sendable {
             return
         }
         let previous = focus.element
-        let previousCaret = focus.caret
-        let previousCount = focus.count
         let result = read(readText: request.readText)
         let sameFocus = if let previous, let current = focus.element { CFEqual(previous, current) } else { false }
-        if request.readText, sameFocus, let previousCaret, let previousCount, let caret = focus.caret,
-           caret != previousCaret, focus.count == previousCount {
-            caretMoved(caret)
-        }
         if IsSecureEventInputEnabled() {
             privacyChanged()
             return
@@ -131,8 +119,6 @@ final class HostContextReader: Sendable {
 
     private func read(readText: Bool) -> Sample {
         focus.element = nil
-        focus.caret = nil
-        focus.count = nil
         guard AXIsProcessTrusted() else { return .unavailable }
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, Self.timeout)
@@ -149,12 +135,7 @@ final class HostContextReader: Sendable {
         guard let selection = attribute(element, kAXSelectedTextRangeAttribute),
               CFGetTypeID(selection) == AXValueGetTypeID() else { return .field(nil) }
         var range = CFRange()
-        guard AXValueGetValue(selection as! AXValue, .cfRange, &range) else { return .field(nil) }
-        if range.length == 0, let count = attribute(element, kAXNumberOfCharactersAttribute) as? Int {
-            focus.caret = range.location
-            focus.count = count
-        }
-        guard range.location > 0 else { return .field(nil) }
+        guard AXValueGetValue(selection as! AXValue, .cfRange, &range), range.location > 0 else { return .field(nil) }
         let start = max(0, range.location - Self.contextLimit)
         var requested = CFRange(location: start, length: range.location - start)
         guard !IsSecureEventInputEnabled(), let parameter = AXValueCreate(.cfRange, &requested) else {

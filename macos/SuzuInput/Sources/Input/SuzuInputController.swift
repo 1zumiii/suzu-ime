@@ -27,6 +27,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
     private var statusUntil: TimeInterval = 0
     private var applying = false
     private let swapper = CursorSwapper()
+    private var caretObserver: CaretObserver?
 
     override func activateServer(_ sender: Any!) {
         super.activateServer(sender)
@@ -77,6 +78,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         // 光标换词的候选正列着：数字键替换，Esc 收起，其他键收起后照常处理
         if let offer = swapper.offer, event.type == .keyDown {
             if let i = CursorSwapper.digitIndex(event), i < offer.options.count {
+                caretObserver?.mute(for: 0.5)
                 swapper.choose(i, client: client)
                 SuzuApp.panel.hide()
                 return true
@@ -381,21 +383,23 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
               let frontmost = NSWorkspace.shared.frontmostApplication,
               frontmost.bundleIdentifier == appID else { return }
         let current = activation
-        reader = HostContextReader(session: session, pid: frontmost.processIdentifier, generation: generation,
-                                   privacyChanged: {
+        reader = HostContextReader(session: session, pid: frontmost.processIdentifier, generation: generation) {
             Task { @MainActor in
                 guard let active = SuzuApp.active, active.activation == current else { return }
                 active.updatePrivacy()
             }
-        }, caretMoved: { caret in
-            Task { @MainActor in
-                guard let active = SuzuApp.active, active.activation == current else { return }
-                active.caretMoved(to: caret)
+        }
+        if SuzuApp.cursorSwapEnabled {
+            caretObserver = CaretObserver(pid: frontmost.processIdentifier) { [weak self] caret in
+                guard let self, SuzuApp.active === self, self.activation == current else { return }
+                self.caretMoved(to: caret)
             }
-        })
+        }
     }
 
     private func stopReader() {
+        caretObserver?.stop()
+        caretObserver = nil
         if let reader {
             generation = reader.stop()
             self.reader = nil
@@ -474,7 +478,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         apply(next, to: host)
     }
 
-    /// 辅助功能读到用户移动了光标（鼠标点击不会送到输入法，靠它发现）
+    /// 辅助功能通知：用户移动了光标（鼠标点击不会送到输入法，靠它发现）
     fileprivate func caretMoved(to caret: Int) {
         guard !secure, snapshot?.composing != true, let host else { return }
         if swapper.offer?.caret == caret || swapper.pendingCaret == caret { return }
@@ -483,7 +487,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
 
     private func scheduleSwap(_ client: IMKTextInput) {
         guard !secure, SuzuApp.active === self else { return }
-        swapper.schedule(client: client) { [weak self] offer in
+        swapper.schedule(client: client, focused: caretObserver?.focused) { [weak self] offer in
             guard let self, SuzuApp.active === self, !self.secure, self.snapshot?.composing != true,
                   let host = self.host else { self?.swapper.cancel(); return }
             self.showSwap(offer, on: host)
@@ -493,7 +497,6 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
     private func showSwap(_ offer: CursorSwapper.Offer, on client: IMKTextInput) {
         let rect = client.firstRect(forCharacterRange: NSRange(location: offer.caret, length: 0), actualRange: nil)
         guard PanelPlacement.screenIndex(for: rect, frames: NSScreen.screens.map(\.frame)) != nil else {
-            Logger(subsystem: "izumiii.suzu.inputmethod.Suzu", category: "cursor-swap").info("skip: no caret rect")
             swapper.cancel()
             return
         }
@@ -501,6 +504,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         SuzuApp.panel.show(page: swapper.page(offer), message: nil, anchor: rect,
                            hostLevel: Int(client.windowLevel())) { [weak self] action in
             guard let self, case .select(let index) = action, let host = self.host else { return }
+            self.caretObserver?.mute(for: 0.5)
             self.swapper.choose(index, client: host)
             SuzuApp.panel.hide()
         }
