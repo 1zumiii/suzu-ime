@@ -881,16 +881,43 @@ Lattice Lexicon::build_mixed_lattice(const std::string & input, int max_homophon
             en_ends.insert(v);
         }
     }
-    if (opt.lower && (any_upper || !pinyin_with_tail(clean))) {
+    const bool all_pinyin = !any_upper && pinyin_with_tail(clean);
+    if (opt.lower && (!all_pinyin || opt.lower_ambiguous)) {
+        // 高歧义英文识别（lower_ambiguous）：整串能切成全拼时，只收两端都落在音节边界上的英文词（xie|bug、ge|meeting），
+        // 跨音节拼出的碎片（x|ing、l|ish）不进词图，省掉多数纯拼音输入的混输解码
+        // 边界由全拼音节和词典里的小写英文词共同划分（meet|ing 这类连续英文也算）
+        std::vector<char> at_start(N + 1, 1), at_end(N + 1, 1);
+        if (all_pinyin) {
+            const size_t span = std::max(max_syllable_len_, kEnglishMaxLen);
+            auto unit = [&](size_t u, size_t v) {
+                if (crosses_break(u, v)) return false;
+                const std::string sub = clean.substr(u, v - u);
+                if (v - u <= max_syllable_len_ && syllable_id_.count(sub)) return true;
+                return v - u >= (size_t)std::max(1, opt.lower_min_len) && v - u <= kEnglishMaxLen && en_.count(sub) &&
+                       !full_pinyin(sub);
+            };
+            std::fill(at_start.begin(), at_start.end(), 0);
+            std::fill(at_end.begin(), at_end.end(), 0);
+            at_start[0] = 1;
+            for (size_t u = 0; u < N; u++) {
+                if (!at_start[u]) continue;
+                for (size_t v = u + 1; v <= N && v - u <= span; v++) if (unit(u, v)) at_start[v] = 1;
+            }
+            at_end[N] = 1;
+            for (size_t u = N; u-- > 0;) {
+                if (pinyin_with_tail(clean.substr(u))) { at_end[u] = 1; continue; }
+                for (size_t v = u + 1; v <= N && v - u <= span && !at_end[u]; v++) if (at_end[v] && unit(u, v)) at_end[u] = 1;
+            }
+        }
         for (size_t u = 0; u < N; u++) {
-            if (upper[u]) continue;
+            if (upper[u] || !at_start[u]) continue;
             for (size_t len = (size_t)std::max(1, opt.lower_min_len); len <= kEnglishMaxLen && u + len <= N; len++) {
                 const size_t v = u + len;
                 if (crosses_break(u, v)) break;
                 if (upper[v - 1]) break;   // 全小写的词；含大写的已由上面处理
                 const std::string sub = clean.substr(u, len);
                 auto it = en_.find(sub);
-                if (it == en_.end() || full_pinyin(sub)) continue;
+                if (it == en_.end() || full_pinyin(sub) || !at_end[v]) continue;
                 LatticeWord w;
                 w.text = sub;
                 w.english = true;

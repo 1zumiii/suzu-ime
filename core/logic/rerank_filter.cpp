@@ -789,6 +789,7 @@ struct RerankFilter::Impl {
         if (beam <= 0) beam = llm->is_daemon() ? 1 : 2;
         MixedOptions opts = cfg.mixed_opts;
         opts.lower = cfg.mixed_lower;
+        opts.lower_ambiguous = cfg.mixed_lower && cfg.mixed_ambiguous;
         MixedOutcome r = llm->mixed(context, input, beam, cfg.lattice_homophones, cfg.mixed_budget_ms, opts);
         if (!r.ok || r.paths.empty()) {
             dbg("mixed: no result " + r.why);

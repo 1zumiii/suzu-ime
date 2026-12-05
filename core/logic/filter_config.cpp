@@ -51,6 +51,7 @@ FilterConfig FilterConfig::load(const ConfigReader & sc) {
     if (auto v = sc.get_double("llm_rerank/mixed_cap_pinyin")) c.mixed_opts.cap_pinyin = *v;
     if (auto v = sc.get_double("llm_rerank/mixed_case_variant")) c.mixed_opts.case_variant = *v;
     if (auto v = sc.get_bool("llm_rerank/mixed_lower")) c.mixed_lower = *v;
+    if (auto v = sc.get_bool("llm_rerank/mixed_ambiguous")) c.mixed_ambiguous = *v;
     if (auto v = sc.get_double("llm_rerank/mixed_lower_show")) c.mixed_lower_show = *v;
     if (auto v = sc.get_double("llm_rerank/mixed_lower_first")) c.mixed_lower_first = *v;
     if (auto v = sc.get_bool("llm_rerank/mixed_debug")) c.mixed_debug = *v;

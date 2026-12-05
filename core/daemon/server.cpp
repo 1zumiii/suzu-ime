@@ -240,8 +240,9 @@ struct Worker {
                 float * fields[] = {&mo.dict_letter, &mo.unk_letter, &mo.edge, &mo.cap_pinyin, &mo.case_variant};
                 for (int k = 0; k < 5; k++) if (!f[6 + k].empty()) *fields[k] = (float)atof(f[6 + k].c_str());
                 if (!f[11].empty()) mo.ctx_mode = atoi(f[11].c_str());
-                if (f.size() >= 13) mo.lower = f[12] == "1";                                     // 第 13、14 段可省
+                if (f.size() >= 13) mo.lower = f[12] == "1";                                     // 第 13～15 段可省
                 if (f.size() >= 14 && !f[13].empty()) mo.lower_extra = (float)atof(f[13].c_str());
+                if (f.size() >= 15) mo.lower_ambiguous = f[14] == "1";                              // 第 15 段可省：高歧义英文识别
                 reply = mixed(f[4], f[5], atoi(f[2].c_str()), atoi(f[3].c_str()), budget, mo);
             } else if (op == 'U' && f.size() >= 6) {
                 int budget = atoi(f[1].c_str());

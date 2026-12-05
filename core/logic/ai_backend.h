@@ -43,6 +43,7 @@ struct MixedOptions {
     std::optional<double> dict_letter, unk_letter, edge, cap_pinyin, case_variant, lower_extra;
     std::optional<int> ctx_mode;
     bool lower = false;
+    bool lower_ambiguous = false;   // 高歧义英文识别：能整串切成全拼的小写输入也找英文（见 Lexicon 的 MixedOptions）
 };
 
 struct MixedOutcome {

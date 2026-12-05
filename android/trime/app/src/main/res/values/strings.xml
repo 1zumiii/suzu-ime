@@ -303,6 +303,9 @@
     <string name="suzu_features">AI &amp; Typing Aids</string>
     <string name="suzu_ranking">Ranking parameters</string>
     <string name="suzu_cat_long_sentence">Sentence input</string>
+    <string name="suzu_cat_mixed">Mixed Chinese and English</string>
+    <string name="suzu_rank_mixed_ambiguous">Recognize ambiguous English words</string>
+    <string name="suzu_rank_mixed_ambiguous_summary">Recognizes English words that can also be read as pinyin, such as bug and meeting. May increase input latency.</string>
     <string name="suzu_rank_stick">Prefix stability</string>
     <string name="suzu_rank_stick_summary">Current: %1$s. Higher values keep the displayed sentence prefix more stable as you type. Set to 0 to disable.</string>
     <string name="suzu_rank_long_keep">Long sentence candidate limit</string>

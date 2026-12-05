@@ -43,8 +43,10 @@ struct MixedOptions {
     float case_variant = -0.5f;   // 用词典的标准大小写代替用户输入的大小写
     int ctx_mode = 2;             // 英文边之后模型看到的上文：0 截断，1 跳过英文，2 用逗号占位，3 用 [UNK] 占位
     // 小写英文：只收英文词典里有、至少 lower_min_len 个字母、不能完整切成全拼音节的小写词（bug、test、token），
-    // 分数在词典英文的基础上再加 lower_extra。全小写的输入能完整切成全拼（允许末尾音节没打完）时不找英文
+    // 分数在词典英文的基础上再加 lower_extra。全小写的输入能完整切成全拼（允许末尾音节没打完）时不找英文，
+    // 除非开了 lower_ambiguous（高歧义英文识别，wozaixiebug）：这时只收两端落在音节或英文词边界上的词
     bool lower = false;
+    bool lower_ambiguous = false;
     float lower_extra = -1.0f;
     int lower_min_len = 3;
 };

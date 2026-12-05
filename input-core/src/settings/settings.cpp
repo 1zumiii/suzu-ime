@@ -65,6 +65,8 @@ const Field kFields[] = {
      "词对计数达到该值才提升。重复出现约两次可达 1.5。"},
     {"编辑", "suzu_fix/cursor_swap", Type::Bool, 0, 0, 0, 1, "光标换词",
      "光标移到已输入的文字上时，候选窗列出同音替换候选。按数字键替换，按 Esc 收起。", true},
+    {"中英混输", "llm_rerank/mixed_ambiguous", Type::Bool, 0, 0, 0, 0, "高歧义英文识别",
+     "识别能拼成拼音的英文单词，如 bug、meeting。开启后可能增加输入延迟。", true},
 };
 
 const Field * find_field(const std::string & path) {

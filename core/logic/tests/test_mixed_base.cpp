@@ -24,12 +24,15 @@ Cand sent(const std::string & text, size_t end) {
 // 跑一次过滤器，返回输出的候选文字
 std::vector<std::string> run(const std::string & input, const std::vector<Cand> & native,
                              const std::map<std::string, double> & scores, const std::string & mixed_text,
-                             double mixed_score, double plain, bool use_base) {
+                             double mixed_score, double plain, bool use_base, const char * ambiguous = nullptr,
+                             std::vector<MixedOptions> * seen = nullptr) {
     t::FakeHost host;
     host.ud = "/nonexistent/suzu-mixed-base";
     host.cfg.v["translator/dictionary"] = "suzu";
     if (!use_base) host.cfg.v["llm_rerank/mixed_lower_base"] = "false";
-    host.sid = use_base ? "mixed_base_on" : "mixed_base_off";   // 过滤器配置按方案缓存，两种配置用不同的方案名
+    if (ambiguous) host.cfg.v["llm_rerank/mixed_ambiguous"] = ambiguous;
+    // 过滤器配置按方案缓存，每种配置用不同的方案名
+    host.sid = std::string(use_base ? "mixed_base_on" : "mixed_base_off") + (ambiguous ? std::string("_amb_") + ambiguous : "");
     host.in = input;
     host.opts["ai_rerank"] = true;
     t::FakeBackend ai;
@@ -56,7 +59,9 @@ std::vector<std::string> run(const std::string & input, const std::vector<Cand> 
         return cands[k++];
     });
     std::vector<std::string> out;
-    for (auto & c : head) out.push_back(c.text);    return out;
+    for (auto & c : head) out.push_back(c.text);
+    if (seen) *seen = ai.mixed_opts;
+    return out;
 }
 
 bool has(const std::vector<std::string> & v, const std::string & s) {
@@ -84,4 +89,17 @@ TCASE("mixed_lower_base") {
     // 分差在展示与置顶门槛之间（1 ≤ 3 < 8）：放第二位
     auto mid = run("jintiandetestguole", en, es, "今天的test过了", -24, -30, true);
     CHECK(mid.size() >= 2 && mid[0] == "今天的特色太过了" && mid[1] == "今天的 test 过了");
+}
+
+TCASE("mixed_ambiguous_switch") {
+    // 高歧义英文识别：设置项默认关，打开后混输请求带上 lower_ambiguous
+    const std::vector<Cand> zh = {sent("我在写不过", 11)};
+    const std::map<std::string, double> zs = {{"我在写不过", -20}};
+    std::vector<MixedOptions> off, on;
+    run("wozaixiebug", zh, zs, "我在写bug", -30, -20, true, nullptr, &off);
+    CHECK(!off.empty());
+    for (auto & o : off) CHECK(o.lower && !o.lower_ambiguous);
+    run("wozaixiebug", zh, zs, "我在写bug", -30, -20, true, "true", &on);
+    CHECK(!on.empty());
+    for (auto & o : on) CHECK(o.lower && o.lower_ambiguous);
 }

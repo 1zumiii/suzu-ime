@@ -34,6 +34,17 @@ class RankSettingsTest {
     }
 
     @Test
+    fun `bool field defaults off and round-trips as true and false`() {
+        assertEquals(0.0, RankSettings.value(Field.MixedAmbiguous, RankSettings.load(dir)), 0.0)
+        RankSettings.save(mapOf(Field.MixedAmbiguous to 1.0), dir)
+        val text = dir.resolve(RankSettings.FILE).readText()
+        assertTrue(text.contains("  llm_rerank/mixed_ambiguous: true\n"))
+        assertEquals(1.0, RankSettings.load(dir)[Field.MixedAmbiguous]!!, 0.0)
+        RankSettings.save(mapOf(Field.MixedAmbiguous to 0.0), dir)
+        assertFalse(dir.resolve(RankSettings.FILE).exists())
+    }
+
+    @Test
     fun `parse checks range and integer fields`() {
         assertEquals(0.0, RankSettings.parse(Field.Stick, "0")!!, 0.0)
         assertNull(RankSettings.parse(Field.Stick, "6"))

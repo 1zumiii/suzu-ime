@@ -698,9 +698,9 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
                            std::to_string(max_abbrev);
     if (mixed) {
         char buf[200];
-        std::snprintf(buf, sizeof(buf), "|mixed %.3f %.3f %.3f %.3f %.3f %d %d %.3f %d", mixed->dict_letter,
+        std::snprintf(buf, sizeof(buf), "|mixed %.3f %.3f %.3f %.3f %.3f %d %d %d %.3f %d", mixed->dict_letter,
                       mixed->unk_letter, mixed->edge, mixed->cap_pinyin, mixed->case_variant, mixed->ctx_mode,
-                      mixed->lower ? 1 : 0, mixed->lower_extra, mixed->lower_min_len);
+                      mixed->lower ? 1 : 0, mixed->lower_ambiguous ? 1 : 0, mixed->lower_extra, mixed->lower_min_len);
         snap_key += buf;
     }
     {

@@ -32,9 +32,11 @@ import java.util.Locale
 object RankSettings {
     const val FILE = "suzu_rank.yaml"
 
-    enum class Field(val path: String, val min: Double, val max: Double, val def: Double, val integer: Boolean) {
+    /** [bool] 为开关：值 1.0 为开、0.0 为关，文件里写 true / false */
+    enum class Field(val path: String, val min: Double, val max: Double, val def: Double, val integer: Boolean, val bool: Boolean = false) {
         Stick("llm_rerank/unified/stick", 0.0, 5.0, 1.5, false),
         LongKeep("llm_rerank/long_sentence_keep", 0.0, 10.0, 2.0, true),
+        MixedAmbiguous("llm_rerank/mixed_ambiguous", 0.0, 1.0, 0.0, true, bool = true),
     }
 
     fun load(dir: File = DataManager.userDataDir): Map<Field, Double> {
@@ -45,7 +47,13 @@ object RankSettings {
             val t = line.trim()
             for (field in Field.entries) {
                 if (t.startsWith(field.path + ":")) {
-                    t.substringAfter(':').trim().toDoubleOrNull()?.let { out[field] = it }
+                    val raw = t.substringAfter(':').trim()
+                    val v = if (field.bool) {
+                        when (raw) { "true" -> 1.0; "false" -> 0.0; else -> null }
+                    } else {
+                        raw.toDoubleOrNull()
+                    }
+                    v?.let { out[field] = it }
                 }
             }
         }
@@ -63,7 +71,11 @@ object RankSettings {
     }
 
     fun format(field: Field, v: Double): String =
-        if (field.integer) v.toLong().toString() else String.format(Locale.ROOT, "%.1f", v)
+        when {
+            field.bool -> if (v != 0.0) "true" else "false"
+            field.integer -> v.toLong().toString()
+            else -> String.format(Locale.ROOT, "%.1f", v)
+        }
 
     /** 只写与默认值不同的项；全部为默认值时删除文件 */
     fun save(values: Map<Field, Double>, dir: File = DataManager.userDataDir) {
@@ -112,9 +124,20 @@ class RankSettingsFragment : PaddingPreferenceFragment() {
             addCategory(getString(R.string.suzu_cat_long_sentence)) {
                 addPreference(item(RankSettings.Field.Stick, values, R.string.suzu_rank_stick, R.string.suzu_rank_stick_summary))
                 addPreference(item(RankSettings.Field.LongKeep, values, R.string.suzu_rank_long_keep, R.string.suzu_rank_long_keep_summary))
-            }
-        }
+            }        }
         setEnabled(!SettingsDeploy.running.value)
+    }
+
+    private fun saveAndDeploy(next: Map<RankSettings.Field, Double>) {
+        val ctx = requireContext()
+        runCatching { RankSettings.save(next) }
+            .onSuccess {
+                val app = ctx.applicationContext
+                SettingsDeploy.start(viewModel.rime) { ok ->
+                    if (!ok) Toast.makeText(app, R.string.suzu_redeploy_failed, Toast.LENGTH_LONG).show()
+                }
+            }.onFailure { ctx.toast(ctx.getString(R.string.suzu_save_failed, it.message)) }
+        build()
     }
 
     private fun item(
@@ -156,15 +179,7 @@ class RankSettingsFragment : PaddingPreferenceFragment() {
             body = input.view,
             confirm = SheetButton(getString(R.string.suzu_save)) {
                 val v = parsed() ?: return@SheetButton
-                val next = values.toMutableMap().apply { put(field, v) }
-                runCatching { RankSettings.save(next) }
-                    .onSuccess {
-                        val app = ctx.applicationContext
-                        SettingsDeploy.start(viewModel.rime) { ok ->
-                            if (!ok) Toast.makeText(app, R.string.suzu_redeploy_failed, Toast.LENGTH_LONG).show()
-                        }
-                    }.onFailure { ctx.toast(ctx.getString(R.string.suzu_save_failed, it.message)) }
-                build()
+                saveAndDeploy(values.toMutableMap().apply { put(field, v) })
             },
             cancel = getString(android.R.string.cancel),
             configureConfirm = { button ->

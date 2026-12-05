@@ -32,6 +32,7 @@ struct FilterConfig {
     double mixed_margin = 0;
     MixedOptions mixed_opts;
     bool mixed_lower = true;
+    bool mixed_ambiguous = false;   // 高歧义英文识别（设置项，默认关）：wozaixiebug 这类能整串切成全拼的输入也走小写混输
     double mixed_lower_show = 1;
     double mixed_lower_first = 8;
     bool mixed_lower_base = true;   // 小写混输的基线取 max(词图纯中文分, 中文首选的模型分)

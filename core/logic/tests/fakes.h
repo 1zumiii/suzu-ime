@@ -103,7 +103,9 @@ struct FakeBackend : AiBackend {
     bool is_daemon() const override { return daemon; }
     bool has_score_gen() const override { return sg; }
     bool has_mixed() const override { return mix.has_value(); }
-    MixedOutcome mixed(const std::string &, const std::string &, int, int, double, const MixedOptions &) override {
+    std::vector<MixedOptions> mixed_opts;                                  // 每次 mixed 收到的选项
+    MixedOutcome mixed(const std::string &, const std::string &, int, int, double, const MixedOptions & o) override {
+        mixed_opts.push_back(o);
         return mix ? *mix : MixedOutcome{};
     }
     ScoreGenOutcome score_gen(const std::string & ctx, const std::vector<std::string> & cands, const std::string &, int,

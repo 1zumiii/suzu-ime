@@ -37,6 +37,7 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
 
     private lateinit var aiSwitch: SwitchPreferenceCompat
     private val featureSwitches = mutableMapOf<Feature, SwitchPreferenceCompat>()
+    private lateinit var ambiguousSwitch: SwitchPreferenceCompat
 
     // 点了 AI 开关后等待守护进程切换：目标状态与截止时间
     private var aiTarget: Boolean? = null
@@ -70,6 +71,20 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
                         }
                     addPreference(aiSwitch)
                     addFeatures(Feature.Stage2, Feature.Generate)
+                }
+                addCategory(getString(R.string.suzu_cat_mixed)) {
+                    // 高歧义英文识别：方案配置 llm_rerank/mixed_ambiguous，与桌面设置页同一个键，存在 suzu_rank.yaml，改后重新部署
+                    ambiguousSwitch =
+                        SwitchPreferenceCompat(ctx).apply {
+                            isPersistent = false
+                            isIconSpaceReserved = false
+                            title = getString(R.string.suzu_rank_mixed_ambiguous)
+                            setOnPreferenceChangeListener { _, v ->
+                                setAmbiguous(v as Boolean)
+                                true
+                            }
+                        }
+                    addPreference(ambiguousSwitch)
                 }
                 addCategory(getString(R.string.suzu_cat_correction)) { addFeatures(Feature.FixHint, Feature.CursorSwap) }
                 addCategory(getString(R.string.suzu_cat_habits)) { addFeatures(Feature.Recent, Feature.Pairs, Feature.Corr) }
@@ -133,6 +148,12 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
                 st.loaded -> getString(R.string.suzu_on)
                 else -> getString(R.string.suzu_ai_on_lazy)
             }
+        if (::ambiguousSwitch.isInitialized) {
+            val field = RankSettings.Field.MixedAmbiguous
+            ambiguousSwitch.isEnabled = working && !SettingsDeploy.running.value
+            ambiguousSwitch.isChecked = working && RankSettings.value(field, RankSettings.load()) != 0.0
+            ambiguousSwitch.summary = getString(if (working) R.string.suzu_rank_mixed_ambiguous_summary else R.string.suzu_needs_ai_rerank)
+        }
         for ((f, sw) in featureSwitches) {
             if (f.needsAi && !working) {
                 sw.isEnabled = false
@@ -144,6 +165,18 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
                 sw.summary = f.summary
             }
         }
+    }
+
+    private fun setAmbiguous(on: Boolean) {
+        val app = requireContext().applicationContext
+        val next = RankSettings.load().toMutableMap().apply { put(RankSettings.Field.MixedAmbiguous, if (on) 1.0 else 0.0) }
+        runCatching { RankSettings.save(next) }
+            .onSuccess {
+                SettingsDeploy.start(viewModel.rime) { ok ->
+                    if (!ok) android.widget.Toast.makeText(app, R.string.suzu_redeploy_failed, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }.onFailure { app.toast(app.getString(R.string.suzu_save_failed, it.message)) }
+        refresh()
     }
 
     private fun toggleAi(on: Boolean) {

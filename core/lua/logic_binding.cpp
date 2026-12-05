@@ -412,6 +412,8 @@ public:
             }
             lua_pushboolean(L, m.lower);
             lua_setfield(L, -2, "lower");
+            lua_pushboolean(L, m.lower_ambiguous);
+            lua_setfield(L, -2, "lower_ambiguous");
             return 6;
         }, 2);
         if (!c.ok) { o.why = "error"; return o; }
