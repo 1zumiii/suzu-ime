@@ -9,7 +9,9 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
+import android.text.Spanned
 import android.text.TextUtils
+import android.text.style.ReplacementSpan
 import android.util.AttributeSet
 import android.view.Gravity
 import android.widget.TextView
@@ -121,7 +123,7 @@ constructor(
                     // top =
                     floor(fontMetrics.top).toInt(),
                     // right =
-                    ceil(paint.measureText(text, 0, text.length)).toInt(),
+                    ceil(measureWidth(paint)).toInt(),
                     // bottom =
                     ceil(fontMetrics.bottom).toInt(),
                 )
@@ -236,8 +238,54 @@ constructor(
             translate(scrollX.toFloat(), scrollY.toFloat())
             scale(textScaleX, textScaleY, 0f, translateY)
             translate(translateX, translateY)
-            drawText(text, 0, text.length, 0f, 0f, paint)
+            drawRuns(this, paint)
         }
+    }
+
+    // 文字里的 ReplacementSpan（如候选注释的组合标记）按 span 自己的尺寸和画法处理，其余部分照常画
+    private fun replacementSpans(s: Spanned): List<ReplacementSpan> =
+        s.getSpans(0, s.length, ReplacementSpan::class.java).sortedBy { s.getSpanStart(it) }
+
+    private fun measureWidth(paint: Paint): Float {
+        val s = text as? Spanned ?: return paint.measureText(text, 0, text.length)
+        var w = 0f
+        var i = 0
+        for (span in replacementSpans(s)) {
+            val a = s.getSpanStart(span)
+            val b = s.getSpanEnd(span)
+            if (a < i) continue
+            if (a > i) w += paint.measureText(s, i, a)
+            w += span.getSize(paint, s, a, b, null)
+            i = b
+        }
+        if (i < s.length) w += paint.measureText(s, i, s.length)
+        return w
+    }
+
+    private fun drawRuns(
+        canvas: Canvas,
+        paint: Paint,
+    ) {
+        val s = text as? Spanned
+        if (s == null) {
+            canvas.drawText(text, 0, text.length, 0f, 0f, paint)
+            return
+        }
+        var x = 0f
+        var i = 0
+        for (span in replacementSpans(s)) {
+            val a = s.getSpanStart(span)
+            val b = s.getSpanEnd(span)
+            if (a < i) continue
+            if (a > i) {
+                canvas.drawText(s, i, a, x, 0f, paint)
+                x += paint.measureText(s, i, a)
+            }
+            span.draw(canvas, s, a, b, x, floor(fontMetrics.ascent).toInt(), 0, ceil(fontMetrics.descent).toInt(), paint)
+            x += span.getSize(paint, s, a, b, null)
+            i = b
+        }
+        if (i < s.length) canvas.drawText(s, i, s.length, x, 0f, paint)
     }
 
     override fun getTextScaleX(): Float = textScaleX

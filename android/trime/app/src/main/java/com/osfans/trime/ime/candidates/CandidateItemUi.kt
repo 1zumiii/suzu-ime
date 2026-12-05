@@ -175,8 +175,8 @@ class CandidateItemUi(
         text.setTextColor(tColor)
 
         val commentText = item.comment
-        // AI 标记（◇ ◈ ❖，可能两个连用）用候选字的颜色并略放大，在高亮底色上也看得清；位置仍按基线
-        val badge = commentText.isNotEmpty() && commentText.all { it in BADGES || it == DIM_MARK }
+        // AI 标记（◇ ◈ ❖，可能两个连用，中间可能有空格）用候选字的颜色并略放大，在高亮底色上也看得清；位置仍按基线
+        val badge = commentText.isNotBlank() && commentText.all { it in BADGES || it == DIM_MARK || it == ' ' }
         // 标记后跟 U+FE0E 表示模型参与了但没改首位：去掉这个不可见字符，标记画成半透明
         val dim = badge && DIM_MARK in commentText
         // ❖ 与 ◇ 同时出现时画成一个组合标记（ComboBadgeSpan）
