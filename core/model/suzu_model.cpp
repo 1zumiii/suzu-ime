@@ -143,8 +143,9 @@ std::unique_ptr<SuzuModel> SuzuModel::load(const ModelOptions & opt, std::string
     int seq_max = slots + pool + cands;
     if (seq_max > 256) { pool = 0; seq_max = slots + cands; }   // llama.cpp 的序列上限（LLAMA_MAX_SEQ）
     // 每条上文至多 n_ctx_train 格；候选路径每条至多 candidate_max_chars 格
-    // 前文池与词图序列不另加格数：上文槽按 n_ctx_train 预留，实际上文不超过 31 个字，余量足够
-    int cells = slots * self->n_ctx_train_ + cands * opt.candidate_max_chars;
+    // 前文池与词图序列不另加格数：上文槽按 n_ctx_train 预留，实际上文不超过 31 个字。词图高峰约占
+    // 两条上文 62 格、前文池 16 × 31 格、展开中的词约 112 × 7 格，远小于这里的格数
+    int cells = slots * self->n_ctx_train_ + (cands - kLatticeSeqs) * opt.candidate_max_chars;
     llama_context_params cp = llama_context_default_params();
     cp.n_seq_max = (uint32_t)seq_max;
     cp.kv_unified = opt.kv_unified;
