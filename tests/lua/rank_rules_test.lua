@@ -42,5 +42,16 @@ check("gate_top 不给门槛时用 top_gate（旧调用方式）", (function()
   local f = feats(); local sorted = ru.order(f, p, 1); local base = ru.order(f, p, 0)[1]
   ru.gate_top(sorted, base, p, 1); return sorted[1].t == "乙" end)())
 
+-- 前缀防抖：沿用上一键首选前缀的候选加 stick；模型分高出 stick 以上才改掉前缀
+local function stick_top(gap)
+  local f = { { t = "感觉哈基米也", r = 2, s = -10, stk = 1 }, { t = "感觉哈吉米也", r = 1, s = -10 + gap } }
+  return ru.order(f, p, 1)[1].t
+end
+check("分差小于 stick：保留已显示的前缀", stick_top(p.stick - 0.5) == "感觉哈基米也")
+check("分差大于 stick：照模型改", stick_top(p.stick + 0.5) == "感觉哈吉米也")
+local q2 = {}; for k, v in pairs(p) do q2[k] = v end; q2.stick = 0
+check("stick = 0：不影响排序", ru.order({ { t = "甲", r = 2, s = -5, stk = 1 }, { t = "乙", r = 1, s = -5 } }, q2, 1)[1].t == "乙")
+check("模型超时（λ = 0）：沿用前缀", ru.order({ { t = "甲", r = 3, stk = 1 }, { t = "乙", r = 1 } }, p, 0)[1].t == "甲")
+
 print(fails == 0 and "ALL PASS" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)

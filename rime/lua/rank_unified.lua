@@ -6,7 +6,7 @@
 --   r      候选在打分组内的 Rime 原名次（最近使用提升之前），1 起
 --   s      模型分；λ 为 0 时不参与。模型在用而某候选无效分（如含词表外字）时，总分为 −∞
 --   dw     词在词典里的权重（词频），核心的 word_freq 给出；单字、四字以上等不在索引里的取 dw_unknown
---   U      fb·ln(1+会话词频) + pg·ln(1+词对) + cg·ln(1+纠错记忆) + mu·最近用过
+--   U      fb·ln(1+会话词频) + pg·ln(1+词对) + cg·ln(1+纠错记忆) + mu·最近用过 + stick·沿用上一键的首选前缀
 --   λ      不用模型时为 0；随上文汉字数线性增长，lam_ctx_full 个汉字时达到 lam_max
 --          （只数汉字：英文、代码、终端边框对字符级学生模型都是未知字，算进字数会让模型对着无用上文改首位）；
 --          上文不足 2 个汉字时，候选不少于 nc_min_chars 个字取 lam_max，否则为 0（短词没有上文时模型不如词频，
@@ -28,6 +28,7 @@ M.defaults = {
     alpha = 0.05, beta = 0, dw_unknown = 3000, mu = 0.6, fb = 0, pg = 1.5, cg = 3.0, fp = 3.0,
     lam_max = 1.0, lam_ctx_full = 4, lam_short = 0.5, top_gate = 1.5,
     short_chars = 3, short_gate = 2.5, nc_min_chars = 6,
+    stick = 1.5,   -- 前缀防抖：候选以上一键首选（去掉末字）开头时加分，新首选要明显更好才改掉已显示的前缀
 }
 
 -- 候选的字数（UTF-8 码位数）。打分组内候选覆盖同一段输入，取组内 Rime 首位的字数即可
@@ -81,6 +82,7 @@ function M.score(f, p, lam, smax)
     t = t + p.fb * math.log(1 + (f.fq or 0)) + p.pg * math.log(1 + (f.pr or 0))
           + p.cg * math.log(1 + (f.ch or 0)) + p.mu * (f.rec or 0)
     if f.fz == 1 then t = t - p.fp end
+    if f.stk == 1 then t = t + (p.stick or 0) end
     return t
 end
 

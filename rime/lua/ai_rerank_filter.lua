@@ -56,6 +56,8 @@ local DEFAULTS = {
     lattice_min_chars = 6,      -- 首条全码候选至少这么多字才启用词图束搜索（短词沿用快速路径）
     lattice_homophones = 7,     -- 词图每个音节跨度的同音词上限
     lattice_budget_ms = 80,     -- 单键词图束搜索时限（ms）
+    long_sentence_chars = 6,    -- 覆盖整串、至少这么多字的整句候选算“长句”
+    long_sentence_keep = 2,     -- 长句只显示排在最前的几条（0 = 不限）。其余长句准确率低，还占候选窗
     ranker = "unified",         -- unified：统一排序（rank_unified.lua），关 AI 时也排序；legacy：旧的融合与门控
     badge = "◇",       -- 模型改了首位
     badge_dim = true,  -- 模型参与了排序、首位没变时挂暗标记（badge 后加 U+FE0E）
@@ -191,6 +193,50 @@ local function is_weird(text) return weird.set[text] == true end
 -- 本过滤器在过滤链最后，读入候选时和输出前各查一次。模块不可用或没有清单时什么都不拦。
 local okgg, gg = pcall(require, "glyph_guard")
 local function drawable(text) return not okgg or not gg.bad(text) end
+
+local function cand_end(c)
+    local ok, e = pcall(function() return c._end end)
+    return ok and type(e) == "number" and e or nil
+end
+
+-- 新建的候选（词图整句、候选生成、两阶段拼接）没有拼音切分，Rime 会把原始输入串当预编辑显示，拼音连成一串。
+-- 取同一输入下覆盖整串的原生候选的预编辑补上
+-- 给了 text 时，取与它开头相同的字最多的那条（各候选的切分可能不同，如 ha ji 与 h a ji）
+local function common_chars(a, b)
+    local n, i = 0, 1
+    while i <= #a and i <= #b do
+        local ca = a:match("^[\1-\127\194-\244][\128-\191]*", i)
+        if not ca or b:sub(i, i + #ca - 1) ~= ca then break end
+        n, i = n + 1, i + #ca
+    end
+    return n
+end
+
+local function full_preedit(cands, input, text)
+    local best, best_n = nil, -1
+    for _, c in ipairs(cands) do
+        if cand_end(c) == #input then
+            local ok, pe = pcall(function() return c.preedit end)
+            if ok and type(pe) == "string" and pe ~= "" then
+                if not text then return pe end
+                local n = common_chars(c.text or "", text)
+                if n > best_n then best, best_n = pe, n end
+            end
+        end
+    end
+    return best
+end
+
+local function with_preedit(c, pe)
+    if c and pe then pcall(function() c.preedit = pe end) end
+    return c
+end
+
+-- 长句：覆盖整串、字数不少于 long_sentence_chars 的整句候选
+local function long_sentence(c, input)
+    return c.type == "sentence" and cand_end(c) == #input and (utf8.len(c.text or "") or 0) >= cfg.long_sentence_chars
+end
+
 _G.ai_rerank_weird_reload = function() weird.ts = 0; weird_load() end   -- 供测试脚本调用
 
 
@@ -243,6 +289,37 @@ local function reverse_syllables(text)
         sylls[#sylls + 1] = rd
     end
     return #sylls > 0 and sylls or nil
+end
+
+-- 前缀防抖的锚：接着上一键往后打时，上一键首选去掉末字（末字可能随下一个音节改变）。
+-- 上一键首选要覆盖整串、至少 3 个字
+local function stick_anchor(input)
+    local st = _G.ai_rerank_state
+    local prev = st and st.top
+    if not prev or not prev.full or #input <= #prev.input or input:sub(1, #prev.input) ~= prev.input then return nil end
+    local n = utf8.len(prev.text or "") or 0
+    if n < 3 then return nil end
+    return prev.text:sub(1, utf8.offset(prev.text, n) - 1), prev.text
+end
+
+-- 两段文字逐字同音（多音字任一读音相同即可）
+local function homophones(a, b)
+    if utf8.len(a) ~= utf8.len(b) then return false end
+    local bi = 1
+    for ca in a:gmatch("[\1-\127\194-\244][\128-\191]*") do
+        local cb = b:match("^[\1-\127\194-\244][\128-\191]*", bi)
+        bi = bi + #cb
+        if ca ~= cb then
+            local ra, rb = reverse_readings(ca), reverse_readings(cb)
+            if not ra or not rb then return false end
+            local hit = false
+            for _, x in ipairs(ra) do
+                for _, y in ipairs(rb) do if x == y then hit = true end end
+            end
+            if not hit then return false end
+        end
+    end
+    return true
 end
 
 -- 不看 fuzzy_penalty 开关的判断（回放数据也要记录）；融合时用下面的 is_fuzzy_cand
@@ -338,6 +415,10 @@ local function init_config(env)
     if v then cfg.lattice_homophones = math.max(1, math.min(15, v)) end
     v = sc:get_int("llm_rerank/lattice_budget_ms")
     if v then cfg.lattice_budget_ms = math.max(10, v) end
+    v = sc:get_int("llm_rerank/long_sentence_chars")
+    if v then cfg.long_sentence_chars = math.max(2, v) end
+    v = sc:get_int("llm_rerank/long_sentence_keep")
+    if v then cfg.long_sentence_keep = math.max(0, v) end
     local rk = sc:get_string("llm_rerank/ranker")
     if rk ~= nil and rk ~= "" then cfg.ranker = rk end
     if okru then cfg.uni = ru.load(sc) end
@@ -572,7 +653,7 @@ local function add_generated(feats, cand_of, all, n, has_model, best_e, input, c
                 cand, skip_tail[i] = all[i], true
             else
                 local okc, c = pcall(Candidate, "phrase", type(st0) == "number" and st0 or 0, #input, g.w, "")
-                cand = okc and c or nil
+                cand = okc and with_preedit(c, full_preedit(all, input, g.w)) or nil
             end
             if cand then
                 f = { t = g.w, s = g.s, ty = cand.type, r = i or math.max(g.r, n + 1), gen = 1, gr = g.r,
@@ -639,7 +720,7 @@ local function add_lattice(feats, cand_of, all, n, has_model, best_e, cc, input,
                 cand, skip_tail[i] = all[i], true
             else
                 local okc, c = pcall(Candidate, "sentence", type(st0) == "number" and st0 or 0, #input, w, "")
-                cand = okc and c or nil
+                cand = okc and with_preedit(c, full_preedit(all, input, w)) or nil
             end
             if cand then
                 extra_rank = extra_rank + 1
@@ -652,6 +733,69 @@ local function add_lattice(feats, cand_of, all, n, has_model, best_e, cc, input,
                 have[w] = f
             end
         end
+    end
+end
+
+-- 前缀防抖的拼接：组里没有候选沿用上一键首选的前缀时（Rime 整句和词图都改写了已显示的字），
+-- 把上一键首选接上组内前几条候选的后半句。两边的前半段要逐字同音，先试整条首选，再试去掉末字的锚。
+-- 拼出的句子补打模型分后参与排序，靠 stick 加分与改写了前缀的候选竞争。
+local function add_spliced(feats, cand_of, all, n, has_model, input, context, llm, anchor, head)
+    for _, f in ipairs(feats) do
+        if f.t:sub(1, #anchor) == anchor then return end
+    end
+    local have = {}
+    for _, f in ipairs(feats) do have[f.t] = true end
+    -- 取模型分最高的几条（没有模型分时按 Rime 名次）
+    local pool = {}
+    for _, f in ipairs(feats) do pool[#pool + 1] = f end
+    table.sort(pool, function(a, b)
+        if a.s and b.s and a.s ~= b.s then return a.s > b.s end
+        if (a.s ~= nil) ~= (b.s ~= nil) then return a.s ~= nil end
+        return a.r < b.r
+    end)
+    local made, src = {}, {}
+    for i = 1, math.min(#pool, 4) do
+        local f = pool[i]
+        local nf = utf8.len(f.t) or 0
+        for _, h in ipairs({ head, anchor }) do
+            local k = utf8.len(h)
+            if nf > k then
+                local cut = utf8.offset(f.t, k + 1)
+                local w = h .. f.t:sub(cut)
+                if not have[w] and homophones(f.t:sub(1, cut - 1), h) and not is_weird(w) and drawable(w) then
+                    have[w] = true
+                    made[#made + 1] = w
+                    src[w] = f
+                    break
+                end
+            end
+        end
+    end
+    if #made == 0 then return end
+    local sc = {}
+    if has_model and llm and llm.score and all[1] then
+        local req = { all[1].text }
+        for _, w in ipairs(made) do req[#req + 1] = w end
+        local oks, res = pcall(llm.score, context, req, false)
+        if oks and type(res) == "table" then sc = get_scores(llm, made) or {} end
+    end
+    local st0 = all[1] and all[1]._start
+    local extra = #feats
+    for _, w in ipairs(made) do
+        local s = sc[w]
+        if has_model and not is_valid_llm_score(s) then goto continue end
+        local base = cand_of[src[w]]
+        local okc, c = pcall(Candidate, "sentence", type(st0) == "number" and st0 or 0, #input, w, "")
+        if okc and c then
+            local okp, pe = pcall(function() return base and base.preedit end)
+            with_preedit(c, (okp and type(pe) == "string" and pe ~= "") and pe or full_preedit(all, input, w))
+            extra = extra + 1
+            local f = { t = w, s = is_valid_llm_score(s) and s or nil, ty = "sentence", r = math.max(extra, n + 1),
+                        inr = 0, dw = word_dw(w), fq = 0, pr = 0, ch = 0, fz = 0, wd = 0, rec = 0, spl = 1 }
+            feats[#feats + 1] = f
+            cand_of[f] = c
+        end
+        ::continue::
     end
 end
 
@@ -917,6 +1061,13 @@ local function inner(translation, env)
         for i = 1, n do cand_of[feats[i]] = all[i] end
         local skip_tail = add_generated(feats, cand_of, all, n, has_model, best_e, input, context, llm, rp, gen_pre)
         add_lattice(feats, cand_of, all, n, has_model, best_e, cc, input, context, llm, skip_tail)
+        local anchor, head = stick_anchor(input)
+        if anchor then
+            add_spliced(feats, cand_of, all, n, has_model, input, context, llm, anchor, head)
+            for _, f in ipairs(feats) do
+                if f.t:sub(1, #anchor) == anchor then f.stk = 1 end
+            end
+        end
         local sorted = ru.order(feats, p, lam)
         local base_top = lam > 0 and ru.order(feats, p, 0)[1] or sorted[1]
         if ru.gate_top(sorted, base_top, p, lam, ru.gate_for(p, hn, cc)) then flags.gated = 1 end
@@ -964,7 +1115,8 @@ local function inner(translation, env)
                 end
                 local okcand, cand = pcall(function()
                     local st0 = o1._start
-                    return Candidate("sentence", type(st0) == "number" and st0 or 0, #input, x, cfg.badge2)
+                    return with_preedit(Candidate("sentence", type(st0) == "number" and st0 or 0, #input, x, cfg.badge2),
+                                        full_preedit(orig, input, x))
                 end)
                 if okcand and cand then
                     if win then extra_first = cand else extra_second = cand end
@@ -1131,8 +1283,8 @@ local function inner(translation, env)
                 if rp then rp.s2w1 = w1 end   -- 回放：第一阶段首位变了时，第二阶段结果不能沿用
                 local okcand, cand = pcall(function()
                     local st = orig[1]._start
-                    return Candidate("sentence", type(st) == "number" and st or 0,
-                                     #input, w1 .. w2, cfg.badge2)
+                    return with_preedit(Candidate("sentence", type(st) == "number" and st or 0,
+                                                  #input, w1 .. w2, cfg.badge2), full_preedit(orig, input, w1 .. w2))
                 end)
                 if okcand and cand then extra_first = cand end
             end
@@ -1252,6 +1404,19 @@ return function(translation0, env)
         append_line("llm_errors.txt", os.date("%H:%M:%S") .. " " .. tostring(err))
     end
     if not ok or #cap == 0 then cap = native end
+    -- 长句只留排在最前的 long_sentence_keep 条（惰性透传的部分在最后同样处理）
+    local input_now = env.engine.context.input or ""
+    local long_seen = 0
+    local function keep_cand(c)
+        if cfg.long_sentence_keep <= 0 or not long_sentence(c, input_now) then return true end
+        long_seen = long_seen + 1
+        return long_seen <= cfg.long_sentence_keep
+    end
+    do
+        local kept = {}
+        for _, c in ipairs(cap) do if keep_cand(c) then kept[#kept + 1] = c end end
+        cap = kept
+    end
     if okgg and gg.count() > 0 then   -- AI 造出来的候选（两阶段拼接、候选生成）没经过读入时的检查，输出前再查一次
         local kept = {}
         for _, c in ipairs(cap) do if drawable(c.text) then kept[#kept + 1] = c end end
@@ -1303,7 +1468,16 @@ return function(translation0, env)
         end
     end
 
+    -- 记下这一键的首选，下一键做前缀防抖（stick_anchor）
+    local st = _G.ai_rerank_state
+    if st then
+        local c1 = cap[1]
+        st.top = c1 and { input = input_now, text = c1.text, full = cand_end(c1) == #input_now } or nil
+    end
+
     for _, c in ipairs(cap) do yield(c) end
     -- scan_limit 之后的候选：惰性透传
-    for cand in translation:iter() do yield(cand) end
+    for cand in translation:iter() do
+        if keep_cand(cand) then yield(cand) end
+    end
 end

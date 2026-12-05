@@ -64,7 +64,7 @@ def stage1(g, inp, p):
 
 U_DEFAULTS = {"alpha": 0.05, "beta": 0, "dw_unknown": 3000, "mu": 0.6, "fb": 0, "pg": 1.5, "cg": 3.0, "fp": 3.0,
               "lam_max": 1.0, "lam_ctx_full": 4, "lam_short": 0.5, "top_gate": 1.5,
-              "short_chars": 3, "short_gate": 2.5, "nc_min_chars": 6}
+              "short_chars": 3, "short_gate": 2.5, "nc_min_chars": 6, "stick": 1.5}
 
 
 def han_count(t):
@@ -124,6 +124,8 @@ def u_score(e, p, lam, smax):
           + p["cg"] * math.log1p(e.get("ch", 0)) + p["mu"] * e.get("rec", 0))
     if e.get("fz") == 1:
         t -= p["fp"]
+    if e.get("stk") == 1:
+        t += p.get("stick", 0)
     return t
 
 
