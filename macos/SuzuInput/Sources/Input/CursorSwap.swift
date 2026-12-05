@@ -301,10 +301,15 @@ final class CursorSwapper {
             swapLog.info("skip: host gives no text")
             return nil
         }
-        let total = host.length()
-        let end = total > caret ? min(total, caret + readAfter) : caret
-        let after = end > caret
-            ? host.attributedSubstring(from: NSRange(location: caret, length: end - caret))?.string ?? "" : ""
+        // 光标后的文字不按 length() 截：有的宿主（如 Electron 应用）报的总长不对。按需要的长度读，读不到逐步缩短
+        var after = ""
+        for n in [readAfter, 8, 4, 2, 1] {
+            if let s = host.attributedSubstring(from: NSRange(location: caret, length: n))?.string, !s.isEmpty {
+                after = s
+                break
+            }
+        }
+        swapLog.info("imk read: before \(before.utf16.count) after \(after.utf16.count) (length() \(host.length()))")
         return Read(caret: caret, before: before, after: after, viaAX: false)
     }
 
