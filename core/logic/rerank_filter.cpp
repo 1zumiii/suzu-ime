@@ -27,6 +27,7 @@
 #include "logic/files.h"
 #include "logic/json.h"
 #include "logic/lua_sort.h"
+#include "logic/mixed_preedit.h"
 #include "logic/rank_unified.h"
 #include "logic/utf8.h"
 
@@ -829,7 +830,9 @@ struct RerankFilter::Impl {
                 std::snprintf(b, sizeof b, "m%.2f", margin == kInf ? 999.0 : margin);
                 note = b;
             }
-            cand = new_cand("sentence", 0, input.size(), text, note, std::nullopt);
+            // 预编辑按候选切开：拼音按音节、英文按单词（ge bi Codex xiu hao le），对不上时保持原始输入
+            cand = new_cand("sentence", 0, input.size(), text, note,
+                            mixed_preedit(input, text, [this](const std::string & ch) { return reverse_readings(ch); }));
         }
         std::vector<Cand> out;
         for (size_t i = 0; i < all.size(); i++) if (static_cast<int>(i) != found) out.push_back(all[i]);
