@@ -65,10 +65,13 @@ final class SettingsStore: ObservableObject {
         return preferred.filter { installed.contains($0) }
     }
 
-    var groupedFields: [(group: String, items: [SettingField])] {
+    var groupedFields: [(group: String, items: [SettingField])] { grouped(safe: false) }
+    var safeGroupedFields: [(group: String, items: [SettingField])] { grouped(safe: true) }
+
+    private func grouped(safe: Bool) -> [(group: String, items: [SettingField])] {
         var order: [String] = []
         var map: [String: [SettingField]] = [:]
-        for f in fields {
+        for f in fields where f.isSafe == safe {
             if map[f.group] == nil { order.append(f.group) }
             map[f.group, default: []].append(f)
         }

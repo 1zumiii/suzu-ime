@@ -306,6 +306,15 @@ SUZU_CORE_API SuzuStatus suzu_session_get_option(SuzuSession *session, const cha
 SUZU_CORE_API SuzuStatus suzu_session_select_schema(SuzuSession *session, const char *schema_id,
                                                     const SuzuSnapshot **out_snapshot);
 
+/* 光标换词：光标点到已输入的文字上时列出可替换的同音词。text 为光标附近的文字（UTF-8），cursor 为光标在其中的位置
+ * （字数，按 Unicode 码位，从 0 起）。在词典里找光标处开始和跨过光标的 1～4 字各段的同音词，用模型给替换后的整句打分，
+ * 按比原文高多少排序。结果写成多行文本，每行“起点\t终点\t分差\t替换成的词”，起点、终点为相对 text 的字数，
+ * 无法打分时分差为 "-"；没有可列的写空串。用 suzu_string_free 释放。
+ * 只用推理引擎、不碰会话，可在任意线程调用；耗时可达数百毫秒，不要在界面线程上调用。新的请求或
+ * suzu_core_cursor_swap_cancel 会让进行中的请求尽快返回 SUZU_E_NOT_READY。没有推理引擎的构建返回 SUZU_E_NOT_IMPLEMENTED */
+SUZU_CORE_API SuzuStatus suzu_core_cursor_swap(SuzuCore *core, const char *text, int32_t cursor, char **out_lines);
+SUZU_CORE_API void suzu_core_cursor_swap_cancel(SuzuCore *core);
+
 typedef enum SuzuContextSource {
   SUZU_CONTEXT_NONE = 0,   /* 读不到，核心回落到 Rime 的上屏历史 */
   SUZU_CONTEXT_AX = 1,     /* macOS 辅助功能接口 */

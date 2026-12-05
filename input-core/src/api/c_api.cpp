@@ -27,6 +27,7 @@
 #include <rime_api.h>
 #endif
 #if defined(SUZU_HAS_AI)
+#include "runtime/cursor_swap.h"
 #include "runtime/engine.h"
 #endif
 
@@ -285,6 +286,34 @@ extern "C" SuzuStatus suzu_core_diagnostics_json(SuzuCore * core, char ** out_js
 
 extern "C" void suzu_snapshot_release(const SuzuSnapshot * snapshot) {
     std::free(const_cast<SuzuSnapshot *>(snapshot));
+}
+
+// ------------------------------------------------------------------ 光标换词
+
+extern "C" SuzuStatus suzu_core_cursor_swap(SuzuCore * core, const char * text, int32_t cursor, char ** out_lines) {
+    if (out_lines) *out_lines = nullptr;
+    if (!core || !text || !out_lines || cursor < 0) return SUZU_E_INVALID_ARGUMENT;
+#if defined(SUZU_HAS_AI)
+    const uint64_t gen = ++core->swap_gen;
+    auto alive = [core, gen] { return core->swap_gen.load() == gen; };
+    std::vector<suzu::SwapOption> opts = suzu::cursor_swap_offer(suzu::shared_engine(), text, cursor, 300, alive);
+    if (!alive()) return SUZU_E_NOT_READY;
+    std::string out;
+    for (const auto & o : opts) {
+        out += std::to_string(o.start) + "\t" + std::to_string(o.end) + "\t" +
+               (o.scored ? suzu::input::json::number(o.margin) : std::string("-")) + "\t" + o.text + "\n";
+    }
+    *out_lines = suzu::input::json::dup(out);
+    return *out_lines ? SUZU_OK : SUZU_E_INTERNAL;
+#else
+    (void)text;
+    (void)cursor;
+    return SUZU_E_NOT_IMPLEMENTED;
+#endif
+}
+
+extern "C" void suzu_core_cursor_swap_cancel(SuzuCore * core) {
+    if (core) ++core->swap_gen;
 }
 
 extern "C" SuzuStatus suzu_session_create(SuzuCore * core, SuzuSession ** out_session) {

@@ -33,6 +33,7 @@ struct Field {
     double def;          // Bool 时 0 或 1
     const char * label;
     const char * help;
+    bool safe = false;   // 开关类、改了不影响排序准确率：设置应用里放在不加锁的“输入功能”页
 };
 
 // 与 suzu_settings.py 的 FIELDS 一致（顺序、范围、文案）。默认值取 rime-suzu 的 rime_ice.custom.yaml
@@ -62,6 +63,8 @@ const Field kFields[] = {
      "每次最多提升几个最近用过的词，0 为不提升。"},
     {"最近用过的词", "recent_boost_filter/min_pair", Type::Float, 0, 10, 0.1, 1.5, "词对提升阈值",
      "词对计数至少多大才提升。约需重复出现两次才达到 1.5，单次偶然搭配不提升。"},
+    {"编辑", "suzu_fix/cursor_swap", Type::Bool, 0, 0, 0, 1, "光标换词",
+     "用鼠标或方向键把光标移到已输入的文字上时，候选窗列出可替换的同音词。按数字键替换，按 Esc 收起。", true},
 };
 
 const Field * find_field(const std::string & path) {
@@ -396,6 +399,7 @@ std::string describe_json() {
         o += "{\"key\":" + json::quote(f.path) + ",\"group\":" + json::quote(f.group) +
              ",\"type\":" + json::quote(type_name(f.type)) + ",\"label\":" + json::quote(f.label) +
              ",\"help\":" + json::quote(f.help) + ",\"default\":" + fmt_json(f, f.def);
+        if (f.safe) o += ",\"safe\":true";
         if (f.type != Type::Bool)
             o += ",\"min\":" + json::number(f.min) + ",\"max\":" + json::number(f.max) + ",\"step\":" + json::number(f.step);
         o += "}";

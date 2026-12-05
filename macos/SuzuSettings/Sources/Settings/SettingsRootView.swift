@@ -3,6 +3,7 @@ import SwiftUI
 
 enum SettingsSection: String, CaseIterable, Identifiable {
     case appearance = "外观"
+    case inputFeatures = "输入功能"
     case aiAndRanking = "AI 与排序"
     case models = "模型"
     case emojiMapping = "候选映射"
@@ -14,6 +15,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .appearance: return String(localized: "外观")
+        case .inputFeatures: return String(localized: "输入功能")
         case .aiAndRanking: return String(localized: "AI 与排序")
         case .models: return String(localized: "模型")
         case .emojiMapping: return String(localized: "候选映射")
@@ -25,6 +27,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .appearance: return "paintbrush"
+        case .inputFeatures: return "keyboard"
         case .aiAndRanking: return "sparkles"
         case .models: return "cpu"
         case .emojiMapping: return "text.badge.plus"
@@ -36,6 +39,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var subtitle: String {
         switch self {
         case .appearance: return String(localized: "调整候选栏的字体、颜色和间距。改动即时生效。")
+        case .inputFeatures: return String(localized: "开关输入时的辅助功能。保存后重新部署。")
         case .aiAndRanking: return String(localized: "调整候选排序和生成参数。保存后重新部署。")
         case .models: return String(localized: "管理本地 AI 排序模型和 Rime 语法模型。")
         case .emojiMapping: return String(localized: "为常用拼音或词语添加自定义候选。")
@@ -65,6 +69,7 @@ struct SettingsRootView: View {
             List(selection: $selection) {
                 Section("输入体验") {
                     sidebarRow(.appearance)
+                    sidebarRow(.inputFeatures)
                     sidebarRow(.emojiMapping)
                 }
                 Section("本地 AI") {
@@ -101,6 +106,8 @@ struct SettingsRootView: View {
                     switch section {
                     case .appearance:
                         AppearanceView(store: store)
+                    case .inputFeatures:
+                        InputFeaturesView(store: store)
                     case .aiAndRanking:
                         ParametersView(store: store)
                     case .models:
@@ -110,7 +117,7 @@ struct SettingsRootView: View {
                     case .migration:
                         MigrationView(store: store)
                     case .status:
-                        StatusView(store: store, showGuide: { showGuide = true })
+                        StatusView(store: store)
                     }
                 }
                 .frame(maxWidth: 840, maxHeight: .infinity)

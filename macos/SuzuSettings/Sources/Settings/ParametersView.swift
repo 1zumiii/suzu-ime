@@ -98,6 +98,43 @@ struct ParametersView: View {
     }
 }
 
+// MARK: - 输入功能（开关类设置，不加锁）
+
+struct InputFeaturesView: View {
+    @ObservedObject var store: SettingsStore
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Form {
+                if let errorText = store.errorText {
+                    Section { Text(errorText).foregroundStyle(.red) }
+                } else if let statusText = store.statusText {
+                    Section { Text(statusText).foregroundStyle(.green) }
+                }
+                ForEach(store.safeGroupedFields, id: \.group) { section in
+                    Section(section.group) {
+                        ForEach(section.items) { field in
+                            FieldRowView(field: field, store: store)
+                        }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+
+            Divider()
+            HStack {
+                Spacer()
+                Button("保存并重新部署") { store.saveAndDeploy() }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!store.isDirty)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+        }
+    }
+}
+
 struct FieldRowView: View {
     let field: SettingField
     @ObservedObject var store: SettingsStore

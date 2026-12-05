@@ -277,6 +277,18 @@ int Engine::word_weight(const std::string & word) const {
     return lex->word_weight(vocab->encode(word));
 }
 
+std::vector<std::string> Engine::homophones(const std::string & word, size_t max) const {
+    std::shared_ptr<const Lexicon> lex;
+    std::shared_ptr<const Vocab> vocab;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        lex = lexicon_;
+        vocab = vocab_;
+    }
+    if (!lex || !vocab) return {};
+    return lex->homophones(vocab->encode(word), max);
+}
+
 void Engine::touch() {
     std::lock_guard<std::mutex> lk(mu_);
     last_use_ms_ = now_ms();
@@ -586,6 +598,15 @@ ScoreResult Engine::score(const std::string & context, const std::vector<std::st
     if (job) finish_score(job, t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(budget_ms)),
                           budget_ms, &res);
     notify_wait(wait_outcome(res.status));
+    return res;
+}
+
+ScoreResult Engine::score_quiet(const std::string & context, const std::vector<std::string> & cands, double budget_ms) {
+    const Clock::time_point t0 = Clock::now();
+    ScoreResult res;
+    auto job = begin_score(context, cands, t0, &res);
+    if (job) finish_score(job, t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(budget_ms)),
+                          budget_ms, &res);
     return res;
 }
 

@@ -355,6 +355,19 @@ int main(int argc, char ** argv) {
                     snap = nullptr;
                 }
             }
+        } else if (cmd == "swap") {
+            // swap <光标位置> <文字>：光标换词（只在本机调试用，打印候选与耗时）
+            size_t sp2 = arg.find(' ');
+            if (sp2 != std::string::npos) {
+                const int cur = std::atoi(arg.substr(0, sp2).c_str());
+                const std::string text = arg.substr(sp2 + 1);
+                char * lines = nullptr;
+                auto t0 = Clock::now();
+                SuzuStatus st = suzu_core_cursor_swap(core, text.c_str(), cur, &lines);
+                std::printf("swap %s @%d status=%d %.0f ms\n%s", text.c_str(), cur, (int)st, elapsed_ms(t0, Clock::now()),
+                            lines ? lines : "");
+                suzu_string_free(lines);
+            }
         } else if (cmd == "settle") {
             const int total = arg.empty() ? 400 : std::atoi(arg.c_str());
             for (int p : {0, 30, 60, 120, 200, 400}) {

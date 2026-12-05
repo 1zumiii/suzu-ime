@@ -1,6 +1,7 @@
 // SuzuCore 与 SuzuSession 的内部结构体定义，供 c_api.cpp、rime_backend.cpp 与 T3 模块共享。
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -27,6 +28,7 @@ struct SuzuCore {
     std::unique_ptr<suzu::input::EventQueue> events;
     std::unique_ptr<suzu::input::AiBreaker> breaker;
     suzu::input::RimeCoreStatePtr rime;
+    std::atomic<uint64_t> swap_gen{0};   // 光标换词：每次请求或取消加一，进行中的旧请求见到不一致就放弃
 };
 
 struct SuzuSession {

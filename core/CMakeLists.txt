@@ -74,7 +74,8 @@ add_library(suzu_runtime STATIC
   runtime/clock.cpp
   runtime/log.cpp
   runtime/stats.cpp
-  runtime/engine.cpp)
+  runtime/engine.cpp
+  runtime/cursor_swap.cpp)
 target_link_libraries(suzu_runtime PUBLIC suzu_model suzu_lexicon Threads::Threads)
 target_compile_definitions(suzu_runtime PRIVATE SUZU_REPACK_DEFAULT=$<BOOL:${SUZU_REPACK}>)
 

@@ -84,6 +84,8 @@ bool Lexicon::load(const std::vector<std::string> & dict_files, const Vocab & vo
     lat_words_.clear();
     lat_groups_.clear();
     lat_initial_.clear();
+    char_syl_.clear();
+    std::vector<std::pair<int32_t, std::pair<uint16_t, uint16_t>>> raw_readings;   // 单字：词频、(字编号, 音节编号)
     token_text_.assign(vocab.size(), std::string());
     for (size_t i = 0; i < vocab.size(); i++) token_text_[i] = vocab.piece((Token)i);
     initial_ok_.assign(26, 0);
@@ -177,6 +179,7 @@ bool Lexicon::load(const std::vector<std::string> & dict_files, const Vocab & vo
             }
             lat_words_.push_back(lw);
             if (toks.size() == 1) {
+                raw_readings.push_back({weight, {(uint16_t)toks[0], syl_ids[0]}});
                 const std::string & s0 = syl[0];
                 raw_init.push_back({init_id(std::string(1, s0[0])), lw});
                 if (is_two_letter_initial(s0, 0)) raw_init.push_back({init_id(s0.substr(0, 2)), lw});
@@ -263,6 +266,12 @@ bool Lexicon::load(const std::vector<std::string> & dict_files, const Vocab & vo
             lat_initial_[init_keys[raw_init[b].first]] = r;
             b = e;
         }
+    }
+    std::stable_sort(raw_readings.begin(), raw_readings.end(),
+                     [](const auto & a, const auto & b) { return a.first > b.first; });
+    for (const auto & r : raw_readings) {
+        auto & v = char_syl_[r.second.first];
+        if (v.size() < 3 && std::find(v.begin(), v.end(), r.second.second) == v.end()) v.push_back(r.second.second);
     }
     for (auto & kv : buckets_) {
         std::stable_sort(kv.second.begin(), kv.second.end(),
@@ -690,6 +699,49 @@ Lattice Lexicon::build_lattice(const std::string & input, int max_homophones, in
     }
     if (!lfwd[N]) return {};
     return lattice;
+}
+
+std::vector<std::string> Lexicon::homophones(const TokenSeq & toks, size_t max) const {
+    std::vector<std::string> out;
+    const size_t n = toks.size();
+    if (n == 0 || n > (size_t)kLatticeMaxChars || max == 0) return out;
+    const std::vector<uint16_t> * rd[kLatticeMaxChars];
+    for (size_t i = 0; i < n; i++) {
+        if (toks[i] < 0 || toks[i] > 0xFFFF) return out;
+        auto it = char_syl_.find((uint16_t)toks[i]);
+        if (it == char_syl_.end() || it->second.empty()) return out;
+        rd[i] = &it->second;
+    }
+    uint16_t ids[kLatticeMaxChars];
+    size_t idx[kLatticeMaxChars] = {0};
+    for (int tries = 0; tries < 81; tries++) {
+        for (size_t i = 0; i < n; i++) ids[i] = (*rd[i])[idx[i]];
+        if (const LatGroup * g = find_group(ids, n)) {
+            auto is_orig = [&](const LatWord & w) {
+                if (w.n != n) return false;
+                for (size_t i = 0; i < n; i++)
+                    if (lat_toks_[w.tok_off + i] != (uint16_t)toks[i]) return false;
+                return true;
+            };
+            bool has = false;
+            for (uint32_t k = 0; k < g->count && !has; k++) has = is_orig(lat_words_[g->begin + k]);
+            if (has) {
+                for (uint32_t k = 0; k < g->count && out.size() < max; k++) {
+                    const LatWord & w = lat_words_[g->begin + k];
+                    if (!is_orig(w)) out.push_back(make_word(w).text);
+                }
+                return out;
+            }
+        }
+        size_t i = n;   // 下一种读音组合（逐位进位）
+        bool done = true;
+        while (i-- > 0) {
+            if (++idx[i] < rd[i]->size()) { done = false; break; }
+            idx[i] = 0;
+        }
+        if (done) break;
+    }
+    return out;
 }
 
 }  // namespace suzu

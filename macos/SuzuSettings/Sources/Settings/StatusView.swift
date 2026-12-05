@@ -5,7 +5,6 @@ import SwiftUI
 
 struct StatusView: View {
     @ObservedObject var store: SettingsStore
-    let showGuide: () -> Void
 
     private static let dateFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -73,7 +72,6 @@ struct StatusView: View {
                 }
 
                 Section("快捷操作") {
-                    Button("重新打开使用引导", action: showGuide)
                     HStack(spacing: 10) {
                         Button("打开数据目录") { NSWorkspace.shared.open(store.statusInfo.userDataDir) }
                         Button("打开日志目录") {

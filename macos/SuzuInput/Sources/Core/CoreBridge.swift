@@ -105,6 +105,42 @@ final class CoreHandle: @unchecked Sendable {
         return String(cString: ptr)
     }
 
+    /// 光标换词的一个候选：start、end 是替换范围（相对传入文字的 Unicode 码位数），margin 为 nil 表示打不了分
+    struct SwapOption: Sendable {
+        let text: String
+        let start: Int
+        let end: Int
+        let margin: Double?
+    }
+
+    /// 光标换词（可在任意线程调用，耗时可达数百毫秒）。被新的请求或 cancelCursorSwap 取代时返回 nil
+    func cursorSwap(text: String, cursor: Int) -> [SwapOption]? {
+        var ptr: UnsafeMutablePointer<CChar>?
+        let status = text.withCString { suzu_core_cursor_swap(raw, $0, Int32(cursor), &ptr) }
+        guard status == SUZU_OK, let ptr else { return nil }
+        defer { suzu_string_free(ptr) }
+        return String(cString: ptr).split(separator: "\n").compactMap { line in
+            let f = line.split(separator: "\t", maxSplits: 3, omittingEmptySubsequences: false)
+            guard f.count == 4, let s = Int(f[0]), let e = Int(f[1]), !f[3].isEmpty else { return nil }
+            return SwapOption(text: String(f[3]), start: s, end: e, margin: Double(f[2]))
+        }
+    }
+
+    func cancelCursorSwap() { suzu_core_cursor_swap_cancel(raw) }
+
+    /// 方案配置里的布尔项；读不到时返回 nil
+    func schemaBool(_ key: String) -> Bool? {
+        var ptr: UnsafeMutablePointer<CChar>?
+        let status = key.withCString { suzu_core_config_get_json(raw, "rime_ice.schema", $0, &ptr) }
+        guard status == SUZU_OK, let ptr else { return nil }
+        defer { suzu_string_free(ptr) }
+        switch String(cString: ptr).trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "true", "1": return true
+        case "false", "0": return false
+        default: return nil
+        }
+    }
+
     func handleSIGTERM() -> any DispatchSourceSignal {
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global(qos: .userInitiated))
         signal(SIGTERM, SIG_IGN)

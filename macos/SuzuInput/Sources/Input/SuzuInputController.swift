@@ -26,6 +26,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
     private var statusMessage: String?
     private var statusUntil: TimeInterval = 0
     private var applying = false
+    private let swapper = CursorSwapper()
 
     override func activateServer(_ sender: Any!) {
         super.activateServer(sender)
@@ -73,9 +74,24 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         if SuzuApp.active !== self { start(client) }
         host = client
         guard !updatePrivacy(), let session else { return false }
+        // 光标换词的候选正列着：数字键替换，Esc 收起，其他键收起后照常处理
+        if let offer = swapper.offer, event.type == .keyDown {
+            if let i = CursorSwapper.digitIndex(event), i < offer.options.count {
+                swapper.choose(i, client: client)
+                SuzuApp.panel.hide()
+                return true
+            }
+            dismissSwap()
+            if event.keyCode == 53 { return true }
+        } else if event.type != .flagsChanged {
+            swapper.cancel()
+        }
         if event.type == .leftMouseDown {
             keys.markModifiersUsed()
-            return handleClick(in: client)
+            if swapper.offer != nil { dismissSwap() }
+            let handled = handleClick(in: client)
+            if !handled, inline.marked == nil { scheduleSwap(client) }
+            return handled
         }
         let rimeKeys = keys.translate(event)
         guard !rimeKeys.isEmpty else {
@@ -95,6 +111,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
             }
         }
         if event.type == .keyDown, !anyHandled { reader?.invalidate() }
+        if !anyHandled, CursorSwapper.movesCaret(event), snapshot?.composing != true { scheduleSwap(client) }
         return anyHandled
     }
 
@@ -304,6 +321,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         applying = true
         defer { applying = wasApplying }
         stopReader()
+        swapper.cancel()
         activation = UUID()
         statusMessage = nil
         statusUntil = 0
@@ -450,6 +468,35 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         apply(next, to: host)
     }
 
+    private func scheduleSwap(_ client: IMKTextInput) {
+        guard !secure, SuzuApp.active === self else { return }
+        swapper.schedule(client: client) { [weak self] offer in
+            guard let self, SuzuApp.active === self, !self.secure, self.snapshot?.composing != true,
+                  let host = self.host else { self?.swapper.cancel(); return }
+            self.showSwap(offer, on: host)
+        }
+    }
+
+    private func showSwap(_ offer: CursorSwapper.Offer, on client: IMKTextInput) {
+        let rect = client.firstRect(forCharacterRange: NSRange(location: offer.caret, length: 0), actualRange: nil)
+        guard PanelPlacement.screenIndex(for: rect, frames: NSScreen.screens.map(\.frame)) != nil else {
+            swapper.cancel()
+            return
+        }
+        anchor = rect
+        SuzuApp.panel.show(page: swapper.page(offer), message: nil, anchor: rect,
+                           hostLevel: Int(client.windowLevel())) { [weak self] action in
+            guard let self, case .select(let index) = action, let host = self.host else { return }
+            self.swapper.choose(index, client: host)
+            SuzuApp.panel.hide()
+        }
+    }
+
+    private func dismissSwap() {
+        swapper.cancel()
+        if candidates == nil { SuzuApp.panel.hide() }
+    }
+
     private func clearMarkedText() {
         inline.clear { [weak host] text, selection, replacement in
             host?.setMarkedText(text, selectionRange: selection, replacementRange: replacement)
@@ -516,6 +563,14 @@ enum SuzuApp {
     static var userDataURL: URL?
     static weak var active: SuzuInputController?
     static let panel = CandidatePanel()
+    private static var cursorSwapSetting: Bool?
+    /// 设置里的“光标换词”（方案配置 suzu_fix/cursor_swap，默认开）。部署完成后重读
+    static var cursorSwapEnabled: Bool {
+        if let v = cursorSwapSetting { return v }
+        let v = core?.schemaBool("suzu_fix/cursor_swap") ?? true
+        if core != nil, core?.isDeploying != true { cursorSwapSetting = v }
+        return v
+    }
     private static var lastAIState: Int32?
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Suzu", category: "app")
 
@@ -530,6 +585,7 @@ enum SuzuApp {
             active?.showNotice("正在重新部署…", duration: 1.5)
         case SUZU_EVENT_DEPLOY_SUCCEEDED:
             logger.info("Rime deploy succeeded")
+            cursorSwapSetting = nil
             active?.showNotice("部署完成", duration: 1.5)
         case SUZU_EVENT_DEPLOY_FAILED:
             logger.error("Rime deploy failed: \(detail ?? "-")")

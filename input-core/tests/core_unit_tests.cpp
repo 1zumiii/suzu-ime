@@ -482,8 +482,10 @@ void test_settings_describe_and_read() {
     CHECK(d.front() == '[' && d.back() == ']');
     size_t n = 0;
     for (size_t p = d.find("\"key\":"); p != std::string::npos; p = d.find("\"key\":", p + 1)) n++;
-    CHECK_EQ(n, (size_t)12);
+    CHECK_EQ(n, (size_t)13);
     CHECK(d.find(R"("key":"llm_rerank/unified/stick")") != std::string::npos);
+    CHECK(d.find(R"("key":"suzu_fix/cursor_swap","group":"编辑","type":"bool")") != std::string::npos);
+    CHECK(d.find(R"("default":true,"safe":true})") != std::string::npos);
     CHECK(d.find(R"("key":"llm_rerank/long_sentence_keep")") != std::string::npos);
     CHECK(d.find(R"("key":"llm_rerank/stage2","group":"AI 排序","type":"bool")") != std::string::npos);
     CHECK(d.find(R"("default":1.5,"min":0,"max":10,"step":0.1)") != std::string::npos);

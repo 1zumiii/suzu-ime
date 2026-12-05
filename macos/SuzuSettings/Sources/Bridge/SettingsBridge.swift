@@ -55,13 +55,16 @@ struct SettingField: Identifiable, Decodable {
     let min: Double?
     let max: Double?
     let step: Double?
+    let safe: Bool?
 
     var id: String { key }
+    /// 开关类、改了不影响排序准确率的设置项，放在不加锁的“输入功能”页
+    var isSafe: Bool { safe ?? false }
 
     enum CodingKeys: String, CodingKey {
         case key, group, type, label, help
         case defaultValue = "default"
-        case min, max, step
+        case min, max, step, safe
     }
 }
 

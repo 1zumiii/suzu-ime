@@ -148,6 +148,10 @@ public:
                                  int max_homophones, double budget_ms, int max_abbrev = 0);
     // 词的词典权重（词频先验）；词典未就绪或词不在索引里返回 -1。
     int word_weight(const std::string & word) const;
+    // 同音词（见 Lexicon::homophones）；词典或词表未就绪时返回空
+    std::vector<std::string> homophones(const std::string & word, size_t max) const;
+    // 与 score 相同，但不回调等待观察者：后台功能（如光标换词）的请求不计入熔断统计
+    ScoreResult score_quiet(const std::string & context, const std::vector<std::string> & cands, double budget_ms);
     void touch();                      // 刷新“最近使用”时间（空闲卸载用）
     bool is_ready() const;
     EngineState state() const;

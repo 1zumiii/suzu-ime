@@ -68,6 +68,10 @@ public:
     // 词的词典权重（多音词取最大）；不在索引里（单字、四字以上、词表外字）返回 -1。统一排序的词频先验用。
     int word_weight(const TokenSeq & toks) const;
 
+    // 光标换词：这几个字按词典里的读音（每字至多 3 种）组合，找到含原文的同音组时返回组里的其他词
+    // （按词频降序，至多 max 个，字数与原文相同）。不是词典里的词、读音对不上或没有同音词时返回空
+    std::vector<std::string> homophones(const TokenSeq & toks, size_t max) const;
+
 private:
     static constexpr int kLatticeMaxChars = 8;
     static constexpr size_t kLatticeKeepMax = 15;
@@ -124,6 +128,7 @@ private:
     std::vector<LatGroup> lat_groups_;                           // 音节编号序列 → 同音词，按键排序供二分查找
     std::unordered_map<std::string, LatRange> lat_initial_;      // 声母（a-z/zh/ch/sh）→ 单字（至多 15 条）
     std::vector<std::string> token_text_;                        // 字编号 → UTF-8 文本
+    std::unordered_map<uint16_t, std::vector<uint16_t>> char_syl_;   // 字编号 → 读音（单字词条，按词频降序，至多 3 种）
     size_t max_syllable_len_ = 0;
     int min_chars_ = 2, max_chars_ = 3;
 };
