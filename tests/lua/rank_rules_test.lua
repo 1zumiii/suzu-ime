@@ -1,7 +1,7 @@
 -- 统一排序的规则检查（rank_unified.lua）：无上文时按候选字数决定是否用模型，短候选用更高的首位门槛。不需要模型。
 -- 用法：lua rank_rules_test.lua <仓库目录>
 local repo = arg[1]
-package.path = repo .. "/rime/lua/?.lua;" .. package.path
+package.path = repo .. "/rime/lua-legacy/?.lua;" .. package.path
 local ru = require("rank_unified")
 
 local fails = 0

@@ -1,7 +1,7 @@
 -- 过滤器差分：随机生成场景，用原 ai_rerank_filter.lua（桩核心）算出输出；suzu_filter_diff 用 C++ 过滤器重放并逐条比较。
 -- 用法：lua filter_diff.lua <仓库目录> <场景数> <种子> > cases.txt
 local repo, N, seed = arg[1], tonumber(arg[2]) or 300, tonumber(arg[3]) or 1
-package.path = repo .. "/rime/lua/?.lua;" .. package.path
+package.path = repo .. "/rime/lua-legacy/?.lua;" .. package.path
 math.randomseed(seed)
 local tmp = os.tmpname(); os.remove(tmp)   -- 用户目录：不存在的路径，所有记录都写不进去
 

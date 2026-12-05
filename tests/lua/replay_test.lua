@@ -3,7 +3,7 @@
 -- 覆盖：融合各项、模糊音扣分、怪词、门控、第二阶段、运行中改参数。
 -- 用法：lua replay_test.lua <仓库目录> <rime_llm.so 所在目录> <suzu.gguf> <suzu.vocab.txt> <临时目录>
 local repo, so_dir, model, vocab, ud = arg[1], arg[2], arg[3], arg[4], arg[5]
-package.path = repo .. "/rime/lua/?.lua;" .. package.path
+package.path = repo .. "/rime/lua-legacy/?.lua;" .. package.path
 package.cpath = so_dir .. "/?.so;" .. package.cpath
 local fails = 0
 local function check(name, cond, extra)

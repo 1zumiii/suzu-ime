@@ -2,7 +2,7 @@
 -- 用法：lua filter_test.lua <仓库目录> <用户目录> <suzu.gguf>
 --   用户目录里须有 lua/rime_llm.so、suzu.gguf、suzu.vocab.txt（与桌面端的安装布局一致，处理器按这两个文件名启用 Suzu）
 local repo, ud, model = arg[1], arg[2], arg[3]
-package.path = repo .. "/rime/lua/?.lua;" .. package.path
+package.path = repo .. "/rime/lua-legacy/?.lua;" .. package.path
 
 local fails = 0
 local function check(name, cond, extra)

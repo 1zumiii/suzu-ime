@@ -23,7 +23,7 @@ for i = 5, #arg do
   local k, v = arg[i]:match("^([%w_]+)=(.*)$")
   if k then opt[k] = v end
 end
-package.path = repo .. "/rime/lua/?.lua;" .. package.path
+package.path = repo .. "/rime/lua-legacy/?.lua;" .. package.path
 package.cpath = so_dir .. "/?.so;" .. package.cpath
 
 -- ---------- 用例：上文与候选 ----------

@@ -1,5 +1,5 @@
 local dir = assert(arg[1])
-package.path = dir .. "/rime/lua/?.lua;" .. package.path
+package.path = dir .. "/rime/lua-legacy/?.lua;" .. package.path
 local translator = require("ab_question_translator")
 local output, queries
 local words = {

@@ -2,7 +2,7 @@
 -- librime-lua 的 Lua 状态由所有会话共用：模块只加载一次，但通知接线与方案配置要跟着每个会话走。
 -- 用法：lua session_test.lua <仓库目录> <临时目录>
 local repo, tmp = arg[1], arg[2]
-package.path = repo .. "/rime/lua/?.lua;" .. package.path
+package.path = repo .. "/rime/lua-legacy/?.lua;" .. package.path
 os.execute("rm -rf '" .. tmp .. "' && mkdir -p '" .. tmp .. "'")
 
 local fails = 0

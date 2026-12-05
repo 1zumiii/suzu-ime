@@ -1,7 +1,7 @@
 -- 差分用例：用原 Lua 模块算出期望结果，suzu_logic_diff 读同样的输入用 C++ 重算并逐条比较。
 -- 用法：lua diff_cases.lua <仓库目录> <条数> <种子> > cases.txt
 local repo, n, seed = arg[1], tonumber(arg[2]) or 2000, tonumber(arg[3]) or 1
-package.path = repo .. "/rime/lua/?.lua;" .. package.path
+package.path = repo .. "/rime/lua-legacy/?.lua;" .. package.path
 math.randomseed(seed)
 local ru = require("rank_unified")
 local json = require("rerank_json")
@@ -53,7 +53,7 @@ local frags = { "我", "们", "今天", "天气", "a", "B", "1", "abc", "hello",
                 "─", "│", "▒", " ", "\t", "，", "。", "x", "Z", "9", "中文", "😀", "é", "：", "、", "abcdefghijk" }
 local function clean_lua(t)
   -- 取 ai_rerank_app_ctx.lua 里 clean_ctx 的原文
-  local src = io.open(repo .. "/rime/lua/ai_rerank_app_ctx.lua"):read("a")
+  local src = io.open(repo .. "/rime/lua-legacy/ai_rerank_app_ctx.lua"):read("a")
   local body = src:match("(local BAD_CTX_CHARS.-\nend)\n\nlocal NAV_KEYS")
   return load(body .. "\nreturn clean_ctx")()(t)
 end
@@ -63,7 +63,7 @@ for _ = 1, n do
   for _ = 1, math.random(0, 40) do parts[#parts + 1] = frags[math.random(#frags)] end
   local s = table.concat(parts)
   clean = clean or (function()
-    local src = io.open(repo .. "/rime/lua/ai_rerank_app_ctx.lua"):read("a")
+    local src = io.open(repo .. "/rime/lua-legacy/ai_rerank_app_ctx.lua"):read("a")
     local body = src:match("(local BAD_CTX_CHARS.-\nlocal function clean_ctx.-\nend)\n")
     return load(body .. "\nreturn clean_ctx")()
   end)()

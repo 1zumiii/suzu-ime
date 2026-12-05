@@ -6,6 +6,7 @@
 #include <cstring>
 #include <string>
 
+#include "lua/logic_binding.h"
 #include "lua/lua_common.h"
 #include "platform/ctxlink.h"
 #include "runtime/engine.h"
@@ -328,6 +329,8 @@ SUZU_EXPORT int luaopen_rime_llm(lua_State * L) {
         {"click_happened", l_click_happened},
     };
     sl::set_functions(L, fns, sizeof fns / sizeof fns[0]);
+    sl::push_logic(L);   // 业务层（rime/lua 的薄壳脚本经 rime_llm.logic 调用）
+    lua_setfield(L, -2, "logic");
     lua_pushstring(L, sl::kDefaultCodePattern);
     lua_setfield(L, -2, "default_code_pattern");
     lua_pushstring(L, "inproc");

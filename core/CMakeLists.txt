@@ -80,8 +80,11 @@ target_link_libraries(suzu_runtime PUBLIC suzu_model suzu_lexicon Threads::Threa
 target_compile_definitions(suzu_runtime PRIVATE SUZU_REPACK_DEFAULT=$<BOOL:${SUZU_REPACK}>)
 
 # ---------------------------------------------------------------- Lua 绑定的公共部分（进程内模块与客户端共用）
-add_library(suzu_lua_common STATIC lua/lua_common.cpp)
+# 业务层（原 rime/lua 的 Suzu 自有模块）与它的 Lua 绑定也在这里：两种 Lua 模块表都带一张 logic 表
+add_subdirectory(logic)
+add_library(suzu_lua_common STATIC lua/lua_common.cpp lua/logic_binding.cpp)
 target_include_directories(suzu_lua_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${SUZU_LUA_DIR})
+target_link_libraries(suzu_lua_common PUBLIC suzu_logic)
 
 # ---------------------------------------------------------------- 进程内模块 rime_llm
 if(SUZU_BUILD_LUA_MODULE)

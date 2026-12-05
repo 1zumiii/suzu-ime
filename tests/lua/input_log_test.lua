@@ -2,7 +2,7 @@
 -- 再用 tools/input_log.py 重放，检查推导出的句子、纠错、词对。
 -- 用法：lua input_log_test.lua <仓库目录> <临时目录>
 local repo, ud = arg[1], arg[2]
-package.path = repo .. "/rime/lua/?.lua;" .. package.path
+package.path = repo .. "/rime/lua-legacy/?.lua;" .. package.path
 local fails = 0
 local function check(name, cond, extra)
   print((cond and "PASS " or "FAIL ") .. name .. (extra and ("  [" .. extra .. "]") or ""))

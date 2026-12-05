@@ -21,6 +21,7 @@
 #include "client/connection.h"
 #include "ipc/frame.h"
 #include "ipc/protocol.h"
+#include "lua/logic_binding.h"
 #include "lua/lua_common.h"
 
 namespace {
@@ -579,6 +580,8 @@ extern "C" __attribute__((visibility("default"))) int luaopen_rime_llm(lua_State
         {"lookup_take", l_lookup_take}, {"lookup_put", l_lookup_put},
     };
     sl::set_functions(L, fns, sizeof fns / sizeof fns[0]);
+    sl::push_logic(L);   // 业务层（rime/lua 的薄壳脚本经 rime_llm.logic 调用）
+    lua_setfield(L, -2, "logic");
     lua_pushstring(L, sl::kDefaultCodePattern);
     lua_setfield(L, -2, "default_code_pattern");
     lua_pushstring(L, "daemon-client");
