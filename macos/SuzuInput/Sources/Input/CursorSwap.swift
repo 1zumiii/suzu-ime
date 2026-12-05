@@ -1,5 +1,6 @@
 import AppKit
 import InputMethodKit
+import os
 
 /// 光标换词：不在打字时，用户用鼠标或方向键把光标移到已输入的文字上，候选窗列出可替换的同音词，
 /// 按数字键或点击替换对应的一段。查词和打分在核心里（suzu_core_cursor_swap），这里只读写宿主文字。
@@ -18,11 +19,14 @@ final class CursorSwapper {
     private static let delayMs = 120
 
     private(set) var offer: Offer?
+    private(set) var pendingCaret: Int?
     private var token = 0
+    private static let log = Logger(subsystem: "izumiii.suzu.inputmethod.Suzu", category: "cursor-swap")
 
     /// 作废进行中的查询和已列出的候选
     func cancel() {
         token += 1
+        pendingCaret = nil
         if offer != nil { offer = nil }
         SuzuApp.core?.cancelCursorSwap()
     }
@@ -30,20 +34,30 @@ final class CursorSwapper {
     /// 光标移动后稍等宿主更新选区，再读光标附近的文字去查；查到可列的候选时回调 show
     func schedule(client: IMKTextInput, show: @escaping @MainActor (Offer) -> Void) {
         cancel()
-        guard SuzuApp.cursorSwapEnabled, let core = SuzuApp.core else { return }
+        guard SuzuApp.cursorSwapEnabled, let core = SuzuApp.core else {
+            Self.log.info("skip: disabled or no core")
+            return
+        }
         let current = token
         nonisolated(unsafe) let host = client
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(Self.delayMs))
             guard let self, self.token == current else { return }
             let selection = host.selectedRange()
-            guard selection.location != NSNotFound, selection.length == 0 else { return }
+            guard selection.location != NSNotFound, selection.length == 0 else {
+                Self.log.info("skip: selection \(selection.location) len \(selection.length)")
+                return
+            }
             let caret = selection.location
+            self.pendingCaret = caret
             let total = host.length()
             let start = max(0, caret - Self.readBefore)
             let end = total > 0 ? min(total, caret + Self.readAfter) : caret + Self.readAfter
             guard var before = host.attributedSubstring(from: NSRange(location: start, length: caret - start))?.string
-            else { return }
+            else {
+                Self.log.info("skip: host returned no text before caret \(caret) (length \(total))")
+                return
+            }
             var after = end > caret ? host.attributedSubstring(from: NSRange(location: caret, length: end - caret))?.string ?? "" : ""
             // 读取范围可能切开代理对：去掉开头、结尾不完整的字
             if let first = before.utf16.first, UTF16.isTrailSurrogate(first) { before = String(before.dropFirst()) }
@@ -51,12 +65,19 @@ final class CursorSwapper {
             let text = before + after
             let cursor = before.unicodeScalars.count
             let base = caret - before.utf16.count
-            guard text.unicodeScalars.contains(where: { (0x4E00...0x9FFF).contains($0.value) }) else { return }
+            guard text.unicodeScalars.contains(where: { (0x4E00...0x9FFF).contains($0.value) }) else {
+                Self.log.info("skip: no Han text near caret (\(text.utf16.count) units)")
+                return
+            }
             DispatchQueue.global(qos: .userInitiated).async {
+                let t0 = Date()
                 let options = core.cursorSwap(text: text, cursor: cursor)
+                let ms = Int(Date().timeIntervalSince(t0) * 1000)
                 Task { @MainActor [weak self] in
+                    Self.log.info("core: \(options?.count ?? -1) options in \(ms) ms")
                     guard let self, self.token == current, let options, !options.isEmpty,
                           host.selectedRange().location == caret else { return }
+                    self.pendingCaret = nil
                     let scalars = Array(text.unicodeScalars)
                     func utf16(_ n: Int) -> Int { scalars.prefix(n).reduce(0) { $0 + $1.utf16.count } }
                     var ranges: [NSRange] = []
@@ -92,7 +113,10 @@ final class CursorSwapper {
         cancel()
         let range = offer.ranges[i]
         guard client.selectedRange().location == offer.caret,
-              client.attributedSubstring(from: range)?.string == offer.originals[i] else { return false }
+              client.attributedSubstring(from: range)?.string == offer.originals[i] else {
+            Self.log.info("choose: host text changed, not replaced")
+            return false
+        }
         client.insertText(offer.options[i].text, replacementRange: range)
         return true
     }
