@@ -1,0 +1,154 @@
+// 测试用的假 Rime 会话与假推理后端
+#pragma once
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "logic/ai_backend.h"
+#include "logic/host.h"
+
+namespace t {
+
+using namespace suzu::logic;
+
+struct FakeConfig : ConfigReader {
+    std::map<std::string, std::string> v;
+    std::optional<bool> get_bool(const std::string & k) const override {
+        auto it = v.find(k);
+        if (it == v.end()) return std::nullopt;
+        return it->second == "true";
+    }
+    std::optional<int> get_int(const std::string & k) const override {
+        auto it = v.find(k);
+        if (it == v.end()) return std::nullopt;
+        return std::stoi(it->second);
+    }
+    std::optional<double> get_double(const std::string & k) const override {
+        auto it = v.find(k);
+        if (it == v.end()) return std::nullopt;
+        return std::stod(it->second);
+    }
+    std::optional<std::string> get_string(const std::string & k) const override {
+        auto it = v.find(k);
+        if (it == v.end()) return std::nullopt;
+        return it->second;
+    }
+};
+
+struct FakeHost : SessionHost {
+    std::string sid = "suzu";
+    FakeConfig cfg;
+    std::map<std::string, bool> opts;
+    std::map<std::string, std::string> props;
+    std::string in;
+    std::vector<CommitRecord> history;
+    std::optional<std::string> ctext;
+    std::string ud, sd;
+    std::unordered_map<std::string, std::string> reverse;           // 字 → 读音
+    std::unordered_map<std::string, std::vector<Cand>> tails;       // 查询输入 → 候选
+    std::function<void(const std::string &)> on_option;            // set_option 时通知
+
+    std::string schema_id() const override { return sid; }
+    const ConfigReader & config() const override { return cfg; }
+    bool get_option(const std::string & n) const override {
+        auto it = opts.find(n);
+        return it != opts.end() && it->second;
+    }
+    void set_option(const std::string & n, bool v) override {
+        opts[n] = v;
+        if (on_option) on_option(n);
+    }
+    void set_property(const std::string & n, const std::string & v) override { props[n] = v; }
+    std::string input() const override { return in; }
+    std::vector<CommitRecord> commit_history() const override { return history; }
+    std::optional<std::string> commit_text() const override { return ctext; }
+    std::string user_dir() const override { return ud; }
+    std::string shared_dir() const override { return sd; }
+    std::optional<std::string> reverse_lookup(const std::string &, const std::string & ch) override {
+        auto it = reverse.find(ch);
+        if (it == reverse.end()) return std::nullopt;
+        return it->second;
+    }
+    std::vector<Cand> query(const std::string & input, QuerySegment, int max_scan, bool & ok) override {
+        ok = true;
+        auto it = tails.find(input);
+        if (it == tails.end()) return {};
+        std::vector<Cand> out;
+        for (auto & c : it->second) {
+            if (static_cast<int>(out.size()) >= max_scan) break;
+            out.push_back(c);
+        }
+        return out;
+    }
+};
+
+struct FakeBackend : AiBackend {
+    std::function<std::optional<double>(const std::string &)> score_of;   // 空 = 无效分
+    std::string fail_why;                                                  // 非空时 score 失败
+    std::optional<std::vector<GenWord>> gen;                               // 有值时提供 generate
+    std::optional<std::vector<PathScore>> lat;                             // 有值时提供 lattice
+    bool daemon = false, fixnote = false;
+    bool sg = false;                                                       // 提供 score_gen
+    std::optional<MixedOutcome> mix;                                       // 有值时提供 mixed
+    std::vector<std::string> prepared;
+    int scores_called = 0;
+
+    bool has_generate() const override { return gen.has_value(); }
+    bool has_lattice() const override { return lat.has_value(); }
+    bool is_daemon() const override { return daemon; }
+    bool has_score_gen() const override { return sg; }
+    bool has_mixed() const override { return mix.has_value(); }
+    MixedOutcome mixed(const std::string &, const std::string &, int, int, double, const MixedOptions &) override {
+        return mix ? *mix : MixedOutcome{};
+    }
+    ScoreGenOutcome score_gen(const std::string & ctx, const std::vector<std::string> & cands, const std::string &, int,
+                              bool gen_first) override {
+        ScoreGenOutcome r;
+        if (gen_first && !gen) {
+            r.score.why = "not_tried";
+            r.gen_why = "none";
+            return r;
+        }
+        r.score = score(ctx, cands, false);
+        if (gen) { r.gen_ok = true; r.gen = *gen; } else { r.gen_why = "none"; }
+        return r;
+    }
+    bool has_fix_note() const override { return fixnote; }
+    bool match_code(const std::string &, const std::string & code) override {
+        if (code.size() < 2) return false;
+        for (char c : code) if (c < 'a' || c > 'z') return false;
+        return true;
+    }
+    ScoreOutcome score(const std::string &, const std::vector<std::string> & cands, bool) override {
+        scores_called++;
+        ScoreOutcome o;
+        if (!fail_why.empty()) { o.why = fail_why; return o; }
+        o.ok = true;
+        std::vector<std::pair<std::string, double>> v;
+        for (auto & c : cands) {
+            auto s = score_of ? score_of(c) : std::nullopt;
+            const double x = s ? *s : -1e12;
+            v.emplace_back(c, x);
+            o.scores[c] = x;
+        }
+        std::stable_sort(v.begin(), v.end(), [](auto & a, auto & b) { return a.second > b.second; });
+        for (auto & p : v) o.rank.push_back(p.first);
+        return o;
+    }
+    GenOutcome generate(const std::string &, const std::string &, int, bool) override {
+        GenOutcome g;
+        if (gen) { g.ok = true; g.words = *gen; }
+        return g;
+    }
+    std::optional<std::vector<PathScore>> lattice(const std::string &, const std::string &, int, int, double,
+                                                  int) override {
+        return lat;
+    }
+    bool prepare(const std::string & c) override { prepared.push_back(c); return true; }
+    bool is_ready() override { return true; }
+};
+
+}  // namespace t

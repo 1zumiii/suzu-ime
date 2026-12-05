@@ -1,0 +1,103 @@
+// 全进程共用的状态（原 Lua 里的模块级变量与 _G 全局量里与输入框无关的部分），以及每个会话的状态。
+#pragma once
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include "logic/glyph_guard.h"
+#include "logic/personal_pairs.h"
+#include "logic/recent_words.h"
+#include "logic/select_info.h"
+
+namespace suzu::logic {
+
+// 本会话内的词频（仅内存，重启即清）：衰减与 librime 用户词典调频同源，按上屏次数而不是时间衰减
+class SessionFreq {
+public:
+    void bump(const std::string & w);
+    double eff(const std::string & w) const;
+    void clear();
+
+private:
+    struct E { double d = 0; long long t = 0; };
+    std::unordered_map<std::string, E> m_;
+    long long tick_ = 0;
+};
+
+// 怪词：用户目录的 weird_words.tsv（每行一个词，后面可带 Tab 与时间戳），每 3 秒最多重读一次
+class WeirdWords {
+public:
+    void load(const std::string & user_dir, bool force = false);
+    bool has(const std::string & w) const { return set_.count(w) > 0; }
+
+private:
+    std::unordered_set<std::string> set_;
+    int64_t ts_ = 0;
+    bool loaded_ = false;
+};
+
+// 第一阶段打分缓存：按“上文 + 候选列表”缓存，同时存第二阶段的结果
+struct FilterCache {
+    std::string key;
+    std::vector<std::string> result;
+    std::optional<std::unordered_map<std::string, double>> scores;
+    struct S2 { std::string w1, rest; std::optional<std::string> w2; };
+    std::optional<S2> s2;
+    struct S2c { std::string key; std::optional<double> n, x; };
+    std::optional<S2c> s2c;
+};
+
+struct Shared {
+    std::recursive_mutex mu;            // 适配层的入口加这把锁：Lua 状态原本也是串行执行的
+    PersonalPairs pairs;
+    GlyphGuard glyph;
+    WeirdWords weird;
+    SessionFreq freq;
+    std::optional<FilterCache> filter_cache;
+    std::optional<int> cand_cap;        // 核心一次打分的候选上限（发现不够时记下）
+    long long infer_n = 0;
+    bool select_stats_on = false;       // 有会话开了选词统计、训练语料或输入事件流
+    // 当前方案的单字读音库（拼音贴合度、同音判断用）
+    std::string reverse_dict;
+    // 候选异常诊断
+    std::vector<std::string> diag_ring = std::vector<std::string>(16);
+    int diag_next = 0;
+    int64_t diag_last = 0;
+    int diag_dumps = 0;
+};
+
+Shared & shared();
+
+// 过滤器在会话里留下的状态（原 _G.ai_rerank_state）
+struct RerankState {
+    std::string last;
+    std::optional<std::string> skip;
+    struct Top { std::string input, text; bool full = false; };
+    std::optional<Top> top, prev;
+};
+
+// 一个 Rime 会话（输入框）的状态，由同一会话的处理器、上文接入层与过滤器共用
+struct SessionState {
+    // 处理器：本会话上屏词序列与上文基座
+    std::vector<std::string> history, prev_hist;
+    std::vector<CommitRecord> commit_base;
+    std::string last_prep_ctx;
+    // 上文接入层（ai_rerank_app_ctx）
+    bool app_ctx = false;
+    bool history_mode = false;
+    std::optional<std::string> app_last_prep;
+    int64_t app_last_prep_t = 0;
+    // 过滤器
+    std::optional<RerankState> rerank;
+    std::shared_ptr<SelectInfo> select_info;
+    RankHints rank_hints;
+    std::optional<bool> refresh_opt;
+    bool in_filter = false;
+};
+
+}  // namespace suzu::logic

@@ -13,6 +13,7 @@ struct Cand {
     size_t start = 0, end = 0;
     double quality = 0;
     int src = -1;           // 适配层用：原候选的编号；业务层新造的候选为 -1
+    bool shadow = false;    // 原候选换了注释（ShadowCandidate）：src 有效，comment 为新注释
 };
 
 struct CommitRecord {

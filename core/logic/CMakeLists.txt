@@ -12,7 +12,13 @@ if(NOT TARGET suzu_logic)
     recent_words.cpp
     select_info.cpp
     context_text.cpp
-    input_log.cpp)
+    input_log.cpp
+    ai_backend.cpp
+    shared.cpp
+    filter_config.cpp
+    rerank_filter.cpp
+    rerank_processor.cpp
+    ab_question.cpp)
   target_include_directories(suzu_logic PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
   target_compile_features(suzu_logic PUBLIC cxx_std_17)
   set_target_properties(suzu_logic PROPERTIES POSITION_INDEPENDENT_CODE ON)

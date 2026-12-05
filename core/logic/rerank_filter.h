@@ -1,0 +1,49 @@
+// AI 重排过滤器（原 ai_rerank_filter.lua，统一排序部分）。放在过滤链最后。
+// 一次过滤：适配层逐个拉取候选交给 begin()，拿到重排后的前段；scan_limit 之后的候选逐个问 keep_tail()。
+#pragma once
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "logic/ai_backend.h"
+#include "logic/candidate.h"
+#include "logic/filter_config.h"
+#include "logic/host.h"
+#include "logic/shared.h"
+
+namespace suzu::logic {
+
+class RerankFilter {
+public:
+    RerankFilter(SessionHost & host, SessionState & st, AiBackend * ai);
+
+    // pull 返回下一个上游候选；没有了返回空。返回要先输出的候选
+    std::vector<Cand> begin(const std::function<std::optional<Cand>()> & pull);
+    // scan_limit 之后的候选：画不出的字与多余的长句不输出
+    bool keep_tail(const Cand & c);
+
+    const FilterConfig & config();
+    // 上文（经 app_ctx 时为宿主光标前文字），去掉空白前的原文
+    std::string context_text();
+
+    // 测试用
+    static void reset_configs();
+    bool is_fuzzy(const Cand & c, const std::string & input);
+
+private:
+    struct Impl;
+    SessionHost & host_;
+    SessionState & st_;
+    AiBackend * ai_;
+    const FilterConfig * cfg_ = nullptr;
+    int long_seen_ = 0;
+    std::string input_now_;
+    bool tail_glyph_ = false;
+    bool keep_tail_long(const Cand & c);
+};
+
+// 取 RerankFilter 与处理器共用的上文（原 _G.ai_rerank_context_get）
+std::string session_context(SessionHost & host, SessionState & st, AiBackend * ai, const std::string & extra = "");
+
+}  // namespace suzu::logic

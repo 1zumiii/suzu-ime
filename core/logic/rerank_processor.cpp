@@ -1,0 +1,691 @@
+// 原 ai_rerank_processor.lua（原项目 zhanghaozhecn/rime-llm-rerank，署名许可）与 ai_rerank_app_ctx.lua。
+// 处理器：维护本会话上屏的词作为上文；每次按键后异步预解码；编辑键后清上文；把方案的 llm_rerank 配置下发给核心。
+// 纠错记忆默认开启（recent_choices.tsv）。选词统计、训练语料、回放数据与输入事件流默认关闭，
+// 用户目录里有对应的 .enabled 文件才写，全部只留本机：
+//   select_stats.tsv（纯数字）、select_corpus.tsv 与 select_replay.jsonl（明文，难例全记、锚点按 select_anchor_rate 抽样）。
+// 与 Lua 版的差别：上文历史按会话各存一份（Lua 里所有输入框共用一份）。
+#include "logic/rerank_processor.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <ctime>
+
+#include "logic/clock.h"
+#include "logic/context_text.h"
+#include "logic/files.h"
+#include "logic/json.h"
+#include "logic/rerank_filter.h"
+#include "logic/select_info.h"
+#include "logic/utf8.h"
+
+namespace suzu::logic {
+
+namespace {
+
+// 模型配置按方案下发（核心是单例，以当前会话的方案为准）
+std::optional<std::string> g_applied_schema;
+std::optional<std::string> g_applied_selection;
+bool g_applied_selection_set = false;
+
+std::string date_now(const char * fmt) {
+    std::time_t t = static_cast<std::time_t>(now_sec());
+    std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
+    char buf[32];
+    std::strftime(buf, sizeof buf, fmt, &tm);
+    return buf;
+}
+
+bool is_w_dash(const std::string & s) {   // ^[%w_%-]+$
+    if (s.empty()) return false;
+    for (char c : s) if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-')) return false;
+    return true;
+}
+
+// ^[%w_%-]+%-([0-9a-f]+)$：贪婪匹配，取最后一个 - 之后、全为小写十六进制的部分
+std::optional<std::string> selection_revision(const std::string & sel) {
+    for (size_t p = sel.size(); p-- > 0;) {
+        if (sel[p] != '-') continue;
+        const std::string head = sel.substr(0, p), rev = sel.substr(p + 1);
+        if (head.empty() || rev.empty() || !is_w_dash(head)) continue;
+        bool hex = true;
+        for (char c : rev) if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) { hex = false; break; }
+        if (hex) return rev;
+        return std::nullopt;   // 贪婪：最后一个 - 之后不是十六进制，前面的 - 也只会更长
+    }
+    return std::nullopt;
+}
+
+size_t base_overlap(const std::vector<CommitRecord> & base, const std::vector<CommitRecord> & cur) {
+    for (size_t len = std::min(base.size(), cur.size()); len >= 1; len--) {
+        bool match = true;
+        for (size_t j = 0; j < len; j++) {
+            const auto & a = base[base.size() - len + j];
+            const auto & b = cur[j];
+            if (a.text != b.text || a.type != b.type) { match = false; break; }
+        }
+        if (match) return len;
+    }
+    return 0;
+}
+
+size_t find_overlap(const std::vector<std::string> & prev, const std::vector<std::string> & curr) {
+    for (size_t len = std::min(prev.size(), curr.size()) + 1; len-- > 0;) {
+        bool match = true;
+        for (size_t j = 0; j < len; j++) {
+            if (prev[prev.size() - len + j] != curr[j]) { match = false; break; }
+        }
+        if (match) return len;
+    }
+    return 0;
+}
+
+}  // namespace
+
+void RerankProcessor::reset_globals() {
+    g_applied_schema.reset();
+    g_applied_selection.reset();
+    g_applied_selection_set = false;
+}
+
+RerankProcessor::RerankProcessor(SessionHost & host, SessionState & st, AiBackend * ai)
+    : host_(host), st_(st), ai_(ai) {}
+
+RerankProcessor::~RerankProcessor() = default;
+
+std::string RerankProcessor::history_text() const {
+    std::string s;
+    for (const auto & h : st_.history) s += h;
+    return s;
+}
+
+void RerankProcessor::diag_line(const std::string & msg) {
+    const std::string ud = host_.user_dir();
+    if (ud.empty()) return;
+    const std::string path = ud + "/select_stats_diag.txt";
+    long long size = -1;
+    if (!append_text(path, date_now("%m-%d %H:%M:%S ") + msg + "\n", &size)) return;
+    if (size > 20 * 1024) replace_file(path, path + ".old");
+}
+
+void RerankProcessor::reset_history() {
+    st_.history.clear();
+    st_.prev_hist.clear();
+    shared().pairs.reset();   // 编辑位置变了，个人词对的「前一个词」也作废
+}
+
+void RerankProcessor::trigger_prepare() {
+    if (host_.get_option("ascii_mode")) return;
+    const std::string cur = strip_spaces(session_context(host_, st_, ai_));
+    if (ai_ && cur != st_.last_prep_ctx) {
+        // prepare 返回 true 才表示预解码真的排上了；模型还没加载好时只触发加载并返回 false
+        if (ai_->prepare(cur)) st_.last_prep_ctx = cur;
+    }
+}
+
+void RerankProcessor::apply_config(const std::optional<std::string> & selection) {
+    const std::string ud = host_.user_dir();
+    const ConfigReader & sc = host_.config();
+    g_applied_schema = host_.schema_id();
+    BackendConfig bc;
+    if (!ai_->is_daemon() && selection && *selection != "legacy") {
+        auto rev = selection_revision(*selection);
+        std::string sm, sv;
+        if (!ud.empty() && rev && rev->size() == 40) {
+            const std::string dir = ud + "/.suzu-models/" + *selection;
+            sm = dir + "/suzu.gguf";
+            sv = dir + "/suzu.vocab.txt";
+        }
+        if (!sm.empty() && file_exists(sm) && file_exists(sv)) { bc.model_path = sm; bc.vocab_path = sv; }
+        else { bc.model_path = ""; bc.vocab_path = ""; }
+    } else if (!ai_->has_set_enabled()) {
+        std::string sm = sc.get_string("llm_rerank/student_model").value_or("");
+        std::string sv = sc.get_string("llm_rerank/student_vocab").value_or("");
+        if (sm.empty() && !ud.empty()) sm = ud + "/suzu.gguf";
+        if (sv.empty() && !ud.empty()) sv = ud + "/suzu.vocab.txt";
+        if (file_exists(sm) && file_exists(sv)) {
+            bc.model_path = sm;
+            bc.vocab_path = sv;
+        } else {
+            std::string mp = sc.get_string("llm_rerank/model_path").value_or("");
+            if (mp.empty()) mp = sm;
+            if (!mp.empty()) bc.model_path = mp;   // 词表由核心按同名规则找
+        }
+    }
+    if (auto cores = sc.get_int("llm_rerank/cpu_cores")) bc.n_threads = *cores;
+    if (!ai_->has_set_enabled()) {
+        const int mc = sc.get_int("llm_rerank/max_candidates").value_or(10);
+        const int smc = sc.get_int("llm_rerank/sentence_max_candidates").value_or(16);
+        bc.min_n_seq_max = std::max(mc, smc) + 1;
+    }
+    shared().cand_cap.reset();
+    const bool gen_on = sc.get_bool("llm_rerank/generate").value_or(true);
+    if (gen_on) {
+        const int gb = sc.get_int("llm_rerank/gen_beam").value_or(20);
+        std::string lex = sc.get_string("llm_rerank/lexicon_dir").value_or("");
+        if (!is_w_dash(lex)) lex = "cn_dicts";
+        if (ai_->is_daemon()) {
+            bc.lexicon = lex;
+        } else {
+            auto has_lexicon = [](const std::string & dir) {
+                return file_exists(dir + "/8105.dict.yaml") || file_exists(dir + "/base.dict.yaml");
+            };
+            const std::string sd = host_.shared_dir();
+            if (!ud.empty() && has_lexicon(ud + "/" + lex)) bc.lexicon = ud + "/" + lex;
+            else if (!sd.empty() && has_lexicon(sd + "/" + lex)) bc.lexicon = sd + "/" + lex;
+            else if (!ud.empty()) bc.lexicon = ud + "/" + lex;
+        }
+        bc.gen_beam = gb;
+    }
+    const int idle = sc.get_int("llm_rerank/idle_unload_minutes_student").value_or(0);
+    bc.idle_unload_sec = std::max(0, idle) * 60;
+    ai_->apply_config(bc);
+}
+
+std::optional<bool> RerankProcessor::daemon_enabled() {
+    const std::string js = ai_->status();
+    const size_t p = js.find("\"enabled\"");
+    if (p == std::string::npos) return std::nullopt;
+    size_t i = js.find(':', p);
+    if (i == std::string::npos) return std::nullopt;
+    i++;
+    while (i < js.size() && std::isspace(static_cast<unsigned char>(js[i]))) i++;
+    if (js.compare(i, 4, "true") == 0) return true;
+    if (js.compare(i, 5, "false") == 0) return false;
+    return std::nullopt;
+}
+
+bool RerankProcessor::align() {
+    auto s = daemon_enabled();
+    if (!s) return false;
+    if (*s != host_.get_option("ai_rerank")) host_.set_option("ai_rerank", *s);
+    return true;
+}
+
+void RerankProcessor::wire_session() {
+    if (wired_) return;
+    wired_ = true;
+    if (ai_->has_set_enabled()) {
+        settle_until_ = now_sec() + 3;
+        align_pending_ = !align();
+        align_tries_ = 0;
+        align_at_ = 0;
+    }
+}
+
+void RerankProcessor::load_llm() {
+    if (!ai_) return;
+    std::optional<std::string> selection;
+    if (!ai_->is_daemon()) {
+        const std::string ud = host_.user_dir();
+        std::vector<std::string> lines;
+        if (!ud.empty() && read_lines(ud + "/.suzu-models/selection", lines)) {
+            selection = lines.empty() ? std::string("disabled") : lines[0];
+        }
+    }
+    const bool schema_changed = !g_applied_schema || *g_applied_schema != host_.schema_id();
+    const bool selection_changed = !g_applied_selection_set || g_applied_selection != selection;
+    if (schema_changed || selection_changed) {
+        try {
+            apply_config(selection);
+            g_applied_selection = selection;
+            g_applied_selection_set = true;
+        } catch (const std::exception & e) {
+            g_applied_schema.reset();
+            diag_line(std::string("apply_config error: ") + e.what());
+        }
+    }
+    wire_session();
+}
+
+void RerankProcessor::init() {
+    load_llm();
+    shared().pairs.init(host_.user_dir() + (host_.is_weasel() ? "\\" : "/") + "recent_pairs.tsv");
+    // 选词统计
+    const std::string ud = host_.user_dir();
+    if (!ud.empty()) {
+        stats_on_ = file_exists(ud + "/select_stats.enabled");
+        corpus_on_ = file_exists(ud + "/select_corpus.enabled");
+        if (stats_on_ || corpus_on_) shared().select_stats_on = true;
+        if (stats_on_ || corpus_on_) {
+            spath_ = ud + "/select_stats.tsv";
+            cpath_ = ud + "/select_corpus.tsv";
+            rpath_ = ud + "/select_replay.jsonl";
+            anchor_rate_ = host_.config().get_double("llm_rerank/select_anchor_rate").value_or(0.1);
+            prev_commit_t_ = now_sec();
+            diag_line(std::string("init stats_on=") + (stats_on_ ? "true" : "false") +
+                      " corpus_on=" + (corpus_on_ ? "true" : "false"));
+        }
+        int days = host_.config().get_int("llm_rerank/input_log_days").value_or(30);
+        input_log_ = InputLog::attach(ud, days, host_.commit_history(), host_.get_option("ai_no_log"));
+        if (input_log_) shared().select_stats_on = true;
+    }
+}
+
+void RerankProcessor::fini() { input_log_.reset(); }
+
+std::string RerankProcessor::model_kind() {
+    const int64_t now = now_sec();
+    if (now - model_ts_ > 60) {
+        model_ts_ = now;
+        if (ai_) model_cache_ = ai_->status().find("\"student\":true") != std::string::npos ? "s" : "-";
+    }
+    return model_cache_;
+}
+
+void RerankProcessor::on_option(const std::string & name) {
+    // 接线顺序与 Lua 版一致：熄屏、AI 开关（Android），清上文，光标换词查询
+    if (ai_ && ai_->has_screen_off() && name == "screen_off") ai_->screen_off(host_.get_option("screen_off"));
+    if (ai_ && ai_->has_set_enabled() && name == "ai_rerank") {
+        const bool v = host_.get_option("ai_rerank");
+        const bool manual = host_.get_option("_ai_manual");
+        if (manual) host_.set_option("_ai_manual", false);
+        bool done = false;
+        if (!manual && now_sec() <= settle_until_) {
+            if (auto s = daemon_enabled()) {
+                if (*s != v) host_.set_option("ai_rerank", *s);
+                done = true;
+            }
+        }
+        if (!done) ai_->set_enabled(v);
+    }
+    if (name == "ai_ctx_reset" && host_.get_option(name)) {
+        host_.set_option(name, false);
+        reset_history();
+        st_.commit_base = host_.commit_history();
+        shared().filter_cache.reset();
+        if (input_log_) input_log_->note_reset(host_.get_option("ai_no_log"));
+    }
+    if (name == "suzu_fix_lookup" && ai_ && ai_->has_lookup()) fix_lookup_option();
+}
+
+void RerankProcessor::on_select(const SelectQuery & q) {
+    choice_memory(q);
+    if (stats_on_ || corpus_on_) select_stats(q);
+    if (ai_ && ai_->has_fix_note()) fix_note(q);
+    if (input_log_) {
+        auto s = resolve_selection(q, st_.select_info, "log");
+        input_log_->on_select(host_.commit_history(), s, host_.get_option("ai_rerank"), host_.get_option("ai_no_log"));
+    }
+}
+
+void RerankProcessor::on_commit() {
+    if (stats_on_ || corpus_on_) prev_commit_t_ = now_sec();
+    if (input_log_) input_log_->on_commit(host_.commit_history(), host_.get_option("ai_no_log"));
+}
+
+void RerankProcessor::choice_memory(const SelectQuery & q) {
+    if (host_.get_option("ai_no_log") || host_.get_option("suzu_corr_off")) return;
+    auto s = resolve_selection(q, st_.select_info, "choice");
+    if (!s || !s->whole || !is_lower_alpha(s->input)) return;
+    // 整段上屏时上屏已先发生，要用过滤器在上屏前记下的“前一个词”
+    std::optional<std::string> prev = s->filled ? s->info->prev : shared().pairs.prev();
+    if (!prev) return;
+    shared().pairs.record_choice(*prev, s->input, s->text, s->sel > 1 ? 2.0 : 0.5);
+}
+
+void RerankProcessor::select_stats(const SelectQuery & q) {
+    fired_++;
+    if (fired_ <= 3) diag_line("select_notifier fired #" + std::to_string(fired_));
+    try {
+        if (host_.get_option("ai_no_log")) return;
+        auto s = resolve_selection(q, st_.select_info, "stats");
+        if (!s) return;
+        const std::string & text = s->text;
+        const std::string & input = s->input;
+        const int64_t now = now_sec();
+        const std::string key = input + "\x01" + text;
+        if (key == last_key_ && now - last_t_ <= 1) return;
+        last_key_ = key;
+        last_t_ = now;
+        const int sel = s->sel;
+        const int ai = host_.get_option("ai_rerank") ? 1 : 0;
+        const auto & info = s->info;
+        const bool fresh = info != nullptr;
+        int o = sel, f = sel, n = 0, gated = 0, mtop = 0;
+        std::string s1 = "-", mg10 = "-";
+        if (ai == 1 && fresh) {
+            auto oi = info->o.find(text);
+            o = oi != info->o.end() ? oi->second : 0;
+            auto fi = info->f.find(text);
+            f = fi != info->f.end() ? fi->second : sel;
+            n = info->n;
+            s1 = info->s1;
+            if (info->mg) {
+                const double v = std::max(-99.0, std::min(99.0, std::floor(*info->mg * 10 + 0.5)));
+                mg10 = std::to_string(static_cast<long long>(v));
+            }
+            gated = info->gated;
+            mtop = info->mtop;
+        }
+        const std::string ctx_all = history_text();
+        const int clen = std::max(0, utf8_len(ctx_all));
+        const int bucket = clen == 0 ? 0 : clen <= 2 ? 1 : clen <= 9 ? 2 : 3;
+        auto append = [&](const std::string & path, const std::string & line, long long limit) {
+            long long size = -1;
+            if (!append_text(path, line, &size)) return;
+            if (size > limit) {
+                if (path == cpath_ || path == rpath_) archive_rotate(path);
+                else replace_file(path, path + ".old");
+            }
+        };
+        if (stats_on_) {
+            std::string sid = host_.schema_id();
+            if (sid.empty()) sid = "-";
+            std::string pack = host_.config().get_string("llm_rerank/lexicon_dir").value_or("");
+            if (pack.empty()) pack = "-";
+            const int tl = utf8_len(text);
+            char b[512];
+            std::snprintf(b, sizeof b, "%lld\t%d\t%s\t%zu\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%d\t%d\t%s\t%s\n",
+                          static_cast<long long>(now), ai, model_kind().c_str(), input.size(), n, o, f, bucket,
+                          tl < 0 ? 0 : tl, s->type.c_str(), s1.c_str(), mg10.c_str(), gated, mtop, sid.c_str(),
+                          pack.c_str());
+            append(spath_, b, 2 * 1024 * 1024);
+        }
+        const int tl = utf8_len(text);
+        if (corpus_on_ && has_cjk3(text) && (tl < 0 ? 99 : tl) <= 12) {
+            const char * kind = nullptr;
+            if (sel > 1) kind = "hard";
+            else if (random_unit() < anchor_rate_) kind = "anchor";
+            if (kind) {
+                seq_++;
+                const std::string id = std::to_string(now) + "-" + std::to_string(seq_);
+                const std::string ft = fresh ? info->ft : text;
+                const std::string of = fresh ? info->of : text;
+                const long long dt = std::min<long long>(now - prev_commit_t_, 9999);
+                char rate[32];
+                std::snprintf(rate, sizeof rate, "%g", anchor_rate_);
+                const std::string line = id + "\t" + std::to_string(now - now % 60) + "\t" +
+                                         std::to_string(input.size()) + "\t" + utf8_last(ctx_all, 6) + "\t" + text +
+                                         "\t" + ft + "\t" + of + "\t" + kind + "\t" + std::to_string(dt) + "\t" +
+                                         model_kind() + "\t" + rate + "\n";
+                append(cpath_, line, 2 * 1024 * 1024);
+                last_corpus_id_ = id;
+                last_corpus_t_ = now;
+                if (fresh && info->rp && info->has_nat) {
+                    JValue j = JValue::object();
+                    j.set("v", JValue::integer(1));
+                    j.set("id", JValue::str(id));
+                    j.set("ts", JValue::integer(now - now % 60));
+                    j.set("kind", JValue::str(kind));
+                    j.set("model", JValue::str(model_kind()));
+                    j.set("ar", JValue::number(anchor_rate_));
+                    j.set("input", JValue::str(input));
+                    j.set("sel", JValue::integer(sel));
+                    j.set("chosen", JValue::str(text));
+                    j.set("ft", JValue::str(info->ft));
+                    j.set("of", JValue::str(info->of));
+                    j.set("s1", JValue::str(info->s1));
+                    j.set("gated", JValue::integer(info->gated));
+                    j.set("dt", JValue::integer(dt));
+                    j.set("rp", *info->rp);
+                    append(rpath_, j.encode() + "\n", 2 * 1024 * 1024);
+                }
+            }
+        }
+    } catch (const std::exception & e) {
+        diag_line(std::string("callback error: ") + e.what());
+    }
+}
+
+void RerankProcessor::fix_note(const SelectQuery & q) {
+    auto s = resolve_selection(q, st_.select_info, "fix");
+    const auto info = s ? s->info : nullptr;
+    if (!(s && s->whole && info && info->rp && info->has_nat && host_.get_option("ai_rerank") &&
+          !host_.get_option("ai_no_log"))) {
+        ai_->fix_note(nullptr, {}, false);
+        return;
+    }
+    std::optional<int> e;
+    for (const auto & x : info->nat) if (x.t == s->text) { e = x.e; break; }
+    std::vector<std::string> cands;
+    std::unordered_set<std::string> seen{s->text};
+    for (const auto & x : info->nat) {
+        if (cands.size() >= 8) break;
+        if (e && x.e == *e && !seen.count(x.t) && has_cjk3(x.t)) {
+            seen.insert(x.t);
+            cands.push_back(x.t);
+        }
+    }
+    const bool aichg = s->sel == 1 && info->ft != info->of && s->text == info->ft;
+    if (!cands.empty()) ai_->fix_note(&s->text, cands, aichg);
+    else ai_->fix_note(nullptr, {}, false);
+}
+
+void RerankProcessor::fix_lookup_option() {
+    auto task = ai_->lookup_take();
+    if (!task) return;
+    if (host_.get_option("ai_no_log")) { ai_->lookup_put(task->id, std::nullopt, std::nullopt, {}); return; }
+    const std::string dict = host_.config().get_string("translator/dictionary").value_or("suzu");
+    std::vector<std::string> chars = utf8_chars(task->text);
+    int queries = 0;
+    constexpr int kMaxQueries = 40;
+    auto readings = [&](const std::string & ch) -> std::optional<std::vector<std::string>> {
+        if (!(ch.size() == 3 && has_cjk3(ch))) return std::nullopt;
+        auto v = host_.reverse_lookup(dict, ch);
+        if (!v || v->empty()) return std::nullopt;
+        std::vector<std::string> list;
+        std::string cur;
+        std::string low = *v;
+        for (auto & c : low) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        low += ' ';
+        for (char c : low) {
+            if (c >= 'a' && c <= 'z') { cur += c; continue; }
+            if (!cur.empty()) {
+                if (std::find(list.begin(), list.end(), cur) == list.end()) list.push_back(cur);
+                cur.clear();
+                if (list.size() >= 3) break;
+            }
+        }
+        if (list.empty()) return std::nullopt;
+        return list;
+    };
+    auto query = [&](const std::string & input, int n) {
+        queries++;
+        std::vector<std::string> out;
+        bool ok = false;
+        auto res = host_.query(input, QuerySegment::Abc, 80, ok);
+        for (const auto & c : res) if (c.end == input.size() && utf8_len(c.text) == n) out.push_back(c.text);
+        return out;
+    };
+    auto try_span = [&](int s, int e) -> std::optional<std::vector<std::string>> {
+        if (s < 0 || e > static_cast<int>(chars.size()) || e <= s) return std::nullopt;
+        std::vector<std::vector<std::string>> rds;
+        for (int i = s; i < e; i++) {
+            auto r = readings(chars[i]);
+            if (!r) return std::nullopt;
+            rds.push_back(*r);
+        }
+        std::string word;
+        for (int i = s; i < e; i++) word += chars[i];
+        std::vector<std::string> pick(rds.size());
+        std::function<std::optional<std::vector<std::string>>(size_t)> walk =
+            [&](size_t i) -> std::optional<std::vector<std::string>> {
+            if (queries >= kMaxQueries) return std::nullopt;
+            if (i >= rds.size()) {
+                std::string in;
+                for (auto & p : pick) in += p;
+                auto res = query(in, static_cast<int>(rds.size()));
+                if (std::find(res.begin(), res.end(), word) == res.end()) return std::nullopt;
+                std::vector<std::string> list{word};
+                for (auto & w : res) {
+                    if (std::find(list.begin(), list.end(), w) == list.end()) list.push_back(w);
+                    if (list.size() >= 9) break;
+                }
+                if (list.size() > 1) return list;
+                return std::nullopt;
+            }
+            for (auto & r : rds[i]) {
+                pick[i] = r;
+                if (auto got = walk(i + 1)) return got;
+            }
+            return std::nullopt;
+        };
+        return walk(0);
+    };
+    const int cur = task->cur;
+    const int spans[][3] = {{cur, cur + 1, 6}, {cur, cur + 2, 6}, {cur - 1, cur + 1, 6}, {cur, cur + 3, 3},
+                            {cur - 1, cur + 2, 3}, {cur - 2, cur + 1, 3}, {cur, cur + 4, 3}};
+    std::optional<int> fs, fe;
+    std::vector<std::string> out;
+    bool have = false;
+    for (const auto & sp : spans) {
+        if (auto list = try_span(sp[0], sp[1])) {
+            const size_t n = std::min(list->size(), static_cast<size_t>(sp[2] + 1));
+            if (!have) {
+                have = true;
+                fs = sp[0];
+                fe = sp[1];
+                for (size_t i = 0; i < n; i++) out.push_back((*list)[i]);
+            } else {
+                for (size_t i = 1; i < n; i++)
+                    out.push_back("\x01" + std::to_string(sp[0]) + ":" + std::to_string(sp[1]) + ":" + (*list)[i]);
+            }
+        }
+        if (queries >= kMaxQueries) break;
+    }
+    if (have) ai_->lookup_put(task->id, fs, fe, out);
+    else ai_->lookup_put(task->id, std::nullopt, std::nullopt, {});
+}
+
+KeyResult RerankProcessor::process_key(const KeyInfo & key) {
+    if (align_pending_) {
+        const int64_t now = now_sec();
+        if (now != align_at_) {
+            align_at_ = now;
+            align_tries_++;
+            if (align() || align_tries_ >= 5) align_pending_ = false;
+        }
+    }
+    if (key.release) return KeyResult::Noop;
+    if (input_log_)
+        input_log_->on_key(host_.commit_history(), host_.input(), key.repr, host_.get_option("ascii_mode"),
+                           host_.get_option("ai_no_log"));
+
+    if (!wired_ || !g_applied_schema || *g_applied_schema != host_.schema_id()) load_llm();
+
+    // 与 AI 开关无关：编辑键让个人词对的“前一个词”作废；选词后立刻退格给刚记的训练语料打“被修改”标记
+    if (host_.input().empty() && processor_edit_key(key.repr)) {
+        shared().pairs.reset();
+        if (key.repr == "BackSpace" && corpus_on_ && last_corpus_id_ && now_sec() - last_corpus_t_ <= 3) {
+            append_text(cpath_, "revise\t" + *last_corpus_id_ + "\n");
+            last_corpus_id_.reset();
+        }
+    }
+
+    if (!host_.get_option("ai_rerank")) return KeyResult::Noop;
+    if (ai_) ai_->touch();
+    if (host_.input().empty()) st_.rerank.reset();
+    if (ai_ && !ai_->is_ready()) st_.last_prep_ctx.clear();
+    trigger_prepare();
+
+    const auto all = host_.commit_history();
+    if (host_.input().empty() && processor_edit_key(key.repr)) {
+        reset_history();
+        st_.commit_base = all;           // 旧词永久忽略
+        shared().filter_cache.reset();   // 编辑后重打相同词必须重新推理
+        trigger_prepare();
+        return KeyResult::Rejected;      // 本键直接还给应用
+    }
+    if (all.empty() && (!st_.history.empty() || !st_.commit_base.empty())) {
+        st_.commit_base.clear();
+        reset_history();
+    }
+    const size_t from = base_overlap(st_.commit_base, all);
+    if (all.size() > from) {
+        st_.history.clear();
+        for (size_t i = from; i < all.size(); i++) if (!all[i].text.empty()) st_.history.push_back(all[i].text);
+        const size_t overlap = find_overlap(st_.prev_hist, st_.history);
+        for (size_t i = overlap; i < st_.history.size(); i++) {
+            if (has_non_ascii(st_.history[i])) shared().freq.bump(st_.history[i]);
+        }
+        st_.prev_hist = st_.history;
+        trigger_prepare();
+    }
+    return KeyResult::Noop;
+}
+
+// ---------------------------------------------------------------- 上文接入层
+
+namespace {
+constexpr int64_t kPrepTtl = 30;   // 超过 30 秒允许同上文再次预解码
+}
+
+AppContext::AppContext(SessionHost & host, SessionState & st, AiBackend * ai) : host_(host), st_(st), ai_(ai) {}
+
+void AppContext::init() {
+    st_.app_ctx = true;
+    st_.history_mode = host_.config().get_string("llm_rerank/context_source").value_or("") == "history";
+}
+
+std::optional<std::string> AppContext::app_context_text(const std::string & extra) {
+    if (st_.history_mode || !ai_ || !ai_->has_host_context()) return std::nullopt;
+    auto t = ai_->llm_context();
+    if (t && t->size() + extra.size() > 0) {
+        std::string c = clean_context(strip_spaces(*t + extra));
+        if (han_count(c) >= 2) return c;
+    }
+    return std::nullopt;
+}
+
+void AppContext::prepare_text(const std::string & c0) {
+    const std::string c = strip_spaces(c0);
+    const int64_t now = now_sec();
+    if (ai_ && (!st_.app_last_prep || c != *st_.app_last_prep || now - st_.app_last_prep_t >= kPrepTtl)) {
+        if (ai_->prepare(c)) {
+            st_.app_last_prep = c;
+            st_.app_last_prep_t = now;
+        }
+    }
+}
+
+void AppContext::on_option(const std::string & name) {
+    if (name == "ai_ctx_reset" && host_.get_option(name)) {
+        st_.app_last_prep.reset();
+        st_.app_last_prep_t = 0;
+        return;
+    }
+    if (name != "ai_ctx_prepare" || !host_.get_option(name)) return;
+    host_.set_option(name, false);
+    if (!host_.input().empty() || host_.get_option("ascii_mode") || !host_.get_option("ai_rerank")) return;
+    if (auto text = app_context_text()) prepare_text(*text);
+}
+
+void AppContext::on_commit() {
+    if (!ai_ || !host_.get_option("ai_rerank")) return;
+    // 上屏这一刻就预解码下一段上文（光标前文 + 刚上屏的字）；要在 kick 之前取快照
+    if (!host_.get_option("ascii_mode")) {
+        auto txt = host_.commit_text();
+        if (txt && !txt->empty()) prepare_text(session_context(host_, st_, ai_, *txt));
+    }
+    ai_->kick_context();
+}
+
+KeyResult AppContext::process_key(const KeyInfo & key) {
+    if (key.release) return KeyResult::Noop;
+    if (!ai_ || !host_.get_option("ai_rerank")) return KeyResult::Noop;
+    // 点击：光标可能移动，上屏历史不再代表光标前的内容
+    if (ai_->click_happened()) {
+        host_.set_option("ai_ctx_reset", true);
+        ai_->edit_reset_context();
+    }
+    // 切换到别的应用：旧窗口的历史不能冒充新窗口的上文
+    if (ai_->fg_changed()) host_.set_option("ai_ctx_reset", true);
+    if (host_.input().empty() && app_ctx_edit_key(key.repr)) ai_->edit_reset_context();
+    // 英文模式下直接打进应用的字符不经过上屏：只作废快照，不重读，也不预解码
+    if (host_.get_option("ascii_mode")) {
+        if (host_.input().empty() && !key.ctrl && !key.alt && key.keycode >= 0x20 && key.keycode < 0x7f)
+            ai_->invalidate_context();
+        return KeyResult::Noop;
+    }
+    prepare_text(session_context(host_, st_, ai_));
+    if (!ai_->is_ready()) st_.app_last_prep.reset();
+    return KeyResult::Noop;
+}
+
+}  // namespace suzu::logic

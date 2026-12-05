@@ -5,6 +5,7 @@
 
 #include "logic/clock.h"
 #include "logic/files.h"
+#include "logic/lua_sort.h"
 #include "logic/personal_pairs.h"
 
 namespace suzu::logic {
@@ -113,7 +114,7 @@ bool RecentWords::filter(const std::string & code, const std::vector<Cand> & buf
         if (a.last != b.last) return a.last > b.last;
         return a.count > b.count;
     };
-    std::stable_sort(picked.begin(), picked.end(), better);
+    lua_sort(picked, better);
     if (static_cast<int>(picked.size()) > cfg_.max_boost) picked.resize(std::max(0, cfg_.max_boost));
     // 已经排在目标位置之前的不动；其余的依次插入到 idx、idx+1……
     std::vector<Pick> move;
@@ -130,7 +131,7 @@ bool RecentWords::filter(const std::string & code, const std::vector<Cand> & buf
         for (size_t i = 0; i < buf.size(); i++) order.push_back(static_cast<int>(i));
         return true;
     }
-    std::stable_sort(move.begin(), move.end(), better);
+    lua_sort(move, better);
     std::vector<int> rest;
     for (size_t i = 0; i < buf.size(); i++) if (!skip[i + 1]) rest.push_back(static_cast<int>(i));
     const int insert_at = std::min(cfg_.idx, static_cast<int>(rest.size()) + 1);

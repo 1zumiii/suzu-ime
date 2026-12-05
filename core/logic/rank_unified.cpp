@@ -11,6 +11,7 @@
 #include <cmath>
 #include <limits>
 
+#include "logic/lua_sort.h"
 #include "logic/utf8.h"
 
 namespace suzu::logic {
@@ -80,9 +81,8 @@ Ordered unified_order(const std::vector<Feat> & feats, const UnifiedParams & p, 
     std::vector<std::pair<int, double>> arr;
     arr.reserve(feats.size());
     for (size_t i = 0; i < feats.size(); i++) arr.emplace_back(static_cast<int>(i), unified_score(feats[i], p, lam, smax));
-    // Lua 的 table.sort 不稳定；比较函数在总分与原名次都相同时无先后。这里用稳定排序，
-    // 打分组内原名次各不相同，结果与 Lua 一致
-    std::stable_sort(arr.begin(), arr.end(), [&](const auto & a, const auto & b) {
+    // 与 Lua 的 table.sort 同一算法：总分与原名次都相同时（如名次相同的两个生成词），先后与原实现一致
+    lua_sort(arr, [&](const std::pair<int, double> & a, const std::pair<int, double> & b) {
         if (a.second != b.second) return a.second > b.second;
         return feats[a.first].r < feats[b.first].r;
     });

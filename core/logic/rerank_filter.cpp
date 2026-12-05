@@ -1,0 +1,1342 @@
+// 本地小模型按上文重排候选（原 ai_rerank_filter.lua；原项目 zhanghaozhecn/rime-llm-rerank，署名许可）。
+// 只移植统一排序（llm_rerank/ranker: unified，默认值）。各配置键：
+//   code_pattern            触发的编码正则（全串匹配），默认 [a-z]{2,}
+//   max_candidates          参与重排的候选数，默认 10；sentence_max_candidates 整句组的上限，默认 16
+//   generate / gen_k        候选生成与每次生成的词数
+//   fuzzy_penalty           靠模糊音凑出的候选扣分（统一排序用 unified/fp，这里只决定回放数据与旧参数）
+//   stage2 / stage2_context_chars / stage2_min_rest  四字两阶段
+//   lattice_*               整句词图神经束搜索；mixed_*  中英混输
+//   long_sentence_chars / long_sentence_keep        长句只留前几条
+//   badge / badge2 / badge_dim                      首选的注释标记
+//   unified/<名字>          统一排序参数，见 rank_unified.h
+// 上文：经 session_context 取得，默认是本会话内上屏的词；挂了上文接入层时优先用宿主光标前的文字。
+// 隐私：默认不写含输入内容的文件。debug_latency 时只写 输入长度|毫秒|推理次数。
+#include "logic/rerank_filter.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <ctime>
+#include <limits>
+#include <map>
+#include <unordered_map>
+#include <unordered_set>
+
+#include "logic/clock.h"
+#include "logic/context_text.h"
+#include "logic/files.h"
+#include "logic/json.h"
+#include "logic/lua_sort.h"
+#include "logic/rank_unified.h"
+#include "logic/utf8.h"
+
+namespace suzu::logic {
+
+namespace {
+
+constexpr double kInf = std::numeric_limits<double>::infinity();
+
+// 配置按方案各存一份：方案第一次出现时读一次，之后直接用存下的那份
+std::map<std::string, FilterConfig> & configs() {
+    static std::map<std::string, FilterConfig> m;
+    return m;
+}
+
+bool is_finite(double v) { return std::isfinite(v); }
+bool valid_score(double v) { return std::isfinite(v) && v > -1e9; }
+
+bool has_han(const std::string & t) { return has_han_wide(t); }
+bool is_emoji_cand(const Cand & c) { return !has_han(c.text); }
+
+std::string now_hms(const char * fmt) {
+    std::time_t t = static_cast<std::time_t>(now_sec());
+    std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
+    char buf[32];
+    std::strftime(buf, sizeof buf, fmt, &tm);
+    return buf;
+}
+
+// 下一个 UTF-8 字符的字节长度（Lua 模式 [\1-\127\194-\244][\128-\191]*）；不匹配返回 0
+size_t char_len_at(const std::string & s, size_t i) {
+    if (i >= s.size()) return 0;
+    const auto c = static_cast<unsigned char>(s[i]);
+    if (!((c >= 1 && c <= 127) || (c >= 194 && c <= 244))) return 0;
+    size_t j = i + 1;
+    while (j < s.size() && (static_cast<unsigned char>(s[j]) & 0xC0) == 0x80) j++;
+    return j - i;
+}
+std::vector<std::string> lua_chars(const std::string & s) {
+    std::vector<std::string> out;
+    size_t i = 0;
+    while (i < s.size()) {
+        size_t n = char_len_at(s, i);
+        if (n == 0) { i++; continue; }   // gmatch 跳过不匹配的字节
+        out.push_back(s.substr(i, n));
+        i += n;
+    }
+    return out;
+}
+
+int common_chars(const std::string & a, const std::string & b) {
+    int n = 0;
+    size_t i = 0;
+    while (i < a.size() && i < b.size()) {
+        size_t len = char_len_at(a, i);
+        if (len == 0 || b.compare(i, len, a, i, len) != 0) break;
+        n++;
+        i += len;
+    }
+    return n;
+}
+
+std::string tail_chars(const std::string & s, int n) {
+    const int len = utf8_len(s);
+    if (len < 0 || len <= n) return s;
+    return utf8_last(s, n);
+}
+
+bool lower_alpha_quote_space(const std::string & s) {   // ^[a-z' ]+$
+    if (s.empty()) return false;
+    for (char c : s) if (!((c >= 'a' && c <= 'z') || c == '\'' || c == ' ')) return false;
+    return true;
+}
+bool lower_alpha_quote(const std::string & s) {          // ^[a-z']+$
+    if (s.empty()) return false;
+    for (char c : s) if (!((c >= 'a' && c <= 'z') || c == '\'')) return false;
+    return true;
+}
+bool alpha_quote(const std::string & s) {                // ^[%a']+$
+    if (s.empty()) return false;
+    for (char c : s) if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '\'')) return false;
+    return true;
+}
+bool has_upper(const std::string & s) {
+    for (char c : s) if (c >= 'A' && c <= 'Z') return true;
+    return false;
+}
+bool has_alpha(const std::string & s) {
+    for (char c : s) if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) return true;
+    return false;
+}
+bool is_w_or_p(unsigned char c) { return c < 128 && (std::isalnum(c) || std::ispunct(c)); }
+
+// 中文与英文、数字、标点之间加空格（原 mixed_spaces 的两次 gsub）
+std::string mixed_spaces(const std::string & s) {
+    std::string a;
+    size_t i = 0;
+    while (i < s.size()) {
+        const auto c = static_cast<unsigned char>(s[i]);
+        if (c >= 0xE4 && c <= 0xE9) {
+            size_t j = i + 1;
+            while (j < s.size() && (static_cast<unsigned char>(s[j]) & 0xC0) == 0x80) j++;
+            if (j < s.size() && is_w_or_p(static_cast<unsigned char>(s[j]))) {
+                a += s.substr(i, j - i);
+                a += ' ';
+                a += s[j];
+                i = j + 1;
+                continue;
+            }
+        }
+        a += s[i];
+        i++;
+    }
+    std::string b;
+    i = 0;
+    while (i < a.size()) {
+        const auto c = static_cast<unsigned char>(a[i]);
+        if (is_w_or_p(c) && i + 1 < a.size()) {
+            const auto d = static_cast<unsigned char>(a[i + 1]);
+            if (d >= 0xE4 && d <= 0xE9) {
+                b += a[i];
+                b += ' ';
+                b += a[i + 1];
+                i += 2;
+                continue;
+            }
+        }
+        b += a[i];
+        i++;
+    }
+    return b;
+}
+
+std::string to_lower(std::string s) {
+    for (auto & c : s) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return s;
+}
+std::string replace_all(std::string s, const std::string & a, const std::string & b) {
+    size_t p = 0;
+    while ((p = s.find(a, p)) != std::string::npos) { s.replace(p, a.size(), b); p += b.size(); }
+    return s;
+}
+
+// 一个候选的全部特征（回放数据里的字段）
+struct RFeat {
+    Feat f;
+    std::string t, ty;
+    std::optional<int> o;           // 在整个候选窗里的位次
+    std::optional<double> q;        // Rime quality
+    std::optional<int> mr;          // 模型名次
+    std::optional<int> dw_int;      // 词典权重（整数）
+    bool gen = false;
+    std::optional<int> gr;
+    std::optional<int> inr;
+    bool spl = false;
+    bool has_fz = true, has_wd = true;
+    Cand cand;                      // 对应的候选
+};
+
+JValue feat_json(const RFeat & x) {
+    JValue o = JValue::object();
+    o.set("t", JValue::str(x.t));
+    if (x.o) o.set("o", JValue::integer(*x.o));
+    o.set("ty", JValue::str(x.ty));
+    if (x.q) o.set("q", JValue::number(*x.q));
+    if (x.f.s) o.set("s", JValue::number(*x.f.s));
+    if (x.mr) o.set("mr", JValue::integer(*x.mr));
+    o.set("fq", JValue::number(x.f.fq));
+    if (x.dw_int) o.set("dw", JValue::integer(*x.dw_int));
+    o.set("pr", JValue::number(x.f.pr));
+    o.set("ch", JValue::number(x.f.ch));
+    o.set("fz", JValue::integer(x.f.fz ? 1 : 0));
+    o.set("wd", JValue::integer(x.f.wd ? 1 : 0));
+    o.set("r", JValue::integer(x.f.r));
+    o.set("rec", JValue::integer(static_cast<int64_t>(x.f.rec)));
+    if (x.gen) o.set("gen", JValue::integer(1));
+    if (x.gr) o.set("gr", JValue::integer(*x.gr));
+    if (x.inr) o.set("inr", JValue::integer(*x.inr));
+    if (x.spl) o.set("spl", JValue::integer(1));
+    if (x.f.stk) o.set("stk", JValue::integer(1));
+    return o;
+}
+
+JValue params_json(const UnifiedParams & p) {
+    JValue o = JValue::object();
+    const double v[] = {p.alpha, p.beta, p.dw_unknown, p.mu, p.fb, p.pg, p.cg, p.fp, p.lam_max, p.lam_ctx_full,
+                        p.lam_short, p.top_gate, p.short_chars, p.short_gate, p.nc_min_chars, p.stick};
+    const auto & n = UnifiedParams::names();
+    for (size_t i = 0; i < n.size(); i++) o.set(n[i], JValue::number(v[i]));
+    return o;
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------- 上文
+
+std::string session_context(SessionHost & /*host*/, SessionState & st, AiBackend * ai, const std::string & extra) {
+    std::string base;
+    for (const auto & h : st.history) base += h;
+    if (!st.app_ctx) return base;
+    // 上文接入层：先读宿主光标前的文字，截完不足 2 个汉字时退回上屏历史
+    if (!st.history_mode && ai && ai->has_host_context()) {
+        auto t = ai->llm_context();
+        if (t && t->size() + extra.size() > 0) {
+            std::string c = clean_context(strip_spaces(*t + extra));
+            if (han_count(c) >= 2) return c;
+        }
+    }
+    return clean_context(base + extra);
+}
+
+// ---------------------------------------------------------------- 过滤器内部
+
+struct RerankFilter::Impl {
+    RerankFilter & f;
+    SessionHost & host;
+    SessionState & st;
+    AiBackend * llm;
+    const FilterConfig & cfg;
+    Shared & sh = shared();
+
+    // 调试标志（只含数字与原因码）
+    struct Flags {
+        std::string s1, s2, shr, nfw;
+        std::optional<double> mg;
+        int gated = 0, mtop = 0;
+        std::optional<JValue> rp;
+        std::vector<SelectInfo::Nat> nat;
+        bool has_nat = false;
+    } flags;
+    bool gen_off = false;
+
+    Impl(RerankFilter & f_, const FilterConfig & c)
+        : f(f_), host(f_.host_), st(f_.st_), llm(f_.ai_), cfg(c) {}
+
+    void append_line(const std::string & name, const std::string & line) {
+        const std::string ud = host.user_dir();
+        if (ud.empty()) return;
+        append_text(ud + "/" + name, line + "\n");
+    }
+    void dbg(const std::string & msg) {
+        if (cfg.debug_latency) append_line("llm_errors.txt", now_hms("%H:%M:%S") + " " + msg);
+    }
+
+    bool opt_off(const char * name) { return host.get_option(name); }
+
+    UnifiedParams personal_params(const UnifiedParams & p) {
+        UnifiedParams q = p;
+        if (opt_off("suzu_recent_off")) q.mu = 0;
+        if (opt_off("suzu_pairs_off")) q.pg = 0;
+        if (opt_off("suzu_corr_off")) q.cg = 0;
+        return q;
+    }
+
+    bool weird(const std::string & t) { return sh.weird.has(t); }
+    bool drawable(const std::string & t) { return !sh.glyph.bad(t); }
+
+    // ------------------------------------------------ 读音
+    std::optional<std::vector<std::string>> reverse_readings(const std::string & ch) {
+        const std::string dict = sh.reverse_dict.empty() ? "suzu" : sh.reverse_dict;
+        auto v = host.reverse_lookup(dict, ch);
+        if (!v || v->empty()) return std::nullopt;
+        std::string s = replace_all(to_lower(*v), "v", "u");
+        std::vector<std::string> list;
+        std::string cur;
+        for (char c : s) {
+            if (c >= 'a' && c <= 'z') cur += c;
+            else if (!cur.empty()) { list.push_back(cur); cur.clear(); }
+        }
+        if (!cur.empty()) list.push_back(cur);
+        if (list.empty()) return std::nullopt;
+        return list;
+    }
+
+    static std::optional<std::vector<std::vector<std::string>>> comment_syllables(const std::string & cm0) {
+        if (cm0.empty()) return std::nullopt;
+        static const std::unordered_map<std::string, std::string> kTone = {
+            {"ā", "a"}, {"á", "a"}, {"ǎ", "a"}, {"à", "a"}, {"ē", "e"}, {"é", "e"}, {"ě", "e"}, {"è", "e"},
+            {"ī", "i"}, {"í", "i"}, {"ǐ", "i"}, {"ì", "i"}, {"ō", "o"}, {"ó", "o"}, {"ǒ", "o"}, {"ò", "o"},
+            {"ū", "u"}, {"ú", "u"}, {"ǔ", "u"}, {"ù", "u"}, {"ǖ", "u"}, {"ǘ", "u"}, {"ǚ", "u"}, {"ǜ", "u"}, {"ü", "u"},
+        };
+        std::string cm = replace_all(replace_all(cm0, "［", ""), "］", "");
+        std::string o;
+        size_t i = 0;
+        while (i < cm.size()) {
+            if (static_cast<unsigned char>(cm[i]) >= 128) {
+                size_t j = i;
+                while (j < cm.size() && static_cast<unsigned char>(cm[j]) >= 128) j++;
+                auto it = kTone.find(cm.substr(i, j - i));
+                o += it != kTone.end() ? it->second : std::string("\x01");
+                i = j;
+            } else {
+                o += cm[i++];
+            }
+        }
+        cm = replace_all(to_lower(o), "v", "u");
+        if (!lower_alpha_quote_space(cm)) return std::nullopt;
+        std::vector<std::vector<std::string>> sylls;
+        std::string cur;
+        for (char c : cm) {
+            if (c >= 'a' && c <= 'z') cur += c;
+            else if (!cur.empty()) { sylls.push_back({cur}); cur.clear(); }
+        }
+        if (!cur.empty()) sylls.push_back({cur});
+        if (sylls.empty()) return std::nullopt;
+        return sylls;
+    }
+
+    std::optional<std::vector<std::vector<std::string>>> reverse_syllables(const std::string & text) {
+        std::vector<std::vector<std::string>> sylls;
+        for (const auto & ch : lua_chars(text)) {
+            if (sylls.size() >= 12) return std::nullopt;
+            auto rd = reverse_readings(ch);
+            if (!rd) return std::nullopt;
+            sylls.push_back(*rd);
+        }
+        if (sylls.empty()) return std::nullopt;
+        return sylls;
+    }
+
+    bool homophones(const std::string & a, const std::string & b) {
+        if (utf8_len(a) != utf8_len(b)) return false;
+        auto ca = lua_chars(a), cb = lua_chars(b);
+        if (ca.size() != cb.size()) return false;
+        for (size_t i = 0; i < ca.size(); i++) {
+            if (ca[i] == cb[i]) continue;
+            auto ra = reverse_readings(ca[i]), rb = reverse_readings(cb[i]);
+            if (!ra || !rb) return false;
+            bool hit = false;
+            for (auto & x : *ra) for (auto & y : *rb) if (x == y) hit = true;
+            if (!hit) return false;
+        }
+        return true;
+    }
+
+    bool fuzzy_raw(const Cand & c, const std::string & input) {
+        auto sylls = comment_syllables(c.comment);
+        if (!sylls) sylls = reverse_syllables(c.text);
+        if (!sylls) return false;
+        std::string seg = input;
+        if (c.end > c.start) seg = input.substr(std::min(c.start, input.size()), c.end - c.start);
+        std::string s2;
+        for (char ch : to_lower(seg)) if (ch >= 'a' && ch <= 'z') s2 += ch;
+        seg = replace_all(s2, "v", "u");
+        if (seg.empty()) return false;
+        const auto & sy = *sylls;
+        std::function<bool(size_t, size_t)> m = [&](size_t i, size_t pos) -> bool {
+            if (i >= sy.size()) return pos == seg.size();
+            for (const auto & opt : sy[i]) {
+                for (size_t len = 1; len <= opt.size(); len++) {
+                    if (pos + len <= seg.size() && seg.compare(pos, len, opt, 0, len) == 0 && m(i + 1, pos + len))
+                        return true;
+                }
+            }
+            return false;
+        };
+        return !m(0, 0);
+    }
+
+    // ------------------------------------------------ 杂项
+    bool english_input(const std::vector<Cand> & orig, const std::string & input) {
+        std::string key;
+        for (char c : input) if (c != '\'' && c != ' ') key += c;
+        for (size_t i = 0; i < orig.size() && i < 10; i++) {
+            const Cand & c = orig[i];
+            if (has_han(c.text)) continue;
+            const bool full = c.end == input.size();
+            if (full && i == 0) return true;
+            if (full) {
+                std::string t;
+                for (char x : c.text) if (x != ' ') t += x;
+                if (to_lower(t) == key) return true;
+            }
+        }
+        return false;
+    }
+
+    std::optional<std::string> full_preedit(const std::vector<Cand> & cands, const std::string & input,
+                                            const std::string * text) {
+        std::optional<std::string> best;
+        int best_n = -1;
+        for (const auto & c : cands) {
+            if (c.end == input.size() && !c.preedit.empty()) {
+                if (!text) return c.preedit;
+                const int n = common_chars(c.text, *text);
+                if (n > best_n) { best = c.preedit; best_n = n; }
+            }
+        }
+        return best;
+    }
+
+    Cand new_cand(const std::string & type, size_t start, size_t end, const std::string & text,
+                  const std::string & comment, const std::optional<std::string> & pe) {
+        Cand c;
+        c.type = type;
+        c.start = start;
+        c.end = end;
+        c.text = text;
+        c.comment = comment;
+        if (pe) c.preedit = *pe;
+        c.src = -1;
+        return c;
+    }
+
+    bool long_sentence(const Cand & c, const std::string & input) {
+        if (c.type != "sentence" || c.end != input.size()) return false;
+        int n = utf8_len(c.text);
+        return (n < 0 ? 0 : n) >= cfg.long_sentence_chars;
+    }
+
+    int cand_limit(bool is_sentence) {
+        int want = cfg.max_candidates;
+        if (is_sentence && cfg.sentence_max_candidates > want) want = cfg.sentence_max_candidates;
+        if (sh.cand_cap && *sh.cand_cap < want) return *sh.cand_cap;
+        return want;
+    }
+
+    std::optional<std::unordered_map<std::string, double>> get_scores(const ScoreOutcome & r,
+                                                                    const std::vector<std::string> & cands) {
+        for (const auto & t : cands) {
+            auto it = r.scores.find(t);
+            if (it == r.scores.end() || !is_finite(it->second)) return std::nullopt;
+        }
+        return r.scores;
+    }
+
+    double word_freq_eff(const std::string & w) { return sh.freq.eff(w); }
+    std::optional<int> word_dw(const std::string & w) {
+        if (!llm || !llm->has_word_freq()) return std::nullopt;
+        return llm->word_freq(w);
+    }
+    double pp_eff(const std::optional<std::string> & prev, const std::string & w) {
+        return prev ? sh.pairs.eff(*prev, w) : 0;
+    }
+    double pp_choice(const std::optional<std::string> & prev, const std::string & input, const std::string & w) {
+        return prev ? sh.pairs.choice_eff(*prev, input, w) : 0;
+    }
+
+    std::optional<std::pair<std::string, std::string>> stick_anchor(const std::string & input) {
+        if (!st.rerank) return std::nullopt;
+        auto prev = st.rerank->top;
+        if (prev && prev->input == input) prev = st.rerank->prev;
+        if (!prev || !prev->full || input.size() <= prev->input.size() ||
+            input.compare(0, prev->input.size(), prev->input) != 0)
+            return std::nullopt;
+        auto ch = utf8_chars(prev->text);
+        if (ch.size() < 3) return std::nullopt;
+        std::string anchor;
+        for (size_t i = 0; i + 1 < ch.size(); i++) anchor += ch[i];
+        return std::make_pair(anchor, prev->text);
+    }
+
+    // ------------------------------------------------ 第二阶段
+    std::optional<std::string> second_stage(const std::string & context, const std::string & w1,
+                                            const std::string & rest) {
+        if (!llm || rest.empty()) return std::nullopt;
+        bool ok = false;
+        auto res = host.query(rest, QuerySegment::Current, 60, ok);
+        if (!ok) return std::nullopt;
+        std::vector<std::string> cands2;
+        std::unordered_set<std::string> seen;
+        const int lim = cand_limit(false);
+        for (const auto & c : res) {
+            if (c.end >= rest.size()) {
+                const std::string & txt = c.text;
+                if (!txt.empty() && !seen.count(txt) && !weird(txt) && drawable(txt)) {
+                    seen.insert(txt);
+                    cands2.push_back(txt);
+                    if (static_cast<int>(cands2.size()) >= lim) break;
+                }
+            }
+        }
+        if (cands2.empty()) return std::nullopt;
+        if (cands2.size() == 1) return cands2[0];
+        sh.infer_n++;
+        ScoreOutcome r = llm->score(tail_chars(context + w1, cfg.stage2_context_chars), cands2, true);
+        if (!r.ok || r.rank.empty()) return cands2[0];
+        std::string best = r.rank[0];
+        std::optional<double> best_t;
+        for (const auto & w : cands2) {
+            auto it = r.scores.find(w);
+            if (it != r.scores.end() && valid_score(it->second)) {
+                const double t = it->second + cfg.freq_beta * std::log(1 + word_freq_eff(w));
+                if (!best_t || t > *best_t) { best_t = t; best = w; }
+            }
+        }
+        return best;
+    }
+
+    // ------------------------------------------------ 回放特征
+    std::vector<RFeat> replay_cands(const std::vector<Cand> & group, const std::vector<int> & pos, int n,
+                                    const std::unordered_map<std::string, int> & mrank,
+                                    const std::unordered_map<std::string, double> & scores, const std::string & input,
+                                    const std::optional<std::string> & prev_any) {
+        const bool hv = st.rank_hints.valid && st.rank_hints.input == input;
+        std::vector<int> idx(n);
+        for (int i = 0; i < n; i++) idx[i] = i;
+        auto key = [&](int a) {
+            if (hv) {
+                auto it = st.rank_hints.ro.find(group[a].text);
+                if (it != st.rank_hints.ro.end()) return it->second;
+            }
+            return 1000 + a + 1;
+        };
+        std::stable_sort(idx.begin(), idx.end(), [&](int a, int b) {
+            const int ka = key(a), kb = key(b);
+            if (ka != kb) return ka < kb;
+            return a < b;
+        });
+        std::vector<int> rank(n);
+        for (int k = 0; k < n; k++) rank[idx[k]] = k + 1;
+        std::vector<RFeat> list(n);
+        for (int i = 0; i < n; i++) {
+            const Cand & c = group[i];
+            RFeat & x = list[i];
+            x.t = c.text;
+            x.o = pos[i];
+            x.ty = c.type;
+            if (is_finite(c.quality)) x.q = c.quality;
+            auto it = scores.find(c.text);
+            if (it != scores.end() && valid_score(it->second)) x.f.s = it->second;
+            auto mi = mrank.find(c.text);
+            if (mi != mrank.end()) x.mr = mi->second;
+            x.f.fq = word_freq_eff(c.text);
+            x.dw_int = word_dw(c.text);
+            if (x.dw_int) x.f.dw = *x.dw_int;
+            x.f.pr = pp_eff(prev_any, c.text);
+            x.f.ch = pp_choice(prev_any, input, c.text);
+            x.f.fz = fuzzy_raw(c, input);
+            x.f.wd = weird(c.text);
+            x.f.r = rank[i];
+            if (hv && st.rank_hints.rec.count(c.text)) x.f.rec = 1;
+            x.cand = c;
+        }
+        return list;
+    }
+
+    RFeat new_feat(const std::string & w, std::optional<double> s, const std::string & ty, int r,
+                   const std::string & input, const std::optional<std::string> & prev_any, bool hv) {
+        RFeat x;
+        x.t = w;
+        x.f.s = s;
+        x.ty = ty;
+        x.f.r = r;
+        x.dw_int = word_dw(w);
+        if (x.dw_int) x.f.dw = *x.dw_int;
+        x.f.fq = word_freq_eff(w);
+        x.f.pr = pp_eff(prev_any, w);
+        x.f.ch = pp_choice(prev_any, input, w);
+        if (hv && st.rank_hints.rec.count(w)) x.f.rec = 1;
+        return x;
+    }
+
+    // ------------------------------------------------ 候选生成
+    std::unordered_set<int> add_generated(std::vector<RFeat> & feats, const std::vector<Cand> & all, int n,
+                                          bool has_model, std::optional<size_t> best_e, const std::string & input,
+                                          const std::string & context, std::optional<JValue> & rp,
+                                          const std::optional<std::vector<GenWord>> & pre, bool pre_tried) {
+        std::unordered_set<int> skip_tail;
+        if (!(cfg.generate && !gen_off && has_model && best_e && *best_e == input.size() && llm &&
+              llm->has_generate()))
+            return skip_tail;
+        std::optional<std::vector<GenWord>> gl = pre;
+        bool okg = true;
+        if (pre_tried && !pre) {
+            gl.reset();   // 合并请求里已经试过，没生成出来
+            okg = false;
+        } else if (!gl) {
+            GenOutcome g = llm->generate(context, input, cfg.gen_k, false);
+            if (g.ok) gl = g.words; else okg = false;
+        }
+        if (rp) rp->set("gen", JValue::integer(okg && gl ? static_cast<int64_t>(gl->size()) : -1));
+        if (!okg || !gl) return skip_tail;
+        std::unordered_map<std::string, int> have, pos;
+        for (size_t i = 0; i < feats.size(); i++) have[feats[i].t] = static_cast<int>(i);   // 同文字时后者为准
+        for (size_t i = 0; i < all.size(); i++) pos.emplace(all[i].text, static_cast<int>(i) + 1);
+        const bool hv = st.rank_hints.valid && st.rank_hints.input == input;
+        const auto prev_any = sh.pairs.prev();
+        const size_t st0 = all.empty() ? 0 : all[0].start;
+        for (const auto & g : *gl) {
+            auto hi = have.find(g.w);
+            if (hi != have.end()) {
+                feats[hi->second].gen = true;
+                feats[hi->second].gr = g.r;
+            } else if (!weird(g.w) && drawable(g.w)) {
+                auto pi = pos.find(g.w);
+                Cand cand;
+                int i = 0;
+                if (pi != pos.end()) {
+                    i = pi->second;
+                    cand = all[i - 1];
+                    skip_tail.insert(i);
+                } else {
+                    cand = new_cand("phrase", st0, input.size(), g.w, "", full_preedit(all, input, &g.w));
+                }
+                RFeat x = new_feat(g.w, g.s, cand.type, i ? i : std::max(g.r, n + 1), input, prev_any, hv);
+                x.gen = true;
+                x.gr = g.r;
+                x.inr = i ? 1 : 0;
+                x.cand = cand;
+                feats.push_back(std::move(x));
+                have[g.w] = static_cast<int>(feats.size()) - 1;
+            }
+        }
+        return skip_tail;
+    }
+
+    // ------------------------------------------------ 词图整句
+    void add_lattice(std::vector<RFeat> & feats, const std::vector<Cand> & all, int n, bool has_model,
+                     std::optional<size_t> best_e, int cc, const std::string & input, const std::string & context,
+                     std::unordered_set<int> & skip_tail) {
+        if (!(has_model && best_e && *best_e == input.size() && llm && llm->has_lattice())) return;
+        if (cc < cfg.lattice_min_chars) return;
+        int beam = cfg.lattice_beam ? *cfg.lattice_beam : (llm->is_daemon() ? 1 : 2);
+        if (beam <= 0) return;
+        auto ll = llm->lattice(context, input, beam, cfg.lattice_homophones, cfg.lattice_budget_ms, cfg.lattice_abbrev);
+        if (!ll || ll->empty()) return;
+        std::unordered_set<std::string> have;
+        std::unordered_map<std::string, int> pos;
+        for (auto & x : feats) have.insert(x.t);
+        for (size_t i = 0; i < all.size(); i++) pos.emplace(all[i].text, static_cast<int>(i) + 1);
+        std::vector<std::string> novel;
+        std::unordered_map<std::string, double> fallback;
+        for (const auto & item : *ll) {
+            const std::string & w = item.w;
+            if (!w.empty() && !have.count(w) && !weird(w) && drawable(w)) {
+                novel.push_back(w);
+                fallback[w] = item.s;
+            }
+        }
+        if (novel.empty()) return;
+        std::unordered_map<std::string, double> novel_scores;
+        if (!all.empty()) {
+            std::vector<std::string> req{all[0].text};
+            for (auto & w : novel) req.push_back(w);
+            ScoreOutcome r = llm->score(context, req, false);
+            if (r.ok) {
+                if (auto s = get_scores(r, novel)) novel_scores = *s;
+            }
+        }
+        const bool hv = st.rank_hints.valid && st.rank_hints.input == input;
+        const auto prev_any = sh.pairs.prev();
+        const size_t st0 = all.empty() ? 0 : all[0].start;
+        int extra_rank = n;
+        for (const auto & w : novel) {
+            std::optional<double> s;
+            auto it = novel_scores.find(w);
+            if (it != novel_scores.end() && it->second > -1e9) s = it->second;
+            else if (fallback[w] > -1e9) s = fallback[w];
+            if (!s) continue;
+            auto pi = pos.find(w);
+            Cand cand;
+            int i = 0;
+            if (pi != pos.end()) {
+                i = pi->second;
+                cand = all[i - 1];
+                skip_tail.insert(i);
+            } else {
+                cand = new_cand("sentence", st0, input.size(), w, "", full_preedit(all, input, &w));
+            }
+            extra_rank++;
+            RFeat x = new_feat(w, s, cand.type, i ? i : extra_rank, input, prev_any, hv);
+            x.inr = i ? 1 : 0;
+            x.cand = cand;
+            feats.push_back(std::move(x));
+            have.insert(w);
+        }
+    }
+
+    // ------------------------------------------------ 前缀稳定性的拼接
+    void add_spliced(std::vector<RFeat> & feats, const std::vector<Cand> & all, int n, bool has_model,
+                     const std::string & input, const std::string & context, const std::string & anchor,
+                     const std::string & head) {
+        for (auto & x : feats) if (x.t.compare(0, anchor.size(), anchor) == 0) return;
+        std::unordered_set<std::string> have;
+        for (auto & x : feats) have.insert(x.t);
+        std::vector<int> pool(feats.size());
+        for (size_t i = 0; i < feats.size(); i++) pool[i] = static_cast<int>(i);
+        lua_sort(pool, [&](int a, int b) {
+            const auto & sa = feats[a].f.s;
+            const auto & sb = feats[b].f.s;
+            if (sa && sb && *sa != *sb) return *sa > *sb;
+            if (sa.has_value() != sb.has_value()) return sa.has_value();
+            return feats[a].f.r < feats[b].f.r;
+        });
+        std::vector<std::string> made;
+        std::unordered_map<std::string, int> src;
+        for (size_t k = 0; k < pool.size() && k < 4; k++) {
+            const RFeat & x = feats[pool[k]];
+            auto xc = utf8_chars(x.t);
+            for (const std::string * h : {&head, &anchor}) {
+                const size_t kk = static_cast<size_t>(std::max(0, utf8_len(*h)));
+                if (xc.size() > kk) {
+                    std::string front, back;
+                    for (size_t j = 0; j < xc.size(); j++) (j < kk ? front : back) += xc[j];
+                    const std::string w = *h + back;
+                    if (!have.count(w) && homophones(front, *h) && !weird(w) && drawable(w)) {
+                        have.insert(w);
+                        made.push_back(w);
+                        src[w] = pool[k];
+                        break;
+                    }
+                }
+            }
+        }
+        if (made.empty()) return;
+        std::unordered_map<std::string, double> sc;
+        if (has_model && llm && !all.empty()) {
+            std::vector<std::string> req{all[0].text};
+            for (auto & w : made) req.push_back(w);
+            ScoreOutcome r = llm->score(context, req, false);
+            if (r.ok) {
+                if (auto s = get_scores(r, made)) sc = *s;
+            }
+        }
+        const size_t st0 = all.empty() ? 0 : all[0].start;
+        int extra = static_cast<int>(feats.size());
+        for (const auto & w : made) {
+            std::optional<double> s;
+            auto it = sc.find(w);
+            if (it != sc.end() && valid_score(it->second)) s = it->second;
+            if (has_model && !s) continue;
+            const Cand & base = feats[src[w]].cand;
+            std::optional<std::string> pe;
+            if (!base.preedit.empty()) pe = base.preedit; else pe = full_preedit(all, input, &w);
+            Cand c = new_cand("sentence", st0, input.size(), w, "", pe);
+            extra++;
+            RFeat x;
+            x.t = w;
+            x.f.s = s;
+            x.ty = "sentence";
+            x.f.r = std::max(extra, n + 1);
+            x.inr = 0;
+            x.dw_int = word_dw(w);
+            if (x.dw_int) x.f.dw = *x.dw_int;
+            x.spl = true;
+            x.cand = c;
+            feats.push_back(std::move(x));
+        }
+    }
+
+    // ------------------------------------------------ 中英混输
+    std::optional<std::vector<Cand>> mixed_insert(const std::vector<Cand> & all, const std::string & input,
+                                                  bool lower_only) {
+        if (!(cfg.mixed && llm && llm->has_mixed() && !all.empty())) return std::nullopt;
+        if (lower_only) {
+            if (!(cfg.mixed_lower && lower_alpha_quote(input))) return std::nullopt;
+        } else if (!has_upper(input) || !alpha_quote(input)) {
+            return std::nullopt;
+        }
+        if (all[0].start != 0) return std::nullopt;
+        const std::string context = strip_spaces(f.context_text());
+        int beam = cfg.lattice_beam ? *cfg.lattice_beam : 0;
+        if (beam <= 0) beam = llm->is_daemon() ? 1 : 2;
+        MixedOptions opts = cfg.mixed_opts;
+        opts.lower = cfg.mixed_lower;
+        MixedOutcome r = llm->mixed(context, input, beam, cfg.lattice_homophones, cfg.mixed_budget_ms, opts);
+        if (!r.ok || r.paths.empty()) {
+            dbg("mixed: no result " + r.why);
+            return std::nullopt;
+        }
+        const PathScore & best = r.paths[0];
+        if (best.w.empty()) return std::nullopt;
+        std::string text;
+        int pos;
+        double margin;
+        if (lower_only) {
+            if (!has_alpha(best.w)) return std::nullopt;
+            text = mixed_spaces(best.w);
+            margin = r.plain ? best.s - *r.plain : kInf;
+            if (margin == kInf) pos = 2;
+            else if (margin >= cfg.mixed_lower_first) pos = 1;
+            else if (margin >= cfg.mixed_lower_show) pos = 2;
+            else return std::nullopt;
+        } else if (has_alpha(best.w)) {
+            text = mixed_spaces(best.w);
+            margin = r.plain ? best.s - *r.plain : kInf;
+            pos = margin >= cfg.mixed_margin ? 1 : 2;
+        } else {
+            text = best.w;
+            margin = 0;
+            pos = has_alpha(all[0].text) ? 1 : 2;
+        }
+        int found = -1;
+        for (size_t i = 0; i < all.size(); i++) {
+            if (all[i].text == text || all[i].text == best.w) { found = static_cast<int>(i); break; }
+        }
+        Cand cand;
+        if (found >= 0) {
+            cand = all[found];
+        } else {
+            std::string note;
+            if (cfg.mixed_debug) {
+                char b[32];
+                std::snprintf(b, sizeof b, "m%.2f", margin == kInf ? 999.0 : margin);
+                note = b;
+            }
+            cand = new_cand("sentence", 0, input.size(), text, note, std::nullopt);
+        }
+        std::vector<Cand> out;
+        for (size_t i = 0; i < all.size(); i++) if (static_cast<int>(i) != found) out.push_back(all[i]);
+        const size_t at = std::min(static_cast<size_t>(pos), out.size() + 1) - 1;
+        out.insert(out.begin() + at, cand);
+        char b[64];
+        std::snprintf(b, sizeof b, "mixed: pos=%d margin=%.2f", pos, margin == kInf ? 999.0 : margin);
+        dbg(b);
+        return out;
+    }
+
+    // ------------------------------------------------ 主流程
+    std::vector<Cand> inner(std::vector<Cand> all) {
+        std::vector<Cand> Yv;
+        sh.weird.load(host.user_dir());
+        if (all.size() < 2) {
+            const std::string in0 = host.input();
+            std::optional<std::vector<Cand>> mixed;
+            if (all.size() == 1 && llm && host.get_option("ai_rerank")) mixed = mixed_insert(all, in0, false);
+            if (!mixed) dbg("skip: <2 candidates");
+            return mixed ? *mixed : all;
+        }
+        const std::string input = host.input();
+        if (!st.rerank) st.rerank = RerankState{};
+        RerankState & rs = *st.rerank;
+        bool shrinking;
+        if (rs.skip && *rs.skip == input) {
+            shrinking = true;
+        } else if (!rs.last.empty() && input.size() < rs.last.size()) {
+            rs.skip = input;
+            shrinking = true;
+        } else {
+            rs.skip.reset();
+            shrinking = false;
+        }
+        rs.last = input;
+        flags.shr = shrinking ? "1" : "0";
+        bool gen_probe = false;
+        std::optional<std::vector<GenWord>> gen_pre;
+        bool gen_pre_tried = false;
+        bool use_model = llm != nullptr && host.get_option("ai_rerank");
+        gen_off = opt_off("suzu_gen_off");
+        if (!lower_alpha_quote_space(input)) {
+            auto mixed = use_model ? mixed_insert(all, input, false) : std::nullopt;
+            return mixed ? *mixed : all;
+        }
+        if (use_model && !llm->match_code(cfg.code_pattern, input)) {
+            use_model = false;
+            gen_probe = cfg.generate && !gen_off && llm->has_generate();
+        }
+
+        const std::vector<Cand> orig = all;
+        std::vector<Cand> full;
+        std::vector<int> full_pos;
+        std::map<size_t, std::vector<int>> groups;
+        for (size_t i = 0; i < orig.size(); i++) {
+            if (!is_emoji_cand(orig[i])) groups[orig[i].end].push_back(static_cast<int>(i) + 1);
+        }
+        std::optional<size_t> best_e;
+        auto git = groups.find(input.size());
+        if (git != groups.end() && git->second.size() >= 2) {
+            best_e = input.size();
+        } else {
+            for (const auto & c : orig) {
+                if (c.end < input.size() && !is_emoji_cand(c) && utf8_len(c.text) == 2) {
+                    auto g = groups.find(c.end);
+                    if (g != groups.end() && g->second.size() >= 2) { best_e = c.end; break; }
+                }
+            }
+        }
+        if (!best_e) {
+            for (auto & [e, g] : groups) if (g.size() >= 2 && (!best_e || e > *best_e)) best_e = e;
+        }
+        if (best_e) {
+            for (int i : groups[*best_e]) { full.push_back(orig[i - 1]); full_pos.push_back(i); }
+        }
+        if (full.size() < 2) {
+            dbg("skip: group<2");
+            return orig;
+        }
+        all = full;
+        std::optional<JValue> & rp = flags.rp;
+        if (rp) {
+            rp->set("gp1", JValue::integer(full_pos[0]));
+            rp->set("be", JValue::integer(static_cast<int64_t>(*best_e)));
+            rp->set("n1", JValue::str(orig[0].text));
+            rp->set("n1t", JValue::str(orig[0].type));
+            JValue nat = JValue::array();
+            flags.nat.clear();
+            for (size_t i = 0; i < orig.size() && i < 20; i++) {
+                JValue x = JValue::object();
+                x.set("t", JValue::str(orig[i].text));
+                x.set("e", JValue::integer(static_cast<int64_t>(orig[i].end)));
+                x.set("ty", JValue::str(orig[i].type));
+                nat.push(x);
+                flags.nat.push_back({orig[i].text, static_cast<int>(orig[i].end)});
+            }
+            rp->set("nat", nat);
+            flags.has_nat = true;
+            JValue c = JValue::object();
+            c.set("fb", JValue::number(cfg.freq_beta));
+            c.set("pg", JValue::number(cfg.pair_gamma));
+            c.set("cg", JValue::number(cfg.corr_gamma));
+            c.set("fp", JValue::number(cfg.fuzzy_penalty));
+            c.set("gm", JValue::number(cfg.gate_margin));
+            c.set("gms", JValue::number(cfg.gate_margin_short));
+            c.set("ew", JValue::number(cfg.expected_length_weight));
+            rp->set("cfg", c);
+        }
+        std::vector<Cand> out;
+        std::optional<Cand> extra_first, extra_second;
+        auto finish = [&]() {
+            std::vector<Cand> res;
+            if (rp) {
+                rp->set("cat", JValue::integer(out.size() != full_pos.size() ? 2 : 0));
+                const Cand * x = extra_first ? &*extra_first : extra_second ? &*extra_second : nullptr;
+                if (x) rp->set("s2", JValue::str(x->text));
+            }
+            std::unordered_set<int> isfull(full_pos.begin(), full_pos.end());
+            size_t k = 0;
+            for (size_t i = 0; i < orig.size(); i++) {
+                if (isfull.count(static_cast<int>(i) + 1)) {
+                    k++;
+                    if (k <= out.size()) res.push_back(out[k - 1]);
+                } else {
+                    res.push_back(orig[i]);
+                }
+            }
+            for (size_t j = k; j < out.size(); j++) res.push_back(out[j]);
+            if (extra_first) {
+                Yv.push_back(*extra_first);
+                for (auto & c : res) if (c.text != extra_first->text) Yv.push_back(c);
+            } else if (extra_second && !res.empty()) {
+                Yv.push_back(res[0]);
+                Yv.push_back(*extra_second);
+                for (size_t i = 1; i < res.size(); i++) if (res[i].text != extra_second->text) Yv.push_back(res[i]);
+            } else {
+                for (auto & c : res) Yv.push_back(c);
+            }
+        };
+
+        const std::string context = strip_spaces(f.context_text());
+        if (rp) rp->set("c", JValue::str(tail_chars(context, 30)));
+        const int kmax = cand_limit(!all.empty() && all[0].type == "sentence");
+        std::vector<std::string> cands;
+        for (size_t i = 0; i < all.size() && static_cast<int>(i) < kmax; i++) cands.push_back(all[i].text);
+
+        std::string key1 = context + "\x01";
+        for (size_t i = 0; i < cands.size(); i++) { if (i) key1 += "\x02"; key1 += cands[i]; }
+        const bool s1_hit = sh.filter_cache && sh.filter_cache->key == key1 && !sh.filter_cache->result.empty();
+        const bool merged = llm != nullptr && llm->has_score_gen() && !s1_hit;
+        const bool wants_gen = cfg.generate && !gen_off && best_e && *best_e == input.size() && llm != nullptr &&
+                               llm->has_generate();
+        std::optional<ScoreGenOutcome> sg;
+        if (gen_probe && *best_e == input.size()) {
+            if (merged) {
+                ScoreGenOutcome r = llm->score_gen(context, cands, input, cfg.gen_k, true);
+                if (r.gen_ok) { gen_pre = r.gen; gen_pre_tried = true; use_model = true; sg = r; }
+            } else {
+                GenOutcome g = llm->generate(context, input, cfg.gen_k, false);
+                if (g.ok) { gen_pre = g.words; gen_pre_tried = true; use_model = true; }
+            }
+        }
+        bool ok = false;
+        std::vector<std::string> result;
+        std::optional<std::unordered_map<std::string, double>> scores;
+        if (!use_model) {
+            flags.s1 = "off";
+        } else if (s1_hit) {
+            ok = true;
+            result = sh.filter_cache->result;
+            scores = sh.filter_cache->scores;
+            flags.s1 = "hit";
+        } else {
+            sh.infer_n++;
+            ScoreOutcome r;
+            if (sg) {
+                r = sg->score;
+            } else if (merged && wants_gen) {
+                ScoreGenOutcome x = llm->score_gen(context, cands, input, cfg.gen_k, false);
+                r = x.score;
+                gen_pre_tried = x.gen_why != "not_tried" || x.gen_ok;
+                if (x.gen_ok) gen_pre = x.gen; else gen_pre.reset();
+            } else {
+                r = llm->score(context, cands, false);
+            }
+            if (r.ok) {
+                ok = true;
+                result = r.rank;
+                const int k = static_cast<int>(result.size());
+                if (k >= 2 && k < static_cast<int>(cands.size())) {
+                    sh.cand_cap = k;
+                    flags.s1 = "cap" + std::to_string(k);
+                    char b[160];
+                    std::snprintf(b, sizeof b, " max_candidates=%d 核心仅返回 %d 个候选，打分组降到 %d", kmax, k, k);
+                    append_line("llm_errors.txt", now_hms("%Y-%m-%d %H:%M:%S") + b);
+                    return orig;
+                }
+                scores = get_scores(r, cands);
+                FilterCache fc;
+                fc.key = key1;
+                fc.result = result;
+                fc.scores = scores;
+                sh.filter_cache = fc;
+                flags.s1 = "miss";
+            } else {
+                flags.s1 = "skip:" + (r.why.empty() ? std::string("nil") : r.why);
+                if (r.why == "unprepared") llm->prepare(context);
+            }
+        }
+        {
+            char b[160];
+            std::snprintf(b, sizeof b, "scored: ok=%s ctx_len=%zu cands=%zu input_len=%zu", ok ? "true" : "false",
+                          context.size(), cands.size(), input.size());
+            dbg(b);
+        }
+
+        // === 统一排序：总分 = 名次先验 + λ·模型分 + 个人习惯 ===
+        const int n = static_cast<int>(cands.size());
+        const bool has_model = ok && scores.has_value();
+        std::unordered_map<std::string, int> mrank;
+        if (has_model) for (size_t i = 0; i < result.size(); i++) mrank.emplace(result[i], static_cast<int>(i) + 1);
+        static const std::unordered_map<std::string, double> kEmpty;
+        std::vector<RFeat> feats = replay_cands(all, full_pos, n, mrank, has_model ? *scores : kEmpty, input,
+                                                sh.pairs.prev());
+        const UnifiedParams p = personal_params(cfg.uni);
+        const int hn = std::min(han_count(context), 30);
+        const int cc = unified_chars(all.empty() ? "" : all[0].text);
+        const double lam = unified_lam(p, hn, static_cast<int>(input.size()), has_model, cc);
+        auto skip_tail = add_generated(feats, all, n, has_model, best_e, input, context, rp, gen_pre, gen_pre_tried);
+        add_lattice(feats, all, n, has_model, best_e, cc, input, context, skip_tail);
+        if (auto an = stick_anchor(input)) {
+            add_spliced(feats, all, n, has_model, input, context, an->first, an->second);
+            for (auto & x : feats) if (x.t.compare(0, an->first.size(), an->first) == 0) x.f.stk = true;
+        }
+        std::vector<Feat> fv;
+        for (size_t i = 0; i < feats.size(); i++) { fv.push_back(feats[i].f); fv.back().id = static_cast<int>(i); }
+        std::vector<int> sorted = unified_order(fv, p, lam).idx;
+        const int base_top = lam > 0 ? unified_order(fv, p, 0).idx[0] : sorted[0];
+        if (unified_gate_top(sorted, base_top, fv, p, lam, unified_gate_for(p, hn, cc))) flags.gated = 1;
+        if (rp) {
+            JValue g = JValue::array();
+            for (auto & x : feats) g.push(feat_json(x));
+            rp->set("g", g);
+            rp->set("uni", JValue::integer(1));
+            rp->set("lam", JValue::number(lam));
+            rp->set("ucfg", params_json(p));
+            rp->set("hn", JValue::integer(hn));
+            rp->set("cc", JValue::integer(cc));
+        }
+
+        // 第二阶段：拼出的句子与 Rime 的整句比分，胜了置顶，否则放第二位
+        const Cand & o1 = orig[0];
+        const bool o1_full = o1.end == input.size() && !is_emoji_cand(o1) && !weird(o1.text);
+        if (has_model && lam > 0 && *best_e < input.size() && !context.empty() &&
+            !(o1_full && o1.type != "sentence") && !english_input(orig, input) && cfg.stage2 &&
+            host.get_option("ai_stage2") && !shrinking &&
+            static_cast<int>(input.size() - *best_e) >= cfg.stage2_min_rest) {
+            const std::string w1 = feats[sorted[0]].t;
+            const std::string rest = input.substr(*best_e);
+            auto & fc = sh.filter_cache;
+            std::optional<std::string> w2;
+            if (fc && fc->s2 && fc->s2->w1 == w1 && fc->s2->rest == rest) {
+                w2 = fc->s2->w2;
+                flags.s2 = "hit";
+            } else {
+                flags.s2 = "run";
+                w2 = second_stage(context, w1, rest);
+                if (fc) fc->s2 = FilterCache::S2{w1, rest, w2};
+            }
+            if (w2 && o1.text != w1 + *w2) {
+                const std::string x = w1 + *w2;
+                bool win = true;
+                std::optional<double> s_n, s_x;
+                if (o1_full && o1.type == "sentence") {
+                    win = false;
+                    if (utf8_len(o1.text) == utf8_len(x)) {
+                        const std::string key = o1.text + "\x01" + x;
+                        if (fc && fc->s2c && fc->s2c->key == key) {
+                            s_n = fc->s2c->n;
+                            s_x = fc->s2c->x;
+                        } else {
+                            ScoreOutcome r = llm->score(context, {o1.text, x}, false);
+                            if (r.ok) {
+                                auto sc2 = get_scores(r, {o1.text, x});
+                                if (sc2 && valid_score(sc2->at(o1.text)) && valid_score(sc2->at(x))) {
+                                    s_n = sc2->at(o1.text);
+                                    s_x = sc2->at(x);
+                                    if (fc) fc->s2c = FilterCache::S2c{key, s_n, s_x};
+                                }
+                            }
+                        }
+                        win = unified_stage2_wins(p, lam, s_n, s_x);
+                    }
+                }
+                Cand cand = new_cand("sentence", o1.start, input.size(), x, cfg.badge2, full_preedit(orig, input, &x));
+                if (win) extra_first = cand; else extra_second = cand;
+                if (rp) {
+                    rp->set("s2w1", JValue::str(w1));
+                    rp->set("s2win", JValue::integer(win ? 1 : 0));
+                    if (s_n) rp->set("s2n", JValue::number(*s_n));
+                    if (s_x) rp->set("s2x", JValue::number(*s_x));
+                    rp->set("s2cmp", JValue::integer(o1_full && o1.type == "sentence" ? 1 : 0));
+                }
+            }
+        }
+
+        for (size_t i = 0; i < sorted.size(); i++) {
+            const RFeat & x = feats[sorted[i]];
+            Cand c = x.cand;
+            std::string b;
+            if (i == 0 && !cfg.badge.empty() && ((lam > 0 && x.f.s) || sorted[i] != base_top)) {
+                b = (sorted[i] == base_top && cfg.badge_dim) ? cfg.badge + "\xEF\xB8\x8E" : cfg.badge;
+            }
+            if (!b.empty()) {
+                c.comment = c.comment.empty() ? b : c.comment + " " + b;
+                if (c.src >= 0) c.shadow = true;
+            }
+            out.push_back(c);
+        }
+        for (int i = n + 1; i <= static_cast<int>(all.size()); i++) if (!skip_tail.count(i)) out.push_back(all[i - 1]);
+        finish();
+        return Yv;
+    }
+};
+
+// ---------------------------------------------------------------- 外层
+
+RerankFilter::RerankFilter(SessionHost & host, SessionState & st, AiBackend * ai) : host_(host), st_(st), ai_(ai) {}
+
+void RerankFilter::reset_configs() { configs().clear(); }
+
+const FilterConfig & RerankFilter::config() {
+    const std::string sid = host_.schema_id();
+    auto & m = configs();
+    auto it = m.find(sid);
+    if (it == m.end()) it = m.emplace(sid, FilterConfig::load(host_.config())).first;
+    cfg_ = &it->second;
+    Shared & sh = shared();
+    if (cfg_->dict && *cfg_->dict != sh.reverse_dict) sh.reverse_dict = *cfg_->dict;
+    return *cfg_;
+}
+
+std::string RerankFilter::context_text() { return session_context(host_, st_, ai_); }
+
+bool RerankFilter::is_fuzzy(const Cand & c, const std::string & input) {
+    Impl im(*this, config());
+    return config().fuzzy_penalty > 0 && im.fuzzy_raw(c, input);
+}
+
+std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()> & pull) {
+    const FilterConfig & cfg = config();
+    Shared & sh = shared();
+    const bool diag_stuck = st_.in_filter;
+    sh.glyph.set_user_dir(host_.user_dir());
+    sh.glyph.refresh();
+    tail_glyph_ = sh.glyph.count() > 0;
+    Impl im(*this, cfg);
+    if (sh.select_stats_on || (ai_ && ai_->has_fix_note())) im.flags.rp = JValue::object();
+
+    std::vector<Cand> native;
+    while (static_cast<int>(native.size()) < cfg.scan_limit) {
+        auto c = pull();
+        if (!c) break;
+        if (tail_glyph_ && sh.glyph.bad(c->text)) continue;
+        native.push_back(std::move(*c));
+    }
+
+    // 超时补刷：前端切换内部选项 _suzu_refresh 触发按原输入重算，这一轮模型请求只给很短的时限
+    const bool rv = host_.get_option("_suzu_refresh");
+    const bool refreshing = st_.refresh_opt.has_value() && *st_.refresh_opt != rv;
+    st_.refresh_opt = rv;
+    std::optional<double> saved_budget;
+    FilterConfig * mcfg = const_cast<FilterConfig *>(&cfg);
+    const int saved_lat = cfg.lattice_budget_ms;
+    if (refreshing && ai_) {
+        saved_budget = ai_->budget_ms();
+        ai_->set_budget_ms(10);
+        mcfg->lattice_budget_ms = 10;
+    }
+    const std::optional<long long> to0 = ai_ ? std::optional<long long>(ai_->timeouts()) : std::nullopt;
+
+    st_.in_filter = true;
+    bool ok = true;
+    std::vector<Cand> cap;
+    try {
+        cap = im.inner(native);
+    } catch (const std::exception & e) {
+        ok = false;
+        if (cfg.debug_latency) im.append_line("llm_errors.txt", now_hms("%H:%M:%S") + " " + e.what());
+    }
+    st_.in_filter = false;
+
+    if (saved_budget) {
+        ai_->set_budget_ms(*saved_budget);
+        mcfg->lattice_budget_ms = saved_lat;
+    }
+    const std::optional<long long> to1 = ai_ ? std::optional<long long>(ai_->timeouts()) : std::nullopt;
+    host_.set_property("_suzu_stale", (to0 && to1 && *to1 > *to0) ? "1" : "");
+    if (!ok || cap.empty()) cap = native;
+    if (ok && cfg.mixed_lower && ai_ && host_.get_option("ai_rerank")) {
+        const std::string inp = host_.input();
+        if (inp.size() >= 3 && lower_alpha_quote(inp)) {
+            if (auto m = im.mixed_insert(cap, inp, true)) cap = *m;
+        }
+    }
+    input_now_ = host_.input();
+    long_seen_ = 0;
+    {
+        std::vector<Cand> kept;
+        for (auto & c : cap) if (keep_tail_long(c)) kept.push_back(c);
+        cap = std::move(kept);
+    }
+    if (tail_glyph_) {
+        std::vector<Cand> kept;
+        for (auto & c : cap) if (!sh.glyph.bad(c.text)) kept.push_back(c);
+        cap = std::move(kept);
+    }
+
+    // 选词信息：每个候选在原始顺序和最终顺序里的位次（整段上屏时补全选词记录要用）
+    {
+        auto info = std::make_shared<SelectInfo>();
+        info->input = host_.input();
+        for (size_t i = 0; i < native.size(); i++) info->o.emplace(native[i].text, static_cast<int>(i) + 1);
+        for (size_t i = 0; i < cap.size(); i++) {
+            if (info->f.emplace(cap[i].text, static_cast<int>(i) + 1).second) info->f_order.push_back(cap[i].text);
+        }
+        info->n = static_cast<int>(native.size());
+        info->s1 = im.flags.s1.empty() ? "-" : im.flags.s1;
+        info->s2 = im.flags.s2.empty() ? "-" : im.flags.s2;
+        info->ft = cap.empty() ? "" : cap[0].text;
+        info->of = native.empty() ? "" : native[0].text;
+        info->mg = im.flags.mg;
+        info->gated = im.flags.gated;
+        info->mtop = im.flags.mtop;
+        if (ok && im.flags.rp) {
+            info->rp = im.flags.rp;
+            info->nat = im.flags.nat;
+            info->has_nat = im.flags.has_nat;
+        }
+        info->t = now_sec();
+        info->prev = sh.pairs.prev();
+        st_.select_info = info;
+    }
+
+    // 候选异常诊断（只记数字与候选类型）
+    {
+        const std::string input = host_.input();
+        std::map<std::string, int> types;
+        for (auto & c : native) types[c.type.empty() ? "?" : c.type]++;
+        std::string parts;
+        for (auto & [ty, k] : types) parts += (parts.empty() ? "" : ",") + ty + ":" + std::to_string(k);
+        char b[512];
+        std::snprintf(b, sizeof b, "%s len=%zu native=%zu(%s) cap=%zu ok=%d stuck=%d exhausted=%d",
+                      now_hms("%H:%M:%S").c_str(), input.size(), native.size(), parts.c_str(), cap.size(), ok ? 1 : 0,
+                      diag_stuck ? 1 : 0, static_cast<int>(native.size()) < cfg.scan_limit ? 1 : 0);
+        const std::string rec = b;
+        sh.diag_ring[sh.diag_next] = rec;
+        sh.diag_next = (sh.diag_next + 1) % 16;
+        bool plain = input.size() >= 2 && input.size() <= 12;
+        if (plain) {
+            const char c0 = input[0];
+            plain = c0 >= 'a' && c0 <= 'z' && c0 != 'i' && c0 != 'u' && c0 != 'v';
+            for (size_t i = 1; plain && i < input.size(); i++) plain = (input[i] >= 'a' && input[i] <= 'z') || input[i] == '\'';
+        }
+        if (plain) {
+            const char * why = nullptr;
+            if (diag_stuck) why = "stuck";
+            else if (native.size() < 3) why = "native";
+            else if (cap.size() < 3 && cap.size() < native.size()) why = "cap";
+            const int64_t now = now_sec();
+            if (why && sh.diag_dumps < 200 && now - sh.diag_last >= 30 && !host_.user_dir().empty()) {
+                sh.diag_last = now;
+                sh.diag_dumps++;
+                std::string text = "=== " + now_hms("%m-%d %H:%M:%S") + " lua anomaly=" + why + " " + rec + "\n";
+                text += "recent filter calls (oldest first): time input_len native(types) cap ok stuck exhausted\n";
+                for (int i = 0; i < 16; i++) {
+                    const std::string & r = sh.diag_ring[(sh.diag_next + i) % 16];
+                    if (!r.empty()) text += "  " + r + "\n";
+                }
+                append_text(host_.user_dir() + "/suzu_diag.txt", text);
+            }
+        }
+    }
+
+    // 记下这一键的首选，下一键做前缀稳定性
+    if (st_.rerank) {
+        RerankState & rs = *st_.rerank;
+        if (!(rs.top && rs.top->input == input_now_)) rs.prev = rs.top;
+        if (!cap.empty()) rs.top = RerankState::Top{input_now_, cap[0].text, cap[0].end == input_now_.size()};
+        else rs.top.reset();
+    }
+    return cap;
+}
+
+bool RerankFilter::keep_tail_long(const Cand & c) {
+    const FilterConfig & cfg = *cfg_;
+    if (cfg.long_sentence_keep <= 0) return true;
+    if (!(c.type == "sentence" && c.end == input_now_.size() && std::max(0, utf8_len(c.text)) >= cfg.long_sentence_chars))
+        return true;
+    long_seen_++;
+    return long_seen_ <= cfg.long_sentence_keep;
+}
+
+bool RerankFilter::keep_tail(const Cand & c) {
+    if (tail_glyph_ && shared().glyph.bad(c.text)) return false;
+    return keep_tail_long(c);
+}
+
+}  // namespace suzu::logic

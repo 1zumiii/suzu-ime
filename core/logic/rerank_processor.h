@@ -1,0 +1,96 @@
+// AI 重排的按键处理器（原 ai_rerank_processor.lua）与宿主上文接入层（原 ai_rerank_app_ctx.lua）。
+// 每个 Rime 会话各一个实例，与同一会话的过滤器共用 SessionState。通知（选项、选词、上屏）由适配层按 Lua 时期的接线顺序转来。
+#pragma once
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "logic/ai_backend.h"
+#include "logic/host.h"
+#include "logic/input_log.h"
+#include "logic/shared.h"
+
+namespace suzu::logic {
+
+struct KeyInfo {
+    std::string repr;      // KeyEvent::repr()
+    bool release = false;
+    bool ctrl = false, alt = false;
+    int keycode = 0;
+};
+
+enum class KeyResult { Rejected = 0, Accepted = 1, Noop = 2 };
+
+class RerankProcessor {
+public:
+    RerankProcessor(SessionHost & host, SessionState & st, AiBackend * ai);
+    ~RerankProcessor();
+
+    void init();
+    void fini();
+    KeyResult process_key(const KeyInfo & key);
+    void on_option(const std::string & name);
+    void on_select(const SelectQuery & q);
+    void on_commit();
+
+    // 测试用：模型配置是否按当前方案下发过
+    static void reset_globals();
+
+private:
+    void load_llm();
+    void apply_config(const std::optional<std::string> & selection);
+    void wire_session();
+    void trigger_prepare();
+    void reset_history();
+    void diag_line(const std::string & msg);
+    void select_stats(const SelectQuery & q);
+    void choice_memory(const SelectQuery & q);
+    void fix_note(const SelectQuery & q);
+    void fix_lookup_option();
+    std::string model_kind();
+    std::string history_text() const;
+
+    SessionHost & host_;
+    SessionState & st_;
+    AiBackend * ai_;
+    bool wired_ = false;
+    std::unique_ptr<InputLog> input_log_;
+    // 选词统计与训练语料
+    bool stats_on_ = false, corpus_on_ = false;
+    std::string spath_, cpath_, rpath_;
+    double anchor_rate_ = 0.1;
+    std::string model_cache_ = "-";
+    int64_t model_ts_ = 0;
+    std::string last_key_;
+    int64_t last_t_ = 0, prev_commit_t_ = 0;
+    int seq_ = 0;
+    std::optional<std::string> last_corpus_id_;
+    int64_t last_corpus_t_ = 0;
+    int fired_ = 0;
+    // Android：开关对齐
+    bool align_pending_ = false;
+    int align_tries_ = 0;
+    int64_t align_at_ = 0, settle_until_ = 0;
+    bool align();
+    std::optional<bool> daemon_enabled();
+};
+
+class AppContext {
+public:
+    AppContext(SessionHost & host, SessionState & st, AiBackend * ai);
+    void init();
+    KeyResult process_key(const KeyInfo & key);
+    void on_option(const std::string & name);
+    void on_commit();
+
+private:
+    void prepare_text(const std::string & c);
+    std::optional<std::string> app_context_text(const std::string & extra = "");
+    SessionHost & host_;
+    SessionState & st_;
+    AiBackend * ai_;
+};
+
+}  // namespace suzu::logic

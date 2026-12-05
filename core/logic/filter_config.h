@@ -1,0 +1,54 @@
+// AI 重排过滤器的配置（方案的 llm_rerank 节点），各键的含义见 rerank_filter.cpp 开头。
+#pragma once
+#include <optional>
+#include <string>
+
+#include "logic/ai_backend.h"
+#include "logic/host.h"
+#include "logic/rank_unified.h"
+
+namespace suzu::logic {
+
+struct FilterConfig {
+    std::string code_pattern = "[a-z]{2,}";
+    int max_candidates = 10;
+    int sentence_max_candidates = 16;
+    double freq_beta = 1.5;
+    double pair_gamma = 1.5;
+    double corr_gamma = 3.0;
+    int scan_limit = 80;
+    double fuzzy_penalty = 3.0;
+    bool stage2 = true;
+    int stage2_context_chars = 8;
+    int stage2_min_rest = 4;
+    bool generate = true;
+    int gen_k = 10;
+    std::optional<int> lattice_beam;   // 空 = 按平台默认：桌面 2、Android 1；0 = 关闭
+    int lattice_min_chars = 6;
+    int lattice_homophones = 7;
+    int lattice_budget_ms = 80;
+    bool mixed = true;
+    int mixed_budget_ms = 120;
+    double mixed_margin = 0;
+    MixedOptions mixed_opts;
+    bool mixed_lower = true;
+    double mixed_lower_show = 5;
+    double mixed_lower_first = 10.5;
+    bool mixed_debug = false;
+    int lattice_abbrev = 0;
+    int long_sentence_chars = 6;
+    int long_sentence_keep = 2;
+    std::string badge = "◇";
+    bool badge_dim = true;
+    std::string badge2 = "◈";
+    bool debug_latency = false;
+    std::optional<std::string> dict;   // translator/dictionary
+    UnifiedParams uni;
+
+    // 回放数据里记下的旧融合参数（rp.cfg），统一排序不再使用
+    double gate_margin = 0, gate_margin_short = 0, expected_length_weight = 0;
+
+    static FilterConfig load(const ConfigReader & sc);
+};
+
+}  // namespace suzu::logic
