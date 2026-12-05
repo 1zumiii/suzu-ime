@@ -443,6 +443,13 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         apply(next, to: host)
     }
 
+    /// 超时补刷：上一键的模型结果在后台算完后按原输入重算候选。核心核对令牌、时限与用户有没有操作过候选，不满足时快照的 handled 为 false，界面不动
+    func refreshAfterLateResult(_ token: Int32) {
+        guard !applying, SuzuApp.active === self, !secure, let host,
+              let next = session?.command(SUZU_CMD_REFRESH, token), next.handled else { return }
+        apply(next, to: host)
+    }
+
     private func clearMarkedText() {
         inline.clear { [weak host] text, selection, replacement in
             host?.setMarkedText(text, selectionRange: selection, replacementRange: replacement)
@@ -516,6 +523,8 @@ enum SuzuApp {
         switch type {
         case SUZU_EVENT_AI_STATE_CHANGED:
             aiStateChanged()
+        case SUZU_EVENT_CANDIDATES_STALE:
+            if let detail, let token = Int32(detail) { active?.refreshAfterLateResult(token) }
         case SUZU_EVENT_DEPLOY_STARTED:
             logger.info("Rime deploy started")
             active?.showNotice("正在重新部署…", duration: 1.5)

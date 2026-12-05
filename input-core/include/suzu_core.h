@@ -95,7 +95,9 @@ typedef enum SuzuEventType {
   SUZU_EVENT_DEPLOY_FAILED = 3,      /* detail 为原因，可能为 NULL */
   SUZU_EVENT_AI_STATE_CHANGED = 4,   /* 用 suzu_core_ai_get_status 读取新状态 */
   SUZU_EVENT_SCHEMA_CHANGED = 5,     /* session 非空，detail 为 "方案 ID/方案名" */
-  SUZU_EVENT_OPTION_CHANGED = 6      /* session 非空，detail 为选项名，关闭时前缀 "!" */
+  SUZU_EVENT_OPTION_CHANGED = 6,     /* session 非空，detail 为选项名，关闭时前缀 "!" */
+  SUZU_EVENT_CANDIDATES_STALE = 7    /* 上一键超时的模型结果已算完，候选可以重算。session 为 NULL，detail 为刷新令牌
+                                        （十进制整数）。前端在主线程上对当前会话调用 SUZU_CMD_REFRESH，arg 为该令牌 */
 } SuzuEventType;
 
 /* session 为 NULL 表示与具体会话无关的事件。detail 只在回调返回前有效。 */
@@ -284,7 +286,9 @@ typedef enum SuzuCommand {
   SUZU_CMD_PAGE_DOWN = 5,
   SUZU_CMD_COMMIT_COMPOSITION = 6,   /* 上屏当前组合 */
   SUZU_CMD_CLEAR_COMPOSITION = 7,
-  SUZU_CMD_SET_CARET = 8             /* arg：输入串内的位置（字节，按 Rime 的 caret_pos） */
+  SUZU_CMD_SET_CARET = 8,            /* arg：输入串内的位置（字节，按 Rime 的 caret_pos） */
+  SUZU_CMD_REFRESH = 9               /* arg：SUZU_EVENT_CANDIDATES_STALE 的令牌。按原输入重算候选；令牌过期、超出时限、
+                                        用户已翻页、移动高亮、移动光标或部分选词时不重算，快照的 handled 为 false */
 } SuzuCommand;
 
 /* 非按键的操作，参数含义见 SuzuCommand。 */

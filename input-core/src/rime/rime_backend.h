@@ -44,6 +44,9 @@ SuzuStatus rime_core_config_get_json(RimeCoreState * state, const char * config_
                                      char ** out_json);
 SuzuStatus rime_core_schema_list_json(RimeCoreState * state, char ** out_json);
 
+// 超时补刷：引擎在后台算完超时的任务后调用（任意线程）。最近一次按键留下的组合仍可刷新时，发出 SUZU_EVENT_CANDIDATES_STALE
+void rime_core_on_late_result(RimeCoreState * state);
+
 // 当前 AI 状态（不含熔断覆盖；无 AI 构建时返回 SUZU_AI_DISABLED）
 int32_t rime_core_ai_state();
 

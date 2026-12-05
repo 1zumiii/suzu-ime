@@ -57,8 +57,10 @@ public:
     std::vector<uint32_t> match(const std::vector<Segmentation> & segs) const;
 
     // 构造整句词图（全拼精确 DAG；无法纯全拼到达终点时补充声母单字边兜底）。
-    // 返回空表示输入不合法或无法覆盖完整输入。
-    Lattice build_lattice(const std::string & input, int max_homophones = 7) const;
+    // 返回空表示输入不合法或无法覆盖完整输入。每条边保留词频最高的 max_homophones 个词；含简拼或末尾未完音节的
+    // 2～3 字词边改留 max_abbrev 个（<= 0 时同 max_homophones，至多 kLatticeAbbrevMax）：一个声母对上的词远多于一个全拼音节，
+    // 只留几个时“医院”（y+y）这类常用词就排不进来
+    Lattice build_lattice(const std::string & input, int max_homophones = 7, int max_abbrev = 0) const;
 
     TokenSeq tokens(uint32_t e) const;
     int weight(uint32_t e) const { return entries_[e].weight; }
@@ -69,6 +71,7 @@ public:
 private:
     static constexpr int kLatticeMaxChars = 8;
     static constexpr size_t kLatticeKeepMax = 15;
+    static constexpr size_t kLatticeAbbrevMax = 60;
 
     struct Entry {
         uint16_t tok[3];   // 字的编号（词表不超过 65535 个字）

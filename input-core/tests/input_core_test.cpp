@@ -295,6 +295,12 @@ int main() {
     CHECK(snap->page_no == 0);
     suzu_snapshot_release(snap);
 
+    // 超时补刷：令牌对不上时不重算，候选不变
+    CHECK(suzu_session_command(session, SUZU_CMD_REFRESH, 123456, &snap) == SUZU_OK);
+    CHECK(snap && !snap->handled && snap->composing && snap->page_no == 0);
+    CHECK(snap && snap->candidate_count == 3 && std::strcmp(snap->candidates[0].text, "你好") == 0);
+    suzu_snapshot_release(snap);
+
     // 翻到下一页
     CHECK(suzu_session_command(session, SUZU_CMD_PAGE_DOWN, 0, &snap) == SUZU_OK);
     CHECK(snap && snap->page_no == 1 && snap->candidate_count >= 1);

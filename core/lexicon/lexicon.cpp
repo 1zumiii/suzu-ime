@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <fstream>
 #include <map>
+#include <set>
 #include <unordered_set>
 
 namespace suzu {
@@ -423,9 +424,10 @@ std::vector<uint32_t> Lexicon::match(const std::vector<Segmentation> & segs) con
     return out;
 }
 
-Lattice Lexicon::build_lattice(const std::string & input, int max_homophones) const {
+Lattice Lexicon::build_lattice(const std::string & input, int max_homophones, int max_abbrev) const {
     if (input.empty() || lat_groups_.empty() || max_homophones <= 0) return {};
     const size_t keep = std::min<size_t>((size_t)max_homophones, kLatticeKeepMax);
+    const size_t keep_abbr = std::max(keep, std::min<size_t>(max_abbrev > 0 ? (size_t)max_abbrev : 0, kLatticeAbbrevMax));
 
     std::string clean;
     clean.reserve(input.size());
@@ -577,7 +579,7 @@ Lattice Lexicon::build_lattice(const std::string & input, int max_homophones) co
                     }
                 }
             }
-            if (found >= keep) break;
+            if (found >= keep_abbr) break;
         }
     };
 
@@ -607,6 +609,7 @@ Lattice Lexicon::build_lattice(const std::string & input, int max_homophones) co
 
         // 2–3 字含简拼或末尾音节前缀的词图边（如 jian+ch=坚持、tan+su=探索、c+x=查询）
         std::vector<MixStep> msteps;
+        std::set<size_t> abbr_ends;
         int mvisits = 0;
         auto mdfs = [&](auto && self, size_t cur, bool has_prefix) -> void {
             if (cur >= N || (int)msteps.size() >= max_chars_ || mvisits >= 128) return;
@@ -619,6 +622,7 @@ Lattice Lexicon::build_lattice(const std::string & input, int max_homophones) co
                 msteps.push_back({e.end, syllables_[e.id], tail_pre});
                 if ((has_prefix || tail_pre) && (int)msteps.size() >= min_chars_) {
                     match_bucket_words(msteps, &spans[e.end]);
+                    abbr_ends.insert(e.end);
                 }
                 self(self, e.end, has_prefix || tail_pre);
                 msteps.pop_back();
@@ -636,6 +640,7 @@ Lattice Lexicon::build_lattice(const std::string & input, int max_homophones) co
                         msteps.push_back({ie.end, ie.init, true});
                         if ((int)msteps.size() >= min_chars_) {
                             match_bucket_words(msteps, &spans[ie.end]);
+                            abbr_ends.insert(ie.end);
                         }
                         self(self, ie.end, true);
                         msteps.pop_back();
@@ -671,7 +676,7 @@ Lattice Lexicon::build_lattice(const std::string & input, int max_homophones) co
         auto & out_u = lattice[u];
         out_u.reserve(spans.size());
         for (auto & kv : spans) {
-            compact_lattice_words(&kv.second, keep);
+            compact_lattice_words(&kv.second, abbr_ends.count(kv.first) ? keep_abbr : keep);
             if (!kv.second.empty()) out_u.push_back({kv.first, std::move(kv.second)});
         }
     }

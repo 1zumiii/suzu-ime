@@ -67,7 +67,8 @@ int l_generate(lua_State * L) {
     return sl::push_generated(L, r.words, r.scores, r.ranks, r.matched);
 }
 
-// lattice(上文, 输入串, beam = 2, max_h = 7, budget_ms = g_budget_ms)：词图神经束搜索，返回 { {w, s}, … }；失败返回 nil, 原因
+// lattice(上文, 输入串, beam = 2, max_h = 7, budget_ms = g_budget_ms, max_abbrev = 0)：词图神经束搜索，返回 { {w, s}, … }；
+// 失败返回 nil, 原因。max_abbrev 是含简拼的词边每条保留的词数，0 表示与 max_h 相同
 int l_lattice(lua_State * L) {
     size_t cl = 0, il = 0;
     const char * ctx = luaL_checklstring(L, 1, &cl);
@@ -75,8 +76,9 @@ int l_lattice(lua_State * L) {
     lua_Integer beam = luaL_optinteger(L, 3, 2);
     lua_Integer max_h = luaL_optinteger(L, 4, 7);
     double budget = lua_isnumber(L, 5) ? lua_tonumber(L, 5) : (double)g_budget_ms;
+    lua_Integer max_abbrev = luaL_optinteger(L, 6, 0);
     suzu::LatticeResult r = engine().lattice_decode(std::string(ctx, cl), std::string(in, il), (int)beam, (int)max_h,
-                                                    budget);
+                                                    budget, (int)max_abbrev);
     if (r.status != ScoreStatus::Ok) return sl::push_skip(L, suzu::score_reason(r.status));
     lua_createtable(L, (int)r.texts.size(), 0);
     for (size_t i = 0; i < r.texts.size(); i++) {

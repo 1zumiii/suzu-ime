@@ -111,6 +111,9 @@ enum class WaitOutcome {
     Other,     // 没等：关闭、加载中、无模型、上文或候选不足、输入不适用、出错
 };
 using WaitObserver = std::function<void(WaitOutcome)>;
+// 超时任务算完的通知：调用方已超时返回（abandoned）的打分、生成或词图任务在后台算完，且队列里没有更新的请求。
+// 结果已进缓存，调用方按同样的输入再请求一次就能直接拿到
+using LateResultObserver = std::function<void()>;
 
 class Engine {
 public:
@@ -140,8 +143,9 @@ public:
     ScoreGenResult score_gen(const std::string & context, const std::vector<std::string> & cands, const std::string & input,
                              int k, ScoreGenMode mode, double budget_ms);
     // 整句词图神经束搜索：在词图上用 PG200 逐词打分并按束宽保留前 beam 条完整整句候选（允许无上文）。
+    // max_abbrev：含简拼的词边每条保留的词数（见 Lexicon::build_lattice），<= 0 时与 max_homophones 相同
     LatticeResult lattice_decode(const std::string & context, const std::string & input, int beam,
-                                 int max_homophones, double budget_ms);
+                                 int max_homophones, double budget_ms, int max_abbrev = 0);
     // 词的词典权重（词频先验）；词典未就绪或词不在索引里返回 -1。
     int word_weight(const std::string & word) const;
     void touch();                      // 刷新“最近使用”时间（空闲卸载用）
@@ -161,6 +165,8 @@ public:
     // 每次 score / generate / score_gen / lattice_decode 返回前在调用线程上回调一次（不持引擎的锁），空函数表示不观察。
     // 回调里不要再调用本引擎的请求接口
     void set_wait_observer(WaitObserver observer);
+    // 超时任务在后台算完后在工作线程上回调（不持引擎的锁），空函数表示不观察。回调里不要再调用本引擎的请求接口
+    void set_late_result_observer(LateResultObserver observer);
 
     // ---- AI 熔断用的闸门。两者都不卸载模型，也不碰工作线程上的模型资源
     // 暂停 ms 毫秒：期间请求立即以 Busy 返回，预解码不排队，已放弃的排队任务丢掉。<= 0 取消暂停
@@ -195,7 +201,7 @@ private:
     void run_score(const std::shared_ptr<ScoreJob> & job);
     void run_lattice(const std::shared_ptr<ScoreJob> & job);
     LatticeResult lattice_decode_impl(const std::string & context, const std::string & input, int beam,
-                                      int max_homophones, double budget_ms);
+                                      int max_homophones, double budget_ms, int max_abbrev);
     std::shared_ptr<ScoreJob> begin_score(const std::string & context, const std::vector<std::string> & cands,
                                           Clock::time_point t0, ScoreResult * res, bool enqueue = true);
     void finish_score(const std::shared_ptr<ScoreJob> & job, Clock::time_point deadline, double budget_ms, ScoreResult * res);
@@ -283,6 +289,7 @@ private:
 
     std::mutex observer_mu_;
     std::shared_ptr<const WaitObserver> observer_;
+    std::shared_ptr<const LateResultObserver> late_observer_;
 
     double pause_until_ms_ = 0;
     bool fault_ = false;

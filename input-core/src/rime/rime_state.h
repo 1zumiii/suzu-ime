@@ -4,6 +4,7 @@
 #if defined(SUZU_HAS_RIME)
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -47,6 +48,14 @@ struct RimeCoreState {
         int16_t page_no = 0, count = 0, page_size = 0, highlighted = 0;
         int32_t ai = 0;
     };
+    // 超时补刷：最近一次留下组合的按键。模型结果超时、后台算完时据此通知前端重算候选（rime_core_on_late_result）
+    std::mutex refresh_mu;
+    const SuzuSession * refresh_owner = nullptr;   // nullptr = 没有可刷新的组合（组合已清空、上屏或用户已操作候选）
+    int32_t refresh_token = 0;                     // 每次这样的按键递增，事件与刷新命令据此核对
+    std::chrono::steady_clock::time_point refresh_key_time;
+    int refresh_count = 0;                         // 本令牌已刷新的次数
+    bool refresh_posted = false;                   // 本令牌已发出事件、还没刷新
+
     std::vector<KeyDiag> diag_ring;
     size_t diag_next = 0;
     uint32_t diag_sid_seq = 0;

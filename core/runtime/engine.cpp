@@ -600,14 +600,14 @@ GenResult Engine::generate(const std::string & context, const std::string & inpu
 }
 
 LatticeResult Engine::lattice_decode(const std::string & context, const std::string & input, int beam,
-                                     int max_homophones, double budget_ms) {
-    LatticeResult res = lattice_decode_impl(context, input, beam, max_homophones, budget_ms);
+                                     int max_homophones, double budget_ms, int max_abbrev) {
+    LatticeResult res = lattice_decode_impl(context, input, beam, max_homophones, budget_ms, max_abbrev);
     notify_wait(wait_outcome(res.status));
     return res;
 }
 
 LatticeResult Engine::lattice_decode_impl(const std::string & context, const std::string & input, int beam,
-                                          int max_homophones, double budget_ms) {
+                                          int max_homophones, double budget_ms, int max_abbrev) {
     const Clock::time_point t0 = Clock::now();
     const Clock::time_point deadline =
         t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(budget_ms));
@@ -645,7 +645,8 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
     if (chars > 0 && (int)ctx.size() > chars) ctx.erase(ctx.begin(), ctx.end() - chars);
     ctx.insert(ctx.begin(), kBosToken);
 
-    const std::string snap_key = input + "|" + std::to_string(beam) + "|" + std::to_string(max_homophones);
+    const std::string snap_key = input + "|" + std::to_string(beam) + "|" + std::to_string(max_homophones) + "|" +
+                                 std::to_string(max_abbrev);
     {
         std::lock_guard<std::mutex> lk(mu_);
         if (ctx == lattice_snap_ctx_ && lex_gen == lattice_snap_lex_gen_) {
@@ -661,7 +662,7 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
     }
 
     // 锁外构词图（词典索引只读）
-    Lattice lattice = lex->build_lattice(input, max_homophones);
+    Lattice lattice = lex->build_lattice(input, max_homophones, max_abbrev);
     if (lattice.empty()) { res.status = ScoreStatus::NotApplicable; return res; }
 
     auto job = std::make_shared<ScoreJob>();
@@ -780,6 +781,13 @@ void Engine::set_wait_observer(WaitObserver observer) {
     if (observer) p = std::make_shared<const WaitObserver>(std::move(observer));
     std::lock_guard<std::mutex> lk(observer_mu_);
     observer_ = std::move(p);
+}
+
+void Engine::set_late_result_observer(LateResultObserver observer) {
+    std::shared_ptr<const LateResultObserver> p;
+    if (observer) p = std::make_shared<const LateResultObserver>(std::move(observer));
+    std::lock_guard<std::mutex> lk(observer_mu_);
+    late_observer_ = std::move(p);
 }
 
 void Engine::notify_wait(WaitOutcome outcome) {
@@ -995,6 +1003,19 @@ void Engine::worker_main() {
                 last_prepared_.clear();
                 clear_prep_track_locked();
                 log_event("job aborted, context cache cleared");
+            }
+            // 等待方已超时返回、结果已进缓存，后面也没有更新的请求：通知调用方可以重新请求（在锁外回调）
+            if (job->abandoned && job->ok && !aborted && score_queue_.empty()) {
+                std::shared_ptr<const LateResultObserver> p;
+                {
+                    std::lock_guard<std::mutex> olk(observer_mu_);
+                    p = late_observer_;
+                }
+                if (p) {
+                    lk.unlock();
+                    (*p)();
+                    lk.lock();
+                }
             }
             continue;
         }

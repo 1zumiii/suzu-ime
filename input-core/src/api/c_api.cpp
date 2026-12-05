@@ -185,12 +185,20 @@ extern "C" SuzuStatus suzu_core_create(const SuzuCoreConfig * config, SuzuCore *
         return st;
     }
 
+#if defined(SUZU_HAS_AI)
+    // 超时补刷：模型结果超时后在后台算完时，通知前端重算候选
+    suzu::input::RimeCoreState * rime_state = core->rime.get();
+    suzu::shared_engine().set_late_result_observer([rime_state] { suzu::input::rime_core_on_late_result(rime_state); });
+#endif
     *out_core = core.release();
     return SUZU_OK;
 }
 
 extern "C" void suzu_core_destroy(SuzuCore * core) {
     if (!core) return;
+#if defined(SUZU_HAS_AI)
+    suzu::shared_engine().set_late_result_observer(nullptr);
+#endif
     suzu::input::rime_core_shutdown(core->rime.get());
 #if defined(SUZU_HAS_AI)
     suzu::shared_engine().set_wait_observer(nullptr);

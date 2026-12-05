@@ -56,6 +56,8 @@ local DEFAULTS = {
     lattice_min_chars = 6,      -- 首条全码候选至少这么多字才启用词图束搜索（短词沿用快速路径）
     lattice_homophones = 7,     -- 词图每个音节跨度的同音词上限
     lattice_budget_ms = 80,     -- 单键词图束搜索时限（ms）
+    lattice_abbrev = 0,         -- 词图里含简拼的词边每条保留几个词（0 = 与 lattice_homophones 相同）。调大能补上“医院”（y+y）这类词，
+                                -- 但词图变慢：240 道长句逐键回放，20 时停顿 60 ms 内首选反而少 6 题，400 ms 时多 2 题，默认不开
     long_sentence_chars = 6,    -- 覆盖整串、至少这么多字的整句候选算“长句”
     long_sentence_keep = 2,     -- 长句只显示排在最前的几条（0 = 不限）。其余长句准确率低，还占候选窗
     ranker = "unified",         -- unified：统一排序（rank_unified.lua），关 AI 时也排序；legacy：旧的融合与门控
@@ -291,11 +293,13 @@ local function reverse_syllables(text)
     return #sylls > 0 and sylls or nil
 end
 
--- 前缀防抖的锚：接着上一键往后打时，上一键首选去掉末字（末字可能随下一个音节改变）。
+-- 前缀稳定性的锚：接着上一键往后打时，上一键首选去掉末字（末字可能随下一个音节改变）。
 -- 上一键首选要覆盖整串、至少 3 个字
 local function stick_anchor(input)
     local st = _G.ai_rerank_state
     local prev = st and st.top
+    -- 超时补刷按同一输入重算：锚用再前一键的首选，不用本键超时时的首选
+    if prev and prev.input == input then prev = st.prev end
     if not prev or not prev.full or #input <= #prev.input or input:sub(1, #prev.input) ~= prev.input then return nil end
     local n = utf8.len(prev.text or "") or 0
     if n < 3 then return nil end
@@ -413,6 +417,8 @@ local function init_config(env)
     if v then cfg.lattice_min_chars = math.max(2, v) end
     v = sc:get_int("llm_rerank/lattice_homophones")
     if v then cfg.lattice_homophones = math.max(1, math.min(15, v)) end
+    v = sc:get_int("llm_rerank/lattice_abbrev")
+    if v then cfg.lattice_abbrev = math.max(0, math.min(60, v)) end
     v = sc:get_int("llm_rerank/lattice_budget_ms")
     if v then cfg.lattice_budget_ms = math.max(10, v) end
     v = sc:get_int("llm_rerank/long_sentence_chars")
@@ -675,7 +681,7 @@ local function add_lattice(feats, cand_of, all, n, has_model, best_e, cc, input,
     local beam = cfg.lattice_beam
     if beam == nil then beam = llm.set_lexicon and 1 or 2 end
     if beam <= 0 then return end
-    local okl, ll = pcall(llm.lattice, context, input, beam, cfg.lattice_homophones, cfg.lattice_budget_ms)
+    local okl, ll = pcall(llm.lattice, context, input, beam, cfg.lattice_homophones, cfg.lattice_budget_ms, cfg.lattice_abbrev)
     if not okl or type(ll) ~= "table" or #ll == 0 then return end
 
     local have, pos = {}, {}
@@ -736,7 +742,7 @@ local function add_lattice(feats, cand_of, all, n, has_model, best_e, cc, input,
     end
 end
 
--- 前缀防抖的拼接：组里没有候选沿用上一键首选的前缀时（Rime 整句和词图都改写了已显示的字），
+-- 前缀稳定性的拼接：组里没有候选沿用上一键首选的前缀时（Rime 整句和词图都改写了已显示的字），
 -- 把上一键首选接上组内前几条候选的后半句。两边的前半段要逐字同音，先试整条首选，再试去掉末字的锚。
 -- 拼出的句子补打模型分后参与排序，靠 stick 加分与改写了前缀的候选竞争。
 local function add_spliced(feats, cand_of, all, n, has_model, input, context, llm, anchor, head)
@@ -1468,10 +1474,11 @@ return function(translation0, env)
         end
     end
 
-    -- 记下这一键的首选，下一键做前缀防抖（stick_anchor）
+    -- 记下这一键的首选，下一键做前缀稳定性（stick_anchor）
     local st = _G.ai_rerank_state
     if st then
         local c1 = cap[1]
+        if not (st.top and st.top.input == input_now) then st.prev = st.top end   -- 同一输入重算（超时补刷）时保留再前一键
         st.top = c1 and { input = input_now, text = c1.text, full = cand_end(c1) == #input_now } or nil
     end
 

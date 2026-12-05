@@ -133,6 +133,8 @@ bool & global_rime_setup_done() {
     return done;
 }
 
+constexpr const char * kRefreshOption = "_suzu_refresh";   // 超时补刷：只用来触发重算，不通知前端
+
 void on_rime_notification(void * context_object, RimeSessionId session_id, const char * message_type,
                           const char * message_value) {
     auto * st = static_cast<RimeCoreState *>(context_object);
@@ -163,6 +165,7 @@ void on_rime_notification(void * context_object, RimeSessionId session_id, const
         ev_type = SUZU_EVENT_SCHEMA_CHANGED;
         should_emit = true;
     } else if (std::strcmp(message_type, "option") == 0) {
+        if (message_value && std::strstr(message_value, kRefreshOption)) return;   // 超时补刷触发的重算
         ev_type = SUZU_EVENT_OPTION_CHANGED;
         should_emit = true;
     }
@@ -178,6 +181,55 @@ void on_rime_notification(void * context_object, RimeSessionId session_id, const
     if (st->core->events) {
         st->core->events->post(ev_type, session, detail ? std::string(detail) : std::string());
     }
+}
+
+// 超时补刷的时限与次数：最后一键之后这么久内、每键至多刷新这么多次。时限过后用户可能已在看候选，不再换顺序
+constexpr int64_t kRefreshWindowMs = 400;
+constexpr int kRefreshMax = 3;
+
+int64_t ms_since(std::chrono::steady_clock::time_point t) {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t).count();
+}
+
+// 按键之后登记（或清除）可刷新的组合。调用方已持有 rime_mu
+void note_refreshable_locked(RimeCoreState * st, const SuzuSession * owner, bool composing) {
+    std::lock_guard<std::mutex> lk(st->refresh_mu);
+    if (!composing) {
+        st->refresh_owner = nullptr;
+        return;
+    }
+    st->refresh_owner = owner;
+    st->refresh_token = st->refresh_token >= 0x7fffffff ? 1 : st->refresh_token + 1;
+    st->refresh_key_time = std::chrono::steady_clock::now();
+    st->refresh_count = 0;
+    st->refresh_posted = false;
+}
+
+// 按原输入重算候选。令牌过期、超出时限或次数、用户已操作候选（翻页、移动高亮、移动光标、部分选词）时不重算。
+// 调用方已持有 rime_mu
+bool refresh_candidates_locked(RimeCoreState * st, const SuzuSession * owner, RimeApi * api, RimeSessionId id,
+                               int32_t token) {
+    {
+        std::lock_guard<std::mutex> lk(st->refresh_mu);
+        if (!st->refresh_owner || st->refresh_owner != owner || token != st->refresh_token ||
+            st->refresh_count >= kRefreshMax || ms_since(st->refresh_key_time) > kRefreshWindowMs)
+            return false;
+        st->refresh_count++;
+        st->refresh_posted = false;
+    }
+    RIME_STRUCT(RimeContext, ctx);
+    if (!api->get_context(id, &ctx)) return false;
+    const bool untouched = ctx.composition.length > 0 && ctx.composition.sel_start == 0 && ctx.menu.page_no == 0 &&
+                           ctx.menu.highlighted_candidate_index == 0;
+    api->free_context(&ctx);
+    if (!untouched) return false;
+    const char * in = api->get_input(id);
+    if (!in || !*in) return false;
+    if (api->get_caret_pos(id) != std::strlen(in)) return false;
+    // 输入不变时 set_input 会沿用已翻译的段落，不重算。切换一个内部选项：librime 收到选项变化后
+    // 撤掉未确认的段落并重新翻译（RefreshNonConfirmedComposition），过滤器随之按原输入重跑，命中缓存
+    api->set_option(id, kRefreshOption, !api->get_option(id, kRefreshOption));
+    return true;
 }
 
 RimeTraits make_traits(const SuzuCore * core, const std::string & log_dir) {
@@ -538,6 +590,10 @@ void rime_session_destroy(RimeCoreState * core_state, RimeSessionState * session
     if (!core_state || !session_state) return;
     ctxlink_unbind_session(session_state->owner);
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
+    {
+        std::lock_guard<std::mutex> lk(core_state->refresh_mu);
+        if (core_state->refresh_owner == session_state->owner) core_state->refresh_owner = nullptr;
+    }
     if (session_state->rime_id != 0) {
         RimeApi * api = rime();
         if (api && api->find_session(session_state->rime_id)) {
@@ -565,6 +621,7 @@ SnapshotData rime_session_deactivate(RimeCoreState * core_state, RimeSessionStat
                                      const SuzuSession * owner) {
     ctxlink_unbind_session(owner);
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
+    note_refreshable_locked(core_state, owner, false);
     RimeApi * api = rime();
     if (!api || session_state->rime_id == 0 || !api->find_session(session_state->rime_id)) {
         SnapshotData d;
@@ -597,6 +654,7 @@ SnapshotData rime_session_process_key(RimeCoreState * core_state, RimeSessionSta
     core_state->global_ascii_punct = api->get_option(id, "ascii_punct") != False;
     core_state->has_global_ascii_punct = true;
     SnapshotData snap = capture_snapshot_locked(api, id, handled);
+    note_refreshable_locked(core_state, owner, snap.composing && !snap.preedit.empty());
     diag_after_key_locked(core_state, session_state, api, id, keycode, modifiers, handled, snap);
     return snap;
 }
@@ -615,8 +673,12 @@ SuzuStatus rime_session_command(RimeCoreState * core_state, RimeSessionState * s
         return SUZU_E_NOT_READY;
     }
 
+    if (command != SUZU_CMD_REFRESH) note_refreshable_locked(core_state, owner, false);   // 用户操作了候选：不再补刷
     bool ok = false;
     switch (command) {
+        case SUZU_CMD_REFRESH:
+            ok = refresh_candidates_locked(core_state, owner, api, id, arg);
+            break;
         case SUZU_CMD_SELECT:
             if (arg < 0) return SUZU_E_INVALID_ARGUMENT;
             ok = api->select_candidate_on_current_page(id, static_cast<size_t>(arg)) != False;
@@ -661,6 +723,20 @@ SuzuStatus rime_session_command(RimeCoreState * core_state, RimeSessionState * s
 
     out_data = capture_snapshot_locked(api, id, ok);
     return SUZU_OK;
+}
+
+void rime_core_on_late_result(RimeCoreState * st) {
+    if (!st || !st->core || !st->core->events) return;
+    int32_t token = 0;
+    {
+        std::lock_guard<std::mutex> lk(st->refresh_mu);
+        if (!st->refresh_owner || st->refresh_posted || st->refresh_count >= kRefreshMax ||
+            ms_since(st->refresh_key_time) > kRefreshWindowMs)
+            return;
+        st->refresh_posted = true;
+        token = st->refresh_token;
+    }
+    st->core->events->post(SUZU_EVENT_CANDIDATES_STALE, nullptr, std::to_string(token));
 }
 
 SnapshotData rime_session_snapshot(RimeCoreState * core_state, RimeSessionState * session_state) {
@@ -721,6 +797,7 @@ SuzuStatus rime_core_init(SuzuCore *, RimeCoreStatePtr & out_state) {
     return SUZU_OK;
 }
 void rime_core_shutdown(RimeCoreState *) {}
+void rime_core_on_late_result(RimeCoreState *) {}
 SuzuStatus rime_core_deploy(RimeCoreState *, bool) { return SUZU_E_NOT_IMPLEMENTED; }
 SuzuDeployState rime_core_deploy_state(const RimeCoreState *) { return SUZU_DEPLOY_IDLE; }
 SuzuStatus rime_core_sync_user_data(RimeCoreState *) { return SUZU_E_NOT_IMPLEMENTED; }

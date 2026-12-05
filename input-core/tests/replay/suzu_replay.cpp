@@ -2,6 +2,7 @@
 // 直接通过 suzu_core.h 窄 C ABI 驱动 libsuzu_input_core，验证逐键候选、AI 重排/生成/二段、
 // 用户词频学习与按键延迟分布（P50/P95/P99/max）。
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -19,6 +20,13 @@
 namespace {
 
 using Clock = std::chrono::steady_clock;
+
+// 超时补刷：事件线程收到 SUZU_EVENT_CANDIDATES_STALE 时记下令牌，主线程在等待间隙里调用 SUZU_CMD_REFRESH
+std::atomic<int32_t> g_stale_token{0};
+
+void replay_event_cb(void *, SuzuEventType type, SuzuSession *, const char * detail) {
+    if (type == SUZU_EVENT_CANDIDATES_STALE && detail) g_stale_token.store(std::atoi(detail));
+}
 
 double elapsed_ms(Clock::time_point t0, Clock::time_point t1) {
     return std::chrono::duration<double, std::milli>(t1 - t0).count();
@@ -144,7 +152,9 @@ void usage(const char * prog) {
                  "  --script <path>        执行逐键回放脚本（支持 ctx/keys/select/page_down/page_up/clear/commit/option/sleep/wait_ai）\n"
                  "  --trace <path>         将逐键快照写入 JSONL 文件\n"
                  "  --key-interval-ms <N>  按键间固定间隔毫秒（默认 0）\n"
-                 "  --full-deploy          启动后执行一次 full_check 部署\n",
+                 "  --full-deploy          启动后执行一次 full_check 部署\n"
+                 "  --no-refresh           不响应超时补刷事件（对照用）\n"
+                 "脚本命令 settle <ms>：等待 ms 毫秒，期间响应补刷，并在最后一键后 0/30/60/120/200/400 ms 记录快照（probe:<ms>）\n",
                  prog);
 }
 
@@ -158,6 +168,7 @@ int main(int argc, char ** argv) {
     std::string trace_path;
     int key_interval_ms = 0;
     bool full_deploy = false;
+    bool refresh_enabled = true;
 
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -177,6 +188,8 @@ int main(int argc, char ** argv) {
             key_interval_ms = std::atoi(v.c_str());
         } else if (a == "--full-deploy") {
             full_deploy = true;
+        } else if (a == "--no-refresh") {
+            refresh_enabled = false;
         } else {
             usage(argv[0]);
             return 2;
@@ -200,6 +213,7 @@ int main(int argc, char ** argv) {
     cfg.shared_data_dir = shared_dir.c_str();
     cfg.user_data_dir = user_dir.c_str();
     cfg.app_name = "rime.suzu.replay";
+    cfg.event_callback = replay_event_cb;
 
     SuzuCore * core = nullptr;
     if (suzu_core_create(&cfg, &core) != SUZU_OK || !core) {
@@ -257,6 +271,25 @@ int main(int argc, char ** argv) {
     std::vector<double> key_latencies;
     std::vector<double> tail_latencies;  // 每次 keys 命令的最后一个按键（通常触发重排/生成）
     std::string all_commits;
+    Clock::time_point last_key = Clock::now();
+
+    // 有待刷新的令牌时调用刷新命令；刷新生效时写一条 refresh 快照（ms 为距最后一键的时间）
+    auto poll_refresh = [&]() {
+        const int32_t token = g_stale_token.exchange(0);
+        if (!token || !refresh_enabled) return;
+        const SuzuSnapshot * rs = nullptr;
+        if (suzu_session_command(session, SUZU_CMD_REFRESH, token, &rs) == SUZU_OK && rs) {
+            if (rs->handled && trace_out) trace_out << snapshot_to_json(rs, "refresh", elapsed_ms(last_key, Clock::now())) << "\n";
+            suzu_snapshot_release(rs);
+        }
+    };
+    auto wait_with_refresh = [&](Clock::time_point until) {
+        while (Clock::now() < until) {
+            poll_refresh();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        poll_refresh();
+    };
 
     std::string line;
     while (std::getline(script, line)) {
@@ -305,12 +338,14 @@ int main(int argc, char ** argv) {
             auto tokens = parse_key_sequence(arg);
             for (size_t i = 0; i < tokens.size(); ++i) {
                 if (key_interval_ms > 0 && i > 0) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(key_interval_ms));
+                    wait_with_refresh(last_key + std::chrono::milliseconds(key_interval_ms));
                 }
                 auto t0 = Clock::now();
                 suzu_session_process_key(session, tokens[i].keycode, tokens[i].modifiers, &snap);
                 auto t1 = Clock::now();
                 double dt = elapsed_ms(t0, t1);
+                last_key = t1;
+                g_stale_token.store(0);
                 key_latencies.push_back(dt);
                 if (i + 1 == tokens.size()) tail_latencies.push_back(dt);
                 if (snap) {
@@ -320,6 +355,18 @@ int main(int argc, char ** argv) {
                     snap = nullptr;
                 }
             }
+        } else if (cmd == "settle") {
+            const int total = arg.empty() ? 400 : std::atoi(arg.c_str());
+            for (int p : {0, 30, 60, 120, 200, 400}) {
+                if (p > total) break;
+                wait_with_refresh(last_key + std::chrono::milliseconds(p));
+                const SuzuSnapshot * ps = nullptr;
+                if (suzu_session_snapshot(session, &ps) == SUZU_OK && ps) {
+                    if (trace_out) trace_out << snapshot_to_json(ps, "probe:" + std::to_string(p), elapsed_ms(last_key, Clock::now())) << "\n";
+                    suzu_snapshot_release(ps);
+                }
+            }
+            wait_with_refresh(last_key + std::chrono::milliseconds(total));
         } else if (cmd == "select" || cmd == "highlight" || cmd == "page_down" || cmd == "page_up" ||
                    cmd == "clear" || cmd == "commit") {
             int32_t scmd = SUZU_CMD_CLEAR_COMPOSITION;
