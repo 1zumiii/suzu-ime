@@ -6,24 +6,21 @@
 package com.osfans.trime.suzu.settings
 
 import android.os.Bundle
-import android.text.InputType
 import android.widget.Toast
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.Preference
 import com.osfans.trime.R
 import com.osfans.trime.data.base.DataManager
-import com.osfans.trime.ui.common.LabeledField
 import com.osfans.trime.ui.common.PaddingPreferenceFragment
-import com.osfans.trime.ui.common.SheetButton
-import com.osfans.trime.ui.common.onTextChanged
-import com.osfans.trime.ui.common.settingsSheet
+import com.osfans.trime.ui.common.showDiscreteSliderSheet
 import com.osfans.trime.ui.main.MainViewModel
 import com.osfans.trime.util.addCategory
 import com.osfans.trime.util.toast
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * 排序参数：写进用户目录的 suzu_rank.yaml，方案末尾以 suzu_rank:/patch? 引用，保存后重新部署。
@@ -37,6 +34,17 @@ object RankSettings {
         Stick("llm_rerank/unified/stick", 0.0, 5.0, 1.5, false),
         LongKeep("llm_rerank/long_sentence_keep", 0.0, 10.0, 2.0, true),
         MixedAmbiguous("llm_rerank/mixed_ambiguous", 0.0, 1.0, 0.0, true, bool = true),
+
+        ;
+
+        private val sliderScale get() = if (integer) 1 else 10
+
+        fun sliderProgress(value: Double): Int {
+            val current = if (value.isFinite()) value.coerceIn(min, max) else def
+            return ((current - min) * sliderScale).roundToInt()
+        }
+
+        fun sliderValue(progress: Int): Double = min + progress.toDouble() / sliderScale
     }
 
     fun load(dir: File = DataManager.userDataDir): Map<Field, Double> {
@@ -100,95 +108,67 @@ object RankSettings {
 
 class RankSettingsFragment : PaddingPreferenceFragment() {
     private val viewModel: MainViewModel by activityViewModels()
+    private var values = emptyMap<RankSettings.Field, Double>()
 
     override fun onCreatePreferences(
         savedInstanceState: Bundle?,
         rootKey: String?,
     ) {
-        build()
-        lifecycleScope.launch { SettingsDeploy.running.collect { running -> setEnabled(!running) } }
-    }
-
-    private fun setEnabled(on: Boolean) {
-        val screen = preferenceScreen ?: return
-        for (i in 0 until screen.preferenceCount) {
-            val cat = screen.getPreference(i) as? androidx.preference.PreferenceGroup ?: continue
-            for (j in 0 until cat.preferenceCount) cat.getPreference(j).isEnabled = on
+        values = RankSettings.load()
+        val stick = item(RankSettings.Field.Stick, R.string.suzu_rank_stick, R.string.suzu_rank_stick_summary)
+        val longKeep = item(RankSettings.Field.LongKeep, R.string.suzu_rank_long_keep, R.string.suzu_rank_long_keep_summary)
+        preferenceScreen = preferenceManager.createPreferenceScreen(preferenceManager.context).apply {
+            addCategory(R.string.suzu_cat_long_sentence) {
+                addPreference(stick)
+                addPreference(longKeep)
+            }
         }
-    }
-
-    private fun build() {
-        val ctx = requireContext()
-        val values = RankSettings.load()
-        preferenceScreen = preferenceManager.createPreferenceScreen(ctx).apply {
-            addCategory(getString(R.string.suzu_cat_long_sentence)) {
-                addPreference(item(RankSettings.Field.Stick, values, R.string.suzu_rank_stick, R.string.suzu_rank_stick_summary))
-                addPreference(item(RankSettings.Field.LongKeep, values, R.string.suzu_rank_long_keep, R.string.suzu_rank_long_keep_summary))
-            }        }
-        setEnabled(!SettingsDeploy.running.value)
-    }
-
-    private fun saveAndDeploy(next: Map<RankSettings.Field, Double>) {
-        val ctx = requireContext()
-        runCatching { RankSettings.save(next) }
-            .onSuccess {
-                val app = ctx.applicationContext
-                SettingsDeploy.start(viewModel.rime) { ok ->
-                    if (!ok) Toast.makeText(app, R.string.suzu_redeploy_failed, Toast.LENGTH_LONG).show()
-                }
-            }.onFailure { ctx.toast(ctx.getString(R.string.suzu_save_failed, it.message)) }
-        build()
+        lifecycleScope.launch {
+            SettingsDeploy.running.collect { running ->
+                stick.isEnabled = !running
+                longKeep.isEnabled = !running
+            }
+        }
     }
 
     private fun item(
         field: RankSettings.Field,
-        values: Map<RankSettings.Field, Double>,
         title: Int,
-        summary: Int,
-    ) = Preference(requireContext()).apply {
+        description: Int,
+    ) = Preference(preferenceManager.context).apply {
+        setTitle(title)
+        summary = RankSettings.format(field, RankSettings.value(field, values))
         isIconSpaceReserved = false
+        isSingleLineTitle = false
         isPersistent = false
-        this.title = getString(title)
-        this.summary = getString(summary, RankSettings.format(field, RankSettings.value(field, values)))
+        isEnabled = !SettingsDeploy.running.value
         setOnPreferenceClickListener {
-            edit(field, values, title)
+            context.showDiscreteSliderSheet(
+                title = getString(title),
+                message = getString(description),
+                progress = field.sliderProgress(RankSettings.value(field, values)),
+                maxProgress = field.sliderProgress(field.max),
+                formatProgress = { RankSettings.format(field, field.sliderValue(it)) },
+                onConfirm = { save(this, field, field.sliderValue(it)) },
+                onDefault = { save(this, field, field.def) },
+            )
             true
         }
     }
 
-    private fun edit(
-        field: RankSettings.Field,
-        values: Map<RankSettings.Field, Double>,
-        title: Int,
-    ) {
-        val ctx = requireContext()
-        val current = values[field]?.let { RankSettings.format(field, it) }.orEmpty()
-        val hint = getString(
-            R.string.suzu_rank_hint,
-            RankSettings.format(field, field.def),
-            RankSettings.format(field, field.min),
-            RankSettings.format(field, field.max),
-        )
-        val input = LabeledField(ctx, getString(title), current, placeholder = hint)
-        input.input.inputType = InputType.TYPE_CLASS_NUMBER or (if (field.integer) 0 else InputType.TYPE_NUMBER_FLAG_DECIMAL)
-        // 留空表示恢复默认值
-        fun parsed(): Double? = input.input.text.toString().let { if (it.isBlank()) field.def else RankSettings.parse(field, it) }
-        ctx.settingsSheet(
-            icon = "sort",
-            title = getString(title),
-            body = input.view,
-            confirm = SheetButton(getString(R.string.suzu_save)) {
-                val v = parsed() ?: return@SheetButton
-                saveAndDeploy(values.toMutableMap().apply { put(field, v) })
-            },
-            cancel = getString(android.R.string.cancel),
-            configureConfirm = { button ->
-                fun refresh() {
-                    button.isEnabled = parsed() != null
-                }
-                input.input.onTextChanged(::refresh)
-                refresh()
-            },
-        ).show()
+    private fun save(preference: Preference, field: RankSettings.Field, value: Double) {
+        if (SettingsDeploy.running.value || value == RankSettings.value(field, values)) return
+        val next = values + (field to value)
+        runCatching { RankSettings.save(next) }.onFailure {
+            val ctx = requireContext()
+            ctx.toast(ctx.getString(R.string.suzu_save_failed, it.message))
+            return
+        }
+        values = next
+        preference.summary = RankSettings.format(field, value)
+        val app = requireContext().applicationContext
+        SettingsDeploy.start(viewModel.rime) { ok ->
+            if (!ok) Toast.makeText(app, R.string.suzu_redeploy_failed, Toast.LENGTH_LONG).show()
+        }
     }
 }

@@ -307,10 +307,9 @@
     <string name="suzu_rank_mixed_ambiguous">Recognize ambiguous English words</string>
     <string name="suzu_rank_mixed_ambiguous_summary">Recognizes English words that can also be read as pinyin, such as bug and meeting. May increase input latency.</string>
     <string name="suzu_rank_stick">Prefix stability</string>
-    <string name="suzu_rank_stick_summary">Current: %1$s. Higher values keep the displayed sentence prefix more stable as you type. Set to 0 to disable.</string>
+    <string name="suzu_rank_stick_summary">Higher values keep the sentence prefix more stable. Set to 0 to disable.</string>
     <string name="suzu_rank_long_keep">Long sentence candidate limit</string>
-    <string name="suzu_rank_long_keep_summary">Current: %1$s. Limits the number of sentence candidates with 6 or more characters. Set to 0 for no limit.</string>
-    <string name="suzu_rank_hint">Default: %1$s. Range: %2$s–%3$s. Leave empty to restore the default.</string>
+    <string name="suzu_rank_long_keep_summary">Limits sentence candidates of 6 or more characters. Set to 0 for no limit.</string>
     <string name="suzu_module_status">Feature status</string>
     <string name="suzu_mark_word">Lower this AI candidate</string>
     <string name="suzu_unmark_word">Undo candidate lowering</string>

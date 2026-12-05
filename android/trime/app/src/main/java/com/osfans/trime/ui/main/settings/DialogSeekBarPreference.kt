@@ -8,14 +8,9 @@ package com.osfans.trime.ui.main.settings
 import android.content.Context
 import android.content.res.TypedArray
 import android.util.AttributeSet
-import android.view.Gravity
-import android.widget.LinearLayout
-import android.widget.TextView
 import androidx.preference.DialogPreference
-import com.google.android.material.slider.Slider
 import com.osfans.trime.R
-import com.osfans.trime.ui.common.SheetButton
-import com.osfans.trime.ui.common.settingsSheet
+import com.osfans.trime.ui.common.showDiscreteSliderSheet
 
 /**
  * Custom preference which represents a seek bar which shows the current value in the summary. The
@@ -102,43 +97,25 @@ class DialogSeekBarPreference : DialogPreference {
      * Shows the seek bar dialog.
      */
     private fun showSeekBarDialog() = with(context) {
-        val reading = TextView(this).apply {
-            text = getTextForValue(value)
-            gravity = Gravity.CENTER
-        }
         val maxProgress = getProgressForValue(max)
-        val slider = Slider(this).apply {
-            valueTo = maxProgress.coerceAtLeast(1).toFloat()
-            stepSize = 1f
-            value = getProgressForValue(this@DialogSeekBarPreference.value).coerceIn(0, maxProgress).toFloat()
-            isEnabled = maxProgress > 0
-            contentDescription = this@DialogSeekBarPreference.title
-            setLabelFormatter { getTextForValue(getValueForProgress(it.toInt())) }
-            addOnChangeListener { _, selected, _ -> reading.text = getTextForValue(getValueForProgress(selected.toInt())) }
-        }
-        val dialogView = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(reading)
-            addView(slider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        }
-        settingsSheet(
-            icon = "tune",
+        showDiscreteSliderSheet(
             title = title ?: "",
             message = dialogMessage,
-            body = dialogView,
-            confirm = SheetButton(getString(android.R.string.ok)) {
-                val actualValue = getValueForProgress(slider.value.toInt())
+            progress = getProgressForValue(value).coerceIn(0, maxProgress),
+            maxProgress = maxProgress,
+            formatProgress = { getTextForValue(getValueForProgress(it)) },
+            onConfirm = {
+                val actualValue = getValueForProgress(it)
                 if (callChangeListener(actualValue)) {
                     persistInt(actualValue)
                     notifyChanged()
                 }
             },
-            extra = SheetButton(getString(R.string.default_)) {
+            onDefault = {
                 persistInt(default)
                 notifyChanged()
             },
-            cancel = getString(android.R.string.cancel),
-        ).show()
+        )
     }
 
     /**

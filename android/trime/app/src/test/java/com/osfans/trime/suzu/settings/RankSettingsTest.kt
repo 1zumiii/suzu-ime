@@ -54,4 +54,14 @@ class RankSettingsTest {
         assertEquals("3", RankSettings.format(Field.LongKeep, 3.0))
         assertEquals("1.5", RankSettings.format(Field.Stick, 1.5))
     }
+
+    @Test
+    fun `sliders map discrete positions to the configured increments and limits`() {
+        assertEquals(15, Field.Stick.sliderProgress(1.5))
+        assertEquals(1.6, Field.Stick.sliderValue(16), 0.0)
+        assertEquals(50, Field.Stick.sliderProgress(5.0))
+        assertEquals(2, Field.LongKeep.sliderProgress(2.0))
+        assertEquals(0.0, Field.LongKeep.sliderValue(0), 0.0)
+        assertEquals(10.0, Field.LongKeep.sliderValue(10), 0.0)
+    }
 }

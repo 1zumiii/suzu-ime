@@ -307,10 +307,9 @@
     <string name="suzu_rank_mixed_ambiguous">高歧義英文識別</string>
     <string name="suzu_rank_mixed_ambiguous_summary">識別能拼成拼音的英文單字，如 bug、meeting。開啟後可能增加輸入延遲。</string>
     <string name="suzu_rank_stick">前綴穩定性</string>
-    <string name="suzu_rank_stick_summary">目前值：%1$s。數值越大，長句輸入時已顯示的前綴越穩定。0 為停用。</string>
+    <string name="suzu_rank_stick_summary">數值越大，長句前綴越穩定。設為 0 時停用。</string>
     <string name="suzu_rank_long_keep">長句候選上限</string>
-    <string name="suzu_rank_long_keep_summary">目前值：%1$s。限制 6 字以上（含 6 字）整句候選的顯示數量。0 為不限。</string>
-    <string name="suzu_rank_hint">預設值：%1$s，範圍：%2$s～%3$s。留空即可恢復預設值。</string>
+    <string name="suzu_rank_long_keep_summary">限制 6 字以上的整句候選數量，包含 6 字。設為 0 時不限。</string>
     <string name="suzu_module_status">功能狀態</string>
     <string name="suzu_mark_word">降低此 AI 候選的排序</string>
     <string name="suzu_unmark_word">取消降低排序</string>
