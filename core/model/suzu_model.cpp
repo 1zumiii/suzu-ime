@@ -129,9 +129,12 @@ std::unique_ptr<SuzuModel> SuzuModel::load(const ModelOptions & opt, std::string
     }
 
     int slots = std::max(1, opt.context_slots);
+    int pool = opt.kv_unified ? kPrefixPool : 0;
     int cands = self->seq_pool();
-    int seq_max = slots + cands;
+    int seq_max = slots + pool + cands;
+    if (seq_max > 256) { pool = 0; seq_max = slots + cands; }   // llama.cpp 的序列上限（LLAMA_MAX_SEQ）
     // 每条上文至多 n_ctx_train 格；候选路径每条至多 candidate_max_chars 格
+    // 前文池与词图序列不另加格数：上文槽按 n_ctx_train 预留，实际上文不超过 31 个字，余量足够
     int cells = slots * self->n_ctx_train_ + cands * opt.candidate_max_chars;
     llama_context_params cp = llama_context_default_params();
     cp.n_seq_max = (uint32_t)seq_max;
@@ -161,7 +164,9 @@ std::unique_ptr<SuzuModel> SuzuModel::load(const ModelOptions & opt, std::string
 
     self->slots_.resize((size_t)slots);
     for (int i = 0; i < slots; i++) self->slots_[i].seq = i;
-    for (int s = seq_max - 1; s >= slots; s--) self->free_seqs_.push_back(s);
+    self->pool_seqs_.resize((size_t)pool);
+    for (int i = 0; i < pool; i++) self->pool_seqs_[i].seq = slots + i;
+    for (int s = seq_max - 1; s >= slots + pool; s--) self->free_seqs_.push_back(s);
     if (file) {
         self->identity_.name = meta(self->model_, "general.name");
         self->identity_.layers = llama_model_n_layer(self->model_);
@@ -215,10 +220,11 @@ void SuzuModel::release_seq(int seq) {
 void SuzuModel::reset() {
     llama_memory_clear(llama_get_memory(ctx_), false);
     for (auto & s : slots_) { s.valid = false; s.tokens.clear(); s.logits.clear(); }
-    int slots = (int)slots_.size();
-    int seq_max = slots + seq_pool();
+    for (auto & s : pool_seqs_) { s.valid = false; s.tokens.clear(); s.logits.clear(); }
+    int fixed = (int)(slots_.size() + pool_seqs_.size());
+    int seq_max = fixed + seq_pool();
     free_seqs_.clear();
-    for (int s = seq_max - 1; s >= slots; s--) free_seqs_.push_back(s);
+    for (int s = seq_max - 1; s >= fixed; s--) free_seqs_.push_back(s);
 }
 
 bool SuzuModel::has_context(const TokenSeq & ctx) const {
@@ -374,6 +380,206 @@ bool SuzuModel::score(const TokenSeq & ctx, const std::vector<TokenSeq> & cands,
     }
     for (size_t i = 1; i < nodes.size(); i++)
         for (int ci : nodes[i].ends_here) (*out)[ci] = lp[i];
+    return true;
+}
+
+bool SuzuModel::score_groups(const std::vector<ScoreGroup> & groups, std::vector<std::vector<double>> * out,
+                             DecodeStats * st) {
+    out->assign(groups.size(), {});
+    for (size_t g = 0; g < groups.size(); g++) (*out)[g].assign(groups[g].words->size(), -1e10);
+    if (!supports_groups()) return false;
+    // 分轮：一轮内的前文不超过 kPrefixPerChunk 条，词展开需要的序列不超过空闲序列数
+    size_t g0 = 0;
+    while (g0 < groups.size()) {
+        std::vector<const TokenSeq *> pre;
+        size_t need = 0, g1 = g0;
+        while (g1 < groups.size()) {
+            const TokenSeq & p = *groups[g1].prefix;
+            if (p.empty() || (int)p.size() >= n_ctx_train_ || (int)groups[g1].words->size() > opt_.max_candidates) {
+                reset();
+                return false;
+            }
+            const int max_chars = std::min(opt_.candidate_max_chars, n_ctx_train_ - (int)p.size());
+            const size_t n = (size_t)PrefixTree(*groups[g1].words, max_chars, true).decode_count();
+            bool seen = false;
+            for (auto * q : pre) if (*q == p) { seen = true; break; }
+            if (g1 > g0 && ((!seen && pre.size() >= kPrefixPerChunk) || need + n > free_seqs_.size())) break;
+            if (!seen) pre.push_back(&p);
+            need += n;
+            g1++;
+        }
+        if (need > free_seqs_.size() || !score_groups_chunk(groups, g0, g1, out, st)) {
+            reset();
+            return false;
+        }
+        g0 = g1;
+    }
+    return true;
+}
+
+bool SuzuModel::score_groups_chunk(const std::vector<ScoreGroup> & groups, size_t g0, size_t g1,
+                                   std::vector<std::vector<double>> * out, DecodeStats * st) {
+    auto * mem = llama_get_memory(ctx_);
+    tick_++;
+    // 1. 解析前文：每条前文落到一个上文槽或前文池条目上，缺的字合成一次解码
+    std::vector<const ContextSlot *> slot_of(g1 - g0, nullptr);
+    std::vector<char> busy(pool_seqs_.size(), 0);   // 本轮用到的池条目（作结果或作来源）不能被覆盖
+    struct Ext { int entry; const TokenSeq * tokens; size_t keep; };
+    std::vector<Ext> exts;
+    auto find_exact = [&](const TokenSeq & p) -> const ContextSlot * {
+        for (size_t i = 0; i < pool_seqs_.size(); i++)
+            if (pool_seqs_[i].valid && pool_seqs_[i].tokens == p) { busy[i] = 1; pool_seqs_[i].last_use = tick_; return &pool_seqs_[i]; }
+        for (auto & s : slots_) if (s.valid && s.tokens == p) return &s;
+        return nullptr;
+    };
+    // 先认领完全命中的，再给缺的找来源和目标，避免目标覆盖掉同一轮别的前文要用的条目
+    std::vector<const TokenSeq *> missing;
+    for (size_t g = g0; g < g1; g++) {
+        const TokenSeq & p = *groups[g].prefix;
+        if ((slot_of[g - g0] = find_exact(p))) continue;
+        bool dup = false;
+        for (auto * q : missing) if (*q == p) { dup = true; break; }
+        if (!dup) missing.push_back(&p);
+    }
+    struct Plan { const TokenSeq * p; int src_pool; const ContextSlot * src; size_t keep; };
+    std::vector<Plan> plans;
+    for (auto * pp : missing) {
+        const TokenSeq & p = *pp;
+        Plan pl{pp, -1, nullptr, 0};
+        auto lcp = [&](const ContextSlot & s) {
+            size_t k = 0;
+            while (k < s.tokens.size() && k < p.size() && s.tokens[k] == p[k]) k++;
+            return k;
+        };
+        for (size_t i = 0; i < pool_seqs_.size(); i++) {
+            if (!pool_seqs_[i].valid) continue;
+            size_t k = lcp(pool_seqs_[i]);
+            if (k > pl.keep) { pl.keep = k; pl.src_pool = (int)i; pl.src = &pool_seqs_[i]; }
+        }
+        for (auto & s : slots_) {
+            if (!s.valid) continue;
+            size_t k = lcp(s);
+            if (k > pl.keep) { pl.keep = k; pl.src_pool = -1; pl.src = &s; }
+        }
+        pl.keep = std::min(pl.keep, p.size() - 1);   // 末位要重新解码才拿得到它的 logits
+        if (pl.src_pool >= 0) busy[(size_t)pl.src_pool] = 1;
+        plans.push_back(pl);
+    }
+    for (auto & pl : plans) {
+        int best = -1;
+        for (size_t i = 0; i < pool_seqs_.size(); i++) {
+            if (busy[i]) continue;
+            if (best < 0) { best = (int)i; continue; }
+            const auto & a = pool_seqs_[i], & b = pool_seqs_[(size_t)best];
+            if ((!a.valid && b.valid) || (a.valid == b.valid && a.last_use < b.last_use)) best = (int)i;
+        }
+        if (best < 0) return false;
+        busy[(size_t)best] = 1;
+        ContextSlot & dst = pool_seqs_[(size_t)best];
+        llama_memory_seq_rm(mem, dst.seq, -1, -1);
+        if (pl.keep > 0) llama_memory_seq_cp(mem, pl.src->seq, dst.seq, 0, (llama_pos)pl.keep);
+        dst.valid = false;
+        dst.tokens = *pl.p;
+        dst.last_use = tick_;
+        exts.push_back({best, pl.p, pl.keep});
+    }
+    if (!exts.empty()) {
+        auto t0 = std::chrono::steady_clock::now();
+        int n = 0;
+        for (auto & e : exts) n += (int)(e.tokens->size() - e.keep);
+        Batch batch(n);
+        std::vector<int> last(exts.size());
+        for (size_t k = 0; k < exts.size(); k++) {
+            const auto & e = exts[k];
+            const int seq = pool_seqs_[(size_t)e.entry].seq;
+            for (size_t j = e.keep; j < e.tokens->size(); j++) batch.add((*e.tokens)[j], (int)j, seq, j + 1 == e.tokens->size());
+            last[k] = batch.b.n_tokens - 1;
+        }
+        int rc = decode(ctx_, batch.b);
+        if (st) { st->ctx_ms += ms_since(t0); st->ctx_tokens += n; st->decode_calls++; }
+        if (rc != 0) return false;
+        for (size_t k = 0; k < exts.size(); k++) {
+            const float * lg = llama_get_logits_ith(ctx_, last[k]);
+            if (!lg) return false;
+            ContextSlot & dst = pool_seqs_[(size_t)exts[k].entry];
+            dst.logits.assign(lg, lg + n_vocab_);
+            dst.valid = true;
+        }
+        for (size_t g = g0; g < g1; g++) {
+            if (slot_of[g - g0]) continue;
+            for (auto & e : exts)
+                if (*e.tokens == *groups[g].prefix) { slot_of[g - g0] = &pool_seqs_[(size_t)e.entry]; break; }
+            if (!slot_of[g - g0]) return false;
+        }
+    }
+
+    // 2. 各组的词建前缀树，第 1 个字用前文末位的 logits，之后所有组按层合成批次
+    struct GroupTree { PrefixTree tree; std::vector<double> lp; int ctx_len; };
+    std::vector<GroupTree> trees;
+    trees.reserve(g1 - g0);
+    struct Pending { size_t g; int node; int seq; };
+    std::vector<Pending> frontier;
+    for (size_t g = g0; g < g1; g++) {
+        const ContextSlot & s = *slot_of[g - g0];
+        const int ctx_len = (int)groups[g].prefix->size();
+        const int max_chars = std::min(opt_.candidate_max_chars, n_ctx_train_ - ctx_len);
+        trees.push_back({PrefixTree(*groups[g].words, max_chars, true), {}, ctx_len});
+        auto & gt = trees.back();
+        const auto & nodes = gt.tree.nodes();
+        gt.lp.assign(nodes.size(), 0.0);
+        float m; double lse;
+        log_normalizer(s.logits.data(), n_vocab_, &m, &lse);
+        for (int ch : nodes[0].children) {
+            gt.lp[ch] = log_prob(s.logits.data(), nodes[ch].token, m, lse);
+            if (nodes[ch].children.empty()) continue;
+            int q = acquire_seq();
+            if (q < 0) return false;
+            llama_memory_seq_cp(mem, s.seq, q, -1, -1);
+            frontier.push_back({g - g0, ch, q});
+        }
+    }
+    auto t1 = std::chrono::steady_clock::now();
+    bool ok = true;
+    while (ok && !frontier.empty()) {
+        Batch batch((int)frontier.size());
+        for (auto & p : frontier) {
+            const auto & nd = trees[p.g].tree.nodes()[(size_t)p.node];
+            batch.add(nd.token, trees[p.g].ctx_len + nd.depth - 1, p.seq, true);
+        }
+        int rc = decode(ctx_, batch.b);
+        if (st) { st->decode_calls++; st->cand_tokens += (int)frontier.size(); }
+        if (rc != 0) { ok = false; break; }
+        std::vector<Pending> next;
+        for (size_t k = 0; k < frontier.size() && ok; k++) {
+            const Pending & p = frontier[k];
+            auto & gt = trees[p.g];
+            const auto & nodes = gt.tree.nodes();
+            const float * lg = llama_get_logits_ith(ctx_, (int)k);
+            if (!lg) { ok = false; break; }
+            float m; double lse;
+            log_normalizer(lg, n_vocab_, &m, &lse);
+            bool seq_taken = false;
+            for (int ch : nodes[(size_t)p.node].children) {
+                gt.lp[ch] = gt.lp[p.node] + log_prob(lg, nodes[ch].token, m, lse);
+                if (nodes[ch].children.empty()) continue;
+                if (!seq_taken) { next.push_back({p.g, ch, p.seq}); seq_taken = true; continue; }
+                int q = acquire_seq();
+                if (q < 0) { ok = false; break; }
+                llama_memory_seq_cp(mem, p.seq, q, -1, -1);
+                next.push_back({p.g, ch, q});
+            }
+            if (!seq_taken) release_seq(p.seq);
+        }
+        frontier.swap(next);
+    }
+    if (st) st->cand_ms += ms_since(t1);
+    if (!ok) return false;   // 用到的序列由调用方的 reset() 统一归还
+    for (size_t g = g0; g < g1; g++) {
+        const auto & gt = trees[g - g0];
+        const auto & nodes = gt.tree.nodes();
+        for (size_t i = 1; i < nodes.size(); i++)
+            for (int ci : nodes[i].ends_here) (*out)[g][(size_t)ci] = gt.lp[i];
+    }
     return true;
 }
 

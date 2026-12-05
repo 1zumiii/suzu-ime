@@ -29,7 +29,8 @@ namespace {
 constexpr double kRetryFailedLoadMs = 30000;   // 同一配置加载失败后，30 秒内不再重试（避免每次按键都去读盘）
 constexpr int kCandidateMaxChars = 32;   // 评分深度：候选最多打分的字数（ime-113：12 改 32，长句 Top-1 提高约 9 个百分点）
 constexpr int kNoContextMinChars = 6;   // 上文不足 2 个字时，最长候选至少这么多字才打分，上文只用开头标记（ime-116：短词没有上文时模型不如词频，整句仍有句内搭配可用）
-constexpr int kContextSlots = 2;               // 第一阶段与第二阶段的上文各占一条
+constexpr int kContextSlots = 2;
+constexpr int kLatticeWindowStep = 8;           // 词图前文窗口每次滑动的字数（见 run_lattice 的 make_prefix）               // 第一阶段与第二阶段的上文各占一条
 constexpr size_t kGenMaxWords = 4000;          // 生成时一次输入最多考虑的词（按词频取前面的），防止极端输入拖慢
 constexpr int kGenMinChars = 2, kGenMaxChars = 3;
 
@@ -1386,14 +1387,21 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
             vec.swap(kept);
         };
 
+        // 前文超出窗口时按 kLatticeWindowStep 个字一块往后滑：起点在一块之内不变，前文池里的 KV 才能接着用
+        // （模型是绝对位置编码，起点一变就要整段重算）。ime-125 抽样评测：与逐字滑动相比准确率持平
         auto make_prefix = [&](const TokenSeq & full) -> TokenSeq {
             if ((int)full.size() <= max_prefix) return full;
+            const int excess = (int)full.size() - max_prefix;
+            const int drop = (excess + kLatticeWindowStep - 1) / kLatticeWindowStep * kLatticeWindowStep;
             TokenSeq p;
             p.reserve((size_t)max_prefix);
             p.push_back(kBosToken);
-            p.insert(p.end(), full.end() - (max_prefix - 1), full.end());
+            p.insert(p.end(), full.begin() + 1 + drop, full.end());
             return p;
         };
+        // 共享 KV 存储时，每个位置所有束状态、所有边缺分的词合成一次 score_groups（前文走前文池，只解码新增的字）；
+        // 否则逐组调用 score
+        const bool grouped = model_->supports_groups();
 
         auto make_word_key = [](const TokenSeq & prefix, const TokenSeq & word) -> std::string {
             std::string key;
@@ -1428,64 +1436,101 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
                 }
             }
 
+            // 先查缓存，收集这个位置所有（束状态 × 边）缺分的词
+            struct Work {
+                const BeamState * st;
+                const LatticeSpan * span;
+                TokenSeq prefix;
+                std::vector<double> wscores;
+                std::vector<size_t> miss_idx;
+                std::vector<TokenSeq> miss_toks;
+                std::vector<std::string> miss_keys;
+            };
+            std::vector<Work> work;
             for (const auto & st : beams[pos]) {
                 const TokenSeq prefix = make_prefix(st.tokens);
                 for (const auto & span : job->lattice[pos]) {
                     if (span.words.empty()) continue;
-                    std::vector<double> wscores(span.words.size(), 0.0);
-                    std::vector<size_t> miss_idx;
-                    std::vector<TokenSeq> miss_toks;
-                    std::vector<std::string> miss_keys;
+                    Work w{&st, &span, prefix, std::vector<double>(span.words.size(), 0.0), {}, {}, {}};
                     for (size_t i = 0; i < span.words.size(); i++) {
                         if (span.words[i].english) continue;   // 英文边不进模型
                         std::string wk = make_word_key(prefix, span.words[i].tokens);
                         auto it = lattice_word_cache_.find(wk);
                         if (it != lattice_word_cache_.end()) {
-                            wscores[i] = it->second;
+                            w.wscores[i] = it->second;
                         } else {
-                            miss_idx.push_back(i);
-                            miss_toks.push_back(span.words[i].tokens);
-                            miss_keys.push_back(std::move(wk));
+                            w.miss_idx.push_back(i);
+                            w.miss_toks.push_back(span.words[i].tokens);
+                            w.miss_keys.push_back(std::move(wk));
                         }
                     }
-                    for (size_t off = 0; off < miss_toks.size(); off += (size_t)max_cands) {
-                        const size_t cnt = std::min<size_t>((size_t)max_cands, miss_toks.size() - off);
-                        std::vector<TokenSeq> batch(miss_toks.begin() + (long)off,
-                                                    miss_toks.begin() + (long)(off + cnt));
-                        std::vector<double> sc;
-                        DecodeStats dst;
-                        if (!model_->score(prefix, batch, &sc, &dst) || sc.size() != cnt) {
-                            failed = true;
-                            break;
-                        }
-                        total_st.cand_tokens += dst.cand_tokens;
-                        total_st.decode_calls += dst.decode_calls;
-                        for (size_t j = 0; j < cnt; j++) {
-                            wscores[miss_idx[off + j]] = sc[j];
-                            lattice_word_cache_[miss_keys[off + j]] = sc[j];
-                        }
-                    }
-                    if (failed) break;
-                    auto & dst_beam = beams[span.end];
-                    for (size_t i = 0; i < span.words.size(); i++) {
-                        const LatticeWord & w = span.words[i];
-                        BeamState nxt;
-                        nxt.tokens = st.tokens;
-                        if (!w.english) {
-                            nxt.tokens.insert(nxt.tokens.end(), w.tokens.begin(), w.tokens.end());
-                        } else if (job->ctx_mode == 0) {
-                            nxt.tokens.assign(1, kBosToken);
-                        } else if (job->ctx_mode == 2) {
-                            nxt.tokens.push_back(job->punct_token);
-                        } else if (job->ctx_mode == 3) {
-                            nxt.tokens.push_back(kUnkToken);
-                        }
-                        nxt.text = st.text + w.text;
-                        nxt.score = st.score + (w.english ? 0.0 : wscores[i]) + (double)w.prior;
-                        dst_beam.push_back(std::move(nxt));
-                    }
+                    work.push_back(std::move(w));
                 }
-                if (failed) break;
+            }
+            // 打分：每组至多 max_cands 个词
+            struct Piece { size_t w; size_t off; std::vector<TokenSeq> toks; };
+            std::vector<Piece> pieces;
+            for (size_t k = 0; k < work.size(); k++)
+                for (size_t off = 0; off < work[k].miss_toks.size(); off += (size_t)max_cands) {
+                    const size_t cnt = std::min<size_t>((size_t)max_cands, work[k].miss_toks.size() - off);
+                    pieces.push_back({k, off, std::vector<TokenSeq>(work[k].miss_toks.begin() + (long)off,
+                                                                    work[k].miss_toks.begin() + (long)(off + cnt))});
+                }
+            auto take = [&](const Piece & pc, const std::vector<double> & sc) {
+                Work & w = work[pc.w];
+                for (size_t j = 0; j < pc.toks.size(); j++) {
+                    w.wscores[w.miss_idx[pc.off + j]] = sc[j];
+                    lattice_word_cache_[w.miss_keys[pc.off + j]] = sc[j];
+                }
+            };
+            auto run_groups = [&](size_t a, size_t b) {
+                std::vector<SuzuModel::ScoreGroup> groups;
+                for (size_t k = a; k < b; k++) groups.push_back({&work[pieces[k].w].prefix, &pieces[k].toks});
+                std::vector<std::vector<double>> sc;
+                DecodeStats dst;
+                const bool good = model_->score_groups(groups, &sc, &dst);
+                total_st.cand_tokens += dst.cand_tokens + dst.ctx_tokens;
+                total_st.decode_calls += dst.decode_calls;
+                if (!good) return false;
+                for (size_t k = a; k < b; k++) take(pieces[k], sc[k - a]);
+                return true;
+            };
+            if (grouped) {
+                if (!pieces.empty() && !run_groups(0, pieces.size())) failed = true;
+            } else {
+                for (size_t k = 0; k < pieces.size() && !failed; k++) {
+                    std::vector<double> sc;
+                    DecodeStats dst;
+                    if (!model_->score(work[pieces[k].w].prefix, pieces[k].toks, &sc, &dst) || sc.size() != pieces[k].toks.size()) {
+                        failed = true;
+                        break;
+                    }
+                    total_st.cand_tokens += dst.cand_tokens;
+                    total_st.decode_calls += dst.decode_calls;
+                    take(pieces[k], sc);
+                }
+            }
+            if (failed) break;
+            for (const auto & w : work) {
+                const BeamState & st = *w.st;
+                auto & dst_beam = beams[w.span->end];
+                for (size_t i = 0; i < w.span->words.size(); i++) {
+                    const LatticeWord & lw = w.span->words[i];
+                    BeamState nxt;
+                    nxt.tokens = st.tokens;
+                    if (!lw.english) {
+                        nxt.tokens.insert(nxt.tokens.end(), lw.tokens.begin(), lw.tokens.end());
+                    } else if (job->ctx_mode == 0) {
+                        nxt.tokens.assign(1, kBosToken);
+                    } else if (job->ctx_mode == 2) {
+                        nxt.tokens.push_back(job->punct_token);
+                    } else if (job->ctx_mode == 3) {
+                        nxt.tokens.push_back(kUnkToken);
+                    }
+                    nxt.text = st.text + lw.text;
+                    nxt.score = st.score + (lw.english ? 0.0 : w.wscores[i]) + (double)lw.prior;
+                    dst_beam.push_back(std::move(nxt));
+                }
             }
         }
 

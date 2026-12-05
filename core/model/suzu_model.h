@@ -98,6 +98,17 @@ public:
     bool score_generate(const TokenSeq & ctx, const std::vector<TokenSeq> & cands, const std::vector<TokenSeq> & words,
                         int beam, std::vector<double> * score_out, std::vector<double> * gen_out, DecodeStats * st);
 
+    // 词图整句：多组“前文 + 词”一起打分。各组前文放进前文池（与上文槽分开，最近用过的若干条），新前文从池里或上文槽里
+    // 公共前缀最长的一条复制 KV（共享存储下只是打标记），只解码多出来的字；所有前文的新增字合成一次解码，
+    // 所有组的词再按层合成批次。out[g][i] 为组 g 的词 i 的对数概率和，口径与 score 相同（批次组成不同，浮点可能有细微差别）。
+    // 要求共享 KV 存储；失败返回 false（缓存会被清空，下次自愈）
+    struct ScoreGroup {
+        const TokenSeq * prefix;
+        const std::vector<TokenSeq> * words;
+    };
+    bool supports_groups() const { return opt_.kv_unified && !pool_seqs_.empty(); }
+    bool score_groups(const std::vector<ScoreGroup> & groups, std::vector<std::vector<double>> * out, DecodeStats * st);
+
     // 丢弃全部缓存的上文
     void reset();
 
@@ -118,8 +129,17 @@ private:
     };
 
     int ensure_context(const TokenSeq & ctx, DecodeStats * st);   // 返回槽位下标，失败 -1
+    bool score_groups_chunk(const std::vector<ScoreGroup> & groups, size_t g0, size_t g1,
+                            std::vector<std::vector<double>> * out, DecodeStats * st);
+
+    // 词图前文池：每条占一个固定序列
+    static constexpr int kPrefixPool = 16;
+    static constexpr size_t kPrefixPerChunk = 4;   // 一轮至多解析几条前文（连同它们的来源不超过池的一半）
+    std::vector<ContextSlot> pool_seqs_;
     // 候选用的序列数：打分至多 max_candidates 条同时存活，生成换层时父子两层至多 2 × 束宽条；共用一次解码时两者相加
-    int seq_pool() const { return std::max(2, opt_.max_candidates) + 2 * opt_.gen_beam; }
+    // 词图整句另加 kLatticeSeqs 条：一组至多 max_candidates 个词，每个词至多 8 字，按层展开时同时存活的序列不超过 16 × 7
+    static constexpr int kLatticeSeqs = 112;
+    int seq_pool() const { return std::max(2, opt_.max_candidates) + 2 * opt_.gen_beam + kLatticeSeqs; }
     int acquire_seq();
     void release_seq(int seq);
 
