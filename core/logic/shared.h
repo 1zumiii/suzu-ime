@@ -79,6 +79,9 @@ struct RerankState {
     std::optional<std::string> skip;
     struct Top { std::string input, text; bool full = false; };
     std::optional<Top> top, prev;
+    // 本次输入各候选的模型分（重排时算的，与混输词图同一模型、同一上文），小写混输拿中文首选的分当基线
+    std::string score_input;
+    std::unordered_map<std::string, double> scores;
 };
 
 // 一个 Rime 会话（输入框）的状态，由同一会话的处理器、上文接入层与过滤器共用

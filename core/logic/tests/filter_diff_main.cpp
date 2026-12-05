@@ -60,6 +60,10 @@ int main() {
     t::FakeHost host;
     host.ud = "/nonexistent/suzu-filter-diff";
     host.cfg.v["translator/dictionary"] = "suzu";
+    // 旧 Lua 版没有新基线，门槛也是旧值，对拍时按旧行为配置
+    host.cfg.v["llm_rerank/mixed_lower_base"] = "false";
+    host.cfg.v["llm_rerank/mixed_lower_show"] = "5";
+    host.cfg.v["llm_rerank/mixed_lower_first"] = "10.5";
     t::FakeBackend ai;
     ai.score_of = hscore;
     auto st = std::make_unique<SessionState>();

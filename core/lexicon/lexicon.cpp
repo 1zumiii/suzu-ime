@@ -882,38 +882,15 @@ Lattice Lexicon::build_mixed_lattice(const std::string & input, int max_homophon
         }
     }
     if (opt.lower && (any_upper || !pinyin_with_tail(clean))) {
-        // 小写英文两侧的拼音须是全拼（末尾音节可未打完）：可由全拼音节、词典里的小写英文和含大写的段拼成。
-        // 否则漏打一个字母的拼音（dianzhondian）会被拆成简拼加英文（点 z hon 点）
-        auto lower_word = [&](size_t u, size_t v) {
-            if (v - u < (size_t)std::max(1, opt.lower_min_len) || v - u > kEnglishMaxLen) return false;
-            const std::string sub = clean.substr(u, v - u);
-            return en_.count(sub) && !full_pinyin(sub);
-        };
-        auto piece = [&](size_t u, size_t v, bool tail) {
-            if (crosses_break(u, v)) return false;
-            for (size_t k = u; k < v; k++) if (upper[k]) return v - u <= kEnglishMaxLen;
-            const std::string sub = clean.substr(u, v - u);
-            return full_pinyin(sub) || (tail && pinyin_with_tail(sub)) || lower_word(u, v);
-        };
-        std::vector<char> reach(N + 1, 0), back(N + 1, 0);
-        reach[0] = 1;
         for (size_t u = 0; u < N; u++) {
-            if (!reach[u]) continue;
-            for (size_t v = u + 1; v <= N; v++) if (!reach[v] && piece(u, v, false)) reach[v] = 1;
-        }
-        back[N] = 1;
-        for (size_t v = N; v-- > 0;) {
-            for (size_t w = v + 1; w <= N && !back[v]; w++) if (back[w] && piece(v, w, w == N)) back[v] = 1;
-        }
-        for (size_t u = 0; u < N; u++) {
-            if (upper[u] || !reach[u]) continue;
+            if (upper[u]) continue;
             for (size_t len = (size_t)std::max(1, opt.lower_min_len); len <= kEnglishMaxLen && u + len <= N; len++) {
                 const size_t v = u + len;
                 if (crosses_break(u, v)) break;
                 if (upper[v - 1]) break;   // 全小写的词；含大写的已由上面处理
                 const std::string sub = clean.substr(u, len);
                 auto it = en_.find(sub);
-                if (it == en_.end() || full_pinyin(sub) || !back[v]) continue;
+                if (it == en_.end() || full_pinyin(sub)) continue;
                 LatticeWord w;
                 w.text = sub;
                 w.english = true;

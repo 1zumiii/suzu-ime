@@ -802,7 +802,17 @@ struct RerankFilter::Impl {
         if (lower_only) {
             if (!has_alpha(best.w)) return std::nullopt;
             text = mixed_spaces(best.w);
-            margin = r.plain ? best.s - *r.plain : kInf;
+            // 基线：词图的纯中文路径认不出 Rime 能容错的拼写（zhon），这时用实际展示的中文首选的模型分
+            std::optional<double> base = r.plain;
+            if (cfg.mixed_lower_base && st.rerank && st.rerank->score_input == input) {
+                for (const auto & c : all) {
+                    if (c.end != input.size() || has_alpha(c.text)) continue;
+                    auto it = st.rerank->scores.find(c.text);
+                    if (it != st.rerank->scores.end() && (!base || it->second > *base)) base = it->second;
+                    break;
+                }
+            }
+            margin = base ? best.s - *base : kInf;
             if (margin == kInf) pos = 2;
             else if (margin >= cfg.mixed_lower_first) pos = 1;
             else if (margin >= cfg.mixed_lower_show) pos = 2;
@@ -1068,6 +1078,9 @@ struct RerankFilter::Impl {
             add_spliced(feats, all, n, has_model, input, context, an->first, an->second);
             for (auto & x : feats) if (x.t.compare(0, an->first.size(), an->first) == 0) x.f.stk = true;
         }
+        rs.score_input = input;
+        rs.scores.clear();
+        for (const auto & x : feats) if (x.f.s) rs.scores[x.t] = *x.f.s;
         std::vector<Feat> fv;
         for (size_t i = 0; i < feats.size(); i++) { fv.push_back(feats[i].f); fv.back().id = static_cast<int>(i); }
         std::vector<int> sorted = unified_order(fv, p, lam).idx;

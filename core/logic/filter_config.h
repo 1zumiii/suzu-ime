@@ -32,8 +32,9 @@ struct FilterConfig {
     double mixed_margin = 0;
     MixedOptions mixed_opts;
     bool mixed_lower = true;
-    double mixed_lower_show = 5;
-    double mixed_lower_first = 10.5;
+    double mixed_lower_show = 1;
+    double mixed_lower_first = 8;
+    bool mixed_lower_base = true;   // 小写混输的基线取 max(词图纯中文分, 中文首选的模型分)
     bool mixed_debug = false;
     int lattice_abbrev = 0;
     int long_sentence_chars = 6;

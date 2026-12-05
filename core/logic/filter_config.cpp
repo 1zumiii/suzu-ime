@@ -54,6 +54,7 @@ FilterConfig FilterConfig::load(const ConfigReader & sc) {
     if (auto v = sc.get_double("llm_rerank/mixed_lower_show")) c.mixed_lower_show = *v;
     if (auto v = sc.get_double("llm_rerank/mixed_lower_first")) c.mixed_lower_first = *v;
     if (auto v = sc.get_bool("llm_rerank/mixed_debug")) c.mixed_debug = *v;
+    if (auto v = sc.get_bool("llm_rerank/mixed_lower_base")) c.mixed_lower_base = *v;
     if (auto v = sc.get_double("llm_rerank/mixed_lower_extra")) c.mixed_opts.lower_extra = *v;
     if (auto v = sc.get_int("llm_rerank/mixed_ctx_mode")) c.mixed_opts.ctx_mode = *v;
     for (const auto & k : UnifiedParams::names()) {
