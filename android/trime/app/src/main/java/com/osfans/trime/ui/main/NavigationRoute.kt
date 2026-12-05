@@ -18,6 +18,7 @@ import com.osfans.trime.ui.main.settings.ProfileSettingsFragment
 import com.osfans.trime.suzu.dict.DictPackFragment
 import com.osfans.trime.suzu.settings.EmojiCustomFragment
 import com.osfans.trime.suzu.settings.ModelFragment
+import com.osfans.trime.suzu.settings.RankSettingsFragment
 import com.osfans.trime.suzu.settings.SuzuFeatureFragment
 import com.osfans.trime.ui.main.settings.userdict.UserDictionaryFragment
 import kotlinx.parcelize.Parcelize
@@ -46,6 +47,9 @@ sealed class NavigationRoute : Parcelable {
 
     @Serializable
     data object Features : NavigationRoute()
+
+    @Serializable
+    data object Ranking : NavigationRoute()
 
     @Serializable
     data object General : NavigationRoute()
@@ -94,6 +98,9 @@ sealed class NavigationRoute : Parcelable {
 
             fragment<SuzuFeatureFragment, Features> {
                 label = ctx.getString(R.string.suzu_features)
+            }
+            fragment<RankSettingsFragment, Ranking> {
+                label = ctx.getString(R.string.suzu_ranking)
             }
             fragment<GeneralSettingsFragment, General> {
                 label = ctx.getString(R.string.general)

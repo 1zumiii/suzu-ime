@@ -1,0 +1,46 @@
+// SPDX-FileCopyrightText: 2026 1zumiii
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package com.osfans.trime.suzu.settings
+
+import com.osfans.trime.suzu.settings.RankSettings.Field
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.file.Files
+
+class RankSettingsTest {
+    private val dir = Files.createTempDirectory("rank").toFile()
+
+    @Test
+    fun `defaults apply without a file`() {
+        val v = RankSettings.load(dir)
+        assertEquals(1.5, RankSettings.value(Field.Stick, v), 0.0)
+        assertEquals(2.0, RankSettings.value(Field.LongKeep, v), 0.0)
+    }
+
+    @Test
+    fun `save writes only changed values and round-trips`() {
+        RankSettings.save(mapOf(Field.Stick to 0.8, Field.LongKeep to 2.0), dir)
+        val text = dir.resolve(RankSettings.FILE).readText()
+        assertTrue(text.contains("patch:\n  llm_rerank/unified/stick: 0.8\n"))
+        assertFalse(text.contains("long_sentence_keep"))
+        assertEquals(0.8, RankSettings.load(dir)[Field.Stick]!!, 1e-9)
+        RankSettings.save(mapOf(Field.Stick to 1.5), dir)
+        assertFalse(dir.resolve(RankSettings.FILE).exists())
+    }
+
+    @Test
+    fun `parse checks range and integer fields`() {
+        assertEquals(0.0, RankSettings.parse(Field.Stick, "0")!!, 0.0)
+        assertNull(RankSettings.parse(Field.Stick, "6"))
+        assertNull(RankSettings.parse(Field.LongKeep, "1.5"))
+        assertEquals(3.0, RankSettings.parse(Field.LongKeep, " 3 ")!!, 0.0)
+        assertNull(RankSettings.parse(Field.LongKeep, "abc"))
+        assertEquals("3", RankSettings.format(Field.LongKeep, 3.0))
+        assertEquals("1.5", RankSettings.format(Field.Stick, 1.5))
+    }
+}
