@@ -3,6 +3,7 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#include <psapi.h>
 
 #include <atomic>
 #include <chrono>
@@ -12,6 +13,7 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_set>
 #include <vector>
@@ -752,6 +754,33 @@ int RunServerMain(int argc, wchar_t** argv) {
     }
   }
 
+  // Upgrade watcher. When the installer replaces SuzuServer.exe while this
+  // process runs, Windows Installer renames the running image into
+  // \Config.Msi\*.rbf. Keeping it alive would leave the old version serving
+  // input (and holding the pipes, so the new server exits at once) until the
+  // next reboot. Exit instead; the next keystroke makes the TIP start the
+  // freshly installed server.
+  std::thread upgrade_watcher([stop_watcher_quit]() {
+    for (;;) {
+      if (stop_watcher_quit == nullptr ||
+          WaitForSingleObject(stop_watcher_quit, 2000) != WAIT_TIMEOUT) {
+        return;
+      }
+      wchar_t mapped[MAX_PATH * 2]{};
+      const DWORD n = K32GetMappedFileNameW(
+          GetCurrentProcess(), reinterpret_cast<LPVOID>(&RequestStopAll),
+          mapped, static_cast<DWORD>(std::size(mapped)));
+      if (n > 0 && std::wstring_view(mapped, n).find(L"\\Config.Msi\\") !=
+                       std::wstring_view::npos) {
+        std::fprintf(stderr,
+                     "[suzu_server] stage=exit reason=image_replaced_by_installer\n");
+        std::fflush(stderr);
+        RequestStopAll();
+        return;
+      }
+    }
+  });
+
   std::atomic<int> ready_count{0};
   auto on_endpoint_ready = [&]() {
     if (ready_count.fetch_add(1, std::memory_order_acq_rel) + 1 == 2) {
@@ -842,6 +871,9 @@ int RunServerMain(int argc, wchar_t** argv) {
   }
   if (stop_watcher.joinable()) {
     stop_watcher.join();
+  }
+  if (upgrade_watcher.joinable()) {
+    upgrade_watcher.join();
   }
   if (ext_stop_ev != nullptr) {
     CloseHandle(ext_stop_ev);

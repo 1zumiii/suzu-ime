@@ -13,6 +13,7 @@ internal sealed class FakeSettingsService : ISettingsService
     public AppearanceSettings? Appearance { get; set; }
     public (bool Ok, string? Error) AppearanceSaveResult { get; set; } = (true, null);
     public AppearanceSettings? SavedAppearance { get; private set; }
+    public int AppearanceSaveCount { get; private set; }
     public (List<SettingFieldMeta>, Dictionary<string, JsonElement>) Settings { get; set; } = (new(), new());
     public SaveResult SettingsSaveResult { get; set; } = new(true, null, new());
     public Dictionary<string, object?>? SavedChanges { get; private set; }
@@ -32,6 +33,7 @@ internal sealed class FakeSettingsService : ISettingsService
     public Task<(bool Ok, string? Error)> SaveAppearanceAsync(AppearanceSettings settings)
     {
         SavedAppearance = settings;
+        AppearanceSaveCount++;
         return Task.FromResult(AppearanceSaveResult);
     }
 

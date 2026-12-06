@@ -18,7 +18,7 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <FontIcon Glyph="&#xE765;" FontSize="15" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                <Image Source="ms-appx:///Assets/suzu.png" Width="16" Height="16" AutomationProperties.AccessibilityView="Raw" />
                 <TextBlock Text="Suzu 输入法设置" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
             </StackPanel>
             <Border
@@ -60,14 +60,14 @@
                         <FontIcon Glyph="&#xE945;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavModels" Content="模型管理" Tag="models">
+                <NavigationViewItem x:Name="NavModels" Content="模型" Tag="models">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE950;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
 
                 <NavigationViewItemHeader Content="维护" />
-                <NavigationViewItem x:Name="NavMigration" Content="从小狼毫迁移" Tag="migration">
+                <NavigationViewItem x:Name="NavMigration" Content="迁移" Tag="migration">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE8B5;" />
                     </NavigationViewItem.Icon>
@@ -80,7 +80,14 @@
             </NavigationView.MenuItems>
 
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel MaxWidth="860" HorizontalAlignment="Stretch" Padding="32,20,32,40" Spacing="12">
+                <!-- 左对齐、固定最大宽度，与 Windows 11 设置一致。之前居中的 StackPanel
+                     会被某些页面里偏宽的子元素撑偏，整列内容向右溢出窗口。 -->
+                <Grid MaxWidth="1000" HorizontalAlignment="Stretch" Padding="36,20,36,40" RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
                     <Grid Margin="0,0,0,4">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -100,19 +107,20 @@
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                             <ProgressRing Width="22" Height="22" IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsBusy), Mode=OneWay}" />
-                            <Button Content="刷新" Command="{x:Bind ViewModel.RefreshCommand}" ToolTipService.ToolTip="重新从 SuzuServer 同步状态与配置" />
+                            <Button Content="刷新" Command="{x:Bind ViewModel.RefreshCommand}" ToolTipService.ToolTip="重新读取设置和服务状态" />
                         </StackPanel>
                     </Grid>
 
                     <InfoBar
+                        Grid.Row="1"
                         IsOpen="{x:Bind ViewModel.IsFeedbackOpen, Mode=TwoWay}"
                         IsClosable="True"
                         Severity="{x:Bind ui:UiConverters.ToInfoBarSeverity(ViewModel.FeedbackSeverity), Mode=OneWay}"
                         Title="{x:Bind ViewModel.FeedbackTitle, Mode=OneWay}"
                         Message="{x:Bind ViewModel.FeedbackMessage, Mode=OneWay}" />
 
-                    <Frame x:Name="ContentFrame" />
-                </StackPanel>
+                    <Frame x:Name="ContentFrame" Grid.Row="2" />
+                </Grid>
             </ScrollViewer>
         </NavigationView>
     </Grid>

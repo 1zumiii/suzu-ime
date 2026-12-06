@@ -8,6 +8,7 @@ add_executable(SuzuServer WIN32
   src/server_locks.cpp
   src/tray_icon.cpp
   src/main.cpp
+  src/SuzuServer.rc
   ../../input-core/src/util/json_lite.cpp
 )
 

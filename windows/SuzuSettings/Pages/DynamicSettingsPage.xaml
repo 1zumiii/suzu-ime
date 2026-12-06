@@ -32,8 +32,8 @@
                                 MinWidth="0"
                                 HorizontalAlignment="Right"
                                 IsOn="{x:Bind IsOn, Mode=TwoWay}"
-                                OnContent="开启"
-                                OffContent="关闭"
+                                OnContent=""
+                                OffContent=""
                                 VerticalAlignment="Center"
                                 AutomationProperties.Name="{x:Bind Label}" />
                         </Grid>
@@ -121,8 +121,8 @@
                         MinWidth="0"
                         HorizontalAlignment="Right"
                         IsOn="{x:Bind ViewModel.AiEnabled, Mode=TwoWay}"
-                        OnContent="开启"
-                        OffContent="关闭" />
+                        OnContent=""
+                        OffContent="" />
                 </StackPanel>
             </Grid>
         </Border>

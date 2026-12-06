@@ -21,30 +21,40 @@ public sealed partial class ModelItemViewModel : ObservableObject
 
     public string Title => Item.Title;
 
-    public string Description =>
-        $"标识：{Item.Id}  ·  文件：{Item.File}  ·  体积：{Item.SizeBytes / (1024.0 * 1024.0):F1} MB";
+    public string SizeText => $"{Item.SizeBytes / (1024.0 * 1024.0):F1} MB";
+
+    /// <summary>名称下面的一行：大小 · 状态。</summary>
+    public string Detail => IsDownloading
+        ? $"{SizeText} · 正在下载 {(int)Math.Round(DownloadProgress * 100)}%"
+        : $"{SizeText} · {StatusText}";
 
     public bool IsActive => Item.Active;
 
-    public string StatusText => Item.Active ? "使用中" : (Item.Installed ? "已安装" : "未安装");
+    public string StatusText => Item.Active ? "正在使用" : (Item.Installed ? "已在本机" : "未下载");
 
-    public string DownloadButtonText => IsDownloading
-        ? $"下载中 {(int)Math.Round(DownloadProgress * 100)}%"
-        : (Item.Installed ? "重新下载" : "在线下载并安装");
+    public bool HasRepo => !string.IsNullOrWhiteSpace(Item.Repo);
 
-    public string InstallButtonText => Item.Installed ? "本地重新安装" : "从本地文件安装";
-
-    public bool CanDownload => !IsDownloading && !string.IsNullOrWhiteSpace(Item.Repo);
+    public bool CanDownload => !IsDownloading && HasRepo;
 
     public bool CanActivate => Item.Installed && !Item.Active;
 
+    /// <summary>右侧主按钮：已在本机显示“使用”，没下载显示“下载”。正在使用时不显示按钮。</summary>
+    public bool ShowUseButton => CanActivate && !IsDownloading;
+
+    public bool ShowDownloadButton => !Item.Installed && CanDownload;
+
+    /// <summary>“⋯”菜单里的“重新下载”，只给已在本机的模型。</summary>
+    public bool ShowRedownload => Item.Installed && HasRepo;
+
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(DownloadButtonText))]
+    [NotifyPropertyChangedFor(nameof(Detail))]
     [NotifyPropertyChangedFor(nameof(CanDownload))]
+    [NotifyPropertyChangedFor(nameof(ShowUseButton))]
+    [NotifyPropertyChangedFor(nameof(ShowDownloadButton))]
     private bool _isDownloading;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(DownloadButtonText))]
+    [NotifyPropertyChangedFor(nameof(Detail))]
     private double _downloadProgress;
 
     public double DownloadPercent => DownloadProgress * 100.0;
@@ -68,7 +78,7 @@ public sealed partial class ModelItemViewModel : ObservableObject
 
 public sealed partial class ModelsViewModel : PageViewModelBase
 {
-    public const string CatalogUnavailableMessage = "暂未读取到模型名录（请确认安装目录 share/models.json 存在且服务已就绪）。";
+    public const string CatalogUnavailableMessage = "没有读到模型列表。确认输入法服务在运行，然后点“刷新”。";
 
     private readonly ISettingsService _service;
     private readonly IPickerService _pickers;
@@ -98,36 +108,38 @@ public sealed partial class ModelsViewModel : PageViewModelBase
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(GrammarStatusText))]
-    [NotifyPropertyChangedFor(nameof(GrammarDescription))]
-    [NotifyPropertyChangedFor(nameof(GrammarDownloadButtonText))]
+    [NotifyPropertyChangedFor(nameof(GrammarDetail))]
+    [NotifyPropertyChangedFor(nameof(ShowGrammarDownloadButton))]
     private bool _grammarInstalled;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(GrammarDescription))]
+    [NotifyPropertyChangedFor(nameof(GrammarDetail))]
     private long _grammarSizeBytes;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(GrammarDownloadButtonText))]
+    [NotifyPropertyChangedFor(nameof(GrammarDetail))]
+    [NotifyPropertyChangedFor(nameof(ShowGrammarDownloadButton))]
     [NotifyCanExecuteChangedFor(nameof(DownloadGrammarCommand))]
     [NotifyCanExecuteChangedFor(nameof(ImportGrammarCommand))]
     private bool _isGrammarDownloading;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(GrammarDownloadButtonText))]
+    [NotifyPropertyChangedFor(nameof(GrammarDetail))]
     [NotifyPropertyChangedFor(nameof(GrammarDownloadPercent))]
     private double _grammarDownloadProgress;
 
     public double GrammarDownloadPercent => GrammarDownloadProgress * 100.0;
 
-    public string GrammarStatusText => GrammarInstalled ? "已安装" : "未安装";
+    public string GrammarStatusText => GrammarInstalled ? "已安装" : "未下载";
 
-    public string GrammarDescription => GrammarInstalled
-        ? $"文件：wanxiang-lts-zh-hans.gram  ·  已安装（{GrammarSizeBytes / (1024.0 * 1024.0):F1} MB）"
-        : "文件：wanxiang-lts-zh-hans.gram  ·  约 380 MB（来自 GitHub Releases，用于长句语法与上下文联想）";
+    /// <summary>名称下面的一行：大小 · 状态。</summary>
+    public string GrammarDetail => IsGrammarDownloading
+        ? $"正在下载 {(int)Math.Round(GrammarDownloadPercent)}%"
+        : GrammarInstalled
+            ? $"{GrammarSizeBytes / (1024.0 * 1024.0):F1} MB · 已安装"
+            : "约 380 MB · 未下载";
 
-    public string GrammarDownloadButtonText => IsGrammarDownloading
-        ? $"下载中 {(int)Math.Round(GrammarDownloadPercent)}%"
-        : (GrammarInstalled ? "重新下载" : "从 GitHub 下载");
+    public bool ShowGrammarDownloadButton => !GrammarInstalled && !IsGrammarDownloading;
 
     protected override Task OnActivateAsync(CancellationToken cancellationToken)
     {
@@ -190,7 +202,7 @@ public sealed partial class ModelsViewModel : PageViewModelBase
         {
             if (_downloader == null)
             {
-                Feedback.Show(FeedbackSeverity.Warning, "下载服务未就绪", "当前环境未配置在线下载器，请使用本地文件安装。");
+                Feedback.Show(FeedbackSeverity.Warning, "无法下载", "这个版本不支持在线下载，请用“从文件导入”。");
                 return;
             }
 
@@ -208,14 +220,14 @@ public sealed partial class ModelsViewModel : PageViewModelBase
                     {
                         Feedback.Show(
                             FeedbackSeverity.Success,
-                            $"模型 {card.Item.Title} 下载并安装成功",
-                            "已通过 SHA-256 完整性校验并原子写入本地模型目录。");
+                            $"{card.Item.Title} 已下载",
+                            card.Item.Active ? "已经在使用这个模型。" : "点“使用”切换到这个模型。");
                         card.IsDownloading = false;
                         await ReloadAsync(CancellationToken.None);
                     }
                     else
                     {
-                        Feedback.Show(FeedbackSeverity.Error, $"模型 {card.Item.Title} 校验未通过", error ?? "未知错误");
+                        Feedback.Show(FeedbackSeverity.Error, $"{card.Item.Title} 没有装上", error ?? "未知错误");
                     }
                 }
             }
@@ -240,12 +252,12 @@ public sealed partial class ModelsViewModel : PageViewModelBase
                 var (ok, error) = await _service.InstallStagedModelAsync(item.Id, path);
                 if (ok)
                 {
-                    Feedback.Show(FeedbackSeverity.Success, $"模型 {item.Title} 安装成功", "已通过 SHA-256 完整性校验并原子写入本地模型目录。");
+                    Feedback.Show(FeedbackSeverity.Success, $"{item.Title} 已导入", "文件已通过完整性检查。");
                     await ReloadAsync(_activeToken);
                 }
                 else
                 {
-                    Feedback.Show(FeedbackSeverity.Error, $"模型 {item.Title} 校验未通过", error ?? "未知错误");
+                    Feedback.Show(FeedbackSeverity.Error, $"{item.Title} 没有装上", error ?? "未知错误");
                 }
             }
         });
@@ -256,12 +268,14 @@ public sealed partial class ModelsViewModel : PageViewModelBase
             var (ok, error) = await _service.ActivateModelAsync(item.Id);
             if (ok)
             {
-                Feedback.Show(FeedbackSeverity.Success, $"已切换至 {item.Title}", "建议点击重新部署使新模型立即生效。");
+                // 服务端切换模型只改配置，重新部署后才加载新模型，这里替用户做掉。
+                await _service.TriggerDeployAsync();
+                Feedback.Show(FeedbackSeverity.Success, $"已切换到 {item.Title}", "正在重新部署，几秒后生效。");
                 await ReloadAsync(_activeToken);
             }
             else
             {
-                Feedback.Show(FeedbackSeverity.Error, "切换模型失败", error ?? "未知错误");
+                Feedback.Show(FeedbackSeverity.Error, "没能切换模型", error ?? "未知错误");
             }
         });
 
@@ -273,7 +287,7 @@ public sealed partial class ModelsViewModel : PageViewModelBase
         {
             if (_downloader == null)
             {
-                Feedback.Show(FeedbackSeverity.Warning, "下载服务未就绪", "当前环境未配置在线下载器，请使用本地文件导入。");
+                Feedback.Show(FeedbackSeverity.Warning, "无法下载", "这个版本不支持在线下载，请用“从文件导入”。");
                 return;
             }
 
@@ -291,8 +305,8 @@ public sealed partial class ModelsViewModel : PageViewModelBase
                     await _service.TriggerDeployAsync();
                     Feedback.Show(
                         FeedbackSeverity.Success,
-                        "万象语法模型已就绪",
-                        "已下载并写入本地 Rime 目录，正在自动重新部署生效。");
+                        "语法模型已下载",
+                        "正在重新部署，几秒后生效。");
                 }
             }
             catch (OperationCanceledException)
@@ -311,7 +325,7 @@ public sealed partial class ModelsViewModel : PageViewModelBase
         {
             if (_downloader == null)
             {
-                Feedback.Show(FeedbackSeverity.Warning, "导入服务未就绪", "当前环境未配置文件导入器。");
+                Feedback.Show(FeedbackSeverity.Warning, "无法导入", "这个版本不支持导入语法模型。");
                 return;
             }
 
@@ -326,8 +340,8 @@ public sealed partial class ModelsViewModel : PageViewModelBase
                 await _service.TriggerDeployAsync();
                 Feedback.Show(
                     FeedbackSeverity.Success,
-                    "万象语法模型导入成功",
-                    "已复制到本地 Rime 目录并触发重新部署。");
+                    "语法模型已导入",
+                    "正在重新部署，几秒后生效。");
             }
         });
 }

@@ -63,35 +63,51 @@ public class AppearanceViewModelTests
     }
 
     [Fact]
-    public async Task Save_sends_validated_payload_and_reports_success()
+    public async Task Changes_after_load_are_saved_once_after_debounce()
     {
+        _service.Appearance = new AppearanceSettings("horizontal", 16, 5, true, "system");
         AppearanceViewModel vm = Create();
+        vm.SaveDelay = TimeSpan.FromMilliseconds(20);
+        await vm.ActivateAsync(CancellationToken.None);
+
         vm.LayoutIndex = 1;
         vm.ThemeIndex = 1;
         vm.FontSize = 18.7;
         vm.PageSizeInput = 42;
+        await vm.PendingSave;
 
-        await vm.SaveCommand.ExecuteAsync(null);
-
+        Assert.Equal(1, _service.AppearanceSaveCount);
         Assert.Equal(new AppearanceSettings("vertical", 18, 9, true, "light"), _service.SavedAppearance);
-        Assert.Equal(FeedbackSeverity.Success, _feedback.Last.Severity);
-        Assert.Equal("外观设置已保存", _feedback.Last.Title);
-        Assert.Equal(0, _busy.Active);
-        Assert.Equal(1, _busy.Begun);
+        Assert.Empty(_feedback.Items);
+    }
+
+    [Fact]
+    public async Task Nothing_is_saved_before_server_values_are_loaded()
+    {
+        AppearanceViewModel vm = Create();
+        vm.SaveDelay = TimeSpan.Zero;
+
+        vm.FontSize = 20;
+        await vm.PendingSave;
+
+        Assert.Equal(0, _service.AppearanceSaveCount);
     }
 
     [Fact]
     public async Task Save_failure_becomes_error_feedback()
     {
+        _service.Appearance = new AppearanceSettings("horizontal", 16, 5, true, "system");
         _service.AppearanceSaveResult = (false, "bad layout");
         AppearanceViewModel vm = Create();
+        vm.SaveDelay = TimeSpan.Zero;
+        await vm.ActivateAsync(CancellationToken.None);
 
-        await vm.SaveCommand.ExecuteAsync(null);
+        vm.FontSize = 20;
+        await vm.PendingSave;
 
         Assert.Equal(FeedbackSeverity.Error, _feedback.Last.Severity);
-        Assert.Equal("保存外观失败", _feedback.Last.Title);
+        Assert.Equal("外观没有保存", _feedback.Last.Title);
         Assert.Equal("bad layout", _feedback.Last.Message);
-        Assert.Equal(0, _busy.Active);
     }
 
     [Fact]
@@ -131,14 +147,14 @@ public class MigrationViewModelTests
 
         Assert.True(vm.IsPreviewVisible);
         Assert.True(vm.CanStartMigration);
-        Assert.Contains("共发现 3 个用户词频快照文件（约 2.0 KB），其中 1 个", vm.PreviewSummary);
-        Assert.Equal("扫描完成", _feedback.Last.Title);
+        Assert.Contains("找到 3 个词库（约 2.0 KB），其中 1 个", vm.PreviewSummary);
+        Assert.Equal("查找完成", _feedback.Last.Title);
 
         await vm.ExecuteCommand.ExecuteAsync(null);
 
         Assert.Equal((@"C:\Rime", true), _service.ExecutedWith);
         Assert.Equal(FeedbackSeverity.Success, _feedback.Last.Severity);
-        Assert.Contains("已安全复制 2 个快照文件，去重跳过 1 个文件", _feedback.Last.Message);
+        Assert.Contains("已导入 2 个词库，跳过 1 个", _feedback.Last.Message);
         Assert.Equal(0, _busy.Active);
     }
 
@@ -152,7 +168,7 @@ public class MigrationViewModelTests
 
         Assert.True(vm.IsPreviewVisible);
         Assert.False(vm.CanStartMigration);
-        Assert.Contains("检测到 2 个正在使用的 .userdb 词库目录", vm.PreviewSummary);
+        Assert.Contains("小狼毫有 2 个词库还没有导出", vm.PreviewSummary);
         Assert.Equal(FeedbackSeverity.Warning, _feedback.Last.Severity);
     }
 
@@ -165,7 +181,7 @@ public class MigrationViewModelTests
         await vm.PreviewCommand.ExecuteAsync(null);
 
         Assert.False(vm.CanStartMigration);
-        Assert.Equal("该目录下未发现可导入的 *.userdb.txt 快照。", _feedback.Last.Message);
+        Assert.Equal("这个文件夹里没有可导入的词库。", _feedback.Last.Message);
     }
 
     [Fact]
@@ -178,7 +194,7 @@ public class MigrationViewModelTests
         await vm.PreviewCommand.ExecuteAsync(null);
 
         Assert.False(vm.IsPreviewVisible);
-        Assert.Equal("未扫描到可迁移目录", _feedback.Last.Title);
+        Assert.Equal("没有找到小狼毫数据", _feedback.Last.Title);
     }
 
     [Fact]
@@ -189,7 +205,7 @@ public class MigrationViewModelTests
 
         await vm.PreviewCommand.ExecuteAsync(null);
 
-        Assert.Equal("请先选择源目录", _feedback.Last.Title);
+        Assert.Equal("请先选择文件夹", _feedback.Last.Title);
         Assert.Equal(0, _busy.Begun);
     }
 
@@ -214,7 +230,7 @@ public class MigrationViewModelTests
 
         await vm.ExecuteCommand.ExecuteAsync(null);
 
-        Assert.Equal("迁移未完成", _feedback.Last.Title);
+        Assert.Equal("导入没有完成", _feedback.Last.Title);
         Assert.Equal("磁盘已满", _feedback.Last.Message);
     }
 
@@ -404,7 +420,7 @@ public class ShellViewModelTests
         Assert.Null(shell.CurrentStatus);
         Assert.True(shell.IsFeedbackOpen);
         Assert.Equal(FeedbackSeverity.Warning, shell.FeedbackSeverity);
-        Assert.Contains("ConnectFailed", shell.FeedbackMessage);
+        Assert.Equal("输入法服务未运行", shell.FeedbackTitle);
     }
 
     [Fact]
@@ -521,7 +537,7 @@ public class ModelsViewModelTests
 
         Assert.Equal(1, _downloader.DownloadModelCalls);
         Assert.Equal(FeedbackSeverity.Success, _feedback.Last.Severity);
-        Assert.Contains("下载并安装成功", _feedback.Last.Title);
+        Assert.Contains("已下载", _feedback.Last.Title);
     }
 
     [Fact]

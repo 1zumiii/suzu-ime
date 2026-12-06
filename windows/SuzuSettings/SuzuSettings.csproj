@@ -18,7 +18,14 @@
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <DefineConstants Condition="'$(SuzuEnableTestCli)' == 'true'">$(DefineConstants);SUZU_SETTINGS_TEST_CLI</DefineConstants>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- exe 图标（资源管理器、开始菜单快捷方式）。窗口和任务栏图标在 MainWindow 里用 AppWindow.SetIcon 设置。 -->
+    <ApplicationIcon>..\assets\suzu.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Content Include="..\assets\suzu.ico" Link="Assets\suzu.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\assets\suzu.png" Link="Assets\suzu.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.3.2" />

@@ -59,12 +59,12 @@ public sealed partial class StatusViewModel : PageViewModelBase
             return;
         }
         InstanceText = info.InstanceId;
-        RoleText = info.Role == "writer" ? "主写入实例（可保存设置与词库）" : "只读实例（多会话隔离）";
-        CoreText = info.CoreReady ? "已就绪" : "未加载（等待核心库）";
+        RoleText = info.Role == "writer" ? "可以保存" : "只读（另一个登录会话正在使用 Suzu）";
+        CoreText = info.CoreReady ? "已就绪" : "正在加载";
         DeployText = info.DeployLabel;
         AiText = info.AiLabel;
         DirsText =
-            $"用户目录：{info.UserDir}\n模型目录：{info.ModelsDir}\n共享资源：{info.SharedDir}\n日志目录：{info.LogsDir}";
+            info.UserDir;
     }
 
     [RelayCommand]
@@ -74,8 +74,8 @@ public sealed partial class StatusViewModel : PageViewModelBase
             var (ok, error) = await _service.TriggerDeployAsync();
             Feedback.Show(
                 ok ? FeedbackSeverity.Success : FeedbackSeverity.Error,
-                ok ? "已触发重新部署" : "触发部署失败",
-                ok ? "SuzuServer 正在后台重新编译方案与词库。" : (error ?? "未知错误"));
+                ok ? "已开始重新部署" : "没能重新部署",
+                ok ? "几秒后生效。" : (error ?? "未知错误"));
         });
 
     [RelayCommand]
@@ -85,8 +85,8 @@ public sealed partial class StatusViewModel : PageViewModelBase
             var (ok, error) = await _service.TriggerSyncAsync();
             Feedback.Show(
                 ok ? FeedbackSeverity.Success : FeedbackSeverity.Error,
-                ok ? "已开始同步用户词库" : "同步失败",
-                ok ? "同步操作正在后台进行。" : (error ?? "未知错误"));
+                ok ? "已开始同步用户数据" : "没能同步",
+                ok ? "同步在后台进行。" : (error ?? "未知错误"));
         });
 
     [RelayCommand]
@@ -100,11 +100,12 @@ public sealed partial class StatusViewModel : PageViewModelBase
         try
         {
             if (_launcher.TryOpenFolder(path)) return;
-            Feedback.Show(FeedbackSeverity.Warning, "目录暂不存在", "请先等待服务初始化完成。");
+            Feedback.Show(FeedbackSeverity.Warning, "目录还不存在", "输入法服务启动后再试。");
         }
         catch (Exception ex)
         {
-            Feedback.Show(FeedbackSeverity.Error, "操作未能完成", ex.Message);
+            ErrorLog.Write(nameof(StatusViewModel), ex);
+            Feedback.Show(FeedbackSeverity.Error, "操作未能完成", ErrorLog.FirstLine(ex.Message));
         }
     }
 }

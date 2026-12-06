@@ -68,32 +68,32 @@ public partial class App : Application
             new NavSection(
                 "appearance",
                 "外观",
-                "调整候选栏的排版方向、字号与显示密度，上方卡片实时预览效果。",
+                "调整候选栏的排列、字号和配色。改动即时生效。",
                 new AppearanceViewModel(service, shell, shell)),
             new NavSection(
                 "features",
                 "输入功能",
-                "开关输入时的辅助体验。保存后自动重新部署生效。",
+                "开关输入时的辅助功能。保存后重新部署。",
                 new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: true)),
             new NavSection(
                 "ai",
                 "AI 与排序",
-                "调整本地 AI 重排与个人习惯权重。保存后重新部署生效。",
+                "调整候选排序和生成参数。保存后重新部署。",
                 new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: false)),
             new NavSection(
                 "models",
-                "模型管理",
-                "在线下载或本地导入 AI 排序模型与万象语法模型，安装前自动校验完整性。",
+                "模型",
+                "管理本地 AI 排序模型和语法模型。",
                 new ModelsViewModel(service, shell, shell, pickers, shell, downloader)),
             new NavSection(
                 "migration",
-                "从小狼毫迁移",
-                "只读复制 *.userdb.txt 用户词频快照并由 Rime 自动合并，不导入外部配置，绝不改动原目录。",
+                "迁移",
+                "从小狼毫导入用户词库。小狼毫的文件不会被改动。",
                 new MigrationViewModel(service, shell, shell, pickers)),
             new NavSection(
                 "status",
                 "状态与诊断",
-                "查看 SuzuServer 运行状态、数据目录与手动维护操作。",
+                "查看服务、数据和部署状态。",
                 new StatusViewModel(service, shell, shell, shell, launcher)),
         });
         return shell;

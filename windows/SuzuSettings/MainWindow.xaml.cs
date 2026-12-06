@@ -6,6 +6,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using SuzuSettings.Models;
 using SuzuSettings.Pages;
 using SuzuSettings.ViewModels;
@@ -47,11 +48,17 @@ public sealed partial class MainWindow : Window
         {
             WindowId windowId = Win32Interop.GetWindowIdFromWindow(WindowHandle);
             AppWindow appWindow = AppWindow.GetFromWindowId(windowId);
+            // 没有这一步，标题栏和任务栏显示的是空白的默认程序图标。
+            string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "suzu.ico");
+            if (File.Exists(iconPath))
+            {
+                appWindow.SetIcon(iconPath);
+            }
             uint dpi = GetDpiForWindow(WindowHandle);
             double scale = dpi >= 48 ? dpi / 96.0 : 1.0;
 
-            int width = (int)Math.Round(1040 * scale);
-            int height = (int)Math.Round(720 * scale);
+            int width = (int)Math.Round(1200 * scale);
+            int height = (int)Math.Round(860 * scale);
 
             DisplayArea? displayArea = DisplayArea.GetFromWindowId(windowId, DisplayAreaFallback.Primary);
             if (displayArea != null)
@@ -111,6 +118,8 @@ public sealed partial class MainWindow : Window
             StatusViewModel => typeof(StatusPage),
             _ => null,
         };
-        if (pageType != null) ContentFrame.Navigate(pageType, page);
+        // 所有页面用同一种进场动画。不指定时 Frame 会按情况换动画，
+        // 切到同类型页面（输入功能 / AI 与排序）时看起来就不一致。
+        if (pageType != null) ContentFrame.Navigate(pageType, page, new EntranceNavigationTransitionInfo());
     }
 }

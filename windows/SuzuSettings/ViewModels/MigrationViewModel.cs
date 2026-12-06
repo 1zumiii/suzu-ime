@@ -52,7 +52,7 @@ public sealed partial class MigrationViewModel : PageViewModelBase
             string src = SourceDir.Trim();
             if (string.IsNullOrEmpty(src))
             {
-                Feedback.Show(FeedbackSeverity.Warning, "请先选择源目录", "请输入或浏览小狼毫用户数据目录（通常为 %APPDATA%\\Rime）。");
+                Feedback.Show(FeedbackSeverity.Warning, "请先选择文件夹", "填写或浏览小狼毫的用户文件夹，通常是 %APPDATA%\\Rime。");
                 return;
             }
 
@@ -62,29 +62,29 @@ public sealed partial class MigrationViewModel : PageViewModelBase
                 if (info == null)
                 {
                     IsPreviewVisible = false;
-                    Feedback.Show(FeedbackSeverity.Warning, "未扫描到可迁移目录", "请确认该目录存在且包含小狼毫用户数据。");
+                    Feedback.Show(FeedbackSeverity.Warning, "没有找到小狼毫数据", "确认这个文件夹里有小狼毫的用户文件。");
                     return;
                 }
 
                 if (info.NeedsSyncExport)
                 {
                     PreviewSummary =
-                        $"检测到 {info.LiveUserdbDirs} 个正在使用的 .userdb 词库目录，但尚未找到 .userdb.txt 文本快照。请先在小狼毫右键菜单点击一次“用户资料同步”导出快照，再回来扫描迁移。";
+                        $"小狼毫有 {info.LiveUserdbDirs} 个词库还没有导出。在小狼毫菜单里点一次“用户资料同步”，再回来查找。";
                     CanStartMigration = false;
                     IsPreviewVisible = true;
-                    Feedback.Show(FeedbackSeverity.Warning, "请先在小狼毫执行一次用户资料同步", "为保护运行中的 LevelDB 不损坏，Suzu 只导入标准的 .userdb.txt 同步快照。");
+                    Feedback.Show(FeedbackSeverity.Warning, "需要先在小狼毫同步一次", "Suzu 只读取小狼毫“用户资料同步”导出的词库。");
                     return;
                 }
 
                 double kb = info.TotalBytes / 1024.0;
                 PreviewSummary =
-                    $"共发现 {info.TotalFiles} 个用户词频快照文件（约 {kb:F1} KB），其中 {info.ConflictFiles} 个在 Suzu 同步目录已有同名文件。自定义配置文件（*.custom.yaml）将自动跳过。";
+                    $"找到 {info.TotalFiles} 个词库（约 {kb:F1} KB），其中 {info.ConflictFiles} 个在 Suzu 中已有同名词库。";
                 CanStartMigration = info.TotalFiles > 0;
                 IsPreviewVisible = true;
                 Feedback.Show(
                     FeedbackSeverity.Informational,
-                    "扫描完成",
-                    info.TotalFiles > 0 ? "点击“开始迁移并合并词频”即可安全导入。" : "该目录下未发现可导入的 *.userdb.txt 快照。");
+                    "查找完成",
+                    info.TotalFiles > 0 ? "点“导入”把词库合并到 Suzu。" : "这个文件夹里没有可导入的词库。");
             }
         });
 
@@ -101,12 +101,12 @@ public sealed partial class MigrationViewModel : PageViewModelBase
             {
                 Feedback.Show(
                     FeedbackSeverity.Success,
-                    "迁移已完成并触发词频合并",
-                    $"已安全复制 {res.CopiedFiles} 个快照文件，去重跳过 {res.SkippedFiles} 个文件。Rime 正在后台合并词频，接下来约 1 秒内可能短暂没有候选，原小狼毫目录未做任何改动。");
+                    "导入完成",
+                    $"已导入 {res.CopiedFiles} 个词库，跳过 {res.SkippedFiles} 个。合并期间约一秒内候选可能暂时为空。");
             }
             else
             {
-                Feedback.Show(FeedbackSeverity.Error, "迁移未完成", res.ErrorMessage ?? "未知错误");
+                Feedback.Show(FeedbackSeverity.Error, "导入没有完成", res.ErrorMessage ?? "未知错误");
             }
         });
     }

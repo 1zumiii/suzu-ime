@@ -8,7 +8,7 @@
         <!-- 实时预览卡片 -->
         <Border Style="{StaticResource SettingsCardStyle}" Padding="20,18">
             <StackPanel Spacing="12">
-                <TextBlock Text="候选栏实时预览" Style="{StaticResource CardTitleStyle}" />
+                <TextBlock Text="预览" Style="{StaticResource CardTitleStyle}" />
                 <Border
                     HorizontalAlignment="Left"
                     Padding="12,9"
@@ -72,7 +72,7 @@
             </StackPanel>
         </Border>
 
-        <TextBlock Text="排版与显示" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" />
+        <TextBlock Text="候选栏" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" />
 
         <Border Style="{StaticResource SettingsCardStyle}">
             <Grid>
@@ -81,8 +81,8 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="候选排列方向" Style="{StaticResource CardTitleStyle}" />
-                    <TextBlock Text="横排更贴近系统默认输入法，竖排适合长句与注释对照。" Style="{StaticResource CardDescriptionStyle}" />
+                    <TextBlock Text="排列方向" Style="{StaticResource CardTitleStyle}" />
+                    <TextBlock Text="横排占地方少，竖排方便看注释。" Style="{StaticResource CardDescriptionStyle}" />
                 </StackPanel>
                 <ComboBox Grid.Column="1" Width="150" SelectedIndex="{x:Bind ViewModel.LayoutIndex, Mode=TwoWay}">
                     <ComboBoxItem Content="横排" Tag="horizontal" />
@@ -98,8 +98,8 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="候选字体大小" Style="{StaticResource CardTitleStyle}" />
-                    <TextBlock Text="建议 15–18 pt，高分屏下更清晰易读。" Style="{StaticResource CardDescriptionStyle}" />
+                    <TextBlock Text="字号" Style="{StaticResource CardTitleStyle}" />
+                    <TextBlock Text="默认 16 pt。" Style="{StaticResource CardDescriptionStyle}" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                     <Slider Minimum="12" Maximum="24" Value="{x:Bind ViewModel.FontSize, Mode=TwoWay}" Width="160" StepFrequency="1" />
@@ -115,8 +115,8 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="每页候选数量" Style="{StaticResource CardTitleStyle}" />
-                    <TextBlock Text="单页同时展示的候选项个数（3–9）。" Style="{StaticResource CardDescriptionStyle}" />
+                    <TextBlock Text="每页候选数" Style="{StaticResource CardTitleStyle}" />
+                    <TextBlock Text="3 到 9 个，默认 5 个。" Style="{StaticResource CardDescriptionStyle}" />
                 </StackPanel>
                 <NumberBox Grid.Column="1" Minimum="3" Maximum="9" Value="{x:Bind ViewModel.PageSizeInput, Mode=TwoWay}" SpinButtonPlacementMode="Inline" Width="120" />
             </Grid>
@@ -129,16 +129,16 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="显示候选注释" Style="{StaticResource CardTitleStyle}" />
-                    <TextBlock Text="在候选项旁展示简短拼音或词性提示。" Style="{StaticResource CardDescriptionStyle}" />
+                    <TextBlock Text="显示注释" Style="{StaticResource CardTitleStyle}" />
+                    <TextBlock Text="在候选后面显示提示，例如 ◇ 表示 AI 首选。" Style="{StaticResource CardDescriptionStyle}" />
                 </StackPanel>
                 <ToggleSwitch
                     Grid.Column="1"
                     MinWidth="0"
                     HorizontalAlignment="Right"
                     IsOn="{x:Bind ViewModel.ShowComment, Mode=TwoWay}"
-                    OnContent="开启"
-                    OffContent="关闭" />
+                    OnContent=""
+                    OffContent="" />
             </Grid>
         </Border>
 
@@ -149,8 +149,8 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="主题模式" Style="{StaticResource CardTitleStyle}" />
-                    <TextBlock Text="默认跟随 Windows 系统深浅色设置。" Style="{StaticResource CardDescriptionStyle}" />
+                    <TextBlock Text="配色" Style="{StaticResource CardTitleStyle}" />
+                    <TextBlock Text="默认跟随 Windows 的深浅色。" Style="{StaticResource CardDescriptionStyle}" />
                 </StackPanel>
                 <ComboBox Grid.Column="1" Width="150" SelectedIndex="{x:Bind ViewModel.ThemeIndex, Mode=TwoWay}">
                     <ComboBoxItem Content="跟随系统" Tag="system" />
@@ -160,8 +160,5 @@
             </Grid>
         </Border>
 
-        <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,8,0,0">
-            <Button Content="保存外观设置" Style="{StaticResource AccentButtonStyle}" Command="{x:Bind ViewModel.SaveCommand}" />
-        </StackPanel>
     </StackPanel>
 </Page>

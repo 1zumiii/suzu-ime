@@ -1,5 +1,4 @@
 using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.Input;
 using SuzuSettings.Models;
 using SuzuSettings.Services;
 
@@ -30,6 +29,8 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
 
     private readonly ISettingsService _service;
     private bool _loading;
+    private bool _loaded;
+    private CancellationTokenSource? _saveCts;
 
     public AppearanceViewModel(ISettingsService service, IFeedbackService feedback, IBusyService busy)
         : base(feedback, busy)
@@ -100,27 +101,35 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
         OnPropertyChanged(nameof(PreviewSpacing));
         OnPropertyChanged(nameof(LayoutIndex));
         RebuildPreview();
+        ScheduleSave();
     }
 
     partial void OnThemeChanged(string value)
     {
         OnPropertyChanged(nameof(ThemeIndex));
         RebuildPreview();
+        ScheduleSave();
     }
 
     partial void OnFontSizeChanged(double value)
     {
         OnPropertyChanged(nameof(FontSizeText));
         RebuildPreview();
+        ScheduleSave();
     }
 
     partial void OnPageSizeInputChanged(double value)
     {
         OnPropertyChanged(nameof(EffectivePageSize));
         RebuildPreview();
+        ScheduleSave();
     }
 
-    partial void OnShowCommentChanged(bool value) => RebuildPreview();
+    partial void OnShowCommentChanged(bool value)
+    {
+        RebuildPreview();
+        ScheduleSave();
+    }
 
     /// <summary>当前设置对应的保存载荷。</summary>
     public AppearanceSettings ToSettings() =>
@@ -144,23 +153,48 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
         {
             _loading = false;
         }
+        _loaded = true;
         RebuildPreview();
     }
 
-    [RelayCommand]
-    private Task SaveAsync() =>
-        BusyAsync(async () =>
+    /// <summary>改动后等待多久再保存。连续拖动滑块时只在停下后写一次。</summary>
+    public TimeSpan SaveDelay { get; set; } = TimeSpan.FromMilliseconds(300);
+
+    /// <summary>最近一次排队的自动保存（测试用来等待它完成）。</summary>
+    public Task PendingSave { get; private set; } = Task.CompletedTask;
+
+    /// <summary>
+    /// 外观改动即时生效：每次改动重新计时，停下 <see cref="SaveDelay"/> 后保存一次。
+    /// 只有读到服务端的值之后才开始保存，避免用默认值覆盖用户已有的设置。
+    /// </summary>
+    private void ScheduleSave()
+    {
+        if (_loading || !_loaded) return;
+        _saveCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _saveCts = cts;
+        PendingSave = SaveAfterDelayAsync(cts.Token);
+    }
+
+    private async Task SaveAfterDelayAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(SaveDelay, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        await GuardedAsync(async () =>
         {
             var (ok, error) = await _service.SaveAppearanceAsync(ToSettings());
-            if (ok)
+            if (!ok)
             {
-                Feedback.Show(FeedbackSeverity.Success, "外观设置已保存", "候选栏外观参数已由服务端安全校验并落盘。");
-            }
-            else
-            {
-                Feedback.Show(FeedbackSeverity.Error, "保存外观失败", error ?? "未知错误");
+                Feedback.Show(FeedbackSeverity.Error, "外观没有保存", error ?? "未知错误");
             }
         });
+    }
 
     private void RebuildPreview()
     {

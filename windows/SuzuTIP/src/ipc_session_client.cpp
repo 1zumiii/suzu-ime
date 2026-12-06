@@ -44,6 +44,21 @@ constexpr uint32_t kMinBackoffMs = 100;
 constexpr uint32_t kMaxBackoffMs = 5000;
 constexpr uint64_t kAutoLaunchCooldownMs = 5000;
 
+bool IsCurrentProcessElevated() noexcept {
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+    return false;
+  }
+  TOKEN_ELEVATION elevation{};
+  DWORD size = 0;
+  const bool elevated =
+      GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation),
+                          &size) &&
+      elevation.TokenIsElevated != 0;
+  CloseHandle(token);
+  return elevated;
+}
+
 bool TryAutoLaunchServer(uint64_t now_ms) noexcept {
   static std::atomic<uint64_t> last_launch_ms{0};
   uint64_t prev = last_launch_ms.load(std::memory_order_relaxed);
@@ -85,13 +100,26 @@ bool TryAutoLaunchServer(uint64_t now_ms) noexcept {
     return false;
   }
 
+  // An elevated host would start the server elevated too; leave that case to
+  // login autostart or the next normal-privilege app that types.
+  if (IsCurrentProcessElevated()) {
+    return false;
+  }
+
   STARTUPINFOW si{};
   si.cb = sizeof(si);
   PROCESS_INFORMATION pi{};
-  const BOOL ok = CreateProcessW(
-      server_exe.c_str(), nullptr, nullptr, nullptr, FALSE,
-      DETACHED_PROCESS | CREATE_NO_WINDOW, nullptr, install_dir.c_str(),
-      &si, &pi);
+  const DWORD base_flags = DETACHED_PROCESS | CREATE_NO_WINDOW;
+  // Break away from the host's job object so the server outlives the host
+  // (some hosts use KILL_ON_JOB_CLOSE). Not every job allows breakaway, so
+  // retry without the flag.
+  BOOL ok = CreateProcessW(server_exe.c_str(), nullptr, nullptr, nullptr,
+                           FALSE, base_flags | CREATE_BREAKAWAY_FROM_JOB,
+                           nullptr, install_dir.c_str(), &si, &pi);
+  if (!ok) {
+    ok = CreateProcessW(server_exe.c_str(), nullptr, nullptr, nullptr, FALSE,
+                        base_flags, nullptr, install_dir.c_str(), &si, &pi);
+  }
   if (!ok) {
     return false;
   }

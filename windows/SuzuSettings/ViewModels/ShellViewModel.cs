@@ -31,7 +31,7 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
     private string _pageTitle = "外观";
 
     [ObservableProperty]
-    private string _pageSubtitle = "调整候选栏的排版方向、字号与显示密度。";
+    private string _pageSubtitle = "调整候选栏的排列、字号和配色。改动即时生效。";
 
     [ObservableProperty]
     private PageViewModelBase? _currentPage;
@@ -101,8 +101,8 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
                     ConnectionBadge = "服务未连接";
                     Show(
                         FeedbackSeverity.Warning,
-                        "无法连接到 SuzuServer",
-                        $"控制通道返回 {status}。请确认 SuzuServer 正在运行后点击右上角“刷新”。");
+                        "输入法服务未运行",
+                        "在任意输入框打字时服务会自动启动，之后点“刷新”。");
                     return;
                 }
                 CurrentStatus = info;
@@ -112,7 +112,7 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
             {
                 CurrentStatus = null;
                 ConnectionBadge = "服务未连接";
-                Show(FeedbackSeverity.Warning, "无法连接到 SuzuServer", ex.Message);
+                Show(FeedbackSeverity.Warning, "输入法服务未运行", ErrorLog.FirstLine(ex.Message));
             }
         }
     }
@@ -137,6 +137,8 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
         var cts = new CancellationTokenSource();
         _pageCts = cts;
 
+        // 上一页的提示只属于上一页，切页时收起。
+        IsFeedbackOpen = false;
         PageTitle = section.Title;
         PageSubtitle = section.Subtitle;
         CurrentPage = section.Page;
