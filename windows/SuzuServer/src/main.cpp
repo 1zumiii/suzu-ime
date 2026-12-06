@@ -152,9 +152,18 @@ void HandleConnection(PipeConnection& conn,
     }
   } cleanup_guard{core_queue, core_bridge, owned_sessions};
 
+  // 读取时限：握手前 5 秒（连上不说话的连接不能一直占着连接槽）；控制管道空闲
+  // 60 秒断开（设置程序每次调用都重新连接，只有 16 个槽）；输入管道握手后不限时，
+  // TIP 在输入框之间切换时会长期保持空闲连接。
+  constexpr uint32_t kHandshakeRecvTimeoutMs = 5000;
+  constexpr uint32_t kControlIdleTimeoutMs = 60000;
   for (;;) {
     Frame frame;
-    const TransportStatus ts = conn.RecvFrame(frame, INFINITE);
+    const uint32_t recv_timeout =
+        !handshake_done ? kHandshakeRecvTimeoutMs
+        : allowed_channel == ChannelKind::kControl ? kControlIdleTimeoutMs
+                                                   : INFINITE;
+    const TransportStatus ts = conn.RecvFrame(frame, recv_timeout);
     if (ts != TransportStatus::kOk) {
       return;
     }
