@@ -341,7 +341,7 @@ SUZU_CORE_API SuzuStatus suzu_session_set_host_context(SuzuSession *session,
 /* ------------------------------------------------------------------ 设置（不需要核心实例） */
 
 /* 设置函数只读写 user_data_dir 里的 Suzu 设置覆盖文件，不启动 Rime，
- * 独立的设置 App 和过渡期的设置页都直接调用。写入后由调用方触发重新部署。 */
+ * 独立的设置 App 和过渡期的设置页都直接调用。写入后业务层自动热重载，无需重新部署。 */
 
 /* 字段定义 JSON：每个字段的键、类型、默认值、取值范围与说明。 */
 SUZU_CORE_API SuzuStatus suzu_settings_describe_json(char **out_json);
@@ -349,12 +349,17 @@ SUZU_CORE_API SuzuStatus suzu_settings_describe_json(char **out_json);
 /* 当前取值 JSON：{"键": 值}，未写过的字段给默认值。 */
 SUZU_CORE_API SuzuStatus suzu_settings_read_json(const char *user_data_dir, char **out_json);
 
-/* 按 changes_json（{"键": 值}）校验并写入覆盖文件，值为 null 表示删除该项覆盖，未出现的键保持原样。
+/* 按 changes_json（{"键": 值}）校验并写入覆盖文件，值为 null 表示恢复该项默认值（显式写入默认值以覆盖
+ * 上次部署编进方案的旧值，避免热更新模式下回落到旧编译值），未出现的键保持原样。
  * 校验失败返回 SUZU_E_VALIDATION，out_errors_json 为 {"键": "原因"}，此时不写入任何字段。
  * out_errors_json 可为 NULL。 */
 SUZU_CORE_API SuzuStatus suzu_settings_write_json(const char *user_data_dir,
                                                   const char *changes_json,
                                                   char **out_errors_json);
+
+/* 通知核心设置文件已更新（例如跨进程设置 App 写入 suzu_settings.yaml 后）：
+ * 业务层组件在下一次按键时立即重读覆盖文件并清缓存，不触发 Rime 重新部署。 */
+SUZU_CORE_API SuzuStatus suzu_core_reload_settings(SuzuCore *core);
 
 /* ------------------------------------------------------------------ 共享模型管理与迁移（ABI v1 追加） */
 

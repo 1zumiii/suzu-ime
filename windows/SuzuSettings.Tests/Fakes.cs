@@ -46,7 +46,7 @@ internal sealed class FakeSettingsService : ISettingsService
     public int MaxSavesInFlight { get; private set; }
     public List<Dictionary<string, object?>> SaveHistory { get; } = new();
 
-    public async Task<SaveResult> SaveSettingsAndDeployAsync(Dictionary<string, object?> changes)
+    public async Task<SaveResult> SaveSettingsAsync(Dictionary<string, object?> changes)
     {
         SavesInFlight++;
         MaxSavesInFlight = Math.Max(MaxSavesInFlight, SavesInFlight);

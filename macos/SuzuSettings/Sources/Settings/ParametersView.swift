@@ -28,7 +28,7 @@ struct ParametersView: View {
                         Label("锁定", systemImage: "lock")
                     }
                 }
-                Button("保存并重新部署") { store.saveAndDeploy() }
+                Button("保存") { store.save() }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
                     .disabled(!store.isDirty)
@@ -124,7 +124,7 @@ struct InputFeaturesView: View {
             Divider()
             HStack {
                 Spacer()
-                Button("保存并重新部署") { store.saveAndDeploy() }
+                Button("保存") { store.save() }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
                     .disabled(!store.isDirty)

@@ -88,6 +88,7 @@ enum SettingsBridgeError: LocalizedError {
 enum SettingsBridge {
     static let deployNotification = Notification.Name("izumiii.suzu.inputmethod.Suzu.deploy")
     static let syncNotification = Notification.Name("izumiii.suzu.inputmethod.Suzu.sync")
+    static let settingsChangedNotification = Notification.Name("izumiii.suzu.inputmethod.Suzu.settingsChanged")
     static let emojiFileName = "emoji_custom.txt"
     private static let emojiHeader = "# 候选映射：每行“键<Tab>候选”，候选可以是表情或任意文字，多个用空格隔开。键全是小写字母时按拼音匹配输入，否则按词匹配候选。\n"
 
@@ -169,6 +170,15 @@ enum SettingsBridge {
     static func notifyDeploy() {
         DistributedNotificationCenter.default().postNotificationName(
             deployNotification,
+            object: nil,
+            userInfo: nil,
+            deliverImmediately: true
+        )
+    }
+
+    static func notifySettingsChanged() {
+        DistributedNotificationCenter.default().postNotificationName(
+            settingsChangedNotification,
             object: nil,
             userInfo: nil,
             deliverImmediately: true

@@ -43,6 +43,9 @@ public:
     // path 为 recent_words.tsv 的完整路径；读记录并在超量时归档截断
     void init(const std::string & path, const RecentConfig & cfg, PersonalPairs * pp);
 
+    // 运行时热更新配置；若时间窗口变大则重读记录以补全窗口内词条
+    void update_config(const RecentConfig & cfg);
+
     // 上屏通知（只处理可记录的类型）。pairs_off/recent_off 来自运行时选项 suzu_pairs_off/suzu_recent_off
     void on_commit(const CommitRecord & rec, bool pairs_off, bool recent_off);
 

@@ -15,6 +15,7 @@ if(NOT TARGET suzu_logic)
     input_log.cpp
     ai_backend.cpp
     shared.cpp
+    runtime_overrides.cpp
     filter_config.cpp
     mixed_preedit.cpp
     rerank_filter.cpp

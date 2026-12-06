@@ -6,7 +6,6 @@ package com.osfans.trime.suzu.settings
 
 import com.osfans.trime.suzu.settings.RankSettings.Field
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,14 +22,17 @@ class RankSettingsTest {
     }
 
     @Test
-    fun `save writes only changed values and round-trips`() {
+    fun `save writes all fields explicitly and round-trips including defaults`() {
         RankSettings.save(mapOf(Field.Stick to 0.8, Field.LongKeep to 2.0), dir)
         val text = dir.resolve(RankSettings.FILE).readText()
         assertTrue(text.contains("patch:\n  llm_rerank/unified/stick: 0.8\n"))
-        assertFalse(text.contains("long_sentence_keep"))
+        assertTrue(text.contains("  llm_rerank/long_sentence_keep: 2\n"))
+        assertTrue(text.contains("  llm_rerank/mixed_ambiguous: false\n"))
         assertEquals(0.8, RankSettings.load(dir)[Field.Stick]!!, 1e-9)
         RankSettings.save(mapOf(Field.Stick to 1.5), dir)
-        assertFalse(dir.resolve(RankSettings.FILE).exists())
+        val resetText = dir.resolve(RankSettings.FILE).readText()
+        assertTrue(resetText.contains("  llm_rerank/unified/stick: 1.5\n"))
+        assertEquals(1.5, RankSettings.load(dir)[Field.Stick]!!, 1e-9)
     }
 
     @Test
@@ -41,7 +43,9 @@ class RankSettingsTest {
         assertTrue(text.contains("  llm_rerank/mixed_ambiguous: true\n"))
         assertEquals(1.0, RankSettings.load(dir)[Field.MixedAmbiguous]!!, 0.0)
         RankSettings.save(mapOf(Field.MixedAmbiguous to 0.0), dir)
-        assertFalse(dir.resolve(RankSettings.FILE).exists())
+        val offText = dir.resolve(RankSettings.FILE).readText()
+        assertTrue(offText.contains("  llm_rerank/mixed_ambiguous: false\n"))
+        assertEquals(0.0, RankSettings.load(dir)[Field.MixedAmbiguous]!!, 0.0)
     }
 
     @Test

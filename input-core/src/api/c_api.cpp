@@ -29,6 +29,7 @@
 #include <rime_api.h>
 #endif
 #if defined(SUZU_HAS_AI)
+#include "logic/runtime_overrides.h"
 #include "runtime/cursor_swap.h"
 #include "runtime/engine.h"
 #endif
@@ -479,10 +480,21 @@ extern "C" SuzuStatus suzu_settings_write_json(const char * user_data_dir, const
         std::string errors;
         SuzuStatus st = suzu::input::settings::write_json(user_data_dir, changes_json, &errors);
         if (st == SUZU_E_VALIDATION && out_errors_json) *out_errors_json = suzu::input::json::dup(errors);
+#if defined(SUZU_HAS_AI)
+        if (st == SUZU_OK) suzu::logic::RuntimeOverrides::notify_changed();
+#endif
         return st;
     } catch (...) {
         return SUZU_E_INTERNAL;
     }
+}
+
+extern "C" SuzuStatus suzu_core_reload_settings(SuzuCore * core) {
+    if (!core) return SUZU_E_INVALID_ARGUMENT;
+#if defined(SUZU_HAS_AI)
+    suzu::logic::RuntimeOverrides::notify_changed();
+#endif
+    return SUZU_OK;
 }
 
 // ------------------------------------------------------------------ 模型与迁移

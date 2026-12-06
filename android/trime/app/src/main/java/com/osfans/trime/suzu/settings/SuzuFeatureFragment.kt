@@ -73,7 +73,7 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
                     addFeatures(Feature.Stage2, Feature.Generate)
                 }
                 addCategory(getString(R.string.suzu_cat_mixed)) {
-                    // 高歧义英文识别：方案配置 llm_rerank/mixed_ambiguous，与桌面设置页同一个键，存在 suzu_rank.yaml，改后重新部署
+                    // 高歧义英文识别：方案配置 llm_rerank/mixed_ambiguous，与桌面设置页同一个键，存在 suzu_rank.yaml，运行时热更新
                     ambiguousSwitch =
                         SwitchPreferenceCompat(ctx).apply {
                             isPersistent = false
@@ -171,11 +171,7 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
         val app = requireContext().applicationContext
         val next = RankSettings.load().toMutableMap().apply { put(RankSettings.Field.MixedAmbiguous, if (on) 1.0 else 0.0) }
         runCatching { RankSettings.save(next) }
-            .onSuccess {
-                SettingsDeploy.start(viewModel.rime) { ok ->
-                    if (!ok) android.widget.Toast.makeText(app, R.string.suzu_redeploy_failed, android.widget.Toast.LENGTH_LONG).show()
-                }
-            }.onFailure { app.toast(app.getString(R.string.suzu_save_failed, it.message)) }
+            .onFailure { app.toast(app.getString(R.string.suzu_save_failed, it.message)) }
         refresh()
     }
 

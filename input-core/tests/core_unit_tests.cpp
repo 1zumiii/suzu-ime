@@ -554,12 +554,12 @@ void test_settings_write() {
              std::string(kCustom) + "\n  # Suzu 设置页的覆盖值（suzu_settings.yaml），文件不存在时不影响部署\n  __patch: suzu_settings:/patch?\n");
     CHECK_EQ(slurp(dir / "rime_ice.custom.yaml.bak-before-settings"), std::string(kCustom));
 
-    // 再写：合并已有覆盖值，null 删除一项，接入行不重复
+    // 再写：合并已有覆盖值，null 显式写回默认值（覆盖上次部署编进 build 的旧值），接入行不重复
     CHECK_EQ(settings::write_json(dir.u8string(), R"({"recent_boost_filter/idx": null, "llm_rerank/max_candidates": 8})", &errors), SUZU_OK);
     std::string s = slurp(dir / "suzu_settings.yaml");
     CHECK(s.find("top_gate\": 2.0") != std::string::npos);
     CHECK(s.find("max_candidates\": 8") != std::string::npos);
-    CHECK(s.find("recent_boost_filter/idx") == std::string::npos);
+    CHECK(s.find("\"recent_boost_filter/idx\": 2") != std::string::npos);
     std::string custom = slurp(dir / "rime_ice.custom.yaml");
     CHECK_EQ(custom.find("__patch: suzu_settings"), custom.rfind("__patch: suzu_settings"));
     std::string j = read_settings(dir);
