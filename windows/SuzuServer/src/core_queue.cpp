@@ -22,6 +22,8 @@ void CoreQueue::Stop() {
     if (!running_) {
       return;
     }
+    // 丢掉还没执行的任务（可能有耗时的部署、同步，退出时不该再跑）。排队方若在
+    // future.get() 上等，会收到 broken_promise，RunOnCoreQueue 会接住当作失败。
     stopping_ = true;
     queue_.clear();
   }
@@ -43,6 +45,11 @@ bool CoreQueue::Enqueue(std::function<void()> task) {
   }
   cv_.notify_one();
   return true;
+}
+
+bool CoreQueue::IsRunning() {
+  std::lock_guard<std::mutex> lock(mu_);
+  return running_ && !stopping_;
 }
 
 void CoreQueue::WorkerLoop() {

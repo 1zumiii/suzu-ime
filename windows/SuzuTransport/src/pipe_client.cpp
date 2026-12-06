@@ -2,9 +2,33 @@
 
 #include "pipe_io.h"
 
+#include <aclapi.h>
+#include <sddl.h>
+
 namespace suzu::win::transport {
 
 namespace {
+
+// 管道对象的所有者 SID。服务端创建管道时把所有者写成自己的用户 SID；别的用户
+// 抢注同名管道时，所有者只能是他自己。
+bool GetPipeOwnerSid(HANDLE pipe, std::wstring& out_sid) {
+  PSID owner = nullptr;
+  PSECURITY_DESCRIPTOR sd = nullptr;
+  if (GetSecurityInfo(pipe, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION,
+                      &owner, nullptr, nullptr, nullptr, &sd) != ERROR_SUCCESS ||
+      owner == nullptr) {
+    if (sd != nullptr) LocalFree(sd);
+    return false;
+  }
+  LPWSTR str = nullptr;
+  const bool ok = ConvertSidToStringSidW(owner, &str) != FALSE;
+  if (ok) {
+    out_sid.assign(str);
+    LocalFree(str);
+  }
+  LocalFree(sd);
+  return ok;
+}
 
 bool VerifyServerIdentity(HANDLE pipe) {
   ULONG server_pid = 0;
@@ -12,17 +36,20 @@ bool VerifyServerIdentity(HANDLE pipe) {
     return false;
   }
   DWORD server_session = 0;
-  if (!ProcessIdToSessionId(server_pid, &server_session) ||
+  if (ProcessIdToSessionId(server_pid, &server_session) &&
       server_session != GetCurrentSessionId()) {
     return false;
   }
   std::wstring expected_sid;
-  std::wstring server_sid;
-  if (!GetCurrentUserSid(expected_sid) ||
-      !GetProcessUserSid(static_cast<uint32_t>(server_pid), server_sid)) {
+  if (!GetCurrentUserSid(expected_sid)) {
     return false;
   }
-  return expected_sid == server_sid;
+  std::wstring server_sid;
+  if (GetProcessUserSid(static_cast<uint32_t>(server_pid), server_sid)) {
+    return expected_sid == server_sid;
+  }
+  // AppContainer 与低完整性进程打不开服务进程，改查管道所有者。
+  return GetPipeOwnerSid(pipe, server_sid) && expected_sid == server_sid;
 }
 
 }  // namespace

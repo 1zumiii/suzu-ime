@@ -1,4 +1,4 @@
-using CommunityToolkit.Mvvm.ComponentModel;
+﻿using CommunityToolkit.Mvvm.ComponentModel;
 using SuzuSettings.Models;
 using SuzuSettings.Services;
 
@@ -171,6 +171,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     {
         if (_loading || !_loaded) return;
         _saveCts?.Cancel();
+        _saveCts?.Dispose();
         var cts = new CancellationTokenSource();
         _saveCts = cts;
         PendingSave = SaveAfterDelayAsync(cts.Token);
@@ -186,15 +187,27 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
         {
             return;
         }
-        await GuardedAsync(async () =>
+        // 一次只发一个保存；排队时又有新改动就让给新的那次（它取的是最新值）。
+        await _saveGate.WaitAsync();
+        try
         {
-            var (ok, error) = await _service.SaveAppearanceAsync(ToSettings());
-            if (!ok)
+            if (cancellationToken.IsCancellationRequested) return;
+            await GuardedAsync(async () =>
             {
-                Feedback.Show(FeedbackSeverity.Error, "外观没有保存", error ?? "未知错误");
-            }
-        });
+                var (ok, error) = await _service.SaveAppearanceAsync(ToSettings());
+                if (!ok)
+                {
+                    Feedback.Show(FeedbackSeverity.Error, "外观没有保存", error ?? "未知错误");
+                }
+            });
+        }
+        finally
+        {
+            _saveGate.Release();
+        }
     }
+
+    private readonly SemaphoreSlim _saveGate = new(1, 1);
 
     private void RebuildPreview()
     {

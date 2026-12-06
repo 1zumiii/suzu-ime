@@ -30,6 +30,8 @@ struct TrayState {
   HICON custom_icon = nullptr;
   bool icon_added = false;
   UINT taskbar_created_msg = 0;
+  // 托盘单击和双击都打开设置；双击会先后收到 UP、DBLCLK、UP，只认第一下。
+  ULONGLONG last_open_ms = 0;
 };
 
 bool IsTaskbarLightTheme() noexcept {
@@ -163,7 +165,10 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd,
     case kWmTrayIcon: {
       const UINT ev = LOWORD(lparam);
       if (ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK) {
-        if (st && st->callbacks && st->callbacks->on_open_settings) {
+        const ULONGLONG now = GetTickCount64();
+        if (st && st->callbacks && st->callbacks->on_open_settings &&
+            now - st->last_open_ms > 2ull * GetDoubleClickTime()) {
+          st->last_open_ms = now;
           st->callbacks->on_open_settings();
         }
       } else if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) {
@@ -192,6 +197,15 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd,
       }
       return 0;
     }
+    case WM_QUERYENDSESSION:
+      return TRUE;
+    case WM_ENDSESSION:
+      // wparam 为 TRUE 表示会话确实要结束（关机、重启、注销）。
+      if (wparam != FALSE && st && st->callbacks &&
+          st->callbacks->on_session_end) {
+        st->callbacks->on_session_end();
+      }
+      return 0;
     case WM_CLOSE:
       DestroyWindow(hwnd);
       return 0;
@@ -223,13 +237,17 @@ void TrayIcon::Start(TrayCallbacks callbacks) {
 
 void TrayIcon::Stop() {
   if (!started_) return;
-  if (hwnd_ != nullptr) {
-    PostMessageW(static_cast<HWND>(hwnd_), WM_CLOSE, 0, 0);
+  stop_requested_.store(true);
+  if (HWND hwnd = static_cast<HWND>(hwnd_.load())) {
+    // 右键菜单开着时托盘线程在菜单的模态循环里，先让菜单收起。
+    PostMessageW(hwnd, WM_CANCELMODE, 0, 0);
+    PostMessageW(hwnd, WM_CLOSE, 0, 0);
   }
+  // 窗口还没建好时，托盘线程建好后会看到 stop_requested_ 自行退出。
   if (thread_.joinable()) {
     thread_.join();
   }
-  hwnd_ = nullptr;
+  hwnd_.store(nullptr);
   started_ = false;
 }
 
@@ -252,7 +270,12 @@ void TrayIcon::ThreadProc() {
     UnregisterClassW(kTrayWndClass, hinst);
     return;
   }
-  hwnd_ = hwnd;
+  hwnd_.store(hwnd);
+  if (stop_requested_.load()) {
+    DestroyWindow(hwnd);
+    UnregisterClassW(kTrayWndClass, hinst);
+    return;
+  }
   AddTrayIcon(hwnd, &state);
 
   MSG msg{};
@@ -261,7 +284,7 @@ void TrayIcon::ThreadProc() {
     DispatchMessageW(&msg);
   }
 
-  hwnd_ = nullptr;
+  hwnd_.store(nullptr);
   UnregisterClassW(kTrayWndClass, hinst);
 }
 

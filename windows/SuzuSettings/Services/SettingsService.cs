@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Text.Json;
 using SuzuSettings.Models;
 
@@ -338,6 +338,21 @@ public sealed class SettingsService : ISettingsService
             : (false, reply.ResultJson ?? reply.Status.ToString());
     }
 
+    private static bool IsProcessElevated()
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        try
+        {
+            using var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+            return new System.Security.Principal.WindowsPrincipal(id)
+                .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static bool TryLaunchSiblingServer()
     {
         try
@@ -353,6 +368,19 @@ public sealed class SettingsService : ISettingsService
             {
                 if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
                 {
+                    if (IsProcessElevated())
+                    {
+                        // 设置程序以管理员身份运行时，直接启动的服务会继承管理员令牌，
+                        // 普通权限的程序就都连不上输入管道，全局打不了字。经 explorer.exe
+                        // 启动，用当前登录用户的普通令牌（与安装器的做法一致）。
+                        Process.Start(new ProcessStartInfo
+                        {
+                            FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"),
+                            Arguments = "\"" + exe + "\"",
+                            UseShellExecute = false,
+                        });
+                        return true;
+                    }
                     Process.Start(new ProcessStartInfo
                     {
                         FileName = exe,

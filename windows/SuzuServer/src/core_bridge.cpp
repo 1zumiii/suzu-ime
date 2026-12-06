@@ -115,6 +115,7 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
   LoadSym(mod, "suzu_core_ai_set_enabled", mgmt_api_.ai_set_enabled);
   LoadSym(mod, "suzu_core_ai_reset_breaker", mgmt_api_.ai_reset_breaker);
   LoadSym(mod, "suzu_core_diagnostics_json", mgmt_api_.diagnostics_json);
+  LoadSym(mod, "suzu_core_mark_planned_exit", mark_planned_exit_);
   LoadSym(mod, "suzu_settings_describe_json", mgmt_api_.settings_describe_json);
   LoadSym(mod, "suzu_settings_read_json", mgmt_api_.settings_read_json);
   LoadSym(mod, "suzu_settings_write_json", mgmt_api_.settings_write_json);
@@ -178,7 +179,10 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
 
   module_ = mod;
   api_ = api;
-  core_ = core;
+  {
+    std::lock_guard<std::mutex> lock(exit_mu_);
+    core_ = core;
+  }
 
   std::fprintf(stderr,
                "[suzu_server] stage=core_ready version=%s commit=%s rime=%d "
@@ -199,6 +203,7 @@ void CoreBridge::Shutdown() {
     }
     sessions_.clear();
     if (core_ != nullptr) {
+      std::lock_guard<std::mutex> lock(exit_mu_);
       api_->destroy(core_);
       core_ = nullptr;
     }
@@ -208,6 +213,13 @@ void CoreBridge::Shutdown() {
   if (module_ != nullptr) {
     FreeLibrary(static_cast<HMODULE>(module_));
     module_ = nullptr;
+  }
+}
+
+void CoreBridge::MarkPlannedExit() noexcept {
+  std::lock_guard<std::mutex> lock(exit_mu_);
+  if (core_ != nullptr && mark_planned_exit_ != nullptr) {
+    mark_planned_exit_(core_);
   }
 }
 

@@ -17,13 +17,22 @@ namespace suzu::win::transport {
 
 namespace {
 
-bool CreateOwnerOnlySecurityDescriptor(PSECURITY_DESCRIPTOR* out_sd) {
+bool CreatePipeSecurityDescriptor(bool allow_sandboxed,
+                                  PSECURITY_DESCRIPTOR* out_sd) {
   std::wstring sid;
   if (!GetCurrentUserSid(sid)) {
     return false;
   }
-  // Grant generic all only to the current user SID.
-  const std::wstring sddl = L"D:(A;;GA;;;" + sid + L")";
+  // 所有者明确写成当前用户：客户端在沙盒里查不了服务进程的令牌时，改查管道
+  // 对象的所有者来确认服务身份。
+  std::wstring sddl = L"O:" + sid + L"D:(A;;GA;;;" + sid + L")";
+  if (allow_sandboxed) {
+    // 0x12019B = 读写数据、读写扩展属性与属性、READ_CONTROL、SYNCHRONIZE。
+    // 不含 FILE_CREATE_PIPE_INSTANCE（0x4），沙盒进程不能抢注同名管道实例。
+    // AC = ALL APPLICATION PACKAGES，S-1-15-2-2 = ALL RESTRICTED APPLICATION
+    // PACKAGES。SACL 把强制标签降到 Low，低完整性与 AppContainer 进程才能写入。
+    sddl += L"(A;;0x12019B;;;AC)(A;;0x12019B;;;S-1-15-2-2)S:(ML;;NW;;;LW)";
+  }
   return ConvertStringSecurityDescriptorToSecurityDescriptorW(
              sddl.c_str(), SDDL_REVISION_1, out_sd, nullptr) != FALSE;
 }
@@ -207,9 +216,9 @@ TransportStatus PipeServer::Run(const std::wstring& pipe_name,
     return TransportStatus::kOk;
   }
 
-  // Fail closed: never fall back to a default DACL if owner-only ACL creation fails.
+  // Fail closed: never fall back to a default DACL if ACL creation fails.
   PSECURITY_DESCRIPTOR sd = nullptr;
-  if (!CreateOwnerOnlySecurityDescriptor(&sd) || sd == nullptr) {
+  if (!CreatePipeSecurityDescriptor(allow_sandboxed_, &sd) || sd == nullptr) {
     return TransportStatus::kAccessDenied;
   }
 

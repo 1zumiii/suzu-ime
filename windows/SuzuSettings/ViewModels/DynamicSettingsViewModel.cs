@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SuzuSettings.Models;
@@ -39,6 +39,9 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
     public Task PendingSave { get; private set; } = Task.CompletedTask;
 
     private CancellationTokenSource? _saveCts;
+
+    /// <summary>保存一次只跑一个：上一次的 IPC 没回来时，新的改动等它结束再发，避免旧值后到覆盖新值。</summary>
+    private readonly SemaphoreSlim _saveGate = new(1, 1);
 
     /// <summary>上次成功保存（或从服务端读到）的值，只把变了的字段发给服务端。</summary>
     private readonly Dictionary<string, object?> _saved = new();
@@ -99,6 +102,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
     private void OnFieldValueChanged(object? sender, EventArgs e)
     {
         _saveCts?.Cancel();
+        _saveCts?.Dispose();
         var cts = new CancellationTokenSource();
         _saveCts = cts;
         PendingSave = SaveAfterDelayAsync(cts.Token);
@@ -114,7 +118,17 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         {
             return;
         }
-        await GuardedAsync(SaveChangesAsync);
+        await _saveGate.WaitAsync();
+        try
+        {
+            // 排队期间又有新改动：交给更新的那次保存，它会带上全部最新值。
+            if (cancellationToken.IsCancellationRequested) return;
+            await GuardedAsync(SaveChangesAsync);
+        }
+        finally
+        {
+            _saveGate.Release();
+        }
     }
 
     /// <summary>
@@ -143,13 +157,23 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
             return;
         }
 
+        int marked = 0;
         foreach (SettingFieldViewModel f in Fields)
         {
-            if (res.FieldErrors.TryGetValue(f.Path, out string? msg)) f.ErrorMessage = msg;
+            if (res.FieldErrors.TryGetValue(f.Path, out string? msg))
+            {
+                f.ErrorMessage = msg;
+                marked++;
+            }
         }
-        Feedback.Show(FeedbackSeverity.Error, "设置没有保存", res.FieldErrors.Count > 0
+        // 只有真的标红了字段才让用户看下方；整体错误（如只读会话）直接写在提示里。
+        string? general = res.FieldErrors
+            .Where(kv => !Fields.Any(f => f.Path == kv.Key))
+            .Select(kv => kv.Value)
+            .FirstOrDefault();
+        Feedback.Show(FeedbackSeverity.Error, "设置没有保存", marked > 0
             ? "请看下方标红的提示。"
-            : ErrorLog.FirstLine(res.ErrorMessage ?? "输入法服务没有响应。"));
+            : ErrorLog.FirstLine(general ?? res.ErrorMessage ?? "输入法服务没有响应。"));
     }
 
     partial void OnAiEnabledChanged(bool value)
@@ -167,6 +191,25 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
                 ok ? FeedbackSeverity.Success : FeedbackSeverity.Warning,
                 ok ? "AI 开关已更新" : "AI 状态更新失败",
                 ok ? (enabled ? "已启用本地 AI 重排。" : "已关闭本地 AI 重排，当前按纯 Rime 运行。") : (error ?? "未知错误"));
+            // 以服务端的实际状态为准：失败时开关回到原位，成功时状态文字跟着更新。
+            try
+            {
+                await _status.RefreshStatusAsync();
+            }
+            catch
+            {
+                // 刷新失败时下面按请求结果回退
+            }
+            if (_status.CurrentStatus != null)
+            {
+                BindAiStatus(_status.CurrentStatus);
+            }
+            else if (!ok)
+            {
+                _suppressAiToggle = true;
+                try { AiEnabled = !enabled; }
+                finally { _suppressAiToggle = false; }
+            }
         });
 
     [RelayCommand]

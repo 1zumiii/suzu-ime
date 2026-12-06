@@ -1,4 +1,4 @@
-using System.Net.Http;
+﻿using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
 using SuzuSettings.Models;
@@ -35,6 +35,45 @@ public sealed class ModelDownloadService : IModelDownloadService
         return dir;
     }
 
+    /// <summary>
+    /// 名录里的 id、文件名会拼进本地路径和下载地址，只接受单个普通文件名：
+    /// 不含路径分隔符、“..”、非法字符，防止写到暂存目录以外。
+    /// </summary>
+    public static bool IsSafeFileName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 200) return false;
+        if (name == "." || name == ".." || name.Contains("..", StringComparison.Ordinal)) return false;
+        if (name.IndexOfAny(new[] { '/', '\\', ':' }) >= 0) return false;
+        if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return false;
+        return name.Trim() == name;
+    }
+
+    /// <summary>删掉以前留下的下载目录（失败、取消或已安装完的），只保留最近一小时内的。</summary>
+    private static void CleanupStaleRuns(string stagingDir)
+    {
+        try
+        {
+            foreach (string dir in Directory.EnumerateDirectories(stagingDir))
+            {
+                try
+                {
+                    if (Directory.GetLastWriteTimeUtc(dir) < DateTime.UtcNow.AddHours(-1))
+                    {
+                        Directory.Delete(dir, recursive: true);
+                    }
+                }
+                catch
+                {
+                    // 正在被别的进程使用，下次再清
+                }
+            }
+        }
+        catch
+        {
+            // 清理失败不影响下载
+        }
+    }
+
     public async Task<(string ModelPath, string VocabPath)> DownloadAiModelAsync(
         ModelCatalogItem item,
         IProgress<double>? progress,
@@ -45,7 +84,13 @@ public sealed class ModelDownloadService : IModelDownloadService
             throw new InvalidOperationException("模型名录缺少仓库或修订版本信息，无法在线下载。");
         }
 
+        if (!IsSafeFileName(item.Id) || !IsSafeFileName(item.File))
+        {
+            throw new InvalidOperationException("模型名录里的模型名或文件名不合法，已拒绝下载。");
+        }
+
         string stagingDir = ResolveStagingDir();
+        CleanupStaleRuns(stagingDir);
         string runDir = Path.Combine(stagingDir, $"{item.Id}-{Guid.NewGuid():N}");
         Directory.CreateDirectory(runDir);
 
@@ -82,6 +127,7 @@ public sealed class ModelDownloadService : IModelDownloadService
             }
             catch (OperationCanceledException)
             {
+                TryDeleteDirectory(runDir);
                 throw;
             }
             catch (Exception ex)
@@ -90,6 +136,7 @@ public sealed class ModelDownloadService : IModelDownloadService
             }
         }
 
+        TryDeleteDirectory(runDir);
         throw new InvalidOperationException(
             $"从 HuggingFace 与镜像站下载均失败：{lastError?.Message ?? "网络异常"}", lastError);
     }
@@ -130,7 +177,9 @@ public sealed class ModelDownloadService : IModelDownloadService
         }
 
         string downloadUrl = GrammarDirectUrl;
-        long expectedSize = 398_357_548;
+        // 拿不到发布信息时的参考大小，只用于进度条和兜底的体积检查。
+        const long knownSize = 398_357_548;
+        long expectedSize = knownSize;
         string? expectedSha256 = null;
 
         try
@@ -199,6 +248,16 @@ public sealed class ModelDownloadService : IModelDownloadService
                 if (!string.Equals(actualSha, expectedSha256, StringComparison.OrdinalIgnoreCase))
                 {
                     throw new InvalidOperationException("万象语法模型 SHA-256 校验失败，请重试下载。");
+                }
+            }
+            else
+            {
+                // GitHub 接口限流或离线时拿不到哈希。DownloadFileAsync 已核对 Content-Length，
+                // 这里再挡住明显不对的文件（错误页、被截断的半截文件），不让它覆盖现有模型。
+                long got = new FileInfo(tmpPath).Length;
+                if (got < knownSize / 2)
+                {
+                    throw new InvalidOperationException("下载到的语法模型大小不对，已放弃，现有模型没有改动。请稍后重试。");
                 }
             }
 
@@ -273,7 +332,8 @@ public sealed class ModelDownloadService : IModelDownloadService
             throw new HttpRequestException($"服务器返回 HTTP {(int)response.StatusCode}");
         }
 
-        long total = response.Content.Headers.ContentLength ?? expectedSize;
+        long? declared = response.Content.Headers.ContentLength;
+        long total = declared ?? expectedSize;
         await using Stream src = await response.Content.ReadAsStreamAsync(cancellationToken);
         await using var dst = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None, 128 * 1024, useAsync: true);
 
@@ -289,6 +349,29 @@ public sealed class ModelDownloadService : IModelDownloadService
                 throw new InvalidOperationException("下载文件体积超出预期，已中止。");
             }
             onBytes?.Invoke(written);
+        }
+        await dst.FlushAsync(cancellationToken);
+
+        // 连接中途断开时 ReadAsync 也可能正常返回 0，必须核对长度，否则半截文件会被当成功。
+        if (written == 0)
+        {
+            throw new InvalidOperationException("下载到的文件是空的。");
+        }
+        if (declared.HasValue && written != declared.Value)
+        {
+            throw new InvalidOperationException($"下载不完整：收到 {written} 字节，应为 {declared.Value} 字节。");
+        }
+    }
+
+    private static void TryDeleteDirectory(string dir)
+    {
+        try
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+        catch
+        {
+            // 下次下载时 CleanupStaleRuns 会再清
         }
     }
 

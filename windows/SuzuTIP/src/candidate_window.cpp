@@ -4,6 +4,7 @@
 #include <dwrite.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <mutex>
@@ -130,6 +131,25 @@ void SafeRelease(T*& p) noexcept {
     p = nullptr;
   }
 }
+
+// 过长的文字截断，加省略号。keep_tail：保留结尾（预编辑串，光标通常在末尾）。
+// 不拆开代理对。
+std::wstring Ellipsize(const std::wstring& text, size_t max_units, bool keep_tail) {
+  if (text.size() <= max_units || max_units < 2) return text;
+  const size_t keep = max_units - 1;
+  if (keep_tail) {
+    size_t start = text.size() - keep;
+    if (start < text.size() && IS_LOW_SURROGATE(text[start])) ++start;
+    return L"…" + text.substr(start);
+  }
+  size_t end = keep;
+  if (end > 0 && IS_HIGH_SURROGATE(text[end - 1])) --end;
+  return text.substr(0, end) + L"…";
+}
+
+// 一个候选最多显示的 UTF-16 码元数；整句候选很长时截断，不把窗口撑出屏幕。
+constexpr size_t kMaxCandidateUnits = 28;
+constexpr size_t kMaxPreeditUnits = 48;
 
 bool IsSystemDarkMode() noexcept {
   HKEY key = nullptr;
@@ -270,12 +290,13 @@ D2D1_COLOR_F Rgb(BYTE r, BYTE g, BYTE b) noexcept {
 }
 
 std::mutex g_wnd_class_mu;
-HINSTANCE g_module_instance = nullptr;
+// DllMain 在加载器锁下写入，不能加锁，所以用原子量。
+std::atomic<HINSTANCE> g_module_instance{nullptr};
 ATOM g_wnd_class_atom = 0;
 
 HINSTANCE ResolveModuleInstance() noexcept {
-  return g_module_instance != nullptr ? g_module_instance
-                                      : GetModuleHandleW(nullptr);
+  HINSTANCE h = g_module_instance.load();
+  return h != nullptr ? h : GetModuleHandleW(nullptr);
 }
 
 bool EnsureWindowClassRegistered() {
@@ -304,8 +325,7 @@ bool EnsureWindowClassRegistered() {
 }  // namespace
 
 void CandidateWindow::SetModuleInstance(HINSTANCE instance) noexcept {
-  std::lock_guard<std::mutex> lock(g_wnd_class_mu);
-  g_module_instance = instance;
+  g_module_instance.store(instance);
 }
 
 void CandidateWindow::UnregisterWindowClass() noexcept {
@@ -348,7 +368,8 @@ bool CandidateWindow::EnsureCreated() {
 
 void CandidateWindow::ReloadAppearanceIfNeeded() {
   const ULONGLONG now = GetTickCount64();
-  if (appearance_loaded_ &&
+  // 文件不存在时（新装默认如此）也按间隔节流，不再每个键都查一次磁盘。
+  if (last_appearance_check_ms_ != 0 &&
       now - last_appearance_check_ms_ < kAppearanceCheckIntervalMs) {
     return;
   }
@@ -476,14 +497,24 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
     toast_mode_ = false;
   }
   ReloadAppearanceIfNeeded();
+  RefreshDarkMode();
 
-  // Without an anchor, a visible window keeps its spot and resizes there.
+  // Without an anchor, a visible window keeps its place: reuse the last caret
+  // anchor. Deriving one from the window rect made a window flipped above the
+  // caret (bottom of the screen) jump further up every time it grew.
   RECT anchor = anchor_rect;
   const bool visible = IsWindowVisible(hwnd_) != FALSE;
-  if (!has_anchor && visible) {
-    RECT cur{};
-    GetWindowRect(hwnd_, &cur);
-    anchor = RECT{cur.left, cur.top - 4, cur.left, cur.top - 4};
+  if (has_anchor) {
+    last_anchor_ = anchor_rect;
+    has_last_anchor_ = true;
+  } else if (visible) {
+    if (has_last_anchor_) {
+      anchor = last_anchor_;
+    } else {
+      RECT cur{};
+      GetWindowRect(hwnd_, &cur);
+      anchor = RECT{cur.left, cur.top - 4, cur.left, cur.top - 4};
+    }
   }
   if (!EnsureTextFormat(DpiForAnchor(anchor))) {
     return;
@@ -501,6 +532,7 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
   // Row 1: preedit, AI badge right-aligned.
   std::wstring preedit_w;
   transport::Utf8ToWide(snapshot.preedit, preedit_w);
+  preedit_w = Ellipsize(preedit_w, kMaxPreeditUnits, /*keep_tail=*/true);
   Run* badge_run = nullptr;
   float badge_w = 0;
   if (!preedit_w.empty()) {
@@ -533,7 +565,19 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
     if (!appearance_.vertical) {
       float x = pad_x;
       float row_h = min_line_h;
+      // 一行放不下时换行，不让后面的候选跑到窗口或屏幕外面。
+      float max_row_w = kMaxWidth * s;
+      MONITORINFO mi{};
+      mi.cbSize = sizeof(mi);
+      if (GetMonitorInfoW(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST),
+                          &mi)) {
+        max_row_w = std::min(
+            max_row_w,
+            static_cast<float>(mi.rcWork.right - mi.rcWork.left) * 0.9f);
+      }
+      const float right_limit = max_row_w - pad_x;
       for (size_t i = 0; i < snapshot.candidates.size(); ++i) {
+        const size_t first_run = runs_.size();
         const auto& c = snapshot.candidates[i];
         std::wstring label_w;
         if (!c.label.empty()) {
@@ -543,6 +587,7 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
         }
         std::wstring text_w;
         transport::Utf8ToWide(c.text, text_w);
+        text_w = Ellipsize(text_w, kMaxCandidateUnits, /*keep_tail=*/false);
         const bool selected =
             static_cast<int32_t>(i) == snapshot.highlighted;
 
@@ -568,6 +613,19 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
             item_w += kCommentGap * s + cw;
           }
         }
+        if (x > pad_x && x + item_w > right_limit) {
+          // 换到下一行：把这个候选刚加的各段整体挪过去。
+          const float dx = pad_x - x;
+          const float dy = row_h + kRowGap * s;
+          for (size_t k = first_run; k < runs_.size(); ++k) {
+            runs_[k].x += dx;
+            runs_[k].y += dy;
+          }
+          width = std::max(width, x - kItemGap * s + pad_x);
+          x = pad_x;
+          y += dy;
+          row_h = std::max(min_line_h, mh);
+        }
         if (selected) {
           has_highlight_ = true;
           hl_left_ = x - 4 * s;
@@ -590,6 +648,7 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
         }
         std::wstring text_w;
         transport::Utf8ToWide(c.text, text_w);
+        text_w = Ellipsize(text_w, kMaxCandidateUnits, /*keep_tail=*/false);
         const bool selected =
             static_cast<int32_t>(i) == snapshot.highlighted;
 
@@ -644,6 +703,7 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
 
   if (has_anchor || visible) {
     PlaceAt(anchor, width_, height_, true);
+    if (pending_show_) KillTimer(hwnd_, kPendingTimerId);
     pending_show_ = false;
   } else {
     // Wait for the host to report a caret position (Reposition); the timer
@@ -685,6 +745,9 @@ void CandidateWindow::Reposition(const RECT& anchor_rect) {
   // A pending window was measured without knowing the monitor; if the
   // anchor's DPI differs, the next Update re-measures. Showing now beats
   // waiting for another key.
+  last_anchor_ = anchor_rect;
+  has_last_anchor_ = true;
+  if (pending_show_) KillTimer(hwnd_, kPendingTimerId);
   PlaceAt(anchor_rect, width_, height_, true);
   pending_show_ = false;
   InvalidateRect(hwnd_, nullptr, FALSE);
@@ -698,6 +761,7 @@ void CandidateWindow::ShowModeToast(bool ascii_mode,
   }
   ReloadAppearanceIfNeeded();
 
+  RefreshDarkMode();
   RECT anchor = has_anchor ? anchor_rect : ResolveFallbackToastAnchor();
   if (!EnsureTextFormat(DpiForAnchor(anchor))) {
     return;
@@ -734,6 +798,7 @@ void CandidateWindow::ShowModeToast(bool ascii_mode,
 void CandidateWindow::Hide() {
   pending_show_ = false;
   toast_mode_ = false;
+  has_last_anchor_ = false;
   if (hwnd_ != nullptr) {
     KillTimer(hwnd_, kPendingTimerId);
     KillTimer(hwnd_, kToastTimerId);
@@ -744,6 +809,20 @@ void CandidateWindow::Hide() {
 void CandidateWindow::Destroy() {
   pending_show_ = false;
   toast_mode_ = false;
+  has_last_anchor_ = false;
+  // 先销毁窗口（期间可能还会收到 WM_PAINT），再释放绘制资源。
+  if (hwnd_ != nullptr) {
+    HWND hwnd = hwnd_;
+    hwnd_ = nullptr;
+    // 窗口过程不能再找回本对象：本对象可能马上被释放。
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+    if (GetWindowThreadProcessId(hwnd, nullptr) == GetCurrentThreadId()) {
+      DestroyWindow(hwnd);
+    } else {
+      // DestroyWindow 只能在创建窗口的线程上调用，交给那个线程。
+      PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    }
+  }
   ReleaseRuns();
   SafeRelease(rt_);
   SafeRelease(format_);
@@ -751,10 +830,12 @@ void CandidateWindow::Destroy() {
   format_font_size_ = 0.0f;
   SafeRelease(dwrite_);
   SafeRelease(d2d_);
-  if (hwnd_ != nullptr) {
-    DestroyWindow(hwnd_);
-    hwnd_ = nullptr;
-  }
+}
+
+void CandidateWindow::RefreshDarkMode() noexcept {
+  // 注册表只在显示或更新时读，不在每次重绘时读。
+  dark_ = appearance_.theme == ThemeMode::kDark ||
+          (appearance_.theme == ThemeMode::kSystem && IsSystemDarkMode());
 }
 
 float CandidateWindow::AddMarkerRuns(const std::wstring& comment, float x,
@@ -898,9 +979,7 @@ void CandidateWindow::Paint(HDC hdc) {
     return;
   }
 
-  const bool dark =
-      (appearance_.theme == ThemeMode::kDark) ||
-      (appearance_.theme == ThemeMode::kSystem && IsSystemDarkMode());
+  const bool dark = dark_;
   const D2D1_COLOR_F bg_col = dark ? Rgb(30, 31, 36) : Rgb(252, 252, 253);
   const D2D1_COLOR_F border_col = dark ? Rgb(66, 70, 82) : Rgb(210, 214, 220);
   const D2D1_COLOR_F preedit_col =
@@ -977,7 +1056,9 @@ void CandidateWindow::Paint(HDC hdc) {
     brush->Release();
   }
   if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) {
+    // 显卡重置、远程桌面切换等：重建后立即重画，否则窗口白着直到下一个键。
     SafeRelease(rt_);
+    InvalidateRect(hwnd_, nullptr, FALSE);
   }
 }
 
@@ -1026,6 +1107,23 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd,
   }
   if (msg == WM_MOUSEACTIVATE) {
     return MA_NOACTIVATE;
+  }
+  if (msg == WM_DPICHANGED) {
+    // 尺寸按锚点所在显示器的 DPI 自己算好了；交给默认处理会按建议矩形再缩放一次，
+    // 第一次弹到另一块 DPI 不同的屏幕上时大小就错了。
+    return 0;
+  }
+  if (msg == WM_NCDESTROY) {
+    // 窗口被宿主或系统销毁（不是我们自己 Destroy）时，清掉句柄和绑定的绘制目标，
+    // 下次显示会重新创建窗口；否则候选窗从此再也不出现。
+    if (self != nullptr) {
+      self->hwnd_ = nullptr;
+      SafeRelease(self->rt_);
+      self->pending_show_ = false;
+      self->toast_mode_ = false;
+    }
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
   }
   return DefWindowProcW(hwnd, msg, wparam, lparam);
 }

@@ -94,6 +94,7 @@ class CandidateWindow {
                       float line_h, bool selected);
   void DrawMarker(const Run& r, ID2D1SolidColorBrush* brush);
   void Paint(HDC hdc);
+  void RefreshDarkMode() noexcept;
   void PlaceAt(const RECT& anchor_rect, int width, int height, bool show);
 
   HWND hwnd_ = nullptr;
@@ -115,6 +116,11 @@ class CandidateWindow {
   int width_ = 0;
   int height_ = 0;
   bool pending_show_ = false;
+  // 最近一次宿主给出的光标位置。没有新位置时用它，不从窗口位置倒推。
+  RECT last_anchor_{};
+  bool has_last_anchor_ = false;
+  // 深色模式，在 Update/ShowModeToast 时读一次注册表，Paint 直接用。
+  bool dark_ = false;
   bool toast_mode_ = false;
 };
 

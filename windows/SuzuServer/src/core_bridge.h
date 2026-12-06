@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 
@@ -31,6 +32,10 @@ class CoreBridge {
                   const std::wstring& log_dir);
 
   void Shutdown();
+
+  // 系统关机或注销时调用：告诉 AI 熔断器这次退出是计划内的，进程随后被系统结束
+  // 也不算崩溃。可在任意线程调用（与 Shutdown 互斥），核心不存在时什么也不做。
+  void MarkPlannedExit() noexcept;
 
   bool IsReady() const noexcept { return core_ != nullptr; }
 
@@ -92,6 +97,9 @@ class CoreBridge {
   ManagementApi mgmt_api_{};
   void* module_ = nullptr;
   SuzuCore* core_ = nullptr;
+  decltype(&suzu_core_mark_planned_exit) mark_planned_exit_ = nullptr;
+  // 保护 core_ 的销毁，供 MarkPlannedExit 从托盘线程安全调用。
+  std::mutex exit_mu_;
   uint64_t next_session_id_ = 1;
   std::unordered_map<uint64_t, SuzuSession*> sessions_;
 };

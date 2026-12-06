@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using SuzuSettings.Models;
 using SuzuSettings.Services;
 
@@ -40,10 +40,27 @@ internal sealed class FakeSettingsService : ISettingsService
     public Task<(List<SettingFieldMeta> Fields, Dictionary<string, JsonElement> Values)> LoadSettingsAsync() =>
         Task.FromResult(Settings);
 
-    public Task<SaveResult> SaveSettingsAndDeployAsync(Dictionary<string, object?> changes)
+    /// <summary>设了就在保存时等它完成，用来模拟慢的 IPC。</summary>
+    public Func<Task>? SaveBlocker { get; set; }
+    public int SavesInFlight { get; private set; }
+    public int MaxSavesInFlight { get; private set; }
+    public List<Dictionary<string, object?>> SaveHistory { get; } = new();
+
+    public async Task<SaveResult> SaveSettingsAndDeployAsync(Dictionary<string, object?> changes)
     {
-        SavedChanges = changes;
-        return Task.FromResult(SettingsSaveResult);
+        SavesInFlight++;
+        MaxSavesInFlight = Math.Max(MaxSavesInFlight, SavesInFlight);
+        try
+        {
+            if (SaveBlocker != null) await SaveBlocker();
+            SavedChanges = changes;
+            SaveHistory.Add(changes);
+            return SettingsSaveResult;
+        }
+        finally
+        {
+            SavesInFlight--;
+        }
     }
 
     public Task<(bool Ok, string? Error)> SetAiEnabledAsync(bool enabled)

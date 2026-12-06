@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using SuzuSettings.Models;
 using SuzuSettings.ViewModels;
 using Xunit;
@@ -420,6 +420,67 @@ public class DynamicSettingsViewModelTests
     }
 
     [Fact]
+    public async Task Error_without_matching_field_is_shown_in_the_banner()
+    {
+        _service.SettingsSaveResult = new SaveResult(false, "Validation", new Dictionary<string, string> { ["error"] = "当前会话为只读实例，无法修改设置" });
+        DynamicSettingsViewModel vm = await LoadedAsync();
+
+        ((NumberFieldViewModel)vm.Fields[1]).Number = 6;
+        await vm.PendingSave;
+
+        Assert.Equal("设置没有保存", _feedback.Last.Title);
+        Assert.Equal("当前会话为只读实例，无法修改设置", _feedback.Last.Message);
+        Assert.All(vm.Fields, f => Assert.False(f.HasError));
+    }
+
+    [Fact]
+    public async Task Saves_never_overlap_and_the_last_value_wins()
+    {
+        DynamicSettingsViewModel vm = await LoadedAsync();
+        var gate = new TaskCompletionSource();
+        _service.SaveBlocker = () => gate.Task;
+        var count = (NumberFieldViewModel)vm.Fields[1];
+
+        count.Number = 5;
+        Task first = vm.PendingSave;
+        count.Number = 7;
+        Task second = vm.PendingSave;
+        Assert.Equal(1, _service.SavesInFlight);
+
+        gate.SetResult();
+        await first;
+        await second;
+
+        Assert.Equal(1, _service.MaxSavesInFlight);
+        Assert.Equal(7, Convert.ToDouble(_service.SaveHistory[^1]["a.count"]));
+    }
+
+    [Fact]
+    public async Task Failed_ai_toggle_springs_back_when_status_is_unknown()
+    {
+        _service.AiResult = (false, "no model");
+        DynamicSettingsViewModel vm = Create(safeOnly: false);
+        vm.BindAiStatus(FakeSettingsService.Info("writer", aiState: 0));
+        _status.CurrentStatus = null;
+
+        await vm.SetAiEnabledAsync(true);
+
+        Assert.False(vm.AiEnabled);
+    }
+
+    [Fact]
+    public async Task Ai_toggle_rebinds_from_refreshed_status()
+    {
+        DynamicSettingsViewModel vm = Create(safeOnly: false);
+        _status.CurrentStatus = FakeSettingsService.Info("writer", aiState: 3);
+
+        await vm.SetAiEnabledAsync(true);
+
+        Assert.True(vm.AiEnabled);
+        Assert.Contains(_status.CurrentStatus.AiLabel, vm.AiStatusSummary);
+    }
+
+    [Fact]
     public async Task Ai_toggle_failure_is_a_warning_with_server_message()
     {
         _service.AiResult = (false, "no model");
@@ -455,6 +516,26 @@ public class ShellViewModelTests
         Assert.True(shell.IsFeedbackOpen);
         Assert.Equal(FeedbackSeverity.Warning, shell.FeedbackSeverity);
         Assert.Equal("输入法服务未运行", shell.FeedbackTitle);
+    }
+
+    [Fact]
+    public async Task Offline_warning_survives_page_switch_but_page_feedback_does_not()
+    {
+        var shell = new ShellViewModel(_service);
+        var page = new ProbePage(shell, shell);
+        shell.RegisterSections(new[] { new NavSection("p", "页", "s", page) });
+
+        _service.Status = (ControlStatus.ConnectFailed, null);
+        await shell.RefreshStatusAsync();
+        await shell.SelectSectionAsync("p");
+        Assert.True(shell.IsFeedbackOpen);
+        Assert.Equal("输入法服务未运行", shell.FeedbackTitle);
+
+        _service.Status = (ControlStatus.Ok, FakeSettingsService.Info("writer"));
+        await shell.RefreshStatusAsync();
+        shell.Show(FeedbackSeverity.Success, "页面提示", "");
+        await shell.SelectSectionAsync("p");
+        Assert.False(shell.IsFeedbackOpen);
     }
 
     [Fact]

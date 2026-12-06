@@ -38,6 +38,8 @@ using namespace suzu::win::server;
 
 PipeServer* g_input_server = nullptr;
 PipeServer* g_control_server = nullptr;
+// 服务收尾（会话销毁、核心落盘）完成后置位，关机时托盘线程等它。
+HANDLE g_shutdown_done = nullptr;
 
 void RequestStopAll() {
   if (g_input_server != nullptr) {
@@ -107,7 +109,12 @@ bool RunOnCoreQueue(CoreQueue& queue, Fn&& fn) {
   if (!ok) {
     return false;
   }
-  fut.get();
+  try {
+    fut.get();
+  } catch (...) {
+    // 任务没执行（promise 被销毁）或执行时抛异常：当作失败，不能让异常带崩服务。
+    return false;
+  }
   return true;
 }
 
@@ -130,17 +137,33 @@ void HandleConnection(PipeConnection& conn,
       if (owned.empty()) return;
       std::vector<uint64_t> to_destroy(owned.begin(), owned.end());
       owned.clear();
-      RunOnCoreQueue(queue, [&]() {
-        for (uint64_t sid : to_destroy) {
-          bridge.DestroySession(sid);
+      // 队列满时稍后重试，否则会话永远不会释放。队列已停止时核心也已销毁，放弃即可。
+      for (int attempt = 0; attempt < 100; ++attempt) {
+        if (RunOnCoreQueue(queue, [&]() {
+              for (uint64_t sid : to_destroy) {
+                bridge.DestroySession(sid);
+              }
+            })) {
+          break;
         }
-      });
+        if (!queue.IsRunning()) break;
+        Sleep(20);
+      }
     }
   } cleanup_guard{core_queue, core_bridge, owned_sessions};
 
+  // 读取时限：握手前 5 秒（连上不说话的连接不能一直占着连接槽）；控制管道空闲
+  // 60 秒断开（设置程序每次调用都重新连接，只有 16 个槽）；输入管道握手后不限时，
+  // TIP 在输入框之间切换时会长期保持空闲连接。
+  constexpr uint32_t kHandshakeRecvTimeoutMs = 5000;
+  constexpr uint32_t kControlIdleTimeoutMs = 60000;
   for (;;) {
     Frame frame;
-    const TransportStatus ts = conn.RecvFrame(frame, INFINITE);
+    const uint32_t recv_timeout =
+        !handshake_done ? kHandshakeRecvTimeoutMs
+        : allowed_channel == ChannelKind::kControl ? kControlIdleTimeoutMs
+                                                   : INFINITE;
+    const TransportStatus ts = conn.RecvFrame(frame, recv_timeout);
     if (ts != TransportStatus::kOk) {
       return;
     }
@@ -753,6 +776,9 @@ int RunServerMain(int argc, wchar_t** argv) {
 
   PipeServer input_server(256);
   PipeServer control_server(16);
+  // 输入管道放行同一用户的 UWP/AppContainer 与低完整性进程（开始菜单搜索、设置等），
+  // 否则这些地方打不了字。控制管道仍只给同目录的 SuzuSettings。
+  input_server.SetAllowSandboxedClients(true);
 
   // Control endpoint strictly accepts ONLY SuzuSettings.exe from the same
   // installation directory (either <install>\settings\SuzuSettings.exe or
@@ -844,6 +870,7 @@ int RunServerMain(int argc, wchar_t** argv) {
   // users can easily open SuzuSettings, deploy, sync, or exit. Disabled when
   // running under automated tests (--stop-event / --no-tray).
   TrayIcon tray_icon;
+  g_shutdown_done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   if (!disable_tray && stop_event_name.empty()) {
     const std::wstring settings_exe =
         (std::filesystem::path(server_dir) / L"settings" / L"SuzuSettings.exe")
@@ -870,6 +897,18 @@ int RunServerMain(int argc, wchar_t** argv) {
                     SW_SHOWNORMAL);
     };
     tc.on_exit = []() { RequestStopAll(); };
+    // 关机、重启、注销：GUI 进程收不到控制台事件，只有托盘窗口能收到
+    // WM_ENDSESSION。先标记计划退出（之后被系统结束也不算 AI 崩溃），
+    // 再请服务正常退出并等它把用户词库写完，最多等 4 秒。
+    tc.on_session_end = [&core_bridge]() {
+      std::fprintf(stderr, "[suzu_server] stage=exit reason=session_end\n");
+      std::fflush(stderr);
+      core_bridge.MarkPlannedExit();
+      RequestStopAll();
+      if (g_shutdown_done != nullptr) {
+        WaitForSingleObject(g_shutdown_done, 4000);
+      }
+    };
     tray_icon.Start(std::move(tc));
   }
 
@@ -899,7 +938,6 @@ int RunServerMain(int argc, wchar_t** argv) {
       on_endpoint_ready);
 
   control_server.RequestStop();
-  tray_icon.Stop();
   if (control_thread.joinable()) {
     control_thread.join();
   }
@@ -926,6 +964,15 @@ int RunServerMain(int argc, wchar_t** argv) {
   // Shutdown order: connections stopped & sessions destroyed -> destroy core -> stop queue.
   RunOnCoreQueue(core_queue, [&]() { core_bridge.Shutdown(); });
   core_queue.Stop();
+  // 托盘最后停：关机时托盘线程正在 WM_ENDSESSION 里等收尾完成。
+  if (g_shutdown_done != nullptr) {
+    SetEvent(g_shutdown_done);
+  }
+  tray_icon.Stop();
+  if (g_shutdown_done != nullptr) {
+    CloseHandle(g_shutdown_done);
+    g_shutdown_done = nullptr;
+  }
   writer_lock.Release();
   session_mutex.Release();
 

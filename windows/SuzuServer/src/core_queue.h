@@ -24,6 +24,9 @@ class CoreQueue {
   // Returns false if the queue is stopped or full.
   bool Enqueue(std::function<void()> task);
 
+  // 还在接收任务（已启动、未开始停止）。
+  bool IsRunning();
+
  private:
   void WorkerLoop();
 

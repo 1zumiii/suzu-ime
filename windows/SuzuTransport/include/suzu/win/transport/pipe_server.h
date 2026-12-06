@@ -64,6 +64,11 @@ class PipeServer {
   // Empty list allows any same-user, same-session client.
   void SetAllowedClientImages(std::vector<std::wstring> allowed_paths);
 
+  // 输入管道用：允许同一用户的 AppContainer（UWP、开始菜单搜索等）和低完整性
+  // 进程连接。只授读写数据所需的权限，不含创建管道实例；连接后仍校验用户 SID 与会话。
+  // 控制管道不要开。须在 Run 之前调用。
+  void SetAllowSandboxedClients(bool allow) noexcept { allow_sandboxed_ = allow; }
+
   // Starts listening on pipe_name with FILE_FLAG_FIRST_PIPE_INSTANCE on the
   // initial instance and an owner-only DACL (fails closed if ACL creation fails).
   // Signals on_ready once the first pipe instance is created.
@@ -77,6 +82,7 @@ class PipeServer {
   size_t max_connections_;
   void* stop_event_ = nullptr;
   std::vector<std::wstring> allowed_client_images_;
+  bool allow_sandboxed_ = false;
 };
 
 }  // namespace suzu::win::transport

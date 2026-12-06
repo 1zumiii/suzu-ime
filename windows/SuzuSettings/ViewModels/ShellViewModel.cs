@@ -1,4 +1,4 @@
-using CommunityToolkit.Mvvm.ComponentModel;
+﻿using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SuzuSettings.Models;
 using SuzuSettings.Services;
@@ -57,6 +57,9 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
 
     public ServerStatusInfo? CurrentStatus { get; private set; }
 
+    /// <summary>服务离线时的提示内容；为 null 表示在线或还没检查过。切页时据此保留离线提示。</summary>
+    private string? _offlineMessage;
+
     /// <summary>注册导航分区。页面视图模型依赖壳层，所以由组合根先建壳层、再建页面、最后注册。</summary>
     public void RegisterSections(IEnumerable<NavSection> sections)
     {
@@ -99,12 +102,11 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
                 {
                     CurrentStatus = null;
                     ConnectionBadge = "服务未连接";
-                    Show(
-                        FeedbackSeverity.Warning,
-                        "输入法服务未运行",
-                        "在任意输入框打字时服务会自动启动，之后点“刷新”。");
+                    _offlineMessage = "在任意输入框打字时服务会自动启动，之后点“刷新”。";
+                    ShowOffline();
                     return;
                 }
+                _offlineMessage = null;
                 CurrentStatus = info;
                 ConnectionBadge = info.Role == "writer" ? "服务在线" : "只读会话";
             }
@@ -112,7 +114,8 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
             {
                 CurrentStatus = null;
                 ConnectionBadge = "服务未连接";
-                Show(FeedbackSeverity.Warning, "输入法服务未运行", ErrorLog.FirstLine(ex.Message));
+                _offlineMessage = ErrorLog.FirstLine(ex.Message);
+                ShowOffline();
             }
         }
     }
@@ -137,13 +140,17 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
         var cts = new CancellationTokenSource();
         _pageCts = cts;
 
-        // 上一页的提示只属于上一页，切页时收起。
-        IsFeedbackOpen = false;
+        // 上一页的提示只属于上一页，切页时收起；服务离线的提示属于整个窗口，保留。
+        if (_offlineMessage != null) ShowOffline();
+        else IsFeedbackOpen = false;
         PageTitle = section.Title;
         PageSubtitle = section.Subtitle;
         CurrentPage = section.Page;
         await section.Page.ActivateAsync(cts.Token);
     }
+
+    private void ShowOffline() =>
+        Show(FeedbackSeverity.Warning, "输入法服务未运行", _offlineMessage ?? "");
 
     private bool CanRefresh() => !IsBusy;
 

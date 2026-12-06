@@ -303,7 +303,9 @@ try {
     Stop-TestServer $srvStall; $srvStall = $null
   }
 
-  Stop-TestServer $srv2; $srv2 = $null
+  # 只读服务启动时在隔离目录里部署一份方案，退出要等部署线程结束，忙时 4 秒多。
+  # 退出慢本身记在 ime-134（服务端退出治理），这里不按 3 秒判失败。
+  Stop-TestServer $srv2 -TimeoutMs 15000; $srv2 = $null
   Stop-TestServer $srv3; $srv3 = $null
 
   $hasStagedCore = $StageDir -and (Test-Path (Join-Path $StageDir "rime_llm.dll"))
@@ -395,6 +397,12 @@ end
     try {
       $logE2E = Get-Content $srvE2E.Log -Raw
       if ($logE2E -notmatch "core=ready") { throw "E2E SuzuServer core did not become ready:`n$logE2E" }
+      # 核心就绪后 Rime 还在后台部署 mini 方案。没部署完就打字，候选是空的（机器忙时必现）。
+      $prism = Join-Path $e2eRime "build\mini.prism.bin"
+      $deadline = (Get-Date).AddSeconds(60)
+      while (-not (Test-Path $prism) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+      if (-not (Test-Path $prism)) { throw "E2E schema 'mini' was not deployed within 60s" }
+      Start-Sleep -Milliseconds 1500
       & $clientX64 $inPipeE2E --desktop-input
       if ($LASTEXITCODE -ne 0) { throw "x64 desktop-input E2E failed with $LASTEXITCODE" }
       & $clientX86 $inPipeE2E --desktop-input
