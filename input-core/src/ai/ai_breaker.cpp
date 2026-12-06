@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <utility>
@@ -23,17 +24,15 @@ namespace suzu::input {
 
 namespace {
 
-std::string join_path(const std::string & dir, const char * name) {
-    if (dir.empty()) return name;
-    char last = dir.back();
-    if (last == '/' || last == '\\') return dir + name;
-    return dir + "/" + name;
+std::filesystem::path utf8_join_path(const std::string & dir, const char * name) {
+    if (dir.empty()) return std::filesystem::u8path(name);
+    return std::filesystem::u8path(dir) / std::filesystem::u8path(name);
 }
 
-int open_marker(const std::string & path, char * prev) {
+int open_marker(const std::filesystem::path & path, char * prev) {
     *prev = 0;
 #if defined(_WIN32)
-    int fd = _open(path.c_str(), _O_RDWR | _O_CREAT | _O_BINARY | _O_NOINHERIT, _S_IREAD | _S_IWRITE);
+    int fd = _wopen(path.c_str(), _O_RDWR | _O_CREAT | _O_BINARY | _O_NOINHERIT, _S_IREAD | _S_IWRITE);
     if (fd < 0) return -1;
     char c;
     if (_read(fd, &c, 1) == 1) *prev = c;
@@ -105,7 +104,7 @@ void AiBreaker::write_marker(char m) noexcept {
 void AiBreaker::mark_planned_exit() noexcept { write_marker('P'); }
 
 void AiBreaker::load_locked() {
-    std::ifstream in(join_path(state_dir_, state_file_name()));
+    std::ifstream in(utf8_join_path(state_dir_, state_file_name()));
     if (!in) return;
     std::string line;
     while (std::getline(in, line)) {
@@ -142,20 +141,26 @@ bool AiBreaker::save_locked() {
       << "total_crashes=" << st_.total_crashes << "\n"
       << "total_trips=" << st_.total_trips << "\n"
       << "total_stalls=" << st_.total_stalls << "\n";
-    const std::string path = join_path(state_dir_, state_file_name());
-    const std::string tmp = path + ".tmp";
+    const std::filesystem::path path = utf8_join_path(state_dir_, state_file_name());
+    std::filesystem::path tmp = path;
+    tmp += ".tmp";
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         if (!out) { st_.persisted = false; return false; }
         out << o.str();
         out.flush();
-        if (!out) { st_.persisted = false; std::remove(tmp.c_str()); return false; }
+        if (!out) {
+            st_.persisted = false;
+            std::error_code ec;
+            std::filesystem::remove(tmp, ec);
+            return false;
+        }
     }
-#if defined(_WIN32)
-    std::remove(path.c_str());   // Windows 的 rename 不覆盖已有文件
-#endif
-    if (std::rename(tmp.c_str(), path.c_str()) != 0) {
-        std::remove(tmp.c_str());
+    std::error_code ec;
+    std::filesystem::rename(tmp, path, ec);
+    if (ec) {
+        std::error_code ec2;
+        std::filesystem::remove(tmp, ec2);
         st_.persisted = false;
         return false;
     }
@@ -171,7 +176,7 @@ bool AiBreaker::start() {
 
     char prev = 0;
     if (!state_dir_.empty()) {
-        int fd = open_marker(join_path(state_dir_, run_file_name()), &prev);
+        int fd = open_marker(utf8_join_path(state_dir_, run_file_name()), &prev);
         run_fd_.store(fd, std::memory_order_release);
     }
 

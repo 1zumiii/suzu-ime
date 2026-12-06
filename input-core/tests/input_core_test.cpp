@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "suzu_core.h"
+#include <rime_api.h>
 
 namespace fs = std::filesystem;
 
@@ -173,8 +174,7 @@ const SuzuSnapshot * send_text_keys(SuzuSession * session, const std::string & k
 
 }  // namespace
 
-int main() {
-    const fs::path root = fs::temp_directory_path() / "suzu_input_core_test";
+int run_core_test(const fs::path & root) {
     std::error_code ec;
     fs::remove_all(root, ec);
     const fs::path shared_dir = root / "shared";
@@ -184,8 +184,8 @@ int main() {
     EventRecorder events;
     SuzuCoreConfig cfg;
     SUZU_STRUCT_INIT(SuzuCoreConfig, cfg);
-    const std::string shared_s = shared_dir.string();
-    const std::string user_s = user_dir.string();
+    const std::string shared_s = shared_dir.u8string();
+    const std::string user_s = user_dir.u8string();
     cfg.shared_data_dir = shared_s.c_str();
     cfg.user_data_dir = user_s.c_str();
     cfg.app_name = "rime.suzu.ut";
@@ -196,6 +196,16 @@ int main() {
     CHECK(suzu_core_create(&cfg, &core) == SUZU_OK);
     CHECK(core != nullptr);
     wait_deploy_done(core);
+
+    // 验证 librime 的 Lua 与 octagram (grammar) 插件均已实际加载
+    {
+        RimeApi * api = rime_get_api();
+        CHECK(api != nullptr);
+        if (api) {
+            CHECK(api->find_module("lua") != nullptr);
+            CHECK(api->find_module("grammar") != nullptr);
+        }
+    }
 
     // 显式触发一次 full_check 部署并等待完成，确认事件回调
     CHECK(suzu_core_deploy(core, true) == SUZU_OK);
@@ -441,3 +451,17 @@ int main() {
     std::printf("input_core_test 全部通过！\n");
     return EXIT_SUCCESS;
 }
+
+#if defined(_WIN32)
+int wmain(int argc, wchar_t ** argv) {
+    fs::path root = (argc >= 2) ? fs::path(argv[1])
+                                : (fs::temp_directory_path() / L"suzu_input_core_test");
+    return run_core_test(root);
+}
+#else
+int main(int argc, char ** argv) {
+    fs::path root = (argc >= 2) ? fs::u8path(argv[1])
+                                : (fs::temp_directory_path() / "suzu_input_core_test");
+    return run_core_test(root);
+}
+#endif

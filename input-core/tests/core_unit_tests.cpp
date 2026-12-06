@@ -101,7 +101,7 @@ struct Harness {
         h.stall_ms = [this] { return stall; };
         h.job_running = [this] { return running; };
         h.changed = [this] { changed++; };
-        return std::make_unique<AiBreaker>(dir.string(), build, available, policy, std::move(h));
+        return std::make_unique<AiBreaker>(dir.u8string(), build, available, policy, std::move(h));
     }
 };
 
@@ -485,7 +485,7 @@ const char * kBuilt =
 
 std::string read_settings(const fs::path & dir) {
     std::string j;
-    CHECK_EQ(settings::read_json(dir.string(), &j), SUZU_OK);
+    CHECK_EQ(settings::read_json(dir.u8string(), &j), SUZU_OK);
     return j;
 }
 
@@ -528,7 +528,7 @@ void test_settings_describe_and_read() {
     CHECK(j.find("unknown") == std::string::npos);
 
     std::string tmp;
-    CHECK_EQ(settings::read_json((g_root / "no_such_dir").string(), &tmp), SUZU_E_NOT_FOUND);
+    CHECK_EQ(settings::read_json((g_root / "no_such_dir").u8string(), &tmp), SUZU_E_NOT_FOUND);
 }
 
 void test_settings_write() {
@@ -537,7 +537,7 @@ void test_settings_write() {
     spit(dir / "rime_ice.custom.yaml", kCustom);
     std::string errors;
 
-    CHECK_EQ(settings::write_json(dir.string(), R"({"llm_rerank/unified/top_gate": 2, "recent_boost_filter/idx": 3, "llm_rerank/stage2": false, "llm_rerank/unified/alpha": 0.1234567})", &errors),
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"llm_rerank/unified/top_gate": 2, "recent_boost_filter/idx": 3, "llm_rerank/stage2": false, "llm_rerank/unified/alpha": 0.1234567})", &errors),
              SUZU_OK);
     CHECK(errors.empty());
     CHECK_EQ(slurp(dir / "suzu_settings.yaml"),
@@ -553,7 +553,7 @@ void test_settings_write() {
     CHECK_EQ(slurp(dir / "rime_ice.custom.yaml.bak-before-settings"), std::string(kCustom));
 
     // 再写：合并已有覆盖值，null 删除一项，接入行不重复
-    CHECK_EQ(settings::write_json(dir.string(), R"({"recent_boost_filter/idx": null, "llm_rerank/max_candidates": 8})", &errors), SUZU_OK);
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"recent_boost_filter/idx": null, "llm_rerank/max_candidates": 8})", &errors), SUZU_OK);
     std::string s = slurp(dir / "suzu_settings.yaml");
     CHECK(s.find("top_gate\": 2.0") != std::string::npos);
     CHECK(s.find("max_candidates\": 8") != std::string::npos);
@@ -566,7 +566,7 @@ void test_settings_write() {
 
     // 校验失败：全部报出，什么都不写
     const std::string before = slurp(dir / "suzu_settings.yaml");
-    CHECK_EQ(settings::write_json(dir.string(),
+    CHECK_EQ(settings::write_json(dir.u8string(),
                                   R"({"llm_rerank/unified/top_gate": 11, "llm_rerank/max_candidates": 3.5, "llm_rerank/stage2": 1,
                                       "recent_boost_filter/idx": "2", "bogus": 1, "llm_rerank/freq_beta": 1})",
                                   &errors),
@@ -579,8 +579,8 @@ void test_settings_write() {
     CHECK(errors.find("freq_beta") == std::string::npos);
     CHECK_EQ(slurp(dir / "suzu_settings.yaml"), before);
 
-    CHECK_EQ(settings::write_json(dir.string(), "{not json", &errors), SUZU_E_INVALID_ARGUMENT);
-    CHECK_EQ(settings::write_json((g_root / "no_such_dir").string(), "{}", &errors), SUZU_E_NOT_FOUND);
+    CHECK_EQ(settings::write_json(dir.u8string(), "{not json", &errors), SUZU_E_INVALID_ARGUMENT);
+    CHECK_EQ(settings::write_json((g_root / "no_such_dir").u8string(), "{}", &errors), SUZU_E_NOT_FOUND);
 }
 
 void test_settings_hook() {
@@ -589,7 +589,7 @@ void test_settings_hook() {
     {
         // 没有 custom.yaml：新建
         fs::path dir = fresh_dir("hook_new");
-        CHECK_EQ(settings::write_json(dir.string(), R"({"llm_rerank/freq_beta": 2})", &errors), SUZU_OK);
+        CHECK_EQ(settings::write_json(dir.u8string(), R"({"llm_rerank/freq_beta": 2})", &errors), SUZU_OK);
         CHECK_EQ(slurp(dir / "rime_ice.custom.yaml"), std::string("# 由 Suzu 设置页创建\npatch:\n  __patch: suzu_settings:/patch?\n"));
     }
     {
@@ -597,7 +597,7 @@ void test_settings_hook() {
         fs::path dir = fresh_dir("hook_ok");
         const std::string text = "patch:\n    foo: 1\n    __patch: suzu_settings:/patch\n";
         spit(dir / "rime_ice.custom.yaml", text);
-        CHECK_EQ(settings::write_json(dir.string(), R"({"llm_rerank/freq_beta": 2})", &errors), SUZU_OK);
+        CHECK_EQ(settings::write_json(dir.u8string(), R"({"llm_rerank/freq_beta": 2})", &errors), SUZU_OK);
         CHECK_EQ(slurp(dir / "rime_ice.custom.yaml"), text);
         CHECK(!fs::exists(dir / "rime_ice.custom.yaml.bak-before-settings"));
     }
@@ -605,7 +605,7 @@ void test_settings_hook() {
         // patch 下的缩进是 4、文件末尾没有换行：按 4 缩进追加
         fs::path dir = fresh_dir("hook_indent");
         spit(dir / "rime_ice.custom.yaml", "# 注释\npatch:\n    foo: 1");
-        CHECK_EQ(settings::write_json(dir.string(), R"({"llm_rerank/freq_beta": 2})", &errors), SUZU_OK);
+        CHECK_EQ(settings::write_json(dir.u8string(), R"({"llm_rerank/freq_beta": 2})", &errors), SUZU_OK);
         std::string t = slurp(dir / "rime_ice.custom.yaml");
         CHECK(t.find("foo: 1\n\n    # Suzu") != std::string::npos);
         CHECK(t.find("\n    __patch: suzu_settings:/patch?\n") != std::string::npos);
@@ -615,7 +615,7 @@ void test_settings_hook() {
                                 "foo: 1\n"}) {                                   // 没有 patch
         fs::path dir = fresh_dir("hook_manual");
         spit(dir / "rime_ice.custom.yaml", manual);
-        CHECK_EQ(settings::write_json(dir.string(), R"({"llm_rerank/freq_beta": 2})", &errors), SUZU_E_VALIDATION);
+        CHECK_EQ(settings::write_json(dir.u8string(), R"({"llm_rerank/freq_beta": 2})", &errors), SUZU_E_VALIDATION);
         CHECK(errors.find("\"__patch\":") != std::string::npos);
         CHECK(!fs::exists(dir / "suzu_settings.yaml"));
         CHECK_EQ(slurp(dir / "rime_ice.custom.yaml"), std::string(manual));
@@ -624,12 +624,8 @@ void test_settings_hook() {
 
 }  // namespace
 
-int main(int argc, char ** argv) {
-    if (argc < 2) {
-        std::fprintf(stderr, "usage: suzu_core_unit_tests <scratch-dir>\n");
-        return 2;
-    }
-    g_root = fs::u8path(argv[1]);
+int run_all_tests(const fs::path & root) {
+    g_root = root;
     fs::remove_all(g_root);
     fs::create_directories(g_root);
 
@@ -646,3 +642,21 @@ int main(int argc, char ** argv) {
     if (g_failed == 0) fs::remove_all(g_root);
     return g_failed ? 1 : 0;
 }
+
+#if defined(_WIN32)
+int wmain(int argc, wchar_t ** argv) {
+    if (argc < 2) {
+        std::fprintf(stderr, "usage: suzu_core_unit_tests <scratch-dir>\n");
+        return 2;
+    }
+    return run_all_tests(fs::path(argv[1]));
+}
+#else
+int main(int argc, char ** argv) {
+    if (argc < 2) {
+        std::fprintf(stderr, "usage: suzu_core_unit_tests <scratch-dir>\n");
+        return 2;
+    }
+    return run_all_tests(fs::u8path(argv[1]));
+}
+#endif
