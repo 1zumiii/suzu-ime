@@ -26,6 +26,8 @@ constexpr float kVertItemGap = 5.0f;
 constexpr float kCommentGap = 4.0f;
 constexpr float kRowGap = 6.0f;
 constexpr float kBadgeGap = 12.0f;
+// AI 标记正方形的边长，按字号的比例。Android 把标记放大到注释字号的 1.25 倍。
+constexpr float kMarkerSide = 0.74f;
 constexpr float kMinLineHeight = 24.0f;
 constexpr float kMinWidth = 140.0f;
 constexpr float kMaxWidth = 960.0f;
@@ -555,7 +557,11 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
           std::wstring comment_w;
           transport::Utf8ToWide(c.comment, comment_w);
           float cw = 0, ch = 0;
-          if (IDWriteTextLayout* l = MakeLayout(comment_w, cw, ch)) {
+          const float mark_x = x + mw + kCommentGap * s;
+          const float mark_w = AddMarkerRuns(comment_w, mark_x, y, mh, selected);
+          if (mark_w >= 0) {
+            item_w += kCommentGap * s + mark_w;
+          } else if (IDWriteTextLayout* l = MakeLayout(comment_w, cw, ch)) {
             runs_.push_back(Run{l, x + mw + kCommentGap * s, y, Role::kComment,
                                 selected});
             runs_.back().dim_ranges = FindDimMarkers(comment_w);
@@ -598,7 +604,11 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
           std::wstring comment_w;
           transport::Utf8ToWide(c.comment, comment_w);
           float cw = 0, ch = 0;
-          if (IDWriteTextLayout* l = MakeLayout(comment_w, cw, ch)) {
+          const float mark_x = pad_x + mw + kCommentGap * s;
+          const float mark_w = AddMarkerRuns(comment_w, mark_x, y, mh, selected);
+          if (mark_w >= 0) {
+            item_w += kCommentGap * s + mark_w;
+          } else if (IDWriteTextLayout* l = MakeLayout(comment_w, cw, ch)) {
             runs_.push_back(Run{l, pad_x + mw + kCommentGap * s, y,
                                 Role::kComment, selected});
             runs_.back().dim_ranges = FindDimMarkers(comment_w);
@@ -747,6 +757,128 @@ void CandidateWindow::Destroy() {
   }
 }
 
+float CandidateWindow::AddMarkerRuns(const std::wstring& comment, float x,
+                                     float y, float line_h, bool selected) {
+  // 与 Android 的判断相同：注释只由 ◇ ◈ ❖、空格和 U+FE0E 组成才算标记。
+  for (wchar_t ch : comment) {
+    if (ch != 0x25C7 && ch != 0x25C8 && ch != 0x2756 && ch != L' ' &&
+        ch != 0xFE0E) {
+      return -1.0f;
+    }
+  }
+  const float em = format_ != nullptr ? format_->GetFontSize() : 16.0f * scale_;
+  const float side = em * kMarkerSide;
+  const float gap = em * 0.2f;
+  const float top = y + (line_h - side) * 0.5f;
+  float w = em * 0.1f;   // 标记比文字注释多留一点距离，不贴着候选字
+  const size_t n = comment.size();
+  for (size_t i = 0; i < n; ++i) {
+    Marker m;
+    size_t end = i + 1;
+    if (comment[i] == 0x2756) {
+      // ❖ 后面（可隔空格）跟 ◇：组合标记
+      size_t j = end;
+      while (j < n && comment[j] == L' ') ++j;
+      if (j < n && comment[j] == 0x25C7) {
+        m = Marker::kCombo;
+        end = j + 1;
+      } else {
+        m = Marker::kPetals;
+      }
+    } else if (comment[i] == 0x25C7) {
+      m = Marker::kHollow;
+    } else if (comment[i] == 0x25C8) {
+      m = Marker::kNested;
+    } else {
+      continue;  // 空格、单独的 U+FE0E
+    }
+    bool dim = false;
+    if (end < n && comment[end] == 0xFE0E) {
+      dim = true;
+      ++end;
+    }
+    Run r;
+    r.x = x + w;
+    r.y = top;
+    r.role = Role::kMarker;
+    r.selected = selected;
+    r.marker = m;
+    r.dim = dim;
+    r.side = side;
+    runs_.push_back(std::move(r));
+    w += side + gap;
+    i = end - 1;
+  }
+  return w > em * 0.1f ? w - gap : 0.0f;
+}
+
+void CandidateWindow::DrawMarker(const Run& r, ID2D1SolidColorBrush* brush) {
+  if (d2d_ == nullptr || rt_ == nullptr || brush == nullptr) return;
+  const float em = r.side / kMarkerSide;
+  // 空心菱形的线条：比 Mac 的 0.055 em 粗一些，小字号下也看得清（Android 也给 ◇ 加了描边）。
+  const float stroke = std::max(1.0f * scale_, em * 0.075f);
+  const float cx = r.x + r.side * 0.5f;
+  const float cy = r.y + r.side * 0.5f;
+  const float outer = r.side * 0.5f - stroke * 0.5f;
+  const float old_opacity = brush->GetOpacity();
+  if (r.dim) brush->SetOpacity(0.35f);   // 暗标记：模型参与了排序但没改首位
+
+  auto diamond = [&](float x, float y, float rad, bool fill) {
+    ID2D1PathGeometry* g = nullptr;
+    if (FAILED(d2d_->CreatePathGeometry(&g)) || g == nullptr) return;
+    ID2D1GeometrySink* sink = nullptr;
+    if (SUCCEEDED(g->Open(&sink)) && sink != nullptr) {
+      sink->BeginFigure(D2D1::Point2F(x, y - rad),
+                        fill ? D2D1_FIGURE_BEGIN_FILLED
+                             : D2D1_FIGURE_BEGIN_HOLLOW);
+      const D2D1_POINT_2F pts[] = {D2D1::Point2F(x + rad, y),
+                                   D2D1::Point2F(x, y + rad),
+                                   D2D1::Point2F(x - rad, y)};
+      sink->AddLines(pts, 3);
+      sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+      sink->Close();
+      sink->Release();
+      if (fill) {
+        rt_->FillGeometry(g, brush);
+      } else {
+        rt_->DrawGeometry(g, brush, stroke);
+      }
+    }
+    g->Release();
+  };
+  // 四瓣的 ❖：中心偏移 off，每瓣半径 rad，瓣间留缝。
+  auto petals = [&](float off, float rad) {
+    diamond(cx + off, cy, rad, true);
+    diamond(cx - off, cy, rad, true);
+    diamond(cx, cy + off, rad, true);
+    diamond(cx, cy - off, rad, true);
+  };
+  const float gap = std::max(0.5f * scale_, stroke * 0.45f);
+  switch (r.marker) {
+    case Marker::kHollow:
+      diamond(cx, cy, outer, false);
+      break;
+    case Marker::kNested:
+      diamond(cx, cy, outer, false);
+      diamond(cx, cy, outer * 0.45f, true);
+      break;
+    case Marker::kPetals: {
+      const float full = r.side * 0.5f;
+      const float off = full * 0.5f;
+      petals(off, std::max(0.5f, off - gap * 0.5f));
+      break;
+    }
+    case Marker::kCombo: {
+      // 与 Mac、Android 相同：外框 ◇，里面的 ❖ 半径为外框的一半
+      diamond(cx, cy, outer, false);
+      const float off = outer * 0.5f / 2.0f;
+      petals(off, std::max(0.5f, off - gap * 0.5f));
+      break;
+    }
+  }
+  brush->SetOpacity(old_opacity);
+}
+
 void CandidateWindow::Paint(HDC hdc) {
   RECT rc{};
   GetClientRect(hwnd_, &rc);
@@ -798,6 +930,11 @@ void CandidateWindow::Paint(HDC hdc) {
           brush);
     }
     for (const Run& r : runs_) {
+      if (r.role == Role::kMarker) {
+        brush->SetColor(r.selected ? hl_fg_col : text_col);
+        DrawMarker(r, brush);
+        continue;
+      }
       if (r.layout == nullptr) continue;
       switch (r.role) {
         case Role::kPreedit:
@@ -814,6 +951,8 @@ void CandidateWindow::Paint(HDC hdc) {
           break;
         case Role::kToast:
           brush->SetColor(r.selected ? preedit_col : text_col);
+          break;
+        case Role::kMarker:
           break;
       }
       // ENABLE_COLOR_FONT draws emoji from color fonts (Segoe UI Emoji) in

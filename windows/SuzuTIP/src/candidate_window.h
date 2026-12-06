@@ -16,6 +16,7 @@
 
 struct ID2D1Factory;
 struct ID2D1DCRenderTarget;
+struct ID2D1SolidColorBrush;
 struct IDWriteFactory;
 struct IDWriteTextFormat;
 struct IDWriteTextLayout;
@@ -55,7 +56,11 @@ class CandidateWindow {
                                   LPARAM lparam);
 
  private:
-  enum class Role { kPreedit, kBadge, kCandidate, kComment, kToast };
+  enum class Role { kPreedit, kBadge, kCandidate, kComment, kToast, kMarker };
+  // AI 标记，自己画成图形，与 Mac（BadgeGlyph）和 Android（ComboBadgeSpan）一致：
+  //   kHollow ◇ 模型参与排序；kPetals ❖ 语法模型整句；kCombo ❖◇ 两者都参与，
+  //   画成 ◇ 里套一个 ❖，只占一个位置；kNested ◈ 两阶段拼出的首选。
+  enum class Marker { kHollow, kPetals, kCombo, kNested };
   enum class ThemeMode { kSystem, kLight, kDark };
   struct AppearanceConfig {
     bool vertical = false;
@@ -71,6 +76,10 @@ class CandidateWindow {
     bool selected = false;
     // 注释里的“暗标记”（标记后跟 U+FE0E），画成半透明，与 Android 一致。
     std::vector<DWRITE_TEXT_RANGE> dim_ranges;
+    // Role::kMarker：(x, y) 是标记正方形的左上角，side 是边长。
+    Marker marker = Marker::kHollow;
+    bool dim = false;
+    float side = 0;
   };
 
   bool EnsureCreated();
@@ -80,6 +89,10 @@ class CandidateWindow {
   IDWriteTextLayout* MakeLayout(const std::wstring& text,
                                 float& width,
                                 float& height);
+  // 注释全是 AI 标记时按图形排版，返回占用的宽度；不是标记时返回 -1，按文字排版。
+  float AddMarkerRuns(const std::wstring& comment, float x, float y,
+                      float line_h, bool selected);
+  void DrawMarker(const Run& r, ID2D1SolidColorBrush* brush);
   void Paint(HDC hdc);
   void PlaceAt(const RECT& anchor_rect, int width, int height, bool show);
 
