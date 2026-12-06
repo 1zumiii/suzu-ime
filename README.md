@@ -1,6 +1,10 @@
 # Suzu IME
 
 <p align="center">
+  <img src="assets/branding/source/app-icon.svg" width="112" alt="Suzu IME 图标">
+</p>
+
+<p align="center">
   <img src="docs/slogan-dark.svg#gh-dark-mode-only" width="720" alt="让输入法理解语境，而不只是识别拼音。">
   <img src="docs/slogan-light.svg#gh-light-mode-only" width="720" alt="让输入法理解语境，而不只是识别拼音。">
 </p>
@@ -18,7 +22,7 @@ Suzu 是基于 Rime 的本地 AI 拼音输入法，通过语言模型理解输�
 </p>
 
 <p align="center">
-  <b><a href="https://github.com/1zumiii/suzu-ime/releases/latest">Android 下载</a> · <a href="https://github.com/1zumiii/suzu-ime/releases/latest">macOS 下载（预览版）</a> · <a href="https://github.com/1zumiii/rime-suzu#安装">Windows 安装</a> · <a href="https://github.com/1zumiii/Suzu">模型与训练</a></b>
+  <b><a href="https://github.com/1zumiii/suzu-ime/releases/latest">Android 下载</a> · <a href="https://github.com/1zumiii/suzu-ime/releases/latest">macOS 下载（预览版）</a> · <a href="https://github.com/1zumiii/suzu-ime/releases/latest">Windows 下载（预览版）</a> · <a href="https://github.com/1zumiii/Suzu">模型与训练</a></b>
 </p>
 
 ## 核心功能
@@ -29,7 +33,7 @@ Suzu 是基于 Rime 的本地 AI 拼音输入法，通过语言模型理解输�
 - **AI 整句输入（实验性）**：在长句场景下，用语言模型在词图上搜索更符合语境的整句候选，补充 Rime 原有的造句能力。
 - **中英混输**：支持在中文拼音输入中自然混入大小写英文单词，按音节与单词切分预编辑显示，并可在设置中按需开启高歧义英文识别。
 - **智能简拼**：在简拼及混合输入时，根据语境补充 Rime 未给出的候选词，减少完整拼音输入的需要。
-- **候选超时后台补刷**：单键计算超过预算时先展示已有候选，后台算完后自动就地刷新候选栏，兼顾准确率与跟手度。
+- **候选异步更新**：单键计算超过预算时先展示已有候选，后台算完后自动就地刷新候选栏，兼顾准确率与跟手度。
 - **个人化排序**：综合 Rime 原始排序、语言模型评分与个人输入习惯，让候选词更贴近自己的表达方式。
 
 AI 与 Rime 原有的排序机制协同工作。关闭 AI 后，仍保留 Rime 原始排序和个人习惯。
@@ -57,13 +61,24 @@ Suzu for macOS 是围绕本地 AI 设计的原生输入法。从输入处理、�
 - **AI 原生输入架构**：在独立进程内深度整合 Rime 输入引擎与 Suzu 推理核心，无跨进程通信开销，并原生读取光标前文字作为语境，为上下文重排、智能简拼、中英混输及 AI 整句输入提供统一运行环境。
 - **光标换词**：将光标移至已输入的文字处，候选窗结合整句语境列出同音替换候选，按数字键即可就地替换。
 - **低延迟推理**：利用输入间隙提前预解码上文并复用推理缓存，减少按键时的计算开销。模型响应超时后先回退常规候选并在后台算完后自动补刷。
-- **AI 自定义**：支持在设置中调整模型排序参数与候选映射，在模型判断、Rime 原始排序和个人输入习惯之间取得平衡。
+- **自定义排序策略**：支持在设置中调整模型排序参数与候选映射，在模型判断、Rime 原始排序和个人输入习惯之间取得平衡。
 - **原生交互**：采用独立设计的候选面板与行内组字，支持预设配色及自定义字体、颜色和面板尺寸，中英文与标点状态跨输入框全局同步。
 - **应用专属输入模式**：支持为不同应用设置默认输入语言，例如在终端中默认使用英文。
 - **模型管理**：通过原生设置应用下载、切换及管理语言模型与语法模型，无需手动配置模型文件。
 - **无缝迁移**：支持从鼠须管导入用户词库、输入习惯及模型文件。
 
 macOS 版目前处于预览阶段，更多 AI 输入辅助功能与交互改进将陆续推出。
+
+### Windows 特性
+
+Suzu for Windows 是基于 TSF 框架开发的原生输入法，内置 Rime 输入方案、本地 AI 推理核心、系统托盘与独立设置应用，无需安装小狼毫。
+
+- **独立服务架构**：TSF 前端通过本地命名管道与独立服务进程 `SuzuServer.exe` 通信，核心与推理隔离在服务进程内运行，不侵入宿主应用进程。
+- **统一 AI 核心**：与 Android、macOS 共用 Suzu 推理核心及主要 AI 输入能力，支持排序与输入功能设置即时生效。
+- **原生候选窗**：自绘候选面板支持高 DPI 缩放、深浅色模式及外观自定义。
+- **模型与迁移**：提供独立的 WinUI 3 设置应用与系统托盘入口，可在应用内下载、切换和管理语言模型与语法模型，并支持从小狼毫迁移用户词频数据。
+
+Windows 版目前处于预览阶段，光标换词、选错修正、候选映射和应用专属输入模式将在后续版本逐步补齐。
 
 ## 快速开始
 
@@ -90,15 +105,17 @@ AI 推理默认在应用内运行，手机重启后无需手动启动。也可�
 2. 在“系统设置 → 键盘 → 输入法”中添加 Suzu。
 3. 打开 Suzu 设置，按首次使用引导完成辅助功能授权并下载模型。
 
-如需继续使用鼠须管，见 [rime-suzu 的安装说明](https://github.com/1zumiii/rime-suzu#安装)。更多信息见 [macOS 说明](macos/README.md)。
+如需继续使用鼠须管，见 [rime-suzu 的安装说明](https://github.com/1zumiii/rime-suzu#安装)。该集成方案已不再与原生客户端同步更新，部分新功能及性能优化仅在原生客户端中提供，推荐优先使用 Suzu 原生客户端。更多信息见 [macOS 说明](macos/README.md)。
 
 ### Windows
 
-Windows 可通过 [rime-suzu](https://github.com/1zumiii/rime-suzu#安装) 提供的一行安装命令安装完整输入方案，包含 Rime 配置、词库、语言模型及 v0.4.0 推理核心，无需自行编译。
+支持 64 位 Windows（x64），需要 Windows 10 或 Windows 11。
 
-已有自己的 Rime 配置时，也可以仅安装推理核心，将 AI 输入辅助接入现有拼音方案，详见下文“接入已有 Rime 方案”。
+1. 从 [Releases](https://github.com/1zumiii/suzu-ime/releases/latest) 下载并运行 `suzu-windows-*-x64.msi`。安装包尚未签名，运行时若触发 Windows SmartScreen 拦截，点按“更多信息 → 仍要运行”即可继续安装。
+2. 安装只注册输入法，不修改系统默认输入法。安装完成后，在系统语言栏或输入法切换菜单中选择“Suzu”。
+3. 通过开始菜单或系统托盘打开“Suzu 设置”，在模型页下载语言模型。
 
-原生 Windows 输入法 Suzu for Windows 正在开发中，敬请期待。
+如需继续使用小狼毫，见 [rime-suzu 的安装说明](https://github.com/1zumiii/rime-suzu#安装)。该集成方案已不再与原生客户端同步更新，部分新功能及性能优化仅在原生客户端中提供，推荐优先使用 Suzu 原生客户端。已有自己的 Rime 配置时，也可仅安装推理核心，详见下文“接入已有 Rime 方案”。更多信息见 [Windows 说明](windows/README.md)。
 
 ### 选择模型
 
@@ -200,7 +217,7 @@ PG100（高精度，常驻内存约 293 MB，v1.1.0 约 297 MB）：
 | PG200 | 45.3 ms | **31.5 ms** | 119.5 ms | **87.6 ms** |
 | PG100 | 58.7 ms | **49.5 ms** | 138.7 ms | **122.4 ms** |
 
-使用 PG100 时，Suzu 进程的内存占用约 244 MB。Windows 数据已过时，待 Windows 原生 App 推出后重测。
+使用 PG100 时，Suzu 进程的内存占用约 244 MB。Windows 原生客户端的延迟数据待后续补测。
 
 各平台的完整按键仿真、极限连续输入压测、历史核心对比及测试条件见 [技术报告](docs/technical-report.md)。
 
@@ -224,16 +241,17 @@ Android AI 服务通过本地回环地址与输入法通信，并使用令牌认
 
 ### 平台支持
 
-Android、macOS 和 Windows 共用 `core/` 中的推理、调度与纯 C++ 业务层代码，并通过精简的 Lua 绑定接入 Rime。
+Android、macOS 和 Windows 共用 `core/` 中的推理、调度与纯 C++ 业务层代码。`rime/lua/` 仅保留薄桥接脚本，将 Rime 的处理器与过滤器钩子转发给 C++ 业务层。
 
 | 平台 | 输入法前端 | 运行方式 |
 |---|---|---|
 | Android | 改版同文输入法（Trime） | 默认在应用内的独立推理进程中运行，也可改用 Shizuku 或 adb 启动的守护进程 `rimellmd` |
 | macOS | Suzu for macOS（推荐） | 通过 `input-core` 在进程内运行 librime 和推理核心 |
 | macOS | 鼠须管 | 进程内加载 `rime_llm.so` |
+| Windows | Suzu for Windows（推荐） | 独立服务进程 `SuzuServer.exe` 运行 `input-core`，TSF 前端经本地命名管道通信 |
 | Windows | 小狼毫 0.17 | 进程内加载 `rime_llm.dll` |
 
-桌面端直接在输入法进程中运行推理核心。Android 版将推理放在独立进程中，输入法侧仅保留轻量客户端。推理进程退出后由系统重建，期间仍可正常输入。
+macOS 版、鼠须管与小狼毫直接在输入法进程中运行推理核心。Android 版仅将 AI 推理放在独立进程中，推理进程退出后由系统重建，期间仍可用 Rime 原有候选继续输入中文。Windows 原生客户端由 `SuzuServer.exe` 统一承担输入核心与推理，服务不可用或响应超时时，TSF 前端会自动尝试重启服务，并在连接恢复前清空当前组字、将按键直接透传给宿主应用。
 
 没有模型文件或 AI 服务不可用时，输入法仍可使用原有候选完成输入。
 
@@ -324,7 +342,7 @@ patch:
 | [多模型设计](docs/multi-model.md) | 多模型支持的设计草案 |
 | [Android](android/README.md) | Android 前端、应用内推理服务、守护进程、部署与构建 |
 | [macOS](macos/README.md) | 原生输入法的安装、构建与设置，以及鼠须管推理核心的安装 |
-| [Windows](windows/README.md) | Windows 推理核心的安装与部署 |
+| [Windows](windows/README.md) | Windows 原生输入法的架构、构建与安装包，以及小狼毫推理核心的部署 |
 | [推理核心](core/README.md) | 推理核心的构建与接口 |
 
 ## 仓库结构
@@ -335,7 +353,7 @@ patch:
 | `android/` | Android 前端源码、APK 构建及守护进程部署脚本 |
 | `macos/` | macOS 原生输入法（SuzuInput、SuzuSettings）及鼠须管安装脚本 |
 | `input-core/` | 桌面原生输入法的跨平台输入核心 |
-| `windows/` | Windows 安装、部署及回滚脚本 |
+| `windows/` | Windows 原生输入法（SuzuTIP、SuzuServer、SuzuSettings、MSI 安装包）及小狼毫部署脚本 |
 | `rime/lua/` | Rime Lua 处理器及过滤器 |
 | `rime/suzu_ime.yaml` | AI 输入辅助的 Rime 方案补丁 |
 | `docs/` | 技术报告、设计说明及测量结果 |
@@ -348,7 +366,7 @@ Suzu 由三个仓库组成，分别维护输入法与推理核心、输入方案
 
 | 仓库 | 内容 |
 |---|---|
-| **[suzu-ime](https://github.com/1zumiii/suzu-ime)** | Android 与 macOS 输入法、跨平台推理核心及 Rime 集成 |
+| **[suzu-ime](https://github.com/1zumiii/suzu-ime)** | Android、macOS 与 Windows 输入法、跨平台推理核心及 Rime 集成 |
 | [rime-suzu](https://github.com/1zumiii/rime-suzu) | Rime 输入方案、词库及桌面端安装包 |
 | [Suzu](https://github.com/1zumiii/Suzu) | 语言模型、训练代码及模型评测 |
 
