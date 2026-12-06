@@ -94,7 +94,7 @@ AI 推理默认在应用内运行，手机重启后无需手动启动。也可�
 
 ### Windows
 
-Windows 可通过 [rime-suzu](https://github.com/1zumiii/rime-suzu#安装) 提供的一行安装命令安装完整输入方案，包含 Rime 配置、词库、语言模型及推理核心，无需自行编译。
+Windows 可通过 [rime-suzu](https://github.com/1zumiii/rime-suzu#安装) 提供的一行安装命令安装完整输入方案，包含 Rime 配置、词库、语言模型及 v0.4.0 推理核心，无需自行编译。
 
 已有自己的 Rime 配置时，也可以仅安装推理核心，将 AI 输入辅助接入现有拼音方案，详见下文“接入已有 Rime 方案”。
 
@@ -311,7 +311,7 @@ patch:
 | Rime 名次先验系数 | 0.05 |
 | Suzu-UER 系列首位门控 | 1.5 |
 
-每组候选数默认为 10，以控制推理延迟。其他配置参数见 `rime/lua/ai_rerank_filter.lua` 和 `rime/lua/rank_unified.lua`。
+每组候选数默认为 10，以控制推理延迟。其他配置参数见 `core/logic/rerank_filter.cpp` 和 `core/logic/rank_unified.cpp`。
 
 ## 技术文档
 
@@ -352,7 +352,7 @@ Suzu 由三个仓库组成，分别维护输入法与推理核心、输入方案
 | [rime-suzu](https://github.com/1zumiii/rime-suzu) | Rime 输入方案、词库及桌面端安装包 |
 | [Suzu](https://github.com/1zumiii/Suzu) | 语言模型、训练代码及模型评测 |
 
-rime-suzu 中的 AI 重排 Lua 由本仓库的 `rime/lua/` 同步维护。
+rime-suzu 的 AI 重排 Lua 与推理核心停在本仓库的 `1febd46`，此后不再同步。
 
 ## 致谢
 
