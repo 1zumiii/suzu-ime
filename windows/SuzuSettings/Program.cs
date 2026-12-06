@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.Windows.AppLifecycle;
@@ -132,17 +132,37 @@ public static class Program
 
     private static bool RedirectToExistingInstance()
     {
-        AppInstance main = AppInstance.FindOrRegisterForKey(SingleInstanceKey);
+        AppInstance main;
+        try
+        {
+            main = AppInstance.FindOrRegisterForKey(SingleInstanceKey);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning("单实例检查失败，按新窗口打开：" + ex.Message);
+            return false;
+        }
         if (main.IsCurrent)
         {
             return false;
         }
-        // 让已有实例有权把自己切到前台（本进程刚由用户点击启动，持有前台权限）。
-        AllowSetForegroundWindow(main.ProcessId);
-        AppActivationArguments args = AppInstance.GetCurrent().GetActivatedEventArgs();
-        // 在线程池上等待，避免在 STA 主线程上同步等 WinRT 异步操作卡死。
-        Task.Run(() => main.RedirectActivationToAsync(args).AsTask()).Wait();
-        return true;
+        try
+        {
+            // 让已有实例有权把自己切到前台（本进程刚由用户点击启动，持有前台权限）。
+            AllowSetForegroundWindow(main.ProcessId);
+            AppActivationArguments args = AppInstance.GetCurrent().GetActivatedEventArgs();
+            // 在线程池上等待，避免在 STA 主线程上同步等 WinRT 异步操作卡死。最多等 3 秒：
+            // 已有实例卡住时不让这次启动也跟着挂住。
+            Task redirect = Task.Run(() => main.RedirectActivationToAsync(args).AsTask());
+            redirect.Wait(TimeSpan.FromSeconds(3));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            // 例如已有实例以管理员身份运行、这次是普通权限：转交不过去，就自己开一个窗口。
+            System.Diagnostics.Trace.TraceWarning("转交给已有设置窗口失败，按新窗口打开：" + ex.Message);
+            return false;
+        }
     }
 
     private static readonly IntPtr DpiAwarenessContextPerMonitorAwareV2 = new(-4);

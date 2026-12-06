@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SuzuSettings.Models;
@@ -332,16 +332,26 @@ public sealed partial class ModelsViewModel : PageViewModelBase
             string? path = await _pickers.PickGrammarFileAsync();
             if (path == null) return;
 
-            using (Busy.Begin())
+            // 导入期间和下载一样锁住两个按钮，免得两边同时写同一个模型文件；
+            // 也不绑定页面切换 token，切到别的页面时导入继续完成。
+            IsGrammarDownloading = true;
+            try
             {
-                GrammarStatusInfo info = await _downloader.ImportGrammarFileAsync(path, ResolveUserDir(), _activeToken);
-                GrammarInstalled = info.Installed;
-                GrammarSizeBytes = info.SizeBytes;
-                await _service.TriggerDeployAsync();
-                Feedback.Show(
-                    FeedbackSeverity.Success,
-                    "语法模型已导入",
-                    "正在重新部署，几秒后生效。");
+                using (Busy.Begin())
+                {
+                    GrammarStatusInfo info = await _downloader.ImportGrammarFileAsync(path, ResolveUserDir(), CancellationToken.None);
+                    GrammarInstalled = info.Installed;
+                    GrammarSizeBytes = info.SizeBytes;
+                    await _service.TriggerDeployAsync();
+                    Feedback.Show(
+                        FeedbackSeverity.Success,
+                        "语法模型已导入",
+                        "正在重新部署，几秒后生效。");
+                }
+            }
+            finally
+            {
+                IsGrammarDownloading = false;
             }
         });
 }
