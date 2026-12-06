@@ -33,6 +33,9 @@ class IpcSessionClient {
 
   bool Deactivate(protocol::SnapshotResponse& out_snap);
 
+  // 忘掉上次 Activate 的参数（焦点离开时调用），之后重建会话不再补发。
+  void ClearActivation() noexcept { have_activation_ = false; }
+
   bool ProcessKey(int32_t keycode,
                   int32_t modifiers,
                   protocol::SnapshotResponse& out_snap);
@@ -61,7 +64,10 @@ class IpcSessionClient {
                           protocol::MessageType expected_reply,
                           uint32_t timeout_ms,
                           protocol::Frame& out_reply);
-  bool EnsureSession(uint64_t now_ms);
+  // reactivate：会话是重建出来的时候，补发上次的 Activate（应用名与密码框标志），
+  // 免得服务端重启后新会话按“非密码框”处理。Activate 自己调用时不补发。
+  bool EnsureSession(uint64_t now_ms, bool reactivate = true);
+  bool SendActivate(protocol::SnapshotResponse& out_snap);
   void HandleTransportFailure(uint64_t now_ms);
   uint32_t NextRequestId();
   static uint64_t NowMs() noexcept;
@@ -77,6 +83,10 @@ class IpcSessionClient {
   uint32_t backoff_ms_ = 100;
   uint64_t next_retry_ms_ = 0;
   protocol::ErrorCode last_error_ = protocol::ErrorCode::kOk;
+  // 最近一次 Activate 的参数，会话重建后补发。
+  bool have_activation_ = false;
+  std::string act_app_id_;
+  bool act_secure_ = false;
 };
 
 }  // namespace suzu::win::tip

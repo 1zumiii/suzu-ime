@@ -238,14 +238,14 @@ long DllRefCount() noexcept {
 
 }  // namespace suzu::win::tip
 
-BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
+BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID /*reserved*/) {
   if (reason == DLL_PROCESS_ATTACH) {
     suzu::win::tip::g_dll_instance = instance;
     suzu::win::tip::CandidateWindow::SetModuleInstance(instance);
     DisableThreadLibraryCalls(instance);
-  } else if (reason == DLL_PROCESS_DETACH && reserved == nullptr) {
-    suzu::win::tip::CandidateWindow::UnregisterWindowClass();
   }
+  // DLL_PROCESS_DETACH 时持有加载器锁，不能加锁或调 user32；窗口类在
+  // DllCanUnloadNow 里注销（COM 卸载 DLL 前调用，不在加载器锁下）。
   return TRUE;
 }
 
@@ -267,7 +267,11 @@ STDAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID* ppv) {
 }
 
 STDAPI DllCanUnloadNow(void) {
-  return suzu::win::tip::DllRefCount() == 0 ? S_OK : S_FALSE;
+  if (suzu::win::tip::DllRefCount() != 0) return S_FALSE;
+  // 没有任何对象了，候选窗也都已销毁。卸载后窗口过程地址失效，先注销窗口类；
+  // 若随后没有卸载，下次显示候选窗时会重新注册。
+  suzu::win::tip::CandidateWindow::UnregisterWindowClass();
+  return S_OK;
 }
 
 STDAPI DllRegisterServer(void) {

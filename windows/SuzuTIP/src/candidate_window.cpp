@@ -4,6 +4,7 @@
 #include <dwrite.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <mutex>
@@ -270,12 +271,13 @@ D2D1_COLOR_F Rgb(BYTE r, BYTE g, BYTE b) noexcept {
 }
 
 std::mutex g_wnd_class_mu;
-HINSTANCE g_module_instance = nullptr;
+// DllMain 在加载器锁下写入，不能加锁，所以用原子量。
+std::atomic<HINSTANCE> g_module_instance{nullptr};
 ATOM g_wnd_class_atom = 0;
 
 HINSTANCE ResolveModuleInstance() noexcept {
-  return g_module_instance != nullptr ? g_module_instance
-                                      : GetModuleHandleW(nullptr);
+  HINSTANCE h = g_module_instance.load();
+  return h != nullptr ? h : GetModuleHandleW(nullptr);
 }
 
 bool EnsureWindowClassRegistered() {
@@ -304,8 +306,7 @@ bool EnsureWindowClassRegistered() {
 }  // namespace
 
 void CandidateWindow::SetModuleInstance(HINSTANCE instance) noexcept {
-  std::lock_guard<std::mutex> lock(g_wnd_class_mu);
-  g_module_instance = instance;
+  g_module_instance.store(instance);
 }
 
 void CandidateWindow::UnregisterWindowClass() noexcept {

@@ -148,8 +148,10 @@
       <Custom Action="StopSuzuSettings" After="StopSuzuServer" />
       <Custom Action="RegisterTipX64" After="InstallFiles" Condition="NOT REMOVE" />
       <Custom Action="RegisterTipX86" After="RegisterTipX64" Condition="NOT REMOVE" />
-      <Custom Action="UnregisterTipX86" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
-      <Custom Action="UnregisterTipX64" After="UnregisterTipX86" Condition="REMOVE=&quot;ALL&quot;" />
+      <!-- 升级时旧版本也会走卸载流程（REMOVE=ALL 且带 UPGRADINGPRODUCTCODE）。这时不能注销，
+           否则用户已添加的输入法会被移出语言列表，新版本重新注册后默认不启用。 -->
+      <Custom Action="UnregisterTipX86" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="UnregisterTipX64" After="UnregisterTipX86" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="LaunchSuzuServer" After="InstallFinalize" Condition="NOT REMOVE" />
     </InstallExecuteSequence>
 

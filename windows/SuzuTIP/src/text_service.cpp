@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <functional>
+#include <memory>
 #include <new>
 #include <string>
 
@@ -15,26 +17,30 @@ namespace suzu::win::tip {
 
 namespace {
 
-// Edit session for applying a pre-fetched SnapshotResponse into TSF.
-// Strictly never performs IPC while holding the TSF edit lock.
-class ApplySnapshotEditSession final : public ITfEditSession {
+// 持有一个 COM 引用的小工具，可复制（复制时 AddRef），供编辑会话的回调按值捕获。
+template <typename T>
+class ComRef {
  public:
-  ApplySnapshotEditSession(TextService* owner,
-                           ITfContext* context,
-                           const protocol::SnapshotResponse& snapshot,
-                           RECT& out_anchor)
-      : owner_(owner),
-        context_(context),
-        snapshot_(snapshot),
-        out_anchor_(out_anchor) {
-    owner_->AddRef();
-    context_->AddRef();
+  explicit ComRef(T* p) noexcept : p_(p) {
+    if (p_ != nullptr) p_->AddRef();
   }
+  ComRef(const ComRef& o) noexcept : ComRef(o.p_) {}
+  ComRef& operator=(const ComRef&) = delete;
+  ~ComRef() {
+    if (p_ != nullptr) p_->Release();
+  }
+  T* get() const noexcept { return p_; }
 
-  ~ApplySnapshotEditSession() {
-    context_->Release();
-    owner_->Release();
-  }
+ private:
+  T* p_;
+};
+
+// 通用编辑会话：DoEditSession 时调用回调。回调按值持有它要用的一切（快照副本、
+// COM 引用），所以异步执行时也不会引用已经失效的栈变量。从不在编辑锁内做 IPC。
+class LambdaEditSession final : public ITfEditSession {
+ public:
+  explicit LambdaEditSession(std::function<void(TfEditCookie)> fn)
+      : fn_(std::move(fn)) {}
 
   STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
     if (ppv == nullptr) return E_POINTER;
@@ -60,7 +66,7 @@ class ApplySnapshotEditSession final : public ITfEditSession {
 
   STDMETHODIMP DoEditSession(TfEditCookie ec) override {
     try {
-      owner_->ApplySnapshotInEditSession(ec, context_, snapshot_, out_anchor_);
+      if (fn_) fn_(ec);
       return S_OK;
     } catch (...) {
       return E_FAIL;
@@ -69,10 +75,7 @@ class ApplySnapshotEditSession final : public ITfEditSession {
 
  private:
   std::atomic<ULONG> ref_count_{1};
-  TextService* owner_;
-  ITfContext* context_;
-  protocol::SnapshotResponse snapshot_;
-  RECT& out_anchor_;
+  std::function<void(TfEditCookie)> fn_;
 };
 
 // Read-only edit session used by ITfTextLayoutSink::OnLayoutChange to
@@ -348,6 +351,13 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* thread_mgr,
       Deactivate();
       return E_FAIL;
     }
+    // 切到 Suzu 时光标可能已经在某个输入框里（包括密码框），TSF 不会再发
+    // OnSetFocus，这里主动读一次。
+    ITfDocumentMgr* dim = nullptr;
+    if (SUCCEEDED(thread_mgr_->GetFocus(&dim)) && dim != nullptr) {
+      OnSetFocus(dim, nullptr);
+      dim->Release();
+    }
     return S_OK;
   } catch (...) {
     return E_FAIL;
@@ -357,12 +367,11 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* thread_mgr,
 STDMETHODIMP TextService::Deactivate() {
   try {
     UnadviseSinks();
-    if (composition_ != nullptr) {
-      composition_->Release();
-      composition_ = nullptr;
-    }
+    // 切走输入法（如 Win+Space）时在组合所在的文档里结束它，不留预编辑残字。
+    EndCompositionIfAny();
     key_flow_.Reset();
     focus_secure_ = false;
+    focus_info_known_ = false;
     candidate_window_.Destroy();
     // Drop idle pipe connection on deactivate so inactive hosts don't hold slots.
     ipc_client_.AdvanceFocusGeneration();
@@ -486,10 +495,11 @@ void TextService::ResetInputState() {
 STDMETHODIMP TextService::OnSetFocus(BOOL foreground) {
   try {
     if (!foreground) {
+      EndCompositionIfAny();
       ResetInputState();
       ipc_client_.AdvanceFocusGeneration();
-      protocol::SnapshotResponse dummy;
-      ipc_client_.Deactivate(dummy);
+      // 不等服务回复：断开连接时服务端会销毁会话，失焦不该让宿主多等。
+      ipc_client_.ClearActivation();
       ipc_client_.Disconnect();
     }
     return S_OK;
@@ -510,6 +520,10 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* context,
     if (!host_caps_.can_connect_desktop_pipe || IsKeyboardDisabled(context)) {
       return S_OK;
     }
+    // 密码框：按键一律交给应用，不经过 IPC，不依赖服务端记住 secure_input。
+    if (IsSecureFocus(context)) {
+      return S_OK;
+    }
     const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, false);
     const TranslatedKey tk =
         TranslateVirtualKeyWithLayout(ks, ScanCodeOf(lparam), nullptr);
@@ -528,6 +542,10 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* context,
   *eaten = FALSE;
   try {
     if (!host_caps_.can_connect_desktop_pipe || IsKeyboardDisabled(context)) {
+      return S_OK;
+    }
+    // 密码框：按键一律交给应用，不经过 IPC，不依赖服务端记住 secure_input。
+    if (IsSecureFocus(context)) {
       return S_OK;
     }
     const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, false);
@@ -581,6 +599,10 @@ STDMETHODIMP TextService::OnTestKeyUp(ITfContext* context,
     if (!host_caps_.can_connect_desktop_pipe || IsKeyboardDisabled(context)) {
       return S_OK;
     }
+    // 密码框：按键一律交给应用，不经过 IPC，不依赖服务端记住 secure_input。
+    if (IsSecureFocus(context)) {
+      return S_OK;
+    }
     const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, true);
     *eaten = key_flow_.TestKeyUp(ks) ? TRUE : FALSE;
     return S_OK;
@@ -599,6 +621,10 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext* context,
   *eaten = FALSE;
   try {
     if (!host_caps_.can_connect_desktop_pipe || IsKeyboardDisabled(context)) {
+      return S_OK;
+    }
+    // 密码框：按键一律交给应用，不经过 IPC，不依赖服务端记住 secure_input。
+    if (IsSecureFocus(context)) {
       return S_OK;
     }
     const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, true);
@@ -668,15 +694,17 @@ STDMETHODIMP TextService::OnUninitDocumentMgr(ITfDocumentMgr* /*dim*/) {
 STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr* dim_focus,
                                      ITfDocumentMgr* /*dim_prev_focus*/) {
   try {
+    // 先在原来的文档里结束组合，再切换：组合绑定在它所在的上下文上。
+    EndCompositionIfAny();
     ResetInputState();
     UnadviseLayoutSink();
     has_valid_anchor_ = false;
     ipc_client_.AdvanceFocusGeneration();
     focus_secure_ = false;
+    focus_info_known_ = false;
 
     if (dim_focus == nullptr || !host_caps_.can_connect_desktop_pipe) {
-      protocol::SnapshotResponse dummy;
-      ipc_client_.Deactivate(dummy);
+      ipc_client_.ClearActivation();
       ipc_client_.Disconnect();
       return S_OK;
     }
@@ -691,8 +719,11 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr* dim_focus,
     // no IPC), then talk to the server outside the lock.
     std::string before;
     bool secure = false;
+    // 浏览器等宿主此时常拿着文档锁，同步读会失败（TF_E_SYNCHRONOUS）。读不到时
+    // 记为“未知”，第一次按键时在按键回调里再读（那里允许同步编辑会话）。
     const bool read_ok = ReadFocusInfo(context, before, secure);
     focus_secure_ = secure;
+    focus_info_known_ = read_ok;
 
     protocol::SnapshotResponse snap;
     if (ipc_client_.Activate(CurrentHostAppId(), secure, snap)) {
@@ -710,7 +741,13 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr* dim_focus,
 
 STDMETHODIMP TextService::OnPushContext(ITfContext* /*context*/) { return S_OK; }
 
-STDMETHODIMP TextService::OnPopContext(ITfContext* /*context*/) { return S_OK; }
+STDMETHODIMP TextService::OnPopContext(ITfContext* context) {
+  // 上下文被弹出后不能再在里面编辑，只放掉引用。
+  if (context != nullptr && context == composition_context_) {
+    DropCompositionRef();
+  }
+  return S_OK;
+}
 
 // Called inside the host's edit session: no IPC here. The server is told on
 // the next real key (KeyFlow::TakeClearPending).
@@ -719,8 +756,7 @@ STDMETHODIMP TextService::OnCompositionTerminated(
     ITfComposition* composition) {
   try {
     if (composition_ != nullptr && composition_ == composition) {
-      composition_->Release();
-      composition_ = nullptr;
+      DropCompositionRef();
     }
     key_flow_.OnCompositionTerminated();
     candidate_window_.Hide();
@@ -740,6 +776,10 @@ void TextService::ApplySnapshotInEditSession(
   // pass IsValidAnchorRect and pin the window near the screen's top-left.
   out_anchor_rect = RECT{};
   if (context == nullptr) return;
+  // 组合属于别的上下文：这个编辑 cookie 不能碰它，只放掉引用（切焦点时已结束）。
+  if (composition_ != nullptr && composition_context_ != context) {
+    DropCompositionRef();
+  }
 
   ITfInsertAtSelection* insert_sel = nullptr;
   ITfContextComposition* ctx_comp = nullptr;
@@ -766,8 +806,7 @@ void TextService::ApplySnapshotInEditSession(
         range->Release();
       }
       composition_->EndComposition(ec);
-      composition_->Release();
-      composition_ = nullptr;
+      DropCompositionRef();
     } else if (insert_sel != nullptr) {
       ITfRange* inserted = nullptr;
       if (SUCCEEDED(insert_sel->InsertTextAtSelection(
@@ -797,8 +836,13 @@ void TextService::ApplySnapshotInEditSession(
       if (SUCCEEDED(insert_sel->InsertTextAtSelection(
               ec, TF_IAS_QUERYONLY, nullptr, 0, &range)) &&
           range != nullptr) {
-        ctx_comp->StartComposition(
-            ec, range, static_cast<ITfCompositionSink*>(this), &composition_);
+        if (SUCCEEDED(ctx_comp->StartComposition(
+                ec, range, static_cast<ITfCompositionSink*>(this),
+                &composition_)) &&
+            composition_ != nullptr) {
+          composition_context_ = context;
+          composition_context_->AddRef();
+        }
         range->Release();
       }
     }
@@ -811,9 +855,20 @@ void TextService::ApplySnapshotInEditSession(
         if (SUCCEEDED(range->Clone(&caret)) && caret != nullptr) {
           caret->Collapse(ec, TF_ANCHOR_START);
           LONG shifted = 0;
+          // preedit_caret 是 UTF-8 字节偏移（Rime caret_pos），换算成 UTF-16 码元。
+          LONG caret16 = static_cast<LONG>(preedit_w.size());
+          if (snap.preedit_caret >= 0 &&
+              static_cast<size_t>(snap.preedit_caret) <= snap.preedit.size()) {
+            std::wstring head;
+            if (transport::Utf8ToWide(
+                    std::string_view(snap.preedit).substr(
+                        0, static_cast<size_t>(snap.preedit_caret)),
+                    head)) {
+              caret16 = static_cast<LONG>(head.size());
+            }
+          }
           const LONG target_pos = std::clamp<LONG>(
-              static_cast<LONG>(snap.preedit_caret), 0,
-              static_cast<LONG>(preedit_w.size()));
+              caret16, 0, static_cast<LONG>(preedit_w.size()));
           caret->ShiftStart(ec, target_pos, &shifted, nullptr);
           caret->Collapse(ec, TF_ANCHOR_START);
           TF_SELECTION sel{};
@@ -833,8 +888,7 @@ void TextService::ApplySnapshotInEditSession(
       range->Release();
     }
     composition_->EndComposition(ec);
-    composition_->Release();
-    composition_ = nullptr;
+    DropCompositionRef();
   }
 
   // 3. Query caret screen rect for candidate window positioning.
@@ -1119,36 +1173,135 @@ void TextService::RepositionInEditSession(TfEditCookie ec,
 
 void TextService::ApplySnapshot(ITfContext* context,
                                 const protocol::SnapshotResponse& snap) {
-  RECT anchor_rect{};
-  if (context != nullptr) {
-    auto* session = new (std::nothrow)
-        ApplySnapshotEditSession(this, context, snap, anchor_rect);
+  if (context == nullptr) {
+    UpdateCandidateWindow(snap, RECT{});
+    return;
+  }
+  // 编辑会话的结果放在共享状态里：同步执行时由这里更新候选窗；宿主拿着文档锁、
+  // 同步请求被拒（TF_E_SYNCHRONOUS）时改为异步，由会话执行时自己更新候选窗。
+  // 以前忽略返回值，选词上屏的字会直接丢掉。
+  struct Shared {
+    RECT anchor{};
+    bool done = false;
+    bool update_ui_in_session = false;
+  };
+  auto shared = std::make_shared<Shared>();
+  TextService* const me = this;
+  auto make_session = [&]() {
+    return new (std::nothrow) LambdaEditSession(
+        [self = ComRef<TextService>(me), ctx = ComRef<ITfContext>(context),
+         snap, shared](TfEditCookie ec) {
+          self.get()->ApplySnapshotInEditSession(ec, ctx.get(), snap,
+                                                 shared->anchor);
+          shared->done = true;
+          if (shared->update_ui_in_session) {
+            self.get()->UpdateCandidateWindow(snap, shared->anchor);
+          }
+        });
+  };
+
+  HRESULT hr = E_OUTOFMEMORY;
+  if (auto* session = make_session()) {
+    HRESULT hr_session = S_OK;
+    hr = context->RequestEditSession(client_id_, session,
+                                     TF_ES_SYNC | TF_ES_READWRITE, &hr_session);
+    session->Release();
+  }
+  if (SUCCEEDED(hr) && shared->done) {
+    UpdateCandidateWindow(snap, shared->anchor);
+    return;
+  }
+
+  shared->update_ui_in_session = true;
+  if (auto* session = make_session()) {
+    HRESULT hr_session = S_OK;
+    hr = context->RequestEditSession(client_id_, session,
+                                     TF_ES_ASYNC | TF_ES_READWRITE, &hr_session);
+    session->Release();
+  }
+  if (FAILED(hr)) {
+    // 连异步都排不进去：至少别让候选窗停在旧内容上。
+    candidate_window_.Hide();
+  }
+}
+
+void TextService::UpdateCandidateWindow(const protocol::SnapshotResponse& snap,
+                                        RECT anchor_rect) {
+  if (!host_caps_.can_show_floating_window || focus_secure_ ||
+      (snap.candidates.empty() && snap.preedit.empty())) {
+    candidate_window_.Hide();
+    return;
+  }
+  bool has_anchor = true;
+  if (IsValidAnchorRect(anchor_rect)) {
+    last_valid_anchor_rect_ = anchor_rect;
+    has_valid_anchor_ = true;
+  } else if (has_valid_anchor_) {
+    anchor_rect = last_valid_anchor_rect_;
+  } else if (FallbackCaretRect(anchor_rect)) {
+    last_valid_anchor_rect_ = anchor_rect;
+    has_valid_anchor_ = true;
+  } else {
+    // No position yet (Chromium before layout): OnLayoutChange shows it.
+    has_anchor = false;
+  }
+  candidate_window_.Update(snap, anchor_rect, has_anchor);
+}
+
+void TextService::DropCompositionRef() noexcept {
+  if (composition_ != nullptr) {
+    composition_->Release();
+    composition_ = nullptr;
+  }
+  if (composition_context_ != nullptr) {
+    composition_context_->Release();
+    composition_context_ = nullptr;
+  }
+}
+
+void TextService::EndCompositionIfAny() {
+  if (composition_ == nullptr) {
+    DropCompositionRef();
+    return;
+  }
+  ITfContext* ctx = composition_context_;
+  if (ctx != nullptr && client_id_ != TF_CLIENTID_NULL) {
+    // 必须用组合所在上下文的编辑会话；宿主可能不允许同步，交给 TSF 决定时机。
+    ITfComposition* const comp_raw = composition_;
+    auto* session = new (std::nothrow) LambdaEditSession(
+        [comp = ComRef<ITfComposition>(comp_raw)](TfEditCookie ec) {
+          ITfRange* range = nullptr;
+          if (SUCCEEDED(comp.get()->GetRange(&range)) && range != nullptr) {
+            range->SetText(ec, 0, L"", 0);
+            range->Release();
+          }
+          comp.get()->EndComposition(ec);
+        });
     if (session != nullptr) {
       HRESULT hr_session = S_OK;
-      context->RequestEditSession(client_id_, session,
-                                  TF_ES_SYNC | TF_ES_READWRITE, &hr_session);
+      ctx->RequestEditSession(client_id_, session,
+                              TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
+                              &hr_session);
       session->Release();
     }
   }
-  if (!host_caps_.can_show_floating_window ||
-      (snap.candidates.empty() && snap.preedit.empty())) {
-    candidate_window_.Hide();
-  } else {
-    bool has_anchor = true;
-    if (IsValidAnchorRect(anchor_rect)) {
-      last_valid_anchor_rect_ = anchor_rect;
-      has_valid_anchor_ = true;
-    } else if (has_valid_anchor_) {
-      anchor_rect = last_valid_anchor_rect_;
-    } else if (FallbackCaretRect(anchor_rect)) {
-      last_valid_anchor_rect_ = anchor_rect;
-      has_valid_anchor_ = true;
+  DropCompositionRef();
+}
+
+bool TextService::IsSecureFocus(ITfContext* context) {
+  if (focus_secure_) return true;
+  if (!focus_info_known_ && context != nullptr) {
+    // 按键回调里允许同步编辑会话，这里补读获得焦点时没读到的字段类型。
+    std::string before;
+    bool secure = false;
+    if (ReadFocusInfo(context, before, secure)) {
+      focus_info_known_ = true;
+      focus_secure_ = secure;
     } else {
-      // No position yet (Chromium before layout): OnLayoutChange shows it.
-      has_anchor = false;
+      focus_secure_ = IsWin32PasswordFocus();
     }
-    candidate_window_.Update(snap, anchor_rect, has_anchor);
   }
+  return focus_secure_;
 }
 
 }  // namespace suzu::win::tip

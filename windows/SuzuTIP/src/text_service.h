@@ -119,6 +119,14 @@ class TextService final : public ITfTextInputProcessorEx,
                      bool& out_secure);
   void PushHostContext(ITfContext* context);
   void ResetInputState();
+  void UpdateCandidateWindow(const protocol::SnapshotResponse& snap,
+                             RECT anchor_rect);
+  // 只放掉组合及其上下文的引用，不动文档。
+  void DropCompositionRef() noexcept;
+  // 在组合所在的上下文里清空并结束组合，然后放掉引用。焦点切换、失焦、停用时调用。
+  void EndCompositionIfAny();
+  // 当前焦点是否密码框。获得焦点时没读到字段类型的，在这里补读一次。
+  bool IsSecureFocus(ITfContext* context);
   KeyStateInput BuildKeyStateForEvent(WPARAM wparam,
                                       LPARAM lparam,
                                       bool key_up) const noexcept;
@@ -132,6 +140,8 @@ class TextService final : public ITfTextInputProcessorEx,
   DWORD thread_mgr_sink_cookie_ = TF_INVALID_COOKIE;
   bool key_sink_advised_ = false;
   ITfComposition* composition_ = nullptr;
+  // composition_ 所在的上下文。组合只能用这个上下文的编辑会话修改。
+  ITfContext* composition_context_ = nullptr;
   ITfContext* layout_context_ = nullptr;
   DWORD layout_sink_cookie_ = TF_INVALID_COOKIE;
   RECT last_valid_anchor_rect_{};
@@ -141,6 +151,8 @@ class TextService final : public ITfTextInputProcessorEx,
   CandidateWindow candidate_window_;
   KeyFlow key_flow_;
   bool focus_secure_ = false;
+  // 是否已读到当前焦点的字段类型（读失败时为 false，按键时补读）。
+  bool focus_info_known_ = false;
 };
 
 }  // namespace suzu::win::tip

@@ -10,6 +10,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <new>
+#include <string>
 #include <vector>
 
 #include <suzu/win/protocol/errors.h>
@@ -37,7 +39,8 @@ ClientArch CurrentTipArch() noexcept {
 
 // All calls run on the host's UI thread, so every wait is short. A key that
 // misses its deadline is passed to the application unchanged.
-constexpr uint32_t kConnectTimeoutMs = 100;
+// 在宿主 UI 线程上调用：连接只等一下（服务没启动时立即失败），握手各步共用一个总时限。
+constexpr uint32_t kConnectTimeoutMs = 30;
 constexpr uint32_t kHandshakeTimeoutMs = 500;
 constexpr uint32_t kKeyTimeoutMs = 200;
 constexpr uint32_t kMinBackoffMs = 100;
@@ -106,25 +109,58 @@ bool TryAutoLaunchServer(uint64_t now_ms) noexcept {
     return false;
   }
 
-  STARTUPINFOW si{};
-  si.cb = sizeof(si);
-  PROCESS_INFORMATION pi{};
-  const DWORD base_flags = DETACHED_PROCESS | CREATE_NO_WINDOW;
-  // Break away from the host's job object so the server outlives the host
-  // (some hosts use KILL_ON_JOB_CLOSE). Not every job allows breakaway, so
-  // retry without the flag.
-  BOOL ok = CreateProcessW(server_exe.c_str(), nullptr, nullptr, nullptr,
-                           FALSE, base_flags | CREATE_BREAKAWAY_FROM_JOB,
-                           nullptr, install_dir.c_str(), &si, &pi);
-  if (!ok) {
-    ok = CreateProcessW(server_exe.c_str(), nullptr, nullptr, nullptr, FALSE,
-                        base_flags, nullptr, install_dir.c_str(), &si, &pi);
-  }
-  if (!ok) {
+  // CreateProcessW 可能要几十到几百毫秒，不在宿主 UI 线程上做。后台线程持有
+  // 本 DLL 的一个引用，跑完用 FreeLibraryAndExitThread 释放，DLL 不会中途被卸载。
+  struct LaunchArgs {
+    std::wstring exe;
+    std::wstring dir;
+  };
+  auto* args = new (std::nothrow) LaunchArgs{server_exe, install_dir};
+  if (args == nullptr) return false;
+  HMODULE pinned = nullptr;
+  if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                          reinterpret_cast<LPCWSTR>(&TryAutoLaunchServer),
+                          &pinned)) {
+    delete args;
     return false;
   }
-  CloseHandle(pi.hThread);
-  CloseHandle(pi.hProcess);
+  HANDLE th = CreateThread(
+      nullptr, 0,
+      [](LPVOID p) -> DWORD {
+        auto* a = static_cast<LaunchArgs*>(p);
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        const DWORD base_flags = DETACHED_PROCESS | CREATE_NO_WINDOW;
+        // Break away from the host's job object so the server outlives the
+        // host (some hosts use KILL_ON_JOB_CLOSE). Not every job allows
+        // breakaway, so retry without the flag.
+        BOOL ok = CreateProcessW(a->exe.c_str(), nullptr, nullptr, nullptr,
+                                 FALSE, base_flags | CREATE_BREAKAWAY_FROM_JOB,
+                                 nullptr, a->dir.c_str(), &si, &pi);
+        if (!ok) {
+          ok = CreateProcessW(a->exe.c_str(), nullptr, nullptr, nullptr, FALSE,
+                              base_flags, nullptr, a->dir.c_str(), &si, &pi);
+        }
+        if (ok) {
+          CloseHandle(pi.hThread);
+          CloseHandle(pi.hProcess);
+        }
+        delete a;
+        HMODULE self = nullptr;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(&TryAutoLaunchServer),
+                           &self);
+        FreeLibraryAndExitThread(self, 0);
+      },
+      args, 0, nullptr);
+  if (th == nullptr) {
+    delete args;
+    FreeLibrary(pinned);
+    return false;
+  }
+  CloseHandle(th);
   return true;
 }
 
@@ -184,12 +220,17 @@ IpcSessionClient::ExchangeResult IpcSessionClient::Exchange(
     Frame& out_reply) {
   last_error_ = ErrorCode::kOk;
   const uint32_t req_id = NextRequestId();
+  // timeout_ms 是发送加接收的总时限，不是各自的时限。
+  const uint64_t deadline = NowMs() + timeout_ms;
   if (pipe_.SendFrame(static_cast<uint16_t>(request_type), req_id, payload,
                       timeout_ms) != TransportStatus::kOk) {
     HandleTransportFailure(NowMs());
     return ExchangeResult::kTransportFailed;
   }
-  if (pipe_.RecvFrame(out_reply, timeout_ms) != TransportStatus::kOk ||
+  const uint64_t now = NowMs();
+  const uint32_t recv_ms =
+      now >= deadline ? 1u : static_cast<uint32_t>(deadline - now);
+  if (pipe_.RecvFrame(out_reply, recv_ms) != TransportStatus::kOk ||
       out_reply.header.request_id != req_id) {
     HandleTransportFailure(NowMs());
     return ExchangeResult::kTransportFailed;
@@ -220,7 +261,7 @@ IpcSessionClient::ExchangeResult IpcSessionClient::Exchange(
   return ExchangeResult::kOk;
 }
 
-bool IpcSessionClient::EnsureSession(uint64_t now_ms) {
+bool IpcSessionClient::EnsureSession(uint64_t now_ms, bool reactivate) {
   if (pipe_.IsConnected() && session_id_ != 0) {
     return true;
   }
@@ -240,8 +281,11 @@ bool IpcSessionClient::EnsureSession(uint64_t now_ms) {
     return false;
   }
 
-  if (pipe_.Connect(target, kConnectTimeoutMs) != TransportStatus::kOk) {
-    if (pipe_override_.empty() && TryAutoLaunchServer(now_ms)) {
+  const TransportStatus conn_st = pipe_.Connect(target, kConnectTimeoutMs);
+  if (conn_st != TransportStatus::kOk) {
+    // 拒绝访问说明服务在跑、只是这个进程连不上（例如沙盒进程），拉起新服务没有用。
+    if (conn_st != TransportStatus::kAccessDenied && pipe_override_.empty() &&
+        TryAutoLaunchServer(now_ms)) {
       pipe_.Close();
       session_id_ = 0;
       next_req_id_ = 1;
@@ -269,9 +313,15 @@ bool IpcSessionClient::EnsureSession(uint64_t now_ms) {
     HandleTransportFailure(now_ms);
     return false;
   }
+  // 握手两步共用 kHandshakeTimeoutMs。
+  const uint64_t hs_deadline = NowMs() + kHandshakeTimeoutMs;
+  auto hs_remaining = [hs_deadline]() -> uint32_t {
+    const uint64_t t = NowMs();
+    return t >= hs_deadline ? 1u : static_cast<uint32_t>(hs_deadline - t);
+  };
   Frame reply;
   ExchangeResult r = Exchange(MessageType::kHelloRequest, payload,
-                              MessageType::kHelloResponse, kHandshakeTimeoutMs,
+                              MessageType::kHelloResponse, hs_remaining(),
                               reply);
   if (r != ExchangeResult::kOk) {
     // Transport failures already closed the pipe and started backoff.
@@ -287,7 +337,7 @@ bool IpcSessionClient::EnsureSession(uint64_t now_ms) {
 
   // 2. Create a fresh session on the connected server instance.
   r = Exchange(MessageType::kCreateSessionRequest, {},
-               MessageType::kCreateSessionResponse, kHandshakeTimeoutMs, reply);
+               MessageType::kCreateSessionResponse, hs_remaining(), reply);
   if (r != ExchangeResult::kOk) {
     if (r == ExchangeResult::kServerError) HandleTransportFailure(now_ms);
     return false;
@@ -304,21 +354,36 @@ bool IpcSessionClient::EnsureSession(uint64_t now_ms) {
   session_id_ = create_resp.session_id;
   backoff_ms_ = kMinBackoffMs;
   next_retry_ms_ = 0;
+  if (reactivate && have_activation_) {
+    SnapshotResponse ignored;
+    if (!SendActivate(ignored)) {
+      // 补发失败就不用这个会话：密码框标志没送到，不能按普通输入框打字。
+      HandleTransportFailure(NowMs());
+      return false;
+    }
+  }
   return true;
 }
 
 bool IpcSessionClient::Activate(const std::string& app_id,
                                 bool secure_input,
                                 SnapshotResponse& out_snap) {
-  if (!EnsureSession(NowMs())) {
+  // 先记下参数：这次连不上，下次按键重建会话时也会按它补发。
+  have_activation_ = true;
+  act_app_id_ = app_id;
+  act_secure_ = secure_input;
+  if (!EnsureSession(NowMs(), /*reactivate=*/false)) {
     return false;
   }
+  return SendActivate(out_snap);
+}
 
+bool IpcSessionClient::SendActivate(SnapshotResponse& out_snap) {
   ActivateSessionRequest req;
   req.session_id = session_id_;
   req.focus_gen = focus_gen_;
-  req.secure_input = secure_input;
-  req.app_id = app_id;
+  req.secure_input = act_secure_;
+  req.app_id = act_app_id_;
 
   std::vector<uint8_t> payload;
   if (EncodeActivateSessionRequest(req, payload) != ErrorCode::kOk) {
@@ -340,6 +405,7 @@ bool IpcSessionClient::Activate(const std::string& app_id,
 }
 
 bool IpcSessionClient::Deactivate(SnapshotResponse& out_snap) {
+  have_activation_ = false;
   if (!IsConnected()) {
     return false;
   }
