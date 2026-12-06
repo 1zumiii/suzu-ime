@@ -12,6 +12,7 @@
 #include "logic/glyph_guard.h"
 #include "logic/personal_pairs.h"
 #include "logic/recent_words.h"
+#include "logic/runtime_overrides.h"
 #include "logic/select_info.h"
 
 namespace suzu::logic {
@@ -57,6 +58,7 @@ struct Shared {
     PersonalPairs pairs;
     GlyphGuard glyph;
     WeirdWords weird;
+    RuntimeOverrides overrides;
     SessionFreq freq;
     std::optional<FilterCache> filter_cache;
     std::optional<int> cand_cap;        // 核心一次打分的候选上限（发现不够时记下）

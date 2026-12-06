@@ -40,7 +40,7 @@ internal sealed class FakeSettingsService : ISettingsService
     public Task<(List<SettingFieldMeta> Fields, Dictionary<string, JsonElement> Values)> LoadSettingsAsync() =>
         Task.FromResult(Settings);
 
-    public Task<SaveResult> SaveSettingsAndDeployAsync(Dictionary<string, object?> changes)
+    public Task<SaveResult> SaveSettingsAsync(Dictionary<string, object?> changes)
     {
         SavedChanges = changes;
         return Task.FromResult(SettingsSaveResult);

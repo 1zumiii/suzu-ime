@@ -32,7 +32,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
     public bool SafeOnly { get; }
     public bool ShowAiHeader => !SafeOnly;
 
-    /// <summary>改动后等多久再保存。连续点数值框时只在停下后保存并部署一次。</summary>
+    /// <summary>改动后等多久再保存。连续点数值框时只在停下后保存一次。</summary>
     public TimeSpan SaveDelay { get; set; } = TimeSpan.FromMilliseconds(600);
 
     /// <summary>最近一次排队的自动保存（测试用来等待它完成）。</summary>
@@ -118,8 +118,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
     }
 
     /// <summary>
-    /// 改动即时保存：只发变了的字段，保存后重新部署。这些参数写进 Rime 方案配置，
-    /// 要重新部署才会被读到（Mac 端同样如此），部署通常几秒完成。
+    /// 改动即时保存：只发变了的字段，写入覆盖文件后由核心热重载，无需重新部署。
     /// </summary>
     private async Task SaveChangesAsync()
     {
@@ -135,11 +134,11 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         }
         if (changes.Count == 0) return;
 
-        SaveResult res = await _service.SaveSettingsAndDeployAsync(changes);
+        SaveResult res = await _service.SaveSettingsAsync(changes);
         if (res.Ok)
         {
             foreach (var kv in changes) _saved[kv.Key] = kv.Value;
-            Feedback.Show(FeedbackSeverity.Success, "已保存", "正在重新部署，几秒后生效。");
+            Feedback.Show(FeedbackSeverity.Success, "已保存", "设置已立即生效。");
             return;
         }
 

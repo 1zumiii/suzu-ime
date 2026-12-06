@@ -624,6 +624,11 @@ enum SuzuApp {
         if state == Int32(SUZU_AI_BUSY.rawValue) { active?.showBusyNotice() }
     }
 
+    static func reloadSettings() {
+        core?.reloadSettings()
+        cursorSwapSetting = nil
+    }
+
     static func requestDeploy(fullCheck: Bool = true) {
         guard let core else { return }
         let st = core.deploy(fullCheck: fullCheck)
@@ -696,6 +701,12 @@ enum SuzuApp {
             object: nil, queue: .main
         ) { _ in
             Task { @MainActor in requestSync() }
+        }
+        DistributedNotificationCenter.default().addObserver(
+            forName: SuzuNotifications.settingsChanged,
+            object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in reloadSettings() }
         }
         DistributedNotificationCenter.default().addObserver(
             forName: AppearanceSettings.changedNotification,

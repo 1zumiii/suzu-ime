@@ -167,13 +167,12 @@ public sealed class SettingsService : ISettingsService
         return fields;
     }
 
-    public async Task<SaveResult> SaveSettingsAndDeployAsync(Dictionary<string, object?> changes)
+    public async Task<SaveResult> SaveSettingsAsync(Dictionary<string, object?> changes)
     {
         string payload = JsonSerializer.Serialize(changes);
         ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "settings.write", payload);
         if (reply.Status == ControlStatus.Ok && reply.ActionStatus == 0)
         {
-            await ControlClient.InvokeAsync(_pipeName, "core.deploy");
             return new SaveResult(true, null, new Dictionary<string, string>());
         }
 

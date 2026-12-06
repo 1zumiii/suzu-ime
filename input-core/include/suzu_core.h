@@ -341,7 +341,7 @@ SUZU_CORE_API SuzuStatus suzu_session_set_host_context(SuzuSession *session,
 /* ------------------------------------------------------------------ 设置（不需要核心实例） */
 
 /* 设置函数只读写 user_data_dir 里的 Suzu 设置覆盖文件，不启动 Rime，
- * 独立的设置 App 和过渡期的设置页都直接调用。写入后由调用方触发重新部署。 */
+ * 独立的设置 App 和过渡期的设置页都直接调用。写入后业务层自动热重载，无需重新部署。 */
 
 /* 字段定义 JSON：每个字段的键、类型、默认值、取值范围与说明。 */
 SUZU_CORE_API SuzuStatus suzu_settings_describe_json(char **out_json);
@@ -355,6 +355,10 @@ SUZU_CORE_API SuzuStatus suzu_settings_read_json(const char *user_data_dir, char
 SUZU_CORE_API SuzuStatus suzu_settings_write_json(const char *user_data_dir,
                                                   const char *changes_json,
                                                   char **out_errors_json);
+
+/* 通知核心设置文件已更新（例如跨进程设置 App 写入 suzu_settings.yaml 后）：
+ * 业务层组件在下一次按键时立即重读覆盖文件并清缓存，不触发 Rime 重新部署。 */
+SUZU_CORE_API SuzuStatus suzu_core_reload_settings(SuzuCore *core);
 
 /* ------------------------------------------------------------------ 共享模型管理与迁移（ABI v1 追加） */
 

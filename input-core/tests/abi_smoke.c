@@ -84,6 +84,8 @@ int main(void) {
   CHECK(suzu_settings_read_json(NULL, &json) == SUZU_E_INVALID_ARGUMENT);
   CHECK(json == NULL);
   suzu_string_free(json);
+  CHECK(suzu_core_reload_settings(NULL) == SUZU_E_INVALID_ARGUMENT);
+  CHECK(suzu_core_reload_settings(core) == SUZU_OK);
 
   CHECK(suzu_session_deactivate(session, &snap) == SUZU_OK);
   suzu_snapshot_release(snap);
