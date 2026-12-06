@@ -157,17 +157,14 @@ final class SettingsStore: ObservableObject {
         updateDirty()
     }
 
-    func saveAndDeploy() {
+    func save() {
         errorText = nil
         statusText = nil
         var changes: [String: SettingValue?] = [:]
         for f in fields {
             let cur = value(for: f)
-            if cur == f.defaultValue {
-                if savedValues[f.key] != cur {
-                    changes[f.key] = nil
-                }
-            } else if savedValues[f.key] != cur {
+            if savedValues[f.key] != cur {
+                // 恢复到默认值时也显式写入，以覆盖上次部署编译进 build 方案的旧值，无需重新部署。
                 changes[f.key] = cur
             }
         }
@@ -177,8 +174,8 @@ final class SettingsStore: ObservableObject {
             }
             savedValues = values
             isDirty = false
-            SettingsBridge.notifyDeploy()
-            statusText = String(localized: "已保存并通知输入法重新部署")
+            SettingsBridge.notifySettingsChanged()
+            statusText = String(localized: "已保存，立即生效")
         } catch {
             errorText = error.localizedDescription
         }

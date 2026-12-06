@@ -333,7 +333,7 @@ public class DynamicSettingsViewModelTests
     }
 
     [Fact]
-    public async Task Toggle_change_saves_only_that_field_and_reports_redeploy()
+    public async Task Toggle_change_saves_only_that_field_and_takes_effect_immediately()
     {
         DynamicSettingsViewModel vm = await LoadedAsync();
 
@@ -344,6 +344,7 @@ public class DynamicSettingsViewModelTests
         Assert.Single(_service.SavedChanges!);
         Assert.Equal(false, _service.SavedChanges!["a.flag"]);
         Assert.Equal("已保存", _feedback.Last.Title);
+        Assert.Equal("设置已立即生效。", _feedback.Last.Message);
     }
 
     [Fact]

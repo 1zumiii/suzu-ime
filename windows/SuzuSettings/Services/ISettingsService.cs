@@ -10,7 +10,7 @@ public interface ISettingsService
     Task<AppearanceSettings?> ReadAppearanceAsync();
     Task<(bool Ok, string? Error)> SaveAppearanceAsync(AppearanceSettings settings);
     Task<(List<SettingFieldMeta> Fields, Dictionary<string, JsonElement> Values)> LoadSettingsAsync();
-    Task<SaveResult> SaveSettingsAndDeployAsync(Dictionary<string, object?> changes);
+    Task<SaveResult> SaveSettingsAsync(Dictionary<string, object?> changes);
     Task<(bool Ok, string? Error)> SetAiEnabledAsync(bool enabled);
     Task<(bool Ok, string? Error)> ResetAiBreakerAsync();
     Task<List<ModelCatalogItem>?> ListModelsAsync();

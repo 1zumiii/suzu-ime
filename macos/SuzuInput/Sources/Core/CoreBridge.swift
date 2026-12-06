@@ -128,6 +128,8 @@ final class CoreHandle: @unchecked Sendable {
 
     func cancelCursorSwap() { suzu_core_cursor_swap_cancel(raw) }
 
+    func reloadSettings() { _ = suzu_core_reload_settings(raw) }
+
     /// 方案配置里的布尔项；读不到时返回 nil
     func schemaBool(_ key: String) -> Bool? {
         var ptr: UnsafeMutablePointer<CChar>?

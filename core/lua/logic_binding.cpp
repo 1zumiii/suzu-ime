@@ -672,6 +672,8 @@ struct Tail {
 };
 struct Recent {
     std::unique_ptr<LuaHost> host;
+    std::string ns;
+    uint64_t overrides_ver = 0;
     RecentWords rw;
 };
 struct Ab {
@@ -909,10 +911,36 @@ int l_filter(lua_State * L) {
 }
 
 // --- 最近使用优先（recent_boost_filter）
+RecentConfig read_recent_config(const ConfigReader & sc, const std::string & ns) {
+    RecentConfig cfg;
+    cfg.window_sec = static_cast<int64_t>(sc.get_int(ns + "/window_hours").value_or(72)) * 3600;
+    cfg.idx = sc.get_int(ns + "/idx").value_or(2);
+    cfg.max_boost = sc.get_int(ns + "/max_boost").value_or(2);
+    cfg.scan = sc.get_int(ns + "/scan").value_or(40);
+    cfg.min_count = sc.get_int(ns + "/min_count").value_or(1);
+    cfg.max_records = sc.get_int(ns + "/max_records").value_or(3000);
+    cfg.unified = sc.get_string("llm_rerank/ranker").value_or("") == "unified";
+    cfg.pairs = sc.get_bool(ns + "/pairs").value_or(true);
+    cfg.min_pair = sc.get_double(ns + "/min_pair").value_or(1.5);
+    return cfg;
+}
+
+void refresh_recent_config(Recent & o) {
+    Shared & sh = shared();
+    const uint64_t ver = sh.overrides.refresh(o.host->user_dir());
+    if (ver == o.overrides_ver) return;
+    OverlayConfigReader overlay(o.host->config(), sh.overrides.snapshot());
+    o.rw.update_config(read_recent_config(overlay, o.ns));
+    o.overrides_ver = ver;
+}
+
 int recent_scan(lua_State * L) {
-    auto * o = self<Recent>(L);
-    lua_pushinteger(L, o ? o->rw.config().scan : 40);
-    return 1;
+    return guarded(L, [&] {
+        auto * o = self<Recent>(L);
+        if (o) refresh_recent_config(*o);
+        lua_pushinteger(L, o ? o->rw.config().scan : 40);
+        return 1;
+    });
 }
 // recent:commit(text, type, pairs_off, recent_off)
 int recent_commit(lua_State * L) {
@@ -947,6 +975,7 @@ int recent_filter(lua_State * L) {
         sw.recent_off = lua_toboolean(L, 4) != 0;
         sw.pairs_off = lua_toboolean(L, 5) != 0;
         sw.corr_off = lua_toboolean(L, 6) != 0;
+        refresh_recent_config(*o);
         RankHints hints;
         std::vector<int> order;
         if (!o->rw.filter(to_str(L, 2), buf, sw, hints, order)) return 0;
@@ -969,23 +998,17 @@ int l_recent(lua_State * L) {
         const std::string ns = to_str(L, 2);
         auto * o = make<Recent>(L, kRecentMethods);
         o->host = std::make_unique<LuaHost>(new_ref(L, 1));
-        const ConfigReader & sc = o->host->config();
-        RecentConfig cfg;
-        cfg.window_sec = static_cast<int64_t>(sc.get_int(ns + "/window_hours").value_or(72)) * 3600;
-        cfg.idx = sc.get_int(ns + "/idx").value_or(2);
-        cfg.max_boost = sc.get_int(ns + "/max_boost").value_or(2);
-        cfg.scan = sc.get_int(ns + "/scan").value_or(40);
-        cfg.min_count = sc.get_int(ns + "/min_count").value_or(1);
-        cfg.max_records = sc.get_int(ns + "/max_records").value_or(3000);
-        cfg.unified = sc.get_string("llm_rerank/ranker").value_or("") == "unified";
-        cfg.pairs = sc.get_bool(ns + "/pairs").value_or(true);
-        cfg.min_pair = sc.get_double(ns + "/min_pair").value_or(1.5);
+        o->ns = ns;
+        Shared & sh = shared();
         const std::string ud = o->host->user_dir();
+        o->overrides_ver = sh.overrides.refresh(ud);
+        OverlayConfigReader overlay(o->host->config(), sh.overrides.snapshot());
+        const RecentConfig cfg = read_recent_config(overlay, ns);
         const std::string sep = o->host->is_weasel() ? "\\" : "/";
         PersonalPairs * pp = nullptr;
         if (cfg.pairs) {
-            shared().pairs.init(ud + sep + "recent_pairs.tsv");
-            pp = &shared().pairs;
+            sh.pairs.init(ud + sep + "recent_pairs.tsv");
+            pp = &sh.pairs;
         }
         o->rw.init(ud + sep + "recent_words.tsv", cfg, pp);
         return 1;

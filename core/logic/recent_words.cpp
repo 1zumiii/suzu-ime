@@ -52,6 +52,28 @@ void RecentWords::init(const std::string & path, const RecentConfig & cfg, Perso
     std::fclose(f);
 }
 
+void RecentWords::update_config(const RecentConfig & cfg) {
+    const bool expanded = cfg.window_sec > cfg_.window_sec;
+    cfg_ = cfg;
+    if (!expanded || path_.empty()) return;
+    std::vector<std::string> lines;
+    if (!read_lines(path_, lines)) return;
+    words_.clear();
+    const int64_t window_start = now_sec() - cfg_.window_sec;
+    for (const auto & line : lines) {
+        size_t i = 0;
+        while (i < line.size() && line[i] >= '0' && line[i] <= '9') i++;
+        if (i == 0 || i >= line.size() || line[i] != '\t' || i + 1 >= line.size()) continue;
+        const int64_t ts = std::strtoll(line.substr(0, i).c_str(), nullptr, 10);
+        if (ts < window_start) continue;
+        std::string text = line.substr(i + 1);
+        auto it = words_.find(text);
+        if (it == words_.end()) it = words_.emplace(text, Word{ts, 0}).first;
+        it->second.count++;
+        if (ts > it->second.last) it->second.last = ts;
+    }
+}
+
 void RecentWords::on_commit(const CommitRecord & rec, bool pairs_off, bool recent_off) {
     if (!eligible(rec.type)) return;
     const std::string & text = rec.text;

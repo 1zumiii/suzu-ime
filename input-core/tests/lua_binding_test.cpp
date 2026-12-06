@@ -52,6 +52,24 @@ bool init_processor(lua_State * L) {
     return false;
 }
 
+bool test_recent_scan(lua_State * L) {
+    const std::string user_dir = (fs::temp_directory_path() / "suzu_recent_scan_test").u8string();
+    lua_pushlstring(L, user_dir.data(), user_dir.size());
+    lua_setglobal(L, "recent_scan_test_dir");
+    if (luaL_dostring(L, R"(
+        local recent = logic.recent({
+            user_dir = function() return recent_scan_test_dir end,
+            cfg = function(kind, key)
+                if kind == "i" and key == "recent_boost_filter/scan" then return 17 end
+                if kind == "b" and key == "recent_boost_filter/pairs" then return false end
+            end,
+        }, "recent_boost_filter")
+        assert(recent:scan() == 17, "recent scan did not return the configured limit")
+    )") == LUA_OK) return true;
+    std::fprintf(stderr, "%s\n", lua_tostring(L, -1));
+    return false;
+}
+
 #if defined(_WIN32)
 bool verify_windows_single_module(const fs::path & expected_dir) {
     HMODULE h_mod = GetModuleHandleW(L"rime_llm.dll");
@@ -230,7 +248,7 @@ int main() {
     lua_pushliteral(first.get(), "reserve the backend reference");
     const int old_ref = luaL_ref(first.get(), LUA_REGISTRYINDEX);
     luaL_unref(first.get(), LUA_REGISTRYINDEX, old_ref);
-    if (!init_processor(first.get())) return 1;
+    if (!init_processor(first.get()) || !test_recent_scan(first.get())) return 1;
     first.reset();
 
     auto restarted = make_vm();

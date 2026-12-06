@@ -6,25 +6,21 @@
 package com.osfans.trime.suzu.settings
 
 import android.os.Bundle
-import android.widget.Toast
-import androidx.fragment.app.activityViewModels
-import androidx.lifecycle.lifecycleScope
 import androidx.preference.Preference
 import com.osfans.trime.R
 import com.osfans.trime.data.base.DataManager
 import com.osfans.trime.ui.common.PaddingPreferenceFragment
 import com.osfans.trime.ui.common.showDiscreteSliderSheet
-import com.osfans.trime.ui.main.MainViewModel
 import com.osfans.trime.util.addCategory
 import com.osfans.trime.util.toast
-import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * 排序参数：写进用户目录的 suzu_rank.yaml，方案末尾以 suzu_rank:/patch? 引用，保存后重新部署。
- * 没写的项用 Lua 的默认值，与桌面设置页的同名字段一致（input-core settings.cpp、rime-suzu suzu_settings.py）。
+ * 排序参数：写进用户目录的 suzu_rank.yaml，核心运行时热重载，无需重新部署；
+ * 方案末尾仍以 suzu_rank:/patch? 引用以兼容下次部署。
+ * 没写的项用默认值，与桌面设置页的同名字段一致（input-core settings.cpp、rime-suzu suzu_settings.py）。
  */
 object RankSettings {
     const val FILE = "suzu_rank.yaml"
@@ -85,17 +81,12 @@ object RankSettings {
             else -> String.format(Locale.ROOT, "%.1f", v)
         }
 
-    /** 只写与默认值不同的项；全部为默认值时删除文件 */
+    /** 写出所有排序参数当前值（含恢复默认后的值），确保运行时覆盖掉上次部署编进 build 方案的旧值 */
     fun save(values: Map<Field, Double>, dir: File = DataManager.userDataDir) {
         val f = dir.resolve(FILE)
-        val changed = Field.entries.filter { values[it] != null && values[it] != it.def }
-        if (changed.isEmpty()) {
-            f.delete()
-            return
-        }
         val text = buildString {
             append("# Suzu 排序参数，由设置页写入\npatch:\n")
-            for (field in changed) append("  ${field.path}: ${format(field, values.getValue(field))}\n")
+            for (field in Field.entries) append("  ${field.path}: ${format(field, value(field, values))}\n")
         }
         val tmp = dir.resolve("$FILE.tmp")
         tmp.writeText(text)
@@ -107,7 +98,6 @@ object RankSettings {
 }
 
 class RankSettingsFragment : PaddingPreferenceFragment() {
-    private val viewModel: MainViewModel by activityViewModels()
     private var values = emptyMap<RankSettings.Field, Double>()
 
     override fun onCreatePreferences(
@@ -123,12 +113,6 @@ class RankSettingsFragment : PaddingPreferenceFragment() {
                 addPreference(longKeep)
             }
         }
-        lifecycleScope.launch {
-            SettingsDeploy.running.collect { running ->
-                stick.isEnabled = !running
-                longKeep.isEnabled = !running
-            }
-        }
     }
 
     private fun item(
@@ -141,7 +125,6 @@ class RankSettingsFragment : PaddingPreferenceFragment() {
         isIconSpaceReserved = false
         isSingleLineTitle = false
         isPersistent = false
-        isEnabled = !SettingsDeploy.running.value
         setOnPreferenceClickListener {
             context.showDiscreteSliderSheet(
                 title = getString(title),
@@ -157,7 +140,7 @@ class RankSettingsFragment : PaddingPreferenceFragment() {
     }
 
     private fun save(preference: Preference, field: RankSettings.Field, value: Double) {
-        if (SettingsDeploy.running.value || value == RankSettings.value(field, values)) return
+        if (value == RankSettings.value(field, values)) return
         val next = values + (field to value)
         runCatching { RankSettings.save(next) }.onFailure {
             val ctx = requireContext()
@@ -166,9 +149,5 @@ class RankSettingsFragment : PaddingPreferenceFragment() {
         }
         values = next
         preference.summary = RankSettings.format(field, value)
-        val app = requireContext().applicationContext
-        SettingsDeploy.start(viewModel.rime) { ok ->
-            if (!ok) Toast.makeText(app, R.string.suzu_redeploy_failed, Toast.LENGTH_LONG).show()
-        }
     }
 }

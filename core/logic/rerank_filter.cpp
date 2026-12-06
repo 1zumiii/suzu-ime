@@ -37,9 +37,15 @@ namespace {
 
 constexpr double kInf = std::numeric_limits<double>::infinity();
 
-// 配置按方案各存一份：方案第一次出现时读一次，之后直接用存下的那份
-std::map<std::string, FilterConfig> & configs() {
-    static std::map<std::string, FilterConfig> m;
+struct CachedFilterConfig {
+    FilterConfig cfg;
+    uint64_t overrides_ver = 0;
+    std::string user_dir;
+};
+
+// 配置按方案各存一份；运行时覆盖版本号变化时自动重读并清打分缓存
+std::map<std::string, CachedFilterConfig> & configs() {
+    static std::map<std::string, CachedFilterConfig> m;
     return m;
 }
 
@@ -1188,15 +1194,30 @@ struct RerankFilter::Impl {
 
 RerankFilter::RerankFilter(SessionHost & host, SessionState & st, AiBackend * ai) : host_(host), st_(st), ai_(ai) {}
 
-void RerankFilter::reset_configs() { configs().clear(); }
+void RerankFilter::reset_configs() {
+    configs().clear();
+    shared().overrides.reset();
+}
 
 const FilterConfig & RerankFilter::config() {
+    Shared & sh = shared();
     const std::string sid = host_.schema_id();
+    const std::string ud = host_.user_dir();
+    const uint64_t ver = sh.overrides.refresh(ud);
     auto & m = configs();
     auto it = m.find(sid);
-    if (it == m.end()) it = m.emplace(sid, FilterConfig::load(host_.config())).first;
-    cfg_ = &it->second;
-    Shared & sh = shared();
+    if (it == m.end() || it->second.overrides_ver != ver || it->second.user_dir != ud) {
+        const bool was_cached = (it != m.end());
+        OverlayConfigReader overlay(host_.config(), sh.overrides.snapshot());
+        CachedFilterConfig next{FilterConfig::load(overlay), ver, ud};
+        if (was_cached) {
+            it->second = std::move(next);
+            sh.filter_cache.reset();
+        } else {
+            it = m.emplace(sid, std::move(next)).first;
+        }
+    }
+    cfg_ = &it->second.cfg;
     if (cfg_->dict && *cfg_->dict != sh.reverse_dict) sh.reverse_dict = *cfg_->dict;
     return *cfg_;
 }

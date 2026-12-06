@@ -4,6 +4,7 @@ import Foundation
 enum SuzuNotifications {
     static let deploy = Notification.Name("izumiii.suzu.inputmethod.Suzu.deploy")
     static let sync = Notification.Name("izumiii.suzu.inputmethod.Suzu.sync")
+    static let settingsChanged = Notification.Name("izumiii.suzu.inputmethod.Suzu.settingsChanged")
     static let requestAccessibility = Notification.Name("izumiii.suzu.inputmethod.Suzu.requestAccessibility")
 }
 
