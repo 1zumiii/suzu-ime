@@ -10,25 +10,19 @@
 
 namespace suzu::win::transport {
 
-bool GetCurrentUserSid(std::wstring& out_sid) {
-  HANDLE token = nullptr;
-  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
-    return false;
-  }
+namespace {
 
+bool GetTokenUserSid(HANDLE token, std::wstring& out_sid) {
   DWORD needed = 0;
   GetTokenInformation(token, TokenUser, nullptr, 0, &needed);
   if (needed == 0) {
-    CloseHandle(token);
     return false;
   }
 
   std::vector<uint8_t> buf(needed);
   if (!GetTokenInformation(token, TokenUser, buf.data(), needed, &needed)) {
-    CloseHandle(token);
     return false;
   }
-  CloseHandle(token);
 
   auto* token_user = reinterpret_cast<TOKEN_USER*>(buf.data());
   LPWSTR sid_str = nullptr;
@@ -40,26 +34,65 @@ bool GetCurrentUserSid(std::wstring& out_sid) {
   return true;
 }
 
+}  // namespace
+
+bool GetCurrentUserSid(std::wstring& out_sid) {
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+    return false;
+  }
+  const bool ok = GetTokenUserSid(token, out_sid);
+  CloseHandle(token);
+  return ok;
+}
+
+bool GetProcessUserSid(uint32_t pid, std::wstring& out_sid) {
+  HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (proc == nullptr) {
+    return false;
+  }
+  HANDLE token = nullptr;
+  const bool opened = OpenProcessToken(proc, TOKEN_QUERY, &token) != FALSE;
+  CloseHandle(proc);
+  if (!opened || token == nullptr) {
+    return false;
+  }
+  const bool ok = GetTokenUserSid(token, out_sid);
+  CloseHandle(token);
+  return ok;
+}
+
 uint32_t GetCurrentSessionId() {
   DWORD session_id = 0;
   ProcessIdToSessionId(GetCurrentProcessId(), &session_id);
   return static_cast<uint32_t>(session_id);
 }
 
-std::wstring BuildDefaultPipeName() {
+std::wstring BuildDefaultInputPipeName() {
   std::wstring sid;
   if (!GetCurrentUserSid(sid)) {
-    sid = L"unknown";
+    return {};
   }
-  return L"\\\\.\\pipe\\Suzu." + sid + L"." + std::to_wstring(GetCurrentSessionId());
+  return L"\\\\.\\pipe\\Suzu.Input." + sid + L"." +
+         std::to_wstring(GetCurrentSessionId());
+}
+
+std::wstring BuildDefaultControlPipeName() {
+  std::wstring sid;
+  if (!GetCurrentUserSid(sid)) {
+    return {};
+  }
+  return L"\\\\.\\pipe\\Suzu.Control." + sid + L"." +
+         std::to_wstring(GetCurrentSessionId());
 }
 
 std::wstring BuildDefaultServerMutexName() {
   std::wstring sid;
   if (!GetCurrentUserSid(sid)) {
-    sid = L"unknown";
+    return {};
   }
-  return L"Local\\SuzuServer." + sid + L"." + std::to_wstring(GetCurrentSessionId());
+  return L"Local\\SuzuServer." + sid + L"." +
+         std::to_wstring(GetCurrentSessionId());
 }
 
 bool Utf8ToWide(std::string_view utf8, std::wstring& out_wide) {

@@ -72,7 +72,7 @@ jobs:
           foreach ($sym in @("DllCanUnloadNow", "DllGetClassObject", "DllRegisterServer", "DllUnregisterServer")) {
             if ($text -notmatch $sym) { throw "Missing COM export: $sym" }
           }
-          foreach ($forbidden in @("rime_llm", "suzu_input_core", "rime\.dll", "lua", "Microsoft\.UI")) {
+          foreach ($forbidden in @("rime_llm", "suzu_input_core", "rime\.dll", "lua", "Microsoft\.UI", "VCRUNTIME140", "MSVCP140")) {
             if ($text -match $forbidden) { throw "Forbidden TIP import matched: $forbidden" }
           }
 
@@ -113,7 +113,7 @@ jobs:
           foreach ($sym in @("DllCanUnloadNow", "DllGetClassObject", "DllRegisterServer", "DllUnregisterServer")) {
             if ($text -notmatch $sym) { throw "Missing COM export: $sym" }
           }
-          foreach ($forbidden in @("rime_llm", "suzu_input_core", "rime\.dll", "lua", "Microsoft\.UI")) {
+          foreach ($forbidden in @("rime_llm", "suzu_input_core", "rime\.dll", "lua", "Microsoft\.UI", "VCRUNTIME140", "MSVCP140")) {
             if ($text -match $forbidden) { throw "Forbidden TIP import matched: $forbidden" }
           }
 

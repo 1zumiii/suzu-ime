@@ -15,6 +15,7 @@ enum class TransportStatus : int32_t {
   kIoError = 5,
   kProtocolError = 6,
   kAccessDenied = 7,
+  kStopped = 8,
 };
 
 constexpr std::string_view TransportStatusName(TransportStatus status) noexcept {
@@ -35,6 +36,8 @@ constexpr std::string_view TransportStatusName(TransportStatus status) noexcept 
       return "protocol_error";
     case TransportStatus::kAccessDenied:
       return "access_denied";
+    case TransportStatus::kStopped:
+      return "stopped";
   }
   return "unknown";
 }
@@ -42,12 +45,19 @@ constexpr std::string_view TransportStatusName(TransportStatus status) noexcept 
 // Returns current process user SID string (e.g. "S-1-5-21-...").
 bool GetCurrentUserSid(std::wstring& out_sid);
 
+// Returns the user SID string for a given process ID (requires QUERY_LIMITED_INFORMATION).
+bool GetProcessUserSid(uint32_t pid, std::wstring& out_sid);
+
 // Returns current process Windows login session ID.
 uint32_t GetCurrentSessionId();
 
-// Builds the default session-scoped named pipe path:
-// \\.\pipe\Suzu.<sid>.<session_id>
-std::wstring BuildDefaultPipeName();
+// Builds the default session-scoped input named pipe path:
+// \\.\pipe\Suzu.Input.<sid>.<session_id>
+std::wstring BuildDefaultInputPipeName();
+
+// Builds the default session-scoped control named pipe path:
+// \\.\pipe\Suzu.Control.<sid>.<session_id>
+std::wstring BuildDefaultControlPipeName();
 
 // Builds the default session-scoped server mutex name:
 // Local\SuzuServer.<sid>.<session_id>

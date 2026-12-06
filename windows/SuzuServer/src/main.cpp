@@ -28,14 +28,22 @@ using namespace suzu::win::protocol;
 using namespace suzu::win::transport;
 using namespace suzu::win::server;
 
-PipeServer* g_pipe_server = nullptr;
+PipeServer* g_input_server = nullptr;
+PipeServer* g_control_server = nullptr;
+
+void RequestStopAll() {
+  if (g_input_server != nullptr) {
+    g_input_server->RequestStop();
+  }
+  if (g_control_server != nullptr) {
+    g_control_server->RequestStop();
+  }
+}
 
 BOOL WINAPI ConsoleCtrlHandler(DWORD ctrl_type) {
   if (ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT ||
       ctrl_type == CTRL_CLOSE_EVENT) {
-    if (g_pipe_server != nullptr) {
-      g_pipe_server->RequestStop();
-    }
+    RequestStopAll();
     return TRUE;
   }
   return FALSE;
@@ -64,18 +72,17 @@ void SendError(PipeConnection& conn,
 }
 
 void HandleConnection(PipeConnection& conn,
+                      ChannelKind allowed_channel,
                       CoreQueue& core_queue,
                       const ServerVersionPolicy& policy,
-                      const std::string& instance_id) {
+                      const std::string& instance_id,
+                      bool stall_ping_for_test) {
   bool handshake_done = false;
-  ChannelKind channel = ChannelKind::kInput;
 
   for (;;) {
     Frame frame;
-    const TransportStatus ts = conn.RecvFrame(frame, 30000);
-    if (ts == TransportStatus::kTimeout) {
-      continue;
-    }
+    // Wait indefinitely while idle; RecvFrame returns kStopped immediately on shutdown.
+    const TransportStatus ts = conn.RecvFrame(frame, INFINITE);
     if (ts != TransportStatus::kOk) {
       return;
     }
@@ -95,6 +102,12 @@ void HandleConnection(PipeConnection& conn,
       if (DecodeHelloRequest(frame.payload, hello_req) != ErrorCode::kOk) {
         SendError(conn, req_id, ErrorCode::kMalformedPayload,
                   "invalid hello payload");
+        return;
+      }
+
+      if (hello_req.channel != allowed_channel) {
+        SendError(conn, req_id, ErrorCode::kUnauthorized,
+                  "channel not permitted on this endpoint");
         return;
       }
 
@@ -119,7 +132,6 @@ void HandleConnection(PipeConnection& conn,
       }
 
       handshake_done = true;
-      channel = hello_req.channel;
       const auto elapsed_us =
           std::chrono::duration_cast<std::chrono::microseconds>(
               std::chrono::steady_clock::now() - start)
@@ -128,7 +140,7 @@ void HandleConnection(PipeConnection& conn,
                    "[suzu_server] stage=hello proto=%u.%u req=%u channel=%u "
                    "status=ok elapsed_us=%lld\n",
                    hello_resp.protocol_major, hello_resp.negotiated_minor,
-                   req_id, static_cast<unsigned>(channel),
+                   req_id, static_cast<unsigned>(allowed_channel),
                    static_cast<long long>(elapsed_us));
       continue;
     }
@@ -145,6 +157,13 @@ void HandleConnection(PipeConnection& conn,
         SendError(conn, req_id, ErrorCode::kMalformedPayload,
                   "invalid ping payload");
         continue;
+      }
+
+      if (stall_ping_for_test) {
+        // Test-only mode: withhold reply until client disconnects or server stops.
+        Frame dummy;
+        conn.RecvFrame(dummy, INFINITE);
+        return;
       }
 
       auto prom = std::make_shared<std::promise<PingResponse>>();
@@ -185,17 +204,21 @@ void HandleConnection(PipeConnection& conn,
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
-  std::wstring pipe_name;
+  std::wstring input_pipe_name;
+  std::wstring control_pipe_name;
   std::wstring mutex_name;
   std::wstring data_dir_override;
   std::wstring ready_event_name;
   std::wstring stop_event_name;
   std::string instance_id_override;
+  bool stall_ping_for_test = false;
 
   for (int i = 1; i < argc; ++i) {
     const std::wstring arg = argv[i];
     if (arg == L"--pipe-name" && i + 1 < argc) {
-      pipe_name = argv[++i];
+      input_pipe_name = argv[++i];
+    } else if (arg == L"--control-pipe-name" && i + 1 < argc) {
+      control_pipe_name = argv[++i];
     } else if (arg == L"--mutex-name" && i + 1 < argc) {
       mutex_name = argv[++i];
     } else if (arg == L"--data-dir" && i + 1 < argc) {
@@ -206,14 +229,27 @@ int wmain(int argc, wchar_t** argv) {
       stop_event_name = argv[++i];
     } else if (arg == L"--instance-id" && i + 1 < argc) {
       WideToUtf8(argv[++i], instance_id_override);
+    } else if (arg == L"--stall-ping") {
+      stall_ping_for_test = true;
     }
   }
 
-  if (pipe_name.empty()) {
-    pipe_name = BuildDefaultPipeName();
+  if (input_pipe_name.empty()) {
+    input_pipe_name = BuildDefaultInputPipeName();
+  }
+  if (control_pipe_name.empty()) {
+    control_pipe_name = input_pipe_name + L".Control";
+    if (input_pipe_name == BuildDefaultInputPipeName()) {
+      control_pipe_name = BuildDefaultControlPipeName();
+    }
   }
   if (mutex_name.empty()) {
     mutex_name = BuildDefaultServerMutexName();
+  }
+  if (input_pipe_name.empty() || control_pipe_name.empty() || mutex_name.empty()) {
+    std::fprintf(stderr, "[suzu_server] stage=startup status=endpoint_failed\n");
+    std::fflush(stderr);
+    return 1;
   }
 
   SessionMutex session_mutex;
@@ -252,8 +288,10 @@ int wmain(int argc, wchar_t** argv) {
   policy.input_capabilities = kCapPing;
   policy.control_capabilities = kCapPing | kCapControlStatus;
 
-  PipeServer server;
-  g_pipe_server = &server;
+  PipeServer input_server(32);
+  PipeServer control_server(8);
+  g_input_server = &input_server;
+  g_control_server = &control_server;
   SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE);
 
   std::thread stop_watcher;
@@ -262,36 +300,62 @@ int wmain(int argc, wchar_t** argv) {
   if (!stop_event_name.empty()) {
     ext_stop_ev = CreateEventW(nullptr, TRUE, FALSE, stop_event_name.c_str());
     if (ext_stop_ev != nullptr) {
-      stop_watcher = std::thread([&server, ext_stop_ev, stop_watcher_quit]() {
+      stop_watcher = std::thread([ext_stop_ev, stop_watcher_quit]() {
         HANDLE handles[2] = {ext_stop_ev, stop_watcher_quit};
         const DWORD w = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
         if (w == WAIT_OBJECT_0) {
-          server.RequestStop();
+          RequestStopAll();
         }
       });
     }
   }
 
-  auto on_ready = [&]() {
-    std::fprintf(stderr,
-                 "[suzu_server] stage=ready instance=%s role=%s\n",
-                 instance_id.c_str(), is_writer ? "writer" : "readonly");
-    std::fflush(stderr);
-    if (!ready_event_name.empty()) {
-      HANDLE ev = OpenEventW(EVENT_MODIFY_STATE, FALSE, ready_event_name.c_str());
-      if (ev != nullptr) {
-        SetEvent(ev);
-        CloseHandle(ev);
+  std::atomic<int> ready_count{0};
+  auto on_endpoint_ready = [&]() {
+    if (ready_count.fetch_add(1, std::memory_order_acq_rel) + 1 == 2) {
+      std::fprintf(stderr,
+                   "[suzu_server] stage=ready instance=%s role=%s\n",
+                   instance_id.c_str(), is_writer ? "writer" : "readonly");
+      std::fflush(stderr);
+      if (!ready_event_name.empty()) {
+        HANDLE ev =
+            OpenEventW(EVENT_MODIFY_STATE, FALSE, ready_event_name.c_str());
+        if (ev != nullptr) {
+          SetEvent(ev);
+          CloseHandle(ev);
+        }
       }
     }
   };
 
-  server.Run(
-      pipe_name,
-      [&core_queue, policy, instance_id](PipeConnection& conn) {
-        HandleConnection(conn, core_queue, policy, instance_id);
+  TransportStatus control_status = TransportStatus::kOk;
+  std::thread control_thread([&]() {
+    control_status = control_server.Run(
+        control_pipe_name,
+        [&core_queue, policy, instance_id,
+         stall_ping_for_test](PipeConnection& conn) {
+          HandleConnection(conn, ChannelKind::kControl, core_queue, policy,
+                           instance_id, stall_ping_for_test);
+        },
+        on_endpoint_ready);
+    if (control_status != TransportStatus::kOk) {
+      input_server.RequestStop();
+    }
+  });
+
+  const TransportStatus input_status = input_server.Run(
+      input_pipe_name,
+      [&core_queue, policy, instance_id,
+       stall_ping_for_test](PipeConnection& conn) {
+        HandleConnection(conn, ChannelKind::kInput, core_queue, policy,
+                         instance_id, stall_ping_for_test);
       },
-      on_ready);
+      on_endpoint_ready);
+
+  control_server.RequestStop();
+  if (control_thread.joinable()) {
+    control_thread.join();
+  }
 
   if (stop_watcher_quit != nullptr) {
     SetEvent(stop_watcher_quit);
@@ -306,13 +370,22 @@ int wmain(int argc, wchar_t** argv) {
     CloseHandle(stop_watcher_quit);
   }
 
-  g_pipe_server = nullptr;
+  g_input_server = nullptr;
+  g_control_server = nullptr;
   core_queue.Stop();
   writer_lock.Release();
   session_mutex.Release();
 
-  std::fprintf(stderr, "[suzu_server] stage=shutdown instance=%s status=ok\n",
-               instance_id.c_str());
+  const bool ok = (input_status == TransportStatus::kOk &&
+                   control_status == TransportStatus::kOk);
+  std::fprintf(stderr,
+               "[suzu_server] stage=shutdown instance=%s status=%s input=%.*s "
+               "control=%.*s\n",
+               instance_id.c_str(), ok ? "ok" : "failed",
+               static_cast<int>(TransportStatusName(input_status).size()),
+               TransportStatusName(input_status).data(),
+               static_cast<int>(TransportStatusName(control_status).size()),
+               TransportStatusName(control_status).data());
   std::fflush(stderr);
-  return 0;
+  return ok ? 0 : 1;
 }

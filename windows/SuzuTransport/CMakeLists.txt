@@ -22,3 +22,11 @@ target_link_libraries(suzu_win_pipe
 if(MSVC)
   target_compile_options(suzu_win_pipe PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
 endif()
+
+add_executable(suzu_win_transport_tests tests/transport_tests.cpp)
+target_link_libraries(suzu_win_transport_tests PRIVATE suzu_win_pipe)
+target_compile_features(suzu_win_transport_tests PRIVATE cxx_std_17)
+if(MSVC)
+  target_compile_options(suzu_win_transport_tests PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
+endif()
+add_test(NAME suzu_win_transport_tests COMMAND suzu_win_transport_tests)

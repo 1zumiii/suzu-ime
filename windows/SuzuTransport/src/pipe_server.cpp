@@ -5,9 +5,10 @@
 #include <sddl.h>
 
 #include <atomic>
+#include <list>
+#include <memory>
 #include <mutex>
 #include <thread>
-#include <vector>
 
 namespace suzu::win::transport {
 
@@ -24,21 +25,39 @@ bool CreateOwnerOnlySecurityDescriptor(PSECURITY_DESCRIPTOR* out_sd) {
              sddl.c_str(), SDDL_REVISION_1, out_sd, nullptr) != FALSE;
 }
 
+struct WorkerSlot {
+  std::thread thread;
+  std::atomic<bool> done{false};
+};
+
 }  // namespace
 
 PipeConnection::PipeConnection(void* raw_handle,
+                               void* stop_event,
                                uint32_t client_pid,
                                uint32_t client_session_id)
     : handle_(raw_handle),
+      stop_event_(stop_event),
       client_pid_(client_pid),
       client_session_id_(client_session_id) {}
 
 PipeConnection::~PipeConnection() { Close(); }
 
+bool PipeConnection::IsStopRequested() const noexcept {
+  return stop_event_ != nullptr &&
+         WaitForSingleObject(static_cast<HANDLE>(stop_event_), 0) ==
+             WAIT_OBJECT_0;
+}
+
 TransportStatus PipeConnection::RecvFrame(protocol::Frame& out_frame,
                                           uint32_t timeout_ms) {
-  return detail::RecvFrameOverlapped(static_cast<HANDLE>(handle_), decoder_,
-                                     out_frame, timeout_ms);
+  const TransportStatus st = detail::RecvFrameOverlapped(
+      static_cast<HANDLE>(handle_), decoder_, out_frame, timeout_ms,
+      static_cast<HANDLE>(stop_event_));
+  if (st != TransportStatus::kOk) {
+    Close();
+  }
+  return st;
 }
 
 TransportStatus PipeConnection::SendFrame(uint16_t message_type,
@@ -50,8 +69,13 @@ TransportStatus PipeConnection::SendFrame(uint16_t message_type,
       protocol::ErrorCode::kOk) {
     return TransportStatus::kProtocolError;
   }
-  return detail::WriteAllOverlapped(static_cast<HANDLE>(handle_), wire.data(),
-                                    wire.size(), timeout_ms);
+  const TransportStatus st = detail::WriteAllOverlapped(
+      static_cast<HANDLE>(handle_), wire.data(), wire.size(), timeout_ms,
+      static_cast<HANDLE>(stop_event_));
+  if (st != TransportStatus::kOk) {
+    Close();
+  }
+  return st;
 }
 
 void PipeConnection::Close() {
@@ -62,7 +86,9 @@ void PipeConnection::Close() {
   }
 }
 
-PipeServer::PipeServer() {
+PipeServer::PipeServer(size_t max_connections)
+    : max_connections_(max_connections == 0 ? kDefaultMaxConnections
+                                            : max_connections) {
   stop_event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
 }
 
@@ -89,43 +115,74 @@ TransportStatus PipeServer::Run(const std::wstring& pipe_name,
 
   ResetEvent(static_cast<HANDLE>(stop_event_));
 
+  // Fail closed: never fall back to a default DACL if owner-only ACL creation fails.
   PSECURITY_DESCRIPTOR sd = nullptr;
-  SECURITY_ATTRIBUTES sa{};
-  SECURITY_ATTRIBUTES* sa_ptr = nullptr;
-  if (CreateOwnerOnlySecurityDescriptor(&sd)) {
-    sa.nLength = sizeof(sa);
-    sa.lpSecurityDescriptor = sd;
-    sa.bInheritHandle = FALSE;
-    sa_ptr = &sa;
+  if (!CreateOwnerOnlySecurityDescriptor(&sd) || sd == nullptr) {
+    return TransportStatus::kAccessDenied;
   }
 
+  SECURITY_ATTRIBUTES sa{};
+  sa.nLength = sizeof(sa);
+  sa.lpSecurityDescriptor = sd;
+  sa.bInheritHandle = FALSE;
+
+  std::wstring server_sid;
+  if (!GetCurrentUserSid(server_sid)) {
+    LocalFree(sd);
+    return TransportStatus::kAccessDenied;
+  }
   const uint32_t server_session_id = GetCurrentSessionId();
+
   HANDLE connect_ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   if (connect_ev == nullptr) {
-    if (sd != nullptr) LocalFree(sd);
+    LocalFree(sd);
     return TransportStatus::kIoError;
   }
 
-  std::vector<std::thread> workers;
-  bool notified_ready = false;
+  std::list<std::unique_ptr<WorkerSlot>> workers;
+  auto reap_finished = [&workers]() {
+    for (auto it = workers.begin(); it != workers.end();) {
+      if ((*it)->done.load(std::memory_order_acquire)) {
+        if ((*it)->thread.joinable()) {
+          (*it)->thread.join();
+        }
+        it = workers.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  };
+
+  bool first_instance = true;
+  TransportStatus run_status = TransportStatus::kOk;
 
   for (;;) {
+    reap_finished();
+
+    DWORD open_mode = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED;
+    if (first_instance) {
+      open_mode |= FILE_FLAG_FIRST_PIPE_INSTANCE;
+    }
+
     HANDLE pipe = CreateNamedPipeW(
         pipe_name.c_str(),
-        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+        open_mode,
         PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT |
             PIPE_REJECT_REMOTE_CLIENTS,
         PIPE_UNLIMITED_INSTANCES,
         65536,
         65536,
         0,
-        sa_ptr);
+        &sa);
     if (pipe == INVALID_HANDLE_VALUE) {
+      const DWORD err = GetLastError();
+      run_status = (err == ERROR_ACCESS_DENIED) ? TransportStatus::kAccessDenied
+                                                : TransportStatus::kIoError;
       break;
     }
 
-    if (!notified_ready) {
-      notified_ready = true;
+    if (first_instance) {
+      first_instance = false;
       if (on_ready) {
         on_ready();
       }
@@ -142,6 +199,8 @@ TransportStatus PipeServer::Run(const std::wstring& pipe_name,
         const DWORD wait_res = WaitForMultipleObjects(2, waits, FALSE, INFINITE);
         if (wait_res == WAIT_OBJECT_0) {
           CancelIoEx(pipe, &ov);
+          DWORD dummy = 0;
+          GetOverlappedResult(pipe, &ov, &dummy, TRUE);
           CloseHandle(pipe);
           break;
         }
@@ -156,35 +215,50 @@ TransportStatus PipeServer::Run(const std::wstring& pipe_name,
       }
     }
 
-    ULONG client_pid = 0;
-    DWORD client_session = 0;
-    if (!GetNamedPipeClientProcessId(pipe, &client_pid) ||
-        !ProcessIdToSessionId(client_pid, &client_session) ||
-        client_session != server_session_id) {
+    reap_finished();
+    if (workers.size() >= max_connections_) {
       DisconnectNamedPipe(pipe);
       CloseHandle(pipe);
       continue;
     }
 
-    workers.emplace_back(
-        [pipe, client_pid, client_session, handler]() {
-          PipeConnection conn(pipe, static_cast<uint32_t>(client_pid),
+    ULONG client_pid = 0;
+    DWORD client_session = 0;
+    std::wstring client_sid;
+    if (!GetNamedPipeClientProcessId(pipe, &client_pid) ||
+        !ProcessIdToSessionId(client_pid, &client_session) ||
+        client_session != server_session_id ||
+        !GetProcessUserSid(static_cast<uint32_t>(client_pid), client_sid) ||
+        client_sid != server_sid) {
+      DisconnectNamedPipe(pipe);
+      CloseHandle(pipe);
+      continue;
+    }
+
+    auto slot = std::make_unique<WorkerSlot>();
+    WorkerSlot* raw_slot = slot.get();
+    HANDLE stop_ev = static_cast<HANDLE>(stop_event_);
+    slot->thread = std::thread(
+        [pipe, stop_ev, client_pid, client_session, handler, raw_slot]() {
+          PipeConnection conn(pipe, stop_ev, static_cast<uint32_t>(client_pid),
                               static_cast<uint32_t>(client_session));
           handler(conn);
+          raw_slot->done.store(true, std::memory_order_release);
         });
+    workers.push_back(std::move(slot));
   }
 
-  for (auto& t : workers) {
-    if (t.joinable()) {
-      t.join();
+  // Ensure all active worker connections observe stop_event_ and exit promptly.
+  RequestStop();
+  for (auto& w : workers) {
+    if (w->thread.joinable()) {
+      w->thread.join();
     }
   }
 
   CloseHandle(connect_ev);
-  if (sd != nullptr) {
-    LocalFree(sd);
-  }
-  return TransportStatus::kOk;
+  LocalFree(sd);
+  return run_status;
 }
 
 }  // namespace suzu::win::transport

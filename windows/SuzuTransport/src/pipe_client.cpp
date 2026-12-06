@@ -4,6 +4,29 @@
 
 namespace suzu::win::transport {
 
+namespace {
+
+bool VerifyServerIdentity(HANDLE pipe) {
+  ULONG server_pid = 0;
+  if (!GetNamedPipeServerProcessId(pipe, &server_pid) || server_pid == 0) {
+    return false;
+  }
+  DWORD server_session = 0;
+  if (!ProcessIdToSessionId(server_pid, &server_session) ||
+      server_session != GetCurrentSessionId()) {
+    return false;
+  }
+  std::wstring expected_sid;
+  std::wstring server_sid;
+  if (!GetCurrentUserSid(expected_sid) ||
+      !GetProcessUserSid(static_cast<uint32_t>(server_pid), server_sid)) {
+    return false;
+  }
+  return expected_sid == server_sid;
+}
+
+}  // namespace
+
 PipeClient::PipeClient() = default;
 
 PipeClient::~PipeClient() { Close(); }
@@ -28,6 +51,10 @@ TransportStatus PipeClient::Connect(const std::wstring& pipe_name,
         FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
         nullptr);
     if (h != INVALID_HANDLE_VALUE) {
+      if (!VerifyServerIdentity(h)) {
+        CloseHandle(h);
+        return TransportStatus::kAccessDenied;
+      }
       handle_ = h;
       decoder_.Reset();
       return TransportStatus::kOk;
@@ -75,8 +102,12 @@ TransportStatus PipeClient::SendRaw(const uint8_t* data,
   if (!IsConnected()) {
     return TransportStatus::kDisconnected;
   }
-  return detail::WriteAllOverlapped(static_cast<HANDLE>(handle_), data, size,
-                                    timeout_ms);
+  const TransportStatus st = detail::WriteAllOverlapped(
+      static_cast<HANDLE>(handle_), data, size, timeout_ms);
+  if (st != TransportStatus::kOk) {
+    Close();
+  }
+  return st;
 }
 
 TransportStatus PipeClient::SendFrame(uint16_t message_type,
@@ -96,8 +127,13 @@ TransportStatus PipeClient::RecvFrame(protocol::Frame& out_frame,
   if (!IsConnected()) {
     return TransportStatus::kDisconnected;
   }
-  return detail::RecvFrameOverlapped(static_cast<HANDLE>(handle_), decoder_,
-                                     out_frame, timeout_ms);
+  const TransportStatus st = detail::RecvFrameOverlapped(
+      static_cast<HANDLE>(handle_), decoder_, out_frame, timeout_ms);
+  if (st != TransportStatus::kOk) {
+    // Closing on timeout or protocol/IO error guarantees no misaligned stream reuse.
+    Close();
+  }
+  return st;
 }
 
 }  // namespace suzu::win::transport

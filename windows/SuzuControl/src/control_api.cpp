@@ -98,7 +98,7 @@ int32_t suzu_win_control_ping(const char* pipe_name_utf8,
         return SUZU_CONTROL_INVALID_ARGUMENT;
       }
     } else {
-      pipe_name = BuildDefaultPipeName();
+      pipe_name = BuildDefaultControlPipeName();
     }
 
     const uint32_t eff_timeout = timeout_ms == 0 ? 3000u : timeout_ms;

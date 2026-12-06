@@ -12,7 +12,10 @@ namespace suzu::win::transport {
 
 class PipeConnection {
  public:
-  explicit PipeConnection(void* raw_handle, uint32_t client_pid, uint32_t client_session_id);
+  PipeConnection(void* raw_handle,
+                 void* stop_event,
+                 uint32_t client_pid,
+                 uint32_t client_session_id);
   ~PipeConnection();
 
   PipeConnection(const PipeConnection&) = delete;
@@ -20,7 +23,10 @@ class PipeConnection {
 
   uint32_t client_pid() const noexcept { return client_pid_; }
   uint32_t client_session_id() const noexcept { return client_session_id_; }
+  bool IsStopRequested() const noexcept;
 
+  // Receives the next frame; returns kStopped immediately when server stop is
+  // signaled. Pass timeout_ms = 0xFFFFFFFFu (INFINITE) for idle wait.
   TransportStatus RecvFrame(protocol::Frame& out_frame, uint32_t timeout_ms);
   TransportStatus SendFrame(uint16_t message_type,
                             uint32_t request_id,
@@ -30,6 +36,7 @@ class PipeConnection {
 
  private:
   void* handle_ = nullptr;
+  void* stop_event_ = nullptr;
   uint32_t client_pid_ = 0;
   uint32_t client_session_id_ = 0;
   protocol::FrameDecoder decoder_;
@@ -39,15 +46,17 @@ using ConnectionHandler = std::function<void(PipeConnection&)>;
 
 class PipeServer {
  public:
-  PipeServer();
+  static constexpr size_t kDefaultMaxConnections = 32;
+
+  explicit PipeServer(size_t max_connections = kDefaultMaxConnections);
   ~PipeServer();
 
   PipeServer(const PipeServer&) = delete;
   PipeServer& operator=(const PipeServer&) = delete;
 
-  // Starts listening on pipe_name and invokes handler on a worker thread per
-  // accepted connection. Signals ready_callback once the first pipe instance is
-  // created and listening.
+  // Starts listening on pipe_name with FILE_FLAG_FIRST_PIPE_INSTANCE on the
+  // initial instance and an owner-only DACL (fails closed if ACL creation fails).
+  // Signals on_ready once the first pipe instance is created.
   TransportStatus Run(const std::wstring& pipe_name,
                       ConnectionHandler handler,
                       std::function<void()> on_ready = nullptr);
@@ -55,6 +64,7 @@ class PipeServer {
   void RequestStop();
 
  private:
+  size_t max_connections_;
   void* stop_event_ = nullptr;
 };
 

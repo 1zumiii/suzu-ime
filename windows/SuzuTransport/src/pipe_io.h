@@ -13,12 +13,26 @@
 
 namespace suzu::win::transport::detail {
 
+inline DWORD WaitForIoOrStop(HANDLE io_event,
+                             HANDLE stop_event,
+                             DWORD timeout_ms) {
+  if (stop_event == nullptr) {
+    return WaitForSingleObject(io_event, timeout_ms);
+  }
+  HANDLE handles[2] = {stop_event, io_event};
+  return WaitForMultipleObjects(2, handles, FALSE, timeout_ms);
+}
+
 inline TransportStatus WriteAllOverlapped(HANDLE pipe,
                                           const uint8_t* data,
                                           size_t size,
-                                          uint32_t timeout_ms) {
+                                          uint32_t timeout_ms,
+                                          HANDLE stop_event = nullptr) {
   if (pipe == nullptr || pipe == INVALID_HANDLE_VALUE) {
     return TransportStatus::kDisconnected;
+  }
+  if (stop_event != nullptr && WaitForSingleObject(stop_event, 0) == WAIT_OBJECT_0) {
+    return TransportStatus::kStopped;
   }
   HANDLE ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   if (ev == nullptr) {
@@ -37,14 +51,18 @@ inline TransportStatus WriteAllOverlapped(HANDLE pipe,
     if (!ok) {
       const DWORD err = GetLastError();
       if (err == ERROR_IO_PENDING) {
-        const DWORD wait = WaitForSingleObject(ev, timeout_ms);
-        if (wait == WAIT_TIMEOUT) {
+        const DWORD wait = WaitForIoOrStop(ev, stop_event, timeout_ms);
+        const bool stopped = (stop_event != nullptr && wait == WAIT_OBJECT_0);
+        const bool io_done =
+            (stop_event == nullptr) ? (wait == WAIT_OBJECT_0)
+                                    : (wait == WAIT_OBJECT_0 + 1);
+        if (stopped || wait == WAIT_TIMEOUT) {
           CancelIoEx(pipe, &ov);
           GetOverlappedResult(pipe, &ov, &written, TRUE);
           CloseHandle(ev);
-          return TransportStatus::kTimeout;
+          return stopped ? TransportStatus::kStopped : TransportStatus::kTimeout;
         }
-        if (wait != WAIT_OBJECT_0 || !GetOverlappedResult(pipe, &ov, &written, FALSE)) {
+        if (!io_done || !GetOverlappedResult(pipe, &ov, &written, FALSE)) {
           const DWORD ov_err = GetLastError();
           CloseHandle(ev);
           if (ov_err == ERROR_BROKEN_PIPE || ov_err == ERROR_NO_DATA ||
@@ -76,9 +94,13 @@ inline TransportStatus WriteAllOverlapped(HANDLE pipe,
 inline TransportStatus RecvFrameOverlapped(HANDLE pipe,
                                            protocol::FrameDecoder& decoder,
                                            protocol::Frame& out_frame,
-                                           uint32_t timeout_ms) {
+                                           uint32_t timeout_ms,
+                                           HANDLE stop_event = nullptr) {
   if (pipe == nullptr || pipe == INVALID_HANDLE_VALUE) {
     return TransportStatus::kDisconnected;
+  }
+  if (stop_event != nullptr && WaitForSingleObject(stop_event, 0) == WAIT_OBJECT_0) {
+    return TransportStatus::kStopped;
   }
   if (auto ready = decoder.PopFrame()) {
     out_frame = std::move(*ready);
@@ -94,15 +116,15 @@ inline TransportStatus RecvFrameOverlapped(HANDLE pipe,
   uint8_t buf[4096];
 
   for (;;) {
-    const ULONGLONG elapsed = GetTickCount64() - start_tick;
-    if (timeout_ms != INFINITE && elapsed >= timeout_ms) {
-      CloseHandle(ev);
-      return TransportStatus::kTimeout;
+    DWORD remaining = INFINITE;
+    if (timeout_ms != INFINITE) {
+      const ULONGLONG elapsed = GetTickCount64() - start_tick;
+      if (elapsed >= timeout_ms) {
+        CloseHandle(ev);
+        return TransportStatus::kTimeout;
+      }
+      remaining = static_cast<DWORD>(timeout_ms - elapsed);
     }
-    const DWORD remaining =
-        (timeout_ms == INFINITE)
-            ? INFINITE
-            : static_cast<DWORD>(timeout_ms - elapsed);
 
     ResetEvent(ev);
     OVERLAPPED ov{};
@@ -112,15 +134,20 @@ inline TransportStatus RecvFrameOverlapped(HANDLE pipe,
     if (!ok) {
       const DWORD err = GetLastError();
       if (err == ERROR_IO_PENDING) {
-        const DWORD wait = WaitForSingleObject(ev, remaining);
-        if (wait == WAIT_TIMEOUT) {
+        const DWORD wait = WaitForIoOrStop(ev, stop_event, remaining);
+        const bool stopped = (stop_event != nullptr && wait == WAIT_OBJECT_0);
+        const bool io_done =
+            (stop_event == nullptr) ? (wait == WAIT_OBJECT_0)
+                                    : (wait == WAIT_OBJECT_0 + 1);
+        if (stopped || wait == WAIT_TIMEOUT) {
           CancelIoEx(pipe, &ov);
+          // Always drain the cancelled overlapped result before buf goes out of scope.
+          // Callers MUST treat timeout/stop as fatal to stream framing and close the pipe.
           GetOverlappedResult(pipe, &ov, &bytes_read, TRUE);
           CloseHandle(ev);
-          return TransportStatus::kTimeout;
+          return stopped ? TransportStatus::kStopped : TransportStatus::kTimeout;
         }
-        if (wait != WAIT_OBJECT_0 ||
-            !GetOverlappedResult(pipe, &ov, &bytes_read, FALSE)) {
+        if (!io_done || !GetOverlappedResult(pipe, &ov, &bytes_read, FALSE)) {
           const DWORD ov_err = GetLastError();
           CloseHandle(ev);
           if (ov_err == ERROR_BROKEN_PIPE || ov_err == ERROR_PIPE_NOT_CONNECTED ||
