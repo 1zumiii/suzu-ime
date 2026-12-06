@@ -229,8 +229,10 @@ int wmain(int argc, wchar_t** argv) {
       stop_event_name = argv[++i];
     } else if (arg == L"--instance-id" && i + 1 < argc) {
       WideToUtf8(argv[++i], instance_id_override);
+#if defined(SUZU_WIN_ENABLE_TEST_FLAGS)
     } else if (arg == L"--stall-ping") {
       stall_ping_for_test = true;
+#endif
     }
   }
 
@@ -288,8 +290,8 @@ int wmain(int argc, wchar_t** argv) {
   policy.input_capabilities = kCapPing;
   policy.control_capabilities = kCapPing | kCapControlStatus;
 
-  PipeServer input_server(32);
-  PipeServer control_server(8);
+  PipeServer input_server(256);
+  PipeServer control_server(16);
   g_input_server = &input_server;
   g_control_server = &control_server;
   SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE);

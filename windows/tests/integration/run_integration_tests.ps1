@@ -127,8 +127,26 @@ try {
 
   if ($SettingsExe -and (Test-Path $SettingsExe)) {
     Write-Host "4. Running SuzuSettings -> SuzuControl P/Invoke control handshake on Control endpoint..."
-    & $SettingsExe --probe-control $ctlPipe1
-    if ($LASTEXITCODE -ne 0) { throw "SuzuSettings control probe failed with $LASTEXITCODE" }
+    $probeResultFile = Join-Path $WorkDir "settings_probe.txt"
+    if (Test-Path $probeResultFile) { Remove-Item -Force $probeResultFile }
+    $probeProc = Start-Process -FilePath $SettingsExe `
+      -ArgumentList @("--probe-control", $ctlPipe1, "--result-file", $probeResultFile) `
+      -PassThru
+    $null = $probeProc.Handle
+    if (-not $probeProc.WaitForExit(10000)) {
+      try { $probeProc.Kill() } catch {}
+      throw "SuzuSettings control probe timed out after 10s (likely blocked on missing runtime dialog)"
+    }
+    $probeProc.Refresh()
+    $probeExit = $probeProc.ExitCode
+    $probeText = if (Test-Path $probeResultFile) { (Get-Content $probeResultFile -Raw).Trim() } else { "<no output>" }
+    Write-Host "   SuzuSettings exit=$probeExit output=$probeText"
+    if ($probeExit -ne 0) {
+      throw "SuzuSettings control probe failed with exit code ${probeExit}: $probeText"
+    }
+    if ($probeText -notmatch "SuzuSettings control probe ok:" -or $probeText -notmatch [regex]::Escape($inst1)) {
+      throw "SuzuSettings control probe output did not match expected instance ${inst1}: $probeText"
+    }
   }
 
   Write-Host "5. Starting second-session server on same dataDir (must enter readonly mode)..."

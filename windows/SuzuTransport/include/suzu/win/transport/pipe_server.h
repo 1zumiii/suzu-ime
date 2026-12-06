@@ -46,7 +46,7 @@ using ConnectionHandler = std::function<void(PipeConnection&)>;
 
 class PipeServer {
  public:
-  static constexpr size_t kDefaultMaxConnections = 32;
+  static constexpr size_t kDefaultMaxConnections = 256;
 
   explicit PipeServer(size_t max_connections = kDefaultMaxConnections);
   ~PipeServer();

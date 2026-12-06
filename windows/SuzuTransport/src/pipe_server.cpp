@@ -25,6 +25,42 @@ bool CreateOwnerOnlySecurityDescriptor(PSECURITY_DESCRIPTOR* out_sd) {
              sddl.c_str(), SDDL_REVISION_1, out_sd, nullptr) != FALSE;
 }
 
+bool GetTokenUserSidLocal(HANDLE token, std::wstring& out_sid) {
+  DWORD needed = 0;
+  GetTokenInformation(token, TokenUser, nullptr, 0, &needed);
+  if (needed == 0) {
+    return false;
+  }
+  std::vector<uint8_t> buf(needed);
+  if (!GetTokenInformation(token, TokenUser, buf.data(), needed, &needed)) {
+    return false;
+  }
+  auto* token_user = reinterpret_cast<TOKEN_USER*>(buf.data());
+  LPWSTR sid_str = nullptr;
+  if (!ConvertSidToStringSidW(token_user->User.Sid, &sid_str)) {
+    return false;
+  }
+  out_sid.assign(sid_str);
+  LocalFree(sid_str);
+  return true;
+}
+
+bool GetPipeClientUserSid(HANDLE pipe, std::wstring& out_sid) {
+  if (!ImpersonateNamedPipeClient(pipe)) {
+    return false;
+  }
+  HANDLE token = nullptr;
+  const bool opened =
+      OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token) != FALSE;
+  RevertToSelf();
+  if (!opened || token == nullptr) {
+    return false;
+  }
+  const bool ok = GetTokenUserSidLocal(token, out_sid);
+  CloseHandle(token);
+  return ok;
+}
+
 struct WorkerSlot {
   std::thread thread;
   std::atomic<bool> done{false};
@@ -113,7 +149,10 @@ TransportStatus PipeServer::Run(const std::wstring& pipe_name,
     return TransportStatus::kInvalidArgument;
   }
 
-  ResetEvent(static_cast<HANDLE>(stop_event_));
+  // Respect any stop requested before Run() started (avoids racing with sibling endpoints).
+  if (WaitForSingleObject(static_cast<HANDLE>(stop_event_), 0) == WAIT_OBJECT_0) {
+    return TransportStatus::kOk;
+  }
 
   // Fail closed: never fall back to a default DACL if owner-only ACL creation fails.
   PSECURITY_DESCRIPTOR sd = nullptr;
@@ -228,7 +267,7 @@ TransportStatus PipeServer::Run(const std::wstring& pipe_name,
     if (!GetNamedPipeClientProcessId(pipe, &client_pid) ||
         !ProcessIdToSessionId(client_pid, &client_session) ||
         client_session != server_session_id ||
-        !GetProcessUserSid(static_cast<uint32_t>(client_pid), client_sid) ||
+        !GetPipeClientUserSid(pipe, client_sid) ||
         client_sid != server_sid) {
       DisconnectNamedPipe(pipe);
       CloseHandle(pipe);

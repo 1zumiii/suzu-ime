@@ -4,5 +4,7 @@
     <InstallerPlatform>x64</InstallerPlatform>
     <SuzuStageDir Condition="'$(SuzuStageDir)' == ''">$(MSBuildProjectDirectory)\..\..\tmp\stage-win</SuzuStageDir>
     <DefineConstants>SuzuStageDir=$(SuzuStageDir)</DefineConstants>
+    <!-- Self-contained Microsoft.WindowsAppSDK DLLs carry multi-locale PE version info that exceeds MSI ICE03 Language column limits. -->
+    <SuppressIces>ICE03</SuppressIces>
   </PropertyGroup>
 </Project>
