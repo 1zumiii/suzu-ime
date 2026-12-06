@@ -35,7 +35,8 @@ std::string TakeCoreString(decltype(&suzu_string_free) free_fn, char* s) {
 }  // namespace
 
 bool ControlDispatcher::IsOffQueueAction(const std::string& action) noexcept {
-  return action == "models.list" || action == "models.install_staged" ||
+  return action == "appearance.read" || action == "appearance.write" ||
+         action == "models.list" || action == "models.install_staged" ||
          action == "migration.preview" || action == "migration.execute";
 }
 
@@ -47,14 +48,63 @@ void ControlDispatcher::TriggerSyncUserData() const {
   }
 }
 
+void ControlDispatcher::TriggerDeployAsync() const {
+  const auto* api = bridge_.management_api();
+  SuzuCore* core = bridge_.raw_core();
+  if (core != nullptr && api != nullptr && api->deploy != nullptr) {
+    (void)api->deploy(core, false);
+  }
+}
+
 void ControlDispatcher::DispatchOffQueue(const std::string& action,
                                          const std::string& payload_json,
                                          uint32_t& out_status,
                                          std::string& out_result_json,
-                                         bool& out_request_sync) const {
+                                         bool& out_request_sync,
+                                         bool& out_request_deploy) const {
   out_status = SUZU_OK;
   out_result_json = "{}";
   out_request_sync = false;
+  out_request_deploy = false;
+
+  if (action == "appearance.read") {
+    std::lock_guard<std::mutex> write_lock(write_io_mu_);
+    out_result_json = ReadAppearanceJson(ctx_.user_dir_utf8);
+    return;
+  }
+
+  if (action == "appearance.write") {
+    if (!ctx_.is_writer) {
+      out_status = SUZU_E_VALIDATION;
+      out_result_json = "{\"error\":\"当前会话为只读实例，无法写入外观设置\"}";
+      return;
+    }
+    std::lock_guard<std::mutex> write_lock(write_io_mu_);
+    const std::string prev_json = ReadAppearanceJson(ctx_.user_dir_utf8);
+    out_status = WriteAppearanceJson(ctx_.user_dir_utf8, payload_json, out_result_json);
+    if (out_status == SUZU_OK) {
+      JsonKV prev_kv, next_kv;
+      std::string err1, err2;
+      int prev_ps = 5, next_ps = 5;
+      if (suzu::input::json::parse_flat_object(prev_json, &prev_kv, &err1)) {
+        if (const auto* v = FindField(prev_kv, "page_size");
+            v && v->kind == suzu::input::json::Value::Number) {
+          prev_ps = static_cast<int>(v->num);
+        }
+      }
+      const std::string next_json = ReadAppearanceJson(ctx_.user_dir_utf8);
+      if (suzu::input::json::parse_flat_object(next_json, &next_kv, &err2)) {
+        if (const auto* v = FindField(next_kv, "page_size");
+            v && v->kind == suzu::input::json::Value::Number) {
+          next_ps = static_cast<int>(v->num);
+        }
+      }
+      if (next_ps != prev_ps) {
+        out_request_deploy = true;
+      }
+    }
+    return;
+  }
 
   const auto* api = bridge_.management_api();
   if (api == nullptr) {

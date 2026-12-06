@@ -625,12 +625,16 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext* context,
         host_caps_.can_show_floating_window && !focus_secure_) {
       RECT anchor{};
       bool has_anchor = false;
-      if (has_valid_anchor_) {
-        anchor = last_valid_anchor_rect_;
+      if (QueryCaretAnchor(context, anchor)) {
+        last_valid_anchor_rect_ = anchor;
+        has_valid_anchor_ = true;
         has_anchor = true;
       } else if (FallbackCaretRect(anchor)) {
         last_valid_anchor_rect_ = anchor;
         has_valid_anchor_ = true;
+        has_anchor = true;
+      } else if (has_valid_anchor_) {
+        anchor = last_valid_anchor_rect_;
         has_anchor = true;
       }
       candidate_window_.ShowModeToast(release.ascii_mode, anchor, has_anchor);
@@ -1003,6 +1007,76 @@ bool TextService::FallbackCaretRect(RECT& out_rect) noexcept {
     }
   }
   return false;
+}
+
+bool TextService::QueryCaretAnchor(ITfContext* context, RECT& out_rect) {
+  out_rect = RECT{};
+  if (context == nullptr) return false;
+
+  class CaretQuerySession final : public ITfEditSession {
+   public:
+    CaretQuerySession(ITfContext* ctx, RECT& out_rc, bool& ok)
+        : ctx_(ctx), out_rc_(out_rc), ok_(ok) {
+      if (ctx_) ctx_->AddRef();
+    }
+    ~CaretQuerySession() {
+      if (ctx_) ctx_->Release();
+    }
+    STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
+      if (!ppv) return E_POINTER;
+      if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_ITfEditSession)) {
+        *ppv = static_cast<ITfEditSession*>(this);
+        AddRef();
+        return S_OK;
+      }
+      *ppv = nullptr;
+      return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override {
+      return ref_.fetch_add(1, std::memory_order_relaxed) + 1;
+    }
+    STDMETHODIMP_(ULONG) Release() override {
+      const ULONG r = ref_.fetch_sub(1, std::memory_order_acq_rel) - 1;
+      if (r == 0) delete this;
+      return r;
+    }
+    STDMETHODIMP DoEditSession(TfEditCookie ec) override {
+      if (ctx_ == nullptr) return S_OK;
+      TF_SELECTION sel{};
+      ULONG fetched = 0;
+      if (FAILED(ctx_->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &fetched)) ||
+          fetched == 0 || sel.range == nullptr) {
+        return S_OK;
+      }
+      ITfContextView* view = nullptr;
+      if (SUCCEEDED(ctx_->GetActiveView(&view)) && view != nullptr) {
+        RECT rc{};
+        BOOL clipped = FALSE;
+        if (SUCCEEDED(view->GetTextExt(ec, sel.range, &rc, &clipped)) &&
+            TextService::IsValidAnchorRect(rc)) {
+          out_rc_ = rc;
+          ok_ = true;
+        }
+        view->Release();
+      }
+      sel.range->Release();
+      return S_OK;
+    }
+   private:
+    std::atomic<ULONG> ref_{1};
+    ITfContext* ctx_;
+    RECT& out_rc_;
+    bool& ok_;
+  };
+
+  bool ok = false;
+  auto* session = new (std::nothrow) CaretQuerySession(context, out_rect, ok);
+  if (session == nullptr) return false;
+  HRESULT hr_session = S_OK;
+  context->RequestEditSession(client_id_, session, TF_ES_SYNC | TF_ES_READ,
+                              &hr_session);
+  session->Release();
+  return ok;
 }
 
 STDMETHODIMP TextService::OnLayoutChange(ITfContext* context,

@@ -260,15 +260,20 @@ void HandleConnection(PipeConnection& conn,
       }
       ControlResponse ctrl_resp;
       if (ControlDispatcher::IsOffQueueAction(ctrl_req.action)) {
-        // Run slow file I/O (SHA-256 hashing, migration scanning/copying) off
-        // CoreQueue so active typing sessions are never stalled.
+        // Run file I/O (appearance, SHA-256 hashing, migration) off CoreQueue
+        // so active typing and Settings saves are never stalled by Rime deploy.
         bool request_sync = false;
+        bool request_deploy = false;
         dispatcher.DispatchOffQueue(ctrl_req.action, ctrl_req.payload_json,
                                     ctrl_resp.status_code,
-                                    ctrl_resp.result_json, request_sync);
+                                    ctrl_resp.result_json, request_sync,
+                                    request_deploy);
         if (request_sync) {
           (void)RunOnCoreQueue(core_queue,
                                [&]() { dispatcher.TriggerSyncUserData(); });
+        }
+        if (request_deploy) {
+          (void)core_queue.Enqueue([&]() { dispatcher.TriggerDeployAsync(); });
         }
       } else {
         const bool queued = RunOnCoreQueue(core_queue, [&]() {

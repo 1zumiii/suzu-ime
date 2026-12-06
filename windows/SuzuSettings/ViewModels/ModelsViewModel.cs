@@ -153,7 +153,6 @@ public sealed partial class ModelsViewModel : PageViewModelBase
 
     private async Task ReloadAsync(CancellationToken cancellationToken)
     {
-        Items.Clear();
         IsCatalogUnavailable = false;
         RefreshGrammarStatus();
 
@@ -161,13 +160,28 @@ public sealed partial class ModelsViewModel : PageViewModelBase
         if (cancellationToken.IsCancellationRequested) return;
         if (items == null)
         {
-            IsCatalogUnavailable = true;
+            if (Items.Count == 0) IsCatalogUnavailable = true;
             return;
         }
 
+        var existingById = new Dictionary<string, ModelItemViewModel>(StringComparer.Ordinal);
+        foreach (ModelItemViewModel existing in Items)
+        {
+            existingById[existing.Item.Id] = existing;
+        }
+
+        Items.Clear();
         foreach (ModelCatalogItem item in items)
         {
-            Items.Add(new ModelItemViewModel(item, this));
+            // 下载进行中切回页面时保留原卡片，进度条不丢。
+            if (existingById.TryGetValue(item.Id, out ModelItemViewModel? prev) && prev.IsDownloading)
+            {
+                Items.Add(prev);
+            }
+            else
+            {
+                Items.Add(new ModelItemViewModel(item, this));
+            }
         }
     }
 
@@ -187,7 +201,8 @@ public sealed partial class ModelsViewModel : PageViewModelBase
                 using (Busy.Begin())
                 {
                     var progress = new Progress<double>(p => card.DownloadProgress = p);
-                    var (modelPath, vocabPath) = await _downloader.DownloadAiModelAsync(card.Item, progress, _activeToken);
+                    // 下载不绑定页面切换 token，切到其他设置页时后台继续下载。
+                    var (modelPath, vocabPath) = await _downloader.DownloadAiModelAsync(card.Item, progress, CancellationToken.None);
                     var (ok, error) = await _service.InstallStagedModelAsync(card.Item.Id, modelPath, vocabPath);
                     if (ok)
                     {
@@ -195,7 +210,8 @@ public sealed partial class ModelsViewModel : PageViewModelBase
                             FeedbackSeverity.Success,
                             $"模型 {card.Item.Title} 下载并安装成功",
                             "已通过 SHA-256 完整性校验并原子写入本地模型目录。");
-                        await ReloadAsync(_activeToken);
+                        card.IsDownloading = false;
+                        await ReloadAsync(CancellationToken.None);
                     }
                     else
                     {
@@ -205,7 +221,7 @@ public sealed partial class ModelsViewModel : PageViewModelBase
             }
             catch (OperationCanceledException)
             {
-                // 页面切换取消，静默返回
+                // 用户取消
             }
             finally
             {
@@ -268,7 +284,8 @@ public sealed partial class ModelsViewModel : PageViewModelBase
                 using (Busy.Begin())
                 {
                     var progress = new Progress<double>(p => GrammarDownloadProgress = p);
-                    GrammarStatusInfo info = await _downloader.DownloadGrammarAsync(ResolveUserDir(), progress, _activeToken);
+                    // 下载不绑定页面切换 token，切页时后台继续。
+                    GrammarStatusInfo info = await _downloader.DownloadGrammarAsync(ResolveUserDir(), progress, CancellationToken.None);
                     GrammarInstalled = info.Installed;
                     GrammarSizeBytes = info.SizeBytes;
                     await _service.TriggerDeployAsync();

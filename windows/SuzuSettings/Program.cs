@@ -110,6 +110,8 @@ public static class Program
 #endif
 
         WinRT.ComWrappersSupport.InitializeComWrappers();
+        // 双保险：确保 unpackaged WinUI 3 进程在创建任何窗口前进入 PerMonitorV2 高分屏模式。
+        SetProcessDpiAwarenessContext(DpiAwarenessContextPerMonitorAwareV2);
         if (RedirectToExistingInstance())
         {
             return 0;
@@ -142,6 +144,11 @@ public static class Program
         Task.Run(() => main.RedirectActivationToAsync(args).AsTask()).Wait();
         return true;
     }
+
+    private static readonly IntPtr DpiAwarenessContextPerMonitorAwareV2 = new(-4);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
 
     [DllImport("user32.dll")]
     private static extern bool AllowSetForegroundWindow(uint processId);

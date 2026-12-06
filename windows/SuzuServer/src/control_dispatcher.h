@@ -35,7 +35,8 @@ class ControlDispatcher {
                         const std::string& payload_json,
                         uint32_t& out_status,
                         std::string& out_result_json,
-                        bool& out_request_sync) const;
+                        bool& out_request_sync,
+                        bool& out_request_deploy) const;
 
   // Executes fast core/settings/status queries on CoreQueue.
   void DispatchOnQueue(const std::string& action,
@@ -44,6 +45,7 @@ class ControlDispatcher {
                        std::string& out_result_json) const;
 
   void TriggerSyncUserData() const;
+  void TriggerDeployAsync() const;
 
  private:
   CoreBridge& bridge_;

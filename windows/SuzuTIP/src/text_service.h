@@ -107,6 +107,7 @@ class TextService final : public ITfTextInputProcessorEx,
   void UnadviseLayoutSink();
   static bool IsValidAnchorRect(const RECT& rc) noexcept;
   static bool FallbackCaretRect(RECT& out_rect) noexcept;
+  bool QueryCaretAnchor(ITfContext* context, RECT& out_rect);
   // Applies a snapshot to the document (edit session) and the candidate
   // window. An empty snapshot ends any composition we own.
   void ApplySnapshot(ITfContext* context,

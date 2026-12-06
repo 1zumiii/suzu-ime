@@ -103,29 +103,20 @@ bool ExtractJsonBool(const std::string& json,
 RECT ResolveFallbackToastAnchor() noexcept {
   GUITHREADINFO gti{};
   gti.cbSize = sizeof(gti);
-  if (GetGUIThreadInfo(GetCurrentThreadId(), &gti)) {
-    if (gti.hwndCaret != nullptr &&
-        (gti.rcCaret.right > gti.rcCaret.left ||
-         gti.rcCaret.bottom > gti.rcCaret.top)) {
-      POINT tl{gti.rcCaret.left, gti.rcCaret.top};
-      POINT br{gti.rcCaret.right, gti.rcCaret.bottom};
-      if (ClientToScreen(gti.hwndCaret, &tl) &&
-          ClientToScreen(gti.hwndCaret, &br)) {
-        return RECT{tl.x, tl.y, br.x, br.y};
-      }
-    }
-    if (gti.hwndFocus != nullptr) {
-      RECT focus{};
-      if (GetWindowRect(gti.hwndFocus, &focus)) {
-        const LONG cx = focus.left + (focus.right - focus.left) / 2;
-        const LONG cy = focus.top + (focus.bottom - focus.top) / 2;
-        return RECT{cx, cy, cx, cy};
-      }
+  if (GetGUIThreadInfo(GetCurrentThreadId(), &gti) &&
+      gti.hwndCaret != nullptr &&
+      (gti.rcCaret.right > gti.rcCaret.left ||
+       gti.rcCaret.bottom > gti.rcCaret.top)) {
+    POINT tl{gti.rcCaret.left, gti.rcCaret.top};
+    POINT br{gti.rcCaret.right, gti.rcCaret.bottom};
+    if (ClientToScreen(gti.hwndCaret, &tl) &&
+        ClientToScreen(gti.hwndCaret, &br)) {
+      return RECT{tl.x, tl.y, br.x, br.y};
     }
   }
   POINT pt{};
   if (GetCursorPos(&pt)) {
-    return RECT{pt.x, pt.y, pt.x, pt.y};
+    return RECT{pt.x + 8, pt.y + 8, pt.x + 8, pt.y + 8};
   }
   return RECT{200, 200, 200, 200};
 }
