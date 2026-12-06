@@ -63,7 +63,8 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ViewModel.Show(FeedbackSeverity.Error, "操作未能完成", ex.Message);
+            ErrorLog.Write(nameof(MainWindow), ex);
+            ViewModel.Show(FeedbackSeverity.Error, "操作未能完成", ErrorLog.FirstLine(ex.Message));
         }
     }
 

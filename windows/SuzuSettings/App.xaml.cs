@@ -15,6 +15,8 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
+        // 未处理的 XAML 异常会让进程崩溃，崩溃前先把堆栈记下来。
+        UnhandledException += (_, e) => Models.ErrorLog.Write("Unhandled", e.Exception);
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)

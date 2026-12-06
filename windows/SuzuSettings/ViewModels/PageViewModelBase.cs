@@ -34,7 +34,8 @@ public abstract class PageViewModelBase : ObservableObject
         }
         catch (Exception ex)
         {
-            Feedback.Show(FeedbackSeverity.Error, "操作未能完成", ex.Message);
+            ErrorLog.Write(GetType().Name, ex);
+            Feedback.Show(FeedbackSeverity.Error, "操作未能完成", ErrorLog.FirstLine(ex.Message));
         }
     }
 

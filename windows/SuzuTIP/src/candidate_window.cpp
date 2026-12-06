@@ -116,6 +116,33 @@ UINT DpiForAnchor(const RECT& anchor) noexcept {
   return dpi >= 48 ? static_cast<UINT>(dpi) : 96;
 }
 
+// Emoji sequences whose base character also exists in the UI font, such as
+// keycaps (9 U+FE0F U+20E3) or U+2764 U+FE0F: font fallback keeps the base in
+// Microsoft YaHei and renders the combining marks apart (a box after "9").
+// Put the whole sequence in Segoe UI Emoji so it shapes as one glyph.
+void ApplyEmojiFont(IDWriteTextLayout* layout, const std::wstring& text) {
+  const size_t n = text.size();
+  for (size_t i = 0; i < n; ++i) {
+    size_t base_len =
+        (IS_HIGH_SURROGATE(text[i]) && i + 1 < n) ? 2 : 1;
+    size_t end = i + base_len;
+    bool emoji = false;
+    while (end < n && (text[end] == 0xFE0F || text[end] == 0x20E3)) {
+      emoji = true;
+      ++end;
+    }
+    if (emoji) {
+      layout->SetFontFamilyName(
+          L"Segoe UI Emoji",
+          DWRITE_TEXT_RANGE{static_cast<UINT32>(i),
+                            static_cast<UINT32>(end - i)});
+      i = end - 1;
+    } else {
+      i += base_len - 1;
+    }
+  }
+}
+
 D2D1_COLOR_F Rgb(BYTE r, BYTE g, BYTE b) noexcept {
   return D2D1::ColorF(r / 255.0f, g / 255.0f, b / 255.0f, 1.0f);
 }
@@ -235,6 +262,7 @@ IDWriteTextLayout* CandidateWindow::MakeLayout(const std::wstring& text,
       layout == nullptr) {
     return nullptr;
   }
+  ApplyEmojiFont(layout, text);
   DWRITE_TEXT_METRICS m{};
   if (SUCCEEDED(layout->GetMetrics(&m))) {
     width = m.widthIncludingTrailingWhitespace;
