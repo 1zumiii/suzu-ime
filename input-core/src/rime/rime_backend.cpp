@@ -523,6 +523,15 @@ SuzuStatus rime_core_sync_user_data(RimeCoreState * state) {
     return api->sync_user_data() ? SUZU_OK : SUZU_E_INTERNAL;
 }
 
+bool rime_core_is_maintaining(RimeCoreState * state) {
+    if (!state) return false;
+    RimeApi * api = rime();
+    if (!api) return false;
+    // 与 deploy/sync 启动维护线程串行，避免读到正在赋值的维护状态。
+    std::lock_guard<std::mutex> lock(state->rime_mu);
+    return api->is_maintenance_mode() != False;
+}
+
 SuzuStatus rime_core_config_get_json(RimeCoreState * state, const char * config_id, const char * key,
                                      char ** out_json) {
     if (!state || !config_id || !out_json) return SUZU_E_INVALID_ARGUMENT;
@@ -801,6 +810,7 @@ void rime_core_on_late_result(RimeCoreState *) {}
 SuzuStatus rime_core_deploy(RimeCoreState *, bool) { return SUZU_E_NOT_IMPLEMENTED; }
 SuzuDeployState rime_core_deploy_state(const RimeCoreState *) { return SUZU_DEPLOY_IDLE; }
 SuzuStatus rime_core_sync_user_data(RimeCoreState *) { return SUZU_E_NOT_IMPLEMENTED; }
+bool rime_core_is_maintaining(RimeCoreState *) { return false; }
 SuzuStatus rime_core_config_get_json(RimeCoreState *, const char *, const char *, char ** out_json) {
     if (out_json) *out_json = nullptr;
     return SUZU_E_NOT_IMPLEMENTED;

@@ -1,0 +1,241 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include <suzu/win/protocol/errors.h>
+
+namespace suzu::win::protocol {
+
+inline constexpr uint16_t kProtocolMajorV1 = 1;
+inline constexpr uint16_t kProtocolMinorV0 = 0;
+inline constexpr uint16_t kProtocolMinorV1 = 1;
+inline constexpr uint16_t kProtocolMinorV2 = 2;
+
+enum class ChannelKind : uint8_t {
+  kInput = 1,
+  kControl = 2,
+};
+
+enum class ClientArch : uint8_t {
+  kUnknown = 0,
+  kX86 = 1,
+  kX64 = 2,
+  kArm64 = 3,
+};
+
+inline constexpr uint64_t kCapNone = 0;
+inline constexpr uint64_t kCapPing = 1ull << 0;
+inline constexpr uint64_t kCapInputSession = 1ull << 1;
+inline constexpr uint64_t kCapControlStatus = 1ull << 2;
+inline constexpr uint64_t kCapControlManage = 1ull << 3;
+
+struct HelloRequest {
+  ChannelKind channel = ChannelKind::kInput;
+  uint16_t protocol_major = kProtocolMajorV1;
+  uint16_t min_minor = kProtocolMinorV0;
+  uint16_t max_minor = kProtocolMinorV0;
+  uint64_t capabilities = kCapPing;
+  ClientArch client_arch = ClientArch::kUnknown;
+  std::string client_name;
+};
+
+struct HelloResponse {
+  uint16_t protocol_major = kProtocolMajorV1;
+  uint16_t negotiated_minor = kProtocolMinorV0;
+  uint64_t capabilities = kCapNone;
+  std::string server_instance_id;
+};
+
+struct ServerVersionPolicy {
+  uint16_t protocol_major = kProtocolMajorV1;
+  uint16_t min_minor = kProtocolMinorV0;
+  uint16_t max_minor = kProtocolMinorV0;
+  uint64_t input_capabilities = kCapPing;
+  uint64_t control_capabilities = kCapPing | kCapControlStatus;
+};
+
+struct ErrorResponse {
+  ErrorCode code = ErrorCode::kInternalError;
+  std::string detail;
+};
+
+struct PingRequest {
+  uint64_t nonce = 0;
+  std::string echo_tag;
+};
+
+struct PingResponse {
+  uint64_t nonce = 0;
+  std::string echo_tag;
+  std::string server_instance_id;
+};
+
+struct CreateSessionResponse {
+  uint64_t session_id = 0;
+};
+
+struct DestroySessionRequest {
+  uint64_t session_id = 0;
+};
+
+struct ActivateSessionRequest {
+  uint64_t session_id = 0;
+  uint32_t focus_gen = 0;
+  bool secure_input = false;
+  std::string app_id;
+};
+
+struct DeactivateSessionRequest {
+  uint64_t session_id = 0;
+  uint32_t focus_gen = 0;
+};
+
+struct ProcessKeyRequest {
+  uint64_t session_id = 0;
+  uint32_t focus_gen = 0;
+  uint32_t key_seq = 0;
+  int32_t keycode = 0;
+  int32_t modifiers = 0;
+};
+
+struct CommandRequest {
+  uint64_t session_id = 0;
+  uint32_t focus_gen = 0;
+  uint32_t key_seq = 0;
+  int32_t command = 0;
+  int32_t arg = 0;
+};
+
+struct SetHostContextRequest {
+  uint64_t session_id = 0;
+  uint32_t focus_gen = 0;
+  uint64_t generation = 0;
+  int32_t source = 0;
+  bool secure_input = false;
+  std::string text_before_cursor;
+};
+
+struct CandidateItem {
+  std::string text;
+  std::string comment;
+  std::string label;
+  uint32_t flags = 0;
+};
+
+struct SnapshotResponse {
+  uint64_t session_id = 0;
+  uint32_t focus_gen = 0;
+  uint32_t key_seq = 0;
+  uint64_t serial = 0;
+  uint32_t changed = 0;
+  bool handled = false;
+  bool composing = false;
+  bool ascii_mode = false;
+  bool is_last_page = true;
+  int32_t preedit_caret = 0;
+  int32_t preedit_sel_start = 0;
+  int32_t preedit_sel_end = 0;
+  int32_t highlighted = -1;
+  uint32_t page_size = 0;
+  uint32_t page_no = 0;
+  int32_t ai_state = 0;
+  std::string commit_text;
+  std::string preedit;
+  std::string schema_id;
+  std::string schema_name;
+  std::vector<CandidateItem> candidates;
+};
+
+struct ControlRequest {
+  std::string action;
+  std::string payload_json;
+};
+
+struct ControlResponse {
+  uint32_t status_code = 0;
+  std::string result_json;
+};
+
+ErrorCode NegotiateHello(const HelloRequest& request,
+                         const ServerVersionPolicy& policy,
+                         const std::string& server_instance_id,
+                         HelloResponse& out_response);
+
+ErrorCode EncodeHelloRequest(const HelloRequest& msg,
+                             std::vector<uint8_t>& out_payload);
+ErrorCode DecodeHelloRequest(const std::vector<uint8_t>& payload,
+                             HelloRequest& out_msg);
+
+ErrorCode EncodeHelloResponse(const HelloResponse& msg,
+                              std::vector<uint8_t>& out_payload);
+ErrorCode DecodeHelloResponse(const std::vector<uint8_t>& payload,
+                              HelloResponse& out_msg);
+
+ErrorCode EncodeErrorResponse(const ErrorResponse& msg,
+                              std::vector<uint8_t>& out_payload);
+ErrorCode DecodeErrorResponse(const std::vector<uint8_t>& payload,
+                              ErrorResponse& out_msg);
+
+ErrorCode EncodePingRequest(const PingRequest& msg,
+                            std::vector<uint8_t>& out_payload);
+ErrorCode DecodePingRequest(const std::vector<uint8_t>& payload,
+                            PingRequest& out_msg);
+
+ErrorCode EncodePingResponse(const PingResponse& msg,
+                             std::vector<uint8_t>& out_payload);
+ErrorCode DecodePingResponse(const std::vector<uint8_t>& payload,
+                             PingResponse& out_msg);
+
+ErrorCode EncodeCreateSessionResponse(const CreateSessionResponse& msg,
+                                      std::vector<uint8_t>& out_payload);
+ErrorCode DecodeCreateSessionResponse(const std::vector<uint8_t>& payload,
+                                      CreateSessionResponse& out_msg);
+
+ErrorCode EncodeDestroySessionRequest(const DestroySessionRequest& msg,
+                                      std::vector<uint8_t>& out_payload);
+ErrorCode DecodeDestroySessionRequest(const std::vector<uint8_t>& payload,
+                                      DestroySessionRequest& out_msg);
+
+ErrorCode EncodeActivateSessionRequest(const ActivateSessionRequest& msg,
+                                       std::vector<uint8_t>& out_payload);
+ErrorCode DecodeActivateSessionRequest(const std::vector<uint8_t>& payload,
+                                       ActivateSessionRequest& out_msg);
+
+ErrorCode EncodeDeactivateSessionRequest(const DeactivateSessionRequest& msg,
+                                         std::vector<uint8_t>& out_payload);
+ErrorCode DecodeDeactivateSessionRequest(const std::vector<uint8_t>& payload,
+                                         DeactivateSessionRequest& out_msg);
+
+ErrorCode EncodeProcessKeyRequest(const ProcessKeyRequest& msg,
+                                  std::vector<uint8_t>& out_payload);
+ErrorCode DecodeProcessKeyRequest(const std::vector<uint8_t>& payload,
+                                  ProcessKeyRequest& out_msg);
+
+ErrorCode EncodeCommandRequest(const CommandRequest& msg,
+                               std::vector<uint8_t>& out_payload);
+ErrorCode DecodeCommandRequest(const std::vector<uint8_t>& payload,
+                               CommandRequest& out_msg);
+
+ErrorCode EncodeSetHostContextRequest(const SetHostContextRequest& msg,
+                                      std::vector<uint8_t>& out_payload);
+ErrorCode DecodeSetHostContextRequest(const std::vector<uint8_t>& payload,
+                                      SetHostContextRequest& out_msg);
+
+ErrorCode EncodeSnapshotResponse(const SnapshotResponse& msg,
+                                 std::vector<uint8_t>& out_payload);
+ErrorCode DecodeSnapshotResponse(const std::vector<uint8_t>& payload,
+                                 SnapshotResponse& out_msg);
+
+ErrorCode EncodeControlRequest(const ControlRequest& msg,
+                               std::vector<uint8_t>& out_payload);
+ErrorCode DecodeControlRequest(const std::vector<uint8_t>& payload,
+                               ControlRequest& out_msg);
+
+ErrorCode EncodeControlResponse(const ControlResponse& msg,
+                                std::vector<uint8_t>& out_payload);
+ErrorCode DecodeControlResponse(const std::vector<uint8_t>& payload,
+                                ControlResponse& out_msg);
+
+}  // namespace suzu::win::protocol

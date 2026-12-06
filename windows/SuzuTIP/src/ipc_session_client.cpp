@@ -1,0 +1,446 @@
+#include "ipc_session_client.h"
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+#include <algorithm>
+#include <atomic>
+#include <vector>
+
+#include <suzu/win/protocol/errors.h>
+#include <suzu/win/protocol/frame.h>
+#include <suzu/win/transport/pipe_endpoint.h>
+
+namespace suzu::win::tip {
+
+namespace {
+
+using namespace suzu::win::protocol;
+using namespace suzu::win::transport;
+
+ClientArch CurrentTipArch() noexcept {
+#if defined(_M_IX86) || defined(__i386__)
+  return ClientArch::kX86;
+#elif defined(_M_X64) || defined(__x86_64__)
+  return ClientArch::kX64;
+#elif defined(_M_ARM64) || defined(__aarch64__)
+  return ClientArch::kArm64;
+#else
+  return ClientArch::kUnknown;
+#endif
+}
+
+// All calls run on the host's UI thread, so every wait is short. A key that
+// misses its deadline is passed to the application unchanged.
+constexpr uint32_t kConnectTimeoutMs = 100;
+constexpr uint32_t kHandshakeTimeoutMs = 500;
+constexpr uint32_t kKeyTimeoutMs = 200;
+constexpr uint32_t kMinBackoffMs = 100;
+constexpr uint32_t kMaxBackoffMs = 5000;
+constexpr uint64_t kAutoLaunchCooldownMs = 5000;
+
+bool IsCurrentProcessElevated() noexcept {
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+    return false;
+  }
+  TOKEN_ELEVATION elevation{};
+  DWORD size = 0;
+  const bool elevated =
+      GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation),
+                          &size) &&
+      elevation.TokenIsElevated != 0;
+  CloseHandle(token);
+  return elevated;
+}
+
+bool TryAutoLaunchServer(uint64_t now_ms) noexcept {
+  static std::atomic<uint64_t> last_launch_ms{0};
+  uint64_t prev = last_launch_ms.load(std::memory_order_relaxed);
+  if (prev != 0 && now_ms - prev < kAutoLaunchCooldownMs) {
+    return false;
+  }
+  if (!last_launch_ms.compare_exchange_strong(prev, now_ms,
+                                              std::memory_order_acq_rel)) {
+    return false;
+  }
+
+  HMODULE self_mod = nullptr;
+  if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                              GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                          reinterpret_cast<LPCWSTR>(&TryAutoLaunchServer),
+                          &self_mod) ||
+      self_mod == nullptr) {
+    return false;
+  }
+
+  wchar_t dll_path[MAX_PATH * 4]{};
+  const DWORD n = GetModuleFileNameW(
+      self_mod, dll_path, static_cast<DWORD>(std::size(dll_path)));
+  if (n == 0 || n >= std::size(dll_path)) {
+    return false;
+  }
+
+  // Layout: <install>\x64\SuzuTIP.dll (or \x86\SuzuTIP.dll) -> <install>\SuzuServer.exe
+  std::wstring p(dll_path, n);
+  const size_t slash1 = p.find_last_of(L"\\/");
+  if (slash1 == std::wstring::npos) return false;
+  const size_t slash2 = p.find_last_of(L"\\/", slash1 - 1);
+  if (slash2 == std::wstring::npos) return false;
+
+  const std::wstring install_dir = p.substr(0, slash2);
+  const std::wstring server_exe = install_dir + L"\\SuzuServer.exe";
+  const DWORD attrs = GetFileAttributesW(server_exe.c_str());
+  if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+    return false;
+  }
+
+  // An elevated host would start the server elevated too; leave that case to
+  // login autostart or the next normal-privilege app that types.
+  if (IsCurrentProcessElevated()) {
+    return false;
+  }
+
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  PROCESS_INFORMATION pi{};
+  const DWORD base_flags = DETACHED_PROCESS | CREATE_NO_WINDOW;
+  // Break away from the host's job object so the server outlives the host
+  // (some hosts use KILL_ON_JOB_CLOSE). Not every job allows breakaway, so
+  // retry without the flag.
+  BOOL ok = CreateProcessW(server_exe.c_str(), nullptr, nullptr, nullptr,
+                           FALSE, base_flags | CREATE_BREAKAWAY_FROM_JOB,
+                           nullptr, install_dir.c_str(), &si, &pi);
+  if (!ok) {
+    ok = CreateProcessW(server_exe.c_str(), nullptr, nullptr, nullptr, FALSE,
+                        base_flags, nullptr, install_dir.c_str(), &si, &pi);
+  }
+  if (!ok) {
+    return false;
+  }
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  return true;
+}
+
+}  // namespace
+
+IpcSessionClient::IpcSessionClient(std::wstring pipe_override)
+    : pipe_override_(std::move(pipe_override)) {}
+
+IpcSessionClient::~IpcSessionClient() { Disconnect(); }
+
+uint64_t IpcSessionClient::NowMs() noexcept { return GetTickCount64(); }
+
+uint32_t IpcSessionClient::AdvanceFocusGeneration() noexcept {
+  ++focus_gen_;
+  key_seq_ = 0;
+  return focus_gen_;
+}
+
+uint32_t IpcSessionClient::NextRequestId() {
+  // Request ids are never reused within a connection. 2^32 requests on one
+  // connection is not reachable in practice; wrap to 1 rather than tearing
+  // the connection down in the middle of a request.
+  if (next_req_id_ == 0 || next_req_id_ == 0xFFFFFFFFu) {
+    next_req_id_ = 1;
+  }
+  return next_req_id_++;
+}
+
+void IpcSessionClient::Disconnect() {
+  if (pipe_.IsConnected() && session_id_ != 0) {
+    std::vector<uint8_t> payload;
+    if (EncodeDestroySessionRequest(DestroySessionRequest{session_id_},
+                                    payload) == ErrorCode::kOk) {
+      // Fire and forget: the server also destroys sessions when the pipe closes.
+      pipe_.SendFrame(static_cast<uint16_t>(MessageType::kDestroySessionRequest),
+                      NextRequestId(), payload, 50);
+    }
+  }
+  pipe_.Close();
+  session_id_ = 0;
+  next_req_id_ = 1;
+}
+
+void IpcSessionClient::HandleTransportFailure(uint64_t now_ms) {
+  pipe_.Close();
+  session_id_ = 0;
+  next_req_id_ = 1;
+  next_retry_ms_ = now_ms + backoff_ms_;
+  backoff_ms_ = std::min(backoff_ms_ * 2u, kMaxBackoffMs);
+}
+
+IpcSessionClient::ExchangeResult IpcSessionClient::Exchange(
+    MessageType request_type,
+    const std::vector<uint8_t>& payload,
+    MessageType expected_reply,
+    uint32_t timeout_ms,
+    Frame& out_reply) {
+  last_error_ = ErrorCode::kOk;
+  const uint32_t req_id = NextRequestId();
+  if (pipe_.SendFrame(static_cast<uint16_t>(request_type), req_id, payload,
+                      timeout_ms) != TransportStatus::kOk) {
+    HandleTransportFailure(NowMs());
+    return ExchangeResult::kTransportFailed;
+  }
+  if (pipe_.RecvFrame(out_reply, timeout_ms) != TransportStatus::kOk ||
+      out_reply.header.request_id != req_id) {
+    HandleTransportFailure(NowMs());
+    return ExchangeResult::kTransportFailed;
+  }
+  if (out_reply.header.message_type ==
+      static_cast<uint16_t>(MessageType::kErrorResponse)) {
+    ErrorResponse err;
+    if (DecodeErrorResponse(out_reply.payload, err) != ErrorCode::kOk) {
+      HandleTransportFailure(NowMs());
+      return ExchangeResult::kTransportFailed;
+    }
+    last_error_ = err.code;
+    if (err.code == ErrorCode::kSessionNotFound) {
+      // The server lost our session (e.g. it restarted its core). Reconnect
+      // on the next call without backoff; the stream itself is fine.
+      pipe_.Close();
+      session_id_ = 0;
+      next_req_id_ = 1;
+    }
+    // Other server errors (not ready while deploying, queue full, ...) keep
+    // the connection: the key is simply not handled this time.
+    return ExchangeResult::kServerError;
+  }
+  if (out_reply.header.message_type != static_cast<uint16_t>(expected_reply)) {
+    HandleTransportFailure(NowMs());
+    return ExchangeResult::kTransportFailed;
+  }
+  return ExchangeResult::kOk;
+}
+
+bool IpcSessionClient::EnsureSession(uint64_t now_ms) {
+  if (pipe_.IsConnected() && session_id_ != 0) {
+    return true;
+  }
+  if (now_ms < next_retry_ms_) {
+    return false;
+  }
+
+  pipe_.Close();
+  session_id_ = 0;
+  next_req_id_ = 1;
+
+  const std::wstring target = pipe_override_.empty()
+                                  ? BuildDefaultInputPipeName()
+                                  : pipe_override_;
+  if (target.empty()) {
+    HandleTransportFailure(now_ms);
+    return false;
+  }
+
+  if (pipe_.Connect(target, kConnectTimeoutMs) != TransportStatus::kOk) {
+    if (pipe_override_.empty() && TryAutoLaunchServer(now_ms)) {
+      pipe_.Close();
+      session_id_ = 0;
+      next_req_id_ = 1;
+      // Server just launched asynchronously; retry shortly on the next key.
+      next_retry_ms_ = now_ms + 250;
+      backoff_ms_ = kMinBackoffMs;
+      return false;
+    }
+    HandleTransportFailure(now_ms);
+    return false;
+  }
+
+  // 1. Hello handshake (v1.1 with kCapInputSession).
+  HelloRequest hello;
+  hello.channel = ChannelKind::kInput;
+  hello.client_arch = CurrentTipArch();
+  hello.protocol_major = kProtocolMajorV1;
+  hello.min_minor = kProtocolMinorV1;
+  hello.max_minor = kProtocolMinorV1;
+  hello.capabilities = kCapPing | kCapInputSession;
+  hello.client_name = "SuzuTIP";
+
+  std::vector<uint8_t> payload;
+  if (EncodeHelloRequest(hello, payload) != ErrorCode::kOk) {
+    HandleTransportFailure(now_ms);
+    return false;
+  }
+  Frame reply;
+  ExchangeResult r = Exchange(MessageType::kHelloRequest, payload,
+                              MessageType::kHelloResponse, kHandshakeTimeoutMs,
+                              reply);
+  if (r != ExchangeResult::kOk) {
+    // Transport failures already closed the pipe and started backoff.
+    if (r == ExchangeResult::kServerError) HandleTransportFailure(now_ms);
+    return false;
+  }
+  HelloResponse hello_resp;
+  if (DecodeHelloResponse(reply.payload, hello_resp) != ErrorCode::kOk ||
+      (hello_resp.capabilities & kCapInputSession) == 0) {
+    HandleTransportFailure(now_ms);
+    return false;
+  }
+
+  // 2. Create a fresh session on the connected server instance.
+  r = Exchange(MessageType::kCreateSessionRequest, {},
+               MessageType::kCreateSessionResponse, kHandshakeTimeoutMs, reply);
+  if (r != ExchangeResult::kOk) {
+    if (r == ExchangeResult::kServerError) HandleTransportFailure(now_ms);
+    return false;
+  }
+  CreateSessionResponse create_resp;
+  if (DecodeCreateSessionResponse(reply.payload, create_resp) !=
+          ErrorCode::kOk ||
+      create_resp.session_id == 0) {
+    HandleTransportFailure(now_ms);
+    return false;
+  }
+
+  server_instance_id_ = hello_resp.server_instance_id;
+  session_id_ = create_resp.session_id;
+  backoff_ms_ = kMinBackoffMs;
+  next_retry_ms_ = 0;
+  return true;
+}
+
+bool IpcSessionClient::Activate(const std::string& app_id,
+                                bool secure_input,
+                                SnapshotResponse& out_snap) {
+  if (!EnsureSession(NowMs())) {
+    return false;
+  }
+
+  ActivateSessionRequest req;
+  req.session_id = session_id_;
+  req.focus_gen = focus_gen_;
+  req.secure_input = secure_input;
+  req.app_id = app_id;
+
+  std::vector<uint8_t> payload;
+  if (EncodeActivateSessionRequest(req, payload) != ErrorCode::kOk) {
+    return false;
+  }
+  Frame reply;
+  if (Exchange(MessageType::kActivateSessionRequest, payload,
+               MessageType::kSnapshotResponse, kKeyTimeoutMs,
+               reply) != ExchangeResult::kOk) {
+    return false;
+  }
+  SnapshotResponse snap;
+  if (DecodeSnapshotResponse(reply.payload, snap) != ErrorCode::kOk ||
+      snap.focus_gen != focus_gen_) {
+    return false;
+  }
+  out_snap = std::move(snap);
+  return true;
+}
+
+bool IpcSessionClient::Deactivate(SnapshotResponse& out_snap) {
+  if (!IsConnected()) {
+    return false;
+  }
+  DeactivateSessionRequest req{session_id_, focus_gen_};
+  std::vector<uint8_t> payload;
+  if (EncodeDeactivateSessionRequest(req, payload) != ErrorCode::kOk) {
+    return false;
+  }
+  Frame reply;
+  if (Exchange(MessageType::kDeactivateSessionRequest, payload,
+               MessageType::kSnapshotResponse, kKeyTimeoutMs,
+               reply) != ExchangeResult::kOk) {
+    return false;
+  }
+  return DecodeSnapshotResponse(reply.payload, out_snap) == ErrorCode::kOk;
+}
+
+bool IpcSessionClient::ProcessKey(int32_t keycode,
+                                  int32_t modifiers,
+                                  SnapshotResponse& out_snap) {
+  if (!EnsureSession(NowMs())) {
+    return false;
+  }
+
+  const uint32_t gen = focus_gen_;
+  const uint32_t seq = ++key_seq_;
+  ProcessKeyRequest req{session_id_, gen, seq, keycode, modifiers};
+  std::vector<uint8_t> payload;
+  if (EncodeProcessKeyRequest(req, payload) != ErrorCode::kOk) {
+    return false;
+  }
+  // A timed-out key is never replayed: the connection is dropped and the key
+  // goes to the application.
+  Frame reply;
+  if (Exchange(MessageType::kProcessKeyRequest, payload,
+               MessageType::kSnapshotResponse, kKeyTimeoutMs,
+               reply) != ExchangeResult::kOk) {
+    return false;
+  }
+  SnapshotResponse snap;
+  if (DecodeSnapshotResponse(reply.payload, snap) != ErrorCode::kOk) {
+    return false;
+  }
+  // Discard stale responses if focus changed while waiting.
+  if (snap.focus_gen != focus_gen_ || snap.key_seq != seq) {
+    return false;
+  }
+  out_snap = std::move(snap);
+  return true;
+}
+
+bool IpcSessionClient::SendCommand(int32_t command,
+                                   int32_t arg,
+                                   SnapshotResponse& out_snap) {
+  if (!IsConnected()) {
+    return false;
+  }
+  const uint32_t gen = focus_gen_;
+  const uint32_t seq = ++key_seq_;
+  CommandRequest req{session_id_, gen, seq, command, arg};
+  std::vector<uint8_t> payload;
+  if (EncodeCommandRequest(req, payload) != ErrorCode::kOk) {
+    return false;
+  }
+  Frame reply;
+  if (Exchange(MessageType::kCommandRequest, payload,
+               MessageType::kSnapshotResponse, kKeyTimeoutMs,
+               reply) != ExchangeResult::kOk) {
+    return false;
+  }
+  SnapshotResponse snap;
+  if (DecodeSnapshotResponse(reply.payload, snap) != ErrorCode::kOk ||
+      snap.focus_gen != focus_gen_) {
+    return false;
+  }
+  out_snap = std::move(snap);
+  return true;
+}
+
+bool IpcSessionClient::SetHostContext(int32_t source,
+                                      bool secure_input,
+                                      const std::string& text_before_cursor) {
+  if (!IsConnected()) {
+    return false;
+  }
+  SetHostContextRequest req;
+  req.session_id = session_id_;
+  req.focus_gen = focus_gen_;
+  req.generation = ++context_gen_;
+  req.source = secure_input ? 0 : source;
+  req.secure_input = secure_input;
+  req.text_before_cursor = secure_input ? std::string() : text_before_cursor;
+
+  std::vector<uint8_t> payload;
+  if (EncodeSetHostContextRequest(req, payload) != ErrorCode::kOk) {
+    return false;
+  }
+  Frame reply;
+  return Exchange(MessageType::kSetHostContextRequest, payload,
+                  MessageType::kAckResponse, kKeyTimeoutMs,
+                  reply) == ExchangeResult::kOk;
+}
+
+}  // namespace suzu::win::tip

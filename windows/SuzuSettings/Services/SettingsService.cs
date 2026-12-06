@@ -1,0 +1,373 @@
+using System.Diagnostics;
+using System.Text.Json;
+using SuzuSettings.Models;
+
+namespace SuzuSettings.Services;
+
+public sealed class SettingsService : ISettingsService
+{
+    private readonly string? _pipeName;
+
+    public SettingsService(string? pipeName)
+    {
+        _pipeName = pipeName;
+    }
+
+    public async Task<(ControlStatus Status, ServerStatusInfo? Info)> GetStatusAsync()
+    {
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "status.get");
+        if (reply.Status == ControlStatus.ConnectFailed && string.IsNullOrEmpty(_pipeName))
+        {
+            if (TryLaunchSiblingServer())
+            {
+                await Task.Delay(700);
+                reply = await ControlClient.InvokeAsync(_pipeName, "status.get");
+            }
+        }
+        if (reply.Status != ControlStatus.Ok || string.IsNullOrEmpty(reply.ResultJson))
+        {
+            return (reply.Status, null);
+        }
+
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(reply.ResultJson);
+            JsonElement root = doc.RootElement;
+            var info = new ServerStatusInfo(
+                InstanceId: root.TryGetProperty("instance_id", out var v1) ? v1.GetString() ?? "—" : "—",
+                Role: root.TryGetProperty("role", out var v2) ? v2.GetString() ?? "writer" : "writer",
+                CoreReady: root.TryGetProperty("core_ready", out var v3) && v3.GetBoolean(),
+                DeployState: root.TryGetProperty("deploy_state", out var v4) ? v4.GetInt32() : -1,
+                AiState: root.TryGetProperty("ai_state", out var v5) ? v5.GetInt32() : 0,
+                SharedDir: root.TryGetProperty("shared_dir", out var vs) ? vs.GetString() ?? "" : "",
+                UserDir: root.TryGetProperty("user_dir", out var vu) ? vu.GetString() ?? "" : "",
+                ModelsDir: root.TryGetProperty("models_dir", out var vm) ? vm.GetString() ?? "" : "",
+                LogsDir: root.TryGetProperty("logs_dir", out var vl) ? vl.GetString() ?? "" : "");
+            return (ControlStatus.Ok, info);
+        }
+        catch
+        {
+            return (ControlStatus.ProtocolError, null);
+        }
+    }
+
+    public async Task<AppearanceSettings?> ReadAppearanceAsync()
+    {
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "appearance.read");
+        if (reply.Status != ControlStatus.Ok || string.IsNullOrEmpty(reply.ResultJson)) return null;
+
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(reply.ResultJson);
+            JsonElement root = doc.RootElement;
+            return new AppearanceSettings(
+                Layout: root.TryGetProperty("layout", out var vl) ? vl.GetString() ?? "horizontal" : "horizontal",
+                FontSize: (int)Math.Clamp(root.TryGetProperty("font_size", out var vf) ? vf.GetDouble() : 16, 12, 24),
+                PageSize: (int)Math.Clamp(root.TryGetProperty("page_size", out var vp) ? vp.GetDouble() : 5, 3, 9),
+                ShowComment: !root.TryGetProperty("show_comment", out var vc) || vc.GetBoolean(),
+                Theme: root.TryGetProperty("theme", out var vt) ? vt.GetString() ?? "system" : "system");
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public async Task<(bool Ok, string? Error)> SaveAppearanceAsync(AppearanceSettings s)
+    {
+        string payload = JsonSerializer.Serialize(new
+        {
+            layout = s.Layout,
+            font_size = s.FontSize,
+            page_size = s.PageSize,
+            show_comment = s.ShowComment,
+            theme = s.Theme,
+        });
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "appearance.write", payload);
+        if (reply.Status == ControlStatus.Ok && reply.ActionStatus == 0) return (true, null);
+        return (false, reply.ResultJson ?? reply.ErrorDetail ?? reply.Status.ToString());
+    }
+
+    public async Task<(List<SettingFieldMeta> Fields, Dictionary<string, JsonElement> Values)> LoadSettingsAsync()
+    {
+        var fields = new List<SettingFieldMeta>();
+        var values = new Dictionary<string, JsonElement>();
+
+        ControlInvokeReply descReply = await ControlClient.InvokeAsync(_pipeName, "settings.describe");
+        ControlInvokeReply valReply = await ControlClient.InvokeAsync(_pipeName, "settings.read");
+
+        if (valReply.Status == ControlStatus.Ok && valReply.ActionStatus == 0 && !string.IsNullOrEmpty(valReply.ResultJson))
+        {
+            try
+            {
+                using JsonDocument vdoc = JsonDocument.Parse(valReply.ResultJson);
+                foreach (JsonProperty prop in vdoc.RootElement.EnumerateObject())
+                {
+                    values[prop.Name] = prop.Value.Clone();
+                }
+            }
+            catch (Exception ex) { Trace.TraceWarning("settings.read 响应解析失败：" + ex.Message); }
+        }
+
+        if (descReply.Status != ControlStatus.Ok || descReply.ActionStatus != 0 || string.IsNullOrEmpty(descReply.ResultJson))
+        {
+            return (fields, values);
+        }
+
+        try
+        {
+            fields.AddRange(ParseFieldsJson(descReply.ResultJson));
+        }
+        catch (Exception ex) { Trace.TraceWarning("settings.describe 响应解析失败：" + ex.Message); }
+
+        return (fields, values);
+    }
+
+    /// <summary>
+    /// 解析核心 settings.describe 的结果（input-core settings.cpp 的 describe_json）。
+    /// 字段名在 "key" 里；早期版本的设置程序读的是 "path"，结果所有字段名都是空串，
+    /// 读不到当前值、保存时核心报“未知设置”。
+    /// </summary>
+    public static List<SettingFieldMeta> ParseFieldsJson(string json)
+    {
+        var fields = new List<SettingFieldMeta>();
+        using JsonDocument ddoc = JsonDocument.Parse(json);
+        JsonElement arr = ddoc.RootElement.ValueKind == JsonValueKind.Array
+            ? ddoc.RootElement
+            : ddoc.RootElement.TryGetProperty("fields", out var f) ? f : default;
+        if (arr.ValueKind != JsonValueKind.Array) return fields;
+        foreach (JsonElement item in arr.EnumerateArray())
+        {
+            string key = item.TryGetProperty("key", out var k) ? k.GetString() ?? "" : "";
+            if (key.Length == 0) continue;
+            string type = item.TryGetProperty("type", out var t) ? t.GetString() ?? "bool" : "bool";
+            double def = 0;
+            if (item.TryGetProperty("default", out var d))
+            {
+                def = d.ValueKind switch
+                {
+                    JsonValueKind.True => 1,
+                    JsonValueKind.False => 0,
+                    JsonValueKind.Number => d.GetDouble(),
+                    _ => 0,
+                };
+            }
+            fields.Add(new SettingFieldMeta(
+                Group: item.TryGetProperty("group", out var g) ? g.GetString() ?? "" : "",
+                Path: key,
+                Type: type,
+                Min: item.TryGetProperty("min", out var mn) ? mn.GetDouble() : 0,
+                Max: item.TryGetProperty("max", out var mx) ? mx.GetDouble() : 100,
+                Step: item.TryGetProperty("step", out var st) ? st.GetDouble() : 1,
+                Label: item.TryGetProperty("label", out var lb) ? lb.GetString() ?? "" : "",
+                Help: item.TryGetProperty("help", out var hp) ? hp.GetString() ?? "" : "",
+                Safe: item.TryGetProperty("safe", out var sf) && sf.ValueKind == JsonValueKind.True,
+                Default: def));
+        }
+        return fields;
+    }
+
+    public async Task<SaveResult> SaveSettingsAndDeployAsync(Dictionary<string, object?> changes)
+    {
+        string payload = JsonSerializer.Serialize(changes);
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "settings.write", payload);
+        if (reply.Status == ControlStatus.Ok && reply.ActionStatus == 0)
+        {
+            await ControlClient.InvokeAsync(_pipeName, "core.deploy");
+            return new SaveResult(true, null, new Dictionary<string, string>());
+        }
+
+        var fieldErrors = new Dictionary<string, string>();
+        if (!string.IsNullOrEmpty(reply.ResultJson))
+        {
+            try
+            {
+                using JsonDocument edoc = JsonDocument.Parse(reply.ResultJson);
+                if (edoc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (JsonProperty prop in edoc.RootElement.EnumerateObject())
+                    {
+                        fieldErrors[prop.Name] = prop.Value.GetString() ?? "校验未通过";
+                    }
+                }
+            }
+            catch (Exception ex) { Trace.TraceWarning("settings.write 错误明细解析失败：" + ex.Message); }
+        }
+        return new SaveResult(false, reply.ErrorDetail ?? reply.Status.ToString(), fieldErrors);
+    }
+
+    public async Task<(bool Ok, string? Error)> SetAiEnabledAsync(bool enabled)
+    {
+        string payload = JsonSerializer.Serialize(new { enabled });
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "ai.set_enabled", payload);
+        return reply.Status == ControlStatus.Ok && reply.ActionStatus == 0
+            ? (true, null)
+            : (false, reply.ResultJson ?? reply.Status.ToString());
+    }
+
+    public async Task<(bool Ok, string? Error)> ResetAiBreakerAsync()
+    {
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "ai.reset_breaker");
+        return reply.Status == ControlStatus.Ok && reply.ActionStatus == 0
+            ? (true, null)
+            : (false, reply.ResultJson ?? reply.Status.ToString());
+    }
+
+    public async Task<List<ModelCatalogItem>?> ListModelsAsync()
+    {
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "models.list");
+        if (reply.Status != ControlStatus.Ok || reply.ActionStatus != 0 || string.IsNullOrEmpty(reply.ResultJson))
+        {
+            return null;
+        }
+        try
+        {
+            var list = new List<ModelCatalogItem>();
+            using JsonDocument doc = JsonDocument.Parse(reply.ResultJson);
+            if (!doc.RootElement.TryGetProperty("models", out var arr) || arr.ValueKind != JsonValueKind.Array)
+            {
+                return list;
+            }
+            foreach (JsonElement item in arr.EnumerateArray())
+            {
+                list.Add(new ModelCatalogItem(
+                    Id: item.GetProperty("id").GetString() ?? "",
+                    Title: item.GetProperty("title").GetString() ?? "",
+                    File: item.GetProperty("file").GetString() ?? "",
+                    SizeBytes: item.TryGetProperty("size", out var sz) ? sz.GetInt64() : 0,
+                    Installed: item.TryGetProperty("installed", out var ins) && ins.GetBoolean(),
+                    Active: item.TryGetProperty("active", out var act) && act.GetBoolean(),
+                    Repo: item.TryGetProperty("repo", out var rp) ? rp.GetString() ?? "" : "",
+                    Revision: item.TryGetProperty("revision", out var rv) ? rv.GetString() ?? "" : "",
+                    VocabSizeBytes: item.TryGetProperty("vocab_size", out var vs) ? vs.GetInt64() : 0,
+                    VocabInstalled: item.TryGetProperty("vocab_installed", out var vi) && vi.GetBoolean()));
+            }
+            return list;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public async Task<(bool Ok, string? Error)> InstallStagedModelAsync(string modelId, string stagedPath, string? stagedVocabPath = null)
+    {
+        string payload = JsonSerializer.Serialize(new
+        {
+            model_id = modelId,
+            staged_model_path = stagedPath,
+            staged_vocab_path = stagedVocabPath ?? "",
+        });
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "models.install_staged", payload, 30000);
+        return reply.Status == ControlStatus.Ok && reply.ActionStatus == 0
+            ? (true, null)
+            : (false, reply.ResultJson ?? reply.Status.ToString());
+    }
+
+    public async Task<(bool Ok, string? Error)> ActivateModelAsync(string modelId)
+    {
+        string payload = JsonSerializer.Serialize(new { model_id = modelId });
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "models.activate", payload);
+        return reply.Status == ControlStatus.Ok && reply.ActionStatus == 0
+            ? (true, null)
+            : (false, reply.ResultJson ?? reply.Status.ToString());
+    }
+
+    public async Task<MigrationPreviewInfo?> PreviewMigrationAsync(string sourceDir)
+    {
+        string payload = JsonSerializer.Serialize(new { source_dir = sourceDir });
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "migration.preview", payload, 15000);
+        if (reply.Status != ControlStatus.Ok || reply.ActionStatus != 0 || string.IsNullOrEmpty(reply.ResultJson))
+        {
+            return null;
+        }
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(reply.ResultJson);
+            JsonElement root = doc.RootElement;
+            return new MigrationPreviewInfo(
+                TotalFiles: root.GetProperty("total_files").GetInt32(),
+                ConflictFiles: root.GetProperty("conflict_files").GetInt32(),
+                LiveUserdbDirs: root.TryGetProperty("live_userdb_dirs", out var ld) ? ld.GetInt32() : 0,
+                NeedsSyncExport: root.TryGetProperty("needs_sync_export", out var ne) && ne.GetBoolean(),
+                TotalBytes: root.GetProperty("total_bytes").GetInt64());
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public async Task<MigrationExecuteResult> ExecuteMigrationAsync(string sourceDir, bool overwriteExisting)
+    {
+        string payload = JsonSerializer.Serialize(new
+        {
+            source_dir = sourceDir,
+            overwrite_existing = overwriteExisting,
+        });
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "migration.execute", payload, 30000);
+        if (reply.Status == ControlStatus.Ok && reply.ActionStatus == 0 && !string.IsNullOrEmpty(reply.ResultJson))
+        {
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(reply.ResultJson);
+                return new MigrationExecuteResult(
+                    Ok: true,
+                    CopiedFiles: doc.RootElement.GetProperty("copied_files").GetInt32(),
+                    SkippedFiles: doc.RootElement.GetProperty("skipped_files").GetInt32(),
+                    ErrorMessage: null);
+            }
+            catch (Exception ex) { Trace.TraceWarning("migration.execute 响应解析失败：" + ex.Message); }
+        }
+        return new MigrationExecuteResult(false, 0, 0, reply.ResultJson ?? reply.Status.ToString());
+    }
+
+    public async Task<(bool Ok, string? Error)> TriggerDeployAsync()
+    {
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "core.deploy");
+        return reply.Status == ControlStatus.Ok && reply.ActionStatus == 0
+            ? (true, null)
+            : (false, reply.ResultJson ?? reply.Status.ToString());
+    }
+
+    public async Task<(bool Ok, string? Error)> TriggerSyncAsync()
+    {
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "core.sync");
+        return reply.Status == ControlStatus.Ok && reply.ActionStatus == 0
+            ? (true, null)
+            : (false, reply.ResultJson ?? reply.Status.ToString());
+    }
+
+    private static bool TryLaunchSiblingServer()
+    {
+        try
+        {
+            string baseDir = AppContext.BaseDirectory;
+            string? parentDir = Directory.GetParent(baseDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))?.FullName;
+            string[] candidates =
+            {
+                parentDir != null ? Path.Combine(parentDir, "SuzuServer.exe") : "",
+                Path.Combine(baseDir, "SuzuServer.exe"),
+            };
+            foreach (string exe in candidates)
+            {
+                if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = exe,
+                        WorkingDirectory = Path.GetDirectoryName(exe) ?? baseDir,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                    });
+                    return true;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning("自动启动 SuzuServer 失败：" + ex.Message);
+        }
+        return false;
+    }
+}

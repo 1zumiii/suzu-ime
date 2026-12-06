@@ -1,0 +1,127 @@
+<Window
+    x:Class="SuzuSettings.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ui="using:SuzuSettings.Views"
+    Title="Suzu 输入法设置">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="40" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 自定义标题栏 -->
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Padding="16,0,16,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Image Source="ms-appx:///Assets/suzu.png" Width="16" Height="16" AutomationProperties.AccessibilityView="Raw" />
+                <TextBlock Text="Suzu 输入法设置" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+            </StackPanel>
+            <Border
+                Grid.Column="1"
+                Margin="12,0,0,0"
+                Padding="8,2"
+                CornerRadius="10"
+                VerticalAlignment="Center"
+                Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                <TextBlock Text="{x:Bind ViewModel.ConnectionBadge, Mode=OneWay}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </Border>
+        </Grid>
+
+        <!-- 主导航壳 -->
+        <NavigationView
+            x:Name="NavView"
+            Grid.Row="1"
+            IsBackButtonVisible="Collapsed"
+            IsSettingsVisible="False"
+            PaneDisplayMode="Left"
+            OpenPaneLength="220"
+            SelectionChanged="OnNavSelectionChanged">
+            <NavigationView.MenuItems>
+                <NavigationViewItemHeader Content="输入体验" />
+                <NavigationViewItem x:Name="NavAppearance" Content="外观" Tag="appearance">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE790;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavFeatures" Content="输入功能" Tag="features">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE765;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+
+                <NavigationViewItemHeader Content="本地 AI" />
+                <NavigationViewItem x:Name="NavAi" Content="AI 与排序" Tag="ai">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE945;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavModels" Content="模型" Tag="models">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE950;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+
+                <NavigationViewItemHeader Content="维护" />
+                <NavigationViewItem x:Name="NavMigration" Content="迁移" Tag="migration">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE8B5;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavStatus" Content="状态与诊断" Tag="status">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE9D9;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
+
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <!-- 左对齐、固定最大宽度，与 Windows 11 设置一致。之前居中的 StackPanel
+                     会被某些页面里偏宽的子元素撑偏，整列内容向右溢出窗口。 -->
+                <Grid MaxWidth="1000" HorizontalAlignment="Stretch" Padding="36,20,36,40" RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Grid Margin="0,0,0,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="4">
+                            <TextBlock
+                                Text="{x:Bind ViewModel.PageTitle, Mode=OneWay}"
+                                FontSize="26"
+                                FontWeight="SemiBold"
+                                AutomationProperties.HeadingLevel="Level1" />
+                            <TextBlock
+                                Text="{x:Bind ViewModel.PageSubtitle, Mode=OneWay}"
+                                FontSize="13"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <ProgressRing Width="22" Height="22" IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsBusy), Mode=OneWay}" />
+                            <Button Content="刷新" Command="{x:Bind ViewModel.RefreshCommand}" ToolTipService.ToolTip="重新读取设置和服务状态" />
+                        </StackPanel>
+                    </Grid>
+
+                    <InfoBar
+                        Grid.Row="1"
+                        IsOpen="{x:Bind ViewModel.IsFeedbackOpen, Mode=TwoWay}"
+                        IsClosable="True"
+                        Severity="{x:Bind ui:UiConverters.ToInfoBarSeverity(ViewModel.FeedbackSeverity), Mode=OneWay}"
+                        Title="{x:Bind ViewModel.FeedbackTitle, Mode=OneWay}"
+                        Message="{x:Bind ViewModel.FeedbackMessage, Mode=OneWay}" />
+
+                    <Frame x:Name="ContentFrame" Grid.Row="2" />
+                </Grid>
+            </ScrollViewer>
+        </NavigationView>
+    </Grid>
+</Window>

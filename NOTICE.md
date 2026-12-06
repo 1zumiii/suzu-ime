@@ -8,7 +8,7 @@
 
 - `core/platform/windows/ctxlink_win.cpp`：Windows 的光标上文读取（COM 与 UIA）、前台切换与点击检测。
 - `rime/lua/ai_rerank_filter.lua`、`rime/lua/ai_rerank_processor.lua`：移植自原项目的 `llm_filter.lua`、`llm_processor.lua`。
-- `windows/rime-llm-rerank-windows.patch`：对原项目 Lua 脚本的补丁。
+- `windows/weasel/rime-llm-rerank-windows.patch`：对原项目 Lua 脚本的补丁。
 
 ## Android 端
 

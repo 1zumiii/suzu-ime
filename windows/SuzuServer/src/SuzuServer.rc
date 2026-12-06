@@ -1,0 +1,6 @@
+// SuzuServer.exe 的图标资源。图标由 windows/assets/make_icons.ps1 生成。
+// 第一个图标资源也是 exe 在资源管理器和任务管理器里显示的图标。
+#include "resource_ids.h"
+
+IDI_SUZU          ICON "../../assets/suzu.ico"
+IDI_SUZU_DISABLED ICON "../../assets/suzu_disabled.ico"

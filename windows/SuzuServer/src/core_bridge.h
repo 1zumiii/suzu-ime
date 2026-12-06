@@ -1,0 +1,99 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+
+#include <suzu/win/protocol/errors.h>
+#include <suzu/win/protocol/messages.h>
+
+#include "suzu_core.h"
+
+namespace suzu::win::server {
+
+// Owns the dynamically loaded rime_llm.dll (suzu_input_core) and SuzuCore*
+// instance. All methods MUST be invoked serially on CoreQueue's worker thread.
+class CoreBridge {
+ public:
+  CoreBridge() = default;
+  ~CoreBridge();
+
+  CoreBridge(const CoreBridge&) = delete;
+  CoreBridge& operator=(const CoreBridge&) = delete;
+
+  // Loads rime_llm.dll from dll_dir (or executable directory if empty),
+  // verifies ABI v1, and creates SuzuCore*.
+  // Returns false if rime_llm.dll is unavailable or init fails.
+  bool Initialize(const std::wstring& dll_dir,
+                  const std::wstring& shared_data_dir,
+                  const std::wstring& user_data_dir,
+                  const std::wstring& state_dir,
+                  const std::wstring& log_dir);
+
+  void Shutdown();
+
+  bool IsReady() const noexcept { return core_ != nullptr; }
+
+  protocol::ErrorCode CreateSession(uint64_t& out_session_id);
+  protocol::ErrorCode DestroySession(uint64_t session_id);
+
+  protocol::ErrorCode ActivateSession(
+      const protocol::ActivateSessionRequest& req,
+      protocol::SnapshotResponse& out_snap);
+
+  protocol::ErrorCode DeactivateSession(
+      const protocol::DeactivateSessionRequest& req,
+      protocol::SnapshotResponse& out_snap);
+
+  protocol::ErrorCode ProcessKey(const protocol::ProcessKeyRequest& req,
+                                 protocol::SnapshotResponse& out_snap);
+
+  protocol::ErrorCode Command(const protocol::CommandRequest& req,
+                              protocol::SnapshotResponse& out_snap);
+
+  protocol::ErrorCode SetHostContext(const protocol::SetHostContextRequest& req);
+
+  struct ManagementApi {
+    decltype(&suzu_string_free) string_free = nullptr;
+    decltype(&suzu_core_deploy_state) deploy_state = nullptr;
+    decltype(&suzu_core_deploy) deploy = nullptr;
+    decltype(&suzu_core_sync_user_data) sync_user_data = nullptr;
+    decltype(&suzu_core_is_maintaining) is_maintaining = nullptr;
+    decltype(&suzu_core_ai_get_status) ai_get_status = nullptr;
+    decltype(&suzu_core_ai_set_enabled) ai_set_enabled = nullptr;
+    decltype(&suzu_core_ai_reset_breaker) ai_reset_breaker = nullptr;
+    decltype(&suzu_core_diagnostics_json) diagnostics_json = nullptr;
+    decltype(&suzu_settings_describe_json) settings_describe_json = nullptr;
+    decltype(&suzu_settings_read_json) settings_read_json = nullptr;
+    decltype(&suzu_settings_write_json) settings_write_json = nullptr;
+    decltype(&suzu_models_catalog_json) models_catalog_json = nullptr;
+    decltype(&suzu_models_install_staged) models_install_staged = nullptr;
+    decltype(&suzu_models_activate) models_activate = nullptr;
+    decltype(&suzu_migration_preview_json) migration_preview_json = nullptr;
+    decltype(&suzu_migration_execute_json) migration_execute_json = nullptr;
+  };
+
+  const ManagementApi* management_api() const noexcept {
+    return api_ ? &mgmt_api_ : nullptr;
+  }
+  SuzuCore* raw_core() const noexcept { return core_; }
+
+ private:
+  void ConvertSnapshot(const SuzuSnapshot* src,
+                       uint64_t session_id,
+                       uint32_t focus_gen,
+                       uint32_t key_seq,
+                       protocol::SnapshotResponse& out);
+
+  static protocol::ErrorCode MapStatus(SuzuStatus st) noexcept;
+
+  struct Api;
+  Api* api_ = nullptr;
+  ManagementApi mgmt_api_{};
+  void* module_ = nullptr;
+  SuzuCore* core_ = nullptr;
+  uint64_t next_session_id_ = 1;
+  std::unordered_map<uint64_t, SuzuSession*> sessions_;
+};
+
+}  // namespace suzu::win::server

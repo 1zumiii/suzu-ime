@@ -1,0 +1,169 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using SuzuSettings.Models;
+using SuzuSettings.Services;
+
+namespace SuzuSettings.ViewModels;
+
+/// <summary>导航分区：标签、页眉文案和对应的页面视图模型。</summary>
+public sealed record NavSection(string Tag, string Title, string Subtitle, PageViewModelBase Page);
+
+/// <summary>
+/// 窗口壳层视图模型：持有忙碌状态、反馈条、服务状态与当前页面，
+/// 同时作为各页面视图模型共用的 <see cref="IFeedbackService"/> / <see cref="IBusyService"/> / <see cref="IStatusSource"/>。
+/// </summary>
+public sealed partial class ShellViewModel : ObservableObject, IFeedbackService, IBusyService, IStatusSource
+{
+    private readonly ISettingsService _service;
+    private readonly Dictionary<string, NavSection> _sections = new();
+    private CancellationTokenSource? _pageCts;
+    private int _busyCount;
+
+    public ShellViewModel(ISettingsService service)
+    {
+        _service = service;
+    }
+
+    [ObservableProperty]
+    private string _connectionBadge = "连接服务中…";
+
+    [ObservableProperty]
+    private string _pageTitle = "外观";
+
+    [ObservableProperty]
+    private string _pageSubtitle = "调整候选栏的排列、字号和配色。改动即时生效。";
+
+    [ObservableProperty]
+    private PageViewModelBase? _currentPage;
+
+    [ObservableProperty]
+    private string _currentTag = "appearance";
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RefreshCommand))]
+    private bool _isBusy;
+
+    [ObservableProperty]
+    private bool _isFeedbackOpen;
+
+    [ObservableProperty]
+    private FeedbackSeverity _feedbackSeverity = FeedbackSeverity.Informational;
+
+    [ObservableProperty]
+    private string _feedbackTitle = "";
+
+    [ObservableProperty]
+    private string _feedbackMessage = "";
+
+    public ServerStatusInfo? CurrentStatus { get; private set; }
+
+    /// <summary>注册导航分区。页面视图模型依赖壳层，所以由组合根先建壳层、再建页面、最后注册。</summary>
+    public void RegisterSections(IEnumerable<NavSection> sections)
+    {
+        _sections.Clear();
+        foreach (NavSection section in sections)
+        {
+            _sections[section.Tag] = section;
+        }
+    }
+
+    public void Show(FeedbackSeverity severity, string title, string message)
+    {
+        FeedbackSeverity = severity;
+        FeedbackTitle = title;
+        FeedbackMessage = message;
+        IsFeedbackOpen = true;
+    }
+
+    public IDisposable Begin()
+    {
+        _busyCount++;
+        IsBusy = true;
+        return new BusyScope(this);
+    }
+
+    private void EndBusy()
+    {
+        if (_busyCount > 0) _busyCount--;
+        IsBusy = _busyCount > 0;
+    }
+
+    public async Task RefreshStatusAsync()
+    {
+        using (Begin())
+        {
+            try
+            {
+                var (status, info) = await _service.GetStatusAsync();
+                if (status != ControlStatus.Ok || info == null)
+                {
+                    CurrentStatus = null;
+                    ConnectionBadge = "服务未连接";
+                    Show(
+                        FeedbackSeverity.Warning,
+                        "输入法服务未运行",
+                        "在任意输入框打字时服务会自动启动，之后点“刷新”。");
+                    return;
+                }
+                CurrentStatus = info;
+                ConnectionBadge = info.Role == "writer" ? "服务在线" : "只读会话";
+            }
+            catch (Exception ex)
+            {
+                CurrentStatus = null;
+                ConnectionBadge = "服务未连接";
+                Show(FeedbackSeverity.Warning, "输入法服务未运行", ErrorLog.FirstLine(ex.Message));
+            }
+        }
+    }
+
+    /// <summary>首次显示窗口时调用：先同步服务状态。</summary>
+    public Task InitializeAsync() => RefreshStatusAsync();
+
+    /// <summary>切换到指定分区：取消上一个页面尚未完成的加载，再激活新页面。</summary>
+    public async Task SelectSectionAsync(string? tag)
+    {
+        string key = string.IsNullOrEmpty(tag) ? "appearance" : tag;
+        CurrentTag = key;
+        if (!_sections.TryGetValue(key, out NavSection? section))
+        {
+            PageTitle = "设置";
+            PageSubtitle = "";
+            return;
+        }
+
+        _pageCts?.Cancel();
+        _pageCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _pageCts = cts;
+
+        // 上一页的提示只属于上一页，切页时收起。
+        IsFeedbackOpen = false;
+        PageTitle = section.Title;
+        PageSubtitle = section.Subtitle;
+        CurrentPage = section.Page;
+        await section.Page.ActivateAsync(cts.Token);
+    }
+
+    private bool CanRefresh() => !IsBusy;
+
+    [RelayCommand(CanExecute = nameof(CanRefresh))]
+    private async Task RefreshAsync()
+    {
+        await RefreshStatusAsync();
+        await SelectSectionAsync(CurrentTag);
+    }
+
+    private sealed class BusyScope : IDisposable
+    {
+        private ShellViewModel? _owner;
+
+        public BusyScope(ShellViewModel owner) => _owner = owner;
+
+        public void Dispose()
+        {
+            _owner?.EndBusy();
+            _owner = null;
+        }
+    }
+}

@@ -1,0 +1,347 @@
+using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using SuzuSettings.Models;
+using SuzuSettings.Services;
+
+namespace SuzuSettings.ViewModels;
+
+/// <summary>模型名录中的一张卡片。命令委托给 <see cref="ModelsViewModel"/>。</summary>
+public sealed partial class ModelItemViewModel : ObservableObject
+{
+    public ModelItemViewModel(ModelCatalogItem item, ModelsViewModel owner)
+    {
+        Item = item;
+        DownloadCommand = new AsyncRelayCommand(() => owner.DownloadAndInstallAsync(this), () => CanDownload);
+        InstallCommand = new AsyncRelayCommand(() => owner.InstallFromFileAsync(item), () => !IsDownloading);
+        ActivateCommand = new AsyncRelayCommand(() => owner.ActivateAsync(item), () => CanActivate && !IsDownloading);
+    }
+
+    public ModelCatalogItem Item { get; }
+
+    public string Title => Item.Title;
+
+    public string SizeText => $"{Item.SizeBytes / (1024.0 * 1024.0):F1} MB";
+
+    /// <summary>名称下面的一行：大小 · 状态。</summary>
+    public string Detail => IsDownloading
+        ? $"{SizeText} · 正在下载 {(int)Math.Round(DownloadProgress * 100)}%"
+        : $"{SizeText} · {StatusText}";
+
+    public bool IsActive => Item.Active;
+
+    public string StatusText => Item.Active ? "正在使用" : (Item.Installed ? "已在本机" : "未下载");
+
+    public bool HasRepo => !string.IsNullOrWhiteSpace(Item.Repo);
+
+    public bool CanDownload => !IsDownloading && HasRepo;
+
+    public bool CanActivate => Item.Installed && !Item.Active;
+
+    /// <summary>右侧主按钮：已在本机显示“使用”，没下载显示“下载”。正在使用时不显示按钮。</summary>
+    public bool ShowUseButton => CanActivate && !IsDownloading;
+
+    public bool ShowDownloadButton => !Item.Installed && CanDownload;
+
+    /// <summary>“⋯”菜单里的“重新下载”，只给已在本机的模型。</summary>
+    public bool ShowRedownload => Item.Installed && HasRepo;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Detail))]
+    [NotifyPropertyChangedFor(nameof(CanDownload))]
+    [NotifyPropertyChangedFor(nameof(ShowUseButton))]
+    [NotifyPropertyChangedFor(nameof(ShowDownloadButton))]
+    private bool _isDownloading;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Detail))]
+    private double _downloadProgress;
+
+    public double DownloadPercent => DownloadProgress * 100.0;
+
+    partial void OnIsDownloadingChanged(bool value)
+    {
+        DownloadCommand.NotifyCanExecuteChanged();
+        InstallCommand.NotifyCanExecuteChanged();
+        ActivateCommand.NotifyCanExecuteChanged();
+    }
+
+    partial void OnDownloadProgressChanged(double value) =>
+        OnPropertyChanged(nameof(DownloadPercent));
+
+    public IAsyncRelayCommand DownloadCommand { get; }
+
+    public IAsyncRelayCommand InstallCommand { get; }
+
+    public IAsyncRelayCommand ActivateCommand { get; }
+}
+
+public sealed partial class ModelsViewModel : PageViewModelBase
+{
+    public const string CatalogUnavailableMessage = "没有读到模型列表。确认输入法服务在运行，然后点“刷新”。";
+
+    private readonly ISettingsService _service;
+    private readonly IPickerService _pickers;
+    private readonly IStatusSource? _status;
+    private readonly IModelDownloadService? _downloader;
+    private CancellationToken _activeToken;
+
+    public ModelsViewModel(
+        ISettingsService service,
+        IFeedbackService feedback,
+        IBusyService busy,
+        IPickerService pickers,
+        IStatusSource? status = null,
+        IModelDownloadService? downloader = null)
+        : base(feedback, busy)
+    {
+        _service = service;
+        _pickers = pickers;
+        _status = status;
+        _downloader = downloader;
+    }
+
+    public ObservableCollection<ModelItemViewModel> Items { get; } = new();
+
+    [ObservableProperty]
+    private bool _isCatalogUnavailable;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(GrammarStatusText))]
+    [NotifyPropertyChangedFor(nameof(GrammarDetail))]
+    [NotifyPropertyChangedFor(nameof(ShowGrammarDownloadButton))]
+    private bool _grammarInstalled;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(GrammarDetail))]
+    private long _grammarSizeBytes;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(GrammarDetail))]
+    [NotifyPropertyChangedFor(nameof(ShowGrammarDownloadButton))]
+    [NotifyCanExecuteChangedFor(nameof(DownloadGrammarCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ImportGrammarCommand))]
+    private bool _isGrammarDownloading;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(GrammarDetail))]
+    [NotifyPropertyChangedFor(nameof(GrammarDownloadPercent))]
+    private double _grammarDownloadProgress;
+
+    public double GrammarDownloadPercent => GrammarDownloadProgress * 100.0;
+
+    public string GrammarStatusText => GrammarInstalled ? "已安装" : "未下载";
+
+    /// <summary>名称下面的一行：大小 · 状态。</summary>
+    public string GrammarDetail => IsGrammarDownloading
+        ? $"正在下载 {(int)Math.Round(GrammarDownloadPercent)}%"
+        : GrammarInstalled
+            ? $"{GrammarSizeBytes / (1024.0 * 1024.0):F1} MB · 已安装"
+            : "约 380 MB · 未下载";
+
+    public bool ShowGrammarDownloadButton => !GrammarInstalled && !IsGrammarDownloading;
+
+    protected override Task OnActivateAsync(CancellationToken cancellationToken)
+    {
+        _activeToken = cancellationToken;
+        return ReloadAsync(cancellationToken);
+    }
+
+    private string ResolveUserDir()
+    {
+        string? fromStatus = _status?.CurrentStatus?.UserDir;
+        if (!string.IsNullOrWhiteSpace(fromStatus)) return fromStatus;
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        return Path.Combine(localAppData, "Suzu", "rime");
+    }
+
+    private void RefreshGrammarStatus()
+    {
+        if (_downloader == null) return;
+        GrammarStatusInfo info = _downloader.GetGrammarStatus(ResolveUserDir());
+        GrammarInstalled = info.Installed;
+        GrammarSizeBytes = info.SizeBytes;
+    }
+
+    private async Task ReloadAsync(CancellationToken cancellationToken)
+    {
+        IsCatalogUnavailable = false;
+        RefreshGrammarStatus();
+
+        List<ModelCatalogItem>? items = await _service.ListModelsAsync();
+        if (cancellationToken.IsCancellationRequested) return;
+        if (items == null)
+        {
+            if (Items.Count == 0) IsCatalogUnavailable = true;
+            return;
+        }
+
+        var existingById = new Dictionary<string, ModelItemViewModel>(StringComparer.Ordinal);
+        foreach (ModelItemViewModel existing in Items)
+        {
+            existingById[existing.Item.Id] = existing;
+        }
+
+        Items.Clear();
+        foreach (ModelCatalogItem item in items)
+        {
+            // 下载进行中切回页面时保留原卡片，进度条不丢。
+            if (existingById.TryGetValue(item.Id, out ModelItemViewModel? prev) && prev.IsDownloading)
+            {
+                Items.Add(prev);
+            }
+            else
+            {
+                Items.Add(new ModelItemViewModel(item, this));
+            }
+        }
+    }
+
+    internal Task DownloadAndInstallAsync(ModelItemViewModel card) =>
+        GuardedAsync(async () =>
+        {
+            if (_downloader == null)
+            {
+                Feedback.Show(FeedbackSeverity.Warning, "无法下载", "这个版本不支持在线下载，请用“从文件导入”。");
+                return;
+            }
+
+            card.IsDownloading = true;
+            card.DownloadProgress = 0;
+            try
+            {
+                using (Busy.Begin())
+                {
+                    var progress = new Progress<double>(p => card.DownloadProgress = p);
+                    // 下载不绑定页面切换 token，切到其他设置页时后台继续下载。
+                    var (modelPath, vocabPath) = await _downloader.DownloadAiModelAsync(card.Item, progress, CancellationToken.None);
+                    var (ok, error) = await _service.InstallStagedModelAsync(card.Item.Id, modelPath, vocabPath);
+                    if (ok)
+                    {
+                        Feedback.Show(
+                            FeedbackSeverity.Success,
+                            $"{card.Item.Title} 已下载",
+                            card.Item.Active ? "已经在使用这个模型。" : "点“使用”切换到这个模型。");
+                        card.IsDownloading = false;
+                        await ReloadAsync(CancellationToken.None);
+                    }
+                    else
+                    {
+                        Feedback.Show(FeedbackSeverity.Error, $"{card.Item.Title} 没有装上", error ?? "未知错误");
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // 用户取消
+            }
+            finally
+            {
+                card.IsDownloading = false;
+            }
+        });
+
+    internal Task InstallFromFileAsync(ModelCatalogItem item) =>
+        GuardedAsync(async () =>
+        {
+            string? path = await _pickers.PickModelFileAsync();
+            if (path == null) return;
+
+            using (Busy.Begin())
+            {
+                var (ok, error) = await _service.InstallStagedModelAsync(item.Id, path);
+                if (ok)
+                {
+                    Feedback.Show(FeedbackSeverity.Success, $"{item.Title} 已导入", "文件已通过完整性检查。");
+                    await ReloadAsync(_activeToken);
+                }
+                else
+                {
+                    Feedback.Show(FeedbackSeverity.Error, $"{item.Title} 没有装上", error ?? "未知错误");
+                }
+            }
+        });
+
+    internal Task ActivateAsync(ModelCatalogItem item) =>
+        BusyAsync(async () =>
+        {
+            var (ok, error) = await _service.ActivateModelAsync(item.Id);
+            if (ok)
+            {
+                // 服务端切换模型只改配置，重新部署后才加载新模型，这里替用户做掉。
+                await _service.TriggerDeployAsync();
+                Feedback.Show(FeedbackSeverity.Success, $"已切换到 {item.Title}", "正在重新部署，几秒后生效。");
+                await ReloadAsync(_activeToken);
+            }
+            else
+            {
+                Feedback.Show(FeedbackSeverity.Error, "没能切换模型", error ?? "未知错误");
+            }
+        });
+
+    private bool CanOperateGrammar() => !IsGrammarDownloading;
+
+    [RelayCommand(CanExecute = nameof(CanOperateGrammar))]
+    private Task DownloadGrammarAsync() =>
+        GuardedAsync(async () =>
+        {
+            if (_downloader == null)
+            {
+                Feedback.Show(FeedbackSeverity.Warning, "无法下载", "这个版本不支持在线下载，请用“从文件导入”。");
+                return;
+            }
+
+            IsGrammarDownloading = true;
+            GrammarDownloadProgress = 0;
+            try
+            {
+                using (Busy.Begin())
+                {
+                    var progress = new Progress<double>(p => GrammarDownloadProgress = p);
+                    // 下载不绑定页面切换 token，切页时后台继续。
+                    GrammarStatusInfo info = await _downloader.DownloadGrammarAsync(ResolveUserDir(), progress, CancellationToken.None);
+                    GrammarInstalled = info.Installed;
+                    GrammarSizeBytes = info.SizeBytes;
+                    await _service.TriggerDeployAsync();
+                    Feedback.Show(
+                        FeedbackSeverity.Success,
+                        "语法模型已下载",
+                        "正在重新部署，几秒后生效。");
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // 页面切换取消
+            }
+            finally
+            {
+                IsGrammarDownloading = false;
+            }
+        });
+
+    [RelayCommand(CanExecute = nameof(CanOperateGrammar))]
+    private Task ImportGrammarAsync() =>
+        GuardedAsync(async () =>
+        {
+            if (_downloader == null)
+            {
+                Feedback.Show(FeedbackSeverity.Warning, "无法导入", "这个版本不支持导入语法模型。");
+                return;
+            }
+
+            string? path = await _pickers.PickGrammarFileAsync();
+            if (path == null) return;
+
+            using (Busy.Begin())
+            {
+                GrammarStatusInfo info = await _downloader.ImportGrammarFileAsync(path, ResolveUserDir(), _activeToken);
+                GrammarInstalled = info.Installed;
+                GrammarSizeBytes = info.SizeBytes;
+                await _service.TriggerDeployAsync();
+                Feedback.Show(
+                    FeedbackSeverity.Success,
+                    "语法模型已导入",
+                    "正在重新部署，几秒后生效。");
+            }
+        });
+}

@@ -1,0 +1,82 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+#include <suzu/win/protocol/messages.h>
+#include <suzu/win/transport/pipe_client.h>
+
+namespace suzu::win::tip {
+
+// Manages the TIP's input-channel pipe connection, session lifecycle,
+// focus generation fencing, and exponential reconnect backoff.
+// Never spawns SuzuServer.exe and never replays unacknowledged keystrokes.
+class IpcSessionClient {
+ public:
+  explicit IpcSessionClient(std::wstring pipe_override = {});
+  ~IpcSessionClient();
+
+  IpcSessionClient(const IpcSessionClient&) = delete;
+  IpcSessionClient& operator=(const IpcSessionClient&) = delete;
+
+  void Disconnect();
+  bool IsConnected() const noexcept { return pipe_.IsConnected() && session_id_ != 0; }
+  uint32_t AdvanceFocusGeneration() noexcept;
+  uint32_t focus_generation() const noexcept { return focus_gen_; }
+  const std::string& server_instance_id() const noexcept { return server_instance_id_; }
+
+  // Activates the session for the current focus_gen_. Returns false if server
+  // is unavailable (caller should let keys pass through).
+  bool Activate(const std::string& app_id,
+                bool secure_input,
+                protocol::SnapshotResponse& out_snap);
+
+  bool Deactivate(protocol::SnapshotResponse& out_snap);
+
+  bool ProcessKey(int32_t keycode,
+                  int32_t modifiers,
+                  protocol::SnapshotResponse& out_snap);
+
+  bool SendCommand(int32_t command,
+                   int32_t arg,
+                   protocol::SnapshotResponse& out_snap);
+
+  bool SetHostContext(int32_t source,
+                      bool secure_input,
+                      const std::string& text_before_cursor);
+
+  // Error code of the last server ErrorResponse (kOk if the last exchange
+  // got a normal reply or failed in transport).
+  protocol::ErrorCode last_error() const noexcept { return last_error_; }
+
+ private:
+  enum class ExchangeResult { kOk, kServerError, kTransportFailed };
+
+  // Sends one request and reads its reply. A server ErrorResponse is decoded
+  // and reported as kServerError without dropping the connection (except
+  // kSessionNotFound, which resets the session); transport problems drop the
+  // connection and start backoff.
+  ExchangeResult Exchange(protocol::MessageType request_type,
+                          const std::vector<uint8_t>& payload,
+                          protocol::MessageType expected_reply,
+                          uint32_t timeout_ms,
+                          protocol::Frame& out_reply);
+  bool EnsureSession(uint64_t now_ms);
+  void HandleTransportFailure(uint64_t now_ms);
+  uint32_t NextRequestId();
+  static uint64_t NowMs() noexcept;
+
+  std::wstring pipe_override_;
+  transport::PipeClient pipe_;
+  std::string server_instance_id_;
+  uint64_t session_id_ = 0;
+  uint32_t focus_gen_ = 1;
+  uint32_t key_seq_ = 0;
+  uint64_t context_gen_ = 0;
+  uint32_t next_req_id_ = 1;
+  uint32_t backoff_ms_ = 100;
+  uint64_t next_retry_ms_ = 0;
+  protocol::ErrorCode last_error_ = protocol::ErrorCode::kOk;
+};
+
+}  // namespace suzu::win::tip

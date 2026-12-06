@@ -1,0 +1,290 @@
+name: Windows Client
+
+on:
+  push:
+    branches: [main, win-client]
+    paths:
+      - 'windows/**'
+      - 'input-core/**'
+      - 'core/**'
+      - 'models.json'
+      - '.github/workflows/windows-client.yml'
+      - '!**/*.md'
+  pull_request:
+    paths:
+      - 'windows/**'
+      - 'input-core/**'
+      - 'core/**'
+      - 'models.json'
+      - '.github/workflows/windows-client.yml'
+      - '!**/*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-client-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-protocol-and-core:
+    name: Mac 协议与共享核心真依赖测试
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      IME_DEPS: ${{ github.workspace }}/ime-deps
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 构建并测试 SuzuProtocol（独立 CMake 工程）
+        run: |
+          cmake -S windows/SuzuProtocol -B tmp/build-proto-mac -DCMAKE_BUILD_TYPE=Release
+          cmake --build tmp/build-proto-mac --parallel
+          ctest --test-dir tmp/build-proto-mac --output-on-failure
+
+      - name: 获取 Mac 端 input-core 依赖（librime 1.18.0 / llama.cpp b11632 / Lua 5.4.6）
+        run: |
+          mkdir -p "$IME_DEPS/deps"
+          bash input-core/scripts/fetch_librime.sh "$IME_DEPS"
+          git clone --depth 1 --branch b11632 https://github.com/ggml-org/llama.cpp.git "$IME_DEPS/llama.cpp"
+          curl -fsSL --retry 3 -o lua-5.4.6.tar.gz https://www.lua.org/ftp/lua-5.4.6.tar.gz
+          echo "7d5ea1b9cb6aa0b59ca3dde1c6adcb57ef83a1ba8e5432c0ecd06bf439b3ad88  lua-5.4.6.tar.gz" | shasum -a 256 -c -
+          tar xf lua-5.4.6.tar.gz -C "$IME_DEPS/deps"
+
+      - name: 构建 Mac 真依赖 input-core 并运行 CTest
+        run: |
+          cmake -S input-core -B tmp/build-core-mac -DCMAKE_BUILD_TYPE=Release
+          cmake --build tmp/build-core-mac --parallel
+          ctest --test-dir tmp/build-core-mac --output-on-failure
+
+  windows-empty-core:
+    name: Windows x64 空核心与中文路径测试
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 配置、构建并运行空核心单测（ASCII + 中文空格路径）
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%I in (`^""%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath^"`) do set "VS_DIR=%%I"
+          if not defined VS_DIR exit /b 1
+          call "%VS_DIR%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -G Ninja -S input-core -B tmp/build-core-empty-x64 -DCMAKE_BUILD_TYPE=Release -DSUZU_INPUT_CORE_WITH_RIME=OFF -DSUZU_INPUT_CORE_WITH_AI=OFF || exit /b 1
+          cmake --build tmp/build-core-empty-x64 --parallel || exit /b 1
+          ctest --test-dir tmp/build-core-empty-x64 --output-on-failure || exit /b 1
+
+  windows-real-core:
+    name: Windows x64 真依赖核心、单引擎与中文路径测试
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      IME_DEPS: ${{ github.workspace }}/ime-deps
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 获取 Windows 端 input-core 依赖（librime 1.18.0 / llama.cpp b11632 / Lua 5.4.6）
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:IME_DEPS/deps" | Out-Null
+          powershell -NoProfile -ExecutionPolicy Bypass -File input-core/scripts/fetch_librime_win.ps1 -DepsRoot "$env:IME_DEPS"
+          git clone --depth 1 --branch b11632 https://github.com/ggml-org/llama.cpp.git "$env:IME_DEPS/llama.cpp"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $luaArchive = Join-Path $env:RUNNER_TEMP 'lua-5.4.6.tar.gz'
+          curl.exe --fail --location --retry 3 --output $luaArchive https://www.lua.org/ftp/lua-5.4.6.tar.gz
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-FileHash $luaArchive -Algorithm SHA256).Hash -ne '7d5ea1b9cb6aa0b59ca3dde1c6adcb57ef83a1ba8e5432c0ecd06bf439b3ad88') {
+            throw 'Lua 5.4.6 SHA-256 mismatch'
+          }
+          tar.exe -xf $luaArchive -C "$env:IME_DEPS/deps"
+
+      - name: 构建真依赖 rime_llm.dll、核对双导出并运行全套 CTest
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%I in (`^""%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath^"`) do set "VS_DIR=%%I"
+          if not defined VS_DIR exit /b 1
+          call "%VS_DIR%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -G Ninja -S input-core -B tmp/build-core-real-x64 -DCMAKE_BUILD_TYPE=Release -DSUZU_INPUT_CORE_WITH_RIME=ON -DSUZU_INPUT_CORE_WITH_AI=ON || exit /b 1
+          cmake --build tmp/build-core-real-x64 --parallel || exit /b 1
+          dumpbin /exports tmp\build-core-real-x64\rime_llm.dll | findstr /C:"suzu_core_handshake" || exit /b 1
+          dumpbin /exports tmp\build-core-real-x64\rime_llm.dll | findstr /C:"luaopen_rime_llm" || exit /b 1
+          ctest --test-dir tmp/build-core-real-x64 --output-on-failure || exit /b 1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-real-core-x64
+          path: |
+            tmp/build-core-real-x64/rime_llm.dll
+            tmp/build-core-real-x64/rime.dll
+          if-no-files-found: error
+
+  windows-native-x64:
+    name: Windows x64 原生组件与 TIP 检查
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 配置、构建并运行 x64 协议与传输测试（正式默认关闭测试开关）
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%I in (`^""%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath^"`) do set "VS_DIR=%%I"
+          if not defined VS_DIR exit /b 1
+          call "%VS_DIR%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -G Ninja -S windows -B tmp/build-win-x64 -DCMAKE_BUILD_TYPE=Release || exit /b 1
+          cmake --build tmp/build-win-x64 --parallel || exit /b 1
+          ctest --test-dir tmp/build-win-x64 --output-on-failure || exit /b 1
+          cmake -G Ninja -S windows -B tmp/build-win-x64-test -DCMAKE_BUILD_TYPE=Release -DSUZU_WIN_ENABLE_TEST_FLAGS=ON || exit /b 1
+          cmake --build tmp/build-win-x64-test --target SuzuServer --parallel || exit /b 1
+
+      - name: 检查 x64 SuzuTIP PE 架构、COM 导出与依赖边界
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $out = cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && dumpbin /headers tmp\build-win-x64\SuzuTIP\SuzuTIP.dll && dumpbin /exports tmp\build-win-x64\SuzuTIP\SuzuTIP.dll && dumpbin /dependents tmp\build-win-x64\SuzuTIP\SuzuTIP.dll"
+          $text = $out -join "`n"
+          if ($text -notmatch "8664 machine \(x64\)") { throw "Expected x64 PE header" }
+          foreach ($sym in @("DllCanUnloadNow", "DllGetClassObject", "DllRegisterServer", "DllUnregisterServer")) {
+            if ($text -notmatch $sym) { throw "Missing COM export: $sym" }
+          }
+          foreach ($forbidden in @("rime_llm", "suzu_input_core", "rime\.dll", "lua", "Microsoft\.UI", "VCRUNTIME140", "MSVCP140")) {
+            if ($text -match $forbidden) { throw "Forbidden TIP import matched: $forbidden" }
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-native-x64
+          path: |
+            tmp/build-win-x64/SuzuTIP/SuzuTIP.dll
+            tmp/build-win-x64/SuzuServer/SuzuServer.exe
+            tmp/build-win-x64/SuzuControl/SuzuControl.dll
+            tmp/build-win-x64/tests/integration/win_ipc_client.exe
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-server-testflags-x64
+          path: tmp/build-win-x64-test/SuzuServer/SuzuServer.exe
+          if-no-files-found: error
+
+  windows-native-x86:
+    name: Windows x86 原生组件与 TIP 检查
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 配置、构建并运行 x86 协议与传输测试
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%I in (`^""%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath^"`) do set "VS_DIR=%%I"
+          if not defined VS_DIR exit /b 1
+          call "%VS_DIR%\VC\Auxiliary\Build\vcvarsamd64_x86.bat" || exit /b 1
+          cmake -G Ninja -S windows -B tmp/build-win-x86 -DCMAKE_BUILD_TYPE=Release || exit /b 1
+          cmake --build tmp/build-win-x86 --parallel || exit /b 1
+          ctest --test-dir tmp/build-win-x86 --output-on-failure || exit /b 1
+
+      - name: 检查 x86 SuzuTIP PE 架构、COM 导出与依赖边界
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $out = cmd /c "call `"$vs\VC\Auxiliary\Build\vcvarsamd64_x86.bat`" >nul && dumpbin /headers tmp\build-win-x86\SuzuTIP\SuzuTIP.dll && dumpbin /exports tmp\build-win-x86\SuzuTIP\SuzuTIP.dll && dumpbin /dependents tmp\build-win-x86\SuzuTIP\SuzuTIP.dll"
+          $text = $out -join "`n"
+          if ($text -notmatch "14C machine \(x86\)") { throw "Expected x86 PE header" }
+          foreach ($sym in @("DllCanUnloadNow", "DllGetClassObject", "DllRegisterServer", "DllUnregisterServer")) {
+            if ($text -notmatch $sym) { throw "Missing COM export: $sym" }
+          }
+          foreach ($forbidden in @("rime_llm", "suzu_input_core", "rime\.dll", "lua", "Microsoft\.UI", "VCRUNTIME140", "MSVCP140")) {
+            if ($text -match $forbidden) { throw "Forbidden TIP import matched: $forbidden" }
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-native-x86
+          path: |
+            tmp/build-win-x86/SuzuTIP/SuzuTIP.dll
+            tmp/build-win-x86/tests/integration/win_ipc_client.exe
+          if-no-files-found: error
+
+  windows-integration-and-installer:
+    name: Windows 跨进程集成、桌面输入端到端、设置壳与 WiX 安装包
+    runs-on: windows-2022
+    needs: [windows-native-x64, windows-native-x86, windows-real-core]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-native-x64
+          path: tmp/build-win-x64
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-server-testflags-x64
+          path: tmp/build-win-x64-test/SuzuServer
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-native-x86
+          path: tmp/build-win-x86
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-real-core-x64
+          path: tmp/build-core-real-x64
+
+      - name: 运行设置程序 ViewModel 单元测试
+        shell: pwsh
+        run: |
+          dotnet test windows/SuzuSettings.Tests/SuzuSettings.Tests.csproj -c Release
+
+      - name: 发布正式自包含 WinUI 3 设置应用（无测试 CLI 开关）与测试版设置应用
+        shell: pwsh
+        run: |
+          dotnet publish windows/SuzuSettings/SuzuSettings.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -o tmp/build-settings-x64
+          dotnet publish windows/SuzuSettings/SuzuSettings.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:SuzuEnableTestCli=true -o tmp/build-settings-x64-test
+
+      - name: 汇集分架构产物、真核心与 VC 运行库
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File windows/Installer/stage_artifacts.ps1 `
+            -X64BuildDir tmp/build-win-x64 `
+            -X86BuildDir tmp/build-win-x86 `
+            -SettingsOutDir tmp/build-settings-x64 `
+            -CoreDir tmp/build-core-real-x64 `
+            -StageDir tmp/stage-win
+
+      - name: 检查正式包 SuzuServer 拒绝 --stall-ping（退出码==2）
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath tmp/stage-win/SuzuServer.exe -ArgumentList @("--stall-ping") -PassThru -NoNewWindow
+          $null = $p.Handle
+          if (-not $p.WaitForExit(3000)) { try { $p.Kill() } catch {}; throw "Release SuzuServer hung on --stall-ping!" }
+          $p.Refresh()
+          if ($p.ExitCode -ne 2) { throw "Release SuzuServer expected exit=2 on --stall-ping, got $($p.ExitCode)" }
+          Write-Host "Release SuzuServer correctly rejected --stall-ping with exit code 2"
+
+      - name: 运行 x86/x64 跨进程、桌面输入端到端、控制路径校验、中文路径与并发非阻塞集成测试（不注册输入法）
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File windows/tests/integration/run_integration_tests.ps1 `
+            -X64BuildDir tmp/build-win-x64 `
+            -X86BuildDir tmp/build-win-x86 `
+            -CoreDir tmp/build-core-real-x64 `
+            -StageDir tmp/stage-win `
+            -TestSettingsOutDir tmp/build-settings-x64-test `
+            -TestFlagsServerExe tmp/build-win-x64-test/SuzuServer/SuzuServer.exe
+
+      - name: 编译 WiX MSI 并只读核对 File 与 Registry 表（不执行安装）
+        shell: pwsh
+        run: |
+          $stageFull = (Resolve-Path tmp/stage-win).ProviderPath
+          dotnet build windows/Installer/SuzuInstaller.wixproj -c Release -p:SuzuStageDir=$stageFull -o tmp/build-installer
+          powershell -NoProfile -ExecutionPolicy Bypass -File windows/Installer/verify_msi.ps1 `
+            -MsiPath tmp/build-installer/SuzuSetup-x64.msi -RequireCoreDlls

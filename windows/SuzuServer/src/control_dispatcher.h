@@ -1,0 +1,56 @@
+#pragma once
+
+#include <cstdint>
+#include <mutex>
+#include <string>
+
+#include "core_bridge.h"
+
+namespace suzu::win::server {
+
+struct ControlContext {
+  std::string instance_id;
+  bool is_writer = false;
+  std::string shared_dir_utf8;
+  std::string user_dir_utf8;
+  std::string models_dir_utf8;
+  std::string staging_dir_utf8;
+  std::string state_dir_utf8;
+  std::string logs_dir_utf8;
+  std::string catalog_path_utf8;
+};
+
+// Routes management actions from the Control pipe, cleanly separated from
+// CoreBridge's input session lifecycle.
+class ControlDispatcher {
+ public:
+  ControlDispatcher(CoreBridge& bridge, const ControlContext& ctx)
+      : bridge_(bridge), ctx_(ctx) {}
+
+  static bool IsOffQueueAction(const std::string& action) noexcept;
+
+  // Executes slow file I/O (SHA-256 hashing, migration scanning/copying) off
+  // CoreQueue so active keystroke handling is never blocked.
+  void DispatchOffQueue(const std::string& action,
+                        const std::string& payload_json,
+                        uint32_t& out_status,
+                        std::string& out_result_json,
+                        bool& out_request_sync,
+                        bool& out_request_deploy) const;
+
+  // Executes fast core/settings/status queries on CoreQueue.
+  void DispatchOnQueue(const std::string& action,
+                       const std::string& payload_json,
+                       uint32_t& out_status,
+                       std::string& out_result_json) const;
+
+  void TriggerSyncUserData() const;
+  void TriggerDeployAsync() const;
+
+ private:
+  CoreBridge& bridge_;
+  const ControlContext& ctx_;
+  mutable std::mutex write_io_mu_;
+};
+
+}  // namespace suzu::win::server

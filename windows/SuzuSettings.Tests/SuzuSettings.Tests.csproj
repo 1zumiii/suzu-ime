@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 不依赖 WinUI：直接链接设置程序中与界面无关的源文件（模型、服务接口、视图模型）。 -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>SuzuSettings.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.3.2" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\SuzuSettings\ControlClient.cs" Link="Linked\ControlClient.cs" />
+    <Compile Include="..\SuzuSettings\Models\**\*.cs" Link="Linked\Models\%(Filename)%(Extension)" />
+    <Compile Include="..\SuzuSettings\ViewModels\**\*.cs" Link="Linked\ViewModels\%(Filename)%(Extension)" />
+    <Compile Include="..\SuzuSettings\Services\ISettingsService.cs" Link="Linked\Services\ISettingsService.cs" />
+    <Compile Include="..\SuzuSettings\Services\ShellServices.cs" Link="Linked\Services\ShellServices.cs" />
+    <Compile Include="..\SuzuSettings\Services\SettingsService.cs" Link="Linked\Services\SettingsService.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,65 @@
+<Page
+    x:Class="SuzuSettings.Pages.MigrationPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ui="using:SuzuSettings.Views">
+    <StackPanel Spacing="10">
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <StackPanel Spacing="10">
+                <StackPanel>
+                    <TextBlock Text="小狼毫用户文件夹" Style="{StaticResource CardTitleStyle}" />
+                    <TextBlock Text="通常是 %APPDATA%\Rime。" Style="{StaticResource CardDescriptionStyle}" />
+                </StackPanel>
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox
+                        Text="{x:Bind ViewModel.SourceDir, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                        PlaceholderText="C:\Users\用户名\AppData\Roaming\Rime"
+                        AutomationProperties.Name="小狼毫用户文件夹" />
+                    <Button Grid.Column="1" Content="浏览…" Command="{x:Bind ViewModel.BrowseCommand}" />
+                    <Button Grid.Column="2" Content="查找词库" Command="{x:Bind ViewModel.PreviewCommand}" />
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource SettingsCardStyle}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsPreviewVisible), Mode=OneWay}">
+            <StackPanel Spacing="12">
+                <StackPanel>
+                    <TextBlock Text="找到的词库" Style="{StaticResource CardTitleStyle}" />
+                    <TextBlock Text="{x:Bind ViewModel.PreviewSummary, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" />
+                </StackPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="替换同名词库" />
+                        <TextBlock Text="关闭时保留 Suzu 中已有的同名词库。" Style="{StaticResource CardDescriptionStyle}" />
+                    </StackPanel>
+                    <ToggleSwitch
+                        Grid.Column="1"
+                        MinWidth="0"
+                        OnContent=""
+                        OffContent=""
+                        AutomationProperties.Name="替换同名词库"
+                        IsOn="{x:Bind ViewModel.OverwriteExisting, Mode=TwoWay}" />
+                </Grid>
+                <Button
+                    Content="导入"
+                    Style="{StaticResource AccentButtonStyle}"
+                    IsEnabled="{x:Bind ViewModel.CanStartMigration, Mode=OneWay}"
+                    Command="{x:Bind ViewModel.ExecuteCommand}" />
+            </StackPanel>
+        </Border>
+
+        <TextBlock
+            Text="只导入用户词库，不导入配置。小狼毫的文件不会被改动。"
+            Style="{StaticResource CardDescriptionStyle}"
+            Margin="2,4,0,0" />
+    </StackPanel>
+</Page>

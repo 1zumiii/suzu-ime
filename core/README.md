@@ -137,7 +137,7 @@ cmake -G Ninja -S core -B core\build -DCMAKE_BUILD_TYPE=Release
 cmake --build core\build --target rime_llm
 ```
 
-产物为 `core\build\rime_llm.dll`。小狼毫不导出 `lua_*`，因此与原项目做法相同，Lua 源码编进 DLL。光标上文读取的代码在 `platform/windows/ctxlink_win.cpp`，移自原项目。Lua 脚本已切换为与 macOS、Android 共用的 `ai_rerank_*` 系列（原项目的 `llm_filter.lua`、`llm_processor.lua` 及 [windows/rime-llm-rerank-windows.patch](../windows/rime-llm-rerank-windows.patch) 仅保留作回退）。
+产物为 `core\build\rime_llm.dll`。小狼毫不导出 `lua_*`，因此与原项目做法相同，Lua 源码编进 DLL。光标上文读取的代码在 `platform/windows/ctxlink_win.cpp`，移自原项目。Lua 脚本已切换为与 macOS、Android 共用的 `ai_rerank_*` 系列（原项目的 `llm_filter.lua`、`llm_processor.lua` 及 [windows/weasel/rime-llm-rerank-windows.patch](../windows/weasel/rime-llm-rerank-windows.patch) 仅保留作回退）。
 
 指令集基线固定为 AVX2，另启用 FMA、F16C，关闭 AVX-512，不使用 `GGML_NATIVE`。在支持 AVX-512 的 CPU 上，`GGML_NATIVE` 构建的 DLL 会包含 AVX-512 指令。若在不支持的 CPU 上加载，小狼毫服务进程会立即崩溃，导致新打开的窗口无响应。
 

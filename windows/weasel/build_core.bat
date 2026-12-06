@@ -1,7 +1,7 @@
 @echo off
 setlocal
 rem Windows (MSVC 14.44, Ninja) build of the core: rime_llm.dll plus the test tools (suzu_bench.exe, lua54.exe).
-rem usage: windows\build_core.bat <llama.cpp dir (tag b11632)> <Lua src dir with lua.c>
+rem usage: windows\weasel\build_core.bat <llama.cpp dir (tag b11632)> <Lua src dir with lua.c>
 rem   The test interpreter needs lua.c. If you have no Lua tarball, copy tests\windows\lua.c (a minimal stand-in) next to the Lua sources.
 rem CMake and Ninja must be on PATH. SUZU_VCVARS64 overrides Visual Studio discovery.
 if not "%~1"=="" set "SUZU_LLAMA_DIR=%~f1"
@@ -16,7 +16,7 @@ if errorlevel 1 exit /b %errorlevel%
 where cmake.exe >nul 2>&1 || (echo CMake was not found on PATH. >&2 & exit /b 1)
 where ninja.exe >nul 2>&1 || (echo Ninja was not found on PATH. >&2 & exit /b 1)
 
-pushd "%~dp0.." || exit /b 1
+pushd "%~dp0..\.." || exit /b 1
 cmake -G Ninja -S core -B core\build -DCMAKE_BUILD_TYPE=Release -DSUZU_BUILD_TOOLS=ON "-DSUZU_LLAMA_DIR=%SUZU_LLAMA_DIR%" "-DSUZU_LUA_DIR=%SUZU_LUA_DIR%"
 if not errorlevel 1 cmake --build core\build -j 6
 set "BUILD_EXIT=%errorlevel%"
@@ -40,6 +40,6 @@ call "%SUZU_VCVARS64%" -vcvars_ver=14.44
 exit /b %errorlevel%
 
 :usage
-echo Usage: windows\build_core.bat ^<llama.cpp directory^> ^<Lua source directory^> >&2
+echo Usage: windows\weasel\build_core.bat ^<llama.cpp directory^> ^<Lua source directory^> >&2
 echo Alternatively, set SUZU_LLAMA_DIR and SUZU_LUA_DIR. >&2
 exit /b 2

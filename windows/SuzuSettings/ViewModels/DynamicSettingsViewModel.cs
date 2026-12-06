@@ -1,0 +1,188 @@
+using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using SuzuSettings.Models;
+using SuzuSettings.Services;
+
+namespace SuzuSettings.ViewModels;
+
+/// <summary>
+/// 动态设置页。“输入功能”页（safeOnly = true）只显示安全字段；
+/// “AI 与排序”页（safeOnly = false）显示其余字段，并带本地 AI 开关与熔断解除。
+/// </summary>
+public sealed partial class DynamicSettingsViewModel : PageViewModelBase
+{
+    private readonly ISettingsService _service;
+    private readonly IStatusSource _status;
+    private bool _suppressAiToggle;
+
+    public DynamicSettingsViewModel(
+        ISettingsService service,
+        IFeedbackService feedback,
+        IBusyService busy,
+        IStatusSource status,
+        bool safeOnly)
+        : base(feedback, busy)
+    {
+        _service = service;
+        _status = status;
+        SafeOnly = safeOnly;
+    }
+
+    public bool SafeOnly { get; }
+    public bool ShowAiHeader => !SafeOnly;
+
+    /// <summary>改动后等多久再保存。连续点数值框时只在停下后保存并部署一次。</summary>
+    public TimeSpan SaveDelay { get; set; } = TimeSpan.FromMilliseconds(600);
+
+    /// <summary>最近一次排队的自动保存（测试用来等待它完成）。</summary>
+    public Task PendingSave { get; private set; } = Task.CompletedTask;
+
+    private CancellationTokenSource? _saveCts;
+
+    /// <summary>上次成功保存（或从服务端读到）的值，只把变了的字段发给服务端。</summary>
+    private readonly Dictionary<string, object?> _saved = new();
+
+    public ObservableCollection<SettingFieldViewModel> Fields { get; } = new();
+
+    [ObservableProperty]
+    private string _aiStatusSummary = "使用本地量化模型结合上文优化首选准确率，全程离线不上传。";
+
+    [ObservableProperty]
+    private bool _aiEnabled = true;
+
+    [ObservableProperty]
+    private bool _canResetBreaker;
+
+    protected override async Task OnActivateAsync(CancellationToken cancellationToken)
+    {
+        BindAiStatus(_status.CurrentStatus);
+
+        var (fields, values) = await _service.LoadSettingsAsync();
+        if (cancellationToken.IsCancellationRequested) return;
+
+        foreach (SettingFieldViewModel old in Fields) old.ValueChanged -= OnFieldValueChanged;
+        Fields.Clear();
+        _saved.Clear();
+        string? lastGroup = null;
+        foreach (SettingFieldMeta meta in fields.Where(f => f.Safe == SafeOnly))
+        {
+            string? header = null;
+            if (meta.Group != lastGroup && !string.IsNullOrEmpty(meta.Group))
+            {
+                header = meta.Group;
+                lastGroup = meta.Group;
+            }
+            SettingFieldViewModel field = SettingFieldViewModel.Create(meta, values, header);
+            if (field.TryCollect(out object? v)) _saved[field.Path] = v;
+            field.ValueChanged += OnFieldValueChanged;
+            Fields.Add(field);
+        }
+    }
+
+    public void BindAiStatus(ServerStatusInfo? status)
+    {
+        if (SafeOnly || status == null) return;
+        AiStatusSummary = $"当前本地 AI 状态：{status.AiLabel}。全程本地离线推理，不上传输入内容。";
+        _suppressAiToggle = true;
+        try
+        {
+            AiEnabled = status.AiState != 0;
+        }
+        finally
+        {
+            _suppressAiToggle = false;
+        }
+        CanResetBreaker = status.AiState == 4;
+    }
+
+    private void OnFieldValueChanged(object? sender, EventArgs e)
+    {
+        _saveCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _saveCts = cts;
+        PendingSave = SaveAfterDelayAsync(cts.Token);
+    }
+
+    private async Task SaveAfterDelayAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(SaveDelay, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        await GuardedAsync(SaveChangesAsync);
+    }
+
+    /// <summary>
+    /// 改动即时保存：只发变了的字段，保存后重新部署。这些参数写进 Rime 方案配置，
+    /// 要重新部署才会被读到（Mac 端同样如此），部署通常几秒完成。
+    /// </summary>
+    private async Task SaveChangesAsync()
+    {
+        var changes = new Dictionary<string, object?>();
+        foreach (SettingFieldViewModel f in Fields)
+        {
+            f.ClearError();
+            if (!f.TryCollect(out object? value)) return;   // 数值框清空：标红，等用户填好
+            if (!_saved.TryGetValue(f.Path, out object? old) || !Equals(old, value))
+            {
+                changes[f.Path] = value;
+            }
+        }
+        if (changes.Count == 0) return;
+
+        SaveResult res = await _service.SaveSettingsAndDeployAsync(changes);
+        if (res.Ok)
+        {
+            foreach (var kv in changes) _saved[kv.Key] = kv.Value;
+            Feedback.Show(FeedbackSeverity.Success, "已保存", "正在重新部署，几秒后生效。");
+            return;
+        }
+
+        foreach (SettingFieldViewModel f in Fields)
+        {
+            if (res.FieldErrors.TryGetValue(f.Path, out string? msg)) f.ErrorMessage = msg;
+        }
+        Feedback.Show(FeedbackSeverity.Error, "设置没有保存", res.FieldErrors.Count > 0
+            ? "请看下方标红的提示。"
+            : ErrorLog.FirstLine(res.ErrorMessage ?? "输入法服务没有响应。"));
+    }
+
+    partial void OnAiEnabledChanged(bool value)
+    {
+        if (_suppressAiToggle) return;
+        _ = SetAiEnabledAsync(value);
+    }
+
+    /// <summary>用户切换 AI 开关时调用；不置忙碌态，失败时保留用户的开关位置并给出提示。</summary>
+    public Task SetAiEnabledAsync(bool enabled) =>
+        GuardedAsync(async () =>
+        {
+            var (ok, error) = await _service.SetAiEnabledAsync(enabled);
+            Feedback.Show(
+                ok ? FeedbackSeverity.Success : FeedbackSeverity.Warning,
+                ok ? "AI 开关已更新" : "AI 状态更新失败",
+                ok ? (enabled ? "已启用本地 AI 重排。" : "已关闭本地 AI 重排，当前按纯 Rime 运行。") : (error ?? "未知错误"));
+        });
+
+    [RelayCommand]
+    private Task ResetBreakerAsync() =>
+        BusyAsync(async () =>
+        {
+            var (ok, error) = await _service.ResetAiBreakerAsync();
+            if (ok)
+            {
+                Feedback.Show(FeedbackSeverity.Success, "已解除 AI 熔断", "计数已清零，模型将在下次输入时重新启用。");
+                await _status.RefreshStatusAsync();
+                BindAiStatus(_status.CurrentStatus);
+            }
+            else
+            {
+                Feedback.Show(FeedbackSeverity.Error, "解除熔断失败", error ?? "未知错误");
+            }
+        });
+}

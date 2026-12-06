@@ -138,14 +138,18 @@ void diag_after_key_locked(RimeCoreState * st, RimeSessionState * ss, RimeApi * 
     }
 
     if (!st->core) return;
-    const std::filesystem::path path = std::filesystem::path(st->core->user_data_dir) / "suzu_diag.txt";
+    const std::filesystem::path path = std::filesystem::u8path(st->core->user_data_dir) / "suzu_diag.txt";
     std::error_code ec;
     if (std::filesystem::file_size(path, ec) > 256 * 1024 && !ec) {
         std::filesystem::path old = path;
         old += ".old";
         std::filesystem::rename(path, old, ec);
     }
+#if defined(_WIN32)
+    FILE * f = _wfopen(path.c_str(), L"a");
+#else
     FILE * f = std::fopen(path.string().c_str(), "a");
+#endif
     if (!f) return;
     std::fprintf(f, "=== %s core anomaly=%s sid=%u age_s=%lld input_len=%zu page=%u count=%zu page_size=%u "
                     "highlight=%d last_page=%d total=%d%s ai=%d schema=%s sessions=%zu dump=%u\n",

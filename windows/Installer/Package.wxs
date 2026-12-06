@@ -1,0 +1,165 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+      Name="Suzu Input Method"
+      Manufacturer="Suzu"
+      Version="0.1.14.0"
+      UpgradeCode="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D99"
+      Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Suzu is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- “应用和功能”列表里的图标。 -->
+    <Icon Id="SuzuProductIcon.ico" SourceFile="..\assets\suzu.ico" />
+    <Property Id="ARPPRODUCTICON" Value="SuzuProductIcon.ico" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Suzu">
+        <Directory Id="X64TIPFOLDER" Name="x64" />
+        <Directory Id="X86TIPFOLDER" Name="x86" />
+        <Directory Id="SETTINGSFOLDER" Name="settings" />
+        <Directory Id="SHAREFOLDER" Name="share" />
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="Suzu" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="CoreComponents" Directory="INSTALLFOLDER">
+      <Component Id="CmpSuzuServer" Guid="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D10">
+        <File Id="FileSuzuServer" Source="$(var.SuzuStageDir)\SuzuServer.exe" KeyPath="yes" />
+        <RegistryValue
+            Root="HKLM"
+            Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
+            Name="SuzuServer"
+            Type="string"
+            Value="&quot;[INSTALLFOLDER]SuzuServer.exe&quot;" />
+      </Component>
+      <Component Id="CmpSuzuControl" Guid="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D11">
+        <File Id="FileSuzuControl" Source="$(var.SuzuStageDir)\SuzuControl.dll" KeyPath="yes" />
+      </Component>
+      <!-- Core runtime (rime_llm.dll, rime.dll) and bundled VC++ CRT DLLs -->
+      <Files Include="$(var.SuzuStageDir)\*.dll">
+        <Exclude Files="$(var.SuzuStageDir)\SuzuControl.dll" />
+      </Files>
+    </ComponentGroup>
+
+    <ComponentGroup Id="TipX64Components" Directory="X64TIPFOLDER">
+      <Component Id="CmpSuzuTipX64" Guid="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D12" Bitness="always64">
+        <File Id="FileSuzuTipX64" Source="$(var.SuzuStageDir)\x64\SuzuTIP.dll" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="TipX86Components" Directory="X86TIPFOLDER">
+      <Component Id="CmpSuzuTipX86" Guid="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D13" Bitness="always64">
+        <File Id="FileSuzuTipX86" Source="$(var.SuzuStageDir)\x86\SuzuTIP.dll" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="SettingsComponents" Directory="SETTINGSFOLDER">
+      <Files Include="$(var.SuzuStageDir)\settings\**" />
+    </ComponentGroup>
+
+    <ComponentGroup Id="ShareComponents" Directory="SHAREFOLDER">
+      <Files Include="$(var.SuzuStageDir)\share\**" />
+    </ComponentGroup>
+
+    <ComponentGroup Id="ShortcutComponents" Directory="ApplicationProgramsFolder">
+      <Component Id="CmpStartMenuShortcut" Guid="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D14">
+        <Shortcut
+            Id="SuzuSettingsStartMenuShortcut"
+            Name="Suzu 输入法设置"
+            Description="打开 Suzu 输入法外观、本地 AI 与词库迁移设置"
+            Target="[SETTINGSFOLDER]SuzuSettings.exe"
+            WorkingDirectory="SETTINGSFOLDER" />
+        <RemoveFolder Id="RemoveApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\Suzu\Installer" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <!-- Invoke DllRegisterServer/DllUnregisterServer via regsvr32 so both COM
+         CLSID and full TSF Profile (bEnabledByDefault=FALSE) + Categories are
+         registered cleanly without auto-enabling or altering default IME. -->
+    <CustomAction
+        Id="RegisterTipX64"
+        Directory="INSTALLFOLDER"
+        ExeCommand="&quot;[System64Folder]regsvr32.exe&quot; /s &quot;[#FileSuzuTipX64]&quot;"
+        Execute="deferred"
+        Impersonate="no"
+        Return="check" />
+    <CustomAction
+        Id="RegisterTipX86"
+        Directory="INSTALLFOLDER"
+        ExeCommand="&quot;[SystemFolder]regsvr32.exe&quot; /s &quot;[#FileSuzuTipX86]&quot;"
+        Execute="deferred"
+        Impersonate="no"
+        Return="check" />
+    <CustomAction
+        Id="UnregisterTipX64"
+        Directory="INSTALLFOLDER"
+        ExeCommand="&quot;[System64Folder]regsvr32.exe&quot; /u /s &quot;[#FileSuzuTipX64]&quot;"
+        Execute="deferred"
+        Impersonate="no"
+        Return="ignore" />
+    <CustomAction
+        Id="UnregisterTipX86"
+        Directory="INSTALLFOLDER"
+        ExeCommand="&quot;[SystemFolder]regsvr32.exe&quot; /u /s &quot;[#FileSuzuTipX86]&quot;"
+        Execute="deferred"
+        Impersonate="no"
+        Return="ignore" />
+    <!-- 先请服务正常退出（写干净退出标记），再用 taskkill /F 兜底。直接强杀会被
+         AI 熔断器记成崩溃，连续三次就关掉 AI。以当前用户身份运行，才能找到用户会话里的服务。
+         全新安装时程序还不存在，失败忽略。 -->
+    <CustomAction
+        Id="ShutdownSuzuServer"
+        Directory="INSTALLFOLDER"
+        ExeCommand="&quot;[INSTALLFOLDER]SuzuServer.exe&quot; --shutdown"
+        Execute="immediate"
+        Impersonate="yes"
+        Return="ignore" />
+    <CustomAction
+        Id="StopSuzuServer"
+        Directory="System64Folder"
+        ExeCommand="&quot;[System64Folder]taskkill.exe&quot; /F /IM SuzuServer.exe"
+        Execute="immediate"
+        Impersonate="no"
+        Return="ignore" />
+    <CustomAction
+        Id="StopSuzuSettings"
+        Directory="System64Folder"
+        ExeCommand="&quot;[System64Folder]taskkill.exe&quot; /F /IM SuzuSettings.exe"
+        Execute="immediate"
+        Impersonate="no"
+        Return="ignore" />
+    <!-- 经 explorer.exe 启动：安装器的令牌是提权的，直接启动的服务会带管理员权限。
+         explorer 用当前登录用户的普通令牌启动程序。 -->
+    <CustomAction
+        Id="LaunchSuzuServer"
+        Directory="INSTALLFOLDER"
+        ExeCommand="&quot;[WindowsFolder]explorer.exe&quot; &quot;[#FileSuzuServer]&quot;"
+        Execute="immediate"
+        Impersonate="yes"
+        Return="asyncNoWait" />
+
+    <InstallExecuteSequence>
+      <Custom Action="ShutdownSuzuServer" Before="StopSuzuServer" />
+      <Custom Action="StopSuzuServer" Before="InstallValidate" />
+      <Custom Action="StopSuzuSettings" After="StopSuzuServer" />
+      <Custom Action="RegisterTipX64" After="InstallFiles" Condition="NOT REMOVE" />
+      <Custom Action="RegisterTipX86" After="RegisterTipX64" Condition="NOT REMOVE" />
+      <Custom Action="UnregisterTipX86" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
+      <Custom Action="UnregisterTipX64" After="UnregisterTipX86" Condition="REMOVE=&quot;ALL&quot;" />
+      <Custom Action="LaunchSuzuServer" After="InstallFinalize" Condition="NOT REMOVE" />
+    </InstallExecuteSequence>
+
+    <Feature Id="MainFeature" Title="Suzu Input Method" Level="1">
+      <ComponentGroupRef Id="CoreComponents" />
+      <ComponentGroupRef Id="TipX64Components" />
+      <ComponentGroupRef Id="TipX86Components" />
+      <ComponentGroupRef Id="SettingsComponents" />
+      <ComponentGroupRef Id="ShareComponents" />
+      <ComponentGroupRef Id="ShortcutComponents" />
+    </Feature>
+  </Package>
+</Wix>
