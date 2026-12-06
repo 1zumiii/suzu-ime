@@ -1,0 +1,127 @@
+using System.Text.Json;
+using SuzuSettings.Models;
+using SuzuSettings.Services;
+
+namespace SuzuSettings.Tests;
+
+/// <summary>可编程的假服务：每个字段可替换为需要的返回值，并记录调用。</summary>
+internal sealed class FakeSettingsService : ISettingsService
+{
+    public List<string> Calls { get; } = new();
+
+    public (ControlStatus, ServerStatusInfo?) Status { get; set; } = (ControlStatus.Ok, Info("writer"));
+    public AppearanceSettings? Appearance { get; set; }
+    public (bool Ok, string? Error) AppearanceSaveResult { get; set; } = (true, null);
+    public AppearanceSettings? SavedAppearance { get; private set; }
+    public (List<SettingFieldMeta>, Dictionary<string, JsonElement>) Settings { get; set; } = (new(), new());
+    public SaveResult SettingsSaveResult { get; set; } = new(true, null, new());
+    public Dictionary<string, object?>? SavedChanges { get; private set; }
+    public MigrationPreviewInfo? Preview { get; set; }
+    public MigrationExecuteResult ExecuteResult { get; set; } = new(true, 0, 0, null);
+    public (string Dir, bool Overwrite)? ExecutedWith { get; private set; }
+    public Exception? ThrowOnPreview { get; set; }
+    public (bool Ok, string? Error) AiResult { get; set; } = (true, null);
+    public List<ModelCatalogItem>? Models { get; set; } = new();
+
+    public static ServerStatusInfo Info(string role, int aiState = 3) =>
+        new("inst-1", role, true, 0, aiState, "shared", "user", "models", "logs");
+
+    public Task<(ControlStatus Status, ServerStatusInfo? Info)> GetStatusAsync() => Task.FromResult(Status);
+    public Task<AppearanceSettings?> ReadAppearanceAsync() => Task.FromResult(Appearance);
+
+    public Task<(bool Ok, string? Error)> SaveAppearanceAsync(AppearanceSettings settings)
+    {
+        SavedAppearance = settings;
+        return Task.FromResult(AppearanceSaveResult);
+    }
+
+    public Task<(List<SettingFieldMeta> Fields, Dictionary<string, JsonElement> Values)> LoadSettingsAsync() =>
+        Task.FromResult(Settings);
+
+    public Task<SaveResult> SaveSettingsAndDeployAsync(Dictionary<string, object?> changes)
+    {
+        SavedChanges = changes;
+        return Task.FromResult(SettingsSaveResult);
+    }
+
+    public Task<(bool Ok, string? Error)> SetAiEnabledAsync(bool enabled)
+    {
+        Calls.Add($"ai.set_enabled:{enabled}");
+        return Task.FromResult(AiResult);
+    }
+
+    public Task<(bool Ok, string? Error)> ResetAiBreakerAsync()
+    {
+        Calls.Add("ai.reset_breaker");
+        return Task.FromResult(AiResult);
+    }
+
+    public Task<List<ModelCatalogItem>?> ListModelsAsync() => Task.FromResult(Models);
+    public Task<(bool Ok, string? Error)> InstallStagedModelAsync(string modelId, string stagedPath) => Task.FromResult((true, (string?)null));
+    public Task<(bool Ok, string? Error)> ActivateModelAsync(string modelId) => Task.FromResult((true, (string?)null));
+
+    public Task<MigrationPreviewInfo?> PreviewMigrationAsync(string sourceDir)
+    {
+        if (ThrowOnPreview != null) throw ThrowOnPreview;
+        return Task.FromResult(Preview);
+    }
+
+    public Task<MigrationExecuteResult> ExecuteMigrationAsync(string sourceDir, bool overwriteExisting)
+    {
+        ExecutedWith = (sourceDir, overwriteExisting);
+        return Task.FromResult(ExecuteResult);
+    }
+
+    public Task<(bool Ok, string? Error)> TriggerDeployAsync() => Task.FromResult((true, (string?)null));
+    public Task<(bool Ok, string? Error)> TriggerSyncAsync() => Task.FromResult((true, (string?)null));
+}
+
+internal sealed class RecordingFeedback : IFeedbackService
+{
+    public List<(FeedbackSeverity Severity, string Title, string Message)> Items { get; } = new();
+    public (FeedbackSeverity Severity, string Title, string Message) Last => Items[^1];
+
+    public void Show(FeedbackSeverity severity, string title, string message) => Items.Add((severity, title, message));
+}
+
+internal sealed class CountingBusy : IBusyService
+{
+    public int Active { get; private set; }
+    public int MaxActive { get; private set; }
+    public int Begun { get; private set; }
+
+    public IDisposable Begin()
+    {
+        Active++;
+        Begun++;
+        MaxActive = Math.Max(MaxActive, Active);
+        return new Scope(this);
+    }
+
+    private sealed class Scope : IDisposable
+    {
+        private CountingBusy? _owner;
+        public Scope(CountingBusy owner) => _owner = owner;
+
+        public void Dispose()
+        {
+            if (_owner == null) return;
+            _owner.Active--;
+            _owner = null;
+        }
+    }
+}
+
+internal sealed class FakeStatusSource : IStatusSource
+{
+    public ServerStatusInfo? CurrentStatus { get; set; }
+    public Task RefreshStatusAsync() => Task.CompletedTask;
+}
+
+internal sealed class FakePickers : IPickerService
+{
+    public string? Folder { get; set; }
+    public string? ModelFile { get; set; }
+    public Task<string?> PickModelFileAsync() => Task.FromResult(ModelFile);
+    public Task<string?> PickFolderAsync() => Task.FromResult(Folder);
+}

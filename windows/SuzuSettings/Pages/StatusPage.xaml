@@ -19,15 +19,15 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <TextBlock Grid.Row="0" Grid.Column="0" Text="服务实例" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <TextBlock x:Name="InstanceText" Grid.Row="0" Grid.Column="1" Text="—" IsTextSelectionEnabled="True" />
+                    <TextBlock Grid.Row="0" Grid.Column="1" Text="{x:Bind ViewModel.InstanceText, Mode=OneWay}" IsTextSelectionEnabled="True" />
                     <TextBlock Grid.Row="1" Grid.Column="0" Text="实例角色" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <TextBlock x:Name="RoleText" Grid.Row="1" Grid.Column="1" Text="—" />
+                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{x:Bind ViewModel.RoleText, Mode=OneWay}" />
                     <TextBlock Grid.Row="2" Grid.Column="0" Text="输入核心" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <TextBlock x:Name="CoreText" Grid.Row="2" Grid.Column="1" Text="—" />
+                    <TextBlock Grid.Row="2" Grid.Column="1" Text="{x:Bind ViewModel.CoreText, Mode=OneWay}" />
                     <TextBlock Grid.Row="3" Grid.Column="0" Text="部署状态" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <TextBlock x:Name="DeployText" Grid.Row="3" Grid.Column="1" Text="—" />
+                    <TextBlock Grid.Row="3" Grid.Column="1" Text="{x:Bind ViewModel.DeployText, Mode=OneWay}" />
                     <TextBlock Grid.Row="4" Grid.Column="0" Text="AI 状态" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <TextBlock x:Name="AiText" Grid.Row="4" Grid.Column="1" Text="—" />
+                    <TextBlock Grid.Row="4" Grid.Column="1" Text="{x:Bind ViewModel.AiText, Mode=OneWay}" />
                 </Grid>
             </StackPanel>
         </Border>
@@ -36,10 +36,10 @@
             <StackPanel Spacing="10">
                 <TextBlock Text="常用维护操作" Style="{StaticResource CardTitleStyle}" />
                 <StackPanel Orientation="Horizontal" Spacing="10">
-                    <Button Content="重新部署配置" Style="{StaticResource AccentButtonStyle}" Click="OnDeployClicked" />
-                    <Button Content="同步用户词库" Click="OnSyncClicked" />
-                    <Button Content="打开用户数据目录" Click="OnOpenUserDirClicked" />
-                    <Button Content="打开日志目录" Click="OnOpenLogsDirClicked" />
+                    <Button Content="重新部署配置" Style="{StaticResource AccentButtonStyle}" Command="{x:Bind ViewModel.DeployCommand}" />
+                    <Button Content="同步用户词库" Command="{x:Bind ViewModel.SyncCommand}" />
+                    <Button Content="打开用户数据目录" Command="{x:Bind ViewModel.OpenUserDirCommand}" />
+                    <Button Content="打开日志目录" Command="{x:Bind ViewModel.OpenLogsDirCommand}" />
                 </StackPanel>
             </StackPanel>
         </Border>
@@ -47,7 +47,7 @@
         <Border Style="{StaticResource SettingsCardStyle}">
             <StackPanel Spacing="6">
                 <TextBlock Text="数据目录" Style="{StaticResource CardTitleStyle}" />
-                <TextBlock x:Name="DirsText" FontFamily="Consolas" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                <TextBlock Text="{x:Bind ViewModel.DirsText, Mode=OneWay}" FontFamily="Consolas" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
             </StackPanel>
         </Border>
     </StackPanel>

@@ -15,3 +15,12 @@ dotnet build windows/SuzuSettings/SuzuSettings.csproj -c Release -p:Platform=x64
 ```powershell
 SuzuSettings.exe --probe-control \\.\pipe\<pipe_name>
 ```
+
+## 代码结构（轻量 MVVM）
+
+- `Models/`：纯数据记录（服务状态、外观、字段元数据、模型名录、迁移结果等）与 `FeedbackSeverity`。
+- `Services/`：`ISettingsService`（控制通道封装，`SettingsService` 为实现）；`IFeedbackService`、`IBusyService`、`IStatusSource`、`IPickerService`、`IFolderLauncher` 为壳层提供给视图模型的小接口。
+- `ViewModels/`：`ShellViewModel`（忙碌、反馈条、服务状态、导航）及各页面视图模型，不引用任何 WinUI 类型。
+- `Pages/`、`Views/`：XAML 页面用 `x:Bind` 绑定到视图模型；`Views/` 放 x:Bind 函数与模板选择器。
+- 组合根在 `App.xaml.cs`，没有 DI 容器。
+- 单元测试在 `windows/SuzuSettings.Tests`（`dotnet test`），直接链接上述无界面源文件，使用假的 `ISettingsService`。

@@ -1,0 +1,493 @@
+using System.Text.Json;
+using SuzuSettings.Models;
+using SuzuSettings.ViewModels;
+using Xunit;
+
+namespace SuzuSettings.Tests;
+
+public class AppearanceViewModelTests
+{
+    private readonly FakeSettingsService _service = new();
+    private readonly RecordingFeedback _feedback = new();
+    private readonly CountingBusy _busy = new();
+
+    private AppearanceViewModel Create() => new(_service, _feedback, _busy);
+
+    [Theory]
+    [InlineData(double.NaN, 5)]
+    [InlineData(1, 3)]
+    [InlineData(99, 9)]
+    [InlineData(7, 7)]
+    public void PageSize_is_clamped_to_3_to_9_and_nan_falls_back_to_5(double input, int expected)
+    {
+        AppearanceViewModel vm = Create();
+        vm.PageSizeInput = input;
+        Assert.Equal(expected, vm.EffectivePageSize);
+        Assert.Equal(expected, vm.PreviewCandidates.Count);
+    }
+
+    [Fact]
+    public void Preview_follows_layout_font_and_comment_switch()
+    {
+        AppearanceViewModel vm = Create();
+        Assert.Equal("AI 首选", vm.PreviewCandidates[0].Comment);
+        Assert.True(vm.PreviewCandidates[0].IsFirst);
+
+        vm.ShowComment = false;
+        Assert.All(vm.PreviewCandidates, c => Assert.False(c.HasComment));
+
+        vm.FontSize = 20;
+        Assert.Equal(20, vm.PreviewCandidates[0].WordFontSize);
+        Assert.Equal(18, vm.PreviewCandidates[0].IndexFontSize);
+        Assert.Equal(16, vm.PreviewCandidates[0].CommentFontSize);
+        Assert.Equal("20 pt", vm.FontSizeText);
+
+        vm.LayoutIndex = 1;
+        Assert.True(vm.IsVerticalLayout);
+        Assert.Equal(6, vm.PreviewSpacing);
+    }
+
+    [Fact]
+    public async Task Activate_loads_server_values()
+    {
+        _service.Appearance = new AppearanceSettings("vertical", 20, 7, false, "dark");
+        AppearanceViewModel vm = Create();
+
+        await vm.ActivateAsync(CancellationToken.None);
+
+        Assert.Equal(1, vm.LayoutIndex);
+        Assert.Equal(2, vm.ThemeIndex);
+        Assert.Equal(20, vm.FontSize);
+        Assert.Equal(7, vm.PreviewCandidates.Count);
+        Assert.False(vm.ShowComment);
+    }
+
+    [Fact]
+    public async Task Save_sends_validated_payload_and_reports_success()
+    {
+        AppearanceViewModel vm = Create();
+        vm.LayoutIndex = 1;
+        vm.ThemeIndex = 1;
+        vm.FontSize = 18.7;
+        vm.PageSizeInput = 42;
+
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        Assert.Equal(new AppearanceSettings("vertical", 18, 9, true, "light"), _service.SavedAppearance);
+        Assert.Equal(FeedbackSeverity.Success, _feedback.Last.Severity);
+        Assert.Equal("外观设置已保存", _feedback.Last.Title);
+        Assert.Equal(0, _busy.Active);
+        Assert.Equal(1, _busy.Begun);
+    }
+
+    [Fact]
+    public async Task Save_failure_becomes_error_feedback()
+    {
+        _service.AppearanceSaveResult = (false, "bad layout");
+        AppearanceViewModel vm = Create();
+
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        Assert.Equal(FeedbackSeverity.Error, _feedback.Last.Severity);
+        Assert.Equal("保存外观失败", _feedback.Last.Title);
+        Assert.Equal("bad layout", _feedback.Last.Message);
+        Assert.Equal(0, _busy.Active);
+    }
+
+    [Fact]
+    public async Task Canceled_activation_does_not_overwrite_state()
+    {
+        _service.Appearance = new AppearanceSettings("vertical", 20, 7, false, "dark");
+        AppearanceViewModel vm = Create();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await vm.ActivateAsync(cts.Token);
+
+        Assert.Equal(0, vm.LayoutIndex);
+        Assert.Equal(16, vm.FontSize);
+    }
+}
+
+public class MigrationViewModelTests
+{
+    private readonly FakeSettingsService _service = new();
+    private readonly RecordingFeedback _feedback = new();
+    private readonly CountingBusy _busy = new();
+    private readonly FakePickers _pickers = new();
+
+    private MigrationViewModel Create() => new(_service, _feedback, _busy, _pickers);
+
+    [Fact]
+    public async Task Preview_with_files_enables_execute_then_execute_reports_counts()
+    {
+        _service.Preview = new MigrationPreviewInfo(3, 1, 0, false, 2048);
+        _service.ExecuteResult = new MigrationExecuteResult(true, 2, 1, null);
+        MigrationViewModel vm = Create();
+        vm.SourceDir = @"C:\Rime";
+        vm.OverwriteExisting = true;
+
+        await vm.PreviewCommand.ExecuteAsync(null);
+
+        Assert.True(vm.IsPreviewVisible);
+        Assert.True(vm.CanStartMigration);
+        Assert.Contains("共发现 3 个用户词频快照文件（约 2.0 KB），其中 1 个", vm.PreviewSummary);
+        Assert.Equal("扫描完成", _feedback.Last.Title);
+
+        await vm.ExecuteCommand.ExecuteAsync(null);
+
+        Assert.Equal((@"C:\Rime", true), _service.ExecutedWith);
+        Assert.Equal(FeedbackSeverity.Success, _feedback.Last.Severity);
+        Assert.Contains("已安全复制 2 个快照文件，去重跳过 1 个文件", _feedback.Last.Message);
+        Assert.Equal(0, _busy.Active);
+    }
+
+    [Fact]
+    public async Task Preview_that_needs_sync_export_disables_execute()
+    {
+        _service.Preview = new MigrationPreviewInfo(0, 0, 2, true, 0);
+        MigrationViewModel vm = Create();
+
+        await vm.PreviewCommand.ExecuteAsync(null);
+
+        Assert.True(vm.IsPreviewVisible);
+        Assert.False(vm.CanStartMigration);
+        Assert.Contains("检测到 2 个正在使用的 .userdb 词库目录", vm.PreviewSummary);
+        Assert.Equal(FeedbackSeverity.Warning, _feedback.Last.Severity);
+    }
+
+    [Fact]
+    public async Task Preview_with_zero_files_disables_execute()
+    {
+        _service.Preview = new MigrationPreviewInfo(0, 0, 0, false, 0);
+        MigrationViewModel vm = Create();
+
+        await vm.PreviewCommand.ExecuteAsync(null);
+
+        Assert.False(vm.CanStartMigration);
+        Assert.Equal("该目录下未发现可导入的 *.userdb.txt 快照。", _feedback.Last.Message);
+    }
+
+    [Fact]
+    public async Task Preview_without_result_hides_card_and_warns()
+    {
+        _service.Preview = null;
+        MigrationViewModel vm = Create();
+        vm.IsPreviewVisible = true;
+
+        await vm.PreviewCommand.ExecuteAsync(null);
+
+        Assert.False(vm.IsPreviewVisible);
+        Assert.Equal("未扫描到可迁移目录", _feedback.Last.Title);
+    }
+
+    [Fact]
+    public async Task Empty_source_dir_warns_without_calling_service()
+    {
+        MigrationViewModel vm = Create();
+        vm.SourceDir = "   ";
+
+        await vm.PreviewCommand.ExecuteAsync(null);
+
+        Assert.Equal("请先选择源目录", _feedback.Last.Title);
+        Assert.Equal(0, _busy.Begun);
+    }
+
+    [Fact]
+    public async Task Service_exception_is_reported_through_feedback_and_busy_is_released()
+    {
+        _service.ThrowOnPreview = new InvalidOperationException("管道断开");
+        MigrationViewModel vm = Create();
+
+        await vm.PreviewCommand.ExecuteAsync(null);
+
+        Assert.Equal(FeedbackSeverity.Error, _feedback.Last.Severity);
+        Assert.Equal("管道断开", _feedback.Last.Message);
+        Assert.Equal(0, _busy.Active);
+    }
+
+    [Fact]
+    public async Task Execute_failure_shows_server_error()
+    {
+        _service.ExecuteResult = new MigrationExecuteResult(false, 0, 0, "磁盘已满");
+        MigrationViewModel vm = Create();
+
+        await vm.ExecuteCommand.ExecuteAsync(null);
+
+        Assert.Equal("迁移未完成", _feedback.Last.Title);
+        Assert.Equal("磁盘已满", _feedback.Last.Message);
+    }
+
+    [Fact]
+    public async Task Browse_sets_source_dir_only_when_a_folder_was_picked()
+    {
+        MigrationViewModel vm = Create();
+        string original = vm.SourceDir;
+
+        await vm.BrowseCommand.ExecuteAsync(null);
+        Assert.Equal(original, vm.SourceDir);
+
+        _pickers.Folder = @"D:\Rime";
+        await vm.BrowseCommand.ExecuteAsync(null);
+        Assert.Equal(@"D:\Rime", vm.SourceDir);
+    }
+}
+
+public class DynamicSettingsViewModelTests
+{
+    private readonly FakeSettingsService _service = new();
+    private readonly RecordingFeedback _feedback = new();
+    private readonly CountingBusy _busy = new();
+    private readonly FakeStatusSource _status = new();
+
+    private DynamicSettingsViewModel Create(bool safeOnly) => new(_service, _feedback, _busy, _status, safeOnly);
+
+    private static JsonElement Json(string text) => JsonDocument.Parse(text).RootElement.Clone();
+
+    private void SeedFields()
+    {
+        var fields = new List<SettingFieldMeta>
+        {
+            new("基础", "a.flag", "bool", 0, 1, 1, "开关", "说明", true),
+            new("基础", "a.count", "int", 1, 10, 1, "数量", "", true),
+            new("高级", "b.weight", "double", 0, 1, 0.1, "权重", "", true),
+            new("AI", "c.ai", "int", 0, 5, 1, "AI 项", "", false),
+        };
+        var values = new Dictionary<string, JsonElement>
+        {
+            ["a.flag"] = Json("true"),
+            ["a.count"] = Json("4"),
+            ["b.weight"] = Json("0.5"),
+        };
+        _service.Settings = (fields, values);
+    }
+
+    [Fact]
+    public async Task Activate_builds_one_view_model_per_field_kind_with_group_headers()
+    {
+        SeedFields();
+        DynamicSettingsViewModel vm = Create(safeOnly: true);
+
+        await vm.ActivateAsync(CancellationToken.None);
+
+        Assert.Equal(3, vm.Fields.Count);
+        var flag = Assert.IsType<BoolFieldViewModel>(vm.Fields[0]);
+        Assert.True(flag.IsOn);
+        Assert.Equal("基础", flag.GroupHeader);
+        Assert.True(flag.HasHelp);
+        var count = Assert.IsType<NumberFieldViewModel>(vm.Fields[1]);
+        Assert.Equal(4, count.Number);
+        Assert.False(count.HasGroupHeader);
+        Assert.Equal("高级", vm.Fields[2].GroupHeader);
+    }
+
+    [Fact]
+    public async Task Ai_page_only_shows_unsafe_fields_and_has_ai_header()
+    {
+        SeedFields();
+        DynamicSettingsViewModel vm = Create(safeOnly: false);
+        _status.CurrentStatus = FakeSettingsService.Info("writer", aiState: 4);
+
+        await vm.ActivateAsync(CancellationToken.None);
+
+        Assert.True(vm.ShowAiHeader);
+        Assert.Equal("保存参数并重新部署", vm.SaveButtonText);
+        Assert.Single(vm.Fields);
+        Assert.Equal("c.ai", vm.Fields[0].Path);
+        Assert.True(vm.CanResetBreaker);
+        Assert.True(vm.AiEnabled);
+        Assert.Empty(_service.Calls);
+    }
+
+    [Fact]
+    public async Task Save_collects_typed_values_and_reports_success()
+    {
+        SeedFields();
+        DynamicSettingsViewModel vm = Create(safeOnly: true);
+        await vm.ActivateAsync(CancellationToken.None);
+        ((NumberFieldViewModel)vm.Fields[1]).Number = 4.6;
+
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        Assert.NotNull(_service.SavedChanges);
+        Assert.Equal(true, _service.SavedChanges!["a.flag"]);
+        Assert.Equal(5L, _service.SavedChanges["a.count"]);
+        Assert.Equal(0.5, _service.SavedChanges["b.weight"]);
+        Assert.Equal("设置已保存并开始重新部署", _feedback.Last.Title);
+        Assert.Equal(0, _busy.Active);
+    }
+
+    [Fact]
+    public async Task Save_with_nan_stops_before_calling_the_service()
+    {
+        SeedFields();
+        DynamicSettingsViewModel vm = Create(safeOnly: true);
+        await vm.ActivateAsync(CancellationToken.None);
+        var count = (NumberFieldViewModel)vm.Fields[1];
+        count.Number = double.NaN;
+
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        Assert.Null(_service.SavedChanges);
+        Assert.Equal("请输入有效数值", count.ErrorMessage);
+        Assert.True(count.HasError);
+        Assert.Equal("参数校验未通过", _feedback.Last.Title);
+        Assert.Equal(0, _busy.Active);
+    }
+
+    [Fact]
+    public async Task Save_rejected_by_server_maps_field_errors_and_keeps_input()
+    {
+        SeedFields();
+        _service.SettingsSaveResult = new SaveResult(false, "x", new Dictionary<string, string> { ["b.weight"] = "必须小于 0.4" });
+        DynamicSettingsViewModel vm = Create(safeOnly: true);
+        await vm.ActivateAsync(CancellationToken.None);
+        var weight = (NumberFieldViewModel)vm.Fields[2];
+        weight.Number = 0.9;
+
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        Assert.Equal("必须小于 0.4", weight.ErrorMessage);
+        Assert.Equal(0.9, weight.Number);
+        Assert.False(vm.Fields[0].HasError);
+        Assert.Equal("保存设置未通过", _feedback.Last.Title);
+        Assert.Equal(FeedbackSeverity.Error, _feedback.Last.Severity);
+    }
+
+    [Fact]
+    public async Task Toggling_ai_calls_service_but_binding_from_status_does_not()
+    {
+        DynamicSettingsViewModel vm = Create(safeOnly: false);
+        vm.BindAiStatus(FakeSettingsService.Info("writer", aiState: 0));
+        Assert.False(vm.AiEnabled);
+        Assert.Empty(_service.Calls);
+
+        vm.AiEnabled = true;
+        await Task.Yield();
+
+        Assert.Equal(new[] { "ai.set_enabled:True" }, _service.Calls);
+        Assert.Equal("AI 开关已更新", _feedback.Last.Title);
+    }
+
+    [Fact]
+    public async Task Ai_toggle_failure_is_a_warning_with_server_message()
+    {
+        _service.AiResult = (false, "no model");
+        DynamicSettingsViewModel vm = Create(safeOnly: false);
+
+        await vm.SetAiEnabledAsync(true);
+
+        Assert.Equal(FeedbackSeverity.Warning, _feedback.Last.Severity);
+        Assert.Equal("AI 状态更新失败", _feedback.Last.Title);
+        Assert.Equal("no model", _feedback.Last.Message);
+    }
+}
+
+public class ShellViewModelTests
+{
+    private readonly FakeSettingsService _service = new();
+
+    [Fact]
+    public async Task Refresh_status_sets_badge_and_warns_when_disconnected()
+    {
+        var shell = new ShellViewModel(_service);
+
+        await shell.RefreshStatusAsync();
+        Assert.Equal("服务在线", shell.ConnectionBadge);
+        Assert.NotNull(shell.CurrentStatus);
+        Assert.False(shell.IsBusy);
+
+        _service.Status = (ControlStatus.ConnectFailed, null);
+        await shell.RefreshStatusAsync();
+
+        Assert.Equal("服务未连接", shell.ConnectionBadge);
+        Assert.Null(shell.CurrentStatus);
+        Assert.True(shell.IsFeedbackOpen);
+        Assert.Equal(FeedbackSeverity.Warning, shell.FeedbackSeverity);
+        Assert.Contains("ConnectFailed", shell.FeedbackMessage);
+    }
+
+    [Fact]
+    public async Task Read_only_role_shows_session_badge()
+    {
+        _service.Status = (ControlStatus.Ok, FakeSettingsService.Info("reader"));
+        var shell = new ShellViewModel(_service);
+
+        await shell.RefreshStatusAsync();
+
+        Assert.Equal("只读会话", shell.ConnectionBadge);
+    }
+
+    [Fact]
+    public void Busy_is_reference_counted()
+    {
+        var shell = new ShellViewModel(_service);
+        IDisposable a = shell.Begin();
+        IDisposable b = shell.Begin();
+        Assert.True(shell.IsBusy);
+        Assert.False(shell.RefreshCommand.CanExecute(null));
+
+        a.Dispose();
+        a.Dispose();
+        Assert.True(shell.IsBusy);
+
+        b.Dispose();
+        Assert.False(shell.IsBusy);
+        Assert.True(shell.RefreshCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task Selecting_a_section_sets_title_page_and_cancels_previous_activation()
+    {
+        var shell = new ShellViewModel(_service);
+        var slow = new ProbePage(shell, shell) { WaitForGate = true };
+        var fast = new ProbePage(shell, shell);
+        shell.RegisterSections(new[]
+        {
+            new NavSection("slow", "慢页", "s", slow),
+            new NavSection("fast", "快页", "f", fast),
+        });
+
+        Task first = shell.SelectSectionAsync("slow");
+        Assert.Same(slow, shell.CurrentPage);
+        Assert.Equal("慢页", shell.PageTitle);
+
+        await shell.SelectSectionAsync("fast");
+        Assert.Same(fast, shell.CurrentPage);
+
+        slow.Gate.SetResult();
+        await first;
+        Assert.True(slow.WasCanceled);
+        Assert.False(fast.WasCanceled);
+    }
+
+    [Fact]
+    public async Task Page_exception_during_activation_becomes_feedback()
+    {
+        var shell = new ShellViewModel(_service);
+        var boom = new ProbePage(shell, shell) { Throw = new InvalidOperationException("加载失败") };
+        shell.RegisterSections(new[] { new NavSection("boom", "t", "s", boom) });
+
+        await shell.SelectSectionAsync("boom");
+
+        Assert.Equal(FeedbackSeverity.Error, shell.FeedbackSeverity);
+        Assert.Equal("加载失败", shell.FeedbackMessage);
+    }
+
+    private sealed class ProbePage : PageViewModelBase
+    {
+        public ProbePage(Services.IFeedbackService feedback, Services.IBusyService busy) : base(feedback, busy) { }
+
+        public TaskCompletionSource Gate { get; } = new();
+        public bool WaitForGate { get; init; }
+        public bool WasCanceled { get; private set; }
+        public Exception? Throw { get; init; }
+
+        protected override async Task OnActivateAsync(CancellationToken cancellationToken)
+        {
+            if (Throw != null) throw Throw;
+            if (WaitForGate) await Gate.Task;
+            WasCanceled = cancellationToken.IsCancellationRequested;
+        }
+    }
+}

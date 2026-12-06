@@ -1,7 +1,8 @@
 <Page
     x:Class="SuzuSettings.Pages.MigrationPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ui="using:SuzuSettings.Views">
     <StackPanel Spacing="10">
         <InfoBar
             IsOpen="True"
@@ -19,20 +20,20 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBox x:Name="SourceBox" PlaceholderText="例如 C:\Users\你的用户名\AppData\Roaming\Rime" />
-                    <Button Grid.Column="1" Content="浏览…" Click="OnBrowseClicked" />
-                    <Button Grid.Column="2" Content="扫描预览" Style="{StaticResource AccentButtonStyle}" Click="OnPreviewClicked" />
+                    <TextBox Text="{x:Bind ViewModel.SourceDir, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="例如 C:\Users\你的用户名\AppData\Roaming\Rime" />
+                    <Button Grid.Column="1" Content="浏览…" Command="{x:Bind ViewModel.BrowseCommand}" />
+                    <Button Grid.Column="2" Content="扫描预览" Style="{StaticResource AccentButtonStyle}" Command="{x:Bind ViewModel.PreviewCommand}" />
                 </Grid>
             </StackPanel>
         </Border>
 
-        <Border x:Name="PreviewCard" Style="{StaticResource SettingsCardStyle}" Visibility="Collapsed">
+        <Border Style="{StaticResource SettingsCardStyle}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsPreviewVisible), Mode=OneWay}">
             <StackPanel Spacing="10">
                 <TextBlock Text="可导入用户词频快照预览" Style="{StaticResource CardTitleStyle}" />
-                <TextBlock x:Name="PreviewSummaryText" Style="{StaticResource CardDescriptionStyle}" />
-                <ToggleSwitch x:Name="OverwriteToggle" Header="同步目录中若已存在同名词频快照" OnContent="覆盖已有快照（失败自动回滚）" OffContent="保留已有快照并去重跳过" IsOn="False" />
+                <TextBlock Text="{x:Bind ViewModel.PreviewSummary, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" />
+                <ToggleSwitch IsOn="{x:Bind ViewModel.OverwriteExisting, Mode=TwoWay}" Header="同步目录中若已存在同名词频快照" OnContent="覆盖已有快照（失败自动回滚）" OffContent="保留已有快照并去重跳过" />
                 <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,4,0,0">
-                    <Button x:Name="ExecuteBtn" Content="开始迁移并合并词频" Style="{StaticResource AccentButtonStyle}" Click="OnExecuteClicked" />
+                    <Button Content="开始迁移并合并词频" Style="{StaticResource AccentButtonStyle}" IsEnabled="{x:Bind ViewModel.CanStartMigration, Mode=OneWay}" Command="{x:Bind ViewModel.ExecuteCommand}" />
                 </StackPanel>
             </StackPanel>
         </Border>

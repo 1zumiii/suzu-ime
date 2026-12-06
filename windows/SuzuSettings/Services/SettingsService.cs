@@ -1,94 +1,10 @@
+using System.Diagnostics;
 using System.Text.Json;
-using Microsoft.UI.Xaml.Controls;
+using SuzuSettings.Models;
 
 namespace SuzuSettings.Services;
 
-public sealed record ServerStatusInfo(
-    string InstanceId,
-    string Role,
-    bool CoreReady,
-    int DeployState,
-    int AiState,
-    string SharedDir,
-    string UserDir,
-    string ModelsDir,
-    string LogsDir)
-{
-    public string AiLabel => AiState switch
-    {
-        0 => "已关闭",
-        1 => "未安装模型",
-        2 => "加载模型中…",
-        3 => "运行正常",
-        4 => "已触发保护熔断（按纯 Rime 运行）",
-        5 => "系统繁忙，暂缓推理",
-        _ => $"状态 {AiState}",
-    };
-
-    public string DeployLabel => DeployState switch
-    {
-        0 => "空闲（已就绪）",
-        1 => "正在部署…",
-        2 => "上次部署失败（已回退上一版配置）",
-        _ => "未知",
-    };
-}
-
-public sealed record AppearanceSettings(
-    string Layout,
-    int FontSize,
-    int PageSize,
-    bool ShowComment,
-    string Theme);
-
-public sealed record SettingFieldMeta(
-    string Group,
-    string Path,
-    string Type,
-    double Min,
-    double Max,
-    double Step,
-    string Label,
-    string Help,
-    bool Safe);
-
-public sealed record ModelCatalogItem(
-    string Id,
-    string Title,
-    string File,
-    long SizeBytes,
-    bool Installed,
-    bool Active);
-
-public sealed record MigrationPreviewInfo(
-    int TotalFiles,
-    int ConflictFiles,
-    int LiveUserdbDirs,
-    bool NeedsSyncExport,
-    long TotalBytes);
-
-public sealed record MigrationExecuteResult(
-    bool Ok,
-    int CopiedFiles,
-    int SkippedFiles,
-    string? ErrorMessage);
-
-public sealed record SaveResult(
-    bool Ok,
-    string? ErrorMessage,
-    Dictionary<string, string> FieldErrors);
-
-public interface IPageHost
-{
-    SettingsService Service { get; }
-    IntPtr WindowHandle { get; }
-    ServerStatusInfo? CurrentStatus { get; }
-    void SetBusy(bool busy);
-    void ShowFeedback(InfoBarSeverity severity, string title, string message);
-    Task RefreshStatusAsync();
-}
-
-public sealed class SettingsService
+public sealed class SettingsService : ISettingsService
 {
     private readonly string? _pipeName;
 
@@ -182,7 +98,7 @@ public sealed class SettingsService
                     values[prop.Name] = prop.Value.Clone();
                 }
             }
-            catch { }
+            catch (Exception ex) { Trace.TraceWarning("settings.read 响应解析失败：" + ex.Message); }
         }
 
         if (descReply.Status != ControlStatus.Ok || descReply.ActionStatus != 0 || string.IsNullOrEmpty(descReply.ResultJson))
@@ -213,7 +129,7 @@ public sealed class SettingsService
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { Trace.TraceWarning("settings.describe 响应解析失败：" + ex.Message); }
 
         return (fields, values);
     }
@@ -242,7 +158,7 @@ public sealed class SettingsService
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { Trace.TraceWarning("settings.write 错误明细解析失败：" + ex.Message); }
         }
         return new SaveResult(false, reply.ErrorDetail ?? reply.Status.ToString(), fieldErrors);
     }
@@ -364,7 +280,7 @@ public sealed class SettingsService
                     SkippedFiles: doc.RootElement.GetProperty("skipped_files").GetInt32(),
                     ErrorMessage: null);
             }
-            catch { }
+            catch (Exception ex) { Trace.TraceWarning("migration.execute 响应解析失败：" + ex.Message); }
         }
         return new MigrationExecuteResult(false, 0, 0, reply.ResultJson ?? reply.Status.ToString());
     }

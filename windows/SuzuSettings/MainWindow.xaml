@@ -2,6 +2,7 @@
     x:Class="SuzuSettings.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ui="using:SuzuSettings.Views"
     Title="Suzu 输入法设置">
     <Grid>
         <Grid.RowDefinitions>
@@ -27,7 +28,7 @@
                 CornerRadius="10"
                 VerticalAlignment="Center"
                 Background="{ThemeResource SubtleFillColorSecondaryBrush}">
-                <TextBlock x:Name="ConnectionBadgeText" Text="连接服务中…" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock Text="{x:Bind ViewModel.ConnectionBadge, Mode=OneWay}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </Border>
         </Grid>
 
@@ -87,25 +88,28 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Spacing="4">
                             <TextBlock
-                                x:Name="PageTitleText"
-                                Text="外观"
+                                Text="{x:Bind ViewModel.PageTitle, Mode=OneWay}"
                                 FontSize="26"
                                 FontWeight="SemiBold"
                                 AutomationProperties.HeadingLevel="Level1" />
                             <TextBlock
-                                x:Name="PageSubtitleText"
-                                Text="调整候选栏的排版方向、字号与显示密度。"
+                                Text="{x:Bind ViewModel.PageSubtitle, Mode=OneWay}"
                                 FontSize="13"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                 TextWrapping="Wrap" />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <ProgressRing x:Name="BusyRing" Width="22" Height="22" IsActive="False" Visibility="Collapsed" />
-                            <Button x:Name="RefreshBtn" Content="刷新" Click="OnRefreshClicked" ToolTipService.ToolTip="重新从 SuzuServer 同步状态与配置" />
+                            <ProgressRing Width="22" Height="22" IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsBusy), Mode=OneWay}" />
+                            <Button Content="刷新" Command="{x:Bind ViewModel.RefreshCommand}" ToolTipService.ToolTip="重新从 SuzuServer 同步状态与配置" />
                         </StackPanel>
                     </Grid>
 
-                    <InfoBar x:Name="FeedbackBar" IsOpen="False" IsClosable="True" Severity="Informational" />
+                    <InfoBar
+                        IsOpen="{x:Bind ViewModel.IsFeedbackOpen, Mode=TwoWay}"
+                        IsClosable="True"
+                        Severity="{x:Bind ui:UiConverters.ToInfoBarSeverity(ViewModel.FeedbackSeverity), Mode=OneWay}"
+                        Title="{x:Bind ViewModel.FeedbackTitle, Mode=OneWay}"
+                        Message="{x:Bind ViewModel.FeedbackMessage, Mode=OneWay}" />
 
                     <Frame x:Name="ContentFrame" />
                 </StackPanel>

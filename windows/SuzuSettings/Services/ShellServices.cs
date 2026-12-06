@@ -1,0 +1,35 @@
+using SuzuSettings.Models;
+
+namespace SuzuSettings.Services;
+
+/// <summary>向窗口壳层的反馈条投递消息。</summary>
+public interface IFeedbackService
+{
+    void Show(FeedbackSeverity severity, string title, string message);
+}
+
+/// <summary>窗口忙碌状态。每次 <see cref="Begin"/> 计一次引用，释放返回值时减一，计数归零才算空闲。</summary>
+public interface IBusyService
+{
+    IDisposable Begin();
+}
+
+/// <summary>最近一次从 SuzuServer 取得的状态快照。</summary>
+public interface IStatusSource
+{
+    ServerStatusInfo? CurrentStatus { get; }
+    Task RefreshStatusAsync();
+}
+
+/// <summary>需要窗口句柄的系统选择器，由壳层提供。取消选择时返回 null。</summary>
+public interface IPickerService
+{
+    Task<string?> PickModelFileAsync();
+    Task<string?> PickFolderAsync();
+}
+
+/// <summary>在资源管理器中打开目录；目录不存在时返回 false。</summary>
+public interface IFolderLauncher
+{
+    bool TryOpenFolder(string? path);
+}
