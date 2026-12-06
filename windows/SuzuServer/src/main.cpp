@@ -944,6 +944,10 @@ int RunServerMain(int argc, wchar_t** argv) {
 }
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+  // Enable PerMonitorV2 DPI awareness so tray icon metrics (SM_CXSMICON) match
+  // the real taskbar DPI (e.g. 24px/32px on 150%/200% displays) instead of 16px.
+  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
   int argc = 0;
   wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   if (argv == nullptr) {
