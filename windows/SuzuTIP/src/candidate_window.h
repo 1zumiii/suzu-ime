@@ -26,6 +26,9 @@ class CandidateWindow {
   void Hide();
   void Destroy();
 
+  static void SetModuleInstance(HINSTANCE instance) noexcept;
+  static void UnregisterWindowClass() noexcept;
+
   static LRESULT CALLBACK WndProc(HWND hwnd,
                                   UINT msg,
                                   WPARAM wparam,

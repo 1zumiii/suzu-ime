@@ -94,6 +94,7 @@ void ControlDispatcher::DispatchOffQueue(const std::string& action,
       out_status = SUZU_E_NOT_IMPLEMENTED;
       return;
     }
+    std::lock_guard<std::mutex> write_lock(write_io_mu_);
     const std::string model_id = GetStringField(kv, "model_id");
     const std::string staged_model = GetStringField(kv, "staged_model_path");
     const std::string staged_vocab = GetStringField(kv, "staged_vocab_path");
@@ -134,6 +135,7 @@ void ControlDispatcher::DispatchOffQueue(const std::string& action,
       out_status = SUZU_E_NOT_IMPLEMENTED;
       return;
     }
+    std::lock_guard<std::mutex> write_lock(write_io_mu_);
     const std::string src_dir = GetStringField(kv, "source_dir");
     char* j = nullptr;
     out_status = static_cast<uint32_t>(api->migration_execute_json(

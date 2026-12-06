@@ -83,8 +83,8 @@
         Return="ignore" />
 
     <InstallExecuteSequence>
-      <Custom Action="RegisterTipX64" After="InstallFiles" Condition="NOT Installed" />
-      <Custom Action="RegisterTipX86" After="RegisterTipX64" Condition="NOT Installed" />
+      <Custom Action="RegisterTipX64" After="InstallFiles" Condition="NOT REMOVE" />
+      <Custom Action="RegisterTipX86" After="RegisterTipX64" Condition="NOT REMOVE" />
       <Custom Action="UnregisterTipX86" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
       <Custom Action="UnregisterTipX64" After="UnregisterTipX86" Condition="REMOVE=&quot;ALL&quot;" />
     </InstallExecuteSequence>

@@ -401,10 +401,11 @@ end
       if ($LASTEXITCODE -ne 0) { throw "x86 desktop-input E2E failed with $LASTEXITCODE" }
 
       if ($testSettingsExe) {
-        # 9a. Unicode path serialized via C# System.Text.Json (\uXXXX escaping) + userdb.txt only
+        # 9a. Unicode path serialized via C# System.Text.Json (\uXXXX escaping) + multi-machine userdb.txt only
         $unicodeWeasel = Join-Path $WorkDir "中文 用户\mock_weasel"
-        New-Item -ItemType Directory -Force -Path (Join-Path $unicodeWeasel "sync\pc01"), (Join-Path $unicodeWeasel "rime_ice.userdb") | Out-Null
-        Set-Content -Path (Join-Path $unicodeWeasel "sync\pc01\rime_ice.userdb.txt") -Value "# Rime user dictionary`n你好`tnihao`tc=5 d=1 t=1" -Encoding utf8
+        New-Item -ItemType Directory -Force -Path (Join-Path $unicodeWeasel "sync\pc01"), (Join-Path $unicodeWeasel "sync\pc02"), (Join-Path $unicodeWeasel "rime_ice.userdb") | Out-Null
+        Set-Content -Path (Join-Path $unicodeWeasel "sync\pc01\rime_ice.userdb.txt") -Value "# Rime user dictionary pc01`n你好`tnihao`tc=5 d=1 t=1" -Encoding utf8
+        Set-Content -Path (Join-Path $unicodeWeasel "sync\pc02\rime_ice.userdb.txt") -Value "# Rime user dictionary pc02`n世界`tshijie`tc=3 d=1 t=1" -Encoding utf8
         Set-Content -Path (Join-Path $unicodeWeasel "rime_ice.userdb\000001.ldb") -Value "live-leveldb" -Encoding utf8
         Set-Content -Path (Join-Path $unicodeWeasel "default.custom.yaml") -Value "patch: {}" -Encoding utf8
         Set-Content -Path (Join-Path $unicodeWeasel "weasel.custom.yaml") -Value "patch: {}" -Encoding utf8
@@ -415,7 +416,7 @@ end
         $null = $p2.Handle; $p2.WaitForExit(10000) | Out-Null; $p2.Refresh()
         if ($p2.ExitCode -ne 0) { throw "Unicode migration.preview failed: $(Get-Content $migPrevOut -Raw)" }
         $prevText = Get-Content $migPrevOut -Raw
-        if ($prevText -notmatch '"custom_config_files":0' -or $prevText -notmatch '"total_files":1') {
+        if ($prevText -notmatch '"custom_config_files":0' -or $prevText -notmatch '"total_files":2') {
           throw "Unexpected migration.preview output: $prevText"
         }
 
@@ -424,15 +425,31 @@ end
         $null = $p3.Handle; $p3.WaitForExit(10000) | Out-Null; $p3.Refresh()
         if ($p3.ExitCode -ne 0) { throw "Unicode migration.execute failed: $(Get-Content $migExecOut -Raw)" }
 
-        if (-not (Test-Path (Join-Path $e2eData "rime\sync\weasel_import\rime_ice.userdb.txt"))) {
-          throw "Migration did not copy *.userdb.txt to sync/weasel_import!"
+        if (-not (Test-Path (Join-Path $e2eData "rime\sync\weasel_import_pc01\rime_ice.userdb.txt")) -or
+            -not (Test-Path (Join-Path $e2eData "rime\sync\weasel_import_pc02\rime_ice.userdb.txt"))) {
+          throw "Migration did not preserve multi-machine *.userdb.txt snapshots under sync/weasel_import_<id>!"
         }
         if ((Test-Path (Join-Path $e2eData "rime\default.custom.yaml")) -or (Test-Path (Join-Path $e2eData "rime\rime_ice.userdb"))) {
           throw "Migration MUST NOT copy *.custom.yaml or live *.userdb directories!"
         }
         $afterHash = (Get-FileHash (Join-Path $unicodeWeasel "sync\pc01\rime_ice.userdb.txt") -Algorithm SHA256).Hash
         if ($afterHash -ne $origHash) { throw "Migration altered source Weasel file!" }
-        Write-Host "   Unicode C# JSON migration E2E passed (userdb.txt only, custom_config=0, source untouched)."
+        Write-Host "   Unicode C# JSON multi-machine migration E2E passed (userdb.txt only, custom_config=0, source untouched)."
+
+        # Wait for Rime's background sync_user_data maintenance window triggered by 9a to finish
+        # before starting 9b, avoiding false cands=0 failures during maintenance.
+        $statusPollOut = Join-Path $WorkDir "status_poll.txt"
+        $pollSw = [System.Diagnostics.Stopwatch]::StartNew()
+        while ($pollSw.ElapsedMilliseconds -lt 5000) {
+          $sp = Start-Process -FilePath $testSettingsExe -ArgumentList @("--invoke-control", $ctlPipeE2E, "status.get", "--result-file", "`"$statusPollOut`"") -PassThru
+          $null = $sp.Handle; $sp.WaitForExit(5000) | Out-Null; $sp.Refresh()
+          if ($sp.ExitCode -eq 0 -and (Test-Path $statusPollOut)) {
+            $stRaw = Get-Content $statusPollOut -Raw
+            if ($stRaw -match '"deploy_state":0') { break }
+          }
+          Start-Sleep -Milliseconds 100
+        }
+        Start-Sleep -Milliseconds 600
 
         # 9b. Concurrency test: keystroke E2E stays responsive while large migration runs off-queue
         $bigWeasel = Join-Path $WorkDir "中文 用户\big_weasel"

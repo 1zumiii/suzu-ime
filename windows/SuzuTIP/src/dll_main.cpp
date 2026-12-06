@@ -10,6 +10,7 @@
 
 #include <suzu/win/transport/pipe_client.h>
 
+#include "candidate_window.h"
 #include "guids.h"
 #include "text_service.h"
 
@@ -237,10 +238,13 @@ long DllRefCount() noexcept {
 
 }  // namespace suzu::win::tip
 
-BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID /*reserved*/) {
+BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
   if (reason == DLL_PROCESS_ATTACH) {
     suzu::win::tip::g_dll_instance = instance;
+    suzu::win::tip::CandidateWindow::SetModuleInstance(instance);
     DisableThreadLibraryCalls(instance);
+  } else if (reason == DLL_PROCESS_DETACH && reserved == nullptr) {
+    suzu::win::tip::CandidateWindow::UnregisterWindowClass();
   }
   return TRUE;
 }

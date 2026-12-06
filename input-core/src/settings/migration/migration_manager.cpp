@@ -55,6 +55,20 @@ struct ScanResult {
     uint32_t skipped_configs = 0;
 };
 
+std::string sanitize_source_id(const std::string & raw) {
+    std::string out;
+    out.reserve(raw.size());
+    for (unsigned char c : raw) {
+        if (std::isalnum(c) || c == '-' || c == '_') {
+            out.push_back(static_cast<char>(c));
+        } else {
+            out.push_back('_');
+        }
+    }
+    if (out.empty() || out == "." || out == "..") return "root";
+    return out;
+}
+
 void collect_userdb_txt(const fs::path & src_root,
                         const fs::path & dst_user,
                         ScanResult * out) {
@@ -65,17 +79,19 @@ void collect_userdb_txt(const fs::path & src_root,
     std::error_code ec;
     if (!fs::is_directory(src_root, ec)) return;
 
-    const fs::path sync_import_dir = dst_user / "sync" / "weasel_import";
-    std::set<std::string> seen_target_names;
+    std::set<std::string> seen_target_keys;
 
-    auto add_txt_if_matched = [&](const fs::path & file_path) {
+    auto add_txt_if_matched = [&](const fs::path & file_path, const std::string & source_id) {
         const std::string fname = path_to_utf8(file_path.filename());
         const std::string lower = to_lower_ascii(fname);
         if (!ends_with(lower, ".userdb.txt")) return;
-        if (!seen_target_names.insert(lower).second) return;
+        const std::string safe_id = sanitize_source_id(source_id);
+        const std::string dedup_key = safe_id + "/" + lower;
+        if (!seen_target_keys.insert(dedup_key).second) return;
 
         const fs::path rel = fs::relative(file_path, src_root, ec);
-        const fs::path target = sync_import_dir / file_path.filename();
+        const fs::path target_dir = dst_user / "sync" / ("weasel_import_" + safe_id);
+        const fs::path target = target_dir / file_path.filename();
         MigrationItem item;
         item.source_abs = file_path;
         item.target_abs = target;
@@ -85,14 +101,21 @@ void collect_userdb_txt(const fs::path & src_root,
         out->items.push_back(std::move(item));
     };
 
-    // 1. 优先扫描 sync/<installation_id>/*.userdb.txt（小狼毫/鼠须管默认同步导出位置）
+    // 1. 优先扫描 sync/<installation_id>/*.userdb.txt（多台机器分别保留，不丢词频）
     const fs::path sync_root = src_root / "sync";
     if (fs::is_directory(sync_root, ec)) {
         for (const auto & sub : fs::recursive_directory_iterator(sync_root, ec)) {
             if (ec) break;
-            if (sub.is_regular_file(ec)) {
-                add_txt_if_matched(sub.path());
+            if (!sub.is_regular_file(ec)) continue;
+            const fs::path rel_sync = fs::relative(sub.path(), sync_root, ec);
+            std::string src_id = "root";
+            if (!ec && rel_sync.has_parent_path()) {
+                auto it = rel_sync.begin();
+                if (it != rel_sync.end()) {
+                    src_id = path_to_utf8(*it);
+                }
             }
+            add_txt_if_matched(sub.path(), src_id);
         }
     }
 
@@ -112,7 +135,7 @@ void collect_userdb_txt(const fs::path & src_root,
         if (!entry.is_regular_file(ec)) continue;
 
         if (ends_with(lower, ".userdb.txt")) {
-            add_txt_if_matched(entry.path());
+            add_txt_if_matched(entry.path(), "root");
         } else if (ends_with(lower, ".custom.yaml") || lower == "installation.yaml") {
             ++out->skipped_configs;
         }
@@ -338,7 +361,7 @@ SuzuStatus execute_json(const std::string & source_dir,
         << ",\"skipped_files\":" << skipped_count
         << ",\"custom_config_files\":0"
         << ",\"copied_bytes\":" << copied_bytes
-        << ",\"sync_dir\":" << json::quote(path_to_utf8(dst_user / "sync" / "weasel_import"))
+        << ",\"sync_dir\":" << json::quote(path_to_utf8(dst_user / "sync"))
         << ",\"source_untouched\":true"
         << "}";
     *out_result_json = oss.str();

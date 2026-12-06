@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <mutex>
 #include <string>
 
 #include "core_bridge.h"
@@ -47,6 +48,7 @@ class ControlDispatcher {
  private:
   CoreBridge& bridge_;
   const ControlContext& ctx_;
+  mutable std::mutex write_io_mu_;
 };
 
 }  // namespace suzu::win::server

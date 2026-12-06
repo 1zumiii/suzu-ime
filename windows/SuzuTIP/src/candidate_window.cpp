@@ -1,6 +1,7 @@
 #include "candidate_window.h"
 
 #include <algorithm>
+#include <mutex>
 #include <string>
 
 #include <suzu/win/transport/pipe_endpoint.h>
@@ -14,21 +15,52 @@ constexpr int kPaddingX = 10;
 constexpr int kPaddingY = 8;
 constexpr int kItemGap = 12;
 
+std::mutex g_wnd_class_mu;
+HINSTANCE g_module_instance = nullptr;
+ATOM g_wnd_class_atom = 0;
+
+HINSTANCE ResolveModuleInstance() noexcept {
+  return g_module_instance != nullptr ? g_module_instance
+                                      : GetModuleHandleW(nullptr);
+}
+
 bool EnsureWindowClassRegistered() {
-  static bool registered = []() {
-    WNDCLASSEXW wc{};
-    wc.cbSize = sizeof(wc);
-    wc.style = CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW;
-    wc.lpfnWndProc = &CandidateWindow::WndProc;
-    wc.hInstance = GetModuleHandleW(nullptr);
-    wc.hCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
-    wc.lpszClassName = kCandidateWndClass;
-    return RegisterClassExW(&wc) != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
-  }();
-  return registered;
+  std::lock_guard<std::mutex> lock(g_wnd_class_mu);
+  if (g_wnd_class_atom != 0) {
+    return true;
+  }
+  HINSTANCE hinst = ResolveModuleInstance();
+  WNDCLASSEXW wc{};
+  wc.cbSize = sizeof(wc);
+  wc.style = CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW;
+  wc.lpfnWndProc = &CandidateWindow::WndProc;
+  wc.hInstance = hinst;
+  wc.hCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+  wc.lpszClassName = kCandidateWndClass;
+  ATOM atom = RegisterClassExW(&wc);
+  if (atom == 0 && GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
+    // Re-register cleanly in case a stale class remained on this HINSTANCE.
+    UnregisterClassW(kCandidateWndClass, hinst);
+    atom = RegisterClassExW(&wc);
+  }
+  g_wnd_class_atom = atom;
+  return g_wnd_class_atom != 0;
 }
 
 }  // namespace
+
+void CandidateWindow::SetModuleInstance(HINSTANCE instance) noexcept {
+  std::lock_guard<std::mutex> lock(g_wnd_class_mu);
+  g_module_instance = instance;
+}
+
+void CandidateWindow::UnregisterWindowClass() noexcept {
+  std::lock_guard<std::mutex> lock(g_wnd_class_mu);
+  if (g_wnd_class_atom != 0) {
+    UnregisterClassW(kCandidateWndClass, ResolveModuleInstance());
+    g_wnd_class_atom = 0;
+  }
+}
 
 CandidateWindow::~CandidateWindow() { Destroy(); }
 
@@ -42,7 +74,7 @@ bool CandidateWindow::EnsureCreated() {
   hwnd_ = CreateWindowExW(
       WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
       kCandidateWndClass, L"", WS_POPUP, 0, 0, 200, 48, nullptr, nullptr,
-      GetModuleHandleW(nullptr), this);
+      ResolveModuleInstance(), this);
   if (hwnd_ == nullptr) {
     return false;
   }

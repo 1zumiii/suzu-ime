@@ -102,7 +102,7 @@ public sealed partial class MigrationViewModel : PageViewModelBase
                 Feedback.Show(
                     FeedbackSeverity.Success,
                     "迁移已完成并触发词频合并",
-                    $"已安全复制 {res.CopiedFiles} 个快照文件，去重跳过 {res.SkippedFiles} 个文件，Rime 正在后台合并词频。原小狼毫目录未做任何改动。");
+                    $"已安全复制 {res.CopiedFiles} 个快照文件，去重跳过 {res.SkippedFiles} 个文件。Rime 正在后台合并词频，接下来约 1 秒内可能短暂没有候选，原小狼毫目录未做任何改动。");
             }
             else
             {
