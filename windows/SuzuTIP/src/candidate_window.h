@@ -38,6 +38,9 @@ class CandidateWindow {
   void Update(const protocol::SnapshotResponse& snapshot,
               const RECT& anchor_rect,
               bool has_anchor = true);
+  void ShowModeToast(bool ascii_mode,
+                     const RECT& anchor_rect,
+                     bool has_anchor = true);
   void Reposition(const RECT& anchor_rect);
   void Hide();
   void Destroy();
@@ -51,7 +54,14 @@ class CandidateWindow {
                                   LPARAM lparam);
 
  private:
-  enum class Role { kPreedit, kBadge, kCandidate, kComment };
+  enum class Role { kPreedit, kBadge, kCandidate, kComment, kToast };
+  enum class ThemeMode { kSystem, kLight, kDark };
+  struct AppearanceConfig {
+    bool vertical = false;
+    float font_size = 16.0f;
+    bool show_comment = true;
+    ThemeMode theme = ThemeMode::kSystem;
+  };
   struct Run {
     IDWriteTextLayout* layout = nullptr;
     float x = 0;
@@ -62,6 +72,7 @@ class CandidateWindow {
 
   bool EnsureCreated();
   bool EnsureTextFormat(UINT dpi);
+  void ReloadAppearanceIfNeeded();
   void ReleaseRuns();
   IDWriteTextLayout* MakeLayout(const std::wstring& text,
                                 float& width,
@@ -75,7 +86,12 @@ class CandidateWindow {
   ID2D1DCRenderTarget* rt_ = nullptr;
   IDWriteTextFormat* format_ = nullptr;
   UINT format_dpi_ = 0;
+  float format_font_size_ = 0.0f;
   float scale_ = 1.0f;
+  AppearanceConfig appearance_{};
+  FILETIME appearance_mtime_{};
+  bool appearance_loaded_ = false;
+  ULONGLONG last_appearance_check_ms_ = 0;
   std::vector<Run> runs_;
   // Highlight rectangle of the selected candidate, in pixels.
   float hl_left_ = 0, hl_top_ = 0, hl_right_ = 0, hl_bottom_ = 0;
@@ -83,6 +99,7 @@ class CandidateWindow {
   int width_ = 0;
   int height_ = 0;
   bool pending_show_ = false;
+  bool toast_mode_ = false;
 };
 
 }  // namespace suzu::win::tip

@@ -61,6 +61,7 @@ public partial class App : Application
         ISettingsService service = new SettingsService(Program.CustomControlPipe);
         var shell = new ShellViewModel(service);
         var launcher = new ExplorerFolderLauncher();
+        var downloader = new ModelDownloadService();
 
         shell.RegisterSections(new[]
         {
@@ -82,8 +83,8 @@ public partial class App : Application
             new NavSection(
                 "models",
                 "模型管理",
-                "管理本地量化排序模型与词表，安装前自动校验 SHA-256。",
-                new ModelsViewModel(service, shell, shell, pickers)),
+                "在线下载或本地导入 AI 排序模型与万象语法模型，安装前自动校验完整性。",
+                new ModelsViewModel(service, shell, shell, pickers, shell, downloader)),
             new NavSection(
                 "migration",
                 "从小狼毫迁移",

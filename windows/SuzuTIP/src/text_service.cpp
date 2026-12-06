@@ -615,10 +615,25 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext* context,
                                 release)) {
       return S_OK;
     }
+    const bool prev_ascii = key_flow_.ascii_mode();
     key_flow_.OnSnapshot(release.composing, release.ascii_mode);
     if (release.handled || !release.commit_text.empty() ||
         composition_ != nullptr) {
       ApplySnapshot(context, release);
+    }
+    if (!release.composing && release.ascii_mode != prev_ascii &&
+        host_caps_.can_show_floating_window && !focus_secure_) {
+      RECT anchor{};
+      bool has_anchor = false;
+      if (has_valid_anchor_) {
+        anchor = last_valid_anchor_rect_;
+        has_anchor = true;
+      } else if (FallbackCaretRect(anchor)) {
+        last_valid_anchor_rect_ = anchor;
+        has_valid_anchor_ = true;
+        has_anchor = true;
+      }
+      candidate_window_.ShowModeToast(release.ascii_mode, anchor, has_anchor);
     }
     *eaten = release.handled ? TRUE : FALSE;
     if (!release.commit_text.empty()) {

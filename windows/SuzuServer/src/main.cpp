@@ -545,7 +545,7 @@ void HandleConnection(PipeConnection& conn,
 
 }  // namespace
 
-int wmain(int argc, wchar_t** argv) {
+int RunServerMain(int argc, wchar_t** argv) {
   std::wstring input_pipe_name;
   std::wstring control_pipe_name;
   std::wstring mutex_name;
@@ -633,6 +633,20 @@ int wmain(int argc, wchar_t** argv) {
     std::fprintf(stderr, "[suzu_server] stage=startup status=datadir_failed\n");
     std::fflush(stderr);
     return 1;
+  }
+
+  // In GUI subsystem desktop sessions (when stderr is not redirected to a pipe
+  // or file by tests), send server logs to %LOCALAPPDATA%\Suzu\logs\suzu_server.log.
+  {
+    HANDLE h_err = GetStdHandle(STD_ERROR_HANDLE);
+    const DWORD err_type = (h_err != nullptr && h_err != INVALID_HANDLE_VALUE)
+                               ? GetFileType(h_err)
+                               : FILE_TYPE_UNKNOWN;
+    if (err_type != FILE_TYPE_DISK && err_type != FILE_TYPE_PIPE) {
+      const std::wstring log_file = dirs.logs + L"\\suzu_server.log";
+      FILE* fp = nullptr;
+      (void)_wfreopen_s(&fp, log_file.c_str(), L"a", stderr);
+    }
   }
 
   WriterLock writer_lock;
@@ -852,4 +866,15 @@ int wmain(int argc, wchar_t** argv) {
                TransportStatusName(control_status).data());
   std::fflush(stderr);
   return ok ? 0 : 1;
+}
+
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+  int argc = 0;
+  wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+  if (argv == nullptr) {
+    return 1;
+  }
+  const int rc = RunServerMain(argc, argv);
+  LocalFree(argv);
+  return rc;
 }

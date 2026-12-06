@@ -18,6 +18,16 @@ public sealed class WindowPickerService : IPickerService
         return picked?.Path;
     }
 
+    public async Task<string?> PickGrammarFileAsync()
+    {
+        var picker = new FileOpenPicker();
+        InitializeWithWindow.Initialize(picker, WindowHandle);
+        picker.FileTypeFilter.Add(".gram");
+        picker.FileTypeFilter.Add("*");
+        var picked = await picker.PickSingleFileAsync();
+        return picked?.Path;
+    }
+
     public async Task<string?> PickFolderAsync()
     {
         var picker = new FolderPicker();

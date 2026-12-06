@@ -133,6 +133,7 @@ if ($RimeConfigDir -and $DictPackDir) {
         $outLines.Add('  - suzu_pack:/patch?')
         $outLines.Add('  - rime_ice.custom:/patch?')
         $outLines.Add('  - suzu_settings:/patch?')
+        $outLines.Add('  - suzu_appearance:/patch?')
         $outLines.Add('  - suzu_grammar:/patch?')
         $inPatch = $true
         $replaced = $true
@@ -151,6 +152,7 @@ if ($RimeConfigDir -and $DictPackDir) {
       $outLines.Add('  - suzu_pack:/patch?')
       $outLines.Add('  - rime_ice.custom:/patch?')
       $outLines.Add('  - suzu_settings:/patch?')
+      $outLines.Add('  - suzu_appearance:/patch?')
       $outLines.Add('  - suzu_grammar:/patch?')
     }
     $outLines | Set-Content -Path $schemaPath -Encoding UTF8

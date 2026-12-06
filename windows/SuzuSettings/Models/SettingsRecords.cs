@@ -24,7 +24,16 @@ public sealed record ModelCatalogItem(
     string File,
     long SizeBytes,
     bool Installed,
-    bool Active);
+    bool Active,
+    string Repo = "",
+    string Revision = "",
+    long VocabSizeBytes = 0,
+    bool VocabInstalled = false);
+
+public sealed record GrammarStatusInfo(
+    bool Installed,
+    long SizeBytes,
+    string FilePath);
 
 public sealed record MigrationPreviewInfo(
     int TotalFiles,

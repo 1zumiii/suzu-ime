@@ -30,7 +30,7 @@ public class AppearanceViewModelTests
     public void Preview_follows_layout_font_and_comment_switch()
     {
         AppearanceViewModel vm = Create();
-        Assert.Equal("AI 首选", vm.PreviewCandidates[0].Comment);
+        Assert.Equal("◇", vm.PreviewCandidates[0].Comment);
         Assert.True(vm.PreviewCandidates[0].IsFirst);
 
         vm.ShowComment = false;
@@ -38,8 +38,8 @@ public class AppearanceViewModelTests
 
         vm.FontSize = 20;
         Assert.Equal(20, vm.PreviewCandidates[0].WordFontSize);
-        Assert.Equal(18, vm.PreviewCandidates[0].IndexFontSize);
-        Assert.Equal(16, vm.PreviewCandidates[0].CommentFontSize);
+        Assert.Equal(20, vm.PreviewCandidates[0].IndexFontSize);
+        Assert.Equal(20, vm.PreviewCandidates[0].CommentFontSize);
         Assert.Equal("20 pt", vm.FontSizeText);
 
         vm.LayoutIndex = 1;
@@ -489,5 +489,56 @@ public class ShellViewModelTests
             if (WaitForGate) await Gate.Task;
             WasCanceled = cancellationToken.IsCancellationRequested;
         }
+    }
+}
+
+public class ModelsViewModelTests
+{
+    private readonly FakeSettingsService _service = new();
+    private readonly RecordingFeedback _feedback = new();
+    private readonly CountingBusy _busy = new();
+    private readonly FakePickers _pickers = new();
+    private readonly FakeStatusSource _status = new() { CurrentStatus = FakeSettingsService.Info("writer") };
+    private readonly FakeModelDownloadService _downloader = new();
+
+    private ModelsViewModel Create() => new(_service, _feedback, _busy, _pickers, _status, _downloader);
+
+    [Fact]
+    public async Task Online_model_download_installs_and_reports_success()
+    {
+        _service.Models = new List<ModelCatalogItem>
+        {
+            new("PG200", "Suzu-UER6-PG200", "suzu-uer6-pg200.q8_0.gguf", 52_811_488, false, false,
+                Repo: "IzumiThe3rd/Suzu-UER6-PG200", Revision: "92cf37828600d7254b4cf91124edd8a1a5e5c4d8", VocabSizeBytes: 20573),
+        };
+        ModelsViewModel vm = Create();
+        await vm.ActivateAsync(CancellationToken.None);
+
+        Assert.Single(vm.Items);
+        Assert.True(vm.Items[0].CanDownload);
+
+        await vm.Items[0].DownloadCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, _downloader.DownloadModelCalls);
+        Assert.Equal(FeedbackSeverity.Success, _feedback.Last.Severity);
+        Assert.Contains("下载并安装成功", _feedback.Last.Title);
+    }
+
+    [Fact]
+    public async Task Grammar_download_and_import_update_status()
+    {
+        ModelsViewModel vm = Create();
+        await vm.ActivateAsync(CancellationToken.None);
+        Assert.False(vm.GrammarInstalled);
+
+        await vm.DownloadGrammarCommand.ExecuteAsync(null);
+        Assert.Equal(1, _downloader.DownloadGrammarCalls);
+        Assert.True(vm.GrammarInstalled);
+        Assert.Equal("已安装", vm.GrammarStatusText);
+
+        _pickers.GrammarFile = "C:\\tmp\\wanxiang-lts-zh-hans.gram";
+        await vm.ImportGrammarCommand.ExecuteAsync(null);
+        Assert.Equal(1, _downloader.ImportGrammarCalls);
+        Assert.Equal(FeedbackSeverity.Success, _feedback.Last.Severity);
     }
 }

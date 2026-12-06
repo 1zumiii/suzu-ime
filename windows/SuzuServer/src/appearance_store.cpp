@@ -125,6 +125,26 @@ uint32_t WriteAppearanceJson(const std::string& user_dir_utf8,
     out_result_json = "{\"error\":\"原子替换外观配置文件失败\"}";
     return SUZU_E_IO;
   }
+
+  // Also write suzu_appearance.yaml so Rime applies menu/page_size on deploy.
+  std::filesystem::path yaml_p =
+      std::filesystem::u8path(user_dir_utf8) / "suzu_appearance.yaml";
+  std::filesystem::path yaml_tmp = yaml_p;
+  yaml_tmp += ".tmp";
+  {
+    std::ofstream y_out(yaml_tmp, std::ios::binary | std::ios::trunc);
+    if (y_out) {
+      y_out << "patch:\n  menu/page_size: " << page_size << "\n";
+    }
+  }
+  std::error_code y_ec;
+  std::filesystem::rename(yaml_tmp, yaml_p, y_ec);
+  if (y_ec) {
+    std::filesystem::remove(yaml_p, y_ec);
+    y_ec.clear();
+    std::filesystem::rename(yaml_tmp, yaml_p, y_ec);
+  }
+
   out_result_json = "{\"saved\":true}";
   return SUZU_OK;
 }

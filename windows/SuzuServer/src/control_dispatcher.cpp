@@ -219,7 +219,30 @@ void ControlDispatcher::DispatchOnQueue(const std::string& action,
       out_result_json = "{\"error\":\"当前会话为只读实例，无法写入外观设置\"}";
       return;
     }
+    const std::string prev_json = ReadAppearanceJson(ctx_.user_dir_utf8);
     out_status = WriteAppearanceJson(ctx_.user_dir_utf8, payload_json, out_result_json);
+    if (out_status == SUZU_OK && core != nullptr && api != nullptr &&
+        api->deploy != nullptr) {
+      JsonKV prev_kv, next_kv;
+      std::string err1, err2;
+      int prev_ps = 5, next_ps = 5;
+      if (suzu::input::json::parse_flat_object(prev_json, &prev_kv, &err1)) {
+        if (const auto* v = FindField(prev_kv, "page_size");
+            v && v->kind == suzu::input::json::Value::Number) {
+          prev_ps = static_cast<int>(v->num);
+        }
+      }
+      const std::string next_json = ReadAppearanceJson(ctx_.user_dir_utf8);
+      if (suzu::input::json::parse_flat_object(next_json, &next_kv, &err2)) {
+        if (const auto* v = FindField(next_kv, "page_size");
+            v && v->kind == suzu::input::json::Value::Number) {
+          next_ps = static_cast<int>(v->num);
+        }
+      }
+      if (next_ps != prev_ps) {
+        (void)api->deploy(core, false);
+      }
+    }
     return;
   }
 

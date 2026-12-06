@@ -13,7 +13,8 @@ public sealed record PreviewCandidate(
     bool IsFirst,
     double IndexFontSize,
     double WordFontSize,
-    double CommentFontSize)
+    double CommentFontSize,
+    string Theme)
 {
     public bool HasComment => Comment.Length > 0;
 }
@@ -25,7 +26,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     public const int DefaultPageSize = 5;
 
     private static readonly string[] PreviewWords = { "你好世界", "你好", "拟好", "泥嚎", "你豪", "妮好", "霓虹", "逆行", "泥河" };
-    private static readonly string[] PreviewComments = { "AI 首选", "常用", "", "", "", "", "", "", "" };
+    private static readonly string[] PreviewComments = { "◇", "", "", "", "", "", "", "", "" };
 
     private readonly ISettingsService _service;
     private bool _loading;
@@ -101,7 +102,11 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
         RebuildPreview();
     }
 
-    partial void OnThemeChanged(string value) => OnPropertyChanged(nameof(ThemeIndex));
+    partial void OnThemeChanged(string value)
+    {
+        OnPropertyChanged(nameof(ThemeIndex));
+        RebuildPreview();
+    }
 
     partial void OnFontSizeChanged(double value)
     {
@@ -172,9 +177,10 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
                 Word: PreviewWords[i],
                 Comment: comment,
                 IsFirst: i == 0,
-                IndexFontSize: Math.Max(11, fontSize - 2),
+                IndexFontSize: fontSize,
                 WordFontSize: fontSize,
-                CommentFontSize: Math.Max(10, fontSize - 4)));
+                CommentFontSize: fontSize,
+                Theme: Theme));
         }
         PreviewCandidates = list;
     }

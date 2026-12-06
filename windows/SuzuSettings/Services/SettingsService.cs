@@ -203,7 +203,11 @@ public sealed class SettingsService : ISettingsService
                     File: item.GetProperty("file").GetString() ?? "",
                     SizeBytes: item.TryGetProperty("size", out var sz) ? sz.GetInt64() : 0,
                     Installed: item.TryGetProperty("installed", out var ins) && ins.GetBoolean(),
-                    Active: item.TryGetProperty("active", out var act) && act.GetBoolean()));
+                    Active: item.TryGetProperty("active", out var act) && act.GetBoolean(),
+                    Repo: item.TryGetProperty("repo", out var rp) ? rp.GetString() ?? "" : "",
+                    Revision: item.TryGetProperty("revision", out var rv) ? rv.GetString() ?? "" : "",
+                    VocabSizeBytes: item.TryGetProperty("vocab_size", out var vs) ? vs.GetInt64() : 0,
+                    VocabInstalled: item.TryGetProperty("vocab_installed", out var vi) && vi.GetBoolean()));
             }
             return list;
         }
@@ -213,13 +217,13 @@ public sealed class SettingsService : ISettingsService
         }
     }
 
-    public async Task<(bool Ok, string? Error)> InstallStagedModelAsync(string modelId, string stagedPath)
+    public async Task<(bool Ok, string? Error)> InstallStagedModelAsync(string modelId, string stagedPath, string? stagedVocabPath = null)
     {
         string payload = JsonSerializer.Serialize(new
         {
             model_id = modelId,
             staged_model_path = stagedPath,
-            staged_vocab_path = "",
+            staged_vocab_path = stagedVocabPath ?? "",
         });
         ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "models.install_staged", payload, 30000);
         return reply.Status == ControlStatus.Ok && reply.ActionStatus == 0

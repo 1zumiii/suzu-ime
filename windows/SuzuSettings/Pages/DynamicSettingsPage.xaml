@@ -29,6 +29,8 @@
                             </StackPanel>
                             <ToggleSwitch
                                 Grid.Column="1"
+                                MinWidth="0"
+                                HorizontalAlignment="Right"
                                 IsOn="{x:Bind IsOn, Mode=TwoWay}"
                                 OnContent="开启"
                                 OffContent="关闭"
@@ -115,7 +117,12 @@
                         Content="解除熔断"
                         Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.CanResetBreaker), Mode=OneWay}"
                         Command="{x:Bind ViewModel.ResetBreakerCommand}" />
-                    <ToggleSwitch IsOn="{x:Bind ViewModel.AiEnabled, Mode=TwoWay}" OnContent="开启" OffContent="关闭" />
+                    <ToggleSwitch
+                        MinWidth="0"
+                        HorizontalAlignment="Right"
+                        IsOn="{x:Bind ViewModel.AiEnabled, Mode=TwoWay}"
+                        OnContent="开启"
+                        OffContent="关闭" />
                 </StackPanel>
             </Grid>
         </Border>

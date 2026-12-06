@@ -14,7 +14,7 @@ public interface ISettingsService
     Task<(bool Ok, string? Error)> SetAiEnabledAsync(bool enabled);
     Task<(bool Ok, string? Error)> ResetAiBreakerAsync();
     Task<List<ModelCatalogItem>?> ListModelsAsync();
-    Task<(bool Ok, string? Error)> InstallStagedModelAsync(string modelId, string stagedPath);
+    Task<(bool Ok, string? Error)> InstallStagedModelAsync(string modelId, string stagedPath, string? stagedVocabPath = null);
     Task<(bool Ok, string? Error)> ActivateModelAsync(string modelId);
     Task<MigrationPreviewInfo?> PreviewMigrationAsync(string sourceDir);
     Task<MigrationExecuteResult> ExecuteMigrationAsync(string sourceDir, bool overwriteExisting);

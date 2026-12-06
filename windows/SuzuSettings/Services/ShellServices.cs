@@ -25,7 +25,29 @@ public interface IStatusSource
 public interface IPickerService
 {
     Task<string?> PickModelFileAsync();
+    Task<string?> PickGrammarFileAsync();
     Task<string?> PickFolderAsync();
+}
+
+/// <summary>在线模型与万象语法模型的下载/本地导入服务。</summary>
+public interface IModelDownloadService
+{
+    Task<(string ModelPath, string VocabPath)> DownloadAiModelAsync(
+        ModelCatalogItem item,
+        IProgress<double>? progress,
+        CancellationToken cancellationToken);
+
+    GrammarStatusInfo GetGrammarStatus(string userDir);
+
+    Task<GrammarStatusInfo> DownloadGrammarAsync(
+        string userDir,
+        IProgress<double>? progress,
+        CancellationToken cancellationToken);
+
+    Task<GrammarStatusInfo> ImportGrammarFileAsync(
+        string sourcePath,
+        string userDir,
+        CancellationToken cancellationToken);
 }
 
 /// <summary>在资源管理器中打开目录；目录不存在时返回 false。</summary>

@@ -10,7 +10,9 @@
             IsClosable="False"
             Severity="Informational"
             Title="安全校验机制"
-            Message="所有本地模型安装前都会在 SuzuServer 后台工作线程执行 SHA-256 完整性校验并通过同卷原子替换写入，绝不阻塞打字，校验不通过的文件会被自动拒绝。" />
+            Message="支持在线下载（自动回退镜像）或本地导入。所有本地 AI 模型安装前都会在 SuzuServer 后台执行 SHA-256 完整性校验并原子替换写入，绝不阻塞打字。" />
+
+        <TextBlock Text="本地 AI 排序模型" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" />
 
         <TextBlock
             Text="暂未读取到模型名录（请确认安装目录 share/models.json 存在且服务已就绪）。"
@@ -24,38 +26,92 @@
             <ItemsRepeater.ItemTemplate>
                 <DataTemplate x:DataType="vm:ModelItemViewModel">
                     <Border Style="{StaticResource SettingsCardStyle}">
-                        <Grid ColumnSpacing="16">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="4">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <TextBlock Text="{x:Bind Title}" Style="{StaticResource CardTitleStyle}" />
-                                    <Border
-                                        Padding="8,2,8,2"
-                                        CornerRadius="10"
-                                        Background="{ThemeResource SubtleFillColorSecondaryBrush}">
-                                        <TextBlock
-                                            Text="{x:Bind StatusText}"
-                                            FontSize="11"
-                                            Foreground="{x:Bind ui:UiConverters.BadgeForeground(IsActive)}" />
-                                    </Border>
+                        <StackPanel Spacing="8">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="4">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Text="{x:Bind Title}" Style="{StaticResource CardTitleStyle}" />
+                                        <Border
+                                            Padding="8,2,8,2"
+                                            CornerRadius="10"
+                                            Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                            <TextBlock
+                                                Text="{x:Bind StatusText}"
+                                                FontSize="11"
+                                                Foreground="{x:Bind ui:UiConverters.BadgeForeground(IsActive)}" />
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock Text="{x:Bind Description}" Style="{StaticResource CardDescriptionStyle}" />
                                 </StackPanel>
-                                <TextBlock Text="{x:Bind Description}" Style="{StaticResource CardDescriptionStyle}" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                <Button Content="{x:Bind InstallButtonText}" Command="{x:Bind InstallCommand}" />
-                                <Button
-                                    Content="切换使用"
-                                    Style="{StaticResource AccentButtonStyle}"
-                                    Visibility="{x:Bind ui:UiConverters.ToVisibility(CanActivate)}"
-                                    Command="{x:Bind ActivateCommand}" />
-                            </StackPanel>
-                        </Grid>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <Button
+                                        Content="{x:Bind DownloadButtonText, Mode=OneWay}"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        Visibility="{x:Bind ui:UiConverters.ToVisibility(CanDownload), Mode=OneWay}"
+                                        Command="{x:Bind DownloadCommand}" />
+                                    <Button Content="{x:Bind InstallButtonText}" Command="{x:Bind InstallCommand}" />
+                                    <Button
+                                        Content="切换使用"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        Visibility="{x:Bind ui:UiConverters.ToVisibility(CanActivate)}"
+                                        Command="{x:Bind ActivateCommand}" />
+                                </StackPanel>
+                            </Grid>
+                            <ProgressBar
+                                Minimum="0"
+                                Maximum="100"
+                                Value="{x:Bind DownloadPercent, Mode=OneWay}"
+                                Visibility="{x:Bind ui:UiConverters.ToVisibility(IsDownloading), Mode=OneWay}" />
+                        </StackPanel>
                     </Border>
                 </DataTemplate>
             </ItemsRepeater.ItemTemplate>
         </ItemsRepeater>
+
+        <TextBlock Text="万象语言模型" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" Margin="0,8,0,0" />
+
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <StackPanel Spacing="8">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="4">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="万象 LTS 中文语法模型" Style="{StaticResource CardTitleStyle}" />
+                            <Border
+                                Padding="8,2,8,2"
+                                CornerRadius="10"
+                                Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                <TextBlock
+                                    Text="{x:Bind ViewModel.GrammarStatusText, Mode=OneWay}"
+                                    FontSize="11"
+                                    Foreground="{x:Bind ui:UiConverters.BadgeForeground(ViewModel.GrammarInstalled), Mode=OneWay}" />
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Text="{x:Bind ViewModel.GrammarDescription, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button
+                            Content="{x:Bind ViewModel.GrammarDownloadButtonText, Mode=OneWay}"
+                            Style="{StaticResource AccentButtonStyle}"
+                            Command="{x:Bind ViewModel.DownloadGrammarCommand}" />
+                        <Button
+                            Content="从本地导入"
+                            Command="{x:Bind ViewModel.ImportGrammarCommand}" />
+                    </StackPanel>
+                </Grid>
+                <ProgressBar
+                    Minimum="0"
+                    Maximum="100"
+                    Value="{x:Bind ViewModel.GrammarDownloadPercent, Mode=OneWay}"
+                    Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsGrammarDownloading), Mode=OneWay}" />
+            </StackPanel>
+        </Border>
     </StackPanel>
 </Page>

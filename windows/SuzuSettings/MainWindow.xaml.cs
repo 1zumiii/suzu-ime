@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -37,13 +38,36 @@ public sealed partial class MainWindow : Window
 
     public IntPtr WindowHandle => WindowNative.GetWindowHandle(this);
 
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
+
     private void ConfigureWindowSize()
     {
         try
         {
             WindowId windowId = Win32Interop.GetWindowIdFromWindow(WindowHandle);
             AppWindow appWindow = AppWindow.GetFromWindowId(windowId);
-            appWindow.Resize(new SizeInt32(980, 700));
+            uint dpi = GetDpiForWindow(WindowHandle);
+            double scale = dpi >= 48 ? dpi / 96.0 : 1.0;
+
+            int width = (int)Math.Round(1040 * scale);
+            int height = (int)Math.Round(720 * scale);
+
+            DisplayArea? displayArea = DisplayArea.GetFromWindowId(windowId, DisplayAreaFallback.Primary);
+            if (displayArea != null)
+            {
+                RectInt32 wa = displayArea.WorkArea;
+                width = Math.Min(width, (int)(wa.Width * 0.9));
+                height = Math.Min(height, (int)(wa.Height * 0.9));
+                appWindow.Resize(new SizeInt32(width, height));
+                int x = wa.X + (wa.Width - width) / 2;
+                int y = wa.Y + (wa.Height - height) / 2;
+                appWindow.Move(new PointInt32(x, y));
+            }
+            else
+            {
+                appWindow.Resize(new SizeInt32(width, height));
+            }
         }
         catch (Exception ex)
         {

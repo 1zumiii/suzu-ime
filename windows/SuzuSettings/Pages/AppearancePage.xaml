@@ -11,13 +11,27 @@
                 <TextBlock Text="候选栏实时预览" Style="{StaticResource CardTitleStyle}" />
                 <Border
                     HorizontalAlignment="Left"
-                    Padding="14,10"
-                    CornerRadius="8"
-                    Background="{ThemeResource LayerFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource ControlElevationBorderBrush}"
+                    Padding="12,9"
+                    CornerRadius="4"
+                    Background="{x:Bind ui:UiConverters.PreviewCardBackground(ViewModel.Theme), Mode=OneWay}"
+                    BorderBrush="{x:Bind ui:UiConverters.PreviewCardBorder(ViewModel.Theme), Mode=OneWay}"
                     BorderThickness="1">
                     <StackPanel Spacing="6">
-                        <TextBlock Text="ni hao shi jie" FontSize="13" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock
+                                Text="ni hao shi jie"
+                                FontSize="{x:Bind ViewModel.FontSize, Mode=OneWay}"
+                                Foreground="{x:Bind ui:UiConverters.PreviewPreeditBrush(ViewModel.Theme), Mode=OneWay}" />
+                            <TextBlock
+                                Grid.Column="1"
+                                Text="✦ AI"
+                                FontSize="{x:Bind ViewModel.FontSize, Mode=OneWay}"
+                                Foreground="{x:Bind ui:UiConverters.PreviewBadgeBrush(ViewModel.Theme), Mode=OneWay}" />
+                        </Grid>
                         <ItemsRepeater ItemsSource="{x:Bind ViewModel.PreviewCandidates, Mode=OneWay}">
                             <!-- 每个页面自己的布局对象；不同页面共用一个静态布局实例会互相干扰。 -->
                             <ItemsRepeater.Layout>
@@ -27,25 +41,29 @@
                             </ItemsRepeater.Layout>
                             <ItemsRepeater.ItemTemplate>
                                 <DataTemplate x:DataType="vm:PreviewCandidate">
-                                    <StackPanel Orientation="Horizontal" Spacing="4">
-                                        <TextBlock
-                                            Text="{x:Bind IndexText}"
-                                            FontSize="{x:Bind IndexFontSize}"
-                                            VerticalAlignment="Center"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <TextBlock
-                                            Text="{x:Bind Word}"
-                                            FontSize="{x:Bind WordFontSize}"
-                                            FontWeight="{x:Bind ui:UiConverters.CandidateWordWeight(IsFirst)}"
-                                            VerticalAlignment="Center"
-                                            Foreground="{x:Bind ui:UiConverters.CandidateWordBrush(IsFirst)}" />
-                                        <TextBlock
-                                            Text="{x:Bind Comment}"
-                                            FontSize="{x:Bind CommentFontSize}"
-                                            VerticalAlignment="Center"
-                                            Visibility="{x:Bind ui:UiConverters.ToVisibility(HasComment)}"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    </StackPanel>
+                                    <Border
+                                        Padding="4,2"
+                                        CornerRadius="4"
+                                        Background="{x:Bind ui:UiConverters.PreviewItemBackground(IsFirst, Theme)}">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <TextBlock
+                                                Text="{x:Bind IndexText}"
+                                                FontSize="{x:Bind IndexFontSize}"
+                                                VerticalAlignment="Center"
+                                                Foreground="{x:Bind ui:UiConverters.PreviewItemForeground(IsFirst, Theme)}" />
+                                            <TextBlock
+                                                Text="{x:Bind Word}"
+                                                FontSize="{x:Bind WordFontSize}"
+                                                VerticalAlignment="Center"
+                                                Foreground="{x:Bind ui:UiConverters.PreviewItemForeground(IsFirst, Theme)}" />
+                                            <TextBlock
+                                                Text="{x:Bind Comment}"
+                                                FontSize="{x:Bind CommentFontSize}"
+                                                VerticalAlignment="Center"
+                                                Visibility="{x:Bind ui:UiConverters.ToVisibility(HasComment)}"
+                                                Foreground="{x:Bind ui:UiConverters.PreviewCommentForeground(IsFirst, Theme)}" />
+                                        </StackPanel>
+                                    </Border>
                                 </DataTemplate>
                             </ItemsRepeater.ItemTemplate>
                         </ItemsRepeater>
@@ -114,7 +132,13 @@
                     <TextBlock Text="显示候选注释" Style="{StaticResource CardTitleStyle}" />
                     <TextBlock Text="在候选项旁展示简短拼音或词性提示。" Style="{StaticResource CardDescriptionStyle}" />
                 </StackPanel>
-                <ToggleSwitch Grid.Column="1" IsOn="{x:Bind ViewModel.ShowComment, Mode=TwoWay}" OnContent="开启" OffContent="关闭" />
+                <ToggleSwitch
+                    Grid.Column="1"
+                    MinWidth="0"
+                    HorizontalAlignment="Right"
+                    IsOn="{x:Bind ViewModel.ShowComment, Mode=TwoWay}"
+                    OnContent="开启"
+                    OffContent="关闭" />
             </Grid>
         </Border>
 

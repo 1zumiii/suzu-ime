@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <mutex>
 #include <string>
 
@@ -21,6 +22,7 @@ constexpr float kFontSize = 16.0f;
 constexpr float kPaddingX = 12.0f;
 constexpr float kPaddingY = 9.0f;
 constexpr float kItemGap = 14.0f;
+constexpr float kVertItemGap = 5.0f;
 constexpr float kCommentGap = 4.0f;
 constexpr float kRowGap = 6.0f;
 constexpr float kBadgeGap = 12.0f;
@@ -29,6 +31,104 @@ constexpr float kMinWidth = 140.0f;
 constexpr float kMaxWidth = 960.0f;
 constexpr UINT_PTR kPendingTimerId = 1;
 constexpr UINT kPendingTimeoutMs = 150;
+constexpr UINT_PTR kToastTimerId = 2;
+constexpr UINT kToastTimeoutMs = 850;
+constexpr ULONGLONG kAppearanceCheckIntervalMs = 250;
+
+std::wstring GetAppearanceFilePath() {
+  wchar_t buf[MAX_PATH * 4]{};
+  const DWORD n = GetEnvironmentVariableW(
+      L"LOCALAPPDATA", buf, static_cast<DWORD>(std::size(buf)));
+  if (n == 0 || n >= std::size(buf)) {
+    return {};
+  }
+  return std::wstring(buf, n) + L"\\Suzu\\rime\\suzu_appearance.json";
+}
+
+bool ExtractJsonString(const std::string& json,
+                       const char* key,
+                       std::string& out) {
+  const std::string pat = std::string("\"") + key + "\"";
+  size_t pos = json.find(pat);
+  if (pos == std::string::npos) return false;
+  pos = json.find(':', pos + pat.size());
+  if (pos == std::string::npos) return false;
+  pos = json.find('"', pos + 1);
+  if (pos == std::string::npos) return false;
+  const size_t end = json.find('"', pos + 1);
+  if (end == std::string::npos) return false;
+  out = json.substr(pos + 1, end - pos - 1);
+  return true;
+}
+
+bool ExtractJsonNumber(const std::string& json,
+                       const char* key,
+                       float& out) {
+  const std::string pat = std::string("\"") + key + "\"";
+  size_t pos = json.find(pat);
+  if (pos == std::string::npos) return false;
+  pos = json.find(':', pos + pat.size());
+  if (pos == std::string::npos) return false;
+  ++pos;
+  while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
+  if (pos >= json.size()) return false;
+  char* endp = nullptr;
+  const float val = std::strtof(json.c_str() + pos, &endp);
+  if (endp == json.c_str() + pos) return false;
+  out = val;
+  return true;
+}
+
+bool ExtractJsonBool(const std::string& json,
+                     const char* key,
+                     bool& out) {
+  const std::string pat = std::string("\"") + key + "\"";
+  size_t pos = json.find(pat);
+  if (pos == std::string::npos) return false;
+  pos = json.find(':', pos + pat.size());
+  if (pos == std::string::npos) return false;
+  ++pos;
+  while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
+  if (json.compare(pos, 4, "true") == 0) {
+    out = true;
+    return true;
+  }
+  if (json.compare(pos, 5, "false") == 0) {
+    out = false;
+    return true;
+  }
+  return false;
+}
+
+RECT ResolveFallbackToastAnchor() noexcept {
+  GUITHREADINFO gti{};
+  gti.cbSize = sizeof(gti);
+  if (GetGUIThreadInfo(GetCurrentThreadId(), &gti)) {
+    if (gti.hwndCaret != nullptr &&
+        (gti.rcCaret.right > gti.rcCaret.left ||
+         gti.rcCaret.bottom > gti.rcCaret.top)) {
+      POINT tl{gti.rcCaret.left, gti.rcCaret.top};
+      POINT br{gti.rcCaret.right, gti.rcCaret.bottom};
+      if (ClientToScreen(gti.hwndCaret, &tl) &&
+          ClientToScreen(gti.hwndCaret, &br)) {
+        return RECT{tl.x, tl.y, br.x, br.y};
+      }
+    }
+    if (gti.hwndFocus != nullptr) {
+      RECT focus{};
+      if (GetWindowRect(gti.hwndFocus, &focus)) {
+        const LONG cx = focus.left + (focus.right - focus.left) / 2;
+        const LONG cy = focus.top + (focus.bottom - focus.top) / 2;
+        return RECT{cx, cy, cx, cy};
+      }
+    }
+  }
+  POINT pt{};
+  if (GetCursorPos(&pt)) {
+    return RECT{pt.x, pt.y, pt.x, pt.y};
+  }
+  return RECT{200, 200, 200, 200};
+}
 
 template <typename T>
 void SafeRelease(T*& p) noexcept {
@@ -224,8 +324,75 @@ bool CandidateWindow::EnsureCreated() {
   return hwnd_ != nullptr;
 }
 
+void CandidateWindow::ReloadAppearanceIfNeeded() {
+  const ULONGLONG now = GetTickCount64();
+  if (appearance_loaded_ &&
+      now - last_appearance_check_ms_ < kAppearanceCheckIntervalMs) {
+    return;
+  }
+  last_appearance_check_ms_ = now;
+
+  const std::wstring path = GetAppearanceFilePath();
+  if (path.empty()) return;
+
+  WIN32_FILE_ATTRIBUTE_DATA attr{};
+  if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attr)) {
+    return;
+  }
+  if (appearance_loaded_ &&
+      attr.ftLastWriteTime.dwLowDateTime == appearance_mtime_.dwLowDateTime &&
+      attr.ftLastWriteTime.dwHighDateTime == appearance_mtime_.dwHighDateTime) {
+    return;
+  }
+
+  HANDLE f = CreateFileW(path.c_str(), GENERIC_READ,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (f == INVALID_HANDLE_VALUE) {
+    return;
+  }
+  char buf[4096]{};
+  DWORD read_bytes = 0;
+  const BOOL ok = ReadFile(f, buf, sizeof(buf) - 1, &read_bytes, nullptr);
+  CloseHandle(f);
+  if (!ok || read_bytes == 0) {
+    return;
+  }
+
+  const std::string json(buf, read_bytes);
+  AppearanceConfig cfg{};
+  std::string layout;
+  if (ExtractJsonString(json, "layout", layout)) {
+    cfg.vertical = (layout == "vertical");
+  }
+  float fs = kFontSize;
+  if (ExtractJsonNumber(json, "font_size", fs)) {
+    cfg.font_size = std::clamp(fs, 12.0f, 24.0f);
+  }
+  bool show_comment = true;
+  if (ExtractJsonBool(json, "show_comment", show_comment)) {
+    cfg.show_comment = show_comment;
+  }
+  std::string theme;
+  if (ExtractJsonString(json, "theme", theme)) {
+    if (theme == "light") {
+      cfg.theme = ThemeMode::kLight;
+    } else if (theme == "dark") {
+      cfg.theme = ThemeMode::kDark;
+    } else {
+      cfg.theme = ThemeMode::kSystem;
+    }
+  }
+
+  appearance_ = cfg;
+  appearance_mtime_ = attr.ftLastWriteTime;
+  appearance_loaded_ = true;
+}
+
 bool CandidateWindow::EnsureTextFormat(UINT dpi) {
-  if (format_ != nullptr && format_dpi_ == dpi) {
+  const float desired_font = std::clamp(appearance_.font_size, 12.0f, 24.0f);
+  if (format_ != nullptr && format_dpi_ == dpi &&
+      format_font_size_ == desired_font) {
     return true;
   }
   SafeRelease(format_);
@@ -233,12 +400,13 @@ bool CandidateWindow::EnsureTextFormat(UINT dpi) {
   if (FAILED(dwrite_->CreateTextFormat(
           kFontFamily, nullptr, DWRITE_FONT_WEIGHT_NORMAL,
           DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-          kFontSize * scale_, L"zh-CN", &format_))) {
+          desired_font * scale_, L"zh-CN", &format_))) {
     format_ = nullptr;
     return false;
   }
   format_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
   format_dpi_ = dpi;
+  format_font_size_ = desired_font;
   return true;
 }
 
@@ -281,6 +449,11 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
   if (!EnsureCreated()) {
     return;
   }
+  if (toast_mode_) {
+    KillTimer(hwnd_, kToastTimerId);
+    toast_mode_ = false;
+  }
+  ReloadAppearanceIfNeeded();
 
   // Without an anchor, a visible window keeps its spot and resizes there.
   RECT anchor = anchor_rect;
@@ -297,6 +470,8 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
   const float s = scale_;
   const float pad_x = kPaddingX * s;
   const float pad_y = kPaddingY * s;
+  const float min_line_h =
+      std::max(kMinLineHeight, appearance_.font_size * 1.45f) * s;
 
   float width = pad_x * 2;
   float y = pad_y;
@@ -308,7 +483,7 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
   float badge_w = 0;
   if (!preedit_w.empty()) {
     float pw = 0, ph = 0;
-    float row_h = kMinLineHeight * s;
+    float row_h = min_line_h;
     if (IDWriteTextLayout* l = MakeLayout(preedit_w, pw, ph)) {
       runs_.push_back(Run{l, pad_x, y, Role::kPreedit, false});
       row_h = std::max(row_h, ph);
@@ -331,55 +506,103 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
       badge_run != nullptr ? static_cast<size_t>(badge_run - runs_.data())
                            : static_cast<size_t>(-1);
 
-  // Row 2: candidates laid out horizontally.
+  // Row 2+: candidates laid out horizontally or vertically per appearance.
   if (!snapshot.candidates.empty()) {
-    float x = pad_x;
-    float row_h = kMinLineHeight * s;
-    for (size_t i = 0; i < snapshot.candidates.size(); ++i) {
-      const auto& c = snapshot.candidates[i];
-      std::wstring label_w;
-      if (!c.label.empty()) {
-        transport::Utf8ToWide(c.label, label_w);
-      } else {
-        label_w = std::to_wstring(i + 1);
-      }
-      std::wstring text_w;
-      transport::Utf8ToWide(c.text, text_w);
-      const bool selected =
-          static_cast<int32_t>(i) == snapshot.highlighted;
-
-      float mw = 0, mh = 0;
-      IDWriteTextLayout* main_l = MakeLayout(label_w + L". " + text_w, mw, mh);
-      if (main_l == nullptr) continue;
-      runs_.push_back(Run{main_l, x, y, Role::kCandidate, selected});
-      float item_w = mw;
-      row_h = std::max(row_h, mh);
-      if (!c.comment.empty()) {
-        std::wstring comment_w;
-        transport::Utf8ToWide(c.comment, comment_w);
-        float cw = 0, ch = 0;
-        if (IDWriteTextLayout* l = MakeLayout(comment_w, cw, ch)) {
-          runs_.push_back(Run{l, x + mw + kCommentGap * s, y, Role::kComment,
-                              selected});
-          item_w += kCommentGap * s + cw;
+    if (!appearance_.vertical) {
+      float x = pad_x;
+      float row_h = min_line_h;
+      for (size_t i = 0; i < snapshot.candidates.size(); ++i) {
+        const auto& c = snapshot.candidates[i];
+        std::wstring label_w;
+        if (!c.label.empty()) {
+          transport::Utf8ToWide(c.label, label_w);
+        } else {
+          label_w = std::to_wstring(i + 1);
         }
+        std::wstring text_w;
+        transport::Utf8ToWide(c.text, text_w);
+        const bool selected =
+            static_cast<int32_t>(i) == snapshot.highlighted;
+
+        float mw = 0, mh = 0;
+        IDWriteTextLayout* main_l =
+            MakeLayout(label_w + L". " + text_w, mw, mh);
+        if (main_l == nullptr) continue;
+        runs_.push_back(Run{main_l, x, y, Role::kCandidate, selected});
+        float item_w = mw;
+        row_h = std::max(row_h, mh);
+        if (appearance_.show_comment && !c.comment.empty()) {
+          std::wstring comment_w;
+          transport::Utf8ToWide(c.comment, comment_w);
+          float cw = 0, ch = 0;
+          if (IDWriteTextLayout* l = MakeLayout(comment_w, cw, ch)) {
+            runs_.push_back(Run{l, x + mw + kCommentGap * s, y, Role::kComment,
+                                selected});
+            item_w += kCommentGap * s + cw;
+          }
+        }
+        if (selected) {
+          has_highlight_ = true;
+          hl_left_ = x - 4 * s;
+          hl_top_ = y - 2 * s;
+          hl_right_ = x + item_w + 4 * s;
+          hl_bottom_ = y + mh + 2 * s;
+        }
+        x += item_w + kItemGap * s;
       }
-      if (selected) {
-        has_highlight_ = true;
-        hl_left_ = x - 4 * s;
-        hl_top_ = y - 2 * s;
-        hl_right_ = x + item_w + 4 * s;
-        hl_bottom_ = y + mh + 2 * s;
+      width = std::max(width, x - kItemGap * s + pad_x);
+      y += row_h;
+    } else {
+      for (size_t i = 0; i < snapshot.candidates.size(); ++i) {
+        const auto& c = snapshot.candidates[i];
+        std::wstring label_w;
+        if (!c.label.empty()) {
+          transport::Utf8ToWide(c.label, label_w);
+        } else {
+          label_w = std::to_wstring(i + 1);
+        }
+        std::wstring text_w;
+        transport::Utf8ToWide(c.text, text_w);
+        const bool selected =
+            static_cast<int32_t>(i) == snapshot.highlighted;
+
+        float mw = 0, mh = 0;
+        IDWriteTextLayout* main_l =
+            MakeLayout(label_w + L". " + text_w, mw, mh);
+        if (main_l == nullptr) continue;
+        runs_.push_back(Run{main_l, pad_x, y, Role::kCandidate, selected});
+        float item_w = mw;
+        float row_h = std::max(min_line_h, mh);
+        if (appearance_.show_comment && !c.comment.empty()) {
+          std::wstring comment_w;
+          transport::Utf8ToWide(c.comment, comment_w);
+          float cw = 0, ch = 0;
+          if (IDWriteTextLayout* l = MakeLayout(comment_w, cw, ch)) {
+            runs_.push_back(Run{l, pad_x + mw + kCommentGap * s, y,
+                                Role::kComment, selected});
+            item_w += kCommentGap * s + cw;
+            row_h = std::max(row_h, ch);
+          }
+        }
+        if (selected) {
+          has_highlight_ = true;
+          hl_left_ = pad_x - 4 * s;
+          hl_top_ = y - 2 * s;
+          hl_right_ = pad_x + item_w + 4 * s;
+          hl_bottom_ = y + mh + 2 * s;
+        }
+        width = std::max(width, pad_x * 2 + item_w);
+        y += row_h + (i + 1 < snapshot.candidates.size() ? kVertItemGap * s : 0.0f);
       }
-      x += item_w + kItemGap * s;
     }
-    width = std::max(width, x - kItemGap * s + pad_x);
-    y += row_h;
   } else {
     y -= kRowGap * s;
   }
 
   width = std::clamp(width, kMinWidth * s, kMaxWidth * s);
+  if (appearance_.vertical && has_highlight_) {
+    hl_right_ = std::max(hl_right_, width - pad_x + 4 * s);
+  }
   if (badge_index < runs_.size()) {
     Run& b = runs_[badge_index];
     b.x = std::max(b.x, width - pad_x - badge_w);
@@ -435,19 +658,65 @@ void CandidateWindow::Reposition(const RECT& anchor_rect) {
   InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
+void CandidateWindow::ShowModeToast(bool ascii_mode,
+                                    const RECT& anchor_rect,
+                                    bool has_anchor) {
+  if (!EnsureCreated()) {
+    return;
+  }
+  ReloadAppearanceIfNeeded();
+
+  RECT anchor = has_anchor ? anchor_rect : ResolveFallbackToastAnchor();
+  if (!EnsureTextFormat(DpiForAnchor(anchor))) {
+    return;
+  }
+
+  ReleaseRuns();
+  pending_show_ = false;
+  toast_mode_ = true;
+  KillTimer(hwnd_, kPendingTimerId);
+
+  const float s = scale_;
+  const std::wstring label = ascii_mode ? L"英" : L"中";
+  float tw = 0, th = 0;
+  IDWriteTextLayout* l = MakeLayout(label, tw, th);
+  if (l == nullptr) {
+    toast_mode_ = false;
+    return;
+  }
+
+  const float pad_x = 12.0f * s;
+  const float pad_y = 6.0f * s;
+  const float box_w = std::max(tw + pad_x * 2, 36.0f * s);
+  const float box_h = std::max(th + pad_y * 2, 32.0f * s);
+  runs_.push_back(Run{l, (box_w - tw) * 0.5f, (box_h - th) * 0.5f,
+                      Role::kToast, !ascii_mode});
+  width_ = static_cast<int>(std::ceil(box_w));
+  height_ = static_cast<int>(std::ceil(box_h));
+
+  PlaceAt(anchor, width_, height_, true);
+  SetTimer(hwnd_, kToastTimerId, kToastTimeoutMs, nullptr);
+  InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
 void CandidateWindow::Hide() {
   pending_show_ = false;
+  toast_mode_ = false;
   if (hwnd_ != nullptr) {
+    KillTimer(hwnd_, kPendingTimerId);
+    KillTimer(hwnd_, kToastTimerId);
     ShowWindow(hwnd_, SW_HIDE);
   }
 }
 
 void CandidateWindow::Destroy() {
   pending_show_ = false;
+  toast_mode_ = false;
   ReleaseRuns();
   SafeRelease(rt_);
   SafeRelease(format_);
   format_dpi_ = 0;
+  format_font_size_ = 0.0f;
   SafeRelease(dwrite_);
   SafeRelease(d2d_);
   if (hwnd_ != nullptr) {
@@ -475,7 +744,9 @@ void CandidateWindow::Paint(HDC hdc) {
     return;
   }
 
-  const bool dark = IsSystemDarkMode();
+  const bool dark =
+      (appearance_.theme == ThemeMode::kDark) ||
+      (appearance_.theme == ThemeMode::kSystem && IsSystemDarkMode());
   const D2D1_COLOR_F bg_col = dark ? Rgb(30, 31, 36) : Rgb(252, 252, 253);
   const D2D1_COLOR_F border_col = dark ? Rgb(66, 70, 82) : Rgb(210, 214, 220);
   const D2D1_COLOR_F preedit_col =
@@ -518,6 +789,9 @@ void CandidateWindow::Paint(HDC hdc) {
           break;
         case Role::kComment:
           brush->SetColor(r.selected ? hl_fg_col : comment_col);
+          break;
+        case Role::kToast:
+          brush->SetColor(r.selected ? preedit_col : text_col);
           break;
       }
       // ENABLE_COLOR_FONT draws emoji from color fonts (Segoe UI Emoji) in
@@ -565,6 +839,13 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd,
         const LONG mid = focus.top + (focus.bottom - focus.top) / 2;
         self->Reposition(RECT{focus.left + 16, mid, focus.left + 16, mid});
       }
+    }
+    return 0;
+  }
+  if (msg == WM_TIMER && wparam == kToastTimerId) {
+    KillTimer(hwnd, kToastTimerId);
+    if (self != nullptr && self->toast_mode_) {
+      self->Hide();
     }
     return 0;
   }
