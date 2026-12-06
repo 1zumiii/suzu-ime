@@ -158,4 +158,43 @@ TranslatedKey TranslateVirtualKey(const KeyStateInput& input) noexcept {
   }
 }
 
+TranslatedKey TranslateVirtualKeyWithLayout(const KeyStateInput& input,
+                                            uint32_t scan_code,
+                                            void* keyboard_layout) noexcept {
+  TranslatedKey fallback = TranslateVirtualKey(input);
+  const uint32_t vk = input.vk;
+  const bool printable_vk = (vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z') ||
+                            (vk >= VK_OEM_1 && vk <= VK_OEM_3) ||
+                            (vk >= VK_OEM_4 && vk <= VK_OEM_8) || vk == VK_OEM_102;
+  if (!printable_vk || input.ctrl || input.alt) {
+    return fallback;
+  }
+
+  BYTE state[256] = {};
+  if (input.shift) {
+    state[VK_SHIFT] = 0x80;
+  }
+  if (input.caps_lock) {
+    state[VK_CAPITAL] = 0x01;
+  }
+  HKL hkl = keyboard_layout != nullptr ? static_cast<HKL>(keyboard_layout)
+                                       : GetKeyboardLayout(0);
+  wchar_t buf[4] = {};
+  // Flag 0x4: do not change the keyboard (dead-key) state (Windows 10 1607+).
+  const int n = ToUnicodeEx(vk, scan_code, state, buf, 4, 0x4, hkl);
+  if (n != 1) {
+    return fallback;  // dead key, ligature or no character
+  }
+  const wchar_t ch = buf[0];
+  if (ch < 0x20 || (ch >= 0xD800 && ch <= 0xDFFF)) {
+    return fallback;
+  }
+  TranslatedKey out = fallback;
+  // X11 keysyms: Latin-1 maps to itself, everything else uses 0x01000000 | U.
+  out.keycode = ch < 0x100 ? static_cast<int32_t>(ch)
+                           : static_cast<int32_t>(0x01000000u | ch);
+  out.valid = true;
+  return out;
+}
+
 }  // namespace suzu::win::tip

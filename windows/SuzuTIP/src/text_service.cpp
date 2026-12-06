@@ -5,6 +5,8 @@
 #include <new>
 #include <string>
 
+#include <inputscope.h>
+
 #include <suzu/win/transport/pipe_endpoint.h>
 
 #include "key_translator.h"
@@ -133,15 +135,80 @@ class ReadContextEditSession final : public ITfEditSession {
   bool& out_secure_;
 };
 
-KeyStateInput BuildKeyState(WPARAM wparam, bool key_up) noexcept {
-  KeyStateInput in;
-  in.vk = static_cast<uint32_t>(wparam);
-  in.shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-  in.ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
-  in.alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
-  in.caps_lock = (GetKeyState(VK_CAPITAL) & 0x0001) != 0;
-  in.key_up = key_up;
-  return in;
+// SUZU_CMD_CLEAR_COMPOSITION and SUZU_CONTEXT_TSF in suzu_core.h. The TIP
+// does not include the core header (it must not depend on the core).
+constexpr int32_t kCmdClearComposition = 7;
+constexpr int32_t kContextSourceTsf = 3;
+
+// InputScope.h declares GUID_PROP_INPUTSCOPE with DEFINE_GUID but no import
+// library defines it; keep a local copy (same value as the SDK header).
+constexpr GUID kGuidPropInputScope = {
+    0x1713dd5a, 0x68e7, 0x4a5b, {0x9a, 0xf6, 0x59, 0x2a, 0x59, 0x5c, 0x77, 0x8d}};
+
+uint32_t ScanCodeOf(LPARAM lparam) noexcept {
+  return static_cast<uint32_t>((static_cast<ULONG_PTR>(lparam) >> 16) & 0xFF);
+}
+
+// True if a VT_I4 compartment on the context is set (e.g. the host disabled
+// the keyboard for this field).
+bool ReadContextCompartmentFlag(ITfContext* context, REFGUID guid) noexcept {
+  ITfCompartmentMgr* mgr = nullptr;
+  if (FAILED(context->QueryInterface(IID_ITfCompartmentMgr,
+                                     reinterpret_cast<void**>(&mgr))) ||
+      mgr == nullptr) {
+    return false;
+  }
+  bool set = false;
+  ITfCompartment* comp = nullptr;
+  if (SUCCEEDED(mgr->GetCompartment(guid, &comp)) && comp != nullptr) {
+    VARIANT v{};  // VT_EMPTY; VariantInit would need oleaut32
+    if (SUCCEEDED(comp->GetValue(&v)) && v.vt == VT_I4) {
+      set = v.lVal != 0;
+    }
+    comp->Release();
+  }
+  mgr->Release();
+  return set;
+}
+
+// True if the range's InputScope marks a password field. TS_SS_NOHIDDENTEXT
+// is NOT a password signal; the input scope is.
+bool RangeHasPasswordInputScope(TfEditCookie ec,
+                                ITfContext* context,
+                                ITfRange* range) noexcept {
+  ITfProperty* prop = nullptr;
+  if (FAILED(context->GetProperty(kGuidPropInputScope, &prop)) ||
+      prop == nullptr) {
+    return false;
+  }
+  bool password = false;
+  VARIANT v{};  // VT_EMPTY
+  if (SUCCEEDED(prop->GetValue(ec, range, &v)) && v.vt == VT_UNKNOWN &&
+      v.punkVal != nullptr) {
+    ITfInputScope* scope = nullptr;
+    if (SUCCEEDED(v.punkVal->QueryInterface(
+            __uuidof(ITfInputScope), reinterpret_cast<void**>(&scope))) &&
+        scope != nullptr) {
+      InputScope* scopes = nullptr;
+      UINT count = 0;
+      if (SUCCEEDED(scope->GetInputScopes(&scopes, &count)) &&
+          scopes != nullptr) {
+        for (UINT i = 0; i < count; ++i) {
+          if (scopes[i] == IS_PASSWORD || scopes[i] == IS_NUMERIC_PASSWORD) {
+            password = true;
+          }
+        }
+        CoTaskMemFree(scopes);
+      }
+      scope->Release();
+    }
+  }
+  // VariantClear would need oleaut32; the only owned value is the IUnknown.
+  if (v.vt == VT_UNKNOWN && v.punkVal != nullptr) {
+    v.punkVal->Release();
+  }
+  prop->Release();
+  return password;
 }
 
 }  // namespace
@@ -240,8 +307,8 @@ STDMETHODIMP TextService::Deactivate() {
       composition_->Release();
       composition_ = nullptr;
     }
-    composing_ = false;
-    has_pending_snapshot_ = false;
+    key_flow_.Reset();
+    focus_secure_ = false;
     candidate_window_.Destroy();
     // Drop idle pipe connection on deactivate so inactive hosts don't hold slots.
     ipc_client_.AdvanceFocusGeneration();
@@ -310,22 +377,19 @@ void TextService::UnadviseSinks() {
   }
 }
 
-bool TextService::IsSecureFocus(ITfContext* context) noexcept {
-  if (context != nullptr) {
-    TF_STATUS st{};
-    if (SUCCEEDED(context->GetStatus(&st)) &&
-        (st.dwStaticFlags & TS_SS_NOHIDDENTEXT) != 0) {
-      return true;
-    }
-  }
+bool TextService::IsWin32PasswordFocus() noexcept {
   HWND focused = GetFocus();
-  if (focused != nullptr) {
-    const LONG style = GetWindowLongW(focused, GWL_STYLE);
-    if ((style & ES_PASSWORD) != 0) {
-      return true;
-    }
+  if (focused == nullptr) {
+    return false;
   }
-  return false;
+  const LONG style = GetWindowLongW(focused, GWL_STYLE);
+  return (style & ES_PASSWORD) != 0;
+}
+
+bool TextService::IsKeyboardDisabled(ITfContext* context) noexcept {
+  return context == nullptr ||
+         ReadContextCompartmentFlag(context, GUID_COMPARTMENT_KEYBOARD_DISABLED) ||
+         ReadContextCompartmentFlag(context, GUID_COMPARTMENT_EMPTYCONTEXT);
 }
 
 std::string TextService::CurrentHostAppId() {
@@ -342,16 +406,36 @@ std::string TextService::CurrentHostAppId() {
   return utf8;
 }
 
+KeyStateInput TextService::BuildKeyStateForEvent(WPARAM wparam,
+                                                 LPARAM lparam,
+                                                 bool key_up) const noexcept {
+  KeyStateInput in;
+  in.vk = static_cast<uint32_t>(wparam);
+  // TSF reports VK_SHIFT for both Shift keys; the scan code tells them apart.
+  if (in.vk == VK_SHIFT && ScanCodeOf(lparam) == 0x36) {
+    in.vk = VK_RSHIFT;
+  }
+  in.shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+  in.ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+  in.alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+  in.caps_lock = (GetKeyState(VK_CAPITAL) & 0x0001) != 0;
+  in.key_up = key_up;
+  return in;
+}
+
+void TextService::ResetInputState() {
+  candidate_window_.Hide();
+  key_flow_.Reset();
+}
+
 STDMETHODIMP TextService::OnSetFocus(BOOL foreground) {
   try {
     if (!foreground) {
-      candidate_window_.Hide();
+      ResetInputState();
       ipc_client_.AdvanceFocusGeneration();
       protocol::SnapshotResponse dummy;
       ipc_client_.Deactivate(dummy);
       ipc_client_.Disconnect();
-      composing_ = false;
-      has_pending_snapshot_ = false;
     }
     return S_OK;
   } catch (...) {
@@ -359,39 +443,22 @@ STDMETHODIMP TextService::OnSetFocus(BOOL foreground) {
   }
 }
 
+// OnTestKeyDown only decides; it never sends the key to the server. TSF may
+// call it several times for one key, or not follow it with OnKeyDown.
 STDMETHODIMP TextService::OnTestKeyDown(ITfContext* context,
                                         WPARAM wparam,
-                                        LPARAM /*lparam*/,
+                                        LPARAM lparam,
                                         BOOL* eaten) {
   if (eaten == nullptr) return E_POINTER;
   *eaten = FALSE;
   try {
-    if (!host_caps_.can_connect_desktop_pipe || context == nullptr) {
+    if (!host_caps_.can_connect_desktop_pipe || IsKeyboardDisabled(context)) {
       return S_OK;
     }
-    const KeyStateInput ks = BuildKeyState(wparam, false);
-    if (!composing_ && (ks.ctrl || ks.alt)) {
-      return S_OK;
-    }
-    const TranslatedKey tk = TranslateVirtualKey(ks);
-    if (!tk.valid) {
-      return S_OK;
-    }
-
-    // Query SuzuServer outside any TSF edit lock and cache the snapshot for OnKeyDown.
-    protocol::SnapshotResponse snap;
-    if (!ipc_client_.ProcessKey(tk.keycode, tk.modifiers, snap)) {
-      candidate_window_.Hide();
-      composing_ = false;
-      has_pending_snapshot_ = false;
-      return S_OK;
-    }
-
-    if (snap.handled) {
-      pending_snapshot_ = std::move(snap);
-      has_pending_snapshot_ = true;
-      *eaten = TRUE;
-    }
+    const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, false);
+    const TranslatedKey tk =
+        TranslateVirtualKeyWithLayout(ks, ScanCodeOf(lparam), nullptr);
+    *eaten = key_flow_.TestKeyDown(ks, tk) ? TRUE : FALSE;
     return S_OK;
   } catch (...) {
     return E_FAIL;
@@ -405,49 +472,43 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* context,
   if (eaten == nullptr) return E_POINTER;
   *eaten = FALSE;
   try {
-    if (!host_caps_.can_connect_desktop_pipe || context == nullptr) {
+    if (!host_caps_.can_connect_desktop_pipe || IsKeyboardDisabled(context)) {
+      return S_OK;
+    }
+    const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, false);
+    const TranslatedKey tk =
+        TranslateVirtualKeyWithLayout(ks, ScanCodeOf(lparam), nullptr);
+    // Same policy as the test; also covers OnKeyDown without a prior test.
+    if (!key_flow_.TestKeyDown(ks, tk)) {
       return S_OK;
     }
 
+    // The host ended our composition earlier: clear Rime's input first so
+    // this key does not continue the old pinyin.
+    if (key_flow_.TakeClearPending()) {
+      protocol::SnapshotResponse cleared;
+      ipc_client_.SendCommand(kCmdClearComposition, 0, cleared);
+    }
+
     protocol::SnapshotResponse snap;
-    if (has_pending_snapshot_) {
-      snap = std::move(pending_snapshot_);
-      has_pending_snapshot_ = false;
-    } else {
-      const KeyStateInput ks = BuildKeyState(wparam, false);
-      const TranslatedKey tk = TranslateVirtualKey(ks);
-      if (!tk.valid || !ipc_client_.ProcessKey(tk.keycode, tk.modifiers, snap)) {
-        return S_OK;
+    if (!ipc_client_.ProcessKey(tk.keycode, tk.modifiers, snap)) {
+      // Server unavailable, too slow or rejected the key: the key goes to the
+      // application, and any composition we still show is dropped.
+      if (key_flow_.composing() || composition_ != nullptr) {
+        ApplySnapshot(context, protocol::SnapshotResponse{});
       }
-      if (!snap.handled) {
-        return S_OK;
-      }
+      key_flow_.OnSnapshot(false, key_flow_.ascii_mode());
+      return S_OK;
     }
 
-    (void)lparam;
-    *eaten = TRUE;
-    composing_ = snap.composing;
-
-    RECT anchor_rect{};
-    auto* session =
-        new (std::nothrow) ApplySnapshotEditSession(this, context, snap, anchor_rect);
-    if (session != nullptr) {
-      HRESULT hr_session = S_OK;
-      context->RequestEditSession(client_id_, session,
-                                  TF_ES_SYNC | TF_ES_READWRITE, &hr_session);
-      session->Release();
+    key_flow_.OnSnapshot(snap.composing, snap.ascii_mode);
+    if (snap.handled || !snap.commit_text.empty() || composition_ != nullptr) {
+      ApplySnapshot(context, snap);
     }
-
-    if (host_caps_.can_show_floating_window) {
-      if (snap.candidates.empty() && snap.preedit.empty()) {
-        candidate_window_.Hide();
-      } else {
-        candidate_window_.Update(snap, anchor_rect);
-      }
-    }
+    *eaten = snap.handled ? TRUE : FALSE;
 
     if (!snap.commit_text.empty()) {
-      SyncHostContextFromFocused(context);
+      PushHostContext(context);
     }
     return S_OK;
   } catch (...) {
@@ -455,22 +516,63 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* context,
   }
 }
 
-STDMETHODIMP TextService::OnTestKeyUp(ITfContext* /*context*/,
-                                      WPARAM /*wparam*/,
-                                      LPARAM /*lparam*/,
+STDMETHODIMP TextService::OnTestKeyUp(ITfContext* context,
+                                      WPARAM wparam,
+                                      LPARAM lparam,
                                       BOOL* eaten) {
   if (eaten == nullptr) return E_POINTER;
   *eaten = FALSE;
-  return S_OK;
+  try {
+    if (!host_caps_.can_connect_desktop_pipe || IsKeyboardDisabled(context)) {
+      return S_OK;
+    }
+    const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, true);
+    *eaten = key_flow_.TestKeyUp(ks) ? TRUE : FALSE;
+    return S_OK;
+  } catch (...) {
+    return E_FAIL;
+  }
 }
 
-STDMETHODIMP TextService::OnKeyUp(ITfContext* /*context*/,
-                                  WPARAM /*wparam*/,
-                                  LPARAM /*lparam*/,
+// A lone Shift tap (press and release with nothing in between) is sent to
+// Rime as press + release so its ascii_composer can switch input mode.
+STDMETHODIMP TextService::OnKeyUp(ITfContext* context,
+                                  WPARAM wparam,
+                                  LPARAM lparam,
                                   BOOL* eaten) {
   if (eaten == nullptr) return E_POINTER;
   *eaten = FALSE;
-  return S_OK;
+  try {
+    if (!host_caps_.can_connect_desktop_pipe || IsKeyboardDisabled(context)) {
+      return S_OK;
+    }
+    const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, true);
+    if (!key_flow_.TakeShiftTap(ks)) {
+      return S_OK;
+    }
+    const int32_t keysym = ks.vk == VK_RSHIFT ? 0xFFE2 : 0xFFE1;
+    protocol::SnapshotResponse press;
+    if (!ipc_client_.ProcessKey(keysym, 0, press)) {
+      return S_OK;
+    }
+    protocol::SnapshotResponse release;
+    if (!ipc_client_.ProcessKey(keysym, kRimeShiftMask | kRimeReleaseMask,
+                                release)) {
+      return S_OK;
+    }
+    key_flow_.OnSnapshot(release.composing, release.ascii_mode);
+    if (release.handled || !release.commit_text.empty() ||
+        composition_ != nullptr) {
+      ApplySnapshot(context, release);
+    }
+    *eaten = release.handled ? TRUE : FALSE;
+    if (!release.commit_text.empty()) {
+      PushHostContext(context);
+    }
+    return S_OK;
+  } catch (...) {
+    return E_FAIL;
+  }
 }
 
 STDMETHODIMP TextService::OnPreservedKey(ITfContext* /*context*/,
@@ -492,10 +594,9 @@ STDMETHODIMP TextService::OnUninitDocumentMgr(ITfDocumentMgr* /*dim*/) {
 STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr* dim_focus,
                                      ITfDocumentMgr* /*dim_prev_focus*/) {
   try {
-    candidate_window_.Hide();
-    has_pending_snapshot_ = false;
-    composing_ = false;
+    ResetInputState();
     ipc_client_.AdvanceFocusGeneration();
+    focus_secure_ = false;
 
     if (dim_focus == nullptr || !host_caps_.can_connect_desktop_pipe) {
       protocol::SnapshotResponse dummy;
@@ -509,11 +610,18 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr* dim_focus,
       return S_OK;
     }
 
-    const bool secure = IsSecureFocus(context);
+    // Read the field type and the text before the caret first (edit lock,
+    // no IPC), then talk to the server outside the lock.
+    std::string before;
+    bool secure = false;
+    const bool read_ok = ReadFocusInfo(context, before, secure);
+    focus_secure_ = secure;
+
     protocol::SnapshotResponse snap;
     if (ipc_client_.Activate(CurrentHostAppId(), secure, snap)) {
-      if (!secure) {
-        SyncHostContextFromFocused(context);
+      key_flow_.OnSnapshot(snap.composing, snap.ascii_mode);
+      if (!secure && read_ok) {
+        ipc_client_.SetHostContext(kContextSourceTsf, false, before);
       }
     }
     context->Release();
@@ -527,6 +635,8 @@ STDMETHODIMP TextService::OnPushContext(ITfContext* /*context*/) { return S_OK; 
 
 STDMETHODIMP TextService::OnPopContext(ITfContext* /*context*/) { return S_OK; }
 
+// Called inside the host's edit session: no IPC here. The server is told on
+// the next real key (KeyFlow::TakeClearPending).
 STDMETHODIMP TextService::OnCompositionTerminated(
     TfEditCookie /*ec_write*/,
     ITfComposition* composition) {
@@ -535,7 +645,7 @@ STDMETHODIMP TextService::OnCompositionTerminated(
       composition_->Release();
       composition_ = nullptr;
     }
-    composing_ = false;
+    key_flow_.OnCompositionTerminated();
     candidate_window_.Hide();
     return S_OK;
   } catch (...) {
@@ -671,7 +781,7 @@ void TextService::ReadContextBeforeCursorInEditSession(
     std::string& out_utf8,
     bool& out_secure) {
   out_utf8.clear();
-  out_secure = IsSecureFocus(context);
+  out_secure = IsWin32PasswordFocus();
   if (out_secure || context == nullptr) {
     return;
   }
@@ -681,6 +791,12 @@ void TextService::ReadContextBeforeCursorInEditSession(
   if (FAILED(context->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel,
                                    &fetched)) ||
       fetched == 0 || sel.range == nullptr) {
+    return;
+  }
+
+  if (RangeHasPasswordInputScope(ec, context, sel.range)) {
+    out_secure = true;
+    sel.range->Release();
     return;
   }
 
@@ -699,31 +815,67 @@ void TextService::ReadContextBeforeCursorInEditSession(
   sel.range->Release();
 }
 
-void TextService::SyncHostContextFromFocused(ITfContext* context) {
+bool TextService::ReadFocusInfo(ITfContext* context,
+                                std::string& out_before,
+                                bool& out_secure) {
+  out_before.clear();
+  out_secure = IsWin32PasswordFocus();
+  if (context == nullptr) {
+    return false;
+  }
+  std::string before;
+  bool secure = out_secure;
+  auto* session = new (std::nothrow)
+      ReadContextEditSession(this, context, before, secure);
+  if (session == nullptr) {
+    return false;
+  }
+  HRESULT hr_session = E_FAIL;
+  const HRESULT hr = context->RequestEditSession(
+      client_id_, session, TF_ES_SYNC | TF_ES_READ, &hr_session);
+  session->Release();
+  if (FAILED(hr) || FAILED(hr_session)) {
+    return false;
+  }
+  out_before = std::move(before);
+  out_secure = secure;
+  return true;
+}
+
+void TextService::PushHostContext(ITfContext* context) {
   if (context == nullptr || !ipc_client_.IsConnected()) {
     return;
   }
-  std::string before_utf8;
-  bool secure = false;
-  auto* session = new (std::nothrow)
-      ReadContextEditSession(this, context, before_utf8, secure);
-  if (session == nullptr) return;
-  HRESULT hr_session = S_OK;
-  context->RequestEditSession(client_id_, session, TF_ES_SYNC | TF_ES_READ,
-                              &hr_session);
-  session->Release();
-
-  // Push host context OUTSIDE the TSF edit lock (SUZU_CONTEXT_TSF = 3).
-  ipc_client_.SetHostContext(secure ? 0 : 3, secure,
-                             secure ? std::string() : before_utf8);
+  std::string before;
+  bool secure = focus_secure_;
+  if (!ReadFocusInfo(context, before, secure)) {
+    return;
+  }
+  focus_secure_ = secure;
+  // Push host context OUTSIDE the TSF edit lock.
+  ipc_client_.SetHostContext(secure ? 0 : kContextSourceTsf, secure,
+                             secure ? std::string() : before);
 }
 
-void TextService::TerminateCompositionSync(ITfContext* /*context*/) {
-  if (composition_ != nullptr) {
-    composition_->Release();
-    composition_ = nullptr;
+void TextService::ApplySnapshot(ITfContext* context,
+                                const protocol::SnapshotResponse& snap) {
+  RECT anchor_rect{};
+  if (context != nullptr) {
+    auto* session = new (std::nothrow)
+        ApplySnapshotEditSession(this, context, snap, anchor_rect);
+    if (session != nullptr) {
+      HRESULT hr_session = S_OK;
+      context->RequestEditSession(client_id_, session,
+                                  TF_ES_SYNC | TF_ES_READWRITE, &hr_session);
+      session->Release();
+    }
   }
-  composing_ = false;
+  if (!host_caps_.can_show_floating_window ||
+      (snap.candidates.empty() && snap.preedit.empty())) {
+    candidate_window_.Hide();
+  } else {
+    candidate_window_.Update(snap, anchor_rect);
+  }
 }
 
 }  // namespace suzu::win::tip

@@ -3,9 +3,18 @@
 #endif
 #include <windows.h>
 
+#include <atomic>
+#include <chrono>
 #include <iostream>
+#include <string>
+#include <thread>
+
+#include <suzu/win/protocol/frame.h>
+#include <suzu/win/protocol/messages.h>
+#include <suzu/win/transport/pipe_server.h>
 
 #include "ipc_session_client.h"
+#include "key_flow.h"
 #include "key_translator.h"
 
 namespace {
@@ -56,6 +65,219 @@ void TestKeyTranslator() {
   }
 }
 
+
+KeyStateInput Key(uint32_t vk, bool shift = false, bool ctrl = false) {
+  KeyStateInput k;
+  k.vk = vk;
+  k.shift = shift;
+  k.ctrl = ctrl;
+  return k;
+}
+
+// OnTestKeyDown must be a pure question: asking twice gives the same answer
+// and the policy only depends on mirrored Rime state.
+void TestKeyFlowTestIsPure() {
+  KeyFlow flow;
+  const KeyStateInput a = Key('A');
+  const TranslatedKey ta = TranslateVirtualKey(a);
+  EXPECT(flow.TestKeyDown(a, ta));
+  EXPECT(flow.TestKeyDown(a, ta));  // repeated test, same answer
+  EXPECT(!flow.composing());
+
+  // Not composing: Space/Return/BackSpace belong to the application.
+  EXPECT(!flow.TestKeyDown(Key(VK_SPACE), TranslateVirtualKey(Key(VK_SPACE))));
+  EXPECT(!flow.TestKeyDown(Key(VK_RETURN), TranslateVirtualKey(Key(VK_RETURN))));
+  EXPECT(!flow.TestKeyDown(Key(VK_BACK), TranslateVirtualKey(Key(VK_BACK))));
+  // Ctrl shortcuts pass through when not composing.
+  EXPECT(!flow.TestKeyDown(Key('C', false, true), TranslateVirtualKey(Key('C', false, true))));
+
+  // Composing: editing keys are ours.
+  flow.OnSnapshot(true, false);
+  EXPECT(flow.TestKeyDown(Key(VK_SPACE), TranslateVirtualKey(Key(VK_SPACE))));
+  EXPECT(flow.TestKeyDown(Key(VK_BACK), TranslateVirtualKey(Key(VK_BACK))));
+
+  // Ascii mode, not composing: letters go straight to the application.
+  flow.OnSnapshot(false, true);
+  EXPECT(!flow.TestKeyDown(a, ta));
+}
+
+void TestKeyFlowModifiersAreNeverEaten() {
+  KeyFlow flow;
+  for (uint32_t vk : {static_cast<uint32_t>(VK_SHIFT), static_cast<uint32_t>(VK_CONTROL),
+                      static_cast<uint32_t>(VK_MENU), static_cast<uint32_t>(VK_LWIN),
+                      static_cast<uint32_t>(VK_CAPITAL)}) {
+    EXPECT(!flow.TestKeyDown(Key(vk), TranslateVirtualKey(Key(vk))));
+  }
+  flow.OnSnapshot(true, false);
+  EXPECT(!flow.TestKeyDown(Key(VK_SHIFT, true), TranslateVirtualKey(Key(VK_SHIFT, true))));
+}
+
+void TestKeyFlowShiftTap() {
+  KeyFlow flow;
+  KeyStateInput shift_down = Key(VK_SHIFT, true);
+  KeyStateInput shift_up = Key(VK_SHIFT);
+  shift_up.key_up = true;
+
+  // Lone tap: key up is claimed and consumed exactly once.
+  flow.TestKeyDown(shift_down, TranslateVirtualKey(shift_down));
+  flow.TestKeyDown(shift_down, TranslateVirtualKey(shift_down));  // auto-repeat
+  EXPECT(flow.TestKeyUp(shift_up));
+  EXPECT(flow.TestKeyUp(shift_up));  // test is pure
+  EXPECT(flow.TakeShiftTap(shift_up));
+  EXPECT(!flow.TakeShiftTap(shift_up));
+
+  // Shift used as a chord (Shift+A): no toggle on release.
+  flow.TestKeyDown(shift_down, TranslateVirtualKey(shift_down));
+  const KeyStateInput upper = Key('A', true);
+  flow.TestKeyDown(upper, TranslateVirtualKey(upper));
+  EXPECT(!flow.TestKeyUp(shift_up));
+  EXPECT(!flow.TakeShiftTap(shift_up));
+
+  // Ctrl+Shift is not a tap either.
+  flow.TestKeyDown(shift_down, TranslateVirtualKey(shift_down));
+  KeyStateInput ctrl_shift_up = shift_up;
+  ctrl_shift_up.ctrl = true;
+  EXPECT(!flow.TestKeyUp(ctrl_shift_up));
+}
+
+void TestKeyFlowCompositionTerminated() {
+  KeyFlow flow;
+  // Not composing: nothing to clear.
+  flow.OnCompositionTerminated();
+  EXPECT(!flow.TakeClearPending());
+
+  flow.OnSnapshot(true, false);
+  flow.OnCompositionTerminated();
+  EXPECT(!flow.composing());
+  EXPECT(flow.TakeClearPending());
+  EXPECT(!flow.TakeClearPending());  // only once
+
+  // Focus change forgets the pending clear (the session is re-activated).
+  flow.OnSnapshot(true, false);
+  flow.OnCompositionTerminated();
+  flow.Reset();
+  EXPECT(!flow.TakeClearPending());
+}
+
+void TestLayoutTranslationFallback() {
+  // Ctrl combos and editing keys never use the layout path.
+  const TranslatedKey ctrl_c =
+      TranslateVirtualKeyWithLayout(Key('C', false, true), 0x2E, nullptr);
+  EXPECT(ctrl_c.valid && ctrl_c.keycode == 'c' &&
+         (ctrl_c.modifiers & kRimeControlMask) != 0);
+  const TranslatedKey ret = TranslateVirtualKeyWithLayout(Key(VK_RETURN), 0x1C, nullptr);
+  EXPECT(ret.valid && ret.keycode == 0xFF0D);
+}
+
+// Fake input server: answers Hello and CreateSession, then replies to each
+// ProcessKey according to the scripted mode.
+enum class FakeKeyMode { kNotReady, kSnapshot, kStall };
+
+struct FakeServer {
+  std::wstring pipe;
+  std::atomic<int> key_mode{static_cast<int>(FakeKeyMode::kSnapshot)};
+  std::atomic<int> connections{0};
+  suzu::win::transport::PipeServer server{4};
+  std::thread thread;
+
+  explicit FakeServer(std::wstring name) : pipe(std::move(name)) {
+    std::atomic<bool> ready{false};
+    thread = std::thread([this, &ready]() {
+      server.Run(pipe, [this](suzu::win::transport::PipeConnection& conn) { Serve(conn); },
+                 [&ready]() { ready = true; });
+    });
+    for (int i = 0; i < 200 && !ready; ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+  }
+
+  ~FakeServer() {
+    server.RequestStop();
+    if (thread.joinable()) thread.join();
+  }
+
+  void Serve(suzu::win::transport::PipeConnection& conn) {
+    using namespace suzu::win::protocol;
+    ++connections;
+    for (;;) {
+      Frame f;
+      if (conn.RecvFrame(f, INFINITE) != suzu::win::transport::TransportStatus::kOk) return;
+      std::vector<uint8_t> out;
+      const auto type = static_cast<MessageType>(f.header.message_type);
+      if (type == MessageType::kHelloRequest) {
+        HelloResponse r;
+        r.negotiated_minor = kProtocolMinorV1;
+        r.capabilities = kCapPing | kCapInputSession;
+        r.server_instance_id = "fake";
+        EncodeHelloResponse(r, out);
+        conn.SendFrame(static_cast<uint16_t>(MessageType::kHelloResponse), f.header.request_id, out, 1000);
+      } else if (type == MessageType::kCreateSessionRequest) {
+        EncodeCreateSessionResponse(CreateSessionResponse{7}, out);
+        conn.SendFrame(static_cast<uint16_t>(MessageType::kCreateSessionResponse), f.header.request_id, out, 1000);
+      } else if (type == MessageType::kProcessKeyRequest) {
+        ProcessKeyRequest req;
+        DecodeProcessKeyRequest(f.payload, req);
+        const auto mode = static_cast<FakeKeyMode>(key_mode.load());
+        if (mode == FakeKeyMode::kStall) {
+          continue;  // never answer
+        }
+        if (mode == FakeKeyMode::kNotReady) {
+          EncodeErrorResponse(ErrorResponse{ErrorCode::kServerNotReady, "deploying"}, out);
+          conn.SendFrame(static_cast<uint16_t>(MessageType::kErrorResponse), f.header.request_id, out, 1000);
+        } else {
+          SnapshotResponse s;
+          s.session_id = req.session_id;
+          s.focus_gen = req.focus_gen;
+          s.key_seq = req.key_seq;
+          s.handled = true;
+          s.composing = true;
+          EncodeSnapshotResponse(s, out);
+          conn.SendFrame(static_cast<uint16_t>(MessageType::kSnapshotResponse), f.header.request_id, out, 1000);
+        }
+      } else if (type == MessageType::kDestroySessionRequest) {
+        return;
+      }
+    }
+  }
+};
+
+void TestClientServerErrorKeepsConnection() {
+  const std::wstring pipe =
+      L"\\\\.\\pipe\\Suzu.TipUnitTest." + std::to_wstring(GetCurrentProcessId()) + L".err";
+  FakeServer fake(pipe);
+  IpcSessionClient client(pipe);
+  suzu::win::protocol::SnapshotResponse snap;
+
+  fake.key_mode = static_cast<int>(FakeKeyMode::kNotReady);
+  EXPECT(!client.ProcessKey('a', 0, snap));
+  EXPECT(client.last_error() == suzu::win::protocol::ErrorCode::kServerNotReady);
+  EXPECT(client.IsConnected());  // a server error is not a transport failure
+
+  fake.key_mode = static_cast<int>(FakeKeyMode::kSnapshot);
+  EXPECT(client.ProcessKey('a', 0, snap));
+  EXPECT(snap.handled && snap.composing);
+  EXPECT(fake.connections.load() == 1);  // no reconnect was needed
+}
+
+void TestClientKeyTimeoutIsShort() {
+  const std::wstring pipe =
+      L"\\\\.\\pipe\\Suzu.TipUnitTest." + std::to_wstring(GetCurrentProcessId()) + L".stall";
+  FakeServer fake(pipe);
+  IpcSessionClient client(pipe);
+  suzu::win::protocol::SnapshotResponse snap;
+
+  EXPECT(client.ProcessKey('a', 0, snap));  // connect + session
+  fake.key_mode = static_cast<int>(FakeKeyMode::kStall);
+  const auto t0 = std::chrono::steady_clock::now();
+  EXPECT(!client.ProcessKey('b', 0, snap));
+  const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                      std::chrono::steady_clock::now() - t0)
+                      .count();
+  std::cout << "stalled key returned after " << ms << " ms\n";
+  EXPECT(ms < 500);                // UI thread is released quickly
+  EXPECT(!client.IsConnected());   // the stream is dropped, the key never replays
+}
+
 void TestClientBackoffAndFocusGeneration() {
   IpcSessionClient client(L"\\\\.\\pipe\\Suzu.NonExistent.TipUnitTest.9999");
   EXPECT(!client.IsConnected());
@@ -75,7 +297,14 @@ void TestClientBackoffAndFocusGeneration() {
 
 int main() {
   TestKeyTranslator();
+  TestKeyFlowTestIsPure();
+  TestKeyFlowModifiersAreNeverEaten();
+  TestKeyFlowShiftTap();
+  TestKeyFlowCompositionTerminated();
+  TestLayoutTranslationFallback();
   TestClientBackoffAndFocusGeneration();
+  TestClientServerErrorKeepsConnection();
+  TestClientKeyTimeoutIsShort();
 
   if (g_failures > 0) {
     std::cerr << g_failures << " TIP unit test(s) failed.\n";

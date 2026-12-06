@@ -2,6 +2,7 @@ add_library(SuzuTIP SHARED
   src/candidate_window.cpp
   src/dll_main.cpp
   src/ipc_session_client.cpp
+  src/key_flow.cpp
   src/key_translator.cpp
   src/text_service.cpp
   src/suzu_tip.def
@@ -31,6 +32,7 @@ endif()
 add_executable(suzu_win_tip_unit_tests
   tests/tip_unit_tests.cpp
   src/ipc_session_client.cpp
+  src/key_flow.cpp
   src/key_translator.cpp
 )
 target_compile_features(suzu_win_tip_unit_tests PRIVATE cxx_std_17)

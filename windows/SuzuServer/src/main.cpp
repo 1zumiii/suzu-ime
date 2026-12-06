@@ -578,10 +578,29 @@ int wmain(int argc, wchar_t** argv) {
   CoreQueue core_queue(128);
   core_queue.Start();
 
+  // Only the writer opens the account's userdb (rime/) and state/. A read-only
+  // instance (another login session of the same account) gets its own
+  // directories under staging/, so the two never open the same writable
+  // userdb; it works from the shared base dictionaries with no history.
+  std::wstring core_user_dir = dirs.rime;
+  std::wstring core_state_dir = dirs.state;
+  std::wstring core_log_dir = dirs.logs;
+  if (!is_writer) {
+    const std::wstring isolated =
+        dirs.staging + L"\\readonly-session-" +
+        std::to_wstring(GetCurrentSessionId());
+    core_user_dir = isolated + L"\\rime";
+    core_state_dir = isolated + L"\\state";
+    core_log_dir = isolated + L"\\logs";
+    for (const auto& d : {core_user_dir, core_state_dir, core_log_dir}) {
+      std::filesystem::create_directories(std::filesystem::path(d), ec);
+    }
+  }
+
   CoreBridge core_bridge;
   RunOnCoreQueue(core_queue, [&]() {
-    core_bridge.Initialize(core_dir_override, shared_dir, dirs.rime, dirs.state,
-                           dirs.logs);
+    core_bridge.Initialize(core_dir_override, shared_dir, core_user_dir,
+                           core_state_dir, core_log_dir);
   });
 
   ServerVersionPolicy policy;
@@ -617,8 +636,10 @@ int wmain(int argc, wchar_t** argv) {
   auto on_endpoint_ready = [&]() {
     if (ready_count.fetch_add(1, std::memory_order_acq_rel) + 1 == 2) {
       std::fprintf(stderr,
-                   "[suzu_server] stage=ready instance=%s role=%s core=%s\n",
+                   "[suzu_server] stage=ready instance=%s role=%s userdb=%s "
+                   "core=%s\n",
                    instance_id.c_str(), is_writer ? "writer" : "readonly",
+                   is_writer ? "shared" : "isolated",
                    core_bridge.IsReady() ? "ready" : "unavailable");
       std::fflush(stderr);
       if (!ready_event_name.empty()) {

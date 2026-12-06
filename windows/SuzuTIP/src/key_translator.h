@@ -27,6 +27,16 @@ struct TranslatedKey {
 };
 
 // Pure translation from Win32 Virtual-Key + modifier booleans to X11/Rime keysym.
+// Printable keys use the US layout; it is the fallback when the active layout
+// gives no single character.
 TranslatedKey TranslateVirtualKey(const KeyStateInput& input) noexcept;
+
+// Same, but printable keys (without Ctrl/Alt) take their character from the
+// given keyboard layout (an HKL; nullptr means the calling thread's layout).
+// Dead keys and keys that produce no character fall back to
+// TranslateVirtualKey. Does not change the thread's dead-key state.
+TranslatedKey TranslateVirtualKeyWithLayout(const KeyStateInput& input,
+                                            uint32_t scan_code,
+                                            void* keyboard_layout) noexcept;
 
 }  // namespace suzu::win::tip

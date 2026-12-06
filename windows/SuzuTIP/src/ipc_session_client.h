@@ -45,7 +45,22 @@ class IpcSessionClient {
                       bool secure_input,
                       const std::string& text_before_cursor);
 
+  // Error code of the last server ErrorResponse (kOk if the last exchange
+  // got a normal reply or failed in transport).
+  protocol::ErrorCode last_error() const noexcept { return last_error_; }
+
  private:
+  enum class ExchangeResult { kOk, kServerError, kTransportFailed };
+
+  // Sends one request and reads its reply. A server ErrorResponse is decoded
+  // and reported as kServerError without dropping the connection (except
+  // kSessionNotFound, which resets the session); transport problems drop the
+  // connection and start backoff.
+  ExchangeResult Exchange(protocol::MessageType request_type,
+                          const std::vector<uint8_t>& payload,
+                          protocol::MessageType expected_reply,
+                          uint32_t timeout_ms,
+                          protocol::Frame& out_reply);
   bool EnsureSession(uint64_t now_ms);
   void HandleTransportFailure(uint64_t now_ms);
   uint32_t NextRequestId();
@@ -61,6 +76,7 @@ class IpcSessionClient {
   uint32_t next_req_id_ = 1;
   uint32_t backoff_ms_ = 100;
   uint64_t next_retry_ms_ = 0;
+  protocol::ErrorCode last_error_ = protocol::ErrorCode::kOk;
 };
 
 }  // namespace suzu::win::tip

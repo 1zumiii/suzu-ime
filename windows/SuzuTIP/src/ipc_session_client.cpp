@@ -34,7 +34,11 @@ ClientArch CurrentTipArch() noexcept {
 #endif
 }
 
-constexpr uint32_t kIpcTimeoutMs = 1500;
+// All calls run on the host's UI thread, so every wait is short. A key that
+// misses its deadline is passed to the application unchanged.
+constexpr uint32_t kConnectTimeoutMs = 100;
+constexpr uint32_t kHandshakeTimeoutMs = 500;
+constexpr uint32_t kKeyTimeoutMs = 200;
 constexpr uint32_t kMinBackoffMs = 100;
 constexpr uint32_t kMaxBackoffMs = 5000;
 
@@ -54,9 +58,10 @@ uint32_t IpcSessionClient::AdvanceFocusGeneration() noexcept {
 }
 
 uint32_t IpcSessionClient::NextRequestId() {
+  // Request ids are never reused within a connection. 2^32 requests on one
+  // connection is not reachable in practice; wrap to 1 rather than tearing
+  // the connection down in the middle of a request.
   if (next_req_id_ == 0 || next_req_id_ == 0xFFFFFFFFu) {
-    // Request IDs are never reused within a connection; reconnect on exhaustion.
-    Disconnect();
     next_req_id_ = 1;
   }
   return next_req_id_++;
@@ -67,8 +72,9 @@ void IpcSessionClient::Disconnect() {
     std::vector<uint8_t> payload;
     if (EncodeDestroySessionRequest(DestroySessionRequest{session_id_},
                                     payload) == ErrorCode::kOk) {
+      // Fire and forget: the server also destroys sessions when the pipe closes.
       pipe_.SendFrame(static_cast<uint16_t>(MessageType::kDestroySessionRequest),
-                      next_req_id_++, payload, 200);
+                      NextRequestId(), payload, 50);
     }
   }
   pipe_.Close();
@@ -82,6 +88,50 @@ void IpcSessionClient::HandleTransportFailure(uint64_t now_ms) {
   next_req_id_ = 1;
   next_retry_ms_ = now_ms + backoff_ms_;
   backoff_ms_ = std::min(backoff_ms_ * 2u, kMaxBackoffMs);
+}
+
+IpcSessionClient::ExchangeResult IpcSessionClient::Exchange(
+    MessageType request_type,
+    const std::vector<uint8_t>& payload,
+    MessageType expected_reply,
+    uint32_t timeout_ms,
+    Frame& out_reply) {
+  last_error_ = ErrorCode::kOk;
+  const uint32_t req_id = NextRequestId();
+  if (pipe_.SendFrame(static_cast<uint16_t>(request_type), req_id, payload,
+                      timeout_ms) != TransportStatus::kOk) {
+    HandleTransportFailure(NowMs());
+    return ExchangeResult::kTransportFailed;
+  }
+  if (pipe_.RecvFrame(out_reply, timeout_ms) != TransportStatus::kOk ||
+      out_reply.header.request_id != req_id) {
+    HandleTransportFailure(NowMs());
+    return ExchangeResult::kTransportFailed;
+  }
+  if (out_reply.header.message_type ==
+      static_cast<uint16_t>(MessageType::kErrorResponse)) {
+    ErrorResponse err;
+    if (DecodeErrorResponse(out_reply.payload, err) != ErrorCode::kOk) {
+      HandleTransportFailure(NowMs());
+      return ExchangeResult::kTransportFailed;
+    }
+    last_error_ = err.code;
+    if (err.code == ErrorCode::kSessionNotFound) {
+      // The server lost our session (e.g. it restarted its core). Reconnect
+      // on the next call without backoff; the stream itself is fine.
+      pipe_.Close();
+      session_id_ = 0;
+      next_req_id_ = 1;
+    }
+    // Other server errors (not ready while deploying, queue full, ...) keep
+    // the connection: the key is simply not handled this time.
+    return ExchangeResult::kServerError;
+  }
+  if (out_reply.header.message_type != static_cast<uint16_t>(expected_reply)) {
+    HandleTransportFailure(NowMs());
+    return ExchangeResult::kTransportFailed;
+  }
+  return ExchangeResult::kOk;
 }
 
 bool IpcSessionClient::EnsureSession(uint64_t now_ms) {
@@ -104,7 +154,7 @@ bool IpcSessionClient::EnsureSession(uint64_t now_ms) {
     return false;
   }
 
-  if (pipe_.Connect(target, 300) != TransportStatus::kOk) {
+  if (pipe_.Connect(target, kConnectTimeoutMs) != TransportStatus::kOk) {
     HandleTransportFailure(now_ms);
     return false;
   }
@@ -124,19 +174,13 @@ bool IpcSessionClient::EnsureSession(uint64_t now_ms) {
     HandleTransportFailure(now_ms);
     return false;
   }
-  const uint32_t hello_req_id = NextRequestId();
-  if (pipe_.SendFrame(static_cast<uint16_t>(MessageType::kHelloRequest),
-                      hello_req_id, payload, kIpcTimeoutMs) !=
-      TransportStatus::kOk) {
-    HandleTransportFailure(now_ms);
-    return false;
-  }
   Frame reply;
-  if (pipe_.RecvFrame(reply, kIpcTimeoutMs) != TransportStatus::kOk ||
-      reply.header.request_id != hello_req_id ||
-      reply.header.message_type !=
-          static_cast<uint16_t>(MessageType::kHelloResponse)) {
-    HandleTransportFailure(now_ms);
+  ExchangeResult r = Exchange(MessageType::kHelloRequest, payload,
+                              MessageType::kHelloResponse, kHandshakeTimeoutMs,
+                              reply);
+  if (r != ExchangeResult::kOk) {
+    // Transport failures already closed the pipe and started backoff.
+    if (r == ExchangeResult::kServerError) HandleTransportFailure(now_ms);
     return false;
   }
   HelloResponse hello_resp;
@@ -146,19 +190,11 @@ bool IpcSessionClient::EnsureSession(uint64_t now_ms) {
     return false;
   }
 
-  // 2. Create fresh session on the connected server instance.
-  const uint32_t create_req_id = NextRequestId();
-  if (pipe_.SendFrame(static_cast<uint16_t>(MessageType::kCreateSessionRequest),
-                      create_req_id, {}, kIpcTimeoutMs) !=
-      TransportStatus::kOk) {
-    HandleTransportFailure(now_ms);
-    return false;
-  }
-  if (pipe_.RecvFrame(reply, kIpcTimeoutMs) != TransportStatus::kOk ||
-      reply.header.request_id != create_req_id ||
-      reply.header.message_type !=
-          static_cast<uint16_t>(MessageType::kCreateSessionResponse)) {
-    HandleTransportFailure(now_ms);
+  // 2. Create a fresh session on the connected server instance.
+  r = Exchange(MessageType::kCreateSessionRequest, {},
+               MessageType::kCreateSessionResponse, kHandshakeTimeoutMs, reply);
+  if (r != ExchangeResult::kOk) {
+    if (r == ExchangeResult::kServerError) HandleTransportFailure(now_ms);
     return false;
   }
   CreateSessionResponse create_resp;
@@ -179,15 +215,13 @@ bool IpcSessionClient::EnsureSession(uint64_t now_ms) {
 bool IpcSessionClient::Activate(const std::string& app_id,
                                 bool secure_input,
                                 SnapshotResponse& out_snap) {
-  const uint64_t now = NowMs();
-  if (!EnsureSession(now)) {
+  if (!EnsureSession(NowMs())) {
     return false;
   }
 
-  const uint32_t gen = focus_gen_;
   ActivateSessionRequest req;
   req.session_id = session_id_;
-  req.focus_gen = gen;
+  req.focus_gen = focus_gen_;
   req.secure_input = secure_input;
   req.app_id = app_id;
 
@@ -195,19 +229,10 @@ bool IpcSessionClient::Activate(const std::string& app_id,
   if (EncodeActivateSessionRequest(req, payload) != ErrorCode::kOk) {
     return false;
   }
-  const uint32_t req_id = NextRequestId();
-  if (pipe_.SendFrame(
-          static_cast<uint16_t>(MessageType::kActivateSessionRequest), req_id,
-          payload, kIpcTimeoutMs) != TransportStatus::kOk) {
-    HandleTransportFailure(NowMs());
-    return false;
-  }
   Frame reply;
-  if (pipe_.RecvFrame(reply, kIpcTimeoutMs) != TransportStatus::kOk ||
-      reply.header.request_id != req_id ||
-      reply.header.message_type !=
-          static_cast<uint16_t>(MessageType::kSnapshotResponse)) {
-    HandleTransportFailure(NowMs());
+  if (Exchange(MessageType::kActivateSessionRequest, payload,
+               MessageType::kSnapshotResponse, kKeyTimeoutMs,
+               reply) != ExchangeResult::kOk) {
     return false;
   }
   SnapshotResponse snap;
@@ -228,19 +253,10 @@ bool IpcSessionClient::Deactivate(SnapshotResponse& out_snap) {
   if (EncodeDeactivateSessionRequest(req, payload) != ErrorCode::kOk) {
     return false;
   }
-  const uint32_t req_id = NextRequestId();
-  if (pipe_.SendFrame(
-          static_cast<uint16_t>(MessageType::kDeactivateSessionRequest), req_id,
-          payload, kIpcTimeoutMs) != TransportStatus::kOk) {
-    HandleTransportFailure(NowMs());
-    return false;
-  }
   Frame reply;
-  if (pipe_.RecvFrame(reply, kIpcTimeoutMs) != TransportStatus::kOk ||
-      reply.header.request_id != req_id ||
-      reply.header.message_type !=
-          static_cast<uint16_t>(MessageType::kSnapshotResponse)) {
-    HandleTransportFailure(NowMs());
+  if (Exchange(MessageType::kDeactivateSessionRequest, payload,
+               MessageType::kSnapshotResponse, kKeyTimeoutMs,
+               reply) != ExchangeResult::kOk) {
     return false;
   }
   return DecodeSnapshotResponse(reply.payload, out_snap) == ErrorCode::kOk;
@@ -249,8 +265,7 @@ bool IpcSessionClient::Deactivate(SnapshotResponse& out_snap) {
 bool IpcSessionClient::ProcessKey(int32_t keycode,
                                   int32_t modifiers,
                                   SnapshotResponse& out_snap) {
-  const uint64_t now = NowMs();
-  if (!EnsureSession(now)) {
+  if (!EnsureSession(NowMs())) {
     return false;
   }
 
@@ -261,19 +276,12 @@ bool IpcSessionClient::ProcessKey(int32_t keycode,
   if (EncodeProcessKeyRequest(req, payload) != ErrorCode::kOk) {
     return false;
   }
-  const uint32_t req_id = NextRequestId();
-  if (pipe_.SendFrame(static_cast<uint16_t>(MessageType::kProcessKeyRequest),
-                      req_id, payload, kIpcTimeoutMs) != TransportStatus::kOk) {
-    // Do NOT replay unacknowledged side-effecting keystrokes.
-    HandleTransportFailure(NowMs());
-    return false;
-  }
+  // A timed-out key is never replayed: the connection is dropped and the key
+  // goes to the application.
   Frame reply;
-  if (pipe_.RecvFrame(reply, kIpcTimeoutMs) != TransportStatus::kOk ||
-      reply.header.request_id != req_id ||
-      reply.header.message_type !=
-          static_cast<uint16_t>(MessageType::kSnapshotResponse)) {
-    HandleTransportFailure(NowMs());
+  if (Exchange(MessageType::kProcessKeyRequest, payload,
+               MessageType::kSnapshotResponse, kKeyTimeoutMs,
+               reply) != ExchangeResult::kOk) {
     return false;
   }
   SnapshotResponse snap;
@@ -301,18 +309,10 @@ bool IpcSessionClient::SendCommand(int32_t command,
   if (EncodeCommandRequest(req, payload) != ErrorCode::kOk) {
     return false;
   }
-  const uint32_t req_id = NextRequestId();
-  if (pipe_.SendFrame(static_cast<uint16_t>(MessageType::kCommandRequest),
-                      req_id, payload, kIpcTimeoutMs) != TransportStatus::kOk) {
-    HandleTransportFailure(NowMs());
-    return false;
-  }
   Frame reply;
-  if (pipe_.RecvFrame(reply, kIpcTimeoutMs) != TransportStatus::kOk ||
-      reply.header.request_id != req_id ||
-      reply.header.message_type !=
-          static_cast<uint16_t>(MessageType::kSnapshotResponse)) {
-    HandleTransportFailure(NowMs());
+  if (Exchange(MessageType::kCommandRequest, payload,
+               MessageType::kSnapshotResponse, kKeyTimeoutMs,
+               reply) != ExchangeResult::kOk) {
     return false;
   }
   SnapshotResponse snap;
@@ -342,22 +342,10 @@ bool IpcSessionClient::SetHostContext(int32_t source,
   if (EncodeSetHostContextRequest(req, payload) != ErrorCode::kOk) {
     return false;
   }
-  const uint32_t req_id = NextRequestId();
-  if (pipe_.SendFrame(
-          static_cast<uint16_t>(MessageType::kSetHostContextRequest), req_id,
-          payload, kIpcTimeoutMs) != TransportStatus::kOk) {
-    HandleTransportFailure(NowMs());
-    return false;
-  }
   Frame reply;
-  if (pipe_.RecvFrame(reply, kIpcTimeoutMs) != TransportStatus::kOk ||
-      reply.header.request_id != req_id ||
-      reply.header.message_type !=
-          static_cast<uint16_t>(MessageType::kAckResponse)) {
-    HandleTransportFailure(NowMs());
-    return false;
-  }
-  return true;
+  return Exchange(MessageType::kSetHostContextRequest, payload,
+                  MessageType::kAckResponse, kKeyTimeoutMs,
+                  reply) == ExchangeResult::kOk;
 }
 
 }  // namespace suzu::win::tip

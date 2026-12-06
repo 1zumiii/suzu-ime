@@ -14,6 +14,7 @@
 
 #include "candidate_window.h"
 #include "ipc_session_client.h"
+#include "key_flow.h"
 
 namespace suzu::win::tip {
 
@@ -82,6 +83,9 @@ class TextService final : public ITfTextInputProcessorEx,
                                   ITfContext* context,
                                   const protocol::SnapshotResponse& snap,
                                   RECT& out_anchor_rect);
+  // Reads up to 64 UTF-16 code units before the caret and whether the focused
+  // field is a password field (InputScope IS_PASSWORD / IS_NUMERIC_PASSWORD,
+  // or a Win32 ES_PASSWORD edit). Never reads text from a password field.
   void ReadContextBeforeCursorInEditSession(TfEditCookie ec,
                                             ITfContext* context,
                                             std::string& out_utf8,
@@ -90,9 +94,22 @@ class TextService final : public ITfTextInputProcessorEx,
  private:
   bool AdviseSinks();
   void UnadviseSinks();
-  void TerminateCompositionSync(ITfContext* context);
-  void SyncHostContextFromFocused(ITfContext* context);
-  static bool IsSecureFocus(ITfContext* context) noexcept;
+  // Applies a snapshot to the document (edit session) and the candidate
+  // window. An empty snapshot ends any composition we own.
+  void ApplySnapshot(ITfContext* context,
+                     const protocol::SnapshotResponse& snap);
+  // Reads focus info in a read-only edit session. Returns false if the edit
+  // session could not run; out_secure is then left as the Win32 check.
+  bool ReadFocusInfo(ITfContext* context,
+                     std::string& out_before,
+                     bool& out_secure);
+  void PushHostContext(ITfContext* context);
+  void ResetInputState();
+  KeyStateInput BuildKeyStateForEvent(WPARAM wparam,
+                                      LPARAM lparam,
+                                      bool key_up) const noexcept;
+  static bool IsWin32PasswordFocus() noexcept;
+  static bool IsKeyboardDisabled(ITfContext* context) noexcept;
   static std::string CurrentHostAppId();
 
   std::atomic<ULONG> ref_count_{1};
@@ -104,9 +121,8 @@ class TextService final : public ITfTextInputProcessorEx,
   HostCapabilities host_caps_{};
   IpcSessionClient ipc_client_;
   CandidateWindow candidate_window_;
-  bool composing_ = false;
-  bool has_pending_snapshot_ = false;
-  protocol::SnapshotResponse pending_snapshot_;
+  KeyFlow key_flow_;
+  bool focus_secure_ = false;
 };
 
 }  // namespace suzu::win::tip

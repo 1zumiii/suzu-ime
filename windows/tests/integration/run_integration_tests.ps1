@@ -160,6 +160,7 @@ try {
     -LogFile (Join-Path $WorkDir "srv2.log")
   $log2 = Get-Content $srv2.Log -Raw
   if ($log2 -notmatch "role=readonly") { throw "Second server should be readonly:`n$log2" }
+  if ($log2 -notmatch "userdb=isolated") { throw "Read-only server must not open the shared userdb:`n$log2" }
 
   Write-Host "6. Verifying server stops promptly while an idle client is connected..."
   $idleConnEvName = "Local\SuzuIdleConn.$tag"
