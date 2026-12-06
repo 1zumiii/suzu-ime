@@ -23,6 +23,7 @@ class CandidateWindow {
 
   void Update(const protocol::SnapshotResponse& snapshot,
               const RECT& anchor_rect);
+  void Reposition(const RECT& anchor_rect);
   void Hide();
   void Destroy();
 

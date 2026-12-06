@@ -25,7 +25,8 @@ long DllRefCount() noexcept;
 class TextService final : public ITfTextInputProcessorEx,
                           public ITfKeyEventSink,
                           public ITfThreadMgrEventSink,
-                          public ITfCompositionSink {
+                          public ITfCompositionSink,
+                          public ITfTextLayoutSink {
  public:
   TextService();
   ~TextService();
@@ -78,7 +79,15 @@ class TextService final : public ITfTextInputProcessorEx,
   STDMETHODIMP OnCompositionTerminated(TfEditCookie ec_write,
                                        ITfComposition* composition) override;
 
+  // ITfTextLayoutSink
+  STDMETHODIMP OnLayoutChange(ITfContext* context,
+                              TfLayoutCode lcode,
+                              ITfContextView* view) override;
+
   // Helpers invoked by internal edit sessions (never call IPC inside).
+  void RepositionInEditSession(TfEditCookie ec,
+                               ITfContext* context,
+                               ITfContextView* view);
   void ApplySnapshotInEditSession(TfEditCookie ec,
                                   ITfContext* context,
                                   const protocol::SnapshotResponse& snap,
@@ -94,6 +103,10 @@ class TextService final : public ITfTextInputProcessorEx,
  private:
   bool AdviseSinks();
   void UnadviseSinks();
+  void AdviseLayoutSink(ITfContext* context);
+  void UnadviseLayoutSink();
+  static bool IsValidAnchorRect(const RECT& rc) noexcept;
+  static bool FallbackCaretRect(RECT& out_rect) noexcept;
   // Applies a snapshot to the document (edit session) and the candidate
   // window. An empty snapshot ends any composition we own.
   void ApplySnapshot(ITfContext* context,
@@ -118,6 +131,10 @@ class TextService final : public ITfTextInputProcessorEx,
   DWORD thread_mgr_sink_cookie_ = TF_INVALID_COOKIE;
   bool key_sink_advised_ = false;
   ITfComposition* composition_ = nullptr;
+  ITfContext* layout_context_ = nullptr;
+  DWORD layout_sink_cookie_ = TF_INVALID_COOKIE;
+  RECT last_valid_anchor_rect_{};
+  bool has_valid_anchor_ = false;
   HostCapabilities host_caps_{};
   IpcSessionClient ipc_client_;
   CandidateWindow candidate_window_;

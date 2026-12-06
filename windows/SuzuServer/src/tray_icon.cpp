@@ -1,0 +1,189 @@
+#include "tray_icon.h"
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <shellapi.h>
+
+#include <cstring>
+
+namespace suzu::win::server {
+
+namespace {
+
+constexpr wchar_t kTrayWndClass[] = L"SuzuServerTrayHostWindow";
+constexpr UINT kWmTrayIcon = WM_APP + 101;
+constexpr UINT kTrayIconId = 1;
+
+constexpr UINT kCmdOpenSettings = 1001;
+constexpr UINT kCmdDeploy = 1002;
+constexpr UINT kCmdSync = 1003;
+constexpr UINT kCmdOpenUserDir = 1004;
+constexpr UINT kCmdExit = 1005;
+
+struct TrayState {
+  TrayCallbacks* callbacks = nullptr;
+  NOTIFYICONDATAW nid{};
+  bool icon_added = false;
+  UINT taskbar_created_msg = 0;
+};
+
+void AddTrayIcon(HWND hwnd, TrayState* st) {
+  if (!st) return;
+  NOTIFYICONDATAW nid{};
+  nid.cbSize = sizeof(nid);
+  nid.hWnd = hwnd;
+  nid.uID = kTrayIconId;
+  nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+  nid.uCallbackMessage = kWmTrayIcon;
+  nid.hIcon = LoadIconW(nullptr, reinterpret_cast<LPCWSTR>(IDI_APPLICATION));
+  wcsncpy_s(nid.szTip, L"Suzu 输入法（点击打开设置）", _TRUNCATE);
+  if (Shell_NotifyIconW(NIM_ADD, &nid)) {
+    st->nid = nid;
+    st->icon_added = true;
+  }
+}
+
+void ShowContextMenu(HWND hwnd) {
+  HMENU menu = CreatePopupMenu();
+  if (!menu) return;
+  AppendMenuW(menu, MF_STRING, kCmdOpenSettings, L"打开 Suzu 设置…");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, kCmdDeploy, L"重新部署配置");
+  AppendMenuW(menu, MF_STRING, kCmdSync, L"同步用户词库");
+  AppendMenuW(menu, MF_STRING, kCmdOpenUserDir, L"打开用户数据目录");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, kCmdExit, L"退出 Suzu 服务");
+  SetMenuDefaultItem(menu, kCmdOpenSettings, FALSE);
+
+  POINT pt{};
+  GetCursorPos(&pt);
+  SetForegroundWindow(hwnd);
+  TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd,
+                 nullptr);
+  PostMessageW(hwnd, WM_NULL, 0, 0);
+  DestroyMenu(menu);
+}
+
+LRESULT CALLBACK TrayWndProc(HWND hwnd,
+                             UINT msg,
+                             WPARAM wparam,
+                             LPARAM lparam) {
+  auto* st = reinterpret_cast<TrayState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  if (msg == WM_NCCREATE) {
+    auto* cs = reinterpret_cast<CREATESTRUCTW*>(lparam);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA,
+                      reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+    return TRUE;
+  }
+
+  if (st != nullptr && st->taskbar_created_msg != 0 &&
+      msg == st->taskbar_created_msg) {
+    AddTrayIcon(hwnd, st);
+    return 0;
+  }
+
+  switch (msg) {
+    case kWmTrayIcon: {
+      const UINT ev = LOWORD(lparam);
+      if (ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK) {
+        if (st && st->callbacks && st->callbacks->on_open_settings) {
+          st->callbacks->on_open_settings();
+        }
+      } else if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) {
+        ShowContextMenu(hwnd);
+      }
+      return 0;
+    }
+    case WM_COMMAND: {
+      if (!st || !st->callbacks) return 0;
+      switch (LOWORD(wparam)) {
+        case kCmdOpenSettings:
+          if (st->callbacks->on_open_settings) st->callbacks->on_open_settings();
+          break;
+        case kCmdDeploy:
+          if (st->callbacks->on_deploy) st->callbacks->on_deploy();
+          break;
+        case kCmdSync:
+          if (st->callbacks->on_sync) st->callbacks->on_sync();
+          break;
+        case kCmdOpenUserDir:
+          if (st->callbacks->on_open_user_dir) st->callbacks->on_open_user_dir();
+          break;
+        case kCmdExit:
+          if (st->callbacks->on_exit) st->callbacks->on_exit();
+          break;
+      }
+      return 0;
+    }
+    case WM_CLOSE:
+      DestroyWindow(hwnd);
+      return 0;
+    case WM_DESTROY:
+      if (st && st->icon_added) {
+        Shell_NotifyIconW(NIM_DELETE, &st->nid);
+        st->icon_added = false;
+      }
+      PostQuitMessage(0);
+      return 0;
+  }
+  return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+}  // namespace
+
+TrayIcon::~TrayIcon() { Stop(); }
+
+void TrayIcon::Start(TrayCallbacks callbacks) {
+  if (started_) return;
+  callbacks_ = std::move(callbacks);
+  started_ = true;
+  thread_ = std::thread(&TrayIcon::ThreadProc, this);
+}
+
+void TrayIcon::Stop() {
+  if (!started_) return;
+  if (hwnd_ != nullptr) {
+    PostMessageW(static_cast<HWND>(hwnd_), WM_CLOSE, 0, 0);
+  }
+  if (thread_.joinable()) {
+    thread_.join();
+  }
+  hwnd_ = nullptr;
+  started_ = false;
+}
+
+void TrayIcon::ThreadProc() {
+  HINSTANCE hinst = GetModuleHandleW(nullptr);
+  WNDCLASSEXW wc{};
+  wc.cbSize = sizeof(wc);
+  wc.lpfnWndProc = &TrayWndProc;
+  wc.hInstance = hinst;
+  wc.lpszClassName = kTrayWndClass;
+  RegisterClassExW(&wc);
+
+  TrayState state{};
+  state.callbacks = &callbacks_;
+  state.taskbar_created_msg = RegisterWindowMessageW(L"TaskbarCreated");
+
+  HWND hwnd = CreateWindowExW(0, kTrayWndClass, L"SuzuTray", 0, 0, 0, 0, 0,
+                              nullptr, nullptr, hinst, &state);
+  if (!hwnd) {
+    UnregisterClassW(kTrayWndClass, hinst);
+    return;
+  }
+  hwnd_ = hwnd;
+  AddTrayIcon(hwnd, &state);
+
+  MSG msg{};
+  while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    TranslateMessage(&msg);
+    DispatchMessageW(&msg);
+  }
+
+  hwnd_ = nullptr;
+  UnregisterClassW(kTrayWndClass, hinst);
+}
+
+}  // namespace suzu::win::server

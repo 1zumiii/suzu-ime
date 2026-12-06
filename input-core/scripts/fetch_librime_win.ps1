@@ -43,8 +43,21 @@ $PartDir = "$Dest.part"
 if (Test-Path $PartDir) { Remove-Item -Recurse -Force $PartDir }
 New-Item -ItemType Directory -Force -Path $PartDir | Out-Null
 
-tar.exe -xf $Archive -C $PartDir
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$sevenZip = Get-Command 7z.exe -ErrorAction SilentlyContinue
+if (-not $sevenZip -and (Test-Path "$env:ProgramFiles\7-Zip\7z.exe")) {
+  $sevenZip = Get-Command "$env:ProgramFiles\7-Zip\7z.exe"
+}
+if ($sevenZip) {
+  & $sevenZip.Source x -y "-o$PartDir" $Archive | Out-Null
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} else {
+  tar.exe -xf $Archive -C $PartDir
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
+if (-not (Test-Path (Join-Path $PartDir "dist\include\rime_api.h"))) {
+  throw "librime 解压后缺少 dist\include\rime_api.h，请检查 7z/tar 解压结果：$PartDir"
+}
 
 if (Test-Path $Dest) { Remove-Item -Recurse -Force $Dest }
 Move-Item -Force $PartDir $Dest

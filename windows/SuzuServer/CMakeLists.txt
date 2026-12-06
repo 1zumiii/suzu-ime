@@ -6,6 +6,7 @@ add_executable(SuzuServer
   src/core_bridge.cpp
   src/core_queue.cpp
   src/server_locks.cpp
+  src/tray_icon.cpp
   src/main.cpp
   ../../input-core/src/util/json_lite.cpp
 )
@@ -25,6 +26,7 @@ target_link_libraries(SuzuServer
   PRIVATE
     suzu_win_pipe
     suzu_win_protocol
+    user32
     shell32
     ole32
 )

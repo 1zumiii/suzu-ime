@@ -75,6 +75,58 @@ class ApplySnapshotEditSession final : public ITfEditSession {
   RECT& out_anchor_;
 };
 
+// Read-only edit session used by ITfTextLayoutSink::OnLayoutChange to
+// reposition the candidate window once hosts like Chromium finish async layout.
+class RepositionEditSession final : public ITfEditSession {
+ public:
+  RepositionEditSession(TextService* owner,
+                        ITfContext* context,
+                        ITfContextView* view)
+      : owner_(owner), context_(context), view_(view) {
+    owner_->AddRef();
+    context_->AddRef();
+    if (view_) view_->AddRef();
+  }
+  ~RepositionEditSession() {
+    if (view_) view_->Release();
+    context_->Release();
+    owner_->Release();
+  }
+
+  STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
+    if (ppv == nullptr) return E_POINTER;
+    *ppv = nullptr;
+    if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_ITfEditSession)) {
+      *ppv = static_cast<ITfEditSession*>(this);
+      AddRef();
+      return S_OK;
+    }
+    return E_NOINTERFACE;
+  }
+  STDMETHODIMP_(ULONG) AddRef() override {
+    return ref_.fetch_add(1, std::memory_order_relaxed) + 1;
+  }
+  STDMETHODIMP_(ULONG) Release() override {
+    const ULONG n = ref_.fetch_sub(1, std::memory_order_acq_rel) - 1;
+    if (n == 0) delete this;
+    return n;
+  }
+  STDMETHODIMP DoEditSession(TfEditCookie ec) override {
+    try {
+      owner_->RepositionInEditSession(ec, context_, view_);
+      return S_OK;
+    } catch (...) {
+      return E_FAIL;
+    }
+  }
+
+ private:
+  std::atomic<ULONG> ref_{1};
+  TextService* owner_;
+  ITfContext* context_;
+  ITfContextView* view_;
+};
+
 // Read-only edit session to read up to 64 UTF-16 code units before the cursor.
 class ReadContextEditSession final : public ITfEditSession {
  public:
@@ -252,6 +304,8 @@ STDMETHODIMP TextService::QueryInterface(REFIID riid, void** ppv) {
       *ppv = static_cast<ITfThreadMgrEventSink*>(this);
     } else if (IsEqualIID(riid, IID_ITfCompositionSink)) {
       *ppv = static_cast<ITfCompositionSink*>(this);
+    } else if (IsEqualIID(riid, IID_ITfTextLayoutSink)) {
+      *ppv = static_cast<ITfTextLayoutSink*>(this);
     } else {
       return E_NOINTERFACE;
     }
@@ -352,6 +406,7 @@ bool TextService::AdviseSinks() {
 }
 
 void TextService::UnadviseSinks() {
+  UnadviseLayoutSink();
   if (thread_mgr_ == nullptr) return;
 
   if (key_sink_advised_) {
@@ -595,6 +650,8 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr* dim_focus,
                                      ITfDocumentMgr* /*dim_prev_focus*/) {
   try {
     ResetInputState();
+    UnadviseLayoutSink();
+    has_valid_anchor_ = false;
     ipc_client_.AdvanceFocusGeneration();
     focus_secure_ = false;
 
@@ -609,6 +666,7 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr* dim_focus,
     if (FAILED(dim_focus->GetTop(&context)) || context == nullptr) {
       return S_OK;
     }
+    AdviseLayoutSink(context);
 
     // Read the field type and the text before the caret first (edit lock,
     // no IPC), then talk to the server outside the lock.
@@ -758,13 +816,26 @@ void TextService::ApplySnapshotInEditSession(
   }
 
   // 3. Query caret screen rect for candidate window positioning.
+  // Chromium/Electron hosts may return TS_E_NOLAYOUT immediately after SetText;
+  // try caret_range first, then composition range, and never emit (0,0,0,0).
   ITfContextView* view = nullptr;
-  if (caret_range != nullptr && SUCCEEDED(context->GetActiveView(&view)) &&
-      view != nullptr) {
+  if (SUCCEEDED(context->GetActiveView(&view)) && view != nullptr) {
     RECT rc{};
     BOOL clipped = FALSE;
-    if (SUCCEEDED(view->GetTextExt(ec, caret_range, &rc, &clipped))) {
+    if (caret_range != nullptr &&
+        SUCCEEDED(view->GetTextExt(ec, caret_range, &rc, &clipped)) &&
+        IsValidAnchorRect(rc)) {
       out_anchor_rect = rc;
+    } else if (composition_ != nullptr) {
+      ITfRange* comp_range = nullptr;
+      if (SUCCEEDED(composition_->GetRange(&comp_range)) &&
+          comp_range != nullptr) {
+        if (SUCCEEDED(view->GetTextExt(ec, comp_range, &rc, &clipped)) &&
+            IsValidAnchorRect(rc)) {
+          out_anchor_rect = rc;
+        }
+        comp_range->Release();
+      }
     }
     view->Release();
   }
@@ -857,6 +928,103 @@ void TextService::PushHostContext(ITfContext* context) {
                              secure ? std::string() : before);
 }
 
+void TextService::AdviseLayoutSink(ITfContext* context) {
+  UnadviseLayoutSink();
+  if (context == nullptr) return;
+  ITfSource* src = nullptr;
+  if (SUCCEEDED(context->QueryInterface(IID_ITfSource,
+                                        reinterpret_cast<void**>(&src))) &&
+      src != nullptr) {
+    if (SUCCEEDED(src->AdviseSink(IID_ITfTextLayoutSink,
+                                  static_cast<ITfTextLayoutSink*>(this),
+                                  &layout_sink_cookie_))) {
+      layout_context_ = context;
+      layout_context_->AddRef();
+    }
+    src->Release();
+  }
+}
+
+void TextService::UnadviseLayoutSink() {
+  if (layout_context_ != nullptr) {
+    if (layout_sink_cookie_ != TF_INVALID_COOKIE) {
+      ITfSource* src = nullptr;
+      if (SUCCEEDED(layout_context_->QueryInterface(
+              IID_ITfSource, reinterpret_cast<void**>(&src))) &&
+          src != nullptr) {
+        src->UnadviseSink(layout_sink_cookie_);
+        src->Release();
+      }
+      layout_sink_cookie_ = TF_INVALID_COOKIE;
+    }
+    layout_context_->Release();
+    layout_context_ = nullptr;
+  }
+}
+
+bool TextService::IsValidAnchorRect(const RECT& rc) noexcept {
+  if (rc.left == 0 && rc.top == 0 && rc.right == 0 && rc.bottom == 0) {
+    return false;
+  }
+  return rc.right >= rc.left && rc.bottom >= rc.top;
+}
+
+bool TextService::FallbackCaretRect(RECT& out_rect) noexcept {
+  GUITHREADINFO gti{};
+  gti.cbSize = sizeof(gti);
+  if (GetGUIThreadInfo(GetCurrentThreadId(), &gti) && gti.hwndCaret != nullptr) {
+    RECT rc = gti.rcCaret;
+    POINT tl{rc.left, rc.top};
+    POINT br{rc.right, rc.bottom};
+    if (ClientToScreen(gti.hwndCaret, &tl) && ClientToScreen(gti.hwndCaret, &br)) {
+      RECT screen_rc{tl.x, tl.y, br.x, br.y};
+      if (IsValidAnchorRect(screen_rc)) {
+        out_rect = screen_rc;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+STDMETHODIMP TextService::OnLayoutChange(ITfContext* context,
+                                         TfLayoutCode lcode,
+                                         ITfContextView* view) {
+  if (lcode != TF_LC_CHANGE || context == nullptr || view == nullptr ||
+      composition_ == nullptr) {
+    return S_OK;
+  }
+  try {
+    auto* session = new (std::nothrow) RepositionEditSession(this, context, view);
+    if (session != nullptr) {
+      HRESULT hr_session = S_OK;
+      context->RequestEditSession(client_id_, session,
+                                  TF_ES_ASYNCDONTCARE | TF_ES_READ, &hr_session);
+      session->Release();
+    }
+    return S_OK;
+  } catch (...) {
+    return E_FAIL;
+  }
+}
+
+void TextService::RepositionInEditSession(TfEditCookie ec,
+                                          ITfContext* context,
+                                          ITfContextView* view) {
+  if (context == nullptr || view == nullptr || composition_ == nullptr) return;
+  ITfRange* range = nullptr;
+  if (FAILED(composition_->GetRange(&range)) || range == nullptr) return;
+  RECT rc{};
+  BOOL clipped = FALSE;
+  if (SUCCEEDED(view->GetTextExt(ec, range, &rc, &clipped)) &&
+      IsValidAnchorRect(rc)) {
+    last_valid_anchor_rect_ = rc;
+    has_valid_anchor_ = true;
+    candidate_window_.Reposition(rc);
+  }
+  range->Release();
+}
+
 void TextService::ApplySnapshot(ITfContext* context,
                                 const protocol::SnapshotResponse& snap) {
   RECT anchor_rect{};
@@ -874,6 +1042,15 @@ void TextService::ApplySnapshot(ITfContext* context,
       (snap.candidates.empty() && snap.preedit.empty())) {
     candidate_window_.Hide();
   } else {
+    if (IsValidAnchorRect(anchor_rect)) {
+      last_valid_anchor_rect_ = anchor_rect;
+      has_valid_anchor_ = true;
+    } else if (has_valid_anchor_) {
+      anchor_rect = last_valid_anchor_rect_;
+    } else if (FallbackCaretRect(anchor_rect)) {
+      last_valid_anchor_rect_ = anchor_rect;
+      has_valid_anchor_ = true;
+    }
     candidate_window_.Update(snap, anchor_rect);
   }
 }

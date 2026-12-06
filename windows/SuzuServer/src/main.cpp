@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <shellapi.h>
 
 #include <atomic>
 #include <chrono>
@@ -25,6 +26,7 @@
 #include "core_bridge.h"
 #include "core_queue.h"
 #include "server_locks.h"
+#include "tray_icon.h"
 
 namespace {
 
@@ -554,6 +556,7 @@ int wmain(int argc, wchar_t** argv) {
   std::wstring stop_event_name;
   std::string instance_id_override;
   bool stall_ping_for_test = false;
+  bool disable_tray = false;
 
   for (int i = 1; i < argc; ++i) {
     const std::wstring arg = argv[i];
@@ -575,6 +578,8 @@ int wmain(int argc, wchar_t** argv) {
       stop_event_name = argv[++i];
     } else if (arg == L"--instance-id" && i + 1 < argc) {
       WideToUtf8(argv[++i], instance_id_override);
+    } else if (arg == L"--no-tray") {
+      disable_tray = true;
 #if defined(SUZU_WIN_ENABLE_TEST_FLAGS)
     } else if (arg == L"--stall-ping") {
       stall_ping_for_test = true;
@@ -749,6 +754,39 @@ int wmain(int argc, wchar_t** argv) {
     }
   };
 
+  // Show a system tray icon (like Weasel) during normal desktop sessions so
+  // users can easily open SuzuSettings, deploy, sync, or exit. Disabled when
+  // running under automated tests (--stop-event / --no-tray).
+  TrayIcon tray_icon;
+  if (!disable_tray && stop_event_name.empty()) {
+    const std::wstring settings_exe =
+        (std::filesystem::path(server_dir) / L"settings" / L"SuzuSettings.exe")
+            .wstring();
+    const std::wstring user_dir_w = core_user_dir;
+    TrayCallbacks tc;
+    tc.on_open_settings = [settings_exe]() {
+      ShellExecuteW(nullptr, L"open", settings_exe.c_str(), nullptr, nullptr,
+                    SW_SHOWNORMAL);
+    };
+    tc.on_deploy = [&core_queue, &core_bridge]() {
+      RunOnCoreQueue(core_queue, [&]() {
+        if (const auto* api = core_bridge.management_api();
+            api && api->deploy && core_bridge.raw_core()) {
+          api->deploy(core_bridge.raw_core(), true);
+        }
+      });
+    };
+    tc.on_sync = [&core_queue, &dispatcher]() {
+      RunOnCoreQueue(core_queue, [&]() { dispatcher.TriggerSyncUserData(); });
+    };
+    tc.on_open_user_dir = [user_dir_w]() {
+      ShellExecuteW(nullptr, L"open", user_dir_w.c_str(), nullptr, nullptr,
+                    SW_SHOWNORMAL);
+    };
+    tc.on_exit = []() { RequestStopAll(); };
+    tray_icon.Start(std::move(tc));
+  }
+
   TransportStatus control_status = TransportStatus::kOk;
   std::thread control_thread([&]() {
     control_status = control_server.Run(
@@ -775,6 +813,7 @@ int wmain(int argc, wchar_t** argv) {
       on_endpoint_ready);
 
   control_server.RequestStop();
+  tray_icon.Stop();
   if (control_thread.joinable()) {
     control_thread.join();
   }

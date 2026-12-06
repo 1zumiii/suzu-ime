@@ -2,7 +2,7 @@
   <Package
       Name="Suzu Input Method"
       Manufacturer="Suzu"
-      Version="0.1.0.0"
+      Version="0.1.1.0"
       UpgradeCode="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D99"
       Scope="perMachine">
     <MajorUpgrade DowngradeErrorMessage="A newer version of Suzu is already installed." />
@@ -15,6 +15,10 @@
         <Directory Id="SETTINGSFOLDER" Name="settings" />
         <Directory Id="SHAREFOLDER" Name="share" />
       </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="Suzu" />
     </StandardDirectory>
 
     <ComponentGroup Id="CoreComponents" Directory="INSTALLFOLDER">
@@ -48,6 +52,19 @@
 
     <ComponentGroup Id="ShareComponents" Directory="SHAREFOLDER">
       <Files Include="$(var.SuzuStageDir)\share\**" />
+    </ComponentGroup>
+
+    <ComponentGroup Id="ShortcutComponents" Directory="ApplicationProgramsFolder">
+      <Component Id="CmpStartMenuShortcut" Guid="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D14">
+        <Shortcut
+            Id="SuzuSettingsStartMenuShortcut"
+            Name="Suzu 输入法设置"
+            Description="打开 Suzu 输入法外观、本地 AI 与词库迁移设置"
+            Target="[SETTINGSFOLDER]SuzuSettings.exe"
+            WorkingDirectory="SETTINGSFOLDER" />
+        <RemoveFolder Id="RemoveApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\Suzu\Installer" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
     </ComponentGroup>
 
     <!-- Invoke DllRegisterServer/DllUnregisterServer via regsvr32 so both COM
@@ -95,6 +112,7 @@
       <ComponentGroupRef Id="TipX86Components" />
       <ComponentGroupRef Id="SettingsComponents" />
       <ComponentGroupRef Id="ShareComponents" />
+      <ComponentGroupRef Id="ShortcutComponents" />
     </Feature>
   </Package>
 </Wix>
