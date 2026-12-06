@@ -23,6 +23,8 @@ target_link_libraries(SuzuTIP
     advapi32
     user32
     gdi32
+    d2d1
+    dwrite
 )
 
 if(MSVC)

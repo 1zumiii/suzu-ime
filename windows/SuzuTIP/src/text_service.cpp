@@ -716,7 +716,10 @@ void TextService::ApplySnapshotInEditSession(
     ITfContext* context,
     const protocol::SnapshotResponse& snap,
     RECT& out_anchor_rect) {
-  out_anchor_rect = RECT{100, 100, 100, 120};
+  // Empty = "no caret position"; ApplySnapshot then falls back to the last
+  // valid anchor or waits for OnLayoutChange. A made-up default here would
+  // pass IsValidAnchorRect and pin the window near the screen's top-left.
+  out_anchor_rect = RECT{};
   if (context == nullptr) return;
 
   ITfInsertAtSelection* insert_sel = nullptr;
@@ -1042,6 +1045,7 @@ void TextService::ApplySnapshot(ITfContext* context,
       (snap.candidates.empty() && snap.preedit.empty())) {
     candidate_window_.Hide();
   } else {
+    bool has_anchor = true;
     if (IsValidAnchorRect(anchor_rect)) {
       last_valid_anchor_rect_ = anchor_rect;
       has_valid_anchor_ = true;
@@ -1050,8 +1054,11 @@ void TextService::ApplySnapshot(ITfContext* context,
     } else if (FallbackCaretRect(anchor_rect)) {
       last_valid_anchor_rect_ = anchor_rect;
       has_valid_anchor_ = true;
+    } else {
+      // No position yet (Chromium before layout): OnLayoutChange shows it.
+      has_anchor = false;
     }
-    candidate_window_.Update(snap, anchor_rect);
+    candidate_window_.Update(snap, anchor_rect, has_anchor);
   }
 }
 

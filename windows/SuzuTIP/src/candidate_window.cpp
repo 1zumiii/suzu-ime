@@ -1,6 +1,10 @@
 #include "candidate_window.h"
 
+#include <d2d1.h>
+#include <dwrite.h>
+
 #include <algorithm>
+#include <cmath>
 #include <mutex>
 #include <string>
 
@@ -11,9 +15,28 @@ namespace suzu::win::tip {
 namespace {
 
 constexpr wchar_t kCandidateWndClass[] = L"SuzuWinCandidateWindow";
-constexpr int kPaddingX = 12;
-constexpr int kPaddingY = 9;
-constexpr int kItemGap = 14;
+constexpr wchar_t kFontFamily[] = L"Microsoft YaHei UI";
+// Sizes in pixels at 96 DPI; scaled by the anchor monitor's DPI.
+constexpr float kFontSize = 16.0f;
+constexpr float kPaddingX = 12.0f;
+constexpr float kPaddingY = 9.0f;
+constexpr float kItemGap = 14.0f;
+constexpr float kCommentGap = 4.0f;
+constexpr float kRowGap = 6.0f;
+constexpr float kBadgeGap = 12.0f;
+constexpr float kMinLineHeight = 24.0f;
+constexpr float kMinWidth = 140.0f;
+constexpr float kMaxWidth = 960.0f;
+constexpr UINT_PTR kPendingTimerId = 1;
+constexpr UINT kPendingTimeoutMs = 150;
+
+template <typename T>
+void SafeRelease(T*& p) noexcept {
+  if (p != nullptr) {
+    p->Release();
+    p = nullptr;
+  }
+}
 
 bool IsSystemDarkMode() noexcept {
   HKEY key = nullptr;
@@ -35,14 +58,66 @@ bool IsSystemDarkMode() noexcept {
 std::wstring BuildAiBadgeText(int32_t ai_state) {
   switch (ai_state) {
     case 3:  // SUZU_AI_READY
-      return L"\u2726 AI";
+      return L"✦ AI";
     case 2:  // SUZU_AI_LOADING
-      return L"AI\u2026";
+      return L"AI…";
     case 4:  // SUZU_AI_TRIPPED
-      return L"AI \u6682\u505C";
+      return L"AI 暂停";
     default:
       return L"";
   }
+}
+
+// DPI the candidate window should use at the anchor. The window belongs to
+// the host's UI thread, so it inherits the host's DPI awareness:
+//   unaware        -> 96 (the system scales the bitmap),
+//   system aware   -> system DPI,
+//   per monitor    -> DPI of the monitor holding the anchor.
+// Win10 APIs are looked up at run time so the TIP imports stay minimal.
+UINT DpiForAnchor(const RECT& anchor) noexcept {
+  using GetThreadCtxFn = void*(WINAPI*)();
+  using GetAwarenessFn = int(WINAPI*)(void*);
+  using GetDpiForMonitorFn = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
+
+  HMODULE user32 = GetModuleHandleW(L"user32.dll");
+  int awareness = -1;  // unknown
+  if (user32 != nullptr) {
+    auto get_ctx = reinterpret_cast<GetThreadCtxFn>(
+        GetProcAddress(user32, "GetThreadDpiAwarenessContext"));
+    auto get_aw = reinterpret_cast<GetAwarenessFn>(
+        GetProcAddress(user32, "GetAwarenessFromDpiAwarenessContext"));
+    if (get_ctx != nullptr && get_aw != nullptr) {
+      awareness = get_aw(get_ctx());  // 0 unaware, 1 system, 2 per monitor
+    }
+  }
+  if (awareness == 0) {
+    return 96;
+  }
+  if (awareness == 2) {
+    static GetDpiForMonitorFn get_mon_dpi = []() -> GetDpiForMonitorFn {
+      HMODULE shcore =
+          LoadLibraryExW(L"shcore.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+      return shcore != nullptr ? reinterpret_cast<GetDpiForMonitorFn>(
+                                     GetProcAddress(shcore, "GetDpiForMonitor"))
+                               : nullptr;
+    }();
+    if (get_mon_dpi != nullptr) {
+      UINT dx = 0, dy = 0;
+      HMONITOR mon = MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST);
+      if (SUCCEEDED(get_mon_dpi(mon, 0 /*MDT_EFFECTIVE_DPI*/, &dx, &dy)) &&
+          dy >= 48) {
+        return dy;
+      }
+    }
+  }
+  HDC screen = GetDC(nullptr);
+  const int dpi = screen != nullptr ? GetDeviceCaps(screen, LOGPIXELSY) : 96;
+  if (screen != nullptr) ReleaseDC(nullptr, screen);
+  return dpi >= 48 ? static_cast<UINT>(dpi) : 96;
+}
+
+D2D1_COLOR_F Rgb(BYTE r, BYTE g, BYTE b) noexcept {
+  return D2D1::ColorF(r / 255.0f, g / 255.0f, b / 255.0f, 1.0f);
 }
 
 std::mutex g_wnd_class_mu;
@@ -62,7 +137,7 @@ bool EnsureWindowClassRegistered() {
   HINSTANCE hinst = ResolveModuleInstance();
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof(wc);
-  wc.style = CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW;
+  wc.style = CS_DROPSHADOW;
   wc.lpfnWndProc = &CandidateWindow::WndProc;
   wc.hInstance = hinst;
   wc.hCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
@@ -95,6 +170,20 @@ void CandidateWindow::UnregisterWindowClass() noexcept {
 CandidateWindow::~CandidateWindow() { Destroy(); }
 
 bool CandidateWindow::EnsureCreated() {
+  if (d2d_ == nullptr) {
+    if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &d2d_))) {
+      d2d_ = nullptr;
+      return false;
+    }
+  }
+  if (dwrite_ == nullptr) {
+    if (FAILED(DWriteCreateFactory(
+            DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+            reinterpret_cast<IUnknown**>(&dwrite_)))) {
+      dwrite_ = nullptr;
+      return false;
+    }
+  }
   if (hwnd_ != nullptr) {
     return true;
   }
@@ -105,18 +194,58 @@ bool CandidateWindow::EnsureCreated() {
       WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
       kCandidateWndClass, L"", WS_POPUP, 0, 0, 200, 48, nullptr, nullptr,
       ResolveModuleInstance(), this);
-  if (hwnd_ == nullptr) {
+  return hwnd_ != nullptr;
+}
+
+bool CandidateWindow::EnsureTextFormat(UINT dpi) {
+  if (format_ != nullptr && format_dpi_ == dpi) {
+    return true;
+  }
+  SafeRelease(format_);
+  scale_ = static_cast<float>(dpi) / 96.0f;
+  if (FAILED(dwrite_->CreateTextFormat(
+          kFontFamily, nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+          DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+          kFontSize * scale_, L"zh-CN", &format_))) {
+    format_ = nullptr;
     return false;
   }
-  font_ = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-                      DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                      CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS,
-                      L"Microsoft YaHei UI");
+  format_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+  format_dpi_ = dpi;
   return true;
 }
 
+void CandidateWindow::ReleaseRuns() {
+  for (auto& r : runs_) {
+    SafeRelease(r.layout);
+  }
+  runs_.clear();
+  has_highlight_ = false;
+}
+
+IDWriteTextLayout* CandidateWindow::MakeLayout(const std::wstring& text,
+                                               float& width,
+                                               float& height) {
+  width = 0;
+  height = 0;
+  IDWriteTextLayout* layout = nullptr;
+  if (FAILED(dwrite_->CreateTextLayout(text.c_str(),
+                                       static_cast<UINT32>(text.size()),
+                                       format_, 8192.0f, 1024.0f, &layout)) ||
+      layout == nullptr) {
+    return nullptr;
+  }
+  DWRITE_TEXT_METRICS m{};
+  if (SUCCEEDED(layout->GetMetrics(&m))) {
+    width = m.widthIncludingTrailingWhitespace;
+    height = m.height;
+  }
+  return layout;
+}
+
 void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
-                             const RECT& anchor_rect) {
+                             const RECT& anchor_rect,
+                             bool has_anchor) {
   if (snapshot.candidates.empty() && snapshot.preedit.empty()) {
     Hide();
     return;
@@ -124,67 +253,128 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
   if (!EnsureCreated()) {
     return;
   }
-  snapshot_ = snapshot;
 
-  // Measure horizontal candidate bar size.
-  HDC hdc = GetDC(hwnd_);
-  HGDIOBJ old_font = font_ ? SelectObject(hdc, font_) : nullptr;
+  // Without an anchor, a visible window keeps its spot and resizes there.
+  RECT anchor = anchor_rect;
+  const bool visible = IsWindowVisible(hwnd_) != FALSE;
+  if (!has_anchor && visible) {
+    RECT cur{};
+    GetWindowRect(hwnd_, &cur);
+    anchor = RECT{cur.left, cur.top - 4, cur.left, cur.top - 4};
+  }
+  if (!EnsureTextFormat(DpiForAnchor(anchor))) {
+    return;
+  }
+  ReleaseRuns();
+  const float s = scale_;
+  const float pad_x = kPaddingX * s;
+  const float pad_y = kPaddingY * s;
 
-  int width = kPaddingX * 2;
-  int line_height = 24;
-  SIZE sz{};
+  float width = pad_x * 2;
+  float y = pad_y;
+
+  // Row 1: preedit, AI badge right-aligned.
   std::wstring preedit_w;
-  transport::Utf8ToWide(snapshot_.preedit, preedit_w);
-  if (!preedit_w.empty() &&
-      GetTextExtentPoint32W(hdc, preedit_w.c_str(),
-                            static_cast<int>(preedit_w.size()), &sz)) {
-    int pre_w = static_cast<int>(sz.cx) + kPaddingX * 2;
-    const std::wstring badge = BuildAiBadgeText(snapshot_.ai_state);
+  transport::Utf8ToWide(snapshot.preedit, preedit_w);
+  Run* badge_run = nullptr;
+  float badge_w = 0;
+  if (!preedit_w.empty()) {
+    float pw = 0, ph = 0;
+    float row_h = kMinLineHeight * s;
+    if (IDWriteTextLayout* l = MakeLayout(preedit_w, pw, ph)) {
+      runs_.push_back(Run{l, pad_x, y, Role::kPreedit, false});
+      row_h = std::max(row_h, ph);
+    }
+    float row_w = pad_x * 2 + pw;
+    const std::wstring badge = BuildAiBadgeText(snapshot.ai_state);
     if (!badge.empty()) {
-      SIZE bsz{};
-      if (GetTextExtentPoint32W(hdc, badge.c_str(),
-                                static_cast<int>(badge.size()), &bsz)) {
-        pre_w += static_cast<int>(bsz.cx) + 18;
+      float bh = 0;
+      if (IDWriteTextLayout* l = MakeLayout(badge, badge_w, bh)) {
+        runs_.push_back(Run{l, pad_x + pw + kBadgeGap * s, y, Role::kBadge,
+                            false});
+        badge_run = &runs_.back();
+        row_w += kBadgeGap * s + badge_w;
       }
     }
-    width = std::max(width, pre_w);
-    line_height = std::max(line_height, static_cast<int>(sz.cy) + 4);
+    width = std::max(width, row_w);
+    y += row_h + kRowGap * s;
+  }
+  const size_t badge_index =
+      badge_run != nullptr ? static_cast<size_t>(badge_run - runs_.data())
+                           : static_cast<size_t>(-1);
+
+  // Row 2: candidates laid out horizontally.
+  if (!snapshot.candidates.empty()) {
+    float x = pad_x;
+    float row_h = kMinLineHeight * s;
+    for (size_t i = 0; i < snapshot.candidates.size(); ++i) {
+      const auto& c = snapshot.candidates[i];
+      std::wstring label_w;
+      if (!c.label.empty()) {
+        transport::Utf8ToWide(c.label, label_w);
+      } else {
+        label_w = std::to_wstring(i + 1);
+      }
+      std::wstring text_w;
+      transport::Utf8ToWide(c.text, text_w);
+      const bool selected =
+          static_cast<int32_t>(i) == snapshot.highlighted;
+
+      float mw = 0, mh = 0;
+      IDWriteTextLayout* main_l = MakeLayout(label_w + L". " + text_w, mw, mh);
+      if (main_l == nullptr) continue;
+      runs_.push_back(Run{main_l, x, y, Role::kCandidate, selected});
+      float item_w = mw;
+      row_h = std::max(row_h, mh);
+      if (!c.comment.empty()) {
+        std::wstring comment_w;
+        transport::Utf8ToWide(c.comment, comment_w);
+        float cw = 0, ch = 0;
+        if (IDWriteTextLayout* l = MakeLayout(comment_w, cw, ch)) {
+          runs_.push_back(Run{l, x + mw + kCommentGap * s, y, Role::kComment,
+                              selected});
+          item_w += kCommentGap * s + cw;
+        }
+      }
+      if (selected) {
+        has_highlight_ = true;
+        hl_left_ = x - 4 * s;
+        hl_top_ = y - 2 * s;
+        hl_right_ = x + item_w + 4 * s;
+        hl_bottom_ = y + mh + 2 * s;
+      }
+      x += item_w + kItemGap * s;
+    }
+    width = std::max(width, x - kItemGap * s + pad_x);
+    y += row_h;
+  } else {
+    y -= kRowGap * s;
   }
 
-  int cand_row_w = kPaddingX * 2;
-  for (size_t i = 0; i < snapshot_.candidates.size(); ++i) {
-    const auto& c = snapshot_.candidates[i];
-    std::wstring label_w;
-    if (!c.label.empty()) {
-      transport::Utf8ToWide(c.label, label_w);
-    } else {
-      label_w = std::to_wstring(i + 1);
-    }
-    std::wstring text_w;
-    transport::Utf8ToWide(c.text, text_w);
-    std::wstring item = label_w + L". " + text_w;
-    if (!c.comment.empty()) {
-      std::wstring comment_w;
-      transport::Utf8ToWide(c.comment, comment_w);
-      item += L" " + comment_w;
-    }
-    if (GetTextExtentPoint32W(hdc, item.c_str(), static_cast<int>(item.size()),
-                              &sz)) {
-      cand_row_w += static_cast<int>(sz.cx) + kItemGap;
-      line_height = std::max(line_height, static_cast<int>(sz.cy) + 4);
-    }
+  width = std::clamp(width, kMinWidth * s, kMaxWidth * s);
+  if (badge_index < runs_.size()) {
+    Run& b = runs_[badge_index];
+    b.x = std::max(b.x, width - pad_x - badge_w);
   }
-  width = std::max(width, cand_row_w);
-  width = std::clamp(width, 140, 960);
+  width_ = static_cast<int>(std::ceil(width));
+  height_ = static_cast<int>(std::ceil(y + pad_y));
 
-  const int rows = (!preedit_w.empty() ? 1 : 0) +
-                   (!snapshot_.candidates.empty() ? 1 : 0);
-  const int height = kPaddingY * 2 + rows * line_height + (rows > 1 ? 4 : 0);
+  if (has_anchor || visible) {
+    PlaceAt(anchor, width_, height_, true);
+    pending_show_ = false;
+  } else {
+    // Wait for the host to report a caret position (Reposition); the timer
+    // shows the window near the focus window if the host never does.
+    pending_show_ = true;
+    SetTimer(hwnd_, kPendingTimerId, kPendingTimeoutMs, nullptr);
+  }
+  InvalidateRect(hwnd_, nullptr, FALSE);
+}
 
-  if (old_font) SelectObject(hdc, old_font);
-  ReleaseDC(hwnd_, hdc);
-
-  // Position below caret and clamp to monitor work area.
+void CandidateWindow::PlaceAt(const RECT& anchor_rect,
+                              int width,
+                              int height,
+                              bool show) {
   int x = anchor_rect.left;
   int y = anchor_rect.bottom + 4;
   HMONITOR mon = MonitorFromRect(&anchor_rect, MONITOR_DEFAULTTONEAREST);
@@ -197,159 +387,121 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
     if (y + height > wa.bottom) y = anchor_rect.top - height - 4;
     if (y < wa.top) y = wa.top;
   }
-
   SetWindowPos(hwnd_, HWND_TOPMOST, x, y, width, height,
-               SWP_NOACTIVATE | SWP_SHOWWINDOW);
-  InvalidateRect(hwnd_, nullptr, TRUE);
+               SWP_NOACTIVATE | (show ? SWP_SHOWWINDOW : 0));
 }
 
 void CandidateWindow::Reposition(const RECT& anchor_rect) {
-  if (hwnd_ == nullptr || !IsWindowVisible(hwnd_)) {
+  if (hwnd_ == nullptr) {
     return;
   }
-  RECT cur{};
-  if (!GetWindowRect(hwnd_, &cur)) {
+  const bool visible = IsWindowVisible(hwnd_) != FALSE;
+  if (!visible && !pending_show_) {
     return;
   }
-  const int width = cur.right - cur.left;
-  const int height = cur.bottom - cur.top;
-  int x = anchor_rect.left;
-  int y = anchor_rect.bottom + 4;
-  HMONITOR mon = MonitorFromRect(&anchor_rect, MONITOR_DEFAULTTONEAREST);
-  MONITORINFO mi{};
-  mi.cbSize = sizeof(mi);
-  if (GetMonitorInfoW(mon, &mi)) {
-    const RECT& wa = mi.rcWork;
-    if (x + width > wa.right) x = wa.right - width;
-    if (x < wa.left) x = wa.left;
-    if (y + height > wa.bottom) y = anchor_rect.top - height - 4;
-    if (y < wa.top) y = wa.top;
-  }
-  SetWindowPos(hwnd_, HWND_TOPMOST, x, y, 0, 0,
-               SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER);
+  // A pending window was measured without knowing the monitor; if the
+  // anchor's DPI differs, the next Update re-measures. Showing now beats
+  // waiting for another key.
+  PlaceAt(anchor_rect, width_, height_, true);
+  pending_show_ = false;
+  InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void CandidateWindow::Hide() {
+  pending_show_ = false;
   if (hwnd_ != nullptr) {
     ShowWindow(hwnd_, SW_HIDE);
   }
 }
 
 void CandidateWindow::Destroy() {
+  pending_show_ = false;
+  ReleaseRuns();
+  SafeRelease(rt_);
+  SafeRelease(format_);
+  format_dpi_ = 0;
+  SafeRelease(dwrite_);
+  SafeRelease(d2d_);
   if (hwnd_ != nullptr) {
     DestroyWindow(hwnd_);
     hwnd_ = nullptr;
-  }
-  if (font_ != nullptr) {
-    DeleteObject(font_);
-    font_ = nullptr;
   }
 }
 
 void CandidateWindow::Paint(HDC hdc) {
   RECT rc{};
   GetClientRect(hwnd_, &rc);
+  if (d2d_ == nullptr) return;
+
+  if (rt_ == nullptr) {
+    const D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
+        96.0f, 96.0f);
+    if (FAILED(d2d_->CreateDCRenderTarget(&props, &rt_))) {
+      rt_ = nullptr;
+      return;
+    }
+  }
+  if (FAILED(rt_->BindDC(hdc, &rc))) {
+    return;
+  }
 
   const bool dark = IsSystemDarkMode();
-  const COLORREF bg_col = dark ? RGB(30, 31, 36) : RGB(252, 252, 253);
-  const COLORREF border_col = dark ? RGB(66, 70, 82) : RGB(210, 214, 220);
-  const COLORREF preedit_col = dark ? RGB(165, 180, 252) : RGB(55, 65, 81);
-  const COLORREF hl_bg_col = dark ? RGB(59, 76, 118) : RGB(224, 238, 255);
-  const COLORREF hl_fg_col = dark ? RGB(248, 250, 252) : RGB(15, 76, 156);
-  const COLORREF text_col = dark ? RGB(226, 232, 240) : RGB(31, 41, 55);
-  const COLORREF comment_col = dark ? RGB(148, 163, 184) : RGB(107, 114, 128);
-  const COLORREF badge_col = dark ? RGB(192, 132, 252) : RGB(109, 40, 217);
+  const D2D1_COLOR_F bg_col = dark ? Rgb(30, 31, 36) : Rgb(252, 252, 253);
+  const D2D1_COLOR_F border_col = dark ? Rgb(66, 70, 82) : Rgb(210, 214, 220);
+  const D2D1_COLOR_F preedit_col =
+      dark ? Rgb(165, 180, 252) : Rgb(55, 65, 81);
+  const D2D1_COLOR_F hl_bg_col = dark ? Rgb(59, 76, 118) : Rgb(224, 238, 255);
+  const D2D1_COLOR_F hl_fg_col = dark ? Rgb(248, 250, 252) : Rgb(15, 76, 156);
+  const D2D1_COLOR_F text_col = dark ? Rgb(226, 232, 240) : Rgb(31, 41, 55);
+  const D2D1_COLOR_F comment_col =
+      dark ? Rgb(148, 163, 184) : Rgb(107, 114, 128);
+  const D2D1_COLOR_F badge_col = dark ? Rgb(192, 132, 252) : Rgb(109, 40, 217);
 
-  HBRUSH bg = CreateSolidBrush(bg_col);
-  FillRect(hdc, &rc, bg);
-  DeleteObject(bg);
-
-  HPEN border = CreatePen(PS_SOLID, 1, border_col);
-  HGDIOBJ old_pen = SelectObject(hdc, border);
-  HGDIOBJ old_brush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-  Rectangle(hdc, rc.left, rc.top, rc.right, rc.bottom);
-  SelectObject(hdc, old_brush);
-  SelectObject(hdc, old_pen);
-  DeleteObject(border);
-
-  HGDIOBJ old_font = font_ ? SelectObject(hdc, font_) : nullptr;
-  SetBkMode(hdc, TRANSPARENT);
-
-  int y = kPaddingY;
-  std::wstring preedit_w;
-  transport::Utf8ToWide(snapshot_.preedit, preedit_w);
-  if (!preedit_w.empty()) {
-    SetTextColor(hdc, preedit_col);
-    TextOutW(hdc, kPaddingX, y, preedit_w.c_str(),
-             static_cast<int>(preedit_w.size()));
-    SIZE sz{};
-    GetTextExtentPoint32W(hdc, preedit_w.c_str(),
-                          static_cast<int>(preedit_w.size()), &sz);
-
-    const std::wstring badge = BuildAiBadgeText(snapshot_.ai_state);
-    if (!badge.empty()) {
-      SIZE bsz{};
-      if (GetTextExtentPoint32W(hdc, badge.c_str(),
-                                static_cast<int>(badge.size()), &bsz)) {
-        SetTextColor(hdc, badge_col);
-        const int bx = std::max(kPaddingX + static_cast<int>(sz.cx) + 12,
-                                static_cast<int>(rc.right) - kPaddingX -
-                                    static_cast<int>(bsz.cx));
-        TextOutW(hdc, bx, y, badge.c_str(), static_cast<int>(badge.size()));
+  ID2D1SolidColorBrush* brush = nullptr;
+  rt_->BeginDraw();
+  rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+  rt_->Clear(bg_col);
+  if (SUCCEEDED(rt_->CreateSolidColorBrush(border_col, &brush))) {
+    const float w = static_cast<float>(rc.right - rc.left);
+    const float h = static_cast<float>(rc.bottom - rc.top);
+    rt_->DrawRectangle(D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), brush,
+                       1.0f);
+    if (has_highlight_) {
+      brush->SetColor(hl_bg_col);
+      rt_->FillRoundedRectangle(
+          D2D1::RoundedRect(
+              D2D1::RectF(hl_left_, hl_top_, hl_right_, hl_bottom_),
+              4.0f * scale_, 4.0f * scale_),
+          brush);
+    }
+    for (const Run& r : runs_) {
+      if (r.layout == nullptr) continue;
+      switch (r.role) {
+        case Role::kPreedit:
+          brush->SetColor(preedit_col);
+          break;
+        case Role::kBadge:
+          brush->SetColor(badge_col);
+          break;
+        case Role::kCandidate:
+          brush->SetColor(r.selected ? hl_fg_col : text_col);
+          break;
+        case Role::kComment:
+          brush->SetColor(r.selected ? hl_fg_col : comment_col);
+          break;
       }
+      // ENABLE_COLOR_FONT draws emoji from color fonts (Segoe UI Emoji) in
+      // color; GDI TextOut could only draw their monochrome outlines.
+      rt_->DrawTextLayout(D2D1::Point2F(r.x, r.y), r.layout, brush,
+                          D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
     }
-    y += static_cast<int>(sz.cy) + 6;
+    brush->Release();
   }
-
-  int x = kPaddingX;
-  for (size_t i = 0; i < snapshot_.candidates.size(); ++i) {
-    const auto& c = snapshot_.candidates[i];
-    std::wstring label_w;
-    if (!c.label.empty()) {
-      transport::Utf8ToWide(c.label, label_w);
-    } else {
-      label_w = std::to_wstring(i + 1);
-    }
-    std::wstring text_w;
-    transport::Utf8ToWide(c.text, text_w);
-    std::wstring main_item = label_w + L". " + text_w;
-    std::wstring comment_w;
-    if (!c.comment.empty()) {
-      transport::Utf8ToWide(c.comment, comment_w);
-    }
-
-    SIZE main_sz{};
-    GetTextExtentPoint32W(hdc, main_item.c_str(),
-                          static_cast<int>(main_item.size()), &main_sz);
-    SIZE comm_sz{};
-    if (!comment_w.empty()) {
-      GetTextExtentPoint32W(hdc, comment_w.c_str(),
-                            static_cast<int>(comment_w.size()), &comm_sz);
-    }
-    const int total_w =
-        static_cast<int>(main_sz.cx) +
-        (comment_w.empty() ? 0 : (4 + static_cast<int>(comm_sz.cx)));
-
-    const bool selected = (static_cast<int32_t>(i) == snapshot_.highlighted);
-    if (selected) {
-      RECT hl{x - 4, y - 2, x + total_w + 4, y + main_sz.cy + 2};
-      HBRUSH hl_brush = CreateSolidBrush(hl_bg_col);
-      FillRect(hdc, &hl, hl_brush);
-      DeleteObject(hl_brush);
-      SetTextColor(hdc, hl_fg_col);
-    } else {
-      SetTextColor(hdc, text_col);
-    }
-    TextOutW(hdc, x, y, main_item.c_str(), static_cast<int>(main_item.size()));
-    if (!comment_w.empty()) {
-      SetTextColor(hdc, selected ? hl_fg_col : comment_col);
-      TextOutW(hdc, x + static_cast<int>(main_sz.cx) + 4, y, comment_w.c_str(),
-               static_cast<int>(comment_w.size()));
-    }
-    x += total_w + kItemGap;
+  if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) {
+    SafeRelease(rt_);
   }
-
-  if (old_font) SelectObject(hdc, old_font);
 }
 
 LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd,
@@ -364,11 +516,28 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd,
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
     return TRUE;
   }
+  if (msg == WM_ERASEBKGND) {
+    return 1;  // Paint() fills the whole client area.
+  }
   if (msg == WM_PAINT && self != nullptr) {
     PAINTSTRUCT ps{};
     HDC hdc = BeginPaint(hwnd, &ps);
     self->Paint(hdc);
     EndPaint(hwnd, &ps);
+    return 0;
+  }
+  if (msg == WM_TIMER && wparam == kPendingTimerId) {
+    KillTimer(hwnd, kPendingTimerId);
+    if (self != nullptr && self->pending_show_) {
+      GUITHREADINFO gti{};
+      gti.cbSize = sizeof(gti);
+      RECT focus{};
+      if (GetGUIThreadInfo(GetCurrentThreadId(), &gti) &&
+          gti.hwndFocus != nullptr && GetWindowRect(gti.hwndFocus, &focus)) {
+        const LONG mid = focus.top + (focus.bottom - focus.top) / 2;
+        self->Reposition(RECT{focus.left + 16, mid, focus.left + 16, mid});
+      }
+    }
     return 0;
   }
   if (msg == WM_MOUSEACTIVATE) {
