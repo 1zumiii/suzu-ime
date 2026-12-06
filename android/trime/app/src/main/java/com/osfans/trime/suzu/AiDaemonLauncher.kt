@@ -96,7 +96,7 @@ object AiDaemonLauncher {
         mkdir -p ${'$'}D || exit 11
         # --repack：CPU 权重重排。手机离线回放 5671 条选词，首位只变 3 条，打分快约 45%，常驻内存多约 41 MiB
         ARGS="--model ${'$'}D/suzu.gguf --student-vocab ${'$'}D/suzu.vocab.txt --n-seq-max 17 --gen-beam 10 --repack"
-        TAIL="--rime-dir $rimeDir --log-dir ${'$'}D --port 17920 --threads 2 --idle-sec 0"
+        TAIL="--rime-dir $rimeDir --log-dir ${'$'}D --port 17920 --idle-sec 0"
         ${if (onlyIfRunning) "pidof rimellmd >/dev/null 2>&1 || { echo NOT_RUNNING; exit 0; }" else ""}
         if pidof rimellmd >/dev/null 2>&1; then
           cmp -s "$libDir/librimellmd.so" ${'$'}D/rimellmd && cmp -s "$rimeDir/$STUDENT_MODEL" ${'$'}D/suzu.gguf &&
@@ -121,7 +121,7 @@ object AiDaemonLauncher {
         cd ${'$'}D
         echo "${'$'}ARGS ${'$'}TAIL" > ${'$'}D/args
         ( setsid nohup ./rimellmd --supervise ${'$'}ARGS --rime-dir "$rimeDir" --log-dir ${'$'}D \
-            --port 17920 --threads 2 --idle-sec 0 >> ${'$'}D/daemon.log 2>&1 < /dev/null & ) > /dev/null 2>&1 < /dev/null
+            --port 17920 --idle-sec 0 >> ${'$'}D/daemon.log 2>&1 < /dev/null & ) > /dev/null 2>&1 < /dev/null
         sleep 1
         pidof rimellmd >/dev/null 2>&1 && echo STARTED || { echo START_FAIL; exit 15; }
         """.trimIndent()

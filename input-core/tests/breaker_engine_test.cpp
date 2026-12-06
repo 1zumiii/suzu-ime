@@ -107,7 +107,33 @@ int main(int argc, char ** argv) {
         CHECK(SuzuModel::select_threads(opt, 16) == 6);
 
         const int def_t = default_inference_threads();
-        CHECK(def_t == 4 || def_t == 6);
+        CHECK(def_t >= 2 && def_t <= 6);
+
+        // 拓扑识别：cpu_capacity（骁龙 8 Gen 2 5 大 + 3 小、天玑 9300 全大核）与最高频兜底
+        CHECK(count_perf_cores_from_metrics({280, 280, 280, 855, 855, 855, 855, 1024}, 0.50) == 5);
+        CHECK(count_perf_cores_from_metrics({720, 720, 720, 720, 1024, 1024, 1024, 1024}, 0.50) == 8);
+        CHECK(count_perf_cores_from_metrics({2016000, 2016000, 2016000, 2803200, 2803200, 2803200, 2803200, 3187200},
+                                            0.75) == 5);
+        CHECK(count_perf_cores_from_metrics({0, 0, 0, 0}, 0.50) == 0);
+
+        // 默认线程规划：桌面 clamp(P, 2, 6)，移动 clamp(P - 1, 2, 6) 留一颗大核给 UI
+        auto p_m1pro = default_thread_plan({10, 8}, false);
+        CHECK(p_m1pro.n_threads == 6 && p_m1pro.small_batch_threads == 4);
+        auto p_m1air = default_thread_plan({8, 4}, false);
+        CHECK(p_m1air.n_threads == 4 && p_m1air.small_batch_threads == 4);
+        auto p_8g2 = default_thread_plan({8, 5}, true);
+        CHECK(p_8g2.n_threads == 4 && p_8g2.small_batch_threads == 3);
+        auto p_9300 = default_thread_plan({8, 8}, true);
+        CHECK(p_9300.n_threads == 6 && p_9300.small_batch_threads == 3);
+        auto p_low = default_thread_plan({8, 2}, true);
+        CHECK(p_low.n_threads == 2 && p_low.small_batch_threads == 2);
+        auto p_1core = default_thread_plan({1, 1}, true);
+        CHECK(p_1core.n_threads == 1 && p_1core.small_batch_threads == 1);
+
+        // 本机实际探测应合理（非零且大核不超过总核）
+        CpuTopology host = detect_cpu_topology();
+        CHECK(host.logical_cores >= 1);
+        CHECK(host.perf_cores >= 1 && host.perf_cores <= host.logical_cores);
     }
 
     const char * model = std::getenv("SUZU_TEST_MODEL");

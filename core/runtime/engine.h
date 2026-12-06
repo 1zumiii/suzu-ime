@@ -95,14 +95,32 @@ struct ScoreGenResult {
     bool gen_tried = false;            // false：没有生成（Both 且打分当场失败）
 };
 
-// 平台默认推理线程数：macOS 读取性能核数（>= 8 时选 6 线程，其余选 4 线程），其他平台默认 4 线程
+struct CpuTopology {
+    int logical_cores = 0;
+    int perf_cores = 0;                // 大核/性能核数（无法区分异构时等于 logical_cores）
+};
+
+struct DefaultThreadPlan {
+    int n_threads = 4;                 // 中大批量默认线程数（线程池上限）
+    int small_batch_threads = 4;       // 小批量（<= 4 tokens）默认线程数
+};
+
+// 探测当前设备 CPU 拓扑（macOS 读 perflevel0/physicalcpu，Android/Linux 优先 cpu_capacity、回退 cpuinfo_max_freq）
+CpuTopology detect_cpu_topology();
+// 从每核指标（算力或最高频）统计大核数，供探测实现与单元测试复用
+int count_perf_cores_from_metrics(const std::vector<int> & metrics, double ratio_threshold);
+// 按拓扑与平台生成默认线程方案：桌面取 clamp(P, 2, 6)，移动取 clamp(P - 1, 2, 6) 给 UI 留一颗大核
+DefaultThreadPlan default_thread_plan(const CpuTopology & topo, bool is_mobile);
+DefaultThreadPlan default_thread_plan();
+// 平台默认推理线程数（兼容旧接口）
 int default_inference_threads();
 
 struct EngineConfig {
     bool identify_model = false;
     std::string model_path;
     std::string vocab_path;
-    int n_threads = default_inference_threads();
+    int n_threads = default_thread_plan().n_threads;
+    int small_batch_threads = default_thread_plan().small_batch_threads;
     int context_chars = 30;
     int max_candidates = 16;
     bool repack = false;

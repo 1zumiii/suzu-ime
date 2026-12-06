@@ -115,7 +115,7 @@ class AppAiService : Service() {
             "--model", model.path, "--student-vocab", vocab.path,
             "--n-seq-max", "17", "--gen-beam", "10", "--repack",
             "--rime-dir", rimeDir, "--log-dir", AiEvents.dir(ctx).path,
-            "--port", PortProbe.PORT.toString(), "--threads", "2", "--idle-sec", "0",
+            "--port", PortProbe.PORT.toString(), "--idle-sec", "0",
             "--restarts", restarts.toString(), "--last-exit", lastExit,
         )
     }

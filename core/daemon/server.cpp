@@ -381,7 +381,7 @@ int run_worker(const Options & opt) {
     c.identify_model = true;
     c.model_path = opt.model;
     c.vocab_path = opt.student_vocab.empty() ? guess_vocab(opt.model) : opt.student_vocab;
-    c.n_threads = opt.threads;
+    if (opt.threads > 0) c.n_threads = opt.threads;
     c.max_candidates = opt.n_seq_max > 2 ? opt.n_seq_max - 1 : 16;
     c.repack = opt.repack;
     c.poll = opt.poll;
@@ -423,8 +423,8 @@ int run_worker(const Options & opt) {
             return 2;
         }
     }
-    log_event("listening on 127.0.0.1:%d threads=%d idle=%ds restarts=%d last_exit=%s", opt.port, opt.threads,
-              opt.idle_sec, opt.restarts, opt.last_exit.c_str());
+    log_event("listening on 127.0.0.1:%d threads=%d small=%d idle=%ds restarts=%d last_exit=%s", opt.port, c.n_threads,
+              c.small_batch_threads, opt.idle_sec, opt.restarts, opt.last_exit.c_str());
 
     std::thread([&w] { w.status_loop(); }).detach();
     while (!g_stop.load()) {

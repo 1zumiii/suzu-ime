@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #if defined(__GLIBC__)
 #include <malloc.h>
 #endif
@@ -11,6 +12,13 @@
 #if defined(__APPLE__)
 #include <pthread/qos.h>
 #include <sys/sysctl.h>
+#elif defined(__linux__) || defined(__ANDROID__)
+#include <unistd.h>
+#elif defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #endif
 
 #include "llama.h"
@@ -23,15 +31,130 @@
 
 namespace suzu {
 
-int default_inference_threads() {
+int count_perf_cores_from_metrics(const std::vector<int> & metrics, double ratio_threshold) {
+    int max_v = 0;
+    int valid = 0;
+    for (int v : metrics) {
+        if (v > 0) {
+            valid++;
+            if (v > max_v) max_v = v;
+        }
+    }
+    if (valid == 0 || max_v <= 0) return 0;
+    int perf = 0;
+    for (int v : metrics) {
+        if (v > 0 && static_cast<double>(v) >= static_cast<double>(max_v) * ratio_threshold) perf++;
+    }
+    return perf;
+}
+
+CpuTopology detect_cpu_topology() {
+    CpuTopology topo;
+    unsigned hw = std::thread::hardware_concurrency();
+    topo.logical_cores = hw > 0 ? static_cast<int>(hw) : 4;
+
 #if defined(__APPLE__)
     int p_cores = 0;
     size_t sz = sizeof(p_cores);
-    if (sysctlbyname("hw.perflevel0.logicalcpu", &p_cores, &sz, nullptr, 0) == 0 && p_cores >= 8) {
-        return 6;
+    if (sysctlbyname("hw.perflevel0.logicalcpu", &p_cores, &sz, nullptr, 0) == 0 && p_cores > 0) {
+        topo.perf_cores = p_cores;
+    } else {
+        int phys = 0;
+        sz = sizeof(phys);
+        if (sysctlbyname("hw.physicalcpu", &phys, &sz, nullptr, 0) == 0 && phys > 0) {
+            topo.perf_cores = phys;
+        } else {
+            topo.perf_cores = topo.logical_cores;
+        }
     }
+#elif defined(__linux__) || defined(__ANDROID__)
+    long nconf = sysconf(_SC_NPROCESSORS_CONF);
+    if (nconf > 0) topo.logical_cores = static_cast<int>(nconf);
+    const int scan_n = std::min(topo.logical_cores, 128);
+    auto read_sysfs_int = [](const std::string & path) -> int {
+        std::ifstream in(path);
+        int v = 0;
+        if (in >> v && v > 0) return v;
+        return 0;
+    };
+    std::vector<int> caps;
+    std::vector<int> freqs;
+    caps.reserve((size_t)scan_n);
+    freqs.reserve((size_t)scan_n);
+    for (int i = 0; i < scan_n; i++) {
+        std::string base = "/sys/devices/system/cpu/cpu" + std::to_string(i);
+        caps.push_back(read_sysfs_int(base + "/cpu_capacity"));
+        freqs.push_back(read_sysfs_int(base + "/cpufreq/cpuinfo_max_freq"));
+    }
+    // 优先用内核调度器算力权重 cpu_capacity（兼容天玑全大核等芯片），读不到时退回最高频率
+    int p_cap = count_perf_cores_from_metrics(caps, 0.50);
+    if (p_cap > 0) {
+        topo.perf_cores = p_cap;
+    } else {
+        int p_freq = count_perf_cores_from_metrics(freqs, 0.75);
+        if (p_freq > 0) {
+            topo.perf_cores = p_freq;
+        } else {
+            topo.perf_cores = std::clamp(topo.logical_cores / 2, 2, 4);
+        }
+    }
+#elif defined(_WIN32)
+    DWORD len = 0;
+    GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &len);
+    if (len > 0) {
+        std::vector<unsigned char> buf(len);
+        if (GetLogicalProcessorInformationEx(
+                RelationProcessorCore, reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf.data()), &len)) {
+            std::vector<int> effs;
+            size_t off = 0;
+            while (off < len) {
+                auto * info = reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf.data() + off);
+                if (info->Size == 0) break;
+                if (info->Relationship == RelationProcessorCore) {
+                    // EfficiencyClass 越大性能越高，加 1 避免 0 被当成无效值
+                    effs.push_back(static_cast<int>(info->Processor.EfficiencyClass) + 1);
+                }
+                off += info->Size;
+            }
+            int p_win = count_perf_cores_from_metrics(effs, 0.75);
+            if (p_win > 0) topo.perf_cores = p_win;
+        }
+    }
+    if (topo.perf_cores <= 0) topo.perf_cores = topo.logical_cores;
+#else
+    topo.perf_cores = topo.logical_cores;
 #endif
-    return 4;
+    if (topo.perf_cores <= 0) topo.perf_cores = topo.logical_cores;
+    if (topo.perf_cores > topo.logical_cores) topo.perf_cores = topo.logical_cores;
+    return topo;
+}
+
+DefaultThreadPlan default_thread_plan(const CpuTopology & topo, bool is_mobile) {
+    const int logical = std::max(1, topo.logical_cores);
+    if (logical == 1) return {1, 1};
+    const int perf = topo.perf_cores > 0 ? std::min(topo.perf_cores, logical) : logical;
+    // 移动端留一颗大核给宿主与输入法 UI 线程，桌面端直接按性能核数封顶 6 线程
+    int target = is_mobile ? (perf - 1) : perf;
+    target = std::clamp(target, 2, 6);
+    if (target > logical - 1) target = std::max(1, logical - 1);
+    const int small_cap = is_mobile ? 3 : 4;
+    return {target, std::min(target, small_cap)};
+}
+
+DefaultThreadPlan default_thread_plan() {
+    static const DefaultThreadPlan plan = []() {
+#if defined(__ANDROID__)
+        constexpr bool kMobile = true;
+#else
+        constexpr bool kMobile = false;
+#endif
+        return default_thread_plan(detect_cpu_topology(), kMobile);
+    }();
+    return plan;
+}
+
+int default_inference_threads() {
+    return default_thread_plan().n_threads;
 }
 
 constexpr double kOovScore = -1e12;   // 低于 Lua 端的有效分下限（-1e9）
@@ -59,6 +182,7 @@ std::vector<double> top_k_flat(const std::vector<double> & sc, int k) {
 
 bool load_affecting_changed(const EngineConfig & a, const EngineConfig & b) {
     return a.model_path != b.model_path || a.vocab_path != b.vocab_path || a.n_threads != b.n_threads ||
+           a.small_batch_threads != b.small_batch_threads ||
            a.context_chars != b.context_chars || a.max_candidates != b.max_candidates || a.repack != b.repack ||
            a.poll != b.poll || a.identify_model != b.identify_model ||
            a.lexicon_dir.empty() != b.lexicon_dir.empty() || a.gen_beam != b.gen_beam;   // 词典目录换成另一个不在此列：只重读词典
@@ -1215,8 +1339,9 @@ void Engine::do_load(const EngineConfig & cfg) {
     mo.vocab_path = cfg.vocab_path;
     // 线程数不超过核数减一：线程数等于核数时，任何一个线程被别的进程抢占都会让整批解码停下来等它（实测偶发 50~90 ms 的毛刺）
     unsigned hw = std::thread::hardware_concurrency();
-    mo.n_threads = cfg.n_threads;
+    mo.n_threads = cfg.n_threads > 0 ? cfg.n_threads : default_thread_plan().n_threads;
     if (hw > 1 && (unsigned)mo.n_threads > hw - 1) mo.n_threads = (int)hw - 1;
+    mo.small_batch_threads = cfg.small_batch_threads > 0 ? std::min(cfg.small_batch_threads, mo.n_threads) : 0;
     mo.max_candidates = cfg.max_candidates;
     mo.gen_beam = cfg.lexicon_dir.empty() ? 0 : std::max(0, cfg.gen_beam);
     mo.context_slots = kContextSlots;
@@ -1261,7 +1386,8 @@ void Engine::do_load(const EngineConfig & cfg) {
     state_ = EngineState::Ready;
     stats_.last_load_ms = ms;
     last_use_ms_ = now_ms();
-    log_event("model ready in %.0f ms (threads=%d max_candidates=%d)", ms, model_->options().n_threads, cfg.max_candidates);
+    log_event("model ready in %.0f ms (threads=%d small=%d max_candidates=%d)", ms, model_->options().n_threads,
+              model_->options().small_batch_threads, cfg.max_candidates);
     if (!cfg.lexicon_dir.empty()) start_lexicon_load_locked(cfg, gen);
 }
 

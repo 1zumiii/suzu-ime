@@ -59,7 +59,7 @@ bool parse_options(int argc, char ** argv, Options * o, int * exit_code) {
         o->raw_args.push_back(v);
     }
     if (o->model.empty()) { print_usage(); *exit_code = 64; return false; }
-    if (o->threads < 1) o->threads = 1;
+    if (o->threads < 0) o->threads = 0;
     if (o->poll < 0) o->poll = 0;
     if (o->poll > 100) o->poll = 100;
     if (o->heartbeat_ms < 100) o->heartbeat_ms = 100;
