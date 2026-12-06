@@ -497,7 +497,7 @@ def main() -> None:
         app_frames.append((sz, rasterize_svg(app_vw, app_vh, app_shapes, sz, ss=ss)))
     write_ico(WIN_DIR / "app.ico", app_frames)
 
-    tray_sizes = (16, 20, 24, 32)
+    tray_sizes = (16, 20, 24, 28, 32, 48)
     write_ico(
         WIN_DIR / "tray-dark.ico",
         [(sz, rasterize_svg(small_vw, small_vh, small_dark_shapes, sz, ss=4)) for sz in tray_sizes],

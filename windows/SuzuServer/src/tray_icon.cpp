@@ -49,19 +49,29 @@ bool IsTaskbarLightTheme() noexcept {
   return rc == ERROR_SUCCESS && type == REG_DWORD && val != 0;
 }
 
+// 按任务栏所在显示器的真实 DPI 计算系统托盘图标像素尺寸（100%=16, 125%=20, 150%=24, 200%=32）。
+int ResolveTrayIconPixels() noexcept {
+  UINT dpi = 96;
+  if (HWND taskbar = FindWindowW(L"Shell_TrayWnd", nullptr)) {
+    const UINT d = GetDpiForWindow(taskbar);
+    if (d >= 48) dpi = d;
+  }
+  const int px = MulDiv(16, static_cast<int>(dpi), 96);
+  return px >= 16 ? px : GetSystemMetrics(SM_CXSMICON);
+}
+
 // 从 exe 资源加载托盘图标：根据任务栏深浅色自动选择 tray-dark / tray-light，
-// 并按系统小图标尺寸从 ico 里挑最接近的一张。
+// 并按真实高分屏任务栏像素尺寸从 ico 里精确匹配对应分辨率，避免 16px 被拉伸发糊。
 HICON LoadSuzuTrayIcon() noexcept {
+  const int px = ResolveTrayIconPixels();
   const WORD res_id = IsTaskbarLightTheme() ? IDI_SUZU_TRAY_LIGHT : IDI_SUZU_TRAY_DARK;
   HICON icon = static_cast<HICON>(LoadImageW(
       GetModuleHandleW(nullptr), MAKEINTRESOURCEW(res_id), IMAGE_ICON,
-      GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
-      LR_DEFAULTCOLOR));
+      px, px, LR_DEFAULTCOLOR));
   if (!icon) {
     icon = static_cast<HICON>(LoadImageW(
         GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_SUZU), IMAGE_ICON,
-        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
-        LR_DEFAULTCOLOR));
+        px, px, LR_DEFAULTCOLOR));
   }
   return icon;
 }
