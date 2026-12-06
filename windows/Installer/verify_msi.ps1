@@ -51,42 +51,49 @@ foreach ($chk in $checks) {
   }
 }
 
-# 2. Verify Registry table: register TIP only, never auto-enable or touch default IME.
-$regView = $db.GetType().InvokeMember("OpenView", "InvokeMethod", $null, $db, @('SELECT Root, `Key`, Name, Value FROM Registry'))
-$regView.GetType().InvokeMember("Execute", "InvokeMethod", $null, $regView, $null)
+# 2. Verify CustomAction table registers & unregisters both x64 and x86 SuzuTIP via regsvr32.
+$caView = $db.GetType().InvokeMember("OpenView", "InvokeMethod", $null, $db, @("SELECT Action, Source, Target FROM CustomAction"))
+$caView.GetType().InvokeMember("Execute", "InvokeMethod", $null, $caView, $null)
 
-$regEntries = @()
+$caEntries = @()
 while ($true) {
-  $rec = $regView.GetType().InvokeMember("Fetch", "InvokeMethod", $null, $regView, $null)
+  $rec = $caView.GetType().InvokeMember("Fetch", "InvokeMethod", $null, $caView, $null)
   if ($null -eq $rec) { break }
-  $regEntries += [pscustomobject]@{
-    Root  = $rec.GetType().InvokeMember("StringData", "GetProperty", $null, $rec, @(1))
-    Key   = $rec.GetType().InvokeMember("StringData", "GetProperty", $null, $rec, @(2))
-    Name  = $rec.GetType().InvokeMember("StringData", "GetProperty", $null, $rec, @(3))
-    Value = $rec.GetType().InvokeMember("StringData", "GetProperty", $null, $rec, @(4))
+  $caEntries += [pscustomobject]@{
+    Action = $rec.GetType().InvokeMember("StringData", "GetProperty", $null, $rec, @(1))
+    Source = $rec.GetType().InvokeMember("StringData", "GetProperty", $null, $rec, @(2))
+    Target = $rec.GetType().InvokeMember("StringData", "GetProperty", $null, $rec, @(3))
   }
 }
-$regView.GetType().InvokeMember("Close", "InvokeMethod", $null, $regView, $null)
+$caView.GetType().InvokeMember("Close", "InvokeMethod", $null, $caView, $null)
 
-Write-Host "MSI Registry table entries ($($regEntries.Count) total):"
-$regEntries | Format-Table -AutoSize
+Write-Host "MSI CustomAction entries ($($caEntries.Count) total):"
+$caEntries | Format-Table -AutoSize
 
-$hasClsidX64 = $regEntries | Where-Object { $_.Key -match "8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D01" -and $_.Value -eq "[#FileSuzuTipX64]" }
-$hasClsidX86 = $regEntries | Where-Object { $_.Key -match "8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D01" -and $_.Value -eq "[#FileSuzuTipX86]" }
-$hasDisabledProfile = $regEntries | Where-Object { $_.Key -match "CTF\\TIP" -and $_.Name -eq "Enable" -and $_.Value -eq "#0" }
-
-if (-not $hasClsidX64 -or -not $hasClsidX86) {
-  throw "MSI Registry table is missing x64 or x86 SuzuTIP COM CLSID registration."
-}
-if (-not $hasDisabledProfile) {
-  throw "MSI Registry table must register TSF LanguageProfile with Enable=0 (register only, never auto-enable)."
-}
-
-foreach ($r in $regEntries) {
-  if ($r.Key -match "Keyboard Layout\\Preload|Substitutes|Control Panel\\International|DefaultInputMethod" -or
-      ($r.Name -eq "Enable" -and $r.Value -ne "#0")) {
-    throw "Forbidden registry entry detected (must not auto-enable TIP or alter default IME): $($r.Key) $($r.Name)=$($r.Value)"
+foreach ($reqAction in @("RegisterTipX64", "RegisterTipX86", "UnregisterTipX64", "UnregisterTipX86")) {
+  $hit = $caEntries | Where-Object { $_.Action -eq $reqAction -and $_.Target -match "regsvr32\.exe" }
+  if (-not $hit) {
+    throw "Missing expected TSF registration CustomAction: $reqAction"
   }
 }
 
-Write-Host "MSI verification passed (read-only File + Registry check, no install executed): $resolved"
+# 3. Ensure no Registry table entry alters default IME or Preload.
+$hasRegTable = $db.GetType().InvokeMember("TablePersistent", "GetProperty", $null, $db, @("Registry"))
+if ($hasRegTable -eq 1) {
+  $regView = $db.GetType().InvokeMember("OpenView", "InvokeMethod", $null, $db, @('SELECT Root, `Key`, Name, Value FROM Registry'))
+  $regView.GetType().InvokeMember("Execute", "InvokeMethod", $null, $regView, $null)
+  while ($true) {
+    $rec = $regView.GetType().InvokeMember("Fetch", "InvokeMethod", $null, $regView, $null)
+    if ($null -eq $rec) { break }
+    $k = $rec.GetType().InvokeMember("StringData", "GetProperty", $null, $rec, @(2))
+    $n = $rec.GetType().InvokeMember("StringData", "GetProperty", $null, $rec, @(3))
+    $v = $rec.GetType().InvokeMember("StringData", "GetProperty", $null, $rec, @(4))
+    if ($k -match "Keyboard Layout\\Preload|Substitutes|Control Panel\\International|DefaultInputMethod" -or
+        ($n -eq "Enable" -and $v -ne "#0")) {
+      throw "Forbidden registry entry detected: $k $n=$v"
+    }
+  }
+  $regView.GetType().InvokeMember("Close", "InvokeMethod", $null, $regView, $null)
+}
+
+Write-Host "MSI verification passed (read-only File + CustomAction + Registry check, no install executed): $resolved"

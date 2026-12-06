@@ -1,0 +1,14 @@
+<Page
+    x:Class="SuzuSettings.Pages.ModelsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel Spacing="10">
+        <InfoBar
+            IsOpen="True"
+            IsClosable="False"
+            Severity="Informational"
+            Title="安全校验机制"
+            Message="所有本地模型安装前都会在 SuzuServer 后台工作线程执行 SHA-256 完整性校验并通过同卷原子替换写入，绝不阻塞打字，校验不通过的文件会被自动拒绝。" />
+        <StackPanel x:Name="ModelsContainer" Spacing="10" />
+    </StackPanel>
+</Page>

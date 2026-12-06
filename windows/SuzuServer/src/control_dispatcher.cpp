@@ -1,0 +1,331 @@
+#include "control_dispatcher.h"
+
+#include <sstream>
+#include <vector>
+
+#include "appearance_store.h"
+#include "util/json_lite.h"
+
+namespace suzu::win::server {
+
+namespace {
+
+using JsonKV = std::vector<std::pair<std::string, suzu::input::json::Value>>;
+
+const suzu::input::json::Value* FindField(const JsonKV& kv,
+                                          const std::string& key) {
+  for (const auto& item : kv) {
+    if (item.first == key) return &item.second;
+  }
+  return nullptr;
+}
+
+std::string GetStringField(const JsonKV& kv, const std::string& key) {
+  const auto* v = FindField(kv, key);
+  return (v && v->kind == suzu::input::json::Value::String) ? v->str : "";
+}
+
+std::string TakeCoreString(decltype(&suzu_string_free) free_fn, char* s) {
+  if (!s) return {};
+  std::string out(s);
+  if (free_fn) free_fn(s);
+  return out;
+}
+
+}  // namespace
+
+bool ControlDispatcher::IsOffQueueAction(const std::string& action) noexcept {
+  return action == "models.list" || action == "models.install_staged" ||
+         action == "migration.preview" || action == "migration.execute";
+}
+
+void ControlDispatcher::TriggerSyncUserData() const {
+  const auto* api = bridge_.management_api();
+  SuzuCore* core = bridge_.raw_core();
+  if (core != nullptr && api != nullptr && api->sync_user_data != nullptr) {
+    (void)api->sync_user_data(core);
+  }
+}
+
+void ControlDispatcher::DispatchOffQueue(const std::string& action,
+                                         const std::string& payload_json,
+                                         uint32_t& out_status,
+                                         std::string& out_result_json,
+                                         bool& out_request_sync) const {
+  out_status = SUZU_OK;
+  out_result_json = "{}";
+  out_request_sync = false;
+
+  const auto* api = bridge_.management_api();
+  if (api == nullptr) {
+    out_status = SUZU_E_NOT_READY;
+    out_result_json = "{\"error\":\"输入核心尚未就绪\"}";
+    return;
+  }
+
+  if (action == "models.list") {
+    if (!api->models_catalog_json) {
+      out_status = SUZU_E_NOT_IMPLEMENTED;
+      return;
+    }
+    char* j = nullptr;
+    out_status = static_cast<uint32_t>(api->models_catalog_json(
+        ctx_.catalog_path_utf8.c_str(), ctx_.models_dir_utf8.c_str(),
+        ctx_.user_dir_utf8.c_str(), &j));
+    if (j) out_result_json = TakeCoreString(api->string_free, j);
+    return;
+  }
+
+  JsonKV kv;
+  std::string perr;
+  if (!suzu::input::json::parse_flat_object(payload_json, &kv, &perr)) {
+    out_status = SUZU_E_VALIDATION;
+    out_result_json = "{\"error\":\"请求 JSON 格式无效\"}";
+    return;
+  }
+
+  if (action == "models.install_staged") {
+    if (!ctx_.is_writer) {
+      out_status = SUZU_E_VALIDATION;
+      out_result_json = "{\"error\":\"只读实例不允许安装模型\"}";
+      return;
+    }
+    if (!api->models_install_staged) {
+      out_status = SUZU_E_NOT_IMPLEMENTED;
+      return;
+    }
+    const std::string model_id = GetStringField(kv, "model_id");
+    const std::string staged_model = GetStringField(kv, "staged_model_path");
+    const std::string staged_vocab = GetStringField(kv, "staged_vocab_path");
+    char* err = nullptr;
+    out_status = static_cast<uint32_t>(api->models_install_staged(
+        ctx_.catalog_path_utf8.c_str(), model_id.c_str(), staged_model.c_str(),
+        staged_vocab.c_str(), ctx_.models_dir_utf8.c_str(),
+        ctx_.user_dir_utf8.c_str(), &err));
+    if (err) {
+      out_result_json = TakeCoreString(api->string_free, err);
+    } else if (out_status == SUZU_OK) {
+      out_result_json = "{\"installed\":true}";
+    }
+    return;
+  }
+
+  if (action == "migration.preview") {
+    if (!api->migration_preview_json) {
+      out_status = SUZU_E_NOT_IMPLEMENTED;
+      return;
+    }
+    const std::string src_dir = GetStringField(kv, "source_dir");
+    char* j = nullptr;
+    out_status = static_cast<uint32_t>(api->migration_preview_json(
+        src_dir.c_str(), ctx_.user_dir_utf8.c_str(),
+        ctx_.models_dir_utf8.c_str(), &j));
+    if (j) out_result_json = TakeCoreString(api->string_free, j);
+    return;
+  }
+
+  if (action == "migration.execute") {
+    if (!ctx_.is_writer) {
+      out_status = SUZU_E_VALIDATION;
+      out_result_json = "{\"error\":\"只读实例不允许执行迁移\"}";
+      return;
+    }
+    if (!api->migration_execute_json) {
+      out_status = SUZU_E_NOT_IMPLEMENTED;
+      return;
+    }
+    const std::string src_dir = GetStringField(kv, "source_dir");
+    char* j = nullptr;
+    out_status = static_cast<uint32_t>(api->migration_execute_json(
+        src_dir.c_str(), ctx_.user_dir_utf8.c_str(),
+        ctx_.models_dir_utf8.c_str(), ctx_.staging_dir_utf8.c_str(),
+        payload_json.c_str(), &j));
+    if (j) out_result_json = TakeCoreString(api->string_free, j);
+    if (out_status == SUZU_OK) out_request_sync = true;
+    return;
+  }
+
+  out_status = SUZU_E_NOT_FOUND;
+  out_result_json = "{\"error\":\"unknown off-queue control action\"}";
+}
+
+void ControlDispatcher::DispatchOnQueue(const std::string& action,
+                                        const std::string& payload_json,
+                                        uint32_t& out_status,
+                                        std::string& out_result_json) const {
+  out_status = SUZU_OK;
+  out_result_json = "{}";
+
+  const auto* api = bridge_.management_api();
+  SuzuCore* core = bridge_.raw_core();
+
+  if (action == "status.get") {
+    int deploy_st = -1;
+    SuzuAiStatus ai{};
+    SUZU_STRUCT_INIT(SuzuAiStatus, ai);
+    bool has_ai_status = false;
+    std::string diag_json = "{}";
+
+    if (core != nullptr && api != nullptr) {
+      if (api->deploy_state) {
+        deploy_st = static_cast<int>(api->deploy_state(core));
+      }
+      if (api->ai_get_status && api->ai_get_status(core, &ai) == SUZU_OK) {
+        has_ai_status = true;
+      }
+      if (api->diagnostics_json) {
+        char* d = nullptr;
+        if (api->diagnostics_json(core, &d) == SUZU_OK && d != nullptr) {
+          diag_json = TakeCoreString(api->string_free, d);
+        }
+      }
+    }
+
+    std::ostringstream oss;
+    oss << "{"
+        << "\"instance_id\":" << suzu::input::json::quote(ctx_.instance_id)
+        << ",\"role\":" << suzu::input::json::quote(ctx_.is_writer ? "writer" : "readonly")
+        << ",\"core_ready\":" << (bridge_.IsReady() ? "true" : "false")
+        << ",\"deploy_state\":" << deploy_st
+        << ",\"ai_state\":" << (has_ai_status ? ai.state : 0)
+        << ",\"trip_reason\":" << (has_ai_status ? ai.trip_reason : 0)
+        << ",\"consecutive_crashes\":" << (has_ai_status ? ai.consecutive_crashes : 0u)
+        << ",\"consecutive_timeouts\":" << (has_ai_status ? ai.consecutive_timeouts : 0u)
+        << ",\"shared_dir\":" << suzu::input::json::quote(ctx_.shared_dir_utf8)
+        << ",\"user_dir\":" << suzu::input::json::quote(ctx_.user_dir_utf8)
+        << ",\"models_dir\":" << suzu::input::json::quote(ctx_.models_dir_utf8)
+        << ",\"logs_dir\":" << suzu::input::json::quote(ctx_.logs_dir_utf8)
+        << ",\"diagnostics\":" << (diag_json.empty() ? "{}" : diag_json)
+        << "}";
+    out_result_json = oss.str();
+    return;
+  }
+
+  if (action == "appearance.read") {
+    out_result_json = ReadAppearanceJson(ctx_.user_dir_utf8);
+    return;
+  }
+
+  if (action == "appearance.write") {
+    if (!ctx_.is_writer) {
+      out_status = SUZU_E_VALIDATION;
+      out_result_json = "{\"error\":\"当前会话为只读实例，无法写入外观设置\"}";
+      return;
+    }
+    out_status = WriteAppearanceJson(ctx_.user_dir_utf8, payload_json, out_result_json);
+    return;
+  }
+
+  if (api == nullptr) {
+    out_status = SUZU_E_NOT_READY;
+    out_result_json = "{\"error\":\"输入核心尚未就绪\"}";
+    return;
+  }
+
+  if (action == "settings.describe") {
+    if (!api->settings_describe_json) { out_status = SUZU_E_NOT_IMPLEMENTED; return; }
+    char* j = nullptr;
+    out_status = static_cast<uint32_t>(api->settings_describe_json(&j));
+    if (j) out_result_json = TakeCoreString(api->string_free, j);
+    return;
+  }
+
+  if (action == "settings.read") {
+    if (!api->settings_read_json) { out_status = SUZU_E_NOT_IMPLEMENTED; return; }
+    char* j = nullptr;
+    out_status = static_cast<uint32_t>(api->settings_read_json(ctx_.user_dir_utf8.c_str(), &j));
+    if (j) out_result_json = TakeCoreString(api->string_free, j);
+    return;
+  }
+
+  if (action == "settings.write") {
+    if (!ctx_.is_writer) {
+      out_status = SUZU_E_VALIDATION;
+      out_result_json = "{\"error\":\"当前会话为只读实例，无法修改设置\"}";
+      return;
+    }
+    if (!api->settings_write_json) { out_status = SUZU_E_NOT_IMPLEMENTED; return; }
+    char* errs = nullptr;
+    out_status = static_cast<uint32_t>(api->settings_write_json(
+        ctx_.user_dir_utf8.c_str(), payload_json.c_str(), &errs));
+    if (errs) {
+      out_result_json = TakeCoreString(api->string_free, errs);
+    } else if (out_status == SUZU_OK) {
+      out_result_json = "{\"saved\":true}";
+    }
+    return;
+  }
+
+  if (action == "core.deploy") {
+    if (core == nullptr || !api->deploy) { out_status = SUZU_E_NOT_READY; return; }
+    out_status = static_cast<uint32_t>(api->deploy(core, true));
+    out_result_json = "{\"started\":true}";
+    return;
+  }
+
+  if (action == "core.sync") {
+    if (core == nullptr || !api->sync_user_data) { out_status = SUZU_E_NOT_READY; return; }
+    out_status = static_cast<uint32_t>(api->sync_user_data(core));
+    out_result_json = "{\"started\":true}";
+    return;
+  }
+
+  if (action == "ai.set_enabled") {
+    if (core == nullptr || !api->ai_set_enabled) { out_status = SUZU_E_NOT_READY; return; }
+    JsonKV kv;
+    std::string perr;
+    if (!suzu::input::json::parse_flat_object(payload_json, &kv, &perr)) {
+      out_status = SUZU_E_INVALID_ARGUMENT;
+      out_result_json = "{\"error\":\"invalid json\"}";
+      return;
+    }
+    const auto* v = FindField(kv, "enabled");
+    if (!v || v->kind != suzu::input::json::Value::Bool) {
+      out_status = SUZU_E_INVALID_ARGUMENT;
+      out_result_json = "{\"error\":\"missing enabled bool\"}";
+      return;
+    }
+    out_status = static_cast<uint32_t>(api->ai_set_enabled(core, v->b));
+    out_result_json = v->b ? "{\"enabled\":true}" : "{\"enabled\":false}";
+    return;
+  }
+
+  if (action == "ai.reset_breaker") {
+    if (core == nullptr || !api->ai_reset_breaker) { out_status = SUZU_E_NOT_READY; return; }
+    out_status = static_cast<uint32_t>(api->ai_reset_breaker(core));
+    out_result_json = "{\"reset\":true}";
+    return;
+  }
+
+  if (action == "models.activate") {
+    if (!ctx_.is_writer) {
+      out_status = SUZU_E_VALIDATION;
+      out_result_json = "{\"error\":\"只读实例不允许切换模型\"}";
+      return;
+    }
+    if (!api->models_activate) { out_status = SUZU_E_NOT_IMPLEMENTED; return; }
+    JsonKV kv;
+    std::string perr;
+    if (!suzu::input::json::parse_flat_object(payload_json, &kv, &perr)) {
+      out_status = SUZU_E_VALIDATION;
+      out_result_json = "{\"error\":\"请求 JSON 格式无效\"}";
+      return;
+    }
+    const std::string model_id = GetStringField(kv, "model_id");
+    char* err = nullptr;
+    out_status = static_cast<uint32_t>(api->models_activate(
+        ctx_.catalog_path_utf8.c_str(), model_id.c_str(),
+        ctx_.models_dir_utf8.c_str(), ctx_.user_dir_utf8.c_str(), &err));
+    if (err) {
+      out_result_json = TakeCoreString(api->string_free, err);
+    } else if (out_status == SUZU_OK) {
+      out_result_json = "{\"activated\":true}";
+    }
+    return;
+  }
+
+  out_status = SUZU_E_NOT_FOUND;
+  out_result_json = "{\"error\":\"unknown control action\"}";
+}
+
+}  // namespace suzu::win::server

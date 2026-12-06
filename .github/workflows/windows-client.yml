@@ -239,10 +239,11 @@ jobs:
           name: windows-real-core-x64
           path: tmp/build-core-real-x64
 
-      - name: 发布自包含 WinUI 3 设置应用（x64 .NET 8 + WinAppSDK）
+      - name: 发布正式自包含 WinUI 3 设置应用（无测试 CLI 开关）与测试版设置应用
         shell: pwsh
         run: |
           dotnet publish windows/SuzuSettings/SuzuSettings.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -o tmp/build-settings-x64
+          dotnet publish windows/SuzuSettings/SuzuSettings.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:SuzuEnableTestCli=true -o tmp/build-settings-x64-test
 
       - name: 汇集分架构产物、真核心与 VC 运行库
         shell: pwsh
@@ -254,17 +255,17 @@ jobs:
             -CoreDir tmp/build-core-real-x64 `
             -StageDir tmp/stage-win
 
-      - name: 检查正式包 SuzuServer 不接受 --stall-ping
+      - name: 检查正式包 SuzuServer 拒绝 --stall-ping（退出码==2）
         shell: pwsh
         run: |
           $p = Start-Process -FilePath tmp/stage-win/SuzuServer.exe -ArgumentList @("--stall-ping") -PassThru -NoNewWindow
           $null = $p.Handle
           if (-not $p.WaitForExit(3000)) { try { $p.Kill() } catch {}; throw "Release SuzuServer hung on --stall-ping!" }
           $p.Refresh()
-          if ($p.ExitCode -eq 0) { throw "Release SuzuServer unexpectedly accepted --stall-ping!" }
-          Write-Host "Release SuzuServer correctly rejected --stall-ping with exit code $($p.ExitCode)"
+          if ($p.ExitCode -ne 2) { throw "Release SuzuServer expected exit=2 on --stall-ping, got $($p.ExitCode)" }
+          Write-Host "Release SuzuServer correctly rejected --stall-ping with exit code 2"
 
-      - name: 运行 x86/x64 跨进程、桌面输入端到端、控制路径校验与干净环境集成测试（不注册输入法）
+      - name: 运行 x86/x64 跨进程、桌面输入端到端、控制路径校验、中文路径与并发非阻塞集成测试（不注册输入法）
         shell: pwsh
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File windows/tests/integration/run_integration_tests.ps1 `
@@ -272,6 +273,7 @@ jobs:
             -X86BuildDir tmp/build-win-x86 `
             -CoreDir tmp/build-core-real-x64 `
             -StageDir tmp/stage-win `
+            -TestSettingsOutDir tmp/build-settings-x64-test `
             -TestFlagsServerExe tmp/build-win-x64-test/SuzuServer/SuzuServer.exe
 
       - name: 编译 WiX MSI 并只读核对 File 与 Registry 表（不执行安装）

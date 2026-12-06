@@ -21,7 +21,6 @@
                 <TextBlock Text="Suzu 输入法设置" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
             </StackPanel>
             <Border
-                x:Name="ConnectionBadge"
                 Grid.Column="1"
                 Margin="12,0,0,0"
                 Padding="8,2"
@@ -79,291 +78,38 @@
                 </NavigationViewItem>
             </NavigationView.MenuItems>
 
-            <Grid>
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel MaxWidth="860" HorizontalAlignment="Stretch" Padding="32,20,32,40" Spacing="12">
-                        <!-- 页面头部 -->
-                        <Grid Margin="0,0,0,4">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="4">
-                                <TextBlock
-                                    x:Name="PageTitleText"
-                                    Text="外观"
-                                    FontSize="26"
-                                    FontWeight="SemiBold"
-                                    AutomationProperties.HeadingLevel="Level1" />
-                                <TextBlock
-                                    x:Name="PageSubtitleText"
-                                    Text="调整候选栏的排版方向、字号与显示密度。"
-                                    FontSize="13"
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    TextWrapping="Wrap" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                <ProgressRing x:Name="BusyRing" Width="22" Height="22" IsActive="False" Visibility="Collapsed" />
-                                <Button x:Name="RefreshBtn" Content="刷新" Click="OnRefreshClicked" ToolTipService.ToolTip="重新从 SuzuServer 同步状态与配置" />
-                            </StackPanel>
-                        </Grid>
-
-                        <!-- 全局反馈栏 -->
-                        <InfoBar
-                            x:Name="FeedbackBar"
-                            IsOpen="False"
-                            IsClosable="True"
-                            Severity="Informational" />
-
-                        <!-- ==================== 1. 外观页 ==================== -->
-                        <StackPanel x:Name="PageAppearance" Spacing="10" Visibility="Visible">
-                            <!-- 实时预览卡片 -->
-                            <Border Style="{StaticResource SettingsCardStyle}" Padding="20,18">
-                                <StackPanel Spacing="12">
-                                    <TextBlock Text="候选栏实时预览" Style="{StaticResource CardTitleStyle}" />
-                                    <Border
-                                        x:Name="PreviewSurface"
-                                        HorizontalAlignment="Left"
-                                        Padding="14,10"
-                                        CornerRadius="8"
-                                        Background="{ThemeResource LayerFillColorDefaultBrush}"
-                                        BorderBrush="{ThemeResource ControlElevationBorderBrush}"
-                                        BorderThickness="1">
-                                        <StackPanel Spacing="6">
-                                            <TextBlock x:Name="PreviewPreedit" Text="ni hao shi jie" FontSize="13" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                                            <StackPanel x:Name="PreviewCandidatesPanel" Orientation="Horizontal" Spacing="14" />
-                                        </StackPanel>
-                                    </Border>
-                                </StackPanel>
-                            </Border>
-
-                            <TextBlock Text="排版与显示" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" />
-
-                            <Border Style="{StaticResource SettingsCardStyle}">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="候选排列方向" Style="{StaticResource CardTitleStyle}" />
-                                        <TextBlock Text="横排更贴近系统默认输入法，竖排适合长句与注释对照。" Style="{StaticResource CardDescriptionStyle}" />
-                                    </StackPanel>
-                                    <ComboBox x:Name="AppearanceLayoutBox" Grid.Column="1" Width="150" SelectedIndex="0" SelectionChanged="OnAppearanceControlChanged">
-                                        <ComboBoxItem Content="横排" Tag="horizontal" />
-                                        <ComboBoxItem Content="竖排" Tag="vertical" />
-                                    </ComboBox>
-                                </Grid>
-                            </Border>
-
-                            <Border Style="{StaticResource SettingsCardStyle}">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="候选字体大小" Style="{StaticResource CardTitleStyle}" />
-                                        <TextBlock Text="建议 15–18 pt，高分屏下更清晰易读。" Style="{StaticResource CardDescriptionStyle}" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                        <Slider x:Name="AppearanceFontSlider" Minimum="12" Maximum="24" Value="16" Width="160" StepFrequency="1" ValueChanged="OnAppearanceSliderChanged" />
-                                        <TextBlock x:Name="AppearanceFontValueText" Text="16 pt" Width="42" VerticalAlignment="Center" />
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
-
-                            <Border Style="{StaticResource SettingsCardStyle}">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="每页候选数量" Style="{StaticResource CardTitleStyle}" />
-                                        <TextBlock Text="单页同时展示的候选项个数（3–9）。" Style="{StaticResource CardDescriptionStyle}" />
-                                    </StackPanel>
-                                    <NumberBox x:Name="AppearancePageSizeBox" Grid.Column="1" Minimum="3" Maximum="9" Value="5" SpinButtonPlacementMode="Inline" Width="120" ValueChanged="OnAppearanceNumberChanged" />
-                                </Grid>
-                            </Border>
-
-                            <Border Style="{StaticResource SettingsCardStyle}">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="显示候选注释" Style="{StaticResource CardTitleStyle}" />
-                                        <TextBlock Text="在候选项旁展示简短拼音或词性提示。" Style="{StaticResource CardDescriptionStyle}" />
-                                    </StackPanel>
-                                    <ToggleSwitch x:Name="AppearanceCommentToggle" Grid.Column="1" IsOn="True" OnContent="开启" OffContent="关闭" Toggled="OnAppearanceToggled" />
-                                </Grid>
-                            </Border>
-
-                            <Border Style="{StaticResource SettingsCardStyle}">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="主题模式" Style="{StaticResource CardTitleStyle}" />
-                                        <TextBlock Text="默认跟随 Windows 系统深浅色设置。" Style="{StaticResource CardDescriptionStyle}" />
-                                    </StackPanel>
-                                    <ComboBox x:Name="AppearanceThemeBox" Grid.Column="1" Width="150" SelectedIndex="0" SelectionChanged="OnAppearanceControlChanged">
-                                        <ComboBoxItem Content="跟随系统" Tag="system" />
-                                        <ComboBoxItem Content="浅色" Tag="light" />
-                                        <ComboBoxItem Content="深色" Tag="dark" />
-                                    </ComboBox>
-                                </Grid>
-                            </Border>
-
-                            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,8,0,0">
-                                <Button x:Name="SaveAppearanceBtn" Content="保存外观设置" Style="{StaticResource AccentButtonStyle}" Click="OnSaveAppearanceClicked" />
-                            </StackPanel>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel MaxWidth="860" HorizontalAlignment="Stretch" Padding="32,20,32,40" Spacing="12">
+                    <Grid Margin="0,0,0,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="4">
+                            <TextBlock
+                                x:Name="PageTitleText"
+                                Text="外观"
+                                FontSize="26"
+                                FontWeight="SemiBold"
+                                AutomationProperties.HeadingLevel="Level1" />
+                            <TextBlock
+                                x:Name="PageSubtitleText"
+                                Text="调整候选栏的排版方向、字号与显示密度。"
+                                FontSize="13"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextWrapping="Wrap" />
                         </StackPanel>
-
-                        <!-- ==================== 2. 输入功能页 ==================== -->
-                        <StackPanel x:Name="PageFeatures" Spacing="10" Visibility="Collapsed">
-                            <StackPanel x:Name="FeaturesContainer" Spacing="8" />
-                            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,8,0,0">
-                                <Button Content="保存并重新部署" Style="{StaticResource AccentButtonStyle}" Click="OnSaveFeaturesClicked" />
-                            </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <ProgressRing x:Name="BusyRing" Width="22" Height="22" IsActive="False" Visibility="Collapsed" />
+                            <Button x:Name="RefreshBtn" Content="刷新" Click="OnRefreshClicked" ToolTipService.ToolTip="重新从 SuzuServer 同步状态与配置" />
                         </StackPanel>
+                    </Grid>
 
-                        <!-- ==================== 3. AI 与排序页 ==================== -->
-                        <StackPanel x:Name="PageAi" Spacing="10" Visibility="Collapsed">
-                            <Border Style="{StaticResource SettingsCardStyle}">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="启用本地 AI 候选重排" Style="{StaticResource CardTitleStyle}" />
-                                        <TextBlock x:Name="AiStatusSummaryText" Text="使用本地量化模型结合上文优化首选准确率，全程离线不上传。" Style="{StaticResource CardDescriptionStyle}" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                        <Button x:Name="ResetBreakerBtn" Content="解除熔断" Visibility="Collapsed" Click="OnResetBreakerClicked" />
-                                        <ToggleSwitch x:Name="AiEnableToggle" IsOn="True" OnContent="开启" OffContent="关闭" Toggled="OnAiEnableToggled" />
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
+                    <InfoBar x:Name="FeedbackBar" IsOpen="False" IsClosable="True" Severity="Informational" />
 
-                            <StackPanel x:Name="AiParamsContainer" Spacing="8" />
-
-                            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,8,0,0">
-                                <Button Content="保存参数并重新部署" Style="{StaticResource AccentButtonStyle}" Click="OnSaveAiParamsClicked" />
-                            </StackPanel>
-                        </StackPanel>
-
-                        <!-- ==================== 4. 模型管理页 ==================== -->
-                        <StackPanel x:Name="PageModels" Spacing="10" Visibility="Collapsed">
-                            <InfoBar
-                                IsOpen="True"
-                                IsClosable="False"
-                                Severity="Informational"
-                                Title="安全校验机制"
-                                Message="所有本地模型安装前都会在 SuzuServer 中执行 SHA-256 完整性校验并通过同卷原子替换写入，校验不通过的文件会被自动拒绝。" />
-                            <StackPanel x:Name="ModelsContainer" Spacing="10" />
-                        </StackPanel>
-
-                        <!-- ==================== 5. 从小狼毫迁移页 ==================== -->
-                        <StackPanel x:Name="PageMigration" Spacing="10" Visibility="Collapsed">
-                            <InfoBar
-                                IsOpen="True"
-                                IsClosable="False"
-                                Severity="Success"
-                                Title="只读复制，绝不修改原目录"
-                                Message="迁移过程只从小狼毫目录复制词库、自定义配置与模型到 Suzu 独立目录，完全不改动或删除你现有的小狼毫数据。" />
-
-                            <Border Style="{StaticResource SettingsCardStyle}">
-                                <StackPanel Spacing="10">
-                                    <TextBlock Text="小狼毫用户数据目录" Style="{StaticResource CardTitleStyle}" />
-                                    <Grid ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBox x:Name="MigrationSourceBox" PlaceholderText="例如 C:\Users\你的用户名\AppData\Roaming\Rime" />
-                                        <Button Grid.Column="1" Content="浏览…" Click="OnBrowseMigrationSourceClicked" />
-                                        <Button Grid.Column="2" Content="扫描预览" Style="{StaticResource AccentButtonStyle}" Click="OnPreviewMigrationClicked" />
-                                    </Grid>
-                                </StackPanel>
-                            </Border>
-
-                            <Border x:Name="MigrationPreviewCard" Style="{StaticResource SettingsCardStyle}" Visibility="Collapsed">
-                                <StackPanel Spacing="10">
-                                    <TextBlock Text="可导入内容预览" Style="{StaticResource CardTitleStyle}" />
-                                    <TextBlock x:Name="MigrationPreviewSummary" Style="{StaticResource CardDescriptionStyle}" />
-
-                                    <CheckBox x:Name="MigCheckDicts" Content="用户词库与词频（*.userdb / *.dict.yaml）" IsChecked="True" />
-                                    <CheckBox x:Name="MigCheckConfigs" Content="自定义方案配置（*.custom.yaml，自动跳过小狼毫专属配置）" IsChecked="True" />
-                                    <CheckBox x:Name="MigCheckModels" Content="本地模型与词表（*.gguf / *.gram / *vocab*.txt）" IsChecked="True" />
-                                    <ToggleSwitch x:Name="MigOverwriteToggle" Header="遇到 Suzu 目录中已存在的同名文件" OnContent="覆盖已有文件（失败自动回滚）" OffContent="保留已有文件并去重跳过" IsOn="False" />
-
-                                    <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,4,0,0">
-                                        <Button x:Name="ExecuteMigrationBtn" Content="开始安全迁移" Style="{StaticResource AccentButtonStyle}" Click="OnExecuteMigrationClicked" />
-                                    </StackPanel>
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
-
-                        <!-- ==================== 6. 状态与诊断页 ==================== -->
-                        <StackPanel x:Name="PageStatus" Spacing="10" Visibility="Collapsed">
-                            <Border Style="{StaticResource SettingsCardStyle}">
-                                <StackPanel Spacing="8">
-                                    <TextBlock Text="服务运行状态" Style="{StaticResource CardTitleStyle}" />
-                                    <Grid RowSpacing="6" ColumnSpacing="16">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="120" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Grid.RowDefinitions>
-                                            <RowDefinition Height="Auto" />
-                                            <RowDefinition Height="Auto" />
-                                            <RowDefinition Height="Auto" />
-                                            <RowDefinition Height="Auto" />
-                                            <RowDefinition Height="Auto" />
-                                        </Grid.RowDefinitions>
-                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="服务实例" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <TextBlock x:Name="StatusInstanceText" Grid.Row="0" Grid.Column="1" Text="—" IsTextSelectionEnabled="True" />
-                                        <TextBlock Grid.Row="1" Grid.Column="0" Text="实例角色" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <TextBlock x:Name="StatusRoleText" Grid.Row="1" Grid.Column="1" Text="—" />
-                                        <TextBlock Grid.Row="2" Grid.Column="0" Text="输入核心" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <TextBlock x:Name="StatusCoreText" Grid.Row="2" Grid.Column="1" Text="—" />
-                                        <TextBlock Grid.Row="3" Grid.Column="0" Text="部署状态" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <TextBlock x:Name="StatusDeployText" Grid.Row="3" Grid.Column="1" Text="—" />
-                                        <TextBlock Grid.Row="4" Grid.Column="0" Text="AI 状态" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <TextBlock x:Name="StatusAiText" Grid.Row="4" Grid.Column="1" Text="—" />
-                                    </Grid>
-                                </StackPanel>
-                            </Border>
-
-                            <Border Style="{StaticResource SettingsCardStyle}">
-                                <StackPanel Spacing="10">
-                                    <TextBlock Text="常用维护操作" Style="{StaticResource CardTitleStyle}" />
-                                    <StackPanel Orientation="Horizontal" Spacing="10">
-                                        <Button Content="重新部署配置" Style="{StaticResource AccentButtonStyle}" Click="OnDeployClicked" />
-                                        <Button Content="同步用户词库" Click="OnSyncClicked" />
-                                        <Button Content="打开用户数据目录" Click="OnOpenUserDirClicked" />
-                                        <Button Content="打开日志目录" Click="OnOpenLogsDirClicked" />
-                                    </StackPanel>
-                                </StackPanel>
-                            </Border>
-
-                            <Border Style="{StaticResource SettingsCardStyle}">
-                                <StackPanel Spacing="6">
-                                    <TextBlock Text="数据目录" Style="{StaticResource CardTitleStyle}" />
-                                    <TextBlock x:Name="StatusDirsText" FontFamily="Consolas" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
-                    </StackPanel>
-                </ScrollViewer>
-            </Grid>
+                    <Frame x:Name="ContentFrame" />
+                </StackPanel>
+            </ScrollViewer>
         </NavigationView>
     </Grid>
 </Window>

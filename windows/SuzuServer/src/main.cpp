@@ -21,6 +21,7 @@
 #include <suzu/win/transport/pipe_endpoint.h>
 #include <suzu/win/transport/pipe_server.h>
 
+#include "control_dispatcher.h"
 #include "core_bridge.h"
 #include "core_queue.h"
 #include "server_locks.h"
@@ -110,7 +111,7 @@ void HandleConnection(PipeConnection& conn,
                       ChannelKind allowed_channel,
                       CoreQueue& core_queue,
                       CoreBridge& core_bridge,
-                      const CoreBridge::ControlContext& control_ctx,
+                      const ControlDispatcher& dispatcher,
                       const ServerVersionPolicy& policy,
                       const std::string& instance_id,
                       bool stall_ping_for_test) {
@@ -256,14 +257,27 @@ void HandleConnection(PipeConnection& conn,
         continue;
       }
       ControlResponse ctrl_resp;
-      const bool queued = RunOnCoreQueue(core_queue, [&]() {
-        core_bridge.HandleControlAction(ctrl_req.action, ctrl_req.payload_json,
-                                        control_ctx, ctrl_resp.status_code,
-                                        ctrl_resp.result_json);
-      });
-      if (!queued) {
-        SendError(conn, req_id, ErrorCode::kQueueFull, "core queue full");
-        continue;
+      if (ControlDispatcher::IsOffQueueAction(ctrl_req.action)) {
+        // Run slow file I/O (SHA-256 hashing, migration scanning/copying) off
+        // CoreQueue so active typing sessions are never stalled.
+        bool request_sync = false;
+        dispatcher.DispatchOffQueue(ctrl_req.action, ctrl_req.payload_json,
+                                    ctrl_resp.status_code,
+                                    ctrl_resp.result_json, request_sync);
+        if (request_sync) {
+          (void)RunOnCoreQueue(core_queue,
+                               [&]() { dispatcher.TriggerSyncUserData(); });
+        }
+      } else {
+        const bool queued = RunOnCoreQueue(core_queue, [&]() {
+          dispatcher.DispatchOnQueue(ctrl_req.action, ctrl_req.payload_json,
+                                     ctrl_resp.status_code,
+                                     ctrl_resp.result_json);
+        });
+        if (!queued) {
+          SendError(conn, req_id, ErrorCode::kQueueFull, "core queue full");
+          continue;
+        }
       }
       std::vector<uint8_t> out_payload;
       if (EncodeControlResponse(ctrl_resp, out_payload) != ErrorCode::kOk) {
@@ -663,7 +677,7 @@ int wmain(int argc, wchar_t** argv) {
   policy.control_capabilities =
       kCapPing | kCapControlStatus | kCapControlManage;
 
-  CoreBridge::ControlContext control_ctx;
+  ControlContext control_ctx;
   control_ctx.instance_id = instance_id;
   control_ctx.is_writer = is_writer;
   WideToUtf8(shared_dir, control_ctx.shared_dir_utf8);
@@ -674,6 +688,7 @@ int wmain(int argc, wchar_t** argv) {
   WideToUtf8(core_log_dir, control_ctx.logs_dir_utf8);
   WideToUtf8((std::filesystem::path(shared_dir) / L"models.json").wstring(),
              control_ctx.catalog_path_utf8);
+  ControlDispatcher dispatcher(core_bridge, control_ctx);
 
   PipeServer input_server(256);
   PipeServer control_server(16);
@@ -738,10 +753,10 @@ int wmain(int argc, wchar_t** argv) {
   std::thread control_thread([&]() {
     control_status = control_server.Run(
         control_pipe_name,
-        [&core_queue, &core_bridge, &control_ctx, policy, instance_id,
+        [&core_queue, &core_bridge, &dispatcher, policy, instance_id,
          stall_ping_for_test](PipeConnection& conn) {
           HandleConnection(conn, ChannelKind::kControl, core_queue, core_bridge,
-                           control_ctx, policy, instance_id,
+                           dispatcher, policy, instance_id,
                            stall_ping_for_test);
         },
         on_endpoint_ready);
@@ -752,10 +767,10 @@ int wmain(int argc, wchar_t** argv) {
 
   const TransportStatus input_status = input_server.Run(
       input_pipe_name,
-      [&core_queue, &core_bridge, &control_ctx, policy, instance_id,
+      [&core_queue, &core_bridge, &dispatcher, policy, instance_id,
        stall_ping_for_test](PipeConnection& conn) {
         HandleConnection(conn, ChannelKind::kInput, core_queue, core_bridge,
-                         control_ctx, policy, instance_id, stall_ping_for_test);
+                         dispatcher, policy, instance_id, stall_ping_for_test);
       },
       on_endpoint_ready);
 

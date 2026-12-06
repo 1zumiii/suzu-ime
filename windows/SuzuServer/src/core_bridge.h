@@ -53,23 +53,29 @@ class CoreBridge {
 
   protocol::ErrorCode SetHostContext(const protocol::SetHostContextRequest& req);
 
-  struct ControlContext {
-    std::string instance_id;
-    bool is_writer = false;
-    std::string shared_dir_utf8;
-    std::string user_dir_utf8;
-    std::string models_dir_utf8;
-    std::string staging_dir_utf8;
-    std::string state_dir_utf8;
-    std::string logs_dir_utf8;
-    std::string catalog_path_utf8;
+  struct ManagementApi {
+    decltype(&suzu_string_free) string_free = nullptr;
+    decltype(&suzu_core_deploy_state) deploy_state = nullptr;
+    decltype(&suzu_core_deploy) deploy = nullptr;
+    decltype(&suzu_core_sync_user_data) sync_user_data = nullptr;
+    decltype(&suzu_core_ai_get_status) ai_get_status = nullptr;
+    decltype(&suzu_core_ai_set_enabled) ai_set_enabled = nullptr;
+    decltype(&suzu_core_ai_reset_breaker) ai_reset_breaker = nullptr;
+    decltype(&suzu_core_diagnostics_json) diagnostics_json = nullptr;
+    decltype(&suzu_settings_describe_json) settings_describe_json = nullptr;
+    decltype(&suzu_settings_read_json) settings_read_json = nullptr;
+    decltype(&suzu_settings_write_json) settings_write_json = nullptr;
+    decltype(&suzu_models_catalog_json) models_catalog_json = nullptr;
+    decltype(&suzu_models_install_staged) models_install_staged = nullptr;
+    decltype(&suzu_models_activate) models_activate = nullptr;
+    decltype(&suzu_migration_preview_json) migration_preview_json = nullptr;
+    decltype(&suzu_migration_execute_json) migration_execute_json = nullptr;
   };
 
-  void HandleControlAction(const std::string& action,
-                           const std::string& payload_json,
-                           const ControlContext& ctx,
-                           uint32_t& out_status,
-                           std::string& out_result_json);
+  const ManagementApi* management_api() const noexcept {
+    return api_ ? &mgmt_api_ : nullptr;
+  }
+  SuzuCore* raw_core() const noexcept { return core_; }
 
  private:
   void ConvertSnapshot(const SuzuSnapshot* src,
@@ -82,6 +88,7 @@ class CoreBridge {
 
   struct Api;
   Api* api_ = nullptr;
+  ManagementApi mgmt_api_{};
   void* module_ = nullptr;
   SuzuCore* core_ = nullptr;
   uint64_t next_session_id_ = 1;

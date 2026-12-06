@@ -10,7 +10,8 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        // Headless control-channel probe for CI & integration tests.
+#if SUZU_SETTINGS_TEST_CLI
+        // Headless control-channel probe for CI & integration tests ONLY.
         if (args.Length >= 2 && args[0] == "--probe-control")
         {
             string pipeName = args[1];
@@ -35,7 +36,7 @@ public static class Program
             return 0;
         }
 
-        // Headless control action invoker for CI & integration tests.
+        // Headless control action invoker for CI & integration tests ONLY.
         if (args.Length >= 3 && args[0] == "--invoke-control")
         {
             string pipeName = args[1];
@@ -48,7 +49,36 @@ public static class Program
             }
             string? resultFile = FindArgValue(args, "--result-file");
 
-            ControlInvokeReply reply = ControlClient.Invoke(pipeName, 5000, action, payload);
+            ControlInvokeReply reply = ControlClient.Invoke(pipeName, 30000, action, payload);
+            if (reply.Status != ControlStatus.Ok)
+            {
+                string err = $"status={reply.Status} detail={reply.ErrorDetail}";
+                Console.Error.WriteLine(err);
+                WriteResultFile(resultFile, err);
+                return 1;
+            }
+            string outText = $"action_status={reply.ActionStatus}\n{reply.ResultJson ?? "{}"}";
+            Console.WriteLine(outText);
+            WriteResultFile(resultFile, outText);
+            return reply.ActionStatus == 0 ? 0 : 2;
+        }
+
+        // Helper for integration test: serialize a migration payload via System.Text.Json
+        // (including default \uXXXX escaping for non-ASCII paths) and invoke the server.
+        if (args.Length >= 4 && args[0] == "--invoke-migration-json")
+        {
+            string pipeName = args[1];
+            string action = args[2];
+            string sourceDir = args[3];
+            bool overwrite = args.Contains("--overwrite");
+            string? resultFile = FindArgValue(args, "--result-file");
+
+            string payload = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                source_dir = sourceDir,
+                overwrite_existing = overwrite,
+            });
+            ControlInvokeReply reply = ControlClient.Invoke(pipeName, 30000, action, payload);
             if (reply.Status != ControlStatus.Ok)
             {
                 string err = $"status={reply.Status} detail={reply.ErrorDetail}";
@@ -63,6 +93,19 @@ public static class Program
         }
 
         CustomControlPipe = FindArgValue(args, "--control-pipe");
+#else
+        // Release build MUST NOT expose headless CLI control flags so other same-user
+        // processes cannot abuse SuzuSettings.exe as a proxy to SuzuServer's control pipe.
+        foreach (string a in args)
+        {
+            if (a == "--probe-control" || a == "--invoke-control" ||
+                a == "--invoke-migration-json" || a == "--control-pipe")
+            {
+                Console.Error.WriteLine($"Release SuzuSettings rejects CLI control flag: {a}");
+                return 2;
+            }
+        }
+#endif
 
         WinRT.ComWrappersSupport.InitializeComWrappers();
         Application.Start(_ =>
@@ -75,6 +118,7 @@ public static class Program
         return 0;
     }
 
+#if SUZU_SETTINGS_TEST_CLI
     private static string? FindArgValue(string[] args, string flag)
     {
         for (int i = 0; i + 1 < args.Length; i++)
@@ -94,4 +138,5 @@ public static class Program
             File.WriteAllText(path, text + Environment.NewLine);
         }
     }
+#endif
 }

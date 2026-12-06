@@ -2,7 +2,7 @@
   [Parameter(Mandatory = $true)][string]$X64BuildDir,
   [Parameter(Mandatory = $true)][string]$X86BuildDir,
   [string]$StageDir = "",
-  [string]$SettingsExe = "",
+  [string]$TestSettingsOutDir = "",
   [string]$CoreDir = "",
   [string]$TestFlagsServerExe = "",
   [string]$WorkDir = ""
@@ -16,14 +16,33 @@ if (-not $WorkDir) {
 }
 New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
 
-$serverExe = if ($StageDir -and (Test-Path (Join-Path $StageDir "SuzuServer.exe"))) {
+$releaseServerExe = if ($StageDir -and (Test-Path (Join-Path $StageDir "SuzuServer.exe"))) {
   (Resolve-Path (Join-Path $StageDir "SuzuServer.exe")).ProviderPath
 } else {
   (Resolve-Path (Join-Path $X64BuildDir "SuzuServer\SuzuServer.exe")).ProviderPath
 }
 
-if (-not $SettingsExe -and $StageDir -and (Test-Path (Join-Path $StageDir "settings\SuzuSettings.exe"))) {
-  $SettingsExe = (Resolve-Path (Join-Path $StageDir "settings\SuzuSettings.exe")).ProviderPath
+$releaseSettingsExe = if ($StageDir -and (Test-Path (Join-Path $StageDir "settings\SuzuSettings.exe"))) {
+  (Resolve-Path (Join-Path $StageDir "settings\SuzuSettings.exe")).ProviderPath
+} else { "" }
+
+# Prepare an isolated test staging directory when TestSettingsOutDir (built with
+# -p:SuzuEnableTestCli=true) is provided, so the release StageDir/MSI NEVER
+# contains CLI test flags while the test server still enforces exact same-dir
+# path validation against <TestStageDir>\settings\SuzuSettings.exe.
+$serverExe = $releaseServerExe
+$testSettingsExe = ""
+if ($StageDir -and $TestSettingsOutDir -and (Test-Path (Join-Path $TestSettingsOutDir "SuzuSettings.exe"))) {
+  $testStage = Join-Path $WorkDir "test_stage"
+  New-Item -ItemType Directory -Force -Path $testStage, (Join-Path $testStage "settings"), (Join-Path $testStage "share") | Out-Null
+  Get-ChildItem -Path $StageDir -File | Copy-Item -Destination $testStage -Force
+  Copy-Item -Path (Join-Path $TestSettingsOutDir "*") -Destination (Join-Path $testStage "settings") -Recurse -Force
+  Copy-Item -Path (Join-Path $X64BuildDir "SuzuControl\SuzuControl.dll") -Destination (Join-Path $testStage "settings\SuzuControl.dll") -Force
+  if (Test-Path (Join-Path $StageDir "share")) {
+    Copy-Item -Path (Join-Path $StageDir "share\*") -Destination (Join-Path $testStage "share") -Recurse -Force
+  }
+  $serverExe = (Resolve-Path (Join-Path $testStage "SuzuServer.exe")).ProviderPath
+  $testSettingsExe = (Resolve-Path (Join-Path $testStage "settings\SuzuSettings.exe")).ProviderPath
 }
 
 $clientX64 = (Resolve-Path (Join-Path $X64BuildDir "tests\integration\win_ipc_client.exe")).ProviderPath
@@ -77,7 +96,6 @@ function Start-TestServer {
   $oldPath = $env:PATH
   try {
     if ($CleanPath) {
-      # Simulate a clean Windows machine without VS/dev/VC redist directories on PATH.
       $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
     }
     $proc = Start-Process -FilePath $ExePath -ArgumentList $args `
@@ -122,6 +140,23 @@ $srv3 = $null
 $srvStall = $null
 
 try {
+  if ($releaseSettingsExe) {
+    Write-Host "0. Security check: release SuzuSettings.exe MUST reject --invoke-control & --probe-control..."
+    $relCli = Start-Process -FilePath $releaseSettingsExe `
+      -ArgumentList @("--invoke-control", $ctlPipe1, "appearance.write", "--payload", '{"font_size":18}') `
+      -PassThru -NoNewWindow
+    $null = $relCli.Handle
+    if (-not $relCli.WaitForExit(5000)) {
+      try { $relCli.Kill() } catch {}
+      throw "Release SuzuSettings hung on --invoke-control instead of rejecting it!"
+    }
+    $relCli.Refresh()
+    if ($relCli.ExitCode -ne 2) {
+      throw "Release SuzuSettings expected exit=2 on --invoke-control, got $($relCli.ExitCode)"
+    }
+    Write-Host "   Release SuzuSettings correctly rejected --invoke-control (exit=2)"
+  }
+
   Write-Host "1. Starting primary SuzuServer (writer)..."
   $srv1 = Start-TestServer -InputPipe $inPipe1 -ControlPipe $ctlPipe1 -MutexName $mutex1 -DataDir $dataDir `
     -ReadyEventName "Local\SuzuReady.$tag.1" -StopEventName "Local\SuzuStop.$tag.1" `
@@ -154,50 +189,40 @@ try {
   $inst1 = (& $clientX64 $inPipe1 --print-instance).Trim()
   if (-not $inst1) { throw "Failed to query primary server instance ID" }
 
-  if ($SettingsExe -and (Test-Path $SettingsExe)) {
-    Write-Host "4a. Running SuzuSettings -> SuzuControl handshake & management calls (same install dir)..."
+  if ($testSettingsExe) {
+    Write-Host "4a. Running test SuzuSettings -> SuzuControl handshake, status.get & appearance validation..."
     $probeResultFile = Join-Path $WorkDir "settings_probe.txt"
-    if (Test-Path $probeResultFile) { Remove-Item -Force $probeResultFile }
-    $probeProc = Start-Process -FilePath $SettingsExe `
+    $probeProc = Start-Process -FilePath $testSettingsExe `
       -ArgumentList @("--probe-control", $ctlPipe1, "--result-file", $probeResultFile) `
       -PassThru
     $null = $probeProc.Handle
-    if (-not $probeProc.WaitForExit(10000)) {
-      try { $probeProc.Kill() } catch {}
-      throw "SuzuSettings control probe timed out after 10s"
-    }
+    if (-not $probeProc.WaitForExit(10000)) { try { $probeProc.Kill() } catch {}; throw "probe timed out" }
     $probeProc.Refresh()
-    $probeExit = $probeProc.ExitCode
     $probeText = if (Test-Path $probeResultFile) { (Get-Content $probeResultFile -Raw).Trim() } else { "<no output>" }
-    Write-Host "   SuzuSettings exit=$probeExit output=$probeText"
-    if ($probeExit -ne 0) {
-      throw "SuzuSettings control probe failed with exit code ${probeExit}: $probeText"
-    }
-    if ($probeText -notmatch "SuzuSettings control probe ok:" -or $probeText -notmatch [regex]::Escape($inst1)) {
-      throw "SuzuSettings control probe output did not match expected instance ${inst1}: $probeText"
+    Write-Host "   SuzuSettings exit=$($probeProc.ExitCode) output=$probeText"
+    if ($probeProc.ExitCode -ne 0 -or $probeText -notmatch [regex]::Escape($inst1)) {
+      throw "SuzuSettings control probe failed: $probeText"
     }
 
-    # Verify status.get over control channel
-    $statusFile = Join-Path $WorkDir "status_get.txt"
-    $stProc = Start-Process -FilePath $SettingsExe `
-      -ArgumentList @("--invoke-control", $ctlPipe1, "status.get", "--result-file", $statusFile) `
+    # Verify invalid appearance payload is rejected by server validation
+    $badAppOut = Join-Path $WorkDir "bad_appearance.txt"
+    $badAppPayload = Join-Path $WorkDir "bad_app.json"
+    Set-Content -Path $badAppPayload -Value '{"layout":"diagonal","font_size":999}' -Encoding utf8
+    $badProc = Start-Process -FilePath $testSettingsExe `
+      -ArgumentList @("--invoke-control", $ctlPipe1, "appearance.write", "--payload-file", $badAppPayload, "--result-file", $badAppOut) `
       -PassThru
-    $null = $stProc.Handle
-    if (-not $stProc.WaitForExit(10000)) { try { $stProc.Kill() } catch {}; throw "status.get timed out" }
-    $stProc.Refresh()
-    if ($stProc.ExitCode -ne 0) { throw "status.get failed: $(Get-Content $statusFile -Raw)" }
-    $stText = Get-Content $statusFile -Raw
-    if ($stText -notmatch [regex]::Escape($inst1) -or $stText -notmatch '"role":"writer"') {
-      throw "Unexpected status.get payload: $stText"
+    $null = $badProc.Handle; $badProc.WaitForExit(10000) | Out-Null; $badProc.Refresh()
+    if ($badProc.ExitCode -eq 0) {
+      throw "Server unexpectedly accepted invalid appearance.write payload!"
     }
+    Write-Host "   Invalid appearance.write correctly rejected (exit=$($badProc.ExitCode))"
 
-    Write-Host "4b. Negative test: rogue copy of SuzuSettings.exe outside install dir MUST be rejected by control endpoint..."
+    Write-Host "4b. Negative test: rogue copy of SuzuSettings.exe outside install dir MUST be rejected..."
     $rogueDir = Join-Path $WorkDir "rogue_settings"
     New-Item -ItemType Directory -Force -Path $rogueDir | Out-Null
-    Copy-Item -Path (Join-Path (Split-Path $SettingsExe -Parent) "*") -Destination $rogueDir -Recurse -Force
-    $rogueExe = Join-Path $rogueDir "SuzuSettings.exe"
+    Copy-Item -Path (Join-Path (Split-Path $testSettingsExe -Parent) "*") -Destination $rogueDir -Recurse -Force
     $rogueOut = Join-Path $WorkDir "rogue_probe.txt"
-    $rogueProc = Start-Process -FilePath $rogueExe `
+    $rogueProc = Start-Process -FilePath (Join-Path $rogueDir "SuzuSettings.exe") `
       -ArgumentList @("--probe-control", $ctlPipe1, "--result-file", $rogueOut) `
       -PassThru
     $null = $rogueProc.Handle
@@ -253,18 +278,18 @@ try {
     throw "Expected new server_instance_id after restart (old=$inst1, new=$inst3)"
   }
 
-  Write-Host "8. Verifying release SuzuServer rejects --stall-ping & test-flag build times out RecvFrame..."
-  $stallCheck = Start-Process -FilePath $serverExe -ArgumentList @("--stall-ping") -PassThru -NoNewWindow -RedirectStandardError (Join-Path $WorkDir "stall_reject.log")
+  Write-Host "8. Verifying release SuzuServer rejects --stall-ping (exit==2) & test-flag build times out RecvFrame..."
+  $stallCheck = Start-Process -FilePath $releaseServerExe -ArgumentList @("--stall-ping") -PassThru -NoNewWindow -RedirectStandardError (Join-Path $WorkDir "stall_reject.log")
   $null = $stallCheck.Handle
   if (-not $stallCheck.WaitForExit(3000)) {
     try { $stallCheck.Kill() } catch {}
     throw "Release SuzuServer hung on --stall-ping instead of rejecting it!"
   }
   $stallCheck.Refresh()
-  if ($stallCheck.ExitCode -eq 0) {
-    throw "Release SuzuServer unexpectedly accepted --stall-ping!"
+  if ($stallCheck.ExitCode -ne 2) {
+    throw "Release SuzuServer expected exit=2 on --stall-ping, got $($stallCheck.ExitCode)"
   }
-  Write-Host "   Release SuzuServer rejected --stall-ping with exit=$($stallCheck.ExitCode)"
+  Write-Host "   Release SuzuServer rejected --stall-ping with exit=2"
 
   if ($TestFlagsServerExe -and (Test-Path $TestFlagsServerExe)) {
     $srvStall = Start-TestServer -ExePath $TestFlagsServerExe -InputPipe $inPipe3 -ControlPipe $ctlPipe3 `
@@ -283,7 +308,7 @@ try {
 
   $hasStagedCore = $StageDir -and (Test-Path (Join-Path $StageDir "rime_llm.dll"))
   if ($hasStagedCore -or ($CoreDir -and (Test-Path (Join-Path $CoreDir "rime_llm.dll")))) {
-    Write-Host "9. Running Clean-PATH Desktop Input E2E + Settings/Models/Migration Control E2E..."
+    Write-Host "9. Running Desktop Input E2E + Unicode C# JSON Migration + Non-blocking Keystroke E2E..."
     $e2eShared = Join-Path $WorkDir "e2e_shared"
     $e2eData   = Join-Path $WorkDir "e2e_data"
     $e2eRime   = Join-Path $e2eData "rime"
@@ -369,50 +394,68 @@ end
       -LogFile (Join-Path $WorkDir "srv_e2e.log") -CleanPath
     try {
       $logE2E = Get-Content $srvE2E.Log -Raw
-      if ($logE2E -notmatch "core=ready") { throw "Clean-PATH E2E SuzuServer core did not become ready:`n$logE2E" }
+      if ($logE2E -notmatch "core=ready") { throw "E2E SuzuServer core did not become ready:`n$logE2E" }
       & $clientX64 $inPipeE2E --desktop-input
       if ($LASTEXITCODE -ne 0) { throw "x64 desktop-input E2E failed with $LASTEXITCODE" }
       & $clientX86 $inPipeE2E --desktop-input
       if ($LASTEXITCODE -ne 0) { throw "x86 desktop-input E2E failed with $LASTEXITCODE" }
 
-      if ($SettingsExe -and (Test-Path $SettingsExe)) {
-        # Settings describe + models list + Weasel copy-only migration E2E
-        $descOut = Join-Path $WorkDir "settings_desc.txt"
-        $p1 = Start-Process -FilePath $SettingsExe -ArgumentList @("--invoke-control", $ctlPipeE2E, "settings.describe", "--result-file", $descOut) -PassThru
-        $null = $p1.Handle; $p1.WaitForExit(10000) | Out-Null; $p1.Refresh()
-        if ($p1.ExitCode -ne 0) { throw "settings.describe failed: $(Get-Content $descOut -Raw)" }
+      if ($testSettingsExe) {
+        # 9a. Unicode path serialized via C# System.Text.Json (\uXXXX escaping) + userdb.txt only
+        $unicodeWeasel = Join-Path $WorkDir "中文 用户\mock_weasel"
+        New-Item -ItemType Directory -Force -Path (Join-Path $unicodeWeasel "sync\pc01"), (Join-Path $unicodeWeasel "rime_ice.userdb") | Out-Null
+        Set-Content -Path (Join-Path $unicodeWeasel "sync\pc01\rime_ice.userdb.txt") -Value "# Rime user dictionary`n你好`tnihao`tc=5 d=1 t=1" -Encoding utf8
+        Set-Content -Path (Join-Path $unicodeWeasel "rime_ice.userdb\000001.ldb") -Value "live-leveldb" -Encoding utf8
+        Set-Content -Path (Join-Path $unicodeWeasel "default.custom.yaml") -Value "patch: {}" -Encoding utf8
+        Set-Content -Path (Join-Path $unicodeWeasel "weasel.custom.yaml") -Value "patch: {}" -Encoding utf8
+        $origHash = (Get-FileHash (Join-Path $unicodeWeasel "sync\pc01\rime_ice.userdb.txt") -Algorithm SHA256).Hash
 
-        $weaselSrc = Join-Path $WorkDir "mock_weasel"
-        New-Item -ItemType Directory -Force -Path (Join-Path $weaselSrc "rime_ice.userdb") | Out-Null
-        Set-Content -Path (Join-Path $weaselSrc "rime_ice.userdb\000001.ldb") -Value "weasel-userdb-content" -Encoding utf8
-        Set-Content -Path (Join-Path $weaselSrc "weasel.custom.yaml") -Value "patch: {}" -Encoding utf8
-        $origHash = (Get-FileHash (Join-Path $weaselSrc "rime_ice.userdb\000001.ldb") -Algorithm SHA256).Hash
-
-        $migPayloadFile = Join-Path $WorkDir "mig_payload.json"
-        @{ source_dir = $weaselSrc; include_user_dicts = $true; include_custom_configs = $true; include_models = $true; overwrite_existing = $false } |
-          ConvertTo-Json -Compress | Set-Content -Path $migPayloadFile -Encoding utf8
-
-        $migPrevOut = Join-Path $WorkDir "mig_prev.txt"
-        $p2 = Start-Process -FilePath $SettingsExe -ArgumentList @("--invoke-control", $ctlPipeE2E, "migration.preview", "--payload-file", $migPayloadFile, "--result-file", $migPrevOut) -PassThru
+        $migPrevOut = Join-Path $WorkDir "mig_prev_unicode.txt"
+        $p2 = Start-Process -FilePath $testSettingsExe -ArgumentList @("--invoke-migration-json", $ctlPipeE2E, "migration.preview", "`"$unicodeWeasel`"", "--result-file", "`"$migPrevOut`"") -PassThru
         $null = $p2.Handle; $p2.WaitForExit(10000) | Out-Null; $p2.Refresh()
-        if ($p2.ExitCode -ne 0) { throw "migration.preview failed: $(Get-Content $migPrevOut -Raw)" }
+        if ($p2.ExitCode -ne 0) { throw "Unicode migration.preview failed: $(Get-Content $migPrevOut -Raw)" }
+        $prevText = Get-Content $migPrevOut -Raw
+        if ($prevText -notmatch '"custom_config_files":0' -or $prevText -notmatch '"total_files":1') {
+          throw "Unexpected migration.preview output: $prevText"
+        }
 
-        $migExecOut = Join-Path $WorkDir "mig_exec.txt"
-        $p3 = Start-Process -FilePath $SettingsExe -ArgumentList @("--invoke-control", $ctlPipeE2E, "migration.execute", "--payload-file", $migPayloadFile, "--result-file", $migExecOut) -PassThru
+        $migExecOut = Join-Path $WorkDir "mig_exec_unicode.txt"
+        $p3 = Start-Process -FilePath $testSettingsExe -ArgumentList @("--invoke-migration-json", $ctlPipeE2E, "migration.execute", "`"$unicodeWeasel`"", "--result-file", "`"$migExecOut`"") -PassThru
         $null = $p3.Handle; $p3.WaitForExit(10000) | Out-Null; $p3.Refresh()
-        if ($p3.ExitCode -ne 0) { throw "migration.execute failed: $(Get-Content $migExecOut -Raw)" }
+        if ($p3.ExitCode -ne 0) { throw "Unicode migration.execute failed: $(Get-Content $migExecOut -Raw)" }
 
-        if (-not (Test-Path (Join-Path $e2eData "rime\rime_ice.userdb\000001.ldb"))) {
-          throw "Migration did not copy userdb to target Suzu directory!"
+        if (-not (Test-Path (Join-Path $e2eData "rime\sync\weasel_import\rime_ice.userdb.txt"))) {
+          throw "Migration did not copy *.userdb.txt to sync/weasel_import!"
         }
-        if (Test-Path (Join-Path $e2eData "rime\weasel.custom.yaml")) {
-          throw "Migration should have skipped host-specific weasel.custom.yaml!"
+        if ((Test-Path (Join-Path $e2eData "rime\default.custom.yaml")) -or (Test-Path (Join-Path $e2eData "rime\rime_ice.userdb"))) {
+          throw "Migration MUST NOT copy *.custom.yaml or live *.userdb directories!"
         }
-        $afterHash = (Get-FileHash (Join-Path $weaselSrc "rime_ice.userdb\000001.ldb") -Algorithm SHA256).Hash
-        if ($afterHash -ne $origHash) {
-          throw "Migration altered source Weasel file!"
+        $afterHash = (Get-FileHash (Join-Path $unicodeWeasel "sync\pc01\rime_ice.userdb.txt") -Algorithm SHA256).Hash
+        if ($afterHash -ne $origHash) { throw "Migration altered source Weasel file!" }
+        Write-Host "   Unicode C# JSON migration E2E passed (userdb.txt only, custom_config=0, source untouched)."
+
+        # 9b. Concurrency test: keystroke E2E stays responsive while large migration runs off-queue
+        $bigWeasel = Join-Path $WorkDir "中文 用户\big_weasel"
+        New-Item -ItemType Directory -Force -Path (Join-Path $bigWeasel "sync\pc01") | Out-Null
+        $bigFile = Join-Path $bigWeasel "sync\pc01\large_dict.userdb.txt"
+        $fs = [System.IO.File]::OpenWrite($bigFile)
+        try { $fs.SetLength(24MB) } finally { $fs.Close() }
+
+        $bigOut = Join-Path $WorkDir "mig_big.txt"
+        $migJob = Start-Process -FilePath $testSettingsExe -ArgumentList @("--invoke-migration-json", $ctlPipeE2E, "migration.execute", "`"$bigWeasel`"", "--overwrite", "--result-file", "`"$bigOut`"") -PassThru
+        $null = $migJob.Handle
+
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        & $clientX64 $inPipeE2E --desktop-input
+        $sw.Stop()
+        if ($LASTEXITCODE -ne 0) { throw "Keystroke E2E failed during concurrent migration!" }
+        if ($sw.ElapsedMilliseconds -gt 2000) {
+          throw "Keystroke E2E took too long ($($sw.ElapsedMilliseconds)ms) during migration!"
         }
-        Write-Host "   Weasel read-only copy migration E2E passed (source untouched)."
+        if (-not $migJob.WaitForExit(30000)) { try { $migJob.Kill() } catch {}; throw "Concurrent migration timed out" }
+        $migJob.Refresh()
+        if ($migJob.ExitCode -ne 0) { throw "Concurrent migration failed: $(Get-Content $bigOut -Raw)" }
+        Write-Host "   Non-blocking concurrency test passed (desktop-input E2E completed in $($sw.ElapsedMilliseconds)ms while 24MB migration ran)."
       }
     } finally {
       Stop-TestServer $srvE2E

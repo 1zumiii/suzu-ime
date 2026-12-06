@@ -5,15 +5,18 @@
 ## 边界与约定
 
 - 仅消费分架构已构建产物（先由 `stage_artifacts.ps1` 汇集到 `tmp/stage-win`），不在 x86 工程中寻找 x64 核心。
-- 编译 MSI 不触发安装，也不修改系统注册表或输入法配置；使用 `verify_msi.ps1` 只读核对 MSI 文件表。
+- 编译 MSI 不触发安装，也不修改系统注册表或输入法配置；使用 `verify_msi.ps1` 只读核对 MSI File/CustomAction/Registry 表。
+- 安装时通过 `regsvr32.exe` 调用 `x64\SuzuTIP.dll` 与 `x86\SuzuTIP.dll` 的 `DllRegisterServer` 注册 COM CLSID、TSF Profile（`bEnabledByDefault = FALSE`，只注册不自动启用，不修改用户默认输入法）与完整 TSF Category。
+- **运行库随包策略**：`SuzuSettings.exe` 采用 `.NET 8 + WinAppSDK` 双自包含发布；`rime_llm.dll` / `rime.dll` 所需的 x64 VC++ CRT DLL（`vcruntime140*.dll`、`msvcp140*.dll` 等）由安装器随包放置在 `INSTALLFOLDER` 同目录。应用本地 CRT 不随 Windows Update 自动打补丁，后续安全更新随 Suzu 新版安装包一起分发。
 
 ## 构建与核对
 
 ```powershell
+dotnet publish windows/SuzuSettings/SuzuSettings.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -o tmp/build-settings-x64
 powershell -NoProfile -ExecutionPolicy Bypass -File windows/Installer/stage_artifacts.ps1 `
   -X64BuildDir tmp/build-win-x64 -X86BuildDir tmp/build-win-x86 `
-  -SettingsOutDir tmp/build-settings-x64 -StageDir tmp/stage-win
-dotnet build windows/Installer/SuzuInstaller.wixproj -c Release -p:SuzuStageDir=$PWD\tmp\stage-win
+  -SettingsOutDir tmp/build-settings-x64 -CoreDir tmp/build-core-real-x64 -StageDir tmp/stage-win
+dotnet build windows/Installer/SuzuInstaller.wixproj -c Release -p:SuzuStageDir=$PWD\tmp\stage-win -o tmp/build-installer
 powershell -NoProfile -ExecutionPolicy Bypass -File windows/Installer/verify_msi.ps1 `
-  -MsiPath windows/Installer/bin/x64/Release/SuzuSetup-x64.msi
+  -MsiPath tmp/build-installer/SuzuSetup-x64.msi -RequireCoreDlls
 ```

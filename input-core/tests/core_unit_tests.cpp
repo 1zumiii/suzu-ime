@@ -700,7 +700,7 @@ int run_all_tests(const fs::path & root) {
         CHECK(list_json.find("\"active\":true") != std::string::npos);
     }
 
-    // 小狼毫迁移预览、只读复制、去重跳过与源目录无改动
+    // 小狼毫迁移预览：只迁移 *.userdb.txt 快照到 sync/weasel_import，跳过 *.custom.yaml 和活的 *.userdb
     {
         g_case = "migration_manager";
         fs::path d = fresh_dir("migrate");
@@ -709,16 +709,19 @@ int run_all_tests(const fs::path & root) {
         fs::path dst_models = d / "suzu_models";
         fs::path stage = d / "staging";
         fs::create_directories(src / "rime_ice.userdb");
-        fs::create_directories(dst_user);
+        fs::create_directories(src / "sync" / "pc01");
+        fs::create_directories(dst_user / "sync" / "weasel_import");
         fs::create_directories(dst_models);
         fs::create_directories(stage);
 
         {
-            std::ofstream(src / "rime_ice.userdb" / "000001.ldb", std::ios::binary) << "userdb-data";
+            std::ofstream(src / "rime_ice.userdb" / "000001.ldb", std::ios::binary) << "live-leveldb";
+            std::ofstream(src / "sync" / "pc01" / "rime_ice.userdb.txt", std::ios::binary) << "# Rime user dictionary\n你好\tnihao\tc=5 d=1 t=1\n";
+            std::ofstream(src / "sync" / "pc01" / "extra.userdb.txt", std::ios::binary) << "# Rime user dictionary\n世界\tshijie\tc=2 d=1 t=1\n";
             std::ofstream(src / "default.custom.yaml", std::ios::binary) << "patch:\n  menu/page_size: 7\n";
             std::ofstream(src / "weasel.custom.yaml", std::ios::binary) << "patch:\n  style/font_point: 14\n";
-            std::ofstream(src / "extra.gguf", std::ios::binary) << "gguf-bytes";
-            std::ofstream(dst_user / "default.custom.yaml", std::ios::binary) << "existing-suzu-config";
+            // 目标同步目录已存在同名快照用于测去重跳过
+            std::ofstream(dst_user / "sync" / "weasel_import" / "extra.userdb.txt", std::ios::binary) << "existing-snapshot";
         }
 
         std::string preview;
@@ -726,29 +729,31 @@ int run_all_tests(const fs::path & root) {
                      src.u8string(), dst_user.u8string(), dst_models.u8string(), &preview),
                  SUZU_OK);
         CHECK(preview.find("\"source_readonly\":true") != std::string::npos);
-        CHECK(preview.find("\"total_files\":3") != std::string::npos);
-        CHECK(preview.find("\"skipped_host_configs\":1") != std::string::npos);
+        CHECK(preview.find("\"total_files\":2") != std::string::npos);
+        CHECK(preview.find("\"custom_config_files\":0") != std::string::npos);
+        CHECK(preview.find("\"live_userdb_dirs\":1") != std::string::npos);
         CHECK(preview.find("\"conflict_files\":1") != std::string::npos);
 
         std::string res;
         CHECK_EQ(suzu::input::migration::execute_json(
                      src.u8string(), dst_user.u8string(), dst_models.u8string(), stage.u8string(),
-                     "{\"include_user_dicts\":true,\"include_custom_configs\":true,\"include_models\":true,\"overwrite_existing\":false}",
+                     "{\"overwrite_existing\":false}",
                      &res),
                  SUZU_OK);
-        CHECK(res.find("\"copied_files\":2") != std::string::npos);
+        CHECK(res.find("\"copied_files\":1") != std::string::npos);
         CHECK(res.find("\"skipped_files\":1") != std::string::npos);
+        CHECK(res.find("\"custom_config_files\":0") != std::string::npos);
         CHECK(res.find("\"source_untouched\":true") != std::string::npos);
 
-        CHECK(fs::is_regular_file(dst_user / "rime_ice.userdb" / "000001.ldb"));
-        CHECK(fs::is_regular_file(dst_models / "extra.gguf"));
+        CHECK(fs::is_regular_file(dst_user / "sync" / "weasel_import" / "rime_ice.userdb.txt"));
+        CHECK(!fs::exists(dst_user / "rime_ice.userdb"));
+        CHECK(!fs::exists(dst_user / "default.custom.yaml"));
         CHECK(!fs::exists(dst_user / "weasel.custom.yaml"));
+        CHECK(fs::is_regular_file(src / "sync" / "pc01" / "rime_ice.userdb.txt"));
         CHECK(fs::is_regular_file(src / "rime_ice.userdb" / "000001.ldb"));
-        CHECK(fs::is_regular_file(src / "weasel.custom.yaml"));
-        CHECK(fs::is_regular_file(src / "extra.gguf"));
         std::string kept;
-        { std::ifstream in(dst_user / "default.custom.yaml"); std::getline(in, kept); }
-        CHECK_EQ(kept, std::string("existing-suzu-config"));
+        { std::ifstream in(dst_user / "sync" / "weasel_import" / "extra.userdb.txt"); std::getline(in, kept); }
+        CHECK_EQ(kept, std::string("existing-snapshot"));
     }
 
     std::printf("%d checks, %d failed\n", g_checks, g_failed);

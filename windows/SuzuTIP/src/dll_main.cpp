@@ -2,8 +2,10 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <msctf.h>
 
 #include <atomic>
+#include <cstring>
 #include <new>
 
 #include <suzu/win/transport/pipe_client.h>
@@ -16,6 +18,147 @@ namespace suzu::win::tip {
 namespace {
 
 std::atomic<long> g_dll_ref_count{0};
+HINSTANCE g_dll_instance = nullptr;
+
+// Explicit TSF category & CLSID constants so SuzuTIP.dll needs no extra import
+// libs (keeping its dependency boundary strictly to system DLLs).
+constexpr wchar_t kClsidStr[] = L"{8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D01}";
+constexpr wchar_t kClsidRegPath[] =
+    L"Software\\Classes\\CLSID\\{8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D01}";
+constexpr wchar_t kInprocRegPath[] =
+    L"Software\\Classes\\CLSID\\{8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D01}\\InprocServer32";
+constexpr wchar_t kProfileDesc[] = L"Suzu 输入法";
+
+constexpr GUID kCatKeyboard = {
+    0x34745c63, 0xb2f0, 0x4784, {0x8b, 0x67, 0x5e, 0x12, 0xc8, 0x70, 0x1a, 0x31}};
+constexpr GUID kCatDisplayAttr = {
+    0x046b8c80, 0x1647, 0x40f7, {0x9b, 0x21, 0xb9, 0x3b, 0x81, 0xa4, 0xe4, 0x29}};
+constexpr GUID kCatSecureMode = {
+    0x49d2f9ce, 0x1f5e, 0x11d7, {0xa6, 0xd3, 0x00, 0x06, 0x5b, 0x84, 0x43, 0x5c}};
+constexpr GUID kCatUiElementEnabled = {
+    0x49d2f9cf, 0x1f5e, 0x11d7, {0xa6, 0xd3, 0x00, 0x06, 0x5b, 0x84, 0x43, 0x5c}};
+constexpr GUID kCatInputModeCompartment = {
+    0xccf05dd7, 0x4a87, 0x11d7, {0xa6, 0xe2, 0x00, 0x06, 0x5b, 0x84, 0x43, 0x5c}};
+constexpr GUID kCatComless = {
+    0x364215d9, 0x75bc, 0x11d7, {0xa6, 0xef, 0x00, 0x06, 0x5b, 0x84, 0x43, 0x5c}};
+constexpr GUID kCatImmersiveSupport = {
+    0x13a016df, 0x560b, 0x46cd, {0x94, 0x7a, 0x4c, 0x3a, 0xf1, 0xe0, 0xe3, 0x5d}};
+constexpr GUID kCatSystraySupport = {
+    0x25504fb4, 0x7bab, 0x4bc1, {0x9c, 0x69, 0xcf, 0x81, 0x89, 0x0f, 0x0e, 0xf5}};
+
+constexpr GUID kCategories[] = {
+    kCatKeyboard,
+    kCatDisplayAttr,
+    kCatSecureMode,
+    kCatUiElementEnabled,
+    kCatInputModeCompartment,
+    kCatComless,
+    kCatImmersiveSupport,
+    kCatSystraySupport,
+};
+
+HRESULT RegisterComServer(const wchar_t* dll_path) {
+  HKEY key = nullptr;
+  LONG rc = RegCreateKeyExW(HKEY_LOCAL_MACHINE, kClsidRegPath, 0, nullptr,
+                            REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &key,
+                            nullptr);
+  if (rc != ERROR_SUCCESS) return HRESULT_FROM_WIN32(rc);
+  const wchar_t desc[] = L"Suzu Text Service";
+  rc = RegSetValueExW(key, nullptr, 0, REG_SZ,
+                      reinterpret_cast<const BYTE*>(desc),
+                      static_cast<DWORD>(sizeof(desc)));
+  RegCloseKey(key);
+  if (rc != ERROR_SUCCESS) return HRESULT_FROM_WIN32(rc);
+
+  rc = RegCreateKeyExW(HKEY_LOCAL_MACHINE, kInprocRegPath, 0, nullptr,
+                       REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &key,
+                       nullptr);
+  if (rc != ERROR_SUCCESS) return HRESULT_FROM_WIN32(rc);
+  const DWORD path_bytes =
+      static_cast<DWORD>((wcslen(dll_path) + 1) * sizeof(wchar_t));
+  rc = RegSetValueExW(key, nullptr, 0, REG_SZ,
+                      reinterpret_cast<const BYTE*>(dll_path), path_bytes);
+  if (rc == ERROR_SUCCESS) {
+    const wchar_t model[] = L"Apartment";
+    rc = RegSetValueExW(key, L"ThreadingModel", 0, REG_SZ,
+                        reinterpret_cast<const BYTE*>(model),
+                        static_cast<DWORD>(sizeof(model)));
+  }
+  RegCloseKey(key);
+  return rc == ERROR_SUCCESS ? S_OK : HRESULT_FROM_WIN32(rc);
+}
+
+void UnregisterComServer() {
+  RegDeleteTreeW(HKEY_LOCAL_MACHINE, kClsidRegPath);
+}
+
+HRESULT RegisterTsfProfileAndCategories(const wchar_t* dll_path) {
+  ITfInputProcessorProfileMgr* profile_mgr = nullptr;
+  HRESULT hr = CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr,
+                                CLSCTX_INPROC_SERVER,
+                                IID_ITfInputProcessorProfileMgr,
+                                reinterpret_cast<void**>(&profile_mgr));
+  if (FAILED(hr) || profile_mgr == nullptr) return hr;
+
+  // Register ONLY (bEnabledByDefault = FALSE): never auto-enable or alter the
+  // user's default input method.
+  hr = profile_mgr->RegisterProfile(
+      kClsidSuzuTextService,
+      0x0804,  // zh-CN
+      kGuidSuzuProfile,
+      kProfileDesc,
+      static_cast<ULONG>(wcslen(kProfileDesc)),
+      dll_path,
+      static_cast<ULONG>(wcslen(dll_path)),
+      0,
+      nullptr,
+      0,
+      FALSE,  // bEnabledByDefault
+      0);
+  profile_mgr->Release();
+  if (FAILED(hr)) return hr;
+
+  ITfCategoryMgr* cat_mgr = nullptr;
+  hr = CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
+                        IID_ITfCategoryMgr, reinterpret_cast<void**>(&cat_mgr));
+  if (FAILED(hr) || cat_mgr == nullptr) return hr;
+
+  for (const GUID& cat : kCategories) {
+    const HRESULT chr = cat_mgr->RegisterCategory(kClsidSuzuTextService, cat,
+                                                  kClsidSuzuTextService);
+    if (FAILED(chr)) {
+      cat_mgr->Release();
+      return chr;
+    }
+  }
+  cat_mgr->Release();
+  return S_OK;
+}
+
+void UnregisterTsfProfileAndCategories() {
+  ITfCategoryMgr* cat_mgr = nullptr;
+  if (SUCCEEDED(CoCreateInstance(CLSID_TF_CategoryMgr, nullptr,
+                                 CLSCTX_INPROC_SERVER, IID_ITfCategoryMgr,
+                                 reinterpret_cast<void**>(&cat_mgr))) &&
+      cat_mgr != nullptr) {
+    for (const GUID& cat : kCategories) {
+      cat_mgr->UnregisterCategory(kClsidSuzuTextService, cat,
+                                  kClsidSuzuTextService);
+    }
+    cat_mgr->Release();
+  }
+
+  ITfInputProcessorProfileMgr* profile_mgr = nullptr;
+  if (SUCCEEDED(CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr,
+                                 CLSCTX_INPROC_SERVER,
+                                 IID_ITfInputProcessorProfileMgr,
+                                 reinterpret_cast<void**>(&profile_mgr))) &&
+      profile_mgr != nullptr) {
+    profile_mgr->UnregisterProfile(kClsidSuzuTextService, 0x0804,
+                                   kGuidSuzuProfile, 0);
+    profile_mgr->Release();
+  }
+}
 
 class ClassFactory final : public IClassFactory {
  public:
@@ -96,6 +239,7 @@ long DllRefCount() noexcept {
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID /*reserved*/) {
   if (reason == DLL_PROCESS_ATTACH) {
+    suzu::win::tip::g_dll_instance = instance;
     DisableThreadLibraryCalls(instance);
   }
   return TRUE;
@@ -122,7 +266,35 @@ STDAPI DllCanUnloadNow(void) {
   return suzu::win::tip::DllRefCount() == 0 ? S_OK : S_FALSE;
 }
 
-// Skeleton stage intentionally does not touch registry or TSF profiles.
-STDAPI DllRegisterServer(void) { return E_NOTIMPL; }
+STDAPI DllRegisterServer(void) {
+  (void)suzu::win::tip::kClsidStr;
+  wchar_t dll_path[MAX_PATH * 4]{};
+  const DWORD n = GetModuleFileNameW(suzu::win::tip::g_dll_instance, dll_path,
+                                     static_cast<DWORD>(std::size(dll_path)));
+  if (n == 0 || n >= std::size(dll_path)) {
+    return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+  }
 
-STDAPI DllUnregisterServer(void) { return E_NOTIMPL; }
+  HRESULT hr = suzu::win::tip::RegisterComServer(dll_path);
+  if (FAILED(hr)) return hr;
+
+  const HRESULT co_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  hr = suzu::win::tip::RegisterTsfProfileAndCategories(dll_path);
+  if (SUCCEEDED(co_hr)) {
+    CoUninitialize();
+  }
+  if (FAILED(hr)) {
+    suzu::win::tip::UnregisterComServer();
+  }
+  return hr;
+}
+
+STDAPI DllUnregisterServer(void) {
+  const HRESULT co_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  suzu::win::tip::UnregisterTsfProfileAndCategories();
+  if (SUCCEEDED(co_hr)) {
+    CoUninitialize();
+  }
+  suzu::win::tip::UnregisterComServer();
+  return S_OK;
+}

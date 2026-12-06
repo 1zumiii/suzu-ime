@@ -30,35 +30,15 @@
       </Files>
     </ComponentGroup>
 
-    <!-- Register x64 COM server + TSF profile descriptor with Enable=0 (register only; never auto-enable or alter default IME). -->
     <ComponentGroup Id="TipX64Components" Directory="X64TIPFOLDER">
       <Component Id="CmpSuzuTipX64" Guid="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D12" Bitness="always64">
         <File Id="FileSuzuTipX64" Source="$(var.SuzuStageDir)\x64\SuzuTIP.dll" KeyPath="yes" />
-        <RegistryKey Root="HKLM" Key="Software\Classes\CLSID\{8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D01}">
-          <RegistryValue Type="string" Value="Suzu Text Service" />
-          <RegistryKey Key="InprocServer32">
-            <RegistryValue Type="string" Value="[#FileSuzuTipX64]" />
-            <RegistryValue Name="ThreadingModel" Type="string" Value="Apartment" />
-          </RegistryKey>
-        </RegistryKey>
-        <RegistryKey Root="HKLM" Key="Software\Microsoft\CTF\TIP\{8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D01}\LanguageProfile\0x00000804\{8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D02}">
-          <RegistryValue Name="Description" Type="string" Value="Suzu 输入法" />
-          <RegistryValue Name="Enable" Type="integer" Value="0" />
-        </RegistryKey>
       </Component>
     </ComponentGroup>
 
-    <!-- Register 32-bit WOW6432Node COM server for x86 host apps. -->
     <ComponentGroup Id="TipX86Components" Directory="X86TIPFOLDER">
       <Component Id="CmpSuzuTipX86" Guid="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D13" Bitness="always64">
         <File Id="FileSuzuTipX86" Source="$(var.SuzuStageDir)\x86\SuzuTIP.dll" KeyPath="yes" />
-        <RegistryKey Root="HKLM" Key="Software\Classes\WOW6432Node\CLSID\{8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D01}">
-          <RegistryValue Type="string" Value="Suzu Text Service" />
-          <RegistryKey Key="InprocServer32">
-            <RegistryValue Type="string" Value="[#FileSuzuTipX86]" />
-            <RegistryValue Name="ThreadingModel" Type="string" Value="Apartment" />
-          </RegistryKey>
-        </RegistryKey>
       </Component>
     </ComponentGroup>
 
@@ -69,6 +49,45 @@
     <ComponentGroup Id="ShareComponents" Directory="SHAREFOLDER">
       <Files Include="$(var.SuzuStageDir)\share\**" />
     </ComponentGroup>
+
+    <!-- Invoke DllRegisterServer/DllUnregisterServer via regsvr32 so both COM
+         CLSID and full TSF Profile (bEnabledByDefault=FALSE) + Categories are
+         registered cleanly without auto-enabling or altering default IME. -->
+    <CustomAction
+        Id="RegisterTipX64"
+        Directory="INSTALLFOLDER"
+        ExeCommand="&quot;[System64Folder]regsvr32.exe&quot; /s &quot;[#FileSuzuTipX64]&quot;"
+        Execute="deferred"
+        Impersonate="no"
+        Return="check" />
+    <CustomAction
+        Id="RegisterTipX86"
+        Directory="INSTALLFOLDER"
+        ExeCommand="&quot;[SystemFolder]regsvr32.exe&quot; /s &quot;[#FileSuzuTipX86]&quot;"
+        Execute="deferred"
+        Impersonate="no"
+        Return="check" />
+    <CustomAction
+        Id="UnregisterTipX64"
+        Directory="INSTALLFOLDER"
+        ExeCommand="&quot;[System64Folder]regsvr32.exe&quot; /u /s &quot;[#FileSuzuTipX64]&quot;"
+        Execute="deferred"
+        Impersonate="no"
+        Return="ignore" />
+    <CustomAction
+        Id="UnregisterTipX86"
+        Directory="INSTALLFOLDER"
+        ExeCommand="&quot;[SystemFolder]regsvr32.exe&quot; /u /s &quot;[#FileSuzuTipX86]&quot;"
+        Execute="deferred"
+        Impersonate="no"
+        Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="RegisterTipX64" After="InstallFiles" Condition="NOT Installed" />
+      <Custom Action="RegisterTipX86" After="RegisterTipX64" Condition="NOT Installed" />
+      <Custom Action="UnregisterTipX86" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
+      <Custom Action="UnregisterTipX64" After="UnregisterTipX86" Condition="REMOVE=&quot;ALL&quot;" />
+    </InstallExecuteSequence>
 
     <Feature Id="MainFeature" Title="Suzu Input Method" Level="1">
       <ComponentGroupRef Id="CoreComponents" />
