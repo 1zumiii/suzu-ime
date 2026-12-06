@@ -1,4 +1,7 @@
+using System.Runtime.InteropServices;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.Windows.AppLifecycle;
 using SuzuSettings.Services;
 using SuzuSettings.ViewModels;
 using WinRT.Interop;
@@ -25,7 +28,31 @@ public partial class App : Application
 
         _window = window;
         _window.Activate();
+
+        // 用户再次点托盘或开始菜单时，后启动的实例会把激活转到这里（见 Program）。
+        AppInstance.GetCurrent().Activated += OnRedirectedActivation;
     }
+
+    private void OnRedirectedActivation(object? sender, AppActivationArguments e)
+    {
+        // Activated 在后台线程触发，回到界面线程再动窗口。
+        _window?.DispatcherQueue.TryEnqueue(BringToFront);
+    }
+
+    private void BringToFront()
+    {
+        if (_window == null) return;
+        IntPtr hwnd = WindowNative.GetWindowHandle(_window);
+        if (_window.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } p)
+        {
+            p.Restore();
+        }
+        _window.Activate();
+        SetForegroundWindow(hwnd);
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
 
     private static ShellViewModel CreateShell(IPickerService pickers)
     {

@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SuzuSettings.Models;
@@ -56,7 +55,12 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     [ObservableProperty]
     private string _theme = "system";
 
-    public ObservableCollection<PreviewCandidate> PreviewCandidates { get; } = new();
+    /// <summary>
+    /// 预览候选。每次整体替换成新列表，不在原集合上 Clear/Add：拖动字号滑块时
+    /// 会连续重建，逐条增删的集合通知曾让 ItemsRepeater 越界崩溃（E_BOUNDS）。
+    /// </summary>
+    [ObservableProperty]
+    private IReadOnlyList<PreviewCandidate> _previewCandidates = Array.Empty<PreviewCandidate>();
 
     public bool IsVerticalLayout => Layout == "vertical";
 
@@ -159,11 +163,11 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
 
         double fontSize = FontSize;
         int count = EffectivePageSize;
-        PreviewCandidates.Clear();
+        var list = new List<PreviewCandidate>(count);
         for (int i = 0; i < count && i < PreviewWords.Length; i++)
         {
             string comment = ShowComment ? PreviewComments[i] : "";
-            PreviewCandidates.Add(new PreviewCandidate(
+            list.Add(new PreviewCandidate(
                 IndexText: $"{i + 1}.",
                 Word: PreviewWords[i],
                 Comment: comment,
@@ -172,5 +176,6 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
                 WordFontSize: fontSize,
                 CommentFontSize: Math.Max(10, fontSize - 4)));
         }
+        PreviewCandidates = list;
     }
 }

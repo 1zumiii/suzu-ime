@@ -18,9 +18,13 @@
                     BorderThickness="1">
                     <StackPanel Spacing="6">
                         <TextBlock Text="ni hao shi jie" FontSize="13" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                        <ItemsRepeater
-                            ItemsSource="{x:Bind ViewModel.PreviewCandidates, Mode=OneWay}"
-                            Layout="{x:Bind ui:UiConverters.PreviewLayout(ViewModel.IsVerticalLayout), Mode=OneWay}">
+                        <ItemsRepeater ItemsSource="{x:Bind ViewModel.PreviewCandidates, Mode=OneWay}">
+                            <!-- 每个页面自己的布局对象；不同页面共用一个静态布局实例会互相干扰。 -->
+                            <ItemsRepeater.Layout>
+                                <StackLayout
+                                    Orientation="{x:Bind ui:UiConverters.PreviewOrientation(ViewModel.IsVerticalLayout), Mode=OneWay}"
+                                    Spacing="{x:Bind ViewModel.PreviewSpacing, Mode=OneWay}" />
+                            </ItemsRepeater.Layout>
                             <ItemsRepeater.ItemTemplate>
                                 <DataTemplate x:DataType="vm:PreviewCandidate">
                                     <StackPanel Orientation="Horizontal" Spacing="4">

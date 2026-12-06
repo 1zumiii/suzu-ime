@@ -1,5 +1,7 @@
+using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.Windows.AppLifecycle;
 
 namespace SuzuSettings;
 
@@ -108,6 +110,10 @@ public static class Program
 #endif
 
         WinRT.ComWrappersSupport.InitializeComWrappers();
+        if (RedirectToExistingInstance())
+        {
+            return 0;
+        }
         Application.Start(_ =>
         {
             var context = new DispatcherQueueSynchronizationContext(
@@ -117,6 +123,28 @@ public static class Program
         });
         return 0;
     }
+
+    // 同一用户只开一个设置窗口：后启动的实例把激活转给已有实例后退出，
+    // 已有实例在 App.OnRedirectedActivation 里把窗口提到前台。
+    private const string SingleInstanceKey = "SuzuSettings.Main";
+
+    private static bool RedirectToExistingInstance()
+    {
+        AppInstance main = AppInstance.FindOrRegisterForKey(SingleInstanceKey);
+        if (main.IsCurrent)
+        {
+            return false;
+        }
+        // 让已有实例有权把自己切到前台（本进程刚由用户点击启动，持有前台权限）。
+        AllowSetForegroundWindow(main.ProcessId);
+        AppActivationArguments args = AppInstance.GetCurrent().GetActivatedEventArgs();
+        // 在线程池上等待，避免在 STA 主线程上同步等 WinRT 异步操作卡死。
+        Task.Run(() => main.RedirectActivationToAsync(args).AsTask()).Wait();
+        return true;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(uint processId);
 
 #if SUZU_SETTINGS_TEST_CLI
     private static string? FindArgValue(string[] args, string flag)
