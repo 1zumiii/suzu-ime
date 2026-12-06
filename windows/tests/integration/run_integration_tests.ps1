@@ -436,27 +436,44 @@ end
         if ($afterHash -ne $origHash) { throw "Migration altered source Weasel file!" }
         Write-Host "   Unicode C# JSON multi-machine migration E2E passed (userdb.txt only, custom_config=0, source untouched)."
 
-        # Wait for Rime's background sync_user_data maintenance window triggered by 9a to finish
-        # before starting 9b, avoiding false cands=0 failures during maintenance.
-        $statusPollOut = Join-Path $WorkDir "status_poll.txt"
-        $pollSw = [System.Diagnostics.Stopwatch]::StartNew()
-        while ($pollSw.ElapsedMilliseconds -lt 5000) {
-          $sp = Start-Process -FilePath $testSettingsExe -ArgumentList @("--invoke-control", $ctlPipeE2E, "status.get", "--result-file", "`"$statusPollOut`"") -PassThru
-          $null = $sp.Handle; $sp.WaitForExit(5000) | Out-Null; $sp.Refresh()
-          if ($sp.ExitCode -eq 0 -and (Test-Path $statusPollOut)) {
-            $stRaw = Get-Content $statusPollOut -Raw
-            if ($stRaw -match '"deploy_state":0') { break }
+        # migration.execute triggers sync_user_data, which puts Rime into maintenance (no
+        # candidates) without changing deploy_state. Wait until status.get reports
+        # maintenance=false, or fail.
+        function Wait-RimeMaintenanceDone([string]$Label) {
+          $statusPollOut = Join-Path $WorkDir "status_poll.txt"
+          $pollSw = [System.Diagnostics.Stopwatch]::StartNew()
+          $sawMaintenance = $false
+          $lastStatus = ""
+          while ($pollSw.ElapsedMilliseconds -lt 15000) {
+            Remove-Item $statusPollOut -ErrorAction SilentlyContinue
+            $sp = Start-Process -FilePath $testSettingsExe -ArgumentList @("--invoke-control", $ctlPipeE2E, "status.get", "--result-file", "`"$statusPollOut`"") -PassThru
+            $null = $sp.Handle; $sp.WaitForExit(5000) | Out-Null; $sp.Refresh()
+            if ($sp.ExitCode -eq 0 -and (Test-Path $statusPollOut)) {
+              $lastStatus = Get-Content $statusPollOut -Raw
+              if ($lastStatus -notmatch '"maintenance":(true|false)') {
+                throw "status.get does not report maintenance: $lastStatus"
+              }
+              if ($lastStatus -match '"maintenance":true') {
+                $sawMaintenance = $true
+              } elseif ($lastStatus -match '"deploy_state":0') {
+                Write-Host "   $Label maintenance finished after $($pollSw.ElapsedMilliseconds)ms (observed maintenance=$sawMaintenance)."
+                return
+              }
+            }
+            Start-Sleep -Milliseconds 50
           }
-          Start-Sleep -Milliseconds 100
+          throw "$Label maintenance did not finish within 15s: $lastStatus"
         }
-        Start-Sleep -Milliseconds 600
+        Wait-RimeMaintenanceDone "Post-9a"
 
         # 9b. Concurrency test: keystroke E2E stays responsive while large migration runs off-queue
         $bigWeasel = Join-Path $WorkDir "中文 用户\big_weasel"
         New-Item -ItemType Directory -Force -Path (Join-Path $bigWeasel "sync\pc01") | Out-Null
         $bigFile = Join-Path $bigWeasel "sync\pc01\large_dict.userdb.txt"
         $fs = [System.IO.File]::OpenWrite($bigFile)
-        try { $fs.SetLength(24MB) } finally { $fs.Close() }
+        # Large enough that the off-queue copy outlasts the keystroke E2E; the sync that the
+        # migration triggers at the end would otherwise overlap the keystrokes (cands=0).
+        try { $fs.SetLength(512MB) } finally { $fs.Close() }
 
         $bigOut = Join-Path $WorkDir "mig_big.txt"
         $migJob = Start-Process -FilePath $testSettingsExe -ArgumentList @("--invoke-migration-json", $ctlPipeE2E, "migration.execute", "`"$bigWeasel`"", "--overwrite", "--result-file", "`"$bigOut`"") -PassThru
@@ -465,14 +482,22 @@ end
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
         & $clientX64 $inPipeE2E --desktop-input
         $sw.Stop()
-        if ($LASTEXITCODE -ne 0) { throw "Keystroke E2E failed during concurrent migration!" }
+        $e2eExit = $LASTEXITCODE
+        $migStillRunning = -not $migJob.HasExited
+        if ($e2eExit -ne 0) { throw "Keystroke E2E failed during concurrent migration!" }
+        if (-not $migStillRunning) {
+          throw "Inconclusive: migration finished before the keystroke E2E did, so they did not overlap"
+        }
         if ($sw.ElapsedMilliseconds -gt 2000) {
           throw "Keystroke E2E took too long ($($sw.ElapsedMilliseconds)ms) during migration!"
         }
         if (-not $migJob.WaitForExit(30000)) { try { $migJob.Kill() } catch {}; throw "Concurrent migration timed out" }
         $migJob.Refresh()
         if ($migJob.ExitCode -ne 0) { throw "Concurrent migration failed: $(Get-Content $bigOut -Raw)" }
-        Write-Host "   Non-blocking concurrency test passed (desktop-input E2E completed in $($sw.ElapsedMilliseconds)ms while 24MB migration ran)."
+        Write-Host "   Non-blocking concurrency test passed (desktop-input E2E completed in $($sw.ElapsedMilliseconds)ms while a 512MB migration was still running)."
+        Wait-RimeMaintenanceDone "Post-9b"
+        Remove-Item -Recurse -Force $bigWeasel -ErrorAction SilentlyContinue
+        Remove-Item -Force (Join-Path $e2eData "rime\sync\weasel_import_pc01\large_dict.userdb.txt") -ErrorAction SilentlyContinue
       }
     } finally {
       Stop-TestServer $srvE2E

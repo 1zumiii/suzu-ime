@@ -163,6 +163,7 @@ void ControlDispatcher::DispatchOnQueue(const std::string& action,
 
   if (action == "status.get") {
     int deploy_st = -1;
+    bool maintaining = false;
     SuzuAiStatus ai{};
     SUZU_STRUCT_INIT(SuzuAiStatus, ai);
     bool has_ai_status = false;
@@ -171,6 +172,9 @@ void ControlDispatcher::DispatchOnQueue(const std::string& action,
     if (core != nullptr && api != nullptr) {
       if (api->deploy_state) {
         deploy_st = static_cast<int>(api->deploy_state(core));
+      }
+      if (api->is_maintaining) {
+        maintaining = api->is_maintaining(core);
       }
       if (api->ai_get_status && api->ai_get_status(core, &ai) == SUZU_OK) {
         has_ai_status = true;
@@ -189,6 +193,7 @@ void ControlDispatcher::DispatchOnQueue(const std::string& action,
         << ",\"role\":" << suzu::input::json::quote(ctx_.is_writer ? "writer" : "readonly")
         << ",\"core_ready\":" << (bridge_.IsReady() ? "true" : "false")
         << ",\"deploy_state\":" << deploy_st
+        << ",\"maintenance\":" << (maintaining ? "true" : "false")
         << ",\"ai_state\":" << (has_ai_status ? ai.state : 0)
         << ",\"trip_reason\":" << (has_ai_status ? ai.trip_reason : 0)
         << ",\"consecutive_crashes\":" << (has_ai_status ? ai.consecutive_crashes : 0u)

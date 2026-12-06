@@ -234,6 +234,11 @@ extern "C" SuzuStatus suzu_core_sync_user_data(SuzuCore * core) {
     return suzu::input::rime_core_sync_user_data(core->rime.get());
 }
 
+extern "C" bool suzu_core_is_maintaining(SuzuCore * core) {
+    if (!core) return false;
+    return suzu::input::rime_core_is_maintaining(core->rime.get());
+}
+
 extern "C" SuzuStatus suzu_core_config_get_json(SuzuCore * core, const char * config_id, const char * key,
                                                 char ** out_json) {
     if (out_json) *out_json = nullptr;

@@ -440,6 +440,27 @@ int run_core_test(const fs::path & root) {
         suzu_session_destroy(term);
     }
 
+    // 同步用户词库不改 deploy_state，维护期只能用 suzu_core_is_maintaining 观察；维护结束后照常出词
+    {
+        CHECK(suzu_core_sync_user_data(core) == SUZU_OK);
+        CHECK(suzu_core_is_maintaining(core));
+        bool finished = false;
+        for (int i = 0; i < 1000; ++i) {
+            if (!suzu_core_is_maintaining(core)) {
+                finished = true;
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(finished);
+        CHECK(suzu_core_deploy_state(core) == SUZU_DEPLOY_IDLE);
+        snap = send_text_keys(session, "nihao");
+        CHECK(snap && snap->candidate_count >= 1 && std::strcmp(snap->candidates[0].text, "你好") == 0);
+        suzu_snapshot_release(snap);
+        CHECK(suzu_session_command(session, SUZU_CMD_CLEAR_COMPOSITION, 0, &snap) == SUZU_OK);
+        suzu_snapshot_release(snap);
+    }
+
     suzu_session_destroy(session);
     suzu_core_destroy(core);
     fs::remove_all(root, ec);

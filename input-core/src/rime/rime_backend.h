@@ -38,6 +38,7 @@ void rime_core_shutdown(RimeCoreState * state);
 SuzuStatus rime_core_deploy(RimeCoreState * state, bool full_check);
 SuzuDeployState rime_core_deploy_state(const RimeCoreState * state);
 SuzuStatus rime_core_sync_user_data(RimeCoreState * state);
+bool rime_core_is_maintaining(RimeCoreState * state);
 
 // 配置与方案列表（输出 malloc 分配的 JSON 字符串，由 suzu_string_free 释放）
 SuzuStatus rime_core_config_get_json(RimeCoreState * state, const char * config_id, const char * key,

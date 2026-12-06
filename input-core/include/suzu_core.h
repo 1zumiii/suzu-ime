@@ -146,6 +146,10 @@ SUZU_CORE_API SuzuDeployState suzu_core_deploy_state(SuzuCore *core);
 /* 同步用户词库与用户数据（对应“同步”菜单），在后台执行，立即返回。 */
 SUZU_CORE_API SuzuStatus suzu_core_sync_user_data(SuzuCore *core);
 
+/* Rime 是否处在维护期（部署或同步用户词库正在后台运行）。维护期内按键没有候选。
+ * 同步不会改变 suzu_core_deploy_state，要知道同步何时结束请用这个函数。 */
+SUZU_CORE_API bool suzu_core_is_maintaining(SuzuCore *core);
+
 /* 读取已部署配置里的一个节点，以 JSON 输出（标量、数组或对象）。
  * config_id 例如 "suzu"（前端外观等），key 为 Rime 路径，例如 "style/candidate_list_layout"。
  * key 为 NULL 或空串时输出整个配置。节点不存在返回 SUZU_E_NOT_FOUND。 */

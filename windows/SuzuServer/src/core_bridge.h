@@ -58,6 +58,7 @@ class CoreBridge {
     decltype(&suzu_core_deploy_state) deploy_state = nullptr;
     decltype(&suzu_core_deploy) deploy = nullptr;
     decltype(&suzu_core_sync_user_data) sync_user_data = nullptr;
+    decltype(&suzu_core_is_maintaining) is_maintaining = nullptr;
     decltype(&suzu_core_ai_get_status) ai_get_status = nullptr;
     decltype(&suzu_core_ai_set_enabled) ai_set_enabled = nullptr;
     decltype(&suzu_core_ai_reset_breaker) ai_reset_breaker = nullptr;
