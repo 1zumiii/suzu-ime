@@ -349,7 +349,8 @@ SUZU_CORE_API SuzuStatus suzu_settings_describe_json(char **out_json);
 /* 当前取值 JSON：{"键": 值}，未写过的字段给默认值。 */
 SUZU_CORE_API SuzuStatus suzu_settings_read_json(const char *user_data_dir, char **out_json);
 
-/* 按 changes_json（{"键": 值}）校验并写入覆盖文件，值为 null 表示删除该项覆盖，未出现的键保持原样。
+/* 按 changes_json（{"键": 值}）校验并写入覆盖文件，值为 null 表示恢复该项默认值（显式写入默认值以覆盖
+ * 上次部署编进方案的旧值，避免热更新模式下回落到旧编译值），未出现的键保持原样。
  * 校验失败返回 SUZU_E_VALIDATION，out_errors_json 为 {"键": "原因"}，此时不写入任何字段。
  * out_errors_json 可为 NULL。 */
 SUZU_CORE_API SuzuStatus suzu_settings_write_json(const char *user_data_dir,

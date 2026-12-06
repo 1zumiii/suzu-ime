@@ -442,7 +442,7 @@ SuzuStatus write_json(const std::string & user_data_dir, const std::string & cha
     if (!json::parse_flat_object(changes_json, &changes, &perr)) return SUZU_E_INVALID_ARGUMENT;
 
     std::map<std::string, std::string> errors;
-    std::map<std::string, std::optional<double>> clean;   // 空 = 删除覆盖
+    std::map<std::string, double> clean;   // null = 显式写入默认值，覆盖 build 中的旧编译值
     for (auto & kv : changes) {
         const Field * f = find_field(kv.first);
         if (!f) {
@@ -450,7 +450,7 @@ SuzuStatus write_json(const std::string & user_data_dir, const std::string & cha
             continue;
         }
         if (kv.second.kind == json::Value::Null) {
-            clean[f->path] = std::nullopt;
+            clean[f->path] = f->def;
             continue;
         }
         std::string why;
@@ -475,8 +475,7 @@ SuzuStatus write_json(const std::string & user_data_dir, const std::string & cha
 
     auto values = read_overrides(d);
     for (auto & kv : clean) {
-        if (kv.second) values[kv.first] = *kv.second;
-        else values.erase(kv.first);
+        values[kv.first] = kv.second;
     }
     // 先写覆盖文件再接入：接入失败时覆盖文件没有被引用，部署照常
     if (!write_overrides(d, values)) return SUZU_E_IO;

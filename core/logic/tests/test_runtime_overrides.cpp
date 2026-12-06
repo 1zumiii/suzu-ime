@@ -22,11 +22,15 @@ TCASE("runtime_overrides_parse_and_overlay") {
         "  \"llm_rerank/stage2\": false\n"
         "  suzu_fix/cursor_swap: true\n"
         "  \"llm_rerank/mixed_ambiguous\": true\n"
+        "  nested:\n"
+        "    top_gate: 9.9\n"
+        "  \"llm_rerank/overflow_int\": 999999999999999\n"
         "after:\n"
         "  \"llm_rerank/unified/top_gate\": 9.9\n";
 
     auto m = RuntimeOverrides::parse_patch_yaml(yaml);
-    CHECK_EQ(m.size(), static_cast<size_t>(5));
+    CHECK_EQ(m.size(), static_cast<size_t>(6));
+    CHECK(m.find("top_gate") == m.end());
     CHECK_EQ(m["llm_rerank/unified/top_gate"], std::string("2.25"));
     CHECK_EQ(m["llm_rerank/max_candidates"], std::string("14"));
     CHECK_EQ(m["llm_rerank/stage2"], std::string("false"));
@@ -38,6 +42,7 @@ TCASE("runtime_overrides_parse_and_overlay") {
     base.v["llm_rerank/unified/alpha"] = "0.05";
     base.v["llm_rerank/max_candidates"] = "10";
     base.v["llm_rerank/stage2"] = "true";
+    base.v["llm_rerank/overflow_int"] = "7";
 
     OverlayConfigReader ov(base, RuntimeOverrides::Snapshot{1, m});
     CHECK_NEAR(*ov.get_double("llm_rerank/unified/top_gate"), 2.25, 1e-9);
@@ -45,6 +50,7 @@ TCASE("runtime_overrides_parse_and_overlay") {
     CHECK_EQ(*ov.get_int("llm_rerank/max_candidates"), 14);
     CHECK_EQ(*ov.get_bool("llm_rerank/stage2"), false);
     CHECK_EQ(*ov.get_bool("suzu_fix/cursor_swap"), true);
+    CHECK_EQ(*ov.get_int("llm_rerank/overflow_int"), 7);
 }
 
 TCASE("runtime_overrides_rerank_filter_hot_reload") {

@@ -540,14 +540,11 @@ SuzuStatus rime_core_config_get_json(RimeCoreState * state, const char * config_
     if (!state || !config_id || !out_json) return SUZU_E_INVALID_ARGUMENT;
     *out_json = nullptr;
 #if defined(SUZU_HAS_AI)
-    if (key && *key && state->core && !state->core->user_data_dir.empty()) {
-        const std::string cid(config_id);
-        const std::string suffix = ".schema";
-        if (cid.size() >= suffix.size() && cid.compare(cid.size() - suffix.size(), suffix.size(), suffix) == 0) {
-            if (auto over = suzu::logic::shared().overrides.get_json(state->core->user_data_dir, key)) {
-                *out_json = json::dup(*over);
-                return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
-            }
+    if (key && *key && state->core && !state->core->user_data_dir.empty() &&
+        std::strcmp(config_id, "rime_ice.schema") == 0) {
+        if (auto over = suzu::logic::shared().overrides.get_json(state->core->user_data_dir, key)) {
+            *out_json = json::dup(*over);
+            return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
         }
     }
 #endif

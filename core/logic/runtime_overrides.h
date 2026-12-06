@@ -31,7 +31,8 @@ public:
     // 查单个键的 JSON 标量表示（供 input-core suzu_core_config_get_json 叠加用）；未覆盖返回空
     std::optional<std::string> get_json(const std::string & user_dir, const std::string & key, bool force = false);
 
-    // 解析 patch: 块状 YAML 为 {路径: 标量字符串}（公开给单测）
+    // 解析 patch: 下扁平路径键（如 "llm_rerank/unified/top_gate": 1.5）为 {路径: 标量字符串}。
+    // 仅识别设置页/脚本写出的扁平标量条目；嵌套映射、列表与流式写法会被忽略（公开给单测）。
     static std::unordered_map<std::string, std::string> parse_patch_yaml(const std::string & text);
 
     // 测试用：清空缓存状态

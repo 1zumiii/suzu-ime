@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -108,6 +109,7 @@ std::optional<int> parse_int_val(const std::string & raw) {
     auto d = parse_double_val(raw);
     if (!d) return std::nullopt;
     if (*d != std::trunc(*d)) return std::nullopt;
+    if (*d < static_cast<double>(INT_MIN) || *d > static_cast<double>(INT_MAX)) return std::nullopt;
     return static_cast<int>(*d);
 }
 
@@ -172,6 +174,7 @@ std::unordered_map<std::string, std::string> RuntimeOverrides::parse_patch_yaml(
     std::unordered_map<std::string, std::string> out;
     bool in_patch = false;
     size_t patch_indent = 0;
+    std::optional<size_t> skip_indent;   // 跳过嵌套映射/块标量的子行，避免误拆出裸键
     size_t pos = 0;
     while (pos < text.size()) {
         size_t eol = text.find('\n', pos);
@@ -190,12 +193,14 @@ std::unordered_map<std::string, std::string> RuntimeOverrides::parse_patch_yaml(
             if (indent == 0 && split_kv(body, k, v) && k == "patch" && v.empty()) {
                 in_patch = true;
                 patch_indent = indent;
+                skip_indent.reset();
             }
             continue;
         }
         // 遇到新的顶层键：patch 块结束
         if (indent <= patch_indent) {
             in_patch = false;
+            skip_indent.reset();
             std::string k, v;
             if (indent == 0 && split_kv(body, k, v) && k == "patch" && v.empty()) {
                 in_patch = true;
@@ -203,10 +208,18 @@ std::unordered_map<std::string, std::string> RuntimeOverrides::parse_patch_yaml(
             }
             continue;
         }
+        if (skip_indent) {
+            if (indent > *skip_indent) continue;
+            skip_indent.reset();
+        }
         if (body.rfind("- ", 0) == 0 || body == "-") continue;
         std::string k, v;
         if (!split_kv(body, k, v)) continue;
-        if (v.empty() || v == "|" || v == ">" || v[0] == '{' || v[0] == '[') continue;
+        if (v.empty() || v == "|" || v == ">") {
+            skip_indent = indent;
+            continue;
+        }
+        if (v[0] == '{' || v[0] == '[') continue;
         out[k] = unquote(v);
     }
     return out;
