@@ -24,8 +24,8 @@ Cand sent(const std::string & text, size_t end) {
 // 跑一次过滤器，返回输出的候选文字
 std::vector<std::string> run(const std::string & input, const std::vector<Cand> & native,
                              const std::map<std::string, double> & scores, const std::string & mixed_text,
-                             double mixed_score, double plain, bool use_base, const char * ambiguous = nullptr,
-                             std::vector<MixedOptions> * seen = nullptr) {
+                             double mixed_score, std::optional<double> plain, bool use_base,
+                             const char * ambiguous = nullptr, std::vector<MixedOptions> * seen = nullptr) {
     t::FakeHost host;
     host.ud = "/nonexistent/suzu-mixed-base";
     host.cfg.v["translator/dictionary"] = "suzu";
@@ -102,4 +102,21 @@ TCASE("mixed_ambiguous_switch") {
     run("wozaixiebug", zh, zs, "我在写bug", -30, -20, true, "true", &on);
     CHECK(!on.empty());
     for (auto & o : on) CHECK(o.lower && o.lower_ambiguous);
+}
+
+TCASE("mixed_upper_missing_plain") {
+    // 同步模式下带大写输入但纯拼音基线分超时缺失：存在覆盖全串的纯中文候选时，不强行置顶，先排第 2
+    const std::vector<Cand> full_zh = {sent("我在写不过", 11), sent("我在写", 7)};
+    const std::map<std::string, double> zs = {{"我在写不过", -20}};
+    auto demoted = run("wozaixieBug", full_zh, zs, "我在写Bug", -18, std::nullopt, true);
+    CHECK(demoted.size() >= 2 && demoted[0] == "我在写不过" && demoted[1] == "我在写 Bug");
+
+    // 存在基线分且分差达标时正常置顶
+    auto promoted = run("wozaixieBug", full_zh, zs, "我在写Bug", -18, -25.0, true);
+    CHECK(!promoted.empty() && promoted[0] == "我在写 Bug");
+
+    // 无法拼成覆盖全串纯中文的大写混输（如 gebiCodex），无基线分时仍正常置顶
+    const std::vector<Cand> partial = {sent("隔壁", 4)};
+    auto pure_upper = run("gebiCodex", partial, {}, "隔壁Codex", -15, std::nullopt, true);
+    CHECK(!pure_upper.empty() && pure_upper[0] == "隔壁 Codex");
 }

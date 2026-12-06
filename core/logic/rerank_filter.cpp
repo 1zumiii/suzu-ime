@@ -821,8 +821,12 @@ struct RerankFilter::Impl {
             else return std::nullopt;
         } else if (has_alpha(best.w)) {
             text = mixed_spaces(best.w);
-            if (!r.plain && cfg.mixed_async) {
-                // 显式异步模式下基线分尚未算完：暂不置顶，先排第 2，待补刷带回基线分再决定
+            bool has_full_zh = false;
+            for (const auto & c : all) {
+                if (c.end == input.size() && !has_alpha(c.text)) { has_full_zh = true; break; }
+            }
+            if (!r.plain && (cfg.mixed_async || has_full_zh)) {
+                // 缺少纯拼音基线分且存在覆盖全串的纯中文候选（或处于异步补刷模式）：不强行置顶，先排第 2
                 margin = 0;
                 pos = 2;
             } else {

@@ -104,7 +104,8 @@ struct FakeBackend : AiBackend {
     bool has_score_gen() const override { return sg; }
     bool has_mixed() const override { return mix.has_value(); }
     std::vector<MixedOptions> mixed_opts;                                  // 每次 mixed 收到的选项
-    MixedOutcome mixed(const std::string &, const std::string &, int, int, double, const MixedOptions & o) override {
+    MixedOutcome mixed(const std::string &, const std::string &, int, int, double, const MixedOptions & o,
+                       bool = false) override {
         mixed_opts.push_back(o);
         return mix ? *mix : MixedOutcome{};
     }
@@ -158,7 +159,7 @@ struct FakeBackend : AiBackend {
         return g;
     }
     std::optional<std::vector<PathScore>> lattice(const std::string &, const std::string &, int, int, double,
-                                                  int) override {
+                                                  int, bool = false) override {
         return lat;
     }
     bool prepare(const std::string & c) override { prepared.push_back(c); return true; }
