@@ -217,4 +217,280 @@ ErrorCode DecodePingResponse(const std::vector<uint8_t>& payload,
   return ErrorCode::kOk;
 }
 
+ErrorCode EncodeCreateSessionResponse(const CreateSessionResponse& msg,
+                                      std::vector<uint8_t>& out_payload) {
+  out_payload.clear();
+  detail::WireWriter writer(out_payload);
+  writer.WriteU64(msg.session_id);
+  return ErrorCode::kOk;
+}
+
+ErrorCode DecodeCreateSessionResponse(const std::vector<uint8_t>& payload,
+                                      CreateSessionResponse& out_msg) {
+  detail::WireReader reader(payload.data(), payload.size());
+  CreateSessionResponse msg;
+  if (!reader.ReadU64(msg.session_id) || reader.Remaining() != 0) {
+    return ErrorCode::kMalformedPayload;
+  }
+  out_msg = msg;
+  return ErrorCode::kOk;
+}
+
+ErrorCode EncodeDestroySessionRequest(const DestroySessionRequest& msg,
+                                      std::vector<uint8_t>& out_payload) {
+  out_payload.clear();
+  detail::WireWriter writer(out_payload);
+  writer.WriteU64(msg.session_id);
+  return ErrorCode::kOk;
+}
+
+ErrorCode DecodeDestroySessionRequest(const std::vector<uint8_t>& payload,
+                                      DestroySessionRequest& out_msg) {
+  detail::WireReader reader(payload.data(), payload.size());
+  DestroySessionRequest msg;
+  if (!reader.ReadU64(msg.session_id) || reader.Remaining() != 0) {
+    return ErrorCode::kMalformedPayload;
+  }
+  out_msg = msg;
+  return ErrorCode::kOk;
+}
+
+ErrorCode EncodeActivateSessionRequest(const ActivateSessionRequest& msg,
+                                       std::vector<uint8_t>& out_payload) {
+  out_payload.clear();
+  detail::WireWriter writer(out_payload);
+  writer.WriteU64(msg.session_id);
+  writer.WriteU32(msg.focus_gen);
+  writer.WriteU8(msg.secure_input ? 1 : 0);
+  const ErrorCode err = writer.WriteString(msg.app_id);
+  if (err != ErrorCode::kOk || out_payload.size() > kMaxFramePayloadSize) {
+    out_payload.clear();
+    return err != ErrorCode::kOk ? err : ErrorCode::kFrameTooLarge;
+  }
+  return ErrorCode::kOk;
+}
+
+ErrorCode DecodeActivateSessionRequest(const std::vector<uint8_t>& payload,
+                                       ActivateSessionRequest& out_msg) {
+  detail::WireReader reader(payload.data(), payload.size());
+  ActivateSessionRequest msg;
+  uint8_t sec = 0;
+  if (!reader.ReadU64(msg.session_id) || !reader.ReadU32(msg.focus_gen) ||
+      !reader.ReadU8(sec) || !reader.ReadString(msg.app_id) ||
+      reader.Remaining() != 0) {
+    return ErrorCode::kMalformedPayload;
+  }
+  msg.secure_input = (sec != 0);
+  out_msg = std::move(msg);
+  return ErrorCode::kOk;
+}
+
+ErrorCode EncodeDeactivateSessionRequest(const DeactivateSessionRequest& msg,
+                                         std::vector<uint8_t>& out_payload) {
+  out_payload.clear();
+  detail::WireWriter writer(out_payload);
+  writer.WriteU64(msg.session_id);
+  writer.WriteU32(msg.focus_gen);
+  return ErrorCode::kOk;
+}
+
+ErrorCode DecodeDeactivateSessionRequest(const std::vector<uint8_t>& payload,
+                                         DeactivateSessionRequest& out_msg) {
+  detail::WireReader reader(payload.data(), payload.size());
+  DeactivateSessionRequest msg;
+  if (!reader.ReadU64(msg.session_id) || !reader.ReadU32(msg.focus_gen) ||
+      reader.Remaining() != 0) {
+    return ErrorCode::kMalformedPayload;
+  }
+  out_msg = msg;
+  return ErrorCode::kOk;
+}
+
+ErrorCode EncodeProcessKeyRequest(const ProcessKeyRequest& msg,
+                                  std::vector<uint8_t>& out_payload) {
+  out_payload.clear();
+  detail::WireWriter writer(out_payload);
+  writer.WriteU64(msg.session_id);
+  writer.WriteU32(msg.focus_gen);
+  writer.WriteU32(msg.key_seq);
+  writer.WriteU32(static_cast<uint32_t>(msg.keycode));
+  writer.WriteU32(static_cast<uint32_t>(msg.modifiers));
+  return ErrorCode::kOk;
+}
+
+ErrorCode DecodeProcessKeyRequest(const std::vector<uint8_t>& payload,
+                                  ProcessKeyRequest& out_msg) {
+  detail::WireReader reader(payload.data(), payload.size());
+  ProcessKeyRequest msg;
+  uint32_t keycode = 0;
+  uint32_t modifiers = 0;
+  if (!reader.ReadU64(msg.session_id) || !reader.ReadU32(msg.focus_gen) ||
+      !reader.ReadU32(msg.key_seq) || !reader.ReadU32(keycode) ||
+      !reader.ReadU32(modifiers) || reader.Remaining() != 0) {
+    return ErrorCode::kMalformedPayload;
+  }
+  msg.keycode = static_cast<int32_t>(keycode);
+  msg.modifiers = static_cast<int32_t>(modifiers);
+  out_msg = msg;
+  return ErrorCode::kOk;
+}
+
+ErrorCode EncodeCommandRequest(const CommandRequest& msg,
+                               std::vector<uint8_t>& out_payload) {
+  out_payload.clear();
+  detail::WireWriter writer(out_payload);
+  writer.WriteU64(msg.session_id);
+  writer.WriteU32(msg.focus_gen);
+  writer.WriteU32(msg.key_seq);
+  writer.WriteU32(static_cast<uint32_t>(msg.command));
+  writer.WriteU32(static_cast<uint32_t>(msg.arg));
+  return ErrorCode::kOk;
+}
+
+ErrorCode DecodeCommandRequest(const std::vector<uint8_t>& payload,
+                               CommandRequest& out_msg) {
+  detail::WireReader reader(payload.data(), payload.size());
+  CommandRequest msg;
+  uint32_t cmd = 0;
+  uint32_t arg = 0;
+  if (!reader.ReadU64(msg.session_id) || !reader.ReadU32(msg.focus_gen) ||
+      !reader.ReadU32(msg.key_seq) || !reader.ReadU32(cmd) ||
+      !reader.ReadU32(arg) || reader.Remaining() != 0) {
+    return ErrorCode::kMalformedPayload;
+  }
+  msg.command = static_cast<int32_t>(cmd);
+  msg.arg = static_cast<int32_t>(arg);
+  out_msg = msg;
+  return ErrorCode::kOk;
+}
+
+ErrorCode EncodeSetHostContextRequest(const SetHostContextRequest& msg,
+                                      std::vector<uint8_t>& out_payload) {
+  out_payload.clear();
+  detail::WireWriter writer(out_payload);
+  writer.WriteU64(msg.session_id);
+  writer.WriteU32(msg.focus_gen);
+  writer.WriteU64(msg.generation);
+  writer.WriteU32(static_cast<uint32_t>(msg.source));
+  writer.WriteU8(msg.secure_input ? 1 : 0);
+  const ErrorCode err = writer.WriteString(msg.text_before_cursor);
+  if (err != ErrorCode::kOk || out_payload.size() > kMaxFramePayloadSize) {
+    out_payload.clear();
+    return err != ErrorCode::kOk ? err : ErrorCode::kFrameTooLarge;
+  }
+  return ErrorCode::kOk;
+}
+
+ErrorCode DecodeSetHostContextRequest(const std::vector<uint8_t>& payload,
+                                      SetHostContextRequest& out_msg) {
+  detail::WireReader reader(payload.data(), payload.size());
+  SetHostContextRequest msg;
+  uint32_t src = 0;
+  uint8_t sec = 0;
+  if (!reader.ReadU64(msg.session_id) || !reader.ReadU32(msg.focus_gen) ||
+      !reader.ReadU64(msg.generation) || !reader.ReadU32(src) ||
+      !reader.ReadU8(sec) || !reader.ReadString(msg.text_before_cursor) ||
+      reader.Remaining() != 0) {
+    return ErrorCode::kMalformedPayload;
+  }
+  msg.source = static_cast<int32_t>(src);
+  msg.secure_input = (sec != 0);
+  out_msg = std::move(msg);
+  return ErrorCode::kOk;
+}
+
+ErrorCode EncodeSnapshotResponse(const SnapshotResponse& msg,
+                                 std::vector<uint8_t>& out_payload) {
+  if (msg.candidates.size() > 256u) {
+    return ErrorCode::kFrameTooLarge;
+  }
+  out_payload.clear();
+  detail::WireWriter writer(out_payload);
+  writer.WriteU64(msg.session_id);
+  writer.WriteU32(msg.focus_gen);
+  writer.WriteU32(msg.key_seq);
+  writer.WriteU64(msg.serial);
+  writer.WriteU32(msg.changed);
+  uint8_t flags = 0;
+  if (msg.handled) flags |= 1u << 0;
+  if (msg.composing) flags |= 1u << 1;
+  if (msg.ascii_mode) flags |= 1u << 2;
+  if (msg.is_last_page) flags |= 1u << 3;
+  writer.WriteU8(flags);
+  writer.WriteU32(static_cast<uint32_t>(msg.preedit_caret));
+  writer.WriteU32(static_cast<uint32_t>(msg.preedit_sel_start));
+  writer.WriteU32(static_cast<uint32_t>(msg.preedit_sel_end));
+  writer.WriteU32(static_cast<uint32_t>(msg.highlighted));
+  writer.WriteU32(msg.page_size);
+  writer.WriteU32(msg.page_no);
+  writer.WriteU32(static_cast<uint32_t>(msg.ai_state));
+  if (writer.WriteString(msg.commit_text) != ErrorCode::kOk ||
+      writer.WriteString(msg.preedit) != ErrorCode::kOk ||
+      writer.WriteString(msg.schema_id) != ErrorCode::kOk ||
+      writer.WriteString(msg.schema_name) != ErrorCode::kOk) {
+    out_payload.clear();
+    return ErrorCode::kFrameTooLarge;
+  }
+  writer.WriteU32(static_cast<uint32_t>(msg.candidates.size()));
+  for (const auto& c : msg.candidates) {
+    if (writer.WriteString(c.text) != ErrorCode::kOk ||
+        writer.WriteString(c.comment) != ErrorCode::kOk ||
+        writer.WriteString(c.label) != ErrorCode::kOk) {
+      out_payload.clear();
+      return ErrorCode::kFrameTooLarge;
+    }
+    writer.WriteU32(c.flags);
+  }
+  if (out_payload.size() > kMaxFramePayloadSize) {
+    out_payload.clear();
+    return ErrorCode::kFrameTooLarge;
+  }
+  return ErrorCode::kOk;
+}
+
+ErrorCode DecodeSnapshotResponse(const std::vector<uint8_t>& payload,
+                                 SnapshotResponse& out_msg) {
+  detail::WireReader reader(payload.data(), payload.size());
+  SnapshotResponse msg;
+  uint8_t flags = 0;
+  uint32_t caret = 0, sel_s = 0, sel_e = 0, hl = 0, ai = 0, cand_count = 0;
+  if (!reader.ReadU64(msg.session_id) || !reader.ReadU32(msg.focus_gen) ||
+      !reader.ReadU32(msg.key_seq) || !reader.ReadU64(msg.serial) ||
+      !reader.ReadU32(msg.changed) || !reader.ReadU8(flags) ||
+      !reader.ReadU32(caret) || !reader.ReadU32(sel_s) ||
+      !reader.ReadU32(sel_e) || !reader.ReadU32(hl) ||
+      !reader.ReadU32(msg.page_size) || !reader.ReadU32(msg.page_no) ||
+      !reader.ReadU32(ai) || !reader.ReadString(msg.commit_text) ||
+      !reader.ReadString(msg.preedit) || !reader.ReadString(msg.schema_id) ||
+      !reader.ReadString(msg.schema_name) || !reader.ReadU32(cand_count)) {
+    return ErrorCode::kMalformedPayload;
+  }
+  if (cand_count > 256u) {
+    return ErrorCode::kMalformedPayload;
+  }
+  msg.handled = (flags & (1u << 0)) != 0;
+  msg.composing = (flags & (1u << 1)) != 0;
+  msg.ascii_mode = (flags & (1u << 2)) != 0;
+  msg.is_last_page = (flags & (1u << 3)) != 0;
+  msg.preedit_caret = static_cast<int32_t>(caret);
+  msg.preedit_sel_start = static_cast<int32_t>(sel_s);
+  msg.preedit_sel_end = static_cast<int32_t>(sel_e);
+  msg.highlighted = static_cast<int32_t>(hl);
+  msg.ai_state = static_cast<int32_t>(ai);
+  msg.candidates.reserve(cand_count);
+  for (uint32_t i = 0; i < cand_count; ++i) {
+    CandidateItem item;
+    if (!reader.ReadString(item.text) || !reader.ReadString(item.comment) ||
+        !reader.ReadString(item.label) || !reader.ReadU32(item.flags)) {
+      return ErrorCode::kMalformedPayload;
+    }
+    msg.candidates.push_back(std::move(item));
+  }
+  if (reader.Remaining() != 0) {
+    return ErrorCode::kMalformedPayload;
+  }
+  out_msg = std::move(msg);
+  return ErrorCode::kOk;
+}
+
 }  // namespace suzu::win::protocol

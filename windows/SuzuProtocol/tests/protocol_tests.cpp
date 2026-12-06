@@ -253,6 +253,74 @@ void TestErrorResponseRoundTrip() {
   EXPECT(DecodeErrorResponse(payload, decoded) == ErrorCode::kMalformedPayload);
 }
 
+void TestInputSessionMessagesRoundTrip() {
+  {
+    ActivateSessionRequest req{99, 7, true, "notepad.exe"};
+    std::vector<uint8_t> buf;
+    EXPECT(EncodeActivateSessionRequest(req, buf) == ErrorCode::kOk);
+    ActivateSessionRequest out;
+    EXPECT(DecodeActivateSessionRequest(buf, out) == ErrorCode::kOk);
+    EXPECT(out.session_id == 99 && out.focus_gen == 7 && out.secure_input &&
+           out.app_id == "notepad.exe");
+  }
+  {
+    ProcessKeyRequest req{99, 7, 15, 'a', 0x01};
+    std::vector<uint8_t> buf;
+    EXPECT(EncodeProcessKeyRequest(req, buf) == ErrorCode::kOk);
+    ProcessKeyRequest out;
+    EXPECT(DecodeProcessKeyRequest(buf, out) == ErrorCode::kOk);
+    EXPECT(out.session_id == 99 && out.focus_gen == 7 && out.key_seq == 15 &&
+           out.keycode == 'a' && out.modifiers == 0x01);
+  }
+  {
+    SetHostContextRequest req{99, 7, 3, 3, false, "今天天气"};
+    std::vector<uint8_t> buf;
+    EXPECT(EncodeSetHostContextRequest(req, buf) == ErrorCode::kOk);
+    SetHostContextRequest out;
+    EXPECT(DecodeSetHostContextRequest(buf, out) == ErrorCode::kOk);
+    EXPECT(out.session_id == 99 && out.generation == 3 && out.source == 3 &&
+           !out.secure_input && out.text_before_cursor == "今天天气");
+  }
+  {
+    SnapshotResponse snap;
+    snap.session_id = 99;
+    snap.focus_gen = 7;
+    snap.key_seq = 15;
+    snap.serial = 42;
+    snap.changed = 0x0F;
+    snap.handled = true;
+    snap.composing = true;
+    snap.ascii_mode = false;
+    snap.is_last_page = false;
+    snap.preedit_caret = 5;
+    snap.preedit_sel_start = 0;
+    snap.preedit_sel_end = 5;
+    snap.highlighted = 0;
+    snap.page_size = 5;
+    snap.page_no = 0;
+    snap.ai_state = 3;
+    snap.commit_text = "";
+    snap.preedit = "ni hao";
+    snap.schema_id = "rime_ice";
+    snap.schema_name = "雾凇拼音";
+    snap.candidates.push_back({"你好", "ai", "1", 0});
+    snap.candidates.push_back({"拟好", "", "2", 0});
+
+    std::vector<uint8_t> buf;
+    EXPECT(EncodeSnapshotResponse(snap, buf) == ErrorCode::kOk);
+    SnapshotResponse out;
+    EXPECT(DecodeSnapshotResponse(buf, out) == ErrorCode::kOk);
+    EXPECT(out.session_id == 99 && out.focus_gen == 7 && out.key_seq == 15 &&
+           out.serial == 42 && out.handled && out.composing && !out.is_last_page);
+    EXPECT(out.preedit == "ni hao" && out.schema_id == "rime_ice" &&
+           out.candidates.size() == 2 && out.candidates[0].text == "你好");
+
+    // Truncated snapshot must fail cleanly.
+    buf.pop_back();
+    EXPECT(DecodeSnapshotResponse(buf, out) == ErrorCode::kMalformedPayload);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -261,6 +329,7 @@ int main() {
   TestInvalidFramesRejectedBeforeAllocation();
   TestVersionNegotiation();
   TestErrorResponseRoundTrip();
+  TestInputSessionMessagesRoundTrip();
 
   if (g_failures > 0) {
     std::cerr << g_failures << " test assertion(s) failed.\n";

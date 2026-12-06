@@ -1,0 +1,32 @@
+#pragma once
+
+#include <cstdint>
+
+namespace suzu::win::tip {
+
+// Rime / X11 modifier bitmasks.
+inline constexpr int32_t kRimeShiftMask = 1 << 0;
+inline constexpr int32_t kRimeLockMask = 1 << 1;
+inline constexpr int32_t kRimeControlMask = 1 << 2;
+inline constexpr int32_t kRimeAltMask = 1 << 3;
+inline constexpr int32_t kRimeReleaseMask = 1 << 30;
+
+struct KeyStateInput {
+  uint32_t vk = 0;
+  bool shift = false;
+  bool ctrl = false;
+  bool alt = false;
+  bool caps_lock = false;
+  bool key_up = false;
+};
+
+struct TranslatedKey {
+  int32_t keycode = 0;
+  int32_t modifiers = 0;
+  bool valid = false;
+};
+
+// Pure translation from Win32 Virtual-Key + modifier booleans to X11/Rime keysym.
+TranslatedKey TranslateVirtualKey(const KeyStateInput& input) noexcept;
+
+}  // namespace suzu::win::tip

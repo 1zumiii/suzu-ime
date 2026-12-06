@@ -1,7 +1,8 @@
-param(
+﻿param(
   [Parameter(Mandatory = $true)][string]$X64BuildDir,
   [Parameter(Mandatory = $true)][string]$X86BuildDir,
   [string]$SettingsExe = "",
+  [string]$CoreDir = "",
   [string]$WorkDir = ""
 )
 
@@ -42,6 +43,8 @@ function Start-TestServer {
     [string]$ReadyEventName,
     [string]$StopEventName,
     [string]$LogFile,
+    [string]$SharedDataDir = "",
+    [string]$CoreBinDir = "",
     [switch]$StallPing
   )
   $readyEv = New-Object System.Threading.EventWaitHandle($false, [System.Threading.EventResetMode]::ManualReset, $ReadyEventName)
@@ -54,6 +57,8 @@ function Start-TestServer {
     "--ready-event", $ReadyEventName,
     "--stop-event", $StopEventName
   )
+  if ($SharedDataDir) { $args += @("--shared-data-dir", $SharedDataDir) }
+  if ($CoreBinDir) { $args += @("--core-dir", $CoreBinDir) }
   if ($StallPing) { $args += "--stall-ping" }
 
   $proc = Start-Process -FilePath $serverExe -ArgumentList $args `
@@ -205,6 +210,99 @@ try {
   Stop-TestServer $srvStall; $srvStall = $null
   Stop-TestServer $srv2; $srv2 = $null
   Stop-TestServer $srv3; $srv3 = $null
+
+  if ($CoreDir -and (Test-Path (Join-Path $CoreDir "rime_llm.dll"))) {
+    Write-Host "9. Running Stage 3 Desktop Input E2E suite (real rime_llm.dll + lua_processor + x64/x86 clients)..."
+    $e2eShared = Join-Path $WorkDir "e2e_shared"
+    $e2eData   = Join-Path $WorkDir "e2e_data"
+    $e2eRime   = Join-Path $e2eData "rime"
+    New-Item -ItemType Directory -Force -Path $e2eShared, $e2eRime | Out-Null
+
+    Set-Content -Path (Join-Path $e2eShared "default.yaml") -Encoding utf8 -Value @"
+config_version: '1.0'
+schema_list:
+  - schema: mini
+menu:
+  page_size: 3
+"@
+    Set-Content -Path (Join-Path $e2eShared "mini.dict.yaml") -Encoding utf8 -Value @"
+---
+name: mini
+version: "1.0"
+sort: by_weight
+...
+你好	nihao	100
+拟好	nihao	50
+泥嚎	nihao	30
+"@
+    Set-Content -Path (Join-Path $e2eShared "mini.schema.yaml") -Encoding utf8 -Value @"
+schema:
+  schema_id: mini
+  name: "测试方案"
+  version: "1.0"
+menu:
+  page_size: 3
+engine:
+  processors:
+    - lua_processor@probe_processor
+    - key_binder
+    - speller
+    - selector
+    - navigator
+    - express_editor
+  segmentors:
+    - abc_segmentor
+  translators:
+    - lua_translator@probe_translator
+    - script_translator
+speller:
+  alphabet: zyxwvutsrqponmlkjihgfedcba
+translator:
+  dictionary: mini
+"@
+    # Real Rime lua_processor + lua_translator loading rime_llm from SuzuServer's process.
+    Set-Content -Path (Join-Path $e2eRime "rime.lua") -Encoding utf8 -Value @"
+local _proc_ok = false
+probe_processor = {
+  init = function(env)
+    local ok, m = pcall(require, "rime_llm")
+    _proc_ok = ok and type(m) == "table" and type(m.llm_context) == "function"
+  end,
+  func = function(key, env)
+    return 2 -- kNoop
+  end
+}
+function probe_translator(input, seg)
+  if input == "ctxprobe" then
+    local ok, m = pcall(require, "rime_llm")
+    if not _proc_ok or not ok or type(m) ~= "table" then
+      yield(Candidate("probe", seg.start, seg._end, "PROC_ERR", ""))
+      return
+    end
+    local text, src = m.llm_context()
+    yield(Candidate("probe", seg.start, seg._end, string.format("PROC_OK:%s:%s", tostring(src or "nil"), tostring(text or "nil")), ""))
+  end
+end
+"@
+
+    $inPipeE2E  = "\\.\pipe\Suzu.Test.$tag.InE2E"
+    $ctlPipeE2E = "\\.\pipe\Suzu.Test.$tag.CtlE2E"
+    $mutexE2E   = "Local\SuzuTestMutex.$tag.E2E"
+    $srvE2E = Start-TestServer -InputPipe $inPipeE2E -ControlPipe $ctlPipeE2E -MutexName $mutexE2E `
+      -DataDir $e2eData -SharedDataDir $e2eShared -CoreBinDir $CoreDir `
+      -ReadyEventName "Local\SuzuReady.$tag.E2E" -StopEventName "Local\SuzuStop.$tag.E2E" `
+      -LogFile (Join-Path $WorkDir "srv_e2e.log")
+    try {
+      $logE2E = Get-Content $srvE2E.Log -Raw
+      if ($logE2E -notmatch "core=ready") { throw "E2E SuzuServer core did not become ready:`n$logE2E" }
+      & $clientX64 $inPipeE2E --desktop-input
+      if ($LASTEXITCODE -ne 0) { throw "x64 desktop-input E2E failed with $LASTEXITCODE" }
+      & $clientX86 $inPipeE2E --desktop-input
+      if ($LASTEXITCODE -ne 0) { throw "x86 desktop-input E2E failed with $LASTEXITCODE" }
+    } finally {
+      Stop-TestServer $srvE2E
+    }
+  }
 
   Write-Host "ALL WINDOWS CROSS-PROCESS INTEGRATION TESTS PASSED (old=$inst1 -> new=$inst3)"
 } finally {

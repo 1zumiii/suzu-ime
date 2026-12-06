@@ -1,0 +1,236 @@
+#include "candidate_window.h"
+
+#include <algorithm>
+#include <string>
+
+#include <suzu/win/transport/pipe_endpoint.h>
+
+namespace suzu::win::tip {
+
+namespace {
+
+constexpr wchar_t kCandidateWndClass[] = L"SuzuWinCandidateWindow";
+constexpr int kPaddingX = 10;
+constexpr int kPaddingY = 8;
+constexpr int kItemGap = 12;
+
+bool EnsureWindowClassRegistered() {
+  static bool registered = []() {
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.style = CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW;
+    wc.lpfnWndProc = &CandidateWindow::WndProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.hCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    wc.lpszClassName = kCandidateWndClass;
+    return RegisterClassExW(&wc) != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
+  }();
+  return registered;
+}
+
+}  // namespace
+
+CandidateWindow::~CandidateWindow() { Destroy(); }
+
+bool CandidateWindow::EnsureCreated() {
+  if (hwnd_ != nullptr) {
+    return true;
+  }
+  if (!EnsureWindowClassRegistered()) {
+    return false;
+  }
+  hwnd_ = CreateWindowExW(
+      WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+      kCandidateWndClass, L"", WS_POPUP, 0, 0, 200, 48, nullptr, nullptr,
+      GetModuleHandleW(nullptr), this);
+  if (hwnd_ == nullptr) {
+    return false;
+  }
+  font_ = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                      DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                      CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS,
+                      L"Microsoft YaHei UI");
+  return true;
+}
+
+void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
+                             const RECT& anchor_rect) {
+  if (snapshot.candidates.empty() && snapshot.preedit.empty()) {
+    Hide();
+    return;
+  }
+  if (!EnsureCreated()) {
+    return;
+  }
+  snapshot_ = snapshot;
+
+  // Measure horizontal candidate bar size.
+  HDC hdc = GetDC(hwnd_);
+  HGDIOBJ old_font = font_ ? SelectObject(hdc, font_) : nullptr;
+
+  int width = kPaddingX * 2;
+  int line_height = 24;
+  SIZE sz{};
+  std::wstring preedit_w;
+  transport::Utf8ToWide(snapshot_.preedit, preedit_w);
+  if (!preedit_w.empty() &&
+      GetTextExtentPoint32W(hdc, preedit_w.c_str(),
+                            static_cast<int>(preedit_w.size()), &sz)) {
+    width = std::max(width, static_cast<int>(sz.cx) + kPaddingX * 2);
+    line_height = std::max(line_height, static_cast<int>(sz.cy) + 4);
+  }
+
+  int cand_row_w = kPaddingX * 2;
+  for (size_t i = 0; i < snapshot_.candidates.size(); ++i) {
+    const auto& c = snapshot_.candidates[i];
+    std::wstring label_w;
+    if (!c.label.empty()) {
+      transport::Utf8ToWide(c.label, label_w);
+    } else {
+      label_w = std::to_wstring(i + 1);
+    }
+    std::wstring text_w;
+    transport::Utf8ToWide(c.text, text_w);
+    std::wstring item = label_w + L". " + text_w;
+    if (GetTextExtentPoint32W(hdc, item.c_str(), static_cast<int>(item.size()),
+                              &sz)) {
+      cand_row_w += static_cast<int>(sz.cx) + kItemGap;
+      line_height = std::max(line_height, static_cast<int>(sz.cy) + 4);
+    }
+  }
+  width = std::max(width, cand_row_w);
+  width = std::clamp(width, 120, 900);
+
+  const int rows = (!preedit_w.empty() ? 1 : 0) +
+                   (!snapshot_.candidates.empty() ? 1 : 0);
+  const int height = kPaddingY * 2 + rows * line_height + (rows > 1 ? 4 : 0);
+
+  if (old_font) SelectObject(hdc, old_font);
+  ReleaseDC(hwnd_, hdc);
+
+  // Position below caret and clamp to monitor work area.
+  int x = anchor_rect.left;
+  int y = anchor_rect.bottom + 4;
+  HMONITOR mon = MonitorFromRect(&anchor_rect, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO mi{};
+  mi.cbSize = sizeof(mi);
+  if (GetMonitorInfoW(mon, &mi)) {
+    const RECT& wa = mi.rcWork;
+    if (x + width > wa.right) x = wa.right - width;
+    if (x < wa.left) x = wa.left;
+    if (y + height > wa.bottom) y = anchor_rect.top - height - 4;
+    if (y < wa.top) y = wa.top;
+  }
+
+  SetWindowPos(hwnd_, HWND_TOPMOST, x, y, width, height,
+               SWP_NOACTIVATE | SWP_SHOWWINDOW);
+  InvalidateRect(hwnd_, nullptr, TRUE);
+}
+
+void CandidateWindow::Hide() {
+  if (hwnd_ != nullptr) {
+    ShowWindow(hwnd_, SW_HIDE);
+  }
+}
+
+void CandidateWindow::Destroy() {
+  if (hwnd_ != nullptr) {
+    DestroyWindow(hwnd_);
+    hwnd_ = nullptr;
+  }
+  if (font_ != nullptr) {
+    DeleteObject(font_);
+    font_ = nullptr;
+  }
+}
+
+void CandidateWindow::Paint(HDC hdc) {
+  RECT rc{};
+  GetClientRect(hwnd_, &rc);
+
+  HBRUSH bg = CreateSolidBrush(RGB(252, 252, 253));
+  FillRect(hdc, &rc, bg);
+  DeleteObject(bg);
+
+  HPEN border = CreatePen(PS_SOLID, 1, RGB(210, 214, 220));
+  HGDIOBJ old_pen = SelectObject(hdc, border);
+  HGDIOBJ old_brush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+  Rectangle(hdc, rc.left, rc.top, rc.right, rc.bottom);
+  SelectObject(hdc, old_brush);
+  SelectObject(hdc, old_pen);
+  DeleteObject(border);
+
+  HGDIOBJ old_font = font_ ? SelectObject(hdc, font_) : nullptr;
+  SetBkMode(hdc, TRANSPARENT);
+
+  int y = kPaddingY;
+  std::wstring preedit_w;
+  transport::Utf8ToWide(snapshot_.preedit, preedit_w);
+  if (!preedit_w.empty()) {
+    SetTextColor(hdc, RGB(55, 65, 81));
+    TextOutW(hdc, kPaddingX, y, preedit_w.c_str(),
+             static_cast<int>(preedit_w.size()));
+    SIZE sz{};
+    GetTextExtentPoint32W(hdc, preedit_w.c_str(),
+                          static_cast<int>(preedit_w.size()), &sz);
+    y += static_cast<int>(sz.cy) + 6;
+  }
+
+  int x = kPaddingX;
+  for (size_t i = 0; i < snapshot_.candidates.size(); ++i) {
+    const auto& c = snapshot_.candidates[i];
+    std::wstring label_w;
+    if (!c.label.empty()) {
+      transport::Utf8ToWide(c.label, label_w);
+    } else {
+      label_w = std::to_wstring(i + 1);
+    }
+    std::wstring text_w;
+    transport::Utf8ToWide(c.text, text_w);
+    std::wstring item = label_w + L". " + text_w;
+    SIZE sz{};
+    GetTextExtentPoint32W(hdc, item.c_str(), static_cast<int>(item.size()),
+                          &sz);
+    const bool selected = (static_cast<int32_t>(i) == snapshot_.highlighted);
+    if (selected) {
+      RECT hl{x - 4, y - 2, x + sz.cx + 4, y + sz.cy + 2};
+      HBRUSH hl_brush = CreateSolidBrush(RGB(224, 238, 255));
+      FillRect(hdc, &hl, hl_brush);
+      DeleteObject(hl_brush);
+      SetTextColor(hdc, RGB(15, 76, 156));
+    } else {
+      SetTextColor(hdc, RGB(31, 41, 55));
+    }
+    TextOutW(hdc, x, y, item.c_str(), static_cast<int>(item.size()));
+    x += static_cast<int>(sz.cx) + kItemGap;
+  }
+
+  if (old_font) SelectObject(hdc, old_font);
+}
+
+LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd,
+                                          UINT msg,
+                                          WPARAM wparam,
+                                          LPARAM lparam) {
+  auto* self =
+      reinterpret_cast<CandidateWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  if (msg == WM_NCCREATE) {
+    auto* cs = reinterpret_cast<CREATESTRUCTW*>(lparam);
+    self = static_cast<CandidateWindow*>(cs->lpCreateParams);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+    return TRUE;
+  }
+  if (msg == WM_PAINT && self != nullptr) {
+    PAINTSTRUCT ps{};
+    HDC hdc = BeginPaint(hwnd, &ps);
+    self->Paint(hdc);
+    EndPaint(hwnd, &ps);
+    return 0;
+  }
+  if (msg == WM_MOUSEACTIVATE) {
+    return MA_NOACTIVATE;
+  }
+  return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+}  // namespace suzu::win::tip

@@ -6,11 +6,13 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <filesystem>
 #include <future>
 #include <iostream>
 #include <sstream>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 #include <suzu/win/protocol/errors.h>
@@ -19,6 +21,7 @@
 #include <suzu/win/transport/pipe_endpoint.h>
 #include <suzu/win/transport/pipe_server.h>
 
+#include "core_bridge.h"
 #include "core_queue.h"
 #include "server_locks.h"
 
@@ -59,6 +62,15 @@ std::string GenerateInstanceId() {
   return oss.str();
 }
 
+std::wstring GetDefaultSharedDir() {
+  wchar_t buf[MAX_PATH * 4]{};
+  DWORD n = GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(std::size(buf)));
+  if (n == 0 || n >= std::size(buf)) {
+    return {};
+  }
+  return (std::filesystem::path(buf).parent_path() / L"share").wstring();
+}
+
 void SendError(PipeConnection& conn,
                uint32_t request_id,
                ErrorCode code,
@@ -71,17 +83,49 @@ void SendError(PipeConnection& conn,
   }
 }
 
+template <typename Fn>
+bool RunOnCoreQueue(CoreQueue& queue, Fn&& fn) {
+  auto prom = std::make_shared<std::promise<void>>();
+  auto fut = prom->get_future();
+  const bool ok = queue.Enqueue([prom, fn = std::forward<Fn>(fn)]() mutable {
+    fn();
+    prom->set_value();
+  });
+  if (!ok) {
+    return false;
+  }
+  fut.get();
+  return true;
+}
+
 void HandleConnection(PipeConnection& conn,
                       ChannelKind allowed_channel,
                       CoreQueue& core_queue,
+                      CoreBridge& core_bridge,
                       const ServerVersionPolicy& policy,
                       const std::string& instance_id,
                       bool stall_ping_for_test) {
   bool handshake_done = false;
+  std::unordered_set<uint64_t> owned_sessions;
+
+  struct SessionCleanupGuard {
+    CoreQueue& queue;
+    CoreBridge& bridge;
+    std::unordered_set<uint64_t>& owned;
+    ~SessionCleanupGuard() {
+      if (owned.empty()) return;
+      std::vector<uint64_t> to_destroy(owned.begin(), owned.end());
+      owned.clear();
+      RunOnCoreQueue(queue, [&]() {
+        for (uint64_t sid : to_destroy) {
+          bridge.DestroySession(sid);
+        }
+      });
+    }
+  } cleanup_guard{core_queue, core_bridge, owned_sessions};
 
   for (;;) {
     Frame frame;
-    // Wait indefinitely while idle; RecvFrame returns kStopped immediately on shutdown.
     const TransportStatus ts = conn.RecvFrame(frame, INFINITE);
     if (ts != TransportStatus::kOk) {
       return;
@@ -160,28 +204,22 @@ void HandleConnection(PipeConnection& conn,
       }
 
       if (stall_ping_for_test) {
-        // Test-only mode: withhold reply until client disconnects or server stops.
         Frame dummy;
         conn.RecvFrame(dummy, INFINITE);
         return;
       }
 
-      auto prom = std::make_shared<std::promise<PingResponse>>();
-      auto fut = prom->get_future();
-      const bool queued = core_queue.Enqueue(
-          [prom, ping_req, instance_id]() {
-            PingResponse resp;
-            resp.nonce = ping_req.nonce;
-            resp.echo_tag = ping_req.echo_tag;
-            resp.server_instance_id = instance_id;
-            prom->set_value(std::move(resp));
-          });
+      PingResponse ping_resp;
+      const bool queued = RunOnCoreQueue(core_queue, [&]() {
+        ping_resp.nonce = ping_req.nonce;
+        ping_resp.echo_tag = ping_req.echo_tag;
+        ping_resp.server_instance_id = instance_id;
+      });
       if (!queued) {
         SendError(conn, req_id, ErrorCode::kQueueFull, "core queue full");
         continue;
       }
 
-      const PingResponse ping_resp = fut.get();
       std::vector<uint8_t> out_payload;
       if (EncodePingResponse(ping_resp, out_payload) != ErrorCode::kOk) {
         SendError(conn, req_id, ErrorCode::kInternalError,
@@ -191,6 +229,250 @@ void HandleConnection(PipeConnection& conn,
 
       if (conn.SendFrame(static_cast<uint16_t>(MessageType::kPingResponse),
                          req_id, out_payload, 2000) != TransportStatus::kOk) {
+        return;
+      }
+      continue;
+    }
+
+    // All input-session operations are restricted to the Input channel.
+    if (allowed_channel != ChannelKind::kInput) {
+      SendError(conn, req_id, ErrorCode::kUnauthorized,
+                "input session message not allowed on control channel");
+      continue;
+    }
+
+    const auto mtype = static_cast<MessageType>(msg_type);
+
+    if (mtype == MessageType::kCreateSessionRequest) {
+      uint64_t sid = 0;
+      ErrorCode ec = ErrorCode::kOk;
+      if (!RunOnCoreQueue(core_queue, [&]() {
+            ec = core_bridge.CreateSession(sid);
+          })) {
+        SendError(conn, req_id, ErrorCode::kQueueFull, "core queue full");
+        continue;
+      }
+      if (ec != ErrorCode::kOk) {
+        SendError(conn, req_id, ec, "create session failed");
+        continue;
+      }
+      owned_sessions.insert(sid);
+      std::vector<uint8_t> out_payload;
+      EncodeCreateSessionResponse(CreateSessionResponse{sid}, out_payload);
+      if (conn.SendFrame(
+              static_cast<uint16_t>(MessageType::kCreateSessionResponse),
+              req_id, out_payload, 2000) != TransportStatus::kOk) {
+        return;
+      }
+      continue;
+    }
+
+    if (mtype == MessageType::kDestroySessionRequest) {
+      DestroySessionRequest req;
+      if (DecodeDestroySessionRequest(frame.payload, req) != ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kMalformedPayload,
+                  "invalid destroy_session payload");
+        continue;
+      }
+      if (owned_sessions.count(req.session_id) == 0) {
+        SendError(conn, req_id, ErrorCode::kSessionNotFound,
+                  "session not owned by this connection");
+        continue;
+      }
+      ErrorCode ec = ErrorCode::kOk;
+      if (!RunOnCoreQueue(core_queue, [&]() {
+            ec = core_bridge.DestroySession(req.session_id);
+          })) {
+        SendError(conn, req_id, ErrorCode::kQueueFull, "core queue full");
+        continue;
+      }
+      owned_sessions.erase(req.session_id);
+      if (ec != ErrorCode::kOk) {
+        SendError(conn, req_id, ec, "destroy session failed");
+        continue;
+      }
+      if (conn.SendFrame(
+              static_cast<uint16_t>(MessageType::kDestroySessionResponse),
+              req_id, {}, 2000) != TransportStatus::kOk) {
+        return;
+      }
+      continue;
+    }
+
+    if (mtype == MessageType::kActivateSessionRequest) {
+      ActivateSessionRequest req;
+      if (DecodeActivateSessionRequest(frame.payload, req) != ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kMalformedPayload,
+                  "invalid activate payload");
+        continue;
+      }
+      if (owned_sessions.count(req.session_id) == 0) {
+        SendError(conn, req_id, ErrorCode::kSessionNotFound,
+                  "session not owned by this connection");
+        continue;
+      }
+      SnapshotResponse snap;
+      ErrorCode ec = ErrorCode::kOk;
+      if (!RunOnCoreQueue(core_queue, [&]() {
+            ec = core_bridge.ActivateSession(req, snap);
+          })) {
+        SendError(conn, req_id, ErrorCode::kQueueFull, "core queue full");
+        continue;
+      }
+      if (ec != ErrorCode::kOk) {
+        SendError(conn, req_id, ec, "activate failed");
+        continue;
+      }
+      std::vector<uint8_t> out_payload;
+      if (EncodeSnapshotResponse(snap, out_payload) != ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kInternalError,
+                  "snapshot encode failed");
+        continue;
+      }
+      if (conn.SendFrame(static_cast<uint16_t>(MessageType::kSnapshotResponse),
+                         req_id, out_payload, 2000) != TransportStatus::kOk) {
+        return;
+      }
+      continue;
+    }
+
+    if (mtype == MessageType::kDeactivateSessionRequest) {
+      DeactivateSessionRequest req;
+      if (DecodeDeactivateSessionRequest(frame.payload, req) !=
+          ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kMalformedPayload,
+                  "invalid deactivate payload");
+        continue;
+      }
+      if (owned_sessions.count(req.session_id) == 0) {
+        SendError(conn, req_id, ErrorCode::kSessionNotFound,
+                  "session not owned by this connection");
+        continue;
+      }
+      SnapshotResponse snap;
+      ErrorCode ec = ErrorCode::kOk;
+      if (!RunOnCoreQueue(core_queue, [&]() {
+            ec = core_bridge.DeactivateSession(req, snap);
+          })) {
+        SendError(conn, req_id, ErrorCode::kQueueFull, "core queue full");
+        continue;
+      }
+      if (ec != ErrorCode::kOk) {
+        SendError(conn, req_id, ec, "deactivate failed");
+        continue;
+      }
+      std::vector<uint8_t> out_payload;
+      if (EncodeSnapshotResponse(snap, out_payload) != ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kInternalError,
+                  "snapshot encode failed");
+        continue;
+      }
+      if (conn.SendFrame(static_cast<uint16_t>(MessageType::kSnapshotResponse),
+                         req_id, out_payload, 2000) != TransportStatus::kOk) {
+        return;
+      }
+      continue;
+    }
+
+    if (mtype == MessageType::kProcessKeyRequest) {
+      ProcessKeyRequest req;
+      if (DecodeProcessKeyRequest(frame.payload, req) != ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kMalformedPayload,
+                  "invalid process_key payload");
+        continue;
+      }
+      if (owned_sessions.count(req.session_id) == 0) {
+        SendError(conn, req_id, ErrorCode::kSessionNotFound,
+                  "session not owned by this connection");
+        continue;
+      }
+      SnapshotResponse snap;
+      ErrorCode ec = ErrorCode::kOk;
+      if (!RunOnCoreQueue(core_queue, [&]() {
+            ec = core_bridge.ProcessKey(req, snap);
+          })) {
+        SendError(conn, req_id, ErrorCode::kQueueFull, "core queue full");
+        continue;
+      }
+      if (ec != ErrorCode::kOk) {
+        SendError(conn, req_id, ec, "process_key failed");
+        continue;
+      }
+      std::vector<uint8_t> out_payload;
+      if (EncodeSnapshotResponse(snap, out_payload) != ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kInternalError,
+                  "snapshot encode failed");
+        continue;
+      }
+      if (conn.SendFrame(static_cast<uint16_t>(MessageType::kSnapshotResponse),
+                         req_id, out_payload, 2000) != TransportStatus::kOk) {
+        return;
+      }
+      continue;
+    }
+
+    if (mtype == MessageType::kCommandRequest) {
+      CommandRequest req;
+      if (DecodeCommandRequest(frame.payload, req) != ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kMalformedPayload,
+                  "invalid command payload");
+        continue;
+      }
+      if (owned_sessions.count(req.session_id) == 0) {
+        SendError(conn, req_id, ErrorCode::kSessionNotFound,
+                  "session not owned by this connection");
+        continue;
+      }
+      SnapshotResponse snap;
+      ErrorCode ec = ErrorCode::kOk;
+      if (!RunOnCoreQueue(core_queue, [&]() {
+            ec = core_bridge.Command(req, snap);
+          })) {
+        SendError(conn, req_id, ErrorCode::kQueueFull, "core queue full");
+        continue;
+      }
+      if (ec != ErrorCode::kOk) {
+        SendError(conn, req_id, ec, "command failed");
+        continue;
+      }
+      std::vector<uint8_t> out_payload;
+      if (EncodeSnapshotResponse(snap, out_payload) != ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kInternalError,
+                  "snapshot encode failed");
+        continue;
+      }
+      if (conn.SendFrame(static_cast<uint16_t>(MessageType::kSnapshotResponse),
+                         req_id, out_payload, 2000) != TransportStatus::kOk) {
+        return;
+      }
+      continue;
+    }
+
+    if (mtype == MessageType::kSetHostContextRequest) {
+      SetHostContextRequest req;
+      if (DecodeSetHostContextRequest(frame.payload, req) != ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kMalformedPayload,
+                  "invalid set_host_context payload");
+        continue;
+      }
+      if (owned_sessions.count(req.session_id) == 0) {
+        SendError(conn, req_id, ErrorCode::kSessionNotFound,
+                  "session not owned by this connection");
+        continue;
+      }
+      ErrorCode ec = ErrorCode::kOk;
+      if (!RunOnCoreQueue(core_queue, [&]() {
+            ec = core_bridge.SetHostContext(req);
+          })) {
+        SendError(conn, req_id, ErrorCode::kQueueFull, "core queue full");
+        continue;
+      }
+      if (ec != ErrorCode::kOk) {
+        SendError(conn, req_id, ec, "set_host_context failed");
+        continue;
+      }
+      if (conn.SendFrame(static_cast<uint16_t>(MessageType::kAckResponse),
+                         req_id, {}, 2000) != TransportStatus::kOk) {
         return;
       }
       continue;
@@ -208,6 +490,8 @@ int wmain(int argc, wchar_t** argv) {
   std::wstring control_pipe_name;
   std::wstring mutex_name;
   std::wstring data_dir_override;
+  std::wstring shared_data_dir_override;
+  std::wstring core_dir_override;
   std::wstring ready_event_name;
   std::wstring stop_event_name;
   std::string instance_id_override;
@@ -223,6 +507,10 @@ int wmain(int argc, wchar_t** argv) {
       mutex_name = argv[++i];
     } else if (arg == L"--data-dir" && i + 1 < argc) {
       data_dir_override = argv[++i];
+    } else if (arg == L"--shared-data-dir" && i + 1 < argc) {
+      shared_data_dir_override = argv[++i];
+    } else if (arg == L"--core-dir" && i + 1 < argc) {
+      core_dir_override = argv[++i];
     } else if (arg == L"--ready-event" && i + 1 < argc) {
       ready_event_name = argv[++i];
     } else if (arg == L"--stop-event" && i + 1 < argc) {
@@ -248,7 +536,8 @@ int wmain(int argc, wchar_t** argv) {
   if (mutex_name.empty()) {
     mutex_name = BuildDefaultServerMutexName();
   }
-  if (input_pipe_name.empty() || control_pipe_name.empty() || mutex_name.empty()) {
+  if (input_pipe_name.empty() || control_pipe_name.empty() ||
+      mutex_name.empty()) {
     std::fprintf(stderr, "[suzu_server] stage=startup status=endpoint_failed\n");
     std::fflush(stderr);
     return 1;
@@ -280,14 +569,26 @@ int wmain(int argc, wchar_t** argv) {
   const std::string instance_id =
       instance_id_override.empty() ? GenerateInstanceId() : instance_id_override;
 
-  CoreQueue core_queue(64);
+  const std::wstring shared_dir = shared_data_dir_override.empty()
+                                      ? GetDefaultSharedDir()
+                                      : shared_data_dir_override;
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::path(shared_dir), ec);
+
+  CoreQueue core_queue(128);
   core_queue.Start();
+
+  CoreBridge core_bridge;
+  RunOnCoreQueue(core_queue, [&]() {
+    core_bridge.Initialize(core_dir_override, shared_dir, dirs.rime, dirs.state,
+                           dirs.logs);
+  });
 
   ServerVersionPolicy policy;
   policy.protocol_major = kProtocolMajorV1;
   policy.min_minor = kProtocolMinorV0;
-  policy.max_minor = kProtocolMinorV0;
-  policy.input_capabilities = kCapPing;
+  policy.max_minor = kProtocolMinorV1;
+  policy.input_capabilities = kCapPing | kCapInputSession;
   policy.control_capabilities = kCapPing | kCapControlStatus;
 
   PipeServer input_server(256);
@@ -316,8 +617,9 @@ int wmain(int argc, wchar_t** argv) {
   auto on_endpoint_ready = [&]() {
     if (ready_count.fetch_add(1, std::memory_order_acq_rel) + 1 == 2) {
       std::fprintf(stderr,
-                   "[suzu_server] stage=ready instance=%s role=%s\n",
-                   instance_id.c_str(), is_writer ? "writer" : "readonly");
+                   "[suzu_server] stage=ready instance=%s role=%s core=%s\n",
+                   instance_id.c_str(), is_writer ? "writer" : "readonly",
+                   core_bridge.IsReady() ? "ready" : "unavailable");
       std::fflush(stderr);
       if (!ready_event_name.empty()) {
         HANDLE ev =
@@ -334,10 +636,10 @@ int wmain(int argc, wchar_t** argv) {
   std::thread control_thread([&]() {
     control_status = control_server.Run(
         control_pipe_name,
-        [&core_queue, policy, instance_id,
+        [&core_queue, &core_bridge, policy, instance_id,
          stall_ping_for_test](PipeConnection& conn) {
-          HandleConnection(conn, ChannelKind::kControl, core_queue, policy,
-                           instance_id, stall_ping_for_test);
+          HandleConnection(conn, ChannelKind::kControl, core_queue, core_bridge,
+                           policy, instance_id, stall_ping_for_test);
         },
         on_endpoint_ready);
     if (control_status != TransportStatus::kOk) {
@@ -347,10 +649,10 @@ int wmain(int argc, wchar_t** argv) {
 
   const TransportStatus input_status = input_server.Run(
       input_pipe_name,
-      [&core_queue, policy, instance_id,
+      [&core_queue, &core_bridge, policy, instance_id,
        stall_ping_for_test](PipeConnection& conn) {
-        HandleConnection(conn, ChannelKind::kInput, core_queue, policy,
-                         instance_id, stall_ping_for_test);
+        HandleConnection(conn, ChannelKind::kInput, core_queue, core_bridge,
+                         policy, instance_id, stall_ping_for_test);
       },
       on_endpoint_ready);
 
@@ -374,6 +676,9 @@ int wmain(int argc, wchar_t** argv) {
 
   g_input_server = nullptr;
   g_control_server = nullptr;
+
+  // Shutdown order: connections stopped & sessions destroyed -> destroy core -> stop queue.
+  RunOnCoreQueue(core_queue, [&]() { core_bridge.Shutdown(); });
   core_queue.Stop();
   writer_lock.Release();
   session_mutex.Release();

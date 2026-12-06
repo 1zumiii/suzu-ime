@@ -1,5 +1,8 @@
 add_library(SuzuTIP SHARED
+  src/candidate_window.cpp
   src/dll_main.cpp
+  src/ipc_session_client.cpp
+  src/key_translator.cpp
   src/text_service.cpp
   src/suzu_tip.def
 )
@@ -18,8 +21,30 @@ target_link_libraries(SuzuTIP
     ole32
     advapi32
     user32
+    gdi32
 )
 
 if(MSVC)
   target_compile_options(SuzuTIP PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
 endif()
+
+add_executable(suzu_win_tip_unit_tests
+  tests/tip_unit_tests.cpp
+  src/ipc_session_client.cpp
+  src/key_translator.cpp
+)
+target_compile_features(suzu_win_tip_unit_tests PRIVATE cxx_std_17)
+target_include_directories(suzu_win_tip_unit_tests
+  PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+)
+target_link_libraries(suzu_win_tip_unit_tests
+  PRIVATE
+    suzu_win_pipe
+    suzu_win_protocol
+)
+if(MSVC)
+  target_compile_options(suzu_win_tip_unit_tests PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
+endif()
+add_test(NAME suzu_win_tip_unit_tests COMMAND suzu_win_tip_unit_tests)

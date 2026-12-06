@@ -21,6 +21,19 @@ enum class MessageType : uint16_t {
   kErrorResponse = 0x0003,
   kPingRequest = 0x0004,
   kPingResponse = 0x0005,
+
+  // Input session messages (protocol v1.1+)
+  kCreateSessionRequest = 0x0101,
+  kCreateSessionResponse = 0x0102,
+  kDestroySessionRequest = 0x0103,
+  kDestroySessionResponse = 0x0104,
+  kActivateSessionRequest = 0x0105,
+  kDeactivateSessionRequest = 0x0106,
+  kProcessKeyRequest = 0x0107,
+  kCommandRequest = 0x0108,
+  kSetHostContextRequest = 0x0109,
+  kSnapshotResponse = 0x010A,
+  kAckResponse = 0x010B,
 };
 
 constexpr bool IsKnownMessageType(uint16_t raw_type) noexcept {
@@ -30,6 +43,17 @@ constexpr bool IsKnownMessageType(uint16_t raw_type) noexcept {
     case MessageType::kErrorResponse:
     case MessageType::kPingRequest:
     case MessageType::kPingResponse:
+    case MessageType::kCreateSessionRequest:
+    case MessageType::kCreateSessionResponse:
+    case MessageType::kDestroySessionRequest:
+    case MessageType::kDestroySessionResponse:
+    case MessageType::kActivateSessionRequest:
+    case MessageType::kDeactivateSessionRequest:
+    case MessageType::kProcessKeyRequest:
+    case MessageType::kCommandRequest:
+    case MessageType::kSetHostContextRequest:
+    case MessageType::kSnapshotResponse:
+    case MessageType::kAckResponse:
       return true;
   }
   return false;

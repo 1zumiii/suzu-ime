@@ -17,6 +17,7 @@ enum class ErrorCode : uint16_t {
   kFrameTooLarge = 8,
   kBadMagic = 9,
   kUnsupportedFrameVersion = 10,
+  kSessionNotFound = 11,
 };
 
 constexpr std::string_view ErrorCodeName(ErrorCode code) noexcept {
@@ -43,6 +44,8 @@ constexpr std::string_view ErrorCodeName(ErrorCode code) noexcept {
       return "bad_magic";
     case ErrorCode::kUnsupportedFrameVersion:
       return "unsupported_frame_version";
+    case ErrorCode::kSessionNotFound:
+      return "session_not_found";
   }
   return "unknown";
 }

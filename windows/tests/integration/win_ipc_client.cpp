@@ -50,8 +50,8 @@ int DoHello(PipeClient& client,
   hello.client_arch = CurrentArch();
   hello.protocol_major = kProtocolMajorV1;
   hello.min_minor = kProtocolMinorV0;
-  hello.max_minor = kProtocolMinorV0;
-  hello.capabilities = kCapPing;
+  hello.max_minor = kProtocolMinorV1;
+  hello.capabilities = kCapPing | kCapInputSession;
   hello.client_name = std::string("win_ipc_client_") + ArchName();
 
   std::vector<uint8_t> payload;
@@ -288,6 +288,185 @@ int RunExpectRecvTimeoutMode(const std::wstring& pipe_name) {
   return 0;
 }
 
+int RunDesktopInputSuite(const std::wstring& pipe_name) {
+  PipeClient client;
+  if (client.Connect(pipe_name, 3000) != TransportStatus::kOk) {
+    std::cerr << "[" << ArchName() << "] desktop-input connect failed\n";
+    return 1;
+  }
+  HelloResponse hello_resp;
+  if (int rc = DoHello(client, ChannelKind::kInput, false, hello_resp); rc != 0) {
+    return 10 + rc;
+  }
+  if (hello_resp.negotiated_minor < kProtocolMinorV1 ||
+      (hello_resp.capabilities & kCapInputSession) == 0) {
+    std::cerr << "[" << ArchName() << "] server missing v1.1 input session cap\n";
+    return 19;
+  }
+
+  uint32_t req_id = 10;
+  auto send_and_recv = [&](MessageType send_type,
+                           const std::vector<uint8_t>& payload,
+                           Frame& out_reply) -> bool {
+    const uint32_t id = req_id++;
+    if (client.SendFrame(static_cast<uint16_t>(send_type), id, payload, 3000) !=
+        TransportStatus::kOk) {
+      return false;
+    }
+    if (client.RecvFrame(out_reply, 3000) != TransportStatus::kOk) {
+      return false;
+    }
+    return out_reply.header.request_id == id;
+  };
+
+  // 1. CreateSession
+  Frame reply;
+  if (!send_and_recv(MessageType::kCreateSessionRequest, {}, reply) ||
+      reply.header.message_type !=
+          static_cast<uint16_t>(MessageType::kCreateSessionResponse)) {
+    std::cerr << "[" << ArchName() << "] CreateSession failed\n";
+    return 20;
+  }
+  CreateSessionResponse created;
+  if (DecodeCreateSessionResponse(reply.payload, created) != ErrorCode::kOk ||
+      created.session_id == 0) {
+    return 21;
+  }
+  const uint64_t sid = created.session_id;
+
+  // 2. Verify cross-connection session isolation: another client cannot use sid.
+  {
+    PipeClient intruder;
+    if (intruder.Connect(pipe_name, 3000) != TransportStatus::kOk) return 22;
+    HelloResponse hr2;
+    if (DoHello(intruder, ChannelKind::kInput, false, hr2) != 0) return 23;
+    std::vector<uint8_t> p;
+    EncodeProcessKeyRequest(ProcessKeyRequest{sid, 1, 1, 'a', 0}, p);
+    if (intruder.SendFrame(static_cast<uint16_t>(MessageType::kProcessKeyRequest),
+                           2, p, 2000) != TransportStatus::kOk) {
+      return 24;
+    }
+    Frame err_frame;
+    if (intruder.RecvFrame(err_frame, 2000) != TransportStatus::kOk ||
+        err_frame.header.message_type !=
+            static_cast<uint16_t>(MessageType::kErrorResponse)) {
+      return 25;
+    }
+    ErrorResponse err;
+    if (DecodeErrorResponse(err_frame.payload, err) != ErrorCode::kOk ||
+        err.code != ErrorCode::kSessionNotFound) {
+      std::cerr << "[" << ArchName() << "] cross-connection session isolation failed\n";
+      return 26;
+    }
+  }
+
+  // 3. ActivateSession + SetHostContext
+  std::vector<uint8_t> payload;
+  EncodeActivateSessionRequest(
+      ActivateSessionRequest{sid, 1, false, "notepad.exe"}, payload);
+  if (!send_and_recv(MessageType::kActivateSessionRequest, payload, reply) ||
+      reply.header.message_type !=
+          static_cast<uint16_t>(MessageType::kSnapshotResponse)) {
+    return 30;
+  }
+
+  EncodeSetHostContextRequest(
+      SetHostContextRequest{sid, 1, 1, 3, false, "桌面输入验证上文"}, payload);
+  if (!send_and_recv(MessageType::kSetHostContextRequest, payload, reply) ||
+      reply.header.message_type !=
+          static_cast<uint16_t>(MessageType::kAckResponse)) {
+    return 31;
+  }
+
+  // 4. Type "nihao" -> expect candidates starting with "你好", then select '1'.
+  uint32_t key_seq = 1;
+  SnapshotResponse snap;
+  for (char ch : std::string("nihao")) {
+    EncodeProcessKeyRequest(ProcessKeyRequest{sid, 1, key_seq++, ch, 0}, payload);
+    if (!send_and_recv(MessageType::kProcessKeyRequest, payload, reply) ||
+        reply.header.message_type !=
+            static_cast<uint16_t>(MessageType::kSnapshotResponse) ||
+        DecodeSnapshotResponse(reply.payload, snap) != ErrorCode::kOk) {
+      return 40;
+    }
+  }
+  if (!snap.handled || !snap.composing || snap.candidates.empty() ||
+      snap.candidates[0].text != "你好") {
+    std::cerr << "[" << ArchName() << "] unexpected nihao snapshot (cands="
+              << snap.candidates.size() << ")\n";
+    return 41;
+  }
+
+  EncodeProcessKeyRequest(ProcessKeyRequest{sid, 1, key_seq++, '1', 0}, payload);
+  if (!send_and_recv(MessageType::kProcessKeyRequest, payload, reply) ||
+      DecodeSnapshotResponse(reply.payload, snap) != ErrorCode::kOk ||
+      snap.commit_text != "你好" || snap.composing) {
+    std::cerr << "[" << ArchName() << "] commit failed: '" << snap.commit_text
+              << "'\n";
+    return 42;
+  }
+
+  // 5. Type "ctxprobe" -> verify real Rime lua_processor + lua_translator
+  //    running inside SuzuServer observes the exact C ABI host context!
+  for (char ch : std::string("ctxprobe")) {
+    EncodeProcessKeyRequest(ProcessKeyRequest{sid, 1, key_seq++, ch, 0}, payload);
+    if (!send_and_recv(MessageType::kProcessKeyRequest, payload, reply) ||
+        DecodeSnapshotResponse(reply.payload, snap) != ErrorCode::kOk) {
+      return 50;
+    }
+  }
+  if (snap.candidates.empty() ||
+      snap.candidates[0].text != "PROC_OK:tsf:桌面输入验证上文") {
+    std::cerr << "[" << ArchName() << "] lua_processor single-engine probe mismatch: '"
+              << (snap.candidates.empty() ? "<empty>" : snap.candidates[0].text)
+              << "'\n";
+    return 51;
+  }
+
+  // Clear composition
+  EncodeCommandRequest(CommandRequest{sid, 1, key_seq++, 7 /*CLEAR*/, 0}, payload);
+  if (!send_and_recv(MessageType::kCommandRequest, payload, reply)) return 52;
+
+  // 6. Secure input mode must suppress host context
+  EncodeActivateSessionRequest(
+      ActivateSessionRequest{sid, 2, true, "notepad.exe"}, payload);
+  if (!send_and_recv(MessageType::kActivateSessionRequest, payload, reply)) {
+    return 60;
+  }
+  EncodeSetHostContextRequest(
+      SetHostContextRequest{sid, 2, 2, 3, true, "secret-password"}, payload);
+  if (!send_and_recv(MessageType::kSetHostContextRequest, payload, reply)) {
+    return 61;
+  }
+  for (char ch : std::string("ctxprobe")) {
+    EncodeProcessKeyRequest(ProcessKeyRequest{sid, 2, key_seq++, ch, 0}, payload);
+    if (!send_and_recv(MessageType::kProcessKeyRequest, payload, reply) ||
+        DecodeSnapshotResponse(reply.payload, snap) != ErrorCode::kOk) {
+      return 62;
+    }
+  }
+  if (snap.candidates.empty() || snap.candidates[0].text != "PROC_OK:nil:nil") {
+    std::cerr << "[" << ArchName() << "] secure_input leaked context: '"
+              << (snap.candidates.empty() ? "<empty>" : snap.candidates[0].text)
+              << "'\n";
+    return 63;
+  }
+
+  // 7. Deactivate + DestroySession
+  EncodeDeactivateSessionRequest(DeactivateSessionRequest{sid, 2}, payload);
+  if (!send_and_recv(MessageType::kDeactivateSessionRequest, payload, reply)) {
+    return 70;
+  }
+  EncodeDestroySessionRequest(DestroySessionRequest{sid}, payload);
+  if (!send_and_recv(MessageType::kDestroySessionRequest, payload, reply)) {
+    return 71;
+  }
+
+  std::cout << "[" << ArchName()
+            << "] Desktop input E2E suite passed (real Rime + lua_processor single engine + secure_input + isolation)\n";
+  return 0;
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -311,6 +490,9 @@ int wmain(int argc, wchar_t** argv) {
   }
   if (argc >= 3 && std::wstring(argv[2]) == L"--expect-recv-timeout") {
     return RunExpectRecvTimeoutMode(input_pipe);
+  }
+  if (argc >= 3 && std::wstring(argv[2]) == L"--desktop-input") {
+    return RunDesktopInputSuite(input_pipe);
   }
 
   const std::wstring control_pipe = (argc >= 3) ? argv[2] : L"";

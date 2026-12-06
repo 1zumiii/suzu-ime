@@ -1,6 +1,7 @@
 option(SUZU_WIN_ENABLE_TEST_FLAGS "Enable test-only CLI flags on SuzuServer (e.g. --stall-ping)" ON)
 
 add_executable(SuzuServer
+  src/core_bridge.cpp
   src/core_queue.cpp
   src/server_locks.cpp
   src/main.cpp
@@ -14,6 +15,7 @@ target_compile_features(SuzuServer PRIVATE cxx_std_17)
 target_include_directories(SuzuServer
   PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../input-core/include"
 )
 target_link_libraries(SuzuServer
   PRIVATE
