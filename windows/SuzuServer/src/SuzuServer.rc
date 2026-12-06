@@ -1,6 +1,8 @@
-// SuzuServer.exe 的图标资源。图标由 windows/assets/make_icons.ps1 生成。
+// SuzuServer.exe 的图标资源。图标由 assets/branding/generate_icons.py 从统一 SVG 母版生成。
 // 第一个图标资源也是 exe 在资源管理器和任务管理器里显示的图标。
 #include "resource_ids.h"
 
-IDI_SUZU          ICON "../../assets/suzu.ico"
-IDI_SUZU_DISABLED ICON "../../assets/suzu_disabled.ico"
+IDI_SUZU            ICON "../../../assets/branding/windows/app.ico"
+IDI_SUZU_DISABLED   ICON "../../assets/suzu_disabled.ico"
+IDI_SUZU_TRAY_DARK  ICON "../../../assets/branding/windows/tray-dark.ico"
+IDI_SUZU_TRAY_LIGHT ICON "../../../assets/branding/windows/tray-light.ico"

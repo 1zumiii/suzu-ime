@@ -32,13 +32,51 @@ struct TrayState {
   UINT taskbar_created_msg = 0;
 };
 
-// 从 exe 资源加载托盘图标，按系统小图标尺寸从 ico 里挑最接近的一张，
-// 不在运行时缩放。（LoadIconMetric 要 comctl32 v6 清单，这里不用。）
+bool IsTaskbarLightTheme() noexcept {
+  HKEY key = nullptr;
+  if (RegOpenKeyExW(
+          HKEY_CURRENT_USER,
+          L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+          0, KEY_READ, &key) != ERROR_SUCCESS) {
+    return false;
+  }
+  DWORD val = 0;
+  DWORD sz = sizeof(val);
+  DWORD type = 0;
+  const LONG rc = RegQueryValueExW(key, L"SystemUsesLightTheme", nullptr, &type,
+                                   reinterpret_cast<LPBYTE>(&val), &sz);
+  RegCloseKey(key);
+  return rc == ERROR_SUCCESS && type == REG_DWORD && val != 0;
+}
+
+// 从 exe 资源加载托盘图标：根据任务栏深浅色自动选择 tray-dark / tray-light，
+// 并按系统小图标尺寸从 ico 里挑最接近的一张。
 HICON LoadSuzuTrayIcon() noexcept {
-  return static_cast<HICON>(LoadImageW(
-      GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_SUZU), IMAGE_ICON,
+  const WORD res_id = IsTaskbarLightTheme() ? IDI_SUZU_TRAY_LIGHT : IDI_SUZU_TRAY_DARK;
+  HICON icon = static_cast<HICON>(LoadImageW(
+      GetModuleHandleW(nullptr), MAKEINTRESOURCEW(res_id), IMAGE_ICON,
       GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
       LR_DEFAULTCOLOR));
+  if (!icon) {
+    icon = static_cast<HICON>(LoadImageW(
+        GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_SUZU), IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+        LR_DEFAULTCOLOR));
+  }
+  return icon;
+}
+
+void RefreshTrayIconTheme(TrayState* st) {
+  if (!st || !st->icon_added) return;
+  HICON next_icon = LoadSuzuTrayIcon();
+  if (!next_icon) return;
+  if (st->custom_icon) {
+    DestroyIcon(st->custom_icon);
+  }
+  st->custom_icon = next_icon;
+  st->nid.hIcon = next_icon;
+  st->nid.uFlags = NIF_ICON;
+  Shell_NotifyIconW(NIM_MODIFY, &st->nid);
 }
 
 void AddTrayIcon(HWND hwnd, TrayState* st) {
@@ -98,6 +136,12 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd,
   if (st != nullptr && st->taskbar_created_msg != 0 &&
       msg == st->taskbar_created_msg) {
     AddTrayIcon(hwnd, st);
+    return 0;
+  }
+
+  if (msg == WM_SETTINGCHANGE && st != nullptr && lparam != 0 &&
+      wcscmp(reinterpret_cast<LPCWSTR>(lparam), L"ImmersiveColorSet") == 0) {
+    RefreshTrayIconTheme(st);
     return 0;
   }
 
