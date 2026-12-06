@@ -375,7 +375,7 @@ public:
     }
 
     std::optional<std::vector<PathScore>> lattice(const std::string & ctx, const std::string & in, int beam, int max_h,
-                                                  double budget, int max_abbrev) override {
+                                                  double budget, int max_abbrev, bool async_refresh = false) override {
         Call c(ref_, "lattice", [&](lua_State * L) {
             push_str(L, ctx);
             push_str(L, in);
@@ -383,14 +383,15 @@ public:
             lua_pushinteger(L, max_h);
             lua_pushnumber(L, budget);
             lua_pushinteger(L, max_abbrev);
-            return 6;
+            lua_pushboolean(L, async_refresh ? 1 : 0);
+            return 7;
         }, 1);
         if (!c.ok || !lua_istable(c.L, -1)) return std::nullopt;
         return read_paths(c.L, lua_gettop(c.L));
     }
 
     MixedOutcome mixed(const std::string & ctx, const std::string & in, int beam, int max_h, double budget,
-                       const MixedOptions & m) override {
+                       const MixedOptions & m, bool async_refresh = false) override {
         MixedOutcome o;
         Call c(ref_, "mixed", [&](lua_State * L) {
             push_str(L, ctx);
@@ -398,7 +399,7 @@ public:
             lua_pushinteger(L, beam);
             lua_pushinteger(L, max_h);
             lua_pushnumber(L, budget);
-            lua_createtable(L, 0, 8);
+            lua_createtable(L, 0, 9);
             auto num = [&](const char * k, const std::optional<double> & v) { if (v) set_num(L, k, *v); };
             num("dict_letter", m.dict_letter);
             num("unk_letter", m.unk_letter);
@@ -414,6 +415,8 @@ public:
             lua_setfield(L, -2, "lower");
             lua_pushboolean(L, m.lower_ambiguous);
             lua_setfield(L, -2, "lower_ambiguous");
+            lua_pushboolean(L, async_refresh ? 1 : 0);
+            lua_setfield(L, -2, "async_refresh");
             return 6;
         }, 2);
         if (!c.ok) { o.why = "error"; return o; }

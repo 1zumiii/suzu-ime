@@ -116,10 +116,17 @@ struct EngineConfig {
 enum class EngineState { Idle, Loading, Ready, Failed, Disabled };
 const char * state_name(EngineState s);
 
+// 词图请求的等待策略：由调用方显式指定，不凭预算大小猜测
+enum class WaitPolicy {
+    Sync,          // 同步等待：超时计入熔断器（真实执行超时）
+    AsyncRefresh,  // 显式异步补刷：超时按 Deferred 上报（不计软暂停，但保留卡死检测）
+};
+
 // 一次带时限的请求（score、generate、score_gen 各算一次）对调用方意味着什么，供 AI 熔断计数
 enum class WaitOutcome {
     Ok,        // 拿到了结果（含命中缓存）
     Timeout,   // 等到时限仍没算完：调用方白等了一个完整的时限
+    Deferred,  // 显式异步延后：先返回由后台续算补刷，不计软超时但仍检查卡死
     Other,     // 没等：关闭、加载中、无模型、上文或候选不足、输入不适用、出错
 };
 using WaitObserver = std::function<void(WaitOutcome)>;
@@ -159,9 +166,10 @@ public:
     // 中英混输：输入含大写字母时在词图上加英文边（见 Lexicon::build_mixed_lattice），英文边不进模型。
     // 再把整个输入转小写按纯拼音搜一次，给出 plain 分数。两次共用 budget_ms
     MixedResult mixed_decode(const std::string & context, const std::string & input, int beam, int max_homophones,
-                             double budget_ms, const MixedOptions & opt);
+                             double budget_ms, const MixedOptions & opt, WaitPolicy policy = WaitPolicy::Sync);
     LatticeResult lattice_decode(const std::string & context, const std::string & input, int beam,
-                                 int max_homophones, double budget_ms, int max_abbrev = 0);
+                                 int max_homophones, double budget_ms, int max_abbrev = 0,
+                                 WaitPolicy policy = WaitPolicy::Sync);
     // 词的词典权重（词频先验）；词典未就绪或词不在索引里返回 -1。
     int word_weight(const std::string & word) const;
     // 同音词（见 Lexicon::homophones）；词典或词表未就绪时返回空
@@ -221,7 +229,9 @@ private:
     void run_score(const std::shared_ptr<ScoreJob> & job);
     void run_lattice(const std::shared_ptr<ScoreJob> & job);
     LatticeResult lattice_decode_impl(const std::string & context, const std::string & input, int beam,
-                                      int max_homophones, double budget_ms, int max_abbrev, const MixedOptions * mixed = nullptr);
+                                      int max_homophones, double budget_ms, int max_abbrev,
+                                      const MixedOptions * mixed = nullptr,
+                                      bool * has_plain_out = nullptr, double * plain_out = nullptr);
     std::shared_ptr<ScoreJob> begin_score(const std::string & context, const std::vector<std::string> & cands,
                                           Clock::time_point t0, ScoreResult * res, bool enqueue = true);
     void finish_score(const std::shared_ptr<ScoreJob> & job, Clock::time_point deadline, double budget_ms, ScoreResult * res);

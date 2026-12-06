@@ -27,8 +27,10 @@ struct FilterConfig {
     int lattice_min_chars = 6;
     int lattice_homophones = 7;
     int lattice_budget_ms = 80;
+    bool lattice_async = false;     // 显式开启整句词图异步补刷（默认关）
     bool mixed = true;
     int mixed_budget_ms = 120;
+    bool mixed_async = false;       // 显式开启中英混输异步补刷（默认关）
     double mixed_margin = 0;
     MixedOptions mixed_opts;
     bool mixed_lower = true;

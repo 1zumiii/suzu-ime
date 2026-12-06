@@ -281,6 +281,14 @@ void AiBreaker::on_outcome(BreakerOutcome outcome) {
         maybe_mark_stable_locked();
         return;
     }
+    if (outcome == BreakerOutcome::Deferred) {
+        // 显式异步延后：不计入软超时暂停，但仍检查工作线程是否卡死（无心跳进展）
+        if (hooks_.stall_ms && hooks_.stall_ms() >= (double)policy_.hang_ms) {
+            clear_pause_locked();
+            enter_stall_locked();
+        }
+        return;
+    }
     if (outcome != BreakerOutcome::Timeout) return;
     st_.total_timeouts++;
     // 先区分卡死与忙：任务长时间没有进展才算卡死，墙钟慢但心跳在动只算忙

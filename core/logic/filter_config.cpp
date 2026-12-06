@@ -39,11 +39,13 @@ FilterConfig FilterConfig::load(const ConfigReader & sc) {
     if (auto v = sc.get_int("llm_rerank/lattice_min_chars")) c.lattice_min_chars = std::max(2, *v);
     if (auto v = sc.get_int("llm_rerank/lattice_homophones")) c.lattice_homophones = std::max(1, std::min(15, *v));
     if (auto v = sc.get_int("llm_rerank/lattice_abbrev")) c.lattice_abbrev = std::max(0, std::min(60, *v));
-    if (auto v = sc.get_int("llm_rerank/lattice_budget_ms")) c.lattice_budget_ms = std::max(10, *v);
+    if (auto v = sc.get_int("llm_rerank/lattice_budget_ms")) c.lattice_budget_ms = std::max(1, *v);
+    if (auto v = sc.get_bool("llm_rerank/lattice_async")) c.lattice_async = *v;
     if (auto v = sc.get_int("llm_rerank/long_sentence_chars")) c.long_sentence_chars = std::max(2, *v);
     if (auto v = sc.get_int("llm_rerank/long_sentence_keep")) c.long_sentence_keep = std::max(0, *v);
     if (auto v = sc.get_bool("llm_rerank/mixed")) c.mixed = *v;
-    if (auto v = sc.get_int("llm_rerank/mixed_budget_ms")) c.mixed_budget_ms = std::max(20, *v);
+    if (auto v = sc.get_int("llm_rerank/mixed_budget_ms")) c.mixed_budget_ms = std::max(1, *v);
+    if (auto v = sc.get_bool("llm_rerank/mixed_async")) c.mixed_async = *v;
     if (auto v = sc.get_double("llm_rerank/mixed_margin")) c.mixed_margin = *v;
     if (auto v = sc.get_double("llm_rerank/mixed_dict_letter")) c.mixed_opts.dict_letter = *v;
     if (auto v = sc.get_double("llm_rerank/mixed_unk_letter")) c.mixed_opts.unk_letter = *v;

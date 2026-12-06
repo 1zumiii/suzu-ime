@@ -648,7 +648,8 @@ struct RerankFilter::Impl {
         if (cc < cfg.lattice_min_chars) return;
         int beam = cfg.lattice_beam ? *cfg.lattice_beam : (llm->is_daemon() ? 1 : 2);
         if (beam <= 0) return;
-        auto ll = llm->lattice(context, input, beam, cfg.lattice_homophones, cfg.lattice_budget_ms, cfg.lattice_abbrev);
+        auto ll = llm->lattice(context, input, beam, cfg.lattice_homophones, cfg.lattice_budget_ms, cfg.lattice_abbrev,
+                               cfg.lattice_async);
         if (!ll || ll->empty()) return;
         std::unordered_set<std::string> have;
         std::unordered_map<std::string, int> pos;
@@ -790,7 +791,7 @@ struct RerankFilter::Impl {
         MixedOptions opts = cfg.mixed_opts;
         opts.lower = cfg.mixed_lower;
         opts.lower_ambiguous = cfg.mixed_lower && cfg.mixed_ambiguous;
-        MixedOutcome r = llm->mixed(context, input, beam, cfg.lattice_homophones, cfg.mixed_budget_ms, opts);
+        MixedOutcome r = llm->mixed(context, input, beam, cfg.lattice_homophones, cfg.mixed_budget_ms, opts, cfg.mixed_async);
         if (!r.ok || r.paths.empty()) {
             dbg("mixed: no result " + r.why);
             return std::nullopt;
@@ -820,8 +821,14 @@ struct RerankFilter::Impl {
             else return std::nullopt;
         } else if (has_alpha(best.w)) {
             text = mixed_spaces(best.w);
-            margin = r.plain ? best.s - *r.plain : kInf;
-            pos = margin >= cfg.mixed_margin ? 1 : 2;
+            if (!r.plain && cfg.mixed_async) {
+                // 显式异步模式下基线分尚未算完：暂不置顶，先排第 2，待补刷带回基线分再决定
+                margin = 0;
+                pos = 2;
+            } else {
+                margin = r.plain ? best.s - *r.plain : kInf;
+                pos = margin >= cfg.mixed_margin ? 1 : 2;
+            }
         } else {
             text = best.w;
             margin = 0;

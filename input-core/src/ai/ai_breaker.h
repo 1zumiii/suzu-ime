@@ -39,7 +39,7 @@ struct BreakerPolicy {
 
 enum class BreakerTrip : int32_t { None = 0, Crashes = 1, Stalled = 2 };   // 与 SuzuTripReason 取值相同
 
-enum class BreakerOutcome { Ok, Timeout, Other };   // 与引擎的 WaitOutcome 一一对应
+enum class BreakerOutcome { Ok, Timeout, Deferred, Other };   // 与引擎的 WaitOutcome 一一对应
 
 struct BreakerStatus {
     bool available = false;      // 本构建含推理核心

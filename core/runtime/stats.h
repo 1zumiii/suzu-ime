@@ -51,6 +51,7 @@ struct EngineStats {
     // 工作线程
     uint64_t prepares = 0, prepare_done = 0;
     uint64_t jobs_done = 0, jobs_dropped = 0;   // 被放弃（等待方已超时且有更新的请求）的任务
+    uint64_t fg_preemptions = 0;                // 词图位置边界让出执行权、前台打分/生成插队完成的次数
     uint64_t loads = 0, load_failures = 0, unloads = 0, decode_failures = 0;
     // 打分与生成任务里上文的命中情况。hit：完全命中。partial：复用了句首符以外的前缀，只解码新增的字。full：整段解码（最多复用句首符）。
     // full_long：full 里解码不少于 20 个字的次数（窗口满后滑动等，手机亮屏时每次约 32 ms）

@@ -87,10 +87,12 @@ public:
         o.gen_why = "not_tried";
         return o;
     }
-    virtual std::optional<std::vector<PathScore>> lattice(const std::string &, const std::string &, int, int, double, int) {
+    virtual std::optional<std::vector<PathScore>> lattice(const std::string &, const std::string &, int, int, double, int,
+                                                          bool /*async_refresh*/ = false) {
         return std::nullopt;
     }
-    virtual MixedOutcome mixed(const std::string &, const std::string &, int, int, double, const MixedOptions &) {
+    virtual MixedOutcome mixed(const std::string &, const std::string &, int, int, double, const MixedOptions &,
+                               bool /*async_refresh*/ = false) {
         return {};
     }
     virtual std::optional<int> word_freq(const std::string &) { return std::nullopt; }

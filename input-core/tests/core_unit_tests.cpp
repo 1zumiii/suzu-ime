@@ -259,6 +259,19 @@ void test_breaker_stall() {
     CHECK(b->status().trip == BreakerTrip::None);
     CHECK(!b->status().busy);
     CHECK_EQ(h.pauses.back(), (int64_t)0);
+    // 显式异步延后（Deferred）：正常推进时不触发软暂停，但工作线程真卡死时仍立即触发 Stalled
+    h.running = true;
+    h.stall = 100;
+    for (int i = 0; i < 10; i++) b->on_outcome(BreakerOutcome::Deferred);
+    CHECK(!b->status().busy);
+    CHECK(b->status().trip == BreakerTrip::None);
+    h.stall = 20'000;
+    b->on_outcome(BreakerOutcome::Deferred);
+    CHECK(b->status().trip == BreakerTrip::Stalled);
+    h.running = false;
+    b->reset();
+    CHECK(b->status().trip == BreakerTrip::None);
+
     b->clean_exit();
 }
 

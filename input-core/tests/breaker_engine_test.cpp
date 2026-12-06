@@ -129,6 +129,9 @@ int main(int argc, char ** argv) {
     cfg.model_path = model;
     cfg.vocab_path = vocab;
     cfg.n_threads = 4;
+    if (const char * lex_dir = std::getenv("SUZU_TEST_LEXICON"); lex_dir && fs::exists(lex_dir)) {
+        cfg.lexicon_dir = lex_dir;
+    }
     engine.set_config(cfg);
 
     // 按真实时钟运行，参数缩小以便几秒内跑完
@@ -145,8 +148,11 @@ int main(int argc, char ** argv) {
     hooks.job_running = [&] { return engine.job_running(); };
     AiBreaker breaker(dir.string(), "test", true, policy, std::move(hooks));
     engine.set_wait_observer([&](WaitOutcome o) {
-        breaker.on_outcome(o == WaitOutcome::Ok ? BreakerOutcome::Ok
-                                                : o == WaitOutcome::Timeout ? BreakerOutcome::Timeout : BreakerOutcome::Other);
+        BreakerOutcome bo = BreakerOutcome::Other;
+        if (o == WaitOutcome::Ok) bo = BreakerOutcome::Ok;
+        else if (o == WaitOutcome::Timeout) bo = BreakerOutcome::Timeout;
+        else if (o == WaitOutcome::Deferred) bo = BreakerOutcome::Deferred;
+        breaker.on_outcome(bo);
     });
     CHECK(breaker.start());
 
@@ -156,6 +162,70 @@ int main(int argc, char ** argv) {
         return 1;
     }
     CHECK_STATUS(key(engine, 0), ScoreStatus::Ok);
+
+    // ---------------------------------------------------------------- 0.5 异步词图：熔断隔离、补刷与前台插队抢占
+    if (!cfg.lexicon_dir.empty()) {
+        g_case = "async_lattice_breaker_and_preempt";
+        CHECK(wait_until([&] { return engine.word_weight("今天") >= 0; }, 10'000));
+
+        // 1) 连续 8 次显式异步延后（WaitPolicy::AsyncRefresh）不触发熔断（软暂停阈值仅 4）
+        std::atomic<int> late_hits{0};
+        engine.set_late_result_observer([&] { late_hits.fetch_add(1, std::memory_order_relaxed); });
+        const std::vector<std::string> inputs = {
+            "womenmingtianshangwu", "jintiantianqizhenbucuo", "wozaixiebug", "womenkaigemeeting",
+            "zhegexiangmudejishufangan", "yiqiqugongyuansanbu", "mingtianxiawukaihui", "zuotianwanshangchifan"
+        };
+        for (const auto & s : inputs) {
+            LatticeResult lr = engine.lattice_decode("昨天下午我和同事在会议室里讨论了很久", s, 2, 7, 1.0, 0,
+                                                     WaitPolicy::AsyncRefresh);
+            CHECK(lr.status == ScoreStatus::Timeout || lr.status == ScoreStatus::Ok);
+        }
+        CHECK(!breaker.status().busy);
+        CHECK(breaker.status().trip == BreakerTrip::None);
+
+        // 2) 后台算完触发 late_result_observer，且最后一条随后命中缓存
+        CHECK(wait_until([&] { return !engine.job_running() && late_hits.load() > 0; }, 5'000));
+        LatticeResult cached = engine.lattice_decode("昨天下午我和同事在会议室里讨论了很久", inputs.back(), 2, 7, 10.0);
+        CHECK(cached.status == ScoreStatus::Ok);
+        CHECK(cached.cache_hit);
+
+        // 3) 混输复合任务（m + p）显式异步超时后，补刷回来双双命中且带回 plain 基线分
+        MixedOptions mopt;
+        mopt.lower = true;
+        mopt.lower_ambiguous = true;
+        late_hits.store(0);
+        MixedResult mr1 = engine.mixed_decode("今天天气不错", "wozaixiebug", 2, 7, 1.0, mopt, WaitPolicy::AsyncRefresh);
+        CHECK(mr1.status == ScoreStatus::Timeout || mr1.status == ScoreStatus::Ok);
+        CHECK(wait_until([&] { return !engine.job_running(); }, 5'000));
+        MixedResult mr2 = engine.mixed_decode("今天天气不错", "wozaixiebug", 2, 7, 5.0, mopt, WaitPolicy::AsyncRefresh);
+        CHECK(mr2.status == ScoreStatus::Ok);
+        CHECK(mr2.has_plain);
+
+        // 4) 前台插队抢占：验证插队计数实际触发，且插队后的词图首选文本与分数和无插队参考一致
+        const std::string long_in = "womenmingtianshangwujixutaolunzhegexiangmudejishufangan";
+        const std::string long_ctx_a = "昨天下午我和同事在会议室里讨论了很久关于这个项目的细节";
+        const std::string long_ctx_b = "今天上午我和团队在办公室里仔细核对了这个版本的交付计划";
+        LatticeResult ref = engine.lattice_decode(long_ctx_a, long_in, 2, 7, 5000.0);
+        CHECK(ref.status == ScoreStatus::Ok && !ref.texts.empty());
+        // 换上文清掉词图快照与逐词缓存，确保下一轮真走完整词图计算
+        LatticeResult clear_cache = engine.lattice_decode(long_ctx_b, "jintian", 1, 3, 5000.0);
+        CHECK(clear_cache.status == ScoreStatus::Ok);
+
+        const uint64_t preempt0 = engine.stats().fg_preemptions;
+        LatticeResult async_lr = engine.lattice_decode(long_ctx_a, long_in, 2, 7, 1.0, 0, WaitPolicy::AsyncRefresh);
+        CHECK(async_lr.status == ScoreStatus::Timeout);
+        double fg_wait = 0;
+        ScoreResult fg = key(engine, 200, &fg_wait);
+        CHECK_STATUS(fg, ScoreStatus::Ok);
+        CHECK(engine.stats().fg_preemptions > preempt0);
+        CHECK(wait_until([&] { return !engine.job_running(); }, 5'000));
+        LatticeResult after_preempt = engine.lattice_decode(long_ctx_a, long_in, 2, 7, 10.0);
+        CHECK(after_preempt.status == ScoreStatus::Ok && after_preempt.cache_hit);
+        CHECK(after_preempt.texts == ref.texts);
+        // 插队可能改变上文槽复用路径，不同批次矩阵核存在已知微弱浮点噪声（单词至多 ~0.05，整句累计 < 0.25）
+        CHECK(std::abs(after_preempt.scores[0] - ref.scores[0]) < 0.25);
+        engine.set_late_result_observer(nullptr);
+    }
 
     // ---------------------------------------------------------------- 1. 短时尖峰
     g_case = "spike";

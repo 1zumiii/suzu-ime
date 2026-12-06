@@ -135,6 +135,7 @@ struct Engine::ScoreJob {
     int beam = 0, k = 0;
     std::shared_ptr<const Vocab> vocab;   // 生成：把词条编号还原成词
     std::shared_ptr<ScoreJob> partner;    // 打分任务捎带的生成任务：两者共用一次解码，一起完成
+    std::shared_ptr<ScoreJob> follow_up;  // 混输词图捎带的纯拼音基线词图：主任务唤醒后紧接着算完再发补刷
     int miss_kind = -1;        // 工作线程开始处理时判定的归因（上文真没命中时才计数）
 };
 
@@ -636,43 +637,44 @@ GenResult Engine::generate(const std::string & context, const std::string & inpu
 }
 
 MixedResult Engine::mixed_decode(const std::string & context, const std::string & input, int beam,
-                                 int max_homophones, double budget_ms, const MixedOptions & opt) {
-    const Clock::time_point t0 = Clock::now();
+                                 int max_homophones, double budget_ms, const MixedOptions & opt, WaitPolicy policy) {
     MixedResult out;
-    LatticeResult m = lattice_decode_impl(context, input, beam, max_homophones, budget_ms, 0, &opt);
+    bool has_plain = false;
+    double plain = 0.0;
+    LatticeResult m = lattice_decode_impl(context, input, beam, max_homophones, budget_ms, 0, &opt, &has_plain, &plain);
     out.status = m.status;
     if (m.status == ScoreStatus::Ok) {
         out.texts = std::move(m.texts);
         out.scores = std::move(m.scores);
-        std::string lower = input;
-        for (char & c : lower) if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
-        const double left = budget_ms - ms_between(t0, Clock::now());
-        if (left > 5) {
-            LatticeResult p = lattice_decode_impl(context, lower, 1, max_homophones, left, 0);
-            if (p.status == ScoreStatus::Ok && !p.scores.empty()) {
-                out.has_plain = true;
-                out.plain = p.scores[0];
-            }
-        }
+        out.has_plain = has_plain;
+        out.plain = plain;
     }
-    notify_wait(wait_outcome(out.status));
+    const WaitOutcome wo = (policy == WaitPolicy::AsyncRefresh && out.status == ScoreStatus::Timeout)
+                               ? WaitOutcome::Deferred
+                               : wait_outcome(out.status);
+    notify_wait(wo);
     return out;
 }
 
 LatticeResult Engine::lattice_decode(const std::string & context, const std::string & input, int beam,
-                                     int max_homophones, double budget_ms, int max_abbrev) {
+                                     int max_homophones, double budget_ms, int max_abbrev, WaitPolicy policy) {
     LatticeResult res = lattice_decode_impl(context, input, beam, max_homophones, budget_ms, max_abbrev);
-    notify_wait(wait_outcome(res.status));
+    const WaitOutcome wo = (policy == WaitPolicy::AsyncRefresh && res.status == ScoreStatus::Timeout)
+                               ? WaitOutcome::Deferred
+                               : wait_outcome(res.status);
+    notify_wait(wo);
     return res;
 }
 
 LatticeResult Engine::lattice_decode_impl(const std::string & context, const std::string & input, int beam,
                                           int max_homophones, double budget_ms, int max_abbrev,
-                                          const MixedOptions * mixed) {
+                                          const MixedOptions * mixed, bool * has_plain_out, double * plain_out) {
     const Clock::time_point t0 = Clock::now();
     const Clock::time_point deadline =
         t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(budget_ms));
     LatticeResult res;
+    if (has_plain_out) *has_plain_out = false;
+    if (plain_out) *plain_out = 0.0;
     if (beam <= 0 || input.empty()) {
         res.status = ScoreStatus::NotApplicable;
         return res;
@@ -708,13 +710,23 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
 
     std::string snap_key = input + "|" + std::to_string(beam) + "|" + std::to_string(max_homophones) + "|" +
                            std::to_string(max_abbrev);
+    std::string lower_input;
+    std::string plain_snap_key;
+    const bool want_plain = mixed != nullptr && has_plain_out != nullptr && plain_out != nullptr;
     if (mixed) {
         char buf[200];
         std::snprintf(buf, sizeof(buf), "|mixed %.3f %.3f %.3f %.3f %.3f %d %d %d %.3f %d", mixed->dict_letter,
                       mixed->unk_letter, mixed->edge, mixed->cap_pinyin, mixed->case_variant, mixed->ctx_mode,
                       mixed->lower ? 1 : 0, mixed->lower_ambiguous ? 1 : 0, mixed->lower_extra, mixed->lower_min_len);
         snap_key += buf;
+        if (want_plain) {
+            lower_input = input;
+            for (char & c : lower_input) if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+            plain_snap_key = lower_input + "|1|" + std::to_string(max_homophones) + "|0";
+        }
     }
+    bool main_hit = false;
+    bool plain_hit = false;
     {
         std::lock_guard<std::mutex> lk(mu_);
         if (ctx == lattice_snap_ctx_ && lex_gen == lattice_snap_lex_gen_) {
@@ -724,9 +736,30 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
                 res.scores = it->second.scores;
                 res.status = ScoreStatus::Ok;
                 res.cache_hit = true;
-                return res;
+                main_hit = true;
+            }
+            if (want_plain) {
+                auto pit = lattice_snap_cache_.find(plain_snap_key);
+                if (pit != lattice_snap_cache_.end() && !pit->second.scores.empty()) {
+                    *has_plain_out = true;
+                    *plain_out = pit->second.scores[0];
+                    plain_hit = true;
+                }
             }
         }
+    }
+    if (main_hit && (!want_plain || plain_hit)) return res;
+
+    if (main_hit && want_plain && !plain_hit) {
+        const double left = budget_ms - ms_between(t0, Clock::now());
+        if (left > 1) {
+            LatticeResult p = lattice_decode_impl(context, lower_input, 1, max_homophones, left, 0);
+            if (p.status == ScoreStatus::Ok && !p.scores.empty()) {
+                *has_plain_out = true;
+                *plain_out = p.scores[0];
+            }
+        }
+        return res;
     }
 
     // 锁外构词图（词典索引只读）
@@ -737,7 +770,7 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
     auto job = std::make_shared<ScoreJob>();
     job->t0 = t0;
     job->is_lattice = true;
-    job->ctx = std::move(ctx);
+    job->ctx = ctx;
     job->beam = beam;
     job->lex_gen = lex_gen;
     job->lattice_snap_key = snap_key;
@@ -746,6 +779,21 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
         job->ctx_mode = mixed->ctx_mode;
         const TokenSeq comma = vocab->encode("，");
         if (comma.size() == 1) job->punct_token = comma[0];
+        if (want_plain && !plain_hit) {
+            Lattice plain_lat = lex->build_lattice(lower_input, max_homophones, 0);
+            if (!plain_lat.empty()) {
+                auto pjob = std::make_shared<ScoreJob>();
+                pjob->t0 = t0;
+                pjob->is_lattice = true;
+                pjob->ctx = ctx;
+                pjob->beam = 1;
+                pjob->lex_gen = lex_gen;
+                pjob->lattice_snap_key = plain_snap_key;
+                pjob->lattice = std::move(plain_lat);
+                pjob->vocab = vocab;
+                job->follow_up = std::move(pjob);
+            }
+        }
     }
     job->vocab = vocab;
 
@@ -769,6 +817,17 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
     if (!job->ok) { res.status = ScoreStatus::Error; return res; }
     res.texts = std::move(job->lattice_texts);
     res.scores = std::move(job->scores);
+    if (want_plain && !plain_hit && job->follow_up) {
+        // 主词图 m 已完成：在剩余预算内等待纯拼音基线 p，超时也不影响 m 返回
+        const double left = budget_ms - ms_between(t0, Clock::now());
+        if (left > 1) {
+            wait_job(lk, job->follow_up, deadline, left);
+        }
+        if (job->follow_up->done && job->follow_up->ok && !job->follow_up->scores.empty()) {
+            *has_plain_out = true;
+            *plain_out = job->follow_up->scores[0];
+        }
+    }
     res.status = ScoreStatus::Ok;
     return res;
 }
@@ -1439,14 +1498,61 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
             prune(beams[pos]);
             if (beams[pos].empty() || job->lattice[pos].empty()) continue;
 
-            // 已被等待方放弃且队列里已有新请求时提前中止，避免把算力浪费在过期按键上
-            {
-                std::lock_guard<std::mutex> lk(mu_);
-                if (job->abandoned && !score_queue_.empty()) {
+            // 位置边界抢占检查：
+            // 1）若已被等待方放弃且队列里有更新的词图任务，提前中止不浪费算力；
+            // 2）若队列里有等待中的前台打分/生成任务，就地插队跑完（含故障注入、取消检查与补刷通知），不绕过 worker_main 后处理
+            while (true) {
+                std::shared_ptr<ScoreJob> fg_job;
+                {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    if (abort_flag_.load(std::memory_order_relaxed)) {
+                        cancelled = true;
+                        break;
+                    }
+                    bool newer_lattice = false;
+                    for (auto it = score_queue_.begin(); it != score_queue_.end(); ++it) {
+                        if ((*it)->is_lattice) {
+                            newer_lattice = true;
+                        } else if (!(*it)->abandoned && !fg_job) {
+                            fg_job = std::move(*it);
+                            score_queue_.erase(it);
+                            stats_.queue_ms.add(ms_between(fg_job->submitted, Clock::now()));
+                            fg_job->miss_kind = classify_miss_locked(fg_job->ctx, now_ms());
+                            stats_.fg_preemptions++;
+                            break;
+                        }
+                    }
+                    if (!fg_job) {
+                        if (job->abandoned && (newer_lattice || !score_queue_.empty())) cancelled = true;
+                        break;
+                    }
+                }
+                if (injected_stall()) {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    fg_job->done = true;
+                    fg_job->ok = false;
+                    fg_job->done_cv.notify_all();
+                    if (fg_job->partner) { fg_job->partner->done = true; fg_job->partner->ok = false; fg_job->partner->done_cv.notify_all(); }
+                } else {
+                    run_score(fg_job);
+                }
+                // 若插队期间收到熔断取消：留给外层 worker_main 统一清缓存并记 aborts，当前词图立即中止
+                if (abort_flag_.load(std::memory_order_relaxed)) {
                     cancelled = true;
                     break;
                 }
+                // 插队任务若也已超时且结果有效、队空，照常发补刷通知
+                std::shared_ptr<const LateResultObserver> late_cb;
+                {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    if (fg_job->abandoned && fg_job->ok && score_queue_.empty()) {
+                        std::lock_guard<std::mutex> olk(observer_mu_);
+                        late_cb = late_observer_;
+                    }
+                }
+                if (late_cb) (*late_cb)();
             }
+            if (cancelled) break;
 
             // 先查缓存，收集这个位置所有（束状态 × 边）缺分的词
             struct Work {
@@ -1559,25 +1665,32 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
     }
 
     const double ms = ms_between(t0, Clock::now());
-    std::lock_guard<std::mutex> lk(mu_);
-    stats_.cand_tokens += (uint64_t)total_st.cand_tokens;
-    stats_.decode_calls += (uint64_t)total_st.decode_calls;
-    if (ok) {
-        if (job->ctx != lattice_snap_ctx_ || job->lex_gen != lattice_snap_lex_gen_ ||
-            lattice_snap_cache_.size() >= 64) {
-            lattice_snap_cache_.clear();
-            lattice_snap_ctx_ = job->ctx;
-            lattice_snap_lex_gen_ = job->lex_gen;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        stats_.cand_tokens += (uint64_t)total_st.cand_tokens;
+        stats_.decode_calls += (uint64_t)total_st.decode_calls;
+        if (ok) {
+            if (job->ctx != lattice_snap_ctx_ || job->lex_gen != lattice_snap_lex_gen_ ||
+                lattice_snap_cache_.size() >= 64) {
+                lattice_snap_cache_.clear();
+                lattice_snap_ctx_ = job->ctx;
+                lattice_snap_lex_gen_ = job->lex_gen;
+            }
+            lattice_snap_cache_[job->lattice_snap_key] = {out_texts, out_scores};
+            job->lattice_texts = std::move(out_texts);
+            job->scores = std::move(out_scores);
+        } else if (cancelled) {
+            stats_.jobs_dropped++;
         }
-        lattice_snap_cache_[job->lattice_snap_key] = {out_texts, out_scores};
-        job->lattice_texts = std::move(out_texts);
-        job->scores = std::move(out_scores);
-    } else if (cancelled) {
-        stats_.jobs_dropped++;
+        job->ok = ok;
+        job->done = true;
+        job->done_cv.notify_all();
     }
-    job->ok = ok;
-    job->done = true;
-    job->done_cv.notify_all();
+    // 主词图完成后立即唤醒等待方，再紧接着在同一工作线程算完捎带的纯拼音基线 p，
+    // 既不拖慢同步路径，又保证异步补刷触发时 m 与 p 双双已在缓存里
+    if (ok && !cancelled && job->follow_up) {
+        run_lattice(job->follow_up);
+    }
     if (ms > 80) {
         log_event("slow lattice compute=%.1f beam=%d tok=%d decodes=%d cancelled=%d",
                   ms, job->beam, total_st.cand_tokens, total_st.decode_calls, cancelled ? 1 : 0);

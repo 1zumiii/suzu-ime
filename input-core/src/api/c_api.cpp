@@ -89,6 +89,7 @@ suzu::input::BreakerOutcome to_breaker(int outcome) {
     switch ((suzu::WaitOutcome)outcome) {
         case suzu::WaitOutcome::Ok: return suzu::input::BreakerOutcome::Ok;
         case suzu::WaitOutcome::Timeout: return suzu::input::BreakerOutcome::Timeout;
+        case suzu::WaitOutcome::Deferred: return suzu::input::BreakerOutcome::Deferred;
         case suzu::WaitOutcome::Other: break;
     }
 #else

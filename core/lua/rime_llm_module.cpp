@@ -78,8 +78,9 @@ int l_lattice(lua_State * L) {
     lua_Integer max_h = luaL_optinteger(L, 4, 7);
     double budget = lua_isnumber(L, 5) ? lua_tonumber(L, 5) : (double)g_budget_ms;
     lua_Integer max_abbrev = luaL_optinteger(L, 6, 0);
+    const suzu::WaitPolicy policy = lua_toboolean(L, 7) != 0 ? suzu::WaitPolicy::AsyncRefresh : suzu::WaitPolicy::Sync;
     suzu::LatticeResult r = engine().lattice_decode(std::string(ctx, cl), std::string(in, il), (int)beam, (int)max_h,
-                                                    budget, (int)max_abbrev);
+                                                    budget, (int)max_abbrev, policy);
     if (r.status != ScoreStatus::Ok) return sl::push_skip(L, suzu::score_reason(r.status));
     lua_createtable(L, (int)r.texts.size(), 0);
     for (size_t i = 0; i < r.texts.size(); i++) {
@@ -104,6 +105,7 @@ int l_mixed(lua_State * L) {
     lua_Integer max_h = luaL_optinteger(L, 4, 7);
     double budget = lua_isnumber(L, 5) ? lua_tonumber(L, 5) : (double)g_budget_ms;
     suzu::MixedOptions opt;
+    suzu::WaitPolicy policy = suzu::WaitPolicy::Sync;
     if (lua_istable(L, 6)) {
         auto num = [&](const char * k, float * dst) {
             lua_getfield(L, 6, k);
@@ -125,9 +127,13 @@ int l_mixed(lua_State * L) {
         lua_getfield(L, 6, "lower_ambiguous");
         opt.lower_ambiguous = lua_toboolean(L, -1) != 0;
         lua_pop(L, 1);
+        lua_getfield(L, 6, "async_refresh");
+        const bool async_ref = lua_toboolean(L, -1) != 0;
+        lua_pop(L, 1);
+        if (async_ref) policy = suzu::WaitPolicy::AsyncRefresh;
     }
     suzu::MixedResult r = engine().mixed_decode(std::string(ctx, cl), std::string(in, il), (int)beam, (int)max_h,
-                                                budget, opt);
+                                                budget, opt, policy);
     if (r.status != ScoreStatus::Ok) return sl::push_skip(L, suzu::score_reason(r.status));
     lua_createtable(L, 0, 2);
     lua_createtable(L, (int)r.texts.size(), 0);
