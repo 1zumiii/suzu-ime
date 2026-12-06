@@ -21,5 +21,6 @@
     <Compile Include="..\SuzuSettings\ViewModels\**\*.cs" Link="Linked\ViewModels\%(Filename)%(Extension)" />
     <Compile Include="..\SuzuSettings\Services\ISettingsService.cs" Link="Linked\Services\ISettingsService.cs" />
     <Compile Include="..\SuzuSettings\Services\ShellServices.cs" Link="Linked\Services\ShellServices.cs" />
+    <Compile Include="..\SuzuSettings\Services\SettingsService.cs" Link="Linked\Services\SettingsService.cs" />
   </ItemGroup>
 </Project>

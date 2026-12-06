@@ -552,7 +552,42 @@ void HandleConnection(PipeConnection& conn,
 
 }  // namespace
 
+// 停止事件名：与服务互斥量同名加 ".Stop"，按用户和会话区分。
+std::wstring StopEventNameFor(const std::wstring& mutex_name) {
+  return mutex_name.empty() ? std::wstring() : mutex_name + L".Stop";
+}
+
+// SuzuServer.exe --shutdown：请本会话正在运行的服务正常退出，最多等 8 秒。
+// 安装器升级或卸载前先调用它，再用 taskkill /F 兜底。被强杀的服务来不及写
+// “干净退出”标记，AI 熔断器会把它记成一次崩溃，装三次就会熔断 AI。
+// 返回 0 表示没有服务在运行或服务已退出，1 表示等超时。
+int RunShutdownRequest() {
+  const std::wstring mutex_name = BuildDefaultServerMutexName();
+  HANDLE ev = OpenEventW(EVENT_MODIFY_STATE, FALSE,
+                         StopEventNameFor(mutex_name).c_str());
+  if (ev == nullptr) {
+    return 0;
+  }
+  SetEvent(ev);
+  CloseHandle(ev);
+  for (int i = 0; i < 80; ++i) {
+    HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, mutex_name.c_str());
+    if (m == nullptr) {
+      return 0;
+    }
+    CloseHandle(m);
+    Sleep(100);
+  }
+  return 1;
+}
+
 int RunServerMain(int argc, wchar_t** argv) {
+  for (int i = 1; i < argc; ++i) {
+    if (std::wstring_view(argv[i]) == L"--shutdown") {
+      return RunShutdownRequest();
+    }
+  }
+
   std::wstring input_pipe_name;
   std::wstring control_pipe_name;
   std::wstring mutex_name;
@@ -741,8 +776,11 @@ int RunServerMain(int argc, wchar_t** argv) {
   std::thread stop_watcher;
   HANDLE stop_watcher_quit = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   HANDLE ext_stop_ev = nullptr;
-  if (!stop_event_name.empty()) {
-    ext_stop_ev = CreateEventW(nullptr, TRUE, FALSE, stop_event_name.c_str());
+  // 测试用 --stop-event 指定的事件；正常运行时用默认停止事件，供 --shutdown 使用。
+  const std::wstring effective_stop_event =
+      stop_event_name.empty() ? StopEventNameFor(mutex_name) : stop_event_name;
+  if (!effective_stop_event.empty()) {
+    ext_stop_ev = CreateEventW(nullptr, TRUE, FALSE, effective_stop_event.c_str());
     if (ext_stop_ev != nullptr) {
       stop_watcher = std::thread([ext_stop_ev, stop_watcher_quit]() {
         HANDLE handles[2] = {ext_stop_ev, stop_watcher_quit};

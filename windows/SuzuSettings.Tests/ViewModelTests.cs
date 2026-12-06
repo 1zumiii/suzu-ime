@@ -307,7 +307,6 @@ public class DynamicSettingsViewModelTests
         await vm.ActivateAsync(CancellationToken.None);
 
         Assert.True(vm.ShowAiHeader);
-        Assert.Equal("保存参数并重新部署", vm.SaveButtonText);
         Assert.Single(vm.Fields);
         Assert.Equal("c.ai", vm.Fields[0].Path);
         Assert.True(vm.CanResetBreaker);
@@ -315,59 +314,94 @@ public class DynamicSettingsViewModelTests
         Assert.Empty(_service.Calls);
     }
 
-    [Fact]
-    public async Task Save_collects_typed_values_and_reports_success()
+    private async Task<DynamicSettingsViewModel> LoadedAsync()
     {
         SeedFields();
         DynamicSettingsViewModel vm = Create(safeOnly: true);
+        vm.SaveDelay = TimeSpan.Zero;
         await vm.ActivateAsync(CancellationToken.None);
-        ((NumberFieldViewModel)vm.Fields[1]).Number = 4.6;
-
-        await vm.SaveCommand.ExecuteAsync(null);
-
-        Assert.NotNull(_service.SavedChanges);
-        Assert.Equal(true, _service.SavedChanges!["a.flag"]);
-        Assert.Equal(5L, _service.SavedChanges["a.count"]);
-        Assert.Equal(0.5, _service.SavedChanges["b.weight"]);
-        Assert.Equal("设置已保存并开始重新部署", _feedback.Last.Title);
-        Assert.Equal(0, _busy.Active);
+        return vm;
     }
 
     [Fact]
-    public async Task Save_with_nan_stops_before_calling_the_service()
+    public async Task Loading_values_does_not_save()
     {
-        SeedFields();
-        DynamicSettingsViewModel vm = Create(safeOnly: true);
-        await vm.ActivateAsync(CancellationToken.None);
-        var count = (NumberFieldViewModel)vm.Fields[1];
-        count.Number = double.NaN;
+        DynamicSettingsViewModel vm = await LoadedAsync();
+        await vm.PendingSave;
 
-        await vm.SaveCommand.ExecuteAsync(null);
+        Assert.Null(_service.SavedChanges);
+    }
+
+    [Fact]
+    public async Task Toggle_change_saves_only_that_field_and_reports_redeploy()
+    {
+        DynamicSettingsViewModel vm = await LoadedAsync();
+
+        ((BoolFieldViewModel)vm.Fields[0]).IsOn = false;
+        await vm.PendingSave;
+
+        Assert.NotNull(_service.SavedChanges);
+        Assert.Single(_service.SavedChanges!);
+        Assert.Equal(false, _service.SavedChanges!["a.flag"]);
+        Assert.Equal("已保存", _feedback.Last.Title);
+    }
+
+    [Fact]
+    public async Task Integer_field_is_rounded_and_unchanged_fields_are_not_sent_again()
+    {
+        DynamicSettingsViewModel vm = await LoadedAsync();
+
+        ((NumberFieldViewModel)vm.Fields[1]).Number = 4.6;
+        await vm.PendingSave;
+        Assert.Equal(5L, _service.SavedChanges!["a.count"]);
+
+        _service.SavedChanges = null;
+        ((NumberFieldViewModel)vm.Fields[1]).Number = 5;
+        await vm.PendingSave;
+        Assert.Null(_service.SavedChanges);
+    }
+
+    [Fact]
+    public async Task Cleared_number_box_is_marked_and_not_saved()
+    {
+        DynamicSettingsViewModel vm = await LoadedAsync();
+        var count = (NumberFieldViewModel)vm.Fields[1];
+
+        count.Number = double.NaN;
+        await vm.PendingSave;
 
         Assert.Null(_service.SavedChanges);
         Assert.Equal("请输入有效数值", count.ErrorMessage);
-        Assert.True(count.HasError);
-        Assert.Equal("参数校验未通过", _feedback.Last.Title);
-        Assert.Equal(0, _busy.Active);
     }
 
     [Fact]
-    public async Task Save_rejected_by_server_maps_field_errors_and_keeps_input()
+    public async Task Rejected_save_maps_field_errors_and_keeps_input()
     {
-        SeedFields();
         _service.SettingsSaveResult = new SaveResult(false, "x", new Dictionary<string, string> { ["b.weight"] = "必须小于 0.4" });
-        DynamicSettingsViewModel vm = Create(safeOnly: true);
-        await vm.ActivateAsync(CancellationToken.None);
+        DynamicSettingsViewModel vm = await LoadedAsync();
         var weight = (NumberFieldViewModel)vm.Fields[2];
-        weight.Number = 0.9;
 
-        await vm.SaveCommand.ExecuteAsync(null);
+        weight.Number = 0.9;
+        await vm.PendingSave;
 
         Assert.Equal("必须小于 0.4", weight.ErrorMessage);
         Assert.Equal(0.9, weight.Number);
         Assert.False(vm.Fields[0].HasError);
-        Assert.Equal("保存设置未通过", _feedback.Last.Title);
+        Assert.Equal("设置没有保存", _feedback.Last.Title);
         Assert.Equal(FeedbackSeverity.Error, _feedback.Last.Severity);
+    }
+
+    [Fact]
+    public async Task Missing_value_falls_back_to_field_default()
+    {
+        _service.Settings = (
+            new List<SettingFieldMeta> { new("AI", "x.top", "float", 0, 10, 0.1, "首位门控", "", false, Default: 1.5) },
+            new Dictionary<string, JsonElement>());
+        DynamicSettingsViewModel vm = Create(safeOnly: false);
+
+        await vm.ActivateAsync(CancellationToken.None);
+
+        Assert.Equal(1.5, ((NumberFieldViewModel)vm.Fields[0]).Number);
     }
 
     [Fact]
@@ -556,5 +590,30 @@ public class ModelsViewModelTests
         await vm.ImportGrammarCommand.ExecuteAsync(null);
         Assert.Equal(1, _downloader.ImportGrammarCalls);
         Assert.Equal(FeedbackSeverity.Success, _feedback.Last.Severity);
+    }
+}
+
+public class SettingsDescribeContractTests
+{
+    // 与 input-core/src/settings/settings.cpp 的 describe_json 输出同形。
+    private const string CoreDescribe =
+        "[{\"key\":\"llm_rerank/unified/top_gate\",\"group\":\"AI 排序\",\"type\":\"float\",\"label\":\"首位门控\"," +
+        "\"help\":\"h\",\"default\":1.5,\"min\":0,\"max\":10,\"step\":0.1}," +
+        "{\"key\":\"suzu_fix/cursor_swap\",\"group\":\"编辑\",\"type\":\"bool\",\"label\":\"光标换词\"," +
+        "\"help\":\"h\",\"default\":true,\"safe\":true}]";
+
+    [Fact]
+    public void Core_describe_json_keeps_field_keys_and_defaults()
+    {
+        List<SettingFieldMeta> fields = SuzuSettings.Services.SettingsService.ParseFieldsJson(CoreDescribe);
+
+        Assert.Equal(2, fields.Count);
+        Assert.Equal("llm_rerank/unified/top_gate", fields[0].Path);
+        Assert.Equal(1.5, fields[0].Default);
+        Assert.False(fields[0].Safe);
+        Assert.Equal("suzu_fix/cursor_swap", fields[1].Path);
+        Assert.Equal("bool", fields[1].Type);
+        Assert.Equal(1, fields[1].Default);
+        Assert.True(fields[1].Safe);
     }
 }

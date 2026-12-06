@@ -116,30 +116,55 @@ public sealed class SettingsService : ISettingsService
 
         try
         {
-            using JsonDocument ddoc = JsonDocument.Parse(descReply.ResultJson);
-            JsonElement arr = ddoc.RootElement.ValueKind == JsonValueKind.Array
-                ? ddoc.RootElement
-                : ddoc.RootElement.TryGetProperty("fields", out var f) ? f : default;
-            if (arr.ValueKind == JsonValueKind.Array)
-            {
-                foreach (JsonElement item in arr.EnumerateArray())
-                {
-                    fields.Add(new SettingFieldMeta(
-                        Group: item.TryGetProperty("group", out var g) ? g.GetString() ?? "" : "",
-                        Path: item.TryGetProperty("path", out var p) ? p.GetString() ?? "" : "",
-                        Type: item.TryGetProperty("type", out var t) ? t.GetString() ?? "bool" : "bool",
-                        Min: item.TryGetProperty("min", out var mn) ? mn.GetDouble() : 0,
-                        Max: item.TryGetProperty("max", out var mx) ? mx.GetDouble() : 100,
-                        Step: item.TryGetProperty("step", out var st) ? st.GetDouble() : 1,
-                        Label: item.TryGetProperty("label", out var lb) ? lb.GetString() ?? "" : "",
-                        Help: item.TryGetProperty("help", out var hp) ? hp.GetString() ?? "" : "",
-                        Safe: item.TryGetProperty("safe", out var sf) && sf.GetBoolean()));
-                }
-            }
+            fields.AddRange(ParseFieldsJson(descReply.ResultJson));
         }
         catch (Exception ex) { Trace.TraceWarning("settings.describe 响应解析失败：" + ex.Message); }
 
         return (fields, values);
+    }
+
+    /// <summary>
+    /// 解析核心 settings.describe 的结果（input-core settings.cpp 的 describe_json）。
+    /// 字段名在 "key" 里；早期版本的设置程序读的是 "path"，结果所有字段名都是空串，
+    /// 读不到当前值、保存时核心报“未知设置”。
+    /// </summary>
+    public static List<SettingFieldMeta> ParseFieldsJson(string json)
+    {
+        var fields = new List<SettingFieldMeta>();
+        using JsonDocument ddoc = JsonDocument.Parse(json);
+        JsonElement arr = ddoc.RootElement.ValueKind == JsonValueKind.Array
+            ? ddoc.RootElement
+            : ddoc.RootElement.TryGetProperty("fields", out var f) ? f : default;
+        if (arr.ValueKind != JsonValueKind.Array) return fields;
+        foreach (JsonElement item in arr.EnumerateArray())
+        {
+            string key = item.TryGetProperty("key", out var k) ? k.GetString() ?? "" : "";
+            if (key.Length == 0) continue;
+            string type = item.TryGetProperty("type", out var t) ? t.GetString() ?? "bool" : "bool";
+            double def = 0;
+            if (item.TryGetProperty("default", out var d))
+            {
+                def = d.ValueKind switch
+                {
+                    JsonValueKind.True => 1,
+                    JsonValueKind.False => 0,
+                    JsonValueKind.Number => d.GetDouble(),
+                    _ => 0,
+                };
+            }
+            fields.Add(new SettingFieldMeta(
+                Group: item.TryGetProperty("group", out var g) ? g.GetString() ?? "" : "",
+                Path: key,
+                Type: type,
+                Min: item.TryGetProperty("min", out var mn) ? mn.GetDouble() : 0,
+                Max: item.TryGetProperty("max", out var mx) ? mx.GetDouble() : 100,
+                Step: item.TryGetProperty("step", out var st) ? st.GetDouble() : 1,
+                Label: item.TryGetProperty("label", out var lb) ? lb.GetString() ?? "" : "",
+                Help: item.TryGetProperty("help", out var hp) ? hp.GetString() ?? "" : "",
+                Safe: item.TryGetProperty("safe", out var sf) && sf.ValueKind == JsonValueKind.True,
+                Default: def));
+        }
+        return fields;
     }
 
     public async Task<SaveResult> SaveSettingsAndDeployAsync(Dictionary<string, object?> changes)

@@ -2,7 +2,7 @@
   <Package
       Name="Suzu Input Method"
       Manufacturer="Suzu"
-      Version="0.1.10.0"
+      Version="0.1.11.0"
       UpgradeCode="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D99"
       Scope="perMachine">
     <MajorUpgrade DowngradeErrorMessage="A newer version of Suzu is already installed." />
@@ -108,6 +108,16 @@
         Execute="deferred"
         Impersonate="no"
         Return="ignore" />
+    <!-- 先请服务正常退出（写干净退出标记），再用 taskkill /F 兜底。直接强杀会被
+         AI 熔断器记成崩溃，连续三次就关掉 AI。以当前用户身份运行，才能找到用户会话里的服务。
+         全新安装时程序还不存在，失败忽略。 -->
+    <CustomAction
+        Id="ShutdownSuzuServer"
+        Directory="INSTALLFOLDER"
+        ExeCommand="&quot;[INSTALLFOLDER]SuzuServer.exe&quot; --shutdown"
+        Execute="immediate"
+        Impersonate="yes"
+        Return="ignore" />
     <CustomAction
         Id="StopSuzuServer"
         Directory="System64Folder"
@@ -133,6 +143,7 @@
         Return="asyncNoWait" />
 
     <InstallExecuteSequence>
+      <Custom Action="ShutdownSuzuServer" Before="StopSuzuServer" />
       <Custom Action="StopSuzuServer" Before="InstallValidate" />
       <Custom Action="StopSuzuSettings" After="StopSuzuServer" />
       <Custom Action="RegisterTipX64" After="InstallFiles" Condition="NOT REMOVE" />

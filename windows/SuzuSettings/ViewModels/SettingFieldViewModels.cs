@@ -31,6 +31,11 @@ public abstract partial class SettingFieldViewModel : ObservableObject
 
     public void ClearError() => ErrorMessage = "";
 
+    /// <summary>用户改了值。页面据此自动保存，不再要求点“保存”。</summary>
+    public event EventHandler? ValueChanged;
+
+    protected void RaiseValueChanged() => ValueChanged?.Invoke(this, EventArgs.Empty);
+
     /// <summary>读取当前输入并校验。返回 false 时 <see cref="ErrorMessage"/> 已被设置。</summary>
     public abstract bool TryCollect(out object? value);
 
@@ -42,13 +47,15 @@ public abstract partial class SettingFieldViewModel : ObservableObject
     {
         if (meta.Type == "bool")
         {
-            bool cur = values.TryGetValue(meta.Path, out var v) && v.ValueKind == JsonValueKind.True;
+            bool cur = values.TryGetValue(meta.Path, out var v)
+                ? v.ValueKind == JsonValueKind.True
+                : meta.Default != 0;
             return new BoolFieldViewModel(meta, groupHeader, cur);
         }
 
         double number = values.TryGetValue(meta.Path, out var n) && n.ValueKind == JsonValueKind.Number
             ? n.GetDouble()
-            : meta.Min;
+            : meta.Default;
         return new NumberFieldViewModel(meta, groupHeader, number);
     }
 }
@@ -63,6 +70,8 @@ public sealed partial class BoolFieldViewModel : SettingFieldViewModel
 
     [ObservableProperty]
     private bool _isOn;
+
+    partial void OnIsOnChanged(bool value) => RaiseValueChanged();
 
     public override bool TryCollect(out object? value)
     {
@@ -89,6 +98,8 @@ public sealed partial class NumberFieldViewModel : SettingFieldViewModel
     /// <summary>数值框内容，用户清空时为 NaN。</summary>
     [ObservableProperty]
     private double _number;
+
+    partial void OnNumberChanged(double value) => RaiseValueChanged();
 
     public override bool TryCollect(out object? value)
     {

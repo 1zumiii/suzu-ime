@@ -31,7 +31,17 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
 
     public bool SafeOnly { get; }
     public bool ShowAiHeader => !SafeOnly;
-    public string SaveButtonText => SafeOnly ? "保存并重新部署" : "保存参数并重新部署";
+
+    /// <summary>改动后等多久再保存。连续点数值框时只在停下后保存并部署一次。</summary>
+    public TimeSpan SaveDelay { get; set; } = TimeSpan.FromMilliseconds(600);
+
+    /// <summary>最近一次排队的自动保存（测试用来等待它完成）。</summary>
+    public Task PendingSave { get; private set; } = Task.CompletedTask;
+
+    private CancellationTokenSource? _saveCts;
+
+    /// <summary>上次成功保存（或从服务端读到）的值，只把变了的字段发给服务端。</summary>
+    private readonly Dictionary<string, object?> _saved = new();
 
     public ObservableCollection<SettingFieldViewModel> Fields { get; } = new();
 
@@ -51,7 +61,9 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         var (fields, values) = await _service.LoadSettingsAsync();
         if (cancellationToken.IsCancellationRequested) return;
 
+        foreach (SettingFieldViewModel old in Fields) old.ValueChanged -= OnFieldValueChanged;
         Fields.Clear();
+        _saved.Clear();
         string? lastGroup = null;
         foreach (SettingFieldMeta meta in fields.Where(f => f.Safe == SafeOnly))
         {
@@ -61,7 +73,10 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
                 header = meta.Group;
                 lastGroup = meta.Group;
             }
-            Fields.Add(SettingFieldViewModel.Create(meta, values, header));
+            SettingFieldViewModel field = SettingFieldViewModel.Create(meta, values, header);
+            if (field.TryCollect(out object? v)) _saved[field.Path] = v;
+            field.ValueChanged += OnFieldValueChanged;
+            Fields.Add(field);
         }
     }
 
@@ -81,36 +96,61 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         CanResetBreaker = status.AiState == 4;
     }
 
-    [RelayCommand]
-    private Task SaveAsync() =>
-        BusyAsync(async () =>
-        {
-            foreach (SettingFieldViewModel f in Fields) f.ClearError();
+    private void OnFieldValueChanged(object? sender, EventArgs e)
+    {
+        _saveCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _saveCts = cts;
+        PendingSave = SaveAfterDelayAsync(cts.Token);
+    }
 
-            var changes = new Dictionary<string, object?>();
-            foreach (SettingFieldViewModel f in Fields)
+    private async Task SaveAfterDelayAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(SaveDelay, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        await GuardedAsync(SaveChangesAsync);
+    }
+
+    /// <summary>
+    /// 改动即时保存：只发变了的字段，保存后重新部署。这些参数写进 Rime 方案配置，
+    /// 要重新部署才会被读到（Mac 端同样如此），部署通常几秒完成。
+    /// </summary>
+    private async Task SaveChangesAsync()
+    {
+        var changes = new Dictionary<string, object?>();
+        foreach (SettingFieldViewModel f in Fields)
+        {
+            f.ClearError();
+            if (!f.TryCollect(out object? value)) return;   // 数值框清空：标红，等用户填好
+            if (!_saved.TryGetValue(f.Path, out object? old) || !Equals(old, value))
             {
-                if (!f.TryCollect(out object? value))
-                {
-                    Feedback.Show(FeedbackSeverity.Error, "参数校验未通过", "请修正标红项后再保存，已保留你当前的输入。");
-                    return;
-                }
                 changes[f.Path] = value;
             }
+        }
+        if (changes.Count == 0) return;
 
-            SaveResult res = await _service.SaveSettingsAndDeployAsync(changes);
-            if (res.Ok)
-            {
-                Feedback.Show(FeedbackSeverity.Success, "设置已保存并开始重新部署", "新参数将在几秒内部署完成后生效。");
-                return;
-            }
+        SaveResult res = await _service.SaveSettingsAndDeployAsync(changes);
+        if (res.Ok)
+        {
+            foreach (var kv in changes) _saved[kv.Key] = kv.Value;
+            Feedback.Show(FeedbackSeverity.Success, "已保存", "正在重新部署，几秒后生效。");
+            return;
+        }
 
-            foreach (SettingFieldViewModel f in Fields)
-            {
-                if (res.FieldErrors.TryGetValue(f.Path, out string? msg)) f.ErrorMessage = msg;
-            }
-            Feedback.Show(FeedbackSeverity.Error, "保存设置未通过", "请检查下方标红的字段提示，你刚才输入的内容已完整保留。");
-        });
+        foreach (SettingFieldViewModel f in Fields)
+        {
+            if (res.FieldErrors.TryGetValue(f.Path, out string? msg)) f.ErrorMessage = msg;
+        }
+        Feedback.Show(FeedbackSeverity.Error, "设置没有保存", res.FieldErrors.Count > 0
+            ? "请看下方标红的提示。"
+            : ErrorLog.FirstLine(res.ErrorMessage ?? "输入法服务没有响应。"));
+    }
 
     partial void OnAiEnabledChanged(bool value)
     {

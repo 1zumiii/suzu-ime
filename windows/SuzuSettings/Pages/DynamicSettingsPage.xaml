@@ -135,11 +135,5 @@
             </ItemsRepeater.Layout>
         </ItemsRepeater>
 
-        <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,8,0,0">
-            <Button
-                Content="{x:Bind ViewModel.SaveButtonText}"
-                Style="{StaticResource AccentButtonStyle}"
-                Command="{x:Bind ViewModel.SaveCommand}" />
-        </StackPanel>
     </StackPanel>
 </Page>

@@ -16,7 +16,7 @@ internal sealed class FakeSettingsService : ISettingsService
     public int AppearanceSaveCount { get; private set; }
     public (List<SettingFieldMeta>, Dictionary<string, JsonElement>) Settings { get; set; } = (new(), new());
     public SaveResult SettingsSaveResult { get; set; } = new(true, null, new());
-    public Dictionary<string, object?>? SavedChanges { get; private set; }
+    public Dictionary<string, object?>? SavedChanges { get; set; }
     public MigrationPreviewInfo? Preview { get; set; }
     public MigrationExecuteResult ExecuteResult { get; set; } = new(true, 0, 0, null);
     public (string Dir, bool Overwrite)? ExecutedWith { get; private set; }

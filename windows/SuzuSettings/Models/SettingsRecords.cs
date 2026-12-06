@@ -16,7 +16,8 @@ public sealed record SettingFieldMeta(
     double Step,
     string Label,
     string Help,
-    bool Safe);
+    bool Safe,
+    double Default = 0);
 
 public sealed record ModelCatalogItem(
     string Id,

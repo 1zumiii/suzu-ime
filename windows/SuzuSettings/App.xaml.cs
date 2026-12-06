@@ -73,12 +73,12 @@ public partial class App : Application
             new NavSection(
                 "features",
                 "输入功能",
-                "开关输入时的辅助功能。保存后重新部署。",
+                "开关输入时的辅助功能。改动自动保存，几秒后生效。",
                 new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: true)),
             new NavSection(
                 "ai",
                 "AI 与排序",
-                "调整候选排序和生成参数。保存后重新部署。",
+                "调整候选排序和生成参数。改动自动保存，几秒后生效。",
                 new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: false)),
             new NavSection(
                 "models",
