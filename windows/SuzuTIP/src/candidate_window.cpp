@@ -211,6 +211,14 @@ UINT DpiForAnchor(const RECT& anchor) noexcept {
 // keycaps (9 U+FE0F U+20E3) or U+2764 U+FE0F: font fallback keeps the base in
 // Microsoft YaHei and renders the combining marks apart (a box after "9").
 // Put the whole sequence in Segoe UI Emoji so it shapes as one glyph.
+// 候选注释里的标记（◇ ◈ ❖ 等几何图形与装饰符号）。微软雅黑里这些字大小不一
+// （◇ 约半个字宽，◈ 接近整字宽），❖ 还会回退到别的字体，于是首选的 ❖ 比
+// 第二个候选的 ◇ 大一倍。统一用 Segoe UI Symbol，几个标记一样大。
+bool IsMarkerSymbol(wchar_t ch) noexcept {
+  return (ch >= 0x25A0 && ch <= 0x25FF) ||   // Geometric Shapes
+         (ch >= 0x2700 && ch <= 0x27BF);     // Dingbats
+}
+
 void ApplyEmojiFont(IDWriteTextLayout* layout, const std::wstring& text) {
   const size_t n = text.size();
   for (size_t i = 0; i < n; ++i) {
@@ -228,6 +236,9 @@ void ApplyEmojiFont(IDWriteTextLayout* layout, const std::wstring& text) {
           DWRITE_TEXT_RANGE{static_cast<UINT32>(i),
                             static_cast<UINT32>(end - i)});
       i = end - 1;
+    } else if (IsMarkerSymbol(text[i])) {
+      layout->SetFontFamilyName(
+          L"Segoe UI Symbol", DWRITE_TEXT_RANGE{static_cast<UINT32>(i), 1});
     } else {
       i += base_len - 1;
     }
