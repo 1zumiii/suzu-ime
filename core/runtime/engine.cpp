@@ -10,6 +10,7 @@
 
 #if defined(__APPLE__)
 #include <pthread/qos.h>
+#include <sys/sysctl.h>
 #endif
 
 #include "llama.h"
@@ -21,6 +22,17 @@
 #endif
 
 namespace suzu {
+
+int default_inference_threads() {
+#if defined(__APPLE__)
+    int p_cores = 0;
+    size_t sz = sizeof(p_cores);
+    if (sysctlbyname("hw.perflevel0.logicalcpu", &p_cores, &sz, nullptr, 0) == 0 && p_cores >= 8) {
+        return 6;
+    }
+#endif
+    return 4;
+}
 
 constexpr double kOovScore = -1e12;   // 低于 Lua 端的有效分下限（-1e9）
 

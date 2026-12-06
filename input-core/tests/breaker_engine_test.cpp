@@ -81,6 +81,35 @@ bool wait_until(const std::function<bool()> & pred, double timeout_ms) {
 }  // namespace
 
 int main(int argc, char ** argv) {
+    // ---------------------------------------------------------------- 0. 动态批次线程选择与默认线程数
+    g_case = "dynamic_batch_threads";
+    {
+        ModelOptions opt;
+        opt.n_threads = 6;
+        opt.small_batch_threads = 4;
+        opt.small_batch_max_tokens = 4;
+        CHECK(SuzuModel::select_threads(opt, 1) == 4);
+        CHECK(SuzuModel::select_threads(opt, 4) == 4);
+        CHECK(SuzuModel::select_threads(opt, 5) == 6);
+        CHECK(SuzuModel::select_threads(opt, 32) == 6);
+
+        opt.n_threads = 4;
+        CHECK(SuzuModel::select_threads(opt, 1) == 4);
+        CHECK(SuzuModel::select_threads(opt, 16) == 4);
+
+        opt.n_threads = 2;
+        CHECK(SuzuModel::select_threads(opt, 1) == 2);
+        CHECK(SuzuModel::select_threads(opt, 16) == 2);
+
+        opt.n_threads = 6;
+        opt.small_batch_threads = 0;   // 禁用动态切换
+        CHECK(SuzuModel::select_threads(opt, 1) == 6);
+        CHECK(SuzuModel::select_threads(opt, 16) == 6);
+
+        const int def_t = default_inference_threads();
+        CHECK(def_t == 4 || def_t == 6);
+    }
+
     const char * model = std::getenv("SUZU_TEST_MODEL");
     const char * vocab = std::getenv("SUZU_TEST_VOCAB");
     if (!model || !vocab || !fs::exists(model) || !fs::exists(vocab)) {

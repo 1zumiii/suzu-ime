@@ -171,6 +171,7 @@ std::unique_ptr<SuzuModel> SuzuModel::load(const ModelOptions & opt, std::string
         self->pool_ = ggml_threadpool_new(&tp);
         if (self->pool_) llama_attach_threadpool(self->ctx_, self->pool_, self->pool_);
     }
+    self->active_threads_ = opt.n_threads;
 
     self->slots_.resize((size_t)slots);
     for (int i = 0; i < slots; i++) self->slots_[i].seq = i;
@@ -225,6 +226,24 @@ int SuzuModel::acquire_seq() {
 void SuzuModel::release_seq(int seq) {
     llama_memory_seq_rm(llama_get_memory(ctx_), seq, -1, -1);
     free_seqs_.push_back(seq);
+}
+
+int SuzuModel::select_threads(const ModelOptions & opt, int n_tokens) {
+    const int cap = std::max(1, opt.n_threads);
+    if (opt.small_batch_threads > 0 && opt.small_batch_threads < cap &&
+        opt.small_batch_max_tokens > 0 && n_tokens <= opt.small_batch_max_tokens) {
+        return opt.small_batch_threads;
+    }
+    return cap;
+}
+
+int SuzuModel::decode_batch(const llama_batch & batch) {
+    const int target = select_threads(opt_, batch.n_tokens);
+    if (target != active_threads_) {
+        llama_set_n_threads(ctx_, target, target);
+        active_threads_ = target;
+    }
+    return decode(ctx_, batch);
 }
 
 void SuzuModel::reset() {
@@ -291,7 +310,7 @@ int SuzuModel::ensure_context(const TokenSeq & ctx, DecodeStats * st) {
     auto t0 = std::chrono::steady_clock::now();
     Batch batch((int)(ctx.size() - keep));
     for (size_t j = keep; j < ctx.size(); j++) batch.add(ctx[j], (int)j, slot.seq, j + 1 == ctx.size());
-    int rc = decode(ctx_, batch.b);
+    int rc = decode_batch(batch.b);
     if (st) {
         st->ctx_ms += ms_since(t0);
         st->ctx_tokens += (int)(ctx.size() - keep);
@@ -356,7 +375,7 @@ bool SuzuModel::score(const TokenSeq & ctx, const std::vector<TokenSeq> & cands,
     while (ok && !frontier.empty()) {
         Batch batch((int)frontier.size());
         for (auto & p : frontier) batch.add(nodes[p.node].token, ctx_len + nodes[p.node].depth - 1, p.seq, true);
-        int rc = decode(ctx_, batch.b);
+        int rc = decode_batch(batch.b);
         if (st) { st->decode_calls++; st->cand_tokens += (int)frontier.size(); }
         if (rc != 0) { ok = false; break; }
 
@@ -559,7 +578,7 @@ bool SuzuModel::score_groups_chunk(const std::vector<ScoreGroup> & groups, size_
             p.idx = batch.b.n_tokens;
             batch.add(nd.token, trees[p.g].ctx_len + nd.depth - 1, p.seq, true);
         }
-        int rc = decode(ctx_, batch.b);
+        int rc = decode_batch(batch.b);
         if (st) { st->ctx_ms += ms_since(t0); st->ctx_tokens += n_ext; st->cand_tokens += (int)frontier.size(); st->decode_calls++; }
         if (rc != 0) return false;
         for (size_t k = 0; k < exts.size(); k++) {
@@ -591,7 +610,7 @@ bool SuzuModel::score_groups_chunk(const std::vector<ScoreGroup> & groups, size_
                 p.idx = (int)k;
                 batch.add(nd.token, trees[p.g].ctx_len + nd.depth - 1, p.seq, true);
             }
-            int rc = decode(ctx_, batch.b);
+            int rc = decode_batch(batch.b);
             if (st) { st->decode_calls++; st->cand_tokens += (int)frontier.size(); }
             if (rc != 0) { ok = false; break; }
         }
@@ -680,7 +699,7 @@ bool SuzuModel::generate(const TokenSeq & ctx, const std::vector<TokenSeq> & wor
     while (ok && !frontier.empty()) {
         Batch batch((int)frontier.size());
         for (auto & p : frontier) batch.add(nodes[p.node].token, ctx_len + nodes[p.node].depth - 1, p.seq, true);
-        int rc = decode(ctx_, batch.b);
+        int rc = decode_batch(batch.b);
         if (st) { st->decode_calls++; st->cand_tokens += (int)frontier.size(); }
         if (rc != 0) { ok = false; break; }
 
@@ -807,7 +826,7 @@ bool SuzuModel::score_generate(const TokenSeq & ctx, const std::vector<TokenSeq>
     while (ok && !frontier.empty()) {
         Batch batch((int)frontier.size());
         for (auto & p : frontier) batch.add(nodes[p.node].token, ctx_len + nodes[p.node].depth - 1, p.seq, true);
-        int rc = decode(ctx_, batch.b);
+        int rc = decode_batch(batch.b);
         if (st) { st->decode_calls++; st->cand_tokens += (int)frontier.size(); }
         if (rc != 0) { ok = false; break; }
 

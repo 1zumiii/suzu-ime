@@ -95,11 +95,14 @@ struct ScoreGenResult {
     bool gen_tried = false;            // false：没有生成（Both 且打分当场失败）
 };
 
+// 平台默认推理线程数：macOS 读取性能核数（>= 8 时选 6 线程，其余选 4 线程），其他平台默认 4 线程
+int default_inference_threads();
+
 struct EngineConfig {
     bool identify_model = false;
     std::string model_path;
     std::string vocab_path;
-    int n_threads = 4;
+    int n_threads = default_inference_threads();
     int context_chars = 30;
     int max_candidates = 16;
     bool repack = false;

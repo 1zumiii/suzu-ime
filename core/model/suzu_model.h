@@ -24,6 +24,7 @@
 
 struct llama_model;
 struct llama_context;
+struct llama_batch;
 struct ggml_threadpool;
 
 namespace suzu {
@@ -44,6 +45,8 @@ struct ModelOptions {
     bool kv_unified = true;      // KV 缓存在各序列间共享存储（序列复制只是打标记，不搬数据）
     bool persistent_threads = true;   // 常驻线程池；false = llama.cpp 默认，每次解码临时建线程再销毁
     int poll = 0;                // 常驻线程池做完一批后自旋等待的程度（0~100）。0 = 立即睡眠：省电，实测延迟不变
+    int small_batch_threads = 4;      // 小批量使用的线程数（<= 0 或 >= n_threads 时不切换，始终用 n_threads）
+    int small_batch_max_tokens = 4;   // 单次解码 token 数不超过此阈值时切到 small_batch_threads
 };
 
 // 一次操作的计时与计数（只含数字）
@@ -76,6 +79,9 @@ public:
     const ModelOptions & options() const { return opt_; }
     int n_ctx_train() const { return n_ctx_train_; }
     const ModelIdentity & identity() const { return identity_; }
+
+    // 按当前批次 token 数选择本次解码的线程数（不超过线程池上限 opt.n_threads）
+    static int select_threads(const ModelOptions & opt, int n_tokens);
 
     // 确保这条上文的 KV 与末位 logits 已在缓存里。ctx 须为 Vocab::encode_context 的结果（非空）。
     bool prepare(const TokenSeq & ctx, DecodeStats * st);
@@ -142,12 +148,14 @@ private:
     int seq_pool() const { return std::max(2, opt_.max_candidates) + 2 * opt_.gen_beam + kLatticeSeqs; }
     int acquire_seq();
     void release_seq(int seq);
+    int decode_batch(const llama_batch & batch);
 
     ModelOptions opt_;
     Vocab vocab_;
     llama_model * model_ = nullptr;
     llama_context * ctx_ = nullptr;
     ggml_threadpool * pool_ = nullptr;
+    int active_threads_ = 0;
     int n_vocab_ = 0;
     int n_ctx_train_ = 0;
     const std::atomic<bool> * abort_flag_ = nullptr;
