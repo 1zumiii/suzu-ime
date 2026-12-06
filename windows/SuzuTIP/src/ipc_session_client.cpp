@@ -9,6 +9,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <vector>
 
 #include <suzu/win/protocol/errors.h>
@@ -41,6 +42,63 @@ constexpr uint32_t kHandshakeTimeoutMs = 500;
 constexpr uint32_t kKeyTimeoutMs = 200;
 constexpr uint32_t kMinBackoffMs = 100;
 constexpr uint32_t kMaxBackoffMs = 5000;
+constexpr uint64_t kAutoLaunchCooldownMs = 5000;
+
+bool TryAutoLaunchServer(uint64_t now_ms) noexcept {
+  static std::atomic<uint64_t> last_launch_ms{0};
+  uint64_t prev = last_launch_ms.load(std::memory_order_relaxed);
+  if (prev != 0 && now_ms - prev < kAutoLaunchCooldownMs) {
+    return false;
+  }
+  if (!last_launch_ms.compare_exchange_strong(prev, now_ms,
+                                              std::memory_order_acq_rel)) {
+    return false;
+  }
+
+  HMODULE self_mod = nullptr;
+  if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                              GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                          reinterpret_cast<LPCWSTR>(&TryAutoLaunchServer),
+                          &self_mod) ||
+      self_mod == nullptr) {
+    return false;
+  }
+
+  wchar_t dll_path[MAX_PATH * 4]{};
+  const DWORD n = GetModuleFileNameW(
+      self_mod, dll_path, static_cast<DWORD>(std::size(dll_path)));
+  if (n == 0 || n >= std::size(dll_path)) {
+    return false;
+  }
+
+  // Layout: <install>\x64\SuzuTIP.dll (or \x86\SuzuTIP.dll) -> <install>\SuzuServer.exe
+  std::wstring p(dll_path, n);
+  const size_t slash1 = p.find_last_of(L"\\/");
+  if (slash1 == std::wstring::npos) return false;
+  const size_t slash2 = p.find_last_of(L"\\/", slash1 - 1);
+  if (slash2 == std::wstring::npos) return false;
+
+  const std::wstring install_dir = p.substr(0, slash2);
+  const std::wstring server_exe = install_dir + L"\\SuzuServer.exe";
+  const DWORD attrs = GetFileAttributesW(server_exe.c_str());
+  if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+    return false;
+  }
+
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  PROCESS_INFORMATION pi{};
+  const BOOL ok = CreateProcessW(
+      server_exe.c_str(), nullptr, nullptr, nullptr, FALSE,
+      DETACHED_PROCESS | CREATE_NO_WINDOW, nullptr, install_dir.c_str(),
+      &si, &pi);
+  if (!ok) {
+    return false;
+  }
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  return true;
+}
 
 }  // namespace
 
@@ -155,6 +213,15 @@ bool IpcSessionClient::EnsureSession(uint64_t now_ms) {
   }
 
   if (pipe_.Connect(target, kConnectTimeoutMs) != TransportStatus::kOk) {
+    if (pipe_override_.empty() && TryAutoLaunchServer(now_ms)) {
+      pipe_.Close();
+      session_id_ = 0;
+      next_req_id_ = 1;
+      // Server just launched asynchronously; retry shortly on the next key.
+      next_retry_ms_ = now_ms + 250;
+      backoff_ms_ = kMinBackoffMs;
+      return false;
+    }
     HandleTransportFailure(now_ms);
     return false;
   }

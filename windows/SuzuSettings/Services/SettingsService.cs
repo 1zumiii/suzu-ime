@@ -16,6 +16,14 @@ public sealed class SettingsService : ISettingsService
     public async Task<(ControlStatus Status, ServerStatusInfo? Info)> GetStatusAsync()
     {
         ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "status.get");
+        if (reply.Status == ControlStatus.ConnectFailed && string.IsNullOrEmpty(_pipeName))
+        {
+            if (TryLaunchSiblingServer())
+            {
+                await Task.Delay(700);
+                reply = await ControlClient.InvokeAsync(_pipeName, "status.get");
+            }
+        }
         if (reply.Status != ControlStatus.Ok || string.IsNullOrEmpty(reply.ResultJson))
         {
             return (reply.Status, null);
@@ -303,5 +311,38 @@ public sealed class SettingsService : ISettingsService
         return reply.Status == ControlStatus.Ok && reply.ActionStatus == 0
             ? (true, null)
             : (false, reply.ResultJson ?? reply.Status.ToString());
+    }
+
+    private static bool TryLaunchSiblingServer()
+    {
+        try
+        {
+            string baseDir = AppContext.BaseDirectory;
+            string? parentDir = Directory.GetParent(baseDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))?.FullName;
+            string[] candidates =
+            {
+                parentDir != null ? Path.Combine(parentDir, "SuzuServer.exe") : "",
+                Path.Combine(baseDir, "SuzuServer.exe"),
+            };
+            foreach (string exe in candidates)
+            {
+                if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = exe,
+                        WorkingDirectory = Path.GetDirectoryName(exe) ?? baseDir,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                    });
+                    return true;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning("自动启动 SuzuServer 失败：" + ex.Message);
+        }
+        return false;
     }
 }
