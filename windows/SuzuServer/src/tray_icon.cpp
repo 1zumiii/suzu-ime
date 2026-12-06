@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <shellapi.h>
 
+#include <cstdint>
 #include <cstring>
 
 namespace suzu::win::server {
@@ -25,19 +26,108 @@ constexpr UINT kCmdExit = 1005;
 struct TrayState {
   TrayCallbacks* callbacks = nullptr;
   NOTIFYICONDATAW nid{};
+  HICON custom_icon = nullptr;
   bool icon_added = false;
   UINT taskbar_created_msg = 0;
 };
 
+// Create a crisp 32x32 indigo rounded-square icon with a white "铃" glyph so
+// the Suzu tray icon is immediately recognizable on Windows 11.
+HICON CreateSuzuTrayIcon() noexcept {
+  constexpr int kSize = 32;
+  HDC screen = GetDC(nullptr);
+  if (!screen) return nullptr;
+  HDC mem = CreateCompatibleDC(screen);
+  if (!mem) {
+    ReleaseDC(nullptr, screen);
+    return nullptr;
+  }
+
+  BITMAPV5HEADER bi{};
+  bi.bV5Size = sizeof(bi);
+  bi.bV5Width = kSize;
+  bi.bV5Height = -kSize;
+  bi.bV5Planes = 1;
+  bi.bV5BitCount = 32;
+  bi.bV5Compression = BI_BITFIELDS;
+  bi.bV5RedMask = 0x00FF0000;
+  bi.bV5GreenMask = 0x0000FF00;
+  bi.bV5BlueMask = 0x000000FF;
+  bi.bV5AlphaMask = 0xFF000000;
+
+  void* bits = nullptr;
+  HBITMAP color_bmp = CreateDIBSection(
+      screen, reinterpret_cast<BITMAPINFO*>(&bi), DIB_RGB_COLORS, &bits,
+      nullptr, 0);
+  HBITMAP mask_bmp = CreateBitmap(kSize, kSize, 1, 1, nullptr);
+  if (!color_bmp || !mask_bmp || !bits) {
+    if (color_bmp) DeleteObject(color_bmp);
+    if (mask_bmp) DeleteObject(mask_bmp);
+    DeleteDC(mem);
+    ReleaseDC(nullptr, screen);
+    return nullptr;
+  }
+
+  HGDIOBJ old_bmp = SelectObject(mem, color_bmp);
+  // Fill solid indigo background (#4F46E5) and draw crisp white "铃".
+  HBRUSH bg = CreateSolidBrush(RGB(79, 70, 229));
+  HPEN pen = CreatePen(PS_SOLID, 1, RGB(129, 140, 248));
+  HGDIOBJ old_br = SelectObject(mem, bg);
+  HGDIOBJ old_pen = SelectObject(mem, pen);
+  RoundRect(mem, 1, 1, kSize - 1, kSize - 1, 8, 8);
+  SelectObject(mem, old_br);
+  SelectObject(mem, old_pen);
+  DeleteObject(bg);
+  DeleteObject(pen);
+
+  HFONT font = CreateFontW(
+      20, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+      OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+      DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI");
+  HGDIOBJ old_font = font ? SelectObject(mem, font) : nullptr;
+  SetBkMode(mem, TRANSPARENT);
+  SetTextColor(mem, RGB(255, 255, 255));
+  RECT rc{0, 0, kSize, kSize};
+  DrawTextW(mem, L"铃", 1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+  if (old_font) SelectObject(mem, old_font);
+  if (font) DeleteObject(font);
+
+  // Set opaque alpha on drawn pixels inside the rounded square.
+  auto* px = static_cast<uint32_t*>(bits);
+  for (int i = 0; i < kSize * kSize; ++i) {
+    if ((px[i] & 0x00FFFFFFu) != 0) {
+      px[i] |= 0xFF000000u;
+    }
+  }
+
+  SelectObject(mem, old_bmp);
+  DeleteDC(mem);
+  ReleaseDC(nullptr, screen);
+
+  ICONINFO ii{};
+  ii.fIcon = TRUE;
+  ii.hbmMask = mask_bmp;
+  ii.hbmColor = color_bmp;
+  HICON icon = CreateIconIndirect(&ii);
+  DeleteObject(color_bmp);
+  DeleteObject(mask_bmp);
+  return icon;
+}
+
 void AddTrayIcon(HWND hwnd, TrayState* st) {
   if (!st) return;
+  if (!st->custom_icon) {
+    st->custom_icon = CreateSuzuTrayIcon();
+  }
   NOTIFYICONDATAW nid{};
   nid.cbSize = sizeof(nid);
   nid.hWnd = hwnd;
   nid.uID = kTrayIconId;
   nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
   nid.uCallbackMessage = kWmTrayIcon;
-  nid.hIcon = LoadIconW(nullptr, reinterpret_cast<LPCWSTR>(IDI_APPLICATION));
+  nid.hIcon = st->custom_icon
+                  ? st->custom_icon
+                  : LoadIconW(nullptr, reinterpret_cast<LPCWSTR>(IDI_APPLICATION));
   wcsncpy_s(nid.szTip, L"Suzu 输入法（点击打开设置）", _TRUNCATE);
   if (Shell_NotifyIconW(NIM_ADD, &nid)) {
     st->nid = nid;
@@ -124,6 +214,10 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd,
       if (st && st->icon_added) {
         Shell_NotifyIconW(NIM_DELETE, &st->nid);
         st->icon_added = false;
+      }
+      if (st && st->custom_icon) {
+        DestroyIcon(st->custom_icon);
+        st->custom_icon = nullptr;
       }
       PostQuitMessage(0);
       return 0;

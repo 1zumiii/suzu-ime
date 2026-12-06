@@ -27,6 +27,7 @@ target_link_libraries(SuzuServer
     suzu_win_pipe
     suzu_win_protocol
     user32
+    gdi32
     shell32
     ole32
 )
