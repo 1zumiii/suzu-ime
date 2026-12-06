@@ -51,13 +51,15 @@ bool IsTaskbarLightTheme() noexcept {
 
 // 按任务栏所在显示器的真实 DPI 计算系统托盘图标像素尺寸（100%=16, 125%=20, 150%=24, 200%=32）。
 int ResolveTrayIconPixels() noexcept {
-  UINT dpi = 96;
+  int px = GetSystemMetrics(SM_CXSMICON);
   if (HWND taskbar = FindWindowW(L"Shell_TrayWnd", nullptr)) {
     const UINT d = GetDpiForWindow(taskbar);
-    if (d >= 48) dpi = d;
+    if (d >= 48) {
+      const int dpi_px = MulDiv(16, static_cast<int>(d), 96);
+      if (dpi_px > px) px = dpi_px;
+    }
   }
-  const int px = MulDiv(16, static_cast<int>(dpi), 96);
-  return px >= 16 ? px : GetSystemMetrics(SM_CXSMICON);
+  return px >= 16 ? px : 16;
 }
 
 // 从 exe 资源加载托盘图标：根据任务栏深浅色自动选择 tray-dark / tray-light，
@@ -105,6 +107,8 @@ void AddTrayIcon(HWND hwnd, TrayState* st) {
                   : LoadIconW(nullptr, reinterpret_cast<LPCWSTR>(IDI_APPLICATION));
   wcsncpy_s(nid.szTip, L"Suzu 输入法（点击打开设置）", _TRUNCATE);
   if (Shell_NotifyIconW(NIM_ADD, &nid)) {
+    nid.uVersion = NOTIFYICON_VERSION_4;
+    Shell_NotifyIconW(NIM_SETVERSION, &nid);
     st->nid = nid;
     st->icon_added = true;
   }
