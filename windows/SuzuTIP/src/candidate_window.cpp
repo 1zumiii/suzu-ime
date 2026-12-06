@@ -219,6 +219,17 @@ bool IsMarkerSymbol(wchar_t ch) noexcept {
          (ch >= 0x2700 && ch <= 0x27BF);     // Dingbats
 }
 
+// 暗标记：标记字符后跟 U+FE0E。核心在“模型参与了排序、但首位没变”时这样标。
+std::vector<DWRITE_TEXT_RANGE> FindDimMarkers(const std::wstring& text) {
+  std::vector<DWRITE_TEXT_RANGE> out;
+  for (size_t i = 0; i + 1 < text.size(); ++i) {
+    if (IsMarkerSymbol(text[i]) && text[i + 1] == 0xFE0E) {
+      out.push_back(DWRITE_TEXT_RANGE{static_cast<UINT32>(i), 2});
+    }
+  }
+  return out;
+}
+
 void ApplyEmojiFont(IDWriteTextLayout* layout, const std::wstring& text) {
   const size_t n = text.size();
   for (size_t i = 0; i < n; ++i) {
@@ -237,8 +248,15 @@ void ApplyEmojiFont(IDWriteTextLayout* layout, const std::wstring& text) {
                             static_cast<UINT32>(end - i)});
       i = end - 1;
     } else if (IsMarkerSymbol(text[i])) {
+      // 标记后面的 U+FE0E（核心用它表示“暗标记”）必须和标记在同一个字体段里，
+      // 否则它单独落在微软雅黑里，被画成一个方框。
+      size_t mark_end = i + 1;
+      if (mark_end < n && text[mark_end] == 0xFE0E) ++mark_end;
       layout->SetFontFamilyName(
-          L"Segoe UI Symbol", DWRITE_TEXT_RANGE{static_cast<UINT32>(i), 1});
+          L"Segoe UI Symbol",
+          DWRITE_TEXT_RANGE{static_cast<UINT32>(i),
+                            static_cast<UINT32>(mark_end - i)});
+      i = mark_end - 1;
     } else {
       i += base_len - 1;
     }
@@ -540,6 +558,7 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
           if (IDWriteTextLayout* l = MakeLayout(comment_w, cw, ch)) {
             runs_.push_back(Run{l, x + mw + kCommentGap * s, y, Role::kComment,
                                 selected});
+            runs_.back().dim_ranges = FindDimMarkers(comment_w);
             item_w += kCommentGap * s + cw;
           }
         }
@@ -582,6 +601,7 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
           if (IDWriteTextLayout* l = MakeLayout(comment_w, cw, ch)) {
             runs_.push_back(Run{l, pad_x + mw + kCommentGap * s, y,
                                 Role::kComment, selected});
+            runs_.back().dim_ranges = FindDimMarkers(comment_w);
             item_w += kCommentGap * s + cw;
             row_h = std::max(row_h, ch);
           }
@@ -798,8 +818,22 @@ void CandidateWindow::Paint(HDC hdc) {
       }
       // ENABLE_COLOR_FONT draws emoji from color fonts (Segoe UI Emoji) in
       // color; GDI TextOut could only draw their monochrome outlines.
+      ID2D1SolidColorBrush* dim = nullptr;
+      if (!r.dim_ranges.empty() &&
+          SUCCEEDED(rt_->CreateSolidColorBrush(
+              brush->GetColor(), D2D1::BrushProperties(0.45f), &dim))) {
+        for (const DWRITE_TEXT_RANGE& range : r.dim_ranges) {
+          r.layout->SetDrawingEffect(dim, range);
+        }
+      }
       rt_->DrawTextLayout(D2D1::Point2F(r.x, r.y), r.layout, brush,
                           D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+      if (dim != nullptr) {
+        for (const DWRITE_TEXT_RANGE& range : r.dim_ranges) {
+          r.layout->SetDrawingEffect(nullptr, range);
+        }
+        dim->Release();
+      }
     }
     brush->Release();
   }

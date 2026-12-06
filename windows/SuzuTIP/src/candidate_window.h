@@ -7,6 +7,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <dwrite.h>
 
 #include <string>
 #include <vector>
@@ -68,6 +69,8 @@ class CandidateWindow {
     float y = 0;
     Role role = Role::kCandidate;
     bool selected = false;
+    // 注释里的“暗标记”（标记后跟 U+FE0E），画成半透明，与 Android 一致。
+    std::vector<DWRITE_TEXT_RANGE> dim_ranges;
   };
 
   bool EnsureCreated();
