@@ -1,0 +1,271 @@
+#include <suzu/win/protocol/errors.h>
+#include <suzu/win/protocol/frame.h>
+#include <suzu/win/protocol/messages.h>
+
+#include <cstdint>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace {
+
+using namespace suzu::win::protocol;
+
+int g_failures = 0;
+
+void Expect(bool condition, const char* expr, int line) {
+  if (!condition) {
+    std::cerr << "FAIL line " << line << ": " << expr << "\n";
+    ++g_failures;
+  }
+}
+
+#define EXPECT(expr) Expect((expr), #expr, __LINE__)
+
+void TestGoldenHelloFrame() {
+  HelloRequest req;
+  req.channel = ChannelKind::kInput;
+  req.client_arch = ClientArch::kX86;
+  req.protocol_major = 1;
+  req.min_minor = 0;
+  req.max_minor = 2;
+  req.capabilities = kCapPing | kCapInputSession;
+  req.client_name = "TIP";
+
+  std::vector<uint8_t> payload;
+  EXPECT(EncodeHelloRequest(req, payload) == ErrorCode::kOk);
+
+  // Expected payload bytes (little-endian):
+  // channel=1, arch=1, major=1(01 00), min=0(00 00), max=2(02 00),
+  // caps=3(03 00 00 00 00 00 00 00), len=3(03 00 00 00), "TIP"(54 49 50)
+  const std::vector<uint8_t> expected_payload = {
+      0x01, 0x01,
+      0x01, 0x00,
+      0x00, 0x00,
+      0x02, 0x00,
+      0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x03, 0x00, 0x00, 0x00,
+      0x54, 0x49, 0x50,
+  };
+  EXPECT(payload == expected_payload);
+
+  std::vector<uint8_t> wire;
+  EXPECT(EncodeFrame(static_cast<uint16_t>(MessageType::kHelloRequest),
+                     42,
+                     payload,
+                     wire) == ErrorCode::kOk);
+
+  // Expected 16-byte header:
+  // "SZP1", frame_ver=1(01 00), msg_type=1(01 00),
+  // payload_size=23(17 00 00 00), request_id=42(2A 00 00 00)
+  const std::vector<uint8_t> expected_header = {
+      'S',  'Z',  'P',  '1',
+      0x01, 0x00,
+      0x01, 0x00,
+      0x17, 0x00, 0x00, 0x00,
+      0x2A, 0x00, 0x00, 0x00,
+  };
+  EXPECT(wire.size() == expected_header.size() + expected_payload.size());
+  EXPECT(std::equal(expected_header.begin(), expected_header.end(), wire.begin()));
+
+  FrameDecoder decoder;
+  EXPECT(decoder.Feed(wire.data(), wire.size()) == ErrorCode::kOk);
+  auto frame = decoder.PopFrame();
+  EXPECT(frame.has_value());
+  EXPECT(frame->header.frame_version == kFrameFormatVersion);
+  EXPECT(frame->header.message_type ==
+         static_cast<uint16_t>(MessageType::kHelloRequest));
+  EXPECT(frame->header.request_id == 42u);
+  EXPECT(frame->payload == expected_payload);
+
+  HelloRequest decoded;
+  EXPECT(DecodeHelloRequest(frame->payload, decoded) == ErrorCode::kOk);
+  EXPECT(decoded.channel == ChannelKind::kInput);
+  EXPECT(decoded.client_arch == ClientArch::kX86);
+  EXPECT(decoded.protocol_major == 1);
+  EXPECT(decoded.min_minor == 0);
+  EXPECT(decoded.max_minor == 2);
+  EXPECT(decoded.capabilities == (kCapPing | kCapInputSession));
+  EXPECT(decoded.client_name == "TIP");
+}
+
+void TestPartialAndBackToBackFrames() {
+  PingRequest ping1{0x1122334455667788ull, "one"};
+  PingResponse ping2{0x1122334455667788ull, "one", "srv-abc"};
+
+  std::vector<uint8_t> p1, p2, w1, w2;
+  EXPECT(EncodePingRequest(ping1, p1) == ErrorCode::kOk);
+  EXPECT(EncodePingResponse(ping2, p2) == ErrorCode::kOk);
+  EXPECT(EncodeFrame(static_cast<uint16_t>(MessageType::kPingRequest), 1, p1, w1) ==
+         ErrorCode::kOk);
+  EXPECT(EncodeFrame(static_cast<uint16_t>(MessageType::kPingResponse), 1, p2, w2) ==
+         ErrorCode::kOk);
+
+  std::vector<uint8_t> combined = w1;
+  combined.insert(combined.end(), w2.begin(), w2.end());
+
+  // Feed 1 byte at a time to test partial headers and partial payloads.
+  FrameDecoder decoder;
+  std::vector<Frame> frames;
+  for (size_t i = 0; i < combined.size(); ++i) {
+    EXPECT(decoder.Feed(&combined[i], 1) == ErrorCode::kOk);
+    while (auto f = decoder.PopFrame()) {
+      frames.push_back(std::move(*f));
+    }
+  }
+  EXPECT(frames.size() == 2u);
+  if (frames.size() == 2u) {
+    PingRequest d1;
+    PingResponse d2;
+    EXPECT(DecodePingRequest(frames[0].payload, d1) == ErrorCode::kOk);
+    EXPECT(d1.nonce == ping1.nonce && d1.echo_tag == ping1.echo_tag);
+    EXPECT(DecodePingResponse(frames[1].payload, d2) == ErrorCode::kOk);
+    EXPECT(d2.nonce == ping2.nonce && d2.echo_tag == ping2.echo_tag &&
+           d2.server_instance_id == ping2.server_instance_id);
+  }
+}
+
+void TestInvalidFramesRejectedBeforeAllocation() {
+  // 1. Oversized frame (> 1 MiB) in header.
+  {
+    const uint32_t huge_size = kMaxFramePayloadSize + 1u;
+    std::vector<uint8_t> bad_hdr = {
+        'S', 'Z', 'P', '1',
+        0x01, 0x00,
+        0x04, 0x00,
+        static_cast<uint8_t>(huge_size & 0xFFu),
+        static_cast<uint8_t>((huge_size >> 8) & 0xFFu),
+        static_cast<uint8_t>((huge_size >> 16) & 0xFFu),
+        static_cast<uint8_t>((huge_size >> 24) & 0xFFu),
+        0x01, 0x00, 0x00, 0x00,
+    };
+    FrameDecoder decoder;
+    EXPECT(decoder.Feed(bad_hdr.data(), bad_hdr.size()) ==
+           ErrorCode::kFrameTooLarge);
+    EXPECT(!decoder.PopFrame().has_value());
+  }
+
+  // 2. Bad magic.
+  {
+    std::vector<uint8_t> bad_magic(16, 0);
+    bad_magic[0] = 'X';
+    FrameDecoder decoder;
+    EXPECT(decoder.Feed(bad_magic.data(), bad_magic.size()) ==
+           ErrorCode::kBadMagic);
+  }
+
+  // 3. Unsupported frame format version.
+  {
+    std::vector<uint8_t> bad_ver = {
+        'S', 'Z', 'P', '1',
+        0x02, 0x00,
+        0x01, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x00, 0x00,
+    };
+    FrameDecoder decoder;
+    EXPECT(decoder.Feed(bad_ver.data(), bad_ver.size()) ==
+           ErrorCode::kUnsupportedFrameVersion);
+  }
+
+  // 4. Unknown message type is framed cleanly, then flagged by IsKnownMessageType.
+  {
+    std::vector<uint8_t> wire;
+    EXPECT(EncodeFrame(0x9999, 7, {}, wire) == ErrorCode::kOk);
+    FrameDecoder decoder;
+    EXPECT(decoder.Feed(wire.data(), wire.size()) == ErrorCode::kOk);
+    auto frame = decoder.PopFrame();
+    EXPECT(frame.has_value());
+    EXPECT(!IsKnownMessageType(frame->header.message_type));
+  }
+}
+
+void TestVersionNegotiation() {
+  ServerVersionPolicy policy;
+  policy.protocol_major = 1;
+  policy.min_minor = 1;
+  policy.max_minor = 3;
+  policy.input_capabilities = kCapPing | kCapInputSession;
+  policy.control_capabilities = kCapPing | kCapControlStatus;
+
+  // Overlap: [0, 2] vs [1, 3] -> minor 2, intersection of capabilities.
+  {
+    HelloRequest req;
+    req.channel = ChannelKind::kInput;
+    req.protocol_major = 1;
+    req.min_minor = 0;
+    req.max_minor = 2;
+    req.capabilities = kCapPing | kCapControlStatus;
+
+    HelloResponse resp;
+    EXPECT(NegotiateHello(req, policy, "inst-1", resp) == ErrorCode::kOk);
+    EXPECT(resp.protocol_major == 1);
+    EXPECT(resp.negotiated_minor == 2);
+    EXPECT(resp.capabilities == kCapPing);
+    EXPECT(resp.server_instance_id == "inst-1");
+  }
+
+  // Major mismatch.
+  {
+    HelloRequest req;
+    req.protocol_major = 2;
+    req.min_minor = 1;
+    req.max_minor = 3;
+    HelloResponse resp;
+    EXPECT(NegotiateHello(req, policy, "inst-1", resp) ==
+           ErrorCode::kVersionMismatch);
+  }
+
+  // Disjoint minor ranges: [4, 5] vs [1, 3].
+  {
+    HelloRequest req;
+    req.protocol_major = 1;
+    req.min_minor = 4;
+    req.max_minor = 5;
+    HelloResponse resp;
+    EXPECT(NegotiateHello(req, policy, "inst-1", resp) ==
+           ErrorCode::kVersionMismatch);
+  }
+
+  // Inverted range: min > max.
+  {
+    HelloRequest req;
+    req.protocol_major = 1;
+    req.min_minor = 3;
+    req.max_minor = 1;
+    HelloResponse resp;
+    EXPECT(NegotiateHello(req, policy, "inst-1", resp) ==
+           ErrorCode::kVersionMismatch);
+  }
+}
+
+void TestErrorResponseRoundTrip() {
+  ErrorResponse err{ErrorCode::kUnauthorized, "channel mismatch"};
+  std::vector<uint8_t> payload;
+  EXPECT(EncodeErrorResponse(err, payload) == ErrorCode::kOk);
+  ErrorResponse decoded;
+  EXPECT(DecodeErrorResponse(payload, decoded) == ErrorCode::kOk);
+  EXPECT(decoded.code == ErrorCode::kUnauthorized);
+  EXPECT(decoded.detail == "channel mismatch");
+
+  // Trailing garbage must be rejected.
+  payload.push_back(0xFF);
+  EXPECT(DecodeErrorResponse(payload, decoded) == ErrorCode::kMalformedPayload);
+}
+
+}  // namespace
+
+int main() {
+  TestGoldenHelloFrame();
+  TestPartialAndBackToBackFrames();
+  TestInvalidFramesRejectedBeforeAllocation();
+  TestVersionNegotiation();
+  TestErrorResponseRoundTrip();
+
+  if (g_failures > 0) {
+    std::cerr << g_failures << " test assertion(s) failed.\n";
+    return 1;
+  }
+  std::cout << "All suzu_win_protocol tests passed.\n";
+  return 0;
+}

@@ -1,17 +1,55 @@
-# Windows（小狼毫）
+# Windows
 
-以下构建、测试与部署流程已在 Windows 11（MSVC 14.44）上验证。
+本目录包含两套 Windows 工程：
 
-## 构建、测试与部署
+- **Suzu 原生 Windows 客户端**（本目录各组件，按 `ime-131` 架构分阶段实现）
+- **小狼毫（Weasel）外挂模块与部署脚本**：已迁移至 [weasel/](weasel/README.md)
 
-- 构建：运行 `windows\build_core.bat <llama.cpp b11632 目录> <Lua 源码目录>`，生成 `core\build\rime_llm.dll`（约 4.5 MB）、`suzu_bench.exe` 和 `lua54.exe`。Lua 5.4.7 源码可用（依赖说明中写的是 5.4.6）。构建时须提供 Lua 源码目录。若目录中缺少 `lua.c`，可将 `tests\windows\lua.c` 复制到该目录，用于构建测试解释器。
-- 测试：设置环境变量 `LUA_INIT=@<仓库路径>/tests/windows/prelude.lua`，在构建目录中将 `rime_llm.dll` 复制为 `rime_llm.so`（测试脚本按 `?.so` 查找），再在 Git Bash 中运行 `bash tests/run_all.sh core/build <suzu.gguf> <suzu.vocab.txt>`。`prelude.lua` 会将测试中的 POSIX 命令路由到 Git Bash，并用测试解释器自带的 `os.rss_mb()`、`os.nthreads()` 替代 `/proc` 与 `footprint` 探测。
-- 部署：运行 `windows\deploy_core.ps1 -Dll <rime_llm.dll>`，无需安装程序、无弹窗。脚本会备份旧 DLL，通过 `/q` 退出 `WeaselServer`，复制新文件，再通过交互式计划任务重启服务，失败时自动回滚。回滚命令：`windows\deploy_core.ps1 -Rollback [-BackupDir <目录>]`。
+## 组件总览
 
-## 切换到共用的 `ai_rerank_*` Lua（与 macOS、Android 相同）
+| 目录 | 产物 | 说明 |
+| --- | --- | --- |
+| [SuzuProtocol/](SuzuProtocol/README.md) | `suzu_win_protocol` | 纯 C++17 跨平台帧编解码、版本与能力协商及单测（可在 macOS/Linux 独立跑 CTest） |
+| [SuzuTransport/](SuzuTransport/README.md) | `suzu_win_pipe` | Win32 命名管道、ACL、同会话校验与超时收发 |
+| [SuzuTIP/](SuzuTIP/README.md) | `SuzuTIP.dll`（x86 / x64） | TSF COM 组件，仅链接系统库、transport 与 protocol，不导入推理核心 |
+| [SuzuServer/](SuzuServer/README.md) | `SuzuServer.exe`（x64） | 每登录会话单实例服务，管理会话互斥量、账号级写入锁与有界核心队列 |
+| [SuzuControl/](SuzuControl/README.md) | `SuzuControl.dll`（x64） | 供 WinUI 3 设置端 P/Invoke 的 C ABI 控制桥接库 |
+| [SuzuSettings/](SuzuSettings/README.md) | `SuzuSettings.exe`（x64） | C# / WinUI 3 设置应用（骨架阶段为空壳 + 控制通道探针） |
+| [Installer/](Installer/README.md) | `SuzuSetup-x64.msi` | WiX v5 安装包，汇集双位数 TIP、服务、控制桥接与设置应用（编译不触发安装） |
+| [tests/](tests/README.md) | `win_ipc_client` 与集成脚本 | x86/x64 跨进程集成测试、脱敏样本与手工实机验收清单 |
+| [weasel/](weasel/README.md) | `rime_llm.dll`（旧版小狼毫） | 现有小狼毫核心构建、部署与回滚脚本 |
 
-`windows/deploy_airerank.ps1` 将小狼毫从原项目附带补丁的 `llm_processor`/`llm_filter` 切换到共用的 `ai_rerank_*`。脚本无需交互式引导，切换前备份，并支持单条命令回滚：
+## 从干净 checkout 到生成 MSI 的构建顺序
 
-- 切换：`powershell -NoProfile -ExecutionPolicy Bypass -File windows\deploy_airerank.ps1 [-Ranker legacy|unified]`。已切换过的机器改挂共用的光标上文接入层时加 `-SwitchGlue`，仅修改排序模式加 `-SetRanker`，回滚加 `-Rollback [-BackupDir <目录>]`。
-- 与 macOS、Android 共用的 `rime/lua/ai_rerank_app_ctx.lua` 把 UIA/COM 光标前文接到 `_G.ai_rerank_context_get`（读不到时退回上屏历史），并处理点击、切换前台应用、编辑键、上屏后重读快照，以及按实际上文预解码。测试脚本见 `tests/windows/win_ctx_test.lua`。
-- 无人值守重新部署：先删除 `build\rime_ice.schema.yaml` 与 `build\default.yaml`，保持服务端运行，再执行 `WeaselDeployer.exe /deploy`。编译结果出现后关闭弹出的窗口，无需点击其中的控件。若不删除 build 文件，Rime 会判定配置未变化而跳过编译。服务端未运行时，部署器也不会执行编译。
+1. **构建 x64 原生目标并跑单测**（在 x64 Native Tools 环境）：
+   ```powershell
+   cmake -G Ninja -S windows -B tmp/build-win-x64 -DCMAKE_BUILD_TYPE=Release
+   cmake --build tmp/build-win-x64
+   ctest --test-dir tmp/build-win-x64 --output-on-failure
+   ```
+2. **构建 x86 原生目标并跑单测**（在 x64_x86 / x86 Native Tools 环境，仅生成协议、管道、x86 TIP 与测试客户端）：
+   ```powershell
+   cmake -G Ninja -S windows -B tmp/build-win-x86 -DCMAKE_BUILD_TYPE=Release
+   cmake --build tmp/build-win-x86
+   ctest --test-dir tmp/build-win-x86 --output-on-failure
+   ```
+3. **构建 WinUI 3 设置应用（x64）**：
+   ```powershell
+   dotnet build windows/SuzuSettings/SuzuSettings.csproj -c Release -p:Platform=x64 -o tmp/build-settings-x64
+   ```
+4. **汇集产物并运行跨进程与控制通道集成测试**（不注册、不改动默认输入法）：
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File windows/Installer/stage_artifacts.ps1 `
+     -X64BuildDir tmp/build-win-x64 -X86BuildDir tmp/build-win-x86 `
+     -SettingsOutDir tmp/build-settings-x64 -StageDir tmp/stage-win
+   powershell -NoProfile -ExecutionPolicy Bypass -File windows/tests/integration/run_integration_tests.ps1 `
+     -X64BuildDir tmp/build-win-x64 -X86BuildDir tmp/build-win-x86 `
+     -SettingsExe tmp/stage-win/settings/SuzuSettings.exe
+   ```
+5. **编译 WiX 安装包并只读核对文件表**：
+   ```powershell
+   dotnet build windows/Installer/SuzuInstaller.wixproj -c Release `
+     -p:SuzuStageDir=$PWD\tmp\stage-win -o tmp/build-installer
+   powershell -NoProfile -ExecutionPolicy Bypass -File windows/Installer/verify_msi.ps1 `
+     -MsiPath tmp/build-installer/SuzuSetup-x64.msi
+   ```

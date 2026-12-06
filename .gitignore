@@ -7,6 +7,11 @@ build/
 *.apk
 __pycache__/
 build*/
+tmp/
+windows/SuzuSettings/bin/
+windows/SuzuSettings/obj/
+windows/Installer/bin/
+windows/Installer/obj/
 
 # 本机的选词与回放数据，不进仓库
 select_stats.tsv*

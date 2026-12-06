@@ -1,0 +1,178 @@
+name: Windows Client
+
+on:
+  push:
+    branches: [main, win-client]
+    paths:
+      - 'windows/**'
+      - 'input-core/**'
+      - 'core/**'
+      - '.github/workflows/windows-client.yml'
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'LICENSE'
+  pull_request:
+    paths:
+      - 'windows/**'
+      - 'input-core/**'
+      - 'core/**'
+      - '.github/workflows/windows-client.yml'
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'LICENSE'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-client-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-protocol:
+    name: Mac 跨平台协议测试
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 构建并测试 SuzuProtocol（独立 CMake 工程）
+        run: |
+          cmake -S windows/SuzuProtocol -B tmp/build-proto-mac -DCMAKE_BUILD_TYPE=Release
+          cmake --build tmp/build-proto-mac --parallel
+          ctest --test-dir tmp/build-proto-mac --output-on-failure
+
+  windows-native-x64:
+    name: Windows x64 原生组件与 TIP 检查
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 配置、构建并运行 x64 协议测试
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%I in (`^""%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath^"`) do set "VS_DIR=%%I"
+          if not defined VS_DIR exit /b 1
+          call "%VS_DIR%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -G Ninja -S windows -B tmp/build-win-x64 -DCMAKE_BUILD_TYPE=Release || exit /b 1
+          cmake --build tmp/build-win-x64 --parallel || exit /b 1
+          ctest --test-dir tmp/build-win-x64 --output-on-failure || exit /b 1
+
+      - name: 检查 x64 SuzuTIP PE 架构、COM 导出与依赖边界
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $out = cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && dumpbin /headers tmp\build-win-x64\SuzuTIP\SuzuTIP.dll && dumpbin /exports tmp\build-win-x64\SuzuTIP\SuzuTIP.dll && dumpbin /dependents tmp\build-win-x64\SuzuTIP\SuzuTIP.dll"
+          $text = $out -join "`n"
+          if ($text -notmatch "8664 machine \(x64\)") { throw "Expected x64 PE header" }
+          foreach ($sym in @("DllCanUnloadNow", "DllGetClassObject", "DllRegisterServer", "DllUnregisterServer")) {
+            if ($text -notmatch $sym) { throw "Missing COM export: $sym" }
+          }
+          foreach ($forbidden in @("rime_llm", "suzu_input_core", "rime\.dll", "lua", "Microsoft\.UI")) {
+            if ($text -match $forbidden) { throw "Forbidden TIP import matched: $forbidden" }
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-native-x64
+          path: |
+            tmp/build-win-x64/SuzuTIP/SuzuTIP.dll
+            tmp/build-win-x64/SuzuServer/SuzuServer.exe
+            tmp/build-win-x64/SuzuControl/SuzuControl.dll
+            tmp/build-win-x64/tests/integration/win_ipc_client.exe
+          if-no-files-found: error
+
+  windows-native-x86:
+    name: Windows x86 原生组件与 TIP 检查
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 配置、构建并运行 x86 协议测试
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%I in (`^""%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath^"`) do set "VS_DIR=%%I"
+          if not defined VS_DIR exit /b 1
+          call "%VS_DIR%\VC\Auxiliary\Build\vcvarsamd64_x86.bat" || exit /b 1
+          cmake -G Ninja -S windows -B tmp/build-win-x86 -DCMAKE_BUILD_TYPE=Release || exit /b 1
+          cmake --build tmp/build-win-x86 --parallel || exit /b 1
+          ctest --test-dir tmp/build-win-x86 --output-on-failure || exit /b 1
+
+      - name: 检查 x86 SuzuTIP PE 架构、COM 导出与依赖边界
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $out = cmd /c "call `"$vs\VC\Auxiliary\Build\vcvarsamd64_x86.bat`" >nul && dumpbin /headers tmp\build-win-x86\SuzuTIP\SuzuTIP.dll && dumpbin /exports tmp\build-win-x86\SuzuTIP\SuzuTIP.dll && dumpbin /dependents tmp\build-win-x86\SuzuTIP\SuzuTIP.dll"
+          $text = $out -join "`n"
+          if ($text -notmatch "14C machine \(x86\)") { throw "Expected x86 PE header" }
+          foreach ($sym in @("DllCanUnloadNow", "DllGetClassObject", "DllRegisterServer", "DllUnregisterServer")) {
+            if ($text -notmatch $sym) { throw "Missing COM export: $sym" }
+          }
+          foreach ($forbidden in @("rime_llm", "suzu_input_core", "rime\.dll", "lua", "Microsoft\.UI")) {
+            if ($text -match $forbidden) { throw "Forbidden TIP import matched: $forbidden" }
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-native-x86
+          path: |
+            tmp/build-win-x86/SuzuTIP/SuzuTIP.dll
+            tmp/build-win-x86/tests/integration/win_ipc_client.exe
+          if-no-files-found: error
+
+  windows-integration-and-installer:
+    name: Windows 跨进程集成、设置壳与 WiX 安装包
+    runs-on: windows-2022
+    needs: [windows-native-x64, windows-native-x86]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-native-x64
+          path: tmp/build-win-x64
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-native-x86
+          path: tmp/build-win-x86
+
+      - name: 构建 WinUI 3 设置空壳（x64）
+        shell: pwsh
+        run: |
+          dotnet build windows/SuzuSettings/SuzuSettings.csproj -c Release -p:Platform=x64 -o tmp/build-settings-x64
+
+      - name: 汇集分架构产物
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File windows/Installer/stage_artifacts.ps1 `
+            -X64BuildDir tmp/build-win-x64 `
+            -X86BuildDir tmp/build-win-x86 `
+            -SettingsOutDir tmp/build-settings-x64 `
+            -StageDir tmp/stage-win
+
+      - name: 运行 x86/x64 跨进程与控制通道集成测试（不注册输入法）
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File windows/tests/integration/run_integration_tests.ps1 `
+            -X64BuildDir tmp/build-win-x64 `
+            -X86BuildDir tmp/build-win-x86 `
+            -SettingsExe tmp/stage-win/settings/SuzuSettings.exe
+
+      - name: 编译 WiX MSI 并只读核对文件表（不执行安装）
+        shell: pwsh
+        run: |
+          $stageFull = (Resolve-Path tmp/stage-win).ProviderPath
+          dotnet build windows/Installer/SuzuInstaller.wixproj -c Release -p:SuzuStageDir=$stageFull -o tmp/build-installer
+          powershell -NoProfile -ExecutionPolicy Bypass -File windows/Installer/verify_msi.ps1 `
+            -MsiPath tmp/build-installer/SuzuSetup-x64.msi

@@ -19,7 +19,7 @@ param(
   [double]$TopGate = 2.5,
   [string]$BackupDir = "",
   [ValidateSet("legacy", "unified")][string]$Ranker = "legacy",
-  [string]$LuaSrc = "",                       # Lua implementation for Weasel; default: ..\rime\lua-legacy
+  [string]$LuaSrc = "",                       # Lua implementation for Weasel; default: ..\..\rime\lua-legacy
   [string]$WeaselDir = "",
   [string]$UserDir = ""
 )
@@ -28,7 +28,7 @@ $ErrorActionPreference = "Stop"
 $paths = Resolve-WeaselPaths $WeaselDir $UserDir
 $WeaselDir = $paths.WeaselDir
 $UserDir = $paths.UserDir
-if (-not $LuaSrc) { $LuaSrc = Join-Path (Split-Path $PSScriptRoot -Parent) "rime\lua-legacy" }
+if (-not $LuaSrc) { $LuaSrc = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) "rime\lua-legacy" }
 $server = Join-Path $WeaselDir "WeaselServer.exe"
 $deployer = Join-Path $WeaselDir "WeaselDeployer.exe"
 $taskName = "SuzuWeaselStart"

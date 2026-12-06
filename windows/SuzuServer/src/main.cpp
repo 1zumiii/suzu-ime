@@ -1,0 +1,318 @@
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <future>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <suzu/win/protocol/errors.h>
+#include <suzu/win/protocol/frame.h>
+#include <suzu/win/protocol/messages.h>
+#include <suzu/win/transport/pipe_endpoint.h>
+#include <suzu/win/transport/pipe_server.h>
+
+#include "core_queue.h"
+#include "server_locks.h"
+
+namespace {
+
+using namespace suzu::win::protocol;
+using namespace suzu::win::transport;
+using namespace suzu::win::server;
+
+PipeServer* g_pipe_server = nullptr;
+
+BOOL WINAPI ConsoleCtrlHandler(DWORD ctrl_type) {
+  if (ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT ||
+      ctrl_type == CTRL_CLOSE_EVENT) {
+    if (g_pipe_server != nullptr) {
+      g_pipe_server->RequestStop();
+    }
+    return TRUE;
+  }
+  return FALSE;
+}
+
+std::string GenerateInstanceId() {
+  const DWORD pid = GetCurrentProcessId();
+  const ULONGLONG ticks = GetTickCount64();
+  LARGE_INTEGER qpc{};
+  QueryPerformanceCounter(&qpc);
+  std::ostringstream oss;
+  oss << "suzu-" << pid << "-" << ticks << "-" << qpc.QuadPart;
+  return oss.str();
+}
+
+void SendError(PipeConnection& conn,
+               uint32_t request_id,
+               ErrorCode code,
+               const std::string& detail) {
+  ErrorResponse err{code, detail};
+  std::vector<uint8_t> payload;
+  if (EncodeErrorResponse(err, payload) == ErrorCode::kOk) {
+    conn.SendFrame(static_cast<uint16_t>(MessageType::kErrorResponse),
+                   request_id, payload, 2000);
+  }
+}
+
+void HandleConnection(PipeConnection& conn,
+                      CoreQueue& core_queue,
+                      const ServerVersionPolicy& policy,
+                      const std::string& instance_id) {
+  bool handshake_done = false;
+  ChannelKind channel = ChannelKind::kInput;
+
+  for (;;) {
+    Frame frame;
+    const TransportStatus ts = conn.RecvFrame(frame, 30000);
+    if (ts == TransportStatus::kTimeout) {
+      continue;
+    }
+    if (ts != TransportStatus::kOk) {
+      return;
+    }
+
+    const auto start = std::chrono::steady_clock::now();
+    const uint16_t msg_type = frame.header.message_type;
+    const uint32_t req_id = frame.header.request_id;
+
+    if (!handshake_done) {
+      if (msg_type != static_cast<uint16_t>(MessageType::kHelloRequest)) {
+        SendError(conn, req_id, ErrorCode::kUnauthorized,
+                  "hello required before other messages");
+        return;
+      }
+
+      HelloRequest hello_req;
+      if (DecodeHelloRequest(frame.payload, hello_req) != ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kMalformedPayload,
+                  "invalid hello payload");
+        return;
+      }
+
+      HelloResponse hello_resp;
+      const ErrorCode neg_err =
+          NegotiateHello(hello_req, policy, instance_id, hello_resp);
+      if (neg_err != ErrorCode::kOk) {
+        SendError(conn, req_id, neg_err, "protocol version negotiation failed");
+        return;
+      }
+
+      std::vector<uint8_t> out_payload;
+      if (EncodeHelloResponse(hello_resp, out_payload) != ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kInternalError,
+                  "failed to encode hello response");
+        return;
+      }
+
+      if (conn.SendFrame(static_cast<uint16_t>(MessageType::kHelloResponse),
+                         req_id, out_payload, 2000) != TransportStatus::kOk) {
+        return;
+      }
+
+      handshake_done = true;
+      channel = hello_req.channel;
+      const auto elapsed_us =
+          std::chrono::duration_cast<std::chrono::microseconds>(
+              std::chrono::steady_clock::now() - start)
+              .count();
+      std::fprintf(stderr,
+                   "[suzu_server] stage=hello proto=%u.%u req=%u channel=%u "
+                   "status=ok elapsed_us=%lld\n",
+                   hello_resp.protocol_major, hello_resp.negotiated_minor,
+                   req_id, static_cast<unsigned>(channel),
+                   static_cast<long long>(elapsed_us));
+      continue;
+    }
+
+    if (msg_type == static_cast<uint16_t>(MessageType::kHelloRequest)) {
+      SendError(conn, req_id, ErrorCode::kUnauthorized,
+                "duplicate hello not allowed");
+      return;
+    }
+
+    if (msg_type == static_cast<uint16_t>(MessageType::kPingRequest)) {
+      PingRequest ping_req;
+      if (DecodePingRequest(frame.payload, ping_req) != ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kMalformedPayload,
+                  "invalid ping payload");
+        continue;
+      }
+
+      auto prom = std::make_shared<std::promise<PingResponse>>();
+      auto fut = prom->get_future();
+      const bool queued = core_queue.Enqueue(
+          [prom, ping_req, instance_id]() {
+            PingResponse resp;
+            resp.nonce = ping_req.nonce;
+            resp.echo_tag = ping_req.echo_tag;
+            resp.server_instance_id = instance_id;
+            prom->set_value(std::move(resp));
+          });
+      if (!queued) {
+        SendError(conn, req_id, ErrorCode::kQueueFull, "core queue full");
+        continue;
+      }
+
+      const PingResponse ping_resp = fut.get();
+      std::vector<uint8_t> out_payload;
+      if (EncodePingResponse(ping_resp, out_payload) != ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kInternalError,
+                  "failed to encode ping response");
+        continue;
+      }
+
+      if (conn.SendFrame(static_cast<uint16_t>(MessageType::kPingResponse),
+                         req_id, out_payload, 2000) != TransportStatus::kOk) {
+        return;
+      }
+      continue;
+    }
+
+    SendError(conn, req_id, ErrorCode::kUnknownMessageType,
+              "unknown message type");
+  }
+}
+
+}  // namespace
+
+int wmain(int argc, wchar_t** argv) {
+  std::wstring pipe_name;
+  std::wstring mutex_name;
+  std::wstring data_dir_override;
+  std::wstring ready_event_name;
+  std::wstring stop_event_name;
+  std::string instance_id_override;
+
+  for (int i = 1; i < argc; ++i) {
+    const std::wstring arg = argv[i];
+    if (arg == L"--pipe-name" && i + 1 < argc) {
+      pipe_name = argv[++i];
+    } else if (arg == L"--mutex-name" && i + 1 < argc) {
+      mutex_name = argv[++i];
+    } else if (arg == L"--data-dir" && i + 1 < argc) {
+      data_dir_override = argv[++i];
+    } else if (arg == L"--ready-event" && i + 1 < argc) {
+      ready_event_name = argv[++i];
+    } else if (arg == L"--stop-event" && i + 1 < argc) {
+      stop_event_name = argv[++i];
+    } else if (arg == L"--instance-id" && i + 1 < argc) {
+      WideToUtf8(argv[++i], instance_id_override);
+    }
+  }
+
+  if (pipe_name.empty()) {
+    pipe_name = BuildDefaultPipeName();
+  }
+  if (mutex_name.empty()) {
+    mutex_name = BuildDefaultServerMutexName();
+  }
+
+  SessionMutex session_mutex;
+  bool already_exists = false;
+  if (!session_mutex.Acquire(mutex_name, already_exists)) {
+    if (already_exists) {
+      std::fprintf(stderr,
+                   "[suzu_server] stage=startup status=duplicate_exit\n");
+      std::fflush(stderr);
+      return 0;
+    }
+    std::fprintf(stderr, "[suzu_server] stage=startup status=mutex_failed\n");
+    std::fflush(stderr);
+    return 1;
+  }
+
+  DataDirs dirs;
+  if (!EnsureDataDirs(data_dir_override, dirs)) {
+    std::fprintf(stderr, "[suzu_server] stage=startup status=datadir_failed\n");
+    std::fflush(stderr);
+    return 1;
+  }
+
+  WriterLock writer_lock;
+  const bool is_writer = writer_lock.TryAcquire(dirs.state + L"\\writer.lock");
+  const std::string instance_id =
+      instance_id_override.empty() ? GenerateInstanceId() : instance_id_override;
+
+  CoreQueue core_queue(64);
+  core_queue.Start();
+
+  ServerVersionPolicy policy;
+  policy.protocol_major = kProtocolMajorV1;
+  policy.min_minor = kProtocolMinorV0;
+  policy.max_minor = kProtocolMinorV0;
+  policy.input_capabilities = kCapPing;
+  policy.control_capabilities = kCapPing | kCapControlStatus;
+
+  PipeServer server;
+  g_pipe_server = &server;
+  SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE);
+
+  std::thread stop_watcher;
+  HANDLE stop_watcher_quit = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  HANDLE ext_stop_ev = nullptr;
+  if (!stop_event_name.empty()) {
+    ext_stop_ev = CreateEventW(nullptr, TRUE, FALSE, stop_event_name.c_str());
+    if (ext_stop_ev != nullptr) {
+      stop_watcher = std::thread([&server, ext_stop_ev, stop_watcher_quit]() {
+        HANDLE handles[2] = {ext_stop_ev, stop_watcher_quit};
+        const DWORD w = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+        if (w == WAIT_OBJECT_0) {
+          server.RequestStop();
+        }
+      });
+    }
+  }
+
+  auto on_ready = [&]() {
+    std::fprintf(stderr,
+                 "[suzu_server] stage=ready instance=%s role=%s\n",
+                 instance_id.c_str(), is_writer ? "writer" : "readonly");
+    std::fflush(stderr);
+    if (!ready_event_name.empty()) {
+      HANDLE ev = OpenEventW(EVENT_MODIFY_STATE, FALSE, ready_event_name.c_str());
+      if (ev != nullptr) {
+        SetEvent(ev);
+        CloseHandle(ev);
+      }
+    }
+  };
+
+  server.Run(
+      pipe_name,
+      [&core_queue, policy, instance_id](PipeConnection& conn) {
+        HandleConnection(conn, core_queue, policy, instance_id);
+      },
+      on_ready);
+
+  if (stop_watcher_quit != nullptr) {
+    SetEvent(stop_watcher_quit);
+  }
+  if (stop_watcher.joinable()) {
+    stop_watcher.join();
+  }
+  if (ext_stop_ev != nullptr) {
+    CloseHandle(ext_stop_ev);
+  }
+  if (stop_watcher_quit != nullptr) {
+    CloseHandle(stop_watcher_quit);
+  }
+
+  g_pipe_server = nullptr;
+  core_queue.Stop();
+  writer_lock.Release();
+  session_mutex.Release();
+
+  std::fprintf(stderr, "[suzu_server] stage=shutdown instance=%s status=ok\n",
+               instance_id.c_str());
+  std::fflush(stderr);
+  return 0;
+}

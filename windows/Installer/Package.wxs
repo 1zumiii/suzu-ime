@@ -1,0 +1,57 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+      Name="Suzu Input Method (Skeleton)"
+      Manufacturer="Suzu"
+      Version="0.1.0.0"
+      UpgradeCode="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D99"
+      Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Suzu is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Suzu">
+        <Directory Id="X64TIPFOLDER" Name="x64" />
+        <Directory Id="X86TIPFOLDER" Name="x86" />
+        <Directory Id="SETTINGSFOLDER" Name="settings" />
+        <Directory Id="SHAREFOLDER" Name="share" />
+      </Directory>
+    </StandardDirectory>
+
+    <ComponentGroup Id="CoreComponents" Directory="INSTALLFOLDER">
+      <Component Id="CmpSuzuServer" Guid="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D10">
+        <File Id="FileSuzuServer" Source="$(var.SuzuStageDir)\SuzuServer.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpSuzuControl" Guid="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D11">
+        <File Id="FileSuzuControl" Source="$(var.SuzuStageDir)\SuzuControl.dll" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="TipX64Components" Directory="X64TIPFOLDER">
+      <Component Id="CmpSuzuTipX64" Guid="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D12">
+        <File Id="FileSuzuTipX64" Source="$(var.SuzuStageDir)\x64\SuzuTIP.dll" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="TipX86Components" Directory="X86TIPFOLDER">
+      <Component Id="CmpSuzuTipX86" Guid="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D13">
+        <File Id="FileSuzuTipX86" Source="$(var.SuzuStageDir)\x86\SuzuTIP.dll" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="SettingsComponents" Directory="SETTINGSFOLDER">
+      <Files Include="$(var.SuzuStageDir)\settings\**" />
+    </ComponentGroup>
+
+    <ComponentGroup Id="ShareComponents" Directory="SHAREFOLDER">
+      <Files Include="$(var.SuzuStageDir)\share\**" />
+    </ComponentGroup>
+
+    <Feature Id="MainFeature" Title="Suzu Input Method" Level="1">
+      <ComponentGroupRef Id="CoreComponents" />
+      <ComponentGroupRef Id="TipX64Components" />
+      <ComponentGroupRef Id="TipX86Components" />
+      <ComponentGroupRef Id="SettingsComponents" />
+      <ComponentGroupRef Id="ShareComponents" />
+    </Feature>
+  </Package>
+</Wix>
