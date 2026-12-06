@@ -15,7 +15,8 @@ class PipeConnection {
   PipeConnection(void* raw_handle,
                  void* stop_event,
                  uint32_t client_pid,
-                 uint32_t client_session_id);
+                 uint32_t client_session_id,
+                 std::wstring client_image_path = {});
   ~PipeConnection();
 
   PipeConnection(const PipeConnection&) = delete;
@@ -23,6 +24,9 @@ class PipeConnection {
 
   uint32_t client_pid() const noexcept { return client_pid_; }
   uint32_t client_session_id() const noexcept { return client_session_id_; }
+  const std::wstring& client_image_path() const noexcept {
+    return client_image_path_;
+  }
   bool IsStopRequested() const noexcept;
 
   // Receives the next frame; returns kStopped immediately when server stop is
@@ -39,6 +43,7 @@ class PipeConnection {
   void* stop_event_ = nullptr;
   uint32_t client_pid_ = 0;
   uint32_t client_session_id_ = 0;
+  std::wstring client_image_path_;
   protocol::FrameDecoder decoder_;
 };
 
@@ -54,6 +59,11 @@ class PipeServer {
   PipeServer(const PipeServer&) = delete;
   PipeServer& operator=(const PipeServer&) = delete;
 
+  // Restricts accepted connections to clients whose executable image path
+  // matches one of the specified paths (canonical, case-insensitive).
+  // Empty list allows any same-user, same-session client.
+  void SetAllowedClientImages(std::vector<std::wstring> allowed_paths);
+
   // Starts listening on pipe_name with FILE_FLAG_FIRST_PIPE_INSTANCE on the
   // initial instance and an owner-only DACL (fails closed if ACL creation fails).
   // Signals on_ready once the first pipe instance is created.
@@ -66,6 +76,7 @@ class PipeServer {
  private:
   size_t max_connections_;
   void* stop_event_ = nullptr;
+  std::vector<std::wstring> allowed_client_images_;
 };
 
 }  // namespace suzu::win::transport

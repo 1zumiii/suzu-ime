@@ -42,6 +42,15 @@ typedef struct SuzuControlPingResult {
   char* error_detail;
 } SuzuControlPingResult;
 
+typedef struct SuzuControlInvokeResult {
+  uint32_t struct_size;
+  uint32_t action_status;
+  // Owned UTF-8 JSON result; release with suzu_win_control_free_string.
+  char* result_json;
+  // Owned UTF-8 error detail if any; release with suzu_win_control_free_string.
+  char* error_detail;
+} SuzuControlInvokeResult;
+
 SUZU_WIN_CONTROL_API uint32_t suzu_win_control_abi_version(void);
 
 // Connects to SuzuServer over the Control channel, performs Hello + Ping,
@@ -52,6 +61,15 @@ SUZU_WIN_CONTROL_API int32_t suzu_win_control_ping(
     uint32_t timeout_ms,
     uint64_t nonce,
     SuzuControlPingResult* out_result);
+
+// Connects to SuzuServer over the Control channel, performs Hello + ControlRequest,
+// and returns action_status + result_json.
+SUZU_WIN_CONTROL_API int32_t suzu_win_control_invoke(
+    const char* pipe_name_utf8,
+    uint32_t timeout_ms,
+    const char* action_utf8,
+    const char* payload_json_utf8,
+    SuzuControlInvokeResult* out_result);
 
 SUZU_WIN_CONTROL_API void suzu_win_control_free_string(char* str);
 

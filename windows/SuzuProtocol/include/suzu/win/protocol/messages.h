@@ -11,6 +11,7 @@ namespace suzu::win::protocol {
 inline constexpr uint16_t kProtocolMajorV1 = 1;
 inline constexpr uint16_t kProtocolMinorV0 = 0;
 inline constexpr uint16_t kProtocolMinorV1 = 1;
+inline constexpr uint16_t kProtocolMinorV2 = 2;
 
 enum class ChannelKind : uint8_t {
   kInput = 1,
@@ -28,6 +29,7 @@ inline constexpr uint64_t kCapNone = 0;
 inline constexpr uint64_t kCapPing = 1ull << 0;
 inline constexpr uint64_t kCapInputSession = 1ull << 1;
 inline constexpr uint64_t kCapControlStatus = 1ull << 2;
+inline constexpr uint64_t kCapControlManage = 1ull << 3;
 
 struct HelloRequest {
   ChannelKind channel = ChannelKind::kInput;
@@ -146,6 +148,16 @@ struct SnapshotResponse {
   std::vector<CandidateItem> candidates;
 };
 
+struct ControlRequest {
+  std::string action;
+  std::string payload_json;
+};
+
+struct ControlResponse {
+  uint32_t status_code = 0;
+  std::string result_json;
+};
+
 ErrorCode NegotiateHello(const HelloRequest& request,
                          const ServerVersionPolicy& policy,
                          const std::string& server_instance_id,
@@ -215,5 +227,15 @@ ErrorCode EncodeSnapshotResponse(const SnapshotResponse& msg,
                                  std::vector<uint8_t>& out_payload);
 ErrorCode DecodeSnapshotResponse(const std::vector<uint8_t>& payload,
                                  SnapshotResponse& out_msg);
+
+ErrorCode EncodeControlRequest(const ControlRequest& msg,
+                               std::vector<uint8_t>& out_payload);
+ErrorCode DecodeControlRequest(const std::vector<uint8_t>& payload,
+                               ControlRequest& out_msg);
+
+ErrorCode EncodeControlResponse(const ControlResponse& msg,
+                                std::vector<uint8_t>& out_payload);
+ErrorCode DecodeControlResponse(const std::vector<uint8_t>& payload,
+                                ControlResponse& out_msg);
 
 }  // namespace suzu::win::protocol

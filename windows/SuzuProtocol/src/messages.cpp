@@ -493,4 +493,56 @@ ErrorCode DecodeSnapshotResponse(const std::vector<uint8_t>& payload,
   return ErrorCode::kOk;
 }
 
+ErrorCode EncodeControlRequest(const ControlRequest& msg,
+                               std::vector<uint8_t>& out_payload) {
+  out_payload.clear();
+  detail::WireWriter writer(out_payload);
+  ErrorCode err = writer.WriteString(msg.action);
+  if (err == ErrorCode::kOk) {
+    err = writer.WriteString(msg.payload_json);
+  }
+  if (err != ErrorCode::kOk || out_payload.size() > kMaxFramePayloadSize) {
+    out_payload.clear();
+    return err != ErrorCode::kOk ? err : ErrorCode::kFrameTooLarge;
+  }
+  return ErrorCode::kOk;
+}
+
+ErrorCode DecodeControlRequest(const std::vector<uint8_t>& payload,
+                               ControlRequest& out_msg) {
+  detail::WireReader reader(payload.data(), payload.size());
+  ControlRequest msg;
+  if (!reader.ReadString(msg.action) || !reader.ReadString(msg.payload_json) ||
+      reader.Remaining() != 0) {
+    return ErrorCode::kMalformedPayload;
+  }
+  out_msg = std::move(msg);
+  return ErrorCode::kOk;
+}
+
+ErrorCode EncodeControlResponse(const ControlResponse& msg,
+                                std::vector<uint8_t>& out_payload) {
+  out_payload.clear();
+  detail::WireWriter writer(out_payload);
+  writer.WriteU32(msg.status_code);
+  const ErrorCode err = writer.WriteString(msg.result_json);
+  if (err != ErrorCode::kOk || out_payload.size() > kMaxFramePayloadSize) {
+    out_payload.clear();
+    return err != ErrorCode::kOk ? err : ErrorCode::kFrameTooLarge;
+  }
+  return ErrorCode::kOk;
+}
+
+ErrorCode DecodeControlResponse(const std::vector<uint8_t>& payload,
+                                ControlResponse& out_msg) {
+  detail::WireReader reader(payload.data(), payload.size());
+  ControlResponse msg;
+  if (!reader.ReadU32(msg.status_code) || !reader.ReadString(msg.result_json) ||
+      reader.Remaining() != 0) {
+    return ErrorCode::kMalformedPayload;
+  }
+  out_msg = std::move(msg);
+  return ErrorCode::kOk;
+}
+
 }  // namespace suzu::win::protocol

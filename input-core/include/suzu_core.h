@@ -352,6 +352,45 @@ SUZU_CORE_API SuzuStatus suzu_settings_write_json(const char *user_data_dir,
                                                   const char *changes_json,
                                                   char **out_errors_json);
 
+/* ------------------------------------------------------------------ 共享模型管理与迁移（ABI v1 追加） */
+
+/* 解析 models.json 名录并结合本地 models_dir/user_data_dir 返回模型状态 JSON。 */
+SUZU_CORE_API SuzuStatus suzu_models_catalog_json(const char *catalog_path,
+                                                  const char *models_dir,
+                                                  const char *user_data_dir,
+                                                  char **out_json);
+
+/* 校验暂存模型（及可选词表）的大小与 SHA-256，通过后原子安装到 models_dir。
+ * 校验失败返回 SUZU_E_VALIDATION，out_error_json 说明原因（可为 NULL）。 */
+SUZU_CORE_API SuzuStatus suzu_models_install_staged(const char *catalog_path,
+                                                    const char *model_id,
+                                                    const char *staged_model_path,
+                                                    const char *staged_vocab_path,
+                                                    const char *models_dir,
+                                                    const char *user_data_dir,
+                                                    char **out_error_json);
+
+/* 切换激活模型并原子记录状态。 */
+SUZU_CORE_API SuzuStatus suzu_models_activate(const char *catalog_path,
+                                              const char *model_id,
+                                              const char *models_dir,
+                                              const char *user_data_dir,
+                                              char **out_error_json);
+
+/* 扫描小狼毫/鼠须管源目录生成只读导入预览 JSON，绝不修改源目录。 */
+SUZU_CORE_API SuzuStatus suzu_migration_preview_json(const char *source_dir,
+                                                     const char *target_user_dir,
+                                                     const char *target_models_dir,
+                                                     char **out_json);
+
+/* 从源目录只读复制到暂存目录再合并到目标目录，失败时回滚。绝不修改源目录。 */
+SUZU_CORE_API SuzuStatus suzu_migration_execute_json(const char *source_dir,
+                                                     const char *target_user_dir,
+                                                     const char *target_models_dir,
+                                                     const char *staging_dir,
+                                                     const char *options_json,
+                                                     char **out_result_json);
+
 #ifdef __cplusplus
 }  /* extern "C" */
 #endif

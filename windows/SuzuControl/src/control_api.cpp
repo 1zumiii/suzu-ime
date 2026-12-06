@@ -115,8 +115,8 @@ int32_t suzu_win_control_ping(const char* pipe_name_utf8,
     hello.client_arch = ClientArch::kX64;
     hello.protocol_major = kProtocolMajorV1;
     hello.min_minor = kProtocolMinorV0;
-    hello.max_minor = kProtocolMinorV0;
-    hello.capabilities = kCapPing | kCapControlStatus;
+    hello.max_minor = kProtocolMinorV2;
+    hello.capabilities = kCapPing | kCapControlStatus | kCapControlManage;
     hello.client_name = "SuzuControl";
 
     std::vector<uint8_t> payload;
@@ -189,6 +189,133 @@ int32_t suzu_win_control_ping(const char* pipe_name_utf8,
     out_result->capabilities = hello_resp.capabilities;
     out_result->echoed_nonce = ping_resp.nonce;
     out_result->server_instance_id = DupString(ping_resp.server_instance_id);
+    return SUZU_CONTROL_OK;
+  } catch (...) {
+    return SUZU_CONTROL_INTERNAL_ERROR;
+  }
+}
+
+int32_t suzu_win_control_invoke(const char* pipe_name_utf8,
+                                uint32_t timeout_ms,
+                                const char* action_utf8,
+                                const char* payload_json_utf8,
+                                SuzuControlInvokeResult* out_result) {
+  if (out_result == nullptr ||
+      out_result->struct_size != sizeof(SuzuControlInvokeResult) ||
+      action_utf8 == nullptr || action_utf8[0] == '\0') {
+    return SUZU_CONTROL_INVALID_ARGUMENT;
+  }
+
+  out_result->action_status = 0;
+  out_result->result_json = nullptr;
+  out_result->error_detail = nullptr;
+
+  try {
+    std::wstring pipe_name;
+    if (pipe_name_utf8 != nullptr && pipe_name_utf8[0] != '\0') {
+      if (!Utf8ToWide(pipe_name_utf8, pipe_name)) {
+        return SUZU_CONTROL_INVALID_ARGUMENT;
+      }
+    } else {
+      pipe_name = BuildDefaultControlPipeName();
+    }
+
+    const uint32_t eff_timeout = timeout_ms == 0 ? 5000u : timeout_ms;
+
+    PipeClient client;
+    TransportStatus ts = client.Connect(pipe_name, eff_timeout);
+    if (ts != TransportStatus::kOk) {
+      return MapTransportStatus(ts);
+    }
+
+    HelloRequest hello;
+    hello.channel = ChannelKind::kControl;
+    hello.client_arch = ClientArch::kX64;
+    hello.protocol_major = kProtocolMajorV1;
+    hello.min_minor = kProtocolMinorV0;
+    hello.max_minor = kProtocolMinorV2;
+    hello.capabilities = kCapPing | kCapControlStatus | kCapControlManage;
+    hello.client_name = "SuzuControl";
+
+    std::vector<uint8_t> payload;
+    if (EncodeHelloRequest(hello, payload) != ErrorCode::kOk) {
+      return SUZU_CONTROL_PROTOCOL_ERROR;
+    }
+
+    ts = client.SendFrame(static_cast<uint16_t>(MessageType::kHelloRequest), 1,
+                          payload, eff_timeout);
+    if (ts != TransportStatus::kOk) {
+      return MapTransportStatus(ts);
+    }
+
+    Frame reply;
+    ts = client.RecvFrame(reply, eff_timeout);
+    if (ts != TransportStatus::kOk) {
+      return MapTransportStatus(ts);
+    }
+    if (reply.header.request_id != 1) {
+      return SUZU_CONTROL_PROTOCOL_ERROR;
+    }
+    if (reply.header.message_type ==
+        static_cast<uint16_t>(MessageType::kErrorResponse)) {
+      ErrorResponse err;
+      if (DecodeErrorResponse(reply.payload, err) == ErrorCode::kOk) {
+        out_result->error_detail = DupString(err.detail);
+        return MapProtocolError(err.code);
+      }
+      return SUZU_CONTROL_PROTOCOL_ERROR;
+    }
+    if (reply.header.message_type !=
+        static_cast<uint16_t>(MessageType::kHelloResponse)) {
+      return SUZU_CONTROL_PROTOCOL_ERROR;
+    }
+
+    HelloResponse hello_resp;
+    if (DecodeHelloResponse(reply.payload, hello_resp) != ErrorCode::kOk) {
+      return SUZU_CONTROL_PROTOCOL_ERROR;
+    }
+
+    ControlRequest req;
+    req.action = action_utf8;
+    req.payload_json = payload_json_utf8 ? payload_json_utf8 : "{}";
+    if (EncodeControlRequest(req, payload) != ErrorCode::kOk) {
+      return SUZU_CONTROL_PROTOCOL_ERROR;
+    }
+
+    ts = client.SendFrame(static_cast<uint16_t>(MessageType::kControlRequest),
+                          2, payload, eff_timeout);
+    if (ts != TransportStatus::kOk) {
+      return MapTransportStatus(ts);
+    }
+
+    ts = client.RecvFrame(reply, eff_timeout);
+    if (ts != TransportStatus::kOk) {
+      return MapTransportStatus(ts);
+    }
+    if (reply.header.request_id != 2) {
+      return SUZU_CONTROL_PROTOCOL_ERROR;
+    }
+    if (reply.header.message_type ==
+        static_cast<uint16_t>(MessageType::kErrorResponse)) {
+      ErrorResponse err;
+      if (DecodeErrorResponse(reply.payload, err) == ErrorCode::kOk) {
+        out_result->error_detail = DupString(err.detail);
+        return MapProtocolError(err.code);
+      }
+      return SUZU_CONTROL_PROTOCOL_ERROR;
+    }
+    if (reply.header.message_type !=
+        static_cast<uint16_t>(MessageType::kControlResponse)) {
+      return SUZU_CONTROL_PROTOCOL_ERROR;
+    }
+
+    ControlResponse ctrl_resp;
+    if (DecodeControlResponse(reply.payload, ctrl_resp) != ErrorCode::kOk) {
+      return SUZU_CONTROL_PROTOCOL_ERROR;
+    }
+
+    out_result->action_status = ctrl_resp.status_code;
+    out_result->result_json = DupString(ctrl_resp.result_json);
     return SUZU_CONTROL_OK;
   } catch (...) {
     return SUZU_CONTROL_INTERNAL_ERROR;

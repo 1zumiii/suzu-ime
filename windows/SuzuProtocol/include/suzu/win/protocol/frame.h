@@ -34,6 +34,10 @@ enum class MessageType : uint16_t {
   kSetHostContextRequest = 0x0109,
   kSnapshotResponse = 0x010A,
   kAckResponse = 0x010B,
+
+  // Control management messages (protocol v1.2+)
+  kControlRequest = 0x0201,
+  kControlResponse = 0x0202,
 };
 
 constexpr bool IsKnownMessageType(uint16_t raw_type) noexcept {
@@ -54,6 +58,8 @@ constexpr bool IsKnownMessageType(uint16_t raw_type) noexcept {
     case MessageType::kSetHostContextRequest:
     case MessageType::kSnapshotResponse:
     case MessageType::kAckResponse:
+    case MessageType::kControlRequest:
+    case MessageType::kControlResponse:
       return true;
   }
   return false;

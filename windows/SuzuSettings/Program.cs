@@ -5,6 +5,8 @@ namespace SuzuSettings;
 
 public static class Program
 {
+    public static string? CustomControlPipe { get; private set; }
+
     [STAThread]
     public static int Main(string[] args)
     {
@@ -12,14 +14,7 @@ public static class Program
         if (args.Length >= 2 && args[0] == "--probe-control")
         {
             string pipeName = args[1];
-            string? resultFile = null;
-            for (int i = 2; i + 1 < args.Length; i++)
-            {
-                if (args[i] == "--result-file")
-                {
-                    resultFile = args[i + 1];
-                }
-            }
+            string? resultFile = FindArgValue(args, "--result-file");
 
             uint abi = ControlClient.GetAbiVersion();
             const ulong nonce = 0x5A5A1234ABCD0001ul;
@@ -30,21 +25,44 @@ public static class Program
                 string err =
                     $"SuzuSettings control probe failed: abi={abi} status={reply.Status} detail={reply.ErrorDetail}";
                 Console.Error.WriteLine(err);
-                if (!string.IsNullOrEmpty(resultFile))
-                {
-                    File.WriteAllText(resultFile, err + Environment.NewLine);
-                }
+                WriteResultFile(resultFile, err);
                 return 1;
             }
             string okLine =
                 $"SuzuSettings control probe ok: abi={abi} proto={reply.ProtocolMajor}.{reply.NegotiatedMinor} caps=0x{reply.Capabilities:X} instance={reply.ServerInstanceId}";
             Console.WriteLine(okLine);
-            if (!string.IsNullOrEmpty(resultFile))
-            {
-                File.WriteAllText(resultFile, okLine + Environment.NewLine);
-            }
+            WriteResultFile(resultFile, okLine);
             return 0;
         }
+
+        // Headless control action invoker for CI & integration tests.
+        if (args.Length >= 3 && args[0] == "--invoke-control")
+        {
+            string pipeName = args[1];
+            string action = args[2];
+            string payload = FindArgValue(args, "--payload") ?? "{}";
+            string? payloadFile = FindArgValue(args, "--payload-file");
+            if (!string.IsNullOrEmpty(payloadFile) && File.Exists(payloadFile))
+            {
+                payload = File.ReadAllText(payloadFile);
+            }
+            string? resultFile = FindArgValue(args, "--result-file");
+
+            ControlInvokeReply reply = ControlClient.Invoke(pipeName, 5000, action, payload);
+            if (reply.Status != ControlStatus.Ok)
+            {
+                string err = $"status={reply.Status} detail={reply.ErrorDetail}";
+                Console.Error.WriteLine(err);
+                WriteResultFile(resultFile, err);
+                return 1;
+            }
+            string outText = $"action_status={reply.ActionStatus}\n{reply.ResultJson ?? "{}"}";
+            Console.WriteLine(outText);
+            WriteResultFile(resultFile, outText);
+            return reply.ActionStatus == 0 ? 0 : 2;
+        }
+
+        CustomControlPipe = FindArgValue(args, "--control-pipe");
 
         WinRT.ComWrappersSupport.InitializeComWrappers();
         Application.Start(_ =>
@@ -55,5 +73,25 @@ public static class Program
             new App();
         });
         return 0;
+    }
+
+    private static string? FindArgValue(string[] args, string flag)
+    {
+        for (int i = 0; i + 1 < args.Length; i++)
+        {
+            if (args[i] == flag)
+            {
+                return args[i + 1];
+            }
+        }
+        return null;
+    }
+
+    private static void WriteResultFile(string? path, string text)
+    {
+        if (!string.IsNullOrEmpty(path))
+        {
+            File.WriteAllText(path, text + Environment.NewLine);
+        }
     }
 }

@@ -4,7 +4,10 @@
 
 #include <sddl.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cwctype>
+#include <filesystem>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -66,16 +69,56 @@ struct WorkerSlot {
   std::atomic<bool> done{false};
 };
 
+std::wstring NormalizeImagePath(const std::wstring& raw) {
+  if (raw.empty()) {
+    return {};
+  }
+  std::error_code ec;
+  std::filesystem::path p(raw);
+  std::filesystem::path canon = std::filesystem::weakly_canonical(p, ec);
+  std::wstring s = ec ? p.lexically_normal().wstring() : canon.wstring();
+  if (s.rfind(L"\\\\?\\", 0) == 0) {
+    s.erase(0, 4);
+  }
+  std::transform(s.begin(), s.end(), s.begin(),
+                 [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
+  return s;
+}
+
+bool QueryClientImagePath(DWORD pid, std::wstring& out_path) {
+  HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (proc == nullptr) {
+    return false;
+  }
+  std::wstring buf(1024, L'\0');
+  DWORD size = static_cast<DWORD>(buf.size());
+  BOOL ok = QueryFullProcessImageNameW(proc, 0, buf.data(), &size);
+  if (!ok && GetLastError() == ERROR_INSUFFICIENT_BUFFER) {
+    buf.resize(32768, L'\0');
+    size = static_cast<DWORD>(buf.size());
+    ok = QueryFullProcessImageNameW(proc, 0, buf.data(), &size);
+  }
+  CloseHandle(proc);
+  if (!ok || size == 0) {
+    return false;
+  }
+  buf.resize(size);
+  out_path = NormalizeImagePath(buf);
+  return !out_path.empty();
+}
+
 }  // namespace
 
 PipeConnection::PipeConnection(void* raw_handle,
                                void* stop_event,
                                uint32_t client_pid,
-                               uint32_t client_session_id)
+                               uint32_t client_session_id,
+                               std::wstring client_image_path)
     : handle_(raw_handle),
       stop_event_(stop_event),
       client_pid_(client_pid),
-      client_session_id_(client_session_id) {}
+      client_session_id_(client_session_id),
+      client_image_path_(std::move(client_image_path)) {}
 
 PipeConnection::~PipeConnection() { Close(); }
 
@@ -139,6 +182,16 @@ PipeServer::~PipeServer() {
 void PipeServer::RequestStop() {
   if (stop_event_ != nullptr) {
     SetEvent(static_cast<HANDLE>(stop_event_));
+  }
+}
+
+void PipeServer::SetAllowedClientImages(std::vector<std::wstring> allowed_paths) {
+  allowed_client_images_.clear();
+  for (const auto& p : allowed_paths) {
+    std::wstring norm = NormalizeImagePath(p);
+    if (!norm.empty()) {
+      allowed_client_images_.push_back(std::move(norm));
+    }
   }
 }
 
@@ -274,13 +327,34 @@ TransportStatus PipeServer::Run(const std::wstring& pipe_name,
       continue;
     }
 
+    std::wstring client_image;
+    const bool got_image = QueryClientImagePath(client_pid, client_image);
+    if (!allowed_client_images_.empty()) {
+      bool allowed = false;
+      if (got_image) {
+        for (const auto& allow : allowed_client_images_) {
+          if (client_image == allow) {
+            allowed = true;
+            break;
+          }
+        }
+      }
+      if (!allowed) {
+        DisconnectNamedPipe(pipe);
+        CloseHandle(pipe);
+        continue;
+      }
+    }
+
     auto slot = std::make_unique<WorkerSlot>();
     WorkerSlot* raw_slot = slot.get();
     HANDLE stop_ev = static_cast<HANDLE>(stop_event_);
     slot->thread = std::thread(
-        [pipe, stop_ev, client_pid, client_session, handler, raw_slot]() {
+        [pipe, stop_ev, client_pid, client_session,
+         client_image = std::move(client_image), handler, raw_slot]() mutable {
           PipeConnection conn(pipe, stop_ev, static_cast<uint32_t>(client_pid),
-                              static_cast<uint32_t>(client_session));
+                              static_cast<uint32_t>(client_session),
+                              std::move(client_image));
           handler(conn);
           raw_slot->done.store(true, std::memory_order_release);
         });

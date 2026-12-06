@@ -321,6 +321,29 @@ void TestInputSessionMessagesRoundTrip() {
   }
 }
 
+void TestControlMessagesRoundTrip() {
+  {
+    ControlRequest req{"settings.write", "{\"llm_rerank/max_candidates\":8}"};
+    std::vector<uint8_t> buf;
+    EXPECT(EncodeControlRequest(req, buf) == ErrorCode::kOk);
+    ControlRequest out;
+    EXPECT(DecodeControlRequest(buf, out) == ErrorCode::kOk);
+    EXPECT(out.action == req.action && out.payload_json == req.payload_json);
+    buf.push_back(0x01);
+    EXPECT(DecodeControlRequest(buf, out) == ErrorCode::kMalformedPayload);
+  }
+  {
+    ControlResponse resp{0, "{\"saved\":true}"};
+    std::vector<uint8_t> buf;
+    EXPECT(EncodeControlResponse(resp, buf) == ErrorCode::kOk);
+    ControlResponse out;
+    EXPECT(DecodeControlResponse(buf, out) == ErrorCode::kOk);
+    EXPECT(out.status_code == 0 && out.result_json == "{\"saved\":true}");
+    buf.pop_back();
+    EXPECT(DecodeControlResponse(buf, out) == ErrorCode::kMalformedPayload);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -330,6 +353,7 @@ int main() {
   TestVersionNegotiation();
   TestErrorResponseRoundTrip();
   TestInputSessionMessagesRoundTrip();
+  TestControlMessagesRoundTrip();
 
   if (g_failures > 0) {
     std::cerr << g_failures << " test assertion(s) failed.\n";

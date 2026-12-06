@@ -19,6 +19,8 @@
 #include "api/event_queue.h"
 #include "util/json_lite.h"
 #include "rime/rime_backend.h"
+#include "settings/migration/migration_manager.h"
+#include "settings/models/model_manager.h"
 #include "settings/settings.h"
 #include "rime/snapshot_builder.h"
 #include "suzu_core.h"
@@ -472,6 +474,117 @@ extern "C" SuzuStatus suzu_settings_write_json(const char * user_data_dir, const
         std::string errors;
         SuzuStatus st = suzu::input::settings::write_json(user_data_dir, changes_json, &errors);
         if (st == SUZU_E_VALIDATION && out_errors_json) *out_errors_json = suzu::input::json::dup(errors);
+        return st;
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
+}
+
+// ------------------------------------------------------------------ 模型与迁移
+
+extern "C" SuzuStatus suzu_models_catalog_json(const char * catalog_path,
+                                               const char * models_dir,
+                                               const char * user_data_dir,
+                                               char ** out_json) {
+    if (out_json) *out_json = nullptr;
+    if (!catalog_path || !models_dir || !out_json) return SUZU_E_INVALID_ARGUMENT;
+    try {
+        std::string j;
+        SuzuStatus st = suzu::input::models::catalog_json(
+            catalog_path, models_dir, copy_str(user_data_dir), &j);
+        if (st != SUZU_OK) return st;
+        *out_json = suzu::input::json::dup(j);
+        return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
+}
+
+extern "C" SuzuStatus suzu_models_install_staged(const char * catalog_path,
+                                                 const char * model_id,
+                                                 const char * staged_model_path,
+                                                 const char * staged_vocab_path,
+                                                 const char * models_dir,
+                                                 const char * user_data_dir,
+                                                 char ** out_error_json) {
+    if (out_error_json) *out_error_json = nullptr;
+    if (!catalog_path || !model_id || !staged_model_path || !models_dir) {
+        return SUZU_E_INVALID_ARGUMENT;
+    }
+    try {
+        std::string err;
+        SuzuStatus st = suzu::input::models::install_staged(
+            catalog_path, model_id, staged_model_path, copy_str(staged_vocab_path),
+            models_dir, copy_str(user_data_dir), &err);
+        if (st != SUZU_OK && out_error_json && !err.empty()) {
+            *out_error_json = suzu::input::json::dup(err);
+        }
+        return st;
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
+}
+
+extern "C" SuzuStatus suzu_models_activate(const char * catalog_path,
+                                           const char * model_id,
+                                           const char * models_dir,
+                                           const char * user_data_dir,
+                                           char ** out_error_json) {
+    if (out_error_json) *out_error_json = nullptr;
+    if (!catalog_path || !model_id || !models_dir || !user_data_dir) {
+        return SUZU_E_INVALID_ARGUMENT;
+    }
+    try {
+        std::string err;
+        SuzuStatus st = suzu::input::models::activate(
+            catalog_path, model_id, models_dir, user_data_dir, &err);
+        if (st != SUZU_OK && out_error_json && !err.empty()) {
+            *out_error_json = suzu::input::json::dup(err);
+        }
+        return st;
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
+}
+
+extern "C" SuzuStatus suzu_migration_preview_json(const char * source_dir,
+                                                  const char * target_user_dir,
+                                                  const char * target_models_dir,
+                                                  char ** out_json) {
+    if (out_json) *out_json = nullptr;
+    if (!source_dir || !target_user_dir || !target_models_dir || !out_json) {
+        return SUZU_E_INVALID_ARGUMENT;
+    }
+    try {
+        std::string j;
+        SuzuStatus st = suzu::input::migration::preview_json(
+            source_dir, target_user_dir, target_models_dir, &j);
+        if (st != SUZU_OK) return st;
+        *out_json = suzu::input::json::dup(j);
+        return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
+}
+
+extern "C" SuzuStatus suzu_migration_execute_json(const char * source_dir,
+                                                  const char * target_user_dir,
+                                                  const char * target_models_dir,
+                                                  const char * staging_dir,
+                                                  const char * options_json,
+                                                  char ** out_result_json) {
+    if (out_result_json) *out_result_json = nullptr;
+    if (!source_dir || !target_user_dir || !target_models_dir || !staging_dir || !out_result_json) {
+        return SUZU_E_INVALID_ARGUMENT;
+    }
+    try {
+        std::string j;
+        SuzuStatus st = suzu::input::migration::execute_json(
+            source_dir, target_user_dir, target_models_dir, staging_dir,
+            copy_str(options_json), &j);
+        if (!j.empty()) {
+            *out_result_json = suzu::input::json::dup(j);
+        }
         return st;
     } catch (...) {
         return SUZU_E_INTERNAL;

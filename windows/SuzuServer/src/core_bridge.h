@@ -53,6 +53,24 @@ class CoreBridge {
 
   protocol::ErrorCode SetHostContext(const protocol::SetHostContextRequest& req);
 
+  struct ControlContext {
+    std::string instance_id;
+    bool is_writer = false;
+    std::string shared_dir_utf8;
+    std::string user_dir_utf8;
+    std::string models_dir_utf8;
+    std::string staging_dir_utf8;
+    std::string state_dir_utf8;
+    std::string logs_dir_utf8;
+    std::string catalog_path_utf8;
+  };
+
+  void HandleControlAction(const std::string& action,
+                           const std::string& payload_json,
+                           const ControlContext& ctx,
+                           uint32_t& out_status,
+                           std::string& out_result_json);
+
  private:
   void ConvertSnapshot(const SuzuSnapshot* src,
                        uint64_t session_id,

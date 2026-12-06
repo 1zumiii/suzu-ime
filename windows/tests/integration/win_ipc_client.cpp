@@ -160,6 +160,58 @@ int TestWrongChannelRejected(const std::wstring& pipe_name,
   return err.code == ErrorCode::kUnauthorized ? 0 : 7;
 }
 
+int TestControlEndpointRejectsForeignExe(const std::wstring& control_pipe) {
+  PipeClient client;
+  const TransportStatus conn_st = client.Connect(control_pipe, 3000);
+  if (conn_st == TransportStatus::kAccessDenied ||
+      conn_st == TransportStatus::kDisconnected) {
+    return 0;
+  }
+  if (conn_st != TransportStatus::kOk) {
+    return 1;
+  }
+
+  HelloRequest hello;
+  hello.channel = ChannelKind::kControl;
+  hello.client_arch = CurrentArch();
+  hello.protocol_major = kProtocolMajorV1;
+  hello.min_minor = kProtocolMinorV0;
+  hello.max_minor = kProtocolMinorV2;
+  hello.capabilities = kCapPing | kCapControlStatus;
+  hello.client_name = "foreign_control_probe";
+
+  std::vector<uint8_t> payload;
+  if (EncodeHelloRequest(hello, payload) != ErrorCode::kOk) return 2;
+
+  const TransportStatus send_st = client.SendFrame(
+      static_cast<uint16_t>(MessageType::kHelloRequest), 1, payload, 2000);
+  if (send_st == TransportStatus::kDisconnected ||
+      send_st == TransportStatus::kAccessDenied ||
+      send_st == TransportStatus::kIoError) {
+    return 0;
+  }
+  if (send_st != TransportStatus::kOk) return 3;
+
+  Frame reply;
+  const TransportStatus recv_st = client.RecvFrame(reply, 2000);
+  if (recv_st == TransportStatus::kDisconnected ||
+      recv_st == TransportStatus::kAccessDenied ||
+      recv_st == TransportStatus::kIoError) {
+    return 0;
+  }
+  if (recv_st != TransportStatus::kOk) return 4;
+  if (reply.header.message_type ==
+      static_cast<uint16_t>(MessageType::kErrorResponse)) {
+    ErrorResponse err;
+    if (DecodeErrorResponse(reply.payload, err) == ErrorCode::kOk &&
+        err.code == ErrorCode::kUnauthorized) {
+      return 0;
+    }
+  }
+  // Control endpoint MUST NOT accept HelloResponse from win_ipc_client.exe!
+  return 5;
+}
+
 int TestVersionMismatch(const std::wstring& pipe_name) {
   PipeClient client;
   if (client.Connect(pipe_name, 3000) != TransportStatus::kOk) return 1;
@@ -513,8 +565,10 @@ int wmain(int argc, wchar_t** argv) {
     return 30 + rc;
   }
   if (!control_pipe.empty()) {
-    if (int rc = TestWrongChannelRejected(control_pipe, ChannelKind::kInput); rc != 0) {
-      std::cerr << "[" << ArchName() << "] Control pipe accepted Input channel: " << rc << "\n";
+    if (int rc = TestControlEndpointRejectsForeignExe(control_pipe); rc != 0) {
+      std::cerr << "[" << ArchName()
+                << "] Control pipe accepted foreign exe win_ipc_client: " << rc
+                << "\n";
       return 35 + rc;
     }
   }

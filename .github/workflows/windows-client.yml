@@ -7,21 +7,17 @@ on:
       - 'windows/**'
       - 'input-core/**'
       - 'core/**'
+      - 'models.json'
       - '.github/workflows/windows-client.yml'
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
-      - 'LICENSE'
+      - '!**/*.md'
   pull_request:
     paths:
       - 'windows/**'
       - 'input-core/**'
       - 'core/**'
+      - 'models.json'
       - '.github/workflows/windows-client.yml'
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
-      - 'LICENSE'
+      - '!**/*.md'
   workflow_dispatch:
 
 permissions:
@@ -130,7 +126,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: 配置、构建并运行 x64 协议与传输测试
+      - name: 配置、构建并运行 x64 协议与传输测试（正式默认关闭测试开关）
         shell: cmd
         run: |
           for /f "usebackq delims=" %%I in (`^""%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath^"`) do set "VS_DIR=%%I"
@@ -139,6 +135,8 @@ jobs:
           cmake -G Ninja -S windows -B tmp/build-win-x64 -DCMAKE_BUILD_TYPE=Release || exit /b 1
           cmake --build tmp/build-win-x64 --parallel || exit /b 1
           ctest --test-dir tmp/build-win-x64 --output-on-failure || exit /b 1
+          cmake -G Ninja -S windows -B tmp/build-win-x64-test -DCMAKE_BUILD_TYPE=Release -DSUZU_WIN_ENABLE_TEST_FLAGS=ON || exit /b 1
+          cmake --build tmp/build-win-x64-test --target SuzuServer --parallel || exit /b 1
 
       - name: 检查 x64 SuzuTIP PE 架构、COM 导出与依赖边界
         shell: pwsh
@@ -162,6 +160,12 @@ jobs:
             tmp/build-win-x64/SuzuServer/SuzuServer.exe
             tmp/build-win-x64/SuzuControl/SuzuControl.dll
             tmp/build-win-x64/tests/integration/win_ipc_client.exe
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-server-testflags-x64
+          path: tmp/build-win-x64-test/SuzuServer/SuzuServer.exe
           if-no-files-found: error
 
   windows-native-x86:
@@ -222,6 +226,11 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
+          name: windows-server-testflags-x64
+          path: tmp/build-win-x64-test/SuzuServer
+
+      - uses: actions/download-artifact@v4
+        with:
           name: windows-native-x86
           path: tmp/build-win-x86
 
@@ -230,33 +239,45 @@ jobs:
           name: windows-real-core-x64
           path: tmp/build-core-real-x64
 
-      - name: 构建 WinUI 3 设置空壳（x64）
+      - name: 发布自包含 WinUI 3 设置应用（x64 .NET 8 + WinAppSDK）
         shell: pwsh
         run: |
-          dotnet build windows/SuzuSettings/SuzuSettings.csproj -c Release -p:Platform=x64 -o tmp/build-settings-x64
+          dotnet publish windows/SuzuSettings/SuzuSettings.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -o tmp/build-settings-x64
 
-      - name: 汇集分架构产物
+      - name: 汇集分架构产物、真核心与 VC 运行库
         shell: pwsh
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File windows/Installer/stage_artifacts.ps1 `
             -X64BuildDir tmp/build-win-x64 `
             -X86BuildDir tmp/build-win-x86 `
             -SettingsOutDir tmp/build-settings-x64 `
+            -CoreDir tmp/build-core-real-x64 `
             -StageDir tmp/stage-win
 
-      - name: 运行 x86/x64 跨进程、桌面输入端到端与控制通道集成测试（不注册输入法）
+      - name: 检查正式包 SuzuServer 不接受 --stall-ping
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath tmp/stage-win/SuzuServer.exe -ArgumentList @("--stall-ping") -PassThru -NoNewWindow
+          $null = $p.Handle
+          if (-not $p.WaitForExit(3000)) { try { $p.Kill() } catch {}; throw "Release SuzuServer hung on --stall-ping!" }
+          $p.Refresh()
+          if ($p.ExitCode -eq 0) { throw "Release SuzuServer unexpectedly accepted --stall-ping!" }
+          Write-Host "Release SuzuServer correctly rejected --stall-ping with exit code $($p.ExitCode)"
+
+      - name: 运行 x86/x64 跨进程、桌面输入端到端、控制路径校验与干净环境集成测试（不注册输入法）
         shell: pwsh
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File windows/tests/integration/run_integration_tests.ps1 `
             -X64BuildDir tmp/build-win-x64 `
             -X86BuildDir tmp/build-win-x86 `
             -CoreDir tmp/build-core-real-x64 `
-            -SettingsExe tmp/stage-win/settings/SuzuSettings.exe
+            -StageDir tmp/stage-win `
+            -TestFlagsServerExe tmp/build-win-x64-test/SuzuServer/SuzuServer.exe
 
-      - name: 编译 WiX MSI 并只读核对文件表（不执行安装）
+      - name: 编译 WiX MSI 并只读核对 File 与 Registry 表（不执行安装）
         shell: pwsh
         run: |
           $stageFull = (Resolve-Path tmp/stage-win).ProviderPath
           dotnet build windows/Installer/SuzuInstaller.wixproj -c Release -p:SuzuStageDir=$stageFull -o tmp/build-installer
           powershell -NoProfile -ExecutionPolicy Bypass -File windows/Installer/verify_msi.ps1 `
-            -MsiPath tmp/build-installer/SuzuSetup-x64.msi
+            -MsiPath tmp/build-installer/SuzuSetup-x64.msi -RequireCoreDlls

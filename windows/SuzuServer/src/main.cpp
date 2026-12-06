@@ -62,13 +62,21 @@ std::string GenerateInstanceId() {
   return oss.str();
 }
 
-std::wstring GetDefaultSharedDir() {
+std::wstring GetServerExeDir() {
   wchar_t buf[MAX_PATH * 4]{};
   DWORD n = GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(std::size(buf)));
   if (n == 0 || n >= std::size(buf)) {
     return {};
   }
-  return (std::filesystem::path(buf).parent_path() / L"share").wstring();
+  return std::filesystem::path(buf).parent_path().wstring();
+}
+
+std::wstring GetDefaultSharedDir() {
+  const std::wstring dir = GetServerExeDir();
+  if (dir.empty()) {
+    return {};
+  }
+  return (std::filesystem::path(dir) / L"share").wstring();
 }
 
 void SendError(PipeConnection& conn,
@@ -102,6 +110,7 @@ void HandleConnection(PipeConnection& conn,
                       ChannelKind allowed_channel,
                       CoreQueue& core_queue,
                       CoreBridge& core_bridge,
+                      const CoreBridge::ControlContext& control_ctx,
                       const ServerVersionPolicy& policy,
                       const std::string& instance_id,
                       bool stall_ping_for_test) {
@@ -229,6 +238,41 @@ void HandleConnection(PipeConnection& conn,
 
       if (conn.SendFrame(static_cast<uint16_t>(MessageType::kPingResponse),
                          req_id, out_payload, 2000) != TransportStatus::kOk) {
+        return;
+      }
+      continue;
+    }
+
+    if (msg_type == static_cast<uint16_t>(MessageType::kControlRequest)) {
+      if (allowed_channel != ChannelKind::kControl) {
+        SendError(conn, req_id, ErrorCode::kUnauthorized,
+                  "control message not allowed on input channel");
+        continue;
+      }
+      ControlRequest ctrl_req;
+      if (DecodeControlRequest(frame.payload, ctrl_req) != ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kMalformedPayload,
+                  "invalid control payload");
+        continue;
+      }
+      ControlResponse ctrl_resp;
+      const bool queued = RunOnCoreQueue(core_queue, [&]() {
+        core_bridge.HandleControlAction(ctrl_req.action, ctrl_req.payload_json,
+                                        control_ctx, ctrl_resp.status_code,
+                                        ctrl_resp.result_json);
+      });
+      if (!queued) {
+        SendError(conn, req_id, ErrorCode::kQueueFull, "core queue full");
+        continue;
+      }
+      std::vector<uint8_t> out_payload;
+      if (EncodeControlResponse(ctrl_resp, out_payload) != ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kInternalError,
+                  "failed to encode control response");
+        continue;
+      }
+      if (conn.SendFrame(static_cast<uint16_t>(MessageType::kControlResponse),
+                         req_id, out_payload, 5000) != TransportStatus::kOk) {
         return;
       }
       continue;
@@ -521,6 +565,14 @@ int wmain(int argc, wchar_t** argv) {
     } else if (arg == L"--stall-ping") {
       stall_ping_for_test = true;
 #endif
+    } else {
+      std::string utf8_arg;
+      WideToUtf8(arg, utf8_arg);
+      std::fprintf(stderr,
+                   "[suzu_server] stage=startup status=invalid_arg arg=%s\n",
+                   utf8_arg.c_str());
+      std::fflush(stderr);
+      return 2;
     }
   }
 
@@ -606,12 +658,41 @@ int wmain(int argc, wchar_t** argv) {
   ServerVersionPolicy policy;
   policy.protocol_major = kProtocolMajorV1;
   policy.min_minor = kProtocolMinorV0;
-  policy.max_minor = kProtocolMinorV1;
+  policy.max_minor = kProtocolMinorV2;
   policy.input_capabilities = kCapPing | kCapInputSession;
-  policy.control_capabilities = kCapPing | kCapControlStatus;
+  policy.control_capabilities =
+      kCapPing | kCapControlStatus | kCapControlManage;
+
+  CoreBridge::ControlContext control_ctx;
+  control_ctx.instance_id = instance_id;
+  control_ctx.is_writer = is_writer;
+  WideToUtf8(shared_dir, control_ctx.shared_dir_utf8);
+  WideToUtf8(core_user_dir, control_ctx.user_dir_utf8);
+  WideToUtf8(dirs.models, control_ctx.models_dir_utf8);
+  WideToUtf8(dirs.staging, control_ctx.staging_dir_utf8);
+  WideToUtf8(core_state_dir, control_ctx.state_dir_utf8);
+  WideToUtf8(core_log_dir, control_ctx.logs_dir_utf8);
+  WideToUtf8((std::filesystem::path(shared_dir) / L"models.json").wstring(),
+             control_ctx.catalog_path_utf8);
 
   PipeServer input_server(256);
   PipeServer control_server(16);
+
+  // Control endpoint strictly accepts ONLY SuzuSettings.exe from the same
+  // installation directory (either <install>\settings\SuzuSettings.exe or
+  // <install>\SuzuSettings.exe).
+  const std::wstring server_dir = GetServerExeDir();
+  if (server_dir.empty()) {
+    std::fprintf(stderr,
+                 "[suzu_server] stage=startup status=server_dir_failed\n");
+    std::fflush(stderr);
+    return 1;
+  }
+  control_server.SetAllowedClientImages({
+      (std::filesystem::path(server_dir) / L"settings" / L"SuzuSettings.exe")
+          .wstring(),
+      (std::filesystem::path(server_dir) / L"SuzuSettings.exe").wstring(),
+  });
   g_input_server = &input_server;
   g_control_server = &control_server;
   SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE);
@@ -657,10 +738,11 @@ int wmain(int argc, wchar_t** argv) {
   std::thread control_thread([&]() {
     control_status = control_server.Run(
         control_pipe_name,
-        [&core_queue, &core_bridge, policy, instance_id,
+        [&core_queue, &core_bridge, &control_ctx, policy, instance_id,
          stall_ping_for_test](PipeConnection& conn) {
           HandleConnection(conn, ChannelKind::kControl, core_queue, core_bridge,
-                           policy, instance_id, stall_ping_for_test);
+                           control_ctx, policy, instance_id,
+                           stall_ping_for_test);
         },
         on_endpoint_ready);
     if (control_status != TransportStatus::kOk) {
@@ -670,10 +752,10 @@ int wmain(int argc, wchar_t** argv) {
 
   const TransportStatus input_status = input_server.Run(
       input_pipe_name,
-      [&core_queue, &core_bridge, policy, instance_id,
+      [&core_queue, &core_bridge, &control_ctx, policy, instance_id,
        stall_ping_for_test](PipeConnection& conn) {
         HandleConnection(conn, ChannelKind::kInput, core_queue, core_bridge,
-                         policy, instance_id, stall_ping_for_test);
+                         control_ctx, policy, instance_id, stall_ping_for_test);
       },
       on_endpoint_ready);
 

@@ -1,4 +1,4 @@
-option(SUZU_WIN_ENABLE_TEST_FLAGS "Enable test-only CLI flags on SuzuServer (e.g. --stall-ping)" ON)
+option(SUZU_WIN_ENABLE_TEST_FLAGS "Enable test-only CLI flags on SuzuServer (e.g. --stall-ping)" OFF)
 
 add_executable(SuzuServer
   src/core_bridge.cpp

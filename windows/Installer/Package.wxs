@@ -1,6 +1,6 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package
-      Name="Suzu Input Method (Skeleton)"
+      Name="Suzu Input Method"
       Manufacturer="Suzu"
       Version="0.1.0.0"
       UpgradeCode="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D99"
@@ -24,17 +24,41 @@
       <Component Id="CmpSuzuControl" Guid="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D11">
         <File Id="FileSuzuControl" Source="$(var.SuzuStageDir)\SuzuControl.dll" KeyPath="yes" />
       </Component>
+      <!-- Core runtime (rime_llm.dll, rime.dll) and bundled VC++ CRT DLLs -->
+      <Files Include="$(var.SuzuStageDir)\*.dll">
+        <Exclude Files="$(var.SuzuStageDir)\SuzuControl.dll" />
+      </Files>
     </ComponentGroup>
 
+    <!-- Register x64 COM server + TSF profile descriptor with Enable=0 (register only; never auto-enable or alter default IME). -->
     <ComponentGroup Id="TipX64Components" Directory="X64TIPFOLDER">
-      <Component Id="CmpSuzuTipX64" Guid="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D12">
+      <Component Id="CmpSuzuTipX64" Guid="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D12" Bitness="always64">
         <File Id="FileSuzuTipX64" Source="$(var.SuzuStageDir)\x64\SuzuTIP.dll" KeyPath="yes" />
+        <RegistryKey Root="HKLM" Key="Software\Classes\CLSID\{8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D01}">
+          <RegistryValue Type="string" Value="Suzu Text Service" />
+          <RegistryKey Key="InprocServer32">
+            <RegistryValue Type="string" Value="[#FileSuzuTipX64]" />
+            <RegistryValue Name="ThreadingModel" Type="string" Value="Apartment" />
+          </RegistryKey>
+        </RegistryKey>
+        <RegistryKey Root="HKLM" Key="Software\Microsoft\CTF\TIP\{8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D01}\LanguageProfile\0x00000804\{8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D02}">
+          <RegistryValue Name="Description" Type="string" Value="Suzu 输入法" />
+          <RegistryValue Name="Enable" Type="integer" Value="0" />
+        </RegistryKey>
       </Component>
     </ComponentGroup>
 
+    <!-- Register 32-bit WOW6432Node COM server for x86 host apps. -->
     <ComponentGroup Id="TipX86Components" Directory="X86TIPFOLDER">
-      <Component Id="CmpSuzuTipX86" Guid="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D13">
+      <Component Id="CmpSuzuTipX86" Guid="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D13" Bitness="always64">
         <File Id="FileSuzuTipX86" Source="$(var.SuzuStageDir)\x86\SuzuTIP.dll" KeyPath="yes" />
+        <RegistryKey Root="HKLM" Key="Software\Classes\WOW6432Node\CLSID\{8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D01}">
+          <RegistryValue Type="string" Value="Suzu Text Service" />
+          <RegistryKey Key="InprocServer32">
+            <RegistryValue Type="string" Value="[#FileSuzuTipX86]" />
+            <RegistryValue Name="ThreadingModel" Type="string" Value="Apartment" />
+          </RegistryKey>
+        </RegistryKey>
       </Component>
     </ComponentGroup>
 
