@@ -5,29 +5,29 @@
     android:viewportHeight="108">
     <path
         android:fillColor="#000000"
-        android:pathData="M39.53,29.27 L45.13,29.27 L33.93,49.80 L28.80,47.00 Z" />
+        android:pathData="M38.60,27.40 L44.67,27.40 L32.53,49.80 L26.93,46.77 Z" />
     <path
         android:fillColor="#000000"
-        android:pathData="M39.53,37.20h11.67v5.13h-11.67Z" />
+        android:pathData="M38.60,36.03h12.60v5.60h-12.60Z" />
     <path
         android:fillColor="#000000"
-        android:pathData="M32.53,47.93h18.20v5.13h-18.20Z" />
+        android:pathData="M31.13,47.47h19.60v5.60h-19.60Z" />
     <path
         android:fillColor="#000000"
-        android:pathData="M30.20,58.67h20.53v5.13h-20.53Z" />
+        android:pathData="M28.57,59.13h22.17v5.60h-22.17Z" />
     <path
         android:fillColor="#000000"
-        android:pathData="M38.13,50.27 L43.27,50.27 L43.27,70.80 L50.73,66.83 L52.13,71.97 L38.13,78.73 Z" />
+        android:pathData="M37.20,49.80 L42.80,49.80 L42.80,72.20 L50.73,68.00 L52.37,73.37 L37.20,80.83 Z" />
     <path
         android:fillColor="#000000"
-        android:pathData="M62.87,29.27 L67.77,29.27 L79.67,48.87 L75.00,51.67 L65.20,35.80 L54.93,51.67 L50.27,48.87 Z" />
+        android:pathData="M62.87,27.40 L68.23,27.40 L81.07,48.87 L75.93,51.90 L65.43,34.63 L54.47,51.90 L49.33,48.87 Z" />
     <path
         android:fillColor="#000000"
-        android:pathData="M54.00,57.27 L76.87,57.27 L76.87,62.40 L67.07,73.37 L62.87,70.10 L69.40,62.40 L54.00,62.40 Z" />
+        android:pathData="M53.30,57.50 L78.03,57.50 L78.03,63.10 L67.53,75.00 L62.87,71.50 L70.10,63.10 L53.30,63.10 Z" />
     <path
         android:fillColor="#000000"
-        android:pathData="M57.73,66.13 L61.47,62.63 L75.47,75.00 L71.73,78.73 Z" />
+        android:pathData="M57.27,67.07 L61.23,63.33 L76.87,76.63 L72.90,80.83 Z" />
     <path
         android:fillColor="#000000"
-        android:pathData="M65.20,41.87 L70.10,47.00 L65.20,52.13 L60.30,47.00 Z" />
+        android:pathData="M65.43,41.17 L70.80,46.77 L65.43,52.37 L60.07,46.77 Z" />
 </vector>
