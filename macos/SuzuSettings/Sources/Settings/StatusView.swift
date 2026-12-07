@@ -137,7 +137,7 @@ private struct UpdateSection: View {
             )) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("自动检查更新")
-                    Text("每 3 天从 GitHub 检查一次，同一版本最多每周提醒一次。")
+                    Text("每天检查一次并在应用内提示，系统通知每 3 天最多一次。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

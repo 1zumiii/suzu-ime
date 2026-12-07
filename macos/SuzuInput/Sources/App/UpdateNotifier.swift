@@ -32,8 +32,8 @@ final class UpdateNotifier {
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
             self?.checkIfDue()
         }
-        // 进程长驻时每 12 小时轮询一次是否到达 3 天检查窗口
-        timer = Timer.scheduledTimer(withTimeInterval: 12 * 3600, repeats: true) { [weak self] _ in
+        // 进程长驻时每 6 小时轮询一次是否到达每日检查窗口
+        timer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.checkIfDue() }
         }
     }

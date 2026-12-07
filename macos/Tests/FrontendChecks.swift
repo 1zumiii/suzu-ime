@@ -321,23 +321,26 @@ struct FrontendChecks {
         try check(picked?.assetName == "suzu-macos-0.3.0.pkg", "Pick macOS pkg asset")
         try check(picked?.assetSHA256?.count == 64, "Extract sha256 digest")
 
-        // 节流与通知频控：3 天自动检查，同版本 7 天冷却，跳过后静默
+        // 节流与通知频控：每天自动检查，应用内持续显示，同版本系统通知 3 天冷却，跳过后静默
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         var st = UpdateState()
         try check(AppUpdater.shouldAutoCheck(state: st, now: t0), "First auto check due")
         st.lastCheckedAt = t0
-        try check(!AppUpdater.shouldAutoCheck(state: st, now: t0.addingTimeInterval(2 * 24 * 3600)), "Skip within 3 days")
-        try check(AppUpdater.shouldAutoCheck(state: st, now: t0.addingTimeInterval(3 * 24 * 3600 + 1)), "Due after 3 days")
+        st.cachedLatest = picked
+        try check(!AppUpdater.shouldAutoCheck(state: st, now: t0.addingTimeInterval(23 * 3600)), "Skip within 1 day")
+        try check(AppUpdater.shouldAutoCheck(state: st, now: t0.addingTimeInterval(24 * 3600 + 1)), "Due after 1 day")
 
         let cur = SemanticVersion(major: 0, minor: 2, patch: 1)
         try check(AppUpdater.shouldNotify(release: picked!, current: cur, state: st, now: t0), "Notify first time")
         st.lastNotifiedVersion = picked!.version.description
         st.lastNotifiedAt = t0
-        try check(!AppUpdater.shouldNotify(release: picked!, current: cur, state: st, now: t0.addingTimeInterval(6 * 24 * 3600)), "Mute same version within 7 days")
-        try check(AppUpdater.shouldNotify(release: picked!, current: cur, state: st, now: t0.addingTimeInterval(7 * 24 * 3600 + 1)), "Allow reminder after 7 days")
+        try check(!AppUpdater.shouldNotify(release: picked!, current: cur, state: st, now: t0.addingTimeInterval(2 * 24 * 3600)), "Mute system notification within 3 days")
+        try check(AppUpdater.hasAvailableUpdate(state: st, current: cur)?.version == picked!.version, "Still show in-app update during notify cooldown")
+        try check(AppUpdater.shouldNotify(release: picked!, current: cur, state: st, now: t0.addingTimeInterval(3 * 24 * 3600 + 1)), "Allow notification reminder after 3 days")
 
         st.skippedVersion = picked!.version.description
         try check(!AppUpdater.shouldNotify(release: picked!, current: cur, state: st, now: t0.addingTimeInterval(30 * 24 * 3600)), "Never notify skipped version")
+        try check(AppUpdater.hasAvailableUpdate(state: st, current: cur) == nil, "Hide skipped version in-app")
 
         // 持久化读写
         let dir = root.appendingPathComponent("updater-state", isDirectory: true)

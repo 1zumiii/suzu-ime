@@ -118,10 +118,10 @@ enum AppUpdater {
     static let releasesPageURL = URL(string: "https://github.com/1zumiii/suzu-ime/releases")!
     static let stateChangedNotification = Notification.Name("izumiii.suzu.inputmethod.Suzu.updateStateChanged")
 
-    /// 自动检查间隔：每 3 天最多一次
-    static let checkInterval: TimeInterval = 3 * 24 * 3600
-    /// 同一新版本的通知冷却期：每 7 天最多提醒一次
-    static let notifyInterval: TimeInterval = 7 * 24 * 3600
+    /// 自动检查间隔：每天最多一次
+    static let checkInterval: TimeInterval = 24 * 3600
+    /// 同一新版本的系统通知冷却期：每 3 天最多提醒一次（应用内仍持续显示）
+    static let notifyInterval: TimeInterval = 3 * 24 * 3600
 
     static var currentVersion: SemanticVersion {
         let raw = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
