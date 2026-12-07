@@ -47,16 +47,16 @@ adb push dicts.json /sdcard/Android/data/izumiii.suzu.ime/files/dicts.override.j
 
 ## 方案：常驻推理进程与改版 Trime
 
-Trime 的数据目录为 `noexec`，应用本身也不可调试（`run-as` 被拒），因此 `rime_llm.so` 无法从外部放入，只能打包进 APK。为提高稳定性，推理在独立进程中运行，Trime 内仅保留轻量客户端：
+Trime 的数据目录为 `noexec`，应用本身也不可调试（`run-as` 被拒），因此客户端库无法从外部放入，只能打包进 APK。为提高稳定性，推理在独立进程中运行，Trime 内仅保留轻量客户端：
 
 ```
 Trime（改版 APK）                              rimellmd（shell 身份，由 adb 或 Shizuku 启动）
-  Lua 脚本（与 Mac、PC 为同一份）                 监督进程：看护工作进程，被终止、崩溃或无响应时退避重启并记录退出原因
-    └ librime_llm.so（客户端）          ──socket──▶  工作进程：推理核心 core/（与 Mac、PC 为同一份）+ 状态文件
+  原生候选流水线（core/addons，与 Mac 同一份）    监督进程：看护工作进程，被终止、崩溃或无响应时退避重启并记录退出原因
+    └ librime_jni.so 内的客户端         ──socket──▶  工作进程：推理核心 core/（与 Mac、PC 为同一份）+ 状态文件
   工具栏 AI 徽标（状态、启停、经 Shizuku 启动）      127.0.0.1:17920，令牌认证
 ```
 
-- 客户端（`core/client/`）向 Lua 暴露的接口与进程内的 `rime_llm.so` 相同，因此 `ai_rerank_*.lua` 无需改动。每次调用都有总时限（含重连）：第一阶段打分 65 ms，第二阶段 90 ms，预解码 50 ms。无法连接时立即返回，候选保持原顺序，客户端按 0.5 秒到 10 秒指数退避重连。
+- 客户端（`core/client/`）并进 `librime_jni.so`，不再单独打包 `librime_llm.so`；`Java_com_osfans_trime_suzu_*` 等 JNI 导出名不变，Kotlin 改为加载 `rime_jni`。方案里的 Lua 组件由 `gen_assets.py` 换成 `suzu_native_*` 占位组件（`--no-native` 或 `SUZU_NATIVE_PIPELINE=0` 可保留 Lua 版做对照），农历仍读 `shared/lua/lunar.db`。每次调用都有总时限（含重连）：第一阶段打分 65 ms，第二阶段 90 ms，预解码 50 ms。无法连接时立即返回，候选保持原顺序，客户端按 0.5 秒到 10 秒指数退避重连。
 - 守护进程（`core/daemon/`）直接调用推理核心的调度层 Engine。每个连接一个线程，连接线程从不自己计算：打分交给工作线程并在时限内等待，其余请求立即应答。守护进程保证在时限内应答打分请求，超时就应答 `timeout`，结果进缓存，下一次按键直接用上。
 - 认证：每次启动生成随机令牌，写入 Trime 的应用专属目录（其他应用不可读）。守护进程仅监听 127.0.0.1。Trime 需要 `INTERNET` 权限，改版 APK 已加入。
 - 手动启停：点按工具栏的 `● AI` 徽标，切换方案开关 `ai_rerank`。关闭时守护进程立即卸载模型并拒绝推理，仅保留数 MB 的待命进程；开启时立即加载。不自动卸载。新装时默认开启：守护进程读不到 `ai_enabled.state` 时按开启处理。在“设置 → AI 与输入辅助”中关闭 AI 重排后，工具栏不显示徽标，键盘弹出时也不自动启动 AI 服务。守护进程把最后一次手动选择记在用户目录的 `ai_enabled.state`，Trime 重启、重建会话、重新部署或守护进程重启后保持不变；Lua 在会话启动时不向守护进程推送开关，而是读它的状态来对齐方案开关，启动后 3 秒内方案开关因会话重置产生的变化也不推送。长按徽标可查看详情。
@@ -141,9 +141,9 @@ adb push ./suzu-rime-backup.zip /sdcard/Download/
 
 ### 编译安装包
 
-整套产物（改版 APK、客户端库、守护进程）由 `trime/build_apk.sh` 一次完成。前提：JDK 17、Android NDK r28c（`28.2.13676358`，默认取 Android SDK 的 `ndk/` 目录）、CMake 3.31.6，以及 llama.cpp 与 Lua 源码（布局见 [core/README.md](../core/README.md)）。CMake 和第三方源码默认放在 `~/Dev/ime-deps`，可用环境变量 `IME_DEPS` 指定；工作目录默认是仓库旁边的 `rime-android-port/`，可用 `WORK` 指定。推理部分默认按通用指令集 `armv8.2-a+dotprod+fp16` 编译；只装支持 i8mm 的手机时，可用环境变量 `ARM_ARCH` 指定更高的指令集，如骁龙 8 Gen 2 用 `ARM_ARCH=armv8.6-a+dotprod+fp16+i8mm`。没有 i8mm 的芯片运行这种包会直接崩溃。
+整套产物（改版 APK、守护进程、推理服务）由 `trime/build_apk.sh` 一次完成。前提：JDK 17、Android NDK r28c（`28.2.13676358`，默认取 Android SDK 的 `ndk/` 目录）、CMake 3.31.6，以及 llama.cpp 与 Lua 源码（布局见 [core/README.md](../core/README.md)）。CMake 和第三方源码默认放在 `~/Dev/ime-deps`，可用环境变量 `IME_DEPS` 指定；工作目录默认是仓库旁边的 `rime-android-port/`，可用 `WORK` 指定。推理部分默认按通用指令集 `armv8.2-a+dotprod+fp16` 编译；只装支持 i8mm 的手机时，可用环境变量 `ARM_ARCH` 指定更高的指令集，如骁龙 8 Gen 2 用 `ARM_ARCH=armv8.6-a+dotprod+fp16+i8mm`。没有 i8mm 的芯片运行这种包会直接崩溃。
 
-单独编译守护进程和客户端的命令见 [core/README.md](../core/README.md) 的 Android 一节。`SUZU_LUA_HOST_LIB` 指向 Trime 的 `librime_jni.so`，使加载器把客户端中的 `lua_*` 符号解析到它。
+单独编译守护进程的命令见 [core/README.md](../core/README.md) 的 Android 一节。交叉编译 `core/` 时传 `-DSUZU_BUILD_LUA_CLIENT=OFF`，只构建 `rimellmd` 与 `rimellm_service`。客户端随 Gradle 的 CMake 编进 `librime_jni.so`，不需要预先解出 `librime_jni.so`。
 
 没有 NDK 时，守护进程与客户端可以在 Linux 上做主机构建并测试（`tests/run_all.sh`、`tests/daemon/test_daemon.py --host`），协议与行为与手机上相同。
 
@@ -197,7 +197,7 @@ Trime 的 nightly 构建（arm64，v3.3.12-73）：
 - 内嵌 librime 1.18.0、librime-lua（Lua 5.4.6）、librime-octagram 和 librime-predict，均静态链接在 `librime_jni.so` 中。
 - `librime_jni.so` 导出 155 个 Lua 符号（`lua_*`、`luaL_*`、`luaopen_*`），`rime_llm.so` 所需符号全部在内。它同时导入了 `dlopen` 和 `dlsym`，说明内嵌的 Lua 启用了 C 模块的动态加载。
 - 该移植版本的用户数据目录为 `/sdcard/Android/data/com.osfans.trime/files/rime`。当前 Suzu 使用 `/sdcard/Android/data/izumiii.suzu.ime/files/rime`。
-- 该数据目录挂载为 `noexec`，`.so` 不能放在其中加载。将其打包进 APK 的原生库目录，再用 `package.loadlib("librime_llm.so", ...)` 即可加载，后面的方案以此为基础。
+- 该数据目录挂载为 `noexec`，`.so` 不能放在其中加载。当时的做法是打包进 APK 的原生库目录，再用 `package.loadlib("librime_llm.so", ...)` 加载；现在客户端已并进 `librime_jni.so`，不再需要。
 
 ### 早期配置编译对照
 

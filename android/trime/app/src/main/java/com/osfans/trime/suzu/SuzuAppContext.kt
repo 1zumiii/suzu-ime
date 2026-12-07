@@ -7,9 +7,8 @@ package com.osfans.trime.suzu
 
 import timber.log.Timber
 
-// AI 重排的光标上文：把输入框里光标前的文字交给客户端库 librime_llm.so，Lua 经 llm_context 读取
-// （与 Windows 的 UIA/COM 读法共用 ai_rerank_app_ctx.lua）。只在内存里传递，不写文件、不记日志。
-// 客户端库由 Lua 用 package.loadlib("librime_llm.so") 加载；这里用 System.loadLibrary 加载的是同一个实例。
+// AI 重排的光标上文：把输入框里光标前的文字交给 librime_jni.so 里的客户端，原生流水线（Lua 版为 llm_context）读取。只在内存里传递，不写文件、不记日志。
+// 客户端已并进 librime_jni.so，与 Rime 引擎在同一个库里，System.loadLibrary 加载的是同一个实例。
 object SuzuAppContext {
     const val MAX_CHARS = 60
 
@@ -17,8 +16,8 @@ object SuzuAppContext {
     private var blocked = false
 
     private val loaded =
-        runCatching { System.loadLibrary("rime_llm") }
-            .onFailure { Timber.w("SuzuAppContext: librime_llm.so not loaded") }
+        runCatching { System.loadLibrary("rime_jni") }
+            .onFailure { Timber.w("SuzuAppContext: librime_jni.so not loaded") }
             .isSuccess
 
     @JvmStatic
@@ -26,7 +25,7 @@ object SuzuAppContext {
 
     private fun push(s: String): Boolean {
         if (!loaded || s == last) return false
-        // 传 UTF-8 字节：JNI 的 GetStringUTFChars 给的是改良 UTF-8，emoji 等字符在 Lua 里会成为非法序列
+        // 传 UTF-8 字节：JNI 的 GetStringUTFChars 给的是改良 UTF-8，emoji 等字符在 C++/Lua 里会成为非法序列
         if (runCatching { nativeSet(s.toByteArray(Charsets.UTF_8)) }.isFailure) return false
         last = s
         return s.isNotEmpty()

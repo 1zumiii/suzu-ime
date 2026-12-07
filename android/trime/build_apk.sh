@@ -1,7 +1,7 @@
 #!/bin/bash
 # 从源码编出带 AI 重排的 Trime APK（arm64-v8a）：
-#   本目录的 Trime 源码（硬分叉自上游 ad5a14be）+ 客户端库 librime_llm.so + 守护进程 librimellmd.so
-#   + 应用内推理服务 librimellm_service.so（均由 core/ 构建）→ Gradle → 签名
+#   本目录的 Trime 源码（硬分叉自上游 ad5a14be）+ 守护进程 librimellmd.so + 应用内推理服务 librimellm_service.so
+#   （均由 core/ 构建）→ Gradle → 签名。客户端与原生候选流水线已并进 librime_jni.so，由 Gradle 的 CMake 一并编译
 # 用法：android/trime/build_apk.sh [输出.apk]
 # 前提：JDK 17（brew install openjdk@17）、Android SDK（Gradle 会自动装平台）、NDK r28c（Trime 与推理部分共用）、
 #       CMake 3.31.6 的官方预编译包、llama.cpp 与 Lua 源码（见 core/README.md）、签名密钥（见 sign_apk.sh）。
@@ -50,16 +50,14 @@ fi
 python3 -I "$SRC/gen_assets.py" --rime-suzu "$RS" --assets "$SRC/app/src/main/assets" --pack "${PACK:-frost}" --pack-out "$W/dict-packs" \
   --sources "suzu-ime $REV" "rime-suzu $RS_REV"
 
-# 2. 客户端库与守护进程（由 core/ 交叉编译，客户端链接到 Trime 自己的 librime_jni.so 以解析 lua_*）
-JNI_HOST="$W/trime-built/lib/arm64-v8a/librime_jni.so"
-[[ -f "$JNI_HOST" ]] || { echo "缺少 ${JNI_HOST}：先编一次 APK，从中解出 librime_jni.so（见 README）"; exit 1; }
+# 2. 守护进程与应用内推理服务（由 core/ 交叉编译；客户端已并进 librime_jni.so，不构建 rime_llm_client）
 DEPS="${DEPS:-$IME_DEPS}"     # llama.cpp 与 Lua 源码所在目录（布局见 core/README.md）
 cmake -S "$REPO/core" -B "$W/build_host" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-30 -DCMAKE_BUILD_TYPE=Release \
-  -DSUZU_ANDROID_ARM_ARCH="$ARM_ARCH" -DSUZU_DEPS_ROOT="$DEPS" -DSUZU_BUILD_DAEMON=ON -DSUZU_BUILD_LUA_MODULE=OFF -DSUZU_LUA_HOST_LIB="$JNI_HOST" >/dev/null
-cmake --build "$W/build_host" --target rimellmd rime_llm_client rimellm_service -j8
+  -DSUZU_ANDROID_ARM_ARCH="$ARM_ARCH" -DSUZU_DEPS_ROOT="$DEPS" -DSUZU_BUILD_DAEMON=ON -DSUZU_BUILD_LUA_MODULE=OFF -DSUZU_BUILD_LUA_CLIENT=OFF >/dev/null
+cmake --build "$W/build_host" --target rimellmd rimellm_service -j8
 JL="$SRC/app/src/main/jniLibs/arm64-v8a"; mkdir -p "$JL"
-"$STRIP" --strip-unneeded -o "$JL/librime_llm.so" "$W/build_host/client/librime_llm.so"
+rm -f "$JL/librime_llm.so"   # 旧版本残留，客户端已并进 librime_jni.so
 "$STRIP" --strip-unneeded -o "$JL/librimellmd.so" "$W/build_host/rimellmd"
 # 应用自己的推理服务（AI 推理方式选“应用内”时由独立进程 :suzu_ai 加载）
 "$STRIP" --strip-unneeded -o "$JL/librimellm_service.so" "$W/build_host/librimellm_service.so"

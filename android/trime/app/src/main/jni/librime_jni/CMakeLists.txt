@@ -4,11 +4,25 @@
 
 find_package(Opencc REQUIRED)
 
+# Suzu：业务层、候选流水线、方案工具与推理客户端（core/），以及原生候选流水线（input-core/src/native）
+get_filename_component(SUZU_REPO_ROOT "${CMAKE_SOURCE_DIR}/../../../../../.." ABSOLUTE)
+add_subdirectory("${SUZU_REPO_ROOT}/core/logic" suzu_logic)
+add_subdirectory("${SUZU_REPO_ROOT}/core/pipeline" suzu_pipeline)
+add_subdirectory("${SUZU_REPO_ROOT}/core/addons" suzu_addons)
+add_subdirectory("${SUZU_REPO_ROOT}/core/client" suzu_client)
+
 aux_source_directory(. RIME_JNI_SOURCES)
-add_library(rime_jni SHARED ${RIME_JNI_SOURCES})
-target_link_libraries(rime_jni rime-static ${Opencc_LIBRARY})
+add_library(rime_jni SHARED ${RIME_JNI_SOURCES}
+  "${SUZU_REPO_ROOT}/input-core/src/native/rime_cxx.cpp"
+  "${SUZU_REPO_ROOT}/input-core/src/native/session.cpp")
+target_link_libraries(rime_jni rime-static ${Opencc_LIBRARY}
+  suzu_logic suzu_pipeline suzu_addons suzu_client)
 target_include_directories(rime_jni PRIVATE
   "${CMAKE_BINARY_DIR}/librime/src"
   "${CMAKE_SOURCE_DIR}/librime/src"
   "${Opencc_INCLUDE_PATH}"
+  "${SUZU_REPO_ROOT}/input-core/src"
+  "${SUZU_REPO_ROOT}/input-core/include"
+  "${SUZU_REPO_ROOT}/core"
 )
+target_compile_options(rime_jni PRIVATE "-ffile-prefix-map=${SUZU_REPO_ROOT}=.")
