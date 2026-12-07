@@ -310,6 +310,31 @@ elseif tool == "cn_en_spacer" then
     end
     print("END")
   end
+elseif tool == "model_badge_filter" then
+  local mod = require("model_badge_filter")
+  local TYPES = { "sentence", "phrase", "user_phrase", "completion" }
+  local CMTS = { "", "注", "abc" }
+  print(string.format("META\tmodel_badge_filter\t%d\t%d", N, seed))
+  for tc = 1, N do
+    local enabled = (math.random(2) == 1)
+    local badge = (math.random(2) == 1) and "❖" or "*"
+    local env = { enabled = enabled, badge = badge }
+    local n_cands = math.random(1, 15)
+    local cands = {}
+    for i = 1, n_cands do
+      cands[i] = make_cand("词" .. i, TYPES[math.random(#TYPES)], CMTS[math.random(#CMTS)], "pin")
+    end
+    print(string.format("CASE\t%d\t%s\tenabled=%d\tbadge=%s", tc, hex("pin"), enabled and 1 or 0, hex(badge)))
+    for _, c in ipairs(cands) do
+      print(string.format("CAND\t%s\t%s\t%s\t%s", hex(c.text), hex(c.type), hex(c.comment), hex(c.preedit)))
+    end
+    yielded = {}
+    mod.func(make_iter(cands), env)
+    for _, c in ipairs(yielded) do
+      print(string.format("OUT\t%s\t%s", hex(c.text), hex(c.comment)))
+    end
+    print("END")
+  end
 else
   io.stderr:write("Unknown tool: " .. tool .. "\n")
   os.exit(2)

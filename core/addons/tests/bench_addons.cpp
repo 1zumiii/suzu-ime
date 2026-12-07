@@ -149,5 +149,17 @@ int main() {
         f->configure(host);
         bench_filter("cn_en_spacer", *f, "ni hao", cands100);
     }
+    if (auto f = suzu::addons::make_filter("model_badge_filter")) {
+        std::string bdir = "/tmp/suzu_bench_mb";
+        std::filesystem::create_directories(bdir);
+        {
+            std::ofstream ofs(bdir + "/wanxiang-lts-zh-hans.gram");
+            ofs << "x";
+        }
+        host.s.ud = bdir;
+        f->configure(host);
+        bench_filter("model_badge_filter", *f, "ni hao", cands100);
+        std::filesystem::remove_all(bdir);
+    }
     return 0;
 }

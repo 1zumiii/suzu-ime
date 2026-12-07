@@ -303,6 +303,70 @@ int run_pin_cand_diff() {
     return failed == 0 ? 0 : 1;
 }
 
+int run_model_badge_diff(const std::string & scratch) {
+    std::string line;
+    int total = 0, failed = 0, seed = 0, tc = 0;
+    bool enabled = false;
+    std::string raw_in, badge;
+    std::vector<t::Item> cands;
+    std::vector<std::pair<std::string, std::string>> expected;
+
+    std::string dir_on = scratch + "/mb_on";
+    std::string dir_off = scratch + "/mb_off";
+    std::filesystem::create_directories(dir_on);
+    std::filesystem::create_directories(dir_off);
+    {
+        std::ofstream ofs(dir_on + "/wanxiang-lts-zh-hans.gram");
+        ofs << "x";
+    }
+
+    auto flush_case = [&]() {
+        if (tc == 0) return;
+        ++total;
+        t::FakeToolHost h;
+        h.s.ud = enabled ? dir_on : dir_off;
+        h.s.cfg.v["model_badge_filter/badge"] = badge;
+        auto f = suzu::addons::make_filter("model_badge_filter");
+        f->configure(h);
+        auto out = t::run_filter(*f, t::Input(raw_in), std::move(cands), 1000);
+        bool ok = (out.size() == expected.size());
+        if (ok) {
+            for (size_t i = 0; i < out.size(); ++i) {
+                if (out[i].cand.text != expected[i].first || out[i].cand.comment != expected[i].second) {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if (!ok) ++failed;
+    };
+
+    while (std::getline(std::cin, line)) {
+        auto fs = split_tab(line);
+        if (fs.empty()) continue;
+        if (fs[0] == "META" && fs.size() >= 4) seed = std::stoi(fs[3]);
+        else if (fs[0] == "CASE" && fs.size() >= 5) {
+            tc = std::stoi(fs[1]);
+            raw_in = unhex(fs[2]);
+            enabled = (fs[3] == "enabled=1");
+            badge = unhex(fs[4].substr(6));
+            cands.clear();
+            expected.clear();
+        } else if (fs[0] == "CAND" && fs.size() >= 5) {
+            auto it = t::item(unhex(fs[1]), unhex(fs[2]), unhex(fs[4]));
+            it.cand.comment = unhex(fs[3]);
+            cands.push_back(std::move(it));
+        } else if (fs[0] == "OUT" && fs.size() >= 3) {
+            expected.emplace_back(unhex(fs[1]), unhex(fs[2]));
+        } else if (fs[0] == "END") {
+            flush_case();
+            tc = 0;
+        }
+    }
+    std::printf("[diff] model_badge_filter: %d cases, %d failed (seed=%d)\n", total, failed, seed);
+    return failed == 0 ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char ** argv) {
@@ -317,6 +381,7 @@ int main(int argc, char ** argv) {
     if (tool == "corrector") return run_corrector_diff();
     if (tool == "autocap_filter" || tool == "v_filter" || tool == "cn_en_spacer") return run_simple_filter_diff(tool);
     if (tool == "pin_cand_filter") return run_pin_cand_diff();
+    if (tool == "model_badge_filter") return run_model_badge_diff(scratch);
     std::fprintf(stderr, "Unknown tool: %s\n", tool.c_str());
     return 2;
 }
