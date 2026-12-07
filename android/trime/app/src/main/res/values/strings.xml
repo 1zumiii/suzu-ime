@@ -310,6 +310,9 @@
     <string name="suzu_rank_stick_summary">Higher values keep the sentence prefix more stable. Set to 0 to disable.</string>
     <string name="suzu_rank_long_keep">Long sentence candidate limit</string>
     <string name="suzu_rank_long_keep_summary">Limits sentence candidates of 6 or more characters. Set to 0 for no limit.</string>
+    <string name="suzu_cat_candidates">Candidate display</string>
+    <string name="suzu_rank_emoji_defer">Emoji position</string>
+    <string name="suzu_rank_emoji_defer_summary">Show emoji after this many text candidates. Set to 0 to leave the order unchanged.</string>
     <string name="suzu_module_status">Feature status</string>
     <string name="suzu_mark_word">Lower this AI candidate</string>
     <string name="suzu_unmark_word">Undo candidate lowering</string>

@@ -30,6 +30,7 @@ object RankSettings {
         Stick("llm_rerank/unified/stick", 0.0, 5.0, 1.5, false),
         LongKeep("llm_rerank/long_sentence_keep", 0.0, 10.0, 2.0, true),
         MixedAmbiguous("llm_rerank/mixed_ambiguous", 0.0, 1.0, 0.0, true, bool = true),
+        EmojiDefer("emoji_defer_filter/min_position", 0.0, 20.0, 5.0, true),
 
         ;
 
@@ -107,10 +108,14 @@ class RankSettingsFragment : PaddingPreferenceFragment() {
         values = RankSettings.load()
         val stick = item(RankSettings.Field.Stick, R.string.suzu_rank_stick, R.string.suzu_rank_stick_summary)
         val longKeep = item(RankSettings.Field.LongKeep, R.string.suzu_rank_long_keep, R.string.suzu_rank_long_keep_summary)
+        val emojiDefer = item(RankSettings.Field.EmojiDefer, R.string.suzu_rank_emoji_defer, R.string.suzu_rank_emoji_defer_summary)
         preferenceScreen = preferenceManager.createPreferenceScreen(preferenceManager.context).apply {
             addCategory(R.string.suzu_cat_long_sentence) {
                 addPreference(stick)
                 addPreference(longKeep)
+            }
+            addCategory(R.string.suzu_cat_candidates) {
+                addPreference(emojiDefer)
             }
         }
     }
