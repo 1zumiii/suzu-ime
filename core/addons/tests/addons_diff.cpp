@@ -1,0 +1,136 @@
+// 方案工具 Lua 差分比对器：从 stdin 读取 addons_diff.lua 输出，用 C++ 原生工具重放并逐条比对。
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "harness.h"
+
+namespace {
+
+std::string unhex(const std::string & s) {
+    std::string out;
+    out.reserve(s.size() / 2);
+    auto hv = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return 0;
+    };
+    for (size_t i = 0; i + 1 < s.size(); i += 2) {
+        out.push_back(static_cast<char>((hv(s[i]) << 4) | hv(s[i + 1])));
+    }
+    return out;
+}
+
+std::vector<std::string> split_tab(const std::string & line) {
+    std::vector<std::string> res;
+    size_t start = 0;
+    while (true) {
+        auto p = line.find('\t', start);
+        if (p == std::string::npos) {
+            res.push_back(line.substr(start));
+            break;
+        }
+        res.push_back(line.substr(start, p - start));
+        start = p + 1;
+    }
+    return res;
+}
+
+int run_cold_word_drop_diff(const std::string & scratch_dir) {
+    std::string line;
+    int total = 0, failed = 0, seed = 0;
+    int tc = 0, idx = 4;
+    std::string raw_in;
+    std::string tsv_rules;
+    std::vector<t::Item> cands;
+    std::vector<std::pair<std::string, std::string>> expected;
+
+    auto flush_case = [&]() {
+        if (tc == 0) return;
+        ++total;
+        t::FakeToolHost h;
+        std::string ud = scratch_dir + "/cwd_" + std::to_string(tc);
+        std::filesystem::remove_all(ud);
+        std::filesystem::create_directories(ud + "/suzu");
+        {
+            std::ofstream ofs(ud + "/suzu/cold_word_drop.tsv", std::ios::binary | std::ios::trunc);
+            ofs << tsv_rules;
+        }
+        h.s.ud = ud;
+        h.s.cfg.v["cold_word_reduce/idx"] = std::to_string(idx);
+
+        auto f = suzu::addons::make_filter("cold_word_drop.filter");
+        f->configure(h);
+        auto out = t::run_filter(*f, t::Input(raw_in), std::move(cands), 1000);
+
+        bool ok = (out.size() == expected.size());
+        if (ok) {
+            for (size_t i = 0; i < out.size(); ++i) {
+                if (out[i].cand.text != expected[i].first || out[i].cand.comment != expected[i].second) {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if (!ok) {
+            ++failed;
+            if (failed <= 5) {
+                std::fprintf(stderr, "DIFF FAIL [cold_word_drop] seed=%d case=%d: got=%zu exp=%zu\n",
+                             seed, tc, out.size(), expected.size());
+            }
+        }
+        std::filesystem::remove_all(ud);
+    };
+
+    while (std::getline(std::cin, line)) {
+        auto f = split_tab(line);
+        if (f.empty()) continue;
+        if (f[0] == "META" && f.size() >= 4) {
+            seed = std::stoi(f[3]);
+        } else if (f[0] == "CASE" && f.size() >= 4) {
+            tc = std::stoi(f[1]);
+            raw_in = unhex(f[2]);
+            idx = std::stoi(f[3].substr(4));
+            tsv_rules.clear();
+            cands.clear();
+            expected.clear();
+        } else if (f[0] == "RULE") {
+            if (f[1] == "drop" && f.size() >= 3) {
+                tsv_rules += "drop\t" + unhex(f[2]) + "\n";
+            } else if ((f[1] == "hide" || f[1] == "reduce") && f.size() >= 4) {
+                tsv_rules += f[1] + "\t" + unhex(f[2]) + "\t" + unhex(f[3]) + "\n";
+            }
+        } else if (f[0] == "CAND" && f.size() >= 5) {
+            auto it = t::item(unhex(f[1]), unhex(f[2]), unhex(f[4]));
+            it.cand.comment = unhex(f[3]);
+            cands.push_back(std::move(it));
+        } else if (f[0] == "OUT" && f.size() >= 3) {
+            expected.emplace_back(unhex(f[1]), unhex(f[2]));
+        } else if (f[0] == "END") {
+            flush_case();
+            tc = 0;
+        }
+    }
+    std::printf("[diff] cold_word_drop: %d cases, %d failed (seed=%d)\n", total, failed, seed);
+    return failed == 0 ? 0 : 1;
+}
+
+}  // namespace
+
+int main(int argc, char ** argv) {
+    if (argc < 3) {
+        std::fprintf(stderr, "Usage: addons_diff <tool> <scratch_dir>\n");
+        return 2;
+    }
+    std::string tool = argv[1];
+    std::string scratch = argv[2];
+    std::filesystem::create_directories(scratch);
+    if (tool == "cold_word_drop") return run_cold_word_drop_diff(scratch);
+    std::fprintf(stderr, "Unknown tool: %s\n", tool.c_str());
+    return 2;
+}

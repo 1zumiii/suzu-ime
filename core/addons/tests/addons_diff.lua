@@ -1,0 +1,125 @@
+-- 方案工具 Lua 差分生成器：加载 rime-suzu/lua 原脚本，生成随机场景与 Lua 输出，供 addons_diff 逐条比对。
+-- 用法：lua addons_diff.lua <rime-suzu目录> <工具名> [场景数=300] [种子=42]
+local rime_dir = arg[1]
+local tool = arg[2]
+local N = tonumber(arg[3]) or 300
+local seed = tonumber(arg[4]) or 42
+
+if not rime_dir or not tool then
+  io.stderr:write("Usage: lua addons_diff.lua <rime-suzu> <tool> [N=300] [seed=42]\n")
+  os.exit(2)
+end
+
+package.path = rime_dir .. "/lua/?.lua;" .. rime_dir .. "/lua/?/init.lua;" .. package.path
+math.randomseed(seed)
+
+local function hex(s)
+  return (tostring(s or ""):gsub(".", function(c) return string.format("%02x", c:byte()) end))
+end
+
+local function make_cand(text, ctype, comment, preedit, start_pos, end_pos)
+  local c = {
+    text = text or "",
+    type = ctype or "phrase",
+    comment = comment or "",
+    preedit = preedit or "",
+    start = start_pos or 0,
+    _end = end_pos or #(preedit or ""),
+    quality = 0,
+  }
+  function c:get_genuine() return self end
+  return c
+end
+
+function Candidate(ctype, start_pos, end_pos, text, comment)
+  return make_cand(text, ctype, comment or "", "", start_pos, end_pos)
+end
+
+local yielded = {}
+function yield(c) yielded[#yielded + 1] = c end
+
+local function make_iter(list)
+  return {
+    iter = function()
+      local i = 0
+      return function()
+        i = i + 1
+        return list[i]
+      end
+    end
+  }
+end
+
+-- 为 cold_word_drop 补齐 metatable.lua 的 table.find_index
+local function ensure_table_find_index()
+  if not table.find_index then
+    function table.find_index(t, val)
+      for i, v in ipairs(t) do
+        if v == val then return i end
+      end
+      return nil
+    end
+  end
+end
+
+if tool == "cold_word_drop" then
+  ensure_table_find_index()
+  local mod = require("cold_word_drop.filter")
+  local WORDS = {
+    "你好", "测试", "中国", "输入", "程序", "开发", "手机", "电脑", "苹果", "西瓜",
+    "香蕉", "橘子", "开心", "快乐", "朋友", "时间", "工作", "学习", "天气", "今天"
+  }
+  local CODES = { "ni hao", "ce shi", "zhong guo", "shu ru", "cheng xu" }
+  print(string.format("META\tcold_word_drop\t%d\t%d", N, seed))
+  for tc = 1, N do
+    local idx = math.random(1, 6)
+    local drop_words = {}
+    local hide_words = {}
+    local reduce_words = {}
+    for _, w in ipairs(WORDS) do
+      local r = math.random(10)
+      if r == 1 then
+        table.insert(drop_words, w)
+      elseif r == 2 then
+        hide_words[w] = { CODES[math.random(#CODES)]:gsub(" ", "") }
+      elseif r == 3 or r == 4 then
+        reduce_words[w] = { CODES[math.random(#CODES)]:gsub(" ", "") }
+      end
+    end
+    local env = {
+      word_reduce_idx = idx,
+      drop_words = drop_words,
+      hide_words = hide_words,
+      reduce_freq_words = reduce_words,
+      engine = { context = { input = CODES[math.random(#CODES)] } },
+    }
+    local n_cands = math.random(1, 30)
+    local cands = {}
+    for i = 1, n_cands do
+      local w = WORDS[math.random(#WORDS)]
+      local code = CODES[math.random(#CODES)]
+      cands[i] = make_cand(w, "phrase", "", code)
+    end
+    yielded = {}
+    mod.func(make_iter(cands), env)
+
+    print(string.format("CASE\t%d\t%s\tidx=%d", tc, hex(env.engine.context.input), idx))
+    for _, w in ipairs(drop_words) do print("RULE\tdrop\t" .. hex(w)) end
+    for w, cs in pairs(hide_words) do
+      for _, c in ipairs(cs) do print("RULE\thide\t" .. hex(w) .. "\t" .. hex(c)) end
+    end
+    for w, cs in pairs(reduce_words) do
+      for _, c in ipairs(cs) do print("RULE\treduce\t" .. hex(w) .. "\t" .. hex(c)) end
+    end
+    for _, c in ipairs(cands) do
+      print(string.format("CAND\t%s\t%s\t%s\t%s", hex(c.text), hex(c.type), hex(c.comment), hex(c.preedit)))
+    end
+    for _, c in ipairs(yielded) do
+      print(string.format("OUT\t%s\t%s", hex(c.text), hex(c.comment)))
+    end
+    print("END")
+  end
+else
+  io.stderr:write("Unknown tool: " .. tool .. "\n")
+  os.exit(2)
+end
