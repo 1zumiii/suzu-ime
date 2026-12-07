@@ -13,7 +13,10 @@ param(
   [string]$RimeConfigDir = "",
   [switch]$AllowUnpinnedRimeConfig,
   [string]$DictPackDir = "",
-  [string]$DictPackArchive = ""
+  [string]$DictPackArchive = "",
+  # Native candidate pipeline (ime-137): replace Suzu's Lua components and the schema tools with
+  # suzu_native_* placeholders. Needs rime_llm.dll built with -DSUZU_NATIVE_PIPELINE=ON.
+  [switch]$NativePipeline
 )
 
 $ErrorActionPreference = "Stop"
@@ -202,6 +205,55 @@ if ($RimeConfigDir) {
       $outLines.Add('  - suzu_grammar:/patch?')
     }
     $outLines | Set-Content -Path $schemaPath -Encoding UTF8
+  }
+  # Same replacement as macos/scripts/stage_shared_data.sh: list indexes stay the same, so patches by index
+  # still apply. input-core sees the placeholders and builds the tool chain (core/addons) in their order.
+  $suzuYaml = Join-Path $shareDir "suzu_rime_ice.yaml"
+  if ($NativePipeline -and (Test-Path $suzuYaml)) {
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    $files = @($schemaPath, $suzuYaml)
+    $text = @{}
+    foreach ($f in $files) { $text[$f] = [System.IO.File]::ReadAllText($f, $utf8) }
+    $suzuSlots = [ordered]@{
+      'lua_filter@\*recent_boost_filter' = 'suzu_native_slot@recent'
+      'lua_processor@\*ai_rerank_processor' = 'suzu_native_processor@processor'
+      'lua_processor@\*ai_rerank_app_ctx' = 'suzu_native_processor@app_ctx'
+      'lua_filter@\*ai_rerank_filter' = 'suzu_native_slot@rerank'
+    }
+    foreach ($pat in $suzuSlots.Keys) {
+      $re = "(?m)$pat(?=\r?$)"
+      if ([regex]::Matches($text[$suzuYaml], $re).Count -ne 1) {
+        throw "suzu_rime_ice.yaml: '$pat' must appear once to become a native placeholder"
+      }
+      $text[$suzuYaml] = [regex]::Replace($text[$suzuYaml], $re, $suzuSlots[$pat])
+    }
+    $nativeTools = @(
+      'filter:corrector', 'filter:autocap_filter', 'filter:v_filter', 'filter:pin_cand_filter', 'filter:cn_en_spacer',
+      'filter:model_badge_filter', 'filter:long_word_filter', 'filter:reduce_english_filter', 'filter:emoji_defer_filter',
+      'filter:cold_word_drop.filter', 'filter:search@radical_pinyin',
+      'translator:date_translator', 'translator:lunar', 'translator:uuid', 'translator:unicode', 'translator:number_translator',
+      'translator:calc_translator', 'translator:ab_question_translator', 'translator:force_gc',
+      'processor:select_character', 'processor:cold_word_drop.processor', 'processor:digit_sep_cn'
+    )
+    foreach ($tool in $nativeTools) {
+      $kind, $name = $tool -split ':', 2
+      $slot = switch ($kind) {
+        'processor' { "suzu_native_processor@$name" }
+        'translator' { "suzu_native_translator@$name" }
+        default { "suzu_native_slot@${kind}:$name" }
+      }
+      $re = "lua_$kind@\*$([regex]::Escape($name))(?=\s|$)"
+      $n = 0
+      foreach ($f in $files) {
+        $c = [regex]::Matches($text[$f], $re).Count
+        if ($c -gt 0) {
+          $text[$f] = [regex]::Replace($text[$f], $re, $slot)
+          $n += $c
+        }
+      }
+      if ($n -ne 1) { throw "lua_$kind@*$name appears $n times in the schema (expected 1); cannot use a native placeholder" }
+    }
+    foreach ($f in $files) { [System.IO.File]::WriteAllText($f, $text[$f], $utf8) }
   }
   # Overlay latest Suzu AI Lua scripts from repo rime/lua/
   $repoLua = Join-Path $repoRoot "rime\lua"

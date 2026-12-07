@@ -92,10 +92,65 @@
             </StackPanel>
         </DataTemplate>
 
+        <!-- 快捷键字段：点“录制”后按下组合键 -->
+        <DataTemplate x:Key="KeyFieldTemplate" x:DataType="vm:KeyFieldViewModel">
+            <StackPanel Spacing="8">
+                <TextBlock
+                    Text="{x:Bind GroupHeader}"
+                    Style="{StaticResource SectionTitleStyle}"
+                    AutomationProperties.HeadingLevel="Level2"
+                    Visibility="{x:Bind ui:UiConverters.ToVisibility(HasGroupHeader)}" />
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <StackPanel Spacing="6">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="{x:Bind Label}" Style="{StaticResource CardTitleStyle}" />
+                                <TextBlock
+                                    Text="{x:Bind Help}"
+                                    Style="{StaticResource CardDescriptionStyle}"
+                                    Visibility="{x:Bind ui:UiConverters.ToVisibility(HasHelp)}" />
+                            </StackPanel>
+                            <StackPanel
+                                Grid.Column="1"
+                                Orientation="Horizontal"
+                                Spacing="8"
+                                VerticalAlignment="Center">
+                                <TextBlock
+                                    Text="{x:Bind DisplayText, Mode=OneWay}"
+                                    FontFamily="Consolas"
+                                    VerticalAlignment="Center" />
+                                <Button
+                                    Content="{x:Bind RecordButtonText, Mode=OneWay}"
+                                    Click="{x:Bind ToggleRecording}"
+                                    PreviewKeyDown="KeyRecorder_PreviewKeyDown"
+                                    LostFocus="KeyRecorder_LostFocus"
+                                    AutomationProperties.Name="{x:Bind Label}" />
+                                <Button
+                                    Content="恢复默认"
+                                    Click="{x:Bind ResetDefault}"
+                                    IsEnabled="{x:Bind CanReset, Mode=OneWay}" />
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock
+                            Text="{x:Bind ErrorMessage, Mode=OneWay}"
+                            FontSize="12"
+                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind ui:UiConverters.ToVisibility(HasError), Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </DataTemplate>
+
         <ui:SettingFieldTemplateSelector
             x:Key="FieldTemplateSelector"
             BoolTemplate="{StaticResource BoolFieldTemplate}"
-            NumberTemplate="{StaticResource NumberFieldTemplate}" />
+            NumberTemplate="{StaticResource NumberFieldTemplate}"
+            KeyTemplate="{StaticResource KeyFieldTemplate}" />
     </Page.Resources>
 
     <StackPanel Spacing="10">

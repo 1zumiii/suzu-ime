@@ -17,7 +17,8 @@ public sealed record SettingFieldMeta(
     string Label,
     string Help,
     bool Safe,
-    double Default = 0);
+    double Default = 0,
+    string DefaultText = "");
 
 public sealed record ModelCatalogItem(
     string Id,

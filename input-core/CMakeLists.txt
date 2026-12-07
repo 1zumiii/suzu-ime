@@ -107,7 +107,7 @@ endif()
 # 用到 librime 的 C++ 接口：头文件取自 librime 1.18.0 源码（与链接的发布包同版本），boost 头文件取自同一棵树里的
 # boost 1.92.0（signals2 等模板的布局要与发布包一致）。默认用 Android 子模块，可用 -D 另行指定。
 # 方案里仍挂着 Suzu 的 Lua 组件时，运行时自动退回 Lua 路径（同一个库可以跑新旧两种共享数据）。
-option(SUZU_NATIVE_PIPELINE "原生候选流水线（需要 WITH_AI，目前只在 macOS 上验证）" OFF)
+option(SUZU_NATIVE_PIPELINE "原生候选流水线（需要 WITH_AI，macOS 与 Windows 已验证）" OFF)
 if(SUZU_NATIVE_PIPELINE)
   if(NOT SUZU_INPUT_CORE_WITH_AI)
     message(FATAL_ERROR "SUZU_NATIVE_PIPELINE 需要 SUZU_INPUT_CORE_WITH_AI")
@@ -115,25 +115,35 @@ if(SUZU_NATIVE_PIPELINE)
   set(SUZU_RIME_SOURCE_DIR "${SUZU_REPO_ROOT}/android/trime/app/src/main/jni/librime"
       CACHE PATH "librime 1.18.0 源码目录（取 C++ 头文件）")
   set(SUZU_BOOST_SOURCE_DIR "${SUZU_REPO_ROOT}/android/trime/app/src/main/jni/boost"
-      CACHE PATH "boost 1.92.0 源码目录（superproject 布局，取头文件）")
+      CACHE PATH "boost 1.92.0 源码目录（superproject 布局或发布包的平铺布局，取头文件）")
   if(NOT EXISTS "${SUZU_RIME_SOURCE_DIR}/src/rime/engine.h")
     message(FATAL_ERROR "找不到 librime 源码：${SUZU_RIME_SOURCE_DIR}\n"
                         "先初始化子模块 android/trime/app/src/main/jni/librime，或用 -DSUZU_RIME_SOURCE_DIR=... 指定")
   endif()
-  if(NOT EXISTS "${SUZU_BOOST_SOURCE_DIR}/libs/signals2/include/boost/signals2.hpp")
+  if(EXISTS "${SUZU_BOOST_SOURCE_DIR}/libs/signals2/include/boost/signals2.hpp")
+    file(GLOB _suzu_boost_includes LIST_DIRECTORIES true
+         "${SUZU_BOOST_SOURCE_DIR}/libs/*/include" "${SUZU_BOOST_SOURCE_DIR}/libs/numeric/*/include")
+  elseif(EXISTS "${SUZU_BOOST_SOURCE_DIR}/boost/signals2.hpp")
+    # 发布包（boost_1_92_0.tar.gz）只解出 boost/ 目录即可
+    set(_suzu_boost_includes "${SUZU_BOOST_SOURCE_DIR}")
+  else()
     message(FATAL_ERROR "找不到 boost 源码：${SUZU_BOOST_SOURCE_DIR}，可用 -DSUZU_BOOST_SOURCE_DIR=... 指定")
   endif()
-  file(GLOB _suzu_boost_includes LIST_DIRECTORIES true
-       "${SUZU_BOOST_SOURCE_DIR}/libs/*/include" "${SUZU_BOOST_SOURCE_DIR}/libs/numeric/*/include")
   # build_config.h：不开日志，不需要数据目录宏
   file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/rime_cxx/rime/build_config.h"
        "#ifndef RIME_BUILD_CONFIG_H_\n#define RIME_BUILD_CONFIG_H_\n#endif\n")
   target_sources(suzu_input_core PRIVATE src/native/rime_cxx.cpp src/native/session.cpp src/ai/inproc_backend.cpp)
-  set_source_files_properties(src/native/rime_cxx.cpp PROPERTIES
+  set(_suzu_rime_cxx_sources src/native/rime_cxx.cpp)
+  if(WIN32)
+    # 官方 Windows 版 rime.dll 只导出部分 C++ 方法，缺的在这里照 librime 源码补上
+    target_sources(suzu_input_core PRIVATE src/native/rime_win_compat.cpp)
+    list(APPEND _suzu_rime_cxx_sources src/native/rime_win_compat.cpp)
+  endif()
+  set_source_files_properties(${_suzu_rime_cxx_sources} PROPERTIES
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/generated/rime_cxx;${SUZU_RIME_SOURCE_DIR}/src;${SUZU_RIME_SOURCE_DIR}/include;${SUZU_RIME_SOURCE_DIR}/deps/marisa-trie/include;${_suzu_boost_includes}"
     COMPILE_DEFINITIONS "BOOST_ALL_NO_LIB"
     # 注册给 librime 的组件要与 librime 共用类型信息（dynamic_cast 在 librime 里做），不能隐藏
-    COMPILE_OPTIONS "-fvisibility=default")
+    COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_FRONTEND_VARIANT:MSVC>>:-fvisibility=default>")
   target_compile_definitions(suzu_input_core PRIVATE SUZU_NATIVE_PIPELINE=1)
   add_subdirectory("${SUZU_REPO_ROOT}/core/pipeline" suzu_pipeline EXCLUDE_FROM_ALL)
   add_subdirectory("${SUZU_REPO_ROOT}/core/addons" suzu_addons EXCLUDE_FROM_ALL)

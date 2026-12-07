@@ -9,11 +9,13 @@ public sealed class SettingFieldTemplateSelector : DataTemplateSelector
 {
     public DataTemplate? BoolTemplate { get; set; }
     public DataTemplate? NumberTemplate { get; set; }
+    public DataTemplate? KeyTemplate { get; set; }
 
     protected override DataTemplate? SelectTemplateCore(object item) => item switch
     {
         BoolFieldViewModel => BoolTemplate,
         NumberFieldViewModel => NumberTemplate,
+        KeyFieldViewModel => KeyTemplate,
         _ => base.SelectTemplateCore(item),
     };
 

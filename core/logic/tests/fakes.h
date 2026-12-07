@@ -1,5 +1,6 @@
 // 测试用的假 Rime 会话与假推理后端
 #pragma once
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <optional>

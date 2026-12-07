@@ -142,8 +142,10 @@ public sealed class SettingsService : ISettingsService
             if (key.Length == 0) continue;
             string type = item.TryGetProperty("type", out var t) ? t.GetString() ?? "bool" : "bool";
             double def = 0;
+            string defText = "";
             if (item.TryGetProperty("default", out var d))
             {
+                if (d.ValueKind == JsonValueKind.String) defText = d.GetString() ?? "";
                 def = d.ValueKind switch
                 {
                     JsonValueKind.True => 1,
@@ -162,7 +164,8 @@ public sealed class SettingsService : ISettingsService
                 Label: item.TryGetProperty("label", out var lb) ? lb.GetString() ?? "" : "",
                 Help: item.TryGetProperty("help", out var hp) ? hp.GetString() ?? "" : "",
                 Safe: item.TryGetProperty("safe", out var sf) && sf.ValueKind == JsonValueKind.True,
-                Default: def));
+                Default: def,
+                DefaultText: defText));
         }
         return fields;
     }

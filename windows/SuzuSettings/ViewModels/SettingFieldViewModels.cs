@@ -1,6 +1,7 @@
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using SuzuSettings.Models;
+using SuzuSettings.Services;
 
 namespace SuzuSettings.ViewModels;
 
@@ -53,6 +54,14 @@ public abstract partial class SettingFieldViewModel : ObservableObject
             return new BoolFieldViewModel(meta, groupHeader, cur);
         }
 
+        if (meta.Type == "key")
+        {
+            string spec = values.TryGetValue(meta.Path, out var s) && s.ValueKind == JsonValueKind.String
+                ? s.GetString() ?? meta.DefaultText
+                : meta.DefaultText;
+            return new KeyFieldViewModel(meta, groupHeader, spec);
+        }
+
         double number = values.TryGetValue(meta.Path, out var n) && n.ValueKind == JsonValueKind.Number
             ? n.GetDouble()
             : meta.Default;
@@ -76,6 +85,83 @@ public sealed partial class BoolFieldViewModel : SettingFieldViewModel
     public override bool TryCollect(out object? value)
     {
         value = IsOn;
+        return true;
+    }
+}
+
+/// <summary>快捷键字段：值是 Rime 键名（例如 Control+d）。点“录制”后按下的下一个组合键即为新值，Esc 取消。</summary>
+public sealed partial class KeyFieldViewModel : SettingFieldViewModel
+{
+    public KeyFieldViewModel(SettingFieldMeta meta, string? groupHeader, string keySpec)
+        : base(meta, groupHeader)
+    {
+        _keySpec = keySpec;
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayText))]
+    [NotifyPropertyChangedFor(nameof(CanReset))]
+    private string _keySpec;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayText))]
+    [NotifyPropertyChangedFor(nameof(RecordButtonText))]
+    private bool _isRecording;
+
+    public string DisplayText => IsRecording ? "请按下新的快捷键，Esc 取消" : RimeKeyNames.Display(KeySpec);
+    public string RecordButtonText => IsRecording ? "取消" : "录制";
+    public bool CanReset => Meta.DefaultText.Length > 0 && KeySpec != Meta.DefaultText;
+
+    public void ToggleRecording()
+    {
+        ClearError();
+        IsRecording = !IsRecording;
+    }
+
+    public void ResetDefault()
+    {
+        IsRecording = false;
+        ClearError();
+        if (CanReset) SetKey(Meta.DefaultText);
+    }
+
+    /// <summary>录制时的按键（Win32 虚拟键码）。返回 true 表示已处理（按键不再交给按钮本身）。</summary>
+    public bool HandleKey(int key, bool ctrl, bool alt, bool shift, bool win)
+    {
+        if (!IsRecording) return false;
+        if (RimeKeyNames.IsModifier(key)) return true;
+        if (key == RimeKeyNames.Escape && !ctrl && !alt && !shift)
+        {
+            IsRecording = false;
+            return true;
+        }
+        if (win)
+        {
+            ErrorMessage = "不支持 Win 组合键，请改用 Ctrl、Alt 或 Shift。";
+            return true;
+        }
+        string? spec = RimeKeyNames.FromKey(key, ctrl, alt, shift);
+        if (spec == null)
+        {
+            ErrorMessage = "该按键暂不支持，请按其他快捷键。";
+            return true;
+        }
+        ClearError();
+        IsRecording = false;
+        SetKey(spec);
+        return true;
+    }
+
+    private void SetKey(string spec)
+    {
+        if (spec == KeySpec) return;
+        KeySpec = spec;
+        RaiseValueChanged();
+    }
+
+    public override bool TryCollect(out object? value)
+    {
+        value = KeySpec;
         return true;
     }
 }

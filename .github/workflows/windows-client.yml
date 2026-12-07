@@ -99,6 +99,16 @@ jobs:
           }
           tar.exe -xf $luaArchive -C "$env:IME_DEPS/deps"
 
+      - name: 缓存 boost 1.92.0 头文件（原生流水线用）
+        uses: actions/cache@v4
+        with:
+          path: ime-deps/boost-1.92.0
+          key: boost-1.92.0-headers
+
+      - name: 获取原生流水线头文件（librime 1.18.0 源码、marisa-trie、boost 1.92.0）
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File input-core/scripts/fetch_native_headers_win.ps1 -DepsRoot "$env:IME_DEPS"
+
       - name: 构建真依赖 rime_llm.dll、核对双导出并运行全套 CTest
         shell: cmd
         run: |
@@ -109,7 +119,8 @@ jobs:
           set "PATH=%ProgramFiles%\LLVM\bin;%VS_DIR%\VC\Tools\Llvm\x64\bin;%PATH%"
           where clang-cl || exit /b 1
           clang-cl --version || exit /b 1
-          cmake -G Ninja -S input-core -B tmp/build-core-real-x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DSUZU_INPUT_CORE_WITH_RIME=ON -DSUZU_INPUT_CORE_WITH_AI=ON || exit /b 1
+          rem 原生候选流水线（ime-137）：方案里换成原生占位组件时生效，仍挂 Lua 组件时自动走旧路径
+          cmake -G Ninja -S input-core -B tmp/build-core-real-x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DSUZU_INPUT_CORE_WITH_RIME=ON -DSUZU_INPUT_CORE_WITH_AI=ON -DSUZU_NATIVE_PIPELINE=ON "-DSUZU_BOOST_SOURCE_DIR=%IME_DEPS%/boost-1.92.0" || exit /b 1
           cmake --build tmp/build-core-real-x64 --parallel || exit /b 1
           dumpbin /exports tmp\build-core-real-x64\rime_llm.dll | findstr /C:"suzu_core_handshake" || exit /b 1
           dumpbin /exports tmp\build-core-real-x64\rime_llm.dll | findstr /C:"luaopen_rime_llm" || exit /b 1
