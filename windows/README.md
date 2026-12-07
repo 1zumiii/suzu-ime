@@ -45,7 +45,7 @@
    ```
 5. **编译 WiX 安装包并只读核对文件表**：
    ```powershell
-   dotnet build windows/Installer/SuzuInstaller.wixproj -c Release `
+   dotnet build windows/Installer/SuzuInstaller.wixproj -c Release --no-incremental `
      -p:SuzuStageDir=$PWD\tmp\stage-win -o tmp/build-installer
    powershell -NoProfile -ExecutionPolicy Bypass -File windows/Installer/verify_msi.ps1 `
      -MsiPath tmp/build-installer/SuzuSetup-x64.msi

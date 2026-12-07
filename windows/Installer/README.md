@@ -35,7 +35,9 @@ dotnet publish windows/SuzuSettings/SuzuSettings.csproj -c Release -r win-x64 --
 powershell -NoProfile -ExecutionPolicy Bypass -File windows/Installer/stage_artifacts.ps1 `
   -X64BuildDir tmp/build-win-x64 -X86BuildDir tmp/build-win-x86 `
   -SettingsOutDir tmp/build-settings-x64 -CoreDir tmp/build-core-real-x64 -StageDir tmp/stage-win
-dotnet build windows/Installer/SuzuInstaller.wixproj -c Release -p:SuzuStageDir=$PWD\tmp\stage-win -o tmp/build-installer
+dotnet build windows/Installer/SuzuInstaller.wixproj -c Release --no-incremental -p:SuzuStageDir=$PWD\tmp\stage-win -o tmp/build-installer
 powershell -NoProfile -ExecutionPolicy Bypass -File windows/Installer/verify_msi.ps1 `
   -MsiPath tmp/build-installer/SuzuSetup-x64.msi -RequireCoreDlls
 ```
+
+打包要带 `--no-incremental`。WiX 的增量构建不跟踪 stage 目录里文件的变化，同一个工作区第二次打包时会原样拿出上一次的 MSI。

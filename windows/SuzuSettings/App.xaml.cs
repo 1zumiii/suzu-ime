@@ -69,7 +69,8 @@ public partial class App : Application
     private static ShellViewModel CreateShell(IPickerService pickers)
     {
         ISettingsService service = new SettingsService(Program.CustomControlPipe);
-        var shell = new ShellViewModel(service);
+        var updater = new GitHubUpdater();
+        var shell = new ShellViewModel(service) { Updater = updater };
         var launcher = new ExplorerFolderLauncher();
         var downloader = new ModelDownloadService();
 
@@ -112,7 +113,10 @@ public partial class App : Application
                 "status",
                 "状态与诊断",
                 "查看服务、数据和部署状态。",
-                new StatusViewModel(service, shell, shell, shell, launcher, new GitHubUpdater())),
+                new StatusViewModel(service, shell, shell, shell, launcher, updater)
+                {
+                    UpdateStateChanged = shell.RefreshUpdateBadge,
+                }),
         });
         return shell;
     }

@@ -57,6 +57,41 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
 
     public ServerStatusInfo? CurrentStatus { get; private set; }
 
+    /// <summary>更新检查。为 null 时不显示新版本标记（单测、开发时直接运行）。</summary>
+    public IUpdater? Updater { get; init; }
+
+    /// <summary>有新版本时导航里“状态与诊断”上的标记。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUpdateBadge))]
+    private string _updateBadgeVersion = "";
+
+    public bool HasUpdateBadge => UpdateBadgeVersion.Length > 0;
+
+    /// <summary>按状态文件刷新新版本标记（后台检查、状态页的检查和跳过都会改这个文件）。</summary>
+    public void RefreshUpdateBadge()
+    {
+        if (Updater == null) return;
+        UpdateBadgeVersion = UpdateService.AvailableUpdate(Updater.LoadState(), Updater.InstalledVersion)?.Version ?? "";
+    }
+
+    /// <summary>打开设置时到了检查时间就顺手查一次（每天最多一次），查到新版本只标出来，不弹通知。</summary>
+    public async Task CheckUpdateIfDueAsync()
+    {
+        if (Updater?.InstalledVersion == null) return;
+        UpdateState state = Updater.LoadState();
+        if (!UpdateService.ShouldAutoCheck(state, DateTimeOffset.Now)) return;
+        try
+        {
+            ReleaseInfo? latest = await Updater.FetchLatestAsync(CancellationToken.None);
+            Updater.SaveState(Updater.LoadState() with { LastCheckedAt = DateTimeOffset.Now, CachedLatest = latest });
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            return;
+        }
+        RefreshUpdateBadge();
+    }
+
     /// <summary>服务离线时的提示内容；为 null 表示在线或还没检查过。切页时据此保留离线提示。</summary>
     private string? _offlineMessage;
 
@@ -121,7 +156,12 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
     }
 
     /// <summary>首次显示窗口时调用：先同步服务状态。</summary>
-    public Task InitializeAsync() => RefreshStatusAsync();
+    public Task InitializeAsync()
+    {
+        RefreshUpdateBadge();
+        _ = CheckUpdateIfDueAsync();
+        return RefreshStatusAsync();
+    }
 
     /// <summary>切换到指定分区：取消上一个页面尚未完成的加载，再激活新页面。</summary>
     public async Task SelectSectionAsync(string? tag)
@@ -143,6 +183,7 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
         // 上一页的提示只属于上一页，切页时收起；服务离线的提示属于整个窗口，保留。
         if (_offlineMessage != null) ShowOffline();
         else IsFeedbackOpen = false;
+        RefreshUpdateBadge();
         PageTitle = section.Title;
         PageSubtitle = section.Subtitle;
         CurrentPage = section.Page;

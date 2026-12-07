@@ -57,22 +57,22 @@ public class UpdateServiceTests
         new("t", v, "t", "", "https://x", $"suzu-windows-v{v}-preview-x64.msi", "https://x/a.msi", 1, null);
 
     [Fact]
-    public void Throttling_rules_match_macos()
+    public void Throttling_rules()
     {
         var now = new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero);
         var cur = new SemVer(0, 1, 22);
         Assert.True(UpdateService.ShouldAutoCheck(new UpdateState(), now));
-        Assert.False(UpdateService.ShouldAutoCheck(new UpdateState { LastCheckedAt = now.AddDays(-2) }, now));
-        Assert.True(UpdateService.ShouldAutoCheck(new UpdateState { LastCheckedAt = now.AddDays(-3) }, now));
+        Assert.False(UpdateService.ShouldAutoCheck(new UpdateState { LastCheckedAt = now.AddHours(-20) }, now));
+        Assert.True(UpdateService.ShouldAutoCheck(new UpdateState { LastCheckedAt = now.AddDays(-1) }, now));
         Assert.False(UpdateService.ShouldAutoCheck(new UpdateState { AutoCheckEnabled = false }, now));
 
         Assert.False(UpdateService.ShouldNotify(Rel("0.1.22"), cur, new UpdateState(), now));
         Assert.True(UpdateService.ShouldNotify(Rel("0.1.23"), cur, new UpdateState(), now));
         Assert.False(UpdateService.ShouldNotify(Rel("0.1.23"), cur, new UpdateState { SkippedVersion = "0.1.23" }, now));
-        var notified = new UpdateState { LastNotifiedVersion = "0.1.23", LastNotifiedAt = now.AddDays(-6) };
+        var notified = new UpdateState { LastNotifiedVersion = "0.1.23", LastNotifiedAt = now.AddDays(-2) };
         Assert.False(UpdateService.ShouldNotify(Rel("0.1.23"), cur, notified, now));
-        Assert.True(UpdateService.ShouldNotify(Rel("0.1.23"), cur, notified with { LastNotifiedAt = now.AddDays(-7) }, now));
-        Assert.True(UpdateService.ShouldNotify(Rel("0.1.24"), cur, notified, now));
+        Assert.False(UpdateService.ShouldNotify(Rel("0.1.24"), cur, notified, now));   // 冷却不分版本
+        Assert.True(UpdateService.ShouldNotify(Rel("0.1.23"), cur, notified with { LastNotifiedAt = now.AddDays(-3) }, now));
     }
 
     [Fact]
@@ -100,11 +100,12 @@ public class UpdateServiceTests
             // 服务进程按这个字段名读版本号（update_check.cpp）
             Assert.Contains("\"lastNotifiedVersion\": \"0.1.23\"", File.ReadAllText(path));
 
-            Assert.Equal(0, await UpdateService.RunBackgroundCheckAsync(path, cur, fetch, now.AddDays(1)));  // 未到 3 天
+            Assert.Equal(0, await UpdateService.RunBackgroundCheckAsync(path, cur, fetch, now.AddHours(12)));  // 未到 1 天，不联网
             Assert.Equal(1, fetches);
-            Assert.Equal(0, await UpdateService.RunBackgroundCheckAsync(path, cur, fetch, now.AddDays(3)));  // 7 天内不再提醒
+            Assert.Equal(0, await UpdateService.RunBackgroundCheckAsync(path, cur, fetch, now.AddDays(1)));   // 查了，但 3 天内不再通知
             Assert.Equal(2, fetches);
-            Assert.Equal(UpdateService.ExitNotify, await UpdateService.RunBackgroundCheckAsync(path, cur, fetch, now.AddDays(7)));
+            Assert.Equal(now.AddDays(1), UpdateService.LoadState(path).LastCheckedAt);
+            Assert.Equal(UpdateService.ExitNotify, await UpdateService.RunBackgroundCheckAsync(path, cur, fetch, now.AddDays(3)));
 
             Func<SemVer?, CancellationToken, Task<ReleaseInfo?>> failing = (_, _) => throw new HttpRequestException("offline");
             Assert.Equal(1, await UpdateService.RunBackgroundCheckAsync(path, cur, failing, now.AddDays(30)));
@@ -251,5 +252,34 @@ public class ShortcutsPageFilterTests
         Assert.IsType<KeyFieldViewModel>(Assert.Single(shortcuts.Fields));
         Assert.True(shortcuts.HasReference);
         Assert.Equal(3, shortcuts.ReferenceGroups.Count);
+    }
+}
+
+public class ShellUpdateBadgeTests
+{
+    [Fact]
+    public async Task Badge_follows_state_and_open_check_runs_when_due()
+    {
+        var updater = new FakeUpdater
+        {
+            Latest = new ReleaseInfo("t", "0.1.23", "t", "", "h", "suzu-windows-v0.1.23-preview-x64.msi", "u", 1, null),
+        };
+        var shell = new ShellViewModel(new FakeSettingsService()) { Updater = updater };
+        shell.RefreshUpdateBadge();
+        Assert.False(shell.HasUpdateBadge);
+
+        await shell.CheckUpdateIfDueAsync();
+        Assert.True(shell.HasUpdateBadge);
+        Assert.Equal("0.1.23", shell.UpdateBadgeVersion);
+        Assert.NotNull(updater.State.LastCheckedAt);
+
+        // 一天内再打开不联网
+        updater.Latest = null;
+        await shell.CheckUpdateIfDueAsync();
+        Assert.Equal("0.1.23", updater.State.CachedLatest?.Version);
+
+        updater.State = updater.State with { SkippedVersion = "0.1.23" };
+        shell.RefreshUpdateBadge();
+        Assert.False(shell.HasUpdateBadge);
     }
 }

@@ -93,9 +93,13 @@ public sealed partial class StatusViewModel : PageViewModelBase
         _updater.SaveState(_updater.LoadState() with { AutoCheckEnabled = value });
     }
 
+    /// <summary>更新状态变了（检查、跳过）时通知壳层刷新导航上的新版本标记。</summary>
+    public Action? UpdateStateChanged { get; init; }
+
     private void BindUpdateState()
     {
         if (_updater == null) return;
+        UpdateStateChanged?.Invoke();
         SemVer? current = _updater.InstalledVersion;
         VersionText = current?.ToString() ?? "开发版（未安装）";
         UpdateState state = _updater.LoadState();

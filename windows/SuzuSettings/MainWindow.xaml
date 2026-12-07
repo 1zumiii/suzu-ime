@@ -81,6 +81,13 @@
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE9D9;" />
                     </NavigationViewItem.Icon>
+                    <!-- 有新版本时的标记，详情在状态页 -->
+                    <NavigationViewItem.InfoBadge>
+                        <InfoBadge
+                            Style="{ThemeResource AttentionDotInfoBadgeStyle}"
+                            Visibility="{x:Bind ViewModel.HasUpdateBadge, Mode=OneWay}"
+                            ToolTipService.ToolTip="{x:Bind ViewModel.UpdateBadgeVersion, Mode=OneWay}" />
+                    </NavigationViewItem.InfoBadge>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
 

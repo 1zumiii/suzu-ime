@@ -77,7 +77,7 @@
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="自动检查更新" Style="{StaticResource CardTitleStyle}" />
                         <TextBlock
-                            Text="每 3 天最多查一次 GitHub Release，同一个新版本每 7 天最多提醒一次。只在你点“下载并安装”时才下载。"
+                            Text="每天最多查一次 GitHub Release，有新版本时在这里和左侧导航标出；系统通知每 3 天最多一次。只在你点“下载并安装”时才下载。"
                             Style="{StaticResource CardDescriptionStyle}" />
                     </StackPanel>
                     <ToggleSwitch
