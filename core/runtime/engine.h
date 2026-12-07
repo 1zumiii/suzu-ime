@@ -53,6 +53,9 @@ struct ScoreResult {
     std::vector<std::string> cands;    // 实际参与打分的候选（超过上限的被截掉）
     std::vector<double> scores;        // 与 cands 对齐
     bool cache_hit = false;
+    // 超时且按近期每次解码、每个词元的耗时估计，这次本来就算不完（长句）：属于超预算，不说明机器忙。
+    // 任务照常在后台算完进缓存并发补刷，熔断器按 Deferred 计
+    bool over_budget = false;
 };
 
 // 候选生成的结果：按模型分降序的前 k 个词
@@ -144,7 +147,7 @@ enum class WaitPolicy {
 enum class WaitOutcome {
     Ok,        // 拿到了结果（含命中缓存）
     Timeout,   // 等到时限仍没算完：调用方白等了一个完整的时限
-    Deferred,  // 显式异步延后：先返回由后台续算补刷，不计软超时但仍检查卡死
+    Deferred,  // 显式异步延后，或预计本来就超预算的打分超时：先返回由后台续算补刷，不计软超时但仍检查卡死
     Other,     // 没等：关闭、加载中、无模型、上文或候选不足、输入不适用、出错
 };
 using WaitObserver = std::function<void(WaitOutcome)>;
@@ -334,6 +337,10 @@ private:
     std::unordered_map<std::string, LatticeSnapshot> lattice_snap_cache_;
     EngineStats stats_;
     double last_use_ms_ = 0;
+    // 打分时每次候选解码、每个候选词元的基线耗时（毫秒），0 = 还没有样本。遇到更快的样本较快下调、
+    // 更慢的只缓慢上调，所以 CPU 被占满时基线不会跟着涨，持续的慢仍能判成机器忙
+    double decode_ms_base_ = 0;
+    double token_ms_base_ = 0;
 
     std::mutex observer_mu_;
     std::shared_ptr<const WaitObserver> observer_;

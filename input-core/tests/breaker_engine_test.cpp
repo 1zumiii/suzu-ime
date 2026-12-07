@@ -1,4 +1,5 @@
 // 熔断器接真实推理引擎（进程共用的 shared_engine），用引擎的故障注入模拟各种负载：
+//   0.6 长句超预算：预计本来就算不完的打分超时按延后计，不暂停。
 //   1. 短时尖峰：少数几次超时，不暂停。
 //   2. 持续高负载（慢但在推进）：暂停模型请求，模型留在内存里，暂停期间请求立即返回；负载消失后试探恢复。
 //   3. 卡死且能取消：疑似卡死后关闸门、取消任务、清空上文缓存；任务退出后恢复，模型照常出分。
@@ -251,6 +252,24 @@ int main(int argc, char ** argv) {
         // 插队可能改变上文槽复用路径，不同批次矩阵核存在已知微弱浮点噪声（单词至多 ~0.05，整句累计 < 0.25）
         CHECK(std::abs(after_preempt.scores[0] - ref.scores[0]) < 0.25);
         engine.set_late_result_observer(nullptr);
+    }
+
+    // ---------------------------------------------------------------- 0.6 长句超预算：不计入机器忙
+    g_case = "long_over_budget";
+    {
+        for (int i = 0; i < 3; i++) CHECK_STATUS(key(engine, 0), ScoreStatus::Ok);   // 短候选打分，取得解码耗时基线
+        const std::vector<std::string> long_cands = {
+            "我们明天上午继续讨论这个项目的技术方案", "我们明天上午继续讨论这个项目的技术难点",
+            "我们明天上午继续讨论这个项目的具体方案", "我们明天下午继续讨论这个项目的技术方案"};
+        for (int i = 0; i < 8; i++) {
+            ScoreResult r = engine.score(fresh_context(), long_cands, 1.0);
+            CHECK_STATUS(r, ScoreStatus::Timeout);
+            CHECK(r.over_budget);
+        }
+        CHECK(!breaker.status().busy);
+        CHECK(breaker.status().consecutive_timeouts == 0);
+        CHECK(engine.stats().over_budget >= 8);
+        CHECK(wait_until([&] { return !engine.job_running(); }, 5'000));
     }
 
     // ---------------------------------------------------------------- 1. 短时尖峰

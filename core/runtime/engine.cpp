@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #if defined(__GLIBC__)
 #include <malloc.h>
 #endif
@@ -261,6 +262,9 @@ struct Engine::ScoreJob {
     std::shared_ptr<ScoreJob> partner;    // 打分任务捎带的生成任务：两者共用一次解码，一起完成
     std::shared_ptr<ScoreJob> follow_up;  // 混输词图捎带的纯拼音基线词图：主任务唤醒后紧接着算完再发补刷
     int miss_kind = -1;        // 工作线程开始处理时判定的归因（上文真没命中时才计数）
+    int est_decodes = 0;       // 打分：候选解码次数（最长候选的字数减一，前缀树逐层一次）
+    int est_tokens = 0;        // 打分：送进模型的候选词元数（前缀树里有子节点的节点数）
+    double est_ms = 0;         // 入队时按基线估的候选解码耗时，0 = 没有基线
 };
 
 namespace {
@@ -574,6 +578,16 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_score(const std::string & contex
     job->ctx = vocab->encode_context(context, chars);
     job->cands.assign(cands.begin(), cands.begin() + (long)std::min(cands.size(), (size_t)max_cands));
     for (auto & c : job->cands) job->cand_tokens.push_back(vocab->encode_candidate(c));
+    {
+        // 与 SuzuModel::score 的前缀树一致：每一层送进模型的是还有后续字的前缀，共享前缀只算一次
+        std::set<TokenSeq> prefixes;
+        for (const auto & t : job->cand_tokens) {
+            const int n = std::min((int)t.size(), kCandidateMaxChars);
+            job->est_decodes = std::max(job->est_decodes, n - 1);
+            for (int len = 1; len < n; len++) prefixes.emplace(t.begin(), t.begin() + len);
+        }
+        job->est_tokens = (int)prefixes.size();
+    }
     res->cands = job->cands;
     if (job->ctx.empty()) {
         int longest = 0;
@@ -607,6 +621,8 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_score(const std::string & contex
     }
     if (state_ != EngineState::Ready) { stats_.skip_loading++; res->status = ScoreStatus::Loading; return nullptr; }
     job->submitted = Clock::now();
+    // 每层词元少时耗时由解码次数决定，每层词元多时由词元数决定，取两者中大的
+    job->est_ms = std::max(decode_ms_base_ * job->est_decodes, token_ms_base_ * job->est_tokens);
     if (enqueue) {
         push_job_locked(job);
         cv_.notify_all();
@@ -624,7 +640,10 @@ void Engine::finish_score(const std::shared_ptr<ScoreJob> & job, Clock::time_poi
         job->abandoned = true;
         stats_.skip_timeout++;
         res->status = ScoreStatus::Timeout;
-        log_event("score timeout wait=%.1f budget=%.0f queue=%zu", waited, budget_ms, score_queue_.size());
+        res->over_budget = job->est_ms > budget_ms;
+        if (res->over_budget) stats_.over_budget++;
+        log_event("score timeout wait=%.1f budget=%.0f est=%.1f(%d tok, %d decodes) queue=%zu", waited, budget_ms,
+                  job->est_ms, job->est_tokens, job->est_decodes, score_queue_.size());
         return;
     }
     if (!job->ok) { stats_.skip_error++; res->status = ScoreStatus::Error; return; }
@@ -737,7 +756,7 @@ ScoreResult Engine::score(const std::string & context, const std::vector<std::st
     auto job = begin_score(context, cands, t0, &res);
     if (job) finish_score(job, t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(budget_ms)),
                           budget_ms, &res);
-    notify_wait(wait_outcome(res.status));
+    notify_wait(res.over_budget ? WaitOutcome::Deferred : wait_outcome(res.status));
     return res;
 }
 
@@ -959,7 +978,12 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
 ScoreGenResult Engine::score_gen(const std::string & context, const std::vector<std::string> & cands,
                                  const std::string & input, int k, ScoreGenMode mode, double budget_ms) {
     ScoreGenResult out = score_gen_impl(context, cands, input, k, mode, budget_ms);
-    // 一次调用只算一次：任一部分超时就是白等了时限；否则任一部分拿到结果算成功
+    // 一次调用只算一次：打分预计本来就超预算时按延后计（生成随打分一起撤掉）；
+    // 否则任一部分超时就是白等了时限，任一部分拿到结果算成功
+    if (out.score_tried && out.score.over_budget) {
+        notify_wait(WaitOutcome::Deferred);
+        return out;
+    }
     const WaitOutcome so = out.score_tried ? wait_outcome(out.score.status) : WaitOutcome::Other;
     const WaitOutcome go = out.gen_tried ? wait_outcome(out.gen.status) : WaitOutcome::Other;
     if (so == WaitOutcome::Timeout || go == WaitOutcome::Timeout) notify_wait(WaitOutcome::Timeout);
@@ -1384,6 +1408,7 @@ void Engine::do_load(const EngineConfig & cfg) {
     vocab_ = std::make_shared<Vocab>(model_->vocab());
     loaded_gen_ = gen;
     state_ = EngineState::Ready;
+    decode_ms_base_ = token_ms_base_ = 0;   // 换了模型或线程数，解码耗时重新取样
     stats_.last_load_ms = ms;
     last_use_ms_ = now_ms();
     log_event("model ready in %.0f ms (threads=%d small=%d max_candidates=%d)", ms, model_->options().n_threads,
@@ -1487,6 +1512,16 @@ void Engine::run_score(const std::shared_ptr<ScoreJob> & job) {
     stats_.compute_ms.add(ms);
     stats_.cand_tokens += (uint64_t)st.cand_tokens;
     stats_.decode_calls += (uint64_t)st.decode_calls;
+    if (ok && !pj && !job->gen && st.decode_calls > 0 && st.cand_tokens > 0 && st.cand_ms > 0) {
+        // 单独打分的每次解码、每个词元耗时：快的样本下调一半，慢的只上调 2%（约 35 个持续变慢的样本才翻倍）
+        auto update = [](double & base, double per) {
+            if (base <= 0) base = per;
+            else if (per < base) base = 0.5 * (base + per);
+            else base += 0.02 * (per - base);
+        };
+        update(decode_ms_base_, st.cand_ms / st.decode_calls);
+        update(token_ms_base_, st.cand_ms / st.cand_tokens);
+    }
     if (pj) {
         if (ok) cache_.put(pj->key, gscores);
         pj->ok = ok;
