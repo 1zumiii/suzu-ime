@@ -15,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "rime/snapshot_builder.h"
 
@@ -39,6 +40,19 @@ public:
     bool forget_on_page(size_t index);
     // 补刷前的检查：组合没被动过（第一页、高亮第一个）
     bool untouched() const;
+
+    // 按整张列表的下标操作（Android 的候选栏不分页，一次显示一长串）
+    struct Candidate {
+        std::string text;
+        std::string comment;
+    };
+    bool select_at(size_t index);
+    bool forget_at(size_t index);
+    // 从 start 起最多 limit 个候选，按需向上游拉取；返回少于 limit 个表示已经到底
+    std::vector<Candidate> candidates(size_t start, size_t limit);
+    size_t highlighted() const;
+    // 这一次组合的候选由 Suzu 接管（有菜单）。没有菜单时（例如英文直通）沿用 Rime 自己的输出
+    bool active() const;
 
     // 用 Suzu 的列表覆盖快照里的候选、页码、高亮，补上 Suzu 自己上屏的文字
     void fill_snapshot(SnapshotData & d);

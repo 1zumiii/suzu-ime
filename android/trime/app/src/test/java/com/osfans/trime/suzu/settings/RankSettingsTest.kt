@@ -19,6 +19,19 @@ class RankSettingsTest {
         val v = RankSettings.load(dir)
         assertEquals(1.5, RankSettings.value(Field.Stick, v), 0.0)
         assertEquals(2.0, RankSettings.value(Field.LongKeep, v), 0.0)
+        assertEquals(5.0, RankSettings.value(Field.EmojiDefer, v), 0.0)
+    }
+
+    @Test
+    fun `emoji defer writes the shared hot-reload key as an integer within 0 to 20`() {
+        RankSettings.save(mapOf(Field.EmojiDefer to 8.0), dir)
+        assertTrue(dir.resolve(RankSettings.FILE).readText().contains("  emoji_defer_filter/min_position: 8\n"))
+        assertEquals(8.0, RankSettings.load(dir)[Field.EmojiDefer]!!, 0.0)
+        assertEquals(0.0, RankSettings.parse(Field.EmojiDefer, "0")!!, 0.0)
+        assertEquals(20.0, RankSettings.parse(Field.EmojiDefer, "20")!!, 0.0)
+        assertNull(RankSettings.parse(Field.EmojiDefer, "21"))
+        assertNull(RankSettings.parse(Field.EmojiDefer, "2.5"))
+        assertEquals(20, Field.EmojiDefer.sliderProgress(20.0))
     }
 
     @Test

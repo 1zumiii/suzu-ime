@@ -12,6 +12,7 @@
 #include "jni-utils.h"
 #include "objconv.h"
 #include "session.h"
+#include "suzu_native.h"
 
 #define MAX_BUFFER_LENGTH 2048
 
@@ -54,6 +55,8 @@ class Rime {
 
     rime->setup(&trime_traits);
     rime->initialize(&trime_traits);
+    // Suzu 原生流水线的占位组件，必须在创建任何会话之前注册
+    suzu_jni::register_components();
     // 提前加载 deployer 模块，迁移要在部署前跑 installation_update（模块加载可重复，维护开始时不会再加载一次）
     rime->deployer_initialize(&trime_traits);
     rime->set_notification_handler(notificationHandler, GlobalRef->jvm);
@@ -74,11 +77,11 @@ class Rime {
   }
 
   bool processKey(int keycode, int mask) {
-    return rime->process_key(session(), keycode, mask);
+    return suzu_jni::process_key(session(), keycode, mask);
   }
 
   bool simulateKeySequence(const std::string& sequence) {
-    return rime->simulate_key_sequence(session(), sequence.data());
+    return suzu_jni::simulate_key_sequence(session(), sequence);
   }
 
   bool commitComposition() { return rime->commit_composition(session()); }
@@ -86,27 +89,11 @@ class Rime {
   void clearComposition() { rime->clear_composition(session()); }
 
   std::unique_ptr<CommitProto> commit() {
-    RIME_STRUCT(RimeCommit, data)
-    if (rime->get_commit(session(), &data)) {
-      auto p = std::make_unique<CommitProto>(&data);
-      rime->free_commit(&data);
-      return p;
-    }
-    return std::make_unique<CommitProto>();
+    return suzu_jni::commit(session());
   }
 
   std::unique_ptr<ContextProto> context(bool includeMenu = true) {
-    RIME_STRUCT(RimeContext, data)
-    auto s = session();
-    if (rime->get_context(s, &data)) {
-      auto input = rime->get_input(s);
-      auto caretPos = rime->get_caret_pos(s);
-      auto p =
-          std::make_unique<ContextProto>(&data, input, caretPos, includeMenu);
-      rime->free_context(&data);
-      return p;
-    }
-    return std::make_unique<ContextProto>();
+    return suzu_jni::context(session(), includeMenu);
   }
 
   std::unique_ptr<StatusProto> status() {
@@ -166,56 +153,33 @@ class Rime {
   }
 
   bool selectCandidate(size_t index, bool global) {
-    if (global) {
-      return rime->select_candidate(session(), index);
-    } else {
-      return rime->select_candidate_on_current_page(session(), index);
-    }
+    return suzu_jni::select_candidate(session(), index, global);
   }
 
   bool deleteCandidate(size_t index, bool global) {
-    if (global) {
-      return rime->delete_candidate(session(), index);
-    } else {
-      return rime->delete_candidate_on_current_page(session(), index);
-    }
+    return suzu_jni::delete_candidate(session(), index, global);
   }
 
   bool changePage(bool backward) {
-    return rime->change_page(session(), backward);
+    return suzu_jni::change_page(session(), backward);
   }
 
   std::vector<CandidateProto> getCandidates(int startIndex, int limit) {
-    std::vector<CandidateProto> result;
-    result.reserve(limit);
-    RimeCandidateListIterator iter{};
-    if (rime->candidate_list_from_index(session(), &iter, startIndex)) {
-      int count = 0;
-      while (rime->candidate_list_next(&iter)) {
-        if (count >= limit) break;
-        result.emplace_back(iter.candidate);
-        ++count;
-      }
-      rime->candidate_list_end(&iter);
-    }
-    return std::move(result);
+    return suzu_jni::candidates(session(), startIndex, limit);
   }
 
   std::tuple<int, int, std::vector<CandidateProto>> getBulkCandidates() {
-    constexpr int limit = 16;
-    auto list = getCandidates(0, limit);
-    // use -1 to indicate it's not sure how many candidates now
-    auto size = list.size() < limit ? list.size() : -1;
-    auto highlighted = rime_get_highlighted_candidate_index(session());
-    return std::make_tuple(size, highlighted, std::move(list));
+    return suzu_jni::bulk_candidates(session(), 16);
   }
 
   void exit() {
+    suzu_jni::drop();
     session_.reset();
     rime->finalize();
   }
 
   bool sync() {
+    suzu_jni::drop();
     session_.reset();
     return rime->sync_user_data();
   }

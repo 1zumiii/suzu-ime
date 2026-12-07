@@ -19,7 +19,7 @@ import java.util.concurrent.Executors
 //    最近整段选过的词用选词时记下的同页候选；其他文字（以前打的、粘贴的）由 Lua 查词库找出词和同音词。
 // 2. 自动提示：句子里每个整段选的词，停顿时补上右侧已打的文字，给原词与同页候选打整句分，
 //    停顿时间在设置页调整（默认 1.5 秒，见 SuzuFeatures.fixPauseMs）。某个候选比原词高出门槛时在工具栏提示“A → B”，点了才替换。选了 AI 改过的首位的词选错率高，用较低的门槛。
-// 记录来源：Lua 在选词时把“所选词与同页候选”登记到 librime_llm.so（fix_note），这里在上屏时按上屏文字领取（nativeTake）。
+// 记录来源：流水线在选词时把“所选词与同页候选”登记到 librime_jni.so 里的客户端（fix_note），这里在上屏时按上屏文字领取（nativeTake）。
 // 打分：nativeScore 经单独的连接请求守护进程，各字对数概率之和；整句分 = score(左文 → X) + score(左文 + X → 右文)。
 // 文字只在内存里；统计只写数字（fix_stats.tsv：时间、事件、分差 ×10、原词字数、右文字数、类别 1 = AI 改过的首位、
 // 名次、列出候选前等打分的毫秒数），不写日志。
@@ -72,8 +72,8 @@ object SuzuFix {
     )
 
     private val loaded =
-        runCatching { System.loadLibrary("rime_llm") }
-            .onFailure { Timber.w("SuzuFix: librime_llm.so not loaded") }
+        runCatching { System.loadLibrary("rime_jni") }
+            .onFailure { Timber.w("SuzuFix: librime_jni.so not loaded") }
             .isSuccess
 
     @JvmStatic

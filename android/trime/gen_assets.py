@@ -10,6 +10,10 @@
 另外把每个词库包打成内容确定的 zip 放进 --pack-out（同样的提交总是得到同样的 sha256），发布到下载地址。
 shared/ 里由 Trime 仓库跟踪的 opencc/ 保留，其余每次重新生成。
 
+原生候选流水线（ime-140）：默认把方案里 Suzu 的 4 个 Lua 组件和全部方案工具（lua_*@*xxx）换成占位组件
+suzu_native_*，由 C++ 侧接管流水线，规则与 macos/scripts/stage_shared_data.sh 相同。
+Android 已没有 Lua 版的推理客户端库，所以不再提供 Lua 版。农历数据 lunar.db 仍放在 shared/lua/ 里。
+
 用法：gen_assets.py --rime-suzu <目录> --assets <目录> --pack <包名> --pack-out <目录> --sources <说明行>...
 """
 import argparse
@@ -34,8 +38,23 @@ EXCLUDE_TOP = {
 }
 EXCLUDE_SUFFIX = (".userdb", ".gram", ".gguf", "luac.out")
 PACK_URL = "https://github.com/1zumiii/rime-suzu/releases/download/dict-packs/{file}"
-LUNAR_OLD = "ReverseDb( 'lua/lunar.db' )"
-LUNAR_NEW = "ReverseDb(rime_api.get_shared_data_dir() .. '/lua/lunar.db')"   # Lua 的 ReverseDb 只认用户目录下的相对路径
+# 与 macos/scripts/stage_shared_data.sh 的 NATIVE_TOOLS 保持一致
+NATIVE_TOOLS = (
+    "filter:corrector filter:autocap_filter filter:v_filter filter:pin_cand_filter filter:cn_en_spacer "
+    "filter:model_badge_filter filter:long_word_filter filter:reduce_english_filter filter:emoji_defer_filter "
+    "filter:cold_word_drop.filter filter:search@radical_pinyin "
+    "translator:date_translator translator:lunar translator:uuid translator:unicode translator:number_translator "
+    "translator:calc_translator translator:ab_question_translator translator:force_gc "
+    "processor:select_character processor:cold_word_drop.processor processor:digit_sep_cn"
+).split()
+# Suzu 自己的 4 个组件（行尾匹配，列表下标不变，按下标打的补丁照常生效）
+NATIVE_SUZU = (
+    (r"lua_filter@\*recent_boost_filter$", "suzu_native_slot@recent"),
+    (r"lua_processor@\*ai_rerank_processor$", "suzu_native_processor@processor"),
+    (r"lua_processor@\*ai_rerank_app_ctx$", "suzu_native_processor@app_ctx"),
+    (r"lua_filter@\*ai_rerank_filter$", "suzu_native_slot@rerank"),
+)
+LUA_COMPONENT = re.compile(r"lua_(?:filter|processor|translator)@")
 
 
 def fail(msg):
@@ -74,6 +93,37 @@ def copy_config(src, shared):
             continue
         s, d = os.path.join(src, name), os.path.join(shared, name)
         shutil.copytree(s, d) if os.path.isdir(s) else shutil.copy2(s, d)
+
+
+def native_pipeline(shared):
+    """把方案里的 lua_* 组件换成占位组件。每个工具在方案与 custom 里合计恰好出现 1 次，否则报错退出"""
+    files = [os.path.join(shared, f"{SCHEMA}.schema.yaml"), os.path.join(shared, f"{SCHEMA}.custom.yaml")]
+    texts = {f: read(f) for f in files}
+    custom = files[1]
+    n_suzu = 0
+    for pat, slot in NATIVE_SUZU:
+        texts[custom], n = re.subn(pat, slot, texts[custom], flags=re.M)
+        n_suzu += n
+    if n_suzu != 4:
+        fail(f"{SCHEMA}.custom.yaml 里没找齐 Suzu 的 4 个 Lua 组件（找到 {n_suzu} 个），无法换成原生占位组件")
+    for tool in NATIVE_TOOLS:
+        kind, name = tool.split(":", 1)
+        pat = re.compile(rf"lua_{kind}@\*{re.escape(name)}(?=\s|$)", re.M)
+        slot = {"processor": f"suzu_native_processor@{name}", "translator": f"suzu_native_translator@{name}"}.get(
+            kind, f"suzu_native_slot@{kind}:{name}")
+        n = 0
+        for f in files:
+            texts[f], c = pat.subn(lambda _: slot, texts[f])
+            n += c
+        if n != 1:
+            fail(f"方案里 lua_{kind}@*{name} 出现 {n} 次（应为 1 次），无法换成原生占位组件")
+    for f in files:
+        for i, line in enumerate(texts[f].splitlines(), 1):
+            code = re.sub(r"(^|\s)#.*$", "", line)    # 注释里提到 lua_ 不算
+            if LUA_COMPONENT.search(code):
+                fail(f"{os.path.basename(f)}:{i} 还有没换掉的 Lua 组件：{line.strip()}")
+        write(f, texts[f])
+    return n_suzu + len(NATIVE_TOOLS)
 
 
 def make_suzu(src, shared, schema_label):
@@ -122,11 +172,8 @@ def make_suzu(src, shared, schema_label):
             text = sub_once(r"^    - ascii_punct\n", "", text, "save_options 里的 ascii_punct")
         write(p, text)
 
-    p = os.path.join(shared, "lua", "lunar.lua")
-    text = read(p)
-    if LUNAR_OLD not in text:
-        fail("lunar.lua 里没有找到 ReverseDb( 'lua/lunar.db' )")
-    write(p, text.replace(LUNAR_OLD, LUNAR_NEW))
+    # 农历：C++ 的 reverse_lookup 先找用户目录再找 shared，lunar.db 留在 shared/lua/ 即可
+    return native_pipeline(shared)
 
 
 def overlay_lua(repo, shared):
@@ -224,7 +271,9 @@ def main():
     clean_shared(shared)
     copy_config(a.rime_suzu, shared)
     overlay_lua(repo, shared)
-    make_suzu(a.rime_suzu, shared, labels[a.pack])
+    n_native = make_suzu(a.rime_suzu, shared, labels[a.pack])
+    if not os.path.isfile(os.path.join(shared, "lua", "lunar.db")):
+        fail("shared/lua/lunar.db 缺失，原生农历翻译器查不到数据")
     n_packs = make_packs(a.rime_suzu, a.assets, a.pack, a.pack_out)
     shutil.copy2(catalog_file, os.path.join(a.assets, "dicts.json"))
     previous_catalog = os.path.join(a.assets, "suzu_packs.tsv")
@@ -232,7 +281,8 @@ def main():
         os.remove(previous_catalog)
     write(os.path.join(a.assets, "suzu_sources.txt"), "".join(s + "\n" for s in a.sources + [f"词库包 {a.pack}"]))
     n = sum(len(fs) for _, _, fs in os.walk(shared))
-    print(f"已生成：shared {n} 个文件，默认词库包 {a.pack}，可下载的包 {n_packs} 个（{a.pack_out}）")
+    print(f"已生成：shared {n} 个文件，默认词库包 {a.pack}，可下载的包 {n_packs} 个（{a.pack_out}）；"
+          + f"原生流水线：替换 {n_native} 个组件")
 
 
 if __name__ == "__main__":

@@ -132,7 +132,7 @@ if(SUZU_NATIVE_PIPELINE)
   # build_config.h：不开日志，不需要数据目录宏
   file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/rime_cxx/rime/build_config.h"
        "#ifndef RIME_BUILD_CONFIG_H_\n#define RIME_BUILD_CONFIG_H_\n#endif\n")
-  target_sources(suzu_input_core PRIVATE src/native/rime_cxx.cpp src/native/session.cpp src/ai/inproc_backend.cpp)
+  target_sources(suzu_input_core PRIVATE src/native/rime_cxx.cpp src/native/session.cpp src/native/ai_link_inproc.cpp src/ai/inproc_backend.cpp)
   set(_suzu_rime_cxx_sources src/native/rime_cxx.cpp)
   if(WIN32)
     # 官方 Windows 版 rime.dll 只导出部分 C++ 方法，缺的在这里照 librime 源码补上

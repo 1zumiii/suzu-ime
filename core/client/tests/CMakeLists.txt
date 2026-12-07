@@ -1,0 +1,18 @@
+# 客户端单测（不需要真守护进程，用进程内的假守护进程）：
+#   cmake -S core/client/tests -B tmp/client-build && cmake --build tmp/client-build && ctest --test-dir tmp/client-build
+cmake_minimum_required(VERSION 3.20)
+project(suzu_client_tests CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+add_subdirectory(../../logic suzu_logic)
+add_subdirectory(.. suzu_client)
+enable_testing()
+add_executable(suzu_client_tests client_tests.cpp test_daemon_backend.cpp)
+target_link_libraries(suzu_client_tests PRIVATE suzu_client)
+target_include_directories(suzu_client_tests PRIVATE ../../logic/tests)
+if(MSVC)
+  target_compile_options(suzu_client_tests PRIVATE /utf-8)
+else()
+  target_compile_options(suzu_client_tests PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME suzu_client_tests COMMAND suzu_client_tests "${CMAKE_CURRENT_BINARY_DIR}/scratch")

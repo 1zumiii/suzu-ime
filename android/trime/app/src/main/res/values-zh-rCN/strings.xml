@@ -309,6 +309,9 @@
     <string name="suzu_rank_stick_summary">数值越大，长句前缀越稳定。设为 0 时关闭。</string>
     <string name="suzu_rank_long_keep">长句候选上限</string>
     <string name="suzu_rank_long_keep_summary">限制 6 字及以上的整句候选数量。设为 0 时不限。</string>
+    <string name="suzu_cat_candidates">候选显示</string>
+    <string name="suzu_rank_emoji_defer">Emoji 推迟位置</string>
+    <string name="suzu_rank_emoji_defer_summary">将 Emoji 排在指定数量的文字候选之后，设为 0 时不调整位置。</string>
     <string name="suzu_module_status">功能状态</string>
     <string name="suzu_mark_word">降低此 AI 候选的排序</string>
     <string name="suzu_unmark_word">取消降低排序</string>

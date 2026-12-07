@@ -1,6 +1,6 @@
 # core：推理核心
 
-本目录包含输入法候选重排的推理核心，仅支持 Suzu 模型，并为 Rime 的 Lua 脚本提供 `rime_llm` 模块。Suzu for macOS 通过 `input-core` 在进程内使用本核心，鼠须管与 Windows 小狼毫在进程内加载模块。Android 同文输入法通过守护进程 `rimellmd` 与客户端库 `librime_llm.so` 调用。三端共用同一份推理与调度代码。
+本目录包含输入法候选重排的推理核心，仅支持 Suzu 模型，并为 Rime 的 Lua 脚本提供 `rime_llm` 模块。Suzu for macOS 通过 `input-core` 在进程内使用本核心，鼠须管与 Windows 小狼毫在进程内加载模块。Android 同文输入法通过守护进程 `rimellmd` 调用，客户端 `suzu_client` 编进 Trime 的 `librime_jni.so`。三端共用同一份推理与调度代码。
 
 设计说明见 [docs/design/core-design.md](../docs/design/core-design.md)，测量报告见 [docs/design/core-measurements.md](../docs/design/core-measurements.md)。
 
@@ -16,7 +16,7 @@
 | `lua/` | 进程内模块 `rime_llm` 的参数转换（`rime_llm_module`），以及与客户端共用的部分（`lua_common`） | 调用方线程 |
 | `ipc/` | 守护进程与客户端的帧读写和协议说明 | |
 | `daemon/` | 守护进程：参数（`options`）、工作进程（`server`）、监督进程（`supervisor`）、状态文件（`status`） | 每连接一个线程 |
-| `client/` | 客户端库：连接管理（`connection`）与 Lua 接口（`rime_llm_client`） | 调用方线程 |
+| `client/` | 守护进程客户端 `suzu_client`：连接（`connection`）、各 RPC（`client_core`）、推理后端（`daemon_backend`）、JNI 入口；Lua 接口 `rime_llm_client` 只是它的包装 | 调用方线程 |
 | `platform/` | 平台相关能力。光标上文读取：Windows 在 `platform/windows/`，macOS 在 `platform/macos/`，其他平台为桩 | |
 | `tools/` | 推理层基准与对照工具 `suzu_bench` | |
 
@@ -101,8 +101,9 @@ CMake 选项：
 |---|---|---|
 | `SUZU_BUILD_LUA_MODULE` | ON | 进程内模块 `rime_llm.so`（Windows 为 `rime_llm.dll`） |
 | `SUZU_BUILD_DAEMON` | Linux 与 Android 上 ON | 守护进程 `rimellmd` 与客户端 `client/librime_llm.so` |
+| `SUZU_BUILD_LUA_CLIENT` | ON | 构建 Lua 版客户端 `librime_llm.so`。Android 的 APK 不再用它，`build_apk.sh` 设为 OFF |
 | `SUZU_BUILD_TOOLS` | OFF | `suzu_bench` 与测试用的 Lua 解释器 `lua54` |
-| `SUZU_LUA_HOST_LIB` | 空 | Android：Trime 的 `librime_jni.so`，客户端从它解析 `lua_*` |
+| `SUZU_LUA_HOST_LIB` | 空 | 构建 Lua 版客户端时：提供 `lua_*` 符号的宿主库 |
 | `SUZU_REPACK` | OFF | 默认打开 CPU 权重重排 |
 | `SUZU_TEST_HOOKS` | OFF | 测量用：按环境变量 `SUZU_SLOWDOWN` 的倍数拉长每次解码，发布构建不要打开 |
 
@@ -147,14 +148,14 @@ AVX2 覆盖约 2013 年以后的 Intel 与 2015 年以后的 AMD CPU，在 Ryzen
 
 ### Android（同文输入法）
 
-依赖 Android NDK r28c（`28.2.13676358`）。完整的 APK 构建由 [android/trime/build_apk.sh](../android/trime/build_apk.sh) 完成；只编守护进程与客户端：
+依赖 Android NDK r28c（`28.2.13676358`）。完整的 APK 构建由 [android/trime/build_apk.sh](../android/trime/build_apk.sh) 完成。客户端 `client/` 与业务层由 Trime 的 Gradle 编进 `librime_jni.so`，这里只编守护进程与应用内推理服务：
 
 ```bash
 cmake -G Ninja -S core -B build_android \
   -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-30 \
-  -DSUZU_BUILD_LUA_MODULE=OFF -DSUZU_LUA_HOST_LIB=<librime_jni.so>
-cmake --build build_android --target rimellmd rime_llm_client
+  -DSUZU_BUILD_LUA_MODULE=OFF -DSUZU_BUILD_LUA_CLIENT=OFF
+cmake --build build_android --target rimellmd rimellm_service
 ```
 
 交叉编译默认使用 `armv8.2-a+dotprod+fp16`（约 2018 年以后的 arm64 芯片），可用 `-DSUZU_ANDROID_ARM_ARCH=...` 修改。不加 i8mm：没有 i8mm 的手机（约 2022 年以前的芯片）运行带 i8mm 的守护进程会直接崩溃，而在骁龙 8 Gen 2 上实测，带不带 i8mm 打分延迟没有可见差别。守护进程的命令行参数、令牌文件与状态文件的旧字段与旧版相同，改版 Trime 的启动脚本与 AI 徽标无需改动。

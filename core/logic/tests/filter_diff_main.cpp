@@ -54,6 +54,24 @@ std::optional<double> hscore(const std::string & text) {
     if (h % 23 == 0) return std::nullopt;
     return -static_cast<double>(h % 1000) / 100 - 0.5;
 }
+
+// 有意差异（029fe5a）：混输没有纯拼音基线分、又有覆盖整串的纯中文候选时，C++ 不再把混输候选置顶，改排第 2。
+// lua-legacy 是迁移前的参考实现，保留旧行为，所以这类步骤只核对“Lua 的首位与第 2 位对调、其余相同”
+bool intended_mixed_demote(const std::string & cpp, const std::string & lua, const std::optional<MixedOutcome> & mix) {
+    if (!mix || mix->plain) return false;
+    const auto c = split(cpp, ';'), l = split(lua, ';');
+    if (c.size() != l.size() || c.size() < 2 || c[0] != l[1] || c[1] != l[0]) return false;
+    for (size_t i = 2; i < c.size(); i++)
+        if (c[i] != l[i]) return false;
+    const auto f0 = split(l[0], ','), f1 = split(l[1], ',');
+    if (f0.size() < 3 || f1.size() < 3 || f0[1] != f1[1] || f0[2] != f1[2]) return false;   // 两者覆盖同一段输入
+    auto has_alpha = [](const std::string & t) {
+        for (unsigned char ch : t)
+            if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')) return true;
+        return false;
+    };
+    return has_alpha(unhex(f0[0])) && !has_alpha(unhex(f1[0]));
+}
 }  // namespace
 
 int main() {
@@ -68,7 +86,7 @@ int main() {
     ai.score_of = hscore;
     auto st = std::make_unique<SessionState>();
     std::string line;
-    int n = 0, bad = 0, scen = 0;
+    int n = 0, bad = 0, scen = 0, intended = 0;
     while (std::getline(std::cin, line)) {
         auto f = split(line, '\t');
         if (f.empty()) continue;
@@ -168,6 +186,10 @@ int main() {
         const std::string got_ft = info ? hex(info->ft) : "", got_of = info ? hex(info->of) : "";
         std::string why;
         if (got_out != f[12]) why = "out";
+        if (why == "out" && intended_mixed_demote(got_out, f[12], ai.mix)) {
+            why.clear();
+            intended++;
+        }
         else if (got_rp != f[13]) why = "rp";
         else if (got_ft != f[14] || got_of != f[15]) why = "info";
         if (!why.empty()) {
@@ -195,6 +217,6 @@ int main() {
             bad++;
         }
     }
-    std::printf("过滤器差分 %d 步，不一致 %d 步\n", n, bad);
+    std::printf("过滤器差分 %d 步，不一致 %d 步，有意差异 %d 步\n", n, bad, intended);
     return bad == 0 && n > 0 ? 0 : 1;
 }

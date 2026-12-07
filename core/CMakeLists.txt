@@ -7,7 +7,7 @@
 #   lua/      进程内 Lua 模块 rime_llm（macOS 鼠须管、Windows 小狼毫、Linux 测试）
 #   ipc/      守护进程与客户端的线路协议
 #   daemon/   Android 守护进程 rimellmd（监督进程 + 工作进程）
-#   client/   Android 客户端库 librime_llm.so（对 Lua 暴露同名接口）
+#   client/   Android 客户端：suzu_client（连接、RPC、AiBackend 实现，不含 Lua）与 Lua 包装 librime_llm.so
 #   platform/ 平台相关的能力（Windows 的光标上文读取）
 #   tools/    基准与对照工具
 #
@@ -40,6 +40,7 @@ else()
   set(SUZU_DAEMON_DEFAULT OFF)
 endif()
 option(SUZU_BUILD_DAEMON     "守护进程 rimellmd 与客户端库 librime_llm.so（Android，也可在 Linux 上做主机构建）" ${SUZU_DAEMON_DEFAULT})
+option(SUZU_BUILD_LUA_CLIENT "Lua 客户端库 librime_llm.so（rime_llm_client，Android 旧路线）；OFF 时仍构建守护进程，客户端直接编进 Trime 的 librime_jni.so（suzu_client）" ON)
 option(SUZU_BUILD_TOOLS      "基准工具与测试用的 Lua 解释器" OFF)
 option(SUZU_REPACK           "默认打开 llama.cpp 的 CPU 权重重排" OFF)
 option(SUZU_TEST_HOOKS       "测量用：按环境变量 SUZU_SLOWDOWN 拉长每次解码（模拟低频设备）" OFF)
@@ -82,9 +83,11 @@ target_compile_definitions(suzu_runtime PRIVATE SUZU_REPACK_DEFAULT=$<BOOL:${SUZ
 # ---------------------------------------------------------------- Lua 绑定的公共部分（进程内模块与客户端共用）
 # 业务层（原 rime/lua 的 Suzu 自有模块）与它的 Lua 绑定也在这里：两种 Lua 模块表都带一张 logic 表
 add_subdirectory(logic)
-add_library(suzu_lua_common STATIC lua/lua_common.cpp lua/logic_binding.cpp)
-target_include_directories(suzu_lua_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${SUZU_LUA_DIR})
-target_link_libraries(suzu_lua_common PUBLIC suzu_logic)
+if(SUZU_BUILD_LUA_MODULE OR SUZU_BUILD_LUA_CLIENT)
+  add_library(suzu_lua_common STATIC lua/lua_common.cpp lua/logic_binding.cpp)
+  target_include_directories(suzu_lua_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${SUZU_LUA_DIR})
+  target_link_libraries(suzu_lua_common PUBLIC suzu_logic)
+endif()
 
 # ---------------------------------------------------------------- 进程内模块 rime_llm
 if(SUZU_BUILD_LUA_MODULE)
@@ -135,11 +138,19 @@ if(SUZU_BUILD_DAEMON)
     target_link_libraries(rimellm_embedded PRIVATE suzu_daemon_core)
   endif()
 
-  add_library(rime_llm_client MODULE client/rime_llm_client.cpp client/connection.cpp)
+endif()
+
+# 客户端：不含 Lua 的静态库 suzu_client（可被别的工程单独 add_subdirectory，如 Trime 的 librime_jni.so），
+# 与它之上的 Lua 包装 librime_llm.so
+if(SUZU_BUILD_DAEMON)
+  add_subdirectory(client)
+endif()
+if(SUZU_BUILD_DAEMON AND SUZU_BUILD_LUA_CLIENT)
+  add_library(rime_llm_client MODULE client/rime_llm_client.cpp)
   set_target_properties(rime_llm_client PROPERTIES PREFIX "lib" OUTPUT_NAME "rime_llm" SUFFIX ".so"
                         LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/client)
   target_include_directories(rime_llm_client PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-  target_link_libraries(rime_llm_client PRIVATE suzu_lua_common Threads::Threads)
+  target_link_libraries(rime_llm_client PRIVATE suzu_client suzu_lua_common Threads::Threads)
   suzu_link_lua_host(rime_llm_client)
 endif()
 
