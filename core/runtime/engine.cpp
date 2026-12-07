@@ -1,6 +1,7 @@
 #include "runtime/engine.h"
 
 #include <algorithm>
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -465,6 +466,8 @@ std::string Engine::status_fields() const {
     return std::string(b) + stats_.json();
 }
 
+static bool sync_ai();
+
 bool Engine::prepare(const std::string & context) {
     std::shared_ptr<const Vocab> vocab;
     int chars;
@@ -497,6 +500,14 @@ bool Engine::prepare(const std::string & context) {
     prepare_ctx_ = std::move(ctx);
     prepare_pending_ = true;
     cv_.notify_all();
+    if (sync_ai()) {
+        // 只用于回放测试：等工作线程做完这次预解码（最多 10 秒）
+        for (int i = 0; i < 10000 && prepare_pending_ && state_ == EngineState::Ready; ++i) {
+            mu_.unlock();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            mu_.lock();
+        }
+    }
     return true;
 }
 
@@ -537,13 +548,16 @@ void Engine::clear_prep_track_locked() {
 
 // 回放与冒烟测试用：环境变量 SUZU_SYNC_AI=1 时，所有请求都等到算完（时限当作 10 分钟），
 // 结果与机器快慢、负载无关，回放可以不按真人节奏等待。正常使用不设置。
-static double effective_budget(double budget_ms) {
+// 预解码也等到算完再返回：否则后台预解码与前台打分可能拼进同一批计算，分数有微小漂移，分数接近的候选会换位。
+static bool sync_ai() {
     static const bool sync = [] {
         const char * v = std::getenv("SUZU_SYNC_AI");
         return v && *v && *v != '0';
     }();
-    return sync ? 600000.0 : budget_ms;
+    return sync;
 }
+
+static double effective_budget(double budget_ms) { return sync_ai() ? 600000.0 : budget_ms; }
 
 // ---- 打分与生成都分两段：begin_* 在调用方线程上分词、查缓存、入队，不等待；finish_* 等到截止时刻并填写结果。
 // begin_* 返回 nullptr 表示结果已经确定（失败或缓存命中），不必等待。score、generate、score_gen 共用这两段。

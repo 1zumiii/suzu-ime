@@ -118,6 +118,16 @@ def write_script(path: Path, shared: Path, ai: bool, n_short: int = 14, n_long: 
                  "can", "v", "ni`r", "shui`s"):
         out += [f"keys {keys}", "settle", "clear"]
     out += ["keys beijing[", "clear", "keys beijing]", "clear"]
+    # 键盘选词：数字键、空格、- = 翻页、上下键移动高亮，以及部分选词后接着打字
+    out += [
+        "keys nihao2", "clear",
+        "keys shijie=1", "clear",
+        "keys zhongguo{down}{down}{space}", "clear",
+        "keys women-{pgdn}{pgdn}{pgup}3", "clear",
+        "keys xianzai{up}{down}{down}{up}2", "clear",
+        "keys wojintianqushanghaikaihui1", "keys 1", "keys {space}", "clear",
+        "keys ceshi=={pgup}{down}{space}", "clear",
+    ]
     path.write_text("\n".join(out) + "\n", encoding="utf-8")
     return short + long_
 
