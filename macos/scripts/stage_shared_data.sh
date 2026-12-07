@@ -60,6 +60,21 @@ if [[ -f "$RIME_CONFIG_DIR/rime_ice.custom.yaml" ]]; then
   cp -p "$RIME_CONFIG_DIR/rime_ice.custom.yaml" "$STAGE_TMP/suzu_rime_ice.yaml"
 fi
 
+# 原生候选流水线（ime-137，环境变量 SUZU_NATIVE_PIPELINE=1）：Suzu 的 4 个 Lua 组件换成占位组件 suzu_native_slot@*，
+# 列表下标不变，其余按下标打的补丁照常生效。input-core 看到占位组件就走原生流水线
+if [[ "${SUZU_NATIVE_PIPELINE:-0}" == "1" && -f "$STAGE_TMP/suzu_rime_ice.yaml" ]]; then
+  sed -i '' \
+    -e 's/lua_filter@\*recent_boost_filter$/suzu_native_slot@recent/' \
+    -e 's/lua_processor@\*ai_rerank_processor$/suzu_native_slot@processor/' \
+    -e 's/lua_processor@\*ai_rerank_app_ctx$/suzu_native_slot@app_ctx/' \
+    -e 's/lua_filter@\*ai_rerank_filter$/suzu_native_slot@rerank/' \
+    "$STAGE_TMP/suzu_rime_ice.yaml"
+  if [[ "$(grep -c 'suzu_native_slot@' "$STAGE_TMP/suzu_rime_ice.yaml")" != "4" ]]; then
+    echo "suzu_rime_ice.yaml 里没找齐 Suzu 的 4 个 Lua 组件，无法换成原生占位组件" >&2
+    exit 1
+  fi
+fi
+
 # 改写 rime_ice.schema.yaml 顶部的 __patch 顺序：
 #   suzu_rime_ice -> suzu_pack -> rime_ice.custom -> suzu_settings -> suzu_grammar
 awk '

@@ -17,6 +17,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 set(SUZU_INPUT_CORE_TESTS OFF CACHE BOOL "" FORCE)
+set(SUZU_NATIVE_PIPELINE ON CACHE BOOL "原生候选流水线（ime-137）：input-core 主导按键路由与候选排序")
 add_subdirectory(../input-core input-core)
 
 set(SUZU_BUNDLE_ID "izumiii.suzu.inputmethod.Suzu" CACHE STRING "应用包 ID（TIS 要求含 .inputmethod.）")
@@ -182,7 +183,8 @@ else()
 
   if(_cfg_dir AND _dict_dir)
     add_custom_target(SuzuSharedData ALL
-      COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/stage_shared_data.sh"
+      COMMAND ${CMAKE_COMMAND} -E env "SUZU_NATIVE_PIPELINE=$<BOOL:${SUZU_NATIVE_PIPELINE}>"
+        "${CMAKE_CURRENT_SOURCE_DIR}/scripts/stage_shared_data.sh"
         "${SUZU_REPO_ROOT}" "${_cfg_dir}" "${_dict_dir}" "${_shared_out}"
       DEPENDS SuzuInput
       COMMENT "组装 Suzu 简体方案（白霜/雾凇词库 + Suzu AI Lua）到应用包 SharedSupport")
