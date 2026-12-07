@@ -9,9 +9,32 @@ public static class Program
 {
     public static string? CustomControlPipe { get; private set; }
 
+    /// <summary>启动参数 --page &lt;分区&gt; 指定的起始页（例如托盘的更新通知打开 status）。</summary>
+    public static string? StartPage { get; private set; }
+
+    public static string? PageArg(IReadOnlyList<string> args)
+    {
+        for (int i = 0; i + 1 < args.Count; i++)
+        {
+            if (args[i] == "--page") return args[i + 1];
+        }
+        return null;
+    }
+
     [STAThread]
     public static int Main(string[] args)
     {
+        // SuzuServer 定时调起的无界面更新检查（正式版也有）：到时间才联网，要提醒时退出码为 10
+        if (args.Length >= 1 && args[0] == "--background-update-check")
+        {
+            return Services.UpdateService.RunBackgroundCheckAsync(
+                Services.UpdateService.DefaultStatePath,
+                Services.UpdateService.InstalledVersion(),
+                Services.UpdateService.FetchLatestAsync,
+                DateTimeOffset.Now).GetAwaiter().GetResult();
+        }
+        StartPage = PageArg(args);
+
 #if SUZU_SETTINGS_TEST_CLI
         // Headless control-channel probe for CI & integration tests ONLY.
         if (args.Length >= 2 && args[0] == "--probe-control")

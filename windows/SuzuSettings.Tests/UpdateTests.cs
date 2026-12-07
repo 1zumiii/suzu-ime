@@ -1,0 +1,255 @@
+using System.Text.Json;
+using SuzuSettings.Models;
+using SuzuSettings.Services;
+using SuzuSettings.ViewModels;
+using Xunit;
+
+namespace SuzuSettings.Tests;
+
+public class UpdateServiceTests
+{
+    // 与 GitHub Releases 接口返回的结构一致（字段删减）：多平台共用一个 Release，安装包名里带各端版本号
+    private const string ReleasesJson = """
+    [
+      {"tag_name":"Suzu-ime-v1.3.0-rc1","name":"rc","draft":false,"prerelease":true,"html_url":"https://x/rc",
+       "assets":[{"name":"suzu-windows-v0.1.30-preview-x64.msi","size":1,"digest":null,"browser_download_url":"https://x/rc.msi"}]},
+      {"tag_name":"Suzu-ime-v1.2.2","name":"","draft":true,"prerelease":false,"html_url":"https://x/draft",
+       "assets":[{"name":"suzu-windows-v0.1.29-preview-x64.msi","size":1,"browser_download_url":"https://x/d.msi"}]},
+      {"tag_name":"Suzu-ime-v1.2.1","name":"Suzu IME v1.2.1","draft":false,"prerelease":false,
+       "html_url":"https://github.com/1zumiii/suzu-ime/releases/tag/Suzu-ime-v1.2.1","body":" 说明 ",
+       "assets":[
+         {"name":"suzu-android-v1.2.1-arm64.apk","size":5,"browser_download_url":"https://x/a.apk"},
+         {"name":"suzu-macos-v0.2.1-preview.pkg","size":5,"browser_download_url":"https://x/m.pkg"},
+         {"name":"suzu-windows-v0.1.21-preview-x64.msi","size":77247428,
+          "digest":"sha256:3a4aaa0b4a12cf73d0dfda07aeb1c739fc1a4f254b9802d8fd2aced2a470f2a1",
+          "browser_download_url":"https://x/w121.msi"},
+         {"name":"suzu-windows-v0.1.21-preview-x64.msi.sha256","size":90,"browser_download_url":"https://x/w121.sha"}
+       ]},
+      {"tag_name":"Suzu-ime-v1.2.0","name":"Suzu IME v1.2.0","draft":false,"prerelease":false,"html_url":"https://x/120",
+       "assets":[{"name":"suzu-windows-v0.1.20-preview-x64.msi","size":1,"browser_download_url":"https://x/w120.msi"}]}
+    ]
+    """;
+
+    [Theory]
+    [InlineData("suzu-windows-v0.1.22-preview-x64.msi", "0.1.22")]
+    [InlineData("0.1.22.0", "0.1.22")]
+    [InlineData("Suzu-ime-v1.2", "1.2.0")]
+    public void SemVer_parses_first_version(string raw, string expected)
+    {
+        Assert.Equal(expected, SemVer.Parse(raw)?.ToString());
+    }
+
+    [Fact]
+    public void Selects_highest_stable_windows_msi()
+    {
+        ReleaseInfo? r = UpdateService.SelectLatestWindowsRelease(ReleasesJson);
+        Assert.NotNull(r);
+        Assert.Equal("0.1.21", r!.Version);
+        Assert.Equal("suzu-windows-v0.1.21-preview-x64.msi", r.AssetName);
+        Assert.Equal("https://x/w121.msi", r.AssetUrl);
+        Assert.Equal(77247428, r.AssetSize);
+        Assert.Equal("3a4aaa0b4a12cf73d0dfda07aeb1c739fc1a4f254b9802d8fd2aced2a470f2a1", r.AssetSha256);
+        Assert.Equal("Suzu IME v1.2.1", r.Title);
+        Assert.Equal("说明", r.Notes);
+    }
+
+    private static ReleaseInfo Rel(string v) =>
+        new("t", v, "t", "", "https://x", $"suzu-windows-v{v}-preview-x64.msi", "https://x/a.msi", 1, null);
+
+    [Fact]
+    public void Throttling_rules_match_macos()
+    {
+        var now = new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero);
+        var cur = new SemVer(0, 1, 22);
+        Assert.True(UpdateService.ShouldAutoCheck(new UpdateState(), now));
+        Assert.False(UpdateService.ShouldAutoCheck(new UpdateState { LastCheckedAt = now.AddDays(-2) }, now));
+        Assert.True(UpdateService.ShouldAutoCheck(new UpdateState { LastCheckedAt = now.AddDays(-3) }, now));
+        Assert.False(UpdateService.ShouldAutoCheck(new UpdateState { AutoCheckEnabled = false }, now));
+
+        Assert.False(UpdateService.ShouldNotify(Rel("0.1.22"), cur, new UpdateState(), now));
+        Assert.True(UpdateService.ShouldNotify(Rel("0.1.23"), cur, new UpdateState(), now));
+        Assert.False(UpdateService.ShouldNotify(Rel("0.1.23"), cur, new UpdateState { SkippedVersion = "0.1.23" }, now));
+        var notified = new UpdateState { LastNotifiedVersion = "0.1.23", LastNotifiedAt = now.AddDays(-6) };
+        Assert.False(UpdateService.ShouldNotify(Rel("0.1.23"), cur, notified, now));
+        Assert.True(UpdateService.ShouldNotify(Rel("0.1.23"), cur, notified with { LastNotifiedAt = now.AddDays(-7) }, now));
+        Assert.True(UpdateService.ShouldNotify(Rel("0.1.24"), cur, notified, now));
+    }
+
+    [Fact]
+    public async Task Background_check_writes_state_and_notifies_once()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "suzu-update-test-" + Guid.NewGuid().ToString("N"));
+        string path = Path.Combine(dir, "update_state.json");
+        try
+        {
+            var now = new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero);
+            var cur = new SemVer(0, 1, 22);
+            int fetches = 0;
+            Func<SemVer?, CancellationToken, Task<ReleaseInfo?>> fetch = (_, _) =>
+            {
+                fetches++;
+                return Task.FromResult<ReleaseInfo?>(Rel("0.1.23"));
+            };
+
+            Assert.Equal(0, await UpdateService.RunBackgroundCheckAsync(path, null, fetch, now));   // 没安装：不查
+            Assert.Equal(0, fetches);
+            Assert.Equal(UpdateService.ExitNotify, await UpdateService.RunBackgroundCheckAsync(path, cur, fetch, now));
+            UpdateState s = UpdateService.LoadState(path);
+            Assert.Equal("0.1.23", s.LastNotifiedVersion);
+            Assert.Equal("0.1.23", s.CachedLatest?.Version);
+            // 服务进程按这个字段名读版本号（update_check.cpp）
+            Assert.Contains("\"lastNotifiedVersion\": \"0.1.23\"", File.ReadAllText(path));
+
+            Assert.Equal(0, await UpdateService.RunBackgroundCheckAsync(path, cur, fetch, now.AddDays(1)));  // 未到 3 天
+            Assert.Equal(1, fetches);
+            Assert.Equal(0, await UpdateService.RunBackgroundCheckAsync(path, cur, fetch, now.AddDays(3)));  // 7 天内不再提醒
+            Assert.Equal(2, fetches);
+            Assert.Equal(UpdateService.ExitNotify, await UpdateService.RunBackgroundCheckAsync(path, cur, fetch, now.AddDays(7)));
+
+            Func<SemVer?, CancellationToken, Task<ReleaseInfo?>> failing = (_, _) => throw new HttpRequestException("offline");
+            Assert.Equal(1, await UpdateService.RunBackgroundCheckAsync(path, cur, failing, now.AddDays(30)));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch (IOException) { }
+        }
+    }
+}
+
+internal sealed class FakeUpdater : IUpdater
+{
+    public SemVer? InstalledVersion { get; set; } = new SemVer(0, 1, 22);
+    public UpdateState State { get; set; } = new();
+    public ReleaseInfo? Latest { get; set; }
+    public string? Launched { get; private set; }
+    public string? Opened { get; private set; }
+
+    public UpdateState LoadState() => State;
+    public void SaveState(UpdateState state) => State = state;
+    public Task<ReleaseInfo?> FetchLatestAsync(CancellationToken ct) => Task.FromResult(Latest);
+
+    public Task<string> DownloadAsync(ReleaseInfo release, IProgress<double>? progress, CancellationToken ct)
+    {
+        progress?.Report(1.0);
+        return Task.FromResult(@"C:\dl\" + release.AssetName);
+    }
+
+    public void LaunchInstaller(string msiPath) => Launched = msiPath;
+    public void OpenUrl(string url) => Opened = url;
+}
+
+internal sealed class NullLauncher : IFolderLauncher
+{
+    public bool TryOpenFolder(string? path) => true;
+}
+
+public class StatusUpdateViewModelTests
+{
+    private readonly RecordingFeedback _feedback = new();
+    private readonly FakeUpdater _updater = new();
+
+    private StatusViewModel Create() =>
+        new(new FakeSettingsService(), _feedback, new CountingBusy(), new FakeStatusSource(), new NullLauncher(), _updater);
+
+    private static ReleaseInfo Rel(string v) =>
+        new("t", v, "t", "", "https://x/notes", $"suzu-windows-v{v}-preview-x64.msi", "https://x/a.msi", 1, null);
+
+    [Fact]
+    public async Task Check_then_install_downloads_and_launches_msiexec()
+    {
+        StatusViewModel vm = Create();
+        await vm.ActivateAsync(CancellationToken.None);
+        Assert.Equal("0.1.22", vm.VersionText);
+        Assert.False(vm.HasUpdate);
+
+        _updater.Latest = Rel("0.1.23");
+        await vm.CheckUpdateCommand.ExecuteAsync(null);
+        Assert.True(vm.HasUpdate);
+        Assert.True(vm.CanInstall);
+        Assert.NotNull(_updater.State.LastCheckedAt);
+
+        await vm.InstallUpdateCommand.ExecuteAsync(null);
+        Assert.Equal(@"C:\dl\suzu-windows-v0.1.23-preview-x64.msi", _updater.Launched);
+        Assert.False(vm.IsDownloading);
+
+        vm.OpenReleaseNotesCommand.Execute(null);
+        Assert.Equal("https://x/notes", _updater.Opened);
+    }
+
+    [Fact]
+    public async Task Skip_hides_update_and_manual_check_clears_skip()
+    {
+        _updater.State = new UpdateState { CachedLatest = Rel("0.1.23") };
+        StatusViewModel vm = Create();
+        await vm.ActivateAsync(CancellationToken.None);
+        Assert.True(vm.HasUpdate);
+
+        vm.SkipUpdateCommand.Execute(null);
+        Assert.False(vm.HasUpdate);
+        Assert.Equal("0.1.23", _updater.State.SkippedVersion);
+
+        _updater.Latest = Rel("0.1.23");
+        await vm.CheckUpdateCommand.ExecuteAsync(null);
+        Assert.True(vm.HasUpdate);
+        Assert.Null(_updater.State.SkippedVersion);
+    }
+
+    [Fact]
+    public async Task Up_to_date_and_auto_check_toggle_saved()
+    {
+        StatusViewModel vm = Create();
+        await vm.ActivateAsync(CancellationToken.None);
+        _updater.Latest = Rel("0.1.22");
+        await vm.CheckUpdateCommand.ExecuteAsync(null);
+        Assert.False(vm.HasUpdate);
+        Assert.Equal("已是最新版本", _feedback.Last.Title);
+
+        vm.AutoCheck = false;
+        Assert.False(_updater.State.AutoCheckEnabled);
+    }
+
+    [Fact]
+    public async Task Not_installed_disables_updates()
+    {
+        _updater.InstalledVersion = null;
+        _updater.State = new UpdateState { CachedLatest = Rel("0.1.23") };
+        StatusViewModel vm = Create();
+        await vm.ActivateAsync(CancellationToken.None);
+        Assert.False(vm.CanUpdate);
+        Assert.False(vm.HasUpdate);
+    }
+}
+
+public class ShortcutsPageFilterTests
+{
+    [Fact]
+    public async Task Only_and_exclude_group_split_fields_between_pages()
+    {
+        var service = new FakeSettingsService
+        {
+            Settings = (new List<SettingFieldMeta>
+            {
+                new("候选", "a", "bool", 0, 1, 1, "A", "", true),
+                new("快捷键", "key_binder/drop_cand", "key", 0, 0, 0, "删词", "", true, DefaultText: "Control+d"),
+                new("AI", "c", "int", 0, 5, 1, "C", "", false),
+            }, new Dictionary<string, JsonElement>()),
+        };
+        var feedback = new RecordingFeedback();
+        var busy = new CountingBusy();
+        var status = new FakeStatusSource();
+
+        var features = new DynamicSettingsViewModel(service, feedback, busy, status, safeOnly: true, excludeGroup: "快捷键");
+        await features.ActivateAsync(CancellationToken.None);
+        Assert.Equal(new[] { "a" }, features.Fields.Select(f => f.Path));
+        Assert.False(features.HasReference);
+
+        var shortcuts = new DynamicSettingsViewModel(service, feedback, busy, status, safeOnly: true, onlyGroup: "快捷键")
+        {
+            ReferenceGroups = ShortcutReference.Groups,
+        };
+        await shortcuts.ActivateAsync(CancellationToken.None);
+        Assert.IsType<KeyFieldViewModel>(Assert.Single(shortcuts.Fields));
+        Assert.True(shortcuts.HasReference);
+        Assert.Equal(3, shortcuts.ReferenceGroups.Count);
+    }
+}

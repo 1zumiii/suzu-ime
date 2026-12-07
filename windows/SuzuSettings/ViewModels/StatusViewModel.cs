@@ -12,18 +12,21 @@ public sealed partial class StatusViewModel : PageViewModelBase
     private readonly ISettingsService _service;
     private readonly IStatusSource _status;
     private readonly IFolderLauncher _launcher;
+    private readonly IUpdater? _updater;
 
     public StatusViewModel(
         ISettingsService service,
         IFeedbackService feedback,
         IBusyService busy,
         IStatusSource status,
-        IFolderLauncher launcher)
+        IFolderLauncher launcher,
+        IUpdater? updater = null)
         : base(feedback, busy)
     {
         _service = service;
         _status = status;
         _launcher = launcher;
+        _updater = updater;
     }
 
     [ObservableProperty]
@@ -47,7 +50,121 @@ public sealed partial class StatusViewModel : PageViewModelBase
     protected override Task OnActivateAsync(CancellationToken cancellationToken)
     {
         BindStatus(_status.CurrentStatus);
+        BindUpdateState();
         return Task.CompletedTask;
+    }
+
+    // ---------------------------------------------------------------- 版本与更新
+
+    /// <summary>本机装的是安装包（查得到版本）才提供更新；开发时直接运行不检查。</summary>
+    public bool CanUpdate => _updater?.InstalledVersion != null;
+
+    [ObservableProperty]
+    private string _versionText = Placeholder;
+
+    [ObservableProperty]
+    private string _updateText = "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUpdate))]
+    private ReleaseInfo? _availableUpdate;
+
+    public bool HasUpdate => AvailableUpdate != null;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanInstall))]
+    private bool _isDownloading;
+
+    public bool CanInstall => HasUpdate && !IsDownloading;
+
+    [ObservableProperty]
+    private double _downloadPercent;
+
+    private bool _bindingAutoCheck;
+
+    [ObservableProperty]
+    private bool _autoCheck = true;
+
+    partial void OnAvailableUpdateChanged(ReleaseInfo? value) => OnPropertyChanged(nameof(CanInstall));
+
+    partial void OnAutoCheckChanged(bool value)
+    {
+        if (_bindingAutoCheck || _updater == null) return;
+        _updater.SaveState(_updater.LoadState() with { AutoCheckEnabled = value });
+    }
+
+    private void BindUpdateState()
+    {
+        if (_updater == null) return;
+        SemVer? current = _updater.InstalledVersion;
+        VersionText = current?.ToString() ?? "开发版（未安装）";
+        UpdateState state = _updater.LoadState();
+        _bindingAutoCheck = true;
+        AutoCheck = state.AutoCheckEnabled;
+        _bindingAutoCheck = false;
+        AvailableUpdate = UpdateService.AvailableUpdate(state, current);
+        UpdateText = AvailableUpdate is { } rel
+            ? $"有新版本 {rel.Version}"
+            : state.LastCheckedAt is { } at ? $"已是最新（上次检查 {at.ToLocalTime():yyyy-MM-dd HH:mm}）" : "";
+    }
+
+    [RelayCommand]
+    private Task CheckUpdateAsync() =>
+        BusyAsync(async () =>
+        {
+            if (_updater == null || _updater.InstalledVersion is not { } current) return;
+            ReleaseInfo? latest = await _updater.FetchLatestAsync(CancellationToken.None);
+            UpdateState state = _updater.LoadState() with { LastCheckedAt = DateTimeOffset.Now, CachedLatest = latest };
+            // 手动检查时取消“跳过”，让用户能装上刚跳过的版本
+            if (latest != null && state.SkippedVersion == latest.Version) state = state with { SkippedVersion = null };
+            _updater.SaveState(state);
+            BindUpdateState();
+            if (AvailableUpdate == null)
+            {
+                Feedback.Show(FeedbackSeverity.Success, "已是最新版本", $"当前版本 {current}。");
+            }
+        });
+
+    [RelayCommand]
+    private async Task InstallUpdateAsync()
+    {
+        if (_updater == null || AvailableUpdate is not { } rel || IsDownloading) return;
+        IsDownloading = true;
+        DownloadPercent = 0;
+        UpdateText = $"正在下载 {rel.Version}";
+        try
+        {
+            var progress = new Progress<double>(p => DownloadPercent = p * 100);
+            string msi = await _updater.DownloadAsync(rel, progress, CancellationToken.None);
+            UpdateText = $"{rel.Version} 已下载，正在打开安装程序";
+            _updater.LaunchInstaller(msi);
+        }
+        catch (Exception ex)
+        {
+            ErrorLog.Write(nameof(StatusViewModel), ex);
+            UpdateText = $"有新版本 {rel.Version}";
+            Feedback.Show(FeedbackSeverity.Error, "没能下载新版本", ErrorLog.FirstLine(ex.Message));
+        }
+        finally
+        {
+            IsDownloading = false;
+        }
+    }
+
+    [RelayCommand]
+    private void SkipUpdate()
+    {
+        if (_updater == null || AvailableUpdate is not { } rel) return;
+        _updater.SaveState(_updater.LoadState() with { SkippedVersion = rel.Version });
+        BindUpdateState();
+        Feedback.Show(FeedbackSeverity.Informational, $"已跳过 {rel.Version}", "有更新的版本时会再提醒。");
+    }
+
+    [RelayCommand]
+    private void OpenReleaseNotes()
+    {
+        string url = AvailableUpdate?.HtmlUrl is { Length: > 0 } u ? u : UpdateService.ReleasesPage;
+        _updater?.OpenUrl(url);
     }
 
     public void BindStatus(ServerStatusInfo? info)

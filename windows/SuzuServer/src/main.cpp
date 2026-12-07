@@ -27,8 +27,10 @@
 #include "control_dispatcher.h"
 #include "core_bridge.h"
 #include "core_queue.h"
+#include "glyph_scan.h"
 #include "server_locks.h"
 #include "tray_icon.h"
+#include "update_check.h"
 
 namespace {
 
@@ -752,6 +754,8 @@ int RunServerMain(int argc, wchar_t** argv) {
     core_bridge.Initialize(core_dir_override, shared_dir, core_user_dir,
                            core_state_dir, core_log_dir);
   });
+  // 候选里画不出的字由 input-core 的字形守卫按 glyph_missing.txt 拦下
+  StartGlyphScanIfNeeded(core_user_dir);
 
   ServerVersionPolicy policy;
   policy.protocol_major = kProtocolMajorV1;
@@ -870,6 +874,7 @@ int RunServerMain(int argc, wchar_t** argv) {
   // users can easily open SuzuSettings, deploy, sync, or exit. Disabled when
   // running under automated tests (--stop-event / --no-tray).
   TrayIcon tray_icon;
+  UpdateCheckTimer update_timer;
   g_shutdown_done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   if (!disable_tray && stop_event_name.empty()) {
     const std::wstring settings_exe =
@@ -892,6 +897,10 @@ int RunServerMain(int argc, wchar_t** argv) {
     tc.on_sync = [&core_queue, &dispatcher]() {
       RunOnCoreQueue(core_queue, [&]() { dispatcher.TriggerSyncUserData(); });
     };
+    tc.on_notification_click = [settings_exe]() {
+      ShellExecuteW(nullptr, L"open", settings_exe.c_str(), L"--page status", nullptr,
+                    SW_SHOWNORMAL);
+    };
     tc.on_open_user_dir = [user_dir_w]() {
       ShellExecuteW(nullptr, L"open", user_dir_w.c_str(), nullptr, nullptr,
                     SW_SHOWNORMAL);
@@ -910,6 +919,15 @@ int RunServerMain(int argc, wchar_t** argv) {
       }
     };
     tray_icon.Start(std::move(tc));
+    // 低频更新提醒：只由持有用户数据的实例做，另一个登录会话的只读实例不重复提醒
+    if (is_writer) {
+      update_timer.Start(settings_exe, dirs.state + L"\\update_state.json",
+                         [&tray_icon](const std::wstring& version) {
+                           tray_icon.ShowNotification(
+                               L"Suzu 有新版本 " + version,
+                               L"点这里打开设置的“状态与诊断”页下载安装。");
+                         });
+    }
   }
 
   TransportStatus control_status = TransportStatus::kOk;
@@ -968,6 +986,7 @@ int RunServerMain(int argc, wchar_t** argv) {
   if (g_shutdown_done != nullptr) {
     SetEvent(g_shutdown_done);
   }
+  update_timer.Stop();
   tray_icon.Stop();
   if (g_shutdown_done != nullptr) {
     CloseHandle(g_shutdown_done);

@@ -38,7 +38,14 @@ public partial class App : Application
     private void OnRedirectedActivation(object? sender, AppActivationArguments e)
     {
         // Activated 在后台线程触发，回到界面线程再动窗口。
-        _window?.DispatcherQueue.TryEnqueue(BringToFront);
+        string? page = e.Data is Windows.ApplicationModel.Activation.ILaunchActivatedEventArgs launch
+            ? Program.PageArg(launch.Arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            : null;
+        _window?.DispatcherQueue.TryEnqueue(() =>
+        {
+            BringToFront();
+            if (page != null) (_window as MainWindow)?.SelectPage(page);
+        });
     }
 
     private void BringToFront()
@@ -55,6 +62,9 @@ public partial class App : Application
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    // input-core 设置表（settings.cpp）里快捷键字段的分组名
+    private const string ShortcutsGroup = "快捷键";
 
     private static ShellViewModel CreateShell(IPickerService pickers)
     {
@@ -74,7 +84,15 @@ public partial class App : Application
                 "features",
                 "输入功能",
                 "开关输入时的辅助功能。改动自动保存，几秒后生效。",
-                new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: true)),
+                new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: true, excludeGroup: ShortcutsGroup)),
+            new NavSection(
+                "shortcuts",
+                "快捷键",
+                "改候选操作的快捷键，查看其他按键和输入工具。改动自动保存，几秒后生效。",
+                new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: true, onlyGroup: ShortcutsGroup)
+                {
+                    ReferenceGroups = Models.ShortcutReference.Groups,
+                }),
             new NavSection(
                 "ai",
                 "AI 与排序",
@@ -94,7 +112,7 @@ public partial class App : Application
                 "status",
                 "状态与诊断",
                 "查看服务、数据和部署状态。",
-                new StatusViewModel(service, shell, shell, shell, launcher)),
+                new StatusViewModel(service, shell, shell, shell, launcher, new GitHubUpdater())),
         });
         return shell;
     }

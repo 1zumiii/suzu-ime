@@ -31,6 +31,67 @@
             </Grid>
         </Border>
 
+        <TextBlock Text="版本与更新" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" />
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <StackPanel Spacing="10">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="120" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="当前版本" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="{x:Bind ViewModel.VersionText, Mode=OneWay}" />
+                        <TextBlock
+                            Text="{x:Bind ViewModel.UpdateText, Mode=OneWay}"
+                            Style="{StaticResource CardDescriptionStyle}" />
+                    </StackPanel>
+                    <Button
+                        Grid.Column="2"
+                        Content="检查更新"
+                        IsEnabled="{x:Bind ViewModel.CanUpdate}"
+                        Command="{x:Bind ViewModel.CheckUpdateCommand}" />
+                </Grid>
+                <StackPanel
+                    Orientation="Horizontal"
+                    Spacing="8"
+                    Visibility="{x:Bind ViewModel.HasUpdate, Mode=OneWay}">
+                    <Button
+                        Style="{StaticResource AccentButtonStyle}"
+                        Content="下载并安装"
+                        IsEnabled="{x:Bind ViewModel.CanInstall, Mode=OneWay}"
+                        Command="{x:Bind ViewModel.InstallUpdateCommand}" />
+                    <Button Content="查看更新说明" Command="{x:Bind ViewModel.OpenReleaseNotesCommand}" />
+                    <Button Content="跳过这个版本" Command="{x:Bind ViewModel.SkipUpdateCommand}" />
+                </StackPanel>
+                <ProgressBar
+                    Maximum="100"
+                    Value="{x:Bind ViewModel.DownloadPercent, Mode=OneWay}"
+                    Visibility="{x:Bind ViewModel.IsDownloading, Mode=OneWay}" />
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="自动检查更新" Style="{StaticResource CardTitleStyle}" />
+                        <TextBlock
+                            Text="每 3 天最多查一次 GitHub Release，同一个新版本每 7 天最多提醒一次。只在你点“下载并安装”时才下载。"
+                            Style="{StaticResource CardDescriptionStyle}" />
+                    </StackPanel>
+                    <ToggleSwitch
+                        Grid.Column="1"
+                        MinWidth="0"
+                        OnContent=""
+                        OffContent=""
+                        IsEnabled="{x:Bind ViewModel.CanUpdate}"
+                        IsOn="{x:Bind ViewModel.AutoCheck, Mode=TwoWay}"
+                        AutomationProperties.Name="自动检查更新" />
+                </Grid>
+            </StackPanel>
+        </Border>
+
         <TextBlock Text="快捷操作" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" />
         <Border Style="{StaticResource SettingsCardStyle}">
             <StackPanel Orientation="Horizontal" Spacing="8">

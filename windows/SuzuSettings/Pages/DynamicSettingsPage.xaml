@@ -3,7 +3,8 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ui="using:SuzuSettings.Views"
-    xmlns:vm="using:SuzuSettings.ViewModels">
+    xmlns:vm="using:SuzuSettings.ViewModels"
+    xmlns:models="using:SuzuSettings.Models">
     <Page.Resources>
         <!-- 开关型字段 -->
         <DataTemplate x:Key="BoolFieldTemplate" x:DataType="vm:BoolFieldViewModel">
@@ -188,6 +189,55 @@
             <ItemsRepeater.Layout>
                 <StackLayout Orientation="Vertical" Spacing="8" />
             </ItemsRepeater.Layout>
+        </ItemsRepeater>
+
+        <!-- 只读说明（“快捷键”页） -->
+        <ItemsRepeater
+            ItemsSource="{x:Bind ViewModel.ReferenceGroups, Mode=OneWay}"
+            Visibility="{x:Bind ViewModel.HasReference, Mode=OneWay}">
+            <ItemsRepeater.Layout>
+                <StackLayout Orientation="Vertical" Spacing="8" />
+            </ItemsRepeater.Layout>
+            <ItemsRepeater.ItemTemplate>
+                <DataTemplate x:DataType="models:ShortcutRefGroup">
+                    <StackPanel Spacing="8" Margin="0,8,0,0">
+                        <TextBlock
+                            Text="{x:Bind Title}"
+                            Style="{StaticResource SectionTitleStyle}"
+                            AutomationProperties.HeadingLevel="Level2" />
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <ItemsRepeater ItemsSource="{x:Bind Items}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Orientation="Vertical" Spacing="10" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="models:ShortcutRef">
+                                        <Grid ColumnSpacing="16">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="{x:Bind Label}" />
+                                                <TextBlock
+                                                    Text="{x:Bind Help}"
+                                                    Style="{StaticResource CardDescriptionStyle}"
+                                                    Visibility="{x:Bind HasHelp}" />
+                                            </StackPanel>
+                                            <TextBlock
+                                                Grid.Column="1"
+                                                Text="{x:Bind Keys}"
+                                                FontFamily="Consolas"
+                                                VerticalAlignment="Center"
+                                                IsTextSelectionEnabled="True" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </Border>
+                    </StackPanel>
+                </DataTemplate>
+            </ItemsRepeater.ItemTemplate>
         </ItemsRepeater>
 
     </StackPanel>

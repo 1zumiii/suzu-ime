@@ -7,6 +7,9 @@
 #include <shellapi.h>
 
 #include <cstring>
+#include <memory>
+#include <string>
+#include <utility>
 
 #include "resource_ids.h"
 
@@ -17,6 +20,8 @@ namespace {
 constexpr wchar_t kTrayWndClass[] = L"SuzuServerTrayHostWindow";
 constexpr UINT kWmTrayIcon = WM_APP + 101;
 constexpr UINT kTrayIconId = 1;
+// lparam 是 new 出来的 std::pair<std::wstring, std::wstring>（标题、正文），窗口过程负责释放
+constexpr UINT kWmShowNotification = WM_APP + 102;
 
 constexpr UINT kCmdOpenSettings = 1001;
 constexpr UINT kCmdDeploy = 1002;
@@ -173,6 +178,23 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd,
         }
       } else if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) {
         ShowContextMenu(hwnd);
+      } else if (ev == NIN_BALLOONUSERCLICK) {
+        if (st && st->callbacks && st->callbacks->on_notification_click) {
+          st->callbacks->on_notification_click();
+        }
+      }
+      return 0;
+    }
+    case kWmShowNotification: {
+      std::unique_ptr<std::pair<std::wstring, std::wstring>> note(
+          reinterpret_cast<std::pair<std::wstring, std::wstring>*>(lparam));
+      if (st && st->icon_added && note) {
+        NOTIFYICONDATAW nid = st->nid;
+        nid.uFlags = NIF_INFO;
+        wcsncpy_s(nid.szInfoTitle, note->first.c_str(), _TRUNCATE);
+        wcsncpy_s(nid.szInfo, note->second.c_str(), _TRUNCATE);
+        nid.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
+        Shell_NotifyIconW(NIM_MODIFY, &nid);
       }
       return 0;
     }
@@ -249,6 +271,15 @@ void TrayIcon::Stop() {
   }
   hwnd_.store(nullptr);
   started_ = false;
+}
+
+void TrayIcon::ShowNotification(const std::wstring& title, const std::wstring& text) {
+  HWND hwnd = static_cast<HWND>(hwnd_.load());
+  if (!hwnd) return;
+  auto* note = new std::pair<std::wstring, std::wstring>(title, text);
+  if (!PostMessageW(hwnd, kWmShowNotification, 0, reinterpret_cast<LPARAM>(note))) {
+    delete note;
+  }
 }
 
 void TrayIcon::ThreadProc() {

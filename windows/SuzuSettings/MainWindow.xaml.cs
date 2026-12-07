@@ -90,13 +90,28 @@ public sealed partial class MainWindow : Window
         try
         {
             await ViewModel.InitializeAsync();
-            NavView.SelectedItem = NavAppearance;
+            if (!SelectPage(Program.StartPage)) NavView.SelectedItem = NavAppearance;
         }
         catch (Exception ex)
         {
             ErrorLog.Write(nameof(MainWindow), ex);
             ViewModel.Show(FeedbackSeverity.Error, "操作未能完成", ErrorLog.FirstLine(ex.Message));
         }
+    }
+
+    /// <summary>选中 Tag 为 tag 的导航项；没有这一项返回 false。</summary>
+    public bool SelectPage(string? tag)
+    {
+        if (string.IsNullOrEmpty(tag)) return false;
+        foreach (object o in NavView.MenuItems.Concat(NavView.FooterMenuItems))
+        {
+            if (o is NavigationViewItem item && item.Tag?.ToString() == tag)
+            {
+                NavView.SelectedItem = item;
+                return true;
+            }
+        }
+        return false;
     }
 
     private void OnNavSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)

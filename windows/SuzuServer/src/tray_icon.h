@@ -16,6 +16,8 @@ struct TrayCallbacks {
   // 系统关机或注销（WM_ENDSESSION）时在托盘线程上调用。返回后系统随时可能结束进程，
   // 回调里要先做最要紧的事（标记计划退出），再等服务收尾。
   std::function<void()> on_session_end;
+  // 用户点了 ShowNotification 弹出的通知
+  std::function<void()> on_notification_click;
 };
 
 // Lightweight Win32 notification-area (system tray) icon running on its own
@@ -30,6 +32,9 @@ class TrayIcon {
 
   void Start(TrayCallbacks callbacks);
   void Stop();
+
+  // 在托盘图标上弹一条系统通知（勿扰时段由系统推迟）。可从任意线程调用；托盘还没建好时丢弃
+  void ShowNotification(const std::wstring& title, const std::wstring& text);
 
  private:
   void ThreadProc();

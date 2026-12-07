@@ -5,8 +5,10 @@ add_executable(SuzuServer WIN32
   src/control_dispatcher.cpp
   src/core_bridge.cpp
   src/core_queue.cpp
+  src/glyph_scan.cpp
   src/server_locks.cpp
   src/tray_icon.cpp
+  src/update_check.cpp
   src/main.cpp
   src/SuzuServer.rc
   ../../input-core/src/util/json_lite.cpp
@@ -33,9 +35,24 @@ target_link_libraries(SuzuServer
     gdi32
     advapi32
     shell32
+    dwrite
     ole32
 )
 
 if(MSVC)
   target_compile_options(SuzuServer PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
 endif()
+
+# 服务进程里与界面、管道无关的小函数：更新提醒读状态文件、缺字扫描
+add_executable(suzu_win_server_unit_tests
+  tests/server_unit_tests.cpp
+  src/update_check.cpp
+  src/glyph_scan.cpp
+)
+target_compile_features(suzu_win_server_unit_tests PRIVATE cxx_std_17)
+target_include_directories(suzu_win_server_unit_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(suzu_win_server_unit_tests PRIVATE dwrite)
+if(MSVC)
+  target_compile_options(suzu_win_server_unit_tests PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
+endif()
+add_test(NAME suzu_win_server_unit_tests COMMAND suzu_win_server_unit_tests "${CMAKE_CURRENT_BINARY_DIR}/server-test-scratch")

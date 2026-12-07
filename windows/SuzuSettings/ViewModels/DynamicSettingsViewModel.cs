@@ -9,6 +9,7 @@ namespace SuzuSettings.ViewModels;
 /// <summary>
 /// 动态设置页。“输入功能”页（safeOnly = true）只显示安全字段；
 /// “AI 与排序”页（safeOnly = false）显示其余字段，并带本地 AI 开关与熔断解除。
+/// 可再按分组筛选：“快捷键”页只显示快捷键分组，“输入功能”页把它排除。
 /// </summary>
 public sealed partial class DynamicSettingsViewModel : PageViewModelBase
 {
@@ -21,15 +22,26 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         IFeedbackService feedback,
         IBusyService busy,
         IStatusSource status,
-        bool safeOnly)
+        bool safeOnly,
+        string? onlyGroup = null,
+        string? excludeGroup = null)
         : base(feedback, busy)
     {
         _service = service;
         _status = status;
         SafeOnly = safeOnly;
+        _onlyGroup = onlyGroup;
+        _excludeGroup = excludeGroup;
     }
 
+    private readonly string? _onlyGroup;
+    private readonly string? _excludeGroup;
+
     public bool SafeOnly { get; }
+
+    /// <summary>字段下方的只读说明（“快捷键”页用）。</summary>
+    public IReadOnlyList<ShortcutRefGroup> ReferenceGroups { get; init; } = Array.Empty<ShortcutRefGroup>();
+    public bool HasReference => ReferenceGroups.Count > 0;
     public bool ShowAiHeader => !SafeOnly;
 
     /// <summary>改动后等多久再保存。连续点数值框时只在停下后保存一次。</summary>
@@ -68,7 +80,9 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         Fields.Clear();
         _saved.Clear();
         string? lastGroup = null;
-        foreach (SettingFieldMeta meta in fields.Where(f => f.Safe == SafeOnly))
+        foreach (SettingFieldMeta meta in fields.Where(f => f.Safe == SafeOnly &&
+                     (_onlyGroup == null || f.Group == _onlyGroup) &&
+                     (_excludeGroup == null || f.Group != _excludeGroup)))
         {
             string? header = null;
             if (meta.Group != lastGroup && !string.IsNullOrEmpty(meta.Group))
