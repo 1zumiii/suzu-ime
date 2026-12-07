@@ -419,6 +419,37 @@ SnapshotData capture_snapshot_locked(RimeApi * api, RimeSessionId id, bool handl
     return d;
 }
 
+#if defined(SUZU_NATIVE_PIPELINE)
+// 本会话的原生流水线（已持有 rime_mu）。Rime 会话重建或换了方案时重新判断：方案还挂着 Suzu 的 Lua 组件就不用
+native::NativeSession * native_for_locked(RimeSessionState * ss, RimeApi * api, RimeSessionId id) {
+    if (!api || id == 0) return nullptr;
+    char schema[128] = {0};
+    if (!api->get_current_schema(id, schema, sizeof schema)) schema[0] = 0;
+    const bool stale = !ss->native_checked || ss->native_schema != schema ||
+                       (ss->native && ss->native->rime_id() != static_cast<uintptr_t>(id));
+    if (stale) {
+        ss->native.reset();
+        ss->native = native::NativeSession::create(static_cast<uintptr_t>(id));
+        ss->native_schema = schema;
+        ss->native_checked = true;
+    }
+    return ss->native.get();
+}
+
+// Rime 处理完以后取快照：原生流水线先按需重跑，再用 Suzu 的列表覆盖候选（已持有 rime_mu）
+SnapshotData capture_locked(RimeSessionState * ss, RimeApi * api, RimeSessionId id, bool handled) {
+    native::NativeSession * n = native_for_locked(ss, api, id);
+    if (n) n->after_rime();
+    SnapshotData d = capture_snapshot_locked(api, id, handled);
+    if (n) n->fill_snapshot(d);
+    return d;
+}
+#else
+SnapshotData capture_locked(RimeSessionState *, RimeApi * api, RimeSessionId id, bool handled) {
+    return capture_snapshot_locked(api, id, handled);
+}
+#endif
+
 }  // namespace
 
 SuzuStatus rime_core_init(SuzuCore * core, RimeCoreStatePtr & out_state) {
@@ -451,6 +482,9 @@ SuzuStatus rime_core_init(SuzuCore * core, RimeCoreStatePtr & out_state) {
 
     api->set_notification_handler(&on_rime_notification, st.get());
     api->initialize(&traits);
+#if defined(SUZU_NATIVE_PIPELINE)
+    native::register_rime_components();   // 过渡期的原生 Rime 组件，必须在创建会话之前
+#endif
 
     // 后台部署检查，不等待完成；先初始化 deployer 再调度 suzu.yaml（与鼠须管部署 squirrel.yaml 同理）
     st->deploy_state.store(SUZU_DEPLOY_RUNNING, std::memory_order_release);
@@ -635,7 +669,7 @@ SnapshotData rime_session_activate(RimeCoreState * core_state, RimeSessionState 
     RimeSessionId id = ensure_session_locked(core_state, session_state);
     RimeApi * api = rime();
     if (id != 0 && api) apply_session_options_locked(core_state, session_state, api);
-    return capture_snapshot_locked(api, id, /*handled=*/false);
+    return capture_locked(session_state, api, id, /*handled=*/false);
 }
 
 SnapshotData rime_session_deactivate(RimeCoreState * core_state, RimeSessionState * session_state,
@@ -650,7 +684,7 @@ SnapshotData rime_session_deactivate(RimeCoreState * core_state, RimeSessionStat
         return d;
     }
     api->commit_composition(session_state->rime_id);
-    return capture_snapshot_locked(api, session_state->rime_id, /*handled=*/false);
+    return capture_locked(session_state, api, session_state->rime_id, /*handled=*/false);
 }
 
 SnapshotData rime_session_process_key(RimeCoreState * core_state, RimeSessionState * session_state,
@@ -669,12 +703,23 @@ SnapshotData rime_session_process_key(RimeCoreState * core_state, RimeSessionSta
         d.ai_state = rime_core_ai_state();
         return d;
     }
+#if defined(SUZU_NATIVE_PIPELINE)
+    bool handled = false;
+    if (native::NativeSession * n = native_for_locked(session_state, api, id)) {
+        n->after_rime();   // 会话刚建或上次之后 Rime 有变化时先对齐列表，拦截的键要按它选
+        const std::optional<bool> pre = n->before_key(keycode, modifiers);
+        handled = pre ? *pre : api->process_key(id, keycode, modifiers) != False;
+    } else {
+        handled = api->process_key(id, keycode, modifiers) != False;
+    }
+#else
     const bool handled = api->process_key(id, keycode, modifiers) != False;
+#endif
     core_state->global_ascii_mode = api->get_option(id, "ascii_mode") != False;
     core_state->has_global_ascii_mode = true;
     core_state->global_ascii_punct = api->get_option(id, "ascii_punct") != False;
     core_state->has_global_ascii_punct = true;
-    SnapshotData snap = capture_snapshot_locked(api, id, handled);
+    SnapshotData snap = capture_locked(session_state, api, id, handled);
     note_refreshable_locked(core_state, owner, snap.composing && !snap.preedit.empty());
     diag_after_key_locked(core_state, session_state, api, id, keycode, modifiers, handled, snap);
     return snap;
@@ -696,6 +741,42 @@ SuzuStatus rime_session_command(RimeCoreState * core_state, RimeSessionState * s
 
     if (command != SUZU_CMD_REFRESH) note_refreshable_locked(core_state, owner, false);   // 用户操作了候选：不再补刷
     bool ok = false;
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (native::NativeSession * n = native_for_locked(session_state, api, id)) {
+        n->after_rime();
+        bool done = true;
+        switch (command) {
+            case SUZU_CMD_REFRESH:
+                ok = n->untouched() && refresh_candidates_locked(core_state, owner, api, id, arg);
+                break;
+            case SUZU_CMD_SELECT:
+                if (arg < 0) return SUZU_E_INVALID_ARGUMENT;
+                ok = n->select_on_page(static_cast<size_t>(arg));
+                break;
+            case SUZU_CMD_HIGHLIGHT:
+                if (arg < 0) return SUZU_E_INVALID_ARGUMENT;
+                ok = n->highlight_on_page(static_cast<size_t>(arg));
+                break;
+            case SUZU_CMD_FORGET:
+                if (arg < 0) return SUZU_E_INVALID_ARGUMENT;
+                ok = n->forget_on_page(static_cast<size_t>(arg));
+                break;
+            case SUZU_CMD_PAGE_UP:
+                ok = n->change_page(true);
+                break;
+            case SUZU_CMD_PAGE_DOWN:
+                ok = n->change_page(false);
+                break;
+            default:
+                done = false;
+                break;
+        }
+        if (done) {
+            out_data = capture_locked(session_state, api, id, ok);
+            return SUZU_OK;
+        }
+    }
+#endif
     switch (command) {
         case SUZU_CMD_REFRESH:
             ok = refresh_candidates_locked(core_state, owner, api, id, arg);
@@ -742,7 +823,7 @@ SuzuStatus rime_session_command(RimeCoreState * core_state, RimeSessionState * s
             return SUZU_E_INVALID_ARGUMENT;
     }
 
-    out_data = capture_snapshot_locked(api, id, ok);
+    out_data = capture_locked(session_state, api, id, ok);
     return SUZU_OK;
 }
 
@@ -763,7 +844,7 @@ void rime_core_on_late_result(RimeCoreState * st) {
 SnapshotData rime_session_snapshot(RimeCoreState * core_state, RimeSessionState * session_state) {
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
     RimeSessionId id = ensure_session_locked(core_state, session_state);
-    return capture_snapshot_locked(rime(), id, /*handled=*/false);
+    return capture_locked(session_state, rime(), id, /*handled=*/false);
 }
 
 SuzuStatus rime_session_set_option(RimeCoreState * core_state, RimeSessionState * session_state,
@@ -781,7 +862,7 @@ SuzuStatus rime_session_set_option(RimeCoreState * core_state, RimeSessionState 
         core_state->global_ascii_punct = value;
         core_state->has_global_ascii_punct = true;
     }
-    out_data = capture_snapshot_locked(api, id, /*handled=*/true);
+    out_data = capture_locked(session_state, api, id, /*handled=*/true);
     return SUZU_OK;
 }
 
@@ -804,7 +885,7 @@ SuzuStatus rime_session_select_schema(RimeCoreState * core_state, RimeSessionSta
     RimeApi * api = rime();
     if (!api || id == 0) return SUZU_E_NOT_READY;
     if (!api->select_schema(id, schema_id)) return SUZU_E_NOT_FOUND;
-    out_data = capture_snapshot_locked(api, id, /*handled=*/true);
+    out_data = capture_locked(session_state, api, id, /*handled=*/true);
     return SUZU_OK;
 }
 

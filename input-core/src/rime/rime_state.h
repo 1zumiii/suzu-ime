@@ -16,6 +16,11 @@
 
 #include "rime/rime_backend.h"
 #include "rime/snapshot_builder.h"
+#if defined(SUZU_NATIVE_PIPELINE)
+#include <memory>
+
+#include "native/session.h"
+#endif
 
 struct SuzuCore;
 struct SuzuSession;
@@ -74,6 +79,12 @@ struct RimeSessionState {
     uint32_t diag_sid = 0;
     int64_t diag_last_key_ms = 0;
     int64_t diag_created_ms = 0;
+#if defined(SUZU_NATIVE_PIPELINE)
+    // 原生候选流水线（ime-137）。方案里还挂着 Suzu 的 Lua 组件时为空，走原来的 Lua 路径
+    std::unique_ptr<native::NativeSession> native;
+    std::string native_schema;
+    bool native_checked = false;
+#endif
 };
 
 // 按键后检查候选是否异常，异常时把最近按键摘要写进用户目录的 suzu_diag.txt（key_diagnostics.cpp）。
