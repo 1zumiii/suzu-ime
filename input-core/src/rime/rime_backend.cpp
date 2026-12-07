@@ -27,6 +27,7 @@
 #include "ai/ctxlink_host.h"
 #include "api/core_internal.h"
 #include "rime/rime_state.h"
+#include "settings/settings.h"
 #include "suzu_core.h"
 
 #if defined(SUZU_HAS_RIME)
@@ -459,7 +460,9 @@ SuzuStatus rime_core_init(SuzuCore * core, RimeCoreStatePtr & out_state) {
     if (RIME_API_AVAILABLE(api, deploy_config_file)) {
         api->deploy_config_file("suzu.yaml", "config_version");
     }
-    if (!api->start_maintenance(False)) {
+    // 删掉旧版设置页加在 rime_ice.custom.yaml 里的接入行后要完整部署，否则旧编译产物继续缺默认项
+    const bool migrated = settings::migrate(core->user_data_dir);
+    if (!api->start_maintenance(migrated ? True : False)) {
         st->deploy_state.store(SUZU_DEPLOY_IDLE, std::memory_order_release);
     }
 

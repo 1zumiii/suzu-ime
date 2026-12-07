@@ -543,16 +543,15 @@ void test_settings_write() {
              SUZU_OK);
     CHECK(errors.empty());
     CHECK_EQ(slurp(dir / "suzu_settings.yaml"),
-             std::string("# 由 Suzu 设置页生成，请在设置页里修改。经 rime_ice.custom.yaml 末尾的 __patch 引用，优先于其中的同名设置。\n"
+             std::string("# 由 Suzu 设置页生成，请在设置页里修改。由 rime_ice.schema.yaml 的 __patch 在 rime_ice.custom 之后引用，优先于其中的同名设置。\n"
                          "patch:\n"
                          "  \"llm_rerank/unified/top_gate\": 2.0\n"
                          "  \"llm_rerank/unified/alpha\": 0.123457\n"
                          "  \"llm_rerank/stage2\": false\n"
                          "  \"recent_boost_filter/idx\": 3\n"));
-    // 接入行加在 patch 末尾，原文不动，备份一次
-    CHECK_EQ(slurp(dir / "rime_ice.custom.yaml"),
-             std::string(kCustom) + "\n  # Suzu 设置页的覆盖值（suzu_settings.yaml），文件不存在时不影响部署\n  __patch: suzu_settings:/patch?\n");
-    CHECK_EQ(slurp(dir / "rime_ice.custom.yaml.bak-before-settings"), std::string(kCustom));
+    // 不再改动 rime_ice.custom.yaml（由方案 __patch 链直接引用 suzu_settings）
+    CHECK_EQ(slurp(dir / "rime_ice.custom.yaml"), std::string(kCustom));
+    CHECK(!fs::exists(dir / "rime_ice.custom.yaml.bak-before-settings"));
 
     // 再写：合并已有覆盖值，null 显式写回默认值（覆盖上次部署编进 build 的旧值），接入行不重复
     CHECK_EQ(settings::write_json(dir.u8string(), R"({"recent_boost_filter/idx": null, "llm_rerank/max_candidates": 8})", &errors), SUZU_OK);
@@ -560,8 +559,7 @@ void test_settings_write() {
     CHECK(s.find("top_gate\": 2.0") != std::string::npos);
     CHECK(s.find("max_candidates\": 8") != std::string::npos);
     CHECK(s.find("\"recent_boost_filter/idx\": 2") != std::string::npos);
-    std::string custom = slurp(dir / "rime_ice.custom.yaml");
-    CHECK_EQ(custom.find("__patch: suzu_settings"), custom.rfind("__patch: suzu_settings"));
+    CHECK_EQ(slurp(dir / "rime_ice.custom.yaml"), std::string(kCustom));
     std::string j = read_settings(dir);
     CHECK(j.find(R"("llm_rerank/max_candidates":8)") != std::string::npos);
     CHECK(j.find(R"("recent_boost_filter/idx":2)") != std::string::npos);
@@ -586,41 +584,49 @@ void test_settings_write() {
 }
 
 void test_settings_hook() {
+    // 旧版接入行嵌套在 patch 里，会让 llm_rerank 等只剩设置页改过的键：写入设置或 migrate 时删掉
     g_case = "settings_hook";
     std::string errors;
     {
-        // 没有 custom.yaml：新建
+        // 没有 custom.yaml：不新建
         fs::path dir = fresh_dir("hook_new");
         CHECK_EQ(settings::write_json(dir.u8string(), R"({"llm_rerank/freq_beta": 2})", &errors), SUZU_OK);
-        CHECK_EQ(slurp(dir / "rime_ice.custom.yaml"), std::string("# 由 Suzu 设置页创建\npatch:\n  __patch: suzu_settings:/patch?\n"));
+        CHECK(!fs::exists(dir / "rime_ice.custom.yaml"));
+        CHECK(!settings::migrate(dir.u8string()));
     }
     {
-        // 已经接入（缩进 4、不带问号）：不改
-        fs::path dir = fresh_dir("hook_ok");
-        const std::string text = "patch:\n    foo: 1\n    __patch: suzu_settings:/patch\n";
-        spit(dir / "rime_ice.custom.yaml", text);
-        CHECK_EQ(settings::write_json(dir.u8string(), R"({"llm_rerank/freq_beta": 2})", &errors), SUZU_OK);
-        CHECK_EQ(slurp(dir / "rime_ice.custom.yaml"), text);
-        CHECK(!fs::exists(dir / "rime_ice.custom.yaml.bak-before-settings"));
+        // 旧版设置页整份创建的文件：删除
+        fs::path dir = fresh_dir("hook_created");
+        spit(dir / "rime_ice.custom.yaml", "# 由 Suzu 设置页创建\npatch:\n  __patch: suzu_settings:/patch?\n");
+        CHECK(settings::migrate(dir.u8string()));
+        CHECK(!fs::exists(dir / "rime_ice.custom.yaml"));
+        CHECK(!settings::migrate(dir.u8string()));
     }
     {
-        // patch 下的缩进是 4、文件末尾没有换行：按 4 缩进追加
-        fs::path dir = fresh_dir("hook_indent");
-        spit(dir / "rime_ice.custom.yaml", "# 注释\npatch:\n    foo: 1");
+        // 旧版追加在手写文件末尾：删掉接入行、注释和多加的空行，其余原样，备份一次
+        fs::path dir = fresh_dir("hook_appended");
+        const std::string text = "# 注释\npatch:\n    foo: 1";
+        spit(dir / "rime_ice.custom.yaml",
+             text + "\n\n    # Suzu 设置页的覆盖值（suzu_settings.yaml），文件不存在时不影响部署\n    __patch: suzu_settings:/patch?\n");
         CHECK_EQ(settings::write_json(dir.u8string(), R"({"llm_rerank/freq_beta": 2})", &errors), SUZU_OK);
-        std::string t = slurp(dir / "rime_ice.custom.yaml");
-        CHECK(t.find("foo: 1\n\n    # Suzu") != std::string::npos);
-        CHECK(t.find("\n    __patch: suzu_settings:/patch?\n") != std::string::npos);
+        CHECK_EQ(slurp(dir / "rime_ice.custom.yaml"), text + "\n");
+        CHECK(slurp(dir / "rime_ice.custom.yaml.bak-before-settings").find("__patch: suzu_settings") != std::string::npos);
+        CHECK(!settings::migrate(dir.u8string()));
     }
-    for (const char * manual : {"patch:\n  foo: 1\nother: 2\n",                  // patch 不是最后一个顶层键
-                                "patch:\n  __patch: [a, b]\n  foo: 1\n",         // patch 里已有别的 __patch
-                                "foo: 1\n"}) {                                   // 没有 patch
+    {
+        // 手动加的（缩进 4、不带问号）也删
         fs::path dir = fresh_dir("hook_manual");
-        spit(dir / "rime_ice.custom.yaml", manual);
-        CHECK_EQ(settings::write_json(dir.u8string(), R"({"llm_rerank/freq_beta": 2})", &errors), SUZU_E_VALIDATION);
-        CHECK(errors.find("\"__patch\":") != std::string::npos);
-        CHECK(!fs::exists(dir / "suzu_settings.yaml"));
-        CHECK_EQ(slurp(dir / "rime_ice.custom.yaml"), std::string(manual));
+        spit(dir / "rime_ice.custom.yaml", "patch:\n    foo: 1\n    __patch: suzu_settings:/patch\n    bar: 2\n");
+        CHECK(settings::migrate(dir.u8string()));
+        CHECK_EQ(slurp(dir / "rime_ice.custom.yaml"), std::string("patch:\n    foo: 1\n    bar: 2\n"));
+    }
+    {
+        // 没有接入行：不动
+        fs::path dir = fresh_dir("hook_none");
+        const std::string text = "patch:\n  __patch: [a, b]\n  foo: 1\n";
+        spit(dir / "rime_ice.custom.yaml", text);
+        CHECK(!settings::migrate(dir.u8string()));
+        CHECK_EQ(slurp(dir / "rime_ice.custom.yaml"), text);
     }
 }
 

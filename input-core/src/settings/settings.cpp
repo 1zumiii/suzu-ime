@@ -273,7 +273,12 @@ std::optional<double> check_value(const Field & f, const json::Value & v, std::s
     return x;
 }
 
-// ---------------------------------------------------------------- 接入（custom.yaml 末尾的 __patch）
+// ---------------------------------------------------------------- 接入
+//
+// suzu_settings.yaml 由方案 __patch 链直接引用（rime_ice.schema.yaml 里 rime_ice.custom 之后一项，
+// Windows、macOS 打包时接好）。旧版在 rime_ice.custom.yaml 的 patch: 里加一行 __patch 引用它，
+// 但嵌套在 patch 里的 __patch 会先把 "llm_rerank/unified/top_gate" 展开成 llm_rerank: {unified: {top_gate}}，
+// 再整块替换方案里的 llm_rerank，其余默认项全丢（recent_boost_filter 同理）。所以这一行要删掉。
 
 struct Dir {
     fs::path root;
@@ -289,62 +294,37 @@ bool hook_present(const std::string & text) {
     return false;
 }
 
-// patch: 映射的子项缩进。要求 patch 是最后一个顶层键，且其中没有别的 __patch。不满足时返回空
-std::optional<size_t> hook_insert_point(const std::string & text) {
-    static const std::regex kPatchKey(R"re(^patch:\s*(#.*)?$)re");
-    static const std::regex kOtherPatch(R"re(^\s+__patch\s*:.*)re");
-    std::vector<std::string> lines = split_lines(text);
-    long last_top = -1;
-    for (size_t i = 0; i < lines.size(); i++) {
-        const std::string & l = lines[i];
-        if (!l.empty() && !is_space(l[0]) && l[0] != '#') last_top = (long)i;
-    }
-    if (last_top < 0 || !std::regex_match(lines[(size_t)last_top], kPatchKey)) return std::nullopt;
-    size_t child = 0;
-    bool found = false;
-    for (size_t i = (size_t)last_top + 1; i < lines.size(); i++) {
-        std::string s = strip(lines[i]);
-        if (!s.empty() && s[0] != '#') {
-            child = leading_spaces(lines[i]);
-            found = true;
-            break;
-        }
-    }
-    if (!found || child == 0) child = 2;
-    for (size_t i = (size_t)last_top + 1; i < lines.size(); i++)
-        if (std::regex_match(lines[i], kOtherPatch)) return std::nullopt;
-    return child;
-}
+// 旧版设置页创建的整个文件
+std::string legacy_created_file() { return std::string("# 由 Suzu 设置页创建\npatch:\n  ") + kHook + "\n"; }
 
-// 'ok'、'missing'（可自动接入）、'manual'（须手动接入）
-std::string hook_state(const Dir & d) {
+// 去掉旧版接入行。返回 true 表示改了文件，需要重新部署
+bool drop_legacy_hook(const Dir & d) {
     std::string text;
-    if (!read_file(d.custom(), &text)) return "missing";
-    if (hook_present(text)) return "ok";
-    return hook_insert_point(text) ? "missing" : "manual";
-}
+    if (!read_file(d.custom(), &text) || !hook_present(text)) return false;
+    std::error_code ec;
+    if (text == legacy_created_file()) return fs::remove(d.custom(), ec) && !ec;
 
-SuzuStatus ensure_hook(const Dir & d) {
-    std::string text;
-    if (!read_file(d.custom(), &text)) {
-        return write_atomic(d.custom(), std::string("# 由 Suzu 设置页创建\npatch:\n  ") + kHook + "\n") ? SUZU_OK : SUZU_E_IO;
-    }
-    if (hook_present(text)) return SUZU_OK;
-    auto indent = hook_insert_point(text);
-    if (!indent) return SUZU_E_VALIDATION;
     fs::path backup = d.custom();
     backup += ".bak-before-settings";
-    std::error_code ec;
     if (!fs::exists(backup, ec)) {
         std::ofstream b(backup, std::ios::binary);
         b << text;
-        if (!b) return SUZU_E_IO;
+        if (!b) return false;
     }
-    std::string out = text;
-    if (!out.empty() && out.back() != '\n') out += "\n";
-    std::string pad(*indent, ' ');
-    out += "\n" + pad + "# Suzu 设置页的覆盖值（" + kSettingsFile + "），文件不存在时不影响部署\n" + pad + kHook + "\n";
-    return write_atomic(d.custom(), out) ? SUZU_OK : SUZU_E_IO;
+    static const std::regex kHookLine(R"re(^\s+__patch:\s*suzu_settings:/patch\??\s*$)re");
+    static const std::regex kHookComment(R"re(^\s+# Suzu 设置页的覆盖值.*$)re");
+    std::vector<std::string> out;
+    for (const std::string & l : split_lines(text)) {
+        if (!std::regex_match(l, kHookLine)) {
+            out.push_back(l);
+            continue;
+        }
+        if (!out.empty() && std::regex_match(out.back(), kHookComment)) out.pop_back();
+        if (!out.empty() && strip(out.back()).empty()) out.pop_back();   // 旧版接入时多加的空行
+    }
+    std::string joined;
+    for (const std::string & l : out) joined += l + "\n";
+    return write_atomic(d.custom(), joined);
 }
 
 // ---------------------------------------------------------------- 覆盖值与生效值
@@ -376,8 +356,8 @@ std::map<std::string, double> read_effective(const Dir & d) {
 }
 
 bool write_overrides(const Dir & d, const std::map<std::string, double> & values) {
-    std::string text = std::string("# 由 Suzu 设置页生成，请在设置页里修改。经 ") + kSchema +
-                       ".custom.yaml 末尾的 __patch 引用，优先于其中的同名设置。\npatch:\n";
+    std::string text = std::string("# 由 Suzu 设置页生成，请在设置页里修改。由 ") + kSchema +
+                       ".schema.yaml 的 __patch 在 " + kSchema + ".custom 之后引用，优先于其中的同名设置。\npatch:\n";
     for (const Field & f : kFields) {
         auto it = values.find(f.path);
         if (it != values.end()) text += std::string("  \"") + f.path + "\": " + fmt_yaml(f, it->second) + "\n";
@@ -459,8 +439,6 @@ SuzuStatus write_json(const std::string & user_data_dir, const std::string & cha
     }
 
     std::lock_guard<std::mutex> lk(write_mutex());
-    if (errors.empty() && hook_state(d) == "manual")
-        errors["__patch"] = std::string(kSchema) + ".custom.yaml 的结构无法自动接入，请在 patch: 下手动加一行：" + kHook;
     if (!errors.empty()) {
         std::string o = "{";
         bool first = true;
@@ -477,10 +455,14 @@ SuzuStatus write_json(const std::string & user_data_dir, const std::string & cha
     for (auto & kv : clean) {
         values[kv.first] = kv.second;
     }
-    // 先写覆盖文件再接入：接入失败时覆盖文件没有被引用，部署照常
     if (!write_overrides(d, values)) return SUZU_E_IO;
-    SuzuStatus hs = ensure_hook(d);
-    return hs == SUZU_E_VALIDATION ? SUZU_E_INTERNAL : hs;
+    drop_legacy_hook(d);
+    return SUZU_OK;
+}
+
+bool migrate(const std::string & user_data_dir) {
+    std::lock_guard<std::mutex> lk(write_mutex());
+    return drop_legacy_hook(Dir{upath(user_data_dir)});
 }
 
 }  // namespace suzu::input::settings

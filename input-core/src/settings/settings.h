@@ -2,8 +2,10 @@
 //
 // 与 rime-suzu 的 tools/settings/suzu_settings.py 用同一套文件约定，两边可以交替使用：
 //   - 覆盖值写在 suzu_settings.yaml（Rime 补丁格式，patch: 下每行 "路径": 值）。
-//   - rime_ice.custom.yaml 的 patch 末尾有一行 __patch: suzu_settings:/patch? 引用它；没有就自动加上，
-//     原文件先备份成 .bak-before-settings（只备份一次）。结构特殊、无法自动加时报错，不写任何文件。
+//   - 方案的 __patch 链在 rime_ice.custom 之后直接引用 suzu_settings（Windows、macOS 打包时接好），
+//     设置页的值因此优先于 rime_ice.custom.yaml 里的同名项。
+//   - 旧版在 rime_ice.custom.yaml 的 patch 里加过一行 __patch: suzu_settings:/patch?。嵌套引用会让
+//     llm_rerank、recent_boost_filter 只剩设置页改过的键，写入设置和核心启动时把这一行删掉。
 //   - 当前值依次取覆盖值、编译产物 build/rime_ice.schema.yaml 里的生效值、内置默认值。
 // 写入后要重新部署才生效，由调用方触发。
 #pragma once
@@ -19,5 +21,7 @@ SuzuStatus read_json(const std::string & user_data_dir, std::string * out_json);
 // changes_json：{"路径": 值}，值为 null 表示删除这一项覆盖（回到默认）。未出现的路径保持原样。
 // 校验失败返回 SUZU_E_VALIDATION，*out_errors 为 {"路径": "原因"}，此时不写任何文件
 SuzuStatus write_json(const std::string & user_data_dir, const std::string & changes_json, std::string * out_errors);
+// 删掉旧版接入行（见文件头）。返回 true 表示改了 rime_ice.custom.yaml，需要完整部署一次
+bool migrate(const std::string & user_data_dir);
 
 }  // namespace suzu::input::settings
