@@ -2,23 +2,23 @@
 // 包含顺序：业务层头文件在前，rime_api.h 在后（它把 Bool/True/False 定义成宏）。
 #include "native/session.h"
 
+#include <algorithm>
 #include <deque>
 #include <exception>
 #include <mutex>
 #include <regex>
 #include <vector>
 
-#include "ai/inproc_backend.h"
 #include "logic/recent_words.h"
 #include "logic/rerank_filter.h"
 #include "logic/rerank_processor.h"
 #include "logic/runtime_overrides.h"
 #include "logic/shared.h"
 #include "logic/utf8.h"
+#include "native/ai_link.h"
 #include "native/rime_cxx.h"
 #include "pipeline/runner.h"
 #include "pipeline/stage.h"
-#include "rime/rime_backend.h"
 
 #include <rime_api.h>
 
@@ -113,6 +113,18 @@ bool starts_with(const std::string & s, const char * p, std::string & rest) {
     if (s.compare(0, n, p) != 0) return false;
     rest = s.substr(n);
     return true;
+}
+
+// UTF-8 文字在 UTF-16 里占几个码元（前端的光标与选区按 UTF-16 计）
+int32_t utf16_units(const std::string & s, int bytes) {
+    int32_t n = 0;
+    const size_t limit = std::min(s.size(), static_cast<size_t>(std::max(bytes, 0)));
+    for (size_t i = 0; i < limit; i++) {
+        const unsigned char b = static_cast<unsigned char>(s[i]);
+        if ((b & 0xC0) == 0x80) continue;
+        n += (b >= 0xF0) ? 2 : 1;
+    }
+    return n;
 }
 
 std::string compact(const std::string & in) {
@@ -372,7 +384,7 @@ struct NativeSession::Impl {
         input_compact = compact(input_raw);
         tools.begin({input_raw, input_compact, tools.config_gen()}, cursor);
 
-        auto f = std::make_shared<logic::RerankFilter>(*host, global_state(), &inproc_backend());
+        auto f = std::make_shared<logic::RerankFilter>(*host, global_state(), &ai_backend());
         std::vector<Cand> head;
         try {
             head = f->begin([&]() -> std::optional<Cand> {
@@ -512,6 +524,16 @@ struct NativeSession::Impl {
         }
         menu_id = reinterpret_cast<const void *>(1);
         return true;
+    }
+
+    bool forget_global(size_t i) {
+        ensure(i + 1);
+        if (i >= list.size() || list[i].menu_index < 0) return false;
+        auto * a = api();
+        if (!a || !RIME_API_AVAILABLE(a, delete_candidate)) return false;
+        const bool ok = a->delete_candidate(static_cast<RimeSessionId>(sid), static_cast<size_t>(list[i].menu_index));
+        menu_id = reinterpret_cast<const void *>(1);
+        return ok;
     }
 
     // ------------------------------------------------------------ 按键
@@ -660,7 +682,7 @@ std::unique_ptr<NativeSession> NativeSession::create(uintptr_t rime_id) {
     impl->host = std::make_unique<CommitAwareHost>(make_host(rime_id));
     logic::SessionHost & host = *impl->host;
     native_global_init(host.user_dir());
-    logic::AiBackend * ai = &inproc_backend();
+    logic::AiBackend * ai = &ai_backend();
     try {
         impl->proc = std::make_unique<logic::RerankProcessor>(host, global_state(), ai);
         impl->proc->init();
@@ -803,16 +825,40 @@ bool NativeSession::change_page(bool backward) {
 
 bool NativeSession::forget_on_page(size_t index) {
     std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);
+    const size_t ps = static_cast<size_t>(impl_->page_size);
+    return impl_->forget_global((impl_->hl / ps) * ps + index);
+}
+
+bool NativeSession::select_at(size_t index) {
+    std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);
+    return impl_->select_global(index);
+}
+
+bool NativeSession::forget_at(size_t index) {
+    std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);
+    return impl_->forget_global(index);
+}
+
+bool NativeSession::active() const {
+    std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);
+    return impl_->menu_id != nullptr || !impl_->list.empty();
+}
+
+std::vector<NativeSession::Candidate> NativeSession::candidates(size_t start, size_t limit) {
+    std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);
     Impl & s = *impl_;
-    const size_t ps = static_cast<size_t>(s.page_size);
-    const size_t i = (s.hl / ps) * ps + index;
-    s.ensure(i + 1);
-    if (i >= s.list.size() || s.list[i].menu_index < 0) return false;
-    auto * a = api();
-    if (!a || !RIME_API_AVAILABLE(a, delete_candidate)) return false;
-    const bool ok = a->delete_candidate(static_cast<RimeSessionId>(s.sid), static_cast<size_t>(s.list[i].menu_index));
-    s.menu_id = reinterpret_cast<const void *>(1);
-    return ok;
+    std::vector<Candidate> out;
+    if (limit == 0) return out;
+    s.ensure(start + limit);
+    for (size_t i = start; i < s.list.size() && i < start + limit; i++) {
+        out.push_back({s.list[i].cand.text, s.list[i].cand.comment});
+    }
+    return out;
+}
+
+size_t NativeSession::highlighted() const {
+    std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);
+    return impl_->hl;
 }
 
 bool NativeSession::untouched() const { return impl_->hl == 0 && impl_->pending_prefix.empty(); }
@@ -869,7 +915,7 @@ void NativeSession::fill_snapshot(SnapshotData & d) {
         const std::string in = s.host->input();
         if (!c.preedit.empty()) {
             d.preedit = c.preedit;
-            const int32_t n = utf8_byte_offset_to_utf16(d.preedit, static_cast<int>(d.preedit.size()));
+            const int32_t n = utf16_units(d.preedit, static_cast<int>(d.preedit.size()));
             d.preedit_caret = n;
             d.preedit_sel_start = 0;
             d.preedit_sel_end = n;
@@ -879,7 +925,7 @@ void NativeSession::fill_snapshot(SnapshotData & d) {
         d.commit_preview = preview;
     }
     if (!s.pending_prefix.empty()) {
-        const int32_t n = utf8_byte_offset_to_utf16(s.pending_prefix, static_cast<int>(s.pending_prefix.size()));
+        const int32_t n = utf16_units(s.pending_prefix, static_cast<int>(s.pending_prefix.size()));
         d.preedit = s.pending_prefix + d.preedit;
         d.preedit_caret += n;
         d.preedit_sel_start += n;
@@ -894,7 +940,7 @@ void native_global_init(const std::string & user_dir) {
     static std::once_flag once;
     std::call_once(once, [&] {
         std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);
-        if (!user_dir.empty()) inproc_set_log_dir(user_dir);
+        if (!user_dir.empty()) ai_set_log_dir(user_dir);
         logic::RerankProcessor::reset_globals();
         logic::shared().filter_cache.reset();
     });
