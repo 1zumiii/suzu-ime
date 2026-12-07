@@ -136,5 +136,9 @@ int main() {
         f->configure(host);
         bench_filter("autocap_filter", *f, "Hello", cands100);
     }
+    if (auto f = suzu::addons::make_filter("v_filter")) {
+        f->configure(host);
+        bench_filter("v_filter", *f, "va", cands100);
+    }
     return 0;
 }

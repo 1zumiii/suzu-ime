@@ -3,6 +3,7 @@
 #include "addons/autocap_filter.h"
 #include "addons/cold_word_drop.h"
 #include "addons/corrector.h"
+#include "addons/v_filter.h"
 #include "pipeline/stage.h"
 
 namespace suzu::addons {
@@ -12,6 +13,7 @@ std::unique_ptr<pipeline::Filter> make_filter(std::string_view name) {
     if (base == "cold_word_drop.filter" || base == "cold_word_drop") return make_cold_word_drop_filter();
     if (base == "corrector") return make_corrector(ns.empty() ? "corrector" : ns);
     if (base == "autocap_filter") return make_autocap_filter();
+    if (base == "v_filter") return make_v_filter();
     return nullptr;
 }
 
