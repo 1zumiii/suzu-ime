@@ -147,9 +147,17 @@ struct SettingsRootView: View {
     }
 
     private func sidebarRow(_ section: SettingsSection) -> some View {
-        Label(section.title, systemImage: section.symbol)
-            .padding(.vertical, 3)
-            .tag(section)
+        HStack {
+            Label(section.title, systemImage: section.symbol)
+            if section == .status, store.availableUpdate != nil {
+                Spacer()
+                Circle()
+                    .fill(Color.accentColor)
+                    .frame(width: 7, height: 7)
+            }
+        }
+        .padding(.vertical, 3)
+        .tag(section)
     }
 
     private func pageHeader(_ section: SettingsSection) -> some View {

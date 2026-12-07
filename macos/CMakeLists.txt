@@ -35,12 +35,14 @@ set(_settings_res "${CMAKE_CURRENT_SOURCE_DIR}/SuzuSettings/Resources")
 
 # 两个应用共用的 Swift 源码
 set(SUZU_SHARED_SOURCES
-  Shared/Sources/AppearanceSettings.swift)
+  Shared/Sources/AppearanceSettings.swift
+  Shared/Sources/AppUpdater.swift)
 
 set(SUZU_INPUT_SOURCES
   SuzuInput/Sources/App/main.swift
   SuzuInput/Sources/App/AccessibilityStatusReporter.swift
   SuzuInput/Sources/App/GlyphScanner.swift
+  SuzuInput/Sources/App/UpdateNotifier.swift
   SuzuInput/Sources/Core/CoreBridge.swift
   SuzuInput/Sources/Input/RimeKey.swift
   SuzuInput/Sources/Input/InlineComposition.swift
@@ -86,7 +88,7 @@ target_compile_options(SuzuInput PRIVATE
   "$<$<COMPILE_LANGUAGE:Swift>:-import-objc-header>"
   "$<$<COMPILE_LANGUAGE:Swift>:${_bridging_header}>")
 target_link_libraries(SuzuInput PRIVATE suzu_input_core "-framework InputMethodKit" "-framework AppKit"
-  "-framework Carbon" "-framework ApplicationServices" "-framework CoreText")
+  "-framework Carbon" "-framework ApplicationServices" "-framework CoreText" "-framework UserNotifications")
 
 # macOS 26 起，图标要用 Icon Composer 格式（Suzu.icon）编译成 Assets.car，
 # 否则系统会把旧式图标缩小一号、垫上浅色底板。AppIcon.icns 留作没有 Assets.car 时的备用。

@@ -20,7 +20,8 @@ struct FrontendChecks {
         try rime(shared: shared, user: root.appendingPathComponent("user"))
         try termination(shared: shared, user: root.appendingPathComponent("signal"))
         try migration(in: root)
-        print("Passed: key translation, panel geometry, UTF-16 and host actions, Rime paging and commit, SIGTERM, migration")
+        try updater(in: root)
+        print("Passed: key translation, panel geometry, UTF-16 and host actions, Rime paging and commit, SIGTERM, migration, updater")
     }
 
     private struct Failure: LocalizedError {
@@ -262,5 +263,87 @@ struct FrontendChecks {
         try check((try? fm.destinationOfSymbolicLink(atPath: vocab.path)) == nil
                   && fm.contentsEqual(atPath: vocab.path, andPath: fakeRime.appendingPathComponent("suzu.vocab.txt").path),
                   "Replaced model symlink with a copy")
+    }
+
+    private static func updater(in root: URL) throws {
+        // 语义化版本解析与比较
+        let v1 = SemanticVersion.parse("0.2.1")
+        let v2 = SemanticVersion.parse("macos-v0.2.10")
+        let v3 = SemanticVersion.parse("suzu-macos-0.3.0-arm64.pkg")
+        try check(v1 != nil && v2 != nil && v3 != nil, "Parse semantic versions")
+        try check(v1! < v2! && v2! < v3!, "Compare semantic versions numerically")
+
+        // 从混合多平台 GitHub Releases 中筛选最新 macOS 正式版
+        let json = """
+        [
+          {
+            "tag_name": "android-v0.9.0",
+            "name": "Android v0.9.0",
+            "body": "Android release",
+            "html_url": "https://github.com/1zumiii/suzu-ime/releases/tag/android-v0.9.0",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+              {"name": "suzu-android-0.9.0.apk", "size": 1024, "browser_download_url": "https://example.com/a.apk"}
+            ]
+          },
+          {
+            "tag_name": "macos-v0.4.0-beta1",
+            "name": "macOS Beta",
+            "body": "Pre-release",
+            "html_url": "https://github.com/1zumiii/suzu-ime/releases/tag/macos-v0.4.0-beta1",
+            "draft": false,
+            "prerelease": true,
+            "assets": [
+              {"name": "suzu-macos-0.4.0.pkg", "size": 2048, "browser_download_url": "https://example.com/beta.pkg"}
+            ]
+          },
+          {
+            "tag_name": "macos-v0.3.0",
+            "name": "Suzu macOS v0.3.0",
+            "body": "修复若干问题",
+            "html_url": "https://github.com/1zumiii/suzu-ime/releases/tag/macos-v0.3.0",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+              {
+                "name": "suzu-macos-0.3.0.pkg",
+                "size": 12345678,
+                "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                "browser_download_url": "https://example.com/suzu-macos-0.3.0.pkg"
+              }
+            ]
+          }
+        ]
+        """
+        let picked = try AppUpdater.selectLatestMacRelease(from: Data(json.utf8))
+        try check(picked?.version == SemanticVersion(major: 0, minor: 3, patch: 0), "Pick latest stable macOS release")
+        try check(picked?.assetName == "suzu-macos-0.3.0.pkg", "Pick macOS pkg asset")
+        try check(picked?.assetSHA256?.count == 64, "Extract sha256 digest")
+
+        // 节流与通知频控：3 天自动检查，同版本 7 天冷却，跳过后静默
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        var st = UpdateState()
+        try check(AppUpdater.shouldAutoCheck(state: st, now: t0), "First auto check due")
+        st.lastCheckedAt = t0
+        try check(!AppUpdater.shouldAutoCheck(state: st, now: t0.addingTimeInterval(2 * 24 * 3600)), "Skip within 3 days")
+        try check(AppUpdater.shouldAutoCheck(state: st, now: t0.addingTimeInterval(3 * 24 * 3600 + 1)), "Due after 3 days")
+
+        let cur = SemanticVersion(major: 0, minor: 2, patch: 1)
+        try check(AppUpdater.shouldNotify(release: picked!, current: cur, state: st, now: t0), "Notify first time")
+        st.lastNotifiedVersion = picked!.version.description
+        st.lastNotifiedAt = t0
+        try check(!AppUpdater.shouldNotify(release: picked!, current: cur, state: st, now: t0.addingTimeInterval(6 * 24 * 3600)), "Mute same version within 7 days")
+        try check(AppUpdater.shouldNotify(release: picked!, current: cur, state: st, now: t0.addingTimeInterval(7 * 24 * 3600 + 1)), "Allow reminder after 7 days")
+
+        st.skippedVersion = picked!.version.description
+        try check(!AppUpdater.shouldNotify(release: picked!, current: cur, state: st, now: t0.addingTimeInterval(30 * 24 * 3600)), "Never notify skipped version")
+
+        // 持久化读写
+        let dir = root.appendingPathComponent("updater-state", isDirectory: true)
+        st.cachedLatest = picked
+        st.save(to: dir)
+        let reloaded = UpdateState.load(from: dir)
+        try check(reloaded.skippedVersion == "0.3.0" && reloaded.cachedLatest?.assetName == "suzu-macos-0.3.0.pkg", "Persist update state")
     }
 }

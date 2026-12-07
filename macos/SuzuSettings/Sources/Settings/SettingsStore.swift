@@ -1,6 +1,17 @@
 import AppKit
 import SwiftUI
 
+enum UpdatePhase: Equatable {
+    case idle
+    case checking
+    case upToDate
+    case available(GitHubReleaseInfo)
+    case downloading(release: GitHubReleaseInfo, received: Int64, total: Int64)
+    case readyToInstall(release: GitHubReleaseInfo, fileURL: URL)
+    case failed(String)
+}
+
+@MainActor
 final class SettingsStore: ObservableObject {
     @Published var fields: [SettingField] = []
     @Published var values: [String: SettingValue] = [:]
@@ -21,6 +32,9 @@ final class SettingsStore: ObservableObject {
     @Published var statusInfo: SettingsBridge.StatusInfo
     @Published var statusActionNote: String?
 
+    @Published var updateState: UpdateState
+    @Published var updatePhase: UpdatePhase = .idle
+
     @Published var inspection: SquirrelInspection
     @Published var migrationOptions = SquirrelMigrationOptions()
     @Published var migrationReport: SquirrelMigrationReport?
@@ -29,6 +43,7 @@ final class SettingsStore: ObservableObject {
     let rimeDir: URL
     let availableFonts: [String]
     private var saveWorkItem: DispatchWorkItem?
+    private var updateTask: Task<Void, Never>?
 
     init(
         userDataDir: URL = SettingsBridge.defaultUserDataDir,
@@ -39,6 +54,11 @@ final class SettingsStore: ObservableObject {
         self.appearance = AppearanceSettings.load(from: userDataDir)
         self.emojiEntries = SettingsBridge.loadEmojiEntries(userDataDir: userDataDir)
         self.statusInfo = SettingsBridge.inspectStatus(userDataDir: userDataDir)
+        let loadedUpdate = UpdateState.load(from: userDataDir)
+        self.updateState = loadedUpdate
+        if let avail = AppUpdater.hasAvailableUpdate(state: loadedUpdate) {
+            self.updatePhase = .available(avail)
+        }
         self.inspection = SquirrelMigrator.inspect(rimeDir: rimeDir, suzuDir: userDataDir)
         self.availableFonts = Self.detectCommonFonts()
         reload()
@@ -252,6 +272,104 @@ final class SettingsStore: ObservableObject {
 
     func refreshStatus() {
         statusInfo = SettingsBridge.inspectStatus(userDataDir: userDataDir)
+        reloadUpdateState()
+    }
+
+    var availableUpdate: GitHubReleaseInfo? {
+        AppUpdater.hasAvailableUpdate(state: updateState)
+    }
+
+    func reloadUpdateState() {
+        let loaded = UpdateState.load(from: userDataDir)
+        updateState = loaded
+        if case .downloading = updatePhase { return }
+        if case .readyToInstall = updatePhase { return }
+        if case .checking = updatePhase { return }
+        if let avail = AppUpdater.hasAvailableUpdate(state: loaded) {
+            updatePhase = .available(avail)
+        }
+    }
+
+    func setAutoCheckUpdates(_ enabled: Bool) {
+        updateState.autoCheckEnabled = enabled
+        updateState.save(to: userDataDir)
+        AppUpdater.postStateChanged()
+    }
+
+    func checkForUpdates() {
+        updateTask?.cancel()
+        updatePhase = .checking
+        let dir = userDataDir
+        let current = AppUpdater.currentVersion
+        updateTask = Task { [weak self] in
+            do {
+                let latest = try await AppUpdater.fetchLatestRelease(currentVersion: current)
+                guard let self, !Task.isCancelled else { return }
+                var st = UpdateState.load(from: dir)
+                st.lastCheckedAt = Date()
+                st.cachedLatest = latest
+                // 手动检查时，如果发现了用户之前跳过的同一版本之外的新版，自动清除旧跳过标记
+                if let latest, st.skippedVersion != latest.version.description {
+                    st.skippedVersion = nil
+                }
+                st.save(to: dir)
+                self.updateState = st
+                AppUpdater.postStateChanged()
+
+                if let latest, latest.version > current {
+                    self.updatePhase = .available(latest)
+                } else {
+                    self.updatePhase = .upToDate
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard let self else { return }
+                self.updatePhase = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    func downloadAndInstallUpdate(_ release: GitHubReleaseInfo) {
+        updateTask?.cancel()
+        updatePhase = .downloading(release: release, received: 0, total: release.assetSize)
+        updateTask = Task { [weak self] in
+            guard let store = self else { return }
+            do {
+                let fileURL = try await AppUpdater.downloadPackage(release: release) { [weak store] received, total in
+                    Task { @MainActor in
+                        guard let store else { return }
+                        if case .downloading = store.updatePhase {
+                            store.updatePhase = .downloading(release: release, received: received, total: total)
+                        }
+                    }
+                }
+                guard !Task.isCancelled else { return }
+                store.updatePhase = .readyToInstall(release: release, fileURL: fileURL)
+                NSWorkspace.shared.open(fileURL)
+            } catch is CancellationError {
+                store.updatePhase = .available(release)
+            } catch {
+                store.updatePhase = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    func cancelUpdateDownload() {
+        updateTask?.cancel()
+        updateTask = nil
+        if let avail = availableUpdate {
+            updatePhase = .available(avail)
+        } else {
+            updatePhase = .idle
+        }
+    }
+
+    func skipAvailableUpdate(_ release: GitHubReleaseInfo) {
+        updateState.skippedVersion = release.version.description
+        updateState.save(to: userDataDir)
+        updatePhase = .idle
+        AppUpdater.postStateChanged()
     }
 
     func triggerDeployFromStatus() {
