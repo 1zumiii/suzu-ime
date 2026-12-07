@@ -5,13 +5,51 @@ param(
   [Parameter(Mandatory = $true)][string]$StageDir,
   [string]$CoreDir = "",
   [string]$VcRedistDir = "",
+  # Rime config: release builds pass -RimeSuzuRepo; the script exports the rime-suzu commit pinned by
+  # android/trime/rime-suzu.ref (same as Android). -RimeConfigDir is for development only and needs
+  # -AllowUnpinnedRimeConfig. With neither, no Rime config is staged (CI, integration tests).
+  [string]$RimeSuzuRepo = "",
+  [string]$RimeSuzuRef = "",
   [string]$RimeConfigDir = "",
+  [switch]$AllowUnpinnedRimeConfig,
   [string]$DictPackDir = "",
   [string]$DictPackArchive = ""
 )
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+
+$rimeSource = ""
+$rimeExport = ""
+if ($RimeSuzuRepo) {
+  if ($RimeConfigDir) { throw "-RimeSuzuRepo and -RimeConfigDir are mutually exclusive" }
+  if (-not $RimeSuzuRef) {
+    $RimeSuzuRef = (Get-Content (Join-Path $repoRoot "android\trime\rime-suzu.ref") -Raw).Trim()
+  }
+  & git -C $RimeSuzuRepo cat-file -e "$RimeSuzuRef^{commit}" 2>$null
+  if ($LASTEXITCODE -ne 0) {
+    & git -C $RimeSuzuRepo fetch -q origin
+    & git -C $RimeSuzuRepo cat-file -e "$RimeSuzuRef^{commit}"
+    if ($LASTEXITCODE -ne 0) { throw "rime-suzu commit $RimeSuzuRef not found in $RimeSuzuRepo" }
+  }
+  $rev = (& git -C $RimeSuzuRepo rev-parse "$RimeSuzuRef^{commit}").Trim()
+  $rimeExport = Join-Path ([System.IO.Path]::GetTempPath()) ("suzu-rime-" + [guid]::NewGuid())
+  New-Item -ItemType Directory -Path $rimeExport | Out-Null
+  $tar = Join-Path $rimeExport "src.tar"
+  & git -C $RimeSuzuRepo archive -o $tar $rev
+  if ($LASTEXITCODE -ne 0) { throw "git archive $rev failed" }
+  & tar.exe -xf $tar -C $rimeExport
+  if ($LASTEXITCODE -ne 0) { throw "extracting rime-suzu $rev failed" }
+  Remove-Item -LiteralPath $tar
+  $RimeConfigDir = $rimeExport
+  $rimeSource = "rime-suzu $rev"
+} elseif ($RimeConfigDir) {
+  if (-not $AllowUnpinnedRimeConfig) {
+    throw "-RimeConfigDir is not pinned to a rime-suzu commit. Use -RimeSuzuRepo (pinned by android/trime/rime-suzu.ref), or add -AllowUnpinnedRimeConfig for a development build."
+  }
+  $rimeSource = "unpinned " + (Resolve-Path -LiteralPath $RimeConfigDir).Path
+  Write-Warning "Staging unpinned Rime config from $RimeConfigDir; do not release this build."
+}
 
 if (Test-Path $StageDir) {
   Remove-Item -Recurse -Force $StageDir
@@ -99,6 +137,13 @@ if ($RimeConfigDir) {
   }
   if ($DictPackDir -and (-not (Test-Path (Join-Path $DictPackDir "cn_dicts")) -or -not (Test-Path (Join-Path $DictPackDir "rime_ice.dict.yaml")))) {
     throw "Missing cn_dicts or rime_ice.dict.yaml in $DictPackDir"
+  }
+  # 0.1.20 shipped an old config without these keys, which disabled long-sentence AI ranking
+  $customText = Get-Content -LiteralPath (Join-Path $RimeConfigDir "rime_ice.custom.yaml") -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+  foreach ($key in @('translator/max_sentences', 'llm_rerank:', 'nc_min_chars', 'long_sentence_keep')) {
+    if (-not $customText -or -not $customText.Contains($key)) {
+      throw "rime_ice.custom.yaml from $rimeSource lacks '$key'; the Rime config is too old or not for the Suzu core"
+    }
   }
 
   $baseFiles = @(
@@ -204,7 +249,9 @@ if ($RimeConfigDir) {
       }
     }
   }
-  Write-Host "Staged full Rime schema, dictionaries, and Suzu Lua into $shareDir"
+  [IO.File]::WriteAllText((Join-Path $shareDir "rime_config.source"), "$rimeSource`n", [System.Text.UTF8Encoding]::new($false))
+  if ($rimeExport) { Remove-Item -LiteralPath $rimeExport -Recurse -Force }
+  Write-Host "Staged full Rime schema ($rimeSource), dictionaries, and Suzu Lua into $shareDir"
 }
 
 Set-Content -Path (Join-Path $shareDir "README.txt") -Encoding utf8 `

@@ -11,6 +11,8 @@
 
 ## 构建与核对
 
+下面的命令不打方案和词库，用于 CI 和集成测试。发布包另加 `-RimeSuzuRepo <rime-suzu 仓库>`：脚本从该仓库导出 `android/trime/rime-suzu.ref` 固定的提交（与安卓相同），核对其中有 Suzu 核心所需的配置项，并把来源写入 `share/rime_config.source`。`-RimeConfigDir` 只用于开发试验，须同时加 `-AllowUnpinnedRimeConfig`。
+
 ```powershell
 dotnet publish windows/SuzuSettings/SuzuSettings.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -o tmp/build-settings-x64
 powershell -NoProfile -ExecutionPolicy Bypass -File windows/Installer/stage_artifacts.ps1 `
