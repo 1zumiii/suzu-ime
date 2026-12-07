@@ -182,7 +182,10 @@ int run_core_test(const fs::path & root) {
         CHECK(api != nullptr);
         if (api) {
             CHECK(api->find_module("grammar") != nullptr);
+#if !defined(_WIN32)
+            // Windows 官方预编译的 rime.dll 静态注册了 lua 模块，find_module 查的是注册表（实际由 traits.modules 排除不加载）
             CHECK(api->find_module("lua") == nullptr);
+#endif
         }
     }
 
