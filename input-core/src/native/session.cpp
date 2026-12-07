@@ -17,6 +17,7 @@
 #include "logic/utf8.h"
 #include "native/rime_cxx.h"
 #include "pipeline/runner.h"
+#include "pipeline/stage.h"
 #include "rime/rime_backend.h"
 
 #include <rime_api.h>
@@ -92,11 +93,63 @@ private:
 struct Entry {
     Cand cand;
     int menu_index = -1;   // 在 Rime 菜单里的下标；Suzu 生成的候选为 -1
+    pipeline::Origin origin = pipeline::Origin::Rime;
+    std::string genuine;   // 派生候选（emoji、简繁）的原文字
 };
+
+constexpr const char * kToolFilter = "suzu_native_slot@filter:";
+constexpr const char * kToolTranslator = "suzu_native_slot@translator:";
+constexpr const char * kToolProcessor = "suzu_native_slot@processor:";
+
+bool starts_with(const std::string & s, const char * p, std::string & rest) {
+    const size_t n = std::char_traits<char>::length(p);
+    if (s.compare(0, n, p) != 0) return false;
+    rest = s.substr(n);
+    return true;
+}
+
+std::string compact(const std::string & in) {
+    std::string out;
+    out.reserve(in.size());
+    for (char c : in)
+        if (c != ' ') out.push_back(c);
+    return out;
+}
 
 }  // namespace
 
 struct NativeSession::Impl {
+    // 工具看到的会话（方案工具，core/addons）
+    struct Tools : pipeline::ToolHost {
+        Impl * s = nullptr;
+        mutable pipeline::Item hl_item;
+        logic::SessionHost & session() override { return *s->host; }
+        void commit_text(std::string_view text) override {
+            record_raw_commit(s->sid, std::string(text));
+            s->commit_out.append(text.data(), text.size());
+        }
+        void set_input(std::string_view input) override {
+            if (auto * a = api()) a->set_input(static_cast<RimeSessionId>(s->sid), std::string(input).c_str());
+        }
+        void clear_composition() override {
+            s->pending_prefix.clear();
+            if (auto * a = api()) a->clear_composition(static_cast<RimeSessionId>(s->sid));
+        }
+        void refresh() override { s->menu_id = reinterpret_cast<const void *>(1); }
+        const pipeline::Item * highlighted() const override {
+            if (s->hl >= s->list.size()) return nullptr;
+            const Entry & e = s->list[s->hl];
+            hl_item.cand = e.cand;
+            hl_item.origin = e.origin;
+            hl_item.genuine = e.genuine;
+            return &hl_item;
+        }
+        bool first_segment_has_tag(std::string_view tag) const override {
+            return native::first_segment_has_tag(s->sid, std::string(tag));
+        }
+        void send_key(int keycode, int mask) override { s->feed_key(keycode, mask); }
+    };
+
     uintptr_t sid = 0;
     std::unique_ptr<CommitAwareHost> host;
     std::unique_ptr<logic::RerankProcessor> proc;
@@ -109,12 +162,18 @@ struct NativeSession::Impl {
     // 本次 Menu 的流水线状态
     const void * menu_id = nullptr;
     MenuCursor cursor;
-    pipeline::Pipeline tools;     // 方案工具（ime-138 移植后接入），现在为空，候选原样通过
+    pipeline::Pipeline tools;     // 方案工具的过滤器与翻译器（core/addons），按方案里占位组件的顺序
+    std::vector<std::unique_ptr<pipeline::Processor>> tool_procs;
+    Tools tool_host;
     size_t tools_pos = 0;
     std::string input_raw, input_compact;
     std::deque<pipeline::Item> pending;   // 最近使用重排过的前段
     std::vector<Cand> pulled;             // AI 重排拉过的候选（下标即 Cand::src）
     std::vector<int> pulled_menu;         // 对应的 Rime 菜单下标
+    std::vector<std::pair<pipeline::Origin, std::string>> pulled_meta;   // 对应的来源与原文字
+    // 选了被工具改写过文字的 Rime 候选（例如中英间加空格）：照 Lua 的 ShadowCandidate，交给 Rime 选（照常学词），
+    // 上屏时把 Rime 的文字换成改写后的
+    std::vector<std::pair<std::string, std::string>> commit_fix;
     std::shared_ptr<logic::RerankFilter> filter;
     bool passthrough = false;             // 重排出错：其余候选原样输出
     bool exhausted = true;
@@ -174,6 +233,7 @@ struct NativeSession::Impl {
         pending.clear();
         pulled.clear();
         pulled_menu.clear();
+        pulled_meta.clear();
         filter.reset();
         passthrough = false;
         hl = 0;
@@ -185,10 +245,8 @@ struct NativeSession::Impl {
         }
         exhausted = false;
         input_raw = host->input();
-        input_compact.clear();
-        for (char c : input_raw)
-            if (c != ' ') input_compact.push_back(c);
-        tools.begin({input_raw, input_compact, 0}, cursor);
+        input_compact = compact(input_raw);
+        tools.begin({input_raw, input_compact, tools.config_gen()}, cursor);
 
         auto f = std::make_shared<logic::RerankFilter>(*host, global_state(), &inproc_backend());
         std::vector<Cand> head;
@@ -198,6 +256,7 @@ struct NativeSession::Impl {
                 if (!upstream(it)) return std::nullopt;
                 Cand c = it.cand;
                 pulled_menu.push_back(c.src);
+                pulled_meta.emplace_back(it.origin, std::move(it.genuine));
                 c.src = static_cast<int>(pulled.size());
                 pulled.push_back(c);
                 return c;
@@ -206,20 +265,24 @@ struct NativeSession::Impl {
         } catch (const std::exception &) {
             // 与 Lua 模式相同：重排出错时已拉的候选原样输出，其余候选不过滤
             passthrough = true;
-            for (size_t i = 0; i < pulled.size(); i++) list.push_back({pulled[i], pulled_menu[i]});
+            for (size_t i = 0; i < pulled.size(); i++) {
+                list.push_back({pulled[i], pulled_menu[i], pulled_meta[i].first, pulled_meta[i].second});
+                list.back().cand.src = pulled_menu[i];
+            }
             return;
         }
         const int k = static_cast<int>(pulled.size());
         for (auto & c : head) {
             if (c.src >= 0 && c.src < k) {
-                Entry e{pulled[static_cast<size_t>(c.src)], pulled_menu[static_cast<size_t>(c.src)]};
+                const size_t j = static_cast<size_t>(c.src);
+                Entry e{pulled[j], pulled_menu[j], pulled_meta[j].first, pulled_meta[j].second};
                 if (c.shadow) e.cand.comment = c.comment;
                 e.cand.src = e.menu_index;
                 list.push_back(std::move(e));
             } else {
                 Cand x = c;
                 x.src = -1;
-                list.push_back({std::move(x), -1});
+                list.push_back({std::move(x), -1, pipeline::Origin::Suzu, {}});
             }
         }
     }
@@ -242,7 +305,7 @@ struct NativeSession::Impl {
                 }
                 if (!keep) continue;
             }
-            list.push_back({std::move(c), it.cand.src});
+            list.push_back({std::move(c), it.cand.src, it.origin, std::move(it.genuine)});
         }
     }
 
@@ -301,6 +364,9 @@ struct NativeSession::Impl {
         if (proc) proc->on_select(q);
         auto * a = api();
         if (e.menu_index >= 0) {
+            if (auto t = menu_candidate_text(sid, static_cast<size_t>(e.menu_index)); t && *t != e.cand.text) {
+                commit_fix.emplace_back(*t, e.cand.text);
+            }
             const bool ok = a && a->select_candidate(static_cast<RimeSessionId>(sid), static_cast<size_t>(e.menu_index));
             menu_id = reinterpret_cast<const void *>(1);   // 强制下一次 after_rime 重跑
             return ok;
@@ -322,6 +388,130 @@ struct NativeSession::Impl {
         }
         menu_id = reinterpret_cast<const void *>(1);
         return true;
+    }
+
+    // ------------------------------------------------------------ 按键
+    // 现在上屏会得到的文字（Rime 的 get_commit_text）：高亮的是 Suzu 生成的候选时按它算
+    std::optional<std::string> current_commit_text() {
+        if (hl < list.size() && list[hl].menu_index < 0) {
+            const Cand & c = list[hl].cand;
+            const std::string in = host->input();
+            std::string t = pending_prefix + c.text;
+            if (c.end < in.size()) t += in.substr(c.end);
+            return t;
+        }
+        auto t = host->commit_text();
+        if (t && !pending_prefix.empty()) *t = pending_prefix + *t;
+        return t;
+    }
+
+    std::optional<bool> before_key(int keycode, int modifiers) {
+        logic::KeyInfo k;
+        k.repr = key_repr(keycode, modifiers);
+        k.release = (modifiers & kRelease) != 0;
+        k.ctrl = (modifiers & kControl) != 0;
+        k.alt = (modifiers & kAlt) != 0;
+        k.keycode = keycode;
+        logic::KeyResult r = logic::KeyResult::Noop;
+        try {
+            if (proc) r = proc->process_key(k);
+            if (r == logic::KeyResult::Noop && app) r = app->process_key(k);
+        } catch (const std::exception &) {
+            r = logic::KeyResult::Noop;
+        }
+        if (r == logic::KeyResult::Accepted) return true;
+        if (r == logic::KeyResult::Rejected) {
+            // Rime 的处理器返回 kRejected 后，引擎仍记上屏历史、发未处理按键通知（退格撤销学词靠它）
+            key_rejected(sid, keycode, modifiers);
+            return false;
+        }
+        if (!tool_procs.empty()) {
+            // 方案工具的处理器（原 select_character 等 lua_processor），在 Suzu 的处理器之后、Rime 之前
+            sync_rime_highlight();
+            const std::string in_raw = host->input();
+            const std::string in_compact = compact(in_raw);
+            if (!list.empty()) host->commit_override = current_commit_text();
+            pipeline::KeyEvent ke{keycode, modifiers};
+            pipeline::KeyResult tr = pipeline::KeyResult::Noop;
+            try {
+                for (auto & p : tool_procs) {
+                    tr = p->process(ke, {in_raw, in_compact, tools.config_gen()}, tool_host);
+                    if (tr != pipeline::KeyResult::Noop) break;
+                }
+            } catch (const std::exception &) {
+                tr = pipeline::KeyResult::Noop;
+            }
+            host->commit_override.reset();
+            if (tr == pipeline::KeyResult::Accepted) return true;
+            if (tr == pipeline::KeyResult::Rejected) {
+                key_rejected(sid, keycode, modifiers);
+                return false;
+            }
+        }
+        if (k.release || list.empty()) return std::nullopt;
+        if ((modifiers & (kControl | kAlt | kSuper)) == 0) {
+            const size_t ps = static_cast<size_t>(page_size);
+            const size_t page_start = (hl / ps) * ps;
+            // 选择键
+            if ((modifiers & kShift) == 0 && keycode > 0x20 && keycode < 0x7f) {
+                const char ch = static_cast<char>(keycode);
+                if (rime_takes(ch)) {
+                    sync_rime_highlight();
+                    return std::nullopt;
+                }
+                for (size_t i = 0; i < labels.size() && i < ps; i++) {
+                    if (labels[i].size() == 1 && labels[i][0] == ch) {
+                        ensure(page_start + i + 1);
+                        if (page_start + i >= list.size()) return std::nullopt;   // 与 Rime 的 selector 相同：超出本页候选时不处理
+                        return select_global(page_start + i);
+                    }
+                }
+            }
+            switch (keycode) {
+                case 0x20:     // space：选高亮的候选
+                    return select_global(hl);
+                case 0xff55:   // Page_Up
+                case 0x2d:     // minus（雾凇 key_binder：has_menu 时 Page_Up）
+                    highlight(hl <= ps ? 0 : hl - ps);
+                    return true;
+                case 0xff56:   // Page_Down
+                case 0x3d:     // equal
+                    highlight(hl + ps);
+                    return true;
+                case 0xff52:   // Up
+                    if (hl > 0) highlight(hl - 1);
+                    return true;
+                case 0xff54:   // Down
+                    highlight(hl + 1);
+                    return true;
+                default:
+                    break;
+            }
+        }
+        // 交给 Rime 之前，把 Rime 的高亮同步到 Suzu 当前高亮的候选
+        sync_rime_highlight();
+        return std::nullopt;
+    }
+
+    void after_rime() {
+        const void * id = menu_identity(sid);
+        if (id == menu_id) return;
+        try {
+            rebuild(id);
+        } catch (const std::exception &) {
+            list.clear();
+            exhausted = true;
+        }
+        if (!list.empty() && list[0].menu_index != 0) sync_rime_highlight();
+    }
+
+    // 工具送来的按键（Lua 的 engine:process_key）：走完整条按键流程
+    void feed_key(int keycode, int modifiers) {
+        auto r = before_key(keycode, modifiers);
+        if (!r) {
+            if (auto * a = api()) a->process_key(static_cast<RimeSessionId>(sid), keycode, modifiers);
+        }
+        after_rime();
     }
 };
 
@@ -371,6 +561,32 @@ std::unique_ptr<NativeSession> NativeSession::create(uintptr_t rime_id) {
         impl->app.reset();
         impl->recent_ok = false;
     }
+    // 方案工具：方案里 suzu_native_slot@filter:/translator:/processor: 占位组件按原顺序换成原生实现
+    impl->tool_host.s = impl.get();
+    {
+        std::string rest;
+        for (const auto & n : host.config().get_list("engine/filters")) {
+            if (!starts_with(n, kToolFilter, rest)) continue;
+            if (auto f = addons::make_filter(rest)) impl->tools.add_filter(std::move(f));
+        }
+        for (const auto & n : host.config().get_list("engine/translators")) {
+            if (!starts_with(n, kToolTranslator, rest)) continue;
+            if (auto t = addons::make_translator(rest)) impl->tools.add_translator(std::move(t));
+        }
+        for (const auto & n : host.config().get_list("engine/processors")) {
+            if (!starts_with(n, kToolProcessor, rest)) continue;
+            if (auto pr = addons::make_processor(rest)) impl->tool_procs.push_back(std::move(pr));
+        }
+        try {
+            impl->tools.reconfigure(impl->tool_host, 1);
+            for (auto & pr : impl->tool_procs) pr->configure(impl->tool_host);
+        } catch (const std::exception &) {
+            // 与 Lua 模式的 guarded 相同：工具初始化失败时不用工具，只用 Rime 的候选
+            impl->tools.clear_tools();
+            impl->tool_procs.clear();
+        }
+    }
+
     impl->page_size = host.config().get_int("menu/page_size").value_or(5);
     if (impl->page_size <= 0) impl->page_size = 5;
     impl->labels = host.config().get_list("menu/alternative_select_labels");
@@ -425,83 +641,12 @@ uintptr_t NativeSession::rime_id() const { return impl_->sid; }
 
 std::optional<bool> NativeSession::before_key(int keycode, int modifiers) {
     std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);
-    Impl & s = *impl_;
-    logic::KeyInfo k;
-    k.repr = key_repr(keycode, modifiers);
-    k.release = (modifiers & kRelease) != 0;
-    k.ctrl = (modifiers & kControl) != 0;
-    k.alt = (modifiers & kAlt) != 0;
-    k.keycode = keycode;
-    logic::KeyResult r = logic::KeyResult::Noop;
-    try {
-        if (s.proc) r = s.proc->process_key(k);
-        if (r == logic::KeyResult::Noop && s.app) r = s.app->process_key(k);
-    } catch (const std::exception &) {
-        r = logic::KeyResult::Noop;
-    }
-    if (r == logic::KeyResult::Accepted) return true;
-    if (r == logic::KeyResult::Rejected) {
-        // Rime 的处理器返回 kRejected 后，引擎仍记上屏历史、发未处理按键通知（退格撤销学词靠它）
-        key_rejected(s.sid, keycode, modifiers);
-        return false;
-    }
-    if (k.release || s.list.empty()) return std::nullopt;
-    if ((modifiers & (kControl | kAlt | kSuper)) == 0) {
-        const size_t ps = static_cast<size_t>(s.page_size);
-        const size_t page_start = (s.hl / ps) * ps;
-        // 选择键
-        if ((modifiers & kShift) == 0 && keycode > 0x20 && keycode < 0x7f) {
-            const char ch = static_cast<char>(keycode);
-            if (s.rime_takes(ch)) {
-                s.sync_rime_highlight();
-                return std::nullopt;
-            }
-            for (size_t i = 0; i < s.labels.size() && i < ps; i++) {
-                if (s.labels[i].size() == 1 && s.labels[i][0] == ch) {
-                    s.ensure(page_start + i + 1);
-                    if (page_start + i >= s.list.size()) return std::nullopt;   // 与 Rime 的 selector 相同：超出本页候选时不处理
-                    return s.select_global(page_start + i);
-                }
-            }
-        }
-        switch (keycode) {
-            case 0x20:     // space：选高亮的候选
-                return s.select_global(s.hl);
-            case 0xff55:   // Page_Up
-            case 0x2d:     // minus（雾凇 key_binder：has_menu 时 Page_Up）
-                s.highlight(s.hl <= ps ? 0 : s.hl - ps);
-                return true;
-            case 0xff56:   // Page_Down
-            case 0x3d:     // equal
-                s.highlight(s.hl + ps);
-                return true;
-            case 0xff52:   // Up
-                if (s.hl > 0) s.highlight(s.hl - 1);
-                return true;
-            case 0xff54:   // Down
-                s.highlight(s.hl + 1);
-                return true;
-            default:
-                break;
-        }
-    }
-    // 交给 Rime 之前，把 Rime 的高亮同步到 Suzu 当前高亮的候选
-    s.sync_rime_highlight();
-    return std::nullopt;
+    return impl_->before_key(keycode, modifiers);
 }
 
 void NativeSession::after_rime() {
     std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);
-    Impl & s = *impl_;
-    const void * id = menu_identity(s.sid);
-    if (id == s.menu_id) return;
-    try {
-        s.rebuild(id);
-    } catch (const std::exception &) {
-        s.list.clear();
-        s.exhausted = true;
-    }
-    if (!s.list.empty() && s.list[0].menu_index != 0) s.sync_rime_highlight();
+    impl_->after_rime();
 }
 
 bool NativeSession::select_on_page(size_t index) {
@@ -554,12 +699,21 @@ void NativeSession::fill_snapshot(SnapshotData & d) {
         d.commit_text = s.pending_prefix + *d.commit_text;
         s.pending_prefix.clear();
     }
+    if (d.commit_text && !s.commit_fix.empty()) {
+        std::string & t = *d.commit_text;
+        for (auto it = s.commit_fix.rbegin(); it != s.commit_fix.rend(); ++it) {
+            const size_t pos = t.rfind(it->first);
+            if (pos != std::string::npos) t.replace(pos, it->first.size(), it->second);
+        }
+        s.commit_fix.clear();
+    }
     if (!s.commit_out.empty()) {
         d.commit_text = s.commit_out + d.commit_text.value_or("");
         s.commit_out.clear();
     }
     if (!d.composing) {
         s.pending_prefix.clear();
+        s.commit_fix.clear();
         d.candidates.clear();
         d.highlighted = -1;
         d.page_no = 0;

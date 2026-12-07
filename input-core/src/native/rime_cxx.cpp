@@ -164,7 +164,9 @@ public:
             rime::an<rime::ReverseDb> db;
             try {
                 auto & dep = rime::Service::instance().deployer();
-                const std::string file = "build/" + dict + ".reverse.bin";
+                // 带路径或扩展名的是数据文件本身（例如农历的 lua/lunar.db），否则是部署出的反查库
+                const bool raw = dict.find('/') != std::string::npos || dict.find('.') != std::string::npos;
+                const std::string file = raw ? dict : "build/" + dict + ".reverse.bin";
                 rime::path p = dep.user_data_dir / file;
                 if (!std::filesystem::exists(p) && std::filesystem::exists(dep.shared_data_dir / file)) {
                     p = dep.shared_data_dir / file;
@@ -315,6 +317,26 @@ void key_rejected(RimeSid sid, int keycode, int mask) {
     const rime::KeyEvent key(keycode, mask);
     c->commit_history().Push(key);
     c->unhandled_key_notifier()(c, key);
+}
+
+void record_raw_commit(RimeSid sid, const std::string & text) {
+    if (auto * c = context_of(sid)) c->commit_history().Push(rime::CommitRecord{"raw", text});
+}
+
+bool first_segment_has_tag(RimeSid sid, const std::string & tag) {
+    auto * c = context_of(sid);
+    if (!c || c->composition().empty()) return false;
+    return c->composition().front().HasTag(tag);
+}
+
+std::optional<std::string> menu_candidate_text(RimeSid sid, size_t index) {
+    auto * c = context_of(sid);
+    if (!c || c->composition().empty()) return std::nullopt;
+    const auto & menu = c->composition().back().menu;
+    if (!menu || menu->Prepare(index + 1) <= index) return std::nullopt;
+    auto cand = menu->GetCandidateAt(index);
+    if (!cand) return std::nullopt;
+    return cand->text();
 }
 
 const void * menu_identity(RimeSid sid) {

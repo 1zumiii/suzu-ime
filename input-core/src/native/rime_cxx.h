@@ -59,6 +59,15 @@ std::string key_repr(int keycode, int mask);
 // Memory 靠这个通知在上屏后紧接着退格时撤销刚学的词
 void key_rejected(RimeSid sid, int keycode, int mask);
 
+// 工具直接上屏（Lua 的 engine:commit_text）：与 librime 的 Engine::CommitText 相同，记一条 raw 上屏记录
+void record_raw_commit(RimeSid sid, const std::string & text);
+
+// 组合第一段是否带这个标签
+bool first_segment_has_tag(RimeSid sid, const std::string & tag);
+
+// 当前段落菜单里第 index 个候选的文字（选词前对照工具有没有改写它）；取不到时为空
+std::optional<std::string> menu_candidate_text(RimeSid sid, size_t index);
+
 // 当前 Menu 的标识：Rime 每次重新翻译都会新建 Menu，标识变了才需要重跑 Suzu 的流水线。没有菜单时为 nullptr
 const void * menu_identity(RimeSid sid);
 
