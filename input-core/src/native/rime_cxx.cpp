@@ -12,6 +12,7 @@
 #include <rime/config.h>
 #include <rime/context.h>
 #include <rime/deployer.h>
+#include <rime/dict/dictionary.h>
 #include <rime/dict/reverse_lookup_dictionary.h>
 #include <rime/component.h>
 #include <rime/engine.h>
@@ -224,6 +225,41 @@ public:
         }
         return out;
     }
+    std::vector<std::string> dict_lookup_texts(const std::string & schema,
+                                               const std::string & code,
+                                               int limit) override {
+        std::vector<std::string> out;
+        if (schema.empty() || code.empty() || limit <= 0) return out;
+        auto it = dicts_.find(schema);
+        if (it == dicts_.end()) {
+            rime::an<rime::Dictionary> d;
+            try {
+                if (auto * comp = rime::Dictionary::Require("dictionary")) {
+                    rime::Schema sc(schema);
+                    rime::Ticket ticket(&sc, "translator");
+                    d.reset(comp->Create(ticket));
+                    if (d && !d->Load()) d.reset();
+                }
+            } catch (...) {
+                d.reset();
+            }
+            it = dicts_.emplace(schema, std::move(d)).first;
+        }
+        if (!it->second) return out;
+        try {
+            rime::DictEntryIterator iter;
+            if (it->second->LookupWords(&iter, code, /*predictive=*/true, static_cast<size_t>(limit)) > 0) {
+                while (!iter.exhausted()) {
+                    if (auto entry = iter.Peek()) {
+                        out.push_back(entry->text);
+                    }
+                    iter.Next();
+                }
+            }
+        } catch (...) {
+        }
+        return out;
+    }
 
 private:
     RimeSid sid_;
@@ -232,6 +268,7 @@ private:
     rime::Engine * translator_engine_ = nullptr;
     bool translator_tried_ = false;
     std::map<std::string, rime::an<rime::ReverseDb>> reverse_;
+    std::map<std::string, rime::an<rime::Dictionary>> dicts_;
 };
 
 }  // namespace
@@ -393,108 +430,49 @@ SuzuCommit take_suzu_candidate(RimeSid sid, const logic::Cand & cand) {
     return r;
 }
 
-// ---------------------------------------------------------------- 过渡期的 Rime 组件
+// ---------------------------------------------------------------- 辅码选词后处理（原 search.lua select_notifier）
+void handle_search_select(RimeSid sid, const std::string & search_key) {
+    if (search_key.empty()) return;
+    auto * c = context_of(sid);
+    if (!c) return;
+    const std::string input = c->input();
+    const size_t pos = input.find(search_key);
+    if (pos == std::string::npos || pos == 0) return;
+
+    const std::string no_search = input.substr(0, pos);
+    const std::string preedit = c->GetPreedit().text;
+    const size_t epos = preedit.find(search_key);
+
+    bool has_remaining_code = false;
+    if (epos != std::string::npos) {
+        const std::string edit = preedit.substr(0, epos);
+        for (unsigned char ch : edit) {
+            if ((ch >= 'a' && ch <= 'z') || ch == ';') {
+                has_remaining_code = true;
+                break;
+            }
+        }
+    }
+    if (has_remaining_code) {
+        c->set_input(no_search + search_key);
+    } else {
+        c->set_input(no_search);
+        c->Commit();
+    }
+}
+
+// ---------------------------------------------------------------- 过渡期的 Rime 占位组件
 namespace {
-
-std::mutex g_hooks_mu;
-std::map<const rime::Context *, std::shared_ptr<RecentHook>> & hooks() {
-    static std::map<const rime::Context *, std::shared_ptr<RecentHook>> m;
-    return m;
-}
-
-std::shared_ptr<RecentHook> hook_for(const rime::Context * c) {
-    std::lock_guard<std::mutex> lk(g_hooks_mu);
-    auto it = hooks().find(c);
-    return it == hooks().end() ? nullptr : it->second;
-}
-
-// 与 recent_boost_filter.lua 相同：先拉前 scan 个候选，交给业务层排序，再接着输出其余候选
-class RecentTranslation : public rime::Translation {
-public:
-    RecentTranslation(rime::an<rime::Translation> inner, std::shared_ptr<RecentHook> hook, std::string input)
-        : inner_(std::move(inner)), hook_(std::move(hook)), input_(std::move(input)) {
-        set_exhausted(inner_->exhausted());
-    }
-    bool Next() override {
-        if (exhausted()) return false;
-        prime();
-        if (pos_ < buf_.size()) ++pos_;
-        else inner_->Next();
-        set_exhausted(pos_ >= buf_.size() && inner_->exhausted());
-        return true;
-    }
-    rime::an<rime::Candidate> Peek() override {
-        if (exhausted()) return nullptr;
-        prime();
-        return pos_ < buf_.size() ? buf_[pos_] : inner_->Peek();
-    }
-
-private:
-    void prime() {
-        if (primed_) return;
-        primed_ = true;
-        const int scan = hook_->scan ? hook_->scan() : 40;
-        while (static_cast<int>(buf_.size()) < scan && !inner_->exhausted()) {
-            auto c = inner_->Peek();
-            if (!c) break;
-            buf_.push_back(c);
-            inner_->Next();
-        }
-        std::vector<logic::Cand> fields;
-        fields.reserve(buf_.size());
-        for (auto & c : buf_) {
-            logic::Cand f;
-            f.text = c->text();
-            f.type = c->type();
-            fields.push_back(std::move(f));
-        }
-        std::optional<std::vector<int>> order;
-        try {
-            if (hook_->filter) order = hook_->filter(input_, fields);
-        } catch (...) {
-            order.reset();
-        }
-        if (order) {
-            std::vector<rime::an<rime::Candidate>> out;
-            out.reserve(order->size());
-            for (int i : *order)
-                if (i >= 0 && static_cast<size_t>(i) < buf_.size()) out.push_back(buf_[static_cast<size_t>(i)]);
-            buf_ = std::move(out);
-        }
-        set_exhausted(buf_.empty() && inner_->exhausted());
-    }
-
-    rime::an<rime::Translation> inner_;
-    std::shared_ptr<RecentHook> hook_;
-    std::string input_;
-    std::vector<rime::an<rime::Candidate>> buf_;
-    size_t pos_ = 0;
-    bool primed_ = false;
-};
 
 class SlotFilter : public rime::Filter {
 public:
     explicit SlotFilter(const rime::Ticket & t) : rime::Filter(t) {}
     rime::an<rime::Translation> Apply(rime::an<rime::Translation> translation, rime::CandidateList *) override {
-        if (name_space_ != "recent" || !engine_ || !translation) return translation;
-        auto hook = hook_for(engine_->context());
-        const std::string input = engine_->context()->input();
-        if (!hook || !hook->eligible || !hook->eligible(input)) return translation;
-        return rime::New<RecentTranslation>(translation, hook, input);
+        return translation;
     }
 };
 
 }  // namespace
-
-void set_recent_hook(RimeSid sid, std::shared_ptr<RecentHook> hook) {
-    auto * c = context_of(sid);
-    if (!c) return;
-    std::lock_guard<std::mutex> lk(g_hooks_mu);
-    if (hook) hooks()[c] = std::move(hook);
-    else hooks().erase(c);
-}
-
-void clear_recent_hook(RimeSid sid) { set_recent_hook(sid, nullptr); }
 
 void register_components() {
     static bool done = false;

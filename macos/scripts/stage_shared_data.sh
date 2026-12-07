@@ -60,15 +60,15 @@ if [[ -f "$RIME_CONFIG_DIR/rime_ice.custom.yaml" ]]; then
   cp -p "$RIME_CONFIG_DIR/rime_ice.custom.yaml" "$STAGE_TMP/suzu_rime_ice.yaml"
 fi
 
-# 原生候选流水线（ime-137，环境变量 SUZU_NATIVE_PIPELINE=1）：Suzu 的 4 个 Lua 组件与已原生移植的方案工具换成占位组件
+# 原生候选流水线（ime-137，环境变量 SUZU_NATIVE_PIPELINE=1）：Suzu 的 4 个 Lua 组件与全部方案工具换成占位组件
 # suzu_native_slot@*，列表下标不变，其余按下标打的补丁照常生效。input-core 看到占位组件就走原生流水线，
-# 按占位组件的顺序建工具链（core/addons）。还没移植的（search、ab_question_translator 等）仍走 Lua
+# 按占位组件的顺序建工具链（core/addons）。force_gc 仅给 librime-lua 做 GC，原生无需运行。
 NATIVE_TOOLS=(
   filter:corrector filter:autocap_filter filter:v_filter filter:pin_cand_filter filter:cn_en_spacer
   filter:model_badge_filter filter:long_word_filter filter:reduce_english_filter filter:emoji_defer_filter
-  filter:cold_word_drop.filter
+  filter:cold_word_drop.filter filter:search@radical_pinyin
   translator:date_translator translator:lunar translator:uuid translator:unicode translator:number_translator
-  translator:calc_translator
+  translator:calc_translator translator:ab_question_translator translator:force_gc
   processor:select_character processor:cold_word_drop.processor processor:digit_sep_cn
 )
 if [[ "${SUZU_NATIVE_PIPELINE:-0}" == "1" && -f "$STAGE_TMP/suzu_rime_ice.yaml" ]]; then

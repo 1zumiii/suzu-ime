@@ -85,6 +85,11 @@ public:
     std::vector<Cand> query(const std::string & input, logic::QuerySegment seg, int max_scan, bool & ok) override {
         return in_->query(input, seg, max_scan, ok);
     }
+    std::vector<std::string> dict_lookup_texts(const std::string & schema,
+                                               const std::string & code,
+                                               int limit) override {
+        return in_->dict_lookup_texts(schema, code, limit);
+    }
 
 private:
     std::unique_ptr<logic::SessionHost> in_;
@@ -143,6 +148,11 @@ struct NativeSession::Impl {
         std::vector<Cand> query(const std::string & input, logic::QuerySegment seg, int max_scan, bool & ok) override {
             return in().query(input, seg, max_scan, ok);
         }
+        std::vector<std::string> dict_lookup_texts(const std::string & schema,
+                                                   const std::string & code,
+                                                   int limit) override {
+            return in().dict_lookup_texts(schema, code, limit);
+        }
     };
 
     // 工具看到的会话（方案工具，core/addons）
@@ -176,12 +186,76 @@ struct NativeSession::Impl {
         void send_key(int keycode, int mask) override { s->feed_key(keycode, mask); }
     };
 
+    // 原生流水线里的“最近使用”过滤器（原 recent_boost_filter）：
+    // 按 suzu_native_slot@recent 在 engine/filters 里的位置插入（位于 pin/long_word 等工具之前），
+    // 为 AI 重排留下置顶/长词前的名次提示，并重排前 scan 个候选。
+    class RecentFilter final : public pipeline::Filter {
+    public:
+        explicit RecentFilter(Impl * s) : s_(s) {}
+        const char * name() const override { return "recent"; }
+        void configure(pipeline::ToolHost &) override { s_->refresh_recent_config(); }
+        bool active(const pipeline::InputView & in) override {
+            return s_->recent_ok && plain_pinyin(std::string(in.input));
+        }
+        void reset(const pipeline::InputView & in) override {
+            s_->refresh_recent_config();
+            input_.assign(in.input.data(), in.input.size());
+            scan_ = std::max(1, s_->rw.config().scan);
+            buf_.clear();
+            flushed_ = false;
+        }
+        void push(pipeline::Item && it, pipeline::Sink & out) override {
+            if (flushed_) {
+                out.push(std::move(it));
+                return;
+            }
+            buf_.push_back(std::move(it));
+            if (static_cast<int>(buf_.size()) >= scan_) emit_buf(out);
+        }
+        void flush(pipeline::Sink & out) override {
+            if (!flushed_) emit_buf(out);
+        }
+        int cap() const override { return std::max(1, s_->rw.config().scan); }
+
+    private:
+        void emit_buf(pipeline::Sink & out) {
+            flushed_ = true;
+            if (buf_.empty()) return;
+            std::vector<Cand> fields;
+            fields.reserve(buf_.size());
+            for (const auto & it : buf_) {
+                Cand f;
+                f.text = it.cand.text;
+                f.type = it.cand.type;
+                fields.push_back(std::move(f));
+            }
+            auto order = s_->recent_filter(input_, fields);
+            if (order) {
+                for (int idx : *order) {
+                    if (idx >= 0 && static_cast<size_t>(idx) < buf_.size()) {
+                        out.push(std::move(buf_[static_cast<size_t>(idx)]));
+                    }
+                }
+            } else {
+                for (auto & it : buf_) out.push(std::move(it));
+            }
+            buf_.clear();
+        }
+
+        Impl * s_ = nullptr;
+        std::string input_;
+        int scan_ = 40;
+        std::vector<pipeline::Item> buf_;
+        bool flushed_ = false;
+    };
+
     uintptr_t sid = 0;
     std::unique_ptr<CommitAwareHost> host;
     std::unique_ptr<logic::RerankProcessor> proc;
     std::unique_ptr<logic::AppContext> app;
     logic::RecentWords rw;
     bool recent_ok = false;
+    std::string search_key;   // 启用原生 search 辅码过滤时的引导符（默认 `），用于选词后截断/上屏
     uint64_t overrides_ver = 0;
     std::shared_ptr<void> conns;
 
@@ -569,7 +643,6 @@ NativeSession::NativeSession(std::unique_ptr<Impl> impl) : impl_(std::move(impl)
 NativeSession::~NativeSession() {
     if (!impl_) return;
     std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);
-    clear_recent_hook(impl_->sid);
     impl_->conns.reset();
     try {
         if (impl_->proc) impl_->proc->fini();
@@ -610,14 +683,24 @@ std::unique_ptr<NativeSession> NativeSession::create(uintptr_t rime_id) {
         impl->app.reset();
         impl->recent_ok = false;
     }
-    // 方案工具：方案里 suzu_native_slot@filter:/translator:/processor: 占位组件按原顺序换成原生实现
+    // 方案工具：方案里 suzu_native_slot@recent 与 suzu_native_slot@filter:/translator:/processor: 占位组件按原顺序换成原生实现
     impl->tool_host.s = impl.get();
     impl->tool_session.s = impl.get();
     {
         std::string rest;
+        bool has_search = false;
         for (const auto & n : host.config().get_list("engine/filters")) {
+            if (n == "suzu_native_slot@recent") {
+                if (impl->recent_ok) impl->tools.add_filter(std::make_unique<Impl::RecentFilter>(impl.get()));
+                continue;
+            }
             if (!starts_with(n, kToolFilter, rest)) continue;
+            if (rest == "search" || rest.rfind("search@", 0) == 0) has_search = true;
             if (auto f = addons::make_filter(rest)) impl->tools.add_filter(std::move(f));
+        }
+        if (has_search) {
+            impl->search_key = host.config().get_string("key_binder/search")
+                                   .value_or(host.config().get_string("search/key").value_or("`"));
         }
         for (const auto & n : host.config().get_list("engine/translators")) {
             if (!starts_with(n, kToolTranslator, rest)) continue;
@@ -658,6 +741,15 @@ std::unique_ptr<NativeSession> NativeSession::create(uintptr_t rime_id) {
         } catch (const std::exception &) {
         }
     };
+    n.select = [p]() {
+        std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);
+        if (!p->search_key.empty()) {
+            try {
+                handle_search_select(p->sid, p->search_key);
+            } catch (const std::exception &) {
+            }
+        }
+    };
     n.commit = [p]() {
         std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);
         try {
@@ -666,17 +758,6 @@ std::unique_ptr<NativeSession> NativeSession::create(uintptr_t rime_id) {
         }
     };
     impl->conns = connect(rime_id, n);
-    if (impl->recent_ok) {
-        auto h = std::make_shared<RecentHook>();
-        h->eligible = [](const std::string & input) { return plain_pinyin(input); };
-        h->scan = [p]() {
-            std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);
-            p->refresh_recent_config();
-            return p->rw.config().scan;
-        };
-        h->filter = [p](const std::string & input, const std::vector<Cand> & fields) { return p->recent_filter(input, fields); };
-        set_recent_hook(rime_id, h);
-    }
     return std::unique_ptr<NativeSession>(new NativeSession(std::move(impl)));
 }
 

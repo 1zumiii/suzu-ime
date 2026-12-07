@@ -1,4 +1,5 @@
 // 工具注册表：按名字创建。每移植一个工具，在这里加一行。
+#include "addons/ab_question_translator.h"
 #include "addons/addon_util.h"
 #include "addons/autocap_filter.h"
 #include "addons/calc_translator.h"
@@ -14,6 +15,7 @@
 #include "addons/number_translator.h"
 #include "addons/pin_cand_filter.h"
 #include "addons/reduce_english_filter.h"
+#include "addons/search_filter.h"
 #include "addons/select_character.h"
 #include "addons/unicode_translator.h"
 #include "addons/uuid_translator.h"
@@ -34,6 +36,7 @@ std::unique_ptr<pipeline::Filter> make_filter(std::string_view name) {
     if (base == "emoji_defer_filter") return make_emoji_defer_filter();
     if (base == "long_word_filter") return make_long_word_filter(ns.empty() ? "long_word_filter" : ns);
     if (base == "reduce_english_filter") return make_reduce_english_filter(ns.empty() ? "reduce_english_filter" : ns);
+    if (base == "search") return make_search_filter(ns);
     return nullptr;
 }
 
@@ -45,6 +48,7 @@ std::unique_ptr<pipeline::Translator> make_translator(std::string_view name) {
     if (base == "unicode") return make_unicode_translator();
     if (base == "number_translator") return make_number_translator();
     if (base == "calc_translator") return make_calc_translator();
+    if (base == "ab_question_translator") return make_ab_question_translator();
     return nullptr;
 }
 

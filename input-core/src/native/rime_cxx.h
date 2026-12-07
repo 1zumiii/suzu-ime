@@ -71,20 +71,10 @@ std::optional<std::string> menu_candidate_text(RimeSid sid, size_t index);
 // 当前 Menu 的标识：Rime 每次重新翻译都会新建 Menu，标识变了才需要重跑 Suzu 的流水线。没有菜单时为 nullptr
 const void * menu_identity(RimeSid sid);
 
-// 过渡期的原生 Rime 过滤器 suzu_native_slot@recent：占住原来 lua_filter@*recent_boost_filter 在过滤链中间的位置，
-// 在那里跑“最近使用”（它留给 AI 重排的原名次是长词优先、置顶等过滤器之前的名次，位置不能挪）。
-// 雾凇工具移植进 Suzu 流水线以后，它跟着搬进流水线，排在工具之前，这个 Rime 组件就删掉。
-struct RecentHook {
-    std::function<bool(const std::string & input)> eligible;   // 输入是普通拼音且组件可用
-    std::function<int()> scan;                                  // 重排前段的长度（读配置）
-    // 返回输出顺序（0 起）；不重排时返回空
-    std::function<std::optional<std::vector<int>>(const std::string & input, const std::vector<logic::Cand> & fields)>
-        filter;
-};
-void set_recent_hook(RimeSid sid, std::shared_ptr<RecentHook> hook);   // hook 为空表示撤掉
-void clear_recent_hook(RimeSid sid);
+// 辅码选词后处理（原 search.lua 的 select_notifier）：输入含 search_key 时，若前面仍有未转换拼音则保留引导符，否则直接上屏
+void handle_search_select(RimeSid sid, const std::string & search_key);
 
-// 注册上面的 Rime 组件。必须在创建任何 Rime 会话之前调用（rime_core_init）
+// 注册过渡期的原生 Rime 占位组件（suzu_native_slot）。必须在创建任何 Rime 会话之前调用（rime_core_init）
 void register_components();
 
 // 最近一条上屏记录
