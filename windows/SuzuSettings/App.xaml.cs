@@ -84,7 +84,7 @@ public partial class App : Application
             new NavSection(
                 "features",
                 "输入功能",
-                "开关输入时的辅助功能。改动自动保存，几秒后生效。",
+                "管理输入辅助功能，设置自动保存。",
                 new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: true, excludeGroup: ShortcutsGroup)),
             new NavSection(
                 "shortcuts",
@@ -106,13 +106,13 @@ public partial class App : Application
                 new ModelsViewModel(service, shell, shell, pickers, shell, downloader)),
             new NavSection(
                 "migration",
-                "迁移",
-                "从小狼毫导入用户词库。小狼毫的文件不会被改动。",
+                "数据迁移",
+                "从小狼毫导入用户词库，保留原有输入习惯。",
                 new MigrationViewModel(service, shell, shell, pickers)),
             new NavSection(
                 "status",
                 "状态与诊断",
-                "查看服务、数据和部署状态。",
+                "查看运行状态、管理更新及维护数据。",
                 new StatusViewModel(service, shell, shell, shell, launcher, updater)
                 {
                     UpdateStateChanged = shell.RefreshUpdateBadge,

@@ -2,9 +2,9 @@
     x:Class="SuzuSettings.Pages.StatusPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <!-- 对齐 Mac 端“状态与诊断”：运行环境 + 快捷操作。实例 ID 等内部信息只进日志。 -->
+    <!-- 对齐 Mac 端“状态与诊断”：运行状态 + 版本与更新 + 维护工具。正常的内部状态（实例 ID、能否保存）不展示，只读会话看标题栏标记。 -->
     <StackPanel Spacing="10">
-        <TextBlock Text="运行环境" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,0" AutomationProperties.HeadingLevel="Level2" />
+        <TextBlock Text="运行状态" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,0" AutomationProperties.HeadingLevel="Level2" />
         <Border Style="{StaticResource SettingsCardStyle}">
             <Grid RowSpacing="10" ColumnSpacing="16">
                 <Grid.ColumnDefinitions>
@@ -16,18 +16,15 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <TextBlock Grid.Row="0" Text="输入引擎" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <TextBlock Grid.Row="0" Grid.Column="1" Text="{x:Bind ViewModel.CoreText, Mode=OneWay}" />
-                <TextBlock Grid.Row="1" Text="部署" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock Grid.Row="1" Text="部署状态" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <TextBlock Grid.Row="1" Grid.Column="1" Text="{x:Bind ViewModel.DeployText, Mode=OneWay}" />
                 <TextBlock Grid.Row="2" Text="AI 排序" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <TextBlock Grid.Row="2" Grid.Column="1" Text="{x:Bind ViewModel.AiText, Mode=OneWay}" />
-                <TextBlock Grid.Row="3" Text="保存设置" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <TextBlock Grid.Row="3" Grid.Column="1" Text="{x:Bind ViewModel.RoleText, Mode=OneWay}" />
-                <TextBlock Grid.Row="4" Text="数据目录" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <TextBlock Grid.Row="4" Grid.Column="1" Text="{x:Bind ViewModel.DirsText, Mode=OneWay}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                <TextBlock Grid.Row="3" Text="数据目录" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock Grid.Row="3" Grid.Column="1" Text="{x:Bind ViewModel.DirsText, Mode=OneWay}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
             </Grid>
         </Border>
 
@@ -51,7 +48,11 @@
                         Grid.Column="2"
                         Content="检查更新"
                         IsEnabled="{x:Bind ViewModel.CanUpdate}"
-                        Command="{x:Bind ViewModel.CheckUpdateCommand}" />
+                        Command="{x:Bind ViewModel.CheckUpdateCommand}">
+                        <ToolTipService.ToolTip>
+                            <ToolTip Content="{x:Bind ViewModel.CheckUpdateTip, Mode=OneWay}" />
+                        </ToolTipService.ToolTip>
+                    </Button>
                 </Grid>
                 <StackPanel
                     Orientation="Horizontal"
@@ -77,7 +78,7 @@
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="自动检查更新" Style="{StaticResource CardTitleStyle}" />
                         <TextBlock
-                            Text="每天最多查一次 GitHub Release，有新版本时在这里和左侧导航标出；系统通知每 3 天最多一次。只在你点“下载并安装”时才下载。"
+                            Text="自动检查新版本，每 3 天最多提醒一次，更新需手动确认。"
                             Style="{StaticResource CardDescriptionStyle}" />
                     </StackPanel>
                     <ToggleSwitch
@@ -92,7 +93,7 @@
             </StackPanel>
         </Border>
 
-        <TextBlock Text="快捷操作" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" />
+        <TextBlock Text="维护工具" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" />
         <Border Style="{StaticResource SettingsCardStyle}">
             <StackPanel Orientation="Horizontal" Spacing="8">
                 <Button Content="重新部署" Command="{x:Bind ViewModel.DeployCommand}" />

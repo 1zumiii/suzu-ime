@@ -101,7 +101,12 @@ public sealed partial class ModelsViewModel : PageViewModelBase
         _downloader = downloader;
     }
 
-    public ObservableCollection<ModelItemViewModel> Items { get; } = new();
+    /// <summary>
+    /// 模型卡片。每次刷新换一个新列表，不在原列表上 Clear 再重建：
+    /// 切页后旧页面的 ItemsRepeater 还挂在原列表上，原地清空偶尔会让 XAML 抛 E_FAIL，接着整个设置程序崩溃。
+    /// </summary>
+    [ObservableProperty]
+    private ObservableCollection<ModelItemViewModel> _items = new();
 
     [ObservableProperty]
     private bool _isCatalogUnavailable;
@@ -182,19 +187,20 @@ public sealed partial class ModelsViewModel : PageViewModelBase
             existingById[existing.Item.Id] = existing;
         }
 
-        Items.Clear();
+        var next = new ObservableCollection<ModelItemViewModel>();
         foreach (ModelCatalogItem item in items)
         {
             // 下载进行中切回页面时保留原卡片，进度条不丢。
             if (existingById.TryGetValue(item.Id, out ModelItemViewModel? prev) && prev.IsDownloading)
             {
-                Items.Add(prev);
+                next.Add(prev);
             }
             else
             {
-                Items.Add(new ModelItemViewModel(item, this));
+                next.Add(new ModelItemViewModel(item, this));
             }
         }
+        Items = next;
     }
 
     internal Task DownloadAndInstallAsync(ModelItemViewModel card) =>

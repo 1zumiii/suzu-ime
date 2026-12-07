@@ -205,7 +205,7 @@ public class MigrationViewModelTests
 
         await vm.PreviewCommand.ExecuteAsync(null);
 
-        Assert.Equal("请先选择文件夹", _feedback.Last.Title);
+        Assert.Equal("请先选择目录", _feedback.Last.Title);
         Assert.Equal(0, _busy.Begun);
     }
 
@@ -295,6 +295,23 @@ public class DynamicSettingsViewModelTests
         Assert.Equal(4, count.Number);
         Assert.False(count.HasGroupHeader);
         Assert.Equal("高级", vm.Fields[2].GroupHeader);
+    }
+
+    [Fact]
+    public async Task Reactivate_swaps_in_a_new_field_list_and_leaves_the_old_one_untouched()
+    {
+        SeedFields();
+        DynamicSettingsViewModel vm = Create(safeOnly: true);
+        await vm.ActivateAsync(CancellationToken.None);
+        var old = vm.Fields;
+        int oldChanges = 0;
+        old.CollectionChanged += (_, _) => oldChanges++;
+
+        await vm.ActivateAsync(CancellationToken.None);
+
+        Assert.NotSame(old, vm.Fields);
+        Assert.Equal(3, vm.Fields.Count);
+        Assert.Equal(0, oldChanges);
     }
 
     [Fact]
@@ -634,6 +651,28 @@ public class ModelsViewModelTests
     private readonly FakeModelDownloadService _downloader = new();
 
     private ModelsViewModel Create() => new(_service, _feedback, _busy, _pickers, _status, _downloader);
+
+    // 切页时旧页面的 ItemsRepeater 还挂在旧列表上，原地 Clear 曾让设置程序崩溃。重新加载必须换新列表，旧列表不动。
+    [Fact]
+    public async Task Reload_swaps_in_a_new_list_and_leaves_the_old_one_untouched()
+    {
+        _service.Models = new List<ModelCatalogItem>
+        {
+            new("PG200", "Suzu-UER6-PG200", "suzu-uer6-pg200.q8_0.gguf", 52_811_488, false, false),
+        };
+        ModelsViewModel vm = Create();
+        await vm.ActivateAsync(CancellationToken.None);
+        var old = vm.Items;
+        int oldChanges = 0;
+        old.CollectionChanged += (_, _) => oldChanges++;
+
+        await vm.ActivateAsync(CancellationToken.None);
+
+        Assert.NotSame(old, vm.Items);
+        Assert.Single(vm.Items);
+        Assert.Single(old);
+        Assert.Equal(0, oldChanges);
+    }
 
     [Fact]
     public async Task Online_model_download_installs_and_reports_success()

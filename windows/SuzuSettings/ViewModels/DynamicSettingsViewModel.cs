@@ -58,7 +58,9 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
     /// <summary>上次成功保存（或从服务端读到）的值，只把变了的字段发给服务端。</summary>
     private readonly Dictionary<string, object?> _saved = new();
 
-    public ObservableCollection<SettingFieldViewModel> Fields { get; } = new();
+    /// <summary>字段列表。每次加载换一个新列表，原因见 <see cref="ModelsViewModel.Items"/>。</summary>
+    [ObservableProperty]
+    private ObservableCollection<SettingFieldViewModel> _fields = new();
 
     [ObservableProperty]
     private string _aiStatusSummary = "使用本地量化模型结合上文优化首选准确率，全程离线不上传。";
@@ -77,7 +79,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         if (cancellationToken.IsCancellationRequested) return;
 
         foreach (SettingFieldViewModel old in Fields) old.ValueChanged -= OnFieldValueChanged;
-        Fields.Clear();
+        var next = new ObservableCollection<SettingFieldViewModel>();
         _saved.Clear();
         string? lastGroup = null;
         foreach (SettingFieldMeta meta in fields.Where(f => f.Safe == SafeOnly &&
@@ -93,8 +95,9 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
             SettingFieldViewModel field = SettingFieldViewModel.Create(meta, values, header);
             if (field.TryCollect(out object? v)) _saved[field.Path] = v;
             field.ValueChanged += OnFieldValueChanged;
-            Fields.Add(field);
+            next.Add(field);
         }
+        Fields = next;
     }
 
     public void BindAiStatus(ServerStatusInfo? status)

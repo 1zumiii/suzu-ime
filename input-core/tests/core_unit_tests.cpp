@@ -499,11 +499,11 @@ void test_settings_describe_and_read() {
     for (size_t p = d.find("\"key\":"); p != std::string::npos; p = d.find("\"key\":", p + 1)) n++;
     CHECK_EQ(n, (size_t)20);
     CHECK(d.find(R"("key":"llm_rerank/unified/stick")") != std::string::npos);
-    CHECK(d.find(R"("key":"emoji_defer_filter/min_position","group":"候选","type":"int")") != std::string::npos);
+    CHECK(d.find(R"("key":"emoji_defer_filter/min_position","group":"候选显示","type":"int")") != std::string::npos);
     CHECK(d.find(R"("key":"key_binder/drop_cand","group":"快捷键","type":"key")") != std::string::npos);
     CHECK(d.find(R"("key":"llm_rerank/mixed_ambiguous","group":"中英混输","type":"bool")") != std::string::npos);
     CHECK(d.find(R"("default":false,"safe":true})") != std::string::npos);
-    CHECK(d.find(R"("key":"suzu_fix/cursor_swap","group":"编辑","type":"bool")") != std::string::npos);
+    CHECK(d.find(R"("key":"suzu_fix/cursor_swap","group":"输入编辑","type":"bool")") != std::string::npos);
     CHECK(d.find(R"("default":true,"safe":true})") != std::string::npos);
     CHECK(d.find(R"("key":"llm_rerank/long_sentence_keep")") != std::string::npos);
     CHECK(d.find(R"("key":"llm_rerank/stage2","group":"AI 排序","type":"bool")") != std::string::npos);

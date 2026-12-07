@@ -37,7 +37,13 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
     private PageViewModelBase? _currentPage;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowRefresh))]
     private string _currentTag = "appearance";
+
+    /// <summary>这些页面的内容自动同步，不需要“刷新”；服务离线时仍然显示，好让用户连上后重试。</summary>
+    private static readonly HashSet<string> NoRefreshTags = new(StringComparer.Ordinal) { "features", "shortcuts", "migration" };
+
+    public bool ShowRefresh => _offlineMessage != null || !NoRefreshTags.Contains(CurrentTag);
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(RefreshCommand))]
@@ -142,6 +148,7 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
                     return;
                 }
                 _offlineMessage = null;
+                OnPropertyChanged(nameof(ShowRefresh));
                 CurrentStatus = info;
                 ConnectionBadge = info.Role == "writer" ? "服务在线" : "只读会话";
             }
@@ -190,8 +197,11 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
         await section.Page.ActivateAsync(cts.Token);
     }
 
-    private void ShowOffline() =>
+    private void ShowOffline()
+    {
         Show(FeedbackSeverity.Warning, "输入法服务未运行", _offlineMessage ?? "");
+        OnPropertyChanged(nameof(ShowRefresh));
+    }
 
     private bool CanRefresh() => !IsBusy;
 

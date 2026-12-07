@@ -52,7 +52,7 @@ public sealed partial class MigrationViewModel : PageViewModelBase
             string src = SourceDir.Trim();
             if (string.IsNullOrEmpty(src))
             {
-                Feedback.Show(FeedbackSeverity.Warning, "请先选择文件夹", "填写或浏览小狼毫的用户文件夹，通常是 %APPDATA%\\Rime。");
+                Feedback.Show(FeedbackSeverity.Warning, "请先选择目录", "填写或浏览小狼毫的数据目录，通常是 %APPDATA%\\Rime。");
                 return;
             }
 
@@ -62,14 +62,14 @@ public sealed partial class MigrationViewModel : PageViewModelBase
                 if (info == null)
                 {
                     IsPreviewVisible = false;
-                    Feedback.Show(FeedbackSeverity.Warning, "没有找到小狼毫数据", "确认这个文件夹里有小狼毫的用户文件。");
+                    Feedback.Show(FeedbackSeverity.Warning, "没有找到小狼毫数据", "确认这个目录里有小狼毫的用户文件。");
                     return;
                 }
 
                 if (info.NeedsSyncExport)
                 {
                     PreviewSummary =
-                        $"小狼毫有 {info.LiveUserdbDirs} 个词库还没有导出。在小狼毫菜单里点一次“用户资料同步”，再回来查找。";
+                        $"小狼毫有 {info.LiveUserdbDirs} 个词库还没有导出。在小狼毫菜单里点一次“用户资料同步”，再回来扫描。";
                     CanStartMigration = false;
                     IsPreviewVisible = true;
                     Feedback.Show(FeedbackSeverity.Warning, "需要先在小狼毫同步一次", "Suzu 只读取小狼毫“用户资料同步”导出的词库。");

@@ -6,10 +6,7 @@
     <StackPanel Spacing="10">
         <Border Style="{StaticResource SettingsCardStyle}">
             <StackPanel Spacing="10">
-                <StackPanel>
-                    <TextBlock Text="小狼毫用户文件夹" Style="{StaticResource CardTitleStyle}" />
-                    <TextBlock Text="通常是 %APPDATA%\Rime。" Style="{StaticResource CardDescriptionStyle}" />
-                </StackPanel>
+                <TextBlock Text="小狼毫数据目录" Style="{StaticResource CardTitleStyle}" />
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -19,9 +16,9 @@
                     <TextBox
                         Text="{x:Bind ViewModel.SourceDir, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                         PlaceholderText="C:\Users\用户名\AppData\Roaming\Rime"
-                        AutomationProperties.Name="小狼毫用户文件夹" />
-                    <Button Grid.Column="1" Content="浏览…" Command="{x:Bind ViewModel.BrowseCommand}" />
-                    <Button Grid.Column="2" Content="查找词库" Command="{x:Bind ViewModel.PreviewCommand}" />
+                        AutomationProperties.Name="小狼毫数据目录" />
+                    <Button Grid.Column="1" Content="浏览" Command="{x:Bind ViewModel.BrowseCommand}" />
+                    <Button Grid.Column="2" Content="扫描词库" Command="{x:Bind ViewModel.PreviewCommand}" />
                 </Grid>
             </StackPanel>
         </Border>
@@ -58,7 +55,7 @@
         </Border>
 
         <TextBlock
-            Text="只导入用户词库，不导入配置。小狼毫的文件不会被改动。"
+            Text="仅导入用户词库，不修改原有文件或导入配置。"
             Style="{StaticResource CardDescriptionStyle}"
             Margin="2,4,0,0" />
     </StackPanel>

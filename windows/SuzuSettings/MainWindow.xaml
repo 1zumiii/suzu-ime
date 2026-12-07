@@ -72,7 +72,7 @@
                 </NavigationViewItem>
 
                 <NavigationViewItemHeader Content="维护" />
-                <NavigationViewItem x:Name="NavMigration" Content="迁移" Tag="migration">
+                <NavigationViewItem x:Name="NavMigration" Content="数据迁移" Tag="migration">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE8B5;" />
                     </NavigationViewItem.Icon>
@@ -119,7 +119,7 @@
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                             <ProgressRing Width="22" Height="22" IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsBusy), Mode=OneWay}" />
-                            <Button Content="刷新" Command="{x:Bind ViewModel.RefreshCommand}" ToolTipService.ToolTip="重新读取设置和服务状态" />
+                            <Button Content="刷新" Command="{x:Bind ViewModel.RefreshCommand}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowRefresh), Mode=OneWay}" ToolTipService.ToolTip="重新读取设置和服务状态" />
                         </StackPanel>
                     </Grid>
 

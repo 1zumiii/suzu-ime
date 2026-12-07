@@ -251,7 +251,7 @@ public class ShortcutsPageFilterTests
         await shortcuts.ActivateAsync(CancellationToken.None);
         Assert.IsType<KeyFieldViewModel>(Assert.Single(shortcuts.Fields));
         Assert.True(shortcuts.HasReference);
-        Assert.Equal(3, shortcuts.ReferenceGroups.Count);
+        Assert.Equal(4, shortcuts.ReferenceGroups.Count);
     }
 }
 

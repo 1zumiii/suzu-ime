@@ -109,8 +109,13 @@ public sealed partial class StatusViewModel : PageViewModelBase
         AvailableUpdate = UpdateService.AvailableUpdate(state, current);
         UpdateText = AvailableUpdate is { } rel
             ? $"有新版本 {rel.Version}"
-            : state.LastCheckedAt is { } at ? $"已是最新（上次检查 {at.ToLocalTime():yyyy-MM-dd HH:mm}）" : "";
+            : state.LastCheckedAt != null ? "已是最新版本" : "";
+        CheckUpdateTip = state.LastCheckedAt is { } at ? $"上次检查：{at.ToLocalTime():yyyy-MM-dd HH:mm}" : "还没有检查过";
     }
+
+    /// <summary>“检查更新”按钮的提示：上次检查的时间。</summary>
+    [ObservableProperty]
+    private string _checkUpdateTip = "还没有检查过";
 
     [RelayCommand]
     private Task CheckUpdateAsync() =>

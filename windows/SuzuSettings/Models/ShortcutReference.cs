@@ -24,6 +24,11 @@ public static class ShortcutReference
             new ShortcutRef("删除学到的词", "Ctrl+Delete", "从用户词库删除高亮的候选，或降低它的词频。"),
             new ShortcutRef("撤销刚学的词", "退格", "上屏后紧接着按退格，这次上屏不计入用户词库。"),
         }),
+        new ShortcutRefGroup("光标换词", new[]
+        {
+            new ShortcutRef("换成同音词", "1–9  0", "光标停在已输入的文字上时，按数字键换成对应的候选。"),
+            new ShortcutRef("收起替换候选", "Esc", ""),
+        }),
         new ShortcutRefGroup("开关", new[]
         {
             new ShortcutRef("中英切换", "Shift", "输入中按 Shift 会把已打的字母上屏。"),
