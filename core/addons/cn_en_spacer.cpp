@@ -36,12 +36,8 @@ public:
 
     void push(pipeline::Item && it, pipeline::Sink & out) override {
         const std::string & s = it.cand.text;
-        const bool mixed = is_mixed(s);
-        // 原方案里本过滤器排在 simplifier 之前：中英混排的词先加了空格，emoji 等按整词查表的派生就查不到。
-        // 现在工具排在 Rime 过滤器之后，混排原词派生出的、不再是混排的候选（emoji）照原样去掉；
-        // 简繁这类仍是混排的派生照常加空格
-        if (!mixed && it.origin == pipeline::Origin::Derived && is_mixed(it.genuine)) return;
-        if (mixed) {
+        // 工具排在 Rime 的 simplifier 之后：emoji 按原词查表（例如“开party”的 🥳 能查到），这里只给混排文字加空格
+        if (is_mixed(s)) {
             buf_.clear();
             buf_.reserve(s.size() + 8);
             // 线性单次扫描，严格等价于 Lua 两步 gsub:

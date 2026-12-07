@@ -15,7 +15,7 @@ TCASE("cn_en_spacer 中英混排自动补空格") {
     CHECK(!out[2].cand.shadow);
 }
 
-TCASE("cn_en_spacer 去掉中英混排原词派生出的 emoji，保留混排的简繁派生") {
+TCASE("cn_en_spacer 保留混排原词派生的 emoji，混排的简繁派生照常加空格") {
     t::FakeToolHost h;
     auto f = suzu::addons::make_filter("cn_en_spacer");
     f->configure(h);
@@ -25,15 +25,12 @@ TCASE("cn_en_spacer 去掉中英混排原词派生出的 emoji，保留混排的
     emoji.genuine = "开party";
     auto trad = t::item("開party", "simplified", "", suzu::pipeline::Origin::Derived);
     trad.genuine = "开party";
-    auto plain = t::item("🎉", "simplified", "", suzu::pipeline::Origin::Derived);
-    plain.genuine = "派对";
     f->push(t::item("开party"), out);
     f->push(std::move(emoji), out);
     f->push(std::move(trad), out);
-    f->push(std::move(plain), out);
     f->flush(out);
     CHECK_EQ(out.out.size(), 3u);
     CHECK_EQ(out.out[0].cand.text, std::string("开 party"));
-    CHECK_EQ(out.out[1].cand.text, std::string("開 party"));
-    CHECK_EQ(out.out[2].cand.text, std::string("🎉"));
+    CHECK_EQ(out.out[1].cand.text, std::string("🥳"));
+    CHECK_EQ(out.out[2].cand.text, std::string("開 party"));
 }
