@@ -172,5 +172,9 @@ int main() {
         }
         bench_filter("emoji_defer_filter", *f, "ni hao", cands);
     }
+    if (auto f = suzu::addons::make_filter("long_word_filter")) {
+        f->configure(host);
+        bench_filter("long_word_filter", *f, "jie", cands100);
+    }
     return 0;
 }

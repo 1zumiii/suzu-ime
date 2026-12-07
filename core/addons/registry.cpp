@@ -5,6 +5,7 @@
 #include "addons/cold_word_drop.h"
 #include "addons/corrector.h"
 #include "addons/emoji_defer_filter.h"
+#include "addons/long_word_filter.h"
 #include "addons/model_badge_filter.h"
 #include "addons/pin_cand_filter.h"
 #include "addons/v_filter.h"
@@ -22,6 +23,7 @@ std::unique_ptr<pipeline::Filter> make_filter(std::string_view name) {
     if (base == "cn_en_spacer") return make_cn_en_spacer();
     if (base == "model_badge_filter") return make_model_badge_filter(ns.empty() ? "model_badge_filter" : ns);
     if (base == "emoji_defer_filter") return make_emoji_defer_filter();
+    if (base == "long_word_filter") return make_long_word_filter(ns.empty() ? "long_word_filter" : ns);
     return nullptr;
 }
 

@@ -376,6 +376,42 @@ elseif tool == "emoji_defer_filter" then
     end
     print("END")
   end
+elseif tool == "long_word_filter" then
+  local mod = require("long_word_filter")
+  local WORDS = { "接", "解", "姐", "结", "界", "饥饿", "极恶", "jie1", "借", "西安", "提案", "abc", "计算机" }
+  print(string.format("META\tlong_word_filter\t%d\t%d", N, seed))
+  for tc = 1, N do
+    local cnt = math.random(1, 3)
+    local idx = math.random(2, 6)
+    local env = {
+      name_space = "*long_word_filter",
+      engine = {
+        schema = {
+          config = {
+            get_int = function(_, k)
+              if k == "long_word_filter/count" then return cnt end
+              if k == "long_word_filter/idx" then return idx end
+              return nil
+            end,
+          },
+        },
+      },
+    }
+    mod.init(env)
+    local n_cands = math.random(1, 30)
+    local cands = {}
+    for i = 1, n_cands do cands[i] = make_cand(WORDS[math.random(#WORDS)], "phrase", "", "jie") end
+    print(string.format("CASE\t%d\t%s\tcnt=%d\tidx=%d", tc, hex("jie"), cnt, idx))
+    for _, c in ipairs(cands) do
+      print(string.format("CAND\t%s\t%s\t%s\t%s", hex(c.text), hex(c.type), hex(c.comment), hex(c.preedit)))
+    end
+    yielded = {}
+    mod.func(make_iter(cands))
+    for _, c in ipairs(yielded) do
+      print(string.format("OUT\t%s\t%s", hex(c.text), hex(c.comment)))
+    end
+    print("END")
+  end
 else
   io.stderr:write("Unknown tool: " .. tool .. "\n")
   os.exit(2)
