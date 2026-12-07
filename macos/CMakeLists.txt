@@ -40,6 +40,7 @@ set(SUZU_SHARED_SOURCES
 set(SUZU_INPUT_SOURCES
   SuzuInput/Sources/App/main.swift
   SuzuInput/Sources/App/AccessibilityStatusReporter.swift
+  SuzuInput/Sources/App/GlyphScanner.swift
   SuzuInput/Sources/Core/CoreBridge.swift
   SuzuInput/Sources/Input/RimeKey.swift
   SuzuInput/Sources/Input/InlineComposition.swift
