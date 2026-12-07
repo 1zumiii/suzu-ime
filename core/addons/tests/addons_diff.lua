@@ -284,6 +284,32 @@ elseif tool == "pin_cand_filter" then
     end
     print("END")
   end
+elseif tool == "cn_en_spacer" then
+  local fn = require("cn_en_spacer")
+  local WORDS = {
+    "VIP中P", "C++语言", "纯中文", "pureEnglish", "A1中B2文", "第100天",
+    "iPhone15手机", "Go-lang开发", "你好,世界", "无数字!中", "2026年", "MacBook Pro电脑",
+  }
+  print(string.format("META\tcn_en_spacer\t%d\t%d", N, seed))
+  for tc = 1, N do
+    local n_cands = math.random(1, 15)
+    local cands = {}
+    for i = 1, n_cands do
+      local c = make_cand(WORDS[math.random(#WORDS)], "phrase", "", "pin")
+      function c:to_shadow_candidate(tp, txt, cmt) return make_cand(txt, tp, cmt, self.preedit) end
+      cands[i] = c
+    end
+    yielded = {}
+    fn(make_iter(cands), {})
+    print(string.format("CASE\t%d\t%s", tc, hex("pin")))
+    for _, c in ipairs(cands) do
+      print(string.format("CAND\t%s\t%s\t%s\t%s", hex(c.text), hex(c.type), hex(c.comment), hex(c.preedit)))
+    end
+    for _, c in ipairs(yielded) do
+      print(string.format("OUT\t%s\t%s", hex(c.text), hex(c.comment)))
+    end
+    print("END")
+  end
 else
   io.stderr:write("Unknown tool: " .. tool .. "\n")
   os.exit(2)

@@ -1,6 +1,7 @@
 // 工具注册表：按名字创建。每移植一个工具，在这里加一行。
 #include "addons/addon_util.h"
 #include "addons/autocap_filter.h"
+#include "addons/cn_en_spacer.h"
 #include "addons/cold_word_drop.h"
 #include "addons/corrector.h"
 #include "addons/pin_cand_filter.h"
@@ -16,6 +17,7 @@ std::unique_ptr<pipeline::Filter> make_filter(std::string_view name) {
     if (base == "autocap_filter") return make_autocap_filter();
     if (base == "v_filter") return make_v_filter();
     if (base == "pin_cand_filter") return make_pin_cand_filter(ns.empty() ? "pin_cand_filter" : ns);
+    if (base == "cn_en_spacer") return make_cn_en_spacer();
     return nullptr;
 }
 

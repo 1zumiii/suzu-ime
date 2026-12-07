@@ -145,5 +145,9 @@ int main() {
         f->configure(host);
         bench_filter("pin_cand_filter", *f, "ni hao ce shi", cands100);
     }
+    if (auto f = suzu::addons::make_filter("cn_en_spacer")) {
+        f->configure(host);
+        bench_filter("cn_en_spacer", *f, "ni hao", cands100);
+    }
     return 0;
 }

@@ -315,7 +315,7 @@ int main(int argc, char ** argv) {
     std::filesystem::create_directories(scratch);
     if (tool == "cold_word_drop") return run_cold_word_drop_diff(scratch);
     if (tool == "corrector") return run_corrector_diff();
-    if (tool == "autocap_filter" || tool == "v_filter") return run_simple_filter_diff(tool);
+    if (tool == "autocap_filter" || tool == "v_filter" || tool == "cn_en_spacer") return run_simple_filter_diff(tool);
     if (tool == "pin_cand_filter") return run_pin_cand_diff();
     std::fprintf(stderr, "Unknown tool: %s\n", tool.c_str());
     return 2;
