@@ -18,6 +18,17 @@ inline int hex_val(char c) {
     return -1;
 }
 
+// 可能有字形的码位：去掉代理区、非字符、私用区、整个未分配的平面 4–13 与平面 14（标签、选择符）。
+// 已分配但本机字体画不出的，由字形守卫（glyph_missing.txt）在候选链里拦
+bool printable(uint32_t cp) {
+    if (cp >= 0xD800 && cp <= 0xDFFF) return false;
+    if (cp >= 0xE000 && cp <= 0xF8FF) return false;
+    if (cp >= 0xFDD0 && cp <= 0xFDEF) return false;
+    if ((cp & 0xFFFE) == 0xFFFE) return false;
+    if (cp >= 0x40000) return false;
+    return true;
+}
+
 class UnicodeTranslator final : public pipeline::Translator {
 public:
     const char * name() const override { return "unicode"; }
@@ -67,6 +78,7 @@ public:
         if (cp < 0x10000u) {
             for (uint32_t i = 0; i < 16; ++i) {
                 uint32_t next_cp = (cp << 4) | i;
+                if (!printable(next_cp)) continue;   // 补一位后落在没分配或画不出的区域：不列（原 Lua 照列，显示成方框）
                 std::snprintf(cmt, sizeof(cmt), "U%x~%x", cp, i);
                 push(logic::utf8_char(next_cp), cmt);
             }

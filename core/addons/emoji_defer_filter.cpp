@@ -161,6 +161,9 @@ public:
         auto & s = host.session();
         page_size_ = s.config().get_int("menu/page_size").value_or(5);
         if (page_size_ < 1) page_size_ = 5;
+        // emoji 排在前几个文字候选之后（设置应用“输入功能”页可改）。默认一页，0 为不推迟
+        defer_ = s.config().get_int("emoji_defer_filter/min_position").value_or(page_size_);
+        if (defer_ < 0) defer_ = 0;
         custom_path_ = s.user_dir().empty() ? std::string() : join_path(s.user_dir(), "emoji_custom.txt");
         refresh_custom(/*force=*/true);
         held_.reserve(static_cast<size_t>(cap()));
@@ -171,7 +174,7 @@ public:
         held_.clear();
         shown_.clear();
         normal_ = 0;
-        released_ = false;
+        released_ = defer_ == 0;
         first_ = true;
         code_list_ = nullptr;
         if (custom_count_ > 0) {
@@ -205,7 +208,7 @@ public:
 
         emit(std::move(it), out);
         ++normal_;
-        if (!released_ && normal_ >= page_size_) {
+        if (!released_ && normal_ >= defer_) {
             release(out);
             released_ = true;
         }
@@ -328,6 +331,7 @@ private:
     }
 
     int page_size_ = 5;
+    int defer_ = 5;
     std::string custom_path_;
     std::time_t last_checked_ = 0;
     long long last_file_size_ = -1;

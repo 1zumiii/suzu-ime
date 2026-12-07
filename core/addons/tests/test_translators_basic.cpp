@@ -92,10 +92,24 @@ TCASE("unicode 码位转换与扩展及超限") {
 
     std::vector<t::Item> out;
     tr->translate(t::Input("U62fc").view(), out);
-    CHECK_EQ(out.size(), 17u);
+    // 补一位是 U+62FC0～U+62FCF，落在未分配的平面 6：只留本字
+    CHECK_EQ(out.size(), 1u);
     CHECK_EQ(out[0].cand.text, std::string("拼"));
     CHECK_EQ(out[0].cand.comment, std::string("U62fc"));
-    CHECK_EQ(out[1].cand.comment, std::string("U62fc~0"));
+
+    out.clear();
+    tr->translate(t::Input("U4e0").view(), out);
+    CHECK_EQ(out.size(), 17u);
+    CHECK_EQ(out[1].cand.text, std::string("一"));
+    CHECK_EQ(out[1].cand.comment, std::string("U4e0~0"));
+
+    // 补一位落在代理区（U+D800～）与私用区（U+E000～）的不列
+    out.clear();
+    tr->translate(t::Input("Ud80").view(), out);
+    CHECK_EQ(out.size(), 1u);
+    out.clear();
+    tr->translate(t::Input("Ue00").view(), out);
+    CHECK_EQ(out.size(), 1u);
 
     // 超限
     out.clear();
