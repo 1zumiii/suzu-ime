@@ -176,5 +176,11 @@ int main() {
         f->configure(host);
         bench_filter("long_word_filter", *f, "jie", cands100);
     }
+    if (auto f = suzu::addons::make_filter("reduce_english_filter")) {
+        host.s.cfg.v["reduce_english_filter/idx"] = "3";
+        host.s.cfg.v["reduce_english_filter/mode"] = "all";
+        f->configure(host);
+        bench_filter("reduce_english_filter", *f, "and", cands100);
+    }
     return 0;
 }

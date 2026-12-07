@@ -481,6 +481,64 @@ int run_long_word_diff() {
     return failed == 0 ? 0 : 1;
 }
 
+int run_reduce_english_diff() {
+    std::string line;
+    int total = 0, failed = 0, seed = 0, tc = 0, idx = 2;
+    std::string raw_in, mode;
+    std::vector<t::Item> cands;
+    std::vector<std::pair<std::string, std::string>> expected;
+
+    auto flush_case = [&]() {
+        if (tc == 0) return;
+        ++total;
+        t::FakeToolHost h;
+        h.s.cfg.v["reduce_english_filter/idx"] = std::to_string(idx);
+        h.s.cfg.v["reduce_english_filter/mode"] = mode;
+        h.s.cfg.lists["reduce_english_filter/words"] = {"foo"};
+        auto f = suzu::addons::make_filter("reduce_english_filter");
+        f->configure(h);
+        auto out = t::run_filter(*f, t::Input(raw_in), std::move(cands), 1000);
+        bool ok = (out.size() == expected.size());
+        if (ok) {
+            for (size_t i = 0; i < out.size(); ++i) {
+                if (out[i].cand.text != expected[i].first) {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if (!ok) {
+            ++failed;
+            if (failed <= 5) std::fprintf(stderr, "DIFF FAIL [reduce_english_filter] seed=%d case=%d\n", seed, tc);
+        }
+    };
+
+    while (std::getline(std::cin, line)) {
+        auto fs = split_tab(line);
+        if (fs.empty()) continue;
+        if (fs[0] == "META" && fs.size() >= 4) seed = std::stoi(fs[3]);
+        else if (fs[0] == "CASE" && fs.size() >= 5) {
+            tc = std::stoi(fs[1]);
+            raw_in = unhex(fs[2]);
+            idx = std::stoi(fs[3].substr(4));
+            mode = fs[4].substr(5);
+            cands.clear();
+            expected.clear();
+        } else if (fs[0] == "CAND" && fs.size() >= 5) {
+            auto it = t::item(unhex(fs[1]), unhex(fs[2]), unhex(fs[4]));
+            it.cand.comment = unhex(fs[3]);
+            cands.push_back(std::move(it));
+        } else if (fs[0] == "OUT" && fs.size() >= 3) {
+            expected.emplace_back(unhex(fs[1]), unhex(fs[2]));
+        } else if (fs[0] == "END") {
+            flush_case();
+            tc = 0;
+        }
+    }
+    std::printf("[diff] reduce_english_filter: %d cases, %d failed (seed=%d)\n", total, failed, seed);
+    return failed == 0 ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char ** argv) {
@@ -498,6 +556,7 @@ int main(int argc, char ** argv) {
     if (tool == "model_badge_filter") return run_model_badge_diff(scratch);
     if (tool == "emoji_defer_filter") return run_emoji_defer_diff();
     if (tool == "long_word_filter") return run_long_word_diff();
+    if (tool == "reduce_english_filter") return run_reduce_english_diff();
     std::fprintf(stderr, "Unknown tool: %s\n", tool.c_str());
     return 2;
 }

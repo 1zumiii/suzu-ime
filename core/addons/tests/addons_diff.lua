@@ -412,6 +412,54 @@ elseif tool == "long_word_filter" then
     end
     print("END")
   end
+elseif tool == "reduce_english_filter" then
+  local mod = require("reduce_english_filter")
+  local INPUTS = { "and", "bug", "mac", "nihao", "foo", "ps" }
+  local ITEMS = {
+    { "and", "phrase", "and" }, { "And", "phrase", "and" }, { "安顿", "phrase", "an dun" },
+    { "按点", "phrase", "an dian" }, { "bug", "user_table", "bug" }, { "不给", "phrase", "bu gei" },
+    { "foo", "phrase", "foo" }, { "汉字", "phrase", "han" },
+  }
+  local MODES = { "all", "custom", "none" }
+  local function make_list(arr)
+    return { size = #arr, get_value_at = function(_, i) return { value = arr[i + 1] } end }
+  end
+  print(string.format("META\treduce_english_filter\t%d\t%d", N, seed))
+  for tc = 1, N do
+    local inp = INPUTS[math.random(#INPUTS)]
+    local idx = math.random(2, 5)
+    local mode = MODES[math.random(#MODES)]
+    local env = {
+      name_space = "*reduce_english_filter",
+      engine = {
+        context = { input = inp },
+        schema = {
+          config = {
+            get_int = function(_, k) if k == "reduce_english_filter/idx" then return idx end return nil end,
+            get_string = function(_, k) if k == "reduce_english_filter/mode" then return mode end return nil end,
+            get_list = function(_, k) if k == "reduce_english_filter/words" then return make_list({ "foo" }) end return nil end,
+          },
+        },
+      },
+    }
+    mod.init(env)
+    local n_cands = math.random(1, 20)
+    local cands = {}
+    for i = 1, n_cands do
+      local it = ITEMS[math.random(#ITEMS)]
+      cands[i] = make_cand(it[1], it[2], "", it[3])
+    end
+    print(string.format("CASE\t%d\t%s\tidx=%d\tmode=%s", tc, hex(inp), idx, mode))
+    for _, c in ipairs(cands) do
+      print(string.format("CAND\t%s\t%s\t%s\t%s", hex(c.text), hex(c.type), hex(c.comment), hex(c.preedit)))
+    end
+    yielded = {}
+    mod.func(make_iter(cands), env)
+    for _, c in ipairs(yielded) do
+      print(string.format("OUT\t%s\t%s", hex(c.text), hex(c.comment)))
+    end
+    print("END")
+  end
 else
   io.stderr:write("Unknown tool: " .. tool .. "\n")
   os.exit(2)
