@@ -132,5 +132,9 @@ int main() {
         }
         bench_filter("corrector", *f, "gei yu", cands);
     }
+    if (auto f = suzu::addons::make_filter("autocap_filter")) {
+        f->configure(host);
+        bench_filter("autocap_filter", *f, "Hello", cands100);
+    }
     return 0;
 }

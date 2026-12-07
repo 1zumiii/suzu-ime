@@ -182,6 +182,62 @@ int run_corrector_diff() {
     return failed == 0 ? 0 : 1;
 }
 
+int run_simple_filter_diff(const std::string & tool_name) {
+    std::string line;
+    int total = 0, failed = 0, seed = 0, tc = 0;
+    std::string raw_in;
+    std::vector<t::Item> cands;
+    std::vector<std::pair<std::string, std::string>> expected;
+
+    auto flush_case = [&]() {
+        if (tc == 0) return;
+        ++total;
+        t::FakeToolHost h;
+        auto f = suzu::addons::make_filter(tool_name);
+        f->configure(h);
+        auto out = t::run_filter(*f, t::Input(raw_in), std::move(cands), 1000);
+        bool ok = (out.size() == expected.size());
+        if (ok) {
+            for (size_t i = 0; i < out.size(); ++i) {
+                if (out[i].cand.text != expected[i].first || out[i].cand.comment != expected[i].second) {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if (!ok) {
+            ++failed;
+            if (failed <= 5) {
+                std::fprintf(stderr, "DIFF FAIL [%s] seed=%d case=%d (in=%s): got=%zu exp=%zu\n",
+                             tool_name.c_str(), seed, tc, raw_in.c_str(), out.size(), expected.size());
+            }
+        }
+    };
+
+    while (std::getline(std::cin, line)) {
+        auto f = split_tab(line);
+        if (f.empty()) continue;
+        if (f[0] == "META" && f.size() >= 4) seed = std::stoi(f[3]);
+        else if (f[0] == "CASE" && f.size() >= 3) {
+            tc = std::stoi(f[1]);
+            raw_in = unhex(f[2]);
+            cands.clear();
+            expected.clear();
+        } else if (f[0] == "CAND" && f.size() >= 5) {
+            auto it = t::item(unhex(f[1]), unhex(f[2]), unhex(f[4]));
+            it.cand.comment = unhex(f[3]);
+            cands.push_back(std::move(it));
+        } else if (f[0] == "OUT" && f.size() >= 3) {
+            expected.emplace_back(unhex(f[1]), unhex(f[2]));
+        } else if (f[0] == "END") {
+            flush_case();
+            tc = 0;
+        }
+    }
+    std::printf("[diff] %s: %d cases, %d failed (seed=%d)\n", tool_name.c_str(), total, failed, seed);
+    return failed == 0 ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char ** argv) {
@@ -194,6 +250,7 @@ int main(int argc, char ** argv) {
     std::filesystem::create_directories(scratch);
     if (tool == "cold_word_drop") return run_cold_word_drop_diff(scratch);
     if (tool == "corrector") return run_corrector_diff();
+    if (tool == "autocap_filter") return run_simple_filter_diff(tool);
     std::fprintf(stderr, "Unknown tool: %s\n", tool.c_str());
     return 2;
 }

@@ -162,6 +162,36 @@ elseif tool == "corrector" then
     end
     print("END")
   end
+elseif tool == "autocap_filter" then
+  local fn = require("autocap_filter")
+  local INPUTS = { "a", "A", "hello", "Hello", "HEllo", "HELLO", "Ps", "PS", "Abc", "ABc", "Go-lang", "GO-lang" }
+  local WORDS = {
+    { "hello", "phrase" }, { "Hello", "phrase" }, { "HELLO", "phrase" },
+    { "helloworld", "completion" }, { "hello world", "phrase" }, { "你好", "phrase" },
+    { "photoshop", "phrase" }, { "ps", "phrase" }, { "abc", "phrase" },
+    { "abcde", "completion" }, { "go-lang", "phrase" }, { "Go-lang", "phrase" },
+  }
+  print(string.format("META\tautocap_filter\t%d\t%d", N, seed))
+  for tc = 1, N do
+    local inp = INPUTS[math.random(#INPUTS)]
+    local env = { engine = { context = { input = inp } } }
+    local n_cands = math.random(1, 15)
+    local cands = {}
+    for i = 1, n_cands do
+      local w = WORDS[math.random(#WORDS)]
+      cands[i] = make_cand(w[1], w[2], "", inp)
+    end
+    yielded = {}
+    fn(make_iter(cands), env)
+    print(string.format("CASE\t%d\t%s", tc, hex(inp)))
+    for _, c in ipairs(cands) do
+      print(string.format("CAND\t%s\t%s\t%s\t%s", hex(c.text), hex(c.type), hex(c.comment), hex(c.preedit)))
+    end
+    for _, c in ipairs(yielded) do
+      print(string.format("OUT\t%s\t%s", hex(c.text), hex(c.comment)))
+    end
+    print("END")
+  end
 else
   io.stderr:write("Unknown tool: " .. tool .. "\n")
   os.exit(2)
