@@ -1,0 +1,162 @@
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "addons/addon_util.h"
+#include "harness.h"
+#include "logic/files.h"
+
+namespace {
+
+std::string mk_user_dir(const std::string & sub) {
+    return t::fresh_dir("cwd_" + sub).string();
+}
+
+void write_raw(const std::string & p, const std::string & content) {
+    std::filesystem::create_directories(std::filesystem::u8path(p).parent_path());
+    std::ofstream ofs(std::filesystem::u8path(p), std::ios::binary | std::ios::trunc);
+    ofs << content;
+}
+
+}  // namespace
+
+TCASE("cold_word_drop 基本删词隐藏降频") {
+    t::FakeToolHost h;
+    h.s.ud = mk_user_dir("basic");
+    write_raw(h.s.ud + "/suzu/cold_word_drop.tsv",
+              "drop\t删我\n"
+              "hide\t藏我\tnihao\n"
+              "reduce\t降我\tnihao\n");
+
+    auto f = suzu::addons::make_filter("cold_word_drop.filter");
+    CHECK(f != nullptr);
+    f->configure(h);
+
+    t::Input in("ni hao");
+    std::vector<t::Item> src = {
+        t::item("降我", "phrase", "ni hao"),
+        t::item("删我", "phrase", "ni hao"),
+        t::item("藏我", "phrase", "ni hao"),
+        t::item("甲", "phrase", "ni hao"),
+        t::item("乙", "phrase", "ni hao"),
+        t::item("丙", "phrase", "ni hao"),
+        t::item("丁", "phrase", "ni hao"),
+        t::item("藏我", "phrase", "other"),
+    };
+    auto out = t::run_filter(*f, in, std::move(src), 20);
+    // 默认 idx=4：前 3 位甲、乙、丙，第 4 位起放降频词「降我」，再放「丁」与不同编码的「藏我」
+    CHECK_EQ(t::join(t::texts(out)), std::string("甲,乙,丙,降我,丁,藏我"));
+}
+
+TCASE("cold_word_drop 派生候选随原词处理") {
+    t::FakeToolHost h;
+    h.s.ud = mk_user_dir("derived");
+    write_raw(h.s.ud + "/suzu/cold_word_drop.tsv",
+              "drop\t原词A\n"
+              "reduce\t原词B\tcode\n");
+
+    auto f = suzu::addons::make_filter("cold_word_drop.filter");
+    f->configure(h);
+
+    t::Item d_drop = t::item("🔥", "phrase", "code", t::Origin::Derived);
+    d_drop.genuine = "原词A";
+    t::Item d_red = t::item("😊", "phrase", "code", t::Origin::Derived);
+    d_red.genuine = "原词B";
+
+    t::Input in("code");
+    std::vector<t::Item> src = {
+        d_drop,
+        d_red,
+        t::item("一", "phrase", "code"),
+        t::item("二", "phrase", "code"),
+        t::item("三", "phrase", "code"),
+        t::item("四", "phrase", "code"),
+    };
+    auto out = t::run_filter(*f, in, std::move(src), 20);
+    CHECK_EQ(t::join(t::texts(out)), std::string("一,二,三,😊,四"));
+}
+
+TCASE("cold_word_drop 惰性有界与翻页续跑") {
+    t::FakeToolHost h;
+    h.s.ud = mk_user_dir("lazy");
+    write_raw(h.s.ud + "/suzu/cold_word_drop.tsv", "reduce\t冷词\tpin\n");
+
+    auto f = suzu::addons::make_filter("cold_word_drop.filter");
+    f->configure(h);
+
+    std::vector<t::Item> src;
+    src.push_back(t::item("冷词", "phrase", "pin"));
+    for (int i = 1; i <= 200; ++i) {
+        src.push_back(t::item("词" + std::to_string(i), "phrase", "pin"));
+    }
+
+    size_t pulled = 0;
+    auto page1 = t::run_filter(*f, t::Input("pin"), std::move(src), 6, &pulled);
+    CHECK(page1.size() >= 6);
+    CHECK(pulled <= 6u + static_cast<size_t>(f->cap()));
+    CHECK_EQ(page1[0].cand.text, std::string("词1"));
+    CHECK_EQ(page1[3].cand.text, std::string("冷词"));
+}
+
+TCASE("cold_word_drop 旧 Lua 文件自动迁移到 tsv") {
+    t::FakeToolHost h;
+    h.s.ud = mk_user_dir("migrate");
+    write_raw(h.s.ud + "/lua/cold_word_drop/drop_words.lua",
+              "local drop_words =\n{ \"示~例~\", \"旧删词\", }\nreturn drop_words\n");
+    write_raw(h.s.ud + "/lua/cold_word_drop/hide_words.lua",
+              "local hide_words =\n{\t[\"旧藏词\"] = { \"shil\", \"shili\", },\n}\nreturn hide_words\n");
+    write_raw(h.s.ud + "/lua/cold_word_drop/reduce_freq_words.lua",
+              "local reduce_freq_words =\n{\t[\"旧降词\"] = { \"yanshe\", },\n}\nreturn reduce_freq_words\n");
+
+    auto f = suzu::addons::make_filter("cold_word_drop.filter");
+    f->configure(h);
+
+    // 迁移后生成 suzu/cold_word_drop.tsv，且旧文件仍在
+    CHECK(suzu::logic::file_exists(h.s.ud + "/suzu/cold_word_drop.tsv"));
+    CHECK(suzu::logic::file_exists(h.s.ud + "/lua/cold_word_drop/drop_words.lua"));
+
+    std::vector<t::Item> src = {
+        t::item("旧降词", "phrase", "yanshe"),
+        t::item("旧删词", "phrase", "yanshe"),
+        t::item("甲", "phrase", "yanshe"),
+        t::item("乙", "phrase", "yanshe"),
+        t::item("丙", "phrase", "yanshe"),
+    };
+    auto out = t::run_filter(*f, t::Input("yanshe"), std::move(src), 10);
+    CHECK_EQ(t::join(t::texts(out)), std::string("甲,乙,丙,旧降词"));
+}
+
+TCASE("cold_word_drop 处理器按键写盘与刷新联动") {
+    t::FakeToolHost h;
+    h.s.ud = mk_user_dir("proc");
+
+    auto p = suzu::addons::make_processor("cold_word_drop.processor");
+    auto f = suzu::addons::make_filter("cold_word_drop.filter");
+    CHECK(p != nullptr && f != nullptr);
+    p->configure(h);
+    f->configure(h);
+
+    t::Item hl = t::item("难听词", "phrase", "nan ting");
+    h.hl = &hl;
+    t::Input in("nan ting");
+
+    // Control+d 强制删词
+    suzu::pipeline::KeyEvent ctrl_d{'d', suzu::addons::kControlMask};
+    auto res = p->process(ctrl_d, in.view(), h);
+    CHECK(res == suzu::pipeline::KeyResult::Accepted);
+    CHECK_EQ(h.refreshed, 1);
+    CHECK(suzu::logic::file_exists(h.s.ud + "/suzu/cold_word_drop.tsv"));
+
+    // 同一进程 filter 立刻生效，无需重启
+    std::vector<t::Item> src = {
+        t::item("难听词", "phrase", "nan ting"),
+        t::item("好听词", "phrase", "nan ting"),
+    };
+    auto out = t::run_filter(*f, in, std::move(src), 10);
+    CHECK_EQ(t::join(t::texts(out)), std::string("好听词"));
+
+    // Release 事件应忽略
+    suzu::pipeline::KeyEvent rel_d{'d', suzu::addons::kControlMask | suzu::addons::kReleaseMask};
+    CHECK(p->process(rel_d, in.view(), h) == suzu::pipeline::KeyResult::Noop);
+}
