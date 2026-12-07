@@ -54,6 +54,8 @@ public:
     virtual void commit_text(std::string_view text) = 0;  // 直接上屏
     virtual void set_input(std::string_view input) = 0;   // 改写组合中的输入
     virtual void clear_composition() = 0;
+    // 处理器改了工具数据（例如冷词降频删词）后调用：丢掉当前输入的过滤链，下次取候选时从头重跑
+    virtual void refresh() = 0;
     // 当前高亮候选（经过整条流水线之后的最终列表）；没有时返回 nullptr
     virtual const Item * highlighted() const = 0;
 };

@@ -15,6 +15,10 @@ public:
     virtual std::optional<int> get_int(const std::string & key) const = 0;
     virtual std::optional<double> get_double(const std::string & key) const = 0;
     virtual std::optional<std::string> get_string(const std::string & key) const = 0;
+    // 列表项（标量）；不是列表或不存在时返回空。方案工具用（置顶词、降权英文词等）
+    virtual std::vector<std::string> get_list(const std::string & key) const { (void)key; return {}; }
+    // 映射的键，按配置里的顺序；不是映射或不存在时返回空
+    virtual std::vector<std::string> get_keys(const std::string & key) const { (void)key; return {}; }
 };
 
 // 翻译器查询用的段：Current 取组合的最后一段（第二阶段），Abc 为 [0, 输入长度) 且标签为 abc

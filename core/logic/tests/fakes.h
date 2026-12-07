@@ -16,6 +16,15 @@ using namespace suzu::logic;
 
 struct FakeConfig : ConfigReader {
     std::map<std::string, std::string> v;
+    std::map<std::string, std::vector<std::string>> lists, keys;
+    std::vector<std::string> get_list(const std::string & k) const override {
+        auto it = lists.find(k);
+        return it == lists.end() ? std::vector<std::string>{} : it->second;
+    }
+    std::vector<std::string> get_keys(const std::string & k) const override {
+        auto it = keys.find(k);
+        return it == keys.end() ? std::vector<std::string>{} : it->second;
+    }
     std::optional<bool> get_bool(const std::string & k) const override {
         auto it = v.find(k);
         if (it == v.end()) return std::nullopt;

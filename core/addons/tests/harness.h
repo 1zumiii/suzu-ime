@@ -18,11 +18,13 @@ struct FakeToolHost : suzu::pipeline::ToolHost {
     std::vector<std::string> commits;
     std::string input_set;
     bool cleared = false;
+    int refreshed = 0;
     const Item * hl = nullptr;
     SessionHost & session() override { return s; }
     void commit_text(std::string_view text) override { commits.emplace_back(text); }
     void set_input(std::string_view in) override { input_set = std::string(in); s.in = input_set; }
     void clear_composition() override { cleared = true; s.in.clear(); }
+    void refresh() override { refreshed++; }
     const Item * highlighted() const override { return hl; }
 };
 
