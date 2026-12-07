@@ -211,16 +211,25 @@ final class CandidatePanel: NSPanel {
             refreshHighlight(newPage?.highlighted)
         }
         let hasRows = !buttons.isEmpty
+        let isKeyCap = !hasRows && (message?.count == 1)
         let pagination = theme.showPagination && (newPage.map { $0.number > 0 || !$0.last } ?? false)
         let pagerWidth: CGFloat = pagination ? 46 : 0
-        let noticeHeight: CGFloat = message != nil ? 18 : 0
+        let noticeHeight: CGFloat = message != nil ? (isKeyCap ? 22 : 18) : 0
         let messageWidth = message.map { measuredWidth(NSAttributedString(string: $0, attributes: [
-            .font: theme.commentFont,
+            .font: isKeyCap ? NSFont.systemFont(ofSize: 15, weight: .semibold) : theme.commentFont,
         ])) + 8 } ?? 0
         let contentWidth = max(totalItemsWidth + pagerWidth, messageWidth)
         let contentHeight = (hasRows ? theme.itemHeight : 0) + (hasRows && noticeHeight > 0 ? 2 : 0) + noticeHeight
-        let size = NSSize(width: max(60, contentWidth + 2 * theme.padX),
+        let size: NSSize
+        if isKeyCap {
+            size = NSSize(width: 32, height: 32)
+        } else {
+            size = NSSize(width: max(60, contentWidth + 2 * theme.padX),
                           height: max(theme.itemHeight + 2 * theme.padY, contentHeight + 2 * theme.padY))
+        }
+        background.layer?.cornerRadius = isKeyCap ? 7 : theme.cornerRadius
+        background.layer?.borderWidth = isKeyCap ? 1 : 0
+        background.layer?.borderColor = isKeyCap ? theme.textColor.withAlphaComponent(0.18).cgColor : nil
         let frame = PanelPlacement.frame(size: size, anchor: anchor, visible: screen.visibleFrame,
                                          scale: screen.backingScaleFactor)
         let nextLevel = NSWindow.Level(rawValue: max(NSWindow.Level.popUpMenu.rawValue, hostLevel + 1))
@@ -228,7 +237,7 @@ final class CandidatePanel: NSPanel {
         let resized = self.frame.size != frame.size
         if self.frame != frame { setFrame(frame, display: false) }
         if needsLayout || resized {
-            layoutContents(frame.size, hasRows: hasRows, noticeHeight: noticeHeight, pagination: pagination, pagerWidth: pagerWidth)
+            layoutContents(frame.size, hasRows: hasRows, isKeyCap: isKeyCap, noticeHeight: noticeHeight, pagination: pagination, pagerWidth: pagerWidth)
         }
         if needsLayout, let newPage, buttons.indices.contains(newPage.highlighted) {
             document.scrollToVisible(buttons[newPage.highlighted].frame)
@@ -282,7 +291,7 @@ final class CandidatePanel: NSPanel {
         }
     }
 
-    private func layoutContents(_ size: NSSize, hasRows: Bool, noticeHeight: CGFloat, pagination: Bool, pagerWidth: CGFloat) {
+    private func layoutContents(_ size: NSSize, hasRows: Bool, isKeyCap: Bool, noticeHeight: CGFloat, pagination: Bool, pagerWidth: CGFloat) {
         let topOffset = noticeHeight > 0 ? (theme.padY + noticeHeight + (hasRows ? 2 : 0)) : theme.padY
         let listWidth = max(0, size.width - 2 * theme.padX - pagerWidth)
         list.frame = NSRect(x: theme.padX, y: topOffset, width: listWidth, height: hasRows ? theme.itemHeight : 0)
@@ -300,7 +309,18 @@ final class CandidatePanel: NSPanel {
         next.isHidden = !pagination
         previous.isEnabled = (page?.number ?? 0) > 0
         next.isEnabled = page?.last == false
-        notice.frame = NSRect(x: theme.padX + 4, y: theme.padY, width: max(0, size.width - 2 * theme.padX - 8), height: noticeHeight)
+        if isKeyCap {
+            notice.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+            notice.textColor = theme.textColor
+            notice.alignment = .center
+            let y = floor((size.height - noticeHeight) / 2) - 1
+            notice.frame = NSRect(x: 0, y: y, width: size.width, height: noticeHeight)
+        } else {
+            notice.font = theme.commentFont
+            notice.textColor = theme.commentColor
+            notice.alignment = .left
+            notice.frame = NSRect(x: theme.padX + 4, y: theme.padY, width: max(0, size.width - 2 * theme.padX - 8), height: noticeHeight)
+        }
         notice.stringValue = noticeText ?? ""
         notice.isHidden = noticeText == nil
     }
