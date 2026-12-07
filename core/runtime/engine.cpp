@@ -1,6 +1,7 @@
 #include "runtime/engine.h"
 
 #include <algorithm>
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -410,6 +411,7 @@ void Engine::request_load_locked() {
 }
 
 int Engine::word_weight(const std::string & word) const {
+    sync_wait_lexicon();
     std::shared_ptr<const Lexicon> lex;
     std::shared_ptr<const Vocab> vocab;
     {
@@ -422,6 +424,7 @@ int Engine::word_weight(const std::string & word) const {
 }
 
 std::vector<std::string> Engine::homophones(const std::string & word, size_t max) const {
+    sync_wait_lexicon();
     std::shared_ptr<const Lexicon> lex;
     std::shared_ptr<const Vocab> vocab;
     {
@@ -469,6 +472,8 @@ std::string Engine::status_fields() const {
     return std::string(b) + stats_.json();
 }
 
+static bool sync_ai();
+
 bool Engine::prepare(const std::string & context) {
     std::shared_ptr<const Vocab> vocab;
     int chars;
@@ -501,6 +506,14 @@ bool Engine::prepare(const std::string & context) {
     prepare_ctx_ = std::move(ctx);
     prepare_pending_ = true;
     cv_.notify_all();
+    if (sync_ai()) {
+        // 只用于回放测试：等工作线程做完这次预解码（最多 10 秒）
+        for (int i = 0; i < 10000 && prepare_pending_ && state_ == EngineState::Ready; ++i) {
+            mu_.unlock();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            mu_.lock();
+        }
+    }
     return true;
 }
 
@@ -538,6 +551,31 @@ void Engine::clear_prep_track_locked() {
     prep_recent_.clear();
     miss_recent_.clear();
 }
+
+// 回放与冒烟测试用：环境变量 SUZU_SYNC_AI=1 时，所有请求都等到算完（时限当作 10 分钟），
+// 结果与机器快慢、负载无关，回放可以不按真人节奏等待。正常使用不设置。
+// 预解码也等到算完再返回：否则后台预解码与前台打分可能拼进同一批计算，分数有微小漂移，分数接近的候选会换位。
+static bool sync_ai() {
+    static const bool sync = [] {
+        const char * v = std::getenv("SUZU_SYNC_AI");
+        return v && *v && *v != '0';
+    }();
+    return sync;
+}
+
+void Engine::sync_wait_lexicon() const {
+    if (!sync_ai()) return;
+    std::unique_lock<std::mutex> lk(mu_);
+    for (int i = 0; i < 10000 && !lexicon_ && !cfg_.lexicon_dir.empty() &&
+                    (state_ == EngineState::Ready || state_ == EngineState::Loading);
+         ++i) {
+        lk.unlock();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        lk.lock();
+    }
+}
+
+static double effective_budget(double budget_ms) { return sync_ai() ? 600000.0 : budget_ms; }
 
 // ---- 打分与生成都分两段：begin_* 在调用方线程上分词、查缓存、入队，不等待；finish_* 等到截止时刻并填写结果。
 // begin_* 返回 nullptr 表示结果已经确定（失败或缓存命中），不必等待。score、generate、score_gen 共用这两段。
@@ -751,6 +789,7 @@ void Engine::finish_generate(const std::shared_ptr<ScoreJob> & job, Clock::time_
 }
 
 ScoreResult Engine::score(const std::string & context, const std::vector<std::string> & cands, double budget_ms) {
+    budget_ms = effective_budget(budget_ms);
     const Clock::time_point t0 = Clock::now();
     ScoreResult res;
     auto job = begin_score(context, cands, t0, &res);
@@ -761,6 +800,7 @@ ScoreResult Engine::score(const std::string & context, const std::vector<std::st
 }
 
 ScoreResult Engine::score_quiet(const std::string & context, const std::vector<std::string> & cands, double budget_ms) {
+    budget_ms = effective_budget(budget_ms);
     const Clock::time_point t0 = Clock::now();
     ScoreResult res;
     auto job = begin_score(context, cands, t0, &res);
@@ -770,6 +810,8 @@ ScoreResult Engine::score_quiet(const std::string & context, const std::vector<s
 }
 
 GenResult Engine::generate(const std::string & context, const std::string & input, int k, double budget_ms) {
+    sync_wait_lexicon();
+    budget_ms = effective_budget(budget_ms);
     const Clock::time_point t0 = Clock::now();
     GenResult res;
     auto job = begin_generate(context, input, k, t0, &res);
@@ -781,6 +823,8 @@ GenResult Engine::generate(const std::string & context, const std::string & inpu
 
 MixedResult Engine::mixed_decode(const std::string & context, const std::string & input, int beam,
                                  int max_homophones, double budget_ms, const MixedOptions & opt, WaitPolicy policy) {
+    sync_wait_lexicon();
+    budget_ms = effective_budget(budget_ms);
     MixedResult out;
     bool has_plain = false;
     double plain = 0.0;
@@ -801,6 +845,8 @@ MixedResult Engine::mixed_decode(const std::string & context, const std::string 
 
 LatticeResult Engine::lattice_decode(const std::string & context, const std::string & input, int beam,
                                      int max_homophones, double budget_ms, int max_abbrev, WaitPolicy policy) {
+    sync_wait_lexicon();
+    budget_ms = effective_budget(budget_ms);
     LatticeResult res = lattice_decode_impl(context, input, beam, max_homophones, budget_ms, max_abbrev);
     const WaitOutcome wo = (policy == WaitPolicy::AsyncRefresh && res.status == ScoreStatus::Timeout)
                                ? WaitOutcome::Deferred
@@ -977,6 +1023,8 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
 
 ScoreGenResult Engine::score_gen(const std::string & context, const std::vector<std::string> & cands,
                                  const std::string & input, int k, ScoreGenMode mode, double budget_ms) {
+    sync_wait_lexicon();
+    budget_ms = effective_budget(budget_ms);
     ScoreGenResult out = score_gen_impl(context, cands, input, k, mode, budget_ms);
     // 一次调用只算一次：打分预计本来就超预算时按延后计（生成随打分一起撤掉）；
     // 否则任一部分超时就是白等了时限，任一部分拿到结果算成功

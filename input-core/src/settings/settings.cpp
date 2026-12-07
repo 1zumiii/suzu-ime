@@ -23,7 +23,15 @@ const char * const kSchema = "rime_ice";
 const char * const kSettingsFile = "suzu_settings.yaml";
 const char * const kHook = "__patch: suzu_settings:/patch?";
 
-enum class Type { Bool, Int, Float };
+enum class Type { Bool, Int, Float, Key };
+
+struct SettingVal {
+    double num = 0;
+    std::string str;
+    bool is_str = false;
+    static SettingVal from_num(double v) { return SettingVal{v, {}, false}; }
+    static SettingVal from_str(std::string s) { return SettingVal{0, std::move(s), true}; }
+};
 
 struct Field {
     const char * group;
@@ -34,9 +42,10 @@ struct Field {
     const char * label;
     const char * help;
     bool safe = false;   // 开关类、改了不影响排序准确率：设置应用里放在不加锁的“输入功能”页
+    const char * def_str = nullptr;  // Type::Key 默认值
 };
 
-// 与 suzu_settings.py 的 FIELDS 一致（顺序、范围、文案）。默认值取 rime-suzu 的 rime_ice.custom.yaml
+// 最初与 suzu_settings.py 的 FIELDS 一致，之后新增的项只在这里（独立客户端的设置应用读这张表）。默认值取 rime-suzu 的 rime_ice.custom.yaml
 // 与 Lua 里的默认值，只在用户目录还没有编译产物时使用
 const Field kFields[] = {
     {"AI 排序", "llm_rerank/unified/top_gate", Type::Float, 0, 10, 0.1, 1.5, "首位门控",
@@ -67,6 +76,18 @@ const Field kFields[] = {
      "光标移到已输入的文字上时，候选窗列出同音替换候选。按数字键替换，按 Esc 收起。", true},
     {"中英混输", "llm_rerank/mixed_ambiguous", Type::Bool, 0, 0, 0, 0, "高歧义英文识别",
      "识别能拼成拼音的英文单词，如 bug、meeting。开启后可能增加输入延迟。", true},
+    {"候选", "emoji_defer_filter/min_position", Type::Int, 0, 20, 1, 5, "emoji 排在几个候选之后",
+     "前几个文字候选之后才放 emoji。默认 5，即第一页不放；0 为不推迟。", true},
+    {"快捷键", "key_binder/drop_cand", Type::Key, 0, 0, 0, 0, "删词",
+     "高亮的候选以后不再出现。", true, "Control+d"},
+    {"快捷键", "key_binder/hide_cand", Type::Key, 0, 0, 0, 0, "隐藏",
+     "高亮的候选在这个拼音下不再出现，其他拼音照常。", true, "Control+x"},
+    {"快捷键", "key_binder/turn_down_cand", Type::Key, 0, 0, 0, 0, "降频",
+     "高亮的候选在这个拼音下排到第 4 位以后。", true, "Control+j"},
+    {"快捷键", "key_binder/select_first_character", Type::Key, 0, 0, 0, 0, "以词定字（首字）",
+     "上屏高亮候选的第一个字。", true, "bracketleft"},
+    {"快捷键", "key_binder/select_last_character", Type::Key, 0, 0, 0, 0, "以词定字（末字）",
+     "上屏高亮候选的最后一个字。", true, "bracketright"},
 };
 
 const Field * find_field(const std::string & path) {
@@ -80,8 +101,34 @@ const char * type_name(Type t) {
         case Type::Bool: return "bool";
         case Type::Int: return "int";
         case Type::Float: return "float";
+        case Type::Key: return "key";
     }
     return "float";
+}
+
+SettingVal default_val(const Field & f) {
+    if (f.type == Type::Key) return SettingVal::from_str(f.def_str ? f.def_str : "");
+    return SettingVal::from_num(f.def);
+}
+
+bool valid_key_spec(const std::string & s) {
+    if (s.empty() || s.size() > 64) return false;
+    for (unsigned char c : s) {
+        if (c <= 0x20 || c >= 0x7f || c == '"' || c == '\'' || c == '\\') return false;
+    }
+    // 允许单个键名或 Modifier+Key 格式，修饰键仅限 Control / Shift / Alt / Super
+    size_t start = 0;
+    while (start < s.size()) {
+        size_t plus = s.find('+', start);
+        if (plus == std::string::npos) {
+            return start < s.size();
+        }
+        std::string mod = s.substr(start, plus - start);
+        if (mod != "Control" && mod != "Shift" && mod != "Alt" && mod != "Super") return false;
+        start = plus + 1;
+        if (start >= s.size()) return false;
+    }
+    return false;
 }
 
 // ---------------------------------------------------------------- 文件
@@ -213,13 +260,17 @@ std::map<std::string, std::string> yaml_scalars(const std::string & text) {
 }
 
 // 字符串转成字段的值；格式不对返回空
-std::optional<double> parse_value(const Field & f, const std::string & raw) {
+std::optional<SettingVal> parse_value(const Field & f, const std::string & raw) {
     std::string s = strip(raw);
+    if (f.type == Type::Key) {
+        if (!valid_key_spec(s)) return std::nullopt;
+        return SettingVal::from_str(s);
+    }
     if (f.type == Type::Bool) {
         std::string l;
         for (char c : s) l.push_back((char)std::tolower((unsigned char)c));
-        if (l == "true" || l == "yes" || l == "on") return 1.0;
-        if (l == "false" || l == "no" || l == "off") return 0.0;
+        if (l == "true" || l == "yes" || l == "on") return SettingVal::from_num(1.0);
+        if (l == "false" || l == "no" || l == "off") return SettingVal::from_num(0.0);
         return std::nullopt;
     }
     if (s.empty()) return std::nullopt;
@@ -227,22 +278,24 @@ std::optional<double> parse_value(const Field & f, const std::string & raw) {
     double v = std::strtod(s.c_str(), &end);
     if (!end || *end != '\0' || !std::isfinite(v)) return std::nullopt;
     if (f.type == Type::Int) v = std::trunc(v);
-    return v;
+    return SettingVal::from_num(v);
 }
 
-std::string fmt_yaml(const Field & f, double v) {
-    if (f.type == Type::Bool) return v != 0 ? "true" : "false";
-    if (f.type == Type::Int) return std::to_string((long long)v);
-    double r = std::round(v * 1e6) / 1e6;   // 与 Python 的 repr(round(v, 6)) 一致
+std::string fmt_yaml(const Field & f, const SettingVal & v) {
+    if (f.type == Type::Key) return json::quote(v.str);
+    if (f.type == Type::Bool) return v.num != 0 ? "true" : "false";
+    if (f.type == Type::Int) return std::to_string((long long)v.num);
+    double r = std::round(v.num * 1e6) / 1e6;   // 与 Python 的 repr(round(v, 6)) 一致
     std::string s = json::number(r);
     if (s.find_first_of(".en") == std::string::npos) s += ".0";
     return s;
 }
 
-std::string fmt_json(const Field & f, double v) {
-    if (f.type == Type::Bool) return v != 0 ? "true" : "false";
-    if (f.type == Type::Int) return std::to_string((long long)v);
-    return json::number(v);
+std::string fmt_json(const Field & f, const SettingVal & v) {
+    if (f.type == Type::Key) return json::quote(v.str);
+    if (f.type == Type::Bool) return v.num != 0 ? "true" : "false";
+    if (f.type == Type::Int) return std::to_string((long long)v.num);
+    return json::number(v.num);
 }
 
 std::string fmt_num(double v) {
@@ -250,10 +303,22 @@ std::string fmt_num(double v) {
 }
 
 // 校验前端提交的值。合法时返回规范化的值，否则返回空并写 *why（文案与 Python 版相同）
-std::optional<double> check_value(const Field & f, const json::Value & v, std::string * why) {
+std::optional<SettingVal> check_value(const Field & f, const json::Value & v, std::string * why) {
     const std::string label = f.label;
+    if (f.type == Type::Key) {
+        if (v.kind != json::Value::String) {
+            *why = label + " 须为快捷键字符串";
+            return std::nullopt;
+        }
+        std::string s = strip(v.str);
+        if (!valid_key_spec(s)) {
+            *why = label + " 不是有效的快捷键";
+            return std::nullopt;
+        }
+        return SettingVal::from_str(s);
+    }
     if (f.type == Type::Bool) {
-        if (v.kind == json::Value::Bool) return v.b ? 1.0 : 0.0;
+        if (v.kind == json::Value::Bool) return SettingVal::from_num(v.b ? 1.0 : 0.0);
         *why = label + " 须为开或关";
         return std::nullopt;
     }
@@ -270,7 +335,7 @@ std::optional<double> check_value(const Field & f, const json::Value & v, std::s
         *why = label + " 须在 " + fmt_num(f.min) + " 到 " + fmt_num(f.max) + " 之间";
         return std::nullopt;
     }
-    return x;
+    return SettingVal::from_num(x);
 }
 
 // ---------------------------------------------------------------- 接入
@@ -329,33 +394,33 @@ bool drop_legacy_hook(const Dir & d) {
 
 // ---------------------------------------------------------------- 覆盖值与生效值
 
-std::map<std::string, double> read_overrides(const Dir & d) {
-    std::map<std::string, double> out;
+std::map<std::string, SettingVal> read_overrides(const Dir & d) {
+    std::map<std::string, SettingVal> out;
     std::string text;
     if (!read_file(d.settings(), &text)) return out;
     for (auto & kv : yaml_scalars(text)) {
         if (kv.first.rfind("patch/", 0) != 0) continue;
         const Field * f = find_field(kv.first.substr(6));
         if (!f) continue;
-        if (auto v = parse_value(*f, kv.second)) out[f->path] = *v;
+        if (auto v = parse_value(*f, kv.second)) out[f->path] = std::move(*v);
     }
     return out;
 }
 
-std::map<std::string, double> read_effective(const Dir & d) {
-    std::map<std::string, double> out;
+std::map<std::string, SettingVal> read_effective(const Dir & d) {
+    std::map<std::string, SettingVal> out;
     std::string text;
     if (!read_file(d.built(), &text)) return out;
     auto flat = yaml_scalars(text);
     for (const Field & f : kFields) {
         auto it = flat.find(f.path);
         if (it == flat.end()) continue;
-        if (auto v = parse_value(f, it->second)) out[f.path] = *v;
+        if (auto v = parse_value(f, it->second)) out[f.path] = std::move(*v);
     }
     return out;
 }
 
-bool write_overrides(const Dir & d, const std::map<std::string, double> & values) {
+bool write_overrides(const Dir & d, const std::map<std::string, SettingVal> & values) {
     std::string text = std::string("# 由 Suzu 设置页生成，请在设置页里修改。由 ") + kSchema +
                        ".schema.yaml 的 __patch 在 " + kSchema + ".custom 之后引用，优先于其中的同名设置。\npatch:\n";
     for (const Field & f : kFields) {
@@ -380,9 +445,9 @@ std::string describe_json() {
         first = false;
         o += "{\"key\":" + json::quote(f.path) + ",\"group\":" + json::quote(f.group) +
              ",\"type\":" + json::quote(type_name(f.type)) + ",\"label\":" + json::quote(f.label) +
-             ",\"help\":" + json::quote(f.help) + ",\"default\":" + fmt_json(f, f.def);
+             ",\"help\":" + json::quote(f.help) + ",\"default\":" + fmt_json(f, default_val(f));
         if (f.safe) o += ",\"safe\":true";
-        if (f.type != Type::Bool)
+        if (f.type == Type::Int || f.type == Type::Float)
             o += ",\"min\":" + json::number(f.min) + ",\"max\":" + json::number(f.max) + ",\"step\":" + json::number(f.step);
         o += "}";
     }
@@ -399,7 +464,7 @@ SuzuStatus read_json(const std::string & user_data_dir, std::string * out_json) 
     std::string o = "{";
     bool first = true;
     for (const Field & f : kFields) {
-        double v = f.def;
+        SettingVal v = default_val(f);
         if (auto it = over.find(f.path); it != over.end()) v = it->second;
         else if (auto it2 = eff.find(f.path); it2 != eff.end()) v = it2->second;
         if (!first) o += ",";
@@ -422,7 +487,7 @@ SuzuStatus write_json(const std::string & user_data_dir, const std::string & cha
     if (!json::parse_flat_object(changes_json, &changes, &perr)) return SUZU_E_INVALID_ARGUMENT;
 
     std::map<std::string, std::string> errors;
-    std::map<std::string, double> clean;   // null = 显式写入默认值，覆盖 build 中的旧编译值
+    std::map<std::string, SettingVal> clean;   // null = 显式写入默认值，覆盖 build 中的旧编译值
     for (auto & kv : changes) {
         const Field * f = find_field(kv.first);
         if (!f) {
@@ -430,11 +495,11 @@ SuzuStatus write_json(const std::string & user_data_dir, const std::string & cha
             continue;
         }
         if (kv.second.kind == json::Value::Null) {
-            clean[f->path] = f->def;
+            clean[f->path] = default_val(*f);
             continue;
         }
         std::string why;
-        if (auto v = check_value(*f, kv.second, &why)) clean[f->path] = *v;
+        if (auto v = check_value(*f, kv.second, &why)) clean[f->path] = std::move(*v);
         else errors[f->path] = why;
     }
 

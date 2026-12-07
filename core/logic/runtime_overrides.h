@@ -70,6 +70,9 @@ public:
     std::optional<int> get_int(const std::string & key) const override;
     std::optional<double> get_double(const std::string & key) const override;
     std::optional<std::string> get_string(const std::string & key) const override;
+    // 覆盖层只放标量；列表与映射照读方案
+    std::vector<std::string> get_list(const std::string & key) const override { return base_.get_list(key); }
+    std::vector<std::string> get_keys(const std::string & key) const override { return base_.get_keys(key); }
 
 private:
     const ConfigReader & base_;

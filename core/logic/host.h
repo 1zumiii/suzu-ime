@@ -15,6 +15,10 @@ public:
     virtual std::optional<int> get_int(const std::string & key) const = 0;
     virtual std::optional<double> get_double(const std::string & key) const = 0;
     virtual std::optional<std::string> get_string(const std::string & key) const = 0;
+    // 列表项（标量）；不是列表或不存在时返回空。方案工具用（置顶词、降权英文词等）
+    virtual std::vector<std::string> get_list(const std::string & key) const { (void)key; return {}; }
+    // 映射的键，按配置里的顺序；不是映射或不存在时返回空
+    virtual std::vector<std::string> get_keys(const std::string & key) const { (void)key; return {}; }
 };
 
 // 翻译器查询用的段：Current 取组合的最后一段（第二阶段），Abc 为 [0, 输入长度) 且标签为 abc
@@ -39,6 +43,15 @@ public:
     // script_translator@translator 的 query；最多取 max_scan 个候选（end 为覆盖到的字节位置）。
     // 没有段（Current 时组合为空）或翻译器不可用时返回空，ok 为 false
     virtual std::vector<Cand> query(const std::string & input, QuerySegment seg, int max_scan, bool & ok) = 0;
+    // 按指定方案词典（如 radical_pinyin）以编码前缀查词，返回匹配词条的文字列表（最多 limit 条）
+    virtual std::vector<std::string> dict_lookup_texts(const std::string & schema,
+                                                       const std::string & code,
+                                                       int limit) {
+        (void)schema;
+        (void)code;
+        (void)limit;
+        return {};
+    }
 };
 
 }  // namespace suzu::logic

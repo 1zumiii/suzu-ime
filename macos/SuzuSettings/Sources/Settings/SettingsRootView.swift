@@ -4,6 +4,7 @@ import SwiftUI
 enum SettingsSection: String, CaseIterable, Identifiable {
     case appearance = "外观"
     case inputFeatures = "输入功能"
+    case shortcuts = "快捷键与工具"
     case aiAndRanking = "AI 与排序"
     case models = "模型"
     case emojiMapping = "候选映射"
@@ -16,6 +17,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .appearance: return String(localized: "外观")
         case .inputFeatures: return String(localized: "输入功能")
+        case .shortcuts: return String(localized: "快捷键与工具")
         case .aiAndRanking: return String(localized: "AI 与排序")
         case .models: return String(localized: "模型")
         case .emojiMapping: return String(localized: "候选映射")
@@ -28,6 +30,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .appearance: return "paintbrush"
         case .inputFeatures: return "keyboard"
+        case .shortcuts: return "command"
         case .aiAndRanking: return "sparkles"
         case .models: return "cpu"
         case .emojiMapping: return "text.badge.plus"
@@ -40,6 +43,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .appearance: return String(localized: "调整候选栏的字体、颜色和间距。改动即时生效。")
         case .inputFeatures: return String(localized: "开关输入时的辅助功能。保存后立即生效，无需重新部署。")
+        case .shortcuts: return String(localized: "查看或修改候选操作的快捷键，以及各种输入工具的打法。")
         case .aiAndRanking: return String(localized: "调整候选排序和生成参数。保存后立即生效，无需重新部署。")
         case .models: return String(localized: "管理本地 AI 排序模型和 Rime 语法模型。")
         case .emojiMapping: return String(localized: "为常用拼音或词语添加自定义候选。")
@@ -70,6 +74,7 @@ struct SettingsRootView: View {
                 Section("输入体验") {
                     sidebarRow(.appearance)
                     sidebarRow(.inputFeatures)
+                    sidebarRow(.shortcuts)
                     sidebarRow(.emojiMapping)
                 }
                 Section("本地 AI") {
@@ -108,6 +113,8 @@ struct SettingsRootView: View {
                         AppearanceView(store: store)
                     case .inputFeatures:
                         InputFeaturesView(store: store)
+                    case .shortcuts:
+                        ShortcutsView(store: store)
                     case .aiAndRanking:
                         ParametersView(store: store)
                     case .models:
@@ -140,9 +147,17 @@ struct SettingsRootView: View {
     }
 
     private func sidebarRow(_ section: SettingsSection) -> some View {
-        Label(section.title, systemImage: section.symbol)
-            .padding(.vertical, 3)
-            .tag(section)
+        HStack {
+            Label(section.title, systemImage: section.symbol)
+            if section == .status, store.availableUpdate != nil {
+                Spacer()
+                Circle()
+                    .fill(Color.accentColor)
+                    .frame(width: 7, height: 7)
+            }
+        }
+        .padding(.vertical, 3)
+        .tag(section)
     }
 
     private func pageHeader(_ section: SettingsSection) -> some View {

@@ -17,6 +17,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 set(SUZU_INPUT_CORE_TESTS OFF CACHE BOOL "" FORCE)
+set(SUZU_NATIVE_PIPELINE ON CACHE BOOL "原生候选流水线（ime-137）：input-core 主导按键路由与候选排序")
 add_subdirectory(../input-core input-core)
 
 set(SUZU_BUNDLE_ID "izumiii.suzu.inputmethod.Suzu" CACHE STRING "应用包 ID（TIS 要求含 .inputmethod.）")
@@ -34,11 +35,14 @@ set(_settings_res "${CMAKE_CURRENT_SOURCE_DIR}/SuzuSettings/Resources")
 
 # 两个应用共用的 Swift 源码
 set(SUZU_SHARED_SOURCES
-  Shared/Sources/AppearanceSettings.swift)
+  Shared/Sources/AppearanceSettings.swift
+  Shared/Sources/AppUpdater.swift)
 
 set(SUZU_INPUT_SOURCES
   SuzuInput/Sources/App/main.swift
   SuzuInput/Sources/App/AccessibilityStatusReporter.swift
+  SuzuInput/Sources/App/GlyphScanner.swift
+  SuzuInput/Sources/App/UpdateNotifier.swift
   SuzuInput/Sources/Core/CoreBridge.swift
   SuzuInput/Sources/Input/RimeKey.swift
   SuzuInput/Sources/Input/InlineComposition.swift
@@ -58,6 +62,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Settings/AppearanceView.swift
   SuzuSettings/Sources/Settings/ParametersView.swift
   SuzuSettings/Sources/Settings/EmojiMappingView.swift
+  SuzuSettings/Sources/Settings/ShortcutsView.swift
   SuzuSettings/Sources/Settings/StatusView.swift
   SuzuSettings/Sources/Models/ModelLibrary.swift
   SuzuSettings/Sources/Models/ModelStore.swift
@@ -83,7 +88,7 @@ target_compile_options(SuzuInput PRIVATE
   "$<$<COMPILE_LANGUAGE:Swift>:-import-objc-header>"
   "$<$<COMPILE_LANGUAGE:Swift>:${_bridging_header}>")
 target_link_libraries(SuzuInput PRIVATE suzu_input_core "-framework InputMethodKit" "-framework AppKit"
-  "-framework Carbon" "-framework ApplicationServices" "-framework CoreText")
+  "-framework Carbon" "-framework ApplicationServices" "-framework CoreText" "-framework UserNotifications")
 
 # macOS 26 起，图标要用 Icon Composer 格式（Suzu.icon）编译成 Assets.car，
 # 否则系统会把旧式图标缩小一号、垫上浅色底板。AppIcon.icns 留作没有 Assets.car 时的备用。
@@ -179,7 +184,8 @@ else()
 
   if(_cfg_dir AND _dict_dir)
     add_custom_target(SuzuSharedData ALL
-      COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/stage_shared_data.sh"
+      COMMAND ${CMAKE_COMMAND} -E env "SUZU_NATIVE_PIPELINE=$<BOOL:${SUZU_NATIVE_PIPELINE}>"
+        "${CMAKE_CURRENT_SOURCE_DIR}/scripts/stage_shared_data.sh"
         "${SUZU_REPO_ROOT}" "${_cfg_dir}" "${_dict_dir}" "${_shared_out}" "${CMAKE_BINARY_DIR}/dict-packs"
       DEPENDS SuzuInput
       COMMENT "组装 Suzu 简体方案（固定版本的 rime-suzu + 白霜词库 + Suzu AI Lua）到应用包 SharedSupport")

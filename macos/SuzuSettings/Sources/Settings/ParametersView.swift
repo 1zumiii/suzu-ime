@@ -172,6 +172,9 @@ struct FieldRowView: View {
         case .float:
             NumberControl(field: field, store: store, range: (field.min ?? 0)...(field.max ?? 10),
                           step: field.step ?? 0.1)
+
+        case .key:
+            EmptyView()
         }
     }
 }

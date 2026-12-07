@@ -68,6 +68,8 @@ guard let server = IMKServer(name: connectionName, bundleIdentifier: Bundle.main
 SuzuApp.observeHostChanges()
 SuzuApp.aiStateChanged()
 AccessibilityStatusReporter.shared.start(userDataDir: support)
+GlyphScanner.startIfNeeded(userDataDir: support)
+UpdateNotifier.shared.start(userDataDir: support)
 withExtendedLifetime((server, termination)) {
     NSApplication.shared.run()
 }

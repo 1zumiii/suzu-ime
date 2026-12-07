@@ -127,6 +127,52 @@ if [[ -f "$RIME_CONFIG_DIR/rime_ice.custom.yaml" ]]; then
   cp -p "$RIME_CONFIG_DIR/rime_ice.custom.yaml" "$STAGE_TMP/suzu_rime_ice.yaml"
 fi
 
+# 原生候选流水线（ime-137，环境变量 SUZU_NATIVE_PIPELINE=1）：Suzu 的 4 个 Lua 组件与全部方案工具换成占位组件
+# suzu_native_slot@*，列表下标不变，其余按下标打的补丁照常生效。input-core 看到占位组件就走原生流水线，
+# 按占位组件的顺序建工具链（core/addons）。force_gc 仅给 librime-lua 做 GC，原生无需运行。
+NATIVE_TOOLS=(
+  filter:corrector filter:autocap_filter filter:v_filter filter:pin_cand_filter filter:cn_en_spacer
+  filter:model_badge_filter filter:long_word_filter filter:reduce_english_filter filter:emoji_defer_filter
+  filter:cold_word_drop.filter filter:search@radical_pinyin
+  translator:date_translator translator:lunar translator:uuid translator:unicode translator:number_translator
+  translator:calc_translator translator:ab_question_translator translator:force_gc
+  processor:select_character processor:cold_word_drop.processor processor:digit_sep_cn
+)
+if [[ "${SUZU_NATIVE_PIPELINE:-0}" == "1" && -f "$STAGE_TMP/suzu_rime_ice.yaml" ]]; then
+  sed -i '' \
+    -e 's/lua_filter@\*recent_boost_filter$/suzu_native_slot@recent/' \
+    -e 's/lua_processor@\*ai_rerank_processor$/suzu_native_processor@processor/' \
+    -e 's/lua_processor@\*ai_rerank_app_ctx$/suzu_native_processor@app_ctx/' \
+    -e 's/lua_filter@\*ai_rerank_filter$/suzu_native_slot@rerank/' \
+    "$STAGE_TMP/suzu_rime_ice.yaml"
+  if [[ "$(grep -cE 'suzu_native_(slot|processor)@[a-z_]*$' "$STAGE_TMP/suzu_rime_ice.yaml")" != "4" ]]; then
+    echo "suzu_rime_ice.yaml 里没找齐 Suzu 的 4 个 Lua 组件，无法换成原生占位组件" >&2
+    exit 1
+  fi
+  for tool in "${NATIVE_TOOLS[@]}"; do
+    kind="${tool%%:*}"
+    name="${tool#*:}"
+    pat="lua_${kind}@\\*${name//./\\.}"
+    case "$kind" in
+      processor) slot="suzu_native_processor@${name}" ;;
+      translator) slot="suzu_native_translator@${name}" ;;
+      *) slot="suzu_native_slot@${kind}:${name}" ;;
+    esac
+    n=0
+    for f in "$STAGE_TMP/rime_ice.schema.yaml" "$STAGE_TMP/suzu_rime_ice.yaml"; do
+      c="$(grep -cE "${pat}([[:space:]]|\$)" "$f" || true)"
+      if [[ "$c" != "0" ]]; then
+        sed -i '' -E "s/${pat}([[:space:]]|\$)/${slot}\1/" "$f"
+        n=$((n + c))
+      fi
+    done
+    if [[ "$n" != "1" ]]; then
+      echo "方案里 lua_${kind}@*${name} 出现 ${n} 次（应为 1 次），无法换成原生占位组件" >&2
+      exit 1
+    fi
+  done
+fi
+
 # 改写 rime_ice.schema.yaml 顶部的 __patch 顺序：
 #   suzu_rime_ice -> suzu_pack -> rime_ice.custom -> suzu_settings -> suzu_grammar
 awk '

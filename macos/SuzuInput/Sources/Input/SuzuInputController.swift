@@ -195,7 +195,13 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
 
         menu.addItem(NSMenuItem.separator())
 
-        let settingsItem = NSMenuItem(title: "Suzu 设置…", action: #selector(openSettings), keyEquivalent: "")
+        let settingsTitle: String
+        if let rel = UpdateNotifier.shared.availableRelease {
+            settingsTitle = "Suzu 设置…（新版本 v\(rel.version.description)）"
+        } else {
+            settingsTitle = "Suzu 设置…"
+        }
+        let settingsItem = NSMenuItem(title: settingsTitle, action: #selector(openSettings), keyEquivalent: "")
         settingsItem.target = self
         menu.addItem(settingsItem)
 

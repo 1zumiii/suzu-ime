@@ -105,10 +105,24 @@ for bin in \
 done
 echo "TeamIdentifier 校验通过：$APP_TEAM"
 
-# 编写 postinstall：处理升级后的旧进程退出与长生命周期应用重连说明
+# 编写 postinstall：清理会遮挡系统级新版的用户级旧副本，并结束旧进程让系统按需拉起新版
 cat > "$OUT_DIR/scripts/postinstall" <<'POSTINSTALL'
 #!/usr/bin/env bash
 set -euo pipefail
+
+# 若本次装在系统级 /Library/Input Methods/Suzu.app，则清理当前登录用户目录下的旧副本，
+# 避免 macOS 优先加载 ~/Library/Input Methods/Suzu.app 导致升级不生效。
+if [[ -d "/Library/Input Methods/Suzu.app" ]]; then
+  CONSOLE_USER="$(stat -f '%Su' /dev/console 2>/dev/null || true)"
+  if [[ -n "$CONSOLE_USER" && "$CONSOLE_USER" != "root" && "$CONSOLE_USER" != "loginwindow" ]]; then
+    USER_HOME="$(dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory 2>/dev/null | awk '{print $2}' || true)"
+    USER_APP="${USER_HOME}/Library/Input Methods/Suzu.app"
+    if [[ -n "$USER_HOME" && -d "$USER_APP" ]]; then
+      rm -rf "$USER_APP"
+      echo "[Suzu] 已移除用户目录下的旧版本副本：$USER_APP"
+    fi
+  fi
+fi
 
 # 结束旧进程让系统在下次切换输入源时按需拉起新版本，绝不手动 open -gj
 killall Suzu 2>/dev/null || true

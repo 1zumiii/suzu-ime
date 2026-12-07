@@ -16,6 +16,15 @@ using namespace suzu::logic;
 
 struct FakeConfig : ConfigReader {
     std::map<std::string, std::string> v;
+    std::map<std::string, std::vector<std::string>> lists, keys;
+    std::vector<std::string> get_list(const std::string & k) const override {
+        auto it = lists.find(k);
+        return it == lists.end() ? std::vector<std::string>{} : it->second;
+    }
+    std::vector<std::string> get_keys(const std::string & k) const override {
+        auto it = keys.find(k);
+        return it == keys.end() ? std::vector<std::string>{} : it->second;
+    }
     std::optional<bool> get_bool(const std::string & k) const override {
         auto it = v.find(k);
         if (it == v.end()) return std::nullopt;
@@ -49,6 +58,7 @@ struct FakeHost : SessionHost {
     std::string ud, sd;
     std::unordered_map<std::string, std::string> reverse;           // 字 → 读音
     std::unordered_map<std::string, std::vector<Cand>> tails;       // 查询输入 → 候选
+    std::unordered_map<std::string, std::vector<std::string>> dict_texts;  // "schema:code" → 词表
     std::function<void(const std::string &)> on_option;            // set_option 时通知
 
     std::string schema_id() const override { return sid; }
@@ -72,6 +82,19 @@ struct FakeHost : SessionHost {
         if (it == reverse.end()) return std::nullopt;
         return it->second;
     }
+    std::vector<std::string> dict_lookup_texts(const std::string & schema,
+                                               const std::string & code,
+                                               int limit) override {
+        auto it = dict_texts.find(schema + ":" + code);
+        if (it == dict_texts.end()) return {};
+        std::vector<std::string> out;
+        for (const auto & s : it->second) {
+            if (static_cast<int>(out.size()) >= limit) break;
+            out.push_back(s);
+        }
+        return out;
+    }
+
     int queries = 0;
     std::vector<Cand> query(const std::string & input, QuerySegment, int max_scan, bool & ok) override {
         ok = true;

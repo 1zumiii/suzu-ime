@@ -154,6 +154,8 @@ void usage(const char * prog) {
                  "  --key-interval-ms <N>  按键间固定间隔毫秒（默认 0）\n"
                  "  --full-deploy          启动后执行一次 full_check 部署\n"
                  "  --no-refresh           不响应超时补刷事件（对照用）\n"
+                 "  --fast                 快速模式（功能对照用，不能测延迟）：模型请求都等到算完（SUZU_SYNC_AI），\n"
+                 "                         忽略按键间隔与 sleep，settle 只在最后记一次快照（probe:end）\n"
                  "脚本命令 settle <ms>：等待 ms 毫秒，期间响应补刷，并在最后一键后 0/30/60/120/200/400 ms 记录快照（probe:<ms>）\n",
                  prog);
 }
@@ -169,6 +171,7 @@ int main(int argc, char ** argv) {
     int key_interval_ms = 0;
     bool full_deploy = false;
     bool refresh_enabled = true;
+    bool fast = false;
 
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -188,6 +191,8 @@ int main(int argc, char ** argv) {
             key_interval_ms = std::atoi(v.c_str());
         } else if (a == "--full-deploy") {
             full_deploy = true;
+        } else if (a == "--fast") {
+            fast = true;
         } else if (a == "--no-refresh") {
             refresh_enabled = false;
         } else {
@@ -199,6 +204,16 @@ int main(int argc, char ** argv) {
     if (shared_dir.empty() || user_dir.empty() || script_path.empty()) {
         usage(argv[0]);
         return 2;
+    }
+
+    if (fast) {
+        // 必须在创建核心（启动推理引擎）之前设置
+#ifdef _WIN32
+        _putenv_s("SUZU_SYNC_AI", "1");
+#else
+        setenv("SUZU_SYNC_AI", "1", 1);
+#endif
+        key_interval_ms = 0;
     }
 
     SuzuBuildInfo binfo;
@@ -315,7 +330,7 @@ int main(int argc, char ** argv) {
             suzu_session_set_host_context(session, &hctx);
         } else if (cmd == "sleep") {
             int ms = std::atoi(arg.c_str());
-            if (ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+            if (ms > 0 && !fast) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
         } else if (cmd == "wait_ai") {
             int timeout_ms = arg.empty() ? 5000 : std::atoi(arg.c_str());
             auto deadline = Clock::now() + std::chrono::milliseconds(timeout_ms);
@@ -370,6 +385,15 @@ int main(int argc, char ** argv) {
             }
         } else if (cmd == "settle") {
             const int total = arg.empty() ? 400 : std::atoi(arg.c_str());
+            if (fast) {
+                poll_refresh();
+                const SuzuSnapshot * ps = nullptr;
+                if (suzu_session_snapshot(session, &ps) == SUZU_OK && ps) {
+                    if (trace_out) trace_out << snapshot_to_json(ps, "probe:end", elapsed_ms(last_key, Clock::now())) << "\n";
+                    suzu_snapshot_release(ps);
+                }
+                continue;
+            }
             for (int p : {0, 30, 60, 120, 200, 400}) {
                 if (p > total) break;
                 wait_with_refresh(last_key + std::chrono::milliseconds(p));
