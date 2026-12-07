@@ -23,6 +23,7 @@ SOURCES=(
   macos/SuzuSettings/Sources/Settings/AppearanceView.swift
   macos/SuzuSettings/Sources/Settings/ParametersView.swift
   macos/SuzuSettings/Sources/Settings/EmojiMappingView.swift
+  macos/SuzuSettings/Sources/Settings/ShortcutsView.swift
   macos/SuzuSettings/Sources/Settings/StatusView.swift
   macos/SuzuSettings/Sources/Models/ModelLibrary.swift
   macos/SuzuSettings/Sources/Models/ModelStore.swift

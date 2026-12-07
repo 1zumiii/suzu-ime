@@ -60,6 +60,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Settings/AppearanceView.swift
   SuzuSettings/Sources/Settings/ParametersView.swift
   SuzuSettings/Sources/Settings/EmojiMappingView.swift
+  SuzuSettings/Sources/Settings/ShortcutsView.swift
   SuzuSettings/Sources/Settings/StatusView.swift
   SuzuSettings/Sources/Models/ModelLibrary.swift
   SuzuSettings/Sources/Models/ModelStore.swift
