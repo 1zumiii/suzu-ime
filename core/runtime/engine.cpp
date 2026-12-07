@@ -535,6 +535,16 @@ void Engine::clear_prep_track_locked() {
     miss_recent_.clear();
 }
 
+// 回放与冒烟测试用：环境变量 SUZU_SYNC_AI=1 时，所有请求都等到算完（时限当作 10 分钟），
+// 结果与机器快慢、负载无关，回放可以不按真人节奏等待。正常使用不设置。
+static double effective_budget(double budget_ms) {
+    static const bool sync = [] {
+        const char * v = std::getenv("SUZU_SYNC_AI");
+        return v && *v && *v != '0';
+    }();
+    return sync ? 600000.0 : budget_ms;
+}
+
 // ---- 打分与生成都分两段：begin_* 在调用方线程上分词、查缓存、入队，不等待；finish_* 等到截止时刻并填写结果。
 // begin_* 返回 nullptr 表示结果已经确定（失败或缓存命中），不必等待。score、generate、score_gen 共用这两段。
 
@@ -732,6 +742,7 @@ void Engine::finish_generate(const std::shared_ptr<ScoreJob> & job, Clock::time_
 }
 
 ScoreResult Engine::score(const std::string & context, const std::vector<std::string> & cands, double budget_ms) {
+    budget_ms = effective_budget(budget_ms);
     const Clock::time_point t0 = Clock::now();
     ScoreResult res;
     auto job = begin_score(context, cands, t0, &res);
@@ -742,6 +753,7 @@ ScoreResult Engine::score(const std::string & context, const std::vector<std::st
 }
 
 ScoreResult Engine::score_quiet(const std::string & context, const std::vector<std::string> & cands, double budget_ms) {
+    budget_ms = effective_budget(budget_ms);
     const Clock::time_point t0 = Clock::now();
     ScoreResult res;
     auto job = begin_score(context, cands, t0, &res);
@@ -751,6 +763,7 @@ ScoreResult Engine::score_quiet(const std::string & context, const std::vector<s
 }
 
 GenResult Engine::generate(const std::string & context, const std::string & input, int k, double budget_ms) {
+    budget_ms = effective_budget(budget_ms);
     const Clock::time_point t0 = Clock::now();
     GenResult res;
     auto job = begin_generate(context, input, k, t0, &res);
@@ -762,6 +775,7 @@ GenResult Engine::generate(const std::string & context, const std::string & inpu
 
 MixedResult Engine::mixed_decode(const std::string & context, const std::string & input, int beam,
                                  int max_homophones, double budget_ms, const MixedOptions & opt, WaitPolicy policy) {
+    budget_ms = effective_budget(budget_ms);
     MixedResult out;
     bool has_plain = false;
     double plain = 0.0;
@@ -782,6 +796,7 @@ MixedResult Engine::mixed_decode(const std::string & context, const std::string 
 
 LatticeResult Engine::lattice_decode(const std::string & context, const std::string & input, int beam,
                                      int max_homophones, double budget_ms, int max_abbrev, WaitPolicy policy) {
+    budget_ms = effective_budget(budget_ms);
     LatticeResult res = lattice_decode_impl(context, input, beam, max_homophones, budget_ms, max_abbrev);
     const WaitOutcome wo = (policy == WaitPolicy::AsyncRefresh && res.status == ScoreStatus::Timeout)
                                ? WaitOutcome::Deferred
@@ -958,6 +973,7 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
 
 ScoreGenResult Engine::score_gen(const std::string & context, const std::vector<std::string> & cands,
                                  const std::string & input, int k, ScoreGenMode mode, double budget_ms) {
+    budget_ms = effective_budget(budget_ms);
     ScoreGenResult out = score_gen_impl(context, cands, input, k, mode, budget_ms);
     // 一次调用只算一次：任一部分超时就是白等了时限；否则任一部分拿到结果算成功
     const WaitOutcome so = out.score_tried ? wait_outcome(out.score.status) : WaitOutcome::Other;
