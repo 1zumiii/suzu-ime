@@ -4,11 +4,13 @@
 #include "addons/cn_en_spacer.h"
 #include "addons/cold_word_drop.h"
 #include "addons/corrector.h"
+#include "addons/digit_sep_cn.h"
 #include "addons/emoji_defer_filter.h"
 #include "addons/long_word_filter.h"
 #include "addons/model_badge_filter.h"
 #include "addons/pin_cand_filter.h"
 #include "addons/reduce_english_filter.h"
+#include "addons/select_character.h"
 #include "addons/v_filter.h"
 #include "pipeline/stage.h"
 
@@ -35,7 +37,11 @@ std::unique_ptr<pipeline::Translator> make_translator(std::string_view name) {
 }
 
 std::unique_ptr<pipeline::Processor> make_processor(std::string_view name) {
-    if (name == "cold_word_drop.processor" || name == "cold_word_drop") return make_cold_word_drop_processor();
+    auto [base, ns] = split_name_ns(name);
+    (void)ns;
+    if (base == "cold_word_drop.processor" || base == "cold_word_drop") return make_cold_word_drop_processor();
+    if (base == "select_character") return make_select_character();
+    if (base == "digit_sep_cn") return make_digit_sep_cn();
     return nullptr;
 }
 
