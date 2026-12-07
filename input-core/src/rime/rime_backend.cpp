@@ -19,10 +19,6 @@
 #include <unordered_map>
 #include <vector>
 
-#if !defined(_WIN32)
-#include <dlfcn.h>
-#endif
-
 #include "build_config.h"
 #include "ai/ctxlink_host.h"
 #include "api/core_internal.h"
@@ -36,9 +32,6 @@
 
 #if defined(SUZU_HAS_AI)
 #include "runtime/engine.h"
-
-// core/lua/rime_llm_module.cpp，与本文件编进同一个库。
-extern "C" void suzu_lua_collect_garbage();
 #endif
 
 
@@ -93,33 +86,6 @@ int32_t rime_core_ai_state() {
     return SUZU_AI_DISABLED;
 #endif
 }
-
-namespace {
-
-// 让 librime-lua 启动 Lua VM 时能在 package.cpath 里找到本库同目录下的 rime_llm.so（指向本 dylib 的符号链接），
-// 从而 Lua require("rime_llm") 与 C ABI 共用同一个 suzu::shared_engine() 单例。
-void ensure_lua_cpath_for_self() {
-#if !defined(_WIN32)
-    Dl_info info{};
-    if (!dladdr(reinterpret_cast<const void *>(&suzu_core_handshake), &info) || !info.dli_fname) {
-        return;
-    }
-    std::error_code ec;
-    std::filesystem::path self_path = std::filesystem::weakly_canonical(info.dli_fname, ec);
-    if (ec || self_path.empty()) {
-        self_path = info.dli_fname;
-    }
-    const std::string pattern = (self_path.parent_path() / "?.so").string();
-    const char * cur = std::getenv("LUA_CPATH_5_4");
-    if (!cur || !*cur) cur = std::getenv("LUA_CPATH");
-    std::string cur_s = cur ? cur : "";
-    if (cur_s.find(pattern) != std::string::npos) return;
-    std::string next = cur_s.empty() ? (pattern + ";;") : (pattern + ";" + cur_s);
-    setenv("LUA_CPATH_5_4", next.c_str(), 1);
-#endif
-}
-
-}  // namespace
 
 #if defined(SUZU_HAS_RIME)
 
@@ -237,7 +203,8 @@ bool refresh_candidates_locked(RimeCoreState * st, const SuzuSession * owner, Ri
 }
 
 RimeTraits make_traits(const SuzuCore * core, const std::string & log_dir) {
-    static const char * kModules[] = {"default", "deployer", "lua", "octagram", nullptr};
+    // 不加载 librime-lua：Suzu 的组件与方案工具都由原生管线实现。Windows 的 rime.dll 内置了 lua 模块，不列在这里就不会加载
+    static const char * kModules[] = {"default", "deployer", "octagram", nullptr};
     RIME_STRUCT(RimeTraits, traits);
     traits.shared_data_dir = core->shared_data_dir.c_str();
     traits.user_data_dir = core->user_data_dir.c_str();
@@ -247,7 +214,7 @@ RimeTraits make_traits(const SuzuCore * core, const std::string & log_dir) {
         core->distribution_code_name.empty() ? "Suzu" : core->distribution_code_name.c_str();
     traits.distribution_version =
         core->distribution_version.empty() ? SUZU_CORE_VERSION_STRING : core->distribution_version.c_str();
-    if (RimeApi * api = rime(); api && RIME_API_AVAILABLE(api, find_module) && api->find_module("lua") != nullptr) {
+    if (RimeApi * api = rime(); api && RIME_API_AVAILABLE(api, find_module) && api->find_module("octagram") != nullptr) {
         traits.modules = kModules;
     }
     traits.min_log_level = 1;  // WARNING
@@ -421,7 +388,7 @@ SnapshotData capture_snapshot_locked(RimeApi * api, RimeSessionId id, bool handl
 }
 
 #if defined(SUZU_NATIVE_PIPELINE)
-// 本会话的原生流水线（已持有 rime_mu）。Rime 会话重建或换了方案时重新判断：方案还挂着 Suzu 的 Lua 组件就不用
+// 本会话的原生管线（已持有 rime_mu）。Rime 会话重建或换了方案时重新创建
 native::NativeSession * native_for_locked(RimeSessionState * ss, RimeApi * api, RimeSessionId id) {
     if (!api || id == 0) return nullptr;
     char schema[128] = {0};
@@ -437,7 +404,7 @@ native::NativeSession * native_for_locked(RimeSessionState * ss, RimeApi * api, 
     return ss->native.get();
 }
 
-// Rime 处理完以后取快照：原生流水线先按需重跑，再用 Suzu 的列表覆盖候选（已持有 rime_mu）
+// Rime 处理完以后取快照：原生管线先按需重跑，再用 Suzu 的列表覆盖候选（已持有 rime_mu）
 SnapshotData capture_locked(RimeSessionState * ss, RimeApi * api, RimeSessionId id, bool handled) {
     native::NativeSession * n = native_for_locked(ss, api, id);
     if (n) n->after_rime();
@@ -456,8 +423,6 @@ SnapshotData capture_locked(RimeSessionState *, RimeApi * api, RimeSessionId id,
 SuzuStatus rime_core_init(SuzuCore * core, RimeCoreStatePtr & out_state) {
     RimeApi * api = rime();
     if (!api) return SUZU_E_INTERNAL;
-
-    ensure_lua_cpath_for_self();
 
     RimeCoreStatePtr st(new RimeCoreState());
     st->core = core;
@@ -554,11 +519,7 @@ SuzuStatus rime_core_sync_user_data(RimeCoreState * state) {
 
     std::lock_guard<std::mutex> lock(state->rime_mu);
     if (api->is_maintenance_mode()) return SUZU_E_NOT_READY;
-    // 会话清掉后，Lua 脚本（如 search.lua 的 Memory）仍持有用户词库，要先回收，同步才能打开 LevelDB。
     api->cleanup_all_sessions();
-#if defined(SUZU_HAS_AI)
-    suzu_lua_collect_garbage();
-#endif
     return api->sync_user_data() ? SUZU_OK : SUZU_E_INTERNAL;
 }
 

@@ -18,11 +18,11 @@ import org.json.JSONObject
 /**
  * “AI 与输入辅助”设置页的开关。默认值都是开。
  *
- * - Lua 侧的功能（两段、候选生成、个人习惯三项）在每次进入输入框时写成 Rime 运行时选项，见 [applyRuntimeOptions]。
+ * - 原生管线的功能（两段、候选生成、个人习惯三项）在每次进入输入框时写成 Rime 运行时选项，见 [applyRuntimeOptions]。
  *   选项名用“关”的写法（suzu_gen_off 等），桌面端没有这些选项，读到 false，功能照常开着。
  * - 选错修正提示和光标换词在 Kotlin 里，[SuzuFix] 直接读。
  * - AI 重排本身不存偏好：开关状态以守护进程为准（ai_status.json），见 [aiState]。
- * - 诊断记录用用户目录里的 .enabled 文件，Lua 在部署时读取，见 [Diag]。
+ * - 诊断记录用用户目录里的 .enabled 文件，原生管线在部署时读取，见 [Diag]。
  */
 object SuzuFeatures {
     enum class Feature(

@@ -10,6 +10,9 @@
 #include <vector>
 
 #include "ai/ai_breaker.h"
+#include "ai/ctxlink_host.h"
+#include "platform/ctxlink.h"
+#include "suzu_core.h"
 #include "util/json_lite.h"
 #include "settings/migration/migration_manager.h"
 #include "settings/models/model_manager.h"
@@ -645,6 +648,49 @@ void test_settings_hook() {
 
 }  // namespace
 
+// 宿主上文推入层：只有当前活跃会话推入的上文可读，安全输入时一律读不到，失焦后清空
+void test_ctxlink_host() {
+    g_case = "ctxlink_host";
+    const SuzuSession * a = reinterpret_cast<const SuzuSession *>(0x10);
+    const SuzuSession * b = reinterpret_cast<const SuzuSession *>(0x20);
+    std::string text;
+    const char * src = nullptr;
+    auto pick = [&] { text.clear(); src = nullptr; return suzu::ctxlink::pick(text, src); };
+
+    ctxlink_bind_session(a, "com.example.editor", false, SUZU_CONTEXT_AX, "今天天气真不错", true);
+    CHECK(pick() && text == "今天天气真不错" && std::strcmp(src, "ax") == 0);
+    CHECK(suzu::ctxlink::fg_changed());
+    CHECK(!suzu::ctxlink::fg_changed());   // 读一次就复位
+
+    ctxlink_update_host_context(a, false, SUZU_CONTEXT_UIA, "明天要去医院");
+    CHECK(pick() && text == "明天要去医院" && std::strcmp(src, "uia") == 0);
+    // 不是活跃会话推来的上文丢弃
+    ctxlink_update_host_context(b, false, SUZU_CONTEXT_AX, "别的窗口");
+    CHECK(pick() && text == "明天要去医院");
+
+    // 进入密码框：读不到，期间推来的上文也读不到；离开后要等新的推入
+    ctxlink_update_host_context(a, true, SUZU_CONTEXT_AX, "密码框里的字");
+    CHECK(!pick());
+    ctxlink_bind_session(a, "com.example.editor", false, SUZU_CONTEXT_NONE, "", true);
+    CHECK(!pick());
+    CHECK(!suzu::ctxlink::fg_changed());   // 同一会话、同一应用不算切换前台
+
+    ctxlink_update_host_context(a, false, SUZU_CONTEXT_TSF, "重新推入的上文");
+    CHECK(pick() && text == "重新推入的上文" && std::strcmp(src, "tsf") == 0);
+    suzu::ctxlink::edit_reset();
+    CHECK(!pick());
+
+    ctxlink_update_host_context(a, false, SUZU_CONTEXT_AX, "失焦前的上文");
+    ctxlink_unbind_session(b);   // 不是活跃会话，不清
+    CHECK(pick());
+    ctxlink_unbind_session(a);
+    CHECK(!pick());
+
+    ctxlink_bind_session(b, "com.example.other", false, SUZU_CONTEXT_AX, "另一个应用", true);
+    CHECK(suzu::ctxlink::fg_changed());
+    ctxlink_unbind_session(b);
+}
+
 int run_all_tests(const fs::path & root) {
     g_root = root;
     fs::remove_all(g_root);
@@ -658,6 +704,7 @@ int run_all_tests(const fs::path & root) {
     test_settings_describe_and_read();
     test_settings_write();
     test_settings_hook();
+    test_ctxlink_host();
 
     // 模型名录、SHA-256 校验与原子切换
     {

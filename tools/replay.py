@@ -5,7 +5,7 @@
   python3 -I tools/replay.py <文件或目录>… [--anchor-rate 0.1] [--keep-revised] [--set 名=值 …]
 
 回放数据记录了打分组里每个候选的模型分和各融合项的原始计数，重新排序不需要再跑模型。
-排序逻辑与 rime/lua/ai_rerank_filter.lua 一一对应（融合、门控、第二阶段、回填）；
+排序逻辑与 core/logic/rerank_filter.cpp 一一对应（融合、门控、第二阶段、回填）；
 “当时配置”一行用记录里的参数重算，应当与记录的最终首位完全一致，不一致说明本脚本与过滤器已经不同步。
 
 第二阶段拼出的候选无法离线重算：某个配置让第一阶段的首位变了时，这条记录的第二阶段结果未知，计入“第二阶段未知”，
@@ -13,7 +13,7 @@
 --set 追加一个旧排序的自定义配置，例如 --set fb=0.5 --set cg=1（可用的名字见 PARAMS）；
 --uset 追加一个统一排序的自定义配置，例如 --uset alpha=2 --uset lam_max=1.5（可用的名字见 U_DEFAULTS）。
 
-统一排序（llm_rerank/ranker: unified，公式见 rime/lua/rank_unified.lua）可以用旧排序下记录的数据评估。
+统一排序（llm_rerank/ranker: unified，公式见 core/logic/rank_unified.cpp）可以用旧排序下记录的数据评估。
 旧记录没有组内原名次与“最近用过”时，按当时的候选顺序近似，计入“近似”。
 """
 import argparse

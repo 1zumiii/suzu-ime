@@ -1,4 +1,4 @@
-// 原生流水线用的推理后端：桌面端是进程内引擎（ai_link_inproc.cpp），Android 是守护进程客户端（librime_jni 里实现）。
+// 原生管线用的推理后端：桌面端是进程内引擎（ai_link_inproc.cpp），Android 是守护进程客户端（librime_jni 里实现）。
 #pragma once
 #include <string>
 

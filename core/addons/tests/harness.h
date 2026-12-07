@@ -51,7 +51,7 @@ struct Collect : suzu::pipeline::Sink {
     void push(Item && it) override { out.push_back(std::move(it)); }
 };
 
-// 输入视图：input_compact 由 input 去空格得到（流水线也是这样算的）
+// 输入视图：input_compact 由 input 去空格得到（管线也是这样算的）
 struct Input {
     std::string raw, compact;
     explicit Input(std::string s) : raw(std::move(s)) {

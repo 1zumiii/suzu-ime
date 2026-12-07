@@ -14,10 +14,10 @@ import kotlinx.coroutines.withContext
 import timber.log.Timber
 
 /**
- * 本机字体画不出的字：扫描后写成用户目录的 glyph_missing.txt，由 Lua 的 glyph_guard.lua 读取，
+ * 本机字体画不出的字：扫描后写成用户目录的 glyph_missing.txt，由原生管线的缺字过滤（core/logic/glyph_guard.cpp）读取，
  * 含这些字的候选不再显示（否则候选栏里会出现方框或问号）。
  * 第一行记下 App 版本与系统指纹，两者都没变时不重扫；系统升级（字体随之更新）或换 App 版本后自动重扫。
- * 扫描范围与 macos/squirrel/glyph_scan.swift 一致，十万个码位左右，在后台线程上跑一次约一两秒。
+ * 扫描范围与 macos/SuzuInput/Sources/App/GlyphScanner.swift 一致，十万个码位左右，在后台线程上跑一次约一两秒。
  */
 object GlyphScan {
     private const val FILE = "glyph_missing.txt"
@@ -56,7 +56,7 @@ object GlyphScan {
                     }
                 }
             }
-            // 先写临时文件再改名，Lua 不会读到写了一半的清单
+            // 先写临时文件再改名，读取方不会读到写了一半的清单
             val tmp = DataManager.userDataDir.resolve("$FILE.tmp")
             tmp.writeText(out.toString())
             tmp.renameTo(f)

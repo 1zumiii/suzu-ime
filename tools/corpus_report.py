@@ -75,13 +75,12 @@ def table(title, recs, key, rate, order=None):
 
 
 def rescore(recs, build, model, vocab):
-    """只用模型重新打分。通过管道把（上文，候选）交给 Lua 辅助脚本，结果只在内存里。"""
-    helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "corpus_rescore.lua")
-    lua = os.path.join(build, "lua54")
-    if not os.access(lua, os.X_OK):
-        lua = os.path.join(build, "lua54.exe")   # Windows
-    if not os.access(lua, os.X_OK):
-        lua = "lua5.4"
+    """只用模型重新打分。通过管道把（上文，候选）交给 core/ 的 suzu_rescore，结果只在内存里。"""
+    tool = os.path.join(build, "suzu_rescore")
+    if not os.access(tool, os.X_OK):
+        tool = os.path.join(build, "suzu_rescore.exe")   # Windows
+    if not os.access(tool, os.X_OK):
+        sys.exit(f"{build} 里没有 suzu_rescore：core/ 用 -DSUZU_BUILD_TOOLS=ON 构建")
     jobs = []
     for r in recs:
         cls = classify(r)
@@ -94,7 +93,7 @@ def rescore(recs, build, model, vocab):
             continue
         jobs.append((cls, (r["ctx"], a, b)))
     feed = "".join(f"{j[1][0]}\t{j[1][1]}|{j[1][2]}\n" for j in jobs if j[1])
-    p = subprocess.run([lua, helper, build, model, vocab], input=feed, capture_output=True,
+    p = subprocess.run([tool, model, vocab], input=feed, capture_output=True,
                        text=True, encoding="utf-8")
     if p.returncode != 0:
         sys.exit("重新打分失败：" + p.stderr.strip()[-300:])

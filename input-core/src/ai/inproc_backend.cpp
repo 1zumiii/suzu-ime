@@ -28,7 +28,7 @@ std::string guess_vocab(const std::string & model) {
     return v;
 }
 
-// 按分数降序、同分保持原顺序（lua_common 的 push_ranking）
+// 按分数降序、同分保持原顺序
 std::vector<std::string> ranking(const std::vector<std::string> & cands, const std::vector<double> & scores) {
     std::vector<size_t> order(cands.size());
     std::iota(order.begin(), order.end(), 0);
@@ -170,7 +170,6 @@ public:
     long long timeouts() const override { return timeouts_; }
     int n_seq_max() const override { return engine().config().max_candidates + 1; }
 
-    // 与 LuaBackend::apply_config 逐个写属性相同
     void apply_config(const logic::BackendConfig & bc) override {
         if (bc.model_path && bc.vocab_path) {
             auto c = engine().config();

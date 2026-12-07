@@ -1,4 +1,4 @@
-# 流水线运行器单测：cmake -S core/pipeline/tests -B tmp/pipeline-build && cmake --build tmp/pipeline-build && ctest --test-dir tmp/pipeline-build
+# 管线运行器单测：cmake -S core/pipeline/tests -B tmp/pipeline-build && cmake --build tmp/pipeline-build && ctest --test-dir tmp/pipeline-build
 cmake_minimum_required(VERSION 3.20)
 project(suzu_pipeline_tests CXX)
 set(CMAKE_CXX_STANDARD 17)

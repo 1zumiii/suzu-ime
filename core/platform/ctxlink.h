@@ -1,13 +1,13 @@
-// 光标上文旁路：从前台应用读取光标前的文字。Windows 经 UIA/COM（代码来自原项目 rime-llm-rerank），
-// macOS 经辅助功能接口（platform/macos/ctxlink_mac.cpp）。Android 由客户端库另行提供（Trime 经 JNI 写入）。
-// 其他平台是桩：不读取任何应用里的文字，Lua 侧回落到 Rime 自己的 commit_history。
+// 光标上文旁路：前端读到的光标前文字。桌面端由 input-core/src/ai/ctxlink_host.cpp 实现（前端经
+// suzu_session_set_host_context 推入），Android 由客户端另行提供（Trime 经 JNI 写入）。
+// 读不到时业务层回落到 Rime 自己的 commit_history。
 #pragma once
 
 #include <string>
 
 namespace suzu::ctxlink {
 
-// 取当前快照：成功返回 true，text 为光标前文字，source 为 "com"、"uia"（Windows）或 "ax"（macOS）
+// 取当前快照：成功返回 true，text 为光标前文字，source 为 "ax"（macOS）、"uia" 或 "tsf"（Windows）
 bool pick(std::string & text, const char *& source);
 void kick();         // 上屏后：立刻刷新快照
 void edit_reset();   // 编辑键或点击后：快照作废并延迟重读

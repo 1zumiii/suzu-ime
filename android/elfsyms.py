@@ -6,7 +6,7 @@ import struct
 import sys
 
 path = sys.argv[1]
-prefixes = tuple(sys.argv[2:]) or ("lua_", "luaL_", "luaopen_", "dl")
+prefixes = tuple(sys.argv[2:]) or ("Java_", "suzu_", "dl")
 data = open(path, "rb").read()
 assert data[:4] == b"\x7fELF" and data[4] == 2 and data[5] == 1, "need ELF64 little-endian"
 

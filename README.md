@@ -258,17 +258,15 @@ Android AI 服务通过本地回环地址与输入法通信，并使用令牌认
 
 ### 平台支持
 
-Android、macOS 和 Windows 共用 `core/` 中的推理、调度与纯 C++ 业务层代码。`rime/lua/` 仅保留薄桥接脚本，将 Rime 的处理器与过滤器钩子转发给 C++ 业务层。
+Android、macOS 和 Windows 共用 `core/` 中的推理、调度、业务层与原生候选管线。Rime 负责拼音切分与词典查询，Suzu 的重排、候选生成和方案工具都由 C++ 实现，不经 Lua。
 
 | 平台 | 输入法前端 | 运行方式 |
 |---|---|---|
 | Android | 改版同文输入法（Trime） | 默认在应用内的独立推理进程中运行，也可改用 Shizuku 或 adb 启动的守护进程 `rimellmd` |
-| macOS | Suzu for macOS（推荐） | 通过 `input-core` 在进程内运行 librime 和推理核心 |
-| macOS | 鼠须管 | 进程内加载 `rime_llm.so` |
-| Windows | Suzu for Windows（推荐） | 独立服务进程 `SuzuServer.exe` 运行 `input-core`，TSF 前端经本地命名管道通信 |
-| Windows | 小狼毫 0.17 | 进程内加载 `rime_llm.dll` |
+| macOS | Suzu for macOS | 通过 `input-core` 在进程内运行 librime 和推理核心 |
+| Windows | Suzu for Windows | 独立服务进程 `SuzuServer.exe` 运行 `input-core`，TSF 前端经本地命名管道通信 |
 
-macOS 版、鼠须管与小狼毫直接在输入法进程中运行推理核心。Android 版仅将 AI 推理放在独立进程中，推理进程退出后由系统重建，期间仍可用 Rime 原有候选继续输入中文。Windows 原生客户端由 `SuzuServer.exe` 统一承担输入核心与推理，服务不可用或响应超时时，TSF 前端会自动尝试重启服务，并在连接恢复前清空当前组字、将按键直接透传给宿主应用。
+macOS 版直接在输入法进程中运行推理核心。Android 版仅将 AI 推理放在独立进程中，推理进程退出后由系统重建，期间仍可用 Rime 原有候选继续输入中文。Windows 原生客户端由 `SuzuServer.exe` 统一承担输入核心与推理，服务不可用或响应超时时，TSF 前端会自动尝试重启服务，并在连接恢复前清空当前组字、将按键直接透传给宿主应用。
 
 没有模型文件或 AI 服务不可用时，输入法仍可使用原有候选完成输入。
 
@@ -288,54 +286,7 @@ Suzu 将语言模型作为 Rime 原有排序机制的补充，同时保留用户
 
 推理核心的架构、调度机制、缓存策略及接口设计见 [推理核心设计说明](docs/design/core-design.md)。
 
-## 接入已有 Rime 方案
-
-Suzu 的推理核心不绑定特定拼音方案，可通过 Lua 和方案补丁接入已有的 Rime 配置。
-
-如果已经通过 rime-suzu 安装完整输入方案，无需重复执行以下步骤。
-
-### 1. 安装推理核心
-
-参照上方 [选择模型](#选择模型) 下载任一模型的 GGUF 权重及配套词表，分别保存为：
-
-```text
-suzu.gguf
-suzu.vocab.txt
-```
-
-**模型权重与词表必须成对使用，更换模型时需同时替换两个文件。**
-
-macOS（鼠须管）安装命令：
-
-```bash
-macos/squirrel/install_llm.sh core/build/rime_llm.so suzu.gguf suzu.vocab.txt
-```
-
-各平台的安装及构建说明：
-
-- [macOS](macos/README.md)
-- [Windows](windows/README.md)
-- [Android](android/README.md)
-- [推理核心构建与接口](core/README.md)
-
-### 2. 接入拼音方案
-
-将 `rime/lua/` 中的 Lua 文件复制至 Rime 用户目录下的 `lua/`，再将 `rime/suzu_ime.yaml` 复制至 Rime 用户目录。
-
-在目标方案的 `<方案名>.custom.yaml` 中添加：
-
-```yaml
-patch:
-  __include: suzu_ime:/patch
-```
-
-重新部署后，即可接入 Suzu 的处理器、过滤器、AI 开关及快捷键 `Control+Shift+5`。
-
-引用必须位于 `patch` 下，并使用 `__include`。
-
-使用 `__patch` 会替换方案原有的整个处理器及过滤器列表。将引用写在文件顶层则不会生效。
-
-### 3. 排序参数
+### 排序参数
 
 默认配置：
 
@@ -358,24 +309,22 @@ patch:
 | [个人化](docs/personalization.md) | 个人输入习惯、语料记录与模型微调 |
 | [多模型设计](docs/multi-model.md) | 多模型支持的设计草案 |
 | [Android](android/README.md) | Android 前端、应用内推理服务、守护进程、部署与构建 |
-| [macOS](macos/README.md) | 原生输入法的安装、构建与设置，以及鼠须管推理核心的安装 |
-| [Windows](windows/README.md) | Windows 原生输入法的架构、构建与安装包，以及小狼毫推理核心的部署 |
+| [macOS](macos/README.md) | 原生输入法的安装、构建与设置 |
+| [Windows](windows/README.md) | Windows 原生输入法的架构、构建与安装包 |
 | [推理核心](core/README.md) | 推理核心的构建与接口 |
 
 ## 仓库结构
 
 | 目录 | 内容 |
 |---|---|
-| `core/` | 推理层、调度层、Lua 模块、守护进程、应用内推理入口及客户端 |
+| `core/` | 推理层、调度层、业务层、原生候选管线与方案工具、守护进程、应用内推理入口及客户端 |
 | `android/` | Android 前端源码、APK 构建及守护进程部署脚本 |
-| `macos/` | macOS 原生输入法（SuzuInput、SuzuSettings）及鼠须管安装脚本 |
+| `macos/` | macOS 原生输入法（SuzuInput、SuzuSettings） |
 | `input-core/` | 桌面原生输入法的跨平台输入核心 |
-| `windows/` | Windows 原生输入法（SuzuTIP、SuzuServer、SuzuSettings、MSI 安装包）及小狼毫部署脚本 |
-| `rime/lua/` | Rime Lua 处理器及过滤器 |
-| `rime/suzu_ime.yaml` | AI 输入辅助的 Rime 方案补丁 |
+| `windows/` | Windows 原生输入法（SuzuTIP、SuzuServer、SuzuSettings、MSI 安装包） |
 | `docs/` | 技术报告、设计说明及测量结果 |
 | `tests/` | 测试用例，可通过 `tests/run_all.sh` 一键运行 |
-| `tools/` | 按键仿真、语料分析、离线回放、链路审计及性能基准工具 |
+| `tools/` | 语料分析、离线回放、链路审计及性能基准工具 |
 
 ## 相关仓库
 
@@ -391,7 +340,7 @@ rime-suzu 的 AI 重排 Lua 与推理核心停在本仓库的 `1febd46`，此后
 
 ## 致谢
 
-Suzu 最初基于 [rime-llm-rerank](https://github.com/zhanghaozhecn/rime-llm-rerank) 开发。目前推理核心已重写，Windows 光标上文读取及部分 Lua 代码仍源自该项目。
+Suzu 最初基于 [rime-llm-rerank](https://github.com/zhanghaozhecn/rime-llm-rerank) 开发。目前推理核心与接入代码已重写，重排的融合规则仍源自该项目。
 
 Android 前端独立分叉自 [Trime（同文输入法）](https://github.com/osfans/trime)。
 

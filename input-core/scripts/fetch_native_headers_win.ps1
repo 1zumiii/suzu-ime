@@ -1,7 +1,7 @@
 ﻿param(
   [string]$DepsRoot = ""
 )
-# 原生候选流水线（-DSUZU_NATIVE_PIPELINE=ON）在 Windows 上要的头文件：
+# 原生候选管线在 Windows 上要的头文件：
 #   1. librime 1.18.0 源码（android/trime/app/src/main/jni/librime 子模块）与它的 deps/marisa-trie 子模块
 #   2. boost 1.92.0 头文件：librime 1.18.0 官方 Windows 包用这个版本编译（action-versions.sh），signals2 等模板布局要一致
 # boost 只解出 boost/ 目录，放在 <DepsRoot>/boost-1.92.0（本机默认 E:\Suzu\cache\boost-1.92.0），构建时用

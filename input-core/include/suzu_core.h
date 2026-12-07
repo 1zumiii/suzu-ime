@@ -72,7 +72,7 @@ typedef struct SuzuBuildInfo {
   const char *core_version;      /* 例如 "0.1.0" */
   const char *git_commit;        /* 构建时的 suzu-ime 提交，可能是 "unknown" */
   const char *librime_version;   /* librime 报告的版本，未链接 librime 时为 NULL */
-  bool has_rime;                 /* 本构建链接了 librime 与 librime-lua */
+  bool has_rime;                 /* 本构建链接了 librime */
   bool has_ai;                   /* 本构建链接了进程内推理核心（core/runtime） */
 } SuzuBuildInfo;
 
@@ -106,8 +106,8 @@ typedef void (*SuzuEventCallback)(void *user_data, SuzuEventType type,
 
 typedef struct SuzuCoreConfig {
   uint32_t struct_size;
-  const char *shared_data_dir;   /* 随应用发布的只读数据（方案、词典、Lua），必填 */
-  const char *user_data_dir;     /* 用户目录（补丁、用户词库、文本 Lua），必填 */
+  const char *shared_data_dir;   /* 随应用发布的只读数据（方案、词典），必填 */
+  const char *user_data_dir;     /* 用户目录（补丁、用户词库），必填 */
   const char *log_dir;           /* 日志目录，NULL 时用 user_data_dir 下的默认位置 */
   const char *state_dir;         /* 熔断计数等需要跨进程保留的状态，NULL 时同 user_data_dir */
   const char *app_name;          /* 写入 Rime traits，例如 "rime.suzu" */

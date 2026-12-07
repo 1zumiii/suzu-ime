@@ -1,4 +1,4 @@
-// 输入事件流（对应 tests/lua/input_log_test.lua，含 tools/input_log.py 的重放检查）与正反问句（ab_question_test.lua）
+// 输入事件流（移植自原 Lua 测试 input_log_test，含 tools/input_log.py 的重放检查）与正反问句（ab_question_test.lua）
 #include "test_util.h"
 
 #include <cstdlib>

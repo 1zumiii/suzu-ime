@@ -1,7 +1,7 @@
 // 输入事件流（原 input_log.lua，默认关闭）。只记事实：选词、上屏、删除、失步。
 // 开关：用户目录里存在空文件 input_log.enabled。文件只在本机：input_log.jsonl，超过 2 MB 分卷压缩，
 // 分卷保留 input_log_days 天，过期的在会话启动时删除。每个会话（输入框）一个实例。
-// 事件格式见 rime/lua 时期的说明（公共字段 v、t、q、s、k），与 tools/input_log.py 对应。
+// 事件格式（公共字段 v、t、q、s、k）与 tools/input_log.py 对应。
 #pragma once
 #include <cstdint>
 #include <memory>

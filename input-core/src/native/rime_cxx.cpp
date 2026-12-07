@@ -276,18 +276,6 @@ private:
 
 std::unique_ptr<logic::SessionHost> make_host(RimeSid sid) { return std::make_unique<RimeHost>(sid); }
 
-bool schema_has_lua_suzu(RimeSid sid) {
-    auto s = session_of(sid);
-    if (!s || !s->schema() || !s->schema()->config()) return false;
-    auto list = s->schema()->config()->GetList("engine/filters");
-    if (!list) return false;
-    for (size_t i = 0; i < list->size(); ++i) {
-        auto v = list->GetValueAt(i);
-        if (v && v->str().find("ai_rerank_filter") != std::string::npos) return true;
-    }
-    return false;
-}
-
 // ---------------------------------------------------------------- 菜单
 struct MenuCursor::Impl {
     rime::an<rime::Menu> menu;

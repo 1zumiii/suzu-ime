@@ -1,4 +1,4 @@
-# 候选流水线运行器（接口见 stage.h）：不依赖 librime、Lua 与推理核心，可独立单测。
+# 候选管线运行器（接口见 stage.h）：不依赖 librime、Lua 与推理核心，可独立单测。
 cmake_minimum_required(VERSION 3.20)
 if(NOT TARGET suzu_pipeline)
   add_library(suzu_pipeline STATIC runner.cpp)

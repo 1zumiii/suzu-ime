@@ -1,21 +1,16 @@
 # Suzu Input Core
 
-Suzu 独立客户端的跨平台输入核心。平台前端（macOS 的 IMK，以后 Windows 的 TSF）只通过 [`include/suzu_core.h`](include/suzu_core.h) 的窄 C ABI 调用它。核心封装 librime 会话、进程内推理、AI 熔断和设置读写，Rime 是唯一数据源。
-
-鼠须管和小狼毫方案仍用 `core/` 编出的 `rime_llm.so`，不经过本目录。
+Suzu 独立客户端的跨平台输入核心。平台前端（macOS 的 IMK、Windows 的 TSF 服务）只通过 [`include/suzu_core.h`](include/suzu_core.h) 的窄 C ABI 调用它。核心封装 librime 会话、原生候选管线、进程内推理、AI 熔断和设置读写，Rime 是唯一数据源。
 
 ## 构成
 
-产物是一个动态库 `libsuzu_input_core.dylib`，包含：
+产物是一个动态库，macOS 上是 `libsuzu_input_core.dylib`，Windows 上沿用旧文件名 `rime_llm.dll`，包含：
 
 - C ABI 的实现（`src/`）。
+- 原生候选管线（`src/native/`）：按键先经 Suzu 的处理器，再交给 Rime。候选由 Rime 的菜单经方案工具（`core/addons`）、最近使用和 AI 重排（`core/logic`）得出。方案里 Suzu 的组件与方案工具是占位组件 `suzu_native_*`，由打包脚本从 rime-suzu 的 `lua_*` 组件换成，列表下标不变。
 - 进程内推理核心 `core/runtime`，静态链入，含 llama.cpp。
-- Lua 模块 `rime_llm`（`core/lua/rime_llm_module.cpp`）。Lua 脚本从 `package.cpath` 找到本库，调用 `luaopen_rime_llm`。Lua 模块和 C ABI 共用同一个 `suzu::shared_engine()`，熔断和状态查询读取的是 Lua 正在使用的引擎。
 
-本库直接链接 librime 和 librime-lua：
-
-- librime-lua 加载时就向 librime 注册 Rime 模块 `lua`，不依赖插件目录扫描。
-- librime-lua 导出全部 `lua_*` 符号，`rime_llm` 在加载时解析这些符号，不需要 `-undefined dynamic_lookup`。
+本库直接链接 librime 和 librime-octagram，不加载 librime-lua。原生管线用到 librime 的 C++ 接口，编译时要 librime 1.18.0 源码与 boost 1.92.0 的头文件。
 
 ## 目录结构
 
@@ -24,12 +19,13 @@ Suzu 独立客户端的跨平台输入核心。平台前端（macOS 的 IMK，�
 | `include/suzu_core.h` | 对前端公开的 C ABI，唯一的公开头文件 |
 | `src/api/` | C ABI 的实现（`c_api.cpp`）、核心与会话的内部结构（`core_internal.h`）和事件投递队列 |
 | `src/rime/` | librime 后端：会话与按键（`rime_backend.cpp`）、快照组装、配置转 JSON、候选异常诊断。`rime_state.h` 是这几个文件共用的内部状态 |
-| `src/ai/` | AI 熔断（`ai_breaker.cpp`）和宿主上文推入（`ctxlink_host.cpp`，实现 `core/platform/ctxlink.h`） |
+| `src/native/` | 原生候选管线：会话（`session.cpp`）、librime C++ 接口的适配（`rime_cxx.cpp`），Windows 上补 `rime.dll` 没导出的方法（`rime_win_compat.cpp`） |
+| `src/ai/` | AI 熔断（`ai_breaker.cpp`）、推理后端（`inproc_backend.cpp`）和宿主上文推入（`ctxlink_host.cpp`，实现 `core/platform/ctxlink.h`） |
 | `src/settings/` | 设置读写（`suzu_settings_*`） |
 | `src/util/` | 最小 JSON 读写 |
 | `tests/` | ABI 冒烟、单元测试、熔断故障注入、端到端输入测试 |
 | `tests/replay/` | 无界面回放工具 `suzu_replay` 与对照脚本，见其 README |
-| `cmake/`、`scripts/` | librime 的查找与下载 |
+| `cmake/`、`scripts/` | librime 的查找与下载，原生管线头文件的下载 |
 
 源码里的 `#include` 一律从 `src/` 写起，如 `#include "rime/rime_backend.h"`。推理核心的头文件从 `core/` 写起，如 `runtime/engine.h`。
 
@@ -38,8 +34,9 @@ Suzu 独立客户端的跨平台输入核心。平台前端（macOS 的 IMK，�
 | 依赖 | 版本 | 位置 |
 |---|---|---|
 | librime | 1.18.0（`1c0a468`），与 Android 端一致，支持多条整句候选 | `~/Dev/ime-deps/librime-1.18.0/dist` |
-| librime-lua | 发布包构建时取的 master，按日期应为 `6da5d6c`，内嵌 Lua 5.4.8，随 librime 发布包提供 | 同上，`lib/rime-plugins/` |
-| llama.cpp、Lua 头文件 | 与 `core/` 相同 | 见 `core/cmake/deps.cmake` |
+| librime-octagram | 随 librime 发布包提供 | 同上，`lib/rime-plugins/` |
+| librime 源码与 boost 头文件 | librime 1.18.0 源码（Android 的 librime 子模块）、boost 1.92.0 | 默认用 `android/trime/app/src/main/jni/` 下的子模块，可用 `-DSUZU_RIME_SOURCE_DIR`、`-DSUZU_BOOST_SOURCE_DIR` 指定 |
+| llama.cpp | 与 `core/` 相同 | 见 `core/cmake/deps.cmake` |
 
 依赖根目录默认取环境变量 `IME_DEPS`，其次 `~/Dev/ime-deps`。librime 用脚本下载官方发布包并校验 sha256：
 
@@ -47,7 +44,11 @@ Suzu 独立客户端的跨平台输入核心。平台前端（macOS 的 IMK，�
 input-core/scripts/fetch_librime.sh
 ```
 
-`rime_llm` 用 Lua 5.4.6 的头文件编译，运行时链接 librime-lua 内嵌的 5.4.8。两者同属 5.4，C API 兼容，现役鼠须管也是这样搭配。
+没有初始化 Android 子模块时，用脚本取原生管线要的头文件（Windows 用 `fetch_native_headers_win.ps1`），构建时加 `-DSUZU_BOOST_SOURCE_DIR=<依赖目录>/boost-1.92.0`：
+
+```bash
+input-core/scripts/fetch_native_headers.sh
+```
 
 ## 构建与测试
 
@@ -63,9 +64,9 @@ ctest --test-dir tmp/build-input-core
 
 | 选项 | 默认 | 说明 |
 |---|---|---|
-| `SUZU_INPUT_CORE_WITH_RIME` | `ON` | 链接 librime 与 librime-lua |
-| `SUZU_INPUT_CORE_WITH_AI` | `ON` | 链入推理核心与 `rime_llm`，需要 `WITH_RIME` |
-| `SUZU_INPUT_CORE_TESTS` | `ON` | 构建 ABI 冒烟测试 |
+| `SUZU_INPUT_CORE_WITH_RIME` | `ON` | 链接 librime |
+| `SUZU_INPUT_CORE_WITH_AI` | `ON` | 链入推理核心与原生候选管线，需要 `WITH_RIME` |
+| `SUZU_INPUT_CORE_TESTS` | `ON` | 构建 ABI 冒烟测试、单元测试、熔断故障注入与端到端输入测试 |
 
 macOS 前端工程见 [`macos/`](../macos/README.md)，它用 `add_subdirectory` 引入本目录。
 

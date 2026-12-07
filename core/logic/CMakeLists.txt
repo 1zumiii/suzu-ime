@@ -1,4 +1,4 @@
-# Suzu 业务层（原 rime/lua 下的 Suzu 自有模块）：不依赖 librime，也不依赖推理核心的实现，可独立单测。
+# Suzu 业务层（移植自原 rime/lua 下的 Suzu 自有模块）：不依赖 librime，也不依赖推理核心的实现，可独立单测。
 cmake_minimum_required(VERSION 3.20)
 if(NOT TARGET suzu_logic)
   add_library(suzu_logic STATIC

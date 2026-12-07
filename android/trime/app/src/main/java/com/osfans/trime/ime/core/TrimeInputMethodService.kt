@@ -134,7 +134,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
         }
     }
 
-    // 亮屏/熄屏通知 AI 重排：经 Rime 选项 screen_off 传给 Lua，Lua 再转给常驻推理进程（熄屏后更快卸载模型）
+    // 亮屏/熄屏通知 AI 重排：经 Rime 选项 screen_off 传给原生管线，再转给常驻推理进程（熄屏后更快卸载模型）
     private val screenStateReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
@@ -259,7 +259,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
             }
         }
         InputFeedbackManager.init(this)
-        // 本机字体画不出的字：只在 App 版本或系统指纹变了时重扫（后台线程），供 Lua 隐藏会显示成方框的候选
+        // 本机字体画不出的字：只在 App 版本或系统指纹变了时重扫（后台线程），供原生管线隐藏会显示成方框的候选
         lifecycleScope.launch { com.osfans.trime.suzu.GlyphScan.ensure() }
         registerReceiver()
         super.onCreate()

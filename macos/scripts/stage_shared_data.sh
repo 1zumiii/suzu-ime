@@ -1,7 +1,7 @@
 #!/bin/bash
 # 确定性地组装 Suzu.app/Contents/SharedSupport：
 #   - 方案：从 rime-suzu 仓库导出 android/trime/rime-suzu.ref 固定的提交（与 Windows、安卓相同）
-#   - 合并本仓库 rime/lua/ 的最新 Suzu AI Lua 脚本
+#   - Suzu 的组件与方案工具换成原生占位组件 suzu_native_*（由 input-core 的原生管线实现，不带 Lua 脚本）
 #   - 词库：默认按本仓库 dicts.json 下载白霜包并核对 SHA-256（不读构建机 ~/Library/Rime）
 #   - 将原 rime_ice.custom.yaml 转为 suzu_rime_ice.yaml，并在 rime_ice.schema.yaml 中通过 __patch 接入，
 #     避免用户目录的 rime_ice.custom.yaml 遮蔽 Suzu 默认 AI 管线。
@@ -116,20 +116,25 @@ do
   fi
 done
 
-for d in opencc en_dicts lua; do
+for d in opencc en_dicts; do
   if [[ -d "$RIME_CONFIG_DIR/$d" ]]; then
     cp -R "$RIME_CONFIG_DIR/$d" "$STAGE_TMP/$d"
   fi
 done
+# 方案的 lua/ 目录里只有农历数据仍在用（原生农历翻译器按 lua/lunar.db 反查），脚本不带
+if [[ -f "$RIME_CONFIG_DIR/lua/lunar.db" ]]; then
+  mkdir -p "$STAGE_TMP/lua"
+  cp -p "$RIME_CONFIG_DIR/lua/lunar.db" "$STAGE_TMP/lua/lunar.db"
+fi
 
 # 2. 将 rime_ice.custom.yaml 存为 suzu_rime_ice.yaml，并接入 rime_ice.schema.yaml 的 __patch
 if [[ -f "$RIME_CONFIG_DIR/rime_ice.custom.yaml" ]]; then
   cp -p "$RIME_CONFIG_DIR/rime_ice.custom.yaml" "$STAGE_TMP/suzu_rime_ice.yaml"
 fi
 
-# 原生候选流水线（ime-137，环境变量 SUZU_NATIVE_PIPELINE=1）：Suzu 的 4 个 Lua 组件与全部方案工具换成占位组件
-# suzu_native_slot@*，列表下标不变，其余按下标打的补丁照常生效。input-core 看到占位组件就走原生流水线，
-# 按占位组件的顺序建工具链（core/addons）。force_gc 仅给 librime-lua 做 GC，原生无需运行。
+# 原生候选管线（ime-137）：Suzu 的 4 个 Lua 组件与全部方案工具换成占位组件 suzu_native_*，
+# 列表下标不变，其余按下标打的补丁照常生效。input-core 按占位组件的顺序建工具链（core/addons）。
+# force_gc 原来只给 librime-lua 做 GC，原生实现什么也不做。
 NATIVE_TOOLS=(
   filter:corrector filter:autocap_filter filter:v_filter filter:pin_cand_filter filter:cn_en_spacer
   filter:model_badge_filter filter:long_word_filter filter:reduce_english_filter filter:emoji_defer_filter
@@ -138,39 +143,47 @@ NATIVE_TOOLS=(
   translator:calc_translator translator:ab_question_translator translator:force_gc
   processor:select_character processor:cold_word_drop.processor processor:digit_sep_cn
 )
-if [[ "${SUZU_NATIVE_PIPELINE:-0}" == "1" && -f "$STAGE_TMP/suzu_rime_ice.yaml" ]]; then
-  sed -i '' \
-    -e 's/lua_filter@\*recent_boost_filter$/suzu_native_slot@recent/' \
-    -e 's/lua_processor@\*ai_rerank_processor$/suzu_native_processor@processor/' \
-    -e 's/lua_processor@\*ai_rerank_app_ctx$/suzu_native_processor@app_ctx/' \
-    -e 's/lua_filter@\*ai_rerank_filter$/suzu_native_slot@rerank/' \
-    "$STAGE_TMP/suzu_rime_ice.yaml"
-  if [[ "$(grep -cE 'suzu_native_(slot|processor)@[a-z_]*$' "$STAGE_TMP/suzu_rime_ice.yaml")" != "4" ]]; then
-    echo "suzu_rime_ice.yaml 里没找齐 Suzu 的 4 个 Lua 组件，无法换成原生占位组件" >&2
-    exit 1
-  fi
-  for tool in "${NATIVE_TOOLS[@]}"; do
-    kind="${tool%%:*}"
-    name="${tool#*:}"
-    pat="lua_${kind}@\\*${name//./\\.}"
-    case "$kind" in
-      processor) slot="suzu_native_processor@${name}" ;;
-      translator) slot="suzu_native_translator@${name}" ;;
-      *) slot="suzu_native_slot@${kind}:${name}" ;;
-    esac
-    n=0
-    for f in "$STAGE_TMP/rime_ice.schema.yaml" "$STAGE_TMP/suzu_rime_ice.yaml"; do
-      c="$(grep -cE "${pat}([[:space:]]|\$)" "$f" || true)"
-      if [[ "$c" != "0" ]]; then
-        sed -i '' -E "s/${pat}([[:space:]]|\$)/${slot}\1/" "$f"
-        n=$((n + c))
-      fi
-    done
-    if [[ "$n" != "1" ]]; then
-      echo "方案里 lua_${kind}@*${name} 出现 ${n} 次（应为 1 次），无法换成原生占位组件" >&2
-      exit 1
+if [[ ! -f "$STAGE_TMP/suzu_rime_ice.yaml" ]]; then
+  echo "方案里没有 rime_ice.custom.yaml，无法接入 Suzu 的组件" >&2
+  exit 1
+fi
+sed -i '' \
+  -e 's/lua_filter@\*recent_boost_filter$/suzu_native_slot@recent/' \
+  -e 's/lua_processor@\*ai_rerank_processor$/suzu_native_processor@processor/' \
+  -e 's/lua_processor@\*ai_rerank_app_ctx$/suzu_native_processor@app_ctx/' \
+  -e 's/lua_filter@\*ai_rerank_filter$/suzu_native_slot@rerank/' \
+  "$STAGE_TMP/suzu_rime_ice.yaml"
+if [[ "$(grep -cE 'suzu_native_(slot|processor)@[a-z_]*$' "$STAGE_TMP/suzu_rime_ice.yaml")" != "4" ]]; then
+  echo "suzu_rime_ice.yaml 里没找齐 Suzu 的 4 个 Lua 组件，无法换成原生占位组件" >&2
+  exit 1
+fi
+for tool in "${NATIVE_TOOLS[@]}"; do
+  kind="${tool%%:*}"
+  name="${tool#*:}"
+  pat="lua_${kind}@\\*${name//./\\.}"
+  case "$kind" in
+    processor) slot="suzu_native_processor@${name}" ;;
+    translator) slot="suzu_native_translator@${name}" ;;
+    *) slot="suzu_native_slot@${kind}:${name}" ;;
+  esac
+  n=0
+  for f in "$STAGE_TMP/rime_ice.schema.yaml" "$STAGE_TMP/suzu_rime_ice.yaml"; do
+    c="$(grep -cE "${pat}([[:space:]]|\$)" "$f" || true)"
+    if [[ "$c" != "0" ]]; then
+      sed -i '' -E "s/${pat}([[:space:]]|\$)/${slot}\1/" "$f"
+      n=$((n + c))
     fi
   done
+  if [[ "$n" != "1" ]]; then
+    echo "方案里 lua_${kind}@*${name} 出现 ${n} 次（应为 1 次），无法换成原生占位组件" >&2
+    exit 1
+  fi
+done
+
+# 换完以后方案里不能再有 lua_* 组件：不加载 librime-lua，留下的组件会静默失效
+if sed -E 's/#.*//' "$STAGE_TMP/rime_ice.schema.yaml" "$STAGE_TMP/suzu_rime_ice.yaml" | grep -E 'lua_(processor|translator|filter|segmentor)@' >&2; then
+  echo "方案里还有没换成原生占位组件的 lua_* 组件（见上），先在 core/addons 实现并加进 NATIVE_TOOLS" >&2
+  exit 1
 fi
 
 # 改写 rime_ice.schema.yaml 顶部的 __patch 顺序：
@@ -198,17 +211,7 @@ awk '
 ' "$STAGE_TMP/rime_ice.schema.yaml" > "$STAGE_TMP/rime_ice.schema.yaml.new"
 mv "$STAGE_TMP/rime_ice.schema.yaml.new" "$STAGE_TMP/rime_ice.schema.yaml"
 
-# 3. 覆盖本仓库 rime/lua/ 最新 Suzu AI Lua 组件
-mkdir -p "$STAGE_TMP/lua"
-for legacy in "$REPO_ROOT/rime/lua-legacy/"*.lua; do
-  name="${legacy##*/}"
-  if [[ ! -f "$REPO_ROOT/rime/lua/$name" ]]; then
-    rm -f "$STAGE_TMP/lua/$name"
-  fi
-done
-cp -p "$REPO_ROOT/rime/lua/"*.lua "$STAGE_TMP/lua/"
-
-# 4. 只读复制白霜/雾凇简体词库
+# 3. 只读复制白霜/雾凇简体词库
 cp -R "$DICT_PACK_DIR/cn_dicts" "$STAGE_TMP/cn_dicts"
 if [[ -d "$DICT_PACK_DIR/cn_dicts_cell" ]]; then
   cp -R "$DICT_PACK_DIR/cn_dicts_cell" "$STAGE_TMP/cn_dicts_cell"
@@ -223,7 +226,7 @@ fi
 printf '%s
 ' "$RIME_SOURCE" > "$STAGE_TMP/rime_config.source"
 
-# 5. 复制 Suzu macOS 前端默认配置
+# 4. 复制 Suzu macOS 前端默认配置
 if [[ -f "$REPO_ROOT/macos/SuzuInput/Resources/suzu.yaml" ]]; then
   cp -p "$REPO_ROOT/macos/SuzuInput/Resources/suzu.yaml" "$STAGE_TMP/suzu.yaml"
 fi

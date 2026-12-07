@@ -4,7 +4,7 @@ import os
 
 /// 找出本机字体画不出的字，写成用户目录的 glyph_missing.txt（input-core 的字形守卫读取，含这些字的候选不再显示）。
 /// 清单不存在或 macOS 版本变了才扫，在后台低优先级线程里跑，不阻塞启动。
-/// 判断方法与扫描范围同 macos/squirrel/glyph_scan.swift 与 Android 的 GlyphScan.kt：
+/// 判断方法与扫描范围同 Android 的 GlyphScan.kt：
 /// 从 PingFang SC 出发让 CoreText 选回退字体，回退到 LastResort 或取不到字形的算画不出。
 enum GlyphScanner {
     static let fileName = "glyph_missing.txt"

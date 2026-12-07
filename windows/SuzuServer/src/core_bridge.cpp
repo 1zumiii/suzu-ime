@@ -63,12 +63,6 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
     return false;
   }
 
-  // Set LUA_CPATH_5_4 before loading rime_llm.dll / rime.dll so UCRT's _environ
-  // captures it and librime-lua resolves require("rime_llm") to this directory.
-  const std::wstring lua_cpath = search_dir + L"\\?.dll;;";
-  SetEnvironmentVariableW(L"LUA_CPATH_5_4", lua_cpath.c_str());
-  SetEnvironmentVariableW(L"LUA_CPATH", lua_cpath.c_str());
-
   const std::wstring dll_path = search_dir + L"\\rime_llm.dll";
   HMODULE mod = LoadLibraryExW(
       dll_path.c_str(), nullptr,

@@ -1,4 +1,4 @@
-// 个人词对、纠错记忆、基础词对表与最近使用的单测（逐条对应 tests/lua/pairs_test.lua）
+// 个人词对、纠错记忆、基础词对表与最近使用的单测（逐条移植自原 Lua 测试 pairs_test）
 #include "test_util.h"
 
 #include <cmath>

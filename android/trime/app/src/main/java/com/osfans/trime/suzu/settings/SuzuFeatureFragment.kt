@@ -186,7 +186,7 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
         if (!on) SuzuFeatures.saveAiChoice(false)
         when (st.block) {
             null -> {
-                // 守护进程在线：经 Rime 会话切换，Lua 把它同步给守护进程（与工具栏徽标相同）
+                // 守护进程在线：经 Rime 会话切换，原生管线把它同步给守护进程（与工具栏徽标相同）
                 lifecycleScope.launch {
                     viewModel.rime.runOnReady {
                         setRuntimeOption("_ai_manual", true)

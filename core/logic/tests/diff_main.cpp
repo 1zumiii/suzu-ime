@@ -1,4 +1,4 @@
-// 差分对照：读 diff_cases.lua 生成的用例，用 C++ 重算并与 Lua 的结果逐条比较。
+// 差分对照：读 data/logic_cases.txt.gz（迁移前 Lua 参考实现的输出，已冻结），用 C++ 重算并逐条比较。
 // 用法：suzu_logic_diff < cases.txt
 #include <cmath>
 #include <cstdio>

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """生成 APK 自带的 Rime 方案与默认词库包，由 build_apk.sh 调用。
 
-来源：rime-suzu 的一份导出（固定提交）+ 本仓库 rime/lua（与 APK 同一提交）。输出到 app/src/main/assets：
-  shared/            方案、Lua、默认配置，Trime 同步到共享目录。方案 ID 与主词典名都是 suzu
+来源：rime-suzu 的一份导出（固定提交）。输出到 app/src/main/assets：
+  shared/            方案、农历数据、默认配置，Trime 同步到共享目录。方案 ID 与主词典名都是 suzu
   rime/<词库目录>/    默认词库包，同步到用户目录；包的主词典与说明放在包目录里，由 App 启用时写到用户目录
   rime/opencc/       rime-suzu 的 OpenCC 配置（emoji 等）。shared/opencc 归 OpenCC 数据任务管，不往里放
   suzu_sources.txt   来源提交，状态页显示
@@ -10,9 +10,9 @@
 另外把每个词库包打成内容确定的 zip 放进 --pack-out（同样的提交总是得到同样的 sha256），发布到下载地址。
 shared/ 里由 Trime 仓库跟踪的 opencc/ 保留，其余每次重新生成。
 
-原生候选流水线（ime-140）：默认把方案里 Suzu 的 4 个 Lua 组件和全部方案工具（lua_*@*xxx）换成占位组件
-suzu_native_*，由 C++ 侧接管流水线，规则与 macos/scripts/stage_shared_data.sh 相同。
-Android 已没有 Lua 版的推理客户端库，所以不再提供 Lua 版。农历数据 lunar.db 仍放在 shared/lua/ 里。
+原生候选管线（ime-140）：把方案里 Suzu 的 4 个 Lua 组件和全部方案工具（lua_*@*xxx）换成占位组件
+suzu_native_*，由 C++ 侧接管管线，规则与 macos/scripts/stage_shared_data.sh 相同。librime-lua 不再编入，
+方案的 Lua 脚本不打包，lua/ 目录里只留农历数据 lunar.db。
 
 用法：gen_assets.py --rime-suzu <目录> --assets <目录> --pack <包名> --pack-out <目录> --sources <说明行>...
 """
@@ -176,18 +176,13 @@ def make_suzu(src, shared, schema_label):
     return native_pipeline(shared)
 
 
-def overlay_lua(repo, shared):
-    src = os.path.join(repo, "rime", "lua")
-    dest = os.path.join(shared, "lua")
-    legacy = os.path.join(repo, "rime", "lua-legacy")
-    for name in os.listdir(legacy):
-        if name.endswith(".lua") and not os.path.isfile(os.path.join(src, name)):
-            old = os.path.join(dest, name)
-            if os.path.isfile(old):
-                os.remove(old)
-    for name in sorted(os.listdir(src)):
-        if name.endswith(".lua"):
-            shutil.copy2(os.path.join(src, name), os.path.join(dest, name))
+def keep_lunar_only(shared):
+    """方案的 lua/ 目录只留农历数据（原生农历翻译器按 lua/lunar.db 反查），脚本不打包"""
+    lua = os.path.join(shared, "lua")
+    for name in os.listdir(lua):
+        if name != "lunar.db":
+            p = os.path.join(lua, name)
+            shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
 
 
 def build_pack(src, pack, dest):
@@ -270,7 +265,7 @@ def main():
     shared = os.path.join(a.assets, "shared")
     clean_shared(shared)
     copy_config(a.rime_suzu, shared)
-    overlay_lua(repo, shared)
+    keep_lunar_only(shared)
     n_native = make_suzu(a.rime_suzu, shared, labels[a.pack])
     if not os.path.isfile(os.path.join(shared, "lua", "lunar.db")):
         fail("shared/lua/lunar.db 缺失，原生农历翻译器查不到数据")
@@ -282,7 +277,7 @@ def main():
     write(os.path.join(a.assets, "suzu_sources.txt"), "".join(s + "\n" for s in a.sources + [f"词库包 {a.pack}"]))
     n = sum(len(fs) for _, _, fs in os.walk(shared))
     print(f"已生成：shared {n} 个文件，默认词库包 {a.pack}，可下载的包 {n_packs} 个（{a.pack_out}）；"
-          + f"原生流水线：替换 {n_native} 个组件")
+          + f"原生管线：替换 {n_native} 个组件")
 
 
 if __name__ == "__main__":

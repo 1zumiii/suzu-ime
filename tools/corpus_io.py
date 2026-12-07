@@ -1,6 +1,6 @@
 """读取本机的选词语料（select_corpus）与回放数据（select_replay），供 corpus_report.py 与 replay.py 共用。
 
-文件由 rime/lua/ai_rerank_processor.lua 写在 Rime 用户目录里：活动文件超过 2 MB 后改名为
+文件由原生管线的处理器（core/logic/rerank_processor.cpp）写在 Rime 用户目录里：活动文件超过 2 MB 后改名为
 <名字>.part-<时间>.<扩展名>，并尽量用 gzip 压缩。参数可以是文件，也可以是目录（目录下按文件名前缀查找）。
 多台设备的语料放在不同目录里一起传入即可，id 里带时间戳与序号，同一设备内唯一。
 """

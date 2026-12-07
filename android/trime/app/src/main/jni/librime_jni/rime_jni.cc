@@ -16,12 +16,10 @@
 
 #define MAX_BUFFER_LENGTH 2048
 
-extern void rime_require_module_lua();
 extern void rime_require_module_octagram();
 extern void rime_require_module_predict();
 // librime is compiled as a static library, we have to link modules explicitly
 static void declare_librime_module_dependencies() {
-  rime_require_module_lua();
   rime_require_module_octagram();
   rime_require_module_predict();
 }
@@ -55,7 +53,7 @@ class Rime {
 
     rime->setup(&trime_traits);
     rime->initialize(&trime_traits);
-    // Suzu 原生流水线的占位组件，必须在创建任何会话之前注册
+    // Suzu 原生管线的占位组件，必须在创建任何会话之前注册
     suzu_jni::register_components();
     // 提前加载 deployer 模块，迁移要在部署前跑 installation_update（模块加载可重复，维护开始时不会再加载一次）
     rime->deployer_initialize(&trime_traits);
@@ -336,7 +334,7 @@ Java_com_osfans_trime_core_Rime_getRimeOption(JNIEnv* env, jclass /* thiz */,
   return Rime::Instance().getOption(*CString(env, option));
 }
 
-// 会话属性（Lua 用 context:set_property 写入），不存在时返回空串
+// 会话属性（方案组件用 context 的 set_property 写入），不存在时返回空串
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_osfans_trime_core_Rime_getRimeProperty(JNIEnv* env, jclass /* thiz */,
                                                 jstring prop) {

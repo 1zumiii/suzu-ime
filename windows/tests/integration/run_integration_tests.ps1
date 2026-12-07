@@ -346,7 +346,6 @@ menu:
   page_size: 3
 engine:
   processors:
-    - lua_processor@probe_processor
     - key_binder
     - speller
     - selector
@@ -355,37 +354,12 @@ engine:
   segmentors:
     - abc_segmentor
   translators:
-    - lua_translator@probe_translator
     - script_translator
 speller:
   alphabet: zyxwvutsrqponmlkjihgfedcba
 translator:
   dictionary: mini
 "@
-    Set-Content -Path (Join-Path $e2eRime "rime.lua") -Encoding utf8 -Value @"
-local _proc_ok = false
-probe_processor = {
-  init = function(env)
-    local ok, m = pcall(require, "rime_llm")
-    _proc_ok = ok and type(m) == "table" and type(m.llm_context) == "function"
-  end,
-  func = function(key, env)
-    return 2 -- kNoop
-  end
-}
-function probe_translator(input, seg)
-  if input == "ctxprobe" then
-    local ok, m = pcall(require, "rime_llm")
-    if not _proc_ok or not ok or type(m) ~= "table" then
-      yield(Candidate("probe", seg.start, seg._end, "PROC_ERR", ""))
-      return
-    end
-    local text, src = m.llm_context()
-    yield(Candidate("probe", seg.start, seg._end, string.format("PROC_OK:%s:%s", tostring(src or "nil"), tostring(text or "nil")), ""))
-  end
-end
-"@
-
     $inPipeE2E  = "\\.\pipe\Suzu.Test.$tag.InE2E"
     $ctlPipeE2E = "\\.\pipe\Suzu.Test.$tag.CtlE2E"
     $mutexE2E   = "Local\SuzuTestMutex.$tag.E2E"

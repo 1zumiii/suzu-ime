@@ -27,7 +27,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * AI 重排的推理由谁来跑。两种方案说同一套线路协议（127.0.0.1:17920、用户目录里的 llm_token 与 ai_status.json），
- * 客户端（并在 librime_jni.so 里）与流水线不区分，所以切换不用重装，也不用重新部署。同一时间只让一种方案在跑：
+ * 客户端（并在 librime_jni.so 里）与管线不区分，所以切换不用重装，也不用重新部署。同一时间只让一种方案在跑：
  * 端口只有一个，切换时先停旧的再起新的。
  *
  */

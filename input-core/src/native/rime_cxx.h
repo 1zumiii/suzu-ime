@@ -21,9 +21,6 @@ using RimeSid = uintptr_t;
 // 会话适配：选项、配置、上屏记录、反查库与 script_translator 查询。会话不存在时各方法返回空值
 std::unique_ptr<logic::SessionHost> make_host(RimeSid sid);
 
-// 方案里是否还挂着 Suzu 的 Lua 组件（旧的共享数据）。挂着时不启用原生流水线，整条按原来的 Lua 路径走
-bool schema_has_lua_suzu(RimeSid sid);
-
 // 当前段落菜单的惰性读取：Rime 的 Menu 本来就是按需拉取翻译结果的，这里逐个读，不多拉。
 // Item::cand.src 是候选在菜单里的绝对下标，选词时原样交给 select_candidate。
 class MenuCursor : public pipeline::Source {
@@ -68,7 +65,7 @@ bool first_segment_has_tag(RimeSid sid, const std::string & tag);
 // 当前段落菜单里第 index 个候选的文字（选词前对照工具有没有改写它）；取不到时为空
 std::optional<std::string> menu_candidate_text(RimeSid sid, size_t index);
 
-// 当前 Menu 的标识：Rime 每次重新翻译都会新建 Menu，标识变了才需要重跑 Suzu 的流水线。没有菜单时为 nullptr
+// 当前 Menu 的标识：Rime 每次重新翻译都会新建 Menu，标识变了才需要重跑 Suzu 的管线。没有菜单时为 nullptr
 const void * menu_identity(RimeSid sid);
 
 // 辅码选词后处理（原 search.lua 的 select_notifier）：输入含 search_key 时，若前面仍有未转换拼音则保留引导符，否则直接上屏

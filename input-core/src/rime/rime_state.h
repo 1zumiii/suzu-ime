@@ -80,7 +80,7 @@ struct RimeSessionState {
     int64_t diag_last_key_ms = 0;
     int64_t diag_created_ms = 0;
 #if defined(SUZU_NATIVE_PIPELINE)
-    // 原生候选流水线（ime-137）。方案里还挂着 Suzu 的 Lua 组件时为空，走原来的 Lua 路径
+    // 原生候选管线（ime-137）
     std::unique_ptr<native::NativeSession> native;
     std::string native_schema;
     bool native_checked = false;

@@ -1,4 +1,4 @@
-// 流水线运行器单测：惰性拉取、翻页续跑、翻译器插入位置、未启用的过滤器跳过、配置代数。
+// 管线运行器单测：惰性拉取、翻页续跑、翻译器插入位置、未启用的过滤器跳过、配置代数。
 #include "harness.h"
 #include "pipeline/runner.h"
 
@@ -150,7 +150,7 @@ TCASE("inactive filter skipped and reconfigure by generation") {
     CHECK_EQ(t::join(t::texts(p.items())), std::string("c0,c1,c2"));
     CHECK_EQ(fp->resets, 0);
 }
-// 流水线运行器单测。
+// 管线运行器单测。
 // 用法：suzu_pipeline_tests <临时目录> [用例名包含的文字]（目录会被清空重建；给了第二个参数就只跑名字含它的用例）
 #include "test_util.h"
 

@@ -8,7 +8,7 @@
 
 只输出行数与字节数，不输出任何文字。词对的统计口径与运行时一致：相邻两个词（词典最大匹配切分），两个都是单字的不记。
 ChatGPT 导出只取用户自己发的消息：主路径、不超过 500 字、无代码块、与上一条回答的 8 字片段重合不超过 50%、汉字占比不低于 30%。
-哈希为 64 位 FNV-1a，输入为 盐 + 前词 + "\\x01" + 当前词（UTF-8），须与 rime/lua/personal_pairs.lua 一致。"""
+哈希为 64 位 FNV-1a，输入为 盐 + 前词 + "\\x01" + 当前词（UTF-8），须与 core/logic/personal_pairs.cpp 一致。"""
 import argparse, collections, datetime, json, os, re, secrets, stat, sys
 
 MASK = (1 << 64) - 1

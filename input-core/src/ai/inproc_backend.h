@@ -1,6 +1,5 @@
-// 业务层（core/logic）的推理后端：直接调进程内引擎 suzu::shared_engine() 与宿主上文 ctxlink，不经 Lua。
-// 语义与 Lua 模块 rime_llm（core/lua/rime_llm_module.cpp）加 LuaBackend（core/lua/logic_binding.cpp）逐项一致：
-// 时限 40/70 ms 可改、超时计数、get_scores 取最近一次成功打分、属性的写法与取值规则。
+// 业务层（core/logic）的推理后端：直接调进程内引擎 suzu::shared_engine() 与宿主上文 ctxlink。
+// 语义沿用迁移前的桌面端推理模块：时限 40/70 ms 可改、超时计数、get_scores 取最近一次成功打分、属性的写法与取值规则。
 #pragma once
 
 #include <string>

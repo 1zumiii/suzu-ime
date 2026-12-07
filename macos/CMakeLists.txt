@@ -5,7 +5,7 @@
 #   cmake --build tmp/build-macos
 #   tmp/build-macos/Suzu.app/Contents/MacOS/Suzu --handshake
 #
-# 应用包 Contents/Frameworks/ 里放 libsuzu_input_core.dylib、librime.1.dylib、librime-lua.dylib，
+# 应用包 Contents/Frameworks/ 里放 libsuzu_input_core.dylib、librime.1.dylib、librime-octagram.dylib，
 # Contents/Helpers/ 里放按需启动的 SuzuSettings.app，Contents/SharedSupport/ 里放内置 Suzu 简体方案。
 cmake_minimum_required(VERSION 3.20)
 set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "")
@@ -17,7 +17,6 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 set(SUZU_INPUT_CORE_TESTS OFF CACHE BOOL "" FORCE)
-set(SUZU_NATIVE_PIPELINE ON CACHE BOOL "原生候选流水线（ime-137）：input-core 主导按键路由与候选排序")
 add_subdirectory(../input-core input-core)
 
 set(SUZU_BUNDLE_ID "izumiii.suzu.inputmethod.Suzu" CACHE STRING "应用包 ID（TIS 要求含 .inputmethod.）")
@@ -113,9 +112,7 @@ add_custom_command(TARGET SuzuInput POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E rm -f "$<TARGET_FILE:SuzuInput>.d"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${_fw}"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:suzu_input_core>" "${_fw}/"
-  COMMAND ${CMAKE_COMMAND} -E create_symlink "$<TARGET_FILE_NAME:suzu_input_core>" "${_fw}/rime_llm.so"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SUZU_RIME_LIB_DIR}/librime.1.dylib" "${_fw}/"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SUZU_RIME_LIB_DIR}/rime-plugins/librime-lua.dylib" "${_fw}/"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SUZU_RIME_LIB_DIR}/rime-plugins/librime-octagram.dylib" "${_fw}/"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_icon_out}/Assets.car" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/"
@@ -165,7 +162,7 @@ add_custom_target(SuzuHelpers ALL
   DEPENDS SuzuInput SuzuSettings
   COMMENT "复制 SuzuSettings.app 到 Suzu.app/Contents/Helpers")
 
-# 组装内置 Suzu 简体方案（固定版本的 rime-suzu + 白霜词库 + Suzu AI Lua）到 Contents/SharedSupport
+# 组装内置 Suzu 简体方案（固定版本的 rime-suzu + 白霜词库，方案组件换成原生占位组件）到 Contents/SharedSupport
 set(_shared_out "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/SharedSupport")
 if(SUZU_MAC_SHARED_DATA_DIR AND EXISTS "${SUZU_MAC_SHARED_DATA_DIR}/rime_ice.schema.yaml")
   add_custom_target(SuzuSharedData ALL
@@ -184,11 +181,10 @@ else()
 
   if(_cfg_dir AND _dict_dir)
     add_custom_target(SuzuSharedData ALL
-      COMMAND ${CMAKE_COMMAND} -E env "SUZU_NATIVE_PIPELINE=$<BOOL:${SUZU_NATIVE_PIPELINE}>"
-        "${CMAKE_CURRENT_SOURCE_DIR}/scripts/stage_shared_data.sh"
+      COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/stage_shared_data.sh"
         "${SUZU_REPO_ROOT}" "${_cfg_dir}" "${_dict_dir}" "${_shared_out}" "${CMAKE_BINARY_DIR}/dict-packs"
       DEPENDS SuzuInput
-      COMMENT "组装 Suzu 简体方案（固定版本的 rime-suzu + 白霜词库 + Suzu AI Lua）到应用包 SharedSupport")
+      COMMENT "组装 Suzu 简体方案（固定版本的 rime-suzu + 白霜词库）到应用包 SharedSupport")
   elseif(SUZU_MAC_SHARED_DATA_DIR AND EXISTS "${SUZU_MAC_SHARED_DATA_DIR}/default.yaml")
     add_custom_target(SuzuSharedData ALL
       COMMAND ${CMAKE_COMMAND} -E copy_directory "${SUZU_MAC_SHARED_DATA_DIR}" "${_shared_out}"

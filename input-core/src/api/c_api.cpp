@@ -116,8 +116,7 @@ extern "C" SuzuStatus suzu_core_handshake(uint32_t client_abi_version, SuzuBuild
 #if defined(SUZU_HAS_RIME)
         if (RimeApi * api = rime()) {
             if (RIME_API_AVAILABLE(api, get_version)) out->librime_version = api->get_version();
-            // librime-lua 被链接后，加载时就向 librime 注册了模块 "lua"
-            out->has_rime = RIME_API_AVAILABLE(api, find_module) && api->find_module("lua") != nullptr;
+            out->has_rime = true;
         }
 #endif
 #if defined(SUZU_HAS_AI)

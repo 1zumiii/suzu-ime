@@ -1,4 +1,4 @@
-// 原生候选流水线（ime-137 控制反转）：input-core 主导一个 Rime 会话的按键路由、候选排序、选择与翻页。
+// 原生候选管线（ime-137 控制反转）：input-core 主导一个 Rime 会话的按键路由、候选排序、选择与翻页。
 //
 // 每次按键：
 //   1. 先跑 Suzu 的处理器（RerankProcessor、AppContext），它们接受或拒绝的键不再交给 Rime。
@@ -8,7 +8,6 @@
 //   4. Rime 重新翻译（Menu 换了）后重跑：Rime 菜单 → 工具过滤器 → 最近使用 → AI 重排。不换 Menu 时沿用上次的结果。
 //
 // 候选按需拉取：先拉够 AI 重排要看的前段（scan_limit），之后翻页才接着拉，经 keep_tail 过滤。
-// 方案里仍挂着 Suzu 的 Lua 组件（旧共享数据）时 create() 返回空，整条按原来的 Lua 路径走。
 // 所有方法都要在持有 rime_mu 时调用。
 #pragma once
 #include <cstdint>
@@ -30,7 +29,7 @@ public:
 
     // 按键在交给 Rime 之前。返回值：有值表示按键已在这里处理完（值为 handled），不要再交给 Rime
     std::optional<bool> before_key(int keycode, int modifiers);
-    // Rime 处理过按键或命令之后：Menu 换了就重跑流水线
+    // Rime 处理过按键或命令之后：Menu 换了就重跑管线
     void after_rime();
 
     // 前端的显式动作（下标是当前页内的位置）

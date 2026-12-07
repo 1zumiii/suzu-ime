@@ -1,4 +1,4 @@
-// 原生候选流水线，说明见 session.h。
+// 原生候选管线，说明见 session.h。
 // 包含顺序：业务层头文件在前，rime_api.h 在后（它把 Bool/True/False 定义成宏）。
 #include "native/session.h"
 
@@ -200,7 +200,7 @@ struct NativeSession::Impl {
         void send_key(int keycode, int mask) override { s->feed_key(keycode, mask); }
     };
 
-    // 原生流水线里的“最近使用”过滤器（原 recent_boost_filter）：
+    // 原生管线里的“最近使用”过滤器（原 recent_boost_filter）：
     // 按 suzu_native_slot@recent 在 engine/filters 里的位置插入（位于 pin/long_word 等工具之前），
     // 为 AI 重排留下置顶/长词前的名次提示，并重排前 scan 个候选。
     class RecentFilter final : public pipeline::Filter {
@@ -273,7 +273,7 @@ struct NativeSession::Impl {
     uint64_t overrides_ver = 0;
     std::shared_ptr<void> conns;
 
-    // 本次 Menu 的流水线状态
+    // 本次 Menu 的管线状态
     const void * menu_id = nullptr;
     MenuCursor cursor;
     pipeline::Pipeline tools;     // 方案工具的过滤器与翻译器（core/addons），按方案里占位组件的顺序
@@ -675,7 +675,7 @@ NativeSession::~NativeSession() {
 }
 
 std::unique_ptr<NativeSession> NativeSession::create(uintptr_t rime_id) {
-    if (rime_id == 0 || schema_has_lua_suzu(rime_id)) return nullptr;
+    if (rime_id == 0) return nullptr;
     std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);
     auto impl = std::make_unique<Impl>();
     impl->sid = rime_id;

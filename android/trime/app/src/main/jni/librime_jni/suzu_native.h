@@ -1,6 +1,5 @@
-// Suzu 原生候选流水线在 Trime 里的接入（ime-140，对应 macOS 的 input-core/src/rime/rime_backend.cpp）：
-// 方案里挂的是原生占位组件时，按键先经 NativeSession（input-core/src/native/session.h），候选、选词、删词、
-// 翻页与上屏文字都以 Suzu 的列表为准；方案还挂着 Lua 组件时 NativeSession 不建，全部照原样走 Rime。
+// Suzu 原生候选管线在 Trime 里的接入（ime-140，对应 macOS 的 input-core/src/rime/rime_backend.cpp）：
+// 按键先经 NativeSession（input-core/src/native/session.h），候选、选词、删词、翻页与上屏文字都以 Suzu 的列表为准。
 // 所有函数都在 Rime 线程上调用。
 #pragma once
 

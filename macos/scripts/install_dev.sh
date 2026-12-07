@@ -58,7 +58,6 @@ sign_target() {
 for dylib in \
   "$STAGE_APP/Contents/Frameworks/libsuzu_input_core.dylib" \
   "$STAGE_APP/Contents/Frameworks/librime.1.dylib" \
-  "$STAGE_APP/Contents/Frameworks/librime-lua.dylib" \
   "$STAGE_APP/Contents/Frameworks/librime-octagram.dylib"; do
   sign_target "$dylib"
 done

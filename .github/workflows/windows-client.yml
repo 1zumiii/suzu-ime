@@ -43,18 +43,16 @@ jobs:
           cmake --build tmp/build-proto-mac --parallel
           ctest --test-dir tmp/build-proto-mac --output-on-failure
 
-      - name: 获取 Mac 端 input-core 依赖（librime 1.18.0 / llama.cpp b11632 / Lua 5.4.6）
+      - name: 获取 Mac 端 input-core 依赖（librime 1.18.0 / llama.cpp b11632 / 原生管线头文件）
         run: |
-          mkdir -p "$IME_DEPS/deps"
+          mkdir -p "$IME_DEPS"
           bash input-core/scripts/fetch_librime.sh "$IME_DEPS"
           git clone --depth 1 --branch b11632 https://github.com/ggml-org/llama.cpp.git "$IME_DEPS/llama.cpp"
-          curl -fsSL --retry 3 -o lua-5.4.6.tar.gz https://www.lua.org/ftp/lua-5.4.6.tar.gz
-          echo "7d5ea1b9cb6aa0b59ca3dde1c6adcb57ef83a1ba8e5432c0ecd06bf439b3ad88  lua-5.4.6.tar.gz" | shasum -a 256 -c -
-          tar xf lua-5.4.6.tar.gz -C "$IME_DEPS/deps"
+          bash input-core/scripts/fetch_native_headers.sh "$IME_DEPS"
 
       - name: 构建 Mac 真依赖 input-core 并运行 CTest
         run: |
-          cmake -S input-core -B tmp/build-core-mac -DCMAKE_BUILD_TYPE=Release
+          cmake -S input-core -B tmp/build-core-mac -DCMAKE_BUILD_TYPE=Release "-DSUZU_BOOST_SOURCE_DIR=$IME_DEPS/boost-1.92.0"
           cmake --build tmp/build-core-mac --parallel
           ctest --test-dir tmp/build-core-mac --output-on-failure
 
@@ -84,32 +82,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: 获取 Windows 端 input-core 依赖（librime 1.18.0 / llama.cpp b11632 / Lua 5.4.6）
+      - name: 获取 Windows 端 input-core 依赖（librime 1.18.0 / llama.cpp b11632）
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force "$env:IME_DEPS/deps" | Out-Null
+          New-Item -ItemType Directory -Force "$env:IME_DEPS" | Out-Null
           powershell -NoProfile -ExecutionPolicy Bypass -File input-core/scripts/fetch_librime_win.ps1 -DepsRoot "$env:IME_DEPS"
           git clone --depth 1 --branch b11632 https://github.com/ggml-org/llama.cpp.git "$env:IME_DEPS/llama.cpp"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $luaArchive = Join-Path $env:RUNNER_TEMP 'lua-5.4.6.tar.gz'
-          curl.exe --fail --location --retry 3 --output $luaArchive https://www.lua.org/ftp/lua-5.4.6.tar.gz
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ((Get-FileHash $luaArchive -Algorithm SHA256).Hash -ne '7d5ea1b9cb6aa0b59ca3dde1c6adcb57ef83a1ba8e5432c0ecd06bf439b3ad88') {
-            throw 'Lua 5.4.6 SHA-256 mismatch'
-          }
-          tar.exe -xf $luaArchive -C "$env:IME_DEPS/deps"
 
-      - name: 缓存 boost 1.92.0 头文件（原生流水线用）
+      - name: 缓存 boost 1.92.0 头文件（原生管线用）
         uses: actions/cache@v4
         with:
           path: ime-deps/boost-1.92.0
           key: boost-1.92.0-headers
 
-      - name: 获取原生流水线头文件（librime 1.18.0 源码、marisa-trie、boost 1.92.0）
+      - name: 获取原生管线头文件（librime 1.18.0 源码、marisa-trie、boost 1.92.0）
         shell: pwsh
         run: powershell -NoProfile -ExecutionPolicy Bypass -File input-core/scripts/fetch_native_headers_win.ps1 -DepsRoot "$env:IME_DEPS"
 
-      - name: 构建真依赖 rime_llm.dll、核对双导出并运行全套 CTest
+      - name: 构建真依赖 rime_llm.dll、核对导出并运行全套 CTest
         shell: cmd
         run: |
           for /f "usebackq delims=" %%I in (`^""%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath^"`) do set "VS_DIR=%%I"
@@ -119,11 +110,9 @@ jobs:
           set "PATH=%ProgramFiles%\LLVM\bin;%VS_DIR%\VC\Tools\Llvm\x64\bin;%PATH%"
           where clang-cl || exit /b 1
           clang-cl --version || exit /b 1
-          rem 原生候选流水线（ime-137）：方案里换成原生占位组件时生效，仍挂 Lua 组件时自动走旧路径
-          cmake -G Ninja -S input-core -B tmp/build-core-real-x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DSUZU_INPUT_CORE_WITH_RIME=ON -DSUZU_INPUT_CORE_WITH_AI=ON -DSUZU_NATIVE_PIPELINE=ON "-DSUZU_BOOST_SOURCE_DIR=%IME_DEPS%/boost-1.92.0" || exit /b 1
+          cmake -G Ninja -S input-core -B tmp/build-core-real-x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DSUZU_INPUT_CORE_WITH_RIME=ON -DSUZU_INPUT_CORE_WITH_AI=ON "-DSUZU_BOOST_SOURCE_DIR=%IME_DEPS%/boost-1.92.0" || exit /b 1
           cmake --build tmp/build-core-real-x64 --parallel || exit /b 1
           dumpbin /exports tmp\build-core-real-x64\rime_llm.dll | findstr /C:"suzu_core_handshake" || exit /b 1
-          dumpbin /exports tmp\build-core-real-x64\rime_llm.dll | findstr /C:"luaopen_rime_llm" || exit /b 1
           ctest --test-dir tmp/build-core-real-x64 --output-on-failure || exit /b 1
 
       - uses: actions/upload-artifact@v4

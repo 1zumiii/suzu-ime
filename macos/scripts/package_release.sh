@@ -71,7 +71,6 @@ echo "[2/5] 由内到外统一签名（模式：${MODE}，身份：${SIGN_ID}）
 for dylib in \
   "$STAGED_APP/Contents/Frameworks/libsuzu_input_core.dylib" \
   "$STAGED_APP/Contents/Frameworks/librime.1.dylib" \
-  "$STAGED_APP/Contents/Frameworks/librime-lua.dylib" \
   "$STAGED_APP/Contents/Frameworks/librime-octagram.dylib"; do
   if [[ -f "$dylib" ]]; then
     codesign "${SIGN_FLAGS[@]}" "$dylib"
@@ -94,7 +93,6 @@ APP_TEAM="$(team_of "$STAGED_APP")"
 for bin in \
   "$STAGED_APP/Contents/Frameworks/libsuzu_input_core.dylib" \
   "$STAGED_APP/Contents/Frameworks/librime.1.dylib" \
-  "$STAGED_APP/Contents/Frameworks/librime-lua.dylib" \
   "$STAGED_APP/Contents/Frameworks/librime-octagram.dylib" \
   "$STAGED_APP/Contents/Helpers/SuzuSettings.app"; do
   BIN_TEAM="$(team_of "$bin")"

@@ -22,7 +22,7 @@ import com.osfans.trime.util.addPreference
 import com.osfans.trime.util.toast
 
 /**
- * 候选映射：用户目录的 emoji_custom.txt（沿用旧文件名），每行“键<Tab>候选”，由 Lua 的 emoji_custom.lua 读取，改完几秒内生效。
+ * 候选映射：用户目录的 emoji_custom.txt（沿用旧文件名），每行“键<Tab>候选”，由原生管线读取，改完几秒内生效。
  * 候选可以是表情或任意文字，一个键可以映射多个，用空格隔开。
  * 键全是字母时按拼音处理（输入恰好是这串拼音时，排在首位候选后面）；含其他字符时按词处理（候选里出现这个词时，紧跟在它后面）。
  */

@@ -316,7 +316,7 @@ class Rime :
     private var refreshJob: Job? = null
 
     /**
-     * 超时补刷：这一键的模型请求超时（Lua 写入会话属性 _suzu_stale）时，结果仍在守护进程里算完并进缓存。
+     * 超时补刷：这一键的模型请求超时（原生管线写入会话属性 _suzu_stale）时，结果仍在守护进程里算完并进缓存。
      * 稍后按原输入重算一次候选。输入变了、光标不在末尾、翻过页，或超过时限时不刷。在 Rime 线程上调用
      */
     private fun scheduleRefresh(before: String) {

@@ -16,10 +16,10 @@ import java.util.concurrent.Executors
 // 选错修正（试验），两种入口：
 // 1. 光标换词：用户把光标点到一个词上（词首或词中，即光标后的词），候选栏列出它的同音候选，按整句分从高到低排，
 //    点哪个就把原词整段换成哪个。判断“是不是选错了”交给用户，模型只负责排序，所以没有门槛。
-//    最近整段选过的词用选词时记下的同页候选；其他文字（以前打的、粘贴的）由 Lua 查词库找出词和同音词。
+//    最近整段选过的词用选词时记下的同页候选；其他文字（以前打的、粘贴的）由原生管线查词库找出词和同音词。
 // 2. 自动提示：句子里每个整段选的词，停顿时补上右侧已打的文字，给原词与同页候选打整句分，
 //    停顿时间在设置页调整（默认 1.5 秒，见 SuzuFeatures.fixPauseMs）。某个候选比原词高出门槛时在工具栏提示“A → B”，点了才替换。选了 AI 改过的首位的词选错率高，用较低的门槛。
-// 记录来源：流水线在选词时把“所选词与同页候选”登记到 librime_jni.so 里的客户端（fix_note），这里在上屏时按上屏文字领取（nativeTake）。
+// 记录来源：管线在选词时把“所选词与同页候选”登记到 librime_jni.so 里的客户端（fix_note），这里在上屏时按上屏文字领取（nativeTake）。
 // 打分：nativeScore 经单独的连接请求守护进程，各字对数概率之和；整句分 = score(左文 → X) + score(左文 + X → 右文)。
 // 文字只在内存里；统计只写数字（fix_stats.tsv：时间、事件、分差 ×10、原词字数、右文字数、类别 1 = AI 改过的首位、
 // 名次、列出候选前等打分的毫秒数），不写日志。
@@ -28,7 +28,7 @@ import java.util.concurrent.Executors
 //       offer 光标换词列出候选（分差为排第一的候选比原词），chose 换了词（分差为所选比原词，名次从 0 起），
 //       short_ctx 词在句首、上文不足 2 个字，不打分；no_cands 同页候选都不在词表里，不打分；
 //       fail 只剩守护进程不在、超时或 AI 关闭等真正的打分失败；
-//       unchosen 列出后没换；lookup 词库查到了光标处的词，lookup_none 没查到，lookup_timeout Lua 没有及时回应。
+//       unchosen 列出后没换；lookup 词库查到了光标处的词，lookup_none 没查到，lookup_timeout 原生管线没有及时回应。
 object SuzuFix {
     const val THRESHOLD = 8.0
     const val THRESHOLD_AI = 5.0          // 选了 AI 改过的首位
@@ -39,7 +39,7 @@ object SuzuFix {
     private const val KEEP = 8            // 最多记最近这么多个选词
     private const val PER_PAUSE = 4       // 每次停顿最多查这么多个（从最近的起）
     private const val READ_MAX = 200      // 光标换词：光标前后各读这么多字来核对位置
-    private const val LOOKUP_SPAN = 6     // 词库查询：光标前后各交给 Lua 这么多字
+    private const val LOOKUP_SPAN = 6     // 词库查询：光标前后各交给原生管线这么多字
     private const val LOOKUP_WAIT_MS = 500
     private const val OPTIONS_MAX = 8     // 候选栏最多列这么多个
     private const val SHOW_MIN = 3        // 至少列这么多个，分数再低也列
@@ -109,7 +109,7 @@ object SuzuFix {
 
     var inputConnection: () -> InputConnection? = { null }
 
-    /** 通知 Lua 处理词库查询（由输入法服务设为在 Rime 线程上设运行时开关 suzu_fix_lookup） */
+    /** 通知原生管线处理词库查询（由输入法服务设为在 Rime 线程上设运行时开关 suzu_fix_lookup） */
     var requestLookup: () -> Unit = {}
 
     private val check = Runnable { runCheck() }
@@ -172,7 +172,7 @@ object SuzuFix {
         cancel()
     }
 
-    // 上屏（主线程）：Lua 登记过的词与上屏文字相同才领取，等光标更新后定位
+    // 上屏（主线程）：原生管线登记过的词与上屏文字相同才领取，等光标更新后定位
     fun onCommit(text: String) {
         pendingCommit = null
         if (!loaded || blocked || text.isEmpty()) return
@@ -307,7 +307,7 @@ object SuzuFix {
         return true
     }
 
-    // 词库查询：把光标前后各几个字交给 Lua（客户端库转交，运行时开关通知），由它找出光标处各种长度的词和同音词，
+    // 词库查询：把光标前后各几个字交给原生管线（运行时开关通知），由它找出光标处各种长度的词和同音词，
     // 再与选词记录一样打整句分、排序。这样的词不记进 picks，也不自动提示。
     private fun lookupChoices(text: String, base: Int, cur: Int): Boolean {
         val w = lookupWindow(text, base, cur) ?: return false
@@ -330,7 +330,7 @@ object SuzuFix {
         return Triple(win, win.codePointCount(0, k - ws), ws)
     }
 
-    // 后台线程：交给 Lua 查，返回 [起点, 终点, 原词, 同音词…]；没找到时为空，超时返回 null
+    // 后台线程：交给原生管线查，返回 [起点, 终点, 原词, 同音词…]；没找到时为空，超时返回 null
     private fun lookup(win: String, kc: Int): List<String>? {
         val id = runCatching { nativeLookupPut(win.toByteArray(), kc) }.getOrNull() ?: return null
         requestLookup()

@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <!-- Hardened Runtime 最小权限集：所有内置 dylib（libsuzu_input_core、librime、librime-lua）
+  <!-- Hardened Runtime 最小权限集：所有内置 dylib（libsuzu_input_core、librime、librime-octagram）
        与 SuzuSettings.app 均由 package_release.sh 使用同一 Team ID 重签，无需开启
        com.apple.security.cs.disable-library-validation。 -->
 </dict>

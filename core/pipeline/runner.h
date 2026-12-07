@@ -1,4 +1,4 @@
-// 候选流水线运行器：把上游（suzu_tap 记下的 Rime 候选）、工具 Translator 的输出依次推过工具 Filter 链。
+// 候选管线运行器：把上游（suzu_tap 记下的 Rime 候选）、工具 Translator 的输出依次推过工具 Filter 链。
 //
 // 惰性：fill(n) 只拉到最终候选够 n 个为止；翻页时再 fill 更大的 n，在同一条链上接着推，不从头重跑。
 // 输入变了才 begin() 重建链。配置代数变了（热更新）先 reconfigure() 再 begin()。

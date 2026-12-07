@@ -1,4 +1,4 @@
-// 处理器：选词统计、训练语料、纠错记忆、清上文、整段上屏补全（逐条对应 tests/lua/select_stats_test.lua）
+// 处理器：选词统计、训练语料、纠错记忆、清上文、整段上屏补全（逐条移植自原 Lua 测试 select_stats_test）
 #include "test_util.h"
 
 #include "fakes.h"

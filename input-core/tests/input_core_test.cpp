@@ -1,5 +1,5 @@
 // Suzu Input Core 集成测试：验证 Rime 部署、快照与 UTF-16 换算、命令、选项、配置 JSON、
-// 宿主上文推入（ctxlink_host）以及 Lua 模块 rime_llm 与 libsuzu_input_core 共用引擎。
+// 按应用的选项与重新部署后的会话恢复。宿主上文推入层（ctxlink_host）的单测在 core_unit_tests.cpp。
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -62,7 +62,7 @@ void wait_deploy_done(SuzuCore * core) {
     }
 }
 
-// 构造最小自包含 Rime 数据目录：含一个简单拼音方案 + 测试 Lua translator（直接调 rime_llm 验证共用实例）
+// 构造最小自包含 Rime 数据目录：含一个简单拼音方案
 void setup_minimal_rime_data(const fs::path & shared_dir, const fs::path & user_dir) {
     write_text(shared_dir / "default.yaml", R"(config_version: '1.0'
 schema_list:
@@ -127,7 +127,6 @@ engine:
   segmentors:
     - abc_segmentor
   translators:
-    - lua_translator@probe_translator
     - script_translator
 
 speller:
@@ -137,26 +136,6 @@ translator:
   dictionary: mini
 )");
 
-    // Lua translator：
-    //   "ctxprobe" -> 调 require("rime_llm") 验证共用引擎与 ctxlink
-    //   "emojini"  -> 只翻译前 5 字节 "emoji" 为 "😀测试"，选词后 preedit 变成 "😀测试ni"，用于验证非 BMP UTF-16 换算
-    write_text(user_dir / "rime.lua", R"(
-function probe_translator(input, seg)
-  if input == "ctxprobe" then
-    local ok, m = pcall(require, "rime_llm")
-    if not ok or type(m) ~= "table" then
-      yield(Candidate("probe", seg.start, seg._end, "LOAD_ERR:" .. tostring(m), ""))
-      return
-    end
-    local text, src = m.llm_context()
-    local status = m.status and m.status() or ""
-    local out = string.format("OK:%s:%s", tostring(src or "nil"), tostring(text or "nil"))
-    yield(Candidate("probe", seg.start, seg._end, out, status))
-  elseif input == "emojiz" then
-    yield(Candidate("probe", seg.start, seg.start + 5, "😀测试", ""))
-  end
-end
-)");
 }
 
 const SuzuSnapshot * send_text_keys(SuzuSession * session, const std::string & keys) {
@@ -197,13 +176,13 @@ int run_core_test(const fs::path & root) {
     CHECK(core != nullptr);
     wait_deploy_done(core);
 
-    // 验证 librime 的 Lua 与 octagram (grammar) 插件均已实际加载
+    // 验证 librime 的 octagram (grammar) 插件已实际加载，librime-lua 不再加载
     {
         RimeApi * api = rime_get_api();
         CHECK(api != nullptr);
         if (api) {
-            CHECK(api->find_module("lua") != nullptr);
             CHECK(api->find_module("grammar") != nullptr);
+            CHECK(api->find_module("lua") == nullptr);
         }
     }
 
@@ -347,63 +326,6 @@ int run_core_test(const fs::path & root) {
         CHECK(snap->preedit_sel_end == 5);
         CHECK(snap->preedit_caret == 5);
     }
-    suzu_snapshot_release(snap);
-    CHECK(suzu_session_command(session, SUZU_CMD_CLEAR_COMPOSITION, 0, &snap) == SUZU_OK);
-    suzu_snapshot_release(snap);
-
-    // 3) 宿主上文推入 + generation 乱序丢弃 + Lua require("rime_llm") 共用引擎与 ctxlink 验证
-    SuzuHostContext hctx;
-    SUZU_STRUCT_INIT(SuzuHostContext, hctx);
-    hctx.text_before_cursor = "今天天气真不错";
-    hctx.source = SUZU_CONTEXT_AX;
-    hctx.generation = 5;
-    CHECK(suzu_session_set_host_context(session, &hctx) == SUZU_OK);
-
-    // 旧 generation（3 < 5）应被丢弃
-    hctx.text_before_cursor = "旧上文不应该覆盖";
-    hctx.generation = 3;
-    CHECK(suzu_session_set_host_context(session, &hctx) == SUZU_OK);
-
-    snap = send_text_keys(session, "ctxprobe");
-    CHECK(snap && snap->candidate_count >= 1);
-    if (snap && snap->candidate_count >= 1) {
-        std::printf("Lua probe 候选: text='%s', comment='%s'\n", snap->candidates[0].text,
-                    snap->candidates[0].comment ? snap->candidates[0].comment : "");
-        CHECK(std::strcmp(snap->candidates[0].text, "OK:ax:今天天气真不错") == 0);
-        CHECK(snap->candidates[0].comment && std::strstr(snap->candidates[0].comment, "\"backend\":\"inproc\"") != nullptr);
-    }
-    suzu_snapshot_release(snap);
-    CHECK(suzu_session_command(session, SUZU_CMD_CLEAR_COMPOSITION, 0, &snap) == SUZU_OK);
-    suzu_snapshot_release(snap);
-
-    // 4) secure_input 模式：密码框不暴露宿主上文给 Lua
-    host.secure_input = true;
-    CHECK(suzu_session_activate(session, &host, &snap) == SUZU_OK);
-    suzu_snapshot_release(snap);
-
-    hctx.text_before_cursor = "异步结果在进入密码框后到达";
-    hctx.generation = 6;
-    CHECK(suzu_session_set_host_context(session, &hctx) == SUZU_OK);
-
-    snap = send_text_keys(session, "ctxprobe");
-    CHECK(snap && snap->candidate_count >= 1);
-    if (snap && snap->candidate_count >= 1) {
-        std::printf("Lua probe (secure_input): text='%s'\n", snap->candidates[0].text);
-        CHECK(std::strcmp(snap->candidates[0].text, "OK:nil:nil") == 0);
-    }
-    suzu_snapshot_release(snap);
-
-    // 失焦时自动上屏未完成组合（当前高亮候选为 "OK:nil:nil"）
-    CHECK(suzu_session_deactivate(session, &snap) == SUZU_OK);
-    CHECK(snap && snap->commit_text && std::strcmp(snap->commit_text, "OK:nil:nil") == 0);
-    suzu_snapshot_release(snap);
-
-    // Leaving the secure field must not revive the context that arrived while it was active.
-    host.secure_input = false;
-    CHECK(suzu_session_activate(session, &host, &snap) == SUZU_OK);
-    suzu_snapshot_release(snap);
-    snap = send_text_keys(session, "ctxprobe");
-    CHECK(snap && snap->candidate_count >= 1 && std::strcmp(snap->candidates[0].text, "OK:nil:nil") == 0);
     suzu_snapshot_release(snap);
     CHECK(suzu_session_command(session, SUZU_CMD_CLEAR_COMPOSITION, 0, &snap) == SUZU_OK);
     suzu_snapshot_release(snap);

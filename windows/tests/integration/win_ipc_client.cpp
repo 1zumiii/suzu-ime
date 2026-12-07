@@ -458,28 +458,7 @@ int RunDesktopInputSuite(const std::wstring& pipe_name) {
     return 42;
   }
 
-  // 5. Type "ctxprobe" -> verify real Rime lua_processor + lua_translator
-  //    running inside SuzuServer observes the exact C ABI host context!
-  for (char ch : std::string("ctxprobe")) {
-    EncodeProcessKeyRequest(ProcessKeyRequest{sid, 1, key_seq++, ch, 0}, payload);
-    if (!send_and_recv(MessageType::kProcessKeyRequest, payload, reply) ||
-        DecodeSnapshotResponse(reply.payload, snap) != ErrorCode::kOk) {
-      return 50;
-    }
-  }
-  if (snap.candidates.empty() ||
-      snap.candidates[0].text != "PROC_OK:tsf:桌面输入验证上文") {
-    std::cerr << "[" << ArchName() << "] lua_processor single-engine probe mismatch: '"
-              << (snap.candidates.empty() ? "<empty>" : snap.candidates[0].text)
-              << "'\n";
-    return 51;
-  }
-
-  // Clear composition
-  EncodeCommandRequest(CommandRequest{sid, 1, key_seq++, 7 /*CLEAR*/, 0}, payload);
-  if (!send_and_recv(MessageType::kCommandRequest, payload, reply)) return 52;
-
-  // 6. Secure input mode must suppress host context
+  // 5. Secure input mode
   EncodeActivateSessionRequest(
       ActivateSessionRequest{sid, 2, true, "notepad.exe"}, payload);
   if (!send_and_recv(MessageType::kActivateSessionRequest, payload, reply)) {
@@ -490,21 +469,25 @@ int RunDesktopInputSuite(const std::wstring& pipe_name) {
   if (!send_and_recv(MessageType::kSetHostContextRequest, payload, reply)) {
     return 61;
   }
-  for (char ch : std::string("ctxprobe")) {
+  // 宿主上文只在核心内部使用（单测见 input-core/tests/core_unit_tests.cpp 的 ctxlink_host）：
+  // 这里只确认安全输入下照常出词
+  for (char ch : std::string("nihao")) {
     EncodeProcessKeyRequest(ProcessKeyRequest{sid, 2, key_seq++, ch, 0}, payload);
     if (!send_and_recv(MessageType::kProcessKeyRequest, payload, reply) ||
         DecodeSnapshotResponse(reply.payload, snap) != ErrorCode::kOk) {
       return 62;
     }
   }
-  if (snap.candidates.empty() || snap.candidates[0].text != "PROC_OK:nil:nil") {
-    std::cerr << "[" << ArchName() << "] secure_input leaked context: '"
+  if (snap.candidates.empty() || snap.candidates[0].text != "你好") {
+    std::cerr << "[" << ArchName() << "] secure_input broke candidates: '"
               << (snap.candidates.empty() ? "<empty>" : snap.candidates[0].text)
               << "'\n";
     return 63;
   }
+  EncodeCommandRequest(CommandRequest{sid, 2, key_seq++, 7 /*CLEAR*/, 0}, payload);
+  if (!send_and_recv(MessageType::kCommandRequest, payload, reply)) return 64;
 
-  // 7. Deactivate + DestroySession
+  // 6. Deactivate + DestroySession
   EncodeDeactivateSessionRequest(DeactivateSessionRequest{sid, 2}, payload);
   if (!send_and_recv(MessageType::kDeactivateSessionRequest, payload, reply)) {
     return 70;
@@ -515,7 +498,7 @@ int RunDesktopInputSuite(const std::wstring& pipe_name) {
   }
 
   std::cout << "[" << ArchName()
-            << "] Desktop input E2E suite passed (real Rime + lua_processor single engine + secure_input + isolation)\n";
+            << "] Desktop input E2E suite passed (real Rime + secure_input + isolation)\n";
   return 0;
 }
 

@@ -1,4 +1,4 @@
-// 过滤器差分：读 filter_diff.lua 的输出，用 C++ 过滤器与假后端重放每一步，逐条比较输出与回放数据。
+// 过滤器差分：读 data/filter_cases.txt.gz（迁移前 Lua 参考实现的输出，已冻结），用 C++ 过滤器与假后端重放每一步，逐条比较输出与回放数据。
 // 用法：suzu_filter_diff < cases.txt
 #include <cstdio>
 #include <iostream>
@@ -56,7 +56,7 @@ std::optional<double> hscore(const std::string & text) {
 }
 
 // 有意差异（029fe5a）：混输没有纯拼音基线分、又有覆盖整串的纯中文候选时，C++ 不再把混输候选置顶，改排第 2。
-// lua-legacy 是迁移前的参考实现，保留旧行为，所以这类步骤只核对“Lua 的首位与第 2 位对调、其余相同”
+// 冻结数据来自迁移前的 Lua 参考实现，保留旧行为，所以这类步骤只核对“Lua 的首位与第 2 位对调、其余相同”
 bool intended_mixed_demote(const std::string & cpp, const std::string & lua, const std::optional<MixedOutcome> & mix) {
     if (!mix || mix->plain) return false;
     const auto c = split(cpp, ';'), l = split(lua, ';');

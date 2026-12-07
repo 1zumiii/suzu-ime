@@ -1,6 +1,6 @@
-// 宿主上文推入层：替代 core/platform/ctxlink_stub.cpp。
+// 宿主上文推入层：实现 core/platform/ctxlink.h。
 // 前端通过 suzu_session_set_host_context 推入光标前文字，本模块维护当前活跃会话的快照，
-// 供 Lua 模块 rime_llm（core/lua/rime_llm_module.cpp）经 suzu::ctxlink 接口读取。
+// 供推理后端（src/ai/inproc_backend.cpp）经 suzu::ctxlink 接口读取。
 #pragma once
 
 #include <cstdint>

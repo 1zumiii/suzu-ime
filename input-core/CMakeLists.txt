@@ -3,9 +3,8 @@
 # 产物 suzu_input_core 是一个动态库（macOS 上为 libsuzu_input_core.dylib），里面有：
 #   - C ABI 的实现（src/）
 #   - 进程内推理核心 core/runtime（静态链入，含 llama.cpp）
-#   - Lua 模块 rime_llm（core/lua/rime_llm_module.cpp）。librime-lua 里的 Lua 脚本通过
-#     package.cpath 找到本库并调用 luaopen_rime_llm，与 C ABI 共用同一个推理引擎实例。
-# 本库直接链接 librime 与 librime-lua（Lua 的 lua_* 符号由 librime-lua 导出）。
+#   - 原生候选管线（src/native/，接入 core/logic、core/pipeline、core/addons），由它主导按键路由与候选排序
+# 本库直接链接 librime 与 librime-octagram，不加载 librime-lua。
 #
 # 依赖位置与 core/ 相同：环境变量 IME_DEPS，其次 ~/Dev/ime-deps。librime 用
 # scripts/fetch_librime.sh 取固定版本 1.18.0。
@@ -29,12 +28,12 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-option(SUZU_INPUT_CORE_WITH_RIME "链接 librime 与 librime-lua" ON)
-option(SUZU_INPUT_CORE_WITH_AI   "链入进程内推理核心 core/runtime 与 Lua 模块 rime_llm（需要 WITH_RIME）" ON)
+option(SUZU_INPUT_CORE_WITH_RIME "链接 librime" ON)
+option(SUZU_INPUT_CORE_WITH_AI   "链入进程内推理核心 core/runtime 与原生候选管线（需要 WITH_RIME）" ON)
 option(SUZU_INPUT_CORE_TESTS     "构建 ABI 冒烟测试、单元测试与熔断故障注入测试" ON)
 
 if(SUZU_INPUT_CORE_WITH_AI AND NOT SUZU_INPUT_CORE_WITH_RIME)
-  message(FATAL_ERROR "SUZU_INPUT_CORE_WITH_AI 需要 SUZU_INPUT_CORE_WITH_RIME（Lua 符号来自 librime-lua）")
+  message(FATAL_ERROR "SUZU_INPUT_CORE_WITH_AI 需要 SUZU_INPUT_CORE_WITH_RIME（原生管线用 librime 的 C++ 接口）")
 endif()
 
 set(SUZU_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." CACHE INTERNAL "")
@@ -79,8 +78,7 @@ if(MSVC)
   target_compile_options(suzu_input_core PRIVATE /utf-8 /Zc:preprocessor)
 endif()
 if(WIN32)
-  # Windows 端统一产出 rime_llm.dll，同时导出 suzu_core_* 与 luaopen_rime_llm，
-  # 保证服务与 librime-lua 加载同一份动态库并共享同一个 suzu::shared_engine()。
+  # Windows 端沿用旧文件名 rime_llm.dll（服务与安装包按这个名字加载）
   set_target_properties(suzu_input_core PROPERTIES OUTPUT_NAME "rime_llm")
 endif()
 if(APPLE)
@@ -94,7 +92,7 @@ endif()
 
 if(SUZU_INPUT_CORE_WITH_RIME)
   include(cmake/librime.cmake)
-  target_link_libraries(suzu_input_core PRIVATE suzu::librime suzu::librime_lua suzu::librime_octagram)
+  target_link_libraries(suzu_input_core PRIVATE suzu::librime suzu::librime_octagram)
   target_compile_definitions(suzu_input_core PRIVATE SUZU_HAS_RIME=1)
   if(WIN32 AND SUZU_RIME_RUNTIME_DLLS)
     add_custom_command(TARGET suzu_input_core POST_BUILD
@@ -103,15 +101,10 @@ if(SUZU_INPUT_CORE_WITH_RIME)
   endif()
 endif()
 
-# 原生流水线（ime-137 控制反转）：input-core 主导候选流水线，Suzu 组件不再经 Lua。
+# 原生管线（ime-137 控制反转）：input-core 主导候选管线，Suzu 的组件与方案工具都是 C++ 实现。
 # 用到 librime 的 C++ 接口：头文件取自 librime 1.18.0 源码（与链接的发布包同版本），boost 头文件取自同一棵树里的
 # boost 1.92.0（signals2 等模板的布局要与发布包一致）。默认用 Android 子模块，可用 -D 另行指定。
-# 方案里仍挂着 Suzu 的 Lua 组件时，运行时自动退回 Lua 路径（同一个库可以跑新旧两种共享数据）。
-option(SUZU_NATIVE_PIPELINE "原生候选流水线（需要 WITH_AI，macOS 与 Windows 已验证）" OFF)
-if(SUZU_NATIVE_PIPELINE)
-  if(NOT SUZU_INPUT_CORE_WITH_AI)
-    message(FATAL_ERROR "SUZU_NATIVE_PIPELINE 需要 SUZU_INPUT_CORE_WITH_AI")
-  endif()
+if(SUZU_INPUT_CORE_WITH_AI)
   set(SUZU_RIME_SOURCE_DIR "${SUZU_REPO_ROOT}/android/trime/app/src/main/jni/librime"
       CACHE PATH "librime 1.18.0 源码目录（取 C++ 头文件）")
   set(SUZU_BOOST_SOURCE_DIR "${SUZU_REPO_ROOT}/android/trime/app/src/main/jni/boost"
@@ -151,25 +144,13 @@ if(SUZU_NATIVE_PIPELINE)
 endif()
 
 if(SUZU_INPUT_CORE_WITH_AI)
-  # 推理核心按 core/ 自己的 CMakeLists 构建，只取静态库，不构建鼠须管用的 rime_llm.so
-  set(SUZU_BUILD_LUA_MODULE OFF CACHE BOOL "" FORCE)
+  # 推理核心按 core/ 自己的 CMakeLists 构建，只取静态库
   set(SUZU_BUILD_DAEMON OFF CACHE BOOL "" FORCE)
   set(SUZU_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
   add_subdirectory("${SUZU_REPO_ROOT}/core" suzu_core EXCLUDE_FROM_ALL)
-  # Lua 模块与核心编进同一个库：Lua 脚本与 C ABI 看到同一个 shared_engine()。
-  # 宿主上文由 src/ai/ctxlink_host.cpp 实现（经 suzu_session_set_host_context 推入）。
-  target_sources(suzu_input_core PRIVATE
-    "${SUZU_REPO_ROOT}/core/lua/rime_llm_module.cpp")
-  target_link_libraries(suzu_input_core PRIVATE suzu_runtime suzu_lua_common)
+  # 宿主上文由 src/ai/ctxlink_host.cpp 实现（经 suzu_session_set_host_context 推入）
+  target_link_libraries(suzu_input_core PRIVATE suzu_runtime suzu_logic)
   target_compile_definitions(suzu_input_core PRIVATE SUZU_HAS_AI=1)
-  if(NOT WIN32)
-    # 同目录放 rime_llm.so -> libsuzu_input_core.dylib 符号链接，Lua 经 package.cpath
-    # require("rime_llm") 时由 dyld 解析到同一已加载镜像，保证共用 suzu::shared_engine()。
-    add_custom_command(TARGET suzu_input_core POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E create_symlink "$<TARGET_FILE_NAME:suzu_input_core>"
-              "$<TARGET_FILE_DIR:suzu_input_core>/rime_llm.so"
-      COMMENT "创建 rime_llm.so -> $<TARGET_FILE_NAME:suzu_input_core> 符号链接")
-  endif()
 endif()
 
 # ---------------------------------------------------------------- 测试
@@ -218,10 +199,10 @@ if(SUZU_INPUT_CORE_TESTS)
   add_executable(suzu_core_unit_tests
     tests/core_unit_tests.cpp src/ai/ai_breaker.cpp src/util/json_lite.cpp
     src/settings/settings.cpp src/settings/models/model_manager.cpp
-    src/settings/migration/migration_manager.cpp)
+    src/settings/migration/migration_manager.cpp src/ai/ctxlink_host.cpp)
   suzu_utf8_codepage(suzu_core_unit_tests)
   target_include_directories(suzu_core_unit_tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src" "${SUZU_REPO_ROOT}/core")
   if(MSVC)
     target_compile_options(suzu_core_unit_tests PRIVATE /utf-8 /Zc:preprocessor)
   endif()
@@ -229,19 +210,6 @@ if(SUZU_INPUT_CORE_TESTS)
     COMMAND suzu_core_unit_tests "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/unit")
   add_test(NAME suzu_core_unit_tests_unicode
     COMMAND suzu_core_unit_tests "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/中文 用户 目录")
-
-  if(SUZU_INPUT_CORE_WITH_AI)
-    add_executable(suzu_lua_binding_test tests/lua_binding_test.cpp)
-    suzu_utf8_codepage(suzu_lua_binding_test)
-    target_link_libraries(suzu_lua_binding_test PRIVATE suzu_input_core suzu_lua_common suzu::librime_lua)
-    if(MSVC)
-      target_compile_options(suzu_lua_binding_test PRIVATE /utf-8 /Zc:preprocessor)
-    endif()
-    if(APPLE)
-      set_target_properties(suzu_lua_binding_test PROPERTIES BUILD_RPATH "${SUZU_RIME_LIB_DIR};${SUZU_RIME_LIB_DIR}/rime-plugins;${CMAKE_CURRENT_BINARY_DIR}")
-    endif()
-    add_test(NAME suzu_lua_binding_test COMMAND suzu_lua_binding_test)
-  endif()
 
   if(SUZU_INPUT_CORE_WITH_AI AND NOT WIN32)
 

@@ -42,7 +42,7 @@ const char * source_name(int32_t source) {
 void maybe_prepare_async(const std::string & text) {
 #if defined(SUZU_HAS_AI)
     if (text.empty()) return;
-    // 去掉空白字符后做后台预解码（与 ai_rerank_app_ctx.lua 保持一致）。
+    // 去掉空白字符后做后台预解码（与业务层的上文接入层 AppContext 一致）。
     // Engine::prepare 线程安全且不阻塞；模型未就绪时仅按需触发加载并立即返回。
     std::string compact;
     compact.reserve(text.size());

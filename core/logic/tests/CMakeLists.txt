@@ -10,13 +10,11 @@ add_executable(suzu_logic_diff diff_main.cpp)
 add_executable(suzu_filter_diff filter_diff_main.cpp)
 target_link_libraries(suzu_filter_diff PRIVATE suzu_logic)
 target_link_libraries(suzu_logic_diff PRIVATE suzu_logic)
-find_program(SUZU_LUA_EXE NAMES lua5.4 lua54 lua)
-if(SUZU_LUA_EXE)
-  add_test(NAME suzu_logic_diff
-    COMMAND sh -c "'${SUZU_LUA_EXE}' '${CMAKE_CURRENT_SOURCE_DIR}/diff_cases.lua' '${CMAKE_CURRENT_SOURCE_DIR}/../../..' 3000 7 | '$<TARGET_FILE:suzu_logic_diff>'")
-  add_test(NAME suzu_filter_diff
-    COMMAND sh -c "'${SUZU_LUA_EXE}' '${CMAKE_CURRENT_SOURCE_DIR}/filter_diff.lua' '${CMAKE_CURRENT_SOURCE_DIR}/../../..' 400 11 | '$<TARGET_FILE:suzu_filter_diff>'")
-endif()
+# 差分对照的期望结果是迁移前 Lua 参考实现（已删除）的输出，冻结在 data/ 里
+add_test(NAME suzu_logic_diff
+  COMMAND sh -c "gzip -dc '${CMAKE_CURRENT_SOURCE_DIR}/data/logic_cases.txt.gz' | '$<TARGET_FILE:suzu_logic_diff>'")
+add_test(NAME suzu_filter_diff
+  COMMAND sh -c "gzip -dc '${CMAKE_CURRENT_SOURCE_DIR}/data/filter_cases.txt.gz' | '$<TARGET_FILE:suzu_filter_diff>'")
 file(GLOB SUZU_LOGIC_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/test_*.cpp")
 add_executable(suzu_logic_tests logic_tests.cpp ${SUZU_LOGIC_TEST_SOURCES})
 target_link_libraries(suzu_logic_tests PRIVATE suzu_logic)

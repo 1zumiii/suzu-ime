@@ -11,15 +11,6 @@
 	url = https://github.com/rime/librime.git
 	shallow = true
 	ignore = dirty
-[submodule "android/librime-lua"]
-	path = android/trime/app/src/main/jni/librime-lua
-	url = https://github.com/hchunhui/librime-lua
-	shallow = true
-	ignore = dirty
-[submodule "android/librime-lua-deps"]
-	path = android/trime/app/src/main/jni/librime-lua-deps
-	url = https://github.com/hchunhui/librime-lua
-	shallow = true
 [submodule "android/librime-octagram"]
 	path = android/trime/app/src/main/jni/librime-octagram
 	url = https://github.com/lotem/librime-octagram.git

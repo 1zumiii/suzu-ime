@@ -4,7 +4,8 @@
 #   macOS:   input-core/scripts/fetch_librime.sh
 #   Windows: input-core/scripts/fetch_librime_win.ps1
 #
-# 导出导入目标：suzu::librime、suzu::librime_lua、suzu::librime_octagram，
+# 发布包里的 librime-lua 不链接也不加载（Suzu 的组件与方案工具都由原生管线实现）。
+# 导出导入目标：suzu::librime、suzu::librime_octagram，
 # 以及变量 SUZU_RIME_LIB_DIR 与 SUZU_RIME_RUNTIME_DLLS（打包/测试时复制动态库用）。
 
 if(WIN32)
@@ -33,9 +34,8 @@ set(SUZU_RIME_LIB_DIR "${SUZU_RIME_DIR}/lib" CACHE INTERNAL "")
 
 if(APPLE)
   set(_rime_lib "${SUZU_RIME_LIB_DIR}/librime.1.dylib")
-  set(_rime_lua_lib "${SUZU_RIME_LIB_DIR}/rime-plugins/librime-lua.dylib")
   set(_rime_octagram_lib "${SUZU_RIME_LIB_DIR}/rime-plugins/librime-octagram.dylib")
-  foreach(_f IN ITEMS "${_rime_lib}" "${_rime_lua_lib}" "${_rime_octagram_lib}")
+  foreach(_f IN ITEMS "${_rime_lib}" "${_rime_octagram_lib}")
     if(NOT EXISTS "${_f}")
       message(FATAL_ERROR "librime 发布包不完整，缺少 ${_f}")
     endif()
@@ -45,14 +45,6 @@ if(APPLE)
   set_target_properties(suzu::librime PROPERTIES
     IMPORTED_LOCATION "${_rime_lib}"
     INTERFACE_INCLUDE_DIRECTORIES "${SUZU_RIME_DIR}/include")
-
-  # librime-lua 是 Rime 插件，同时导出全部 lua_* 符号。直接链接它：
-  #   1. 加载即注册 Rime 模块 "lua"（lua_translator、lua_filter 等），不依赖插件目录扫描。
-  #   2. rime_llm 模块里的 lua_* 在加载时就能解析，不需要 -undefined dynamic_lookup。
-  add_library(suzu::librime_lua SHARED IMPORTED GLOBAL)
-  set_target_properties(suzu::librime_lua PROPERTIES
-    IMPORTED_LOCATION "${_rime_lua_lib}"
-    INTERFACE_LINK_LIBRARIES suzu::librime)
 
   add_library(suzu::librime_octagram SHARED IMPORTED GLOBAL)
   set_target_properties(suzu::librime_octagram PROPERTIES
@@ -69,17 +61,13 @@ elseif(WIN32)
     endif()
   endforeach()
 
-  # Windows 官方 rime-1.18.0-Windows-msvc-x64.7z 将 librime-lua（导出全部 lua_* / luaL_*）
-  # 与 librime-octagram 一并编入单一 rime.dll，通过导入库 rime.lib 链接。
+  # Windows 官方 rime-1.18.0-Windows-msvc-x64.7z 将 librime-lua 与 librime-octagram 一并编入单一 rime.dll，
+  # 通过导入库 rime.lib 链接。lua 模块不在 Rime 的模块列表里（见 src/rime/rime_backend.cpp），不会加载。
   add_library(suzu::librime SHARED IMPORTED GLOBAL)
   set_target_properties(suzu::librime PROPERTIES
     IMPORTED_LOCATION "${_rime_dll}"
     IMPORTED_IMPLIB "${_rime_implib}"
     INTERFACE_INCLUDE_DIRECTORIES "${SUZU_RIME_DIR}/include")
-
-  add_library(suzu::librime_lua INTERFACE IMPORTED GLOBAL)
-  set_target_properties(suzu::librime_lua PROPERTIES
-    INTERFACE_LINK_LIBRARIES suzu::librime)
 
   add_library(suzu::librime_octagram INTERFACE IMPORTED GLOBAL)
   set_target_properties(suzu::librime_octagram PROPERTIES

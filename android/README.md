@@ -1,8 +1,8 @@
 # Android：改版 Trime 与 AI 服务
 
-本目录包含改版 Trime、AI 推理守护进程和客户端库的源码。方案、Lua 和默认词库包随 APK 提供，词库可在应用内下载和切换。AI 推理在独立进程中运行，界面统一称为“AI 服务”。
+本目录包含改版 Trime、AI 推理守护进程和客户端库的源码。方案、农历数据和默认词库包随 APK 提供，词库可在应用内下载和切换。AI 推理在独立进程中运行，界面统一称为“AI 服务”。
 
-构建时，`trime/rime-suzu.ref` 固定配置仓库 [rime-suzu](https://github.com/1zumiii/rime-suzu) 的提交，再叠加本仓库的 `rime/lua` 和配置仓库的 `llm-android/trime/rime_ice.overlay.yaml`。
+构建时，`trime/rime-suzu.ref` 固定配置仓库 [rime-suzu](https://github.com/1zumiii/rime-suzu) 的提交，再叠加配置仓库的 `llm-android/trime/rime_ice.overlay.yaml`，方案里的 Lua 组件换成原生占位组件。
 
 目标设备：ASUS Zenfone 10（骁龙 8 Gen 2，16 GB，Android 15）。目标前端：[Trime（同文输入法）](https://github.com/osfans/trime)。
 
@@ -24,7 +24,7 @@ AI 推理默认在应用内的独立进程中运行，随输入法自动启动�
 
 - 启动参数 `--gen-beam N` 控制每层展开的首字数，`0` 为关闭；`rimellmctl.sh` 用环境变量 `GEN_BEAM`，默认 10（手机实测 10 与 20 的准确率相同）。
 - 词典文件位于 `--rime-dir` 下的 `cn_dicts/` 目录。核心读取 `base.dict.yaml` 和 `ext.dict.yaml`。若词库包安装脚本已放入本项目的补充词表 `extra.dict.yaml`，核心也会读取该文件。模型就绪后，后台线程加载词典索引，候选打分可同时进行。加载索引后，常驻内存约增加 19 MB。
-- 不同方案可以用不同的词库：方案的补丁里设 `llm_rerank/lexicon_dir: <rime 目录下的子目录名>`，Lua 经 `set_lexicon` 把目录名发给守护进程，守护进程只重读词典索引，模型不重载。守护进程重启后客户端会重新下发。不支持该请求的旧版守护进程会忽略该请求，继续用 `cn_dicts`。
+- 不同方案可以用不同的词库：方案的补丁里设 `llm_rerank/lexicon_dir: <rime 目录下的子目录名>`，原生管线经 `set_lexicon` 把目录名发给守护进程，守护进程只重读词典索引，模型不重载。守护进程重启后客户端会重新下发。不支持该请求的旧版守护进程会忽略该请求，继续用 `cn_dicts`。
 
 ## 方案、词库包与升级
 
@@ -51,19 +51,19 @@ Trime 的数据目录为 `noexec`，应用本身也不可调试（`run-as` 被�
 
 ```
 Trime（改版 APK）                              rimellmd（shell 身份，由 adb 或 Shizuku 启动）
-  原生候选流水线（core/addons，与 Mac 同一份）    监督进程：看护工作进程，被终止、崩溃或无响应时退避重启并记录退出原因
+  原生候选管线（core/addons，与 Mac 同一份）    监督进程：看护工作进程，被终止、崩溃或无响应时退避重启并记录退出原因
     └ librime_jni.so 内的客户端         ──socket──▶  工作进程：推理核心 core/（与 Mac、PC 为同一份）+ 状态文件
   工具栏 AI 徽标（状态、启停、经 Shizuku 启动）      127.0.0.1:17920，令牌认证
 ```
 
-- 客户端（`core/client/`）并进 `librime_jni.so`，不再单独打包 `librime_llm.so`；`Java_com_osfans_trime_suzu_*` 等 JNI 导出名不变，Kotlin 改为加载 `rime_jni`。方案里的 Lua 组件由 `gen_assets.py` 换成 `suzu_native_*` 占位组件（`--no-native` 或 `SUZU_NATIVE_PIPELINE=0` 可保留 Lua 版做对照），农历仍读 `shared/lua/lunar.db`。每次调用都有总时限（含重连）：第一阶段打分 65 ms，第二阶段 90 ms，预解码 50 ms。无法连接时立即返回，候选保持原顺序，客户端按 0.5 秒到 10 秒指数退避重连。
+- 客户端（`core/client/`）并进 `librime_jni.so`，不再单独打包 `librime_llm.so`。`Java_com_osfans_trime_suzu_*` 等 JNI 导出名不变，Kotlin 改为加载 `rime_jni`。方案里的 Lua 组件由 `gen_assets.py` 换成 `suzu_native_*` 占位组件，librime-lua 不再编入，方案的 Lua 脚本不打包，农历仍读 `shared/lua/lunar.db`。每次调用都有总时限（含重连）：第一阶段打分 65 ms，第二阶段 90 ms，预解码 50 ms。无法连接时立即返回，候选保持原顺序，客户端按 0.5 秒到 10 秒指数退避重连。
 - 守护进程（`core/daemon/`）直接调用推理核心的调度层 Engine。每个连接一个线程，连接线程从不自己计算：打分交给工作线程并在时限内等待，其余请求立即应答。守护进程保证在时限内应答打分请求，超时就应答 `timeout`，结果进缓存，下一次按键直接用上。
 - 认证：每次启动生成随机令牌，写入 Trime 的应用专属目录（其他应用不可读）。守护进程仅监听 127.0.0.1。Trime 需要 `INTERNET` 权限，改版 APK 已加入。
-- 手动启停：点按工具栏的 `● AI` 徽标，切换方案开关 `ai_rerank`。关闭时守护进程立即卸载模型并拒绝推理，仅保留数 MB 的待命进程；开启时立即加载。不自动卸载。新装时默认开启：守护进程读不到 `ai_enabled.state` 时按开启处理。在“设置 → AI 与输入辅助”中关闭 AI 重排后，工具栏不显示徽标，键盘弹出时也不自动启动 AI 服务。守护进程把最后一次手动选择记在用户目录的 `ai_enabled.state`，Trime 重启、重建会话、重新部署或守护进程重启后保持不变；Lua 在会话启动时不向守护进程推送开关，而是读它的状态来对齐方案开关，启动后 3 秒内方案开关因会话重置产生的变化也不推送。长按徽标可查看详情。
+- 手动启停：点按工具栏的 `● AI` 徽标，切换方案开关 `ai_rerank`。关闭时守护进程立即卸载模型并拒绝推理，仅保留数 MB 的待命进程。开启时立即加载，不自动卸载。新装时默认开启，守护进程读不到 `ai_enabled.state` 时按开启处理。在“设置 → AI 与输入辅助”中关闭 AI 重排后，工具栏不显示徽标，键盘弹出时也不自动启动 AI 服务。守护进程把最后一次手动选择记在用户目录的 `ai_enabled.state`，Trime 重启、重建会话、重新部署或守护进程重启后保持不变。原生管线在会话启动时读取守护进程状态来同步方案开关，不反向推送。启动后 3 秒内方案开关因会话重置产生的变化也不推送。长按徽标可查看详情。
 - 状态面板：守护进程每 5 秒写一次 `ai_status.json`（手动切换后的 15 秒内，每 0.3 秒写一次），徽标读取该文件。绿色为在线，黄色为加载或重启中，灰色为已关闭或待机，红色为离线。详情包含内存、打分延迟、跳过和错误次数、累计重启次数以及上次退出原因。`skipped` 只统计真正的跳过，上文不足 2 个字的请求单列为 `no_context`；`engine` 对象记录排队、计算、等待的分布与跳过原因，`client` 对象记录客户端看到的超时与连接失败。
 - 自动启动：徽标为红色（离线）时，点按即可经 Shizuku 以 shell 身份启动守护进程，首次会弹出 Shizuku 的授权请求。启动前比对程序、模型和启动参数（记在 `/data/local/tmp/rimellm/args`），任何一项与安装包不同就先结束所有 `rimellmd` 进程，5 秒内不退出的强制结束，确认都退出后再启动新的。键盘弹出时若发现离线，每分钟最多自动尝试一次。手机重启后，须先启动 Shizuku。
 - 孤儿保护：Trime 被卸载后，其数据目录随之消失，无法再通过它关闭守护进程。守护进程检测到该目录连续 10 分钟不存在（可用 `--orphan-sec` 调整）时自行退出，监督进程收到退出码 77 后同样结束，不再重启。退出前删除 App 复制到 `/data/local/tmp/rimellm` 的程序、模型、词表、参数记录和日志（约 60 MB），同目录里的其他文件不动。重新安装 Trime 后，点按红色徽标即可再次启动。已用临时目录和另一个端口验证：目录删除 15 秒后，两个进程均退出。
-- 熄屏联动：Trime 在亮屏或熄屏时设置 Rime 选项 `screen_off`，由 Lua 转交给守护进程。默认不设单独的熄屏时限，仅保留该接口。
+- 熄屏联动：Trime 在亮屏或熄屏时设置 Rime 选项 `screen_off`，由原生管线转交给守护进程。默认不设单独的熄屏时限，仅保留该接口。
 - 推理方式在“设置 → 模型 → 推理方式”中切换，默认为应用内推理。两种方式共用推理协议，切换无须重装。若旧守护进程仍在运行，需要 Shizuku 授权才能停止它。从 0.6.1 及以前升级时，首次启动输入法即改用应用内推理，并经 Shizuku 停掉旧守护进程。Shizuku 当时不可用时，AI 暂由旧守护进程提供，手机重启后自动接上应用内推理。输入法核对工作进程的令牌、宿主类型和进程号后提示切换成功。输入法尚未启用时只保存选择。
 - 应用内服务在独立进程 `:suzu_ai` 中运行。输入法通过 `BIND_AUTO_CREATE` 绑定服务，Android 在工作进程退出后重建服务。进入原生服务 10 秒后，连续 3 次探测失败或该进程连续 3 次未回复打分请求时，看门狗会结束该进程。缺少模型时可在模型页重新下载，再点按 AI 徽标重试。高优先级档使用 `BIND_IMPORTANT` 并请求 `THREAD_PRIORITY_DISPLAY`。状态文件中 `host=app` 表示应用内服务，启动和退出记录见 `Android/data/<包名>/files/rimellm/service_events.txt`。
 
@@ -78,9 +78,9 @@ Trime（改版 APK）                              rimellmd（shell 身份，由
 | `tools/bench_daemon.py` | 真实打分延迟基准（每次更换新候选） |
 | `trime/` | 改版 Trime 的完整源码，2026-11-01 由上游 `ad5a14be` 硬分叉而来，不再跟随上游。librime、OpenCC 等第三方源码是固定提交的子模块 |
 | `trime/app/src/main/java/com/osfans/trime/suzu/` | 本项目新增的代码：AI 徽标、Shizuku 启动、应用内推理服务（`ai/`）、光标上文、选错修正、模块状态页。上游文件中的其他改动可用 `git diff 9338bb3 -- android/trime` 查看 |
-| `trime/app/src/main/java/com/osfans/trime/suzu/SuzuAppContext.kt` | 光标上文：没有未上屏编码时用 `getTextBeforeCursor` 读光标前最多 60 个字，经 JNI 写进客户端库，Lua 的 `llm_context` 读取（`rime/lua/ai_rerank_app_ctx.lua`），读不到退回上屏历史；密码框、数字框、电话框和无痕模式不读，文字只在内存里 |
-| `trime/app/src/main/java/com/osfans/trime/suzu/SuzuFix.kt`、`FixChoicesUi.kt` | 选错修正建议（试验）：每次整段选词，Lua 把所选词和同页候选登记到客户端库（`fix_note`），上屏时由 `SuzuFix` 领取；停顿 1.5 秒后补上右侧已打的文字，给句中最近的几个词与各自的候选打整句分（经单独的连接请求守护进程），某个候选高出门控时在工具栏提示“A → B”，点了才核对并替换。门控：选了 AI 改过的首位为 5，其他为 8。光标换词：光标点到文字上时，在候选栏列出可替换的同音候选，点了只替换对应的一段。词库分不清光标处是词还是单字，要改的文字也可能本身有错，所以不判断边界：Lua 查出从光标处开始和跨过光标的 1 到 4 字各段的同音词，`SuzuFix` 逐段打整句分，统一按“比原文高多少”排序。替换结果相同的只留范围小的，比原文低 8 分以上的不列（暂定值），至少列 3 个，最多 8 个。最近整段选过的词还会列出选词时的同页候选。领取、定位、打分、出现、采纳、忽略等事件只记数字，写入用户目录的 `fix_stats.tsv`；密码框和无痕模式不查 |
-| `trime/app/src/main/java/com/osfans/trime/suzu/SuzuFeatures.kt`、`settings/SuzuFeatureFragment.kt` | “设置 → AI 与输入辅助”：各功能的开关与开启条件。AI 重排开关与选错修正的停顿时间（`suzu_fix_pause_ms`，0.5～5 秒，步长 0.5 秒）存在 App 偏好里。Lua 侧的功能在每次进入输入框时写成运行时选项（`ai_stage2`、`suzu_gen_off`、`suzu_recent_off`、`suzu_pairs_off`、`suzu_corr_off`），桌面端没有这些选项，相关功能默认开启。AI 重排以 `ai_status.json` 为准，条件不满足时开关为关且不可点。诊断记录的三个 `.enabled` 文件由“高级”页开关，切换后重新部署。密码框、数字框、电话框和无痕模式下，键盘设置运行时选项 `ai_no_log`，Lua 不写诊断记录 |
+| `trime/app/src/main/java/com/osfans/trime/suzu/SuzuAppContext.kt` | 光标上文：没有未上屏编码时用 `getTextBeforeCursor` 读光标前最多 60 个字，经 JNI 写进客户端，由原生管线的上文接入层读取，读不到则退回上屏历史。密码框、数字框、电话框和无痕模式不读，文字只在内存里 |
+| `trime/app/src/main/java/com/osfans/trime/suzu/SuzuFix.kt`、`FixChoicesUi.kt` | 选错修正建议（试验）：每次整段选词，原生管线把所选词和同页候选登记到客户端（`fix_note`），上屏时由 `SuzuFix` 领取。停顿 1.5 秒后补上右侧已打的文字，给句中最近的几个词与各自的候选打整句分（经单独的连接请求守护进程），某个候选高出门控时在工具栏提示“A → B”，点了才核对并替换。门控：选了 AI 改过的首位为 5，其他为 8。光标换词：光标点到文字上时，在候选栏列出可替换的同音候选，点了只替换对应的一段。词库分不清光标处是词还是单字，要改的文字也可能本身有错，所以不判断边界：原生管线查出从光标处开始和跨过光标的 1 到 4 字各段的同音词，`SuzuFix` 逐段打整句分，统一按“比原文高多少”排序。替换结果相同的只留范围小的，比原文低 8 分以上的不列（暂定值），至少列 3 个，最多 8 个。最近整段选过的词还会列出选词时的同页候选。领取、定位、打分、出现、采纳、忽略等事件只记数字，写入用户目录的 `fix_stats.tsv`。密码框和无痕模式不查 |
+| `trime/app/src/main/java/com/osfans/trime/suzu/SuzuFeatures.kt`、`settings/SuzuFeatureFragment.kt` | “设置 → AI 与输入辅助”：各功能的开关与开启条件。AI 重排开关与选错修正的停顿时间（`suzu_fix_pause_ms`，0.5～5 秒，步长 0.5 秒）存在 App 偏好里。原生管线的功能在每次进入输入框时写成运行时选项（`ai_stage2`、`suzu_gen_off`、`suzu_recent_off`、`suzu_pairs_off`、`suzu_corr_off`），桌面端没有这些选项，相关功能默认开启。AI 重排以 `ai_status.json` 为准，条件不满足时开关为关且不可点。诊断记录的三个 `.enabled` 文件由“高级”页开关，切换后重新部署。密码框、数字框、电话框和无痕模式下，键盘设置运行时选项 `ai_no_log`，原生管线不写诊断记录 |
 | `trime/app/src/main/java/com/osfans/trime/suzu/kbd/` | 虚拟键盘层（1.0.0 重写）。不依赖 Android 的部分：`InputSession.kt` 是输入会话，处理按键、组字、上屏和宿主配色请求。`KeyboardController.kt` 与 `KeyboardState.kt` 管理当前页、Shift 和面板状态。`KeyboardTheme.kt` 与 `ThemeSelector.kt` 是纯数据的主题和深浅色判断。`EngineGateway.kt` 是 Rime 引擎的接口。`KeyboardCore.kt` 把以上各部分组装起来。`android/` 是 Rime、输入框、取色和视图的 Android 实现，`android/view/panel/` 是符号、剪贴板、分词、菜单、编辑和展开候选面板 |
 | `trime/app/src/main/java/com/osfans/trime/ime/keyboard/` | 按键与布局：`KeyModel.kt` 是按键数据、类型化的动作和纯函数的布局计算，`MainPages.kt` 是主键盘、数字页和数字小键盘的布局，`KeyPageView.kt` 摆放一页按键，`KeyCapView.kt` 只负责手势和绘制。数字页和小键盘用 `AsciiPolicy.Follow`：进出时不改中英文状态，中文模式下进入时先上屏未完成的输入，避免数字键选中候选 |
 | `trime/app/src/main/java/com/osfans/trime/ime/symbol/` | 符号数据：`SymbolData.kt` 的符号取自 `symbols_v.yaml` 与旧主题数据并按分类去重，表情按 Unicode 标准顺序分组。面板本身是 `suzu/kbd/android/view/panel/SymbolPanel.kt`，把符号、表情和颜文字合成一个面板，每组记住上次的分类和最近用过的条目。条目原样上屏，不经 Rime 的标点映射，与中英文状态无关。`PanelBottomBar.kt` 是符号面板的底栏 |
@@ -141,13 +141,13 @@ adb push ./suzu-rime-backup.zip /sdcard/Download/
 
 ### 编译安装包
 
-整套产物（改版 APK、守护进程、推理服务）由 `trime/build_apk.sh` 一次完成。前提：JDK 17、Android NDK r28c（`28.2.13676358`，默认取 Android SDK 的 `ndk/` 目录）、CMake 3.31.6，以及 llama.cpp 与 Lua 源码（布局见 [core/README.md](../core/README.md)）。CMake 和第三方源码默认放在 `~/Dev/ime-deps`，可用环境变量 `IME_DEPS` 指定；工作目录默认是仓库旁边的 `rime-android-port/`，可用 `WORK` 指定。推理部分默认按通用指令集 `armv8.2-a+dotprod+fp16` 编译；只装支持 i8mm 的手机时，可用环境变量 `ARM_ARCH` 指定更高的指令集，如骁龙 8 Gen 2 用 `ARM_ARCH=armv8.6-a+dotprod+fp16+i8mm`。没有 i8mm 的芯片运行这种包会直接崩溃。
+整套产物（改版 APK、守护进程、推理服务）由 `trime/build_apk.sh` 一次完成。前提：JDK 17、Android NDK r28c（`28.2.13676358`，默认取 Android SDK 的 `ndk/` 目录）、CMake 3.31.6，以及 llama.cpp 源码（布局见 [core/README.md](../core/README.md)）。CMake 和第三方源码默认放在 `~/Dev/ime-deps`，可用环境变量 `IME_DEPS` 指定。工作目录默认是仓库旁边的 `rime-android-port/`，可用 `WORK` 指定。推理部分默认按通用指令集 `armv8.2-a+dotprod+fp16` 编译。只装支持 i8mm 的手机时，可用环境变量 `ARM_ARCH` 指定更高的指令集，如骁龙 8 Gen 2 用 `ARM_ARCH=armv8.6-a+dotprod+fp16+i8mm`。没有 i8mm 的芯片运行这种包会直接崩溃。
 
-单独编译守护进程的命令见 [core/README.md](../core/README.md) 的 Android 一节。交叉编译 `core/` 时传 `-DSUZU_BUILD_LUA_CLIENT=OFF`，只构建 `rimellmd` 与 `rimellm_service`。客户端随 Gradle 的 CMake 编进 `librime_jni.so`，不需要预先解出 `librime_jni.so`。
+单独编译守护进程的命令见 [core/README.md](../core/README.md) 的 Android 一节。交叉编译 `core/` 时只构建 `rimellmd` 与 `rimellm_service`。客户端随 Gradle 的 CMake 编进 `librime_jni.so`，不需要预先解出 `librime_jni.so`。
 
 没有 NDK 时，守护进程与客户端可以在 Linux 上做主机构建并测试（`tests/run_all.sh`、`tests/daemon/test_daemon.py --host`），协议与行为与手机上相同。
 
-`bench_android.lua`、`sweep.sh`、`prep_bench.sh` 是手机端的基准脚本，经 `adb push` 放到 `/data/local/tmp` 后由 `adb shell` 运行。`elfsyms.py` 用于在没有 `nm` 时读取 ELF 动态符号表。
+`elfsyms.py` 用于在没有 `nm` 时读取 ELF 动态符号表。
 
 线程数不得超过绑定的核数，手机端也不宜开过多线程。
 

@@ -4,7 +4,7 @@
 
 find_package(Opencc REQUIRED)
 
-# Suzu：业务层、候选流水线、方案工具与推理客户端（core/），以及原生候选流水线（input-core/src/native）
+# Suzu：业务层、候选管线、方案工具与推理客户端（core/），以及原生候选管线（input-core/src/native）
 get_filename_component(SUZU_REPO_ROOT "${CMAKE_SOURCE_DIR}/../../../../../.." ABSOLUTE)
 add_subdirectory("${SUZU_REPO_ROOT}/core/logic" suzu_logic)
 add_subdirectory("${SUZU_REPO_ROOT}/core/pipeline" suzu_pipeline)

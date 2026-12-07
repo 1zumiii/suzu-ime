@@ -11,22 +11,21 @@
 
 ## 构建与核对
 
-`-CoreDir` 指向 `input-core` 的真依赖构建目录。推理核心须用 clang-cl 编译（MSVC 编出的模型打分约慢一倍，见 [core/README.md](../../core/README.md#windows小狼毫)）。
+`-CoreDir` 指向 `input-core` 的真依赖构建目录。推理核心须用 clang-cl 编译（MSVC 编出的模型打分约慢一倍，见 [core/README.md](../../core/README.md#windows)）。
 
-核心按原生候选流水线编译（`SUZU_NATIVE_PIPELINE`，ime-137）：由 input-core 直接调用方案工具和 AI 排序，不经 librime-lua。这需要 librime 1.18.0 源码的头文件和 boost 1.92.0 头文件，先运行 `fetch_native_headers_win.ps1` 取齐。boost 放在 `<DepsRoot>\boost-1.92.0`，本机默认是 `E:\Suzu\cache\boost-1.92.0`，所有工作区共用这一份。
+核心由 input-core 直接调用方案工具和 AI 排序，不经 librime-lua。编译需要 librime 1.18.0 源码的头文件和 boost 1.92.0 头文件，先运行 `fetch_native_headers_win.ps1` 取齐。boost 放在 `<DepsRoot>\boost-1.92.0`，本机默认是 `E:\Suzu\cache\boost-1.92.0`，所有工作区共用这一份。
 
 ```bat
 powershell -NoProfile -ExecutionPolicy Bypass -File input-core/scripts/fetch_native_headers_win.ps1
-cmake -G Ninja -S input-core -B tmp/build-core-real-x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DSUZU_INPUT_CORE_WITH_RIME=ON -DSUZU_INPUT_CORE_WITH_AI=ON -DSUZU_NATIVE_PIPELINE=ON -DSUZU_BOOST_SOURCE_DIR=E:/Suzu/cache/boost-1.92.0
+cmake -G Ninja -S input-core -B tmp/build-core-real-x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DSUZU_INPUT_CORE_WITH_RIME=ON -DSUZU_INPUT_CORE_WITH_AI=ON -DSUZU_BOOST_SOURCE_DIR=E:/Suzu/cache/boost-1.92.0
 cmake --build tmp/build-core-real-x64
 ```
 
 官方 Windows 版 `rime.dll` 只导出一部分 C++ 方法。`input-core/src/native/rime_win_compat.cpp` 照 librime 1.18.0 源码补上其余用到的方法，升级 librime 时要对照新源码重新核对。
 
-下面的命令不打方案和词库，用于 CI 和集成测试。发布包另加两个参数：
+下面的命令不打方案和词库，用于 CI 和集成测试。发布包另加一个参数：
 
 - `-RimeSuzuRepo <rime-suzu 仓库>`：脚本从该仓库导出 `android/trime/rime-suzu.ref` 固定的提交（与安卓相同），核对其中有 Suzu 核心所需的配置项，并把来源写入 `share/rime_config.source`。
-- `-NativePipeline`：把方案里 Suzu 的 Lua 组件和方案工具换成原生占位组件 `suzu_native_*`，规则与 `macos/scripts/stage_shared_data.sh` 相同。不加时方案仍走 Lua。
 
 `-RimeConfigDir` 只用于开发试验，须同时加 `-AllowUnpinnedRimeConfig`。
 

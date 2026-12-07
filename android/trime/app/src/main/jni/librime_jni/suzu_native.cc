@@ -36,7 +36,7 @@ int utf16_length(const std::string& s) {
   return n;
 }
 
-// 本会话的原生流水线。Rime 会话换了或换了方案时重新判断；方案还挂着 Suzu 的 Lua 组件时为空
+// 本会话的原生管线。Rime 会话换了或换了方案时重新创建
 NativeSession* native_for(RimeSessionId id) {
   State& s = state();
   if (id == 0) return nullptr;

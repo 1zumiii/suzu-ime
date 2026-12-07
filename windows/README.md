@@ -1,6 +1,6 @@
 # Windows
 
-本目录包含 Suzu for Windows 原生输入法，以及用于小狼毫兼容接入的推理核心与部署脚本（见 [weasel/](weasel/README.md)）。
+本目录包含 Suzu for Windows 原生输入法。
 
 ## 组件总览
 
@@ -14,7 +14,6 @@
 | [SuzuSettings/](SuzuSettings/README.md) | `SuzuSettings.exe`（x64） | 基于 C# / WinUI 3 的原生设置应用，提供输入设置、外观定制、模型管理、数据迁移及状态诊断 |
 | [Installer/](Installer/README.md) | `SuzuSetup-x64.msi` | WiX v5 安装包，汇集双位数 TIP、服务、控制桥接与设置应用（编译不触发安装） |
 | [tests/](tests/README.md) | `win_ipc_client` 与集成脚本 | x86/x64 跨进程集成测试、脱敏样本与手工实机验收清单 |
-| [weasel/](weasel/README.md) | `rime_llm.dll`（旧版小狼毫） | 现有小狼毫核心构建、部署与回滚脚本 |
 
 ## 从干净 checkout 到生成 MSI 的构建顺序
 
