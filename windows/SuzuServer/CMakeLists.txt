@@ -10,6 +10,8 @@ add_executable(SuzuServer WIN32
   src/main.cpp
   src/SuzuServer.rc
   ../../input-core/src/util/json_lite.cpp
+  # 进程代码页设为 UTF-8：librime 按系统代码页解释路径，英文系统上的中文用户目录会崩溃
+  ../../input-core/cmake/utf8_codepage.manifest
 )
 
 if(SUZU_WIN_ENABLE_TEST_FLAGS)

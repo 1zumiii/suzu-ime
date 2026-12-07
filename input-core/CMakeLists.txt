@@ -39,6 +39,13 @@ endif()
 
 set(SUZU_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." CACHE INTERNAL "")
 
+# Windows：加载核心的程序把进程代码页设为 UTF-8，见 cmake/utf8_codepage.manifest
+function(suzu_utf8_codepage target)
+  if(MSVC)
+    target_sources(${target} PRIVATE "${SUZU_REPO_ROOT}/input-core/cmake/utf8_codepage.manifest")
+  endif()
+endfunction()
+
 # ---------------------------------------------------------------- 构建信息
 execute_process(
   COMMAND git -C "${SUZU_REPO_ROOT}" rev-parse --short=12 HEAD
@@ -123,6 +130,7 @@ if(SUZU_INPUT_CORE_TESTS)
   enable_testing()
   # 用纯 C（C99、pedantic）编译头文件，保证 ABI 里没有混进 C++
   add_executable(suzu_abi_smoke tests/abi_smoke.c)
+  suzu_utf8_codepage(suzu_abi_smoke)
   set_target_properties(suzu_abi_smoke PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
   if(MSVC)
     target_compile_options(suzu_abi_smoke PRIVATE /utf-8 /Zc:preprocessor)
@@ -137,6 +145,7 @@ if(SUZU_INPUT_CORE_TESTS)
 
   if(SUZU_INPUT_CORE_WITH_RIME)
     add_executable(suzu_input_core_test tests/input_core_test.cpp)
+    suzu_utf8_codepage(suzu_input_core_test)
     target_link_libraries(suzu_input_core_test PRIVATE suzu_input_core suzu::librime)
     if(MSVC)
       target_compile_options(suzu_input_core_test PRIVATE /utf-8 /Zc:preprocessor)
@@ -145,9 +154,10 @@ if(SUZU_INPUT_CORE_TESTS)
       set_target_properties(suzu_input_core_test PROPERTIES BUILD_RPATH "${SUZU_RIME_LIB_DIR};${SUZU_RIME_LIB_DIR}/rime-plugins;${CMAKE_CURRENT_BINARY_DIR}")
     endif()
     add_test(NAME suzu_input_core_test COMMAND suzu_input_core_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/core-ascii")
-    add_test(NAME suzu_input_core_test_unicode COMMAND suzu_input_core_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/中文 用户 核心")
+    add_test(NAME suzu_input_core_test_unicode COMMAND suzu_input_core_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/中文 用户 ไทย 核心")  # 泰文不在 GBK 里：中文系统上也能测出按系统代码页解释路径的问题
 
     add_executable(suzu_replay tests/replay/suzu_replay.cpp)
+    suzu_utf8_codepage(suzu_replay)
     target_link_libraries(suzu_replay PRIVATE suzu_input_core)
     if(MSVC)
       target_compile_options(suzu_replay PRIVATE /utf-8 /Zc:preprocessor)
@@ -162,6 +172,7 @@ if(SUZU_INPUT_CORE_TESTS)
     tests/core_unit_tests.cpp src/ai/ai_breaker.cpp src/util/json_lite.cpp
     src/settings/settings.cpp src/settings/models/model_manager.cpp
     src/settings/migration/migration_manager.cpp)
+  suzu_utf8_codepage(suzu_core_unit_tests)
   target_include_directories(suzu_core_unit_tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src")
   if(MSVC)
@@ -174,6 +185,7 @@ if(SUZU_INPUT_CORE_TESTS)
 
   if(SUZU_INPUT_CORE_WITH_AI)
     add_executable(suzu_lua_binding_test tests/lua_binding_test.cpp)
+    suzu_utf8_codepage(suzu_lua_binding_test)
     target_link_libraries(suzu_lua_binding_test PRIVATE suzu_input_core suzu_lua_common suzu::librime_lua)
     if(MSVC)
       target_compile_options(suzu_lua_binding_test PRIVATE /utf-8 /Zc:preprocessor)
@@ -188,6 +200,7 @@ if(SUZU_INPUT_CORE_TESTS)
 
     # 崩溃熔断的故障注入：经过 C ABI，在子进程里制造段错误、被杀与计划内退出
     add_executable(suzu_breaker_crash_test tests/breaker_crash_test.c)
+    suzu_utf8_codepage(suzu_breaker_crash_test)
     set_target_properties(suzu_breaker_crash_test PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
     target_compile_options(suzu_breaker_crash_test PRIVATE -Wall -Wextra)
     target_link_libraries(suzu_breaker_crash_test PRIVATE suzu_input_core)
@@ -200,6 +213,7 @@ if(SUZU_INPUT_CORE_TESTS)
 
     # 超时熔断接真实推理引擎。需要模型：环境变量 SUZU_TEST_MODEL、SUZU_TEST_VOCAB，没有时跳过
     add_executable(suzu_breaker_engine_test tests/breaker_engine_test.cpp src/ai/ai_breaker.cpp src/util/json_lite.cpp)
+    suzu_utf8_codepage(suzu_breaker_engine_test)
     target_include_directories(suzu_breaker_engine_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(suzu_breaker_engine_test PRIVATE suzu_runtime)
     add_test(NAME suzu_breaker_engine_test

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- 进程代码页设为 UTF-8（Windows 10 1903 起生效）。librime 与其日志库在 Windows 上按系统代码页解释
+     窄字符串路径，用户目录含代码页外的字符（如英文系统上的中文用户名）时会抛异常导致进程崩溃。
+     设为 UTF-8 后，这些路径按 UTF-8 解释，与 Suzu 传入的 UTF-8 路径一致。加载核心的程序都要嵌入。 -->
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+    </windowsSettings>
+  </application>
+</assembly>
