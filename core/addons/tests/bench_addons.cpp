@@ -104,6 +104,23 @@ void bench_filter(const char * label, Filter & f, const std::string & raw_in, co
     std::printf("  %-26s : %6.2f us (100 cands, out=%zu)\n", label, net_us, sink.count);
 }
 
+void bench_translator(const char * label, Translator & tr, const std::string & miss_in, const std::string & hit_in) {
+    InputView iv_miss{miss_in, miss_in, 1};
+    InputView iv_hit{hit_in, hit_in, 1};
+    volatile bool sink_b = false;
+    double miss_ns = measure_ns(200, 31, 5000, [&]() {
+        sink_b = tr.accepts(iv_miss);
+    });
+    std::vector<Item> out;
+    out.reserve(32);
+    double hit_ns = measure_ns(50, 31, 200, [&]() {
+        out.clear();
+        if (tr.accepts(iv_hit)) tr.translate(iv_hit, out);
+    });
+    (void)sink_b;
+    std::printf("  %-26s : miss=%5.1f ns | hit=%6.2f us (out=%zu)\n", label, miss_ns, hit_ns / 1000.0, out.size());
+}
+
 }  // namespace
 
 int main() {
@@ -181,6 +198,20 @@ int main() {
         host.s.cfg.v["reduce_english_filter/mode"] = "all";
         f->configure(host);
         bench_filter("reduce_english_filter", *f, "and", cands100);
+    }
+    std::printf("--- Translators ---\n");
+    if (auto tr = suzu::addons::make_translator("date_translator")) {
+        tr->configure(host);
+        bench_translator("date_translator", *tr, "nihao", "rqzh");
+    }
+    if (auto tr = suzu::addons::make_translator("uuid")) {
+        tr->configure(host);
+        bench_translator("uuid", *tr, "nihao", "uuid");
+    }
+    if (auto tr = suzu::addons::make_translator("unicode")) {
+        host.s.cfg.v["recognizer/patterns/unicode"] = "^U[a-f0-9]+";
+        tr->configure(host);
+        bench_translator("unicode", *tr, "nihao", "U62fc");
     }
     return 0;
 }

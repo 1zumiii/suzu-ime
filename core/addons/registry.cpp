@@ -4,6 +4,7 @@
 #include "addons/cn_en_spacer.h"
 #include "addons/cold_word_drop.h"
 #include "addons/corrector.h"
+#include "addons/date_translator.h"
 #include "addons/digit_sep_cn.h"
 #include "addons/emoji_defer_filter.h"
 #include "addons/long_word_filter.h"
@@ -11,6 +12,8 @@
 #include "addons/pin_cand_filter.h"
 #include "addons/reduce_english_filter.h"
 #include "addons/select_character.h"
+#include "addons/unicode_translator.h"
+#include "addons/uuid_translator.h"
 #include "addons/v_filter.h"
 #include "pipeline/stage.h"
 
@@ -32,7 +35,10 @@ std::unique_ptr<pipeline::Filter> make_filter(std::string_view name) {
 }
 
 std::unique_ptr<pipeline::Translator> make_translator(std::string_view name) {
-    (void)name;
+    auto [base, ns] = split_name_ns(name);
+    if (base == "date_translator") return make_date_translator(ns.empty() ? "date_translator" : ns);
+    if (base == "uuid") return make_uuid_translator(ns.empty() ? "uuid" : ns);
+    if (base == "unicode") return make_unicode_translator();
     return nullptr;
 }
 
