@@ -276,6 +276,8 @@ private:
     void fail_queue_locked();
     void notify_wait(WaitOutcome outcome);
     bool paused_locked() const;
+    // SUZU_SYNC_AI（快速回放）：词典索引还在后台读时等它读完，让生成、词图与词频的结果不随时序变化
+    void sync_wait_lexicon() const;
     void drop_abandoned_locked();
     void push_job_locked(const std::shared_ptr<ScoreJob> & job);
     bool injected_stall();             // 工作线程上，锁外调用：返回 true 表示停顿期间被取消

@@ -407,6 +407,7 @@ void Engine::request_load_locked() {
 }
 
 int Engine::word_weight(const std::string & word) const {
+    sync_wait_lexicon();
     std::shared_ptr<const Lexicon> lex;
     std::shared_ptr<const Vocab> vocab;
     {
@@ -419,6 +420,7 @@ int Engine::word_weight(const std::string & word) const {
 }
 
 std::vector<std::string> Engine::homophones(const std::string & word, size_t max) const {
+    sync_wait_lexicon();
     std::shared_ptr<const Lexicon> lex;
     std::shared_ptr<const Vocab> vocab;
     {
@@ -555,6 +557,18 @@ static bool sync_ai() {
         return v && *v && *v != '0';
     }();
     return sync;
+}
+
+void Engine::sync_wait_lexicon() const {
+    if (!sync_ai()) return;
+    std::unique_lock<std::mutex> lk(mu_);
+    for (int i = 0; i < 10000 && !lexicon_ && !cfg_.lexicon_dir.empty() &&
+                    (state_ == EngineState::Ready || state_ == EngineState::Loading);
+         ++i) {
+        lk.unlock();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        lk.lock();
+    }
 }
 
 static double effective_budget(double budget_ms) { return sync_ai() ? 600000.0 : budget_ms; }
@@ -777,6 +791,7 @@ ScoreResult Engine::score_quiet(const std::string & context, const std::vector<s
 }
 
 GenResult Engine::generate(const std::string & context, const std::string & input, int k, double budget_ms) {
+    sync_wait_lexicon();
     budget_ms = effective_budget(budget_ms);
     const Clock::time_point t0 = Clock::now();
     GenResult res;
@@ -789,6 +804,7 @@ GenResult Engine::generate(const std::string & context, const std::string & inpu
 
 MixedResult Engine::mixed_decode(const std::string & context, const std::string & input, int beam,
                                  int max_homophones, double budget_ms, const MixedOptions & opt, WaitPolicy policy) {
+    sync_wait_lexicon();
     budget_ms = effective_budget(budget_ms);
     MixedResult out;
     bool has_plain = false;
@@ -810,6 +826,7 @@ MixedResult Engine::mixed_decode(const std::string & context, const std::string 
 
 LatticeResult Engine::lattice_decode(const std::string & context, const std::string & input, int beam,
                                      int max_homophones, double budget_ms, int max_abbrev, WaitPolicy policy) {
+    sync_wait_lexicon();
     budget_ms = effective_budget(budget_ms);
     LatticeResult res = lattice_decode_impl(context, input, beam, max_homophones, budget_ms, max_abbrev);
     const WaitOutcome wo = (policy == WaitPolicy::AsyncRefresh && res.status == ScoreStatus::Timeout)
@@ -987,6 +1004,7 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
 
 ScoreGenResult Engine::score_gen(const std::string & context, const std::vector<std::string> & cands,
                                  const std::string & input, int k, ScoreGenMode mode, double budget_ms) {
+    sync_wait_lexicon();
     budget_ms = effective_budget(budget_ms);
     ScoreGenResult out = score_gen_impl(context, cands, input, k, mode, budget_ms);
     // 一次调用只算一次：任一部分超时就是白等了时限；否则任一部分拿到结果算成功
