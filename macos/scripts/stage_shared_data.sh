@@ -1,25 +1,92 @@
 #!/bin/bash
 # 确定性地组装 Suzu.app/Contents/SharedSupport：
-#   - 基于 rime-suzu 的白霜/雾凇简体方案（rime_ice）
+#   - 方案：从 rime-suzu 仓库导出 android/trime/rime-suzu.ref 固定的提交（与 Windows、安卓相同）
 #   - 合并本仓库 rime/lua/ 的最新 Suzu AI Lua 脚本
-#   - 从只读词库目录复制白霜/雾凇词典（cn_dicts、cn_dicts_cell、rime_ice.dict.yaml、suzu_pack.yaml）
+#   - 词库：默认按本仓库 dicts.json 下载白霜包并核对 SHA-256（不读构建机 ~/Library/Rime）
 #   - 将原 rime_ice.custom.yaml 转为 suzu_rime_ice.yaml，并在 rime_ice.schema.yaml 中通过 __patch 接入，
-#     避免用户目录的 rime_ice.custom.yaml（或设置页写入的 __patch）遮蔽 Suzu 默认 AI 管线。
+#     避免用户目录的 rime_ice.custom.yaml 遮蔽 Suzu 默认 AI 管线。
+#
+# 用法: stage_shared_data.sh <repo_root> <rime-suzu 仓库> <词库> <out_shared_dir> [词库包缓存目录]
+#   <词库> 为 frost（默认白霜包）或含 cn_dicts 与 rime_ice.dict.yaml 的目录（开发用）。
+#   环境变量 SUZU_RIME_SUZU_REF 可换提交；SUZU_ALLOW_UNPINNED_RIME_CONFIG=1 时第二个参数可以是任意方案目录（开发用）。
 set -euo pipefail
 
 if [[ $# -lt 4 ]]; then
-  echo "用法: $0 <repo_root> <rime_config_dir> <dict_pack_dir> <out_shared_dir>" >&2
+  echo "用法: $0 <repo_root> <rime-suzu 仓库> <frost|词库目录> <out_shared_dir> [词库包缓存目录]" >&2
   exit 2
 fi
 
 REPO_ROOT="$1"
-RIME_CONFIG_DIR="$2"
-DICT_PACK_DIR="$3"
+RIME_SUZU="$2"
+DICT_PACK="$3"
 OUT_DIR="$4"
+DICT_CACHE="${5:-${OUT_DIR}.dict-cache}"
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+# 0. 方案来源
+if [[ -e "$RIME_SUZU/.git" ]]; then
+  REF="${SUZU_RIME_SUZU_REF:-$(tr -d '[:space:]' < "$REPO_ROOT/android/trime/rime-suzu.ref")}"
+  git -C "$RIME_SUZU" cat-file -e "$REF^{commit}" 2>/dev/null || git -C "$RIME_SUZU" fetch -q origin
+  REV="$(git -C "$RIME_SUZU" rev-parse "$REF^{commit}")"
+  mkdir -p "$WORK/rime"
+  git -C "$RIME_SUZU" archive "$REV" | tar -x -C "$WORK/rime"
+  RIME_CONFIG_DIR="$WORK/rime"
+  RIME_SOURCE="rime-suzu $REV"
+elif [[ "${SUZU_ALLOW_UNPINNED_RIME_CONFIG:-}" == 1 ]]; then
+  RIME_CONFIG_DIR="$RIME_SUZU"
+  RIME_SOURCE="unpinned $RIME_SUZU"
+  echo "警告：方案未固定提交（$RIME_SUZU），不要用于发布" >&2
+else
+  echo "错误：$RIME_SUZU 不是 rime-suzu 仓库；开发试验可设 SUZU_ALLOW_UNPINNED_RIME_CONFIG=1" >&2
+  exit 1
+fi
 
 if [[ ! -f "$RIME_CONFIG_DIR/rime_ice.schema.yaml" ]]; then
-  echo "错误：找不到方案目录中的 rime_ice.schema.yaml：$RIME_CONFIG_DIR" >&2
+  echo "错误：找不到方案目录中的 rime_ice.schema.yaml：$RIME_SOURCE" >&2
   exit 1
+fi
+# 0.1.20 Windows 包用了缺这些项的旧配置，长句 AI 基本无效：缺了就不打包
+for key in 'translator/max_sentences' 'llm_rerank:' 'nc_min_chars' 'long_sentence_keep'; do
+  if ! grep -qF "$key" "$RIME_CONFIG_DIR/rime_ice.custom.yaml" 2>/dev/null; then
+    echo "错误：$RIME_SOURCE 的 rime_ice.custom.yaml 缺少 $key，方案过旧或不适用于 Suzu 核心" >&2
+    exit 1
+  fi
+done
+
+# 0'. 词库来源：frost 按 dicts.json 取包、核对、改名成 rime_ice 词库
+if [[ "$DICT_PACK" == frost ]]; then
+  read -r PACK_URL PACK_SHA PACK_LABEL < <(python3 -I - "$REPO_ROOT/dicts.json" <<'PY' | tr -d '\r'
+import json, sys
+p = next(x for x in json.load(open(sys.argv[1], encoding="utf-8"))["packs"] if x["id"] == "frost")
+print(p["url"], p["sha256"], p["schema_label"])
+PY
+)
+  mkdir -p "$DICT_CACHE"
+  ZIP="$DICT_CACHE/${PACK_URL##*/}"
+  sha_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
+  if [[ ! -f "$ZIP" || "$(sha_of "$ZIP")" != "$PACK_SHA" ]]; then
+    curl -fsSL -o "$ZIP.part" "$PACK_URL"
+    mv "$ZIP.part" "$ZIP"
+  fi
+  if [[ "$(sha_of "$ZIP")" != "$PACK_SHA" ]]; then
+    echo "错误：白霜词库包 SHA-256 不符：$ZIP" >&2
+    exit 1
+  fi
+  unzip -q "$ZIP" -d "$WORK/pack"
+  D="$WORK/dict"
+  mkdir -p "$D"
+  mv "$WORK/pack/cn_dicts_frost" "$D/cn_dicts"
+  mv "$WORK/pack/cn_dicts_frost_cell" "$D/cn_dicts_cell"
+  sed -e 's/^name: suzu\r\{0,1\}$/name: rime_ice/' -e 's/cn_dicts_frost/cn_dicts/g' "$D/cn_dicts/pack.main.yaml" > "$D/rime_ice.dict.yaml"
+  rm "$D/cn_dicts/pack.main.yaml"
+  mv "$D/cn_dicts/pack.lock" "$D/dict_pack.lock"
+  printf 'patch:\n  schema/name: %s\n' "$PACK_LABEL" > "$D/suzu_pack.yaml"
+  DICT_PACK_DIR="$D"
+else
+  DICT_PACK_DIR="$DICT_PACK"
+  echo "警告：词库取自 $DICT_PACK_DIR，不是默认白霜包" >&2
 fi
 if [[ ! -d "$DICT_PACK_DIR/cn_dicts" || ! -f "$DICT_PACK_DIR/rime_ice.dict.yaml" ]]; then
   echo "错误：找不到简体词库（cn_dicts / rime_ice.dict.yaml）：$DICT_PACK_DIR" >&2
@@ -104,6 +171,11 @@ cp -p "$DICT_PACK_DIR/rime_ice.dict.yaml" "$STAGE_TMP/rime_ice.dict.yaml"
 if [[ -f "$DICT_PACK_DIR/suzu_pack.yaml" ]]; then
   cp -p "$DICT_PACK_DIR/suzu_pack.yaml" "$STAGE_TMP/suzu_pack.yaml"
 fi
+if [[ -f "$DICT_PACK_DIR/dict_pack.lock" ]]; then
+  cp -p "$DICT_PACK_DIR/dict_pack.lock" "$STAGE_TMP/dict_pack.lock"
+fi
+printf '%s
+' "$RIME_SOURCE" > "$STAGE_TMP/rime_config.source"
 
 # 5. 复制 Suzu macOS 前端默认配置
 if [[ -f "$REPO_ROOT/macos/SuzuInput/Resources/suzu.yaml" ]]; then

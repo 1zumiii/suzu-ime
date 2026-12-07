@@ -22,8 +22,8 @@ add_subdirectory(../input-core input-core)
 set(SUZU_BUNDLE_ID "izumiii.suzu.inputmethod.Suzu" CACHE STRING "应用包 ID（TIS 要求含 .inputmethod.）")
 set(SUZU_SETTINGS_BUNDLE_ID "izumiii.suzu.settings" CACHE STRING "独立设置应用包 ID")
 set(SUZU_MAC_SHARED_DATA_DIR "" CACHE PATH "预备好的只读 Rime 公共数据目录（可选；留空时由 stage_shared_data.sh 组装）")
-set(SUZU_RIME_CONFIG_DIR "" CACHE PATH "Suzu Rime 方案配置源目录（默认探测同级 rime-suzu）")
-set(SUZU_DICT_PACK_DIR "" CACHE PATH "只读简体词库源目录（含 cn_dicts 与 rime_ice.dict.yaml，默认探测 ~/Library/Rime）")
+set(SUZU_RIME_CONFIG_DIR "" CACHE PATH "rime-suzu 仓库（默认同级 rime-suzu）；打包导出 android/trime/rime-suzu.ref 固定的提交")
+set(SUZU_DICT_PACK_DIR "frost" CACHE STRING "词库：frost（按 dicts.json 下载并核对白霜包，默认）或含 cn_dicts 与 rime_ice.dict.yaml 的目录（开发用）")
 
 # The Ninja Swift driver otherwise defaults to the build machine's macOS version.
 set(_swift_target "${CMAKE_OSX_ARCHITECTURES}-apple-macosx${CMAKE_OSX_DEPLOYMENT_TARGET}")
@@ -160,7 +160,7 @@ add_custom_target(SuzuHelpers ALL
   DEPENDS SuzuInput SuzuSettings
   COMMENT "复制 SuzuSettings.app 到 Suzu.app/Contents/Helpers")
 
-# 组装内置 Suzu 简体方案（白霜/雾凇词库 + Suzu AI Lua）到 Contents/SharedSupport
+# 组装内置 Suzu 简体方案（固定版本的 rime-suzu + 白霜词库 + Suzu AI Lua）到 Contents/SharedSupport
 set(_shared_out "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/SharedSupport")
 if(SUZU_MAC_SHARED_DATA_DIR AND EXISTS "${SUZU_MAC_SHARED_DATA_DIR}/rime_ice.schema.yaml")
   add_custom_target(SuzuSharedData ALL
@@ -171,28 +171,25 @@ else()
   set(_cfg_dir "${SUZU_RIME_CONFIG_DIR}")
   if(NOT _cfg_dir)
     get_filename_component(_default_cfg "${SUZU_REPO_ROOT}/../rime-suzu" ABSOLUTE)
-    if(EXISTS "${_default_cfg}/rime_ice.schema.yaml")
+    if(EXISTS "${_default_cfg}/.git")
       set(_cfg_dir "${_default_cfg}")
     endif()
   endif()
   set(_dict_dir "${SUZU_DICT_PACK_DIR}")
-  if(NOT _dict_dir AND EXISTS "$ENV{HOME}/Library/Rime/cn_dicts" AND EXISTS "$ENV{HOME}/Library/Rime/rime_ice.dict.yaml")
-    set(_dict_dir "$ENV{HOME}/Library/Rime")
-  endif()
 
   if(_cfg_dir AND _dict_dir)
     add_custom_target(SuzuSharedData ALL
       COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/stage_shared_data.sh"
-        "${SUZU_REPO_ROOT}" "${_cfg_dir}" "${_dict_dir}" "${_shared_out}"
+        "${SUZU_REPO_ROOT}" "${_cfg_dir}" "${_dict_dir}" "${_shared_out}" "${CMAKE_BINARY_DIR}/dict-packs"
       DEPENDS SuzuInput
-      COMMENT "组装 Suzu 简体方案（白霜/雾凇词库 + Suzu AI Lua）到应用包 SharedSupport")
+      COMMENT "组装 Suzu 简体方案（固定版本的 rime-suzu + 白霜词库 + Suzu AI Lua）到应用包 SharedSupport")
   elseif(SUZU_MAC_SHARED_DATA_DIR AND EXISTS "${SUZU_MAC_SHARED_DATA_DIR}/default.yaml")
     add_custom_target(SuzuSharedData ALL
       COMMAND ${CMAKE_COMMAND} -E copy_directory "${SUZU_MAC_SHARED_DATA_DIR}" "${_shared_out}"
       DEPENDS SuzuInput
       COMMENT "复制 Rime 公共数据到应用包")
   else()
-    message(WARNING "未找到 Suzu 简体方案源目录或词库目录，未填充 SharedSupport（可设置 SUZU_RIME_CONFIG_DIR 与 SUZU_DICT_PACK_DIR）")
+    message(WARNING "未找到 rime-suzu 仓库，未填充 SharedSupport（可设置 SUZU_RIME_CONFIG_DIR）")
   endif()
 endif()
 
