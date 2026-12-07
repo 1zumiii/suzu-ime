@@ -43,7 +43,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .appearance: return String(localized: "调整候选栏的字体、颜色和间距。改动即时生效。")
         case .inputFeatures: return String(localized: "开关输入时的辅助功能。保存后立即生效，无需重新部署。")
-        case .shortcuts: return String(localized: "候选操作的快捷键和各种输入工具的打法。")
+        case .shortcuts: return String(localized: "查看或修改候选操作的快捷键，以及各种输入工具的打法。")
         case .aiAndRanking: return String(localized: "调整候选排序和生成参数。保存后立即生效，无需重新部署。")
         case .models: return String(localized: "管理本地 AI 排序模型和 Rime 语法模型。")
         case .emojiMapping: return String(localized: "为常用拼音或词语添加自定义候选。")
@@ -114,7 +114,7 @@ struct SettingsRootView: View {
                     case .inputFeatures:
                         InputFeaturesView(store: store)
                     case .shortcuts:
-                        ShortcutsView()
+                        ShortcutsView(store: store)
                     case .aiAndRanking:
                         ParametersView(store: store)
                     case .models:

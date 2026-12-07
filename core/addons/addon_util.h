@@ -50,7 +50,16 @@ struct KeySpec {
 
     bool matches(const pipeline::KeyEvent & ev) const {
         if (!valid) return false;
-        return ev.keycode == keycode && (ev.mask & kModifierMask) == mask;
+        if ((ev.mask & kModifierMask) != mask) return false;
+        if (ev.keycode == keycode) return true;
+        // Shift 组合键在不同前端可能产生大写或小写 ASCII 字母（例如 Control+Shift+d 与 Control+Shift+D）
+        if ((mask & kShiftMask) != 0 && ev.keycode < 0x7f && keycode < 0x7f &&
+            std::isalpha(static_cast<unsigned char>(ev.keycode)) &&
+            std::isalpha(static_cast<unsigned char>(keycode))) {
+            return std::tolower(static_cast<unsigned char>(ev.keycode)) ==
+                   std::tolower(static_cast<unsigned char>(keycode));
+        }
+        return false;
     }
 };
 
@@ -105,6 +114,18 @@ inline int keysym_from_name(std::string_view s) {
     if (s == "Page_Up") return 0xff55;
     if (s == "Page_Down") return 0xff56;
     if (s == "End") return 0xff57;
+    if (s == "F1") return 0xffbe;
+    if (s == "F2") return 0xffbf;
+    if (s == "F3") return 0xffc0;
+    if (s == "F4") return 0xffc1;
+    if (s == "F5") return 0xffc2;
+    if (s == "F6") return 0xffc3;
+    if (s == "F7") return 0xffc4;
+    if (s == "F8") return 0xffc5;
+    if (s == "F9") return 0xffc6;
+    if (s == "F10") return 0xffc7;
+    if (s == "F11") return 0xffc8;
+    if (s == "F12") return 0xffc9;
     return 0;
 }
 

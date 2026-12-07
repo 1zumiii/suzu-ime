@@ -497,9 +497,10 @@ void test_settings_describe_and_read() {
     CHECK(d.front() == '[' && d.back() == ']');
     size_t n = 0;
     for (size_t p = d.find("\"key\":"); p != std::string::npos; p = d.find("\"key\":", p + 1)) n++;
-    CHECK_EQ(n, (size_t)15);
+    CHECK_EQ(n, (size_t)20);
     CHECK(d.find(R"("key":"llm_rerank/unified/stick")") != std::string::npos);
     CHECK(d.find(R"("key":"emoji_defer_filter/min_position","group":"候选","type":"int")") != std::string::npos);
+    CHECK(d.find(R"("key":"key_binder/drop_cand","group":"快捷键","type":"key")") != std::string::npos);
     CHECK(d.find(R"("key":"llm_rerank/mixed_ambiguous","group":"中英混输","type":"bool")") != std::string::npos);
     CHECK(d.find(R"("default":false,"safe":true})") != std::string::npos);
     CHECK(d.find(R"("key":"suzu_fix/cursor_swap","group":"编辑","type":"bool")") != std::string::npos);
@@ -566,6 +567,17 @@ void test_settings_write() {
     std::string j = read_settings(dir);
     CHECK(j.find(R"("llm_rerank/max_candidates":8)") != std::string::npos);
     CHECK(j.find(R"("recent_boost_filter/idx":2)") != std::string::npos);
+
+    // 快捷键字段读写、重置与非法值校验
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/drop_cand": "Control+Shift+D"})", &errors), SUZU_OK);
+    CHECK(errors.empty());
+    j = read_settings(dir);
+    CHECK(j.find(R"("key_binder/drop_cand":"Control+Shift+D")") != std::string::npos);
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/drop_cand": "BadMod+d"})", &errors), SUZU_E_VALIDATION);
+    CHECK(!errors.empty());
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/drop_cand": null})", &errors), SUZU_OK);
+    j = read_settings(dir);
+    CHECK(j.find(R"("key_binder/drop_cand":"Control+d")") != std::string::npos);
 
     // 校验失败：全部报出，什么都不写
     const std::string before = slurp(dir / "suzu_settings.yaml");

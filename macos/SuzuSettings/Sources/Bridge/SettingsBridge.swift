@@ -4,11 +4,13 @@ enum SettingFieldType: String, Decodable {
     case bool
     case int
     case float
+    case key
 }
 
 enum SettingValue: Equatable, Codable {
     case bool(Bool)
     case number(Double)
+    case string(String)
 
     init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
@@ -16,10 +18,12 @@ enum SettingValue: Equatable, Codable {
             self = .bool(b)
         } else if let n = try? container.decode(Double.self) {
             self = .number(n)
+        } else if let s = try? container.decode(String.self) {
+            self = .string(s)
         } else {
             throw DecodingError.typeMismatch(
                 SettingValue.self,
-                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Expected bool or number")
+                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Expected bool, number or string")
             )
         }
     }
@@ -29,6 +33,7 @@ enum SettingValue: Equatable, Codable {
         switch self {
         case .bool(let b): try container.encode(b)
         case .number(let n): try container.encode(n)
+        case .string(let s): try container.encode(s)
         }
     }
 
@@ -42,6 +47,11 @@ enum SettingValue: Equatable, Codable {
         if case .number(let n) = self { return n }
         if case .bool(let b) = self { return b ? 1 : 0 }
         return 0
+    }
+
+    var stringValue: String {
+        if case .string(let s) = self { return s }
+        return ""
     }
 }
 
@@ -136,6 +146,7 @@ enum SettingsBridge {
                 switch v {
                 case .bool(let b): payload[k] = b
                 case .number(let n): payload[k] = n
+                case .string(let s): payload[k] = s
                 }
             } else {
                 payload[k] = NSNull()

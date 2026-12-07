@@ -7,6 +7,7 @@ final class SettingsStore: ObservableObject {
     @Published var savedValues: [String: SettingValue] = [:]
     @Published var statusText: String?
     @Published var errorText: String?
+    @Published var shortcutErrorText: String?
     @Published var isDirty: Bool = false
 
     @Published var appearance: AppearanceSettings
@@ -71,7 +72,7 @@ final class SettingsStore: ObservableObject {
     private func grouped(safe: Bool) -> [(group: String, items: [SettingField])] {
         var order: [String] = []
         var map: [String: [SettingField]] = [:]
-        for f in fields where f.isSafe == safe {
+        for f in fields where f.isSafe == safe && f.type != .key {
             if map[f.group] == nil { order.append(f.group) }
             map[f.group, default: []].append(f)
         }
@@ -151,10 +152,40 @@ final class SettingsStore: ObservableObject {
     }
 
     func resetToDefaults() {
-        for f in fields {
+        for f in fields where f.type != .key {
             values[f.key] = f.defaultValue
         }
         updateDirty()
+    }
+
+    func shortcutValue(for key: String, fallback: String) -> String {
+        if let v = values[key]?.stringValue, !v.isEmpty { return v }
+        if let f = fields.first(where: { $0.key == key }) {
+            let d = f.defaultValue.stringValue
+            if !d.isEmpty { return d }
+        }
+        return fallback
+    }
+
+    func shortcutDefault(for key: String, fallback: String) -> String {
+        if let f = fields.first(where: { $0.key == key }) {
+            let d = f.defaultValue.stringValue
+            if !d.isEmpty { return d }
+        }
+        return fallback
+    }
+
+    func saveShortcut(_ key: String, value newValue: String) {
+        shortcutErrorText = nil
+        let val = SettingValue.string(newValue)
+        do {
+            try SettingsBridge.writeChanges(userDataDir: userDataDir, changes: [key: val])
+            values[key] = val
+            savedValues[key] = val
+            SettingsBridge.notifySettingsChanged()
+        } catch {
+            shortcutErrorText = error.localizedDescription
+        }
     }
 
     func save() {
