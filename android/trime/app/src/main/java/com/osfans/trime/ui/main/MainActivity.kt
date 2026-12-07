@@ -248,6 +248,8 @@ class MainActivity : AppCompatActivity() {
     private fun toolbarIconColor() = themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant)
 
     private fun refreshUpdateItem() {
+        // 先弹旧版迁移提示时 onCreate 提前返回，顶栏菜单还没建
+        if (!::updateItem.isInitialized) return
         val version = AppUpdater.availableVersion(this)
         val download = mdi("download_outline", toolbarIconColor())
         updateItem.icon = if (version == null) {
