@@ -6,7 +6,8 @@ param(
   [string]$CoreDir = "",
   [string]$VcRedistDir = "",
   [string]$RimeConfigDir = "",
-  [string]$DictPackDir = ""
+  [string]$DictPackDir = "",
+  [string]$DictPackArchive = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -92,11 +93,11 @@ if (Test-Path $modelsJson) {
   Copy-Item -Path $modelsJson -Destination (Join-Path $shareDir "models.json") -Force
 }
 
-if ($RimeConfigDir -and $DictPackDir) {
+if ($RimeConfigDir) {
   if (-not (Test-Path (Join-Path $RimeConfigDir "rime_ice.schema.yaml"))) {
     throw "Missing rime_ice.schema.yaml in $RimeConfigDir"
   }
-  if (-not (Test-Path (Join-Path $DictPackDir "cn_dicts")) -or -not (Test-Path (Join-Path $DictPackDir "rime_ice.dict.yaml"))) {
+  if ($DictPackDir -and (-not (Test-Path (Join-Path $DictPackDir "cn_dicts")) -or -not (Test-Path (Join-Path $DictPackDir "rime_ice.dict.yaml")))) {
     throw "Missing cn_dicts or rime_ice.dict.yaml in $DictPackDir"
   }
 
@@ -163,14 +164,45 @@ if ($RimeConfigDir -and $DictPackDir) {
     New-Item -ItemType Directory -Force -Path (Join-Path $shareDir "lua") | Out-Null
     Copy-Item -Path (Join-Path $repoLua "*.lua") -Destination (Join-Path $shareDir "lua") -Force
   }
-  # Copy dictionary pack (cn_dicts, cn_dicts_cell, rime_ice.dict.yaml, suzu_pack.yaml)
-  Copy-Item -Path (Join-Path $DictPackDir "cn_dicts") -Destination (Join-Path $shareDir "cn_dicts") -Recurse -Force
-  if (Test-Path (Join-Path $DictPackDir "cn_dicts_cell")) {
-    Copy-Item -Path (Join-Path $DictPackDir "cn_dicts_cell") -Destination (Join-Path $shareDir "cn_dicts_cell") -Recurse -Force
-  }
-  Copy-Item -Path (Join-Path $DictPackDir "rime_ice.dict.yaml") -Destination (Join-Path $shareDir "rime_ice.dict.yaml") -Force
-  if (Test-Path (Join-Path $DictPackDir "suzu_pack.yaml")) {
-    Copy-Item -Path (Join-Path $DictPackDir "suzu_pack.yaml") -Destination (Join-Path $shareDir "suzu_pack.yaml") -Force
+  if ($DictPackDir) {
+    foreach ($entry in @("cn_dicts", "cn_dicts_cell", "rime_ice.dict.yaml", "suzu_pack.yaml")) {
+      $source = Join-Path $DictPackDir $entry
+      if (Test-Path -LiteralPath $source) {
+        Copy-Item -LiteralPath $source -Destination $shareDir -Recurse -Force
+      }
+    }
+  } else {
+    $catalog = Get-Content (Join-Path $repoRoot "dicts.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+    $pack = $catalog.packs | Where-Object { $_.id -eq "frost" }
+    $packWork = Join-Path ([System.IO.Path]::GetTempPath()) ("suzu-frost-" + [guid]::NewGuid())
+    New-Item -ItemType Directory -Path $packWork | Out-Null
+    try {
+      if (-not $DictPackArchive) {
+        $DictPackArchive = Join-Path $packWork "frost.zip"
+        Invoke-WebRequest -UseBasicParsing -Uri $pack.url -OutFile $DictPackArchive
+      }
+      if ((Get-FileHash -LiteralPath $DictPackArchive -Algorithm SHA256).Hash -ne $pack.sha256) {
+        throw "The bundled Frost dictionary archive failed SHA-256 verification"
+      }
+      $unpacked = Join-Path $packWork "unpacked"
+      Expand-Archive -LiteralPath $DictPackArchive -DestinationPath $unpacked
+      $tables = Join-Path $unpacked "cn_dicts_frost"
+      $main = Get-Content (Join-Path $tables "pack.main.yaml") -Raw -Encoding UTF8
+      $main = $main -creplace '(?m)^name: suzu\r?$', 'name: rime_ice' -creplace 'cn_dicts_frost', 'cn_dicts'
+      $utf8 = [System.Text.UTF8Encoding]::new($false)
+      [IO.File]::WriteAllText((Join-Path $shareDir "rime_ice.dict.yaml"), $main, $utf8)
+      [IO.File]::WriteAllText((Join-Path $shareDir "suzu_pack.yaml"), "patch:`n  schema/name: $($pack.schema_label)`n", $utf8)
+
+      Copy-Item -LiteralPath $tables -Destination (Join-Path $shareDir "cn_dicts") -Recurse
+      Copy-Item -LiteralPath (Join-Path $unpacked "cn_dicts_frost_cell") -Destination (Join-Path $shareDir "cn_dicts_cell") -Recurse
+      Move-Item -LiteralPath (Join-Path $shareDir "cn_dicts/pack.lock") -Destination (Join-Path $shareDir "dict_pack.lock")
+      Remove-Item -LiteralPath (Join-Path $shareDir "cn_dicts/pack.main.yaml")
+    } finally {
+      $resolvedWork = (Resolve-Path -LiteralPath $packWork).Path
+      if ($resolvedWork -eq $packWork) {
+        Remove-Item -LiteralPath $resolvedWork -Recurse -Force
+      }
+    }
   }
   Write-Host "Staged full Rime schema, dictionaries, and Suzu Lua into $shareDir"
 }

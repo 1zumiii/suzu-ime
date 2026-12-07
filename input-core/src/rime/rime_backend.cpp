@@ -431,14 +431,13 @@ SuzuStatus rime_core_init(SuzuCore * core, RimeCoreStatePtr & out_state) {
     st->core = core;
 
     std::error_code ec;
-    std::filesystem::create_directories(core->user_data_dir, ec);
-    if (!core->log_dir.empty()) {
-        st->resolved_log_dir = core->log_dir;
-        std::filesystem::create_directories(st->resolved_log_dir, ec);
-    } else {
-        st->resolved_log_dir = (std::filesystem::path(core->user_data_dir) / "logs").string();
-        std::filesystem::create_directories(st->resolved_log_dir, ec);
-    }
+    const auto user_dir = std::filesystem::u8path(core->user_data_dir);
+    const auto log_dir = core->log_dir.empty()
+        ? user_dir / "logs"
+        : std::filesystem::u8path(core->log_dir);
+    std::filesystem::create_directories(user_dir, ec);
+    std::filesystem::create_directories(log_dir, ec);
+    st->resolved_log_dir = log_dir.u8string();
 
     RimeTraits traits = make_traits(core, st->resolved_log_dir);
     {
