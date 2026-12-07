@@ -99,6 +99,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
             if event.type == .keyDown { reader?.invalidate() }
             return false
         }
+        let prevAscii = snapshot?.asciiMode
         var anyHandled = false
         for key in rimeKeys {
             let keyInterval = Self.signposter.beginInterval("key_to_panel")
@@ -110,6 +111,14 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
                 apply(next, to: client)
                 if next.handled { anyHandled = true }
             }
+        }
+        if let prevAscii, let nextAscii = snapshot?.asciiMode, nextAscii != prevAscii {
+            showNotice(nextAscii ? "英" : "中", duration: 0.9)
+        } else if event.type == .keyDown, statusMessage != nil {
+            // 切换提示显示期间用户已经开始打字，立即收起提示避免挡住输入
+            statusMessage = nil
+            statusUntil = 0
+            updatePanel(for: client)
         }
         if event.type == .keyDown, !anyHandled { reader?.invalidate() }
         if !anyHandled, CursorSwapper.movesCaret(event), snapshot?.composing != true { scheduleSwap(client) }
@@ -571,11 +580,22 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
             }
         }
         if PanelPlacement.screenIndex(for: rect, frames: displays) != nil { anchor = rect }
-        guard SuzuApp.active === self, let anchor else {
+        let resolvedAnchor: NSRect?
+        if let anchor {
+            resolvedAnchor = anchor
+        } else if page == nil, notice != nil {
+            // 部分应用在非组合态下取不到光标矩形，纯提示浮窗回退到鼠标位置附近
+            let p = NSEvent.mouseLocation
+            let fallback = NSRect(x: p.x, y: p.y, width: 1, height: 18)
+            resolvedAnchor = PanelPlacement.screenIndex(for: fallback, frames: displays) != nil ? fallback : nil
+        } else {
+            resolvedAnchor = nil
+        }
+        guard SuzuApp.active === self, let resolvedAnchor else {
             SuzuApp.panel.hide()
             return
         }
-        SuzuApp.panel.show(page: page, message: notice, anchor: anchor, hostLevel: Int(client.windowLevel())) { [weak self] action in
+        SuzuApp.panel.show(page: page, message: notice, anchor: resolvedAnchor, hostLevel: Int(client.windowLevel())) { [weak self] action in
             guard let self else { return }
             switch action {
             case .select(let index): self.run(SUZU_CMD_SELECT, Int32(index))

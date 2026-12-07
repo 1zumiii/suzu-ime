@@ -86,7 +86,7 @@ PY
   DICT_PACK_DIR="$D"
 else
   DICT_PACK_DIR="$DICT_PACK"
-  echo "警告：词库取自 $DICT_PACK_DIR，不是默认白霜包" >&2
+  echo "警告：词库取自 ${DICT_PACK_DIR}，不是默认白霜包" >&2
 fi
 if [[ ! -d "$DICT_PACK_DIR/cn_dicts" || ! -f "$DICT_PACK_DIR/rime_ice.dict.yaml" ]]; then
   echo "错误：找不到简体词库（cn_dicts / rime_ice.dict.yaml）：$DICT_PACK_DIR" >&2
