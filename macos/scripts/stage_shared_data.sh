@@ -74,11 +74,11 @@ NATIVE_TOOLS=(
 if [[ "${SUZU_NATIVE_PIPELINE:-0}" == "1" && -f "$STAGE_TMP/suzu_rime_ice.yaml" ]]; then
   sed -i '' \
     -e 's/lua_filter@\*recent_boost_filter$/suzu_native_slot@recent/' \
-    -e 's/lua_processor@\*ai_rerank_processor$/suzu_native_slot@processor/' \
-    -e 's/lua_processor@\*ai_rerank_app_ctx$/suzu_native_slot@app_ctx/' \
+    -e 's/lua_processor@\*ai_rerank_processor$/suzu_native_processor@processor/' \
+    -e 's/lua_processor@\*ai_rerank_app_ctx$/suzu_native_processor@app_ctx/' \
     -e 's/lua_filter@\*ai_rerank_filter$/suzu_native_slot@rerank/' \
     "$STAGE_TMP/suzu_rime_ice.yaml"
-  if [[ "$(grep -c 'suzu_native_slot@[a-z_]*$' "$STAGE_TMP/suzu_rime_ice.yaml")" != "4" ]]; then
+  if [[ "$(grep -cE 'suzu_native_(slot|processor)@[a-z_]*$' "$STAGE_TMP/suzu_rime_ice.yaml")" != "4" ]]; then
     echo "suzu_rime_ice.yaml 里没找齐 Suzu 的 4 个 Lua 组件，无法换成原生占位组件" >&2
     exit 1
   fi
@@ -86,11 +86,16 @@ if [[ "${SUZU_NATIVE_PIPELINE:-0}" == "1" && -f "$STAGE_TMP/suzu_rime_ice.yaml" 
     kind="${tool%%:*}"
     name="${tool#*:}"
     pat="lua_${kind}@\\*${name//./\\.}"
+    case "$kind" in
+      processor) slot="suzu_native_processor@${name}" ;;
+      translator) slot="suzu_native_translator@${name}" ;;
+      *) slot="suzu_native_slot@${kind}:${name}" ;;
+    esac
     n=0
     for f in "$STAGE_TMP/rime_ice.schema.yaml" "$STAGE_TMP/suzu_rime_ice.yaml"; do
       c="$(grep -cE "${pat}([[:space:]]|\$)" "$f" || true)"
       if [[ "$c" != "0" ]]; then
-        sed -i '' -E "s/${pat}([[:space:]]|\$)/suzu_native_slot@${kind}:${name}\1/" "$f"
+        sed -i '' -E "s/${pat}([[:space:]]|\$)/${slot}\1/" "$f"
         n=$((n + c))
       fi
     done

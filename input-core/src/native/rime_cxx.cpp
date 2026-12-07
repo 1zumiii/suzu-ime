@@ -17,6 +17,7 @@
 #include <rime/component.h>
 #include <rime/engine.h>
 #include <rime/filter.h>
+#include <rime/processor.h>
 #include <rime/registry.h>
 #include <rime/key_event.h>
 #include <rime/menu.h>
@@ -472,13 +473,28 @@ public:
     }
 };
 
+class SlotProcessor : public rime::Processor {
+public:
+    explicit SlotProcessor(const rime::Ticket & t) : rime::Processor(t) {}
+    rime::ProcessResult ProcessKeyEvent(const rime::KeyEvent &) override { return rime::kNoop; }
+};
+
+class SlotTranslator : public rime::Translator {
+public:
+    explicit SlotTranslator(const rime::Ticket & t) : rime::Translator(t) {}
+    rime::an<rime::Translation> Query(const std::string &, const rime::Segment &) override { return nullptr; }
+};
+
 }  // namespace
 
 void register_components() {
     static bool done = false;
     if (done) return;
     done = true;
-    rime::Registry::instance().Register("suzu_native_slot", new rime::Component<SlotFilter>);
+    auto & reg = rime::Registry::instance();
+    reg.Register("suzu_native_slot", new rime::Component<SlotFilter>);
+    reg.Register("suzu_native_processor", new rime::Component<SlotProcessor>);
+    reg.Register("suzu_native_translator", new rime::Component<SlotTranslator>);
 }
 
 }  // namespace suzu::input::native

@@ -104,7 +104,9 @@ struct Entry {
 
 constexpr const char * kToolFilter = "suzu_native_slot@filter:";
 constexpr const char * kToolTranslator = "suzu_native_slot@translator:";
+constexpr const char * kToolTranslatorV2 = "suzu_native_translator@";
 constexpr const char * kToolProcessor = "suzu_native_slot@processor:";
+constexpr const char * kToolProcessorV2 = "suzu_native_processor@";
 
 bool starts_with(const std::string & s, const char * p, std::string & rest) {
     const size_t n = std::char_traits<char>::length(p);
@@ -703,11 +705,11 @@ std::unique_ptr<NativeSession> NativeSession::create(uintptr_t rime_id) {
                                    .value_or(host.config().get_string("search/key").value_or("`"));
         }
         for (const auto & n : host.config().get_list("engine/translators")) {
-            if (!starts_with(n, kToolTranslator, rest)) continue;
+            if (!starts_with(n, kToolTranslatorV2, rest) && !starts_with(n, kToolTranslator, rest)) continue;
             if (auto t = addons::make_translator(rest)) impl->tools.add_translator(std::move(t));
         }
         for (const auto & n : host.config().get_list("engine/processors")) {
-            if (!starts_with(n, kToolProcessor, rest)) continue;
+            if (!starts_with(n, kToolProcessorV2, rest) && !starts_with(n, kToolProcessor, rest)) continue;
             if (auto pr = addons::make_processor(rest)) impl->tool_procs.push_back(std::move(pr));
         }
         impl->refresh_tools();
