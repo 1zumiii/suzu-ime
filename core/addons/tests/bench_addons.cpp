@@ -161,5 +161,16 @@ int main() {
         bench_filter("model_badge_filter", *f, "ni hao", cands100);
         std::filesystem::remove_all(bdir);
     }
+    if (auto f = suzu::addons::make_filter("emoji_defer_filter")) {
+        host.s.ud.clear();
+        host.s.cfg.v["menu/page_size"] = "5";
+        f->configure(host);
+        auto cands = cands100;
+        for (size_t i = 0; i < cands.size(); i += 7) {
+            cands[i].cand.text = "😄";
+            cands[i].cand.type = "simplified";
+        }
+        bench_filter("emoji_defer_filter", *f, "ni hao", cands);
+    }
     return 0;
 }

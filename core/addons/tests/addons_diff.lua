@@ -335,6 +335,47 @@ elseif tool == "model_badge_filter" then
     end
     print("END")
   end
+elseif tool == "emoji_defer_filter" then
+  function ShadowCandidate(cand, ctype, text, comment)
+    return make_cand(text, ctype, comment, cand.preedit, cand.start, cand._end)
+  end
+  -- Lua 5.5 将 for 循环变量设为 const，而原脚本按 Lua 5.4 语义在循环内对 cand 赋值；内存中按 5.4 语义加载
+  local fh = assert(io.open(rime_dir .. "/lua/emoji_defer_filter.lua", "r"))
+  local src = fh:read("*a"); fh:close()
+  src = src:gsub("for cand in input:iter%(%) do", "for _cand in input:iter() do local cand = _cand")
+  local mod = assert(load(src, "@emoji_defer_filter.lua"))()
+  local ITEMS = {
+    { "你好", "phrase" }, { "世界", "phrase" }, { "开心", "simplified" }, { "hello", "phrase" },
+    { "😄", "simplified" }, { "❤", "simplified" }, { "☝", "simplified" }, { "1️⃣", "simplified" },
+    { "🔥", "simplified" }, { "★", "simplified" }, { "測試", "simplified" }, { "测试", "phrase" },
+  }
+  print(string.format("META\temoji_defer_filter\t%d\t%d", N, seed))
+  for tc = 1, N do
+    local ps = math.random(2, 8)
+    local env = {
+      engine = {
+        schema = { page_size = ps, config = { get_int = function() return ps end } },
+        context = { input = "nihao" },
+      },
+    }
+    mod.init(env)
+    local n_cands = math.random(1, 20)
+    local cands = {}
+    for i = 1, n_cands do
+      local it = ITEMS[math.random(#ITEMS)]
+      cands[i] = make_cand(it[1], it[2], "", "ni hao")
+    end
+    print(string.format("CASE\t%d\t%s\tps=%d", tc, hex("nihao"), ps))
+    for _, c in ipairs(cands) do
+      print(string.format("CAND\t%s\t%s\t%s\t%s", hex(c.text), hex(c.type), hex(c.comment), hex(c.preedit)))
+    end
+    yielded = {}
+    mod.func(make_iter(cands), env)
+    for _, c in ipairs(yielded) do
+      print(string.format("OUT\t%s\t%s", hex(c.text), hex(c.comment)))
+    end
+    print("END")
+  end
 else
   io.stderr:write("Unknown tool: " .. tool .. "\n")
   os.exit(2)

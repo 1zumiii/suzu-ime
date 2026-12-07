@@ -367,6 +367,63 @@ int run_model_badge_diff(const std::string & scratch) {
     return failed == 0 ? 0 : 1;
 }
 
+int run_emoji_defer_diff() {
+    std::string line;
+    int total = 0, failed = 0, seed = 0, tc = 0, ps = 5;
+    std::string raw_in;
+    std::vector<t::Item> cands;
+    std::vector<std::pair<std::string, std::string>> expected;
+
+    auto flush_case = [&]() {
+        if (tc == 0) return;
+        ++total;
+        t::FakeToolHost h;
+        h.s.cfg.v["menu/page_size"] = std::to_string(ps);
+        auto f = suzu::addons::make_filter("emoji_defer_filter");
+        f->configure(h);
+        auto out = t::run_filter(*f, t::Input(raw_in), std::move(cands), 1000);
+        bool ok = (out.size() == expected.size());
+        if (ok) {
+            for (size_t i = 0; i < out.size(); ++i) {
+                if (out[i].cand.text != expected[i].first) {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if (!ok) {
+            ++failed;
+            if (failed <= 5) {
+                std::fprintf(stderr, "DIFF FAIL [emoji_defer_filter] seed=%d case=%d\n", seed, tc);
+            }
+        }
+    };
+
+    while (std::getline(std::cin, line)) {
+        auto fs = split_tab(line);
+        if (fs.empty()) continue;
+        if (fs[0] == "META" && fs.size() >= 4) seed = std::stoi(fs[3]);
+        else if (fs[0] == "CASE" && fs.size() >= 4) {
+            tc = std::stoi(fs[1]);
+            raw_in = unhex(fs[2]);
+            ps = std::stoi(fs[3].substr(3));
+            cands.clear();
+            expected.clear();
+        } else if (fs[0] == "CAND" && fs.size() >= 5) {
+            auto it = t::item(unhex(fs[1]), unhex(fs[2]), unhex(fs[4]));
+            it.cand.comment = unhex(fs[3]);
+            cands.push_back(std::move(it));
+        } else if (fs[0] == "OUT" && fs.size() >= 3) {
+            expected.emplace_back(unhex(fs[1]), unhex(fs[2]));
+        } else if (fs[0] == "END") {
+            flush_case();
+            tc = 0;
+        }
+    }
+    std::printf("[diff] emoji_defer_filter: %d cases, %d failed (seed=%d)\n", total, failed, seed);
+    return failed == 0 ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char ** argv) {
@@ -382,6 +439,7 @@ int main(int argc, char ** argv) {
     if (tool == "autocap_filter" || tool == "v_filter" || tool == "cn_en_spacer") return run_simple_filter_diff(tool);
     if (tool == "pin_cand_filter") return run_pin_cand_diff();
     if (tool == "model_badge_filter") return run_model_badge_diff(scratch);
+    if (tool == "emoji_defer_filter") return run_emoji_defer_diff();
     std::fprintf(stderr, "Unknown tool: %s\n", tool.c_str());
     return 2;
 }
