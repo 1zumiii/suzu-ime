@@ -119,11 +119,37 @@ std::string compact(const std::string & in) {
 }  // namespace
 
 struct NativeSession::Impl {
+    // 工具读的配置：方案配置叠上设置应用写的热更新覆盖层（ime-133），其余照会话适配
+    struct ToolSession : logic::SessionHost {
+        Impl * s = nullptr;
+        std::unique_ptr<logic::OverlayConfigReader> cfg;
+        logic::SessionHost & in() const { return *s->host; }
+        std::string schema_id() const override { return in().schema_id(); }
+        const logic::ConfigReader & config() const override {
+            return cfg ? static_cast<const logic::ConfigReader &>(*cfg) : in().config();
+        }
+        bool get_option(const std::string & n) const override { return in().get_option(n); }
+        void set_option(const std::string & n, bool v) override { in().set_option(n, v); }
+        void set_property(const std::string & n, const std::string & v) override { in().set_property(n, v); }
+        std::string input() const override { return in().input(); }
+        std::vector<logic::CommitRecord> commit_history() const override { return in().commit_history(); }
+        std::optional<std::string> commit_text() const override { return in().commit_text(); }
+        std::string user_dir() const override { return in().user_dir(); }
+        std::string shared_dir() const override { return in().shared_dir(); }
+        bool is_weasel() const override { return in().is_weasel(); }
+        std::optional<std::string> reverse_lookup(const std::string & d, const std::string & ch) override {
+            return in().reverse_lookup(d, ch);
+        }
+        std::vector<Cand> query(const std::string & input, logic::QuerySegment seg, int max_scan, bool & ok) override {
+            return in().query(input, seg, max_scan, ok);
+        }
+    };
+
     // 工具看到的会话（方案工具，core/addons）
     struct Tools : pipeline::ToolHost {
         Impl * s = nullptr;
         mutable pipeline::Item hl_item;
-        logic::SessionHost & session() override { return *s->host; }
+        logic::SessionHost & session() override { return s->tool_session; }
         void commit_text(std::string_view text) override {
             record_raw_commit(s->sid, std::string(text));
             s->commit_out.append(text.data(), text.size());
@@ -164,7 +190,10 @@ struct NativeSession::Impl {
     MenuCursor cursor;
     pipeline::Pipeline tools;     // 方案工具的过滤器与翻译器（core/addons），按方案里占位组件的顺序
     std::vector<std::unique_ptr<pipeline::Processor>> tool_procs;
+    ToolSession tool_session;
     Tools tool_host;
+    uint64_t tools_overrides_ver = ~uint64_t{0};
+    uint32_t tools_gen = 0;
     size_t tools_pos = 0;
     std::string input_raw, input_compact;
     std::deque<pipeline::Item> pending;   // 最近使用重排过的前段
@@ -227,6 +256,24 @@ struct NativeSession::Impl {
         return order;
     }
 
+    // 设置应用改了覆盖层（热更新）时，工具按新配置重建表；没变时只是一次限频的检查
+    void refresh_tools() {
+        if (tools.empty() && tool_procs.empty()) return;
+        logic::Shared & sh = logic::shared();
+        const uint64_t ver = sh.overrides.refresh(host->user_dir());
+        if (ver == tools_overrides_ver) return;
+        tools_overrides_ver = ver;
+        tool_session.cfg = std::make_unique<logic::OverlayConfigReader>(host->config(), sh.overrides.snapshot());
+        try {
+            tools.reconfigure(tool_host, ++tools_gen);
+            for (auto & pr : tool_procs) pr->configure(tool_host);
+        } catch (const std::exception &) {
+            // 与 Lua 模式的 guarded 相同：工具初始化失败时不用工具，只用 Rime 的候选
+            tools.clear_tools();
+            tool_procs.clear();
+        }
+    }
+
     void rebuild(const void * id) {
         menu_id = id;
         list.clear();
@@ -244,6 +291,7 @@ struct NativeSession::Impl {
             return;
         }
         exhausted = false;
+        refresh_tools();
         input_raw = host->input();
         input_compact = compact(input_raw);
         tools.begin({input_raw, input_compact, tools.config_gen()}, cursor);
@@ -425,6 +473,7 @@ struct NativeSession::Impl {
             key_rejected(sid, keycode, modifiers);
             return false;
         }
+        refresh_tools();
         if (!tool_procs.empty()) {
             // 方案工具的处理器（原 select_character 等 lua_processor），在 Suzu 的处理器之后、Rime 之前
             sync_rime_highlight();
@@ -563,6 +612,7 @@ std::unique_ptr<NativeSession> NativeSession::create(uintptr_t rime_id) {
     }
     // 方案工具：方案里 suzu_native_slot@filter:/translator:/processor: 占位组件按原顺序换成原生实现
     impl->tool_host.s = impl.get();
+    impl->tool_session.s = impl.get();
     {
         std::string rest;
         for (const auto & n : host.config().get_list("engine/filters")) {
@@ -577,14 +627,7 @@ std::unique_ptr<NativeSession> NativeSession::create(uintptr_t rime_id) {
             if (!starts_with(n, kToolProcessor, rest)) continue;
             if (auto pr = addons::make_processor(rest)) impl->tool_procs.push_back(std::move(pr));
         }
-        try {
-            impl->tools.reconfigure(impl->tool_host, 1);
-            for (auto & pr : impl->tool_procs) pr->configure(impl->tool_host);
-        } catch (const std::exception &) {
-            // 与 Lua 模式的 guarded 相同：工具初始化失败时不用工具，只用 Rime 的候选
-            impl->tools.clear_tools();
-            impl->tool_procs.clear();
-        }
+        impl->refresh_tools();
     }
 
     impl->page_size = host.config().get_int("menu/page_size").value_or(5);

@@ -36,7 +36,7 @@ struct Field {
     bool safe = false;   // 开关类、改了不影响排序准确率：设置应用里放在不加锁的“输入功能”页
 };
 
-// 与 suzu_settings.py 的 FIELDS 一致（顺序、范围、文案）。默认值取 rime-suzu 的 rime_ice.custom.yaml
+// 最初与 suzu_settings.py 的 FIELDS 一致，之后新增的项只在这里（独立客户端的设置应用读这张表）。默认值取 rime-suzu 的 rime_ice.custom.yaml
 // 与 Lua 里的默认值，只在用户目录还没有编译产物时使用
 const Field kFields[] = {
     {"AI 排序", "llm_rerank/unified/top_gate", Type::Float, 0, 10, 0.1, 1.5, "首位门控",
@@ -67,6 +67,8 @@ const Field kFields[] = {
      "光标移到已输入的文字上时，候选窗列出同音替换候选。按数字键替换，按 Esc 收起。", true},
     {"中英混输", "llm_rerank/mixed_ambiguous", Type::Bool, 0, 0, 0, 0, "高歧义英文识别",
      "识别能拼成拼音的英文单词，如 bug、meeting。开启后可能增加输入延迟。", true},
+    {"候选", "emoji_defer_filter/min_position", Type::Int, 0, 20, 1, 5, "emoji 排在几个候选之后",
+     "前几个文字候选之后才放 emoji。默认 5，即第一页不放；0 为不推迟。", true},
 };
 
 const Field * find_field(const std::string & path) {

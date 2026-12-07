@@ -27,6 +27,7 @@ public:
     void add_filter(std::unique_ptr<Filter> f) { filters_.push_back(std::move(f)); }
     void add_translator(std::unique_ptr<Translator> t) { translators_.push_back(std::move(t)); }
     void clear_tools();
+    bool empty() const { return filters_.empty() && translators_.empty(); }
 
     // 配置代数变了才调用各工具的 configure()
     void reconfigure(ToolHost & host, uint32_t gen);
