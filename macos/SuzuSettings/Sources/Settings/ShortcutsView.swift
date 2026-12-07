@@ -4,31 +4,19 @@ import SwiftUI
 
 // MARK: - 快捷键与工具
 
-/// 一个功能：名称、只读按键或可编辑配置键、说明。
+private struct EditableShortcutSpec: Identifiable {
+    let label: String
+    let settingKey: String
+    let defaultRimeKey: String
+    let help: String
+    var id: String { settingKey }
+}
+
 private struct ShortcutItem: Identifiable {
     let label: String
     let keys: [String]
     let help: String
-    let settingKey: String?
-    let defaultRimeKey: String?
-
-    init(label: String, keys: [String], help: String) {
-        self.label = label
-        self.keys = keys
-        self.help = help
-        self.settingKey = nil
-        self.defaultRimeKey = nil
-    }
-
-    init(label: String, settingKey: String, defaultRimeKey: String, help: String) {
-        self.label = label
-        self.keys = []
-        self.help = help
-        self.settingKey = settingKey
-        self.defaultRimeKey = defaultRimeKey
-    }
-
-    var id: String { settingKey ?? label }
+    var id: String { label }
 }
 
 private struct ShortcutGroup: Identifiable {
@@ -38,50 +26,51 @@ private struct ShortcutGroup: Identifiable {
     var id: String { title }
 }
 
-private let shortcutGroups: [ShortcutGroup] = [
+private let editableShortcuts: [EditableShortcutSpec] = [
+    EditableShortcutSpec(
+        label: String(localized: "删词"),
+        settingKey: "key_binder/drop_cand",
+        defaultRimeKey: "Control+d",
+        help: String(localized: "高亮的候选以后不再出现。")
+    ),
+    EditableShortcutSpec(
+        label: String(localized: "隐藏"),
+        settingKey: "key_binder/hide_cand",
+        defaultRimeKey: "Control+x",
+        help: String(localized: "高亮的候选在这个拼音下不再出现，其他拼音照常。")
+    ),
+    EditableShortcutSpec(
+        label: String(localized: "降频"),
+        settingKey: "key_binder/turn_down_cand",
+        defaultRimeKey: "Control+j",
+        help: String(localized: "高亮的候选在这个拼音下排到第 4 位以后。")
+    ),
+    EditableShortcutSpec(
+        label: String(localized: "以词定字（首字）"),
+        settingKey: "key_binder/select_first_character",
+        defaultRimeKey: "bracketleft",
+        help: String(localized: "上屏高亮候选的第一个字。")
+    ),
+    EditableShortcutSpec(
+        label: String(localized: "以词定字（末字）"),
+        settingKey: "key_binder/select_last_character",
+        defaultRimeKey: "bracketright",
+        help: String(localized: "上屏高亮候选的最后一个字。")
+    ),
+]
+
+private let readonlyShortcutGroups: [ShortcutGroup] = [
     ShortcutGroup(title: String(localized: "选词与翻页"), items: [
         ShortcutItem(label: String(localized: "选词"), keys: ["1–9", "0"], help: String(localized: "选当前页对应位置的候选。")),
         ShortcutItem(label: String(localized: "上屏高亮的候选"), keys: ["空格"], help: ""),
         ShortcutItem(label: String(localized: "翻页"), keys: ["-", "=", "Page Up", "Page Down"], help: String(localized: "- 与 Page Up 向前，= 与 Page Down 向后。")),
         ShortcutItem(label: String(localized: "移动高亮"), keys: ["↑", "↓"], help: ""),
-        ShortcutItem(
-            label: String(localized: "以词定字（首字）"),
-            settingKey: "key_binder/select_first_character",
-            defaultRimeKey: "bracketleft",
-            help: String(localized: "上屏高亮候选的第一个字。")
-        ),
-        ShortcutItem(
-            label: String(localized: "以词定字（末字）"),
-            settingKey: "key_binder/select_last_character",
-            defaultRimeKey: "bracketright",
-            help: String(localized: "上屏高亮候选的最后一个字。")
-        ),
         ShortcutItem(label: String(localized: "上屏原始输入"), keys: ["回车"], help: String(localized: "上屏打出的字母，不转换。")),
         ShortcutItem(label: String(localized: "删除一个音节"), keys: ["⌃退格"], help: ""),
         ShortcutItem(label: String(localized: "取消输入"), keys: ["Esc"], help: ""),
-    ]),
-    ShortcutGroup(title: String(localized: "删词与降频"), items: [
-        ShortcutItem(
-            label: String(localized: "删词"),
-            settingKey: "key_binder/drop_cand",
-            defaultRimeKey: "Control+d",
-            help: String(localized: "高亮的候选以后不再出现。")
-        ),
-        ShortcutItem(
-            label: String(localized: "隐藏"),
-            settingKey: "key_binder/hide_cand",
-            defaultRimeKey: "Control+x",
-            help: String(localized: "高亮的候选在这个拼音下不再出现，其他拼音照常。")
-        ),
-        ShortcutItem(
-            label: String(localized: "降频"),
-            settingKey: "key_binder/turn_down_cand",
-            defaultRimeKey: "Control+j",
-            help: String(localized: "高亮的候选在这个拼音下排到第 4 位以后。")
-        ),
         ShortcutItem(label: String(localized: "删除学到的词"), keys: ["⌃Delete"], help: String(localized: "从用户词库删除高亮的候选，或降低它的词频。")),
         ShortcutItem(label: String(localized: "撤销刚学的词"), keys: ["退格"], help: String(localized: "上屏后紧接着按退格，这次上屏不计入用户词库。")),
-    ], footer: String(localized: "点击快捷键即可修改，修改后立即生效。若 ⌃D 在部分应用中被占用，可改为其他组合键。")),
+    ]),
     ShortcutGroup(title: String(localized: "开关"), items: [
         ShortcutItem(label: String(localized: "方案菜单"), keys: ["F4", "⌃`"], help: String(localized: "切换中英、全半角、简繁等。")),
         ShortcutItem(label: String(localized: "AI 排序开关"), keys: ["⌃⇧5"], help: String(localized: "只对当前输入框临时开关。")),
@@ -102,40 +91,105 @@ private let shortcutGroups: [ShortcutGroup] = [
     ]),
 ]
 
+@MainActor
+private final class ShortcutRecorder: ObservableObject {
+    @Published var recordingKey: String?
+    @Published var hintText: String?
+    nonisolated(unsafe) private var monitor: Any?
+
+    func toggle(for key: String, onRecorded: @escaping (String) -> Void) {
+        if recordingKey == key {
+            stop()
+            return
+        }
+        stop()
+        hintText = nil
+        recordingKey = key
+        NSApp.activate(ignoringOtherApps: true)
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if event.keyCode == UInt16(kVK_Escape), flags.isEmpty {
+                self.hintText = nil
+                self.stop()
+                return nil
+            }
+            if flags.contains(.command) {
+                self.hintText = String(localized: "不支持 ⌘ 组合键，请改用 ⌃、⌥ 或 ⇧。")
+                return nil
+            }
+            guard let rimeKey = RimeShortcutFormatter.rimeString(from: event) else {
+                self.hintText = String(localized: "该按键暂不支持，请按其他快捷键。")
+                return nil
+            }
+            self.hintText = nil
+            self.stop()
+            onRecorded(rimeKey)
+            return nil
+        }
+    }
+
+    func stop() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+        recordingKey = nil
+    }
+
+    deinit {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+        }
+    }
+}
+
 struct ShortcutsView: View {
     @ObservedObject var store: SettingsStore
-    @State private var recordingKey: String?
-    @State private var recorderHint: String?
-    @State private var keyMonitor: Any?
+    @StateObject private var recorder = ShortcutRecorder()
 
     var body: some View {
         Form {
-            if let notice = recorderHint ?? store.shortcutErrorText {
+            if let notice = recorder.hintText ?? store.shortcutErrorText {
                 Section {
                     Label(notice, systemImage: "exclamationmark.triangle")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
             }
-            ForEach(shortcutGroups) { group in
+
+            Section {
+                ForEach(editableShortcuts) { item in
+                    let current = store.shortcutValue(for: item.settingKey, fallback: item.defaultRimeKey)
+                    let def = store.shortcutDefault(for: item.settingKey, fallback: item.defaultRimeKey)
+                    EditableShortcutRow(
+                        label: item.label,
+                        help: item.help,
+                        currentRimeKey: current,
+                        defaultRimeKey: def,
+                        isRecording: recorder.recordingKey == item.settingKey,
+                        onToggleRecord: {
+                            store.shortcutErrorText = nil
+                            recorder.toggle(for: item.settingKey) { newKey in
+                                store.saveShortcut(item.settingKey, value: newKey)
+                            }
+                        },
+                        onReset: {
+                            recorder.stop()
+                            store.saveShortcut(item.settingKey, value: def)
+                        }
+                    )
+                }
+            } header: {
+                Text("自定义快捷键")
+            } footer: {
+                Text("点击按钮后按下新的快捷键即可修改，修改后立即生效。")
+            }
+
+            ForEach(readonlyShortcutGroups) { group in
                 Section {
                     ForEach(group.items) { item in
-                        if let settingKey = item.settingKey, let defKey = item.defaultRimeKey {
-                            EditableShortcutRow(
-                                label: item.label,
-                                help: item.help,
-                                currentRimeKey: store.shortcutValue(for: settingKey, fallback: defKey),
-                                defaultRimeKey: store.shortcutDefault(for: settingKey, fallback: defKey),
-                                isRecording: recordingKey == settingKey,
-                                onToggleRecord: { toggleRecording(for: settingKey) },
-                                onReset: {
-                                    stopRecording()
-                                    store.saveShortcut(settingKey, value: store.shortcutDefault(for: settingKey, fallback: defKey))
-                                }
-                            )
-                        } else {
-                            ShortcutRow(item: item)
-                        }
+                        ShortcutRow(item: item)
                     }
                 } header: {
                     Text(group.title)
@@ -146,51 +200,8 @@ struct ShortcutsView: View {
         }
         .formStyle(.grouped)
         .onDisappear {
-            stopRecording()
+            recorder.stop()
         }
-    }
-
-    private func toggleRecording(for key: String) {
-        if recordingKey == key {
-            stopRecording()
-            return
-        }
-        stopRecording()
-        recorderHint = nil
-        store.shortcutErrorText = nil
-        recordingKey = key
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            handleRecordedEvent(event, for: key)
-            return nil
-        }
-    }
-
-    private func stopRecording() {
-        if let monitor = keyMonitor {
-            NSEvent.removeMonitor(monitor)
-            keyMonitor = nil
-        }
-        recordingKey = nil
-    }
-
-    private func handleRecordedEvent(_ event: NSEvent, for settingKey: String) {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if event.keyCode == UInt16(kVK_Escape), flags.isEmpty {
-            recorderHint = nil
-            stopRecording()
-            return
-        }
-        if flags.contains(.command) {
-            recorderHint = String(localized: "不支持 ⌘ 组合键，请改用 ⌃、⌥ 或 ⇧。")
-            return
-        }
-        guard let rimeKey = RimeShortcutFormatter.rimeString(from: event) else {
-            recorderHint = String(localized: "该按键暂不支持，请按其他快捷键。")
-            return
-        }
-        recorderHint = nil
-        stopRecording()
-        store.saveShortcut(settingKey, value: rimeKey)
     }
 }
 
@@ -228,22 +239,25 @@ private struct EditableShortcutRow: View {
         VStack(alignment: .leading, spacing: 3) {
             LabeledContent(label) {
                 HStack(spacing: 6) {
-                    Button(action: onToggleRecord) {
-                        Text(isRecording ? String(localized: "按下快捷键…") : RimeShortcutFormatter.displayString(for: currentRimeKey))
-                            .font(.system(.callout, design: .monospaced))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 2)
-                            .background(
-                                isRecording ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12),
-                                in: RoundedRectangle(cornerRadius: 5)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 5)
-                                    .strokeBorder(isRecording ? Color.accentColor : Color.secondary.opacity(0.3))
-                            )
+                    if isRecording {
+                        Button(action: onToggleRecord) {
+                            Text("按下快捷键…")
+                                .font(.system(.callout, design: .monospaced))
+                                .frame(minWidth: 88)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .help(String(localized: "按 Esc 取消"))
+                    } else {
+                        Button(action: onToggleRecord) {
+                            Text(RimeShortcutFormatter.displayString(for: currentRimeKey))
+                                .font(.system(.callout, design: .monospaced))
+                                .frame(minWidth: 52)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help(String(localized: "点击修改快捷键"))
                     }
-                    .buttonStyle(.plain)
-                    .help(isRecording ? String(localized: "按 Esc 取消") : String(localized: "点击修改快捷键"))
 
                     if currentRimeKey != defaultRimeKey {
                         Button(action: onReset) {
@@ -267,7 +281,7 @@ private struct EditableShortcutRow: View {
     }
 }
 
-/// 一个按键或输入示例，画成键帽样式
+/// 一个按键或输入示例，画成只读键帽样式
 private struct KeyCap: View {
     let text: String
 
