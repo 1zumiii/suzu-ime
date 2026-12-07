@@ -39,9 +39,9 @@ local yielded = {}
 function yield(c) yielded[#yielded + 1] = c end
 
 local function make_iter(list)
+  local i = 0
   return {
     iter = function()
-      local i = 0
       return function()
         i = i + 1
         return list[i]
@@ -212,6 +212,69 @@ elseif tool == "v_filter" then
     end
     yielded = {}
     fn(make_iter(cands), env)
+    print(string.format("CASE\t%d\t%s", tc, hex(inp)))
+    for _, c in ipairs(cands) do
+      print(string.format("CAND\t%s\t%s\t%s\t%s", hex(c.text), hex(c.type), hex(c.comment), hex(c.preedit)))
+    end
+    for _, c in ipairs(yielded) do
+      print(string.format("OUT\t%s\t%s", hex(c.text), hex(c.comment)))
+    end
+    print("END")
+  end
+elseif tool == "pin_cand_filter" then
+  local mod = require("pin_cand_filter")
+  local RULES = {
+    "ta\t他 她 它",
+    "hao\t好 号",
+    "ni hao\t你好 拟好",
+    "da zhuan\t大专",
+    "da z\t打字",
+    "l\t了 > 啦 喽",
+  }
+  local function make_list(arr)
+    return {
+      size = #arr,
+      get_value_at = function(_, i) return { value = arr[i + 1] } end,
+    }
+  end
+  local SEQS = {
+    { "ta", { "ta" } },
+    { "hao", { "hao", "ha" } },
+    { "nihao", { "ni hao", "ni h", "ni" } },
+    { "daz", { "da z", "da" } },
+    { "dazh", { "da zh", "da" } },
+    { "l", { "l" } },
+    { "wu", { "wu" } },
+  }
+  local WORDS = { "他", "她", "它", "塔", "好", "号", "毫", "你好", "拟好", "大专", "打字", "了", "啦 喽", "无", "其他" }
+  print(string.format("META\tpin_cand_filter\t%d\t%d", N, seed))
+  for tc = 1, N do
+    local seq = SEQS[math.random(#SEQS)]
+    local inp = seq[1]
+    local pes = seq[2]
+    local env = {
+      name_space = "*pin_cand_filter",
+      engine = {
+        schema = { config = { get_list = function(_, k) if k == "pin_cand_filter" then return make_list(RULES) end return nil end } },
+        context = { get_preedit = function() return { text = inp } end },
+      },
+    }
+    mod.init(env)
+    local n_cands = math.random(1, #WORDS)
+    local cands = {}
+    local pe_idx = 1
+    local used = {}
+    for i = 1, n_cands do
+      if pe_idx < #pes and i > n_cands / 2 and math.random(4) == 1 then pe_idx = pe_idx + 1 end
+      local pe = pes[pe_idx]
+      local w = WORDS[math.random(#WORDS)]
+      if not used[w] then
+        used[w] = true
+        cands[#cands + 1] = make_cand(w, "phrase", "", pe)
+      end
+    end
+    yielded = {}
+    mod.func(make_iter(cands), env)
     print(string.format("CASE\t%d\t%s", tc, hex(inp)))
     for _, c in ipairs(cands) do
       print(string.format("CAND\t%s\t%s\t%s\t%s", hex(c.text), hex(c.type), hex(c.comment), hex(c.preedit)))

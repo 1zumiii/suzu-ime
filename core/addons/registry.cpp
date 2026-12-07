@@ -3,6 +3,7 @@
 #include "addons/autocap_filter.h"
 #include "addons/cold_word_drop.h"
 #include "addons/corrector.h"
+#include "addons/pin_cand_filter.h"
 #include "addons/v_filter.h"
 #include "pipeline/stage.h"
 
@@ -14,6 +15,7 @@ std::unique_ptr<pipeline::Filter> make_filter(std::string_view name) {
     if (base == "corrector") return make_corrector(ns.empty() ? "corrector" : ns);
     if (base == "autocap_filter") return make_autocap_filter();
     if (base == "v_filter") return make_v_filter();
+    if (base == "pin_cand_filter") return make_pin_cand_filter(ns.empty() ? "pin_cand_filter" : ns);
     return nullptr;
 }
 

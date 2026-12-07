@@ -238,6 +238,71 @@ int run_simple_filter_diff(const std::string & tool_name) {
     return failed == 0 ? 0 : 1;
 }
 
+int run_pin_cand_diff() {
+    std::string line;
+    int total = 0, failed = 0, seed = 0, tc = 0;
+    std::string raw_in;
+    std::vector<t::Item> cands;
+    std::vector<std::pair<std::string, std::string>> expected;
+
+    t::FakeToolHost h;
+    h.s.cfg.lists["pin_cand_filter"] = {
+        "ta\t他 她 它",
+        "hao\t好 号",
+        "ni hao\t你好 拟好",
+        "da zhuan\t大专",
+        "da z\t打字",
+        "l\t了 > 啦 喽",
+    };
+    auto f = suzu::addons::make_filter("pin_cand_filter");
+    f->configure(h);
+
+    auto flush_case = [&]() {
+        if (tc == 0) return;
+        ++total;
+        auto out = t::run_filter(*f, t::Input(raw_in), std::move(cands), 1000);
+        bool ok = (out.size() == expected.size());
+        if (ok) {
+            for (size_t i = 0; i < out.size(); ++i) {
+                if (out[i].cand.text != expected[i].first) {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if (!ok) {
+            ++failed;
+            if (failed <= 5) {
+                std::fprintf(stderr, "DIFF FAIL [pin_cand_filter] seed=%d case=%d (in=%s): got=%zu exp=%zu\n",
+                             seed, tc, raw_in.c_str(), out.size(), expected.size());
+            }
+        }
+    };
+
+    while (std::getline(std::cin, line)) {
+        auto fs = split_tab(line);
+        if (fs.empty()) continue;
+        if (fs[0] == "META" && fs.size() >= 4) seed = std::stoi(fs[3]);
+        else if (fs[0] == "CASE" && fs.size() >= 3) {
+            tc = std::stoi(fs[1]);
+            raw_in = unhex(fs[2]);
+            cands.clear();
+            expected.clear();
+        } else if (fs[0] == "CAND" && fs.size() >= 5) {
+            auto it = t::item(unhex(fs[1]), unhex(fs[2]), unhex(fs[4]));
+            it.cand.comment = unhex(fs[3]);
+            cands.push_back(std::move(it));
+        } else if (fs[0] == "OUT" && fs.size() >= 3) {
+            expected.emplace_back(unhex(fs[1]), unhex(fs[2]));
+        } else if (fs[0] == "END") {
+            flush_case();
+            tc = 0;
+        }
+    }
+    std::printf("[diff] pin_cand_filter: %d cases, %d failed (seed=%d)\n", total, failed, seed);
+    return failed == 0 ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char ** argv) {
@@ -251,6 +316,7 @@ int main(int argc, char ** argv) {
     if (tool == "cold_word_drop") return run_cold_word_drop_diff(scratch);
     if (tool == "corrector") return run_corrector_diff();
     if (tool == "autocap_filter" || tool == "v_filter") return run_simple_filter_diff(tool);
+    if (tool == "pin_cand_filter") return run_pin_cand_diff();
     std::fprintf(stderr, "Unknown tool: %s\n", tool.c_str());
     return 2;
 }

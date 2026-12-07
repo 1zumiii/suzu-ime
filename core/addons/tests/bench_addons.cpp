@@ -140,5 +140,10 @@ int main() {
         f->configure(host);
         bench_filter("v_filter", *f, "va", cands100);
     }
+    if (auto f = suzu::addons::make_filter("pin_cand_filter")) {
+        host.s.cfg.lists["pin_cand_filter"] = {"ni hao ce shi\t你好 测试", "ta\t他 她 它"};
+        f->configure(host);
+        bench_filter("pin_cand_filter", *f, "ni hao ce shi", cands100);
+    }
     return 0;
 }
