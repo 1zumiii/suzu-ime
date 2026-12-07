@@ -213,5 +213,100 @@ int main() {
         tr->configure(host);
         bench_translator("unicode", *tr, "nihao", "U62fc");
     }
+    if (auto tr = suzu::addons::make_translator("lunar")) {
+        host.s.cfg.v["lunar"] = "nl";
+        host.s.reverse["20250120"] = "甲辰-十二月-二十一-星期一-龙-大寒";
+        tr->configure(host);
+        bench_translator("lunar", *tr, "nihao", "N20250120");
+    }
+    if (auto tr = suzu::addons::make_translator("number_translator")) {
+        host.s.cfg.v["recognizer/patterns/number"] = "^R[0-9]+[.]?[0-9]*";
+        tr->configure(host);
+        bench_translator("number_translator", *tr, "nihao", "R123456.78");
+    }
+    if (auto tr = suzu::addons::make_translator("calc_translator")) {
+        host.s.cfg.v["calculator/prefix"] = "cC";
+        tr->configure(host);
+        bench_translator("calc_translator", *tr, "nihao", "cC(12+34)*5/2+sqrt(16)");
+    }
+
+    // 全部 10 个 Filter 串链基准（100 个候选）
+    std::printf("--- Full Filter Chain (10 filters, 100 cands) ---\n");
+    {
+        std::string bdir = "/tmp/suzu_bench_chain";
+        std::filesystem::create_directories(bdir + "/suzu");
+        {
+            std::ofstream ofs(bdir + "/suzu/cold_word_drop.tsv", std::ios::binary | std::ios::trunc);
+            ofs << "drop\t测试2\nhide\t苹果\tnihaoceshi\nreduce\t你好\tnihaoceshi\n";
+        }
+        {
+            std::ofstream ofs(bdir + "/wanxiang-lts-zh-hans.gram");
+            ofs << "x";
+        }
+        host.s.ud = bdir;
+        host.s.cfg.v["menu/page_size"] = "5";
+        host.s.cfg.v["reduce_english_filter/idx"] = "3";
+        host.s.cfg.v["reduce_english_filter/mode"] = "all";
+        host.s.cfg.lists["pin_cand_filter"] = {"ni hao ce shi\t你好 测试"};
+
+        const char * names[] = {
+            "corrector", "autocap_filter", "v_filter", "pin_cand_filter",
+            "cn_en_spacer", "model_badge_filter", "long_word_filter",
+            "reduce_english_filter", "cold_word_drop.filter", "emoji_defer_filter",
+        };
+        std::vector<std::unique_ptr<Filter>> chain;
+        for (const char * nm : names) {
+            auto f = suzu::addons::make_filter(nm);
+            f->configure(host);
+            chain.push_back(std::move(f));
+        }
+
+        struct ChainSink : Sink {
+            std::vector<Filter *> active;
+            size_t idx = 0;
+            size_t out_count = 0;
+            void push(Item && it) override {
+                if (idx < active.size()) {
+                    Filter * f = active[idx++];
+                    f->push(std::move(it), *this);
+                    --idx;
+                } else {
+                    ++out_count;
+                }
+            }
+        };
+
+        std::string raw_in = "ni hao ce shi";
+        std::string compact = "nihaoceshi";
+        InputView iv{raw_in, compact, 1};
+        std::vector<Item> buf;
+        buf.reserve(cands100.size());
+        ChainSink cs;
+        double ns = measure_ns(50, 31, 50, [&]() {
+            buf = cands100;
+            cs.active.clear();
+            for (auto & f : chain) {
+                if (f->active(iv)) {
+                    f->reset(iv);
+                    cs.active.push_back(f.get());
+                }
+            }
+            cs.idx = 0;
+            cs.out_count = 0;
+            for (auto & it : buf) cs.push(std::move(it));
+            for (size_t i = 0; i < cs.active.size(); ++i) {
+                cs.idx = i + 1;
+                cs.active[i]->flush(cs);
+            }
+        });
+        double copy_ns = measure_ns(50, 31, 50, [&]() {
+            buf = cands100;
+            cs.out_count += buf.size();
+        });
+        double net_us = std::max(0.0, ns - copy_ns) / 1000.0;
+        std::printf("  %-26s : %6.2f us (100 cands, active=%zu/10)\n",
+                    "ALL 10 FILTERS CHAIN", net_us, cs.active.size());
+        std::filesystem::remove_all(bdir);
+    }
     return 0;
 }

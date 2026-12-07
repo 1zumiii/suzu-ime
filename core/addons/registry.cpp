@@ -1,6 +1,7 @@
 // 工具注册表：按名字创建。每移植一个工具，在这里加一行。
 #include "addons/addon_util.h"
 #include "addons/autocap_filter.h"
+#include "addons/calc_translator.h"
 #include "addons/cn_en_spacer.h"
 #include "addons/cold_word_drop.h"
 #include "addons/corrector.h"
@@ -8,7 +9,9 @@
 #include "addons/digit_sep_cn.h"
 #include "addons/emoji_defer_filter.h"
 #include "addons/long_word_filter.h"
+#include "addons/lunar_translator.h"
 #include "addons/model_badge_filter.h"
+#include "addons/number_translator.h"
 #include "addons/pin_cand_filter.h"
 #include "addons/reduce_english_filter.h"
 #include "addons/select_character.h"
@@ -37,8 +40,11 @@ std::unique_ptr<pipeline::Filter> make_filter(std::string_view name) {
 std::unique_ptr<pipeline::Translator> make_translator(std::string_view name) {
     auto [base, ns] = split_name_ns(name);
     if (base == "date_translator") return make_date_translator(ns.empty() ? "date_translator" : ns);
+    if (base == "lunar") return make_lunar_translator(ns.empty() ? "lunar" : ns);
     if (base == "uuid") return make_uuid_translator(ns.empty() ? "uuid" : ns);
     if (base == "unicode") return make_unicode_translator();
+    if (base == "number_translator") return make_number_translator();
+    if (base == "calc_translator") return make_calc_translator();
     return nullptr;
 }
 

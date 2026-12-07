@@ -539,6 +539,62 @@ int run_reduce_english_diff() {
     return failed == 0 ? 0 : 1;
 }
 
+int run_number_translator_diff() {
+    std::string line;
+    int total = 0, failed = 0, seed = 0, tc = 0;
+    std::string raw_in;
+    std::vector<std::pair<std::string, std::string>> expected;
+
+    t::FakeToolHost h;
+    h.s.cfg.v["recognizer/patterns/number"] = "^R[0-9]+[.]?[0-9]*";
+    auto tr = suzu::addons::make_translator("number_translator");
+    tr->configure(h);
+
+    auto flush_case = [&]() {
+        if (tc == 0) return;
+        ++total;
+        std::vector<t::Item> out;
+        auto in = t::Input(raw_in);
+        if (tr->accepts(in.view())) tr->translate(in.view(), out);
+        bool ok = (out.size() == expected.size());
+        if (ok) {
+            for (size_t i = 0; i < out.size(); ++i) {
+                if (out[i].cand.text != expected[i].first || out[i].cand.comment != expected[i].second) {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if (!ok) {
+            ++failed;
+            std::fprintf(stderr, "DIFF FAIL [number_translator] case=%d (in=%s)\n", tc, raw_in.c_str());
+            for (size_t i = 0; i < std::max(out.size(), expected.size()); ++i) {
+                std::fprintf(stderr, "  [%zu] got='%s' exp='%s'\n", i,
+                             i < out.size() ? out[i].cand.text.c_str() : "<none>",
+                             i < expected.size() ? expected[i].first.c_str() : "<none>");
+            }
+        }
+    };
+
+    while (std::getline(std::cin, line)) {
+        auto fs = split_tab(line);
+        if (fs.empty()) continue;
+        if (fs[0] == "META" && fs.size() >= 4) seed = std::stoi(fs[3]);
+        else if (fs[0] == "CASE" && fs.size() >= 3) {
+            tc = std::stoi(fs[1]);
+            raw_in = unhex(fs[2]);
+            expected.clear();
+        } else if (fs[0] == "OUT" && fs.size() >= 3) {
+            expected.emplace_back(unhex(fs[1]), unhex(fs[2]));
+        } else if (fs[0] == "END") {
+            flush_case();
+            tc = 0;
+        }
+    }
+    std::printf("[diff] number_translator: %d cases, %d failed (seed=%d)\n", total, failed, seed);
+    return failed == 0 ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char ** argv) {
@@ -557,6 +613,7 @@ int main(int argc, char ** argv) {
     if (tool == "emoji_defer_filter") return run_emoji_defer_diff();
     if (tool == "long_word_filter") return run_long_word_diff();
     if (tool == "reduce_english_filter") return run_reduce_english_diff();
+    if (tool == "number_translator") return run_number_translator_diff();
     std::fprintf(stderr, "Unknown tool: %s\n", tool.c_str());
     return 2;
 }

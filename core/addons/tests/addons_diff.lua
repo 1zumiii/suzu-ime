@@ -460,6 +460,35 @@ elseif tool == "reduce_english_filter" then
     end
     print("END")
   end
+elseif tool == "number_translator" then
+  local fn = require("number_translator")
+  local CASES = {
+    "R0", "R5", "R10", "R12", "R100", "R105", "R1000", "R10000", "R100000",
+    "R123456", "R100000000", "R123456789012", "R1234567890123",
+    "R12.34", "R12.05", "R12.3456", "R100.00", "R100000.5", "R3355.433",
+  }
+  print(string.format("META\tnumber_translator\t%d\t%d", #CASES, seed))
+  for tc, inp in ipairs(CASES) do
+    local env = {
+      engine = {
+        schema = {
+          config = {
+            get_string = function(_, k)
+              if k == "recognizer/patterns/number" then return "^R[0-9]+[.]?[0-9]*" end
+              return nil
+            end,
+          },
+        },
+      },
+    }
+    yielded = {}
+    fn(inp, { start = 0, _end = #inp }, env)
+    print(string.format("CASE\t%d\t%s", tc, hex(inp)))
+    for _, c in ipairs(yielded) do
+      print(string.format("OUT\t%s\t%s", hex(c.text), hex(c.comment)))
+    end
+    print("END")
+  end
 else
   io.stderr:write("Unknown tool: " .. tool .. "\n")
   os.exit(2)
