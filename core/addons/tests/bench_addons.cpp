@@ -123,5 +123,14 @@ int main() {
         bench_filter("cold_word_drop.filter", *f, "ni hao ce shi", cands100);
         std::filesystem::remove_all(bdir);
     }
+    if (auto f = suzu::addons::make_filter("corrector")) {
+        f->configure(host);
+        auto cands = cands100;
+        for (size_t i = 0; i < cands.size(); i += 10) {
+            cands[i].cand.text = "给予";
+            cands[i].cand.comment = "［gei yu］";
+        }
+        bench_filter("corrector", *f, "gei yu", cands);
+    }
     return 0;
 }

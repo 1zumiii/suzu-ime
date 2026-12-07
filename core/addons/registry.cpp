@@ -1,11 +1,15 @@
 // 工具注册表：按名字创建。每移植一个工具，在这里加一行。
+#include "addons/addon_util.h"
 #include "addons/cold_word_drop.h"
+#include "addons/corrector.h"
 #include "pipeline/stage.h"
 
 namespace suzu::addons {
 
 std::unique_ptr<pipeline::Filter> make_filter(std::string_view name) {
-    if (name == "cold_word_drop.filter" || name == "cold_word_drop") return make_cold_word_drop_filter();
+    auto [base, ns] = split_name_ns(name);
+    if (base == "cold_word_drop.filter" || base == "cold_word_drop") return make_cold_word_drop_filter();
+    if (base == "corrector") return make_corrector(ns.empty() ? "corrector" : ns);
     return nullptr;
 }
 

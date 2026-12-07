@@ -119,6 +119,49 @@ if tool == "cold_word_drop" then
     end
     print("END")
   end
+elseif tool == "corrector" then
+  local mod = require("corrector")
+  local SAMPLES = {
+    { "给予", "［gei yu］" }, { "给与", "［gei yu］" }, { "按耐", "［an nai］" },
+    { "按捺", "［an nai］" }, { "馄饨", "［hun dun］" }, { "混沌", "［hun dun］" },
+    { "主角", "［zhu jiao］" }, { "你好", "［ni hao］" }, { "普通", "normal" },
+    { "油麦菜", "［you mai cai］" }, { "给予", "［gei'yu］" }, { "空注", "" },
+    { "空括号", "［］" }, { "披萨", "［pi sa］" }, { "雪佛兰", "［xue fo lan］" },
+  }
+  local STYLES = { "{comment}", "({comment})", "[{comment}]", "固定" }
+  print(string.format("META\tcorrector\t%d\t%d", N, seed))
+  for tc = 1, N do
+    local keep = (math.random(2) == 1)
+    local use_delim = (math.random(2) == 1)
+    local style = STYLES[math.random(#STYLES)]
+    local cfg = {
+      get_bool = function(_, k) if k == "translator/keep_comments" then return keep end return nil end,
+      get_string = function(_, k)
+        if k == "speller/delimiter" then return use_delim and "' " or " '" end
+        if k == "corrector" then return style end
+        return nil
+      end,
+    }
+    local env = { name_space = "*corrector", engine = { schema = { config = cfg } } }
+    mod.init(env)
+    local n_cands = math.random(1, 20)
+    local cands = {}
+    for i = 1, n_cands do
+      local s = SAMPLES[math.random(#SAMPLES)]
+      cands[i] = make_cand(s[1], "phrase", s[2], "pin")
+    end
+    yielded = {}
+    mod.func(make_iter(cands), env)
+    print(string.format("CASE\t%d\t%s\tkeep=%d\tdelim=%s\tstyle=%s",
+      tc, hex("pin"), keep and 1 or 0, hex(use_delim and "' " or " '"), hex(style)))
+    for _, c in ipairs(cands) do
+      print(string.format("CAND\t%s\t%s\t%s\t%s", hex(c.text), hex(c.type), hex(c.comment), hex(c.preedit)))
+    end
+    for _, c in ipairs(yielded) do
+      print(string.format("OUT\t%s\t%s", hex(c.text), hex(c.comment)))
+    end
+    print("END")
+  end
 else
   io.stderr:write("Unknown tool: " .. tool .. "\n")
   os.exit(2)
