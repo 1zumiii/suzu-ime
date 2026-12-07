@@ -18,6 +18,16 @@ inline bool is_ascii_wp(unsigned char c) { return is_ascii_alnum(c) || is_ascii_
 inline bool is_cjk_lead(unsigned char c) { return c >= 228 && c <= 233; }
 inline bool is_utf8_cont(unsigned char c) { return c >= 128 && c <= 191; }
 
+bool is_mixed(const std::string & s) {
+    bool has_cn = false, has_alnum = false;
+    for (unsigned char c : s) {
+        if (is_cjk_lead(c)) has_cn = true;
+        else if (is_ascii_alnum(c)) has_alnum = true;
+        if (has_cn && has_alnum) return true;
+    }
+    return false;
+}
+
 class CnEnSpacerFilter final : public pipeline::Filter {
 public:
     const char * name() const override { return "cn_en_spacer"; }
@@ -26,15 +36,12 @@ public:
 
     void push(pipeline::Item && it, pipeline::Sink & out) override {
         const std::string & s = it.cand.text;
-        bool has_cn = false;
-        bool has_alnum = false;
-        for (size_t i = 0; i < s.size(); ++i) {
-            unsigned char c = static_cast<unsigned char>(s[i]);
-            if (is_cjk_lead(c)) has_cn = true;
-            else if (is_ascii_alnum(c)) has_alnum = true;
-            if (has_cn && has_alnum) break;
-        }
-        if (has_cn && has_alnum) {
+        const bool mixed = is_mixed(s);
+        // 原方案里本过滤器排在 simplifier 之前：中英混排的词先加了空格，emoji 等按整词查表的派生就查不到。
+        // 现在工具排在 Rime 过滤器之后，混排原词派生出的、不再是混排的候选（emoji）照原样去掉；
+        // 简繁这类仍是混排的派生照常加空格
+        if (!mixed && it.origin == pipeline::Origin::Derived && is_mixed(it.genuine)) return;
+        if (mixed) {
             buf_.clear();
             buf_.reserve(s.size() + 8);
             // 线性单次扫描，严格等价于 Lua 两步 gsub:

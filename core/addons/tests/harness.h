@@ -26,6 +26,14 @@ struct FakeToolHost : suzu::pipeline::ToolHost {
     void clear_composition() override { cleared = true; s.in.clear(); }
     void refresh() override { refreshed++; }
     const Item * highlighted() const override { return hl; }
+    std::vector<std::string> tags;
+    std::vector<std::pair<int, int>> sent;
+    bool first_segment_has_tag(std::string_view tag) const override {
+        for (const auto & t : tags)
+            if (t == tag) return true;
+        return false;
+    }
+    void send_key(int keycode, int mask) override { sent.emplace_back(keycode, mask); }
 };
 
 inline Item item(const std::string & text, const std::string & type = "phrase", const std::string & preedit = "",

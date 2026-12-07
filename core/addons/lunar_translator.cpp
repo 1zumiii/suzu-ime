@@ -113,8 +113,7 @@ public:
             return;
         }
 
-        auto info = session_->reverse_lookup("lunar", date);
-        if (!info || info->empty()) info = session_->reverse_lookup("lua/lunar.db", date);
+        auto info = session_->reverse_lookup("lua/lunar.db", date);
         if (!info || info->empty()) {
             push("错误", "未找到对应的农历信息");
             return;

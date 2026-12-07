@@ -7,17 +7,23 @@ TCASE("digit_sep_cn 数字后标点接小写字母恢复中文标点") {
     CHECK(p != nullptr);
     p->configure(h);
 
-    // 未处于 punct_number 状态时忽略
+    // 第一段没有 punct_number 标签时忽略
     CHECK(p->process({'a', 0}, t::Input(",").view(), h) == suzu::pipeline::KeyResult::Noop);
+    CHECK(h.sent.empty());
 
-    // 处于 punct_number 状态且非 ascii_mode：恢复中文逗号并输入字母
-    h.s.opts["punct_number"] = true;
+    // 暂存着半角分隔符：再按一次同一个键，再把字母送进按键流程
+    h.tags.push_back("punct_number");
     CHECK(p->process({'n', 0}, t::Input(",").view(), h) == suzu::pipeline::KeyResult::Accepted);
-    CHECK_EQ(h.commits.size(), 1u);
-    CHECK_EQ(h.commits[0], std::string("，"));
-    CHECK_EQ(h.input_set, std::string("n"));
+    CHECK_EQ(h.sent.size(), 2u);
+    CHECK_EQ(h.sent[0].first, ',');
+    CHECK_EQ(h.sent[1].first, 'n');
+    CHECK(h.commits.empty());
 
-    // 大写字母或带 Ctrl 保持半角不拦截
+    // 大写字母、带 Ctrl、ascii_mode 时保持半角不拦截
+    h.sent.clear();
     CHECK(p->process({'A', 0}, t::Input(".").view(), h) == suzu::pipeline::KeyResult::Noop);
     CHECK(p->process({'a', suzu::addons::kControlMask}, t::Input(":").view(), h) == suzu::pipeline::KeyResult::Noop);
+    h.s.opts["ascii_mode"] = true;
+    CHECK(p->process({'a', 0}, t::Input(":").view(), h) == suzu::pipeline::KeyResult::Noop);
+    CHECK(h.sent.empty());
 }

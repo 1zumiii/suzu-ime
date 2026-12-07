@@ -20,21 +20,19 @@ public:
         if (key.mask & (kControlMask | kAltMask | kSuperMask)) return pipeline::KeyResult::Noop;
         if (key.keycode < 'a' || key.keycode > 'z') return pipeline::KeyResult::Noop;
 
-        std::string_view cn_punct;
-        if (in.input == ",") cn_punct = "，";
-        else if (in.input == ".") cn_punct = "。";
-        else if (in.input == ":") cn_punct = "：";
+        int punct = 0;
+        if (in.input == ",") punct = ',';
+        else if (in.input == ".") punct = '.';
+        else if (in.input == ":") punct = ':';
         else return pipeline::KeyResult::Noop;
 
-        auto & s = host.session();
-        if (s.get_option("ascii_mode")) return pipeline::KeyResult::Noop;
-        // 需宿主标记当前组合首段具有 punct_number 标签（接口需求已提 ime-138）
-        if (!s.get_option("punct_number")) return pipeline::KeyResult::Noop;
+        if (host.session().get_option("ascii_mode")) return pipeline::KeyResult::Noop;
+        // 暂存后 librime 会把组合 Forward 一步，末尾多一个空段，所以看第一段（与 librime 的 is_after_digit_separator 一致）
+        if (!host.first_segment_has_tag("punct_number")) return pipeline::KeyResult::Noop;
 
-        host.commit_text(cn_punct);
-        host.clear_composition();
-        char letter = static_cast<char>(key.keycode);
-        host.set_input(std::string_view(&letter, 1));
+        // 同一个键再按一次：恢复中文映射并确认；再把字母本身送进按键流程，与手动按两次再打拼音相同
+        host.send_key(punct, 0);
+        host.send_key(key.keycode, key.mask);
         return pipeline::KeyResult::Accepted;
     }
 };

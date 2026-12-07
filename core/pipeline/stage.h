@@ -58,6 +58,10 @@ public:
     virtual void refresh() = 0;
     // 当前高亮候选（经过整条流水线之后的最终列表）；没有时返回 nullptr
     virtual const Item * highlighted() const = 0;
+    // 组合第一段是否带某个标签（例如 punctuator 暂存数字后的分隔符时打的 punct_number）
+    virtual bool first_segment_has_tag(std::string_view tag) const { (void)tag; return false; }
+    // 把一个按键送进整条按键流程（Suzu 的处理器、工具处理器、Rime），相当于 Lua 的 engine:process_key
+    virtual void send_key(int keycode, int mask) { (void)keycode; (void)mask; }
 };
 
 // ------------------------------------------------------------------ Filter

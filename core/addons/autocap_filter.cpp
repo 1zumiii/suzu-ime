@@ -108,9 +108,13 @@ public:
                 it.cand.text[0] = to_upper_ascii(it.cand.text[0]);
             }
         }
+        // 与 Lua 的 Candidate(type, 0, #code, text, comment) 相同：新造的候选，没有 preedit 与 quality，Rime 不学这个词
         it.cand.start = 0;
         it.cand.end = code_.size();
         it.cand.src = -1;
+        it.cand.preedit.clear();
+        it.cand.quality = 0;
+        it.cand.shadow = false;
         out.push(std::move(it));
     }
 
