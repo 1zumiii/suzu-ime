@@ -1,6 +1,6 @@
 # Windows（小狼毫）
 
-以下构建、测试与部署流程已在 Windows 11（MSVC 14.44）上验证。
+以下构建、测试与部署流程已在 Windows 11（MSVC 14.44）上验证。推理核心现改用 clang-cl 编译（MSVC 工具集不变），`build_core.bat` 找不到 clang-cl 时报错退出。
 
 ## 构建、测试与部署
 

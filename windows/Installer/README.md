@@ -11,6 +11,13 @@
 
 ## 构建与核对
 
+`-CoreDir` 指向 `input-core` 的真依赖构建目录。推理核心须用 clang-cl 编译（MSVC 编出的模型打分约慢一倍，见 [core/README.md](../../core/README.md#windows小狼毫)）：
+
+```bat
+cmake -G Ninja -S input-core -B tmp/build-core-real-x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DSUZU_INPUT_CORE_WITH_RIME=ON -DSUZU_INPUT_CORE_WITH_AI=ON
+cmake --build tmp/build-core-real-x64
+```
+
 下面的命令不打方案和词库，用于 CI 和集成测试。发布包另加 `-RimeSuzuRepo <rime-suzu 仓库>`：脚本从该仓库导出 `android/trime/rime-suzu.ref` 固定的提交（与安卓相同），核对其中有 Suzu 核心所需的配置项，并把来源写入 `share/rime_config.source`。`-RimeConfigDir` 只用于开发试验，须同时加 `-AllowUnpinnedRimeConfig`。
 
 ```powershell

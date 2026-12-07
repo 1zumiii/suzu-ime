@@ -130,12 +130,14 @@ macos/squirrel/install_llm.sh core/build/rime_llm.so <suzu.gguf> <suzu.vocab.txt
 
 ### Windows（小狼毫）
 
-在“x64 Native Tools Command Prompt for VS 2022”中执行：
+在“x64 Native Tools Command Prompt for VS 2022”中执行（`clang-cl` 需在 PATH 中，来自 LLVM 或 VS 的“C++ Clang tools”组件）：
 
 ```bat
-cmake -G Ninja -S core -B core\build -DCMAKE_BUILD_TYPE=Release
+cmake -G Ninja -S core -B core\build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
 cmake --build core\build --target rime_llm
 ```
+
+Windows 上的推理核心用 clang-cl 编译，仍使用 MSVC 的头文件、运行库与链接器。用 MSVC（cl.exe）编出的 ggml CPU 内核约慢一倍：Ryzen 7 9700X 上 PG100 每题 10 个候选、6 线程打分的 P50 为 7.3 ms，clang-cl 为 3.8 ms，逐题打分首选一致。CMake 检测到 cl.exe 时会给出警告。
 
 产物为 `core\build\rime_llm.dll`。小狼毫不导出 `lua_*`，因此与原项目做法相同，Lua 源码编进 DLL。光标上文读取的代码在 `platform/windows/ctxlink_win.cpp`，移自原项目。Lua 脚本已切换为与 macOS、Android 共用的 `ai_rerank_*` 系列（原项目的 `llm_filter.lua`、`llm_processor.lua` 及 [windows/weasel/rime-llm-rerank-windows.patch](../windows/weasel/rime-llm-rerank-windows.patch) 仅保留作回退）。
 

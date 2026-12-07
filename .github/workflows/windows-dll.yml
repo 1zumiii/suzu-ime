@@ -35,7 +35,11 @@ jobs:
           for /f "usebackq delims=" %%I in (`^""%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.14.44.17.14.x86.x64 -property installationPath^"`) do set "VS_DIR=%%I"
           if not defined VS_DIR exit /b 1
           call "%VS_DIR%\VC\Auxiliary\Build\vcvars64.bat" -vcvars_ver=14.44 || exit /b 1
-          cmake -G Ninja -S core -B core/build -DCMAKE_BUILD_TYPE=Release || exit /b 1
+          rem 推理核心用 clang-cl：MSVC 编出的 ggml CPU 内核约慢一倍（ime-D10）
+          set "PATH=%ProgramFiles%\LLVM\bin;%VS_DIR%\VC\Tools\Llvm\x64\bin;%PATH%"
+          where clang-cl || exit /b 1
+          clang-cl --version || exit /b 1
+          cmake -G Ninja -S core -B core/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl || exit /b 1
           cmake --build core/build --target rime_llm --parallel || exit /b 1
           dumpbin /headers core\build\rime_llm.dll | findstr /C:"8664 machine (x64)" || exit /b 1
           dumpbin /exports core\build\rime_llm.dll | findstr /C:"luaopen_rime_llm" || exit /b 1

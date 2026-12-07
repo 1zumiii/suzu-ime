@@ -19,6 +19,13 @@ if(NOT EXISTS "${SUZU_LUA_DIR}/lua.h")
   message(FATAL_ERROR "找不到 Lua 源码：${SUZU_LUA_DIR}（用 -DSUZU_LUA_DIR=... 指定）")
 endif()
 
+# Windows 发布构建用 clang-cl：MSVC 编出的 ggml CPU 内核约慢一倍（9700X 上 PG100 打分 6 线程 7.3 对 3.8 ms，
+# 打分结果逐题一致；ime-135 / ime-D10）。cl.exe 仍能编，只给出警告
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+  message(WARNING "推理核心用 MSVC（cl.exe）编译时模型打分约慢一倍，发布构建请加 "
+                  "-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl")
+endif()
+
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(GGML_OPENMP OFF CACHE BOOL "" FORCE)      # 用 ggml 自己的线程池；OpenMP 在输入法宿主里不可控
 set(GGML_METAL OFF CACHE BOOL "" FORCE)       # Suzu 用 CPU 更快（旧核心实测）
