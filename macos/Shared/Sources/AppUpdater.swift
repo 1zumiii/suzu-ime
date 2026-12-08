@@ -123,8 +123,12 @@ enum AppUpdater {
     /// 同一新版本的系统通知冷却期：每 3 天最多提醒一次（应用内仍持续显示）
     static let notifyInterval: TimeInterval = 3 * 24 * 3600
 
+    /// 输入法进程换上新版核心后，以新版本为准（Info.plist 是启动时的缓存）。
+    nonisolated(unsafe) static var runningVersionOverride: String?
+
     static var currentVersion: SemanticVersion {
-        let raw = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
+        let raw = runningVersionOverride
+            ?? Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
         return SemanticVersion.parse(raw) ?? SemanticVersion(major: 0, minor: 0, patch: 0)
     }
 

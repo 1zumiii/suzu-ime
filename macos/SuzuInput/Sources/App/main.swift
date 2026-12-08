@@ -19,41 +19,42 @@ if CommandLine.arguments.contains("--sync") {
     exit(0)
 }
 
-guard CoreBridge.handshake().status == SUZU_OK else {
-    fatalError("Suzu Input Core 的 ABI 版本与前端不一致")
-}
-
+let startupLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Suzu", category: "startup")
 let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("Suzu", isDirectory: true)
 do {
     try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
 } catch {
-    Logger(subsystem: Bundle.main.bundleIdentifier ?? "Suzu", category: "startup")
-        .error("Could not create the Suzu user directory: \(error.localizedDescription)")
+    startupLog.error("Could not create the Suzu user directory: \(error.localizedDescription)")
     exit(EXIT_FAILURE)
 }
+SuzuApp.userDataURL = support
 
-
-// C 事件回调由 input-core 的后台 EventQueue 线程触发，必须显式 nonisolated，
-// 否则 Swift 6 会按 main.swift 顶层上下文推断为 @MainActor 并在后台线程触发 SIGTRAP。
-nonisolated private func coreEventTrampoline(
-    _: UnsafeMutableRawPointer?,
-    _ event: SuzuEventType,
-    _: OpaquePointer?,
-    _ detail: UnsafePointer<CChar>?
-) {
-    let detailStr = detail.map { String(cString: $0) }
-    DispatchQueue.main.async {
-        MainActor.assumeIsolated {
-            SuzuApp.handleCoreEvent(event, detail: detailStr)
-        }
+// 核心与方案数据从版本目录运行（见 CoreRuntime），升级时可在进程内换核心。准备失败时直接用应用包里的文件，
+// 这时不能换核心，升级照旧结束进程。
+let runtimeRoot = support.appendingPathComponent("runtime", isDirectory: true)
+var startupLibrary: CoreLibrary?
+var sharedDataDir = Bundle.main.bundleURL.appendingPathComponent("Contents/SharedSupport", isDirectory: true)
+if let info = CoreRuntime.bundleInfo(from: Bundle.main.infoDictionary ?? [:]) {
+    do {
+        let runtime = try CoreRuntime.prepare(bundleURL: Bundle.main.bundleURL, token: info.token, root: runtimeRoot)
+        startupLibrary = try CoreLibrary.load(at: runtime.coreURL)
+        sharedDataDir = runtime.sharedDataURL
+        SuzuApp.runtime = runtime
+        CoreRuntime.cleanup(root: runtimeRoot, keep: [runtime.token])
+    } catch {
+        startupLog.error("Runtime directory unavailable, using the app bundle: \(error.localizedDescription, privacy: .public)")
     }
 }
-
-SuzuApp.userDataURL = support
-let shared = Bundle.main.bundleURL.appendingPathComponent("Contents/SharedSupport", isDirectory: true)
-guard let core = CoreHandle(sharedDataDir: shared.path, userDataDir: support.path, eventCallback: coreEventTrampoline) else {
-    Logger(subsystem: Bundle.main.bundleIdentifier ?? "Suzu", category: "startup").error("Could not initialize Suzu Input Core")
+guard let library = startupLibrary ?? (try? CoreLibrary.bundled()) else {
+    startupLog.error("Could not load Suzu Input Core")
+    exit(EXIT_FAILURE)
+}
+guard library.handshake().status == SUZU_OK else {
+    fatalError("Suzu Input Core 的 ABI 版本与前端不一致")
+}
+guard let core = SuzuApp.makeCore(library: library, sharedDataDir: sharedDataDir) else {
+    startupLog.error("Could not initialize Suzu Input Core")
     exit(EXIT_FAILURE)
 }
 SuzuApp.core = core
@@ -70,6 +71,7 @@ SuzuApp.aiStateChanged()
 AccessibilityStatusReporter.shared.start(userDataDir: support)
 GlyphScanner.startIfNeeded(userDataDir: support)
 UpdateNotifier.shared.start(userDataDir: support)
+CoreSwap.start()
 withExtendedLifetime((server, termination)) {
     NSApplication.shared.run()
 }

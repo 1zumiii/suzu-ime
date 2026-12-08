@@ -32,6 +32,11 @@ set(_shared_res "${CMAKE_CURRENT_SOURCE_DIR}/Shared/Resources")
 set(_input_res "${CMAKE_CURRENT_SOURCE_DIR}/SuzuInput/Resources")
 set(_settings_res "${CMAKE_CURRENT_SOURCE_DIR}/SuzuSettings/Resources")
 
+# 核心版本令牌：Info.plist 的 SuzuCoreToken，也用作 librime 的 install name 后缀与版本目录名。
+# 前端 ABI 号：输入法前端与核心、方案数据之间的约定有不兼容改动时加 1，升级时就不在进程内换核心，改为结束进程。
+string(REPLACE "." "_" SUZU_CORE_TOKEN "${PROJECT_VERSION}")
+set(SUZU_FRONTEND_ABI 1 CACHE STRING "输入法前端 ABI 号")
+
 # 两个应用共用的 Swift 源码
 set(SUZU_SHARED_SOURCES
   Shared/Sources/AppearanceSettings.swift
@@ -42,7 +47,10 @@ set(SUZU_INPUT_SOURCES
   SuzuInput/Sources/App/AccessibilityStatusReporter.swift
   SuzuInput/Sources/App/GlyphScanner.swift
   SuzuInput/Sources/App/UpdateNotifier.swift
+  SuzuInput/Sources/App/CoreSwap.swift
   SuzuInput/Sources/Core/CoreBridge.swift
+  SuzuInput/Sources/Core/CoreRuntime.swift
+  SuzuInput/Sources/Core/SuzuCoreApi.c
   SuzuInput/Sources/Input/RimeKey.swift
   SuzuInput/Sources/Input/InlineComposition.swift
   SuzuInput/Sources/Input/HostContextReader.swift
@@ -86,7 +94,11 @@ target_compile_options(SuzuInput PRIVATE
   "-target" "${_swift_target}"
   "$<$<COMPILE_LANGUAGE:Swift>:-import-objc-header>"
   "$<$<COMPILE_LANGUAGE:Swift>:${_bridging_header}>")
-target_link_libraries(SuzuInput PRIVATE suzu_input_core "-framework InputMethodKit" "-framework AppKit"
+# 输入法进程不在链接时绑定核心，运行时从版本目录 dlopen（见 CoreBridge.swift、CoreSwap.swift）
+set(_core_include "${CMAKE_CURRENT_SOURCE_DIR}/../input-core/include")
+target_include_directories(SuzuInput PRIVATE "${_core_include}" "${CMAKE_CURRENT_SOURCE_DIR}/Shared/Sources")
+add_dependencies(SuzuInput suzu_input_core)
+target_link_libraries(SuzuInput PRIVATE "-framework InputMethodKit" "-framework AppKit"
   "-framework Carbon" "-framework ApplicationServices" "-framework CoreText" "-framework UserNotifications")
 
 # macOS 26 起，图标要用 Icon Composer 格式（Suzu.icon）编译成 Assets.car，
@@ -110,17 +122,15 @@ set(_fw "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Frameworks")
 add_custom_command(TARGET SuzuInput POST_BUILD
   # Ninja's legacy Swift rule writes an unused dependency sidecar in Contents/MacOS.
   COMMAND ${CMAKE_COMMAND} -E rm -f "$<TARGET_FILE:SuzuInput>.d"
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${_fw}"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:suzu_input_core>" "${_fw}/"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SUZU_RIME_LIB_DIR}/librime.1.dylib" "${_fw}/"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SUZU_RIME_LIB_DIR}/rime-plugins/librime-octagram.dylib" "${_fw}/"
+  COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/stage_frameworks.sh"
+    "${_fw}" "$<TARGET_FILE:suzu_input_core>" "${SUZU_RIME_LIB_DIR}" "${SUZU_CORE_TOKEN}"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_icon_out}/Assets.car" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_shared_res}/AppIcon.icns" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/SuzuBrand.icns"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_input_res}/suzu_menu.pdf" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/SuzuMenuBarIcon.pdf"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${_input_res}/en.lproj" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/en.lproj"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${_input_res}/zh-Hans.lproj" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/zh-Hans.lproj"
-  COMMENT "复制 Suzu Input Core、librime 与图标/本地化资源到应用包")
+  COMMENT "复制 Suzu Input Core、带版本令牌的 librime 与图标/本地化资源到应用包")
 
 # 独立按需启动的 SwiftUI 设置 App（打包到 Suzu.app/Contents/Helpers/SuzuSettings.app）
 add_executable(SuzuSettings MACOSX_BUNDLE ${SUZU_SETTINGS_SOURCES} ${SUZU_SHARED_SOURCES})
@@ -201,6 +211,8 @@ if(SUZU_MAC_FRONTEND_TESTS)
   add_executable(SuzuFrontendChecks
     Tests/FrontendChecks.swift
     SuzuInput/Sources/Core/CoreBridge.swift
+    SuzuInput/Sources/Core/CoreRuntime.swift
+    SuzuInput/Sources/Core/SuzuCoreApi.c
     SuzuInput/Sources/Input/RimeKey.swift
     SuzuInput/Sources/Input/InlineComposition.swift
     SuzuInput/Sources/UI/CandidatePanel.swift
@@ -213,9 +225,11 @@ if(SUZU_MAC_FRONTEND_TESTS)
     INSTALL_RPATH "@executable_path/Suzu.app/Contents/Frameworks")
   target_compile_options(SuzuFrontendChecks PRIVATE
     "-target" "${_swift_target}"
-    "-import-objc-header" "${_bridging_header}")
-  target_link_libraries(SuzuFrontendChecks PRIVATE suzu_input_core "-framework AppKit" "-framework Carbon" "-framework CoreText")
-  add_dependencies(SuzuFrontendChecks SuzuInput SuzuHelpers)
+    "$<$<COMPILE_LANGUAGE:Swift>:-import-objc-header>"
+    "$<$<COMPILE_LANGUAGE:Swift>:${_bridging_header}>")
+  target_include_directories(SuzuFrontendChecks PRIVATE "${_core_include}" "${CMAKE_CURRENT_SOURCE_DIR}/Shared/Sources")
+  target_link_libraries(SuzuFrontendChecks PRIVATE "-framework AppKit" "-framework Carbon" "-framework CoreText")
+  add_dependencies(SuzuFrontendChecks SuzuInput SuzuHelpers suzu_input_core)
   add_test(NAME suzu_frontend_checks COMMAND SuzuFrontendChecks "${CMAKE_CURRENT_BINARY_DIR}/frontend-test")
   set_tests_properties(suzu_frontend_checks PROPERTIES TIMEOUT 20)
 

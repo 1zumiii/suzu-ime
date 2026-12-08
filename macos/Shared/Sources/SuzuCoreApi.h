@@ -1,0 +1,43 @@
+// 输入法进程不在链接时绑定输入核心，而是用 dlopen 打开某个版本目录里的核心，通过这张函数表调用。
+// 升级时可以在同一进程里换上新版本的核心（见 CoreSwap.swift）。
+#pragma once
+#include "suzu_core.h"
+
+#define SUZU_API_FN(name) __typeof__(&name) _Nonnull name
+
+typedef struct SuzuCoreApi {
+  SUZU_API_FN(suzu_core_handshake);
+  SUZU_API_FN(suzu_string_free);
+  SUZU_API_FN(suzu_core_create);
+  SUZU_API_FN(suzu_core_destroy);
+  SUZU_API_FN(suzu_core_mark_planned_exit);
+  SUZU_API_FN(suzu_core_deploy);
+  SUZU_API_FN(suzu_core_deploy_state);
+  SUZU_API_FN(suzu_core_sync_user_data);
+  SUZU_API_FN(suzu_core_config_get_json);
+  SUZU_API_FN(suzu_core_schema_list_json);
+  SUZU_API_FN(suzu_core_ai_get_status);
+  SUZU_API_FN(suzu_core_ai_set_enabled);
+  SUZU_API_FN(suzu_core_ai_reset_breaker);
+  SUZU_API_FN(suzu_core_diagnostics_json);
+  SUZU_API_FN(suzu_core_cursor_swap);
+  SUZU_API_FN(suzu_core_cursor_swap_cancel);
+  SUZU_API_FN(suzu_core_reload_settings);
+  SUZU_API_FN(suzu_snapshot_release);
+  SUZU_API_FN(suzu_session_create);
+  SUZU_API_FN(suzu_session_destroy);
+  SUZU_API_FN(suzu_session_activate);
+  SUZU_API_FN(suzu_session_deactivate);
+  SUZU_API_FN(suzu_session_process_key);
+  SUZU_API_FN(suzu_session_command);
+  SUZU_API_FN(suzu_session_snapshot);
+  SUZU_API_FN(suzu_session_set_option);
+  SUZU_API_FN(suzu_session_get_option);
+  SUZU_API_FN(suzu_session_select_schema);
+  SUZU_API_FN(suzu_session_set_host_context);
+} SuzuCoreApi;
+
+/* 打开 path 处的核心动态库并填好函数表。成功时返回的表与库一直有效，不卸载：
+ * dlclose 卸不掉 C++ 库，旧核心只留映射、不再执行。失败时返回 NULL，原因写进 error_buf。 */
+const SuzuCoreApi *_Nullable suzu_core_api_load(const char *_Nonnull path, char *_Nonnull error_buf,
+                                                unsigned long error_len);

@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import MachO
 
 @main
 struct FrontendChecks {
@@ -21,7 +22,8 @@ struct FrontendChecks {
         try termination(shared: shared, user: root.appendingPathComponent("signal"))
         try migration(in: root)
         try updater(in: root)
-        print("Passed: key translation, panel geometry, UTF-16 and host actions, Rime paging and commit, SIGTERM, migration, updater")
+        try coreSwap(shared: shared, in: root)
+        print("Passed: key translation, panel geometry, UTF-16 and host actions, Rime paging and commit, SIGTERM, migration, updater, core swap")
     }
 
     private struct Failure: LocalizedError {
@@ -224,6 +226,114 @@ struct FrontendChecks {
         try Data().write(to: URL(fileURLWithPath: user).appendingPathComponent("ready"), options: .atomic)
         withExtendedLifetime(handler) { _ = DispatchSemaphore(value: 0).wait(timeout: .now() + 10) }
         throw Failure(detail: "SIGTERM was not handled")
+    }
+
+    /// 进程内换核心：版本信息与判断、版本目录克隆、两个令牌的核心先后在同一进程里运行且各用各的 librime。
+    private static func coreSwap(shared: URL, in root: URL) throws {
+        let fm = FileManager.default
+        let app = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+            .appendingPathComponent("Suzu.app")
+        guard let info = CoreRuntime.bundleInfo(at: app) else { throw Failure(detail: "Read SuzuCoreToken from Suzu.app") }
+        try check(info.frontendABI >= 1 && CoreRuntime.isValidToken(info.token), "Bundle carries a token and frontend ABI")
+        try check(fm.fileExists(atPath: app.appendingPathComponent("Contents/Frameworks/librime.\(info.token).dylib").path),
+                  "librime is staged under its versioned name")
+
+        // 判断：只看版本信息
+        let newer = CoreRuntime.BundleInfo(version: "9.9.9", token: info.token + "_n", frontendABI: info.frontendABI)
+        func decide(_ installed: CoreRuntime.BundleInfo, count: Int = 0, pending: Bool = false,
+                    failed: Set<String> = []) -> CoreRuntime.SwapDecision {
+            CoreRuntime.swapDecision(running: info, installed: installed, swapCount: count, swapLimit: 8,
+                                     pending: pending, failedTokens: failed)
+        }
+        try check(decide(info) == .current, "Same token needs nothing")
+        try check(decide(newer) == .swap(newer), "Newer token with the same frontend ABI swaps")
+        if case .restart = decide(CoreRuntime.BundleInfo(version: "9.9.9", token: newer.token,
+                                                         frontendABI: info.frontendABI + 1)) {} else {
+            throw Failure(detail: "Frontend ABI change restarts")
+        }
+        if case .restart = decide(newer, count: 8) {} else { throw Failure(detail: "Swap limit restarts") }
+        if case .restart = decide(newer, pending: true) {} else { throw Failure(detail: "Pending swap restarts") }
+        if case .restart = decide(newer, failed: [newer.token]) {} else { throw Failure(detail: "Failed token restarts") }
+        if case .restart = CoreRuntime.swapDecision(running: nil, installed: newer, swapCount: 0, swapLimit: 8,
+                                                    pending: false, failedTokens: []) {} else {
+            throw Failure(detail: "Running from the bundle restarts")
+        }
+
+        // 版本目录：克隆、重复准备、清理
+        let runtimeRoot = root.appendingPathComponent("runtime", isDirectory: true)
+        let a = try CoreRuntime.prepare(bundleURL: app, token: info.token, root: runtimeRoot)
+        try check(fm.fileExists(atPath: a.coreURL.path)
+                  && fm.fileExists(atPath: a.directory.appendingPathComponent(CoreRuntime.completeMarker).path),
+                  "Clone the bundle into a complete runtime directory")
+        try check(try CoreRuntime.prepare(bundleURL: app, token: info.token, root: runtimeRoot) == a,
+                  "Reuse a complete runtime directory")
+
+        // 版本 B：A 的库改成另一个令牌的 install name（与 stage_frameworks.sh 相同）
+        let bToken = info.token + "_swaptest"
+        let b = CoreRuntime(token: bToken, directory: runtimeRoot.appendingPathComponent(bToken, isDirectory: true))
+        let bFW = b.directory.appendingPathComponent("Frameworks", isDirectory: true)
+        try fm.createDirectory(at: bFW, withIntermediateDirectories: true)
+        let fwA = a.directory.appendingPathComponent("Frameworks")
+        let rimeA = "librime.\(info.token).dylib", octA = "librime-octagram.\(info.token).dylib"
+        let rimeB = "librime.\(bToken).dylib", octB = "librime-octagram.\(bToken).dylib"
+        try fm.copyItem(at: fwA.appendingPathComponent(rimeA), to: bFW.appendingPathComponent(rimeB))
+        try fm.copyItem(at: fwA.appendingPathComponent(octA), to: bFW.appendingPathComponent(octB))
+        try fm.copyItem(at: fwA.appendingPathComponent("libsuzu_input_core.dylib"),
+                        to: bFW.appendingPathComponent("libsuzu_input_core.dylib"))
+        func tool(_ args: [String]) throws {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+            p.arguments = args
+            p.standardError = FileHandle.nullDevice
+            try p.run()
+            p.waitUntilExit()
+            try check(p.terminationStatus == 0, "Run \(args.prefix(2).joined(separator: " "))")
+        }
+        try tool(["install_name_tool", "-id", "@rpath/\(rimeB)", bFW.appendingPathComponent(rimeB).path])
+        try tool(["install_name_tool", "-id", "@rpath/\(octB)", "-change", "@rpath/\(rimeA)", "@rpath/\(rimeB)",
+                  bFW.appendingPathComponent(octB).path])
+        try tool(["install_name_tool", "-change", "@rpath/\(rimeA)", "@rpath/\(rimeB)", "-change", "@rpath/\(octA)",
+                  "@rpath/\(octB)", bFW.appendingPathComponent("libsuzu_input_core.dylib").path])
+        for name in [rimeB, octB, "libsuzu_input_core.dylib"] {
+            try tool(["codesign", "--force", "--sign", "-", bFW.appendingPathComponent(name).path])
+        }
+
+        // 在 A 上打字，再放下全部引用：旧核心随最后一个引用销毁，用户词库的锁随之释放
+        let user = root.appendingPathComponent("swap-user", isDirectory: true)
+        func type(_ lib: CoreLibrary) throws -> String? {
+            guard let core = CoreHandle(library: lib, sharedDataDir: shared.path, userDataDir: user.path),
+                  let session = core.makeSession() else { throw Failure(detail: "Create core from \(lib.url.path)") }
+            let deadline = ProcessInfo.processInfo.systemUptime + 5
+            while core.isDeploying && ProcessInfo.processInfo.systemUptime < deadline { Thread.sleep(forTimeInterval: 0.01) }
+            _ = session.activate(appID: "com.apple.TextEdit", secureInput: false)
+            for code in "nihao".utf8 { _ = session.processKey(keycode: Int32(code), modifiers: 0) }
+            return session.command(SUZU_CMD_SELECT, 0)?.commitText
+        }
+        weak var released: CoreHandle?
+        try autoreleasepool {
+            let libA = try CoreLibrary.load(at: a.coreURL)
+            guard let core = CoreHandle(library: libA, sharedDataDir: shared.path, userDataDir: user.path) else {
+                throw Failure(detail: "Create core A")
+            }
+            released = core
+            _ = core.makeSession()?.activate(appID: "com.apple.TextEdit", secureInput: false)
+        }
+        try check(released == nil, "Old core is destroyed once its sessions and snapshots are gone")
+        try check(try type(try CoreLibrary.load(at: a.coreURL)) == "你好", "Core A types and commits")
+
+        let libB = try CoreLibrary.load(at: b.coreURL)
+        try check(libB.handshake().status == SUZU_OK, "Core B passes the handshake")
+        var loadedFromB = false
+        for i in 0..<_dyld_image_count() {
+            let name = String(cString: _dyld_get_image_name(i))
+            if name.hasSuffix("/\(bToken)/Frameworks/\(rimeB)") { loadedFromB = true }
+        }
+        try check(loadedFromB, "Core B loads its own librime instead of reusing A's")
+        try check(try type(libB) == "你好", "Core B opens the same user data after A released it")
+
+        CoreRuntime.cleanup(root: runtimeRoot, keep: [bToken])
+        try check(!fm.fileExists(atPath: a.directory.path) && fm.fileExists(atPath: b.directory.path),
+                  "Cleanup keeps only the running version")
     }
 
     private static func migration(in root: URL) throws {

@@ -69,13 +69,12 @@ ditto "$SRC_APP" "$STAGED_APP"
 
 echo "[2/5] 由内到外统一签名（模式：${MODE}，身份：${SIGN_ID}）..."
 # Hardened Runtime 要求所有内嵌 dylib 与主 App 使用同一 Team ID
-for dylib in \
-  "$STAGED_APP/Contents/Frameworks/libsuzu_input_core.dylib" \
-  "$STAGED_APP/Contents/Frameworks/librime.1.dylib" \
-  "$STAGED_APP/Contents/Frameworks/librime-octagram.dylib"; do
-  if [[ -f "$dylib" ]]; then
-    codesign "${SIGN_FLAGS[@]}" "$dylib"
-  fi
+# librime 带版本令牌（stage_frameworks.sh），按目录列出全部 dylib
+DYLIBS=()
+while IFS= read -r -d '' dylib; do DYLIBS+=("$dylib"); done \
+  < <(find "$STAGED_APP/Contents/Frameworks" -maxdepth 1 -type f -name '*.dylib' -print0)
+for dylib in "${DYLIBS[@]}"; do
+  codesign "${SIGN_FLAGS[@]}" "$dylib"
 done
 
 if [[ -d "$STAGED_APP/Contents/Helpers/SuzuSettings.app" ]]; then
@@ -91,11 +90,7 @@ team_of() {
   codesign -dv "$1" 2>&1 | awk -F= '/^TeamIdentifier=/{print $2}'
 }
 APP_TEAM="$(team_of "$STAGED_APP")"
-for bin in \
-  "$STAGED_APP/Contents/Frameworks/libsuzu_input_core.dylib" \
-  "$STAGED_APP/Contents/Frameworks/librime.1.dylib" \
-  "$STAGED_APP/Contents/Frameworks/librime-octagram.dylib" \
-  "$STAGED_APP/Contents/Helpers/SuzuSettings.app"; do
+for bin in "${DYLIBS[@]}" "$STAGED_APP/Contents/Helpers/SuzuSettings.app"; do
   BIN_TEAM="$(team_of "$bin")"
   if [[ "$BIN_TEAM" != "$APP_TEAM" ]]; then
     echo "错误：TeamIdentifier 不一致：$bin ($BIN_TEAM) != Suzu.app ($APP_TEAM)" >&2
@@ -104,10 +99,35 @@ for bin in \
 done
 echo "TeamIdentifier 校验通过：$APP_TEAM"
 
-# postinstall 以当前用户身份运行：结束旧进程，系统在下次用到输入法时拉起新版本
+# postinstall 以当前用户身份运行。支持进程内换核心的输入法进程（suzu_runtime.txt 里 swap=1）先请它换上新核心，
+# 它答应（accepted）或已是新版（current）就不结束进程，宿主的输入连接不断；其余情况照旧结束进程，系统按需拉起新版。
 cat > "$OUT_DIR/scripts/postinstall" <<'POSTINSTALL'
 #!/usr/bin/env bash
-/usr/bin/killall Suzu 2>/dev/null || true
+SUPPORT="$HOME/Library/Application Support/Suzu"
+STATE="$SUPPORT/suzu_runtime.txt"
+REPLY="$SUPPORT/suzu_swap_reply.txt"
+
+for pid in $(/usr/bin/pgrep -U "$(/usr/bin/id -u)" -x Suzu); do
+  keep=0
+  if /usr/bin/grep -qx "pid=$pid" "$STATE" 2>/dev/null && /usr/bin/grep -qx "swap=1" "$STATE" 2>/dev/null; then
+    /bin/rm -f "$REPLY"
+    if /bin/kill -USR1 "$pid" 2>/dev/null; then
+      for _ in $(/usr/bin/seq 1 100); do
+        if [[ -f "$REPLY" ]]; then
+          read -r reply_pid answer < "$REPLY" || true
+          if [[ "$reply_pid" == "$pid" ]]; then
+            [[ "$answer" == "accepted" || "$answer" == "current" ]] && keep=1
+            break
+          fi
+        fi
+        /bin/sleep 0.1
+      done
+    fi
+  fi
+  if [[ "$keep" != "1" ]]; then
+    /bin/kill -TERM "$pid" 2>/dev/null || true
+  fi
+done
 /usr/bin/killall SuzuSettings 2>/dev/null || true
 exit 0
 POSTINSTALL

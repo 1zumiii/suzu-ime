@@ -40,6 +40,17 @@ macos/scripts/install_dev.sh              # 签名后装到 ~/Library/Input Meth
 
 用户数据保存在 `~/Library/Application Support/Suzu`，包括用户词库、输入习惯、模型和语法模型，与鼠须管的 `~/Library/Rime` 相互独立。
 
+## 升级
+
+升级时输入法进程不退出，在进程内换上新版输入核心，已打开的应用不用重开。
+
+- 输入法从 `~/Library/Application Support/Suzu/runtime/<版本>/` 加载核心和内置方案。这个目录是应用包的 APFS 克隆，安装器改应用包时不影响正在运行的版本。
+- 安装包的 postinstall 通知正在运行的进程换核心。进程在没有组字时换上新核心。新核心启动失败时，退回旧版本。
+- librime 的文件名带版本号（`scripts/stage_frameworks.sh`），新旧两版核心在同一进程里各自加载自己的 librime。
+- 以下情况改为结束进程，系统在下次使用时启动新版：
+  - 输入法前端与核心或方案数据的约定有不兼容的改动。这时把 `CMakeLists.txt` 里的 `SUZU_FRONTEND_ABI` 加 1。
+  - 同一进程已换过 8 次核心。旧核心的库无法卸载，换的次数有上限。
+
 ## 设置
 
 | 页面 | 功能 |

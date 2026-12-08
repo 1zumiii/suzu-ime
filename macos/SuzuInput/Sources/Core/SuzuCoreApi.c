@@ -1,0 +1,59 @@
+#include "SuzuCoreApi.h"
+
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+const SuzuCoreApi *suzu_core_api_load(const char *path, char *error_buf, unsigned long error_len) {
+  void *lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+  if (!lib) {
+    snprintf(error_buf, error_len, "%s", dlerror());
+    return NULL;
+  }
+  SuzuCoreApi *api = calloc(1, sizeof *api);
+  if (!api) {
+    snprintf(error_buf, error_len, "out of memory");
+    return NULL;
+  }
+#define SUZU_LOAD(name)                                                       \
+  do {                                                                        \
+    void *sym = dlsym(lib, #name);                                            \
+    if (!sym) {                                                               \
+      snprintf(error_buf, error_len, "missing symbol %s", #name);           \
+      free(api);                                                              \
+      return NULL;                                                            \
+    }                                                                         \
+    *(void **)&api->name = sym;                                               \
+  } while (0)
+  SUZU_LOAD(suzu_core_handshake);
+  SUZU_LOAD(suzu_string_free);
+  SUZU_LOAD(suzu_core_create);
+  SUZU_LOAD(suzu_core_destroy);
+  SUZU_LOAD(suzu_core_mark_planned_exit);
+  SUZU_LOAD(suzu_core_deploy);
+  SUZU_LOAD(suzu_core_deploy_state);
+  SUZU_LOAD(suzu_core_sync_user_data);
+  SUZU_LOAD(suzu_core_config_get_json);
+  SUZU_LOAD(suzu_core_schema_list_json);
+  SUZU_LOAD(suzu_core_ai_get_status);
+  SUZU_LOAD(suzu_core_ai_set_enabled);
+  SUZU_LOAD(suzu_core_ai_reset_breaker);
+  SUZU_LOAD(suzu_core_diagnostics_json);
+  SUZU_LOAD(suzu_core_cursor_swap);
+  SUZU_LOAD(suzu_core_cursor_swap_cancel);
+  SUZU_LOAD(suzu_core_reload_settings);
+  SUZU_LOAD(suzu_snapshot_release);
+  SUZU_LOAD(suzu_session_create);
+  SUZU_LOAD(suzu_session_destroy);
+  SUZU_LOAD(suzu_session_activate);
+  SUZU_LOAD(suzu_session_deactivate);
+  SUZU_LOAD(suzu_session_process_key);
+  SUZU_LOAD(suzu_session_command);
+  SUZU_LOAD(suzu_session_snapshot);
+  SUZU_LOAD(suzu_session_set_option);
+  SUZU_LOAD(suzu_session_get_option);
+  SUZU_LOAD(suzu_session_select_schema);
+  SUZU_LOAD(suzu_session_set_host_context);
+#undef SUZU_LOAD
+  return api;
+}

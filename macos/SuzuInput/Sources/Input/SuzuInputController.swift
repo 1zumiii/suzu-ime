@@ -72,7 +72,8 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
 
     private func handleEvent(_ event: NSEvent, in client: IMKTextInput) -> Bool {
         guard !applying else { return false }
-        if SuzuApp.active !== self { start(client) }
+        // 换核心期间被激活的控制器没拿到会话，换完后的第一个键补上
+        if SuzuApp.active !== self || session == nil { start(client) }
         host = client
         guard !updatePrivacy(), let session else { return false }
         // 光标换词的候选正列着：数字键替换，Esc 收起，其他键收起后照常处理
@@ -360,6 +361,18 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         keys = RimeKeyTranslator()
     }
 
+    var isComposing: Bool { snapshot?.composing == true }
+
+    /// 换核心前调用：上屏当前组字，放下会话、快照和后台读上文，下次激活时向新核心要会话。
+    func releaseCore() {
+        finish(commit: true)
+        stopReader()
+        swapper.cancel()
+        session = nil
+        snapshot = nil
+        candidates = nil
+    }
+
     fileprivate func showBusyNotice() {
         showNotice(Self.busyMessage, duration: 1.6)
     }
@@ -387,7 +400,10 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         host = client
         appID = client.bundleIdentifier()
         secure = IsSecureEventInputEnabled()
-        session = session ?? SuzuApp.core?.makeSession()
+        if session == nil {
+            session = SuzuApp.core?.makeSession()
+            if session != nil { CoreSwap.register(self) }
+        }
         if let initial = session?.activate(appID: appID, secureInput: secure), !secure { apply(initial, to: client) }
         if !secure { startReader() }
     }
@@ -606,10 +622,30 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
     }
 }
 
+// C 事件回调由 input-core 的后台 EventQueue 线程触发，必须显式 nonisolated，
+// 否则 Swift 6 会推断为 @MainActor 并在后台线程触发 SIGTRAP。
+nonisolated private func coreEventTrampoline(
+    _: UnsafeMutableRawPointer?,
+    _ event: SuzuEventType,
+    _: OpaquePointer?,
+    _ detail: UnsafePointer<CChar>?
+) {
+    let detailStr = detail.map { String(cString: $0) }
+    DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+            SuzuApp.handleCoreEvent(event, detail: detailStr)
+        }
+    }
+}
+
 @MainActor
 enum SuzuApp {
     static var core: CoreHandle?
     static var userDataURL: URL?
+    /// 核心运行所在的版本目录；为 nil 时直接用应用包里的文件，不能在进程内换核心。
+    static var runtime: CoreRuntime?
+    /// 当前核心的版本。换核心后与前端（Info.plist）的版本不同。
+    static var runningVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
     static weak var active: SuzuInputController?
     static let panel = CandidatePanel()
     private static var cursorSwapSetting: Bool?
@@ -648,6 +684,19 @@ enum SuzuApp {
         guard let state = core?.aiStatus()?.state, state != lastAIState else { return }
         lastAIState = state
         if state == Int32(SUZU_AI_BUSY.rawValue) { active?.showBusyNotice() }
+    }
+
+    static func makeCore(library: CoreLibrary, sharedDataDir: URL) -> CoreHandle? {
+        guard let user = userDataURL else { return nil }
+        return CoreHandle(library: library, sharedDataDir: sharedDataDir.path, userDataDir: user.path,
+                          eventCallback: coreEventTrampoline)
+    }
+
+    /// 换上新核心后，丢掉按旧核心缓存的设置与状态。
+    static func coreChanged() {
+        cursorSwapSetting = nil
+        lastAIState = nil
+        aiStateChanged()
     }
 
     static func reloadSettings() {

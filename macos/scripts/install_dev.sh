@@ -55,12 +55,9 @@ sign_target() {
 }
 
 # 先签嵌套动态库与辅助设置 App，最后签主应用包
-for dylib in \
-  "$STAGE_APP/Contents/Frameworks/libsuzu_input_core.dylib" \
-  "$STAGE_APP/Contents/Frameworks/librime.1.dylib" \
-  "$STAGE_APP/Contents/Frameworks/librime-octagram.dylib"; do
+while IFS= read -r -d '' dylib; do
   sign_target "$dylib"
-done
+done < <(find "$STAGE_APP/Contents/Frameworks" -maxdepth 1 -type f -name '*.dylib' -print0)
 sign_target "$STAGE_APP/Contents/Helpers/SuzuSettings.app"
 sign_target "$STAGE_APP"
 

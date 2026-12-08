@@ -30,6 +30,10 @@
 	<true/>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>SuzuCoreToken</key>
+	<string>${SUZU_CORE_TOKEN}</string>
+	<key>SuzuFrontendABI</key>
+	<integer>${SUZU_FRONTEND_ABI}</integer>
 	<key>InputMethodConnectionName</key>
 	<string>${MACOSX_BUNDLE_GUI_IDENTIFIER}_Connection</string>
 	<key>InputMethodServerControllerClass</key>

@@ -1,18 +1,68 @@
 // Suzu Input Core 的 Swift 薄封装。只做 C 句柄与 Swift 类型之间的转换，不含输入逻辑。
+// 核心通过 CoreLibrary 的函数表调用（dlopen 打开），不在链接时绑定，升级时可在进程内换成新版本。
 import Foundation
 
-enum CoreBridge {
-    /// 握手：确认核心的 ABI 主版本与前端一致。
-    static func handshake() -> (status: SuzuStatus, info: SuzuBuildInfo) {
-        var info = SuzuBuildInfo()
-        info.struct_size = UInt32(MemoryLayout<SuzuBuildInfo>.size)
-        let status = suzu_core_handshake(UInt32(SUZU_CORE_ABI_VERSION), &info)
-        return (status, info)
+/// 打开的一份核心动态库。不卸载：旧版本换下后只留映射。
+final class CoreLibrary: @unchecked Sendable {
+    let url: URL
+    let api: UnsafePointer<SuzuCoreApi>
+
+    struct LoadError: LocalizedError {
+        let detail: String
+        var errorDescription: String? { detail }
     }
 
+    private init(url: URL, api: UnsafePointer<SuzuCoreApi>) {
+        self.url = url
+        self.api = api
+    }
+
+    static func load(at url: URL) throws -> CoreLibrary {
+        var buffer = [CChar](repeating: 0, count: 512)
+        guard let api = suzu_core_api_load(url.path, &buffer, UInt(buffer.count)) else {
+            throw LoadError(detail: String(cString: buffer))
+        }
+        return CoreLibrary(url: url, api: api)
+    }
+
+    /// 应用包里自带的核心：输入法进程是 Contents/Frameworks，测试程序是同目录下 Suzu.app 里的那份。
+    static var bundledURL: URL {
+        let inBundle = Bundle.main.bundleURL.appendingPathComponent("Contents/Frameworks/libsuzu_input_core.dylib")
+        if FileManager.default.fileExists(atPath: inBundle.path) { return inBundle }
+        return URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+            .appendingPathComponent("Suzu.app/Contents/Frameworks/libsuzu_input_core.dylib")
+    }
+
+    nonisolated(unsafe) private static var bundledCache: CoreLibrary?
+    private static let bundledLock = NSLock()
+
+    static func bundled() throws -> CoreLibrary {
+        try bundledLock.withLock {
+            if let bundledCache { return bundledCache }
+            let lib = try load(at: bundledURL)
+            bundledCache = lib
+            return lib
+        }
+    }
+
+    /// 握手：确认核心的 ABI 主版本与前端一致。
+    func handshake() -> (status: SuzuStatus, info: SuzuBuildInfo) {
+        var info = SuzuBuildInfo()
+        info.struct_size = UInt32(MemoryLayout<SuzuBuildInfo>.size)
+        let status = api.pointee.suzu_core_handshake(UInt32(SUZU_CORE_ABI_VERSION), &info)
+        return (status, info)
+    }
+}
+
+enum CoreBridge {
     /// `Suzu --handshake`：不注册输入法，只走一遍握手、创建核心与会话、按键和释放快照。
     static func runHandshakeCheck() -> Bool {
-        let (status, info) = handshake()
+        let lib: CoreLibrary
+        do { lib = try CoreLibrary.bundled() } catch {
+            print("加载核心失败：\(error.localizedDescription)")
+            return false
+        }
+        let (status, info) = lib.handshake()
         guard status == SUZU_OK else {
             print("握手失败：status \(status.rawValue)")
             return false
@@ -22,7 +72,7 @@ enum CoreBridge {
             + "ABI \(info.abi_version)，librime \(rimeVersion)，rime+lua \(info.has_rime)，ai \(info.has_ai)")
 
         let dir = FileManager.default.temporaryDirectory.path
-        guard let core = CoreHandle(sharedDataDir: dir, userDataDir: dir) else {
+        guard let core = CoreHandle(library: lib, sharedDataDir: dir, userDataDir: dir) else {
             print("创建核心失败")
             return false
         }
@@ -40,12 +90,17 @@ enum CoreBridge {
     }
 }
 
-/// 核心实例。一个进程一个。suzu_core.h 约定 SuzuCore 的函数可在任意线程调用，所以可以跨线程传递。
+/// 核心实例。suzu_core.h 约定 SuzuCore 的函数可在任意线程调用，所以可以跨线程传递。
+/// 会话和快照都持有它，最后一个引用放下时才销毁核心；换核心时据此等旧核心彻底收尾。
 final class CoreHandle: @unchecked Sendable {
     let raw: OpaquePointer
+    let library: CoreLibrary
+    fileprivate var api: UnsafePointer<SuzuCoreApi> { library.api }
 
-    init?(sharedDataDir: String, userDataDir: String, eventCallback: SuzuEventCallback? = nil) {
+    init?(library: CoreLibrary, sharedDataDir: String, userDataDir: String, eventCallback: SuzuEventCallback? = nil) {
+        self.library = library
         var out: OpaquePointer?
+        let create = library.api.pointee.suzu_core_create
         let status = sharedDataDir.withCString { shared in
             userDataDir.withCString { user in
                 "rime.suzu".withCString { appName in
@@ -55,7 +110,7 @@ final class CoreHandle: @unchecked Sendable {
                     config.user_data_dir = user
                     config.app_name = appName
                     config.event_callback = eventCallback
-                    return suzu_core_create(&config, &out)
+                    return create(&config, &out)
                 }
             }
         }
@@ -63,46 +118,56 @@ final class CoreHandle: @unchecked Sendable {
         raw = out
     }
 
-    deinit { suzu_core_destroy(raw) }
+    /// 用应用包自带的核心（测试与 --handshake 用）。
+    convenience init?(sharedDataDir: String, userDataDir: String, eventCallback: SuzuEventCallback? = nil) {
+        guard let lib = try? CoreLibrary.bundled() else { return nil }
+        self.init(library: lib, sharedDataDir: sharedDataDir, userDataDir: userDataDir, eventCallback: eventCallback)
+    }
+
+    deinit {
+        CoreHandle.clearSignalTarget(raw)
+        api.pointee.suzu_core_destroy(raw)
+    }
 
     func makeSession() -> SessionHandle? { SessionHandle(core: self) }
-    var isDeploying: Bool { suzu_core_deploy_state(raw) == SUZU_DEPLOY_RUNNING }
+    var isDeploying: Bool { api.pointee.suzu_core_deploy_state(raw) == SUZU_DEPLOY_RUNNING }
 
     @discardableResult
     func deploy(fullCheck: Bool = true) -> SuzuStatus {
-        suzu_core_deploy(raw, fullCheck)
+        api.pointee.suzu_core_deploy(raw, fullCheck)
     }
 
     @discardableResult
     func syncUserData() -> SuzuStatus {
-        suzu_core_sync_user_data(raw)
+        api.pointee.suzu_core_sync_user_data(raw)
     }
 
     func aiStatus() -> SuzuAiStatus? {
         var status = SuzuAiStatus()
         status.struct_size = UInt32(MemoryLayout<SuzuAiStatus>.size)
-        return suzu_core_ai_get_status(raw, &status) == SUZU_OK ? status : nil
+        return api.pointee.suzu_core_ai_get_status(raw, &status) == SUZU_OK ? status : nil
     }
 
     @discardableResult
     func setAIEnabled(_ enabled: Bool) -> SuzuStatus {
-        suzu_core_ai_set_enabled(raw, enabled)
+        api.pointee.suzu_core_ai_set_enabled(raw, enabled)
     }
 
-    func resetAI() { _ = suzu_core_ai_reset_breaker(raw) }
+    func resetAI() { _ = api.pointee.suzu_core_ai_reset_breaker(raw) }
+
+    private func takeString(_ call: (UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) -> SuzuStatus) -> String? {
+        var ptr: UnsafeMutablePointer<CChar>?
+        guard call(&ptr) == SUZU_OK, let ptr else { return nil }
+        defer { api.pointee.suzu_string_free(ptr) }
+        return String(cString: ptr)
+    }
 
     func schemaListJSON() -> String? {
-        var ptr: UnsafeMutablePointer<CChar>?
-        guard suzu_core_schema_list_json(raw, &ptr) == SUZU_OK, let ptr else { return nil }
-        defer { suzu_string_free(ptr) }
-        return String(cString: ptr)
+        takeString { api.pointee.suzu_core_schema_list_json(raw, $0) }
     }
 
     func diagnosticsJSON() -> String? {
-        var ptr: UnsafeMutablePointer<CChar>?
-        guard suzu_core_diagnostics_json(raw, &ptr) == SUZU_OK, let ptr else { return nil }
-        defer { suzu_string_free(ptr) }
-        return String(cString: ptr)
+        takeString { api.pointee.suzu_core_diagnostics_json(raw, $0) }
     }
 
     /// 光标换词的一个候选：start、end 是替换范围（相对传入文字的 Unicode 码位数），margin 为 nil 表示打不了分
@@ -115,43 +180,74 @@ final class CoreHandle: @unchecked Sendable {
 
     /// 光标换词（可在任意线程调用，耗时可达数百毫秒）。被新的请求或 cancelCursorSwap 取代时返回 nil
     func cursorSwap(text: String, cursor: Int) -> [SwapOption]? {
-        var ptr: UnsafeMutablePointer<CChar>?
-        let status = text.withCString { suzu_core_cursor_swap(raw, $0, Int32(cursor), &ptr) }
-        guard status == SUZU_OK, let ptr else { return nil }
-        defer { suzu_string_free(ptr) }
-        return String(cString: ptr).split(separator: "\n").compactMap { line in
+        let lines = text.withCString { cText in
+            takeString { api.pointee.suzu_core_cursor_swap(raw, cText, Int32(cursor), $0) }
+        }
+        guard let lines else { return nil }
+        return lines.split(separator: "\n").compactMap { line in
             let f = line.split(separator: "\t", maxSplits: 3, omittingEmptySubsequences: false)
             guard f.count == 4, let s = Int(f[0]), let e = Int(f[1]), !f[3].isEmpty else { return nil }
             return SwapOption(text: String(f[3]), start: s, end: e, margin: Double(f[2]))
         }
     }
 
-    func cancelCursorSwap() { suzu_core_cursor_swap_cancel(raw) }
+    func cancelCursorSwap() { api.pointee.suzu_core_cursor_swap_cancel(raw) }
 
-    func reloadSettings() { _ = suzu_core_reload_settings(raw) }
+    func reloadSettings() { _ = api.pointee.suzu_core_reload_settings(raw) }
 
     /// 方案配置里的布尔项；读不到时返回 nil
     func schemaBool(_ key: String) -> Bool? {
-        var ptr: UnsafeMutablePointer<CChar>?
-        let status = key.withCString { suzu_core_config_get_json(raw, "rime_ice.schema", $0, &ptr) }
-        guard status == SUZU_OK, let ptr else { return nil }
-        defer { suzu_string_free(ptr) }
-        switch String(cString: ptr).trimmingCharacters(in: .whitespacesAndNewlines) {
+        let text = key.withCString { cKey in
+            takeString { api.pointee.suzu_core_config_get_json(raw, "rime_ice.schema", cKey, $0) }
+        }
+        switch text?.trimmingCharacters(in: .whitespacesAndNewlines) {
         case "true", "1": return true
         case "false", "0": return false
         default: return nil
         }
     }
 
-    func handleSIGTERM() -> any DispatchSourceSignal {
-        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global(qos: .userInitiated))
-        signal(SIGTERM, SIG_IGN)
-        source.setEventHandler { [self] in
-            suzu_core_mark_planned_exit(raw)
-            _exit(EXIT_SUCCESS)
+    // MARK: SIGTERM
+
+    /// SIGTERM 处理函数要标记“计划内退出”的核心。换核心时先清掉再销毁旧核心，建好新核心后再设上。
+    private struct SignalTarget {
+        var raw: OpaquePointer?
+        var api: UnsafePointer<SuzuCoreApi>?
+    }
+    nonisolated(unsafe) private static var signalTarget = SignalTarget()
+    private static let signalLock = NSLock()
+    nonisolated(unsafe) private static var signalSource: (any DispatchSourceSignal)?
+
+    /// 把本核心设为 SIGTERM 时要标记的核心。
+    func becomeSignalTarget() {
+        CoreHandle.signalLock.withLock {
+            CoreHandle.signalTarget = SignalTarget(raw: raw, api: api)
         }
-        source.activate()
-        return source
+    }
+
+    private static func clearSignalTarget(_ raw: OpaquePointer) {
+        signalLock.withLock {
+            if signalTarget.raw == raw { signalTarget = SignalTarget() }
+        }
+    }
+
+    /// 安装 SIGTERM 处理（进程内只装一次），并把本核心设为要标记的核心。
+    @discardableResult
+    func handleSIGTERM() -> any DispatchSourceSignal {
+        becomeSignalTarget()
+        return CoreHandle.signalLock.withLock {
+            if let source = CoreHandle.signalSource { return source }
+            let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global(qos: .userInitiated))
+            signal(SIGTERM, SIG_IGN)
+            source.setEventHandler {
+                let target = CoreHandle.signalLock.withLock { CoreHandle.signalTarget }
+                if let raw = target.raw, let api = target.api { api.pointee.suzu_core_mark_planned_exit(raw) }
+                _exit(EXIT_SUCCESS)
+            }
+            source.activate()
+            CoreHandle.signalSource = source
+            return source
+        }
     }
 }
 
@@ -159,16 +255,17 @@ final class CoreHandle: @unchecked Sendable {
 /// 后台持有本对象期间，C 会话和核心都保持有效。
 final class SessionHandle: @unchecked Sendable {
     private let raw: OpaquePointer
-    private let core: CoreHandle
+    let core: CoreHandle
+    private var api: UnsafePointer<SuzuCoreApi> { core.api }
 
     fileprivate init?(core: CoreHandle) {
         var out: OpaquePointer?
-        guard suzu_session_create(core.raw, &out) == SUZU_OK, let out else { return nil }
+        guard core.api.pointee.suzu_session_create(core.raw, &out) == SUZU_OK, let out else { return nil }
         raw = out
         self.core = core
     }
 
-    deinit { suzu_session_destroy(raw) }
+    deinit { api.pointee.suzu_session_destroy(raw) }
 
     func activate(appID: String?, secureInput: Bool) -> Snapshot? {
         var host = SuzuHostInfo()
@@ -176,39 +273,39 @@ final class SessionHandle: @unchecked Sendable {
         host.secure_input = secureInput
         return withOptionalCString(appID) { app in
             host.app_id = app
-            return take { suzu_session_activate(raw, &host, $0) }
+            return take { api.pointee.suzu_session_activate(raw, &host, $0) }
         }
     }
 
-    func deactivate() -> Snapshot? { take { suzu_session_deactivate(raw, $0) } }
+    func deactivate() -> Snapshot? { take { api.pointee.suzu_session_deactivate(raw, $0) } }
 
     func processKey(keycode: Int32, modifiers: Int32) -> Snapshot? {
-        take { suzu_session_process_key(raw, keycode, modifiers, $0) }
+        take { api.pointee.suzu_session_process_key(raw, keycode, modifiers, $0) }
     }
 
     func command(_ command: SuzuCommand, _ argument: Int32 = 0) -> Snapshot? {
-        take { suzu_session_command(raw, Int32(command.rawValue), argument, $0) }
+        take { api.pointee.suzu_session_command(raw, Int32(command.rawValue), argument, $0) }
     }
 
     func snapshot() -> Snapshot? {
-        take { suzu_session_snapshot(raw, $0) }
+        take { api.pointee.suzu_session_snapshot(raw, $0) }
     }
 
     func getOption(_ name: String) -> Bool? {
         var value = false
-        let status = name.withCString { suzu_session_get_option(raw, $0, &value) }
+        let status = name.withCString { api.pointee.suzu_session_get_option(raw, $0, &value) }
         return status == SUZU_OK ? value : nil
     }
 
     func setOption(_ name: String, value: Bool) -> Snapshot? {
         name.withCString { cName in
-            take { suzu_session_set_option(raw, cName, value, $0) }
+            take { api.pointee.suzu_session_set_option(raw, cName, value, $0) }
         }
     }
 
     func selectSchema(_ schemaID: String) -> Snapshot? {
         schemaID.withCString { cID in
-            take { suzu_session_select_schema(raw, cID, $0) }
+            take { api.pointee.suzu_session_select_schema(raw, cID, $0) }
         }
     }
 
@@ -219,23 +316,27 @@ final class SessionHandle: @unchecked Sendable {
             context.text_before_cursor = content
             context.source = Int32((text == nil ? SUZU_CONTEXT_NONE : SUZU_CONTEXT_AX).rawValue)
             context.generation = generation
-            _ = suzu_session_set_host_context(raw, &context)
+            _ = api.pointee.suzu_session_set_host_context(raw, &context)
         }
     }
 
     private func take(_ call: (UnsafeMutablePointer<UnsafePointer<SuzuSnapshot>?>) -> SuzuStatus) -> Snapshot? {
         var ptr: UnsafePointer<SuzuSnapshot>?
         guard call(&ptr) == SUZU_OK, let ptr else { return nil }
-        return Snapshot(ptr)
+        return Snapshot(ptr, core: core)
     }
 }
 
-/// 不可变快照。拥有核心分配的内存，释放时归还核心。
+/// 不可变快照。拥有核心分配的内存，释放时归还给分配它的那个核心。
 final class Snapshot {
     private let ptr: UnsafePointer<SuzuSnapshot>
+    private let core: CoreHandle
 
-    fileprivate init(_ ptr: UnsafePointer<SuzuSnapshot>) { self.ptr = ptr }
-    deinit { suzu_snapshot_release(ptr) }
+    fileprivate init(_ ptr: UnsafePointer<SuzuSnapshot>, core: CoreHandle) {
+        self.ptr = ptr
+        self.core = core
+    }
+    deinit { core.api.pointee.suzu_snapshot_release(ptr) }
 
     var serial: UInt64 { ptr.pointee.serial }
     var handled: Bool { ptr.pointee.handled }
