@@ -67,8 +67,10 @@ int32_t current_ai_state(const SuzuCore * core) {
         case suzu::EngineState::Loading: return SUZU_AI_LOADING;
         case suzu::EngineState::Failed: return SUZU_AI_NO_MODEL;
         case suzu::EngineState::Disabled: return SUZU_AI_DISABLED;
-        case suzu::EngineState::Idle:  // 按需加载：配了模型就是下一次请求时加载
-            return e.config().model_path.empty() ? SUZU_AI_NO_MODEL : SUZU_AI_LOADING;
+        case suzu::EngineState::Idle:
+            // 按需加载：配了模型就是下一次请求时加载（空闲卸载后也回到这里）。对用户来说
+            // AI 可用，报“正常”。报“加载中”会让界面在空闲时一直显示加载中。
+            return e.config().model_path.empty() ? SUZU_AI_NO_MODEL : SUZU_AI_READY;
     }
 #endif
     return SUZU_AI_DISABLED;

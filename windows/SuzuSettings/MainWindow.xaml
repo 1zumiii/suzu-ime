@@ -4,7 +4,9 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ui="using:SuzuSettings.Views"
     Title="Suzu 输入法设置">
-    <Grid>
+    <!-- 界面文字是简体中文。不声明语言时，非简体中文系统（如繁体、日文 Win10）会按系统语言
+         回退字体，部分简体字被画成繁体或日文字形，出现“輸入法设置”这样的简繁混排。 -->
+    <Grid Language="zh-CN">
         <Grid.RowDefinitions>
             <RowDefinition Height="40" />
             <RowDefinition Height="*" />

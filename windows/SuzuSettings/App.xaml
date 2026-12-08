@@ -8,6 +8,9 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
+            <!-- 控件字体：西文用 Segoe UI，中文固定用微软雅黑，弹出层也一样。原因见 MainWindow.xaml 根元素。 -->
+            <FontFamily x:Key="ContentControlThemeFontFamily">Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI</FontFamily>
+
             <!-- 开关都放在卡片右侧、不带“开/关”文字。去掉模板在文字区前后留的间距，
                  开关才能和右侧的下拉框、数值框对齐。 -->
             <x:Double x:Key="ToggleSwitchPreContentMargin">0</x:Double>
