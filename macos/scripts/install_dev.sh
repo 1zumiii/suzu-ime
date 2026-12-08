@@ -122,13 +122,10 @@ if before == targetID || before.hasPrefix("izumiii.suzu.inputmethod.Suzu") {
 SWIFT
 fi
 
-# Finder 常驻不退出，旧进程结束后不会重连新进程，重命名等输入框会直接按英文上屏。重启它，系统会自动拉起
-/usr/bin/killall Finder 2>/dev/null || true
-
 echo ""
 echo "安装完成：$DST_APP"
 codesign -dv --verbose=2 "$DST_APP" 2>&1 | grep -E '^(Authority|Identifier|CDHash|Signature)=' || true
 echo ""
 echo "注意："
 echo "  - 微信、Notion、iTerm、Claude 等切换一次输入法即可重连新进程。"
-echo "  - Antigravity、Codex (ChatGPT.app) 等长生命周期应用在 killall 后不会自动重连，需退出重开（Finder 已自动重启）。"
+echo "  - Antigravity、Codex (ChatGPT.app) 等长生命周期应用在 killall 后不会自动重连，需退出重开。"
