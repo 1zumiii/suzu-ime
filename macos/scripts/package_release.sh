@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Suzu macOS 客户端发布签名、Hardened Runtime、公证装订与 .pkg 打包脚本。
 #
+# 安装包只装到当前用户的 ~/Library/Input Methods（Distribution 只开 enable_currentUserHome）：
+# 安装器以当前用户身份运行，不要 root，不会把打包机的路径写进包里。
+#
 # 用法：
-#   macos/scripts/package_release.sh [--local | --release] [--scope user|system] [--notarize]
+#   macos/scripts/package_release.sh [--local | --release] [--notarize]
 #
 # 环境变量：
 #   SUZU_BUILD_APP          源 Suzu.app 路径（默认 tmp/build-macos/Suzu.app）
@@ -18,17 +21,15 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 ENTITLEMENTS="$REPO_ROOT/macos/Shared/Resources/Suzu.entitlements"
 
 MODE="local"
-SCOPE="user"
 DO_NOTARIZE=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --local) MODE="local"; shift ;;
     --release) MODE="release"; shift ;;
-    --scope) SCOPE="${2:?missing scope}"; shift 2 ;;
     --notarize) DO_NOTARIZE=1; shift ;;
     -h|--help)
-      sed -n '2,15p' "$0"
+      sed -n '2,18p' "$0"
       exit 0
       ;;
     *)
@@ -60,7 +61,7 @@ else
 fi
 
 rm -rf "$OUT_DIR"
-mkdir -p "$OUT_DIR/payload" "$OUT_DIR/scripts"
+mkdir -p "$OUT_DIR/payload" "$OUT_DIR/scripts" "$OUT_DIR/components"
 
 STAGED_APP="$OUT_DIR/payload/Suzu.app"
 echo "[1/5] 复制应用包到暂存目录 ..."
@@ -103,58 +104,48 @@ for bin in \
 done
 echo "TeamIdentifier 校验通过：$APP_TEAM"
 
-# 编写 postinstall：清理会遮挡系统级新版的用户级旧副本，并结束旧进程让系统按需拉起新版
+# postinstall 以当前用户身份运行：结束旧进程，系统在下次用到输入法时拉起新版本
 cat > "$OUT_DIR/scripts/postinstall" <<'POSTINSTALL'
 #!/usr/bin/env bash
-set -euo pipefail
-
-# 若本次装在系统级 /Library/Input Methods/Suzu.app，则清理当前登录用户目录下的旧副本，
-# 避免 macOS 优先加载 ~/Library/Input Methods/Suzu.app 导致升级不生效。
-if [[ -d "/Library/Input Methods/Suzu.app" ]]; then
-  CONSOLE_USER="$(stat -f '%Su' /dev/console 2>/dev/null || true)"
-  if [[ -n "$CONSOLE_USER" && "$CONSOLE_USER" != "root" && "$CONSOLE_USER" != "loginwindow" ]]; then
-    USER_HOME="$(dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory 2>/dev/null | awk '{print $2}' || true)"
-    USER_APP="${USER_HOME}/Library/Input Methods/Suzu.app"
-    if [[ -n "$USER_HOME" && -d "$USER_APP" ]]; then
-      rm -rf "$USER_APP"
-      echo "[Suzu] 已移除用户目录下的旧版本副本：$USER_APP"
-    fi
-  fi
-fi
-
-# 结束旧进程让系统在下次切换输入源时按需拉起新版本，绝不手动 open -gj
-killall Suzu 2>/dev/null || true
-killall SuzuSettings 2>/dev/null || true
-
-cat <<'NOTE'
-[Suzu 安装完成]
-1. 请切换一次输入法（如 ABC -> Suzu）以启用新版本。
-2. 若 Antigravity、ChatGPT/Codex 等长生命周期应用在升级后未弹出候选窗，
-   请退出并重新打开对应应用，或注销重新登录 macOS。
-NOTE
+/usr/bin/killall Suzu 2>/dev/null || true
+/usr/bin/killall SuzuSettings 2>/dev/null || true
 exit 0
 POSTINSTALL
 chmod +x "$OUT_DIR/scripts/postinstall"
 
-if [[ "$SCOPE" == "system" ]]; then
-  INSTALL_LOC="/Library/Input Methods"
-else
-  INSTALL_LOC="$HOME/Library/Input Methods"
-fi
+PKG_ID="izumiii.suzu.inputmethod.Suzu.pkg"
+COMPONENT_PKG="$OUT_DIR/components/Suzu-component.pkg"
+PKG_PATH="$OUT_DIR/Suzu-${VERSION}.pkg"
+echo "[4/5] 生成安装包：${PKG_PATH}（安装到当前用户的 ~/Library/Input Methods）..."
+# 家目录域里，安装位置按用户家目录解析：/Library/Input Methods 落到 ~/Library/Input Methods
+pkgbuild \
+  --component "$STAGED_APP" \
+  --install-location "/Library/Input Methods" \
+  --scripts "$OUT_DIR/scripts" \
+  --identifier "$PKG_ID" \
+  --version "$VERSION" \
+  "$COMPONENT_PKG"
 
-PKG_PATH="$OUT_DIR/Suzu-${VERSION}-${SCOPE}.pkg"
-echo "[4/5] 生成安装包：${PKG_PATH}（安装位置：${INSTALL_LOC}）..."
-PKGBUILD_ARGS=(
-  --component "$STAGED_APP"
-  --install-location "$INSTALL_LOC"
-  --scripts "$OUT_DIR/scripts"
-  --identifier "izumiii.suzu.inputmethod.Suzu.pkg.${SCOPE}"
-  --version "$VERSION"
-)
+ARCHS="$(lipo -archs "$STAGED_APP/Contents/MacOS/Suzu" | tr ' ' ',')"
+MIN_OS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$STAGED_APP/Contents/Info.plist" 2>/dev/null || echo "15.0")"
+cat > "$OUT_DIR/components/Distribution" <<DIST
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>Suzu</title>
+  <options customize="never" require-scripts="false" hostArchitectures="${ARCHS}"/>
+  <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="false"/>
+  <allowed-os-versions><os-version min="${MIN_OS}"/></allowed-os-versions>
+  <choices-outline><line choice="suzu"/></choices-outline>
+  <choice id="suzu" visible="false"><pkg-ref id="${PKG_ID}"/></choice>
+  <pkg-ref id="${PKG_ID}" version="${VERSION}" onConclusion="none">Suzu-component.pkg</pkg-ref>
+</installer-gui-script>
+DIST
+
+PRODUCTBUILD_ARGS=(--distribution "$OUT_DIR/components/Distribution" --package-path "$OUT_DIR/components")
 if [[ "$MODE" == "release" && -n "${SUZU_INSTALLER_IDENTITY:-}" ]]; then
-  PKGBUILD_ARGS+=(--sign "$SUZU_INSTALLER_IDENTITY")
+  PRODUCTBUILD_ARGS+=(--sign "$SUZU_INSTALLER_IDENTITY")
 fi
-pkgbuild "${PKGBUILD_ARGS[@]}" "$PKG_PATH"
+productbuild "${PRODUCTBUILD_ARGS[@]}" "$PKG_PATH"
 
 if [[ "$DO_NOTARIZE" == "1" ]]; then
   if [[ "$MODE" != "release" || -z "${SUZU_NOTARY_PROFILE:-}" ]]; then

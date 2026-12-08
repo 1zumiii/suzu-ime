@@ -23,7 +23,7 @@ ctest --test-dir tmp/build-macos          # 前端与设置应用的自检
 macos/scripts/install_dev.sh              # 签名后装到 ~/Library/Input Methods，并切换一次输入源
 ```
 
-`install_dev.sh` 优先使用本机的“Suzu Local Dev Signing”证书签名。签名身份不变，辅助功能授权在重装后仍然有效。打安装包用 `macos/scripts/package_release.sh --local --scope system`，产物在 `tmp/release-macos`。
+`install_dev.sh` 优先使用本机的“Suzu Local Dev Signing”证书签名。签名身份不变，辅助功能授权在重装后仍然有效。打安装包用 `macos/scripts/package_release.sh --local`，产物在 `tmp/release-macos`。安装包装到当前用户的 `~/Library/Input Methods`，安装时不要管理员密码。
 
 ## 目录结构
 
