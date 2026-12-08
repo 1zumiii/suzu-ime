@@ -57,6 +57,27 @@ public class UpdateServiceTests
         new("t", v, "t", "", "https://x", $"suzu-windows-v{v}-preview-x64.msi", "https://x/a.msi", 1, null);
 
     [Fact]
+    public void Prefers_the_exe_installer_and_newer_versions()
+    {
+        const string json = """
+            [
+              {"tag_name":"Suzu-ime-v1.3.1","name":"v1.3.1","draft":false,"prerelease":false,"html_url":"h","body":"",
+               "assets":[
+                 {"name":"suzu-windows-v0.1.29-preview-x64.exe.sha256","size":1,"browser_download_url":"https://x/s"},
+                 {"name":"suzu-windows-v0.1.29-preview-x64.msi","size":1,"browser_download_url":"https://x/m"},
+                 {"name":"suzu-windows-v0.1.29-preview-x64.exe","size":2,"browser_download_url":"https://x/e"}
+               ]},
+              {"tag_name":"Suzu-ime-v1.3.0","name":"v1.3.0","draft":false,"prerelease":false,"html_url":"h","body":"",
+               "assets":[{"name":"suzu-windows-v0.1.28-preview-x64.msi","size":1,"browser_download_url":"https://x/o"}]}
+            ]
+            """;
+        ReleaseInfo? r = UpdateService.SelectLatestWindowsRelease(json);
+        Assert.Equal("0.1.29", r!.Version);
+        Assert.Equal("suzu-windows-v0.1.29-preview-x64.exe", r.AssetName);
+        Assert.Equal("https://x/e", r.AssetUrl);
+    }
+
+    [Fact]
     public void Throttling_rules()
     {
         var now = new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero);

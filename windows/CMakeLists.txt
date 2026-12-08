@@ -24,5 +24,6 @@ add_subdirectory(tests/integration)
 # Server and Control bridge are x64-only.
 if(CMAKE_SIZEOF_VOID_P EQUAL 8)
   add_subdirectory(SuzuServer)
+  add_subdirectory(SuzuSetup)
   add_subdirectory(SuzuControl)
 endif()

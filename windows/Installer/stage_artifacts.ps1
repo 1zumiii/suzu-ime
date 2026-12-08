@@ -63,6 +63,7 @@ New-Item -ItemType Directory -Force -Path `
 
 $required = @(
   @{ Src = (Join-Path $X64BuildDir "SuzuServer\SuzuServer.exe"); Dst = (Join-Path $StageDir "SuzuServer.exe") },
+  @{ Src = (Join-Path $X64BuildDir "SuzuSetup\SuzuSetup.exe"); Dst = (Join-Path $StageDir "SuzuSetup.exe") },
   @{ Src = (Join-Path $X64BuildDir "SuzuControl\SuzuControl.dll"); Dst = (Join-Path $StageDir "SuzuControl.dll") },
   @{ Src = (Join-Path $X64BuildDir "SuzuTIP\SuzuTIP.dll"); Dst = (Join-Path $StageDir "x64\SuzuTIP.dll") },
   @{ Src = (Join-Path $X86BuildDir "SuzuTIP\SuzuTIP.dll"); Dst = (Join-Path $StageDir "x86\SuzuTIP.dll") }

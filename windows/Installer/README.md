@@ -1,21 +1,36 @@
 # Installer
 
-基于 WiX Toolset v5 SDK（`SuzuInstaller.wixproj`）的 x64 MSI 安装包工程。
+x64 安装程序：NSIS（`suzu.nsi`）加安装助手 `SuzuSetup.exe`（`windows/SuzuSetup`）。做法参照小狼毫的 NSIS + WeaselSetup.exe。0.1.28 及以前用 WiX MSI，从 0.1.29 起停用。停用的原因是 MSI 的生命周期跟输入法冲突：
+- 输入法 DLL 会被每个打过字的程序加载。MSI 在执行任何自定义动作之前就检查文件占用。
+- 检查到占用时，MSI 要么弹窗要求关闭微信、QQ 等程序，要么在静默安装时直接关掉它们。
+- 升级时旧版本也会被嵌套卸载一次，再检查一次占用。
 
-## 边界与约定
+## 分工
 
-- 仅消费分架构已构建产物（先由 `stage_artifacts.ps1` 汇集到 `tmp/stage-win`），不在 x86 工程中寻找 x64 核心。
-- 编译 MSI 不触发安装，也不修改系统注册表或输入法配置；使用 `verify_msi.ps1` 只读核对 MSI File/CustomAction/Registry 表。
-- MSI 只安装 TIP 的副本 `payload\x64\SuzuTIP.dll` 与 `payload\x86\SuzuTIP.dll`。延迟自定义动作 `InstallTip` 以 SYSTEM 身份运行 `SuzuServer.exe --install-tip`，把它们复制到 `tip\x64\`、`tip\x86\`，再用 `regsvr32.exe` 调用 `DllRegisterServer` 注册 COM CLSID、TSF Profile（`bEnabledByDefault = TRUE`）与完整 TSF Category。
-- **升级和卸载不要求关闭其他程序，也不重启**。输入法 DLL 会被每个打过字的程序加载。如果 MSI 直接拥有它，InstallValidate 会发现它被占用，弹窗要求关闭微信、QQ 等程序；静默安装时还会自动关掉这些程序。这个检查早于任何自定义动作。现在的做法如下：
-  - MSI 不拥有 `tip\` 下的文件。替换时按微软 [Dynamic-Link Library Updates](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-updates) 和小狼毫 `WeaselSetup/imesetup.cpp` 的 `copy_file` 处理：被占用的文件改名为 `.old.N`，登记重启后删除，再复制新文件。内容没变的 DLL 不替换。卸载时被占用的文件同样改名后登记重启后删除。实现在 `SuzuServer/src/tip_install.cpp`。
-  - 已打开的程序继续用旧 TIP，之后打开的程序用新 TIP，两者都连新版 SuzuServer。因此 **SuzuServer 必须继续接受旧 TIP 的协议版本**（目前 TIP 请求 minor 1，服务端接受 0–2）。
-  - 0.1.25 及以前由 MSI 直接安装 `x64\`、`x86\` 下的 TIP。`MajorUpgrade` 排在 `InstallExecute` 之后（afterInstallExecute）：先装新文件、执行 `InstallTip`，后者把旧位置的 TIP 挪开，然后才卸载旧版本，旧版本的 InstallValidate 就查不到占用。`REINSTALLMODE=emus` 让版本号相同的文件也被覆盖。
-  - 升级失败回滚时，`RollbackTip` 把挪开的旧 TIP 放回原处并重新注册。新结构之间升级失败时，`tip\` 下保留新版 TIP，旧版服务端仍兼容它。
-  - 验证：`suzu_win_server_unit_tests` 在测试中用真实加载的 DLL 检查替换、删除和清理；另用只含这套机制的空壳 per-user MSI 测过四种情况：旧结构升级、新结构升级、加载中卸载、升级失败回滚。四种情况都没有 Restart Manager 占用检测，宿主进程存活，退出码为 0（回滚情况为 1603）。
-- 安装完成后以当前用户身份运行 `SuzuServer.exe --enable-ime`，把 Suzu 加入当前用户的输入法列表，装完按 Win+空格 就能切到。只添加，不设为默认输入法。升级时也会执行，已在列表里则不变。彻底卸载时运行 `--disable-ime` 移出，升级过程中旧版的卸载步骤不移出。
-- **运行库随包策略**：`SuzuSettings.exe` 采用 `.NET 8 + WinAppSDK` 双自包含发布；`rime_llm.dll` / `rime.dll` 所需的 x64 VC++ CRT DLL（`vcruntime140*.dll`、`msvcp140*.dll` 等）由安装器随包放置在 `INSTALLFOLDER` 同目录。应用本地 CRT 不随 Windows Update 自动打补丁，后续安全更新随 Suzu 新版安装包一起分发。
+| 步骤 | 负责 |
+| --- | --- |
+| 界面（只有一个进度条）、解压、申请管理员权限、“应用和功能”注册项、开始菜单、开机自启 | NSIS |
+| 停止 Suzu 服务并暂停其自启 | `SuzuSetup stop` |
+| 卸载 0.1.28 及以前的 MSI 版 | `SuzuSetup migrate` |
+| 替换被占用的 TIP 并注册 | `SuzuSetup install` |
+| 加入当前用户的输入法列表、恢复服务自启 | `SuzuSetup finish` |
+| 卸载：停服务、移出输入法列表、注销并删除 TIP | `SuzuSetup uninstall` |
 
+## 约定
+
+- **不关闭其他程序，不重启电脑。** SuzuSetup 只结束安装目录里的 `SuzuServer.exe`、`SuzuSettings.exe`，按完整路径判断。有文件要等重启才能删时，安装和卸载都不提示重启。
+- **暂停自启。** 服务停掉后，打字的程序里的输入法会在一秒内把它重新拉起来。`stop` 写下 3 分钟期限的标记 `%LOCALAPPDATA%\Suzu\install.hold`，期间被拉起的服务直接退出；`finish` 删除标记。实现在 `SuzuServer/src/server_lifecycle.cpp`。
+- **替换被占用的 TIP。** 安装包只放 TIP 的副本 `payload\<arch>\SuzuTIP.dll`，宿主实际加载的是 `tip\<arch>\SuzuTIP.dll`。替换方法遵循微软 [Dynamic-Link Library Updates](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-updates) 和小狼毫 `WeaselSetup/imesetup.cpp` 的 `copy_file`：被占用的文件改名为 `.old.N`，登记重启后删除，再复制新文件。内容没变的 DLL 不替换。注册用 `regsvr32` 调用 `DllRegisterServer`，写入 COM CLSID、TSF Profile（`bEnabledByDefault = TRUE`）与完整 TSF Category。实现在 `SuzuSetup/src/tip_install.cpp`。
+- **兼容旧 TIP。** 已打开的程序继续用旧 TIP，之后打开的程序用新 TIP，两者都连新版 SuzuServer。因此 **SuzuServer 必须继续接受旧 TIP 的协议版本**：目前 TIP 请求 minor 1，服务端接受 0–2。
+- **迁移 MSI 版。** `migrate` 用 `MsiEnumRelatedProducts` 按旧 UpgradeCode 找到已装的 MSI 版：
+  1. 把 0.1.25 及以前直接安装、可能正被加载的 `x64\`、`x86\SuzuTIP.dll` 挪开。
+  2. 用 `msiexec /x … /qn` 在后台卸载，不出第二个窗口。命令行带上：
+     - `UPGRADINGPRODUCTCODE`：旧 MSI 因此把这次卸载当作升级，不注销 TIP，也不把 Suzu 移出输入法列表。
+     - `MSIRESTARTMANAGERCONTROL=DisableShutdown`：照常按完整路径检查占用，但不关闭任何程序。不能用 `Disable`，那会退回按文件名匹配的旧式检测，把加载了同名 `vcruntime140_1.dll` 的其他程序误报进来。
+  3. 卸载期间，旧版服务端不认暂停标记，被拉起时立刻结束它。
+- **不碰用户数据。** 词库、模型、设置都在用户目录，卸载也保留。
+- **运行库随包。** `SuzuSettings.exe` 是 `.NET 8 + WinAppSDK` 双自包含发布。`rime_llm.dll`、`rime.dll` 所需的 x64 VC++ CRT DLL 放在安装目录。这些 CRT 不随 Windows Update 打补丁，安全更新随 Suzu 新版安装包分发。
+- **日志。** SuzuSetup 写 `%TEMP%\SuzuSetup.log`，迁移时 msiexec 写 `%TEMP%\SuzuSetup-msi-{产品代码}.log`。
 ## 构建与核对
 
 `-CoreDir` 指向 `input-core` 的真依赖构建目录。推理核心须用 clang-cl 编译（MSVC 编出的模型打分约慢一倍，见 [core/README.md](../../core/README.md#windows)）。
@@ -41,9 +56,8 @@ dotnet publish windows/SuzuSettings/SuzuSettings.csproj -c Release -r win-x64 --
 powershell -NoProfile -ExecutionPolicy Bypass -File windows/Installer/stage_artifacts.ps1 `
   -X64BuildDir tmp/build-win-x64 -X86BuildDir tmp/build-win-x86 `
   -SettingsOutDir tmp/build-settings-x64 -CoreDir tmp/build-core-real-x64 -StageDir tmp/stage-win
-dotnet build windows/Installer/SuzuInstaller.wixproj -c Release --no-incremental -p:SuzuStageDir=$PWD\tmp\stage-win -o tmp/build-installer
-powershell -NoProfile -ExecutionPolicy Bypass -File windows/Installer/verify_msi.ps1 `
-  -MsiPath tmp/build-installer/SuzuSetup-x64.msi -RequireCoreDlls
+powershell -NoProfile -ExecutionPolicy Bypass -File windows/Installer/build_installer.ps1 `
+  -StageDir tmp/stage-win -OutDir tmp/build-installer
 ```
 
-打包要带 `--no-incremental`。WiX 的增量构建不跟踪 stage 目录里文件的变化，同一个工作区第二次打包时会原样拿出上一次的 MSI。
+`build_installer.ps1` 需要 NSIS 3（`makensis.exe` 在 PATH 里或装在默认位置，也可以用 `-Makensis` 指定）。版本号取 `version.txt`，输出 `suzu-windows-v<版本>-preview-x64.exe` 和同名 `.sha256`。设置程序的应用内更新按这个文件名找安装包。

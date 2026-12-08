@@ -12,10 +12,11 @@
 | [SuzuServer/](SuzuServer/README.md) | `SuzuServer.exe`（x64） | 每登录会话单实例服务，管理会话互斥量、账号级写入锁与有界核心队列 |
 | [SuzuControl/](SuzuControl/README.md) | `SuzuControl.dll`（x64） | 供 WinUI 3 设置端 P/Invoke 的 C ABI 控制桥接库 |
 | [SuzuSettings/](SuzuSettings/README.md) | `SuzuSettings.exe`（x64） | 基于 C# / WinUI 3 的原生设置应用，提供输入设置、外观定制、模型管理、数据迁移及状态诊断 |
-| [Installer/](Installer/README.md) | `SuzuSetup-x64.msi` | WiX v5 安装包，汇集双位数 TIP、服务、控制桥接与设置应用（编译不触发安装） |
+| [SuzuSetup/](SuzuSetup/src/main.cpp) | `SuzuSetup.exe`（x64） | 安装程序调用的助手：停服务、迁移旧 MSI 版、替换被占用的 TIP 并注册、加入输入法列表 |
+| [Installer/](Installer/README.md) | `suzu-windows-v*-x64.exe` | NSIS 安装程序，汇集双位数 TIP、服务、控制桥接与设置应用（编译不触发安装） |
 | [tests/](tests/README.md) | `win_ipc_client` 与集成脚本 | x86/x64 跨进程集成测试、脱敏样本与手工实机验收清单 |
 
-## 从干净 checkout 到生成 MSI 的构建顺序
+## 从干净 checkout 到生成安装程序的构建顺序
 
 1. **构建 x64 原生目标并跑单测**（在 x64 Native Tools 环境）：
    ```powershell
@@ -42,10 +43,8 @@
      -X64BuildDir tmp/build-win-x64 -X86BuildDir tmp/build-win-x86 `
      -SettingsExe tmp/stage-win/settings/SuzuSettings.exe
    ```
-5. **编译 WiX 安装包并只读核对文件表**：
+5. **编译 NSIS 安装程序**（需要 NSIS 3）：
    ```powershell
-   dotnet build windows/Installer/SuzuInstaller.wixproj -c Release --no-incremental `
-     -p:SuzuStageDir=$PWD\tmp\stage-win -o tmp/build-installer
-   powershell -NoProfile -ExecutionPolicy Bypass -File windows/Installer/verify_msi.ps1 `
-     -MsiPath tmp/build-installer/SuzuSetup-x64.msi
+   powershell -NoProfile -ExecutionPolicy Bypass -File windows/Installer/build_installer.ps1 `
+     -StageDir tmp/stage-win -OutDir tmp/build-installer
    ```

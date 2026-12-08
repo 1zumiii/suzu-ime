@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <vector>
 
-namespace suzu::win::server {
+namespace suzu::win::setup {
 
 namespace {
 
@@ -40,7 +40,7 @@ std::wstring DefaultInstallDir() {
   return slash == std::wstring::npos ? std::wstring(L".") : p.substr(0, slash);
 }
 
-// 安装器传 "[INSTALLFOLDER]."：目录名以反斜杠结尾时，命令行里的 \" 会被当成转义引号
+// 调用方可能传 "C:\dir\." 或带结尾反斜杠的目录（命令行里 \" 会被当成转义引号）
 std::wstring Join(std::wstring dir, const wchar_t* tail) {
   while (!dir.empty() && (dir.back() == L'\\' || dir.back() == L'/')) dir.pop_back();
   return dir + L"\\" + tail;
@@ -112,7 +112,20 @@ bool SameFileContent(const std::wstring& a, const std::wstring& b) {
   return read(a, x) && read(b, y) && x == y;
 }
 
-int RunInstallTip(const std::wstring& install_dir_arg, bool do_register) {
+bool MoveLegacyTipsAside(const std::wstring& install_dir) {
+  bool ok = true;
+  for (const Arch& a : kArches) {
+    const std::wstring legacy = Join(install_dir, a.name) + L"\\SuzuTIP.dll";
+    CleanStaleOldFiles(legacy);
+    if (!RemoveFileInUse(legacy)) {
+      std::fwprintf(stderr, L"[suzu_tip] cannot move legacy %ls error=%lu\n", legacy.c_str(), GetLastError());
+      ok = false;
+    }
+  }
+  return ok;
+}
+
+int InstallTip(const std::wstring& install_dir_arg, bool do_register) {
   const std::wstring dir = install_dir_arg.empty() ? DefaultInstallDir() : install_dir_arg;
   int failures = 0;
   for (const Arch& a : kArches) {
@@ -141,51 +154,20 @@ int RunInstallTip(const std::wstring& install_dir_arg, bool do_register) {
         continue;
       }
     }
-    // 0.1.25 及以前由 MSI 直接安装 <arch>\SuzuTIP.dll。升级时旧产品被卸载，它的 InstallValidate
-    // 发现这个文件被输入法宿主占用，会弹出占用对话框，静默模式下还会自动关闭这些程序。
-    // MajorUpgrade 排在 InstallExecute 之后，这里先把它挪开，旧产品卸载时就找不到占用。
-    const std::wstring legacy = Join(dir, a.name) + L"\\SuzuTIP.dll";
+    // 旧结构的 <arch>\SuzuTIP.dll（迁移时已挪开的 .old 文件，宿主退出后能删掉）
+    const std::wstring legacy_dir = Join(dir, a.name);
+    const std::wstring legacy = legacy_dir + L"\\SuzuTIP.dll";
     CleanStaleOldFiles(legacy);
-    if (!RemoveFileInUse(legacy)) {
-      std::fwprintf(stderr, L"[suzu_tip] cannot move legacy %ls error=%lu\n", legacy.c_str(), GetLastError());
-      failures++;
-    }
+    if (!RemoveFileInUse(legacy)) failures++;
+    RemoveDirectoryW(legacy_dir.c_str());
   }
   return failures == 0 ? 0 : 1;
 }
 
-int RunRollbackTip(const std::wstring& install_dir_arg, bool do_register) {
+int UninstallTip(const std::wstring& install_dir_arg, bool do_register) {
   const std::wstring dir = install_dir_arg.empty() ? DefaultInstallDir() : install_dir_arg;
   int failures = 0;
   for (const Arch& a : kArches) {
-    // 只还原从旧结构升级时挪开的 <arch>\SuzuTIP.dll：旧产品仍在，它的文件和注册要回到原样。
-    // 新结构之间升级失败时 tip\ 下留新版 TIP，旧版 SuzuServer 仍接受它的协议版本。
-    const std::wstring legacy = Join(dir, a.name) + L"\\SuzuTIP.dll";
-    if (Exists(legacy)) continue;
-    for (int i = kOldSlots - 1; i >= 0; --i) {
-      const std::wstring old = OldName(legacy, i);
-      if (!Exists(old)) continue;
-      if (!MoveFileExW(old.c_str(), legacy.c_str(), 0)) {
-        failures++;
-        break;
-      }
-      if (do_register) RunRegsvr32(a.wow64, false, legacy);
-      // 旧结构没有 tip\，删掉这次复制进去的文件（注册已指回旧路径）
-      const std::wstring live_dir = Join(dir, L"tip\\") + a.name;
-      RemoveFileInUse(live_dir + L"\\SuzuTIP.dll");
-      RemoveDirectoryW(live_dir.c_str());
-      break;
-    }
-  }
-  RemoveDirectoryW(Join(dir, L"tip").c_str());
-  return failures == 0 ? 0 : 1;
-}
-
-int RunUninstallTip(const std::wstring& install_dir_arg, bool do_register) {
-  const std::wstring dir = install_dir_arg.empty() ? DefaultInstallDir() : install_dir_arg;
-  int failures = 0;
-  for (const Arch& a : kArches) {
-    // 从旧结构升级时挪开的文件，宿主早已退出的话这里删掉
     const std::wstring legacy_dir = Join(dir, a.name);
     CleanStaleOldFiles(legacy_dir + L"\\SuzuTIP.dll");
     RemoveDirectoryW(legacy_dir.c_str());
@@ -206,4 +188,4 @@ int RunUninstallTip(const std::wstring& install_dir_arg, bool do_register) {
   return failures == 0 ? 0 : 1;
 }
 
-}  // namespace suzu::win::server
+}  // namespace suzu::win::setup

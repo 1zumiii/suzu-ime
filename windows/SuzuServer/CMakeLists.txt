@@ -7,7 +7,7 @@ add_executable(SuzuServer WIN32
   src/core_queue.cpp
   src/glyph_scan.cpp
   src/server_locks.cpp
-  src/tip_install.cpp
+  src/server_lifecycle.cpp
   src/tray_icon.cpp
   src/update_check.cpp
   src/main.cpp
@@ -49,11 +49,11 @@ add_executable(suzu_win_server_unit_tests
   tests/server_unit_tests.cpp
   src/update_check.cpp
   src/glyph_scan.cpp
-  src/tip_install.cpp
+  src/server_lifecycle.cpp
 )
 target_compile_features(suzu_win_server_unit_tests PRIVATE cxx_std_17)
 target_include_directories(suzu_win_server_unit_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(suzu_win_server_unit_tests PRIVATE dwrite)
+target_link_libraries(suzu_win_server_unit_tests PRIVATE dwrite suzu_win_pipe)
 if(MSVC)
   target_compile_options(suzu_win_server_unit_tests PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
 endif()

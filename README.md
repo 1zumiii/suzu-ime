@@ -111,7 +111,7 @@ AI 推理默认在应用内运行，手机重启后无需手动启动。也可�
 
 支持 64 位 Windows（x64），需要 Windows 10 或 Windows 11。
 
-1. 从 [Releases](https://github.com/1zumiii/suzu-ime/releases/latest) 下载并运行 `suzu-windows-*-x64.msi`。安装包尚未签名，运行时若触发 Windows SmartScreen 拦截，点按“更多信息 → 仍要运行”即可继续安装。
+1. 从 [Releases](https://github.com/1zumiii/suzu-ime/releases/latest) 下载并运行 `suzu-windows-*-x64.exe`。安装包尚未签名，运行时若触发 Windows SmartScreen 拦截，点按“更多信息 → 仍要运行”即可继续安装。
 2. 安装只注册输入法，不修改系统默认输入法。安装完成后，在系统语言栏或输入法切换菜单中选择“Suzu”。
 3. 通过开始菜单或系统托盘打开“Suzu 设置”，在模型页下载语言模型。
 
@@ -321,7 +321,7 @@ Suzu 将语言模型作为 Rime 原有排序机制的补充，同时保留用户
 | `android/` | Android 前端源码、APK 构建及守护进程部署脚本 |
 | `macos/` | macOS 原生输入法（SuzuInput、SuzuSettings） |
 | `input-core/` | 桌面原生输入法的跨平台输入核心 |
-| `windows/` | Windows 原生输入法（SuzuTIP、SuzuServer、SuzuSettings、MSI 安装包） |
+| `windows/` | Windows 原生输入法（SuzuTIP、SuzuServer、SuzuSettings、安装程序） |
 | `docs/` | 技术报告、设计说明及测量结果 |
 | `tests/` | 测试用例，可通过 `tests/run_all.sh` 一键运行 |
 | `tools/` | 语料分析、离线回放、链路审计及性能基准工具 |

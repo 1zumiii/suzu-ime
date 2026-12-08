@@ -1,3 +1,4 @@
+using Microsoft.Win32;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -62,7 +63,7 @@ public sealed record UpdateState
 
 /// <summary>
 /// 低频更新检查：自动检查每天最多一次，查到新版本就在设置应用里标出来；系统通知每 3 天最多一次（不论哪个版本）；
-/// 用户可以跳过某个版本或关掉自动检查。macOS 的 AppUpdater 是 3 天查一次、同一版本 7 天提醒一次。下载后按 GitHub 给出的 SHA-256 摘要校验，再交给 msiexec 安装（带 /norestart）。
+/// 用户可以跳过某个版本或关掉自动检查。macOS 的 AppUpdater 是 3 天查一次、同一版本 7 天提醒一次。下载后按 GitHub 给出的 SHA-256 摘要校验，再打开安装程序。
 /// </summary>
 public static class UpdateService
 {
@@ -74,8 +75,11 @@ public static class UpdateService
     /// <summary>后台检查要提醒时的退出码（SuzuServer 据此弹托盘通知）。</summary>
     public const int ExitNotify = 10;
 
-    // 与 windows/Installer/Package.wxs 的 UpgradeCode 一致
+    // 0.1.28 及以前的 MSI 版的 UpgradeCode
     private const string UpgradeCode = "{8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D99}";
+
+    // 0.1.29 起的安装程序（NSIS）写的“应用和功能”注册项，见 windows/Installer/suzu.nsi
+    private const string UninstallKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Suzu";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -112,7 +116,10 @@ public static class UpdateService
         return state.SkippedVersion == latest.Version ? null : latest;
     }
 
-    /// <summary>从 GitHub Releases 列表里选出版本号最高的 Windows x64 安装包（跳过草稿与预发布）。</summary>
+    /// <summary>
+    /// 从 GitHub Releases 列表里选出版本号最高的 Windows x64 安装包（跳过草稿与预发布）。
+    /// 0.1.29 起是 .exe 安装程序，之前是 .msi；同一版本两种都有时取 .exe。
+    /// </summary>
     public static ReleaseInfo? SelectLatestWindowsRelease(string json)
     {
         using JsonDocument doc = JsonDocument.Parse(json);
@@ -128,9 +135,12 @@ public static class UpdateService
             {
                 string name = Str(a, "name");
                 string lower = name.ToLowerInvariant();
-                if (!lower.EndsWith(".msi") || !lower.Contains("windows") || lower.Contains("arm64")) continue;
+                bool isExe = lower.EndsWith(".exe");
+                if (!(isExe || lower.EndsWith(".msi")) || !lower.Contains("windows") || lower.Contains("arm64")) continue;
                 if (SemVer.Parse(name) is not { } ver) continue;
-                if (best != null && !(ver > bestVer)) continue;
+                bool sameAsBest = best != null && !(ver > bestVer) && !(bestVer > ver);
+                bool upgradesToExe = sameAsBest && isExe && !best!.AssetName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+                if (best != null && !(ver > bestVer) && !upgradesToExe) continue;
                 string digest = Str(a, "digest");
                 string? sha = digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) && digest.Length == 7 + 64
                     ? digest[7..].ToLowerInvariant()
@@ -253,22 +263,38 @@ public static class UpdateService
         }
     }
 
-    /// <summary>用 msiexec 打开安装界面。必须带 /norestart：安装输入法不许重启电脑。</summary>
-    public static void LaunchInstaller(string msiPath)
+    /// <summary>
+    /// 打开安装界面。.exe 是 0.1.29 起的安装程序（自己申请管理员权限，不重启电脑）；
+    /// .msi 交给 msiexec，必须带 /norestart：安装输入法不许重启电脑。
+    /// </summary>
+    public static void LaunchInstaller(string installerPath)
     {
+        bool isExe = installerPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
         Process.Start(new ProcessStartInfo
         {
-            FileName = "msiexec.exe",
-            Arguments = $"/i \"{msiPath}\" /norestart",
+            FileName = isExe ? installerPath : "msiexec.exe",
+            Arguments = isExe ? "" : $"/i \"{installerPath}\" /norestart",
             UseShellExecute = true,
         });
     }
 
     // ---------------------------------------------------------------- 本机版本
 
-    /// <summary>已安装的 Suzu 版本（按 MSI 的 UpgradeCode 查）。没装（例如开发时直接运行）返回 null。</summary>
+    /// <summary>
+    /// 已安装的 Suzu 版本：先看安装程序写的“应用和功能”注册项，再按 MSI 版的 UpgradeCode 查。
+    /// 没装（例如开发时直接运行）返回 null。
+    /// </summary>
     public static SemVer? InstalledVersion()
     {
+        try
+        {
+            using RegistryKey hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            using RegistryKey? key = hklm.OpenSubKey(UninstallKey);
+            if (key?.GetValue("DisplayVersion") is string v && SemVer.Parse(v) is { } installed) return installed;
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException)
+        {
+        }
         try
         {
             var product = new StringBuilder(39);
@@ -327,7 +353,7 @@ public interface IUpdater
     void SaveState(UpdateState state);
     Task<ReleaseInfo?> FetchLatestAsync(CancellationToken ct);
     Task<string> DownloadAsync(ReleaseInfo release, IProgress<double>? progress, CancellationToken ct);
-    void LaunchInstaller(string msiPath);
+    void LaunchInstaller(string installerPath);
     void OpenUrl(string url);
 }
 
@@ -341,6 +367,6 @@ public sealed class GitHubUpdater : IUpdater
     public Task<ReleaseInfo?> FetchLatestAsync(CancellationToken ct) => UpdateService.FetchLatestAsync(InstalledVersion, ct);
     public Task<string> DownloadAsync(ReleaseInfo release, IProgress<double>? progress, CancellationToken ct) =>
         UpdateService.DownloadAsync(release, InstalledVersion, progress, ct);
-    public void LaunchInstaller(string msiPath) => UpdateService.LaunchInstaller(msiPath);
+    public void LaunchInstaller(string installerPath) => UpdateService.LaunchInstaller(installerPath);
     public void OpenUrl(string url) => Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
 }

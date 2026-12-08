@@ -8,7 +8,6 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <future>
 #include <iostream>
@@ -30,7 +29,7 @@
 #include "core_queue.h"
 #include "glyph_scan.h"
 #include "server_locks.h"
-#include "tip_install.h"
+#include "server_lifecycle.h"
 #include "tray_icon.h"
 #include "update_check.h"
 
@@ -584,130 +583,7 @@ std::wstring StopEventNameFor(const std::wstring& mutex_name) {
   return mutex_name.empty() ? std::wstring() : mutex_name + L".Stop";
 }
 
-// 安装期间暂停自启。安装器停掉服务后，任何打字的程序里的输入法会在一秒内把服务重新拉起来，
-// 新起的服务又占住安装目录里的文件，安装器只好要求关闭程序或重启。--shutdown 写下这个标记，
-// 期限内以默认身份启动的服务直接退出；安装结束时 --enable-ime 删掉它。
-// 安装失败或取消时不会有人删，靠期限自动失效。
-constexpr ULONGLONG kInstallHoldTicks = 3ULL * 60 * 10'000'000;   // 3 分钟，FILETIME 单位 100 ns
-
-std::wstring InstallHoldPath() {
-  wchar_t buf[MAX_PATH];
-  const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH);
-  if (n == 0 || n >= MAX_PATH) return {};
-  return std::wstring(buf, n) + L"\\Suzu\\install.hold";
-}
-
-ULONGLONG NowTicks() {
-  FILETIME ft;
-  GetSystemTimeAsFileTime(&ft);
-  return (static_cast<ULONGLONG>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
-}
-
-void SetInstallHold() {
-  const std::wstring path = InstallHoldPath();
-  if (path.empty()) return;
-  CreateDirectoryW(path.substr(0, path.find_last_of(L'\\')).c_str(), nullptr);
-  const std::string text = std::to_string(NowTicks() + kInstallHoldTicks);
-  HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-  if (h == INVALID_HANDLE_VALUE) return;
-  DWORD written = 0;
-  WriteFile(h, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
-  CloseHandle(h);
-}
-
-void ClearInstallHold() {
-  const std::wstring path = InstallHoldPath();
-  if (!path.empty()) DeleteFileW(path.c_str());
-}
-
-bool InstallHoldActive() {
-  const std::wstring path = InstallHoldPath();
-  if (path.empty()) return false;
-  HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
-  if (h == INVALID_HANDLE_VALUE) return false;
-  char buf[32]{};
-  DWORD got = 0;
-  ReadFile(h, buf, sizeof(buf) - 1, &got, nullptr);
-  CloseHandle(h);
-  const ULONGLONG until = std::strtoull(buf, nullptr, 10);
-  if (NowTicks() < until && until - NowTicks() <= kInstallHoldTicks) return true;
-  DeleteFileW(path.c_str());   // 过期或内容不对
-  return false;
-}
-
-// SuzuServer.exe --shutdown：请本会话正在运行的服务正常退出，最多等 8 秒。
-// 安装器升级或卸载前先调用它，再用 taskkill /F 兜底。被强杀的服务来不及写
-// “干净退出”标记，AI 熔断器会把它记成一次崩溃，装三次就会熔断 AI。
-// 返回 0 表示没有服务在运行或服务已退出，1 表示等超时。
-int RunShutdownRequest() {
-  SetInstallHold();
-  const std::wstring mutex_name = BuildDefaultServerMutexName();
-  HANDLE ev = OpenEventW(EVENT_MODIFY_STATE, FALSE,
-                         StopEventNameFor(mutex_name).c_str());
-  if (ev == nullptr) {
-    return 0;
-  }
-  SetEvent(ev);
-  CloseHandle(ev);
-  for (int i = 0; i < 80; ++i) {
-    HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, mutex_name.c_str());
-    if (m == nullptr) {
-      return 0;
-    }
-    CloseHandle(m);
-    Sleep(100);
-  }
-  return 1;
-}
-
-// SuzuServer.exe --enable-ime / --disable-ime：把 Suzu 加入或移出当前用户的
-// 输入法列表（“设置 > 时间和语言 > 语言和区域”里中文下的键盘）。安装器以当前
-// 用户身份调用：只注册 TIP 时输入法不会出现在切换列表里，用户找不到。
-// 只添加，不设为默认输入法。返回 0 表示成功。
-int RunImeListRequest(bool enable) {
-  // 0804 = zh-CN；后两段是 SuzuTIP 的 CLSID 和语言配置 GUID（见 SuzuTIP/src/guids.h）。
-  constexpr wchar_t kProfile[] =
-      L"0804:{8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D01}"
-      L"{8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D02}";
-  constexpr DWORD kIlotUninstall = 0x00000001;
-  using InstallLayoutOrTipFn = BOOL(WINAPI*)(LPCWSTR, DWORD);
-  HMODULE input = LoadLibraryExW(L"input.dll", nullptr,
-                                 LOAD_LIBRARY_SEARCH_SYSTEM32);
-  if (input == nullptr) {
-    return 2;
-  }
-  auto fn = reinterpret_cast<InstallLayoutOrTipFn>(
-      GetProcAddress(input, "InstallLayoutOrTip"));
-  const BOOL ok =
-      fn != nullptr && fn(kProfile, enable ? 0 : kIlotUninstall);
-  FreeLibrary(input);
-  return ok ? 0 : 1;
-}
-
 int RunServerMain(int argc, wchar_t** argv) {
-  for (int i = 1; i < argc; ++i) {
-    const std::wstring_view arg(argv[i]);
-    if (arg == L"--shutdown") {
-      return RunShutdownRequest();
-    }
-    if (arg == L"--enable-ime" || arg == L"--disable-ime") {
-      // 安装结束，恢复自启。卸载时 --disable-ime 在停服务之后立刻运行，那时不能清，标记靠期限失效。
-      if (arg == L"--enable-ime") ClearInstallHold();
-      return RunImeListRequest(arg == L"--enable-ime");
-    }
-    if (arg == L"--install-tip" || arg == L"--uninstall-tip" || arg == L"--rollback-tip") {
-      std::wstring dir;
-      bool do_register = true;
-      for (int j = i + 1; j < argc; ++j) {
-        if (std::wstring_view(argv[j]) == L"--no-register") do_register = false;
-        else dir = argv[j];
-      }
-      if (arg == L"--install-tip") return suzu::win::server::RunInstallTip(dir, do_register);
-      if (arg == L"--rollback-tip") return suzu::win::server::RunRollbackTip(dir, do_register);
-      return suzu::win::server::RunUninstallTip(dir, do_register);
-    }
-  }
-
   std::wstring input_pipe_name;
   std::wstring control_pipe_name;
   std::wstring mutex_name;
@@ -768,7 +644,7 @@ int RunServerMain(int argc, wchar_t** argv) {
   }
   if (mutex_name.empty()) {
     // 默认身份（由输入法或开机自启拉起）在安装期间不启动，见 InstallHoldActive
-    if (InstallHoldActive()) {
+    if (suzu::win::server::InstallHoldActive()) {
       std::fprintf(stderr, "[suzu_server] stage=startup status=install_hold_exit\n");
       std::fflush(stderr);
       return 0;
