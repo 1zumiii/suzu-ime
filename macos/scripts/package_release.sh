@@ -100,40 +100,16 @@ for bin in "${DYLIBS[@]}" "$STAGED_APP/Contents/Helpers/SuzuSettings.app" "$STAG
 done
 echo "TeamIdentifier 校验通过：$APP_TEAM"
 
-# postinstall 以当前用户身份运行。支持进程内换核心的输入法进程（suzu_runtime.txt 里 swap=1）先请它换上新核心，
-# 它答应（accepted）或已是新版（current）就不结束进程，宿主的输入连接不断；其余情况照旧结束进程，系统按需拉起新版。
-cat > "$OUT_DIR/scripts/postinstall" <<'POSTINSTALL'
-#!/usr/bin/env bash
-SUPPORT="$HOME/Library/Application Support/Suzu"
-STATE="$SUPPORT/suzu_runtime.txt"
-REPLY="$SUPPORT/suzu_swap_reply.txt"
-
-for pid in $(/usr/bin/pgrep -U "$(/usr/bin/id -u)" -x Suzu); do
-  keep=0
-  if /usr/bin/grep -qx "pid=$pid" "$STATE" 2>/dev/null && /usr/bin/grep -qx "swap=1" "$STATE" 2>/dev/null; then
-    /bin/rm -f "$REPLY"
-    if /bin/kill -USR1 "$pid" 2>/dev/null; then
-      for _ in $(/usr/bin/seq 1 100); do
-        if [[ -f "$REPLY" ]]; then
-          read -r reply_pid answer < "$REPLY" || true
-          if [[ "$reply_pid" == "$pid" ]]; then
-            [[ "$answer" == "accepted" || "$answer" == "current" ]] && keep=1
-            break
-          fi
-        fi
-        /bin/sleep 0.1
-      done
-    fi
-  fi
-  if [[ "$keep" != "1" ]]; then
-    /bin/kill -TERM "$pid" 2>/dev/null || true
-  fi
-done
+# postinstall 以当前用户身份运行。先用 stop_or_swap.sh 请正在运行的输入法进程在进程内换核心，换不了才结束进程。
+{
+  cat "$SCRIPT_DIR/stop_or_swap.sh"
+  cat <<'POSTINSTALL'
 /usr/bin/killall SuzuSettings 2>/dev/null || true
 # 注册输入源，Suzu 不在启用列表里时尝试启用。macOS 26.5 起系统不让程序启用第三方输入法，这时由收尾步骤打开设置引导。
 "$HOME/Library/Input Methods/Suzu.app/Contents/Helpers/suzu-input-source" install || true
 exit 0
 POSTINSTALL
+} > "$OUT_DIR/scripts/postinstall"
 chmod +x "$OUT_DIR/scripts/postinstall"
 
 PKG_ID="izumiii.suzu.inputmethod.Suzu.pkg"

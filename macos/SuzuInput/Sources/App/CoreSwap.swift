@@ -7,7 +7,7 @@ import os
 /// 1. 安装包的 postinstall 读 `suzu_runtime.txt`，确认正在运行的进程支持换核心，给它发 SIGUSR1。
 /// 2. 本进程从磁盘读新应用包的 Info.plist，判断能不能换：前端 ABI 一致、令牌不同、没到次数上限、
 ///    新版本目录克隆成功、新核心能打开且握手通过。结果写进 `suzu_swap_reply.txt`。
-///    回答 restart 时，postinstall 照旧结束进程。
+///    回答 restart 时（前端有改动等），postinstall 有序结束进程；回答 unknown 或没有回答时不动进程，只报告。
 /// 3. 等当前没有组字（最多 8 秒，之后上屏当前组字），释放所有会话，等旧核心的最后一个引用放下、彻底收尾，
 ///    再从新版本目录建核心。新核心建不起来就用旧版本目录重建旧核心；都失败时按计划退出，由系统重新拉起。
 ///
@@ -26,8 +26,9 @@ enum CoreSwap {
     private static var signalSource: (any DispatchSourceSignal)?
     private static let controllers = NSHashTable<SuzuInputController>.weakObjects()
 
-    /// 本进程启动时的前端 ABI 号。
-    private static let frontendABI = CoreRuntime.bundleInfo(from: Bundle.main.infoDictionary ?? [:])?.frontendABI
+    /// 本进程启动时读到的构建身份。start() 里取，之后应用包被换掉也不变
+    private static var launchInfo: CoreRuntime.BundleInfo?
+    private static var frontendABI: Int? { launchInfo?.frontendABI }
 
     static var runtimeRoot: URL? { SuzuApp.userDataURL?.appendingPathComponent("runtime", isDirectory: true) }
 
@@ -38,6 +39,7 @@ enum CoreSwap {
 
     /// 启动时调用：写状态文件，安装 SIGUSR1 处理。
     static func start() {
+        launchInfo = CoreRuntime.bundleInfo(from: Bundle.main.infoDictionary ?? [:])
         writeState()
         signal(SIGUSR1, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
@@ -60,7 +62,8 @@ enum CoreSwap {
 
     private static func handleRequest() {
         let running = SuzuApp.runtime.flatMap { rt in
-            frontendABI.map { CoreRuntime.BundleInfo(version: SuzuApp.runningVersion, token: rt.token, frontendABI: $0) }
+            launchInfo.map { CoreRuntime.BundleInfo(version: SuzuApp.runningVersion, token: rt.token,
+                                                    frontendABI: $0.frontendABI, frontendHash: $0.frontendHash) }
         }
         let installed = CoreRuntime.bundleInfo(at: Bundle.main.bundleURL)
         switch CoreRuntime.swapDecision(running: running, installed: installed, swapCount: swapCount,
@@ -70,6 +73,9 @@ enum CoreSwap {
         case .restart(let why):
             logger.info("Core swap declined, restart instead: \(why, privacy: .public)")
             reply("restart")
+        case .unknown(let why):
+            logger.error("Build identity unknown, not replacing: \(why, privacy: .public)")
+            reply("unknown")
         case .swap(let info):
             guard let root = runtimeRoot else { reply("restart"); return }
             do {

@@ -2,13 +2,13 @@
 # Suzu macOS 客户端开发期安装脚本：
 # 1. 优先使用固定本地开发证书签名（避免 ad-hoc 重签改变 cdhash 导致辅助功能 AX 授权失效）；
 # 2. 同目录原子换包（ditto -> .Suzu.app.new -> 签名校验 -> mv 换入 Suzu.app）；
-# 3. killall Suzu 后绝不手动 open，改用 TISSelectInputSource 切换一次输入源触发系统按需拉起。
+# 3. 与正式版 postinstall 共用 stop_or_swap.sh：进程能在进程内换核心就不结束；否则结束进程，由系统按需拉起。
+#    不切换输入源：跨进程 TISSelectInputSource 从键盘布局切入输入法会让 IMK 停止送键（rime/squirrel#1162）。
 #
 # 用法：
 #   macos/scripts/install_dev.sh [build/Suzu.app 路径]
 # 可选环境变量：
 #   SUZU_SIGN_IDENTITY  覆盖签名证书名（默认优先 "Suzu Local Dev Signing"，未找到时回退 "-"）
-#   SUZU_SKIP_SWITCH=1  跳过自动切换输入源
 
 set -euo pipefail
 
@@ -20,7 +20,6 @@ DST_APP="$DST_DIR/Suzu.app"
 STAGE_APP="$DST_DIR/.Suzu.app.new"
 BACKUP_APP="$DST_DIR/.Suzu.app.old"
 DEFAULT_CERT="Suzu Local Dev Signing"
-SUZU_TIS_ID="izumiii.suzu.inputmethod.Suzu.Hans"
 
 if [[ ! -d "$SRC_APP" ]]; then
   echo "错误：未找到构建产物：$SRC_APP" >&2
@@ -78,49 +77,10 @@ if ! mv "$STAGE_APP" "$DST_APP"; then
 fi
 rm -rf "$BACKUP_APP"
 
-echo "[4/4] 结束旧进程并刷新输入源（不手动 open）..."
-killall Suzu 2>/dev/null || true
+echo "[4/4] 换核心或结束旧进程（不切换输入源，不手动 open）..."
 killall SuzuSettings 2>/dev/null || true
-sleep 0.3
-
-if [[ "${SUZU_SKIP_SWITCH:-0}" != "1" ]] && command -v swift >/dev/null 2>&1; then
-  swift - "$SUZU_TIS_ID" <<'SWIFT' || true
-import Carbon
-import Foundation
-
-let targetID = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "izumiii.suzu.inputmethod.Suzu.Hans"
-
-func findSource(_ id: String) -> TISInputSource? {
-    let props = [kTISPropertyInputSourceID as String: id] as CFDictionary
-    guard let list = TISCreateInputSourceList(props, false)?.takeRetainedValue() as? [TISInputSource] else {
-        return nil
-    }
-    return list.first
-}
-
-func currentSourceID() -> String? {
-    guard let cur = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
-          let raw = TISGetInputSourceProperty(cur, kTISPropertyInputSourceID) else {
-        return nil
-    }
-    return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
-}
-
-let before = currentSourceID() ?? ""
-if let abc = findSource("com.apple.keylayout.ABC") ?? findSource("com.apple.keylayout.US") {
-    _ = TISSelectInputSource(abc)
-    usleep(300_000)
-}
-if before == targetID || before.hasPrefix("izumiii.suzu.inputmethod.Suzu") {
-    if let suzu = findSource(targetID) {
-        _ = TISSelectInputSource(suzu)
-        print("已自动切换输入源：ABC -> \(targetID)")
-    }
-} else {
-    print("当前输入源为 \(before.isEmpty ? "未知" : before)，下次切到 Suzu 时系统将按需启动新进程。")
-}
-SWIFT
-fi
+# 与正式版 postinstall 相同：能换核心就不结束进程；前端有改动时有序重启；读不到构建身份时不动进程
+"$SCRIPT_DIR/stop_or_swap.sh"
 
 echo ""
 echo "安装完成：$DST_APP"

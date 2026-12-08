@@ -235,11 +235,15 @@ struct FrontendChecks {
             .appendingPathComponent("Suzu.app")
         guard let info = CoreRuntime.bundleInfo(at: app) else { throw Failure(detail: "Read SuzuCoreToken from Suzu.app") }
         try check(info.frontendABI >= 1 && CoreRuntime.isValidToken(info.token), "Bundle carries a token and frontend ABI")
+        try check(info.token.hasPrefix("c") && info.token != info.version.replacingOccurrences(of: ".", with: "_"),
+                  "Core token is a content digest, not the release version")
+        try check(info.frontendHash?.isEmpty == false, "Bundle carries a frontend hash")
         try check(fm.fileExists(atPath: app.appendingPathComponent("Contents/Frameworks/librime.\(info.token).dylib").path),
                   "librime is staged under its versioned name")
 
         // 判断：只看版本信息
-        let newer = CoreRuntime.BundleInfo(version: "9.9.9", token: info.token + "_n", frontendABI: info.frontendABI)
+        let newer = CoreRuntime.BundleInfo(version: "9.9.9", token: info.token + "_n", frontendABI: info.frontendABI,
+                                           frontendHash: info.frontendHash)
         func decide(_ installed: CoreRuntime.BundleInfo, count: Int = 0, pending: Bool = false,
                     failed: Set<String> = []) -> CoreRuntime.SwapDecision {
             CoreRuntime.swapDecision(running: info, installed: installed, swapCount: count, swapLimit: 8,
@@ -248,8 +252,18 @@ struct FrontendChecks {
         try check(decide(info) == .current, "Same token needs nothing")
         try check(decide(newer) == .swap(newer), "Newer token with the same frontend ABI swaps")
         if case .restart = decide(CoreRuntime.BundleInfo(version: "9.9.9", token: newer.token,
-                                                         frontendABI: info.frontendABI + 1)) {} else {
+                                                         frontendABI: info.frontendABI + 1,
+                                                         frontendHash: info.frontendHash)) {} else {
             throw Failure(detail: "Frontend ABI change restarts")
+        }
+        // 同一发布版本号也按内容区分：前端变了就重启，核心令牌相同也一样；读不到前端摘要时不自动替换
+        if case .restart = decide(CoreRuntime.BundleInfo(version: info.version, token: info.token,
+                                                         frontendABI: info.frontendABI, frontendHash: "other")) {} else {
+            throw Failure(detail: "Frontend change restarts even with the same core token")
+        }
+        if case .unknown = decide(CoreRuntime.BundleInfo(version: info.version, token: newer.token,
+                                                         frontendABI: info.frontendABI, frontendHash: nil)) {} else {
+            throw Failure(detail: "Missing frontend hash is unknown")
         }
         if case .restart = decide(newer, count: 8) {} else { throw Failure(detail: "Swap limit restarts") }
         if case .restart = decide(newer, pending: true) {} else { throw Failure(detail: "Pending swap restarts") }

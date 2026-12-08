@@ -21,6 +21,8 @@ struct CoreRuntime: Sendable, Equatable {
         let version: String
         let token: String
         let frontendABI: Int
+        /// 前端主程序的内容摘要（SuzuFrontendHash）。读不到时为 nil，按未知处理
+        var frontendHash: String? = nil
     }
 
     static func bundleInfo(at bundleURL: URL) -> BundleInfo? {
@@ -35,7 +37,8 @@ struct CoreRuntime: Sendable, Equatable {
         guard let token = dict["SuzuCoreToken"] as? String, isValidToken(token),
               let version = dict["CFBundleShortVersionString"] as? String else { return nil }
         let abi = (dict["SuzuFrontendABI"] as? Int) ?? Int(dict["SuzuFrontendABI"] as? String ?? "") ?? 0
-        return BundleInfo(version: version, token: token, frontendABI: abi)
+        let frontend = (dict["SuzuFrontendHash"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return BundleInfo(version: version, token: token, frontendABI: abi, frontendHash: frontend)
     }
 
     static func isValidToken(_ token: String) -> Bool {
@@ -85,8 +88,10 @@ struct CoreRuntime: Sendable, Equatable {
     enum SwapDecision: Equatable {
         /// 装的就是正在运行的版本，什么都不做
         case current
-        /// 不能在进程内换，改为结束进程
+        /// 不能在进程内换，改为有序重启
         case restart(String)
+        /// 读不到某一方的构建身份，不自动替换
+        case unknown(String)
         case swap(BundleInfo)
     }
 
@@ -94,6 +99,10 @@ struct CoreRuntime: Sendable, Equatable {
     static func swapDecision(running: BundleInfo?, installed: BundleInfo?, swapCount: Int, swapLimit: Int,
                              pending: Bool, failedTokens: Set<String>) -> SwapDecision {
         guard let running, let installed else { return .restart("missing version info") }
+        guard let runningFrontend = running.frontendHash, let installedFrontend = installed.frontendHash else {
+            return .unknown("frontend hash unavailable")
+        }
+        if installedFrontend != runningFrontend { return .restart("frontend changed") }
         if installed.token == running.token { return .current }
         if pending { return .restart("a swap is already pending") }
         if installed.frontendABI != running.frontendABI { return .restart("frontend ABI changed") }

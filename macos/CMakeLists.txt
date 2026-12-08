@@ -32,7 +32,7 @@ set(_shared_res "${CMAKE_CURRENT_SOURCE_DIR}/Shared/Resources")
 set(_input_res "${CMAKE_CURRENT_SOURCE_DIR}/SuzuInput/Resources")
 set(_settings_res "${CMAKE_CURRENT_SOURCE_DIR}/SuzuSettings/Resources")
 
-# 核心版本令牌：Info.plist 的 SuzuCoreToken，也用作 librime 的 install name 后缀与版本目录名。
+# 核心令牌的占位值。构建最后由 stamp_build_identity.sh 换成内容摘要，版本目录名与 librime 的 install name 后缀都用它。
 # 前端 ABI 号：输入法前端与核心、方案数据之间的约定有不兼容改动时加 1，升级时就不在进程内换核心，改为结束进程。
 string(REPLACE "." "_" SUZU_CORE_TOKEN "${PROJECT_VERSION}")
 set(SUZU_FRONTEND_ABI 1 CACHE STRING "输入法前端 ABI 号")
@@ -123,15 +123,13 @@ set(_fw "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Frameworks")
 add_custom_command(TARGET SuzuInput POST_BUILD
   # Ninja's legacy Swift rule writes an unused dependency sidecar in Contents/MacOS.
   COMMAND ${CMAKE_COMMAND} -E rm -f "$<TARGET_FILE:SuzuInput>.d"
-  COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/stage_frameworks.sh"
-    "${_fw}" "$<TARGET_FILE:suzu_input_core>" "${SUZU_RIME_LIB_DIR}" "${SUZU_CORE_TOKEN}"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_icon_out}/Assets.car" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_shared_res}/AppIcon.icns" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/SuzuBrand.icns"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_input_res}/suzu_menu.pdf" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/SuzuMenuBarIcon.pdf"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${_input_res}/en.lproj" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/en.lproj"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${_input_res}/zh-Hans.lproj" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/zh-Hans.lproj"
-  COMMENT "复制 Suzu Input Core、带版本令牌的 librime 与图标/本地化资源到应用包")
+  COMMENT "复制图标与本地化资源到应用包")
 
 # 独立按需启动的 SwiftUI 设置 App（打包到 Suzu.app/Contents/Helpers/SuzuSettings.app）
 add_executable(SuzuSettings MACOSX_BUNDLE ${SUZU_SETTINGS_SOURCES} ${SUZU_SHARED_SOURCES})
@@ -213,6 +211,16 @@ else()
   endif()
 endif()
 
+# 最后一步：按核心、librime、方案数据和前端主程序的内容写构建身份，并放好带令牌的 librime（见 stamp_build_identity.sh）
+add_custom_target(SuzuBuildIdentity ALL
+  COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/stamp_build_identity.sh"
+    "$<TARGET_BUNDLE_DIR:SuzuInput>" "$<TARGET_FILE:suzu_input_core>" "${SUZU_RIME_LIB_DIR}"
+  DEPENDS SuzuInput SuzuHelpers suzu_input_core
+  COMMENT "写入构建身份并放好带令牌的动态库")
+if(TARGET SuzuSharedData)
+  add_dependencies(SuzuBuildIdentity SuzuSharedData)
+endif()
+
 option(SUZU_MAC_FRONTEND_TESTS "构建无窗口的 macOS 前端测试" ON)
 if(SUZU_MAC_FRONTEND_TESTS)
   enable_testing()
@@ -237,7 +245,7 @@ if(SUZU_MAC_FRONTEND_TESTS)
     "$<$<COMPILE_LANGUAGE:Swift>:${_bridging_header}>")
   target_include_directories(SuzuFrontendChecks PRIVATE "${_core_include}" "${CMAKE_CURRENT_SOURCE_DIR}/Shared/Sources")
   target_link_libraries(SuzuFrontendChecks PRIVATE "-framework AppKit" "-framework Carbon" "-framework CoreText")
-  add_dependencies(SuzuFrontendChecks SuzuInput SuzuHelpers suzu_input_core)
+  add_dependencies(SuzuFrontendChecks SuzuInput SuzuHelpers suzu_input_core SuzuBuildIdentity)
   add_test(NAME suzu_frontend_checks COMMAND SuzuFrontendChecks "${CMAKE_CURRENT_BINARY_DIR}/frontend-test")
   set_tests_properties(suzu_frontend_checks PROPERTIES TIMEOUT 20)
 
