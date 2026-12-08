@@ -53,14 +53,19 @@ guard let library = startupLibrary ?? (try? CoreLibrary.bundled()) else {
 guard library.handshake().status == SUZU_OK else {
     fatalError("Suzu Input Core 的 ABI 版本与前端不一致")
 }
-guard let core = SuzuApp.makeCore(library: library, sharedDataDir: sharedDataDir) else {
+// 不能用顶层的 let 持有核心：顶层变量是全局的，会让第一个核心一直活着，换核心时等不到它销毁。
+// 核心只由 SuzuApp.core 持有。
+@MainActor
+func startCore() -> (any DispatchSourceSignal)? {
+    guard let core = SuzuApp.makeCore(library: library, sharedDataDir: sharedDataDir) else { return nil }
+    SuzuApp.core = core
+    // Process termination can arrive while IMK is awaiting a host reply on the main thread.
+    return core.handleSIGTERM()
+}
+guard let termination = startCore() else {
     startupLog.error("Could not initialize Suzu Input Core")
     exit(EXIT_FAILURE)
 }
-SuzuApp.core = core
-
-// Process termination can arrive while IMK is awaiting a host reply on the main thread.
-let termination = core.handleSIGTERM()
 
 let connectionName = Bundle.main.infoDictionary?["InputMethodConnectionName"] as? String ?? "izumiii.suzu.inputmethod.Suzu_Connection"
 guard let server = IMKServer(name: connectionName, bundleIdentifier: Bundle.main.bundleIdentifier) else {
