@@ -606,10 +606,38 @@ int RunShutdownRequest() {
   return 1;
 }
 
+// SuzuServer.exe --enable-ime / --disable-ime：把 Suzu 加入或移出当前用户的
+// 输入法列表（“设置 > 时间和语言 > 语言和区域”里中文下的键盘）。安装器以当前
+// 用户身份调用：只注册 TIP 时输入法不会出现在切换列表里，用户找不到。
+// 只添加，不设为默认输入法。返回 0 表示成功。
+int RunImeListRequest(bool enable) {
+  // 0804 = zh-CN；后两段是 SuzuTIP 的 CLSID 和语言配置 GUID（见 SuzuTIP/src/guids.h）。
+  constexpr wchar_t kProfile[] =
+      L"0804:{8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D01}"
+      L"{8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D02}";
+  constexpr DWORD kIlotUninstall = 0x00000001;
+  using InstallLayoutOrTipFn = BOOL(WINAPI*)(LPCWSTR, DWORD);
+  HMODULE input = LoadLibraryExW(L"input.dll", nullptr,
+                                 LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (input == nullptr) {
+    return 2;
+  }
+  auto fn = reinterpret_cast<InstallLayoutOrTipFn>(
+      GetProcAddress(input, "InstallLayoutOrTip"));
+  const BOOL ok =
+      fn != nullptr && fn(kProfile, enable ? 0 : kIlotUninstall);
+  FreeLibrary(input);
+  return ok ? 0 : 1;
+}
+
 int RunServerMain(int argc, wchar_t** argv) {
   for (int i = 1; i < argc; ++i) {
-    if (std::wstring_view(argv[i]) == L"--shutdown") {
+    const std::wstring_view arg(argv[i]);
+    if (arg == L"--shutdown") {
       return RunShutdownRequest();
+    }
+    if (arg == L"--enable-ime" || arg == L"--disable-ime") {
+      return RunImeListRequest(arg == L"--enable-ime");
     }
   }
 

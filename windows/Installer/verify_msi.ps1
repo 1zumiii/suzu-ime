@@ -70,7 +70,7 @@ $caView.GetType().InvokeMember("Close", "InvokeMethod", $null, $caView, $null)
 Write-Host "MSI CustomAction entries ($($caEntries.Count) total):"
 $caEntries | Format-Table -AutoSize
 
-foreach ($reqAction in @("RegisterTipX64", "RegisterTipX86", "UnregisterTipX64", "UnregisterTipX86")) {
+foreach ($reqAction in @("RegisterTipX64", "RegisterTipX86", "UnregisterTipX64", "UnregisterTipX86", "EnableImeForUser", "DisableImeForUser")) {
   $hit = $caEntries | Where-Object { $_.Action -eq $reqAction -and $_.Target -match "regsvr32\.exe" }
   if (-not $hit) {
     throw "Missing expected TSF registration CustomAction: $reqAction"

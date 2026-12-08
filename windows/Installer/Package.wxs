@@ -77,9 +77,8 @@
       </Component>
     </ComponentGroup>
 
-    <!-- Invoke DllRegisterServer/DllUnregisterServer via regsvr32 so both COM
-         CLSID and full TSF Profile (bEnabledByDefault=FALSE) + Categories are
-         registered cleanly without auto-enabling or altering default IME. -->
+    <!-- 经 regsvr32 调用 DllRegisterServer/DllUnregisterServer，注册 COM CLSID、
+         TSF Profile（bEnabledByDefault=TRUE）与全部 Category。不修改默认输入法。 -->
     <CustomAction
         Id="RegisterTipX64"
         Directory="INSTALLFOLDER"
@@ -132,6 +131,23 @@
         Execute="immediate"
         Impersonate="no"
         Return="ignore" />
+    <!-- 把 Suzu 加入或移出当前用户的输入法列表。只注册 TIP 的话，输入法不会出现在
+         Win+空格 的切换列表里，用户装完找不到。以当前用户身份运行才写得到这个用户的
+         列表；静默部署时可能没有交互用户，失败忽略。只添加，不设为默认输入法。 -->
+    <CustomAction
+        Id="EnableImeForUser"
+        Directory="INSTALLFOLDER"
+        ExeCommand="&quot;[#FileSuzuServer]&quot; --enable-ime"
+        Execute="immediate"
+        Impersonate="yes"
+        Return="ignore" />
+    <CustomAction
+        Id="DisableImeForUser"
+        Directory="INSTALLFOLDER"
+        ExeCommand="&quot;[INSTALLFOLDER]SuzuServer.exe&quot; --disable-ime"
+        Execute="immediate"
+        Impersonate="yes"
+        Return="ignore" />
     <!-- 经 explorer.exe 启动：安装器的令牌是提权的，直接启动的服务会带管理员权限。
          explorer 用当前登录用户的普通令牌启动程序。 -->
     <CustomAction
@@ -152,7 +168,9 @@
            否则用户已添加的输入法会被移出语言列表，新版本重新注册后默认不启用。 -->
       <Custom Action="UnregisterTipX86" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="UnregisterTipX64" After="UnregisterTipX86" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
-      <Custom Action="LaunchSuzuServer" After="InstallFinalize" Condition="NOT REMOVE" />
+      <Custom Action="DisableImeForUser" After="StopSuzuSettings" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="EnableImeForUser" After="InstallFinalize" Condition="NOT REMOVE" />
+      <Custom Action="LaunchSuzuServer" After="EnableImeForUser" Condition="NOT REMOVE" />
     </InstallExecuteSequence>
 
     <Feature Id="MainFeature" Title="Suzu Input Method" Level="1">

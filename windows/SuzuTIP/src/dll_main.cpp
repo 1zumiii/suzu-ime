@@ -101,8 +101,8 @@ HRESULT RegisterTsfProfileAndCategories(const wchar_t* dll_path) {
                                 reinterpret_cast<void**>(&profile_mgr));
   if (FAILED(hr) || profile_mgr == nullptr) return hr;
 
-  // Register ONLY (bEnabledByDefault = FALSE): never auto-enable or alter the
-  // user's default input method.
+  // bEnabledByDefault = TRUE：本机新建的用户默认带上 Suzu。当前用户的输入法
+  // 列表由安装器调用 SuzuServer.exe --enable-ime 添加。两者都不改默认输入法。
   hr = profile_mgr->RegisterProfile(
       kClsidSuzuTextService,
       0x0804,  // zh-CN
@@ -114,7 +114,7 @@ HRESULT RegisterTsfProfileAndCategories(const wchar_t* dll_path) {
       0,
       nullptr,
       0,
-      FALSE,  // bEnabledByDefault
+      TRUE,  // bEnabledByDefault
       0);
   profile_mgr->Release();
   if (FAILED(hr)) return hr;
