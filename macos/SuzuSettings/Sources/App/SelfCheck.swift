@@ -51,6 +51,7 @@ func runSelfCheck(dirPath: String) -> Int32 {
             return 1
         }
         try checkModelLibrary(in: dirURL)
+        try checkRangeDownloader(in: dirURL)
         // 界面文案从 zh-Hans.lproj/Localizable.strings 读取；文件没打进包时这里会拿回占位值
         let probe = Bundle.main.localizedString(forKey: "排序参数已锁定", value: "\u{0}", table: nil)
         guard probe != "\u{0}" else {
@@ -152,4 +153,113 @@ func checkModelLibrary(in parent: URL) throws {
         try library.importGrammar(from: wrong)
         throw CheckFailure(message: "a non-.gram file was accepted as the grammar model")
     } catch ModelLibrary.Failure.grammarFile {}
+}
+
+/// 假的下载服务器：按 Range 返回 206，可以让指定起点的一段第一次只发一半就断开，也可以不支持 Range。
+private final class FakeRangeServer: URLProtocol {
+    nonisolated(unsafe) static var payload = Data()
+    nonisolated(unsafe) static var supportsRange = true
+    nonisolated(unsafe) static var dropOnce: Set<Int64> = []
+    nonisolated(unsafe) static var requests = 0
+    static let lock = NSLock()
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "range.test" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        let url = request.url!
+        let (payload, supportsRange) = Self.lock.withLock { () -> (Data, Bool) in
+            Self.requests += 1
+            return (Self.payload, Self.supportsRange)
+        }
+        let size = Int64(payload.count)
+        guard supportsRange, let header = request.value(forHTTPHeaderField: "Range"),
+              let bounds = Self.parse(header, size: size) else {
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                headerFields: ["Content-Length": "\(size)"])!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: payload)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
+        let body = payload.subdata(in: Int(bounds.start)..<Int(bounds.end + 1))
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 206, httpVersion: nil, headerFields: [
+            "Content-Range": "bytes \(bounds.start)-\(bounds.end)/\(size)",
+            "Content-Length": "\(body.count)",
+        ])!, cacheStoragePolicy: .notAllowed)
+        let drop = Self.lock.withLock { Self.dropOnce.remove(bounds.start) != nil }
+        if drop {
+            client?.urlProtocol(self, didLoad: body.prefix(body.count / 2))
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        }
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    private static func parse(_ header: String, size: Int64) -> (start: Int64, end: Int64)? {
+        guard header.hasPrefix("bytes=") else { return nil }
+        let parts = header.dropFirst(6).split(separator: "-")
+        guard parts.count == 2, let start = Int64(parts[0]), let end = Int64(parts[1]), start <= end, end < size else {
+            return nil
+        }
+        return (start, end)
+    }
+}
+
+/// 分段下载的离线自检：拼接正确、断线后续传、服务器不支持 Range 时让调用方退回单连接。
+func checkRangeDownloader(in parent: URL) throws {
+    struct CheckFailure: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+    final class Box: @unchecked Sendable {
+        var result: Result<Bool, Error> = .success(false)
+        var lastReport: Int64 = 0
+    }
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [FakeRangeServer.self]
+    let size = 20 * 1_048_576
+    var payload = Data(count: size)
+    payload.withUnsafeMutableBytes { buffer in
+        for index in stride(from: 0, to: size, by: 4096) { buffer[index] = UInt8(truncatingIfNeeded: index / 4096 &* 31) }
+    }
+    let destination = parent.appendingPathComponent("range-check-\(UUID().uuidString).bin")
+    defer { try? FileManager.default.removeItem(at: destination) }
+
+    func run(supportsRange: Bool, dropOnce: Set<Int64>) -> Box {
+        FakeRangeServer.lock.withLock {
+            FakeRangeServer.payload = payload
+            FakeRangeServer.supportsRange = supportsRange
+            FakeRangeServer.dropOnce = dropOnce
+            FakeRangeServer.requests = 0
+        }
+        let box = Box()
+        let done = DispatchSemaphore(value: 0)
+        let downloader = RangeDownloader(url: URL(string: "https://range.test/model.gguf")!, size: Int64(size),
+                                         configuration: configuration) { box.lastReport = max(box.lastReport, $0) }
+        Task.detached {
+            do { box.result = .success(try await downloader.run(to: destination)) } catch { box.result = .failure(error) }
+            done.signal()
+        }
+        done.wait()
+        return box
+    }
+
+    guard RangeDownloader.shouldSegment(size: Int64(size)) else { throw CheckFailure(message: "20 MB file not segmented") }
+    let per = Int64(size) / 5
+    let plain = run(supportsRange: true, dropOnce: [])
+    guard case .success(true) = plain.result, try Data(contentsOf: destination) == payload,
+          plain.lastReport == Int64(size) else {
+        throw CheckFailure(message: "segmented download did not reassemble the file: \(plain.result)")
+    }
+    let resumed = run(supportsRange: true, dropOnce: [0, per * 2])
+    let resumedRequests = FakeRangeServer.lock.withLock { FakeRangeServer.requests }
+    guard case .success(true) = resumed.result, try Data(contentsOf: destination) == payload, resumedRequests == 7 else {
+        throw CheckFailure(message: "interrupted segments were not resumed: \(resumed.result), \(resumedRequests) requests")
+    }
+    let unsupported = run(supportsRange: false, dropOnce: [])
+    guard case .success(false) = unsupported.result, !FileManager.default.fileExists(atPath: destination.path) else {
+        throw CheckFailure(message: "server without Range support did not fall back: \(unsupported.result)")
+    }
 }

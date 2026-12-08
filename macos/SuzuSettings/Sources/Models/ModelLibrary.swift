@@ -86,6 +86,8 @@ struct ModelLibrary: Sendable {
     }
 
     private static let grammarFilename = "wanxiang-lts-zh-hans.gram"
+    /// 模型的下载源：HuggingFace 和 hf-mirror，按测速结果排序。
+    private static let modelHosts = [URL(string: "https://huggingface.co")!, URL(string: "https://hf-mirror.com")!]
     private static let grammarRelease = URL(string: "https://api.github.com/repos/amzxyz/rime-wanxiang-data/releases/tags/LTS")!
     private static let grammarDownload = URL(string: "https://github.com/amzxyz/rime-wanxiang-data/releases/download/LTS/\(grammarFilename)")!
     var root: URL { userDataDir.appendingPathComponent(".suzu-models", isDirectory: true) }
@@ -279,17 +281,33 @@ struct ModelLibrary: Sendable {
 
         let files = Files(directory: staging)
         let total = Double(model.size + model.vocab_size)
-        let base = URL(string: "https://huggingface.co")!
-            .appendingPathComponent(model.repo).appendingPathComponent("resolve")
-            .appendingPathComponent(model.revision).appendingPathComponent(model.file)
-        try await download(base, to: files.weights, maxSize: model.size) {
-            progress(Double($0) / total)
+        // 先给每个源测速，快的排前面；一个源失败就换下一个。文件都按目录里的 SHA-256 校验，镜像同样可信。
+        let candidates = Self.modelHosts.map {
+            $0.appendingPathComponent(model.repo).appendingPathComponent("resolve")
+                .appendingPathComponent(model.revision).appendingPathComponent(model.file)
         }
-        try await download(base.deletingLastPathComponent().appendingPathComponent(model.file + ".vocab.txt"),
-                           to: files.vocab, maxSize: model.vocab_size) {
-            progress(Double(model.size + $0) / total)
+        var lastError: Error?
+        var downloaded = false
+        for base in await RangeDownloader.orderBySpeed(candidates) {
+            do {
+                try await download(base, to: files.weights, maxSize: model.size) {
+                    progress(Double($0) / total)
+                }
+                try await download(base.deletingLastPathComponent().appendingPathComponent(model.file + ".vocab.txt"),
+                                   to: files.vocab, maxSize: model.vocab_size) {
+                    progress(Double(model.size + $0) / total)
+                }
+                try verify(files, model: model)
+                downloaded = true
+                break
+            } catch {
+                try Task.checkCancellation()
+                lastError = error
+                try? fm.removeItem(at: files.weights)
+                try? fm.removeItem(at: files.vocab)
+            }
         }
-        try verify(files, model: model)
+        guard downloaded else { throw lastError ?? Failure.missing }
         try Task.checkCancellation()
         try fm.moveItem(at: staging, to: destination)
     }
@@ -308,6 +326,14 @@ struct ModelLibrary: Sendable {
         maxSize: Int64,
         progress: @escaping @Sendable (Int64) -> Void
     ) async throws {
+        if RangeDownloader.shouldSegment(size: maxSize) {
+            let segmented = RangeDownloader(url: url, size: maxSize, report: progress)
+            if try await segmented.run(to: destination) {
+                guard Files.fileSize(destination) == maxSize else { throw Failure.integrity }
+                return
+            }
+        }
+        // 小文件和不支持分段的服务器走单连接。
         // async 的 download(from:) 不发 didWriteData，进度和大小上限都收不到，所以用 downloadTask 加会话代理。
         let transfer = ModelDownload(destination: destination, maxSize: maxSize, report: progress)
         let session = URLSession(configuration: .default, delegate: transfer, delegateQueue: nil)

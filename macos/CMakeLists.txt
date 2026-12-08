@@ -72,6 +72,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Settings/ShortcutsView.swift
   SuzuSettings/Sources/Settings/StatusView.swift
   SuzuSettings/Sources/Models/ModelLibrary.swift
+  SuzuSettings/Sources/Models/RangeDownloader.swift
   SuzuSettings/Sources/Models/ModelStore.swift
   SuzuSettings/Sources/Models/ModelSettingsView.swift
   SuzuSettings/Sources/Migration/SquirrelMigrator.swift
