@@ -40,6 +40,12 @@ public abstract partial class SettingFieldViewModel : ObservableObject
     /// <summary>读取当前输入并校验。返回 false 时 <see cref="ErrorMessage"/> 已被设置。</summary>
     public abstract bool TryCollect(out object? value);
 
+    /// <summary>当前值是否等于服务端给出的默认值。</summary>
+    public abstract bool IsDefault { get; }
+
+    /// <summary>恢复为默认值；值有变化时照常触发 <see cref="ValueChanged"/>。</summary>
+    public abstract void ResetToDefault();
+
     /// <summary>按字段元数据与服务端当前值创建对应类型的字段视图模型。</summary>
     public static SettingFieldViewModel Create(
         SettingFieldMeta meta,
@@ -81,6 +87,10 @@ public sealed partial class BoolFieldViewModel : SettingFieldViewModel
     private bool _isOn;
 
     partial void OnIsOnChanged(bool value) => RaiseValueChanged();
+
+    public override bool IsDefault => IsOn == (Meta.Default != 0);
+
+    public override void ResetToDefault() => IsOn = Meta.Default != 0;
 
     public override bool TryCollect(out object? value)
     {
@@ -124,6 +134,10 @@ public sealed partial class KeyFieldViewModel : SettingFieldViewModel
         ClearError();
         if (CanReset) SetKey(Meta.DefaultText);
     }
+
+    public override bool IsDefault => !CanReset;
+
+    public override void ResetToDefault() => ResetDefault();
 
     /// <summary>录制时的按键（Win32 虚拟键码）。返回 true 表示已处理（按键不再交给按钮本身）。</summary>
     public bool HandleKey(int key, bool ctrl, bool alt, bool shift, bool win)
@@ -181,11 +195,24 @@ public sealed partial class NumberFieldViewModel : SettingFieldViewModel
     public double SmallChange => Meta.Step > 0 ? Meta.Step : 1;
     public bool IsInteger => Meta.Type == "int";
 
+    /// <summary>数值框的占位与悬停提示：写明默认值和范围，不用上下箭头。</summary>
+    public string Placeholder => $"默认 {Fmt(Meta.Default)}，范围 {Fmt(Meta.Min)}～{Fmt(Meta.Max)}";
+
+    private static string Fmt(double v) => v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+
     /// <summary>数值框内容，用户清空时为 NaN。</summary>
     [ObservableProperty]
     private double _number;
 
     partial void OnNumberChanged(double value) => RaiseValueChanged();
+
+    public override bool IsDefault => !double.IsNaN(Number) && Math.Abs(Number - Meta.Default) < 1e-9;
+
+    public override void ResetToDefault()
+    {
+        ClearError();
+        Number = Meta.Default;
+    }
 
     public override bool TryCollect(out object? value)
     {

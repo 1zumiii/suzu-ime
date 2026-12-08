@@ -33,6 +33,12 @@ public sealed partial class DynamicSettingsPage : Page
         base.OnNavigatedFrom(e);
     }
 
+    private void ResetDefaults_Click(object sender, RoutedEventArgs e)
+    {
+        ResetDefaultsFlyout.Hide();
+        ViewModel?.ResetDefaultsCommand.Execute(null);
+    }
+
     // 快捷键录制：按钮获得焦点时拦下按键（包括 Tab、空格、回车），不让按钮自己处理
     private void KeyRecorder_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {

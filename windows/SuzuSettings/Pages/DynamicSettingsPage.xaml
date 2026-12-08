@@ -77,7 +77,9 @@
                                 Maximum="{x:Bind Maximum}"
                                 SmallChange="{x:Bind SmallChange}"
                                 Value="{x:Bind Number, Mode=TwoWay}"
-                                SpinButtonPlacementMode="Inline"
+                                SpinButtonPlacementMode="Hidden"
+                                PlaceholderText="{x:Bind Placeholder}"
+                                ToolTipService.ToolTip="{x:Bind Placeholder}"
                                 Width="140"
                                 VerticalAlignment="Center"
                                 AutomationProperties.Name="{x:Bind Label}" />
@@ -182,6 +184,28 @@
                 </StackPanel>
             </Grid>
         </Border>
+
+        <!-- 仅在“AI 与排序”模式下显示：参数改乱了可以一键回到默认 -->
+        <Button
+            HorizontalAlignment="Right"
+            Content="恢复默认"
+            IsEnabled="{x:Bind ViewModel.CanResetDefaults, Mode=OneWay}"
+            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowAiHeader)}"
+            ToolTipService.ToolTip="把本页参数恢复为默认值">
+            <Button.Flyout>
+                <Flyout x:Name="ResetDefaultsFlyout">
+                    <StackPanel Spacing="12" MaxWidth="280">
+                        <TextBlock
+                            Text="本页参数将恢复为默认值，本地 AI 开关保持不变。"
+                            TextWrapping="Wrap" />
+                        <Button
+                            Content="恢复默认"
+                            Style="{StaticResource AccentButtonStyle}"
+                            Click="ResetDefaults_Click" />
+                    </StackPanel>
+                </Flyout>
+            </Button.Flyout>
+        </Button>
 
         <ItemsRepeater
             ItemsSource="{x:Bind ViewModel.Fields, Mode=OneWay}"

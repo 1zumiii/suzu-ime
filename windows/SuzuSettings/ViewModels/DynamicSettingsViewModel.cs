@@ -118,6 +118,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
 
     private void OnFieldValueChanged(object? sender, EventArgs e)
     {
+        OnPropertyChanged(nameof(CanResetDefaults));
         _saveCts?.Cancel();
         _saveCts?.Dispose();
         var cts = new CancellationTokenSource();
@@ -125,11 +126,11 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         PendingSave = SaveAfterDelayAsync(cts.Token);
     }
 
-    private async Task SaveAfterDelayAsync(CancellationToken cancellationToken)
+    private async Task SaveAfterDelayAsync(CancellationToken cancellationToken, TimeSpan? delay = null)
     {
         try
         {
-            await Task.Delay(SaveDelay, cancellationToken);
+            await Task.Delay(delay ?? SaveDelay, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -168,8 +169,8 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         SaveResult res = await _service.SaveSettingsAsync(changes);
         if (res.Ok)
         {
+            // 成功不弹提示：改动即生效，值就显示在控件上。
             foreach (var kv in changes) _saved[kv.Key] = kv.Value;
-            Feedback.Show(FeedbackSeverity.Success, "已保存", "设置已立即生效。");
             return;
         }
 
@@ -192,6 +193,25 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
             : ErrorLog.FirstLine(general ?? res.ErrorMessage ?? "输入法服务没有响应。"));
     }
 
+    /// <summary>本页有没有和默认值不同的字段。“恢复默认”按钮据此启用。</summary>
+    public bool CanResetDefaults => Fields.Any(f => !f.IsDefault);
+
+    partial void OnFieldsChanged(ObservableCollection<SettingFieldViewModel> value) =>
+        OnPropertyChanged(nameof(CanResetDefaults));
+
+    /// <summary>把本页显示的字段全部恢复为默认值，并立即保存一次。</summary>
+    [RelayCommand]
+    private Task ResetDefaultsAsync()
+    {
+        foreach (SettingFieldViewModel f in Fields) f.ResetToDefault();
+        _saveCts?.Cancel();
+        _saveCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _saveCts = cts;
+        PendingSave = SaveAfterDelayAsync(cts.Token, TimeSpan.Zero);
+        return PendingSave;
+    }
+
     partial void OnAiEnabledChanged(bool value)
     {
         if (_suppressAiToggle) return;
@@ -203,10 +223,8 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         GuardedAsync(async () =>
         {
             var (ok, error) = await _service.SetAiEnabledAsync(enabled);
-            Feedback.Show(
-                ok ? FeedbackSeverity.Success : FeedbackSeverity.Warning,
-                ok ? "AI 开关已更新" : "AI 状态更新失败",
-                ok ? (enabled ? "已启用本地 AI 重排。" : "已关闭本地 AI 重排，当前按纯 Rime 运行。") : (error ?? "未知错误"));
+            // 成功时开关位置和状态文字已经说明结果，只在失败时提示。
+            if (!ok) Feedback.Show(FeedbackSeverity.Warning, "AI 状态更新失败", error ?? "未知错误");
             // 以服务端的实际状态为准：失败时开关回到原位，成功时状态文字跟着更新。
             try
             {

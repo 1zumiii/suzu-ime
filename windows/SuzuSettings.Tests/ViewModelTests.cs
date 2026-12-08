@@ -331,6 +331,38 @@ public class DynamicSettingsViewModelTests
         Assert.Empty(_service.Calls);
     }
 
+    [Fact]
+    public async Task Reset_defaults_restores_every_field_on_the_page_and_saves_once()
+    {
+        var fields = new List<SettingFieldMeta>
+        {
+            new("AI", "c.gate", "double", 0, 5, 0.1, "门控", "", false, Default: 1.5),
+            new("AI", "c.topk", "int", 1, 40, 1, "候选数", "", false, Default: 10),
+            new("AI", "c.split", "bool", 0, 1, 1, "两阶段", "", false, Default: 1),
+        };
+        var values = new Dictionary<string, JsonElement>
+        {
+            ["c.gate"] = Json("3.0"),
+            ["c.topk"] = Json("10"),
+            ["c.split"] = Json("false"),
+        };
+        _service.Settings = (fields, values);
+        DynamicSettingsViewModel vm = Create(safeOnly: false);
+        await vm.ActivateAsync(CancellationToken.None);
+        Assert.True(vm.CanResetDefaults);
+
+        await vm.ResetDefaultsCommand.ExecuteAsync(null);
+
+        Assert.Equal(1.5, ((NumberFieldViewModel)vm.Fields[0]).Number);
+        Assert.True(((BoolFieldViewModel)vm.Fields[2]).IsOn);
+        Assert.NotNull(_service.SavedChanges);
+        Assert.Equal(2, _service.SavedChanges!.Count);   // 候选数本来就是默认值，不重发
+        Assert.Equal(1.5, _service.SavedChanges["c.gate"]);
+        Assert.Equal(true, _service.SavedChanges["c.split"]);
+        Assert.False(vm.CanResetDefaults);
+        Assert.Empty(_feedback.Items);
+    }
+
     private async Task<DynamicSettingsViewModel> LoadedAsync()
     {
         SeedFields();
@@ -360,8 +392,7 @@ public class DynamicSettingsViewModelTests
         Assert.NotNull(_service.SavedChanges);
         Assert.Single(_service.SavedChanges!);
         Assert.Equal(false, _service.SavedChanges!["a.flag"]);
-        Assert.Equal("已保存", _feedback.Last.Title);
-        Assert.Equal("设置已立即生效。", _feedback.Last.Message);
+        Assert.Empty(_feedback.Items);   // 保存成功不弹提示
     }
 
     [Fact]
@@ -434,7 +465,7 @@ public class DynamicSettingsViewModelTests
         await Task.Yield();
 
         Assert.Equal(new[] { "ai.set_enabled:True" }, _service.Calls);
-        Assert.Equal("AI 开关已更新", _feedback.Last.Title);
+        Assert.Empty(_feedback.Items);   // 成功时开关本身就是结果，不弹提示
     }
 
     [Fact]
