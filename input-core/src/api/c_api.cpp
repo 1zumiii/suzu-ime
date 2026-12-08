@@ -3,6 +3,7 @@
 // Rime 会话、部署、快照与宿主上文拆在 rime_backend.cpp / ctxlink_host.cpp（T2，ime-106），
 // AI 熔断、事件队列与设置读写拆在 ai_breaker.cpp / event_queue.cpp / settings.cpp（T3，ime-107），
 // 本文件只做组装与转发。
+#include <cstdio>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -70,7 +71,13 @@ int32_t current_ai_state(const SuzuCore * core) {
         case suzu::EngineState::Idle:
             // 按需加载：配了模型就是下一次请求时加载（空闲卸载后也回到这里）。对用户来说
             // AI 可用，报“正常”。报“加载中”会让界面在空闲时一直显示加载中。
-            return e.config().model_path.empty() ? SUZU_AI_NO_MODEL : SUZU_AI_READY;
+            {
+                const std::string & mp = e.config().model_path;
+                std::FILE * f = mp.empty() ? nullptr : std::fopen(mp.c_str(), "rb");
+                if (!f) return SUZU_AI_NO_MODEL;   // 没选模型，或模型文件不在了
+                std::fclose(f);
+                return SUZU_AI_READY;
+            }
     }
 #endif
     return SUZU_AI_DISABLED;

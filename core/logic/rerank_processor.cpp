@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 
 #include "logic/clock.h"
@@ -27,6 +28,57 @@ namespace {
 std::optional<std::string> g_applied_schema;
 std::optional<std::string> g_applied_selection;
 bool g_applied_selection_set = false;
+std::string g_applied_active;   // 下发时设置程序里选中的模型（模型|词表），切换模型后据此重新下发
+
+// 从设置程序写的 suzu_active_model.json 里取一个字符串字段。文件由 input-core 的
+// json_lite::quote 写出：只转义引号、反斜杠和控制字符，中文原样保留。
+std::string active_model_field(const std::string & text, const std::string & key) {
+    const std::string pat = "\"" + key + "\"";
+    size_t p = text.find(pat);
+    if (p == std::string::npos) return {};
+    p = text.find(':', p + pat.size());
+    if (p == std::string::npos) return {};
+    p = text.find('"', p + 1);
+    if (p == std::string::npos) return {};
+    std::string out;
+    for (size_t i = p + 1; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c == '"') return out;
+        if (c != '\\' || i + 1 >= text.size()) { out.push_back(c); continue; }
+        const char e = text[++i];
+        switch (e) {
+            case 'n': out.push_back('\n'); break;
+            case 'r': out.push_back('\r'); break;
+            case 't': out.push_back('\t'); break;
+            case 'u':   // 只会出现 \u00XX 形式的控制字符
+                if (i + 4 < text.size()) {
+                    out.push_back(static_cast<char>(std::strtol(text.substr(i + 1, 4).c_str(), nullptr, 16)));
+                    i += 4;
+                }
+                break;
+            default: out.push_back(e); break;   // \" \\ \/
+        }
+    }
+    return {};   // 字符串没有闭合
+}
+
+// Windows 的设置程序切换模型时写 <用户目录>/suzu_active_model.json，模型放在用户目录外的
+// models 目录。读出其中模型与词表都存在的路径；没有这个文件或文件不全时返回 false。
+bool read_active_model(const std::string & ud, std::string * model, std::string * vocab) {
+    std::FILE * f = std::fopen((ud + "/suzu_active_model.json").c_str(), "rb");
+    if (!f) return false;
+    std::string text;
+    char buf[1024];
+    size_t n;
+    while (text.size() < 64 * 1024 && (n = std::fread(buf, 1, sizeof buf, f)) > 0) text.append(buf, n);
+    std::fclose(f);
+    const std::string m = active_model_field(text, "model_path");
+    const std::string v = active_model_field(text, "vocab_path");
+    if (m.empty() || v.empty() || !file_exists(m) || !file_exists(v)) return false;
+    *model = m;
+    *vocab = v;
+    return true;
+}
 
 std::string date_now(const char * fmt) {
     std::time_t t = static_cast<std::time_t>(now_sec());
@@ -91,6 +143,7 @@ void RerankProcessor::reset_globals() {
     g_applied_schema.reset();
     g_applied_selection.reset();
     g_applied_selection_set = false;
+    g_applied_active.clear();
 }
 
 RerankProcessor::RerankProcessor(SessionHost & host, SessionState & st, AiBackend * ai)
@@ -146,6 +199,8 @@ void RerankProcessor::apply_config(const std::optional<std::string> & selection)
     } else if (!ai_->has_set_enabled()) {
         std::string sm = sc.get_string("llm_rerank/student_model").value_or("");
         std::string sv = sc.get_string("llm_rerank/student_vocab").value_or("");
+        // 方案没指定模型时，用设置程序里选中的模型；没选过再用用户目录里的 suzu.gguf
+        if (sm.empty() && sv.empty() && !ud.empty()) (void)read_active_model(ud, &sm, &sv);
         if (sm.empty() && !ud.empty()) sm = ud + "/suzu.gguf";
         if (sv.empty() && !ud.empty()) sv = ud + "/suzu.vocab.txt";
         if (file_exists(sm) && file_exists(sv)) {
@@ -221,20 +276,25 @@ void RerankProcessor::wire_session() {
 void RerankProcessor::load_llm() {
     if (!ai_) return;
     std::optional<std::string> selection;
+    std::string active;
     if (!ai_->is_daemon()) {
         const std::string ud = host_.user_dir();
         std::vector<std::string> lines;
         if (!ud.empty() && read_lines(ud + "/.suzu-models/selection", lines)) {
             selection = lines.empty() ? std::string("disabled") : lines[0];
         }
+        std::string m, v;
+        if (!ud.empty() && read_active_model(ud, &m, &v)) active = m + "|" + v;
     }
     const bool schema_changed = !g_applied_schema || *g_applied_schema != host_.schema_id();
     const bool selection_changed = !g_applied_selection_set || g_applied_selection != selection;
-    if (schema_changed || selection_changed) {
+    const bool active_changed = active != g_applied_active;   // 设置程序里切换了模型
+    if (schema_changed || selection_changed || active_changed) {
         try {
             apply_config(selection);
             g_applied_selection = selection;
             g_applied_selection_set = true;
+            g_applied_active = active;
         } catch (const std::exception & e) {
             g_applied_schema.reset();
             diag_line(std::string("apply_config error: ") + e.what());
