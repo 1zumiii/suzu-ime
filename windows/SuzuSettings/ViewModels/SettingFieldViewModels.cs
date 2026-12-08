@@ -35,7 +35,42 @@ public abstract partial class SettingFieldViewModel : ObservableObject
     /// <summary>用户改了值。页面据此自动保存，不再要求点“保存”。</summary>
     public event EventHandler? ValueChanged;
 
-    protected void RaiseValueChanged() => ValueChanged?.Invoke(this, EventArgs.Empty);
+    protected void RaiseValueChanged()
+    {
+        if (!_applyingServerValue) ValueChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private bool _applyingServerValue;
+
+    /// <summary>
+    /// 用服务端读到的值更新控件，不当作用户改动（不触发 <see cref="ValueChanged"/>、不保存）。
+    /// 返回值是否有变化。
+    /// </summary>
+    public bool ApplyServerValue(IReadOnlyDictionary<string, JsonElement> values)
+    {
+        _applyingServerValue = true;
+        try
+        {
+            return ApplyServerValueCore(values);
+        }
+        finally
+        {
+            _applyingServerValue = false;
+        }
+    }
+
+    protected abstract bool ApplyServerValueCore(IReadOnlyDictionary<string, JsonElement> values);
+
+    internal static bool ReadBool(SettingFieldMeta meta, IReadOnlyDictionary<string, JsonElement> values) =>
+        values.TryGetValue(meta.Path, out var v) ? v.ValueKind == JsonValueKind.True : meta.Default != 0;
+
+    internal static string ReadKey(SettingFieldMeta meta, IReadOnlyDictionary<string, JsonElement> values) =>
+        values.TryGetValue(meta.Path, out var s) && s.ValueKind == JsonValueKind.String
+            ? s.GetString() ?? meta.DefaultText
+            : meta.DefaultText;
+
+    internal static double ReadNumber(SettingFieldMeta meta, IReadOnlyDictionary<string, JsonElement> values) =>
+        values.TryGetValue(meta.Path, out var n) && n.ValueKind == JsonValueKind.Number ? n.GetDouble() : meta.Default;
 
     /// <summary>读取当前输入并校验。返回 false 时 <see cref="ErrorMessage"/> 已被设置。</summary>
     public abstract bool TryCollect(out object? value);
@@ -52,26 +87,9 @@ public abstract partial class SettingFieldViewModel : ObservableObject
         IReadOnlyDictionary<string, JsonElement> values,
         string? groupHeader)
     {
-        if (meta.Type == "bool")
-        {
-            bool cur = values.TryGetValue(meta.Path, out var v)
-                ? v.ValueKind == JsonValueKind.True
-                : meta.Default != 0;
-            return new BoolFieldViewModel(meta, groupHeader, cur);
-        }
-
-        if (meta.Type == "key")
-        {
-            string spec = values.TryGetValue(meta.Path, out var s) && s.ValueKind == JsonValueKind.String
-                ? s.GetString() ?? meta.DefaultText
-                : meta.DefaultText;
-            return new KeyFieldViewModel(meta, groupHeader, spec);
-        }
-
-        double number = values.TryGetValue(meta.Path, out var n) && n.ValueKind == JsonValueKind.Number
-            ? n.GetDouble()
-            : meta.Default;
-        return new NumberFieldViewModel(meta, groupHeader, number);
+        if (meta.Type == "bool") return new BoolFieldViewModel(meta, groupHeader, ReadBool(meta, values));
+        if (meta.Type == "key") return new KeyFieldViewModel(meta, groupHeader, ReadKey(meta, values));
+        return new NumberFieldViewModel(meta, groupHeader, ReadNumber(meta, values));
     }
 }
 
@@ -91,6 +109,14 @@ public sealed partial class BoolFieldViewModel : SettingFieldViewModel
     public override bool IsDefault => IsOn == (Meta.Default != 0);
 
     public override void ResetToDefault() => IsOn = Meta.Default != 0;
+
+    protected override bool ApplyServerValueCore(IReadOnlyDictionary<string, JsonElement> values)
+    {
+        bool v = ReadBool(Meta, values);
+        if (v == IsOn) return false;
+        IsOn = v;
+        return true;
+    }
 
     public override bool TryCollect(out object? value)
     {
@@ -138,6 +164,14 @@ public sealed partial class KeyFieldViewModel : SettingFieldViewModel
     public override bool IsDefault => !CanReset;
 
     public override void ResetToDefault() => ResetDefault();
+
+    protected override bool ApplyServerValueCore(IReadOnlyDictionary<string, JsonElement> values)
+    {
+        string v = ReadKey(Meta, values);
+        if (v == KeySpec || IsRecording) return false;
+        KeySpec = v;
+        return true;
+    }
 
     /// <summary>录制时的按键（Win32 虚拟键码）。返回 true 表示已处理（按键不再交给按钮本身）。</summary>
     public bool HandleKey(int key, bool ctrl, bool alt, bool shift, bool win)
@@ -212,6 +246,14 @@ public sealed partial class NumberFieldViewModel : SettingFieldViewModel
     {
         ClearError();
         Number = Meta.Default;
+    }
+
+    protected override bool ApplyServerValueCore(IReadOnlyDictionary<string, JsonElement> values)
+    {
+        double v = ReadNumber(Meta, values);
+        if (Number.Equals(v)) return false;
+        Number = v;
+        return true;
     }
 
     public override bool TryCollect(out object? value)

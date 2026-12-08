@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SuzuSettings.Models;
@@ -15,6 +15,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
 {
     private readonly ISettingsService _service;
     private readonly IStatusSource _status;
+    private readonly SettingsSnapshotStore _snapshots;
     private bool _suppressAiToggle;
 
     public DynamicSettingsViewModel(
@@ -24,10 +25,12 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         IStatusSource status,
         bool safeOnly,
         string? onlyGroup = null,
-        string? excludeGroup = null)
+        string? excludeGroup = null,
+        SettingsSnapshotStore? snapshots = null)
         : base(feedback, busy)
     {
         _service = service;
+        _snapshots = snapshots ?? new SettingsSnapshotStore(service);
         _status = status;
         SafeOnly = safeOnly;
         _onlyGroup = onlyGroup;
@@ -58,7 +61,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
     /// <summary>上次成功保存（或从服务端读到）的值，只把变了的字段发给服务端。</summary>
     private readonly Dictionary<string, object?> _saved = new();
 
-    /// <summary>字段列表。每次加载换一个新列表，原因见 <see cref="ModelsViewModel.Items"/>。</summary>
+    /// <summary>字段列表。字段集合变了才换一个新列表（不原地清空，原因见 <see cref="ModelsViewModel.Items"/>）；只是值变了就原地更新。</summary>
     [ObservableProperty]
     private ObservableCollection<SettingFieldViewModel> _fields = new();
 
@@ -71,20 +74,85 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
     [ObservableProperty]
     private bool _canResetBreaker;
 
+    /// <summary>正在从服务读取设置。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowSkeleton))]
+    private bool _isLoading;
+
+    /// <summary>读取失败时页内显示的说明；空串表示没有错误。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasLoadError))]
+    private string _loadError = "";
+
+    public bool HasLoadError => LoadError.Length > 0;
+
+    /// <summary>还没有任何数据、正在读取时显示骨架屏。有快照时直接显示快照，不显示骨架屏。</summary>
+    public bool ShowSkeleton => IsLoading && Fields.Count == 0;
+
+    /// <summary>
+    /// 切到本页时调用。导航不等数据：有共享快照就立即显示（与进场动画同一帧），
+    /// 没有就显示骨架屏；再在后台读取最新值，只更新变了的控件。
+    /// </summary>
     protected override async Task OnActivateAsync(CancellationToken cancellationToken)
     {
         BindAiStatus(_status.CurrentStatus);
+        if (_snapshots.Current is { } cached) Apply(cached);
 
-        var (fields, values) = await _service.LoadSettingsAsync();
+        IsLoading = true;
+        SettingsSnapshot? fresh;
+        try
+        {
+            fresh = await _snapshots.RefreshAsync();
+        }
+        finally
+        {
+            if (!cancellationToken.IsCancellationRequested) IsLoading = false;
+        }
+        // 用户已切到别的页：这次结果不再套用（快照本身已更新，下次进来直接用）
         if (cancellationToken.IsCancellationRequested) return;
+
+        if (fresh == null)
+        {
+            LoadError = Fields.Count == 0
+                ? "无法读取设置：输入法服务没有响应。在任意输入框打字会启动服务，之后点“重试”。"
+                : "无法从输入法服务读取最新设置，下面是上次读到的值。";
+            return;
+        }
+        LoadError = "";
+        Apply(fresh);
+    }
+
+    [RelayCommand]
+    private Task RetryAsync() => ActivateAsync(CancellationToken.None);
+
+    private IEnumerable<SettingFieldMeta> Visible(SettingsSnapshot snapshot) =>
+        snapshot.Fields.Where(f => f.Safe == SafeOnly &&
+            (_onlyGroup == null || f.Group == _onlyGroup) &&
+            (_excludeGroup == null || f.Group != _excludeGroup));
+
+    /// <summary>
+    /// 套用快照。字段没变（同样的字段、同样的顺序）时原地更新值，控件不重建；
+    /// 用户正在改、还没保存的字段不覆盖。字段变了才换整个列表。
+    /// </summary>
+    private void Apply(SettingsSnapshot snapshot)
+    {
+        List<SettingFieldMeta> metas = Visible(snapshot).ToList();
+        if (Fields.Count == metas.Count && Fields.Select(f => f.Path).SequenceEqual(metas.Select(m => m.Path)))
+        {
+            foreach (SettingFieldViewModel f in Fields)
+            {
+                if (HasUnsavedEdit(f)) continue;
+                if (f.ApplyServerValue(snapshot.Values) && f.TryCollect(out object? v)) _saved[f.Path] = v;
+            }
+            OnPropertyChanged(nameof(CanResetDefaults));
+            return;
+        }
 
         foreach (SettingFieldViewModel old in Fields) old.ValueChanged -= OnFieldValueChanged;
         var next = new ObservableCollection<SettingFieldViewModel>();
         _saved.Clear();
         string? lastGroup = null;
-        foreach (SettingFieldMeta meta in fields.Where(f => f.Safe == SafeOnly &&
-                     (_onlyGroup == null || f.Group == _onlyGroup) &&
-                     (_excludeGroup == null || f.Group != _excludeGroup)))
+        foreach (SettingFieldMeta meta in metas)
         {
             string? header = null;
             if (meta.Group != lastGroup && !string.IsNullOrEmpty(meta.Group))
@@ -92,7 +160,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
                 header = meta.Group;
                 lastGroup = meta.Group;
             }
-            SettingFieldViewModel field = SettingFieldViewModel.Create(meta, values, header);
+            SettingFieldViewModel field = SettingFieldViewModel.Create(meta, snapshot.Values, header);
             if (field.TryCollect(out object? v)) _saved[field.Path] = v;
             field.ValueChanged += OnFieldValueChanged;
             next.Add(field);
@@ -100,6 +168,13 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         Fields = next;
     }
 
+    /// <summary>控件上的值与最近保存的值不同：用户改了、保存还没完成（或数值框正被清空重填）。</summary>
+    private bool HasUnsavedEdit(SettingFieldViewModel f)
+    {
+        if (f is NumberFieldViewModel n && double.IsNaN(n.Number)) return true;
+        if (f is KeyFieldViewModel { IsRecording: true }) return true;
+        return f.TryCollect(out object? v) && (!_saved.TryGetValue(f.Path, out object? old) || !Equals(old, v));
+    }
     public void BindAiStatus(ServerStatusInfo? status)
     {
         if (SafeOnly || status == null) return;
@@ -171,6 +246,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         {
             // 成功不弹提示：改动即生效，值就显示在控件上。
             foreach (var kv in changes) _saved[kv.Key] = kv.Value;
+            _snapshots.ApplySaved(changes);
             return;
         }
 
@@ -196,8 +272,11 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
     /// <summary>本页有没有和默认值不同的字段。“恢复默认”按钮据此启用。</summary>
     public bool CanResetDefaults => Fields.Any(f => !f.IsDefault);
 
-    partial void OnFieldsChanged(ObservableCollection<SettingFieldViewModel> value) =>
+    partial void OnFieldsChanged(ObservableCollection<SettingFieldViewModel> value)
+    {
         OnPropertyChanged(nameof(CanResetDefaults));
+        OnPropertyChanged(nameof(ShowSkeleton));
+    }
 
     /// <summary>把本页显示的字段全部恢复为默认值，并立即保存一次。</summary>
     [RelayCommand]

@@ -1,5 +1,8 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Numerics;
+using Microsoft.UI.Composition;
+using Microsoft.UI.Xaml.Hosting;
 using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
@@ -133,8 +136,37 @@ public sealed partial class MainWindow : Window
             StatusViewModel => typeof(StatusPage),
             _ => null,
         };
-        // 所有页面用同一种进场动画。不指定时 Frame 会按情况换动画，
-        // 切到同类型页面（输入功能 / AI 与排序）时看起来就不一致。
-        if (pageType != null) ContentFrame.Navigate(pageType, page, new EntranceNavigationTransitionInfo());
+        // 输入功能、快捷键、AI 与排序是同一个页面类型。Frame 自带的切换动画在同类型页面之间
+        // 只淡入，在不同类型之间从下往上滑入，指定 EntranceNavigationTransitionInfo 也一样。
+        // 所以关掉 Frame 的动画，每次切页都对新页面播同一个进场动画。
+        if (pageType == null) return;
+        if (ContentFrame.Navigate(pageType, page, new SuppressNavigationTransitionInfo()) &&
+            ContentFrame.Content is UIElement content)
+        {
+            PlayEntrance(content);
+        }
+    }
+
+    /// <summary>进场动画：从下方 140 px 滑入并淡入，曲线与系统的页面进场动画相近。</summary>
+    private static void PlayEntrance(UIElement element)
+    {
+        ElementCompositionPreview.SetIsTranslationEnabled(element, true);
+        Visual visual = ElementCompositionPreview.GetElementVisual(element);
+        Compositor compositor = visual.Compositor;
+        CubicBezierEasingFunction decelerate =
+            compositor.CreateCubicBezierEasingFunction(new Vector2(0.1f, 0.9f), new Vector2(0.2f, 1.0f));
+
+        Vector3KeyFrameAnimation slide = compositor.CreateVector3KeyFrameAnimation();
+        slide.InsertKeyFrame(0f, new Vector3(0, 140, 0));
+        slide.InsertKeyFrame(1f, Vector3.Zero, decelerate);
+        slide.Duration = TimeSpan.FromMilliseconds(300);
+
+        ScalarKeyFrameAnimation fade = compositor.CreateScalarKeyFrameAnimation();
+        fade.InsertKeyFrame(0f, 0f);
+        fade.InsertKeyFrame(1f, 1f, decelerate);
+        fade.Duration = TimeSpan.FromMilliseconds(200);
+
+        visual.StartAnimation("Translation", slide);
+        visual.StartAnimation("Opacity", fade);
     }
 }

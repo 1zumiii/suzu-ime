@@ -181,6 +181,9 @@ public sealed partial class ModelsViewModel : PageViewModelBase
             return;
         }
 
+        // 再次进入本页时目录通常没变：保留现有卡片，不整批重建（重建会让卡片闪一下）
+        if (Items.Select(c => c.Item).SequenceEqual(items)) return;
+
         var existingById = new Dictionary<string, ModelItemViewModel>(StringComparer.Ordinal);
         foreach (ModelItemViewModel existing in Items)
         {

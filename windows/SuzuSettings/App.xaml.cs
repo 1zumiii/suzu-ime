@@ -73,6 +73,9 @@ public partial class App : Application
         var shell = new ShellViewModel(service) { Updater = updater };
         var launcher = new ExplorerFolderLauncher();
         var downloader = new ModelDownloadService();
+        // 三个设置页共用一份快照，打开窗口时就开始读，切页时直接显示
+        var snapshots = new SettingsSnapshotStore(service);
+        _ = snapshots.RefreshAsync();
 
         shell.RegisterSections(new[]
         {
@@ -85,12 +88,12 @@ public partial class App : Application
                 "features",
                 "输入功能",
                 "管理输入辅助功能，设置自动保存。",
-                new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: true, excludeGroup: ShortcutsGroup)),
+                new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: true, excludeGroup: ShortcutsGroup, snapshots: snapshots)),
             new NavSection(
                 "shortcuts",
                 "快捷键",
                 "改候选操作的快捷键，查看其他按键和输入工具。改动自动保存，几秒后生效。",
-                new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: true, onlyGroup: ShortcutsGroup)
+                new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: true, onlyGroup: ShortcutsGroup, snapshots: snapshots)
                 {
                     ReferenceGroups = Models.ShortcutReference.Groups,
                 }),
@@ -98,7 +101,7 @@ public partial class App : Application
                 "ai",
                 "AI 与排序",
                 "调整候选排序和生成参数。改动自动保存，几秒后生效。",
-                new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: false)),
+                new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: false, snapshots: snapshots)),
             new NavSection(
                 "models",
                 "模型",

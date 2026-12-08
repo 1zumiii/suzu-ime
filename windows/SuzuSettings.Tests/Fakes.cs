@@ -37,8 +37,18 @@ internal sealed class FakeSettingsService : ISettingsService
         return Task.FromResult(AppearanceSaveResult);
     }
 
-    public Task<(List<SettingFieldMeta> Fields, Dictionary<string, JsonElement> Values)> LoadSettingsAsync() =>
-        Task.FromResult(Settings);
+    /// <summary>读取设置的次数。</summary>
+    public int LoadCount { get; private set; }
+
+    /// <summary>设了就在读取设置时等它完成，用来模拟慢的 IPC。</summary>
+    public Func<Task>? LoadBlocker { get; set; }
+
+    public async Task<(List<SettingFieldMeta> Fields, Dictionary<string, JsonElement> Values)> LoadSettingsAsync()
+    {
+        LoadCount++;
+        if (LoadBlocker != null) await LoadBlocker();
+        return Settings;
+    }
 
     /// <summary>设了就在保存时等它完成，用来模拟慢的 IPC。</summary>
     public Func<Task>? SaveBlocker { get; set; }

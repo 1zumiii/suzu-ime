@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using SuzuSettings.Models;
 using SuzuSettings.ViewModels;
 using Xunit;
@@ -298,7 +298,7 @@ public class DynamicSettingsViewModelTests
     }
 
     [Fact]
-    public async Task Reactivate_swaps_in_a_new_field_list_and_leaves_the_old_one_untouched()
+    public async Task Reactivate_keeps_the_list_and_swaps_only_when_fields_change()
     {
         SeedFields();
         DynamicSettingsViewModel vm = Create(safeOnly: true);
@@ -307,10 +307,16 @@ public class DynamicSettingsViewModelTests
         int oldChanges = 0;
         old.CollectionChanged += (_, _) => oldChanges++;
 
+        // 字段没变：同一个列表，控件不重建
         await vm.ActivateAsync(CancellationToken.None);
+        Assert.Same(old, vm.Fields);
 
+        // 字段变了：换新列表，旧列表不动（原地清空曾让 XAML 崩溃）
+        _service.Settings = (_service.Settings.Item1.Take(2).ToList(), _service.Settings.Item2);
+        await vm.ActivateAsync(CancellationToken.None);
         Assert.NotSame(old, vm.Fields);
-        Assert.Equal(3, vm.Fields.Count);
+        Assert.Equal(2, vm.Fields.Count);
+        Assert.Equal(3, old.Count);
         Assert.Equal(0, oldChanges);
     }
 
@@ -683,9 +689,10 @@ public class ModelsViewModelTests
 
     private ModelsViewModel Create() => new(_service, _feedback, _busy, _pickers, _status, _downloader);
 
-    // 切页时旧页面的 ItemsRepeater 还挂在旧列表上，原地 Clear 曾让设置程序崩溃。重新加载必须换新列表，旧列表不动。
+    // 切页时旧页面的 ItemsRepeater 还挂在旧列表上，原地 Clear 曾让设置程序崩溃。目录变了要换新列表，旧列表不动；
+    // 目录没变就保留现有卡片，再次进入本页时不闪。
     [Fact]
-    public async Task Reload_swaps_in_a_new_list_and_leaves_the_old_one_untouched()
+    public async Task Reload_keeps_cards_when_unchanged_and_swaps_in_a_new_list_when_changed()
     {
         _service.Models = new List<ModelCatalogItem>
         {
@@ -698,7 +705,13 @@ public class ModelsViewModelTests
         old.CollectionChanged += (_, _) => oldChanges++;
 
         await vm.ActivateAsync(CancellationToken.None);
+        Assert.Same(old, vm.Items);
 
+        _service.Models = new List<ModelCatalogItem>
+        {
+            new("PG200", "Suzu-UER6-PG200", "suzu-uer6-pg200.q8_0.gguf", 52_811_488, true, true),
+        };
+        await vm.ActivateAsync(CancellationToken.None);
         Assert.NotSame(old, vm.Items);
         Assert.Single(vm.Items);
         Assert.Single(old);

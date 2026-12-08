@@ -207,6 +207,63 @@
             </Button.Flyout>
         </Button>
 
+        <!-- 读取失败：留在本页，在这里说明，不影响导航 -->
+        <InfoBar
+            IsOpen="{x:Bind ViewModel.HasLoadError, Mode=OneWay}"
+            IsClosable="False"
+            Severity="Warning"
+            Message="{x:Bind ViewModel.LoadError, Mode=OneWay}">
+            <InfoBar.ActionButton>
+                <Button Content="重试" Command="{x:Bind ViewModel.RetryCommand}" />
+            </InfoBar.ActionButton>
+        </InfoBar>
+
+        <!-- 骨架屏：还没有任何数据时占位，卡片样式与下面的设置项一致，数据到了直接替换，页面不跳动 -->
+        <StackPanel
+            Spacing="8"
+            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowSkeleton), Mode=OneWay}"
+            AutomationProperties.Name="正在读取设置">
+            <Border Style="{StaticResource SettingsCardStyle}">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="8" VerticalAlignment="Center">
+                        <Rectangle Width="160" Height="14" RadiusX="4" RadiusY="4" HorizontalAlignment="Left" Fill="{ThemeResource ControlFillColorSecondaryBrush}" />
+                        <Rectangle Width="320" Height="12" RadiusX="4" RadiusY="4" HorizontalAlignment="Left" Fill="{ThemeResource ControlFillColorTertiaryBrush}" />
+                    </StackPanel>
+                    <Rectangle Grid.Column="1" Width="40" Height="20" RadiusX="10" RadiusY="10" VerticalAlignment="Center" Fill="{ThemeResource ControlFillColorSecondaryBrush}" />
+                </Grid>
+            </Border>
+            <Border Style="{StaticResource SettingsCardStyle}">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="8" VerticalAlignment="Center">
+                        <Rectangle Width="120" Height="14" RadiusX="4" RadiusY="4" HorizontalAlignment="Left" Fill="{ThemeResource ControlFillColorSecondaryBrush}" />
+                        <Rectangle Width="260" Height="12" RadiusX="4" RadiusY="4" HorizontalAlignment="Left" Fill="{ThemeResource ControlFillColorTertiaryBrush}" />
+                    </StackPanel>
+                    <Rectangle Grid.Column="1" Width="40" Height="20" RadiusX="10" RadiusY="10" VerticalAlignment="Center" Fill="{ThemeResource ControlFillColorSecondaryBrush}" />
+                </Grid>
+            </Border>
+            <Border Style="{StaticResource SettingsCardStyle}">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="8" VerticalAlignment="Center">
+                        <Rectangle Width="180" Height="14" RadiusX="4" RadiusY="4" HorizontalAlignment="Left" Fill="{ThemeResource ControlFillColorSecondaryBrush}" />
+                        <Rectangle Width="300" Height="12" RadiusX="4" RadiusY="4" HorizontalAlignment="Left" Fill="{ThemeResource ControlFillColorTertiaryBrush}" />
+                    </StackPanel>
+                    <Rectangle Grid.Column="1" Width="120" Height="32" RadiusX="4" RadiusY="4" VerticalAlignment="Center" Fill="{ThemeResource ControlFillColorSecondaryBrush}" />
+                </Grid>
+            </Border>
+        </StackPanel>
+
         <ItemsRepeater
             ItemsSource="{x:Bind ViewModel.Fields, Mode=OneWay}"
             ItemTemplate="{StaticResource FieldTemplateSelector}">

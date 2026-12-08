@@ -23,6 +23,7 @@
     <Compile Include="..\SuzuSettings\Services\ShellServices.cs" Link="Linked\Services\ShellServices.cs" />
     <Compile Include="..\SuzuSettings\Services\SettingsService.cs" Link="Linked\Services\SettingsService.cs" />
     <Compile Include="..\SuzuSettings\Services\RimeKeyNames.cs" Link="Linked\Services\RimeKeyNames.cs" />
+    <Compile Include="..\SuzuSettings\Services\SettingsSnapshotStore.cs" Link="Linked\Services\SettingsSnapshotStore.cs" />
     <Compile Include="..\SuzuSettings\Services\UpdateService.cs" Link="Linked\Services\UpdateService.cs" />
     <Compile Include="..\SuzuSettings\Services\ModelDownloadService.cs" Link="Linked\Services\ModelDownloadService.cs" />
   </ItemGroup>
