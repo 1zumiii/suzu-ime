@@ -70,10 +70,17 @@ $caView.GetType().InvokeMember("Close", "InvokeMethod", $null, $caView, $null)
 Write-Host "MSI CustomAction entries ($($caEntries.Count) total):"
 $caEntries | Format-Table -AutoSize
 
-foreach ($reqAction in @("RegisterTipX64", "RegisterTipX86", "UnregisterTipX64", "UnregisterTipX86", "EnableImeForUser", "DisableImeForUser")) {
+foreach ($reqAction in @("RegisterTipX64", "RegisterTipX86", "UnregisterTipX64", "UnregisterTipX86")) {
   $hit = $caEntries | Where-Object { $_.Action -eq $reqAction -and $_.Target -match "regsvr32\.exe" }
   if (-not $hit) {
     throw "Missing expected TSF registration CustomAction: $reqAction"
+  }
+}
+# Install adds Suzu to the current user's input method list; uninstall removes it.
+foreach ($req in @(@("EnableImeForUser", "--enable-ime"), @("DisableImeForUser", "--disable-ime"))) {
+  $hit = $caEntries | Where-Object { $_.Action -eq $req[0] -and $_.Target -match "SuzuServer.*$($req[1])" }
+  if (-not $hit) {
+    throw "Missing expected input method list CustomAction: $($req[0])"
   }
 }
 
