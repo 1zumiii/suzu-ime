@@ -6,7 +6,7 @@ using SuzuSettings.Models;
 namespace SuzuSettings.Services;
 
 /// <summary>
-/// 负责 AI 模型（HuggingFace / hf-mirror 兜底）与万象语法模型（GitHub Releases）的流式下载与原子落盘。
+/// 负责 AI 模型（HuggingFace 与 hf-mirror，先测速选快的）与万象语法模型（GitHub Releases）的流式下载与原子落盘。
 /// AI 模型下载到暂存目录后仍交由 SuzuServer 执行 SHA-256 完整性校验并原子安装。
 /// </summary>
 public sealed class ModelDownloadService : IModelDownloadService
@@ -98,7 +98,10 @@ public sealed class ModelDownloadService : IModelDownloadService
         string vocabPath = Path.Combine(runDir, item.File + ".vocab.txt");
 
         long totalExpected = Math.Max(1, item.SizeBytes + item.VocabSizeBytes);
-        string[] hosts = { "https://huggingface.co", "https://hf-mirror.com" };
+        string[] hosts = await OrderHostsBySpeedAsync(
+            new[] { "https://huggingface.co", "https://hf-mirror.com" },
+            $"/{item.Repo}/resolve/{item.Revision}/{item.File}",
+            cancellationToken);
 
         Exception? lastError = null;
         foreach (string host in hosts)
@@ -319,7 +322,176 @@ public sealed class ModelDownloadService : IModelDownloadService
         }
     }
 
+    /// <summary>分段下载的段数。实测经代理访问 HuggingFace 单连接约 0.2 MB/s，8 段合计约 1.1 MB/s。</summary>
+    private const int MaxSegments = 8;
+
+    /// <summary>每段至少这么大；小文件（词表）不分段。</summary>
+    private const long MinSegmentBytes = 4L * 1024 * 1024;
+
+    /// <summary>
+    /// 下载前给每个源取 1 MB 测速，快的排前面；测速失败的排最后但仍会尝试。
+    /// 原来固定先连 huggingface.co，只有失败才换镜像，慢但没断时会一直慢下去。
+    /// </summary>
+    private static async Task<string[]> OrderHostsBySpeedAsync(
+        string[] hosts, string pathOnHost, CancellationToken cancellationToken)
+    {
+        async Task<double> ProbeAsync(string host)
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            cts.CancelAfter(TimeSpan.FromSeconds(5));
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            long got = 0;
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, host + pathOnHost);
+                req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 1024 * 1024 - 1);
+                using HttpResponseMessage resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+                if (!resp.IsSuccessStatusCode) return -1;
+                await using Stream s = await resp.Content.ReadAsStreamAsync(cts.Token);
+                byte[] buf = new byte[64 * 1024];
+                int n;
+                while (got < 1024 * 1024 && (n = await s.ReadAsync(buf, cts.Token)) > 0) got += n;
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                // 5 秒没测完：按已收到的字节算速度
+            }
+            catch (HttpRequestException)
+            {
+                return -1;
+            }
+            double secs = Math.Max(sw.Elapsed.TotalSeconds, 0.001);
+            return got / secs;
+        }
+
+        double[] speeds = await Task.WhenAll(hosts.Select(ProbeAsync));
+        cancellationToken.ThrowIfCancellationRequested();
+        return hosts
+            .Select((h, i) => (h, speed: speeds[i]))
+            .OrderByDescending(x => x.speed)
+            .Select(x => x.h)
+            .ToArray();
+    }
+
     private static async Task DownloadFileAsync(
+        string url,
+        string destPath,
+        long expectedSize,
+        Action<long>? onBytes,
+        CancellationToken cancellationToken)
+    {
+        if (expectedSize >= MinSegmentBytes * 2 &&
+            await TryDownloadSegmentedAsync(url, destPath, expectedSize, onBytes, cancellationToken))
+        {
+            return;
+        }
+        await DownloadSingleAsync(url, destPath, expectedSize, onBytes, cancellationToken);
+    }
+
+    /// <summary>服务器不按 Range 返回 206 时抛出，改走单连接。</summary>
+    private sealed class RangeNotSupportedException : Exception
+    {
+    }
+
+    /// <summary>
+    /// 按 Range 分段并行下载到同一个文件的不同位置。每段断线后从断点续传，最多重试 3 次。
+    /// 服务器不支持分段时返回 false，由调用方改走单连接。
+    /// </summary>
+    private static async Task<bool> TryDownloadSegmentedAsync(
+        string url,
+        string destPath,
+        long size,
+        Action<long>? onBytes,
+        CancellationToken cancellationToken)
+    {
+        int segments = (int)Math.Clamp(size / MinSegmentBytes, 1, MaxSegments);
+        long per = (size + segments - 1) / segments;
+        long done = 0;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+        using (Microsoft.Win32.SafeHandles.SafeFileHandle handle = File.OpenHandle(
+                   destPath, FileMode.Create, FileAccess.Write, FileShare.None, FileOptions.Asynchronous, size))
+        {
+            async Task SegmentAsync(long start, long end)
+            {
+                long pos = start;
+                for (int attempt = 0; ; attempt++)
+                {
+                    try
+                    {
+                        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                        req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(pos, end);
+                        using HttpResponseMessage resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+                        if (resp.StatusCode != System.Net.HttpStatusCode.PartialContent ||
+                            resp.Content.Headers.ContentRange?.From != pos ||
+                            resp.Content.Headers.ContentRange?.Length is long total && total != size)
+                        {
+                            if (resp.IsSuccessStatusCode) throw new RangeNotSupportedException();
+                            throw new HttpRequestException($"服务器返回 HTTP {(int)resp.StatusCode}");
+                        }
+                        await using Stream src = await resp.Content.ReadAsStreamAsync(cts.Token);
+                        byte[] buffer = new byte[128 * 1024];
+                        int read;
+                        while (pos <= end && (read = await src.ReadAsync(buffer, cts.Token)) > 0)
+                        {
+                            int take = (int)Math.Min(read, end - pos + 1);
+                            await RandomAccess.WriteAsync(handle, buffer.AsMemory(0, take), pos, cts.Token);
+                            pos += take;
+                            onBytes?.Invoke(Interlocked.Add(ref done, take));
+                        }
+                        if (pos > end) return;
+                        throw new IOException("连接中途断开");
+                    }
+                    catch (Exception ex) when (ex is HttpRequestException or IOException && attempt < 3 &&
+                                               !cts.IsCancellationRequested)
+                    {
+                        await Task.Delay(TimeSpan.FromSeconds(1 + attempt), cts.Token);
+                    }
+                }
+            }
+
+            var tasks = new List<Task>();
+            for (int i = 0; i < segments; i++)
+            {
+                long start = i * per;
+                long end = Math.Min(size, start + per) - 1;
+                if (start <= end) tasks.Add(SegmentAsync(start, end));
+            }
+            try
+            {
+                Task all = Task.WhenAll(tasks);
+                // 任何一段失败就取消其余各段，不必等它们跑完
+                foreach (Task t in tasks)
+                {
+                    _ = t.ContinueWith(_ => cts.Cancel(), TaskContinuationOptions.OnlyOnFaulted);
+                }
+                await all;
+            }
+            catch when (tasks.Any(t => t.Exception?.InnerException is RangeNotSupportedException) &&
+                        !cancellationToken.IsCancellationRequested)
+            {
+                handle.Dispose();
+                File.Delete(destPath);
+                return false;
+            }
+            catch when (cts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                // 被兄弟段的失败取消：抛出真正的那个错误
+                Exception? first = tasks.Select(t => t.Exception?.InnerException)
+                    .FirstOrDefault(e => e is not null and not OperationCanceledException);
+                if (first != null) throw first;
+                throw;
+            }
+        }
+
+        if (Interlocked.Read(ref done) != size)
+        {
+            throw new InvalidOperationException($"下载不完整：收到 {done} 字节，应为 {size} 字节。");
+        }
+        return true;
+    }
+
+    private static async Task DownloadSingleAsync(
         string url,
         string destPath,
         long expectedSize,
