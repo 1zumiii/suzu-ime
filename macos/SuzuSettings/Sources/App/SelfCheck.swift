@@ -140,4 +140,16 @@ func checkModelLibrary(in parent: URL) throws {
     try check(library.grammarEnabled, "grammar model could not be enabled again")
     try library.removeGrammar()
     try check(library.grammarSize == nil && !library.grammarEnabled, "grammar model was not removed")
+
+    let picked = isolated.appendingPathComponent("picked.gram")
+    try Data(count: 1_048_576).write(to: picked)
+    try library.importGrammar(from: picked)
+    try check(library.grammarSize == 1_048_576 && fm.fileExists(atPath: picked.path),
+              "picked grammar file was not copied")
+    let wrong = isolated.appendingPathComponent("picked.txt")
+    try Data(count: 1_048_576).write(to: wrong)
+    do {
+        try library.importGrammar(from: wrong)
+        throw CheckFailure(message: "a non-.gram file was accepted as the grammar model")
+    } catch ModelLibrary.Failure.grammarFile {}
 }

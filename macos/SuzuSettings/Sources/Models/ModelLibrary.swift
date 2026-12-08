@@ -62,12 +62,13 @@ struct ModelLibrary: Sendable {
     }
 
     enum Failure: LocalizedError {
-        case catalog, grammarMetadata, response(Int), integrity, missing, inUse
+        case catalog, grammarMetadata, grammarFile, response(Int), integrity, missing, inUse
 
         var errorDescription: String? {
             switch self {
             case .catalog: return String(localized: "无法读取可下载模型的列表。")
             case .grammarMetadata: return String(localized: "无法获取语法模型的大小和校验信息。请稍后重试。")
+            case .grammarFile: return String(localized: "请选择万象语法模型文件（.gram）。")
             case .response(let status): return String(localized: "模型服务器返回 HTTP \(status)。请稍后重试。")
             case .integrity: return String(localized: "文件校验失败。请重新下载。")
             case .missing: return String(localized: "模型文件或词表缺失。")
@@ -93,20 +94,6 @@ struct ModelLibrary: Sendable {
     private var grammarFile: URL { userDataDir.appendingPathComponent(Self.grammarFilename) }
     private var grammarPatch: URL { userDataDir.appendingPathComponent("suzu_grammar.yaml") }
     var grammarSize: Int64? { Files.fileSize(grammarFile) }
-    private var squirrelGrammar: URL? {
-        rimeDir?.appendingPathComponent(Self.grammarFilename)
-    }
-    var squirrelGrammarSize: Int64? {
-        guard let squirrelGrammar, squirrelGrammar.standardizedFileURL != grammarFile.standardizedFileURL,
-              let size = Files.fileSize(squirrelGrammar), size > 0 else { return nil }
-        return size
-    }
-    var grammarLinkedToSquirrel: Bool {
-        guard let squirrelGrammar, grammarSize != nil else { return false }
-        return grammarFile.resolvingSymlinksInPath().standardizedFileURL
-            == squirrelGrammar.resolvingSymlinksInPath().standardizedFileURL
-    }
-
     /// 语法模型约 400 MB，下载前用于显示大小。
     static let grammarApproxSize: Int64 = 398_357_548
 
@@ -179,14 +166,18 @@ struct ModelLibrary: Sendable {
         }
     }
 
-    /// 把鼠须管目录里的万象模型复制进 Suzu 目录。只复制，不链接，卸载鼠须管后照常可用。
-    func importSquirrelGrammar() throws {
-        guard let squirrelGrammar, squirrelGrammarSize != nil else { throw Failure.missing }
+    /// 把用户选的万象语法模型复制进 Suzu 目录。只复制，不链接，原文件删掉后照常可用。
+    func importGrammar(from source: URL) throws {
+        let resolved = source.resolvingSymlinksInPath()
+        guard resolved.pathExtension.lowercased() == "gram",
+              let size = Files.fileSize(resolved), (1_048_576...10_000_000_000).contains(size) else {
+            throw Failure.grammarFile
+        }
         let fm = FileManager.default
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         let staging = root.appendingPathComponent(".import-\(UUID().uuidString).gram")
         defer { try? fm.removeItem(at: staging) }
-        try fm.copyItem(at: squirrelGrammar.resolvingSymlinksInPath(), to: staging)
+        try fm.copyItem(at: resolved, to: staging)
         if (try? fm.destinationOfSymbolicLink(atPath: grammarFile.path)) != nil || fm.fileExists(atPath: grammarFile.path) {
             try fm.removeItem(at: grammarFile)
         }
@@ -201,6 +192,11 @@ struct ModelLibrary: Sendable {
         return catalog.first { model in
             model.size == weightsSize && model.vocab_size == vocabSize && (try? verify(files, model: model)) != nil
         }
+    }
+
+    /// Mac 的算力足够跑 12 层的 PG100，设置和安装包都推荐它（Android 只在支持 i8mm 的设备上推荐 PG100）。
+    static func recommended(in catalog: [CatalogModel]) -> CatalogModel? {
+        catalog.first { $0.id == "PG100" } ?? catalog.first
     }
 
     static func loadCatalog(from bundle: Bundle = .main) throws -> [CatalogModel] {
@@ -312,13 +308,14 @@ struct ModelLibrary: Sendable {
         maxSize: Int64,
         progress: @escaping @Sendable (Int64) -> Void
     ) async throws {
-        let delegate = ModelDownloadProgress(maxSize: maxSize, report: progress)
-        let (file, response) = try await URLSession.shared.download(from: url, delegate: delegate)
-        defer { try? FileManager.default.removeItem(at: file) }
+        // async 的 download(from:) 不发 didWriteData，进度和大小上限都收不到，所以用 downloadTask 加会话代理。
+        let transfer = ModelDownload(destination: destination, maxSize: maxSize, report: progress)
+        let session = URLSession(configuration: .default, delegate: transfer, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let response = try await transfer.run(session.downloadTask(with: url))
         try checkHTTP(response)
         try Task.checkCancellation()
-        guard Files.fileSize(file) == maxSize else { throw Failure.integrity }
-        try FileManager.default.copyItem(at: file, to: destination)
+        guard Files.fileSize(destination) == maxSize else { throw Failure.integrity }
     }
 
     private func checkHTTP(_ response: URLResponse) throws {
@@ -347,25 +344,66 @@ struct ModelLibrary: Sendable {
     }
 }
 
-private final class ModelDownloadProgress: NSObject, URLSessionDownloadDelegate {
+private final class ModelDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    let destination: URL
     let maxSize: Int64
     let report: @Sendable (Int64) -> Void
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<URLResponse, Error>?
+    private var moveError: Error?
+    private var oversized = false
 
-    init(maxSize: Int64, report: @escaping @Sendable (Int64) -> Void) {
+    init(destination: URL, maxSize: Int64, report: @escaping @Sendable (Int64) -> Void) {
+        self.destination = destination
         self.maxSize = maxSize
         self.report = report
     }
 
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
+    func run(_ task: URLSessionDownloadTask) async throws -> URLResponse {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                lock.withLock { self.continuation = continuation }
+                task.resume()
+            }
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        // 临时文件在这个回调返回后就会被删掉，必须在这里移走。
+        do {
+            try FileManager.default.moveItem(at: location, to: destination)
+        } catch {
+            lock.withLock { moveError = error }
+        }
+    }
 
     func urlSession(
         _ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
         totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64
     ) {
         if totalBytesWritten > maxSize {
+            lock.withLock { oversized = true }
             downloadTask.cancel()
         } else {
             report(totalBytesWritten)
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let (continuation, moveError, oversized) = lock.withLock {
+            defer { self.continuation = nil }
+            return (self.continuation, self.moveError, self.oversized)
+        }
+        if oversized {
+            continuation?.resume(throwing: ModelLibrary.Failure.integrity)
+        } else if let error = error ?? moveError {
+            continuation?.resume(throwing: error)
+        } else if let response = task.response {
+            continuation?.resume(returning: response)
+        } else {
+            continuation?.resume(throwing: URLError(.badServerResponse))
         }
     }
 }

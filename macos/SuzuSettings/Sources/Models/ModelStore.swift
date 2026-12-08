@@ -22,8 +22,6 @@ final class ModelStore: ObservableObject {
     @Published private(set) var stored: Set<String> = []
     @Published private(set) var grammarSize: Int64?
     @Published private(set) var grammarEnabled = false
-    @Published private(set) var squirrelGrammarSize: Int64?
-    @Published private(set) var grammarLinkedToSquirrel = false
     @Published private(set) var feedback: String?
     @Published private(set) var error: String?
     private var task: Task<Void, Never>?
@@ -47,8 +45,7 @@ final class ModelStore: ObservableObject {
     }
 
     var isBusy: Bool { operation != nil }
-    /// Mac 的算力足够跑 PG100，统一推荐它（Android 只在支持 i8mm 的设备上推荐 PG100）。
-    var recommendedModel: CatalogModel? { models.first { $0.id == "PG100" } ?? models.first }
+    var recommendedModel: CatalogModel? { ModelLibrary.recommended(in: models) }
     static let grammarTarget = "grammar"
 
     /// 用户目录里那份模型（迁移时链接的或手动放入的）对应的名字。按校验值认出目录里的模型，认不出就叫自定义模型。
@@ -89,8 +86,6 @@ final class ModelStore: ObservableObject {
         stored = Set(models.filter { library.containsFiles(for: $0) }.map(\.id))
         grammarSize = library.grammarSize
         grammarEnabled = library.grammarEnabled
-        squirrelGrammarSize = library.squirrelGrammarSize
-        grammarLinkedToSquirrel = library.grammarLinkedToSquirrel
         guard hasLegacy else {
             identifyTask?.cancel()
             legacyModelID = nil
@@ -123,7 +118,11 @@ final class ModelStore: ObservableObject {
     }
 
     var grammarInstalled: Bool { grammarSize != nil }
-    var grammarCanReuseSquirrel: Bool { grammarSize == nil && squirrelGrammarSize != nil }
+    /// 选择语法模型文件时先打开的目录：鼠须管目录存在就从那里开始。
+    var grammarPickerDirectory: URL? {
+        guard let rimeDir = library.rimeDir, FileManager.default.fileExists(atPath: rimeDir.path) else { return nil }
+        return rimeDir
+    }
 
     func use(_ model: CatalogModel) {
         if legacyModelID == model.id && !cached.contains(model.id) {
@@ -161,13 +160,13 @@ final class ModelStore: ObservableObject {
         }
     }
 
-    func importSquirrelGrammar() {
+    func importGrammar(from url: URL) {
         let library = library
         start(title: String(localized: "万象语法模型"), target: Self.grammarTarget, downloading: false) { _ in
-            try library.importSquirrelGrammar()
+            try library.importGrammar(from: url)
             try library.setGrammarEnabled(true)
         } finish: { store in
-            store.didChangeGrammar(String(localized: "已从鼠须管复制语法模型并启用。"))
+            store.didChangeGrammar(String(localized: "已复制并启用语法模型。"))
         }
     }
 

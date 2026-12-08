@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - 模型页
 
@@ -214,9 +215,7 @@ struct GrammarModelRow: View {
                     .toggleStyle(.switch)
                     .labelsHidden()
                 } else {
-                    if store.grammarCanReuseSquirrel {
-                        Button("从鼠须管复制") { store.importSquirrelGrammar() }
-                    }
+                    Button("从文件选择…") { pickGrammarFile() }
                     Button("下载") { store.downloadGrammar() }
                 }
             }
@@ -229,14 +228,23 @@ struct GrammarModelRow: View {
         }
     }
 
+    /// 已有万象语法模型文件（比如鼠须管目录里那份）时，选中它复制进来，不必重新下载。
+    private func pickGrammarFile() {
+        let panel = NSOpenPanel()
+        panel.title = String(localized: "选择万象语法模型")
+        panel.message = String(localized: "选择 wanxiang-lts-zh-hans.gram。文件会复制到 Suzu 的目录，原文件不变。")
+        panel.allowedContentTypes = [UTType(filenameExtension: "gram") ?? .data]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.directoryURL = store.grammarPickerDirectory
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        store.importGrammar(from: url)
+    }
+
     private var detail: String {
         if let size = store.grammarSize {
             let text = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
             return store.grammarEnabled ? String(localized: "\(text) · 已启用") : String(localized: "\(text) · 已停用")
-        }
-        if let size = store.squirrelGrammarSize {
-            let text = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
-            return String(localized: "鼠须管目录中已有这个模型（\(text)），可以直接复制")
         }
         let text = ByteCountFormatter.string(fromByteCount: ModelLibrary.grammarApproxSize, countStyle: .file)
         return String(localized: "约 \(text) · 未下载")
