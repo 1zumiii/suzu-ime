@@ -86,7 +86,7 @@ Windows 版目前处于预览阶段，光标换词、选错修正、候选映射
 
 支持 arm64 设备，Android 11 及以上。
 
-1. 从 [Releases](https://github.com/1zumiii/suzu-ime/releases/latest) 下载并安装 APK。
+1. 从 [Releases](https://github.com/1zumiii/suzu-ime/releases/latest) 下载并安装 APK。骁龙 8 Gen 1 及后续支持 i8mm 指令集的设备推荐 `i8mm` 版本，其余设备选择通用 `arm64` 版本。
 2. 按引导启用并选择 Suzu 输入法，此时即可正常输入。
 3. 在引导页或“设置 → 模型”中下载语言模型。
 4. 下载完成后，AI 服务随输入法自动启动。键盘工具栏中的 AI 徽标为红色时，点击即可重新启动。
@@ -101,9 +101,17 @@ AI 推理默认在应用内运行，手机重启后无需手动启动。也可�
 
 支持 Apple 芯片，macOS 15 及以上。
 
-1. 从 [Releases](https://github.com/1zumiii/suzu-ime/releases/latest) 下载并安装 `suzu-macos-*.pkg`。安装包尚未经过 Apple 公证，首次安装时需要在“系统设置 → 隐私与安全性”中手动放行，步骤见发布说明。
-2. 在“系统设置 → 键盘 → 输入法”中添加 Suzu。
-3. 打开 Suzu 设置，按首次使用引导完成辅助功能授权并下载模型。
+1. 从 [Releases](https://github.com/1zumiii/suzu-ime/releases/latest) 下载并双击 `suzu-macos-*.pkg` 完成安装（如遇系统拦截，见下方放行步骤）。安装包将输入法安装到当前用户目录，无需管理员密码。
+2. 首次安装完成后会自动打开 Suzu 设置的使用引导。按引导在“系统设置 → 键盘 → 输入法”中添加 Suzu，添加后自动切换到 Suzu。
+3. 按引导完成辅助功能授权并下载模型。两步均可跳过，之后在设置中完成。未授予辅助功能权限时仍可正常输入，AI 使用已上屏的文字作为上文。
+
+安装包未经 Apple 公证，首次安装如遇系统拦截，打开“系统设置 → 隐私与安全性”，找到安装包被阻止的提示，点按“仍要打开”并完成身份验证。也可在终端移除安装包的隔离标记，再双击安装：
+
+```sh
+xattr -d com.apple.quarantine ~/Downloads/suzu-macos-*.pkg
+```
+
+从旧版升级时直接安装新安装包即可，用户词库、模型与设置均会保留。
 
 如需继续使用鼠须管，见 [rime-suzu 的安装说明](https://github.com/1zumiii/rime-suzu#安装)。该集成方案已不再与原生客户端同步更新，部分新功能及性能优化仅在原生客户端中提供，推荐优先使用 Suzu 原生客户端。更多信息见 [macOS 说明](macos/README.md)。
 
@@ -112,10 +120,12 @@ AI 推理默认在应用内运行，手机重启后无需手动启动。也可�
 支持 64 位 Windows（x64），需要 Windows 10 或 Windows 11。
 
 1. 从 [Releases](https://github.com/1zumiii/suzu-ime/releases/latest) 下载并运行 `suzu-windows-*-x64.exe`。安装包尚未签名，运行时若触发 Windows SmartScreen 拦截，点按“更多信息 → 仍要运行”即可继续安装。
-2. 安装只注册输入法，不修改系统默认输入法。安装完成后，在系统语言栏或输入法切换菜单中选择“Suzu”。
-3. 通过开始菜单或系统托盘打开“Suzu 设置”，在模型页下载语言模型。
+2. 在安装界面按需勾选要下载的模型并开始安装，也可跳过，稍后在设置的“模型”页下载。
+3. 安装后 Suzu 会自动加入系统输入法列表，不修改系统默认输入法。按 `Win + 空格` 或通过系统语言栏切换到 Suzu。
 
-如需继续使用小狼毫，见 [rime-suzu 的安装说明](https://github.com/1zumiii/rime-suzu#安装)。该集成方案已不再与原生客户端同步更新，部分新功能及性能优化仅在原生客户端中提供，推荐优先使用 Suzu 原生客户端。已有自己的 Rime 配置时，也可仅安装推理核心，详见下文“接入已有 Rime 方案”。更多信息见 [Windows 说明](windows/README.md)。
+从旧版升级时直接运行新安装包即可，用户词库、模型与设置均会保留。如需卸载，可在设置的“状态与诊断”页点击“卸载 Suzu”。
+
+如需继续使用小狼毫，见 [rime-suzu 的安装说明](https://github.com/1zumiii/rime-suzu#安装)。该集成方案已不再与原生客户端同步更新，部分新功能及性能优化仅在原生客户端中提供，推荐优先使用 Suzu 原生客户端。更多信息见 [Windows 说明](windows/README.md)。
 
 ### 选择模型
 
@@ -223,7 +233,7 @@ PG100（高精度，常驻内存约 293 MB，v1.1.0 约 297 MB）：
 
 #### Windows
 
-测试设备：AMD Ryzen 7 9700X，Suzu for Windows 推理核心 `f36afa6`（改用 clang-cl 编译，随下一版发布）。统计口径与 macOS 相同。
+测试设备：AMD Ryzen 7 9700X，Suzu for Windows 推理核心 `f36afa6`（改用 clang-cl 编译）。统计口径与 macOS 相同。
 
 | 配置 | 0.1.21 P50 | **新核心 P50** | 0.1.21 P99 | **新核心 P99** |
 |---|---:|---:|---:|---:|
