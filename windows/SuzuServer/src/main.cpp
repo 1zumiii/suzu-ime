@@ -8,6 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <future>
 #include <iostream>
@@ -583,11 +584,63 @@ std::wstring StopEventNameFor(const std::wstring& mutex_name) {
   return mutex_name.empty() ? std::wstring() : mutex_name + L".Stop";
 }
 
+// 安装期间暂停自启。安装器停掉服务后，任何打字的程序里的输入法会在一秒内把服务重新拉起来，
+// 新起的服务又占住安装目录里的文件，安装器只好要求关闭程序或重启。--shutdown 写下这个标记，
+// 期限内以默认身份启动的服务直接退出；安装结束时 --enable-ime 删掉它。
+// 安装失败或取消时不会有人删，靠期限自动失效。
+constexpr ULONGLONG kInstallHoldTicks = 3ULL * 60 * 10'000'000;   // 3 分钟，FILETIME 单位 100 ns
+
+std::wstring InstallHoldPath() {
+  wchar_t buf[MAX_PATH];
+  const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH);
+  if (n == 0 || n >= MAX_PATH) return {};
+  return std::wstring(buf, n) + L"\\Suzu\\install.hold";
+}
+
+ULONGLONG NowTicks() {
+  FILETIME ft;
+  GetSystemTimeAsFileTime(&ft);
+  return (static_cast<ULONGLONG>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+}
+
+void SetInstallHold() {
+  const std::wstring path = InstallHoldPath();
+  if (path.empty()) return;
+  CreateDirectoryW(path.substr(0, path.find_last_of(L'\\')).c_str(), nullptr);
+  const std::string text = std::to_string(NowTicks() + kInstallHoldTicks);
+  HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return;
+  DWORD written = 0;
+  WriteFile(h, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
+  CloseHandle(h);
+}
+
+void ClearInstallHold() {
+  const std::wstring path = InstallHoldPath();
+  if (!path.empty()) DeleteFileW(path.c_str());
+}
+
+bool InstallHoldActive() {
+  const std::wstring path = InstallHoldPath();
+  if (path.empty()) return false;
+  HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  char buf[32]{};
+  DWORD got = 0;
+  ReadFile(h, buf, sizeof(buf) - 1, &got, nullptr);
+  CloseHandle(h);
+  const ULONGLONG until = std::strtoull(buf, nullptr, 10);
+  if (NowTicks() < until && until - NowTicks() <= kInstallHoldTicks) return true;
+  DeleteFileW(path.c_str());   // 过期或内容不对
+  return false;
+}
+
 // SuzuServer.exe --shutdown：请本会话正在运行的服务正常退出，最多等 8 秒。
 // 安装器升级或卸载前先调用它，再用 taskkill /F 兜底。被强杀的服务来不及写
 // “干净退出”标记，AI 熔断器会把它记成一次崩溃，装三次就会熔断 AI。
 // 返回 0 表示没有服务在运行或服务已退出，1 表示等超时。
 int RunShutdownRequest() {
+  SetInstallHold();
   const std::wstring mutex_name = BuildDefaultServerMutexName();
   HANDLE ev = OpenEventW(EVENT_MODIFY_STATE, FALSE,
                          StopEventNameFor(mutex_name).c_str());
@@ -638,6 +691,8 @@ int RunServerMain(int argc, wchar_t** argv) {
       return RunShutdownRequest();
     }
     if (arg == L"--enable-ime" || arg == L"--disable-ime") {
+      // 安装结束，恢复自启。卸载时 --disable-ime 在停服务之后立刻运行，那时不能清，标记靠期限失效。
+      if (arg == L"--enable-ime") ClearInstallHold();
       return RunImeListRequest(arg == L"--enable-ime");
     }
     if (arg == L"--install-tip" || arg == L"--uninstall-tip" || arg == L"--rollback-tip") {
@@ -712,6 +767,12 @@ int RunServerMain(int argc, wchar_t** argv) {
     }
   }
   if (mutex_name.empty()) {
+    // 默认身份（由输入法或开机自启拉起）在安装期间不启动，见 InstallHoldActive
+    if (InstallHoldActive()) {
+      std::fprintf(stderr, "[suzu_server] stage=startup status=install_hold_exit\n");
+      std::fflush(stderr);
+      return 0;
+    }
     mutex_name = BuildDefaultServerMutexName();
   }
   if (input_pipe_name.empty() || control_pipe_name.empty() ||
