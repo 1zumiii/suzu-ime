@@ -109,6 +109,8 @@ struct SetupGuideView: View {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
                 refreshAccessibility()
+                // 系统设置常常开在旁边，不会触发本窗口的激活通知，添加前一直定时回读。
+                if !inputEnabled { refreshInputSource() }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -363,9 +365,27 @@ struct SetupGuideView: View {
     }
 
     private func refreshInputSource() {
-        let query = [kTISPropertyInputSourceID as String: sourceID] as CFDictionary
-        let sources = TISCreateInputSourceList(query, false)?.takeRetainedValue() as? [TISInputSource]
-        inputEnabled = sources?.isEmpty == false
+        let enabled = Self.inputSourceTool("enabled") == 0
+        guard enabled != inputEnabled else { return }
+        inputEnabled = enabled
+        guard enabled else { return }
+        // 用户刚添加好就进入下一步。首次安装时安装包留了标记，同时切到 Suzu。
+        Self.inputSourceTool("select-if-requested")
+        if step == .enable { step = .permissions }
+    }
+
+    /// 调用 Suzu.app/Contents/Helpers/suzu-input-source。它在新进程里读系统的启用列表，
+    /// 不会被本进程的缓存骗，也不会在 Dock 里出现图标。
+    @discardableResult
+    private static func inputSourceTool(_ command: String) -> Int32 {
+        let tool = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("suzu-input-source")
+        let process = Process()
+        process.executableURL = tool
+        process.arguments = [command]
+        process.standardOutput = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return -1 }
+        process.waitUntilExit()
+        return process.terminationStatus
     }
 
     private func refreshAccessibility() {

@@ -136,7 +136,8 @@ struct SettingsRootView: View {
         .onAppear {
             guard !didCheckGuide else { return }
             didCheckGuide = true
-            showGuide = !didDismissSetupGuide
+            // 安装包在没能自动添加输入法时用 --setup 打开设置，这时引导一定要出现。
+            showGuide = !didDismissSetupGuide || CommandLine.arguments.contains("--setup")
         }
         .sheet(isPresented: $showGuide, onDismiss: { didDismissSetupGuide = true }) {
             SetupGuideView(models: models, finish: { showGuide = false }) {

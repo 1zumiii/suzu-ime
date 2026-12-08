@@ -80,6 +80,7 @@ done
 if [[ -d "$STAGED_APP/Contents/Helpers/SuzuSettings.app" ]]; then
   codesign "${SIGN_FLAGS[@]}" "$STAGED_APP/Contents/Helpers/SuzuSettings.app"
 fi
+codesign "${SIGN_FLAGS[@]}" --identifier izumiii.suzu.input-source "$STAGED_APP/Contents/Helpers/suzu-input-source"
 
 codesign "${SIGN_FLAGS[@]}" "$STAGED_APP"
 
@@ -90,7 +91,7 @@ team_of() {
   codesign -dv "$1" 2>&1 | awk -F= '/^TeamIdentifier=/{print $2}'
 }
 APP_TEAM="$(team_of "$STAGED_APP")"
-for bin in "${DYLIBS[@]}" "$STAGED_APP/Contents/Helpers/SuzuSettings.app"; do
+for bin in "${DYLIBS[@]}" "$STAGED_APP/Contents/Helpers/SuzuSettings.app" "$STAGED_APP/Contents/Helpers/suzu-input-source"; do
   BIN_TEAM="$(team_of "$bin")"
   if [[ "$BIN_TEAM" != "$APP_TEAM" ]]; then
     echo "错误：TeamIdentifier 不一致：$bin ($BIN_TEAM) != Suzu.app ($APP_TEAM)" >&2
@@ -129,11 +130,27 @@ for pid in $(/usr/bin/pgrep -U "$(/usr/bin/id -u)" -x Suzu); do
   fi
 done
 /usr/bin/killall SuzuSettings 2>/dev/null || true
+# 注册输入源，Suzu 不在启用列表里时尝试启用。macOS 26.5 起系统不让程序启用第三方输入法，这时由收尾步骤打开设置引导。
+"$HOME/Library/Input Methods/Suzu.app/Contents/Helpers/suzu-input-source" install || true
 exit 0
 POSTINSTALL
 chmod +x "$OUT_DIR/scripts/postinstall"
 
 PKG_ID="izumiii.suzu.inputmethod.Suzu.pkg"
+
+# 收尾步骤是一个不含文件的组件包，只带 postinstall，排在本体之后执行：
+# 首次安装时打开设置引导（添加输入法、辅助功能、下载模型），升级时什么都不做。
+FINISH_SCRIPTS="$OUT_DIR/finish-scripts"
+mkdir -p "$FINISH_SCRIPTS"
+cat > "$FINISH_SCRIPTS/postinstall" <<'FINISH'
+#!/usr/bin/env bash
+"$HOME/Library/Input Methods/Suzu.app/Contents/Helpers/suzu-input-source" finish || true
+exit 0
+FINISH
+chmod +x "$FINISH_SCRIPTS/postinstall"
+pkgbuild --nopayload --scripts "$FINISH_SCRIPTS" --identifier "$PKG_ID.finish" --version "$VERSION" \
+  "$OUT_DIR/components/Suzu-finish.pkg" >/dev/null
+
 COMPONENT_PKG="$OUT_DIR/components/Suzu-component.pkg"
 PKG_PATH="$OUT_DIR/Suzu-${VERSION}.pkg"
 echo "[4/5] 生成安装包：${PKG_PATH}（安装到当前用户的 ~/Library/Input Methods）..."
@@ -151,13 +168,18 @@ MIN_OS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$STAGED_AP
 cat > "$OUT_DIR/components/Distribution" <<DIST
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
-  <title>Suzu</title>
+  <title>Suzu 输入法</title>
   <options customize="never" require-scripts="false" hostArchitectures="${ARCHS}"/>
   <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="false"/>
   <allowed-os-versions><os-version min="${MIN_OS}"/></allowed-os-versions>
-  <choices-outline><line choice="suzu"/></choices-outline>
+  <choices-outline>
+    <line choice="suzu"/>
+    <line choice="finish"/>
+  </choices-outline>
   <choice id="suzu" visible="false"><pkg-ref id="${PKG_ID}"/></choice>
+  <choice id="finish" visible="false"><pkg-ref id="${PKG_ID}.finish"/></choice>
   <pkg-ref id="${PKG_ID}" version="${VERSION}" onConclusion="none">Suzu-component.pkg</pkg-ref>
+  <pkg-ref id="${PKG_ID}.finish" version="${VERSION}">Suzu-finish.pkg</pkg-ref>
 </installer-gui-script>
 DIST
 

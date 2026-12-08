@@ -1,0 +1,197 @@
+// suzu-input-source：输入源的注册、启用、回读和切换。放在 Suzu.app/Contents/Helpers/ 下，不包成 .app，
+// 运行时不会向 LaunchServices 登记，Dock 里不出现图标。安装包 postinstall 和设置引导都调用它。
+// 输入源的注册、启用和切换参考鼠须管 InputSource.swift：已有启用的输入模式就不再改动。
+// 是否启用只看系统的启用列表（TISCreateInputSourceList(nil, false)），并在新进程里回读，本进程读到的是缓存。
+// 输入模式的 kTISPropertyInputSourceIsEnabled 不可信：Info.plist 带 tsInputModeDefaultStateKey 时它恒为 true。
+// macOS 26.5 起 TISEnableInputSource 对输入模式返回 noErr 却不写启用列表（rime/squirrel#1212），这里如实记录结果。
+// 安装包不下载模型。首次安装结束时打开设置引导，由引导完成添加输入法、辅助功能和下载模型。
+import Carbon
+import Foundation
+import os
+
+exit(InstallerTasks.run(Array(CommandLine.arguments.dropFirst())))
+
+enum InstallerTasks {
+    /// 返回进程退出码。postinstall 只记录退出码，不让安装失败。
+    static func run(_ arguments: [String]) -> Int32 {
+        switch arguments.first {
+        case "install": return InputSourceInstaller().install()
+        case "finish": return InputSourceInstaller().finish()
+        case "enabled": return InputSourceInstaller.isListedAsEnabled(modeID: InputSourceInstaller().modeID) ? 0 : 1
+        case "select-if-requested": return InputSourceInstaller().selectIfRequestedByInstaller() ? 0 : 1
+        default:
+            fputs("用法：suzu-input-source install | finish | enabled | select-if-requested\n", stderr)
+            return 2
+        }
+    }
+
+    private static let logger = Logger(subsystem: "izumiii.suzu.settings", category: "installer")
+
+    /// 安装脚本里的输出进 /var/log/install.log，设置引导里的进统一日志。
+    static func log(_ message: String) {
+        print("Suzu installer: \(message)")
+        fflush(stdout)
+        logger.notice("\(message, privacy: .public)")
+    }
+}
+
+// MARK: - 输入源
+
+struct InputSourceInstaller {
+    /// 安装前 Suzu 不在启用列表里（首次安装，或用户移除后重装）。只有这种情况才打开引导、切换输入法。
+    static let firstEnableMarker = ".installer-first-enable"
+    /// 首次安装时留给设置引导：用户添加输入法后切换到 Suzu，只用一次。
+    static let selectMarker = ".installer-select"
+
+    let bundleURL: URL
+    let modeID: String
+    let helperURL: URL
+    private let firstEnableURL: URL
+    private let selectURL: URL
+
+    init() {
+        // 本工具在 Suzu.app/Contents/Helpers/ 里，设置应用在它旁边。
+        let executable = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+        let helpers = executable.deletingLastPathComponent()
+        helperURL = helpers.appendingPathComponent("SuzuSettings.app")
+        bundleURL = helpers.deletingLastPathComponent().deletingLastPathComponent()
+        // 输入模式取 Suzu.app 声明的第一个可见模式。
+        let info = Bundle(url: bundleURL)?.infoDictionary
+        let modes = (info?["ComponentInputModeDict"] as? [String: Any])?["tsVisibleInputModeOrderedArrayKey"] as? [String]
+        modeID = modes?.first ?? "izumiii.suzu.inputmethod.Suzu.Hans"
+        let userDataDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Suzu", isDirectory: true)
+        firstEnableURL = userDataDir.appendingPathComponent(Self.firstEnableMarker)
+        selectURL = userDataDir.appendingPathComponent(Self.selectMarker)
+    }
+
+    /// 注册 Suzu.app。Suzu 还不在启用列表里时尝试启用，并留下标记供后面的步骤使用。
+    func install() -> Int32 {
+        remove(firstEnableURL)
+        remove(selectURL)
+        guard bundleURL.pathExtension == "app",
+              FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("Contents/Info.plist").path) else {
+            InstallerTasks.log("Suzu.app not found at \(bundleURL.path)")
+            return 1
+        }
+        if isEnabledInFreshProcess() {
+            InstallerTasks.log("\(modeID) is already in the enabled list; keeping the user's input sources")
+            return 0
+        }
+        touch(firstEnableURL)
+        let status = TISRegisterInputSource(bundleURL as CFURL)
+        InstallerTasks.log("register \(bundleURL.path): \(status)")
+        guard waitFor({ Self.source(id: modeID) != nil }) else {
+            InstallerTasks.log("\(modeID) did not appear after registration")
+            return 1
+        }
+        // 输入模式只能在所属输入法启用后启用，先启用输入法本身。
+        for id in [parentID, modeID] {
+            if let source = Self.source(id: id) {
+                InstallerTasks.log("enable \(id): \(TISEnableInputSource(source))")
+            }
+        }
+        if waitFor({ isEnabledInFreshProcess() }, seconds: 10) {
+            InstallerTasks.log("\(modeID) enabled")
+            return 0
+        }
+        InstallerTasks.log("macOS did not add \(modeID) to the enabled list; the setup guide will ask the user to add it")
+        return 1
+    }
+
+    /// 安装的最后一步。首次安装时切换到 Suzu（已启用时）并打开设置引导；升级时什么都不做。
+    func finish() -> Int32 {
+        guard FileManager.default.fileExists(atPath: firstEnableURL.path) else {
+            InstallerTasks.log("upgrade; keeping the current input source")
+            return 0
+        }
+        remove(firstEnableURL)
+        touch(selectURL)
+        if isEnabledInFreshProcess() {
+            selectIfRequestedByInstaller()
+        }
+        if ProcessInfo.processInfo.environment["COMMAND_LINE_INSTALL"] != nil {
+            InstallerTasks.log("command line install; not opening the setup guide")
+            return 0
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        process.arguments = ["-n", helperURL.path, "--args", "--setup"]
+        do {
+            try process.run()
+            process.waitUntilExit()
+            InstallerTasks.log("opened the setup guide: \(process.terminationStatus)")
+        } catch {
+            InstallerTasks.log("could not open the setup guide: \(error.localizedDescription)")
+        }
+        return 0
+    }
+
+    /// 首次安装留下标记时切到 Suzu，标记只用一次。返回是否切过去了。
+    @discardableResult
+    func selectIfRequestedByInstaller() -> Bool {
+        guard FileManager.default.fileExists(atPath: selectURL.path) else { return false }
+        remove(selectURL)
+        guard let source = Self.source(id: modeID) else { return false }
+        InstallerTasks.log("select \(modeID): \(TISSelectInputSource(source))")
+        if waitFor({ Self.currentSourceID() == modeID }) {
+            InstallerTasks.log("\(modeID) selected")
+            return true
+        }
+        InstallerTasks.log("current input source is still \(Self.currentSourceID() ?? "unknown")")
+        return false
+    }
+
+    /// 输入法本身的 ID，即去掉模式后缀的部分。
+    var parentID: String { modeID.components(separatedBy: ".").dropLast().joined(separator: ".") }
+
+    static func source(id: String) -> TISInputSource? {
+        let query = [kTISPropertyInputSourceID as String: id] as CFDictionary
+        return (TISCreateInputSourceList(query, true)?.takeRetainedValue() as? [TISInputSource])?.first
+    }
+
+    /// 系统的启用列表里有没有这个输入模式。菜单栏和系统设置都按这份列表显示。
+    static func isListedAsEnabled(modeID: String) -> Bool {
+        let list = TISCreateInputSourceList(nil, false)?.takeRetainedValue() as? [TISInputSource] ?? []
+        return list.contains { source in
+            guard let raw = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else { return false }
+            return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String == modeID
+        }
+    }
+
+    /// 起一个新进程回读启用列表。
+    func isEnabledInFreshProcess() -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+        process.arguments = ["enabled"]
+        process.standardOutput = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return false }
+        process.waitUntilExit()
+        return process.terminationStatus == 0
+    }
+
+    static func currentSourceID() -> String? {
+        guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
+              let raw = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else { return nil }
+        return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
+    }
+
+    private func touch(_ url: URL) {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data().write(to: url)
+    }
+
+    private func remove(_ url: URL) {
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    /// 等条件成立，有上限，期间让出运行循环，系统的输入源通知能送达。
+    private func waitFor(_ condition: () -> Bool, seconds: TimeInterval = 5) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+        return condition()
+    }
+}

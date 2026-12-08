@@ -164,13 +164,20 @@ add_custom_command(TARGET SuzuSettings POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_settings_strings}"
     "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/zh-Hans.lproj/")
 
+# 输入源工具（注册、启用、回读、切换），不包成 .app，运行时 Dock 里不出现图标。
+add_executable(suzu-input-source InputSourceTool/main.swift)
+set_target_properties(suzu-input-source PROPERTIES Swift_LANGUAGE_VERSION 6)
+target_compile_options(suzu-input-source PRIVATE "-target" "${_swift_target}")
+target_link_libraries(suzu-input-source PRIVATE "-framework Carbon")
+
 set(_helpers "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Helpers")
 add_custom_target(SuzuHelpers ALL
   COMMAND ${CMAKE_COMMAND} -E make_directory "${_helpers}"
   COMMAND ${CMAKE_COMMAND} -E rm -rf "${_helpers}/SuzuSettings.app"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_BUNDLE_DIR:SuzuSettings>" "${_helpers}/SuzuSettings.app"
-  DEPENDS SuzuInput SuzuSettings
-  COMMENT "复制 SuzuSettings.app 到 Suzu.app/Contents/Helpers")
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:suzu-input-source>" "${_helpers}/suzu-input-source"
+  DEPENDS SuzuInput SuzuSettings suzu-input-source
+  COMMENT "复制 SuzuSettings.app 和 suzu-input-source 到 Suzu.app/Contents/Helpers")
 
 # 组装内置 Suzu 简体方案（固定版本的 rime-suzu + 白霜词库，方案组件换成原生占位组件）到 Contents/SharedSupport
 set(_shared_out "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/SharedSupport")

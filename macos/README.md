@@ -6,11 +6,15 @@ Suzu for macOS 是基于 macOS 原生输入法框架开发的独立输入法，�
 
 系统要求：Apple 芯片，macOS 15 及以上。
 
-1. 从 [发布页](https://github.com/1zumiii/suzu-ime/releases/latest) 下载并安装 `suzu-macos-*.pkg`。
-2. 在“系统设置 → 键盘 → 输入法”中添加 Suzu。
-3. 打开 Suzu 设置，按首次使用引导完成授权并下载模型。
+从 [发布页](https://github.com/1zumiii/suzu-ime/releases/latest) 下载并安装 `suzu-macos-*.pkg`。安装包尚未经过 Apple 公证，首次安装时需要手动放行，具体步骤见发布说明。
 
-安装包尚未经过 Apple 公证，首次安装时需要手动放行，具体步骤见发布说明。安装包把输入法装到 `/Library/Input Methods`。
+安装包把输入法装到当前用户的 `~/Library/Input Methods`，不需要管理员密码。首次安装结束后会打开 Suzu 设置的使用引导，依次完成三步：
+
+1. 在系统设置里添加 Suzu。macOS 不允许安装包直接添加第三方输入法。添加后引导会自动切换到 Suzu。
+2. 授予辅助功能权限。可以跳过。
+3. 下载 AI 模型，推荐 Suzu-UER12-PG100。也可以之后在设置的“模型”页下载。
+
+升级时不打开引导，保留当前使用的输入法。
 
 ## 从源码构建
 

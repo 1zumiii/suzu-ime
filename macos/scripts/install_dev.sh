@@ -59,6 +59,7 @@ while IFS= read -r -d '' dylib; do
   sign_target "$dylib"
 done < <(find "$STAGE_APP/Contents/Frameworks" -maxdepth 1 -type f -name '*.dylib' -print0)
 sign_target "$STAGE_APP/Contents/Helpers/SuzuSettings.app"
+sign_target "$STAGE_APP/Contents/Helpers/suzu-input-source"
 sign_target "$STAGE_APP"
 
 codesign --verify --deep --strict "$STAGE_APP"
