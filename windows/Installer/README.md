@@ -14,7 +14,7 @@ x64 安装程序：NSIS（`suzu.nsi`）加安装助手 `SuzuSetup.exe`（`window
 | 卸载 0.1.28 及以前的 MSI 版 | `SuzuSetup migrate` |
 | 替换被占用的 TIP 并注册 | `SuzuSetup install` |
 | 加入当前用户的输入法列表、恢复服务自启 | `SuzuSetup finish` |
-| 卸载：停服务、移出输入法列表、注销并删除 TIP | `SuzuSetup uninstall` |
+| 卸载：停服务、移出输入法列表、注销并删除 TIP、删除 TSF 注册项 | `SuzuSetup uninstall` |
 | 以当前登录用户（不提权）启动模型下载 | `SuzuSetup run-as-user` |
 | 下载安装前勾选的模型 | `SuzuSettings.exe --installer-downloads` |
 
@@ -31,6 +31,7 @@ x64 安装程序：NSIS（`suzu.nsi`）加安装助手 `SuzuSetup.exe`（`window
      - `MSIRESTARTMANAGERCONTROL=DisableShutdown`：照常按完整路径检查占用，但不关闭任何程序。不能用 `Disable`，那会退回按文件名匹配的旧式检测，把加载了同名 `vcruntime140_1.dll` 的其他程序误报进来。
   3. 卸载期间，旧版服务端不认暂停标记，被拉起时立刻结束它。
 - **不碰用户数据。** 词库、模型、设置都在用户目录，卸载也保留。
+- **卸载入口与清理。** 设置的“状态与诊断”页有“卸载 Suzu”，启动安装目录里的 `uninstall.exe`，“应用和功能”里也能卸载。TSF 的 `UnregisterCategory`、`UnregisterProfile` 只删最里层子项，`DllUnregisterServer` 再调用 `ITfInputProcessorProfiles::Unregister` 删掉整个 `CTF\TIP\{CLSID}`；当前用户的 `HKCU\…\CTF\TIP\{CLSID}` 由 `SuzuSetup uninstall` 删除。被占用的 TIP 和安装目录登记在重启后删除。
 - **安装时下载模型。** 安装前的“下载模型”页列出 AI 排序模型 PG100（12 层，约 94 MB）和语法模型（约 380 MB），默认勾选。用户目录里已有的模型显示为已安装，两个都有时（通常是升级）不显示这一页。静默安装（`/S`）不下载。
   1. 装完并启动服务后，`SuzuSetup run-as-user` 借桌面 explorer 的 Shell 对象（`IShellDispatch2::ShellExecute`）启动 `SuzuSettings.exe --installer-downloads [--model PG100] [--grammar] --progress-file <文件>`。下载程序因此以普通用户身份运行，文件写进该用户的目录，没有窗口。
   2. 下载复用设置程序的下载器（分段并行、选源、校验），装好后启用模型并重新部署。

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SuzuSettings.Models;
@@ -220,6 +221,30 @@ public sealed partial class StatusViewModel : PageViewModelBase
 
     [RelayCommand]
     private void OpenLogsDir() => OpenFolder(_status.CurrentStatus?.LogsDir);
+
+    /// <summary>
+    /// 启动安装目录里的 uninstall.exe（设置程序在 安装目录\settings 下）。卸载程序自己有确认页，
+    /// 会申请管理员权限，并结束设置程序。找不到时（开发版、旧的 MSI 版）打开系统的“已安装的应用”。
+    /// </summary>
+    [RelayCommand]
+    private void Uninstall()
+    {
+        try
+        {
+            string uninstaller = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "uninstall.exe"));
+            string target = File.Exists(uninstaller) ? uninstaller : "ms-settings:appsfeatures";
+            Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            // 用户在 UAC 里点了“否”
+        }
+        catch (Exception ex)
+        {
+            ErrorLog.Write(nameof(StatusViewModel), ex);
+            Feedback.Show(FeedbackSeverity.Error, "没能打开卸载程序", ErrorLog.FirstLine(ex.Message));
+        }
+    }
 
     private void OpenFolder(string? path)
     {

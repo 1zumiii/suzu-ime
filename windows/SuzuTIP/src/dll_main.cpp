@@ -159,6 +159,18 @@ void UnregisterTsfProfileAndCategories() {
                                    kGuidSuzuProfile, 0);
     profile_mgr->Release();
   }
+
+  // 上面两步只删最里层的子项，HKLM\...\CTF\TIP\{CLSID} 下会留一串空键。
+  // ITfInputProcessorProfiles::Unregister 删掉整个 TIP 注册项。
+  ITfInputProcessorProfiles* profiles = nullptr;
+  if (SUCCEEDED(CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr,
+                                 CLSCTX_INPROC_SERVER,
+                                 IID_ITfInputProcessorProfiles,
+                                 reinterpret_cast<void**>(&profiles))) &&
+      profiles != nullptr) {
+    profiles->Unregister(kClsidSuzuTextService);
+    profiles->Release();
+  }
 }
 
 class ClassFactory final : public IClassFactory {

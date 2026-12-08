@@ -102,5 +102,20 @@
                 <Button Content="打开日志目录" Command="{x:Bind ViewModel.OpenLogsDirCommand}" />
             </StackPanel>
         </Border>
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <Grid ColumnSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="卸载 Suzu" Style="{StaticResource CardTitleStyle}" />
+                    <TextBlock
+                        Text="移除输入法和程序文件。词库、模型和设置保留在本机，重新安装后继续使用。"
+                        Style="{StaticResource CardDescriptionStyle}" />
+                </StackPanel>
+                <Button Grid.Column="1" Content="卸载…" Command="{x:Bind ViewModel.UninstallCommand}" VerticalAlignment="Center" />
+            </Grid>
+        </Border>
     </StackPanel>
 </Page>

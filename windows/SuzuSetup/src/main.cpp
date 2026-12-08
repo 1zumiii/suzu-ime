@@ -190,6 +190,10 @@ int CmdUninstall(const std::wstring& dir) {
   Log(L"uninstall: remove from input method list rc=%d", SetImeListed(false));
   const int rc = suzu::win::setup::UninstallTip(dir);
   Log(L"uninstall: tip rc=%d", rc);
+  // 当前用户的 TSF 启用记录（移出列表后 TSF 不删）
+  const LSTATUS hkcu = RegDeleteTreeW(
+      HKEY_CURRENT_USER, L"Software\\Microsoft\\CTF\\TIP\\{8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D01}");
+  Log(L"uninstall: user tsf key rc=%ld", static_cast<long>(hkcu));
   return 0;
 }
 
