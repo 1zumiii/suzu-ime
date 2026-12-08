@@ -15,6 +15,8 @@ x64 安装程序：NSIS（`suzu.nsi`）加安装助手 `SuzuSetup.exe`（`window
 | 替换被占用的 TIP 并注册 | `SuzuSetup install` |
 | 加入当前用户的输入法列表、恢复服务自启 | `SuzuSetup finish` |
 | 卸载：停服务、移出输入法列表、注销并删除 TIP | `SuzuSetup uninstall` |
+| 以当前登录用户（不提权）启动模型下载 | `SuzuSetup run-as-user` |
+| 下载安装前勾选的模型 | `SuzuSettings.exe --installer-downloads` |
 
 ## 约定
 
@@ -29,6 +31,11 @@ x64 安装程序：NSIS（`suzu.nsi`）加安装助手 `SuzuSetup.exe`（`window
      - `MSIRESTARTMANAGERCONTROL=DisableShutdown`：照常按完整路径检查占用，但不关闭任何程序。不能用 `Disable`，那会退回按文件名匹配的旧式检测，把加载了同名 `vcruntime140_1.dll` 的其他程序误报进来。
   3. 卸载期间，旧版服务端不认暂停标记，被拉起时立刻结束它。
 - **不碰用户数据。** 词库、模型、设置都在用户目录，卸载也保留。
+- **安装时下载模型。** 安装前的“下载模型”页列出 AI 排序模型 PG200（约 51 MB）和语法模型（约 380 MB），默认勾选。用户目录里已有的模型显示为已安装，两个都有时（通常是升级）不显示这一页。静默安装（`/S`）不下载。
+  1. 装完并启动服务后，`SuzuSetup run-as-user` 借桌面 explorer 的 Shell 对象（`IShellDispatch2::ShellExecute`）启动 `SuzuSettings.exe --installer-downloads [--model PG200] [--grammar] --progress-file <文件>`。下载程序因此以普通用户身份运行，文件写进该用户的目录，没有窗口。
+  2. 下载复用设置程序的下载器（分段并行、选源、校验），装好后启用模型并重新部署。
+  3. 下载程序把进度写成一行文字，例如 `run|已下载字节|总字节|说明`，结束时写 `done|…` 或 `error|原因`。安装程序每 250 ms 读一次，只把说明显示在进度条下方，进度条只管安装步骤。
+  4. 失败或两分钟没有进度时，提示“重试”或“取消”。取消即跳过，安装照样算成功，以后可在设置的“模型”页下载。
 - **运行库随包。** `SuzuSettings.exe` 是 `.NET 8 + WinAppSDK` 双自包含发布。`rime_llm.dll`、`rime.dll` 所需的 x64 VC++ CRT DLL 放在安装目录。这些 CRT 不随 Windows Update 打补丁，安全更新随 Suzu 新版安装包分发。
 - **日志。** SuzuSetup 写 `%TEMP%\SuzuSetup.log`，迁移时 msiexec 写 `%TEMP%\SuzuSetup-msi-{产品代码}.log`。
 ## 构建与核对

@@ -6,6 +6,7 @@
 //   install   <安装目录>  把 payload 里的 TIP 放到 tip\ 并注册
 //   finish               把 Suzu 加入当前用户的输入法列表，恢复服务自启
 //   uninstall <安装目录>  停服务，移出输入法列表，注销并删除 TIP
+//   run-as-user <程序> [参数…]  以当前登录用户（不提权）启动程序，用于安装后下载模型
 //
 // 只结束 Suzu 自己的进程（按完整路径匹配安装目录），不碰任何其他程序。
 // 退出码 0 表示成功。日志追加写到 %TEMP%\SuzuSetup.log。
@@ -16,6 +17,10 @@
 #include <msi.h>
 #include <shellapi.h>
 #include <tlhelp32.h>
+#include <ole2.h>
+#include <exdisp.h>
+#include <shldisp.h>
+#include <shlobj.h>
 
 #include <cstdarg>
 #include <cstdio>
@@ -188,6 +193,107 @@ int CmdUninstall(const std::wstring& dir) {
   return 0;
 }
 
+// 借桌面（explorer）的 Shell 对象启动程序，新进程继承 explorer 的普通用户令牌，不带管理员权限。
+// 做法见 Raymond Chen《How can I launch an unelevated process from my elevated process》。
+int RunAsUser(const std::wstring& file, const std::wstring& params) {
+  HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  if (FAILED(hr)) return 1;
+  int rc = 1;
+  IShellWindows* windows = nullptr;
+  IDispatch* desktop_disp = nullptr;
+  IServiceProvider* sp = nullptr;
+  IShellBrowser* browser = nullptr;
+  IShellView* view = nullptr;
+  IDispatch* bg = nullptr;
+  IShellFolderViewDual* folder_view = nullptr;
+  IDispatch* app_disp = nullptr;
+  IShellDispatch2* shell = nullptr;
+  do {
+    hr = CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&windows));
+    if (FAILED(hr)) break;
+    VARIANT loc;
+    VariantInit(&loc);
+    loc.vt = VT_I4;
+    loc.lVal = CSIDL_DESKTOP;
+    VARIANT empty;
+    VariantInit(&empty);
+    long hwnd = 0;
+    hr = windows->FindWindowSW(&loc, &empty, SWC_DESKTOP, &hwnd, SWFO_NEEDDISPATCH, &desktop_disp);
+    if (hr != S_OK || desktop_disp == nullptr) { hr = E_FAIL; break; }
+    hr = desktop_disp->QueryInterface(IID_PPV_ARGS(&sp));
+    if (FAILED(hr)) break;
+    hr = sp->QueryService(SID_STopLevelBrowser, IID_PPV_ARGS(&browser));
+    if (FAILED(hr)) break;
+    hr = browser->QueryActiveShellView(&view);
+    if (FAILED(hr)) break;
+    hr = view->GetItemObject(SVGIO_BACKGROUND, IID_PPV_ARGS(&bg));
+    if (FAILED(hr)) break;
+    hr = bg->QueryInterface(IID_PPV_ARGS(&folder_view));
+    if (FAILED(hr)) break;
+    hr = folder_view->get_Application(&app_disp);
+    if (FAILED(hr)) break;
+    hr = app_disp->QueryInterface(IID_PPV_ARGS(&shell));
+    if (FAILED(hr)) break;
+    BSTR b_file = SysAllocString(file.c_str());
+    VARIANT v_params, v_dir, v_op, v_show;
+    VariantInit(&v_params);
+    v_params.vt = VT_BSTR;
+    v_params.bstrVal = SysAllocString(params.c_str());
+    VariantInit(&v_dir);
+    VariantInit(&v_op);
+    v_op.vt = VT_BSTR;
+    v_op.bstrVal = SysAllocString(L"open");
+    VariantInit(&v_show);
+    v_show.vt = VT_I4;
+    v_show.lVal = SW_SHOWNORMAL;
+    hr = shell->ShellExecute(b_file, v_params, v_dir, v_op, v_show);
+    SysFreeString(b_file);
+    VariantClear(&v_params);
+    VariantClear(&v_op);
+    if (SUCCEEDED(hr)) rc = 0;
+  } while (false);
+  Log(L"run-as-user hr=0x%08lx", static_cast<unsigned long>(hr));
+  if (shell) shell->Release();
+  if (app_disp) app_disp->Release();
+  if (folder_view) folder_view->Release();
+  if (bg) bg->Release();
+  if (view) view->Release();
+  if (browser) browser->Release();
+  if (sp) sp->Release();
+  if (desktop_disp) desktop_disp->Release();
+  if (windows) windows->Release();
+  CoUninitialize();
+  return rc;
+}
+
+// 把 argv[from..] 重新拼成命令行参数（按 CommandLineToArgvW 的规则加引号）
+std::wstring JoinArgs(wchar_t** argv, int argc, int from) {
+  std::wstring out;
+  for (int i = from; i < argc; ++i) {
+    if (!out.empty()) out += L' ';
+    const std::wstring a = argv[i];
+    if (!a.empty() && a.find_first_of(L" \t\"") == std::wstring::npos) {
+      out += a;
+      continue;
+    }
+    out += L'"';
+    size_t slashes = 0;
+    for (wchar_t c : a) {
+      if (c == L'\\') {
+        ++slashes;
+        continue;
+      }
+      if (c == L'"') out.append(slashes * 2 + 1, L'\\');
+      else out.append(slashes, L'\\');
+      slashes = 0;
+      out += c;
+    }
+    out.append(slashes * 2, L'\\');
+    out += L'"';
+  }
+  return out;
+}
+
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
@@ -197,6 +303,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   if (argv == nullptr || argc < 2) return 87;
   const std::wstring cmd = argv[1];
+  if (cmd == L"run-as-user") {
+    const std::wstring params = JoinArgs(argv, argc, 3);
+    Log(L"=== run-as-user %ls %ls", argc > 2 ? argv[2] : L"", params.c_str());
+    const int rc = argc > 2 ? RunAsUser(argv[2], params) : 87;
+    LocalFree(argv);
+    return rc;
+  }
   const std::wstring dir = argc > 2 ? NormalizeDir(argv[2]) : std::wstring();
   Log(L"=== %ls %ls", cmd.c_str(), dir.c_str());
 

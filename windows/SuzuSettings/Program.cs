@@ -33,6 +33,11 @@ public static class Program
                 Services.UpdateService.FetchLatestAsync,
                 DateTimeOffset.Now).GetAwaiter().GetResult();
         }
+        // 安装程序勾选的模型下载（正式版也有）：以普通用户身份运行、不开窗口，进度写进 --progress-file
+        if (args.Length >= 1 && args[0] == "--installer-downloads")
+        {
+            return Services.InstallerDownloads.RunAsync(args).GetAwaiter().GetResult();
+        }
         StartPage = PageArg(args);
 
 #if SUZU_SETTINGS_TEST_CLI

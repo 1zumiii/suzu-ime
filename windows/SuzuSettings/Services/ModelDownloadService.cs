@@ -144,6 +144,9 @@ public sealed class ModelDownloadService : IModelDownloadService
             $"从 HuggingFace 与镜像站下载均失败：{lastError?.Message ?? "网络异常"}", lastError);
     }
 
+    /// <summary>语法模型参考大小：拿不到发布信息时用于进度和兜底的体积检查，安装程序也用它显示大小。</summary>
+    public const long GrammarKnownSize = 398_357_548;
+
     public GrammarStatusInfo GetGrammarStatus(string userDir)
     {
         if (string.IsNullOrWhiteSpace(userDir))
@@ -180,8 +183,7 @@ public sealed class ModelDownloadService : IModelDownloadService
         }
 
         string downloadUrl = GrammarDirectUrl;
-        // 拿不到发布信息时的参考大小，只用于进度条和兜底的体积检查。
-        const long knownSize = 398_357_548;
+        const long knownSize = GrammarKnownSize;
         long expectedSize = knownSize;
         string? expectedSha256 = null;
 
