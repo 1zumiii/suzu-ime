@@ -82,8 +82,8 @@ Function LaunchSettings
 FunctionEnd
 
 ; 安装时可选下载的模型。大小与 share\models.json、ModelDownloadService.GrammarKnownSize 一致。
-!define AI_MODEL_ID "PG200"
-!define AI_MODEL_TEXT "AI 排序模型 Suzu-UER6-PG200（约 51 MB，推荐）"
+!define AI_MODEL_ID "PG100"
+!define AI_MODEL_TEXT "AI 排序模型 Suzu-UER12-PG100（约 94 MB，推荐）"
 !define GRAMMAR_TEXT "语法模型 万象 LTS（约 380 MB）"
 !define DOWNLOAD_PROGRESS "$TEMP\SuzuSetup-download.txt"
 
@@ -94,6 +94,7 @@ Var WantGrammar    ; 1 = 装完下载语法模型
 Var ModelBox
 Var GrammarBox
 Var DownloadLabel  ; 进度条下方显示下载进度的文字
+Var DownloadArgs   ; 传给下载程序的参数
 
 Function ModelsPage
   ${If} $HaveModel == 1
@@ -178,12 +179,12 @@ Function DownloadModels
   ${AndIf} $WantGrammar != 1
     Return
   ${EndIf}
-  StrCpy $R9 ""
+  StrCpy $DownloadArgs ""
   ${If} $WantModel == 1
-    StrCpy $R9 "--model ${AI_MODEL_ID}"
+    StrCpy $DownloadArgs "--model ${AI_MODEL_ID}"
   ${EndIf}
   ${If} $WantGrammar == 1
-    StrCpy $R9 "$R9 --grammar"
+    StrCpy $DownloadArgs "$DownloadArgs --grammar"
   ${EndIf}
   DetailPrint "正在下载模型…"
   Call CreateDownloadLabel
@@ -191,7 +192,7 @@ Function DownloadModels
   retry:
   Delete "${DOWNLOAD_PROGRESS}"
   !insertmacro ShowDownloadText "正在启动下载…"
-  ExecWait '"$PLUGINSDIR\SuzuSetup.exe" run-as-user "$INSTDIR\settings\SuzuSettings.exe" --installer-downloads $R9 --progress-file "${DOWNLOAD_PROGRESS}"' $0
+  ExecWait '"$PLUGINSDIR\SuzuSetup.exe" run-as-user "$INSTDIR\settings\SuzuSettings.exe" --installer-downloads $DownloadArgs --progress-file "${DOWNLOAD_PROGRESS}"' $0
   ${If} $0 != 0
     StrCpy $R7 "无法启动下载程序（错误代码 $0）"
     Goto failed

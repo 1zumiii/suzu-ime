@@ -31,8 +31,8 @@ x64 安装程序：NSIS（`suzu.nsi`）加安装助手 `SuzuSetup.exe`（`window
      - `MSIRESTARTMANAGERCONTROL=DisableShutdown`：照常按完整路径检查占用，但不关闭任何程序。不能用 `Disable`，那会退回按文件名匹配的旧式检测，把加载了同名 `vcruntime140_1.dll` 的其他程序误报进来。
   3. 卸载期间，旧版服务端不认暂停标记，被拉起时立刻结束它。
 - **不碰用户数据。** 词库、模型、设置都在用户目录，卸载也保留。
-- **安装时下载模型。** 安装前的“下载模型”页列出 AI 排序模型 PG200（约 51 MB）和语法模型（约 380 MB），默认勾选。用户目录里已有的模型显示为已安装，两个都有时（通常是升级）不显示这一页。静默安装（`/S`）不下载。
-  1. 装完并启动服务后，`SuzuSetup run-as-user` 借桌面 explorer 的 Shell 对象（`IShellDispatch2::ShellExecute`）启动 `SuzuSettings.exe --installer-downloads [--model PG200] [--grammar] --progress-file <文件>`。下载程序因此以普通用户身份运行，文件写进该用户的目录，没有窗口。
+- **安装时下载模型。** 安装前的“下载模型”页列出 AI 排序模型 PG100（12 层，约 94 MB）和语法模型（约 380 MB），默认勾选。用户目录里已有的模型显示为已安装，两个都有时（通常是升级）不显示这一页。静默安装（`/S`）不下载。
+  1. 装完并启动服务后，`SuzuSetup run-as-user` 借桌面 explorer 的 Shell 对象（`IShellDispatch2::ShellExecute`）启动 `SuzuSettings.exe --installer-downloads [--model PG100] [--grammar] --progress-file <文件>`。下载程序因此以普通用户身份运行，文件写进该用户的目录，没有窗口。
   2. 下载复用设置程序的下载器（分段并行、选源、校验），装好后启用模型并重新部署。
   3. 下载程序把进度写成一行文字，例如 `run|已下载字节|总字节|说明`，结束时写 `done|…` 或 `error|原因`。安装程序每 250 ms 读一次，只把说明显示在进度条下方，进度条只管安装步骤。
   4. 失败或两分钟没有进度时，提示“重试”或“取消”。取消即跳过，安装照样算成功，以后可在设置的“模型”页下载。
