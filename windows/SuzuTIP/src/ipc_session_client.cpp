@@ -89,19 +89,23 @@ bool TryAutoLaunchServer(uint64_t now_ms) noexcept {
     return false;
   }
 
-  // Layout: <install>\x64\SuzuTIP.dll (or \x86\SuzuTIP.dll) -> <install>\SuzuServer.exe
-  std::wstring p(dll_path, n);
-  const size_t slash1 = p.find_last_of(L"\\/");
-  if (slash1 == std::wstring::npos) return false;
-  const size_t slash2 = p.find_last_of(L"\\/", slash1 - 1);
-  if (slash2 == std::wstring::npos) return false;
-
-  const std::wstring install_dir = p.substr(0, slash2);
-  const std::wstring server_exe = install_dir + L"\\SuzuServer.exe";
-  const DWORD attrs = GetFileAttributesW(server_exe.c_str());
-  if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-    return false;
+  // 布局：<install>\tip\x64\SuzuTIP.dll（0.1.26 起，由安装器复制）或
+  // <install>\x64\SuzuTIP.dll（0.1.25 及以前）-> <install>\SuzuServer.exe。
+  // 从 DLL 所在目录往上找两级。
+  std::wstring install_dir(dll_path, n);
+  std::wstring server_exe;
+  for (int up = 0; up < 3 && server_exe.empty(); ++up) {
+    const size_t slash = install_dir.find_last_of(L"\\/");
+    if (slash == std::wstring::npos) return false;
+    install_dir.resize(slash);
+    if (up == 0) continue;   // 第一次只去掉文件名
+    const std::wstring candidate = install_dir + L"\\SuzuServer.exe";
+    const DWORD attrs = GetFileAttributesW(candidate.c_str());
+    if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+      server_exe = candidate;
+    }
   }
+  if (server_exe.empty()) return false;
 
   // An elevated host would start the server elevated too; leave that case to
   // login autostart or the next normal-privilege app that types.

@@ -33,8 +33,8 @@ $checks = @(
   @{ Name = "SuzuControl.dll"; Dir = "INSTALLFOLDER" },
   @{ Name = "vcruntime140.dll"; Dir = "INSTALLFOLDER" },
   @{ Name = "msvcp140.dll"; Dir = "INSTALLFOLDER" },
-  @{ Name = "SuzuTIP.dll"; Dir = "X64TIPFOLDER" },
-  @{ Name = "SuzuTIP.dll"; Dir = "X86TIPFOLDER" },
+  @{ Name = "SuzuTIP.dll"; Dir = "X64TIPPAYLOAD" },
+  @{ Name = "SuzuTIP.dll"; Dir = "X86TIPPAYLOAD" },
   @{ Name = "SuzuSettings.exe"; Dir = "SETTINGSFOLDER" },
   @{ Name = "coreclr.dll"; Dir = "SETTINGSFOLDER" },
   @{ Name = "models.json"; Dir = "SHAREFOLDER" }
@@ -51,7 +51,8 @@ foreach ($chk in $checks) {
   }
 }
 
-# 2. Verify CustomAction table registers & unregisters both x64 and x86 SuzuTIP via regsvr32.
+# 2. Verify CustomAction table: SuzuServer.exe copies the TIP payload to tip\<arch> and registers it
+#    (and moves the pre-0.1.26 TIP aside), rolls that back on failure, and unregisters it on uninstall.
 $caView = $db.GetType().InvokeMember("OpenView", "InvokeMethod", $null, $db, @("SELECT Action, Source, Target FROM CustomAction"))
 $caView.GetType().InvokeMember("Execute", "InvokeMethod", $null, $caView, $null)
 
@@ -70,11 +71,25 @@ $caView.GetType().InvokeMember("Close", "InvokeMethod", $null, $caView, $null)
 Write-Host "MSI CustomAction entries ($($caEntries.Count) total):"
 $caEntries | Format-Table -AutoSize
 
-foreach ($reqAction in @("RegisterTipX64", "RegisterTipX86", "UnregisterTipX64", "UnregisterTipX86")) {
-  $hit = $caEntries | Where-Object { $_.Action -eq $reqAction -and $_.Target -match "regsvr32\.exe" }
+foreach ($req in @(@("InstallTip", "--install-tip"), @("RollbackTip", "--rollback-tip"), @("UninstallTip", "--uninstall-tip"))) {
+  $hit = $caEntries | Where-Object { $_.Action -eq $req[0] -and $_.Source -eq "FileSuzuServer" -and $_.Target -match "^$($req[1]) " }
   if (-not $hit) {
-    throw "Missing expected TSF registration CustomAction: $reqAction"
+    throw "Missing expected TSF registration CustomAction: $($req[0])"
   }
+}
+# The old product must be removed after the new files and InstallTip run (afterInstallExecute),
+# so its InstallValidate no longer finds the loaded TIP. RemoveExistingProducts must follow InstallExecute.
+$seqView = $db.GetType().InvokeMember("OpenView", "InvokeMethod", $null, $db, @("SELECT Action, Sequence FROM InstallExecuteSequence"))
+$seqView.GetType().InvokeMember("Execute", "InvokeMethod", $null, $seqView, $null)
+$seq = @{}
+while ($true) {
+  $rec = $seqView.GetType().InvokeMember("Fetch", "InvokeMethod", $null, $seqView, $null)
+  if ($null -eq $rec) { break }
+  $seq[$rec.GetType().InvokeMember("StringData", "GetProperty", $null, $rec, @(1))] = [int]$rec.GetType().InvokeMember("StringData", "GetProperty", $null, $rec, @(2))
+}
+$seqView.GetType().InvokeMember("Close", "InvokeMethod", $null, $seqView, $null)
+if (-not ($seq["RemoveExistingProducts"] -gt $seq["InstallExecute"] -and $seq["InstallTip"] -lt $seq["InstallExecute"] -and $seq["RollbackTip"] -lt $seq["InstallTip"])) {
+  throw "Bad sequence: RemoveExistingProducts=$($seq['RemoveExistingProducts']) InstallExecute=$($seq['InstallExecute']) InstallTip=$($seq['InstallTip']) RollbackTip=$($seq['RollbackTip'])"
 }
 # Install adds Suzu to the current user's input method list; uninstall removes it.
 foreach ($req in @(@("EnableImeForUser", "--enable-ime"), @("DisableImeForUser", "--disable-ime"))) {

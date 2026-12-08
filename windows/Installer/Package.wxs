@@ -2,10 +2,15 @@
   <Package
       Name="Suzu Input Method"
       Manufacturer="Suzu"
-      Version="0.1.25.0"
+      Version="0.1.26.0"
       UpgradeCode="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D99"
       Scope="perMachine">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of Suzu is already installed." />
+    <!-- 旧版本在新版本文件装好之后才卸载（afterInstallExecute）。这样 InstallTip 能先把 0.1.25 及以前
+         直接安装、正被输入法宿主加载的 x64\SuzuTIP.dll 和 x86\SuzuTIP.dll 挪开，旧版本卸载时
+         InstallValidate 就查不到占用，不弹出关闭微信、QQ 等程序的对话框，静默安装时也不会自动关掉它们。
+         新文件直接覆盖仍在的旧文件，REINSTALLMODE 的 e 让版本号相同的文件（如设置程序的 .NET 程序集）也被覆盖。 -->
+    <MajorUpgrade Schedule="afterInstallExecute" DowngradeErrorMessage="A newer version of Suzu is already installed." />
+    <Property Id="REINSTALLMODE" Value="emus" />
     <MediaTemplate EmbedCab="yes" />
 
     <!-- “应用和功能”列表里的图标。 -->
@@ -14,8 +19,12 @@
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Suzu">
-        <Directory Id="X64TIPFOLDER" Name="x64" />
-        <Directory Id="X86TIPFOLDER" Name="x86" />
+        <!-- TIP 的安装包副本。宿主实际加载的是 InstallTip 复制出的 tip\<arch>\SuzuTIP.dll，
+             MSI 不拥有它，所以升级和卸载时 InstallValidate 不会因它被占用而要求关闭程序。 -->
+        <Directory Id="PAYLOADFOLDER" Name="payload">
+          <Directory Id="X64TIPPAYLOAD" Name="x64" />
+          <Directory Id="X86TIPPAYLOAD" Name="x86" />
+        </Directory>
         <Directory Id="SETTINGSFOLDER" Name="settings" />
         <Directory Id="SHAREFOLDER" Name="share" />
       </Directory>
@@ -44,15 +53,16 @@
       </Files>
     </ComponentGroup>
 
-    <ComponentGroup Id="TipX64Components" Directory="X64TIPFOLDER">
-      <Component Id="CmpSuzuTipX64" Guid="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D12" Bitness="always64">
-        <File Id="FileSuzuTipX64" Source="$(var.SuzuStageDir)\x64\SuzuTIP.dll" KeyPath="yes" />
+    <!-- 组件 GUID 跨版本保持不变：新结构之间升级时旧版本的卸载只减引用计数，不删这两个文件。 -->
+    <ComponentGroup Id="TipX64Components" Directory="X64TIPPAYLOAD">
+      <Component Id="CmpSuzuTipPayloadX64" Guid="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D15" Bitness="always64">
+        <File Id="FileSuzuTipPayloadX64" Source="$(var.SuzuStageDir)\x64\SuzuTIP.dll" KeyPath="yes" />
       </Component>
     </ComponentGroup>
 
-    <ComponentGroup Id="TipX86Components" Directory="X86TIPFOLDER">
-      <Component Id="CmpSuzuTipX86" Guid="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D13" Bitness="always64">
-        <File Id="FileSuzuTipX86" Source="$(var.SuzuStageDir)\x86\SuzuTIP.dll" KeyPath="yes" />
+    <ComponentGroup Id="TipX86Components" Directory="X86TIPPAYLOAD">
+      <Component Id="CmpSuzuTipPayloadX86" Guid="8E4A6D53-9F72-4C6B-9E8F-3C2A1B5E7D16" Bitness="always64">
+        <File Id="FileSuzuTipPayloadX86" Source="$(var.SuzuStageDir)\x86\SuzuTIP.dll" KeyPath="yes" />
       </Component>
     </ComponentGroup>
 
@@ -77,37 +87,33 @@
       </Component>
     </ComponentGroup>
 
-    <!-- 经 regsvr32 调用 DllRegisterServer/DllUnregisterServer，注册 COM CLSID、
-         TSF Profile（bEnabledByDefault=TRUE）与全部 Category。不修改默认输入法。 -->
+    <!-- 安装 TIP：SuzuServer.exe 以 SYSTEM 身份把 payload\<arch>\SuzuTIP.dll 复制到 tip\<arch>\ 并用
+         regsvr32 注册（COM CLSID、TSF Profile（bEnabledByDefault=TRUE）与全部 Category，不改默认输入法）。
+         目标正被程序加载时按微软《Dynamic-Link Library Updates》与小狼毫 imesetup.cpp 的做法：
+         改名为 .old.N、登记重启后删除，再复制新文件；内容没变的 DLL 不替换。见 SuzuServer/src/tip_install.h。
+         传 "[INSTALLFOLDER]." 而不是 "[INSTALLFOLDER]"：目录以反斜杠结尾时 \" 会被解析成转义引号。 -->
     <CustomAction
-        Id="RegisterTipX64"
-        Directory="INSTALLFOLDER"
-        ExeCommand="&quot;[System64Folder]regsvr32.exe&quot; /s &quot;[#FileSuzuTipX64]&quot;"
+        Id="InstallTip"
+        FileRef="FileSuzuServer"
+        ExeCommand="--install-tip &quot;[INSTALLFOLDER].&quot;"
         Execute="deferred"
         Impersonate="no"
         Return="check" />
+    <!-- 升级失败回滚：把 InstallTip 挪开的旧结构 TIP 放回原处并重新注册。 -->
     <CustomAction
-        Id="RegisterTipX86"
-        Directory="INSTALLFOLDER"
-        ExeCommand="&quot;[SystemFolder]regsvr32.exe&quot; /s &quot;[#FileSuzuTipX86]&quot;"
-        Execute="deferred"
-        Impersonate="no"
-        Return="check" />
-    <CustomAction
-        Id="UnregisterTipX64"
-        Directory="INSTALLFOLDER"
-        ExeCommand="&quot;[System64Folder]regsvr32.exe&quot; /u /s &quot;[#FileSuzuTipX64]&quot;"
-        Execute="deferred"
+        Id="RollbackTip"
+        FileRef="FileSuzuServer"
+        ExeCommand="--rollback-tip &quot;[INSTALLFOLDER].&quot;"
+        Execute="rollback"
         Impersonate="no"
         Return="ignore" />
     <CustomAction
-        Id="UnregisterTipX86"
-        Directory="INSTALLFOLDER"
-        ExeCommand="&quot;[SystemFolder]regsvr32.exe&quot; /u /s &quot;[#FileSuzuTipX86]&quot;"
+        Id="UninstallTip"
+        FileRef="FileSuzuServer"
+        ExeCommand="--uninstall-tip &quot;[INSTALLFOLDER].&quot;"
         Execute="deferred"
         Impersonate="no"
-        Return="ignore" />
-    <!-- 先请服务正常退出（写干净退出标记），再用 taskkill /F 兜底。直接强杀会被
+        Return="ignore" />    <!-- 先请服务正常退出（写干净退出标记），再用 taskkill /F 兜底。直接强杀会被
          AI 熔断器记成崩溃，连续三次就关掉 AI。以当前用户身份运行，才能找到用户会话里的服务。
          全新安装时程序还不存在，失败忽略。 -->
     <CustomAction
@@ -162,12 +168,11 @@
       <Custom Action="ShutdownSuzuServer" Before="StopSuzuServer" />
       <Custom Action="StopSuzuServer" Before="InstallValidate" />
       <Custom Action="StopSuzuSettings" After="StopSuzuServer" />
-      <Custom Action="RegisterTipX64" After="InstallFiles" Condition="NOT REMOVE" />
-      <Custom Action="RegisterTipX86" After="RegisterTipX64" Condition="NOT REMOVE" />
+      <Custom Action="RollbackTip" Before="InstallTip" Condition="NOT REMOVE" />
+      <Custom Action="InstallTip" After="InstallFiles" Condition="NOT REMOVE" />
       <!-- 升级时旧版本也会走卸载流程（REMOVE=ALL 且带 UPGRADINGPRODUCTCODE）。这时不能注销，
            否则用户已添加的输入法会被移出语言列表，新版本重新注册后默认不启用。 -->
-      <Custom Action="UnregisterTipX86" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
-      <Custom Action="UnregisterTipX64" After="UnregisterTipX86" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="UninstallTip" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="DisableImeForUser" After="StopSuzuSettings" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="EnableImeForUser" After="InstallFinalize" Condition="NOT REMOVE" />
       <Custom Action="LaunchSuzuServer" After="EnableImeForUser" Condition="NOT REMOVE" />

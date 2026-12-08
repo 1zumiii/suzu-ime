@@ -29,6 +29,7 @@
 #include "core_queue.h"
 #include "glyph_scan.h"
 #include "server_locks.h"
+#include "tip_install.h"
 #include "tray_icon.h"
 #include "update_check.h"
 
@@ -638,6 +639,17 @@ int RunServerMain(int argc, wchar_t** argv) {
     }
     if (arg == L"--enable-ime" || arg == L"--disable-ime") {
       return RunImeListRequest(arg == L"--enable-ime");
+    }
+    if (arg == L"--install-tip" || arg == L"--uninstall-tip" || arg == L"--rollback-tip") {
+      std::wstring dir;
+      bool do_register = true;
+      for (int j = i + 1; j < argc; ++j) {
+        if (std::wstring_view(argv[j]) == L"--no-register") do_register = false;
+        else dir = argv[j];
+      }
+      if (arg == L"--install-tip") return suzu::win::server::RunInstallTip(dir, do_register);
+      if (arg == L"--rollback-tip") return suzu::win::server::RunRollbackTip(dir, do_register);
+      return suzu::win::server::RunUninstallTip(dir, do_register);
     }
   }
 

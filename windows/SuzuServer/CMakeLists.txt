@@ -7,6 +7,7 @@ add_executable(SuzuServer WIN32
   src/core_queue.cpp
   src/glyph_scan.cpp
   src/server_locks.cpp
+  src/tip_install.cpp
   src/tray_icon.cpp
   src/update_check.cpp
   src/main.cpp
@@ -48,6 +49,7 @@ add_executable(suzu_win_server_unit_tests
   tests/server_unit_tests.cpp
   src/update_check.cpp
   src/glyph_scan.cpp
+  src/tip_install.cpp
 )
 target_compile_features(suzu_win_server_unit_tests PRIVATE cxx_std_17)
 target_include_directories(suzu_win_server_unit_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
