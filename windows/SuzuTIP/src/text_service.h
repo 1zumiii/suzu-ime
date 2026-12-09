@@ -184,6 +184,10 @@ class TextService final : public ITfTextInputProcessorEx,
   CandidateWindow candidate_window_;
   KeyFlow key_flow_;
   bool focus_secure_ = false;
+#ifdef SUZU_TIP_DIAG
+  // 诊断：本次按键回调在哪一道判断提前返回（pass 表示没有提前返回）。
+  const char* diag_gate_ = "pass";
+#endif
   // 是否已读到当前焦点的字段类型（读失败时为 false，按键时补读）。
   bool focus_info_known_ = false;
 

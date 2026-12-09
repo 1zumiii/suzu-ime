@@ -14,6 +14,7 @@
 #include <suzu/win/protocol/messages.h>
 #include <suzu/win/transport/pipe_server.h>
 
+#include <suzu/win/tip/host_adapter.h>
 #include "cursor_swap.h"
 #include "ipc_session_client.h"
 #include "key_flow.h"
@@ -438,11 +439,45 @@ void TestClientBackoffAndFocusGeneration() {
 
 }  // namespace
 
+// Windows Terminal 激活 TSF 时带 TF_TMF_IMMERSIVEMODE（实测 0x40000040），但它是普通桌面程序：
+// 只有 AppContainer 进程才按受限宿主处理。
+void TestHostCapabilitiesByToken() {
+  using suzu::win::tip::HostKind;
+  using suzu::win::tip::ProbeHostCapabilities;
+  const auto wt = ProbeHostCapabilities(0x40000040u, /*is_app_container=*/false);
+  EXPECT(wt.kind == HostKind::kDesktop);
+  EXPECT(wt.can_connect_desktop_pipe);
+  EXPECT(wt.can_show_floating_window);
+  const auto plain = ProbeHostCapabilities(0u, false);
+  EXPECT(plain.can_connect_desktop_pipe && plain.can_show_floating_window);
+  const auto uwp = ProbeHostCapabilities(0x40000000u, /*is_app_container=*/true);
+  EXPECT(uwp.kind == HostKind::kImmersiveRestricted);
+  EXPECT(!uwp.can_connect_desktop_pipe);
+  EXPECT(!uwp.can_show_floating_window);
+}
+
+// 提示框定位点：有行高且落在宿主窗口内才用；否则放到窗口中央。
+void TestToastAnchor() {
+  using suzu::win::tip::IsUsableToastAnchor;
+  using suzu::win::tip::WindowToastAnchor;
+  const RECT window{0, 0, 2560, 1392};
+  EXPECT(IsUsableToastAnchor(RECT{224, 197, 224, 241}, window));   // 记事本：插入点有行高
+  EXPECT(IsUsableToastAnchor(RECT{235, 124, 335, 144}, window));   // conhost
+  EXPECT(!IsUsableToastAnchor(RECT{2559, 1376, 2560, 1376}, window));  // WezTerm 没组字时：高度为 0
+  EXPECT(!IsUsableToastAnchor(RECT{0, 0, 0, 0}, window));
+  EXPECT(!IsUsableToastAnchor(RECT{3000, 100, 3000, 120}, window));  // 窗口外
+  EXPECT(!IsUsableToastAnchor(RECT{100, 100, 100, 120}, RECT{0, 0, 0, 0}));  // 窗口无效
+  const RECT c = WindowToastAnchor(RECT{100, 200, 900, 800});
+  EXPECT(c.left == 500 && c.top == 500 && c.right == 500 && c.bottom == 500);
+}
+
 int main() {
   TestKeyTranslator();
   TestKeyFlowTestIsPure();
   TestKeyFlowModifiersAreNeverEaten();
   TestKeyFlowShiftTap();
+  TestHostCapabilitiesByToken();
+  TestToastAnchor();
   TestCursorSwapHelpers();
   TestKeyFlowCompositionTerminated();
   TestLayoutTranslationFallback();

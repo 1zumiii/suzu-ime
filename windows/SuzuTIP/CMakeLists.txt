@@ -5,6 +5,7 @@ add_library(SuzuTIP SHARED
   src/candidate_window.cpp
   src/cursor_swap.cpp
   src/dll_main.cpp
+  src/host_adapter.cpp
   src/ipc_session_client.cpp
   src/key_flow.cpp
   src/key_translator.cpp
@@ -41,6 +42,7 @@ endif()
 add_executable(suzu_win_tip_unit_tests
   tests/tip_unit_tests.cpp
   src/cursor_swap.cpp
+  src/host_adapter.cpp
   src/ipc_session_client.cpp
   src/key_flow.cpp
   src/key_translator.cpp

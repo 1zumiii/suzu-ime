@@ -57,6 +57,9 @@ class KeyFlow {
 
   bool composing() const noexcept { return composing_; }
   bool ascii_mode() const noexcept { return ascii_mode_; }
+  // 只供诊断日志读：单按 Shift 的判定状态。
+  uint32_t shift_down_vk() const noexcept { return shift_down_vk_; }
+  bool shift_chord() const noexcept { return shift_chord_; }
 
  private:
   bool composing_ = false;

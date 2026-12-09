@@ -275,25 +275,143 @@ bool RangeHasPasswordInputScope(TfEditCookie ec,
   return password;
 }
 
+#ifdef SUZU_TIP_DIAG
+// ---- 诊断日志（只在 SUZU_TIP_DIAG 构建里有）。只记键的类别与修饰键状态，不记字母、数字等具体按键。
+const char* DiagKeyClass(WPARAM vk) noexcept {
+  switch (vk) {
+    case VK_SHIFT: return "Shift";
+    case VK_LSHIFT: return "LShift";
+    case VK_RSHIFT: return "RShift";
+    case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL: return "Ctrl";
+    case VK_MENU: case VK_LMENU: case VK_RMENU: return "Alt";
+    case VK_LWIN: case VK_RWIN: return "Win";
+    case VK_CAPITAL: return "Caps";
+    case VK_PROCESSKEY: return "ProcessKey";
+    case VK_PACKET: return "Packet";
+    case VK_SPACE: return "Space";
+    case VK_RETURN: return "Enter";
+    case VK_BACK: return "Back";
+    case VK_ESCAPE: return "Esc";
+    default: break;
+  }
+  if (vk >= 'A' && vk <= 'Z') return "letter";
+  if (vk >= '0' && vk <= '9') return "digit";
+  if (vk >= VK_LEFT && vk <= VK_DOWN) return "arrow";
+  if (vk == VK_HOME || vk == VK_END || vk == VK_PRIOR || vk == VK_NEXT) return "nav";
+  return "other";
+}
+
+bool DiagIsModifierVk(WPARAM vk) noexcept {
+  switch (vk) {
+    case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT: case VK_CONTROL: case VK_LCONTROL:
+    case VK_RCONTROL: case VK_MENU: case VK_LMENU: case VK_RMENU: case VK_LWIN: case VK_RWIN:
+      return true;
+    default:
+      return false;
+  }
+}
+
+// th= 本线程的键盘状态（GetKeyState，TIP 判定用的就是它），as= 物理状态（GetAsyncKeyState）。
+void DiagMods(char* out, size_t n) noexcept {
+  auto th = [](int vk) { return (GetKeyState(vk) & 0x8000) ? 1 : 0; };
+  auto as = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) ? 1 : 0; };
+  std::snprintf(out, n, "th=S%dC%dA%dW%d as=S%dC%dA%dW%d", th(VK_SHIFT), th(VK_CONTROL), th(VK_MENU),
+                th(VK_LWIN) | th(VK_RWIN), as(VK_SHIFT), as(VK_CONTROL), as(VK_MENU),
+                as(VK_LWIN) | as(VK_RWIN));
+}
+
+const char* DiagDisabledReason(ITfContext* context) noexcept {
+  if (context == nullptr) return "null_ctx";
+  if (ReadContextCompartmentFlag(context, GUID_COMPARTMENT_KEYBOARD_DISABLED)) return "kb_disabled";
+  if (ReadContextCompartmentFlag(context, GUID_COMPARTMENT_EMPTYCONTEXT)) return "empty_ctx";
+  return "?";
+}
+
+// 线程级 TSF 状态区（-1 表示读不到）。Suzu 自己不写这些，记下来看宿主或系统有没有改。
+long DiagThreadCompartment(ITfThreadMgr* tm, REFGUID guid) noexcept {
+  if (tm == nullptr) return -1;
+  ITfCompartmentMgr* mgr = nullptr;
+  if (FAILED(tm->QueryInterface(IID_ITfCompartmentMgr, reinterpret_cast<void**>(&mgr))) || mgr == nullptr) {
+    return -1;
+  }
+  long result = -1;
+  ITfCompartment* comp = nullptr;
+  if (SUCCEEDED(mgr->GetCompartment(guid, &comp)) && comp != nullptr) {
+    VARIANT v;
+    VariantInit(&v);
+    if (SUCCEEDED(comp->GetValue(&v)) && v.vt == VT_I4) result = v.lVal;
+    VariantClear(&v);
+    comp->Release();
+  }
+  mgr->Release();
+  return result;
+}
+
+// 一次按键回调的记录：析构时写一行，含回调名、键类别、lParam 标志位、修饰键、消息时间、
+// 提前返回的位置、是否吞键和单按 Shift 的判定状态。
+struct DiagKeyTrace {
+  const char* cb;
+  WPARAM wparam;
+  LPARAM lparam;
+  BOOL* eaten;
+  const KeyFlow* kf;
+  const char** gate;
+  DWORD msg_time;
+  DiagKeyTrace(const char* c, WPARAM w, LPARAM l, BOOL* e, const KeyFlow* k, const char** g) noexcept
+      : cb(c), wparam(w), lparam(l), eaten(e), kf(k), gate(g), msg_time(static_cast<DWORD>(GetMessageTime())) {
+    *gate = "pass";
+  }
+  ~DiagKeyTrace() {
+    char mods[64];
+    DiagMods(mods, sizeof(mods));
+    const unsigned scan = DiagIsModifierVk(wparam) ? static_cast<unsigned>((lparam >> 16) & 0xFF) : 0;
+    SUZU_DIAG("key %-11s %-6s vk=0x%02X scan=0x%02X rep=%u ext=%u prev=%u up=%u %s msgtime=%lu gate=%s eaten=%d sdown=0x%X chord=%d",
+              cb, DiagKeyClass(wparam), DiagIsModifierVk(wparam) ? static_cast<unsigned>(wparam) : 0u, scan,
+              static_cast<unsigned>(lparam & 0xFFFF), static_cast<unsigned>((lparam >> 24) & 1),
+              static_cast<unsigned>((lparam >> 30) & 1), static_cast<unsigned>((lparam >> 31) & 1), mods,
+              static_cast<unsigned long>(msg_time), *gate, (eaten && *eaten) ? 1 : 0, kf->shift_down_vk(),
+              kf->shift_chord() ? 1 : 0);
+  }
+};
+#define SUZU_KEY_TRACE(name) DiagKeyTrace diag_key_trace_(name, wparam, lparam, eaten, &key_flow_, &diag_gate_)
+#define SUZU_DIAG_GATE(g) (diag_gate_ = (g))
+#else
+#define SUZU_KEY_TRACE(name) ((void)0)
+#define SUZU_DIAG_GATE(g) ((void)0)
+#endif
+
 }  // namespace
 
-HostCapabilities ProbeHostCapabilities(uint32_t tsf_activate_flags) noexcept {
-  HostCapabilities caps;
-#ifdef TF_TMF_IMMERSIVEMODE
-  if ((tsf_activate_flags & TF_TMF_IMMERSIVEMODE) != 0) {
-    caps.kind = HostKind::kImmersiveRestricted;
-    caps.can_connect_desktop_pipe = false;
-    caps.can_show_floating_window = false;
-    return caps;
+namespace {
+
+// 宿主进程是否 AppContainer（UWP 沙盒）。读不到令牌时按普通桌面程序处理。
+bool IsCurrentProcessAppContainer() noexcept {
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+    return false;
   }
-#else
-  (void)tsf_activate_flags;
-#endif
-  caps.kind = HostKind::kDesktop;
-  caps.can_connect_desktop_pipe = true;
-  caps.can_show_floating_window = true;
-  return caps;
+  DWORD is_ac = 0;
+  DWORD len = 0;
+  const bool ok = GetTokenInformation(token, TokenIsAppContainer, &is_ac, sizeof(is_ac), &len) != FALSE;
+  CloseHandle(token);
+  return ok && is_ac != 0;
 }
+
+// 当前输入焦点所在的顶层窗口的屏幕矩形，取不到时用前台窗口。
+bool HostWindowRect(RECT& out) noexcept {
+  GUITHREADINFO gti{};
+  gti.cbSize = sizeof(gti);
+  HWND hwnd = nullptr;
+  if (GetGUIThreadInfo(GetCurrentThreadId(), &gti) && gti.hwndFocus != nullptr) {
+    hwnd = GetAncestor(gti.hwndFocus, GA_ROOT);
+  }
+  if (hwnd == nullptr) {
+    hwnd = GetForegroundWindow();
+  }
+  return hwnd != nullptr && GetWindowRect(hwnd, &out) != FALSE;
+}
+
+}  // namespace
 
 TextService::TextService() { DllAddRef(); }
 
@@ -357,7 +475,21 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* thread_mgr,
     thread_mgr_ = thread_mgr;
     thread_mgr_->AddRef();
     client_id_ = client_id;
-    host_caps_ = ProbeHostCapabilities(static_cast<uint32_t>(flags));
+    host_caps_ = ProbeHostCapabilities(static_cast<uint32_t>(flags), IsCurrentProcessAppContainer());
+#ifdef SUZU_TIP_DIAG
+    {
+      HMODULE self = nullptr;
+      wchar_t tip_path[MAX_PATH]{};
+      if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                             reinterpret_cast<LPCWSTR>(&ProbeHostCapabilities), &self)) {
+        GetModuleFileNameW(self, tip_path, MAX_PATH);
+      }
+      SUZU_DIAG("activate flags=0x%lX console=%d appcontainer=%d pipe=%d float=%d tip=%ls build=%s %s",
+                static_cast<unsigned long>(flags), (flags & TF_TMAE_CONSOLE) ? 1 : 0,
+                IsCurrentProcessAppContainer() ? 1 : 0, host_caps_.can_connect_desktop_pipe ? 1 : 0,
+                host_caps_.can_show_floating_window ? 1 : 0, tip_path, __DATE__, __TIME__);
+    }
+#endif
     if (!AdviseSinks()) {
       Deactivate();
       return E_FAIL;
@@ -508,6 +640,7 @@ void TextService::ResetInputState() {
 }
 
 STDMETHODIMP TextService::OnSetFocus(BOOL foreground) {
+  SUZU_DIAG("thread-focus foreground=%d shift_held=%d", foreground ? 1 : 0, (GetKeyState(VK_SHIFT) & 0x8000) ? 1 : 0);
   try {
     if (!foreground) {
       EndCompositionIfAny();
@@ -531,20 +664,18 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* context,
                                         BOOL* eaten) {
   if (eaten == nullptr) return E_POINTER;
   *eaten = FALSE;
+  SUZU_KEY_TRACE("TestKeyDown");
   try {
     if (!host_caps_.can_connect_desktop_pipe || IsKeyboardDisabled(context)) {
+      SUZU_DIAG_GATE(!host_caps_.can_connect_desktop_pipe ? "no_pipe" : DiagDisabledReason(context));
       return S_OK;
     }
     // 密码框：按键一律交给应用，不经过 IPC，不依赖服务端记住 secure_input。
     if (IsSecureFocus(context)) {
+      SUZU_DIAG_GATE("secure");
       return S_OK;
     }
     const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, false);
-#ifdef SUZU_TIP_DIAG
-    if (ks.vk == VK_SHIFT || ks.vk == VK_LSHIFT || ks.vk == VK_RSHIFT) {
-      SUZU_DIAG("shift down cb=%s", "test");
-    }
-#endif
     // 光标换词候选显示着：数字键选词；别的键让候选消失，键本身照常处理。
     if (swap_state_ == SwapState::kShown && !KeyFlow::IsModifierKey(ks.vk)) {
       const int d = SwapDigitIndex(ks);
@@ -574,20 +705,18 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* context,
                                     BOOL* eaten) {
   if (eaten == nullptr) return E_POINTER;
   *eaten = FALSE;
+  SUZU_KEY_TRACE("KeyDown");
   try {
     if (!host_caps_.can_connect_desktop_pipe || IsKeyboardDisabled(context)) {
+      SUZU_DIAG_GATE(!host_caps_.can_connect_desktop_pipe ? "no_pipe" : DiagDisabledReason(context));
       return S_OK;
     }
     // 密码框：按键一律交给应用，不经过 IPC，不依赖服务端记住 secure_input。
     if (IsSecureFocus(context)) {
+      SUZU_DIAG_GATE("secure");
       return S_OK;
     }
     const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, false);
-#ifdef SUZU_TIP_DIAG
-    if (ks.vk == VK_SHIFT || ks.vk == VK_LSHIFT || ks.vk == VK_RSHIFT) {
-      SUZU_DIAG("shift down cb=%s", "real");
-    }
-#endif
     if (swap_state_ == SwapState::kShown && !KeyFlow::IsModifierKey(ks.vk)) {
       const int d = SwapDigitIndex(ks);
       if (d >= 0 && static_cast<size_t>(d) < swap_options_.size()) {
@@ -665,6 +794,7 @@ STDMETHODIMP TextService::OnTestKeyUp(ITfContext* context,
                                       BOOL* eaten) {
   if (eaten == nullptr) return E_POINTER;
   *eaten = FALSE;
+  SUZU_KEY_TRACE("TestKeyUp");
   try {
     *eaten = HandleKeyUp(context, wparam, lparam, /*is_test=*/true) ? TRUE : FALSE;
     return S_OK;
@@ -679,6 +809,7 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext* context,
                                   BOOL* eaten) {
   if (eaten == nullptr) return E_POINTER;
   *eaten = FALSE;
+  SUZU_KEY_TRACE("KeyUp");
   try {
     *eaten = HandleKeyUp(context, wparam, lparam, /*is_test=*/false) ? TRUE : FALSE;
     return S_OK;
@@ -698,10 +829,12 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext* context,
 bool TextService::HandleKeyUp(ITfContext* context, WPARAM wparam,
                               LPARAM lparam, bool is_test) {
   if (!host_caps_.can_connect_desktop_pipe || IsKeyboardDisabled(context)) {
+    SUZU_DIAG_GATE(!host_caps_.can_connect_desktop_pipe ? "no_pipe" : DiagDisabledReason(context));
     return false;
   }
   // 密码框：按键一律交给应用，不经过 IPC，不依赖服务端记住 secure_input。
   if (IsSecureFocus(context)) {
+    SUZU_DIAG_GATE("secure");
     return false;
   }
   const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, true);
@@ -709,8 +842,10 @@ bool TextService::HandleKeyUp(ITfContext* context, WPARAM wparam,
       ks, static_cast<uint32_t>(GetMessageTime()), GetTickCount64());
 #ifdef SUZU_TIP_DIAG
   if (action != KeyFlow::ShiftUp::kPass) {
-    SUZU_DIAG("shift up cb=%s action=%d eaten_before=%d", is_test ? "test" : "real",
-              static_cast<int>(action), key_flow_.shift_up_eaten() ? 1 : 0);
+    SUZU_DIAG("shift-up cb=%s action=%s eaten_before=%d openclose=%ld conv=%ld", is_test ? "test" : "real",
+              action == KeyFlow::ShiftUp::kToggle ? "toggle" : "done(dup/chord)", key_flow_.shift_up_eaten() ? 1 : 0,
+              DiagThreadCompartment(thread_mgr_, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE),
+              DiagThreadCompartment(thread_mgr_, GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION));
   }
 #else
   (void)is_test;
@@ -734,15 +869,20 @@ bool TextService::SendShiftTap(ITfContext* context, const KeyStateInput& ks) {
   const int32_t keysym = ks.vk == VK_RSHIFT ? 0xFFE2 : 0xFFE1;
   protocol::SnapshotResponse press;
   if (!ipc_client_.ProcessKey(keysym, 0, press)) {
+    SUZU_DIAG("shift-tap ipc press failed err=%d connected=%d", static_cast<int>(ipc_client_.last_error()),
+              ipc_client_.IsConnected() ? 1 : 0);
     return false;
   }
   protocol::SnapshotResponse release;
   if (!ipc_client_.ProcessKey(keysym, kRimeShiftMask | kRimeReleaseMask,
                               release)) {
+    SUZU_DIAG("shift-tap ipc release failed err=%d", static_cast<int>(ipc_client_.last_error()));
     return false;
   }
   const bool prev_ascii = key_flow_.ascii_mode();
   key_flow_.OnSnapshot(release.composing, release.ascii_mode);
+  SUZU_DIAG("shift-tap server press.handled=%d release.handled=%d ascii %d->%d composing=%d", press.handled ? 1 : 0,
+            release.handled ? 1 : 0, prev_ascii ? 1 : 0, release.ascii_mode ? 1 : 0, release.composing ? 1 : 0);
   if (release.handled || !release.commit_text.empty() ||
       composition_ != nullptr) {
     ApplySnapshot(context, release);
@@ -750,20 +890,50 @@ bool TextService::SendShiftTap(ITfContext* context, const KeyStateInput& ks) {
   if (!release.composing && release.ascii_mode != prev_ascii &&
       host_caps_.can_show_floating_window && !focus_secure_) {
     RECT anchor{};
-    bool has_anchor = false;
+    const char* source = "none";
     if (QueryCaretAnchor(context, anchor)) {
-      last_valid_anchor_rect_ = anchor;
-      has_valid_anchor_ = true;
-      has_anchor = true;
+      source = "tsf";
     } else if (FallbackCaretRect(anchor)) {
-      last_valid_anchor_rect_ = anchor;
-      has_valid_anchor_ = true;
-      has_anchor = true;
+      source = "caret";
     } else if (has_valid_anchor_) {
       anchor = last_valid_anchor_rect_;
+      source = "last";
+    }
+    // 宿主报的位置可能不可用（WezTerm 没在组字时报屏幕角落上高度为 0 的点），
+    // 不可用就放在宿主窗口中央，免得提示框画到看不见的地方。
+    RECT host{};
+    const bool has_host = HostWindowRect(host);
+    bool has_anchor = false;
+    if (source[0] != 'n') {
+      has_anchor = has_host ? IsUsableToastAnchor(anchor, host) : anchor.bottom > anchor.top;
+    }
+#ifdef SUZU_TIP_DIAG
+    const RECT reported = anchor;
+#endif
+    if (has_anchor) {
+      if (source[0] != 'l') {
+        last_valid_anchor_rect_ = anchor;
+        has_valid_anchor_ = true;
+      }
+    } else if (source[0] != 'l' && has_valid_anchor_ &&
+               (!has_host || IsUsableToastAnchor(last_valid_anchor_rect_, host))) {
+      // 宿主这次没报可用位置（WezTerm 只在组字时报）：用同一窗口里上次可用的位置
+      anchor = last_valid_anchor_rect_;
       has_anchor = true;
+      source = "last";
+    } else if (has_host) {
+      anchor = WindowToastAnchor(host);
+      has_anchor = true;
+      source = "window";
     }
     candidate_window_.ShowModeToast(release.ascii_mode, anchor, has_anchor);
+    SUZU_DIAG("toast shown source=%s has_anchor=%d rect=%ld,%ld,%ld,%ld reported=%ld,%ld,%ld,%ld host=%ld,%ld,%ld,%ld",
+              source, has_anchor ? 1 : 0, anchor.left, anchor.top, anchor.right, anchor.bottom, reported.left,
+              reported.top, reported.right, reported.bottom, host.left, host.top, host.right, host.bottom);
+  } else {
+    SUZU_DIAG("toast skipped composing=%d changed=%d float=%d secure=%d", release.composing ? 1 : 0,
+              release.ascii_mode != prev_ascii ? 1 : 0, host_caps_.can_show_floating_window ? 1 : 0,
+              focus_secure_ ? 1 : 0);
   }
   if (!release.commit_text.empty()) {
     PushHostContext(context);
@@ -776,6 +946,7 @@ STDMETHODIMP TextService::OnPreservedKey(ITfContext* /*context*/,
                                          BOOL* eaten) {
   if (eaten == nullptr) return E_POINTER;
   *eaten = FALSE;
+  SUZU_DIAG("preserved-key called");
   return S_OK;
 }
 
@@ -789,6 +960,7 @@ STDMETHODIMP TextService::OnUninitDocumentMgr(ITfDocumentMgr* /*dim*/) {
 
 STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr* dim_focus,
                                      ITfDocumentMgr* /*dim_prev_focus*/) {
+  SUZU_DIAG("doc-focus has_dim=%d shift_held=%d", dim_focus ? 1 : 0, (GetKeyState(VK_SHIFT) & 0x8000) ? 1 : 0);
   try {
     // 先在原来的文档里结束组合，再切换：组合绑定在它所在的上下文上。
     EndCompositionIfAny();
