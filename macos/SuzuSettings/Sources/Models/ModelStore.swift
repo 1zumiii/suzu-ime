@@ -137,6 +137,17 @@ final class ModelStore: ObservableObject {
         }
     }
 
+    /// 只下载到本机，不切换（模型管理页用）
+    func download(_ model: CatalogModel) {
+        guard !cached.contains(model.id) else { return }
+        let library = library
+        start(title: model.title, target: model.id, downloading: true) { progress in
+            try await library.prepare(model, progress: progress)
+        } finish: { store in
+            store.feedback = String(localized: "已下载 \(model.title)。")
+        }
+    }
+
     func downloadGrammar() {
         let library = library
         start(title: String(localized: "万象语法模型"), target: Self.grammarTarget, downloading: true) { progress in

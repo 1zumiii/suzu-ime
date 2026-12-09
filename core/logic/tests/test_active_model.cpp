@@ -146,11 +146,24 @@ TCASE("pleroma_config") {
     CHECK(ai.applied.size() == 3);
     CHECK_NEAR(ai.applied.back().weight_a.value_or(-1), 0.2, 1e-9);
 
+    // 单独使用模型库里的一个模型：只有模型 A，没有模型 B
+    {
+        std::string y = t::slurp(ud / "suzu_pleroma.yaml");
+        y += "  \"pleroma/mode\": single\n  \"pleroma/model_s\": \"" + (lib / "b.gguf").string() + "\"\n" +
+             "  \"pleroma/vocab_s\": \"" + (lib / "b.vocab.txt").string() + "\"\n";
+        t::spit(ud / "suzu_pleroma.yaml", y);
+        RuntimeOverrides::notify_changed();
+        p.process_key({"s"});
+        CHECK_EQ(ai.applied.back().model_path.value_or(""), (lib / "b.gguf").string());
+        CHECK_EQ(ai.applied.back().model_b_path.value_or("?"), std::string());
+        CHECK_NEAR(ai.applied.back().weight_a.value_or(-1), 1.0, 1e-9);
+    }
+
     // 模型 B 的文件没了：退回选中的单个模型
     fs::remove(lib / "b.gguf");
     write_pl(true, 0.3);
     p.process_key({"d"});
-    CHECK(ai.applied.size() == 4);
+    CHECK(ai.applied.size() == 5);
     CHECK_EQ(ai.applied.back().model_path.value_or(""), (lib / "x.gguf").string());
     CHECK_EQ(ai.applied.back().model_b_path.value_or("?"), std::string());
 

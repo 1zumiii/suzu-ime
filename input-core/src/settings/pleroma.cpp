@@ -25,6 +25,7 @@ const char * const kLibraryFile = "library.json";
 
 struct Model {
     std::string id, title, note, file, vocab;
+    std::string role = "generalist";   // generalist：可以单独使用；expert：领域专家，只在组合里用
 };
 struct Preset {
     std::string title, a, b;
@@ -157,6 +158,7 @@ bool parse_library(const std::string & text, std::vector<Model> * models, std::v
                     if (f == "note") return c.str(&m.note);
                     if (f == "file") return c.str(&m.file);
                     if (f == "vocab") return c.str(&m.vocab);
+                    if (f == "role") return c.str(&m.role);
                     return c.skip();
                 });
                 if (ok && !m.id.empty() && !m.file.empty() && !m.vocab.empty()) models->push_back(m);
@@ -264,7 +266,8 @@ SuzuStatus library_json(const std::string & ud, std::string * out) {
         const Model & m = models[i];
         const std::string mp = path_of(ud, m.file), vp = path_of(ud, m.vocab);
         o << (i ? "," : "") << "{\"id\":" << json::quote(m.id) << ",\"title\":" << json::quote(m.title.empty() ? m.id : m.title)
-          << ",\"note\":" << json::quote(m.note) << ",\"file\":" << json::quote(m.file) << ",\"vocab\":" << json::quote(m.vocab)
+          << ",\"note\":" << json::quote(m.note) << ",\"role\":" << json::quote(m.role == "expert" ? "expert" : "generalist")
+          << ",\"file\":" << json::quote(m.file) << ",\"vocab\":" << json::quote(m.vocab)
           << ",\"model_path\":" << json::quote(mp) << ",\"vocab_path\":" << json::quote(vp)
           << ",\"available\":" << (is_file(mp) && is_file(vp) ? "true" : "false") << "}";
     }
@@ -294,7 +297,10 @@ SuzuStatus read_json(const std::string & ud, std::string * out) {
     o << "{\"enabled\":" << (on == "true" || on == "1" ? "true" : "false")
       << ",\"id_a\":" << json::quote(get("pleroma/id_a", "")) << ",\"id_b\":" << json::quote(get("pleroma/id_b", ""))
       << ",\"weight_a\":" << json::number(w) << ",\"schedule\":" << std::atoi(get("pleroma/schedule", "1").c_str())
-      << ",\"model_a\":" << json::quote(get("pleroma/model_a", "")) << ",\"model_b\":" << json::quote(get("pleroma/model_b", ""));
+      << ",\"model_a\":" << json::quote(get("pleroma/model_a", "")) << ",\"model_b\":" << json::quote(get("pleroma/model_b", ""))
+      << ",\"mode\":" << json::quote(get("pleroma/mode", "fused") == "single" ? "single" : "fused")
+      << ",\"id_single\":" << json::quote(get("pleroma/id_s", ""))
+      << ",\"model_single\":" << json::quote(get("pleroma/model_s", ""));
     std::string st;
     if (read_file(fs::u8path(ud) / kStatusFile, &st)) {
         while (!st.empty() && (st.back() == '\n' || st.back() == '\r')) st.pop_back();
@@ -336,14 +342,21 @@ SuzuStatus write_json(const std::string & ud, const std::string & changes_json, 
         } else if (k == "schedule") {
             if (v.kind != json::Value::Number || v.num < 0 || v.num > 2 || v.num != std::floor(v.num)) { errs[k] = "需要 0、1 或 2"; continue; }
             sel["pleroma/schedule"] = std::to_string((int)v.num);
-        } else if (k == "id_a" || k == "id_b") {
+        } else if (k == "mode") {
+            if (v.kind != json::Value::String || (v.str != "fused" && v.str != "single")) { errs[k] = "需要 fused 或 single"; continue; }
+            sel["pleroma/mode"] = v.str;
+        } else if (k == "id_single" && v.kind == json::Value::String && v.str.empty()) {
+            sel.erase("pleroma/id_s");   // 改用“模型”页的下载模型：清掉模型库里的单模型选择
+            sel.erase("pleroma/model_s");
+            sel.erase("pleroma/vocab_s");
+        } else if (k == "id_a" || k == "id_b" || k == "id_single") {
             if (v.kind != json::Value::String) { errs[k] = "需要模型 id"; continue; }
             const Model * m = find_model(v.str);
             if (!m) { errs[k] = "模型库里没有这个模型"; continue; }
             const std::string mp = path_of(ud, m->file), vp = path_of(ud, m->vocab);
             if (!is_file(mp) || !is_file(vp)) { errs[k] = "模型文件或词表不在模型库目录里"; continue; }
             if (!yaml_safe(mp) || !yaml_safe(vp)) { errs[k] = "路径含有不支持的字符"; continue; }
-            const char * s = k == "id_a" ? "a" : "b";
+            const char * s = k == "id_a" ? "a" : k == "id_b" ? "b" : "s";
             sel[std::string("pleroma/id_") + s] = m->id;
             sel[std::string("pleroma/model_") + s] = mp;
             sel[std::string("pleroma/vocab_") + s] = vp;
@@ -361,8 +374,8 @@ SuzuStatus write_json(const std::string & ud, const std::string & changes_json, 
         return SUZU_E_VALIDATION;
     }
     std::ostringstream y;
-    y << "# 由 Suzu 设置页生成：组合推理（Pleroma 预览）。请在设置页里修改。\n"
-         "# enabled 为 false 或删除本文件时，输入法回到“模型”页选中的单个模型。\n"
+    y << "# 由 Suzu 设置页生成：模型库里的模型（Syzygy 组合推理，或单独使用一个模型库里的模型）。请在设置页里修改。\n"
+         "# enabled 为 false 或删除本文件时，输入法回到“模型”页选中的单个模型。mode 为 single 时只用 model_s。\n"
          "patch:\n";
     for (auto & kv : sel) {
         const bool quoted = kv.first.rfind("pleroma/id_", 0) == 0 || kv.first.rfind("pleroma/model_", 0) == 0 ||

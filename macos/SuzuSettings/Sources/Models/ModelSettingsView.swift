@@ -4,52 +4,331 @@ import UniformTypeIdentifiers
 
 // MARK: - 模型页
 
+/// 推理模式：单个模型，或两个模型按权重组合（Syzygy）
+enum InferenceMode: Hashable {
+    case single, syzygy
+}
+
 struct ModelSettingsView: View {
     @ObservedObject var store: ModelStore
     @StateObject private var pleroma = PleromaStore()
+    @State private var showsManager = false
 
     var body: some View {
         Form {
             Section {
-                ModelSummaryRow(symbol: "sparkles", title: String(localized: "AI 排序"),
-                                value: store.activeTitle ?? String(localized: "未启用"),
-                                active: store.activeTitle != nil && store.hasCurrentFiles)
-                ModelSummaryRow(symbol: "text.word.spacing", title: String(localized: "语法模型"),
-                                value: grammarSummary, active: store.grammarEnabled)
+                Toggle("启用 AI 排序", isOn: Binding(get: { aiEnabled }, set: { setAI($0) }))
+                    .disabled(store.isBusy)
+                Picker("推理模式", selection: Binding(get: { mode }, set: { setMode($0) })) {
+                    Text("单模型").tag(InferenceMode.single)
+                    Text("Syzygy").tag(InferenceMode.syzygy)
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+                .disabled(!aiEnabled || store.isBusy)
                 ModelStatusMessage(store: store)
-            }
-            Section {
-                if let error = store.catalogError {
+                if let error = pleroma.error {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(Color(nsColor: .systemRed))
                 }
-                ForEach(store.models) { model in
-                    CatalogModelRow(store: store, model: model)
-                }
-                if store.hasCustomLegacy {
-                    CustomModelRow(store: store)
-                }
             } header: {
-                Text("AI 排序模型")
-            } footer: {
-                Text("按上文给候选重新排序。下载的模型留在本机，切换时不用重新下载。")
+                Text("AI 排序")
             }
-            PleromaSection(store: pleroma)
+            if mode == .syzygy {
+                SyzygySection(store: pleroma)
+                    .disabled(!aiEnabled)
+            } else {
+                Section {
+                    if let error = store.catalogError {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(Color(nsColor: .systemRed))
+                    }
+                    ForEach(store.models) { model in
+                        SingleCatalogRow(store: store, pleroma: pleroma, model: model)
+                    }
+                    ForEach(librarySingles) { model in
+                        SingleLibraryRow(pleroma: pleroma, model: model, busy: store.isBusy)
+                    }
+                    if store.hasCustomLegacy {
+                        CustomModelRow(store: store)
+                    }
+                } header: {
+                    Text("AI 排序模型")
+                } footer: {
+                    Text("根据设备性能与输入需求选择模型。")
+                }
+            }
             Section {
                 GrammarModelRow(store: store)
             } header: {
                 Text("语法模型")
             } footer: {
-                Text("帮助 Rime 把整句拼音组成更通顺的句子，可以和 AI 排序同时启用。")
+                Text("改善整句组词效果，可与任意 AI 推理模式同时使用。")
+            }
+            Section {
+                Button {
+                    showsManager = true
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "list.bullet.rectangle")
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: 20)
+                        Text("管理已下载的模型")
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } header: {
+                Text("存储")
             }
         }
         .formStyle(.grouped)
-        .onAppear { store.refresh() }
+        .onAppear {
+            store.refresh()
+            pleroma.startWatching()
+        }
+        .onDisappear { pleroma.stopWatching() }
+        .sheet(isPresented: $showsManager) {
+            ModelManagerSheet(store: store, pleroma: pleroma) { showsManager = false }
+        }
     }
 
-    private var grammarSummary: String {
-        guard store.grammarInstalled else { return String(localized: "未安装") }
-        return store.grammarEnabled ? String(localized: "万象 LTS，已启用") : String(localized: "已停用")
+    /// 单模型列表里额外列出的模型库通才（与下载目录同名的已由上面的行代表）
+    private var librarySingles: [PleromaModel] {
+        let catalog = Set(store.models.map(\.id))
+        return pleroma.availableModels.filter { $0.isGeneralist && !catalog.contains($0.id) }
+    }
+
+    private var aiEnabled: Bool { pleroma.enabled || store.activeTitle != nil }
+
+    private var mode: InferenceMode {
+        if pleroma.enabled { return pleroma.mode == "fused" ? .syzygy : .single }
+        if store.activeTitle != nil { return .single }
+        return pleroma.mode == "fused" ? .syzygy : .single   // AI 关闭时显示上次的模式
+    }
+
+    private func setAI(_ on: Bool) {
+        guard on else {
+            pleroma.turnOff()
+            store.disable()
+            return
+        }
+        if pleroma.mode == "fused", pleroma.canFuse {
+            pleroma.useSyzygy()
+        } else if !pleroma.resumeSingle() {
+            useDefaultCatalogModel()
+        }
+    }
+
+    private func setMode(_ next: InferenceMode) {
+        guard next != mode else { return }
+        switch next {
+        case .syzygy:
+            pleroma.useSyzygy()
+        case .single:
+            if !pleroma.resumeSingle(), store.activeTitle == nil { useDefaultCatalogModel() }
+        }
+    }
+
+    /// 没有选中的下载模型时：优先已在本机的推荐模型，其次任一已在本机的模型，都没有就下载推荐模型
+    private func useDefaultCatalogModel() {
+        if store.hasLegacy && store.legacyModelID == nil {
+            store.useLegacy()
+            return
+        }
+        let local = store.models.filter { store.isAvailable($0) }
+        if let rec = store.recommendedModel, local.contains(where: { $0.id == rec.id }) {
+            store.use(rec)
+        } else if let first = local.first {
+            store.use(first)
+        } else if let rec = store.recommendedModel ?? store.models.first {
+            store.use(rec)
+        }
+    }
+}
+
+/// 单模型列表里的一行下载模型：已选中时打勾，在本机时“使用”，否则“下载”。
+private struct SingleCatalogRow: View {
+    @ObservedObject var store: ModelStore
+    @ObservedObject var pleroma: PleromaStore
+    let model: CatalogModel
+
+    var body: some View {
+        let selected = !pleroma.enabled && store.isSelected(model)
+        let available = store.isAvailable(model)
+        ModelRowLayout(store: store, target: model.id, title: model.title,
+                       badge: model.id == store.recommendedModel?.id ? String(localized: "推荐") : nil,
+                       detail: available ? "\(model.sizeText) · \(String(localized: "已下载"))"
+                                         : "\(model.sizeText) · \(String(localized: "未下载"))") {
+            if selected {
+                SelectedMark()
+            } else {
+                Button(available ? "使用" : "下载") {
+                    pleroma.yieldToCatalog()
+                    store.use(model)
+                }
+                .disabled(store.isBusy)
+            }
+        }
+    }
+}
+
+/// 单模型列表里的一行模型库通才
+private struct SingleLibraryRow: View {
+    @ObservedObject var pleroma: PleromaStore
+    let model: PleromaModel
+    let busy: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(model.title).font(.body.weight(.medium))
+                Text(model.note.isEmpty ? String(localized: "已下载") : "\(model.note) · \(String(localized: "已下载"))")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 12)
+            if pleroma.isLibrarySingle && pleroma.idSingle == model.id {
+                SelectedMark()
+            } else {
+                Button("使用") { pleroma.useSingle(model.id) }
+                    .disabled(busy)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+struct SelectedMark: View {
+    var body: some View {
+        Label("已选中", systemImage: "checkmark")
+            .foregroundStyle(Color(nsColor: .systemGreen))
+            .labelStyle(.titleAndIcon)
+    }
+}
+
+// MARK: - 模型管理
+
+/// 模型文件独立于当前推理模式管理。下载模型照旧可以下载和删除；模型库里的模型暂不提供下载与删除，按钮先禁用。
+struct ModelManagerSheet: View {
+    @ObservedObject var store: ModelStore
+    @ObservedObject var pleroma: PleromaStore
+    let done: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("模型管理")
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text("模型文件独立于当前推理模式管理。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .padding([.horizontal, .top], 24)
+            .padding(.bottom, 8)
+            Form {
+                Section {
+                    ForEach(store.models) { model in
+                        ManagerCatalogRow(store: store, pleroma: pleroma, model: model)
+                    }
+                    ForEach(libraryOnly) { model in
+                        ManagerLibraryRow(pleroma: pleroma, model: model)
+                    }
+                }
+                ModelStatusMessage(store: store)
+            }
+            .formStyle(.grouped)
+            HStack {
+                Button("打开模型库文件夹") { pleroma.revealLibrary() }
+                Spacer()
+                Button("完成", action: done)
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding([.horizontal, .bottom], 24)
+            .padding(.top, 4)
+        }
+        .frame(width: 560, height: 600)
+    }
+
+    private var libraryOnly: [PleromaModel] {
+        let catalog = Set(store.models.map(\.id))
+        return pleroma.models.filter { !catalog.contains($0.id) }
+    }
+}
+
+private struct ManagerCatalogRow: View {
+    @ObservedObject var store: ModelStore
+    @ObservedObject var pleroma: PleromaStore
+    let model: CatalogModel
+    @State private var confirmsRemoval = false
+
+    var body: some View {
+        let selected = !pleroma.enabled && store.isSelected(model)
+        let available = store.isAvailable(model)
+        let stored = store.stored.contains(model.id)
+        ModelRowLayout(store: store, target: model.id, title: model.title,
+                       detail: "\(model.sizeText) · \(available ? String(localized: "已下载") : String(localized: "未下载"))") {
+            Group {
+                if selected {
+                    Button("已选中") {}.disabled(true)
+                } else if stored {
+                    Button("删除") { confirmsRemoval = true }
+                } else {
+                    Button("下载") { store.download(model) }
+                }
+            }
+            .disabled(store.isBusy)
+        }
+        .confirmationDialog("删除 \(model.title)？", isPresented: $confirmsRemoval, titleVisibility: .visible) {
+            Button("删除", role: .destructive) { store.remove(model) }
+        } message: {
+            Text("再次使用时需要重新下载。")
+        }
+    }
+}
+
+private struct ManagerLibraryRow: View {
+    @ObservedObject var pleroma: PleromaStore
+    let model: PleromaModel
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(model.title).font(.body.weight(.medium))
+                Text(detail)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 12)
+            Group {
+                if inUse {
+                    Button("已选中") {}
+                } else if model.available {
+                    Button("删除") {}
+                } else {
+                    Button("下载") {}
+                }
+            }
+            .disabled(true)
+            .help(inUse ? "" : String(localized: "模型库的下载与删除将在正式版提供"))
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var inUse: Bool {
+        (pleroma.isSyzygy && (pleroma.idA == model.id || pleroma.idB == model.id))
+            || (pleroma.isLibrarySingle && pleroma.idSingle == model.id)
+    }
+
+    private var detail: String {
+        let state = model.available ? String(localized: "已下载") : String(localized: "未下载")
+        return model.note.isEmpty ? state : "\(model.note) · \(state)"
     }
 }
 

@@ -104,7 +104,7 @@ struct DictsView: View {
     }
 }
 
-private struct ExperimentalBadge: View {
+struct ExperimentalBadge: View {
     var body: some View {
         Text("实验性")
             .font(.caption2.weight(.semibold))

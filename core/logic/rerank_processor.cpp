@@ -35,6 +35,7 @@ std::string g_applied_pleroma;  // 下发时的组合推理设置（见 read_ple
 // 开启且两个模型与词表都在时，模型 A 取代上面选中的模型，再加上模型 B 与权重；否则与原来完全相同
 struct PleromaCfg {
     bool on = false;
+    bool single = false;   // 单独使用模型库里的一个模型（mode: single）：只有模型 A，没有组合
     std::string model_a, vocab_a, model_b, vocab_b;
     double weight_a = 1.0;
     int schedule = 1;
@@ -53,6 +54,14 @@ PleromaCfg read_pleroma(const std::string & ud) {
     };
     const std::string on = get("pleroma/enabled");
     if (on != "true" && on != "1") return p;
+    if (get("pleroma/mode") == "single") {
+        p.single = true;
+        p.model_a = get("pleroma/model_s");
+        p.vocab_a = get("pleroma/vocab_s");
+        p.on = !p.model_a.empty() && !p.vocab_a.empty();
+        if (p.on) p.sig = "single|" + p.model_a + "|" + p.vocab_a;
+        return p;
+    }
     p.model_a = get("pleroma/model_a");
     p.vocab_a = get("pleroma/vocab_a");
     p.model_b = get("pleroma/model_b");
@@ -282,8 +291,14 @@ void RerankProcessor::apply_config(const std::optional<std::string> & selection)
     bc.idle_unload_sec = std::max(0, idle) * 60;
     if (!ai_->is_daemon()) {
         const PleromaCfg pl = read_pleroma(ud);
-        if (pl.on && file_exists(pl.model_a) && file_exists(pl.vocab_a) && file_exists(pl.model_b) &&
-            file_exists(pl.vocab_b)) {
+        if (pl.on && pl.single && file_exists(pl.model_a) && file_exists(pl.vocab_a)) {
+            bc.model_path = pl.model_a;
+            bc.vocab_path = pl.vocab_a;
+            bc.model_b_path = "";
+            bc.vocab_b_path = "";
+            bc.weight_a = 1.0;
+        } else if (pl.on && !pl.single && file_exists(pl.model_a) && file_exists(pl.vocab_a) && file_exists(pl.model_b) &&
+                   file_exists(pl.vocab_b)) {
             bc.model_path = pl.model_a;
             bc.vocab_path = pl.vocab_a;
             bc.model_b_path = pl.model_b;

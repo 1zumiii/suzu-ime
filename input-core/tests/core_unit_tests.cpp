@@ -670,7 +670,7 @@ void test_pleroma() {
     spit(ud / "pleroma" / "library.json", R"({
   "models": [
     {"id": "A", "title": "模型甲", "note": "通才", "file": "a.gguf", "vocab": "a.vocab.txt", "extra": {"x": [1, 2]}},
-    {"id": "B", "title": "模型乙", "file": "b.gguf", "vocab": "shared.vocab.txt"},
+    {"id": "B", "title": "模型乙", "file": "b.gguf", "vocab": "shared.vocab.txt", "role": "expert"},
     {"id": "C", "title": "缺文件", "file": "c.gguf", "vocab": "shared.vocab.txt"},
     {"id": "Bad", "file": "../escape.gguf", "vocab": "shared.vocab.txt"}
   ],
@@ -679,6 +679,8 @@ void test_pleroma() {
     CHECK_EQ(pleroma::library_json(ud.u8string(), &out), SUZU_OK);
     CHECK(out.find(R"("id":"A","title":"模型甲","note":"通才")") != std::string::npos);
     CHECK(out.find(R"("id":"C")") != std::string::npos);
+    CHECK(out.find(R"("title":"模型乙","note":"","role":"expert")") != std::string::npos);
+    CHECK(out.find(R"("note":"通才","role":"generalist")") != std::string::npos);
     CHECK(out.find(R"("available":false)") != std::string::npos);
     CHECK(out.find(R"("id":"Bad")") == std::string::npos);   // 带路径的文件名不收
     CHECK(out.find(R"("weight_a":0.55)") != std::string::npos);
@@ -712,6 +714,23 @@ void test_pleroma() {
     spit(ud / "suzu_pleroma_status.json", R"({"state":"ready","planned":"fused"})" "\n");
     CHECK_EQ(pleroma::read_json(ud.u8string(), &out), SUZU_OK);
     CHECK(out.find(R"("status":{"state":"ready","planned":"fused"})") != std::string::npos);
+
+    // 单独使用模型库里的一个模型：组合的选择保留
+    CHECK_EQ(pleroma::write_json(ud.u8string(), R"({"mode": "single", "id_single": "B"})", &errors), SUZU_OK);
+    {
+        const std::string ys = slurp(ud / "suzu_pleroma.yaml");
+        CHECK(ys.find(R"("pleroma/mode": single)") != std::string::npos);
+        CHECK(ys.find("\"pleroma/model_s\": \"" + (ud / "pleroma" / "b.gguf").u8string() + "\"") != std::string::npos);
+        CHECK(ys.find(R"("pleroma/id_a": "A")") != std::string::npos);
+    }
+    CHECK_EQ(pleroma::read_json(ud.u8string(), &out), SUZU_OK);
+    CHECK(out.find(R"("mode":"single","id_single":"B")") != std::string::npos);
+    CHECK_EQ(pleroma::write_json(ud.u8string(), R"({"mode": "both"})", &errors), SUZU_E_VALIDATION);
+    CHECK_EQ(pleroma::write_json(ud.u8string(), R"({"id_single": ""})", &errors), SUZU_OK);
+    CHECK(slurp(ud / "suzu_pleroma.yaml").find("pleroma/model_s") == std::string::npos);
+    CHECK_EQ(pleroma::read_json(ud.u8string(), &out), SUZU_OK);
+    CHECK(out.find(R"("id_single":"")") != std::string::npos);
+    CHECK_EQ(pleroma::write_json(ud.u8string(), R"({"mode": "fused"})", &errors), SUZU_OK);
 
     // 关闭
     CHECK_EQ(pleroma::write_json(ud.u8string(), R"({"enabled": false})", &errors), SUZU_OK);
