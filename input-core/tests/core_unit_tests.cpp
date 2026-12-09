@@ -17,6 +17,7 @@
 #include "settings/migration/migration_manager.h"
 #include "settings/models/model_manager.h"
 #include "settings/settings.h"
+#include "lexicon/lexicon_sources.h"
 
 namespace fs = std::filesystem;
 using namespace suzu::input;
@@ -696,6 +697,55 @@ void test_settings_hook() {
 
 }  // namespace
 
+// 候选生成的词典文件：附加词库只读 enabled.txt 启用的 <id>.dict.yaml，不读 .ref.yaml 原稿
+void test_lexicon_sources() {
+    g_case = "lexicon_sources";
+    const fs::path root = g_root / "lexicon";
+    fs::remove_all(root);
+    const fs::path cn = root / "cn_dicts", add = root / "suzu_addons";
+    fs::create_directories(cn);
+    const std::string lex = cn.u8string();
+    auto addon_names = [&] {
+        std::vector<std::string> out;
+        for (const std::string & f : suzu::lexicon_source_files(lex)) {
+            fs::path p = fs::u8path(f);
+            if (p.parent_path().filename() == "suzu_addons") out.push_back(p.filename().u8string());
+        }
+        std::string s;
+        for (const auto & n : out) s += (s.empty() ? "" : "|") + n;
+        return s;
+    };
+    // 固定三份，没有 extra 时不列
+    CHECK_EQ(suzu::lexicon_source_files(lex).size(), (size_t)3);
+    spit(cn / "extra.dict.yaml", "x");
+    CHECK_EQ(suzu::lexicon_source_files(lex).size(), (size_t)4);
+    // 没有附加词库目录
+    CHECK_EQ(addon_names(), std::string());
+
+    fs::create_directories(add);
+    spit(add / "moegirl.dict.yaml", "x");
+    spit(add / "moegirl.ref.yaml", "x");
+    spit(add / "colloquial.dict.yaml", "x");
+    spit(add / "colloquial.ref.yaml", "x");
+    spit(add / "notes.yaml", "x");
+    spit(add / "Bad.dict.yaml", "x");
+    spit(add / "moegirl.scale.tmp", "x");
+    // 没有 enabled.txt：旧版语义，所有合法 <id>.dict.yaml 都算启用；原稿和别的文件不读
+    CHECK_EQ(addon_names(), std::string("colloquial.dict.yaml|moegirl.dict.yaml"));
+    // 只启用一个
+    spit(add / "enabled.txt", "moegirl\n");
+    CHECK_EQ(addon_names(), std::string("moegirl.dict.yaml"));
+    // 全部禁用：空清单
+    spit(add / "enabled.txt", "");
+    CHECK_EQ(addon_names(), std::string());
+    // 清单里的 id 没有文件、不合法、重复、带空白与 CRLF
+    spit(add / "enabled.txt", "colloquial\r\n missing \nmoegirl\n../etc\nBad\nmoegirl\n");
+    CHECK_EQ(addon_names(), std::string("colloquial.dict.yaml|moegirl.dict.yaml"));
+    // 启用的 id 只剩原稿：不读原稿
+    fs::remove(add / "colloquial.dict.yaml");
+    CHECK_EQ(addon_names(), std::string("moegirl.dict.yaml"));
+}
+
 // 宿主上文推入层：只有当前活跃会话推入的上文可读，安全输入时一律读不到，失焦后清空
 void test_ctxlink_host() {
     g_case = "ctxlink_host";
@@ -754,6 +804,7 @@ int run_all_tests(const fs::path & root) {
     test_settings_write();
     test_settings_hook();
     test_ctxlink_host();
+    test_lexicon_sources();
 
     // 模型名录、SHA-256 校验与原子切换
     {

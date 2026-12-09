@@ -1,5 +1,7 @@
 #include "runtime/engine.h"
 
+#include "lexicon/lexicon_sources.h"
+
 #include <algorithm>
 #include <thread>
 #include <cstdio>
@@ -308,21 +310,8 @@ void Engine::set_config(const EngineConfig & cfg) {
     cv_.notify_all();   // 空闲时限可能变了：让工作线程重算
 }
 
-// 候选生成读哪些文件：base 与 ext；目录里有 extra.dict.yaml（本项目自己的补充词条，由词库包安装脚本放入）就一并读；
-// 再加上词库目录旁边 suzu_addons/ 里的附加词库（App 下载，所有词库包共用）。顺序固定，签名才可比较
-static std::vector<std::string> lexicon_files(const std::string & dir) {
-    std::vector<std::string> files = {dir + "/8105.dict.yaml", dir + "/base.dict.yaml", dir + "/ext.dict.yaml"};
-    if (FILE * fx = fopen((dir + "/extra.dict.yaml").c_str(), "rb")) { fclose(fx); files.push_back(dir + "/extra.dict.yaml"); }
-    std::error_code ec;
-    std::vector<std::string> extra;
-    const std::filesystem::path addons = std::filesystem::path(dir).parent_path() / "suzu_addons";
-    for (std::filesystem::directory_iterator it(addons, ec), end; !ec && it != end; it.increment(ec)) {
-        if (it->path().extension() == ".yaml") extra.push_back(it->path().string());
-    }
-    std::sort(extra.begin(), extra.end());
-    files.insert(files.end(), extra.begin(), extra.end());
-    return files;
-}
+// 候选生成读哪些文件：规则见 lexicon/lexicon_sources.h（附加词库只读 enabled.txt 里启用的，不读 .ref.yaml 原稿）
+static std::vector<std::string> lexicon_files(const std::string & dir) { return lexicon_source_files(dir); }
 
 // 各文件的路径、大小与修改时间；不存在的文件记为 -
 static std::string lexicon_signature(const std::string & dir) {
