@@ -14,7 +14,10 @@ add_subdirectory("${SUZU_REPO_ROOT}/core/client" suzu_client)
 aux_source_directory(. RIME_JNI_SOURCES)
 add_library(rime_jni SHARED ${RIME_JNI_SOURCES}
   "${SUZU_REPO_ROOT}/input-core/src/native/rime_cxx.cpp"
-  "${SUZU_REPO_ROOT}/input-core/src/native/session.cpp")
+  "${SUZU_REPO_ROOT}/input-core/src/native/session.cpp"
+  "${SUZU_REPO_ROOT}/input-core/src/dicts/user_dicts.cpp"
+  "${SUZU_REPO_ROOT}/input-core/src/dicts/deploy.cpp"
+  "${SUZU_REPO_ROOT}/input-core/src/util/json_lite.cpp")
 target_link_libraries(rime_jni rime-static ${Opencc_LIBRARY}
   suzu_logic suzu_pipeline suzu_addons suzu_client)
 target_include_directories(rime_jni PRIVATE

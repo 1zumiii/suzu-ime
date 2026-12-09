@@ -8,6 +8,8 @@ package com.osfans.trime.core
 import com.osfans.trime.BuildConfig
 import com.osfans.trime.data.base.DataManager
 import com.osfans.trime.suzu.SuzuSetup
+import com.osfans.trime.suzu.dict.DictAddons
+import com.osfans.trime.suzu.dict.DictCore
 import com.osfans.trime.data.opencc.OpenCCDictManager
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.ime.core.InlinePreeditMode
@@ -295,7 +297,29 @@ class Rime :
         prepareRime(sharedDataDir, userDataDir, BuildConfig.BUILD_VERSION_NAME)
         // 还没有会话打开用户词典：迁移旧数据、启用词库包，改了文件就做完整检查
         val changed = SuzuSetup.beforeMaintenance()
-        startRimeMaintenance(fullCheck || changed)
+        // 导入词库的启用状态变了：装上新的合并词库，完整检查，部署完再验证（见 verifyUserDicts）
+        val dictsPending = runCatching { DictCore.prepareDeploy() }
+            .onFailure { Timber.e(it, "Preparing user dicts failed") }
+            .getOrDefault(false)
+        startRimeMaintenance(fullCheck || changed || dictsPending)
+    }
+
+    /** 部署结束后在 Rime 线程上验证新装的合并词库；验证失败回滚后要再完整部署一次，才会换回旧词库 */
+    private fun verifyUserDicts() {
+        lifecycleScope.launch {
+            val result = withRimeContext {
+                if (!DictCore.hasPending()) return@withRimeContext "none"
+                runCatching { DictCore.verifyAfterDeploy() }
+                    .onFailure { Timber.e(it, "Verifying user dicts failed") }
+                    .getOrDefault("failed")
+            }
+            if (result != "none") Timber.i("User dicts after deploy: %s", result)
+            // 刚迁移的旧版附加词库验证失败：退回旧的导入方式（主词典变了，也要再部署）
+            val restored = withRimeContext {
+                runCatching { DictAddons.afterVerify(result) }.onFailure { Timber.e(it, "Restoring legacy addons failed") }.getOrDefault(false)
+            }
+            if (result == "rolled_back" || restored) runCatching { deploy() }.onFailure { Timber.e(it, "Redeploy after rollback failed") }
+        }
     }
 
     private fun processKeyInner(value: Int, modifiers: Int, isVirtual: Boolean): Boolean {
@@ -389,6 +413,7 @@ class Rime :
                     RimeMessage.DeployMessage.State.Success -> statusCached = getRimeStatus()
                     else -> {}
                 }
+                if (it.data != RimeMessage.DeployMessage.State.Start) verifyUserDicts()
             }
 
             is RimeMessage.SchemaMessage -> {

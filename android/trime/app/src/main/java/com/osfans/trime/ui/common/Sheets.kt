@@ -229,7 +229,8 @@ class SheetOption(
     val badge: CharSequence? = null,
 )
 
-private fun Context.badge(label: CharSequence) =
+/** 小标签（如“实验性”）：圆角浅底小字，弹窗选项和分组标题共用 */
+fun Context.badge(label: CharSequence) =
     text(label, MR.attr.textAppearanceLabelMedium, MR.attr.colorOnSurfaceVariant).apply {
         background = rounded(themeColor(MR.attr.colorSurfaceContainerHighest), 12)
         setPadding(dp(10), dp(3), dp(10), dp(3))

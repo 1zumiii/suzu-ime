@@ -5,7 +5,9 @@
 
 package com.osfans.trime.suzu
 
+import com.osfans.trime.suzu.dict.DictAddons
 import com.osfans.trime.suzu.dict.DictCatalog
+import com.osfans.trime.suzu.dict.DictCore
 import com.osfans.trime.suzu.dict.DictPacks
 import com.osfans.trime.suzu.migration.SuzuMigration
 import timber.log.Timber
@@ -20,6 +22,12 @@ object SuzuSetup {
         val activated = runCatching { DictPacks.ensureActive() }
             .onFailure { Timber.e(it, "Activating dict pack failed") }
             .getOrDefault(false)
-        return migrated || activated
+        // 原权重词库按当前词库包换算；旧版附加词库迁进词库核心（排序不变）
+        runCatching { DictCore.syncPack() }.onFailure { Timber.e(it, "Syncing dict pack to user dicts failed") }
+        runCatching { DictCore.retryAfterUpgrade() }.onFailure { Timber.e(it, "Resetting user dict failure failed") }
+        val addons = runCatching { DictAddons.migrateLegacy() }
+            .onFailure { Timber.e(it, "Migrating dictionary addons failed") }
+            .getOrDefault(false)
+        return migrated || activated || addons
     }
 }

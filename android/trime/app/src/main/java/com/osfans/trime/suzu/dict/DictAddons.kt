@@ -5,23 +5,23 @@
 
 package com.osfans.trime.suzu.dict
 
-import com.osfans.trime.suzu.RemoteFile
-import com.osfans.trime.suzu.SuzuAssets
-import com.osfans.trime.util.appContext
 import com.osfans.trime.R
 import com.osfans.trime.core.RimeApi
 import com.osfans.trime.data.base.DataManager
+import com.osfans.trime.suzu.SuzuAssets
+import com.osfans.trime.util.appContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonPrimitive
 import timber.log.Timber
 import java.io.File
-import kotlin.math.expm1
-import kotlin.math.ln1p
 import kotlin.math.roundToLong
 
 /** 附加词库的纯文本处理，和文件、网络无关 */
 object AddonRules {
-    const val DIR = "suzu_addons"
+    /** 0.7～1.3 版把附加词库放在这里，经主词典的 import_tables 导入；1.4 起迁进词库核心 */
+    const val LEGACY_DIR = "suzu_addons"
 
     /** 比词库包的中位权重略低，常用词不会被挤下去，AI 仍可按上文把它们排上来 */
     const val WEIGHT = 10
@@ -37,7 +37,13 @@ object AddonRules {
         return word.codePoints().distinct().count() > 1
     }
 
-    /** 把上游词表整理成 Rime 词典，按名录保留有效原权重或统一权重 */
+    /** 权重写成整数（核心只认整数）；正数不舍成 0 */
+    fun roundWeight(w: Double): String {
+        val r = w.roundToLong()
+        return (if (w > 0 && r < 1) 1 else r).toString()
+    }
+
+    /** 把上游词表整理成 Rime 词典，按名录保留有效原权重或统一权重（白霜的量级） */
     fun convert(id: String, source: Sequence<String>, preserveWeight: Boolean = false): Sequence<String> = sequence {
         yield("# 由 App 从上游词表生成")
         yield("---")
@@ -53,242 +59,86 @@ object AddonRules {
             }
             val fields = line.split('\t')
             if (fields.size < 2 || line.startsWith("#")) continue
-            val weight = if (preserveWeight) fields.getOrNull(2)?.trim()?.takeIf(INPUT_WEIGHT::matches) ?: continue else WEIGHT.toString()
+            val weight = if (preserveWeight) {
+                fields.getOrNull(2)?.trim()?.takeIf(INPUT_WEIGHT::matches)?.toDouble()?.let(::roundWeight) ?: continue
+            } else {
+                WEIGHT.toString()
+            }
             if (keepWord(fields[0]) && CODE.matches(fields[1])) yield("${fields[0]}\t${fields[1]}\t$weight")
         }
     }
 
-    /** 写在换算后词库开头的尺度标记，用来判断切换词库包后要不要重写 */
-    const val SCALE_PREFIX = "# scale: "
-
-    fun scaleTag(pack: String, map: List<Pair<Double, Double>>?): String =
-        if (map == null) pack else "$pack@" + Integer.toHexString(map.hashCode())
-
-    fun scaleTagOf(lines: Sequence<String>): String? =
-        lines.takeWhile { it != "---" }.firstOrNull { it.startsWith(SCALE_PREFIX) }?.removePrefix(SCALE_PREFIX)
-
-    /**
-     * 基准尺度（白霜）的权重换到当前包：在节点之间按 ln(1+w) 线性插值，
-     * 低于第一个节点取第一个节点的值，高于最后一个节点取最后一个节点的值（不放大到超出该包的常见范围）。
-     */
-    fun scaleWeight(w: Double, map: List<Pair<Double, Double>>?): Double {
-        if (map.isNullOrEmpty()) return w
-        if (w <= map.first().first) return map.first().second
-        if (w >= map.last().first) return map.last().second
-        val i = map.indexOfFirst { it.first > w }
-        val (x0, y0) = map[i - 1]
-        val (x1, y1) = map[i]
-        if (w == x0 || y0 == y1) return y0
-        val t =(ln1p(w) - ln1p(x0)) / (ln1p(x1) - ln1p(x0))
-        return expm1(ln1p(y0) + t * (ln1p(y1) - ln1p(y0)))
-    }
-
-    private fun formatWeight(w: Double): String {
-        val r = w.roundToLong()
-        return (if (w > 0 && r < 1) 1 else r).toString()
-    }
-
-    /** 把基准尺度的附加词库原稿改写成当前包的尺度，并在开头写上尺度标记 */
-    fun rescale(source: Sequence<String>, map: List<Pair<Double, Double>>?, tag: String): Sequence<String> = sequence {
+    /** 旧版附加词库文件（基准尺度）交给核心前：去掉尺度标记，权重取整 */
+    fun normalizeLegacy(source: Sequence<String>): Sequence<String> = sequence {
         var body = false
-        var tagged = false
         for (line in source) {
             if (!body) {
-                if (line.startsWith(SCALE_PREFIX)) continue
-                if (!tagged && line == "---") {
-                    yield("$SCALE_PREFIX$tag")
-                    tagged = true
-                }
-                yield(line)
                 body = line.startsWith("...")
+                if (!line.startsWith("# scale: ")) yield(line)
                 continue
             }
             val fields = line.split('\t')
             val w = fields.getOrNull(2)?.trim()?.toDoubleOrNull()
-            if (fields.size >= 3 && w != null && !line.startsWith("#")) {
-                yield("${fields[0]}\t${fields[1]}\t${if (map == null) fields[2].trim() else formatWeight(scaleWeight(w, map))}")
-            } else {
-                yield(line)
-            }
+            yield(if (fields.size >= 3 && w != null && !line.startsWith("#")) "${fields[0]}\t${fields[1]}\t${roundWeight(w)}" else line)
         }
     }
 
-    /** 把启用的附加词库加进主词典的导入列表 */
+    /** 启用的旧版附加词库加进主词典的导入列表（只在迁移失败、旧目录还在时用） */
     fun composeMainDict(main: String, addons: List<String>): String {
         if (addons.isEmpty()) return main
-        val lines = addons.joinToString("") { "  - $DIR/$it\n" }
+        val lines = addons.joinToString("") { "  - $LEGACY_DIR/$it\n" }
         check("import_tables:\n" in main) { appContext.getString(R.string.suzu_dict_config_incomplete) }
         return main.replaceFirst("import_tables:\n", "import_tables:\n$lines")
     }
 }
 
 /**
- * 叠加在词库包之上的词库，所有词库包共用。
- * 词库文件始终是 `<id>.dict.yaml`，下载了就在；是否启用只看 [STATE] 这份列表，由它决定主词典导入哪些词库。
- * Rime 只编译被方案或 import_tables 引用的词典，没启用的 .dict.yaml 放在目录里不会被读。
+ * 名录里的附加词库（萌娘百科、口语句式）。和导入的外部词库一样由词库核心管理，用名录里的 id，
+ * 按原权重（mode=source，白霜的量级，换用别的词库包时由核心换算）合并；主词库已有、权重不低的同词同码不再加入。
  */
 object DictAddons {
-    private val dir get() = DataManager.userDataDir.resolve(AddonRules.DIR)
+    fun options(): List<DictAddon> = DictCatalog.current.addons
 
-    /** 启用的附加词库 id，一行一个。放在词库目录里，导出 Rime 数据时随词库一起带走 */
-    private const val STATE = "enabled.txt"
+    /** 名录里的 id：词库页把它们放在内置词库分组，不算外部词库 */
+    fun isAddonId(id: String) = DictCatalog.current.addons.any { it.id == id } || DictCatalog.builtinAddon(id) != null
 
-    /** 0.7.0 以前关闭时把词库改成这个名字。读到就迁移成新格式（见 [normalize]） */
-    private const val LEGACY_OFF = ".dict.yaml.off"
+    fun installed(listing: DictCore.Listing, addon: DictAddon) = listing.dicts.firstOrNull { it.id == addon.id }
 
-    private fun fileOf(addon: DictAddon) = dir.resolve("${addon.id}.dict.yaml")
-
-    /** 基准尺度（白霜）的原稿。不以 .dict.yaml 结尾，Rime 不会读；切换词库包时从它重新换算 */
-    private fun refOf(id: String) = dir.resolve("$id.ref.yaml")
-
-    fun isEnabled(addon: DictAddon) = addon.id in enabledIds()
-
-    fun isDownloaded(addon: DictAddon) = run { normalize(); fileOf(addon).isFile }
-
-    fun downloadedBytes(addon: DictAddon): Long =
-        listOf(fileOf(addon), refOf(addon.id)).filter { it.isFile }.sumOf { it.length() }
-
-    /** 删除已关闭的附加词库的本地文件；开着的不删 */
-    fun deleteDownloaded(addon: DictAddon): Boolean =
-        !isEnabled(addon) && fileOf(addon).delete().also { if (it) refOf(addon.id).delete() }
-
-    private fun readState(): Set<String> = runCatching {
-        dir.resolve(STATE).readLines().map { it.trim() }.filter { it.isNotEmpty() && DictCatalog.validId(it) }.toSet()
-    }.getOrDefault(emptySet())
-
-    private fun writeState(ids: Set<String>) {
-        dir.mkdirs()
-        val tmp = dir.resolve("$STATE.tmp")
-        tmp.writeText(ids.sorted().joinToString("") { "$it\n" })
-        check(tmp.renameTo(dir.resolve(STATE))) { appContext.getString(R.string.suzu_addon_state_save_failed) }
-    }
-
-    /**
-     * 把旧格式整理成新格式。旧版靠文件名表示开关：`.dict.yaml` 是开，`.dict.yaml.off` 是关。
-     * 没有状态文件时，现有的 `.dict.yaml` 都按开启记下；`.off` 文件改回 `.dict.yaml` 并记为关闭。
-     * 导入 0.7.0 以前导出的 Rime 数据时也可能带进 `.off` 文件，所以每次读状态前都检查一遍。
-     */
-    @Synchronized
-    private fun normalize() {
-        if (!dir.isDirectory) return
-        val offs = localIds(LEGACY_OFF)
-        val stateMissing = !dir.resolve(STATE).isFile
-        if (offs.isEmpty() && !stateMissing) return
-        val enabled = (if (stateMissing) localIds(".dict.yaml").toSet() else readState()).toMutableSet()
-        for (id in offs) {
-            val off = dir.resolve("$id$LEGACY_OFF")
-            val file = dir.resolve("$id.dict.yaml")
-            if (file.isFile) off.delete() else moveFile(off, file)
-            enabled -= id
-        }
-        writeState(enabled)
-    }
-
-    @Synchronized
-    private fun setState(id: String, on: Boolean) {
-        normalize()
-        writeState(if (on) readState() + id else readState() - id)
-    }
-
-    /**
-     * 按当前词库包的权重尺度重写已启用的附加词库，在主词典生成前调用。
-     * 尺度标记与当前包一致时不动。旧版装的附加词库没有原稿，它的权重本来就是基准尺度，直接拿来当原稿。
-     * 出错只记日志，保留原文件。返回是否重写了文件。
-     */
-    fun rescaleEnabled(pack: String): Boolean {
-        val map = DictCatalog.pack(pack)?.weightMap
-        val tag = AddonRules.scaleTag(pack, map)
-        var changed = false
-        for (id in enabledIds()) {
-            runCatching {
-                val target = dir.resolve("$id.dict.yaml")
-                val ref = refOf(id)
-                if (!ref.isFile) target.copyTo(ref)
-                if (target.useLines { AddonRules.scaleTagOf(it) } == tag) return@runCatching
-                val tmp = File(dir, "$id.scale.tmp")
-                try {
-                    ref.useLines { lines ->
-                        tmp.bufferedWriter().use { out ->
-                            AddonRules.rescale(lines, map, tag).forEach {
-                                out.write(it)
-                                out.write("\n")
-                            }
-                        }
-                    }
-                    check(tmp.renameTo(target)) { appContext.getString(R.string.suzu_dict_save_failed) }
-                    changed = true
-                } finally {
-                    tmp.delete()
-                }
-            }.onFailure { Timber.w(it, "Rescaling dictionary addon %s failed", id) }
-        }
-        return changed
-    }
-
-    private fun moveFile(from: File, to: File) {
-        if (!from.renameTo(to)) {
-            from.copyTo(to, overwrite = true)
-            from.delete()
-        }
-    }
-
-    private fun localIds(suffix: String) = dir.listFiles().orEmpty()
-        .filter { it.isFile && it.name.endsWith(suffix) }
-        .map { it.name.removeSuffix(suffix) }
-        .filter(DictCatalog::validId)
-        .sorted()
-
-    /** 启用状态以状态文件为准（文件不在的不算），名录下架、断网和升级都不会取消导入。 */
-    fun enabledIds(): List<String> {
-        normalize()
-        return readState().filter { dir.resolve("$it.dict.yaml").isFile }.sorted()
-    }
-
-    fun options(): List<DictAddon> {
-        val entries = DictCatalog.current.addons
-        normalize()
-        val local = localIds(".dict.yaml").filter { id -> entries.none { it.id == id } }
-        return entries + local.map { id ->
-            DictCatalog.builtinAddon(id)?.copy(remote = null) ?: DictAddon(id, id, "", "", null)
-        }
-    }
-
-    /** 开关一个附加词库并重新编译；编译失败时恢复原状并抛出原因 */
+    /** 开关一个附加词库：没下载过就先下载、导入；关掉只停用，文件留在词库核心里 */
     suspend fun setEnabled(rime: RimeApi, addon: DictAddon, enabled: Boolean, stage: (String, Int?) -> Unit) {
-        val pack = DictPacks.active() ?: error(appContext.getString(R.string.suzu_choose_pack_first))
-        if (enabled == isEnabled(addon)) return
-        if (enabled && !isDownloaded(addon)) {
+        val existing = withContext(Dispatchers.IO) { installed(DictCore.listing(), addon) }
+        if (existing != null) {
+            if (existing.enabled == enabled) return
+            val r = withContext(Dispatchers.IO) { DictCore.update(addon.id, "{\"enabled\":$enabled}") }
+            check(r.ok) { UserDicts.describe(DictCore.errorOf(r)) ?: appContext.getString(R.string.suzu_dict_save_failed) }
+        } else {
+            if (!enabled) return
             val remote = addon.remote ?: error(appContext.getString(R.string.suzu_addon_no_remote))
             stage(appContext.getString(R.string.suzu_downloading_addon, addon.title), 0)
-            install(addon, remote) { done ->
+            install(addon) { done ->
                 stage(appContext.getString(R.string.suzu_downloading_addon, addon.title), (done * 100 / remote.size).toInt().coerceIn(0, 100))
             }
         }
-        withContext(Dispatchers.IO) { setState(addon.id, enabled) }
-        try {
-            withContext(Dispatchers.IO) { DictPacks.activate(pack) }
-            stage(appContext.getString(R.string.suzu_compiling_dict), null)
-            rime.deploy()
-        } catch (e: Exception) {
-            stage(appContext.getString(R.string.suzu_compile_failed_restoring), null)
-            withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
-                setState(addon.id, !enabled)
-                DictPacks.activate(pack)
-                runCatching { rime.deploy() }
-            }
-            throw IllegalStateException(appContext.getString(R.string.suzu_dict_compile_failed_check), e)
-        }
+        stage(appContext.getString(R.string.suzu_compiling_dict), null)
+        UserDicts.deploy(rime)
     }
 
-    private suspend fun install(addon: DictAddon, remote: RemoteFile, progress: (Long) -> Unit) = withContext(Dispatchers.IO) {
-        dir.mkdirs()
-        val source = File(dir, "${addon.id}-${remote.sha256.take(12)}.source")
-        val tmp = File(dir, "${addon.id}.tmp")
+    /** 删除已关闭的附加词库；开着的不删 */
+    fun delete(addon: DictAddon): Boolean {
+        val dict = installed(DictCore.listing(), addon) ?: return false
+        return !dict.enabled && DictCore.update(addon.id, "{\"delete\":true}").ok
+    }
+
+    private suspend fun install(addon: DictAddon, progress: (Long) -> Unit) = withContext(Dispatchers.IO) {
+        val remote = requireNotNull(addon.remote)
+        val dir = File(appContext.cacheDir, "suzu-addon-${addon.id}").apply { mkdirs() }
+        val source = File(dir, "${remote.sha256.take(12)}.source")
+        val converted = File(dir, "${addon.id}.dict.yaml")
         try {
             SuzuAssets.download(remote, source, dictionary = true) { progress(it) }
             var hasEntries = false
             source.useLines { lines ->
-                tmp.bufferedWriter().use { out ->
+                converted.bufferedWriter().use { out ->
                     AddonRules.convert(addon.id, lines, addon.preserveWeight).forEach {
                         hasEntries = hasEntries || '\t' in it
                         out.write(it)
@@ -297,12 +147,183 @@ object DictAddons {
                 }
             }
             check(hasEntries) { appContext.getString(R.string.suzu_addon_no_entries) }
-            // 先存基准尺度的原稿，再复制一份启用；随后的 DictPacks.activate 会按当前包换算
-            check(tmp.renameTo(refOf(addon.id))) { appContext.getString(R.string.suzu_dict_save_failed_storage) }
-            refOf(addon.id).copyTo(fileOf(addon), overwrite = true)
+            importFile(converted, addon.id, addon.title, enabled = true)
         } finally {
-            source.delete()
-            tmp.delete()
+            dir.deleteRecursively()
         }
+    }
+
+    /** 整理好的附加词库文件交给核心，固定 id、按原权重合并 */
+    private fun importFile(file: File, id: String, name: String, enabled: Boolean) {
+        val p = DictCore.preview(file.absolutePath)
+        val preview = DictCore.parsePreview(p)
+        check(p.ok && preview != null) { UserDicts.describe(DictCore.errorOf(p)) ?: appContext.getString(R.string.suzu_dict_save_failed) }
+        val opts = "{\"id\":${JsonPrimitive(id)},\"name\":${JsonPrimitive(name)},\"mode\":\"source\"," +
+            "\"pending\":\"include\",\"enabled\":$enabled}"
+        val c = DictCore.commit(preview.token, opts)
+        check(c.ok) { UserDicts.describe(DictCore.errorOf(c)) ?: appContext.getString(R.string.suzu_dict_save_failed) }
+    }
+
+    // ---------------------------------------------------------------- 旧版数据迁移
+
+    private val legacyDir get() = DataManager.userDataDir.resolve(AddonRules.LEGACY_DIR)
+
+    /** 迁移中先把旧目录挪到这里（主词典不再导入它），成功后改名备份，失败挪回 */
+    private val migratingDir get() = DataManager.userDataDir.resolve("${AddonRules.LEGACY_DIR}.migrating")
+    private val backupDir get() = DataManager.userDataDir.resolve("${AddonRules.LEGACY_DIR}.migrated")
+    private const val LEGACY_STATE = "enabled.txt"
+
+    /** 迁移后还没通过第一次部署验证：内容是迁进核心的 id，验证通过后删除 */
+    private const val UNCONFIRMED = ".unconfirmed"
+
+    /** 迁移后验证失败、已退回旧方式：内容是当时的安装标识，同一个安装不再重试，升级后再试 */
+    private const val MIGRATION_FAILED = ".migration_failed"
+    private const val LEGACY_OFF = ".dict.yaml.off"
+
+    private fun legacyIds(dir: File, suffix: String) = dir.listFiles().orEmpty()
+        .filter { it.isFile && it.name.endsWith(suffix) }
+        .map { it.name.removeSuffix(suffix) }
+        .filter(DictCatalog::validId)
+        .sorted()
+
+    /**
+     * 旧版启用的附加词库：有状态文件时以它为准；没有时（0.7.0 以前）现有的 .dict.yaml 都算开启，.off 算关闭。
+     * 迁移失败、旧目录还在时，主词典继续按这份列表导入它们，行为和升级前一样。
+     */
+    fun legacyEnabledIds(dir: File = legacyDir): List<String> {
+        if (!dir.isDirectory) return emptyList()
+        val files = legacyIds(dir, ".dict.yaml")
+        val state = dir.resolve(LEGACY_STATE)
+        val on = if (state.isFile) {
+            runCatching { state.readLines().map { it.trim() }.filter(DictCatalog::validId).toSet() }.getOrDefault(emptySet())
+        } else {
+            files.toSet()
+        }
+        val off = legacyIds(dir, LEGACY_OFF).toSet()
+        return files.filter { it in on && it !in off }
+    }
+
+    private fun rewriteMainDict() {
+        DictPacks.active()?.let { DictPacks.activate(it) }
+    }
+
+    /**
+     * 把旧版 suzu_addons/ 里的附加词库迁进词库核心：用原 id、原启用状态，按原权重合并，排序和升级前一致。
+     * 先挪开旧目录、重写主词典（否则核心会把这些词当成主词库已有而跳过），再逐个导入。
+     * 全部成功才把旧目录改名备份；任何一个失败就撤掉这次迁进去的，挪回旧目录、恢复主词典，下次启动再试。
+     * 在 Rime 线程、维护开始前调用。返回是否改了文件（要做完整检查）。
+     */
+    fun migrateLegacy(): Boolean {
+        // 上次迁移中途退出：旧目录还在 .migrating，先挪回来重来
+        if (migratingDir.isDirectory && !legacyDir.exists()) migratingDir.renameTo(legacyDir)
+        if (!legacyDir.isDirectory) return false
+        val failedStamp = runCatching { legacyDir.resolve(MIGRATION_FAILED).readText() }.getOrNull()
+        if (failedStamp != null && failedStamp == DictCore.installStamp()) return false
+        val enabled = legacyEnabledIds().toSet()
+        val ids = (legacyIds(legacyDir, ".dict.yaml") + legacyIds(legacyDir, LEGACY_OFF)).distinct()
+        val existing = DictCore.listing().dicts.map { it.id }.toSet()
+        migratingDir.deleteRecursively()
+        check(legacyDir.renameTo(migratingDir)) { "cannot move ${AddonRules.LEGACY_DIR}" }
+        val done = mutableListOf<String>()
+        val tmp = File(appContext.cacheDir, "suzu-addon-migration").apply { deleteRecursively(); mkdirs() }
+        try {
+            rewriteMainDict()
+            for (id in ids) {
+                if (id in existing) continue   // 核心里已有同 id 的（如上次迁移到一半）：不覆盖
+                // 原稿是白霜量级；旧版装的没有原稿，.dict.yaml 本身就是白霜量级
+                val src = listOf("$id.ref.yaml", "$id.dict.yaml", "$id$LEGACY_OFF").map(migratingDir::resolve).firstOrNull { it.isFile } ?: continue
+                val file = File(tmp, "$id.dict.yaml")
+                src.useLines { lines ->
+                    file.bufferedWriter().use { out ->
+                        AddonRules.normalizeLegacy(lines).forEach {
+                            out.write(it)
+                            out.write("\n")
+                        }
+                    }
+                }
+                importFile(file, id, DictCatalog.builtinAddon(id)?.title ?: id, enabled = id in enabled)
+                done += id
+            }
+        } catch (e: Exception) {
+            Timber.e(e, "Migrating legacy dictionary addons failed, keeping %s", AddonRules.LEGACY_DIR)
+            for (id in done) runCatching { DictCore.update(id, "{\"delete\":true}") }
+            migratingDir.renameTo(legacyDir)
+            runCatching { rewriteMainDict() }
+            return true
+        } finally {
+            tmp.deleteRecursively()
+        }
+        backupDir.deleteRecursively()
+        migratingDir.resolve(MIGRATION_FAILED).delete()
+        if (!migratingDir.renameTo(backupDir)) {
+            migratingDir.deleteRecursively()
+        } else {
+            // 部署验证前都算未确认：验证失败时按这份列表撤回（见 afterVerify）
+            runCatching { backupDir.resolve(UNCONFIRMED).writeText(done.joinToString("") { "$it\n" }) }
+        }
+        Timber.i("Migrated legacy dictionary addons: %s (enabled %s)", ids, enabled)
+        return true
+    }
+
+    /**
+     * 部署验证之后（Rime 线程）调用。迁移后的第一次验证通过就确认迁移；
+     * 失败（合并词库已回滚）就撤回迁移：删掉迁进核心的词库，恢复旧目录和主词典的导入，排序与升级前一样，
+     * 同一个安装不再重试。返回是否改了主词典（要再部署一次）。
+     */
+    fun afterVerify(result: String): Boolean {
+        val marker = backupDir.resolve(UNCONFIRMED)
+        if (!marker.isFile) return false
+        if (result == "committed") {
+            marker.delete()
+            return false
+        }
+        if (result != "rolled_back" && result != "failed") return false
+        val ids = runCatching { marker.readLines().map { it.trim() }.filter(DictCatalog::validId) }.getOrDefault(emptyList())
+        for (id in ids) runCatching { DictCore.update(id, "{\"delete\":true}") }
+        marker.delete()
+        if (legacyDir.exists() || !backupDir.renameTo(legacyDir)) return false
+        runCatching { legacyDir.resolve(MIGRATION_FAILED).writeText(DictCore.installStamp()) }
+        runCatching { rewriteMainDict() }.onFailure { Timber.e(it, "Restoring legacy main dict failed") }
+        Timber.w("User dicts failed after migration (%s): restored legacy addons %s", result, ids)
+        return true
+    }
+}
+
+/** 用户导入的外部词库与附加词库共用：部署并等核心验证完 */
+object UserDicts {
+    /** 部署后验证排在 Rime 线程上，最多等 30 秒；验证失败已回滚时抛出原因 */
+    suspend fun deploy(rime: RimeApi) {
+        rime.deploy()
+        for (i in 0 until 150) {
+            if (!withContext(Dispatchers.IO) { DictCore.hasPending() }) break
+            delay(200)
+        }
+        val build = withContext(Dispatchers.IO) { DictCore.listing().build }
+        if (build.state == "waiting" && build.last == "failed") {
+            error(appContext.getString(R.string.suzu_udict_build_failed, describe(build.message) ?: build.message))
+        }
+    }
+
+    /** 核心返回的原因代码转成界面文字，与 Mac 的 DictStore.describe 一致 */
+    fun describe(code: String): String? {
+        val res = when (code) {
+            "" -> return null
+            "file_too_large" -> R.string.suzu_udict_err_file_too_large
+            "too_many_entries" -> R.string.suzu_udict_err_too_many_entries
+            "no_entries" -> R.string.suzu_udict_err_no_entries
+            "unsupported_encoding" -> R.string.suzu_udict_err_encoding
+            "unsupported_columns" -> R.string.suzu_udict_err_columns
+            "yaml_without_body" -> R.string.suzu_udict_err_yaml_body
+            "scel_truncated", "scel_bad_header", "scel_no_pinyin" -> R.string.suzu_udict_err_scel
+            "main_dict_missing", "main_dict_empty" -> R.string.suzu_udict_err_main_dict
+            "invalid_reading" -> R.string.suzu_udict_err_reading
+            "write_failed" -> R.string.suzu_udict_err_write
+            "table_missing", "table_empty", "table_unreadable", "table_stale", "table_bad_header" -> R.string.suzu_udict_err_compile
+            "lookup_failed" -> R.string.suzu_udict_err_lookup
+            "schema_failed", "session_failed" -> R.string.suzu_udict_err_schema
+            "maintenance_timeout" -> R.string.suzu_udict_err_timeout
+            else -> return code
+        }
+        return appContext.getString(res)
     }
 }

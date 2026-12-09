@@ -77,10 +77,13 @@ object DictPacks {
     fun activate(pack: String) {
         val dir = dirOf(pack)
         require(dir.resolve(PACK_MAIN).isFile) { appContext.getString(R.string.suzu_pack_not_installed, pack) }
-        DictAddons.rescaleEnabled(pack)
-        writeAtomically(userDir.resolve(MAIN_DICT), AddonRules.composeMainDict(dir.resolve(PACK_MAIN).readText(), DictAddons.enabledIds()))
+        // 旧版附加词库只在迁移失败、旧目录还在时出现，照旧导入
+        writeAtomically(userDir.resolve(MAIN_DICT), AddonRules.composeMainDict(dir.resolve(PACK_MAIN).readText(), DictAddons.legacyEnabledIds()))
         writeAtomically(userDir.resolve(LOCK), dir.resolve(PACK_LOCK).takeIf { it.isFile }?.readText() ?: "pack\t$pack\n")
         writeAtomically(userDir.resolve(PATCH), packPatch(pack))
+        // 主词库变了：附加和外部词库按新包重新合并（去重、权重量级），随后的部署装上新的一份
+        DictCore.syncPack()
+        DictCore.compose().takeIf { !it.ok }?.let { Timber.w("Composing user dicts after pack switch failed: %s", it.body) }
         Timber.i("Dict pack activated: %s", pack)
     }
 
@@ -94,11 +97,9 @@ object DictPacks {
                 activate(active)
                 return true
             }
-            // 升级后第一次启动：旧版装的附加词库补上原稿并按当前包换算，主词典的导入列表不变
-            val rescaled = DictAddons.rescaleEnabled(active)
             val patch = userDir.resolve(PATCH)
             val expected = packPatch(active)
-            if (patch.readText() == expected) return rescaled
+            if (patch.readText() == expected) return false
             writeAtomically(patch, expected)
             return true
         }

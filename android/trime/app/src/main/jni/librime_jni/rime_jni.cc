@@ -13,6 +13,7 @@
 #include "objconv.h"
 #include "session.h"
 #include "suzu_native.h"
+#include "dicts/deploy.h"
 
 #define MAX_BUFFER_LENGTH 2048
 
@@ -222,6 +223,8 @@ extern "C" JNIEXPORT void JNICALL Java_com_osfans_trime_core_Rime_prepareRime(
   auto notificationHandler = [](void* context_object, RimeSessionId session_id,
                                 const char* message_type,
                                 const char* message_value) {
+    // 部署后验证词库用的临时会话：通知不转给上层
+    if (suzu::input::dicts::is_probe_session(session_id)) return;
     auto env = GlobalRef->AttachEnv();
     int type = 0;  // unknown
     if (strcmp(message_type, "schema") == 0) {
