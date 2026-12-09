@@ -24,20 +24,16 @@ struct DictsView: View {
             }
             Section {
                 if store.imported.isEmpty {
-                    VStack(spacing: 10) {
-                        Text("暂无外部词库").foregroundStyle(.secondary)
-                        importButton
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
+                    Text("还没有导入词库。支持 Rime 词库（.dict.yaml）、搜狗细胞词库（.scel）和文本词表（.txt）。")
+                        .foregroundStyle(.secondary)
                 } else {
                     ForEach(store.imported) { dict in
                         DictRow(store: store, dict: dict) { pendingDelete = dict }
                     }
-                    HStack {
-                        Spacer()
-                        importButton
-                    }
+                }
+                HStack {
+                    Spacer()
+                    importButton
                 }
             } header: {
                 HStack(spacing: 6) {
@@ -91,7 +87,6 @@ struct DictsView: View {
     private func pickFile() {
         let panel = NSOpenPanel()
         panel.title = String(localized: "选择要导入的词库")
-        panel.message = String(localized: "支持 .dict.yaml、.scel 和 .txt。文件会转换后存进 Suzu 的目录，原文件不变。")
         panel.allowedContentTypes = ["yaml", "scel", "txt"].compactMap { UTType(filenameExtension: $0) } + [.plainText]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
