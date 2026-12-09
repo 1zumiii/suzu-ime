@@ -85,6 +85,13 @@ bool KeyFlow::TestKeyDown(const KeyStateInput& ks,
   if (tk.keycode >= '0' && tk.keycode <= '9') {
     return false;
   }
+  // Caps Lock 开着、没在组字：随包配置 good_old_caps_lock: true 下，Rime 拒绝
+  // 字母和标点，交给应用按大写输入。同样不能先声明吞掉（issue #3 追报：微信、
+  // WPS 表格里 Caps 打不出大写）。组字中途 Rime 仍处理部分键，不在此列。
+  // 这条依赖随包配置，由按键契约测试（windows/tests/key_contract）对照真实核心核对。
+  if (ks.caps_lock) {
+    return false;
+  }
   return IsPrintableKeysym(tk.keycode);
 }
 

@@ -98,9 +98,28 @@ void TestKeyFlowTestIsPure() {
   EXPECT(flow.TestKeyDown(Key('1', true), TranslateVirtualKey(Key('1', true))));  // '!' stays ours
   // Ctrl shortcuts pass through when not composing.
   EXPECT(!flow.TestKeyDown(Key('C', false, true), TranslateVirtualKey(Key('C', false, true))));
+  // Caps Lock on, not composing: Rime rejects letters and punctuation, so the
+  // test must not claim them (issue #3 follow-up).
+  {
+    KeyStateInput caps_a = Key('A');
+    caps_a.caps_lock = true;
+    EXPECT(!flow.TestKeyDown(caps_a, TranslateVirtualKey(caps_a)));
+    KeyStateInput caps_comma = Key(VK_OEM_COMMA);
+    caps_comma.caps_lock = true;
+    EXPECT(!flow.TestKeyDown(caps_comma, TranslateVirtualKey(caps_comma)));
+    KeyStateInput caps_shift_a = Key('A', true);
+    caps_shift_a.caps_lock = true;
+    EXPECT(!flow.TestKeyDown(caps_shift_a, TranslateVirtualKey(caps_shift_a)));
+  }
 
   // Composing: editing keys are ours.
   flow.OnSnapshot(true, false);
+  {
+    // Caps Lock turned on mid-composition is left as before (see key_contract).
+    KeyStateInput caps_space = Key(VK_SPACE);
+    caps_space.caps_lock = true;
+    EXPECT(flow.TestKeyDown(caps_space, TranslateVirtualKey(caps_space)));
+  }
   EXPECT(flow.TestKeyDown(Key(VK_SPACE), TranslateVirtualKey(Key(VK_SPACE))));
   EXPECT(flow.TestKeyDown(Key(VK_BACK), TranslateVirtualKey(Key(VK_BACK))));
   EXPECT(flow.TestKeyDown(Key('1'), TranslateVirtualKey(Key('1'))));  // candidate select
