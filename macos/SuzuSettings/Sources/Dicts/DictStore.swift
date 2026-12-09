@@ -39,6 +39,8 @@ final class DictStore: ObservableObject {
         let message: String
         let time: Int
         let active_entries: Int
+        /// 正在生效的条数里来自外部导入词库的（不含内置附加词库）；旧核心没有这一项
+        let active_user_entries: Int?
         let next_entries: Int
         let compose_error: String
     }
@@ -249,8 +251,10 @@ final class DictStore: ObservableObject {
             return String(localized: "已保存，切换到 Suzu 输入时生效。")
         default:
             // 没有启用任何附加或外部词库时不显示状态
-            guard build.active_entries > 0 else { return nil }
-            return String(localized: "词库已生效 · 有效附加词条 \(build.active_entries.formatted()) 条")
+            // 只统计外部导入的词库，内置附加词库不算；没有外部词条时不显示
+            let entries = build.active_user_entries ?? build.active_entries
+            guard entries > 0 else { return nil }
+            return String(localized: "词库已生效 · 有效附加词条 \(entries.formatted()) 条")
         }
     }
 
