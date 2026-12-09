@@ -9,7 +9,6 @@ struct DictsView: View {
     @State private var pendingDelete: DictStore.Dict?
 
     @State private var renaming: DictStore.Dict?
-    @State private var newName = ""
     @State private var details: DictStore.Dict?
 
     var body: some View {
@@ -31,7 +30,7 @@ struct DictsView: View {
                 } else {
                     ForEach(store.imported) { dict in
                         DictRow(store: store, dict: dict,
-                                onRename: { newName = dict.name; renaming = dict },
+                                onRename: { renaming = dict },
                                 onDetails: { details = dict },
                                 onDelete: { pendingDelete = dict })
                     }
@@ -61,13 +60,9 @@ struct DictsView: View {
         .sheet(item: $details) { dict in
             DictDetailsSheet(dict: dict)
         }
-        .alert("重命名词库", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("词库名称", text: $newName)
-            Button("取消", role: .cancel) { renaming = nil }
-            Button("重命名") {
-                let name = newName.trimmingCharacters(in: .whitespaces)
-                if let dict = renaming, !name.isEmpty, name != dict.name { store.rename(dict, name) }
-                renaming = nil
+        .sheet(item: $renaming) { dict in
+            RenameSheet(dict: dict) { name in
+                if name != dict.name { store.rename(dict, name) }
             }
         }
         .confirmationDialog(
@@ -271,6 +266,43 @@ private struct DictRow: View {
     }
 }
 
+/// 重命名：不用系统提示框，那里的输入框打开就会抢焦点
+private struct RenameSheet: View {
+    let dict: DictStore.Dict
+    let commit: (String) -> Void
+    @State private var name = ""
+    @Environment(\.dismiss) private var dismiss
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespaces) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("重命名词库").font(.headline)
+            TextField("词库名称", text: $name)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit(apply)
+            HStack {
+                Spacer()
+                Button("取消") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("重命名", action: apply)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(trimmed.isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 340)
+        .background(NoInitialFocus(trigger: dict.id))
+        .onAppear { name = dict.name }
+    }
+
+    private func apply() {
+        guard !trimmed.isEmpty else { return }
+        commit(trimmed)
+        dismiss()
+    }
+}
+
 private struct DictDetailsSheet: View {
     let dict: DictStore.Dict
     @Environment(\.dismiss) private var dismiss
@@ -389,6 +421,7 @@ private struct DictImportSheet: View {
             .padding(16)
         }
         .frame(width: 500, height: counts.low_confidence > 0 ? 580 : 440)
+        .background(NoInitialFocus(trigger: preview.token))
         .onAppear { name = preview.name }
     }
 
