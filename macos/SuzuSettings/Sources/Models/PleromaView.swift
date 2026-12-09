@@ -287,7 +287,7 @@ struct SyzygySection: View {
     @ObservedObject var store: PleromaStore
 
     static let colorA = Color.accentColor
-    static let colorB = Color(nsColor: .systemOrange)
+    static let colorB = Color.secondary.opacity(0.25)
 
     var body: some View {
         Section {
@@ -322,36 +322,25 @@ struct SyzygySection: View {
     }
 
     private var weightRow: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Text("组合权重")
-                Spacer(minLength: 12)
-                Text("模型 A 占").foregroundStyle(.secondary)
-                NumericField(title: String(localized: "模型 A 的权重"), value: (store.weightA * 100).rounded(),
-                             range: 0...100, step: 1) { v in
-                    store.weightA = v / 100
-                    store.commitWeight()
-                }
-                Text("%").foregroundStyle(.secondary)
+        HStack(spacing: 12) {
+            Text("组合权重")
+            Spacer(minLength: 12)
+            Text("A · \(Self.percent(store.weightA))%")
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .frame(minWidth: 64, alignment: .trailing)
+                .help(store.title(of: store.idA))
+            WeightSlider(value: $store.weightA, colorA: Self.colorA, colorB: Self.colorB,
+                         label: String(localized: "模型 A 的权重")) {
+                store.commitWeight()
             }
-            HStack(spacing: 12) {
-                Text("\(store.title(of: store.idA)) \(Self.percent(store.weightA))%")
-                    .foregroundStyle(Self.colorA)
-                    .fontWeight(.medium)
-                    .monospacedDigit()
-                    .frame(minWidth: 96, alignment: .leading)
-                WeightSlider(value: $store.weightA, colorA: Self.colorA, colorB: Self.colorB,
-                             label: String(localized: "模型 A 的权重")) {
-                    store.commitWeight()
-                }
-                Text("\(Self.percent(1 - store.weightA))% \(store.title(of: store.idB))")
-                    .foregroundStyle(Self.colorB)
-                    .fontWeight(.medium)
-                    .monospacedDigit()
-                    .frame(minWidth: 96, alignment: .trailing)
-            }
+            .frame(width: 200)
+            Text("\(Self.percent(1 - store.weightA))% · B")
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .frame(minWidth: 64, alignment: .leading)
+                .help(store.title(of: store.idB))
         }
-        .padding(.vertical, 4)
     }
 
     static func percent(_ w: Double) -> String { String(Int((w * 100).rounded())) }

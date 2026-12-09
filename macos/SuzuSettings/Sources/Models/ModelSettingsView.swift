@@ -19,13 +19,18 @@ struct ModelSettingsView: View {
             Section {
                 Toggle("启用 AI 排序", isOn: Binding(get: { aiEnabled }, set: { setAI($0) }))
                     .disabled(store.isBusy)
-                Picker("推理模式", selection: Binding(get: { mode }, set: { setMode($0) })) {
-                    Text("单模型").tag(InferenceMode.single)
-                    Text("Syzygy").tag(InferenceMode.syzygy)
+                HStack {
+                    Text("推理模式")
+                    Spacer(minLength: 12)
+                    Picker("推理模式", selection: Binding(get: { mode }, set: { setMode($0) })) {
+                        Text("单模型").tag(InferenceMode.single)
+                        Text("Syzygy").tag(InferenceMode.syzygy)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    .disabled(!aiEnabled || store.isBusy)
                 }
-                .pickerStyle(.segmented)
-                .fixedSize()
-                .disabled(!aiEnabled || store.isBusy)
                 ModelStatusMessage(store: store)
                 if let error = pleroma.error {
                     Label(error, systemImage: "exclamationmark.triangle")
