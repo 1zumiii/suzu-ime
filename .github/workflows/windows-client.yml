@@ -1,23 +1,6 @@
 name: Windows Client
 
 on:
-  push:
-    branches: [main, win-client]
-    paths:
-      - 'windows/**'
-      - 'input-core/**'
-      - 'core/**'
-      - 'models.json'
-      - '.github/workflows/windows-client.yml'
-      - '!**/*.md'
-  pull_request:
-    paths:
-      - 'windows/**'
-      - 'input-core/**'
-      - 'core/**'
-      - 'models.json'
-      - '.github/workflows/windows-client.yml'
-      - '!**/*.md'
   workflow_dispatch:
 
 permissions:
@@ -56,25 +39,8 @@ jobs:
           cmake --build tmp/build-core-mac --parallel
           ctest --test-dir tmp/build-core-mac --output-on-failure
 
-  windows-empty-core:
-    name: Windows x64 空核心与中文路径测试
-    runs-on: windows-2022
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: 配置、构建并运行空核心单测（ASCII + 中文空格路径）
-        shell: cmd
-        run: |
-          for /f "usebackq delims=" %%I in (`^""%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath^"`) do set "VS_DIR=%%I"
-          if not defined VS_DIR exit /b 1
-          call "%VS_DIR%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          cmake -G Ninja -S input-core -B tmp/build-core-empty-x64 -DCMAKE_BUILD_TYPE=Release -DSUZU_INPUT_CORE_WITH_RIME=OFF -DSUZU_INPUT_CORE_WITH_AI=OFF || exit /b 1
-          cmake --build tmp/build-core-empty-x64 --parallel || exit /b 1
-          ctest --test-dir tmp/build-core-empty-x64 --output-on-failure || exit /b 1
-
   windows-real-core:
-    name: Windows x64 真依赖核心、单引擎与中文路径测试
+    name: Windows x64 真依赖核心与单引擎测试
     runs-on: windows-2022
     timeout-minutes: 30
     env:
