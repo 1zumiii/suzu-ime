@@ -1,3 +1,6 @@
+# 开发用诊断日志（耗时、超时、连发次数），默认关闭，发布包不开。见 src/diag_log.h。
+option(SUZU_TIP_DIAG "Build SuzuTIP with developer diagnostics log (never for releases)" OFF)
+
 add_library(SuzuTIP SHARED
   src/candidate_window.cpp
   src/dll_main.cpp
@@ -9,6 +12,9 @@ add_library(SuzuTIP SHARED
 )
 
 target_compile_features(SuzuTIP PRIVATE cxx_std_17)
+if(SUZU_TIP_DIAG)
+  target_compile_definitions(SuzuTIP PRIVATE SUZU_TIP_DIAG=1)
+endif()
 target_include_directories(SuzuTIP
   PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"

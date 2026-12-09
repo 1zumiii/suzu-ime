@@ -11,6 +11,7 @@
 
 #include <suzu/win/transport/pipe_endpoint.h>
 
+#include "diag_log.h"
 #include "key_translator.h"
 
 namespace suzu::win::tip {
@@ -572,7 +573,25 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* context,
     }
 
     protocol::SnapshotResponse snap;
-    if (!ipc_client_.ProcessKey(tk.keycode, tk.modifiers, snap)) {
+#ifdef SUZU_TIP_DIAG
+    static thread_local diag::RepeatWatch repeat_watch;
+    if (const unsigned streak = repeat_watch.OnKeyDown(ks.vk)) {
+      SUZU_DIAG("repeat streak=%u (同一个键连续快速按下)", streak);
+    }
+    const ULONGLONG diag_t0 = diag::NowUs();
+#endif
+    const bool key_ok = ipc_client_.ProcessKey(tk.keycode, tk.modifiers, snap);
+#ifdef SUZU_TIP_DIAG
+    {
+      const ULONGLONG rtt_us = diag::NowUs() - diag_t0;
+      if (!key_ok || rtt_us > 80000) {
+        SUZU_DIAG("key rtt=%llu us ok=%d server_err=%d connected=%d composing=%d (测试阶段已声明吞掉，失败则回给应用)",
+                  rtt_us, key_ok ? 1 : 0, static_cast<int>(ipc_client_.last_error()),
+                  ipc_client_.IsConnected() ? 1 : 0, key_flow_.composing() ? 1 : 0);
+      }
+    }
+#endif
+    if (!key_ok) {
       // Server unavailable, too slow or rejected the key: the key goes to the
       // application, and any composition we still show is dropped.
       if (key_flow_.composing() || composition_ != nullptr) {
