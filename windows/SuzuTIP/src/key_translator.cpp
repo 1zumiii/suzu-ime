@@ -109,6 +109,10 @@ TranslatedKey TranslateVirtualKey(const KeyStateInput& input) noexcept {
       out.keycode = 0xFFE4;  // XK_Control_R
       out.valid = true;
       return out;
+    case VK_CAPITAL:
+      out.keycode = 0xFFE5;  // XK_Caps_Lock
+      out.valid = true;
+      return out;
     case VK_OEM_1:
       out.keycode = input.shift ? ':' : ';';
       out.valid = true;

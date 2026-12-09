@@ -160,6 +160,11 @@ class TextService final : public ITfTextInputProcessorEx,
                    bool is_test);
   // 把 Shift 按下+松开发给 Rime，按需画中/英提示。返回 Rime 是否处理了这个键。
   bool SendShiftTap(ITfContext* context, const KeyStateInput& ks);
+  // Caps Lock 按下：OnTestKeyDown 与 OnKeyDown 共用，先到的发给 Rime，返回是否吞掉。
+  bool HandleCapsDown(ITfContext* context, const KeyStateInput& ks, LPARAM lparam);
+  // 把一次 Caps_Lock 按下发给 Rime，并把结果（清掉的组字、上屏的文字、中英状态）落到宿主。
+  // 返回 Rime 是否处理了这个键。modifiers 是发给 Rime 的修饰键。
+  bool SendCapsLock(ITfContext* context, int32_t modifiers);
   KeyStateInput BuildKeyStateForEvent(WPARAM wparam,
                                       LPARAM lparam,
                                       bool key_up) const noexcept;

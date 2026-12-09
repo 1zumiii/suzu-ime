@@ -85,6 +85,15 @@ bool KeyFlow::TestKeyDown(const KeyStateInput& ks,
   if (tk.keycode >= '0' && tk.keycode <= '9') {
     return false;
   }
+  // Caps Lock 开着、没在组字：随包配置 good_old_caps_lock: true 下，Rime 拒绝
+  // 字母和标点，交给应用按大写输入。同样不能先声明吞掉（issue #3 追报：微信、
+  // WPS 表格里 Caps 打不出大写）。组字中开 Caps 时，Caps 按下已发给 Rime（OnCapsDown），
+  // 组字被清掉、进入英文，所以这里看到的是不在组字的状态；组字中仍留着 Caps 的情形只有
+  // 漏掉了 Caps 按下，TextService 在到这里之前先补发（NeedsCapsResync）。
+  // 这条依赖随包配置，由按键契约测试（windows/tests/key_contract）对照真实核心核对。
+  if (ks.caps_lock) {
+    return false;
+  }
   return IsPrintableKeysym(tk.keycode);
 }
 
@@ -107,6 +116,41 @@ KeyFlow::ShiftUp KeyFlow::OnKeyUp(const KeyStateInput& ks,
   shift_up_at_ms_ = now_ms;
   shift_up_eaten_ = false;
   return tap ? ShiftUp::kToggle : ShiftUp::kDone;
+}
+
+KeyFlow::CapsDown KeyFlow::OnCapsDown(bool repeat, uint32_t event_time,
+                                      uint64_t now_ms) noexcept {
+  if (now_ms < caps_ignore_until_ms_) {
+    return CapsDown::kPass;
+  }
+  if (repeat) {
+    return caps_down_handled_ ? CapsDown::kDone : CapsDown::kPass;
+  }
+  if (caps_down_handled_ && event_time == caps_down_time_ &&
+      now_ms - caps_down_at_ms_ < 1000) {
+    return CapsDown::kDone;
+  }
+  caps_down_handled_ = true;
+  caps_down_time_ = event_time;
+  caps_down_at_ms_ = now_ms;
+  caps_eaten_ = false;
+  caps_resynced_ = false;
+  return CapsDown::kSend;
+}
+
+bool KeyFlow::OnCapsUp(uint64_t now_ms) const noexcept {
+  if (now_ms < caps_ignore_until_ms_) {
+    return false;
+  }
+  return caps_eaten_;
+}
+
+bool KeyFlow::NeedsCapsResync(const KeyStateInput& ks) const noexcept {
+  return composing_ && ks.caps_lock && !ascii_mode_ && !caps_resynced_;
+}
+
+int32_t KeyFlow::CapsPressModifiers(const KeyStateInput& ks) noexcept {
+  return TranslateVirtualKey(ks).modifiers ^ kRimeLockMask;
 }
 
 void KeyFlow::OnSnapshot(bool composing, bool ascii_mode) noexcept {
@@ -133,6 +177,9 @@ void KeyFlow::Reset(bool shift_held) noexcept {
   shift_down_vk_ = 0;
   shift_chord_ = shift_held;
   shift_up_handled_ = false;
+  caps_down_handled_ = false;
+  caps_eaten_ = false;
+  caps_resynced_ = false;
   // ascii_mode_ is kept: it is a user preference that survives focus changes
   // and is refreshed by the next snapshot from the server.
 }

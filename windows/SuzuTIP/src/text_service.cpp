@@ -196,6 +196,18 @@ class ReadContextEditSession final : public ITfEditSession {
 // does not include the core header (it must not depend on the core).
 constexpr int32_t kCmdClearComposition = 7;
 constexpr int32_t kContextSourceTsf = 3;
+constexpr int32_t kXkCapsLock = 0xFFE5;
+
+// 点按一次 Caps Lock，还原系统的大写状态。
+void InjectCapsLockTap() noexcept {
+  INPUT inputs[2] = {};
+  inputs[0].type = INPUT_KEYBOARD;
+  inputs[0].ki.wVk = VK_CAPITAL;
+  inputs[1].type = INPUT_KEYBOARD;
+  inputs[1].ki.wVk = VK_CAPITAL;
+  inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
+  ::SendInput(2, inputs, sizeof(INPUT));
+}
 
 // 光标换词：主键盘区数字 1～9 对应的候选下标；不是（或带修饰键）返回 -1。
 int SwapDigitIndex(const KeyStateInput& ks) noexcept {
@@ -685,6 +697,11 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* context,
       }
       CancelSwap();
     }
+    // Caps Lock：和 Shift 松开一样，在先到的回调里发给 Rime（见 KeyFlow::OnCapsDown）。
+    if (ks.vk == VK_CAPITAL) {
+      *eaten = HandleCapsDown(context, ks, lparam) ? TRUE : FALSE;
+      return S_OK;
+    }
     // 英文模式下按键不会发给服务，服务掉线后没人重连；在这里按退避节奏恢复，
     // 并在判断前把中英文镜像校正到服务端当前状态。
     if (!KeyFlow::IsModifierKey(ks.vk)) {
@@ -692,6 +709,11 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* context,
     }
     const TranslatedKey tk =
         TranslateVirtualKeyWithLayout(ks, ScanCodeOf(lparam), nullptr);
+    // 漏掉了 Caps 按下：先补发，把组字清掉或上屏，这个键再交给应用。
+    if (tk.valid && !KeyFlow::IsModifierKey(ks.vk) && key_flow_.NeedsCapsResync(ks)) {
+      key_flow_.MarkCapsResynced();
+      SendCapsLock(context, 0);
+    }
     *eaten = key_flow_.TestKeyDown(ks, tk) ? TRUE : FALSE;
     return S_OK;
   } catch (...) {
@@ -727,11 +749,19 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* context,
       }
       CancelSwap();
     }
+    if (ks.vk == VK_CAPITAL) {
+      *eaten = HandleCapsDown(context, ks, lparam) ? TRUE : FALSE;
+      return S_OK;
+    }
     if (!KeyFlow::IsModifierKey(ks.vk)) {
       RestoreServerSession(context, /*may_edit=*/true);
     }
     const TranslatedKey tk =
         TranslateVirtualKeyWithLayout(ks, ScanCodeOf(lparam), nullptr);
+    if (tk.valid && !KeyFlow::IsModifierKey(ks.vk) && key_flow_.NeedsCapsResync(ks)) {
+      key_flow_.MarkCapsResynced();
+      SendCapsLock(context, 0);
+    }
     // Same policy as the test; also covers OnKeyDown without a prior test.
     if (!key_flow_.TestKeyDown(ks, tk)) {
       return S_OK;
@@ -838,6 +868,9 @@ bool TextService::HandleKeyUp(ITfContext* context, WPARAM wparam,
     return false;
   }
   const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, true);
+  if (ks.vk == VK_CAPITAL) {
+    return key_flow_.OnCapsUp(GetTickCount64());
+  }
   const KeyFlow::ShiftUp action = key_flow_.OnKeyUp(
       ks, static_cast<uint32_t>(GetMessageTime()), GetTickCount64());
 #ifdef SUZU_TIP_DIAG
@@ -861,6 +894,52 @@ bool TextService::HandleKeyUp(ITfContext* context, WPARAM wparam,
   const bool eaten = SendShiftTap(context, ks);
   key_flow_.SetShiftUpEaten(eaten);
   return eaten;
+}
+
+bool TextService::HandleCapsDown(ITfContext* context, const KeyStateInput& ks,
+                                 LPARAM lparam) {
+  const bool repeat = ((static_cast<ULONG_PTR>(lparam) >> 30) & 1) != 0;
+  const ULONGLONG now = GetTickCount64();
+  switch (key_flow_.OnCapsDown(repeat, static_cast<uint32_t>(GetMessageTime()), now)) {
+    case KeyFlow::CapsDown::kPass:
+      return false;
+    case KeyFlow::CapsDown::kDone:
+      return key_flow_.caps_eaten();
+    case KeyFlow::CapsDown::kSend:
+      break;
+  }
+  const bool eaten = SendCapsLock(context, KeyFlow::CapsPressModifiers(ks));
+  key_flow_.SetCapsEaten(eaten);
+  // 配置里 good_old_caps_lock 为 false 时，Rime 把 Caps 当中英切换键吞掉，系统却已经
+  // 翻转了大写状态：此刻大写开着就点按一次还原，否则字母会变成大写。随包配置是 true，
+  // Rime 交还系统，不走这里。
+  if (eaten && ks.caps_lock) {
+    key_flow_.ArmCapsInjectGuard(now);
+    InjectCapsLockTap();
+  }
+  return eaten;
+}
+
+bool TextService::SendCapsLock(ITfContext* context, int32_t modifiers) {
+  // 服务刚重启时先校正镜像，再按真实状态比较。
+  RestoreServerSession(context, /*may_edit=*/true);
+  protocol::SnapshotResponse snap;
+  if (!ipc_client_.ProcessKey(kXkCapsLock, modifiers, snap)) {
+    // 服务不可用：不吞键，仍显示的组字收掉，与 OnKeyDown 的失败处理一致。
+    if (key_flow_.composing() || composition_ != nullptr) {
+      ApplySnapshot(context, protocol::SnapshotResponse{});
+    }
+    key_flow_.OnSnapshot(false, key_flow_.ascii_mode());
+    return false;
+  }
+  key_flow_.OnSnapshot(snap.composing, snap.ascii_mode);
+  if (snap.handled || !snap.commit_text.empty() || composition_ != nullptr) {
+    ApplySnapshot(context, snap);
+  }
+  if (!snap.commit_text.empty()) {
+    PushHostContext(context);
+  }
+  return snap.handled;
 }
 
 bool TextService::SendShiftTap(ITfContext* context, const KeyStateInput& ks) {
