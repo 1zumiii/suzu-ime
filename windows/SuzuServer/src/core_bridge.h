@@ -87,6 +87,13 @@ class CoreBridge {
     decltype(&suzu_models_activate) models_activate = nullptr;
     decltype(&suzu_migration_preview_json) migration_preview_json = nullptr;
     decltype(&suzu_migration_execute_json) migration_execute_json = nullptr;
+    // 用户导入词库（ime-151），旧核心没有时为空
+    decltype(&suzu_dicts_preview_json) dicts_preview_json = nullptr;
+    decltype(&suzu_dicts_commit_json) dicts_commit_json = nullptr;
+    decltype(&suzu_dicts_list_json) dicts_list_json = nullptr;
+    decltype(&suzu_dicts_update_json) dicts_update_json = nullptr;
+    decltype(&suzu_dicts_entries_json) dicts_entries_json = nullptr;
+    decltype(&suzu_dicts_set_reading_json) dicts_set_reading_json = nullptr;
   };
 
   const ManagementApi* management_api() const noexcept {

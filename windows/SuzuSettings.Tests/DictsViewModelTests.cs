@@ -1,0 +1,218 @@
+using System.Text.Json;
+using SuzuSettings.Services;
+using SuzuSettings.ViewModels;
+using Xunit;
+
+namespace SuzuSettings.Tests;
+
+internal sealed class FakeDictService : IDictService
+{
+    public List<DictAddon> Addons { get; set; } = new();
+    public string ListJson { get; set; } = "{\"dicts\":[],\"build\":{\"state\":\"ok\",\"last\":\"\",\"message\":\"\",\"time\":0,\"active_entries\":0,\"next_entries\":0,\"compose_error\":\"\"}}";
+    public DictReply PreviewReply { get; set; } = new(true, "{}", null, 0);
+    public DictReply CommitReply { get; set; } = new(true, "{}", null, 0);
+    public DictReply UpdateReply { get; set; } = new(true, "{}", null, 0);
+    public DictReply EntriesReply { get; set; } = new(true, "{\"entries\":[],\"matched\":0}", null, 0);
+    public DictReply SetReadingReply { get; set; } = new(true, "{}", null, 0);
+    public List<(string Id, string Changes)> Updates { get; } = new();
+    public List<(string Token, string Options)> Commits { get; } = new();
+    public List<string> Previews { get; } = new();
+
+    public Task<List<DictAddon>> CatalogAsync() => Task.FromResult(Addons);
+    public Task<DictReply> ListAsync() => Task.FromResult(new DictReply(true, ListJson, null, 0));
+    public Task<DictReply> PreviewAsync(string path)
+    {
+        Previews.Add(path);
+        return Task.FromResult(PreviewReply);
+    }
+    public Task<DictReply> CommitAsync(string token, string optionsJson)
+    {
+        Commits.Add((token, optionsJson));
+        return Task.FromResult(CommitReply);
+    }
+    public Task<DictReply> UpdateAsync(string id, string changesJson)
+    {
+        Updates.Add((id, changesJson));
+        return Task.FromResult(UpdateReply);
+    }
+    public Task<DictReply> EntriesAsync(string scope, string filter, string query, int offset, int limit) =>
+        Task.FromResult(EntriesReply);
+    public Task<DictReply> SetReadingAsync(string scope, string word, string oldReading, string newReading) =>
+        Task.FromResult(SetReadingReply);
+    public Task<string> DownloadAddonAsync(DictAddon addon, CancellationToken cancellationToken) =>
+        Task.FromResult(Path.Combine(Path.GetTempPath(), "suzu-test-nonexistent", addon.Id + ".dict.yaml"));
+}
+
+public class DictsViewModelTests
+{
+    private const string Counts =
+        "{\"total\":3,\"with_reading\":3,\"from_file\":1,\"inferred\":2,\"low_confidence\":2,\"no_reading\":0," +
+        "\"bad_file_reading\":0,\"ai_limited\":0,\"dup_main\":0,\"certain\":1}";
+
+    private static string Dict(string id, string name, bool enabled, string pending = "skip", string format = "scel") =>
+        $"{{\"id\":\"{id}\",\"name\":\"{name}\",\"format\":\"{format}\",\"source\":\"a.scel\",\"mode\":\"supplement\"," +
+        $"\"pending\":\"{pending}\",\"enabled\":{(enabled ? "true" : "false")},\"imported_at\":1765270000,\"counts\":{Counts}}}";
+
+    private static string List(string build, params string[] dicts) =>
+        $"{{\"dicts\":[{string.Join(",", dicts)}],\"build\":{build}}}";
+
+    private static string Build(string state, string last = "", string message = "", long active = 0, string compose = "") =>
+        $"{{\"state\":\"{state}\",\"last\":\"{last}\",\"message\":\"{message}\",\"time\":0,\"active_entries\":{active}," +
+        $"\"next_entries\":0,\"compose_error\":\"{compose}\"}}";
+
+    private static readonly DictAddon Moegirl = new()
+    {
+        Id = "moegirl", Title = "萌娘百科", License = "CC BY-NC-SA", Size = 4121164, Weight = "uniform",
+        Url = "https://example.invalid/moegirl.dict.yaml", Sha256 = "00",
+    };
+
+    private readonly FakeDictService _service = new();
+
+    private DictsViewModel Create() => new(_service, new RecordingFeedback(), new CountingBusy());
+
+    [Fact]
+    public async Task List_splits_builtin_addons_from_imported_newest_first()
+    {
+        _service.Addons = new List<DictAddon> { Moegirl };
+        _service.ListJson = List(Build("ok", active: 102787),
+            Dict("moegirl", "萌娘百科", true), Dict("a", "旧词库", true), Dict("b", "新词库", false, format: "txt"));
+        DictsViewModel vm = Create();
+        await vm.ActivateAsync(CancellationToken.None);
+
+        Assert.Single(vm.AddonRows);
+        Assert.True(vm.AddonRows[0].IsOn);
+        Assert.Equal("3 条 · CC BY-NC-SA", vm.AddonRows[0].Detail);
+        Assert.Equal(new[] { "新词库", "旧词库" }, vm.ImportedRows.Select(r => r.Name));
+        Assert.Equal("文本词表 · 3 条 · 2 条待确认", vm.ImportedRows[0].Detail);
+        Assert.Equal("\uE8A5", vm.ImportedRows[0].Glyph);
+        Assert.False(vm.HasNoImported);
+        Assert.Equal("词库已生效 · 有效附加词条 102,787 条", vm.BuildSummary);
+        Assert.True(vm.BuildIsOk);
+        Assert.False(vm.BuildNeedsAttention);
+    }
+
+    [Fact]
+    public async Task Addon_not_installed_shows_size_and_download_hint()
+    {
+        _service.Addons = new List<DictAddon> { Moegirl };
+        DictsViewModel vm = Create();
+        await vm.ActivateAsync(CancellationToken.None);
+        Assert.Equal("3.9 MB · CC BY-NC-SA · 启用时下载", vm.AddonRows[0].Detail);
+        Assert.False(vm.AddonRows[0].IsOn);
+        Assert.True(vm.HasNoImported);
+        // 没有启用任何附加或外部词库时不显示状态
+        Assert.Null(vm.BuildSummary);
+    }
+
+    [Theory]
+    [InlineData("building", "", "", "", "输入法正在编译词库…")]
+    [InlineData("waiting", "", "", "", "已保存，切换到 Suzu 输入时生效。")]
+    [InlineData("waiting", "failed", "lookup_failed", "", "编译失败（编译后查不到词），仍在使用原有词库。")]
+    [InlineData("ok", "", "", "no_entries", "合并词库失败：文件里没有找到词条")]
+    public void Build_summary_follows_mac_wording(string state, string last, string message, string compose, string expected)
+    {
+        DictBuild? build = DictJson.Decode<DictBuild>(Build(state, last, message, 5, compose));
+        Assert.Equal(expected, DictsViewModel.Summarize(build));
+    }
+
+    [Fact]
+    public async Task Toggling_and_mode_send_updates_and_building_disables_rows()
+    {
+        _service.ListJson = List(Build("ok"), Dict("a", "词库", true));
+        DictsViewModel vm = Create();
+        await vm.ActivateAsync(CancellationToken.None);
+        DictRowViewModel row = vm.ImportedRows[0];
+        Assert.True(row.CanEdit);
+
+        _service.ListJson = List(Build("building"), Dict("a", "词库", false));
+        row.IsOn = false;
+        await Task.Yield();
+        Assert.Equal(("a", "{\"enabled\":false}"), _service.Updates[^1]);
+        Assert.True(vm.IsBuilding);
+        Assert.False(vm.ImportedRows[0].CanEdit);
+
+        vm.ImportedRows[0].ModeIndex = 1;
+        await Task.Yield();
+        Assert.Equal(("a", "{\"mode\":\"common\"}"), _service.Updates[^1]);
+    }
+
+    [Fact]
+    public async Task Preview_errors_are_translated_and_commit_reports_inside_dialog()
+    {
+        DictsViewModel vm = Create();
+        vm.PickFile = () => Task.FromResult<string?>("C:\\dicts\\bad.scel");
+        _service.PreviewReply = new DictReply(false, "{\"error\":\"scel_bad_header\"}", "scel_bad_header", 5);
+        Assert.False(await vm.PickAndPreviewAsync());
+        Assert.Equal("搜狗词库文件已损坏或格式不对", vm.Error);
+
+        _service.PreviewReply = new DictReply(true,
+            $"{{\"token\":\"t1\",\"name\":\"好词\",\"format\":\"scel\",\"bad_lines\":0,\"dup_in_file\":0,\"counts\":{Counts}}}", null, 0);
+        Assert.True(await vm.PickAndPreviewAsync());
+        Assert.Equal("bad.scel", vm.PreviewFileName);
+        Assert.Equal("", vm.Error);
+        Assert.NotNull(vm.Preview);
+        Assert.Equal(1, DictsViewModel.WillImport(vm.Preview!.Counts, "skip"));
+        Assert.Equal(3, DictsViewModel.WillImport(vm.Preview!.Counts, "include"));
+
+        _service.CommitReply = new DictReply(false, "{\"error\":\"write_failed\"}", "write_failed", 1);
+        Assert.Null(await vm.CommitPreviewAsync("好词", "common", "review"));
+        Assert.Equal("写入用户目录失败", vm.PreviewError);
+        using (JsonDocument opts = JsonDocument.Parse(_service.Commits[^1].Options))
+        {
+            Assert.Equal("skip", opts.RootElement.GetProperty("pending").GetString());   // review 先跳过
+            Assert.Equal("common", opts.RootElement.GetProperty("mode").GetString());
+        }
+
+        _service.CommitReply = new DictReply(true, $"{{\"dict\":{Dict("n1", "好词", true)},\"compose\":\"ok\"}}", null, 0);
+        _service.ListJson = List(Build("building"), Dict("n1", "好词", true));
+        DictInfo? imported = await vm.CommitPreviewAsync("好词", "supplement", "skip");
+        Assert.NotNull(imported);
+        Assert.Equal(2, imported!.PendingReview);
+        Assert.Null(vm.Preview);
+    }
+
+    [Fact]
+    public async Task Review_merges_only_when_a_reading_changed()
+    {
+        _service.ListJson = List(Build("ok"), Dict("a", "词库", true));
+        _service.EntriesReply = new DictReply(true,
+            "{\"entries\":[{\"word\":\"长大\",\"reading\":\"chang da\",\"source\":\"guess\",\"low\":true,\"flags\":\"\"}],\"matched\":1}", null, 0);
+        DictsViewModel vm = Create();
+        await vm.ActivateAsync(CancellationToken.None);
+        DictInfo dict = vm.ImportedRows[0].Dict;
+
+        await vm.StartReviewAsync(dict);
+        Assert.Single(vm.ReviewEntries);
+        await vm.FinishReviewAsync();
+        Assert.Empty(_service.Updates);
+
+        await vm.StartReviewAsync(dict);
+        Assert.True(await vm.SetReadingAsync(vm.ReviewEntries[0], "zhang da"));
+        Assert.Empty(vm.ReviewEntries);
+        Assert.Equal(0, vm.ReviewMatched);
+        await vm.FinishReviewAsync();
+        Assert.Equal(("a", "{}"), _service.Updates[^1]);
+
+        await vm.StartReviewAsync(dict);
+        await vm.AcceptAllPendingAsync();
+        Assert.Equal(("a", "{\"pending\":\"include\"}"), _service.Updates[^1]);
+    }
+
+    [Fact]
+    public void Channel_failures_and_catalog_parse()
+    {
+        Assert.Equal("编译超时", DictsViewModel.Describe("maintenance_timeout"));
+        Assert.Equal("some_new_code", DictsViewModel.Describe("some_new_code"));
+        Assert.Equal("自动推断", DictsViewModel.SourceLabel("guess"));
+        List<DictAddon> addons = DictJson.ParseCatalog(File.ReadAllText(Path.Combine(RepoRoot(), "dicts.json")));
+        Assert.Contains(addons, a => a.Id == "moegirl" && a.Weight == "uniform" && a.Size > 0);
+        Assert.Contains(addons, a => a.Id == "colloquial" && a.Weight == "preserve");
+    }
+
+    private static string RepoRoot()
+    {
+        string? dir = AppContext.BaseDirectory;
+        while (dir != null && !File.Exists(Path.Combine(dir, "dicts.json"))) dir = Path.GetDirectoryName(dir);
+        return dir ?? throw new FileNotFoundException("dicts.json");
+    }
+}

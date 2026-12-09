@@ -98,6 +98,14 @@ public partial class App : Application
                     ReferenceGroups = Models.ShortcutReference.Groups,
                 }),
             new NavSection(
+                "dicts",
+                "词库",
+                "管理内置词库与自定义词库。",
+                new DictsViewModel(new DictService(Program.CustomControlPipe), shell, shell)
+                {
+                    PickFile = pickers.PickDictFileAsync,
+                }),
+            new NavSection(
                 "ai",
                 "AI 与排序",
                 "调整候选排序和生成参数。改动自动保存，几秒后生效。",

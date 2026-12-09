@@ -26,5 +26,6 @@
     <Compile Include="..\SuzuSettings\Services\SettingsSnapshotStore.cs" Link="Linked\Services\SettingsSnapshotStore.cs" />
     <Compile Include="..\SuzuSettings\Services\UpdateService.cs" Link="Linked\Services\UpdateService.cs" />
     <Compile Include="..\SuzuSettings\Services\ModelDownloadService.cs" Link="Linked\Services\ModelDownloadService.cs" />
+    <Compile Include="..\SuzuSettings\Services\DictService.cs" Link="Linked\Services\DictService.cs" />
   </ItemGroup>
 </Project>

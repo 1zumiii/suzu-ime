@@ -3,8 +3,11 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "core_bridge.h"
+#include "util/json_lite.h"
 
 namespace suzu::win::server {
 
@@ -48,6 +51,13 @@ class ControlDispatcher {
   void TriggerDeployAsync() const;
 
  private:
+  using JsonKVList =
+      std::vector<std::pair<std::string, suzu::input::json::Value>>;
+  // dicts.* 动作（DispatchOffQueue 已解析好请求 JSON）
+  void DispatchDicts(const std::string& action, const JsonKVList& kv,
+                     uint32_t& out_status, std::string& out_result_json,
+                     bool& out_request_deploy) const;
+
   CoreBridge& bridge_;
   const ControlContext& ctx_;
   mutable std::mutex write_io_mu_;

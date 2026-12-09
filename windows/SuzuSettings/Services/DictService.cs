@@ -1,0 +1,294 @@
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace SuzuSettings.Services;
+
+// 用户导入词库（ime-151、ime-152）。词库的解析、合并都在输入核心里（C API suzu_dicts_*），
+// 设置程序经服务的控制通道调用（dicts.* 动作）。改动类调用成功后服务会请求部署：输入核心部署时
+// 装上新词库，验证通过才切换，失败保留上一份。界面按 memdb-docs ime/2026-12-09-dict-page-ui-spec.md。
+
+public sealed class DictCounts
+{
+    public int Total { get; init; }
+    public int WithReading { get; init; }
+    public int FromFile { get; init; }
+    public int Inferred { get; init; }
+    public int LowConfidence { get; init; }
+    public int NoReading { get; init; }
+    public int BadFileReading { get; init; }
+    public int AiLimited { get; init; }
+    public int DupMain { get; init; }
+    public int Certain { get; init; }
+}
+
+public sealed class DictInfo
+{
+    public string Id { get; init; } = "";
+    public string Name { get; init; } = "";
+    public string Format { get; init; } = "";
+    public string Source { get; init; } = "";
+    public string Mode { get; init; } = "supplement";
+    /// <summary>skip：待确认读音的词条先不导入；include：按推断读音导入。</summary>
+    public string Pending { get; init; } = "skip";
+    public bool Enabled { get; init; }
+    public long ImportedAt { get; init; }
+    public DictCounts Counts { get; init; } = new();
+
+    /// <summary>还没校对、也没被导入的待确认词条数。</summary>
+    public int PendingReview => Pending == "skip" ? Counts.LowConfidence : 0;
+}
+
+public sealed class DictBuild
+{
+    /// <summary>ok / building / waiting</summary>
+    public string State { get; init; } = "";
+    /// <summary>ok / failed / 空</summary>
+    public string Last { get; init; } = "";
+    public string Message { get; init; } = "";
+    public long Time { get; init; }
+    public long ActiveEntries { get; init; }
+    public long NextEntries { get; init; }
+    public string ComposeError { get; init; } = "";
+}
+
+public sealed class DictEntry
+{
+    public string Word { get; init; } = "";
+    public string Reading { get; init; } = "";
+    public string Source { get; init; } = "";
+    public bool Low { get; init; }
+    public string Flags { get; init; } = "";
+}
+
+public sealed class DictPreview
+{
+    public string Token { get; init; } = "";
+    public string Name { get; init; } = "";
+    public string Format { get; init; } = "";
+    public int BadLines { get; init; }
+    public int DupInFile { get; init; }
+    public DictCounts Counts { get; init; } = new();
+}
+
+/// <summary>名录（dicts.json）里的附加词库：和安卓、Mac 共用一份，按需下载，可以关掉。</summary>
+public sealed class DictAddon
+{
+    public string Id { get; init; } = "";
+    public string Title { get; init; } = "";
+    public string Source { get; init; } = "";
+    public string License { get; init; } = "";
+    public string Url { get; init; } = "";
+    public string Sha256 { get; init; } = "";
+    public long Size { get; init; }
+    /// <summary>uniform：统一按补充档；preserve：保留文件里的权重。</summary>
+    public string Weight { get; init; } = "uniform";
+}
+
+public sealed class DictListResult
+{
+    public List<DictInfo> Dicts { get; init; } = new();
+    public DictBuild Build { get; init; } = new();
+}
+
+public sealed class DictEntriesResult
+{
+    public List<DictEntry> Entries { get; init; } = new();
+    public int Matched { get; init; }
+}
+
+/// <summary>一次调用的结果：成功时 Json 是核心返回的内容；失败时 Error 是核心的原因代码或通道错误。</summary>
+public sealed record DictReply(bool Ok, string Json, string? Error, uint Status);
+
+public interface IDictService
+{
+    Task<List<DictAddon>> CatalogAsync();
+    Task<DictReply> ListAsync();
+    Task<DictReply> PreviewAsync(string path);
+    Task<DictReply> CommitAsync(string token, string optionsJson);
+    Task<DictReply> UpdateAsync(string id, string changesJson);
+    Task<DictReply> EntriesAsync(string scope, string filter, string query, int offset, int limit);
+    Task<DictReply> SetReadingAsync(string scope, string word, string oldReading, string newReading);
+    /// <summary>下载附加词库到临时目录并核对大小和 SHA-256，返回文件路径（调用方删掉所在目录）。</summary>
+    Task<string> DownloadAddonAsync(DictAddon addon, CancellationToken cancellationToken);
+}
+
+public static class DictJson
+{
+    public static readonly JsonSerializerOptions Options = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        PropertyNameCaseInsensitive = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    public static T? Decode<T>(string json) where T : class
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<T>(json, Options);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>{"error": 原因} 里的原因代码；没有时为 null。</summary>
+    public static string? ErrorCode(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json);
+            return doc.RootElement.ValueKind == JsonValueKind.Object &&
+                   doc.RootElement.TryGetProperty("error", out JsonElement e) &&
+                   e.ValueKind == JsonValueKind.String
+                ? e.GetString()
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    public static List<DictAddon> ParseCatalog(string json)
+    {
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("addons", out JsonElement addons) ||
+                addons.ValueKind != JsonValueKind.Array)
+            {
+                return new List<DictAddon>();
+            }
+            return addons.Deserialize<List<DictAddon>>(Options) ?? new List<DictAddon>();
+        }
+        catch (JsonException)
+        {
+            return new List<DictAddon>();
+        }
+    }
+}
+
+public sealed class DictService : IDictService
+{
+    private const uint QuickTimeoutMs = 10000;
+    // 解析十几万条的词库要一两秒，合并、改读音也可能慢；给足时间，避免界面误报失败
+    private const uint SlowTimeoutMs = 120000;
+
+    private static readonly HttpClient Http = CreateHttpClient();
+
+    private readonly string? _pipeName;
+
+    public DictService(string? pipeName)
+    {
+        _pipeName = pipeName;
+    }
+
+    private static HttpClient CreateHttpClient()
+    {
+        var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("SuzuSettings/0.1");
+        return client;
+    }
+
+    private async Task<DictReply> InvokeAsync(string action, object payload, uint timeoutMs)
+    {
+        string body = JsonSerializer.Serialize(payload);
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, action, body, timeoutMs);
+        string json = reply.ResultJson ?? "";
+        if (reply.Status != ControlStatus.Ok)
+        {
+            return new DictReply(false, json, reply.ErrorDetail ?? reply.Status.ToString(), 0);
+        }
+        if (reply.ActionStatus != 0)
+        {
+            return new DictReply(false, json, DictJson.ErrorCode(json), reply.ActionStatus);
+        }
+        return new DictReply(true, json, null, 0);
+    }
+
+    public async Task<List<DictAddon>> CatalogAsync()
+    {
+        DictReply r = await InvokeAsync("dicts.catalog", new { }, QuickTimeoutMs);
+        return r.Ok ? DictJson.ParseCatalog(r.Json) : new List<DictAddon>();
+    }
+
+    public Task<DictReply> ListAsync() => InvokeAsync("dicts.list", new { }, QuickTimeoutMs);
+
+    public Task<DictReply> PreviewAsync(string path) =>
+        InvokeAsync("dicts.preview", new { path }, SlowTimeoutMs);
+
+    public Task<DictReply> CommitAsync(string token, string optionsJson) =>
+        InvokeAsync("dicts.commit", new { token, options = optionsJson }, SlowTimeoutMs);
+
+    public Task<DictReply> UpdateAsync(string id, string changesJson) =>
+        InvokeAsync("dicts.update", new { id, changes = changesJson }, SlowTimeoutMs);
+
+    public Task<DictReply> EntriesAsync(string scope, string filter, string query, int offset, int limit) =>
+        InvokeAsync("dicts.entries", new { scope, filter, query, offset, limit }, QuickTimeoutMs);
+
+    public Task<DictReply> SetReadingAsync(string scope, string word, string oldReading, string newReading) =>
+        InvokeAsync("dicts.set_reading",
+            new { scope, word, old_reading = oldReading, new_reading = newReading }, QuickTimeoutMs);
+
+    public async Task<string> DownloadAddonAsync(DictAddon addon, CancellationToken cancellationToken)
+    {
+        if (!IsPlainId(addon.Id) || !Uri.TryCreate(addon.Url, UriKind.Absolute, out Uri? uri) ||
+            uri.Scheme != Uri.UriSchemeHttps)
+        {
+            throw new InvalidDataException("文件校验没有通过，请重试");
+        }
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string dir = Path.Combine(localAppData, "Suzu", "staging", "downloads", "dict-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        string file = Path.Combine(dir, addon.Id + ".dict.yaml");
+        try
+        {
+            using (HttpResponseMessage resp = await Http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken))
+            {
+                resp.EnsureSuccessStatusCode();
+                await using Stream src = await resp.Content.ReadAsStreamAsync(cancellationToken);
+                await using var dst = new FileStream(file, FileMode.Create, FileAccess.Write, FileShare.None, 1024 * 1024, useAsync: true);
+                await src.CopyToAsync(dst, cancellationToken);
+            }
+            var info = new FileInfo(file);
+            string digest;
+            await using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024, useAsync: true))
+            {
+                digest = Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken)).ToLowerInvariant();
+            }
+            if (info.Length != addon.Size || !string.Equals(digest, addon.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException("文件校验没有通过，请重试");
+            }
+            return file;
+        }
+        catch
+        {
+            TryDeleteDirectory(dir);
+            throw;
+        }
+    }
+
+    public static void TryDeleteDirectory(string dir)
+    {
+        try
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private static bool IsPlainId(string id) =>
+        id.Length > 0 && id.Length <= 64 && id.All(c => char.IsAsciiLetterOrDigit(c) || c == '_' || c == '-');
+}

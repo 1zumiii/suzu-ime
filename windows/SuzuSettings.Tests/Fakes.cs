@@ -155,6 +155,8 @@ internal sealed class FakePickers : IPickerService
     public Task<string?> PickModelFileAsync() => Task.FromResult(ModelFile);
     public Task<string?> PickGrammarFileAsync() => Task.FromResult(GrammarFile);
     public Task<string?> PickFolderAsync() => Task.FromResult(Folder);
+    public string? DictFile { get; set; }
+    public Task<string?> PickDictFileAsync() => Task.FromResult(DictFile);
 }
 
 internal sealed class FakeModelDownloadService : IModelDownloadService

@@ -1,0 +1,193 @@
+<Page
+    x:Class="SuzuSettings.Pages.DictsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ui="using:SuzuSettings.Views"
+    xmlns:vm="using:SuzuSettings.ViewModels">
+    <!--
+      词库页（ime-151、ime-152），照 Mac 定稿：memdb-docs ime/2026-12-09-dict-page-ui-spec.md。
+      只有启用开关外露；排序策略用无边框下拉；重命名、详情、校对、删除收进“⋯”。
+      状态平时一行浅色小字，错误显示在出错的分组下面。
+    -->
+    <Page.Resources>
+        <Style x:Key="DictIconBoxStyle" TargetType="Border">
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+        </Style>
+        <Style x:Key="DictRowCardStyle" TargetType="Border" BasedOn="{StaticResource SettingsCardStyle}">
+            <Setter Property="Padding" Value="14,10" />
+        </Style>
+        <Style x:Key="CaptionErrorStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
+        </Style>
+    </Page.Resources>
+
+    <StackPanel Spacing="4">
+        <!-- 内置词库 -->
+        <TextBlock Text="内置词库" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,6" AutomationProperties.HeadingLevel="Level2" />
+
+        <Border Style="{StaticResource DictRowCardStyle}">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Border Style="{StaticResource DictIconBoxStyle}">
+                    <FontIcon Glyph="&#xE736;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Border>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="白霜词库" Style="{StaticResource CardTitleStyle}" />
+                    <TextBlock Text="内置主词库" Style="{StaticResource CardDescriptionStyle}" />
+                </StackPanel>
+                <TextBlock Grid.Column="2" Text="始终启用" VerticalAlignment="Center"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </Grid>
+        </Border>
+
+        <ItemsRepeater ItemsSource="{x:Bind ViewModel.AddonRows, Mode=OneWay}">
+            <ItemsRepeater.Layout>
+                <StackLayout Orientation="Vertical" Spacing="4" />
+            </ItemsRepeater.Layout>
+            <ItemsRepeater.ItemTemplate>
+                <DataTemplate x:DataType="vm:AddonRowViewModel">
+                    <Border Style="{StaticResource DictRowCardStyle}" ToolTipService.ToolTip="{x:Bind Tooltip}">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Style="{StaticResource DictIconBoxStyle}">
+                                <FontIcon Glyph="&#xE82D;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="{x:Bind Title}" Style="{StaticResource CardTitleStyle}" />
+                                <TextBlock Text="{x:Bind Detail}" Style="{StaticResource CardDescriptionStyle}" />
+                            </StackPanel>
+                            <ProgressRing Grid.Column="2" Width="16" Height="16" IsActive="{x:Bind IsDownloading}"
+                                          Visibility="{x:Bind ui:UiConverters.ToVisibility(IsDownloading)}" />
+                            <ToggleSwitch Grid.Column="3" OnContent="" OffContent="" MinWidth="0"
+                                          VerticalAlignment="Center"
+                                          IsOn="{x:Bind IsOn, Mode=TwoWay}"
+                                          IsEnabled="{x:Bind CanToggle}"
+                                          AutomationProperties.Name="{x:Bind Title}" />
+                        </Grid>
+                    </Border>
+                </DataTemplate>
+            </ItemsRepeater.ItemTemplate>
+        </ItemsRepeater>
+        <TextBlock Text="{x:Bind ViewModel.AddonError, Mode=OneWay}" Style="{StaticResource CaptionErrorStyle}" Margin="2,4,0,0"
+                   Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasAddonError), Mode=OneWay}" />
+
+        <!-- 外部词库：标题一行，左边标题和“实验性”徽标，右边小号导入按钮 -->
+        <Grid Margin="0,20,0,6" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="外部词库" Style="{StaticResource SectionTitleStyle}" Margin="0" VerticalAlignment="Center"
+                       AutomationProperties.HeadingLevel="Level2" />
+            <Border Grid.Column="1" Padding="6,1" CornerRadius="8" VerticalAlignment="Center"
+                    Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
+                    AutomationProperties.Name="实验性功能">
+                <TextBlock Text="实验性" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
+            </Border>
+            <Button Grid.Column="3" Padding="10,3" FontSize="12" Click="OnImportClick"
+                    IsEnabled="{x:Bind ViewModel.CanImport, Mode=OneWay}">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <ProgressRing Width="12" Height="12" IsActive="{x:Bind ViewModel.IsParsing, Mode=OneWay}"
+                                  Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsParsing), Mode=OneWay}" />
+                    <FontIcon Glyph="&#xE710;" FontSize="11"
+                              Visibility="{x:Bind ui:UiConverters.ToCollapsedWhen(ViewModel.IsParsing), Mode=OneWay}" />
+                    <TextBlock Text="导入词库…" />
+                </StackPanel>
+            </Button>
+        </Grid>
+
+        <TextBlock
+            Text="还没有导入词库。支持 Rime 词库（.dict.yaml）、搜狗细胞词库（.scel）和文本词表（.txt）。"
+            Style="{StaticResource CardDescriptionStyle}"
+            Margin="2,0,0,0"
+            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasNoImported), Mode=OneWay}" />
+
+        <ItemsRepeater ItemsSource="{x:Bind ViewModel.ImportedRows, Mode=OneWay}">
+            <ItemsRepeater.Layout>
+                <StackLayout Orientation="Vertical" Spacing="4" />
+            </ItemsRepeater.Layout>
+            <ItemsRepeater.ItemTemplate>
+                <DataTemplate x:DataType="vm:DictRowViewModel">
+                    <Border Style="{StaticResource DictRowCardStyle}">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Style="{StaticResource DictIconBoxStyle}">
+                                <FontIcon Glyph="{x:Bind Glyph}" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="{x:Bind Name}" Style="{StaticResource CardTitleStyle}" />
+                                <TextBlock Text="{x:Bind Detail}" Style="{StaticResource CardDescriptionStyle}" />
+                            </StackPanel>
+                            <ComboBox Grid.Column="2" VerticalAlignment="Center" MinWidth="0"
+                                      Background="Transparent" BorderThickness="0"
+                                      SelectedIndex="{x:Bind ModeIndex, Mode=TwoWay}"
+                                      IsEnabled="{x:Bind CanEdit}"
+                                      ToolTipService.ToolTip="排序策略"
+                                      AutomationProperties.Name="排序策略">
+                                <x:String>补充</x:String>
+                                <x:String>常用</x:String>
+                            </ComboBox>
+                            <ToggleSwitch Grid.Column="3" OnContent="" OffContent="" MinWidth="0"
+                                          VerticalAlignment="Center"
+                                          IsOn="{x:Bind IsOn, Mode=TwoWay}"
+                                          IsEnabled="{x:Bind CanEdit}"
+                                          AutomationProperties.Name="{x:Bind Name}" />
+                            <Button Grid.Column="4" Style="{StaticResource SubtleButtonStyle}" Padding="8"
+                                    IsEnabled="{x:Bind CanEdit}"
+                                    AutomationProperties.Name="更多操作" ToolTipService.ToolTip="更多操作">
+                                <FontIcon Glyph="&#xE712;" FontSize="14" />
+                                <Button.Flyout>
+                                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                        <MenuFlyoutItem Text="{x:Bind ReviewMenuText}" Tag="{x:Bind}" Click="OnReviewClick"
+                                                        Visibility="{x:Bind ui:UiConverters.ToVisibility(HasPendingReview)}" />
+                                        <MenuFlyoutItem Text="重命名…" Tag="{x:Bind}" Click="OnRenameClick" />
+                                        <MenuFlyoutItem Text="词库详情…" Tag="{x:Bind}" Click="OnDetailsClick" />
+                                        <MenuFlyoutSeparator />
+                                        <MenuFlyoutItem Text="删除词库…" Tag="{x:Bind}" Click="OnDeleteClick"
+                                                        Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                                    </MenuFlyout>
+                                </Button.Flyout>
+                            </Button>
+                        </Grid>
+                    </Border>
+                </DataTemplate>
+            </ItemsRepeater.ItemTemplate>
+        </ItemsRepeater>
+
+        <!-- 分组底部：出错时一行红字；编译状态一行小字 -->
+        <TextBlock Text="{x:Bind ViewModel.Error, Mode=OneWay}" Style="{StaticResource CaptionErrorStyle}" Margin="2,4,0,0"
+                   Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasError), Mode=OneWay}" />
+        <StackPanel Orientation="Horizontal" Spacing="6" Margin="2,4,0,0"
+                    Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasBuildSummary), Mode=OneWay}"
+                    ToolTipService.ToolTip="不含白霜里已有的词；多个词库里重复的词只算一次。">
+            <ProgressRing Width="12" Height="12" IsActive="{x:Bind ViewModel.IsBuilding, Mode=OneWay}"
+                          Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsBuilding), Mode=OneWay}" />
+            <FontIcon x:Name="BuildIcon" FontSize="12" VerticalAlignment="Center"
+                      Visibility="{x:Bind ui:UiConverters.ToCollapsedWhen(ViewModel.IsBuilding), Mode=OneWay}" />
+            <TextBlock x:Name="BuildText" Text="{x:Bind ViewModel.BuildSummary, Mode=OneWay}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
+        </StackPanel>
+    </StackPanel>
+</Page>

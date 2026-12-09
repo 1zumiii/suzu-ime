@@ -1,5 +1,7 @@
 #include "control_dispatcher.h"
 
+#include <filesystem>
+#include <fstream>
 #include <sstream>
 #include <vector>
 
@@ -25,6 +27,11 @@ std::string GetStringField(const JsonKV& kv, const std::string& key) {
   return (v && v->kind == suzu::input::json::Value::String) ? v->str : "";
 }
 
+double GetNumberField(const JsonKV& kv, const std::string& key, double def) {
+  const auto* v = FindField(kv, key);
+  return (v && v->kind == suzu::input::json::Value::Number) ? v->num : def;
+}
+
 std::string TakeCoreString(decltype(&suzu_string_free) free_fn, char* s) {
   if (!s) return {};
   std::string out(s);
@@ -37,7 +44,8 @@ std::string TakeCoreString(decltype(&suzu_string_free) free_fn, char* s) {
 bool ControlDispatcher::IsOffQueueAction(const std::string& action) noexcept {
   return action == "appearance.read" || action == "appearance.write" ||
          action == "models.list" || action == "models.install_staged" ||
-         action == "migration.preview" || action == "migration.execute";
+         action == "migration.preview" || action == "migration.execute" ||
+         action.rfind("dicts.", 0) == 0;
 }
 
 void ControlDispatcher::TriggerSyncUserData() const {
@@ -161,6 +169,13 @@ void ControlDispatcher::DispatchOffQueue(const std::string& action,
     return;
   }
 
+  // ---- 用户导入词库（ime-151）。不需要核心实例；解析大文件要一两秒，所以不进 CoreQueue。
+  // 改动类调用成功后请求部署：输入核心部署时装上新词库，验证通过才切换，失败保留上一份。
+  if (action.rfind("dicts.", 0) == 0) {
+    DispatchDicts(action, kv, out_status, out_result_json, out_request_deploy);
+    return;
+  }
+
   if (action == "migration.preview") {
     if (!api->migration_preview_json) {
       out_status = SUZU_E_NOT_IMPLEMENTED;
@@ -199,6 +214,106 @@ void ControlDispatcher::DispatchOffQueue(const std::string& action,
 
   out_status = SUZU_E_NOT_FOUND;
   out_result_json = "{\"error\":\"unknown off-queue control action\"}";
+}
+
+void ControlDispatcher::DispatchDicts(const std::string& action,
+                                      const JsonKVList& kv,
+                                      uint32_t& out_status,
+                                      std::string& out_result_json,
+                                      bool& out_request_deploy) const {
+  const auto* api = bridge_.management_api();
+  const char* user = ctx_.user_dir_utf8.c_str();
+  const char* shared = ctx_.shared_dir_utf8.c_str();
+  char* j = nullptr;
+  auto finish = [&](SuzuStatus st, bool mutating) {
+    out_status = static_cast<uint32_t>(st);
+    out_result_json = j ? TakeCoreString(api->string_free, j) : "{}";
+    if (mutating && st == SUZU_OK) out_request_deploy = true;
+  };
+  auto not_implemented = [&]() {
+    out_status = SUZU_E_NOT_IMPLEMENTED;
+    out_result_json = "{\"error\":\"输入核心版本太旧，不支持导入词库\"}";
+  };
+  const bool mutating = action == "dicts.commit" || action == "dicts.update" ||
+                        action == "dicts.set_reading";
+  if (mutating && !ctx_.is_writer) {
+    out_status = SUZU_E_VALIDATION;
+    out_result_json = "{\"error\":\"当前会话为只读实例，无法修改词库\"}";
+    return;
+  }
+
+  if (action == "dicts.catalog") {
+    // 名录（dicts.json）随安装包放在共享目录，与安卓、Mac 共用一份
+    std::ifstream f(std::filesystem::u8path(ctx_.shared_dir_utf8) / "dicts.json",
+                    std::ios::binary);
+    if (!f) {
+      out_result_json = "{\"addons\":[]}";
+      return;
+    }
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    out_result_json = ss.str();
+    return;
+  }
+  if (action == "dicts.list") {
+    if (!api->dicts_list_json) return not_implemented();
+    finish(api->dicts_list_json(user, &j), false);
+    return;
+  }
+  if (action == "dicts.preview") {
+    if (!api->dicts_preview_json) return not_implemented();
+    const std::string path = GetStringField(kv, "path");
+    finish(api->dicts_preview_json(user, shared, path.c_str(), &j), false);
+    return;
+  }
+  if (action == "dicts.entries") {
+    if (!api->dicts_entries_json) return not_implemented();
+    const std::string scope = GetStringField(kv, "scope");
+    std::string filter = GetStringField(kv, "filter");
+    if (filter.empty()) filter = "all";
+    const std::string query = GetStringField(kv, "query");
+    const auto offset = static_cast<int32_t>(GetNumberField(kv, "offset", 0));
+    const auto limit = static_cast<int32_t>(GetNumberField(kv, "limit", 100));
+    finish(api->dicts_entries_json(user, scope.c_str(), filter.c_str(),
+                                   query.c_str(), offset, limit, &j),
+           false);
+    return;
+  }
+
+  std::lock_guard<std::mutex> write_lock(write_io_mu_);
+  if (action == "dicts.commit") {
+    if (!api->dicts_commit_json) return not_implemented();
+    const std::string token = GetStringField(kv, "token");
+    const std::string options = GetStringField(kv, "options");
+    finish(api->dicts_commit_json(user, shared, token.c_str(),
+                                  options.empty() ? "{}" : options.c_str(), &j),
+           true);
+    return;
+  }
+  if (action == "dicts.update") {
+    if (!api->dicts_update_json) return not_implemented();
+    const std::string id = GetStringField(kv, "id");
+    const std::string changes = GetStringField(kv, "changes");
+    finish(api->dicts_update_json(user, shared, id.c_str(),
+                                  changes.empty() ? "{}" : changes.c_str(), &j),
+           true);
+    return;
+  }
+  if (action == "dicts.set_reading") {
+    if (!api->dicts_set_reading_json) return not_implemented();
+    const std::string scope = GetStringField(kv, "scope");
+    const std::string word = GetStringField(kv, "word");
+    const std::string old_reading = GetStringField(kv, "old_reading");
+    const std::string new_reading = GetStringField(kv, "new_reading");
+    // 不重新合并、不部署：校对完一批后由设置程序调 dicts.update（changes 为 {}）合并一次
+    finish(api->dicts_set_reading_json(user, shared, scope.c_str(), word.c_str(),
+                                       old_reading.c_str(), new_reading.c_str(),
+                                       &j),
+           false);
+    return;
+  }
+  out_status = SUZU_E_NOT_FOUND;
+  out_result_json = "{\"error\":\"unknown dicts action\"}";
 }
 
 void ControlDispatcher::DispatchOnQueue(const std::string& action,

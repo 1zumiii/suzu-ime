@@ -132,6 +132,7 @@ public sealed partial class MainWindow : Window
             AppearanceViewModel => typeof(AppearancePage),
             DynamicSettingsViewModel => typeof(DynamicSettingsPage),
             ModelsViewModel => typeof(ModelsPage),
+            DictsViewModel => typeof(DictsPage),
             MigrationViewModel => typeof(MigrationPage),
             StatusViewModel => typeof(StatusPage),
             _ => null,

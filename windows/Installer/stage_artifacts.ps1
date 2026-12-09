@@ -131,6 +131,11 @@ $modelsJson = Join-Path $repoRoot "models.json"
 if (Test-Path $modelsJson) {
   Copy-Item -Path $modelsJson -Destination (Join-Path $shareDir "models.json") -Force
 }
+# dicts.json: catalog of built-in add-on dictionaries for the Settings dictionary page (shared with Android and macOS)
+$dictsJson = Join-Path $repoRoot "dicts.json"
+if (Test-Path $dictsJson) {
+  Copy-Item -Path $dictsJson -Destination (Join-Path $shareDir "dicts.json") -Force
+}
 
 if ($RimeConfigDir) {
   if (-not (Test-Path (Join-Path $RimeConfigDir "rime_ice.schema.yaml"))) {
@@ -173,7 +178,8 @@ if ($RimeConfigDir) {
   if (Test-Path $customYaml) {
     Copy-Item -Path $customYaml -Destination (Join-Path $shareDir "suzu_rime_ice.yaml") -Force
   }
-  # Wire suzu_rime_ice -> suzu_pack -> rime_ice.custom -> suzu_settings -> suzu_grammar into rime_ice.schema.yaml
+  # Wire suzu_rime_ice -> suzu_pack -> rime_ice.custom -> suzu_settings -> suzu_appearance -> suzu_dicts -> suzu_grammar
+  # into rime_ice.schema.yaml. suzu_dicts holds translator/packs for user-imported dictionaries (written by the input core, ime-151).
   $schemaPath = Join-Path $shareDir "rime_ice.schema.yaml"
   if (Test-Path $schemaPath) {
     $rawLines = Get-Content -Path $schemaPath -Encoding UTF8
@@ -188,6 +194,7 @@ if ($RimeConfigDir) {
         $outLines.Add('  - rime_ice.custom:/patch?')
         $outLines.Add('  - suzu_settings:/patch?')
         $outLines.Add('  - suzu_appearance:/patch?')
+        $outLines.Add('  - suzu_dicts:/patch?')
         $outLines.Add('  - suzu_grammar:/patch?')
         $inPatch = $true
         $replaced = $true
@@ -207,6 +214,7 @@ if ($RimeConfigDir) {
       $outLines.Add('  - rime_ice.custom:/patch?')
       $outLines.Add('  - suzu_settings:/patch?')
       $outLines.Add('  - suzu_appearance:/patch?')
+      $outLines.Add('  - suzu_dicts:/patch?')
       $outLines.Add('  - suzu_grammar:/patch?')
     }
     $outLines | Set-Content -Path $schemaPath -Encoding UTF8

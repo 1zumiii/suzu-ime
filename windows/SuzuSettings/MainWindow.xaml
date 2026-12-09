@@ -61,6 +61,12 @@
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
 
+                <NavigationViewItem x:Name="NavDicts" Content="词库" Tag="dicts">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE82D;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+
                 <NavigationViewItemHeader Content="本地 AI" />
                 <NavigationViewItem x:Name="NavAi" Content="AI 与排序" Tag="ai">
                     <NavigationViewItem.Icon>

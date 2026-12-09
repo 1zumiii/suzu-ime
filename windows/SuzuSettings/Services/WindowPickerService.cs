@@ -28,6 +28,17 @@ public sealed class WindowPickerService : IPickerService
         return picked?.Path;
     }
 
+    public async Task<string?> PickDictFileAsync()
+    {
+        var picker = new FileOpenPicker();
+        InitializeWithWindow.Initialize(picker, WindowHandle);
+        picker.FileTypeFilter.Add(".yaml");
+        picker.FileTypeFilter.Add(".scel");
+        picker.FileTypeFilter.Add(".txt");
+        var picked = await picker.PickSingleFileAsync();
+        return picked?.Path;
+    }
+
     public async Task<string?> PickFolderAsync()
     {
         var picker = new FolderPicker();

@@ -27,6 +27,8 @@ public interface IPickerService
     Task<string?> PickModelFileAsync();
     Task<string?> PickGrammarFileAsync();
     Task<string?> PickFolderAsync();
+    /// <summary>选择要导入的词库文件（Rime .dict.yaml、搜狗 .scel、文本 .txt）。</summary>
+    Task<string?> PickDictFileAsync();
 }
 
 /// <summary>在线模型与万象语法模型的下载/本地导入服务。</summary>
