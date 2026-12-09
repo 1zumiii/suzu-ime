@@ -1039,6 +1039,30 @@ void test_user_dicts() {
     CHECK(!is_file(user / "suzu_ud_2.dict.yaml"));
     CHECK(suzu::active_user_dict_pack(U).empty());
     CHECK(list(U, &out) == SUZU_OK && out.find("\"dicts\":[]") != std::string::npos);
+
+    // 内置附加词库：固定 id，按文件权重合并；权重不高于主词库的同词同码跳过；重新导入替换旧的一份
+    auto stage = [&](const std::string & body) {
+        spit(g_root / "builtin.dict.yaml", "---\nname: colloquial\n...\n" + body);
+        CHECK(preview(U, S, (g_root / "builtin.dict.yaml").u8string(), &out) == SUZU_OK);
+        auto t = out.find("\"token\":\"");
+        return out.substr(t + 9, out.find('"', t + 9) - t - 9);
+    };
+    CHECK(commit(U, S, stage("星宫荔枝\txing gong li zhi\t7\n荔枝\tli zhi\t3\n夜守\tye shou\t20\n"),
+                 "{\"id\":\"../x\"}", &out) == SUZU_E_INVALID_ARGUMENT);
+    CHECK(commit(U, S, stage("星宫荔枝\txing gong li zhi\t7\n荔枝\tli zhi\t3\n夜守\tye shou\t20\n"),
+                 "{\"id\":\"colloquial\",\"mode\":\"source\",\"name\":\"口语句式\"}", &out) == SUZU_OK);
+    CHECK(out.find("\"id\":\"colloquial\"") != std::string::npos && out.find("\"mode\":\"source\"") != std::string::npos);
+    next = slurp(R / "next.dict.yaml");
+    CHECK(has_line(next, "星宫荔枝\txing gong li zhi\t7"));
+    CHECK(has_line(next, "夜守\tye shou\t20"));          // 高于主词库的 1：保留来源权重
+    CHECK(next.find("荔枝\tli zhi") == std::string::npos);   // 主词库已有 50
+    CHECK(commit(U, S, stage("行星\thang xing\t9\n"), "{\"id\":\"colloquial\",\"mode\":\"source\"}", &out) == SUZU_OK);
+    next = slurp(R / "next.dict.yaml");
+    CHECK(has_line(next, "行星\thang xing\t9") && next.find("星宫荔枝") == std::string::npos);
+    CHECK_EQ(slurp(R / "enabled.txt"), std::string("colloquial\n"));
+    CHECK(update(U, S, "colloquial", "{\"enabled\":false}", &out) == SUZU_OK);
+    CHECK(fs::exists(R / "colloquial") && !is_file(R / "next.dict.yaml"));
+    CHECK(update(U, S, "colloquial", "{\"delete\":true}", &out) == SUZU_OK);
 }
 
 // 宿主上文推入层：只有当前活跃会话推入的上文可读，安全输入时一律读不到，失焦后清空

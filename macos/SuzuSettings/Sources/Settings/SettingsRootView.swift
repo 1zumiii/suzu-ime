@@ -50,7 +50,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .aiAndRanking: return String(localized: "调整候选排序和生成参数。保存后立即生效，无需重新部署。")
         case .models: return String(localized: "管理本地 AI 排序模型和 Rime 语法模型。")
         case .emojiMapping: return String(localized: "为常用拼音或词语添加自定义候选。")
-        case .dicts: return String(localized: "导入外部词库，和内置词库一起出候选。")
+        case .dicts: return String(localized: "管理内置词库，也可以导入外部词库（实验性）。")
         case .migration: return String(localized: "从鼠须管导入用户词库、个人习惯和模型。")
         case .status: return String(localized: "查看数据、部署和 AI 熔断状态。")
         }

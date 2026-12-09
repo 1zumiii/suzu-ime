@@ -372,7 +372,8 @@ SUZU_CORE_API SuzuStatus suzu_core_reload_settings(SuzuCore *core);
  * 文件无法解析返回 SUZU_E_VALIDATION，out_json 为 {"error": 原因}。 */
 SUZU_CORE_API SuzuStatus suzu_dicts_preview_json(const char *user_data_dir, const char *shared_data_dir,
                                                  const char *file_path, char **out_json);
-/* 确认导入暂存的词库。options_json：{"name": 名称, "mode": "supplement"|"common", "enabled": bool} */
+/* 确认导入暂存的词库。options_json：{"name": 名称, "mode": "supplement"|"common"|"source", "enabled": bool,
+ * "id": 固定 id}。source 按文件里的权重合并（内置附加词库用）；给了 id 就用它，已有同 id 的词库会被替换。 */
 SUZU_CORE_API SuzuStatus suzu_dicts_commit_json(const char *user_data_dir, const char *shared_data_dir,
                                                 const char *token, const char *options_json, char **out_json);
 /* 已导入的词库与最近一次构建状态 */

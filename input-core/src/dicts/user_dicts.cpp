@@ -695,9 +695,15 @@ void cleanup_staging(const std::string & user_dir) {
     }
 }
 
+// 定位：supplement 补充、common 常用、source 保留来源权重（内置附加词库用）
+std::string mode_value(const std::string & v) {
+    return v == "common" || v == "source" ? v : "supplement";
+}
+
 std::string mode_of(const std::map<std::string, std::string> & kv) {
     auto it = kv.find("mode");
-    return it != kv.end() && it->second == "common" ? "common" : "supplement";
+    if (it == kv.end()) return "supplement";
+    return it->second == "common" || it->second == "source" ? it->second : "supplement";
 }
 
 struct Counts {
@@ -918,24 +924,31 @@ SuzuStatus commit(const std::string & user_dir, const std::string & shared_dir, 
     if (!is_file(st / "manifest.txt") || !is_file(st / "entries.tsv")) return SUZU_E_NOT_FOUND;
     auto kv = read_kv(st / "manifest.txt");
     bool enabled = true;
+    std::string fixed_id;   // 内置附加词库用名录里的 id，重新下载时替换旧的一份
     for (auto & [k, v] : opts) {
         if (k == "name" && v.kind == json::Value::String && !trim(v.str).empty()) kv["name"] = clean_value(trim(v.str));
-        else if (k == "mode" && v.kind == json::Value::String) kv["mode"] = v.str == "common" ? "common" : "supplement";
+        else if (k == "mode" && v.kind == json::Value::String) kv["mode"] = mode_value(v.str);
         else if (k == "enabled" && v.kind == json::Value::Bool) enabled = v.b;
+        else if (k == "id" && v.kind == json::Value::String) {
+            if (!valid_id(v.str) || v.str == "staging") return SUZU_E_INVALID_ARGUMENT;
+            fixed_id = v.str;
+        }
     }
     if (kv["mode"].empty()) kv["mode"] = "supplement";
     kv["imported_at"] = std::to_string(now_ms() / 1000);
     std::string man;
     for (auto & [k, v] : kv) man += k + "=" + v + "\n";
-    const std::string id = new_id("d");
+    const std::string id = fixed_id.empty() ? new_id("d") : fixed_id;
     const fs::path dst = root(user_dir) / id;
     std::error_code ec;
+    if (!fixed_id.empty()) fs::remove_all(dst, ec);
     if (!write_atomic(st / "manifest.txt", man)) return SUZU_E_IO;
     fs::rename(st, dst, ec);
     if (ec) return SUZU_E_IO;
-    if (enabled) {
+    {
         auto ids = read_enabled(user_dir);
-        ids.push_back(id);
+        ids.erase(std::remove(ids.begin(), ids.end(), id), ids.end());
+        if (enabled) ids.push_back(id);
         if (!write_enabled(user_dir, ids)) return SUZU_E_IO;
     }
     std::string err;
@@ -998,7 +1011,7 @@ SuzuStatus update(const std::string & user_dir, const std::string & shared_dir, 
             kv["name"] = clean_value(trim(v.str));
             man_changed = true;
         } else if (k == "mode" && v.kind == json::Value::String) {
-            kv["mode"] = v.str == "common" ? "common" : "supplement";
+            kv["mode"] = mode_value(v.str);
             man_changed = true;
         } else if (k == "enabled" && v.kind == json::Value::Bool) {
             auto it = std::find(ids.begin(), ids.end(), id);
@@ -1119,6 +1132,7 @@ SuzuStatus compose(const std::string & user_dir, const std::string & shared_dir,
     int64_t skipped_main = 0;
     for (const auto & s : srcs) {
         const bool common = s.mode == "common";
+        const bool source = s.mode == "source";
         for (const auto & e : s.es) {
             if (e.reading.empty()) continue;
             auto cps = codepoints(e.word);
@@ -1129,8 +1143,11 @@ SuzuStatus compose(const std::string & user_dir, const std::string & shared_dir,
             auto it = m.readings.find(e.word);
             if (it != m.readings.end())
                 for (auto & rw : it->second) if (rw.first == e.reading) { main_w = std::max(main_w, rw.second); }
-            if (!common && main_w >= 0) { skipped_main++; continue; }   // 补充：同词同码保持主词库原权重
-            int64_t w = common ? std::max(m.p90, main_w) : m.p50;
+            // 原权重（内置附加词库，权重已按白霜的量级定好）：不压低主词库已有的词
+            const int64_t own = e.weight >= 0 ? e.weight : m.p50;
+            if (source && main_w >= own) { skipped_main++; continue; }
+            if (!common && !source && main_w >= 0) { skipped_main++; continue; }   // 补充：同词同码保持主词库原权重
+            int64_t w = common ? std::max(m.p90, main_w) : source ? own : m.p50;
             auto & o = merged[{e.word, e.reading}];
             o.weight = std::max(o.weight, w);
             o.in_main = main_w >= 0;

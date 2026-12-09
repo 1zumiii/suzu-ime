@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// 用户导入词库（ime-151）。导入、启用、定位都写在用户目录的 suzu_dicts/ 里，由核心合并出下一份词库；
@@ -62,6 +63,22 @@ final class DictStore: ObservableObject {
         let samples: [Entry]
     }
 
+    /// 名录（dicts.json）里的附加词库：和安卓共用一份，按需下载，可以关掉
+    struct Addon: Decodable, Identifiable, Equatable {
+        let id: String
+        let title: String
+        let source: String
+        let license: String
+        let url: String
+        let sha256: String
+        let size: Int
+        let weight: String   // uniform：统一按补充档；preserve：保留文件里的权重
+    }
+
+    private struct Catalog: Decodable {
+        let addons: [Addon]
+    }
+
     private struct ListResult: Decodable {
         let dicts: [Dict]
         let build: Build
@@ -83,6 +100,9 @@ final class DictStore: ObservableObject {
     @Published private(set) var lowMatched = 0
     @Published private(set) var busy = false
     @Published private(set) var error: String?
+    @Published private(set) var downloading: Set<String> = []
+
+    let addons: [Addon]
 
     let userDataDir: URL
     let sharedDataDir: URL?
@@ -93,6 +113,7 @@ final class DictStore: ObservableObject {
     init(userDataDir: URL, sharedDataDir: URL? = DictStore.locateSharedData()) {
         self.userDataDir = userDataDir
         self.sharedDataDir = sharedDataDir
+        addons = Self.loadAddons()
         refresh()
     }
 
@@ -111,7 +132,88 @@ final class DictStore: ObservableObject {
         return candidates.first { fm.fileExists(atPath: $0.appendingPathComponent("cn_dicts").path) }
     }
 
+    nonisolated static func loadAddons(from bundle: Bundle = .main) -> [Addon] {
+        guard let url = bundle.url(forResource: "dicts", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let catalog = try? JSONDecoder().decode(Catalog.self, from: data) else { return [] }
+        return catalog.addons
+    }
+
     var isBuilding: Bool { build?.state == "building" }
+
+    /// 用户自己导入的词库（不含内置附加词库）
+    var imported: [Dict] {
+        let ids = Set(addons.map(\.id))
+        return dicts.filter { !ids.contains($0.id) }
+    }
+
+    /// 已下载的内置附加词库
+    func installed(_ addon: Addon) -> Dict? { dicts.first { $0.id == addon.id } }
+
+    /// 打开：没下载过就先下载、校验，再按名录的权重规则导入；关掉只改启用状态，文件留着
+    func setAddonEnabled(_ addon: Addon, _ on: Bool) {
+        if let dict = installed(addon) {
+            setEnabled(dict, on)
+            return
+        }
+        guard on, !downloading.contains(addon.id) else { return }
+        guard let shared = sharedDataDir?.path else {
+            error = String(localized: "找不到 Suzu 内置词库，请先安装 Suzu 输入法。")
+            return
+        }
+        downloading.insert(addon.id)
+        error = nil
+        let user = userDataDir.path
+        Task {
+            defer { downloading.remove(addon.id) }
+            do {
+                let file = try await Self.download(addon)
+                defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+                let (status, json) = await Task.detached {
+                    Self.runPreview(user: user, shared: shared, path: file.path)
+                }.value
+                guard status == SUZU_OK, let p: Preview = Self.decode(json) else {
+                    error = Self.failure(status, json, fallback: String(localized: "无法读取下载的词库"))
+                    return
+                }
+                let opts = Self.json(["id": addon.id, "name": addon.title, "enabled": true,
+                                      "mode": addon.weight == "preserve" ? "source" : "supplement"])
+                _ = mutate { u, out in
+                    shared.withCString { s in p.token.withCString { t in opts.withCString { o in
+                        suzu_dicts_commit_json(u, s, t, o, &out)
+                    } } }
+                }
+            } catch {
+                self.error = String(localized: "下载\(addon.title)失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    enum DownloadFailure: LocalizedError {
+        case integrity
+        var errorDescription: String? { String(localized: "文件校验没有通过，请重试") }
+    }
+
+    /// 下载到临时目录并核对大小和 SHA-256，返回文件路径（调用方删掉所在目录）
+    nonisolated static func download(_ addon: Addon) async throws -> URL {
+        guard let url = URL(string: addon.url) else { throw DownloadFailure.integrity }
+        let (tmp, response) = try await URLSession.shared.download(from: url)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            try? FileManager.default.removeItem(at: tmp)
+            throw URLError(.badServerResponse)
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("suzu-dict-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("\(addon.id).dict.yaml")
+        try FileManager.default.moveItem(at: tmp, to: file)
+        let data = try Data(contentsOf: file)
+        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        guard data.count == addon.size, digest == addon.sha256.lowercased() else {
+            try? FileManager.default.removeItem(at: dir)
+            throw DownloadFailure.integrity
+        }
+        return file
+    }
 
     /// 构建状态的一句话说明；没有导入过词库时不显示
     var buildSummary: String? {

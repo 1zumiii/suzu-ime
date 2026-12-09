@@ -285,6 +285,8 @@ func checkDictStore(in parent: URL) throws {
     try "星宫荔枝\txing gong li zhi\n野兽先辈\n重庆火锅\n".write(to: file, atomically: true, encoding: .utf8)
 
     let store = DictStore(userDataDir: userDataDir, sharedDataDir: shared)
+    try check(Set(store.addons.map(\.id)) == ["moegirl", "colloquial"], "addon catalog \(store.addons.map(\.id))")
+    try check(store.addons.allSatisfy { $0.sha256.count == 64 && $0.size > 0 && $0.url.hasPrefix("https://") }, "addon catalog fields")
     store.notifiesInputMethod = false
     try check(store.dicts.isEmpty && store.error == nil, "fresh directory is not empty")
     store.applyPreview(DictStore.runPreview(user: userDataDir.path, shared: shared.path, path: file.path))
@@ -299,6 +301,7 @@ func checkDictStore(in parent: URL) throws {
     store.commitPreview(name: "自检词库", mode: "supplement")
     try check(store.preview == nil && store.error == nil, "commit failed: \(store.error ?? "-")")
     try check(store.dicts.count == 1 && store.dicts[0].enabled && store.dicts[0].name == "自检词库", "list after commit")
+    try check(store.imported.count == 1 && store.addons.allSatisfy { store.installed($0) == nil }, "imported filter")
     try check((store.build?.next_entries ?? 0) > 0 && store.build?.state == "waiting", "build after commit \(String(describing: store.build))")
 
     let dict = store.dicts[0]

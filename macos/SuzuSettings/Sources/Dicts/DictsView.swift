@@ -17,19 +17,25 @@ struct DictsView: View {
                 }
             }
             Section {
-                if store.dicts.isEmpty {
+                BuiltinMainRow()
+                ForEach(store.addons) { addon in
+                    AddonRow(store: store, addon: addon)
+                }
+            } header: {
+                Text("内置词库")
+            } footer: {
+                Text("白霜是主词库，始终启用。萌娘百科和口语句式是附加词库，打开时下载，不用时可以关掉。")
+            }
+            Section {
+                if store.imported.isEmpty {
                     Text("还没有导入词库。支持 Rime 词库（.dict.yaml）、搜狗细胞词库（.scel）和文本词表（.txt）。")
                         .foregroundStyle(.secondary)
                 } else {
-                    ForEach(store.dicts) { dict in
+                    ForEach(store.imported) { dict in
                         DictRow(store: store, dict: dict) { pendingDelete = dict }
                     }
                 }
                 HStack {
-                    if let summary = store.buildSummary {
-                        if store.isBuilding { ProgressView().controlSize(.small) }
-                        Text(summary).foregroundStyle(.secondary)
-                    }
                     Spacer()
                     Button {
                         pickFile()
@@ -43,9 +49,22 @@ struct DictsView: View {
                     .disabled(store.busy || store.sharedDataDir == nil)
                 }
             } header: {
-                Text("导入的词库")
+                HStack(spacing: 6) {
+                    Text("外部词库")
+                    ExperimentalBadge()
+                }
             } footer: {
-                Text("补充：只加入新词，排在已有常用词之后，不改变已有词的顺序。常用：把词库里的词当作常用词，排序会靠前。改动后输入法会重新编译词库，验证通过才生效，失败时保留上一份。")
+                Text("实验性功能：导入的词条可能影响已有候选的排序，遇到问题可以随时关掉或删除。补充：只加入新词，排在已有常用词之后，不改变已有词的顺序。常用：把词库里的词当作常用词，排序会靠前。")
+            }
+            if let summary = store.buildSummary {
+                Section {
+                    HStack(spacing: 8) {
+                        if store.isBuilding { ProgressView().controlSize(.small) }
+                        Text(summary).foregroundStyle(.secondary)
+                    }
+                } footer: {
+                    Text("改动后输入法会重新编译词库，验证通过才生效，失败时保留上一份。")
+                }
             }
         }
         .formStyle(.grouped)
@@ -76,6 +95,67 @@ struct DictsView: View {
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
         store.previewFile(url)
+    }
+}
+
+private struct ExperimentalBadge: View {
+    var body: some View {
+        Text("实验性")
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(Color(nsColor: .systemOrange))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(Color(nsColor: .systemOrange).opacity(0.14), in: Capsule())
+            .accessibilityLabel("实验性功能")
+    }
+}
+
+private struct BuiltinMainRow: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("白霜词库").font(.body.weight(.medium))
+                Text("主词库 · 随 Suzu 安装").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Label("始终启用", systemImage: "lock.fill")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private struct AddonRow: View {
+    @ObservedObject var store: DictStore
+    let addon: DictStore.Addon
+
+    var body: some View {
+        let dict = store.installed(addon)
+        let loading = store.downloading.contains(addon.id)
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(addon.title).font(.body.weight(.medium))
+                Text(detail(dict, loading: loading)).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            if loading { ProgressView().controlSize(.small) }
+            Toggle("启用", isOn: Binding(get: { loading || (dict?.enabled ?? false) },
+                                         set: { store.setAddonEnabled(addon, $0) }))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .disabled(loading || store.isBuilding)
+                .accessibilityLabel(addon.title)
+        }
+        .padding(.vertical, 2)
+        .help(addon.source)
+    }
+
+    private func detail(_ dict: DictStore.Dict?, loading: Bool) -> String {
+        if loading { return String(localized: "正在下载…") }
+        if let dict { return String(localized: "\(dict.counts.total) 条 · \(addon.license)") }
+        let size = ByteCountFormatter.string(fromByteCount: Int64(addon.size), countStyle: .file)
+        return String(localized: "\(size) · \(addon.license) · 打开时下载")
     }
 }
 
