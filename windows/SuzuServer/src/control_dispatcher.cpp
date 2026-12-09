@@ -333,6 +333,7 @@ void ControlDispatcher::DispatchOnQueue(const std::string& action,
     } else if (out_status == SUZU_OK) {
       out_result_json = "{\"saved\":true}";
     }
+    if (out_status == SUZU_OK && core != nullptr && api->reload_settings) api->reload_settings(core);
     return;
   }
 

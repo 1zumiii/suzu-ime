@@ -113,6 +113,7 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
   LoadSym(mod, "suzu_settings_describe_json", mgmt_api_.settings_describe_json);
   LoadSym(mod, "suzu_settings_read_json", mgmt_api_.settings_read_json);
   LoadSym(mod, "suzu_settings_write_json", mgmt_api_.settings_write_json);
+  LoadSym(mod, "suzu_core_reload_settings", mgmt_api_.reload_settings);
   LoadSym(mod, "suzu_models_catalog_json", mgmt_api_.models_catalog_json);
   LoadSym(mod, "suzu_models_install_staged", mgmt_api_.models_install_staged);
   LoadSym(mod, "suzu_models_activate", mgmt_api_.models_activate);

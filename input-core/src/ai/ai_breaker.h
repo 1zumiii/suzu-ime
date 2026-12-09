@@ -15,6 +15,7 @@
 //         'R'（AI 关着），干净退出写 'C'，计划内退出（升级、SIGTERM）写 'P'。下次启动读到 'A' 就记一次崩溃。
 //         连续 crash_threshold 次就熔断：关掉 AI，之后再崩溃也不再计数，所以不会循环崩溃。
 //         AI 开着连续运行满 stable_ms 才把计数清零。只有手动恢复或换了新构建才解除。
+//         崩溃熔断由设置开关控制（crash_trip，默认关）：关着时只记累计崩溃数，不熔断，已有的崩溃熔断随即解除。
 //
 // 跨进程只保存崩溃相关的状态与累计计数（state_dir/suzu_ai_breaker.txt，原子替换），
 // 而且只在开关、崩溃熔断、恢复、卡死这类少见的时刻写盘。忙和超时只在内存里。
@@ -37,6 +38,7 @@ struct BreakerPolicy {
     int64_t pause_max_ms = 60 * 1000;
     int64_t hang_ms = 10 * 1000;               // 任务这么久没有进展才算疑似卡死
     int64_t stable_ms = 10 * 60 * 1000;
+    bool crash_trip = true;                    // 是否启用崩溃熔断；核心按设置项 suzu_ai/crash_breaker 传入
 };
 
 enum class BreakerTrip : int32_t { None = 0, Crashes = 1, Stalled = 2 };   // 与 SuzuTripReason 取值相同
@@ -87,6 +89,8 @@ public:
     void on_outcome(BreakerOutcome outcome);   // 每次带时限的模型请求返回时
     void on_activate();                        // 输入框获得焦点
     void set_user_enabled(bool enabled);
+    // 设置里切换崩溃熔断。关掉时解除已有的崩溃熔断并清零连续崩溃计数
+    void set_crash_trip(bool on);
     // 手动恢复：清零崩溃计数、解除崩溃熔断与暂停。卡住的任务还没退出时故障闸门保持关闭
     void reset();
 
@@ -124,6 +128,7 @@ private:
 
     mutable std::mutex mu_;
     BreakerStatus st_;
+    bool crash_trip_ = true;
     bool probing_ = false;       // 暂停结束后的下一次结果是试探
     bool started_ = false;
     bool exited_ = false;

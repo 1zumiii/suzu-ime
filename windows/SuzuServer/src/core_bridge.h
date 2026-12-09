@@ -71,6 +71,7 @@ class CoreBridge {
     decltype(&suzu_settings_describe_json) settings_describe_json = nullptr;
     decltype(&suzu_settings_read_json) settings_read_json = nullptr;
     decltype(&suzu_settings_write_json) settings_write_json = nullptr;
+    decltype(&suzu_core_reload_settings) reload_settings = nullptr;
     decltype(&suzu_models_catalog_json) models_catalog_json = nullptr;
     decltype(&suzu_models_install_staged) models_install_staged = nullptr;
     decltype(&suzu_models_activate) models_activate = nullptr;

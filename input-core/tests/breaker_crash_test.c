@@ -4,6 +4,7 @@
  *   2. 熔断后输入法照常创建核心与会话，按键不等待模型。
  *   3. 计划内退出（SIGTERM 里调用 suzu_core_mark_planned_exit）和干净退出都不计为崩溃。
  *   4. 手动恢复后放行模型请求，并通过事件回调通知前端。
+ *   5. 设置里关掉崩溃保护（默认关）时崩溃不计数，已有的熔断在下次启动时解除。
  * 用法：suzu_breaker_crash_test <临时目录>（目录会被清空）。本构建不含推理核心时跳过（返回 77）。 */
 #define _POSIX_C_SOURCE 200809L
 #include <signal.h>
@@ -46,6 +47,13 @@ static SuzuAiStatus status_of(SuzuCore *core) {
   SUZU_STRUCT_INIT(SuzuAiStatus, st);
   if (suzu_core_ai_get_status(core, &st) != SUZU_OK) st.state = -1;
   return st;
+}
+
+static int set_crash_guard(int on) {
+  char *errs = NULL;
+  SuzuStatus st = suzu_settings_write_json(g_dir, on ? "{\"suzu_ai/crash_breaker\":true}" : "{\"suzu_ai/crash_breaker\":false}", &errs);
+  if (errs) suzu_string_free(errs);
+  return st == SUZU_OK ? 0 : 1;
 }
 
 static int fail(const char *what) {
@@ -189,6 +197,7 @@ int main(int argc, char **argv) {
   char cmd[4200];
   snprintf(cmd, sizeof cmd, "rm -rf '%s' && mkdir -p '%s'", g_dir, g_dir);
   if (system(cmd) != 0) return fail("prepare scratch dir");
+  if (set_crash_guard(1)) return fail("enable crash guard");
 
   /* 干净退出、计划内退出：不计 */
   if (check(0, 0, "fresh start")) return 1;
@@ -215,6 +224,17 @@ int main(int argc, char **argv) {
   if (run_child(child_disable_then_kill) != -SIGKILL) return fail("disable then kill");
   if (run_child(child_enable_clean) != 0) return fail("switch persisted");
   if (check(0, 0, "crash with AI off is not counted")) return 1;
+
+  /* 关掉崩溃保护：已有的熔断解除，之后崩溃不计数 */
+  for (int i = 0; i < 3; i++)
+    if (run_child(child_segv) != -SIGSEGV) return fail("segv child did not segfault");
+  if (check(3, 1, "tripped again before turning guard off")) return 1;
+  if (set_crash_guard(0)) return fail("disable crash guard");
+  if (check(0, 0, "guard off clears the trip")) return 1;
+  if (run_child(child_segv) != -SIGSEGV) return fail("segv child did not segfault");
+  if (run_child(child_segv) != -SIGSEGV) return fail("segv child did not segfault");
+  if (run_child(child_segv) != -SIGSEGV) return fail("segv child did not segfault");
+  if (check(0, 0, "crash with guard off is not counted")) return 1;
 
   snprintf(cmd, sizeof cmd, "rm -rf '%s'", g_dir);
   (void)system(cmd);

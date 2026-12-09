@@ -76,6 +76,8 @@ const Field kFields[] = {
      "移动光标至已输入的文字，结合语境提供同音替换候选。", true},
     {"中英混输", "llm_rerank/mixed_ambiguous", Type::Bool, 0, 0, 0, 0, "增强英文识别",
      "增强对易与拼音混淆的英文单词的识别，如 bug、meeting。可能增加输入延迟。", true},
+    {"AI 重排", "suzu_ai/crash_breaker", Type::Bool, 0, 0, 0, 0, "崩溃保护",
+     "AI 重排开启时，输入法连续崩溃 3 次就停用 AI 重排，直到在菜单里手动恢复。", true},
     {"候选显示", "emoji_defer_filter/min_position", Type::Int, 0, 20, 1, 5, "Emoji 推迟位置",
      "将 Emoji 排在指定数量的文字候选之后，设为 0 时不调整位置。", true},
     {"快捷键", "key_binder/drop_cand", Type::Key, 0, 0, 0, 0, "删词",
@@ -453,6 +455,21 @@ std::string describe_json() {
     }
     o += "]";
     return o;
+}
+
+bool read_bool(const std::string & user_data_dir, const char * path, bool def) {
+    Dir d{upath(user_data_dir)};
+    std::error_code ec;
+    if (user_data_dir.empty() || !fs::is_directory(d.root, ec)) return def;
+    const Field * f = find_field(path);
+    SettingVal v = f ? default_val(*f) : SettingVal::from_num(def ? 1 : 0);
+    auto over = read_overrides(d);
+    if (auto it = over.find(path); it != over.end()) v = it->second;
+    else {
+        auto eff = read_effective(d);
+        if (auto it2 = eff.find(path); it2 != eff.end()) v = it2->second;
+    }
+    return !v.is_str && v.num != 0;
 }
 
 SuzuStatus read_json(const std::string & user_data_dir, std::string * out_json) {

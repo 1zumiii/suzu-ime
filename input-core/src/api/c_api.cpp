@@ -39,6 +39,8 @@ using suzu::input::SnapshotData;
 
 namespace {
 
+const char * const kCrashBreakerSetting = "suzu_ai/crash_breaker";   // 崩溃熔断开关，见 settings.cpp
+
 std::string copy_str(const char * s) { return s ? std::string(s) : std::string(); }
 
 // 结构体至少要包含到 member 为止的字段
@@ -179,9 +181,11 @@ extern "C" SuzuStatus suzu_core_create(const SuzuCoreConfig * config, SuzuCore *
 #endif
     suzu::input::EventQueue * events = core->events.get();
     hooks.changed = [events] { events->post(SUZU_EVENT_AI_STATE_CHANGED); };
+    suzu::input::BreakerPolicy policy;
+    policy.crash_trip = suzu::input::settings::read_bool(core->user_data_dir, kCrashBreakerSetting, false);
     core->breaker = std::make_unique<suzu::input::AiBreaker>(
         core->state_dir, std::string(SUZU_CORE_VERSION_STRING) + "-" + SUZU_GIT_COMMIT_STRING, ai_available,
-        suzu::input::BreakerPolicy{}, std::move(hooks));
+        policy, std::move(hooks));
     core->breaker->start();  // 状态目录不可写时熔断只在本进程内有效，不影响创建
 #if defined(SUZU_HAS_AI)
     suzu::input::AiBreaker * breaker = core->breaker.get();
@@ -499,6 +503,8 @@ extern "C" SuzuStatus suzu_settings_write_json(const char * user_data_dir, const
 
 extern "C" SuzuStatus suzu_core_reload_settings(SuzuCore * core) {
     if (!core) return SUZU_E_INVALID_ARGUMENT;
+    if (core->breaker)
+        core->breaker->set_crash_trip(suzu::input::settings::read_bool(core->user_data_dir, kCrashBreakerSetting, false));
 #if defined(SUZU_HAS_AI)
     suzu::logic::RuntimeOverrides::notify_changed();
 #endif

@@ -361,6 +361,54 @@ void test_breaker_crashes() {
     }
 }
 
+// 崩溃熔断关着：崩溃只记累计数，不熔断；运行中关掉开关解除已有熔断
+void test_breaker_crash_trip_off() {
+    g_case = "breaker_crash_trip_off";
+    Harness h(fresh_dir("tripoff"));
+    h.policy.crash_trip = false;
+    for (int i = 0; i < 5; i++) {
+        auto b = h.make();
+        b->start();
+        CHECK(b->status().trip == BreakerTrip::None);
+        CHECK(b->status().allowed);
+        CHECK_EQ(b->status().consecutive_crashes, 0u);
+    }
+    {
+        auto b = h.make();
+        b->start();
+        CHECK_EQ(b->status().total_crashes, 5u);
+    }
+    Harness h2(fresh_dir("tripon"));
+    for (int i = 0; i < 4; i++) {
+        auto b = h2.make();
+        b->start();
+    }
+    auto b = h2.make();
+    b->start();
+    CHECK(b->status().trip == BreakerTrip::Crashes);
+    CHECK(!b->status().allowed);
+    const int before = h2.changed;
+    b->set_crash_trip(false);
+    CHECK(b->status().trip == BreakerTrip::None);
+    CHECK(b->status().allowed);
+    CHECK_EQ(b->status().consecutive_crashes, 0u);
+    CHECK_EQ(h2.applied.back(), true);
+    CHECK_EQ(marker(h2.dir), 'A');
+    CHECK(h2.changed > before);
+    CHECK(slurp(h2.dir / AiBreaker::state_file_name()).find("trip=0") != std::string::npos);
+    b->clean_exit();
+    {
+        // 已有熔断状态文件，开关关着启动：直接解除
+        Harness h3(fresh_dir("tripfile"));
+        for (int i = 0; i < 5; i++) { auto x = h3.make(); x->start(); }
+        h3.policy.crash_trip = false;
+        auto x = h3.make();
+        x->start();
+        CHECK(x->status().trip == BreakerTrip::None);
+        CHECK(x->status().allowed);
+    }
+}
+
 void test_breaker_build_and_switch() {
     g_case = "breaker_build_and_switch";
     Harness h(fresh_dir("build"));
@@ -500,7 +548,7 @@ void test_settings_describe_and_read() {
     CHECK(d.front() == '[' && d.back() == ']');
     size_t n = 0;
     for (size_t p = d.find("\"key\":"); p != std::string::npos; p = d.find("\"key\":", p + 1)) n++;
-    CHECK_EQ(n, (size_t)20);
+    CHECK_EQ(n, (size_t)21);
     CHECK(d.find(R"("key":"llm_rerank/unified/stick")") != std::string::npos);
     CHECK(d.find(R"("key":"emoji_defer_filter/min_position","group":"候选显示","type":"int")") != std::string::npos);
     CHECK(d.find(R"("key":"key_binder/drop_cand","group":"快捷键","type":"key")") != std::string::npos);
@@ -700,6 +748,7 @@ int run_all_tests(const fs::path & root) {
     test_breaker_stall();
     test_breaker_crashes();
     test_breaker_build_and_switch();
+    test_breaker_crash_trip_off();
     test_json();
     test_settings_describe_and_read();
     test_settings_write();

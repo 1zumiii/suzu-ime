@@ -18,6 +18,8 @@ namespace suzu::input::settings {
 
 std::string describe_json();
 SuzuStatus read_json(const std::string & user_data_dir, std::string * out_json);
+// 核心内部读单个开关：覆盖值、编译产物、字段默认值依次取。目录不可用时返回 def
+bool read_bool(const std::string & user_data_dir, const char * path, bool def);
 // changes_json：{"路径": 值}，值为 null 表示删除这一项覆盖（回到默认）。未出现的路径保持原样。
 // 校验失败返回 SUZU_E_VALIDATION，*out_errors 为 {"路径": "原因"}，此时不写任何文件
 SuzuStatus write_json(const std::string & user_data_dir, const std::string & changes_json, std::string * out_errors);

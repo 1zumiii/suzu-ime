@@ -60,6 +60,7 @@ AiBreaker::AiBreaker(std::string state_dir, std::string build_id, bool available
     : state_dir_(std::move(state_dir)), build_id_(std::move(build_id)), available_(available), policy_(policy),
       hooks_(std::move(hooks)) {
     st_.available = available_;
+    crash_trip_ = policy_.crash_trip;
 }
 
 AiBreaker::~AiBreaker() {
@@ -187,10 +188,17 @@ bool AiBreaker::start() {
         st_.consecutive_crashes = 0;
     }
     if (prev == 'A') {
-        st_.consecutive_crashes++;
         st_.total_crashes++;
+        if (crash_trip_) st_.consecutive_crashes++;
     }
-    if (st_.trip == BreakerTrip::None && st_.consecutive_crashes >= policy_.crash_threshold) {
+    if (!crash_trip_) {   // 崩溃熔断关着：只记累计数，已有的熔断解除
+        if (st_.trip == BreakerTrip::Crashes) {
+            st_.trip = BreakerTrip::None;
+            st_.tripped_at_unix_ms = 0;
+        }
+        st_.consecutive_crashes = 0;
+    }
+    if (crash_trip_ && st_.trip == BreakerTrip::None && st_.consecutive_crashes >= policy_.crash_threshold) {
         st_.trip = BreakerTrip::Crashes;
         st_.tripped_at_unix_ms = now();
         st_.total_trips++;
@@ -321,6 +329,23 @@ void AiBreaker::set_user_enabled(bool enabled) {
     sync_allowed_locked(true);
     // 允许与否没变（例如崩溃熔断中关掉开关）时，开关本身也是对外可见的变化
     if (before == last_allowed_) notify_locked();
+}
+
+void AiBreaker::set_crash_trip(bool on) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (crash_trip_ == on) return;
+    crash_trip_ = on;
+    if (on) return;   // 打开只影响之后的启动计数
+    const bool was = st_.trip == BreakerTrip::Crashes;
+    if (was) {
+        st_.trip = BreakerTrip::None;
+        st_.tripped_at_unix_ms = 0;
+    }
+    st_.consecutive_crashes = 0;
+    save_locked();
+    const bool before = last_allowed_;
+    sync_allowed_locked(true);
+    if (was && before == last_allowed_) notify_locked();
 }
 
 void AiBreaker::reset() {
