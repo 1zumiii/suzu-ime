@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "lexicon/lexicon.h"
+#include "model/fused_model.h"
 #include "model/suzu_model.h"
 #include "runtime/clock.h"
 #include "runtime/result_cache.h"
@@ -133,7 +134,26 @@ struct EngineConfig {
     std::string lexicon_user_dir;      // 用户目录：附加词库与用户导入词库在这里；空 = 取 lexicon_dir 的上一级（安卓）
     int gen_beam = 0;                  // 候选生成每层最多展开的节点数；0 = 不生成
     bool share_decode = true;          // score_gen 的打分与生成共用一次解码（false 用于对照测量；不影响加载）
+
+    // 组合推理（Pleroma）：再选一个模型 B，与上面的模型 A 按权重组合打分（见 model/fused_model.h）。
+    // B 的路径为空时与原来的单模型完全相同。weight_a 是 A 的权重（0~1，B 为 1 − weight_a）：
+    // 为 1 时只加载 A、为 0 时只加载 B，都走单模型路径；两者之间时同时加载并按权重融合。
+    // 权重在 (0, 1) 之间变化时即时生效，不重新加载；跨过 0 或 1 时换成另一组模型（已在内存里的实例会复用）
+    std::string model_b_path;
+    std::string vocab_b_path;
+    double weight_a = 1.0;
+    // 两个模型怎么算：0 依次（各用全部线程），1 同时（线程对半分，总线程数不变），2 同时（各用全部线程）。
+    // M1 Pro 实测（ime Pleroma 探针）：1 比 0 的 P50 低约 18%、P99 与 CPU 时间也更低；2 线程超订，延迟高一个数量级
+    int fusion_schedule = 1;
 };
+
+// 实际要加载哪些模型（权重为 0 的不算）
+struct ModelPlan {
+    bool fused = false;
+    std::string model, vocab;          // 单模型，或组合里的 A
+    std::string model_b, vocab_b;      // 组合里的 B
+};
+ModelPlan model_plan(const EngineConfig & cfg);
 
 enum class EngineState { Idle, Loading, Ready, Failed, Disabled };
 const char * state_name(EngineState s);
@@ -241,6 +261,12 @@ public:
     };
     void set_fault_injection(const FaultInjection & f);
 
+    // 组合推理的状态（JSON 对象）：模式、各模型路径与加载结果、权重、调度方式、最近一次失败的原因。
+    // 加载完成、失败或卸载时回调观察者（在工作线程上，锁外），供前端写状态文件
+    std::string fusion_status_json() const;
+    using LoadObserver = std::function<void(const std::string & status_json)>;
+    void set_load_observer(LoadObserver observer);
+
 private:
     struct ScoreJob;
 
@@ -248,7 +274,7 @@ private:
     void request_load_locked();
     void worker_main();
     void do_load(const EngineConfig & cfg);
-    void do_unload(const char * why);
+    void do_unload(const char * why, bool keep_pool);
     void start_lexicon_load_locked(const EngineConfig & cfg, uint64_t gen);
     void run_score(const std::shared_ptr<ScoreJob> & job);
     void run_lattice(const std::shared_ptr<ScoreJob> & job);
@@ -313,7 +339,26 @@ private:
     std::shared_ptr<const Lexicon> lexicon_;   // 候选生成的词典索引；与模型一同加载与卸载
     std::string lexicon_sig_;              // 最近一次开始读词典时各文件的清单、大小与修改时间（见 set_lexicon_dir）
     uint64_t lexicon_gen_ = 0;             // 每发布一份新的词典索引加一；生成结果的缓存键带上它，换词典后旧结果不会被取到
-    std::unique_ptr<SuzuModel> model_;     // 只在工作线程上访问
+    std::shared_ptr<Scorer> model_;        // 只在工作线程上访问：单个模型，或两个模型的组合
+    FusedModel * fused_ = nullptr;          // model_ 是组合时指向它（同样只在工作线程上访问）
+    // 已加载的模型实例（只在工作线程上访问）：换组合时，仍被选中的模型直接复用，不重新读文件
+    struct PoolEntry {
+        std::string key;
+        std::shared_ptr<SuzuModel> model;
+    };
+    std::vector<PoolEntry> pool_;
+    void apply_weights(const ScoreJob & job);   // 工作线程：按任务提交时的权重设置组合
+    void notify_load();
+    // 组合权重：每变一次加一。缓存与任务都带着它，旧权重算出的结果不进缓存
+    uint64_t weights_gen_ = 0;
+    std::string fusion_error_;             // 最近一次加载失败的原因（只含路径与数字）
+    std::string fusion_loaded_;            // 已加载的组合描述（JSON 片段）
+    // 换组合时暂存的词典索引：新组合的词表与它的词表完全相同、词典文件也没变时直接沿用，省掉重读
+    std::shared_ptr<const Lexicon> lex_stash_;
+    std::shared_ptr<const Vocab> lex_stash_vocab_;
+    std::string lex_stash_sig_, lex_stash_dir_, lex_stash_user_dir_;
+    std::mutex load_observer_mu_;
+    std::shared_ptr<const LoadObserver> load_observer_;
 
     std::deque<std::shared_ptr<ScoreJob>> score_queue_;
     bool prepare_pending_ = false;
@@ -331,6 +376,7 @@ private:
     // 超过上限时在下一次请求开始前整体清空。每条约 150 字节，长句每键会新增数千条，上限太小会让长句每键都从头算
     static constexpr size_t kLatticeWordCacheMax = 65536;
     std::unordered_map<std::string, double> lattice_word_cache_;
+    uint64_t lattice_word_wgen_ = 0;
 
     // 词图神经束搜索的完整结果快照缓存（受 mu_ 保护；退格或重输同一编码时秒回）
     struct LatticeSnapshot {

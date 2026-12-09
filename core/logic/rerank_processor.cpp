@@ -29,6 +29,45 @@ std::optional<std::string> g_applied_schema;
 std::optional<std::string> g_applied_selection;
 bool g_applied_selection_set = false;
 std::string g_applied_active;   // 下发时设置程序里选中的模型（模型|词表），切换模型后据此重新下发
+std::string g_applied_pleroma;  // 下发时的组合推理设置（见 read_pleroma），改了模型或权重后据此重新下发
+
+// 组合推理（Pleroma）：设置程序写在用户目录的 suzu_pleroma.yaml，经覆盖层热更新（不用重新部署）。
+// 开启且两个模型与词表都在时，模型 A 取代上面选中的模型，再加上模型 B 与权重；否则与原来完全相同
+struct PleromaCfg {
+    bool on = false;
+    std::string model_a, vocab_a, model_b, vocab_b;
+    double weight_a = 1.0;
+    int schedule = 1;
+    std::string sig;   // 以上各项拼成的签名，变了才重新下发
+};
+
+PleromaCfg read_pleroma(const std::string & ud) {
+    PleromaCfg p;
+    if (ud.empty()) return p;
+    auto & ov = shared().overrides;
+    ov.refresh(ud);   // 距上次检查不足轮询间隔时不碰磁盘
+    const auto snap = ov.snapshot();
+    auto get = [&](const char * k) -> std::string {
+        auto it = snap.values.find(k);
+        return it == snap.values.end() ? std::string() : it->second;
+    };
+    const std::string on = get("pleroma/enabled");
+    if (on != "true" && on != "1") return p;
+    p.model_a = get("pleroma/model_a");
+    p.vocab_a = get("pleroma/vocab_a");
+    p.model_b = get("pleroma/model_b");
+    p.vocab_b = get("pleroma/vocab_b");
+    const std::string w = get("pleroma/weight_a"), s = get("pleroma/schedule");
+    if (!w.empty()) p.weight_a = std::min(1.0, std::max(0.0, std::atof(w.c_str())));
+    if (!s.empty()) p.schedule = std::atoi(s.c_str());
+    p.on = !p.model_a.empty() && !p.vocab_a.empty() && !p.model_b.empty() && !p.vocab_b.empty();
+    if (p.on) {
+        char b[48];
+        std::snprintf(b, sizeof b, "|%.4f|%d", p.weight_a, p.schedule);
+        p.sig = p.model_a + "|" + p.vocab_a + "|" + p.model_b + "|" + p.vocab_b + b;
+    }
+    return p;
+}
 
 // 从设置程序写的 suzu_active_model.json 里取一个字符串字段。文件由 input-core 的
 // json_lite::quote 写出：只转义引号、反斜杠和控制字符，中文原样保留。
@@ -144,6 +183,7 @@ void RerankProcessor::reset_globals() {
     g_applied_selection.reset();
     g_applied_selection_set = false;
     g_applied_active.clear();
+    g_applied_pleroma.clear();
 }
 
 RerankProcessor::RerankProcessor(SessionHost & host, SessionState & st, AiBackend * ai)
@@ -240,6 +280,22 @@ void RerankProcessor::apply_config(const std::optional<std::string> & selection)
     }
     const int idle = sc.get_int("llm_rerank/idle_unload_minutes_student").value_or(0);
     bc.idle_unload_sec = std::max(0, idle) * 60;
+    if (!ai_->is_daemon()) {
+        const PleromaCfg pl = read_pleroma(ud);
+        if (pl.on && file_exists(pl.model_a) && file_exists(pl.vocab_a) && file_exists(pl.model_b) &&
+            file_exists(pl.vocab_b)) {
+            bc.model_path = pl.model_a;
+            bc.vocab_path = pl.vocab_a;
+            bc.model_b_path = pl.model_b;
+            bc.vocab_b_path = pl.vocab_b;
+            bc.weight_a = pl.weight_a;
+            bc.fusion_schedule = pl.schedule;
+        } else {
+            bc.model_b_path = "";   // 不组合：清掉上一次的模型 B
+            bc.vocab_b_path = "";
+            bc.weight_a = 1.0;
+        }
+    }
     ai_->apply_config(bc);
 }
 
@@ -290,12 +346,15 @@ void RerankProcessor::load_llm() {
     const bool schema_changed = !g_applied_schema || *g_applied_schema != host_.schema_id();
     const bool selection_changed = !g_applied_selection_set || g_applied_selection != selection;
     const bool active_changed = active != g_applied_active;   // 设置程序里切换了模型
-    if (schema_changed || selection_changed || active_changed) {
+    const std::string pleroma = ai_->is_daemon() ? std::string() : read_pleroma(host_.user_dir()).sig;
+    const bool pleroma_changed = pleroma != g_applied_pleroma;   // 组合推理换了模型或权重
+    if (schema_changed || selection_changed || active_changed || pleroma_changed) {
         try {
             apply_config(selection);
             g_applied_selection = selection;
             g_applied_selection_set = true;
             g_applied_active = active;
+            g_applied_pleroma = pleroma;
         } catch (const std::exception & e) {
             g_applied_schema.reset();
             diag_line(std::string("apply_config error: ") + e.what());
@@ -633,6 +692,7 @@ KeyResult RerankProcessor::process_key(const KeyInfo & key) {
                            host_.get_option("ai_no_log"));
 
     if (!wired_ || !g_applied_schema || *g_applied_schema != host_.schema_id()) load_llm();
+    else if (ai_ && !ai_->is_daemon() && read_pleroma(host_.user_dir()).sig != g_applied_pleroma) load_llm();   // 组合设置热更新
 
     // 与 AI 开关无关：编辑键让个人词对的“前一个词”作废；选词后立刻退格给刚记的训练语料打“被修改”标记
     if (host_.input().empty() && processor_edit_key(key.repr)) {

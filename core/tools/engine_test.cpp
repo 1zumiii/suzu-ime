@@ -1,6 +1,6 @@
 // 推理核心（runtime/Engine）的端到端测试：真实模型，直接调用 Engine，不经任何宿主。
 // 用法：suzu_engine_test <场景> <suzu.gguf> <suzu.vocab.txt> <临时目录>
-//   场景：student | gen | ctx_miss | idle | race | loading | reinit | toggles | exit_wait | exit_window
+//   场景：student | gen | ctx_miss | idle | race | loading | reinit | toggles | fusion | exit_wait | exit_window
 // 每个场景单独一个进程（exit_* 检查的是带着工作线程退出）。输出 PASS/FAIL 行，全部通过时退出码为 0。
 #include <algorithm>
 #include <chrono>
@@ -29,6 +29,7 @@
 #endif
 
 #include "runtime/engine.h"
+#include "model/vocab.h"
 #include "runtime/log.h"
 
 namespace fs = std::filesystem;
@@ -678,6 +679,189 @@ int run_toggles(Caller & c) {
 
 }  // namespace
 
+
+// ---------------------------------------------------------------- 组合推理（Pleroma）：两个模型按权重组合
+// 第二个模型由环境变量 SUZU_TEST_MODEL_B / SUZU_TEST_VOCAB_B 给出，没有时跳过（退出码 77）。
+// 可选 SUZU_TEST_LEXICON：词典目录，给了就再测组合下的候选生成与整句词图
+int run_fusion(Caller & c, const std::string & model, const std::string & vocab, const fs::path & tmp) {
+    const char * mb = std::getenv("SUZU_TEST_MODEL_B");
+    const char * vb = std::getenv("SUZU_TEST_VOCAB_B");
+    if (!mb || !vb) {
+        std::printf("SKIP: 未设置 SUZU_TEST_MODEL_B / SUZU_TEST_VOCAB_B\n");
+        return 77;
+    }
+    const std::string ctx = "他在公司当";
+    std::vector<std::string> C = {"经理", "经历", "精力", "敬礼"};
+    // 一个只有模型 A 认识的字：组合时含它的候选必须记为无效分
+    {
+        suzu::Vocab va, vbv;
+        std::string err;
+        if (va.load(vocab, &err) && vbv.load(vb, &err)) {
+            for (size_t i = 3; i < va.size(); i++) {
+                const std::string & p = va.piece((suzu::Token)i);
+                if (p.size() == 3 && (unsigned char)p[0] >= 0xE4 && vbv.find(p) < 0) { C.push_back("经" + p); break; }
+            }
+        }
+    }
+    auto scores = [&](double budget = 0) {
+        std::map<std::string, double> m;
+        auto r = c.e.score(ctx, C, budget);
+        if (r.status != ScoreStatus::Ok) return m;
+        for (size_t i = 0; i < r.cands.size(); i++) m[r.cands[i]] = r.scores[i];
+        return m;
+    };
+    auto set = [&](double w, int sched, const std::string & mbp, const std::string & vbp) {
+        c.config([&](suzu::EngineConfig & cfg) {
+            cfg.model_b_path = mbp;
+            cfg.vocab_b_path = vbp;
+            cfg.weight_a = w;
+            cfg.fusion_schedule = sched;
+        });
+    };
+    auto loads = [&] { return status_int(c.status(), "\"loads\":").value_or(-1); };
+    auto close = [&](const std::map<std::string, double> & f, const std::map<std::string, double> & a,
+                     const std::map<std::string, double> & b, double w, double tol, std::string * why) {
+        if (f.size() != a.size() || f.size() != b.size() || f.empty()) { *why = "size"; return false; }
+        for (auto & kv : f) {
+            const double x = a.at(kv.first), y = b.at(kv.first);
+            if (x <= -1e9 || y <= -1e9) continue;   // 单个模型的无效分不参与比较
+            if (std::fabs(kv.second - (w * x + (1 - w) * y)) > tol) {
+                *why = kv.first + " " + std::to_string(kv.second) + " vs " + std::to_string(w * x + (1 - w) * y);
+                return false;
+            }
+        }
+        return true;
+    };
+
+    check("模型 A 加载", wait_ready(c));
+    const auto sa = scores();
+    set(0.0, 1, mb, vb);
+    check("权重 0：只加载模型 B", wait_ready(c) && c.e.fusion_status_json().find("\"mode\":\"single\"") != std::string::npos &&
+                                       c.e.fusion_status_json().find(mb) != std::string::npos, c.e.fusion_status_json());
+    const auto sb = scores();
+    set(0.4, 1, mb, vb);
+    check("组合加载", wait_ready(c) && c.e.fusion_status_json().find("\"mode\":\"fused\"") != std::string::npos,
+          c.e.fusion_status_json());
+    const int threads_fused = self_threads();
+    const auto mem_fused = self_mem_mb();
+    std::string why;
+    auto f04 = scores();
+    check("组合分数 = 0.4·A + 0.6·B", close(f04, sa, sb, 0.4, 2e-3, &why), why);
+    if (C.size() > 4)
+        check("只有一个模型认识的字：组合时记为无效分", f04.count(C.back()) && f04[C.back()] <= -1e9,
+              C.back() + " " + std::to_string(f04[C.back()]));
+    check("状态里有组合权重", c.status().find("\"fusion_weight_a\":0.4000") != std::string::npos);
+
+    const long long l0 = loads();
+    set(0.7, 1, mb, vb);
+    auto f07 = scores();
+    check("只改权重：不重新加载，分数按新权重", loads() == l0 && close(f07, sa, sb, 0.7, 2e-3, &why), why);
+
+    // 打分超时（任务在后台算完进缓存）期间改权重：旧权重的结果不能进缓存
+    c.e.score("这是一段新的上文用来测超时", C, 0.01);
+    set(0.2, 1, mb, vb);
+    sleep_ms(300);
+    {
+        auto r1 = c.e.score("这是一段新的上文用来测超时", C, 0);
+        set(1.0, 1, mb, vb);
+        wait_ready(c);
+        std::map<std::string, double> a2, b2, f2;
+        auto ra = c.e.score("这是一段新的上文用来测超时", C, 0);
+        set(0.0, 1, mb, vb);
+        wait_ready(c);
+        auto rb = c.e.score("这是一段新的上文用来测超时", C, 0);
+        for (size_t i = 0; i < C.size(); i++) {
+            if (r1.status == ScoreStatus::Ok) f2[r1.cands[i]] = r1.scores[i];
+            if (ra.status == ScoreStatus::Ok) a2[ra.cands[i]] = ra.scores[i];
+            if (rb.status == ScoreStatus::Ok) b2[rb.cands[i]] = rb.scores[i];
+        }
+        check("超时期间改了权重：之后拿到的是新权重的结果", r1.status == ScoreStatus::Ok && close(f2, a2, b2, 0.2, 2e-3, &why),
+              why);
+    }
+
+    set(1.0, 1, mb, vb);
+    check("权重 1：回到模型 A", wait_ready(c) && c.e.fusion_status_json().find("\"mode\":\"single\"") != std::string::npos);
+    auto s1 = scores();
+    bool same = s1.size() == sa.size();
+    for (auto & kv : sa) same = same && s1.count(kv.first) && s1[kv.first] == kv.second;
+    check("权重 1 的分数与单独的模型 A 逐位相同", same);
+
+    set(0.4, 0, mb, vb);
+    wait_ready(c);
+    auto fs0 = scores();
+    set(0.4, 1, mb, vb);
+    wait_ready(c);
+    auto fs1 = scores();
+    check("依次与同时算的组合分数相同", fs0 == fs1);
+
+    // 模型 B 读不到：加载失败、说明原因，不崩溃；改回来后恢复
+    set(0.4, 1, (tmp / "no_such_model.gguf").string(), vb);
+    double t0 = now_ms();
+    ScoreStatus st = ScoreStatus::Loading;
+    while (now_ms() - t0 < 10000) {
+        st = c.e.score(ctx, C, 0).status;
+        if (st != ScoreStatus::Loading) break;
+        sleep_ms(20);
+    }
+    check("模型 B 读不到：no_model，状态写明是模型 B", st == ScoreStatus::NoModel &&
+                                                         c.e.fusion_status_json().find("model B") != std::string::npos,
+          c.e.fusion_status_json());
+    set(0.4, 1, mb, vb);
+    // 同一配置失败后 30 秒内不重试，这里配置变了，立即重试
+    check("改回能读的模型 B 后恢复", wait_ready(c) && scores() == fs1);
+
+    // 反复改权重、跨过 0 与 1、换调度：线程与内存不增长
+    for (int i = 0; i < 60; i++) {
+        const double w = (i % 10 == 9) ? 1.0 : (i % 10 == 4) ? 0.0 : 0.2 + 0.05 * (i % 8);
+        set(w, (i / 20) % 2, mb, vb);
+        c.e.score(ctx + std::to_string(i), C, 40);
+    }
+    set(0.4, 1, mb, vb);
+    wait_ready(c);
+    scores();
+    sleep_ms(200);
+    const int threads_after = self_threads();
+    const auto mem_after = self_mem_mb();
+    check("反复切换后线程数不增长", threads_after <= threads_fused, std::to_string(threads_fused) + " → " + std::to_string(threads_after));
+    check("反复切换后内存不明显增长（< 30 MB）", mem_fused && mem_after && *mem_after < *mem_fused + 30,
+          std::to_string(mem_fused.value_or(-1)) + " → " + std::to_string(mem_after.value_or(-1)) + " MB");
+
+    if (const char * lex = std::getenv("SUZU_TEST_LEXICON"); lex && fs::exists(lex)) {
+        fs::create_directories(tmp / "lexuser");
+        c.config([&](suzu::EngineConfig & cfg) {
+            cfg.lexicon_dir = lex;
+            cfg.lexicon_user_dir = (tmp / "lexuser").string();
+            cfg.gen_beam = 20;
+        });
+        wait_ready(c);
+        suzu::GenResult g;
+        double tl = now_ms();
+        do { g = c.e.generate(ctx, "jl", 6, 0); if (g.status == ScoreStatus::NoLexicon) sleep_ms(50); }
+        while (g.status == ScoreStatus::NoLexicon && now_ms() - tl < 30000);
+        check("组合：简拼生成可用", g.status == ScoreStatus::Ok && !g.words.empty(), suzu::score_reason(g.status));
+        bool gen_ok = g.status == ScoreStatus::Ok;
+        if (gen_ok) {
+            auto r = c.e.score(ctx, g.words, 0);
+            for (size_t i = 0; i < g.words.size() && r.status == ScoreStatus::Ok; i++)
+                gen_ok = gen_ok && std::fabs(r.scores[i] - g.scores[i]) < 2e-3;
+            gen_ok = gen_ok && r.status == ScoreStatus::Ok;
+        }
+        check("组合：生成的分数与逐个打分一致（都是加权和）", gen_ok);
+        auto lat = c.e.lattice_decode("今天天气不错", "womenyiqiquchifan", 2, 7, 0);
+        check("组合：整句词图可用", lat.status == ScoreStatus::Ok && !lat.texts.empty(),
+              lat.texts.empty() ? suzu::score_reason(lat.status) : lat.texts[0]);
+        // 换同架构的另一组合（词表不变）：词典索引沿用，不重读
+        const std::string log0 = read_file(tmp / "rime_llm_log.txt");
+        set(0.4, 0, mb, vb);
+        wait_ready(c);
+        sleep_ms(300);
+        const std::string log1 = read_file(tmp / "rime_llm_log.txt");
+        check("换调度（词表不变）：词典索引沿用", log1.size() > log0.size() &&
+                                                    log1.substr(log0.size()).find("lexicon reused") != std::string::npos);
+    }
+    return finish();
+}
+
 int main(int argc, char ** argv) {
     if (argc < 5) {
         std::fprintf(stderr, "用法：%s <student|gen|ctx_miss|idle|race|loading|reinit|toggles|exit_wait|exit_window> <suzu.gguf> <suzu.vocab.txt> <临时目录>\n", argv[0]);
@@ -701,6 +885,7 @@ int main(int argc, char ** argv) {
     if (kase == "race") return run_race(c);
     if (kase == "loading") return run_loading(c, tmp);
     if (kase == "toggles") return run_toggles(c);
+    if (kase == "fusion") return run_fusion(c, model, vocab, tmp);
     if (kase == "exit_wait") {
         // 工作线程空闲等待时退出
         c.config([](suzu::EngineConfig & cfg) { cfg.idle_unload_sec = 600; });

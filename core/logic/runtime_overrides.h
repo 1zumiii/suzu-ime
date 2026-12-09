@@ -1,4 +1,5 @@
-// 运行时设置覆盖层（三端共用）：监听用户目录下的 suzu_settings.yaml（桌面）与 suzu_rank.yaml（Android）。
+// 运行时设置覆盖层（三端共用）：监听用户目录下的 suzu_settings.yaml（桌面）与 suzu_rank.yaml（Android），
+// 以及组合推理的 suzu_pleroma.yaml（只取 pleroma/ 开头的键）。
 // 组件按版本号检查变化，无需重新部署即可热更新排序与输入参数。
 #pragma once
 #include <cstdint>
@@ -57,6 +58,7 @@ private:
     bool has_checked_ = false;
     FileSig sig_settings_;
     FileSig sig_rank_;
+    FileSig sig_pleroma_;
     std::unordered_map<std::string, std::string> values_;
 };
 

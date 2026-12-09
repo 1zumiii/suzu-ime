@@ -136,7 +136,7 @@ bool Lexicon::load(const std::vector<std::string> & dict_files, const Vocab & vo
             TokenSeq toks = vocab.encode(f[0]);
             if (toks.empty() || (int)toks.size() > kLatticeMaxChars) continue;
             bool oov = false;
-            for (Token t : toks) if (t == kUnkToken || t <= kBosToken || t > 0xFFFF) oov = true;
+            for (Token t : toks) if (vocab.is_unknown(t) || t <= kBosToken || t > 0xFFFF) oov = true;
             if (oov) continue;
             auto syl = split(f[1], ' ');
             if (syl.size() != toks.size()) continue;

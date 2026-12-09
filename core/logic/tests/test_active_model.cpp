@@ -3,6 +3,7 @@
 
 #include "fakes.h"
 #include "logic/rerank_processor.h"
+#include "logic/shared.h"
 
 using namespace suzu::logic;
 namespace fs = std::filesystem;
@@ -83,4 +84,81 @@ TCASE("active_model") {
     RerankProcessor::reset_globals();
     run_init(host, ai);
     CHECK_EQ(ai.applied.back().model_path.value_or(""), (models / "b.vocab.txt").string());
+}
+
+// 组合推理（suzu_pleroma.yaml）：开启时模型 A 取代选中的模型并带上模型 B 与权重；只改权重时下一次按键就重新下发；
+// 关闭或文件不全时清掉模型 B，与原来的单模型相同
+TCASE("pleroma_config") {
+    auto root = t::fresh_dir("pleroma_config");
+    const fs::path ud = root / "rime", lib = root / "lib";
+    fs::create_directories(ud);
+    fs::create_directories(lib);
+    for (const char * f : {"a.gguf", "a.vocab.txt", "b.gguf", "b.vocab.txt", "x.gguf", "x.vocab.txt"}) t::spit(lib / f, "x");
+    write_active(ud, lib / "x.gguf", lib / "x.vocab.txt");
+
+    t::FakeHost host;
+    host.ud = ud.string();
+    host.opts["ai_rerank"] = true;
+    RecordingBackend ai;
+    RerankProcessor::reset_globals();
+    shared().overrides.reset();
+
+    auto write_pl = [&](bool on, double w) {
+        char wb[32];
+        std::snprintf(wb, sizeof wb, "%.4f", w);
+        t::spit(ud / "suzu_pleroma.yaml",
+                std::string("patch:\n") + "  \"pleroma/enabled\": " + (on ? "true" : "false") + "\n" +
+                    "  \"pleroma/model_a\": \"" + (lib / "a.gguf").string() + "\"\n" +
+                    "  \"pleroma/vocab_a\": \"" + (lib / "a.vocab.txt").string() + "\"\n" +
+                    "  \"pleroma/model_b\": \"" + (lib / "b.gguf").string() + "\"\n" +
+                    "  \"pleroma/vocab_b\": \"" + (lib / "b.vocab.txt").string() + "\"\n" +
+                    "  \"pleroma/weight_a\": " + wb + "\n  \"pleroma/schedule\": 1\n" +
+                    "  \"llm_rerank/unified/top_gate\": 9\n");   // 不是 pleroma/ 的键不收
+        RuntimeOverrides::notify_changed();
+    };
+
+    SessionState st;
+    RerankProcessor p(host, st, &ai);
+    // 没有组合文件：与原来相同，模型 B 清空
+    p.init();
+    CHECK(ai.applied.size() == 1);
+    CHECK_EQ(ai.applied.back().model_path.value_or(""), (lib / "x.gguf").string());
+    CHECK_EQ(ai.applied.back().model_b_path.value_or("?"), std::string());
+    CHECK(shared().overrides.snapshot().values.count("llm_rerank/unified/top_gate") == 0);
+
+    // 开启：下一次按键就下发组合
+    write_pl(true, 0.55);
+    p.process_key({"a"});
+    CHECK(ai.applied.size() == 2);
+    CHECK_EQ(ai.applied.back().model_path.value_or(""), (lib / "a.gguf").string());
+    CHECK_EQ(ai.applied.back().model_b_path.value_or(""), (lib / "b.gguf").string());
+    CHECK_EQ(ai.applied.back().vocab_b_path.value_or(""), (lib / "b.vocab.txt").string());
+    CHECK_NEAR(ai.applied.back().weight_a.value_or(-1), 0.55, 1e-9);
+    CHECK_EQ(ai.applied.back().fusion_schedule.value_or(-1), 1);
+
+    // 没变：不重复下发
+    p.process_key({"b"});
+    CHECK(ai.applied.size() == 2);
+
+    // 只改权重
+    write_pl(true, 0.2);
+    p.process_key({"c"});
+    CHECK(ai.applied.size() == 3);
+    CHECK_NEAR(ai.applied.back().weight_a.value_or(-1), 0.2, 1e-9);
+
+    // 模型 B 的文件没了：退回选中的单个模型
+    fs::remove(lib / "b.gguf");
+    write_pl(true, 0.3);
+    p.process_key({"d"});
+    CHECK(ai.applied.size() == 4);
+    CHECK_EQ(ai.applied.back().model_path.value_or(""), (lib / "x.gguf").string());
+    CHECK_EQ(ai.applied.back().model_b_path.value_or("?"), std::string());
+
+    // 关闭
+    t::spit(lib / "b.gguf", "x");
+    write_pl(false, 0.3);
+    p.process_key({"e"});
+    CHECK_EQ(ai.applied.back().model_b_path.value_or("?"), std::string());
+    CHECK_EQ(ai.applied.back().model_path.value_or(""), (lib / "x.gguf").string());
+    shared().overrides.reset();
 }

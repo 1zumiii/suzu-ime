@@ -741,6 +741,128 @@ bool SuzuModel::generate(const TokenSeq & ctx, const std::vector<TokenSeq> & wor
     return true;
 }
 
+bool SuzuModel::generate_pair(SuzuModel & a, SuzuModel & b, const TokenSeq & ctx_a, const TokenSeq & ctx_b,
+                              const std::vector<TokenSeq> & words, const std::vector<Token> & to_a,
+                              const std::vector<Token> & to_b, int beam, double wa, double wb, const Run2 & run2,
+                              std::vector<double> * out, DecodeStats * st) {
+    out->assign(words.size(), kNotReached);
+    if (words.empty()) return true;
+    beam = std::min({beam, a.opt_.gen_beam, b.opt_.gen_beam});
+    if (beam < 1) return false;
+    int sa = -1, sb = -1;
+    DecodeStats sta, stb;
+    run2([&] { sa = a.ensure_context(ctx_a, &sta); }, [&] { sb = b.ensure_context(ctx_b, &stb); });
+    if (st) {
+        st->ctx_ms += std::max(sta.ctx_ms, stb.ctx_ms);
+        st->ctx_tokens += std::max(sta.ctx_tokens, stb.ctx_tokens);
+        st->ctx_hit = sta.ctx_hit && stb.ctx_hit;
+        st->ctx_partial = !st->ctx_hit && (sta.ctx_hit || sta.ctx_partial) && (stb.ctx_hit || stb.ctx_partial);
+    }
+    if (sa < 0 || sb < 0) return false;
+    const int len_a = (int)ctx_a.size(), len_b = (int)ctx_b.size();
+    const int max_chars = std::min({a.opt_.candidate_max_chars, a.n_ctx_train_ - len_a, b.opt_.candidate_max_chars,
+                                    b.n_ctx_train_ - len_b});
+    if (max_chars < 1) return false;
+    auto map_tok = [](const std::vector<Token> & m, Token t) {
+        return (t >= 0 && (size_t)t < m.size()) ? m[(size_t)t] : kUnkToken;
+    };
+
+    PrefixTree tree(words, max_chars, true);
+    const auto & nodes = tree.nodes();
+    std::vector<double> la(nodes.size(), kNotReached), lb(nodes.size(), kNotReached), lp(nodes.size(), kNotReached);
+    la[0] = lb[0] = lp[0] = 0;
+
+    auto pick = [&](std::vector<int> cand) {
+        size_t k = std::min(cand.size(), (size_t)beam);
+        std::partial_sort(cand.begin(), cand.begin() + (long)k, cand.end(), [&](int x, int y) { return lp[x] > lp[y]; });
+        cand.resize(k);
+        return cand;
+    };
+    // 给 node 的子节点记分：每个模型用自己的 logits 与词表编号（两个模型各写各的数组，可以同时算）
+    auto children_lp = [&](const SuzuModel & m, const std::vector<Token> & to, const float * lg, int node,
+                           std::vector<double> & l) {
+        float mx; double lse;
+        log_normalizer(lg, m.n_vocab_, &mx, &lse);
+        for (int ch : nodes[(size_t)node].children) l[ch] = l[node] + log_prob(lg, map_tok(to, nodes[ch].token), mx, lse);
+    };
+    {   // 第 1 个字：两个模型上文末位的 logits 都已在缓存里
+        const ContextSlot & slot_a = a.slots_[(size_t)sa];
+        const ContextSlot & slot_b = b.slots_[(size_t)sb];
+        run2([&] { children_lp(a, to_a, slot_a.logits.data(), 0, la); },
+             [&] { children_lp(b, to_b, slot_b.logits.data(), 0, lb); });
+        for (int ch : nodes[0].children) lp[ch] = wa * la[ch] + wb * lb[ch];
+    }
+    struct Pending { int node; int seq_a; int seq_b; };
+    std::vector<Pending> frontier;
+    auto * mem_a = llama_get_memory(a.ctx_);
+    auto * mem_b = llama_get_memory(b.ctx_);
+    bool ok = true;
+    {
+        std::vector<int> cand;
+        for (int ch : nodes[0].children) if (!nodes[ch].children.empty()) cand.push_back(ch);
+        for (int n : pick(cand)) {
+            int s1 = a.acquire_seq(), s2 = b.acquire_seq();
+            if (s1 < 0 || s2 < 0) { ok = false; break; }
+            llama_memory_seq_cp(mem_a, a.slots_[(size_t)sa].seq, s1, -1, -1);
+            llama_memory_seq_cp(mem_b, b.slots_[(size_t)sb].seq, s2, -1, -1);
+            frontier.push_back({n, s1, s2});
+        }
+    }
+
+    auto t0 = std::chrono::steady_clock::now();
+    while (ok && !frontier.empty()) {
+        Batch ba((int)frontier.size()), bb((int)frontier.size());
+        for (auto & p : frontier) {
+            const PrefixNode & nd = nodes[(size_t)p.node];
+            ba.add(map_tok(to_a, nd.token), len_a + nd.depth - 1, p.seq_a, true);
+            bb.add(map_tok(to_b, nd.token), len_b + nd.depth - 1, p.seq_b, true);
+        }
+        bool ok_a = true, ok_b = true;
+        auto step = [&](SuzuModel & m, Batch & batch, const std::vector<Token> & to, std::vector<double> & l, bool & good) {
+            if (m.decode_batch(batch.b) != 0) { good = false; return; }
+            for (size_t k = 0; k < frontier.size(); k++) {
+                const float * lg = llama_get_logits_ith(m.ctx_, (int)k);
+                if (!lg) { good = false; return; }
+                children_lp(m, to, lg, frontier[k].node, l);
+            }
+        };
+        run2([&] { step(a, ba, to_a, la, ok_a); }, [&] { step(b, bb, to_b, lb, ok_b); });
+        if (st) { st->decode_calls++; st->cand_tokens += (int)frontier.size(); }
+        if (!ok_a || !ok_b) { ok = false; break; }
+
+        std::vector<int> cand;
+        std::vector<int> parent_a(nodes.size(), -1), parent_b(nodes.size(), -1);
+        for (const Pending & p : frontier) {
+            for (int ch : nodes[(size_t)p.node].children) {
+                lp[ch] = wa * la[ch] + wb * lb[ch];
+                if (!nodes[ch].children.empty()) { cand.push_back(ch); parent_a[ch] = p.seq_a; parent_b[ch] = p.seq_b; }
+            }
+        }
+        std::vector<Pending> next;
+        for (int n : pick(cand)) {
+            int s1 = a.acquire_seq(), s2 = b.acquire_seq();
+            if (s1 < 0 || s2 < 0) { ok = false; break; }
+            llama_memory_seq_cp(mem_a, parent_a[n], s1, -1, -1);
+            llama_memory_seq_cp(mem_b, parent_b[n], s2, -1, -1);
+            next.push_back({n, s1, s2});
+        }
+        if (!ok) break;
+        for (auto & p : frontier) { a.release_seq(p.seq_a); b.release_seq(p.seq_b); }
+        frontier.swap(next);
+    }
+    if (st) st->cand_ms += ms_since(t0);
+
+    if (!ok) {
+        a.reset();
+        b.reset();
+        return false;
+    }
+    for (size_t i = 1; i < nodes.size(); i++)
+        if (lp[i] > kNotReached)
+            for (int wi : nodes[i].ends_here) (*out)[wi] = lp[i];
+    return true;
+}
+
 bool SuzuModel::score_generate(const TokenSeq & ctx, const std::vector<TokenSeq> & cands, const std::vector<TokenSeq> & words,
                                int beam, std::vector<double> * score_out, std::vector<double> * gen_out, DecodeStats * st) {
     beam = std::min(beam, opt_.gen_beam);

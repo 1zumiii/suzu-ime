@@ -171,15 +171,28 @@ public:
     int n_seq_max() const override { return engine().config().max_candidates + 1; }
 
     void apply_config(const logic::BackendConfig & bc) override {
+        // 组合推理：模型 B 与权重和模型 A 放进同一次 set_config，免得中途按半新半旧的组合加载一次
+        auto fusion = [&](EngineConfig & c) {
+            if (bc.model_b_path) c.model_b_path = *bc.model_b_path;
+            if (bc.vocab_b_path) c.vocab_b_path = *bc.vocab_b_path;
+            if (bc.weight_a) c.weight_a = std::min(1.0, std::max(0.0, *bc.weight_a));
+            if (bc.fusion_schedule) c.fusion_schedule = std::min(2, std::max(0, *bc.fusion_schedule));
+        };
         if (bc.model_path && bc.vocab_path) {
             auto c = engine().config();
             c.model_path = *bc.model_path;
             c.vocab_path = *bc.vocab_path;
+            fusion(c);
             engine().set_config(c);
         } else if (bc.model_path) {
             auto c = engine().config();
             c.model_path = *bc.model_path;
             if (c.vocab_path.empty()) c.vocab_path = guess_vocab(c.model_path);
+            fusion(c);
+            engine().set_config(c);
+        } else if (bc.model_b_path || bc.weight_a) {
+            auto c = engine().config();
+            fusion(c);
             engine().set_config(c);
         }
         if (bc.n_threads) {
@@ -248,6 +261,21 @@ logic::AiBackend & inproc_backend() {
     return b;
 }
 
-void inproc_set_log_dir(const std::string & dir) { suzu::log_set_dir(dir); }
+void inproc_set_log_dir(const std::string & dir) {
+    suzu::log_set_dir(dir);
+    // 组合推理的加载状态写进用户目录，设置程序据此显示“已加载 / 加载失败”（设置程序在另一个进程里）
+    if (dir.empty()) return;
+    const std::string path = dir + "/suzu_pleroma_status.json";
+    engine().set_load_observer([path](const std::string & status) {
+        const std::string tmp = path + ".tmp";
+        if (FILE * f = std::fopen(tmp.c_str(), "wb")) {
+            std::fwrite(status.data(), 1, status.size(), f);
+            std::fputc('\n', f);
+            const bool ok = std::fclose(f) == 0;
+            if (ok) std::rename(tmp.c_str(), path.c_str());
+            else std::remove(tmp.c_str());
+        }
+    });
+}
 
 }  // namespace suzu::input

@@ -184,12 +184,30 @@ std::vector<double> top_k_flat(const std::vector<double> & sc, int k) {
     return out;
 }
 
+// 实际加载的模型组（权重为 0 的模型不在其中）；只改 (0, 1) 之间的权重时不变，组合即时换权重
+std::string plan_key(const EngineConfig & c) {
+    const ModelPlan p = model_plan(c);
+    if (!p.fused) return p.model + '\t' + p.vocab;
+    return p.model + '\t' + p.vocab + '\t' + p.model_b + '\t' + p.vocab_b + '\t' + std::to_string(c.fusion_schedule);
+}
+
 bool load_affecting_changed(const EngineConfig & a, const EngineConfig & b) {
-    return a.model_path != b.model_path || a.vocab_path != b.vocab_path || a.n_threads != b.n_threads ||
+    return plan_key(a) != plan_key(b) || a.n_threads != b.n_threads ||
            a.small_batch_threads != b.small_batch_threads ||
            a.context_chars != b.context_chars || a.max_candidates != b.max_candidates || a.repack != b.repack ||
            a.poll != b.poll || a.identify_model != b.identify_model ||
            a.lexicon_dir.empty() != b.lexicon_dir.empty() || a.gen_beam != b.gen_beam;   // 词典目录换成另一个不在此列：只重读词典
+}
+
+// 状态 JSON 里的字符串（路径）：只转义引号、反斜杠与控制字符
+std::string json_quote(const std::string & s) {
+    std::string o = "\"";
+    for (unsigned char c : s) {
+        if (c == '"' || c == '\\') { o += '\\'; o += (char)c; }
+        else if (c < 0x20) { char b[8]; std::snprintf(b, sizeof b, "\\u%04x", c); o += b; }
+        else o += (char)c;
+    }
+    return o + "\"";
 }
 
 void quiet_llama_log() {
@@ -238,6 +256,24 @@ const char * state_name(EngineState s) {
     return "idle";
 }
 
+ModelPlan model_plan(const EngineConfig & cfg) {
+    ModelPlan p;
+    const bool has_b = !cfg.model_b_path.empty() && !cfg.vocab_b_path.empty();
+    if (has_b && cfg.weight_a <= 0.0) {
+        p.model = cfg.model_b_path;
+        p.vocab = cfg.vocab_b_path;
+        return p;
+    }
+    p.model = cfg.model_path;
+    p.vocab = cfg.vocab_path;
+    if (has_b && cfg.weight_a < 1.0) {
+        p.fused = true;
+        p.model_b = cfg.model_b_path;
+        p.vocab_b = cfg.vocab_b_path;
+    }
+    return p;
+}
+
 struct Engine::ScoreJob {
     TokenSeq ctx;
     std::vector<TokenSeq> cand_tokens;
@@ -268,6 +304,8 @@ struct Engine::ScoreJob {
     int est_decodes = 0;       // 打分：候选解码次数（最长候选的字数减一，前缀树逐层一次）
     int est_tokens = 0;        // 打分：送进模型的候选词元数（前缀树里有子节点的节点数）
     double est_ms = 0;         // 入队时按基线估的候选解码耗时，0 = 没有基线
+    double weight_a = 1.0;     // 组合推理：提交时的权重与它的代次（工作线程按它设置组合，代次过期的结果不进缓存）
+    uint64_t wgen = 0;
 };
 
 namespace {
@@ -292,13 +330,31 @@ void Engine::set_config(const EngineConfig & cfg) {
     std::lock_guard<std::mutex> lk(mu_);
     bool reload = load_affecting_changed(cfg, cfg_);
     bool relex = !reload && (cfg.lexicon_dir != cfg_.lexicon_dir || cfg.lexicon_user_dir != cfg_.lexicon_user_dir);
+    // 组合不变、只改权重：不重新加载，旧权重算出的结果作废（任务按提交时的权重算，代次不符的不进缓存）
+    const bool reweight = !reload && model_plan(cfg).fused && cfg.weight_a != cfg_.weight_a;
+    const std::string old_lex_dir = cfg_.lexicon_dir, old_lex_user_dir = cfg_.lexicon_user_dir;
     cfg_ = cfg;
+    if (reweight) {
+        weights_gen_++;
+        cache_.clear();
+        lattice_snap_cache_.clear();
+        lattice_snap_ctx_.clear();
+        log_event("fusion weight_a=%.3f", cfg_.weight_a);
+    }
     if (relex && worker_running_) {
         lexicon_.reset();            // 旧词典的词不属于新方案：立即撤回，新索引读完后再发布
         relex_requested_ = true;
     }
     if (reload) {
         cfg_gen_++;
+        // 换组合时先暂存词典索引：新组合的词表若与它相同（例如同架构的专家互换），加载后直接沿用
+        if (lexicon_ && vocab_ && enabled_) {
+            lex_stash_ = lexicon_;
+            lex_stash_vocab_ = vocab_;
+            lex_stash_sig_ = lexicon_sig_;
+            lex_stash_dir_ = old_lex_dir;   // 索引对应的是改之前的词典目录
+            lex_stash_user_dir_ = old_lex_user_dir;
+        }
         // 调用方立即看到“未就绪”；真正的释放在工作线程上做
         vocab_.reset();
         cache_.clear();
@@ -401,7 +457,10 @@ void Engine::ensure_worker_locked() {
 void Engine::request_load_locked() {
     if (!enabled_) return;
     if (state_ == EngineState::Ready || state_ == EngineState::Loading) return;
-    if (cfg_.model_path.empty() || cfg_.vocab_path.empty()) return;
+    {
+        const ModelPlan plan = model_plan(cfg_);
+        if (plan.model.empty() || plan.vocab.empty()) return;
+    }
     if (state_ == EngineState::Failed && failed_gen_ == cfg_gen_ && now_ms() - failed_at_ms_ < kRetryFailedLoadMs) return;
     state_ = EngineState::Loading;
     load_requested_ = true;
@@ -468,7 +527,13 @@ std::string Engine::status_fields() const {
              "\"idle_unload_sec\":%d,\"repack\":%s,\"poll\":%d,",
              state_ == EngineState::Ready ? "true" : "false", state_name(state_), enabled_ ? "true" : "false",
              cfg_.n_threads, cfg_.max_candidates, cfg_.idle_unload_sec, cfg_.repack ? "true" : "false", cfg_.poll);
-    return std::string(b) + stats_.json();
+    std::string s = std::string(b);
+    if (model_plan(cfg_).fused) {
+        char f[96];
+        std::snprintf(f, sizeof f, "\"fusion_weight_a\":%.4f,\"fusion_schedule\":%d,", cfg_.weight_a, cfg_.fusion_schedule);
+        s += f;
+    }
+    return s + stats_.json();
 }
 
 static bool sync_ai();
@@ -642,10 +707,12 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_score(const std::string & contex
     // 任何真实的词，生僻字候选会因此排到首位。这类候选记为无效分，由 Lua 排到同组末尾。
     job->oov.assign(job->cand_tokens.size(), 0);
     for (size_t i = 0; i < job->oov.size(); i++)
-        for (Token t : job->cand_tokens[i]) if (t == kUnkToken) { job->oov[i] = 1; break; }
+        for (Token t : job->cand_tokens[i]) if (vocab->is_unknown(t)) { job->oov[i] = 1; break; }
 
     std::lock_guard<std::mutex> lk(mu_);
     if (job->ctx.empty()) { stats_.no_context++; res->status = ScoreStatus::NoContext; return nullptr; }
+    job->weight_a = cfg_.weight_a;
+    job->wgen = weights_gen_;
     job->key = ResultCache::make_key(job->ctx, job->cands);
     if (cache_.get(job->key, &res->scores)) {
         stats_.ok++;
@@ -751,6 +818,8 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_generate(const std::string & con
 
     std::lock_guard<std::mutex> lk(mu_);
     if (job->ctx.empty()) { res->status = ScoreStatus::NoContext; return nullptr; }
+    job->weight_a = cfg_.weight_a;
+    job->wgen = weights_gen_;
     // 缓存的值是词条在这份词典匹配结果里的下标：键里必须带词典的代次，否则换词典后会把旧分数套到新词上
     job->key = ResultCache::make_key(job->ctx, {"\x01gen", input, std::to_string(beam), std::to_string(job->k),
                                                 std::to_string(lex_gen)});
@@ -991,6 +1060,12 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
         if (fault_) { res.status = ScoreStatus::Fault; return res; }        // 构词图期间熔断器可能已关闸
         if (paused_locked()) { res.status = ScoreStatus::Busy; return res; }
         job->submitted = Clock::now();
+        job->weight_a = cfg_.weight_a;
+        job->wgen = weights_gen_;
+        if (job->follow_up) {
+            job->follow_up->weight_a = job->weight_a;
+            job->follow_up->wgen = job->wgen;
+        }
         push_job_locked(job);
         cv_.notify_all();
     }
@@ -1268,8 +1343,10 @@ void Engine::worker_main() {
     while (!stop_) {
         if (unload_requested_) {
             unload_requested_ = false;
+            // 关闭时连同实例池一起释放；只是换配置时留着，下一次加载可以复用仍被选中的模型
+            const bool keep = enabled_;
             lk.unlock();
-            do_unload("config");
+            do_unload(keep ? "config" : "off", keep);
             lk.lock();
             continue;
         }
@@ -1375,7 +1452,7 @@ void Engine::worker_main() {
             double left = due - now_ms();
             if (left <= 0) {
                 lk.unlock();
-                do_unload("idle");
+                do_unload("idle", false);
                 lk.lock();
                 continue;
             }
@@ -1387,7 +1464,10 @@ void Engine::worker_main() {
     // 退出：还在排队的请求一律以失败结束
     fail_queue_locked();
     lk.unlock();
+    fused_ = nullptr;
     model_.reset();
+    pool_.clear();
+    lex_stash_.reset();
     lk.lock();
     worker_exited_ = true;
     exit_cv_.notify_all();
@@ -1401,17 +1481,21 @@ void Engine::do_load(const EngineConfig & cfg) {
         stats_.loads++;
     }
     if (lexicon_thread_.joinable()) lexicon_thread_.join();   // 上一次加载的词典索引线程（它结束时要拿 mu_，此处不持锁）
+    fused_ = nullptr;
     model_.reset();
-    log_event("loading model: %s threads=%d", cfg.model_path.c_str(), cfg.n_threads);
+    const ModelPlan plan = model_plan(cfg);
+    if (plan.fused) log_event("loading fusion: A=%s B=%s weight_a=%.3f schedule=%d threads=%d", plan.model.c_str(),
+                              plan.model_b.c_str(), cfg.weight_a, cfg.fusion_schedule, cfg.n_threads);
+    else log_event("loading model: %s threads=%d", plan.model.c_str(), cfg.n_threads);
     const Clock::time_point t0 = Clock::now();
     ModelOptions mo;
     mo.identify_model = cfg.identify_model;
-    mo.model_path = cfg.model_path;
-    mo.vocab_path = cfg.vocab_path;
     // 线程数不超过核数减一：线程数等于核数时，任何一个线程被别的进程抢占都会让整批解码停下来等它（实测偶发 50~90 ms 的毛刺）
     unsigned hw = std::thread::hardware_concurrency();
     mo.n_threads = cfg.n_threads > 0 ? cfg.n_threads : default_thread_plan().n_threads;
     if (hw > 1 && (unsigned)mo.n_threads > hw - 1) mo.n_threads = (int)hw - 1;
+    // 组合且同时算、线程对半分：两个模型各用一半，总线程数不变
+    if (plan.fused && cfg.fusion_schedule == 1) mo.n_threads = std::max(1, mo.n_threads / 2);
     mo.small_batch_threads = cfg.small_batch_threads > 0 ? std::min(cfg.small_batch_threads, mo.n_threads) : 0;
     mo.max_candidates = cfg.max_candidates;
     mo.gen_beam = cfg.lexicon_dir.empty() ? 0 : std::max(0, cfg.gen_beam);
@@ -1419,8 +1503,63 @@ void Engine::do_load(const EngineConfig & cfg) {
     mo.candidate_max_chars = kCandidateMaxChars;
     mo.repack = cfg.repack;
     mo.poll = cfg.poll;
+
+    // 已在池里、路径与选项都相同的实例直接复用；池里只留这次用到的
+    std::vector<PoolEntry> next_pool;
     std::string err;
-    std::unique_ptr<SuzuModel> m = SuzuModel::load(mo, &err);
+    auto acquire = [&](const std::string & path, const std::string & vocab, const char * which) -> std::shared_ptr<SuzuModel> {
+        ModelOptions o = mo;
+        o.model_path = path;
+        o.vocab_path = vocab;
+        char opts[160];
+        std::snprintf(opts, sizeof opts, "|%d|%d|%d|%d|%d|%d|%d|%d", o.n_threads, o.small_batch_threads, o.max_candidates,
+                      o.gen_beam, o.repack ? 1 : 0, o.poll, o.identify_model ? 1 : 0, o.context_slots);
+        const std::string key = path + '\t' + vocab + opts;
+        for (auto & e : next_pool) if (e.key == key) return e.model;
+        for (auto & e : pool_) {
+            if (e.key == key && e.model) {
+                e.model->reset();
+                next_pool.push_back({key, e.model});
+                return e.model;
+            }
+        }
+        std::string e1;
+        std::unique_ptr<SuzuModel> m = SuzuModel::load(o, &e1);
+        if (!m) {
+            if (err.empty()) err = std::string(which) + ": " + e1;
+            return nullptr;
+        }
+        std::shared_ptr<SuzuModel> sp(std::move(m));
+        next_pool.push_back({key, sp});
+        return sp;
+    };
+    // 先放掉这次不用的实例，再读新的：换专家时内存里不同时留三份
+    {
+        std::vector<PoolEntry> keep;
+        for (auto & e : pool_) {
+            const bool used = e.key.rfind(plan.model + '\t' + plan.vocab + '|', 0) == 0 ||
+                              (plan.fused && e.key.rfind(plan.model_b + '\t' + plan.vocab_b + '|', 0) == 0);
+            if (used) keep.push_back(std::move(e));
+        }
+        pool_.swap(keep);
+    }
+    std::shared_ptr<SuzuModel> ma = acquire(plan.model, plan.vocab, plan.fused ? "model A" : "model");
+    std::shared_ptr<SuzuModel> mb = plan.fused ? acquire(plan.model_b, plan.vocab_b, "model B") : nullptr;
+    std::shared_ptr<Scorer> m;
+    FusedModel * fm = nullptr;
+    if (ma && (!plan.fused || mb)) {
+        if (plan.fused) {
+            std::unique_ptr<FusedModel> f = FusedModel::create(ma, mb, cfg.fusion_schedule != 0, &err);
+            if (f) {
+                f->set_weight_a(cfg.weight_a);
+                fm = f.get();
+                m = std::shared_ptr<Scorer>(std::move(f));
+            }
+        } else {
+            m = ma;
+        }
+    }
+    pool_.swap(next_pool);
     if (m) {
         // 预热：第一次解码要分配计算缓冲区，别让它落在用户的第一次按键上
         TokenSeq warm = {kBosToken, kUnkToken, kUnkToken};
@@ -1431,36 +1570,101 @@ void Engine::do_load(const EngineConfig & cfg) {
     }
     double ms = ms_between(t0, Clock::now());
 
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (gen != cfg_gen_ || !enabled_) {      // 加载期间配置变了或被关闭：作废，按新配置再来
+            log_event("load discarded (config changed)");
+            if (state_ == EngineState::Loading) state_ = EngineState::Idle;
+            if (enabled_) request_load_locked();
+            return;
+        }
+        if (!m) {
+            stats_.load_failures++;
+            state_ = EngineState::Failed;
+            failed_at_ms_ = now_ms();
+            failed_gen_ = gen;
+            fusion_error_ = err;
+            fusion_loaded_.clear();
+            log_event("ERROR: load failed: %s", err.c_str());
+        } else {
+            // 进程退出时先停工作线程、释放模型，再让 ggml 的静态对象析构。atexit 的处理函数按注册的逆序执行，
+            // 所以必须在 ggml 初始化（第一次加载模型）之后注册，否则它会排在 ggml 的析构之后，退出时正在算的解码会崩溃。
+            static std::once_flag exit_hook;
+            if (this == &shared_engine()) std::call_once(exit_hook, [] { std::atexit([] { shared_engine().shutdown(); }); });
+            model_ = std::move(m);
+            fused_ = fm;
+            identity_ = model_->identity();
+            vocab_ = std::make_shared<Vocab>(model_->vocab());
+            loaded_gen_ = gen;
+            state_ = EngineState::Ready;
+            decode_ms_base_ = token_ms_base_ = 0;   // 换了模型或线程数，解码耗时重新取样
+            stats_.last_load_ms = ms;
+            last_use_ms_ = now_ms();
+            fusion_error_.clear();
+            {
+                std::string d = std::string("\"mode\":\"") + (plan.fused ? "fused" : "single") + "\",\"model\":" +
+                                json_quote(plan.model);
+                if (plan.fused) {
+                    char b[96];
+                    std::snprintf(b, sizeof b, ",\"schedule\":%d,\"threads_each\":%d", cfg.fusion_schedule,
+                                  mo.n_threads);
+                    d += ",\"model_b\":" + json_quote(plan.model_b) + b;
+                }
+                fusion_loaded_ = d;
+            }
+            log_event("model ready in %.0f ms (threads=%d small=%d max_candidates=%d%s)", ms, mo.n_threads,
+                      mo.small_batch_threads, cfg.max_candidates, plan.fused ? " fused" : "");
+            if (!cfg.lexicon_dir.empty()) {
+                // 词表没变（例如组合里只换了同架构的专家）、词典文件也没动：沿用暂存的索引
+                const bool reuse = lex_stash_ && lex_stash_vocab_ && lex_stash_vocab_->same_as(*vocab_) &&
+                                   lex_stash_dir_ == cfg.lexicon_dir && lex_stash_user_dir_ == cfg.lexicon_user_dir &&
+                                   lex_stash_sig_ == lexicon_signature(cfg.lexicon_dir, cfg.lexicon_user_dir);
+                if (reuse) {
+                    lexicon_ = lex_stash_;
+                    lexicon_gen_++;
+                    lexicon_sig_ = lex_stash_sig_;
+                    log_event("lexicon reused (%zu words)", lexicon_->size());
+                } else {
+                    start_lexicon_load_locked(cfg, gen);
+                }
+            }
+        }
+        lex_stash_.reset();
+        lex_stash_vocab_.reset();
+    }
+    notify_load();
+}
+
+void Engine::apply_weights(const ScoreJob & job) {
+    if (fused_ && fused_->weight_a() != job.weight_a) fused_->set_weight_a(job.weight_a);
+}
+
+std::string Engine::fusion_status_json() const {
     std::lock_guard<std::mutex> lk(mu_);
-    if (gen != cfg_gen_ || !enabled_) {      // 加载期间配置变了或被关闭：作废，按新配置再来
-        log_event("load discarded (config changed)");
-        if (state_ == EngineState::Loading) state_ = EngineState::Idle;
-        if (enabled_) request_load_locked();
-        return;
+    const ModelPlan plan = model_plan(cfg_);
+    char b[200];
+    std::snprintf(b, sizeof b, "{\"state\":\"%s\",\"enabled\":%s,\"weight_a\":%.4f,\"planned\":\"%s\"",
+                  state_name(state_), enabled_ ? "true" : "false", cfg_.weight_a, plan.fused ? "fused" : "single");
+    std::string s = b;
+    if (state_ == EngineState::Ready && !fusion_loaded_.empty()) s += ",\"loaded\":{" + fusion_loaded_ + "}";
+    if (!fusion_error_.empty()) s += ",\"error\":" + json_quote(fusion_error_);
+    return s + "}";
+}
+
+void Engine::set_load_observer(LoadObserver observer) {
+    std::shared_ptr<const LoadObserver> p;
+    if (observer) p = std::make_shared<const LoadObserver>(std::move(observer));
+    std::lock_guard<std::mutex> lk(load_observer_mu_);
+    load_observer_ = std::move(p);
+}
+
+void Engine::notify_load() {
+    std::shared_ptr<const LoadObserver> p;
+    {
+        std::lock_guard<std::mutex> lk(load_observer_mu_);
+        p = load_observer_;
     }
-    if (!m) {
-        stats_.load_failures++;
-        state_ = EngineState::Failed;
-        failed_at_ms_ = now_ms();
-        failed_gen_ = gen;
-        log_event("ERROR: load failed: %s", err.c_str());
-        return;
-    }
-    // 进程退出时先停工作线程、释放模型，再让 ggml 的静态对象析构。atexit 的处理函数按注册的逆序执行，
-    // 所以必须在 ggml 初始化（第一次加载模型）之后注册，否则它会排在 ggml 的析构之后，退出时正在算的解码会崩溃。
-    static std::once_flag exit_hook;
-    if (this == &shared_engine()) std::call_once(exit_hook, [] { std::atexit([] { shared_engine().shutdown(); }); });
-    model_ = std::move(m);
-    identity_ = model_->identity();
-    vocab_ = std::make_shared<Vocab>(model_->vocab());
-    loaded_gen_ = gen;
-    state_ = EngineState::Ready;
-    decode_ms_base_ = token_ms_base_ = 0;   // 换了模型或线程数，解码耗时重新取样
-    stats_.last_load_ms = ms;
-    last_use_ms_ = now_ms();
-    log_event("model ready in %.0f ms (threads=%d small=%d max_candidates=%d)", ms, model_->options().n_threads,
-              model_->options().small_batch_threads, cfg.max_candidates);
-    if (!cfg.lexicon_dir.empty()) start_lexicon_load_locked(cfg, gen);
+    if (p) (*p)(fusion_status_json());
 }
 
 // 候选生成的词典索引：模型就绪之后在单独的线程里读，打分与预解码不必等它；读不到或加载失败只影响生成。
@@ -1493,13 +1697,26 @@ void Engine::start_lexicon_load_locked(const EngineConfig & cfg, uint64_t gen) {
     });
 }
 
-void Engine::do_unload(const char * why) {
+void Engine::do_unload(const char * why, bool keep_pool) {
     bool had = model_ != nullptr;
+    fused_ = nullptr;
     model_.reset();
+    if (!keep_pool) pool_.clear();
     lattice_word_cache_.clear();
     lattice_word_ctx_.clear();
     lattice_word_lex_gen_ = 0;
+    {
     std::lock_guard<std::mutex> lk(mu_);
+    if (keep_pool && lexicon_ && vocab_) {
+        lex_stash_ = lexicon_;
+        lex_stash_vocab_ = vocab_;
+        lex_stash_sig_ = lexicon_sig_;
+        lex_stash_dir_ = cfg_.lexicon_dir;
+        lex_stash_user_dir_ = cfg_.lexicon_user_dir;
+    } else if (!keep_pool) {
+        lex_stash_.reset();
+        lex_stash_vocab_.reset();
+    }
     vocab_.reset();
     lexicon_.reset();
     cache_.clear();
@@ -1515,6 +1732,8 @@ void Engine::do_unload(const char * why) {
         log_event("model unloaded (%s)", why);
     }
     // 配置变更引起的卸载：之后由下一次请求按新配置加载
+    }
+    if (had) notify_load();
 }
 
 // 排队的任务一律以失败结束。捎带的生成任务不在队列里，要一并唤醒，否则它的等待方要等满时限
@@ -1543,6 +1762,7 @@ void Engine::run_score(const std::shared_ptr<ScoreJob> & job) {
         run_score(gen);
         return;
     }
+    apply_weights(*job);
     DecodeStats st;
     std::vector<double> scores, gscores;
     const Clock::time_point t0 = Clock::now();
@@ -1569,8 +1789,9 @@ void Engine::run_score(const std::shared_ptr<ScoreJob> & job) {
         update(decode_ms_base_, st.cand_ms / st.decode_calls);
         update(token_ms_base_, st.cand_ms / st.cand_tokens);
     }
+    const bool fresh = job->wgen == weights_gen_;   // 算的期间权重没变
     if (pj) {
-        if (ok) cache_.put(pj->key, gscores);
+        if (ok && fresh) cache_.put(pj->key, gscores);
         pj->ok = ok;
         pj->scores = std::move(gscores);
         pj->done = true;
@@ -1604,7 +1825,7 @@ void Engine::run_score(const std::shared_ptr<ScoreJob> & job) {
         }
     }
     if (ok) {
-        cache_.put(job->key, scores);
+        if (fresh) cache_.put(job->key, scores);
         last_prepared_ = job->ctx;          // 打分时上文已在缓存里
         track_prep_locked(job->ctx, kPrepDone, now_ms(), true);
     } else if (model_) {
@@ -1630,11 +1851,13 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
     DecodeStats total_st;
 
     if (model_ && !job->lattice.empty()) {
-        if (job->ctx != lattice_word_ctx_ || job->lex_gen != lattice_word_lex_gen_ ||
+        apply_weights(*job);
+        if (job->ctx != lattice_word_ctx_ || job->lex_gen != lattice_word_lex_gen_ || job->wgen != lattice_word_wgen_ ||
             lattice_word_cache_.size() > kLatticeWordCacheMax) {
             lattice_word_cache_.clear();
             lattice_word_ctx_ = job->ctx;
             lattice_word_lex_gen_ = job->lex_gen;
+            lattice_word_wgen_ = job->wgen;
         }
 
         const size_t N = job->lattice.size() - 1;
@@ -1743,6 +1966,7 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
                     if (fg_job->partner) { fg_job->partner->done = true; fg_job->partner->ok = false; fg_job->partner->done_cv.notify_all(); }
                 } else {
                     run_score(fg_job);
+                    apply_weights(*job);   // 插队任务可能是另一组权重
                 }
                 // 若插队期间收到熔断取消：留给外层 worker_main 统一清缓存并记 aborts，当前词图立即中止
                 if (abort_flag_.load(std::memory_order_relaxed)) {
@@ -1877,7 +2101,7 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
         std::lock_guard<std::mutex> lk(mu_);
         stats_.cand_tokens += (uint64_t)total_st.cand_tokens;
         stats_.decode_calls += (uint64_t)total_st.decode_calls;
-        if (ok) {
+        if (ok && job->wgen == weights_gen_) {
             if (job->ctx != lattice_snap_ctx_ || job->lex_gen != lattice_snap_lex_gen_ ||
                 lattice_snap_cache_.size() >= 64) {
                 lattice_snap_cache_.clear();
@@ -1885,6 +2109,8 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
                 lattice_snap_lex_gen_ = job->lex_gen;
             }
             lattice_snap_cache_[job->lattice_snap_key] = {out_texts, out_scores};
+        }
+        if (ok) {
             job->lattice_texts = std::move(out_texts);
             job->scores = std::move(out_scores);
         } else if (cancelled) {

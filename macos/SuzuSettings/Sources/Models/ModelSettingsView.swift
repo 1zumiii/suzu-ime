@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 
 struct ModelSettingsView: View {
     @ObservedObject var store: ModelStore
+    @StateObject private var pleroma = PleromaStore()
 
     var body: some View {
         Form {
@@ -33,6 +34,7 @@ struct ModelSettingsView: View {
             } footer: {
                 Text("按上文给候选重新排序。下载的模型留在本机，切换时不用重新下载。")
             }
+            PleromaSection(store: pleroma)
             Section {
                 GrammarModelRow(store: store)
             } header: {

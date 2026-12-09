@@ -35,12 +35,30 @@ public:
     // 编号对应的字（越界返回空串）。
     const std::string & piece(Token id) const;
 
+    // 查一个字的编号，没有返回 -1（不回落到 <unk>）
+    Token find(const std::string & piece) const;
+
+    // 候选与词典里要当作“词表外”的编号：<unk>，以及组合词表里只有部分模型认识的字（见 make_union）。
+    // 单个模型的词表只有 <unk> 一项，行为与只比较 kUnkToken 相同
+    bool is_unknown(Token t) const {
+        return t == kUnkToken || ((size_t)t < unknown_.size() && unknown_[(size_t)t]);
+    }
+
+    // 两个模型的组合词表（组合推理用）：a 的编号原样保留，b 独有的字接在后面。
+    // to_a、to_b 把组合编号映射回各自的词表（不认识的字映射为 <unk>，0~2 号特殊符号一一对应）。
+    // 只有一方认识的字记为 is_unknown：离线融合把含这类字的候选记为无效，这里同样处理
+    static Vocab make_union(const Vocab & a, const Vocab & b, std::vector<Token> * to_a, std::vector<Token> * to_b);
+
+    // 字表与“词表外”标记都相同（换模型时据此判断词典索引能否沿用）
+    bool same_as(const Vocab & o) const { return pieces_ == o.pieces_ && unknown_ == o.unknown_; }
+
     // UTF-8 首字节对应的字符长度（非法字节按 1 处理，与旧核心一致）。
     static int utf8_len(unsigned char lead);
 
 private:
     std::unordered_map<std::string, Token> map_;
     std::vector<std::string> pieces_;   // 编号 → 字
+    std::vector<char> unknown_;         // 组合词表：只有部分模型认识的字（单个模型为空）
     size_t size_ = 0;
 };
 

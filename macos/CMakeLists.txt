@@ -77,6 +77,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Models/RangeDownloader.swift
   SuzuSettings/Sources/Models/ModelStore.swift
   SuzuSettings/Sources/Models/ModelSettingsView.swift
+  SuzuSettings/Sources/Models/PleromaView.swift
   SuzuSettings/Sources/Migration/SquirrelMigrator.swift
   SuzuSettings/Sources/Migration/MigrationView.swift
   SuzuSettings/Sources/Setup/SetupGuideView.swift)

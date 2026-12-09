@@ -16,6 +16,7 @@
 #include "util/json_lite.h"
 #include "settings/migration/migration_manager.h"
 #include "settings/models/model_manager.h"
+#include "settings/pleroma.h"
 #include "settings/settings.h"
 #include "lexicon/lexicon_sources.h"
 #include "dicts/user_dicts.h"
@@ -649,6 +650,75 @@ void test_settings_write() {
     CHECK_EQ(settings::write_json((g_root / "no_such_dir").u8string(), "{}", &errors), SUZU_E_NOT_FOUND);
 }
 
+// 组合推理（Pleroma）的模型库与选择：清单解析、按 id 解析路径、校验、写出的补丁格式与读回
+void test_pleroma() {
+    g_case = "pleroma";
+    fs::path ud = fresh_dir("pleroma 用户");
+    std::string out, errors;
+    // 没有模型库：返回空列表与原因，开不了
+    CHECK_EQ(pleroma::library_json(ud.u8string(), &out), SUZU_OK);
+    CHECK(out.find(R"("models":[])") != std::string::npos);
+    CHECK(out.find(R"("error":"library_missing")") != std::string::npos);
+    CHECK_EQ(pleroma::read_json(ud.u8string(), &out), SUZU_OK);
+    CHECK(out.find(R"("enabled":false)") != std::string::npos);
+
+    fs::create_directories(ud / "pleroma");
+    spit(ud / "pleroma" / "a.gguf", "x");
+    spit(ud / "pleroma" / "a.vocab.txt", "x");
+    spit(ud / "pleroma" / "b.gguf", "x");
+    spit(ud / "pleroma" / "shared.vocab.txt", "x");
+    spit(ud / "pleroma" / "library.json", R"({
+  "models": [
+    {"id": "A", "title": "模型甲", "note": "通才", "file": "a.gguf", "vocab": "a.vocab.txt", "extra": {"x": [1, 2]}},
+    {"id": "B", "title": "模型乙", "file": "b.gguf", "vocab": "shared.vocab.txt"},
+    {"id": "C", "title": "缺文件", "file": "c.gguf", "vocab": "shared.vocab.txt"},
+    {"id": "Bad", "file": "../escape.gguf", "vocab": "shared.vocab.txt"}
+  ],
+  "presets": [{"title": "甲乙", "a": "A", "b": "B", "weight_a": 0.55}]
+})");
+    CHECK_EQ(pleroma::library_json(ud.u8string(), &out), SUZU_OK);
+    CHECK(out.find(R"("id":"A","title":"模型甲","note":"通才")") != std::string::npos);
+    CHECK(out.find(R"("id":"C")") != std::string::npos);
+    CHECK(out.find(R"("available":false)") != std::string::npos);
+    CHECK(out.find(R"("id":"Bad")") == std::string::npos);   // 带路径的文件名不收
+    CHECK(out.find(R"("weight_a":0.55)") != std::string::npos);
+    CHECK(out.find("error") == std::string::npos);
+
+    // 写选择：按 id 解析成库目录里的路径
+    CHECK_EQ(pleroma::write_json(ud.u8string(), R"({"enabled": true, "id_a": "A", "id_b": "B", "weight_a": 0.55})", &errors),
+             SUZU_OK);
+    const std::string y = slurp(ud / "suzu_pleroma.yaml");
+    CHECK(y.find("patch:\n") != std::string::npos);
+    CHECK(y.find(R"("pleroma/enabled": true)") != std::string::npos);
+    CHECK(y.find(R"("pleroma/weight_a": 0.5500)") != std::string::npos);
+    CHECK(y.find("\"pleroma/model_a\": \"" + (ud / "pleroma" / "a.gguf").u8string() + "\"") != std::string::npos);
+    CHECK(y.find("\"pleroma/vocab_b\": \"" + (ud / "pleroma" / "shared.vocab.txt").u8string() + "\"") != std::string::npos);
+    CHECK_EQ(pleroma::read_json(ud.u8string(), &out), SUZU_OK);
+    CHECK(out.find(R"("enabled":true,"id_a":"A","id_b":"B","weight_a":0.55)") != std::string::npos);
+
+    // 只改权重，其余保留；校验失败什么都不写
+    CHECK_EQ(pleroma::write_json(ud.u8string(), R"({"weight_a": 0.2})", &errors), SUZU_OK);
+    CHECK(slurp(ud / "suzu_pleroma.yaml").find(R"("pleroma/id_b": "B")") != std::string::npos);
+    const std::string before = slurp(ud / "suzu_pleroma.yaml");
+    CHECK_EQ(pleroma::write_json(ud.u8string(), R"({"weight_a": 1.5, "id_b": "C", "id_a": "nope", "x": 1})", &errors),
+             SUZU_E_VALIDATION);
+    CHECK(errors.find(R"("weight_a")") != std::string::npos);
+    CHECK(errors.find(R"("id_b")") != std::string::npos);
+    CHECK(errors.find(R"("id_a")") != std::string::npos);
+    CHECK(errors.find(R"("x")") != std::string::npos);
+    CHECK_EQ(slurp(ud / "suzu_pleroma.yaml"), before);
+
+    // 输入法写的加载状态一并读回
+    spit(ud / "suzu_pleroma_status.json", R"({"state":"ready","planned":"fused"})" "\n");
+    CHECK_EQ(pleroma::read_json(ud.u8string(), &out), SUZU_OK);
+    CHECK(out.find(R"("status":{"state":"ready","planned":"fused"})") != std::string::npos);
+
+    // 关闭
+    CHECK_EQ(pleroma::write_json(ud.u8string(), R"({"enabled": false})", &errors), SUZU_OK);
+    CHECK_EQ(pleroma::read_json(ud.u8string(), &out), SUZU_OK);
+    CHECK(out.find(R"("enabled":false)") != std::string::npos);
+}
+
 void test_settings_hook() {
     // 旧版接入行嵌套在 patch 里，会让 llm_rerank 等只剩设置页改过的键：写入设置或 migrate 时删掉
     g_case = "settings_hook";
@@ -1213,6 +1283,7 @@ int run_all_tests(const fs::path & root) {
     test_settings_describe_and_read();
     test_settings_write();
     test_settings_hook();
+    test_pleroma();
     test_ctxlink_host();
     test_lexicon_sources();
     test_user_dicts();

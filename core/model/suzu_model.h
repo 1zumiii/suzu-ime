@@ -15,11 +15,13 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <future>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include "model/scorer.h"
 #include "model/vocab.h"
 
 struct llama_model;
@@ -29,98 +31,66 @@ struct ggml_threadpool;
 
 namespace suzu {
 
-struct ModelOptions {
-    bool identify_model = false;
-    std::string model_path;
-    std::string vocab_path;
-    int n_threads = 4;
-    int max_candidates = 16;     // 一次最多打分的候选数
-    int gen_beam = 0;            // 候选生成每层最多展开的节点数（0 = 不生成）；序列池按 2 倍预留
-    int context_slots = 2;       // 缓存几条上文
-    int candidate_max_chars = 12;
-    bool repack = false;         // llama.cpp 的 CPU 权重重排（更快一些，但权重变成私有内存）
-    // 以下用于对照测量，正常使用保持默认
-    bool share_prefix = true;    // false = 每个候选单独解码（旧核心的做法）
-    bool incremental = true;     // false = 上文每次从头解码
-    bool kv_unified = true;      // KV 缓存在各序列间共享存储（序列复制只是打标记，不搬数据）
-    bool persistent_threads = true;   // 常驻线程池；false = llama.cpp 默认，每次解码临时建线程再销毁
-    int poll = 0;                // 常驻线程池做完一批后自旋等待的程度（0~100）。0 = 立即睡眠：省电，实测延迟不变
-    int small_batch_threads = 4;      // 小批量使用的线程数（<= 0 或 >= n_threads 时不切换，始终用 n_threads）
-    int small_batch_max_tokens = 4;   // 单次解码 token 数不超过此阈值时切到 small_batch_threads
-};
-
-// 一次操作的计时与计数（只含数字）
-struct DecodeStats {
-    double ctx_ms = 0;           // 上文解码耗时（命中缓存为 0）
-    double cand_ms = 0;          // 候选解码耗时
-    int ctx_tokens = 0;          // 本次实际解码的上文字数
-    int cand_tokens = 0;         // 本次实际解码的候选字数
-    int decode_calls = 0;
-    bool ctx_hit = false;        // 上文完全命中缓存
-    bool ctx_partial = false;    // 上文部分命中（只解码了新增的字）
-};
-
-struct ModelIdentity {
-    std::string name;
-    int layers = 0;
-    int vocab_size = 0;
-    std::shared_future<std::string> hash;
-};
-
-class SuzuModel {
+class SuzuModel : public Scorer {
 public:
     // 加载模型与词表。失败返回空指针，err 里写原因（只含路径与数字）。
     static std::unique_ptr<SuzuModel> load(const ModelOptions & opt, std::string * err);
-    ~SuzuModel();
+    ~SuzuModel() override;
     SuzuModel(const SuzuModel &) = delete;
     SuzuModel & operator=(const SuzuModel &) = delete;
 
-    const Vocab & vocab() const { return vocab_; }
-    const ModelOptions & options() const { return opt_; }
-    int n_ctx_train() const { return n_ctx_train_; }
-    const ModelIdentity & identity() const { return identity_; }
+    const Vocab & vocab() const override { return vocab_; }
+    const ModelOptions & options() const override { return opt_; }
+    int n_ctx_train() const override { return n_ctx_train_; }
+    const ModelIdentity & identity() const override { return identity_; }
 
     // 按当前批次 token 数选择本次解码的线程数（不超过线程池上限 opt.n_threads）
     static int select_threads(const ModelOptions & opt, int n_tokens);
 
     // 确保这条上文的 KV 与末位 logits 已在缓存里。ctx 须为 Vocab::encode_context 的结果（非空）。
-    bool prepare(const TokenSeq & ctx, DecodeStats * st);
+    bool prepare(const TokenSeq & ctx, DecodeStats * st) override;
 
     // 已缓存（完全命中）的上文
-    bool has_context(const TokenSeq & ctx) const;
+    bool has_context(const TokenSeq & ctx) const override;
 
     // 给候选打分：out[i] 为候选 i 的对数概率和。失败返回 false（缓存会被清空，下次自愈）。
-    bool score(const TokenSeq & ctx, const std::vector<TokenSeq> & cands, std::vector<double> * out, DecodeStats * st);
+    bool score(const TokenSeq & ctx, const std::vector<TokenSeq> & cands, std::vector<double> * out, DecodeStats * st) override;
 
     // 候选生成：在 words 组成的前缀树上逐层解码，每层只展开对数概率最高的 beam 个节点（束搜索，beam 不超过 gen_beam）。
     // 被展开节点的所有子节点都会得到分数，因此两字词等于“只展开前 beam 个首字，其下的词全部打分”。
     // out[i] 为词 i 的对数概率和；没有展开到的词为 kNotReached。失败返回 false（缓存会被清空，下次自愈）。
     static constexpr double kNotReached = -1e30;
     bool generate(const TokenSeq & ctx, const std::vector<TokenSeq> & words, int beam, std::vector<double> * out,
-                  DecodeStats * st);
+                  DecodeStats * st) override;
 
     // 打分与生成共用一次解码（同一键的第一阶段）：两者的前缀合成一棵树，同一个前缀只解码一次。
     // 结果与分别调用 score、generate 相同：生成仍按束宽逐层只展开最好的节点，只因原生打分而解码到的词不算生成结果。
     bool score_generate(const TokenSeq & ctx, const std::vector<TokenSeq> & cands, const std::vector<TokenSeq> & words,
-                        int beam, std::vector<double> * score_out, std::vector<double> * gen_out, DecodeStats * st);
+                        int beam, std::vector<double> * score_out, std::vector<double> * gen_out, DecodeStats * st) override;
 
     // 词图整句：多组“前文 + 词”一起打分。各组前文放进前文池（与上文槽分开，最近用过的若干条），新前文从池里或上文槽里
     // 公共前缀最长的一条复制 KV（共享存储下只是打标记），只解码多出来的字；所有前文的新增字合成一次解码，
     // 所有组的词再按层合成批次。out[g][i] 为组 g 的词 i 的对数概率和，口径与 score 相同（批次组成不同，浮点可能有细微差别）。
     // 要求共享 KV 存储；失败返回 false（缓存会被清空，下次自愈）
-    struct ScoreGroup {
-        const TokenSeq * prefix;
-        const std::vector<TokenSeq> * words;
-    };
-    bool supports_groups() const { return opt_.kv_unified && !pool_seqs_.empty(); }
-    bool score_groups(const std::vector<ScoreGroup> & groups, std::vector<std::vector<double>> * out, DecodeStats * st);
+    using ScoreGroup = suzu::ScoreGroup;
+    bool supports_groups() const override { return opt_.kv_unified && !pool_seqs_.empty(); }
+    bool score_groups(const std::vector<ScoreGroup> & groups, std::vector<std::vector<double>> * out, DecodeStats * st) override;
 
     // 丢弃全部缓存的上文
-    void reset();
+    void reset() override;
 
     // 取消与进展：解码过程中 llama.cpp 每算完一个计算图节点回调一次，回调里给 beats 加一（进展心跳），
     // flag 为 true 时中止本次解码（本次打分或生成以失败返回）。两个指针都可为空，须比本对象活得久
-    void set_abort(const std::atomic<bool> * flag, std::atomic<uint64_t> * beats);
+    void set_abort(const std::atomic<bool> * flag, std::atomic<uint64_t> * beats) override;
+
+    // 组合推理的候选生成：两个模型逐层解码同一棵前缀树，按 wa·lp_a + wb·lp_b 挑选展开的节点，
+    // 等价于在加权和上做 generate 的束搜索。words 是组合词表的编号，树的形状只由它决定；to_a、to_b 映射到各自的词表。
+    // run2 依次或同时执行两个函数（由调用方决定调度）。out[i] 为词 i 的加权和，没展开到的为 kNotReached
+    using Run2 = std::function<void(const std::function<void()> &, const std::function<void()> &)>;
+    static bool generate_pair(SuzuModel & a, SuzuModel & b, const TokenSeq & ctx_a, const TokenSeq & ctx_b,
+                              const std::vector<TokenSeq> & words, const std::vector<Token> & to_a,
+                              const std::vector<Token> & to_b, int beam, double wa, double wb, const Run2 & run2,
+                              std::vector<double> * out, DecodeStats * st);
 
 private:
     SuzuModel() = default;

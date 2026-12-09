@@ -22,6 +22,7 @@
 #include "rime/rime_backend.h"
 #include "settings/migration/migration_manager.h"
 #include "settings/models/model_manager.h"
+#include "settings/pleroma.h"
 #include "settings/settings.h"
 #include "dicts/user_dicts.h"
 #include "rime/snapshot_builder.h"
@@ -492,6 +493,49 @@ extern "C" SuzuStatus suzu_settings_write_json(const char * user_data_dir, const
     try {
         std::string errors;
         SuzuStatus st = suzu::input::settings::write_json(user_data_dir, changes_json, &errors);
+        if (st == SUZU_E_VALIDATION && out_errors_json) *out_errors_json = suzu::input::json::dup(errors);
+#if defined(SUZU_HAS_AI)
+        if (st == SUZU_OK) suzu::logic::RuntimeOverrides::notify_changed();
+#endif
+        return st;
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
+}
+
+extern "C" SuzuStatus suzu_pleroma_library_json(const char * user_data_dir, char ** out_json) {
+    if (out_json) *out_json = nullptr;
+    if (!user_data_dir || !out_json) return SUZU_E_INVALID_ARGUMENT;
+    try {
+        std::string j;
+        SuzuStatus st = suzu::input::pleroma::library_json(user_data_dir, &j);
+        if (st == SUZU_OK) *out_json = suzu::input::json::dup(j);
+        return st;
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
+}
+
+extern "C" SuzuStatus suzu_pleroma_read_json(const char * user_data_dir, char ** out_json) {
+    if (out_json) *out_json = nullptr;
+    if (!user_data_dir || !out_json) return SUZU_E_INVALID_ARGUMENT;
+    try {
+        std::string j;
+        SuzuStatus st = suzu::input::pleroma::read_json(user_data_dir, &j);
+        if (st == SUZU_OK) *out_json = suzu::input::json::dup(j);
+        return st;
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
+}
+
+extern "C" SuzuStatus suzu_pleroma_write_json(const char * user_data_dir, const char * changes_json,
+                                              char ** out_errors_json) {
+    if (out_errors_json) *out_errors_json = nullptr;
+    if (!user_data_dir || !changes_json) return SUZU_E_INVALID_ARGUMENT;
+    try {
+        std::string errors;
+        SuzuStatus st = suzu::input::pleroma::write_json(user_data_dir, changes_json, &errors);
         if (st == SUZU_E_VALIDATION && out_errors_json) *out_errors_json = suzu::input::json::dup(errors);
 #if defined(SUZU_HAS_AI)
         if (st == SUZU_OK) suzu::logic::RuntimeOverrides::notify_changed();

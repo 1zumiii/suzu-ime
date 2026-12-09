@@ -35,6 +35,39 @@ bool Vocab::load(const std::string & path, std::string * err) {
     return true;
 }
 
+Token Vocab::find(const std::string & p) const {
+    auto it = map_.find(p);
+    return it == map_.end() ? -1 : it->second;
+}
+
+Vocab Vocab::make_union(const Vocab & a, const Vocab & b, std::vector<Token> * to_a, std::vector<Token> * to_b) {
+    Vocab u = a;
+    u.unknown_.clear();
+    to_a->clear();
+    to_b->clear();
+    for (size_t i = 0; i < a.pieces_.size(); i++) {
+        to_a->push_back((Token)i);
+        if (i <= (size_t)kBosToken) { to_b->push_back((Token)i); continue; }
+        const Token tb = b.find(a.pieces_[i]);
+        to_b->push_back(tb < 0 ? kUnkToken : tb);
+    }
+    for (size_t j = (size_t)kBosToken + 1; j < b.pieces_.size(); j++) {
+        const std::string & p = b.pieces_[j];
+        if (u.map_.count(p)) continue;   // a 也认识，或 b 里重复的行
+        const Token id = (Token)u.pieces_.size();
+        u.map_.emplace(p, id);
+        u.pieces_.push_back(p);
+        to_a->push_back(kUnkToken);
+        to_b->push_back((Token)j);
+    }
+    u.size_ = u.pieces_.size();
+    u.unknown_.assign(u.size_, 0);
+    for (size_t t = (size_t)kBosToken + 1; t < u.size_; t++)
+        u.unknown_[t] = (*to_a)[t] == kUnkToken || (*to_b)[t] == kUnkToken;
+    u.unknown_[(size_t)kUnkToken] = 1;
+    return u;
+}
+
 const std::string & Vocab::piece(Token id) const {
     static const std::string empty;
     return (id >= 0 && (size_t)id < pieces_.size()) ? pieces_[(size_t)id] : empty;

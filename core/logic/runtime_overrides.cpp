@@ -19,6 +19,7 @@ namespace {
 constexpr int64_t kPollMs = 500;
 constexpr const char * kDesktopFile = "suzu_settings.yaml";
 constexpr const char * kAndroidFile = "suzu_rank.yaml";
+constexpr const char * kPleromaFile = "suzu_pleroma.yaml";   // 组合推理（Pleroma）的模型与权重，设置程序单独写
 
 std::atomic<uint64_t> & notify_seq() {
     static std::atomic<uint64_t> seq{0};
@@ -245,6 +246,7 @@ uint64_t RuntimeOverrides::refresh(const std::string & user_dir, bool force) {
             user_dir_.clear();
             sig_settings_ = {};
             sig_rank_ = {};
+            sig_pleroma_ = {};
             values_.clear();
             version_++;
         }
@@ -266,14 +268,18 @@ uint64_t RuntimeOverrides::refresh(const std::string & user_dir, bool force) {
     const fs::path root = u8_to_path(user_dir);
     const fs::path p_settings = root / kDesktopFile;
     const fs::path p_rank = root / kAndroidFile;
+    const fs::path p_pleroma = root / kPleromaFile;
     const FileSig s_settings = stat_file(p_settings);
     const FileSig s_rank = stat_file(p_rank);
+    const FileSig s_pleroma = stat_file(p_pleroma);
 
     // 显式通知或 force 时即使 mtime/size 没变（同字节长度+粗粒度时间戳）也重读，确保不漏改
-    const bool need_read = force || dir_changed || notified || s_settings != sig_settings_ || s_rank != sig_rank_;
+    const bool need_read = force || dir_changed || notified || s_settings != sig_settings_ || s_rank != sig_rank_ ||
+                           s_pleroma != sig_pleroma_;
     user_dir_ = user_dir;
     sig_settings_ = s_settings;
     sig_rank_ = s_rank;
+    sig_pleroma_ = s_pleroma;
 
     if (!need_read) return version_;
 
@@ -288,6 +294,13 @@ uint64_t RuntimeOverrides::refresh(const std::string & user_dir, bool force) {
         std::string text;
         if (read_file_text(p_settings, text)) {
             for (auto & kv : parse_patch_yaml(text)) merged[kv.first] = std::move(kv.second);
+        }
+    }
+    if (s_pleroma.exists) {
+        std::string text;
+        if (read_file_text(p_pleroma, text)) {
+            for (auto & kv : parse_patch_yaml(text))
+                if (kv.first.rfind("pleroma/", 0) == 0) merged[kv.first] = std::move(kv.second);   // 只认自己的键
         }
     }
 

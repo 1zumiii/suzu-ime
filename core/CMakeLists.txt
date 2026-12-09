@@ -52,7 +52,8 @@ add_library(suzu_model STATIC
   ${SUZU_LLAMA_DIR}/vendor/hash/sha256/sha256.c
   model/vocab.cpp
   model/prefix_tree.cpp
-  model/suzu_model.cpp)
+  model/suzu_model.cpp
+  model/fused_model.cpp)
 
 # ---------------------------------------------------------------- 词典索引（候选生成用；只依赖词表）
 add_library(suzu_lexicon STATIC lexicon/lexicon.cpp lexicon/lexicon_sources.cpp)

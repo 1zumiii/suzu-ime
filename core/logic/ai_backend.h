@@ -62,6 +62,10 @@ struct BackendConfig {
     std::optional<std::string> lexicon_user_dir;         // 进程内：用户目录（附加词库、用户导入词库），与内置词库目录分开传
     std::optional<int> gen_beam;
     int idle_unload_sec = 0;
+    // 组合推理（Pleroma）：第二个模型与权重。model_b_path 为空串表示不组合；与 model_path 一起下发
+    std::optional<std::string> model_b_path, vocab_b_path;
+    std::optional<double> weight_a;          // 模型 A（model_path）的权重，0~1
+    std::optional<int> fusion_schedule;
 };
 
 class AiBackend {

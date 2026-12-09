@@ -361,6 +361,22 @@ SUZU_CORE_API SuzuStatus suzu_settings_write_json(const char *user_data_dir,
  * 业务层组件在下一次按键时立即重读覆盖文件并清缓存，不触发 Rime 重新部署。 */
 SUZU_CORE_API SuzuStatus suzu_core_reload_settings(SuzuCore *core);
 
+/* ------------------------------------------------------------------ 组合推理（Pleroma 预览，不需要核心实例） */
+
+/* 两个模型按权重组合打分。模型库是用户目录下 pleroma/library.json 列出的模型（核心不内置模型名单），
+ * 选择写在用户目录的 suzu_pleroma.yaml，输入法热更新：改模型或权重后不用重新部署。关闭时与单模型完全相同。
+ * 输出 JSON 都由 suzu_string_free 释放。 */
+
+/* 模型库：{"dir", "models": [{id, title, note, file, vocab, model_path, vocab_path, available}],
+ * "presets": [{title, a, b, weight_a}], "error"（可选）} */
+SUZU_CORE_API SuzuStatus suzu_pleroma_library_json(const char *user_data_dir, char **out_json);
+/* 当前选择：{"enabled", "id_a", "id_b", "weight_a", "schedule", "model_a", "model_b", "status"（输入法写的加载状态，可选）} */
+SUZU_CORE_API SuzuStatus suzu_pleroma_read_json(const char *user_data_dir, char **out_json);
+/* 写选择：changes_json 为 {"enabled": bool, "id_a": id, "id_b": id, "weight_a": 0~1, "schedule": 0~2} 的任意子集。
+ * 校验失败返回 SUZU_E_VALIDATION，out_errors_json 为 {"键": "原因"}，不写文件。out_errors_json 可为 NULL。 */
+SUZU_CORE_API SuzuStatus suzu_pleroma_write_json(const char *user_data_dir, const char *changes_json,
+                                                 char **out_errors_json);
+
 /* ------------------------------------------------------------------ 用户导入词库（不需要核心实例） */
 
 /* 外部词库文件（Rime dict.yaml、TXT、搜狗 SCEL）转成内部格式。shared_data_dir 是内置方案目录，
