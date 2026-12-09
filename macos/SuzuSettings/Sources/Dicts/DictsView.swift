@@ -246,10 +246,10 @@ private struct DictImportSheet: View {
                     LabeledContent("词条总数", value: counts.total.formatted())
                     LabeledContent("已确定读音", value: counts.certain.formatted())
                     if counts.low_confidence > 0 {
-                        LabeledContent("待读音确认", value: "\(counts.low_confidence.formatted()) 条")
+                        LabeledContent("待读音确认", value: counts.low_confidence.formatted())
                     }
                     if counts.no_reading > 0 {
-                        LabeledContent("无法补全读音", value: "\(counts.no_reading.formatted()) 条，不导入")
+                        LabeledContent("无法补全读音（不导入）", value: counts.no_reading.formatted())
                     }
                 }
                 if counts.low_confidence > 0 {
