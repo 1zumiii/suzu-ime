@@ -20,6 +20,8 @@ class PipeClient {
   TransportStatus Connect(const std::wstring& pipe_name, uint32_t timeout_ms);
   void Close();
   bool IsConnected() const noexcept;
+  // 对端（服务）是否还在：不收发数据，只问系统管道有没有断。未连接返回 false。
+  bool IsPeerAlive() const noexcept;
 
   TransportStatus SendRaw(const uint8_t* data, size_t size, uint32_t timeout_ms);
   TransportStatus SendFrame(uint16_t message_type,

@@ -36,6 +36,14 @@ class IpcSessionClient {
   // 忘掉上次 Activate 的参数（焦点离开时调用），之后重建会话不再补发。
   void ClearActivation() noexcept { have_activation_ = false; }
 
+  // 按键之外也要恢复会话：服务重启后，英文模式下 TIP 不再发键，会一直不重连，
+  // 镜像的中英文状态与新服务不一致。这里按退避节奏尝试重连（必要时拉起服务）。
+  // 连接还在但服务已退出时先丢掉旧连接。返回 true 表示这次调用建出了新会话
+  // （之后可 TakeRebuilt）；已连接且服务还在、或这次没连上，都返回 false。
+  bool RestoreIfLost();
+  // 会话是重建出来时取走一次：has_snapshot 为真表示补发 Activate 得到了服务端当前状态。
+  bool TakeRebuilt(protocol::SnapshotResponse& out_snap, bool& has_snapshot) noexcept;
+
   bool ProcessKey(int32_t keycode,
                   int32_t modifiers,
                   protocol::SnapshotResponse& out_snap);
@@ -87,6 +95,10 @@ class IpcSessionClient {
   bool have_activation_ = false;
   std::string act_app_id_;
   bool act_secure_ = false;
+  // 最近一次会话重建的结果，TakeRebuilt 取走。
+  bool rebuilt_ = false;
+  bool rebuilt_has_snap_ = false;
+  protocol::SnapshotResponse rebuilt_snap_;
 };
 
 }  // namespace suzu::win::tip

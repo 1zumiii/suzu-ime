@@ -273,6 +273,8 @@ bool IpcSessionClient::EnsureSession(uint64_t now_ms, bool reactivate) {
     return false;
   }
 
+  rebuilt_ = false;
+  rebuilt_has_snap_ = false;
   pipe_.Close();
   session_id_ = 0;
   next_req_id_ = 1;
@@ -358,14 +360,42 @@ bool IpcSessionClient::EnsureSession(uint64_t now_ms, bool reactivate) {
   session_id_ = create_resp.session_id;
   backoff_ms_ = kMinBackoffMs;
   next_retry_ms_ = 0;
+  rebuilt_ = true;
+  rebuilt_has_snap_ = false;
   if (reactivate && have_activation_) {
-    SnapshotResponse ignored;
-    if (!SendActivate(ignored)) {
+    SnapshotResponse snap;
+    if (!SendActivate(snap)) {
       // 补发失败就不用这个会话：密码框标志没送到，不能按普通输入框打字。
+      rebuilt_ = false;
       HandleTransportFailure(NowMs());
       return false;
     }
+    rebuilt_snap_ = std::move(snap);
+    rebuilt_has_snap_ = true;
   }
+  return true;
+}
+
+bool IpcSessionClient::RestoreIfLost() {
+  if (IsConnected()) {
+    if (pipe_.IsPeerAlive()) {
+      return false;
+    }
+    // 服务已退出，句柄却还像连着：不等下一次收发才发现。不加退避，立刻重连或拉起。
+    pipe_.Close();
+    session_id_ = 0;
+    next_req_id_ = 1;
+  }
+  return EnsureSession(NowMs());
+}
+
+bool IpcSessionClient::TakeRebuilt(SnapshotResponse& out_snap,
+                                   bool& has_snapshot) noexcept {
+  if (!rebuilt_) return false;
+  rebuilt_ = false;
+  has_snapshot = rebuilt_has_snap_;
+  if (rebuilt_has_snap_) out_snap = std::move(rebuilt_snap_);
+  rebuilt_has_snap_ = false;
   return true;
 }
 
@@ -379,7 +409,10 @@ bool IpcSessionClient::Activate(const std::string& app_id,
   if (!EnsureSession(NowMs(), /*reactivate=*/false)) {
     return false;
   }
-  return SendActivate(out_snap);
+  const bool ok = SendActivate(out_snap);
+  rebuilt_ = false;  // 调用方自己处理 Activate 的结果
+  rebuilt_has_snap_ = false;
+  return ok;
 }
 
 bool IpcSessionClient::SendActivate(SnapshotResponse& out_snap) {

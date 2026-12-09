@@ -123,6 +123,13 @@ void PipeClient::Close() {
 
 bool PipeClient::IsConnected() const noexcept { return handle_ != nullptr; }
 
+bool PipeClient::IsPeerAlive() const noexcept {
+  if (handle_ == nullptr) return false;
+  DWORD avail = 0;
+  // 对端关闭后返回 FALSE（ERROR_BROKEN_PIPE）；不读取、不改变管道里的数据。
+  return PeekNamedPipe(static_cast<HANDLE>(handle_), nullptr, 0, nullptr, &avail, nullptr) != FALSE;
+}
+
 TransportStatus PipeClient::SendRaw(const uint8_t* data,
                                     size_t size,
                                     uint32_t timeout_ms) {

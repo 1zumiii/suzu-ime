@@ -118,6 +118,9 @@ class TextService final : public ITfTextInputProcessorEx,
                      std::string& out_before,
                      bool& out_secure);
   void PushHostContext(ITfContext* context);
+  // 服务掉线后重新连上（或被重新拉起）时：按服务端当前状态校正中英文镜像，
+  // 重发光标前文，并在需要时放掉已经失效的组合。连接正常时只做一次不收发数据的存活检测。
+  void RestoreServerSession(ITfContext* context, bool may_edit);
   void ResetInputState();
   void UpdateCandidateWindow(const protocol::SnapshotResponse& snap,
                              RECT anchor_rect);

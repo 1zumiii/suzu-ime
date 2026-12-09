@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <thread>
 
@@ -183,6 +184,7 @@ struct FakeServer {
   std::wstring pipe;
   std::atomic<int> key_mode{static_cast<int>(FakeKeyMode::kSnapshot)};
   std::atomic<int> connections{0};
+  std::atomic<bool> activate_ascii{false};   // 新会话 Activate 回报的中英文状态
   suzu::win::transport::PipeServer server{4};
   std::thread thread;
 
@@ -220,6 +222,15 @@ struct FakeServer {
       } else if (type == MessageType::kCreateSessionRequest) {
         EncodeCreateSessionResponse(CreateSessionResponse{7}, out);
         conn.SendFrame(static_cast<uint16_t>(MessageType::kCreateSessionResponse), f.header.request_id, out, 1000);
+      } else if (type == MessageType::kActivateSessionRequest) {
+        ActivateSessionRequest req;
+        DecodeActivateSessionRequest(f.payload, req);
+        SnapshotResponse s;
+        s.session_id = req.session_id;
+        s.focus_gen = req.focus_gen;
+        s.ascii_mode = activate_ascii.load();
+        EncodeSnapshotResponse(s, out);
+        conn.SendFrame(static_cast<uint16_t>(MessageType::kSnapshotResponse), f.header.request_id, out, 1000);
       } else if (type == MessageType::kProcessKeyRequest) {
         ProcessKeyRequest req;
         DecodeProcessKeyRequest(f.payload, req);
@@ -284,6 +295,57 @@ void TestClientKeyTimeoutIsShort() {
   EXPECT(!client.IsConnected());   // the stream is dropped, the key never replays
 }
 
+// 服务掉线后无需按键就能重连；会话重建时取到服务端当前的中英文状态（issue ime-150）。
+void TestClientRestoreWithoutKey() {
+  const std::wstring pipe =
+      L"\\\\.\\pipe\\Suzu.TipUnitTest." + std::to_wstring(GetCurrentProcessId()) + L".restore";
+  FakeServer fake(pipe);
+  IpcSessionClient client(pipe);
+  suzu::win::protocol::SnapshotResponse snap;
+  bool has = false;
+
+  EXPECT(client.Activate("notepad.exe", false, snap));
+  EXPECT(!snap.ascii_mode);
+  EXPECT(!client.TakeRebuilt(snap, has));  // Activate 自己的结果不算重建
+
+  // 连接被丢掉（按键超时），随后新会话回报英文模式。
+  fake.key_mode = static_cast<int>(FakeKeyMode::kStall);
+  EXPECT(!client.ProcessKey('a', 0, snap));
+  EXPECT(!client.IsConnected());
+  fake.activate_ascii = true;
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));  // 过退避
+
+  EXPECT(client.RestoreIfLost());
+  EXPECT(client.IsConnected());
+  has = false;
+  EXPECT(client.TakeRebuilt(snap, has));
+  EXPECT(has && snap.ascii_mode && !snap.composing);
+  EXPECT(!client.TakeRebuilt(snap, has));  // 只取一次
+  EXPECT(fake.connections.load() == 2);
+}
+
+// 服务退出后，空闲的连接仍“像连着”：存活检测要能发现，并连上重新起来的服务。
+void TestClientDetectsDeadServerWithoutKey() {
+  const std::wstring pipe =
+      L"\\\\.\\pipe\\Suzu.TipUnitTest." + std::to_wstring(GetCurrentProcessId()) + L".dead";
+  auto fake = std::make_unique<FakeServer>(pipe);
+  IpcSessionClient client(pipe);
+  suzu::win::protocol::SnapshotResponse snap;
+  bool has = false;
+
+  EXPECT(client.Activate("notepad.exe", false, snap));
+  EXPECT(client.IsConnected());
+  EXPECT(!client.RestoreIfLost());  // 服务在：什么也不做
+
+  fake.reset();                     // 服务退出
+  fake = std::make_unique<FakeServer>(pipe);
+  fake->activate_ascii = true;
+  EXPECT(client.RestoreIfLost());   // 无需按键就发现并重连
+  EXPECT(client.IsConnected());
+  EXPECT(client.TakeRebuilt(snap, has) && has && snap.ascii_mode);
+  EXPECT(fake->connections.load() == 1);
+}
+
 void TestClientBackoffAndFocusGeneration() {
   IpcSessionClient client(L"\\\\.\\pipe\\Suzu.NonExistent.TipUnitTest.9999");
   EXPECT(!client.IsConnected());
@@ -309,6 +371,8 @@ int main() {
   TestKeyFlowCompositionTerminated();
   TestLayoutTranslationFallback();
   TestClientBackoffAndFocusGeneration();
+  TestClientRestoreWithoutKey();
+  TestClientDetectsDeadServerWithoutKey();
   TestClientServerErrorKeepsConnection();
   TestClientKeyTimeoutIsShort();
 

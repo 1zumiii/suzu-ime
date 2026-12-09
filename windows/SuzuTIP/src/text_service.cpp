@@ -525,6 +525,11 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* context,
       return S_OK;
     }
     const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, false);
+    // 英文模式下按键不会发给服务，服务掉线后没人重连；在这里按退避节奏恢复，
+    // 并在判断前把中英文镜像校正到服务端当前状态。
+    if (!KeyFlow::IsModifierKey(ks.vk)) {
+      RestoreServerSession(context, /*may_edit=*/false);
+    }
     const TranslatedKey tk =
         TranslateVirtualKeyWithLayout(ks, ScanCodeOf(lparam), nullptr);
     *eaten = key_flow_.TestKeyDown(ks, tk) ? TRUE : FALSE;
@@ -549,6 +554,9 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* context,
       return S_OK;
     }
     const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, false);
+    if (!KeyFlow::IsModifierKey(ks.vk)) {
+      RestoreServerSession(context, /*may_edit=*/true);
+    }
     const TranslatedKey tk =
         TranslateVirtualKeyWithLayout(ks, ScanCodeOf(lparam), nullptr);
     // Same policy as the test; also covers OnKeyDown without a prior test.
@@ -631,6 +639,8 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext* context,
     if (!key_flow_.TakeShiftTap(ks)) {
       return S_OK;
     }
+    // 服务刚重启时先校正镜像，下面的“模式是否变了”才按真实状态比较。
+    RestoreServerSession(context, /*may_edit=*/true);
     const int32_t keysym = ks.vk == VK_RSHIFT ? 0xFFE2 : 0xFFE1;
     protocol::SnapshotResponse press;
     if (!ipc_client_.ProcessKey(keysym, 0, press)) {
@@ -1002,6 +1012,27 @@ void TextService::PushHostContext(ITfContext* context) {
   // Push host context OUTSIDE the TSF edit lock.
   ipc_client_.SetHostContext(secure ? 0 : kContextSourceTsf, secure,
                              secure ? std::string() : before);
+}
+
+void TextService::RestoreServerSession(ITfContext* context, bool may_edit) {
+  if (!ipc_client_.RestoreIfLost()) {
+    return;
+  }
+  protocol::SnapshotResponse snap;
+  bool has_snap = false;
+  if (!ipc_client_.TakeRebuilt(snap, has_snap)) {
+    return;
+  }
+  if (has_snap) {
+    key_flow_.OnSnapshot(snap.composing, snap.ascii_mode);
+    // 新会话没有输入串：我们仍显示的旧组合已经对不上了。
+    if (may_edit && !snap.composing && composition_ != nullptr) {
+      ApplySnapshot(context, protocol::SnapshotResponse{});
+    }
+  }
+  if (!focus_secure_) {
+    PushHostContext(context);
+  }
 }
 
 void TextService::AdviseLayoutSink(ITfContext* context) {
