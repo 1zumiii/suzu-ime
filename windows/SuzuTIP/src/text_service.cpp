@@ -494,6 +494,8 @@ KeyStateInput TextService::BuildKeyStateForEvent(WPARAM wparam,
   in.shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
   in.ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
   in.alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+  in.win = (GetKeyState(VK_LWIN) & 0x8000) != 0 ||
+           (GetKeyState(VK_RWIN) & 0x8000) != 0;
   in.caps_lock = (GetKeyState(VK_CAPITAL) & 0x0001) != 0;
   in.key_up = key_up;
   return in;
@@ -502,7 +504,7 @@ KeyStateInput TextService::BuildKeyStateForEvent(WPARAM wparam,
 void TextService::ResetInputState() {
   CancelSwap();
   candidate_window_.Hide();
-  key_flow_.Reset();
+  key_flow_.Reset((GetKeyState(VK_SHIFT) & 0x8000) != 0);
 }
 
 STDMETHODIMP TextService::OnSetFocus(BOOL foreground) {
@@ -538,6 +540,11 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* context,
       return S_OK;
     }
     const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, false);
+#ifdef SUZU_TIP_DIAG
+    if (ks.vk == VK_SHIFT || ks.vk == VK_LSHIFT || ks.vk == VK_RSHIFT) {
+      SUZU_DIAG("shift down cb=%s", "test");
+    }
+#endif
     // 光标换词候选显示着：数字键选词；别的键让候选消失，键本身照常处理。
     if (swap_state_ == SwapState::kShown && !KeyFlow::IsModifierKey(ks.vk)) {
       const int d = SwapDigitIndex(ks);
@@ -576,6 +583,11 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* context,
       return S_OK;
     }
     const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, false);
+#ifdef SUZU_TIP_DIAG
+    if (ks.vk == VK_SHIFT || ks.vk == VK_LSHIFT || ks.vk == VK_RSHIFT) {
+      SUZU_DIAG("shift down cb=%s", "real");
+    }
+#endif
     if (swap_state_ == SwapState::kShown && !KeyFlow::IsModifierKey(ks.vk)) {
       const int d = SwapDigitIndex(ks);
       if (d >= 0 && static_cast<size_t>(d) < swap_options_.size()) {
@@ -654,15 +666,21 @@ STDMETHODIMP TextService::OnTestKeyUp(ITfContext* context,
   if (eaten == nullptr) return E_POINTER;
   *eaten = FALSE;
   try {
-    if (!host_caps_.can_connect_desktop_pipe || IsKeyboardDisabled(context)) {
-      return S_OK;
-    }
-    // 密码框：按键一律交给应用，不经过 IPC，不依赖服务端记住 secure_input。
-    if (IsSecureFocus(context)) {
-      return S_OK;
-    }
-    const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, true);
-    *eaten = key_flow_.TestKeyUp(ks) ? TRUE : FALSE;
+    *eaten = HandleKeyUp(context, wparam, lparam, /*is_test=*/true) ? TRUE : FALSE;
+    return S_OK;
+  } catch (...) {
+    return E_FAIL;
+  }
+}
+
+STDMETHODIMP TextService::OnKeyUp(ITfContext* context,
+                                  WPARAM wparam,
+                                  LPARAM lparam,
+                                  BOOL* eaten) {
+  if (eaten == nullptr) return E_POINTER;
+  *eaten = FALSE;
+  try {
+    *eaten = HandleKeyUp(context, wparam, lparam, /*is_test=*/false) ? TRUE : FALSE;
     return S_OK;
   } catch (...) {
     return E_FAIL;
@@ -671,68 +689,86 @@ STDMETHODIMP TextService::OnTestKeyUp(ITfContext* context,
 
 // A lone Shift tap (press and release with nothing in between) is sent to
 // Rime as press + release so its ascii_composer can switch input mode.
-STDMETHODIMP TextService::OnKeyUp(ITfContext* context,
-                                  WPARAM wparam,
-                                  LPARAM lparam,
-                                  BOOL* eaten) {
-  if (eaten == nullptr) return E_POINTER;
-  *eaten = FALSE;
-  try {
-    if (!host_caps_.can_connect_desktop_pipe || IsKeyboardDisabled(context)) {
-      return S_OK;
-    }
-    // 密码框：按键一律交给应用，不经过 IPC，不依赖服务端记住 secure_input。
-    if (IsSecureFocus(context)) {
-      return S_OK;
-    }
-    const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, true);
-    if (!key_flow_.TakeShiftTap(ks)) {
-      return S_OK;
-    }
-    // 服务刚重启时先校正镜像，下面的“模式是否变了”才按真实状态比较。
-    RestoreServerSession(context, /*may_edit=*/true);
-    const int32_t keysym = ks.vk == VK_RSHIFT ? 0xFFE2 : 0xFFE1;
-    protocol::SnapshotResponse press;
-    if (!ipc_client_.ProcessKey(keysym, 0, press)) {
-      return S_OK;
-    }
-    protocol::SnapshotResponse release;
-    if (!ipc_client_.ProcessKey(keysym, kRimeShiftMask | kRimeReleaseMask,
-                                release)) {
-      return S_OK;
-    }
-    const bool prev_ascii = key_flow_.ascii_mode();
-    key_flow_.OnSnapshot(release.composing, release.ascii_mode);
-    if (release.handled || !release.commit_text.empty() ||
-        composition_ != nullptr) {
-      ApplySnapshot(context, release);
-    }
-    if (!release.composing && release.ascii_mode != prev_ascii &&
-        host_caps_.can_show_floating_window && !focus_secure_) {
-      RECT anchor{};
-      bool has_anchor = false;
-      if (QueryCaretAnchor(context, anchor)) {
-        last_valid_anchor_rect_ = anchor;
-        has_valid_anchor_ = true;
-        has_anchor = true;
-      } else if (FallbackCaretRect(anchor)) {
-        last_valid_anchor_rect_ = anchor;
-        has_valid_anchor_ = true;
-        has_anchor = true;
-      } else if (has_valid_anchor_) {
-        anchor = last_valid_anchor_rect_;
-        has_anchor = true;
-      }
-      candidate_window_.ShowModeToast(release.ascii_mode, anchor, has_anchor);
-    }
-    *eaten = release.handled ? TRUE : FALSE;
-    if (!release.commit_text.empty()) {
-      PushHostContext(context);
-    }
-    return S_OK;
-  } catch (...) {
-    return E_FAIL;
+//
+// 切换在 OnTestKeyUp 与 OnKeyUp 中先到的那个里做。普通程序里 TSF 先调
+// OnTestKeyUp，声明吞掉后再调 OnKeyUp；控制台（conhost、Windows Terminal 用
+// TF_TMAE_CONSOLE 激活 TSF）里 OnTestKeyUp 声明吞掉后不保证再调 OnKeyUp，只在
+// OnKeyUp 里切换就会一直不生效。小狼毫（WeaselTSF/KeyEventSink.cpp）同样在两个
+// 回调里先到先处理，并用 _fTestKeyUpPending 让后到的那个只报告结果。
+bool TextService::HandleKeyUp(ITfContext* context, WPARAM wparam,
+                              LPARAM lparam, bool is_test) {
+  if (!host_caps_.can_connect_desktop_pipe || IsKeyboardDisabled(context)) {
+    return false;
   }
+  // 密码框：按键一律交给应用，不经过 IPC，不依赖服务端记住 secure_input。
+  if (IsSecureFocus(context)) {
+    return false;
+  }
+  const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, true);
+  const KeyFlow::ShiftUp action = key_flow_.OnKeyUp(
+      ks, static_cast<uint32_t>(GetMessageTime()), GetTickCount64());
+#ifdef SUZU_TIP_DIAG
+  if (action != KeyFlow::ShiftUp::kPass) {
+    SUZU_DIAG("shift up cb=%s action=%d eaten_before=%d", is_test ? "test" : "real",
+              static_cast<int>(action), key_flow_.shift_up_eaten() ? 1 : 0);
+  }
+#else
+  (void)is_test;
+#endif
+  switch (action) {
+    case KeyFlow::ShiftUp::kPass:
+      return false;
+    case KeyFlow::ShiftUp::kDone:
+      return key_flow_.shift_up_eaten();
+    case KeyFlow::ShiftUp::kToggle:
+      break;
+  }
+  const bool eaten = SendShiftTap(context, ks);
+  key_flow_.SetShiftUpEaten(eaten);
+  return eaten;
+}
+
+bool TextService::SendShiftTap(ITfContext* context, const KeyStateInput& ks) {
+  // 服务刚重启时先校正镜像，下面的“模式是否变了”才按真实状态比较。
+  RestoreServerSession(context, /*may_edit=*/true);
+  const int32_t keysym = ks.vk == VK_RSHIFT ? 0xFFE2 : 0xFFE1;
+  protocol::SnapshotResponse press;
+  if (!ipc_client_.ProcessKey(keysym, 0, press)) {
+    return false;
+  }
+  protocol::SnapshotResponse release;
+  if (!ipc_client_.ProcessKey(keysym, kRimeShiftMask | kRimeReleaseMask,
+                              release)) {
+    return false;
+  }
+  const bool prev_ascii = key_flow_.ascii_mode();
+  key_flow_.OnSnapshot(release.composing, release.ascii_mode);
+  if (release.handled || !release.commit_text.empty() ||
+      composition_ != nullptr) {
+    ApplySnapshot(context, release);
+  }
+  if (!release.composing && release.ascii_mode != prev_ascii &&
+      host_caps_.can_show_floating_window && !focus_secure_) {
+    RECT anchor{};
+    bool has_anchor = false;
+    if (QueryCaretAnchor(context, anchor)) {
+      last_valid_anchor_rect_ = anchor;
+      has_valid_anchor_ = true;
+      has_anchor = true;
+    } else if (FallbackCaretRect(anchor)) {
+      last_valid_anchor_rect_ = anchor;
+      has_valid_anchor_ = true;
+      has_anchor = true;
+    } else if (has_valid_anchor_) {
+      anchor = last_valid_anchor_rect_;
+      has_anchor = true;
+    }
+    candidate_window_.ShowModeToast(release.ascii_mode, anchor, has_anchor);
+  }
+  if (!release.commit_text.empty()) {
+    PushHostContext(context);
+  }
+  return release.handled;
 }
 
 STDMETHODIMP TextService::OnPreservedKey(ITfContext* /*context*/,

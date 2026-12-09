@@ -47,18 +47,28 @@ bool KeyFlow::IsPrintableKeysym(int32_t keycode) noexcept {
 
 bool KeyFlow::TestKeyDown(const KeyStateInput& ks,
                           const TranslatedKey& tk) noexcept {
-  if (IsModifierKey(ks.vk)) {
-    // A lone Shift tap toggles ascii mode on release; any other modifier
-    // cancels it. The key itself always reaches the application.
-    if (IsShiftKey(ks.vk) && !ks.ctrl && !ks.alt) {
-      shift_pending_vk_ = ks.vk;
-    } else {
-      shift_pending_vk_ = 0;
+  // 任何按下都开始一个新的按键事件，之前那次 Shift 松开不再需要判重。
+  shift_up_handled_ = false;
+  if (IsShiftKey(ks.vk)) {
+    // A lone Shift tap toggles ascii mode on release. Shift pressed together
+    // with Ctrl/Alt/Win, or the other Shift, is a chord. Auto-repeat of the
+    // same Shift changes nothing. The key itself always reaches the application.
+    if (shift_down_vk_ == 0) {
+      shift_down_vk_ = ks.vk;
+      shift_chord_ = ks.ctrl || ks.alt || ks.win;
+    } else if (ks.vk != shift_down_vk_ || ks.ctrl || ks.alt || ks.win) {
+      shift_chord_ = true;
     }
     return false;
   }
-  // Any non-modifier key between Shift down and up is a chord, not a tap.
-  shift_pending_vk_ = 0;
+  // Any other key (modifier or not) pressed while Shift is held is a chord.
+  // ks.shift covers hosts that never showed us the Shift press.
+  if (shift_down_vk_ != 0 || ks.shift) {
+    shift_chord_ = true;
+  }
+  if (IsModifierKey(ks.vk)) {
+    return false;
+  }
 
   if (!tk.valid) {
     return false;
@@ -78,14 +88,25 @@ bool KeyFlow::TestKeyDown(const KeyStateInput& ks,
   return IsPrintableKeysym(tk.keycode);
 }
 
-bool KeyFlow::TestKeyUp(const KeyStateInput& ks) const noexcept {
-  return IsShiftKey(ks.vk) && shift_pending_vk_ != 0 && !ks.ctrl && !ks.alt;
-}
-
-bool KeyFlow::TakeShiftTap(const KeyStateInput& ks) noexcept {
-  const bool tap = TestKeyUp(ks);
-  shift_pending_vk_ = 0;
-  return tap;
+KeyFlow::ShiftUp KeyFlow::OnKeyUp(const KeyStateInput& ks,
+                                  uint32_t event_time,
+                                  uint64_t now_ms) noexcept {
+  if (!IsShiftKey(ks.vk)) {
+    return ShiftUp::kPass;
+  }
+  if (shift_up_handled_ && ks.vk == shift_up_vk_ &&
+      event_time == shift_up_time_ && now_ms - shift_up_at_ms_ < 1000) {
+    return ShiftUp::kDone;
+  }
+  const bool tap = !shift_chord_ && !ks.ctrl && !ks.alt && !ks.win;
+  shift_down_vk_ = 0;
+  shift_chord_ = false;
+  shift_up_handled_ = true;
+  shift_up_vk_ = ks.vk;
+  shift_up_time_ = event_time;
+  shift_up_at_ms_ = now_ms;
+  shift_up_eaten_ = false;
+  return tap ? ShiftUp::kToggle : ShiftUp::kDone;
 }
 
 void KeyFlow::OnSnapshot(bool composing, bool ascii_mode) noexcept {
@@ -106,10 +127,12 @@ bool KeyFlow::TakeClearPending() noexcept {
   return pending;
 }
 
-void KeyFlow::Reset() noexcept {
+void KeyFlow::Reset(bool shift_held) noexcept {
   composing_ = false;
   clear_pending_ = false;
-  shift_pending_vk_ = 0;
+  shift_down_vk_ = 0;
+  shift_chord_ = shift_held;
+  shift_up_handled_ = false;
   // ascii_mode_ is kept: it is a user preference that survives focus changes
   // and is refreshed by the next snapshot from the server.
 }

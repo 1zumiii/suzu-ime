@@ -155,6 +155,11 @@ class TextService final : public ITfTextInputProcessorEx,
   void EndCompositionIfAny();
   // 当前焦点是否密码框。获得焦点时没读到字段类型的，在这里补读一次。
   bool IsSecureFocus(ITfContext* context);
+  // OnTestKeyUp 与 OnKeyUp 共用：单按 Shift 在先到的回调里切换中英文，返回是否吞掉。
+  bool HandleKeyUp(ITfContext* context, WPARAM wparam, LPARAM lparam,
+                   bool is_test);
+  // 把 Shift 按下+松开发给 Rime，按需画中/英提示。返回 Rime 是否处理了这个键。
+  bool SendShiftTap(ITfContext* context, const KeyStateInput& ks);
   KeyStateInput BuildKeyStateForEvent(WPARAM wparam,
                                       LPARAM lparam,
                                       bool key_up) const noexcept;

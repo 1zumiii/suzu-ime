@@ -121,31 +121,73 @@ void TestKeyFlowModifiersAreNeverEaten() {
 }
 
 void TestKeyFlowShiftTap() {
+  using SU = KeyFlow::ShiftUp;
   KeyFlow flow;
   KeyStateInput shift_down = Key(VK_SHIFT, true);
   KeyStateInput shift_up = Key(VK_SHIFT);
   shift_up.key_up = true;
+  uint32_t t = 1000;
+  uint64_t now = 50000;
 
-  // Lone tap: key up is claimed and consumed exactly once.
+  // Lone tap: the first key-up callback toggles; the second callback for the
+  // same release (OnTestKeyUp then OnKeyUp) reports the stored result.
   flow.TestKeyDown(shift_down, TranslateVirtualKey(shift_down));
   flow.TestKeyDown(shift_down, TranslateVirtualKey(shift_down));  // auto-repeat
-  EXPECT(flow.TestKeyUp(shift_up));
-  EXPECT(flow.TestKeyUp(shift_up));  // test is pure
-  EXPECT(flow.TakeShiftTap(shift_up));
-  EXPECT(!flow.TakeShiftTap(shift_up));
+  EXPECT(flow.OnKeyUp(shift_up, t, now) == SU::kToggle);
+  flow.SetShiftUpEaten(true);
+  EXPECT(flow.OnKeyUp(shift_up, t, now) == SU::kDone);
+  EXPECT(flow.shift_up_eaten());
+
+  // Console hosts: the Shift press never reached the TIP and only
+  // OnTestKeyUp arrives, once per release. Every release still toggles.
+  EXPECT(flow.OnKeyUp(shift_up, ++t, ++now) == SU::kToggle);
+  EXPECT(flow.OnKeyUp(shift_up, ++t, ++now) == SU::kToggle);
+  // Same message time much later is a new release, not a duplicate.
+  EXPECT(flow.OnKeyUp(shift_up, t, now + 5000) == SU::kToggle);
 
   // Shift used as a chord (Shift+A): no toggle on release.
   flow.TestKeyDown(shift_down, TranslateVirtualKey(shift_down));
   const KeyStateInput upper = Key('A', true);
   flow.TestKeyDown(upper, TranslateVirtualKey(upper));
-  EXPECT(!flow.TestKeyUp(shift_up));
-  EXPECT(!flow.TakeShiftTap(shift_up));
+  EXPECT(flow.OnKeyUp(shift_up, ++t, ++now) == SU::kDone);
+  EXPECT(!flow.shift_up_eaten());
+  // ...and the next lone tap works again.
+  flow.TestKeyDown(shift_down, TranslateVirtualKey(shift_down));
+  EXPECT(flow.OnKeyUp(shift_up, ++t, ++now) == SU::kToggle);
 
-  // Ctrl+Shift is not a tap either.
+  // Chord when the host never showed us the Shift press: the letter arrives
+  // with Shift held.
+  flow.TestKeyDown(upper, TranslateVirtualKey(upper));
+  EXPECT(flow.OnKeyUp(shift_up, ++t, ++now) == SU::kDone);
+
+  // Ctrl+Shift / Win+Shift are not taps either.
   flow.TestKeyDown(shift_down, TranslateVirtualKey(shift_down));
   KeyStateInput ctrl_shift_up = shift_up;
   ctrl_shift_up.ctrl = true;
-  EXPECT(!flow.TestKeyUp(ctrl_shift_up));
+  EXPECT(flow.OnKeyUp(ctrl_shift_up, ++t, ++now) == SU::kDone);
+  KeyStateInput win_down = Key(VK_LWIN, true);
+  flow.TestKeyDown(shift_down, TranslateVirtualKey(shift_down));
+  flow.TestKeyDown(win_down, TranslateVirtualKey(win_down));
+  EXPECT(flow.OnKeyUp(shift_up, ++t, ++now) == SU::kDone);
+
+  // Both Shift keys held, one released: chord.
+  KeyStateInput rshift_down = Key(VK_RSHIFT, true);
+  flow.TestKeyDown(shift_down, TranslateVirtualKey(shift_down));
+  flow.TestKeyDown(rshift_down, TranslateVirtualKey(rshift_down));
+  EXPECT(flow.OnKeyUp(shift_up, ++t, ++now) == SU::kDone);
+
+  // Focus moved while Shift was held: that release is not a tap.
+  flow.TestKeyDown(shift_down, TranslateVirtualKey(shift_down));
+  flow.Reset(/*shift_held=*/true);
+  EXPECT(flow.OnKeyUp(shift_up, ++t, ++now) == SU::kDone);
+  // Focus moved with Shift up: the next tap works.
+  flow.Reset(/*shift_held=*/false);
+  EXPECT(flow.OnKeyUp(shift_up, ++t, ++now) == SU::kToggle);
+
+  // Non-Shift key ups always pass.
+  KeyStateInput a_up = Key('A');
+  a_up.key_up = true;
+  EXPECT(flow.OnKeyUp(a_up, ++t, ++now) == SU::kPass);
 }
 
 void TestKeyFlowCompositionTerminated() {

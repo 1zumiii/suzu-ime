@@ -18,6 +18,7 @@ struct KeyStateInput {
   bool alt = false;
   bool caps_lock = false;
   bool key_up = false;
+  bool win = false;  // 左或右 Win 键按着（放在最后，不打乱聚合初始化的顺序）
 };
 
 struct TranslatedKey {
