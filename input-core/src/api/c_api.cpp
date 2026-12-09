@@ -23,6 +23,7 @@
 #include "settings/migration/migration_manager.h"
 #include "settings/models/model_manager.h"
 #include "settings/settings.h"
+#include "dicts/user_dicts.h"
 #include "rime/snapshot_builder.h"
 #include "suzu_core.h"
 
@@ -509,6 +510,76 @@ extern "C" SuzuStatus suzu_core_reload_settings(SuzuCore * core) {
     suzu::logic::RuntimeOverrides::notify_changed();
 #endif
     return SUZU_OK;
+}
+
+// ------------------------------------------------------------------ 用户导入词库
+
+namespace {
+
+template <typename F>
+SuzuStatus dicts_call(char ** out_json, F && f) {
+    if (!out_json) return SUZU_E_INVALID_ARGUMENT;
+    *out_json = nullptr;
+    try {
+        std::string j;
+        SuzuStatus st = f(&j);
+        if (!j.empty()) {
+            *out_json = suzu::input::json::dup(j);
+            if (!*out_json) return SUZU_E_INTERNAL;
+        }
+        return st;
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
+}
+
+}  // namespace
+
+extern "C" SuzuStatus suzu_dicts_preview_json(const char * user_data_dir, const char * shared_data_dir,
+                                              const char * file_path, char ** out_json) {
+    if (!user_data_dir || !shared_data_dir || !file_path) return SUZU_E_INVALID_ARGUMENT;
+    return dicts_call(out_json, [&](std::string * j) {
+        return suzu::input::dicts::preview(user_data_dir, shared_data_dir, file_path, j);
+    });
+}
+
+extern "C" SuzuStatus suzu_dicts_commit_json(const char * user_data_dir, const char * shared_data_dir,
+                                             const char * token, const char * options_json, char ** out_json) {
+    if (!user_data_dir || !shared_data_dir || !token) return SUZU_E_INVALID_ARGUMENT;
+    return dicts_call(out_json, [&](std::string * j) {
+        return suzu::input::dicts::commit(user_data_dir, shared_data_dir, token, options_json ? options_json : "", j);
+    });
+}
+
+extern "C" SuzuStatus suzu_dicts_list_json(const char * user_data_dir, char ** out_json) {
+    if (!user_data_dir) return SUZU_E_INVALID_ARGUMENT;
+    return dicts_call(out_json, [&](std::string * j) { return suzu::input::dicts::list(user_data_dir, j); });
+}
+
+extern "C" SuzuStatus suzu_dicts_update_json(const char * user_data_dir, const char * shared_data_dir,
+                                             const char * dict_id, const char * changes_json, char ** out_json) {
+    if (!user_data_dir || !shared_data_dir || !dict_id || !changes_json) return SUZU_E_INVALID_ARGUMENT;
+    return dicts_call(out_json, [&](std::string * j) {
+        return suzu::input::dicts::update(user_data_dir, shared_data_dir, dict_id, changes_json, j);
+    });
+}
+
+extern "C" SuzuStatus suzu_dicts_entries_json(const char * user_data_dir, const char * scope, const char * filter,
+                                              int32_t offset, int32_t limit, char ** out_json) {
+    if (!user_data_dir || !scope) return SUZU_E_INVALID_ARGUMENT;
+    return dicts_call(out_json, [&](std::string * j) {
+        return suzu::input::dicts::entries(user_data_dir, scope, filter ? filter : "all", offset, limit, j);
+    });
+}
+
+extern "C" SuzuStatus suzu_dicts_set_reading_json(const char * user_data_dir, const char * shared_data_dir,
+                                                  const char * scope, const char * word, const char * old_reading,
+                                                  const char * new_reading, char ** out_json) {
+    if (!user_data_dir || !shared_data_dir || !scope || !word || !old_reading || !new_reading)
+        return SUZU_E_INVALID_ARGUMENT;
+    return dicts_call(out_json, [&](std::string * j) {
+        return suzu::input::dicts::set_reading(user_data_dir, shared_data_dir, scope, word, old_reading, new_reading, j);
+    });
 }
 
 // ------------------------------------------------------------------ 模型与迁移

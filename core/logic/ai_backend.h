@@ -59,6 +59,7 @@ struct BackendConfig {
     std::optional<int> n_threads;
     std::optional<int> min_n_seq_max;                    // 只调大不调小
     std::optional<std::string> lexicon;                  // 词库目录名（守护进程用 set_lexicon）或完整路径（进程内）
+    std::optional<std::string> lexicon_user_dir;         // 进程内：用户目录（附加词库、用户导入词库），与内置词库目录分开传
     std::optional<int> gen_beam;
     int idle_unload_sec = 0;
 };

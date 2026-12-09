@@ -234,6 +234,7 @@ void RerankProcessor::apply_config(const std::optional<std::string> & selection)
             if (!ud.empty() && has_lexicon(ud + "/" + lex)) bc.lexicon = ud + "/" + lex;
             else if (!sd.empty() && has_lexicon(sd + "/" + lex)) bc.lexicon = sd + "/" + lex;
             else if (!ud.empty()) bc.lexicon = ud + "/" + lex;
+            if (!ud.empty()) bc.lexicon_user_dir = ud;
         }
         bc.gen_beam = gb;
     }

@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -60,6 +61,12 @@ struct RimeCoreState {
     std::chrono::steady_clock::time_point refresh_key_time;
     int refresh_count = 0;                         // 本令牌已刷新的次数
     bool refresh_posted = false;                   // 本令牌已发出事件、还没刷新
+
+    // 用户导入词库：部署后在单独的线程里验证新装的合并词库，通过才切换（dicts/user_dicts.h）
+    std::mutex dicts_mu;
+    std::thread dicts_thread;
+    std::atomic<bool> dicts_busy{false};
+    std::atomic<RimeSessionId> probe_session{0};   // 验证用的临时会话，它的通知不转给前端
 
     std::vector<KeyDiag> diag_ring;
     size_t diag_next = 0;

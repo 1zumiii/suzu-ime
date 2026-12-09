@@ -291,7 +291,7 @@ EngineConfig Engine::config() const {
 void Engine::set_config(const EngineConfig & cfg) {
     std::lock_guard<std::mutex> lk(mu_);
     bool reload = load_affecting_changed(cfg, cfg_);
-    bool relex = !reload && cfg.lexicon_dir != cfg_.lexicon_dir;
+    bool relex = !reload && (cfg.lexicon_dir != cfg_.lexicon_dir || cfg.lexicon_user_dir != cfg_.lexicon_user_dir);
     cfg_ = cfg;
     if (relex && worker_running_) {
         lexicon_.reset();            // 旧词典的词不属于新方案：立即撤回，新索引读完后再发布
@@ -311,12 +311,14 @@ void Engine::set_config(const EngineConfig & cfg) {
 }
 
 // 候选生成读哪些文件：规则见 lexicon/lexicon_sources.h（附加词库只读 enabled.txt 里启用的，不读 .ref.yaml 原稿）
-static std::vector<std::string> lexicon_files(const std::string & dir) { return lexicon_source_files(dir); }
+static std::vector<std::string> lexicon_files(const std::string & dir, const std::string & user_dir) {
+    return lexicon_source_files(dir, user_dir);
+}
 
 // 各文件的路径、大小与修改时间；不存在的文件记为 -
-static std::string lexicon_signature(const std::string & dir) {
+static std::string lexicon_signature(const std::string & dir, const std::string & user_dir) {
     std::string sig;
-    for (const std::string & f : lexicon_files(dir)) {
+    for (const std::string & f : lexicon_files(dir, user_dir)) {
         std::error_code e1, e2;
         auto size = std::filesystem::file_size(f, e1);
         auto mtime = std::filesystem::last_write_time(f, e2);
@@ -329,19 +331,27 @@ static std::string lexicon_signature(const std::string & dir) {
     return sig;
 }
 
-void Engine::set_lexicon_dir(const std::string & dir) {
+void Engine::refresh_lexicon() {
     EngineConfig c = config();
-    if (c.lexicon_dir != dir) {
+    set_lexicon_dir(c.lexicon_dir, c.lexicon_user_dir);
+}
+
+void Engine::set_lexicon_dir(const std::string & dir, const std::string & user_dir) {
+    EngineConfig c = config();
+    if (c.lexicon_dir != dir || c.lexicon_user_dir != user_dir) {
         c.lexicon_dir = dir;
+        c.lexicon_user_dir = user_dir;
         set_config(c);
         return;
     }
     // 目录没变。输入法每次初始化都会再下发一次目录名，绝大多数时候文件没动：只做几次 stat。
     // 没读过词典（模型未加载、未开生成）时不用管，之后加载时读到的就是当前的文件
     if (dir.empty()) return;
-    std::string sig = lexicon_signature(dir);
+    std::string sig = lexicon_signature(dir, user_dir);
     std::lock_guard<std::mutex> lk(mu_);
-    if (!worker_running_ || lexicon_sig_.empty() || sig == lexicon_sig_ || cfg_.lexicon_dir != dir) return;
+    if (!worker_running_ || lexicon_sig_.empty() || sig == lexicon_sig_ || cfg_.lexicon_dir != dir ||
+        cfg_.lexicon_user_dir != user_dir)
+        return;
     log_event("lexicon files changed: rereading");
     relex_requested_ = true;
     cv_.notify_all();
@@ -1457,12 +1467,12 @@ void Engine::do_load(const EngineConfig & cfg) {
 // 读完若模型已换代或已卸载就丢弃。调用时持有 mu_。
 void Engine::start_lexicon_load_locked(const EngineConfig & cfg, uint64_t gen) {
     std::shared_ptr<const Vocab> vocab = vocab_;
-    lexicon_sig_ = lexicon_signature(cfg.lexicon_dir);   // 在读之前取：读的途中文件又变了的话，下一次核对会发现
+    lexicon_sig_ = lexicon_signature(cfg.lexicon_dir, cfg.lexicon_user_dir);   // 在读之前取：读的途中文件又变了的话，下一次核对会发现
     lexicon_thread_ = std::thread([this, cfg, gen, vocab] {
         const Clock::time_point tl = Clock::now();
         auto lex = std::make_shared<Lexicon>();
         std::string err;
-        std::vector<std::string> files = lexicon_files(cfg.lexicon_dir);
+        std::vector<std::string> files = lexicon_files(cfg.lexicon_dir, cfg.lexicon_user_dir);
         bool ok = lex->load(files, *vocab, kGenMinChars, kGenMaxChars, &err);
         if (ok) {
             // 中英混输用的英文词典：在词库目录旁边的 en_dicts/（与 cn_dicts 同为雾凇方案的一部分）

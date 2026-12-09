@@ -14,6 +14,7 @@ mkdir -p "$WORK" "$(dirname "$STRINGS")"
 cd "$REPO"
 SOURCES=(
   macos/Shared/Sources/AppearanceSettings.swift
+  macos/Shared/Sources/AppUpdater.swift
   macos/SuzuSettings/Sources/App/SuzuSettingsApp.swift
   macos/SuzuSettings/Sources/App/SelfCheck.swift
   macos/SuzuSettings/Sources/Bridge/SettingsBridge.swift
@@ -23,9 +24,12 @@ SOURCES=(
   macos/SuzuSettings/Sources/Settings/AppearanceView.swift
   macos/SuzuSettings/Sources/Settings/ParametersView.swift
   macos/SuzuSettings/Sources/Settings/EmojiMappingView.swift
+  macos/SuzuSettings/Sources/Dicts/DictStore.swift
+  macos/SuzuSettings/Sources/Dicts/DictsView.swift
   macos/SuzuSettings/Sources/Settings/ShortcutsView.swift
   macos/SuzuSettings/Sources/Settings/StatusView.swift
   macos/SuzuSettings/Sources/Models/ModelLibrary.swift
+  macos/SuzuSettings/Sources/Models/RangeDownloader.swift
   macos/SuzuSettings/Sources/Models/ModelStore.swift
   macos/SuzuSettings/Sources/Models/ModelSettingsView.swift
   macos/SuzuSettings/Sources/Migration/SquirrelMigrator.swift

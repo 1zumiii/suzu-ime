@@ -1,0 +1,354 @@
+import Foundation
+
+/// 用户导入词库（ime-151）。导入、启用、定位都写在用户目录的 suzu_dicts/ 里，由核心合并出下一份词库；
+/// 这里改完就请输入法部署，输入法部署时装上新词库，验证通过才切换，失败保留上一份。
+@MainActor
+final class DictStore: ObservableObject {
+    struct Counts: Decodable, Equatable {
+        let total: Int
+        let with_reading: Int
+        let from_file: Int
+        let inferred: Int
+        let low_confidence: Int
+        let no_reading: Int
+        let bad_file_reading: Int
+        let ai_limited: Int
+        let dup_main: Int
+    }
+
+    struct Dict: Decodable, Identifiable, Equatable {
+        let id: String
+        let name: String
+        let format: String
+        let source: String
+        let mode: String
+        let enabled: Bool
+        let imported_at: Int
+        let counts: Counts
+    }
+
+    struct Build: Decodable, Equatable {
+        let state: String        // ok / building / waiting
+        let last: String         // ok / failed / 空
+        let message: String
+        let time: Int
+        let active_entries: Int
+        let next_entries: Int
+        let compose_error: String
+    }
+
+    struct Entry: Decodable, Identifiable, Equatable {
+        let word: String
+        let reading: String
+        let source: String
+        let low: Bool
+        let flags: String
+        var id: String { word + "\t" + reading }
+    }
+
+    struct Weights: Decodable, Equatable {
+        let supplement: Int
+        let common: Int
+    }
+
+    struct Preview: Decodable, Equatable {
+        let token: String
+        let name: String
+        let format: String
+        let bad_lines: Int
+        let dup_in_file: Int
+        let counts: Counts
+        let weights: Weights
+        let samples: [Entry]
+    }
+
+    private struct ListResult: Decodable {
+        let dicts: [Dict]
+        let build: Build
+    }
+
+    private struct EntriesResult: Decodable {
+        let entries: [Entry]
+        let matched: Int
+    }
+
+    private struct ErrorResult: Decodable {
+        let error: String
+    }
+
+    @Published private(set) var dicts: [Dict] = []
+    @Published private(set) var build: Build?
+    @Published private(set) var preview: Preview?
+    @Published private(set) var lowEntries: [Entry] = []
+    @Published private(set) var lowMatched = 0
+    @Published private(set) var busy = false
+    @Published private(set) var error: String?
+
+    let userDataDir: URL
+    let sharedDataDir: URL?
+    /// 自检时关掉：部署通知是全局的，会让正在运行的输入法重新部署
+    var notifiesInputMethod = true
+    private var pollTask: Task<Void, Never>?
+
+    init(userDataDir: URL, sharedDataDir: URL? = DictStore.locateSharedData()) {
+        self.userDataDir = userDataDir
+        self.sharedDataDir = sharedDataDir
+        refresh()
+    }
+
+    /// 设置 App 在 Suzu.app/Contents/Helpers/ 里，内置方案在 Suzu.app/Contents/SharedSupport/。
+    /// 单独运行（开发时）就找已安装的 Suzu.app。
+    nonisolated static func locateSharedData() -> URL? {
+        let fm = FileManager.default
+        var candidates: [URL] = [
+            Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("SharedSupport", isDirectory: true),
+        ]
+        for base in [fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Input Methods"),
+                     URL(fileURLWithPath: "/Library/Input Methods")] {
+            candidates.append(base.appendingPathComponent("Suzu.app/Contents/SharedSupport", isDirectory: true))
+        }
+        return candidates.first { fm.fileExists(atPath: $0.appendingPathComponent("cn_dicts").path) }
+    }
+
+    var isBuilding: Bool { build?.state == "building" }
+
+    /// 构建状态的一句话说明；没有导入过词库时不显示
+    var buildSummary: String? {
+        guard let build else { return nil }
+        if let msg = Self.describe(build.compose_error), !build.compose_error.isEmpty {
+            return String(localized: "合并词库失败：\(msg)")
+        }
+        switch build.state {
+        case "building":
+            return String(localized: "输入法正在编译词库…")
+        case "waiting":
+            if build.last == "failed" {
+                let reason = Self.describe(build.message) ?? build.message
+                return String(localized: "上次编译没有通过（\(reason)），仍在使用上一份词库。")
+            }
+            return String(localized: "已保存，切换到 Suzu 输入时生效。")
+        default:
+            if dicts.isEmpty { return nil }
+            return build.active_entries > 0
+                ? String(localized: "已生效，共 \(build.active_entries) 条词。")
+                : String(localized: "已生效，当前没有启用的词库。")
+        }
+    }
+
+    func refresh() {
+        guard let result: ListResult = call({ suzu_dicts_list_json($0, &$1) }) else { return }
+        dicts = result.dicts.reversed()
+        build = result.build
+    }
+
+    // MARK: - 导入
+
+    func previewFile(_ url: URL) {
+        guard let shared = sharedDataDir?.path else {
+            error = String(localized: "找不到 Suzu 内置词库，请先安装 Suzu 输入法。")
+            return
+        }
+        let user = userDataDir.path
+        let path = url.path
+        busy = true
+        error = nil
+        Task {
+            let result = await Task.detached { Self.runPreview(user: user, shared: shared, path: path) }.value
+            busy = false
+            applyPreview(result)
+        }
+    }
+
+    /// 解析文件，大词库要一两秒，界面上放在后台线程跑
+    nonisolated static func runPreview(user: String, shared: String, path: String) -> (SuzuStatus, String) {
+        raw { out in
+            user.withCString { u in shared.withCString { s in path.withCString { p in
+                suzu_dicts_preview_json(u, s, p, &out)
+            } } }
+        }
+    }
+
+    func applyPreview(_ result: (SuzuStatus, String)) {
+        let (status, json) = result
+        if status == SUZU_OK, let p: Preview = Self.decode(json) {
+            preview = p
+            loadLowEntries()
+        } else {
+            error = Self.failure(status, json, fallback: String(localized: "无法读取这个文件"))
+        }
+    }
+
+    func cancelPreview() {
+        preview = nil
+        lowEntries = []
+        lowMatched = 0
+    }
+
+    func commitPreview(name: String, mode: String) {
+        guard let preview, let shared = sharedDataDir?.path else { return }
+        let opts = Self.json(["name": name, "mode": mode, "enabled": true])
+        let token = preview.token
+        let ok: Bool = mutate { user, out in
+            shared.withCString { s in token.withCString { t in opts.withCString { o in
+                suzu_dicts_commit_json(user, s, t, o, &out)
+            } } }
+        }
+        if ok { cancelPreview() }
+    }
+
+    private func loadLowEntries() {
+        guard let preview else { return }
+        let scope = "staging/" + preview.token
+        guard let result: EntriesResult = call({ user, out in
+            scope.withCString { s in suzu_dicts_entries_json(user, s, "low", 0, 200, &out) }
+        }) else { return }
+        lowEntries = result.entries
+        lowMatched = result.matched
+    }
+
+    /// 改正预览里一个拿不准的读音。返回是否成功；不成功时 error 说明原因
+    @discardableResult
+    func setReading(_ entry: Entry, to reading: String) -> Bool {
+        guard let preview, let shared = sharedDataDir?.path else { return false }
+        let scope = "staging/" + preview.token
+        let (status, json) = Self.raw { out in
+            userDataDir.path.withCString { u in shared.withCString { s in scope.withCString { sc in
+                entry.word.withCString { w in entry.reading.withCString { o in reading.withCString { n in
+                    suzu_dicts_set_reading_json(u, s, sc, w, o, n, &out)
+                } } }
+            } } }
+        }
+        guard status == SUZU_OK else {
+            error = Self.failure(status, json, fallback: String(localized: "读音修改失败"))
+            return false
+        }
+        error = nil
+        loadLowEntries()
+        return true
+    }
+
+    // MARK: - 管理
+
+    func setEnabled(_ dict: Dict, _ enabled: Bool) { update(dict, ["enabled": enabled]) }
+    func setMode(_ dict: Dict, _ mode: String) { update(dict, ["mode": mode]) }
+    func rename(_ dict: Dict, _ name: String) { update(dict, ["name": name]) }
+    func delete(_ dict: Dict) { update(dict, ["delete": true]) }
+
+    private func update(_ dict: Dict, _ changes: [String: Any]) {
+        guard let shared = sharedDataDir?.path else { return }
+        let body = Self.json(changes)
+        _ = mutate { user, out in
+            shared.withCString { s in dict.id.withCString { i in body.withCString { b in
+                suzu_dicts_update_json(user, s, i, b, &out)
+            } } }
+        }
+    }
+
+    /// 修改类调用：成功后刷新列表、请输入法部署，并跟踪构建结果
+    private func mutate(_ body: (UnsafePointer<CChar>, inout UnsafeMutablePointer<CChar>?) -> SuzuStatus) -> Bool {
+        let (status, json) = Self.raw { out in userDataDir.path.withCString { body($0, &out) } }
+        guard status == SUZU_OK else {
+            error = Self.failure(status, json, fallback: String(localized: "操作失败"))
+            refresh()
+            return false
+        }
+        error = nil
+        refresh()
+        if notifiesInputMethod {
+            SettingsBridge.notifyDeploy()
+            watchBuild()
+        }
+        return true
+    }
+
+    /// 部署和验证在输入法进程里做，这边隔一秒读一次状态，最多三分钟
+    private func watchBuild() {
+        pollTask?.cancel()
+        pollTask = Task { [weak self] in
+            for _ in 0..<180 {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !Task.isCancelled else { return }
+                self.refresh()
+                if self.build?.state == "ok" || (self.build?.state == "waiting" && self.build?.last == "failed") { return }
+            }
+        }
+    }
+
+    // MARK: - 与核心的接口
+
+    private func call<T: Decodable>(_ body: (UnsafePointer<CChar>, inout UnsafeMutablePointer<CChar>?) -> SuzuStatus) -> T? {
+        try? FileManager.default.createDirectory(at: userDataDir, withIntermediateDirectories: true)
+        let (status, json) = Self.raw { out in userDataDir.path.withCString { body($0, &out) } }
+        guard status == SUZU_OK, let value: T = Self.decode(json) else {
+            error = Self.failure(status, json, fallback: String(localized: "读取词库状态失败"))
+            return nil
+        }
+        return value
+    }
+
+    nonisolated static func raw(_ body: (inout UnsafeMutablePointer<CChar>?) -> SuzuStatus) -> (SuzuStatus, String) {
+        var out: UnsafeMutablePointer<CChar>?
+        let status = body(&out)
+        defer { if let out { suzu_string_free(out) } }
+        return (status, out.map { String(cString: $0) } ?? "")
+    }
+
+    nonisolated private static func decode<T: Decodable>(_ json: String) -> T? {
+        try? JSONDecoder().decode(T.self, from: Data(json.utf8))
+    }
+
+    nonisolated private static func json(_ object: [String: Any]) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8)
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private static func failure(_ status: SuzuStatus, _ json: String, fallback: String) -> String {
+        if let e: ErrorResult = decode(json), let text = describe(e.error) { return text }
+        if status == SUZU_E_NOT_FOUND { return String(localized: "\(fallback)：文件不存在") }
+        return String(localized: "\(fallback)（错误码 \(status.rawValue)）")
+    }
+
+    /// 核心返回的原因代码转成界面文字
+    static func describe(_ code: String) -> String? {
+        switch code {
+        case "": return nil
+        case "file_too_large": return String(localized: "文件太大")
+        case "too_many_entries": return String(localized: "词条太多")
+        case "no_entries": return String(localized: "文件里没有找到词条")
+        case "unsupported_encoding": return String(localized: "文件编码无法识别，请存成 UTF-8")
+        case "unsupported_columns": return String(localized: "这个 Rime 词库的列格式不支持")
+        case "yaml_without_body": return String(localized: "Rime 词库缺少词条正文")
+        case "scel_truncated", "scel_bad_header", "scel_no_pinyin": return String(localized: "搜狗词库文件已损坏或格式不对")
+        case "main_dict_missing", "main_dict_empty": return String(localized: "找不到 Suzu 内置词库")
+        case "invalid_reading": return String(localized: "读音里有不认识的音节")
+        case "write_failed": return String(localized: "写入用户目录失败")
+        case "table_missing", "table_empty", "table_unreadable", "table_stale", "table_bad_header":
+            return String(localized: "词库编译失败")
+        case "lookup_failed": return String(localized: "编译后查不到词")
+        case "schema_failed", "session_failed": return String(localized: "输入方案加载失败")
+        case "maintenance_timeout": return String(localized: "编译超时")
+        default: return code
+        }
+    }
+
+    static func sourceLabel(_ source: String) -> String {
+        switch source {
+        case "file": return String(localized: "文件自带")
+        case "word": return String(localized: "内置词库")
+        case "user": return String(localized: "手动修改")
+        case "none": return String(localized: "没有读音")
+        case "segment": return String(localized: "按词切分推断")
+        default: return String(localized: "按单字推断")
+        }
+    }
+
+    static func formatLabel(_ format: String) -> String {
+        switch format {
+        case "rime_yaml": return "Rime"
+        case "scel": return String(localized: "搜狗")
+        case "txt": return String(localized: "文本")
+        default: return format
+        }
+    }
+}

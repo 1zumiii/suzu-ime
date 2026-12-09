@@ -52,6 +52,7 @@ func runSelfCheck(dirPath: String) -> Int32 {
         }
         try checkModelLibrary(in: dirURL)
         try checkRangeDownloader(in: dirURL)
+        try MainActor.assumeIsolated { try checkDictStore(in: dirURL) }
         // 界面文案从 zh-Hans.lproj/Localizable.strings 读取；文件没打进包时这里会拿回占位值
         let probe = Bundle.main.localizedString(forKey: "排序参数已锁定", value: "\u{0}", table: nil)
         guard probe != "\u{0}" else {
@@ -59,7 +60,7 @@ func runSelfCheck(dirPath: String) -> Int32 {
             return 1
         }
         // 自检只读写临时目录，不发部署和外观通知：通知是全局的，会让正在运行的输入法重新部署
-        print("SuzuSettings self-check passed: \(fields.count) fields, appearance, mappings and model library")
+        print("SuzuSettings self-check passed: \(fields.count) fields, appearance, mappings, model library and dicts")
         return 0
     } catch {
         fputs("SuzuSettings self-check failed: \(error.localizedDescription)\n", stderr)
@@ -262,4 +263,50 @@ func checkRangeDownloader(in parent: URL) throws {
     guard case .success(false) = unsupported.result, !FileManager.default.fileExists(atPath: destination.path) else {
         throw CheckFailure(message: "server without Range support did not fall back: \(unsupported.result)")
     }
+}
+
+/// 词库页的存储层：导入文本词表、改读音、启停、删除。只用临时目录，不发部署通知。
+@MainActor
+func checkDictStore(in parent: URL) throws {
+    struct Failure: LocalizedError {
+        let errorDescription: String?
+    }
+    func check(_ condition: Bool, _ message: String) throws {
+        if !condition { throw Failure(errorDescription: "dicts: \(message)") }
+    }
+    let fm = FileManager.default
+    let userDataDir = parent.appendingPathComponent("dicts-user", isDirectory: true)
+    try? fm.removeItem(at: userDataDir)
+    try fm.createDirectory(at: userDataDir, withIntermediateDirectories: true)
+    guard let shared = DictStore.locateSharedData() else {
+        throw Failure(errorDescription: "dicts: SharedSupport with cn_dicts not found next to the settings app")
+    }
+    let file = userDataDir.appendingPathComponent("测试词表.txt")
+    try "星宫荔枝\txing gong li zhi\n野兽先辈\n重庆火锅\n".write(to: file, atomically: true, encoding: .utf8)
+
+    let store = DictStore(userDataDir: userDataDir, sharedDataDir: shared)
+    store.notifiesInputMethod = false
+    try check(store.dicts.isEmpty && store.error == nil, "fresh directory is not empty")
+    store.applyPreview(DictStore.runPreview(user: userDataDir.path, shared: shared.path, path: file.path))
+    guard let preview = store.preview else { throw Failure(errorDescription: "dicts: preview failed: \(store.error ?? "-")") }
+    try check(preview.counts.total == 3 && preview.counts.from_file == 1, "preview counts \(preview.counts)")
+    try check(preview.name == "测试词表", "preview name \(preview.name)")
+    if let low = store.lowEntries.first {
+        try check(!store.setReading(low, to: "qqqq"), "invalid reading accepted")
+        try check(store.setReading(low, to: low.reading), "valid reading rejected: \(store.error ?? "-")")
+    }
+
+    store.commitPreview(name: "自检词库", mode: "supplement")
+    try check(store.preview == nil && store.error == nil, "commit failed: \(store.error ?? "-")")
+    try check(store.dicts.count == 1 && store.dicts[0].enabled && store.dicts[0].name == "自检词库", "list after commit")
+    try check((store.build?.next_entries ?? 0) > 0 && store.build?.state == "waiting", "build after commit \(String(describing: store.build))")
+
+    let dict = store.dicts[0]
+    store.setMode(dict, "common")
+    try check(store.dicts.first?.mode == "common", "mode not changed")
+    store.setEnabled(dict, false)
+    try check(store.dicts.first?.enabled == false && store.build?.next_entries == 0, "disable not applied")
+    store.delete(dict)
+    try check(store.dicts.isEmpty && store.error == nil, "delete failed")
+    try? fm.removeItem(at: userDataDir)
 }

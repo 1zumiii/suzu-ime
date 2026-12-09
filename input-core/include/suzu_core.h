@@ -361,6 +361,33 @@ SUZU_CORE_API SuzuStatus suzu_settings_write_json(const char *user_data_dir,
  * 业务层组件在下一次按键时立即重读覆盖文件并清缓存，不触发 Rime 重新部署。 */
 SUZU_CORE_API SuzuStatus suzu_core_reload_settings(SuzuCore *core);
 
+/* ------------------------------------------------------------------ 用户导入词库（不需要核心实例） */
+
+/* 外部词库文件（Rime dict.yaml、TXT、搜狗 SCEL）转成内部格式。shared_data_dir 是内置方案目录，
+ * user_data_dir 是用户目录，两者分开传，不互相推导。修改类函数会按启用状态重新合并下一份词库，
+ * 调用方随后请求部署；输入法进程部署时装上新词库，验证通过才切换，失败保留上一份。
+ * 输出 JSON 都由 suzu_string_free 释放。 */
+
+/* 解析并暂存，返回报告（token、条数、读音来源、低置信度、能力限制、与主词库重复数、样例）。
+ * 文件无法解析返回 SUZU_E_VALIDATION，out_json 为 {"error": 原因}。 */
+SUZU_CORE_API SuzuStatus suzu_dicts_preview_json(const char *user_data_dir, const char *shared_data_dir,
+                                                 const char *file_path, char **out_json);
+/* 确认导入暂存的词库。options_json：{"name": 名称, "mode": "supplement"|"common", "enabled": bool} */
+SUZU_CORE_API SuzuStatus suzu_dicts_commit_json(const char *user_data_dir, const char *shared_data_dir,
+                                                const char *token, const char *options_json, char **out_json);
+/* 已导入的词库与最近一次构建状态 */
+SUZU_CORE_API SuzuStatus suzu_dicts_list_json(const char *user_data_dir, char **out_json);
+/* 修改一个词库：{"enabled": bool, "mode": ..., "name": ..., "delete": true} */
+SUZU_CORE_API SuzuStatus suzu_dicts_update_json(const char *user_data_dir, const char *shared_data_dir,
+                                                const char *dict_id, const char *changes_json, char **out_json);
+/* 查看词条。scope 为词库 id 或 "staging/<token>"；filter 为 low、limited、no_reading 或 all */
+SUZU_CORE_API SuzuStatus suzu_dicts_entries_json(const char *user_data_dir, const char *scope, const char *filter,
+                                                 int32_t offset, int32_t limit, char **out_json);
+/* 修正一条词的读音。新读音不合法返回 SUZU_E_VALIDATION */
+SUZU_CORE_API SuzuStatus suzu_dicts_set_reading_json(const char *user_data_dir, const char *shared_data_dir,
+                                                     const char *scope, const char *word, const char *old_reading,
+                                                     const char *new_reading, char **out_json);
+
 /* ------------------------------------------------------------------ 共享模型管理与迁移（ABI v1 追加） */
 
 /* 解析 models.json 名录并结合本地 models_dir/user_data_dir 返回模型状态 JSON。 */

@@ -192,7 +192,7 @@ public:
             c.max_candidates = *bc.min_n_seq_max > 2 ? *bc.min_n_seq_max - 1 : 2;
             engine().set_config(c);
         }
-        if (bc.lexicon) engine().set_lexicon_dir(*bc.lexicon);
+        if (bc.lexicon) engine().set_lexicon_dir(*bc.lexicon, bc.lexicon_user_dir.value_or(""));
         if (bc.gen_beam) {
             auto c = engine().config();
             c.gen_beam = *bc.gen_beam > 0 ? *bc.gen_beam : 0;

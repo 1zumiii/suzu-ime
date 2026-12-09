@@ -130,6 +130,7 @@ struct EngineConfig {
     int poll = 0;                      // 常驻线程池做完一批后自旋等待的程度（0~100）
     int idle_unload_sec = 0;           // 0 = 不自动卸载
     std::string lexicon_dir;           // 候选生成的词典目录（雾凇的 cn_dicts）；空 = 不生成
+    std::string lexicon_user_dir;      // 用户目录：附加词库与用户导入词库在这里；空 = 取 lexicon_dir 的上一级（安卓）
     int gen_beam = 0;                  // 候选生成每层最多展开的节点数；0 = 不生成
     bool share_decode = true;          // score_gen 的打分与生成共用一次解码（false 用于对照测量；不影响加载）
 };
@@ -168,7 +169,9 @@ public:
     void set_enabled(bool on);         // 关 = 立即卸载并拒绝推理
     // 只换候选生成的词典，不重载模型；换的期间生成不可用（no_lexicon）。
     // 目录没变时比较词典文件的清单、大小与修改时间：变了（例如启用或关闭了附加词库）就重读，旧索引用到新索引读完为止；没变什么都不做
-    void set_lexicon_dir(const std::string & dir);
+    void set_lexicon_dir(const std::string & dir, const std::string & user_dir = "");
+    // 文件可能变了（例如用户词库刚切换）：按当前目录重新核对一次签名，变了就重读
+    void refresh_lexicon();
     bool enabled() const;
 
     // ---- 请求

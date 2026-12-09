@@ -18,6 +18,7 @@
 #include "settings/models/model_manager.h"
 #include "settings/settings.h"
 #include "lexicon/lexicon_sources.h"
+#include "dicts/user_dicts.h"
 
 namespace fs = std::filesystem;
 using namespace suzu::input;
@@ -744,6 +745,300 @@ void test_lexicon_sources() {
     // 启用的 id 只剩原稿：不读原稿
     fs::remove(add / "colloquial.dict.yaml");
     CHECK_EQ(addon_names(), std::string("moegirl.dict.yaml"));
+    CHECK(suzu::lexicon_sources(lex).addon_list == suzu::AddonListState::Read);
+    // 清单是目录（读不出）：一个都不读，也不回退成全部启用
+    fs::remove(add / "enabled.txt");
+    fs::create_directories(add / "enabled.txt");
+    CHECK_EQ(addon_names(), std::string());
+    CHECK(suzu::lexicon_sources(lex).addon_list == suzu::AddonListState::Unreadable);
+    fs::remove_all(add / "enabled.txt");
+    CHECK(suzu::lexicon_sources(lex).addon_list == suzu::AddonListState::Missing);
+
+    // 用户目录单独传入：附加词库从用户目录找，不从内置词库目录推导
+    const fs::path shared = g_root / "lexicon-shared" / "cn_dicts";
+    fs::remove_all(shared.parent_path());
+    fs::create_directories(shared);
+    fs::create_directories(shared.parent_path() / "suzu_addons");
+    spit(shared.parent_path() / "suzu_addons" / "bundled.dict.yaml", "x");   // 应用包里的同名目录不读
+    auto user_names = [&](const std::string & user) {
+        std::string s;
+        for (const std::string & f : suzu::lexicon_source_files(shared.u8string(), user)) {
+            fs::path p = fs::u8path(f);
+            if (p.parent_path() == shared) continue;
+            s += (s.empty() ? "" : "|") + p.filename().u8string();
+        }
+        return s;
+    };
+    spit(add / "enabled.txt", "moegirl\n");
+    CHECK_EQ(user_names(root.u8string()), std::string("moegirl.dict.yaml"));
+    // 用户导入词库：只读 active.txt 指向、且存在的合并词库；名字不合法不读
+    fs::create_directories(root / "suzu_dicts");
+    spit(root / "suzu_dicts" / "active.txt", "gen=3\npack=suzu_ud_3\n");
+    CHECK_EQ(user_names(root.u8string()), std::string("moegirl.dict.yaml"));
+    spit(root / "suzu_ud_3.dict.yaml", "x");
+    spit(root / "suzu_ud_2.dict.yaml", "x");
+    CHECK_EQ(user_names(root.u8string()), std::string("moegirl.dict.yaml|suzu_ud_3.dict.yaml"));
+    CHECK_EQ(suzu::active_user_dict_pack(root.u8string()), std::string("suzu_ud_3"));
+    spit(root / "suzu_dicts" / "active.txt", "pack=../etc\n");
+    CHECK_EQ(user_names(root.u8string()), std::string("moegirl.dict.yaml"));
+}
+
+// ---------------------------------------------------------------- 用户导入词库
+
+namespace {
+
+std::string u16le(const std::string & utf8) {
+    std::string o;
+    for (uint32_t cp : [&] {
+             std::vector<uint32_t> v;
+             size_t i = 0;
+             while (i < utf8.size()) {
+                 unsigned char c = (unsigned char)utf8[i];
+                 int n = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : 4;
+                 uint32_t x = n == 1 ? c : n == 2 ? (c & 0x1f) : n == 3 ? (c & 0x0f) : (c & 0x07);
+                 for (int k = 1; k < n; k++) x = (x << 6) | ((unsigned char)utf8[i + k] & 0x3f);
+                 v.push_back(x);
+                 i += n;
+             }
+             return v;
+         }()) {
+        o += (char)(cp & 0xff);
+        o += (char)((cp >> 8) & 0xff);
+    }
+    return o;
+}
+
+void put16(std::string & b, size_t at, uint16_t v) {
+    if (b.size() < at + 2) b.resize(at + 2, '\0');
+    b[at] = (char)(v & 0xff);
+    b[at + 1] = (char)(v >> 8);
+}
+
+// 最小的搜狗细胞词库：两个拼音、一个词“星宫”（词频 7）
+std::string make_scel() {
+    std::string b(0x2628, '\0');
+    const unsigned char magic[12] = {0x40, 0x15, 0, 0, 0x44, 0x43, 0x53, 0x01, 0x01, 0, 0, 0};
+    for (int i = 0; i < 12; i++) b[i] = (char)magic[i];
+    std::string title = u16le("测试词库");
+    b.replace(0x130, title.size(), title);
+    size_t pos = 0x1540 + 4;
+    const char * py[] = {"xing", "gong"};
+    for (uint16_t i = 0; i < 2; i++) {
+        std::string s = u16le(py[i]);
+        put16(b, pos, i);
+        put16(b, pos + 2, (uint16_t)s.size());
+        b.replace(pos + 4, s.size(), s);
+        pos += 4 + s.size();
+    }
+    std::string w = u16le("星宫");
+    size_t p = 0x2628;
+    put16(b, p, 1);
+    put16(b, p + 2, 4);
+    put16(b, p + 4, 0);
+    put16(b, p + 6, 1);
+    put16(b, p + 8, (uint16_t)w.size());
+    b += w;
+    put16(b, b.size(), 10);
+    put16(b, b.size(), 7);
+    b += std::string(8, '\0');
+    return b;
+}
+
+std::string kv_value(const fs::path & p, const std::string & key) {
+    std::istringstream in(slurp(p));
+    std::string line;
+    while (std::getline(in, line))
+        if (line.rfind(key + "=", 0) == 0) return line.substr(key.size() + 1);
+    return "";
+}
+
+bool has_line(const std::string & text, const std::string & line) {
+    return ("\n" + text).find("\n" + line + "\n") != std::string::npos;
+}
+
+}  // namespace
+
+void test_user_dicts() {
+    g_case = "user_dicts";
+    auto is_file = [](const fs::path & p) { return fs::is_regular_file(p); };
+    using namespace suzu::input::dicts;
+    // 读音规范化
+    CHECK_EQ(normalize_reading("Xing'Gong"), std::string("xing gong"));
+    CHECK_EQ(normalize_reading("lü  nu:"), std::string("lv nv"));
+    CHECK_EQ(normalize_reading("ni3 hao"), std::string());
+    // TXT 三种写法、UTF-16 带 BOM、坏行
+    {
+        auto r = parse_bytes("你好\n世界\tshi jie\n测试\tce shi\t12\n坏\t行\t多\t列\n\n# 注释\n", "a.txt");
+        CHECK_EQ(r.format, std::string("txt"));
+        CHECK_EQ(r.entries.size(), (size_t)3);
+        CHECK_EQ(r.bad_lines, (int64_t)1);
+        CHECK(r.entries[0].reading.empty() && r.entries[1].reading == "shi jie" && r.entries[2].weight == 12);
+        std::string u16 = "\xff\xfe" + u16le("你好\tni hao\n");
+        auto r2 = parse_bytes(u16, "b.txt");
+        CHECK(r2.error.empty() && r2.entries.size() == 1 && r2.entries[0].reading == "ni hao");
+        auto r3 = parse_bytes(std::string("\xc4\xe3\xba\xc3\n"), "gbk.txt");   // GBK 不支持
+        CHECK_EQ(r3.error, std::string("unsupported_encoding"));
+    }
+    // Rime YAML：只读正文与列序，不认 import_tables
+    {
+        auto r = parse_bytes("---\nname: x\nimport_tables:\n  - /etc/passwd\ncolumns:\n  - code\n  - text\n...\nxing gong\t星宫\n", "x.dict.yaml");
+        CHECK_EQ(r.format, std::string("rime_yaml"));
+        CHECK(r.entries.size() == 1 && r.entries[0].word == "星宫" && r.entries[0].reading == "xing gong");
+        auto r2 = parse_bytes("---\nname: x\ncolumns: [text, weight]\n...\n星宫\t9\n", "y.txt");   // 内容像 Rime 词典
+        CHECK(r2.format == "rime_yaml" && r2.entries.size() == 1 && r2.entries[0].weight == 9 && r2.entries[0].reading.empty());
+    }
+    // SCEL
+    {
+        auto r = parse_bytes(make_scel(), "c.scel");
+        CHECK(r.error.empty());
+        CHECK_EQ(r.title, std::string("测试词库"));
+        CHECK(r.entries.size() == 1 && r.entries[0].word == "星宫" && r.entries[0].reading == "xing gong" && r.entries[0].weight == 7);
+        std::string bad = make_scel();
+        bad[5] = 0;
+        CHECK_EQ(parse_bytes(bad, "d.scel").error, std::string("scel_bad_header"));
+    }
+
+    // 一个最小的主词库（内置目录）和用户目录
+    const fs::path shared = g_root / "ud-shared", user = g_root / "ud-user";
+    fs::remove_all(shared);
+    fs::remove_all(user);
+    fs::create_directories(shared / "cn_dicts");
+    fs::create_directories(user);
+    spit(shared / "rime_ice.dict.yaml", "---\nname: rime_ice\nimport_tables:\n  - cn_dicts/8105\n  - cn_dicts/base\n...\n");
+    spit(shared / "cn_dicts" / "8105.dict.yaml",
+         "---\nname: 8105\n...\n星\txing\t100\n宫\tgong\t100\n荔\tli\t50\n枝\tzhi\t50\n行\txing\t80\n行\thang\t70\n"
+         "银\tyin\t100\n夜\tye\t100\n守\tshou\t100\n喵\tmiao\t10\n页\tye\t60\n首\tshou\t60\n");
+    spit(shared / "cn_dicts" / "base.dict.yaml",
+         "---\nname: base\n...\n星宫\txing gong\t5\n荔枝\tli zhi\t50\n夜守\tye shou\t1\n页首\tye shou\t8\n"
+         "银行\tyin hang\t100\n行业\thang ye\t90\n你好\tni hao\t200\n");
+    const std::string U = user.u8string(), S = shared.u8string();
+    const fs::path src = g_root / "import.txt";
+    std::string long_word = "星宫荔枝星宫荔枝星宫";   // 10 字：Rime 照收，AI 路径标记限制
+    spit(src, "星宫荔枝\n夜守\tye shou\n银行\tyin xing\n行星\n喵喵喵\nHello世界\n星\txing\n" + long_word + "\n夜守\tye shuo\n");
+    std::string out;
+    CHECK(preview(U, S, src.u8string(), &out) == SUZU_OK);
+    std::vector<std::pair<std::string, suzu::input::json::Value>> top;
+    std::string perr;
+    // 报告是嵌套 JSON，这里只取 token
+    auto tk = out.find("\"token\":\"");
+    CHECK(tk != std::string::npos);
+    std::string token = out.substr(tk + 9, out.find('"', tk + 9) - tk - 9);
+    CHECK(out.find("\"supplement\":50") != std::string::npos && out.find("\"common\":100") != std::string::npos);
+    // 读音来源：文件、整词、切分、单字（多音字算低置信度）、补不出
+    std::string staged = slurp(user / "suzu_dicts" / "staging" / token / "entries.tsv");
+    CHECK(has_line(staged, "星宫荔枝\txing gong li zhi\t\tsegment\thigh\tai_length"));
+    CHECK(has_line(staged, "夜守\tye shou\t\tfile\thigh\t"));
+    CHECK(has_line(staged, "银行\tyin xing\t\tfile\thigh\t"));
+    CHECK(has_line(staged, "行星\txing xing\t\tchar\tlow\t"));
+    CHECK(has_line(staged, "喵喵喵\tmiao miao miao\t\tchar\thigh\t"));
+    CHECK(has_line(staged, "Hello世界\t\t\tnone\thigh\tno_reading,ai_length"));
+    CHECK(has_line(staged, "星\txing\t\tfile\thigh\tai_length"));
+    CHECK(staged.find(long_word + "\t") != std::string::npos);
+    // 文件给的读音不合法（shuo 不在主词库音节表里？在 8105 里没有 shuo）：改用整词读音并标记
+    CHECK(has_line(staged, "夜守\tye shou\t\tword\thigh\tbad_file_reading") ||
+          staged.find("夜守\tye shuo") == std::string::npos);
+    // 修正低置信度读音：新读音必须合法
+    CHECK(set_reading(U, S, "staging/" + token, "行星", "xing xing", "hang xing", &out) == SUZU_OK);
+    CHECK(set_reading(U, S, "staging/" + token, "行星", "hang xing", "hang xin", &out) == SUZU_E_VALIDATION);
+    CHECK(entries(U, "staging/" + token, "low", 0, 50, &out) == SUZU_OK && out.find("\"matched\":0") != std::string::npos);
+    CHECK(entries(U, "staging/../x", "all", 0, 50, &out) == SUZU_E_INVALID_ARGUMENT);
+
+    // 确认导入（补充）：同词同码不进合并词库，同词不同读音保留；权重取主词库多字词中位数
+    CHECK(commit(U, S, token, "{\"name\":\"测试\",\"mode\":\"supplement\"}", &out) == SUZU_OK);
+    const fs::path R = user / "suzu_dicts";
+    std::string next = slurp(R / "next.dict.yaml");
+    CHECK(has_line(next, "星宫荔枝\txing gong li zhi\t50"));
+    CHECK(has_line(next, "银行\tyin xing\t50"));
+    CHECK(has_line(next, "行星\thang xing\t50"));
+    CHECK(has_line(next, "喵喵喵\tmiao miao miao\t50"));
+    CHECK(has_line(next, long_word + "\txing gong li zhi xing gong li zhi xing gong\t50"));
+    CHECK(next.find("夜守\tye shou") == std::string::npos);
+    CHECK(next.find("星\txing\t") == std::string::npos);
+    CHECK(next.find("Hello") == std::string::npos);
+    const std::string sig1 = kv_value(R / "next.txt", "signature");
+    CHECK(!sig1.empty());
+    std::string id1;
+    {
+        auto p = out.find("\"id\":\"");
+        id1 = out.substr(p + 6, out.find('"', p + 6) - p - 6);
+    }
+
+    // 第二个词库（常用）：可以提高已有词；重复条目权重取大、不累加
+    spit(g_root / "import2.dict.yaml", "---\nname: x\n...\n夜守\tye shou\t3\n银行\tyin xing\n");
+    CHECK(preview(U, S, (g_root / "import2.dict.yaml").u8string(), &out) == SUZU_OK);
+    tk = out.find("\"token\":\"");
+    std::string token2 = out.substr(tk + 9, out.find('"', tk + 9) - tk - 9);
+    CHECK(commit(U, S, token2, "{\"mode\":\"common\"}", &out) == SUZU_OK);
+    std::string id2;
+    {
+        auto p = out.find("\"id\":\"");
+        id2 = out.substr(p + 6, out.find('"', p + 6) - p - 6);
+    }
+    next = slurp(R / "next.dict.yaml");
+    CHECK(has_line(next, "夜守\tye shou\t100"));
+    CHECK(has_line(next, "银行\tyin xing\t100"));
+    CHECK_EQ(kv_value(R / "next.txt", "shared"), std::string("1"));
+    // 停用第一个：第二个提供的同一条还在
+    CHECK(update(U, S, id1, "{\"enabled\":false}", &out) == SUZU_OK);
+    next = slurp(R / "next.dict.yaml");
+    CHECK(has_line(next, "银行\tyin xing\t100"));
+    CHECK(next.find("星宫荔枝") == std::string::npos);
+    CHECK(update(U, S, id1, "{\"enabled\":true}", &out) == SUZU_OK);
+
+    // 输入法侧：装上 → 产物不对 → 回滚；同一份不反复重试；用户改动后再试
+    Pending p;
+    CHECK(install_next(U, &p));
+    CHECK(p.gen == 1 && p.pack == "suzu_ud_1" && p.prev_pack.empty() && !p.samples.empty());
+    CHECK(is_file(user / "suzu_ud_1.dict.yaml"));
+    CHECK(slurp(user / "suzu_ud_1.dict.yaml").find("\nname: suzu_ud_1\n") != std::string::npos);
+    CHECK(slurp(user / "suzu_dicts.yaml").find("[suzu_ud_1]") != std::string::npos);
+    CHECK(!install_next(U, &p));   // 已有 pending
+    std::string why;
+    CHECK(!check_artifact(U, p, &why) && why == "table_missing");
+    CHECK(rollback_pending(U, why));
+    CHECK(!is_file(user / "suzu_ud_1.dict.yaml"));
+    CHECK(slurp(user / "suzu_dicts.yaml").find("[]") != std::string::npos);
+    CHECK_EQ(kv_value(R / "status.txt", "state"), std::string("failed"));
+    CHECK(!install_next(U, &p));   // 这份失败过
+    CHECK(update(U, S, id1, "{\"name\":\"改名\"}", &out) == SUZU_OK);   // 用户改动
+    CHECK(install_next(U, &p));
+    CHECK_EQ(p.gen, (int64_t)2);
+    // 产物齐了（本次构建、表头正确）→ 切换
+    fs::create_directories(user / "build");
+    spit(user / "build" / "suzu_ud_2.table.bin", std::string("Rime::Table/4.0") + std::string(100, '\0'));
+    CHECK(check_artifact(U, p, &why));
+    commit_pending(U);
+    CHECK_EQ(kv_value(R / "active.txt", "pack"), std::string("suzu_ud_2"));
+    CHECK_EQ(suzu::active_user_dict_pack(U), std::string("suzu_ud_2"));
+    CHECK(!install_next(U, &p));   // 没变化
+    // 表头不对也算失败
+    CHECK(update(U, S, id2, "{\"enabled\":false}", &out) == SUZU_OK);
+    CHECK(install_next(U, &p));
+    CHECK(p.pack == "suzu_ud_3" && p.prev_pack == "suzu_ud_2");
+    spit(user / "build" / "suzu_ud_3.table.bin", std::string(100, 'x'));
+    CHECK(!check_artifact(U, p, &why) && why == "table_bad_header");
+    CHECK(rollback_pending(U, why));
+    CHECK(slurp(user / "suzu_dicts.yaml").find("[suzu_ud_2]") != std::string::npos);
+    CHECK(is_file(user / "suzu_ud_2.dict.yaml") && !is_file(user / "build" / "suzu_ud_3.table.bin"));
+    // 重新启用：合并结果与生效的那份相同，不重装
+    CHECK(update(U, S, id2, "{\"enabled\":true}", &out) == SUZU_OK);
+    CHECK(!install_next(U, &p));
+    // 中途退出：下次启动恢复
+    CHECK(update(U, S, id2, "{\"mode\":\"supplement\"}", &out) == SUZU_OK);
+    CHECK(install_next(U, &p));
+    CHECK(recover(U));
+    CHECK(!is_file(R / "pending.txt"));
+    // 全部删掉：合并词库为空，切换后补丁指向空列表、旧产物删除
+    CHECK(update(U, S, id1, "{\"delete\":true}", &out) == SUZU_OK);
+    CHECK(update(U, S, id2, "{\"delete\":true}", &out) == SUZU_OK);
+    CHECK(!fs::exists(R / id1));
+    CHECK(install_next(U, &p));
+    CHECK(p.pack.empty() && p.prev_pack == "suzu_ud_2");
+    CHECK(check_artifact(U, p, &why));
+    commit_pending(U);
+    CHECK(!is_file(user / "suzu_ud_2.dict.yaml"));
+    CHECK(suzu::active_user_dict_pack(U).empty());
+    CHECK(list(U, &out) == SUZU_OK && out.find("\"dicts\":[]") != std::string::npos);
 }
 
 // 宿主上文推入层：只有当前活跃会话推入的上文可读，安全输入时一律读不到，失焦后清空
@@ -805,6 +1100,7 @@ int run_all_tests(const fs::path & root) {
     test_settings_hook();
     test_ctxlink_host();
     test_lexicon_sources();
+    test_user_dicts();
 
     // 模型名录、SHA-256 校验与原子切换
     {

@@ -187,7 +187,8 @@ if sed -E 's/#.*//' "$STAGE_TMP/rime_ice.schema.yaml" "$STAGE_TMP/suzu_rime_ice.
 fi
 
 # 改写 rime_ice.schema.yaml 顶部的 __patch 顺序：
-#   suzu_rime_ice -> suzu_pack -> rime_ice.custom -> suzu_settings -> suzu_grammar
+#   suzu_rime_ice -> suzu_pack -> rime_ice.custom -> suzu_settings -> suzu_dicts -> suzu_grammar
+#   suzu_dicts 是用户导入词库的合并词库（translator/packs），由输入核心生成
 awk '
   BEGIN { in_patch = 0; replaced = 0 }
   /^__patch:/ && !replaced {
@@ -196,6 +197,7 @@ awk '
     print "  - suzu_pack:/patch?"
     print "  - rime_ice.custom:/patch?"
     print "  - suzu_settings:/patch?"
+    print "  - suzu_dicts:/patch?"
     print "  - suzu_grammar:/patch?"
     in_patch = 1
     replaced = 1
