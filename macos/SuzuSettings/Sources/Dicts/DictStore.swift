@@ -110,6 +110,8 @@ final class DictStore: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var error: String?
     @Published private(set) var downloading: Set<String> = []
+    /// 内置附加词库下载、导入出错时的提示，显示在内置词库分组下
+    @Published private(set) var addonError: String?
 
     let addons: [Addon]
 
@@ -167,11 +169,11 @@ final class DictStore: ObservableObject {
         }
         guard on, !downloading.contains(addon.id) else { return }
         guard let shared = sharedDataDir?.path else {
-            error = String(localized: "找不到 Suzu 内置词库，请先安装 Suzu 输入法。")
+            addonError = String(localized: "找不到 Suzu 内置词库，请先安装 Suzu 输入法。")
             return
         }
         downloading.insert(addon.id)
-        error = nil
+        addonError = nil
         let user = userDataDir.path
         Task {
             defer { downloading.remove(addon.id) }
@@ -182,7 +184,7 @@ final class DictStore: ObservableObject {
                     Self.runPreview(user: user, shared: shared, path: file.path)
                 }.value
                 guard status == SUZU_OK, let p: Preview = Self.decode(json) else {
-                    error = Self.failure(status, json, fallback: String(localized: "无法读取下载的词库"))
+                    addonError = Self.failure(status, json, fallback: String(localized: "无法读取下载的词库"))
                     return
                 }
                 let opts = Self.json(["id": addon.id, "name": addon.title, "enabled": true,
@@ -193,7 +195,7 @@ final class DictStore: ObservableObject {
                     } } }
                 }
             } catch {
-                self.error = String(localized: "下载\(addon.title)失败：\(error.localizedDescription)")
+                addonError = String(localized: "下载\(addon.title)失败：\(error.localizedDescription)")
             }
         }
     }
@@ -224,7 +226,13 @@ final class DictStore: ObservableObject {
         return file
     }
 
-    /// 构建状态的一句话说明；没有导入过词库时不显示
+    /// 编译中或出错时状态行要突出显示
+    var buildNeedsAttention: Bool {
+        guard let build else { return false }
+        return !build.compose_error.isEmpty || build.state == "building" || (build.state == "waiting" && build.last == "failed")
+    }
+
+    /// 构建状态的一句话说明；没有启用任何附加或外部词库时不显示
     var buildSummary: String? {
         guard let build else { return nil }
         if let msg = Self.describe(build.compose_error), !build.compose_error.isEmpty {
@@ -242,7 +250,7 @@ final class DictStore: ObservableObject {
         default:
             // 没有启用任何附加或外部词库时不显示状态
             guard build.active_entries > 0 else { return nil }
-            return String(localized: "已生效，附加词条共 \(build.active_entries) 条。")
+            return String(localized: "词库已生效 · 有效附加词条 \(build.active_entries.formatted()) 条")
         }
     }
 
@@ -492,9 +500,9 @@ final class DictStore: ObservableObject {
 
     static func formatLabel(_ format: String) -> String {
         switch format {
-        case "rime_yaml": return "Rime"
-        case "scel": return String(localized: "搜狗")
-        case "txt": return String(localized: "文本")
+        case "rime_yaml": return String(localized: "Rime 词库")
+        case "scel": return String(localized: "搜狗词库")
+        case "txt": return String(localized: "文本词表")
         default: return format
         }
     }

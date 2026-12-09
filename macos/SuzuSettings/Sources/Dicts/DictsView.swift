@@ -8,19 +8,21 @@ struct DictsView: View {
     @ObservedObject var store: DictStore
     @State private var pendingDelete: DictStore.Dict?
 
+    @State private var renaming: DictStore.Dict?
+    @State private var newName = ""
+    @State private var details: DictStore.Dict?
+
     var body: some View {
         Form {
-            if let error = store.error {
-                Section {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(Color(nsColor: .systemRed))
-                }
-            }
-            Section("内置词库") {
+            Section {
                 BuiltinMainRow()
                 ForEach(store.addons) { addon in
                     AddonRow(store: store, addon: addon)
                 }
+            } header: {
+                Text("内置词库")
+            } footer: {
+                if let error = store.addonError { ErrorText(error) }
             }
             Section {
                 if store.imported.isEmpty {
@@ -28,27 +30,23 @@ struct DictsView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(store.imported) { dict in
-                        DictRow(store: store, dict: dict) { pendingDelete = dict }
+                        DictRow(store: store, dict: dict,
+                                onRename: { newName = dict.name; renaming = dict },
+                                onDetails: { details = dict },
+                                onDelete: { pendingDelete = dict })
                     }
-                }
-                HStack {
-                    Spacer()
-                    importButton
                 }
             } header: {
                 HStack(spacing: 6) {
                     Text("外部词库")
                     ExperimentalBadge()
+                    Spacer()
+                    importButton
                 }
-            }
-            if let summary = store.buildSummary {
-                Section {
-                    HStack(spacing: 8) {
-                        if store.isBuilding { ProgressView().controlSize(.small) }
-                        Text(summary).foregroundStyle(.secondary)
-                    }
-                } footer: {
-                    Text("词库变更将在编译成功后生效，编译失败时保留原有词库。")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let error = store.error { ErrorText(error) }
+                    if let summary = store.buildSummary { BuildStatus(store: store, text: summary) }
                 }
             }
         }
@@ -59,6 +57,18 @@ struct DictsView: View {
         }
         .sheet(item: Binding(get: { store.reviewing }, set: { if $0 == nil { store.finishReview() } })) { dict in
             ReadingReviewSheet(store: store, dict: dict)
+        }
+        .sheet(item: $details) { dict in
+            DictDetailsSheet(dict: dict)
+        }
+        .alert("重命名词库", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("词库名称", text: $newName)
+            Button("取消", role: .cancel) { renaming = nil }
+            Button("重命名") {
+                let name = newName.trimmingCharacters(in: .whitespaces)
+                if let dict = renaming, !name.isEmpty, name != dict.name { store.rename(dict, name) }
+                renaming = nil
+            }
         }
         .confirmationDialog(
             "删除词库“\(pendingDelete?.name ?? "")”？",
@@ -81,9 +91,10 @@ struct DictsView: View {
             if store.busy {
                 ProgressView().controlSize(.small)
             } else {
-                Text("导入词库…")
+                Label("导入词库…", systemImage: "plus")
             }
         }
+        .controlSize(.small)
         .disabled(store.busy || store.sharedDataDir == nil)
     }
 
@@ -110,19 +121,69 @@ private struct ExperimentalBadge: View {
     }
 }
 
+private struct ErrorText: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            .foregroundStyle(Color(nsColor: .systemRed))
+    }
+}
+
+/// 分组底部的编译状态：平时是一行浅色文字，编译中或出错时才突出
+private struct BuildStatus: View {
+    @ObservedObject var store: DictStore
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if store.isBuilding {
+                ProgressView().controlSize(.mini)
+            } else {
+                Image(systemName: store.buildNeedsAttention ? "exclamationmark.circle.fill" : "checkmark.circle")
+                    .foregroundStyle(store.buildNeedsAttention ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen))
+            }
+            Text(text).foregroundStyle(store.buildNeedsAttention ? .primary : .secondary)
+        }
+        .help("不含白霜里已有的词；多个词库里重复的词只算一次。")
+    }
+}
+
+/// 每行左侧的图标
+private struct DictIcon: View {
+    let symbol: String
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 14))
+            .foregroundStyle(.secondary)
+            .frame(width: 30, height: 30)
+            .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 7))
+            .accessibilityHidden(true)
+    }
+}
+
+private struct RowText: View {
+    let title: String
+    let detail: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            Text(detail).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
 private struct BuiltinMainRow: View {
     var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("白霜词库").font(.body.weight(.medium))
-                Text("内置主词库").font(.caption).foregroundStyle(.secondary)
-            }
+        HStack(spacing: 10) {
+            DictIcon(symbol: "character.book.closed")
+            RowText(title: String(localized: "白霜词库"), detail: String(localized: "内置主词库"))
             Spacer(minLength: 8)
-            Label("始终启用", systemImage: "lock.fill")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            Text("始终启用").font(.callout).foregroundStyle(.secondary)
         }
-        .padding(.vertical, 2)
     }
 }
 
@@ -133,11 +194,9 @@ private struct AddonRow: View {
     var body: some View {
         let dict = store.installed(addon)
         let loading = store.downloading.contains(addon.id)
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(addon.title).font(.body.weight(.medium))
-                Text(detail(dict, loading: loading)).font(.caption).foregroundStyle(.secondary)
-            }
+        HStack(spacing: 10) {
+            DictIcon(symbol: "book")
+            RowText(title: addon.title, detail: detail(dict, loading: loading))
             Spacer(minLength: 8)
             if loading { ProgressView().controlSize(.small) }
             Toggle("启用", isOn: Binding(get: { loading || (dict?.enabled ?? false) },
@@ -147,13 +206,12 @@ private struct AddonRow: View {
                 .disabled(loading || store.isBuilding)
                 .accessibilityLabel(addon.title)
         }
-        .padding(.vertical, 2)
         .help(addon.source)
     }
 
     private func detail(_ dict: DictStore.Dict?, loading: Bool) -> String {
         if loading { return String(localized: "正在下载…") }
-        if let dict { return String(localized: "\(dict.counts.total) 条 · \(addon.license)") }
+        if let dict { return String(localized: "\(dict.counts.total.formatted()) 条 · \(addon.license)") }
         let size = ByteCountFormatter.string(fromByteCount: Int64(addon.size), countStyle: .file)
         return String(localized: "\(size) · \(addon.license) · 启用时下载")
     }
@@ -162,52 +220,98 @@ private struct AddonRow: View {
 private struct DictRow: View {
     @ObservedObject var store: DictStore
     let dict: DictStore.Dict
+    let onRename: () -> Void
+    let onDetails: () -> Void
     let onDelete: () -> Void
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(dict.name).font(.body.weight(.medium))
-                Text(detail).font(.caption).foregroundStyle(.secondary)
-            }
+        HStack(spacing: 10) {
+            DictIcon(symbol: dict.format == "txt" ? "doc.text" : "book")
+            RowText(title: dict.name, detail: detail)
             Spacer(minLength: 8)
-            if dict.pendingReview > 0 {
-                Button("\(dict.pendingReview) 条待读音确认") { store.startReview(dict) }
-                    .buttonStyle(.link)
-                    .disabled(store.isBuilding)
-            }
             Picker("排序策略", selection: Binding(get: { dict.mode }, set: { store.setMode(dict, $0) })) {
                 Text("补充").tag("supplement")
                 Text("常用").tag("common")
             }
             .labelsHidden()
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
+            .buttonStyle(.borderless)
             .fixedSize()
+            .help("排序策略")
             .disabled(store.isBuilding)
             Toggle("启用", isOn: Binding(get: { dict.enabled }, set: { store.setEnabled(dict, $0) }))
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .disabled(store.isBuilding)
-            Button(action: onDelete) {
-                Image(systemName: "trash").foregroundStyle(.secondary)
+                .accessibilityLabel(dict.name)
+            Menu {
+                if dict.pendingReview > 0 {
+                    Button("校对读音（\(dict.pendingReview.formatted()) 条待确认）") { store.startReview(dict) }
+                }
+                Button("重命名…", action: onRename)
+                Button("词库详情…", action: onDetails)
+                Divider()
+                Button("删除词库…", role: .destructive, action: onDelete)
+            } label: {
+                Image(systemName: "ellipsis")
             }
-            .buttonStyle(.borderless)
-            .help("删除词库")
-            .accessibilityLabel("删除词库")
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("更多操作")
+            .accessibilityLabel("更多操作")
             .disabled(store.isBuilding)
         }
-        .padding(.vertical, 2)
     }
 
     private var detail: String {
-        let format = DictStore.formatLabel(dict.format)
-        var parts = [String(localized: "\(format) · \(dict.counts.total) 条")]
-        if dict.counts.no_reading > 0 { parts.append(String(localized: "\(dict.counts.no_reading) 条没有读音")) }
-        if dict.imported_at > 0 {
-            let date = Date(timeIntervalSince1970: TimeInterval(dict.imported_at))
-            parts.append(String(localized: "导入于 \(date.formatted(date: .abbreviated, time: .omitted))"))
+        var text = String(localized: "\(DictStore.formatLabel(dict.format)) · \(dict.counts.total.formatted()) 条")
+        if dict.pendingReview > 0 { text += String(localized: " · \(dict.pendingReview.formatted()) 条待确认") }
+        return text
+    }
+}
+
+private struct DictDetailsSheet: View {
+    let dict: DictStore.Dict
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(dict.name).font(.title3.weight(.semibold))
+                .padding(.horizontal, 20)
+                .padding(.top, 18)
+            Form {
+                Section {
+                    LabeledContent("格式", value: DictStore.formatLabel(dict.format))
+                    LabeledContent("来源文件", value: dict.source)
+                    if dict.imported_at > 0 {
+                        LabeledContent("导入时间", value: Date(timeIntervalSince1970: TimeInterval(dict.imported_at))
+                            .formatted(date: .long, time: .shortened))
+                    }
+                    LabeledContent("排序策略", value: dict.mode == "common" ? String(localized: "常用") : String(localized: "补充"))
+                }
+                Section("词条分析") {
+                    LabeledContent("词条总数", value: dict.counts.total.formatted())
+                    LabeledContent("已确定读音", value: dict.counts.certain.formatted())
+                    if dict.counts.low_confidence > 0 {
+                        LabeledContent(dict.pending == "skip" ? "待读音确认（未导入）" : "待读音确认（按推断读音导入）",
+                                       value: dict.counts.low_confidence.formatted())
+                    }
+                    if dict.counts.no_reading > 0 {
+                        LabeledContent("无法补全读音（不导入）", value: dict.counts.no_reading.formatted())
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            Divider()
+            HStack {
+                Spacer()
+                Button("完成") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding(16)
         }
-        return parts.joined(separator: " · ")
+        .frame(width: 440, height: 420)
     }
 }
 
