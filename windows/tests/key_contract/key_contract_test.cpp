@@ -128,13 +128,6 @@ const KnownGap kKnownGaps[] = {
     // 普通宿主里得到“候选+标点”，严格宿主里标点丢失。
     {State::kComposingZhAsciiPunct, "-", nullptr, "严格宿主", "故障", "英文标点状态组字后按标点，标点丢失"},
     {State::kComposingZhAsciiPunct, "Shift", nullptr, "严格宿主", "故障", "同上（Shift 标点，如 ! ?）"},
-    // 组字中途开 Caps：TIP 不把 Caps Lock 发给 Rime，Rime 拒绝多数键而组字还在。放行会让键漏进
-    // 文档又留着组字，暂按吞键处理。Caps 状态同步的设计尚未成立（测试阶段放行后宿主不再调用
-    // OnKeyDown），先不动。
-    {State::kComposingZh, "Caps", nullptr, "严格宿主", "差异", "组字中途开 Caps 后按键被吞"},
-    {State::kComposingZh, "Caps+Shift", nullptr, "严格宿主", "差异", "同上"},
-    {State::kComposingZhAsciiPunct, "Caps", nullptr, "严格宿主", "差异", "同上（英文标点状态）"},
-    {State::kComposingZhAsciiPunct, "Caps+Shift", nullptr, "严格宿主", "差异", "同上（英文标点状态）"},
 };
 const KnownGap* FindKnown(State st, const char* mods, const char* key) {
   for (const auto& g : kKnownGaps) {
@@ -234,6 +227,24 @@ class Harness {
     return true;
   }
 
+  // 用户按下 Caps Lock：按 TIP 的做法（KeyFlow::OnCapsDown）把 Caps_Lock 发给 Rime，结果同步进 flow。
+  // turning_on 为按下之前系统大写是关着的；回调时系统状态已翻转，所以 ks.caps_lock 取反。
+  // 返回 false 表示 ProcessKey 失败（测试本身出错）。
+  bool PressCaps(bool turning_on, KeyFlow& flow, protocol::SnapshotResponse& out) {
+    KeyStateInput ks;
+    ks.vk = VK_CAPITAL;
+    ks.caps_lock = turning_on;
+    const TranslatedKey tk = TranslateVirtualKey(ks);
+    if (!tk.valid) return false;
+    if (flow.OnCapsDown(false, ++caps_event_time_, caps_event_time_ * 5000ull) != KeyFlow::CapsDown::kSend) {
+      return false;
+    }
+    if (!Send(tk.keycode, KeyFlow::CapsPressModifiers(ks), out)) return false;
+    flow.OnSnapshot(out.composing, out.ascii_mode);
+    flow.SetCapsEaten(out.handled);
+    return true;
+  }
+
   const protocol::SnapshotResponse& last() const { return last_; }
 
  private:
@@ -242,6 +253,7 @@ class Harness {
   protocol::SnapshotResponse last_;
   bool ascii_punct_ = false;
   bool traditional_ = false;
+  uint32_t caps_event_time_ = 0;
 };
 
 }  // namespace
@@ -258,6 +270,119 @@ int wmain(int argc, wchar_t** argv) {
   // 设了 SUZU_KEY_CONTRACT_DUMP 就逐条打印预测与实际，供排查用。
   const bool dump = GetEnvironmentVariableW(L"SUZU_KEY_CONTRACT_DUMP", nullptr, 0) > 0;
   int failures = 0, known = 0, healed = 0, checked = 0;
+
+  // Caps Lock 按下本身（issue #3 追报：组字时开 Caps，字母和 Backspace 都失灵）。
+  // 随包配置 good_old_caps_lock: true、Caps_Lock: clear：开 Caps 时组字被清掉且进入英文，
+  // 不上屏；Rime 把 Caps 键交还系统（未处理），由系统切换大写，TIP 不能吞键，否则系统大写
+  // 状态不变而 Rime 以为变了；关 Caps 回到中文。用自定义配置跑时这些期望可能不适用，
+  // 违约会直接列出，由使用者对照配置判断。
+  for (State st : {State::kIdleZh, State::kComposingZh, State::kComposingZhAsciiPunct,
+                   State::kIdleEn}) {
+    if (!h.Enter(st)) {
+      std::fprintf(stderr, "无法进入状态 %s\n", StateName(st));
+      h.Stop();
+      return 2;
+    }
+    const bool was_ascii = h.last().ascii_mode;
+    KeyFlow flow;
+    flow.OnSnapshot(h.last().composing, h.last().ascii_mode);
+    protocol::SnapshotResponse on, off;
+    if (!h.PressCaps(true, flow, on)) {
+      std::fprintf(stderr, "Caps 按下失败\n");
+      h.Stop();
+      return 2;
+    }
+    ++checked;
+    const bool want_ascii = true;  // 开 Caps 后进入英文（IdleEn 本来就是英文）
+    const bool bad_on = on.handled || !on.commit_text.empty() || on.composing || !on.preedit.empty() ||
+                        on.ascii_mode != want_ascii;
+    if (dump) {
+      std::printf("DUMP\t%s\tCapsOn\thandled=%d\tcommit=%s\tpreedit=%s\tcomposing=%d\tascii=%d\n", StateName(st),
+                  on.handled ? 1 : 0, on.commit_text.c_str(), on.preedit.c_str(), on.composing ? 1 : 0,
+                  on.ascii_mode ? 1 : 0);
+    }
+    if (bad_on) {
+      ++failures;
+      std::printf("违约    %-8s Caps 按下：handled=%d commit=\"%s\" preedit=\"%s\" composing=%d ascii=%d（应未处理、无上屏、无组字、英文）\n",
+                  StateName(st), on.handled ? 1 : 0, on.commit_text.c_str(), on.preedit.c_str(),
+                  on.composing ? 1 : 0, on.ascii_mode ? 1 : 0);
+    }
+    // 之后 TIP 的镜像必须与 Rime 一致，空闲的英文状态不再吞字母。
+    if (flow.composing() != on.composing || flow.ascii_mode() != on.ascii_mode) {
+      ++failures;
+      std::printf("违约    %-8s Caps 按下后镜像与 Rime 不一致\n", StateName(st));
+    }
+    // 再按一次关 Caps：回到按之前的中英状态，不留组字。
+    ++checked;
+    flow.OnSnapshot(on.composing, on.ascii_mode);
+    KeyFlow flow2;
+    flow2.OnSnapshot(on.composing, on.ascii_mode);
+    if (!h.PressCaps(false, flow2, off)) {
+      std::fprintf(stderr, "Caps 关闭失败\n");
+      h.Stop();
+      return 2;
+    }
+    if (dump) {
+      std::printf("DUMP\t%s\tCapsOff\thandled=%d\tcommit=%s\tpreedit=%s\tcomposing=%d\tascii=%d\n", StateName(st),
+                  off.handled ? 1 : 0, off.commit_text.c_str(), off.preedit.c_str(), off.composing ? 1 : 0,
+                  off.ascii_mode ? 1 : 0);
+    }
+    if (off.handled || !off.commit_text.empty() || off.composing || off.ascii_mode != was_ascii) {
+      ++failures;
+      std::printf("违约    %-8s Caps 关闭：handled=%d commit=\"%s\" composing=%d ascii=%d（应未处理、无上屏、恢复 ascii=%d）\n",
+                  StateName(st), off.handled ? 1 : 0, off.commit_text.c_str(), off.composing ? 1 : 0,
+                  off.ascii_mode ? 1 : 0, was_ascii ? 1 : 0);
+    }
+  }
+
+  // 漏掉 Caps 按下（宿主没送、在别的窗口按的）：Caps 已开、Rime 仍在中文组字。TIP 在下一个键之前
+  // 补发一次 Caps（KeyFlow::NeedsCapsResync），之后与正常按 Caps 的结果一致。
+  for (State st : {State::kComposingZh, State::kComposingZhAsciiPunct}) {
+    if (!h.Enter(st)) {
+      std::fprintf(stderr, "无法进入状态 %s\n", StateName(st));
+      h.Stop();
+      return 2;
+    }
+    KeyFlow flow;
+    flow.OnSnapshot(h.last().composing, h.last().ascii_mode);
+    KeyStateInput ks;
+    ks.vk = VK_BACK;
+    ks.caps_lock = true;
+    ++checked;
+    if (!flow.NeedsCapsResync(ks)) {
+      ++failures;
+      std::printf("违约    %-8s 漏掉 Caps 按下：TIP 没发现要补发\n", StateName(st));
+      continue;
+    }
+    protocol::SnapshotResponse fixed;
+    if (!h.Send(0xFFE5, 0, fixed)) {
+      h.Stop();
+      return 2;
+    }
+    flow.MarkCapsResynced();
+    flow.OnSnapshot(fixed.composing, fixed.ascii_mode);
+    if (dump) {
+      std::printf("DUMP\t%s\tResync\thandled=%d\tcommit=%s\tcomposing=%d\tascii=%d\n", StateName(st),
+                  fixed.handled ? 1 : 0, fixed.commit_text.c_str(), fixed.composing ? 1 : 0,
+                  fixed.ascii_mode ? 1 : 0);
+    }
+    if (fixed.handled || !fixed.commit_text.empty() || fixed.composing || !fixed.ascii_mode ||
+        flow.NeedsCapsResync(ks) ||
+        flow.TestKeyDown(ks, TranslateVirtualKey(ks))) {
+      ++failures;
+      std::printf("违约    %-8s 补发 Caps 后：handled=%d commit=\"%s\" composing=%d ascii=%d（应清掉组字、英文、不再吞 Backspace）\n",
+                  StateName(st), fixed.handled ? 1 : 0, fixed.commit_text.c_str(),
+                  fixed.composing ? 1 : 0, fixed.ascii_mode ? 1 : 0);
+    }
+    KeyFlow restore;
+    restore.OnSnapshot(fixed.composing, fixed.ascii_mode);
+    protocol::SnapshotResponse off;
+    if (!h.PressCaps(false, restore, off)) {
+      h.Stop();
+      return 2;
+    }
+  }
+
   for (State st : {State::kIdleZh, State::kComposingZh, State::kComposingZhAsciiPunct,
                    State::kIdleEn}) {
     for (const auto& m : kMods) {
@@ -276,9 +401,18 @@ int wmain(int argc, wchar_t** argv) {
           h.Stop();
           return 2;
         }
-        const protocol::SnapshotResponse before = h.last();
+        // 带 Caps 的组合：用户先在这个状态下按了 Caps，之后才按这个键。
         KeyFlow flow;
-        flow.OnSnapshot(before.composing, before.ascii_mode);
+        flow.OnSnapshot(h.last().composing, h.last().ascii_mode);
+        if (m.caps) {
+          protocol::SnapshotResponse on;
+          if (!h.PressCaps(true, flow, on)) {
+            std::fprintf(stderr, "Caps 按下失败\n");
+            h.Stop();
+            return 2;
+          }
+        }
+        const protocol::SnapshotResponse before = h.last();
         const bool claim = flow.TestKeyDown(ks, tk);
 
         protocol::SnapshotResponse after;
@@ -288,6 +422,16 @@ int wmain(int argc, wchar_t** argv) {
           return 2;
         }
         ++checked;
+        if (m.caps) {
+          // 关掉 Caps，下一个用例从干净的中英状态开始。
+          KeyFlow restore;
+          restore.OnSnapshot(after.composing, after.ascii_mode);
+          protocol::SnapshotResponse off;
+          if (!h.PressCaps(false, restore, off)) {
+            h.Stop();
+            return 2;
+          }
+        }
         if (dump) {
           std::printf("DUMP\t%s\t%s\t%s\tclaim=%d\thandled=%d\tcommit=%s\tpreedit=%s\n", StateName(st), m.name,
                       k.name, claim ? 1 : 0, after.handled ? 1 : 0, after.commit_text.c_str(),

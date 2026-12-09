@@ -41,6 +41,39 @@ class KeyFlow {
   void SetShiftUpEaten(bool eaten) noexcept { shift_up_eaten_ = eaten; }
   bool shift_up_eaten() const noexcept { return shift_up_eaten_; }
 
+  // Caps Lock 按下。Rime 的 ascii_composer 靠 Caps_Lock 键本身切换中英、清理或上屏组字，
+  // 并且 Lock 掩码置位时会拒绝字母、Backspace、Esc、方向键等（good_old_caps_lock 下
+  // 连 Caps 键也交还系统）。不把 Caps 键发给 Rime，组字就留在 Rime 里，之后的键全被拒绝
+  // （实机：组字时开 Caps，字母和 Backspace 都失灵）。所以和小狼毫（WeaselTSF/KeyEvent.cpp）
+  // 一样把这次按下发给 Rime，由生效的配置决定怎么处理组字，不在这里写死。
+  // OnTestKeyDown 与 OnKeyDown 都可能先到（严格宿主放行后不再调 OnKeyDown），所以和 Shift
+  // 松开一样先到先处理，同一次按下的后一个回调只报告同样的结果。
+  enum class CapsDown {
+    kPass,  // 不用发给 Rime：自动重复，或我们自己注入的还原按键
+    kSend,  // 调用方把 Caps_Lock 发给 Rime，再 SetCapsEaten
+    kDone,  // 这次按下已处理过：回报 caps_eaten()
+  };
+  // repeat：lParam 的“上次按下状态”位，按住不放产生的重复按下。
+  CapsDown OnCapsDown(bool repeat, uint32_t event_time, uint64_t now_ms) noexcept;
+  // Caps 松开：Rime 吃掉了按下（good_old_caps_lock 为 false 时），松开也不交给应用。
+  bool OnCapsUp(uint64_t now_ms) const noexcept;
+  void SetCapsEaten(bool eaten) noexcept { caps_eaten_ = eaten; }
+  bool caps_eaten() const noexcept { return caps_eaten_; }
+  // Rime 吃掉了 Caps 按下，系统却已经翻转了大写状态：调用方注入一次 Caps 点按还原。
+  // 注入的按下与松开也会回到本 TIP，此后一小段时间内的 Caps 事件一律忽略。
+  void ArmCapsInjectGuard(uint64_t now_ms) noexcept { caps_ignore_until_ms_ = now_ms + 500; }
+
+  // 没看到 Caps 按下（宿主没送、焦点在别处按的）却发现 Caps 已开着而 Rime 仍在中文组字：
+  // 补发一次 Caps 按下，让 Rime 与系统状态对上。每次真实的 Caps 事件后最多补一次，
+  // 配置里 Caps 不切换中英（noop）时补发也没有效果，不会反复发。
+  bool NeedsCapsResync(const KeyStateInput& ks) const noexcept;
+  void MarkCapsResynced() noexcept { caps_resynced_ = true; }
+  // Caps 按下发给 Rime 时带的修饰键。系统在回调之前已经翻转了大写状态（ks.caps_lock 是
+  // 翻转之后的），而 Rime 约定 Caps_Lock 键到达时 Lock 还是按下之前的状态（IBus 的行为，
+  // 见 librime ascii_composer.cc 的注释），所以把 Lock 位取反（小狼毫同样处理）。
+  // ks 是 Caps 键自己的按键状态。补发（NeedsCapsResync）发的是不带修饰键的 0。
+  static int32_t CapsPressModifiers(const KeyStateInput& ks) noexcept;
+
   // Updates the mirror of Rime state from a server snapshot.
   void OnSnapshot(bool composing, bool ascii_mode) noexcept;
 
@@ -75,6 +108,13 @@ class KeyFlow {
   uint32_t shift_up_time_ = 0;
   uint64_t shift_up_at_ms_ = 0;
   bool shift_up_eaten_ = false;
+  // 最近一次已处理的 Caps 按下（判重）与 Rime 对它的处理结果。
+  bool caps_down_handled_ = false;
+  uint32_t caps_down_time_ = 0;
+  uint64_t caps_down_at_ms_ = 0;
+  bool caps_eaten_ = false;
+  uint64_t caps_ignore_until_ms_ = 0;
+  bool caps_resynced_ = false;
 };
 
 }  // namespace suzu::win::tip

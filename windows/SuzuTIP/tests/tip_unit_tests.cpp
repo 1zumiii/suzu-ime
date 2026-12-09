@@ -115,7 +115,9 @@ void TestKeyFlowTestIsPure() {
   // Composing: editing keys are ours.
   flow.OnSnapshot(true, false);
   {
-    // Caps Lock turned on mid-composition is left as before (see key_contract).
+    // Caps still on while composing (the Caps press was missed): the policy stays
+    // "claim"; TextService resyncs first (NeedsCapsResync) so this is not reached
+    // in practice.
     KeyStateInput caps_space = Key(VK_SPACE);
     caps_space.caps_lock = true;
     EXPECT(flow.TestKeyDown(caps_space, TranslateVirtualKey(caps_space)));
@@ -138,6 +140,66 @@ void TestKeyFlowModifiersAreNeverEaten() {
   }
   flow.OnSnapshot(true, false);
   EXPECT(!flow.TestKeyDown(Key(VK_SHIFT, true), TranslateVirtualKey(Key(VK_SHIFT, true))));
+}
+
+// Caps Lock 按下发给 Rime：先到先处理、判重、忽略自动重复与注入的还原键、松开跟随按下。
+void TestKeyFlowCapsDown() {
+  using CD = KeyFlow::CapsDown;
+  KeyStateInput caps = Key(VK_CAPITAL);
+  caps.caps_lock = true;  // 回调时系统状态已翻转
+  const TranslatedKey tc = TranslateVirtualKey(caps);
+  EXPECT(tc.valid && tc.keycode == 0xFFE5);
+  // Rime 要按下之前的状态：Lock 位取反。
+  EXPECT((KeyFlow::CapsPressModifiers(caps) & kRimeLockMask) == 0);
+  KeyStateInput caps_off = Key(VK_CAPITAL);
+  EXPECT((KeyFlow::CapsPressModifiers(caps_off) & kRimeLockMask) != 0);
+
+  KeyFlow flow;
+  EXPECT(flow.OnCapsDown(false, 100, 10000) == CD::kSend);
+  flow.SetCapsEaten(false);
+  // 同一次按下的第二个回调（OnTestKeyDown 之后的 OnKeyDown，或 Word 的多次测试）。
+  EXPECT(flow.OnCapsDown(false, 100, 10005) == CD::kDone);
+  EXPECT(!flow.caps_eaten());
+  EXPECT(!flow.OnCapsUp(10100));
+  // 下一次按下（时间不同）重新发给 Rime；Rime 吞了就记下来，松开也吞。
+  EXPECT(flow.OnCapsDown(false, 400, 10400) == CD::kSend);
+  flow.SetCapsEaten(true);
+  EXPECT(flow.OnCapsDown(false, 400, 10401) == CD::kDone && flow.caps_eaten());
+  EXPECT(flow.OnCapsDown(true, 450, 10450) == CD::kDone);  // 自动重复跟随
+  EXPECT(flow.OnCapsUp(10600));
+  // 没处理过的自动重复（TIP 刚启用时按着 Caps）：不发。
+  KeyFlow fresh;
+  EXPECT(fresh.OnCapsDown(true, 1, 10) == CD::kPass);
+  // 注入的还原按键回到本 TIP：一小段时间内的按下与松开都放过。
+  flow.ArmCapsInjectGuard(20000);
+  EXPECT(flow.OnCapsDown(false, 900, 20010) == CD::kPass);
+  EXPECT(!flow.OnCapsUp(20020));
+  EXPECT(flow.OnCapsDown(false, 5000, 21000) == CD::kSend);  // 过了保护期
+  // 焦点切换清掉判重状态。
+  flow.Reset();
+  EXPECT(!flow.caps_eaten());
+}
+
+// 漏掉 Caps 按下：Caps 开着而 Rime 仍在中文组字，补发一次，每次真实 Caps 事件后最多一次。
+void TestKeyFlowCapsResync() {
+  KeyStateInput a = Key('A');
+  a.caps_lock = true;
+  KeyFlow flow;
+  EXPECT(!flow.NeedsCapsResync(a));  // 没在组字
+  flow.OnSnapshot(true, false);
+  EXPECT(flow.NeedsCapsResync(a));
+  KeyStateInput no_caps = Key('A');
+  EXPECT(!flow.NeedsCapsResync(no_caps));  // 大写没开
+  flow.MarkCapsResynced();
+  EXPECT(!flow.NeedsCapsResync(a));  // 配置里 Caps 不切换时不反复发
+  // 真实的 Caps 事件重新武装。
+  KeyStateInput caps = Key(VK_CAPITAL);
+  caps.caps_lock = true;
+  EXPECT(flow.OnCapsDown(false, 1, 10) == KeyFlow::CapsDown::kSend);
+  EXPECT(flow.NeedsCapsResync(a));
+  // 已经是英文：不用补发。
+  flow.OnSnapshot(true, true);
+  EXPECT(!flow.NeedsCapsResync(a));
 }
 
 void TestKeyFlowShiftTap() {
@@ -494,6 +556,8 @@ int main() {
   TestKeyTranslator();
   TestKeyFlowTestIsPure();
   TestKeyFlowModifiersAreNeverEaten();
+  TestKeyFlowCapsDown();
+  TestKeyFlowCapsResync();
   TestKeyFlowShiftTap();
   TestHostCapabilitiesByToken();
   TestToastAnchor();
