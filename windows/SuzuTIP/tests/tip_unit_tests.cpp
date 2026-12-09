@@ -88,6 +88,11 @@ void TestKeyFlowTestIsPure() {
   EXPECT(!flow.TestKeyDown(Key(VK_SPACE), TranslateVirtualKey(Key(VK_SPACE))));
   EXPECT(!flow.TestKeyDown(Key(VK_RETURN), TranslateVirtualKey(Key(VK_RETURN))));
   EXPECT(!flow.TestKeyDown(Key(VK_BACK), TranslateVirtualKey(Key(VK_BACK))));
+  // Not composing: main-row digits belong to the application (issue #3),
+  // but while composing they select candidates.
+  EXPECT(!flow.TestKeyDown(Key('1'), TranslateVirtualKey(Key('1'))));
+  EXPECT(!flow.TestKeyDown(Key('0'), TranslateVirtualKey(Key('0'))));
+  EXPECT(flow.TestKeyDown(Key('1', true), TranslateVirtualKey(Key('1', true))));  // '!' stays ours
   // Ctrl shortcuts pass through when not composing.
   EXPECT(!flow.TestKeyDown(Key('C', false, true), TranslateVirtualKey(Key('C', false, true))));
 
@@ -95,6 +100,7 @@ void TestKeyFlowTestIsPure() {
   flow.OnSnapshot(true, false);
   EXPECT(flow.TestKeyDown(Key(VK_SPACE), TranslateVirtualKey(Key(VK_SPACE))));
   EXPECT(flow.TestKeyDown(Key(VK_BACK), TranslateVirtualKey(Key(VK_BACK))));
+  EXPECT(flow.TestKeyDown(Key('1'), TranslateVirtualKey(Key('1'))));  // candidate select
 
   // Ascii mode, not composing: letters go straight to the application.
   flow.OnSnapshot(false, true);

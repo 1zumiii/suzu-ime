@@ -69,6 +69,12 @@ bool KeyFlow::TestKeyDown(const KeyStateInput& ks,
   if (ks.ctrl || ks.alt || ascii_mode_) {
     return false;
   }
+  // 空闲时数字键 Rime 不处理（没有候选可选），交给应用。若在这里声明吞掉，
+  // 再在 OnKeyDown 里回“未处理”，WPS 表格编辑框、微信等只认测试结果的宿主
+  // 会把这个键丢掉（issue #3）。
+  if (tk.keycode >= '0' && tk.keycode <= '9') {
+    return false;
+  }
   return IsPrintableKeysym(tk.keycode);
 }
 
