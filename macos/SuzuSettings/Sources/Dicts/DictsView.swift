@@ -57,6 +57,9 @@ struct DictsView: View {
         .sheet(item: Binding(get: { store.preview }, set: { if $0 == nil { store.cancelPreview() } })) { preview in
             DictImportSheet(store: store, preview: preview)
         }
+        .sheet(item: Binding(get: { store.reviewing }, set: { if $0 == nil { store.finishReview() } })) { dict in
+            ReadingReviewSheet(store: store, dict: dict)
+        }
         .confirmationDialog(
             "删除词库“\(pendingDelete?.name ?? "")”？",
             isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
@@ -168,7 +171,12 @@ private struct DictRow: View {
                 Text(detail).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            Picker("定位", selection: Binding(get: { dict.mode }, set: { store.setMode(dict, $0) })) {
+            if dict.pendingReview > 0 {
+                Button("\(dict.pendingReview) 条待读音确认") { store.startReview(dict) }
+                    .buttonStyle(.link)
+                    .disabled(store.isBuilding)
+            }
+            Picker("排序策略", selection: Binding(get: { dict.mode }, set: { store.setMode(dict, $0) })) {
                 Text("补充").tag("supplement")
                 Text("常用").tag("common")
             }
@@ -210,49 +218,49 @@ private struct DictImportSheet: View {
     let preview: DictStore.Preview
     @State private var name = ""
     @State private var mode = "supplement"
+    @State private var pending = "skip"
+
+    private var counts: DictStore.Counts { preview.counts }
+    private var willImport: Int { pending == "include" ? counts.certain + counts.low_confidence : counts.certain }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("导入词库").font(.title3.weight(.semibold))
+                Text(store.previewFileName).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
             Form {
                 Section {
-                    TextField("名称", text: $name)
-                    Picker("定位", selection: $mode) {
+                    TextField("词库名称", text: $name)
+                    Picker("排序策略", selection: $mode) {
                         Text("补充").tag("supplement")
                         Text("常用").tag("common")
                     }
                     .pickerStyle(.segmented)
                 } footer: {
-                    Text(mode == "common"
-                         ? "常用：词库里的词按常用词排序，和内置词库重复的词也会提前。"
-                         : "补充：只加入新词，和内置词库重复的词保持原来的位置。")
+                    Text(mode == "common" ? "按常用词排序，与内置词库重复的词也会靠前。" : "只加入新词，不改变内置词库已有词的顺序。")
                 }
-                Section("读音") {
-                    LabeledContent("词条", value: "\(preview.counts.total)")
-                    LabeledContent("文件自带读音", value: "\(preview.counts.from_file)")
-                    LabeledContent("按内置词库补上读音", value: "\(preview.counts.inferred)")
-                    if preview.counts.no_reading > 0 {
-                        LabeledContent("补不出读音（不会导入输入法）", value: "\(preview.counts.no_reading)")
+                Section("词条分析") {
+                    LabeledContent("词条总数", value: counts.total.formatted())
+                    LabeledContent("已确定读音", value: counts.certain.formatted())
+                    if counts.low_confidence > 0 {
+                        LabeledContent("待读音确认", value: "\(counts.low_confidence.formatted()) 条")
                     }
-                    if preview.counts.dup_main > 0 {
-                        LabeledContent("内置词库已有", value: "\(preview.counts.dup_main)")
-                    }
-                    if preview.bad_lines > 0 {
-                        LabeledContent("无法识别的行", value: "\(preview.bad_lines)")
+                    if counts.no_reading > 0 {
+                        LabeledContent("无法补全读音", value: "\(counts.no_reading.formatted()) 条，不导入")
                     }
                 }
-                if store.lowMatched > 0 {
-                    Section {
-                        ForEach(store.lowEntries) { entry in
-                            ReadingRow(store: store, entry: entry)
+                if counts.low_confidence > 0 {
+                    Section("读音处理") {
+                        Picker("读音处理", selection: $pending) {
+                            option("跳过待确认词条", "仅导入读音已确定的词条。").tag("skip")
+                            option("使用自动推断的读音", "导入全部词条，部分读音可能不准确。").tag("include")
+                            option("手动校对读音", "先导入读音已确定的词条，再逐条校对其余词条。").tag("review")
                         }
-                        if store.lowMatched > store.lowEntries.count {
-                            Text("还有 \(store.lowMatched - store.lowEntries.count) 条未列出。")
-                                .foregroundStyle(.secondary)
-                        }
-                    } header: {
-                        Text("拿不准的读音（\(store.lowMatched) 条）")
-                    } footer: {
-                        Text("这些词里有多音字，读音是推断的。不对的可以直接改，音节用空格隔开。")
+                        .pickerStyle(.radioGroup)
+                        .labelsHidden()
                     }
                 }
                 if let error = store.error {
@@ -265,18 +273,87 @@ private struct DictImportSheet: View {
             .formStyle(.grouped)
             Divider()
             HStack {
+                Text("将导入 \(willImport.formatted()) 条词条").foregroundStyle(.secondary)
                 Spacer()
                 Button("取消") { store.cancelPreview() }
                     .keyboardShortcut(.cancelAction)
-                Button("导入") { store.commitPreview(name: name, mode: mode) }
+                Button("导入") { store.commitPreview(name: name, mode: mode, pending: pending) }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || willImport == 0)
             }
             .padding(16)
         }
-        .frame(width: 520, height: 560)
+        .frame(width: 500, height: counts.low_confidence > 0 ? 580 : 440)
         .onAppear { name = preview.name }
+    }
+
+    private func option(_ title: LocalizedStringKey, _ detail: LocalizedStringKey) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            Text(detail).font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+// MARK: - 读音校对
+
+private struct ReadingReviewSheet: View {
+    @ObservedObject var store: DictStore
+    let dict: DictStore.Dict
+    @State private var query = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("校对读音").font(.title3.weight(.semibold))
+                    Text("\(dict.name) · 待读音确认 \(store.reviewMatched.formatted()) 条")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+                TextField("搜索词或拼音", text: $query)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 180)
+                    .onSubmit { store.loadReview(query: query, append: false) }
+                    .onChange(of: query) { _, q in if q.isEmpty { store.loadReview(query: "", append: false) } }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
+            Divider()
+            List {
+                ForEach(store.reviewEntries) { entry in
+                    ReadingRow(store: store, entry: entry)
+                }
+                if store.reviewEntries.count < store.reviewMatched {
+                    Button("加载更多") { store.loadReview(query: query, append: true) }
+                        .buttonStyle(.link)
+                }
+                if store.reviewEntries.isEmpty {
+                    Text(query.isEmpty ? "没有待确认的读音。" : "没有找到匹配的词条。").foregroundStyle(.secondary)
+                }
+            }
+            .listStyle(.inset)
+            if let error = store.error {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Color(nsColor: .systemRed))
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+            }
+            Divider()
+            HStack {
+                Text("修改读音后按回车确认，音节之间用空格分隔。").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("全部使用推断读音") { store.acceptAllPending(dict) }
+                    .disabled(store.reviewMatched == 0)
+                Button("完成") { store.finishReview() }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+            }
+            .padding(16)
+        }
+        .frame(width: 560, height: 520)
     }
 }
 
@@ -287,7 +364,7 @@ private struct ReadingRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text(entry.word).frame(width: 140, alignment: .leading)
+            Text(entry.word).frame(width: 160, alignment: .leading)
             TextField("读音", text: $text)
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
@@ -295,18 +372,23 @@ private struct ReadingRow: View {
             Text(DictStore.sourceLabel(entry.source))
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .frame(width: 88, alignment: .trailing)
+                .frame(width: 64, alignment: .trailing)
         }
         .onAppear { text = entry.reading }
     }
 
+    /// 回车确认：原样回车也算确认推断的读音
     private func apply() {
         let next = text.trimmingCharacters(in: .whitespaces)
-        guard !next.isEmpty, next != entry.reading else { return }
+        guard !next.isEmpty else { text = entry.reading; return }
         if !store.setReading(entry, to: next) { text = entry.reading }
     }
 }
 
 extension DictStore.Preview: Identifiable {
     var id: String { token }
+}
+
+extension DictStore.Dict: Hashable {
+    func hash(into h: inout Hasher) { h.combine(id) }
 }

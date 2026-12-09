@@ -38,10 +38,12 @@ SuzuStatus list(const std::string & user_dir, std::string * out_json);
 // 修改一个词库：{"enabled": bool, "mode": "...", "name": "...", "delete": true}
 SuzuStatus update(const std::string & user_dir, const std::string & shared_dir, const std::string & id,
                   const std::string & changes_json, std::string * out_json);
-// 查看词条：scope 是 id 或 "staging/<token>"；filter 为 low（低置信度读音）、limited（有能力限制）或 all
-SuzuStatus entries(const std::string & user_dir, const std::string & scope, const std::string & filter, int offset,
-                   int limit, std::string * out_json);
-// 修正一条词的读音（低置信度预览里改）。新读音必须由主词库认识的音节组成
+// 查看词条：scope 是 id 或 "staging/<token>"；filter 为 low（待确认读音）、limited（有能力限制）或 all；
+// query 非空时只留词或读音（不计空格）里包含它的
+SuzuStatus entries(const std::string & user_dir, const std::string & scope, const std::string & filter,
+                   const std::string & query, int offset, int limit, std::string * out_json);
+// 修正一条词的读音，修正后不再算待确认。新读音必须由主词库认识的音节组成。
+// 不重新合并：改完一批后调用 update(id, "{}") 合并一次
 SuzuStatus set_reading(const std::string & user_dir, const std::string & shared_dir, const std::string & scope,
                        const std::string & word, const std::string & old_reading, const std::string & new_reading,
                        std::string * out_json);

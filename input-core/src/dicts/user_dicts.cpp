@@ -695,6 +695,14 @@ void cleanup_staging(const std::string & user_dir) {
     }
 }
 
+// 待确认读音（多音字推断拿不准）的处理：skip 先不进合并词库，include 按推断的读音一起合并
+std::string pending_value(const std::string & v) { return v == "skip" ? "skip" : "include"; }
+
+std::string pending_of(const std::map<std::string, std::string> & kv) {
+    auto it = kv.find("pending");
+    return it == kv.end() ? "include" : pending_value(it->second);
+}
+
 // 定位：supplement 补充、common 常用、source 保留来源权重（内置附加词库用）
 std::string mode_value(const std::string & v) {
     return v == "common" || v == "source" ? v : "supplement";
@@ -708,7 +716,7 @@ std::string mode_of(const std::map<std::string, std::string> & kv) {
 
 struct Counts {
     int64_t total = 0, with_reading = 0, from_file = 0, inferred = 0, low = 0, no_reading = 0, bad_file = 0,
-            ai_limited = 0, dup_main = 0;
+            ai_limited = 0, dup_main = 0, certain = 0;
 };
 
 Counts count(const std::vector<Entry> & es, const MainDict * m) {
@@ -719,6 +727,7 @@ Counts count(const std::vector<Entry> & es, const MainDict * m) {
         if (e.src == "file" || e.src == "user") c.from_file++;
         if (e.src == "word" || e.src == "segment" || e.src == "char") c.inferred++;
         if (e.low) c.low++;
+        if (!e.reading.empty() && !e.low) c.certain++;
         if (e.reading.empty()) c.no_reading++;
         if (e.flags.find("bad_file_reading") != std::string::npos) c.bad_file++;
         if (e.flags.find("ai_length") != std::string::npos) c.ai_limited++;
@@ -736,7 +745,7 @@ std::string counts_json(const Counts & c) {
            ",\"from_file\":" + std::to_string(c.from_file) + ",\"inferred\":" + std::to_string(c.inferred) +
            ",\"low_confidence\":" + std::to_string(c.low) + ",\"no_reading\":" + std::to_string(c.no_reading) +
            ",\"bad_file_reading\":" + std::to_string(c.bad_file) + ",\"ai_limited\":" + std::to_string(c.ai_limited) +
-           ",\"dup_main\":" + std::to_string(c.dup_main) + "}";
+           ",\"dup_main\":" + std::to_string(c.dup_main) + ",\"certain\":" + std::to_string(c.certain) + "}";
 }
 
 std::string entry_json(const Entry & e) {
@@ -908,7 +917,8 @@ std::string dict_json(const std::string & user_dir, const std::string & id, bool
     Counts c = count(es, nullptr);
     return "{\"id\":" + json::quote(id) + ",\"name\":" + json::quote(kv["name"]) + ",\"format\":" +
            json::quote(kv["format"]) + ",\"source\":" + json::quote(kv["source"]) + ",\"mode\":" +
-           json::quote(mode_of(kv)) + ",\"enabled\":" + (enabled ? "true" : "false") + ",\"imported_at\":" +
+           json::quote(mode_of(kv)) + ",\"pending\":" + json::quote(pending_of(kv)) + ",\"enabled\":" +
+           (enabled ? "true" : "false") + ",\"imported_at\":" +
            (kv["imported_at"].empty() ? "0" : kv["imported_at"]) + ",\"counts\":" + counts_json(c) + "}";
 }
 
@@ -928,6 +938,7 @@ SuzuStatus commit(const std::string & user_dir, const std::string & shared_dir, 
     for (auto & [k, v] : opts) {
         if (k == "name" && v.kind == json::Value::String && !trim(v.str).empty()) kv["name"] = clean_value(trim(v.str));
         else if (k == "mode" && v.kind == json::Value::String) kv["mode"] = mode_value(v.str);
+        else if (k == "pending" && v.kind == json::Value::String) kv["pending"] = pending_value(v.str);
         else if (k == "enabled" && v.kind == json::Value::Bool) enabled = v.b;
         else if (k == "id" && v.kind == json::Value::String) {
             if (!valid_id(v.str) || v.str == "staging") return SUZU_E_INVALID_ARGUMENT;
@@ -1013,6 +1024,9 @@ SuzuStatus update(const std::string & user_dir, const std::string & shared_dir, 
         } else if (k == "mode" && v.kind == json::Value::String) {
             kv["mode"] = mode_value(v.str);
             man_changed = true;
+        } else if (k == "pending" && v.kind == json::Value::String) {
+            kv["pending"] = pending_value(v.str);
+            man_changed = true;
         } else if (k == "enabled" && v.kind == json::Value::Bool) {
             auto it = std::find(ids.begin(), ids.end(), id);
             if (v.b && it == ids.end()) ids.push_back(id);
@@ -1039,19 +1053,28 @@ SuzuStatus update(const std::string & user_dir, const std::string & shared_dir, 
     return SUZU_OK;
 }
 
-SuzuStatus entries(const std::string & user_dir, const std::string & scope, const std::string & filter, int offset,
-                   int limit, std::string * out_json) {
+SuzuStatus entries(const std::string & user_dir, const std::string & scope, const std::string & filter,
+                   const std::string & query, int offset, int limit, std::string * out_json) {
     if (!valid_scope(scope)) return SUZU_E_INVALID_ARGUMENT;
     std::vector<Entry> es;
     if (!load_entries(root(user_dir) / P(scope) / "entries.tsv", &es)) return SUZU_E_NOT_FOUND;
     if (offset < 0) offset = 0;
     if (limit <= 0 || limit > 1000) limit = 200;
+    // 搜索：词里包含，或读音（去掉空格）里包含
+    std::string q = trim(query), q_code;
+    for (char c : q) if (c != ' ' && c != '\'') q_code += (char)std::tolower((unsigned char)c);
     std::string o = "{\"entries\":[";
     int matched = 0, shown = 0;
     for (const auto & e : es) {
         bool ok = filter == "all" || (filter == "low" && e.low) || (filter == "limited" && !e.flags.empty()) ||
                   (filter == "no_reading" && e.reading.empty());
         if (!ok) continue;
+        if (!q.empty()) {
+            std::string code = e.reading;
+            code.erase(std::remove(code.begin(), code.end(), ' '), code.end());
+            if (e.word.find(q) == std::string::npos && (q_code.empty() || code.find(q_code) == std::string::npos))
+                continue;
+        }
         if (matched++ < offset || shown >= limit) continue;
         o += (shown ? "," : "") + entry_json(e);
         shown++;
@@ -1070,7 +1093,8 @@ SuzuStatus set_reading(const std::string & user_dir, const std::string & shared_
     if (!load_entries(f, &es)) return SUZU_E_NOT_FOUND;
     MainDict m;
     std::string err;
-    if (!load_main(user_dir, shared_dir, nullptr, &m, &err)) return SUZU_E_NOT_FOUND;
+    std::unordered_set<std::string> want{word};   // 只要音节表和单字，不读整个主词库
+    if (!load_main(user_dir, shared_dir, &want, &m, &err)) return SUZU_E_NOT_FOUND;
     const std::string rd = normalize_reading(new_reading);
     auto cps = codepoints(word);
     size_t han = 0;
@@ -1094,10 +1118,7 @@ SuzuStatus set_reading(const std::string & user_dir, const std::string & shared_
     }
     if (!found) return SUZU_E_NOT_FOUND;
     if (!save_entries(f, es)) return SUZU_E_IO;
-    if (scope.rfind("staging/", 0) != 0) {
-        auto ids = read_enabled(user_dir);
-        if (std::find(ids.begin(), ids.end(), scope) != ids.end()) compose(user_dir, shared_dir, &err);
-    }
+    // 不在这里重新合并：校对时一次改很多条，改完由调用方 update(id, "{}") 合并一次
     *out_json = "{\"reading\":" + json::quote(rd) + "}";
     return SUZU_OK;
 }
@@ -1105,14 +1126,16 @@ SuzuStatus set_reading(const std::string & user_dir, const std::string & shared_
 SuzuStatus compose(const std::string & user_dir, const std::string & shared_dir, std::string * err) {
     const fs::path r = root(user_dir);
     auto ids = read_enabled(user_dir);
-    struct Src { std::string id, mode; std::vector<Entry> es; };
+    struct Src { std::string id, mode; bool skip_low = false; std::vector<Entry> es; };
     std::vector<Src> srcs;
     std::unordered_set<std::string> want;
     for (const auto & id : ids) {
         Src s;
         s.id = id;
         if (!is_file(r / id / "manifest.txt")) continue;
-        s.mode = mode_of(read_kv(r / id / "manifest.txt"));
+        const auto man = read_kv(r / id / "manifest.txt");
+        s.mode = mode_of(man);
+        s.skip_low = pending_of(man) == "skip";
         if (!load_entries(r / id / "entries.tsv", &s.es)) {
             *err = "read_failed:" + id;
             write_atomic(r / "next.txt", "error=" + *err + "\n" + "signature=" + hex64(fnv1a("error")) + "\n");
@@ -1134,7 +1157,7 @@ SuzuStatus compose(const std::string & user_dir, const std::string & shared_dir,
         const bool common = s.mode == "common";
         const bool source = s.mode == "source";
         for (const auto & e : s.es) {
-            if (e.reading.empty()) continue;
+            if (e.reading.empty() || (s.skip_low && e.low)) continue;
             auto cps = codepoints(e.word);
             size_t han = 0;
             for (uint32_t c : cps) han += is_han(c) ? 1 : 0;

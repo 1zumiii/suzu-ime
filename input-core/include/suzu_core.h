@@ -373,18 +373,20 @@ SUZU_CORE_API SuzuStatus suzu_core_reload_settings(SuzuCore *core);
 SUZU_CORE_API SuzuStatus suzu_dicts_preview_json(const char *user_data_dir, const char *shared_data_dir,
                                                  const char *file_path, char **out_json);
 /* 确认导入暂存的词库。options_json：{"name": 名称, "mode": "supplement"|"common"|"source", "enabled": bool,
- * "id": 固定 id}。source 按文件里的权重合并（内置附加词库用）；给了 id 就用它，已有同 id 的词库会被替换。 */
+ * "pending": "skip"|"include", "id": 固定 id}。pending 决定待确认读音的词条先跳过还是按推断读音一起导入。source 按文件里的权重合并（内置附加词库用）；给了 id 就用它，已有同 id 的词库会被替换。 */
 SUZU_CORE_API SuzuStatus suzu_dicts_commit_json(const char *user_data_dir, const char *shared_data_dir,
                                                 const char *token, const char *options_json, char **out_json);
 /* 已导入的词库与最近一次构建状态 */
 SUZU_CORE_API SuzuStatus suzu_dicts_list_json(const char *user_data_dir, char **out_json);
-/* 修改一个词库：{"enabled": bool, "mode": ..., "name": ..., "delete": true} */
+/* 修改一个词库：{"enabled": bool, "mode": ..., "pending": ..., "name": ..., "delete": true}；{} 只重新合并 */
 SUZU_CORE_API SuzuStatus suzu_dicts_update_json(const char *user_data_dir, const char *shared_data_dir,
                                                 const char *dict_id, const char *changes_json, char **out_json);
-/* 查看词条。scope 为词库 id 或 "staging/<token>"；filter 为 low、limited、no_reading 或 all */
+/* 查看词条。scope 为词库 id 或 "staging/<token>"；filter 为 low（待确认读音）、limited、no_reading 或 all；
+ * query 可为 NULL，非空时只返回词或读音里包含它的 */
 SUZU_CORE_API SuzuStatus suzu_dicts_entries_json(const char *user_data_dir, const char *scope, const char *filter,
-                                                 int32_t offset, int32_t limit, char **out_json);
-/* 修正一条词的读音。新读音不合法返回 SUZU_E_VALIDATION */
+                                                 const char *query, int32_t offset, int32_t limit, char **out_json);
+/* 修正一条词的读音，修正后不再算待确认。新读音不合法返回 SUZU_E_VALIDATION。
+ * 不重新合并：改完一批后用 suzu_dicts_update_json(id, "{}") 合并一次 */
 SUZU_CORE_API SuzuStatus suzu_dicts_set_reading_json(const char *user_data_dir, const char *shared_data_dir,
                                                      const char *scope, const char *word, const char *old_reading,
                                                      const char *new_reading, char **out_json);

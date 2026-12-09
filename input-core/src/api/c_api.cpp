@@ -565,10 +565,11 @@ extern "C" SuzuStatus suzu_dicts_update_json(const char * user_data_dir, const c
 }
 
 extern "C" SuzuStatus suzu_dicts_entries_json(const char * user_data_dir, const char * scope, const char * filter,
-                                              int32_t offset, int32_t limit, char ** out_json) {
+                                              const char * query, int32_t offset, int32_t limit, char ** out_json) {
     if (!user_data_dir || !scope) return SUZU_E_INVALID_ARGUMENT;
     return dicts_call(out_json, [&](std::string * j) {
-        return suzu::input::dicts::entries(user_data_dir, scope, filter ? filter : "all", offset, limit, j);
+        return suzu::input::dicts::entries(user_data_dir, scope, filter ? filter : "all", query ? query : "", offset,
+                                           limit, j);
     });
 }
 

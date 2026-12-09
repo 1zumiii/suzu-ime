@@ -282,7 +282,7 @@ func checkDictStore(in parent: URL) throws {
         throw Failure(errorDescription: "dicts: SharedSupport with cn_dicts not found next to the settings app")
     }
     let file = userDataDir.appendingPathComponent("测试词表.txt")
-    try "星宫荔枝\txing gong li zhi\n野兽先辈\n重庆火锅\n".write(to: file, atomically: true, encoding: .utf8)
+    try "星宫荔枝\txing gong li zhi\n野兽先辈\n重庆火锅\n还乐\n".write(to: file, atomically: true, encoding: .utf8)
 
     let store = DictStore(userDataDir: userDataDir, sharedDataDir: shared)
     try check(Set(store.addons.map(\.id)) == ["moegirl", "colloquial"], "addon catalog \(store.addons.map(\.id))")
@@ -291,16 +291,22 @@ func checkDictStore(in parent: URL) throws {
     try check(store.dicts.isEmpty && store.error == nil, "fresh directory is not empty")
     store.applyPreview(DictStore.runPreview(user: userDataDir.path, shared: shared.path, path: file.path))
     guard let preview = store.preview else { throw Failure(errorDescription: "dicts: preview failed: \(store.error ?? "-")") }
-    try check(preview.counts.total == 3 && preview.counts.from_file == 1, "preview counts \(preview.counts)")
+    try check(preview.counts.total == 4 && preview.counts.from_file == 1, "preview counts \(preview.counts)")
+    try check(preview.counts.low_confidence == 1 && preview.counts.certain == 3, "pending counts \(preview.counts)")
     try check(preview.name == "测试词表", "preview name \(preview.name)")
-    if let low = store.lowEntries.first {
-        try check(!store.setReading(low, to: "qqqq"), "invalid reading accepted")
-        try check(store.setReading(low, to: low.reading), "valid reading rejected: \(store.error ?? "-")")
-    }
 
-    store.commitPreview(name: "自检词库", mode: "supplement")
+    // 手动校对：先导入已确定的，随后打开校对；非法读音被拒，回车确认后从列表移除
+    store.commitPreview(name: "自检词库", mode: "supplement", pending: "review")
     try check(store.preview == nil && store.error == nil, "commit failed: \(store.error ?? "-")")
     try check(store.dicts.count == 1 && store.dicts[0].enabled && store.dicts[0].name == "自检词库", "list after commit")
+    try check(store.dicts[0].pendingReview == 1 && store.reviewing?.id == store.dicts[0].id, "review not opened")
+    try check(store.reviewEntries.map(\.word) == ["还乐"], "review entries \(store.reviewEntries.map(\.word))")
+    let low = store.reviewEntries[0]
+    try check(!store.setReading(low, to: "qqqq"), "invalid reading accepted")
+    try check(store.setReading(low, to: "huan le"), "valid reading rejected: \(store.error ?? "-")")
+    try check(store.reviewEntries.isEmpty && store.reviewMatched == 0, "fixed entry still listed")
+    store.finishReview()
+    try check(store.reviewing == nil && store.dicts[0].pendingReview == 0, "review not finished")
     try check(store.imported.count == 1 && store.addons.allSatisfy { store.installed($0) == nil }, "imported filter")
     try check((store.build?.next_entries ?? 0) > 0 && store.build?.state == "waiting", "build after commit \(String(describing: store.build))")
 

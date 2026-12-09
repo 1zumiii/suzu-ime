@@ -15,6 +15,7 @@ final class DictStore: ObservableObject {
         let bad_file_reading: Int
         let ai_limited: Int
         let dup_main: Int
+        let certain: Int
     }
 
     struct Dict: Decodable, Identifiable, Equatable {
@@ -23,9 +24,13 @@ final class DictStore: ObservableObject {
         let format: String
         let source: String
         let mode: String
+        let pending: String   // skip：待确认读音的词条先不导入；include：按推断读音导入
         let enabled: Bool
         let imported_at: Int
         let counts: Counts
+
+        /// 还没校对、也没被导入的待确认词条数
+        var pendingReview: Int { pending == "skip" ? counts.low_confidence : 0 }
     }
 
     struct Build: Decodable, Equatable {
@@ -96,8 +101,12 @@ final class DictStore: ObservableObject {
     @Published private(set) var dicts: [Dict] = []
     @Published private(set) var build: Build?
     @Published private(set) var preview: Preview?
-    @Published private(set) var lowEntries: [Entry] = []
-    @Published private(set) var lowMatched = 0
+    @Published private(set) var previewFileName = ""
+    /// 正在校对读音的词库与当前页
+    @Published private(set) var reviewing: Dict?
+    @Published private(set) var reviewEntries: [Entry] = []
+    @Published private(set) var reviewMatched = 0
+    private var reviewEdited = false
     @Published private(set) var busy = false
     @Published private(set) var error: String?
     @Published private(set) var downloading: Set<String> = []
@@ -254,6 +263,7 @@ final class DictStore: ObservableObject {
         let path = url.path
         busy = true
         error = nil
+        previewFileName = url.lastPathComponent
         Task {
             let result = await Task.detached { Self.runPreview(user: user, shared: shared, path: path) }.value
             busy = false
@@ -274,7 +284,6 @@ final class DictStore: ObservableObject {
         let (status, json) = result
         if status == SUZU_OK, let p: Preview = Self.decode(json) {
             preview = p
-            loadLowEntries()
         } else {
             error = Self.failure(status, json, fallback: String(localized: "无法读取这个文件"))
         }
@@ -282,37 +291,73 @@ final class DictStore: ObservableObject {
 
     func cancelPreview() {
         preview = nil
-        lowEntries = []
-        lowMatched = 0
     }
 
-    func commitPreview(name: String, mode: String) {
+    /// 读音处理：skip 跳过待确认词条；include 按推断读音全部导入；review 先跳过，导入后打开校对
+    func commitPreview(name: String, mode: String, pending: String) {
         guard let preview, let shared = sharedDataDir?.path else { return }
-        let opts = Self.json(["name": name, "mode": mode, "enabled": true])
+        let opts = Self.json(["name": name, "mode": mode, "enabled": true,
+                              "pending": pending == "include" ? "include" : "skip"])
         let token = preview.token
+        var newID: String?
         let ok: Bool = mutate { user, out in
-            shared.withCString { s in token.withCString { t in opts.withCString { o in
+            let st = shared.withCString { s in token.withCString { t in opts.withCString { o in
                 suzu_dicts_commit_json(user, s, t, o, &out)
             } } }
+            if st == SUZU_OK, let out, let r: CommitResult = Self.decode(String(cString: out)) { newID = r.dict.id }
+            return st
         }
-        if ok { cancelPreview() }
+        guard ok else { return }
+        cancelPreview()
+        if pending == "review", let id = newID, let dict = dicts.first(where: { $0.id == id }) { startReview(dict) }
     }
 
-    private func loadLowEntries() {
-        guard let preview else { return }
-        let scope = "staging/" + preview.token
+    private struct CommitResult: Decodable { let dict: Dict }
+
+    // MARK: - 读音校对（导入后在词库列表里按需处理）
+
+    static let reviewPage = 100
+
+    func startReview(_ dict: Dict) {
+        reviewing = dict
+        reviewEdited = false
+        loadReview(query: "", append: false)
+    }
+
+    func loadReview(query: String, append: Bool) {
+        guard let dict = reviewing else { return }
+        let offset = append ? reviewEntries.count : 0
+        let q = query.trimmingCharacters(in: .whitespaces)
         guard let result: EntriesResult = call({ user, out in
-            scope.withCString { s in suzu_dicts_entries_json(user, s, "low", 0, 200, &out) }
+            dict.id.withCString { s in q.withCString { qc in
+                suzu_dicts_entries_json(user, s, "low", qc, Int32(offset), Int32(Self.reviewPage), &out)
+            } }
         }) else { return }
-        lowEntries = result.entries
-        lowMatched = result.matched
+        reviewEntries = append ? reviewEntries + result.entries : result.entries
+        reviewMatched = result.matched
     }
 
-    /// 改正预览里一个拿不准的读音。返回是否成功；不成功时 error 说明原因
+    /// 关掉校对窗口：改过读音就合并一次并请输入法部署
+    func finishReview() {
+        guard let dict = reviewing else { return }
+        reviewing = nil
+        reviewEntries = []
+        reviewMatched = 0
+        if reviewEdited { update(dict, [:]) } else { refresh() }
+    }
+
+    /// 剩下的待确认词条全部按推断读音导入
+    func acceptAllPending(_ dict: Dict) {
+        reviewing = nil
+        reviewEntries = []
+        update(dict, ["pending": "include"])
+    }
+
+    /// 修正一条待确认的读音。返回是否成功；不成功时 error 说明原因
     @discardableResult
     func setReading(_ entry: Entry, to reading: String) -> Bool {
-        guard let preview, let shared = sharedDataDir?.path else { return false }
-        let scope = "staging/" + preview.token
+        guard let dict = reviewing, let shared = sharedDataDir?.path else { return false }
+        let scope = dict.id
         let (status, json) = Self.raw { out in
             userDataDir.path.withCString { u in shared.withCString { s in scope.withCString { sc in
                 entry.word.withCString { w in entry.reading.withCString { o in reading.withCString { n in
@@ -325,7 +370,9 @@ final class DictStore: ObservableObject {
             return false
         }
         error = nil
-        loadLowEntries()
+        reviewEdited = true
+        reviewEntries.removeAll { $0.id == entry.id }
+        reviewMatched = max(0, reviewMatched - 1)
         return true
     }
 
@@ -336,7 +383,7 @@ final class DictStore: ObservableObject {
     func rename(_ dict: Dict, _ name: String) { update(dict, ["name": name]) }
     func delete(_ dict: Dict) { update(dict, ["delete": true]) }
 
-    private func update(_ dict: Dict, _ changes: [String: Any]) {
+    func update(_ dict: Dict, _ changes: [String: Any]) {
         guard let shared = sharedDataDir?.path else { return }
         let body = Self.json(changes)
         _ = mutate { user, out in
@@ -435,12 +482,11 @@ final class DictStore: ObservableObject {
 
     static func sourceLabel(_ source: String) -> String {
         switch source {
-        case "file": return String(localized: "文件自带")
+        case "file": return String(localized: "原有读音")
         case "word": return String(localized: "内置词库")
-        case "user": return String(localized: "手动修改")
-        case "none": return String(localized: "没有读音")
-        case "segment": return String(localized: "按词切分推断")
-        default: return String(localized: "按单字推断")
+        case "user": return String(localized: "手动修正")
+        case "none": return String(localized: "无读音")
+        default: return String(localized: "自动推断")
         }
     }
 

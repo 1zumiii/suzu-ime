@@ -940,8 +940,8 @@ void test_user_dicts() {
     // 修正低置信度读音：新读音必须合法
     CHECK(set_reading(U, S, "staging/" + token, "行星", "xing xing", "hang xing", &out) == SUZU_OK);
     CHECK(set_reading(U, S, "staging/" + token, "行星", "hang xing", "hang xin", &out) == SUZU_E_VALIDATION);
-    CHECK(entries(U, "staging/" + token, "low", 0, 50, &out) == SUZU_OK && out.find("\"matched\":0") != std::string::npos);
-    CHECK(entries(U, "staging/../x", "all", 0, 50, &out) == SUZU_E_INVALID_ARGUMENT);
+    CHECK(entries(U, "staging/" + token, "low", "", 0, 50, &out) == SUZU_OK && out.find("\"matched\":0") != std::string::npos);
+    CHECK(entries(U, "staging/../x", "all", "", 0, 50, &out) == SUZU_E_INVALID_ARGUMENT);
 
     // 确认导入（补充）：同词同码不进合并词库，同词不同读音保留；权重取主词库多字词中位数
     CHECK(commit(U, S, token, "{\"name\":\"测试\",\"mode\":\"supplement\"}", &out) == SUZU_OK);
@@ -1063,6 +1063,32 @@ void test_user_dicts() {
     CHECK(update(U, S, "colloquial", "{\"enabled\":false}", &out) == SUZU_OK);
     CHECK(fs::exists(R / "colloquial") && !is_file(R / "next.dict.yaml"));
     CHECK(update(U, S, "colloquial", "{\"delete\":true}", &out) == SUZU_OK);
+
+    // 待确认读音：skip 先不合并，校对或改成 include 后合并；统计区分已确定和待确认；搜索词和读音
+    spit(g_root / "pending.txt", "行星\n喵喵喵\n星宫荔枝\n");
+    CHECK(preview(U, S, (g_root / "pending.txt").u8string(), &out) == SUZU_OK);
+    CHECK(out.find("\"low_confidence\":1") != std::string::npos && out.find("\"certain\":2") != std::string::npos);
+    tk = out.find("\"token\":\"");
+    const std::string token3 = out.substr(tk + 9, out.find('"', tk + 9) - tk - 9);
+    CHECK(commit(U, S, token3, "{\"pending\":\"skip\"}", &out) == SUZU_OK);
+    CHECK(out.find("\"pending\":\"skip\"") != std::string::npos);
+    std::string id3;
+    {
+        auto q = out.find("\"id\":\"");
+        id3 = out.substr(q + 6, out.find('"', q + 6) - q - 6);
+    }
+    next = slurp(R / "next.dict.yaml");
+    CHECK(has_line(next, "喵喵喵\tmiao miao miao\t50") && next.find("行星") == std::string::npos);
+    CHECK(entries(U, id3, "all", "xingx", 0, 50, &out) == SUZU_OK && out.find("\"matched\":1") != std::string::npos);
+    CHECK(entries(U, id3, "all", "荔枝", 0, 50, &out) == SUZU_OK && out.find("星宫荔枝") != std::string::npos);
+    CHECK(entries(U, id3, "low", "喵", 0, 50, &out) == SUZU_OK && out.find("\"matched\":0") != std::string::npos);
+    CHECK(set_reading(U, S, id3, "行星", "xing xing", "hang xing", &out) == SUZU_OK);
+    CHECK(slurp(R / "next.dict.yaml").find("行星") == std::string::npos);   // 改读音不立即合并
+    CHECK(update(U, S, id3, "{}", &out) == SUZU_OK);
+    CHECK(has_line(slurp(R / "next.dict.yaml"), "行星\thang xing\t50"));
+    CHECK(update(U, S, id3, "{\"pending\":\"include\"}", &out) == SUZU_OK);
+    CHECK(list(U, &out) == SUZU_OK && out.find("\"pending\":\"include\"") != std::string::npos);
+    CHECK(update(U, S, id3, "{\"delete\":true}", &out) == SUZU_OK);
 }
 
 // 宿主上文推入层：只有当前活跃会话推入的上文可读，安全输入时一律读不到，失焦后清空
