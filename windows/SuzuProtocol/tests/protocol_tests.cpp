@@ -282,6 +282,30 @@ void TestInputSessionMessagesRoundTrip() {
            !out.secure_input && out.text_before_cursor == "今天天气");
   }
   {
+    CursorSwapRequest req;
+    req.cursor = 2;
+    req.text = "今天天气";
+    std::vector<uint8_t> buf;
+    EXPECT(EncodeCursorSwapRequest(req, buf) == ErrorCode::kOk);
+    CursorSwapRequest out;
+    EXPECT(DecodeCursorSwapRequest(buf, out) == ErrorCode::kOk);
+    EXPECT(out.cursor == 2 && out.text == "今天天气");
+    buf.push_back(0);  // 多出的字节
+    EXPECT(DecodeCursorSwapRequest(buf, out) == ErrorCode::kMalformedPayload);
+
+    CursorSwapResponse resp;
+    resp.lines = "0\t2\t0.5\t在试\n";
+    EXPECT(EncodeCursorSwapResponse(resp, buf) == ErrorCode::kOk);
+    CursorSwapResponse rout;
+    EXPECT(DecodeCursorSwapResponse(buf, rout) == ErrorCode::kOk);
+    EXPECT(rout.lines == resp.lines);
+    CursorSwapResponse empty;
+    EXPECT(EncodeCursorSwapResponse(empty, buf) == ErrorCode::kOk);
+    EXPECT(DecodeCursorSwapResponse(buf, rout) == ErrorCode::kOk && rout.lines.empty());
+    EXPECT(IsKnownMessageType(static_cast<uint16_t>(MessageType::kCursorSwapRequest)));
+    EXPECT(IsKnownMessageType(static_cast<uint16_t>(MessageType::kCursorSwapResponse)));
+  }
+  {
     SnapshotResponse snap;
     snap.session_id = 99;
     snap.focus_gen = 7;

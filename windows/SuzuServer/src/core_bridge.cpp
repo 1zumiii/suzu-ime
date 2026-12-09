@@ -114,6 +114,8 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
   LoadSym(mod, "suzu_settings_read_json", mgmt_api_.settings_read_json);
   LoadSym(mod, "suzu_settings_write_json", mgmt_api_.settings_write_json);
   LoadSym(mod, "suzu_core_reload_settings", mgmt_api_.reload_settings);
+  LoadSym(mod, "suzu_core_cursor_swap", mgmt_api_.cursor_swap);
+  LoadSym(mod, "suzu_core_cursor_swap_cancel", mgmt_api_.cursor_swap_cancel);
   LoadSym(mod, "suzu_models_catalog_json", mgmt_api_.models_catalog_json);
   LoadSym(mod, "suzu_models_install_staged", mgmt_api_.models_install_staged);
   LoadSym(mod, "suzu_models_activate", mgmt_api_.models_activate);
@@ -198,6 +200,12 @@ void CoreBridge::Shutdown() {
     }
     sessions_.clear();
     if (core_ != nullptr) {
+      // 先让进行中的光标换词尽快返回，再等它退出，之后才能销毁核心。
+      {
+        std::lock_guard<std::mutex> lock(exit_mu_);
+        if (mgmt_api_.cursor_swap_cancel != nullptr) mgmt_api_.cursor_swap_cancel(core_);
+      }
+      std::lock_guard<std::mutex> swap_lock(swap_mu_);
       std::lock_guard<std::mutex> lock(exit_mu_);
       api_->destroy(core_);
       core_ = nullptr;
@@ -216,6 +224,44 @@ void CoreBridge::MarkPlannedExit() noexcept {
   if (core_ != nullptr && mark_planned_exit_ != nullptr) {
     mark_planned_exit_(core_);
   }
+}
+
+protocol::ErrorCode CoreBridge::CursorSwap(const std::string& text,
+                                           int32_t cursor,
+                                           std::string& out_lines) {
+  out_lines.clear();
+  if (cursor < 0) {
+    return protocol::ErrorCode::kMalformedPayload;
+  }
+  // 让进行中的请求尽快返回，免得排队等满它的耗时。
+  {
+    std::lock_guard<std::mutex> lock(exit_mu_);
+    if (core_ != nullptr && mgmt_api_.cursor_swap_cancel != nullptr) {
+      mgmt_api_.cursor_swap_cancel(core_);
+    }
+  }
+  std::lock_guard<std::mutex> swap_lock(swap_mu_);
+  SuzuCore* core = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(exit_mu_);
+    core = core_;
+  }
+  if (core == nullptr || mgmt_api_.cursor_swap == nullptr ||
+      mgmt_api_.string_free == nullptr) {
+    return protocol::ErrorCode::kServerNotReady;
+  }
+  char* lines = nullptr;
+  const SuzuStatus st = mgmt_api_.cursor_swap(core, text.c_str(), cursor, &lines);
+  if (lines != nullptr) {
+    out_lines.assign(lines);
+    mgmt_api_.string_free(lines);
+  }
+  if (st == SUZU_OK) {
+    return protocol::ErrorCode::kOk;
+  }
+  // 被新的请求取代（SUZU_E_NOT_READY）或没有推理引擎：这次没有结果，不是故障。
+  out_lines.clear();
+  return MapStatus(st);
 }
 
 protocol::ErrorCode CoreBridge::MapStatus(SuzuStatus st) noexcept {

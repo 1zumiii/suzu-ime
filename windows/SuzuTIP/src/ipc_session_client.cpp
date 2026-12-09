@@ -522,6 +522,61 @@ bool IpcSessionClient::SendCommand(int32_t command,
   return true;
 }
 
+bool IpcSessionClient::CursorSwapOnce(const std::string& text,
+                                      uint32_t cursor,
+                                      std::string& out_lines,
+                                      uint32_t timeout_ms) {
+  out_lines.clear();
+  const std::wstring target = pipe_override_.empty()
+                                  ? BuildDefaultInputPipeName()
+                                  : pipe_override_;
+  if (target.empty() ||
+      pipe_.Connect(target, kConnectTimeoutMs) != TransportStatus::kOk) {
+    pipe_.Close();
+    return false;
+  }
+  const uint64_t deadline = NowMs() + timeout_ms;
+  auto remaining = [deadline]() -> uint32_t {
+    const uint64_t t = NowMs();
+    return t >= deadline ? 1u : static_cast<uint32_t>(deadline - t);
+  };
+
+  HelloRequest hello;
+  hello.channel = ChannelKind::kInput;
+  hello.client_arch = CurrentTipArch();
+  hello.protocol_major = kProtocolMajorV1;
+  hello.min_minor = kProtocolMinorV1;
+  hello.max_minor = kProtocolMinorV1;
+  hello.capabilities = kCapPing | kCapInputSession;
+  hello.client_name = "SuzuTIP";
+
+  bool ok = false;
+  std::vector<uint8_t> payload;
+  Frame reply;
+  if (EncodeHelloRequest(hello, payload) == ErrorCode::kOk &&
+      Exchange(MessageType::kHelloRequest, payload,
+               MessageType::kHelloResponse, remaining(), reply) ==
+          ExchangeResult::kOk) {
+    CursorSwapRequest req;
+    req.cursor = cursor;
+    req.text = text;
+    if (EncodeCursorSwapRequest(req, payload) == ErrorCode::kOk &&
+        Exchange(MessageType::kCursorSwapRequest, payload,
+                 MessageType::kCursorSwapResponse, remaining(), reply) ==
+            ExchangeResult::kOk) {
+      CursorSwapResponse resp;
+      if (DecodeCursorSwapResponse(reply.payload, resp) == ErrorCode::kOk) {
+        out_lines = std::move(resp.lines);
+        ok = true;
+      }
+    }
+  }
+  pipe_.Close();
+  session_id_ = 0;
+  next_req_id_ = 1;
+  return ok;
+}
+
 bool IpcSessionClient::SetHostContext(int32_t source,
                                       bool secure_input,
                                       const std::string& text_before_cursor) {

@@ -52,6 +52,14 @@ class IpcSessionClient {
                    int32_t arg,
                    protocol::SnapshotResponse& out_snap);
 
+  // 光标换词请求：用本对象自己的连接（握手后不建输入会话），一次性发请求收结果再关闭。
+  // 与按键用的连接分开，可在后台线程里用（耗时可达数百毫秒）。成功返回 true；
+  // out_lines 为空串表示没有可列的候选。被新请求取代、服务忙或没有推理引擎都返回 false。
+  bool CursorSwapOnce(const std::string& text,
+                      uint32_t cursor,
+                      std::string& out_lines,
+                      uint32_t timeout_ms);
+
   bool SetHostContext(int32_t source,
                       bool secure_input,
                       const std::string& text_before_cursor);

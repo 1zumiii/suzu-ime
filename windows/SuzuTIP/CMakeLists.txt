@@ -3,6 +3,7 @@ option(SUZU_TIP_DIAG "Build SuzuTIP with developer diagnostics log (never for re
 
 add_library(SuzuTIP SHARED
   src/candidate_window.cpp
+  src/cursor_swap.cpp
   src/dll_main.cpp
   src/ipc_session_client.cpp
   src/key_flow.cpp
@@ -39,6 +40,7 @@ endif()
 
 add_executable(suzu_win_tip_unit_tests
   tests/tip_unit_tests.cpp
+  src/cursor_swap.cpp
   src/ipc_session_client.cpp
   src/key_flow.cpp
   src/key_translator.cpp

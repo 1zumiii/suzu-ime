@@ -34,6 +34,9 @@ enum class MessageType : uint16_t {
   kSetHostContextRequest = 0x0109,
   kSnapshotResponse = 0x010A,
   kAckResponse = 0x010B,
+  // 光标换词：不属于某个输入会话，TIP 在专用连接上调用（耗时可达数百毫秒）
+  kCursorSwapRequest = 0x010C,
+  kCursorSwapResponse = 0x010D,
 
   // Control management messages (protocol v1.2+)
   kControlRequest = 0x0201,
@@ -58,6 +61,8 @@ constexpr bool IsKnownMessageType(uint16_t raw_type) noexcept {
     case MessageType::kSetHostContextRequest:
     case MessageType::kSnapshotResponse:
     case MessageType::kAckResponse:
+    case MessageType::kCursorSwapRequest:
+    case MessageType::kCursorSwapResponse:
     case MessageType::kControlRequest:
     case MessageType::kControlResponse:
       return true;

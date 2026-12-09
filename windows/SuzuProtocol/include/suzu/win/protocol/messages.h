@@ -117,6 +117,17 @@ struct SetHostContextRequest {
   std::string text_before_cursor;
 };
 
+// 光标换词请求：text 为光标附近的文字（UTF-8），cursor 为光标在其中的位置（Unicode 码位数，从 0 起）。
+struct CursorSwapRequest {
+  uint32_t cursor = 0;
+  std::string text;
+};
+
+// 光标换词结果：多行文本，每行“起点 TAB 终点 TAB 分差 TAB 替换成的词”（见 suzu_core.h），没有可列的为空串。
+struct CursorSwapResponse {
+  std::string lines;
+};
+
 struct CandidateItem {
   std::string text;
   std::string comment;
@@ -222,6 +233,16 @@ ErrorCode EncodeSetHostContextRequest(const SetHostContextRequest& msg,
                                       std::vector<uint8_t>& out_payload);
 ErrorCode DecodeSetHostContextRequest(const std::vector<uint8_t>& payload,
                                       SetHostContextRequest& out_msg);
+
+ErrorCode EncodeCursorSwapRequest(const CursorSwapRequest& msg,
+                                  std::vector<uint8_t>& out_payload);
+ErrorCode DecodeCursorSwapRequest(const std::vector<uint8_t>& payload,
+                                  CursorSwapRequest& out_msg);
+
+ErrorCode EncodeCursorSwapResponse(const CursorSwapResponse& msg,
+                                   std::vector<uint8_t>& out_payload);
+ErrorCode DecodeCursorSwapResponse(const std::vector<uint8_t>& payload,
+                                   CursorSwapResponse& out_msg);
 
 ErrorCode EncodeSnapshotResponse(const SnapshotResponse& msg,
                                  std::vector<uint8_t>& out_payload);

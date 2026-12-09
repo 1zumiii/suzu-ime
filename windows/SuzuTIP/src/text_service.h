@@ -7,12 +7,15 @@
 #include <msctf.h>
 
 #include <atomic>
+#include <memory>
 #include <string>
+#include <vector>
 
 #include <suzu/win/protocol/messages.h>
 #include <suzu/win/tip/host_adapter.h>
 
 #include "candidate_window.h"
+#include "cursor_swap.h"
 #include "ipc_session_client.h"
 #include "key_flow.h"
 
@@ -26,7 +29,8 @@ class TextService final : public ITfTextInputProcessorEx,
                           public ITfKeyEventSink,
                           public ITfThreadMgrEventSink,
                           public ITfCompositionSink,
-                          public ITfTextLayoutSink {
+                          public ITfTextLayoutSink,
+                          public ITfTextEditSink {
  public:
   TextService();
   ~TextService();
@@ -84,6 +88,14 @@ class TextService final : public ITfTextInputProcessorEx,
                               TfLayoutCode lcode,
                               ITfContextView* view) override;
 
+  // ITfTextEditSink：文本没变、只有选区变了（用户点击或按方向键移动光标）时触发光标换词。
+  STDMETHODIMP OnEndEdit(ITfContext* context,
+                         TfEditCookie ec_read_only,
+                         ITfEditRecord* edit_record) override;
+
+  // 光标换词的定时器回调（防抖到点发请求、轮询后台请求的结果）。
+  void OnSwapTimer();
+
   // Helpers invoked by internal edit sessions (never call IPC inside).
   void RepositionInEditSession(TfEditCookie ec,
                                ITfContext* context,
@@ -122,6 +134,19 @@ class TextService final : public ITfTextInputProcessorEx,
   // 重发光标前文，并在需要时放掉已经失效的组合。连接正常时只做一次不收发数据的存活检测。
   void RestoreServerSession(ITfContext* context, bool may_edit);
   void ResetInputState();
+
+  // ---- 光标换词（见 cursor_swap.h）----
+  enum class SwapState { kIdle, kDebounce, kRunning, kShown };
+  // 光标刚移动：在只读编辑里读光标两侧文字，是汉字就开始防抖。
+  void BeginSwap(ITfContext* context, TfEditCookie ec);
+  // 作废进行中的请求，收起已显示的候选。可重复调用。
+  void CancelSwap() noexcept;
+  void StartSwapTimer() noexcept;
+  void StopSwapTimer() noexcept;
+  // 后台结果回来后：核对光标没动，再显示候选窗。
+  void ShowSwapOffer();
+  // 用第 index 个候选替换光标处的原文。光标动过或原文不在原处时什么也不改。
+  bool ChooseSwapOffer(ITfContext* context, size_t index);
   void UpdateCandidateWindow(const protocol::SnapshotResponse& snap,
                              RECT anchor_rect);
   // 只放掉组合及其上下文的引用，不动文档。
@@ -156,6 +181,20 @@ class TextService final : public ITfTextInputProcessorEx,
   bool focus_secure_ = false;
   // 是否已读到当前焦点的字段类型（读失败时为 false，按键时补读）。
   bool focus_info_known_ = false;
+
+  DWORD edit_sink_cookie_ = TF_INVALID_COOKIE;
+  SwapState swap_state_ = SwapState::kIdle;
+  UINT_PTR swap_timer_ = 0;
+  ULONGLONG swap_due_ms_ = 0;       // kDebounce：到点才发请求
+  ULONGLONG swap_deadline_ms_ = 0;  // kRunning：超过就放弃
+  ITfContext* swap_context_ = nullptr;
+  std::shared_ptr<SwapJob> swap_job_;
+  // 发请求时光标两侧的文字（UTF-16，已去掉被切开的代理项）；显示和替换前都要与现场核对。
+  std::wstring swap_before_;
+  std::wstring swap_after_;
+  std::vector<char32_t> swap_scalars_;  // before + after 的码位，请求文字
+  size_t swap_cursor_cp_ = 0;           // 光标在 swap_scalars_ 中的位置
+  std::vector<SwapOption> swap_options_;
 };
 
 }  // namespace suzu::win::tip

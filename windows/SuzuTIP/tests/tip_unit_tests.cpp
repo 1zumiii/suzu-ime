@@ -14,6 +14,7 @@
 #include <suzu/win/protocol/messages.h>
 #include <suzu/win/transport/pipe_server.h>
 
+#include "cursor_swap.h"
 #include "ipc_session_client.h"
 #include "key_flow.h"
 #include "key_translator.h"
@@ -346,6 +347,38 @@ void TestClientDetectsDeadServerWithoutKey() {
   EXPECT(fake->connections.load() == 1);
 }
 
+// 光标换词：结果解析与码位换算。
+void TestCursorSwapHelpers() {
+  // 解析：坏行丢弃，无法打分的分差为 "-"。
+  const auto opts = suzu::win::tip::ParseSwapLines(
+      u8"0\t2\t0.35\t在试\n"
+      u8"1\t3\t-\t你好\n"
+      "bad line\n"
+      u8"2\t2\t1.0\t你\n"   // 空范围，丢弃
+      "3\t4\t1.0\t\n");     // 空词，丢弃
+  EXPECT(opts.size() == 2);
+  if (opts.size() == 2) {
+    EXPECT(opts[0].start == 0 && opts[0].end == 2 && opts[0].scored);
+    EXPECT(opts[1].start == 1 && opts[1].end == 3 && !opts[1].scored);
+    EXPECT(opts[1].text == u8"你好");
+  }
+  EXPECT(suzu::win::tip::ParseSwapLines("").empty());
+
+  // 码位与 UTF-16：U+20BB7 占两个单元。
+  const std::wstring w = L"你\xD842\xDFB7好";
+  const auto sc = suzu::win::tip::ToScalars(w);
+  EXPECT(sc.size() == 3 && sc[1] == 0x20BB7);
+  EXPECT(suzu::win::tip::Utf16Units(sc, 0, 3) == 4);
+  EXPECT(suzu::win::tip::Utf16Units(sc, 1, 2) == 2);
+  EXPECT(suzu::win::tip::ScalarsToWide(sc, 0, 3) == w);
+  EXPECT(suzu::win::tip::ScalarsToWide(sc, 1, 2) == std::wstring(L"\xD842\xDFB7"));
+  const std::string u8 = suzu::win::tip::ScalarsToUtf8(sc);
+  EXPECT(suzu::win::tip::Utf8ToWideStr(u8) == w);
+  // 孤立的代理项换成 U+FFFD，不崩。
+  EXPECT(suzu::win::tip::ToScalars(std::wstring(L"\xDC00")).front() == 0xFFFD);
+  EXPECT(suzu::win::tip::IsHan(0x4F60) && !suzu::win::tip::IsHan('a') && !suzu::win::tip::IsHan(0x3042));
+}
+
 void TestClientBackoffAndFocusGeneration() {
   IpcSessionClient client(L"\\\\.\\pipe\\Suzu.NonExistent.TipUnitTest.9999");
   EXPECT(!client.IsConnected());
@@ -368,6 +401,7 @@ int main() {
   TestKeyFlowTestIsPure();
   TestKeyFlowModifiersAreNeverEaten();
   TestKeyFlowShiftTap();
+  TestCursorSwapHelpers();
   TestKeyFlowCompositionTerminated();
   TestLayoutTranslationFallback();
   TestClientBackoffAndFocusGeneration();

@@ -58,6 +58,14 @@ class CoreBridge {
 
   protocol::ErrorCode SetHostContext(const protocol::SetHostContextRequest& req);
 
+  // 光标换词（suzu_core_cursor_swap）：只用推理引擎、不碰会话，耗时可达数百毫秒，
+  // 所以不走 CoreQueue（否则会卡住按键），可在任意线程调用。并发的请求排队，
+  // 新请求先让进行中的请求尽快返回；Shutdown 会等它退出再销毁核心。
+  // out_lines 为多行文本，格式见 suzu_core.h；没有可列的为空串。
+  protocol::ErrorCode CursorSwap(const std::string& text,
+                                 int32_t cursor,
+                                 std::string& out_lines);
+
   struct ManagementApi {
     decltype(&suzu_string_free) string_free = nullptr;
     decltype(&suzu_core_deploy_state) deploy_state = nullptr;
@@ -72,6 +80,8 @@ class CoreBridge {
     decltype(&suzu_settings_read_json) settings_read_json = nullptr;
     decltype(&suzu_settings_write_json) settings_write_json = nullptr;
     decltype(&suzu_core_reload_settings) reload_settings = nullptr;
+    decltype(&suzu_core_cursor_swap) cursor_swap = nullptr;
+    decltype(&suzu_core_cursor_swap_cancel) cursor_swap_cancel = nullptr;
     decltype(&suzu_models_catalog_json) models_catalog_json = nullptr;
     decltype(&suzu_models_install_staged) models_install_staged = nullptr;
     decltype(&suzu_models_activate) models_activate = nullptr;
@@ -101,6 +111,9 @@ class CoreBridge {
   decltype(&suzu_core_mark_planned_exit) mark_planned_exit_ = nullptr;
   // 保护 core_ 的销毁，供 MarkPlannedExit 从托盘线程安全调用。
   std::mutex exit_mu_;
+  // 光标换词在 CoreQueue 之外运行：它持有此锁，Shutdown 销毁核心前先拿此锁。
+  // 加锁顺序：swap_mu_ 先，exit_mu_ 后。
+  std::mutex swap_mu_;
   uint64_t next_session_id_ = 1;
   std::unordered_map<uint64_t, SuzuSession*> sessions_;
 };

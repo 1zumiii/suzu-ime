@@ -399,6 +399,54 @@ ErrorCode DecodeSetHostContextRequest(const std::vector<uint8_t>& payload,
   return ErrorCode::kOk;
 }
 
+ErrorCode EncodeCursorSwapRequest(const CursorSwapRequest& msg,
+                                  std::vector<uint8_t>& out_payload) {
+  out_payload.clear();
+  detail::WireWriter writer(out_payload);
+  writer.WriteU32(msg.cursor);
+  const ErrorCode err = writer.WriteString(msg.text);
+  if (err != ErrorCode::kOk || out_payload.size() > kMaxFramePayloadSize) {
+    out_payload.clear();
+    return err != ErrorCode::kOk ? err : ErrorCode::kFrameTooLarge;
+  }
+  return ErrorCode::kOk;
+}
+
+ErrorCode DecodeCursorSwapRequest(const std::vector<uint8_t>& payload,
+                                  CursorSwapRequest& out_msg) {
+  detail::WireReader reader(payload.data(), payload.size());
+  CursorSwapRequest msg;
+  if (!reader.ReadU32(msg.cursor) || !reader.ReadString(msg.text) ||
+      reader.Remaining() != 0) {
+    return ErrorCode::kMalformedPayload;
+  }
+  out_msg = std::move(msg);
+  return ErrorCode::kOk;
+}
+
+ErrorCode EncodeCursorSwapResponse(const CursorSwapResponse& msg,
+                                   std::vector<uint8_t>& out_payload) {
+  out_payload.clear();
+  detail::WireWriter writer(out_payload);
+  const ErrorCode err = writer.WriteString(msg.lines);
+  if (err != ErrorCode::kOk || out_payload.size() > kMaxFramePayloadSize) {
+    out_payload.clear();
+    return err != ErrorCode::kOk ? err : ErrorCode::kFrameTooLarge;
+  }
+  return ErrorCode::kOk;
+}
+
+ErrorCode DecodeCursorSwapResponse(const std::vector<uint8_t>& payload,
+                                   CursorSwapResponse& out_msg) {
+  detail::WireReader reader(payload.data(), payload.size());
+  CursorSwapResponse msg;
+  if (!reader.ReadString(msg.lines) || reader.Remaining() != 0) {
+    return ErrorCode::kMalformedPayload;
+  }
+  out_msg = std::move(msg);
+  return ErrorCode::kOk;
+}
+
 ErrorCode EncodeSnapshotResponse(const SnapshotResponse& msg,
                                  std::vector<uint8_t>& out_payload) {
   if (msg.candidates.size() > 256u) {

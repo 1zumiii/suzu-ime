@@ -571,6 +571,34 @@ void HandleConnection(PipeConnection& conn,
       continue;
     }
 
+    if (mtype == MessageType::kCursorSwapRequest) {
+      CursorSwapRequest req;
+      if (DecodeCursorSwapRequest(frame.payload, req) != ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kMalformedPayload,
+                  "invalid cursor_swap payload");
+        continue;
+      }
+      // 不经 CoreQueue：它可能算几百毫秒，不能挡住按键。这条连接只给光标换词用。
+      CursorSwapResponse resp;
+      const ErrorCode ec = core_bridge.CursorSwap(
+          req.text, static_cast<int32_t>(req.cursor), resp.lines);
+      if (ec != ErrorCode::kOk) {
+        SendError(conn, req_id, ec, "cursor_swap failed");
+        continue;
+      }
+      std::vector<uint8_t> out_payload;
+      if (EncodeCursorSwapResponse(resp, out_payload) != ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kInternalError,
+                  "cursor_swap encode failed");
+        continue;
+      }
+      if (conn.SendFrame(static_cast<uint16_t>(MessageType::kCursorSwapResponse),
+                         req_id, out_payload, 2000) != TransportStatus::kOk) {
+        return;
+      }
+      continue;
+    }
+
     SendError(conn, req_id, ErrorCode::kUnknownMessageType,
               "unknown message type");
   }

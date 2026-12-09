@@ -89,6 +89,13 @@ class CandidateWindow {
   IDWriteTextLayout* MakeLayout(const std::wstring& text,
                                 float& width,
                                 float& height);
+  // 注释用的排版：字号是候选字的 kCommentScale 倍（与 Mac 注释用小一号的标签字体一致），
+  // baseline_dy 返回与同一行候选字基线对齐要下移的距离。
+  IDWriteTextLayout* MakeCommentLayout(const std::wstring& text,
+                                       IDWriteTextLayout* main_layout,
+                                       float& width,
+                                       float& height,
+                                       float& baseline_dy);
   // 注释全是 AI 标记时按图形排版，返回占用的宽度；不是标记时返回 -1，按文字排版。
   float AddMarkerRuns(const std::wstring& comment, float x, float y,
                       float line_h, bool selected);

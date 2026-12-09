@@ -25,6 +25,8 @@ constexpr float kPaddingY = 9.0f;
 constexpr float kItemGap = 14.0f;
 constexpr float kVertItemGap = 5.0f;
 constexpr float kCommentGap = 4.0f;
+// 注释字号相对候选字的比例。Mac 候选字 17pt、注释 12pt（约 0.7）。
+constexpr float kCommentScale = 0.75f;
 constexpr float kRowGap = 6.0f;
 constexpr float kBadgeGap = 12.0f;
 // AI 标记正方形的边长，按字号的比例。Android 把标记放大到注释字号的 1.25 倍。
@@ -482,6 +484,42 @@ IDWriteTextLayout* CandidateWindow::MakeLayout(const std::wstring& text,
   return layout;
 }
 
+namespace {
+
+float FirstBaseline(IDWriteTextLayout* layout) {
+  DWRITE_LINE_METRICS lm{};
+  UINT32 count = 0;
+  if (layout != nullptr && SUCCEEDED(layout->GetLineMetrics(&lm, 1, &count)) &&
+      count > 0) {
+    return lm.baseline;
+  }
+  return 0.0f;
+}
+
+}  // namespace
+
+IDWriteTextLayout* CandidateWindow::MakeCommentLayout(
+    const std::wstring& text,
+    IDWriteTextLayout* main_layout,
+    float& width,
+    float& height,
+    float& baseline_dy) {
+  baseline_dy = 0;
+  IDWriteTextLayout* layout = MakeLayout(text, width, height);
+  if (layout == nullptr || format_ == nullptr) {
+    return layout;
+  }
+  const DWRITE_TEXT_RANGE all{0, static_cast<UINT32>(text.size())};
+  layout->SetFontSize(format_->GetFontSize() * kCommentScale, all);
+  DWRITE_TEXT_METRICS m{};
+  if (SUCCEEDED(layout->GetMetrics(&m))) {
+    width = m.widthIncludingTrailingWhitespace;
+    height = m.height;
+  }
+  baseline_dy = std::max(0.0f, FirstBaseline(main_layout) - FirstBaseline(layout));
+  return layout;
+}
+
 void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
                              const RECT& anchor_rect,
                              bool has_anchor) {
@@ -601,14 +639,15 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
         if (appearance_.show_comment && !c.comment.empty()) {
           std::wstring comment_w;
           transport::Utf8ToWide(c.comment, comment_w);
-          float cw = 0, ch = 0;
+          float cw = 0, ch = 0, dy = 0;
           const float mark_x = x + mw + kCommentGap * s;
           const float mark_w = AddMarkerRuns(comment_w, mark_x, y, mh, selected);
           if (mark_w >= 0) {
             item_w += kCommentGap * s + mark_w;
-          } else if (IDWriteTextLayout* l = MakeLayout(comment_w, cw, ch)) {
-            runs_.push_back(Run{l, x + mw + kCommentGap * s, y, Role::kComment,
-                                selected});
+          } else if (IDWriteTextLayout* l =
+                         MakeCommentLayout(comment_w, main_l, cw, ch, dy)) {
+            runs_.push_back(Run{l, x + mw + kCommentGap * s, y + dy,
+                                Role::kComment, selected});
             runs_.back().dim_ranges = FindDimMarkers(comment_w);
             item_w += kCommentGap * s + cw;
           }
@@ -662,17 +701,18 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
         if (appearance_.show_comment && !c.comment.empty()) {
           std::wstring comment_w;
           transport::Utf8ToWide(c.comment, comment_w);
-          float cw = 0, ch = 0;
+          float cw = 0, ch = 0, dy = 0;
           const float mark_x = pad_x + mw + kCommentGap * s;
           const float mark_w = AddMarkerRuns(comment_w, mark_x, y, mh, selected);
           if (mark_w >= 0) {
             item_w += kCommentGap * s + mark_w;
-          } else if (IDWriteTextLayout* l = MakeLayout(comment_w, cw, ch)) {
-            runs_.push_back(Run{l, pad_x + mw + kCommentGap * s, y,
+          } else if (IDWriteTextLayout* l =
+                         MakeCommentLayout(comment_w, main_l, cw, ch, dy)) {
+            runs_.push_back(Run{l, pad_x + mw + kCommentGap * s, y + dy,
                                 Role::kComment, selected});
             runs_.back().dim_ranges = FindDimMarkers(comment_w);
             item_w += kCommentGap * s + cw;
-            row_h = std::max(row_h, ch);
+            row_h = std::max(row_h, ch + dy);
           }
         }
         if (selected) {

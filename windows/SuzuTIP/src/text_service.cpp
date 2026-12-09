@@ -11,6 +11,7 @@
 
 #include <suzu/win/transport/pipe_endpoint.h>
 
+#include "cursor_swap.h"
 #include "diag_log.h"
 #include "key_translator.h"
 
@@ -196,6 +197,13 @@ class ReadContextEditSession final : public ITfEditSession {
 constexpr int32_t kCmdClearComposition = 7;
 constexpr int32_t kContextSourceTsf = 3;
 
+// 光标换词：主键盘区数字 1～9 对应的候选下标；不是（或带修饰键）返回 -1。
+int SwapDigitIndex(const KeyStateInput& ks) noexcept {
+  if (ks.ctrl || ks.alt || ks.shift) return -1;
+  if (ks.vk >= '1' && ks.vk <= '9') return static_cast<int>(ks.vk - '1');
+  return -1;
+}
+
 // InputScope.h declares GUID_PROP_INPUTSCOPE with DEFINE_GUID but no import
 // library defines it; keep a local copy (same value as the SDK header).
 constexpr GUID kGuidPropInputScope = {
@@ -310,6 +318,8 @@ STDMETHODIMP TextService::QueryInterface(REFIID riid, void** ppv) {
       *ppv = static_cast<ITfCompositionSink*>(this);
     } else if (IsEqualIID(riid, IID_ITfTextLayoutSink)) {
       *ppv = static_cast<ITfTextLayoutSink*>(this);
+    } else if (IsEqualIID(riid, IID_ITfTextEditSink)) {
+      *ppv = static_cast<ITfTextEditSink*>(this);
     } else {
       return E_NOINTERFACE;
     }
@@ -416,6 +426,7 @@ bool TextService::AdviseSinks() {
 }
 
 void TextService::UnadviseSinks() {
+  CancelSwap();
   UnadviseLayoutSink();
   if (thread_mgr_ == nullptr) return;
 
@@ -489,6 +500,7 @@ KeyStateInput TextService::BuildKeyStateForEvent(WPARAM wparam,
 }
 
 void TextService::ResetInputState() {
+  CancelSwap();
   candidate_window_.Hide();
   key_flow_.Reset();
 }
@@ -526,6 +538,15 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* context,
       return S_OK;
     }
     const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, false);
+    // 光标换词候选显示着：数字键选词；别的键让候选消失，键本身照常处理。
+    if (swap_state_ == SwapState::kShown && !KeyFlow::IsModifierKey(ks.vk)) {
+      const int d = SwapDigitIndex(ks);
+      if (d >= 0 && static_cast<size_t>(d) < swap_options_.size()) {
+        *eaten = TRUE;
+        return S_OK;
+      }
+      CancelSwap();
+    }
     // 英文模式下按键不会发给服务，服务掉线后没人重连；在这里按退避节奏恢复，
     // 并在判断前把中英文镜像校正到服务端当前状态。
     if (!KeyFlow::IsModifierKey(ks.vk)) {
@@ -555,6 +576,16 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* context,
       return S_OK;
     }
     const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, false);
+    if (swap_state_ == SwapState::kShown && !KeyFlow::IsModifierKey(ks.vk)) {
+      const int d = SwapDigitIndex(ks);
+      if (d >= 0 && static_cast<size_t>(d) < swap_options_.size()) {
+        // 测试阶段已声明吞掉这个键，这里无论替换成败都吞掉，不让数字漏进文档。
+        ChooseSwapOffer(context, static_cast<size_t>(d));
+        *eaten = TRUE;
+        return S_OK;
+      }
+      CancelSwap();
+    }
     if (!KeyFlow::IsModifierKey(ks.vk)) {
       RestoreServerSession(context, /*may_edit=*/true);
     }
@@ -1054,6 +1085,393 @@ void TextService::RestoreServerSession(ITfContext* context, bool may_edit) {
   }
 }
 
+// ===================================================================
+// 光标换词
+// ===================================================================
+
+namespace {
+
+constexpr UINT kSwapTimerMs = 20;
+constexpr ULONGLONG kSwapDebounceMs = 80;    // 光标停下这么久才去查，按住方向键时不连发请求
+constexpr ULONGLONG kSwapDeadlineMs = 2500;  // 后台请求最多等这么久
+constexpr LONG kSwapReadBefore = 40;         // 光标前后各读多少个 UTF-16 单元
+constexpr LONG kSwapReadAfter = 24;
+
+thread_local TextService* t_swap_owner = nullptr;
+
+void CALLBACK SwapTimerProc(HWND, UINT, UINT_PTR, DWORD) {
+  if (t_swap_owner != nullptr) t_swap_owner->OnSwapTimer();
+}
+
+// 读取范围可能切开代理对：去掉开头、结尾不完整的那一半。
+void NormalizeWindow(std::wstring& before, std::wstring& after) {
+  if (!before.empty() && before.front() >= 0xDC00 && before.front() <= 0xDFFF) before.erase(0, 1);
+  if (!after.empty() && after.back() >= 0xD800 && after.back() <= 0xDBFF) after.pop_back();
+}
+
+// caret 是空范围（光标）。读它前后的文字。
+bool ReadAroundCaret(TfEditCookie ec, ITfRange* caret, std::wstring& before, std::wstring& after) {
+  before.clear();
+  after.clear();
+  wchar_t buf[kSwapReadBefore];
+  LONG moved = 0;
+  ITfRange* r = nullptr;
+  if (FAILED(caret->Clone(&r)) || r == nullptr) return false;
+  r->Collapse(ec, TF_ANCHOR_START);
+  if (SUCCEEDED(r->ShiftStart(ec, -kSwapReadBefore, &moved, nullptr)) && moved < 0) {
+    ULONG got = 0;
+    if (SUCCEEDED(r->GetText(ec, 0, buf, kSwapReadBefore, &got))) before.assign(buf, got);
+  }
+  r->Release();
+  r = nullptr;
+  if (FAILED(caret->Clone(&r)) || r == nullptr) return false;
+  r->Collapse(ec, TF_ANCHOR_END);
+  moved = 0;
+  if (SUCCEEDED(r->ShiftEnd(ec, kSwapReadAfter, &moved, nullptr)) && moved > 0) {
+    ULONG got = 0;
+    if (SUCCEEDED(r->GetText(ec, 0, buf, kSwapReadAfter, &got))) after.assign(buf, got);
+  }
+  r->Release();
+  return true;
+}
+
+// 当前选区必须是光标（空范围），读它两侧的文字。
+bool ReadCaretWindow(TfEditCookie ec, ITfContext* context, std::wstring& before, std::wstring& after) {
+  TF_SELECTION sel{};
+  ULONG fetched = 0;
+  if (FAILED(context->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &fetched)) ||
+      fetched != 1 || sel.range == nullptr) {
+    return false;
+  }
+  BOOL empty = FALSE;
+  const bool ok = SUCCEEDED(sel.range->IsEmpty(ec, &empty)) && empty &&
+                  ReadAroundCaret(ec, sel.range, before, after);
+  sel.range->Release();
+  return ok;
+}
+
+// 距光标 off 个 UTF-16 单元处的空范围（off 为负在光标前）。失败返回 nullptr，调用方释放。
+ITfRange* RangeAtOffset(TfEditCookie ec, ITfRange* caret, LONG off) {
+  ITfRange* r = nullptr;
+  if (FAILED(caret->Clone(&r)) || r == nullptr) return nullptr;
+  LONG moved = 0;
+  if (off < 0) {
+    if (FAILED(r->ShiftStart(ec, off, &moved, nullptr)) || moved != off) {
+      r->Release();
+      return nullptr;
+    }
+    r->Collapse(ec, TF_ANCHOR_START);
+  } else if (off > 0) {
+    if (FAILED(r->ShiftEnd(ec, off, &moved, nullptr)) || moved != off) {
+      r->Release();
+      return nullptr;
+    }
+    r->Collapse(ec, TF_ANCHOR_END);
+  }
+  return r;
+}
+
+}  // namespace
+
+STDMETHODIMP TextService::OnEndEdit(ITfContext* context,
+                                    TfEditCookie ec_read_only,
+                                    ITfEditRecord* edit_record) {
+  try {
+    if (context == nullptr || edit_record == nullptr) return S_OK;
+    if (!IsCursorSwapEnabled()) {
+      if (swap_state_ != SwapState::kIdle) CancelSwap();
+      return S_OK;
+    }
+    BOOL selection_changed = FALSE;
+    edit_record->GetSelectionStatus(&selection_changed);
+    bool text_changed = false;
+    IEnumTfRanges* updates = nullptr;
+    if (SUCCEEDED(edit_record->GetTextAndPropertyUpdates(TF_GTP_INCL_TEXT, nullptr, 0, &updates)) &&
+        updates != nullptr) {
+      ITfRange* r = nullptr;
+      ULONG fetched = 0;
+      if (updates->Next(1, &r, &fetched) == S_OK && fetched == 1 && r != nullptr) {
+        text_changed = true;
+        r->Release();
+      }
+      updates->Release();
+    }
+    // 打字、上屏、替换、宿主自己改字都带文字更新；只有选区变了才是用户移动了光标。
+    if (text_changed || !selection_changed || composition_ != nullptr || key_flow_.composing()) {
+      if (swap_state_ != SwapState::kIdle) CancelSwap();
+      return S_OK;
+    }
+    if (!host_caps_.can_connect_desktop_pipe || focus_secure_ || IsKeyboardDisabled(context)) {
+      return S_OK;
+    }
+    BeginSwap(context, ec_read_only);
+    return S_OK;
+  } catch (...) {
+    return S_OK;
+  }
+}
+
+void TextService::BeginSwap(ITfContext* context, TfEditCookie ec) {
+  std::wstring before, after;
+  if (!ReadCaretWindow(ec, context, before, after)) {
+    CancelSwap();
+    return;
+  }
+  NormalizeWindow(before, after);
+  std::vector<char32_t> all = ToScalars(before);
+  const size_t cursor = all.size();
+  const std::vector<char32_t> tail = ToScalars(after);
+  const bool han = (cursor > 0 && IsHan(all[cursor - 1])) || (!tail.empty() && IsHan(tail.front()));
+  all.insert(all.end(), tail.begin(), tail.end());
+  CancelSwap();  // 作废上一次的请求和候选
+  if (!han) return;
+
+  auto job = std::make_shared<SwapJob>();
+  job->text = ScalarsToUtf8(all);
+  job->cursor = static_cast<uint32_t>(cursor);
+  swap_job_ = std::move(job);
+  swap_scalars_ = std::move(all);
+  swap_cursor_cp_ = cursor;
+  swap_before_ = std::move(before);
+  swap_after_ = std::move(after);
+  swap_context_ = context;
+  swap_context_->AddRef();
+  swap_state_ = SwapState::kDebounce;
+  swap_due_ms_ = GetTickCount64() + kSwapDebounceMs;
+  StartSwapTimer();
+}
+
+void TextService::CancelSwap() noexcept {
+  const bool was_shown = swap_state_ == SwapState::kShown;
+  if (swap_job_) {
+    swap_job_->abandoned.store(true);
+    swap_job_.reset();
+  }
+  swap_state_ = SwapState::kIdle;
+  StopSwapTimer();
+  swap_options_.clear();
+  swap_scalars_.clear();
+  swap_before_.clear();
+  swap_after_.clear();
+  swap_cursor_cp_ = 0;
+  if (swap_context_ != nullptr) {
+    swap_context_->Release();
+    swap_context_ = nullptr;
+  }
+  // 只收起光标换词自己显示的候选窗，不动打字时的候选窗。
+  if (was_shown) candidate_window_.Hide();
+}
+
+void TextService::StartSwapTimer() noexcept {
+  if (swap_timer_ != 0) return;
+  t_swap_owner = this;
+  swap_timer_ = SetTimer(nullptr, 0, kSwapTimerMs, SwapTimerProc);
+}
+
+void TextService::StopSwapTimer() noexcept {
+  if (swap_timer_ != 0) {
+    KillTimer(nullptr, swap_timer_);
+    swap_timer_ = 0;
+  }
+  if (t_swap_owner == this) t_swap_owner = nullptr;
+}
+
+void TextService::OnSwapTimer() {
+  try {
+    const ULONGLONG now = GetTickCount64();
+    if (swap_state_ == SwapState::kDebounce) {
+      if (now < swap_due_ms_) return;
+      if (!swap_job_ || !StartSwapJob(swap_job_)) {
+        CancelSwap();
+        return;
+      }
+      swap_state_ = SwapState::kRunning;
+      swap_deadline_ms_ = now + kSwapDeadlineMs;
+      return;
+    }
+    if (swap_state_ == SwapState::kRunning) {
+      if (swap_job_ && swap_job_->done.load()) {
+        std::vector<SwapOption> options;
+        if (swap_job_->ok) options = ParseSwapLines(swap_job_->lines);
+        // 范围不能超出请求文字
+        const size_t limit = swap_scalars_.size();
+        options.erase(std::remove_if(options.begin(), options.end(),
+                                     [limit](const SwapOption& o) {
+                                       return static_cast<size_t>(o.end) > limit;
+                                     }),
+                      options.end());
+        if (options.size() > 9) options.resize(9);  // 只有 1～9 键可选
+        if (options.empty()) {
+          CancelSwap();
+          return;
+        }
+        swap_options_ = std::move(options);
+        ShowSwapOffer();
+        return;
+      }
+      if (now > swap_deadline_ms_) CancelSwap();
+      return;
+    }
+    StopSwapTimer();
+  } catch (...) {
+    CancelSwap();
+  }
+}
+
+void TextService::ShowSwapOffer() {
+  ITfContext* context = swap_context_;
+  if (context == nullptr || swap_options_.empty()) {
+    CancelSwap();
+    return;
+  }
+  // 显示前再读一次：光标没动、文字没变才显示，否则这些候选已经过时。
+  std::wstring before, after;
+  bool read_ok = false;
+  auto* session = new (std::nothrow) LambdaEditSession(
+      [&](TfEditCookie ec) { read_ok = ReadCaretWindow(ec, context, before, after); });
+  if (session == nullptr) {
+    CancelSwap();
+    return;
+  }
+  HRESULT session_hr = E_FAIL;
+  const HRESULT hr = context->RequestEditSession(client_id_, session, TF_ES_SYNC | TF_ES_READ, &session_hr);
+  session->Release();
+  NormalizeWindow(before, after);
+  if (FAILED(hr) || FAILED(session_hr) || !read_ok || before != swap_before_ || after != swap_after_) {
+    CancelSwap();
+    return;
+  }
+
+  // 候选主文字是新词，注释（小字号、灰色，与普通候选的注释同一套样式）是它替换掉的原文。
+  protocol::SnapshotResponse snap;
+  snap.composing = false;
+  snap.highlighted = 0;
+  snap.is_last_page = true;
+  snap.page_size = static_cast<uint32_t>(swap_options_.size());
+  for (size_t i = 0; i < swap_options_.size(); ++i) {
+    const SwapOption& o = swap_options_[i];
+    protocol::CandidateItem item;
+    item.text = o.text;
+    item.label = std::to_string(i + 1);
+    std::vector<char32_t> orig(swap_scalars_.begin() + o.start, swap_scalars_.begin() + o.end);
+    item.comment = ScalarsToUtf8(orig);
+    snap.candidates.push_back(std::move(item));
+  }
+
+  RECT anchor{};
+  bool has_anchor = false;
+  if (QueryCaretAnchor(context, anchor)) {
+    has_anchor = true;
+  } else if (FallbackCaretRect(anchor)) {
+    has_anchor = true;
+  }
+  if (!has_anchor && !has_valid_anchor_) {
+    CancelSwap();  // 没有可靠的位置，不把候选窗放到屏幕角落
+    return;
+  }
+  if (!has_anchor) anchor = last_valid_anchor_rect_;
+  candidate_window_.Update(snap, anchor, true);
+  swap_state_ = SwapState::kShown;
+  StopSwapTimer();
+}
+
+bool TextService::ChooseSwapOffer(ITfContext* context, size_t index) {
+  if (context == nullptr || index >= swap_options_.size()) {
+    CancelSwap();
+    return false;
+  }
+  const SwapOption opt = swap_options_[index];
+  const std::vector<char32_t> scalars = swap_scalars_;
+  const size_t cursor = swap_cursor_cp_;
+  const std::wstring want_before = swap_before_;
+  const std::wstring want_after = swap_after_;
+  CancelSwap();  // 先收起候选窗：无论替换成败，这一轮都结束
+
+  if (static_cast<size_t>(opt.end) > scalars.size() || opt.start < 0 || opt.start >= opt.end) return false;
+  // 相对光标的 UTF-16 偏移（光标前为负）。
+  auto offset = [&](size_t p) -> LONG {
+    return p <= cursor ? -static_cast<LONG>(Utf16Units(scalars, p, cursor))
+                       : static_cast<LONG>(Utf16Units(scalars, cursor, p));
+  };
+  const LONG off_start = offset(static_cast<size_t>(opt.start));
+  const LONG off_end = offset(static_cast<size_t>(opt.end));
+  const std::wstring original = ScalarsToWide(scalars, static_cast<size_t>(opt.start), static_cast<size_t>(opt.end));
+  const std::wstring replacement = Utf8ToWideStr(opt.text);
+  if (replacement.empty() || original.empty() || original.size() >= 30) return false;
+
+  bool replaced = false;
+  auto* session = new (std::nothrow) LambdaEditSession([&](TfEditCookie ec) {
+    TF_SELECTION sel{};
+    ULONG fetched = 0;
+    if (FAILED(context->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &fetched)) ||
+        fetched != 1 || sel.range == nullptr) {
+      return;
+    }
+    ITfRange* caret = sel.range;
+    BOOL empty = FALSE;
+    std::wstring before, after;
+    // 光标必须还在原处、两侧文字与列出候选时一致，否则什么也不改。
+    if (SUCCEEDED(caret->IsEmpty(ec, &empty)) && empty && ReadAroundCaret(ec, caret, before, after)) {
+      NormalizeWindow(before, after);
+      if (before == want_before && after == want_after) {
+        ITfRange* range = RangeAtOffset(ec, caret, off_start);
+        ITfRange* range_end = RangeAtOffset(ec, caret, off_end);
+        if (range != nullptr && range_end != nullptr &&
+            SUCCEEDED(range->ShiftEndToRange(ec, range_end, TF_ANCHOR_END))) {
+          wchar_t buf[32];
+          ULONG got = 0;
+          if (SUCCEEDED(range->GetText(ec, 0, buf, 31, &got)) &&
+              std::wstring(buf, got) == original) {
+            const LONG new_len = static_cast<LONG>(replacement.size());
+            TF_SELECTION ns{};
+            ns.range = range;
+            ns.style.ase = TF_AE_NONE;
+            ns.style.fInterimChar = FALSE;
+            // 先选中要换掉的范围，再在选区处写入：与输入法平时上屏是同一条路径，
+            // 宿主（尤其 Chromium 系）对“直接改任意范围文字”的支持不完整，
+            // 实测只换掉了光标前的一个字。
+            ITfInsertAtSelection* insert = nullptr;
+            if (SUCCEEDED(context->SetSelection(ec, 1, &ns)) &&
+                SUCCEEDED(context->QueryInterface(IID_ITfInsertAtSelection,
+                                                  reinterpret_cast<void**>(&insert))) &&
+                insert != nullptr) {
+              ITfRange* inserted = nullptr;
+              if (SUCCEEDED(insert->InsertTextAtSelection(ec, 0, replacement.c_str(), new_len, &inserted))) {
+                replaced = true;
+                if (inserted != nullptr) {
+                  inserted->Collapse(ec, TF_ANCHOR_END);  // 光标放到新词后面
+                  ns.range = inserted;
+                  context->SetSelection(ec, 1, &ns);
+                }
+              }
+              if (inserted != nullptr) inserted->Release();
+            }
+            if (insert != nullptr) insert->Release();
+            // 后备：宿主不支持在选区处写入时，直接改范围文字。
+            if (!replaced &&
+                SUCCEEDED(range->SetText(ec, 0, replacement.c_str(), new_len))) {
+              range->Collapse(ec, TF_ANCHOR_END);
+              ns.range = range;
+              context->SetSelection(ec, 1, &ns);
+              replaced = true;
+            }
+          }
+        }
+        if (range != nullptr) range->Release();
+        if (range_end != nullptr) range_end->Release();
+      }
+    }
+    caret->Release();
+  });
+  if (session == nullptr) return false;
+  HRESULT session_hr = E_FAIL;
+  const HRESULT hr = context->RequestEditSession(client_id_, session, TF_ES_SYNC | TF_ES_READWRITE, &session_hr);
+  session->Release();
+  if (FAILED(hr) || FAILED(session_hr) || !replaced) return false;
+  PushHostContext(context);  // 替换后更新给 AI 的上文
+  return true;
+}
+
 void TextService::AdviseLayoutSink(ITfContext* context) {
   UnadviseLayoutSink();
   if (context == nullptr) return;
@@ -1066,6 +1484,12 @@ void TextService::AdviseLayoutSink(ITfContext* context) {
                                   &layout_sink_cookie_))) {
       layout_context_ = context;
       layout_context_->AddRef();
+      // 光标换词要知道“只有选区变了”：同一个上下文上再挂文本编辑事件。
+      if (FAILED(src->AdviseSink(IID_ITfTextEditSink,
+                                 static_cast<ITfTextEditSink*>(this),
+                                 &edit_sink_cookie_))) {
+        edit_sink_cookie_ = TF_INVALID_COOKIE;
+      }
     }
     src->Release();
   }
@@ -1082,6 +1506,16 @@ void TextService::UnadviseLayoutSink() {
         src->Release();
       }
       layout_sink_cookie_ = TF_INVALID_COOKIE;
+      if (edit_sink_cookie_ != TF_INVALID_COOKIE) {
+        ITfSource* esrc = nullptr;
+        if (SUCCEEDED(layout_context_->QueryInterface(
+                IID_ITfSource, reinterpret_cast<void**>(&esrc))) &&
+            esrc != nullptr) {
+          esrc->UnadviseSink(edit_sink_cookie_);
+          esrc->Release();
+        }
+        edit_sink_cookie_ = TF_INVALID_COOKIE;
+      }
     }
     layout_context_->Release();
     layout_context_ = nullptr;
