@@ -25,6 +25,13 @@
 
 namespace suzu::input::dicts {
 
+// 主词典名（不含 .dict.yaml），默认 rime_ice。安卓的方案与主词典都叫 suzu，启动时先设好再调用其他函数
+void set_main_dict(const std::string & name);
+const std::string & main_dict();
+// 内置附加词库（mode=source）的原权重按白霜的量级写。安卓能换用别的词库包，由调用方给出换算节点
+// [[白霜权重, 本包权重], ...]：白霜权重严格递增，本包权重不减，2～64 个点。空或格式不对 = 不换算
+void set_source_weight_map(const std::vector<std::pair<double, double>> & points);
+
 // ---------------------------------------------------------------- 设置 App 侧（不需要 Rime）
 
 // 解析文件并暂存，返回报告 JSON（含 token，确认导入时用）
@@ -74,6 +81,8 @@ bool check_artifact(const std::string & user_dir, const Pending & p, std::string
 void commit_pending(const std::string & user_dir);
 // 验证失败：补丁指回旧代号，删新产物，记录原因。返回补丁是否变了（变了要重新部署）
 bool rollback_pending(const std::string & user_dir, const std::string & reason);
+// 忘掉“这一份验证失败过”，下次部署前重新装上再试。应用升级后调用（失败可能来自旧版的方案或打包问题）
+void forget_failure(const std::string & user_dir);
 
 // ---------------------------------------------------------------- 供单元测试
 
@@ -91,5 +100,7 @@ struct ParseResult {
 };
 ParseResult parse_bytes(const std::string & bytes, const std::string & file_name);
 std::string normalize_reading(const std::string & raw);   // 小写、ü→v、分隔符统一为空格；含非法字符返回空
+// 按 set_source_weight_map 换算一个原权重：节点之间按 ln(1+w) 线性插值，两端取端点值；结果至少为 1（原值为 0 时仍为 0）
+int64_t scale_source_weight(int64_t w);
 
 }  // namespace suzu::input::dicts

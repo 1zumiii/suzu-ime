@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <random>
 #include <set>
 #include <sstream>
@@ -26,7 +28,11 @@ namespace {
 constexpr const char * kDir = "suzu_dicts";
 constexpr const char * kPatchFile = "suzu_dicts.yaml";
 constexpr const char * kPackPrefix = "suzu_ud_";
-constexpr const char * kMainDict = "rime_ice";       // 合并词库挂在这个方案的主词典上（补丁链在打包时接好）
+// 合并词库挂在这个主词典所在的方案上（补丁链在打包时接好）。桌面端是 rime_ice，安卓是 suzu（见 set_main_dict）
+std::string & main_dict_name() {
+    static std::string name = "rime_ice";
+    return name;
+}
 constexpr int kComposeVersion = 1;
 constexpr size_t kMaxFileBytes = 64u << 20;          // 单个文件
 constexpr size_t kMaxLineBytes = 4096;
@@ -436,7 +442,7 @@ std::vector<std::string> import_tables(const std::string & text) {
 // want 为空指针时不收整词读音（只要音节表、单字读音与权重分位）
 bool load_main(const std::string & user_dir, const std::string & shared_dir,
                const std::unordered_set<std::string> * want, MainDict * m, std::string * err) {
-    const fs::path main = resolve(user_dir, shared_dir, std::string(kMainDict) + ".dict.yaml");
+    const fs::path main = resolve(user_dir, shared_dir, main_dict_name() + ".dict.yaml");
     std::string text;
     if (!read_file(main, &text, 256u << 20)) { *err = "main_dict_missing"; return false; }
     std::vector<fs::path> files = {main};
@@ -899,6 +905,10 @@ SuzuStatus preview(const std::string & user_dir, const std::string & shared_dir,
     const fs::path dir = root(user_dir) / "staging" / token;
     std::string name = !pr.title.empty() ? trim(pr.title) : file_stem_name(file_path);
     Counts c = count(uniq, &m);
+    if (c.with_reading == 0) {   // 一条读音都补不出来（如编码不对却恰好是合法 UTF-8）：没有可导入的
+        *out_json = "{\"error\":\"no_entries\"}";
+        return SUZU_E_VALIDATION;
+    }
     std::string man = "version=1\nname=" + clean_value(name) + "\nformat=" + pr.format + "\nsource=" +
                       clean_value(P(file_path).filename().u8string()) + "\nentries=" + std::to_string(uniq.size()) + "\n";
     if (!save_entries(dir / "entries.tsv", uniq) || !write_atomic(dir / "manifest.txt", man)) return SUZU_E_IO;
@@ -1190,7 +1200,7 @@ SuzuStatus compose(const std::string & user_dir, const std::string & shared_dir,
             if (it != m.readings.end())
                 for (auto & rw : it->second) if (rw.first == e.reading) { main_w = std::max(main_w, rw.second); }
             // 原权重（内置附加词库，权重已按白霜的量级定好）：不压低主词库已有的词
-            const int64_t own = e.weight >= 0 ? e.weight : m.p50;
+            const int64_t own = e.weight >= 0 ? (source ? scale_source_weight(e.weight) : e.weight) : m.p50;
             if (source && main_w >= own) { skipped_main++; continue; }
             if (!common && !source && main_w >= 0) { skipped_main++; continue; }   // 补充：同词同码保持主词库原权重
             int64_t w = common ? std::max(m.p90, main_w) : source ? own : m.p50;
@@ -1384,5 +1394,52 @@ bool rollback_pending(const std::string & user_dir, const std::string & reason) 
     write_status(user_dir, "failed", reason);
     return p.pack != keep;
 }
+
+namespace {
+std::mutex g_weight_map_mu;
+std::vector<std::pair<double, double>> g_weight_map;
+}  // namespace
+
+void set_source_weight_map(const std::vector<std::pair<double, double>> & points) {
+    bool ok = points.size() >= 2 && points.size() <= 64;
+    for (size_t i = 0; ok && i < points.size(); i++) {
+        const auto & [x, y] = points[i];
+        if (!std::isfinite(x) || !std::isfinite(y) || x < 0 || y < 0) ok = false;
+        else if (i > 0 && (x <= points[i - 1].first || y < points[i - 1].second)) ok = false;
+    }
+    std::lock_guard<std::mutex> lk(g_weight_map_mu);
+    g_weight_map = ok ? points : std::vector<std::pair<double, double>>{};
+}
+
+int64_t scale_source_weight(int64_t w) {
+    std::vector<std::pair<double, double>> map;
+    {
+        std::lock_guard<std::mutex> lk(g_weight_map_mu);
+        map = g_weight_map;
+    }
+    if (map.empty() || w < 0) return w;
+    const double x = (double)w;
+    double y;
+    if (x <= map.front().first) y = map.front().second;
+    else if (x >= map.back().first) y = map.back().second;
+    else {
+        size_t i = 1;
+        while (map[i].first <= x) i++;
+        const auto [x0, y0] = map[i - 1];
+        const auto [x1, y1] = map[i];
+        const double t = (std::log1p(x) - std::log1p(x0)) / (std::log1p(x1) - std::log1p(x0));
+        y = y0 == y1 ? y0 : std::expm1(std::log1p(y0) + t * (std::log1p(y1) - std::log1p(y0)));
+    }
+    const int64_t r = (int64_t)std::llround(y);
+    return y > 0 && r < 1 ? 1 : r;
+}
+
+void forget_failure(const std::string & user_dir) { remove_file(root(user_dir) / "failed.txt"); }
+
+void set_main_dict(const std::string & name) {
+    if (valid_id(name)) main_dict_name() = name;
+}
+
+const std::string & main_dict() { return main_dict_name(); }
 
 }  // namespace suzu::input::dicts

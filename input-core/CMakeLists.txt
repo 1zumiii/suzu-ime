@@ -68,6 +68,7 @@ add_library(suzu_input_core SHARED
   src/settings/models/model_manager.cpp
   src/settings/migration/migration_manager.cpp
   src/dicts/user_dicts.cpp
+  src/dicts/deploy.cpp
   src/util/json_lite.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(suzu_input_core PRIVATE Threads::Threads)

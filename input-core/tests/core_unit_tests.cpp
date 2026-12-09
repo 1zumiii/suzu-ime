@@ -878,6 +878,8 @@ void test_user_dicts() {
         CHECK(r2.error.empty() && r2.entries.size() == 1 && r2.entries[0].reading == "ni hao");
         auto r3 = parse_bytes(std::string("\xc4\xe3\xba\xc3\n"), "gbk.txt");   // GBK 不支持
         CHECK_EQ(r3.error, std::string("unsupported_encoding"));
+        auto r4 = parse_bytes(std::string("\xc4\xe3\xba\xc3\n\xca\xc0\xbd\xe7\n"), "gbk2.txt");   // 偶数字节也不当成无 BOM 的 UTF-16
+        CHECK_EQ(r4.error, std::string("unsupported_encoding"));
     }
     // Rime YAML：只读正文与列序，不认 import_tables
     {
@@ -896,6 +898,22 @@ void test_user_dicts() {
         std::string bad = make_scel();
         bad[5] = 0;
         CHECK_EQ(parse_bytes(bad, "d.scel").error, std::string("scel_bad_header"));
+    }
+
+    // 原权重换算（安卓换用别的词库包时）：端点外取端点值，节点之间按 ln(1+w) 插值，非法节点表不换算
+    {
+        set_source_weight_map({{0, 100}, {10, 200}, {100, 1000}});
+        CHECK_EQ(scale_source_weight(0), (int64_t)100);
+        CHECK_EQ(scale_source_weight(10), (int64_t)200);
+        CHECK_EQ(scale_source_weight(5000), (int64_t)1000);
+        const int64_t mid = scale_source_weight(30);
+        CHECK(mid > 200 && mid < 1000);
+        set_source_weight_map({{0, 0.2}, {10, 0.4}});
+        CHECK_EQ(scale_source_weight(10), (int64_t)1);   // 正数不舍入成 0
+        set_source_weight_map({{10, 100}, {5, 200}});   // 不递增：忽略
+        CHECK_EQ(scale_source_weight(30), (int64_t)30);
+        set_source_weight_map({});
+        CHECK_EQ(scale_source_weight(30), (int64_t)30);
     }
 
     // 一个最小的主词库（内置目录）和用户目录
@@ -942,6 +960,10 @@ void test_user_dicts() {
     CHECK(set_reading(U, S, "staging/" + token, "行星", "hang xing", "hang xin", &out) == SUZU_E_VALIDATION);
     CHECK(entries(U, "staging/" + token, "low", "", 0, 50, &out) == SUZU_OK && out.find("\"matched\":0") != std::string::npos);
     CHECK(entries(U, "staging/../x", "all", "", 0, 50, &out) == SUZU_E_INVALID_ARGUMENT);
+
+    // 一条读音都补不出来：预览直接报没有词条
+    spit(g_root / "noread.txt", "Hello\nabc\n");
+    CHECK(preview(U, S, (g_root / "noread.txt").u8string(), &out) == SUZU_E_VALIDATION && out.find("no_entries") != std::string::npos);
 
     // 确认导入（补充）：同词同码不进合并词库，同词不同读音保留；权重取主词库多字词中位数
     CHECK(commit(U, S, token, "{\"name\":\"测试\",\"mode\":\"supplement\"}", &out) == SUZU_OK);
@@ -1003,6 +1025,9 @@ void test_user_dicts() {
     CHECK(slurp(user / "suzu_dicts.yaml").find("[]") != std::string::npos);
     CHECK_EQ(kv_value(R / "status.txt", "state"), std::string("failed"));
     CHECK(!install_next(U, &p));   // 这份失败过
+    CHECK(is_file(R / "failed.txt"));
+    forget_failure(U);             // 应用升级：同一份可以再试
+    CHECK(!is_file(R / "failed.txt"));
     CHECK(update(U, S, id1, "{\"name\":\"改名\"}", &out) == SUZU_OK);   // 用户改动
     CHECK(install_next(U, &p));
     CHECK_EQ(p.gen, (int64_t)2);
@@ -1070,6 +1095,13 @@ void test_user_dicts() {
     next = slurp(R / "next.dict.yaml");
     CHECK(has_line(next, "行星\thang xing\t9") && next.find("星宫荔枝") == std::string::npos);
     CHECK_EQ(slurp(R / "enabled.txt"), std::string("colloquial\n"));
+    // 换用别的词库包：原权重按节点表换算，重新合并后生效
+    set_source_weight_map({{0, 0}, {9, 900}, {100, 1000}});
+    CHECK(compose(U, S, &why) == SUZU_OK);
+    CHECK(has_line(slurp(R / "next.dict.yaml"), "行星\thang xing\t900"));
+    set_source_weight_map({});
+    CHECK(compose(U, S, &why) == SUZU_OK);
+    CHECK(has_line(slurp(R / "next.dict.yaml"), "行星\thang xing\t9"));
     CHECK(update(U, S, "colloquial", "{\"enabled\":false}", &out) == SUZU_OK);
     CHECK(fs::exists(R / "colloquial") && !is_file(R / "next.dict.yaml"));
     CHECK(update(U, S, "colloquial", "{\"delete\":true}", &out) == SUZU_OK);
@@ -1099,6 +1131,29 @@ void test_user_dicts() {
     CHECK(update(U, S, id3, "{\"pending\":\"include\"}", &out) == SUZU_OK);
     CHECK(list(U, &out) == SUZU_OK && out.find("\"pending\":\"include\"") != std::string::npos);
     CHECK(update(U, S, id3, "{\"delete\":true}", &out) == SUZU_OK);
+
+    // 安卓：主词典叫 suzu，在用户目录里，导入用户目录下的词库包目录；内置目录没有 rime_ice
+    {
+        const fs::path au = g_root / "ud-android", as = g_root / "ud-android-shared";
+        fs::remove_all(au);
+        fs::remove_all(as);
+        fs::create_directories(au / "cn_dicts_frost");
+        fs::create_directories(as);
+        spit(au / "suzu.dict.yaml", "---\nname: suzu\nimport_tables:\n  - cn_dicts_frost/base\n...\n");
+        spit(au / "cn_dicts_frost" / "base.dict.yaml", "---\nname: base\n...\n星\txing\t10\n宫\tgong\t30\n星宫\txing gong\t20\n");
+        spit(g_root / "android.txt", "宫星\n");
+        const std::string AU = au.u8string(), AS = as.u8string();
+        CHECK(preview(AU, AS, (g_root / "android.txt").u8string(), &out) == SUZU_E_NOT_FOUND);   // 默认找 rime_ice
+        set_main_dict("../x");
+        CHECK_EQ(main_dict(), std::string("rime_ice"));   // 非法名字不改
+        set_main_dict("suzu");
+        CHECK(preview(AU, AS, (g_root / "android.txt").u8string(), &out) == SUZU_OK);
+        CHECK(out.find("\"supplement\":20") != std::string::npos);
+        auto t = out.find("\"token\":\"");
+        CHECK(commit(AU, AS, out.substr(t + 9, out.find('"', t + 9) - t - 9), "{}", &out) == SUZU_OK);
+        CHECK(has_line(slurp(au / "suzu_dicts" / "next.dict.yaml"), "宫星\tgong xing\t20"));
+        set_main_dict("rime_ice");
+    }
 }
 
 // 宿主上文推入层：只有当前活跃会话推入的上文可读，安全输入时一律读不到，失焦后清空

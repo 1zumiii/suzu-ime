@@ -66,7 +66,6 @@ struct RimeCoreState {
     std::mutex dicts_mu;
     std::thread dicts_thread;
     std::atomic<bool> dicts_busy{false};
-    std::atomic<RimeSessionId> probe_session{0};   // 验证用的临时会话，它的通知不转给前端
 
     std::vector<KeyDiag> diag_ring;
     size_t diag_next = 0;

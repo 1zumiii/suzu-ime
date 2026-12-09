@@ -24,6 +24,7 @@
 #include "api/core_internal.h"
 #include "rime/rime_state.h"
 #include "settings/settings.h"
+#include "dicts/deploy.h"
 #include "dicts/user_dicts.h"
 #include "suzu_core.h"
 
@@ -110,60 +111,20 @@ constexpr const char * kRefreshOption = "_suzu_refresh";   // 超时补刷：只
 
 constexpr const char * kUserDictSchema = "rime_ice";   // 合并词库挂在这个方案上（补丁链 suzu_dicts:/patch?）
 
-// 在临时会话里按样例词的全拼查候选，至少查到一个才算能正常加载。调用方已持有 rime_mu
-bool probe_user_dict_locked(RimeCoreState * st, RimeApi * api, const dicts::Pending & p, std::string * why) {
-    if (p.pack.empty() || p.samples.empty()) return true;
-    RimeSessionId s = api->create_session();
-    if (!s) { *why = "session_failed"; return false; }
-    st->probe_session.store(s, std::memory_order_release);
-    bool ok = false;
-    if (!api->select_schema(s, kUserDictSchema)) {
-        *why = "schema_failed";
-    } else {
-        for (const auto & [word, code] : p.samples) {
-            api->clear_composition(s);
-            api->simulate_key_sequence(s, code.c_str());
-            RimeCandidateListIterator it = {0};
-            if (api->candidate_list_begin(s, &it)) {
-                for (int k = 0; k < 100 && api->candidate_list_next(&it); k++) {
-                    if (it.candidate.text && word == it.candidate.text) { ok = true; break; }
-                }
-                api->candidate_list_end(&it);
-            }
-            if (ok) break;
-        }
-        api->clear_composition(s);
-        if (!ok) *why = "lookup_failed";
-    }
-    api->destroy_session(s);
-    st->probe_session.store(0, std::memory_order_release);
-    return ok;
-}
-
 void verify_user_dicts(RimeCoreState * st) {
-    RimeApi * api = rime();
     const std::string ud = st->core->user_data_dir;
-    dicts::Pending p;
-    if (!api || !dicts::read_pending(ud, &p)) return;
-    for (int i = 0; i < 1200 && api->is_maintenance_mode(); i++)
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    std::string why;
-    bool ok = !api->is_maintenance_mode() || (why = "maintenance_timeout", false);
-    if (ok) ok = dicts::check_artifact(ud, p, &why);
-    if (ok) {
-        std::lock_guard<std::mutex> lock(st->rime_mu);
-        ok = probe_user_dict_locked(st, api, p, &why);
-    }
-    if (ok) {
-        dicts::commit_pending(ud);
+    const dicts::VerifyResult r = dicts::verify_after_deploy(rime(), ud, kUserDictSchema, &st->rime_mu);
+    if (r == dicts::VerifyResult::Committed) {
 #if defined(SUZU_HAS_AI)
         suzu::shared_engine().refresh_lexicon();   // AI 候选生成随 active 一起切换
 #endif
         return;
     }
-    // 回滚后的补丁可能和刚装的那份在同一秒写下，librime 按秒比较修改时间，只有完整检查才重编回旧词库。
-    // 这里 dicts_busy 仍为真，prepare_user_dicts 不会替我们打开完整检查，必须显式传 true。
-    if (dicts::rollback_pending(ud, why)) rime_core_deploy(st, true);
+    // 这里 dicts_busy 仍为真，prepare_user_dicts 不会替我们打开完整检查，所以显式传 true，并取走核心记下的标记
+    if (r == dicts::VerifyResult::RolledBack) {
+        dicts::consume_full_check(ud);
+        rime_core_deploy(st, true);
+    }
 }
 
 void start_user_dicts_verify(RimeCoreState * st) {
@@ -183,15 +144,14 @@ void start_user_dicts_verify(RimeCoreState * st) {
 bool prepare_user_dicts(RimeCoreState * st) {
     if (st->dicts_busy.load()) return false;
     const std::string ud = st->core->user_data_dir;
-    dicts::recover(ud);
-    return dicts::install_next(ud, nullptr);
+    return dicts::prepare(ud);
 }
 
 void on_rime_notification(void * context_object, RimeSessionId session_id, const char * message_type,
                           const char * message_value) {
     auto * st = static_cast<RimeCoreState *>(context_object);
     if (!st || !st->core || !message_type) return;
-    if (session_id != 0 && session_id == st->probe_session.load(std::memory_order_acquire)) return;
+    if (dicts::is_probe_session(session_id)) return;
 
     SuzuEventType ev_type{};
     bool should_emit = false;
