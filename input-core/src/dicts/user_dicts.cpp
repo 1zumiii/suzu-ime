@@ -685,6 +685,17 @@ std::string new_id(const char * prefix) {
     return b;
 }
 
+// 内置附加词库：导入时界面给了名录里的固定 id，manifest 记 builtin=1。早先装的没有这一项，
+// 按 id 判断：外部导入的 id 由 new_id("d") 生成（d 加十六进制），内置的是名录里的名字。
+bool is_builtin_dict(const std::string & id, const std::map<std::string, std::string> & man) {
+    auto b = man.find("builtin");
+    if (b != man.end() && b->second == "1") return true;
+    if (id.size() < 9 || id[0] != 'd') return true;
+    for (size_t i = 1; i < id.size(); i++)
+        if (!((id[i] >= '0' && id[i] <= '9') || (id[i] >= 'a' && id[i] <= 'f'))) return true;
+    return false;
+}
+
 void cleanup_staging(const std::string & user_dir) {
     std::error_code ec;
     const fs::path st = root(user_dir) / "staging";
@@ -946,6 +957,7 @@ SuzuStatus commit(const std::string & user_dir, const std::string & shared_dir, 
         }
     }
     if (kv["mode"].empty()) kv["mode"] = "supplement";
+    if (!fixed_id.empty()) kv["builtin"] = "1";
     kv["imported_at"] = std::to_string(now_ms() / 1000);
     std::string man;
     for (auto & [k, v] : kv) man += k + "=" + v + "\n";
@@ -993,13 +1005,23 @@ SuzuStatus list(const std::string & user_dir, std::string * out_json) {
     const bool has_pending = is_file(root(user_dir) / "pending.txt");
     const bool synced = next["signature"] == active["signature"] ||
                         (next["signature"].empty() && active["signature"].empty());
+    // 外部导入（不含内置附加词库）的有效条数。旧记录没有这一项：启用的全是内置词库时为 0，否则给合并总数
+    bool any_user_enabled = false;
+    for (const auto & id : enabled) {
+        if (!is_builtin_dict(id, read_kv(root(user_dir) / id / "manifest.txt"))) { any_user_enabled = true; break; }
+    }
+    auto user_count = [&](std::map<std::string, std::string> & kv) -> std::string {
+        if (!kv["user_entries"].empty()) return kv["user_entries"];
+        if (!any_user_enabled) return "0";
+        return kv["entries"].empty() ? "0" : kv["entries"];
+    };
     o += "],\"build\":{\"state\":" +
          json::quote(has_pending ? "building" : synced ? "ok" : "waiting") + ",\"last\":" +
          json::quote(status["state"]) + ",\"message\":" + json::quote(status["message"]) + ",\"time\":" +
          (status["time"].empty() ? "0" : status["time"]) + ",\"active_entries\":" +
          (active["entries"].empty() ? "0" : active["entries"]) + ",\"next_entries\":" +
-         (next["entries"].empty() ? "0" : next["entries"]) + ",\"compose_error\":" + json::quote(next["error"]) +
-         "}}";
+         (next["entries"].empty() ? "0" : next["entries"]) + ",\"active_user_entries\":" + user_count(active) +
+         ",\"next_user_entries\":" + user_count(next) + ",\"compose_error\":" + json::quote(next["error"]) + "}}";
     (void)pending;
     *out_json = o;
     return SUZU_OK;
@@ -1126,7 +1148,7 @@ SuzuStatus set_reading(const std::string & user_dir, const std::string & shared_
 SuzuStatus compose(const std::string & user_dir, const std::string & shared_dir, std::string * err) {
     const fs::path r = root(user_dir);
     auto ids = read_enabled(user_dir);
-    struct Src { std::string id, mode; bool skip_low = false; std::vector<Entry> es; };
+    struct Src { std::string id, mode; bool skip_low = false; bool builtin = false; std::vector<Entry> es; };
     std::vector<Src> srcs;
     std::unordered_set<std::string> want;
     for (const auto & id : ids) {
@@ -1135,6 +1157,7 @@ SuzuStatus compose(const std::string & user_dir, const std::string & shared_dir,
         if (!is_file(r / id / "manifest.txt")) continue;
         const auto man = read_kv(r / id / "manifest.txt");
         s.mode = mode_of(man);
+        s.builtin = is_builtin_dict(id, man);
         s.skip_low = pending_of(man) == "skip";
         if (!load_entries(r / id / "entries.tsv", &s.es)) {
             *err = "read_failed:" + id;
@@ -1150,7 +1173,7 @@ SuzuStatus compose(const std::string & user_dir, const std::string & shared_dir,
         return SUZU_E_NOT_FOUND;
     }
     // 合并：同词同码只留一条，权重取大、不累加；记下来源
-    struct Out { int64_t weight = 0; std::vector<std::string> from; bool in_main = false; };
+    struct Out { int64_t weight = 0; std::vector<std::string> from; bool in_main = false; bool user = false; };
     std::map<std::pair<std::string, std::string>, Out> merged;
     int64_t skipped_main = 0;
     for (const auto & s : srcs) {
@@ -1174,13 +1197,15 @@ SuzuStatus compose(const std::string & user_dir, const std::string & shared_dir,
             auto & o = merged[{e.word, e.reading}];
             o.weight = std::max(o.weight, w);
             o.in_main = main_w >= 0;
+            if (!s.builtin) o.user = true;
             if (std::find(o.from.begin(), o.from.end(), s.id) == o.from.end()) o.from.push_back(s.id);
         }
     }
     std::string body;
     std::vector<std::pair<std::string, std::string>> cand_samples;
-    int64_t shared = 0;
+    int64_t shared = 0, user_entries = 0;
     for (const auto & [k, o] : merged) {
+        if (o.user) user_entries++;
         body += k.first + "\t" + k.second + "\t" + std::to_string(o.weight) + "\n";
         if (o.from.size() > 1) shared++;
         auto n = std::count(k.second.begin(), k.second.end(), ' ') + 1;
@@ -1197,7 +1222,7 @@ SuzuStatus compose(const std::string & user_dir, const std::string & shared_dir,
     const std::string sig = merged.empty() ? "" : hex64(fnv1a(body, fnv1a(m.signature)));
     std::string head = "# 由 Suzu 合并生成，请勿手改\n# signature: " + sig + "\n---\nname: suzu_ud\nversion: \"" +
                        sig + "\"\nsort: by_weight\n...\n";
-    std::string txt = "signature=" + sig + "\nentries=" + std::to_string(merged.size()) + "\nweight_supplement=" +
+    std::string txt = "signature=" + sig + "\nentries=" + std::to_string(merged.size()) + "\nuser_entries=" + std::to_string(user_entries) + "\nweight_supplement=" +
                       std::to_string(m.p50) + "\nweight_common=" + std::to_string(m.p90) + "\nskipped_main=" +
                       std::to_string(skipped_main) + "\nshared=" + std::to_string(shared) + "\ndicts=" +
                       std::to_string(srcs.size()) + "\n";
@@ -1234,7 +1259,7 @@ void remove_pack(const std::string & user_dir, const std::string & pack) {
 
 std::string pending_text(const Pending & p) {
     std::string o = "gen=" + std::to_string(p.gen) + "\npack=" + p.pack + "\nprev_pack=" + p.prev_pack +
-                    "\nsignature=" + p.signature + "\nentries=" + std::to_string(p.entries) + "\nstarted_ms=" +
+                    "\nsignature=" + p.signature + "\nentries=" + std::to_string(p.entries) + "\nuser_entries=" + std::to_string(p.user_entries) + "\nstarted_ms=" +
                     std::to_string(p.started_ms) + "\n";
     for (auto & s : p.samples) o += "sample=" + s.first + "\t" + s.second + "\n";
     return o;
@@ -1252,6 +1277,7 @@ bool read_pending(const std::string & user_dir, Pending * out) {
     out->prev_pack = valid_id(kv["prev_pack"]) ? kv["prev_pack"] : "";
     out->signature = kv["signature"];
     parse_int(kv["entries"], &out->entries);
+    if (!kv["user_entries"].empty()) parse_int(kv["user_entries"], &out->user_entries);
     parse_int(kv["started_ms"], &out->started_ms);
     out->samples.clear();
     for (auto & s : samples) {
@@ -1285,6 +1311,7 @@ bool install_next(const std::string & user_dir, Pending * out) {
     p.gen = std::max(last, g2) + 1;
     p.signature = next["signature"];
     parse_int(next["entries"], &p.entries);
+    if (!next["user_entries"].empty()) parse_int(next["user_entries"], &p.user_entries);
     p.prev_pack = valid_id(active["pack"]) ? active["pack"] : "";
     p.started_ms = now_ms();
     for (auto & s : samples) {
@@ -1338,6 +1365,7 @@ void commit_pending(const std::string & user_dir) {
     if (!read_pending(user_dir, &p)) return;
     std::string act = "gen=" + std::to_string(p.gen) + "\npack=" + p.pack + "\nsignature=" + p.signature +
                       "\nentries=" + std::to_string(p.entries) + "\n";
+    if (p.user_entries >= 0) act += "user_entries=" + std::to_string(p.user_entries) + "\n";
     write_atomic(root(user_dir) / "active.txt", act);
     remove_file(root(user_dir) / "pending.txt");
     if (p.prev_pack != p.pack) remove_pack(user_dir, p.prev_pack);

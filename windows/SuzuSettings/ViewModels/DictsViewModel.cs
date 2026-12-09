@@ -201,7 +201,9 @@ public sealed partial class DictsViewModel : PageViewModelBase
                 }
                 return "已保存，切换到 Suzu 输入时生效。";
             default:
-                return build.ActiveEntries > 0 ? $"词库已生效 · 有效附加词条 {Number(build.ActiveEntries)} 条" : null;
+                // 只统计外部导入的词条，内置附加词库不算；没有外部导入生效时不显示
+                long n = build.ActiveUserEntries >= 0 ? build.ActiveUserEntries : build.ActiveEntries;
+                return n > 0 ? $"词库已生效 · 有效附加词条 {Number(n)} 条" : null;
         }
     }
 

@@ -56,8 +56,10 @@ public class DictsViewModelTests
     private static string List(string build, params string[] dicts) =>
         $"{{\"dicts\":[{string.Join(",", dicts)}],\"build\":{build}}}";
 
-    private static string Build(string state, string last = "", string message = "", long active = 0, string compose = "") =>
+    private static string Build(string state, string last = "", string message = "", long active = 0, string compose = "",
+                                long user = -1) =>
         $"{{\"state\":\"{state}\",\"last\":\"{last}\",\"message\":\"{message}\",\"time\":0,\"active_entries\":{active}," +
+        (user >= 0 ? $"\"active_user_entries\":{user}," : "") +
         $"\"next_entries\":0,\"compose_error\":\"{compose}\"}}";
 
     private static readonly DictAddon Moegirl = new()
@@ -74,7 +76,7 @@ public class DictsViewModelTests
     public async Task List_splits_builtin_addons_from_imported_newest_first()
     {
         _service.Addons = new List<DictAddon> { Moegirl };
-        _service.ListJson = List(Build("ok", active: 102787),
+        _service.ListJson = List(Build("ok", active: 102787, user: 1234),
             Dict("moegirl", "萌娘百科", true), Dict("a", "旧词库", true), Dict("b", "新词库", false, format: "txt"));
         DictsViewModel vm = Create();
         await vm.ActivateAsync(CancellationToken.None);
@@ -86,9 +88,20 @@ public class DictsViewModelTests
         Assert.Equal("文本词表 · 3 条 · 2 条待确认", vm.ImportedRows[0].Detail);
         Assert.Equal("\uE8A5", vm.ImportedRows[0].Glyph);
         Assert.False(vm.HasNoImported);
-        Assert.Equal("词库已生效 · 有效附加词条 102,787 条", vm.BuildSummary);
+        // 只统计外部导入的词条，不含萌娘等内置附加词库
+        Assert.Equal("词库已生效 · 有效附加词条 1,234 条", vm.BuildSummary);
         Assert.True(vm.BuildIsOk);
         Assert.False(vm.BuildNeedsAttention);
+    }
+
+    [Theory]
+    [InlineData(0, null)]                                          // 只开了内置附加词库：不显示
+    [InlineData(4, "词库已生效 · 有效附加词条 4 条")]
+    [InlineData(-1, "词库已生效 · 有效附加词条 102,679 条")]       // 旧核心没有外部条数：用合并总数
+    public void Build_summary_counts_only_imported(long user, string? expected)
+    {
+        DictBuild? build = DictJson.Decode<DictBuild>(Build("ok", active: 102679, user: user));
+        Assert.Equal(expected, DictsViewModel.Summarize(build));
     }
 
     [Fact]

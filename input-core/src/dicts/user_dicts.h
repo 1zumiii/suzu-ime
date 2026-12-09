@@ -58,6 +58,7 @@ struct Pending {
     std::string prev_pack;
     std::string signature;
     int64_t entries = 0;
+    int64_t user_entries = -1;         // 其中来自外部导入（非内置附加词库）的条数；-1 = 旧记录没有
     int64_t started_ms = 0;
     std::vector<std::pair<std::string, std::string>> samples;   // 词、全拼（无空格），用来验证能否查到
 };

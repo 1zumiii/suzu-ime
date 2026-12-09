@@ -957,6 +957,9 @@ void test_user_dicts() {
     CHECK(next.find("Hello") == std::string::npos);
     const std::string sig1 = kv_value(R / "next.txt", "signature");
     CHECK(!sig1.empty());
+    // 只有外部导入时：外部条数等于合并总数
+    CHECK(!kv_value(R / "next.txt", "user_entries").empty());
+    CHECK_EQ(kv_value(R / "next.txt", "user_entries"), kv_value(R / "next.txt", "entries"));
     std::string id1;
     {
         auto p = out.find("\"id\":\"");
@@ -1009,6 +1012,7 @@ void test_user_dicts() {
     CHECK(check_artifact(U, p, &why));
     commit_pending(U);
     CHECK_EQ(kv_value(R / "active.txt", "pack"), std::string("suzu_ud_2"));
+    CHECK_EQ(kv_value(R / "active.txt", "user_entries"), kv_value(R / "active.txt", "entries"));
     CHECK_EQ(suzu::active_user_dict_pack(U), std::string("suzu_ud_2"));
     CHECK(!install_next(U, &p));   // 没变化
     // 表头不对也算失败
@@ -1056,6 +1060,12 @@ void test_user_dicts() {
     CHECK(has_line(next, "星宫荔枝\txing gong li zhi\t7"));
     CHECK(has_line(next, "夜守\tye shou\t20"));          // 高于主词库的 1：保留来源权重
     CHECK(next.find("荔枝\tli zhi") == std::string::npos);   // 主词库已有 50
+    // 内置附加词库不算外部导入：manifest 记 builtin=1，外部条数为 0，界面据此只统计外部导入
+    CHECK_EQ(kv_value(R / "colloquial" / "manifest.txt", "builtin"), std::string("1"));
+    CHECK_EQ(kv_value(R / "next.txt", "user_entries"), std::string("0"));
+    CHECK(kv_value(R / "next.txt", "entries") != "0");
+    CHECK(list(U, &out) == SUZU_OK && out.find("\"next_user_entries\":0") != std::string::npos &&
+          out.find("\"active_user_entries\":") != std::string::npos);
     CHECK(commit(U, S, stage("行星\thang xing\t9\n"), "{\"id\":\"colloquial\",\"mode\":\"source\"}", &out) == SUZU_OK);
     next = slurp(R / "next.dict.yaml");
     CHECK(has_line(next, "行星\thang xing\t9") && next.find("星宫荔枝") == std::string::npos);

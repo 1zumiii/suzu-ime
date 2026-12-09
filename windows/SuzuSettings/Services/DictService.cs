@@ -50,6 +50,8 @@ public sealed class DictBuild
     public long Time { get; init; }
     public long ActiveEntries { get; init; }
     public long NextEntries { get; init; }
+    /// <summary>生效词条里来自外部导入的条数（不含内置附加词库）。旧核心没有这一项时为 -1。</summary>
+    public long ActiveUserEntries { get; init; } = -1;
     public string ComposeError { get; init; } = "";
 }
 
