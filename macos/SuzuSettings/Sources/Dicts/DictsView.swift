@@ -16,45 +16,34 @@ struct DictsView: View {
                         .foregroundStyle(Color(nsColor: .systemRed))
                 }
             }
-            Section {
+            Section("内置词库") {
                 BuiltinMainRow()
                 ForEach(store.addons) { addon in
                     AddonRow(store: store, addon: addon)
                 }
-            } header: {
-                Text("内置词库")
-            } footer: {
-                Text("白霜是主词库，始终启用。萌娘百科和口语句式是附加词库，打开时下载，不用时可以关掉。")
             }
             Section {
                 if store.imported.isEmpty {
-                    Text("还没有导入词库。支持 Rime 词库（.dict.yaml）、搜狗细胞词库（.scel）和文本词表（.txt）。")
-                        .foregroundStyle(.secondary)
+                    VStack(spacing: 10) {
+                        Text("暂无外部词库").foregroundStyle(.secondary)
+                        importButton
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
                 } else {
                     ForEach(store.imported) { dict in
                         DictRow(store: store, dict: dict) { pendingDelete = dict }
                     }
-                }
-                HStack {
-                    Spacer()
-                    Button {
-                        pickFile()
-                    } label: {
-                        if store.busy {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text("导入词库…")
-                        }
+                    HStack {
+                        Spacer()
+                        importButton
                     }
-                    .disabled(store.busy || store.sharedDataDir == nil)
                 }
             } header: {
                 HStack(spacing: 6) {
                     Text("外部词库")
                     ExperimentalBadge()
                 }
-            } footer: {
-                Text("实验性功能：导入的词条可能影响已有候选的排序，遇到问题可以随时关掉或删除。补充：只加入新词，排在已有常用词之后，不改变已有词的顺序。常用：把词库里的词当作常用词，排序会靠前。")
             }
             if let summary = store.buildSummary {
                 Section {
@@ -63,7 +52,7 @@ struct DictsView: View {
                         Text(summary).foregroundStyle(.secondary)
                     }
                 } footer: {
-                    Text("改动后输入法会重新编译词库，验证通过才生效，失败时保留上一份。")
+                    Text("词库变更将在编译成功后生效，编译失败时保留原有词库。")
                 }
             }
         }
@@ -84,6 +73,19 @@ struct DictsView: View {
         } message: {
             Text("只想暂时不用时，关闭开关即可。删除后要用需重新导入原文件。")
         }
+    }
+
+    private var importButton: some View {
+        Button {
+            pickFile()
+        } label: {
+            if store.busy {
+                ProgressView().controlSize(.small)
+            } else {
+                Text("导入词库…")
+            }
+        }
+        .disabled(store.busy || store.sharedDataDir == nil)
     }
 
     private func pickFile() {
@@ -115,7 +117,7 @@ private struct BuiltinMainRow: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("白霜词库").font(.body.weight(.medium))
-                Text("主词库 · 随 Suzu 安装").font(.caption).foregroundStyle(.secondary)
+                Text("内置主词库").font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
             Label("始终启用", systemImage: "lock.fill")
@@ -155,7 +157,7 @@ private struct AddonRow: View {
         if loading { return String(localized: "正在下载…") }
         if let dict { return String(localized: "\(dict.counts.total) 条 · \(addon.license)") }
         let size = ByteCountFormatter.string(fromByteCount: Int64(addon.size), countStyle: .file)
-        return String(localized: "\(size) · \(addon.license) · 打开时下载")
+        return String(localized: "\(size) · \(addon.license) · 启用时下载")
     }
 }
 

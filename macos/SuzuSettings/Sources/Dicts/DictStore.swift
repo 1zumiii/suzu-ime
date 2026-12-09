@@ -227,14 +227,13 @@ final class DictStore: ObservableObject {
         case "waiting":
             if build.last == "failed" {
                 let reason = Self.describe(build.message) ?? build.message
-                return String(localized: "上次编译没有通过（\(reason)），仍在使用上一份词库。")
+                return String(localized: "编译失败（\(reason)），仍在使用原有词库。")
             }
             return String(localized: "已保存，切换到 Suzu 输入时生效。")
         default:
-            if dicts.isEmpty { return nil }
-            return build.active_entries > 0
-                ? String(localized: "已生效，共 \(build.active_entries) 条词。")
-                : String(localized: "已生效，当前没有启用的词库。")
+            // 没有启用任何附加或外部词库时不显示状态
+            guard build.active_entries > 0 else { return nil }
+            return String(localized: "已生效，附加词条共 \(build.active_entries) 条。")
         }
     }
 
