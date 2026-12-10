@@ -10,9 +10,15 @@ enum InferenceMode: Hashable {
 }
 
 struct ModelSettingsView: View {
+    private struct PendingDownload {
+        let combination: PleromaCombination
+        let models: [PleromaModel]
+    }
+
     @ObservedObject var store: ModelStore
     @ObservedObject var pleroma: PleromaStore
     @State private var showsManager = false
+    @State private var pendingDownload: PendingDownload?
 
     var body: some View {
         Form {
@@ -28,6 +34,9 @@ struct ModelSettingsView: View {
                     )
                 }
                 ModelStatusMessage(store: store)
+                if let title = store.progressTitle(for: ModelStore.combinationTarget) {
+                    ModelProgressView(store: store, title: title, stopsDownload: true)
+                }
                 if let error = pleroma.error {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(Color(nsColor: .systemRed))
@@ -36,8 +45,8 @@ struct ModelSettingsView: View {
                 Text("AI 排序")
             }
             if mode == .syzygy {
-                SyzygySection(store: pleroma)
-                    .disabled(!aiEnabled)
+                SyzygySection(store: pleroma, choose: chooseCombination)
+                    .disabled(store.isBusy)
             } else {
                 Section {
                     if let error = store.catalogError {
@@ -45,7 +54,8 @@ struct ModelSettingsView: View {
                             .foregroundStyle(Color(nsColor: .systemRed))
                     }
                     ForEach(store.models) { model in
-                        SingleCatalogRow(store: store, pleroma: pleroma, model: model)
+                        SingleCatalogRow(store: store, pleroma: pleroma, model: model,
+                                         shared: pleroma.models.first { $0.matches(model) && $0.available })
                     }
                     ForEach(librarySingles) { model in
                         SingleLibraryRow(pleroma: pleroma, model: model, busy: store.isBusy)
@@ -95,14 +105,33 @@ struct ModelSettingsView: View {
         }
         .onDisappear { pleroma.stopWatching() }
         .onChange(of: store.cached) { _, _ in pleroma.refresh() }
+        .onChange(of: store.isBusy) { _, busy in
+            if !busy { pleroma.refresh() }
+        }
         .sheet(isPresented: $showsManager) {
             ModelManagerSheet(store: store, pleroma: pleroma) { showsManager = false }
+        }
+        .alert("下载并使用模型？", isPresented: Binding(
+            get: { pendingDownload != nil },
+            set: { if !$0 { pendingDownload = nil } }
+        ), presenting: pendingDownload) { pending in
+            Button("下载并使用") {
+                store.downloadForCombination(pending.models, in: pleroma, use: pending.combination)
+            }
+            Button("取消", role: .cancel) {}
+        } message: { pending in
+            let titles = pending.models.map(\.pickerTitle).joined(separator: "、")
+            let bytes = pending.models.reduce(0) { $0 + $1.size + $1.vocab_size }
+            let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+            Text("需要下载 \(titles)（约 \(size)）。下载完成后自动切换。")
         }
     }
 
     /// 共用的模型已经由上面的单模型列表显示。
     private var librarySingles: [PleromaModel] {
-        pleroma.availableModels.filter { $0.isGeneralist && $0.owned }
+        pleroma.availableModels.filter { model in
+            model.isGeneralist && model.owned && !store.models.contains { model.matches($0) }
+        }
     }
 
     private var aiEnabled: Bool { pleroma.enabled || store.activeTitle != nil }
@@ -119,8 +148,8 @@ struct ModelSettingsView: View {
             store.disable()
             return
         }
-        if pleroma.mode == "fused", pleroma.canFuse {
-            pleroma.useSyzygy()
+        if pleroma.mode == "fused", let combination = pleroma.combination {
+            chooseCombination(combination)
         } else if !pleroma.resumeSingle() {
             useDefaultCatalogModel()
         }
@@ -130,9 +159,19 @@ struct ModelSettingsView: View {
         guard next != mode else { return }
         switch next {
         case .syzygy:
-            pleroma.useSyzygy()
+            if let combination = pleroma.combination { chooseCombination(combination) }
         case .single:
             if !pleroma.resumeSingle(), store.activeTitle == nil { useDefaultCatalogModel() }
+        }
+    }
+
+    private func chooseCombination(_ combination: PleromaCombination) {
+        guard !store.isBusy else { return }
+        let missing = pleroma.missingModels(for: combination)
+        if missing.isEmpty {
+            pleroma.apply(combination)
+        } else if missing.allSatisfy(\.canDownload) {
+            pendingDownload = PendingDownload(combination: combination, models: missing)
         }
     }
 
@@ -158,10 +197,13 @@ private struct SingleCatalogRow: View {
     @ObservedObject var store: ModelStore
     @ObservedObject var pleroma: PleromaStore
     let model: CatalogModel
+    let shared: PleromaModel?
 
     var body: some View {
-        let selected = !pleroma.enabled && store.isSelected(model)
-        let available = store.isAvailable(model)
+        let selected = (!pleroma.enabled && store.isSelected(model))
+            || (pleroma.isLibrarySingle && shared?.id == pleroma.idSingle)
+        let inCatalog = store.isAvailable(model)
+        let available = inCatalog || shared != nil
         ModelRowLayout(store: store, target: model.id, title: model.title,
                        badge: model.id == store.recommendedModel?.id ? String(localized: "推荐") : nil,
                        detail: available ? "\(model.sizeText) · \(String(localized: "已下载"))"
@@ -170,8 +212,12 @@ private struct SingleCatalogRow: View {
                 SelectedMark()
             } else {
                 Button(available ? "使用" : "下载") {
-                    pleroma.yieldToCatalog()
-                    store.use(model)
+                    if !inCatalog, let shared {
+                        pleroma.useSingle(shared.id)
+                    } else {
+                        pleroma.yieldToCatalog()
+                        store.use(model)
+                    }
                 }
                 .disabled(store.isBusy)
             }
@@ -235,11 +281,12 @@ struct ModelManagerSheet: View {
             Form {
                 Section("AI 排序模型") {
                     ForEach(store.models) { model in
-                        ManagerCatalogRow(store: store, pleroma: pleroma, model: model)
+                        ManagerCatalogRow(store: store, pleroma: pleroma, model: model,
+                                          shared: pleroma.models.first { $0.matches(model) })
                     }
                 }
                 Section("联合推理模型") {
-                    ForEach(pleroma.models) { model in
+                    ForEach(pleroma.models.filter { model in !store.models.contains { model.matches($0) } }) { model in
                         ManagerLibraryRow(store: store, pleroma: pleroma, model: model)
                     }
                 }
@@ -268,29 +315,42 @@ private struct ManagerCatalogRow: View {
     @ObservedObject var store: ModelStore
     @ObservedObject var pleroma: PleromaStore
     let model: CatalogModel
+    let shared: PleromaModel?
     @State private var confirmsRemoval = false
 
     var body: some View {
-        let selected = !pleroma.enabled && store.isSelected(model)
-        let available = store.isAvailable(model)
+        let selected = (!pleroma.enabled && store.isSelected(model)) || (shared.map { pleroma.uses($0.id) } ?? false)
+        let available = store.isAvailable(model) || shared?.available == true
         let stored = store.stored.contains(model.id)
-        ModelRowLayout(store: store, target: model.id, title: model.title,
+        let libraryTarget = shared.map { "pleroma/\($0.id)" }
+        let target = libraryTarget.flatMap { store.progressTitle(for: $0) == nil ? nil : $0 } ?? model.id
+        ModelRowLayout(store: store, target: target, title: model.title,
                        detail: "\(model.sizeText) · \(available ? String(localized: "已下载") : String(localized: "未下载"))") {
             Group {
                 if selected {
                     Button("已选中") {}.disabled(true)
-                } else if stored {
+                } else if stored || (shared?.available == true && shared?.owned == true) {
                     Button("删除") { confirmsRemoval = true }
-                } else {
-                    Button("下载") { store.download(model) }
+                } else if !available {
+                    if let shared, shared.canDownload {
+                        Button(pleroma.downloads.hasPartial(shared) ? "继续下载" : "下载") {
+                            store.download(shared, in: pleroma)
+                        }
+                    } else {
+                        Button("下载") { store.download(model) }
+                    }
                 }
             }
             .disabled(store.isBusy)
         }
         .confirmationDialog("删除 \(model.title)？", isPresented: $confirmsRemoval, titleVisibility: .visible) {
             Button("删除", role: .destructive) {
-                store.remove(model)
-                pleroma.refresh()
+                if !stored, let shared {
+                    pleroma.remove(shared)
+                } else {
+                    store.remove(model)
+                    pleroma.refresh()
+                }
             }
         } message: {
             Text("再次使用时需要重新下载。")
@@ -327,8 +387,7 @@ private struct ManagerLibraryRow: View {
     }
 
     private var inUse: Bool {
-        (pleroma.isSyzygy && (pleroma.idA == model.id || pleroma.idB == model.id))
-            || (pleroma.isLibrarySingle && pleroma.idSingle == model.id)
+        pleroma.uses(model.id)
     }
 
     private var detail: String {

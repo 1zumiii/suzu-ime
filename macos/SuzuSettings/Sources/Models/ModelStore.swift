@@ -47,6 +47,7 @@ final class ModelStore: ObservableObject {
     var isBusy: Bool { operation != nil }
     var recommendedModel: CatalogModel? { ModelLibrary.recommended(in: models) }
     static let grammarTarget = "grammar"
+    static let combinationTarget = "pleroma-combination"
 
     /// 用户目录里那份模型（迁移时链接的或手动放入的）对应的名字。按校验值认出目录里的模型，认不出就叫自定义模型。
     var legacyTitle: String {
@@ -249,6 +250,16 @@ final class ModelStore: ObservableObject {
             try await downloads.install(model, progress: progress)
         } finish: { _ in
             pleroma.refresh()
+        }
+    }
+
+    func downloadForCombination(_ models: [PleromaModel], in pleroma: PleromaStore, use combination: PleromaCombination) {
+        let downloads = pleroma.downloads
+        let title = models.map(\.pickerTitle).joined(separator: "、")
+        start(title: title, target: Self.combinationTarget, downloading: true) { progress in
+            try await downloads.install(models, progress: progress)
+        } finish: { _ in
+            pleroma.apply(combination)
         }
     }
 

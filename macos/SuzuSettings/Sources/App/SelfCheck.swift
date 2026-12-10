@@ -52,7 +52,10 @@ func runSelfCheck(dirPath: String) -> Int32 {
         }
         try checkModelLibrary(in: dirURL)
         try checkRangeDownloader(in: dirURL)
-        try MainActor.assumeIsolated { try checkDictStore(in: dirURL) }
+        try MainActor.assumeIsolated {
+            try checkPleromaChoices(in: dirURL)
+            try checkDictStore(in: dirURL)
+        }
         // 界面文案从 zh-Hans.lproj/Localizable.strings 读取；文件没打进包时这里会拿回占位值
         let probe = Bundle.main.localizedString(forKey: "排序参数已锁定", value: "\u{0}", table: nil)
         guard probe != "\u{0}" else {
@@ -65,6 +68,25 @@ func runSelfCheck(dirPath: String) -> Int32 {
     } catch {
         fputs("SuzuSettings self-check failed: \(error.localizedDescription)\n", stderr)
         return 1
+    }
+}
+
+@MainActor
+private func checkPleromaChoices(in parent: URL) throws {
+    let user = parent.appendingPathComponent("pleroma-choices-\(UUID().uuidString)")
+    let store = PleromaStore(userDataDir: user)
+    store.refresh()
+    let oldModels = try ModelLibrary.loadCatalog()
+    let shared = store.models.filter { model in oldModels.contains { model.matches($0) } }
+    guard Set(shared.map(\.id)) == Set(["pg100", "pg200"]),
+          store.models.count == 7, store.presets.count == 5,
+          let pair = store.combination, store.currentPreset?.id == "general",
+          pair.a == "pg200", pair.b == "sophia", abs(pair.weightA - 0.4) < 0.005,
+          store.missingModels(for: pair).map(\.id) == ["pg200", "sophia"],
+          pair.replacing(.partner, with: "pg200").a == "sophia",
+          !FileManager.default.fileExists(atPath: user.path) else {
+        throw NSError(domain: "SuzuSettingsSelfCheck", code: 1,
+                      userInfo: [NSLocalizedDescriptionKey: "Pleroma catalog choices, default pair or model deduplication differ"])
     }
 }
 

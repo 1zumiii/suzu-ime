@@ -13,6 +13,23 @@ struct PleromaPreset: Decodable, Hashable {
     let a: String
     let b: String
     let weight_a: Double
+
+    var combination: PleromaCombination { .init(a: a, b: b, weightA: weight_a) }
+}
+
+struct PleromaCombination {
+    enum Slot { case base, partner }
+
+    let a: String
+    let b: String
+    let weightA: Double
+
+    func replacing(_ slot: Slot, with id: String) -> Self {
+        switch slot {
+        case .base: return .init(a: id, b: id == b ? a : b, weightA: weightA)
+        case .partner: return .init(a: id == a ? b : a, b: id, weightA: weightA)
+        }
+    }
 }
 
 private struct PleromaLibrary: Decodable {
@@ -81,21 +98,32 @@ final class PleromaStore: ObservableObject {
     }
 
     var availableModels: [PleromaModel] { models.filter(\.available) }
-    var canFuse: Bool { availableModels.count >= 2 }
     var isSyzygy: Bool { enabled && mode == "fused" }
     var isLibrarySingle: Bool { enabled && mode == "single" && !idSingle.isEmpty }
-    var availablePresets: [PleromaPreset] {
-        let ids = Set(availableModels.map(\.id))
-        return presets.filter { ids.contains($0.a) && ids.contains($0.b) }
+    var combination: PleromaCombination? {
+        if !idA.isEmpty, !idB.isEmpty, idA != idB {
+            return .init(a: idA, b: idB, weightA: weightA)
+        }
+        return (presets.first { $0.id == "general" } ?? presets.first)?.combination
     }
 
-    /// 当前组合正好是某个预设时返回它的下标
-    var currentPreset: Int? {
-        availablePresets.firstIndex { $0.a == idA && $0.b == idB && abs($0.weight_a - weightA) < 0.005 }
+    var currentPreset: PleromaPreset? {
+        guard let combination else { return nil }
+        return presets.first {
+            $0.a == combination.a && $0.b == combination.b && abs($0.weight_a - combination.weightA) < 0.005
+        }
+    }
+
+    func missingModels(for combination: PleromaCombination) -> [PleromaModel] {
+        [combination.a, combination.b].compactMap { id in models.first { $0.id == id && !$0.available } }
+    }
+
+    func uses(_ id: String) -> Bool {
+        (isSyzygy && (idA == id || idB == id)) || (isLibrarySingle && idSingle == id)
     }
 
     func title(of id: String) -> String {
-        models.first { $0.id == id }?.pickerTitle ?? id
+        models.first { $0.id.caseInsensitiveCompare(id) == .orderedSame }?.pickerTitle ?? id
     }
 
     func startWatching() {
@@ -178,22 +206,6 @@ final class PleromaStore: ObservableObject {
         }
     }
 
-    /// 切到 Syzygy。第一次用时默认取前两个可用的模型，各占一半
-    func useSyzygy() {
-        guard canFuse else {
-            error = String(localized: "模型库里可用的模型不足两个，无法组合。")
-            return
-        }
-        var changes: [String: Any] = ["enabled": true, "mode": "fused"]
-        let avail = availableModels
-        let ids = Set(avail.map(\.id))
-        var a = idA, b = idB
-        if !ids.contains(a), let first = avail.first?.id { a = first; changes["id_a"] = a }
-        if !ids.contains(b) || b == a, let second = avail.first(where: { $0.id != a })?.id { changes["id_b"] = second }
-        if idA.isEmpty && idB.isEmpty { changes["weight_a"] = 0.5 }
-        write(changes)
-    }
-
     /// 单独使用模型库里的一个模型
     func useSingle(_ id: String) {
         write(["enabled": true, "mode": "single", "id_single": id])
@@ -220,26 +232,17 @@ final class PleromaStore: ObservableObject {
         write(["enabled": false])
     }
 
-    func setModelA(_ id: String) {
-        var changes: [String: Any] = ["id_a": id]
-        if id == idB, !idA.isEmpty { changes["id_b"] = idA }   // 两边选成同一个时互换
-        write(changes)
-    }
-
-    func setModelB(_ id: String) {
-        var changes: [String: Any] = ["id_b": id]
-        if id == idA, !idB.isEmpty { changes["id_a"] = idB }
-        write(changes)
-    }
-
     func commitWeight() {
         weightA = min(1, max(0, (weightA * 100).rounded() / 100))
         write(["weight_a": weightA])
     }
 
-    func apply(_ p: PleromaPreset) {
-        weightA = p.weight_a
-        write(["enabled": true, "mode": "fused", "id_a": p.a, "id_b": p.b, "weight_a": p.weight_a])
+    func apply(_ pair: PleromaCombination) {
+        var changes: [String: Any] = ["enabled": true, "mode": "fused", "weight_a": pair.weightA]
+        // 已有自定义模型可能不在随包名录中。未替换的槽位沿用已保存的路径。
+        if pair.a != idA || models.contains(where: { $0.id == pair.a }) { changes["id_a"] = pair.a }
+        if pair.b != idB || models.contains(where: { $0.id == pair.b }) { changes["id_b"] = pair.b }
+        write(changes)
     }
 
     func revealLibrary() {
@@ -261,7 +264,7 @@ final class PleromaStore: ObservableObject {
             suzu_pleroma_write_json_ex(userDataDir.path, catalogPath, modelsPath, body, &$0)
         }) else { return }
         SettingsBridge.notifySettingsChanged()
-        refreshStatus()
+        refreshStatus(full: true)
     }
 
     @discardableResult
@@ -708,18 +711,12 @@ struct SyzygyCardArt: View {
 
 struct SyzygySection: View {
     @ObservedObject var store: PleromaStore
+    let choose: (PleromaCombination) -> Void
     @State private var showWeightPopover = false
     @Environment(\.colorScheme) private var scheme
 
     static let colorA = Color.accentColor
     static let colorB = Color.secondary.opacity(0.25)
-
-    private var presetTitle: String {
-        if let idx = store.currentPreset, idx < store.availablePresets.count {
-            return store.availablePresets[idx].name
-        }
-        return String(localized: "自定义")
-    }
 
     private var trayBg: Color {
         scheme == .dark ? Color.black.opacity(0.24) : Color.white.opacity(0.65)
@@ -734,6 +731,10 @@ struct SyzygySection: View {
     }
 
     var body: some View {
+        let combination = store.combination
+        let idA = combination?.a ?? store.idA
+        let idB = combination?.b ?? store.idB
+        let weight = combination?.weightA ?? store.weightA
         Section {
             VStack(alignment: .leading, spacing: 14) {
                 // 顶部：Syzygy 双环标识 + 副标题
@@ -744,23 +745,19 @@ struct SyzygySection: View {
                         .foregroundStyle(.secondary)
                 }
 
-                // 组合预设主标题：点击直接切换预设
                 Menu {
-                    ForEach(Array(store.availablePresets.enumerated()), id: \.offset) { _, p in
+                    ForEach(store.presets, id: \.self) { p in
+                        let missing = store.missingModels(for: p.combination)
                         Button {
-                            store.apply(p)
+                            choose(p.combination)
                         } label: {
-                            HStack {
-                                Text(p.name)
-                                if p.a == store.idA && p.b == store.idB && abs(p.weight_a - store.weightA) < 0.005 {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
+                            choiceLabel(p.name, needsDownload: !missing.isEmpty, selected: p == store.currentPreset)
                         }
+                        .disabled(missing.contains { !$0.canDownload })
                     }
                 } label: {
                     HStack(spacing: 6) {
-                        Text(presetTitle)
+                        Text(store.currentPreset?.name ?? String(localized: "自定义"))
                             .font(.system(size: 24, weight: .bold))
                             .foregroundStyle(.primary)
                         Image(systemName: "chevron.down")
@@ -773,24 +770,24 @@ struct SyzygySection: View {
                 .buttonStyle(.plain)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .disabled(store.availablePresets.isEmpty)
+                .disabled(store.presets.isEmpty)
 
                 // 模型权重比例条
                 VStack(spacing: 8) {
                     HStack {
-                        Text("\(store.title(of: store.idA)) · \(Self.percent(store.weightA))%")
+                        Text("\(store.title(of: idA)) · \(Self.percent(weight))%")
                             .font(.subheadline)
                             .foregroundStyle(.primary.opacity(0.88))
                             .monospacedDigit()
                         Spacer()
-                        Text("\(Self.percent(1 - store.weightA))% · \(store.title(of: store.idB))")
+                        Text("\(Self.percent(1 - weight))% · \(store.title(of: idB))")
                             .font(.subheadline)
                             .foregroundStyle(.primary.opacity(0.88))
                             .monospacedDigit()
                     }
                     GeometryReader { geo in
                         let w = max(geo.size.width, 1)
-                        let fillW = max(min(CGFloat(store.weightA) * w, w), 0)
+                        let fillW = max(min(CGFloat(weight) * w, w), 0)
                         ZStack(alignment: .leading) {
                             Capsule()
                                 .fill(Self.colorB)
@@ -806,12 +803,10 @@ struct SyzygySection: View {
                 HStack(spacing: 0) {
                     modelSlotMenu(
                         title: String(localized: "基础模型"),
-                        currentTitle: store.title(of: store.idA),
-                        models: store.availableModels.filter(\.isGeneralist).isEmpty
-                            ? store.availableModels
-                            : store.availableModels.filter(\.isGeneralist),
-                        selectedId: store.idA,
-                        onSelect: { store.setModelA($0) }
+                        selectedId: idA,
+                        onSelect: { id in
+                            if let combination { choose(combination.replacing(.base, with: id)) }
+                        }
                     ) {
                         BaseModelGlyph(color: .accentColor, size: 16)
                     }
@@ -820,17 +815,18 @@ struct SyzygySection: View {
 
                     modelSlotMenu(
                         title: String(localized: "协同模型"),
-                        currentTitle: store.title(of: store.idB),
-                        models: store.availableModels,
-                        selectedId: store.idB,
-                        onSelect: { store.setModelB($0) }
+                        selectedId: idB,
+                        onSelect: { id in
+                            if let combination { choose(combination.replacing(.partner, with: id)) }
+                        }
                     ) {
                         PartnerModelGlyph(color: .accentColor, size: 16)
                     }
 
                     slotDivider
 
-                    weightControlSlot
+                    weightControlSlot(weight)
+                        .disabled(!store.isSyzygy)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
@@ -869,10 +865,22 @@ struct SyzygySection: View {
             .padding(.horizontal, 10)
     }
 
+    @ViewBuilder
+    private func choiceLabel(_ title: String, needsDownload: Bool, selected: Bool) -> some View {
+        if needsDownload {
+            Label(title, systemImage: "arrow.down.circle")
+                .labelStyle(.titleAndIcon)
+                .accessibilityLabel(Text("\(title)，需要下载"))
+        } else if selected {
+            Label(title, systemImage: "checkmark")
+                .labelStyle(.titleAndIcon)
+        } else {
+            Text(title)
+        }
+    }
+
     private func modelSlotMenu<Icon: View>(
         title: String,
-        currentTitle: String,
-        models: [PleromaModel],
         selectedId: String,
         onSelect: @escaping (String) -> Void,
         @ViewBuilder icon: () -> Icon
@@ -884,21 +892,17 @@ struct SyzygySection: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             Menu {
-                ForEach(models) { m in
+                ForEach(store.models) { m in
                     Button {
                         onSelect(m.id)
                     } label: {
-                        HStack {
-                            Text(m.pickerTitle)
-                            if m.id == selectedId {
-                                Image(systemName: "checkmark")
-                            }
-                        }
+                        choiceLabel(m.pickerTitle, needsDownload: !m.available, selected: m.id == selectedId)
                     }
+                    .disabled(!m.available && !m.canDownload)
                 }
             } label: {
                 HStack(spacing: 4) {
-                    Text(currentTitle)
+                    Text(store.title(of: selectedId))
                         .font(.callout.weight(.medium))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
@@ -918,11 +922,12 @@ struct SyzygySection: View {
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
+            .disabled(store.combination == nil)
         }
         .frame(maxWidth: .infinity)
     }
 
-    private var weightControlSlot: some View {
+    private func weightControlSlot(_ weight: Double) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 13, weight: .medium))
@@ -935,7 +940,7 @@ struct SyzygySection: View {
                 showWeightPopover.toggle()
             } label: {
                 HStack(spacing: 4) {
-                    Text("\(Self.percent(store.weightA))% : \(Self.percent(1 - store.weightA))%")
+                    Text("\(Self.percent(weight))% : \(Self.percent(1 - weight))%")
                         .font(.callout.weight(.medium))
                         .foregroundStyle(.primary)
                         .monospacedDigit()

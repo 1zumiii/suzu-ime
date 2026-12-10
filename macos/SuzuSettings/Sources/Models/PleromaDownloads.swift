@@ -22,6 +22,10 @@ struct PleromaModel: Decodable, Identifiable, Hashable, Sendable {
     var isGeneralist: Bool { role != "expert" }
     var pickerTitle: String { picker_title ?? title }
 
+    func matches(_ catalogModel: CatalogModel) -> Bool {
+        sha256 == catalogModel.sha256 && vocab_sha256 == catalogModel.vocab_sha256
+    }
+
     var canDownload: Bool {
         let filename = #"^[A-Za-z0-9_-][A-Za-z0-9_.-]*$"#
         return [id, file, vocab, vocab_remote].allSatisfy { $0.range(of: filename, options: .regularExpression) != nil }
@@ -61,6 +65,20 @@ struct PleromaDownloads: Sendable {
         let stage = staging(for: model)
         return ["weights", "vocabulary"].contains {
             (ModelLibrary.Files.fileSize(stage.appendingPathComponent($0)) ?? 0) > 0
+        }
+    }
+
+    func install(_ models: [PleromaModel], progress: @escaping @Sendable (Double) -> Void) async throws {
+        let total = Double(models.reduce(0) { $0 + $1.size + $1.vocab_size })
+        var completed = 0.0
+        for model in models {
+            try Task.checkCancellation()
+            let done = completed
+            let size = Double(model.size + model.vocab_size)
+            try await install(model) { fraction in
+                progress((done + fraction * size) / total)
+            }
+            completed += size
         }
     }
 
