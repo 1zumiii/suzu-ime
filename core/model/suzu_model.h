@@ -125,6 +125,8 @@ private:
     llama_model * model_ = nullptr;
     llama_context * ctx_ = nullptr;
     ggml_threadpool * pool_ = nullptr;
+    // ggml 线程池的工作线程（仅 Apple，类型为 pthread_t）。每次解码时临时把它们提到调用线程的 QoS
+    std::vector<void *> pool_threads_;
     int active_threads_ = 0;
     int n_vocab_ = 0;
     int n_ctx_train_ = 0;

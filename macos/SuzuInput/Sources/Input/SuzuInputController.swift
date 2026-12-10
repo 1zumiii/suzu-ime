@@ -72,6 +72,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
 
     private func handleEvent(_ event: NSEvent, in client: IMKTextInput) -> Bool {
         guard !applying else { return false }
+        if event.type == .keyDown { InputActivity.touch() }
         // 换核心期间被激活的控制器没拿到会话，换完后的第一个键补上
         if SuzuApp.active !== self || session == nil { start(client) }
         host = client

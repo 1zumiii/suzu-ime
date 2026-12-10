@@ -8,6 +8,12 @@
 #include <cstring>
 #include <thread>
 
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#include <pthread.h>
+#include <pthread/qos.h>
+#endif
+
 #include "ggml-cpu.h"
 #include "llama.h"
 extern "C" {
@@ -78,6 +84,45 @@ int decode(llama_context * ctx, const llama_batch & batch) {
     return llama_decode(ctx, batch);
 #endif
 }
+
+#if defined(__APPLE__)
+// 进程里现有的 pthread。用来找出 ggml_threadpool_new 新建的工作线程：
+// llama.cpp 不暴露线程池的线程，新线程在 macOS 上又不继承创建者的 QoS，一律是 DEFAULT
+std::vector<pthread_t> current_threads() {
+    std::vector<pthread_t> out;
+    thread_act_array_t list = nullptr;
+    mach_msg_type_number_t n = 0;
+    if (task_threads(mach_task_self(), &list, &n) != KERN_SUCCESS) return out;
+    for (mach_msg_type_number_t i = 0; i < n; i++) {
+        if (pthread_t t = pthread_from_mach_thread_np(list[i])) out.push_back(t);
+        mach_port_deallocate(mach_task_self(), list[i]);
+    }
+    vm_deallocate(mach_task_self(), (vm_address_t)list, n * sizeof(thread_act_t));
+    return out;
+}
+
+// 解码期间把线程池的工作线程提到调用线程（推理工作线程是 USER_INTERACTIVE）的 QoS，解码完撤销。
+// 输入时打分不被降级到能效核，空闲时线程池按系统默认调度
+class PoolQosBoost {
+public:
+    explicit PoolQosBoost(const std::vector<void *> & threads) {
+        if (threads.empty()) return;
+        const qos_class_t qos = qos_class_self();
+        if (qos == QOS_CLASS_UNSPECIFIED || qos == QOS_CLASS_DEFAULT) return;
+        for (void * t : threads) {
+            if (pthread_override_t o = pthread_override_qos_class_start_np((pthread_t)t, qos, 0)) overrides_.push_back(o);
+        }
+    }
+    ~PoolQosBoost() {
+        for (auto o : overrides_) pthread_override_qos_class_end_np(o);
+    }
+    PoolQosBoost(const PoolQosBoost &) = delete;
+    PoolQosBoost & operator=(const PoolQosBoost &) = delete;
+
+private:
+    std::vector<pthread_override_t> overrides_;
+};
+#endif
 
 std::string meta(llama_model * m, const char * key) {
     char buf[128] = {0};
@@ -168,7 +213,17 @@ std::unique_ptr<SuzuModel> SuzuModel::load(const ModelOptions & opt, std::string
         // llama.cpp 不给线程池时，每次解码都临时创建并回收 n_threads 个线程；常驻的线程池省掉这笔开销与调度抖动
         ggml_threadpool_params tp = ggml_threadpool_params_default(opt.n_threads);
         tp.poll = (uint32_t)std::max(0, std::min(100, opt.poll));
+#if defined(__APPLE__)
+        const auto before = current_threads();
+#endif
         self->pool_ = ggml_threadpool_new(&tp);
+#if defined(__APPLE__)
+        if (self->pool_) {
+            for (pthread_t t : current_threads()) {
+                if (std::find(before.begin(), before.end(), t) == before.end()) self->pool_threads_.push_back((void *)t);
+            }
+        }
+#endif
         if (self->pool_) llama_attach_threadpool(self->ctx_, self->pool_, self->pool_);
     }
     self->active_threads_ = opt.n_threads;
@@ -243,6 +298,9 @@ int SuzuModel::decode_batch(const llama_batch & batch) {
         llama_set_n_threads(ctx_, target, target);
         active_threads_ = target;
     }
+#if defined(__APPLE__)
+    PoolQosBoost boost(pool_threads_);
+#endif
     return decode(ctx_, batch);
 }
 
