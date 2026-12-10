@@ -192,7 +192,7 @@ public class ModelsPleromaTests
         ModelsViewModel vm = await Activated();
 
         Assert.Equal(new[] { "v2pg", "tech", "chat" }, vm.ManagerLibraryRows.Select(r => r.Model.Id));
-        Assert.Equal(new[] { "v2pg" }, vm.LibraryRows.Select(r => r.Model.Id));
+        Assert.Empty(vm.LibraryRows);
     }
 
     [Fact]
@@ -201,7 +201,8 @@ public class ModelsPleromaTests
         ModelsViewModel vm = await Activated();
 
         Assert.True(vm.IsSingle);
-        Assert.Equal(new[] { "v2pg" }, vm.LibraryRows.Select(r => r.Model.Id));
+        // 单模型不列联合推理的模型，只在组合里选
+        Assert.Empty(vm.LibraryRows);
         Assert.Equal(3, vm.ManagerLibraryRows.Count);
         Assert.True(vm.Items[0].IsActive);
         // 组合的下拉框列出全部模型，没下载的带下载图标
@@ -277,11 +278,15 @@ public class ModelsPleromaTests
     }
 
     [Fact]
-    public async Task Library_single_model_is_marked_and_resumed_when_coming_back_from_syzygy()
+    public async Task Library_single_model_already_in_use_stays_listed_and_resumes_after_syzygy()
     {
+        // 以前单独选用过联合推理模型的：那一行留着
+        _pleroma.Enabled = true;
+        _pleroma.Mode = "single";
+        _pleroma.IdSingle = "v2pg";
         ModelsViewModel vm = await Activated();
 
-        await vm.LibraryRows[0].UseCommand.ExecuteAsync(null);
+        Assert.Equal(new[] { "v2pg" }, vm.LibraryRows.Select(r => r.Model.Id));
         Assert.True(vm.LibraryRows[0].IsSelected);
         Assert.False(vm.Items[0].IsActive);
 

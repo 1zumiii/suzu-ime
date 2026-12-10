@@ -170,6 +170,7 @@ public sealed partial class ModelsViewModel : PageViewModelBase
     [NotifyPropertyChangedFor(nameof(GrammarStatusText))]
     [NotifyPropertyChangedFor(nameof(GrammarDetail))]
     [NotifyPropertyChangedFor(nameof(ShowGrammarDownloadButton))]
+    [NotifyPropertyChangedFor(nameof(ShowGrammarSwitch))]
     private bool _grammarInstalled;
 
     [ObservableProperty]
@@ -179,6 +180,7 @@ public sealed partial class ModelsViewModel : PageViewModelBase
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(GrammarDetail))]
     [NotifyPropertyChangedFor(nameof(ShowGrammarDownloadButton))]
+    [NotifyPropertyChangedFor(nameof(ShowGrammarSwitch))]
     [NotifyCanExecuteChangedFor(nameof(DownloadGrammarCommand))]
     [NotifyCanExecuteChangedFor(nameof(ImportGrammarCommand))]
     private bool _isGrammarDownloading;
@@ -196,10 +198,46 @@ public sealed partial class ModelsViewModel : PageViewModelBase
     public string GrammarDetail => IsGrammarDownloading
         ? $"正在下载 {(int)Math.Round(GrammarDownloadPercent)}%"
         : GrammarInstalled
-            ? $"{GrammarSizeBytes / (1024.0 * 1024.0):F1} MB · 已安装"
+            ? $"{GrammarSizeBytes / (1024.0 * 1024.0):F1} MB · {(GrammarEnabled ? "已启用" : "已停用")}"
             : "约 380 MB · 未下载";
 
     public bool ShowGrammarDownloadButton => !GrammarInstalled && !IsGrammarDownloading;
+
+    /// <summary>语法模型已装好时显示开关（同 Mac / 安卓）。</summary>
+    public bool ShowGrammarSwitch => GrammarInstalled && !IsGrammarDownloading;
+
+    private bool _grammarEnabled = true;
+
+    /// <summary>语法模型开关：写入或删除用户目录的 suzu_grammar.yaml 补丁，再重新部署。</summary>
+    public bool GrammarEnabled
+    {
+        get => _grammarEnabled;
+        set
+        {
+            if (_grammarEnabled == value) return;
+            _grammarEnabled = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(GrammarDetail));
+            if (_suppressGrammarSwitch) return;
+            _ = GuardedAsync(async () =>
+            {
+                try
+                {
+                    GrammarSwitch.SetEnabled(ResolveUserDir(), value);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Feedback.Show(FeedbackSeverity.Error, value ? "没能启用语法模型" : "没能停用语法模型", ex.Message);
+                    RefreshGrammarStatus();
+                    return;
+                }
+                await _service.TriggerDeployAsync();
+                Feedback.Show(FeedbackSeverity.Success, value ? "已启用语法模型" : "已停用语法模型", "正在重新部署，几秒后生效。");
+            });
+        }
+    }
+
+    private bool _suppressGrammarSwitch;
 
     protected override Task OnActivateAsync(CancellationToken cancellationToken)
     {
@@ -221,6 +259,9 @@ public sealed partial class ModelsViewModel : PageViewModelBase
         GrammarStatusInfo info = _downloader.GetGrammarStatus(ResolveUserDir());
         GrammarInstalled = info.Installed;
         GrammarSizeBytes = info.SizeBytes;
+        _suppressGrammarSwitch = true;
+        try { GrammarEnabled = GrammarSwitch.IsEnabled(ResolveUserDir()); }
+        finally { _suppressGrammarSwitch = false; }
     }
 
     private async Task ReloadAsync(CancellationToken cancellationToken)

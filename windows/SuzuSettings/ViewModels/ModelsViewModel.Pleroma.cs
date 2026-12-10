@@ -290,7 +290,10 @@ public sealed partial class ModelsViewModel
         var catalogFiles = new HashSet<string>(Items.Select(c => c.Item.File).Where(f => f.Length > 0), StringComparer.OrdinalIgnoreCase);
         List<PleromaModel> all = _library?.Models.Where(m => !catalogIds.Contains(m.Id) && !catalogFiles.Contains(m.File)).ToList()
                                  ?? new List<PleromaModel>();
-        List<PleromaModel> singles = all.Where(m => m.Available && m.IsGeneralist).ToList();
+        // 单模型只用“模型”页随包名录里的模型，联合推理的模型只在组合里选（用户 2026-12-10 定）。
+        // 例外：以前已经单独选用了某个联合推理模型的，留着这一行，让用户看得到正在用什么、也能换回去
+        PleromaSelection? sel = _selection;
+        List<PleromaModel> singles = all.Where(m => sel is { Enabled: true, Mode: "single" } && sel.IdSingle == m.Id).ToList();
         if (!LibraryRows.Select(r => r.Model).SequenceEqual(singles))
         {
             LibraryRows = new ObservableCollection<LibraryRowViewModel>(singles.Select(m => new LibraryRowViewModel(m, this)));
@@ -344,7 +347,7 @@ public sealed partial class ModelsViewModel
         OnPropertyChanged(nameof(WeightLabelB));
         UpdateStatusText(sel);
         ApplyOverride();
-        MarkLibraryRows();
+        RebuildLibraryRows();
     }
 
     private int IndexOfChoice(string id)

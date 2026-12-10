@@ -307,7 +307,16 @@
                                             <Button.Flyout>
                                                 <Flyout Placement="Bottom">
                                                     <StackPanel Spacing="10" Width="380">
-                                                        <TextBlock Text="组合权重" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                        <Grid ColumnSpacing="12">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Text="组合权重" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                                            <TextBlock Grid.Column="1" Text="预设配置已针对组合调优，通常情况下无需修改。"
+                                                                       FontSize="12" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center"
+                                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                                        </Grid>
                                                         <!-- 模型名可能很长：两边各占一半，放不下时截断 -->
                                                         <Grid ColumnSpacing="12">
                                                             <Grid.ColumnDefinitions>
@@ -491,6 +500,12 @@
                             <TextBlock Text="{x:Bind ViewModel.GrammarDetail, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" />
                         </StackPanel>
                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <!-- 已安装时是开关（同 Mac / 安卓），没下载时是下载按钮 -->
+                            <ToggleSwitch
+                                IsOn="{x:Bind ViewModel.GrammarEnabled, Mode=TwoWay}"
+                                OnContent="" OffContent="" MinWidth="0"
+                                AutomationProperties.Name="启用语法模型"
+                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowGrammarSwitch), Mode=OneWay}" />
                             <Button
                                 Content="下载"
                                 Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowGrammarDownloadButton), Mode=OneWay}"
