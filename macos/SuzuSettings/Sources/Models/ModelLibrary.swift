@@ -26,7 +26,7 @@ struct CatalogModel: Decodable, Identifiable, Sendable {
             && (1...10_000_000_000).contains(size) && (1...10_000_000).contains(vocab_size)
     }
 
-    private static func isHex(_ value: String, count: Int) -> Bool {
+    static func isHex(_ value: String, count: Int) -> Bool {
         value.utf8.count == count && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 }
@@ -118,7 +118,7 @@ struct ModelLibrary: Sendable {
         var request = URLRequest(url: Self.grammarRelease)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         let (data, response) = try await URLSession.shared.data(for: request)
-        try checkHTTP(response)
+        try Self.checkHTTP(response)
         let release = try JSONDecoder().decode(GrammarRelease.self, from: data)
         guard let asset = release.assets.first(where: {
             $0.name == Self.grammarFilename && $0.browser_download_url == Self.grammarDownload
@@ -137,7 +137,7 @@ struct ModelLibrary: Sendable {
         try await download(Self.grammarDownload, to: file, maxSize: asset.size) {
             progress(Double($0) / Double(asset.size))
         }
-        try verify(file, size: asset.size, sha256: String(digest.dropFirst(7)))
+        try Self.verify(file, size: asset.size, sha256: String(digest.dropFirst(7)))
         try Task.checkCancellation()
         try fm.moveItem(at: file, to: grammarFile)
     }
@@ -256,6 +256,10 @@ struct ModelLibrary: Sendable {
     func remove(_ model: CatalogModel) throws {
         guard selection != .managed(model.directoryName) else { throw Failure.inUse }
         let url = directory(model.directoryName)
+        let files = Files(directory: url)
+        guard ![files.weights, files.vocab].contains(where: {
+            suzu_pleroma_references(userDataDir.path, $0.path) != 0
+        }) else { throw Failure.inUse }
         if FileManager.default.fileExists(atPath: url.path) {
             try FileManager.default.removeItem(at: url)
         }
@@ -333,6 +337,12 @@ struct ModelLibrary: Sendable {
                 return
             }
         }
+        try await Self.downloadUnsegmented(url, to: destination, maxSize: maxSize, progress: progress)
+    }
+
+    static func downloadUnsegmented(
+        _ url: URL, to destination: URL, maxSize: Int64, progress: @escaping @Sendable (Int64) -> Void
+    ) async throws {
         // 小文件和不支持分段的服务器走单连接。
         // async 的 download(from:) 不发 didWriteData，进度和大小上限都收不到，所以用 downloadTask 加会话代理。
         let transfer = ModelDownload(destination: destination, maxSize: maxSize, report: progress)
@@ -344,18 +354,18 @@ struct ModelLibrary: Sendable {
         guard Files.fileSize(destination) == maxSize else { throw Failure.integrity }
     }
 
-    private func checkHTTP(_ response: URLResponse) throws {
+    private static func checkHTTP(_ response: URLResponse) throws {
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
             throw Failure.response((response as? HTTPURLResponse)?.statusCode ?? 0)
         }
     }
 
     private func verify(_ files: Files, model: CatalogModel) throws {
-        try verify(files.weights, size: model.size, sha256: model.sha256)
-        try verify(files.vocab, size: model.vocab_size, sha256: model.vocab_sha256)
+        try Self.verify(files.weights, size: model.size, sha256: model.sha256)
+        try Self.verify(files.vocab, size: model.vocab_size, sha256: model.vocab_sha256)
     }
 
-    private func verify(_ url: URL, size: Int64, sha256: String) throws {
+    static func verify(_ url: URL, size: Int64, sha256: String) throws {
         guard Files.fileSize(url) == size else { throw Failure.integrity }
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }

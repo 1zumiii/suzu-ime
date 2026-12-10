@@ -3,31 +3,16 @@ import SwiftUI
 
 // MARK: - 模型库与 Syzygy 组合推理
 //
-// 模型库（用户目录 pleroma/library.json）里的模型可以单独使用，也可以两个按权重组合打分（Syzygy）。
-// 界面只负责选择与显示：清单、校验、写入与融合都在核心里（suzu_pleroma_*），输入法热更新，改完下一次按键生效。
-
-struct PleromaModel: Decodable, Identifiable, Hashable {
-    let id: String
-    let title: String
-    let note: String
-    let role: String
-    let available: Bool
-
-    /// 通才可以单独使用；领域专家只在组合里用
-    var isGeneralist: Bool { role != "expert" }
-}
+// 随安装包提供 pleroma.json，模型下载到用户目录的 pleroma/。
+// 模型可单独使用，也可按权重组合打分。选择由核心校验，输入法热更新。
 
 struct PleromaPreset: Decodable, Hashable {
+    let id: String
+    let name: String
     let title: String
     let a: String
     let b: String
     let weight_a: Double
-
-    /// 清单里的标题形如“综合增强：PG200 20% + V2-pg 80%”，菜单里只显示冒号前的名字
-    var name: String {
-        if let r = title.range(of: "：") ?? title.range(of: ":") { return String(title[..<r.lowerBound]) }
-        return title
-    }
 }
 
 private struct PleromaLibrary: Decodable {
@@ -63,6 +48,7 @@ private struct PleromaSelection: Decodable {
     let status: PleromaStatus?
 }
 
+@MainActor
 final class PleromaStore: ObservableObject {
     @Published private(set) var models: [PleromaModel] = []
     @Published private(set) var presets: [PleromaPreset] = []
@@ -80,6 +66,11 @@ final class PleromaStore: ObservableObject {
     @Published private(set) var error: String?
 
     private let userDataDir: URL
+    private let catalogPath = Bundle.main.path(forResource: "pleroma", ofType: "json") ?? ""
+    private var modelsPath: String { ModelLibrary(userDataDir: userDataDir).root.path }
+    var downloads: PleromaDownloads {
+        PleromaDownloads(directory: userDataDir.appendingPathComponent("pleroma", isDirectory: true))
+    }
     private var modelA = ""
     private var modelB = ""
     private var modelSingle = ""
@@ -108,10 +99,13 @@ final class PleromaStore: ObservableObject {
     }
 
     func startWatching() {
+        downloads.cleanup()
         refresh()
         timer?.invalidate()
         // 加载状态由输入法写入，页面打开时每秒看一次
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.refreshStatus() }
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshStatus() }
+        }
     }
 
     func stopWatching() {
@@ -120,7 +114,7 @@ final class PleromaStore: ObservableObject {
     }
 
     func refresh() {
-        if let lib: PleromaLibrary = call({ suzu_pleroma_library_json($0, &$1) }) {
+        if let lib: PleromaLibrary = call({ suzu_pleroma_library_json_ex(userDataDir.path, catalogPath, modelsPath, &$0) }) {
             models = lib.models
             presets = lib.presets
             libraryDir = lib.dir
@@ -129,7 +123,9 @@ final class PleromaStore: ObservableObject {
     }
 
     private func refreshStatus(full: Bool = false) {
-        guard let sel: PleromaSelection = call({ suzu_pleroma_read_json($0, &$1) }) else { return }
+        guard let sel: PleromaSelection = call({
+            suzu_pleroma_read_json_ex(userDataDir.path, catalogPath, modelsPath, &$0)
+        }) else { return }
         enabled = sel.enabled
         mode = sel.mode
         idA = sel.id_a
@@ -252,12 +248,27 @@ final class PleromaStore: ObservableObject {
         NSWorkspace.shared.open(url)
     }
 
+    func remove(_ model: PleromaModel) {
+        if perform({ suzu_pleroma_remove_json_ex(userDataDir.path, catalogPath, modelsPath, model.id, &$0) }) {
+            refresh()
+        }
+    }
+
     private func write(_ changes: [String: Any]) {
-        error = nil
         guard let data = try? JSONSerialization.data(withJSONObject: changes, options: [.sortedKeys]),
               let body = String(data: data, encoding: .utf8) else { return }
+        guard perform({
+            suzu_pleroma_write_json_ex(userDataDir.path, catalogPath, modelsPath, body, &$0)
+        }) else { return }
+        SettingsBridge.notifySettingsChanged()
+        refreshStatus()
+    }
+
+    @discardableResult
+    private func perform(_ action: (inout UnsafeMutablePointer<CChar>?) -> SuzuStatus) -> Bool {
+        error = nil
         var errPtr: UnsafeMutablePointer<CChar>?
-        let status = userDataDir.path.withCString { dir in body.withCString { suzu_pleroma_write_json(dir, $0, &errPtr) } }
+        let status = action(&errPtr)
         defer { if let errPtr { suzu_string_free(errPtr) } }
         if status != SUZU_OK {
             if let errPtr, let d = String(cString: errPtr).data(using: .utf8),
@@ -267,16 +278,14 @@ final class PleromaStore: ObservableObject {
                 error = String(localized: "保存失败")
             }
         }
-        // 输入法收到通知后立即重读设置文件
-        SettingsBridge.notifySettingsChanged()
-        refreshStatus()
+        return status == SUZU_OK
     }
 
-    private func call<T: Decodable>(_ f: (UnsafePointer<CChar>, inout UnsafeMutablePointer<CChar>?) -> SuzuStatus) -> T? {
+    private func call<T: Decodable>(_ f: (inout UnsafeMutablePointer<CChar>?) -> SuzuStatus) -> T? {
         var ptr: UnsafeMutablePointer<CChar>?
-        let status = userDataDir.path.withCString { f($0, &ptr) }
+        let status = f(&ptr)
+        defer { if let ptr { suzu_string_free(ptr) } }
         guard status == SUZU_OK, let ptr else { return nil }
-        defer { suzu_string_free(ptr) }
         return try? JSONDecoder().decode(T.self, from: Data(String(cString: ptr).utf8))
     }
 }

@@ -16,6 +16,22 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+abstract class BundlePleromaCatalog : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val catalog: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val output: DirectoryProperty
+
+    @TaskAction
+    fun bundle() {
+        val directory = output.get().asFile
+        directory.mkdirs()
+        catalog.get().asFile.copyTo(directory.resolve("pleroma.json"), overwrite = true)
+    }
+}
+
 android {
     namespace = "com.osfans.trime"
     compileSdk = 37
@@ -110,6 +126,14 @@ android {
                 )
         }
     }
+}
+
+androidComponents.onVariants { variant ->
+    val taskName = "bundle${variant.name.replaceFirstChar(Char::uppercaseChar)}PleromaCatalog"
+    val bundle = tasks.register<BundlePleromaCatalog>(taskName) {
+        catalog.set(rootProject.layout.projectDirectory.file("../../pleroma.json"))
+    }
+    variant.sources.assets?.addGeneratedSourceDirectory(bundle, BundlePleromaCatalog::output)
 }
 
 aboutLibraries {

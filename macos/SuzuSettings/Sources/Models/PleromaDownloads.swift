@@ -1,0 +1,144 @@
+import CryptoKit
+import Foundation
+
+struct PleromaModel: Decodable, Identifiable, Hashable, Sendable {
+    let id: String
+    let title: String
+    let note: String
+    let role: String
+    let available: Bool
+    let owned: Bool
+    let file: String
+    let vocab: String
+    let repo: String
+    let revision: String
+    let sha256: String
+    let size: Int64
+    let vocab_remote: String
+    let vocab_sha256: String
+    let vocab_size: Int64
+
+    var isGeneralist: Bool { role != "expert" }
+
+    var canDownload: Bool {
+        let filename = #"^[A-Za-z0-9_-][A-Za-z0-9_.-]*$"#
+        return [id, file, vocab, vocab_remote].allSatisfy { $0.range(of: filename, options: .regularExpression) != nil }
+            && repo.range(of: #"^IzumiThe3rd/[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil
+            && CatalogModel.isHex(revision, count: 40)
+            && [sha256, vocab_sha256].allSatisfy { CatalogModel.isHex($0, count: 64) }
+            && (1...10_000_000_000).contains(size) && (1...10_000_000).contains(vocab_size)
+    }
+}
+
+struct PleromaDownloads: Sendable {
+    let directory: URL
+    var timeout: TimeInterval = 30
+    private var stagingRoot: URL { directory.appendingPathComponent(".downloads", isDirectory: true) }
+
+    private static var hosts: [URL] {
+        #if DEBUG
+        if let value = ProcessInfo.processInfo.environment["SUZU_DEV_MODEL_HOST"],
+           let url = URL(string: value), url.host == "127.0.0.1", url.scheme == "http" {
+            return [url]
+        }
+        #endif
+        return [URL(string: "https://huggingface.co")!, URL(string: "https://hf-mirror.com")!]
+    }
+
+    func cleanup() {
+        let fm = FileManager.default
+        let cutoff = Date().addingTimeInterval(-3 * 24 * 60 * 60)
+        let children = (try? fm.contentsOfDirectory(at: stagingRoot, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for child in children {
+            let modified = try? child.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            if let modified, modified < cutoff { try? fm.removeItem(at: child) }
+        }
+    }
+
+    func hasPartial(_ model: PleromaModel) -> Bool {
+        let stage = staging(for: model)
+        return ["weights", "vocabulary"].contains {
+            (ModelLibrary.Files.fileSize(stage.appendingPathComponent($0)) ?? 0) > 0
+        }
+    }
+
+    func install(_ model: PleromaModel, progress: @escaping @Sendable (Double) -> Void) async throws {
+        guard model.canDownload else { throw ModelLibrary.Failure.catalog }
+        let fm = FileManager.default
+        let stage = staging(for: model)
+        try fm.createDirectory(at: stage, withIntermediateDirectories: true)
+        try fm.setAttributes([.modificationDate: Date()], ofItemAtPath: stage.path)
+        defer { try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: stage.path) }
+        let weights = stage.appendingPathComponent("weights")
+        let vocabulary = stage.appendingPathComponent("vocabulary")
+        let installedVocab = directory.appendingPathComponent(model.vocab)
+        let shared = fm.fileExists(atPath: installedVocab.path)
+        let total = Double(model.size + model.vocab_size)
+        do {
+            if shared {
+                try ModelLibrary.verify(installedVocab, size: model.vocab_size, sha256: model.vocab_sha256)
+            }
+            try await fetch(model, remote: model.file, to: weights, size: model.size) { progress(Double($0) / total) }
+            if !shared {
+                try await fetch(model, remote: model.vocab_remote, to: vocabulary, size: model.vocab_size) {
+                    progress(Double(model.size + $0) / total)
+                }
+            }
+            try ModelLibrary.verify(weights, size: model.size, sha256: model.sha256)
+            if !shared {
+                try ModelLibrary.verify(vocabulary, size: model.vocab_size, sha256: model.vocab_sha256)
+            }
+            try Task.checkCancellation()
+            if !shared {
+                // Another model can install the shared vocabulary while this one is downloading.
+                do {
+                    try fm.moveItem(at: vocabulary, to: installedVocab)
+                } catch where fm.fileExists(atPath: installedVocab.path) {
+                    try ModelLibrary.verify(installedVocab, size: model.vocab_size, sha256: model.vocab_sha256)
+                }
+            }
+            // The model becomes visible only after both assets have passed verification.
+            try fm.moveItem(at: weights, to: directory.appendingPathComponent(model.file))
+            try? fm.removeItem(at: stage)
+        } catch ModelLibrary.Failure.integrity {
+            try? fm.removeItem(at: stage)
+            throw ModelLibrary.Failure.integrity
+        }
+    }
+
+    private func staging(for model: PleromaModel) -> URL {
+        let identity = [model.repo, model.revision, model.file].joined(separator: "/")
+        let hash = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+        return stagingRoot.appendingPathComponent("\(model.id)-\(hash)", isDirectory: true)
+    }
+
+    private func fetch(_ model: PleromaModel, remote: String, to target: URL, size: Int64,
+                       progress: @escaping @Sendable (Int64) -> Void) async throws {
+        let complete = target.appendingPathExtension("complete")
+        if FileManager.default.fileExists(atPath: complete.path), ModelLibrary.Files.fileSize(target) == size {
+            progress(size)
+            return
+        }
+        try? FileManager.default.removeItem(at: complete)
+        let urls = Self.hosts.map { $0.appendingPathComponent("\(model.repo)/resolve/\(model.revision)/\(remote)") }
+        var lastError: Error = ModelLibrary.Failure.catalog
+        for url in urls {
+            try Task.checkCancellation()
+            do {
+                let configuration = URLSessionConfiguration.ephemeral
+                configuration.timeoutIntervalForRequest = timeout
+                let transfer = RangeDownloader(url: url, size: size, resumes: true, configuration: configuration, report: progress)
+                let segmented = try await transfer.run(to: target)
+                if !segmented {
+                    try await ModelLibrary.downloadUnsegmented(url, to: target, maxSize: size, progress: progress)
+                }
+                try Data().write(to: complete, options: .atomic)
+                return
+            } catch {
+                try Task.checkCancellation()
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+}

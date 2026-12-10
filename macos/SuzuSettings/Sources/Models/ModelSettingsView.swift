@@ -94,15 +94,15 @@ struct ModelSettingsView: View {
             pleroma.startWatching()
         }
         .onDisappear { pleroma.stopWatching() }
+        .onChange(of: store.cached) { _, _ in pleroma.refresh() }
         .sheet(isPresented: $showsManager) {
             ModelManagerSheet(store: store, pleroma: pleroma) { showsManager = false }
         }
     }
 
-    /// 单模型列表里额外列出的模型库通才（与下载目录同名的已由上面的行代表）
+    /// 共用的模型已经由上面的单模型列表显示。
     private var librarySingles: [PleromaModel] {
-        let catalog = Set(store.models.map(\.id))
-        return pleroma.availableModels.filter { $0.isGeneralist && !catalog.contains($0.id) }
+        pleroma.availableModels.filter { $0.isGeneralist && $0.owned }
     }
 
     private var aiEnabled: Bool { pleroma.enabled || store.activeTitle != nil }
@@ -215,7 +215,6 @@ struct SelectedMark: View {
 
 // MARK: - 模型管理
 
-/// 模型文件独立于当前推理模式管理。下载模型照旧可以下载和删除；模型库里的模型暂不提供下载与删除，按钮先禁用。
 struct ModelManagerSheet: View {
     @ObservedObject var store: ModelStore
     @ObservedObject var pleroma: PleromaStore
@@ -234,15 +233,21 @@ struct ModelManagerSheet: View {
             .padding([.horizontal, .top], 24)
             .padding(.bottom, 8)
             Form {
-                Section {
+                Section("AI 排序模型") {
                     ForEach(store.models) { model in
                         ManagerCatalogRow(store: store, pleroma: pleroma, model: model)
                     }
-                    ForEach(libraryOnly) { model in
-                        ManagerLibraryRow(pleroma: pleroma, model: model)
+                }
+                Section("联合推理模型") {
+                    ForEach(pleroma.models) { model in
+                        ManagerLibraryRow(store: store, pleroma: pleroma, model: model)
                     }
                 }
                 ModelStatusMessage(store: store)
+                if let error = pleroma.error {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.red)
+                }
             }
             .formStyle(.grouped)
             HStack {
@@ -257,10 +262,6 @@ struct ModelManagerSheet: View {
         .frame(width: 560, height: 600)
     }
 
-    private var libraryOnly: [PleromaModel] {
-        let catalog = Set(store.models.map(\.id))
-        return pleroma.models.filter { !catalog.contains($0.id) }
-    }
 }
 
 private struct ManagerCatalogRow: View {
@@ -287,7 +288,10 @@ private struct ManagerCatalogRow: View {
             .disabled(store.isBusy)
         }
         .confirmationDialog("删除 \(model.title)？", isPresented: $confirmsRemoval, titleVisibility: .visible) {
-            Button("删除", role: .destructive) { store.remove(model) }
+            Button("删除", role: .destructive) {
+                store.remove(model)
+                pleroma.refresh()
+            }
         } message: {
             Text("再次使用时需要重新下载。")
         }
@@ -295,31 +299,31 @@ private struct ManagerCatalogRow: View {
 }
 
 private struct ManagerLibraryRow: View {
+    @ObservedObject var store: ModelStore
     @ObservedObject var pleroma: PleromaStore
     let model: PleromaModel
+    @State private var confirmsRemoval = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(model.title).font(.body.weight(.medium))
-                Text(detail)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 12)
+        ModelRowLayout(store: store, target: "pleroma/\(model.id)", title: model.title, detail: detail) {
             Group {
-                if inUse {
-                    Button("已选中") {}
-                } else if model.available {
-                    Button("删除") {}
-                } else {
-                    Button("下载") {}
+                if model.available {
+                    if model.owned && !inUse {
+                        Button("删除") { confirmsRemoval = true }
+                    }
+                } else if model.canDownload {
+                    Button(pleroma.downloads.hasPartial(model) ? "继续下载" : "下载") {
+                        store.download(model, in: pleroma)
+                    }
                 }
             }
-            .disabled(true)
-            .help(inUse ? "" : String(localized: "模型库的下载与删除将在正式版提供"))
+            .disabled(store.isBusy)
         }
-        .padding(.vertical, 4)
+        .confirmationDialog("删除 \(model.title)？", isPresented: $confirmsRemoval, titleVisibility: .visible) {
+            Button("删除", role: .destructive) { pleroma.remove(model) }
+        } message: {
+            Text("再次使用时需要重新下载。")
+        }
     }
 
     private var inUse: Bool {
@@ -328,7 +332,11 @@ private struct ManagerLibraryRow: View {
     }
 
     private var detail: String {
-        let state = model.available ? String(localized: "已下载") : String(localized: "未下载")
+        let state: String
+        if inUse { state = String(localized: "正在使用") }
+        else if model.available && !model.owned { state = String(localized: "共用 AI 排序模型的文件") }
+        else if model.available { state = String(localized: "已下载") }
+        else { state = String(localized: "未下载") }
         return model.note.isEmpty ? state : "\(model.note) · \(state)"
     }
 }
@@ -403,7 +411,7 @@ private struct ModelRowLayout<Trailing: View>: View {
                 }
             }
             if let title = store.progressTitle(for: target) {
-                ModelProgressView(store: store, title: title)
+                ModelProgressView(store: store, title: title, stopsDownload: target.hasPrefix("pleroma/"))
             }
         }
         .padding(.vertical, 4)
@@ -536,6 +544,7 @@ struct GrammarModelRow: View {
 struct ModelProgressView: View {
     @ObservedObject var store: ModelStore
     let title: String
+    var stopsDownload = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -549,7 +558,7 @@ struct ModelProgressView: View {
                         .foregroundStyle(.secondary)
                 }
                 if store.canCancel {
-                    Button("取消") { store.cancel() }
+                    Button(stopsDownload ? "停止" : "取消") { store.cancel() }
                         .controlSize(.small)
                 }
             }

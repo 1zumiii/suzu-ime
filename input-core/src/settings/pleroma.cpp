@@ -290,10 +290,32 @@ struct Resolved {
 Resolved resolve(const Paths & ps, const Model & m) {
     const std::string own = lib_dir(ps.ud).generic_u8string();
     std::vector<std::string> others;
-    if (!ps.models_dir.empty()) others.push_back(ps.models_dir);
+    if (!ps.models_dir.empty()) {
+        others.push_back(ps.models_dir);
+    }
+    const auto model_dir = fs::u8path(ps.models_dir);
+    if (model_dir.filename() == ".suzu-models") {
+        // macOS 和 Android 把已安装的单模型放在各自的子目录。Android 当前模型也可位于用户目录。
+        std::error_code ec;
+        fs::directory_iterator it(model_dir, ec), end;
+        for (; !ec && it != end; it.increment(ec)) {
+            const auto name = it->path().filename().u8string();
+            std::error_code type_error;
+            if (!name.empty() && name.front() != '.' && it->is_directory(type_error)) {
+                others.push_back(it->path().generic_u8string());
+            }
+        }
+        others.push_back(ps.ud);
+    }
     const std::string cache = (lib_dir(ps.ud) / kHashCache).generic_u8string();
     Resolved r;
     r.model = assets::locate({m.file, m.sha256, as_size(m.size)}, own, others, cache);
+    if (model_dir.filename() == ".suzu-models" && !r.model.empty()) {
+        // 优先复用同一套权重与词表，避免引用其他单模型目录里的同款词表。
+        const auto parent = fs::u8path(r.model).parent_path().generic_u8string();
+        const auto candidate = std::find(others.begin(), others.end(), parent);
+        if (candidate != others.end()) std::rotate(others.begin(), candidate, candidate + 1);
+    }
     r.vocab = assets::locate({m.vocab, m.vocab_sha256, as_size(m.vocab_size)}, own, others, cache);
     r.available = !r.model.empty() && !r.vocab.empty();
     if (r.model.empty()) r.model = path_of(ps.ud, m.file);

@@ -402,6 +402,8 @@ SUZU_CORE_API SuzuStatus suzu_pleroma_write_json_ex(const char *user_data_dir, c
 SUZU_CORE_API SuzuStatus suzu_pleroma_remove_json_ex(const char *user_data_dir, const char *catalog_path,
                                                      const char *models_dir, const char *model_id,
                                                      char **out_errors_json);
+/* Returns 1 if an enabled Pleroma selection references this file. */
+SUZU_CORE_API int suzu_pleroma_references(const char *user_data_dir, const char *path);
 
 /* ------------------------------------------------------------------ 用户导入词库（不需要核心实例） */
 

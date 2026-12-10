@@ -78,6 +78,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Models/ModelStore.swift
   SuzuSettings/Sources/Models/ModelSettingsView.swift
   SuzuSettings/Sources/Models/PleromaView.swift
+  SuzuSettings/Sources/Models/PleromaDownloads.swift
   SuzuSettings/Sources/Migration/SquirrelMigrator.swift
   SuzuSettings/Sources/Migration/MigrationView.swift
   SuzuSettings/Sources/Setup/SetupGuideView.swift)
@@ -148,19 +149,21 @@ set_target_properties(SuzuSettings PROPERTIES
 target_compile_options(SuzuSettings PRIVATE
   "-target" "${_swift_target}"
   "$<$<COMPILE_LANGUAGE:Swift>:-import-objc-header>"
-  "$<$<COMPILE_LANGUAGE:Swift>:${_bridging_header}>")
+  "$<$<COMPILE_LANGUAGE:Swift>:${_bridging_header}>"
+  "$<$<AND:$<COMPILE_LANGUAGE:Swift>,$<CONFIG:Debug>>:-DDEBUG>")
 target_link_libraries(SuzuSettings PRIVATE suzu_input_core "-framework AppKit" "-framework SwiftUI" "-framework Carbon")
 set(_model_catalog "${SUZU_REPO_ROOT}/models.json")
+set(_pleroma_catalog "${SUZU_REPO_ROOT}/pleroma.json")
 set(_dict_catalog "${SUZU_REPO_ROOT}/dicts.json")
 set(_settings_strings "${_settings_res}/zh-Hans.lproj/Localizable.strings")
 set_property(TARGET SuzuSettings APPEND PROPERTY LINK_DEPENDS
-  "${_model_catalog}" "${_dict_catalog}" "${_settings_strings}" "${_icon_out}/Assets.car" "${_shared_res}/AppIcon.icns")
+  "${_model_catalog}" "${_pleroma_catalog}" "${_dict_catalog}" "${_settings_strings}" "${_icon_out}/Assets.car" "${_shared_res}/AppIcon.icns")
 add_dependencies(SuzuSettings SuzuIconAssets)
 add_custom_command(TARGET SuzuSettings POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E rm -f "$<TARGET_FILE:SuzuSettings>.d"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${_model_catalog}" "${_dict_catalog}" "${_icon_out}/Assets.car"
+    "${_model_catalog}" "${_pleroma_catalog}" "${_dict_catalog}" "${_icon_out}/Assets.car"
     "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_shared_res}/AppIcon.icns" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/SuzuBrand.icns"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/zh-Hans.lproj"

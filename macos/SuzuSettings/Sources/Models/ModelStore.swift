@@ -243,6 +243,15 @@ final class ModelStore: ObservableObject {
         task?.cancel()
     }
 
+    func download(_ model: PleromaModel, in pleroma: PleromaStore) {
+        let downloads = pleroma.downloads
+        start(title: model.title, target: "pleroma/\(model.id)", downloading: true) { progress in
+            try await downloads.install(model, progress: progress)
+        } finish: { _ in
+            pleroma.refresh()
+        }
+    }
+
     func disable() {
         guard !isBusy else { return }
         select(.disabled, message: String(localized: "已停用 AI 排序。"))

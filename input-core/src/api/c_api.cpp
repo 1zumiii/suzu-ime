@@ -609,6 +609,14 @@ extern "C" SuzuStatus suzu_pleroma_write_json_ex(const char * user_data_dir, con
     }
 }
 
+extern "C" int suzu_pleroma_references(const char * user_data_dir, const char * path) {
+    try {
+        return user_data_dir && path && suzu::input::pleroma::references(user_data_dir, path);
+    } catch (...) {
+        return 1;
+    }
+}
+
 extern "C" SuzuStatus suzu_pleroma_remove_json_ex(const char * user_data_dir, const char * catalog_path,
                                                   const char * models_dir, const char * model_id,
                                                   char ** out_errors_json) {

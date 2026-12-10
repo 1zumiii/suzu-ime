@@ -296,6 +296,13 @@
     <string name="suzu_setup_installed">Installed.</string>
     <string name="suzu_cancel_download">Cancel download</string>
     <string name="suzu_download">Download</string>
+    <string name="suzu_pleroma_assets">Joint inference models</string>
+    <string name="suzu_pleroma_reused">Uses the file from AI ranking models</string>
+    <string name="suzu_pleroma_stop_download">Stop download</string>
+    <string name="suzu_pleroma_resume_download">Resume download</string>
+    <string name="suzu_pleroma_download_progress">Downloading · %1$d%%</string>
+    <string name="suzu_pleroma_download_pair">Download two models, including a generalist, to use joint inference.</string>
+    <string name="suzu_pleroma_model_in_use">Joint inference is using this model. Switch models or turn off joint inference first.</string>
     <string name="suzu_start_ai">Start AI service</string>
     <string name="suzu_grant_permission">Allow access</string>
     <string name="suzu_open_shizuku">Open Shizuku</string>

@@ -1,8 +1,7 @@
 import Foundation
 
-/// 大文件按 Range 分段并行下载，与 Windows 设置应用的 ModelDownloadService 同一策略：
-/// 8 MB 以上的文件切成每段至少 4 MB、最多 8 段，并行写到同一个文件的不同位置。
-/// 每段断线后从断点续传，最多重试 3 次；任何一段失败就取消其余各段。
+/// 按 HTTP Range 分段下载，最多同时下载 8 段。各段写入同一文件的不同位置。
+/// 每段断线后最多从断点重试 3 次。启用续传时将断点保存到磁盘。
 /// 服务器不按 Range 返回 206 时由调用方改走单连接。
 final class RangeDownloader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     static let maxSegments = 8
@@ -30,6 +29,8 @@ final class RangeDownloader: NSObject, URLSessionDataDelegate, @unchecked Sendab
 
     private let url: URL
     private let size: Int64
+    private let resumes: Bool
+    private let requestTimeout: TimeInterval
     private let report: @Sendable (Int64) -> Void
     private let lock = NSLock()
     private var segments: [Int: Segment] = [:]
@@ -38,10 +39,12 @@ final class RangeDownloader: NSObject, URLSessionDataDelegate, @unchecked Sendab
     private var session: URLSession!
 
     /// 测试时传入带假 URLProtocol 的配置。
-    init(url: URL, size: Int64, configuration: URLSessionConfiguration = .default,
+    init(url: URL, size: Int64, resumes: Bool = false, configuration: URLSessionConfiguration = .default,
          report: @escaping @Sendable (Int64) -> Void) {
         self.url = url
         self.size = size
+        self.resumes = resumes
+        requestTimeout = configuration.timeoutIntervalForRequest
         self.report = report
         super.init()
         session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
@@ -54,22 +57,42 @@ final class RangeDownloader: NSObject, URLSessionDataDelegate, @unchecked Sendab
     /// 下载到 destination。返回 false 表示服务器不支持分段，destination 已删除，由调用方改走单连接。
     func run(to destination: URL) async throws -> Bool {
         defer { session.invalidateAndCancel() }
-        descriptor = open(destination.path, O_CREAT | O_TRUNC | O_WRONLY, 0o644)
+        let existingSize = ModelLibrary.Files.fileSize(destination) ?? 0
+        descriptor = open(destination.path, O_CREAT | (resumes ? 0 : O_TRUNC) | O_WRONLY, 0o644)
         guard descriptor >= 0 else { throw CocoaError(.fileWriteUnknown) }
         defer { close(descriptor) }
 
-        let count = Int(min(max(size / Self.minSegmentBytes, 1), Int64(Self.maxSegments)))
-        let per = (size + Int64(count) - 1) / Int64(count)
+        let count = min(max(size / Self.minSegmentBytes, 1), Int64(Self.maxSegments))
+        // CFNetwork may discard buffered bytes when a connection drops. Bound the
+        // resumable ranges independently of the number of concurrent requests.
+        let per = resumes ? Self.minSegmentBytes : (size + count - 1) / count
+        let partCount = Int((size + per - 1) / per)
+        let parts = (0..<partCount).map { index in
+            let start = Int64(index) * per
+            let end = min(size, start + per) - 1
+            let checkpoint = destination.appendingPathExtension("range-\(index)")
+            let saved = (try? String(contentsOf: checkpoint, encoding: .utf8)).flatMap(Int64.init)
+            let position = resumes ? (saved.flatMap {
+                (start...end + 1).contains($0) && $0 <= existingSize ? $0 : nil
+            } ?? start) : start
+            return (start, end, position, checkpoint)
+        }
+        received = parts.reduce(0) { $0 + $1.2 - $1.0 }
+        report(received)
         do {
             try await withThrowingTaskGroup(of: Void.self) { group in
-                for index in 0..<count {
-                    let start = Int64(index) * per
-                    let end = min(size, start + per) - 1
-                    guard start <= end else { continue }
-                    group.addTask { try await self.fetch(start: start, end: end) }
-                }
-                // 任何一段失败就取消其余各段，不必等它们跑完。
                 do {
+                    var pending = 0
+                    for (_, end, position, checkpoint) in parts where position <= end {
+                        if pending == Self.maxSegments {
+                            try await group.next()
+                            pending -= 1
+                        }
+                        group.addTask {
+                            try await self.fetch(start: position, end: end, checkpoint: self.resumes ? checkpoint : nil)
+                        }
+                        pending += 1
+                    }
                     for try await _ in group {}
                 } catch {
                     group.cancelAll()
@@ -78,6 +101,7 @@ final class RangeDownloader: NSObject, URLSessionDataDelegate, @unchecked Sendab
             }
         } catch Failure.rangeNotSupported where !Task.isCancelled {
             try? FileManager.default.removeItem(at: destination)
+            for (_, _, _, checkpoint) in parts { try? FileManager.default.removeItem(at: checkpoint) }
             return false
         }
         guard lock.withLock({ received }) == size else { throw Failure.incomplete }
@@ -85,38 +109,57 @@ final class RangeDownloader: NSObject, URLSessionDataDelegate, @unchecked Sendab
     }
 
     /// 一段的下载，断线后从已写到的位置续传，最多重试 maxRetries 次。
-    private func fetch(start: Int64, end: Int64) async throws {
+    private func fetch(start: Int64, end: Int64, checkpoint: URL?) async throws {
         var position = start
         var attempt = 0
         while true {
+            try Task.checkCancellation()
             do {
                 try await request(from: position, to: end)
+                try save(end + 1, to: checkpoint)
                 return
             } catch let interrupted as SegmentInterrupted {
                 position = interrupted.position
+                try save(position, to: checkpoint)
                 if case Failure.rangeNotSupported = interrupted.cause { throw interrupted.cause }
                 if Task.isCancelled || attempt >= Self.maxRetries { throw interrupted.cause }
+                if case Failure.response(let status) = interrupted.cause, (400..<500).contains(status) {
+                    throw interrupted.cause
+                }
             }
             attempt += 1
             try await Task.sleep(nanoseconds: UInt64(attempt) * 1_000_000_000)
         }
     }
 
+    private func save(_ position: Int64, to checkpoint: URL?) throws {
+        guard let checkpoint else { return }
+        guard fsync(descriptor) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        try String(position).write(to: checkpoint, atomically: true, encoding: .utf8)
+    }
+
     private func request(from position: Int64, to end: Int64) async throws {
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: url, timeoutInterval: requestTimeout)
         request.setValue("bytes=\(position)-\(end)", forHTTPHeaderField: "Range")
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         let task = session.dataTask(with: request)
         let segment = Segment(position: position, end: end)
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 lock.withLock {
+                    if Task.isCancelled {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
                     segment.continuation = continuation
                     segments[task.taskIdentifier] = segment
+                    task.resume()
                 }
-                task.resume()
             }
         } onCancel: {
-            task.cancel()
+            self.lock.withLock {
+                if self.segments[task.taskIdentifier] != nil { task.cancel() }
+            }
         }
     }
 
@@ -131,7 +174,7 @@ final class RangeDownloader: NSObject, URLSessionDataDelegate, @unchecked Sendab
         let http = response as? HTTPURLResponse
         let status = http?.statusCode ?? 0
         let range = (http?.value(forHTTPHeaderField: "Content-Range")).flatMap(Self.parseContentRange)
-        if status == 206, let range, range.start == segment.position, range.total == size {
+        if status == 206, let range, range.start == segment.position, range.end == segment.end, range.total == size {
             completionHandler(.allow)
             return
         }

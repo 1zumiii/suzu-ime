@@ -1,0 +1,174 @@
+/*
+ * SPDX-FileCopyrightText: 2026 1zumiii
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+package com.osfans.trime.suzu.ai
+
+import com.osfans.trime.BuildConfig
+import com.osfans.trime.R
+import com.osfans.trime.data.base.DataManager
+import com.osfans.trime.util.appContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
+import kotlin.coroutines.coroutineContext
+
+object PleromaDownloads {
+    data class State(val id: String, val percent: Int, val stopping: Boolean = false)
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val hosts = if (BuildConfig.DEBUG) {
+        listOf("http://127.0.0.1:8765")
+    } else {
+        listOf("https://huggingface.co", "https://hf-mirror.com")
+    }
+    private val installer get() = PleromaInstaller(DataManager.userDataDir.resolve("pleroma"), hosts)
+    private var job: Job? = null
+    private val _state = MutableStateFlow<State?>(null)
+    val state = _state.asStateFlow()
+    private val _error = MutableStateFlow<String?>(null)
+    val error = _error.asStateFlow()
+
+    @Synchronized
+    fun cleanup() {
+        if (job?.isCompleted == false) return
+        installer.cleanup()
+    }
+
+    fun hasPartial(model: PleromaCore.Model): Boolean = installer.hasPartial(model)
+
+    @Synchronized
+    fun start(model: PleromaCore.Model) {
+        if (job?.isCompleted == false || !model.canDownload || model.available) return
+        _error.value = null
+        _state.value = State(model.id, 0)
+        val download = scope.launch {
+            try {
+                installer.install(model) { done, total ->
+                    val percent = (100 * done / total).toInt().coerceIn(0, 100)
+                    _state.update { state -> state?.copy(percent = maxOf(state.percent, percent)) }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                _error.value = when (error) {
+                    is PleromaTransfer.IntegrityError -> appContext.getString(R.string.suzu_file_checksum_failed)
+                    is PleromaTransfer.HttpError -> appContext.getString(R.string.suzu_download_http_error, error.status)
+                    else -> error.localizedMessage ?: appContext.getString(R.string.suzu_file_save_failed)
+                }
+            }
+        }
+        job = download
+        download.invokeOnCompletion {
+            synchronized(this) {
+                if (job === download) _state.value = null
+            }
+        }
+    }
+
+    @Synchronized
+    fun stop() {
+        _state.update { it?.copy(stopping = true) }
+        job?.cancel()
+    }
+}
+
+internal class PleromaInstaller(
+    private val directory: File,
+    private val hosts: List<String>,
+    private val transfer: PleromaTransfer = PleromaTransfer(),
+) {
+    private val stagingRoot get() = directory.resolve(".downloads")
+
+    fun cleanup() {
+        val cutoff = System.currentTimeMillis() - 3 * 24 * 60 * 60 * 1000L
+        stagingRoot.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.deleteRecursively() }
+    }
+
+    fun hasPartial(model: PleromaCore.Model): Boolean =
+        staging(model).listFiles()?.any { it.length() > 0 } == true
+
+    suspend fun install(model: PleromaCore.Model, report: (Long, Long) -> Unit) {
+        require(model.canDownload)
+        val stage = staging(model)
+        check(stage.isDirectory || stage.mkdirs())
+        stage.setLastModified(System.currentTimeMillis())
+        val weights = stage.resolve("weights")
+        val vocab = stage.resolve("vocabulary")
+        val installedVocab = directory.resolve(model.vocab)
+        val shared = installedVocab.exists()
+        val total = model.size + model.vocab_size
+        try {
+            if (shared) verify(installedVocab, model.vocab_size, model.vocab_sha256)
+            download(model, model.file, weights, model.size) { report(it, total) }
+            if (!shared) {
+                download(model, model.vocab_remote, vocab, model.vocab_size) { report(model.size + it, total) }
+            }
+            verify(weights, model.size, model.sha256)
+            if (!shared) verify(vocab, model.vocab_size, model.vocab_sha256)
+            coroutineContext.ensureActive()
+            synchronized(PleromaCore) {
+                if (!installedVocab.exists() && !shared) {
+                    if (!vocab.renameTo(installedVocab)) throw IOException("Cannot install vocabulary")
+                } else if (!installedVocab.exists() || installedVocab.length() != model.vocab_size) {
+                    throw PleromaTransfer.IntegrityError()
+                }
+                if (!weights.renameTo(directory.resolve(model.file))) throw IOException("Cannot install model")
+            }
+            stage.deleteRecursively()
+        } catch (error: PleromaTransfer.IntegrityError) {
+            stage.deleteRecursively()
+            throw error
+        } finally {
+            stage.setLastModified(System.currentTimeMillis())
+        }
+    }
+
+    private suspend fun download(model: PleromaCore.Model, remote: String, target: File, size: Long, progress: (Long) -> Unit) {
+        var lastError: IOException? = null
+        for (host in hosts) {
+            try {
+                transfer.fetch("$host/${model.repo}/resolve/${model.revision}/$remote", target, size, progress)
+                return
+            } catch (error: IOException) {
+                if (error is PleromaTransfer.IntegrityError) throw error
+                lastError = error
+            }
+        }
+        throw checkNotNull(lastError)
+    }
+
+    private fun staging(model: PleromaCore.Model): File {
+        val identity = "${model.repo}/${model.revision}/${model.file}"
+        val hash = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray()).hex()
+        return stagingRoot.resolve("${model.id}-$hash")
+    }
+
+    private suspend fun verify(file: File, size: Long, expected: String) {
+        if (!file.isFile || file.length() != size) throw PleromaTransfer.IntegrityError()
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { stream ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                coroutineContext.ensureActive()
+                val bytes = stream.read(buffer)
+                if (bytes < 0) break
+                digest.update(buffer, 0, bytes)
+            }
+        }
+        if (digest.digest().hex() != expected) throw PleromaTransfer.IntegrityError()
+    }
+
+    private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
+}

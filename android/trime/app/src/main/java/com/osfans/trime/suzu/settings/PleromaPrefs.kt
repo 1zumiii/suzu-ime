@@ -16,6 +16,7 @@ import com.google.android.material.slider.Slider
 import com.osfans.trime.R
 import com.osfans.trime.suzu.AiDaemonLauncher
 import com.osfans.trime.suzu.ai.PleromaCore
+import com.osfans.trime.suzu.ai.PleromaDownloads
 import com.osfans.trime.ui.common.SheetButton
 import com.osfans.trime.ui.common.SheetOption
 import com.osfans.trime.ui.common.mdiIcon
@@ -40,6 +41,8 @@ class PleromaPrefs(
     private var modelA: Preference? = null
     private var modelB: Preference? = null
     private var weight: Preference? = null
+    private val downloadRows = mutableMapOf<String, AssetPreference>()
+    private var stopDownload: Preference? = null
     private var library: PleromaCore.Library? = PleromaCore.library()
     private var sel: PleromaCore.Selection? = PleromaCore.selection()
 
@@ -80,6 +83,86 @@ class PleromaPrefs(
         }
     }
 
+    fun addDownloads(screen: PreferenceScreen) {
+        if (!hasLibrary) return
+        screen.addCategory(ctx.getString(R.string.suzu_pleroma_assets)) {
+            for (model in library?.models.orEmpty()) {
+                downloadRows[model.id] = AssetPreference(ctx).apply {
+                    title = model.title
+                    setOnPreferenceClickListener {
+                        manageAsset(model.id)
+                        true
+                    }
+                }.also(::addPreference)
+            }
+            stopDownload = Preference(ctx).apply {
+                isVisible = false
+                title = ctx.getString(R.string.suzu_pleroma_stop_download)
+                mdiIcon("stop")
+                setOnPreferenceClickListener {
+                    PleromaDownloads.stop()
+                    true
+                }
+            }.also(::addPreference)
+        }
+    }
+
+    fun renderDownloads() {
+        val download = PleromaDownloads.state.value
+        for (model in library?.models.orEmpty()) {
+            val row = downloadRows[model.id] ?: continue
+            val running = download?.takeIf { it.id == model.id }
+            val inUse = uses(model.id)
+            row.percent = running?.percent
+            row.summary = when {
+                running != null -> ctx.getString(R.string.suzu_pleroma_download_progress, running.percent)
+                inUse -> ctx.getString(R.string.suzu_in_use)
+                model.available && !model.owned -> ctx.getString(R.string.suzu_pleroma_reused)
+                model.available -> ctx.getString(R.string.suzu_downloaded_size, "${(model.size + 500_000) / 1_000_000} MB")
+                PleromaDownloads.hasPartial(model) -> ctx.getString(R.string.suzu_pleroma_resume_download)
+                model.canDownload -> ctx.getString(R.string.suzu_needs_download_size, (model.size + 500_000) / 1_000_000)
+                else -> ctx.getString(R.string.suzu_pleroma_missing_file)
+            }
+            row.isEnabled = download == null && !inUse && (if (model.available) model.owned else model.canDownload)
+        }
+        stopDownload?.apply {
+            isVisible = download != null
+            isEnabled = download?.stopping == false
+        }
+    }
+
+    private fun manageAsset(id: String) {
+        val model = library?.models?.firstOrNull { it.id == id } ?: return
+        if (!model.available) {
+            PleromaDownloads.start(model)
+            return
+        }
+        if (!model.owned || uses(id)) return
+        ctx.settingsSheet(
+            icon = "delete_outline",
+            title = ctx.getString(R.string.suzu_delete_title, model.title),
+            message = ctx.getString(R.string.suzu_redownload_needed),
+            cancel = ctx.getString(android.R.string.cancel),
+            destructive = true,
+            confirm = SheetButton(ctx.getString(R.string.suzu_delete)) {
+                val result = PleromaCore.remove(id)
+                if (!result.ok) Toast.makeText(ctx, result.errorMessage() ?: ctx.getString(R.string.suzu_file_save_failed), Toast.LENGTH_LONG).show()
+                render()
+            },
+        ).show()
+    }
+
+    private fun uses(id: String): Boolean {
+        val selected = sel?.takeIf { it.enabled } ?: return false
+        return if (selected.mode == "single") id == selected.id_single else id == selected.id_a || id == selected.id_b
+    }
+
+    private val availablePresets
+        get(): List<PleromaCore.Preset> {
+            val available = library?.models.orEmpty().filter { it.available }.mapTo(mutableSetOf()) { it.id }
+            return library?.presets.orEmpty().filter { it.a in available && it.b in available }
+        }
+
     fun render() {
         library = PleromaCore.library()
         sel = PleromaCore.selection()
@@ -104,17 +187,26 @@ class PleromaPrefs(
         modelA?.summary = ta
         modelB?.summary = tb
         weight?.summary = ctx.getString(R.string.suzu_pleroma_weight_summary, a, 100 - a)
+        renderDownloads()
     }
 
     /** 切到 Syzygy：之前没选过两个模型时用第一个推荐组合 */
     private fun switchMode(fused: Boolean) {
         val s = sel
-        val first = library?.presets?.firstOrNull()
+        val available = library?.models.orEmpty().filter { it.available }
+        val first = availablePresets.firstOrNull()
+        val existing = s != null && available.any { it.id == s.id_a } && available.any { it.id == s.id_b }
+        val lead = available.firstOrNull { !it.expert }
+        val partner = available.firstOrNull { it.id != lead?.id }
         val ok = when {
             !fused -> save { PleromaCore.setEnabled(false) }
-            (s == null || s.id_a.isEmpty() || s.id_b.isEmpty()) && first != null ->
-                save { PleromaCore.setPair(first.a, first.b, first.weight_a) }.also { if (it) save { PleromaCore.setEnabled(true) } }
-            else -> save { PleromaCore.setEnabled(true) }
+            existing -> save { PleromaCore.setEnabled(true) }
+            first != null -> save { PleromaCore.setPair(first.a, first.b, first.weight_a, enable = true) }
+            lead != null && partner != null -> save { PleromaCore.setPair(lead.id, partner.id, 0.5, enable = true) }
+            else -> {
+                Toast.makeText(ctx, R.string.suzu_pleroma_download_pair, Toast.LENGTH_SHORT).show()
+                false
+            }
         }
         if (!ok) return render()
         onModeChanged()
@@ -140,22 +232,25 @@ class PleromaPrefs(
     }
 
     private fun pickModel(slot: String) {
-        val models = library?.models.orEmpty()
+        val models = library?.models.orEmpty().filter { it.available }
         // A 是通才，B 可以是通才或专家
         val list = if (slot == "id_a") models.filter { !it.expert } else models
         val current = if (slot == "id_a") sel?.id_a else sel?.id_b
+        if (list.isEmpty()) return
         ctx.radioSheet(
             icon = "layers_outline",
             title = ctx.getString(if (slot == "id_a") R.string.suzu_pleroma_model_a else R.string.suzu_pleroma_model_b),
-            options = list.map { m ->
-                SheetOption(m.title, if (m.available) m.note else ctx.getString(R.string.suzu_pleroma_missing_file))
-            },
+            options = list.map { SheetOption(it.title, it.note) },
             selected = list.indexOfFirst { it.id == current },
         ) { which -> save { PleromaCore.setModel(slot, list[which].id) } }
     }
 
     private fun pickPreset() {
-        val list = library?.presets.orEmpty()
+        val list = availablePresets
+        if (list.isEmpty()) {
+            Toast.makeText(ctx, R.string.suzu_pleroma_download_pair, Toast.LENGTH_SHORT).show()
+            return
+        }
         val s = sel
         ctx.radioSheet(
             icon = "star_outline",
@@ -218,7 +313,7 @@ class PleromaPrefs(
     private fun save(write: () -> PleromaCore.Result): Boolean {
         val r = write()
         if (!r.ok) {
-            Toast.makeText(ctx, ctx.getString(R.string.suzu_pleroma_save_failed, r.body), Toast.LENGTH_LONG).show()
+            Toast.makeText(ctx, ctx.getString(R.string.suzu_pleroma_save_failed, r.errorMessage() ?: r.body), Toast.LENGTH_LONG).show()
             render()
             return false
         }

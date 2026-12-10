@@ -18,6 +18,7 @@ import androidx.preference.Preference
 import androidx.preference.SwitchPreferenceCompat
 import com.osfans.trime.suzu.ai.AiBackend
 import com.osfans.trime.suzu.ai.AiBackends
+import com.osfans.trime.suzu.ai.PleromaDownloads
 import com.osfans.trime.ui.common.PaddingPreferenceFragment
 import com.osfans.trime.ui.common.SheetAction
 import com.osfans.trime.ui.common.SheetOption
@@ -52,6 +53,7 @@ class ModelFragment : PaddingPreferenceFragment() {
         rootKey: String?,
     ) {
         build()
+        lifecycleScope.launch(Dispatchers.IO) { PleromaDownloads.cleanup() }
         // 下载进度或本地模型缓存变化时只刷新这几项，不重建页面
         lifecycleScope.launch {
             SuzuAssets.states.drop(1).collect {
@@ -60,7 +62,22 @@ class ModelFragment : PaddingPreferenceFragment() {
         }
         lifecycleScope.launch {
             SuzuAssets.revision.drop(1).collect {
-                if (isAdded) render()
+                if (isAdded) {
+                    render()
+                    pleroma?.render()
+                }
+            }
+        }
+        lifecycleScope.launch {
+            PleromaDownloads.state.collect { download ->
+                if (isAdded) {
+                    if (download == null) pleroma?.render() else pleroma?.renderDownloads()
+                }
+            }
+        }
+        lifecycleScope.launch {
+            PleromaDownloads.error.collect { error ->
+                if (isAdded && error != null) Toast.makeText(requireContext(), error, Toast.LENGTH_LONG).show()
             }
         }
         lifecycleScope.launch {
@@ -152,6 +169,7 @@ class ModelFragment : PaddingPreferenceFragment() {
                     }
                 }.also(::addPreference)
             }
+            pl.addDownloads(this)
         }
         render()
         pl.render()
@@ -361,7 +379,9 @@ class ModelFragment : PaddingPreferenceFragment() {
             cancel = getString(android.R.string.cancel),
             destructive = true,
             confirm = SheetButton(getString(R.string.suzu_delete)) {
-                SuzuAssets.deleteCachedModel(model.id)
+                if (!SuzuAssets.deleteCachedModel(model.id)) {
+                    Toast.makeText(ctx, R.string.suzu_pleroma_model_in_use, Toast.LENGTH_LONG).show()
+                }
                 if (isAdded) render()
             },
         ).show()
@@ -377,10 +397,12 @@ class ModelFragment : PaddingPreferenceFragment() {
             cancel = getString(android.R.string.cancel),
             destructive = true,
             confirm = SheetButton(getString(R.string.suzu_delete)) {
-                if (asset == SuzuAsset.Model) {
+                val deleted = SuzuAssets.delete(asset)
+                if (!deleted) {
+                    Toast.makeText(ctx, R.string.suzu_pleroma_model_in_use, Toast.LENGTH_LONG).show()
+                } else if (asset == SuzuAsset.Model) {
                     lifecycleScope.launch { viewModel.rime.runOnReady { setRuntimeOption("ai_rerank", false) } }
                 }
-                SuzuAssets.delete(asset)
                 if (isAdded) render()
             },
         ).show()

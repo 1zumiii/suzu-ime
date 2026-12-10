@@ -850,6 +850,32 @@ void test_pleroma_assets() {
     // 启用时选不了没下载的模型
     CHECK_EQ(pleroma::write_json(ud.u8string(), cat, md, R"({"id_a": "pg200"})", &errors), SUZU_E_VALIDATION);
     CHECK(errors.find("还没下载") != std::string::npos);
+
+    // macOS 和 Android 缓存在子目录。Android 当前模型还可能放在用户目录。
+    const fs::path mobile_root = ud / ".suzu-models";
+    const std::string mobile_md = mobile_root.u8string();
+    const fs::path managed = mobile_root / "pg200-revision";
+    fs::create_directories(managed);
+    spit(managed / "suzu.gguf", "PG200-WEIGHTS");
+    spit(managed / "suzu.vocab.txt", "pg-vocab\n");
+    const auto check_reused = [&](const fs::path & dir) {
+        CHECK_EQ(pleroma::library_json(ud.u8string(), cat, mobile_md, &out), SUZU_OK);
+        CHECK(out.find("\"model_path\":" + json::quote((dir / "suzu.gguf").generic_u8string())) != std::string::npos);
+        CHECK(out.find(R"("available":true,"owned":false)") != std::string::npos);
+        CHECK_EQ(pleroma::write_json(ud.u8string(), cat, mobile_md, R"({"enabled":true,"mode":"single","id_single":"pg200"})", &errors),
+                 SUZU_OK);
+        CHECK(pleroma::references(ud.u8string(), (dir / "suzu.gguf").u8string()));
+        CHECK(pleroma::references(ud.u8string(), (dir / "suzu.vocab.txt").u8string()));
+        CHECK_EQ(pleroma::write_json(ud.u8string(), cat, mobile_md, R"({"enabled":false})", &errors), SUZU_OK);
+        CHECK(!pleroma::references(ud.u8string(), (dir / "suzu.gguf").u8string()));
+    };
+    check_reused(managed);
+    fs::rename(managed, mobile_root / ".download-ignored");
+    CHECK_EQ(pleroma::library_json(ud.u8string(), cat, mobile_md, &out), SUZU_OK);
+    CHECK(out.find(".download-ignored") == std::string::npos);
+    fs::rename(mobile_root / ".download-ignored" / "suzu.gguf", ud / "suzu.gguf");
+    fs::rename(mobile_root / ".download-ignored" / "suzu.vocab.txt", ud / "suzu.vocab.txt");
+    check_reused(ud);
 }
 
 void test_settings_hook() {

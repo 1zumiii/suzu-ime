@@ -5,23 +5,30 @@
 
 package com.osfans.trime.suzu.ai
 
+import android.util.AtomicFile
 import com.osfans.trime.data.base.DataManager
+import com.osfans.trime.suzu.SuzuAssets
+import com.osfans.trime.util.appContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.io.File
 
 /**
  * 组合推理（Pleroma）：两个模型按权重组合打分。模型库、选择的读写与“实际加载哪些模型”都由核心决定
  * （input-core/src/settings/pleroma），这里只转发并解析核心返回的 JSON。
- * 模型库是 rime 用户目录下 pleroma/library.json 列出的模型，选择写在 suzu_pleroma.yaml。
- * 推理跑在 :suzu_ai 进程里，改了选择后重启推理服务生效（见 [AiDaemonLauncher.reloadIfRunning]）。
+ * 名录随安装包提供，模型下载到 Rime 用户目录的 pleroma/，选择写入 suzu_pleroma.yaml。
+ * 修改选择后重启推理服务，使新配置生效。
  */
 object PleromaCore {
     data class Result(val code: Int, val body: String) {
         val ok get() = code == 0
+
+        fun errorMessage(): String? = runCatching { json.decodeFromString<Map<String, String>>(body).values.joinToString("，") }
+            .getOrNull()?.takeIf(String::isNotBlank)
     }
 
     @Serializable
@@ -32,12 +39,28 @@ object PleromaCore {
         val file: String = "",
         val role: String = "generalist",
         val available: Boolean = false,
+        val owned: Boolean = true,
+        val vocab: String = "",
+        val repo: String = "",
+        val revision: String = "",
+        val size: Long = 0,
+        val sha256: String = "",
+        val vocab_remote: String = "",
+        val vocab_sha256: String = "",
+        val vocab_size: Long = 0,
     ) {
         val expert get() = role == "expert"
+
+        val canDownload get() =
+            listOf(id, file, vocab, vocab_remote).all { filename.matches(it) } &&
+                repository.matches(repo) && hex40.matches(revision) &&
+                hex64.matches(sha256) && hex64.matches(vocab_sha256) &&
+                size in 1..10_000_000_000L && vocab_size in 1..10_000_000L
     }
 
     @Serializable
     data class Preset(
+        val id: String = "",
         val title: String = "",
         /** 组合的语义名（如“技术增强”），卡片大字；核心在没配置时用 title */
         val name: String = "",
@@ -51,6 +74,7 @@ object PleromaCore {
         val dir: String = "",
         val models: List<Model> = emptyList(),
         val presets: List<Preset> = emptyList(),
+        val capabilities: List<String> = emptyList(),
         val error: String? = null,
     )
 
@@ -71,9 +95,10 @@ object PleromaCore {
         val enabled: Boolean = false,
         val id_a: String = "",
         val id_b: String = "",
+        val id_single: String = "",
+        val mode: String = "fused",
         val weight_a: Double = 0.5,
         val schedule: Int = 1,
-        val mode: String = "fused",
         /** 与当前组合一致的预设的语义名（核心匹配），自定义组合时为空串 */
         val preset: String = "",
         val load: Load? = null,
@@ -81,11 +106,33 @@ object PleromaCore {
     )
 
     private val json = Json { ignoreUnknownKeys = true }
+    private val filename = Regex("[A-Za-z0-9_-][A-Za-z0-9_.-]*")
+    private val repository = Regex("IzumiThe3rd/[A-Za-z0-9_-]+")
+    private val hex40 = Regex("[0-9a-f]{40}")
+    private val hex64 = Regex("[0-9a-f]{64}")
     private val user get() = DataManager.userDataDir.absolutePath
+    private val models get() = SuzuAssets.modelStoreRoot.absolutePath
+    private val catalog by lazy {
+        val file = File(appContext.filesDir, "pleroma.json")
+        val bundled = appContext.assets.open("pleroma.json").use { it.readBytes() }
+        val atomic = AtomicFile(file)
+        val current = runCatching { atomic.readFully() }.getOrNull()
+        if (current?.contentEquals(bundled) != true) {
+            val out = atomic.startWrite()
+            try {
+                out.write(bundled)
+                atomic.finishWrite(out)
+            } catch (error: Exception) {
+                atomic.failWrite(out)
+                throw error
+            }
+        }
+        file.absolutePath
+    }
 
-    fun library(): Library? = parse(runCatching { library(user) }.getOrNull()) { json.decodeFromString<Library>(it) }
+    fun library(): Library? = parse(runCatching { library(user, catalog, models) }.getOrNull()) { json.decodeFromString<Library>(it) }
 
-    fun selection(): Selection? = parse(runCatching { read(user) }.getOrNull()) { json.decodeFromString<Selection>(it) }
+    fun selection(): Selection? = parse(runCatching { read(user, catalog, models) }.getOrNull()) { json.decodeFromString<Selection>(it) }
 
     /** 推理服务启动参数用：当前要加载的模型（JSON），关闭或文件不全时为 null */
     fun loadJson(): String? = selection()?.load?.let { json.encodeToString(Load.serializer(), it) }
@@ -95,20 +142,32 @@ object PleromaCore {
     /** 写选择；校验失败时 body 是核心给的 {"键": "原因"} */
     fun setEnabled(on: Boolean) = write(buildJsonObject { put("enabled", on) })
 
-    fun setPair(a: String, b: String, weightA: Double) =
+    fun setPair(a: String, b: String, weightA: Double, enable: Boolean? = null) =
         write(buildJsonObject {
             put("mode", "fused")
             put("id_a", a)
             put("id_b", b)
             put("weight_a", weightA)
+            if (enable != null) put("enabled", enable)
         })
 
     fun setWeight(weightA: Double) = write(buildJsonObject { put("weight_a", weightA) })
 
     fun setModel(slot: String, id: String) = write(buildJsonObject { put(slot, JsonPrimitive(id)) })
 
+    @Synchronized
+    fun remove(id: String): Result = result { remove(user, catalog, models, id) }
+
+    fun references(file: File): Boolean =
+        file.exists() && runCatching { references(user, file.absolutePath) }.getOrDefault(true)
+
+    @Synchronized
     private fun write(changes: JsonObject): Result {
-        val a = runCatching { write(user, changes.toString()) }.getOrNull() ?: return Result(-1, "")
+        return result { write(user, catalog, models, changes.toString()) }
+    }
+
+    private inline fun result(call: () -> Array<String>): Result {
+        val a = runCatching(call).getOrNull() ?: return Result(-1, "")
         return Result(a[0].toIntOrNull() ?: -1, a[1])
     }
 
@@ -120,12 +179,13 @@ object PleromaCore {
         return runCatching { decode(a[1]) }.getOrNull()
     }
 
-    @JvmStatic private external fun library(user: String): Array<String>
+    @JvmStatic private external fun library(user: String, catalog: String, models: String): Array<String>
 
-    @JvmStatic private external fun read(user: String): Array<String>
+    @JvmStatic private external fun read(user: String, catalog: String, models: String): Array<String>
 
-    @JvmStatic private external fun write(
-        user: String,
-        changes: String,
-    ): Array<String>
+    @JvmStatic private external fun write(user: String, catalog: String, models: String, changes: String): Array<String>
+
+    @JvmStatic private external fun remove(user: String, catalog: String, models: String, id: String): Array<String>
+
+    @JvmStatic private external fun references(user: String, path: String): Boolean
 }

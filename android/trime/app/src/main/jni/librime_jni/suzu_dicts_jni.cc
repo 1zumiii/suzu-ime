@@ -183,14 +183,34 @@ DICTS_JNI(jstring, verifyAfterDeploy)(JNIEnv* env, jclass, jstring user, jstring
 // ------------------------------------------------------------------ 组合推理（Pleroma）：只转发到核心，原样返回
 #define PLEROMA_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_com_osfans_trime_suzu_ai_PleromaCore_##name
 
-PLEROMA_JNI(jobjectArray, library)(JNIEnv* env, jclass, jstring user) {
-  return guarded(env, [&](std::string* out) { return pleroma::library_json(utf8(env, user), out); });
+PLEROMA_JNI(jobjectArray, library)(JNIEnv* env, jclass, jstring user, jstring catalog, jstring models) {
+  return guarded(env, [&](std::string* out) {
+    return pleroma::library_json(utf8(env, user), utf8(env, catalog), utf8(env, models), out);
+  });
 }
 
-PLEROMA_JNI(jobjectArray, read)(JNIEnv* env, jclass, jstring user) {
-  return guarded(env, [&](std::string* out) { return pleroma::read_json(utf8(env, user), out); });
+PLEROMA_JNI(jobjectArray, read)(JNIEnv* env, jclass, jstring user, jstring catalog, jstring models) {
+  return guarded(env, [&](std::string* out) {
+    return pleroma::read_json(utf8(env, user), utf8(env, catalog), utf8(env, models), out);
+  });
 }
 
-PLEROMA_JNI(jobjectArray, write)(JNIEnv* env, jclass, jstring user, jstring changes) {
-  return guarded(env, [&](std::string* out) { return pleroma::write_json(utf8(env, user), utf8(env, changes), out); });
+PLEROMA_JNI(jobjectArray, write)(JNIEnv* env, jclass, jstring user, jstring catalog, jstring models, jstring changes) {
+  return guarded(env, [&](std::string* out) {
+    return pleroma::write_json(utf8(env, user), utf8(env, catalog), utf8(env, models), utf8(env, changes), out);
+  });
+}
+
+PLEROMA_JNI(jobjectArray, remove)(JNIEnv* env, jclass, jstring user, jstring catalog, jstring models, jstring id) {
+  return guarded(env, [&](std::string* out) {
+    return pleroma::remove_json(utf8(env, user), utf8(env, catalog), utf8(env, models), utf8(env, id), out);
+  });
+}
+
+PLEROMA_JNI(jboolean, references)(JNIEnv* env, jclass, jstring user, jstring path) {
+  try {
+    return pleroma::references(utf8(env, user), utf8(env, path));
+  } catch (...) {
+    return true;
+  }
 }

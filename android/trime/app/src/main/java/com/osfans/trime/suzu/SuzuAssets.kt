@@ -6,6 +6,7 @@
 package com.osfans.trime.suzu
 
 import com.osfans.trime.suzu.dict.DictCatalog
+import com.osfans.trime.suzu.ai.PleromaCore
 import androidx.annotation.StringRes
 import android.content.Context
 import android.content.Intent
@@ -89,7 +90,11 @@ object SuzuAssets {
 
     private val userDir get() = DataManager.userDataDir
 
-    private fun modelStoreDir(id: String) = userDir.resolve(MODEL_STORE).resolve(id)
+    internal val modelStoreRoot get() = userDir.resolve(MODEL_STORE)
+
+    private fun modelStoreDir(id: String) = modelStoreRoot.resolve(id)
+
+    private fun modelInUse(dir: File) = SuzuAsset.Model.fileNames.any { PleromaCore.references(dir.resolve(it)) }
 
     fun isModelCached(model: SuzuModel): Boolean {
         if (isInstalled(SuzuAsset.Model) && installedModelTitle() == model.title) return false
@@ -116,9 +121,10 @@ object SuzuAssets {
         }?.sortedBy { it.title } ?: emptyList()
     }
 
-    fun deleteCachedModel(id: String) {
-        modelStoreDir(id).deleteRecursively()
-        _revision.update { it + 1 }
+    fun deleteCachedModel(id: String): Boolean = synchronized(PleromaCore) {
+        val dir = modelStoreDir(id)
+        if (modelInUse(dir)) return@synchronized false
+        dir.deleteRecursively().also { _revision.update { n -> n + 1 } }
     }
 
     fun isInstalled(asset: SuzuAsset) = asset.fileNames.all { userDir.resolve(it).isFile }
@@ -192,7 +198,10 @@ object SuzuAssets {
             coroutineContext.ensureActive()
             installModel(model, dir)
         } else {
-            dir.deleteRecursively()
+            synchronized(PleromaCore) {
+                check(!modelInUse(dir)) { appContext.getString(R.string.suzu_pleroma_model_in_use) }
+                dir.deleteRecursively()
+            }
             set(SuzuAsset.Model, State.Downloading(0, total, model))
             downloadModel(model, total)
         }
@@ -303,7 +312,10 @@ object SuzuAssets {
         runCatching { dst.resolve("suzu.name").writeText("${current.title}\n") }
     }
 
-    private fun installModel(model: SuzuModel, staging: File) {
+    private fun installModel(model: SuzuModel, staging: File) = synchronized(PleromaCore) {
+        check(!modelInUse(userDir) && !modelInUse(staging)) {
+            appContext.getString(R.string.suzu_pleroma_model_in_use)
+        }
         val prevModel = SuzuModels.byTitle(installedModelTitle())?.takeIf { it.id != model.id }
         val prevArchive = prevModel?.let { modelStoreDir(it.id) }
         archiveCurrentModel(excludeId = model.id)
@@ -431,18 +443,25 @@ object SuzuAssets {
     fun deleteLeftover(l: Leftover) = l.files.forEach { it.deleteRecursively() }
 
     /** 删除资源和没下完的部分，对应的功能随之关闭 */
-    fun delete(asset: SuzuAsset) {
-        val running = jobs[asset]?.takeIf { !it.isCompleted }
-        cancel(asset)
-        deleteFiles(asset)
+    fun delete(asset: SuzuAsset): Boolean {
+        val running = synchronized(PleromaCore) {
+            if (asset == SuzuAsset.Model && modelInUse(userDir)) return false
+            jobs[asset]?.takeIf { !it.isCompleted }.also {
+                cancel(asset)
+                deleteFiles(asset)
+            }
+        }
         // 取消只是请求，下载协程可能在收到取消前把文件存好。等它真正结束后再删一次（期间没有重新开始下载才删）
         if (running != null) {
             scope.launch {
                 running.join()
-                if (jobs[asset]?.isCompleted != false) deleteFiles(asset)
+                synchronized(PleromaCore) {
+                    if (jobs[asset]?.isCompleted != false && (asset != SuzuAsset.Model || !modelInUse(userDir))) deleteFiles(asset)
+                }
             }
         }
         requestDeploy()
+        return true
     }
 
     private fun deleteFiles(asset: SuzuAsset) {

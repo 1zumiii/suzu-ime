@@ -295,6 +295,13 @@
     <string name="suzu_setup_installed">已安装。</string>
     <string name="suzu_cancel_download">取消下载</string>
     <string name="suzu_download">下载</string>
+    <string name="suzu_pleroma_assets">联合推理模型</string>
+    <string name="suzu_pleroma_reused">共用 AI 排序模型的文件</string>
+    <string name="suzu_pleroma_stop_download">停止下载</string>
+    <string name="suzu_pleroma_resume_download">继续下载</string>
+    <string name="suzu_pleroma_download_progress">正在下载 · %1$d%%</string>
+    <string name="suzu_pleroma_download_pair">请先下载两个模型，其中至少一个是通用模型。</string>
+    <string name="suzu_pleroma_model_in_use">联合推理正在使用此模型。请先切换模型或关闭联合推理。</string>
     <string name="suzu_start_ai">启动 AI 服务</string>
     <string name="suzu_grant_permission">授予权限</string>
     <string name="suzu_open_shizuku">打开 Shizuku</string>
