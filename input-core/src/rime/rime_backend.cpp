@@ -279,7 +279,7 @@ void unregister_session_mapping(RimeCoreState * st, RimeSessionId id) {
     st->sessions.erase(id);
 }
 
-void apply_app_options_locked(RimeApi * api, RimeSessionId id, const std::string & app_id);
+void apply_app_options_locked(RimeCoreState * st, RimeApi * api, RimeSessionId id, const std::string & app_id);
 void apply_secure_input_locked(RimeApi * api, RimeSessionState * ss, bool secure_input);
 
 // 把全局中英文状态、按应用的选项和安全输入应用到会话（已持有 rime_mu）
@@ -288,7 +288,7 @@ void apply_session_options_locked(RimeCoreState * st, RimeSessionState * ss, Rim
     if (id == 0) return;
     if (st->has_global_ascii_mode) api->set_option(id, "ascii_mode", st->global_ascii_mode ? True : False);
     if (st->has_global_ascii_punct) api->set_option(id, "ascii_punct", st->global_ascii_punct ? True : False);
-    apply_app_options_locked(api, id, ss->app_id);
+    apply_app_options_locked(st, api, id, ss->app_id);
     apply_secure_input_locked(api, ss, ss->secure_input);
 }
 
@@ -317,12 +317,33 @@ RimeSessionId ensure_session_locked(RimeCoreState * st, RimeSessionState * ss) {
     return id;
 }
 
-// 读取 app_options/<app_id> 下的布尔选项并应用到 Rime 会话（先查 suzu 配置，再回退 squirrel）
-void apply_app_options_locked(RimeApi * api, RimeSessionId id, const std::string & app_id) {
+// 配置文件在部署产物、用户目录或共享目录里是否存在。
+// 文件不存在时 Rime 的 config_open 也读不到任何内容，却会每次写一条警告日志。
+static bool rime_config_file_exists(const RimeCoreState * st, const char * config_id) {
+    if (!st || !st->core) return true;  // 拿不到目录时照旧交给 Rime
+    const std::string name = std::string(config_id) + ".yaml";
+    std::error_code ec;
+    for (const std::string * dir : {&st->core->user_data_dir, &st->core->shared_data_dir}) {
+        if (dir->empty()) continue;
+        const auto base = std::filesystem::u8path(*dir);
+        if (std::filesystem::exists(base / "build" / name, ec) || std::filesystem::exists(base / name, ec)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 读取 app_options/<app_id> 下的布尔选项并应用到 Rime 会话（先查 suzu 配置；macOS 再回退 squirrel）
+void apply_app_options_locked(RimeCoreState * st, RimeApi * api, RimeSessionId id, const std::string & app_id) {
     if (id == 0 || app_id.empty()) return;
+#if defined(_WIN32)
+    const char * configs[] = {"suzu"};  // squirrel.yaml 是鼠须管的配置，Windows 上没有
+#else
     const char * configs[] = {"suzu", "squirrel"};
+#endif
     const std::string path = "app_options/" + app_id;
     for (const char * cid : configs) {
+        if (!rime_config_file_exists(st, cid)) continue;
         RimeConfig cfg{};
         if (!api->config_open(cid, &cfg)) continue;
         RimeConfigIterator it{};
