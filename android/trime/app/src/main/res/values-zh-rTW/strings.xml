@@ -301,6 +301,11 @@
     <string name="suzu_pleroma_stop_download">停止下載</string>
     <string name="suzu_pleroma_resume_download">繼續下載</string>
     <string name="suzu_pleroma_download_progress">正在下載 · %1$d%%</string>
+    <string name="suzu_pleroma_badge_download">需下載</string>
+    <string name="suzu_pleroma_needs">需下載 %1$s · 約 %2$d MB</string>
+    <string name="suzu_pleroma_needs_download">模型還沒下載</string>
+    <string name="suzu_pleroma_confirm_title">下載並使用模型？</string>
+    <string name="suzu_pleroma_confirm_message">需要下載 %1$s（約 %2$d MB）。下載完成後自動切換。</string>
     <string name="suzu_pleroma_download_pair">請先下載兩個模型，其中至少一個是通用模型。</string>
     <string name="suzu_pleroma_model_in_use">聯合推理正在使用此模型。請先切換模型或關閉聯合推理。</string>
     <string name="suzu_start_ai">啟動 AI 服務</string>

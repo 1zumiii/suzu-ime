@@ -77,6 +77,46 @@ object PleromaDownloads {
         }
     }
 
+    /** 组合用到、还没下载的模型逐个下载；全部成功后调用 onDone（在下载线程上），用来写入选择 */
+    @Synchronized
+    fun startCombination(models: List<PleromaCore.Model>, onDone: () -> Unit) {
+        val missing = models.filter { !it.available }
+        if (job?.isCompleted == false || missing.isEmpty() || missing.any { !it.canDownload }) return
+        _error.value = null
+        _state.value = State(COMBINATION, 0)
+        val total = missing.sumOf { it.size + it.vocab_size }.coerceAtLeast(1)
+        val download = scope.launch {
+            try {
+                var base = 0L
+                for (model in missing) {
+                    installer.install(model) { done, _ ->
+                        val percent = (100 * (base + done) / total).toInt().coerceIn(0, 100)
+                        _state.update { state -> state?.copy(percent = maxOf(state.percent, percent)) }
+                    }
+                    base += model.size + model.vocab_size
+                }
+                onDone()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                _error.value = when (error) {
+                    is PleromaTransfer.IntegrityError -> appContext.getString(R.string.suzu_file_checksum_failed)
+                    is PleromaTransfer.HttpError -> appContext.getString(R.string.suzu_download_http_error, error.status)
+                    else -> error.localizedMessage ?: appContext.getString(R.string.suzu_file_save_failed)
+                }
+            }
+        }
+        job = download
+        download.invokeOnCompletion {
+            synchronized(this) {
+                if (job === download) _state.value = null
+            }
+        }
+    }
+
+    /** 组合下载在 [State.id] 里用的标记 */
+    const val COMBINATION = "@combination"
+
     @Synchronized
     fun stop() {
         _state.update { it?.copy(stopping = true) }
