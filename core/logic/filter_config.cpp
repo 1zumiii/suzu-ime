@@ -40,6 +40,7 @@ FilterConfig FilterConfig::load(const ConfigReader & sc) {
     if (auto v = sc.get_int("llm_rerank/lattice_homophones")) c.lattice_homophones = std::max(1, std::min(15, *v));
     if (auto v = sc.get_int("llm_rerank/lattice_abbrev")) c.lattice_abbrev = std::max(0, std::min(60, *v));
     if (auto v = sc.get_int("llm_rerank/lattice_budget_ms")) c.lattice_budget_ms = std::max(1, *v);
+    if (auto v = sc.get_int("llm_rerank/score_budget_ms")) c.score_budget_ms = std::max(0, *v);
     if (auto v = sc.get_bool("llm_rerank/lattice_async")) c.lattice_async = *v;
     if (auto v = sc.get_int("llm_rerank/long_sentence_chars")) c.long_sentence_chars = std::max(2, *v);
     if (auto v = sc.get_int("llm_rerank/long_sentence_keep")) c.long_sentence_keep = std::max(0, *v);

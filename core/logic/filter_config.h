@@ -27,6 +27,7 @@ struct FilterConfig {
     int lattice_min_chars = 6;
     int lattice_homophones = 7;
     int lattice_budget_ms = 80;
+    int score_budget_ms = 0;        // 打分与生成每次的时限；0 = 沿用后端默认（桌面 40 ms）
     bool lattice_async = false;     // 显式开启整句词图异步补刷（默认关）
     bool mixed = true;
     int mixed_budget_ms = 120;

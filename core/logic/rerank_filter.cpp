@@ -14,6 +14,7 @@
 #include "logic/rerank_filter.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <ctime>
@@ -275,11 +276,25 @@ struct RerankFilter::Impl {
         std::optional<double> mg;
         int gated = 0, mtop = 0;   // mtop：模型首位（门控前）在候选窗里的位次，-1 = 生成的候选
         std::string bt;            // 不用模型时的首位（λ=0 的统一排序）
+        std::string prof;          // 分阶段耗时与状态（只在 debug_latency 时写进日志）
         std::optional<JValue> rp;
         std::vector<SelectInfo::Nat> nat;
         bool has_nat = false;
     } flags;
     bool gen_off = false;
+    const std::chrono::steady_clock::time_point t_start = std::chrono::steady_clock::now();
+    double ms_since(std::chrono::steady_clock::time_point t) const {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+    }
+    // 分阶段记录：名称=耗时/状态/条数；状态 ok、to（这一段有超时）、no（没有结果）
+    void pmark(const char * k, std::chrono::steady_clock::time_point t, long long to0, bool got, int cnt = -1) {
+        if (!cfg.debug_latency) return;
+        const long long to1 = llm ? llm->timeouts() : 0;
+        char b[96];
+        std::snprintf(b, sizeof b, " %s=%.1f/%s/%d", k, ms_since(t), to1 > to0 ? "to" : got ? "ok" : "no", cnt);
+        flags.prof += b;
+    }
+    long long tos() const { return llm ? llm->timeouts() : 0; }
 
     Impl(RerankFilter & f_, const FilterConfig & c)
         : f(f_), host(f_.host_), st(f_.st_), llm(f_.ai_), cfg(c) {}
@@ -664,8 +679,11 @@ struct RerankFilter::Impl {
         if (cc < cfg.lattice_min_chars) return;
         int beam = cfg.lattice_beam ? *cfg.lattice_beam : (llm->is_daemon() ? 1 : 2);
         if (beam <= 0) return;
+        const auto tl = std::chrono::steady_clock::now();
+        const long long tl0 = tos();
         auto ll = llm->lattice(context, input, beam, cfg.lattice_homophones, cfg.lattice_budget_ms, cfg.lattice_abbrev,
                                cfg.lattice_async);
+        pmark("lat", tl, tl0, ll && !ll->empty(), ll ? static_cast<int>(ll->size()) : -1);
         if (!ll || ll->empty()) return;
         std::unordered_set<std::string> have;
         std::unordered_map<std::string, int> pos;
@@ -685,7 +703,10 @@ struct RerankFilter::Impl {
         if (!all.empty()) {
             std::vector<std::string> req{all[0].text};
             for (auto & w : novel) req.push_back(w);
+            const auto tn = std::chrono::steady_clock::now();
+            const long long tn0 = tos();
             ScoreOutcome r = llm->score(context, req, false);
+            pmark("lnov", tn, tn0, r.ok, static_cast<int>(novel.size()));
             if (r.ok) {
                 if (auto s = get_scores(r, novel)) novel_scores = *s;
             }
@@ -1025,6 +1046,8 @@ struct RerankFilter::Impl {
         const bool wants_gen = cfg.generate && !gen_off && best_e && *best_e == input.size() && llm != nullptr &&
                                llm->has_generate();
         std::optional<ScoreGenOutcome> sg;
+        const auto ts = std::chrono::steady_clock::now();
+        const long long ts0 = tos();
         if (gen_probe && *best_e == input.size()) {
             if (merged) {
                 ScoreGenOutcome r = llm->score_gen(context, cands, input, cfg.gen_k, true);
@@ -1100,8 +1123,12 @@ struct RerankFilter::Impl {
         const int hn = std::min(han_count(context), 30);
         const int cc = unified_chars(all.empty() ? "" : all[0].text);
         const double lam = unified_lam(p, hn, static_cast<int>(input.size()), has_model, cc);
+        pmark("sg", ts, ts0, has_model, static_cast<int>(cands.size()));
+        const size_t pn0 = feats.size();
         auto skip_tail = add_generated(feats, all, n, has_model, best_e, input, context, rp, gen_pre, gen_pre_tried);
+        const size_t pn1 = feats.size();
         add_lattice(feats, all, n, has_model, best_e, cc, input, context, skip_tail);
+        const size_t pn2 = feats.size();
         if (auto an = stick_anchor(input)) {
             add_spliced(feats, all, n, has_model, input, context, an->first, an->second);
             for (auto & x : feats) if (x.t.compare(0, an->first.size(), an->first) == 0) x.f.stk = true;
@@ -1200,7 +1227,17 @@ struct RerankFilter::Impl {
         // 不用模型时的首位：原首位不是整段候选时保持原样，否则是 λ=0 统一排序的首位（与 ◇ 的判定一致）
         const bool lead_full = std::find(full_pos.begin(), full_pos.end(), 1) != full_pos.end();
         flags.bt = !lead_full && !orig.empty() ? orig[0].text : feats[base_top].t;
-        if (cfg.debug_latency && !Yv.empty()) dbg("top in=" + input + " bt=" + fnv8(flags.bt) + " ft=" + fnv8(Yv[0].text));
+        if (cfg.debug_latency && !Yv.empty()) {
+            // 候选池：哈希加来源（n 原生、b 原生且被生成、g 生成、l 词图、s 拼接）
+            std::string pool;
+            for (size_t i = 0; i < feats.size(); i++) {
+                const char src = i < pn0 ? (feats[i].gen ? 'b' : 'n') : i < pn1 ? 'g' : i < pn2 ? 'l' : 's';
+                pool += (pool.empty() ? "" : ",") + fnv8(feats[i].t) + src;
+            }
+            char tt[48];
+            std::snprintf(tt, sizeof tt, " tot=%.1f lam=%.2f", ms_since(t_start), lam);
+            dbg("top in=" + input + " bt=" + fnv8(flags.bt) + " ft=" + fnv8(Yv[0].text) + tt + flags.prof + " pool=" + pool);
+        }
         return Yv;
     }
 };
@@ -1273,6 +1310,9 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
         saved_budget = ai_->budget_ms();
         ai_->set_budget_ms(10);
         mcfg->lattice_budget_ms = 10;
+    } else if (cfg.score_budget_ms > 0 && ai_) {
+        saved_budget = ai_->budget_ms();
+        ai_->set_budget_ms(cfg.score_budget_ms);
     }
     const std::optional<long long> to0 = ai_ ? std::optional<long long>(ai_->timeouts()) : std::nullopt;
 
