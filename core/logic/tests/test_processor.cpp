@@ -73,12 +73,15 @@ TCASE("select_stats") {
     st.select_info = info_of("jingli", {{"经理", 1}, {"经历", 2}, {"精力", 3}}, {{"精力", 1}, {"经历", 2}, {"经理", 3}}, 3, "miss");
     st.select_info->mg = 1.234;
     st.select_info->mtop = 3;
+    st.select_info->ft = "精力";
+    st.select_info->bt = "经理";
     p.on_select(pick("精力", 0, "jingli"));
     auto ls = lines_of(d / "select_stats.tsv");
     CHECK_EQ(ls.size(), 1u);
     auto f = fields(ls.at(0));
-    CHECK_EQ(f.size(), 16u);
+    CHECK_EQ(f.size(), 18u);
     CHECK(f[14] == "-" && f[15] == "-");
+    CHECK(f[16] == "1" && f[17] == "0");
     CHECK(f[1] == "1" && f[3] == "6" && f[4] == "3");
     CHECK(f[5] == "3" && f[6] == "1");
     CHECK(f[11] == "12" && f[12] == "0" && f[13] == "3");
@@ -99,6 +102,7 @@ TCASE("select_stats") {
     p.on_select(pick("精力", 1, "jingliguolai"));
     f = fields(lines_of(d / "select_stats.tsv").at(2));
     CHECK(f[4] == "0" && f[5] == "2");
+    CHECK(f[16] == "-" && f[17] == "-");
     const std::string diag = t::slurp(d / "select_stats_diag.txt");
     CHECK(diag.find("init stats_on=true") != std::string::npos);
     CHECK(diag.find("select_notifier fired #1") != std::string::npos);

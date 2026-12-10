@@ -182,6 +182,15 @@ std::string replace_all(std::string s, const std::string & a, const std::string 
     return s;
 }
 
+// 调试日志里代替候选文字的短哈希（32 位 FNV-1a，十六进制）
+std::string fnv8(const std::string & s) {
+    uint32_t h = 2166136261u;
+    for (unsigned char ch : s) { h ^= ch; h *= 16777619u; }
+    char b[9];
+    std::snprintf(b, sizeof b, "%08x", h);
+    return b;
+}
+
 // 一个候选的全部特征（回放数据里的字段）
 struct RFeat {
     Feat f;
@@ -264,7 +273,8 @@ struct RerankFilter::Impl {
     struct Flags {
         std::string s1, s2, shr, nfw;
         std::optional<double> mg;
-        int gated = 0, mtop = 0;
+        int gated = 0, mtop = 0;   // mtop：模型首位（门控前）在候选窗里的位次，-1 = 生成的候选
+        std::string bt;            // 不用模型时的首位（λ=0 的统一排序）
         std::optional<JValue> rp;
         std::vector<SelectInfo::Nat> nat;
         bool has_nat = false;
@@ -1103,6 +1113,7 @@ struct RerankFilter::Impl {
         for (size_t i = 0; i < feats.size(); i++) { fv.push_back(feats[i].f); fv.back().id = static_cast<int>(i); }
         std::vector<int> sorted = unified_order(fv, p, lam).idx;
         const int base_top = lam > 0 ? unified_order(fv, p, 0).idx[0] : sorted[0];
+        flags.mtop = feats[sorted[0]].o ? *feats[sorted[0]].o : -1;
         if (unified_gate_top(sorted, base_top, fv, p, lam, unified_gate_for(p, hn, cc))) flags.gated = 1;
         if (rp) {
             JValue g = JValue::array();
@@ -1186,6 +1197,10 @@ struct RerankFilter::Impl {
         }
         for (int i = n + 1; i <= static_cast<int>(all.size()); i++) if (!skip_tail.count(i)) out.push_back(all[i - 1]);
         finish();
+        // 不用模型时的首位：原首位不是整段候选时保持原样，否则是 λ=0 统一排序的首位（与 ◇ 的判定一致）
+        const bool lead_full = std::find(full_pos.begin(), full_pos.end(), 1) != full_pos.end();
+        flags.bt = !lead_full && !orig.empty() ? orig[0].text : feats[base_top].t;
+        if (cfg.debug_latency && !Yv.empty()) dbg("top in=" + input + " bt=" + fnv8(flags.bt) + " ft=" + fnv8(Yv[0].text));
         return Yv;
     }
 };
@@ -1314,6 +1329,7 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
         info->mg = im.flags.mg;
         info->gated = im.flags.gated;
         info->mtop = im.flags.mtop;
+        info->bt = im.flags.bt;
         if (ok && im.flags.rp) {
             info->rp = im.flags.rp;
             info->nat = im.flags.nat;

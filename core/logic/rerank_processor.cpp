@@ -409,7 +409,7 @@ void RerankProcessor::select_stats(const SelectQuery & q) {
         const auto & info = s->info;
         const bool fresh = info != nullptr;
         int o = sel, f = sel, n = 0, gated = 0, mtop = 0;
-        std::string s1 = "-", mg10 = "-";
+        std::string s1 = "-", mg10 = "-", iv = "-", cb = "-";
         if (ai == 1 && fresh) {
             auto oi = info->o.find(text);
             o = oi != info->o.end() ? oi->second : 0;
@@ -423,6 +423,10 @@ void RerankProcessor::select_stats(const SelectQuery & q) {
             }
             gated = info->gated;
             mtop = info->mtop;
+            if (!info->bt.empty()) {
+                iv = info->ft != info->bt ? "1" : "0";   // AI 改了首位
+                cb = text == info->bt ? "1" : "0";        // 选中的是不用模型时的首位
+            }
         }
         const std::string ctx_all = history_text();
         const int clen = std::max(0, utf8_len(ctx_all));
@@ -442,10 +446,10 @@ void RerankProcessor::select_stats(const SelectQuery & q) {
             if (pack.empty()) pack = "-";
             const int tl = utf8_len(text);
             char b[512];
-            std::snprintf(b, sizeof b, "%lld\t%d\t%s\t%zu\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%d\t%d\t%s\t%s\n",
+            std::snprintf(b, sizeof b, "%lld\t%d\t%s\t%zu\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\n",
                           static_cast<long long>(now), ai, model_kind().c_str(), input.size(), n, o, f, bucket,
                           tl < 0 ? 0 : tl, s->type.c_str(), s1.c_str(), mg10.c_str(), gated, mtop, sid.c_str(),
-                          pack.c_str());
+                          pack.c_str(), iv.c_str(), cb.c_str());
             append(spath_, b, 2 * 1024 * 1024);
         }
         const int tl = utf8_len(text);

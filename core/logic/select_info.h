@@ -27,7 +27,8 @@ struct SelectInfo {
     std::string s1 = "-", s2 = "-";
     std::string ft, of;                       // 最终首位、原首位
     std::optional<double> mg;
-    int gated = 0, mtop = 0;
+    int gated = 0, mtop = 0;                  // mtop：模型首位（门控前）的原位次，-1 = 生成的候选，0 = 未知
+    std::string bt;                           // 不用模型时的首位（λ=0 的统一排序）；空 = 本轮没走统一排序
     bool off = false;                         // 关 AI 的透传
     std::optional<JValue> rp;                 // 回放数据
     struct Nat { std::string t; int e = 0; };
