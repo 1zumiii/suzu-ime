@@ -13,7 +13,6 @@
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="PleromaTrayBrush" Color="#A6FFFFFF" />
                     <SolidColorBrush x:Key="PleromaTrayStrokeBrush" Color="#14000000" />
-                    <SolidColorBrush x:Key="PleromaChipBrush" Color="#0D000000" />
                     <SolidColorBrush x:Key="PleromaBarTrackBrush" Color="#2E3C3C43" />
                     <SolidColorBrush x:Key="PleromaSegmentTrackBrush" Color="#0E000000" />
                     <SolidColorBrush x:Key="PleromaSegmentStrokeBrush" Color="#14000000" />
@@ -21,7 +20,6 @@
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="PleromaTrayBrush" Color="#3D000000" />
                     <SolidColorBrush x:Key="PleromaTrayStrokeBrush" Color="#1CFFFFFF" />
-                    <SolidColorBrush x:Key="PleromaChipBrush" Color="#14FFFFFF" />
                     <SolidColorBrush x:Key="PleromaBarTrackBrush" Color="#40EBEBF5" />
                     <SolidColorBrush x:Key="PleromaSegmentTrackBrush" Color="#14FFFFFF" />
                     <SolidColorBrush x:Key="PleromaSegmentStrokeBrush" Color="#1FFFFFFF" />

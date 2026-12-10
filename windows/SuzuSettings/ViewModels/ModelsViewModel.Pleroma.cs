@@ -116,43 +116,10 @@ public sealed partial class ModelsViewModel
 
     /// <summary>预设名，最后一项是“自定义”。</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PresetTitle))]
-    [NotifyPropertyChangedFor(nameof(HasPresets))]
     private ObservableCollection<string> _presetNames = new() { "自定义" };
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PresetTitle))]
     private int _presetIndex;
-
-    /// <summary>组合卡片的大标题：与当前组合一致的预设名，否则“自定义”。点它切换预设。</summary>
-    public string PresetTitle => PresetIndex >= 0 && PresetIndex < PresetNames.Count ? PresetNames[PresetIndex] : "自定义";
-
-    /// <summary>有可用的预设（两个模型都已下载）。</summary>
-    public bool HasPresets => PresetNames.Count > 1;
-
-    /// <summary>名录里的全部预设，含模型还没下载的（预设菜单里列出，选它时提示下载）。</summary>
-    public IReadOnlyList<PleromaPreset> AllPresets => _library?.Presets ?? new List<PleromaPreset>();
-
-    /// <summary>预设还缺的模型（没下载的），按 A、B 的顺序。</summary>
-    public IReadOnlyList<PleromaModel> MissingModels(PleromaPreset p) =>
-        new[] { p.A, p.B }.Select(FindModel).Where(m => m is { Available: false }).Select(m => m!).ToList();
-
-    /// <summary>在预设菜单里选了一个预设：两个模型都在就切过去，否则提示下载缺的那个。</summary>
-    public void ChoosePreset(PleromaPreset p)
-    {
-        IReadOnlyList<PleromaModel> missing = MissingModels(p);
-        if (missing.Count > 0)
-        {
-            DownloadPrompt?.Invoke(missing[0]);
-            return;
-        }
-        int i = AvailablePresets.FindIndex(x => x.A == p.A && x.B == p.B && Math.Abs(x.WeightA - p.WeightA) < 0.005);
-        if (i >= 0) PresetIndex = i;
-    }
-
-    /// <summary>可选作基础模型（A）的：模型库里的通才；一个通才都没有时列出全部（同 Mac）。</summary>
-    public IReadOnlyList<PleromaModel> BaseModelChoices =>
-        ModelChoices.Any(m => m.IsGeneralist) ? ModelChoices.Where(m => m.IsGeneralist).ToList() : ModelChoices.ToList();
 
     /// <summary>比例条两端的说明：“模型 A · 40%”、“60% · 模型 B”。</summary>
     public string WeightLabelA => $"{(TitleA.Length > 0 ? TitleA : "模型 A")} · {Math.Round(WeightPercent)}%";
@@ -161,15 +128,6 @@ public sealed partial class ModelsViewModel
 
     /// <summary>控制条上的权重：“40% : 60%”。</summary>
     public string WeightRatioText => $"{Math.Round(WeightPercent)}% : {100 - Math.Round(WeightPercent)}%";
-
-    /// <summary>选基础模型（A）或协同模型（B）。没下载的提示下载，两边选成同一个时互换。</summary>
-    public void SelectModel(bool isA, PleromaModel m)
-    {
-        int i = ModelChoices.IndexOf(m);
-        if (i < 0) return;
-        if (isA) IndexA = i;
-        else IndexB = i;
-    }
 
     /// <summary>模型 A 的权重，0～100。滑块拖动时先改这里，停下片刻再写入。</summary>
     [ObservableProperty]

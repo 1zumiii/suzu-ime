@@ -135,14 +135,17 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <!-- 组合卡片控制条里的胶囊按钮：当前模型名或权重，点开菜单 -->
-        <Style x:Key="PleromaChipButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
-            <Setter Property="Background" Value="{ThemeResource PleromaChipBrush}" />
-            <Setter Property="BorderBrush" Value="{ThemeResource PleromaTrayStrokeBrush}" />
-            <Setter Property="CornerRadius" Value="12" />
-            <Setter Property="Padding" Value="9,3" />
-            <Setter Property="MinHeight" Value="0" />
-        </Style>
+        <!-- 组合下拉框的一项：名称，没下载的后面跟下载图标（选中时提示下载） -->
+        <DataTemplate x:Key="ModelChoiceTemplate" x:DataType="svc:PleromaModel">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="{x:Bind Title}" VerticalAlignment="Center" />
+                <FontIcon Glyph="&#xE896;" FontSize="12" VerticalAlignment="Center"
+                          Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                          Visibility="{x:Bind ui:UiConverters.ToVisibility(NeedsDownload)}"
+                          AutomationProperties.Name="未下载"
+                          ToolTipService.ToolTip="未下载，选中后可下载" />
+            </StackPanel>
+        </DataTemplate>
         <!-- 整张卡片可点的行（“管理已下载的模型”）：卡片外观，悬停时变色 -->
         <Style x:Key="CardButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
             <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -219,8 +222,8 @@
                             IsEnabled="{x:Bind ViewModel.AiEnabled, Mode=OneWay}"
                             Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsSyzygy), Mode=OneWay}">
                 <StackPanel Spacing="4">
-                    <!-- 组合卡片（同 Mac SyzygySection）：日食纹理背景；标识与副标题、可点的预设大标题、A/B 比例条、
-                         底部三栏控制条（基础模型 / 协同模型 / 组合权重） -->
+                    <!-- 组合卡片（同 Mac SyzygySection）：日食纹理背景；标识与副标题、预设、A/B 比例条、
+                         底部三栏控制条（基础模型 / 协同模型 / 组合权重）。下拉用原生 ComboBox（用户 2026-12-10 定） -->
                     <Grid Margin="0,16,0,0" CornerRadius="8" BorderThickness="1"
                           BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
                         <ui:SyzygyCardArt />
@@ -233,23 +236,11 @@
                                            AutomationProperties.HeadingLevel="Level2" />
                             </StackPanel>
 
-                            <!-- 预设：与下面控制条同样的胶囊按钮，字号大一些；随时可点，列出名录里的全部预设 -->
-                            <Button Style="{StaticResource PleromaChipButtonStyle}" HorizontalAlignment="Left"
-                                    MinWidth="180" Padding="16,6" CornerRadius="18" HorizontalContentAlignment="Left"
-                                    Click="OnPresetClick"
-                                    AutomationProperties.Name="组合预设"
-                                    ToolTipService.ToolTip="切换组合预设">
-                                <Grid ColumnSpacing="10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="{x:Bind ViewModel.PresetTitle, Mode=OneWay}" FontSize="22" FontWeight="SemiBold"
-                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                    <FontIcon Grid.Column="1" Glyph="&#xE70D;" FontSize="12" VerticalAlignment="Center"
-                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                </Grid>
-                            </Button>
+                            <!-- 预设：原生下拉框，列出两个模型都已下载的预设；与当前组合不一致时显示“自定义” -->
+                            <ComboBox MinWidth="220" HorizontalAlignment="Left"
+                                      ItemsSource="{x:Bind ViewModel.PresetNames, Mode=OneWay}"
+                                      SelectedIndex="{x:Bind ViewModel.PresetIndex, Mode=TwoWay}"
+                                      AutomationProperties.Name="组合预设" />
 
                             <!-- 比例条：主题色是基础模型的份额 -->
                             <StackPanel Spacing="8">
@@ -286,36 +277,28 @@
                                     <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
                                         <ui:BaseModelGlyph VerticalAlignment="Center" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                         <TextBlock Text="基础模型" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <Button Tag="A" Style="{StaticResource PleromaChipButtonStyle}" Click="OnModelSlotClick"
-                                                AutomationProperties.Name="基础模型">
-                                            <StackPanel Orientation="Horizontal" Spacing="4">
-                                                <TextBlock Text="{x:Bind ViewModel.TitleA, Mode=OneWay}" FontWeight="Medium"
-                                                           MaxWidth="160" TextTrimming="CharacterEllipsis" />
-                                                <FontIcon Glyph="&#xE70D;" FontSize="10" VerticalAlignment="Center"
-                                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                            </StackPanel>
-                                        </Button>
+                                        <ComboBox MinWidth="170" VerticalAlignment="Center"
+                                                  ItemsSource="{x:Bind ViewModel.ModelChoices, Mode=OneWay}"
+                                                  SelectedIndex="{x:Bind ViewModel.IndexA, Mode=TwoWay}"
+                                                  ItemTemplate="{StaticResource ModelChoiceTemplate}"
+                                                  AutomationProperties.Name="基础模型" />
                                     </StackPanel>
                                     <Rectangle Grid.Column="1" Width="1" Height="18" Margin="10,0" Fill="{ThemeResource PleromaTrayStrokeBrush}" />
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
                                         <ui:PartnerModelGlyph VerticalAlignment="Center" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                         <TextBlock Text="协同模型" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <Button Tag="B" Style="{StaticResource PleromaChipButtonStyle}" Click="OnModelSlotClick"
-                                                AutomationProperties.Name="协同模型">
-                                            <StackPanel Orientation="Horizontal" Spacing="4">
-                                                <TextBlock Text="{x:Bind ViewModel.TitleB, Mode=OneWay}" FontWeight="Medium"
-                                                           MaxWidth="160" TextTrimming="CharacterEllipsis" />
-                                                <FontIcon Glyph="&#xE70D;" FontSize="10" VerticalAlignment="Center"
-                                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                            </StackPanel>
-                                        </Button>
+                                        <ComboBox MinWidth="170" VerticalAlignment="Center"
+                                                  ItemsSource="{x:Bind ViewModel.ModelChoices, Mode=OneWay}"
+                                                  SelectedIndex="{x:Bind ViewModel.IndexB, Mode=TwoWay}"
+                                                  ItemTemplate="{StaticResource ModelChoiceTemplate}"
+                                                  AutomationProperties.Name="协同模型" />
                                     </StackPanel>
                                     <Rectangle Grid.Column="3" Width="1" Height="18" Margin="10,0" Fill="{ThemeResource PleromaTrayStrokeBrush}" />
                                     <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
                                         <FontIcon Glyph="&#xE9E9;" FontSize="14" VerticalAlignment="Center"
                                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                         <TextBlock Text="组合权重" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <Button Style="{StaticResource PleromaChipButtonStyle}" AutomationProperties.Name="组合权重">
+                                        <Button MinWidth="110" AutomationProperties.Name="组合权重">
                                             <StackPanel Orientation="Horizontal" Spacing="4">
                                                 <TextBlock Text="{x:Bind ViewModel.WeightRatioText, Mode=OneWay}" FontWeight="Medium" />
                                                 <FontIcon Glyph="&#xE70D;" FontSize="10" VerticalAlignment="Center"
