@@ -248,7 +248,7 @@ private:
         return m;
     }
 
-    double budget_ = 40;
+    double budget_ = 60;
     double sync_budget_ = 70;
     long long timeouts_ = 0;
     std::mutex mu_;
