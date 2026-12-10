@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
+using Windows.UI;
 using Microsoft.Windows.AppLifecycle;
 using SuzuSettings.Services;
 using SuzuSettings.ViewModels;
@@ -10,6 +12,7 @@ namespace SuzuSettings;
 
 public partial class App : Application
 {
+    internal static readonly Color SuzuAccent = Color.FromArgb(255, 142, 140, 216);
     private Window? _window;
 
     public App()
@@ -19,8 +22,43 @@ public partial class App : Application
         UnhandledException += (_, e) => Models.ErrorLog.Write("Unhandled", e.Exception);
     }
 
+    private void ApplyAccentPalette()
+    {
+        var accent = new SolidColorBrush(SuzuAccent);
+        var hover = new SolidColorBrush(Color.FromArgb(255, 158, 156, 224));
+        var pressed = new SolidColorBrush(Color.FromArgb(255, 133, 131, 203));
+        var foreground = new SolidColorBrush(Color.FromArgb(255, 23, 21, 45));
+
+        // WinUI 原生模板中有直接取控件资源的状态，同一套色值覆盖普通、悬停和按下。
+        foreach (string theme in new[] { "Light", "Dark" })
+        {
+            var palette = (ResourceDictionary)Resources.ThemeDictionaries[theme];
+            palette["AccentFillColorDefaultBrush"] = accent;
+            palette["AccentFillColorSelectedTextBackgroundBrush"] = accent;
+            palette["AccentFillColorSecondaryBrush"] = hover;
+            palette["AccentFillColorTertiaryBrush"] = pressed;
+            palette["TextOnAccentFillColorPrimaryBrush"] = foreground;
+            palette["TextOnAccentFillColorSecondaryBrush"] = foreground;
+            palette["PleromaModeSelectedBrush"] = accent;
+            palette["PleromaModeSelectedTextBrush"] = foreground;
+            palette["ToggleSwitchFillOn"] = palette["ToggleSwitchStrokeOn"] = palette["AccentButtonBackground"] = accent;
+            palette["ToggleSwitchFillOnPointerOver"] = palette["ToggleSwitchStrokeOnPointerOver"] = palette["AccentButtonBackgroundPointerOver"] = hover;
+            palette["ToggleSwitchFillOnPressed"] = palette["ToggleSwitchStrokeOnPressed"] = palette["AccentButtonBackgroundPressed"] = pressed;
+            palette["ToggleSwitchKnobFillOn"] = palette["ToggleSwitchKnobFillOnPointerOver"] = palette["ToggleSwitchKnobFillOnPressed"] = foreground;
+            palette["AccentButtonForeground"] = palette["AccentButtonForegroundPointerOver"] = palette["AccentButtonForegroundPressed"] = foreground;
+            bool dark = theme == "Dark";
+            palette["AccentTextFillColorPrimaryBrush"] = new SolidColorBrush(dark
+                ? Color.FromArgb(255, 194, 191, 245) : Color.FromArgb(255, 81, 76, 151));
+            palette["AccentTextFillColorSecondaryBrush"] = new SolidColorBrush(dark
+                ? Color.FromArgb(255, 210, 208, 245) : Color.FromArgb(255, 69, 63, 132));
+            palette["AccentTextFillColorTertiaryBrush"] = new SolidColorBrush(dark
+                ? Color.FromArgb(255, 171, 168, 234) : Color.FromArgb(255, 92, 87, 163));
+        }
+    }
+
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        ApplyAccentPalette();
         // 组合根：服务与视图模型都在这里手工装配，没有 DI 容器。
         var pickers = new WindowPickerService();
         ShellViewModel shell = CreateShell(pickers);

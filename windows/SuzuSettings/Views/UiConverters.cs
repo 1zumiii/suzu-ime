@@ -94,8 +94,8 @@ public static class UiConverters
     public static FontWeight CandidateWordWeight(bool isFirst) =>
         isFirst ? Microsoft.UI.Text.FontWeights.Normal : Microsoft.UI.Text.FontWeights.Normal;
 
-    public static Brush BadgeForeground(bool active) =>
-        Resource(active ? "AccentTextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush");
+    public static Brush PleromaStatusForeground(bool success) =>
+        Resource(success ? "SystemFillColorSuccessBrush" : "TextFillColorSecondaryBrush");
 
     /// <summary>行内提示的文字颜色：出错时红色，其余次要文字色。</summary>
     public static Brush MessageForeground(bool error) =>

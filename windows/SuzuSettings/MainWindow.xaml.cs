@@ -12,7 +12,9 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using SuzuSettings.Models;
 using SuzuSettings.Pages;
+using SuzuSettings.Services;
 using SuzuSettings.ViewModels;
+using SuzuSettings.Views;
 using Windows.Graphics;
 using WinRT.Interop;
 
@@ -22,6 +24,8 @@ namespace SuzuSettings;
 public sealed partial class MainWindow : Window
 {
     private bool _initialized;
+    private bool _guideOpen;
+    private readonly SetupGuideState _guideState = new();
 
     public MainWindow(ShellViewModel viewModel)
     {
@@ -94,6 +98,8 @@ public sealed partial class MainWindow : Window
         {
             await ViewModel.InitializeAsync();
             if (!SelectPage(Program.StartPage)) NavView.SelectedItem = NavAppearance;
+            // 升级后第一次打开：这一版引导还没弹过，直接打开推理模式那一步（全新安装由安装程序以 --page guide 打开整个引导）
+            if (Program.StartPage != "guide" && _guideState.NeedsShow()) _ = ShowGuideAsync(SetupGuideViewModel.ModelStep);
         }
         catch (Exception ex)
         {
@@ -106,6 +112,12 @@ public sealed partial class MainWindow : Window
     public bool SelectPage(string? tag)
     {
         if (string.IsNullOrEmpty(tag)) return false;
+        if (tag == "guide")
+        {
+            NavView.SelectedItem ??= NavAppearance;
+            _ = ShowGuideAsync();
+            return true;
+        }
         foreach (object o in NavView.MenuItems.Concat(NavView.FooterMenuItems))
         {
             if (o is NavigationViewItem item && item.Tag?.ToString() == tag)
@@ -117,6 +129,53 @@ public sealed partial class MainWindow : Window
         return false;
     }
 
+    private void OnNavItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
+    {
+        if (ReferenceEquals(args.InvokedItemContainer, NavGuide)) _ = ShowGuideAsync();
+    }
+
+    private async Task ShowGuideAsync(int? startStep = null)
+    {
+        if (_guideOpen) return;
+
+        _guideOpen = true;
+        try
+        {
+            // 启动时（安装后 --page guide、升级后自动弹出）窗口刚激活，界面还没加载，XamlRoot 为空：等加载完再开
+            XamlRoot root = await LoadedXamlRootAsync();
+            // 推理模式那一步借用“模型”页的视图模型：先读一遍模型和组合，不等读完就打开对话框
+            var models = ViewModel.PageFor("models") as ModelsViewModel;
+            if (models != null) _ = models.ActivateAsync(CancellationToken.None);
+            var guide = new SetupGuideDialog(root, models, startStep);
+            _guideState.MarkShown();
+            await guide.ShowAsync();
+            if (guide.OpenModels) SelectPage("models");
+        }
+        catch (Exception ex)
+        {
+            ErrorLog.Write(nameof(SetupGuideDialog), ex);
+            ViewModel.Show(FeedbackSeverity.Error, "无法打开使用引导", ErrorLog.FirstLine(ex.Message));
+        }
+        finally
+        {
+            _guideOpen = false;
+        }
+    }
+
+    private Task<XamlRoot> LoadedXamlRootAsync()
+    {
+        if (NavView.XamlRoot is { } ready) return Task.FromResult(ready);
+        if (NavView.IsLoaded && Content?.XamlRoot is { } content) return Task.FromResult(content);
+        var tcs = new TaskCompletionSource<XamlRoot>();
+        void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            NavView.Loaded -= OnLoaded;
+            tcs.TrySetResult(NavView.XamlRoot);
+        }
+        NavView.Loaded += OnLoaded;
+        return tcs.Task;
+    }
+
     private void OnNavSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
         if (args.SelectedItem is not NavigationViewItem item) return;
@@ -126,7 +185,6 @@ public sealed partial class MainWindow : Window
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(ShellViewModel.CurrentPage) || ViewModel.CurrentPage is not { } page) return;
-        TrackPleromaBackdrop(page);
 
         Type? pageType = page switch
         {
@@ -148,25 +206,6 @@ public sealed partial class MainWindow : Window
             PlayEntrance(content);
         }
     }
-
-    private ModelsViewModel? _backdropSource;
-
-    /// <summary>模型页在前台时跟着它的推理模式：联合推理时显示整块内容区背后的纹理，切走或换回单模型时收起。</summary>
-    private void TrackPleromaBackdrop(object page)
-    {
-        if (_backdropSource != null) _backdropSource.PropertyChanged -= OnModelsPropertyChanged;
-        _backdropSource = page as ModelsViewModel;
-        if (_backdropSource != null) _backdropSource.PropertyChanged += OnModelsPropertyChanged;
-        UpdatePleromaBackdrop();
-    }
-
-    private void OnModelsPropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName == nameof(ModelsViewModel.IsSyzygy)) UpdatePleromaBackdrop();
-    }
-
-    private void UpdatePleromaBackdrop() =>
-        PleromaBackdropLayer.Visibility = _backdropSource?.IsSyzygy == true ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>进场动画：从下方 140 px 滑入并淡入，曲线与系统的页面进场动画相近。</summary>
     private static void PlayEntrance(UIElement element)

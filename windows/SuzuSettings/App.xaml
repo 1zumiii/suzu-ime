@@ -8,21 +8,63 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
+            <!-- Suzu 的固定强调色。Dark1/Light2 是 WinUI 浅色/深色控件的默认填色。 -->
+
             <ResourceDictionary.ThemeDictionaries>
-                <!-- 模型页联合推理的控制条、胶囊与切换（同 Mac SyzygySection、InferenceModeSwitch）：浅色半透白，深色半透黑 -->
+                <!-- Windows 模型页的 Syzygy 卡片与推理模式切换。 -->
                 <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="PleromaTrayBrush" Color="#A6FFFFFF" />
-                    <SolidColorBrush x:Key="PleromaTrayStrokeBrush" Color="#14000000" />
-                    <SolidColorBrush x:Key="PleromaBarTrackBrush" Color="#2E3C3C43" />
+                    <SolidColorBrush x:Key="PleromaModeSelectedBrush" Color="#FF8E8CD8" />
+                    <SolidColorBrush x:Key="PleromaModeSelectedTextBrush" Color="#FF17152D" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FF17152D" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#FF17152D" />
+                    <LinearGradientBrush x:Key="PleromaCardBrush" StartPoint="0,0" EndPoint="0.25,1">
+                        <GradientStop Color="#F4F8FD" Offset="0" />
+                        <GradientStop Color="#EBF0FB" Offset="0.55" />
+                        <GradientStop Color="#E3EBF9" Offset="1" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="PleromaCardStrokeBrush" Color="#E2D9C9" />
+                    <SolidColorBrush x:Key="PleromaTrayBrush" Color="#F0EBE2" />
+                    <SolidColorBrush x:Key="PleromaTrayStrokeBrush" Color="#E7DFD2" />
+                    <SolidColorBrush x:Key="PleromaControlBrush" Color="#FAF8F4" />
+                    <SolidColorBrush x:Key="PleromaBarTrackBrush" Color="#C8C3BA" />
+                    <SolidColorBrush x:Key="PleromaGoldBrush" Color="#BC8839" />
+                    <SolidColorBrush x:Key="PleromaExperimentalBrush" Color="#8E572E" />
                     <SolidColorBrush x:Key="PleromaSegmentTrackBrush" Color="#0E000000" />
                     <SolidColorBrush x:Key="PleromaSegmentStrokeBrush" Color="#14000000" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
-                    <SolidColorBrush x:Key="PleromaTrayBrush" Color="#3D000000" />
-                    <SolidColorBrush x:Key="PleromaTrayStrokeBrush" Color="#1CFFFFFF" />
-                    <SolidColorBrush x:Key="PleromaBarTrackBrush" Color="#40EBEBF5" />
+                    <SolidColorBrush x:Key="PleromaModeSelectedBrush" Color="#FF8E8CD8" />
+                    <SolidColorBrush x:Key="PleromaModeSelectedTextBrush" Color="#FF17152D" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FF17152D" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#FF17152D" />
+                    <LinearGradientBrush x:Key="PleromaCardBrush" StartPoint="0,0" EndPoint="0.25,1">
+                        <GradientStop Color="#2A2A2A" Offset="0" />
+                        <GradientStop Color="#242424" Offset="0.55" />
+                        <GradientStop Color="#2D2D2D" Offset="1" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="PleromaCardStrokeBrush" Color="#49443A" />
+                    <SolidColorBrush x:Key="PleromaTrayBrush" Color="#2C2A27" />
+                    <SolidColorBrush x:Key="PleromaTrayStrokeBrush" Color="#3E3A33" />
+                    <SolidColorBrush x:Key="PleromaControlBrush" Color="#252422" />
+                    <SolidColorBrush x:Key="PleromaBarTrackBrush" Color="#64615C" />
+                    <SolidColorBrush x:Key="PleromaGoldBrush" Color="#E9B85E" />
+                    <SolidColorBrush x:Key="PleromaExperimentalBrush" Color="#D6A17B" />
                     <SolidColorBrush x:Key="PleromaSegmentTrackBrush" Color="#14FFFFFF" />
                     <SolidColorBrush x:Key="PleromaSegmentStrokeBrush" Color="#1FFFFFFF" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="PleromaModeSelectedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="PleromaModeSelectedTextBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
+                    <SolidColorBrush x:Key="PleromaCardBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="PleromaCardStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="PleromaTrayBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="PleromaTrayStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="PleromaControlBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="PleromaBarTrackBrush" Color="{ThemeResource SystemColorGrayTextColor}" />
+                    <SolidColorBrush x:Key="PleromaGoldBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="PleromaExperimentalBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="PleromaSegmentTrackBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="PleromaSegmentStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
@@ -67,6 +109,68 @@
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
                 <Setter Property="TextWrapping" Value="Wrap" />
                 <Setter Property="Margin" Value="0,2,0,0" />
+            </Style>
+
+            <!-- 推理模式切换胶囊（模型页、使用引导）：应用强调色标记选中状态。 -->
+            <Style x:Key="SegmentTrackStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource PleromaSegmentTrackBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource PleromaSegmentStrokeBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="16" />
+                <Setter Property="Padding" Value="3" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+            <Style x:Key="SegmentRadioButtonStyle" TargetType="RadioButton">
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="Padding" Value="12,4" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="FocusVisualMargin" Value="-2" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="RadioButton">
+                            <Grid x:Name="Root" CornerRadius="13" Background="Transparent"
+                                  BorderBrush="Transparent" BorderThickness="1">
+                                <ContentPresenter x:Name="Presenter"
+                                                  Content="{TemplateBinding Content}"
+                                                  Padding="{TemplateBinding Padding}"
+                                                  Foreground="{TemplateBinding Foreground}"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="Presenter.Opacity" Value="0.92" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="Presenter.Opacity" Value="0.76" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="Root.Opacity" Value="0.5" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                    <VisualStateGroup x:Name="CheckStates">
+                                        <VisualState x:Name="Checked">
+                                            <VisualState.Setters>
+                                                <Setter Target="Root.Background" Value="{ThemeResource PleromaModeSelectedBrush}" />
+                                                <Setter Target="Presenter.FontWeight" Value="SemiBold" />
+                                                <Setter Target="Presenter.Foreground" Value="{ThemeResource PleromaModeSelectedTextBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Unchecked" />
+                                        <VisualState x:Name="Indeterminate" />
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
             </Style>
         </ResourceDictionary>
     </Application.Resources>

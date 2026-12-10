@@ -77,7 +77,14 @@ Page custom ModelsPage ModelsPageLeave
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
 ; 安装程序是提权的。经 explorer.exe 启动，程序拿到的是当前用户的普通令牌。
+Var ExistingInstall
 Function LaunchSettings
+  ${If} $ExistingInstall == 0
+    ExecWait '"$PLUGINSDIR\SuzuSetup.exe" run-as-user "$INSTDIR\settings\SuzuSettings.exe" --page guide' $0
+    ${If} $0 == 0
+      Return
+    ${EndIf}
+  ${EndIf}
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\settings\SuzuSettings.exe"'
 FunctionEnd
 
@@ -259,6 +266,12 @@ Function .onInit
     Abort
   ${EndIf}
   SetRegView 64
+  StrCpy $ExistingInstall 0
+  ReadRegStr $0 HKLM "${UNINST_KEY}" "InstallLocation"
+  ${If} ${FileExists} "$INSTDIR\SuzuServer.exe"
+  ${OrIf} ${FileExists} "$0\SuzuServer.exe"
+    StrCpy $ExistingInstall 1
+  ${EndIf}
   ; 用户目录里已有的模型不再列出（升级时通常都有，直接跳过模型页）
   StrCpy $HaveModel 0
   StrCpy $HaveGrammar 0

@@ -111,6 +111,10 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
         }
     }
 
+    /// <summary>按标签取页面的视图模型（使用引导借用“模型”页的）。</summary>
+    public PageViewModelBase? PageFor(string tag) =>
+        _sections.TryGetValue(tag, out NavSection? section) ? section.Page : null;
+
     public void Show(FeedbackSeverity severity, string title, string message)
     {
         FeedbackSeverity = severity;

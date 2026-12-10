@@ -25,7 +25,7 @@ public sealed partial class LibraryRowViewModel : ObservableObject
 
     public PleromaModel Model { get; }
 
-    public string Title => Model.Title;
+    public string Title => Model.DisplayTitle;
 
     public string StateText => Model.Available ? "已下载"
         : PartialProgress > 0 ? $"已下载 {(int)Math.Floor(PartialProgress * 100)}%，可以继续下载" : "未下载";
@@ -69,6 +69,26 @@ public sealed partial class LibraryRowViewModel : ObservableObject
 // 和 Mac 不同的一处（用户 2026-12-10 定）：切到 Syzygy 不要求先有两个已下载的模型。模式照常切换，
 // 下拉框列出模型库里的全部模型，没下载的旁边有下载图标，选中时提示下载。两个都下载好之前是“草稿”：
 // 选择只记在设置页里，输入法继续用原来的模型；两个都齐了才写入并启用组合。
+/// <summary>组合预设下拉框的一项。缺模型的预设带下载图标，选中后下载再启用（同模型下拉框）。</summary>
+public sealed class PresetChoice
+{
+    public PresetChoice(string name, PleromaPreset? preset, bool needsDownload)
+    {
+        Name = name;
+        Preset = preset;
+        NeedsDownload = needsDownload;
+    }
+
+    public string Name { get; }
+
+    /// <summary>为空时是“自定义”：当前组合不是任何预设。</summary>
+    public PleromaPreset? Preset { get; }
+
+    public bool NeedsDownload { get; }
+
+    public override string ToString() => Name;
+}
+
 public sealed partial class ModelsViewModel
 {
     public const int SingleMode = 0;
@@ -87,6 +107,10 @@ public sealed partial class ModelsViewModel
     private bool _draft;
     private string _draftA = "";
     private string _draftB = "";
+    private double? _draftWeight;
+
+    /// <summary>选中了缺模型的预设、正在下载：下拉框先停在它上面，下完启用。</summary>
+    private PleromaPreset? _pendingPreset;
 
     /// <summary>在组合的下拉框里选了没下载的模型。页面弹出下载提示（ContentDialog）。</summary>
     public event Action<PleromaModel>? DownloadPrompt;
@@ -114,9 +138,13 @@ public sealed partial class ModelsViewModel
     [ObservableProperty]
     private int _indexB = -1;
 
-    /// <summary>预设名，最后一项是“自定义”。</summary>
+    /// <summary>名录里的全部预设（缺模型的带下载图标），最后一项是“自定义”。</summary>
     [ObservableProperty]
-    private ObservableCollection<string> _presetNames = new() { "自定义" };
+    private ObservableCollection<PresetChoice> _presetChoices = new() { new PresetChoice("自定义", null, false) };
+
+    /// <summary>当前组合是缺模型的预设（还没选过组合时默认的“综合增强”通常如此）：卡片上显示“下载并使用”。</summary>
+    [ObservableProperty]
+    private bool _currentPresetNeedsDownload;
 
     [ObservableProperty]
     private int _presetIndex;
@@ -146,9 +174,9 @@ public sealed partial class ModelsViewModel
 
     public string WeightBText => $"{100 - Math.Round(WeightPercent)}% · B";
 
-    public string TitleA => IndexA >= 0 && IndexA < ModelChoices.Count ? ModelChoices[IndexA].Title : "";
+    public string TitleA => IndexA >= 0 && IndexA < ModelChoices.Count ? ModelChoices[IndexA].ShortTitle : "";
 
-    public string TitleB => IndexB >= 0 && IndexB < ModelChoices.Count ? ModelChoices[IndexB].Title : "";
+    public string TitleB => IndexB >= 0 && IndexB < ModelChoices.Count ? ModelChoices[IndexB].ShortTitle : "";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasPleromaStatus))]
@@ -216,12 +244,16 @@ public sealed partial class ModelsViewModel
     private List<PleromaModel> AvailableModels =>
         _library?.Models.Where(m => m.Available).ToList() ?? new List<PleromaModel>();
 
-    private List<PleromaPreset> AvailablePresets
+    /// <summary>下拉框列出的预设：两个模型都在名录里，没下载的能下载。</summary>
+    private List<PleromaPreset> ListedPresets => _library?.Presets.Where(CanUsePreset).ToList() ?? new List<PleromaPreset>();
+
+    /// <summary>默认预设“综合增强”（名录 id general），没有时用第一个。</summary>
+    private PleromaPreset? DefaultPreset
     {
         get
         {
-            var ids = new HashSet<string>(AvailableModels.Select(m => m.Id), StringComparer.Ordinal);
-            return _library?.Presets.Where(p => ids.Contains(p.A) && ids.Contains(p.B)).ToList() ?? new List<PleromaPreset>();
+            List<PleromaPreset> presets = ListedPresets;
+            return presets.FirstOrDefault(p => p.Id == "general") ?? presets.FirstOrDefault();
         }
     }
 
@@ -270,12 +302,17 @@ public sealed partial class ModelsViewModel
         try
         {
             // 下载状态变了也要换新列表（下拉框里的下载图标跟着变）
-            if (!ModelChoices.Select(m => (m.Id, m.Available)).SequenceEqual(all.Select(m => (m.Id, m.Available))))
+            if (!ModelChoices.Select(m => (m.Id, m.Available, m.DisplayTitle)).SequenceEqual(all.Select(m => (m.Id, m.Available, m.DisplayTitle))))
             {
                 ModelChoices = new ObservableCollection<PleromaModel>(all);
             }
-            var names = AvailablePresets.Select(p => p.Name).Append("自定义").ToList();
-            if (!PresetNames.SequenceEqual(names)) PresetNames = new ObservableCollection<string>(names);
+            var choices = ListedPresets.Select(p => new PresetChoice(p.Name, p, MissingModels(p).Count > 0))
+                .Append(new PresetChoice("自定义", null, false)).ToList();
+            if (!PresetChoices.Select(c => (c.Name, c.Preset?.Id, c.NeedsDownload))
+                    .SequenceEqual(choices.Select(c => (c.Name, c.Preset?.Id, c.NeedsDownload))))
+            {
+                PresetChoices = new ObservableCollection<PresetChoice>(choices);
+            }
         }
         finally
         {
@@ -359,14 +396,21 @@ public sealed partial class ModelsViewModel
         return -1;
     }
 
-    /// <summary>当前组合正好是某个预设时返回它的下标，否则返回“自定义”。</summary>
+    /// <summary>
+    /// 当前组合正好是某个预设时返回它的下标，否则返回“自定义”。正在为某个预设下载时停在它上面；
+    /// 还没选过组合时是默认的“综合增强”（同 Mac）。
+    /// </summary>
     private int CurrentPresetIndex()
     {
-        List<PleromaPreset> presets = AvailablePresets;
+        List<PleromaPreset> presets = ListedPresets;
+        int i = -1;
+        if (_pendingPreset is { } pending) i = presets.FindIndex(p => p.Id == pending.Id && p.A == pending.A && p.B == pending.B);
         string a = _draft ? _draftA : _selection?.IdA ?? "";
         string b = _draft ? _draftB : _selection?.IdB ?? "";
+        if (i < 0 && a.Length == 0 && b.Length == 0 && DefaultPreset is { } fallback) i = presets.IndexOf(fallback);
         double w = WeightPercent / 100.0;
-        int i = presets.FindIndex(p => p.A == a && p.B == b && Math.Abs(p.WeightA - w) < 0.005);
+        if (i < 0) i = presets.FindIndex(p => p.A == a && p.B == b && Math.Abs(p.WeightA - w) < 0.005);
+        CurrentPresetNeedsDownload = i >= 0 && _pendingPreset == null && MissingModels(presets[i]).Count > 0;
         return i >= 0 ? i : presets.Count;
     }
 
@@ -486,6 +530,26 @@ public sealed partial class ModelsViewModel
         // 已下载的排在前面
         List<string> ordered = all.Where(m => m.Available).Concat(all.Where(m => !m.Available)).Select(m => m.Id).ToList();
         string a = _selection?.IdA ?? "", b = _selection?.IdB ?? "";
+        // 第一次用：默认“综合增强”（同 Mac）。两个模型都在就直接启用，否则进草稿，卡片上显示“下载并使用”
+        _draftWeight = null;
+        if (a.Length == 0 && b.Length == 0 && DefaultPreset is { } preset)
+        {
+            a = preset.A;
+            b = preset.B;
+            _draftWeight = preset.WeightA;
+            if (IsAvailable(a) && IsAvailable(b))
+            {
+                _draft = false;
+                if (await WriteAsync(new Dictionary<string, object>
+                    {
+                        ["enabled"] = true, ["mode"] = "fused", ["id_a"] = a, ["id_b"] = b, ["weight_a"] = preset.WeightA,
+                    }))
+                {
+                    await RefreshPleromaAsync(full: true);
+                }
+                return;
+            }
+        }
         if (FindModel(a) == null) a = ordered.FirstOrDefault(id => id != b) ?? "";
         if (FindModel(b) == null || b == a) b = ordered.FirstOrDefault(id => id != a) ?? "";
 
@@ -503,6 +567,12 @@ public sealed partial class ModelsViewModel
         _draft = true;
         _draftA = a;
         _draftB = b;
+        if (_draftWeight is { } dw)
+        {
+            _suppress = true;
+            try { WeightPercent = Math.Round(dw * 100); }
+            finally { _suppress = false; }
+        }
         if (_selection != null) ApplySelection(_selection, full: false);
     }
 
@@ -513,7 +583,7 @@ public sealed partial class ModelsViewModel
         if (!IsAvailable(_draftA) || !IsAvailable(_draftB)) return;
         _draft = false;
         var changes = new Dictionary<string, object> { ["enabled"] = true, ["mode"] = "fused", ["id_a"] = _draftA, ["id_b"] = _draftB };
-        if (string.IsNullOrEmpty(_selection?.IdA) && string.IsNullOrEmpty(_selection?.IdB)) changes["weight_a"] = 0.5;
+        if (string.IsNullOrEmpty(_selection?.IdA) && string.IsNullOrEmpty(_selection?.IdB)) changes["weight_a"] = _draftWeight ?? 0.5;
         if (await WriteAsync(changes))
         {
             Feedback.Show(FeedbackSeverity.Success, "已启用组合推理", "下一次按键生效，不用重新部署。");
@@ -636,10 +706,16 @@ public sealed partial class ModelsViewModel
     partial void OnPresetIndexChanged(int value)
     {
         if (_suppress) return;
-        List<PleromaPreset> presets = AvailablePresets;
+        List<PleromaPreset> presets = ListedPresets;
         if (value < 0 || value >= presets.Count) return;   // “自定义”只是显示，不写
         PleromaPreset p = presets[value];
-        _draft = false;   // 预设只列两个都已下载的组合
+        if (MissingModels(p).Count > 0)
+        {
+            // 缺模型：先下载，下完启用（同模型下拉框选了没下载的模型）
+            _ = UsePresetAsync(p);
+            return;
+        }
+        _draft = false;
         _suppress = true;
         try { WeightPercent = Math.Round(p.WeightA * 100); }
         finally { _suppress = false; }
@@ -647,6 +723,14 @@ public sealed partial class ModelsViewModel
         {
             ["enabled"] = true, ["mode"] = "fused", ["id_a"] = p.A, ["id_b"] = p.B, ["weight_a"] = p.WeightA,
         }));
+    }
+
+    /// <summary>卡片上的“下载并使用”：下载当前（默认）预设缺的模型并启用。</summary>
+    [RelayCommand]
+    private Task DownloadCurrentPreset()
+    {
+        List<PleromaPreset> presets = ListedPresets;
+        return PresetIndex >= 0 && PresetIndex < presets.Count ? UsePresetAsync(presets[PresetIndex]) : Task.CompletedTask;
     }
 
     partial void OnWeightPercentChanged(double value)
@@ -677,8 +761,8 @@ public sealed partial class ModelsViewModel
     /// <summary>下载提示对话框里的说明。</summary>
     public static string DownloadPromptText(PleromaModel m) =>
         m.CanDownload
-            ? $"{m.Title}{(m.SizeText.Length > 0 ? $"（{m.SizeText}）" : "")}还没下载。下载后即可参与组合。"
-            : $"{m.Title} 还没下载。{DownloadUnpublishedText}";
+            ? $"{m.DisplayTitle}{(m.SizeText.Length > 0 ? $"（{m.SizeText}）" : "")}还没下载。下载后即可参与组合。"
+            : $"{m.DisplayTitle} 还没下载。{DownloadUnpublishedText}";
 
     /// <summary>
     /// 下载模型库里的模型（见 PleromaDownloads.InstallAsync）。“模型”页已下载的同一文件由核心直接引用，
@@ -717,18 +801,18 @@ public sealed partial class ModelsViewModel
                     var progress = new Progress<double>(p => LibraryDownloadProgress = p);
                     await PleromaDownloads.InstallAsync(_downloader, m, dir, progress, cts.Token);
                 }
-                ShowManagerMessage($"已下载 {m.Title}。", error: false);
-                Feedback.Show(FeedbackSeverity.Success, $"已下载 {m.Title}", "");
+                ShowManagerMessage($"已下载 {m.DisplayTitle}。", error: false);
+                Feedback.Show(FeedbackSeverity.Success, $"已下载 {m.DisplayTitle}", "");
             }
             catch (OperationCanceledException) when (cts.IsCancellationRequested)
             {
-                ShowManagerMessage($"已停止下载 {m.Title}。已下载的部分保留 {ModelDownloadService.PartialKeepDays} 天，点“继续下载”接着下。",
+                ShowManagerMessage($"已停止下载 {m.DisplayTitle}。已下载的部分保留 {ModelDownloadService.PartialKeepDays} 天，点“继续下载”接着下。",
                     error: false);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or HttpRequestException)
             {
-                ShowManagerMessage($"{m.Title} 下载失败：{ex.Message}", error: true);
-                Feedback.Show(FeedbackSeverity.Error, $"{m.Title} 下载失败", ex.Message);
+                ShowManagerMessage($"{m.DisplayTitle} 下载失败：{ex.Message}", error: true);
+                Feedback.Show(FeedbackSeverity.Error, $"{m.DisplayTitle} 下载失败", ex.Message);
             }
             finally
             {
@@ -746,8 +830,8 @@ public sealed partial class ModelsViewModel
             if (_pleroma == null) return;
             ManagerMessage = "";
             var (ok, error) = await _pleroma.RemoveAsync(m.Id);
-            if (ok) ShowManagerMessage($"已删除 {m.Title}。", error: false);
-            else ShowManagerMessage($"没能删除 {m.Title}：{error ?? "未知错误"}", error: true);
+            if (ok) ShowManagerMessage($"已删除 {m.DisplayTitle}。", error: false);
+            else ShowManagerMessage($"没能删除 {m.DisplayTitle}：{error ?? "未知错误"}", error: true);
             await RefreshPleromaAsync(full: true);
         });
 
@@ -789,4 +873,64 @@ public sealed partial class ModelsViewModel
             Feedback.Show(FeedbackSeverity.Warning, "没能打开模型库文件夹", dir);
         }
     }
+
+    // ---- 使用引导（SetupGuideDialog）：同 Mac 的 SetupPresetRow，列出全部预设，缺模型的下载后启用
+
+    /// <summary>名录里的全部预设，包括还要下载模型的。</summary>
+    internal IReadOnlyList<PleromaPreset> AllPresets => _library?.Presets ?? new List<PleromaPreset>();
+
+    /// <summary>预设里还没下载的模型。</summary>
+    internal List<PleromaModel> MissingModels(PleromaPreset p) =>
+        new[] { p.A, p.B }.Distinct(StringComparer.Ordinal)
+            .Select(FindModel).OfType<PleromaModel>().Where(m => !m.Available).ToList();
+
+    /// <summary>预设的两个模型都在名录里，没下载的也都能下载。</summary>
+    internal bool CanUsePreset(PleromaPreset p) =>
+        FindModel(p.A) != null && FindModel(p.B) != null && MissingModels(p).All(m => m.CanDownload);
+
+    /// <summary>当前启用的正是这个预设（模型和权重都一致）。</summary>
+    internal bool IsCurrentPreset(PleromaPreset p) =>
+        IsSyzygyActive && _selection!.IdA == p.A && _selection.IdB == p.B && Math.Abs(_selection.WeightA - p.WeightA) < 0.005;
+
+    /// <summary>组合推理已启用（不是还在等下载的草稿）。</summary>
+    internal bool IsSyzygyActive => !_draft && _selection is { Enabled: true, Mode: "fused" };
+
+    /// <summary>输入法有模型可用：组合、模型库里的单个模型，或“模型”页下载的模型。</summary>
+    internal bool HasActiveModel =>
+        IsSyzygyActive || (LibraryInCharge && _selection!.Mode == "single") ||
+        (!LibraryInCharge && Items.Any(c => c.Item.Active && c.Item.Installed));
+
+    /// <summary>预设说明里的短名（同卡片上的名字）。</summary>
+    internal string ShortModelName(string id) => FindModel(id)?.ShortTitle ?? id;
+
+    /// <summary>下载预设缺的模型（一个接一个），都下好后启用这个组合。下载失败或停止时不启用，原因写在 ManagerMessage。</summary>
+    internal Task UsePresetAsync(PleromaPreset p) =>
+        GuardedAsync(async () =>
+        {
+            if (IsLibraryDownloading) return;
+            ManagerMessage = "";
+            _pendingPreset = p;
+            try
+            {
+                foreach (PleromaModel m in MissingModels(p))
+                {
+                    await DownloadLibraryModelAsync(m);
+                    if (!IsAvailable(m.Id)) return;   // 失败或停止：原因已写在 ManagerMessage，下拉框退回当前组合
+                }
+            }
+            finally
+            {
+                _pendingPreset = null;
+                if (_selection != null) ApplySelection(_selection, full: false);
+            }
+            _draft = false;
+            if (await WriteAsync(new Dictionary<string, object>
+                {
+                    ["enabled"] = true, ["mode"] = "fused", ["id_a"] = p.A, ["id_b"] = p.B, ["weight_a"] = p.WeightA,
+                }))
+            {
+                await RefreshPleromaAsync(full: true);
+                ShowManagerMessage($"已启用“{p.Name}”，下一次按键生效。", error: false);
+            }
+        });
 }

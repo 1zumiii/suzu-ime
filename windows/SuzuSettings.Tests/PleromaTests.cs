@@ -211,8 +211,9 @@ public class ModelsPleromaTests
     }
 
     [Fact]
-    public async Task Switching_to_syzygy_picks_two_models_half_and_half_and_takes_over_inference()
+    public async Task Switching_to_syzygy_uses_the_first_preset_without_general_and_takes_over_inference()
     {
+        // 名录里没有“综合增强”时用第一个预设（同 Mac）
         ModelsViewModel vm = await Activated();
 
         vm.ModeIndex = ModelsViewModel.SyzygyMode;
@@ -220,12 +221,12 @@ public class ModelsPleromaTests
         Assert.True(_pleroma.Enabled);
         Assert.Equal("fused", _pleroma.Mode);
         Assert.Equal(("v2pg", "tech"), (_pleroma.IdA, _pleroma.IdB));
-        Assert.Equal(0.5, _pleroma.WeightA);
+        Assert.Equal(0.4, _pleroma.WeightA, 3);
         Assert.True(vm.IsSyzygy);
         Assert.Equal((0, 1), (vm.IndexA, vm.IndexB));
         Assert.False(vm.Items[0].IsActive);
         Assert.True(vm.Items[0].ShowUseButton);
-        Assert.Equal("自定义", vm.PresetNames[vm.PresetIndex]);
+        Assert.Equal("技术", vm.PresetChoices[vm.PresetIndex].Name);
     }
 
     [Fact]
@@ -443,6 +444,57 @@ public class ModelsPleromaTests
 
         vm.AiEnabled = true;
         Assert.Contains("ai.set_enabled:True", _service.Calls);
+    }
+
+    private void AddGeneralPreset(bool sophiaAvailable)
+    {
+        _pleroma.Library!.Models.Add(new()
+        {
+            Id = "sophia", Title = "Suzu-Pleroma-Sophia", Available = sophiaAvailable,
+            Repo = "IzumiThe3rd/Suzu-Pleroma", Revision = new string('a', 40),
+        });
+        _pleroma.Library.Presets.Add(new() { Id = "general", DisplayName = "综合增强", A = "v2pg", B = "sophia", WeightA = 0.2 });
+    }
+
+    [Fact]
+    public async Task Presets_needing_download_are_listed_with_a_mark()
+    {
+        AddGeneralPreset(sophiaAvailable: false);
+        ModelsViewModel vm = await Activated();
+
+        Assert.Equal(new[] { "技术", "综合增强", "自定义" }, vm.PresetChoices.Select(c => c.Name));
+        Assert.Equal(new[] { false, true, false }, vm.PresetChoices.Select(c => c.NeedsDownload));
+    }
+
+    [Fact]
+    public async Task First_syzygy_uses_general_preset_when_downloaded()
+    {
+        AddGeneralPreset(sophiaAvailable: true);
+        ModelsViewModel vm = await Activated();
+
+        vm.ModeIndex = ModelsViewModel.SyzygyMode;
+        await Task.Delay(50);
+
+        Assert.True(_pleroma.Enabled);
+        Assert.Equal(("v2pg", "sophia", 0.2), (_pleroma.IdA, _pleroma.IdB, _pleroma.WeightA));
+        Assert.Equal("综合增强", vm.PresetChoices[vm.PresetIndex].Name);
+        Assert.False(vm.CurrentPresetNeedsDownload);
+    }
+
+    [Fact]
+    public async Task First_syzygy_offers_to_download_general_preset()
+    {
+        AddGeneralPreset(sophiaAvailable: false);
+        ModelsViewModel vm = await Activated();
+
+        vm.ModeIndex = ModelsViewModel.SyzygyMode;
+        await Task.Delay(50);
+
+        Assert.False(_pleroma.Enabled);   // 草稿：还没启用
+        Assert.True(vm.IsSyzygy);
+        Assert.Equal("综合增强", vm.PresetChoices[vm.PresetIndex].Name);
+        Assert.True(vm.CurrentPresetNeedsDownload);
+        Assert.Equal(20, vm.WeightPercent);
     }
 
     private async Task<ModelsViewModel> Activated()

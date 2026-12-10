@@ -42,7 +42,8 @@
             IsSettingsVisible="False"
             PaneDisplayMode="Left"
             OpenPaneLength="220"
-            SelectionChanged="OnNavSelectionChanged">
+            SelectionChanged="OnNavSelectionChanged"
+            ItemInvoked="OnNavItemInvoked">
             <NavigationView.MenuItems>
                 <NavigationViewItemHeader Content="输入体验" />
                 <NavigationViewItem x:Name="NavAppearance" Content="外观" Tag="appearance">
@@ -98,10 +99,15 @@
                     </NavigationViewItem.InfoBadge>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
+            <NavigationView.FooterMenuItems>
+                <NavigationViewItem x:Name="NavGuide" Content="使用引导" SelectsOnInvoked="False">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE897;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.FooterMenuItems>
 
             <Grid>
-            <!-- 模型页选了联合推理时，整块内容区背后的几何圆弧纹理（同 Mac PleromaMacBackdrop），见 UpdatePleromaBackdrop -->
-            <ui:PleromaBackdrop x:Name="PleromaBackdropLayer" Visibility="Collapsed" />
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <!-- 左对齐、固定最大宽度，与 Windows 11 设置一致。之前居中的 StackPanel
                      会被某些页面里偏宽的子元素撑偏，整列内容向右溢出窗口。 -->

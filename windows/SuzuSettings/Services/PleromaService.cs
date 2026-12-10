@@ -31,6 +31,40 @@ public sealed class PleromaModel
     /// <summary>false：引用的是“模型”页下载的同一文件，删除要去“模型”页。</summary>
     public bool Owned { get; init; } = true;
 
+    /// <summary>
+    /// 下拉列表、模型管理里的名字：短名加说明，如“Sophia（通用模型）”“PG200（6 层通用模型）”，新旧模型一样（同 Mac pickerTitle）。
+    /// 名录的 note 在括号前写模型名称或用途，括号内的使用场景不放进来。
+    /// </summary>
+    public string DisplayTitle
+    {
+        get
+        {
+            string code = ShortTitle;
+            int detail = Note.AsSpan().IndexOfAny('（', '(');
+            string label = (detail < 0 ? Note : Note[..detail]).Trim();
+            if (code == Title || label.Length == 0) return code;
+            return $"{code}（{label}）";
+        }
+    }
+
+    /// <summary>
+    /// 卡片上、选中后的名字：去掉“Suzu-Pleroma-”“Suzu-UER6-”这类前缀，不带括号说明（同 Mac shortTitle）。
+    /// </summary>
+    public string ShortTitle
+    {
+        get
+        {
+            const string prefix = "Suzu-Pleroma-";
+            if (Title.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && Title.Length > prefix.Length)
+                return Title[prefix.Length..];
+            int dash = Title.LastIndexOf('-');
+            if (Title.StartsWith("Suzu-UER", StringComparison.OrdinalIgnoreCase) && dash >= 0 && dash < Title.Length - 1)
+                return Title[(dash + 1)..];
+            int cut = Title.AsSpan().IndexOfAny('（', '(');
+            return (cut < 0 ? Title : Title[..cut]).Trim();
+        }
+    }
+
     public bool IsGeneralist => Role != "expert";
 
     /// <summary>清单里写了下载来源。</summary>
