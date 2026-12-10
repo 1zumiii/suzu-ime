@@ -689,14 +689,16 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* context,
     }
     const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, false);
     // 光标换词候选显示着：数字键选词；别的键让候选消失，键本身照常处理。
-    if (swap_state_ == SwapState::kShown && !KeyFlow::IsModifierKey(ks.vk)) {
+    // 还在查（候选没出来）时按了键，也作废这次请求，免得打字中途冒出换词候选。
+    if (swap_state_ != SwapState::kIdle && !KeyFlow::IsModifierKey(ks.vk)) {
       const int d = SwapDigitIndex(ks);
-      if (d >= 0 && static_cast<size_t>(d) < swap_options_.size()) {
+      if (swap_state_ == SwapState::kShown && d >= 0 && static_cast<size_t>(d) < swap_options_.size()) {
         *eaten = TRUE;
         return S_OK;
       }
       CancelSwap();
     }
+    NoteTypingKey(ks.vk);
     // Caps Lock：和 Shift 松开一样，在先到的回调里发给 Rime（见 KeyFlow::OnCapsDown）。
     if (ks.vk == VK_CAPITAL) {
       *eaten = HandleCapsDown(context, ks, lparam) ? TRUE : FALSE;
@@ -739,9 +741,9 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* context,
       return S_OK;
     }
     const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, false);
-    if (swap_state_ == SwapState::kShown && !KeyFlow::IsModifierKey(ks.vk)) {
+    if (swap_state_ != SwapState::kIdle && !KeyFlow::IsModifierKey(ks.vk)) {
       const int d = SwapDigitIndex(ks);
-      if (d >= 0 && static_cast<size_t>(d) < swap_options_.size()) {
+      if (swap_state_ == SwapState::kShown && d >= 0 && static_cast<size_t>(d) < swap_options_.size()) {
         // 测试阶段已声明吞掉这个键，这里无论替换成败都吞掉，不让数字漏进文档。
         ChooseSwapOffer(context, static_cast<size_t>(d));
         *eaten = TRUE;
@@ -749,6 +751,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* context,
       }
       CancelSwap();
     }
+    NoteTypingKey(ks.vk);
     if (ks.vk == VK_CAPITAL) {
       *eaten = HandleCapsDown(context, ks, lparam) ? TRUE : FALSE;
       return S_OK;
@@ -1383,6 +1386,7 @@ constexpr ULONGLONG kSwapDebounceMs = 80;    // 光标停下这么久才去查�
 constexpr ULONGLONG kSwapDeadlineMs = 2500;  // 后台请求最多等这么久
 constexpr LONG kSwapReadBefore = 40;         // 光标前后各读多少个 UTF-16 单元
 constexpr LONG kSwapReadAfter = 24;
+constexpr ULONGLONG kSwapQuietAfterTypingMs = 400;  // 打字后这么久内的光标移动不触发换词
 
 thread_local TextService* t_swap_owner = nullptr;
 
@@ -1488,6 +1492,12 @@ STDMETHODIMP TextService::OnEndEdit(ITfContext* context,
       if (swap_state_ != SwapState::kIdle) CancelSwap();
       return S_OK;
     }
+    // 打字带来的光标移动不算“用户把光标移过去”。Chromium 系宿主把改字和移光标分成两次编辑
+    // 通知，后一次只有选区变化；不挡的话，每上屏一个词都会给后面的字弹出换词候选。
+    if (GetTickCount64() - last_typing_ms_ < kSwapQuietAfterTypingMs) {
+      if (swap_state_ != SwapState::kIdle) CancelSwap();
+      return S_OK;
+    }
     if (!host_caps_.can_connect_desktop_pipe || focus_secure_ || IsKeyboardDisabled(context)) {
       return S_OK;
     }
@@ -1499,6 +1509,11 @@ STDMETHODIMP TextService::OnEndEdit(ITfContext* context,
 }
 
 void TextService::BeginSwap(ITfContext* context, TfEditCookie ec) {
+  // 组字中（包括在句子中间打字）不换词：光标换词只给“没在打字、光标停在已有文字上”的情形
+  if (IsComposingForSwap()) {
+    CancelSwap();
+    return;
+  }
   std::wstring before, after;
   if (!ReadCaretWindow(ec, context, before, after)) {
     CancelSwap();
@@ -1526,6 +1541,22 @@ void TextService::BeginSwap(ITfContext* context, TfEditCookie ec) {
   swap_state_ = SwapState::kDebounce;
   swap_due_ms_ = GetTickCount64() + kSwapDebounceMs;
   StartSwapTimer();
+}
+
+bool TextService::IsComposingForSwap() const noexcept {
+  return composition_ != nullptr || key_flow_.composing();
+}
+
+void TextService::NoteTypingKey(UINT vk) noexcept {
+  if (KeyFlow::IsModifierKey(vk)) return;
+  switch (vk) {
+    // 移动光标的键：用户正是靠它们把光标挪到要换的字上
+    case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN:
+    case VK_HOME: case VK_END: case VK_PRIOR: case VK_NEXT:
+      return;
+    default:
+      last_typing_ms_ = GetTickCount64();
+  }
 }
 
 void TextService::CancelSwap() noexcept {
@@ -1567,6 +1598,10 @@ void TextService::OnSwapTimer() {
   try {
     const ULONGLONG now = GetTickCount64();
     if (swap_state_ == SwapState::kDebounce) {
+      if (IsComposingForSwap()) {
+        CancelSwap();
+        return;
+      }
       if (now < swap_due_ms_) return;
       if (!swap_job_ || !StartSwapJob(swap_job_)) {
         CancelSwap();
@@ -1577,6 +1612,10 @@ void TextService::OnSwapTimer() {
       return;
     }
     if (swap_state_ == SwapState::kRunning) {
+      if (IsComposingForSwap()) {  // 查的时候开始打字了：结果作废
+        CancelSwap();
+        return;
+      }
       if (swap_job_ && swap_job_->done.load()) {
         std::vector<SwapOption> options;
         if (swap_job_->ok) options = ParseSwapLines(swap_job_->lines);
@@ -1607,7 +1646,7 @@ void TextService::OnSwapTimer() {
 
 void TextService::ShowSwapOffer() {
   ITfContext* context = swap_context_;
-  if (context == nullptr || swap_options_.empty()) {
+  if (context == nullptr || swap_options_.empty() || IsComposingForSwap()) {
     CancelSwap();
     return;
   }
@@ -1998,6 +2037,8 @@ void TextService::ApplySnapshot(ITfContext* context,
 
 void TextService::UpdateCandidateWindow(const protocol::SnapshotResponse& snap,
                                         RECT anchor_rect) {
+  // 打字的候选窗与光标换词共用一个窗口：开始打字就作废换词，不让它盖掉打字的候选。
+  if (swap_state_ != SwapState::kIdle) CancelSwap();
   if (!host_caps_.can_show_floating_window || focus_secure_ ||
       (snap.candidates.empty() && snap.preedit.empty())) {
     candidate_window_.Hide();

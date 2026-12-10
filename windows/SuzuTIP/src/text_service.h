@@ -141,6 +141,10 @@ class TextService final : public ITfTextInputProcessorEx,
   void BeginSwap(ITfContext* context, TfEditCookie ec);
   // 作废进行中的请求，收起已显示的候选。可重复调用。
   void CancelSwap() noexcept;
+  // 正在组字（宿主里有组字区，或 Rime 有输入）时不做光标换词
+  bool IsComposingForSwap() const noexcept;
+  // 记下打字类按键的时间：之后片刻内的光标移动是打字带来的，不触发换词
+  void NoteTypingKey(UINT vk) noexcept;
   void StartSwapTimer() noexcept;
   void StopSwapTimer() noexcept;
   // 后台结果回来后：核对光标没动，再显示候选窗。
@@ -208,6 +212,7 @@ class TextService final : public ITfTextInputProcessorEx,
   std::wstring swap_after_;
   std::vector<char32_t> swap_scalars_;  // before + after 的码位，请求文字
   size_t swap_cursor_cp_ = 0;           // 光标在 swap_scalars_ 中的位置
+  ULONGLONG last_typing_ms_ = 0;        // 最近一次打字类按键（不含移动光标的键），见 NoteTypingKey
   std::vector<SwapOption> swap_options_;
 };
 
