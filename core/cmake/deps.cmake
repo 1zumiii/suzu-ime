@@ -55,3 +55,29 @@ elseif(APPLE)
   set(GGML_CPU_ARM_ARCH "armv8.4-a+dotprod+fp16" CACHE STRING "" FORCE)
 endif()
 add_subdirectory(${SUZU_LLAMA_DIR} llama EXCLUDE_FROM_ALL)
+
+# Suzu 自研差分注意力模型（Pleroma 系列）需要改过的 gpt2 计算图：编译时用 third_party/llama.cpp/gpt2.cpp
+# 替换 llama.cpp 的 src/models/gpt2.cpp，不改动依赖目录。标准 GPT-2 模型（PG200、PG100）的结果不变。
+# 替换文件基于 b11632；上游原文件不是 b11632 的版本时报错，避免升级 llama.cpp 后悄悄失配。
+# 第二个哈希是旧做法（直接在依赖目录里打补丁）留下的文件，同样替换
+set(_suzu_gpt2_upstream "${SUZU_LLAMA_DIR}/src/models/gpt2.cpp")
+set(_suzu_gpt2_suzu "${CMAKE_CURRENT_LIST_DIR}/../third_party/llama.cpp/gpt2.cpp")
+file(READ "${_suzu_gpt2_upstream}" _suzu_gpt2_text)
+string(REPLACE "\r\n" "\n" _suzu_gpt2_text "${_suzu_gpt2_text}")
+string(SHA256 _suzu_gpt2_hash "${_suzu_gpt2_text}")
+if(NOT _suzu_gpt2_hash STREQUAL "83bbefa0475a43a5c5d248e87f7bbc704c0c272188927eb5fdc9766b83ffc08f" AND
+   NOT _suzu_gpt2_hash STREQUAL "a72349d486ad5e983c9314a7cc605e29f635e5a80b8dd86165c174cd9075e03f")
+  message(FATAL_ERROR "llama.cpp 的 src/models/gpt2.cpp 不是 b11632 的版本（sha256 ${_suzu_gpt2_hash}），"
+                      "请换回 b11632，或同步更新 core/third_party/llama.cpp/gpt2.cpp 与这里的哈希")
+endif()
+get_target_property(_suzu_llama_srcs llama SOURCES)
+set(_suzu_gpt2_found ${_suzu_llama_srcs})
+list(FILTER _suzu_gpt2_found INCLUDE REGEX "(^|[/\\\\])models[/\\\\]gpt2\\.cpp$")
+list(LENGTH _suzu_gpt2_found _suzu_gpt2_n)
+if(NOT _suzu_gpt2_n EQUAL 1)
+  message(FATAL_ERROR "llama 目标里应恰有一个 models/gpt2.cpp，实际 ${_suzu_gpt2_n} 个")
+endif()
+list(FILTER _suzu_llama_srcs EXCLUDE REGEX "(^|[/\\\\])models[/\\\\]gpt2\\.cpp$")
+list(APPEND _suzu_llama_srcs "${_suzu_gpt2_suzu}")
+set_property(TARGET llama PROPERTY SOURCES ${_suzu_llama_srcs})
+target_include_directories(llama PRIVATE "${SUZU_LLAMA_DIR}/src/models")

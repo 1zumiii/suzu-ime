@@ -78,6 +78,8 @@
 git clone --depth 1 --branch b11632 https://github.com/ggml-org/llama.cpp.git ~/Dev/ime-deps/llama.cpp
 ```
 
+Suzu 自研的差分注意力模型（Pleroma 系列）需要改过的 GPT-2 计算图。构建时用 `third_party/llama.cpp/gpt2.cpp` 替换 llama.cpp 的 `src/models/gpt2.cpp`，依赖目录本身不改动；标准 GPT-2 模型的结果不受影响。该文件基于 b11632，llama.cpp 换成其他版本时配置会报错。
+
 CMake 选项：
 
 | 选项 | 默认 | 作用 |
