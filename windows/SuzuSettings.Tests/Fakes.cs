@@ -87,7 +87,25 @@ internal sealed class FakeSettingsService : ISettingsService
 
     public Task<List<ModelCatalogItem>?> ListModelsAsync() => Task.FromResult(Models);
     public Task<(bool Ok, string? Error)> InstallStagedModelAsync(string modelId, string stagedPath, string? stagedVocabPath = null) => Task.FromResult((true, (string?)null));
-    public Task<(bool Ok, string? Error)> ActivateModelAsync(string modelId) => Task.FromResult((true, (string?)null));
+    public Task<(bool Ok, string? Error)> ActivateModelAsync(string modelId)
+    {
+        Calls.Add($"models.activate:{modelId}");
+        return Task.FromResult((true, (string?)null));
+    }
+
+    public Task<(bool Ok, string? Error)> RemoveModelAsync(string modelId)
+    {
+        Calls.Add($"models.remove:{modelId}");
+        if (Models?.FirstOrDefault(m => m.Id == modelId) is { Active: true })
+        {
+            return Task.FromResult((false, (string?)"请先停用或切换当前模型，再删除文件。"));
+        }
+        if (Models != null)
+        {
+            Models = Models.Select(m => m.Id == modelId ? m with { Installed = false, VocabInstalled = false } : m).ToList();
+        }
+        return Task.FromResult((true, (string?)null));
+    }
 
     public Task<MigrationPreviewInfo?> PreviewMigrationAsync(string sourceDir)
     {
@@ -101,7 +119,11 @@ internal sealed class FakeSettingsService : ISettingsService
         return Task.FromResult(ExecuteResult);
     }
 
-    public Task<(bool Ok, string? Error)> TriggerDeployAsync() => Task.FromResult((true, (string?)null));
+    public Task<(bool Ok, string? Error)> TriggerDeployAsync()
+    {
+        Calls.Add("deploy");
+        return Task.FromResult((true, (string?)null));
+    }
     public Task<(bool Ok, string? Error)> TriggerSyncAsync() => Task.FromResult((true, (string?)null));
 }
 

@@ -57,6 +57,9 @@ class ControlDispatcher {
   void DispatchDicts(const std::string& action, const JsonKVList& kv,
                      uint32_t& out_status, std::string& out_result_json,
                      bool& out_request_deploy) const;
+  // pleroma.* 动作：模型库清单、当前选择、写选择
+  void DispatchPleroma(const std::string& action, const JsonKVList& kv,
+                       uint32_t& out_status, std::string& out_result_json) const;
 
   CoreBridge& bridge_;
   const ControlContext& ctx_;

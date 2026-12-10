@@ -275,6 +275,30 @@ public sealed class SettingsService : ISettingsService
             : (false, reply.ResultJson ?? reply.Status.ToString());
     }
 
+    public async Task<(bool Ok, string? Error)> RemoveModelAsync(string modelId)
+    {
+        string payload = JsonSerializer.Serialize(new { model_id = modelId });
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "models.remove", payload);
+        if (reply.Status != ControlStatus.Ok) return (false, "没有连上输入法服务");
+        if (reply.ActionStatus == 0) return (true, null);
+        // 核心给 {"code":…,"message":原因}，服务给 {"error":原因}
+        string? message = null;
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(reply.ResultJson ?? "");
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Object)
+            {
+                if (root.TryGetProperty("message", out JsonElement m) && m.ValueKind == JsonValueKind.String) message = m.GetString();
+                else if (root.TryGetProperty("error", out JsonElement e) && e.ValueKind == JsonValueKind.String) message = e.GetString();
+            }
+        }
+        catch (JsonException)
+        {
+        }
+        return (false, string.IsNullOrEmpty(message) ? "删除失败" : message);
+    }
+
     public async Task<MigrationPreviewInfo?> PreviewMigrationAsync(string sourceDir)
     {
         string payload = JsonSerializer.Serialize(new { source_dir = sourceDir });

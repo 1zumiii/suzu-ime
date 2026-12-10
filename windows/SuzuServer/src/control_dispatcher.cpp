@@ -45,7 +45,7 @@ bool ControlDispatcher::IsOffQueueAction(const std::string& action) noexcept {
   return action == "appearance.read" || action == "appearance.write" ||
          action == "models.list" || action == "models.install_staged" ||
          action == "migration.preview" || action == "migration.execute" ||
-         action.rfind("dicts.", 0) == 0;
+         action.rfind("dicts.", 0) == 0 || action.rfind("pleroma.", 0) == 0;
 }
 
 void ControlDispatcher::TriggerSyncUserData() const {
@@ -173,6 +173,13 @@ void ControlDispatcher::DispatchOffQueue(const std::string& action,
   // 改动类调用成功后请求部署：输入核心部署时装上新词库，验证通过才切换，失败保留上一份。
   if (action.rfind("dicts.", 0) == 0) {
     DispatchDicts(action, kv, out_status, out_result_json, out_request_deploy);
+    return;
+  }
+
+  // ---- 模型库与 Syzygy 组合推理（Pleroma）。不需要核心实例，只读写用户目录里的
+  // suzu_pleroma.yaml；输入核心每次按键检查这份文件，改了就热更新，不用部署。
+  if (action.rfind("pleroma.", 0) == 0) {
+    DispatchPleroma(action, kv, out_status, out_result_json);
     return;
   }
 
@@ -314,6 +321,63 @@ void ControlDispatcher::DispatchDicts(const std::string& action,
   }
   out_status = SUZU_E_NOT_FOUND;
   out_result_json = "{\"error\":\"unknown dicts action\"}";
+}
+
+void ControlDispatcher::DispatchPleroma(const std::string& action,
+                                        const JsonKVList& kv,
+                                        uint32_t& out_status,
+                                        std::string& out_result_json) const {
+  const auto* api = bridge_.management_api();
+  const char* user = ctx_.user_dir_utf8.c_str();
+  char* j = nullptr;
+  auto not_implemented = [&]() {
+    out_status = SUZU_E_NOT_IMPLEMENTED;
+    out_result_json = "{\"error\":\"输入核心版本太旧，不支持组合推理\"}";
+  };
+  if (action == "pleroma.library") {
+    if (!api->pleroma_library_json) return not_implemented();
+    out_status = static_cast<uint32_t>(api->pleroma_library_json(user, &j));
+    out_result_json = j ? TakeCoreString(api->string_free, j) : "{}";
+    return;
+  }
+  if (action == "pleroma.read") {
+    if (!api->pleroma_read_json) return not_implemented();
+    out_status = static_cast<uint32_t>(api->pleroma_read_json(user, &j));
+    out_result_json = j ? TakeCoreString(api->string_free, j) : "{}";
+    return;
+  }
+  if (action == "pleroma.write") {
+    if (!ctx_.is_writer) {
+      out_status = SUZU_E_VALIDATION;
+      out_result_json = "{\"error\":\"当前会话为只读实例，无法修改模型设置\"}";
+      return;
+    }
+    if (!api->pleroma_write_json) return not_implemented();
+    // changes 是 JSON 字符串（控制通道的请求只支持一层键值）
+    const std::string changes = GetStringField(kv, "changes");
+    std::lock_guard<std::mutex> write_lock(write_io_mu_);
+    out_status = static_cast<uint32_t>(api->pleroma_write_json(
+        user, changes.empty() ? "{}" : changes.c_str(), &j));
+    // 校验失败时 j 是 {"键": "原因"}
+    out_result_json = j ? TakeCoreString(api->string_free, j) : "{}";
+    return;
+  }
+  if (action == "pleroma.remove") {
+    if (!ctx_.is_writer) {
+      out_status = SUZU_E_VALIDATION;
+      out_result_json = "{\"error\":\"当前会话为只读实例，无法删除模型\"}";
+      return;
+    }
+    if (!api->pleroma_remove_json) return not_implemented();
+    const std::string id = GetStringField(kv, "id");
+    std::lock_guard<std::mutex> write_lock(write_io_mu_);
+    out_status = static_cast<uint32_t>(api->pleroma_remove_json(user, id.c_str(), &j));
+    // 失败时 j 是 {"_": "原因"}
+    out_result_json = j ? TakeCoreString(api->string_free, j) : "{}";
+    return;
+  }
+  out_status = SUZU_E_NOT_FOUND;
+  out_result_json = "{\"error\":\"unknown pleroma action\"}";
 }
 
 void ControlDispatcher::DispatchOnQueue(const std::string& action,
@@ -516,6 +580,35 @@ void ControlDispatcher::DispatchOnQueue(const std::string& action,
       out_result_json = TakeCoreString(api->string_free, err);
     } else if (out_status == SUZU_OK) {
       out_result_json = "{\"activated\":true}";
+    }
+    return;
+  }
+
+  // 删除已下载的模型（模型管理）。和 models.activate 同在核心队列上，免得与切换、加载交错；
+  // 正在使用的模型由核心拒绝。
+  if (action == "models.remove") {
+    if (!ctx_.is_writer) {
+      out_status = SUZU_E_VALIDATION;
+      out_result_json = "{\"error\":\"只读实例不允许删除模型\"}";
+      return;
+    }
+    if (!api->models_remove) { out_status = SUZU_E_NOT_IMPLEMENTED; return; }
+    JsonKV kv;
+    std::string perr;
+    if (!suzu::input::json::parse_flat_object(payload_json, &kv, &perr)) {
+      out_status = SUZU_E_VALIDATION;
+      out_result_json = "{\"error\":\"请求 JSON 格式无效\"}";
+      return;
+    }
+    const std::string model_id = GetStringField(kv, "model_id");
+    char* err = nullptr;
+    out_status = static_cast<uint32_t>(api->models_remove(
+        ctx_.catalog_path_utf8.c_str(), model_id.c_str(),
+        ctx_.models_dir_utf8.c_str(), ctx_.user_dir_utf8.c_str(), &err));
+    if (err) {
+      out_result_json = TakeCoreString(api->string_free, err);
+    } else if (out_status == SUZU_OK) {
+      out_result_json = "{\"removed\":true}";
     }
     return;
   }

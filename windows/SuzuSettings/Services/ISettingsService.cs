@@ -16,6 +16,8 @@ public interface ISettingsService
     Task<List<ModelCatalogItem>?> ListModelsAsync();
     Task<(bool Ok, string? Error)> InstallStagedModelAsync(string modelId, string stagedPath, string? stagedVocabPath = null);
     Task<(bool Ok, string? Error)> ActivateModelAsync(string modelId);
+    /// <summary>删除一个已下载模型的文件。正在使用的模型由核心拒绝；Error 是给用户看的原因。</summary>
+    Task<(bool Ok, string? Error)> RemoveModelAsync(string modelId);
     Task<MigrationPreviewInfo?> PreviewMigrationAsync(string sourceDir);
     Task<MigrationExecuteResult> ExecuteMigrationAsync(string sourceDir, bool overwriteExisting);
     Task<(bool Ok, string? Error)> TriggerDeployAsync();

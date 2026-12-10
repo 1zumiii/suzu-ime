@@ -113,8 +113,9 @@ public partial class App : Application
             new NavSection(
                 "models",
                 "模型",
-                "管理本地 AI 排序模型和语法模型。",
-                new ModelsViewModel(service, shell, shell, pickers, shell, downloader)),
+                "管理本地 AI 推理模式与语法模型。",
+                new ModelsViewModel(service, shell, shell, pickers, shell, downloader,
+                    new PleromaService(Program.CustomControlPipe), launcher)),
             new NavSection(
                 "migration",
                 "数据迁移",

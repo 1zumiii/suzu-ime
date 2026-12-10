@@ -15,6 +15,7 @@ public sealed partial class ModelItemViewModel : ObservableObject
         DownloadCommand = new AsyncRelayCommand(() => owner.DownloadAndInstallAsync(this), () => CanDownload);
         InstallCommand = new AsyncRelayCommand(() => owner.InstallFromFileAsync(item), () => !IsDownloading);
         ActivateCommand = new AsyncRelayCommand(() => owner.ActivateAsync(item), () => CanActivate && !IsDownloading);
+        DeleteCommand = new AsyncRelayCommand(() => owner.RemoveCatalogModelAsync(item), () => ShowDeleteButton);
     }
 
     public ModelCatalogItem Item { get; }
@@ -28,15 +29,30 @@ public sealed partial class ModelItemViewModel : ObservableObject
         ? $"{SizeText} · 正在下载 {(int)Math.Round(DownloadProgress * 100)}%"
         : $"{SizeText} · {StatusText}";
 
-    public bool IsActive => Item.Active;
+    /// <summary>
+    /// 模型库接管推理（单独使用模型库里的模型，或 Syzygy 组合）时为真。这时下载的模型虽然仍是服务端的
+    /// 激活模型，但不参与推理：卡片不显示“正在使用”，点“使用”把推理交还给它。
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsActive))]
+    [NotifyPropertyChangedFor(nameof(StatusText))]
+    [NotifyPropertyChangedFor(nameof(Detail))]
+    [NotifyPropertyChangedFor(nameof(CanActivate))]
+    [NotifyPropertyChangedFor(nameof(ShowUseButton))]
+    [NotifyPropertyChangedFor(nameof(ShowSelectedBadge))]
+    private bool _overridden;
 
-    public string StatusText => Item.Active ? "正在使用" : (Item.Installed ? "已在本机" : "未下载");
+    partial void OnOverriddenChanged(bool value) => ActivateCommand.NotifyCanExecuteChanged();
+
+    public bool IsActive => Item.Active && !Overridden;
+
+    public string StatusText => IsActive ? "正在使用" : (Item.Installed ? "已在本机" : "未下载");
 
     public bool HasRepo => !string.IsNullOrWhiteSpace(Item.Repo);
 
     public bool CanDownload => !IsDownloading && HasRepo;
 
-    public bool CanActivate => Item.Installed && !Item.Active;
+    public bool CanActivate => Item.Installed && !IsActive;
 
     /// <summary>右侧主按钮：已在本机显示“使用”，没下载显示“下载”。正在使用时不显示按钮。</summary>
     public bool ShowUseButton => CanActivate && !IsDownloading;
@@ -46,11 +62,23 @@ public sealed partial class ModelItemViewModel : ObservableObject
     /// <summary>“⋯”菜单里的“重新下载”，只给已在本机的模型。</summary>
     public bool ShowRedownload => Item.Installed && HasRepo;
 
+    /// <summary>
+    /// “模型管理”里的删除：已在本机、不是服务端选中的模型才能删。模型库接管推理时，选中的下载模型
+    /// 虽然没在推理，但切回单模型时要用它，也不给删。
+    /// </summary>
+    public bool ShowDeleteButton => Item.Installed && !Item.Active && !IsDownloading;
+
+    /// <summary>选中的下载模型被模型库接管时，“模型管理”里既不显示“正在使用”也不给删，标成“已选中”。</summary>
+    public bool ShowSelectedBadge => Item.Active && Overridden;
+
+    public string DeleteConfirmText => $"删除 {Title}？再次使用时需要重新下载。";
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Detail))]
     [NotifyPropertyChangedFor(nameof(CanDownload))]
     [NotifyPropertyChangedFor(nameof(ShowUseButton))]
     [NotifyPropertyChangedFor(nameof(ShowDownloadButton))]
+    [NotifyPropertyChangedFor(nameof(ShowDeleteButton))]
     private bool _isDownloading;
 
     [ObservableProperty]
@@ -64,6 +92,7 @@ public sealed partial class ModelItemViewModel : ObservableObject
         DownloadCommand.NotifyCanExecuteChanged();
         InstallCommand.NotifyCanExecuteChanged();
         ActivateCommand.NotifyCanExecuteChanged();
+        DeleteCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnDownloadProgressChanged(double value) =>
@@ -74,6 +103,8 @@ public sealed partial class ModelItemViewModel : ObservableObject
     public IAsyncRelayCommand InstallCommand { get; }
 
     public IAsyncRelayCommand ActivateCommand { get; }
+
+    public IAsyncRelayCommand DeleteCommand { get; }
 }
 
 public sealed partial class ModelsViewModel : PageViewModelBase
@@ -92,13 +123,17 @@ public sealed partial class ModelsViewModel : PageViewModelBase
         IBusyService busy,
         IPickerService pickers,
         IStatusSource? status = null,
-        IModelDownloadService? downloader = null)
+        IModelDownloadService? downloader = null,
+        IPleromaService? pleroma = null,
+        IFolderLauncher? launcher = null)
         : base(feedback, busy)
     {
         _service = service;
         _pickers = pickers;
         _status = status;
         _downloader = downloader;
+        _pleroma = pleroma;
+        _launcher = launcher;
     }
 
     /// <summary>
@@ -172,6 +207,9 @@ public sealed partial class ModelsViewModel : PageViewModelBase
     {
         IsCatalogUnavailable = false;
         RefreshGrammarStatus();
+        RefreshAiEnabled();
+        await RefreshPleromaAsync(full: true);
+        if (cancellationToken.IsCancellationRequested) return;
 
         List<ModelCatalogItem>? items = await _service.ListModelsAsync();
         if (cancellationToken.IsCancellationRequested) return;
@@ -182,7 +220,11 @@ public sealed partial class ModelsViewModel : PageViewModelBase
         }
 
         // 再次进入本页时目录通常没变：保留现有卡片，不整批重建（重建会让卡片闪一下）
-        if (Items.Select(c => c.Item).SequenceEqual(items)) return;
+        if (Items.Select(c => c.Item).SequenceEqual(items))
+        {
+            ApplyOverride();
+            return;
+        }
 
         var existingById = new Dictionary<string, ModelItemViewModel>(StringComparer.Ordinal);
         foreach (ModelItemViewModel existing in Items)
@@ -204,6 +246,8 @@ public sealed partial class ModelsViewModel : PageViewModelBase
             }
         }
         Items = next;
+        ApplyOverride();
+        RebuildLibraryRows();
     }
 
     internal Task DownloadAndInstallAsync(ModelItemViewModel card) =>
@@ -274,6 +318,15 @@ public sealed partial class ModelsViewModel : PageViewModelBase
     internal Task ActivateAsync(ModelCatalogItem item) =>
         BusyAsync(async () =>
         {
+            // 改用下载的模型：模型库这边停用，记住单模型模式（同 Mac 的 yieldToCatalog）
+            if (!await YieldToCatalogAsync()) return;
+            if (item.Active)
+            {
+                // 服务端本来就选着它，只是被模型库接管了；交还后下一次按键生效，不用部署
+                Feedback.Show(FeedbackSeverity.Success, $"已切换到 {item.Title}", "下一次按键生效。");
+                await ReloadAsync(_activeToken);
+                return;
+            }
             var (ok, error) = await _service.ActivateModelAsync(item.Id);
             if (ok)
             {

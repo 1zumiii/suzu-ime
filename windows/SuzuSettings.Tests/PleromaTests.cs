@@ -1,0 +1,406 @@
+using SuzuSettings.Models;
+using SuzuSettings.Services;
+using SuzuSettings.ViewModels;
+using Xunit;
+
+namespace SuzuSettings.Tests;
+
+/// <summary>按核心 suzu_pleroma_write_json 的规则改选择的假服务（只做界面用到的部分）。</summary>
+internal sealed class FakePleromaService : IPleromaService
+{
+    public PleromaLibrary Library { get; set; } = new();
+    public bool Enabled { get; set; }
+    public string Mode { get; set; } = "fused";
+    public string IdA { get; set; } = "";
+    public string IdB { get; set; } = "";
+    public string IdSingle { get; set; } = "";
+    public double WeightA { get; set; } = 0.5;
+    public PleromaStatus? Status { get; set; }
+    public List<Dictionary<string, object>> Writes { get; } = new();
+
+    public Task<PleromaLibrary?> LibraryAsync() => Task.FromResult<PleromaLibrary?>(Library);
+
+    public Task<PleromaSelection?> ReadAsync() => Task.FromResult<PleromaSelection?>(new PleromaSelection
+    {
+        Enabled = Enabled,
+        Mode = Mode,
+        IdA = IdA,
+        IdB = IdB,
+        WeightA = WeightA,
+        ModelA = Path(IdA),
+        ModelB = Path(IdB),
+        IdSingle = IdSingle,
+        ModelSingle = Path(IdSingle),
+        Status = Status,
+    });
+
+    public Task<PleromaWriteResult> WriteAsync(IReadOnlyDictionary<string, object> changes)
+    {
+        Writes.Add(new Dictionary<string, object>(changes));
+        var errors = new Dictionary<string, string>();
+        foreach ((string k, object v) in changes)
+        {
+            switch (k)
+            {
+                case "enabled": Enabled = (bool)v; break;
+                case "mode": Mode = (string)v; break;
+                case "weight_a": WeightA = Convert.ToDouble(v); break;
+                case "id_single" when (string)v == "": IdSingle = ""; break;
+                case "id_a" or "id_b" or "id_single":
+                    if (!Library.Models.Any(m => m.Id == (string)v && m.Available)) { errors[k] = "模型库里没有这个模型"; break; }
+                    if (k == "id_a") IdA = (string)v;
+                    else if (k == "id_b") IdB = (string)v;
+                    else IdSingle = (string)v;
+                    break;
+            }
+        }
+        return Task.FromResult(new PleromaWriteResult(errors.Count == 0, errors, null));
+    }
+
+    public List<string> Removed { get; } = new();
+
+    /// <summary>同核心 remove_json：启用中的组合成员与单独使用的模型不删，其余标成未下载。</summary>
+    public Task<(bool Ok, string? Error)> RemoveAsync(string id)
+    {
+        bool used = Enabled && (Mode == "single" ? IdSingle == id : IdA == id || IdB == id);
+        if (used) return Task.FromResult((false, (string?)"正在使用这个模型。请先切换到其他模型，再删除。"));
+        Removed.Add(id);
+        Library = new PleromaLibrary
+        {
+            Dir = Library.Dir,
+            Presets = Library.Presets,
+            Models = Library.Models.Select(m => m.Id != id ? m : new PleromaModel
+            {
+                Id = m.Id, Title = m.Title, Note = m.Note, Role = m.Role, Available = false,
+                File = m.File, Vocab = m.Vocab, Repo = m.Repo, Revision = m.Revision,
+            }).ToList(),
+        };
+        return Task.FromResult((true, (string?)null));
+    }
+
+    public static string Path(string id) => id.Length == 0 ? "" : $"C:/user/pleroma/{id}.gguf";
+}
+
+public class PleromaJsonTests
+{
+    [Fact]
+    public void Library_and_selection_parse_like_the_core_writes_them()
+    {
+        PleromaLibrary? lib = PleromaJson.ParseLibrary("""
+            {"dir":"C:\\u\\pleroma","models":[
+              {"id":"pg200","title":"PG200","note":"通用","role":"generalist","available":true},
+              {"id":"tech","title":"技术","note":"","role":"expert","available":false}],
+             "presets":[{"title":"综合增强：PG200 20% + V2-pg 80%","a":"pg200","b":"tech","weight_a":0.2}],
+             "error":"library_invalid"}
+            """);
+        Assert.NotNull(lib);
+        Assert.Equal(2, lib!.Models.Count);
+        Assert.True(lib.Models[0].IsGeneralist);
+        Assert.False(lib.Models[1].IsGeneralist);
+        Assert.Equal("综合增强", lib.Presets[0].Name);
+        Assert.Equal("library_invalid", lib.Error);
+
+        PleromaSelection? sel = PleromaJson.ParseSelection("""
+            {"enabled":true,"id_a":"pg200","id_b":"tech","weight_a":0.35,"schedule":1,
+             "model_a":"C:/u/pleroma/a.gguf","model_b":"C:/u/pleroma/b.gguf","mode":"fused",
+             "id_single":"","model_single":"",
+             "status":{"state":"ready","loaded":{"mode":"fused","model":"C:/u/pleroma/a.gguf","model_b":"C:/u/pleroma/b.gguf"}}}
+            """);
+        Assert.NotNull(sel);
+        Assert.True(sel!.Enabled);
+        Assert.Equal(0.35, sel.WeightA, 3);
+        Assert.Equal("ready", sel.Status!.State);
+        Assert.Equal("C:/u/pleroma/b.gguf", sel.Status.LoadedModelB);
+    }
+
+    [Fact]
+    public void Validation_errors_keep_the_core_reasons()
+    {
+        Dictionary<string, string> errors = PleromaJson.ParseErrors("""{"id_a":"模型库里没有这个模型"}""");
+        Assert.Equal("模型库里没有这个模型", errors["id_a"]);
+    }
+}
+
+public class ModelsPleromaTests
+{
+    private readonly FakeSettingsService _service = new();
+    private readonly RecordingFeedback _feedback = new();
+    private readonly CountingBusy _busy = new();
+    private readonly FakePickers _pickers = new();
+    private readonly FakeStatusSource _status = new() { CurrentStatus = FakeSettingsService.Info("writer") };
+    private readonly FakeModelDownloadService _downloader = new();
+    private readonly FakePleromaService _pleroma = new();
+
+    public ModelsPleromaTests()
+    {
+        _service.Models = new List<ModelCatalogItem>
+        {
+            new("PG200", "Suzu-UER6-PG200", "suzu-uer6-pg200.q8_0.gguf", 52_811_488, true, true),
+        };
+        _pleroma.Library = new PleromaLibrary
+        {
+            Dir = "C:\\user\\pleroma",
+            Models = new()
+            {
+                new() { Id = "v2pg", Title = "V2-pg", Available = true },
+                new() { Id = "tech", Title = "技术专家", Role = "expert", Available = true },
+                new() { Id = "chat", Title = "聊天专家", Role = "expert", Available = false },
+            },
+            Presets = new() { new() { Title = "技术：V2-pg 40% + 技术 60%", A = "v2pg", B = "tech", WeightA = 0.4 } },
+        };
+    }
+
+    private ModelsViewModel Create() => new(_service, _feedback, _busy, _pickers, _status, _downloader, _pleroma);
+
+    [Fact]
+    public async Task Single_mode_lists_only_available_generalists_and_keeps_catalog_in_use()
+    {
+        ModelsViewModel vm = await Activated();
+
+        Assert.True(vm.IsSingle);
+        Assert.Equal(new[] { "v2pg" }, vm.LibraryRows.Select(r => r.Model.Id));
+        Assert.Equal(3, vm.ManagerLibraryRows.Count);
+        Assert.True(vm.Items[0].IsActive);
+        // 组合的下拉框列出全部模型，没下载的带下载图标
+        Assert.Equal(new[] { "V2-pg", "技术专家", "聊天专家" }, vm.ModelChoices.Select(m => m.Title));
+        Assert.Equal(new[] { false, false, true }, vm.ModelChoices.Select(m => m.NeedsDownload));
+    }
+
+    [Fact]
+    public async Task Switching_to_syzygy_picks_two_models_half_and_half_and_takes_over_inference()
+    {
+        ModelsViewModel vm = await Activated();
+
+        vm.ModeIndex = ModelsViewModel.SyzygyMode;
+
+        Assert.True(_pleroma.Enabled);
+        Assert.Equal("fused", _pleroma.Mode);
+        Assert.Equal(("v2pg", "tech"), (_pleroma.IdA, _pleroma.IdB));
+        Assert.Equal(0.5, _pleroma.WeightA);
+        Assert.True(vm.IsSyzygy);
+        Assert.Equal((0, 1), (vm.IndexA, vm.IndexB));
+        Assert.False(vm.Items[0].IsActive);
+        Assert.True(vm.Items[0].ShowUseButton);
+        Assert.Equal("自定义", vm.PresetNames[vm.PresetIndex]);
+    }
+
+    [Fact]
+    public async Task Picking_the_same_model_for_both_sides_swaps_them()
+    {
+        _pleroma.Enabled = true;
+        _pleroma.IdA = "v2pg";
+        _pleroma.IdB = "tech";
+        ModelsViewModel vm = await Activated();
+
+        vm.IndexA = 1;
+
+        Assert.Equal(("tech", "v2pg"), (_pleroma.IdA, _pleroma.IdB));
+    }
+
+    [Fact]
+    public async Task Preset_writes_models_and_weight_together()
+    {
+        _pleroma.Enabled = true;
+        _pleroma.IdA = "v2pg";
+        _pleroma.IdB = "tech";
+        ModelsViewModel vm = await Activated();
+
+        vm.PresetIndex = 0;
+
+        Assert.Equal(0.4, _pleroma.WeightA);
+        Assert.Equal(40, vm.WeightPercent);
+        Assert.Equal("A · 40%", vm.WeightAText);
+        Assert.Equal("60% · B", vm.WeightBText);
+        Assert.Equal(0, vm.PresetIndex);
+    }
+
+    [Fact]
+    public async Task Using_the_catalog_model_hands_inference_back_without_redeploying()
+    {
+        _pleroma.Enabled = true;
+        _pleroma.IdA = "v2pg";
+        _pleroma.IdB = "tech";
+        ModelsViewModel vm = await Activated();
+        Assert.False(vm.Items[0].IsActive);
+
+        await vm.Items[0].ActivateCommand.ExecuteAsync(null);
+
+        Assert.False(_pleroma.Enabled);
+        Assert.Equal("single", _pleroma.Mode);
+        Assert.True(vm.IsSingle);
+        Assert.True(vm.Items[0].IsActive);
+        Assert.DoesNotContain(_service.Calls, c => c.StartsWith("models.activate", StringComparison.Ordinal) || c == "deploy");
+        Assert.Equal(FeedbackSeverity.Success, _feedback.Last.Severity);
+    }
+
+    [Fact]
+    public async Task Library_single_model_is_marked_and_resumed_when_coming_back_from_syzygy()
+    {
+        ModelsViewModel vm = await Activated();
+
+        await vm.LibraryRows[0].UseCommand.ExecuteAsync(null);
+        Assert.True(vm.LibraryRows[0].IsSelected);
+        Assert.False(vm.Items[0].IsActive);
+
+        vm.ModeIndex = ModelsViewModel.SyzygyMode;
+        vm.ModeIndex = ModelsViewModel.SingleMode;
+
+        Assert.True(_pleroma.Enabled);
+        Assert.Equal("single", _pleroma.Mode);
+        Assert.Equal("v2pg", _pleroma.IdSingle);
+        Assert.True(vm.LibraryRows[0].IsSelected);
+    }
+
+    [Fact]
+    public async Task Syzygy_switches_even_without_two_downloaded_models_and_waits_as_a_draft()
+    {
+        _pleroma.Library = new PleromaLibrary
+        {
+            Models = new()
+            {
+                new() { Id = "v2pg", Title = "V2-pg", Available = true },
+                new() { Id = "chat", Title = "聊天专家", Role = "expert", Available = false },
+            },
+        };
+        ModelsViewModel vm = await Activated();
+
+        vm.ModeIndex = ModelsViewModel.SyzygyMode;
+
+        // 模式照常切过去，不报错；没写文件，输入法还用原来的模型
+        Assert.True(vm.IsSyzygy);
+        Assert.Equal("", vm.PleromaError);
+        Assert.Empty(_pleroma.Writes);
+        Assert.True(vm.Items[0].IsActive);
+        Assert.Equal((0, 1), (vm.IndexA, vm.IndexB));
+        Assert.Contains("都下载后才会启用组合", vm.PleromaStatusText);
+
+        // 每秒的轮询不把模式拨回单模型
+        await vm.PollAsync();
+        Assert.True(vm.IsSyzygy);
+
+        // 切回单模型：草稿作废，还是什么都没写
+        vm.ModeIndex = ModelsViewModel.SingleMode;
+        Assert.True(vm.IsSingle);
+        Assert.Empty(_pleroma.Writes);
+        Assert.Equal("", vm.PleromaStatusText);
+    }
+
+    [Fact]
+    public async Task Picking_a_model_that_is_not_downloaded_prompts_and_keeps_the_old_choice()
+    {
+        _pleroma.Enabled = true;
+        _pleroma.IdA = "v2pg";
+        _pleroma.IdB = "tech";
+        ModelsViewModel vm = await Activated();
+        PleromaModel? prompted = null;
+        vm.DownloadPrompt += m => prompted = m;
+
+        vm.IndexB = 2;   // 聊天专家，没下载
+
+        Assert.Equal("chat", prompted?.Id);
+        Assert.Equal(1, vm.IndexB);
+        Assert.Equal("tech", _pleroma.IdB);
+        Assert.Empty(_pleroma.Writes);
+        Assert.Contains(ModelsViewModel.DownloadUnpublishedText, ModelsViewModel.DownloadPromptText(prompted!));
+    }
+
+    [Fact]
+    public async Task Library_download_is_disabled_until_the_manifest_has_a_source()
+    {
+        ModelsViewModel vm = await Activated();
+        LibraryRowViewModel chat = vm.ManagerLibraryRows.Single(r => r.Model.Id == "chat");
+
+        Assert.True(chat.ShowDownloadButton);
+        Assert.False(chat.DownloadCommand.CanExecute(null));
+        Assert.Equal(ModelsViewModel.DownloadUnpublishedText, chat.DownloadTooltip);
+        Assert.False(chat.ShowDeleteButton);
+    }
+
+    [Fact]
+    public async Task Deleting_library_models_skips_the_ones_in_use()
+    {
+        _pleroma.Enabled = true;
+        _pleroma.IdA = "v2pg";
+        _pleroma.IdB = "tech";
+        ModelsViewModel vm = await Activated();
+        LibraryRowViewModel tech = vm.ManagerLibraryRows.Single(r => r.Model.Id == "tech");
+        Assert.True(tech.InUse);
+        Assert.False(tech.ShowDeleteButton);
+
+        // 换回下载的模型后，组合不再启用，可以删
+        await vm.Items[0].ActivateCommand.ExecuteAsync(null);
+        tech = vm.ManagerLibraryRows.Single(r => r.Model.Id == "tech");
+        Assert.True(tech.ShowDeleteButton);
+        await tech.DeleteCommand.ExecuteAsync(null);
+
+        Assert.Equal(new[] { "tech" }, _pleroma.Removed);
+        Assert.Contains("已删除", vm.ManagerMessage);
+        Assert.False(vm.ManagerMessageIsError);
+        Assert.True(vm.ModelChoices.Single(m => m.Id == "tech").NeedsDownload);
+    }
+
+    [Fact]
+    public async Task Deleting_catalog_models_keeps_the_selected_one()
+    {
+        _service.Models = new List<ModelCatalogItem>
+        {
+            new("PG200", "Suzu-UER6-PG200", "suzu-uer6-pg200.q8_0.gguf", 52_811_488, true, true),
+            new("PG100", "Suzu-UER12-PG100", "suzu-uer12-pg100.q8_0.gguf", 98_176_640, true, false),
+        };
+        ModelsViewModel vm = await Activated();
+        Assert.False(vm.Items[0].ShowDeleteButton);
+        Assert.True(vm.Items[1].ShowDeleteButton);
+
+        await vm.Items[1].DeleteCommand.ExecuteAsync(null);
+
+        Assert.Contains("models.remove:PG100", _service.Calls);
+        Assert.False(vm.Items[1].Item.Installed);
+        Assert.False(vm.Items[1].ShowDeleteButton);
+        Assert.Contains("已删除", vm.ManagerMessage);
+    }
+
+    [Fact]
+    public async Task Status_line_follows_what_the_input_method_loaded()
+    {
+        _pleroma.Enabled = true;
+        _pleroma.IdA = "v2pg";
+        _pleroma.IdB = "tech";
+        ModelsViewModel vm = await Activated();
+        Assert.Equal("等待输入法加载，打字时生效", vm.PleromaStatusText);
+
+        _pleroma.Status = new PleromaStatus
+        {
+            State = "ready",
+            LoadedMode = "fused",
+            LoadedModel = FakePleromaService.Path("v2pg"),
+            LoadedModelB = FakePleromaService.Path("tech"),
+        };
+        await vm.PollAsync();
+        Assert.Equal("已加载两个模型", vm.PleromaStatusText);
+        Assert.True(vm.PleromaStatusOk);
+
+        _pleroma.Status = new PleromaStatus { State = "failed", Error = "file_missing" };
+        await vm.PollAsync();
+        Assert.Equal("加载失败：file_missing", vm.PleromaStatusText);
+        Assert.False(vm.PleromaStatusOk);
+    }
+
+    [Fact]
+    public async Task Ai_switch_reflects_the_server_state()
+    {
+        _status.CurrentStatus = FakeSettingsService.Info("writer", aiState: 0);
+        ModelsViewModel vm = await Activated();
+        Assert.False(vm.AiEnabled);
+        Assert.DoesNotContain(_service.Calls, c => c.StartsWith("ai.set_enabled", StringComparison.Ordinal));
+
+        vm.AiEnabled = true;
+        Assert.Contains("ai.set_enabled:True", _service.Calls);
+    }
+
+    private async Task<ModelsViewModel> Activated()
+    {
+        ModelsViewModel vm = Create();
+        await vm.ActivateAsync(CancellationToken.None);
+        return vm;
+    }
+}

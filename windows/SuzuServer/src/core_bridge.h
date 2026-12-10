@@ -94,6 +94,13 @@ class CoreBridge {
     decltype(&suzu_dicts_update_json) dicts_update_json = nullptr;
     decltype(&suzu_dicts_entries_json) dicts_entries_json = nullptr;
     decltype(&suzu_dicts_set_reading_json) dicts_set_reading_json = nullptr;
+    // 模型库与 Syzygy 组合推理（Pleroma），旧核心没有时为空
+    decltype(&suzu_pleroma_library_json) pleroma_library_json = nullptr;
+    decltype(&suzu_pleroma_read_json) pleroma_read_json = nullptr;
+    decltype(&suzu_pleroma_write_json) pleroma_write_json = nullptr;
+    decltype(&suzu_pleroma_remove_json) pleroma_remove_json = nullptr;
+    // 删除已下载的模型，旧核心没有时为空
+    decltype(&suzu_models_remove) models_remove = nullptr;
   };
 
   const ManagementApi* management_api() const noexcept {

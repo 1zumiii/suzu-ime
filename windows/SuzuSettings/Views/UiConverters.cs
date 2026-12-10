@@ -94,5 +94,9 @@ public static class UiConverters
     public static Brush BadgeForeground(bool active) =>
         Resource(active ? "AccentTextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush");
 
+    /// <summary>行内提示的文字颜色：出错时红色，其余次要文字色。</summary>
+    public static Brush MessageForeground(bool error) =>
+        Resource(error ? "SystemFillColorCriticalBrush" : "TextFillColorSecondaryBrush");
+
     private static Brush Resource(string key) => (Brush)Application.Current.Resources[key];
 }

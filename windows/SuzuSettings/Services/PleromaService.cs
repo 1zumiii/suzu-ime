@@ -1,0 +1,292 @@
+﻿using System.Text.Json;
+
+namespace SuzuSettings.Services;
+
+// 模型库与 Syzygy 组合推理（Pleroma）。模型库是用户目录下 pleroma/library.json 列出的模型，
+// 可以单独使用，也可以两个按权重组合打分。清单、校验、写入与融合都在输入核心里（C API suzu_pleroma_*），
+// 设置程序经服务的控制通道调用（pleroma.* 动作）。输入核心每次按键检查选择文件，改完下一次按键生效，不用部署。
+// 界面照 Mac 端 macos/SuzuSettings/Sources/Models/PleromaView.swift。
+
+public sealed class PleromaModel
+{
+    public string Id { get; init; } = "";
+    public string Title { get; init; } = "";
+    public string Note { get; init; } = "";
+    /// <summary>generalist：通才，可以单独使用；expert：领域专家，只在组合里用。</summary>
+    public string Role { get; init; } = "generalist";
+    public bool Available { get; init; }
+    /// <summary>库目录里的文件名（模型与词表）。</summary>
+    public string File { get; init; } = "";
+    public string Vocab { get; init; } = "";
+    /// <summary>下载来源，写法同仓库里的 models.json。还没发布的模型为空。</summary>
+    public string Repo { get; init; } = "";
+    public string Revision { get; init; } = "";
+    public string Sha256 { get; init; } = "";
+    public long SizeBytes { get; init; }
+
+    public bool IsGeneralist => Role != "expert";
+
+    /// <summary>清单里写了下载来源。</summary>
+    public bool CanDownload => Repo.Length > 0 && Revision.Length > 0;
+
+    /// <summary>组合的下拉框里，没下载的模型旁边显示下载图标。</summary>
+    public bool NeedsDownload => !Available;
+
+    public string SizeText => SizeBytes > 0 ? $"{SizeBytes / (1024.0 * 1024.0):F1} MB" : "";
+}
+
+public sealed class PleromaPreset
+{
+    public string Title { get; init; } = "";
+    public string A { get; init; } = "";
+    public string B { get; init; } = "";
+    public double WeightA { get; init; } = 0.5;
+
+    /// <summary>清单里的标题形如“综合增强：PG200 20% + V2-pg 80%”，菜单里只显示冒号前的名字。</summary>
+    public string Name
+    {
+        get
+        {
+            int i = Title.IndexOf('：');
+            if (i < 0) i = Title.IndexOf(':');
+            return i < 0 ? Title : Title[..i];
+        }
+    }
+}
+
+public sealed class PleromaLibrary
+{
+    public string Dir { get; init; } = "";
+    public List<PleromaModel> Models { get; init; } = new();
+    public List<PleromaPreset> Presets { get; init; } = new();
+    public string? Error { get; init; }
+}
+
+/// <summary>输入法写的加载状态（suzu_pleroma_status.json）。</summary>
+public sealed class PleromaStatus
+{
+    /// <summary>loading / ready / failed</summary>
+    public string State { get; init; } = "";
+    public string? LoadedMode { get; init; }
+    public string? LoadedModel { get; init; }
+    public string? LoadedModelB { get; init; }
+    public string? Error { get; init; }
+}
+
+public sealed class PleromaSelection
+{
+    public bool Enabled { get; init; }
+    /// <summary>fused：Syzygy 组合；single：单独使用模型库里的一个模型（IdSingle 为空时用下载的模型）。</summary>
+    public string Mode { get; init; } = "fused";
+    public string IdA { get; init; } = "";
+    public string IdB { get; init; } = "";
+    public double WeightA { get; init; } = 0.5;
+    public string ModelA { get; init; } = "";
+    public string ModelB { get; init; } = "";
+    public string IdSingle { get; init; } = "";
+    public string ModelSingle { get; init; } = "";
+    public PleromaStatus? Status { get; init; }
+}
+
+/// <summary>写选择的结果。校验失败时 Errors 是核心给的 {键: 原因}；通道失败时 Errors 为空、Message 有说明。</summary>
+public sealed record PleromaWriteResult(bool Ok, IReadOnlyDictionary<string, string> Errors, string? Message);
+
+public interface IPleromaService
+{
+    /// <summary>读模型库清单。通道不通或核心太旧时返回 null。</summary>
+    Task<PleromaLibrary?> LibraryAsync();
+    Task<PleromaSelection?> ReadAsync();
+    /// <summary>changes 是 enabled、mode、id_a、id_b、id_single、weight_a、schedule 的任意子集。</summary>
+    Task<PleromaWriteResult> WriteAsync(IReadOnlyDictionary<string, object> changes);
+    /// <summary>删除模型库里一个模型的文件（清单不动）。正在使用的模型由核心拒绝，Error 是给用户看的原因。</summary>
+    Task<(bool Ok, string? Error)> RemoveAsync(string id);
+}
+
+public static class PleromaJson
+{
+    public static PleromaLibrary? ParseLibrary(string json)
+    {
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json);
+            JsonElement root = doc.RootElement;
+            var models = new List<PleromaModel>();
+            if (root.TryGetProperty("models", out JsonElement ms) && ms.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement m in ms.EnumerateArray())
+                {
+                    string id = Str(m, "id");
+                    if (id.Length == 0) continue;
+                    models.Add(new PleromaModel
+                    {
+                        Id = id,
+                        Title = Str(m, "title") is { Length: > 0 } t ? t : id,
+                        Note = Str(m, "note"),
+                        Role = Str(m, "role") is { Length: > 0 } r ? r : "generalist",
+                        Available = Bool(m, "available"),
+                        File = Str(m, "file"),
+                        Vocab = Str(m, "vocab"),
+                        Repo = Str(m, "repo"),
+                        Revision = Str(m, "revision"),
+                        Sha256 = Str(m, "sha256"),
+                        SizeBytes = (long)Math.Max(0, Num(m, "size", 0)),
+                    });
+                }
+            }
+            var presets = new List<PleromaPreset>();
+            if (root.TryGetProperty("presets", out JsonElement ps) && ps.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement p in ps.EnumerateArray())
+                {
+                    presets.Add(new PleromaPreset
+                    {
+                        Title = Str(p, "title"),
+                        A = Str(p, "a"),
+                        B = Str(p, "b"),
+                        WeightA = Num(p, "weight_a", 0.5),
+                    });
+                }
+            }
+            string? error = root.TryGetProperty("error", out JsonElement e) && e.ValueKind == JsonValueKind.String
+                ? e.GetString()
+                : null;
+            return new PleromaLibrary { Dir = Str(root, "dir"), Models = models, Presets = presets, Error = error };
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    public static PleromaSelection? ParseSelection(string json)
+    {
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json);
+            JsonElement root = doc.RootElement;
+            PleromaStatus? status = null;
+            if (root.TryGetProperty("status", out JsonElement s) && s.ValueKind == JsonValueKind.Object)
+            {
+                JsonElement loaded = s.TryGetProperty("loaded", out JsonElement l) && l.ValueKind == JsonValueKind.Object
+                    ? l
+                    : default;
+                bool hasLoaded = loaded.ValueKind == JsonValueKind.Object;
+                status = new PleromaStatus
+                {
+                    State = Str(s, "state"),
+                    LoadedMode = hasLoaded ? Str(loaded, "mode") : null,
+                    LoadedModel = hasLoaded ? Str(loaded, "model") : null,
+                    LoadedModelB = hasLoaded && loaded.TryGetProperty("model_b", out _) ? Str(loaded, "model_b") : null,
+                    Error = s.TryGetProperty("error", out JsonElement se) && se.ValueKind == JsonValueKind.String ? se.GetString() : null,
+                };
+            }
+            return new PleromaSelection
+            {
+                Enabled = Bool(root, "enabled"),
+                Mode = Str(root, "mode") == "single" ? "single" : "fused",
+                IdA = Str(root, "id_a"),
+                IdB = Str(root, "id_b"),
+                WeightA = Math.Clamp(Num(root, "weight_a", 0.5), 0, 1),
+                ModelA = Str(root, "model_a"),
+                ModelB = Str(root, "model_b"),
+                IdSingle = Str(root, "id_single"),
+                ModelSingle = Str(root, "model_single"),
+                Status = status,
+            };
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    public static Dictionary<string, string> ParseErrors(string json)
+    {
+        var errors = new Dictionary<string, string>(StringComparer.Ordinal);
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return errors;
+            foreach (JsonProperty p in doc.RootElement.EnumerateObject())
+            {
+                if (p.Value.ValueKind == JsonValueKind.String) errors[p.Name] = p.Value.GetString() ?? "";
+            }
+        }
+        catch (JsonException)
+        {
+        }
+        return errors;
+    }
+
+    private static string Str(JsonElement e, string key) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out JsonElement v) && v.ValueKind == JsonValueKind.String
+            ? v.GetString() ?? ""
+            : "";
+
+    private static bool Bool(JsonElement e, string key) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out JsonElement v) && v.ValueKind == JsonValueKind.True;
+
+    private static double Num(JsonElement e, string key, double def)
+    {
+        if (e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out JsonElement v) &&
+            v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out double d) && double.IsFinite(d))
+        {
+            return d;
+        }
+        return def;
+    }
+}
+
+public sealed class PleromaService : IPleromaService
+{
+    private const uint TimeoutMs = 10000;
+
+    private readonly string? _pipeName;
+
+    public PleromaService(string? pipeName)
+    {
+        _pipeName = pipeName;
+    }
+
+    public async Task<PleromaLibrary?> LibraryAsync()
+    {
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "pleroma.library", "{}", TimeoutMs);
+        if (reply.Status != ControlStatus.Ok || reply.ActionStatus != 0) return null;
+        return PleromaJson.ParseLibrary(reply.ResultJson ?? "");
+    }
+
+    public async Task<PleromaSelection?> ReadAsync()
+    {
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "pleroma.read", "{}", TimeoutMs);
+        if (reply.Status != ControlStatus.Ok || reply.ActionStatus != 0) return null;
+        return PleromaJson.ParseSelection(reply.ResultJson ?? "");
+    }
+
+    public async Task<PleromaWriteResult> WriteAsync(IReadOnlyDictionary<string, object> changes)
+    {
+        string body = JsonSerializer.Serialize(new { changes = JsonSerializer.Serialize(changes) });
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "pleroma.write", body, TimeoutMs);
+        if (reply.Status != ControlStatus.Ok)
+        {
+            return new PleromaWriteResult(false, new Dictionary<string, string>(), "没有连上输入法服务");
+        }
+        if (reply.ActionStatus != 0)
+        {
+            Dictionary<string, string> errors = PleromaJson.ParseErrors(reply.ResultJson ?? "");
+            errors.Remove("error", out string? message);
+            return new PleromaWriteResult(false, errors, message);
+        }
+        return new PleromaWriteResult(true, new Dictionary<string, string>(), null);
+    }
+
+    public async Task<(bool Ok, string? Error)> RemoveAsync(string id)
+    {
+        string body = JsonSerializer.Serialize(new { id });
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "pleroma.remove", body, TimeoutMs);
+        if (reply.Status != ControlStatus.Ok) return (false, "没有连上输入法服务");
+        if (reply.ActionStatus == 0) return (true, null);
+        // 核心给 {"_": 原因}，服务给 {"error": 原因}
+        Dictionary<string, string> errors = PleromaJson.ParseErrors(reply.ResultJson ?? "");
+        return (false, errors.Values.FirstOrDefault(v => v.Length > 0) ?? "删除失败");
+    }
+}
