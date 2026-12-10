@@ -95,7 +95,7 @@ final class PleromaStore: ObservableObject {
     }
 
     func title(of id: String) -> String {
-        models.first { $0.id == id }?.title ?? id
+        models.first { $0.id == id }?.pickerTitle ?? id
     }
 
     func startWatching() {
@@ -889,7 +889,7 @@ struct SyzygySection: View {
                         onSelect(m.id)
                     } label: {
                         HStack {
-                            Text(m.title)
+                            Text(m.pickerTitle)
                             if m.id == selectedId {
                                 Image(systemName: "checkmark")
                             }

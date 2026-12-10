@@ -35,6 +35,7 @@ object PleromaCore {
     data class Model(
         val id: String = "",
         val title: String = "",
+        val picker_title: String = "",
         val note: String = "",
         val file: String = "",
         val role: String = "generalist",
@@ -50,6 +51,7 @@ object PleromaCore {
         val vocab_size: Long = 0,
     ) {
         val expert get() = role == "expert"
+        val pickerTitle get() = picker_title.ifBlank { title }
 
         val canDownload get() =
             listOf(id, file, vocab, vocab_remote).all { filename.matches(it) } &&

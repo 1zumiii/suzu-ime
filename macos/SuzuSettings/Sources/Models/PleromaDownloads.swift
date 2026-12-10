@@ -4,6 +4,7 @@ import Foundation
 struct PleromaModel: Decodable, Identifiable, Hashable, Sendable {
     let id: String
     let title: String
+    let picker_title: String?
     let note: String
     let role: String
     let available: Bool
@@ -19,6 +20,7 @@ struct PleromaModel: Decodable, Identifiable, Hashable, Sendable {
     let vocab_size: Int64
 
     var isGeneralist: Bool { role != "expert" }
+    var pickerTitle: String { picker_title ?? title }
 
     var canDownload: Bool {
         let filename = #"^[A-Za-z0-9_-][A-Za-z0-9_.-]*$"#

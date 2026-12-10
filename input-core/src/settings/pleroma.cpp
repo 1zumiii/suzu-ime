@@ -398,6 +398,18 @@ std::vector<const char *> active_slots(const std::map<std::string, std::string> 
     return {"a", "b"};
 }
 
+std::string picker_title(const Model & m, const std::string & title) {
+    const std::string prefix = "Suzu-Pleroma-";
+    if (title.size() <= prefix.size() || title.compare(0, prefix.size(), prefix) != 0) return title;
+
+    const auto code = title.substr(prefix.size());
+    auto label = m.note.substr(0, std::min(m.note.find("（"), m.note.find('(')));
+    const auto end = label.find_last_not_of(" \t");
+    if (end == std::string::npos) return code;
+    label.resize(end + 1);
+    return code + "（" + label + "）";
+}
+
 SuzuStatus library_json_impl(const Paths & ps, std::string * out) {
     std::vector<Model> models;
     std::vector<Preset> presets;
@@ -411,7 +423,8 @@ SuzuStatus library_json_impl(const Paths & ps, std::string * out) {
     for (size_t i = 0; i < models.size(); i++) {
         const Model & m = models[i];
         const Resolved r = resolve(ps, m);
-        o << (i ? "," : "") << "{\"id\":" << json::quote(m.id) << ",\"title\":" << json::quote(m.title.empty() ? m.id : m.title)
+        const auto & title = m.title.empty() ? m.id : m.title;
+        o << (i ? "," : "") << "{\"id\":" << json::quote(m.id) << ",\"title\":" << json::quote(title)
           << ",\"note\":" << json::quote(m.note) << ",\"role\":" << json::quote(m.role == "expert" ? "expert" : "generalist")
           << ",\"file\":" << json::quote(m.file) << ",\"vocab\":" << json::quote(m.vocab)
           << ",\"model_path\":" << json::quote(r.model) << ",\"vocab_path\":" << json::quote(r.vocab)
@@ -419,7 +432,8 @@ SuzuStatus library_json_impl(const Paths & ps, std::string * out) {
           << ",\"sha256\":" << json::quote(m.sha256) << ",\"size\":" << json::number(m.size > 0 ? m.size : 0)
           << ",\"vocab_remote\":" << json::quote(m.vocab_remote.empty() ? m.file + ".vocab.txt" : m.vocab_remote)
           << ",\"vocab_sha256\":" << json::quote(m.vocab_sha256) << ",\"vocab_size\":" << json::number(m.vocab_size > 0 ? m.vocab_size : 0)
-          << ",\"available\":" << (r.available ? "true" : "false") << ",\"owned\":" << (r.owned ? "true" : "false") << "}";
+          << ",\"available\":" << (r.available ? "true" : "false") << ",\"owned\":" << (r.owned ? "true" : "false")
+          << ",\"picker_title\":" << json::quote(picker_title(m, title)) << "}";
     }
     o << "],\"presets\":[";
     for (size_t i = 0; i < presets.size(); i++) {

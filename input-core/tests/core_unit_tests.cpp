@@ -796,9 +796,9 @@ void test_pleroma_assets() {
                                     pg_sha + R"(","size":13}]})");
     spit(share / "pleroma.json", R"({"schema": 1,
   "models": [
-    {"id": "pg200", "title": "PG200", "file": "pg200.gguf", "vocab": "pg200.vocab.txt",
+    {"id": "pg200", "title": "Suzu-UER6-PG200", "note": "6 层通用模型", "file": "pg200.gguf", "vocab": "pg200.vocab.txt",
      "repo": "r", "revision": "v", "sha256": ")" + pg_sha + R"(", "size": 13, "vocab_sha256": ")" + pv_sha + R"(", "vocab_size": 9},
-    {"id": "sophia", "title": "Sophia", "file": "sophia.gguf", "vocab": "p.vocab.txt", "vocab_remote": "p.vocab.txt",
+    {"id": "sophia", "title": "Suzu-Pleroma-Sophia", "note": "通用模型（日常口语）", "file": "sophia.gguf", "vocab": "p.vocab.txt", "vocab_remote": "p.vocab.txt",
      "repo": "r2", "revision": "v2", "sha256": "", "size": 5, "requires": ["diff_attn"]},
     {"id": "future", "title": "新架构", "file": "f.gguf", "vocab": "p.vocab.txt", "requires": ["diff_attn", "warp_drive"]}
   ],
@@ -807,6 +807,8 @@ void test_pleroma_assets() {
 })");
     const std::string cat = (share / "pleroma.json").u8string(), md = mdir.u8string();
     CHECK_EQ(pleroma::library_json(ud.u8string(), cat, md, &out), SUZU_OK);
+    CHECK(out.find(R"("picker_title":"Suzu-UER6-PG200")") != std::string::npos);
+    CHECK(out.find(R"("picker_title":"Sophia（通用模型）")") != std::string::npos);
     // PG200 引用“模型”页的文件，不属于模型库目录
     CHECK(out.find("\"model_path\":\"" + (mdir / "pg200.gguf").generic_u8string() + "\"") != std::string::npos);
     CHECK(out.find("\"vocab_path\":\"" + (mdir / "PG200.vocab.txt").generic_u8string() + "\"") != std::string::npos);

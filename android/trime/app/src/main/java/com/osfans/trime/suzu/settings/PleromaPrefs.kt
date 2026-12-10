@@ -215,7 +215,7 @@ class PleromaPrefs(
     }
 
     private fun titleOf(id: String): String =
-        library?.models?.firstOrNull { it.id == id }?.title ?: ctx.getString(R.string.suzu_pleroma_unset)
+        library?.models?.firstOrNull { it.id == id }?.pickerTitle ?: ctx.getString(R.string.suzu_pleroma_unset)
 
     /** 加载状态由推理服务写（suzu_pleroma_status.json），经核心的读接口带回来。已加载时返回 null，卡片不多写一句 */
     private fun statusText(s: PleromaCore.Selection): String? {
@@ -240,7 +240,7 @@ class PleromaPrefs(
         ctx.radioSheet(
             icon = "layers_outline",
             title = ctx.getString(if (slot == "id_a") R.string.suzu_pleroma_model_a else R.string.suzu_pleroma_model_b),
-            options = list.map { SheetOption(it.title, it.note) },
+            options = list.map { SheetOption(it.pickerTitle, it.note) },
             selected = list.indexOfFirst { it.id == current },
         ) { which -> save { PleromaCore.setModel(slot, list[which].id) } }
     }

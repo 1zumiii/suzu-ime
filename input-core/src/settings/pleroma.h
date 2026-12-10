@@ -16,7 +16,7 @@
 namespace suzu::input::pleroma {
 
 // 模型库：{"dir": 目录, "capabilities": [本核心支持的特性],
-//          "models": [{id, title, note, role, file, vocab, model_path, vocab_path, repo, revision, sha256, size,
+//          "models": [{id, title, picker_title, note, role, file, vocab, model_path, vocab_path, repo, revision, sha256, size,
 //                      vocab_remote, vocab_sha256, vocab_size, available, owned}],
 //          "presets": [{id, name, title, a, b, weight_a}], "error": 原因（可选）}
 // owned 为 false：模型引用的是“模型”页下载的文件。catalog、models_dir 可为空串
