@@ -1493,6 +1493,44 @@ int run_all_tests(const fs::path & root) {
                  SUZU_E_VALIDATION);
         CHECK(err_json.find("sha256_mismatch") != std::string::npos);
 
+        // 旧版本中途安装留下的权重不能单独激活。补齐词表后可以重试。
+        const fs::path installed_model = models_dir / "test1.gguf";
+        const fs::path installed_vocab = models_dir / "TEST1.vocab.txt";
+        fs::copy_file(staged_model, installed_model);
+        std::string list_json;
+        CHECK_EQ(suzu::input::models::catalog_json(
+                     catalog.u8string(), models_dir.u8string(), user_dir.u8string(), &list_json),
+                 SUZU_OK);
+        CHECK(list_json.find("\"installed\":false") != std::string::npos);
+        CHECK_EQ(suzu::input::models::activate(catalog.u8string(), "TEST1", models_dir.u8string(),
+                     user_dir.u8string(), &err_json),
+                 SUZU_E_VALIDATION);
+        CHECK(!fs::exists(user_dir / "suzu_active_model.json"));
+        fs::remove(installed_model);
+
+        // 词表发布失败时权重也尚未发布。
+        fs::create_directory(installed_vocab);
+        spit(installed_vocab / "block", "occupied");
+        CHECK_EQ(suzu::input::models::install_staged(
+                     catalog.u8string(), "TEST1", staged_model.u8string(), staged_vocab.u8string(),
+                     models_dir.u8string(), user_dir.u8string(), &err_json),
+                 SUZU_E_IO);
+        CHECK(err_json.find("vocab_io_failed") != std::string::npos);
+        CHECK(!fs::exists(installed_model));
+        fs::remove_all(installed_vocab);
+
+        // 更新词表后若权重发布失败，恢复安装前的词表。
+        spit(installed_vocab, "old vocabulary");
+        fs::create_directory(installed_model);
+        spit(installed_model / "block", "occupied");
+        CHECK_EQ(suzu::input::models::install_staged(
+                     catalog.u8string(), "TEST1", staged_model.u8string(), staged_vocab.u8string(),
+                     models_dir.u8string(), user_dir.u8string(), &err_json),
+                 SUZU_E_IO);
+        CHECK(err_json.find("install_io_failed") != std::string::npos);
+        CHECK_EQ(slurp(installed_vocab), "old vocabulary");
+        fs::remove_all(installed_model);
+
         // 正常校验并原子安装
         err_json.clear();
         CHECK_EQ(suzu::input::models::install_staged(
@@ -1502,7 +1540,6 @@ int run_all_tests(const fs::path & root) {
         CHECK(fs::is_regular_file(models_dir / "test1.gguf"));
         CHECK(fs::is_regular_file(models_dir / "TEST1.vocab.txt"));
 
-        std::string list_json;
         CHECK_EQ(suzu::input::models::catalog_json(
                      catalog.u8string(), models_dir.u8string(), user_dir.u8string(), &list_json),
                  SUZU_OK);

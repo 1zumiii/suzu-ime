@@ -210,11 +210,6 @@ bool atomic_copy_file(const fs::path & src, const fs::path & dst) {
     }
     fs::rename(tmp, dst, ec);
     if (ec) {
-        fs::remove(dst, ec);
-        ec.clear();
-        fs::rename(tmp, dst, ec);
-    }
-    if (ec) {
         fs::remove(tmp, ec);
         return false;
     }
@@ -315,6 +310,47 @@ fs::path vocab_target_path(const fs::path & models_dir, const CatalogEntry & ent
     return models_dir / (entry.id + ".vocab.txt");
 }
 
+bool requires_vocab(const CatalogEntry & entry) {
+    return entry.vocab_size != 0 || !entry.vocab_sha256.empty();
+}
+
+bool valid_vocab(const CatalogEntry & entry, const fs::path & path) {
+    std::error_code ec;
+    if (!fs::is_regular_file(path, ec)) return false;
+    if (entry.vocab_size != 0 && fs::file_size(path, ec) != entry.vocab_size) return false;
+    if (entry.vocab_sha256.empty()) return true;
+    std::string sha;
+    uint64_t size = 0;
+    return sha256_file(path_to_utf8(path), &sha, &size) && sha == entry.vocab_sha256;
+}
+
+struct InstalledModel {
+    fs::path weights, vocab;
+    uint64_t size = 0;
+    bool weights_exist = false;
+    bool size_ok = false;
+    bool vocab_ok = false;
+
+    bool ready(const CatalogEntry & entry) const {
+        return size_ok && (!requires_vocab(entry) || vocab_ok);
+    }
+};
+
+InstalledModel inspect_model(const fs::path & directory, const CatalogEntry & entry) {
+    InstalledModel result{directory / fs::u8path(entry.file), vocab_target_path(directory, entry)};
+    std::error_code ec;
+    result.weights_exist = fs::is_regular_file(result.weights, ec);
+    if (result.weights_exist) {
+        uint64_t size = fs::file_size(result.weights, ec);
+        if (!ec) {
+            result.size = size;
+            result.size_ok = entry.size == 0 || result.size == entry.size;
+        }
+    }
+    result.vocab_ok = valid_vocab(entry, result.vocab);
+    return result;
+}
+
 void set_error_json(std::string * out_error_json, const std::string & code, const std::string & message) {
     if (!out_error_json) return;
     std::ostringstream oss;
@@ -370,14 +406,8 @@ SuzuStatus catalog_json(const std::string & catalog_path,
     for (size_t i = 0; i < entries.size(); ++i) {
         if (i > 0) oss << ",";
         const auto & e = entries[i];
-        const fs::path model_file = mdir / fs::u8path(e.file);
-        const fs::path vocab_file = vocab_target_path(mdir, e);
-        std::error_code ec;
-        const bool model_exists = fs::is_regular_file(model_file, ec);
-        const uint64_t local_size = model_exists ? fs::file_size(model_file, ec) : 0;
-        const bool vocab_exists = fs::is_regular_file(vocab_file, ec);
-        const bool size_ok = model_exists && (e.size == 0 || local_size == e.size);
-        const bool installed = model_exists && size_ok;
+        const InstalledModel model = inspect_model(mdir, e);
+        const bool installed = model.ready(e);
         const bool active = installed && (!active_id.empty() && active_id == e.id);
 
         oss << "{"
@@ -392,10 +422,10 @@ SuzuStatus catalog_json(const std::string & catalog_path,
             << ",\"vocab_size\":" << e.vocab_size
             << ",\"top_gate\":" << json::quote(e.top_gate)
             << ",\"installed\":" << (installed ? "true" : "false")
-            << ",\"vocab_installed\":" << (vocab_exists ? "true" : "false")
+            << ",\"vocab_installed\":" << (model.vocab_ok ? "true" : "false")
             << ",\"active\":" << (active ? "true" : "false")
-            << ",\"local_size\":" << local_size
-            << ",\"local_path\":" << json::quote(path_to_utf8(model_file))
+            << ",\"local_size\":" << model.size
+            << ",\"local_path\":" << json::quote(path_to_utf8(model.weights))
             << "}";
     }
     oss << "]}";
@@ -466,19 +496,41 @@ SuzuStatus install_staged(const std::string & catalog_path,
     }
 
     const fs::path mdir = path_from_utf8(models_dir);
-    const fs::path dst_model = mdir / fs::u8path(entry->file);
-    if (!atomic_copy_file(path_from_utf8(staged_model_path), dst_model)) {
+    const fs::path dst_vocab = vocab_target_path(mdir, *entry);
+    const bool vocab_ok = valid_vocab(*entry, dst_vocab);
+    if (staged_vocab_path.empty() && requires_vocab(*entry) && !vocab_ok) {
+        set_error_json(out_error_json, "vocab_required", "目标模型需要完整的词表");
+        return SUZU_E_VALIDATION;
+    }
+
+    // 已校验的词表可复用。先就绪词表，再发布权重。
+    const bool publish_vocab = !staged_vocab_path.empty() && (!vocab_ok || entry->vocab_sha256.empty());
+    std::error_code ec;
+    fs::path previous_vocab = dst_vocab;
+    previous_vocab += ".previous";
+    const bool had_vocab = publish_vocab && fs::is_regular_file(dst_vocab, ec);
+    if (had_vocab && !fs::copy_file(dst_vocab, previous_vocab, fs::copy_options::overwrite_existing, ec)) {
+        set_error_json(out_error_json, "vocab_io_failed", "备份模型词表失败");
+        return SUZU_E_IO;
+    }
+    if (publish_vocab && !atomic_copy_file(path_from_utf8(staged_vocab_path), dst_vocab)) {
+        if (had_vocab) fs::remove(previous_vocab, ec);
+        set_error_json(out_error_json, "vocab_io_failed", "原子写入词表文件失败");
+        return SUZU_E_IO;
+    }
+    if (!atomic_copy_file(path_from_utf8(staged_model_path), mdir / fs::u8path(entry->file))) {
+        if (publish_vocab) {
+            if (had_vocab) fs::rename(previous_vocab, dst_vocab, ec);
+            else fs::remove(dst_vocab, ec);
+            if (ec) {
+                set_error_json(out_error_json, "vocab_restore_failed", "恢复原词表失败");
+                return SUZU_E_IO;
+            }
+        }
         set_error_json(out_error_json, "install_io_failed", "原子写入模型文件失败");
         return SUZU_E_IO;
     }
-
-    if (!staged_vocab_path.empty()) {
-        const fs::path dst_vocab = vocab_target_path(mdir, *entry);
-        if (!atomic_copy_file(path_from_utf8(staged_vocab_path), dst_vocab)) {
-            set_error_json(out_error_json, "vocab_io_failed", "原子写入词表文件失败");
-            return SUZU_E_IO;
-        }
-    }
+    if (had_vocab) fs::remove(previous_vocab, ec);
 
     // 如果尚未有激活模型，自动激活当前刚安装的模型
     if (!user_data_dir.empty() && read_active_model_id(user_data_dir).empty()) {
@@ -515,24 +567,25 @@ SuzuStatus activate(const std::string & catalog_path,
         return SUZU_E_NOT_FOUND;
     }
 
-    const fs::path mdir = path_from_utf8(models_dir);
-    const fs::path model_file = mdir / fs::u8path(entry->file);
-    std::error_code ec;
-    if (!fs::is_regular_file(model_file, ec)) {
+    const InstalledModel model = inspect_model(path_from_utf8(models_dir), *entry);
+    if (!model.weights_exist) {
         set_error_json(out_error_json, "model_not_installed", "目标模型尚未安装，无法切换");
         return SUZU_E_NOT_FOUND;
     }
-    if (entry->size > 0 && fs::file_size(model_file, ec) != entry->size) {
+    if (!model.size_ok) {
         set_error_json(out_error_json, "model_corrupted", "已安装的模型文件大小异常");
         return SUZU_E_VALIDATION;
     }
+    if (!model.ready(*entry)) {
+        set_error_json(out_error_json, "vocab_required", "模型词表缺失或未通过校验");
+        return SUZU_E_VALIDATION;
+    }
 
-    const fs::path vocab_file = vocab_target_path(mdir, *entry);
     std::ostringstream state_json;
     state_json << "{"
                << "\"active_id\":" << json::quote(entry->id)
-               << ",\"model_path\":" << json::quote(path_to_utf8(model_file))
-               << ",\"vocab_path\":" << json::quote(fs::is_regular_file(vocab_file, ec) ? path_to_utf8(vocab_file) : "")
+               << ",\"model_path\":" << json::quote(path_to_utf8(model.weights))
+               << ",\"vocab_path\":" << json::quote(model.vocab_ok ? path_to_utf8(model.vocab) : "")
                << ",\"top_gate\":" << json::quote(entry->top_gate)
                << "}\n";
 
