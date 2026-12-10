@@ -131,6 +131,11 @@ $modelsJson = Join-Path $repoRoot "models.json"
 if (Test-Path $modelsJson) {
   Copy-Item -Path $modelsJson -Destination (Join-Path $shareDir "models.json") -Force
 }
+# pleroma.json: model library catalog for Syzygy (two-model) inference (shared with Android and macOS)
+$pleromaJson = Join-Path $repoRoot "pleroma.json"
+if (Test-Path $pleromaJson) {
+  Copy-Item -Path $pleromaJson -Destination (Join-Path $shareDir "pleroma.json") -Force
+}
 # dicts.json: catalog of built-in add-on dictionaries for the Settings dictionary page (shared with Android and macOS)
 $dictsJson = Join-Path $repoRoot "dicts.json"
 if (Test-Path $dictsJson) {

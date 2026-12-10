@@ -114,6 +114,32 @@ public class PleromaJsonTests
     }
 
     [Fact]
+    public void Catalog_fields_for_shared_assets_parse()
+    {
+        PleromaLibrary? lib = PleromaJson.ParseLibrary("""
+            {"dir":"C:/u/pleroma","capabilities":["diff_attn"],"models":[
+              {"id":"pg200","title":"Suzu-UER6-PG200","role":"generalist","file":"suzu-uer6-pg200.q8_0.gguf","vocab":"suzu-uer.vocab.txt",
+               "model_path":"C:/m/suzu-uer6-pg200.q8_0.gguf","vocab_path":"C:/m/PG200.vocab.txt",
+               "vocab_remote":"suzu-uer6-pg200.q8_0.gguf.vocab.txt","vocab_sha256":"16a9","vocab_size":20573,
+               "available":true,"owned":false},
+              {"id":"sophia","title":"Suzu-Pleroma-Sophia","role":"generalist","file":"suzu-pleroma-sophia.q8_0.gguf",
+               "vocab":"suzu-pleroma.vocab.txt","vocab_remote":"suzu-pleroma.vocab.txt","available":false,"owned":true}],
+             "presets":[{"id":"tech-precise","name":"高精度技术增强","title":"高精度技术增强：PG100 45% + Nous 55%","a":"pg100","b":"nous","weight_a":0.45},
+                        {"title":"旧写法：A 50% + B 50%","a":"a","b":"b","weight_a":0.5}]}
+            """);
+        Assert.NotNull(lib);
+        Assert.False(lib!.Models[0].Owned);
+        Assert.True(lib.Models[1].Owned);
+        Assert.Equal("suzu-uer6-pg200.q8_0.gguf.vocab.txt", lib.Models[0].VocabRemote);
+        Assert.Equal(20573, lib.Models[0].VocabSizeBytes);
+        Assert.Equal("16a9", lib.Models[0].VocabSha256);
+        Assert.Equal("tech-precise", lib.Presets[0].Id);
+        Assert.Equal("高精度技术增强", lib.Presets[0].Name);
+        Assert.Equal("", lib.Presets[1].Id);
+        Assert.Equal("旧写法", lib.Presets[1].Name);
+    }
+
+    [Fact]
     public void Validation_errors_keep_the_core_reasons()
     {
         Dictionary<string, string> errors = PleromaJson.ParseErrors("""{"id_a":"模型库里没有这个模型"}""");

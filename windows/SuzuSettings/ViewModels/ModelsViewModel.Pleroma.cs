@@ -1,5 +1,4 @@
 ﻿using System.Collections.ObjectModel;
-using System.Security.Cryptography;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SuzuSettings.Models;
@@ -641,8 +640,8 @@ public sealed partial class ModelsViewModel
             : $"{m.Title} 还没下载。{DownloadUnpublishedText}";
 
     /// <summary>
-    /// 下载模型库里的模型。来源与目录模型同一套（HuggingFace 与镜像，repo/revision/file，词表为 file + ".vocab.txt"），
-    /// 下完放进模型库目录：模型按 file、词表按 vocab 命名；共用的词表已在时不覆盖。
+    /// 下载模型库里的模型（见 PleromaDownloads.InstallAsync）。“模型”页已下载的同一文件由核心直接引用，
+    /// 显示为已下载，不会走到这里。
     /// </summary>
     internal Task DownloadLibraryModelAsync(PleromaModel m) =>
         GuardedAsync(async () =>
@@ -673,23 +672,7 @@ public sealed partial class ModelsViewModel
                 using (Busy.Begin())
                 {
                     var progress = new Progress<double>(p => LibraryDownloadProgress = p);
-                    var item = new ModelCatalogItem(m.Id, m.Title, m.File, m.SizeBytes, false, false, m.Repo, m.Revision);
-                    var (modelPath, vocabPath) = await _downloader.DownloadAiModelAsync(item, progress, CancellationToken.None);
-                    try
-                    {
-                        if (m.Sha256.Length > 0 && !string.Equals(await Sha256Async(modelPath), m.Sha256, StringComparison.OrdinalIgnoreCase))
-                        {
-                            throw new InvalidOperationException("文件校验失败。请重新下载。");
-                        }
-                        Directory.CreateDirectory(dir);
-                        string vocabDst = Path.Combine(dir, m.Vocab);
-                        if (!File.Exists(vocabDst)) File.Move(vocabPath, vocabDst);
-                        File.Move(modelPath, Path.Combine(dir, m.File), overwrite: true);
-                    }
-                    finally
-                    {
-                        TryDeleteDirectory(Path.GetDirectoryName(modelPath));
-                    }
+                    await PleromaDownloads.InstallAsync(_downloader, m, dir, progress, CancellationToken.None);
                 }
                 ShowManagerMessage($"已下载 {m.Title}。", error: false);
                 Feedback.Show(FeedbackSeverity.Success, $"已下载 {m.Title}", "");
@@ -737,26 +720,6 @@ public sealed partial class ModelsViewModel
     {
         ManagerMessageIsError = error;
         ManagerMessage = text;
-    }
-
-    private static async Task<string> Sha256Async(string path)
-    {
-        await using FileStream fs = File.OpenRead(path);
-        byte[] hash = await SHA256.HashDataAsync(fs);
-        return Convert.ToHexString(hash).ToLowerInvariant();
-    }
-
-    private static void TryDeleteDirectory(string? dir)
-    {
-        if (string.IsNullOrEmpty(dir)) return;
-        try
-        {
-            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // 下载服务会清理一小时前的暂存目录
-        }
     }
 
     [RelayCommand]

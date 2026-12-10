@@ -1,4 +1,5 @@
 ﻿using System.Text.Json;
+using SuzuSettings.Models;
 
 namespace SuzuSettings.Services;
 
@@ -23,6 +24,12 @@ public sealed class PleromaModel
     public string Revision { get; init; } = "";
     public string Sha256 { get; init; } = "";
     public long SizeBytes { get; init; }
+    /// <summary>远端词表文件名（名录的 vocab_remote，缺省为 File + ".vocab.txt"），下载后按 Vocab 命名。</summary>
+    public string VocabRemote { get; init; } = "";
+    public string VocabSha256 { get; init; } = "";
+    public long VocabSizeBytes { get; init; }
+    /// <summary>false：引用的是“模型”页下载的同一文件，删除要去“模型”页。</summary>
+    public bool Owned { get; init; } = true;
 
     public bool IsGeneralist => Role != "expert";
 
@@ -37,6 +44,10 @@ public sealed class PleromaModel
 
 public sealed class PleromaPreset
 {
+    /// <summary>稳定标识（名录的 id），不随显示名变化。</summary>
+    public string Id { get; init; } = "";
+    /// <summary>名录写的显示名；为空时从 Title 的冒号前取。</summary>
+    public string DisplayName { get; init; } = "";
     public string Title { get; init; } = "";
     public string A { get; init; } = "";
     public string B { get; init; } = "";
@@ -47,6 +58,7 @@ public sealed class PleromaPreset
     {
         get
         {
+            if (DisplayName.Length > 0) return DisplayName;
             int i = Title.IndexOf('：');
             if (i < 0) i = Title.IndexOf(':');
             return i < 0 ? Title : Title[..i];
@@ -130,6 +142,10 @@ public static class PleromaJson
                         Revision = Str(m, "revision"),
                         Sha256 = Str(m, "sha256"),
                         SizeBytes = (long)Math.Max(0, Num(m, "size", 0)),
+                        VocabRemote = Str(m, "vocab_remote"),
+                        VocabSha256 = Str(m, "vocab_sha256"),
+                        VocabSizeBytes = (long)Math.Max(0, Num(m, "vocab_size", 0)),
+                        Owned = !(m.TryGetProperty("owned", out JsonElement ow) && ow.ValueKind == JsonValueKind.False),
                     });
                 }
             }
@@ -140,6 +156,8 @@ public static class PleromaJson
                 {
                     presets.Add(new PleromaPreset
                     {
+                        Id = Str(p, "id"),
+                        DisplayName = Str(p, "name"),
                         Title = Str(p, "title"),
                         A = Str(p, "a"),
                         B = Str(p, "b"),
@@ -234,6 +252,60 @@ public static class PleromaJson
             return d;
         }
         return def;
+    }
+}
+
+/// <summary>
+/// 下载模型库里的一个模型：来源与目录模型同一套下载器（HuggingFace 与镜像，repo/revision/file；
+/// 词表为名录的 vocab_remote，缺省 file + ".vocab.txt"），模型与词表都按名录的 SHA-256 校验，
+/// 通过后放进模型库目录：模型按 file、词表按 vocab 命名；共用的词表已在时不覆盖。
+/// 校验或安装失败抛 InvalidOperationException / IOException，暂存文件总会清掉。
+/// </summary>
+public static class PleromaDownloads
+{
+    public static async Task InstallAsync(
+        IModelDownloadService downloader, PleromaModel m, string libraryDir,
+        IProgress<double>? progress, CancellationToken cancellationToken)
+    {
+        if (!ModelDownloadService.IsSafeFileName(m.File) || !ModelDownloadService.IsSafeFileName(m.Vocab))
+        {
+            throw new InvalidOperationException("模型库清单里的文件名不合法，已拒绝下载。");
+        }
+        var item = new ModelCatalogItem(m.Id, m.Title, m.File, m.SizeBytes, false, false, m.Repo, m.Revision,
+            VocabSizeBytes: m.VocabSizeBytes, VocabFile: m.VocabRemote);
+        var (modelPath, vocabPath) = await downloader.DownloadAiModelAsync(item, progress, cancellationToken);
+        try
+        {
+            if (m.Sha256.Length > 0 && !string.Equals(await Sha256Async(modelPath), m.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("文件校验失败。请重新下载。");
+            }
+            if (m.VocabSha256.Length > 0 && !string.Equals(await Sha256Async(vocabPath), m.VocabSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("词表校验失败。请重新下载。");
+            }
+            Directory.CreateDirectory(libraryDir);
+            string vocabDst = Path.Combine(libraryDir, m.Vocab);
+            if (!File.Exists(vocabDst)) File.Move(vocabPath, vocabDst);
+            File.Move(modelPath, Path.Combine(libraryDir, m.File), overwrite: true);
+        }
+        finally
+        {
+            try
+            {
+                string? dir = Path.GetDirectoryName(modelPath);
+                if (dir != null && Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static async Task<string> Sha256Async(string path)
+    {
+        await using FileStream fs = File.OpenRead(path);
+        byte[] hash = await System.Security.Cryptography.SHA256.HashDataAsync(fs);
+        return Convert.ToHexString(hash).ToLowerInvariant();
     }
 }
 

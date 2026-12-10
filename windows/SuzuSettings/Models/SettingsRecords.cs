@@ -30,7 +30,8 @@ public sealed record ModelCatalogItem(
     string Repo = "",
     string Revision = "",
     long VocabSizeBytes = 0,
-    bool VocabInstalled = false);
+    bool VocabInstalled = false,
+    string VocabFile = "");
 
 public sealed record GrammarStatusInfo(
     bool Installed,

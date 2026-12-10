@@ -21,6 +21,7 @@ struct ControlContext {
   std::string state_dir_utf8;
   std::string logs_dir_utf8;
   std::string catalog_path_utf8;
+  std::string pleroma_catalog_path_utf8;   // share\pleroma.json（组合推理的模型库名录）
 };
 
 // Routes management actions from the Control pipe, cleanly separated from

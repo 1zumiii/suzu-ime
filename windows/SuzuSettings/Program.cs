@@ -2,6 +2,7 @@
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.Windows.AppLifecycle;
+using SuzuSettings.Services;
 
 namespace SuzuSettings;
 
@@ -122,6 +123,40 @@ public static class Program
             return reply.ActionStatus == 0 ? 0 : 2;
         }
 
+        // 下载模型库里的一个模型（与设置页同一段代码），用于在本机测试服务上验收下载、校验与安装。
+        // 用法：--pleroma-download <控制管道> <模型 id> [--result-file 文件]；下载源见 ModelDownloadService.ModelHosts
+        if (args.Length >= 3 && args[0] == "--pleroma-download")
+        {
+            string? resultFile = FindArgValue(args, "--result-file");
+            string outText;
+            int code;
+            try
+            {
+                PleromaLibrary? lib = new PleromaService(args[1]).LibraryAsync().GetAwaiter().GetResult();
+                PleromaModel? m = lib?.Models.FirstOrDefault(x => x.Id == args[2]);
+                if (lib == null || m == null)
+                {
+                    outText = "error=模型库里没有这个模型";
+                    code = 1;
+                }
+                else
+                {
+                    PleromaDownloads.InstallAsync(new ModelDownloadService(), m, lib.Dir, null, CancellationToken.None)
+                        .GetAwaiter().GetResult();
+                    outText = "ok";
+                    code = 0;
+                }
+            }
+            catch (Exception ex)
+            {
+                outText = "error=" + ex.Message;
+                code = 2;
+            }
+            Console.WriteLine(outText);
+            WriteResultFile(resultFile, outText);
+            return code;
+        }
+
         CustomControlPipe = FindArgValue(args, "--control-pipe");
 #else
         // Release build MUST NOT expose headless CLI control flags so other same-user
@@ -129,7 +164,7 @@ public static class Program
         foreach (string a in args)
         {
             if (a == "--probe-control" || a == "--invoke-control" ||
-                a == "--invoke-migration-json" || a == "--control-pipe")
+                a == "--invoke-migration-json" || a == "--control-pipe" || a == "--pleroma-download")
             {
                 Console.Error.WriteLine($"Release SuzuSettings rejects CLI control flag: {a}");
                 return 2;

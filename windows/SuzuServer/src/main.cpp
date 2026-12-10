@@ -781,6 +781,8 @@ int RunServerMain(int argc, wchar_t** argv) {
   WideToUtf8(core_log_dir, control_ctx.logs_dir_utf8);
   WideToUtf8((std::filesystem::path(shared_dir) / L"models.json").wstring(),
              control_ctx.catalog_path_utf8);
+  WideToUtf8((std::filesystem::path(shared_dir) / L"pleroma.json").wstring(),
+             control_ctx.pleroma_catalog_path_utf8);
   ControlDispatcher dispatcher(core_bridge, control_ctx);
 
   PipeServer input_server(256);

@@ -99,6 +99,10 @@ class CoreBridge {
     decltype(&suzu_pleroma_read_json) pleroma_read_json = nullptr;
     decltype(&suzu_pleroma_write_json) pleroma_write_json = nullptr;
     decltype(&suzu_pleroma_remove_json) pleroma_remove_json = nullptr;
+    // 带随包名录与“模型”页下载目录的版本（复用已下载的同一文件），旧核心没有时为空，退回上面三个
+    decltype(&suzu_pleroma_library_json_ex) pleroma_library_json_ex = nullptr;
+    decltype(&suzu_pleroma_write_json_ex) pleroma_write_json_ex = nullptr;
+    decltype(&suzu_pleroma_remove_json_ex) pleroma_remove_json_ex = nullptr;
     // 删除已下载的模型，旧核心没有时为空
     decltype(&suzu_models_remove) models_remove = nullptr;
   };

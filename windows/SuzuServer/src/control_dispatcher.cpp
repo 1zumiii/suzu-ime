@@ -329,14 +329,21 @@ void ControlDispatcher::DispatchPleroma(const std::string& action,
                                         std::string& out_result_json) const {
   const auto* api = bridge_.management_api();
   const char* user = ctx_.user_dir_utf8.c_str();
+  // 随包名录 share\pleroma.json 与“模型”页的下载目录：模型库复用已下载的同一文件
+  const char* catalog = ctx_.pleroma_catalog_path_utf8.c_str();
+  const char* models = ctx_.models_dir_utf8.c_str();
   char* j = nullptr;
   auto not_implemented = [&]() {
     out_status = SUZU_E_NOT_IMPLEMENTED;
     out_result_json = "{\"error\":\"输入核心版本太旧，不支持组合推理\"}";
   };
   if (action == "pleroma.library") {
-    if (!api->pleroma_library_json) return not_implemented();
-    out_status = static_cast<uint32_t>(api->pleroma_library_json(user, &j));
+    if (api->pleroma_library_json_ex) {
+      out_status = static_cast<uint32_t>(api->pleroma_library_json_ex(user, catalog, models, &j));
+    } else {
+      if (!api->pleroma_library_json) return not_implemented();
+      out_status = static_cast<uint32_t>(api->pleroma_library_json(user, &j));
+    }
     out_result_json = j ? TakeCoreString(api->string_free, j) : "{}";
     return;
   }
@@ -352,12 +359,14 @@ void ControlDispatcher::DispatchPleroma(const std::string& action,
       out_result_json = "{\"error\":\"当前会话为只读实例，无法修改模型设置\"}";
       return;
     }
-    if (!api->pleroma_write_json) return not_implemented();
+    if (!api->pleroma_write_json_ex && !api->pleroma_write_json) return not_implemented();
     // changes 是 JSON 字符串（控制通道的请求只支持一层键值）
     const std::string changes = GetStringField(kv, "changes");
     std::lock_guard<std::mutex> write_lock(write_io_mu_);
-    out_status = static_cast<uint32_t>(api->pleroma_write_json(
-        user, changes.empty() ? "{}" : changes.c_str(), &j));
+    out_status = static_cast<uint32_t>(
+        api->pleroma_write_json_ex
+            ? api->pleroma_write_json_ex(user, catalog, models, changes.empty() ? "{}" : changes.c_str(), &j)
+            : api->pleroma_write_json(user, changes.empty() ? "{}" : changes.c_str(), &j));
     // 校验失败时 j 是 {"键": "原因"}
     out_result_json = j ? TakeCoreString(api->string_free, j) : "{}";
     return;
@@ -368,10 +377,12 @@ void ControlDispatcher::DispatchPleroma(const std::string& action,
       out_result_json = "{\"error\":\"当前会话为只读实例，无法删除模型\"}";
       return;
     }
-    if (!api->pleroma_remove_json) return not_implemented();
+    if (!api->pleroma_remove_json_ex && !api->pleroma_remove_json) return not_implemented();
     const std::string id = GetStringField(kv, "id");
     std::lock_guard<std::mutex> write_lock(write_io_mu_);
-    out_status = static_cast<uint32_t>(api->pleroma_remove_json(user, id.c_str(), &j));
+    out_status = static_cast<uint32_t>(
+        api->pleroma_remove_json_ex ? api->pleroma_remove_json_ex(user, catalog, models, id.c_str(), &j)
+                                    : api->pleroma_remove_json(user, id.c_str(), &j));
     // 失败时 j 是 {"_": "原因"}
     out_result_json = j ? TakeCoreString(api->string_free, j) : "{}";
     return;

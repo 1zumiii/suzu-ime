@@ -27,6 +27,24 @@ public sealed class ModelDownloadService : IModelDownloadService
         return client;
     }
 
+    /// <summary>
+    /// 模型的下载源。正式构建固定为 HuggingFace 与 hf-mirror。Debug 与测试命令行构建可用环境变量 SUZU_DEV_MODEL_HOST
+    /// （例如 http://127.0.0.1:8765）换成本机的测试服务，目录结构同 HuggingFace（/{repo}/resolve/{revision}/{file}），
+    /// 用于仓库公开前验收下载、校验与安装。
+    /// </summary>
+    internal static string[] ModelHosts()
+    {
+#if DEBUG || SUZU_SETTINGS_TEST_CLI
+        string? dev = Environment.GetEnvironmentVariable("SUZU_DEV_MODEL_HOST");
+        if (!string.IsNullOrWhiteSpace(dev) && Uri.TryCreate(dev.TrimEnd('/'), UriKind.Absolute, out Uri? u) &&
+            (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps))
+        {
+            return new[] { dev.TrimEnd('/') };
+        }
+#endif
+        return new[] { "https://huggingface.co", "https://hf-mirror.com" };
+    }
+
     private static string ResolveStagingDir()
     {
         string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -84,7 +102,9 @@ public sealed class ModelDownloadService : IModelDownloadService
             throw new InvalidOperationException("模型名录缺少仓库或修订版本信息，无法在线下载。");
         }
 
-        if (!IsSafeFileName(item.Id) || !IsSafeFileName(item.File))
+        // 远端词表：名录写了就用它（几个模型共用一份词表），缺省为模型文件名 + ".vocab.txt"
+        string vocabRemote = string.IsNullOrEmpty(item.VocabFile) ? item.File + ".vocab.txt" : item.VocabFile;
+        if (!IsSafeFileName(item.Id) || !IsSafeFileName(item.File) || !IsSafeFileName(vocabRemote))
         {
             throw new InvalidOperationException("模型名录里的模型名或文件名不合法，已拒绝下载。");
         }
@@ -99,7 +119,7 @@ public sealed class ModelDownloadService : IModelDownloadService
 
         long totalExpected = Math.Max(1, item.SizeBytes + item.VocabSizeBytes);
         string[] hosts = await OrderHostsBySpeedAsync(
-            new[] { "https://huggingface.co", "https://hf-mirror.com" },
+            ModelHosts(),
             $"/{item.Repo}/resolve/{item.Revision}/{item.File}",
             cancellationToken);
 
@@ -109,7 +129,7 @@ public sealed class ModelDownloadService : IModelDownloadService
             try
             {
                 string modelUrl = $"{host}/{item.Repo}/resolve/{item.Revision}/{item.File}";
-                string vocabUrl = $"{host}/{item.Repo}/resolve/{item.Revision}/{item.File}.vocab.txt";
+                string vocabUrl = $"{host}/{item.Repo}/resolve/{item.Revision}/{vocabRemote}";
 
                 await DownloadFileAsync(
                     modelUrl,
