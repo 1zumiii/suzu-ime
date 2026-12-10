@@ -48,6 +48,8 @@ struct InputSourceInstaller {
     let helperURL: URL
     private let firstEnableURL: URL
     private let selectURL: URL
+    /// 设置程序看过联合推理介绍后留下的标记（SetupGuideView 的 InferenceIntro）
+    private let introURL: URL
 
     init() {
         // 本工具在 Suzu.app/Contents/Helpers/ 里，设置应用在它旁边。
@@ -63,6 +65,7 @@ struct InputSourceInstaller {
             .appendingPathComponent("Suzu", isDirectory: true)
         firstEnableURL = userDataDir.appendingPathComponent(Self.firstEnableMarker)
         selectURL = userDataDir.appendingPathComponent(Self.selectMarker)
+        introURL = userDataDir.appendingPathComponent(".intro-inference-seen")
     }
 
     /// 注册 Suzu.app。Suzu 还不在启用列表里时尝试启用，并留下标记供后面的步骤使用。
@@ -103,6 +106,11 @@ struct InputSourceInstaller {
     func finish() -> Int32 {
         guard FileManager.default.fileExists(atPath: firstEnableURL.path) else {
             InstallerTasks.log("upgrade; keeping the current input source")
+            // 还没看过联合推理介绍的老用户，升级后打开一次设置，设置会停在引导的推理模式这一步
+            if !FileManager.default.fileExists(atPath: introURL.path),
+               ProcessInfo.processInfo.environment["COMMAND_LINE_INSTALL"] == nil {
+                openSettings(arguments: [])
+            }
             return 0
         }
         remove(firstEnableURL)
@@ -114,17 +122,21 @@ struct InputSourceInstaller {
             InstallerTasks.log("command line install; not opening the setup guide")
             return 0
         }
+        openSettings(arguments: ["--setup"])
+        return 0
+    }
+
+    private func openSettings(arguments: [String]) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        process.arguments = ["-n", helperURL.path, "--args", "--setup"]
+        process.arguments = ["-n", helperURL.path] + (arguments.isEmpty ? [] : ["--args"] + arguments)
         do {
             try process.run()
             process.waitUntilExit()
-            InstallerTasks.log("opened the setup guide: \(process.terminationStatus)")
+            InstallerTasks.log("opened the setup guide \(arguments): \(process.terminationStatus)")
         } catch {
             InstallerTasks.log("could not open the setup guide: \(error.localizedDescription)")
         }
-        return 0
     }
 
     /// 首次安装留下标记时切到 Suzu，标记只用一次。返回是否切过去了。

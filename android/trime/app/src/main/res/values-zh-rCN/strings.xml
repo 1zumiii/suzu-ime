@@ -306,6 +306,16 @@
     <string name="suzu_pleroma_confirm_title">下载并使用模型？</string>
     <string name="suzu_pleroma_confirm_message">需要下载 %1$s（约 %2$d MB）。下载完成后自动切换。</string>
     <string name="suzu_pleroma_download_tap_stop">正在下载 · %1$d%%，点按停止</string>
+    <string name="suzu_pleroma_intro_title">新功能：联合推理</string>
+    <string name="suzu_pleroma_intro_message">两个模型按权重一起给候选打分，可按日常口语、正式表达、游戏、技术等场景选择组合。模型在本机运行，用到时再下载。</string>
+    <string name="suzu_pleroma_intro_open">前往模型与推理</string>
+    <string name="suzu_cat_setup">使用引导</string>
+    <string name="suzu_reopen_setup">重新打开使用引导</string>
+    <string name="suzu_reopen_setup_summary">再走一遍启用键盘和推理模式的设置步骤</string>
+    <string name="suzu_setup_inference_hint">新增联合推理：两个模型按权重一起打分，可按使用场景选组合。模型都在本机运行，不下载也能输入。</string>
+    <string name="suzu_setup_inference_needs">需下载约 %1$d MB。</string>
+    <string name="suzu_setup_inference_ready">模型已下载。</string>
+    <string name="suzu_use">使用</string>
     <string name="suzu_pleroma_download_pair">请先下载两个模型，其中至少一个是通用模型。</string>
     <string name="suzu_pleroma_model_in_use">联合推理正在使用此模型。请先切换模型或关闭联合推理。</string>
     <string name="suzu_start_ai">启动 AI 服务</string>
@@ -389,7 +399,7 @@
     <string name="user_dict_close">关闭</string>
     <string name="setup_title_enable">启用输入法</string>
     <string name="setup_title_select">设为默认输入法</string>
-    <string name="setup_title_model">下载 Suzu 模型</string>
+    <string name="setup_title_model">选择推理模式</string>
     <string name="setup_title_grammar">下载语法模型</string>
     <string name="setup_title_ai">启动 AI 服务</string>
     <string name="suzu_backend_app">应用内推理</string>

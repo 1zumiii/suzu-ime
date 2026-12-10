@@ -19,6 +19,7 @@ import com.osfans.trime.suzu.SuzuAssets
 import com.osfans.trime.suzu.SuzuModel
 import com.osfans.trime.suzu.ai.AiBackends
 import com.osfans.trime.suzu.ai.AppAiConnection
+import com.osfans.trime.suzu.ai.PleromaCore
 import com.osfans.trime.data.base.DataManager
 import com.osfans.trime.util.InputMethodUtils
 import com.osfans.trime.util.appContext
@@ -72,7 +73,7 @@ enum class SetupPage(val required: Boolean) {
         Model -> context.getString(R.string.suzu_setup_model_hint, model.sizeMb) + stateText(context, SuzuAsset.Model)
         Grammar -> context.getString(R.string.suzu_setup_grammar_hint, SuzuAsset.Grammar.sizeMb) + stateText(context, SuzuAsset.Grammar)
         Ai -> when {
-            !SuzuAssets.isInstalled(SuzuAsset.Model) -> context.getString(R.string.suzu_setup_ai_needs_model)
+            !inferenceReady() -> context.getString(R.string.suzu_setup_ai_needs_model)
             AiBackends.current(context).isAppService -> context.getString(R.string.suzu_setup_ai_app)
             else -> when (AiDaemonLauncher.availability()) {
                 AiDaemonLauncher.Availability.READY -> context.getString(R.string.suzu_setup_ai_ready)
@@ -103,7 +104,7 @@ enum class SetupPage(val required: Boolean) {
     fun downloadPercent(): Int? = asset?.let { (SuzuAssets.state(it) as? SuzuAssets.State.Downloading)?.percent }
 
     /** AI 服务要先有模型 */
-    fun isActionAvailable() = this != Ai || SuzuAssets.isInstalled(SuzuAsset.Model)
+    fun isActionAvailable() = this != Ai || inferenceReady()
 
     /** 语法模型较大，也可以选自己下载好的文件 */
     val canImportFile: Boolean get() = this == Grammar
@@ -160,13 +161,17 @@ enum class SetupPage(val required: Boolean) {
     fun isDone() = when (this) {
         Enable -> InputMethodUtils.checkIsTrimeEnabled()
         Select -> InputMethodUtils.checkIsTrimeSelected()
-        Model, Grammar -> SuzuAssets.isInstalled(asset!!)
+        Model -> inferenceReady()
+        Grammar -> SuzuAssets.isInstalled(asset!!)
         Ai -> aiStarted
     }
 
     companion object {
         private const val DECIDED_KEY = "suzu_setup_decided"
         private val prefs get() = PreferenceManager.getDefaultSharedPreferences(appContext)
+
+        /** 单模型已下载，或联合推理已启用（模型都已下载才会启用） */
+        fun inferenceReady() = SuzuAssets.isInstalled(SuzuAsset.Model) || PleromaCore.selection()?.enabled == true
 
         /** 这次进程里已启动过 AI 服务 */
         var aiStarted = false

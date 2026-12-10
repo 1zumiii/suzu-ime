@@ -43,6 +43,19 @@ class AdvancedSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInst
     override fun onPreferenceUiCreated(screen: PreferenceScreen) {
         // 界面模式挪到了主页“偏好设置”第一条
         screen.findPreference<androidx.preference.Preference>(AppPrefs.Advanced.UI_MODE)?.let { it.parent?.removePreference(it) }
+        screen.addCategory(screen.context.getString(R.string.suzu_cat_setup)) {
+            addPreference(
+                androidx.preference.Preference(context).apply {
+                    isIconSpaceReserved = false
+                    title = context.getString(R.string.suzu_reopen_setup)
+                    summary = context.getString(R.string.suzu_reopen_setup_summary)
+                    setOnPreferenceClickListener {
+                        context.startActivity(android.content.Intent(context, com.osfans.trime.ui.setup.SetupActivity::class.java))
+                        true
+                    }
+                },
+            )
+        }
         diagSwitches.clear()
         screen.addCategory(screen.context.getString(R.string.suzu_cat_diagnostics)) {
             for (d in SuzuFeatures.Diag.entries) {

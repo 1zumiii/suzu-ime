@@ -60,77 +60,88 @@ class InferenceModePreference(
         super.onBindViewHolder(holder)
         val root = holder.itemView as? FrameLayout ?: return
         val ctx = root.context
-        val density = ctx.resources.displayMetrics.density
         val pleroma = PleromaTheme.active()
         root.removeAllViews()
         root.clipChildren = !pleroma
         root.clipToPadding = !pleroma
         root.setPadding(ctx.dpx(16), ctx.dpx(8), ctx.dpx(16), ctx.dpx(8))
-        val h = ctx.dpx(54)
-        val pad = if (pleroma) ctx.dpx(3) else ctx.dpx(4)
-        val row = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            clipChildren = !pleroma
-            clipToPadding = !pleroma
-            background = if (pleroma) {
-                InferenceToggleTrackDrawable(density)
-            } else {
-                pill(ctx.themeColor(R.attr.suzuCardColor), h / 2f)
-            }
-            setPadding(pad, pad, pad, pad)
+        root.addView(ctx.inferenceModeToggle(labels, selected, onPick),
+                     FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.inferenceToggleHeight()))
+    }
+}
+
+/** 推理方式切换胶囊的高度 */
+fun Context.inferenceToggleHeight() = dpx(54)
+
+/** 推理方式切换胶囊：模型页顶部和引导页共用。第二段是组合推理，带交叠圆环标识 */
+fun Context.inferenceModeToggle(labels: List<CharSequence>, selected: Int, onPick: (Int) -> Unit): View {
+    val ctx = this
+    val density = ctx.resources.displayMetrics.density
+    val pleroma = PleromaTheme.active()
+    val h = ctx.inferenceToggleHeight()
+    val pad = if (pleroma) ctx.dpx(3) else ctx.dpx(4)
+    val row = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL
+        clipChildren = !pleroma
+        clipToPadding = !pleroma
+        background = if (pleroma) {
+            InferenceToggleTrackDrawable(density)
+        } else {
+            pill(ctx.themeColor(R.attr.suzuCardColor), h / 2f)
         }
-        labels.forEachIndexed { i, label ->
-            val on = i == selected
-            val fg = if (pleroma) {
-                if (on) 0xFFF5F1FF.toInt() else 0xFFB4ACCE.toInt()
-            } else {
-                ctx.themeColor(if (on) MR.attr.colorOnPrimaryContainer else MR.attr.colorOnSurfaceVariant)
-            }
-            // 图标和文字一起居中：放进居中的横排里，不用 TextView 的复合图标（它会贴到按钮边上）
-            val seg = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-                isClickable = true
-                isFocusable = true
-                contentDescription = label
-                if (on) {
-                    background = if (pleroma) {
-                        InferenceToggleSelectedDrawable(density)
-                    } else {
-                        pill(ctx.themeColor(MR.attr.colorPrimaryContainer), h / 2f)
-                    }
+        setPadding(pad, pad, pad, pad)
+    }
+    labels.forEachIndexed { i, label ->
+        val on = i == selected
+        val fg = if (pleroma) {
+            if (on) 0xFFF5F1FF.toInt() else 0xFFB4ACCE.toInt()
+        } else {
+            ctx.themeColor(if (on) MR.attr.colorOnPrimaryContainer else MR.attr.colorOnSurfaceVariant)
+        }
+        // 图标和文字一起居中：放进居中的横排里，不用 TextView 的复合图标（它会贴到按钮边上）
+        val seg = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            contentDescription = label
+            if (on) {
+                background = if (pleroma) {
+                    InferenceToggleSelectedDrawable(density)
                 } else {
-                    val ripple = if (pleroma) 0x24DFD4FF else ctx.themeColor(android.R.attr.colorControlHighlight)
-                    background = RippleDrawable(
-                        ColorStateList.valueOf(ripple),
-                        null,
-                        pill(0xFFFFFFFF.toInt(), h / 2f),
-                    )
-                    setOnClickListener { onPick(i) }
+                    pill(ctx.themeColor(MR.attr.colorPrimaryContainer), h / 2f)
                 }
-            }
-            if (i == FUSED) {
-                val sz = ctx.dpx(22)
-                seg.addView(
-                    ImageView(ctx).apply {
-                        setImageDrawable(SyzygyIconDrawable(fg, sz))
-                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    },
-                    LinearLayout.LayoutParams(sz, sz).apply { marginEnd = ctx.dpx(8) },
+            } else {
+                val ripple = if (pleroma) 0x24DFD4FF else ctx.themeColor(android.R.attr.colorControlHighlight)
+                background = RippleDrawable(
+                    ColorStateList.valueOf(ripple),
+                    null,
+                    pill(0xFFFFFFFF.toInt(), h / 2f),
                 )
+                setOnClickListener { onPick(i) }
             }
+        }
+        if (i == InferenceModePreference.FUSED) {
+            val sz = ctx.dpx(22)
             seg.addView(
-                TextView(ctx).apply {
-                    text = label
-                    setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleMedium)
-                    setTextColor(fg)
+                ImageView(ctx).apply {
+                    setImageDrawable(SyzygyIconDrawable(fg, sz))
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 },
+                LinearLayout.LayoutParams(sz, sz).apply { marginEnd = ctx.dpx(8) },
             )
-            row.addView(seg, LinearLayout.LayoutParams(0, h - pad * 2, 1f))
         }
-        root.addView(row, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h))
+        seg.addView(
+            TextView(ctx).apply {
+                text = label
+                setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleMedium)
+                setTextColor(fg)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            },
+        )
+        row.addView(seg, LinearLayout.LayoutParams(0, h - pad * 2, 1f))
     }
+    return row
 }
 
 /** Syzygy 模式下模型页顶部的大卡片：组合名、两个模型的权重条和“选择组合预设”入口 */

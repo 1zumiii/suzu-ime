@@ -54,6 +54,7 @@ import com.osfans.trime.ui.common.SheetButton
 import com.osfans.trime.ui.common.mdi
 import com.osfans.trime.ui.common.settingsSheet
 import com.osfans.trime.ui.common.themeColor
+import com.osfans.trime.suzu.settings.PleromaIntro
 import com.osfans.trime.ui.setup.SetupActivity
 import com.osfans.trime.util.item
 import com.osfans.trime.util.parcelable
@@ -185,6 +186,13 @@ class MainActivity : AppCompatActivity() {
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         processIntent(intent)
         if (savedInstanceState == null) checkNotificationPermission()
+        // 升级上来的老用户不走引导，弹一次联合推理介绍
+        if (savedInstanceState == null) {
+            PleromaIntro.showIfNeeded(this) {
+                navController.popBackStack(NavigationRoute.Main, false)
+                navController.navigate(NavigationRoute.Models)
+            }
+        }
     }
 
     // 放在 onStart：从后台回到设置也会检查，上次断网失败的检查能在联网后补上。成功后 24 小时内不再请求

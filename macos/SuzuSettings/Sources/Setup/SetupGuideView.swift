@@ -66,13 +66,38 @@ private enum SetupStep: Int, CaseIterable, Identifiable {
     }
 }
 
+/// 联合推理介绍的标记：用户目录里的空文件。安装包升级时据此决定要不要打开设置（见 suzu-input-source finish）
+enum InferenceIntro {
+    static let marker = ".intro-inference-seen"
+
+    static func seen(userDataDir: URL) -> Bool {
+        FileManager.default.fileExists(atPath: userDataDir.appendingPathComponent(marker).path)
+    }
+
+    static func markSeen(userDataDir: URL) {
+        let url = userDataDir.appendingPathComponent(marker)
+        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+        try? FileManager.default.createDirectory(at: userDataDir, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+    }
+}
+
 struct SetupGuideView: View {
     @ObservedObject var models: ModelStore
     @ObservedObject var pleroma: PleromaStore
     let finish: () -> Void
     let showModels: () -> Void
 
-    @State private var step: SetupStep = .enable
+    @State private var step: SetupStep
+
+    init(models: ModelStore, pleroma: PleromaStore, startAtInference: Bool = false,
+         finish: @escaping () -> Void, showModels: @escaping () -> Void) {
+        self.models = models
+        self.pleroma = pleroma
+        self.finish = finish
+        self.showModels = showModels
+        _step = State(initialValue: startAtInference ? .model : .enable)
+    }
     @State private var inputEnabled = false
     @State private var axTrusted: Bool?
     @State private var inferenceMode: InferenceMode = .syzygy

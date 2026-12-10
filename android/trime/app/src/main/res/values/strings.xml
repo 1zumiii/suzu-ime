@@ -307,6 +307,16 @@
     <string name="suzu_pleroma_confirm_title">Download and use models?</string>
     <string name="suzu_pleroma_confirm_message">%1$s will be downloaded (about %2$d MB). Joint inference turns on when the download finishes.</string>
     <string name="suzu_pleroma_download_tap_stop">Downloading · %1$d%% · tap to stop</string>
+    <string name="suzu_pleroma_intro_title">New: joint inference</string>
+    <string name="suzu_pleroma_intro_message">Two models score candidates together by weight. Pick a combination for everyday chat, formal writing, gaming or tech. Models run on this device and are downloaded when needed.</string>
+    <string name="suzu_pleroma_intro_open">Open Models &amp; inference</string>
+    <string name="suzu_cat_setup">Setup guide</string>
+    <string name="suzu_reopen_setup">Open the setup guide</string>
+    <string name="suzu_reopen_setup_summary">Go through the keyboard and inference mode steps again</string>
+    <string name="suzu_setup_inference_hint">New: joint inference. Two models score candidates together by weight; pick a combination for how you type. Models run on this device. Typing works without them.</string>
+    <string name="suzu_setup_inference_needs">Download needed, about %1$d MB.</string>
+    <string name="suzu_setup_inference_ready">Models downloaded.</string>
+    <string name="suzu_use">Use</string>
     <string name="suzu_pleroma_download_pair">Download two models, including a generalist, to use joint inference.</string>
     <string name="suzu_pleroma_model_in_use">Joint inference is using this model. Switch models or turn off joint inference first.</string>
     <string name="suzu_start_ai">Start AI service</string>
@@ -390,7 +400,7 @@
     <string name="user_dict_close">Close</string>
     <string name="setup_title_enable">Enable the keyboard</string>
     <string name="setup_title_select">Make it the default</string>
-    <string name="setup_title_model">Download a Suzu model</string>
+    <string name="setup_title_model">Choose an inference mode</string>
     <string name="setup_title_grammar">Download the grammar model</string>
     <string name="setup_title_ai">Start the AI service</string>
     <string name="suzu_backend_app">In-app inference</string>
