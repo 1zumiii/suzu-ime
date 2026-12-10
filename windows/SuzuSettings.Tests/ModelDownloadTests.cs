@@ -10,8 +10,10 @@ namespace SuzuSettings.Tests;
 /// <summary>名录里的模型名、文件名会拼进本地路径，必须挡住路径穿越。</summary>
 public class ModelDownloadTests
 {
-    [Fact]
-    public async Task Stopping_during_vocabulary_download_preserves_completed_weights()
+    [Theory]
+    [InlineData(3)]
+    [InlineData(8 * 1024 * 1024)]
+    public async Task Stopping_during_vocabulary_download_preserves_completed_weights(int weightsSize)
     {
         string dir = Path.Combine(Path.GetTempPath(), "suzu-download-" + Guid.NewGuid().ToString("N"));
         using var stopServer = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -23,7 +25,8 @@ public class ModelDownloadTests
         var vocabularyRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         int weightsRequests = 0;
         int vocabularyRequests = 0;
-        var model = new ModelCatalogItem("test", "Test", "model.gguf", 3, false, false, "org/model", "revision",
+        byte[] payload = Enumerable.Repeat((byte)'g', weightsSize).ToArray();
+        var model = new ModelCatalogItem("test", "Test", "model.gguf", weightsSize, false, false, "org/model", "revision",
             VocabSizeBytes: 2);
         var service = new ModelDownloadService(dir, new[] { $"http://127.0.0.1:{port}" });
 
@@ -36,10 +39,13 @@ public class ModelDownloadTests
                 using NetworkStream stream = connection.GetStream();
                 using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
                 string? request = await reader.ReadLineAsync(token);
-                while (!string.IsNullOrEmpty(await reader.ReadLineAsync(token))) { }
+                string? range = null;
+                while (await reader.ReadLineAsync(token) is { Length: > 0 } header)
+                {
+                    if (header.StartsWith("Range: bytes=", StringComparison.OrdinalIgnoreCase)) range = header[13..];
+                }
                 if (request == null) continue;
                 bool vocabulary = request.Contains(".vocab.txt ", StringComparison.Ordinal);
-                string body = vocabulary ? "vc" : "ggf";
                 if (!vocabulary) weightsRequests++;
                 if (vocabulary && ++vocabularyRequests == 1)
                 {
@@ -47,8 +53,21 @@ public class ModelDownloadTests
                     await releaseVocabulary.Task.WaitAsync(token);
                     continue;
                 }
-                byte[] response = Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}");
+                ReadOnlyMemory<byte> body = vocabulary ? "vc"u8.ToArray() : payload;
+                string status = "200 OK";
+                string contentRange = "";
+                if (!vocabulary && range != null)
+                {
+                    string[] bounds = range.Split('-');
+                    int start = int.Parse(bounds[0]);
+                    int end = int.Parse(bounds[1]);
+                    body = body.Slice(start, end - start + 1);
+                    status = "206 Partial Content";
+                    contentRange = $"Content-Range: bytes {start}-{end}/{payload.Length}\r\n";
+                }
+                byte[] response = Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nContent-Length: {body.Length}\r\n{contentRange}Connection: close\r\n\r\n");
                 await stream.WriteAsync(response, token);
+                await stream.WriteAsync(body, token);
             }
         }
 
@@ -61,13 +80,15 @@ public class ModelDownloadTests
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
             releaseVocabulary.SetResult();
             double partial = service.PartialProgress(model);
+            int initialRequests = weightsRequests;
 
             var (weights, vocab) = await service.DownloadAiModelAsync(model, null, stopServer.Token);
 
-            Assert.Equal(1, weightsRequests);
+            Assert.Equal(weightsSize > 3 ? 2 : 1, initialRequests);
+            Assert.Equal(initialRequests, weightsRequests);
             Assert.Equal(2, vocabularyRequests);
-            Assert.Equal(0.6, partial, precision: 4);
-            Assert.Equal("ggf", File.ReadAllText(weights));
+            Assert.Equal(Math.Min((double)weightsSize / (weightsSize + 2), 0.99), partial, precision: 4);
+            Assert.True(payload.AsSpan().SequenceEqual(File.ReadAllBytes(weights)));
             Assert.Equal("vc", File.ReadAllText(vocab));
         }
         finally
