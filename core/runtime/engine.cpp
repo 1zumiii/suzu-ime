@@ -1193,6 +1193,12 @@ void Engine::set_late_result_observer(LateResultObserver observer) {
     late_observer_ = std::move(p);
 }
 
+std::shared_ptr<const LateResultObserver> Engine::late_observer_for_locked(const ScoreJob & job) {
+    if (!job.abandoned || !job.ok || !score_queue_.empty()) return {};
+    std::lock_guard<std::mutex> lk(observer_mu_);
+    return late_observer_;
+}
+
 void Engine::notify_wait(WaitOutcome outcome) {
     std::shared_ptr<const WaitObserver> p;
     {
@@ -1388,10 +1394,7 @@ void Engine::worker_main() {
             if (injected_stall()) {
                 // 停顿期间被取消：按失败结束，不进模型
                 lk.lock();
-                job->done = true;
-                job->ok = false;
-                job->done_cv.notify_all();
-                if (job->partner) { job->partner->done = true; job->partner->ok = false; job->partner->done_cv.notify_all(); }
+                fail_job_locked(*job);
                 lk.unlock();
             } else if (job->is_lattice) {
                 run_lattice(job);
@@ -1410,15 +1413,10 @@ void Engine::worker_main() {
                 log_event("job aborted, context cache cleared");
             }
             // 等待方已超时返回、结果已进缓存，后面也没有更新的请求：通知调用方可以重新请求（在锁外回调）
-            if (job->abandoned && job->ok && !aborted && score_queue_.empty()) {
-                std::shared_ptr<const LateResultObserver> p;
-                {
-                    std::lock_guard<std::mutex> olk(observer_mu_);
-                    p = late_observer_;
-                }
-                if (p) {
+            if (!aborted) {
+                if (auto observer = late_observer_for_locked(*job)) {
                     lk.unlock();
-                    (*p)();
+                    (*observer)();
                     lk.lock();
                 }
             }
@@ -1736,13 +1734,15 @@ void Engine::do_unload(const char * why, bool keep_pool) {
     if (had) notify_load();
 }
 
-// 排队的任务一律以失败结束。捎带的生成任务不在队列里，要一并唤醒，否则它的等待方要等满时限
-void Engine::fail_queue_locked() {
+// 捎带的生成任务也须一并唤醒，否则它的等待方要等满时限。
+void Engine::fail_job_locked(ScoreJob & job) {
     auto fail = [](ScoreJob & j) { j.done = true; j.ok = false; j.done_cv.notify_all(); };
-    for (auto & job : score_queue_) {
-        fail(*job);
-        if (job->partner) fail(*job->partner);
-    }
+    fail(job);
+    if (job.partner) fail(*job.partner);
+}
+
+void Engine::fail_queue_locked() {
+    for (auto & job : score_queue_) fail_job_locked(*job);
     score_queue_.clear();
 }
 
@@ -1960,10 +1960,7 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
                 }
                 if (injected_stall()) {
                     std::lock_guard<std::mutex> lk(mu_);
-                    fg_job->done = true;
-                    fg_job->ok = false;
-                    fg_job->done_cv.notify_all();
-                    if (fg_job->partner) { fg_job->partner->done = true; fg_job->partner->ok = false; fg_job->partner->done_cv.notify_all(); }
+                    fail_job_locked(*fg_job);
                 } else {
                     run_score(fg_job);
                     apply_weights(*job);   // 插队任务可能是另一组权重
@@ -1977,10 +1974,7 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
                 std::shared_ptr<const LateResultObserver> late_cb;
                 {
                     std::lock_guard<std::mutex> lk(mu_);
-                    if (fg_job->abandoned && fg_job->ok && score_queue_.empty()) {
-                        std::lock_guard<std::mutex> olk(observer_mu_);
-                        late_cb = late_observer_;
-                    }
+                    late_cb = late_observer_for_locked(*fg_job);
                 }
                 if (late_cb) (*late_cb)();
             }

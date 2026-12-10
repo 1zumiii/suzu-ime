@@ -305,7 +305,9 @@ private:
     void track_prep_locked(const TokenSeq & ctx, PrepState state, double t_ms, bool by_job = false);
     int classify_miss_locked(const TokenSeq & ctx, double t_ms) const;
     void clear_prep_track_locked();
+    static void fail_job_locked(ScoreJob & job);
     void fail_queue_locked();
+    std::shared_ptr<const LateResultObserver> late_observer_for_locked(const ScoreJob & job);
     void notify_wait(WaitOutcome outcome);
     bool paused_locked() const;
     // SUZU_SYNC_AI（快速回放）：词典索引还在后台读时等它读完，让生成、词图与词频的结果不随时序变化
