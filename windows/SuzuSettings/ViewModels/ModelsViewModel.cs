@@ -266,10 +266,14 @@ public sealed partial class ModelsViewModel : PageViewModelBase
 
     private async Task ReloadAsync(CancellationToken cancellationToken)
     {
-        IsCatalogUnavailable = false;
         RefreshGrammarStatus();
         RefreshAiEnabled();
         await RefreshPleromaAsync(full: true);
+        await RefreshModelCatalogAsync(cancellationToken);
+    }
+
+    private async Task RefreshModelCatalogAsync(CancellationToken cancellationToken)
+    {
         if (cancellationToken.IsCancellationRequested) return;
 
         List<ModelCatalogItem>? items = await _service.ListModelsAsync();
@@ -279,6 +283,7 @@ public sealed partial class ModelsViewModel : PageViewModelBase
             if (Items.Count == 0) IsCatalogUnavailable = true;
             return;
         }
+        IsCatalogUnavailable = false;
 
         // 再次进入本页时目录通常没变：保留现有卡片，不整批重建（重建会让卡片闪一下）
         if (Items.Select(c => c.Item).SequenceEqual(items))

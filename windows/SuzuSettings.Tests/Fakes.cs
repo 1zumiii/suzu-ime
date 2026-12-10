@@ -188,13 +188,15 @@ internal sealed class FakeModelDownloadService : IModelDownloadService
     public int DownloadModelCalls { get; private set; }
     public int DownloadGrammarCalls { get; private set; }
     public int ImportGrammarCalls { get; private set; }
+    public Func<CancellationToken, Task>? ModelDownloadBlocker { get; set; }
 
-    public Task<(string ModelPath, string VocabPath)> DownloadAiModelAsync(
+    public async Task<(string ModelPath, string VocabPath)> DownloadAiModelAsync(
         ModelCatalogItem item, IProgress<double>? progress, CancellationToken cancellationToken)
     {
         DownloadModelCalls++;
+        if (ModelDownloadBlocker != null) await ModelDownloadBlocker(cancellationToken);
         progress?.Report(1.0);
-        return Task.FromResult(DownloadedModel);
+        return DownloadedModel;
     }
 
     public GrammarStatusInfo GetGrammarStatus(string userDir) => GrammarStatus;

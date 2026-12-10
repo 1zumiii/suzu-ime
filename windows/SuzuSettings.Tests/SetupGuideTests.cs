@@ -129,6 +129,46 @@ public class SetupGuideTests
     }
 
     [Fact]
+    public async Task Guide_loads_catalogs_when_service_recovers_after_initial_read()
+    {
+        var service = new FakeSettingsService { Models = null };
+        var pleroma = new FakePleromaService { LibraryAvailable = false };
+        var models = new ModelsViewModel(service, new RecordingFeedback(), new CountingBusy(), new FakePickers(),
+            new FakeStatusSource { CurrentStatus = FakeSettingsService.Info("writer") },
+            new FakeModelDownloadService(), pleroma);
+        await models.ActivateAsync(CancellationToken.None);
+        SetupGuideViewModel vm = Create(models);
+        try
+        {
+            Assert.Empty(vm.PresetChoices);
+            Assert.Null(vm.FeaturedModel);
+            service.Models = new() { new("PG200", "Suzu-UER6-PG200", "a.gguf", 1, true, true) };
+            pleroma.LibraryAvailable = true;
+            pleroma.Library = new()
+            {
+                Models = new()
+                {
+                    new() { Id = "pg200", Available = true },
+                    new() { Id = "sophia", Available = true },
+                },
+                Presets = new()
+                {
+                    new() { Id = "general", DisplayName = "综合增强", A = "pg200", B = "sophia", WeightA = 0.4 },
+                },
+            };
+
+            await vm.PollAsync();
+
+            Assert.Equal("综合增强", Assert.Single(vm.PresetChoices).Name);
+            Assert.Equal("PG200", vm.FeaturedModel?.Item.Id);
+        }
+        finally
+        {
+            vm.Detach();
+        }
+    }
+
+    [Fact]
     public void Guide_pops_once_per_revision()
     {
         string dir = Path.Combine(Path.GetTempPath(), "suzu-guide-" + Guid.NewGuid().ToString("N"));

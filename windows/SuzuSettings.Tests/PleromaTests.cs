@@ -9,6 +9,7 @@ namespace SuzuSettings.Tests;
 internal sealed class FakePleromaService : IPleromaService
 {
     public PleromaLibrary Library { get; set; } = new();
+    public bool LibraryAvailable { get; set; } = true;
     public bool Enabled { get; set; }
     public string Mode { get; set; } = "fused";
     public string IdA { get; set; } = "";
@@ -18,7 +19,7 @@ internal sealed class FakePleromaService : IPleromaService
     public PleromaStatus? Status { get; set; }
     public List<Dictionary<string, object>> Writes { get; } = new();
 
-    public Task<PleromaLibrary?> LibraryAsync() => Task.FromResult<PleromaLibrary?>(Library);
+    public Task<PleromaLibrary?> LibraryAsync() => Task.FromResult(LibraryAvailable ? Library : null);
 
     public Task<PleromaSelection?> ReadAsync() => Task.FromResult<PleromaSelection?>(new PleromaSelection
     {
@@ -451,6 +452,7 @@ public class ModelsPleromaTests
         _pleroma.Library!.Models.Add(new()
         {
             Id = "sophia", Title = "Suzu-Pleroma-Sophia", Available = sophiaAvailable,
+            File = "sophia.gguf", Vocab = "sophia.vocab.txt",
             Repo = "IzumiThe3rd/Suzu-Pleroma", Revision = new string('a', 40),
         });
         _pleroma.Library.Presets.Add(new() { Id = "general", DisplayName = "综合增强", A = "v2pg", B = "sophia", WeightA = 0.2 });
@@ -502,5 +504,97 @@ public class ModelsPleromaTests
         ModelsViewModel vm = Create();
         await vm.ActivateAsync(CancellationToken.None);
         return vm;
+    }
+
+    [Fact]
+    public async Task Completing_the_draft_uses_the_weight_edited_before_download()
+    {
+        await WithSophiaDownloadAsync(async (vm, model, started, complete) =>
+        {
+            vm.ModeIndex = ModelsViewModel.SyzygyMode;
+            Assert.False(_pleroma.Enabled);
+            vm.WeightPercent = 65;
+            Assert.Empty(_pleroma.Writes);
+
+            Task download = vm.DownloadLibraryModelAsync(model);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            complete.SetResult();
+            await download;
+
+            Assert.True(_pleroma.Enabled);
+            Assert.Equal(0.65, _pleroma.WeightA);
+            Assert.Equal(65, vm.WeightPercent);
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Completing_a_preset_download_does_not_override_switching_to_single(bool fromGuide)
+    {
+        await WithSophiaDownloadAsync(async (vm, model, started, complete) =>
+        {
+            vm.ModeIndex = ModelsViewModel.SyzygyMode;
+            var guide = fromGuide ? new SetupGuideViewModel(vm, () => true) : null;
+            try
+            {
+                if (guide != null) guide.PresetIndex = Array.FindIndex(guide.PresetChoices.ToArray(), c => c.Preset?.Id == "general");
+                Task download = guide?.UsePresetCommand.ExecuteAsync(null) ?? vm.DownloadCurrentPresetCommand.ExecuteAsync(null);
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                vm.ModeIndex = ModelsViewModel.SingleMode;
+                complete.SetResult();
+                await download;
+
+                Assert.True(File.Exists(Path.Combine(_pleroma.Library.Dir, model.File)));
+                Assert.False(_pleroma.Enabled);
+                Assert.True(vm.IsSingle);
+            }
+            finally
+            {
+                guide?.Detach();
+            }
+        });
+    }
+
+    private async Task WithSophiaDownloadAsync(
+        Func<ModelsViewModel, PleromaModel, TaskCompletionSource, TaskCompletionSource, Task> test)
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "suzu-pleroma-" + Guid.NewGuid().ToString("N"));
+        string staging = Path.Combine(folder, "staging");
+        Directory.CreateDirectory(staging);
+        try
+        {
+            AddGeneralPreset(sophiaAvailable: false);
+            _pleroma.Library = new PleromaLibrary
+            {
+                Dir = Path.Combine(folder, "library"),
+                Models = _pleroma.Library.Models,
+                Presets = _pleroma.Library.Presets,
+            };
+            PleromaModel model = _pleroma.Library.Models.Single(m => m.Id == "sophia");
+            string weights = Path.Combine(staging, model.File);
+            string vocab = Path.Combine(staging, model.Vocab);
+            File.WriteAllText(weights, "weights");
+            File.WriteAllText(vocab, "vocab");
+            _downloader.DownloadedModel = (weights, vocab);
+
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var complete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _downloader.ModelDownloadBlocker = async token =>
+            {
+                started.SetResult();
+                await complete.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+                _pleroma.Library.Models[_pleroma.Library.Models.IndexOf(model)] = new PleromaModel
+                {
+                    Id = model.Id, Title = model.Title, File = model.File, Vocab = model.Vocab,
+                    Repo = model.Repo, Revision = model.Revision, Available = true,
+                };
+            };
+            await test(await Activated(), model, started, complete);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 }

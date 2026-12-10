@@ -103,14 +103,25 @@ public sealed partial class ModelsViewModel
     private bool _suppress;
     private CancellationTokenSource? _weightCts;
 
-    // 草稿：用户切到了 Syzygy，但选的两个模型还没都下载好（见文件头）
-    private bool _draft;
-    private string _draftA = "";
-    private string _draftB = "";
-    private double? _draftWeight;
+    private sealed class FusionIntent(string a, string b, double weight, bool showDraft, PleromaPreset? preset = null)
+    {
+        public string A { get; set; } = a;
+        public string B { get; set; } = b;
+        public double Weight { get; set; } = weight;
+        public bool ShowDraft { get; } = showDraft;
+        public PleromaPreset? Preset { get; } = preset;
+    }
 
-    /// <summary>选中了缺模型的预设、正在下载：下拉框先停在它上面，下完启用。</summary>
-    private PleromaPreset? _pendingPreset;
+    // 当前窗口打算启用的组合。下载可以继续完成，但只有当前意图可以提交选择。
+    private FusionIntent? _fusionIntent;
+    private FusionIntent? Draft => _fusionIntent is { ShowDraft: true } draft ? draft : null;
+    private readonly SemaphoreSlim _selectionWriter = new(1);
+
+    private void SetFusionIntent(FusionIntent? intent)
+    {
+        _weightCts?.Cancel();
+        _fusionIntent = intent;
+    }
 
     /// <summary>在组合的下拉框里选了没下载的模型。页面弹出下载提示（ContentDialog）。</summary>
     public event Action<PleromaModel>? DownloadPrompt;
@@ -232,7 +243,14 @@ public sealed partial class ModelsViewModel
 
     /// <summary>停止正在进行的模型库下载。已下的部分保留，再点“继续下载”接着下。</summary>
     [RelayCommand]
-    private void CancelLibraryDownload() => _libraryDownloadCts?.Cancel();
+    private void CancelLibraryDownload()
+    {
+        if (_fusionIntent is { Preset: not null } intent)
+        {
+            SetFusionIntent(intent.ShowDraft ? new FusionIntent(intent.A, intent.B, intent.Weight, showDraft: true) : null);
+        }
+        _libraryDownloadCts?.Cancel();
+    }
 
     internal double LibraryPartialProgress(PleromaModel m) =>
         _downloader == null || !m.CanDownload ? 0 : _downloader.PartialProgress(PleromaDownloads.ToCatalogItem(m));
@@ -292,8 +310,12 @@ public sealed partial class ModelsViewModel
         if (sel != null) ApplySelection(sel, full);
     }
 
-    /// <summary>页面打开时每秒调用一次：加载状态由输入法写入，切换开关后也在这里跟上。</summary>
-    public Task PollAsync() => GuardedAsync(() => RefreshPleromaAsync(full: false));
+    /// <summary>设置和引导共用的刷新入口。首次名录读取失败时重试，取得名录后只跟随选择与加载状态。</summary>
+    public Task PollAsync() => GuardedAsync(async () =>
+    {
+        await RefreshPleromaAsync(full: _library == null);
+        if (IsCatalogUnavailable) await RefreshModelCatalogAsync(CancellationToken.None);
+    });
 
     private void RebuildChoices()
     {
@@ -364,14 +386,15 @@ public sealed partial class ModelsViewModel
     {
         _selection = sel;
         // 别处（Mac、另一个设置窗口）已经启用了组合：草稿作废，以文件为准
-        if (_draft && sel is { Enabled: true, Mode: "fused" }) _draft = false;
+        if (Draft is { Preset: null } && sel is { Enabled: true, Mode: "fused" }) SetFusionIntent(null);
+        FusionIntent? draft = Draft;
         _suppress = true;
         try
         {
-            ModeIndex = _draft || (sel.Enabled && sel.Mode == "fused") ? SyzygyMode : SingleMode;
-            IndexA = IndexOfChoice(_draft ? _draftA : sel.IdA);
-            IndexB = IndexOfChoice(_draft ? _draftB : sel.IdB);
-            if (full) WeightPercent = Math.Round(sel.WeightA * 100);
+            ModeIndex = draft != null || (sel.Enabled && sel.Mode == "fused") ? SyzygyMode : SingleMode;
+            IndexA = IndexOfChoice(draft?.A ?? sel.IdA);
+            IndexB = IndexOfChoice(draft?.B ?? sel.IdB);
+            if (full || draft != null) WeightPercent = Math.Round((draft?.Weight ?? sel.WeightA) * 100);
             PresetIndex = CurrentPresetIndex();
         }
         finally
@@ -404,20 +427,21 @@ public sealed partial class ModelsViewModel
     {
         List<PleromaPreset> presets = ListedPresets;
         int i = -1;
-        if (_pendingPreset is { } pending) i = presets.FindIndex(p => p.Id == pending.Id && p.A == pending.A && p.B == pending.B);
-        string a = _draft ? _draftA : _selection?.IdA ?? "";
-        string b = _draft ? _draftB : _selection?.IdB ?? "";
+        PleromaPreset? pending = _fusionIntent?.Preset;
+        if (pending != null) i = presets.FindIndex(p => p.Id == pending.Id && p.A == pending.A && p.B == pending.B);
+        string a = Draft?.A ?? _selection?.IdA ?? "";
+        string b = Draft?.B ?? _selection?.IdB ?? "";
         if (i < 0 && a.Length == 0 && b.Length == 0 && DefaultPreset is { } fallback) i = presets.IndexOf(fallback);
         double w = WeightPercent / 100.0;
         if (i < 0) i = presets.FindIndex(p => p.A == a && p.B == b && Math.Abs(p.WeightA - w) < 0.005);
-        CurrentPresetNeedsDownload = i >= 0 && _pendingPreset == null && MissingModels(presets[i]).Count > 0;
+        CurrentPresetNeedsDownload = i >= 0 && pending == null && MissingModels(presets[i]).Count > 0;
         return i >= 0 ? i : presets.Count;
     }
 
     private void UpdateStatusText(PleromaSelection sel)
     {
         const string waiting = "等待输入法加载，打字时生效";
-        if (_draft)
+        if (Draft != null)
         {
             PleromaStatusText = (_library?.Models.Count ?? 0) < 2
                 ? "模型库里的模型不足两个，还不能组合。输入法仍在使用原来的模型。"
@@ -468,18 +492,29 @@ public sealed partial class ModelsViewModel
         }
     }
 
-    private async Task<bool> WriteAsync(Dictionary<string, object> changes)
+    private async Task<bool> WriteAsync(Dictionary<string, object> changes, CancellationToken cancellationToken = default)
     {
         if (_pleroma == null) return false;
+        await _selectionWriter.WaitAsync(cancellationToken);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return await WriteSelectionAsync(changes, fullRefresh: false);
+        }
+        finally { _selectionWriter.Release(); }
+    }
+
+    private async Task<bool> WriteSelectionAsync(Dictionary<string, object> changes, bool fullRefresh)
+    {
         PleromaError = "";
-        PleromaWriteResult r = await _pleroma.WriteAsync(changes);
+        PleromaWriteResult r = await _pleroma!.WriteAsync(changes);
         if (!r.Ok)
         {
             PleromaError = r.Errors.Count > 0
                 ? string.Join("，", r.Errors.Values.OrderBy(v => v, StringComparer.Ordinal))
                 : r.Message ?? "保存失败";
         }
-        await RefreshPleromaAsync(full: false);
+        await RefreshPleromaAsync(full: fullRefresh);
         return r.Ok;
     }
 
@@ -488,6 +523,11 @@ public sealed partial class ModelsViewModel
     partial void OnAiEnabledChanged(bool value)
     {
         if (_suppress) return;
+        if (!value)
+        {
+            SetFusionIntent(null);
+            if (_selection != null) ApplySelection(_selection, full: true);
+        }
         _ = SetAiEnabledAsync(value);
     }
 
@@ -531,66 +571,54 @@ public sealed partial class ModelsViewModel
         List<string> ordered = all.Where(m => m.Available).Concat(all.Where(m => !m.Available)).Select(m => m.Id).ToList();
         string a = _selection?.IdA ?? "", b = _selection?.IdB ?? "";
         // 第一次用：默认“综合增强”（同 Mac）。两个模型都在就直接启用，否则进草稿，卡片上显示“下载并使用”
-        _draftWeight = null;
+        double weight = a.Length == 0 && b.Length == 0 ? 0.5 : _selection!.WeightA;
         if (a.Length == 0 && b.Length == 0 && DefaultPreset is { } preset)
         {
             a = preset.A;
             b = preset.B;
-            _draftWeight = preset.WeightA;
-            if (IsAvailable(a) && IsAvailable(b))
-            {
-                _draft = false;
-                if (await WriteAsync(new Dictionary<string, object>
-                    {
-                        ["enabled"] = true, ["mode"] = "fused", ["id_a"] = a, ["id_b"] = b, ["weight_a"] = preset.WeightA,
-                    }))
-                {
-                    await RefreshPleromaAsync(full: true);
-                }
-                return;
-            }
+            weight = preset.WeightA;
         }
         if (FindModel(a) == null) a = ordered.FirstOrDefault(id => id != b) ?? "";
         if (FindModel(b) == null || b == a) b = ordered.FirstOrDefault(id => id != a) ?? "";
 
-        if (a.Length > 0 && b.Length > 0 && IsAvailable(a) && IsAvailable(b))
+        var intent = new FusionIntent(a, b, weight, showDraft: !IsAvailable(a) || !IsAvailable(b));
+        SetFusionIntent(intent);
+        if (intent.ShowDraft)
         {
-            _draft = false;
-            var changes = new Dictionary<string, object> { ["enabled"] = true, ["mode"] = "fused" };
-            if (a != _selection?.IdA) changes["id_a"] = a;
-            if (b != _selection?.IdB) changes["id_b"] = b;
-            if (string.IsNullOrEmpty(_selection?.IdA) && string.IsNullOrEmpty(_selection?.IdB)) changes["weight_a"] = 0.5;
-            if (await WriteAsync(changes)) await RefreshPleromaAsync(full: true);
-            return;
-        }
-
-        _draft = true;
-        _draftA = a;
-        _draftB = b;
-        if (_draftWeight is { } dw)
-        {
-            _suppress = true;
-            try { WeightPercent = Math.Round(dw * 100); }
-            finally { _suppress = false; }
-        }
-        if (_selection != null) ApplySelection(_selection, full: false);
-    }
-
-    /// <summary>草稿里的 A、B 都下载好了：写入并启用组合。</summary>
-    private async Task CommitDraftIfReadyAsync()
-    {
-        if (!_draft || _draftA.Length == 0 || _draftB.Length == 0 || _draftA == _draftB) return;
-        if (!IsAvailable(_draftA) || !IsAvailable(_draftB)) return;
-        _draft = false;
-        var changes = new Dictionary<string, object> { ["enabled"] = true, ["mode"] = "fused", ["id_a"] = _draftA, ["id_b"] = _draftB };
-        if (string.IsNullOrEmpty(_selection?.IdA) && string.IsNullOrEmpty(_selection?.IdB)) changes["weight_a"] = _draftWeight ?? 0.5;
-        if (await WriteAsync(changes))
-        {
-            Feedback.Show(FeedbackSeverity.Success, "已启用组合推理", "下一次按键生效，不用重新部署。");
+            if (_selection != null) ApplySelection(_selection, full: false);
         }
         else
         {
-            _draft = true;   // 没写进去：留在草稿，错误已显示
+            await CommitFusionAsync(intent);
+        }
+    }
+
+    private async Task<bool> CommitFusionAsync(FusionIntent intent)
+    {
+        if (_pleroma == null) return false;
+        await _selectionWriter.WaitAsync();
+        try
+        {
+            if (!ReferenceEquals(_fusionIntent, intent) || intent.A == intent.B ||
+                !IsAvailable(intent.A) || !IsAvailable(intent.B)) return false;
+            bool saved = await WriteSelectionAsync(new Dictionary<string, object>
+            {
+                ["enabled"] = true, ["mode"] = "fused",
+                ["id_a"] = intent.A, ["id_b"] = intent.B, ["weight_a"] = intent.Weight,
+            }, fullRefresh: false);
+            if (ReferenceEquals(_fusionIntent, intent) && (saved || !intent.ShowDraft))
+                SetFusionIntent(null);
+            if (saved && _selection != null) ApplySelection(_selection, full: true);
+            return saved;
+        }
+        finally { _selectionWriter.Release(); }
+    }
+
+    private async Task CommitDraftIfReadyAsync()
+    {
+        if (Draft is { Preset: null } draft && await CommitFusionAsync(draft))
+        {
+            Feedback.Show(FeedbackSeverity.Success, "已启用组合推理", "下一次按键生效，不用重新部署。");
         }
     }
 
@@ -601,21 +629,29 @@ public sealed partial class ModelsViewModel
     private async Task ResumeSingleAsync()
     {
         PleromaError = "";
-        bool wasDraft = _draft;
-        _draft = false;
-        // 草稿期间什么都没写，推理还是原样：只把界面切回来
-        if (wasDraft && !(_selection is { Enabled: true, Mode: "fused" }))
+        bool wasDraft = Draft != null;
+        SetFusionIntent(null);
+        await _selectionWriter.WaitAsync();
+        try
         {
-            if (_selection != null) ApplySelection(_selection, full: false);
-            return;
+            // 先读完已发送的切换请求。若还在草稿阶段，推理仍使用原来的模型。
+            if (wasDraft && !(_selection is { Enabled: true, Mode: "fused" }))
+            {
+                if (_selection != null) ApplySelection(_selection, full: true);
+                return;
+            }
+            if (_pleroma != null)
+            {
+                string id = _selection?.IdSingle ?? "";
+                if (IsAvailable(id))
+                {
+                    await WriteSelectionAsync(new() { ["enabled"] = true, ["mode"] = "single" }, fullRefresh: false);
+                    return;
+                }
+                await WriteSelectionAsync(new() { ["enabled"] = false, ["mode"] = "single" }, fullRefresh: false);
+            }
         }
-        string id = _selection?.IdSingle ?? "";
-        if (id.Length > 0 && IsAvailable(id))
-        {
-            await WriteAsync(new Dictionary<string, object> { ["enabled"] = true, ["mode"] = "single" });
-            return;
-        }
-        await WriteAsync(new Dictionary<string, object> { ["enabled"] = false, ["mode"] = "single" });
+        finally { _selectionWriter.Release(); }
         if (!Items.Any(c => c.Item.Active) && Items.FirstOrDefault(c => c.Item.Installed) is { } first)
         {
             await ActivateAsync(first.Item);
@@ -626,7 +662,7 @@ public sealed partial class ModelsViewModel
     internal Task UseLibrarySingleAsync(string id) =>
         GuardedAsync(async () =>
         {
-            _draft = false;
+            SetFusionIntent(null);
             if (await WriteAsync(new Dictionary<string, object> { ["enabled"] = true, ["mode"] = "single", ["id_single"] = id }))
             {
                 Feedback.Show(FeedbackSeverity.Success, "已切换模型", "下一次按键生效，不用重新部署。");
@@ -636,7 +672,7 @@ public sealed partial class ModelsViewModel
     /// <summary>改用下载的模型：模型库这边停用，记住单模型模式。没有接入模型库时直接返回成功。</summary>
     private async Task<bool> YieldToCatalogAsync()
     {
-        _draft = false;
+        SetFusionIntent(null);
         if (_pleroma == null || _selection == null) return true;
         if (!_selection.Enabled && _selection.Mode == "single" && _selection.IdSingle.Length == 0) return true;
         return await WriteAsync(new Dictionary<string, object> { ["enabled"] = false, ["mode"] = "single", ["id_single"] = "" });
@@ -680,24 +716,26 @@ public sealed partial class ModelsViewModel
             return;
         }
 
-        string curA = _draft ? _draftA : _selection?.IdA ?? "";
-        string curB = _draft ? _draftB : _selection?.IdB ?? "";
+        FusionIntent? draft = Draft;
+        string curA = draft?.A ?? _selection?.IdA ?? "";
+        string curB = draft?.B ?? _selection?.IdB ?? "";
         string mine = isA ? curA : curB, other = isA ? curB : curA;
         if (picked.Id == mine) return;
         string newOther = picked.Id == other ? mine : other;
 
-        if (_draft)
+        if (draft != null)
         {
-            if (isA) { _draftA = picked.Id; _draftB = newOther; }
-            else { _draftB = picked.Id; _draftA = newOther; }
+            SetFusionIntent(new FusionIntent(isA ? picked.Id : newOther, isA ? newOther : picked.Id,
+                draft.Weight, showDraft: true));
             _ = GuardedAsync(async () =>
             {
                 await CommitDraftIfReadyAsync();
-                if (_draft && _selection != null) ApplySelection(_selection, full: false);
+                if (Draft != null && _selection != null) ApplySelection(_selection, full: false);
             });
             return;
         }
 
+        _fusionIntent = null;
         var changes = new Dictionary<string, object> { [isA ? "id_a" : "id_b"] = picked.Id };
         if (newOther != other && newOther.Length > 0) changes[isA ? "id_b" : "id_a"] = newOther;
         _ = GuardedAsync(() => WriteAsync(changes));
@@ -709,20 +747,7 @@ public sealed partial class ModelsViewModel
         List<PleromaPreset> presets = ListedPresets;
         if (value < 0 || value >= presets.Count) return;   // “自定义”只是显示，不写
         PleromaPreset p = presets[value];
-        if (MissingModels(p).Count > 0)
-        {
-            // 缺模型：先下载，下完启用（同模型下拉框选了没下载的模型）
-            _ = UsePresetAsync(p);
-            return;
-        }
-        _draft = false;
-        _suppress = true;
-        try { WeightPercent = Math.Round(p.WeightA * 100); }
-        finally { _suppress = false; }
-        _ = GuardedAsync(() => WriteAsync(new Dictionary<string, object>
-        {
-            ["enabled"] = true, ["mode"] = "fused", ["id_a"] = p.A, ["id_b"] = p.B, ["weight_a"] = p.WeightA,
-        }));
+        _ = UsePresetAsync(p, showResult: false);
     }
 
     /// <summary>卡片上的“下载并使用”：下载当前（默认）预设缺的模型并启用。</summary>
@@ -736,24 +761,26 @@ public sealed partial class ModelsViewModel
     partial void OnWeightPercentChanged(double value)
     {
         if (_suppress) return;
+        double weight = Math.Clamp(Math.Round(value) / 100.0, 0, 1);
+        if (Draft is { } draft) draft.Weight = weight;
+        else _fusionIntent = null;
         _suppress = true;
         try { PresetIndex = CurrentPresetIndex(); }
         finally { _suppress = false; }
+        if (Draft != null) return;
         // 拖动时连续触发：停下 400 毫秒后再写入，免得输入法跟着每一格重新加载。
-        // 草稿里也写：weight_a 不改 enabled，组合启用时直接用这个权重
         _weightCts?.Cancel();
         _weightCts?.Dispose();
         var cts = new CancellationTokenSource();
         _weightCts = cts;
-        _ = CommitWeightAsync(cts.Token);
+        _ = CommitWeightAsync(weight, cts.Token);
     }
 
-    private Task CommitWeightAsync(CancellationToken token) =>
+    private Task CommitWeightAsync(double weight, CancellationToken token) =>
         GuardedAsync(async () =>
         {
             await Task.Delay(400, token);
-            double w = Math.Clamp(Math.Round(WeightPercent) / 100.0, 0, 1);
-            await WriteAsync(new Dictionary<string, object> { ["weight_a"] = w });
+            await WriteAsync(new Dictionary<string, object> { ["weight_a"] = weight }, token);
         });
 
     // ---- 下载与删除（模型管理、组合下拉框的下载提示）
@@ -771,57 +798,62 @@ public sealed partial class ModelsViewModel
     internal Task DownloadLibraryModelAsync(PleromaModel m) =>
         GuardedAsync(async () =>
         {
-            ManagerMessage = "";
-            if (!m.CanDownload)
-            {
-                ShowManagerMessage(DownloadUnpublishedText, error: true);
-                return;
-            }
-            string dir = _library?.Dir ?? "";
-            if (_downloader == null || dir.Length == 0)
-            {
-                ShowManagerMessage("这个版本不支持在线下载模型库里的模型。", error: true);
-                return;
-            }
-            if (IsLibraryDownloading) return;
-            if (!ModelDownloadService.IsSafeFileName(m.File) || !ModelDownloadService.IsSafeFileName(m.Vocab))
-            {
-                ShowManagerMessage("模型库清单里的文件名不合法，已拒绝下载。", error: true);
-                return;
-            }
-
-            LibraryDownloadingId = m.Id;
-            LibraryDownloadProgress = LibraryPartialProgress(m);
-            using var cts = new CancellationTokenSource();
-            _libraryDownloadCts = cts;
-            try
-            {
-                using (Busy.Begin())
-                {
-                    var progress = new Progress<double>(p => LibraryDownloadProgress = p);
-                    await PleromaDownloads.InstallAsync(_downloader, m, dir, progress, cts.Token);
-                }
-                ShowManagerMessage($"已下载 {m.DisplayTitle}。", error: false);
-                Feedback.Show(FeedbackSeverity.Success, $"已下载 {m.DisplayTitle}", "");
-            }
-            catch (OperationCanceledException) when (cts.IsCancellationRequested)
-            {
-                ShowManagerMessage($"已停止下载 {m.DisplayTitle}。已下载的部分保留 {ModelDownloadService.PartialKeepDays} 天，点“继续下载”接着下。",
-                    error: false);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or HttpRequestException)
-            {
-                ShowManagerMessage($"{m.DisplayTitle} 下载失败：{ex.Message}", error: true);
-                Feedback.Show(FeedbackSeverity.Error, $"{m.DisplayTitle} 下载失败", ex.Message);
-            }
-            finally
-            {
-                _libraryDownloadCts = null;
-                LibraryDownloadingId = "";
-            }
-            await RefreshPleromaAsync(full: true);
-            await CommitDraftIfReadyAsync();
+            if (await DownloadLibraryAssetAsync(m)) await CommitDraftIfReadyAsync();
         });
+
+    private async Task<bool> DownloadLibraryAssetAsync(PleromaModel m)
+    {
+        ManagerMessage = "";
+        if (!m.CanDownload)
+        {
+            ShowManagerMessage(DownloadUnpublishedText, error: true);
+            return false;
+        }
+        string dir = _library?.Dir ?? "";
+        if (_downloader == null || dir.Length == 0)
+        {
+            ShowManagerMessage("这个版本不支持在线下载模型库里的模型。", error: true);
+            return false;
+        }
+        if (IsLibraryDownloading) return false;
+
+        LibraryDownloadingId = m.Id;
+        LibraryDownloadProgress = LibraryPartialProgress(m);
+        using var cts = new CancellationTokenSource();
+        _libraryDownloadCts = cts;
+        try
+        {
+            using (Busy.Begin())
+            {
+                var progress = new Progress<double>(p =>
+                {
+                    if (ReferenceEquals(_libraryDownloadCts, cts)) LibraryDownloadProgress = p;
+                });
+                await PleromaDownloads.InstallAsync(_downloader, m, dir, progress, cts.Token);
+            }
+            ShowManagerMessage($"已下载 {m.DisplayTitle}。", error: false);
+            Feedback.Show(FeedbackSeverity.Success, $"已下载 {m.DisplayTitle}", "");
+            await RefreshPleromaAsync(full: true);
+            return !cts.IsCancellationRequested && IsAvailable(m.Id);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            ShowManagerMessage($"已停止下载 {m.DisplayTitle}。已下载的部分保留 {ModelDownloadService.PartialKeepDays} 天，点“继续下载”接着下。",
+                error: false);
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or HttpRequestException)
+        {
+            ShowManagerMessage($"{m.DisplayTitle} 下载失败：{ex.Message}", error: true);
+            Feedback.Show(FeedbackSeverity.Error, $"{m.DisplayTitle} 下载失败", ex.Message);
+            return false;
+        }
+        finally
+        {
+            _libraryDownloadCts = null;
+            LibraryDownloadingId = "";
+        }
+    }
 
     /// <summary>删除模型库里一个模型的文件。正在使用的由核心拒绝。</summary>
     internal Task RemoveLibraryModelAsync(PleromaModel m) =>
@@ -893,7 +925,7 @@ public sealed partial class ModelsViewModel
         IsSyzygyActive && _selection!.IdA == p.A && _selection.IdB == p.B && Math.Abs(_selection.WeightA - p.WeightA) < 0.005;
 
     /// <summary>组合推理已启用（不是还在等下载的草稿）。</summary>
-    internal bool IsSyzygyActive => !_draft && _selection is { Enabled: true, Mode: "fused" };
+    internal bool IsSyzygyActive => Draft == null && _selection is { Enabled: true, Mode: "fused" };
 
     /// <summary>输入法有模型可用：组合、模型库里的单个模型，或“模型”页下载的模型。</summary>
     internal bool HasActiveModel =>
@@ -904,33 +936,30 @@ public sealed partial class ModelsViewModel
     internal string ShortModelName(string id) => FindModel(id)?.ShortTitle ?? id;
 
     /// <summary>下载预设缺的模型（一个接一个），都下好后启用这个组合。下载失败或停止时不启用，原因写在 ManagerMessage。</summary>
-    internal Task UsePresetAsync(PleromaPreset p) =>
+    internal Task UsePresetAsync(PleromaPreset p, bool showResult = true) =>
         GuardedAsync(async () =>
         {
-            if (IsLibraryDownloading) return;
+            List<PleromaModel> missing = MissingModels(p);
+            if (missing.Count > 0 && IsLibraryDownloading) return;
             ManagerMessage = "";
-            _pendingPreset = p;
+            var intent = new FusionIntent(p.A, p.B, p.WeightA, showDraft: missing.Count > 0 && Draft != null, p);
+            SetFusionIntent(intent);
             try
             {
-                foreach (PleromaModel m in MissingModels(p))
+                foreach (PleromaModel m in missing)
                 {
-                    await DownloadLibraryModelAsync(m);
-                    if (!IsAvailable(m.Id)) return;   // 失败或停止：原因已写在 ManagerMessage，下拉框退回当前组合
+                    if (!ReferenceEquals(_fusionIntent, intent) || !await DownloadLibraryAssetAsync(m)) return;
                 }
+                if (await CommitFusionAsync(intent) && (showResult || missing.Count > 0))
+                    ShowManagerMessage($"已启用“{p.Name}”，下一次按键生效。", error: false);
             }
             finally
             {
-                _pendingPreset = null;
-                if (_selection != null) ApplySelection(_selection, full: false);
-            }
-            _draft = false;
-            if (await WriteAsync(new Dictionary<string, object>
+                if (ReferenceEquals(_fusionIntent, intent))
                 {
-                    ["enabled"] = true, ["mode"] = "fused", ["id_a"] = p.A, ["id_b"] = p.B, ["weight_a"] = p.WeightA,
-                }))
-            {
-                await RefreshPleromaAsync(full: true);
-                ShowManagerMessage($"已启用“{p.Name}”，下一次按键生效。", error: false);
+                    SetFusionIntent(intent.ShowDraft ? new FusionIntent(intent.A, intent.B, intent.Weight, showDraft: true) : null);
+                    if (_selection != null) ApplySelection(_selection, full: false);
+                }
             }
         });
 }
