@@ -155,6 +155,8 @@ if(SUZU_INPUT_CORE_WITH_AI)
   # 宿主上文由 src/ai/ctxlink_host.cpp 实现（经 suzu_session_set_host_context 推入）
   target_link_libraries(suzu_input_core PRIVATE suzu_runtime suzu_logic)
   target_compile_definitions(suzu_input_core PRIVATE SUZU_HAS_AI=1)
+else()
+  target_sources(suzu_input_core PRIVATE "${SUZU_REPO_ROOT}/core/logic/runtime_overrides.cpp")
 endif()
 
 # ---------------------------------------------------------------- 测试
@@ -204,7 +206,8 @@ if(SUZU_INPUT_CORE_TESTS)
     tests/core_unit_tests.cpp src/ai/ai_breaker.cpp src/util/json_lite.cpp
     src/settings/settings.cpp src/settings/pleroma.cpp src/settings/assets.cpp src/settings/models/model_manager.cpp
     src/settings/migration/migration_manager.cpp src/ai/ctxlink_host.cpp src/dicts/user_dicts.cpp
-    "${SUZU_REPO_ROOT}/core/lexicon/lexicon_sources.cpp")
+    "${SUZU_REPO_ROOT}/core/lexicon/lexicon_sources.cpp"
+    "${SUZU_REPO_ROOT}/core/logic/runtime_overrides.cpp")
   suzu_utf8_codepage(suzu_core_unit_tests)
   target_include_directories(suzu_core_unit_tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src" "${SUZU_REPO_ROOT}/core")

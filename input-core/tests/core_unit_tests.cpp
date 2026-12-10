@@ -708,6 +708,13 @@ void test_pleroma() {
     CHECK(out.find(R"("enabled":true,"id_a":"A","id_b":"B","weight_a":0.55)") != std::string::npos);
     CHECK(out.find(R"("preset":"甲乙增强")") != std::string::npos);   // 与预设一致：给出语义名
 
+    // 运行时忽略注释，资产管理也必须把这两个模型视为在用。
+    spit(ud / "suzu_pleroma.yaml", y + "# \"pleroma/enabled\": false\n");
+    CHECK_EQ(pleroma::read_json(ud.u8string(), &out), SUZU_OK);
+    CHECK(out.find(R"("enabled":true,"id_a":"A","id_b":"B","weight_a":0.55)") != std::string::npos);
+    CHECK(pleroma::references(ud.u8string(), (ud / "pleroma" / "a.gguf").u8string()));
+    spit(ud / "suzu_pleroma.yaml", y);
+
     // 只改权重，其余保留；校验失败什么都不写
     CHECK_EQ(pleroma::write_json(ud.u8string(), R"({"weight_a": 0.2})", &errors), SUZU_OK);
     {

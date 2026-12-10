@@ -11,6 +11,7 @@
 #include <sstream>
 #include <vector>
 
+#include "logic/runtime_overrides.h"
 #include "settings/assets.h"
 #include "util/json_lite.h"
 
@@ -332,30 +333,13 @@ bool same_file(const std::string & a, const std::string & b) {
     return fs::equivalent(fs::u8path(a), fs::u8path(b), ec) && !ec;
 }
 
-// 当前选择（suzu_pleroma.yaml 的 pleroma/ 键）。文件由 write_json 写出，每行 "键": 值，字符串加双引号且不含引号；
-// 输入法那边由运行时覆盖层按同样的补丁格式读
+// 与运行时共用补丁读取规则，只保留本文件负责的键。
 std::map<std::string, std::string> read_selection(const std::string & ud) {
     std::map<std::string, std::string> out;
     std::string text;
     if (!read_file(fs::u8path(ud) / kSelectionFile, &text)) return out;
-    std::istringstream in(text);
-    std::string line;
-    auto unq = [](std::string s) {
-        while (!s.empty() && std::isspace((unsigned char)s.back())) s.pop_back();
-        size_t a = 0;
-        while (a < s.size() && std::isspace((unsigned char)s[a])) a++;
-        s = s.substr(a);
-        if (s.size() >= 2 && s.front() == '"' && s.back() == '"') s = s.substr(1, s.size() - 2);
-        return s;
-    };
-    while (std::getline(in, line)) {
-        const size_t q = line.find("\"pleroma/");
-        if (q == std::string::npos) continue;
-        const size_t e = line.find('"', q + 1);
-        if (e == std::string::npos) continue;
-        const size_t colon = line.find(':', e);
-        if (colon == std::string::npos) continue;
-        out[line.substr(q + 1, e - q - 1)] = unq(line.substr(colon + 1));
+    for (auto & [key, value] : logic::RuntimeOverrides::parse_patch_yaml(text)) {
+        if (key.rfind("pleroma/", 0) == 0) out.emplace(key, std::move(value));
     }
     return out;
 }
