@@ -70,7 +70,6 @@ add_library(suzu_input_core SHARED
   src/settings/models/model_manager.cpp
   src/settings/migration/migration_manager.cpp
   src/dicts/user_dicts.cpp
-  src/dicts/deploy.cpp
   src/util/json_lite.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(suzu_input_core PRIVATE Threads::Threads)
@@ -96,6 +95,7 @@ endif()
 
 if(SUZU_INPUT_CORE_WITH_RIME)
   include(cmake/librime.cmake)
+  target_sources(suzu_input_core PRIVATE src/dicts/deploy.cpp)
   target_link_libraries(suzu_input_core PRIVATE suzu::librime suzu::librime_octagram)
   target_compile_definitions(suzu_input_core PRIVATE SUZU_HAS_RIME=1)
   if(WIN32 AND SUZU_RIME_RUNTIME_DLLS)

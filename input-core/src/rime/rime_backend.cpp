@@ -24,11 +24,11 @@
 #include "api/core_internal.h"
 #include "rime/rime_state.h"
 #include "settings/settings.h"
-#include "dicts/deploy.h"
 #include "dicts/user_dicts.h"
 #include "suzu_core.h"
 
 #if defined(SUZU_HAS_RIME)
+#include "dicts/deploy.h"
 #include <rime_api.h>
 #endif
 
