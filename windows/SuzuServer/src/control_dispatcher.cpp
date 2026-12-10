@@ -348,8 +348,12 @@ void ControlDispatcher::DispatchPleroma(const std::string& action,
     return;
   }
   if (action == "pleroma.read") {
-    if (!api->pleroma_read_json) return not_implemented();
-    out_status = static_cast<uint32_t>(api->pleroma_read_json(user, &j));
+    if (api->pleroma_read_json_ex) {
+      out_status = static_cast<uint32_t>(api->pleroma_read_json_ex(user, catalog, models, &j));
+    } else {
+      if (!api->pleroma_read_json) return not_implemented();
+      out_status = static_cast<uint32_t>(api->pleroma_read_json(user, &j));
+    }
     out_result_json = j ? TakeCoreString(api->string_free, j) : "{}";
     return;
   }

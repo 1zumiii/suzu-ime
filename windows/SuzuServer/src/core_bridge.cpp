@@ -132,6 +132,7 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
   LoadSym(mod, "suzu_pleroma_write_json", mgmt_api_.pleroma_write_json);
   LoadSym(mod, "suzu_pleroma_remove_json", mgmt_api_.pleroma_remove_json);
   LoadSym(mod, "suzu_pleroma_library_json_ex", mgmt_api_.pleroma_library_json_ex);
+  LoadSym(mod, "suzu_pleroma_read_json_ex", mgmt_api_.pleroma_read_json_ex);
   LoadSym(mod, "suzu_pleroma_write_json_ex", mgmt_api_.pleroma_write_json_ex);
   LoadSym(mod, "suzu_pleroma_remove_json_ex", mgmt_api_.pleroma_remove_json_ex);
   LoadSym(mod, "suzu_models_remove", mgmt_api_.models_remove);
