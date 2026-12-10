@@ -8,6 +8,26 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
+            <ResourceDictionary.ThemeDictionaries>
+                <!-- 模型页联合推理的控制条、胶囊与切换（同 Mac SyzygySection、InferenceModeSwitch）：浅色半透白，深色半透黑 -->
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="PleromaTrayBrush" Color="#A6FFFFFF" />
+                    <SolidColorBrush x:Key="PleromaTrayStrokeBrush" Color="#14000000" />
+                    <SolidColorBrush x:Key="PleromaChipBrush" Color="#0D000000" />
+                    <SolidColorBrush x:Key="PleromaBarTrackBrush" Color="#2E3C3C43" />
+                    <SolidColorBrush x:Key="PleromaSegmentTrackBrush" Color="#0E000000" />
+                    <SolidColorBrush x:Key="PleromaSegmentStrokeBrush" Color="#14000000" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="PleromaTrayBrush" Color="#3D000000" />
+                    <SolidColorBrush x:Key="PleromaTrayStrokeBrush" Color="#1CFFFFFF" />
+                    <SolidColorBrush x:Key="PleromaChipBrush" Color="#14FFFFFF" />
+                    <SolidColorBrush x:Key="PleromaBarTrackBrush" Color="#40EBEBF5" />
+                    <SolidColorBrush x:Key="PleromaSegmentTrackBrush" Color="#14FFFFFF" />
+                    <SolidColorBrush x:Key="PleromaSegmentStrokeBrush" Color="#1FFFFFFF" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
             <!-- 控件字体：西文用 Segoe UI，中文固定用微软雅黑，弹出层也一样。原因见 MainWindow.xaml 根元素。 -->
             <FontFamily x:Key="ContentControlThemeFontFamily">Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI</FontFamily>
 

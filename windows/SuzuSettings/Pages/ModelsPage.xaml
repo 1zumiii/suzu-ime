@@ -1,4 +1,4 @@
-<Page
+﻿<Page
     x:Class="SuzuSettings.Pages.ModelsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -9,8 +9,10 @@
       对齐 Mac 端模型页（macos/SuzuSettings/Sources/Models/ModelSettingsView.swift、PleromaView.swift）：
       AI 排序（开关 + 推理模式）→ 单模型列表或 Syzygy 组合 → 语法模型 → 存储（模型管理）。
       分组、顺序和文案照搬 Mac，样式用本程序的卡片：每行左边名称和“说明 · 状态”，右边一个主操作。
+      联合推理的切换胶囊、组合卡片、图标与纹理照 Mac 6bbd502（Views/PleromaArt.cs）。
     -->
     <Page.Resources>
+        <ResourceDictionary>
         <Style x:Key="CaptionErrorStyle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="12" />
             <Setter Property="TextWrapping" Value="Wrap" />
@@ -23,17 +25,17 @@
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
         </Style>
-        <!-- 分段切换的凹槽与分段：选中的一段是抬起的浅色块、字加粗，其余透明 -->
+        <!-- 推理模式切换胶囊（同 Mac InferenceModeSwitch）：选中“单模型”是抬起的浅色块，选中“联合推理”是主题色块、白字 -->
         <Style x:Key="SegmentTrackStyle" TargetType="Border">
-            <Setter Property="Background" Value="{ThemeResource ControlAltFillColorSecondaryBrush}" />
-            <Setter Property="BorderBrush" Value="{ThemeResource ControlStrokeColorDefaultBrush}" />
+            <Setter Property="Background" Value="{ThemeResource PleromaSegmentTrackBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource PleromaSegmentStrokeBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="6" />
-            <Setter Property="Padding" Value="2" />
+            <Setter Property="CornerRadius" Value="16" />
+            <Setter Property="Padding" Value="3" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
         <Style x:Key="SegmentRadioButtonStyle" TargetType="RadioButton">
-            <Setter Property="MinWidth" Value="76" />
+            <Setter Property="MinWidth" Value="0" />
             <Setter Property="Padding" Value="12,4" />
             <Setter Property="FontSize" Value="13" />
             <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -41,7 +43,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Grid x:Name="Root" CornerRadius="4" Background="Transparent"
+                        <Grid x:Name="Root" CornerRadius="13" Background="Transparent"
                               BorderBrush="Transparent" BorderThickness="1">
                             <ContentPresenter x:Name="Presenter"
                                               Content="{TemplateBinding Content}"
@@ -85,6 +87,62 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="SyzygySegmentRadioButtonStyle" TargetType="RadioButton" BasedOn="{StaticResource SegmentRadioButtonStyle}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Grid x:Name="Root" CornerRadius="13" Background="Transparent"
+                              BorderBrush="Transparent" BorderThickness="1">
+                            <ContentPresenter x:Name="Presenter"
+                                              Content="{TemplateBinding Content}"
+                                              Padding="{TemplateBinding Padding}"
+                                              Foreground="{TemplateBinding Foreground}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="Presenter.Opacity" Value="0.92" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="Presenter.Opacity" Value="0.75" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="Root.Opacity" Value="0.5" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                                <VisualStateGroup x:Name="CheckStates">
+                                    <VisualState x:Name="Checked">
+                                        <VisualState.Setters>
+                                            <Setter Target="Root.Background" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+                                            <Setter Target="Root.BorderBrush" Value="#61FFFFFF" />
+                                            <Setter Target="Presenter.FontWeight" Value="SemiBold" />
+                                            <Setter Target="Presenter.Foreground" Value="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Unchecked" />
+                                    <VisualState x:Name="Indeterminate" />
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- 组合卡片控制条里的胶囊按钮：当前模型名或权重，点开菜单 -->
+        <Style x:Key="PleromaChipButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+            <Setter Property="Background" Value="{ThemeResource PleromaChipBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource PleromaTrayStrokeBrush}" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="Padding" Value="9,3" />
+            <Setter Property="MinHeight" Value="0" />
+        </Style>
         <!-- 整张卡片可点的行（“管理已下载的模型”）：卡片外观，悬停时变色 -->
         <Style x:Key="CardButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
             <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -94,17 +152,7 @@
             <Setter Property="CornerRadius" Value="8" />
             <Setter Property="Padding" Value="18,14" />
         </Style>
-        <!-- 组合下拉框的一项：名称，没下载的后面跟下载图标（选中时提示下载） -->
-        <DataTemplate x:Key="ModelChoiceTemplate" x:DataType="svc:PleromaModel">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <TextBlock Text="{x:Bind Title}" VerticalAlignment="Center" />
-                <FontIcon Glyph="&#xE896;" FontSize="12" VerticalAlignment="Center"
-                          Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                          Visibility="{x:Bind ui:UiConverters.ToVisibility(NeedsDownload)}"
-                          AutomationProperties.Name="未下载"
-                          ToolTipService.ToolTip="未下载，选中后可下载" />
-            </StackPanel>
-        </DataTemplate>
+        </ResourceDictionary>
     </Page.Resources>
 
     <Grid>
@@ -142,16 +190,22 @@
                     <Border Grid.Column="2" Style="{StaticResource SegmentTrackStyle}"
                             AutomationProperties.Name="推理模式">
                         <StackPanel Orientation="Horizontal" Spacing="2">
-                            <RadioButton Content="单模型" GroupName="InferenceMode"
+                            <RadioButton Content="单模型" GroupName="InferenceMode" MinWidth="64"
                                          Style="{StaticResource SegmentRadioButtonStyle}"
                                          IsChecked="{x:Bind ViewModel.IsSingle, Mode=OneWay}"
                                          IsEnabled="{x:Bind ViewModel.AiEnabled, Mode=OneWay}"
                                          Checked="OnSingleModeChecked" />
-                            <RadioButton Content="组合推理-Syzygy" GroupName="InferenceMode"
-                                         Style="{StaticResource SegmentRadioButtonStyle}"
+                            <RadioButton GroupName="InferenceMode"
+                                         Style="{StaticResource SyzygySegmentRadioButtonStyle}"
+                                         AutomationProperties.Name="联合推理"
                                          IsChecked="{x:Bind ViewModel.IsSyzygy, Mode=OneWay}"
                                          IsEnabled="{x:Bind ViewModel.AiEnabled, Mode=OneWay}"
-                                         Checked="OnSyzygyModeChecked" />
+                                         Checked="OnSyzygyModeChecked">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <ui:SyzygyRingsGlyph Width="14" Height="14" VerticalAlignment="Center" />
+                                    <TextBlock Text="联合推理" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </RadioButton>
                         </StackPanel>
                     </Border>
                 </Grid>
@@ -165,82 +219,133 @@
                             IsEnabled="{x:Bind ViewModel.AiEnabled, Mode=OneWay}"
                             Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsSyzygy), Mode=OneWay}">
                 <StackPanel Spacing="4">
-                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,20,0,6">
-                        <TextBlock Text="Syzygy 组合推理" Style="{StaticResource SectionTitleStyle}" Margin="0" VerticalAlignment="Center"
-                                   AutomationProperties.HeadingLevel="Level2" />
-                        <Border Padding="6,1" CornerRadius="8" VerticalAlignment="Center"
-                                Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
-                                AutomationProperties.Name="实验性功能">
-                            <TextBlock Text="实验性" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
-                        </Border>
-                    </StackPanel>
+                    <!-- 组合卡片（同 Mac SyzygySection）：日食纹理背景；标识与副标题、可点的预设大标题、A/B 比例条、
+                         底部三栏控制条（基础模型 / 协同模型 / 组合权重） -->
+                    <Grid Margin="0,16,0,0" CornerRadius="8" BorderThickness="1"
+                          BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                        <ui:SyzygyCardArt />
+                        <StackPanel Padding="18" Spacing="14">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <ui:SyzygyRingsGlyph Width="20" Height="20" VerticalAlignment="Center"
+                                                     Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                <TextBlock Text="Syzygy 联合推理 · 实验性" VerticalAlignment="Center"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           AutomationProperties.HeadingLevel="Level2" />
+                            </StackPanel>
 
-                    <Border Style="{StaticResource SettingsCardStyle}">
-                        <Grid ColumnSpacing="12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="组合预设" Style="{StaticResource RowLabelStyle}" />
-                            <ComboBox Grid.Column="1" MinWidth="200"
-                                      ItemsSource="{x:Bind ViewModel.PresetNames, Mode=OneWay}"
-                                      SelectedIndex="{x:Bind ViewModel.PresetIndex, Mode=TwoWay}"
-                                      AutomationProperties.Name="组合预设" />
-                        </Grid>
-                    </Border>
-                    <Border Style="{StaticResource SettingsCardStyle}">
-                        <Grid ColumnSpacing="12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="模型 A" Style="{StaticResource RowLabelStyle}" />
-                            <ComboBox Grid.Column="1" MinWidth="200"
-                                      ItemsSource="{x:Bind ViewModel.ModelChoices, Mode=OneWay}"
-                                      SelectedIndex="{x:Bind ViewModel.IndexA, Mode=TwoWay}"
-                                      ItemTemplate="{StaticResource ModelChoiceTemplate}"
-                                      AutomationProperties.Name="模型 A" />
-                        </Grid>
-                    </Border>
-                    <Border Style="{StaticResource SettingsCardStyle}">
-                        <Grid ColumnSpacing="12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="模型 B" Style="{StaticResource RowLabelStyle}" />
-                            <ComboBox Grid.Column="1" MinWidth="200"
-                                      ItemsSource="{x:Bind ViewModel.ModelChoices, Mode=OneWay}"
-                                      SelectedIndex="{x:Bind ViewModel.IndexB, Mode=TwoWay}"
-                                      ItemTemplate="{StaticResource ModelChoiceTemplate}"
-                                      AutomationProperties.Name="模型 B" />
-                        </Grid>
-                    </Border>
-                    <!-- 滑块左段（主题色）是模型 A 的份额，右段是模型 B 的份额 -->
-                    <Border Style="{StaticResource SettingsCardStyle}">
-                        <Grid ColumnSpacing="12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="组合权重" Style="{StaticResource RowLabelStyle}" />
-                            <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.WeightAText, Mode=OneWay}" MinWidth="64"
-                                       TextAlignment="Right" VerticalAlignment="Center"
-                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                       ToolTipService.ToolTip="{x:Bind ViewModel.TitleA, Mode=OneWay}" />
-                            <Slider Grid.Column="2" Width="200" Minimum="0" Maximum="100" StepFrequency="1"
-                                    SmallChange="5" LargeChange="10" VerticalAlignment="Center"
-                                    IsThumbToolTipEnabled="False"
-                                    Value="{x:Bind ViewModel.WeightPercent, Mode=TwoWay}"
-                                    AutomationProperties.Name="模型 A 的权重" />
-                            <TextBlock Grid.Column="3" Text="{x:Bind ViewModel.WeightBText, Mode=OneWay}" MinWidth="64"
-                                       VerticalAlignment="Center"
-                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                       ToolTipService.ToolTip="{x:Bind ViewModel.TitleB, Mode=OneWay}" />
-                        </Grid>
-                    </Border>
+                            <Button x:Name="PresetButton" Padding="0" Background="Transparent" BorderThickness="0"
+                                    HorizontalAlignment="Left"
+                                    IsEnabled="{x:Bind ViewModel.HasPresets, Mode=OneWay}"
+                                    Click="OnPresetClick"
+                                    AutomationProperties.Name="组合预设"
+                                    ToolTipService.ToolTip="切换组合预设">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock Text="{x:Bind ViewModel.PresetTitle, Mode=OneWay}" FontSize="24" FontWeight="Bold"
+                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                    <FontIcon Glyph="&#xE70D;" FontSize="13" VerticalAlignment="Center" Margin="0,4,0,0"
+                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                            </Button>
+
+                            <!-- 比例条：主题色是基础模型的份额 -->
+                            <StackPanel Spacing="8">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{x:Bind ViewModel.WeightLabelA, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.WeightLabelB, Mode=OneWay}" TextAlignment="Right"
+                                               TextTrimming="CharacterEllipsis" />
+                                </Grid>
+                                <Grid Height="6" CornerRadius="3" Background="{ThemeResource PleromaBarTrackBrush}"
+                                      AutomationProperties.Name="组合比例">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="{x:Bind ui:UiConverters.Star(ViewModel.WeightPercent), Mode=OneWay}" />
+                                        <ColumnDefinition Width="{x:Bind ui:UiConverters.Star(ViewModel.WeightPercentB), Mode=OneWay}" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border CornerRadius="3" Background="{ThemeResource AccentFillColorDefaultBrush}" />
+                                </Grid>
+                            </StackPanel>
+
+                            <Border CornerRadius="10" Padding="12,9" BorderThickness="1"
+                                    Background="{ThemeResource PleromaTrayBrush}"
+                                    BorderBrush="{ThemeResource PleromaTrayStrokeBrush}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                        <ui:BaseModelGlyph VerticalAlignment="Center" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                        <TextBlock Text="基础模型" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <Button Tag="A" Style="{StaticResource PleromaChipButtonStyle}" Click="OnModelSlotClick"
+                                                AutomationProperties.Name="基础模型">
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <TextBlock Text="{x:Bind ViewModel.TitleA, Mode=OneWay}" FontWeight="Medium"
+                                                           MaxWidth="160" TextTrimming="CharacterEllipsis" />
+                                                <FontIcon Glyph="&#xE70D;" FontSize="10" VerticalAlignment="Center"
+                                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
+                                    <Rectangle Grid.Column="1" Width="1" Height="18" Margin="10,0" Fill="{ThemeResource PleromaTrayStrokeBrush}" />
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                        <ui:PartnerModelGlyph VerticalAlignment="Center" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                        <TextBlock Text="协同模型" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <Button Tag="B" Style="{StaticResource PleromaChipButtonStyle}" Click="OnModelSlotClick"
+                                                AutomationProperties.Name="协同模型">
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <TextBlock Text="{x:Bind ViewModel.TitleB, Mode=OneWay}" FontWeight="Medium"
+                                                           MaxWidth="160" TextTrimming="CharacterEllipsis" />
+                                                <FontIcon Glyph="&#xE70D;" FontSize="10" VerticalAlignment="Center"
+                                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
+                                    <Rectangle Grid.Column="3" Width="1" Height="18" Margin="10,0" Fill="{ThemeResource PleromaTrayStrokeBrush}" />
+                                    <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                        <FontIcon Glyph="&#xE9E9;" FontSize="14" VerticalAlignment="Center"
+                                                  Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                        <TextBlock Text="组合权重" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <Button Style="{StaticResource PleromaChipButtonStyle}" AutomationProperties.Name="组合权重">
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <TextBlock Text="{x:Bind ViewModel.WeightRatioText, Mode=OneWay}" FontWeight="Medium" />
+                                                <FontIcon Glyph="&#xE70D;" FontSize="10" VerticalAlignment="Center"
+                                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                            <Button.Flyout>
+                                                <Flyout Placement="Bottom">
+                                                    <StackPanel Spacing="10" Width="380">
+                                                        <TextBlock Text="组合权重" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                        <!-- 模型名可能很长：两边各占一半，放不下时截断 -->
+                                                        <Grid ColumnSpacing="12">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Text="{x:Bind ViewModel.WeightLabelA, Mode=OneWay}" TextTrimming="CharacterEllipsis"
+                                                                       ToolTipService.ToolTip="{x:Bind ViewModel.WeightLabelA, Mode=OneWay}" />
+                                                            <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.WeightLabelB, Mode=OneWay}" TextAlignment="Right"
+                                                                       TextTrimming="CharacterEllipsis"
+                                                                       ToolTipService.ToolTip="{x:Bind ViewModel.WeightLabelB, Mode=OneWay}" />
+                                                        </Grid>
+                                                        <Slider Minimum="0" Maximum="100" StepFrequency="5" SmallChange="5" LargeChange="10"
+                                                                IsThumbToolTipEnabled="False"
+                                                                Value="{x:Bind ViewModel.WeightPercent, Mode=TwoWay}"
+                                                                AutomationProperties.Name="基础模型的权重" />
+                                                    </StackPanel>
+                                                </Flyout>
+                                            </Button.Flyout>
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
 
                     <StackPanel Orientation="Horizontal" Spacing="6" Margin="2,4,0,0"
                                 Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasPleromaStatus), Mode=OneWay}">

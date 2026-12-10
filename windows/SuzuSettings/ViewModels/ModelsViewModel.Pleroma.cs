@@ -116,16 +116,53 @@ public sealed partial class ModelsViewModel
 
     /// <summary>预设名，最后一项是“自定义”。</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PresetTitle))]
+    [NotifyPropertyChangedFor(nameof(HasPresets))]
     private ObservableCollection<string> _presetNames = new() { "自定义" };
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PresetTitle))]
     private int _presetIndex;
+
+    /// <summary>组合卡片的大标题：与当前组合一致的预设名，否则“自定义”。点它切换预设。</summary>
+    public string PresetTitle => PresetIndex >= 0 && PresetIndex < PresetNames.Count ? PresetNames[PresetIndex] : "自定义";
+
+    /// <summary>有可用的预设（两个模型都已下载）。</summary>
+    public bool HasPresets => PresetNames.Count > 1;
+
+    /// <summary>可选作基础模型（A）的：模型库里的通才；一个通才都没有时列出全部（同 Mac）。</summary>
+    public IReadOnlyList<PleromaModel> BaseModelChoices =>
+        ModelChoices.Any(m => m.IsGeneralist) ? ModelChoices.Where(m => m.IsGeneralist).ToList() : ModelChoices.ToList();
+
+    /// <summary>比例条两端的说明：“模型 A · 40%”、“60% · 模型 B”。</summary>
+    public string WeightLabelA => $"{(TitleA.Length > 0 ? TitleA : "模型 A")} · {Math.Round(WeightPercent)}%";
+
+    public string WeightLabelB => $"{100 - Math.Round(WeightPercent)}% · {(TitleB.Length > 0 ? TitleB : "模型 B")}";
+
+    /// <summary>控制条上的权重：“40% : 60%”。</summary>
+    public string WeightRatioText => $"{Math.Round(WeightPercent)}% : {100 - Math.Round(WeightPercent)}%";
+
+    /// <summary>选基础模型（A）或协同模型（B）。没下载的提示下载，两边选成同一个时互换。</summary>
+    public void SelectModel(bool isA, PleromaModel m)
+    {
+        int i = ModelChoices.IndexOf(m);
+        if (i < 0) return;
+        if (isA) IndexA = i;
+        else IndexB = i;
+    }
 
     /// <summary>模型 A 的权重，0～100。滑块拖动时先改这里，停下片刻再写入。</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(WeightAText))]
     [NotifyPropertyChangedFor(nameof(WeightBText))]
+    [NotifyPropertyChangedFor(nameof(WeightLabelA))]
+    [NotifyPropertyChangedFor(nameof(WeightLabelB))]
+    [NotifyPropertyChangedFor(nameof(WeightRatioText))]
+    [NotifyPropertyChangedFor(nameof(WeightPercentB))]
     private double _weightPercent = 50;
+
+    /// <summary>协同模型（B）的权重，0～100。</summary>
+    public double WeightPercentB => 100 - WeightPercent;
 
     public string WeightAText => $"A · {Math.Round(WeightPercent)}%";
 
@@ -322,6 +359,8 @@ public sealed partial class ModelsViewModel
         }
         OnPropertyChanged(nameof(TitleA));
         OnPropertyChanged(nameof(TitleB));
+        OnPropertyChanged(nameof(WeightLabelA));
+        OnPropertyChanged(nameof(WeightLabelB));
         UpdateStatusText(sel);
         ApplyOverride();
         MarkLibraryRows();
@@ -554,6 +593,7 @@ public sealed partial class ModelsViewModel
     partial void OnIndexAChanged(int oldValue, int newValue)
     {
         OnPropertyChanged(nameof(TitleA));
+        OnPropertyChanged(nameof(WeightLabelA));
         if (_suppress || newValue < 0 || newValue >= ModelChoices.Count) return;
         PickModel(isA: true, oldValue, ModelChoices[newValue]);
     }
@@ -561,6 +601,7 @@ public sealed partial class ModelsViewModel
     partial void OnIndexBChanged(int oldValue, int newValue)
     {
         OnPropertyChanged(nameof(TitleB));
+        OnPropertyChanged(nameof(WeightLabelB));
         if (_suppress || newValue < 0 || newValue >= ModelChoices.Count) return;
         PickModel(isA: false, oldValue, ModelChoices[newValue]);
     }

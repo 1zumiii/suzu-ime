@@ -17,6 +17,9 @@ public static class UiConverters
 
     public static bool Not(bool value) => !value;
 
+    /// <summary>按比例分宽的列（比例条两段）。0 时给极小值，免得另一段独占时这段报错。</summary>
+    public static GridLength Star(double value) => new(Math.Max(value, 0.0001), GridUnitType.Star);
+
     public static InfoBarSeverity ToInfoBarSeverity(FeedbackSeverity severity) => severity switch
     {
         FeedbackSeverity.Success => InfoBarSeverity.Success,

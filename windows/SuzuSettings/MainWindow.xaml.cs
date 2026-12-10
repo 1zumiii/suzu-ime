@@ -126,6 +126,7 @@ public sealed partial class MainWindow : Window
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(ShellViewModel.CurrentPage) || ViewModel.CurrentPage is not { } page) return;
+        TrackPleromaBackdrop(page);
 
         Type? pageType = page switch
         {
@@ -147,6 +148,25 @@ public sealed partial class MainWindow : Window
             PlayEntrance(content);
         }
     }
+
+    private ModelsViewModel? _backdropSource;
+
+    /// <summary>模型页在前台时跟着它的推理模式：联合推理时显示整块内容区背后的纹理，切走或换回单模型时收起。</summary>
+    private void TrackPleromaBackdrop(object page)
+    {
+        if (_backdropSource != null) _backdropSource.PropertyChanged -= OnModelsPropertyChanged;
+        _backdropSource = page as ModelsViewModel;
+        if (_backdropSource != null) _backdropSource.PropertyChanged += OnModelsPropertyChanged;
+        UpdatePleromaBackdrop();
+    }
+
+    private void OnModelsPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ModelsViewModel.IsSyzygy)) UpdatePleromaBackdrop();
+    }
+
+    private void UpdatePleromaBackdrop() =>
+        PleromaBackdropLayer.Visibility = _backdropSource?.IsSyzygy == true ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>进场动画：从下方 140 px 滑入并淡入，曲线与系统的页面进场动画相近。</summary>
     private static void PlayEntrance(UIElement element)

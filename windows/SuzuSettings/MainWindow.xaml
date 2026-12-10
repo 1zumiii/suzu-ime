@@ -99,6 +99,9 @@
                 </NavigationViewItem>
             </NavigationView.MenuItems>
 
+            <Grid>
+            <!-- 模型页选了联合推理时，整块内容区背后的几何圆弧纹理（同 Mac PleromaMacBackdrop），见 UpdatePleromaBackdrop -->
+            <ui:PleromaBackdrop x:Name="PleromaBackdropLayer" Visibility="Collapsed" />
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <!-- 左对齐、固定最大宽度，与 Windows 11 设置一致。之前居中的 StackPanel
                      会被某些页面里偏宽的子元素撑偏，整列内容向右溢出窗口。 -->
@@ -142,6 +145,7 @@
                     <Frame x:Name="ContentFrame" Grid.Row="2" />
                 </Grid>
             </ScrollViewer>
+            </Grid>
         </NavigationView>
     </Grid>
 </Window>

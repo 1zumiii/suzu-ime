@@ -83,6 +83,45 @@ public sealed partial class ModelsPage : Page
         if (ViewModel != null) ViewModel.ModeIndex = ModelsViewModel.SyzygyMode;
     }
 
+    /// <summary>组合卡片的预设大标题：点开列出可用的预设，当前的打勾（同 Mac 的预设菜单）。</summary>
+    private void OnPresetClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { } vm) return;
+        var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft };
+        // 最后一项是“自定义”，只用于显示
+        for (int i = 0; i < vm.PresetNames.Count - 1; i++)
+        {
+            int index = i;
+            var item = new ToggleMenuFlyoutItem { Text = vm.PresetNames[i], IsChecked = i == vm.PresetIndex };
+            item.Click += (_, _) => vm.PresetIndex = index;
+            menu.Items.Add(item);
+        }
+        if (menu.Items.Count > 0) menu.ShowAt((FrameworkElement)sender);
+    }
+
+    /// <summary>
+    /// 控制条上的“基础模型”“协同模型”胶囊：点开列出模型，当前的打勾。
+    /// 没下载的带下载图标，选它时提示下载（Windows 端与 Mac 不同的一处，见 ModelsViewModel.Pleroma.cs 文件头）。
+    /// </summary>
+    private void OnModelSlotClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { } vm || sender is not FrameworkElement el) return;
+        bool isA = (el.Tag as string) == "A";
+        int current = isA ? vm.IndexA : vm.IndexB;
+        string currentId = current >= 0 && current < vm.ModelChoices.Count ? vm.ModelChoices[current].Id : "";
+        var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft };
+        foreach (PleromaModel m in isA ? vm.BaseModelChoices : vm.ModelChoices)
+        {
+            PleromaModel model = m;
+            MenuFlyoutItem item = m.Available
+                ? new ToggleMenuFlyoutItem { Text = m.Title, IsChecked = m.Id == currentId }
+                : new MenuFlyoutItem { Text = $"{m.Title}（未下载）", Icon = new FontIcon { Glyph = "" } };
+            item.Click += (_, _) => vm.SelectModel(isA, model);
+            menu.Items.Add(item);
+        }
+        if (menu.Items.Count > 0) menu.ShowAt(el);
+    }
+
     /// <summary>在组合的下拉框里选了没下载的模型：提示下载。下载地址还没发布时只有“打开模型库文件夹”。</summary>
     private async void OnDownloadPrompt(PleromaModel model)
     {
