@@ -28,6 +28,17 @@ struct PleromaModel: Decodable, Identifiable, Hashable, Sendable {
         return "\(short)（\(note)）"
     }
 
+    /// 下拉菜单右侧的灰色说明：picker 标题括号里的文字，没有就用名录说明的括号前部分
+    var pickerNote: String {
+        let base = pickerTitle
+        if let open = base.firstIndex(where: { $0 == "（" || $0 == "(" }),
+           let close = base.lastIndex(where: { $0 == "）" || $0 == ")" }), open < close {
+            return String(base[base.index(after: open)..<close]).trimmingCharacters(in: .whitespaces)
+        }
+        let cut = note.firstIndex { $0 == "（" || $0 == "(" } ?? note.endIndex
+        return note[..<cut].trimmingCharacters(in: .whitespaces)
+    }
+
     /// 卡片上的名字：去掉“Suzu-Pleroma-”“Suzu-UER6-”这类前缀和括号说明
     var shortTitle: String {
         for prefix in ["Suzu-Pleroma-"] where title.hasPrefix(prefix) && title.count > prefix.count {

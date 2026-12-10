@@ -19,6 +19,7 @@ import com.osfans.trime.R
 import com.osfans.trime.suzu.AiDaemonLauncher
 import com.osfans.trime.suzu.ai.PleromaCore
 import com.osfans.trime.suzu.ai.PleromaDownloads
+import com.osfans.trime.ui.common.SheetAction
 import com.osfans.trime.ui.common.SheetButton
 import com.osfans.trime.ui.common.SheetOption
 import com.osfans.trime.ui.common.mdiIcon
@@ -43,8 +44,6 @@ class PleromaPrefs(
     private var modelA: Preference? = null
     private var modelB: Preference? = null
     private var weight: Preference? = null
-    private val downloadRows = mutableMapOf<String, AssetPreference>()
-    private var stopDownload: Preference? = null
     private var applyRow: AssetPreference? = null
     private var library: PleromaCore.Library? = PleromaCore.library()
     private var sel: PleromaCore.Selection? = PleromaCore.selection()
@@ -80,7 +79,8 @@ class PleromaPrefs(
             title = ctx.getString(R.string.suzu_download_and_use)
             isVisible = false
             setOnPreferenceClickListener {
-                confirmDownload(current())
+                // 下载中点按停止
+                if (PleromaDownloads.state.value?.id == PleromaDownloads.COMBINATION) PleromaDownloads.stop() else confirmDownload(current())
                 true
             }
         }.also(screen::addPreference)
@@ -106,84 +106,51 @@ class PleromaPrefs(
         }
     }
 
-    /** 模型列表只在联合推理下显示；单模型时由“存储”管理已下载的模型 */
-    fun addDownloads(screen: PreferenceScreen) {
-        if (!enabled) return
-        screen.addCategory(ctx.getString(R.string.suzu_pleroma_assets)) {
-            for (model in library?.models.orEmpty()) {
-                downloadRows[model.id] = AssetPreference(ctx).apply {
-                    title = model.title
-                    setOnPreferenceClickListener {
-                        manageAsset(model.id)
-                        true
-                    }
-                }.also(::addPreference)
-            }
-            stopDownload = Preference(ctx).apply {
-                isVisible = false
-                title = ctx.getString(R.string.suzu_pleroma_stop_download)
-                mdiIcon("stop")
-                setOnPreferenceClickListener {
-                    PleromaDownloads.stop()
-                    true
-                }
-            }.also(::addPreference)
+    /** “存储”里列出的联合推理模型：已下载、不与“模型”页共用文件的。正在用的不能删 */
+    fun storageActions(onChanged: () -> Unit): List<SheetAction> =
+        library?.models.orEmpty().filter { it.available && it.owned }.map { model ->
+            val inUse = uses(model.id)
+            SheetAction(
+                title = model.shortTitle,
+                subtitle = if (inUse) ctx.getString(R.string.suzu_in_use)
+                           else ctx.getString(R.string.suzu_downloaded_size, "${(model.size + 500_000) / 1_000_000} MB"),
+                leadingIcon = "chip",
+                trailingIcon = if (inUse) null else "delete_outline",
+                trailingOnly = true,
+            ) { if (!inUse) confirmRemove(model, onChanged) }
         }
-    }
+
+    val storageCount get() = library?.models.orEmpty().count { it.available && it.owned }
 
     fun renderDownloads() {
         val download = PleromaDownloads.state.value
-        for (model in library?.models.orEmpty()) {
-            val row = downloadRows[model.id] ?: continue
-            val running = download?.takeIf { it.id == model.id }
-            val inUse = uses(model.id)
-            row.percent = running?.percent
-            row.summary = when {
-                running != null -> ctx.getString(R.string.suzu_pleroma_download_progress, running.percent)
-                inUse -> ctx.getString(R.string.suzu_in_use)
-                model.available && !model.owned -> ctx.getString(R.string.suzu_pleroma_reused)
-                model.available -> ctx.getString(R.string.suzu_downloaded_size, "${(model.size + 500_000) / 1_000_000} MB")
-                PleromaDownloads.hasPartial(model) -> ctx.getString(R.string.suzu_pleroma_resume_download)
-                model.canDownload -> ctx.getString(R.string.suzu_needs_download_size, (model.size + 500_000) / 1_000_000)
-                else -> ctx.getString(R.string.suzu_pleroma_missing_file)
-            }
-            row.isEnabled = download == null && !inUse && (if (model.available) model.owned else model.canDownload)
-        }
         applyRow?.apply {
             val combining = download?.takeIf { it.id == PleromaDownloads.COMBINATION }
             val missing = missingOf(current())
-            isVisible = !applied && (combining != null || missing.isNotEmpty())
+            // 已启用时换成要下载的组合，也在这里显示进度
+            isVisible = combining != null || (!applied && missing.isNotEmpty())
             percent = combining?.percent
             summary = if (combining != null) {
-                ctx.getString(R.string.suzu_pleroma_download_progress, combining.percent)
+                ctx.getString(R.string.suzu_pleroma_download_tap_stop, combining.percent)
             } else {
-                ctx.getString(R.string.suzu_pleroma_needs, missing.joinToString("、") { it.pickerTitle }, mb(missing))
+                ctx.getString(R.string.suzu_pleroma_needs, missing.joinToString("、") { it.shortTitle }, mb(missing))
             }
-            isEnabled = download == null
-        }
-        stopDownload?.apply {
-            isVisible = download != null
-            isEnabled = download?.stopping == false
+            isEnabled = download == null || combining?.stopping == false
         }
     }
 
-    private fun manageAsset(id: String) {
-        val model = library?.models?.firstOrNull { it.id == id } ?: return
-        if (!model.available) {
-            PleromaDownloads.start(model)
-            return
-        }
-        if (!model.owned || uses(id)) return
+    private fun confirmRemove(model: PleromaCore.Model, onChanged: () -> Unit) {
         ctx.settingsSheet(
             icon = "delete_outline",
-            title = ctx.getString(R.string.suzu_delete_title, model.title),
+            title = ctx.getString(R.string.suzu_delete_title, model.shortTitle),
             message = ctx.getString(R.string.suzu_redownload_needed),
             cancel = ctx.getString(android.R.string.cancel),
             destructive = true,
             confirm = SheetButton(ctx.getString(R.string.suzu_delete)) {
-                val result = PleromaCore.remove(id)
+                val result = PleromaCore.remove(model.id)
                 if (!result.ok) Toast.makeText(ctx, result.errorMessage() ?: ctx.getString(R.string.suzu_file_save_failed), Toast.LENGTH_LONG).show()
                 render()
+                onChanged()
             },
         ).show()
     }
@@ -243,7 +210,7 @@ class PleromaPrefs(
         ctx.settingsSheet(
             icon = "download",
             title = ctx.getString(R.string.suzu_pleroma_confirm_title),
-            message = ctx.getString(R.string.suzu_pleroma_confirm_message, missing.joinToString("、") { it.pickerTitle }, mb(missing)),
+            message = ctx.getString(R.string.suzu_pleroma_confirm_message, missing.joinToString("、") { it.shortTitle }, mb(missing)),
             cancel = ctx.getString(android.R.string.cancel),
             confirm = SheetButton(ctx.getString(R.string.suzu_download_and_use)) {
                 PleromaDownloads.startCombination(missing) {
@@ -316,7 +283,7 @@ class PleromaPrefs(
     }
 
     private fun titleOf(id: String): String =
-        library?.models?.firstOrNull { it.id == id }?.pickerTitle ?: ctx.getString(R.string.suzu_pleroma_unset)
+        library?.models?.firstOrNull { it.id == id }?.shortTitle ?: ctx.getString(R.string.suzu_pleroma_unset)
 
     /** 加载状态由推理服务写（suzu_pleroma_status.json），经核心的读接口带回来。已加载时返回 null，卡片不多写一句 */
     private fun statusText(s: PleromaCore.Selection): String? {
@@ -345,7 +312,7 @@ class PleromaPrefs(
         ctx.radioSheet(
             icon = "layers_outline",
             title = ctx.getString(if (slot == "id_a") R.string.suzu_pleroma_model_a else R.string.suzu_pleroma_model_b),
-            options = list.map { SheetOption(it.pickerTitle, it.note, badgeIf(!it.available)) },
+            options = list.map { SheetOption(it.shortTitle, it.note, badgeIf(!it.available)) },
             selected = list.indexOfFirst { it.id == now },
         ) { which ->
             val id = list[which].id

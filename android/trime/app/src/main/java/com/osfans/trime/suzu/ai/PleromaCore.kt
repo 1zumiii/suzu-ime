@@ -53,6 +53,14 @@ object PleromaCore {
         val expert get() = role == "expert"
         val pickerTitle get() = picker_title.ifBlank { title }
 
+        /** 卡片和提示里用的短名：去掉“Suzu-Pleroma-”“Suzu-UER6-”这类前缀和括号说明，同 Mac */
+        val shortTitle: String get() {
+            val prefix = "Suzu-Pleroma-"
+            if (title.startsWith(prefix) && title.length > prefix.length) return title.removePrefix(prefix)
+            if (title.startsWith("Suzu-UER")) title.substringAfterLast('-').takeIf { it.isNotEmpty() }?.let { return it }
+            return pickerTitle.substringBefore('（').substringBefore('(').trim().ifEmpty { title }
+        }
+
         val canDownload get() =
             listOf(id, file, vocab, vocab_remote).all { filename.matches(it) } &&
                 repository.matches(repo) && hex40.matches(revision) &&

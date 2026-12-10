@@ -949,21 +949,16 @@ struct SyzygySection: View {
         @ViewBuilder icon: () -> Icon
     ) -> some View {
         slot(title: title, icon: icon) {
-            Menu {
-                ForEach(store.models) { m in
-                    Button {
-                        onSelect(m.id)
-                    } label: {
-                        choiceLabel(m.pickerTitle, needsDownload: !m.available, selected: m.id == selectedId)
-                    }
-                    .disabled(!m.available && !m.canDownload)
-                }
-            } label: {
+            ModelMenuButton(
+                items: store.models.map { m in
+                    ModelMenuButton.Item(id: m.id, code: m.shortTitle, note: m.pickerNote,
+                                         selected: m.id == selectedId, needsDownload: !m.available,
+                                         enabled: m.available || m.canDownload)
+                },
+                onSelect: onSelect
+            ) {
                 chip(store.shortTitle(of: selectedId))
             }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
             .fixedSize()
             .disabled(store.combination == nil)
         }
@@ -1070,4 +1065,95 @@ struct WeightSlider: View {
             commit()
         }
     }
+}
+
+/// 模型下拉菜单：代号在左，灰色说明在右，中间用右对齐制表位补齐，各行右端对齐。
+/// SwiftUI 的 Menu 只能显示一行纯文字，这里直接弹出 NSMenu。
+struct ModelMenuButton<Label: View>: View {
+    struct Item {
+        let id: String
+        let code: String
+        let note: String
+        let selected: Bool
+        let needsDownload: Bool
+        let enabled: Bool
+    }
+
+    let items: [Item]
+    let onSelect: (String) -> Void
+    @ViewBuilder let label: () -> Label
+    @State private var anchor = MenuAnchor.Box()
+
+    var body: some View {
+        Button(action: popUp, label: label)
+            .buttonStyle(.plain)
+            .background(MenuAnchor(box: anchor))
+    }
+
+    private func popUp() {
+        guard let view = anchor.view else { return }
+        let font = NSFont.menuFont(ofSize: 0)
+        let width = { (text: String) in (text as NSString).size(withAttributes: [.font: font]).width }
+        let codeWidth = items.map { width($0.code) }.max() ?? 0
+        let noteWidth = items.map { width($0.note) }.max() ?? 0
+        let paragraph = NSMutableParagraphStyle()
+        // 左右两列之间至少留 28 pt，说明按右端对齐
+        paragraph.tabStops = [NSTextTab(textAlignment: .right, location: ceil(codeWidth + 28 + noteWidth))]
+
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for item in items {
+            let title = NSMutableAttributedString(
+                string: item.code,
+                attributes: [.font: font, .paragraphStyle: paragraph, .foregroundColor: NSColor.labelColor]
+            )
+            if !item.note.isEmpty {
+                title.append(NSAttributedString(
+                    string: "\t" + item.note,
+                    attributes: [.font: font, .paragraphStyle: paragraph, .foregroundColor: NSColor.secondaryLabelColor]
+                ))
+            }
+            let menuItem = ClosureMenuItem(title: item.code) { onSelect(item.id) }
+            menuItem.attributedTitle = title
+            menuItem.state = item.selected ? .on : .off
+            menuItem.isEnabled = item.enabled
+            if item.needsDownload {
+                menuItem.image = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: String(localized: "需要下载"))
+            }
+            menuItem.setAccessibilityLabel(item.needsDownload ? "\(item.code)，\(item.note)，\(String(localized: "需要下载"))"
+                                                              : "\(item.code)，\(item.note)")
+            menu.addItem(menuItem)
+        }
+        let y = view.isFlipped ? view.bounds.height + 4 : -4
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: y), in: view)
+    }
+}
+
+/// 记下 SwiftUI 按钮背后的 NSView，弹出菜单时用它定位
+struct MenuAnchor: NSViewRepresentable {
+    final class Box { weak var view: NSView? }
+    let box: Box
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        box.view = view
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) { box.view = nsView }
+}
+
+private final class ClosureMenuItem: NSMenuItem {
+    private let handler: () -> Void
+
+    init(title: String, handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(run), keyEquivalent: "")
+        target = self
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError() }
+
+    @objc private func run() { handler() }
 }

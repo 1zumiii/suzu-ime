@@ -305,6 +305,7 @@
     <string name="suzu_pleroma_needs_download">模型还没下载</string>
     <string name="suzu_pleroma_confirm_title">下载并使用模型？</string>
     <string name="suzu_pleroma_confirm_message">需要下载 %1$s（约 %2$d MB）。下载完成后自动切换。</string>
+    <string name="suzu_pleroma_download_tap_stop">正在下载 · %1$d%%，点按停止</string>
     <string name="suzu_pleroma_download_pair">请先下载两个模型，其中至少一个是通用模型。</string>
     <string name="suzu_pleroma_model_in_use">联合推理正在使用此模型。请先切换模型或关闭联合推理。</string>
     <string name="suzu_start_ai">启动 AI 服务</string>

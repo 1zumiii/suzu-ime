@@ -306,6 +306,7 @@
     <string name="suzu_pleroma_needs_download">Models need to be downloaded</string>
     <string name="suzu_pleroma_confirm_title">Download and use models?</string>
     <string name="suzu_pleroma_confirm_message">%1$s will be downloaded (about %2$d MB). Joint inference turns on when the download finishes.</string>
+    <string name="suzu_pleroma_download_tap_stop">Downloading · %1$d%% · tap to stop</string>
     <string name="suzu_pleroma_download_pair">Download two models, including a generalist, to use joint inference.</string>
     <string name="suzu_pleroma_model_in_use">Joint inference is using this model. Switch models or turn off joint inference first.</string>
     <string name="suzu_start_ai">Start AI service</string>

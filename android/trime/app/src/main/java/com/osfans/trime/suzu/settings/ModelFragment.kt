@@ -169,7 +169,6 @@ class ModelFragment : PaddingPreferenceFragment() {
                     }
                 }.also(::addPreference)
             }
-            pl.addDownloads(this)
         }
         render()
         pl.render()
@@ -224,7 +223,8 @@ class ModelFragment : PaddingPreferenceFragment() {
             }
         }
         val partial = SuzuAssets.leftovers().size
-        val downloadedCount = SuzuAsset.entries.count(SuzuAssets::isInstalled) + SuzuAssets.cachedModels().size
+        val downloadedCount = SuzuAsset.entries.count(SuzuAssets::isInstalled) + SuzuAssets.cachedModels().size +
+            (pleroma?.storageCount ?: 0)
         storagePref?.summary = downloadedCount.let { n ->
             val base = if (n == 0) getString(R.string.suzu_no_models) else getString(R.string.suzu_models_count, n)
             if (partial > 0) getString(R.string.suzu_models_partial, base, partial) else base
@@ -341,6 +341,7 @@ class ModelFragment : PaddingPreferenceFragment() {
                     ) { confirmDeleteCached(c) },
                 )
             }
+            addAll(pleroma?.storageActions { if (isAdded) render() }.orEmpty())
             if (SuzuAssets.isInstalled(SuzuAsset.Grammar)) {
                 add(
                     SheetAction(
