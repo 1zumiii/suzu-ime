@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ~ SPDX-FileCopyrightText: 2026 1zumiii
+  ~ SPDX-License-Identifier: GPL-3.0-or-later
+  -->
+<!-- 组合推理（Pleroma）开启时整个设置界面的配色：深渊黑底、暮紫面、灵体紫强调、淡金只做点缀。始终是深色 -->
+<resources>
+    <color name="pleroma_abyss">#13111A</color>
+    <color name="pleroma_dusk">#302B43</color>
+    <color name="pleroma_aeon">#8776B3</color>
+    <color name="pleroma_gold">#D2BC92</color>
+
+    <color name="pleroma_primary">#C4B6EC</color>
+    <color name="pleroma_onPrimary">#2C2250</color>
+    <color name="pleroma_primaryContainer">#4A4266</color>
+    <color name="pleroma_onPrimaryContainer">#EAE2FF</color>
+    <color name="pleroma_secondary">#C9C1DD</color>
+    <color name="pleroma_onSecondary">#312B42</color>
+    <color name="pleroma_secondaryContainer">#3E3754</color>
+    <color name="pleroma_onSecondaryContainer">#E6DEF9</color>
+    <color name="pleroma_tertiary">#D2BC92</color>
+    <color name="pleroma_onTertiary">#3A2F14</color>
+    <color name="pleroma_tertiaryContainer">#4C4128</color>
+    <color name="pleroma_onTertiaryContainer">#F0E0BC</color>
+    <color name="pleroma_onSurface">#E7E3F0</color>
+    <color name="pleroma_surfaceVariant">#38334A</color>
+    <color name="pleroma_onSurfaceVariant">#C6BFD6</color>
+    <color name="pleroma_outline">#8C85A0</color>
+    <color name="pleroma_outlineVariant">#20B8B0E8</color>
+    <color name="pleroma_surfaceContainerLowest">#121118</color>
+    <color name="pleroma_surfaceContainerLow">#1D1B26</color>
+    <color name="pleroma_surfaceContainer">#221F2D</color>
+    <color name="pleroma_surfaceContainerHigh">#2A2638</color>
+    <color name="pleroma_surfaceContainerHighest">#302B43</color>
+    <color name="pleroma_surfaceBright">#3A3550</color>
+    <color name="pleroma_inverseSurface">#E7E3F0</color>
+    <color name="pleroma_inverseOnSurface">#2A2638</color>
+    <color name="pleroma_inversePrimary">#5F5290</color>
+    <!-- 设置项卡片：微透明深靛紫哑光材质 + 极细克制边框，让层次来自背景 -->
+    <color name="pleroma_card">#B0252440</color>
+    <color name="pleroma_listCardStroke">#2EB8B0E8</color>
+    <!-- 页面背景：深靛紫渐变，配大尺度几何纹理 -->
+    <color name="pleroma_pageTop">#111022</color>
+    <color name="pleroma_pageBottom">#15142C</color>
+    <!-- 组合卡片：深靛紫到低饱和暮紫的斜向渐变、纤细低对比边框 -->
+    <color name="pleroma_cardStart">#1C1830</color>
+    <color name="pleroma_cardEnd">#3B3450</color>
+    <color name="pleroma_cardStroke">#1FFFFFFF</color>
+</resources>

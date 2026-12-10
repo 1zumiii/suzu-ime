@@ -5,6 +5,7 @@
 
 package com.osfans.trime.suzu
 
+import com.osfans.trime.suzu.ai.PleromaCore
 import com.osfans.trime.util.appContext
 import com.osfans.trime.R
 import android.content.Context
@@ -36,6 +37,18 @@ internal fun loadedModelName(
         hash.isEmpty() -> name.ifBlank(unknown)
         else -> SuzuModels.titleForHash(hash) ?: "${name.ifBlank(unknown)}·$hash"
     }
+
+/**
+ * 组合推理时长按显示的名称。fusion 是推理服务状态里的 fusion 字段（核心的 fusion_status_json），
+ * 只在两个模型都已加载（loaded.mode 为 fused）时返回 label，否则返回 null，按单模型显示
+ */
+internal fun fusedModelName(
+    fusion: org.json.JSONObject?,
+    label: () -> String,
+): String? {
+    val loaded = fusion?.optJSONObject("loaded") ?: return null
+    return if (loaded.optString("mode") == "fused") label() else null
+}
 
 /**
  * AI 重排守护进程（rimellmd）的状态指示和手动启停。读用户目录里的 ai_status.json。
@@ -318,7 +331,12 @@ class AiStatusButton(
         // 长按详情用 Toast 显示：第一行是状态，第二行只在需要用户操作时写怎么做。
         // 内存、耗时、重启次数等诊断数字不放这里，见“功能状态”页
         val model = j?.optJSONObject("model")
-        val modelName = loadedModelName(model?.optString("name").orEmpty(), model?.optString("sha256_prefix").orEmpty())
+        val modelName = j?.optJSONObject("fusion")?.let { f ->
+            fusedModelName(f) {
+                val preset = PleromaCore.selection()?.preset.orEmpty()
+                context.getString(R.string.suzu_ai_fused_name, preset.ifBlank { context.getString(R.string.suzu_pleroma_custom) })
+            }
+        } ?: loadedModelName(model?.optString("name").orEmpty(), model?.optString("sha256_prefix").orEmpty())
         when {
             fresh && !enabled ->
                 show(GRAY, context.getString(R.string.suzu_ai_off), "○ AI")

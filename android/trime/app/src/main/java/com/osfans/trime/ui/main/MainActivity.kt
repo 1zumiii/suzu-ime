@@ -19,6 +19,10 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.ViewGroup
 import androidx.activity.enableEdgeToEdge
+import com.osfans.trime.suzu.settings.PleromaTheme
+import com.osfans.trime.suzu.settings.PleromaPageDrawable
+import androidx.annotation.Keep
+import com.osfans.trime.data.prefs.PreferenceDelegate
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
@@ -73,14 +77,25 @@ class MainActivity : AppCompatActivity() {
 
     internal fun showLegacyMigration(replaceExisting: Boolean = false) = legacyMigration.show(replaceExisting)
 
+    private var pleromaTheme = false
+
+    /** 界面模式随时可能在别的页面里改（偏好设置、联合推理切换），统一在这里生效 */
+    @Keep
+    private val onUiModeChange = PreferenceDelegate.OnChangeListener<AppPrefs.Advanced.UiMode> { _, v ->
+        if ((v == AppPrefs.Advanced.UiMode.PLEROMA) != pleromaTheme) {
+            AppCompatDelegate.setDefaultNightMode(PleromaTheme.nightMode(v))
+            recreate()
+        } else {
+            AppCompatDelegate.setDefaultNightMode(PleromaTheme.nightMode(v))
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        val uiMode =
-            when (uiMode) {
-                AppPrefs.Advanced.UiMode.AUTO -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
-                AppPrefs.Advanced.UiMode.LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
-                AppPrefs.Advanced.UiMode.DARK -> AppCompatDelegate.MODE_NIGHT_YES
-            }
-        AppCompatDelegate.setDefaultNightMode(uiMode)
+        AppCompatDelegate.setDefaultNightMode(PleromaTheme.nightMode(uiMode))
+        // Pleroma 主题只有深色：配色换成暮紫，页面背景画几何纹理
+        pleromaTheme = uiMode == AppPrefs.Advanced.UiMode.PLEROMA
+        if (pleromaTheme) setTheme(R.style.Theme_TrimeAppTheme_Pleroma)
+        AppPrefs.defaultInstance().advanced.uiMode.registerOnChangeListener(onUiModeChange)
         super.onCreate(savedInstanceState)
         if (LegacyPackageMigration.shouldOffer(this)) {
             legacyMigration.show()
@@ -121,13 +136,20 @@ class MainActivity : AppCompatActivity() {
             },
         )
         // Material 3 的顶栏与页面同色，状态栏图标跟随深浅色
-        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val night = pleromaTheme ||
+            (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = !night
             isAppearanceLightNavigationBars = !night
         }
 
         setContentView(binding.root)
+        if (pleromaTheme) {
+            // 层次来自背景：窗口铺几何纹理，顶栏透明，卡片在主题里是半透明的
+            window.setBackgroundDrawable(PleromaPageDrawable(this))
+            binding.mainToolbar.root.background = null
+            binding.mainToolbar.toolbar.background = null
+        }
         // 子页面显示返回箭头；主页用列表里的大标题，顶栏不显示标题和箭头
         val backIcon =
             DrawerArrowDrawable(this).apply {
@@ -271,6 +293,11 @@ class MainActivity : AppCompatActivity() {
 
     fun showAppUpdates(allowSkip: Boolean = false) {
         AppUpdater.manualCheck(this, lifecycleScope, allowSkip, ::refreshUpdateItem)
+    }
+
+    override fun onDestroy() {
+        AppPrefs.defaultInstance().advanced.uiMode.unregisterOnChangeListener(onUiModeChange)
+        super.onDestroy()
     }
 
     override fun onResume() {

@@ -250,6 +250,7 @@
     <string name="source_code">原始碼</string>
     <string name="git_repo">Git 儲存庫</string>
     <string name="light">亮色</string>
+    <string name="ui_mode_pleroma">Pleroma</string>
     <string name="dark">暗色</string>
     <string name="never">從不</string>
     <string name="landscape_only">僅限橫屏</string>
@@ -324,7 +325,7 @@
     <string name="suzu_file_save_failed">無法儲存檔案，請檢查儲存空間後重試。</string>
     <string name="suzu_download_http_error">下載請求失敗（HTTP %1$d），請稍後重試。</string>
     <string name="suzu_file_checksum_failed">檔案驗證失敗，請重新下載。若仍失敗，可能是來源檔案已更新。</string>
-    <string name="models">模型</string>
+    <string name="models">模型與推理</string>
     <string name="based_on_trime">基於同文輸入法（Trime）</string>
     <string name="suzu_update_check">檢查更新</string>
     <string name="suzu_update_package_mismatch">安裝套件使用了不同的套件名稱。請在發行頁面查看移轉說明。</string>
@@ -722,4 +723,24 @@
     <string name="suzu_udict_status_ok_external">外部詞庫已生效 · 有效詞條 %1$s 條</string>
     <string name="suzu_udict_dismiss">關閉</string>
     <string name="suzu_udict_local_on">已開啟 · %1$s 條</string>
+    <string name="suzu_cat_pleroma">組合配置</string>
+    <string name="suzu_pleroma_model_a">基礎模型</string>
+    <string name="suzu_pleroma_model_b">協同模型</string>
+    <string name="suzu_pleroma_weight">組合權重</string>
+    <string name="suzu_pleroma_weight_summary">%1$d%% : %2$d%%</string>
+    <string name="suzu_pleroma_weight_message">組合預設的預設值已分別調校，不建議手動更改。</string>
+    <string name="suzu_pleroma_presets">組合預設</string>
+    <string name="suzu_pleroma_unset">未選擇</string>
+    <string name="suzu_pleroma_missing_file">模型庫裡缺少檔案</string>
+    <string name="suzu_pleroma_incomplete">先選好兩個模型</string>
+    <string name="suzu_pleroma_waiting">推理服務重啟後生效</string>
+    <string name="suzu_pleroma_loading">正在載入</string>
+    <string name="suzu_pleroma_failed">載入失敗：%s</string>
+    <string name="suzu_pleroma_save_failed">儲存失敗：%s</string>
+    <string name="suzu_pleroma_mode_single">單模型推理</string>
+    <string name="suzu_pleroma_mode_fused">聯合推理</string>
+    <string name="suzu_pleroma_card_label">Syzygy 聯合推理 · 實驗性</string>
+    <string name="suzu_pleroma_custom">自訂組合</string>
+    <string name="suzu_pleroma_pick_preset">選擇組合預設</string>
+    <string name="suzu_ai_fused_name">聯合推理-%s</string>
 </resources>

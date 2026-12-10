@@ -250,6 +250,7 @@
     <string name="source_code">Source code</string>
     <string name="git_repo">Git repository</string>
     <string name="light">Light</string>
+    <string name="ui_mode_pleroma">Pleroma</string>
     <string name="dark">Dark</string>
     <string name="never">Never</string>
     <string name="landscape_only">Landscape only</string>
@@ -324,7 +325,7 @@
     <string name="suzu_file_save_failed">Cannot save the file. Check available storage and try again.</string>
     <string name="suzu_download_http_error">Download request failed (HTTP %1$d). Please try again later.</string>
     <string name="suzu_file_checksum_failed">File verification failed. Download it again; if the problem persists, the source file may have changed.</string>
-    <string name="models">Models</string>
+    <string name="models">Models &amp; inference</string>
     <string name="based_on_trime">Based on Trime</string>
     <string name="suzu_update_check">Check for updates</string>
     <string name="suzu_update_package_mismatch">This update uses a different package name. See the release page for migration instructions.</string>
@@ -728,4 +729,24 @@
     <string name="suzu_udict_status_ok_external">External dictionaries in use · %1$s entries</string>
     <string name="suzu_udict_dismiss">Dismiss</string>
     <string name="suzu_udict_local_on">On · %1$s entries</string>
+    <string name="suzu_cat_pleroma">Combination</string>
+    <string name="suzu_pleroma_model_a">Base model</string>
+    <string name="suzu_pleroma_model_b">Partner model</string>
+    <string name="suzu_pleroma_weight">Combination weight</string>
+    <string name="suzu_pleroma_weight_summary">%1$d%% : %2$d%%</string>
+    <string name="suzu_pleroma_weight_message">The preset weights are tuned for each combination. Changing them by hand is not recommended.</string>
+    <string name="suzu_pleroma_presets">Combination presets</string>
+    <string name="suzu_pleroma_unset">Not selected</string>
+    <string name="suzu_pleroma_missing_file">Files missing from the model library</string>
+    <string name="suzu_pleroma_incomplete">Pick both models first</string>
+    <string name="suzu_pleroma_waiting">Takes effect after the AI service restarts</string>
+    <string name="suzu_pleroma_loading">Loading</string>
+    <string name="suzu_pleroma_failed">Failed to load: %s</string>
+    <string name="suzu_pleroma_save_failed">Could not save: %s</string>
+    <string name="suzu_pleroma_mode_single">Single model</string>
+    <string name="suzu_pleroma_mode_fused">Joint inference</string>
+    <string name="suzu_pleroma_card_label">Syzygy joint inference · Experimental</string>
+    <string name="suzu_pleroma_custom">Custom combination</string>
+    <string name="suzu_pleroma_pick_preset">Choose a preset</string>
+    <string name="suzu_ai_fused_name">Joint: %s</string>
 </resources>

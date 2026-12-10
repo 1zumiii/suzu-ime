@@ -48,6 +48,45 @@ SPDX-License-Identifier: GPL-3.0-or-later
         <item name="preferenceTheme">@style/PreferenceThemeOverlay.Trime</item>
         <item name="materialAlertDialogTheme">@style/ThemeOverlay.Trime.MaterialAlertDialog</item>
         <item name="bottomSheetDialogTheme">@style/ThemeOverlay.Trime.BottomSheetDialog</item>
+        <item name="suzuCardColor">@color/m3_card</item>
+        <item name="suzuCardStroke">@android:color/transparent</item>
+    </style>
+
+    <!-- 组合推理（Pleroma）开启时的设置界面：布局不变，只换配色。活动会同时强制深色 -->
+    <style name="Theme.TrimeAppTheme.Pleroma">
+        <item name="colorPrimary">@color/pleroma_primary</item>
+        <item name="colorOnPrimary">@color/pleroma_onPrimary</item>
+        <item name="colorPrimaryContainer">@color/pleroma_primaryContainer</item>
+        <item name="colorOnPrimaryContainer">@color/pleroma_onPrimaryContainer</item>
+        <item name="colorSecondary">@color/pleroma_secondary</item>
+        <item name="colorOnSecondary">@color/pleroma_onSecondary</item>
+        <item name="colorSecondaryContainer">@color/pleroma_secondaryContainer</item>
+        <item name="colorOnSecondaryContainer">@color/pleroma_onSecondaryContainer</item>
+        <item name="colorTertiary">@color/pleroma_tertiary</item>
+        <item name="colorOnTertiary">@color/pleroma_onTertiary</item>
+        <item name="colorTertiaryContainer">@color/pleroma_tertiaryContainer</item>
+        <item name="colorOnTertiaryContainer">@color/pleroma_onTertiaryContainer</item>
+        <item name="colorSurface">@color/pleroma_abyss</item>
+        <item name="colorOnSurface">@color/pleroma_onSurface</item>
+        <item name="colorSurfaceVariant">@color/pleroma_surfaceVariant</item>
+        <item name="colorOnSurfaceVariant">@color/pleroma_onSurfaceVariant</item>
+        <item name="colorOutline">@color/pleroma_outline</item>
+        <item name="colorOutlineVariant">@color/pleroma_outlineVariant</item>
+        <item name="colorSurfaceContainerLowest">@color/pleroma_surfaceContainerLowest</item>
+        <item name="colorSurfaceContainerLow">@color/pleroma_surfaceContainerLow</item>
+        <item name="colorSurfaceContainer">@color/pleroma_surfaceContainer</item>
+        <item name="colorSurfaceContainerHigh">@color/pleroma_surfaceContainerHigh</item>
+        <item name="colorSurfaceContainerHighest">@color/pleroma_surfaceContainerHighest</item>
+        <item name="colorSurfaceDim">@color/pleroma_abyss</item>
+        <item name="colorSurfaceBright">@color/pleroma_surfaceBright</item>
+        <item name="colorSurfaceInverse">@color/pleroma_inverseSurface</item>
+        <item name="colorOnSurfaceInverse">@color/pleroma_inverseOnSurface</item>
+        <item name="colorPrimaryInverse">@color/pleroma_inversePrimary</item>
+        <item name="android:colorBackground">@color/pleroma_abyss</item>
+        <item name="android:windowBackground">@color/pleroma_abyss</item>
+        <item name="colorOnBackground">@color/pleroma_onSurface</item>
+        <item name="suzuCardColor">@color/pleroma_card</item>
+        <item name="suzuCardStroke">@color/pleroma_listCardStroke</item>
     </style>
 
     <!-- 对话框：确认按钮用实心按钮 -->

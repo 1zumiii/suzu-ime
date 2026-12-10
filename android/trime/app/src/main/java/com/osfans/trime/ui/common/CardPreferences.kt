@@ -89,7 +89,7 @@ class CardPreferenceAdapter(
             if (isLastInCard(position)) setBottomLeftCornerSize(r).setBottomRightCornerSize(r)
         }.build()
         val bg = MaterialShapeDrawable(shape).apply {
-            fillColor = ColorStateList.valueOf(ctx.getColor(R.color.m3_card))
+            fillColor = ColorStateList.valueOf(ctx.themeColor(R.attr.suzuCardColor))
         }
         val mask = MaterialShapeDrawable(shape).apply { fillColor = ColorStateList.valueOf(0xFF000000.toInt()) }
         view.background = RippleDrawable(
@@ -103,14 +103,22 @@ class CardPreferenceAdapter(
     }
 }
 
-/** 卡片内相邻两项之间的分隔线，从文字起点画到卡片右侧留白处 */
+/** 卡片内相邻两项之间的分隔线，以及（主题指定了 suzuCardStroke 时）整组卡片的纤细外轮廓描边 */
 class CardDividerDecoration(
     context: Context,
 ) : RecyclerView.ItemDecoration() {
+    private val density = context.resources.displayMetrics.density
     private val paint = Paint().apply {
         color = context.themeColor(MR.attr.colorOutlineVariant)
-        strokeWidth = context.resources.displayMetrics.density
+        strokeWidth = density
     }
+    private val strokeColor = context.themeColor(R.attr.suzuCardStroke)
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = strokeColor
+        strokeWidth = density
+    }
+    private val cardRadius = context.dp(24).toFloat()
     private val textInset = context.dp(16)
     private val iconInset = context.dp(72)
     private val endInset = context.dp(16)
@@ -121,10 +129,60 @@ class CardDividerDecoration(
         state: RecyclerView.State,
     ) {
         val adapter = parent.adapter as? CardPreferenceAdapter ?: return
+        val drawStroke = (strokeColor ushr 24) > 0
+        val inset = density / 2f
+        var groupLeft = 0f
+        var groupRight = 0f
+        var groupTop = 0f
+        var groupBottom = 0f
+        var groupOpen = false
+        var groupHasTop = false
+        var groupHasBottom = false
+
+        fun flushGroup() {
+            if (!groupOpen || !drawStroke) return
+            val top = if (groupHasTop) groupTop + inset else groupTop - cardRadius
+            val bottom = if (groupHasBottom) groupBottom - inset else groupBottom + cardRadius
+            c.drawRoundRect(
+                groupLeft + inset,
+                top,
+                groupRight - inset,
+                bottom,
+                cardRadius - inset,
+                cardRadius - inset,
+                strokePaint,
+            )
+            groupOpen = false
+        }
+
         for (i in 0 until parent.childCount) {
             val child = parent.getChildAt(i)
             val pos = parent.getChildAdapterPosition(child)
-            if (pos == RecyclerView.NO_POSITION || !adapter.isCardAt(pos) || adapter.isLastInCard(pos)) continue
+            if (pos == RecyclerView.NO_POSITION || !adapter.isCardAt(pos)) {
+                flushGroup()
+                continue
+            }
+            val first = adapter.isFirstInCard(pos)
+            val last = adapter.isLastInCard(pos)
+            if (drawStroke) {
+                val ct = child.top + child.translationY
+                val cb = child.bottom + child.translationY
+                if (first || !groupOpen) {
+                    flushGroup()
+                    groupLeft = child.left.toFloat()
+                    groupRight = child.right.toFloat()
+                    groupTop = ct
+                    groupBottom = cb
+                    groupHasTop = first
+                    groupHasBottom = last
+                    groupOpen = true
+                } else {
+                    groupBottom = cb
+                    groupHasBottom = last
+                }
+                if (last) flushGroup()
+            }
+            if (last) continue
             val hasIcon = child.findViewById<View>(android.R.id.icon)?.let { it.visibility == View.VISIBLE } == true
             val y = child.bottom + child.translationY
             c.drawLine(
@@ -135,6 +193,7 @@ class CardDividerDecoration(
                 paint,
             )
         }
+        flushGroup()
     }
 }
 

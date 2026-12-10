@@ -20,7 +20,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .inputFeatures: return String(localized: "输入功能")
         case .shortcuts: return String(localized: "快捷键与工具")
         case .aiAndRanking: return String(localized: "AI 与排序")
-        case .models: return String(localized: "模型")
+        case .models: return String(localized: "模型与推理")
         case .emojiMapping: return String(localized: "候选映射")
         case .dicts: return String(localized: "词库")
         case .migration: return String(localized: "迁移")
@@ -63,6 +63,7 @@ struct SettingsRootView: View {
     @ObservedObject var store: SettingsStore
     @StateObject private var models: ModelStore
     @StateObject private var dicts: DictStore
+    @StateObject private var pleroma: PleromaStore
     @AppStorage("didDismissSetupGuide") private var didDismissSetupGuide = false
     @State private var selection: SettingsSection? = .appearance
     @State private var showGuide = false
@@ -72,7 +73,10 @@ struct SettingsRootView: View {
         self.store = store
         _models = StateObject(wrappedValue: ModelStore(userDataDir: store.userDataDir, rimeDir: store.rimeDir))
         _dicts = StateObject(wrappedValue: DictStore(userDataDir: store.userDataDir))
+        _pleroma = StateObject(wrappedValue: PleromaStore(userDataDir: store.userDataDir))
     }
+
+    private var pleromaActive: Bool { pleroma.isSyzygy }
 
     var body: some View {
         NavigationSplitView {
@@ -125,7 +129,7 @@ struct SettingsRootView: View {
                     case .aiAndRanking:
                         ParametersView(store: store)
                     case .models:
-                        ModelSettingsView(store: models)
+                        ModelSettingsView(store: models, pleroma: pleroma)
                     case .emojiMapping:
                         EmojiMappingView(store: store)
                     case .dicts:
@@ -136,13 +140,21 @@ struct SettingsRootView: View {
                         StatusView(store: store)
                     }
                 }
+                .scrollContentBackground(pleromaActive ? .hidden : .automatic)
                 .frame(maxWidth: 840, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                if pleromaActive {
+                    PleromaMacBackdrop()
+                        .ignoresSafeArea()
+                }
+            }
             .background(NoInitialFocus(trigger: section))
         }
         .frame(minWidth: 720, minHeight: 520)
         .onAppear {
+            pleroma.refresh()
             guard !didCheckGuide else { return }
             didCheckGuide = true
             // 安装包在没能自动添加输入法时用 --setup 打开设置，这时引导一定要出现。

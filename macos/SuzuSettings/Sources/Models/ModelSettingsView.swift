@@ -11,7 +11,7 @@ enum InferenceMode: Hashable {
 
 struct ModelSettingsView: View {
     @ObservedObject var store: ModelStore
-    @StateObject private var pleroma = PleromaStore()
+    @ObservedObject var pleroma: PleromaStore
     @State private var showsManager = false
 
     var body: some View {
@@ -22,14 +22,10 @@ struct ModelSettingsView: View {
                 HStack {
                     Text("推理模式")
                     Spacer(minLength: 12)
-                    Picker("推理模式", selection: Binding(get: { mode }, set: { setMode($0) })) {
-                        Text("单模型").tag(InferenceMode.single)
-                        Text("Syzygy").tag(InferenceMode.syzygy)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                    .disabled(!aiEnabled || store.isBusy)
+                    InferenceModeSwitch(
+                        mode: Binding(get: { mode }, set: { setMode($0) }),
+                        disabled: !aiEnabled || store.isBusy
+                    )
                 }
                 ModelStatusMessage(store: store)
                 if let error = pleroma.error {

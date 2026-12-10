@@ -1,5 +1,6 @@
 #include "settings/pleroma.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -29,6 +30,7 @@ struct Model {
 };
 struct Preset {
     std::string title, a, b;
+    std::string name;   // 组合的语义名（如“技术增强”），设置页用作大字；没有时用 title
     double weight_a = 0.5;
 };
 
@@ -66,7 +68,7 @@ bool write_atomic(const fs::path & p, const std::string & text) {
 
 // ---- library.json：只为这份清单写的极简读取。结构固定为
 //   {"models": [{"id": "...", "title": "...", "file": "...", "vocab": "...", "note": "..."}, ...],
-//    "presets": [{"title": "...", "a": "id", "b": "id", "weight_a": 0.55}, ...]}
+//    "presets": [{"title": "...", "name": "技术增强", "a": "id", "b": "id", "weight_a": 0.55}, ...]}
 // 值只有字符串与数字，按不可信数据处理：格式不对的条目跳过
 struct Cursor {
     const std::string & s;
@@ -170,6 +172,7 @@ bool parse_library(const std::string & text, std::vector<Model> * models, std::v
                 Preset p;
                 bool ok = c.object([&](const std::string & f) {
                     if (f == "title") return c.str(&p.title);
+                    if (f == "name") return c.str(&p.name);
                     if (f == "a") return c.str(&p.a);
                     if (f == "b") return c.str(&p.b);
                     if (f == "weight_a") return c.num(&p.weight_a);
@@ -274,7 +277,8 @@ SuzuStatus library_json(const std::string & ud, std::string * out) {
     o << "],\"presets\":[";
     for (size_t i = 0; i < presets.size(); i++) {
         const Preset & p = presets[i];
-        o << (i ? "," : "") << "{\"title\":" << json::quote(p.title) << ",\"a\":" << json::quote(p.a) << ",\"b\":" << json::quote(p.b)
+        o << (i ? "," : "") << "{\"title\":" << json::quote(p.title)
+          << ",\"name\":" << json::quote(p.name.empty() ? p.title : p.name) << ",\"a\":" << json::quote(p.a) << ",\"b\":" << json::quote(p.b)
           << ",\"weight_a\":" << json::number(p.weight_a) << "}";
     }
     o << "]";
@@ -301,6 +305,41 @@ SuzuStatus read_json(const std::string & ud, std::string * out) {
       << ",\"mode\":" << json::quote(get("pleroma/mode", "fused") == "single" ? "single" : "fused")
       << ",\"id_single\":" << json::quote(get("pleroma/id_s", ""))
       << ",\"model_single\":" << json::quote(get("pleroma/model_s", ""));
+    // 当前组合对应的预设（模型 A、B 与权重都相同）的语义名；没有对应的预设时为空串（自定义组合）
+    {
+        std::vector<Model> models;
+        std::vector<Preset> presets;
+        std::string lerr;
+        load_library(ud, &models, &presets, &lerr);
+        std::string preset;
+        for (const auto & p : presets) {
+            if (p.a == get("pleroma/id_a", "") && p.b == get("pleroma/id_b", "") && std::fabs(p.weight_a - w) < 0.005) {
+                preset = p.name.empty() ? p.title : p.name;
+                break;
+            }
+        }
+        o << ",\"preset\":" << json::quote(preset);
+    }
+    // 实际要加载的模型（与输入法 rerank_processor 的 read_pleroma 同一规则）：关闭、或所需文件不全时为 null。
+    // 推理跑在另一个进程里的平台（Android）据此给推理服务传参，不自己判断
+    const bool single = get("pleroma/mode", "fused") == "single";
+    const std::string la = get(single ? "pleroma/model_s" : "pleroma/model_a", ""),
+                      lva = get(single ? "pleroma/vocab_s" : "pleroma/vocab_a", ""),
+                      lb = single ? std::string() : get("pleroma/model_b", ""),
+                      lvb = single ? std::string() : get("pleroma/vocab_b", "");
+    const bool load_ok = (on == "true" || on == "1") && is_file(la) && is_file(lva) && (single || (is_file(lb) && is_file(lvb)));
+    if (load_ok) {
+        o << ",\"load\":{\"fused\":" << (single ? "false" : "true") << ",\"model\":" << json::quote(la)
+          << ",\"vocab\":" << json::quote(lva);
+        if (!single) {
+            o << ",\"model_b\":" << json::quote(lb) << ",\"vocab_b\":" << json::quote(lvb)
+              << ",\"weight_a\":" << json::number(std::min(1.0, std::max(0.0, w)))
+              << ",\"schedule\":" << std::min(2, std::max(0, std::atoi(get("pleroma/schedule", "1").c_str())));
+        }
+        o << "}";
+    } else {
+        o << ",\"load\":null";
+    }
     std::string st;
     if (read_file(fs::u8path(ud) / kStatusFile, &st)) {
         while (!st.empty() && (st.back() == '\n' || st.back() == '\r')) st.pop_back();

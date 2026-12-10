@@ -11,7 +11,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.annotation.Keep
-import androidx.appcompat.app.AppCompatDelegate
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceScreen
@@ -28,19 +27,7 @@ import kotlinx.coroutines.launch
 
 class AdvancedSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInstance().advanced) {
 
-    private val uiMode = AppPrefs.defaultInstance().advanced.uiMode
-
     private val showAppIcon = AppPrefs.defaultInstance().advanced.showAppIcon
-
-    @Keep
-    private val onUiModeChange = PreferenceDelegate.OnChangeListener<AppPrefs.Advanced.UiMode> { _, v ->
-        val mode = when (v) {
-            AppPrefs.Advanced.UiMode.AUTO -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
-            AppPrefs.Advanced.UiMode.LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
-            AppPrefs.Advanced.UiMode.DARK -> AppCompatDelegate.MODE_NIGHT_YES
-        }
-        AppCompatDelegate.setDefaultNightMode(mode)
-    }
 
     @Keep
     private val onShowAppIconChange = PreferenceDelegate.OnChangeListener<Boolean> { _, v ->
@@ -54,6 +41,8 @@ class AdvancedSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInst
     // 诊断记录：用户目录里的 .enabled 文件。原生管线在部署时读取，所以改完重新部署一次。
     // 部署期间这几个开关都不可用（离开页面再回来也一样），部署结束或超时后恢复，见 SettingsDeploy
     override fun onPreferenceUiCreated(screen: PreferenceScreen) {
+        // 界面模式挪到了主页“偏好设置”第一条
+        screen.findPreference<androidx.preference.Preference>(AppPrefs.Advanced.UI_MODE)?.let { it.parent?.removePreference(it) }
         diagSwitches.clear()
         screen.addCategory(screen.context.getString(R.string.suzu_cat_diagnostics)) {
             for (d in SuzuFeatures.Diag.entries) {
@@ -85,7 +74,6 @@ class AdvancedSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInst
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        uiMode.registerOnChangeListener(onUiModeChange)
         lifecycleScope.launch {
             SettingsDeploy.running.collect { busy -> diagSwitches.forEach { it.isEnabled = !busy } }
         }
@@ -93,7 +81,6 @@ class AdvancedSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInst
     }
 
     override fun onDestroy() {
-        uiMode.unregisterOnChangeListener(onUiModeChange)
         showAppIcon.unregisterOnChangeListener(onShowAppIconChange)
         super.onDestroy()
     }

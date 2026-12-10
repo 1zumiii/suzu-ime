@@ -401,6 +401,9 @@ class AppPrefs(
     ) : PreferenceDelegateOwner(shared, R.string.advanced) {
         companion object {
             const val UI_MODE = "ui_mode"
+
+            /** 切到 Pleroma 主题前用户用的界面模式，切出联合推理时还原 */
+            const val PLEROMA_PREV_UI_MODE = "pleroma_prev_ui_mode"
             const val SHOW_APP_ICON = "show_app_icon"
             const val IGNORE_SYSTEM_GESTURE_INSETS = "ignore_system_gesture_insets"
         }
@@ -409,9 +412,12 @@ class AppPrefs(
             AUTO(R.string.automatic),
             LIGHT(R.string.light),
             DARK(R.string.dark),
+            /** 联合推理的配色：深色、暮紫、页面带几何纹理。切到联合推理时自动选上一次，之后用户可以随意改 */
+            PLEROMA(R.string.ui_mode_pleroma),
         }
 
         val uiMode = enum(R.string.ui_mode, UI_MODE, UiMode.AUTO)
+        val pleromaPrevUiMode = enum(PLEROMA_PREV_UI_MODE, UiMode.AUTO)
         val showAppIcon = switch(
             R.string.show_app_icon,
             SHOW_APP_ICON,

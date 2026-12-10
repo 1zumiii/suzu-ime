@@ -8,6 +8,7 @@ namespace suzu::daemon {
 void print_usage() {
     fprintf(stderr,
             "usage: rimellmd [--supervise] --model PATH [--student-vocab PATH] [--rime-dir DIR] [--port N]\n"
+            "                [--model-b PATH --vocab-b PATH --weight-a X [--fusion-schedule N]]\n"
             "                [--log-dir DIR] [--threads N] [--n-seq-max N] [--gen-beam N] [--idle-sec N] [--screen-off-sec N]\n"
             "                [--orphan-sec N] [--budget-ms N] [--sync-budget-ms N] [--repack] [--poll N]\n"
             "                [--heartbeat-ms N] [--max-backoff-s N]   (supervisor timing, for tests)\n");
@@ -35,6 +36,10 @@ bool parse_options(int argc, char ** argv, Options * o, int * exit_code) {
         if (a == "--port") o->port = atoi(v);
         else if (a == "--model") o->model = v;
         else if (a == "--student-vocab") o->student_vocab = v;
+        else if (a == "--model-b") o->model_b = v;
+        else if (a == "--vocab-b") o->vocab_b = v;
+        else if (a == "--weight-a") o->weight_a = atof(v);
+        else if (a == "--fusion-schedule") o->fusion_schedule = atoi(v);
         else if (a == "--rime-dir") o->rime_dir = v;
         else if (a == "--log-dir") o->log_dir = v;
         else if (a == "--threads") o->threads = atoi(v);
@@ -60,6 +65,10 @@ bool parse_options(int argc, char ** argv, Options * o, int * exit_code) {
     }
     if (o->model.empty()) { print_usage(); *exit_code = 64; return false; }
     if (o->threads < 0) o->threads = 0;
+    if (!(o->weight_a >= 0.0)) o->weight_a = 0.0;   // 也挡住 NaN
+    if (o->weight_a > 1.0) o->weight_a = 1.0;
+    if (o->fusion_schedule < 0) o->fusion_schedule = 0;
+    if (o->fusion_schedule > 2) o->fusion_schedule = 2;
     if (o->poll < 0) o->poll = 0;
     if (o->poll > 100) o->poll = 100;
     if (o->heartbeat_ms < 100) o->heartbeat_ms = 100;

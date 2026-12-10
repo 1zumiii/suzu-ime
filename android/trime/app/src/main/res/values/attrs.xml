@@ -8,6 +8,9 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 <resources>
     <attr name="useSimpleSummaryProvider" format="boolean" />
+    <!-- 设置项卡片底色与外框描边；组合推理主题里换成微透明深靛紫哑光材质 -->
+    <attr name="suzuCardColor" format="color" />
+    <attr name="suzuCardStroke" format="color" />
     <declare-styleable name="DialogSeekBarPreferenceAttrs">
         <attr name="min" format="integer" />
         <attr name="max" format="integer" />

@@ -104,7 +104,9 @@ std::string build_daemon_status(const Options & opt, DaemonState & st, Engine & 
              es.wait_ms.mean(), es.wait_ms.max(), st.screen_off.load() ? "off" : "on", cfg.idle_unload_sec,
              opt.restarts, json_escape(opt.last_exit).c_str(), st.last_request_s.load(), opt.port,
              opt.embedded ? "app" : "shell");
-    return std::string(head) + "\"model\":" + model_json + ",\"engine\":{" + engine.status_fields() + "},\"client\":" + client + "}";
+    // 组合推理：实际加载的两个模型与权重（与 suzu_pleroma_status.json 相同），状态指示据此显示组合而不是只显示模型 A
+    const std::string fusion = cfg.model_b_path.empty() ? std::string() : ",\"fusion\":" + engine.fusion_status_json();
+    return std::string(head) + "\"model\":" + model_json + fusion + ",\"engine\":{" + engine.status_fields() + "},\"client\":" + client + "}";
 }
 
 std::string build_supervisor_status(const Options & opt, const char * state, int backoff_s) {

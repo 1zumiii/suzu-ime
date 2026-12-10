@@ -92,6 +92,7 @@ internal abstract class AppAiConnectionManager {
         val intent = Intent(app, AppAiService::class.java)
             .putExtra(AppAiService.EXTRA_RIME_DIR, DataManager.userDataDir.absolutePath)
             .putExtra(AppAiService.EXTRA_BOOSTED, backend == AiBackend.APP_SERVICE_BOOSTED)
+            .putExtra(AppAiService.EXTRA_PLEROMA, PleromaCore.loadJson())
         val flags = Context.BIND_AUTO_CREATE or
             (if (backend == AiBackend.APP_SERVICE_BOOSTED) Context.BIND_IMPORTANT else 0)
         problem = null

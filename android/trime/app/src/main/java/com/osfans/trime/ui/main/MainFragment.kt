@@ -12,6 +12,7 @@ import androidx.navigation.fragment.findNavController
 import androidx.preference.Preference
 import androidx.preference.PreferenceGroup
 import com.osfans.trime.R
+import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.ui.common.FullBleed
 import com.osfans.trime.ui.common.PaddingPreferenceFragment
 import com.osfans.trime.ui.common.mdiIcon
@@ -65,6 +66,11 @@ class MainFragment : PaddingPreferenceFragment() {
                 addDestinationPreference(R.string.profile, "folder_cog_outline", NavigationRoute.Profile)
             }
             addCategory(R.string.main_section_preferences) {
+                // 界面模式（含联合推理的 Pleroma 主题）放第一条，原本在“高级”里
+                val advanced = AppPrefs.defaultInstance().advanced
+                advanced.preferenceDelegatesUi.firstOrNull { it.key == AppPrefs.Advanced.UI_MODE }?.let { ui ->
+                    addPreference(ui.createUi(ctx).apply { mdiIcon("palette_outline") })
+                }
                 addDestinationPreference(R.string.suzu_features, "robot_outline", NavigationRoute.Features)
                 addDestinationPreference(R.string.suzu_ranking, "sort", NavigationRoute.Ranking)
                 addDestinationPreference(R.string.general, "tune_variant", NavigationRoute.General)

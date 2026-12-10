@@ -381,6 +381,13 @@ int run_worker(const Options & opt) {
     c.identify_model = true;
     c.model_path = opt.model;
     c.vocab_path = opt.student_vocab.empty() ? guess_vocab(opt.model) : opt.student_vocab;
+    if (!opt.model_b.empty() && !opt.vocab_b.empty() && !c.vocab_path.empty()) {
+        c.model_b_path = opt.model_b;
+        c.vocab_b_path = opt.vocab_b;
+        c.weight_a = opt.weight_a;
+        c.fusion_schedule = opt.fusion_schedule;
+        log_event("fused: weight_a=%.2f schedule=%d", opt.weight_a, opt.fusion_schedule);
+    }
     if (opt.threads > 0) c.n_threads = opt.threads;
     c.max_candidates = opt.n_seq_max > 2 ? opt.n_seq_max - 1 : 16;
     c.repack = opt.repack;
@@ -389,6 +396,19 @@ int run_worker(const Options & opt) {
     if (!opt.rime_dir.empty() && opt.gen_beam > 0) {   // 候选生成：词典就是随方案部署的雾凇词典
         c.lexicon_dir = opt.rime_dir + "/cn_dicts";
         c.gen_beam = opt.gen_beam;
+    }
+    // 组合推理的加载状态写进 rime 目录，设置页据此显示“已加载 / 加载失败”（与桌面进程内推理写同一个文件）
+    if (!opt.rime_dir.empty()) {
+        const std::string path = opt.rime_dir + "/suzu_pleroma_status.json";
+        engine.set_load_observer([path](const std::string & status) {
+            const std::string tmp = path + ".tmp";
+            if (FILE * f = std::fopen(tmp.c_str(), "wb")) {
+                std::fwrite(status.data(), 1, status.size(), f);
+                std::fputc('\n', f);
+                if (std::fclose(f) == 0) std::rename(tmp.c_str(), path.c_str());
+                else std::remove(tmp.c_str());
+            }
+        });
     }
     engine.set_config(c);
     // 默认开启，与方案开关 ai_rerank 的默认值（reset: 1）一致；之前有过手动选择就恢复它（文件由手动开关写入）

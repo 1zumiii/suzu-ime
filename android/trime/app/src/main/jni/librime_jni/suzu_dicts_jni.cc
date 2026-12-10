@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// 用户导入词库（ime-151）：安卓接三端共用的词库核心 input-core/src/dicts。
+// 用户导入词库（ime-151）与组合推理设置：安卓接三端共用的核心 input-core/src/dicts、input-core/src/settings/pleroma。
 // 这里只做 jstring 与 UTF-8 std::string 的转换，然后调核心，原样返回结果，不保存状态。
 // 转换走 UTF-16（GetStringChars/NewString），不用 modified UTF-8：后者处理不了扩展 B 区等四字节字符。
 
@@ -15,8 +15,10 @@
 
 #include "dicts/deploy.h"
 #include "dicts/user_dicts.h"
+#include "settings/pleroma.h"
 
 namespace dicts = suzu::input::dicts;
+namespace pleroma = suzu::input::pleroma;
 
 namespace {
 
@@ -176,4 +178,19 @@ DICTS_JNI(jboolean, hasPending)(JNIEnv* env, jclass, jstring user) {
 DICTS_JNI(jstring, verifyAfterDeploy)(JNIEnv* env, jclass, jstring user, jstring schema) {
   return jstr(env, dicts::verify_result_name(
                        dicts::verify_after_deploy(rime_get_api(), utf8(env, user), utf8(env, schema))));
+}
+
+// ------------------------------------------------------------------ 组合推理（Pleroma）：只转发到核心，原样返回
+#define PLEROMA_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_com_osfans_trime_suzu_ai_PleromaCore_##name
+
+PLEROMA_JNI(jobjectArray, library)(JNIEnv* env, jclass, jstring user) {
+  return guarded(env, [&](std::string* out) { return pleroma::library_json(utf8(env, user), out); });
+}
+
+PLEROMA_JNI(jobjectArray, read)(JNIEnv* env, jclass, jstring user) {
+  return guarded(env, [&](std::string* out) { return pleroma::read_json(utf8(env, user), out); });
+}
+
+PLEROMA_JNI(jobjectArray, write)(JNIEnv* env, jclass, jstring user, jstring changes) {
+  return guarded(env, [&](std::string* out) { return pleroma::write_json(utf8(env, user), utf8(env, changes), out); });
 }

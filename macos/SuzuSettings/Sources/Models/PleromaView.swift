@@ -281,66 +281,697 @@ final class PleromaStore: ObservableObject {
     }
 }
 
+// MARK: - Pleroma 原版主题几何纹理、切换胶囊与图形
+
+/// 推理模式切换胶囊：单模型时保持清爽的 macOS 原生质感，联合推理时带双环标识与柔和星曜微光
+struct InferenceModeSwitch: View {
+    @Binding var mode: InferenceMode
+    var disabled: Bool = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 2) {
+            segmentButton(title: String(localized: "单模型"), target: .single, showsGlyph: false)
+            segmentButton(title: String(localized: "联合推理"), target: .syzygy, showsGlyph: true)
+        }
+        .padding(3)
+        .background(
+            Capsule()
+                .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            scheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.08),
+                            lineWidth: 0.75
+                        )
+                )
+        )
+        .opacity(disabled ? 0.5 : 1)
+        .disabled(disabled)
+    }
+
+    private func segmentButton(title: String, target: InferenceMode, showsGlyph: Bool) -> some View {
+        let selected = mode == target
+        let isSyzygySelected = selected && target == .syzygy
+        let fg: Color = {
+            if isSyzygySelected { return .white }
+            if selected { return scheme == .dark ? .white : .primary }
+            return .secondary
+        }()
+
+        return Button {
+            guard !disabled, mode != target else { return }
+            withAnimation(.easeInOut(duration: 0.18)) {
+                mode = target
+            }
+        } label: {
+            HStack(spacing: 5) {
+                if showsGlyph {
+                    SyzygyRingsGlyph(color: fg, size: 14)
+                }
+                Text(title)
+                    .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(fg)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background {
+                if isSyzygySelected {
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color.accentColor,
+                                    Color.accentColor.opacity(0.82),
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Color.white.opacity(0.38), lineWidth: 0.8)
+                        )
+                        .shadow(color: Color.accentColor.opacity(scheme == .dark ? 0.45 : 0.30), radius: 5, y: 1)
+                } else if selected {
+                    Capsule()
+                        .fill(scheme == .dark ? Color.white.opacity(0.16) : Color.white)
+                        .shadow(color: Color.black.opacity(scheme == .dark ? 0.25 : 0.10), radius: 2, y: 1)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 在原版系统背景色之上叠加若隐若现的大尺度几何圆弧纹理（不改变系统浅/深主题色）
+struct PleromaMacBackdrop: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width
+            let h = size.height
+            let full = CGRect(origin: .zero, size: size)
+            let isDark = scheme == .dark
+
+            // 1. 柔和的空间层次微光（顺应系统原版浅/深色）
+            let hazeColor = isDark
+                ? Color.accentColor.opacity(0.08)
+                : Color.accentColor.opacity(0.075)
+            ctx.fill(
+                Path(full),
+                with: .radialGradient(
+                    Gradient(colors: [hazeColor, hazeColor.opacity(0)]),
+                    center: CGPoint(x: w * 0.86, y: h * 0.14),
+                    startRadius: 0,
+                    endRadius: w * 0.65
+                )
+            )
+            ctx.fill(
+                Path(full),
+                with: .radialGradient(
+                    Gradient(colors: [hazeColor.opacity(0.85), hazeColor.opacity(0)]),
+                    center: CGPoint(x: w * 0.10, y: h * 0.84),
+                    startRadius: 0,
+                    endRadius: w * 0.60
+                )
+            )
+
+            // 2. 清晰克制的大尺度几何扫弧纹理
+            let lineBase = isDark ? Color.white : Color.accentColor
+            let arcs: [(CGPoint, CGFloat, Double, CGFloat)] = [
+                (CGPoint(x: w * 0.78, y: h * 0.16), w * 0.44, isDark ? 0.14 : 0.15, 1.1),
+                (CGPoint(x: w * 0.78, y: h * 0.16), w * 0.62, isDark ? 0.08 : 0.09, 0.9),
+                (CGPoint(x: w * 1.04, y: h * 0.62), w * 0.70, isDark ? 0.12 : 0.13, 1.1),
+                (CGPoint(x: -w * 0.14, y: h * 0.80), w * 0.62, isDark ? 0.11 : 0.12, 1.1),
+            ]
+            for (c, r, alpha, lw) in arcs {
+                let rect = CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)
+                ctx.stroke(Path(ellipseIn: rect), with: .color(lineBase.opacity(alpha)), lineWidth: lw)
+            }
+        }
+    }
+}
+
+/// 与安卓端一致的 Syzygy 双环标识
+struct SyzygyRingsGlyph: View {
+    var color: Color = .primary
+    var size: CGFloat = 20
+
+    var body: some View {
+        Canvas { ctx, s in
+            let w = s.width
+            let r = w * 0.29
+            let cy = s.height / 2
+            let dx = r * 0.62
+            let stroke = StrokeStyle(lineWidth: max(1.2, w * 0.075))
+            let left = CGRect(x: w / 2 - dx - r, y: cy - r, width: r * 2, height: r * 2)
+            let right = CGRect(x: w / 2 + dx - r, y: cy - r, width: r * 2, height: r * 2)
+            ctx.stroke(Path(ellipseIn: left), with: .color(color), style: stroke)
+            ctx.stroke(Path(ellipseIn: right), with: .color(color), style: stroke)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// 与安卓端一致的“基础模型”图标：线框四面体（背面棱较淡）
+struct BaseModelGlyph: View {
+    var color: Color = .accentColor
+    var size: CGFloat = 16
+
+    var body: some View {
+        Canvas { ctx, s in
+            let u = min(s.width, s.height) / 24
+            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * u, y: y * u) }
+            var front = Path()
+            front.move(to: pt(12, 2.5))
+            front.addLine(to: pt(3, 16.5))
+            front.addLine(to: pt(11, 21.5))
+            front.addLine(to: pt(21, 16.5))
+            front.closeSubpath()
+            front.move(to: pt(12, 2.5))
+            front.addLine(to: pt(11, 21.5))
+            let style = StrokeStyle(lineWidth: 1.5 * u, lineCap: .round, lineJoin: .round)
+            ctx.stroke(front, with: .color(color), style: style)
+
+            var back = Path()
+            back.move(to: pt(3, 16.5))
+            back.addLine(to: pt(21, 16.5))
+            ctx.stroke(back, with: .color(color.opacity(0.4)), style: style)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// 与安卓端一致的“协同模型”图标：八芒星（四长四短）
+struct PartnerModelGlyph: View {
+    var color: Color = .accentColor
+    var size: CGFloat = 16
+
+    var body: some View {
+        Canvas { ctx, s in
+            let u = min(s.width, s.height) / 24
+            var path = Path()
+            for k in 0..<16 {
+                let ang = (22.5 * Double(k) - 90.0) * .pi / 180.0
+                let r: CGFloat = (k % 4 == 0) ? 10.0 : (k % 2 == 0 ? 5.8 : 2.3)
+                let p = CGPoint(x: (12 + r * CGFloat(cos(ang))) * u, y: (12 + r * CGFloat(sin(ang))) * u)
+                if k == 0 { path.move(to: p) } else { path.addLine(to: p) }
+            }
+            path.closeSubpath()
+            let style = StrokeStyle(lineWidth: 1.5 * u, lineCap: .round, lineJoin: .round)
+            ctx.stroke(path, with: .color(color), style: style)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// 顺应 macOS 原版浅/深色主题的 Syzygy 三弧日食纹理背景（不强行染紫，自然融入原生界面）
+struct SyzygyCardArt: View {
+    var cornerRadius: CGFloat = 10
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width
+            let h = size.height
+            let rect = CGRect(origin: .zero, size: size)
+            let clipPath = Path(roundedRect: rect, cornerRadius: cornerRadius)
+            let isDark = scheme == .dark
+
+            ctx.drawLayer { layer in
+                layer.clip(to: clipPath)
+
+                // 1. 原生质感底色微渐变（浅色为清透冰蓝银白，深色为克制石墨炭灰）
+                let bgStops: [Gradient.Stop] = isDark
+                    ? [
+                        .init(color: Color(white: 0.165), location: 0.0),
+                        .init(color: Color(white: 0.142), location: 0.55),
+                        .init(color: Color(white: 0.180), location: 1.0),
+                    ]
+                    : [
+                        .init(color: Color(red: 0.960, green: 0.973, blue: 0.996), location: 0.0),
+                        .init(color: Color(red: 0.922, green: 0.945, blue: 0.988), location: 0.55),
+                        .init(color: Color(red: 0.892, green: 0.924, blue: 0.980), location: 1.0),
+                    ]
+                layer.fill(
+                    Path(rect),
+                    with: .linearGradient(
+                        Gradient(stops: bgStops),
+                        startPoint: .zero,
+                        endPoint: CGPoint(x: w * 0.25, y: h)
+                    )
+                )
+
+                // 三个圆精确共点于交汇点 F
+                let fx = w * 0.82
+                let fy = h * 0.29
+
+                let r1 = h * 0.82
+                let ang1Deg = -76.5
+                let ang1 = ang1Deg * .pi / 180
+                let c1 = CGPoint(x: fx - r1 * cos(ang1), y: fy - r1 * sin(ang1))
+
+                let r2 = h * 0.72
+                let ang2Deg = -22.7
+                let ang2 = ang2Deg * .pi / 180
+                let c2 = CGPoint(x: fx - r2 * cos(ang2), y: fy - r2 * sin(ang2))
+
+                let r3 = h * 0.50
+                let ang3Deg = -125.4
+                let ang3 = ang3Deg * .pi / 180
+                let c3 = CGPoint(x: fx - r3 * cos(ang3), y: fy - r3 * sin(ang3))
+
+                // 2. 柔和日冕光晕
+                if isDark {
+                    layer.fill(
+                        Path(rect),
+                        with: .radialGradient(
+                            Gradient(stops: [
+                                .init(color: Color(red: 0.94, green: 0.78, blue: 0.62).opacity(0.36), location: 0),
+                                .init(color: Color.accentColor.opacity(0.14), location: 0.48),
+                                .init(color: Color.clear, location: 1),
+                            ]),
+                            center: CGPoint(x: fx - h * 0.02, y: fy - h * 0.015),
+                            startRadius: 0,
+                            endRadius: h * 0.42
+                        )
+                    )
+                } else {
+                    layer.fill(
+                        Path(rect),
+                        with: .radialGradient(
+                            Gradient(stops: [
+                                .init(color: Color(red: 0.96, green: 0.72, blue: 0.40).opacity(0.36), location: 0),
+                                .init(color: Color.accentColor.opacity(0.14), location: 0.46),
+                                .init(color: Color.clear, location: 1),
+                            ]),
+                            center: CGPoint(x: fx - h * 0.02, y: fy - h * 0.015),
+                            startRadius: 0,
+                            endRadius: h * 0.45
+                        )
+                    )
+                }
+
+                // 3. 背景两条极细弧线
+                let backPeak = isDark
+                    ? Color(red: 0.96, green: 0.84, blue: 0.70).opacity(0.58)
+                    : Color(red: 0.80, green: 0.54, blue: 0.24).opacity(0.62)
+                let backMid = isDark ? Color.white.opacity(0.24) : Color.accentColor.opacity(0.28)
+                let backTail = isDark ? Color.white.opacity(0.10) : Color.accentColor.opacity(0.12)
+                strokeArc(in: &layer, center: c2, radius: r2, peakDeg: ang2Deg, spreadLeft: 62, spreadRight: 10, lineWidth: 1.0,
+                          peak: backPeak, mid: backMid, tail: backTail)
+                strokeArc(in: &layer, center: c3, radius: r3, peakDeg: ang3Deg, spreadLeft: 10, spreadRight: 50, lineWidth: 1.0,
+                          peak: backPeak, mid: backMid, tail: backTail)
+
+                // 4. 前景主天体柔和剪影遮挡下半光晕
+                layer.drawLayer { planet in
+                    let pRect = CGRect(x: c1.x - r1, y: c1.y - r1, width: r1 * 2, height: r1 * 2)
+                    planet.clip(to: Path(ellipseIn: pRect))
+                    let bodyStops: [Gradient.Stop] = isDark
+                        ? [
+                            .init(color: Color(white: 0.115).opacity(0.90), location: 0),
+                            .init(color: Color(white: 0.138).opacity(0.58), location: 0.45),
+                            .init(color: Color.clear, location: 1),
+                        ]
+                        : [
+                            .init(color: Color(red: 0.855, green: 0.896, blue: 0.968).opacity(0.88), location: 0),
+                            .init(color: Color(red: 0.895, green: 0.926, blue: 0.980).opacity(0.48), location: 0.48),
+                            .init(color: Color.clear, location: 1),
+                        ]
+                    planet.fill(
+                        Path(rect),
+                        with: .radialGradient(
+                            Gradient(stops: bodyStops),
+                            center: CGPoint(x: fx - h * 0.06, y: fy + h * 0.16),
+                            startRadius: 0,
+                            endRadius: h * 0.72
+                        )
+                    )
+                }
+
+                // 5. 前景主弧线边缘高光
+                let rimBloom = isDark
+                    ? Color(red: 0.96, green: 0.78, blue: 0.58).opacity(0.28)
+                    : Color(red: 0.94, green: 0.68, blue: 0.34).opacity(0.30)
+                strokeArc(in: &layer, center: c1, radius: r1, peakDeg: ang1Deg, spreadLeft: 26, spreadRight: 18, lineWidth: 3.8,
+                          peak: rimBloom, mid: rimBloom.opacity(0.35), tail: Color.clear)
+
+                let rimPeak = isDark
+                    ? Color(red: 1.0, green: 0.92, blue: 0.80).opacity(0.92)
+                    : Color(red: 0.86, green: 0.58, blue: 0.22).opacity(0.90)
+                let rimMid = isDark ? Color.white.opacity(0.36) : Color.accentColor.opacity(0.36)
+                let rimTail = isDark ? Color.white.opacity(0.12) : Color.accentColor.opacity(0.14)
+                strokeArc(in: &layer, center: c1, radius: r1, peakDeg: ang1Deg, spreadLeft: 66, spreadRight: 30, lineWidth: 1.25,
+                          peak: rimPeak, mid: rimMid, tail: rimTail)
+
+                // 6. 交汇点切线微芒
+                layer.drawLayer { glint in
+                    glint.translateBy(x: fx, y: fy)
+                    glint.rotate(by: .degrees(ang1Deg + 90))
+                    glint.scaleBy(x: 1.8, y: 0.7)
+                    let gr = h * 0.026
+                    let glintCore = isDark
+                        ? Color(red: 1.0, green: 0.96, blue: 0.90).opacity(0.72)
+                        : Color.white.opacity(0.90)
+                    let glintMid = isDark
+                        ? Color(red: 0.96, green: 0.78, blue: 0.60).opacity(0.28)
+                        : Color(red: 0.94, green: 0.74, blue: 0.46).opacity(0.36)
+                    glint.fill(
+                        Path(ellipseIn: CGRect(x: -gr, y: -gr, width: gr * 2, height: gr * 2)),
+                        with: .radialGradient(
+                            Gradient(stops: [
+                                .init(color: glintCore, location: 0),
+                                .init(color: glintMid, location: 0.45),
+                                .init(color: Color.clear, location: 1),
+                            ]),
+                            center: .zero,
+                            startRadius: 0,
+                            endRadius: gr
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private func strokeArc(
+        in ctx: inout GraphicsContext,
+        center: CGPoint,
+        radius: CGFloat,
+        peakDeg: Double,
+        spreadLeft: Double,
+        spreadRight: Double,
+        lineWidth: CGFloat,
+        peak: Color,
+        mid: Color,
+        tail: Color
+    ) {
+        let fl = spreadLeft / 360.0
+        let fr = spreadRight / 360.0
+        let clear = tail.opacity(0)
+        let grad = Gradient(stops: [
+            .init(color: clear, location: 0.0),
+            .init(color: clear, location: max(0.001, 0.5 - fl)),
+            .init(color: tail, location: 0.5 - fl * 0.58),
+            .init(color: mid, location: 0.5 - fl * 0.24),
+            .init(color: peak, location: 0.5),
+            .init(color: mid, location: 0.5 + fr * 0.24),
+            .init(color: tail, location: 0.5 + fr * 0.58),
+            .init(color: clear, location: min(0.999, 0.5 + fr)),
+            .init(color: clear, location: 1.0),
+        ])
+        let circle = Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+        ctx.stroke(
+            circle,
+            with: .conicGradient(grad, center: center, angle: .degrees(peakDeg - 180)),
+            style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+        )
+    }
+}
+
 // MARK: - Syzygy 设置区
 
 struct SyzygySection: View {
     @ObservedObject var store: PleromaStore
+    @State private var showWeightPopover = false
+    @Environment(\.colorScheme) private var scheme
 
     static let colorA = Color.accentColor
     static let colorB = Color.secondary.opacity(0.25)
 
+    private var presetTitle: String {
+        if let idx = store.currentPreset, idx < store.availablePresets.count {
+            return store.availablePresets[idx].name
+        }
+        return String(localized: "自定义")
+    }
+
+    private var trayBg: Color {
+        scheme == .dark ? Color.black.opacity(0.24) : Color.white.opacity(0.65)
+    }
+
+    private var trayBorder: Color {
+        scheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.08)
+    }
+
+    private var chipBg: Color {
+        scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05)
+    }
+
     var body: some View {
         Section {
-            Picker("组合预设", selection: Binding(
-                get: { store.currentPreset ?? -1 },
-                set: { i in if i >= 0, i < store.availablePresets.count { store.apply(store.availablePresets[i]) } }
-            )) {
-                ForEach(Array(store.availablePresets.enumerated()), id: \.offset) { i, p in
-                    Text(p.name).tag(i)
+            VStack(alignment: .leading, spacing: 14) {
+                // 顶部：Syzygy 双环标识 + 副标题
+                HStack(spacing: 8) {
+                    SyzygyRingsGlyph(color: .accentColor, size: 20)
+                    Text("Syzygy 联合推理 · 实验性")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
-                Text("自定义").tag(-1)
+
+                // 组合预设主标题：点击直接切换预设
+                Menu {
+                    ForEach(Array(store.availablePresets.enumerated()), id: \.offset) { _, p in
+                        Button {
+                            store.apply(p)
+                        } label: {
+                            HStack {
+                                Text(p.name)
+                                if p.a == store.idA && p.b == store.idB && abs(p.weight_a - store.weightA) < 0.005 {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(presetTitle)
+                            .font(.system(size: 24, weight: .bold))
+                            .foregroundStyle(.primary)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .disabled(store.availablePresets.isEmpty)
+
+                // 模型权重比例条
+                VStack(spacing: 8) {
+                    HStack {
+                        Text("\(store.title(of: store.idA)) · \(Self.percent(store.weightA))%")
+                            .font(.subheadline)
+                            .foregroundStyle(.primary.opacity(0.88))
+                            .monospacedDigit()
+                        Spacer()
+                        Text("\(Self.percent(1 - store.weightA))% · \(store.title(of: store.idB))")
+                            .font(.subheadline)
+                            .foregroundStyle(.primary.opacity(0.88))
+                            .monospacedDigit()
+                    }
+                    GeometryReader { geo in
+                        let w = max(geo.size.width, 1)
+                        let fillW = max(min(CGFloat(store.weightA) * w, w), 0)
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(Self.colorB)
+                            Capsule()
+                                .fill(Self.colorA)
+                                .frame(width: fillW)
+                        }
+                    }
+                    .frame(height: 6)
+                }
+
+                // 底部紧凑三栏控制条：基础模型 / 协同模型 / 组合权重
+                HStack(spacing: 0) {
+                    modelSlotMenu(
+                        title: String(localized: "基础模型"),
+                        currentTitle: store.title(of: store.idA),
+                        models: store.availableModels.filter(\.isGeneralist).isEmpty
+                            ? store.availableModels
+                            : store.availableModels.filter(\.isGeneralist),
+                        selectedId: store.idA,
+                        onSelect: { store.setModelA($0) }
+                    ) {
+                        BaseModelGlyph(color: .accentColor, size: 16)
+                    }
+
+                    slotDivider
+
+                    modelSlotMenu(
+                        title: String(localized: "协同模型"),
+                        currentTitle: store.title(of: store.idB),
+                        models: store.availableModels,
+                        selectedId: store.idB,
+                        onSelect: { store.setModelB($0) }
+                    ) {
+                        PartnerModelGlyph(color: .accentColor, size: 16)
+                    }
+
+                    slotDivider
+
+                    weightControlSlot
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(trayBg)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .strokeBorder(trayBorder, lineWidth: 0.75)
+                        )
+                )
             }
-            Picker("模型 A", selection: Binding(get: { store.idA }, set: { store.setModelA($0) })) {
-                ForEach(store.availableModels) { Text($0.title).tag($0.id) }
-            }
-            Picker("模型 B", selection: Binding(get: { store.idB }, set: { store.setModelB($0) })) {
-                ForEach(store.availableModels) { Text($0.title).tag($0.id) }
-            }
-            weightRow
-            if !store.statusText.isEmpty {
-                Label(store.statusText, systemImage: store.statusOK ? "checkmark.circle.fill" : "clock")
-                    .foregroundStyle(store.statusOK ? Color(nsColor: .systemGreen) : .secondary)
-            }
-        } header: {
-            HStack(spacing: 8) {
-                Text("Syzygy 组合推理")
-                ExperimentalBadge()
-            }
+            .padding(18)
+            .background(SyzygyCardArt(cornerRadius: 10))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
         } footer: {
-            Text("按设定的权重融合两个模型的评分。权重为 0% 的模型不参与计算。")
+            VStack(alignment: .leading, spacing: 6) {
+                if !store.statusText.isEmpty {
+                    Label(store.statusText, systemImage: store.statusOK ? "checkmark.circle.fill" : "clock")
+                        .font(.callout)
+                        .foregroundStyle(store.statusOK ? Color(nsColor: .systemGreen) : .secondary)
+                }
+                Text("按设定的权重融合两个模型的评分。权重为 0% 的模型不参与计算。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.top, 4)
         }
     }
 
-    private var weightRow: some View {
-        HStack(spacing: 12) {
-            Text("组合权重")
-            Spacer(minLength: 12)
-            Text("A · \(Self.percent(store.weightA))%")
+    private var slotDivider: some View {
+        Rectangle()
+            .fill(trayBorder)
+            .frame(width: 1, height: 18)
+            .padding(.horizontal, 10)
+    }
+
+    private func modelSlotMenu<Icon: View>(
+        title: String,
+        currentTitle: String,
+        models: [PleromaModel],
+        selectedId: String,
+        onSelect: @escaping (String) -> Void,
+        @ViewBuilder icon: () -> Icon
+    ) -> some View {
+        HStack(spacing: 6) {
+            icon()
+            Text(title)
+                .font(.callout)
                 .foregroundStyle(.secondary)
-                .monospacedDigit()
-                .frame(minWidth: 64, alignment: .trailing)
-                .help(store.title(of: store.idA))
-            WeightSlider(value: $store.weightA, colorA: Self.colorA, colorB: Self.colorB,
-                         label: String(localized: "模型 A 的权重")) {
-                store.commitWeight()
+                .lineLimit(1)
+            Menu {
+                ForEach(models) { m in
+                    Button {
+                        onSelect(m.id)
+                    } label: {
+                        HStack {
+                            Text(m.title)
+                            if m.id == selectedId {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(currentTitle)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(
+                    Capsule()
+                        .fill(chipBg)
+                        .overlay(Capsule().strokeBorder(trayBorder, lineWidth: 0.75))
+                )
             }
-            .frame(width: 200)
-            Text("\(Self.percent(1 - store.weightA))% · B")
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-                .frame(minWidth: 64, alignment: .leading)
-                .help(store.title(of: store.idB))
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
         }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var weightControlSlot: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+            Text("组合权重")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Button {
+                showWeightPopover.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    Text("\(Self.percent(store.weightA))% : \(Self.percent(1 - store.weightA))%")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(
+                    Capsule()
+                        .fill(chipBg)
+                        .overlay(Capsule().strokeBorder(trayBorder, lineWidth: 0.75))
+                )
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: $showWeightPopover, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("组合权重")
+                        .font(.headline)
+                    HStack {
+                        Text("\(store.title(of: store.idA)) · \(Self.percent(store.weightA))%")
+                            .font(.callout)
+                            .monospacedDigit()
+                        Spacer()
+                        Text("\(Self.percent(1 - store.weightA))% · \(store.title(of: store.idB))")
+                            .font(.callout)
+                            .monospacedDigit()
+                    }
+                    WeightSlider(
+                        value: $store.weightA,
+                        colorA: Self.colorA,
+                        colorB: Self.colorB,
+                        label: String(localized: "基础模型的权重"),
+                        step: 0.05
+                    ) {
+                        store.commitWeight()
+                    }
+                    .frame(width: 240)
+                }
+                .padding(16)
+            }
+        }
+        .frame(maxWidth: .infinity)
     }
 
     static func percent(_ w: Double) -> String { String(Int((w * 100).rounded())) }

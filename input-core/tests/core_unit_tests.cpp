@@ -674,10 +674,13 @@ void test_pleroma() {
     {"id": "C", "title": "缺文件", "file": "c.gguf", "vocab": "shared.vocab.txt"},
     {"id": "Bad", "file": "../escape.gguf", "vocab": "shared.vocab.txt"}
   ],
-  "presets": [{"title": "甲乙", "a": "A", "b": "B", "weight_a": 0.55}]
+  "presets": [{"title": "甲乙", "name": "甲乙增强", "a": "A", "b": "B", "weight_a": 0.55},
+              {"title": "乙甲", "a": "A", "b": "B", "weight_a": 0.3}]
 })");
     CHECK_EQ(pleroma::library_json(ud.u8string(), &out), SUZU_OK);
     CHECK(out.find(R"("id":"A","title":"模型甲","note":"通才")") != std::string::npos);
+    CHECK(out.find(R"({"title":"甲乙","name":"甲乙增强","a":"A")") != std::string::npos);
+    CHECK(out.find(R"({"title":"乙甲","name":"乙甲","a":"A")") != std::string::npos);   // 没写 name 时用 title
     CHECK(out.find(R"("id":"C")") != std::string::npos);
     CHECK(out.find(R"("title":"模型乙","note":"","role":"expert")") != std::string::npos);
     CHECK(out.find(R"("note":"通才","role":"generalist")") != std::string::npos);
@@ -697,9 +700,20 @@ void test_pleroma() {
     CHECK(y.find("\"pleroma/vocab_b\": \"" + (ud / "pleroma" / "shared.vocab.txt").u8string() + "\"") != std::string::npos);
     CHECK_EQ(pleroma::read_json(ud.u8string(), &out), SUZU_OK);
     CHECK(out.find(R"("enabled":true,"id_a":"A","id_b":"B","weight_a":0.55)") != std::string::npos);
+    CHECK(out.find(R"("preset":"甲乙增强")") != std::string::npos);   // 与预设一致：给出语义名
 
     // 只改权重，其余保留；校验失败什么都不写
     CHECK_EQ(pleroma::write_json(ud.u8string(), R"({"weight_a": 0.2})", &errors), SUZU_OK);
+    {
+        std::string o2;
+        CHECK_EQ(pleroma::read_json(ud.u8string(), &o2), SUZU_OK);
+        CHECK(o2.find(R"("preset":"")") != std::string::npos);   // 自定义组合
+    }
+    // 实际要加载的模型由核心给出（Android 推理服务据此传参）
+    CHECK_EQ(pleroma::read_json(ud.u8string(), &out), SUZU_OK);
+    CHECK(out.find("\"load\":{\"fused\":true,\"model\":" + json::quote((ud / "pleroma" / "a.gguf").u8string())) != std::string::npos);
+    CHECK(out.find("\"vocab_b\":" + json::quote((ud / "pleroma" / "shared.vocab.txt").u8string()) + ",\"weight_a\":0.2,\"schedule\":1}") !=
+          std::string::npos);
     CHECK(slurp(ud / "suzu_pleroma.yaml").find(R"("pleroma/id_b": "B")") != std::string::npos);
     const std::string before = slurp(ud / "suzu_pleroma.yaml");
     CHECK_EQ(pleroma::write_json(ud.u8string(), R"({"weight_a": 1.5, "id_b": "C", "id_a": "nope", "x": 1})", &errors),
@@ -725,9 +739,13 @@ void test_pleroma() {
     }
     CHECK_EQ(pleroma::read_json(ud.u8string(), &out), SUZU_OK);
     CHECK(out.find(R"("mode":"single","id_single":"B")") != std::string::npos);
+    CHECK(out.find("\"load\":{\"fused\":false,\"model\":" + json::quote((ud / "pleroma" / "b.gguf").u8string()) + ",\"vocab\":") !=
+          std::string::npos);
     CHECK_EQ(pleroma::write_json(ud.u8string(), R"({"mode": "both"})", &errors), SUZU_E_VALIDATION);
     CHECK_EQ(pleroma::write_json(ud.u8string(), R"({"id_single": ""})", &errors), SUZU_OK);
     CHECK(slurp(ud / "suzu_pleroma.yaml").find("pleroma/model_s") == std::string::npos);
+    CHECK_EQ(pleroma::read_json(ud.u8string(), &out), SUZU_OK);
+    CHECK(out.find(R"("load":null)") != std::string::npos);   // 单模型没选：不加载模型库里的模型
     CHECK_EQ(pleroma::read_json(ud.u8string(), &out), SUZU_OK);
     CHECK(out.find(R"("id_single":"")") != std::string::npos);
     CHECK_EQ(pleroma::write_json(ud.u8string(), R"({"mode": "fused"})", &errors), SUZU_OK);

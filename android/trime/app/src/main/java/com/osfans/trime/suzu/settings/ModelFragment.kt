@@ -45,6 +45,7 @@ class ModelFragment : PaddingPreferenceFragment() {
     private var grammarPref: AssetPreference? = null
     private var grammarSwitch: SwitchPreferenceCompat? = null
     private var storagePref: Preference? = null
+    private var pleroma: PleromaPrefs? = null
 
     override fun onCreatePreferences(
         savedInstanceState: Bundle?,
@@ -71,10 +72,28 @@ class ModelFragment : PaddingPreferenceFragment() {
         lifecycleScope.launch(Dispatchers.IO) { SuzuModels.refresh() }
     }
 
+    // 组合推理的加载状态由推理服务写，回到页面时重读
+    override fun onResume() {
+        super.onResume()
+        pleroma?.render()
+    }
+
     private fun build() {
         val ctx = requireContext()
+        val pl = PleromaPrefs(ctx) {
+            if (isAdded) build()
+        }
+        pleroma = pl
         preferenceScreen = preferenceManager.createPreferenceScreen(ctx).apply {
-            card = ModelCardPreference(ctx) { onModelCardClick() }.also(::addPreference)
+            // 顶部：推理方式切换；单模型时是当前模型卡片，Syzygy 时是组合卡片和“组合配置”
+            pl.addMode(this)
+            if (pl.enabled) {
+                card = null
+                pl.addCard(this)
+                pl.addConfig(this)
+            } else {
+                card = ModelCardPreference(ctx) { onModelCardClick() }.also(::addPreference)
+            }
             addCategory(getString(R.string.suzu_cat_ai_inference)) {
                 addPreference(
                     Preference(ctx).apply {
@@ -135,6 +154,7 @@ class ModelFragment : PaddingPreferenceFragment() {
             }
         }
         render()
+        pl.render()
     }
 
     private fun render() {

@@ -370,7 +370,9 @@ SUZU_CORE_API SuzuStatus suzu_core_reload_settings(SuzuCore *core);
 /* 模型库：{"dir", "models": [{id, title, note, file, vocab, model_path, vocab_path, available}],
  * "presets": [{title, a, b, weight_a}], "error"（可选）} */
 SUZU_CORE_API SuzuStatus suzu_pleroma_library_json(const char *user_data_dir, char **out_json);
-/* 当前选择：{"enabled", "id_a", "id_b", "weight_a", "schedule", "model_a", "model_b", "status"（输入法写的加载状态，可选）} */
+/* 当前选择：{"enabled", "id_a", "id_b", "weight_a", "schedule", "model_a", "model_b", "status"（输入法写的加载状态，可选），
+ * "preset"（与当前组合一致的预设的语义名，自定义组合时为空串），
+ * "load"（实际要加载的模型 {fused, model, vocab, model_b, vocab_b, weight_a, schedule}，关闭或文件不全时为 null）} */
 SUZU_CORE_API SuzuStatus suzu_pleroma_read_json(const char *user_data_dir, char **out_json);
 /* 写选择：changes_json 为 {"enabled": bool, "id_a": id, "id_b": id, "weight_a": 0~1, "schedule": 0~2} 的任意子集。
  * 校验失败返回 SUZU_E_VALIDATION，out_errors_json 为 {"键": "原因"}，不写文件。out_errors_json 可为 NULL。 */

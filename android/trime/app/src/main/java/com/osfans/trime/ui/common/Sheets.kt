@@ -574,7 +574,7 @@ fun Context.fillRadioCards(
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(8), dp(12), dp(16), dp(12))
                 background = rounded(
-                    if (on) themeColor(MR.attr.colorPrimaryContainer) else getColor(com.osfans.trime.R.color.m3_card),
+                    if (on) themeColor(MR.attr.colorPrimaryContainer) else themeColor(com.osfans.trime.R.attr.suzuCardColor),
                     16,
                 )
                 alpha = if (enabled) 1f else 0.6f
