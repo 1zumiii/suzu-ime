@@ -384,6 +384,25 @@ SUZU_CORE_API SuzuStatus suzu_pleroma_write_json(const char *user_data_dir, cons
 SUZU_CORE_API SuzuStatus suzu_pleroma_remove_json(const char *user_data_dir, const char *model_id,
                                                   char **out_errors_json);
 
+/* 同上三个函数，多两个参数（都可为 NULL 或空串）：
+ *   catalog_path：随安装包发的名录 pleroma.json；为空时读用户目录下的 pleroma/library.json。
+ *   models_dir：“模型”页的下载目录。里面已有 SHA-256 一致的同一文件时直接引用，不重复下载。
+ * 名录字段：模型 {id, title, note, role, file, vocab, repo, revision, sha256, size,
+ *   vocab_remote（远端词表文件名，缺省 file + ".vocab.txt"）, vocab_sha256, vocab_size, requires（所需特性）}，
+ *   推荐组合 {id（稳定标识）, name（显示名）, title, a, b, weight_a}。requires 里有本核心不支持的特性的模型不列出。
+ * library 输出另有 "capabilities"（本核心支持的特性）、模型的 "owned"（false：引用的是“模型”页下载的文件，
+ * 删除要去那边）。删除时只删 pleroma/ 目录里的文件。 */
+SUZU_CORE_API SuzuStatus suzu_pleroma_library_json_ex(const char *user_data_dir, const char *catalog_path,
+                                                      const char *models_dir, char **out_json);
+SUZU_CORE_API SuzuStatus suzu_pleroma_read_json_ex(const char *user_data_dir, const char *catalog_path,
+                                                   const char *models_dir, char **out_json);
+SUZU_CORE_API SuzuStatus suzu_pleroma_write_json_ex(const char *user_data_dir, const char *catalog_path,
+                                                    const char *models_dir, const char *changes_json,
+                                                    char **out_errors_json);
+SUZU_CORE_API SuzuStatus suzu_pleroma_remove_json_ex(const char *user_data_dir, const char *catalog_path,
+                                                     const char *models_dir, const char *model_id,
+                                                     char **out_errors_json);
+
 /* ------------------------------------------------------------------ 用户导入词库（不需要核心实例） */
 
 /* 外部词库文件（Rime dict.yaml、TXT、搜狗 SCEL）转成内部格式。shared_data_dir 是内置方案目录，

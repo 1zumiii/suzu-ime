@@ -66,6 +66,7 @@ add_library(suzu_input_core SHARED
   src/ai/ctxlink_host.cpp
   src/settings/settings.cpp
   src/settings/pleroma.cpp
+  src/settings/assets.cpp
   src/settings/models/model_manager.cpp
   src/settings/migration/migration_manager.cpp
   src/dicts/user_dicts.cpp
@@ -201,7 +202,7 @@ if(SUZU_INPUT_CORE_TESTS)
   # 熔断器、设置读写与 JSON 的单元测试：直接编译源文件，不经过动态库
   add_executable(suzu_core_unit_tests
     tests/core_unit_tests.cpp src/ai/ai_breaker.cpp src/util/json_lite.cpp
-    src/settings/settings.cpp src/settings/pleroma.cpp src/settings/models/model_manager.cpp
+    src/settings/settings.cpp src/settings/pleroma.cpp src/settings/assets.cpp src/settings/models/model_manager.cpp
     src/settings/migration/migration_manager.cpp src/ai/ctxlink_host.cpp src/dicts/user_dicts.cpp
     "${SUZU_REPO_ROOT}/core/lexicon/lexicon_sources.cpp")
   suzu_utf8_codepage(suzu_core_unit_tests)

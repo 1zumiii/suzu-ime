@@ -686,8 +686,11 @@ void test_pleroma() {
     CHECK(out.find(R"("note":"通才","role":"generalist")") != std::string::npos);
     CHECK(out.find(R"("available":false)") != std::string::npos);
     // 下载来源照 models.json 的字段透传；没写的留空
-    CHECK(out.find(R"("repo":"IzumiThe3rd/C","revision":"abc","sha256":"00ff","size":1234,"available":false)") != std::string::npos);
-    CHECK(out.find(R"("repo":"","revision":"","sha256":"","size":0,"available":true)") != std::string::npos);
+    CHECK(out.find(R"("repo":"IzumiThe3rd/C","revision":"abc","sha256":"00ff","size":1234,"vocab_remote":"c.gguf.vocab.txt")") != std::string::npos);
+    CHECK(out.find(R"("repo":"","revision":"","sha256":"","size":0,"vocab_remote":"a.gguf.vocab.txt")") != std::string::npos);
+    CHECK(out.find(R"("id":"C",)") != std::string::npos && out.find(R"("available":false,"owned":true)") != std::string::npos);
+    CHECK(out.find(R"("available":true,"owned":true)") != std::string::npos);
+    CHECK(out.find(R"("capabilities":["diff_attn"])") != std::string::npos);
     CHECK(out.find(R"("id":"Bad")") == std::string::npos);   // 带路径的文件名不收
     CHECK(out.find(R"("weight_a":0.55)") != std::string::npos);
     CHECK(out.find("error") == std::string::npos);
@@ -714,8 +717,8 @@ void test_pleroma() {
     }
     // 实际要加载的模型由核心给出（Android 推理服务据此传参）
     CHECK_EQ(pleroma::read_json(ud.u8string(), &out), SUZU_OK);
-    CHECK(out.find("\"load\":{\"fused\":true,\"model\":" + json::quote((ud / "pleroma" / "a.gguf").u8string())) != std::string::npos);
-    CHECK(out.find("\"vocab_b\":" + json::quote((ud / "pleroma" / "shared.vocab.txt").u8string()) + ",\"weight_a\":0.2,\"schedule\":1}") !=
+    CHECK(out.find("\"load\":{\"fused\":true,\"model\":" + json::quote((ud / "pleroma" / "a.gguf").generic_u8string())) != std::string::npos);
+    CHECK(out.find("\"vocab_b\":" + json::quote((ud / "pleroma" / "shared.vocab.txt").generic_u8string()) + ",\"weight_a\":0.2,\"schedule\":1}") !=
           std::string::npos);
     CHECK(slurp(ud / "suzu_pleroma.yaml").find(R"("pleroma/id_b": "B")") != std::string::npos);
     const std::string before = slurp(ud / "suzu_pleroma.yaml");
@@ -742,7 +745,7 @@ void test_pleroma() {
     }
     CHECK_EQ(pleroma::read_json(ud.u8string(), &out), SUZU_OK);
     CHECK(out.find(R"("mode":"single","id_single":"B")") != std::string::npos);
-    CHECK(out.find("\"load\":{\"fused\":false,\"model\":" + json::quote((ud / "pleroma" / "b.gguf").u8string()) + ",\"vocab\":") !=
+    CHECK(out.find("\"load\":{\"fused\":false,\"model\":" + json::quote((ud / "pleroma" / "b.gguf").generic_u8string()) + ",\"vocab\":") !=
           std::string::npos);
     CHECK_EQ(pleroma::write_json(ud.u8string(), R"({"mode": "both"})", &errors), SUZU_E_VALIDATION);
     CHECK_EQ(pleroma::write_json(ud.u8string(), R"({"id_single": ""})", &errors), SUZU_OK);
@@ -773,6 +776,80 @@ void test_pleroma() {
     CHECK(!fs::exists(ud / "pleroma" / "a.vocab.txt"));
     CHECK(fs::exists(ud / "pleroma" / "library.json"));
     CHECK_EQ(pleroma::remove_json(ud.u8string(), "nope", &errors), SUZU_E_NOT_FOUND);
+}
+
+void test_pleroma_assets() {
+    // 随包名录 + “模型”页下载目录里已有的同一文件：直接引用，不重复下载；删除互相检查引用
+    g_case = "pleroma_assets";
+    fs::path root = fresh_dir("pleroma 资产");
+    fs::path ud = root / "用户", mdir = root / "models", share = root / "share";
+    fs::create_directories(ud);
+    fs::create_directories(mdir);
+    fs::create_directories(share);
+    // “模型”页已下载 PG200（模型 + <id>.vocab.txt）
+    spit(mdir / "pg200.gguf", "PG200-WEIGHTS");
+    spit(mdir / "PG200.vocab.txt", "pg-vocab\n");
+    std::string pg_sha, pv_sha, out, errors;
+    CHECK(models::sha256_file((mdir / "pg200.gguf").u8string(), &pg_sha));
+    CHECK(models::sha256_file((mdir / "PG200.vocab.txt").u8string(), &pv_sha));
+    spit(share / "models.json", R"({"schema":1,"models":[{"id":"PG200","title":"PG200","repo":"r","revision":"v","file":"pg200.gguf","sha256":")" +
+                                    pg_sha + R"(","size":13}]})");
+    spit(share / "pleroma.json", R"({"schema": 1,
+  "models": [
+    {"id": "pg200", "title": "PG200", "file": "pg200.gguf", "vocab": "pg200.vocab.txt",
+     "repo": "r", "revision": "v", "sha256": ")" + pg_sha + R"(", "size": 13, "vocab_sha256": ")" + pv_sha + R"(", "vocab_size": 9},
+    {"id": "sophia", "title": "Sophia", "file": "sophia.gguf", "vocab": "p.vocab.txt", "vocab_remote": "p.vocab.txt",
+     "repo": "r2", "revision": "v2", "sha256": "", "size": 5, "requires": ["diff_attn"]},
+    {"id": "future", "title": "新架构", "file": "f.gguf", "vocab": "p.vocab.txt", "requires": ["diff_attn", "warp_drive"]}
+  ],
+  "presets": [{"id": "general", "name": "综合增强", "title": "综合增强：PG200 40% + Sophia 60%", "a": "pg200", "b": "sophia", "weight_a": 0.4},
+              {"id": "nope", "name": "未来", "title": "未来", "a": "pg200", "b": "future", "weight_a": 0.5}]
+})");
+    const std::string cat = (share / "pleroma.json").u8string(), md = mdir.u8string();
+    CHECK_EQ(pleroma::library_json(ud.u8string(), cat, md, &out), SUZU_OK);
+    // PG200 引用“模型”页的文件，不属于模型库目录
+    CHECK(out.find("\"model_path\":\"" + (mdir / "pg200.gguf").generic_u8string() + "\"") != std::string::npos);
+    CHECK(out.find("\"vocab_path\":\"" + (mdir / "PG200.vocab.txt").generic_u8string() + "\"") != std::string::npos);
+    CHECK(out.find(R"("available":true,"owned":false)") != std::string::npos);
+    CHECK(out.find(R"("vocab_remote":"p.vocab.txt")") != std::string::npos);
+    CHECK(out.find(R"("id":"future")") == std::string::npos);   // 本核心不支持的特性：不列出
+    CHECK(out.find(R"("name":"综合增强","a":"pg200","b":"sophia","weight_a":0.4,"id":"general")") != std::string::npos);
+    CHECK(out.find(R"("id":"nope")") == std::string::npos);     // 引用了不列出的模型的组合也去掉
+    CHECK(fs::exists(ud / "pleroma" / ".asset_hashes"));          // 算过的哈希有缓存
+    // 哈希不一致的文件不认
+    spit(mdir / "other.gguf", "PG200-WEIGHTX");
+    CHECK_EQ(pleroma::library_json(ud.u8string(), cat, md, &out), SUZU_OK);
+    CHECK(out.find("other.gguf") == std::string::npos);
+
+    // Sophia 下载到模型库目录后，组合 PG200（引用）+ Sophia（库目录）
+    fs::create_directories(ud / "pleroma");
+    spit(ud / "pleroma" / "sophia.gguf", "SOPHI");
+    spit(ud / "pleroma" / "p.vocab.txt", "p\n");
+    CHECK_EQ(pleroma::write_json(ud.u8string(), cat, md, R"({"enabled": true, "id_a": "pg200", "id_b": "sophia", "weight_a": 0.4})", &errors),
+             SUZU_OK);
+    const std::string y = slurp(ud / "suzu_pleroma.yaml");
+    CHECK(y.find("\"pleroma/model_a\": \"" + (mdir / "pg200.gguf").generic_u8string() + "\"") != std::string::npos);
+    CHECK(y.find("\"pleroma/model_b\": \"" + (ud / "pleroma" / "sophia.gguf").generic_u8string() + "\"") != std::string::npos);
+    CHECK_EQ(pleroma::read_json(ud.u8string(), cat, md, &out), SUZU_OK);
+    CHECK(out.find(R"("preset":"综合增强")") != std::string::npos);   // 按随包名录认出预设
+
+    // “模型”页删 PG200：组合推理正在用，拒绝
+    CHECK_EQ(models::remove((share / "models.json").u8string(), "PG200", md, ud.u8string(), &errors), SUZU_E_VALIDATION);
+    CHECK(errors.find("组合推理") != std::string::npos);
+    CHECK(fs::exists(mdir / "pg200.gguf"));
+    // 组合推理这边也删不了引用来的文件（关掉组合后提示去“模型”页）
+    CHECK_EQ(pleroma::write_json(ud.u8string(), cat, md, R"({"enabled": false})", &errors), SUZU_OK);
+    CHECK_EQ(pleroma::remove_json(ud.u8string(), cat, md, "pg200", &errors), SUZU_E_VALIDATION);
+    CHECK(errors.find("模型") != std::string::npos);
+    // 组合关掉后“模型”页可以删
+    CHECK_EQ(models::remove((share / "models.json").u8string(), "PG200", md, ud.u8string(), &errors), SUZU_OK);
+    CHECK(!fs::exists(mdir / "pg200.gguf"));
+    CHECK_EQ(pleroma::library_json(ud.u8string(), cat, md, &out), SUZU_OK);
+    CHECK(out.find(R"("id":"pg200")") != std::string::npos);
+    CHECK(out.find("\"model_path\":\"" + (ud / "pleroma" / "pg200.gguf").generic_u8string() + "\"") != std::string::npos);
+    // 启用时选不了没下载的模型
+    CHECK_EQ(pleroma::write_json(ud.u8string(), cat, md, R"({"id_a": "pg200"})", &errors), SUZU_E_VALIDATION);
+    CHECK(errors.find("还没下载") != std::string::npos);
 }
 
 void test_settings_hook() {
@@ -1340,6 +1417,7 @@ int run_all_tests(const fs::path & root) {
     test_settings_write();
     test_settings_hook();
     test_pleroma();
+    test_pleroma_assets();
     test_ctxlink_host();
     test_lexicon_sources();
     test_user_dicts();

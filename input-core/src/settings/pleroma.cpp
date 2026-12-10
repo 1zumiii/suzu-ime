@@ -11,6 +11,7 @@
 #include <sstream>
 #include <vector>
 
+#include "settings/assets.h"
 #include "util/json_lite.h"
 
 namespace fs = std::filesystem;
@@ -23,19 +24,29 @@ const char * const kSelectionFile = "suzu_pleroma.yaml";
 const char * const kStatusFile = "suzu_pleroma_status.json";
 const char * const kLibraryDir = "pleroma";
 const char * const kLibraryFile = "library.json";
+const char * const kHashCache = ".asset_hashes";
+
+// 本核心能运行的模型特性。名录里 requires 列了别的特性的模型不显示（旧核心跑不了新架构）
+const char * const kCapabilities[] = {"diff_attn"};
 
 struct Model {
     std::string id, title, note, file, vocab;
     std::string role = "generalist";   // generalist：可以单独使用；expert：领域专家，只在组合里用
     // 下载来源，写法同仓库里的 models.json（repo、revision、sha256、size）。没发布的模型留空，设置页显示“下载地址尚未发布”。
-    // 远端的词表文件名为 file + ".vocab.txt"，下载后按 vocab 的名字放进库目录
-    std::string repo, revision, sha256;
-    double size = 0;
+    // 远端的词表文件名为 vocab_remote，缺省为 file + ".vocab.txt"；下载后按 vocab 的名字放进库目录
+    std::string repo, revision, sha256, vocab_remote, vocab_sha256;
+    double size = 0, vocab_size = 0;
+    std::vector<std::string> needs;   // 名录的 requires
 };
 struct Preset {
-    std::string title, a, b;
-    std::string name;   // 组合的语义名（如“技术增强”），设置页用作大字；没有时用 title
+    std::string id, name, title, a, b;   // name：组合的语义名（如“技术增强”），设置页用作大字，没有时用 title；id：稳定标识
     double weight_a = 0.5;
+};
+
+// 名录与目录：catalog 是随安装包发的 pleroma.json（可为空，空时读用户目录下的 pleroma/library.json），
+// models_dir 是“模型”页的下载目录，里面已有的同一文件直接引用，不再下载（可为空）
+struct Paths {
+    std::string ud, catalog, models_dir;
 };
 
 bool read_file(const fs::path & p, std::string * out) {
@@ -70,11 +81,13 @@ bool write_atomic(const fs::path & p, const std::string & text) {
     return true;
 }
 
-// ---- library.json：只为这份清单写的极简读取。结构固定为
-//   {"models": [{"id": "...", "title": "...", "file": "...", "vocab": "...", "note": "...", "role": "...",
-//                "repo": "...", "revision": "...", "sha256": "...", "size": 123}, ...],
-//    "presets": [{"title": "...", "name": "技术增强", "a": "id", "b": "id", "weight_a": 0.55}, ...]}
-// 值只有字符串与数字，按不可信数据处理：格式不对的条目跳过
+// ---- pleroma.json / library.json：只为这份清单写的极简读取。结构固定为
+//   {"schema": 1,
+//    "models": [{"id": "...", "title": "...", "file": "...", "vocab": "...", "note": "...", "role": "...",
+//                "repo": "...", "revision": "...", "sha256": "...", "size": 123,
+//                "vocab_remote": "...", "vocab_sha256": "...", "vocab_size": 123, "requires": ["..."]}, ...],
+//    "presets": [{"id": "...", "name": "...", "title": "...", "a": "id", "b": "id", "weight_a": 0.55}, ...]}
+// 值只有字符串、数字与字符串数组，按不可信数据处理：格式不对的条目跳过
 struct Cursor {
     const std::string & s;
     size_t i = 0;
@@ -170,6 +183,17 @@ bool parse_library(const std::string & text, std::vector<Model> * models, std::v
                     if (f == "revision") return c.str(&m.revision);
                     if (f == "sha256") return c.str(&m.sha256);
                     if (f == "size") return c.num(&m.size);
+                    if (f == "vocab_remote") return c.str(&m.vocab_remote);
+                    if (f == "vocab_sha256") return c.str(&m.vocab_sha256);
+                    if (f == "vocab_size") return c.num(&m.vocab_size);
+                    if (f == "requires") {
+                        return c.array([&] {
+                            std::string r;
+                            if (!c.str(&r)) return false;
+                            m.needs.push_back(r);
+                            return true;
+                        });
+                    }
                     return c.skip();
                 });
                 if (ok && !m.id.empty() && !m.file.empty() && !m.vocab.empty()) models->push_back(m);
@@ -180,8 +204,9 @@ bool parse_library(const std::string & text, std::vector<Model> * models, std::v
             return c.array([&] {
                 Preset p;
                 bool ok = c.object([&](const std::string & f) {
-                    if (f == "title") return c.str(&p.title);
+                    if (f == "id") return c.str(&p.id);
                     if (f == "name") return c.str(&p.name);
+                    if (f == "title") return c.str(&p.title);
                     if (f == "a") return c.str(&p.a);
                     if (f == "b") return c.str(&p.b);
                     if (f == "weight_a") return c.num(&p.weight_a);
@@ -202,9 +227,20 @@ bool plain_name(const std::string & n) {
 
 fs::path lib_dir(const std::string & ud) { return fs::u8path(ud) / kLibraryDir; }
 
-bool load_library(const std::string & ud, std::vector<Model> * models, std::vector<Preset> * presets, std::string * err) {
+bool supported(const Model & m) {
+    for (const auto & r : m.needs) {
+        bool ok = false;
+        for (const char * c : kCapabilities) if (r == c) ok = true;
+        if (!ok) return false;
+    }
+    return true;
+}
+
+// 读名录：有随包的 pleroma.json 就用它，否则用用户目录里的 library.json（开发时手放的清单）。
+// 文件名带路径或需要本核心不支持的特性的模型去掉；引用了去掉的模型的推荐组合也去掉
+bool load_library(const Paths & ps, std::vector<Model> * models, std::vector<Preset> * presets, std::string * err) {
     std::string text;
-    if (!read_file(lib_dir(ud) / kLibraryFile, &text)) {
+    if (!(!ps.catalog.empty() && read_file(fs::u8path(ps.catalog), &text)) && !read_file(lib_dir(ps.ud) / kLibraryFile, &text)) {
         if (err) *err = "library_missing";
         return false;
     }
@@ -215,8 +251,19 @@ bool load_library(const std::string & ud, std::vector<Model> * models, std::vect
         return false;
     }
     std::vector<Model> ok;
-    for (auto & m : *models) if (plain_name(m.file) && plain_name(m.vocab)) ok.push_back(m);
+    for (auto & m : *models) {
+        if (!plain_name(m.file) || !plain_name(m.vocab) || !supported(m)) continue;
+        if (!m.vocab_remote.empty() && !plain_name(m.vocab_remote)) continue;
+        ok.push_back(m);
+    }
     models->swap(ok);
+    std::vector<Preset> kept;
+    for (auto & p : *presets) {
+        bool a = false, b = false;
+        for (const auto & m : *models) { a = a || m.id == p.a; b = b || m.id == p.b; }
+        if (a && b) kept.push_back(p);
+    }
+    presets->swap(kept);
     return true;
 }
 
@@ -228,6 +275,39 @@ std::string path_of(const std::string & ud, const std::string & name) {
 bool is_file(const std::string & p) {
     std::error_code ec;
     return fs::is_regular_file(fs::u8path(p), ec);
+}
+
+uint64_t as_size(double v) { return v > 0 && std::isfinite(v) ? (uint64_t)v : 0; }
+
+// 模型与词表的本地路径：库目录里有就用库目录的；否则在“模型”页的下载目录里找 SHA-256 一致的同一文件，
+// 找到就直接引用它。都没有时返回库目录里的位置（文件不存在，available 为 false）
+struct Resolved {
+    std::string model, vocab;
+    bool available = false;
+    bool owned = true;   // 模型文件在库目录里（false：引用的是“模型”页下载的文件，由那边管理）
+};
+
+Resolved resolve(const Paths & ps, const Model & m) {
+    const std::string own = lib_dir(ps.ud).generic_u8string();
+    std::vector<std::string> others;
+    if (!ps.models_dir.empty()) others.push_back(ps.models_dir);
+    const std::string cache = (lib_dir(ps.ud) / kHashCache).generic_u8string();
+    Resolved r;
+    r.model = assets::locate({m.file, m.sha256, as_size(m.size)}, own, others, cache);
+    r.vocab = assets::locate({m.vocab, m.vocab_sha256, as_size(m.vocab_size)}, own, others, cache);
+    r.available = !r.model.empty() && !r.vocab.empty();
+    if (r.model.empty()) r.model = path_of(ps.ud, m.file);
+    if (r.vocab.empty()) r.vocab = path_of(ps.ud, m.vocab);
+    std::error_code ec;
+    r.owned = !r.available || fs::is_regular_file(lib_dir(ps.ud) / fs::u8path(m.file), ec);
+    return r;
+}
+
+// 两个路径是否指同一个文件
+bool same_file(const std::string & a, const std::string & b) {
+    if (a.empty() || b.empty()) return false;
+    std::error_code ec;
+    return fs::equivalent(fs::u8path(a), fs::u8path(b), ec) && !ec;
 }
 
 // 当前选择（suzu_pleroma.yaml 的 pleroma/ 键）。文件由 write_json 写出，每行 "键": 值，字符串加双引号且不含引号；
@@ -266,32 +346,65 @@ bool yaml_safe(const std::string & s) {
     return true;
 }
 
-}  // namespace
+// 选择里各槽位（a、b、单独使用 s）引用的模型：按名录重新定位路径。“模型”页删掉或重新下载了被引用的文件后，
+// 下一次写选择时路径跟着更新；找不到时保留原值，由输入法报加载失败
+void refresh_paths(const Paths & ps, const std::vector<Model> & models, std::map<std::string, std::string> * sel) {
+    for (const char * s : {"a", "b", "s"}) {
+        auto it = sel->find(std::string("pleroma/id_") + s);
+        if (it == sel->end()) continue;
+        for (const auto & m : models) {
+            if (m.id != it->second) continue;
+            const Resolved r = resolve(ps, m);
+            if (r.available && yaml_safe(r.model) && yaml_safe(r.vocab)) {
+                (*sel)[std::string("pleroma/model_") + s] = r.model;
+                (*sel)[std::string("pleroma/vocab_") + s] = r.vocab;
+            }
+        }
+    }
+}
 
-SuzuStatus library_json(const std::string & ud, std::string * out) {
+bool selection_on(const std::map<std::string, std::string> & sel) {
+    auto it = sel.find("pleroma/enabled");
+    return it != sel.end() && (it->second == "true" || it->second == "1");
+}
+
+// 已启用的选择正在用的槽位
+std::vector<const char *> active_slots(const std::map<std::string, std::string> & sel) {
+    if (!selection_on(sel)) return {};
+    auto it = sel.find("pleroma/mode");
+    if (it != sel.end() && it->second == "single") return {"s"};
+    return {"a", "b"};
+}
+
+SuzuStatus library_json_impl(const Paths & ps, std::string * out) {
     std::vector<Model> models;
     std::vector<Preset> presets;
     std::string err;
-    load_library(ud, &models, &presets, &err);
+    load_library(ps, &models, &presets, &err);
     std::ostringstream o;
-    o << "{\"dir\":" << json::quote(lib_dir(ud).u8string()) << ",\"models\":[";
+    o << "{\"dir\":" << json::quote(lib_dir(ps.ud).u8string()) << ",\"capabilities\":[";
+    bool first = true;
+    for (const char * c : kCapabilities) { o << (first ? "" : ",") << json::quote(c); first = false; }
+    o << "],\"models\":[";
     for (size_t i = 0; i < models.size(); i++) {
         const Model & m = models[i];
-        const std::string mp = path_of(ud, m.file), vp = path_of(ud, m.vocab);
+        const Resolved r = resolve(ps, m);
         o << (i ? "," : "") << "{\"id\":" << json::quote(m.id) << ",\"title\":" << json::quote(m.title.empty() ? m.id : m.title)
           << ",\"note\":" << json::quote(m.note) << ",\"role\":" << json::quote(m.role == "expert" ? "expert" : "generalist")
           << ",\"file\":" << json::quote(m.file) << ",\"vocab\":" << json::quote(m.vocab)
-          << ",\"model_path\":" << json::quote(mp) << ",\"vocab_path\":" << json::quote(vp)
+          << ",\"model_path\":" << json::quote(r.model) << ",\"vocab_path\":" << json::quote(r.vocab)
           << ",\"repo\":" << json::quote(m.repo) << ",\"revision\":" << json::quote(m.revision)
           << ",\"sha256\":" << json::quote(m.sha256) << ",\"size\":" << json::number(m.size > 0 ? m.size : 0)
-          << ",\"available\":" << (is_file(mp) && is_file(vp) ? "true" : "false") << "}";
+          << ",\"vocab_remote\":" << json::quote(m.vocab_remote.empty() ? m.file + ".vocab.txt" : m.vocab_remote)
+          << ",\"vocab_sha256\":" << json::quote(m.vocab_sha256) << ",\"vocab_size\":" << json::number(m.vocab_size > 0 ? m.vocab_size : 0)
+          << ",\"available\":" << (r.available ? "true" : "false") << ",\"owned\":" << (r.owned ? "true" : "false") << "}";
     }
     o << "],\"presets\":[";
     for (size_t i = 0; i < presets.size(); i++) {
         const Preset & p = presets[i];
         o << (i ? "," : "") << "{\"title\":" << json::quote(p.title)
           << ",\"name\":" << json::quote(p.name.empty() ? p.title : p.name) << ",\"a\":" << json::quote(p.a) << ",\"b\":" << json::quote(p.b)
-          << ",\"weight_a\":" << json::number(p.weight_a) << "}";
+          << ",\"weight_a\":" << json::number(p.weight_a) << ",\"id\":" << json::quote(p.id) << "}";
     }
     o << "]";
     if (!err.empty()) o << ",\"error\":" << json::quote(err);
@@ -300,7 +413,8 @@ SuzuStatus library_json(const std::string & ud, std::string * out) {
     return SUZU_OK;
 }
 
-SuzuStatus read_json(const std::string & ud, std::string * out) {
+SuzuStatus read_json_impl(const Paths & ps, std::string * out) {
+    const std::string & ud = ps.ud;
     auto sel = read_selection(ud);
     auto get = [&](const char * k, const char * def) {
         auto it = sel.find(k);
@@ -322,7 +436,7 @@ SuzuStatus read_json(const std::string & ud, std::string * out) {
         std::vector<Model> models;
         std::vector<Preset> presets;
         std::string lerr;
-        load_library(ud, &models, &presets, &lerr);
+        load_library(ps, &models, &presets, &lerr);
         std::string preset;
         for (const auto & p : presets) {
             if (p.a == get("pleroma/id_a", "") && p.b == get("pleroma/id_b", "") && std::fabs(p.weight_a - w) < 0.005) {
@@ -362,7 +476,8 @@ SuzuStatus read_json(const std::string & ud, std::string * out) {
     return SUZU_OK;
 }
 
-SuzuStatus write_json(const std::string & ud, const std::string & changes_json, std::string * out_errors) {
+SuzuStatus write_json_impl(const Paths & ps, const std::string & changes_json, std::string * out_errors) {
+    const std::string & ud = ps.ud;
     std::vector<std::pair<std::string, json::Value>> changes;
     std::string perr;
     if (!json::parse_flat_object(changes_json, &changes, &perr)) {
@@ -374,7 +489,8 @@ SuzuStatus write_json(const std::string & ud, const std::string & changes_json, 
     std::vector<Model> models;
     std::vector<Preset> presets;
     std::string lerr;
-    load_library(ud, &models, &presets, &lerr);
+    load_library(ps, &models, &presets, &lerr);
+    refresh_paths(ps, models, &sel);
     auto find_model = [&](const std::string & id) -> const Model * {
         for (const auto & m : models) if (m.id == id) return &m;
         return nullptr;
@@ -404,13 +520,13 @@ SuzuStatus write_json(const std::string & ud, const std::string & changes_json, 
             if (v.kind != json::Value::String) { errs[k] = "需要模型 id"; continue; }
             const Model * m = find_model(v.str);
             if (!m) { errs[k] = "模型库里没有这个模型"; continue; }
-            const std::string mp = path_of(ud, m->file), vp = path_of(ud, m->vocab);
-            if (!is_file(mp) || !is_file(vp)) { errs[k] = "模型文件或词表不在模型库目录里"; continue; }
-            if (!yaml_safe(mp) || !yaml_safe(vp)) { errs[k] = "路径含有不支持的字符"; continue; }
+            const Resolved r = resolve(ps, *m);
+            if (!r.available) { errs[k] = "模型文件或词表还没下载"; continue; }
+            if (!yaml_safe(r.model) || !yaml_safe(r.vocab)) { errs[k] = "路径含有不支持的字符"; continue; }
             const char * s = k == "id_a" ? "a" : k == "id_b" ? "b" : "s";
             sel[std::string("pleroma/id_") + s] = m->id;
-            sel[std::string("pleroma/model_") + s] = mp;
-            sel[std::string("pleroma/vocab_") + s] = vp;
+            sel[std::string("pleroma/model_") + s] = r.model;
+            sel[std::string("pleroma/vocab_") + s] = r.vocab;
         } else {
             errs[k] = "未知的设置项";
         }
@@ -438,7 +554,8 @@ SuzuStatus write_json(const std::string & ud, const std::string & changes_json, 
     return SUZU_OK;
 }
 
-SuzuStatus remove_json(const std::string & ud, const std::string & id, std::string * out_errors) {
+SuzuStatus remove_json_impl(const Paths & ps, const std::string & id, std::string * out_errors) {
+    const std::string & ud = ps.ud;
     auto fail = [&](SuzuStatus st, const std::string & why) {
         if (out_errors) *out_errors = "{\"_\":" + json::quote(why) + "}";
         return st;
@@ -446,33 +563,73 @@ SuzuStatus remove_json(const std::string & ud, const std::string & id, std::stri
     std::vector<Model> models;
     std::vector<Preset> presets;
     std::string lerr;
-    load_library(ud, &models, &presets, &lerr);
+    load_library(ps, &models, &presets, &lerr);
     const Model * m = nullptr;
     for (const auto & x : models) if (x.id == id) m = &x;
     if (!m) return fail(SUZU_E_NOT_FOUND, "模型库里没有这个模型");
 
     auto sel = read_selection(ud);
-    auto get = [&](const char * k) {
-        auto it = sel.find(k);
-        return it == sel.end() ? std::string() : it->second;
-    };
-    const std::string on = get("pleroma/enabled");
-    if (on == "true" || on == "1") {
-        const bool single = get("pleroma/mode") == "single";
-        const bool used = single ? get("pleroma/id_s") == id : (get("pleroma/id_a") == id || get("pleroma/id_b") == id);
-        if (used) return fail(SUZU_E_VALIDATION, "正在使用这个模型。请先切换到其他模型，再删除。");
+    for (const char * s : active_slots(sel)) {
+        auto it = sel.find(std::string("pleroma/id_") + s);
+        if (it != sel.end() && it->second == id) return fail(SUZU_E_VALIDATION, "正在使用这个模型。请先切换到其他模型，再删除。");
     }
 
+    // 只删库目录里的文件；引用的是“模型”页下载的文件时，由那边删除
+    const Resolved r = resolve(ps, *m);
+    if (r.available && !r.owned) return fail(SUZU_E_VALIDATION, "这个模型与“模型”页共用同一个文件，请在“模型”页里删除。");
     std::error_code ec;
-    const fs::path mp = fs::u8path(path_of(ud, m->file));
+    const fs::path mp = lib_dir(ud) / fs::u8path(m->file);
     if (fs::exists(mp, ec) && !fs::remove(mp, ec)) return fail(SUZU_E_IO, "模型文件正被占用，稍后再试。");
     bool shared = false;
     for (const auto & x : models) if (x.id != m->id && x.vocab == m->vocab) shared = true;
     if (!shared) {
-        const fs::path vp = fs::u8path(path_of(ud, m->vocab));
+        const fs::path vp = lib_dir(ud) / fs::u8path(m->vocab);
         if (fs::exists(vp, ec) && !fs::remove(vp, ec)) return fail(SUZU_E_IO, "词表文件正被占用，稍后再试。");
     }
     return SUZU_OK;
+}
+
+}  // namespace
+
+SuzuStatus read_json(const std::string & ud, std::string * out) { return read_json_impl({ud, "", ""}, out); }
+
+SuzuStatus read_json(const std::string & ud, const std::string & catalog, const std::string & models_dir, std::string * out) {
+    return read_json_impl({ud, catalog, models_dir}, out);
+}
+
+SuzuStatus library_json(const std::string & ud, std::string * out) { return library_json_impl({ud, "", ""}, out); }
+
+SuzuStatus library_json(const std::string & ud, const std::string & catalog, const std::string & models_dir, std::string * out) {
+    return library_json_impl({ud, catalog, models_dir}, out);
+}
+
+SuzuStatus write_json(const std::string & ud, const std::string & changes_json, std::string * out_errors) {
+    return write_json_impl({ud, "", ""}, changes_json, out_errors);
+}
+
+SuzuStatus write_json(const std::string & ud, const std::string & catalog, const std::string & models_dir,
+                      const std::string & changes_json, std::string * out_errors) {
+    return write_json_impl({ud, catalog, models_dir}, changes_json, out_errors);
+}
+
+SuzuStatus remove_json(const std::string & ud, const std::string & id, std::string * out_errors) {
+    return remove_json_impl({ud, "", ""}, id, out_errors);
+}
+
+SuzuStatus remove_json(const std::string & ud, const std::string & catalog, const std::string & models_dir,
+                       const std::string & id, std::string * out_errors) {
+    return remove_json_impl({ud, catalog, models_dir}, id, out_errors);
+}
+
+bool references(const std::string & ud, const std::string & path) {
+    auto sel = read_selection(ud);
+    for (const char * s : active_slots(sel)) {
+        for (const char * k : {"pleroma/model_", "pleroma/vocab_"}) {
+            auto it = sel.find(std::string(k) + s);
+            if (it != sel.end() && same_file(it->second, path)) return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace suzu::input::pleroma

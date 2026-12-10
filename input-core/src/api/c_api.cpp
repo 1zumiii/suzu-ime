@@ -560,6 +560,71 @@ extern "C" SuzuStatus suzu_pleroma_remove_json(const char * user_data_dir, const
     }
 }
 
+extern "C" SuzuStatus suzu_pleroma_library_json_ex(const char * user_data_dir, const char * catalog_path,
+                                                   const char * models_dir, char ** out_json) {
+    if (out_json) *out_json = nullptr;
+    if (!user_data_dir || !out_json) return SUZU_E_INVALID_ARGUMENT;
+    try {
+        std::string j;
+        SuzuStatus st = suzu::input::pleroma::library_json(user_data_dir, catalog_path ? catalog_path : "",
+                                                           models_dir ? models_dir : "", &j);
+        if (st == SUZU_OK) *out_json = suzu::input::json::dup(j);
+        return st;
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
+}
+
+extern "C" SuzuStatus suzu_pleroma_read_json_ex(const char * user_data_dir, const char * catalog_path,
+                                                const char * models_dir, char ** out_json) {
+    if (out_json) *out_json = nullptr;
+    if (!user_data_dir || !out_json) return SUZU_E_INVALID_ARGUMENT;
+    try {
+        std::string j;
+        SuzuStatus st = suzu::input::pleroma::read_json(user_data_dir, catalog_path ? catalog_path : "",
+                                                        models_dir ? models_dir : "", &j);
+        if (st == SUZU_OK) *out_json = suzu::input::json::dup(j);
+        return st;
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
+}
+
+extern "C" SuzuStatus suzu_pleroma_write_json_ex(const char * user_data_dir, const char * catalog_path,
+                                                 const char * models_dir, const char * changes_json,
+                                                 char ** out_errors_json) {
+    if (out_errors_json) *out_errors_json = nullptr;
+    if (!user_data_dir || !changes_json) return SUZU_E_INVALID_ARGUMENT;
+    try {
+        std::string errors;
+        SuzuStatus st = suzu::input::pleroma::write_json(user_data_dir, catalog_path ? catalog_path : "",
+                                                         models_dir ? models_dir : "", changes_json, &errors);
+        if (st == SUZU_E_VALIDATION && out_errors_json) *out_errors_json = suzu::input::json::dup(errors);
+#if defined(SUZU_HAS_AI)
+        if (st == SUZU_OK) suzu::logic::RuntimeOverrides::notify_changed();
+#endif
+        return st;
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
+}
+
+extern "C" SuzuStatus suzu_pleroma_remove_json_ex(const char * user_data_dir, const char * catalog_path,
+                                                  const char * models_dir, const char * model_id,
+                                                  char ** out_errors_json) {
+    if (out_errors_json) *out_errors_json = nullptr;
+    if (!user_data_dir || !model_id) return SUZU_E_INVALID_ARGUMENT;
+    try {
+        std::string errors;
+        SuzuStatus st = suzu::input::pleroma::remove_json(user_data_dir, catalog_path ? catalog_path : "",
+                                                          models_dir ? models_dir : "", model_id, &errors);
+        if (st != SUZU_OK && out_errors_json && !errors.empty()) *out_errors_json = suzu::input::json::dup(errors);
+        return st;
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
+}
+
 extern "C" SuzuStatus suzu_core_reload_settings(SuzuCore * core) {
     if (!core) return SUZU_E_INVALID_ARGUMENT;
     if (core->breaker)

@@ -11,6 +11,7 @@
 #include <sstream>
 #include <vector>
 
+#include "settings/pleroma.h"
 #include "settings/settings.h"
 #include "util/json_lite.h"
 
@@ -587,6 +588,13 @@ SuzuStatus remove(const std::string & catalog_path,
 
     const fs::path mdir = path_from_utf8(models_dir);
     std::error_code ec;
+    // 组合推理（Pleroma）引用的是这里的同一个文件时，也算正在使用
+    for (const fs::path & p : {mdir / fs::u8path(entry->file), vocab_target_path(mdir, *entry)}) {
+        if (fs::exists(p, ec) && pleroma::references(user_data_dir, path_to_utf8(p))) {
+            set_error_json(out_error_json, "model_in_use", "组合推理正在使用这个模型。请先在组合推理里换掉它，再删除文件。");
+            return SUZU_E_VALIDATION;
+        }
+    }
     for (const fs::path & p : {mdir / fs::u8path(entry->file), vocab_target_path(mdir, *entry)}) {
         if (fs::exists(p, ec) && !fs::remove(p, ec)) {
             set_error_json(out_error_json, "remove_failed", "模型文件正被占用，稍后再试。");
