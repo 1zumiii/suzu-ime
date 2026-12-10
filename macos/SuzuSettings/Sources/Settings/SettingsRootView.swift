@@ -161,7 +161,7 @@ struct SettingsRootView: View {
             showGuide = !didDismissSetupGuide || CommandLine.arguments.contains("--setup")
         }
         .sheet(isPresented: $showGuide, onDismiss: { didDismissSetupGuide = true }) {
-            SetupGuideView(models: models, finish: { showGuide = false }) {
+            SetupGuideView(models: models, pleroma: pleroma, finish: { showGuide = false }) {
                 selection = .models
                 showGuide = false
             }

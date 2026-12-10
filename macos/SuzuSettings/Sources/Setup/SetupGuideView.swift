@@ -45,7 +45,7 @@ private enum SetupStep: Int, CaseIterable, Identifiable {
         switch self {
         case .enable: return String(localized: "添加输入法")
         case .permissions: return String(localized: "辅助功能")
-        case .model: return String(localized: "下载模型")
+        case .model: return String(localized: "推理模式")
         }
     }
 
@@ -53,7 +53,7 @@ private enum SetupStep: Int, CaseIterable, Identifiable {
         switch self {
         case .enable: return String(localized: "把 Suzu 添加到输入法")
         case .permissions: return String(localized: "允许读取输入上下文")
-        case .model: return String(localized: "下载本地模型")
+        case .model: return String(localized: "选择推理模式")
         }
     }
 
@@ -61,19 +61,22 @@ private enum SetupStep: Int, CaseIterable, Identifiable {
         switch self {
         case .enable: return String(localized: "添加后，就可以在菜单栏或用 Control-空格键切换到 Suzu。")
         case .permissions: return String(localized: "Suzu 会参考光标前的文字给候选排序。这一步可以跳过，不影响正常输入。")
-        case .model: return String(localized: "模型都在本机运行。不下载也能输入，下载后候选和整句会更准。")
+        case .model: return String(localized: "新增联合推理：两个模型按权重一起打分，可按使用场景选组合。模型都在本机运行，不下载也能输入。")
         }
     }
 }
 
 struct SetupGuideView: View {
     @ObservedObject var models: ModelStore
+    @ObservedObject var pleroma: PleromaStore
     let finish: () -> Void
     let showModels: () -> Void
 
     @State private var step: SetupStep = .enable
     @State private var inputEnabled = false
     @State private var axTrusted: Bool?
+    @State private var inferenceMode: InferenceMode = .syzygy
+    @State private var presetID: String?
 
     var body: some View {
         HStack(spacing: 0) {
@@ -103,6 +106,7 @@ struct SetupGuideView: View {
             refreshInputSource()
             refreshAccessibility()
             models.refresh()
+            pleroma.refresh()
         }
         .task {
             // 授权在系统设置里完成，这里定时刷新，切回来时状态已是最新。
@@ -203,7 +207,11 @@ struct SetupGuideView: View {
         switch item {
         case .enable: return inputEnabled
         case .permissions: return axTrusted == true
-        case .model: return models.activeTitle != nil && models.hasCurrentFiles
+        case .model:
+            if pleroma.isSyzygy, let combination = pleroma.combination {
+                return pleroma.missingModels(for: combination).isEmpty
+            }
+            return pleroma.isLibrarySingle || (!pleroma.enabled && models.activeTitle != nil && models.hasCurrentFiles)
         }
     }
 
@@ -310,18 +318,41 @@ struct SetupGuideView: View {
         VStack(alignment: .leading, spacing: 16) {
             SetupCard(padding: 0) {
                 VStack(spacing: 0) {
-                    if let model = featuredModel {
-                        CatalogModelRow(store: models, model: model)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                        Divider().padding(.leading, 16)
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("推理模式").font(.body.weight(.medium))
+                            Text(inferenceMode == .syzygy ? String(localized: "两个模型按权重组合打分")
+                                                          : String(localized: "用一个模型打分"))
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 12)
+                        InferenceModeSwitch(mode: $inferenceMode, disabled: models.isBusy)
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+                    Divider().padding(.leading, 16)
+                    Group {
+                        if inferenceMode == .syzygy {
+                            SetupPresetRow(models: models, pleroma: pleroma, presetID: $presetID)
+                        } else if let model = featuredModel {
+                            SingleCatalogRow(store: models, pleroma: pleroma, model: model,
+                                             shared: pleroma.models.first { $0.matches(model) && $0.available })
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    Divider().padding(.leading, 16)
                     GrammarModelRow(store: models)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                 }
             }
             ModelStatusMessage(store: models)
+            if let error = pleroma.error {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Color(nsColor: .systemRed))
+            }
             HStack(spacing: 4) {
                 Text("其他模型和开关在设置的“模型”页。")
                     .foregroundStyle(.secondary)
@@ -480,6 +511,110 @@ private struct FactLine: View {
                 .accessibilityHidden(true)
             Text(text)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// 引导页里的联合推理组合：下拉选组合，右侧按本机情况下载或使用
+private struct SetupPresetRow: View {
+    @ObservedObject var models: ModelStore
+    @ObservedObject var pleroma: PleromaStore
+    @Binding var presetID: String?
+
+    /// 没选过时：正在用的组合，否则“综合增强”
+    private var preset: PleromaPreset? {
+        let presets = pleroma.presets
+        if let presetID, let chosen = presets.first(where: { $0.id == presetID }) { return chosen }
+        if pleroma.isSyzygy, let current = pleroma.currentPreset { return current }
+        return presets.first { $0.id == "general" } ?? presets.first
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    presetMenu
+                    if let preset {
+                        Text(detail(preset))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 12)
+                if models.progressTitle(for: ModelStore.combinationTarget) == nil, let preset {
+                    action(preset)
+                }
+            }
+            if let title = models.progressTitle(for: ModelStore.combinationTarget) {
+                ModelProgressView(store: models, title: title, stopsDownload: true)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var presetMenu: some View {
+        Menu {
+            ForEach(pleroma.presets, id: \.self) { p in
+                let missing = pleroma.missingModels(for: p.combination)
+                Button {
+                    presetID = p.id
+                } label: {
+                    if p == preset {
+                        Label(p.name, systemImage: "checkmark")
+                    } else if !missing.isEmpty {
+                        Label(p.name, systemImage: "arrow.down.circle")
+                    } else {
+                        Text(p.name)
+                    }
+                }
+                .disabled(missing.contains { !$0.canDownload })
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(preset?.name ?? String(localized: "组合"))
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(pleroma.presets.isEmpty || models.isBusy)
+        .accessibilityLabel(Text("组合，\(preset?.name ?? "")"))
+    }
+
+    private func detail(_ preset: PleromaPreset) -> String {
+        let c = preset.combination
+        let pair = "\(pleroma.shortTitle(of: c.a)) \(SyzygySection.percent(c.weightA))% + "
+            + "\(pleroma.shortTitle(of: c.b)) \(SyzygySection.percent(1 - c.weightA))%"
+        let missing = pleroma.missingModels(for: c)
+        guard !missing.isEmpty else { return "\(pair) · \(String(localized: "已下载"))" }
+        let bytes = missing.reduce(0) { $0 + $1.size + $1.vocab_size }
+        let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        return "\(pair) · \(String(localized: "需下载 \(size)"))"
+    }
+
+    @ViewBuilder
+    private func action(_ preset: PleromaPreset) -> some View {
+        let missing = pleroma.missingModels(for: preset.combination)
+        if pleroma.isSyzygy && pleroma.currentPreset == preset {
+            SelectedMark()
+        } else if missing.isEmpty {
+            Button("使用") { pleroma.apply(preset.combination) }
+                .disabled(models.isBusy)
+        } else {
+            Button("下载并使用") {
+                models.downloadForCombination(missing, in: pleroma, use: preset.combination)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(models.isBusy || !missing.allSatisfy(\.canDownload))
         }
     }
 }

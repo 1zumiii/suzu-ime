@@ -193,7 +193,7 @@ struct ModelSettingsView: View {
 }
 
 /// 单模型列表里的一行下载模型：已选中时打勾，在本机时“使用”，否则“下载”。
-private struct SingleCatalogRow: View {
+struct SingleCatalogRow: View {
     @ObservedObject var store: ModelStore
     @ObservedObject var pleroma: PleromaStore
     let model: CatalogModel
@@ -435,7 +435,7 @@ private struct TrailingIconLabelStyle: LabelStyle {
 }
 
 /// 一行模型：名称、大小与状态、右侧操作；正在下载或复制时在行内显示进度。
-private struct ModelRowLayout<Trailing: View>: View {
+struct ModelRowLayout<Trailing: View>: View {
     @ObservedObject var store: ModelStore
     let target: String
     let title: String
@@ -477,55 +477,6 @@ private struct ModelRowLayout<Trailing: View>: View {
     }
 }
 
-struct CatalogModelRow: View {
-    @ObservedObject var store: ModelStore
-    let model: CatalogModel
-    @State private var confirmsRemoval = false
-
-    var body: some View {
-        let selected = store.isSelected(model)
-        let available = store.isAvailable(model)
-        let stored = store.stored.contains(model.id)
-        ModelRowLayout(store: store, target: model.id, title: model.title,
-                       badge: model.id == store.recommendedModel?.id ? String(localized: "推荐") : nil,
-                       detail: detail(selected: selected, available: available, stored: stored)) {
-            HStack(spacing: 8) {
-                if stored && !selected {
-                    Button {
-                        confirmsRemoval = true
-                    } label: {
-                        Image(systemName: "trash")
-                    }
-                    .buttonStyle(.borderless)
-                    .help("删除本地文件")
-                    .accessibilityLabel("删除 \(model.title)")
-                }
-                if selected {
-                    Button("停用") { store.disable() }
-                } else {
-                    Button(available ? "使用" : "下载") { store.use(model) }
-                }
-            }
-            .disabled(store.isBusy)
-        }
-        .confirmationDialog("删除 \(model.title)？", isPresented: $confirmsRemoval, titleVisibility: .visible) {
-            Button("删除", role: .destructive) { store.remove(model) }
-        } message: {
-            Text("再次使用时需要重新下载。")
-        }
-    }
-
-    private func detail(selected: Bool, available: Bool, stored: Bool) -> String {
-        let state: String
-        if selected { state = String(localized: "正在使用") }
-        else if available { state = String(localized: "已在本机") }
-        else if stored { state = String(localized: "文件不完整，请重新下载") }
-        else { state = String(localized: "未下载") }
-        return "\(model.sizeText) · \(state)"
-    }
-}
-
-/// 用户目录里放了一份认不出的模型（不在可下载列表中）。
 private struct CustomModelRow: View {
     @ObservedObject var store: ModelStore
 

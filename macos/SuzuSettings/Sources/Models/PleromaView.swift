@@ -126,6 +126,11 @@ final class PleromaStore: ObservableObject {
         models.first { $0.id.caseInsensitiveCompare(id) == .orderedSame }?.pickerTitle ?? id
     }
 
+    /// 卡片上显示的短名，不带括号说明
+    func shortTitle(of id: String) -> String {
+        models.first { $0.id.caseInsensitiveCompare(id) == .orderedSame }?.shortTitle ?? id
+    }
+
     func startWatching() {
         downloads.cleanup()
         refresh()
@@ -775,12 +780,12 @@ struct SyzygySection: View {
                 // 模型权重比例条
                 VStack(spacing: 8) {
                     HStack {
-                        Text("\(store.title(of: idA)) · \(Self.percent(weight))%")
+                        Text("\(store.shortTitle(of: idA)) · \(Self.percent(weight))%")
                             .font(.subheadline)
                             .foregroundStyle(.primary.opacity(0.88))
                             .monospacedDigit()
                         Spacer()
-                        Text("\(Self.percent(1 - weight))% · \(store.title(of: idB))")
+                        Text("\(Self.percent(1 - weight))% · \(store.shortTitle(of: idB))")
                             .font(.subheadline)
                             .foregroundStyle(.primary.opacity(0.88))
                             .monospacedDigit()
@@ -879,18 +884,71 @@ struct SyzygySection: View {
         }
     }
 
+    /// 下拉胶囊的固定宽度：三栏的胶囊对齐，名字长短不同也不挤压左侧标题
+    private static let chipWidth: CGFloat = 108
+
+    private func chip(_ text: String) -> some View {
+        HStack(spacing: 4) {
+            Text(text)
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.primary)
+                .monospacedDigit()
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.down")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .frame(width: Self.chipWidth)
+        .background(
+            Capsule()
+                .fill(chipBg)
+                .overlay(Capsule().strokeBorder(trayBorder, lineWidth: 0.75))
+        )
+        .contentShape(Capsule())
+    }
+
+    /// 一栏：左侧图标和标题，右侧定宽胶囊，中间留空。放不下标题时只留图标。
+    private func slot<Icon: View, Control: View>(
+        title: String,
+        @ViewBuilder icon: () -> Icon,
+        @ViewBuilder control: () -> Control
+    ) -> some View {
+        let icon = icon()
+        let control = control()
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                icon
+                Text(title)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+                Spacer(minLength: 8)
+                control
+            }
+            HStack(spacing: 6) {
+                icon
+                Spacer(minLength: 4)
+                control
+            }
+            .help(title)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+    }
+
     private func modelSlotMenu<Icon: View>(
         title: String,
         selectedId: String,
         onSelect: @escaping (String) -> Void,
         @ViewBuilder icon: () -> Icon
     ) -> some View {
-        HStack(spacing: 6) {
-            icon()
-            Text(title)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+        slot(title: title, icon: icon) {
             Menu {
                 ForEach(store.models) { m in
                     Button {
@@ -901,22 +959,7 @@ struct SyzygySection: View {
                     .disabled(!m.available && !m.canDownload)
                 }
             } label: {
-                HStack(spacing: 4) {
-                    Text(store.title(of: selectedId))
-                        .font(.callout.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(
-                    Capsule()
-                        .fill(chipBg)
-                        .overlay(Capsule().strokeBorder(trayBorder, lineWidth: 0.75))
-                )
+                chip(store.shortTitle(of: selectedId))
             }
             .menuStyle(.button)
             .buttonStyle(.plain)
@@ -924,38 +967,18 @@ struct SyzygySection: View {
             .fixedSize()
             .disabled(store.combination == nil)
         }
-        .frame(maxWidth: .infinity)
     }
 
     private func weightControlSlot(_ weight: Double) -> some View {
-        HStack(spacing: 6) {
+        slot(title: String(localized: "组合权重")) {
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Color.accentColor)
-            Text("组合权重")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+        } control: {
             Button {
                 showWeightPopover.toggle()
             } label: {
-                HStack(spacing: 4) {
-                    Text("\(Self.percent(weight))% : \(Self.percent(1 - weight))%")
-                        .font(.callout.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(
-                    Capsule()
-                        .fill(chipBg)
-                        .overlay(Capsule().strokeBorder(trayBorder, lineWidth: 0.75))
-                )
+                chip("\(Self.percent(weight))% : \(Self.percent(1 - weight))%")
             }
             .buttonStyle(.plain)
             .popover(isPresented: $showWeightPopover, arrowEdge: .bottom) {
@@ -963,11 +986,11 @@ struct SyzygySection: View {
                     Text("组合权重")
                         .font(.headline)
                     HStack {
-                        Text("\(store.title(of: store.idA)) · \(Self.percent(store.weightA))%")
+                        Text("\(store.shortTitle(of: store.idA)) · \(Self.percent(store.weightA))%")
                             .font(.callout)
                             .monospacedDigit()
                         Spacer()
-                        Text("\(Self.percent(1 - store.weightA))% · \(store.title(of: store.idB))")
+                        Text("\(Self.percent(1 - store.weightA))% · \(store.shortTitle(of: store.idB))")
                             .font(.callout)
                             .monospacedDigit()
                     }
@@ -985,7 +1008,6 @@ struct SyzygySection: View {
                 .padding(16)
             }
         }
-        .frame(maxWidth: .infinity)
     }
 
     static func percent(_ w: Double) -> String { String(Int((w * 100).rounded())) }

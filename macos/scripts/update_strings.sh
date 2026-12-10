@@ -32,6 +32,8 @@ SOURCES=(
   macos/SuzuSettings/Sources/Models/RangeDownloader.swift
   macos/SuzuSettings/Sources/Models/ModelStore.swift
   macos/SuzuSettings/Sources/Models/ModelSettingsView.swift
+  macos/SuzuSettings/Sources/Models/PleromaDownloads.swift
+  macos/SuzuSettings/Sources/Models/PleromaView.swift
   macos/SuzuSettings/Sources/Migration/SquirrelMigrator.swift
   macos/SuzuSettings/Sources/Migration/MigrationView.swift
   macos/SuzuSettings/Sources/Setup/SetupGuideView.swift

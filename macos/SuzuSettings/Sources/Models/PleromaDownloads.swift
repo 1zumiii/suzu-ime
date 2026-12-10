@@ -20,7 +20,26 @@ struct PleromaModel: Decodable, Identifiable, Hashable, Sendable {
     let vocab_size: Int64
 
     var isGeneralist: Bool { role != "expert" }
-    var pickerTitle: String { picker_title ?? title }
+    /// 下拉菜单里的名字：短名加说明，如“PG200（6 层通用模型）”
+    var pickerTitle: String {
+        if let picker_title, picker_title != title { return picker_title }
+        let short = shortTitle
+        guard short != title, !note.isEmpty else { return picker_title ?? title }
+        return "\(short)（\(note)）"
+    }
+
+    /// 卡片上的名字：去掉“Suzu-Pleroma-”“Suzu-UER6-”这类前缀和括号说明
+    var shortTitle: String {
+        for prefix in ["Suzu-Pleroma-"] where title.hasPrefix(prefix) && title.count > prefix.count {
+            return String(title.dropFirst(prefix.count))
+        }
+        if title.hasPrefix("Suzu-UER"), let dash = title.lastIndex(of: "-"), title.index(after: dash) < title.endIndex {
+            return String(title[title.index(after: dash)...])
+        }
+        let base = picker_title ?? title
+        let cut = base.firstIndex { $0 == "（" || $0 == "(" } ?? base.endIndex
+        return base[..<cut].trimmingCharacters(in: .whitespaces)
+    }
 
     func matches(_ catalogModel: CatalogModel) -> Bool {
         sha256 == catalogModel.sha256 && vocab_sha256 == catalogModel.vocab_sha256
