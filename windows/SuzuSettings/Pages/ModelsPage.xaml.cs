@@ -88,15 +88,26 @@ public sealed partial class ModelsPage : Page
     {
         if (ViewModel is not { } vm) return;
         var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft };
-        // 最后一项是“自定义”，只用于显示
-        for (int i = 0; i < vm.PresetNames.Count - 1; i++)
+        // 名录里的全部预设：两个模型都在的可直接切换，当前的打勾；缺模型的标出要下载的模型，选它时提示下载
+        foreach (PleromaPreset p in vm.AllPresets)
         {
-            int index = i;
-            var item = new ToggleMenuFlyoutItem { Text = vm.PresetNames[i], IsChecked = i == vm.PresetIndex };
-            item.Click += (_, _) => vm.PresetIndex = index;
+            PleromaPreset preset = p;
+            IReadOnlyList<PleromaModel> missing = vm.MissingModels(p);
+            MenuFlyoutItem item = missing.Count == 0
+                ? new ToggleMenuFlyoutItem { Text = p.Name, IsChecked = p.Name == vm.PresetTitle }
+                : new MenuFlyoutItem
+                {
+                    Text = $"{p.Name}（需下载 {string.Join("、", missing.Select(m => m.Title))}）",
+                    Icon = new FontIcon { Glyph = "\uE896" },
+                };
+            item.Click += (_, _) => vm.ChoosePreset(preset);
             menu.Items.Add(item);
         }
-        if (menu.Items.Count > 0) menu.ShowAt((FrameworkElement)sender);
+        if (menu.Items.Count == 0)
+        {
+            menu.Items.Add(new MenuFlyoutItem { Text = "模型库里还没有组合预设", IsEnabled = false });
+        }
+        menu.ShowAt((FrameworkElement)sender);
     }
 
     /// <summary>
@@ -115,7 +126,7 @@ public sealed partial class ModelsPage : Page
             PleromaModel model = m;
             MenuFlyoutItem item = m.Available
                 ? new ToggleMenuFlyoutItem { Text = m.Title, IsChecked = m.Id == currentId }
-                : new MenuFlyoutItem { Text = $"{m.Title}（未下载）", Icon = new FontIcon { Glyph = "" } };
+                : new MenuFlyoutItem { Text = $"{m.Title}（未下载）", Icon = new FontIcon { Glyph = "\uE896" } };
             item.Click += (_, _) => vm.SelectModel(isA, model);
             menu.Items.Add(item);
         }

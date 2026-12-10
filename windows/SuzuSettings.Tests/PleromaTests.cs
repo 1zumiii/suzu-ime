@@ -179,6 +179,23 @@ public class ModelsPleromaTests
     private ModelsViewModel Create() => new(_service, _feedback, _busy, _pickers, _status, _downloader, _pleroma);
 
     [Fact]
+    public async Task Library_does_not_repeat_models_listed_by_the_catalog()
+    {
+        // 随包名录里的 pg200 与“模型”页的 PG200 是同一个模型（id 大小写不同、文件相同），只列一次
+        _pleroma.Library!.Models.Add(new() { Id = "pg200", Title = "Suzu-UER6-PG200", File = "suzu-uer6-pg200.q8_0.gguf", Available = true });
+        _pleroma.Library.Models.Add(new() { Id = "PG100", Title = "Suzu-UER12-PG100", File = "other.gguf", Available = true });
+        _service.Models = new List<ModelCatalogItem>
+        {
+            new("PG200", "Suzu-UER6-PG200", "suzu-uer6-pg200.q8_0.gguf", 52_811_488, true, true),
+            new("pg100", "Suzu-UER12-PG100", "suzu-uer12-pg100.q8_0.gguf", 1, true, false),
+        };
+        ModelsViewModel vm = await Activated();
+
+        Assert.Equal(new[] { "v2pg", "tech", "chat" }, vm.ManagerLibraryRows.Select(r => r.Model.Id));
+        Assert.Equal(new[] { "v2pg" }, vm.LibraryRows.Select(r => r.Model.Id));
+    }
+
+    [Fact]
     public async Task Single_mode_lists_only_available_generalists_and_keeps_catalog_in_use()
     {
         ModelsViewModel vm = await Activated();

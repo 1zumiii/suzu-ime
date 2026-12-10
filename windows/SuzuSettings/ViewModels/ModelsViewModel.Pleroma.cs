@@ -130,6 +130,26 @@ public sealed partial class ModelsViewModel
     /// <summary>有可用的预设（两个模型都已下载）。</summary>
     public bool HasPresets => PresetNames.Count > 1;
 
+    /// <summary>名录里的全部预设，含模型还没下载的（预设菜单里列出，选它时提示下载）。</summary>
+    public IReadOnlyList<PleromaPreset> AllPresets => _library?.Presets ?? new List<PleromaPreset>();
+
+    /// <summary>预设还缺的模型（没下载的），按 A、B 的顺序。</summary>
+    public IReadOnlyList<PleromaModel> MissingModels(PleromaPreset p) =>
+        new[] { p.A, p.B }.Select(FindModel).Where(m => m is { Available: false }).Select(m => m!).ToList();
+
+    /// <summary>在预设菜单里选了一个预设：两个模型都在就切过去，否则提示下载缺的那个。</summary>
+    public void ChoosePreset(PleromaPreset p)
+    {
+        IReadOnlyList<PleromaModel> missing = MissingModels(p);
+        if (missing.Count > 0)
+        {
+            DownloadPrompt?.Invoke(missing[0]);
+            return;
+        }
+        int i = AvailablePresets.FindIndex(x => x.A == p.A && x.B == p.B && Math.Abs(x.WeightA - p.WeightA) < 0.005);
+        if (i >= 0) PresetIndex = i;
+    }
+
     /// <summary>可选作基础模型（A）的：模型库里的通才；一个通才都没有时列出全部（同 Mac）。</summary>
     public IReadOnlyList<PleromaModel> BaseModelChoices =>
         ModelChoices.Any(m => m.IsGeneralist) ? ModelChoices.Where(m => m.IsGeneralist).ToList() : ModelChoices.ToList();
@@ -307,8 +327,11 @@ public sealed partial class ModelsViewModel
 
     private void RebuildLibraryRows()
     {
-        var catalog = new HashSet<string>(Items.Select(c => c.Item.Id), StringComparer.Ordinal);
-        List<PleromaModel> all = _library?.Models.Where(m => !catalog.Contains(m.Id)).ToList() ?? new List<PleromaModel>();
+        // “模型”页已列出的不再重复列：两份名录的 id 大小写不同（PG200 / pg200），所以按 id（不分大小写）或同一文件名认
+        var catalogIds = new HashSet<string>(Items.Select(c => c.Item.Id), StringComparer.OrdinalIgnoreCase);
+        var catalogFiles = new HashSet<string>(Items.Select(c => c.Item.File).Where(f => f.Length > 0), StringComparer.OrdinalIgnoreCase);
+        List<PleromaModel> all = _library?.Models.Where(m => !catalogIds.Contains(m.Id) && !catalogFiles.Contains(m.File)).ToList()
+                                 ?? new List<PleromaModel>();
         List<PleromaModel> singles = all.Where(m => m.Available && m.IsGeneralist).ToList();
         if (!LibraryRows.Select(r => r.Model).SequenceEqual(singles))
         {
