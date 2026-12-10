@@ -259,7 +259,7 @@ public static class PleromaJson
 /// 下载模型库里的一个模型：来源与目录模型同一套下载器（HuggingFace 与镜像，repo/revision/file；
 /// 词表为名录的 vocab_remote，缺省 file + ".vocab.txt"），模型与词表都按名录的 SHA-256 校验，
 /// 通过后放进模型库目录：模型按 file、词表按 vocab 命名；共用的词表已在时不覆盖。
-/// 校验或安装失败抛 InvalidOperationException / IOException，暂存文件总会清掉。
+/// 下载失败或取消时抛出，已下的部分留在暂存目录，再调用接着下；下完以后（装好或校验失败）暂存都会清掉。
 /// </summary>
 public static class PleromaDownloads
 {
@@ -271,8 +271,7 @@ public static class PleromaDownloads
         {
             throw new InvalidOperationException("模型库清单里的文件名不合法，已拒绝下载。");
         }
-        var item = new ModelCatalogItem(m.Id, m.Title, m.File, m.SizeBytes, false, false, m.Repo, m.Revision,
-            VocabSizeBytes: m.VocabSizeBytes, VocabFile: m.VocabRemote);
+        ModelCatalogItem item = ToCatalogItem(m);
         var (modelPath, vocabPath) = await downloader.DownloadAiModelAsync(item, progress, cancellationToken);
         try
         {
@@ -300,6 +299,11 @@ public static class PleromaDownloads
             catch (UnauthorizedAccessException) { }
         }
     }
+
+    /// <summary>交给下载器的条目（与“模型”页同一套下载、暂存与续传）。</summary>
+    public static ModelCatalogItem ToCatalogItem(PleromaModel m) =>
+        new(m.Id, m.Title, m.File, m.SizeBytes, false, false, m.Repo, m.Revision,
+            VocabSizeBytes: m.VocabSizeBytes, VocabFile: m.VocabRemote);
 
     private static async Task<string> Sha256Async(string path)
     {

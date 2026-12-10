@@ -16,7 +16,24 @@ public sealed partial class ModelItemViewModel : ObservableObject
         InstallCommand = new AsyncRelayCommand(() => owner.InstallFromFileAsync(item), () => !IsDownloading);
         ActivateCommand = new AsyncRelayCommand(() => owner.ActivateAsync(item), () => CanActivate && !IsDownloading);
         DeleteCommand = new AsyncRelayCommand(() => owner.RemoveCatalogModelAsync(item), () => ShowDeleteButton);
+        CancelDownloadCommand = new RelayCommand(() => Cts?.Cancel());
     }
+
+    /// <summary>正在进行的下载；“停止”按钮取消它。</summary>
+    internal CancellationTokenSource? Cts { get; set; }
+
+    /// <summary>上次没下完的进度（0~1）。大于 0 时“下载”显示为“继续下载”。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Detail))]
+    [NotifyPropertyChangedFor(nameof(DownloadButtonText))]
+    private double _partialProgress;
+
+    public string DownloadButtonText => PartialProgress > 0 ? "继续下载" : "下载";
+
+    /// <summary>下载中显示“停止”：已下的部分保留，再点“继续下载”接着下。</summary>
+    public bool ShowCancelButton => IsDownloading;
+
+    public IRelayCommand CancelDownloadCommand { get; }
 
     public ModelCatalogItem Item { get; }
 
@@ -27,7 +44,9 @@ public sealed partial class ModelItemViewModel : ObservableObject
     /// <summary>名称下面的一行：大小 · 状态。</summary>
     public string Detail => IsDownloading
         ? $"{SizeText} · 正在下载 {(int)Math.Round(DownloadProgress * 100)}%"
-        : $"{SizeText} · {StatusText}";
+        : !Item.Installed && PartialProgress > 0
+            ? $"{SizeText} · 已下载 {(int)Math.Floor(PartialProgress * 100)}%，可以继续下载"
+            : $"{SizeText} · {StatusText}";
 
     /// <summary>
     /// 模型库接管推理（单独使用模型库里的模型，或 Syzygy 组合）时为真。这时下载的模型虽然仍是服务端的
@@ -79,6 +98,7 @@ public sealed partial class ModelItemViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ShowUseButton))]
     [NotifyPropertyChangedFor(nameof(ShowDownloadButton))]
     [NotifyPropertyChangedFor(nameof(ShowDeleteButton))]
+    [NotifyPropertyChangedFor(nameof(ShowCancelButton))]
     private bool _isDownloading;
 
     [ObservableProperty]
@@ -242,7 +262,7 @@ public sealed partial class ModelsViewModel : PageViewModelBase
             }
             else
             {
-                next.Add(new ModelItemViewModel(item, this));
+                next.Add(new ModelItemViewModel(item, this) { PartialProgress = _downloader?.PartialProgress(item) ?? 0 });
             }
         }
         Items = next;
@@ -260,15 +280,19 @@ public sealed partial class ModelsViewModel : PageViewModelBase
             }
 
             card.IsDownloading = true;
-            card.DownloadProgress = 0;
+            card.DownloadProgress = card.PartialProgress;
+            using var cts = new CancellationTokenSource();
+            card.Cts = cts;
             try
             {
                 using (Busy.Begin())
                 {
                     var progress = new Progress<double>(p => card.DownloadProgress = p);
-                    // 下载不绑定页面切换 token，切到其他设置页时后台继续下载。
-                    var (modelPath, vocabPath) = await _downloader.DownloadAiModelAsync(card.Item, progress, CancellationToken.None);
+                    // 下载不绑定页面切换 token，切到其他设置页时后台继续下载；只有“停止”按钮取消它。
+                    var (modelPath, vocabPath) = await _downloader.DownloadAiModelAsync(card.Item, progress, cts.Token);
                     var (ok, error) = await _service.InstallStagedModelAsync(card.Item.Id, modelPath, vocabPath);
+                    // 下完了：装好了不再需要暂存；没装上（多半校验失败）也从头下
+                    _downloader.DiscardPartial(card.Item);
                     if (ok)
                     {
                         Feedback.Show(
@@ -284,13 +308,16 @@ public sealed partial class ModelsViewModel : PageViewModelBase
                     }
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cts.IsCancellationRequested)
             {
-                // 用户取消
+                Feedback.Show(FeedbackSeverity.Informational, $"已停止下载 {card.Item.Title}",
+                    $"已下载的部分保留 {ModelDownloadService.PartialKeepDays} 天，点“继续下载”接着下。");
             }
             finally
             {
+                card.Cts = null;
                 card.IsDownloading = false;
+                card.PartialProgress = _downloader.PartialProgress(card.Item);
             }
         });
 

@@ -34,10 +34,19 @@ public interface IPickerService
 /// <summary>在线模型与万象语法模型的下载/本地导入服务。</summary>
 public interface IModelDownloadService
 {
+    /// <summary>
+    /// 下载模型与词表到暂存目录。取消或失败时已下的部分保留几天，再调用从断点接着下。
+    /// </summary>
     Task<(string ModelPath, string VocabPath)> DownloadAiModelAsync(
         ModelCatalogItem item,
         IProgress<double>? progress,
         CancellationToken cancellationToken);
+
+    /// <summary>上次没下完的进度（0~1），没有时为 0。</summary>
+    double PartialProgress(ModelCatalogItem item) => 0;
+
+    /// <summary>丢掉一个模型的暂存（装好了，或校验失败要从头下）。</summary>
+    void DiscardPartial(ModelCatalogItem item) { }
 
     GrammarStatusInfo GetGrammarStatus(string userDir);
 

@@ -45,6 +45,154 @@ public sealed class ModelDownloadService : IModelDownloadService
         return new[] { "https://huggingface.co", "https://hf-mirror.com" };
     }
 
+    /// <summary>
+    /// 连接多久收不到数据就算卡住：当作断线，分段下载从断点重连，最多 3 次。
+    /// 代理或换网时连接常常不断开也不发数据，没有这个超时会一直卡着。
+    /// </summary>
+    internal static TimeSpan StallTimeout { get; set; } = DefaultStallTimeout();
+
+    private static TimeSpan DefaultStallTimeout()
+    {
+#if DEBUG || SUZU_SETTINGS_TEST_CLI
+        if (int.TryParse(Environment.GetEnvironmentVariable("SUZU_DEV_STALL_SECONDS"), out int sec) && sec > 0)
+        {
+            return TimeSpan.FromSeconds(sec);
+        }
+#endif
+        return TimeSpan.FromSeconds(30);
+    }
+
+    /// <summary>没下完的模型保留几天，期间再点下载接着下。</summary>
+    internal const int PartialKeepDays = 3;
+
+    private const string PartialStateSuffix = ".partial";
+
+    public ModelDownloadService()
+    {
+        // 打开设置时清一次过期的暂存（没下完又不再下载的模型不会一直占着空间）
+        _ = Task.Run(() =>
+        {
+            try { CleanupStaleRuns(ResolveStagingDir()); } catch { }
+        });
+    }
+
+    /// <summary>
+    /// 一个模型的暂存目录，按 id 与仓库/版本/文件固定命名：中断后再下载接着用，名录换了版本就是另一个目录。
+    /// </summary>
+    internal static string ResumeDir(string stagingDir, ModelCatalogItem item)
+    {
+        byte[] key = SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{item.Repo}\n{item.Revision}\n{item.File}"));
+        return Path.Combine(stagingDir, $"{item.Id}-{Convert.ToHexString(key, 0, 6).ToLowerInvariant()}");
+    }
+
+    /// <summary>上次没下完的进度（0~1），没有时为 0。页面据此把“下载”显示成“继续下载”。</summary>
+    public double PartialProgress(ModelCatalogItem item)
+    {
+        if (!IsSafeFileName(item.Id) || !IsSafeFileName(item.File) || item.SizeBytes <= 0) return 0;
+        try
+        {
+            string state = Path.Combine(ResumeDir(ResolveStagingDir(), item), item.File) + PartialStateSuffix;
+            if (!SegmentState.TryLoad(state, item.SizeBytes, out SegmentState? st)) return 0;
+            return Math.Clamp((double)st!.Done / item.SizeBytes, 0, 0.99);
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>丢掉一个模型的暂存（已装好、校验失败或用户不要了）。</summary>
+    public void DiscardPartial(ModelCatalogItem item)
+    {
+        if (!IsSafeFileName(item.Id)) return;
+        try { TryDeleteDirectory(ResumeDir(ResolveStagingDir(), item)); } catch { }
+    }
+
+    /// <summary>
+    /// 分段下载的进度：每段的起止和已写到的位置，存在下载文件旁边（文件名 + ".partial"）。
+    /// 只在没下完时存在；下完即删，所以下完但校验失败的文件不会被当成进度接着用。
+    /// </summary>
+    internal sealed class SegmentState
+    {
+        public long Size;
+        public long[] Starts = Array.Empty<long>();
+        public long[] Ends = Array.Empty<long>();
+        public long[] Pos = Array.Empty<long>();
+
+        public long Done
+        {
+            get
+            {
+                long d = 0;
+                for (int i = 0; i < Pos.Length; i++) d += Interlocked.Read(ref Pos[i]) - Starts[i];
+                return d;
+            }
+        }
+
+        public static SegmentState Fresh(long size, int segments)
+        {
+            long per = (size + segments - 1) / segments;
+            var starts = new List<long>();
+            var ends = new List<long>();
+            for (int i = 0; i < segments; i++)
+            {
+                long start = i * per;
+                long end = Math.Min(size, start + per) - 1;
+                if (start > end) break;
+                starts.Add(start);
+                ends.Add(end);
+            }
+            return new SegmentState { Size = size, Starts = starts.ToArray(), Ends = ends.ToArray(), Pos = starts.ToArray() };
+        }
+
+        public static bool TryLoad(string path, long size, out SegmentState? state)
+        {
+            state = null;
+            try
+            {
+                if (!File.Exists(path)) return false;
+                string[] lines = File.ReadAllLines(path);
+                if (lines.Length < 2 || !long.TryParse(lines[0], out long sz) || sz != size) return false;
+                var st = new SegmentState { Size = size };
+                var s = new List<long>(); var e = new List<long>(); var p = new List<long>();
+                long expect = 0;
+                foreach (string line in lines.Skip(1))
+                {
+                    if (line.Length == 0) continue;
+                    string[] f = line.Split(' ');
+                    if (f.Length != 3 || !long.TryParse(f[0], out long a) || !long.TryParse(f[1], out long b) ||
+                        !long.TryParse(f[2], out long c) || a != expect || b < a || c < a || c > b + 1)
+                    {
+                        return false;
+                    }
+                    s.Add(a); e.Add(b); p.Add(c);
+                    expect = b + 1;
+                }
+                if (expect != size) return false;
+                st.Starts = s.ToArray(); st.Ends = e.ToArray(); st.Pos = p.ToArray();
+                state = st;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public void Save(string path)
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.Append(Size).Append('\n');
+            for (int i = 0; i < Starts.Length; i++)
+            {
+                sb.Append(Starts[i]).Append(' ').Append(Ends[i]).Append(' ').Append(Interlocked.Read(ref Pos[i])).Append('\n');
+            }
+            string tmp = path + ".tmp";
+            File.WriteAllText(tmp, sb.ToString());
+            File.Move(tmp, path, overwrite: true);
+        }
+    }
+
     private static string ResolveStagingDir()
     {
         string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -66,7 +214,7 @@ public sealed class ModelDownloadService : IModelDownloadService
         return name.Trim() == name;
     }
 
-    /// <summary>删掉以前留下的下载目录（失败、取消或已安装完的），只保留最近一小时内的。</summary>
+    /// <summary>删掉以前留下的下载目录（已安装完的、失败或取消后不再继续的），保留最近几天内的以便接着下。</summary>
     private static void CleanupStaleRuns(string stagingDir)
     {
         try
@@ -75,7 +223,7 @@ public sealed class ModelDownloadService : IModelDownloadService
             {
                 try
                 {
-                    if (Directory.GetLastWriteTimeUtc(dir) < DateTime.UtcNow.AddHours(-1))
+                    if (LastTouchedUtc(dir) < DateTime.UtcNow.AddDays(-PartialKeepDays))
                     {
                         Directory.Delete(dir, recursive: true);
                     }
@@ -90,6 +238,18 @@ public sealed class ModelDownloadService : IModelDownloadService
         {
             // 清理失败不影响下载
         }
+    }
+
+    /// <summary>目录里最近一次写入的时间（写文件不会更新目录本身的时间）。</summary>
+    private static DateTime LastTouchedUtc(string dir)
+    {
+        DateTime t = Directory.GetLastWriteTimeUtc(dir);
+        foreach (string f in Directory.EnumerateFiles(dir))
+        {
+            DateTime ft = File.GetLastWriteTimeUtc(f);
+            if (ft > t) t = ft;
+        }
+        return t;
     }
 
     public async Task<(string ModelPath, string VocabPath)> DownloadAiModelAsync(
@@ -111,7 +271,7 @@ public sealed class ModelDownloadService : IModelDownloadService
 
         string stagingDir = ResolveStagingDir();
         CleanupStaleRuns(stagingDir);
-        string runDir = Path.Combine(stagingDir, $"{item.Id}-{Guid.NewGuid():N}");
+        string runDir = ResumeDir(stagingDir, item);
         Directory.CreateDirectory(runDir);
 
         string modelPath = Path.Combine(runDir, item.File);
@@ -136,7 +296,8 @@ public sealed class ModelDownloadService : IModelDownloadService
                     modelPath,
                     item.SizeBytes,
                     bytes => progress?.Report(Math.Clamp((double)bytes / totalExpected, 0, 0.98)),
-                    cancellationToken);
+                    cancellationToken,
+                    resumable: true);
 
                 await DownloadFileAsync(
                     vocabUrl,
@@ -148,9 +309,9 @@ public sealed class ModelDownloadService : IModelDownloadService
                 progress?.Report(1.0);
                 return (modelPath, vocabPath);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                TryDeleteDirectory(runDir);
+                // 用户取消：已下的部分留在暂存目录，再点下载接着下（几天后自动清掉）
                 throw;
             }
             catch (Exception ex)
@@ -159,9 +320,9 @@ public sealed class ModelDownloadService : IModelDownloadService
             }
         }
 
-        TryDeleteDirectory(runDir);
+        // 已下的部分留着，再点下载接着下
         throw new InvalidOperationException(
-            $"从 HuggingFace 与镜像站下载均失败：{lastError?.Message ?? "网络异常"}", lastError);
+            $"从 HuggingFace 与镜像站下载均失败：{lastError?.Message ?? "网络异常"}。已下载的部分会保留，再点下载会接着下。", lastError);
     }
 
     /// <summary>语法模型参考大小：拿不到发布信息时用于进度和兜底的体积检查，安装程序也用它显示大小。</summary>
@@ -400,10 +561,11 @@ public sealed class ModelDownloadService : IModelDownloadService
         string destPath,
         long expectedSize,
         Action<long>? onBytes,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool resumable = false)
     {
         if (expectedSize >= MinSegmentBytes * 2 &&
-            await TryDownloadSegmentedAsync(url, destPath, expectedSize, onBytes, cancellationToken))
+            await TryDownloadSegmentedAsync(url, destPath, expectedSize, onBytes, cancellationToken, resumable))
         {
             return;
         }
@@ -416,7 +578,8 @@ public sealed class ModelDownloadService : IModelDownloadService
     }
 
     /// <summary>
-    /// 按 Range 分段并行下载到同一个文件的不同位置。每段断线后从断点续传，最多重试 3 次。
+    /// 按 Range 分段并行下载到同一个文件的不同位置。每段断线或卡住（StallTimeout 内没有数据）后从断点重连，
+    /// 最多重试 3 次。resumable 时把各段进度存在文件旁边，失败、取消或进程被关后再下载从断点接着下。
     /// 服务器不支持分段时返回 false，由调用方改走单连接。
     /// </summary>
     private static async Task<bool> TryDownloadSegmentedAsync(
@@ -424,26 +587,50 @@ public sealed class ModelDownloadService : IModelDownloadService
         string destPath,
         long size,
         Action<long>? onBytes,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool resumable)
     {
-        int segments = (int)Math.Clamp(size / MinSegmentBytes, 1, MaxSegments);
-        long per = (size + segments - 1) / segments;
-        long done = 0;
+        string statePath = destPath + PartialStateSuffix;
+        SegmentState? loaded = null;
+        bool resume = resumable && File.Exists(destPath) && new FileInfo(destPath).Length <= size &&
+                      SegmentState.TryLoad(statePath, size, out loaded);
+        SegmentState state = resume ? loaded! : SegmentState.Fresh(size, (int)Math.Clamp(size / MinSegmentBytes, 1, MaxSegments));
+        if (!resume) File.Delete(statePath);
+        long done = state.Done;
+        if (done > 0) onBytes?.Invoke(done);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-
-        using (Microsoft.Win32.SafeHandles.SafeFileHandle handle = File.OpenHandle(
-                   destPath, FileMode.Create, FileAccess.Write, FileShare.None, FileOptions.Asynchronous, size))
+        object saveLock = new();
+        var saveClock = System.Diagnostics.Stopwatch.StartNew();
+        void SaveState(bool force)
         {
-            async Task SegmentAsync(long start, long end)
+            if (!resumable) return;
+            lock (saveLock)
             {
-                long pos = start;
+                if (!force && saveClock.ElapsedMilliseconds < 1000) return;
+                saveClock.Restart();
+                try { state.Save(statePath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }
+
+        bool finished = false;
+        using (Microsoft.Win32.SafeHandles.SafeFileHandle handle = File.OpenHandle(
+                   destPath, resume ? FileMode.OpenOrCreate : FileMode.Create, FileAccess.Write, FileShare.None,
+                   FileOptions.Asynchronous, resume ? 0 : size))
+        {
+            SaveState(force: true);
+
+            async Task SegmentAsync(int idx)
+            {
+                long end = state.Ends[idx];
                 for (int attempt = 0; ; attempt++)
                 {
+                    long pos = Interlocked.Read(ref state.Pos[idx]);
+                    if (pos > end) return;
                     try
                     {
                         using var req = new HttpRequestMessage(HttpMethod.Get, url);
                         req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(pos, end);
-                        using HttpResponseMessage resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+                        using HttpResponseMessage resp = await SendWithStallAsync(req, cts.Token);
                         if (resp.StatusCode != System.Net.HttpStatusCode.PartialContent ||
                             resp.Content.Headers.ContentRange?.From != pos ||
                             resp.Content.Headers.ContentRange?.Length is long total && total != size)
@@ -454,12 +641,14 @@ public sealed class ModelDownloadService : IModelDownloadService
                         await using Stream src = await resp.Content.ReadAsStreamAsync(cts.Token);
                         byte[] buffer = new byte[128 * 1024];
                         int read;
-                        while (pos <= end && (read = await src.ReadAsync(buffer, cts.Token)) > 0)
+                        while (pos <= end && (read = await ReadWithStallAsync(src, buffer, cts.Token)) > 0)
                         {
                             int take = (int)Math.Min(read, end - pos + 1);
                             await RandomAccess.WriteAsync(handle, buffer.AsMemory(0, take), pos, cts.Token);
                             pos += take;
+                            Interlocked.Exchange(ref state.Pos[idx], pos);
                             onBytes?.Invoke(Interlocked.Add(ref done, take));
+                            SaveState(force: false);
                         }
                         if (pos > end) return;
                         throw new IOException("连接中途断开");
@@ -473,12 +662,7 @@ public sealed class ModelDownloadService : IModelDownloadService
             }
 
             var tasks = new List<Task>();
-            for (int i = 0; i < segments; i++)
-            {
-                long start = i * per;
-                long end = Math.Min(size, start + per) - 1;
-                if (start <= end) tasks.Add(SegmentAsync(start, end));
-            }
+            for (int i = 0; i < state.Starts.Length; i++) tasks.Add(SegmentAsync(i));
             try
             {
                 Task all = Task.WhenAll(tasks);
@@ -488,12 +672,14 @@ public sealed class ModelDownloadService : IModelDownloadService
                     _ = t.ContinueWith(_ => cts.Cancel(), TaskContinuationOptions.OnlyOnFaulted);
                 }
                 await all;
+                finished = true;
             }
             catch when (tasks.Any(t => t.Exception?.InnerException is RangeNotSupportedException) &&
                         !cancellationToken.IsCancellationRequested)
             {
                 handle.Dispose();
                 File.Delete(destPath);
+                File.Delete(statePath);
                 return false;
             }
             catch when (cts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
@@ -504,13 +690,48 @@ public sealed class ModelDownloadService : IModelDownloadService
                 if (first != null) throw first;
                 throw;
             }
+            finally
+            {
+                if (!finished) SaveState(force: true);
+            }
         }
 
-        if (Interlocked.Read(ref done) != size)
+        if (state.Done != size)
         {
-            throw new InvalidOperationException($"下载不完整：收到 {done} 字节，应为 {size} 字节。");
+            throw new InvalidOperationException($"下载不完整：收到 {state.Done} 字节，应为 {size} 字节。");
         }
+        File.Delete(statePath);
         return true;
+    }
+
+    /// <summary>发请求并等响应头，StallTimeout 内没有响应按断线处理（抛 IOException）。</summary>
+    private static async Task<HttpResponseMessage> SendWithStallAsync(HttpRequestMessage req, CancellationToken cancellationToken)
+    {
+        using var t = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        t.CancelAfter(StallTimeout);
+        try
+        {
+            return await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, t.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new IOException($"服务器 {StallTimeout.TotalSeconds:0} 秒没有响应");
+        }
+    }
+
+    /// <summary>读一块数据，StallTimeout 内没收到数据按断线处理（抛 IOException）。</summary>
+    private static async Task<int> ReadWithStallAsync(Stream src, Memory<byte> buffer, CancellationToken cancellationToken)
+    {
+        using var t = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        t.CancelAfter(StallTimeout);
+        try
+        {
+            return await src.ReadAsync(buffer, t.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new IOException($"连接 {StallTimeout.TotalSeconds:0} 秒没有收到数据");
+        }
     }
 
     private static async Task DownloadSingleAsync(
@@ -520,7 +741,8 @@ public sealed class ModelDownloadService : IModelDownloadService
         Action<long>? onBytes,
         CancellationToken cancellationToken)
     {
-        using HttpResponseMessage response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        using HttpResponseMessage response = await SendWithStallAsync(request, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
             throw new HttpRequestException($"服务器返回 HTTP {(int)response.StatusCode}");
@@ -534,7 +756,7 @@ public sealed class ModelDownloadService : IModelDownloadService
         byte[] buffer = new byte[128 * 1024];
         long written = 0;
         int read;
-        while ((read = await src.ReadAsync(buffer, cancellationToken)) > 0)
+        while ((read = await ReadWithStallAsync(src, buffer, cancellationToken)) > 0)
         {
             await dst.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
             written += read;

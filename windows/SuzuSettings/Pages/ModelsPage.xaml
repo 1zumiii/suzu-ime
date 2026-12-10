@@ -249,9 +249,18 @@
                         <TextBlock Text="{x:Bind ViewModel.PleromaStatusText, Mode=OneWay}" FontSize="12" TextWrapping="Wrap"
                                    Foreground="{x:Bind ui:UiConverters.BadgeForeground(ViewModel.PleromaStatusOk), Mode=OneWay}" />
                     </StackPanel>
-                    <ProgressBar Minimum="0" Maximum="100" Margin="2,4,0,0"
-                                 Value="{x:Bind ViewModel.LibraryDownloadPercent, Mode=OneWay}"
-                                 Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsLibraryDownloading), Mode=OneWay}" />
+                    <Grid ColumnSpacing="8" Margin="2,4,0,0"
+                          Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsLibraryDownloading), Mode=OneWay}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ProgressBar Minimum="0" Maximum="100" VerticalAlignment="Center"
+                                     Value="{x:Bind ViewModel.LibraryDownloadPercent, Mode=OneWay}" />
+                        <Button Grid.Column="1" Content="停止"
+                                ToolTipService.ToolTip="已下载的部分会保留，之后点“继续下载”接着下。"
+                                Command="{x:Bind ViewModel.CancelLibraryDownloadCommand}" />
+                    </Grid>
                     <TextBlock Text="按设定的权重融合两个模型的评分。权重为 0% 的模型不参与计算。" Style="{StaticResource FooterTextStyle}" />
                 </StackPanel>
             </ContentControl>
@@ -297,9 +306,14 @@
                                                 Visibility="{x:Bind ui:UiConverters.ToVisibility(ShowUseButton), Mode=OneWay}"
                                                 Command="{x:Bind ActivateCommand}" />
                                             <Button
-                                                Content="下载"
+                                                Content="{x:Bind DownloadButtonText, Mode=OneWay}"
                                                 Visibility="{x:Bind ui:UiConverters.ToVisibility(ShowDownloadButton), Mode=OneWay}"
                                                 Command="{x:Bind DownloadCommand}" />
+                                            <Button
+                                                Content="停止"
+                                                ToolTipService.ToolTip="已下载的部分会保留，之后点“继续下载”接着下。"
+                                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ShowCancelButton), Mode=OneWay}"
+                                                Command="{x:Bind CancelDownloadCommand}" />
                                             <Button
                                                 Style="{StaticResource SubtleButtonStyle}"
                                                 Padding="8"
@@ -466,9 +480,13 @@
                                                     Visibility="{x:Bind ui:UiConverters.ToVisibility(ShowSelectedBadge), Mode=OneWay}">
                                                 <Button Content="已选中" IsEnabled="False" />
                                             </Border>
-                                            <Button Content="下载"
+                                            <Button Content="{x:Bind DownloadButtonText, Mode=OneWay}"
                                                     Visibility="{x:Bind ui:UiConverters.ToVisibility(ShowDownloadButton), Mode=OneWay}"
                                                     Command="{x:Bind DownloadCommand}" />
+                                            <Button Content="停止"
+                                                    ToolTipService.ToolTip="已下载的部分会保留，之后点“继续下载”接着下。"
+                                                    Visibility="{x:Bind ui:UiConverters.ToVisibility(ShowCancelButton), Mode=OneWay}"
+                                                    Command="{x:Bind CancelDownloadCommand}" />
                                             <!-- 对话框里不能再开对话框，删除用菜单确认 -->
                                             <Button Content="删除"
                                                     Visibility="{x:Bind ui:UiConverters.ToVisibility(ShowDeleteButton), Mode=OneWay}">
@@ -516,7 +534,7 @@
                                         <!-- 还没发布下载地址时按钮禁用；禁用的按钮收不到悬停，说明挂在外层 -->
                                         <Border Background="Transparent" ToolTipService.ToolTip="{x:Bind DownloadTooltip}"
                                                 Visibility="{x:Bind ui:UiConverters.ToVisibility(ShowDownloadButton)}">
-                                            <Button Content="下载" Command="{x:Bind DownloadCommand}" />
+                                            <Button Content="{x:Bind DownloadButtonText}" Command="{x:Bind DownloadCommand}" />
                                         </Border>
                                         <Button Content="删除"
                                                 Visibility="{x:Bind ui:UiConverters.ToVisibility(ShowDeleteButton), Mode=OneWay}">
@@ -538,9 +556,18 @@
                         </DataTemplate>
                     </ItemsRepeater.ItemTemplate>
                 </ItemsRepeater>
-                <ProgressBar Minimum="0" Maximum="100" Margin="0,4,0,0"
-                             Value="{x:Bind ViewModel.LibraryDownloadPercent, Mode=OneWay}"
-                             Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsLibraryDownloading), Mode=OneWay}" />
+                <Grid ColumnSpacing="8" Margin="0,4,0,0"
+                      Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsLibraryDownloading), Mode=OneWay}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ProgressBar Minimum="0" Maximum="100" VerticalAlignment="Center"
+                                 Value="{x:Bind ViewModel.LibraryDownloadPercent, Mode=OneWay}" />
+                    <Button Grid.Column="1" Content="停止"
+                            ToolTipService.ToolTip="已下载的部分会保留，之后点“继续下载”接着下。"
+                            Command="{x:Bind ViewModel.CancelLibraryDownloadCommand}" />
+                </Grid>
                 <TextBlock Text="{x:Bind ViewModel.ManagerMessage, Mode=OneWay}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"
                            IsTextSelectionEnabled="True"
                            Foreground="{x:Bind ui:UiConverters.MessageForeground(ViewModel.ManagerMessageIsError), Mode=OneWay}"

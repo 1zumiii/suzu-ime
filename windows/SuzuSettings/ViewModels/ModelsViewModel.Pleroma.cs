@@ -15,13 +15,20 @@ public sealed partial class LibraryRowViewModel : ObservableObject
         UseCommand = new AsyncRelayCommand(() => owner.UseLibrarySingleAsync(model.Id));
         DeleteCommand = new AsyncRelayCommand(() => owner.RemoveLibraryModelAsync(model), () => ShowDeleteButton);
         DownloadCommand = new AsyncRelayCommand(() => owner.DownloadLibraryModelAsync(model), () => Model.CanDownload);
+        PartialProgress = model.Available ? 0 : owner.LibraryPartialProgress(model);
     }
+
+    /// <summary>上次没下完的进度（0~1）。大于 0 时“下载”显示为“继续下载”。</summary>
+    public double PartialProgress { get; }
+
+    public string DownloadButtonText => PartialProgress > 0 ? "继续下载" : "下载";
 
     public PleromaModel Model { get; }
 
     public string Title => Model.Title;
 
-    public string StateText => Model.Available ? "已下载" : "未下载";
+    public string StateText => Model.Available ? "已下载"
+        : PartialProgress > 0 ? $"已下载 {(int)Math.Floor(PartialProgress * 100)}%，可以继续下载" : "未下载";
 
     /// <summary>名称下面的一行：说明 · 大小 · 状态。</summary>
     public string Detail => string.Join(" · ", new[] { Model.Note, Model.SizeText, StateText }.Where(s => s.Length > 0));
@@ -177,6 +184,15 @@ public sealed partial class ModelsViewModel
     private double _libraryDownloadProgress;
 
     public bool IsLibraryDownloading => LibraryDownloadingId.Length > 0;
+
+    private CancellationTokenSource? _libraryDownloadCts;
+
+    /// <summary>停止正在进行的模型库下载。已下的部分保留，再点“继续下载”接着下。</summary>
+    [RelayCommand]
+    private void CancelLibraryDownload() => _libraryDownloadCts?.Cancel();
+
+    internal double LibraryPartialProgress(PleromaModel m) =>
+        _downloader == null || !m.CanDownload ? 0 : _downloader.PartialProgress(PleromaDownloads.ToCatalogItem(m));
 
     public double LibraryDownloadPercent => LibraryDownloadProgress * 100.0;
 
@@ -666,16 +682,23 @@ public sealed partial class ModelsViewModel
             }
 
             LibraryDownloadingId = m.Id;
-            LibraryDownloadProgress = 0;
+            LibraryDownloadProgress = LibraryPartialProgress(m);
+            using var cts = new CancellationTokenSource();
+            _libraryDownloadCts = cts;
             try
             {
                 using (Busy.Begin())
                 {
                     var progress = new Progress<double>(p => LibraryDownloadProgress = p);
-                    await PleromaDownloads.InstallAsync(_downloader, m, dir, progress, CancellationToken.None);
+                    await PleromaDownloads.InstallAsync(_downloader, m, dir, progress, cts.Token);
                 }
                 ShowManagerMessage($"已下载 {m.Title}。", error: false);
                 Feedback.Show(FeedbackSeverity.Success, $"已下载 {m.Title}", "");
+            }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested)
+            {
+                ShowManagerMessage($"已停止下载 {m.Title}。已下载的部分保留 {ModelDownloadService.PartialKeepDays} 天，点“继续下载”接着下。",
+                    error: false);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or HttpRequestException)
             {
@@ -684,6 +707,7 @@ public sealed partial class ModelsViewModel
             }
             finally
             {
+                _libraryDownloadCts = null;
                 LibraryDownloadingId = "";
             }
             await RefreshPleromaAsync(full: true);

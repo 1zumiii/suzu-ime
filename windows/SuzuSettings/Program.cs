@@ -124,7 +124,7 @@ public static class Program
         }
 
         // 下载模型库里的一个模型（与设置页同一段代码），用于在本机测试服务上验收下载、校验与安装。
-        // 用法：--pleroma-download <控制管道> <模型 id> [--result-file 文件]；下载源见 ModelDownloadService.ModelHosts
+        // 用法：--pleroma-download <控制管道> <模型 id> [--cancel-after 秒] [--result-file 文件]；下载源见 ModelDownloadService.ModelHosts
         if (args.Length >= 3 && args[0] == "--pleroma-download")
         {
             string? resultFile = FindArgValue(args, "--result-file");
@@ -141,11 +141,19 @@ public static class Program
                 }
                 else
                 {
-                    PleromaDownloads.InstallAsync(new ModelDownloadService(), m, lib.Dir, null, CancellationToken.None)
+                    // --cancel-after 秒：模拟用户点“停止”
+                    using var cts = new CancellationTokenSource();
+                    if (double.TryParse(FindArgValue(args, "--cancel-after"), out double sec)) cts.CancelAfter(TimeSpan.FromSeconds(sec));
+                    PleromaDownloads.InstallAsync(new ModelDownloadService(), m, lib.Dir, null, cts.Token)
                         .GetAwaiter().GetResult();
                     outText = "ok";
                     code = 0;
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                outText = "canceled";
+                code = 3;
             }
             catch (Exception ex)
             {
