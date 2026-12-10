@@ -671,7 +671,7 @@ void test_pleroma() {
   "models": [
     {"id": "A", "title": "模型甲", "note": "通才", "file": "a.gguf", "vocab": "a.vocab.txt", "extra": {"x": [1, 2]}},
     {"id": "B", "title": "模型乙", "file": "b.gguf", "vocab": "shared.vocab.txt", "role": "expert"},
-    {"id": "C", "title": "缺文件", "file": "c.gguf", "vocab": "shared.vocab.txt"},
+    {"id": "C", "title": "缺文件", "file": "c.gguf", "vocab": "shared.vocab.txt", "repo": "IzumiThe3rd/C", "revision": "abc", "sha256": "00ff", "size": 1234},
     {"id": "Bad", "file": "../escape.gguf", "vocab": "shared.vocab.txt"}
   ],
   "presets": [{"title": "甲乙", "name": "甲乙增强", "a": "A", "b": "B", "weight_a": 0.55},
@@ -685,6 +685,9 @@ void test_pleroma() {
     CHECK(out.find(R"("title":"模型乙","note":"","role":"expert")") != std::string::npos);
     CHECK(out.find(R"("note":"通才","role":"generalist")") != std::string::npos);
     CHECK(out.find(R"("available":false)") != std::string::npos);
+    // 下载来源照 models.json 的字段透传；没写的留空
+    CHECK(out.find(R"("repo":"IzumiThe3rd/C","revision":"abc","sha256":"00ff","size":1234,"available":false)") != std::string::npos);
+    CHECK(out.find(R"("repo":"","revision":"","sha256":"","size":0,"available":true)") != std::string::npos);
     CHECK(out.find(R"("id":"Bad")") == std::string::npos);   // 带路径的文件名不收
     CHECK(out.find(R"("weight_a":0.55)") != std::string::npos);
     CHECK(out.find("error") == std::string::npos);
@@ -696,8 +699,8 @@ void test_pleroma() {
     CHECK(y.find("patch:\n") != std::string::npos);
     CHECK(y.find(R"("pleroma/enabled": true)") != std::string::npos);
     CHECK(y.find(R"("pleroma/weight_a": 0.5500)") != std::string::npos);
-    CHECK(y.find("\"pleroma/model_a\": \"" + (ud / "pleroma" / "a.gguf").u8string() + "\"") != std::string::npos);
-    CHECK(y.find("\"pleroma/vocab_b\": \"" + (ud / "pleroma" / "shared.vocab.txt").u8string() + "\"") != std::string::npos);
+    CHECK(y.find("\"pleroma/model_a\": \"" + (ud / "pleroma" / "a.gguf").generic_u8string() + "\"") != std::string::npos);
+    CHECK(y.find("\"pleroma/vocab_b\": \"" + (ud / "pleroma" / "shared.vocab.txt").generic_u8string() + "\"") != std::string::npos);
     CHECK_EQ(pleroma::read_json(ud.u8string(), &out), SUZU_OK);
     CHECK(out.find(R"("enabled":true,"id_a":"A","id_b":"B","weight_a":0.55)") != std::string::npos);
     CHECK(out.find(R"("preset":"甲乙增强")") != std::string::npos);   // 与预设一致：给出语义名
@@ -734,7 +737,7 @@ void test_pleroma() {
     {
         const std::string ys = slurp(ud / "suzu_pleroma.yaml");
         CHECK(ys.find(R"("pleroma/mode": single)") != std::string::npos);
-        CHECK(ys.find("\"pleroma/model_s\": \"" + (ud / "pleroma" / "b.gguf").u8string() + "\"") != std::string::npos);
+        CHECK(ys.find("\"pleroma/model_s\": \"" + (ud / "pleroma" / "b.gguf").generic_u8string() + "\"") != std::string::npos);
         CHECK(ys.find(R"("pleroma/id_a": "A")") != std::string::npos);
     }
     CHECK_EQ(pleroma::read_json(ud.u8string(), &out), SUZU_OK);
@@ -754,6 +757,22 @@ void test_pleroma() {
     CHECK_EQ(pleroma::write_json(ud.u8string(), R"({"enabled": false})", &errors), SUZU_OK);
     CHECK_EQ(pleroma::read_json(ud.u8string(), &out), SUZU_OK);
     CHECK(out.find(R"("enabled":false)") != std::string::npos);
+
+    // 删除模型库里的模型：启用中的组合成员不删，关掉后删得掉；共用的词表留着，独占的一起删
+    CHECK_EQ(pleroma::write_json(ud.u8string(), R"({"enabled": true, "mode": "fused", "id_a": "A", "id_b": "B"})", &errors),
+             SUZU_OK);
+    CHECK_EQ(pleroma::remove_json(ud.u8string(), "B", &errors), SUZU_E_VALIDATION);
+    CHECK(errors.find("正在使用") != std::string::npos);
+    CHECK(fs::exists(ud / "pleroma" / "b.gguf"));
+    CHECK_EQ(pleroma::write_json(ud.u8string(), R"({"enabled": false})", &errors), SUZU_OK);
+    CHECK_EQ(pleroma::remove_json(ud.u8string(), "B", &errors), SUZU_OK);
+    CHECK(!fs::exists(ud / "pleroma" / "b.gguf"));
+    CHECK(fs::exists(ud / "pleroma" / "shared.vocab.txt"));   // C 也用这份词表
+    CHECK_EQ(pleroma::remove_json(ud.u8string(), "A", &errors), SUZU_OK);
+    CHECK(!fs::exists(ud / "pleroma" / "a.gguf"));
+    CHECK(!fs::exists(ud / "pleroma" / "a.vocab.txt"));
+    CHECK(fs::exists(ud / "pleroma" / "library.json"));
+    CHECK_EQ(pleroma::remove_json(ud.u8string(), "nope", &errors), SUZU_E_NOT_FOUND);
 }
 
 void test_settings_hook() {
@@ -1383,6 +1402,26 @@ int run_all_tests(const fs::path & root) {
                  SUZU_OK);
         CHECK(list_json.find("\"installed\":true") != std::string::npos);
         CHECK(list_json.find("\"active\":true") != std::string::npos);
+
+        // 删除：正在使用的不删；换掉激活模型后删得掉，再删一次也成功；名录里没有的报找不到
+        err_json.clear();
+        CHECK_EQ(suzu::input::models::remove(
+                     catalog.u8string(), "TEST1", models_dir.u8string(), user_dir.u8string(), &err_json),
+                 SUZU_E_VALIDATION);
+        CHECK(err_json.find("model_in_use") != std::string::npos);
+        CHECK(fs::is_regular_file(models_dir / "test1.gguf"));
+        { std::ofstream(user_dir / "suzu_active_model.json", std::ios::binary) << "{\"active_id\":\"OTHER\"}\n"; }
+        CHECK_EQ(suzu::input::models::remove(
+                     catalog.u8string(), "TEST1", models_dir.u8string(), user_dir.u8string(), &err_json),
+                 SUZU_OK);
+        CHECK(!fs::exists(models_dir / "test1.gguf"));
+        CHECK(!fs::exists(models_dir / "TEST1.vocab.txt"));
+        CHECK_EQ(suzu::input::models::remove(
+                     catalog.u8string(), "TEST1", models_dir.u8string(), user_dir.u8string(), &err_json),
+                 SUZU_OK);
+        CHECK_EQ(suzu::input::models::remove(
+                     catalog.u8string(), "NOPE", models_dir.u8string(), user_dir.u8string(), &err_json),
+                 SUZU_E_NOT_FOUND);
     }
 
     // 小狼毫迁移预览：只迁移 *.userdb.txt 快照（多机按 weasel_import_<id>/ 隔离），跳过 *.custom.yaml 和活的 *.userdb

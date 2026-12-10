@@ -31,4 +31,12 @@ SuzuStatus activate(const std::string & catalog_path,
                     const std::string & user_data_dir,
                     std::string * out_error_json);
 
+// 删除一个已下载模型的文件与词表。正在使用的模型返回 SUZU_E_VALIDATION（code "model_in_use"），
+// 名录里没有返回 SUZU_E_NOT_FOUND，文件删不掉返回 SUZU_E_IO。没装过的模型直接返回成功
+SuzuStatus remove(const std::string & catalog_path,
+                  const std::string & model_id,
+                  const std::string & models_dir,
+                  const std::string & user_data_dir,
+                  std::string * out_error_json);
+
 }  // namespace suzu::input::models

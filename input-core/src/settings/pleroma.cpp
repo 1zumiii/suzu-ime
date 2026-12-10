@@ -27,6 +27,10 @@ const char * const kLibraryFile = "library.json";
 struct Model {
     std::string id, title, note, file, vocab;
     std::string role = "generalist";   // generalist：可以单独使用；expert：领域专家，只在组合里用
+    // 下载来源，写法同仓库里的 models.json（repo、revision、sha256、size）。没发布的模型留空，设置页显示“下载地址尚未发布”。
+    // 远端的词表文件名为 file + ".vocab.txt"，下载后按 vocab 的名字放进库目录
+    std::string repo, revision, sha256;
+    double size = 0;
 };
 struct Preset {
     std::string title, a, b;
@@ -67,7 +71,8 @@ bool write_atomic(const fs::path & p, const std::string & text) {
 }
 
 // ---- library.json：只为这份清单写的极简读取。结构固定为
-//   {"models": [{"id": "...", "title": "...", "file": "...", "vocab": "...", "note": "..."}, ...],
+//   {"models": [{"id": "...", "title": "...", "file": "...", "vocab": "...", "note": "...", "role": "...",
+//                "repo": "...", "revision": "...", "sha256": "...", "size": 123}, ...],
 //    "presets": [{"title": "...", "name": "技术增强", "a": "id", "b": "id", "weight_a": 0.55}, ...]}
 // 值只有字符串与数字，按不可信数据处理：格式不对的条目跳过
 struct Cursor {
@@ -161,6 +166,10 @@ bool parse_library(const std::string & text, std::vector<Model> * models, std::v
                     if (f == "file") return c.str(&m.file);
                     if (f == "vocab") return c.str(&m.vocab);
                     if (f == "role") return c.str(&m.role);
+                    if (f == "repo") return c.str(&m.repo);
+                    if (f == "revision") return c.str(&m.revision);
+                    if (f == "sha256") return c.str(&m.sha256);
+                    if (f == "size") return c.num(&m.size);
                     return c.skip();
                 });
                 if (ok && !m.id.empty() && !m.file.empty() && !m.vocab.empty()) models->push_back(m);
@@ -212,7 +221,8 @@ bool load_library(const std::string & ud, std::vector<Model> * models, std::vect
 }
 
 std::string path_of(const std::string & ud, const std::string & name) {
-    return (lib_dir(ud) / fs::u8path(name)).u8string();
+    // 用正斜杠：Windows 也认，且写进 YAML 双引号字符串时不会被当成转义（yaml_safe 不收反斜杠）
+    return (lib_dir(ud) / fs::u8path(name)).generic_u8string();
 }
 
 bool is_file(const std::string & p) {
@@ -272,6 +282,8 @@ SuzuStatus library_json(const std::string & ud, std::string * out) {
           << ",\"note\":" << json::quote(m.note) << ",\"role\":" << json::quote(m.role == "expert" ? "expert" : "generalist")
           << ",\"file\":" << json::quote(m.file) << ",\"vocab\":" << json::quote(m.vocab)
           << ",\"model_path\":" << json::quote(mp) << ",\"vocab_path\":" << json::quote(vp)
+          << ",\"repo\":" << json::quote(m.repo) << ",\"revision\":" << json::quote(m.revision)
+          << ",\"sha256\":" << json::quote(m.sha256) << ",\"size\":" << json::number(m.size > 0 ? m.size : 0)
           << ",\"available\":" << (is_file(mp) && is_file(vp) ? "true" : "false") << "}";
     }
     o << "],\"presets\":[";
@@ -423,6 +435,43 @@ SuzuStatus write_json(const std::string & ud, const std::string & changes_json, 
         y << "  " << yq(kv.first) << ": " << (quoted ? yq(kv.second) : kv.second) << "\n";
     }
     if (!write_atomic(fs::u8path(ud) / kSelectionFile, y.str())) return SUZU_E_IO;
+    return SUZU_OK;
+}
+
+SuzuStatus remove_json(const std::string & ud, const std::string & id, std::string * out_errors) {
+    auto fail = [&](SuzuStatus st, const std::string & why) {
+        if (out_errors) *out_errors = "{\"_\":" + json::quote(why) + "}";
+        return st;
+    };
+    std::vector<Model> models;
+    std::vector<Preset> presets;
+    std::string lerr;
+    load_library(ud, &models, &presets, &lerr);
+    const Model * m = nullptr;
+    for (const auto & x : models) if (x.id == id) m = &x;
+    if (!m) return fail(SUZU_E_NOT_FOUND, "模型库里没有这个模型");
+
+    auto sel = read_selection(ud);
+    auto get = [&](const char * k) {
+        auto it = sel.find(k);
+        return it == sel.end() ? std::string() : it->second;
+    };
+    const std::string on = get("pleroma/enabled");
+    if (on == "true" || on == "1") {
+        const bool single = get("pleroma/mode") == "single";
+        const bool used = single ? get("pleroma/id_s") == id : (get("pleroma/id_a") == id || get("pleroma/id_b") == id);
+        if (used) return fail(SUZU_E_VALIDATION, "正在使用这个模型。请先切换到其他模型，再删除。");
+    }
+
+    std::error_code ec;
+    const fs::path mp = fs::u8path(path_of(ud, m->file));
+    if (fs::exists(mp, ec) && !fs::remove(mp, ec)) return fail(SUZU_E_IO, "模型文件正被占用，稍后再试。");
+    bool shared = false;
+    for (const auto & x : models) if (x.id != m->id && x.vocab == m->vocab) shared = true;
+    if (!shared) {
+        const fs::path vp = fs::u8path(path_of(ud, m->vocab));
+        if (fs::exists(vp, ec) && !fs::remove(vp, ec)) return fail(SUZU_E_IO, "词表文件正被占用，稍后再试。");
+    }
     return SUZU_OK;
 }
 

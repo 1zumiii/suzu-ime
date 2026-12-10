@@ -546,6 +546,20 @@ extern "C" SuzuStatus suzu_pleroma_write_json(const char * user_data_dir, const 
     }
 }
 
+extern "C" SuzuStatus suzu_pleroma_remove_json(const char * user_data_dir, const char * model_id,
+                                               char ** out_errors_json) {
+    if (out_errors_json) *out_errors_json = nullptr;
+    if (!user_data_dir || !model_id) return SUZU_E_INVALID_ARGUMENT;
+    try {
+        std::string errors;
+        SuzuStatus st = suzu::input::pleroma::remove_json(user_data_dir, model_id, &errors);
+        if (st != SUZU_OK && out_errors_json && !errors.empty()) *out_errors_json = suzu::input::json::dup(errors);
+        return st;
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
+}
+
 extern "C" SuzuStatus suzu_core_reload_settings(SuzuCore * core) {
     if (!core) return SUZU_E_INVALID_ARGUMENT;
     if (core->breaker)
@@ -685,6 +699,27 @@ extern "C" SuzuStatus suzu_models_activate(const char * catalog_path,
         std::string err;
         SuzuStatus st = suzu::input::models::activate(
             catalog_path, model_id, models_dir, user_data_dir, &err);
+        if (st != SUZU_OK && out_error_json && !err.empty()) {
+            *out_error_json = suzu::input::json::dup(err);
+        }
+        return st;
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
+}
+
+extern "C" SuzuStatus suzu_models_remove(const char * catalog_path,
+                                         const char * model_id,
+                                         const char * models_dir,
+                                         const char * user_data_dir,
+                                         char ** out_error_json) {
+    if (out_error_json) *out_error_json = nullptr;
+    if (!catalog_path || !model_id || !models_dir || !user_data_dir) {
+        return SUZU_E_INVALID_ARGUMENT;
+    }
+    try {
+        std::string err;
+        SuzuStatus st = suzu::input::models::remove(catalog_path, model_id, models_dir, user_data_dir, &err);
         if (st != SUZU_OK && out_error_json && !err.empty()) {
             *out_error_json = suzu::input::json::dup(err);
         }

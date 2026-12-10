@@ -378,6 +378,11 @@ SUZU_CORE_API SuzuStatus suzu_pleroma_read_json(const char *user_data_dir, char 
  * 校验失败返回 SUZU_E_VALIDATION，out_errors_json 为 {"键": "原因"}，不写文件。out_errors_json 可为 NULL。 */
 SUZU_CORE_API SuzuStatus suzu_pleroma_write_json(const char *user_data_dir, const char *changes_json,
                                                  char **out_errors_json);
+/* 删除模型库里一个模型的文件（清单不动，之后显示为未下载）；词表只在没有别的模型共用时才删。
+ * 正在使用返回 SUZU_E_VALIDATION，没有这个模型返回 SUZU_E_NOT_FOUND，删不掉返回 SUZU_E_IO；
+ * 失败时 out_errors_json 为 {"_": 原因}（可为 NULL）。 */
+SUZU_CORE_API SuzuStatus suzu_pleroma_remove_json(const char *user_data_dir, const char *model_id,
+                                                  char **out_errors_json);
 
 /* ------------------------------------------------------------------ 用户导入词库（不需要核心实例） */
 
@@ -433,6 +438,13 @@ SUZU_CORE_API SuzuStatus suzu_models_activate(const char *catalog_path,
                                               const char *models_dir,
                                               const char *user_data_dir,
                                               char **out_error_json);
+
+/* 删除一个已下载模型的文件与词表。正在使用的模型返回 SUZU_E_VALIDATION，out_error_json 说明原因（可为 NULL）。 */
+SUZU_CORE_API SuzuStatus suzu_models_remove(const char *catalog_path,
+                                            const char *model_id,
+                                            const char *models_dir,
+                                            const char *user_data_dir,
+                                            char **out_error_json);
 
 /* 扫描小狼毫/鼠须管源目录生成只读导入预览 JSON，绝不修改源目录。 */
 SUZU_CORE_API SuzuStatus suzu_migration_preview_json(const char *source_dir,

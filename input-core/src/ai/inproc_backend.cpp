@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <numeric>
 
@@ -266,15 +268,25 @@ void inproc_set_log_dir(const std::string & dir) {
     // 组合推理的加载状态写进用户目录，设置程序据此显示“已加载 / 加载失败”（设置程序在另一个进程里）
     if (dir.empty()) return;
     const std::string path = dir + "/suzu_pleroma_status.json";
+    // 路径按 UTF-8 转成 fs::path（Windows 的窄字符 fopen 打不开非 ASCII 路径）；
+    // fs::rename 在 Windows 上也能覆盖已有文件，std::rename 不能
     engine().set_load_observer([path](const std::string & status) {
-        const std::string tmp = path + ".tmp";
-        if (FILE * f = std::fopen(tmp.c_str(), "wb")) {
-            std::fwrite(status.data(), 1, status.size(), f);
-            std::fputc('\n', f);
-            const bool ok = std::fclose(f) == 0;
-            if (ok) std::rename(tmp.c_str(), path.c_str());
-            else std::remove(tmp.c_str());
+        namespace fs = std::filesystem;
+        const fs::path dst = fs::u8path(path);
+        fs::path tmp = dst;
+        tmp += ".tmp";
+        bool ok = false;
+        {
+            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+            if (out) {
+                out << status << '\n';
+                out.flush();
+                ok = static_cast<bool>(out);
+            }
         }
+        std::error_code ec;
+        if (ok) fs::rename(tmp, dst, ec);
+        if (!ok || ec) fs::remove(tmp, ec);
     });
 }
 

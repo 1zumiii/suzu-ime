@@ -554,4 +554,46 @@ SuzuStatus activate(const std::string & catalog_path,
     return SUZU_OK;
 }
 
+SuzuStatus remove(const std::string & catalog_path,
+                  const std::string & model_id,
+                  const std::string & models_dir,
+                  const std::string & user_data_dir,
+                  std::string * out_error_json) {
+    if (catalog_path.empty() || model_id.empty() || models_dir.empty() || user_data_dir.empty()) {
+        set_error_json(out_error_json, "invalid_argument", "缺少必要的模型删除参数");
+        return SUZU_E_INVALID_ARGUMENT;
+    }
+
+    std::vector<CatalogEntry> entries;
+    if (!parse_catalog(catalog_path, &entries)) {
+        set_error_json(out_error_json, "catalog_read_failed", "无法读取模型名录 models.json");
+        return SUZU_E_IO;
+    }
+    const CatalogEntry * entry = nullptr;
+    for (const auto & e : entries) {
+        if (e.id == model_id) {
+            entry = &e;
+            break;
+        }
+    }
+    if (!entry) {
+        set_error_json(out_error_json, "model_not_found", "模型名录中不存在指定的模型 ID");
+        return SUZU_E_NOT_FOUND;
+    }
+    if (read_active_model_id(user_data_dir) == entry->id) {
+        set_error_json(out_error_json, "model_in_use", "请先停用或切换当前模型，再删除文件。");
+        return SUZU_E_VALIDATION;
+    }
+
+    const fs::path mdir = path_from_utf8(models_dir);
+    std::error_code ec;
+    for (const fs::path & p : {mdir / fs::u8path(entry->file), vocab_target_path(mdir, *entry)}) {
+        if (fs::exists(p, ec) && !fs::remove(p, ec)) {
+            set_error_json(out_error_json, "remove_failed", "模型文件正被占用，稍后再试。");
+            return SUZU_E_IO;
+        }
+    }
+    return SUZU_OK;
+}
+
 }  // namespace suzu::input::models
