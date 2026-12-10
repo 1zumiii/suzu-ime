@@ -153,7 +153,7 @@ public class DictsViewModelTests
     public async Task Preview_errors_are_translated_and_commit_reports_inside_dialog()
     {
         DictsViewModel vm = Create();
-        vm.PickFile = () => Task.FromResult<string?>("C:\\dicts\\bad.scel");
+        vm.PickFile = () => Task.FromResult<string?>(Path.Combine("dicts", "bad.scel"));
         _service.PreviewReply = new DictReply(false, "{\"error\":\"scel_bad_header\"}", "scel_bad_header", 5);
         Assert.False(await vm.PickAndPreviewAsync());
         Assert.Equal("搜狗词库文件已损坏或格式不对", vm.Error);

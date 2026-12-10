@@ -66,14 +66,24 @@ public sealed class ModelDownloadService : IModelDownloadService
     internal const int PartialKeepDays = 3;
 
     private const string PartialStateSuffix = ".partial";
+    private readonly string? _stagingDir;
+    private readonly string[]? _modelHosts;
+
+    private string StagingDir => _stagingDir ?? ResolveStagingDir();
 
     public ModelDownloadService()
     {
         // 打开设置时清一次过期的暂存（没下完又不再下载的模型不会一直占着空间）
         _ = Task.Run(() =>
         {
-            try { CleanupStaleRuns(ResolveStagingDir()); } catch { }
+            try { CleanupStaleRuns(StagingDir); } catch { }
         });
+    }
+
+    internal ModelDownloadService(string stagingDir, string[] modelHosts)
+    {
+        _stagingDir = stagingDir;
+        _modelHosts = modelHosts;
     }
 
     /// <summary>
@@ -91,9 +101,11 @@ public sealed class ModelDownloadService : IModelDownloadService
         if (!IsSafeFileName(item.Id) || !IsSafeFileName(item.File) || item.SizeBytes <= 0) return 0;
         try
         {
-            string state = Path.Combine(ResumeDir(ResolveStagingDir(), item), item.File) + PartialStateSuffix;
-            if (!SegmentState.TryLoad(state, item.SizeBytes, out SegmentState? st)) return 0;
-            return Math.Clamp((double)st!.Done / item.SizeBytes, 0, 0.99);
+            string weights = Path.Combine(ResumeDir(StagingDir, item), item.File);
+            long weightsDone = ReadTransferState(weights, item.SizeBytes)?.Done ?? 0;
+            long vocabDone = ReadTransferState(weights + ".vocab.txt", item.VocabSizeBytes)?.Done ?? 0;
+            long total = item.SizeBytes + item.VocabSizeBytes;
+            return Math.Clamp((double)(weightsDone + vocabDone) / total, 0, 0.99);
         }
         catch
         {
@@ -105,12 +117,12 @@ public sealed class ModelDownloadService : IModelDownloadService
     public void DiscardPartial(ModelCatalogItem item)
     {
         if (!IsSafeFileName(item.Id)) return;
-        try { TryDeleteDirectory(ResumeDir(ResolveStagingDir(), item)); } catch { }
+        try { TryDeleteDirectory(ResumeDir(StagingDir, item)); } catch { }
     }
 
     /// <summary>
     /// 分段下载的进度：每段的起止和已写到的位置，存在下载文件旁边（文件名 + ".partial"）。
-    /// 只在没下完时存在；下完即删，所以下完但校验失败的文件不会被当成进度接着用。
+    /// 某个文件全部下载后仍保留进度，直到整套资产安装完成或校验失败并清理暂存目录。
     /// </summary>
     internal sealed class SegmentState
     {
@@ -193,6 +205,18 @@ public sealed class ModelDownloadService : IModelDownloadService
         }
     }
 
+    private static SegmentState? ReadTransferState(string path, long size)
+    {
+        if (size <= 0 || !File.Exists(path)) return null;
+        long length = new FileInfo(path).Length;
+        if (length > size || !SegmentState.TryLoad(path + PartialStateSuffix, size, out var state)) return null;
+        for (int i = 0; i < state!.Pos.Length; i++)
+        {
+            if (state.Pos[i] > state.Starts[i] && state.Pos[i] > length) return null;
+        }
+        return state;
+    }
+
     private static string ResolveStagingDir()
     {
         string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -209,8 +233,7 @@ public sealed class ModelDownloadService : IModelDownloadService
     {
         if (string.IsNullOrWhiteSpace(name) || name.Length > 200) return false;
         if (name == "." || name == ".." || name.Contains("..", StringComparison.Ordinal)) return false;
-        if (name.IndexOfAny(new[] { '/', '\\', ':' }) >= 0) return false;
-        if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return false;
+        if (name.Any(c => c < ' ' || "/\\:\"<>|?*".Contains(c))) return false;
         return name.Trim() == name;
     }
 
@@ -269,7 +292,7 @@ public sealed class ModelDownloadService : IModelDownloadService
             throw new InvalidOperationException("模型名录里的模型名或文件名不合法，已拒绝下载。");
         }
 
-        string stagingDir = ResolveStagingDir();
+        string stagingDir = StagingDir;
         CleanupStaleRuns(stagingDir);
         string runDir = ResumeDir(stagingDir, item);
         Directory.CreateDirectory(runDir);
@@ -278,10 +301,11 @@ public sealed class ModelDownloadService : IModelDownloadService
         string vocabPath = Path.Combine(runDir, item.File + ".vocab.txt");
 
         long totalExpected = Math.Max(1, item.SizeBytes + item.VocabSizeBytes);
-        string[] hosts = await OrderHostsBySpeedAsync(
-            ModelHosts(),
-            $"/{item.Repo}/resolve/{item.Revision}/{item.File}",
-            cancellationToken);
+        string[] hosts = _modelHosts ?? ModelHosts();
+        if (ReadTransferState(modelPath, item.SizeBytes)?.Done != item.SizeBytes)
+        {
+            hosts = await OrderHostsBySpeedAsync(hosts, $"/{item.Repo}/resolve/{item.Revision}/{item.File}", cancellationToken);
+        }
 
         Exception? lastError = null;
         foreach (string host in hosts)
@@ -304,7 +328,8 @@ public sealed class ModelDownloadService : IModelDownloadService
                     vocabPath,
                     item.VocabSizeBytes,
                     bytes => progress?.Report(Math.Clamp((double)(item.SizeBytes + bytes) / totalExpected, 0, 1.0)),
-                    cancellationToken);
+                    cancellationToken,
+                    resumable: true);
 
                 progress?.Report(1.0);
                 return (modelPath, vocabPath);
@@ -518,6 +543,8 @@ public sealed class ModelDownloadService : IModelDownloadService
     private static async Task<string[]> OrderHostsBySpeedAsync(
         string[] hosts, string pathOnHost, CancellationToken cancellationToken)
     {
+        if (hosts.Length == 1) return hosts;
+
         async Task<double> ProbeAsync(string host)
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -564,12 +591,35 @@ public sealed class ModelDownloadService : IModelDownloadService
         CancellationToken cancellationToken,
         bool resumable = false)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (resumable && ReadTransferState(destPath, expectedSize)?.Done == expectedSize)
+        {
+            onBytes?.Invoke(expectedSize);
+            return;
+        }
         if (expectedSize >= MinSegmentBytes * 2 &&
             await TryDownloadSegmentedAsync(url, destPath, expectedSize, onBytes, cancellationToken, resumable))
         {
             return;
         }
+        if (resumable) File.Delete(destPath + PartialStateSuffix);
         await DownloadSingleAsync(url, destPath, expectedSize, onBytes, cancellationToken);
+        if (resumable && expectedSize > 0)
+        {
+            long actual = new FileInfo(destPath).Length;
+            if (actual != expectedSize)
+                throw new InvalidOperationException($"下载不完整：收到 {actual} 字节，应为 {expectedSize} 字节。");
+            SegmentState complete = SegmentState.Fresh(expectedSize, 1);
+            complete.Pos[0] = expectedSize;
+            SaveTransferState(complete, destPath + PartialStateSuffix);
+        }
+    }
+
+    private static void SaveTransferState(SegmentState state, string path)
+    {
+        try { state.Save(path); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     /// <summary>服务器不按 Range 返回 206 时抛出，改走单连接。</summary>
@@ -591,10 +641,9 @@ public sealed class ModelDownloadService : IModelDownloadService
         bool resumable)
     {
         string statePath = destPath + PartialStateSuffix;
-        SegmentState? loaded = null;
-        bool resume = resumable && File.Exists(destPath) && new FileInfo(destPath).Length <= size &&
-                      SegmentState.TryLoad(statePath, size, out loaded);
-        SegmentState state = resume ? loaded! : SegmentState.Fresh(size, (int)Math.Clamp(size / MinSegmentBytes, 1, MaxSegments));
+        SegmentState? loaded = resumable ? ReadTransferState(destPath, size) : null;
+        bool resume = loaded != null;
+        SegmentState state = loaded ?? SegmentState.Fresh(size, (int)Math.Clamp(size / MinSegmentBytes, 1, MaxSegments));
         if (!resume) File.Delete(statePath);
         long done = state.Done;
         if (done > 0) onBytes?.Invoke(done);
@@ -608,7 +657,7 @@ public sealed class ModelDownloadService : IModelDownloadService
             {
                 if (!force && saveClock.ElapsedMilliseconds < 1000) return;
                 saveClock.Restart();
-                try { state.Save(statePath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                SaveTransferState(state, statePath);
             }
         }
 
@@ -700,7 +749,8 @@ public sealed class ModelDownloadService : IModelDownloadService
         {
             throw new InvalidOperationException($"下载不完整：收到 {state.Done} 字节，应为 {size} 字节。");
         }
-        File.Delete(statePath);
+        if (resumable) SaveState(force: true);
+        else File.Delete(statePath);
         return true;
     }
 
