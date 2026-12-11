@@ -89,6 +89,8 @@ const Field kFields[] = {
      "高亮的候选在这个拼音下不再出现，其他拼音照常。", true, "Control+x"},
     {"快捷键", "key_binder/turn_down_cand", Type::Key, 0, 0, 0, 0, "降频",
      "高亮的候选在这个拼音下排到第 4 位以后。", true, "Control+j"},
+    {"快捷键", "key_binder/pin_cand", Type::Key, 0, 0, 0, 0, "置顶",
+     "高亮的候选在这个拼音下固定为首选，AI 排序不再改动；再按一次取消。", true, "Control+t"},
     {"快捷键", "key_binder/select_first_character", Type::Key, 0, 0, 0, 0, "以词定字（首字）",
      "上屏高亮候选的第一个字。", true, "bracketleft"},
     {"快捷键", "key_binder/select_last_character", Type::Key, 0, 0, 0, 0, "以词定字（末字）",

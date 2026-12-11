@@ -1,5 +1,6 @@
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -159,4 +160,73 @@ TCASE("cold_word_drop 处理器按键写盘与刷新联动") {
     // Release 事件应忽略
     suzu::pipeline::KeyEvent rel_d{'d', suzu::addons::kControlMask | suzu::addons::kReleaseMask};
     CHECK(p->process(rel_d, in.view(), h) == suzu::pipeline::KeyResult::Noop);
+}
+
+TCASE("cold_word_drop 置顶快捷键") {
+    t::FakeToolHost h;
+    h.s.ud = mk_user_dir("pin");
+    auto p = suzu::addons::make_processor("cold_word_drop.processor");
+    auto f = suzu::addons::make_filter("cold_word_drop.filter");
+    p->configure(h);
+    f->configure(h);
+    t::Input in("xiao yi");
+    auto src = [] {
+        t::Item d = t::item("😀", "phrase", "xiao yi", t::Origin::Derived);
+        d.genuine = "小翼";
+        return std::vector<t::Item>{t::item("校医", "phrase", "xiao yi"), t::item("小姨", "phrase", "xiao yi"),
+                                    t::item("效益", "phrase", "xiao yi"), d, t::item("小翼", "phrase", "xiao yi"),
+                                    t::item("小义", "phrase", "xiao yi")};
+    };
+    const suzu::pipeline::KeyEvent ctrl_t{'t', suzu::addons::kControlMask};
+
+    // 置顶“小翼”：提到最前并打标记，派生候选不跟着提
+    t::Item hl = t::item("小翼", "phrase", "xiao yi");
+    h.hl = &hl;
+    CHECK(p->process(ctrl_t, in.view(), h) == suzu::pipeline::KeyResult::Accepted);
+    CHECK_EQ(h.refreshed, 1);
+    auto out = t::run_filter(*f, in, src(), 10);
+    CHECK_EQ(t::join(t::texts(out)), std::string("小翼,校医,小姨,效益,😀,小义"));
+    CHECK(!out.empty() && out[0].cand.pinned);
+    CHECK(out.size() == 6 && !out[1].cand.pinned && !out[4].cand.pinned);
+
+    // 再置顶“效益”（之前被降频）：最新的排最前，降频记录清掉
+    write_raw(h.s.ud + "/suzu/cold_word_drop.tsv",
+              "reduce\t效益\txiaoyi\npin\t小翼\txiaoyi\n");
+    p->configure(h);
+    f->configure(h);
+    t::Item hl2 = t::item("效益", "phrase", "xiao yi");
+    h.hl = &hl2;
+    CHECK(p->process(ctrl_t, in.view(), h) == suzu::pipeline::KeyResult::Accepted);
+    out = t::run_filter(*f, in, src(), 10);
+    CHECK_EQ(t::join(t::texts(out)), std::string("效益,小翼,校医,小姨,😀,小义"));
+    CHECK(out.size() == 6 && out[0].cand.pinned && out[1].cand.pinned && !out[2].cand.pinned);
+    std::string tsv;
+    {
+        std::ifstream ifs(std::filesystem::u8path(h.s.ud + "/suzu/cold_word_drop.tsv"), std::ios::binary);
+        tsv.assign(std::istreambuf_iterator<char>(ifs), {});
+    }
+    CHECK_EQ(tsv, std::string("pin\t效益\txiaoyi\npin\t小翼\txiaoyi\n"));
+
+    // 别的输入码不受影响
+    t::Input in2("xiao");
+    out = t::run_filter(*f, in2, {t::item("小", "phrase", "xiao"), t::item("小翼", "phrase", "xiao yi")}, 10);
+    CHECK_EQ(t::join(t::texts(out)), std::string("小,小翼"));
+
+    // 对已置顶的再按一次：取消
+    CHECK(p->process(ctrl_t, in.view(), h) == suzu::pipeline::KeyResult::Accepted);
+    h.hl = &hl;
+    CHECK(p->process(ctrl_t, in.view(), h) == suzu::pipeline::KeyResult::Accepted);
+    out = t::run_filter(*f, in, src(), 10);
+    CHECK_EQ(t::join(t::texts(out)), std::string("校医,小姨,效益,😀,小翼,小义"));
+    CHECK(out.size() == 6 && !out[0].cand.pinned);
+
+    // 置顶词在缓冲上限之后才出现：不丢候选，按原顺序输出
+    write_raw(h.s.ud + "/suzu/cold_word_drop.tsv", "pin\t远词\txiaoyi\n");
+    f->configure(h);
+    std::vector<t::Item> many;
+    for (int i = 0; i < 40; i++) many.push_back(t::item("词" + std::to_string(i), "phrase", "xiao yi"));
+    many.push_back(t::item("远词", "phrase", "xiao yi"));
+    out = t::run_filter(*f, in, std::move(many), 100);
+    CHECK_EQ(out.size(), 41u);
+    CHECK(out.size() == 41 && out[0].cand.text == "词0" && out[40].cand.text == "远词");
 }

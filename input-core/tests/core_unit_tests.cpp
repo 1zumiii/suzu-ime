@@ -552,7 +552,7 @@ void test_settings_describe_and_read() {
     CHECK(d.front() == '[' && d.back() == ']');
     size_t n = 0;
     for (size_t p = d.find("\"key\":"); p != std::string::npos; p = d.find("\"key\":", p + 1)) n++;
-    CHECK_EQ(n, (size_t)22);
+    CHECK_EQ(n, (size_t)23);
     CHECK(d.find(R"("key":"llm_rerank/unified/stick")") != std::string::npos);
     // 个人习惯的两项接到统一排序实际读取的键上，短词门控单列一项
     CHECK(d.find(R"("key":"llm_rerank/unified/pg")") != std::string::npos);

@@ -29,6 +29,8 @@ struct ColdWordStore {
     std::set<std::string, std::less<>> drop_words;
     std::map<std::string, std::set<std::string, std::less<>>, std::less<>> hide_words;
     std::map<std::string, std::set<std::string, std::less<>>, std::less<>> reduce_words;
+    // 置顶：输入码 → 置顶词（最新置顶的在前）
+    std::map<std::string, std::vector<std::string>, std::less<>> pin_words;
 
     bool is_drop(std::string_view word) const {
         return drop_words.find(word) != drop_words.end();
@@ -196,6 +198,15 @@ void save_store_tsv(const ColdWordStore & st) {
             out.push_back('\n');
         }
     }
+    for (const auto & kv : st.pin_words) {
+        for (const auto & word : kv.second) {
+            out += "pin\t";
+            out += word;
+            out.push_back('\t');
+            out += kv.first;
+            out.push_back('\n');
+        }
+    }
     write_file_atomic(st.tsv_path, out);
 }
 
@@ -203,6 +214,7 @@ void load_store_tsv(ColdWordStore & st) {
     st.drop_words.clear();
     st.hide_words.clear();
     st.reduce_words.clear();
+    st.pin_words.clear();
     std::vector<std::string> lines;
     if (!logic::read_lines(st.tsv_path, lines)) return;
     for (auto & line : lines) {
@@ -215,6 +227,13 @@ void load_store_tsv(ColdWordStore & st) {
         if (kind == "drop") {
             std::string word = (t2 == std::string::npos) ? line.substr(t1 + 1) : line.substr(t1 + 1, t2 - t1 - 1);
             if (!word.empty()) st.drop_words.insert(std::move(word));
+        } else if (kind == "pin" && t2 != std::string::npos) {
+            std::string word = line.substr(t1 + 1, t2 - t1 - 1);
+            std::string code = line.substr(t2 + 1);
+            if (!word.empty() && !code.empty()) {
+                auto & v = st.pin_words[std::move(code)];
+                if (std::find(v.begin(), v.end(), word) == v.end()) v.push_back(std::move(word));
+            }
         } else if ((kind == "hide" || kind == "reduce") && t2 != std::string::npos) {
             std::string word = line.substr(t1 + 1, t2 - t1 - 1);
             std::string code = line.substr(t2 + 1);
@@ -307,16 +326,69 @@ public:
 
     bool active(const pipeline::InputView &) override {
         if (!store_) return false;
-        return !store_->drop_words.empty() || !store_->hide_words.empty() || !store_->reduce_words.empty();
+        return !store_->drop_words.empty() || !store_->hide_words.empty() || !store_->reduce_words.empty() ||
+               !store_->pin_words.empty();
     }
 
     void reset(const pipeline::InputView & in) override {
         input_compact_ = in.input_compact;
         remaining_head_ = std::max(0, word_reduce_idx_ - 1);
         deferred_.clear();
+        pins_ = nullptr;
+        pin_found_.clear();
+        pin_others_.clear();
+        if (store_) {
+            auto it = store_->pin_words.find(input_compact_);
+            if (it != store_->pin_words.end() && !it->second.empty()) {
+                pins_ = &it->second;
+                pin_found_.resize(pins_->size());
+            }
+        }
     }
 
     void push(pipeline::Item && it, pipeline::Sink & out) override {
+        if (!pins_) {
+            push_cold(std::move(it), out);
+            return;
+        }
+        // 置顶：攒到置顶词都出现（或攒满上限）再按置顶顺序先输出它们
+        if (it.origin != pipeline::Origin::Derived) {
+            std::string_view word = strip_spaces(it.base_text(), word_buf_);
+            for (size_t i = 0; i < pins_->size(); i++) {
+                if (!pin_found_[i] && (*pins_)[i] == word) {
+                    pin_found_[i] = std::make_unique<pipeline::Item>(std::move(it));
+                    if (std::all_of(pin_found_.begin(), pin_found_.end(), [](const auto & p) { return p != nullptr; }))
+                        flush_pins(out);
+                    return;
+                }
+            }
+        }
+        pin_others_.push_back(std::move(it));
+        if (static_cast<int>(pin_others_.size()) >= cap()) flush_pins(out);
+    }
+
+    void flush(pipeline::Sink & out) override {
+        if (pins_) flush_pins(out);
+        for (auto & d : deferred_) out.push(std::move(d));
+        deferred_.clear();
+    }
+
+    int cap() const override { return 32; }
+
+private:
+    void flush_pins(pipeline::Sink & out) {
+        pins_ = nullptr;
+        for (auto & p : pin_found_) {
+            if (!p) continue;
+            p->cand.pinned = true;   // AI 重排据此把置顶词固定在最前面
+            out.push(std::move(*p));
+        }
+        pin_found_.clear();
+        for (auto & o : pin_others_) push_cold(std::move(o), out);
+        pin_others_.clear();
+    }
+
+    void push_cold(pipeline::Item && it, pipeline::Sink & out) {
         if (!store_) {
             out.push(std::move(it));
             return;
@@ -356,19 +428,14 @@ public:
         out.push(std::move(it));
     }
 
-    void flush(pipeline::Sink & out) override {
-        for (auto & d : deferred_) out.push(std::move(d));
-        deferred_.clear();
-    }
-
-    int cap() const override { return 32; }
-
-private:
     int word_reduce_idx_ = 4;
     std::shared_ptr<ColdWordStore> store_;
     std::string_view input_compact_;
     int remaining_head_ = 3;
     std::vector<pipeline::Item> deferred_;
+    const std::vector<std::string> * pins_ = nullptr;
+    std::vector<std::unique_ptr<pipeline::Item>> pin_found_;
+    std::vector<pipeline::Item> pin_others_;
     std::string word_buf_;
     std::string code_buf_;
 };
@@ -392,15 +459,17 @@ public:
         drop_key_ = parse_key_spec(drop_str);
         hide_key_ = parse_key_spec(hide_str);
         reduce_key_ = parse_key_spec(reduce_str);
+        pin_key_ = parse_key_spec(cfg.get_string("key_binder/pin_cand").value_or("Control+t"));
     }
 
     pipeline::KeyResult process(const pipeline::KeyEvent & key, const pipeline::InputView & in,
                                 pipeline::ToolHost & host) override {
         if (key.release()) return pipeline::KeyResult::Noop;
-        int action = 0;  // 1=drop, 2=hide, 3=reduce
+        int action = 0;  // 1=drop, 2=hide, 3=reduce, 4=pin
         if (drop_key_.matches(key)) action = 1;
         else if (hide_key_.matches(key)) action = 2;
         else if (reduce_key_.matches(key)) action = 3;
+        else if (pin_key_.matches(key)) action = 4;
         if (action == 0) return pipeline::KeyResult::Noop;
 
         const pipeline::Item * hl = host.highlighted();
@@ -418,6 +487,25 @@ public:
             store_->drop_words.insert(std::move(word));
         } else if (action == 2) {
             store_->hide_words[std::move(word)].insert(std::move(code));
+        } else if (action == 4) {
+            // 置顶按输入码记（与过滤器查找一致）；已置顶的再按一次取消
+            if (in.input_compact.empty()) return pipeline::KeyResult::Noop;
+            auto & v = store_->pin_words[std::string(in.input_compact)];
+            auto pos = std::find(v.begin(), v.end(), word);
+            if (pos != v.end()) {
+                v.erase(pos);
+                if (v.empty()) store_->pin_words.erase(std::string(in.input_compact));
+            } else {
+                v.insert(v.begin(), word);
+                // 置顶的词不再隐藏、降频（同一输入码下）
+                for (auto * m : {&store_->hide_words, &store_->reduce_words}) {
+                    auto mi = m->find(word);
+                    if (mi == m->end()) continue;
+                    mi->second.erase(code);
+                    mi->second.erase(std::string(in.input_compact));
+                    if (mi->second.empty()) m->erase(mi);
+                }
+            }
         } else {
             store_->reduce_words[std::move(word)].insert(std::move(code));
         }
@@ -431,6 +519,7 @@ private:
     KeySpec drop_key_;
     KeySpec hide_key_;
     KeySpec reduce_key_;
+    KeySpec pin_key_;
     std::string word_buf_;
     std::string code_buf_;
 };

@@ -46,6 +46,12 @@ private let editableShortcuts: [EditableShortcutSpec] = [
         help: String(localized: "高亮的候选在这个拼音下排到第 4 位以后。")
     ),
     EditableShortcutSpec(
+        label: String(localized: "置顶"),
+        settingKey: "key_binder/pin_cand",
+        defaultRimeKey: "Control+t",
+        help: String(localized: "高亮的候选在这个拼音下固定为首选，AI 排序不再改动；再按一次取消。")
+    ),
+    EditableShortcutSpec(
         label: String(localized: "以词定字（首字）"),
         settingKey: "key_binder/select_first_character",
         defaultRimeKey: "bracketleft",
