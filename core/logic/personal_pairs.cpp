@@ -220,9 +220,11 @@ void PersonalPairs::record_choice(const std::string & prev, const std::string & 
     const int64_t ts = ts_opt ? *ts_opt : now_sec();
     if (choice_path_.empty() || !is_lower_alpha(input) || input.size() < 2 || input.size() > 24) return;
     if (!(pairs_usable(prev) && pairs_usable(word))) return;
-    bump(choices_, prev + "\1" + input, word, w, ts, kChoiceTau);
-    append_text(choice_path_, std::to_string(ts - ts % 60) + "\t" + prev + "\t" + input + "\t" + word + "\t" +
-                                  fmt_g(w) + "\n");
+    const std::string key = prev + "\1" + input;
+    const std::string line = std::to_string(ts - ts % 60) + "\t" + prev + "\t" + input + "\t" + word + "\t" + fmt_g(w);
+    undo_choice_ = Undo{key, word, line, lookup(choices_, key, word), ts};
+    bump(choices_, key, word, w, ts, kChoiceTau);
+    append_text(choice_path_, line + "\n");
 }
 
 double PersonalPairs::choice_eff(const std::string & prev, const std::string & input, const std::string & word,
@@ -239,15 +241,47 @@ double PersonalPairs::choice_eff(const std::string & prev, const std::string & i
 void PersonalPairs::record(const std::string & text, std::optional<int64_t> ts_opt, bool no_pair) {
     std::lock_guard<std::mutex> lk(mu_);
     const int64_t ts = ts_opt ? *ts_opt : now_sec();
+    undo_pair_.reset();   // 新的上屏：上一次的词对不再可撤回
     std::optional<std::string> pv;
     if (prev_text_ && ts - prev_ts_ <= kGap) pv = prev_text_;
     const bool single = pv && utf8_len(*pv) == 1 && utf8_len(text) == 1;
     if (!no_pair && pv && pairs_usable(*pv) && pairs_usable(text) && !single) {
+        const std::string line = std::to_string(ts - ts % 60) + "\t" + *pv + "\t" + text;
+        undo_pair_ = Undo{*pv, text, path_.empty() ? std::string() : line, lookup(tbl_, *pv, text), ts};
         bump(tbl_, *pv, text, 1, ts, kTau);
-        if (!path_.empty()) append_text(path_, std::to_string(ts - ts % 60) + "\t" + *pv + "\t" + text + "\n");
+        if (!path_.empty()) append_text(path_, line + "\n");
     }
     prev_text_ = text;
     prev_ts_ = ts;
+}
+
+std::optional<PersonalPairs::Entry> PersonalPairs::lookup(const std::unordered_map<std::string, Row> & tbl,
+                                                          const std::string & key, const std::string & word) {
+    auto rit = tbl.find(key);
+    if (rit == tbl.end()) return std::nullopt;
+    auto it = rit->second.find(word);
+    if (it == rit->second.end()) return std::nullopt;
+    return it->second;
+}
+
+void PersonalPairs::undo_one(std::unordered_map<std::string, Row> & tbl, std::optional<Undo> & u,
+                             const std::string & path, const std::string & word, int64_t max_age, int64_t now) {
+    if (!u || u->word != word || now < u->ts || now - u->ts > max_age) return;
+    if (u->before) {
+        tbl[u->key][u->word] = *u->before;
+    } else if (auto rit = tbl.find(u->key); rit != tbl.end()) {
+        rit->second.erase(u->word);
+        if (rit->second.empty()) tbl.erase(rit);
+    }
+    if (!u->line.empty()) remove_recent_line(path, u->line);
+    u.reset();
+}
+
+void PersonalPairs::undo_last(const std::string & word, int64_t max_age, std::optional<int64_t> now) {
+    std::lock_guard<std::mutex> lk(mu_);
+    const int64_t n = now ? *now : now_sec();
+    undo_one(tbl_, undo_pair_, path_, word, max_age, n);
+    undo_one(choices_, undo_choice_, choice_path_, word, max_age, n);
 }
 
 std::optional<std::string> PersonalPairs::prev(std::optional<int64_t> now) const {
@@ -287,6 +321,8 @@ void PersonalPairs::reset_all() {
     base_salt_.reset();
     choices_.clear();
     choice_path_.clear();
+    undo_pair_.reset();
+    undo_choice_.reset();
 }
 
 }  // namespace suzu::logic

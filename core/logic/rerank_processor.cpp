@@ -451,7 +451,21 @@ void RerankProcessor::on_select(const SelectQuery & q) {
 
 void RerankProcessor::on_commit() {
     if (stats_on_ || corpus_on_) prev_commit_t_ = now_sec();
+    const auto & h = host_.commit_history();
+    if (!h.empty()) {
+        last_commit_text_ = h.back().text;
+        last_commit_t_ = now_sec();
+    } else {
+        last_commit_text_.reset();
+    }
+    revised_.reset();
     if (input_log_) input_log_->on_commit(host_.commit_history(), host_.get_option("ai_no_log"));
+}
+
+std::optional<std::string> RerankProcessor::take_revised() {
+    auto r = std::move(revised_);
+    revised_.reset();
+    return r;
 }
 
 void RerankProcessor::choice_memory(const SelectQuery & q) {
@@ -712,6 +726,12 @@ KeyResult RerankProcessor::process_key(const KeyInfo & key) {
     // 与 AI 开关无关：编辑键让个人词对的“前一个词”作废；选词后立刻退格给刚记的训练语料打“被修改”标记
     if (host_.input().empty() && processor_edit_key(key.repr)) {
         shared().pairs.reset();
+        // 选词后立刻退格：多半是选错了，撤回这次上屏记下的词对、纠错记忆与“最近用过”，不让选错的词以后更靠前
+        if (key.repr == "BackSpace" && last_commit_text_ && now_sec() - last_commit_t_ <= 3) {
+            shared().pairs.undo_last(*last_commit_text_);
+            revised_ = last_commit_text_;
+            last_commit_text_.reset();
+        }
         if (key.repr == "BackSpace" && corpus_on_ && last_corpus_id_ && now_sec() - last_corpus_t_ <= 3) {
             append_text(cpath_, "revise\t" + *last_corpus_id_ + "\n");
             last_corpus_id_.reset();

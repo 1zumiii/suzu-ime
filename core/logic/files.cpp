@@ -78,6 +78,26 @@ bool read_lines(const std::string & path, std::vector<std::string> & out) {
     return true;
 }
 
+bool remove_recent_line(const std::string & path, const std::string & line) {
+    std::vector<std::string> lines;
+    if (path.empty() || !read_lines(path, lines)) return false;
+    const size_t stop = lines.size() > 64 ? lines.size() - 64 : 0;
+    for (size_t i = lines.size(); i > stop; i--) {
+        if (lines[i - 1] != line) continue;
+        lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(i - 1));
+        std::string text;
+        for (const auto & x : lines) text += x + "\n";
+        const std::string tmp = path + ".tmp";
+        std::FILE * f = std::fopen(tmp.c_str(), "wb");
+        if (!f) return false;
+        const bool ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
+        std::fclose(f);
+        if (!ok) { std::remove(tmp.c_str()); return false; }
+        return replace_file(tmp, path);
+    }
+    return false;
+}
+
 std::string dir_of(const std::string & path) {
     const size_t p = path.find_last_of("/\\");
     return p == std::string::npos ? "." : path.substr(0, p);

@@ -13,6 +13,9 @@ long long file_size(const std::string & path);
 bool replace_file(const std::string & src, const std::string & dst);
 // 按行读，去掉行尾的 \n 与 \r（Windows 上旧版本按文本模式追加，记录行是 \r\n 结尾）；文件打不开返回 false
 bool read_lines(const std::string & path, std::vector<std::string> & out);
+// 撤回刚追加的一条记录：在文件最后 64 行里找最后一个与 line 相同的行，删掉后整体写回（统一写成 \n 结尾）。
+// 找不到或写回失败返回 false
+bool remove_recent_line(const std::string & path, const std::string & line);
 std::string dir_of(const std::string & path);   // 最后一个 / 或 \ 之前；没有分隔符时为 "."
 std::string local_stamp();                      // os.date("%Y%m%d-%H%M%S")
 

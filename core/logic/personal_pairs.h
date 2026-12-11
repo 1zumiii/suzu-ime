@@ -28,6 +28,10 @@ public:
     void record_choice(const std::string & prev, const std::string & input, const std::string & word, double w,
                        std::optional<int64_t> ts = std::nullopt);
 
+    // 撤回最近一次上屏记的词对与最近一次选择（选词后立刻退格时调用）：只撤回所记的词等于 word、
+    // 且记下不超过 max_age 秒的那条；内存里恢复成记之前的值，文件里删掉那一行。每条只撤回一次
+    void undo_last(const std::string & word, int64_t max_age = 3, std::optional<int64_t> now = std::nullopt);
+
     std::optional<std::string> prev(std::optional<int64_t> now = std::nullopt) const;
     void reset();
 
@@ -48,6 +52,11 @@ private:
     int load_base(const std::string & file);
     void load_choices();
     double base_count(const std::string & prev, const std::string & word) const;
+    struct Undo { std::string key, word, line; std::optional<Entry> before; int64_t ts = 0; };
+    static std::optional<Entry> lookup(const std::unordered_map<std::string, Row> & tbl, const std::string & key,
+                                       const std::string & word);
+    static void undo_one(std::unordered_map<std::string, Row> & tbl, std::optional<Undo> & u, const std::string & path,
+                         const std::string & word, int64_t max_age, int64_t now);
 
     mutable std::mutex mu_;
     bool inited_ = false;
@@ -58,6 +67,7 @@ private:
     std::optional<std::string> base_salt_;
     std::optional<std::string> prev_text_;
     int64_t prev_ts_ = 0;
+    std::optional<Undo> undo_pair_, undo_choice_;
 };
 
 // 只记含中文、不含 Tab 与换行、不超过 8 个字的词

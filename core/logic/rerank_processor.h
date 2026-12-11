@@ -34,6 +34,8 @@ public:
     void on_option(const std::string & name);
     void on_select(const SelectQuery & q);
     void on_commit();
+    // 选词上屏后立刻（3 秒内）退格时，返回那次上屏的词（取一次即清空），会话据此撤回“最近用过”
+    std::optional<std::string> take_revised();
 
     // 测试用：模型配置是否按当前方案下发过
     static void reset_globals();
@@ -68,6 +70,9 @@ private:
     int seq_ = 0;
     std::optional<std::string> last_corpus_id_;
     int64_t last_corpus_t_ = 0;
+    // 最近一次上屏的词与时间（与选词统计开关无关），退格撤回个人记录用
+    std::optional<std::string> last_commit_text_, revised_;
+    int64_t last_commit_t_ = 0;
     int fired_ = 0;
     // Android：开关对齐
     bool align_pending_ = false;

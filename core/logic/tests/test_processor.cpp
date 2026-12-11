@@ -249,3 +249,52 @@ TCASE("ctx_reset_and_history") {
     CHECK(st.history.size() == 1 && st.history[0] == "很好");
     CHECK(shared().freq.eff("很好") > 0.9);
 }
+
+TCASE("backspace_undo_personal") {
+    // 选词上屏后 3 秒内退格：撤回词对与纠错记忆，并把词交给会话撤回“最近用过”；超过 3 秒不撤回
+    auto d = t::fresh_dir("bsundo");
+    const int64_t T = now_sec();
+    int64_t offset = 0;
+    set_clock_for_test([&] { return T + offset; });
+    t::FakeBackend ai;
+    t::FakeHost host;
+    host.ud = d.string();
+    host.opts["ai_rerank"] = true;
+    RerankProcessor::reset_globals();
+    shared().pairs.reset_all();
+    SessionState st;
+    RerankProcessor p(host, st, &ai);
+    p.init();
+    auto choose = [&](const std::string & w) {
+        shared().pairs.record("昨天");
+        host.history.push_back({"昨天", "phrase"});
+        host.in = "xiaoyi";
+        auto i = info_of("xiaoyi", {}, {{w, 2}}, 3, "hit");
+        i->ft = i->of = "小姨";
+        st.select_info = i;
+        p.on_select(pick(w, 1, "xiaoyi"));
+        host.history.push_back({w, "phrase"});
+        p.on_commit();
+        shared().pairs.record(w);   // 会话里由 RecentWords::on_commit 记词对
+        host.in = "";
+    };
+    choose("校医");
+    CHECK(shared().pairs.choice_eff("昨天", "xiaoyi", "校医") > 1.9 && shared().pairs.eff("昨天", "校医") > 0.9);
+    offset += 2;
+    p.process_key({"BackSpace", false, false, false, 0xff08});
+    CHECK_EQ(shared().pairs.choice_eff("昨天", "xiaoyi", "校医"), 0.0);
+    CHECK_EQ(shared().pairs.eff("昨天", "校医"), 0.0);
+    CHECK_EQ(p.take_revised().value_or(""), std::string("校医"));
+    CHECK(!p.take_revised());
+    // 再按一次退格不再撤回
+    p.process_key({"BackSpace", false, false, false, 0xff08});
+    CHECK(!p.take_revised());
+
+    offset += 30;
+    choose("小翼");
+    offset += 5;
+    p.process_key({"BackSpace", false, false, false, 0xff08});
+    CHECK(shared().pairs.choice_eff("昨天", "xiaoyi", "小翼") > 1.9 && shared().pairs.eff("昨天", "小翼") > 0.9);
+    CHECK(!p.take_revised());
+    set_clock_for_test(nullptr);
+}

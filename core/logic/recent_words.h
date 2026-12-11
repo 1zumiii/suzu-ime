@@ -4,6 +4,7 @@
 // 方案没有写 llm_rerank/ranker: unified 时（现有方案都没写），按旧规则把最近用过或有个人词对的词提升到第 idx 位。
 #pragma once
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -49,6 +50,10 @@ public:
     // 上屏通知（只处理可记录的类型）。pairs_off/recent_off 来自运行时选项 suzu_pairs_off/suzu_recent_off
     void on_commit(const CommitRecord & rec, bool pairs_off, bool recent_off);
 
+    // 撤回最近一次上屏记的“最近用过”（选词后立刻退格时调用）：只撤回词等于 word、记下不超过 max_age 秒的那条；
+    // 内存里恢复成记之前的值，recent_words.tsv 里删掉那一行。词对与选择由 PersonalPairs::undo_last 撤回
+    void undo_last(const std::string & word, int64_t max_age = 3, std::optional<int64_t> now = std::nullopt);
+
     // 过滤：buf 为前 scan 个候选（调用方只取这么多），code 为 ctx.input。
     // 输入不是普通拼音时返回 false（调用方原样输出，不更新提示）。
     // 否则填 hints，并在 order 里给出 buf 的输出顺序（统一排序时为原顺序）
@@ -60,10 +65,12 @@ public:
 
 private:
     struct Word { int64_t last = 0; int count = 0; };
+    struct Undo { std::string text, line; std::optional<Word> before; int64_t ts = 0; };
     RecentConfig cfg_;
     PersonalPairs * pp_ = nullptr;
     std::string path_;
     std::unordered_map<std::string, Word> words_;
+    std::optional<Undo> undo_;
 };
 
 }  // namespace suzu::logic

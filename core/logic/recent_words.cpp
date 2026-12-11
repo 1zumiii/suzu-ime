@@ -75,16 +75,28 @@ void RecentWords::update_config(const RecentConfig & cfg) {
 }
 
 void RecentWords::on_commit(const CommitRecord & rec, bool pairs_off, bool recent_off) {
+    undo_.reset();   // 新的上屏：上一次的记录不再可撤回
     if (!eligible(rec.type)) return;
     const std::string & text = rec.text;
     if (text.empty() || text.find_first_of("\t\r\n") != std::string::npos) return;
     const int64_t now = now_sec();
     if (pp_) pp_->record(text, now, pairs_off);
     if (recent_off) return;
-    append_text(path_, std::to_string(now - now % 60) + "\t" + text + "\n");
+    const std::string line = std::to_string(now - now % 60) + "\t" + text;
     auto it = words_.find(text);
+    undo_ = Undo{text, line, it != words_.end() ? std::optional<Word>(it->second) : std::nullopt, now};
+    append_text(path_, line + "\n");
     if (it != words_.end()) { it->second.last = now; it->second.count++; }
     else words_[text] = Word{now, 1};
+}
+
+void RecentWords::undo_last(const std::string & word, int64_t max_age, std::optional<int64_t> now_opt) {
+    const int64_t now = now_opt ? *now_opt : now_sec();
+    if (!undo_ || undo_->text != word || now < undo_->ts || now - undo_->ts > max_age) return;
+    if (undo_->before) words_[word] = *undo_->before;
+    else words_.erase(word);
+    remove_recent_line(path_, undo_->line);
+    undo_.reset();
 }
 
 bool RecentWords::filter(const std::string & code, const std::vector<Cand> & buf, const PersonalSwitches & sw,

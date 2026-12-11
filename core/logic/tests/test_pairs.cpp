@@ -211,6 +211,108 @@ TCASE("crlf_records") {
     CHECK(t::slurp(d / "recent_words.tsv").find("\t小姨\r\n") == std::string::npos);
 }
 
+TCASE("undo_after_backspace") {
+    // 选词后立刻退格：撤回这次上屏记的词对、纠错记忆与“最近用过”，以前的记录不受影响
+    auto d = t::fresh_dir("undo");
+    const int64_t T = now_sec();
+    int64_t offset = 0;
+    set_clock_for_test([&] { return T + offset; });
+    PersonalPairs pp;
+    pp.init((d / "recent_pairs.tsv").string());
+    RecentConfig cfg;
+    cfg.unified = true;
+    RecentWords rw;
+    rw.init((d / "recent_words.tsv").string(), cfg, &pp);
+    auto commit = [&](const std::string & s) { rw.on_commit({s, "phrase"}, false, false); };
+    auto used = [&](const std::string & w) {
+        std::vector<Cand> buf(1);
+        buf[0].text = w;
+        buf[0].type = "phrase";
+        RankHints h;
+        std::vector<int> o;
+        rw.filter("xiaoyi", buf, {}, h, o);
+        return h.rec.count(w);
+    };
+    auto lines_with = [&](const char * name, const std::string & w) {
+        std::vector<std::string> l;
+        read_lines((d / name).string(), l);
+        int n = 0;
+        for (auto & x : l) n += x.find(w) != std::string::npos;
+        return n;
+    };
+
+    // 以前正常用过一次“小姨”
+    commit("昨天");
+    pp.record_choice("昨天", "xiaoyi", "小姨", 2.0);
+    commit("小姨");
+    offset += 10;
+
+    // 选错“校医”，2 秒内退格：全部撤回，文件里也删掉
+    commit("昨天");
+    pp.record_choice("昨天", "xiaoyi", "校医", 2.0);
+    commit("校医");
+    CHECK(pp.eff("昨天", "校医") > 0.9 && pp.choice_eff("昨天", "xiaoyi", "校医") > 1.9 && used("校医") == 1);
+    CHECK(lines_with("recent_words.tsv", "校医") == 1 && lines_with("recent_pairs.tsv", "校医") == 1 &&
+          lines_with("recent_choices.tsv", "校医") == 1);
+    offset += 2;
+    pp.undo_last("校医");
+    rw.undo_last("校医");
+    CHECK_EQ(pp.eff("昨天", "校医"), 0.0);
+    CHECK_EQ(pp.choice_eff("昨天", "xiaoyi", "校医"), 0.0);
+    CHECK_EQ(used("校医"), 0u);
+    CHECK(lines_with("recent_words.tsv", "校医") == 0 && lines_with("recent_pairs.tsv", "校医") == 0 &&
+          lines_with("recent_choices.tsv", "校医") == 0);
+    CHECK(lines_with("recent_words.tsv", "小姨") == 1 && lines_with("recent_choices.tsv", "小姨") == 1);
+    // 重新加载后同样没有
+    {
+        PersonalPairs p2;
+        p2.init((d / "recent_pairs.tsv").string());
+        CHECK_EQ(p2.eff("昨天", "校医"), 0.0);
+        CHECK_EQ(p2.choice_eff("昨天", "xiaoyi", "校医"), 0.0);
+        CHECK(p2.eff("昨天", "小姨") > 0.5);
+    }
+
+    // 已有记录的词：撤回后恢复成这次之前的值，不是清零
+    offset += 10;
+    commit("昨天");
+    const int64_t at = T + offset + 1;
+    const double e0 = pp.eff("昨天", "小姨", at), c0 = pp.choice_eff("昨天", "xiaoyi", "小姨", at);
+    pp.record_choice("昨天", "xiaoyi", "小姨", 2.0);
+    commit("小姨");
+    CHECK(pp.eff("昨天", "小姨", at) > e0 + 0.9);
+    pp.undo_last("小姨");
+    rw.undo_last("小姨");
+    CHECK_NEAR(pp.eff("昨天", "小姨", at), e0, 1e-9);
+    CHECK_NEAR(pp.choice_eff("昨天", "xiaoyi", "小姨", at), c0, 1e-9);
+    CHECK_EQ(used("小姨"), 1u);
+    CHECK(lines_with("recent_words.tsv", "小姨") == 1 && lines_with("recent_choices.tsv", "小姨") == 1);
+
+    // 不撤回：词不对、超过 3 秒、已经撤回过、之后又上屏了别的词
+    offset += 10;
+    commit("昨天");
+    pp.record_choice("昨天", "xiaoyi", "小翼", 2.0);
+    commit("小翼");
+    pp.undo_last("小姨");
+    rw.undo_last("小姨");
+    CHECK(pp.eff("昨天", "小翼") > 0.9 && used("小翼") == 1);
+    offset += 4;
+    pp.undo_last("小翼");
+    rw.undo_last("小翼");
+    CHECK(pp.eff("昨天", "小翼") > 0.9 && pp.choice_eff("昨天", "xiaoyi", "小翼") > 1.9 && used("小翼") == 1);
+    commit("明天");
+    commit("天气");
+    pp.undo_last("明天");
+    rw.undo_last("明天");
+    CHECK(pp.eff("明天", "天气") > 0.9 && lines_with("recent_words.tsv", "明天") == 1);
+    pp.undo_last("天气");
+    rw.undo_last("天气");
+    pp.undo_last("天气");
+    rw.undo_last("天气");
+    CHECK_EQ(pp.eff("明天", "天气"), 0.0);
+    CHECK(lines_with("recent_words.tsv", "明天") == 1);
+    set_clock_for_test(nullptr);
+}
+
 #ifdef SUZU_REPO_ROOT
 TCASE("pair_base") {
     auto d = t::fresh_dir("base_test");

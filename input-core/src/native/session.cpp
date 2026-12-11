@@ -561,6 +561,9 @@ struct NativeSession::Impl {
         logic::KeyResult r = logic::KeyResult::Noop;
         try {
             if (proc) r = proc->process_key(k);
+            if (proc && recent_ok) {
+                if (auto w = proc->take_revised()) rw.undo_last(*w);
+            }
             if (r == logic::KeyResult::Noop && app) r = app->process_key(k);
         } catch (const std::exception &) {
             r = logic::KeyResult::Noop;
