@@ -100,7 +100,13 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         }
         let rimeKeys = keys.translate(event)
         guard !rimeKeys.isEmpty else {
-            if event.type == .keyDown { reader?.invalidate() }
+            if event.type == .keyDown {
+                reader?.invalidate()
+                // Command 快捷键不经过核心：全选、粘贴、撤销、按行删除都可能改动光标前的文字。拷贝不改
+                if !(event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "c") {
+                    noteHostEdit(SUZU_HOST_EDIT_OTHER)
+                }
+            }
             return false
         }
         let prevAscii = snapshot?.asciiMode
@@ -124,7 +130,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
             statusUntil = 0
             updatePanel(for: client)
         }
-        if event.type == .keyDown, !anyHandled { reader?.invalidate() }
+        if event.type == .keyDown, !anyHandled { noteUnhandled(event) }
         if !anyHandled, CursorSwapper.movesCaret(event), snapshot?.composing != true { scheduleSwap() }
         return anyHandled
     }
@@ -519,7 +525,8 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
             self?.mark(forStyle: style, at: range) as? [NSAttributedString.Key: Any]
         }
         Self.signposter.endInterval("inline_apply", inlineInterval)
-        if next.commitText != nil { reader?.invalidate() }
+        // 上屏：在内存里接到已知的光标前文字之后，紧接着开始组字时上文也不会落空
+        if let text = next.commitText { reader?.appendCommit(text) }
         if updatePanel, SuzuApp.active === self { self.updatePanel(for: client) }
     }
 
@@ -587,9 +594,32 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         }
     }
 
+    /// 按键交给了应用（核心已按编辑键维护会话历史）。普通退格与 Delete 在选区收拢时在内存里推算快照；
+    /// 上次读到的选区非空时，删掉的是选区，告诉核心无法推算
+    private func noteUnhandled(_ event: NSEvent) {
+        let plain = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+        switch event.keyCode {
+        case 51 where plain:
+            if reader?.deleteBackward() == false { noteHostEdit(SUZU_HOST_EDIT_OTHER) }
+        case 117 where plain:
+            if reader?.deleteForward() == false { noteHostEdit(SUZU_HOST_EDIT_OTHER) }
+        default:
+            reader?.invalidate()
+        }
+    }
+
+    /// 告诉核心宿主里发生了它看不到的编辑。组字时按键属于组字，不报告
+    private func noteHostEdit(_ kind: SuzuHostEdit) {
+        guard SuzuApp.active === self, !secure, snapshot?.composing != true else { return }
+        _ = session?.command(SUZU_CMD_HOST_EDIT, Int32(kind.rawValue))
+    }
+
     private func handleClick(in client: IMKTextInput) -> Bool {
         reader?.invalidate()
-        guard let marked = inline.marked else { return false }
+        guard let marked = inline.marked else {
+            noteHostEdit(SUZU_HOST_EDIT_OTHER)   // 点击可能移动了光标或选中了文字
+            return false
+        }
         var inside: ObjCBool = false
         let index = client.characterIndex(for: NSEvent.mouseLocation, tracking: kIMKNearestBoundaryMode,
                                           inMarkedRange: &inside)
@@ -604,6 +634,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
             return false
         }
         run(SUZU_CMD_COMMIT_COMPOSITION)
+        noteHostEdit(SUZU_HOST_EDIT_OTHER)
         return false
     }
 

@@ -11,11 +11,24 @@ final class HostContextReader: Sendable {
         var generation: UInt64
         var fieldIsSecure = false
         var lastText: String?
+        /// 上次读到时选区是否收拢；nil 表示不知道
+        var lastCollapsed: Bool?
+        /// 内存推算后，宿主可能还没把这次编辑反映到辅助功能接口上。期限内读到的仍是编辑前的文字时跳过
+        var pendingBase: String?
+        var pendingUntil: UInt64 = 0
+    }
+
+    private struct Read {
+        let text: String
+        let collapsed: Bool
     }
 
     private enum Sample {
-        case unavailable, secure, field(String?)
+        case unavailable, secure, field(Read?)
     }
+
+    /// 宿主的编辑在这段时间内应当能从辅助功能接口读到
+    private static let pendingWindow: UInt64 = 600_000_000
 
     /// This reference is only read and written on the serial AX worker.
     private final class Focus: @unchecked Sendable {
@@ -61,8 +74,55 @@ final class HostContextReader: Sendable {
             guard !$0.stopped else { return }
             $0.generation += 1
             $0.lastText = nil
+            $0.lastCollapsed = nil
+            $0.pendingBase = nil
             session.setHostContext(nil, generation: $0.generation)
         }
+        rereadSoon()
+    }
+
+    /// 上屏后：在内存里把上屏文字接到已知的光标前文字之后，立刻推给核心。
+    /// 紧接着开始组字时读取会被暂停，靠这份推算保持上文；之后读到的宿主快照会覆盖它。
+    func appendCommit(_ text: String) {
+        estimate { before, _ in HostTextEstimate.commit(before, text, limit: Self.contextLimit) }
+    }
+
+    /// 普通退格交给了应用。返回 false 表示上次读到的选区非空，删掉的是选区，光标前的文字无法推算
+    func deleteBackward() -> Bool {
+        estimate { before, collapsed in collapsed == true ? HostTextEstimate.deleteBackward(before) : nil }
+    }
+
+    /// 普通 Delete（向后删除）交给了应用：选区收拢时光标前不变。返回值同 deleteBackward
+    func deleteForward() -> Bool {
+        estimate { before, collapsed in collapsed == true ? before : nil }
+    }
+
+    /// 返回 false 表示上次读到的选区非空
+    @discardableResult
+    private func estimate(_ next: @Sendable (String, Bool?) -> String?) -> Bool {
+        let selectionKnownEmpty = state.withLock { current in
+            guard !current.stopped else { return true }
+            current.generation += 1
+            let hadSelection = current.lastCollapsed == false
+            if let before = current.lastText, let text = next(before, current.lastCollapsed) {
+                current.pendingBase = before
+                current.pendingUntil = DispatchTime.now().uptimeNanoseconds + Self.pendingWindow
+                current.lastText = text
+                current.lastCollapsed = true
+                session.setHostContext(text, generation: current.generation)
+            } else {
+                current.lastText = nil
+                current.lastCollapsed = nil
+                current.pendingBase = nil
+                session.setHostContext(nil, generation: current.generation)
+            }
+            return !hadSelection
+        }
+        rereadSoon()
+        return selectionKnownEmpty
+    }
+
+    private func rereadSoon() {
         timer.schedule(deadline: .now() + .milliseconds(45), repeating: .milliseconds(220), leeway: .milliseconds(25))
     }
 
@@ -73,6 +133,8 @@ final class HostContextReader: Sendable {
             $0.stopped = true
             $0.generation += 1
             $0.lastText = nil
+            $0.lastCollapsed = nil
+            $0.pendingBase = nil
             session.setHostContext(nil, generation: $0.generation)
             return $0.generation
         }
@@ -95,19 +157,27 @@ final class HostContextReader: Sendable {
         let privacyDidChange = state.withLock { current in
             guard !current.stopped, current.generation == request.generation else { return false }
             let wasSecure = current.fieldIsSecure
-            let text: String?
+            let read: Read?
             switch result {
             case .secure:
                 current.fieldIsSecure = true
-                text = nil
+                read = nil
             case .field(let value):
                 current.fieldIsSecure = false
-                text = value
+                read = value
             case .unavailable:
-                text = nil
+                read = nil
             }
             // Keep pre-composition context only while the same field remains focused.
             if !request.readText, case .field = result, !wasSecure, sameFocus { return false }
+            // 宿主还没反映刚推算过的编辑：读到的仍是编辑前的文字，不能拿它覆盖推算
+            if let base = current.pendingBase, sameFocus, read?.text == base,
+               DispatchTime.now().uptimeNanoseconds < current.pendingUntil {
+                return false
+            }
+            current.pendingBase = nil
+            let text = read?.text
+            current.lastCollapsed = read?.collapsed
             if current.lastText != text || wasSecure != current.fieldIsSecure {
                 current.lastText = text
                 session.setHostContext(text, generation: current.generation)
@@ -135,7 +205,9 @@ final class HostContextReader: Sendable {
         guard let selection = attribute(element, kAXSelectedTextRangeAttribute),
               CFGetTypeID(selection) == AXValueGetTypeID() else { return .field(nil) }
         var range = CFRange()
-        guard AXValueGetValue(selection as! AXValue, .cfRange, &range), range.location > 0 else { return .field(nil) }
+        guard AXValueGetValue(selection as! AXValue, .cfRange, &range), range.location >= 0 else { return .field(nil) }
+        // 光标在开头：光标前确实没有文字，与读不到区分开，上屏后才能在内存里接上
+        if range.location == 0 { return .field(Read(text: "", collapsed: range.length == 0)) }
         let start = max(0, range.location - Self.contextLimit)
         var requested = CFRange(location: start, length: range.location - start)
         guard !IsSecureEventInputEnabled(), let parameter = AXValueCreate(.cfRange, &requested) else {
@@ -148,7 +220,7 @@ final class HostContextReader: Sendable {
               let current = focusedElement(system), CFEqual(current, element),
               let currentSelection = attribute(current, kAXSelectedTextRangeAttribute),
               CFEqual(selection, currentSelection) else { return .field(nil) }
-        return .field(text)
+        return .field(Read(text: text, collapsed: range.length == 0))
     }
 
     private func focusedElement(_ system: AXUIElement) -> AXUIElement? {

@@ -17,6 +17,7 @@ struct FrontendChecks {
         try keys()
         try geometry()
         try composition()
+        try hostEstimate()
         try badges()
         try caretTracker()
         let shared = try fixture(in: root)
@@ -25,7 +26,7 @@ struct FrontendChecks {
         try migration(in: root)
         try updater(in: root)
         try coreSwap(shared: shared, in: root)
-        print("Passed: key translation, panel geometry, UTF-16 and host actions, caret tracking, Rime paging and commit, SIGTERM, migration, updater, core swap")
+        print("Passed: key translation, panel geometry, UTF-16 and host actions, host text estimates, caret tracking, Rime paging and commit, SIGTERM, migration, updater, core swap")
     }
 
     private struct Failure: LocalizedError {
@@ -118,6 +119,16 @@ struct FrontendChecks {
         inline.clear(mark: mark)
         let marked = "mark:😀 ni:2:\(NSNotFound):0"
         try check(calls == [marked, "commit:你好:\(NSNotFound):0", marked, "clear"], "Deduplicate marked text and never clear a new commit")
+    }
+
+    private static func hostEstimate() throws {
+        try check(HostTextEstimate.commit("今天", "天气", limit: 160) == "今天天气", "Append a commit to the known text")
+        try check(HostTextEstimate.commit("abc", "😀", limit: 3) == "c😀", "Keep the newest UTF-16 units")
+        try check(HostTextEstimate.deleteBackward("今天天气") == "今天天", "Backspace drops one character")
+        try check(HostTextEstimate.deleteBackward("") == "", "Backspace at the start keeps nothing")
+        try check(HostTextEstimate.deleteBackward("好👍🏻") == nil, "Emoji with a modifier cannot be estimated")
+        try check(HostTextEstimate.deleteBackward("e\u{301}") == nil, "Combining marks cannot be estimated")
+        try check(HostTextEstimate.deleteBackward("好😀") == "好", "A single-scalar emoji is one character")
     }
 
     private static func badges() throws {
@@ -636,6 +647,8 @@ struct FrontendChecks {
         _ = session.command(SUZU_CMD_SET_CARET, 5)
         let chosen = session.command(SUZU_CMD_SELECT, 0)
         try check(chosen?.commitText == first && chosen?.candidateCount == 0, "Click selection commits the shown candidate")
+        try check(session.command(SUZU_CMD_HOST_EDIT, Int32(SUZU_HOST_EDIT_BACKSPACE.rawValue)) != nil, "Report a host edit")
+        try check(session.command(SUZU_CMD_HOST_EDIT, 0) == nil, "Reject an unknown host edit")
         try check(session.deactivate()?.commitText == nil, "Deactivate without duplicate commit")
     }
 
