@@ -27,6 +27,14 @@ if [[ ! -d "$SRC_APP" ]]; then
   exit 1
 fi
 
+# 拒绝 Debug 构建：核心与推理库未优化，推理慢数倍，装机会表现为成串超时与卡顿
+BUILD_CACHE="$(dirname "$SRC_APP")/CMakeCache.txt"
+if [[ -f "$BUILD_CACHE" ]] && grep -q '^CMAKE_BUILD_TYPE:STRING=Debug$' "$BUILD_CACHE" && [[ "${SUZU_ALLOW_DEBUG_INSTALL:-}" != 1 ]]; then
+  echo "错误：$SRC_APP 是 Debug 构建，推理未优化，不能装机或做性能对照。" >&2
+  echo "请用 Release 构建（如 tmp/build-macos）；确需安装 Debug 构建时设 SUZU_ALLOW_DEBUG_INSTALL=1。" >&2
+  exit 1
+fi
+
 # 选择签名身份
 SIGN_ID="${SUZU_SIGN_IDENTITY:-}"
 if [[ -z "$SIGN_ID" ]]; then
