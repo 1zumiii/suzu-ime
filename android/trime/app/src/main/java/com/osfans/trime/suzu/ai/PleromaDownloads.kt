@@ -154,10 +154,10 @@ internal class PleromaInstaller(
         val weights = stage.resolve("weights")
         val vocab = stage.resolve("vocabulary")
         val installedVocab = directory.resolve(model.vocab)
-        val shared = installedVocab.exists()
+        // 已在的共享词表校验通过才复用；损坏时（核心此时显示为需下载）重新下载一份，装好后原子替换
+        val shared = installedVocab.exists() && intact(installedVocab, model.vocab_size, model.vocab_sha256)
         val total = model.size + model.vocab_size
         try {
-            if (shared) verify(installedVocab, model.vocab_size, model.vocab_sha256)
             download(model, model.file, weights, model.size) { report(it, total) }
             if (!shared) {
                 download(model, model.vocab_remote, vocab, model.vocab_size) { report(model.size + it, total) }
@@ -166,11 +166,13 @@ internal class PleromaInstaller(
             if (!shared) verify(vocab, model.vocab_size, model.vocab_sha256)
             coroutineContext.ensureActive()
             synchronized(PleromaCore) {
-                if (!installedVocab.exists() && !shared) {
+                if (!shared) {
+                    // 校验过的新词表：没有就放进去，已有（损坏，或另一个下载刚装好的同一份）就整体替换，读者不会看到半个文件
                     if (!vocab.renameTo(installedVocab)) throw IOException("Cannot install vocabulary")
                 } else if (!installedVocab.exists() || installedVocab.length() != model.vocab_size) {
                     throw PleromaTransfer.IntegrityError()
                 }
+                // 同名旧文件（例如大小不符的残留）同样整体替换；改名失败时旧文件原样保留
                 if (!weights.renameTo(directory.resolve(model.file))) throw IOException("Cannot install model")
             }
             stage.deleteRecursively()
@@ -201,6 +203,14 @@ internal class PleromaInstaller(
         val hash = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray()).hex()
         return stagingRoot.resolve("${model.id}-$hash")
     }
+
+    private suspend fun intact(file: File, size: Long, expected: String): Boolean =
+        try {
+            verify(file, size, expected)
+            true
+        } catch (error: PleromaTransfer.IntegrityError) {
+            false
+        }
 
     private suspend fun verify(file: File, size: Long, expected: String) {
         if (!file.isFile || file.length() != size) throw PleromaTransfer.IntegrityError()

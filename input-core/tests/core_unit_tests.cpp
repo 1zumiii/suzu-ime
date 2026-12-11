@@ -897,6 +897,71 @@ void test_pleroma_assets() {
     check_reused(ud);
 }
 
+void test_pleroma_asset_integrity() {
+    // 库目录里的文件“存在”不等于“可启用”：权重大小、共享词表校验值不符时界面显示需下载，核心也拒绝启用；
+    // 换回正确的文件后恢复。两边由同一个 resolve 判断，不会出现界面就绪而核心拒绝加载
+    g_case = "pleroma_asset_integrity";
+    fs::path root = fresh_dir("pleroma 完整性");
+    fs::path ud = root / "用户", share = root / "share", lib = ud / "pleroma";
+    fs::create_directories(lib);
+    fs::create_directories(share);
+    spit(lib / "a.gguf", "AAAA");
+    spit(lib / "b.gguf", "BBBB");
+    spit(lib / "s.vocab.txt", "ab\n");
+    std::string a_sha, b_sha, v_sha, out, errors;
+    CHECK(models::sha256_file((lib / "a.gguf").u8string(), &a_sha));
+    CHECK(models::sha256_file((lib / "b.gguf").u8string(), &b_sha));
+    CHECK(models::sha256_file((lib / "s.vocab.txt").u8string(), &v_sha));
+    spit(share / "pleroma.json", R"({"schema": 1,
+  "models": [
+    {"id": "a", "title": "A", "file": "a.gguf", "vocab": "s.vocab.txt", "repo": "r", "revision": "v",
+     "sha256": ")" + a_sha + R"(", "size": 4, "vocab_sha256": ")" + v_sha + R"(", "vocab_size": 3},
+    {"id": "b", "title": "B", "file": "b.gguf", "vocab": "s.vocab.txt", "repo": "r", "revision": "v",
+     "sha256": ")" + b_sha + R"(", "size": 4, "vocab_sha256": ")" + v_sha + R"(", "vocab_size": 3}
+  ],
+  "presets": [{"id": "ab", "name": "AB", "title": "AB", "a": "a", "b": "b", "weight_a": 0.5}]
+})");
+    const std::string cat = (share / "pleroma.json").u8string(), md = (root / "无").u8string();
+    const auto available = [&](const char * id) {
+        CHECK_EQ(pleroma::library_json(ud.u8string(), cat, md, &out), SUZU_OK);
+        const auto at = out.find(std::string("{\"id\":\"") + id + "\"");
+        if (at == std::string::npos) return false;
+        const auto end = out.find('}', at);
+        return out.substr(at, end - at).find(R"("available":true)") != std::string::npos;
+    };
+    const std::string enable = R"({"enabled": true, "id_a": "a", "id_b": "b", "weight_a": 0.5})";
+
+    CHECK(available("a") && available("b"));
+    CHECK_EQ(pleroma::write_json(ud.u8string(), cat, md, enable, &errors), SUZU_OK);
+    CHECK_EQ(pleroma::write_json(ud.u8string(), cat, md, R"({"enabled": false})", &errors), SUZU_OK);
+
+    // 权重写了一半（大小不符）：只影响这个模型
+    spit(lib / "a.gguf", "AAA");
+    CHECK(!available("a") && available("b"));
+    CHECK_EQ(pleroma::write_json(ud.u8string(), cat, md, enable, &errors), SUZU_E_VALIDATION);
+    CHECK(errors.find("还没下载") != std::string::npos);
+    spit(lib / "a.gguf", "AAAA");
+    CHECK(available("a"));
+
+    // 共享词表同体积损坏：用它的两个模型都不可启用
+    spit(lib / "s.vocab.txt", "xy\n");
+    CHECK(!available("a") && !available("b"));
+    CHECK_EQ(pleroma::write_json(ud.u8string(), cat, md, enable, &errors), SUZU_E_VALIDATION);
+    // 安装器换上校验通过的词表后恢复（哈希缓存按修改时间失效）
+    fs::remove(lib / "s.vocab.txt");
+    spit(lib / "s.vocab.txt", "ab\n");
+    CHECK(available("a") && available("b"));
+    CHECK_EQ(pleroma::write_json(ud.u8string(), cat, md, enable, &errors), SUZU_OK);
+    CHECK_EQ(pleroma::read_json(ud.u8string(), cat, md, &out), SUZU_OK);
+    CHECK(out.find(R"("fused":true)") != std::string::npos);
+
+    // 已启用后词表缺失：读出的加载计划不再给出组合，界面同样显示需下载
+    fs::remove(lib / "s.vocab.txt");
+    CHECK(!available("a"));
+    CHECK_EQ(pleroma::read_json(ud.u8string(), cat, md, &out), SUZU_OK);
+    CHECK(out.find(R"("fused":true)") == std::string::npos);
+}
+
 void test_settings_hook() {
     // 旧版接入行嵌套在 patch 里，会让 llm_rerank 等只剩设置页改过的键：写入设置或 migrate 时删掉
     g_case = "settings_hook";
@@ -1463,6 +1528,7 @@ int run_all_tests(const fs::path & root) {
     test_settings_hook();
     test_pleroma();
     test_pleroma_assets();
+    test_pleroma_asset_integrity();
     test_ctxlink_host();
     test_lexicon_sources();
     test_user_dicts();

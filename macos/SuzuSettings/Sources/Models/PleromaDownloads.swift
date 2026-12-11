@@ -122,12 +122,10 @@ struct PleromaDownloads: Sendable {
         let weights = stage.appendingPathComponent("weights")
         let vocabulary = stage.appendingPathComponent("vocabulary")
         let installedVocab = directory.appendingPathComponent(model.vocab)
-        let shared = fm.fileExists(atPath: installedVocab.path)
+        // 已在的共享词表校验通过才复用；损坏时（核心此时显示为需下载）重新下载一份，装好后整体替换
+        let shared = Self.intact(installedVocab, size: model.vocab_size, sha256: model.vocab_sha256)
         let total = Double(model.size + model.vocab_size)
         do {
-            if shared {
-                try ModelLibrary.verify(installedVocab, size: model.vocab_size, sha256: model.vocab_sha256)
-            }
             try await fetch(model, remote: model.file, to: weights, size: model.size) { progress(Double($0) / total) }
             if !shared {
                 try await fetch(model, remote: model.vocab_remote, to: vocabulary, size: model.vocab_size) {
@@ -144,16 +142,30 @@ struct PleromaDownloads: Sendable {
                 do {
                     try fm.moveItem(at: vocabulary, to: installedVocab)
                 } catch where fm.fileExists(atPath: installedVocab.path) {
-                    try ModelLibrary.verify(installedVocab, size: model.vocab_size, sha256: model.vocab_sha256)
+                    // 已有的一份校验不通过（损坏）时，换上这份校验过的
+                    if !Self.intact(installedVocab, size: model.vocab_size, sha256: model.vocab_sha256) {
+                        _ = try fm.replaceItemAt(installedVocab, withItemAt: vocabulary)
+                    }
                 }
             }
             // The model becomes visible only after both assets have passed verification.
-            try fm.moveItem(at: weights, to: directory.appendingPathComponent(model.file))
+            // 同名旧文件（例如大小不符的残留）整体替换；替换失败时旧文件原样保留
+            let installedWeights = directory.appendingPathComponent(model.file)
+            if fm.fileExists(atPath: installedWeights.path) {
+                _ = try fm.replaceItemAt(installedWeights, withItemAt: weights)
+            } else {
+                try fm.moveItem(at: weights, to: installedWeights)
+            }
             try? fm.removeItem(at: stage)
         } catch ModelLibrary.Failure.integrity {
             try? fm.removeItem(at: stage)
             throw ModelLibrary.Failure.integrity
         }
+    }
+
+    private static func intact(_ file: URL, size: Int64, sha256: String) -> Bool {
+        guard FileManager.default.fileExists(atPath: file.path) else { return false }
+        return (try? ModelLibrary.verify(file, size: size, sha256: sha256)) != nil
     }
 
     private func staging(for model: PleromaModel) -> URL {

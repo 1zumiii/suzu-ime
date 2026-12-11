@@ -280,7 +280,7 @@ bool is_file(const std::string & p) {
 
 uint64_t as_size(double v) { return v > 0 && std::isfinite(v) ? (uint64_t)v : 0; }
 
-// 模型与词表的本地路径：库目录里有就用库目录的；否则在“模型”页的下载目录里找 SHA-256 一致的同一文件，
+// 模型与词表的本地路径：库目录里有（大小与名录一致，词表还要校验值一致）就用库目录的；否则在“模型”页的下载目录里找 SHA-256 一致的同一文件，
 // 找到就直接引用它。都没有时返回库目录里的位置（文件不存在，available 为 false）
 struct Resolved {
     std::string model, vocab;
@@ -317,7 +317,8 @@ Resolved resolve(const Paths & ps, const Model & m) {
         const auto candidate = std::find(others.begin(), others.end(), parent);
         if (candidate != others.end()) std::rotate(others.begin(), candidate, candidate + 1);
     }
-    r.vocab = assets::locate({m.vocab, m.vocab_sha256, as_size(m.vocab_size)}, own, others, cache);
+    // 词表多个模型共用且很小：库目录里的也按校验值认，损坏时显示为需下载，由安装器换上校验通过的一份
+    r.vocab = assets::locate({m.vocab, m.vocab_sha256, as_size(m.vocab_size), true}, own, others, cache);
     r.available = !r.model.empty() && !r.vocab.empty();
     if (r.model.empty()) r.model = path_of(ps.ud, m.file);
     if (r.vocab.empty()) r.vocab = path_of(ps.ud, m.vocab);

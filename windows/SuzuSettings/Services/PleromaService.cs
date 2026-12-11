@@ -292,7 +292,7 @@ public static class PleromaJson
 /// <summary>
 /// 下载模型库里的一个模型：来源与目录模型同一套下载器（HuggingFace 与镜像，repo/revision/file；
 /// 词表为名录的 vocab_remote，缺省 file + ".vocab.txt"），模型与词表都按名录的 SHA-256 校验，
-/// 通过后放进模型库目录：模型按 file、词表按 vocab 命名；共用的词表已在时不覆盖。
+/// 通过后放进模型库目录：模型按 file、词表按 vocab 命名；共用的词表已在且校验通过时不覆盖，损坏时替换。
 /// 下载失败或取消时抛出，已下的部分留在暂存目录，再调用接着下；下完以后（装好或校验失败）暂存都会清掉。
 /// </summary>
 public static class PleromaDownloads
@@ -319,7 +319,16 @@ public static class PleromaDownloads
             }
             Directory.CreateDirectory(libraryDir);
             string vocabDst = Path.Combine(libraryDir, m.Vocab);
-            if (!File.Exists(vocabDst)) File.Move(vocabPath, vocabDst);
+            if (!File.Exists(vocabDst))
+            {
+                File.Move(vocabPath, vocabDst);
+            }
+            else if (m.VocabSha256.Length > 0 &&
+                     !string.Equals(await Sha256Async(vocabDst), m.VocabSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                // 已在的共享词表校验不通过（核心此时显示为需下载）：换上这份校验过的
+                File.Move(vocabPath, vocabDst, overwrite: true);
+            }
             File.Move(modelPath, Path.Combine(libraryDir, m.File), overwrite: true);
         }
         finally

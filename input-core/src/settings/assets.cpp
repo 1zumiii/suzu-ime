@@ -83,38 +83,46 @@ std::string lower(std::string s) {
 std::string locate(const Want & want, const std::string & own_dir, const std::vector<std::string> & other_dirs,
                    const std::string & cache_file) {
     std::error_code ec;
+    const std::string sha = lower(want.sha256);
+    const bool known = sha.size() == 64 && want.size != 0;
+    Cache cache;
+    bool loaded = false, dirty = false;
+    // 文件内容与 want 的 SHA-256 一致（哈希按 路径+大小+修改时间 缓存，同一个文件只算一次）
+    const auto matches = [&](const fs::path & p, const Stamp & st) {
+        if (!loaded) { cache = read_cache(cache_file); loaded = true; }
+        const std::string key = p.generic_u8string();
+        auto hit = cache.find(key);
+        if (hit != cache.end() && hit->second.first == st) return hit->second.second == sha;
+        std::string hex;
+        uint64_t n = 0;
+        if (!models::sha256_file(p.u8string(), &hex, &n)) return false;
+        cache[key] = {st, hex};
+        dirty = true;
+        return hex == sha;
+    };
+
+    std::string found;
     if (!want.name.empty() && !own_dir.empty()) {
         const fs::path own = fs::u8path(own_dir) / fs::u8path(want.name);
-        if (fs::is_regular_file(own, ec)) return own.generic_u8string();
+        Stamp st;
+        // 自己目录里的文件：大小已知时要一致；verify_own 时还要校验值一致。不合格的不算，继续在其他目录里找
+        if (stamp_of(own, &st) && (want.size == 0 || st.size == want.size) &&
+            (!want.verify_own || !known || matches(own, st)))
+            found = own.generic_u8string();
     }
-    const std::string sha = lower(want.sha256);
-    if (sha.size() != 64 || want.size == 0) return "";
-
-    Cache cache = read_cache(cache_file);
-    bool dirty = false;
-    std::string found;
-    for (const auto & d : other_dirs) {
-        if (d.empty()) continue;
-        fs::directory_iterator it(fs::u8path(d), ec), end;
-        if (ec) { ec.clear(); continue; }
-        for (; it != end && found.empty(); it.increment(ec)) {
-            if (ec) break;
-            Stamp st;
-            if (!stamp_of(it->path(), &st) || st.size != want.size) continue;
-            const std::string key = it->path().generic_u8string();
-            std::string hex;
-            auto hit = cache.find(key);
-            if (hit != cache.end() && hit->second.first == st) {
-                hex = hit->second.second;
-            } else {
-                uint64_t n = 0;
-                if (!models::sha256_file(it->path().u8string(), &hex, &n)) continue;
-                cache[key] = {st, hex};
-                dirty = true;
+    if (found.empty() && known) {
+        for (const auto & d : other_dirs) {
+            if (d.empty()) continue;
+            fs::directory_iterator it(fs::u8path(d), ec), end;
+            if (ec) { ec.clear(); continue; }
+            for (; it != end && found.empty(); it.increment(ec)) {
+                if (ec) break;
+                Stamp st;
+                if (!stamp_of(it->path(), &st) || st.size != want.size) continue;
+                if (matches(it->path(), st)) found = it->path().generic_u8string();
             }
-            if (hex == sha) found = key;
+            if (!found.empty()) break;
         }
-        if (!found.empty()) break;
     }
     if (dirty) {
         // 只留仍然存在的文件，免得缓存越积越多
