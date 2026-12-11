@@ -532,6 +532,7 @@ const char * kBuilt =
     "  unified:\n"
     "    alpha: 0.05\n"
     "    top_gate: 2.5\n"
+    "    pg: 2.5\n"
     "recent_boost_filter:\n"
     "  idx: 2\n"
     "  window_hours: 72\n"
@@ -551,8 +552,13 @@ void test_settings_describe_and_read() {
     CHECK(d.front() == '[' && d.back() == ']');
     size_t n = 0;
     for (size_t p = d.find("\"key\":"); p != std::string::npos; p = d.find("\"key\":", p + 1)) n++;
-    CHECK_EQ(n, (size_t)21);
+    CHECK_EQ(n, (size_t)22);
     CHECK(d.find(R"("key":"llm_rerank/unified/stick")") != std::string::npos);
+    // 个人习惯的两项接到统一排序实际读取的键上，短词门控单列一项
+    CHECK(d.find(R"("key":"llm_rerank/unified/pg")") != std::string::npos);
+    CHECK(d.find(R"("key":"llm_rerank/unified/fb")") != std::string::npos);
+    CHECK(d.find(R"("key":"llm_rerank/unified/short_gate")") != std::string::npos);
+    CHECK(d.find("pair_gamma") == std::string::npos && d.find("freq_beta") == std::string::npos);
     CHECK(d.find(R"("key":"emoji_defer_filter/min_position","group":"候选显示","type":"int")") != std::string::npos);
     CHECK(d.find(R"("key":"key_binder/drop_cand","group":"快捷键","type":"key")") != std::string::npos);
     CHECK(d.find(R"("key":"llm_rerank/mixed_ambiguous","group":"中英混输","type":"bool")") != std::string::npos);
@@ -569,11 +575,15 @@ void test_settings_describe_and_read() {
     CHECK(j.find(R"("llm_rerank/unified/top_gate":1.5)") != std::string::npos);
     CHECK(j.find(R"("llm_rerank/stage2":true)") != std::string::npos);
     CHECK(j.find(R"("recent_boost_filter/window_hours":72)") != std::string::npos);
+    CHECK(j.find(R"("llm_rerank/unified/short_gate":2.5)") != std::string::npos);
+    CHECK(j.find(R"("llm_rerank/unified/pg":1.5)") != std::string::npos);
+    CHECK(j.find(R"("llm_rerank/unified/fb":0)") != std::string::npos);
     // 有编译产物：取生效值
     spit(dir / "build" / "rime_ice.schema.yaml", kBuilt);
     j = read_settings(dir);
     CHECK(j.find(R"("llm_rerank/unified/top_gate":2.5)") != std::string::npos);
     CHECK(j.find(R"("llm_rerank/max_candidates":12)") != std::string::npos);
+    CHECK(j.find(R"("llm_rerank/unified/pg":2.5)") != std::string::npos);
     CHECK(j.find(R"("llm_rerank/stage2":false)") != std::string::npos);
     // 覆盖值优先（Python 设置页写出的格式，带注释、引号）
     spit(dir / "suzu_settings.yaml",
@@ -635,7 +645,7 @@ void test_settings_write() {
     const std::string before = slurp(dir / "suzu_settings.yaml");
     CHECK_EQ(settings::write_json(dir.u8string(),
                                   R"({"llm_rerank/unified/top_gate": 11, "llm_rerank/max_candidates": 3.5, "llm_rerank/stage2": 1,
-                                      "recent_boost_filter/idx": "2", "bogus": 1, "llm_rerank/freq_beta": 1})",
+                                      "recent_boost_filter/idx": "2", "bogus": 1, "llm_rerank/unified/fb": 1})",
                                   &errors),
              SUZU_E_VALIDATION);
     CHECK(errors.find(R"("llm_rerank/unified/top_gate":"首位门控 须在 0 到 10 之间")") != std::string::npos);
@@ -643,7 +653,7 @@ void test_settings_write() {
     CHECK(errors.find(R"("llm_rerank/stage2":"四字两阶段排序 须为开或关")") != std::string::npos);
     CHECK(errors.find(R"("recent_boost_filter/idx":"提升到第几位 须为数字")") != std::string::npos);
     CHECK(errors.find(R"("bogus":"未知设置：bogus")") != std::string::npos);
-    CHECK(errors.find("freq_beta") == std::string::npos);
+    CHECK(errors.find("unified/fb") == std::string::npos);
     CHECK_EQ(slurp(dir / "suzu_settings.yaml"), before);
 
     CHECK_EQ(settings::write_json(dir.u8string(), "{not json", &errors), SUZU_E_INVALID_ARGUMENT);
@@ -894,7 +904,7 @@ void test_settings_hook() {
     {
         // 没有 custom.yaml：不新建
         fs::path dir = fresh_dir("hook_new");
-        CHECK_EQ(settings::write_json(dir.u8string(), R"({"llm_rerank/freq_beta": 2})", &errors), SUZU_OK);
+        CHECK_EQ(settings::write_json(dir.u8string(), R"({"llm_rerank/unified/fb": 2})", &errors), SUZU_OK);
         CHECK(!fs::exists(dir / "rime_ice.custom.yaml"));
         CHECK(!settings::migrate(dir.u8string()));
     }
@@ -912,7 +922,7 @@ void test_settings_hook() {
         const std::string text = "# 注释\npatch:\n    foo: 1";
         spit(dir / "rime_ice.custom.yaml",
              text + "\n\n    # Suzu 设置页的覆盖值（suzu_settings.yaml），文件不存在时不影响部署\n    __patch: suzu_settings:/patch?\n");
-        CHECK_EQ(settings::write_json(dir.u8string(), R"({"llm_rerank/freq_beta": 2})", &errors), SUZU_OK);
+        CHECK_EQ(settings::write_json(dir.u8string(), R"({"llm_rerank/unified/fb": 2})", &errors), SUZU_OK);
         CHECK_EQ(slurp(dir / "rime_ice.custom.yaml"), text + "\n");
         CHECK(slurp(dir / "rime_ice.custom.yaml.bak-before-settings").find("__patch: suzu_settings") != std::string::npos);
         CHECK(!settings::migrate(dir.u8string()));

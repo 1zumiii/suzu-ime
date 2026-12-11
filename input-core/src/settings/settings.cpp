@@ -49,7 +49,9 @@ struct Field {
 // 与 Lua 里的默认值，只在用户目录还没有编译产物时使用
 const Field kFields[] = {
     {"AI 排序", "llm_rerank/unified/top_gate", Type::Float, 0, 10, 0.1, 1.5, "首位门控",
-     "数值越大，AI 越倾向于保留原首选。0 为关闭。"},
+     "数值越大，AI 越倾向于保留原首选。0 为关闭。有上文且候选不超过 3 个字时改用短词首位门控。"},
+    {"AI 排序", "llm_rerank/unified/short_gate", Type::Float, 0, 10, 0.1, 2.5, "短词首位门控",
+     "有上文且候选不超过 3 个字时的首位门控。数值越大，AI 越倾向于保留原首选。0 为关闭。"},
     {"AI 排序", "llm_rerank/unified/alpha", Type::Float, 0, 2, 0.01, 0.05, "名次先验系数",
      "数值越大，候选排序越倾向于词库原有顺序。"},
     {"AI 排序", "llm_rerank/max_candidates", Type::Int, 2, 20, 1, 10, "重排候选数",
@@ -60,9 +62,10 @@ const Field kFields[] = {
      "数值越大，长句输入时已显示的前缀越稳定。0 为关闭。"},
     {"AI 排序", "llm_rerank/long_sentence_keep", Type::Int, 0, 10, 1, 2, "长句候选上限",
      "限制 6 字及以上整句候选的显示数量。0 为不限。"},
-    {"个人习惯", "llm_rerank/pair_gamma", Type::Float, 0, 5, 0.1, 1.5, "个人词对系数",
+    // 统一排序读 unified/pg、unified/fb；llm_rerank/pair_gamma、freq_beta 是旧排序的键，统一排序不读
+    {"个人习惯", "llm_rerank/unified/pg", Type::Float, 0, 5, 0.1, 1.5, "个人词对系数",
      "数值越大，常用的前后词搭配越靠前。0 为关闭。"},
-    {"个人习惯", "llm_rerank/freq_beta", Type::Float, 0, 5, 0.1, 1.5, "词频系数",
+    {"个人习惯", "llm_rerank/unified/fb", Type::Float, 0, 5, 0.1, 0, "词频系数",
      "数值越大，本次会话用过的词越靠前。0 为关闭。"},
     {"最近用过的词", "recent_boost_filter/idx", Type::Int, 1, 9, 1, 2, "提升到第几位",
      "最近用过的词提升到的位置。1 为首位。"},

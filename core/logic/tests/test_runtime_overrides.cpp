@@ -61,6 +61,10 @@ TCASE("runtime_overrides_rerank_filter_hot_reload") {
     host.ud = dir.u8string();
     host.cfg.v["llm_rerank/unified/top_gate"] = "1.5";
     host.cfg.v["llm_rerank/unified/stick"] = "1.5";
+    // 设置页的“个人词对系数”“词频系数”“短词首位门控”写的就是这几个键
+    host.cfg.v["llm_rerank/unified/pg"] = "3";
+    host.cfg.v["llm_rerank/unified/fb"] = "0.7";
+    host.cfg.v["llm_rerank/unified/short_gate"] = "4";
     host.cfg.v["llm_rerank/max_candidates"] = "10";
     host.cfg.v["llm_rerank/long_sentence_keep"] = "2";
     host.cfg.v["llm_rerank/stage2"] = "true";
@@ -72,6 +76,9 @@ TCASE("runtime_overrides_rerank_filter_hot_reload") {
     // 1) 初始读取方案基础值
     const FilterConfig & c0 = rf.config();
     CHECK_NEAR(c0.uni.top_gate, 1.5, 1e-9);
+    CHECK_NEAR(c0.uni.pg, 3.0, 1e-9);
+    CHECK_NEAR(c0.uni.fb, 0.7, 1e-9);
+    CHECK_NEAR(c0.uni.short_gate, 4.0, 1e-9);
     CHECK_EQ(c0.max_candidates, 10);
     CHECK_EQ(c0.stage2, true);
     CHECK_EQ(c0.mixed_ambiguous, false);
