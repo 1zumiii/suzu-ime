@@ -7,8 +7,10 @@
 #include <chrono>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <suzu/win/protocol/frame.h>
 #include <suzu/win/protocol/messages.h>
@@ -310,6 +312,20 @@ struct FakeServer {
   std::atomic<int> key_mode{static_cast<int>(FakeKeyMode::kSnapshot)};
   std::atomic<int> connections{0};
   std::atomic<bool> activate_ascii{false};   // 新会话 Activate 回报的中英文状态
+  std::atomic<int> command_error{0};          // 非 0 时 Command 回这个错误码
+  std::mutex log_mu;
+  std::vector<std::string> log;               // 按到达顺序记 cmd:<arg>、ctx:<text>、key
+
+  void Log(std::string e) {
+    std::lock_guard<std::mutex> lock(log_mu);
+    log.push_back(std::move(e));
+  }
+  std::vector<std::string> TakeLog() {
+    std::lock_guard<std::mutex> lock(log_mu);
+    std::vector<std::string> out;
+    out.swap(log);
+    return out;
+  }
   suzu::win::transport::PipeServer server{4};
   std::thread thread;
 
@@ -359,6 +375,7 @@ struct FakeServer {
       } else if (type == MessageType::kProcessKeyRequest) {
         ProcessKeyRequest req;
         DecodeProcessKeyRequest(f.payload, req);
+        Log("key");
         const auto mode = static_cast<FakeKeyMode>(key_mode.load());
         if (mode == FakeKeyMode::kStall) {
           continue;  // never answer
@@ -376,6 +393,26 @@ struct FakeServer {
           EncodeSnapshotResponse(s, out);
           conn.SendFrame(static_cast<uint16_t>(MessageType::kSnapshotResponse), f.header.request_id, out, 1000);
         }
+      } else if (type == MessageType::kCommandRequest) {
+        CommandRequest req;
+        DecodeCommandRequest(f.payload, req);
+        Log("cmd:" + std::to_string(req.arg));
+        if (command_error.load() != 0) {
+          EncodeErrorResponse(ErrorResponse{static_cast<ErrorCode>(command_error.load()), "busy"}, out);
+          conn.SendFrame(static_cast<uint16_t>(MessageType::kErrorResponse), f.header.request_id, out, 1000);
+        } else {
+          SnapshotResponse s;
+          s.session_id = req.session_id;
+          s.focus_gen = req.focus_gen;
+          s.key_seq = req.key_seq;
+          EncodeSnapshotResponse(s, out);
+          conn.SendFrame(static_cast<uint16_t>(MessageType::kSnapshotResponse), f.header.request_id, out, 1000);
+        }
+      } else if (type == MessageType::kSetHostContextRequest) {
+        SetHostContextRequest req;
+        DecodeSetHostContextRequest(f.payload, req);
+        Log("ctx:" + req.text_before_cursor);
+        conn.SendFrame(static_cast<uint16_t>(MessageType::kAckResponse), f.header.request_id, out, 1000);
       } else if (type == MessageType::kDestroySessionRequest) {
         return;
       }
@@ -552,6 +589,73 @@ void TestToastAnchor() {
   EXPECT(c.left == 500 && c.top == 500 && c.right == 500 && c.bottom == 500);
 }
 
+// 宿主编辑：连按退格只合成一条命令，排在按键之前（至多多一次往返）。
+void TestClientHostEditNetCount() {
+  const std::wstring pipe =
+      L"\\\\.\\pipe\\Suzu.TipUnitTest." + std::to_wstring(GetCurrentProcessId()) + L".edit";
+  FakeServer fake(pipe);
+  IpcSessionClient client(pipe);
+  suzu::win::protocol::SnapshotResponse snap;
+
+  EXPECT(client.Activate("notepad.exe", false, snap));
+  fake.TakeLog();
+  for (int i = 0; i < 10; ++i) client.NoteHostEdit(1);
+  EXPECT(client.ProcessKey('a', 0, snap));
+  const auto log = fake.TakeLog();
+  EXPECT(log.size() == 2);
+  EXPECT(log.size() == 2 && log[0] == "cmd:" + std::to_string(1 | (9 << 8)) && log[1] == "key");
+  EXPECT(!client.HasPending());
+}
+
+// 记下上文后又发生编辑：旧上文不能发出，编辑本身仍要送到。
+void TestClientHostEditDropsOlderContext() {
+  const std::wstring pipe =
+      L"\\\\.\\pipe\\Suzu.TipUnitTest." + std::to_wstring(GetCurrentProcessId()) + L".stale";
+  FakeServer fake(pipe);
+  IpcSessionClient client(pipe);
+  suzu::win::protocol::SnapshotResponse snap;
+
+  EXPECT(client.Activate("notepad.exe", false, snap));
+  client.NoteHostEdit(1);
+  client.SetPendingHostContext(0, false, "旧上文");
+  client.NoteHostEdit(1);
+  client.FlushPending();
+  auto log = fake.TakeLog();
+  EXPECT(log.size() == 1 && log[0] == "cmd:" + std::to_string(1 | (1 << 8)));
+  client.SetPendingHostContext(0, false, "早于编辑");
+  client.NoteHostEdit(3);
+  EXPECT(client.ProcessKey('a', 0, snap));
+  log = fake.TakeLog();
+  EXPECT(log.size() == 2 && log[0] == "cmd:3" && log[1] == "key");
+}
+
+// 编辑没送到（服务忙）：保留待发，不推上文；服务恢复后先发编辑。
+void TestClientHostEditFailureKeepsPending() {
+  const std::wstring pipe =
+      L"\\\\.\\pipe\\Suzu.TipUnitTest." + std::to_wstring(GetCurrentProcessId()) + L".busy";
+  FakeServer fake(pipe);
+  IpcSessionClient client(pipe);
+  suzu::win::protocol::SnapshotResponse snap;
+
+  EXPECT(client.Activate("notepad.exe", false, snap));
+  fake.command_error = static_cast<int>(suzu::win::protocol::ErrorCode::kQueueFull);
+  fake.TakeLog();
+  client.NoteHostEdit(1);
+  client.NoteHostEdit(1);
+  EXPECT(!client.SetHostContext(0, false, "新上文"));
+  EXPECT(client.HasPendingEdit());
+  auto log = fake.TakeLog();
+  EXPECT(log.size() == 1 && log[0] == "cmd:" + std::to_string(1 | (1 << 8)));
+
+  fake.command_error = 0;
+  client.SetPendingHostContext(0, false, "后读到的");
+  client.FlushPending();
+  EXPECT(!client.HasPending());
+  log = fake.TakeLog();
+  EXPECT(log.size() == 2 && log[0] == "cmd:" + std::to_string(1 | (1 << 8)) &&
+         log[1] == "ctx:后读到的");
+}
+
 int main() {
   TestKeyTranslator();
   TestKeyFlowTestIsPure();
@@ -569,6 +673,9 @@ int main() {
   TestClientDetectsDeadServerWithoutKey();
   TestClientServerErrorKeepsConnection();
   TestClientKeyTimeoutIsShort();
+  TestClientHostEditNetCount();
+  TestClientHostEditDropsOlderContext();
+  TestClientHostEditFailureKeepsPending();
 
   if (g_failures > 0) {
     std::cerr << g_failures << " TIP unit test(s) failed.\n";

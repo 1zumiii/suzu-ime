@@ -1580,8 +1580,9 @@ void TextService::NoteTypingKey(UINT vk) noexcept {
 // 宿主上文跟踪
 //
 // 空闲时退格、方向键、点击等编辑不经过服务，核心手里的上文会过时。这里分两步：
-// 1. 感知到编辑就记下（IpcSessionClient::NoteHostEdit），只在内存里排队。下一次按键、
-//    命令或推送上文都会先把它发出，核心因此不会再用过时的快照。
+// 1. 感知到编辑就记下（IpcSessionClient::NoteHostEdit），只在内存里记净退格数或“无法推算”。
+//    下一次按键、命令或推送上文前合成一条命令发出（至多一次往返），核心因此不会再用过时的快照。
+//    新编辑让更早读到、还没发出的上文作废。
 // 2. 重读光标前文字放在编辑通知里做（只读），推送交给 80ms 去抖定时器，不在 TSF 回调里
 //    走命名管道。按住退格时只在停下后推送一次。
 // ===================================================================
@@ -1597,16 +1598,16 @@ void CALLBACK ContextTimerProc(HWND, UINT, UINT_PTR, DWORD) {
 }
 
 // 交给应用的按键对光标前文字的影响。0 表示不改文字也不动光标。
-// has_selection：已知当前有非空选区，此时退格、Delete 删的是选区，不是尾部的一个字。
-int32_t PassthroughEditKind(const KeyStateInput& ks, bool has_selection) {
+// maybe_selection：可能有非空选区（已知非空，或可读宿主里没读到），此时退格、Delete 删的可能是选区。
+int32_t PassthroughEditKind(const KeyStateInput& ks, bool maybe_selection) {
   const bool chord = ks.ctrl || ks.alt || ks.win;
   switch (ks.vk) {
     case VK_BACK:
       if (chord) return kHostEditOther;  // Ctrl+退格删一个词
-      return has_selection ? kHostEditOther : kHostEditBackspace;
+      return maybe_selection ? kHostEditOther : kHostEditBackspace;
     case VK_DELETE:
       if (chord || ks.shift) return kHostEditOther;  // Shift+Delete 是剪切
-      return has_selection ? kHostEditOther : kHostEditDelete;
+      return maybe_selection ? kHostEditOther : kHostEditDelete;
     case 'C':
     case VK_INSERT:
       // 复制不改文字；Shift+Insert 是粘贴，Insert 切换改写模式，都按无法推算处理
@@ -1641,7 +1642,8 @@ void TextService::NotePassthroughKey(const KeyStateInput& ks, LPARAM lparam) {
   noted_vk_ = ks.vk;
   noted_lparam_ = lparam;
   noted_time_ = t;
-  const int32_t kind = PassthroughEditKind(ks, host_sel_known_ && !host_collapsed_);
+  const bool maybe_selection = host_readable_ && !(host_sel_known_ && host_collapsed_);
+  const int32_t kind = PassthroughEditKind(ks, maybe_selection);
   if (kind == 0) {
     return;
   }
@@ -1676,6 +1678,7 @@ void TextService::TrackHostEdit(ITfContext* context,
   }
   host_sel_known_ = sel_known;
   host_collapsed_ = collapsed;
+  if (sel_known) host_readable_ = true;
 
   // 刚打过字或刚上屏：变化是按键带来的，按键时已经记过（上屏则本就是会话历史）。
   // 否则是点击、宿主自动补全等，核心无法推算。
@@ -1728,6 +1731,7 @@ void TextService::ResetHostTracking() noexcept {
   StopContextTimer();
   host_sel_known_ = false;
   host_collapsed_ = true;
+  host_readable_ = false;
   noted_vk_ = 0;
   noted_lparam_ = 0;
   noted_time_ = 0;

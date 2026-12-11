@@ -227,6 +227,8 @@ class TextService final : public ITfTextInputProcessorEx,
   // 宿主上文跟踪（见 TrackHostEdit）。选区状态未知时 host_sel_known_ 为 false。
   bool host_sel_known_ = false;
   bool host_collapsed_ = true;
+  // 本次焦点里读到过选区：宿主可读。可读宿主里选区未知不当作已收拢；读不到的宿主（终端等）按会话历史尽力推算
+  bool host_readable_ = false;
   ULONGLONG last_own_edit_ms_ = 0;  // 输入法自己上屏或替换文字的时间
   UINT_PTR ctx_timer_ = 0;
   // 同一条按键消息 TSF 可能多次调用 OnTestKeyDown：按消息去重

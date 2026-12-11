@@ -361,6 +361,7 @@ bool IpcSessionClient::EnsureSession(uint64_t now_ms, bool reactivate) {
 
   server_instance_id_ = hello_resp.server_instance_id;
   session_id_ = create_resp.session_id;
+  host_edit_rejected_ = false;  // 新会话：服务可能已换成新核心
   backoff_ms_ = kMinBackoffMs;
   next_retry_ms_ = 0;
   rebuilt_ = true;
@@ -470,7 +471,7 @@ bool IpcSessionClient::ProcessKey(int32_t keycode,
     return false;
   }
 
-  FlushPending();  // 先让核心知道按键之前宿主里发生的编辑，再处理这个键
+  FlushBeforeRequest();  // 先让核心知道按键之前宿主里发生的编辑，再处理这个键
   if (!IsConnected()) {
     return false;
   }
@@ -504,8 +505,20 @@ bool IpcSessionClient::ProcessKey(int32_t keycode,
 bool IpcSessionClient::SendCommand(int32_t command,
                                    int32_t arg,
                                    SnapshotResponse& out_snap) {
-  FlushPending();
+  FlushBeforeRequest();
   return SendCommandNow(command, arg, out_snap);
+}
+
+void IpcSessionClient::FlushBeforeRequest() {
+  // 有编辑时只发编辑（至多一条命令）：编辑之后读到的上文可能早于编辑落地，不随请求发出，
+  // 交给去抖定时器或上屏后的重读。没有编辑时把记下的上文先推上去。
+  if (HasPendingEdit()) {
+    pending_context_ = false;
+    pending_text_.clear();
+    FlushPendingEdits();
+  } else {
+    FlushPending();
+  }
 }
 
 bool IpcSessionClient::SendCommandNow(int32_t command,
@@ -592,24 +605,29 @@ bool IpcSessionClient::CursorSwapOnce(const std::string& text,
 }
 
 namespace {
-constexpr int32_t kCmdHostEdit = 10;     // SUZU_CMD_HOST_EDIT
-constexpr int32_t kHostEditOther = 3;    // SUZU_HOST_EDIT_OTHER
-constexpr size_t kMaxPendingEdits = 32;  // 再多就合成一次“无法推算”
+// SUZU_CMD_HOST_EDIT、SuzuHostEdit 与 SUZU_HOST_EDIT_ARG，见 suzu_core.h（TIP 不依赖核心头文件）
+constexpr int32_t kCmdHostEdit = 10;
+constexpr int32_t kHostEditBackspace = 1;
+constexpr int32_t kHostEditDelete = 2;
+constexpr int32_t kHostEditOther = 3;
+constexpr int32_t kHostEditMaxRepeat = 64;
+constexpr int32_t HostEditArg(int32_t kind, int32_t count) { return kind | ((count - 1) << 8); }
 }  // namespace
 
 void IpcSessionClient::NoteHostEdit(int32_t kind) {
-  if (!IsConnected()) {
+  if (!IsConnected() || host_edit_rejected_) {
     return;
   }
-  if (kind == kHostEditOther && !pending_edits_.empty() &&
-      pending_edits_.back() == kHostEditOther) {
-    return;
+  // 早先读到的上文不覆盖这次编辑，不能再发
+  pending_context_ = false;
+  pending_text_.clear();
+  if (kind == kHostEditBackspace) {
+    if (++pending_backspaces_ > kHostEditMaxRepeat) pending_unsure_ = true;
+  } else if (kind == kHostEditDelete) {
+    pending_delete_ = true;  // 选区已收拢时光标前的文字不变，只需让快照作废
+  } else {
+    pending_unsure_ = true;
   }
-  if (pending_edits_.size() >= kMaxPendingEdits) {
-    pending_edits_.assign(1, kHostEditOther);
-    return;
-  }
-  pending_edits_.push_back(kind);
 }
 
 void IpcSessionClient::SetPendingHostContext(int32_t source,
@@ -625,53 +643,78 @@ void IpcSessionClient::SetPendingHostContext(int32_t source,
 }
 
 void IpcSessionClient::DropPending() noexcept {
-  pending_edits_.clear();
+  pending_backspaces_ = 0;
+  pending_delete_ = false;
+  pending_unsure_ = false;
   pending_context_ = false;
   pending_text_.clear();
 }
 
-void IpcSessionClient::FlushPendingEdits() {
-  // 编辑先于上文发出：核心收到编辑后让旧快照作废，随后的上文才是新的。
-  std::vector<int32_t> edits;
-  edits.swap(pending_edits_);
-  for (const int32_t kind : edits) {
-    SnapshotResponse ignored;
-    if (!SendCommandNow(kCmdHostEdit, kind, ignored)) {
-      break;  // 连接断了：重连后是新会话，没有旧上文可用
-    }
+bool IpcSessionClient::FlushPendingEdits() {
+  if (!HasPendingEdit()) {
+    return true;
   }
+  int32_t arg = HostEditArg(kHostEditDelete, 1);
+  if (pending_unsure_) {
+    arg = HostEditArg(kHostEditOther, 1);
+  } else if (pending_backspaces_ > 0) {
+    arg = HostEditArg(kHostEditBackspace, pending_backspaces_);
+  }
+  SnapshotResponse ignored;
+  if (SendCommandNow(kCmdHostEdit, arg, ignored)) {
+    pending_backspaces_ = 0;
+    pending_delete_ = false;
+    pending_unsure_ = false;
+    return true;
+  }
+  if (!IsConnected()) {
+    DropPending();  // 重连后是新会话，没有旧上文可用
+    return false;
+  }
+  switch (last_error()) {
+    case ErrorCode::kMalformedPayload:
+      // 服务不认这条命令（旧核心）：本连接不再发，免得每个键白跑一趟
+      host_edit_rejected_ = true;
+      DropPending();
+      break;
+    case ErrorCode::kOk:              // 回复属于旧焦点
+    case ErrorCode::kSessionNotFound:  // 会话会重建，新会话没有旧上文
+      DropPending();
+      break;
+    default:
+      break;  // 服务忙、没准备好等：保留，下次再发
+  }
+  return false;
 }
 
 void IpcSessionClient::FlushPending() {
-  if (flushing_ || !HasPending()) {
+  if (!HasPending()) {
     return;
   }
   if (!IsConnected()) {
     DropPending();
     return;
   }
-  flushing_ = true;
-  FlushPendingEdits();
+  if (!FlushPendingEdits()) {
+    return;  // 编辑没送到：上文留着，不能抢在编辑前面
+  }
   if (pending_context_ && IsConnected()) {
     pending_context_ = false;
     std::string text;
     text.swap(pending_text_);
     SetHostContextNow(pending_source_, pending_secure_, text);
   }
-  flushing_ = false;
 }
 
 bool IpcSessionClient::SetHostContext(int32_t source,
                                       bool secure_input,
                                       const std::string& text_before_cursor) {
-  // 这次读到的上文比记下的新：先发出编辑，记下的上文作废
-  if (!flushing_) {
-    flushing_ = true;
-    FlushPendingEdits();
-    flushing_ = false;
-  }
+  // 这次读到的上文比记下的新：记下的上文作废。编辑没送到时不推，免得之后补发的编辑盖掉这份新上文
   pending_context_ = false;
   pending_text_.clear();
+  if (!FlushPendingEdits()) {
+    return false;
+  }
   return SetHostContextNow(source, secure_input, text_before_cursor);
 }
 

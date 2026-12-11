@@ -53,13 +53,17 @@ class IpcSessionClient {
                    int32_t arg,
                    protocol::SnapshotResponse& out_snap);
 
-  // 宿主里发生了核心看不到的编辑（SUZU_CMD_HOST_EDIT 的参数）。只记在内存里，不碰命名管道；
-  // 下一次按键、命令、推送上文或 FlushPending 时按发生顺序先发出，旧快照因此不会被用到。
+  // 宿主里发生了核心看不到的编辑（SuzuHostEdit）。只记在内存里，不碰命名管道：连按退格只记净次数，
+  // 有一次无法推算就整体记为无法推算。下一次按键、命令、推送上文或 FlushPending 时合成一条发出。
+  // 新编辑让更早读到、还没发出的上文作废。
   void NoteHostEdit(int32_t kind);
   // 编辑后读到的光标前文字，等 FlushPending 时推送（新的一次覆盖旧的）。
   void SetPendingHostContext(int32_t source, bool secure_input, std::string text_before_cursor);
-  bool HasPending() const noexcept { return !pending_edits_.empty() || pending_context_; }
-  // 依次发出记下的编辑与上文。只在 TSF 编辑会话之外调用。
+  bool HasPending() const noexcept { return HasPendingEdit() || pending_context_; }
+  bool HasPendingEdit() const noexcept {
+    return pending_backspaces_ > 0 || pending_delete_ || pending_unsure_;
+  }
+  // 发出记下的编辑（至多一条命令），成功后再推上文。只在 TSF 编辑会话之外调用。
   void FlushPending();
 
   // 光标换词请求：用本对象自己的连接（握手后不建输入会话），一次性发请求收结果再关闭。
@@ -95,7 +99,9 @@ class IpcSessionClient {
   bool EnsureSession(uint64_t now_ms, bool reactivate = true);
   bool SendCommandNow(int32_t command, int32_t arg, protocol::SnapshotResponse& out_snap);
   bool SetHostContextNow(int32_t source, bool secure_input, const std::string& text_before_cursor);
-  void FlushPendingEdits();
+  // 记下的编辑合成一条发出。没有可发的或发出成功返回 true；失败时保留，不当作已同步。
+  bool FlushPendingEdits();
+  void FlushBeforeRequest();
   void DropPending() noexcept;
   bool SendActivate(protocol::SnapshotResponse& out_snap);
   void HandleTransportFailure(uint64_t now_ms);
@@ -122,12 +128,14 @@ class IpcSessionClient {
   bool rebuilt_has_snap_ = false;
   protocol::SnapshotResponse rebuilt_snap_;
   // 还没发出的宿主编辑与上文，见 NoteHostEdit。
-  std::vector<int32_t> pending_edits_;
+  int32_t pending_backspaces_ = 0;
+  bool pending_delete_ = false;
+  bool pending_unsure_ = false;
+  bool host_edit_rejected_ = false;  // 服务不认这条命令（旧核心）：本连接不再发
   bool pending_context_ = false;
   int32_t pending_source_ = 0;
   bool pending_secure_ = false;
   std::string pending_text_;
-  bool flushing_ = false;
 };
 
 }  // namespace suzu::win::tip
