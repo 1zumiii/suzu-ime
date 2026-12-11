@@ -19,6 +19,7 @@
 #include "settings/pleroma.h"
 #include "settings/settings.h"
 #include "lexicon/lexicon_sources.h"
+#include "logic/runtime_overrides.h"
 #include "dicts/user_dicts.h"
 
 namespace fs = std::filesystem;
@@ -1000,12 +1001,15 @@ void test_pleroma_load_check() {
                                  &errors), SUZU_OK);
     CHECK(planned(true) && planned(false));
     CHECK(pleroma::load_ready(ud.u8string()));
+    const auto enabled_snapshot =
+        suzu::logic::RuntimeOverrides::parse_patch_yaml(slurp(ud / "suzu_pleroma.yaml"));
 
     // 词表换成同体积的坏文件：文件还在、大小也对，但不能加载
     spit(lib / "s.vocab.txt", "xy\n");
     CHECK(!planned(true));
     CHECK(!planned(false));
     CHECK(!pleroma::load_ready(ud.u8string()));
+    CHECK(!pleroma::load_ready(ud.u8string(), enabled_snapshot));
     CHECK(selection_kept());
 
     // 换回正确的词表：恢复，不用重新选择
@@ -1026,8 +1030,10 @@ void test_pleroma_load_check() {
     CHECK_EQ(pleroma::write_json(ud.u8string(), cat, md, R"({"enabled": false})", &errors), SUZU_OK);
     CHECK(!planned(false));
     CHECK(!pleroma::load_ready(ud.u8string()));
+    // 磁盘上的选择已变化，运行时检查仍应按传入的快照判断。
+    CHECK(pleroma::load_ready(ud.u8string(), enabled_snapshot));
 
-    // 旧版写的选择没有记下校验值：没有名录时只能看文件在不在；带名录读一次后补记，之后不带名录也能拒绝坏词表
+    // 旧版选择有名录时立即校验；读取不写选择文件，显式保存后无名录也能校验。
     const std::string a = (lib / "a.gguf").generic_u8string(), b = (lib / "b.gguf").generic_u8string(),
                       v = (lib / "s.vocab.txt").generic_u8string();
     spit(ud / "suzu_pleroma.yaml", "patch:\n  \"pleroma/enabled\": true\n  \"pleroma/id_a\": \"a\"\n  \"pleroma/id_b\": \"b\"\n"
@@ -1036,6 +1042,9 @@ void test_pleroma_load_check() {
     spit(lib / "s.vocab.txt", "xy\n");
     CHECK(planned(false));
     CHECK(!planned(true));
+    CHECK(planned(false));
+    CHECK(pleroma::load_ready(ud.u8string()));
+    CHECK_EQ(pleroma::write_json(ud.u8string(), cat, md, R"({"weight_a": 0.6})", &errors), SUZU_OK);
     CHECK(!planned(false));
     CHECK(!pleroma::load_ready(ud.u8string()));
     CHECK(selection_kept());

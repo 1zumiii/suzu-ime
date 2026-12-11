@@ -387,8 +387,9 @@ bool slot_ready(const std::string & ud, const std::map<std::string, std::string>
     const auto ok = [&](const std::string & path, const std::string & size, const std::string & sha) {
         if (path.empty()) return false;
         const fs::path p = fs::u8path(path);
+        const auto parent = p.has_parent_path() ? p.parent_path().u8string() : ".";
         assets::Want want{p.filename().u8string(), sha, std::strtoull(size.c_str(), nullptr, 10), !sha.empty()};
-        return !assets::locate(want, p.parent_path().u8string(), {}, cache).empty();
+        return !assets::locate(want, parent, {}, cache).empty();
     };
     return ok(get("pleroma/model_" + s), get("pleroma/model_" + s + "_size"), "") &&
            ok(get("pleroma/vocab_" + s), get("pleroma/vocab_" + s + "_size"), get("pleroma/vocab_" + s + "_sha256"));
@@ -531,17 +532,14 @@ SuzuStatus read_json_impl(const Paths & ps, std::string * out) {
             }
         }
         o << ",\"preset\":" << json::quote(preset);
-        // 旧版写的选择没有记下应有的大小与校验值：有名录时补记一次，之后输入法进程也能按同一规则核对
-        bool upgrade = false;
+        // 旧版选择用名录补足本次检查；持久化交给显式写入，避免读取时覆盖另一进程刚保存的选择。
         for (const char * s : active_slots(sel)) {
             if (sel.count(std::string("pleroma/vocab_") + s + "_sha256")) continue;
             for (const auto & m : models) {
                 if (m.id != get((std::string("pleroma/id_") + s).c_str(), "")) continue;
                 record_expect(&sel, s, m);
-                upgrade = upgrade || sel.count(std::string("pleroma/vocab_") + s + "_sha256");
             }
         }
-        if (upgrade) save_selection(ud, sel);
     }
     // 实际要加载的模型（与输入法 rerank_processor 的 read_pleroma 同一规则）：关闭、或所需文件不全时为 null。
     // 推理跑在另一个进程里的平台（Android）据此给推理服务传参，不自己判断
@@ -719,5 +717,9 @@ bool references(const std::string & ud, const std::string & path) {
 }
 
 bool load_ready(const std::string & ud) { return selection_ready(ud, read_selection(ud)); }
+
+bool load_ready(const std::string & ud, const std::unordered_map<std::string, std::string> & selection) {
+    return selection_ready(ud, {selection.begin(), selection.end()});
+}
 
 }  // namespace suzu::input::pleroma

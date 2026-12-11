@@ -42,25 +42,25 @@ struct PleromaCfg {
     std::string sig;   // 以上各项拼成的签名，变了才重新下发
 };
 
-std::function<bool(const std::string &)> & pleroma_check() {
-    static std::function<bool(const std::string &)> f;
+PleromaCheck & pleroma_check() {
+    static PleromaCheck f;
     return f;
 }
 
 // 选择里的文件现在能不能加载：装了检查就用它，否则只看文件在不在
-bool pleroma_loadable(const std::string & ud, const PleromaCfg & p) {
+bool pleroma_loadable(const std::string & ud, const PleromaCfg & p, const RuntimeOverrides::Snapshot & snapshot) {
     if (!p.on) return false;
-    if (const auto & f = pleroma_check()) return f(ud);
+    if (const auto & f = pleroma_check()) return f(ud, snapshot);
     return file_exists(p.model_a) && file_exists(p.vocab_a) &&
            (p.single || (file_exists(p.model_b) && file_exists(p.vocab_b)));
 }
 
-PleromaCfg read_pleroma(const std::string & ud) {
+PleromaCfg read_pleroma(const std::string & ud, RuntimeOverrides::Snapshot * selection = nullptr) {
     PleromaCfg p;
     if (ud.empty()) return p;
     auto & ov = shared().overrides;
     ov.refresh(ud);   // 距上次检查不足轮询间隔时不碰磁盘
-    const auto snap = ov.snapshot();
+    auto snap = ov.snapshot();
     auto get = [&](const char * k) -> std::string {
         auto it = snap.values.find(k);
         return it == snap.values.end() ? std::string() : it->second;
@@ -73,21 +73,22 @@ PleromaCfg read_pleroma(const std::string & ud) {
         p.vocab_a = get("pleroma/vocab_s");
         p.on = !p.model_a.empty() && !p.vocab_a.empty();
         if (p.on) p.sig = "single|" + p.model_a + "|" + p.vocab_a;
-        return p;
+    } else {
+        p.model_a = get("pleroma/model_a");
+        p.vocab_a = get("pleroma/vocab_a");
+        p.model_b = get("pleroma/model_b");
+        p.vocab_b = get("pleroma/vocab_b");
+        const std::string w = get("pleroma/weight_a"), s = get("pleroma/schedule");
+        if (!w.empty()) p.weight_a = std::min(1.0, std::max(0.0, std::atof(w.c_str())));
+        if (!s.empty()) p.schedule = std::atoi(s.c_str());
+        p.on = !p.model_a.empty() && !p.vocab_a.empty() && !p.model_b.empty() && !p.vocab_b.empty();
+        if (p.on) {
+            char b[48];
+            std::snprintf(b, sizeof b, "|%.4f|%d", p.weight_a, p.schedule);
+            p.sig = p.model_a + "|" + p.vocab_a + "|" + p.model_b + "|" + p.vocab_b + b;
+        }
     }
-    p.model_a = get("pleroma/model_a");
-    p.vocab_a = get("pleroma/vocab_a");
-    p.model_b = get("pleroma/model_b");
-    p.vocab_b = get("pleroma/vocab_b");
-    const std::string w = get("pleroma/weight_a"), s = get("pleroma/schedule");
-    if (!w.empty()) p.weight_a = std::min(1.0, std::max(0.0, std::atof(w.c_str())));
-    if (!s.empty()) p.schedule = std::atoi(s.c_str());
-    p.on = !p.model_a.empty() && !p.vocab_a.empty() && !p.model_b.empty() && !p.vocab_b.empty();
-    if (p.on) {
-        char b[48];
-        std::snprintf(b, sizeof b, "|%.4f|%d", p.weight_a, p.schedule);
-        p.sig = p.model_a + "|" + p.vocab_a + "|" + p.model_b + "|" + p.vocab_b + b;
-    }
+    if (selection) *selection = std::move(snap);
     return p;
 }
 
@@ -208,7 +209,7 @@ void RerankProcessor::reset_globals() {
     g_applied_pleroma.clear();
 }
 
-void set_pleroma_check(std::function<bool(const std::string & user_dir)> check) {
+void set_pleroma_check(PleromaCheck check) {
     std::lock_guard<std::recursive_mutex> lk(shared().mu);
     pleroma_check() = std::move(check);
 }
@@ -308,8 +309,9 @@ void RerankProcessor::apply_config(const std::optional<std::string> & selection)
     const int idle = sc.get_int("llm_rerank/idle_unload_minutes_student").value_or(0);
     bc.idle_unload_sec = std::max(0, idle) * 60;
     if (!ai_->is_daemon()) {
-        const PleromaCfg pl = read_pleroma(ud);
-        const bool loadable = pleroma_loadable(ud, pl);   // 文件损坏或写了一半时不加载，退回“模型”页选中的模型
+        RuntimeOverrides::Snapshot snapshot;
+        const PleromaCfg pl = read_pleroma(ud, &snapshot);
+        const bool loadable = pleroma_loadable(ud, pl, snapshot);   // 文件损坏或写了一半时不加载
         if (loadable && pl.single) {
             bc.model_path = pl.model_a;
             bc.vocab_path = pl.vocab_a;

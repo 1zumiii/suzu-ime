@@ -10,6 +10,7 @@
 #pragma once
 
 #include <string>
+#include <unordered_map>
 
 #include "suzu_core.h"
 
@@ -44,5 +45,6 @@ SuzuStatus remove_json(const std::string & user_data_dir, const std::string & ca
 bool references(const std::string & user_data_dir, const std::string & path);
 // 已启用的选择现在能不能加载。read_json 的 load 与输入法进程加载模型前的检查都用它
 bool load_ready(const std::string & user_data_dir);
+bool load_ready(const std::string & user_data_dir, const std::unordered_map<std::string, std::string> & selection);
 
 }  // namespace suzu::input::pleroma

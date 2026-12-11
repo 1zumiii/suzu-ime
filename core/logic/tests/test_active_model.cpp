@@ -195,8 +195,10 @@ TCASE("pleroma_load_check") {
 
     bool ready = false;
     std::string asked;
-    set_pleroma_check([&](const std::string & d) {
+    set_pleroma_check([&](const std::string & d, const RuntimeOverrides::Snapshot & snapshot) {
         asked = d;
+        CHECK_EQ(snapshot.values.at("pleroma/vocab_a"), (lib / "a.vocab.txt").string());
+        CHECK_EQ(snapshot.values.at("pleroma/vocab_b"), (lib / "b.vocab.txt").string());
         return ready;
     });
     auto write_pl = [&](double w) {

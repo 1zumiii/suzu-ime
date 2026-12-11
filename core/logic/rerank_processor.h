@@ -24,10 +24,11 @@ struct KeyInfo {
 
 enum class KeyResult { Rejected = 0, Accepted = 1, Noop = 2 };
 
-// 组合推理（Pleroma）加载前的文件检查：参数是用户目录，返回已启用的选择现在能不能加载。
+// 组合推理（Pleroma）加载前的文件检查使用即将加载的设置快照。
 // 输入法进程里由 input-core 装上 pleroma::load_ready（与设置页、Android 加载计划同一规则：大小与词表校验值）；
 // 没装时（例如单测）只看文件在不在
-void set_pleroma_check(std::function<bool(const std::string & user_dir)> check);
+using PleromaCheck = std::function<bool(const std::string & user_dir, const RuntimeOverrides::Snapshot & snapshot)>;
+void set_pleroma_check(PleromaCheck check);
 
 class RerankProcessor {
 public:
