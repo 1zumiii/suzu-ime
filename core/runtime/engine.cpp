@@ -310,6 +310,7 @@ struct Engine::ScoreJob {
     double est_ms = 0;         // 入队时按基线估的候选解码耗时，0 = 没有基线
     double weight_a = 1.0;     // 组合推理：提交时的权重与它的代次（工作线程按它设置组合，代次过期的结果不进缓存）
     uint64_t wgen = 0;
+    bool background = false;   // 可放弃的后台打分（光标换词）：排在前台任务之后，不发补刷，可整批撤掉
 };
 
 namespace {
@@ -656,7 +657,8 @@ void Engine::wait_job(std::unique_lock<std::mutex> & lk, const std::shared_ptr<S
 }
 
 std::shared_ptr<Engine::ScoreJob> Engine::begin_score(const std::string & context, const std::vector<std::string> & cands,
-                                                      Clock::time_point t0, ScoreResult * res, bool enqueue) {
+                                                      Clock::time_point t0, ScoreResult * res, bool enqueue,
+                                                      bool background) {
     std::shared_ptr<const Vocab> vocab;
     int chars, max_cands;
     {
@@ -681,6 +683,7 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_score(const std::string & contex
     // 分词在锁外做（词表是只读的共享对象）
     auto job = std::make_shared<ScoreJob>();
     job->t0 = t0;
+    job->background = background;
     job->ctx = vocab->encode_context(context, chars);
     job->cands.assign(cands.begin(), cands.begin() + (long)std::min(cands.size(), (size_t)max_cands));
     for (auto & c : job->cands) job->cand_tokens.push_back(vocab->encode_candidate(c));
@@ -881,10 +884,20 @@ ScoreResult Engine::score_quiet(const std::string & context, const std::vector<s
     budget_ms = effective_budget(budget_ms);
     const Clock::time_point t0 = Clock::now();
     ScoreResult res;
-    auto job = begin_score(context, cands, t0, &res);
+    auto job = begin_score(context, cands, t0, &res, true, true);
     if (job) finish_score(job, t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(budget_ms)),
                           budget_ms, &res);
     return res;
+}
+
+void Engine::drop_background_jobs() {
+    std::lock_guard<std::mutex> lk(mu_);
+    for (auto it = score_queue_.begin(); it != score_queue_.end();) {
+        if (!(*it)->background) { ++it; continue; }
+        fail_job_locked(**it);
+        stats_.jobs_dropped++;
+        it = score_queue_.erase(it);
+    }
 }
 
 GenResult Engine::generate(const std::string & context, const std::string & input, int k, double budget_ms) {
@@ -1229,7 +1242,7 @@ void Engine::set_late_result_observer(LateResultObserver observer) {
 }
 
 std::shared_ptr<const LateResultObserver> Engine::late_observer_for_locked(const ScoreJob & job) {
-    if (!job.abandoned || !job.ok || !score_queue_.empty()) return {};
+    if (job.background || !job.abandoned || !job.ok || !score_queue_.empty()) return {};
     std::lock_guard<std::mutex> lk(observer_mu_);
     return late_observer_;
 }
@@ -1262,7 +1275,13 @@ void Engine::drop_abandoned_locked() {
 void Engine::push_job_locked(const std::shared_ptr<ScoreJob> & job) {
     constexpr size_t kMaxQueued = 4;
     if (score_queue_.size() >= kMaxQueued) drop_abandoned_locked();
-    score_queue_.push_back(job);
+    if (job->background) {
+        score_queue_.push_back(job);
+        return;
+    }
+    // 前台任务排在尚未开始的后台打分之前，前台之间保持先来后到
+    auto it = std::find_if(score_queue_.begin(), score_queue_.end(), [](const auto & j) { return j->background; });
+    score_queue_.insert(it, job);
 }
 
 void Engine::pause_for(double ms) {
@@ -1979,7 +1998,7 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
                     for (auto it = score_queue_.begin(); it != score_queue_.end(); ++it) {
                         if ((*it)->is_lattice) {
                             newer_lattice = true;
-                        } else if (!(*it)->abandoned && !fg_job) {
+                        } else if (!(*it)->abandoned && !(*it)->background && !fg_job) {
                             fg_job = std::move(*it);
                             score_queue_.erase(it);
                             stats_.queue_ms.add(ms_between(fg_job->submitted, Clock::now()));

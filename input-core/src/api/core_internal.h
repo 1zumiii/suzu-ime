@@ -29,6 +29,7 @@ struct SuzuCore {
     std::unique_ptr<suzu::input::AiBreaker> breaker;
     suzu::input::RimeCoreStatePtr rime;
     std::atomic<uint64_t> swap_gen{0};   // 光标换词：每次请求或取消加一，进行中的旧请求见到不一致就放弃
+    std::mutex swap_mu;                  // 光标换词：同一时刻只跑一个查询，排队的旧请求拿到锁后见代次已变直接返回
 };
 
 struct SuzuSession {

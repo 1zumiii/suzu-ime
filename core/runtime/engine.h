@@ -218,8 +218,11 @@ public:
     int word_weight(const std::string & word) const;
     // 同音词（见 Lexicon::homophones）；词典或词表未就绪时返回空
     std::vector<std::string> homophones(const std::string & word, size_t max) const;
-    // 与 score 相同，但不回调等待观察者：后台功能（如光标换词）的请求不计入熔断统计
+    // 与 score 相同，但不回调等待观察者：后台功能（如光标换词）的请求不计入熔断统计。
+    // 作为可放弃的后台任务排在前台打分之后，超时后算完也不发补刷通知
     ScoreResult score_quiet(const std::string & context, const std::vector<std::string> & cands, double budget_ms);
+    // 撤掉还在排队的后台打分（score_quiet），等待方立即以 Error 返回；已经在算的一批算完才释放
+    void drop_background_jobs();
     void touch();                      // 刷新“最近使用”时间（空闲卸载用）
     bool is_ready() const;
     EngineState state() const;
@@ -283,7 +286,8 @@ private:
                                       const MixedOptions * mixed = nullptr,
                                       bool * has_plain_out = nullptr, double * plain_out = nullptr);
     std::shared_ptr<ScoreJob> begin_score(const std::string & context, const std::vector<std::string> & cands,
-                                          Clock::time_point t0, ScoreResult * res, bool enqueue = true);
+                                          Clock::time_point t0, ScoreResult * res, bool enqueue = true,
+                                          bool background = false);
     void finish_score(const std::shared_ptr<ScoreJob> & job, Clock::time_point deadline, double budget_ms, ScoreResult * res);
     std::shared_ptr<ScoreJob> begin_generate(const std::string & context, const std::string & input, int k,
                                              Clock::time_point t0, GenResult * res, bool enqueue = true);

@@ -4,6 +4,7 @@
 // 只用推理引擎，可在任意线程调用；打分每次至多等 budget_ms，整次可能要数百毫秒，不要在界面线程上调用。
 #pragma once
 
+#include <chrono>
 #include <functional>
 #include <string>
 #include <vector>
@@ -20,8 +21,11 @@ struct SwapOption {
     bool scored = false;
 };
 
-// text：光标附近的文字（UTF-8）；cursor：光标在其中的位置（字数，从 0 起）。alive 返回 false 时尽快放弃并返回空
+// text：光标附近的文字（UTF-8）；cursor：光标在其中的位置（字数，从 0 起）。alive 返回 false 时尽快放弃并返回空。
+// deadline：整次查询的绝对期限，每次打分最多等 budget_ms 与剩余时间中小的那个；过期的打分按失败处理
 std::vector<SwapOption> cursor_swap_offer(Engine & engine, const std::string & text, int cursor, double budget_ms,
-                                          const std::function<bool()> & alive);
+                                          const std::function<bool()> & alive,
+                                          std::chrono::steady_clock::time_point deadline =
+                                              std::chrono::steady_clock::time_point::max());
 
 }  // namespace suzu

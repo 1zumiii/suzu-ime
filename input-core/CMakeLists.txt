@@ -254,5 +254,11 @@ if(SUZU_INPUT_CORE_TESTS)
     target_link_libraries(suzu_score_admission_test PRIVATE suzu_runtime)
     add_test(NAME suzu_score_admission_test COMMAND suzu_score_admission_test)
     set_tests_properties(suzu_score_admission_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 45)
+
+    # 光标换词的后台打分：让位于前台、可撤销、不发补刷。需要模型，没有时跳过
+    add_executable(suzu_swap_queue_test tests/swap_queue_test.cpp)
+    target_link_libraries(suzu_swap_queue_test PRIVATE suzu_runtime)
+    add_test(NAME suzu_swap_queue_test COMMAND suzu_swap_queue_test)
+    set_tests_properties(suzu_swap_queue_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 45)
   endif()
 endif()

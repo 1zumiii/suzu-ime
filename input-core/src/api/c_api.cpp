@@ -5,6 +5,7 @@
 // 本文件只做组装与转发。
 #include <cstdio>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -317,10 +318,21 @@ extern "C" SuzuStatus suzu_core_cursor_swap(SuzuCore * core, const char * text, 
     if (out_lines) *out_lines = nullptr;
     if (!core || !text || !out_lines || cursor < 0) return SUZU_E_INVALID_ARGUMENT;
 #if defined(SUZU_HAS_AI)
+    // 光标换词是可放弃的后台功能：同一时刻只跑最新的一个查询，旧查询排队中的打分立即撤掉；
+    // 整次查询有绝对期限，过期后不再发新的打分（已经在算的一批算完才释放）
+    constexpr double kScoreBudgetMs = 300;
+    constexpr auto kTotalBudget = std::chrono::milliseconds(500);
     const uint64_t gen = ++core->swap_gen;
-    auto alive = [core, gen] { return core->swap_gen.load() == gen; };
-    std::vector<suzu::SwapOption> opts = suzu::cursor_swap_offer(suzu::shared_engine(), text, cursor, 300, alive);
-    if (!alive()) return SUZU_E_NOT_READY;
+    suzu::shared_engine().drop_background_jobs();
+    std::unique_lock<std::mutex> one(core->swap_mu);
+    if (core->swap_gen.load() != gen) return SUZU_E_NOT_READY;
+    const auto deadline = std::chrono::steady_clock::now() + kTotalBudget;
+    auto alive = [core, gen, deadline] {
+        return core->swap_gen.load() == gen && std::chrono::steady_clock::now() < deadline;
+    };
+    std::vector<suzu::SwapOption> opts =
+        suzu::cursor_swap_offer(suzu::shared_engine(), text, cursor, kScoreBudgetMs, alive, deadline);
+    if (core->swap_gen.load() != gen) return SUZU_E_NOT_READY;
     std::string out;
     for (const auto & o : opts) {
         out += std::to_string(o.start) + "\t" + std::to_string(o.end) + "\t" +
@@ -336,7 +348,11 @@ extern "C" SuzuStatus suzu_core_cursor_swap(SuzuCore * core, const char * text, 
 }
 
 extern "C" void suzu_core_cursor_swap_cancel(SuzuCore * core) {
-    if (core) ++core->swap_gen;
+    if (!core) return;
+    ++core->swap_gen;
+#if defined(SUZU_HAS_AI)
+    suzu::shared_engine().drop_background_jobs();
+#endif
 }
 
 extern "C" SuzuStatus suzu_session_create(SuzuCore * core, SuzuSession ** out_session) {

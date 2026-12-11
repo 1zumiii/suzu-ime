@@ -59,11 +59,23 @@ bool score_of(const ScoreResult & res, const std::string & c, double * out) {
     return false;
 }
 
+using SwapClock = std::chrono::steady_clock;
+
+// 这次打分最多等多久：budget 与到 deadline 的剩余时间中小的那个；已经过期时返回 0
+double capped(double budget, SwapClock::time_point deadline) {
+    if (deadline == SwapClock::time_point::max()) return budget;
+    const double left = std::chrono::duration<double, std::milli>(deadline - SwapClock::now()).count();
+    return left > 0 ? std::min(budget, left) : 0;
+}
+
 // 原词与各候选的整句分（第 0 项为原词）；打不了分时返回 false。打不了分的单个候选记为负无穷
 bool score_all(Engine & eng, const std::string & left, const std::string & right, const std::vector<std::string> & all,
-               double budget, const std::function<bool()> & alive, std::vector<double> * tot) {
+               double budget, const std::function<bool()> & alive, SwapClock::time_point deadline,
+               std::vector<double> * tot) {
     if (left.empty()) return false;
-    ScoreResult s0 = eng.score_quiet(left, all, budget);
+    const double b0 = capped(budget, deadline);
+    if (b0 <= 0) return false;
+    ScoreResult s0 = eng.score_quiet(left, all, b0);
     if (s0.status != ScoreStatus::Ok) return false;
     tot->assign(all.size(), -1e300);
     const std::string pad = right == "的" ? "了" : "的";
@@ -73,7 +85,9 @@ bool score_all(Engine & eng, const std::string & left, const std::string & right
         if (!score_of(s0, all[i], &a)) continue;
         double r = 0;
         if (!right.empty()) {
-            ScoreResult rs = eng.score_quiet(left + all[i], {right, pad}, budget);
+            const double b = capped(budget, deadline);
+            if (b <= 0) return false;
+            ScoreResult rs = eng.score_quiet(left + all[i], {right, pad}, b);
             if (rs.status != ScoreStatus::Ok || !score_of(rs, right, &r)) return false;
         }
         (*tot)[i] = a + r;
@@ -84,7 +98,7 @@ bool score_all(Engine & eng, const std::string & left, const std::string & right
 }  // namespace
 
 std::vector<SwapOption> cursor_swap_offer(Engine & eng, const std::string & text, int cur, double budget,
-                                          const std::function<bool()> & alive) {
+                                          const std::function<bool()> & alive, SwapClock::time_point deadline) {
     const std::vector<std::string> cs = split_chars(text);
     const int n = (int)cs.size();
     if (cur < 0 || cur > n) return {};
@@ -121,7 +135,7 @@ std::vector<SwapOption> cursor_swap_offer(Engine & eng, const std::string & text
         std::vector<std::string> all = {sp.word};
         all.insert(all.end(), sp.cands.begin(), sp.cands.end());
         std::vector<double> tot;
-        const bool ok = score_all(eng, left, right, all, budget, alive, &tot);
+        const bool ok = score_all(eng, left, right, all, budget, alive, deadline, &tot);
         if (!ok) scored = false;
         per_span_ok.push_back(ok);
         for (size_t i = 1; i < all.size(); i++) {
