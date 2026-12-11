@@ -199,14 +199,16 @@ final class ModelStore: ObservableObject {
         feedback = message
     }
 
+    @discardableResult
     private func start(
         title: String,
         target: String,
         downloading: Bool,
         prepare: @escaping @Sendable (@escaping @Sendable (Double) -> Void) async throws -> Void,
-        finish: @escaping @MainActor (ModelStore) -> Void
-    ) {
-        guard !isBusy else { return }
+        finish: @escaping @MainActor (ModelStore) -> Void,
+        failed: (@MainActor (ModelStore) -> Void)? = nil
+    ) -> Bool {
+        guard !isBusy else { return false }
         let next = Operation(title: title, target: target, downloading: downloading)
         operation = next
         progress = 0
@@ -234,8 +236,10 @@ final class ModelStore: ObservableObject {
                 } else {
                     self?.error = String(localized: "\(title)下载失败。\(error.localizedDescription)")
                 }
+                if let self { failed?(self) }
             }
         }
+        return true
     }
 
     func cancel() {
@@ -253,14 +257,18 @@ final class ModelStore: ObservableObject {
         }
     }
 
+    /// 只负责下载和进度；下载结束后由 PleromaStore 决定是否启用（期间改过选择就不启用）
     func downloadForCombination(_ models: [PleromaModel], in pleroma: PleromaStore, use combination: PleromaCombination) {
         let downloads = pleroma.downloads
         let title = models.map(\.pickerTitle).joined(separator: "、")
-        start(title: title, target: Self.combinationTarget, downloading: true) { progress in
+        let started = start(title: title, target: Self.combinationTarget, downloading: true) { progress in
             try await downloads.install(models, progress: progress)
         } finish: { _ in
-            pleroma.apply(combination)
+            pleroma.downloadFinished(for: combination, succeeded: true)
+        } failed: { _ in
+            pleroma.downloadFinished(for: combination, succeeded: false)
         }
+        if started { pleroma.expectDownload(for: combination) }
     }
 
     func disable() {

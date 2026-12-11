@@ -17,7 +17,7 @@ struct PleromaPreset: Decodable, Hashable {
     var combination: PleromaCombination { .init(a: a, b: b, weightA: weight_a) }
 }
 
-struct PleromaCombination {
+struct PleromaCombination: Equatable {
     enum Slot { case base, partner }
 
     let a: String
@@ -30,6 +30,13 @@ struct PleromaCombination {
         case .partner: return .init(a: id == a ? b : a, b: id, weightA: weightA)
         }
     }
+}
+
+/// 选组合后的去向，设置页与首次引导共用：已就绪直接启用，缺资产且都能下载时等用户确认下载，否则不动
+enum PleromaActivationPlan: Equatable {
+    case ready
+    case download([String])
+    case unavailable
 }
 
 private struct PleromaLibrary: Decodable {
@@ -92,6 +99,8 @@ final class PleromaStore: ObservableObject {
     private var modelB = ""
     private var modelSingle = ""
     private var timer: Timer?
+    /// 用户确认过“下载并使用”、等下载完成再启用的组合。其间写入别的选择就作废：下载的文件留下，但不再启用
+    private(set) var awaitingDownload: PleromaCombination?
 
     init(userDataDir: URL = SettingsBridge.defaultUserDataDir) {
         self.userDataDir = userDataDir
@@ -116,6 +125,38 @@ final class PleromaStore: ObservableObject {
 
     func missingModels(for combination: PleromaCombination) -> [PleromaModel] {
         [combination.a, combination.b].compactMap { id in models.first { $0.id == id && !$0.available } }
+    }
+
+    func plan(for combination: PleromaCombination) -> PleromaActivationPlan {
+        let missing = missingModels(for: combination)
+        if missing.isEmpty { return .ready }
+        return missing.allSatisfy(\.canDownload) ? .download(missing.map(\.id)) : .unavailable
+    }
+
+    /// 选了一个组合：已就绪就直接启用，否则返回下一步，由界面决定是否确认下载
+    @discardableResult
+    func choose(_ combination: PleromaCombination) -> PleromaActivationPlan {
+        let next = plan(for: combination)
+        if next == .ready { apply(combination) }
+        return next
+    }
+
+    /// 组合的下载已开始（ModelStore 只负责下载和进度）
+    func expectDownload(for combination: PleromaCombination) {
+        awaitingDownload = combination
+    }
+
+    /// 组合的下载结束。只有等待的仍是这个组合时才启用；改过选择则只刷新模型库，已下载的文件留下
+    func downloadFinished(for combination: PleromaCombination, succeeded: Bool) {
+        refresh()
+        guard awaitingDownload == combination else { return }
+        awaitingDownload = nil
+        if succeeded { apply(combination) }
+    }
+
+    /// 写入了别的选择：等待下载的组合作废
+    func supersedePendingDownload() {
+        awaitingDownload = nil
     }
 
     func uses(_ id: String) -> Bool {
@@ -213,11 +254,13 @@ final class PleromaStore: ObservableObject {
 
     /// 单独使用模型库里的一个模型
     func useSingle(_ id: String) {
+        supersedePendingDownload()
         write(["enabled": true, "mode": "single", "id_single": id])
     }
 
     /// 改用“模型”页下载的模型：模型库这边停用，记住单模型模式
     func yieldToCatalog() {
+        supersedePendingDownload()
         write(["enabled": false, "mode": "single", "id_single": ""])
     }
 
@@ -225,6 +268,7 @@ final class PleromaStore: ObservableObject {
     /// - Returns: 是否已由模型库接管
     @discardableResult
     func resumeSingle() -> Bool {
+        supersedePendingDownload()
         if !idSingle.isEmpty, availableModels.contains(where: { $0.id == idSingle }) {
             write(["enabled": true, "mode": "single"])
             return true
@@ -234,6 +278,7 @@ final class PleromaStore: ObservableObject {
     }
 
     func turnOff() {
+        supersedePendingDownload()
         write(["enabled": false])
     }
 
@@ -243,6 +288,7 @@ final class PleromaStore: ObservableObject {
     }
 
     func apply(_ pair: PleromaCombination) {
+        supersedePendingDownload()
         var changes: [String: Any] = ["enabled": true, "mode": "fused", "weight_a": pair.weightA]
         // 已有自定义模型可能不在随包名录中。未替换的槽位沿用已保存的路径。
         if pair.a != idA || models.contains(where: { $0.id == pair.a }) { changes["id_a"] = pair.a }

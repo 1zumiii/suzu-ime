@@ -88,6 +88,23 @@ private func checkPleromaChoices(in parent: URL) throws {
         throw NSError(domain: "SuzuSettingsSelfCheck", code: 1,
                       userInfo: [NSLocalizedDescriptionKey: "Pleroma catalog choices, default pair or model deduplication differ"])
     }
+    // 组合启用规则：缺资产时等用户确认下载；下载结束时只有等待的仍是这个组合才启用。
+    // 以下路径都不应写入选择（用户目录保持不存在）
+    let revised = PleromaCombination(a: pair.a, b: pair.b, weightA: 0.7)
+    let missingIDs = ["pg200", "sophia"]
+    let planned = store.plan(for: pair) == .download(missingIDs) && store.choose(pair) == .download(missingIDs)
+    store.expectDownload(for: pair)
+    store.downloadFinished(for: revised, succeeded: true)
+    let keptForOther = store.awaitingDownload == pair
+    store.supersedePendingDownload()
+    store.downloadFinished(for: pair, succeeded: true)
+    store.expectDownload(for: pair)
+    store.downloadFinished(for: pair, succeeded: false)
+    guard planned, keptForOther, store.awaitingDownload == nil, store.error == nil,
+          !FileManager.default.fileExists(atPath: user.path) else {
+        throw NSError(domain: "SuzuSettingsSelfCheck", code: 1,
+                      userInfo: [NSLocalizedDescriptionKey: "Pleroma combination wrote a stale or unconfirmed choice"])
+    }
 }
 
 func checkModelLibrary(in parent: URL) throws {

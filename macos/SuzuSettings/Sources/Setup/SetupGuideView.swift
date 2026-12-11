@@ -626,20 +626,21 @@ private struct SetupPresetRow: View {
         return "\(pair) · \(String(localized: "需下载 \(size)"))"
     }
 
+    /// 启用规则与“模型”页共用 PleromaStore.plan/choose；下载结束后是否启用由 PleromaStore 决定
     @ViewBuilder
     private func action(_ preset: PleromaPreset) -> some View {
-        let missing = pleroma.missingModels(for: preset.combination)
+        let plan = pleroma.plan(for: preset.combination)
         if pleroma.isSyzygy && pleroma.currentPreset == preset {
             SelectedMark()
-        } else if missing.isEmpty {
-            Button("使用") { pleroma.apply(preset.combination) }
+        } else if plan == .ready {
+            Button("使用") { pleroma.choose(preset.combination) }
                 .disabled(models.isBusy)
         } else {
             Button("下载并使用") {
-                models.downloadForCombination(missing, in: pleroma, use: preset.combination)
+                models.downloadForCombination(pleroma.missingModels(for: preset.combination), in: pleroma, use: preset.combination)
             }
             .buttonStyle(.borderedProminent)
-            .disabled(models.isBusy || !missing.allSatisfy(\.canDownload))
+            .disabled(models.isBusy || plan == .unavailable)
         }
     }
 }

@@ -167,11 +167,8 @@ struct ModelSettingsView: View {
 
     private func chooseCombination(_ combination: PleromaCombination) {
         guard !store.isBusy else { return }
-        let missing = pleroma.missingModels(for: combination)
-        if missing.isEmpty {
-            pleroma.apply(combination)
-        } else if missing.allSatisfy(\.canDownload) {
-            pendingDownload = PendingDownload(combination: combination, models: missing)
+        if case .download = pleroma.choose(combination) {
+            pendingDownload = PendingDownload(combination: combination, models: pleroma.missingModels(for: combination))
         }
     }
 
