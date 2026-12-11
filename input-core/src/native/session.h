@@ -38,7 +38,7 @@ public:
     bool change_page(bool backward);
     bool forget_on_page(size_t index);
     // 宿主里发生了组字之外的编辑（SuzuHostEdit），见 SUZU_CMD_HOST_EDIT
-    void host_edit(int kind);
+    void host_edit(int kind, int count);
     // 补刷前的检查：组合没被动过（第一页、高亮第一个）
     bool untouched() const;
 

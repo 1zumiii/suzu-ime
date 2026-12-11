@@ -281,7 +281,7 @@ bool RerankProcessor::absorb(const std::vector<CommitRecord> & all, bool bump) {
 
 // 组字之外的编辑。光标已知、选区已收拢（前端在选区非空时报告为 Other）时推算光标前的文字：
 // 普通退格删掉会话历史的最后一个字，普通 Delete 删的是光标后的字、光标前不变。其余情况整份会话历史作废
-KeyResult RerankProcessor::edit(EditKey kind, const std::vector<CommitRecord> & all) {
+KeyResult RerankProcessor::edit(EditKey kind, const std::vector<CommitRecord> & all, bool prepare) {
     shared().filter_cache.reset();   // 编辑后重打相同词必须重新推理
     // 先让宿主快照作废，再推算会话历史、预热：否则预热读到的仍是编辑前的快照
     if (st_.app_ctx && ai_) ai_->edit_reset_context();
@@ -297,7 +297,7 @@ KeyResult RerankProcessor::edit(EditKey kind, const std::vector<CommitRecord> & 
             st_.commit_base = all;   // 已并入残留文字，之后只接新上屏
             st_.hist_trust = st_.history.empty() ? CtxTrust::Empty : CtxTrust::Estimated;
             st_.est_deletes++;
-            trigger_prepare();
+            if (prepare) trigger_prepare();
             return KeyResult::Rejected;
         }
     }
@@ -305,19 +305,21 @@ KeyResult RerankProcessor::edit(EditKey kind, const std::vector<CommitRecord> & 
     st_.hist_trust = CtxTrust::Dirty;
     st_.caret_known = false;
     st_.commit_base = all;           // 旧词永久忽略
-    trigger_prepare();
+    if (prepare) trigger_prepare();
     return KeyResult::Rejected;      // 本键直接还给应用
 }
 
-void RerankProcessor::host_edit(EditKey kind) {
-    if (kind == EditKey::None) return;
+void RerankProcessor::host_edit(EditKey kind, int count) {
+    if (kind == EditKey::None || count < 1) return;
     shared().pairs.reset();   // 与编辑键相同：个人词对的「前一个词」作废
     if (!host_.get_option("ai_rerank")) {
         st_.caret_known = false;
         return;
     }
     if (!host_.input().empty()) kind = EditKey::Other;   // 组字时宿主文字被改，无法推算
-    edit(kind, host_.commit_history());
+    if (kind == EditKey::Other) count = 1;
+    const auto all = host_.commit_history();
+    for (int i = 1; i <= count; i++) edit(kind, all, i == count);
 }
 
 void RerankProcessor::trigger_prepare() {

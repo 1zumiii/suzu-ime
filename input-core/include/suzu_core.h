@@ -293,8 +293,9 @@ typedef enum SuzuCommand {
   SUZU_CMD_SET_CARET = 8,            /* arg：输入串内的位置（字节，按 Rime 的 caret_pos） */
   SUZU_CMD_REFRESH = 9,              /* arg：SUZU_EVENT_CANDIDATES_STALE 的令牌。按原输入重算候选；令牌过期、超出时限、
                                         用户已翻页、移动高亮、移动光标或部分选词时不重算，快照的 handled 为 false */
-  SUZU_CMD_HOST_EDIT = 10            /* arg：SuzuHostEdit。宿主里发生了组字之外的编辑（按键没交给核心，或前端看到了选区、
-                                        点击等核心看不到的变化）。核心按它维护会话历史，并让宿主快照作废到前端推来新快照为止 */
+  SUZU_CMD_HOST_EDIT = 10            /* arg：SUZU_HOST_EDIT_ARG(SuzuHostEdit, 次数)。宿主里发生了组字之外的编辑（按键没交给核心，
+                                        或前端看到了选区、点击等核心看不到的变化）。核心按它维护会话历史，并让宿主快照作废到
+                                        前端推来新快照为止。连续的同类编辑合成一条，只在最后预热一次 */
 } SuzuCommand;
 
 typedef enum SuzuHostEdit {
@@ -302,6 +303,10 @@ typedef enum SuzuHostEdit {
   SUZU_HOST_EDIT_DELETE = 2,         /* 不带修饰键的向后删除，前端确认选区已收拢 */
   SUZU_HOST_EDIT_OTHER = 3           /* 其余编辑或光标移动：选区非空时的删除、点击、导航、撤销、粘贴等，无法推算 */
 } SuzuHostEdit;
+
+/* SUZU_CMD_HOST_EDIT 的参数：低 8 位是 SuzuHostEdit，往上是次数减一，次数 1 至 SUZU_HOST_EDIT_MAX_REPEAT。 */
+#define SUZU_HOST_EDIT_MAX_REPEAT 64
+#define SUZU_HOST_EDIT_ARG(kind, count) ((int32_t)(kind) | (((int32_t)(count) - 1) << 8))
 
 /* 非按键的操作，参数含义见 SuzuCommand。 */
 SUZU_CORE_API SuzuStatus suzu_session_command(SuzuSession *session, int32_t command,

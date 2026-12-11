@@ -778,8 +778,12 @@ SuzuStatus rime_session_command(RimeCoreState * core_state, RimeSessionState * s
         return SUZU_E_NOT_READY;
     }
 
-    if (command == SUZU_CMD_HOST_EDIT && (arg < SUZU_HOST_EDIT_BACKSPACE || arg > SUZU_HOST_EDIT_OTHER))
-        return SUZU_E_INVALID_ARGUMENT;
+    if (command == SUZU_CMD_HOST_EDIT) {
+        const int32_t kind = arg & 0xFF;
+        const int32_t count = (arg >> 8) + 1;
+        if (arg < 0 || kind < SUZU_HOST_EDIT_BACKSPACE || kind > SUZU_HOST_EDIT_OTHER || count > SUZU_HOST_EDIT_MAX_REPEAT)
+            return SUZU_E_INVALID_ARGUMENT;
+    }
     if (command != SUZU_CMD_REFRESH && command != SUZU_CMD_HOST_EDIT)
         note_refreshable_locked(core_state, owner, false);   // 用户操作了候选：不再补刷
     bool ok = false;
@@ -810,7 +814,7 @@ SuzuStatus rime_session_command(RimeCoreState * core_state, RimeSessionState * s
                 ok = n->change_page(false);
                 break;
             case SUZU_CMD_HOST_EDIT:
-                n->host_edit(arg);
+                n->host_edit(arg & 0xFF, (arg >> 8) + 1);
                 ok = true;
                 break;
             default:

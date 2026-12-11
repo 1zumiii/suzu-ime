@@ -793,13 +793,13 @@ std::unique_ptr<NativeSession> NativeSession::create(uintptr_t rime_id) {
 
 uintptr_t NativeSession::rime_id() const { return impl_->sid; }
 
-void NativeSession::host_edit(int kind) {
+void NativeSession::host_edit(int kind, int count) {
     std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);
     logic::EditKey k = logic::EditKey::Other;
     if (kind == SUZU_HOST_EDIT_BACKSPACE) k = logic::EditKey::Backspace;
     else if (kind == SUZU_HOST_EDIT_DELETE) k = logic::EditKey::Delete;
     try {
-        if (impl_->proc) impl_->proc->host_edit(k);
+        if (impl_->proc) impl_->proc->host_edit(k, count);
         if (impl_->app) impl_->app->on_edit();
     } catch (const std::exception &) {
     }

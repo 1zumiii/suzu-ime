@@ -43,7 +43,8 @@ public:
     void on_select(const SelectQuery & q);
     void on_commit();
     // 前端报告组字之外的编辑（按键没有经过处理器时，例如 Windows 空闲时直接交给应用的退格）
-    void host_edit(EditKey kind);
+    // 宿主里发生了 count 次同类编辑（连按退格合成一条），推算完只预热一次
+    void host_edit(EditKey kind, int count = 1);
     // 选词上屏后立刻（3 秒内）退格时，返回那次上屏的词（取一次即清空），会话据此撤回“最近用过”
     std::optional<std::string> take_revised();
 
@@ -56,7 +57,7 @@ private:
     void wire_session();
     void trigger_prepare();
     void reset_history();
-    KeyResult edit(EditKey kind, const std::vector<CommitRecord> & all);
+    KeyResult edit(EditKey kind, const std::vector<CommitRecord> & all, bool prepare = true);
     bool absorb(const std::vector<CommitRecord> & all, bool bump);
     void diag_line(const std::string & msg);
     void select_stats(const SelectQuery & q);

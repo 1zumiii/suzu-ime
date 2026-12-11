@@ -230,9 +230,11 @@ TCASE("host_edit_without_rime_clear") {
     r.type("a");
     CHECK_EQ(r.ctx(), std::string("今天天晴"));
     r.host.in = "";
-    r.p.host_edit(EditKey::Backspace);
-    r.p.host_edit(EditKey::Backspace);
+    // 连按退格由前端合成一条：截两个字，只预热一次
+    const size_t prep = r.ai.prepared.size();
+    r.p.host_edit(EditKey::Backspace, 2);
     CHECK_EQ(r.ctx(), std::string("今天"));
+    CHECK(r.ai.prepared.size() == prep + 1);
     // 组字时报告的编辑无法推算
     r.host.in = "ni";
     r.p.host_edit(EditKey::Backspace);
