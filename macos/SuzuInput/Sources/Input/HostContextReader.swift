@@ -10,12 +10,14 @@ final class HostContextReader: Sendable {
         var readText = true
         var generation: UInt64
         var fieldIsSecure = false
-        var lastText: String?
-        /// 上次读到时选区是否收拢；nil 表示不知道
-        var lastCollapsed: Bool?
-        /// 内存推算后，宿主可能还没把这次编辑反映到辅助功能接口上。期限内读到的仍是编辑前的文字时跳过
-        var pendingBase: String?
-        var pendingUntil: UInt64 = 0
+        /// 光标前文字、选区与推算记录。宿主可能还没把推算过的编辑反映到辅助功能接口上，期限内读到编辑前的文字时跳过
+        var host = HostSnapshotState()
+    }
+
+    /// 上屏前冻结的基准：插入返回后，代次与样本计数都没变才在内存里接上上屏文字
+    struct CommitBase: Sendable {
+        fileprivate let generation: UInt64
+        fileprivate let published: UInt64
     }
 
     private struct Read {
@@ -73,21 +75,37 @@ final class HostContextReader: Sendable {
         state.withLock {
             guard !$0.stopped else { return }
             $0.generation += 1
-            $0.lastText = nil
-            $0.lastCollapsed = nil
-            $0.pendingBase = nil
+            $0.host.clear()
             session.setHostContext(nil, generation: $0.generation)
         }
         rereadSoon()
     }
 
-    /// 上屏后：在内存里把上屏文字接到已知的光标前文字之后，立刻推给核心。
-    /// 紧接着开始组字时读取会被暂停，靠这份推算保持上文；之后读到的宿主快照会覆盖它。
-    func appendCommit(_ text: String) {
-        estimate { before, _ in HostTextEstimate.commit(before, text, limit: Self.contextLimit) }
+    /// 向宿主插入上屏文字之前调用，冻结当时的基准
+    func freezeCommitBase() -> CommitBase? {
+        state.withLock { $0.stopped ? nil : CommitBase(generation: $0.generation, published: $0.host.published) }
     }
 
-    /// 普通退格交给了应用。返回 false 表示上次读到的选区非空，删掉的是选区，光标前的文字无法推算
+    /// 上屏后：从冻结的基准在内存里接上上屏文字，立刻推给核心，只做一次。
+    /// 紧接着开始组字时读取会被暂停，靠这份推算保持上文；之后读到的宿主快照会覆盖它。
+    /// 插入期间读取线程已采纳新样本（可能已含上屏文字）或焦点变过时不拼接，清空上文等重读
+    func appendCommit(_ text: String, since base: CommitBase?) {
+        state.withLock { current in
+            guard !current.stopped else { return }
+            let frozen = base.flatMap { $0.generation == current.generation ? $0.published : nil }
+            current.generation += 1
+            let now = DispatchTime.now().uptimeNanoseconds
+            let after = frozen.flatMap {
+                current.host.commit(text, since: $0, limit: Self.contextLimit, now: now, window: Self.pendingWindow)
+            }
+            if after == nil { current.host.clear() }
+            session.setHostContext(after, generation: current.generation)
+        }
+        rereadSoon()
+    }
+
+    /// 普通退格交给了应用。返回 false 表示删掉的可能是选区（上次读到的选区非空，或读得到的宿主里不知道选区），
+    /// 光标前的文字无法推算
     func deleteBackward() -> Bool {
         estimate { before, collapsed in collapsed == true ? HostTextEstimate.deleteBackward(before) : nil }
     }
@@ -97,26 +115,15 @@ final class HostContextReader: Sendable {
         estimate { before, collapsed in collapsed == true ? before : nil }
     }
 
-    /// 返回 false 表示上次读到的选区非空
-    @discardableResult
+    /// 返回值同 deleteBackward
     private func estimate(_ next: @Sendable (String, Bool?) -> String?) -> Bool {
         let selectionKnownEmpty = state.withLock { current in
             guard !current.stopped else { return true }
             current.generation += 1
-            let hadSelection = current.lastCollapsed == false
-            if let before = current.lastText, let text = next(before, current.lastCollapsed) {
-                current.pendingBase = before
-                current.pendingUntil = DispatchTime.now().uptimeNanoseconds + Self.pendingWindow
-                current.lastText = text
-                current.lastCollapsed = true
-                session.setHostContext(text, generation: current.generation)
-            } else {
-                current.lastText = nil
-                current.lastCollapsed = nil
-                current.pendingBase = nil
-                session.setHostContext(nil, generation: current.generation)
-            }
-            return !hadSelection
+            let known = current.host.selectionKnownEmpty
+            let text = current.host.estimate(now: DispatchTime.now().uptimeNanoseconds, window: Self.pendingWindow, next)
+            session.setHostContext(text, generation: current.generation)
+            return known
         }
         rereadSoon()
         return selectionKnownEmpty
@@ -132,9 +139,7 @@ final class HostContextReader: Sendable {
         return state.withLock {
             $0.stopped = true
             $0.generation += 1
-            $0.lastText = nil
-            $0.lastCollapsed = nil
-            $0.pendingBase = nil
+            $0.host.clear()
             session.setHostContext(nil, generation: $0.generation)
             return $0.generation
         }
@@ -170,17 +175,12 @@ final class HostContextReader: Sendable {
             }
             // Keep pre-composition context only while the same field remains focused.
             if !request.readText, case .field = result, !wasSecure, sameFocus { return false }
-            // 宿主还没反映刚推算过的编辑：读到的仍是编辑前的文字，不能拿它覆盖推算
-            if let base = current.pendingBase, sameFocus, read?.text == base,
-               DispatchTime.now().uptimeNanoseconds < current.pendingUntil {
-                return false
-            }
-            current.pendingBase = nil
-            let text = read?.text
-            current.lastCollapsed = read?.collapsed
-            if current.lastText != text || wasSecure != current.fieldIsSecure {
-                current.lastText = text
-                session.setHostContext(text, generation: current.generation)
+            // 宿主还没反映刚推算过的编辑：读到的仍是编辑前某一层的文字，不能拿它覆盖推算
+            let oldText = current.host.text
+            guard current.host.accept(read.map { (text: $0.text, collapsed: $0.collapsed) }, sameFocus: sameFocus,
+                                      now: DispatchTime.now().uptimeNanoseconds) else { return false }
+            if oldText != current.host.text || wasSecure != current.fieldIsSecure {
+                session.setHostContext(current.host.text, generation: current.generation)
             }
             return wasSecure != current.fieldIsSecure
         }

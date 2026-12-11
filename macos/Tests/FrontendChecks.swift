@@ -129,6 +129,27 @@ struct FrontendChecks {
         try check(HostTextEstimate.deleteBackward("好👍🏻") == nil, "Emoji with a modifier cannot be estimated")
         try check(HostTextEstimate.deleteBackward("e\u{301}") == nil, "Combining marks cannot be estimated")
         try check(HostTextEstimate.deleteBackward("好😀") == "好", "A single-scalar emoji is one character")
+
+        // 插入期间读取线程交来已含上屏词的样本：不再拼接，清空等重读
+        let window: UInt64 = 600
+        var raced = HostSnapshotState()
+        _ = raced.accept((text: "今天", collapsed: true), sameFocus: true, now: 0)
+        let frozen = raced.published
+        _ = raced.accept((text: "今天天气", collapsed: true), sameFocus: true, now: 1)
+        try check(raced.commit("天气", since: frozen, limit: 160, now: 2, window: window) == nil && raced.text == nil,
+                  "A sample taken during the insert stops the append")
+        // 用户确实连打两个同样的词：照常拼接
+        var twice = HostSnapshotState()
+        _ = twice.accept((text: "天气", collapsed: true), sameFocus: true, now: 0)
+        let base = twice.published
+        try check(twice.commit("天气", since: base, limit: 160, now: 1, window: window) == "天气天气",
+                  "Two identical commits in a row both count")
+        // 连按退格：宿主回报的是两步之前的文字，仍按推算
+        var held = HostSnapshotState()
+        _ = held.accept((text: "今天天气", collapsed: true), sameFocus: true, now: 0)
+        for _ in 0..<2 { _ = held.estimate(now: 1, window: window) { before, _ in HostTextEstimate.deleteBackward(before) } }
+        try check(!held.accept((text: "今天天气", collapsed: true), sameFocus: true, now: 2) && held.text == "今天",
+                  "A sample two backspaces behind is ignored")
     }
 
     private static func badges() throws {

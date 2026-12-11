@@ -518,6 +518,8 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         caretObserver?.setPaused(next.composing || !SuzuApp.cursorSwapEnabled)
         let composition = InlineComposition(text: next.preedit, caret: next.caret,
                                             selectedStart: next.selectedStart, selectedEnd: next.selectedEnd)
+        // 插入之前冻结基准：插入期间读取线程可能已读到含上屏文字的样本
+        let commitBase = next.commitText == nil ? nil : reader?.freezeCommitBase()
         let inlineInterval = Self.signposter.beginInterval("inline_apply")
         inline.apply(commit: next.commitText, composition: composition,
                      insert: client.insertText(_:replacementRange:),
@@ -525,8 +527,8 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
             self?.mark(forStyle: style, at: range) as? [NSAttributedString.Key: Any]
         }
         Self.signposter.endInterval("inline_apply", inlineInterval)
-        // 上屏：在内存里接到已知的光标前文字之后，紧接着开始组字时上文也不会落空
-        if let text = next.commitText { reader?.appendCommit(text) }
+        // 上屏：从冻结的基准在内存里接上，紧接着开始组字时上文也不会落空
+        if let text = next.commitText { reader?.appendCommit(text, since: commitBase) }
         if updatePanel, SuzuApp.active === self { self.updatePanel(for: client) }
     }
 
