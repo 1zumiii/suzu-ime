@@ -58,10 +58,10 @@ final class AXCaretSource: CaretSource {
 
     private var refcon: UnsafeMutableRawPointer { Unmanaged.passUnretained(self).toOpaque() }
 
-    /// 超时与一般错误算失败；不支持、没有值、输入框已失效算没有可用的值
+    /// 超时与一般错误算失败；未实现、不支持、没有值、输入框已失效是宿主明确作答，算没有可用的值
     private static func miss<T>(_ status: AXError) -> CaretProbe<T> {
         switch status {
-        case .cannotComplete, .failure, .notImplemented: return .failed
+        case .cannotComplete, .failure: return .failed
         default: return .none
         }
     }
@@ -288,7 +288,9 @@ final class CursorSwapper {
             if let observer {
                 result = await observer.context(before: Self.readBefore, after: Self.readAfter)
             } else {
-                result = .noField
+                // 没有辅助功能权限时才改用 IMK；有权限却没有监听（例如功能是激活之后才打开的）时跳过，
+                // 不在主线程上同步读宿主
+                result = AXIsProcessTrusted() ? .skipped : .noField
             }
             let read: Read
             switch result {

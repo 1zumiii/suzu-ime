@@ -106,6 +106,8 @@ struct CaretStats: Sendable, Equatable {
 /// - 通知与换词读取都合并：同一时刻最多一个在途操作、一个待处理的最新请求，旧请求直接以 nil 结束。
 /// - 连续 failureLimit 次超时或出错后暂停读取，直到焦点变化再试。
 /// - 焦点变化让 epoch 加一；带着旧 epoch 的核对与替换一律作废。stop 之后返回的结果全部丢弃。
+/// - 焦点分四种状态：订阅中、超时、确认不支持、可用。只有确认不支持时调用方才改用 IMK，
+///   订阅中和超时都跳过换词，避免在慢宿主上回到主线程同步读取。
 /// - 替换分两步（先选中再写入）。写入前和两步之间都重新核对会话、焦点、按键代次与截止时间，
 ///   中途作废时把光标放回原处，不留下选中的原文。
 final class CaretTracker: @unchecked Sendable {
@@ -118,9 +120,9 @@ final class CaretTracker: @unchecked Sendable {
 
     enum ContextResult: Sendable {
         case context(Context)
-        /// 没有跟上可用的输入框，调用方可以改用 IMK
+        /// 宿主确认没有可用的辅助功能输入框，且本会话没有出现过超时，调用方可以改用 IMK
         case noField
-        /// 读不到、已暂停或已作废：跳过这次换词
+        /// 读不到、订阅未完成、超时、已暂停或已作废：跳过这次换词
         case skipped
     }
 
@@ -143,6 +145,17 @@ final class CaretTracker: @unchecked Sendable {
     static let failureLimit = 3
     /// 选词后多久之内还可以写入宿主，超过就放弃
     static let replaceWindowMs = 250
+
+    /// 当前焦点的状态
+    private enum Focus {
+        /// 正在订阅，还不知道有没有可用的输入框
+        case pending
+        /// 订阅时宿主超时或出错
+        case timedOut
+        /// 宿主作答：没有可用的辅助功能输入框（未授权、不是可编辑的输入框、不支持通知等）
+        case unsupported
+        case ready
+    }
 
     private struct Shared: Sendable {
         var stopped = false
@@ -176,7 +189,12 @@ final class CaretTracker: @unchecked Sendable {
     private let shared = OSAllocatedUnfairLock(initialState: Shared())
 
     // 以下只在执行器上读写
-    private var focused = false
+    private var focus = Focus.pending
+    private var focused: Bool { focus == .ready }
+    /// 本会话里宿主是否超时或出错过；出现过就不再建议调用方改用 IMK
+    private var sawFailure = false
+    /// 本次焦点订阅超时后是否已经重试过
+    private var focusRetried = false
     private var epoch: UInt64 = 0
     private var baseline: Baseline?
     private var focusPending = false
@@ -334,8 +352,10 @@ final class CaretTracker: @unchecked Sendable {
             schedulePass()
         case .failed where retry:
             executor.run(afterMs: 300) { [self] in register(retry: false) }
-        case .none, .failed:
-            break
+        case .failed:
+            focus = .timedOut
+        case .none:
+            focus = .unsupported
         }
     }
 
@@ -344,6 +364,7 @@ final class CaretTracker: @unchecked Sendable {
         switch event {
         case .focusChanged:
             focusPending = true
+            focusRetried = false
         case .selectionChanged:
             let merged = selectionPending
             shared.withLock {
@@ -393,13 +414,29 @@ final class CaretTracker: @unchecked Sendable {
         let e = epoch
         shared.withLock { $0.epoch = e }
         baseline = nil
-        focused = false
+        focus = .pending
         failureRun = 0
         suspended = false
         let result = probe(source.refocus())
-        guard !discardIfStopped(), case .value = result else { return }
-        focused = true
-        scheduleRefresh()
+        guard !discardIfStopped() else { return }
+        switch result {
+        case .value:
+            focus = .ready
+            scheduleRefresh()
+        case .none:
+            focus = .unsupported
+        case .failed:
+            focus = .timedOut
+            // 宿主一时没回：稍后重订一次，仍不行就等下一次焦点变化
+            guard !focusRetried else { return }
+            focusRetried = true
+            let e = epoch
+            executor.run(afterMs: 300) { [self] in
+                guard !isStopped, epoch == e, focus == .timedOut else { return }
+                focusPending = true
+                schedulePass()
+            }
+        }
     }
 
     private func sinceInput() -> (paused: Bool, elapsed: UInt64) {
@@ -475,8 +512,14 @@ final class CaretTracker: @unchecked Sendable {
     }
 
     private func serve(_ request: ContextRequest) {
-        guard focused else {
-            request.done(.noField)
+        switch focus {
+        case .ready:
+            break
+        case .unsupported:
+            request.done(sawFailure ? .skipped : .noField)
+            return
+        case .pending, .timedOut:
+            request.done(.skipped)
             return
         }
         guard !suspended, let caret = probe(source.caret()).value, !discardIfStopped() else {
@@ -554,6 +597,7 @@ final class CaretTracker: @unchecked Sendable {
         let failed: Bool
         if case .failed = result { failed = true } else { failed = false }
         failureRun = failed ? failureRun + 1 : 0
+        if failed { sawFailure = true }
         let suspend = failed && failureRun >= Self.failureLimit
         if suspend {
             suspended = true
