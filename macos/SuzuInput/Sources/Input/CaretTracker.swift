@@ -104,7 +104,7 @@ struct CaretStats: Sendable, Equatable {
 ///   停手 inputWindow 之后补读一次基准。方向键与点击由调用方自己发起换词。
 /// - 其余选区通知按原位置重读光标两侧的文字：文字没变而光标变了才算用户移动（例如鼠标），文字变了是编辑。
 /// - 通知与换词读取都合并：同一时刻最多一个在途操作、一个待处理的最新请求，旧请求直接以 nil 结束。
-/// - 连续 failureLimit 次超时或出错后暂停读取，直到焦点变化再试。
+/// - 连续 failureLimit 次超时或出错后暂停读取，直到焦点变化再试；同一步骤持续失败时，其他步骤的成功不清零它的计数。
 /// - 焦点变化让 epoch 加一；带着旧 epoch 的核对与替换一律作废。stop 之后返回的结果全部丢弃。
 /// - 焦点分四种状态：订阅中、超时、确认不支持、可用。只有确认不支持时调用方才改用 IMK，
 ///   订阅中和超时都跳过换词，避免在慢宿主上回到主线程同步读取。
@@ -202,6 +202,8 @@ final class CaretTracker: @unchecked Sendable {
     private var passScheduled = false
     private var refreshScheduled = false
     private var failureRun = 0
+    /// 各步骤各自的连续失败次数：只有某一步持续超时时，其他步骤的成功不会把它清零
+    private var stepFailures: [Step: Int] = [:]
     private var suspended = false
     private var contextRequest: ContextRequest?
 
@@ -290,12 +292,14 @@ final class CaretTracker: @unchecked Sendable {
     func place(epoch expected: UInt64, caret: Int, done: @escaping @Sendable (Placement) -> Void) {
         executor.run { [self] in
             guard !isStopped, focused, !suspended, expected == epoch,
-                  probe(source.caret()).value == caret, !discardIfStopped() else {
+                  probe(.caret, source.caret()).value == caret, !discardIfStopped() else {
                 done(.moved)
                 return
             }
-            var rect = probe(source.bounds(NSRange(location: caret, length: 1))).value
-            if rect == nil, caret > 0 { rect = probe(source.bounds(NSRange(location: caret - 1, length: 1))).value }
+            var rect = probe(.bounds, source.bounds(NSRange(location: caret, length: 1))).value
+            if rect == nil, caret > 0 {
+                rect = probe(.bounds, source.bounds(NSRange(location: caret - 1, length: 1))).value
+            }
             done(discardIfStopped() ? .moved : .placed(rect))
         }
     }
@@ -346,7 +350,7 @@ final class CaretTracker: @unchecked Sendable {
 
     private func register(retry: Bool) {
         guard !isStopped else { return }
-        switch probe(source.start()) {
+        switch probe(.start, source.start()) {
         case .value:
             focusPending = true
             schedulePass()
@@ -416,8 +420,9 @@ final class CaretTracker: @unchecked Sendable {
         baseline = nil
         focus = .pending
         failureRun = 0
+        stepFailures.removeAll()
         suspended = false
-        let result = probe(source.refocus())
+        let result = probe(.refocus, source.refocus())
         guard !discardIfStopped() else { return }
         switch result {
         case .value:
@@ -467,7 +472,7 @@ final class CaretTracker: @unchecked Sendable {
         guard let old, current.caret != old.caret else { return }
         // 按原位置重读：文字没变才是用户移动了光标
         let range = NSRange(location: old.start, length: old.text.utf16.count)
-        guard probe(source.text(range)).value == old.text, !discardIfStopped() else { return }
+        guard probe(.text, source.text(range)).value == old.text, !discardIfStopped() else { return }
         shared.withLock { $0.stats.moves += 1 }
         moved(current.caret)
     }
@@ -496,14 +501,14 @@ final class CaretTracker: @unchecked Sendable {
 
     /// 光标位置与两侧各 window 个 UTF-16 单元的文字；有选区或读不到时返回 nil
     private func snapshot() -> Baseline? {
-        guard let caret = probe(source.caret()).value else { return nil }
+        guard let caret = probe(.caret, source.caret()).value else { return nil }
         let start = max(0, caret - Self.window)
         let text: String?
-        switch probe(source.text(NSRange(location: start, length: caret - start + Self.window))) {
+        switch probe(.text, source.text(NSRange(location: start, length: caret - start + Self.window))) {
         case .value(let t):
             text = t
         case .none:
-            text = probe(source.text(NSRange(location: start, length: caret - start))).value
+            text = probe(.text, source.text(NSRange(location: start, length: caret - start))).value
         case .failed:
             return nil
         }
@@ -522,18 +527,18 @@ final class CaretTracker: @unchecked Sendable {
             request.done(.skipped)
             return
         }
-        guard !suspended, let caret = probe(source.caret()).value, !discardIfStopped() else {
+        guard !suspended, let caret = probe(.caret, source.caret()).value, !discardIfStopped() else {
             request.done(.skipped)
             return
         }
-        let count = probe(source.length()).value ?? (caret + request.after)
+        let count = probe(.length, source.length()).value ?? (caret + request.after)
         let start = max(0, caret - request.before)
         let end = min(max(count, caret), caret + request.after)
-        guard let before = probe(source.text(NSRange(location: start, length: caret - start))).value else {
+        guard let before = probe(.text, source.text(NSRange(location: start, length: caret - start))).value else {
             request.done(.skipped)
             return
         }
-        let after = end > caret ? probe(source.text(NSRange(location: caret, length: end - caret))).value ?? "" : ""
+        let after = end > caret ? probe(.text, source.text(NSRange(location: caret, length: end - caret))).value ?? "" : ""
         guard !suspended, !discardIfStopped() else {
             request.done(.skipped)
             return
@@ -555,9 +560,9 @@ final class CaretTracker: @unchecked Sendable {
     }
 
     private func write(_ range: NSRange, caret: Int, original: String, word: String, check: WriteCheck) -> ReplaceResult {
-        guard valid(check), probe(source.caret()).value == caret, valid(check),
-              probe(source.text(range)).value == original, valid(check) else { return .skipped }
-        switch probe(source.select(range)) {
+        guard valid(check), probe(.caret, source.caret()).value == caret, valid(check),
+              probe(.text, source.text(range)).value == original, valid(check) else { return .skipped }
+        switch probe(.select, source.select(range)) {
         case .value:
             break
         case .none:
@@ -570,12 +575,12 @@ final class CaretTracker: @unchecked Sendable {
         }
         // 两步之间：用户可能刚按了键、点了别处或换了焦点。选区还是这次选中的才放回光标，
         // 选区已经被用户改到别处时不再动它
-        let current = probe(source.selection()).value
+        let current = probe(.selection, source.selection()).value
         guard current == range, valid(check) else {
             if current == nil || current == range { restore(caret) }
             return .skipped
         }
-        guard case .value = probe(source.insert(word)) else {
+        guard case .value = probe(.insert, source.insert(word)) else {
             restore(caret)
             return .failed
         }
@@ -585,11 +590,18 @@ final class CaretTracker: @unchecked Sendable {
     /// 把光标放回选词时的位置，取消第一步留下的选区
     private func restore(_ caret: Int) {
         shared.withLock { $0.stats.restored += 1 }
-        _ = probe(source.select(NSRange(location: caret, length: 0)), force: true)
+        _ = probe(.select, source.select(NSRange(location: caret, length: 0)), force: true)
     }
 
-    /// 发出一次读写并记账。暂停期间不碰宿主，直接当作失败；force 用于把光标放回原处，暂停时也要做
-    private func probe<T>(_ call: @autoclosure () -> CaretProbe<T>, force: Bool = false) -> CaretProbe<T> {
+    /// 一次跨进程调用属于哪一步，用来分别累计失败
+    private enum Step: Hashable {
+        case start, refocus, caret, selection, length, text, bounds, select, insert
+    }
+
+    /// 发出一次读写并记账。暂停期间不碰宿主，直接当作失败；force 用于把光标放回原处，暂停时也要做。
+    /// 连续失败达到 failureLimit 次（不论哪一步），或同一步连续失败达到 failureLimit 次（中间其他步骤成功也不清零），
+    /// 都暂停读取，直到焦点变化
+    private func probe<T>(_ step: Step, _ call: @autoclosure () -> CaretProbe<T>, force: Bool = false) -> CaretProbe<T> {
         guard force || !suspended else { return .failed }
         let begin = now()
         let result = call()
@@ -597,12 +609,14 @@ final class CaretTracker: @unchecked Sendable {
         let failed: Bool
         if case .failed = result { failed = true } else { failed = false }
         failureRun = failed ? failureRun + 1 : 0
+        let stepRun = failed ? (stepFailures[step] ?? 0) + 1 : 0
+        stepFailures[step] = stepRun
         if failed { sawFailure = true }
-        let suspend = failed && failureRun >= Self.failureLimit
+        let suspend = failed && (failureRun >= Self.failureLimit || stepRun >= Self.failureLimit)
         if suspend {
             suspended = true
             baseline = nil
-            Self.log.info("caret reads suspended until focus changes after \(Self.failureLimit) failures")
+            Self.log.info("caret reads suspended until focus changes after \(Self.failureLimit) failures in a row")
         }
         shared.withLock {
             $0.stats.queries += 1
