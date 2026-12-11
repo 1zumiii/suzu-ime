@@ -276,7 +276,7 @@ final class CursorSwapper {
         token += 1
         pendingCaret = nil
         if offer != nil { offer = nil }
-        SuzuApp.core?.cancelCursorSwap()
+        if MacInputFeatures.cursorSwapAvailable { SuzuApp.core?.cancelCursorSwap() }
     }
 
     /// 稍等宿主更新选区，再读光标附近的文字去查；查到可列的候选时回调 show。

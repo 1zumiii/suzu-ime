@@ -139,13 +139,18 @@ struct FieldRowView: View {
     let field: SettingField
     @ObservedObject var store: SettingsStore
 
+    private var isUnavailable: Bool {
+        field.key == MacInputFeatures.cursorSwapKey && !MacInputFeatures.cursorSwapAvailable
+    }
+
     var body: some View {
+        let help = isUnavailable ? String(localized: "此功能在Mac端目前存在性能问题，暂时禁用") : field.help
         VStack(alignment: .leading, spacing: 3) {
             LabeledContent(field.label) {
                 controlView
             }
-            if !field.help.isEmpty {
-                Text(field.help)
+            if !help.isEmpty {
+                Text(help)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -159,11 +164,12 @@ struct FieldRowView: View {
         switch field.type {
         case .bool:
             Toggle("", isOn: Binding(
-                get: { store.value(for: field).boolValue },
-                set: { store.setBool(field, $0) }
+                get: { !isUnavailable && store.value(for: field).boolValue },
+                set: { if !isUnavailable { store.setBool(field, $0) } }
             ))
             .labelsHidden()
             .toggleStyle(.switch)
+            .disabled(isUnavailable)
 
         case .int:
             NumberControl(field: field, store: store, range: (field.min ?? 0)...(field.max ?? 100),

@@ -523,7 +523,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
     }
 
     private func scheduleSwap(_ client: IMKTextInput) {
-        guard !secure, SuzuApp.active === self, !CursorSwapper.unsupported(appID) else {
+        guard SuzuApp.cursorSwapEnabled, !secure, SuzuApp.active === self, !CursorSwapper.unsupported(appID) else {
             return
         }
         swapper.schedule(client: client, observer: caretObserver) { [weak self] offer in
@@ -654,10 +654,11 @@ enum SuzuApp {
     static weak var active: SuzuInputController?
     static let panel = CandidatePanel()
     private static var cursorSwapSetting: Bool?
-    /// 设置里的“光标换词”（方案配置 suzu_fix/cursor_swap，默认开）。部署完成后重读
+    /// 功能开放时读取方案设置。关闭期间忽略已有的开启配置。
     static var cursorSwapEnabled: Bool {
+        guard MacInputFeatures.cursorSwapAvailable else { return false }
         if let v = cursorSwapSetting { return v }
-        let v = core?.schemaBool("suzu_fix/cursor_swap") ?? true
+        let v = core?.schemaBool(MacInputFeatures.cursorSwapKey) ?? true
         if core != nil, core?.isDeploying != true { cursorSwapSetting = v }
         return v
     }

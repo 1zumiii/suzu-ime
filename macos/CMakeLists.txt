@@ -40,7 +40,8 @@ set(SUZU_FRONTEND_ABI 1 CACHE STRING "输入法前端 ABI 号")
 # 两个应用共用的 Swift 源码
 set(SUZU_SHARED_SOURCES
   Shared/Sources/AppearanceSettings.swift
-  Shared/Sources/AppUpdater.swift)
+  Shared/Sources/AppUpdater.swift
+  Shared/Sources/MacInputFeatures.swift)
 
 set(SUZU_INPUT_SOURCES
   SuzuInput/Sources/App/main.swift
