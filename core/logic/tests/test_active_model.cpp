@@ -175,3 +175,67 @@ TCASE("pleroma_config") {
     CHECK_EQ(ai.applied.back().model_path.value_or(""), (lib / "x.gguf").string());
     shared().overrides.reset();
 }
+
+// 装了加载前检查（输入法进程里是 pleroma::load_ready）时按它决定：文件都在但检查不过（词表损坏、模型只写了一半）
+// 就退回选中的单个模型；检查通过后，下一次组合设置变化时下发组合
+TCASE("pleroma_load_check") {
+    auto root = t::fresh_dir("pleroma_load_check");
+    const fs::path ud = root / "rime", lib = root / "lib";
+    fs::create_directories(ud);
+    fs::create_directories(lib);
+    for (const char * f : {"a.gguf", "a.vocab.txt", "b.gguf", "b.vocab.txt", "x.gguf", "x.vocab.txt"}) t::spit(lib / f, "x");
+    write_active(ud, lib / "x.gguf", lib / "x.vocab.txt");
+
+    t::FakeHost host;
+    host.ud = ud.string();
+    host.opts["ai_rerank"] = true;
+    RecordingBackend ai;
+    RerankProcessor::reset_globals();
+    shared().overrides.reset();
+
+    bool ready = false;
+    std::string asked;
+    set_pleroma_check([&](const std::string & d) {
+        asked = d;
+        return ready;
+    });
+    auto write_pl = [&](double w) {
+        char wb[32];
+        std::snprintf(wb, sizeof wb, "%.4f", w);
+        t::spit(ud / "suzu_pleroma.yaml",
+                std::string("patch:\n  \"pleroma/enabled\": true\n") + "  \"pleroma/model_a\": \"" + (lib / "a.gguf").string() +
+                    "\"\n  \"pleroma/vocab_a\": \"" + (lib / "a.vocab.txt").string() + "\"\n  \"pleroma/model_b\": \"" +
+                    (lib / "b.gguf").string() + "\"\n  \"pleroma/vocab_b\": \"" + (lib / "b.vocab.txt").string() +
+                    "\"\n  \"pleroma/weight_a\": " + wb + "\n");
+        RuntimeOverrides::notify_changed();
+    };
+
+    write_pl(0.5);
+    SessionState st;
+    RerankProcessor p(host, st, &ai);
+    p.init();
+    // 检查不过：文件虽然都在，也不加载组合
+    CHECK(ai.applied.size() == 1);
+    CHECK_EQ(asked, ud.string());
+    CHECK_EQ(ai.applied.back().model_path.value_or(""), (lib / "x.gguf").string());
+    CHECK_EQ(ai.applied.back().model_b_path.value_or("?"), std::string());
+
+    // 检查通过（例如换回了正确的词表），组合设置再变时下发组合
+    ready = true;
+    write_pl(0.6);
+    p.process_key({"a"});
+    CHECK(ai.applied.size() == 2);
+    CHECK_EQ(ai.applied.back().model_path.value_or(""), (lib / "a.gguf").string());
+    CHECK_EQ(ai.applied.back().model_b_path.value_or(""), (lib / "b.gguf").string());
+
+    // 又不过：退回单个模型
+    ready = false;
+    write_pl(0.7);
+    p.process_key({"b"});
+    CHECK(ai.applied.size() == 3);
+    CHECK_EQ(ai.applied.back().model_path.value_or(""), (lib / "x.gguf").string());
+    CHECK_EQ(ai.applied.back().model_b_path.value_or("?"), std::string());
+
+    set_pleroma_check(nullptr);
+    shared().overrides.reset();
+}

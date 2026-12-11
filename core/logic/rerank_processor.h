@@ -2,6 +2,7 @@
 // 每个 Rime 会话各一个实例，与同一会话的过滤器共用 SessionState。通知（选项、选词、上屏）由适配层按 Lua 时期的接线顺序转来。
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -22,6 +23,11 @@ struct KeyInfo {
 };
 
 enum class KeyResult { Rejected = 0, Accepted = 1, Noop = 2 };
+
+// 组合推理（Pleroma）加载前的文件检查：参数是用户目录，返回已启用的选择现在能不能加载。
+// 输入法进程里由 input-core 装上 pleroma::load_ready（与设置页、Android 加载计划同一规则：大小与词表校验值）；
+// 没装时（例如单测）只看文件在不在
+void set_pleroma_check(std::function<bool(const std::string & user_dir)> check);
 
 class RerankProcessor {
 public:

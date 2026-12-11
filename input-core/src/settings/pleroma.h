@@ -42,5 +42,7 @@ SuzuStatus remove_json(const std::string & user_data_dir, const std::string & ca
                        const std::string & id, std::string * out_errors);
 // 已启用的选择是否正引用 path 这个文件（模型或词表）。“模型”页删除文件前用它检查
 bool references(const std::string & user_data_dir, const std::string & path);
+// 已启用的选择现在能不能加载。read_json 的 load 与输入法进程加载模型前的检查都用它
+bool load_ready(const std::string & user_data_dir);
 
 }  // namespace suzu::input::pleroma

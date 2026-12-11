@@ -353,6 +353,47 @@ bool yaml_safe(const std::string & s) {
     return true;
 }
 
+// 选择时按名录记下各槽位文件应有的大小与词表校验值（键 pleroma/model_<槽位>_size、vocab_<槽位>_size、
+// vocab_<槽位>_sha256）。输入法进程里没有名录，加载前凭这几项核对，与设置页、Android 的加载计划同一规则（见 slot_ready）
+void record_expect(std::map<std::string, std::string> * sel, const std::string & s, const Model & m) {
+    const auto put = [&](const std::string & k, const std::string & v) {
+        if (v.empty() || v == "0") sel->erase(k); else (*sel)[k] = v;
+    };
+    put("pleroma/model_" + s + "_size", std::to_string(as_size(m.size)));
+    put("pleroma/vocab_" + s + "_size", std::to_string(as_size(m.vocab_size)));
+    std::string sha = m.vocab_sha256;
+    for (auto & c : sha) if (c >= 'A' && c <= 'F') c = (char)(c - 'A' + 'a');
+    put("pleroma/vocab_" + s + "_sha256", sha.size() == 64 ? sha : std::string());
+}
+
+void forget_slot(std::map<std::string, std::string> * sel, const std::string & s) {
+    for (const char * k : {"pleroma/id_", "pleroma/model_", "pleroma/vocab_"}) sel->erase(k + s);
+    for (const char * k : {"pleroma/model_%_size", "pleroma/vocab_%_size", "pleroma/vocab_%_sha256"}) {
+        std::string key = k;
+        key.replace(key.find('%'), 1, s);
+        sel->erase(key);
+    }
+}
+
+// 槽位的文件现在能不能加载：用资产定位同一套检查（assets::locate，只看文件自己的位置）——
+// 权重大小与记下的一致；词表大小与校验值都一致（校验值按 路径+大小+修改时间 缓存在库目录，同一个文件只算一次）。
+// 没记下的项（旧版写的选择、名录里没给）只看文件在不在
+bool slot_ready(const std::string & ud, const std::map<std::string, std::string> & sel, const std::string & s) {
+    const auto get = [&](const std::string & k) {
+        auto it = sel.find(k);
+        return it == sel.end() ? std::string() : it->second;
+    };
+    const std::string cache = (lib_dir(ud) / kHashCache).generic_u8string();
+    const auto ok = [&](const std::string & path, const std::string & size, const std::string & sha) {
+        if (path.empty()) return false;
+        const fs::path p = fs::u8path(path);
+        assets::Want want{p.filename().u8string(), sha, std::strtoull(size.c_str(), nullptr, 10), !sha.empty()};
+        return !assets::locate(want, p.parent_path().u8string(), {}, cache).empty();
+    };
+    return ok(get("pleroma/model_" + s), get("pleroma/model_" + s + "_size"), "") &&
+           ok(get("pleroma/vocab_" + s), get("pleroma/vocab_" + s + "_size"), get("pleroma/vocab_" + s + "_sha256"));
+}
+
 // 选择里各槽位（a、b、单独使用 s）引用的模型：按名录重新定位路径。“模型”页删掉或重新下载了被引用的文件后，
 // 下一次写选择时路径跟着更新；找不到时保留原值，由输入法报加载失败
 void refresh_paths(const Paths & ps, const std::vector<Model> & models, std::map<std::string, std::string> * sel) {
@@ -366,6 +407,7 @@ void refresh_paths(const Paths & ps, const std::vector<Model> & models, std::map
                 (*sel)[std::string("pleroma/model_") + s] = r.model;
                 (*sel)[std::string("pleroma/vocab_") + s] = r.vocab;
             }
+            record_expect(sel, s, m);
         }
     }
 }
@@ -381,6 +423,29 @@ std::vector<const char *> active_slots(const std::map<std::string, std::string> 
     auto it = sel.find("pleroma/mode");
     if (it != sel.end() && it->second == "single") return {"s"};
     return {"a", "b"};
+}
+
+// 已启用的选择现在能不能加载：用到的槽位都 slot_ready
+bool selection_ready(const std::string & ud, const std::map<std::string, std::string> & sel) {
+    const auto slots = active_slots(sel);
+    if (slots.empty()) return false;
+    for (const char * s : slots) if (!slot_ready(ud, sel, s)) return false;
+    return true;
+}
+
+// 写选择文件（补丁格式）。路径与 id 用双引号，含不支持字符的跳过
+bool save_selection(const std::string & ud, const std::map<std::string, std::string> & sel) {
+    std::ostringstream y;
+    y << "# 由 Suzu 设置页生成：模型库里的模型（Syzygy 组合推理，或单独使用一个模型库里的模型）。请在设置页里修改。\n"
+         "# enabled 为 false 或删除本文件时，输入法回到“模型”页选中的单个模型。mode 为 single 时只用 model_s。\n"
+         "patch:\n";
+    for (auto & kv : sel) {
+        const bool quoted = kv.first.rfind("pleroma/id_", 0) == 0 || kv.first.rfind("pleroma/model_", 0) == 0 ||
+                            kv.first.rfind("pleroma/vocab_", 0) == 0;
+        if (quoted && !yaml_safe(kv.second)) continue;
+        y << "  " << yq(kv.first) << ": " << (quoted ? yq(kv.second) : kv.second) << "\n";
+    }
+    return write_atomic(fs::u8path(ud) / kSelectionFile, y.str());
 }
 
 std::string picker_title(const Model & m, const std::string & title) {
@@ -466,6 +531,17 @@ SuzuStatus read_json_impl(const Paths & ps, std::string * out) {
             }
         }
         o << ",\"preset\":" << json::quote(preset);
+        // 旧版写的选择没有记下应有的大小与校验值：有名录时补记一次，之后输入法进程也能按同一规则核对
+        bool upgrade = false;
+        for (const char * s : active_slots(sel)) {
+            if (sel.count(std::string("pleroma/vocab_") + s + "_sha256")) continue;
+            for (const auto & m : models) {
+                if (m.id != get((std::string("pleroma/id_") + s).c_str(), "")) continue;
+                record_expect(&sel, s, m);
+                upgrade = upgrade || sel.count(std::string("pleroma/vocab_") + s + "_sha256");
+            }
+        }
+        if (upgrade) save_selection(ud, sel);
     }
     // 实际要加载的模型（与输入法 rerank_processor 的 read_pleroma 同一规则）：关闭、或所需文件不全时为 null。
     // 推理跑在另一个进程里的平台（Android）据此给推理服务传参，不自己判断
@@ -474,7 +550,7 @@ SuzuStatus read_json_impl(const Paths & ps, std::string * out) {
                       lva = get(single ? "pleroma/vocab_s" : "pleroma/vocab_a", ""),
                       lb = single ? std::string() : get("pleroma/model_b", ""),
                       lvb = single ? std::string() : get("pleroma/vocab_b", "");
-    const bool load_ok = (on == "true" || on == "1") && is_file(la) && is_file(lva) && (single || (is_file(lb) && is_file(lvb)));
+    const bool load_ok = selection_ready(ud, sel);
     if (load_ok) {
         o << ",\"load\":{\"fused\":" << (single ? "false" : "true") << ",\"model\":" << json::quote(la)
           << ",\"vocab\":" << json::quote(lva);
@@ -534,9 +610,7 @@ SuzuStatus write_json_impl(const Paths & ps, const std::string & changes_json, s
             if (v.kind != json::Value::String || (v.str != "fused" && v.str != "single")) { errs[k] = "需要 fused 或 single"; continue; }
             sel["pleroma/mode"] = v.str;
         } else if (k == "id_single" && v.kind == json::Value::String && v.str.empty()) {
-            sel.erase("pleroma/id_s");   // 改用“模型”页的下载模型：清掉模型库里的单模型选择
-            sel.erase("pleroma/model_s");
-            sel.erase("pleroma/vocab_s");
+            forget_slot(&sel, "s");   // 改用“模型”页的下载模型：清掉模型库里的单模型选择
         } else if (k == "id_a" || k == "id_b" || k == "id_single") {
             if (v.kind != json::Value::String) { errs[k] = "需要模型 id"; continue; }
             const Model * m = find_model(v.str);
@@ -548,6 +622,7 @@ SuzuStatus write_json_impl(const Paths & ps, const std::string & changes_json, s
             sel[std::string("pleroma/id_") + s] = m->id;
             sel[std::string("pleroma/model_") + s] = r.model;
             sel[std::string("pleroma/vocab_") + s] = r.vocab;
+            record_expect(&sel, s, *m);
         } else {
             errs[k] = "未知的设置项";
         }
@@ -561,17 +636,7 @@ SuzuStatus write_json_impl(const Paths & ps, const std::string & changes_json, s
         if (out_errors) *out_errors = o.str();
         return SUZU_E_VALIDATION;
     }
-    std::ostringstream y;
-    y << "# 由 Suzu 设置页生成：模型库里的模型（Syzygy 组合推理，或单独使用一个模型库里的模型）。请在设置页里修改。\n"
-         "# enabled 为 false 或删除本文件时，输入法回到“模型”页选中的单个模型。mode 为 single 时只用 model_s。\n"
-         "patch:\n";
-    for (auto & kv : sel) {
-        const bool quoted = kv.first.rfind("pleroma/id_", 0) == 0 || kv.first.rfind("pleroma/model_", 0) == 0 ||
-                            kv.first.rfind("pleroma/vocab_", 0) == 0;
-        if (quoted && !yaml_safe(kv.second)) continue;
-        y << "  " << yq(kv.first) << ": " << (quoted ? yq(kv.second) : kv.second) << "\n";
-    }
-    if (!write_atomic(fs::u8path(ud) / kSelectionFile, y.str())) return SUZU_E_IO;
+    if (!save_selection(ud, sel)) return SUZU_E_IO;
     return SUZU_OK;
 }
 
@@ -652,5 +717,7 @@ bool references(const std::string & ud, const std::string & path) {
     }
     return false;
 }
+
+bool load_ready(const std::string & ud) { return selection_ready(ud, read_selection(ud)); }
 
 }  // namespace suzu::input::pleroma

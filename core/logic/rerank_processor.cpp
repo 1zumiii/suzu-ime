@@ -42,6 +42,19 @@ struct PleromaCfg {
     std::string sig;   // 以上各项拼成的签名，变了才重新下发
 };
 
+std::function<bool(const std::string &)> & pleroma_check() {
+    static std::function<bool(const std::string &)> f;
+    return f;
+}
+
+// 选择里的文件现在能不能加载：装了检查就用它，否则只看文件在不在
+bool pleroma_loadable(const std::string & ud, const PleromaCfg & p) {
+    if (!p.on) return false;
+    if (const auto & f = pleroma_check()) return f(ud);
+    return file_exists(p.model_a) && file_exists(p.vocab_a) &&
+           (p.single || (file_exists(p.model_b) && file_exists(p.vocab_b)));
+}
+
 PleromaCfg read_pleroma(const std::string & ud) {
     PleromaCfg p;
     if (ud.empty()) return p;
@@ -195,6 +208,11 @@ void RerankProcessor::reset_globals() {
     g_applied_pleroma.clear();
 }
 
+void set_pleroma_check(std::function<bool(const std::string & user_dir)> check) {
+    std::lock_guard<std::recursive_mutex> lk(shared().mu);
+    pleroma_check() = std::move(check);
+}
+
 RerankProcessor::RerankProcessor(SessionHost & host, SessionState & st, AiBackend * ai)
     : host_(host), st_(st), ai_(ai) {}
 
@@ -291,14 +309,14 @@ void RerankProcessor::apply_config(const std::optional<std::string> & selection)
     bc.idle_unload_sec = std::max(0, idle) * 60;
     if (!ai_->is_daemon()) {
         const PleromaCfg pl = read_pleroma(ud);
-        if (pl.on && pl.single && file_exists(pl.model_a) && file_exists(pl.vocab_a)) {
+        const bool loadable = pleroma_loadable(ud, pl);   // 文件损坏或写了一半时不加载，退回“模型”页选中的模型
+        if (loadable && pl.single) {
             bc.model_path = pl.model_a;
             bc.vocab_path = pl.vocab_a;
             bc.model_b_path = "";
             bc.vocab_b_path = "";
             bc.weight_a = 1.0;
-        } else if (pl.on && !pl.single && file_exists(pl.model_a) && file_exists(pl.vocab_a) && file_exists(pl.model_b) &&
-                   file_exists(pl.vocab_b)) {
+        } else if (loadable) {
             bc.model_path = pl.model_a;
             bc.vocab_path = pl.vocab_a;
             bc.model_b_path = pl.model_b;

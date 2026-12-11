@@ -21,6 +21,7 @@
 #include "pipeline/rerank_ledger.h"
 #include "pipeline/runner.h"
 #include "pipeline/stage.h"
+#include "settings/pleroma.h"
 
 #include <rime_api.h>
 
@@ -950,6 +951,8 @@ void native_global_init(const std::string & user_dir) {
         if (!user_dir.empty()) ai_set_log_dir(user_dir);
         logic::RerankProcessor::reset_globals();
         logic::shared().filter_cache.reset();
+        // 组合推理加载前与设置页、Android 加载计划走同一检查：记下的大小与词表校验值都对上才加载
+        logic::set_pleroma_check([](const std::string & ud) { return pleroma::load_ready(ud); });
     });
 }
 

@@ -962,6 +962,88 @@ void test_pleroma_asset_integrity() {
     CHECK(out.find(R"("fused":true)") == std::string::npos);
 }
 
+void test_pleroma_load_check() {
+    // 已启用的组合在加载前按保存时记下的大小与校验值核对文件：词表被同体积的坏文件替换后，
+    // 读出的加载计划（Android 推理服务的启动参数）与输入法进程的加载检查都拒绝，换回正确的词表后恢复，保存的选择一直在
+    g_case = "pleroma_load_check";
+    fs::path root = fresh_dir("pleroma 加载校验");
+    fs::path ud = root / "用户", share = root / "share", lib = ud / "pleroma";
+    fs::create_directories(lib);
+    fs::create_directories(share);
+    spit(lib / "a.gguf", "AAAA");
+    spit(lib / "b.gguf", "BBBB");
+    spit(lib / "s.vocab.txt", "ab\n");
+    std::string a_sha, b_sha, v_sha, out, errors;
+    CHECK(models::sha256_file((lib / "a.gguf").u8string(), &a_sha));
+    CHECK(models::sha256_file((lib / "b.gguf").u8string(), &b_sha));
+    CHECK(models::sha256_file((lib / "s.vocab.txt").u8string(), &v_sha));
+    spit(share / "pleroma.json", R"({"schema": 1,
+  "models": [
+    {"id": "a", "title": "A", "file": "a.gguf", "vocab": "s.vocab.txt", "repo": "r", "revision": "v",
+     "sha256": ")" + a_sha + R"(", "size": 4, "vocab_sha256": ")" + v_sha + R"(", "vocab_size": 3},
+    {"id": "b", "title": "B", "file": "b.gguf", "vocab": "s.vocab.txt", "repo": "r", "revision": "v",
+     "sha256": ")" + b_sha + R"(", "size": 4, "vocab_sha256": ")" + v_sha + R"(", "vocab_size": 3}
+  ]
+})");
+    const std::string cat = (share / "pleroma.json").u8string(), md = (root / "无").u8string();
+    // 输入法进程里没有名录：只凭用户目录判断（与 read_json 单参数版、运行时的加载检查相同）
+    const auto planned = [&](bool with_catalog) {
+        if (with_catalog) CHECK_EQ(pleroma::read_json(ud.u8string(), cat, md, &out), SUZU_OK);
+        else CHECK_EQ(pleroma::read_json(ud.u8string(), &out), SUZU_OK);
+        return out.find(R"("load":{"fused":true)") != std::string::npos;
+    };
+    const auto selection_kept = [&] {
+        CHECK_EQ(pleroma::read_json(ud.u8string(), &out), SUZU_OK);
+        return out.find(R"("enabled":true,"id_a":"a","id_b":"b")") != std::string::npos;
+    };
+    CHECK_EQ(pleroma::write_json(ud.u8string(), cat, md, R"({"enabled": true, "id_a": "a", "id_b": "b", "weight_a": 0.5})",
+                                 &errors), SUZU_OK);
+    CHECK(planned(true) && planned(false));
+    CHECK(pleroma::load_ready(ud.u8string()));
+
+    // 词表换成同体积的坏文件：文件还在、大小也对，但不能加载
+    spit(lib / "s.vocab.txt", "xy\n");
+    CHECK(!planned(true));
+    CHECK(!planned(false));
+    CHECK(!pleroma::load_ready(ud.u8string()));
+    CHECK(selection_kept());
+
+    // 换回正确的词表：恢复，不用重新选择
+    fs::remove(lib / "s.vocab.txt");
+    spit(lib / "s.vocab.txt", "ab\n");
+    CHECK(planned(true) && planned(false));
+    CHECK(pleroma::load_ready(ud.u8string()));
+    CHECK(selection_kept());
+
+    // 权重写了一半（大小不符）同样拒绝
+    spit(lib / "b.gguf", "BBB");
+    CHECK(!planned(false));
+    CHECK(!pleroma::load_ready(ud.u8string()));
+    spit(lib / "b.gguf", "BBBB");
+    CHECK(pleroma::load_ready(ud.u8string()));
+
+    // 关闭后没有加载计划，加载检查也不放行
+    CHECK_EQ(pleroma::write_json(ud.u8string(), cat, md, R"({"enabled": false})", &errors), SUZU_OK);
+    CHECK(!planned(false));
+    CHECK(!pleroma::load_ready(ud.u8string()));
+
+    // 旧版写的选择没有记下校验值：没有名录时只能看文件在不在；带名录读一次后补记，之后不带名录也能拒绝坏词表
+    const std::string a = (lib / "a.gguf").generic_u8string(), b = (lib / "b.gguf").generic_u8string(),
+                      v = (lib / "s.vocab.txt").generic_u8string();
+    spit(ud / "suzu_pleroma.yaml", "patch:\n  \"pleroma/enabled\": true\n  \"pleroma/id_a\": \"a\"\n  \"pleroma/id_b\": \"b\"\n"
+                                   "  \"pleroma/model_a\": \"" + a + "\"\n  \"pleroma/vocab_a\": \"" + v + "\"\n"
+                                   "  \"pleroma/model_b\": \"" + b + "\"\n  \"pleroma/vocab_b\": \"" + v + "\"\n");
+    spit(lib / "s.vocab.txt", "xy\n");
+    CHECK(planned(false));
+    CHECK(!planned(true));
+    CHECK(!planned(false));
+    CHECK(!pleroma::load_ready(ud.u8string()));
+    CHECK(selection_kept());
+    fs::remove(lib / "s.vocab.txt");
+    spit(lib / "s.vocab.txt", "ab\n");
+    CHECK(planned(false) && pleroma::load_ready(ud.u8string()));
+}
+
 void test_settings_hook() {
     // 旧版接入行嵌套在 patch 里，会让 llm_rerank 等只剩设置页改过的键：写入设置或 migrate 时删掉
     g_case = "settings_hook";
@@ -1512,10 +1594,18 @@ void test_ctxlink_host() {
     ctxlink_unbind_session(b);
 }
 
-int run_all_tests(const fs::path & root) {
+int run_all_tests(const fs::path & root, const std::string & only = std::string()) {
     g_root = root;
     fs::remove_all(g_root);
     fs::create_directories(g_root);
+    if (!only.empty()) {
+        // 定向运行一个用例（CTest 里单独登记，见 input-core/CMakeLists.txt）
+        if (only == "pleroma_load_check") test_pleroma_load_check();
+        else { std::fprintf(stderr, "unknown case: %s\n", only.c_str()); return 2; }
+        std::printf("%d checks, %d failed\n", g_checks, g_failed);
+        if (g_failed == 0) fs::remove_all(g_root);
+        return g_failed ? 1 : 0;
+    }
 
     test_breaker_busy();
     test_breaker_stall();
@@ -1529,6 +1619,7 @@ int run_all_tests(const fs::path & root) {
     test_pleroma();
     test_pleroma_assets();
     test_pleroma_asset_integrity();
+    test_pleroma_load_check();
     test_ctxlink_host();
     test_lexicon_sources();
     test_user_dicts();
@@ -1718,17 +1809,19 @@ int run_all_tests(const fs::path & root) {
 #if defined(_WIN32)
 int wmain(int argc, wchar_t ** argv) {
     if (argc < 2) {
-        std::fprintf(stderr, "usage: suzu_core_unit_tests <scratch-dir>\n");
+        std::fprintf(stderr, "usage: suzu_core_unit_tests <scratch-dir> [case]\n");
         return 2;
     }
-    return run_all_tests(fs::path(argv[1]));
+    std::string only;
+    if (argc > 2) for (const wchar_t * p = argv[2]; *p; ++p) only.push_back(static_cast<char>(*p));   // 用例名只有 ASCII
+    return run_all_tests(fs::path(argv[1]), only);
 }
 #else
 int main(int argc, char ** argv) {
     if (argc < 2) {
-        std::fprintf(stderr, "usage: suzu_core_unit_tests <scratch-dir>\n");
+        std::fprintf(stderr, "usage: suzu_core_unit_tests <scratch-dir> [case]\n");
         return 2;
     }
-    return run_all_tests(fs::u8path(argv[1]));
+    return run_all_tests(fs::u8path(argv[1]), argc > 2 ? std::string(argv[2]) : std::string());
 }
 #endif

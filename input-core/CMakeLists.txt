@@ -218,6 +218,9 @@ if(SUZU_INPUT_CORE_TESTS)
     COMMAND suzu_core_unit_tests "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/unit")
   add_test(NAME suzu_core_unit_tests_unicode
     COMMAND suzu_core_unit_tests "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/中文 用户 目录")
+  # 组合推理加载前的文件校验：同体积坏词表被拒、换回后恢复、选择保留（ctest -R suzu_pleroma_load_check）
+  add_test(NAME suzu_pleroma_load_check
+    COMMAND suzu_core_unit_tests "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/pleroma-load" pleroma_load_check)
 
   if(SUZU_INPUT_CORE_WITH_AI AND NOT WIN32)
 
