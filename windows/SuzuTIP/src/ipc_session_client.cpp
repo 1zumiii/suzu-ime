@@ -12,6 +12,7 @@
 #include <atomic>
 #include <new>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <suzu/win/protocol/errors.h>
@@ -180,6 +181,7 @@ uint64_t IpcSessionClient::NowMs() noexcept { return GetTickCount64(); }
 uint32_t IpcSessionClient::AdvanceFocusGeneration() noexcept {
   ++focus_gen_;
   key_seq_ = 0;
+  DropPending();  // 换了焦点：旧文档里的编辑与上文不再有意义
   return focus_gen_;
 }
 
@@ -194,6 +196,7 @@ uint32_t IpcSessionClient::NextRequestId() {
 }
 
 void IpcSessionClient::Disconnect() {
+  DropPending();
   if (pipe_.IsConnected() && session_id_ != 0) {
     std::vector<uint8_t> payload;
     if (EncodeDestroySessionRequest(DestroySessionRequest{session_id_},
@@ -467,6 +470,10 @@ bool IpcSessionClient::ProcessKey(int32_t keycode,
     return false;
   }
 
+  FlushPending();  // 先让核心知道按键之前宿主里发生的编辑，再处理这个键
+  if (!IsConnected()) {
+    return false;
+  }
   const uint32_t gen = focus_gen_;
   const uint32_t seq = ++key_seq_;
   ProcessKeyRequest req{session_id_, gen, seq, keycode, modifiers};
@@ -497,6 +504,13 @@ bool IpcSessionClient::ProcessKey(int32_t keycode,
 bool IpcSessionClient::SendCommand(int32_t command,
                                    int32_t arg,
                                    SnapshotResponse& out_snap) {
+  FlushPending();
+  return SendCommandNow(command, arg, out_snap);
+}
+
+bool IpcSessionClient::SendCommandNow(int32_t command,
+                                      int32_t arg,
+                                      SnapshotResponse& out_snap) {
   if (!IsConnected()) {
     return false;
   }
@@ -577,9 +591,93 @@ bool IpcSessionClient::CursorSwapOnce(const std::string& text,
   return ok;
 }
 
+namespace {
+constexpr int32_t kCmdHostEdit = 10;     // SUZU_CMD_HOST_EDIT
+constexpr int32_t kHostEditOther = 3;    // SUZU_HOST_EDIT_OTHER
+constexpr size_t kMaxPendingEdits = 32;  // 再多就合成一次“无法推算”
+}  // namespace
+
+void IpcSessionClient::NoteHostEdit(int32_t kind) {
+  if (!IsConnected()) {
+    return;
+  }
+  if (kind == kHostEditOther && !pending_edits_.empty() &&
+      pending_edits_.back() == kHostEditOther) {
+    return;
+  }
+  if (pending_edits_.size() >= kMaxPendingEdits) {
+    pending_edits_.assign(1, kHostEditOther);
+    return;
+  }
+  pending_edits_.push_back(kind);
+}
+
+void IpcSessionClient::SetPendingHostContext(int32_t source,
+                                             bool secure_input,
+                                             std::string text_before_cursor) {
+  if (!IsConnected()) {
+    return;
+  }
+  pending_context_ = true;
+  pending_source_ = source;
+  pending_secure_ = secure_input;
+  pending_text_ = std::move(text_before_cursor);
+}
+
+void IpcSessionClient::DropPending() noexcept {
+  pending_edits_.clear();
+  pending_context_ = false;
+  pending_text_.clear();
+}
+
+void IpcSessionClient::FlushPendingEdits() {
+  // 编辑先于上文发出：核心收到编辑后让旧快照作废，随后的上文才是新的。
+  std::vector<int32_t> edits;
+  edits.swap(pending_edits_);
+  for (const int32_t kind : edits) {
+    SnapshotResponse ignored;
+    if (!SendCommandNow(kCmdHostEdit, kind, ignored)) {
+      break;  // 连接断了：重连后是新会话，没有旧上文可用
+    }
+  }
+}
+
+void IpcSessionClient::FlushPending() {
+  if (flushing_ || !HasPending()) {
+    return;
+  }
+  if (!IsConnected()) {
+    DropPending();
+    return;
+  }
+  flushing_ = true;
+  FlushPendingEdits();
+  if (pending_context_ && IsConnected()) {
+    pending_context_ = false;
+    std::string text;
+    text.swap(pending_text_);
+    SetHostContextNow(pending_source_, pending_secure_, text);
+  }
+  flushing_ = false;
+}
+
 bool IpcSessionClient::SetHostContext(int32_t source,
                                       bool secure_input,
                                       const std::string& text_before_cursor) {
+  // 这次读到的上文比记下的新：先发出编辑，记下的上文作废
+  if (!flushing_) {
+    flushing_ = true;
+    FlushPendingEdits();
+    flushing_ = false;
+  }
+  pending_context_ = false;
+  pending_text_.clear();
+  return SetHostContextNow(source, secure_input, text_before_cursor);
+}
+
+bool IpcSessionClient::SetHostContextNow(int32_t source,
+                                         bool secure_input,
+                                         const std::string& text_before_cursor) {
   if (!IsConnected()) {
     return false;
   }

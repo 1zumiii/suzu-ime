@@ -95,6 +95,8 @@ class TextService final : public ITfTextInputProcessorEx,
 
   // 光标换词的定时器回调（防抖到点发请求、轮询后台请求的结果）。
   void OnSwapTimer();
+  // 上文去抖到点：把记下的宿主编辑与新读到的上文发给服务。
+  void OnContextTimer();
 
   // Helpers invoked by internal edit sessions (never call IPC inside).
   void RepositionInEditSession(TfEditCookie ec,
@@ -145,6 +147,14 @@ class TextService final : public ITfTextInputProcessorEx,
   bool IsComposingForSwap() const noexcept;
   // 记下打字类按键的时间：之后片刻内的光标移动是打字带来的，不触发换词
   void NoteTypingKey(UINT vk) noexcept;
+  // 交给应用的按键（没在组字）：记下它对宿主文字的影响，让核心在用上文之前先作废或推算。
+  void NotePassthroughKey(const KeyStateInput& ks, LPARAM lparam);
+  // 编辑通知里（只读、不做 IPC）：读光标前文字与选区，记下宿主自己或点击带来的变化。
+  void TrackHostEdit(ITfContext* context, TfEditCookie ec, bool text_changed,
+                     bool selection_changed);
+  void ScheduleContextFlush() noexcept;
+  void StopContextTimer() noexcept;
+  void ResetHostTracking() noexcept;
   void StartSwapTimer() noexcept;
   void StopSwapTimer() noexcept;
   // 后台结果回来后：核对光标没动，再显示候选窗。
@@ -214,6 +224,15 @@ class TextService final : public ITfTextInputProcessorEx,
   size_t swap_cursor_cp_ = 0;           // 光标在 swap_scalars_ 中的位置
   ULONGLONG last_typing_ms_ = 0;        // 最近一次打字类按键（不含移动光标的键），见 NoteTypingKey
   std::vector<SwapOption> swap_options_;
+  // 宿主上文跟踪（见 TrackHostEdit）。选区状态未知时 host_sel_known_ 为 false。
+  bool host_sel_known_ = false;
+  bool host_collapsed_ = true;
+  ULONGLONG last_own_edit_ms_ = 0;  // 输入法自己上屏或替换文字的时间
+  UINT_PTR ctx_timer_ = 0;
+  // 同一条按键消息 TSF 可能多次调用 OnTestKeyDown：按消息去重
+  UINT noted_vk_ = 0;
+  LPARAM noted_lparam_ = 0;
+  LONG noted_time_ = 0;
 };
 
 }  // namespace suzu::win::tip

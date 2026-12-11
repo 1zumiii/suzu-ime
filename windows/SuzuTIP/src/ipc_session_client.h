@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include <suzu/win/protocol/messages.h>
 #include <suzu/win/transport/pipe_client.h>
@@ -52,6 +53,15 @@ class IpcSessionClient {
                    int32_t arg,
                    protocol::SnapshotResponse& out_snap);
 
+  // 宿主里发生了核心看不到的编辑（SUZU_CMD_HOST_EDIT 的参数）。只记在内存里，不碰命名管道；
+  // 下一次按键、命令、推送上文或 FlushPending 时按发生顺序先发出，旧快照因此不会被用到。
+  void NoteHostEdit(int32_t kind);
+  // 编辑后读到的光标前文字，等 FlushPending 时推送（新的一次覆盖旧的）。
+  void SetPendingHostContext(int32_t source, bool secure_input, std::string text_before_cursor);
+  bool HasPending() const noexcept { return !pending_edits_.empty() || pending_context_; }
+  // 依次发出记下的编辑与上文。只在 TSF 编辑会话之外调用。
+  void FlushPending();
+
   // 光标换词请求：用本对象自己的连接（握手后不建输入会话），一次性发请求收结果再关闭。
   // 与按键用的连接分开，可在后台线程里用（耗时可达数百毫秒）。成功返回 true；
   // out_lines 为空串表示没有可列的候选。被新请求取代、服务忙或没有推理引擎都返回 false。
@@ -83,6 +93,10 @@ class IpcSessionClient {
   // reactivate：会话是重建出来的时候，补发上次的 Activate（应用名与密码框标志），
   // 免得服务端重启后新会话按“非密码框”处理。Activate 自己调用时不补发。
   bool EnsureSession(uint64_t now_ms, bool reactivate = true);
+  bool SendCommandNow(int32_t command, int32_t arg, protocol::SnapshotResponse& out_snap);
+  bool SetHostContextNow(int32_t source, bool secure_input, const std::string& text_before_cursor);
+  void FlushPendingEdits();
+  void DropPending() noexcept;
   bool SendActivate(protocol::SnapshotResponse& out_snap);
   void HandleTransportFailure(uint64_t now_ms);
   uint32_t NextRequestId();
@@ -107,6 +121,13 @@ class IpcSessionClient {
   bool rebuilt_ = false;
   bool rebuilt_has_snap_ = false;
   protocol::SnapshotResponse rebuilt_snap_;
+  // 还没发出的宿主编辑与上文，见 NoteHostEdit。
+  std::vector<int32_t> pending_edits_;
+  bool pending_context_ = false;
+  int32_t pending_source_ = 0;
+  bool pending_secure_ = false;
+  std::string pending_text_;
+  bool flushing_ = false;
 };
 
 }  // namespace suzu::win::tip

@@ -196,6 +196,10 @@ class ReadContextEditSession final : public ITfEditSession {
 // does not include the core header (it must not depend on the core).
 constexpr int32_t kCmdClearComposition = 7;
 constexpr int32_t kContextSourceTsf = 3;
+// SUZU_HOST_EDIT_* in suzu_core.h：宿主里发生的、核心看不到的编辑。
+constexpr int32_t kHostEditBackspace = 1;
+constexpr int32_t kHostEditDelete = 2;
+constexpr int32_t kHostEditOther = 3;
 constexpr int32_t kXkCapsLock = 0xFFE5;
 
 // 点按一次 Caps Lock，还原系统的大写状态。
@@ -571,6 +575,7 @@ bool TextService::AdviseSinks() {
 
 void TextService::UnadviseSinks() {
   CancelSwap();
+  StopContextTimer();
   UnadviseLayoutSink();
   if (thread_mgr_ == nullptr) return;
 
@@ -658,6 +663,7 @@ STDMETHODIMP TextService::OnSetFocus(BOOL foreground) {
       EndCompositionIfAny();
       ResetInputState();
       ipc_client_.AdvanceFocusGeneration();
+      ResetHostTracking();
       // 不等服务回复：断开连接时服务端会销毁会话，失焦不该让宿主多等。
       ipc_client_.ClearActivation();
       ipc_client_.Disconnect();
@@ -717,6 +723,9 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* context,
       SendCapsLock(context, 0);
     }
     *eaten = key_flow_.TestKeyDown(ks, tk) ? TRUE : FALSE;
+    if (!*eaten) {
+      NotePassthroughKey(ks, lparam);
+    }
     return S_OK;
   } catch (...) {
     return E_FAIL;
@@ -767,6 +776,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* context,
     }
     // Same policy as the test; also covers OnKeyDown without a prior test.
     if (!key_flow_.TestKeyDown(ks, tk)) {
+      NotePassthroughKey(ks, lparam);  // 与测试阶段是同一条消息时不会重复记
       return S_OK;
     }
 
@@ -1050,6 +1060,7 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr* dim_focus,
     UnadviseLayoutSink();
     has_valid_anchor_ = false;
     ipc_client_.AdvanceFocusGeneration();
+    ResetHostTracking();
     focus_secure_ = false;
     focus_info_known_ = false;
 
@@ -1140,6 +1151,7 @@ void TextService::ApplySnapshotInEditSession(
 
   // 1. Commit text if present.
   if (!snap.commit_text.empty()) {
+    last_own_edit_ms_ = GetTickCount64();  // 随后的编辑通知是自己上屏带来的
     std::wstring commit_w;
     transport::Utf8ToWide(snap.commit_text, commit_w);
     if (composition_ != nullptr) {
@@ -1469,10 +1481,6 @@ STDMETHODIMP TextService::OnEndEdit(ITfContext* context,
                                     ITfEditRecord* edit_record) {
   try {
     if (context == nullptr || edit_record == nullptr) return S_OK;
-    if (!IsCursorSwapEnabled()) {
-      if (swap_state_ != SwapState::kIdle) CancelSwap();
-      return S_OK;
-    }
     BOOL selection_changed = FALSE;
     edit_record->GetSelectionStatus(&selection_changed);
     bool text_changed = false;
@@ -1486,6 +1494,15 @@ STDMETHODIMP TextService::OnEndEdit(ITfContext* context,
         r->Release();
       }
       updates->Release();
+    }
+    // 上文跟踪与光标换词开关无关：只读、不做 IPC，推送留给去抖定时器。
+    try {
+      TrackHostEdit(context, ec_read_only, text_changed, selection_changed != FALSE);
+    } catch (...) {
+    }
+    if (!IsCursorSwapEnabled()) {
+      if (swap_state_ != SwapState::kIdle) CancelSwap();
+      return S_OK;
     }
     // 打字、上屏、替换、宿主自己改字都带文字更新；只有选区变了才是用户移动了光标。
     if (text_changed || !selection_changed || composition_ != nullptr || key_flow_.composing()) {
@@ -1557,6 +1574,163 @@ void TextService::NoteTypingKey(UINT vk) noexcept {
     default:
       last_typing_ms_ = GetTickCount64();
   }
+}
+
+// ===================================================================
+// 宿主上文跟踪
+//
+// 空闲时退格、方向键、点击等编辑不经过服务，核心手里的上文会过时。这里分两步：
+// 1. 感知到编辑就记下（IpcSessionClient::NoteHostEdit），只在内存里排队。下一次按键、
+//    命令或推送上文都会先把它发出，核心因此不会再用过时的快照。
+// 2. 重读光标前文字放在编辑通知里做（只读），推送交给 80ms 去抖定时器，不在 TSF 回调里
+//    走命名管道。按住退格时只在停下后推送一次。
+// ===================================================================
+
+namespace {
+
+constexpr UINT kContextDebounceMs = 80;
+
+thread_local TextService* t_ctx_owner = nullptr;
+
+void CALLBACK ContextTimerProc(HWND, UINT, UINT_PTR, DWORD) {
+  if (t_ctx_owner != nullptr) t_ctx_owner->OnContextTimer();
+}
+
+// 交给应用的按键对光标前文字的影响。0 表示不改文字也不动光标。
+// has_selection：已知当前有非空选区，此时退格、Delete 删的是选区，不是尾部的一个字。
+int32_t PassthroughEditKind(const KeyStateInput& ks, bool has_selection) {
+  const bool chord = ks.ctrl || ks.alt || ks.win;
+  switch (ks.vk) {
+    case VK_BACK:
+      if (chord) return kHostEditOther;  // Ctrl+退格删一个词
+      return has_selection ? kHostEditOther : kHostEditBackspace;
+    case VK_DELETE:
+      if (chord || ks.shift) return kHostEditOther;  // Shift+Delete 是剪切
+      return has_selection ? kHostEditOther : kHostEditDelete;
+    case 'C':
+    case VK_INSERT:
+      // 复制不改文字；Shift+Insert 是粘贴，Insert 切换改写模式，都按无法推算处理
+      if (ks.ctrl && !ks.alt && !ks.shift && !ks.win) return 0;
+      break;
+    case VK_ESCAPE:
+    case VK_NUMLOCK:
+    case VK_SCROLL:
+    case VK_PAUSE:
+    case VK_SNAPSHOT:
+    case VK_APPS:
+      return 0;
+    default:
+      break;
+  }
+  if (ks.vk >= VK_F1 && ks.vk <= VK_F24) return 0;
+  if (ks.vk >= VK_BROWSER_BACK && ks.vk <= VK_LAUNCH_APP2) return 0;  // 媒体、浏览器键
+  return kHostEditOther;
+}
+
+}  // namespace
+
+void TextService::NotePassthroughKey(const KeyStateInput& ks, LPARAM lparam) {
+  if (KeyFlow::IsModifierKey(ks.vk) || IsComposingForSwap() || !ipc_client_.IsConnected()) {
+    return;
+  }
+  // TSF 可能为同一条按键消息多次调用 OnTestKeyDown，也可能随后再调 OnKeyDown。
+  const LONG t = GetMessageTime();
+  if (ks.vk == noted_vk_ && lparam == noted_lparam_ && t == noted_time_) {
+    return;
+  }
+  noted_vk_ = ks.vk;
+  noted_lparam_ = lparam;
+  noted_time_ = t;
+  const int32_t kind = PassthroughEditKind(ks, host_sel_known_ && !host_collapsed_);
+  if (kind == 0) {
+    return;
+  }
+  ipc_client_.NoteHostEdit(kind);
+  ScheduleContextFlush();
+}
+
+void TextService::TrackHostEdit(ITfContext* context,
+                                TfEditCookie ec,
+                                bool text_changed,
+                                bool selection_changed) {
+  if (!text_changed && !selection_changed) {
+    return;
+  }
+  // 组字时宿主里的变化是输入法自己的组合，上屏后会推送上文。
+  if (!host_caps_.can_connect_desktop_pipe || focus_secure_ || !ipc_client_.IsConnected() ||
+      IsComposingForSwap() || IsKeyboardDisabled(context)) {
+    return;
+  }
+  bool sel_known = false;
+  bool collapsed = true;
+  TF_SELECTION sel{};
+  ULONG fetched = 0;
+  if (SUCCEEDED(context->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &fetched)) &&
+      fetched == 1 && sel.range != nullptr) {
+    BOOL empty = FALSE;
+    if (SUCCEEDED(sel.range->IsEmpty(ec, &empty))) {
+      sel_known = true;
+      collapsed = empty != FALSE;
+    }
+    sel.range->Release();
+  }
+  host_sel_known_ = sel_known;
+  host_collapsed_ = collapsed;
+
+  // 刚打过字或刚上屏：变化是按键带来的，按键时已经记过（上屏则本就是会话历史）。
+  // 否则是点击、宿主自动补全等，核心无法推算。
+  const ULONGLONG now = GetTickCount64();
+  const ULONGLONG recent = (std::max)(last_typing_ms_, last_own_edit_ms_);
+  if (now - recent >= kSwapQuietAfterTypingMs) {
+    ipc_client_.NoteHostEdit(kHostEditOther);
+  }
+  if (sel_known) {
+    std::string before;
+    bool secure = false;
+    ReadContextBeforeCursorInEditSession(ec, context, before, secure);
+    if (secure) {
+      focus_secure_ = true;
+      ipc_client_.SetPendingHostContext(0, true, std::string());
+    } else {
+      ipc_client_.SetPendingHostContext(kContextSourceTsf, false, std::move(before));
+    }
+  }
+  ScheduleContextFlush();
+}
+
+void TextService::ScheduleContextFlush() noexcept {
+  if (ctx_timer_ != 0) {
+    KillTimer(nullptr, ctx_timer_);
+    ctx_timer_ = 0;
+  }
+  t_ctx_owner = this;
+  ctx_timer_ = SetTimer(nullptr, 0, kContextDebounceMs, ContextTimerProc);
+  // 定时器建不起来也不要紧：记下的编辑会在下一次按键前发出。
+}
+
+void TextService::StopContextTimer() noexcept {
+  if (ctx_timer_ != 0) {
+    KillTimer(nullptr, ctx_timer_);
+    ctx_timer_ = 0;
+  }
+  if (t_ctx_owner == this) t_ctx_owner = nullptr;
+}
+
+void TextService::OnContextTimer() {
+  StopContextTimer();
+  try {
+    ipc_client_.FlushPending();
+  } catch (...) {
+  }
+}
+
+void TextService::ResetHostTracking() noexcept {
+  StopContextTimer();
+  host_sel_known_ = false;
+  host_collapsed_ = true;
+  noted_vk_ = 0;
+  noted_lparam_ = 0;
+  noted_time_ = 0;
 }
 
 void TextService::CancelSwap() noexcept {
