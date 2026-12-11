@@ -83,3 +83,19 @@ TCASE("pin_cand_filter 惰性有界") {
     CHECK(out.size() >= 6);
     CHECK(pulled <= 6u + static_cast<size_t>(f->cap()));
 }
+
+TCASE("pin_cand_filter 给置顶候选打标记") {
+    t::FakeToolHost h;
+    h.s.cfg.lists["pin_cand_filter"] = {"ta\t他 她"};
+    auto f = suzu::addons::make_filter("pin_cand_filter");
+    f->configure(h);
+    t::Item d = t::item("👨", "phrase", "ta", t::Origin::Derived);
+    d.genuine = "他";
+    auto out = t::run_filter(*f, t::Input("ta"),
+                             {t::item("塔", "phrase", "ta"), t::item("他", "phrase", "ta"), d,
+                              t::item("她", "phrase", "ta"), t::item("踏", "phrase", "ta")},
+                             10);
+    CHECK_EQ(t::join(t::texts(out)), std::string("他,👨,她,塔,踏"));
+    CHECK(out.size() == 5 && out[0].cand.pinned && out[1].cand.pinned && out[2].cand.pinned);
+    CHECK(out.size() == 5 && !out[3].cand.pinned && !out[4].cand.pinned);
+}

@@ -14,6 +14,7 @@ struct Cand {
     double quality = 0;
     int src = -1;           // 适配层用：原候选的编号；业务层新造的候选为 -1
     bool shadow = false;    // 原候选换了注释（ShadowCandidate）：src 有效，comment 为新注释
+    bool pinned = false;    // 置顶候选（pin_cand_filter 按用户配置提到最前的词及其派生候选）：AI 重排不动它们
 };
 
 struct CommitRecord {

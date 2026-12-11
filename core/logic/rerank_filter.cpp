@@ -282,6 +282,7 @@ struct RerankFilter::Impl {
         bool has_nat = false;
     } flags;
     bool gen_off = false;
+    bool pinned_head = false;   // 最前面有置顶候选：重排后的首位不是最终首位，不挂模型标记
     const std::chrono::steady_clock::time_point t_start = std::chrono::steady_clock::now();
     double ms_since(std::chrono::steady_clock::time_point t) const {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
@@ -1213,7 +1214,7 @@ struct RerankFilter::Impl {
             const RFeat & x = feats[sorted[i]];
             Cand c = x.cand;
             std::string b;
-            if (i == 0 && !cfg.badge.empty() && ((lam > 0 && x.f.s) || sorted[i] != base_top)) {
+            if (i == 0 && !pinned_head && !cfg.badge.empty() && ((lam > 0 && x.f.s) || sorted[i] != base_top)) {
                 b = (sorted[i] == base_top && cfg.badge_dim) ? cfg.badge + "\xEF\xB8\x8E" : cfg.badge;
             }
             if (!b.empty()) {
@@ -1316,11 +1317,18 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
     }
     const std::optional<long long> to0 = ai_ ? std::optional<long long>(ai_->timeouts()) : std::nullopt;
 
+    // 置顶候选（pin_cand_filter）是用户明确的指定：按置顶顺序固定在最前面，只重排其后的候选
+    size_t np = 0;
+    while (np < native.size() && native[np].pinned) np++;
+    const std::vector<Cand> pinned(native.begin(), native.begin() + static_cast<std::ptrdiff_t>(np));
+    const std::vector<Cand> body(native.begin() + static_cast<std::ptrdiff_t>(np), native.end());
+    im.pinned_head = np > 0;
+
     st_.in_filter = true;
     bool ok = true;
     std::vector<Cand> cap;
     try {
-        cap = im.inner(native);
+        cap = im.inner(body);
     } catch (const std::exception & e) {
         ok = false;
         if (cfg.debug_latency) im.append_line("llm_errors.txt", now_hms("%H:%M:%S") + " " + e.what());
@@ -1333,12 +1341,20 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
     }
     const std::optional<long long> to1 = ai_ ? std::optional<long long>(ai_->timeouts()) : std::nullopt;
     host_.set_property("_suzu_stale", (to0 && to1 && *to1 > *to0) ? "1" : "");
-    if (!ok || cap.empty()) cap = native;
+    if (!ok || cap.empty()) cap = body;
     if (ok && cfg.mixed_lower && ai_ && host_.get_option("ai_rerank")) {
         const std::string inp = host_.input();
         if (inp.size() >= 3 && lower_alpha_quote(inp)) {
             if (auto m = im.mixed_insert(cap, inp, true)) cap = *m;
         }
+    }
+    if (np > 0) {
+        // 生成或拼出的候选可能与置顶词同文字：留置顶的那个
+        std::unordered_set<std::string> seen;
+        for (const auto & c : pinned) seen.insert(c.text);
+        std::vector<Cand> merged = pinned;
+        for (auto & c : cap) if (c.src >= 0 || !seen.count(c.text)) merged.push_back(std::move(c));
+        cap = std::move(merged);
     }
     input_now_ = host_.input();
     long_seen_ = 0;

@@ -1,0 +1,81 @@
+// AI 重排保留置顶候选：pin_cand_filter 提到最前的词不被模型分挪走
+#include "test_util.h"
+
+#include <map>
+#include <memory>
+
+#include "fakes.h"
+#include "logic/rerank_filter.h"
+#include "logic/shared.h"
+
+using namespace suzu::logic;
+
+namespace {
+
+Cand phrase(const std::string & text, bool pinned = false) {
+    Cand c;
+    c.text = text;
+    c.start = 0;
+    c.end = 6;
+    c.type = "phrase";
+    c.pinned = pinned;
+    return c;
+}
+
+std::vector<Cand> run(const std::vector<Cand> & native) {
+    t::FakeHost host;
+    host.ud = "/nonexistent/suzu-pin-rerank";
+    host.cfg.v["translator/dictionary"] = "suzu";
+    host.cfg.v["llm_rerank/badge"] = "◇";
+    host.sid = "pin_rerank";
+    host.in = "xiaoyi";
+    host.opts["ai_rerank"] = true;
+    t::FakeBackend ai;
+    // 人名“小翼”模型分远低于“校医”
+    const std::map<std::string, double> scores = {{"小翼", -12}, {"校医", -2}, {"小姨", -3}, {"效益", -5}};
+    ai.score_of = [&](const std::string & s) -> std::optional<double> {
+        auto it = scores.find(s);
+        if (it == scores.end()) return std::nullopt;
+        return it->second;
+    };
+    shared().filter_cache.reset();
+    shared().cand_cap.reset();
+    auto st = std::make_unique<SessionState>();
+    st->history = {"昨天就让他们把"};
+    std::vector<Cand> cands = native;
+    for (size_t i = 0; i < cands.size(); i++) cands[i].src = static_cast<int>(i);
+    RerankFilter filter(host, *st, &ai);
+    size_t k = 0;
+    return filter.begin([&]() -> std::optional<Cand> {
+        if (k >= cands.size()) return std::nullopt;
+        return cands[k++];
+    });
+}
+
+std::string texts(const std::vector<Cand> & v) {
+    std::string s;
+    for (auto & c : v) s += (s.empty() ? "" : ",") + c.text;
+    return s;
+}
+
+}  // namespace
+
+TCASE("pin_rerank") {
+    // 对照：没有置顶时，模型把“校医”换到首位
+    auto plain = run({phrase("小翼"), phrase("校医"), phrase("小姨"), phrase("效益")});
+    CHECK(!plain.empty() && plain[0].text == "校医");
+
+    // 置顶“小翼”：固定在首位，不挂模型标记，其后照常按模型重排
+    auto pinned = run({phrase("小翼", true), phrase("校医"), phrase("小姨"), phrase("效益")});
+    CHECK_EQ(texts(pinned), std::string("小翼,校医,小姨,效益"));
+    CHECK(!pinned.empty() && pinned[0].comment.find("◇") == std::string::npos);
+    CHECK(pinned.size() > 1 && pinned[1].comment.find("◇") == std::string::npos);
+
+    // 多个置顶词保持置顶顺序；其余候选照常重排（校医比效益高 3 分，过了短词门控）
+    auto two = run({phrase("小翼", true), phrase("小姨", true), phrase("效益"), phrase("校医")});
+    CHECK_EQ(texts(two), std::string("小翼,小姨,校医,效益"));
+
+    // 全部是置顶词
+    auto all = run({phrase("小翼", true), phrase("效益", true)});
+    CHECK_EQ(texts(all), std::string("小翼,效益"));
+}

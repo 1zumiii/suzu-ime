@@ -229,7 +229,10 @@ public:
 private:
     void flush_buffered(pipeline::Sink & out) {
         for (auto & slot : pinned_) {
-            for (auto & item : slot) out.push(std::move(item));
+            for (auto & item : slot) {
+                item.cand.pinned = true;   // AI 重排据此把置顶候选固定在最前面
+                out.push(std::move(item));
+            }
             slot.clear();
         }
         for (auto & item : others_) out.push(std::move(item));
