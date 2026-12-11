@@ -114,6 +114,7 @@ class CoreBridge {
   SuzuCore* raw_core() const noexcept { return core_; }
 
  private:
+  void ApplyHostEdit(SuzuSession* session, int32_t host_edit);
   void ConvertSnapshot(const SuzuSnapshot* src,
                        uint64_t session_id,
                        uint32_t focus_gen,

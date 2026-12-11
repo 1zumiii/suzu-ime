@@ -766,7 +766,7 @@ int RunServerMain(int argc, wchar_t** argv) {
   policy.protocol_major = kProtocolMajorV1;
   policy.min_minor = kProtocolMinorV0;
   policy.max_minor = kProtocolMinorV2;
-  policy.input_capabilities = kCapPing | kCapInputSession;
+  policy.input_capabilities = kCapPing | kCapInputSession | kCapKeyHostEdit;
   policy.control_capabilities =
       kCapPing | kCapControlStatus | kCapControlManage;
 

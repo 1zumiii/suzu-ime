@@ -314,7 +314,7 @@ bool IpcSessionClient::EnsureSession(uint64_t now_ms, bool reactivate) {
   hello.protocol_major = kProtocolMajorV1;
   hello.min_minor = kProtocolMinorV1;
   hello.max_minor = kProtocolMinorV1;
-  hello.capabilities = kCapPing | kCapInputSession;
+  hello.capabilities = kCapPing | kCapInputSession | kCapKeyHostEdit;
   hello.client_name = "SuzuTIP";
 
   std::vector<uint8_t> payload;
@@ -360,6 +360,7 @@ bool IpcSessionClient::EnsureSession(uint64_t now_ms, bool reactivate) {
   }
 
   server_instance_id_ = hello_resp.server_instance_id;
+  server_caps_ = hello_resp.capabilities;
   session_id_ = create_resp.session_id;
   host_edit_rejected_ = false;  // 新会话：服务可能已换成新核心
   backoff_ms_ = kMinBackoffMs;
@@ -471,13 +472,15 @@ bool IpcSessionClient::ProcessKey(int32_t keycode,
     return false;
   }
 
-  FlushBeforeRequest();  // 先让核心知道按键之前宿主里发生的编辑，再处理这个键
+  // 先让核心知道按键之前宿主里发生的编辑，再处理这个键。服务支持时编辑随按键一起发：
+  // 两者在服务端同一次核心调用里处理，要么都生效要么都没生效，按键不会落到仍信任旧上文的会话里。
+  const int32_t edit = FlushBeforeRequest();
   if (!IsConnected()) {
     return false;
   }
   const uint32_t gen = focus_gen_;
   const uint32_t seq = ++key_seq_;
-  ProcessKeyRequest req{session_id_, gen, seq, keycode, modifiers};
+  ProcessKeyRequest req{session_id_, gen, seq, keycode, modifiers, edit};
   std::vector<uint8_t> payload;
   if (EncodeProcessKeyRequest(req, payload) != ErrorCode::kOk) {
     return false;
@@ -485,9 +488,11 @@ bool IpcSessionClient::ProcessKey(int32_t keycode,
   // A timed-out key is never replayed: the connection is dropped and the key
   // goes to the application.
   Frame reply;
-  if (Exchange(MessageType::kProcessKeyRequest, payload,
-               MessageType::kSnapshotResponse, kKeyTimeoutMs,
-               reply) != ExchangeResult::kOk) {
+  const bool delivered = Exchange(MessageType::kProcessKeyRequest, payload,
+                                  MessageType::kSnapshotResponse, kKeyTimeoutMs,
+                                  reply) == ExchangeResult::kOk;
+  if (edit != 0) SettleCarriedEdit(delivered);
+  if (!delivered) {
     return false;
   }
   SnapshotResponse snap;
@@ -505,39 +510,46 @@ bool IpcSessionClient::ProcessKey(int32_t keycode,
 bool IpcSessionClient::SendCommand(int32_t command,
                                    int32_t arg,
                                    SnapshotResponse& out_snap) {
-  FlushBeforeRequest();
-  return SendCommandNow(command, arg, out_snap);
+  const int32_t edit = FlushBeforeRequest();
+  return SendCommandNow(command, arg, out_snap, edit);
 }
 
-void IpcSessionClient::FlushBeforeRequest() {
-  // 有编辑时只发编辑（至多一条命令）：编辑之后读到的上文可能早于编辑落地，不随请求发出，
+int32_t IpcSessionClient::FlushBeforeRequest() {
+  // 有编辑时只发编辑：编辑之后读到的上文可能早于编辑落地，不随请求发出，
   // 交给去抖定时器或上屏后的重读。没有编辑时把记下的上文先推上去。
-  if (HasPendingEdit()) {
-    pending_context_ = false;
-    pending_text_.clear();
-    FlushPendingEdits();
-  } else {
+  if (!HasPendingEdit()) {
     FlushPending();
+    return 0;
   }
+  pending_context_ = false;
+  pending_text_.clear();
+  if ((server_caps_ & kCapKeyHostEdit) != 0) {
+    return PendingEditArg();  // 随请求带上，不多一次往返
+  }
+  FlushPendingEdits();  // 旧服务：单独发一条（这样的服务也不认这条命令，见 FlushPendingEdits）
+  return 0;
 }
 
 bool IpcSessionClient::SendCommandNow(int32_t command,
                                       int32_t arg,
-                                      SnapshotResponse& out_snap) {
+                                      SnapshotResponse& out_snap,
+                                      int32_t host_edit) {
   if (!IsConnected()) {
     return false;
   }
   const uint32_t gen = focus_gen_;
   const uint32_t seq = ++key_seq_;
-  CommandRequest req{session_id_, gen, seq, command, arg};
+  CommandRequest req{session_id_, gen, seq, command, arg, host_edit};
   std::vector<uint8_t> payload;
   if (EncodeCommandRequest(req, payload) != ErrorCode::kOk) {
     return false;
   }
   Frame reply;
-  if (Exchange(MessageType::kCommandRequest, payload,
-               MessageType::kSnapshotResponse, kKeyTimeoutMs,
-               reply) != ExchangeResult::kOk) {
+  const bool delivered = Exchange(MessageType::kCommandRequest, payload,
+                                  MessageType::kSnapshotResponse, kKeyTimeoutMs,
+                                  reply) == ExchangeResult::kOk;
+  if (host_edit != 0) SettleCarriedEdit(delivered);
+  if (!delivered) {
     return false;
   }
   SnapshotResponse snap;
@@ -650,26 +662,41 @@ void IpcSessionClient::DropPending() noexcept {
   pending_text_.clear();
 }
 
+int32_t IpcSessionClient::PendingEditArg() const noexcept {
+  if (pending_unsure_) return HostEditArg(kHostEditOther, 1);
+  if (pending_backspaces_ > 0) return HostEditArg(kHostEditBackspace, pending_backspaces_);
+  return HostEditArg(kHostEditDelete, 1);
+}
+
+void IpcSessionClient::SettleCarriedEdit(bool delivered) {
+  if (delivered) {
+    pending_backspaces_ = 0;
+    pending_delete_ = false;
+    pending_unsure_ = false;
+  } else {
+    KeepOrDropFailedEdits();
+  }
+}
+
 bool IpcSessionClient::FlushPendingEdits() {
   if (!HasPendingEdit()) {
     return true;
   }
-  int32_t arg = HostEditArg(kHostEditDelete, 1);
-  if (pending_unsure_) {
-    arg = HostEditArg(kHostEditOther, 1);
-  } else if (pending_backspaces_ > 0) {
-    arg = HostEditArg(kHostEditBackspace, pending_backspaces_);
-  }
   SnapshotResponse ignored;
-  if (SendCommandNow(kCmdHostEdit, arg, ignored)) {
+  if (SendCommandNow(kCmdHostEdit, PendingEditArg(), ignored)) {
     pending_backspaces_ = 0;
     pending_delete_ = false;
     pending_unsure_ = false;
     return true;
   }
+  KeepOrDropFailedEdits();
+  return false;
+}
+
+void IpcSessionClient::KeepOrDropFailedEdits() {
   if (!IsConnected()) {
     DropPending();  // 重连后是新会话，没有旧上文可用
-    return false;
+    return;
   }
   switch (last_error()) {
     case ErrorCode::kMalformedPayload:
@@ -684,7 +711,6 @@ bool IpcSessionClient::FlushPendingEdits() {
     default:
       break;  // 服务忙、没准备好等：保留，下次再发
   }
-  return false;
 }
 
 void IpcSessionClient::FlushPending() {

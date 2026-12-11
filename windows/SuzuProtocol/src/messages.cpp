@@ -315,6 +315,7 @@ ErrorCode EncodeProcessKeyRequest(const ProcessKeyRequest& msg,
   writer.WriteU32(msg.key_seq);
   writer.WriteU32(static_cast<uint32_t>(msg.keycode));
   writer.WriteU32(static_cast<uint32_t>(msg.modifiers));
+  if (msg.host_edit != 0) writer.WriteU32(static_cast<uint32_t>(msg.host_edit));
   return ErrorCode::kOk;
 }
 
@@ -324,13 +325,17 @@ ErrorCode DecodeProcessKeyRequest(const std::vector<uint8_t>& payload,
   ProcessKeyRequest msg;
   uint32_t keycode = 0;
   uint32_t modifiers = 0;
+  uint32_t host_edit = 0;
   if (!reader.ReadU64(msg.session_id) || !reader.ReadU32(msg.focus_gen) ||
       !reader.ReadU32(msg.key_seq) || !reader.ReadU32(keycode) ||
-      !reader.ReadU32(modifiers) || reader.Remaining() != 0) {
+      !reader.ReadU32(modifiers) ||
+      (reader.Remaining() == 4 && !reader.ReadU32(host_edit)) ||
+      reader.Remaining() != 0) {
     return ErrorCode::kMalformedPayload;
   }
   msg.keycode = static_cast<int32_t>(keycode);
   msg.modifiers = static_cast<int32_t>(modifiers);
+  msg.host_edit = static_cast<int32_t>(host_edit);
   out_msg = msg;
   return ErrorCode::kOk;
 }
@@ -344,6 +349,7 @@ ErrorCode EncodeCommandRequest(const CommandRequest& msg,
   writer.WriteU32(msg.key_seq);
   writer.WriteU32(static_cast<uint32_t>(msg.command));
   writer.WriteU32(static_cast<uint32_t>(msg.arg));
+  if (msg.host_edit != 0) writer.WriteU32(static_cast<uint32_t>(msg.host_edit));
   return ErrorCode::kOk;
 }
 
@@ -353,13 +359,17 @@ ErrorCode DecodeCommandRequest(const std::vector<uint8_t>& payload,
   CommandRequest msg;
   uint32_t cmd = 0;
   uint32_t arg = 0;
+  uint32_t host_edit = 0;
   if (!reader.ReadU64(msg.session_id) || !reader.ReadU32(msg.focus_gen) ||
       !reader.ReadU32(msg.key_seq) || !reader.ReadU32(cmd) ||
-      !reader.ReadU32(arg) || reader.Remaining() != 0) {
+      !reader.ReadU32(arg) ||
+      (reader.Remaining() == 4 && !reader.ReadU32(host_edit)) ||
+      reader.Remaining() != 0) {
     return ErrorCode::kMalformedPayload;
   }
   msg.command = static_cast<int32_t>(cmd);
   msg.arg = static_cast<int32_t>(arg);
+  msg.host_edit = static_cast<int32_t>(host_edit);
   out_msg = msg;
   return ErrorCode::kOk;
 }

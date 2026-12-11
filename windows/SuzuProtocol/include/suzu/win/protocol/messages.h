@@ -30,6 +30,9 @@ inline constexpr uint64_t kCapPing = 1ull << 0;
 inline constexpr uint64_t kCapInputSession = 1ull << 1;
 inline constexpr uint64_t kCapControlStatus = 1ull << 2;
 inline constexpr uint64_t kCapControlManage = 1ull << 3;
+// ProcessKey 与 Command 请求可在末尾带 host_edit（SUZU_HOST_EDIT_ARG）：服务先在同一次核心调用里
+// 作废上文，再处理按键或命令。只在握手双方都声明此能力时发送，旧服务的严格解码不会见到多出的字段。
+inline constexpr uint64_t kCapKeyHostEdit = 1ull << 4;
 
 struct HelloRequest {
   ChannelKind channel = ChannelKind::kInput;
@@ -98,6 +101,7 @@ struct ProcessKeyRequest {
   uint32_t key_seq = 0;
   int32_t keycode = 0;
   int32_t modifiers = 0;
+  int32_t host_edit = 0;  // 非 0 时随请求编码，见 kCapKeyHostEdit
 };
 
 struct CommandRequest {
@@ -106,6 +110,7 @@ struct CommandRequest {
   uint32_t key_seq = 0;
   int32_t command = 0;
   int32_t arg = 0;
+  int32_t host_edit = 0;  // 同 ProcessKeyRequest::host_edit
 };
 
 struct SetHostContextRequest {

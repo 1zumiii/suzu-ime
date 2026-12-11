@@ -97,11 +97,20 @@ class IpcSessionClient {
   // reactivate：会话是重建出来的时候，补发上次的 Activate（应用名与密码框标志），
   // 免得服务端重启后新会话按“非密码框”处理。Activate 自己调用时不补发。
   bool EnsureSession(uint64_t now_ms, bool reactivate = true);
-  bool SendCommandNow(int32_t command, int32_t arg, protocol::SnapshotResponse& out_snap);
+  // host_edit 非 0 时随命令带上（kCapKeyHostEdit），收到回复才算送到。
+  bool SendCommandNow(int32_t command, int32_t arg, protocol::SnapshotResponse& out_snap,
+                      int32_t host_edit = 0);
   bool SetHostContextNow(int32_t source, bool secure_input, const std::string& text_before_cursor);
   // 记下的编辑合成一条发出。没有可发的或发出成功返回 true；失败时保留，不当作已同步。
   bool FlushPendingEdits();
-  void FlushBeforeRequest();
+  // 按键或命令之前。服务支持 kCapKeyHostEdit 时不单独发编辑，返回要随请求带上的参数（0 表示没有）；
+  // 否则照旧单独发一条，返回 0。
+  int32_t FlushBeforeRequest();
+  int32_t PendingEditArg() const noexcept;
+  // 随请求带上的编辑：送到则清掉；没送到按错误决定保留还是丢弃。
+  void SettleCarriedEdit(bool delivered);
+  // 编辑没送到：断线、会话失效、回复属于旧焦点时丢弃，服务忙等保留，下次再带。
+  void KeepOrDropFailedEdits();
   void DropPending() noexcept;
   bool SendActivate(protocol::SnapshotResponse& out_snap);
   void HandleTransportFailure(uint64_t now_ms);
@@ -111,6 +120,7 @@ class IpcSessionClient {
   std::wstring pipe_override_;
   transport::PipeClient pipe_;
   std::string server_instance_id_;
+  uint64_t server_caps_ = 0;  // 握手协商出的能力
   uint64_t session_id_ = 0;
   uint32_t focus_gen_ = 1;
   uint32_t key_seq_ = 0;

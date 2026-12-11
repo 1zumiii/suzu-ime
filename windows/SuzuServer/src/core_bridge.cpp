@@ -28,6 +28,7 @@ struct CoreBridge::Api {
   decltype(&suzu_session_process_key) session_process_key = nullptr;
   decltype(&suzu_session_command) session_command = nullptr;
   decltype(&suzu_session_set_host_context) session_set_host_context = nullptr;
+  decltype(&suzu_session_set_option) session_set_option = nullptr;  // 可选
 };
 
 namespace {
@@ -97,6 +98,8 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
     std::fflush(stderr);
     return false;
   }
+
+  LoadSym(mod, "suzu_session_set_option", api->session_set_option);
 
   // Load optional management & settings ABI symbols (best-effort).
   mgmt_api_ = ManagementApi{};
@@ -411,6 +414,27 @@ protocol::ErrorCode CoreBridge::DeactivateSession(
   return protocol::ErrorCode::kOk;
 }
 
+// 请求带着宿主编辑：在处理按键或命令之前、同一次核心队列调用里作废上文。
+// 核心不认 SUZU_CMD_HOST_EDIT 时退回 ai_ctx_reset（整体作废，按无上文排序），不报错、不吞键。
+void CoreBridge::ApplyHostEdit(SuzuSession* session, int32_t host_edit) {
+  if (host_edit == 0) {
+    return;
+  }
+  const SuzuSnapshot* snap = nullptr;
+  SuzuStatus st = api_->session_command(session, SUZU_CMD_HOST_EDIT, host_edit, &snap);
+  if (snap) api_->snapshot_release(snap);
+  if (st != SUZU_OK) {
+    snap = nullptr;
+    st = api_->session_command(session, SUZU_CMD_HOST_EDIT, SUZU_HOST_EDIT_OTHER, &snap);
+    if (snap) api_->snapshot_release(snap);
+  }
+  if (st != SUZU_OK && api_->session_set_option != nullptr) {
+    snap = nullptr;
+    api_->session_set_option(session, "ai_ctx_reset", true, &snap);
+    if (snap) api_->snapshot_release(snap);
+  }
+}
+
 protocol::ErrorCode CoreBridge::ProcessKey(
     const protocol::ProcessKeyRequest& req,
     protocol::SnapshotResponse& out_snap) {
@@ -421,6 +445,7 @@ protocol::ErrorCode CoreBridge::ProcessKey(
   if (it == sessions_.end()) {
     return protocol::ErrorCode::kSessionNotFound;
   }
+  ApplyHostEdit(it->second, req.host_edit);
   const SuzuSnapshot* snap = nullptr;
   const SuzuStatus st = api_->session_process_key(
       it->second, req.keycode, req.modifiers, &snap);
@@ -442,6 +467,7 @@ protocol::ErrorCode CoreBridge::Command(const protocol::CommandRequest& req,
   if (it == sessions_.end()) {
     return protocol::ErrorCode::kSessionNotFound;
   }
+  ApplyHostEdit(it->second, req.host_edit);
   const SuzuSnapshot* snap = nullptr;
   const SuzuStatus st =
       api_->session_command(it->second, req.command, req.arg, &snap);

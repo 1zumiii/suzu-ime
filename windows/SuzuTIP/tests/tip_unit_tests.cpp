@@ -313,6 +313,7 @@ struct FakeServer {
   std::atomic<int> connections{0};
   std::atomic<bool> activate_ascii{false};   // 新会话 Activate 回报的中英文状态
   std::atomic<int> command_error{0};          // 非 0 时 Command 回这个错误码
+  std::atomic<uint64_t> caps{suzu::win::protocol::kCapPing | suzu::win::protocol::kCapInputSession};
   std::mutex log_mu;
   std::vector<std::string> log;               // 按到达顺序记 cmd:<arg>、ctx:<text>、key
 
@@ -356,7 +357,7 @@ struct FakeServer {
       if (type == MessageType::kHelloRequest) {
         HelloResponse r;
         r.negotiated_minor = kProtocolMinorV1;
-        r.capabilities = kCapPing | kCapInputSession;
+        r.capabilities = caps.load();
         r.server_instance_id = "fake";
         EncodeHelloResponse(r, out);
         conn.SendFrame(static_cast<uint16_t>(MessageType::kHelloResponse), f.header.request_id, out, 1000);
@@ -375,7 +376,7 @@ struct FakeServer {
       } else if (type == MessageType::kProcessKeyRequest) {
         ProcessKeyRequest req;
         DecodeProcessKeyRequest(f.payload, req);
-        Log("key");
+        Log(req.host_edit != 0 ? "key+edit:" + std::to_string(req.host_edit) : std::string("key"));
         const auto mode = static_cast<FakeKeyMode>(key_mode.load());
         if (mode == FakeKeyMode::kStall) {
           continue;  // never answer
@@ -629,6 +630,32 @@ void TestClientHostEditDropsOlderContext() {
   EXPECT(log.size() == 2 && log[0] == "cmd:3" && log[1] == "key");
 }
 
+// 单独发的编辑被拒（服务忙）：下一键带着编辑一起发，服务在同一次核心调用里先作废上文再处理按键，
+// 不会让这一键落到仍信任旧上文的会话里；送到后不再重复带。
+void TestClientHostEditRidesOnKey() {
+  using namespace suzu::win::protocol;
+  const std::wstring pipe =
+      L"\\\\.\\pipe\\Suzu.TipUnitTest." + std::to_wstring(GetCurrentProcessId()) + L".carry";
+  FakeServer fake(pipe);
+  fake.caps = kCapPing | kCapInputSession | kCapKeyHostEdit;
+  IpcSessionClient client(pipe);
+  SnapshotResponse snap;
+
+  EXPECT(client.Activate("notepad.exe", false, snap));
+  fake.TakeLog();
+  client.NoteHostEdit(1);
+  client.NoteHostEdit(1);
+  fake.command_error = static_cast<int>(ErrorCode::kQueueFull);
+  client.FlushPending();  // 去抖定时器单独发编辑，服务忙
+  EXPECT(client.HasPendingEdit());
+  fake.command_error = 0;
+  EXPECT(client.ProcessKey('a', 0, snap));
+  EXPECT(client.ProcessKey('b', 0, snap));
+  const std::string edit = std::to_string(1 | (1 << 8));
+  const auto log = fake.TakeLog();
+  EXPECT(log.size() == 3 && log[0] == "cmd:" + edit && log[1] == "key+edit:" + edit && log[2] == "key");
+}
+
 // 编辑没送到（服务忙）：保留待发，不推上文；服务恢复后先发编辑。
 void TestClientHostEditFailureKeepsPending() {
   const std::wstring pipe =
@@ -676,6 +703,7 @@ int main() {
   TestClientHostEditNetCount();
   TestClientHostEditDropsOlderContext();
   TestClientHostEditFailureKeepsPending();
+  TestClientHostEditRidesOnKey();
 
   if (g_failures > 0) {
     std::cerr << g_failures << " TIP unit test(s) failed.\n";
