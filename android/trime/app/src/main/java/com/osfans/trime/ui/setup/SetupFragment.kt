@@ -26,7 +26,7 @@ import com.osfans.trime.suzu.SuzuAsset
 import com.osfans.trime.suzu.SuzuAssets
 import com.osfans.trime.suzu.SuzuModel
 import com.osfans.trime.suzu.SuzuModels
-import com.osfans.trime.suzu.AiDaemonLauncher
+import com.osfans.trime.suzu.ai.PleromaActivation
 import com.osfans.trime.suzu.ai.PleromaCore
 import com.osfans.trime.suzu.ai.PleromaDownloads
 import com.osfans.trime.suzu.settings.inferenceModeToggle
@@ -127,6 +127,8 @@ class SetupFragment : Fragment() {
                     val labels = listOf(getString(R.string.suzu_pleroma_mode_single), getString(R.string.suzu_pleroma_mode_fused))
                     addView(ctx.inferenceModeToggle(labels, if (fused) 1 else 0) { i ->
                         fused = i == 1
+                        // 切回单模型：下载中的组合作废，下载完的文件留下但不启用
+                        if (!fused) PleromaActivation.shared.cancel()
                         sync()
                         (activity as? SetupActivity)?.updateButtons()
                     }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ctx.inferenceToggleHeight()))
@@ -221,6 +223,7 @@ class SetupFragment : Fragment() {
                 enabled = download == null,
             ) { i ->
                 presetId = presets[i].id
+                PleromaActivation.shared.revise(combinationOf(presets[i]))
                 sync()
                 (activity as? SetupActivity)?.updateButtons()
             }
@@ -234,13 +237,7 @@ class SetupFragment : Fragment() {
             )
             actionButton.setOnClickListener {
                 val p = preset ?: return@setOnClickListener
-                when {
-                    download != null -> PleromaDownloads.stop()
-                    missing.isNotEmpty() -> PleromaDownloads.startCombination(missing) {
-                        android.os.Handler(android.os.Looper.getMainLooper()).post { use(p) }
-                    }
-                    else -> use(p)
-                }
+                if (download != null) PleromaDownloads.stop() else use(p)
             }
             progressBar.visibility = if (download != null) View.VISIBLE else View.GONE
             progressBar.progress = download?.percent ?: 0
@@ -250,15 +247,24 @@ class SetupFragment : Fragment() {
         }
     }
 
+    private fun combinationOf(p: PleromaCore.Preset) = PleromaActivation.Combination(p.a, p.b, p.weight_a)
+
+    /** 已就绪直接启用，缺资产时下载后启用；下载期间改了选择或切回单模型则不启用。规则与模型页共用 */
     private fun use(p: PleromaCore.Preset) {
+        val outcome = PleromaActivation.shared.downloadAndUse(combinationOf(p), ::settled)
+        if (outcome !is PleromaActivation.Outcome.Downloading) settled(outcome)
+    }
+
+    private fun settled(outcome: PleromaActivation.Outcome) {
         val app = com.osfans.trime.util.appContext
-        val r = PleromaCore.setPair(p.a, p.b, p.weight_a, enable = true)
-        if (r.ok) {
-            AiDaemonLauncher.reloadIfRunning(app)
+        when (outcome) {
             // 与模型页切到联合推理时一样换上 Pleroma 主题，回到设置时生效
-            com.osfans.trime.suzu.settings.PleromaTheme.onInferenceModeChanged(true)
-        } else {
-            Toast.makeText(app, app.getString(R.string.suzu_pleroma_save_failed, r.errorMessage() ?: r.body), Toast.LENGTH_LONG).show()
+            is PleromaActivation.Outcome.Applied -> com.osfans.trime.suzu.settings.PleromaTheme.onInferenceModeChanged(true)
+            is PleromaActivation.Outcome.Failed -> {
+                val r = outcome.result
+                Toast.makeText(app, app.getString(R.string.suzu_pleroma_save_failed, r.errorMessage() ?: r.body), Toast.LENGTH_LONG).show()
+            }
+            else -> Unit
         }
         if (isAdded) {
             sync()

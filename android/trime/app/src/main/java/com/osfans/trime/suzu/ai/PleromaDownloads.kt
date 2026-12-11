@@ -77,14 +77,18 @@ object PleromaDownloads {
         }
     }
 
-    /** 组合用到、还没下载的模型逐个下载；全部成功后调用 onDone（在下载线程上），用来写入选择 */
+    /**
+     * 组合用到、还没下载的模型逐个下载。只负责资产和进度，是否启用由 [PleromaActivation] 决定。
+     * 全部成功后在下载线程上调用 onFinish(true)；失败或被停止时调用 onFinish(false)。返回是否开始了下载。
+     */
     @Synchronized
-    fun startCombination(models: List<PleromaCore.Model>, onDone: () -> Unit) {
+    fun startCombination(models: List<PleromaCore.Model>, onFinish: (Boolean) -> Unit): Boolean {
         val missing = models.filter { !it.available }
-        if (job?.isCompleted == false || missing.isEmpty() || missing.any { !it.canDownload }) return
+        if (job?.isCompleted == false || missing.isEmpty() || missing.any { !it.canDownload }) return false
         _error.value = null
         _state.value = State(COMBINATION, 0)
         val total = missing.sumOf { it.size + it.vocab_size }.coerceAtLeast(1)
+        var finished = false
         val download = scope.launch {
             try {
                 var base = 0L
@@ -95,7 +99,8 @@ object PleromaDownloads {
                     }
                     base += model.size + model.vocab_size
                 }
-                onDone()
+                finished = true
+                onFinish(true)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -111,7 +116,9 @@ object PleromaDownloads {
             synchronized(this) {
                 if (job === download) _state.value = null
             }
+            if (!finished) onFinish(false)
         }
+        return true
     }
 
     /** 组合下载在 [State.id] 里用的标记 */

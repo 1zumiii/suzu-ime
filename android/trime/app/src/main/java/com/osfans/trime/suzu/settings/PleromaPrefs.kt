@@ -6,8 +6,6 @@
 package com.osfans.trime.suzu.settings
 
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
 import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -17,6 +15,7 @@ import androidx.preference.PreferenceScreen
 import com.google.android.material.slider.Slider
 import com.osfans.trime.R
 import com.osfans.trime.suzu.AiDaemonLauncher
+import com.osfans.trime.suzu.ai.PleromaActivation
 import com.osfans.trime.suzu.ai.PleromaCore
 import com.osfans.trime.suzu.ai.PleromaDownloads
 import com.osfans.trime.ui.common.SheetAction
@@ -30,6 +29,9 @@ import com.osfans.trime.util.addCategory
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.math.roundToInt
+
+/** 联合推理里选中的两个模型与权重；模型没下载时只存在页面和 [PleromaActivation] 里，下载完才写入核心 */
+private typealias Pair = PleromaActivation.Combination
 
 /**
  * 模型页的组合推理（Syzygy）部分：顶部的推理方式切换、组合卡片、“组合配置”分组（模型 A、模型 B、组合权重）。
@@ -47,9 +49,7 @@ class PleromaPrefs(
     private var applyRow: AssetPreference? = null
     private var library: PleromaCore.Library? = PleromaCore.library()
     private var sel: PleromaCore.Selection? = PleromaCore.selection()
-
-    /** 联合推理里选中的两个模型与权重；模型没下载时只存在这里，下载完才写入核心 */
-    private data class Pair(val a: String, val b: String, val weightA: Double)
+    private val activation get() = PleromaActivation.shared
 
     companion object {
         /** 用户切到了联合推理，但组合的模型还没下载完，选择还没写入核心。页面重建时保持联合推理的界面 */
@@ -168,6 +168,17 @@ class PleromaPrefs(
     private fun missingOf(p: Pair?): List<PleromaCore.Model> =
         if (p == null) emptyList() else listOf(p.a, p.b).mapNotNull { id -> model(id)?.takeIf { !it.available } }
 
+    /** 启用结果的提示：失败时显示核心给的原因，返回是否已启用 */
+    private fun report(outcome: PleromaActivation.Outcome, context: Context = ctx): Boolean = when (outcome) {
+        is PleromaActivation.Outcome.Applied -> true
+        is PleromaActivation.Outcome.Failed -> {
+            val r = outcome.result
+            Toast.makeText(context, context.getString(R.string.suzu_pleroma_save_failed, r.errorMessage() ?: r.body), Toast.LENGTH_LONG).show()
+            false
+        }
+        else -> false
+    }
+
     private fun mb(models: List<PleromaCore.Model>) = (models.sumOf { it.size + it.vocab_size } + 500_000) / 1_000_000
 
     /** 预设里两个模型都能用或能下载的 */
@@ -188,12 +199,13 @@ class PleromaPrefs(
     private fun presetOf(p: Pair?) =
         library?.presets.orEmpty().firstOrNull { p != null && it.a == p.a && it.b == p.b && kotlin.math.abs(it.weight_a - p.weightA) < 0.005 }
 
-    /** 选了一个组合：模型都在就直接用，否则留在页面上并提示下载 */
+    /** 选了一个组合：模型都在就直接用，否则留在页面上并提示下载。下载中的旧组合随之作废 */
     private fun choose(p: Pair, prompt: Boolean = true) {
-        val missing = missingOf(p)
-        if (missing.isEmpty()) {
+        val outcome = activation.choose(p)
+        if (outcome !is PleromaActivation.Outcome.NeedsDownload) {
             draft = null
-            save { PleromaCore.setPair(p.a, p.b, p.weightA, enable = true) }
+            report(outcome)
+            render()
             return
         }
         draft = p
@@ -213,16 +225,10 @@ class PleromaPrefs(
             message = ctx.getString(R.string.suzu_pleroma_confirm_message, missing.joinToString("、") { it.shortTitle }, mb(missing)),
             cancel = ctx.getString(android.R.string.cancel),
             confirm = SheetButton(ctx.getString(R.string.suzu_download_and_use)) {
-                PleromaDownloads.startCombination(missing) {
-                    Handler(Looper.getMainLooper()).post {
-                        val r = PleromaCore.setPair(p.a, p.b, p.weightA, enable = true)
-                        if (r.ok) {
-                            if (draft == p) draft = null
-                            AiDaemonLauncher.reloadIfRunning(app)
-                        } else {
-                            Toast.makeText(app, app.getString(R.string.suzu_pleroma_save_failed, r.errorMessage() ?: r.body), Toast.LENGTH_LONG).show()
-                        }
-                    }
+                // 下载完成时由 PleromaActivation 决定是否写入：期间改了选择或切回单模型就不写
+                activation.downloadAndUse(p) { outcome ->
+                    if (outcome is PleromaActivation.Outcome.Applied && draft == outcome.combination) draft = null
+                    report(outcome, app)
                 }
                 renderDownloads()
             },
@@ -266,15 +272,17 @@ class PleromaPrefs(
         if (!fused) {
             viewFused = false
             draft = null
+            activation.cancel()
             if (applied && !save { PleromaCore.setEnabled(false) }) return
         } else {
             val p = current() ?: return render()
-            if (missingOf(p).isEmpty()) {
-                draft = null
-                if (!save { PleromaCore.setPair(p.a, p.b, p.weightA, enable = true) }) return
-            } else {
+            val outcome = activation.choose(p)
+            if (outcome is PleromaActivation.Outcome.NeedsDownload) {
                 draft = p
                 viewFused = true
+            } else {
+                draft = null
+                if (!report(outcome)) return render()
             }
         }
         onModeChanged()
@@ -387,7 +395,7 @@ class PleromaPrefs(
                 if (applied) {
                     save { PleromaCore.setWeight(w) }
                 } else {
-                    draft = s.copy(weightA = w)
+                    draft = s.copy(weightA = w).also(activation::revise)
                     render()
                 }
             },
