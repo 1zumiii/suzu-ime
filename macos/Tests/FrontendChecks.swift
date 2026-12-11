@@ -277,6 +277,79 @@ struct FrontendChecks {
         drain()
         try check(source.replaced == ["公园"], "Replacement on the current focus goes through")
 
+        // 替换前的核对：选词之后有新按键、过了截止时间、焦点变化还没处理，都不写入
+        let written = OSAllocatedUnfairLock(initialState: [String]())
+        @Sendable func noteWrite(_ result: CaretTracker.ReplaceResult) {
+            written.withLock {
+                switch result {
+                case .replaced: $0.append("replaced")
+                case .skipped: $0.append("skipped")
+                case .failed: $0.append("failed")
+                }
+            }
+        }
+        // 先让执行器停住，在它处理替换之前做 between
+        func blocked(_ between: () -> Void) {
+            let gate = DispatchSemaphore(value: 0)
+            queue.async { gate.wait() }
+            between()
+            gate.signal()
+            drain()
+        }
+        let swapRange = NSRange(location: 4, length: 2)
+        let swapOriginal = String(decoding: Array(source.string.utf16)[4..<6], as: UTF16.self)
+        let unchanged = source.string
+        let selectsBefore = source.selects
+        let writesBefore = tracker.stats
+        blocked {
+            tracker.replace(epoch: epoch, caret: 6, range: swapRange, original: swapOriginal, with: "工员", done: noteWrite)
+            tracker.noteInput()
+        }
+        try check(written.withLock { $0 } == ["skipped"], "A key press after choosing stops the write")
+        blocked {
+            tracker.replace(epoch: epoch, caret: 6, range: swapRange, original: swapOriginal, with: "工员", done: noteWrite)
+            advance(UInt64(CaretTracker.replaceWindowMs) + 1)
+        }
+        try check(written.withLock { $0 } == ["skipped", "skipped"], "An expired deadline stops the write")
+        blocked {
+            queue.async { source.onEvent?(.focusChanged) }
+            tracker.replace(epoch: epoch, caret: 6, range: swapRange, original: swapOriginal, with: "工员", done: noteWrite)
+        }
+        settle()
+        try check(written.withLock { $0 } == ["skipped", "skipped", "skipped"], "A pending focus change stops the write")
+        try check(source.string == unchanged && source.selects == selectsBefore, "Abandoned writes never touch the host")
+
+        // 两步之间：有新按键时放回光标；用户已把选区改到别处时不再动它；第二步失败时放回光标
+        let fresh = tracker.currentEpoch
+        written.withLock { $0.removeAll() }
+        source.betweenSteps { tracker.noteInput() }
+        tracker.replace(epoch: fresh, caret: 6, range: swapRange, original: swapOriginal, with: "工员", done: noteWrite)
+        drain()
+        try check(written.withLock { $0 } == ["skipped"] && source.string == unchanged
+                  && source.currentSelection == NSRange(location: 6, length: 0),
+                  "A key press between the two steps restores the caret instead of leaving the word selected")
+        source.betweenSteps { source.setSelection(NSRange(location: 1, length: 0)) }
+        tracker.replace(epoch: fresh, caret: 6, range: swapRange, original: swapOriginal, with: "工员", done: noteWrite)
+        drain()
+        try check(written.withLock { $0 } == ["skipped", "skipped"] && source.string == unchanged
+                  && source.currentSelection == NSRange(location: 1, length: 0),
+                  "A selection the user moved between the steps is left alone")
+        source.set(unchanged, caret: 6)
+        source.setFailInsert(true)
+        tracker.replace(epoch: fresh, caret: 6, range: swapRange, original: swapOriginal, with: "工员", done: noteWrite)
+        drain()
+        source.setFailInsert(false)
+        try check(written.withLock { $0 } == ["skipped", "skipped", "failed"] && source.string == unchanged
+                  && source.currentSelection == NSRange(location: 6, length: 0), "A failed second step restores the caret")
+        tracker.replace(epoch: fresh, caret: 6, range: swapRange, original: swapOriginal, with: "工员", done: noteWrite)
+        drain()
+        try check(written.withLock { $0 }.last == "replaced" && source.replaced.last == "工员"
+                  && source.currentSelection == NSRange(location: 6, length: 0), "A checked write still goes through")
+        stats = tracker.stats
+        try check(stats.writes - writesBefore.writes == 7 && stats.replaced - writesBefore.replaced == 1
+                  && stats.abandoned - writesBefore.abandoned == 5 && stats.restored - writesBefore.restored == 2,
+                  "Count writes, abandoned writes and restores")
+
         // 会话结束：已在等宿主的调用返回后结果丢弃
         source.hold()
         results.withLock { $0.removeAll() }
@@ -315,6 +388,41 @@ struct FrontendChecks {
         emit(slow, [.selectionChanged])
         try check(moves.withLock { $0 } == [1], "A focus change resumes caret reads")
         paused.stop()
+        drain()
+
+        // 焦点订阅：订阅中、超时都跳过换词，只有宿主明确作答不支持时才改用 IMK
+        func contextOf(_ t: CaretTracker) -> String {
+            results.withLock { $0.removeAll() }
+            t.readContext(before: 40, after: 24) { record($0) }
+            drain()
+            return results.withLock { $0.first ?? "" }
+        }
+        func tracked(start: [FakeCaretSource.Answer] = [], refocus: [FakeCaretSource.Answer] = []) -> CaretTracker {
+            let s = FakeCaretSource()
+            s.set(text, caret: 3)
+            s.answer(start: start, refocus: refocus)
+            let t = make(s)
+            t.start()
+            drain()
+            return t
+        }
+        let late = tracked(start: [.failed])
+        try check(contextOf(late) == "skip", "A field still registering skips the swap")
+        settle(400)
+        try check(contextOf(late) == "ctx:3", "A retried registration enables swaps")
+        let deaf = tracked(start: [.failed, .failed])
+        settle(400)
+        try check(contextOf(deaf) == "skip", "A registration that timed out skips instead of using IMK")
+        let plain = tracked(start: [.none])
+        try check(contextOf(plain) == "nofield", "Only a host that answers without an accessible field uses IMK")
+        let lagging = tracked(refocus: [.failed])
+        try check(contextOf(lagging) == "skip", "A focus subscription that timed out skips the swap")
+        settle(400)
+        try check(contextOf(lagging) == "ctx:3", "The focus subscription retries once after a timeout")
+        let flaky = tracked(refocus: [.failed, .none])
+        settle(400)
+        try check(contextOf(flaky) == "skip", "A host that timed out never falls back to IMK")
+        for t in [late, deaf, plain, lagging, flaky] { t.stop() }
         drain()
     }
 
@@ -659,6 +767,8 @@ struct FrontendChecks {
 
 /// 可控制返回时机的假读取器：文档、选区、失败与阻塞都由测试设置
 final class FakeCaretSource: CaretSource, @unchecked Sendable {
+    enum Answer: Sendable { case value, none, failed }
+
     private struct Doc: Sendable {
         var text: [UInt16] = []
         var selection: NSRange? = NSRange(location: 0, length: 0)
@@ -669,6 +779,9 @@ final class FakeCaretSource: CaretSource, @unchecked Sendable {
         var selects = 0
         /// 第一步（设置选区）成功之后、第二步之前执行一次，模拟这段时间里用户的操作
         var betweenSteps: (@Sendable () -> Void)?
+        /// 依次作为 start、refocus 的回答；用完后 start 回答 value，refocus 按 failing
+        var startAnswers: [Answer] = []
+        var refocusAnswers: [Answer] = []
     }
 
     private let doc = OSAllocatedUnfairLock(initialState: Doc())
@@ -691,6 +804,13 @@ final class FakeCaretSource: CaretSource, @unchecked Sendable {
     func setFailInsert(_ fail: Bool) { doc.withLock { $0.failInsert = fail } }
 
     func betweenSteps(_ work: @escaping @Sendable () -> Void) { doc.withLock { $0.betweenSteps = work } }
+
+    func answer(start: [Answer] = [], refocus: [Answer] = []) {
+        doc.withLock {
+            $0.startAnswers = start
+            $0.refocusAnswers = refocus
+        }
+    }
 
     /// 下一次读取停在宿主里，直到 release
     func hold() { doc.withLock { $0.holdNext = true } }
@@ -715,9 +835,24 @@ final class FakeCaretSource: CaretSource, @unchecked Sendable {
         return doc.withLock { $0 }
     }
 
-    func start() -> CaretProbe<Void> { .value(()) }
+    private static func probe(_ answer: Answer) -> CaretProbe<Void> {
+        switch answer {
+        case .value: return .value(())
+        case .none: return .none
+        case .failed: return .failed
+        }
+    }
 
-    func refocus() -> CaretProbe<Void> { current().failing ? .failed : .value(()) }
+    func start() -> CaretProbe<Void> {
+        let answer = doc.withLock { d -> Answer in d.startAnswers.isEmpty ? .value : d.startAnswers.removeFirst() }
+        return Self.probe(answer)
+    }
+
+    func refocus() -> CaretProbe<Void> {
+        let scripted = doc.withLock { d -> Answer? in d.refocusAnswers.isEmpty ? nil : d.refocusAnswers.removeFirst() }
+        if let scripted { return Self.probe(scripted) }
+        return current().failing ? .failed : .value(())
+    }
 
     func caret() -> CaretProbe<Int> {
         let d = current()
