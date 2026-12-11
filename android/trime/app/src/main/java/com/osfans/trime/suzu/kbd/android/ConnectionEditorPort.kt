@@ -92,8 +92,12 @@ class ConnectionEditorPort(
     override fun replaceBeforeCursor(n: Int, text: String): Boolean =
         batchEdit { deleteSurroundingText(n, 0) && commitText(text, 1) }
 
-    override fun replaceRange(start: Int, end: Int, text: String): Boolean =
-        batchEdit { setComposingRegion(start, end) && commitText(text, 1) }
+    // 以光标为基准删除再写入：不依赖编辑器支持 setComposingRegion。编辑器忽略组字区域却回报成功时，
+    // 原先的做法会把新词插在光标处而不是替换原词
+    override fun replaceAroundCursor(before: Int, after: Int, text: String): Boolean {
+        if (before < 0 || after < 0) return false
+        return batchEdit { deleteSurroundingText(before, after) && commitText(text, 1) }
+    }
 
     private inline fun batchEdit(edit: InputConnection.() -> Boolean): Boolean {
         val ic = connection() ?: return false

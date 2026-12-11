@@ -376,8 +376,8 @@ class InputSession(
     fun replaceBeforeCursor(n: Int, text: String): Boolean =
         replaceHostText { editor.replaceBeforeCursor(n, text) }
 
-    fun replaceRange(start: Int, end: Int, text: String): Boolean =
-        replaceHostText { editor.replaceRange(start, end, text) }
+    fun replaceAroundCursor(before: Int, after: Int, text: String): Boolean =
+        replaceHostText { editor.replaceAroundCursor(before, after, text) }
 
     private inline fun replaceHostText(replace: () -> Boolean): Boolean {
         val active = current ?: return false

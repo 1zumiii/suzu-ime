@@ -44,6 +44,8 @@ object SuzuFix {
     private const val OPTIONS_MAX = 8     // 候选栏最多列这么多个
     private const val SHOW_MIN = 3        // 至少列这么多个，分数再低也列
     private const val HIDE_BELOW = -8.0   // 比原文的整句分低这么多就不列（暂定：离线评估里约三成真选错时正确答案分更低，门槛不能太严）
+    private const val TOTAL_MS = 1500L    // 光标换词一次查询（查词库、打分）共用的期限，过期不再发新请求，结果作废
+    private const val STALE_HIDE_MS = 300L // 光标跳动后旧候选最多留这么久，新结果还没出来就先收起
 
     class Pick(var start: Int, var word: String, var cands: List<String>, val aiChanged: Boolean) {
         val threshold get() = if (aiChanged) THRESHOLD_AI else THRESHOLD
@@ -90,11 +92,13 @@ object SuzuFix {
 
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
+    // 光标换词读宿主文字专用：不在主线程上同步读，也不排在打分后面
+    private val reader = Executors.newSingleThreadExecutor()
     private val picks = ArrayDeque<Pick>()
     private var pendingCommit: Pair<String, List<String>>? = null   // 第一项为类别 "1"/"0"，其后为候选
     private var blocked = false
     private var cursor = -1
-    private var gen = 0                   // 任何变化（光标、打字、换输入框）都加一，打分结果回来时不一致就丢弃
+    @Volatile private var gen = 0         // 任何变化（光标、打字、换输入框）都加一，打分结果回来时不一致就丢弃（后台线程也读）
 
     /** 当前的提示；变化时在主线程回调（null 表示收起） */
     var current: Suggestion? = null
@@ -113,6 +117,7 @@ object SuzuFix {
     var requestLookup: () -> Unit = {}
 
     private val check = Runnable { runCheck() }
+    private val staleHide = Runnable { hideStale() }
 
     // Suzu 词表里的字符。词表外的字符（句号、问号、数字、英文等）会让守护进程把整段记成无效分（-1e12），
     // 所以右文截到第一个词表外的字符为止，原词与候选含词表外字符的不比较。读不到词表时不截，靠分数检查兜底。
@@ -214,7 +219,11 @@ object SuzuFix {
             if (offerChoices()) return
             hideStale()
         }
-        // 位置可能已经不对（之前的文字改过），打分前按文字核对；这里只决定要不要等停顿
+        scheduleHint()
+    }
+
+    // 位置可能已经不对（之前的文字改过），打分前按文字核对；这里只决定要不要等停顿
+    private fun scheduleHint() {
         if (SuzuFeatures.active(SuzuFeatures.Feature.FixHint) &&
             picks.any { !it.dismissed && it.end <= cursor && cursor - it.start <= SPAN_MAX }
         ) {
@@ -234,7 +243,8 @@ object SuzuFix {
             choices?.let { diag("unchosen", 0.0, it.pick.word.length, it.rightLen, it.pick.aiChanged) }
             choices = null
         }
-        if (!keepView) hideStale()
+        main.removeCallbacks(staleHide)
+        if (keepView) main.postDelayed(staleHide, STALE_HIDE_MS) else hideStale()
     }
 
     // 候选栏还显示着已经作废的换词候选：收起
@@ -268,14 +278,32 @@ object SuzuFix {
     // 光标点到最近选过的词上：词首正好在光标处（光标后的词）优先，其次光标在词中；光标前的词不算，
     // 免得在句末接着打字时被打扰
     // 没有选词记录（以前打的、粘贴的文字）时改查词库，见 lookupChoices
+    // 宿主文字在 reader 线程上读，读完回主线程再按选词记录决定怎么查；作废（gen 变了）的直接丢弃
     private fun offerChoices(): Boolean {
         val cur = cursor
         val ic = inputConnection() ?: return false
-        val (text, base) = around(ic, cur, READ_MAX, READ_MAX) ?: return false
+        val g = gen
+        val deadline = SwapDeadline(TOTAL_MS)
+        reader.execute {
+            if (gen != g || deadline.expired()) return@execute
+            val got = around(ic, cur, READ_MAX, READ_MAX)
+            main.post {
+                if (gen != g || cursor != cur) return@post
+                if (got == null || !offerWith(got.first, got.second, cur, g, deadline)) {
+                    hideStale()
+                    scheduleHint()   // 光标处没有可换的词：与原先同步判断时一样，照常等停顿提示
+                }
+            }
+        }
+        return true
+    }
+
+    // 主线程：已读到光标前后的文字。返回 false 表示没有可查的，调用方收起旧候选
+    private fun offerWith(text: String, base: Int, cur: Int, g: Int, deadline: SwapDeadline): Boolean {
         val near = picks.filter { it.start <= cur && cur < it.end }
         val valid = near.filter { matches(it, text, base) }
         picks.removeAll { it in near && it !in valid }
-        val p = valid.lastOrNull { it.start == cur } ?: valid.lastOrNull() ?: return lookupChoices(text, base, cur)
+        val p = valid.lastOrNull { it.start == cur } ?: valid.lastOrNull() ?: return lookupChoices(text, base, cur, g, deadline)
         val off = p.start - base
         val left = text.substring(maxOf(0, off - LEFT_MAX), off)
         val right = vocabPrefix(text.substring(off + p.word.length).take(RIGHT_MAX))
@@ -289,31 +317,34 @@ object SuzuFix {
             showChoices(rank(p, others, DoubleArray(all.size) { hit.getValue(all[it]) }, right.length, cur), 0)
             return true
         }
-        val g = gen
         val t0 = System.currentTimeMillis()
+        val alive = { gen == g && !deadline.expired() }
         worker.execute {
+            if (!alive()) return@execute finish(g, cur, null, t0)
             val tot = hit?.let { m -> DoubleArray(all.size) { m.getValue(all[it]) } }
-                ?: if (inVocab(p.word)) scoreAll(left, right, all) { gen == g } else null
+                ?: if (inVocab(p.word)) scoreAll(left, right, all, alive, deadline) else null
+            // 作废或过期而没打完：整次放弃，不列半截结果
+            if (tot == null && !alive()) return@execute finish(g, cur, null, t0)
             if (tot != null) p.cache = key to all.indices.associate { all[it] to tot[it] }
             var c = rank(p, others, tot, right.length, cur)
             if (splittable) {
                 val w = lookupWindow(text, base, cur)
-                val spans = w?.let { lookup(it.first, it.second) }?.let { spansOf(it, it0 = w.first) } ?: emptyList()
+                val spans = w?.let { lookup(it.first, it.second, deadline) }?.let { spansOf(it, it0 = w.first) } ?: emptyList()
                 c = merge(listOf(c) + spans.filter { w!!.third + base + it.start != p.start || it.word != p.word }
-                    .map { scoreSpan(base + w!!.third + it.start, it.word, it.cands, text, base, cur, g) }, text, base, cur)
+                    .mapNotNull { scoreSpan(base + w!!.third + it.start, it.word, it.cands, text, base, cur, g, deadline) },
+                    text, base, cur)
             }
-            finish(g, cur, c.takeIf { it.options.isNotEmpty() }, t0)
+            finish(g, cur, c.takeIf { it.options.isNotEmpty() && gen == g }, t0)
         }
         return true
     }
 
     // 词库查询：把光标前后各几个字交给原生管线（运行时开关通知），由它找出光标处各种长度的词和同音词，
     // 再与选词记录一样打整句分、排序。这样的词不记进 picks，也不自动提示。
-    private fun lookupChoices(text: String, base: Int, cur: Int): Boolean {
+    private fun lookupChoices(text: String, base: Int, cur: Int, g: Int, deadline: SwapDeadline): Boolean {
         val w = lookupWindow(text, base, cur) ?: return false
-        val g = gen
         val t0 = System.currentTimeMillis()
-        worker.execute { finish(g, cur, lookupWork(w.first, w.second, text, base, w.third, cur, g, t0), t0) }
+        worker.execute { finish(g, cur, lookupWork(w.first, w.second, text, base, w.third, cur, g, t0, deadline), t0) }
         return true
     }
 
@@ -331,10 +362,12 @@ object SuzuFix {
     }
 
     // 后台线程：交给原生管线查，返回 [起点, 终点, 原词, 同音词…]；没找到时为空，超时返回 null
-    private fun lookup(win: String, kc: Int): List<String>? {
+    private fun lookup(win: String, kc: Int, deadline: SwapDeadline): List<String>? {
+        val wait = deadline.budget(LOOKUP_WAIT_MS)
+        if (wait <= 0) return null
         val id = runCatching { nativeLookupPut(win.toByteArray(), kc) }.getOrNull() ?: return null
         requestLookup()
-        return runCatching { nativeLookupWait(id, LOOKUP_WAIT_MS) }.getOrNull()?.map { String(it) }
+        return runCatching { nativeLookupWait(id, wait) }.getOrNull()?.map { String(it) }
     }
 
     private class Span(val start: Int, val word: String, val cands: List<String>)
@@ -366,10 +399,12 @@ object SuzuFix {
     }
 
     // 后台线程：查词库、打分；查不到或作废时返回 null
-    private fun lookupWork(win: String, kc: Int, text: String, base: Int, ws: Int, cur: Int, g: Int, t0: Long): Choices? {
+    private fun lookupWork(
+        win: String, kc: Int, text: String, base: Int, ws: Int, cur: Int, g: Int, t0: Long, deadline: SwapDeadline,
+    ): Choices? {
         run {
-            if (gen != g) return null
-            val r = lookup(win, kc)
+            if (gen != g || deadline.expired()) return null
+            val r = lookup(win, kc, deadline)
             if (r == null || r.size < 4) {
                 diag(if (r == null) "lookup_timeout" else "lookup_none", 0.0, 0, 0, false, ms = System.currentTimeMillis() - t0)
                 return null
@@ -377,18 +412,24 @@ object SuzuFix {
             val spans = spansOf(r, win)
             if (spans.isEmpty()) return null
             diag("lookup", 0.0, spans.first().word.length, 0, false, ms = System.currentTimeMillis() - t0)
-            return merge(spans.map { scoreSpan(base + ws + it.start, it.word, it.cands, text, base, cur, g) }, text, base, cur)
-                .takeIf { it.options.isNotEmpty() }
+            val groups = spans.mapNotNull { scoreSpan(base + ws + it.start, it.word, it.cands, text, base, cur, g, deadline) }
+            if (groups.isEmpty()) return null
+            return merge(groups, text, base, cur).takeIf { it.options.isNotEmpty() }
         }
     }
 
-    // 后台线程：给一段文字（输入框位置 start）的同音候选打整句分
-    private fun scoreSpan(start: Int, word: String, cands: List<String>, text: String, base: Int, cur: Int, g: Int): Choices {
+    // 后台线程：给一段文字（输入框位置 start）的同音候选打整句分；作废或过期而没打完时返回 null（这一段不列）
+    private fun scoreSpan(
+        start: Int, word: String, cands: List<String>, text: String, base: Int, cur: Int, g: Int, deadline: SwapDeadline,
+    ): Choices? {
+        val alive = { gen == g && !deadline.expired() }
+        if (!alive()) return null
         val p = Pick(start, word, cands, false).apply { dismissed = true }
         val off = start - base
         val left = text.substring(maxOf(0, off - LEFT_MAX), off)
         val right = vocabPrefix(text.substring(off + word.length).take(RIGHT_MAX))
-        val tot = if (inVocab(word)) scoreAll(left, right, listOf(word) + cands) { gen == g } else null
+        val tot = if (inVocab(word)) scoreAll(left, right, listOf(word) + cands, alive, deadline) else null
+        if (tot == null && !alive()) return null
         return rank(p, cands, tot, right.length, cur)
     }
 
@@ -435,26 +476,46 @@ object SuzuFix {
         choicesListener?.invoke(c)
     }
 
-    /** 点了光标换词的第 i 个候选：核对原词还在原处，再整段替换（replace(起点, 终点, 新词)）。返回是否替换了 */
+    /**
+     * 点了光标换词的第 i 个候选：在 reader 线程上核对原词还在原处，回主线程后光标没动才整段替换
+     * （replace(光标前删几个, 光标后删几个, 新词)）。返回 true 只表示已受理，不表示已经替换
+     */
     fun choose(i: Int, replace: (Int, Int, String) -> Boolean): Boolean {
         val c = choices ?: return false
         choices = null
         hideStale()
         val p = c.optPicks.getOrNull(i) ?: c.pick
         val word = c.options.getOrNull(i) ?: return false
-        val ic = inputConnection() ?: return false
-        val (text, base) = around(ic, cursor, READ_MAX, READ_MAX) ?: return false
         val margin = c.margins?.getOrNull(i) ?: 0.0
-        if (cursor != c.cursor || !matches(p, text, base)) {
-            picks.remove(p)
+        val ic = inputConnection() ?: return false
+        val cur = cursor
+        if (cur != c.cursor) {
             diag("stale", margin, p.word.length, c.rightLen, p.aiChanged, i)
             return false
         }
+        val g = gen
+        reader.execute {
+            val got = if (gen == g) around(ic, cur, READ_MAX, READ_MAX) else null
+            main.post { replaceChecked(c, p, word, margin, i, got, cur, g, replace) }
+        }
+        return true
+    }
+
+    // 主线程：读到的文字里原词还在原处、光标与 gen 都没变，且原词跨过或紧挨光标，才替换
+    private fun replaceChecked(
+        c: Choices, p: Pick, word: String, margin: Double, i: Int, got: Pair<String, Int>?, cur: Int, g: Int,
+        replace: (Int, Int, String) -> Boolean,
+    ) {
+        if (gen != g || cursor != cur || got == null || !matches(p, got.first, got.second) || p.start > cur || cur > p.end) {
+            if (got != null && !matches(p, got.first, got.second)) picks.remove(p)
+            diag("stale", margin, p.word.length, c.rightLen, p.aiChanged, i)
+            return
+        }
         val old = p.word
         val oldEnd = p.end
-        if (!replace(p.start, oldEnd, word)) {
+        if (!replace(cur - p.start, oldEnd - cur, word)) {
             diag("stale", margin, p.word.length, c.rightLen, p.aiChanged, i)
-            return false
+            return
         }
         // 换过的词仍然可以再换（原词放回候选里），后面记录的位置跟着移动
         val delta = word.length - old.length
@@ -464,7 +525,6 @@ object SuzuFix {
         p.dismissed = true
         p.scoredRight = null
         diag("chose", margin, old.length, c.rightLen, p.aiChanged, i)
-        return true
     }
 
     private class Job(val pick: Pick, val left: String, val right: String, val tail: String)
@@ -531,11 +591,18 @@ object SuzuFix {
     }
 
     // 后台线程：各词的整句分（右文为空时只有左文这一段）。词表外或无效的记为负无穷；整体失败返回 null
-    private fun scoreAll(left: String, right: String, all: List<String>, alive: () -> Boolean): DoubleArray? {
+    // deadline 不为空时（光标换词）每次请求前查 alive 与期限，打分时限用剩余时间；为空时（自动提示）照旧
+    private fun scoreAll(
+        left: String, right: String, all: List<String>, alive: () -> Boolean, deadline: SwapDeadline? = null,
+    ): DoubleArray? {
         val ok = all.map { inVocab(it) }
         val idx = all.indices.filter { ok[it] }
         if (idx.size < 2) return null
-        val s0 = nativeScore(left.toByteArray(), idx.map { all[it].toByteArray() }.toTypedArray(), BUDGET_MS) ?: return null
+        fun budget(): Int = deadline?.budget(BUDGET_MS) ?: BUDGET_MS
+        if (!alive()) return null
+        val b0 = budget()
+        if (b0 <= 0) return null
+        val s0 = nativeScore(left.toByteArray(), idx.map { all[it].toByteArray() }.toTypedArray(), b0) ?: return null
         val tot = DoubleArray(all.size) { Double.NEGATIVE_INFINITY }
         val pad = if (right == "的") "了" else "的"
         for ((k, i) in idx.withIndex()) {
@@ -543,7 +610,9 @@ object SuzuFix {
             if (s0[k] <= INVALID) continue
             var r = 0.0
             if (right.isNotEmpty()) {
-                val rs = nativeScore((left + all[i]).toByteArray(), arrayOf(right.toByteArray(), pad.toByteArray()), BUDGET_MS)
+                val b = budget()
+                if (b <= 0) return null
+                val rs = nativeScore((left + all[i]).toByteArray(), arrayOf(right.toByteArray(), pad.toByteArray()), b)
                     ?: return null
                 if (rs[0] <= INVALID) return null
                 r = rs[0]

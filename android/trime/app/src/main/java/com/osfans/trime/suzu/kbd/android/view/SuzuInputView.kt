@@ -336,7 +336,7 @@ class SuzuInputView(
     }
 
     private val fixChoicesUi = FixChoicesUi(themedContext, themeScope).apply {
-        onChoose = { i -> SuzuFix.choose(i) { start, end, text -> actions().replaceRange(start, end, text) } }
+        onChoose = { i -> SuzuFix.choose(i) { before, after, text -> actions().replaceAroundCursor(before, after, text) } }
         dismiss.setOnClickListener { SuzuFix.dismiss() }
     }
 

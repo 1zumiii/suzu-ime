@@ -58,7 +58,7 @@ class KeyboardCore(
 
     override fun replaceBeforeCursor(n: Int, text: String) = session.replaceBeforeCursor(n, text)
 
-    override fun replaceRange(start: Int, end: Int, text: String) = session.replaceRange(start, end, text)
+    override fun replaceAroundCursor(before: Int, after: Int, text: String) = session.replaceAroundCursor(before, after, text)
 
     override fun moveCompositionCursor(position: Int) = session.moveCompositionCursor(position)
 

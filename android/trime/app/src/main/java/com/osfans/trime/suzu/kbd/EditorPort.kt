@@ -15,7 +15,8 @@ interface EditorPort {
     fun performEditorAction(action: Int)
     fun performContextMenuAction(id: Int): Boolean
     fun replaceBeforeCursor(n: Int, text: String): Boolean
-    fun replaceRange(start: Int, end: Int, text: String): Boolean
+    /** 删掉光标前 before 个、光标后 after 个 UTF-16 单元，再在光标处写入 text（光标换词：原词跨过或紧挨光标） */
+    fun replaceAroundCursor(before: Int, after: Int, text: String): Boolean
 
     /** 受限输入框禁止调用 */
     fun textBeforeCursor(maxChars: Int): String?

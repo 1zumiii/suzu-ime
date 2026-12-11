@@ -28,7 +28,7 @@ interface KeyboardActions {
 
     fun replaceBeforeCursor(n: Int, text: String): Boolean
 
-    fun replaceRange(start: Int, end: Int, text: String): Boolean
+    fun replaceAroundCursor(before: Int, after: Int, text: String): Boolean
 
     /** 点预编辑栏移动光标 */
     fun moveCompositionCursor(position: Int)
