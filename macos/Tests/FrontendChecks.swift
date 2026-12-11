@@ -211,6 +211,16 @@ struct FrontendChecks {
                   "One baseline refresh after the typing burst")
         try check(moves.withLock { $0 } == [2], "The baseline refresh does not trigger")
 
+        // 打完字立刻用鼠标移动光标（宿主不把点击交给输入法，只发选区通知）：这次移动不触发，
+        // 停手后的补读只建基准，也不补发。这是有意的取舍：宁可漏触发，不打扰输入；
+        // 方向键与输入法收到的点击由调用方直接发起换词，不受影响
+        tracker.noteInput()
+        source.set(typed, caret: 4)
+        emit(source, [.selectionChanged])
+        advance(100)
+        settle()
+        try check(moves.withLock { $0 } == [2], "A mouse move right after typing is skipped on purpose, with no late trigger")
+
         // 打字之后再用鼠标移动光标：照常触发
         source.set(typed, caret: 1)
         emit(source, [.selectionChanged])
@@ -321,6 +331,15 @@ struct FrontendChecks {
 
         // 两步之间：有新按键时放回光标；用户已把选区改到别处时不再动它；第二步失败时放回光标
         let fresh = tracker.currentEpoch
+        // 写入前功能被停用（关闭光标换词或开始组字）：不写
+        blocked {
+            tracker.replace(epoch: fresh, caret: 6, range: swapRange, original: swapOriginal, with: "工员", done: noteWrite)
+            tracker.setPaused(true)
+        }
+        tracker.setPaused(false)
+        drain()
+        try check(written.withLock { $0 }.last == "skipped" && source.string == unchanged && source.selects == selectsBefore,
+                  "Disabling the feature before the write stops it")
         written.withLock { $0.removeAll() }
         source.betweenSteps { tracker.noteInput() }
         tracker.replace(epoch: fresh, caret: 6, range: swapRange, original: swapOriginal, with: "工员", done: noteWrite)
@@ -341,13 +360,20 @@ struct FrontendChecks {
         source.setFailInsert(false)
         try check(written.withLock { $0 } == ["skipped", "skipped", "failed"] && source.string == unchanged
                   && source.currentSelection == NSRange(location: 6, length: 0), "A failed second step restores the caret")
+        // 接着打字：新字插在光标处，原文没有被选中后覆盖
+        source.type("x")
+        let afterTyping = source.string
+        try check(String(decoding: Array(afterTyping.utf16)[4..<6], as: UTF16.self) == swapOriginal
+                  && afterTyping.utf16.count == unchanged.utf16.count + 1,
+                  "Typing after a failed second step keeps the original word")
+        source.set(unchanged, caret: 6)
         tracker.replace(epoch: fresh, caret: 6, range: swapRange, original: swapOriginal, with: "工员", done: noteWrite)
         drain()
         try check(written.withLock { $0 }.last == "replaced" && source.replaced.last == "工员"
                   && source.currentSelection == NSRange(location: 6, length: 0), "A checked write still goes through")
         stats = tracker.stats
-        try check(stats.writes - writesBefore.writes == 7 && stats.replaced - writesBefore.replaced == 1
-                  && stats.abandoned - writesBefore.abandoned == 5 && stats.restored - writesBefore.restored == 2,
+        try check(stats.writes - writesBefore.writes == 8 && stats.replaced - writesBefore.replaced == 1
+                  && stats.abandoned - writesBefore.abandoned == 6 && stats.restored - writesBefore.restored == 2,
                   "Count writes, abandoned writes and restores")
 
         // 会话结束：已在等宿主的调用返回后结果丢弃
@@ -391,9 +417,9 @@ struct FrontendChecks {
         drain()
 
         // 焦点订阅：订阅中、超时都跳过换词，只有宿主明确作答不支持时才改用 IMK
-        func contextOf(_ t: CaretTracker) -> String {
+        func contextOf(_ t: CaretTracker, ticket: CaretTracker.Ticket? = nil) -> String {
             results.withLock { $0.removeAll() }
-            t.readContext(before: 40, after: 24) { record($0) }
+            t.readContext(ticket: ticket, before: 40, after: 24) { record($0) }
             drain()
             return results.withLock { $0.first ?? "" }
         }
@@ -423,6 +449,75 @@ struct FrontendChecks {
         settle(400)
         try check(contextOf(flaky) == "skip", "A host that timed out never falls back to IMK")
         for t in [late, deaf, plain, lagging, flaky] { t.stop() }
+        drain()
+
+        // 写入前会话结束：不写，原文不动
+        let ending = FakeCaretSource()
+        ending.set(text, caret: 6)
+        let endingTracker = make(ending)
+        endingTracker.start()
+        settle()
+        let endingWord = String(decoding: Array(text.utf16)[4..<6], as: UTF16.self)
+        written.withLock { $0.removeAll() }
+        blocked {
+            endingTracker.replace(epoch: endingTracker.currentEpoch, caret: 6, range: NSRange(location: 4, length: 2),
+                                  original: endingWord, with: "工员", done: noteWrite)
+            endingTracker.stop()
+        }
+        try check(written.withLock { $0 } == ["skipped"] && ending.string == text && ending.selects == 0,
+                  "Stopping the session before the write stops it")
+
+        // 只有某一步一直超时（取锚点），其他读取成功也不清零它的计数：照样暂停
+        let edgy = FakeCaretSource()
+        edgy.set(text, caret: 3)
+        let edgyTracker = make(edgy)
+        edgyTracker.start()
+        settle()
+        edgy.setFailBounds(true)
+        for _ in 0..<2 {
+            edgyTracker.place(epoch: edgyTracker.currentEpoch, caret: 3) { _ in }
+            drain()
+        }
+        try check(edgyTracker.stats.suspensions == 1, "A step that keeps timing out suspends reads despite other successes")
+        edgyTracker.stop()
+
+        // 换词的期限与按键代次：过期或开始后有按键的读取、定位不读宿主；定位只保留最新一个
+        let budget = FakeCaretSource()
+        budget.set(text, caret: 3)
+        let budgetTracker = make(budget)
+        budgetTracker.start()
+        settle()
+        let late1 = budgetTracker.ticket(ms: 100)
+        advance(101)
+        var before = budgetTracker.stats
+        try check(contextOf(budgetTracker, ticket: late1) == "skip" && budgetTracker.stats.queries == before.queries
+                  && budgetTracker.stats.expired == before.expired + 1, "A read past its deadline never asks the host")
+        let typedAfter = budgetTracker.ticket(ms: 1_000)
+        budgetTracker.noteInput()
+        before = budgetTracker.stats
+        try check(contextOf(budgetTracker, ticket: typedAfter) == "skip" && budgetTracker.stats.queries == before.queries,
+                  "A key press after the swap started drops its read")
+        try check(contextOf(budgetTracker, ticket: budgetTracker.ticket(ms: 1_000)) == "ctx:3", "A live ticket still reads")
+        let places = OSAllocatedUnfairLock(initialState: [String]())
+        @Sendable func notePlace(_ tag: String) -> @Sendable (CaretTracker.Placement) -> Void {
+            { p in places.withLock { if case .placed = p { $0.append(tag + ":placed") } else { $0.append(tag + ":moved") } } }
+        }
+        let budgetEpoch = budgetTracker.currentEpoch
+        before = budgetTracker.stats
+        blocked {
+            budgetTracker.place(ticket: budgetTracker.ticket(ms: 1_000), epoch: budgetEpoch, caret: 3, done: notePlace("old"))
+            budgetTracker.place(ticket: budgetTracker.ticket(ms: 1_000), epoch: budgetEpoch, caret: 3, done: notePlace("new"))
+        }
+        try check(places.withLock { $0 } == ["old:moved", "new:placed"]
+                  && budgetTracker.stats.coalesced == before.coalesced + 1, "Only the newest placement is served")
+        let stalePlace = budgetTracker.ticket(ms: 50)
+        advance(51)
+        before = budgetTracker.stats
+        budgetTracker.place(ticket: stalePlace, epoch: budgetEpoch, caret: 3, done: notePlace("stale"))
+        drain()
+        try check(places.withLock { $0 }.last == "stale:moved" && budgetTracker.stats.queries == before.queries,
+                  "An expired placement never asks the host")
+        budgetTracker.stop()
         drain()
     }
 
@@ -774,6 +869,7 @@ final class FakeCaretSource: CaretSource, @unchecked Sendable {
         var selection: NSRange? = NSRange(location: 0, length: 0)
         var failing = false
         var failInsert = false
+        var failBounds = false
         var holdNext = false
         var replaced: [String] = []
         var selects = 0
@@ -802,6 +898,19 @@ final class FakeCaretSource: CaretSource, @unchecked Sendable {
     func setFailing(_ failing: Bool) { doc.withLock { $0.failing = failing } }
 
     func setFailInsert(_ fail: Bool) { doc.withLock { $0.failInsert = fail } }
+
+    /// 只有取锚点（bounds）一直超时，其他读取正常
+    func setFailBounds(_ fail: Bool) { doc.withLock { $0.failBounds = fail } }
+
+    /// 模拟用户在宿主里打字：在当前选区处写入 text（有选区时替换选区，正如真实宿主）
+    func type(_ text: String) {
+        let units = Array(text.utf16)
+        doc.withLock {
+            guard let sel = $0.selection else { return }
+            $0.text.replaceSubrange(sel.location..<sel.location + sel.length, with: units)
+            $0.selection = NSRange(location: sel.location + units.count, length: 0)
+        }
+    }
 
     func betweenSteps(_ work: @escaping @Sendable () -> Void) { doc.withLock { $0.betweenSteps = work } }
 
@@ -882,7 +991,7 @@ final class FakeCaretSource: CaretSource, @unchecked Sendable {
 
     func bounds(_ range: NSRange) -> CaretProbe<CGRect> {
         let d = current()
-        return d.failing ? .failed : .value(CGRect(x: Double(range.location) * 10, y: 0, width: 10, height: 20))
+        return d.failing || d.failBounds ? .failed : .value(CGRect(x: Double(range.location) * 10, y: 0, width: 10, height: 20))
     }
 
     func select(_ range: NSRange) -> CaretProbe<Void> {
