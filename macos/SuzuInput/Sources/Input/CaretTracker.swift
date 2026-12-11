@@ -338,7 +338,7 @@ final class CaretTracker: @unchecked Sendable {
     }
 
     /// 替换 range。调用时记下按键代次，并定下截止时间（withinMs 之后）。
-    /// 写入前核对会话、焦点、按键代次、截止时间、光标和原文；两步之间再核对一次，并确认选区正是 range。
+    /// 写入前核对会话、暂停状态、焦点、按键代次、截止时间、光标和原文；两步之间再核对一次，并确认选区正是 range。
     /// 任何一项不符都不写入，已经选中时把光标放回原处。done 在执行器上调用
     func replace(epoch expected: UInt64, caret: Int, range: NSRange, original: String, with word: String,
                  withinMs: Int = CaretTracker.replaceWindowMs,
@@ -621,11 +621,12 @@ final class CaretTracker: @unchecked Sendable {
         let deadline: UInt64
     }
 
-    /// 会话没结束、焦点没变（也没有待处理的焦点变化）、选词之后没有新按键、还没过截止时间
+    /// 会话没结束、没有暂停（开始组字或功能已关闭）、焦点没变（也没有待处理的焦点变化）、
+    /// 选词之后没有新按键、还没过截止时间
     private func valid(_ check: WriteCheck) -> Bool {
         guard !discardIfStopped(), !focusPending, focused, !suspended, check.epoch == epoch else { return false }
-        let generation = shared.withLock { $0.inputGeneration }
-        return generation == check.generation && now() <= check.deadline
+        let (paused, generation) = shared.withLock { ($0.paused, $0.inputGeneration) }
+        return !paused && generation == check.generation && now() <= check.deadline
     }
 
     private func write(_ range: NSRange, caret: Int, original: String, word: String, check: WriteCheck) -> ReplaceResult {
