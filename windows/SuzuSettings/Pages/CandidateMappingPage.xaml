@@ -1,0 +1,70 @@
+<Page
+    x:Class="SuzuSettings.Pages.CandidateMappingPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ui="using:SuzuSettings.Views"
+    xmlns:vm="using:SuzuSettings.ViewModels">
+    <!-- 候选映射（emoji_custom.txt），照 Mac 的候选映射页：两列输入框、每行删除，底部添加、重新读取、保存。 -->
+    <StackPanel Spacing="4">
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <StackPanel Spacing="8">
+                <TextBlock Text="还没有自定义映射，点“添加一行”开始。"
+                           Style="{StaticResource CardDescriptionStyle}"
+                           Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsEmpty), Mode=OneWay}" />
+
+                <Grid ColumnSpacing="12"
+                      Visibility="{x:Bind ui:UiConverters.ToCollapsedWhen(ViewModel.IsEmpty), Mode=OneWay}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="200" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="32" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="拼音或词" Style="{StaticResource CardDescriptionStyle}" />
+                    <TextBlock Grid.Column="1" Text="候选（多个用空格隔开）" Style="{StaticResource CardDescriptionStyle}" />
+                </Grid>
+
+                <ItemsRepeater ItemsSource="{x:Bind ViewModel.Rows, Mode=OneWay}">
+                    <ItemsRepeater.Layout>
+                        <StackLayout Orientation="Vertical" Spacing="6" />
+                    </ItemsRepeater.Layout>
+                    <ItemsRepeater.ItemTemplate>
+                        <DataTemplate x:DataType="vm:CandidateMappingRowViewModel">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="200" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="32" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Text="{x:Bind Key, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         PlaceholderText="如 haha 或 点赞"
+                                         AutomationProperties.Name="拼音或词" />
+                                <TextBox Grid.Column="1"
+                                         Text="{x:Bind Candidates, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         PlaceholderText="如 😄 🤣"
+                                         AutomationProperties.Name="候选" />
+                                <Button Grid.Column="2" Click="{x:Bind Remove}"
+                                        Background="Transparent" BorderThickness="0" Padding="6"
+                                        ToolTipService.ToolTip="删除此行"
+                                        AutomationProperties.Name="删除此行">
+                                    <FontIcon Glyph="&#xE74D;" FontSize="14"
+                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </Button>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsRepeater.ItemTemplate>
+                </ItemsRepeater>
+            </StackPanel>
+        </Border>
+
+        <TextBlock Text="键全为字母时按拼音匹配，候选插在首选之后；否则按候选词匹配，插在该词之后。保存后几秒内生效，无需重新部署。"
+                   Style="{StaticResource CardDescriptionStyle}" TextWrapping="Wrap" Margin="2,4,2,8" />
+
+        <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Content="添加一行" Click="OnAddClick" />
+            <Button Content="重新读取" Click="OnReloadClick" />
+            <Button Content="保存" Click="OnSaveClick"
+                    Style="{StaticResource AccentButtonStyle}"
+                    IsEnabled="{x:Bind ViewModel.IsDirty, Mode=OneWay}" />
+        </StackPanel>
+    </StackPanel>
+</Page>

@@ -61,6 +61,11 @@
                         <FontIcon Glyph="&#xE92E;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem x:Name="NavMapping" Content="候选映射" Tag="mapping">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE8AB;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
 
                 <NavigationViewItem x:Name="NavDicts" Content="词库" Tag="dicts">
                     <NavigationViewItem.Icon>

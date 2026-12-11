@@ -136,6 +136,11 @@ public partial class App : Application
                     ReferenceGroups = Models.ShortcutReference.Groups,
                 }),
             new NavSection(
+                "mapping",
+                "候选映射",
+                "为常用拼音或词语添加自定义候选，比如表情。",
+                new CandidateMappingViewModel(shell, shell, shell)),
+            new NavSection(
                 "dicts",
                 "词库",
                 "管理内置词库与自定义词库。",

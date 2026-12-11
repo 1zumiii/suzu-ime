@@ -41,7 +41,7 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
     private string _currentTag = "appearance";
 
     /// <summary>这些页面的内容自动同步，不需要“刷新”；服务离线时仍然显示，好让用户连上后重试。</summary>
-    private static readonly HashSet<string> NoRefreshTags = new(StringComparer.Ordinal) { "features", "shortcuts", "migration" };
+    private static readonly HashSet<string> NoRefreshTags = new(StringComparer.Ordinal) { "features", "shortcuts", "mapping", "migration" };
 
     public bool ShowRefresh => _offlineMessage != null || !NoRefreshTags.Contains(CurrentTag);
 

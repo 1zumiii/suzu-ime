@@ -29,6 +29,7 @@
     <Compile Include="..\SuzuSettings\Services\DictService.cs" Link="Linked\Services\DictService.cs" />
     <Compile Include="..\SuzuSettings\Services\PleromaService.cs" Link="Linked\Services\PleromaService.cs" />
     <Compile Include="..\SuzuSettings\Services\GrammarSwitch.cs" Link="Linked\Services\GrammarSwitch.cs" />
+    <Compile Include="..\SuzuSettings\Services\CandidateMappingStore.cs" Link="Linked\Services\CandidateMappingStore.cs" />
     <Compile Include="..\SuzuSettings\Services\InputMethodList.cs" Link="Linked\Services\InputMethodList.cs" />
     <Compile Include="..\SuzuSettings\Services\SetupGuideState.cs" Link="Linked\Services\SetupGuideState.cs" />
   </ItemGroup>
