@@ -22,4 +22,39 @@ class SuzuAppContextTest : BehaviorSpec({
             SuzuAppContext.cursorJumped(0, 0, 30) shouldBe false
         }
     }
+    Given("自己发出的退格落地") {
+        Then("空选区向前一个字") {
+            SuzuAppContext.ownDeleteLanded(5, 5, 4, 4, 30) shouldBe true
+        }
+        Then("代理对占两个单元") {
+            SuzuAppContext.ownDeleteLanded(6, 6, 4, 4, 30) shouldBe true
+        }
+        Then("删的是选区，不算尾部删除") {
+            SuzuAppContext.ownDeleteLanded(3, 6, 3, 3, 30) shouldBe false
+        }
+        Then("一次删掉多码位的表情，对不上") {
+            SuzuAppContext.ownDeleteLanded(8, 8, 4, 4, 30) shouldBe false
+        }
+        Then("光标没动或向后移，对不上") {
+            SuzuAppContext.ownDeleteLanded(5, 5, 5, 5, 30) shouldBe false
+            SuzuAppContext.ownDeleteLanded(5, 5, 6, 6, 30) shouldBe false
+        }
+        Then("隔太久的光标变化不算这次退格") {
+            SuzuAppContext.ownDeleteLanded(5, 5, 4, 4, 2000) shouldBe false
+        }
+    }
+    Given("宿主里出现选区") {
+        Then("用户选字作废") {
+            SuzuAppContext.selectionOpened(5, 5, 2, 5, 2000) shouldBe true
+        }
+        Then("输入法自己的编辑带来的不作废") {
+            SuzuAppContext.selectionOpened(5, 5, 2, 5, 30) shouldBe false
+        }
+        Then("空选区不算") {
+            SuzuAppContext.selectionOpened(5, 5, 4, 4, 2000) shouldBe false
+        }
+        Then("重复报告同一选区不算") {
+            SuzuAppContext.selectionOpened(2, 5, 2, 5, 2000) shouldBe false
+        }
+    }
 })

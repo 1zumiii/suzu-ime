@@ -54,4 +54,18 @@ object SuzuAppContext {
      */
     fun cursorJumped(oldSelStart: Int, newSelStart: Int, msSinceOwnEdit: Long): Boolean =
         oldSelStart != newSelStart && (newSelStart == 0 || msSinceOwnEdit > 500)
+
+    /**
+     * 输入法发出的退格是否就是这次光标变化：删之前宿主报告的是空选区，删之后仍是空选区，光标向前移了一个码位（1 或 2 个 UTF-16 单元）。
+     * 只看光标减一不够：删掉的是选区、宿主同时改了字、一次删掉多码位的表情，都会让光标往前移。对不上时按光标跳动处理，上文作废。
+     */
+    fun ownDeleteLanded(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int, msSinceDelete: Long): Boolean =
+        msSinceDelete <= 500 && oldSelStart == oldSelEnd && newSelStart == newSelEnd && oldSelStart - newSelStart in 1..2
+
+    /**
+     * 宿主里出现了非空选区（长按选字、全选等），而且不是输入法自己的编辑带来的。
+     * 选区里的字随后会被替换或删掉，上文无法按会话历史推算。
+     */
+    fun selectionOpened(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int, msSinceOwnEdit: Long): Boolean =
+        newSelStart != newSelEnd && (oldSelStart != newSelStart || oldSelEnd != newSelEnd) && msSinceOwnEdit > 500
 }

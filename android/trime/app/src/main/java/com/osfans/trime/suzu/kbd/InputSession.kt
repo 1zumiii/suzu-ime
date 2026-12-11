@@ -78,6 +78,14 @@ class InputSession(
     private var previewText: String = ""
     private var selectionIndex: Int = 0
     private var lastOwnEditAt: Long = 0L
+
+    // 宿主最近一次报告的选区，startInput 时取输入框给的初值
+    private var selStart: Int = 0
+    private var selEnd: Int = 0
+
+    // 已发给宿主、还没等到光标更新的退格个数（按住退格时会连发），以及最近一次的时间
+    private var pendingDeletes: Int = 0
+    private var lastDeleteAt: Long = 0L
     private var contextText: String = ""
     private var lastNotifiedAscii: Boolean = false
     private var lastNotifiedComposing: Boolean = false
@@ -126,6 +134,9 @@ class InputSession(
         generation += 1
         if (!restarting) previewText = ""
         current = editor
+        selStart = editor.selStart
+        selEnd = editor.selEnd
+        pendingDeletes = 0
         enqueueOption("ai_no_log", editor.isRestricted)
         enqueueOption("ai_ctx_reset", true)
         if (restarting) {
@@ -173,8 +184,21 @@ class InputSession(
         composingEnd: Int,
     ) {
         selectionIndex += 1
-        val jumped = SuzuAppContext.cursorJumped(oldStart, newStart, clock.uptimeMillis() - lastOwnEditAt)
-        if (jumped) {
+        val now = clock.uptimeMillis()
+        val jumped = SuzuAppContext.cursorJumped(oldStart, newStart, now - lastOwnEditAt)
+        // 自己发出的退格落地：核心按键时已按会话历史截断（或判为无法推算），这里不再作废
+        val ownDelete = pendingDeletes > 0 &&
+            SuzuAppContext.ownDeleteLanded(oldStart, oldEnd, newStart, newEnd, now - lastDeleteAt)
+        if (ownDelete) {
+            pendingDeletes -= 1
+        } else if (now - lastDeleteAt > 500) {
+            pendingDeletes = 0
+        }
+        selStart = newStart
+        selEnd = newEnd
+        val contextStale = !ownDelete &&
+            (jumped || SuzuAppContext.selectionOpened(oldStart, oldEnd, newStart, newEnd, now - lastOwnEditAt))
+        if (contextStale) {
             enqueueOption("ai_ctx_reset", true)
         }
         val hasComposition = composingStart != composingEnd
@@ -701,7 +725,10 @@ class InputSession(
     private fun handleUnhandledNav(nav: Nav) {
         when (nav) {
             Nav.Return -> handleReturnKey()
-            Nav.Backspace -> editor.sendKey(KeyEvent.KEYCODE_DEL)
+            Nav.Backspace -> {
+                noteHostDelete()
+                editor.sendKey(KeyEvent.KEYCODE_DEL)
+            }
             Nav.Left -> editor.sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
             Nav.Right -> editor.sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
             Nav.Up -> editor.sendKey(KeyEvent.KEYCODE_DPAD_UP)
@@ -713,6 +740,19 @@ class InputSession(
             Nav.PageUp -> editor.sendKey(KeyEvent.KEYCODE_PAGE_UP)
             Nav.PageDown -> editor.sendKey(KeyEvent.KEYCODE_PAGE_DOWN)
             Nav.Space -> if (current != null) commitTextToHost(" ")
+        }
+    }
+
+    /**
+     * 退格交给宿主之前：已知光标是空选区时，等光标更新核对它是不是删了光标前一个字；
+     * 有选区时删的是选区，核心按会话历史的推算不成立，直接作废上文。
+     */
+    private fun noteHostDelete() {
+        if (selStart == selEnd) {
+            pendingDeletes += 1
+            lastDeleteAt = clock.uptimeMillis()
+        } else {
+            enqueueOption("ai_ctx_reset", true)
         }
     }
 
