@@ -9,6 +9,7 @@ import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import com.osfans.trime.ime.keyboard.KeyCommand
 import com.osfans.trime.ime.keyboard.Nav
+import com.osfans.trime.suzu.HostDeleteTracker
 import com.osfans.trime.suzu.SuzuAppContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -79,13 +80,12 @@ class InputSession(
     private var selectionIndex: Int = 0
     private var lastOwnEditAt: Long = 0L
 
-    // 宿主最近一次报告的选区，startInput 时取输入框给的初值
+    // 宿主最近一次报告的选区，startInput 时取输入框给的初值（可能为 -1，表示不知道）
     private var selStart: Int = 0
     private var selEnd: Int = 0
 
-    // 已发给宿主、还没等到光标更新的退格个数（按住退格时会连发），以及最近一次的时间
-    private var pendingDeletes: Int = 0
-    private var lastDeleteAt: Long = 0L
+    // 已发给宿主、还没等到光标更新核对的退格（按住退格时会连发）
+    private val hostDeletes = HostDeleteTracker()
     private var contextText: String = ""
     private var lastNotifiedAscii: Boolean = false
     private var lastNotifiedComposing: Boolean = false
@@ -136,7 +136,7 @@ class InputSession(
         current = editor
         selStart = editor.selStart
         selEnd = editor.selEnd
-        pendingDeletes = 0
+        hostDeletes.clear()
         enqueueOption("ai_no_log", editor.isRestricted)
         enqueueOption("ai_ctx_reset", true)
         if (restarting) {
@@ -186,18 +186,16 @@ class InputSession(
         selectionIndex += 1
         val now = clock.uptimeMillis()
         val jumped = SuzuAppContext.cursorJumped(oldStart, newStart, now - lastOwnEditAt)
-        // 自己发出的退格落地：核心按键时已按会话历史截断（或判为无法推算），这里不再作废
-        val ownDelete = pendingDeletes > 0 &&
-            SuzuAppContext.ownDeleteLanded(oldStart, oldEnd, newStart, newEnd, now - lastDeleteAt)
-        if (ownDelete) {
-            pendingDeletes -= 1
-        } else if (now - lastDeleteAt > 500) {
-            pendingDeletes = 0
+        // 自己发出的退格正好落在预计落点：核心按键时已按会话历史截断，这里不再作废。
+        // 有待核对的退格而光标落在别处（含输入法自己编辑的时间窗内），说明截断不对应宿主，立即作废
+        val contextStale = when (hostDeletes.onSelection(generation, oldStart, oldEnd, newStart, newEnd, now)) {
+            HostDeleteTracker.Result.LANDED -> false
+            HostDeleteTracker.Result.MISMATCH -> true
+            HostDeleteTracker.Result.NONE ->
+                jumped || SuzuAppContext.selectionOpened(oldStart, oldEnd, newStart, newEnd, now - lastOwnEditAt)
         }
         selStart = newStart
         selEnd = newEnd
-        val contextStale = !ownDelete &&
-            (jumped || SuzuAppContext.selectionOpened(oldStart, oldEnd, newStart, newEnd, now - lastOwnEditAt))
         if (contextStale) {
             enqueueOption("ai_ctx_reset", true)
         }
@@ -744,14 +742,11 @@ class InputSession(
     }
 
     /**
-     * 退格交给宿主之前：已知光标是空选区时，等光标更新核对它是不是删了光标前一个字；
-     * 有选区时删的是选区，核心按会话历史的推算不成立，直接作废上文。
+     * 退格交给宿主之前：已知光标是空选区时，记下预计落点，等光标更新核对它是不是删了光标前一个字；
+     * 选区非空或不知道（初值 -1）、光标前文字不知道时，核心按会话历史的推算不成立，直接作废上文。
      */
     private fun noteHostDelete() {
-        if (selStart == selEnd) {
-            pendingDeletes += 1
-            lastDeleteAt = clock.uptimeMillis()
-        } else {
+        if (!hostDeletes.noteDelete(generation, selStart, selEnd, contextText, clock.uptimeMillis())) {
             enqueueOption("ai_ctx_reset", true)
         }
     }
