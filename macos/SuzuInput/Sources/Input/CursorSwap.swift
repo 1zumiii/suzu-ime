@@ -201,10 +201,12 @@ final class AXCaretSource: CaretSource {
 final class CaretObserver {
     private let tracker: CaretTracker
 
-    init?(pid: pid_t, moved: @escaping @MainActor @Sendable (Int) -> Void) {
+    init?(pid: pid_t, moved: @escaping @MainActor @Sendable (Int) -> Void,
+          focusChanged: @escaping @MainActor @Sendable () -> Void) {
         guard AXIsProcessTrusted() else { return nil }
         tracker = CaretTracker(source: AXCaretSource(pid: pid), executor: AXWorker.shared,
-                               moved: { caret in Task { @MainActor in moved(caret) } })
+                               moved: { caret in Task { @MainActor in moved(caret) } },
+                               focusChanged: { Task { @MainActor in focusChanged() } })
         tracker.start()
     }
 
@@ -246,8 +248,9 @@ final class CaretObserver {
 }
 
 /// 光标换词：不在打字时，用户把光标移到已输入的文字上，候选窗列出可替换的同音词，
-/// 按数字键或点击替换对应的一段。查词和打分在核心里（suzu_core_cursor_swap），这里只读写宿主文字：
-/// 有辅助功能输入框时经 CaretObserver 在后台读写，没有时才问 IMK。替换前核对光标没动、原文还在原处，否则什么也不改。
+/// 按数字键或点击替换对应的一段。查词和打分在核心里（suzu_core_cursor_swap），这里只读写宿主文字。
+/// 读写只走辅助功能（CaretObserver，在后台线程上）：没有权限、监听还没建好或宿主不支持时不做换词，
+/// 主线程从不为换词同步读宿主。替换前核对光标没动、原文还在原处，否则什么也不改。
 @MainActor
 final class CursorSwapper {
     struct Offer {
@@ -255,8 +258,8 @@ final class CursorSwapper {
         let options: [CoreHandle.SwapOption]
         let ranges: [NSRange]                // 各候选在宿主文档里的替换范围
         let originals: [String]              // 各候选替换掉的原文
-        let epoch: UInt64?                   // 非空：文字是经辅助功能读的，替换也走辅助功能（焦点代次）
-        let anchor: NSRect?                  // 经辅助功能读到的候选窗锚点
+        let epoch: UInt64                    // 读取时的焦点代次，替换时核对
+        let anchor: NSRect?                  // 候选窗锚点（Cocoa 坐标）
     }
 
     private static let readBefore = 40
@@ -264,58 +267,53 @@ final class CursorSwapper {
     private static let delayMs = 60
     /// 从发起换词到读完光标附近文字的期限（含等待宿主更新选区的 delayMs）
     private static let readBudgetMs = 400
-    /// 查完词之后核对光标、取锚点的期限
+    /// 查完词之后核对光标、取锚点的期限（不超过整次期限的剩余时间）
     private static let placeBudgetMs = 200
+    /// 整次换词（读取、查词、定位）共用的绝对期限，从发起时算。到期还没列出候选就作废，
+    /// 并通知核心撤掉排队中的打分；核心里已经在算的一批算完才释放（核心另有自己的整次期限）
+    private static let totalBudgetMs = 900
 
     private(set) var offer: Offer?
     private(set) var pendingCaret: Int?
     private var token = 0
+    /// 核心里有这次换词的查词在跑：作废时才通知核心，平时按键不碰推理引擎
+    private var querying = false
 
-    /// 作废进行中的查询和已列出的候选
+    /// 作废进行中的查询和已列出的候选（候选窗由调用方收起）
     func cancel() {
         token += 1
         pendingCaret = nil
         if offer != nil { offer = nil }
-        if MacInputFeatures.cursorSwapAvailable { SuzuApp.core?.cancelCursorSwap() }
+        if querying {
+            querying = false
+            SuzuApp.core?.cancelCursorSwap()
+        }
     }
 
     /// 稍等宿主更新选区，再读光标附近的文字去查；查到可列的候选时回调 show。
-    /// 辅助功能读写都在后台，读不到、宿主太慢或结果过期时跳过这次换词，不影响输入。
-    /// 读取与定位各有期限（readBudgetMs、placeBudgetMs），选词后的替换另有期限（CaretTracker.replaceWindowMs）；
-    /// 核心查词的耗时不计在内
-    func schedule(client: IMKTextInput, observer: CaretObserver?, show: @escaping @MainActor (Offer) -> Void) {
+    /// 辅助功能读写都在后台，读不到、宿主太慢或结果过期时跳过这次换词，不影响输入
+    func schedule(observer: CaretObserver?, show: @escaping @MainActor (Offer) -> Void) {
         cancel()
-        guard SuzuApp.cursorSwapEnabled, let core = SuzuApp.core else {
+        guard SuzuApp.cursorSwapEnabled, let core = SuzuApp.core, let observer else {
             return
         }
         let current = token
-        nonisolated(unsafe) let host = client
+        let deadline = Self.nowMs() + UInt64(Self.totalBudgetMs)
         // 发起时就记下按键代次：之后再有按键，排队中的读取与定位都直接作废
-        let ticket = observer?.ticket(ms: Self.readBudgetMs)
+        let ticket = observer.ticket(ms: Self.readBudgetMs)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(Self.totalBudgetMs))
+            guard let self, self.token == current, self.offer == nil else { return }
+            self.cancel()
+        }
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(Self.delayMs))
             guard let self, self.token == current else {
                 return
             }
-            let result: CaretTracker.ContextResult
-            if let observer, let ticket {
-                result = await observer.context(ticket: ticket, before: Self.readBefore, after: Self.readAfter)
-            } else {
-                // 没有辅助功能权限时才改用 IMK；有权限却没有监听（例如功能是激活之后才打开的）时跳过，
-                // 不在主线程上同步读宿主
-                result = AXIsProcessTrusted() ? .skipped : .noField
-            }
-            let read: Read
-            switch result {
-            case .context(let c):
-                read = Read(caret: c.caret, before: c.before, after: c.after, epoch: c.epoch)
-            case .noField:
-                guard let r = Self.read(host: host) else { return }
-                read = r
-            case .skipped:
-                return
-            }
-            guard self.token == current else { return }
+            guard case .context(let read) = await observer.context(ticket: ticket, before: Self.readBefore,
+                                                                   after: Self.readAfter),
+                  self.token == current else { return }
             self.pendingCaret = read.caret
             var before = read.before, after = read.after
             // 读取范围可能切开代理对：去掉开头、结尾不完整的字
@@ -330,21 +328,20 @@ final class CursorSwapper {
                 return
             }
             let epoch = read.epoch
+            self.querying = true
             DispatchQueue.global(qos: .userInitiated).async {
                 let options = core.cursorSwap(text: text, cursor: cursor)
                 Task { @MainActor [weak self] in
-                    guard let self, self.token == current, let options, !options.isEmpty else { return }
-                    // 核对光标没动；经辅助功能读的顺便取候选窗锚点
-                    var anchor: NSRect?
-                    if let epoch {
-                        guard let observer, let ticket,
-                              case .placed(let rect) = await observer.place(
-                                  ticket: observer.extend(ticket, ms: Self.placeBudgetMs), epoch: epoch, caret: caret),
-                              self.token == current else { return }
-                        anchor = rect.map { CaretObserver.cocoaRect($0) }
-                    } else {
-                        guard Self.read(host: host)?.caret == caret else { return }
-                    }
+                    guard let self, self.token == current else { return }
+                    self.querying = false
+                    guard let options, !options.isEmpty else { return }
+                    // 核对光标没动，顺便取候选窗锚点；只用整次期限的剩余时间
+                    let now = Self.nowMs()
+                    guard now < deadline,
+                          case .placed(let rect) = await observer.place(
+                              ticket: observer.extend(ticket, ms: min(Self.placeBudgetMs, Int(deadline - now))),
+                              epoch: epoch, caret: caret),
+                          self.token == current else { return }
                     self.pendingCaret = nil
                     func utf16(_ n: Int) -> Int { scalars.prefix(n).reduce(0) { $0 + $1.utf16.count } }
                     var ranges: [NSRange] = []
@@ -356,7 +353,7 @@ final class CursorSwapper {
                         originals.append(String(String.UnicodeScalarView(scalars[o.start..<o.end])))
                     }
                     let offer = Offer(caret: caret, options: options, ranges: ranges, originals: originals,
-                                      epoch: epoch, anchor: anchor)
+                                      epoch: epoch, anchor: rect.map { CaretObserver.cocoaRect($0) })
                     self.offer = offer
                     show(offer)
                 }
@@ -364,44 +361,7 @@ final class CursorSwapper {
         }
     }
 
-    private struct Read: Sendable {
-        let caret: Int
-        let before: String
-        let after: String
-        let epoch: UInt64?
-    }
-
-    /// 经 IMK 读光标前后的文字（宿主没有可用的辅助功能输入框时）
-    private static func read(host: IMKTextInput) -> Read? {
-        let selection = host.selectedRange()
-        guard selection.location != NSNotFound, selection.length == 0 else {
-            return nil
-        }
-        let caret = selection.location
-        let start = max(0, caret - readBefore)
-        guard let before = host.attributedSubstring(from: NSRange(location: start, length: caret - start))?.string else {
-            return nil
-        }
-        // 光标后的文字不按 length() 截：有的宿主（如 Electron 应用）报的总长不对。按需要的长度读，读不到逐步缩短
-        var after = ""
-        for n in [readAfter, 8, 4, 2, 1] {
-            if let s = host.attributedSubstring(from: NSRange(location: caret, length: n))?.string, !s.isEmpty {
-                after = s
-                break
-            }
-        }
-        return Read(caret: caret, before: before, after: after, epoch: nil)
-    }
-
-    /// 候选窗的锚点：光标后一个字（行尾时取前一个字）的矩形，候选窗放在这一行下面
-    static func anchor(_ offer: Offer, client: IMKTextInput) -> NSRect? {
-        if offer.epoch != nil { return offer.anchor }
-        for r in [NSRange(location: offer.caret, length: 1), NSRange(location: max(0, offer.caret - 1), length: 1)] {
-            let rect = client.firstRect(forCharacterRange: r, actualRange: nil)
-            if rect.height > 0 { return rect }
-        }
-        return nil
-    }
+    private static func nowMs() -> UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
 
     /// 候选窗内容：替换范围不全相同时在注释里标出各自替换的原文
     func page(_ offer: Offer) -> CandidatePage {
@@ -414,24 +374,14 @@ final class CursorSwapper {
     }
 
     /// 替换第 i 个候选。返回 true 只表示这次选择已处理，不表示宿主已经改动：
-    /// 经辅助功能的替换交给后台，在截止时间内核对按键代次、焦点、光标和原文后才写入，结果计入 CaretTracker 的计数；
-    /// 经 IMK 的光标动过或原文已不在原处时不替换，返回 false
+    /// 替换交给后台，在截止时间内核对按键代次、焦点、光标和原文后才写入，结果计入 CaretTracker 的计数
     @discardableResult
-    func choose(_ i: Int, client: IMKTextInput, observer: CaretObserver?) -> Bool {
+    func choose(_ i: Int, observer: CaretObserver?) -> Bool {
         guard let offer, i >= 0, i < offer.options.count else { return false }
         cancel()
-        let range = offer.ranges[i]
-        let word = offer.options[i].text
-        if let epoch = offer.epoch {
-            guard let observer else { return false }
-            observer.replace(epoch: epoch, caret: offer.caret, range: range, original: offer.originals[i], with: word)
-            return true
-        }
-        guard client.selectedRange().location == offer.caret,
-              client.attributedSubstring(from: range)?.string == offer.originals[i] else {
-            return false
-        }
-        client.insertText(word, replacementRange: range)
+        guard let observer else { return false }
+        observer.replace(epoch: offer.epoch, caret: offer.caret, range: offer.ranges[i], original: offer.originals[i],
+                         with: offer.options[i].text)
         return true
     }
 

@@ -344,9 +344,11 @@ struct FrontendChecks {
         source.betweenSteps { tracker.noteInput() }
         tracker.replace(epoch: fresh, caret: 6, range: swapRange, original: swapOriginal, with: "工员", done: noteWrite)
         drain()
+        // 有了新输入，状态已不能确认属于这次替换：不再改动宿主（不写入，也不放回光标）
         try check(written.withLock { $0 } == ["skipped"] && source.string == unchanged
-                  && source.currentSelection == NSRange(location: 6, length: 0),
-                  "A key press between the two steps restores the caret instead of leaving the word selected")
+                  && source.currentSelection == swapRange,
+                  "A key press between the two steps leaves the host alone")
+        source.set(unchanged, caret: 6)
         source.betweenSteps { source.setSelection(NSRange(location: 1, length: 0)) }
         tracker.replace(epoch: fresh, caret: 6, range: swapRange, original: swapOriginal, with: "工员", done: noteWrite)
         drain()
@@ -373,8 +375,59 @@ struct FrontendChecks {
                   && source.currentSelection == NSRange(location: 6, length: 0), "A checked write still goes through")
         stats = tracker.stats
         try check(stats.writes - writesBefore.writes == 8 && stats.replaced - writesBefore.replaced == 1
-                  && stats.abandoned - writesBefore.abandoned == 6 && stats.restored - writesBefore.restored == 2,
+                  && stats.abandoned - writesBefore.abandoned == 6 && stats.restored - writesBefore.restored == 1,
                   "Count writes, abandoned writes and restores")
+
+        // 第一步超时但宿主其实已选中（辅助功能超时不等于没执行）：选区、原文、代次都属于这次替换才放回光标
+        source.set(unchanged, caret: 6)
+        source.faultSelect(applied: true, thenFailReads: false)
+        tracker.replace(epoch: fresh, caret: 6, range: swapRange, original: swapOriginal, with: "工员", done: noteWrite)
+        drain()
+        try check(written.withLock { $0 }.last == "failed" && source.string == unchanged
+                  && source.currentSelection == NSRange(location: 6, length: 0),
+                  "A timed-out select that took effect is undone while the state is still ours")
+        // 第一步超时，之后宿主读不到：状态不明，不再改动宿主
+        source.set(unchanged, caret: 6)
+        var selectsBeforeFault = source.selects
+        source.faultSelect(applied: true, thenFailReads: true)
+        tracker.replace(epoch: fresh, caret: 6, range: swapRange, original: swapOriginal, with: "工员", done: noteWrite)
+        drain()
+        source.setFailing(false)
+        try check(written.withLock { $0 }.last == "failed" && source.string == unchanged
+                  && source.currentSelection == swapRange && source.selects - selectsBeforeFault == 1,
+                  "An unreadable host after a timed-out select is left alone")
+        // 第二步超时但宿主已写入：原文已不在，不放回光标
+        source.set(unchanged, caret: 6)
+        selectsBeforeFault = source.selects
+        source.faultInsert(applied: true)
+        tracker.replace(epoch: fresh, caret: 6, range: swapRange, original: swapOriginal, with: "工员", done: noteWrite)
+        drain()
+        try check(written.withLock { $0 }.last == "failed" && source.replaced.last == "工员"
+                  && source.selects - selectsBeforeFault == 1,
+                  "A timed-out insert that took effect is not followed by a caret restore")
+        // 选区被用户移到别处后第二步才失败：不碰用户的新位置
+        source.set(unchanged, caret: 6)
+        source.betweenSteps { source.setSelection(NSRange(location: 2, length: 0)) }
+        tracker.replace(epoch: fresh, caret: 6, range: swapRange, original: swapOriginal, with: "工员", done: noteWrite)
+        drain()
+        try check(source.currentSelection == NSRange(location: 2, length: 0) && source.string == unchanged,
+                  "A caret the user moved is never overwritten")
+        source.set(unchanged, caret: 6)
+
+        // 同一 App 内焦点变化：通知调用方（收起换词面板），第一次订阅不算
+        let focusCount = OSAllocatedUnfairLock(initialState: 0)
+        let focusSource = FakeCaretSource()
+        focusSource.set(text, caret: 3)
+        let focusTracker = CaretTracker(source: focusSource, executor: QueueExecutor(queue: queue), inputWindowMs: 40,
+                                        now: { clock.withLock { $0 } }, moved: { _ in },
+                                        focusChanged: { focusCount.withLock { $0 += 1 } })
+        focusTracker.start()
+        settle()
+        try check(focusCount.withLock { $0 } == 0, "The first focus subscription is not a focus change")
+        emit(focusSource, [.focusChanged])
+        try check(focusCount.withLock { $0 } == 1, "A focus change inside the app is reported")
+        focusTracker.stop()
+        drain()
 
         // 会话结束：已在等宿主的调用返回后结果丢弃
         source.hold()
@@ -870,6 +923,10 @@ final class FakeCaretSource: CaretSource, @unchecked Sendable {
         var failing = false
         var failInsert = false
         var failBounds = false
+        /// 下一次设置选区：applied 时宿主照样选中，但回答超时；thenFailReads 时之后的读取全部失败
+        var selectFault: (applied: Bool, thenFailReads: Bool)?
+        /// 下一次写入：宿主照样写入，但回答超时
+        var insertFaultApplied = false
         var holdNext = false
         var replaced: [String] = []
         var selects = 0
@@ -913,6 +970,12 @@ final class FakeCaretSource: CaretSource, @unchecked Sendable {
     }
 
     func betweenSteps(_ work: @escaping @Sendable () -> Void) { doc.withLock { $0.betweenSteps = work } }
+
+    func faultSelect(applied: Bool, thenFailReads: Bool) {
+        doc.withLock { $0.selectFault = (applied, thenFailReads) }
+    }
+
+    func faultInsert(applied: Bool) { doc.withLock { $0.insertFaultApplied = applied } }
 
     func answer(start: [Answer] = [], refocus: [Answer] = []) {
         doc.withLock {
@@ -998,6 +1061,17 @@ final class FakeCaretSource: CaretSource, @unchecked Sendable {
         let d = current()
         if d.failing { return .failed }
         guard range.location >= 0, range.length >= 0, range.location + range.length <= d.text.count else { return .none }
+        let faulted = doc.withLock { doc -> Bool in
+            guard let fault = doc.selectFault else { return false }
+            doc.selectFault = nil
+            if fault.applied {
+                doc.selection = range
+                doc.selects += 1
+            }
+            if fault.thenFailReads { doc.failing = true }
+            return true
+        }
+        if faulted { return .failed }
         let hook = doc.withLock { doc -> (@Sendable () -> Void)? in
             doc.selection = range
             doc.selects += 1
@@ -1014,12 +1088,15 @@ final class FakeCaretSource: CaretSource, @unchecked Sendable {
         if d.failing || d.failInsert { return .failed }
         guard let sel = d.selection else { return .none }
         let units = Array(text.utf16)
-        doc.withLock {
-            $0.text.replaceSubrange(sel.location..<sel.location + sel.length, with: units)
-            $0.selection = NSRange(location: sel.location + units.count, length: 0)
-            $0.replaced.append(text)
+        let faulted = doc.withLock { doc -> Bool in
+            doc.text.replaceSubrange(sel.location..<sel.location + sel.length, with: units)
+            doc.selection = NSRange(location: sel.location + units.count, length: 0)
+            doc.replaced.append(text)
+            let f = doc.insertFaultApplied
+            doc.insertFaultApplied = false
+            return f
         }
-        return .value(())
+        return faulted ? .failed : .value(())
     }
 
     func stop() {}

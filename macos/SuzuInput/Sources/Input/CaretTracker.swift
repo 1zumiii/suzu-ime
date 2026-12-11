@@ -112,8 +112,9 @@ struct CaretStats: Sendable, Equatable {
 /// - 焦点变化让 epoch 加一；带着旧 epoch 的核对与替换一律作废。stop 之后返回的结果全部丢弃。
 /// - 焦点分四种状态：订阅中、超时、确认不支持、可用。只有确认不支持时调用方才改用 IMK，
 ///   订阅中和超时都跳过换词，避免在慢宿主上回到主线程同步读取。
-/// - 替换分两步（先选中再写入）。写入前和两步之间都重新核对会话、焦点、按键代次与截止时间，
-///   中途作废时把光标放回原处，不留下选中的原文。
+/// - 替换分两步（先选中再写入）。写入前和两步之间都重新核对会话、焦点、按键代次与截止时间。
+///   中途作废或出错时，只有确认会话、焦点、按键代次、选区与原文仍属于这次替换才把光标放回原处；
+///   读不到或状态不明时不再改动宿主（辅助功能超时不等于宿主没有执行）。
 final class CaretTracker: @unchecked Sendable {
     struct Context: Sendable {
         let epoch: UInt64
@@ -204,6 +205,7 @@ final class CaretTracker: @unchecked Sendable {
     private let inputWindow: UInt64
     private let now: @Sendable () -> UInt64
     private let moved: @Sendable (Int) -> Void
+    private let focusChanged: @Sendable () -> Void
     private let shared = OSAllocatedUnfairLock(initialState: Shared())
 
     // 以下只在执行器上读写
@@ -228,12 +230,13 @@ final class CaretTracker: @unchecked Sendable {
 
     init(source: CaretSource, executor: CaretExecutor, inputWindowMs: Int = 350,
          now: @escaping @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds / 1_000_000 },
-         moved: @escaping @Sendable (Int) -> Void) {
+         moved: @escaping @Sendable (Int) -> Void, focusChanged: @escaping @Sendable () -> Void = {}) {
         self.source = source
         self.executor = executor
         inputWindow = UInt64(max(0, inputWindowMs))
         self.now = now
         self.moved = moved
+        self.focusChanged = focusChanged
     }
 
     // MARK: - 调用方（任意线程，不等宿主）
@@ -465,6 +468,8 @@ final class CaretTracker: @unchecked Sendable {
         epoch &+= 1
         let e = epoch
         shared.withLock { $0.epoch = e }
+        // 第一次订阅不算焦点变化；之后每次都让调用方收起旧焦点上的换词
+        if e > 1 { focusChanged() }
         baseline = nil
         focus = .pending
         failureRun = 0
@@ -639,22 +644,37 @@ final class CaretTracker: @unchecked Sendable {
             // 宿主拒绝设置选区，文字和光标都没动
             return .skipped
         case .failed:
-            // 超时的设置可能稍后才生效，放回光标，避免留下选中的原文
-            restore(caret)
+            // 超时的设置可能已经或稍后才生效：确认选区仍是这次选中的才放回光标
+            restoreIfOwned(range, caret: caret, original: original, check: check)
             return .failed
         }
-        // 两步之间：用户可能刚按了键、点了别处或换了焦点。选区还是这次选中的才放回光标，
-        // 选区已经被用户改到别处时不再动它
+        // 两步之间：用户可能刚按了键、点了别处或换了焦点。只在状态仍属于这次替换时放回光标
         let current = probe(.selection, source.selection()).value
         guard current == range, valid(check) else {
-            if current == nil || current == range { restore(caret) }
+            restoreIfOwned(range, caret: caret, original: original, check: check)
             return .skipped
         }
         guard case .value = probe(.insert, source.insert(word)) else {
-            restore(caret)
+            // 写入可能已经生效：原文仍被选中才放回光标
+            restoreIfOwned(range, caret: caret, original: original, check: check)
             return .failed
         }
         return .replaced
+    }
+
+    /// 宿主状态是否仍属于这次替换：会话没结束、焦点和代次没变、选词之后没有新输入
+    private func owns(_ check: WriteCheck) -> Bool {
+        guard !discardIfStopped(), !focusPending, focused, check.epoch == epoch else { return false }
+        return shared.withLock { $0.inputGeneration } == check.generation
+    }
+
+    /// 只有确认选区仍是这次选中的 range、原文还在、且 owns 成立时才放回光标；读不到或不符时不碰宿主
+    private func restoreIfOwned(_ range: NSRange, caret: Int, original: String, check: WriteCheck) {
+        guard owns(check), case .value(let selected) = probe(.selection, source.selection(), force: true),
+              selected == range, owns(check),
+              case .value(let text) = probe(.text, source.text(range), force: true), text == original,
+              owns(check) else { return }
+        restore(caret)
     }
 
     /// 把光标放回选词时的位置，取消第一步留下的选区

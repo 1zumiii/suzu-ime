@@ -82,7 +82,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         // 光标换词的候选正列着：数字键替换，Esc 收起，其他键收起后照常处理
         if let offer = swapper.offer, event.type == .keyDown {
             if let i = CursorSwapper.digitIndex(event), i < offer.options.count {
-                swapper.choose(i, client: client, observer: caretObserver)
+                swapper.choose(i, observer: caretObserver)
                 SuzuApp.panel.hide()
                 return true
             }
@@ -95,7 +95,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
             keys.markModifiersUsed()
             if swapper.offer != nil { dismissSwap() }
             let handled = handleClick(in: client)
-            if !handled, inline.marked == nil { scheduleSwap(client) }
+            if !handled, inline.marked == nil { scheduleSwap() }
             return handled
         }
         let rimeKeys = keys.translate(event)
@@ -125,7 +125,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
             updatePanel(for: client)
         }
         if event.type == .keyDown, !anyHandled { reader?.invalidate() }
-        if !anyHandled, CursorSwapper.movesCaret(event), snapshot?.composing != true { scheduleSwap(client) }
+        if !anyHandled, CursorSwapper.movesCaret(event), snapshot?.composing != true { scheduleSwap() }
         return anyHandled
     }
 
@@ -422,13 +422,36 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
                 active.updatePrivacy()
             }
         }
-        if SuzuApp.cursorSwapEnabled, !CursorSwapper.unsupported(appID) {
-            caretObserver = CaretObserver(pid: frontmost.processIdentifier) { [weak self] caret in
-                guard let self, SuzuApp.active === self, self.activation == current else { return }
-                self.caretMoved(to: caret)
-            }
-            caretObserver?.setPaused(snapshot?.composing == true)
+        syncCursorSwap()
+    }
+
+    /// 光标换词的开关、辅助功能权限与监听对齐：可用时按需建立监听，不可用时作废换词、收起换词面板并拆掉监听。
+    /// 组字期间只暂停（见 apply）。激活、设置变化、发起换词时调用
+    fileprivate func syncCursorSwap() {
+        guard SuzuApp.active === self else { return }
+        let usable = SuzuApp.cursorSwapEnabled && !secure && !CursorSwapper.unsupported(appID) && AXIsProcessTrusted()
+        if usable {
+            startCaretObserver()
+        } else {
+            dismissSwap()
+            caretObserver?.stop()
+            caretObserver = nil
         }
+    }
+
+    private func startCaretObserver() {
+        guard caretObserver == nil, let appID, let frontmost = NSWorkspace.shared.frontmostApplication,
+              frontmost.bundleIdentifier == appID else { return }
+        let current = activation
+        caretObserver = CaretObserver(pid: frontmost.processIdentifier, moved: { [weak self] caret in
+            guard let self, SuzuApp.active === self, self.activation == current else { return }
+            self.caretMoved(to: caret)
+        }, focusChanged: { [weak self] in
+            // 同一 App 里换了输入框：旧焦点上的换词作废，换词面板收起
+            guard let self, SuzuApp.active === self, self.activation == current else { return }
+            self.dismissSwap()
+        })
+        caretObserver?.setPaused(snapshot?.composing == true)
     }
 
     private func stopReader() {
@@ -519,14 +542,17 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
             return
         }
         if swapper.offer?.caret == caret || swapper.pendingCaret == caret { return }
-        scheduleSwap(host)
+        scheduleSwap()
     }
 
-    private func scheduleSwap(_ client: IMKTextInput) {
+    /// 发起一次换词。旧的换词先作废，列着的换词面板跟着收起（光标移到别处、改主意不换了都会走到这里）
+    private func scheduleSwap() {
+        dismissSwap()
         guard SuzuApp.cursorSwapEnabled, !secure, SuzuApp.active === self, !CursorSwapper.unsupported(appID) else {
             return
         }
-        swapper.schedule(client: client, observer: caretObserver) { [weak self] offer in
+        syncCursorSwap()
+        swapper.schedule(observer: caretObserver) { [weak self] offer in
             guard let self, SuzuApp.active === self, !self.secure, self.snapshot?.composing != true,
                   let host = self.host else { self?.swapper.cancel(); return }
             self.showSwap(offer, on: host)
@@ -534,11 +560,8 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
     }
 
     private func showSwap(_ offer: CursorSwapper.Offer, on client: IMKTextInput) {
-        guard let rect = CursorSwapper.anchor(offer, client: client) else {
-            swapper.cancel()
-            return
-        }
-        guard PanelPlacement.screenIndex(for: rect, frames: NSScreen.screens.map(\.frame)) != nil else {
+        guard let rect = offer.anchor,
+              PanelPlacement.screenIndex(for: rect, frames: NSScreen.screens.map(\.frame)) != nil else {
             swapper.cancel()
             return
         }
@@ -546,14 +569,16 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         SuzuApp.panel.show(page: swapper.page(offer), message: nil, anchor: rect,
                            hostLevel: Int(client.windowLevel())) { [weak self] action in
             guard let self, case .select(let index) = action, let host = self.host else { return }
-            self.swapper.choose(index, client: host, observer: self.caretObserver)
+            self.swapper.choose(index, observer: self.caretObserver)
             SuzuApp.panel.hide()
         }
     }
 
+    /// 作废换词；列着换词面板时一并收起。正在组字（有输入候选）时面板属于输入候选，不动它
     private func dismissSwap() {
+        let shown = swapper.offer != nil
         swapper.cancel()
-        if candidates == nil { SuzuApp.panel.hide() }
+        if shown, candidates == nil { SuzuApp.panel.hide() }
     }
 
     private func clearMarkedText() {
@@ -677,6 +702,7 @@ enum SuzuApp {
         case SUZU_EVENT_DEPLOY_SUCCEEDED:
             logger.info("Rime deploy succeeded")
             cursorSwapSetting = nil
+            active?.syncCursorSwap()
             active?.showNotice("部署完成", duration: 1.5)
         case SUZU_EVENT_DEPLOY_FAILED:
             logger.error("Rime deploy failed: \(detail ?? "-")")
@@ -701,6 +727,7 @@ enum SuzuApp {
     /// 换上新核心后，丢掉按旧核心缓存的设置与状态。
     static func coreChanged() {
         cursorSwapSetting = nil
+        active?.syncCursorSwap()
         lastAIState = nil
         aiStateChanged()
     }
@@ -708,6 +735,7 @@ enum SuzuApp {
     static func reloadSettings() {
         core?.reloadSettings()
         cursorSwapSetting = nil
+        active?.syncCursorSwap()
     }
 
     static func requestDeploy(fullCheck: Bool = true) {
