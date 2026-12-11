@@ -17,6 +17,7 @@
 #include "logic/utf8.h"
 #include "native/ai_link.h"
 #include "native/rime_cxx.h"
+#include "pipeline/rerank_ledger.h"
 #include "pipeline/runner.h"
 #include "pipeline/stage.h"
 
@@ -95,12 +96,7 @@ private:
     std::unique_ptr<logic::SessionHost> in_;
 };
 
-struct Entry {
-    Cand cand;
-    int menu_index = -1;   // 在 Rime 菜单里的下标；Suzu 生成的候选为 -1
-    pipeline::Origin origin = pipeline::Origin::Rime;
-    std::string genuine;   // 派生候选（emoji、简繁）的原文字
-};
+using pipeline::Entry;
 
 constexpr const char * kToolFilter = "suzu_native_slot@filter:";
 constexpr const char * kToolTranslator = "suzu_native_slot@translator:";
@@ -285,9 +281,7 @@ struct NativeSession::Impl {
     size_t tools_pos = 0;
     std::string input_raw, input_compact;
     std::deque<pipeline::Item> pending;   // 最近使用重排过的前段
-    std::vector<Cand> pulled;             // AI 重排拉过的候选（下标即 Cand::src）
-    std::vector<int> pulled_menu;         // 对应的 Rime 菜单下标
-    std::vector<std::pair<pipeline::Origin, std::string>> pulled_meta;   // 对应的来源与原文字
+    pipeline::RerankLedger pulled;        // AI 重排拉过的候选：菜单下标、来源与原文字
     // 选了被工具改写过文字的 Rime 候选（例如中英间加空格）：照 Lua 的 ShadowCandidate，交给 Rime 选（照常学词），
     // 上屏时把 Rime 的文字换成改写后的
     std::vector<std::pair<std::string, std::string>> commit_fix;
@@ -367,8 +361,6 @@ struct NativeSession::Impl {
         list.clear();
         pending.clear();
         pulled.clear();
-        pulled_menu.clear();
-        pulled_meta.clear();
         filter.reset();
         passthrough = false;
         hl = 0;
@@ -390,37 +382,16 @@ struct NativeSession::Impl {
             head = f->begin([&]() -> std::optional<Cand> {
                 pipeline::Item it;
                 if (!upstream(it)) return std::nullopt;
-                Cand c = it.cand;
-                pulled_menu.push_back(c.src);
-                pulled_meta.emplace_back(it.origin, std::move(it.genuine));
-                c.src = static_cast<int>(pulled.size());
-                pulled.push_back(c);
-                return c;
+                return pulled.record(std::move(it));
             });
             filter = std::move(f);
         } catch (const std::exception &) {
             // 与 Lua 模式相同：重排出错时已拉的候选原样输出，其余候选不过滤
             passthrough = true;
-            for (size_t i = 0; i < pulled.size(); i++) {
-                list.push_back({pulled[i], pulled_menu[i], pulled_meta[i].first, pulled_meta[i].second});
-                list.back().cand.src = pulled_menu[i];
-            }
+            list = pulled.passthrough();
             return;
         }
-        const int k = static_cast<int>(pulled.size());
-        for (auto & c : head) {
-            if (c.src >= 0 && c.src < k) {
-                const size_t j = static_cast<size_t>(c.src);
-                Entry e{pulled[j], pulled_menu[j], pulled_meta[j].first, pulled_meta[j].second};
-                if (c.shadow) e.cand.comment = c.comment;
-                e.cand.src = e.menu_index;
-                list.push_back(std::move(e));
-            } else {
-                Cand x = c;
-                x.src = -1;
-                list.push_back({std::move(x), -1, pipeline::Origin::Suzu, {}});
-            }
-        }
+        list = pulled.resolve(head);
     }
 
     // 让列表至少有 n 个候选（或上游已用完）；之后的候选经 keep_tail 过滤

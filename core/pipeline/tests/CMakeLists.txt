@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_subdirectory(../../logic suzu_logic)
 add_subdirectory(.. suzu_pipeline)
 enable_testing()
-add_executable(suzu_pipeline_tests pipeline_tests.cpp)
+add_executable(suzu_pipeline_tests pipeline_tests.cpp rerank_ledger_tests.cpp)
 target_link_libraries(suzu_pipeline_tests PRIVATE suzu_pipeline)
 target_include_directories(suzu_pipeline_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../logic/tests"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../addons/tests")

@@ -1,7 +1,7 @@
 # 候选管线运行器（接口见 stage.h）：不依赖 librime、Lua 与推理核心，可独立单测。
 cmake_minimum_required(VERSION 3.20)
 if(NOT TARGET suzu_pipeline)
-  add_library(suzu_pipeline STATIC runner.cpp)
+  add_library(suzu_pipeline STATIC runner.cpp rerank_ledger.cpp)
   target_include_directories(suzu_pipeline PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
   target_link_libraries(suzu_pipeline PUBLIC suzu_logic)
   target_compile_features(suzu_pipeline PUBLIC cxx_std_17)
