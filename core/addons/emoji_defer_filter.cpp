@@ -224,13 +224,15 @@ public:
     int cap() const override { return 64; }
 
 private:
-    void emit_custom_entry(const pipeline::Item & ref, const std::string & text, pipeline::Sink & out) {
+    // 拼音键的映射类型为 emoji_custom_head（跟在首选后），词键的为 emoji_custom（跟在该词后）。
+    // AI 重排（rerank_filter）不给它们打分，排完后按这个类型放回原位置
+    void emit_custom_entry(const pipeline::Item & ref, const std::string & text, bool head, pipeline::Sink & out) {
         std::string_view key = strip_vs16(text, norm_buf_);
         if (shown_.find(key) != shown_.end()) return;
         shown_.emplace(key);
 
         pipeline::Item ci;
-        ci.cand.type = "emoji_custom";
+        ci.cand.type = head ? "emoji_custom_head" : "emoji_custom";
         ci.cand.start = ref.cand.start;
         ci.cand.end = ref.cand.end;
         ci.cand.text = text;
@@ -259,10 +261,10 @@ private:
         out.push(std::move(it));
 
         if (is_first && code_list_) {
-            for (const auto & e : *code_list_) emit_custom_entry(ref_meta, e, out);
+            for (const auto & e : *code_list_) emit_custom_entry(ref_meta, e, true, out);
         }
         if (word_list) {
-            for (const auto & e : *word_list) emit_custom_entry(ref_meta, e, out);
+            for (const auto & e : *word_list) emit_custom_entry(ref_meta, e, false, out);
         }
     }
 

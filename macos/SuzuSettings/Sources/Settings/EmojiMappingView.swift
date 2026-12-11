@@ -37,12 +37,12 @@ struct EmojiMappingView: View {
                         }
                         ForEach($store.emojiEntries) { $entry in
                             HStack(spacing: 12) {
-                                TextField("拼音或词", text: $entry.key, prompt: Text("如 haha 或点赞"))
+                                TextField("拼音或词", text: $entry.key, prompt: Text(""))
                                     .labelsHidden()
                                     .textFieldStyle(.roundedBorder)
                                     .frame(width: 180)
                                     .onChange(of: entry.key) { store.emojiDirty = true }
-                                TextField("候选", text: $entry.candidates, prompt: Text("如 😄 🤣"))
+                                TextField("候选", text: $entry.candidates, prompt: Text(""))
                                     .labelsHidden()
                                     .textFieldStyle(.roundedBorder)
                                     .frame(maxWidth: .infinity)

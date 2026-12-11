@@ -241,6 +241,42 @@ JValue params_json(const UnifiedParams & p) {
     return o;
 }
 
+struct MappedCand {
+    Cand c;
+    std::string anchor;  // 词键：插在这个词后
+    bool head = false;   // 拼音键：插在首选后
+};
+
+// 把候选映射放回排好的候选里：拼音键的放在首选后，词键的放在锚点词后（锚点没了就放到最后）。
+// 同文字的候选已排在目标位置之前就不再放，排在之后的去掉（只留映射的这一个）
+std::vector<Cand> place_mapped(std::vector<Cand> cap, const std::vector<MappedCand> & mapped) {
+    for (const auto & m : mapped) {
+        size_t pos = cap.size();
+        if (m.head) {
+            pos = cap.empty() ? 0 : 1;
+            while (pos < cap.size() && cap[pos].type == "emoji_custom_head") pos++;
+        } else {
+            for (size_t i = 0; i < cap.size(); i++) {
+                if (cap[i].text == m.anchor) {
+                    pos = i + 1;
+                    while (pos < cap.size() && cap[pos].type == "emoji_custom") pos++;
+                    break;
+                }
+            }
+        }
+        bool before = false;
+        for (size_t i = 0; i < pos && i < cap.size(); i++) {
+            if (cap[i].text == m.c.text) { before = true; break; }
+        }
+        if (before) continue;
+        for (size_t i = cap.size(); i-- > pos;) {
+            if (cap[i].text == m.c.text) cap.erase(cap.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+        cap.insert(cap.begin() + static_cast<std::ptrdiff_t>(std::min(pos, cap.size())), m.c);
+    }
+    return cap;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------- 上文
@@ -1321,7 +1357,19 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
     size_t np = 0;
     while (np < native.size() && native[np].pinned) np++;
     const std::vector<Cand> pinned(native.begin(), native.begin() + static_cast<std::ptrdiff_t>(np));
-    const std::vector<Cand> body(native.begin() + static_cast<std::ptrdiff_t>(np), native.end());
+    // 候选映射（emoji_defer_filter 按用户的 emoji_custom.txt 插入）也是用户写明的位置：
+    // 不参与打分，排完后放回原处——拼音键的跟在首选后，词键的跟在对应的词后
+    std::vector<MappedCand> mapped;
+    std::vector<Cand> body;
+    for (size_t i = np; i < native.size(); i++) {
+        const Cand & c = native[i];
+        const bool head = c.type == "emoji_custom_head";
+        if (head || c.type == "emoji_custom") {
+            mapped.push_back({c, body.empty() ? std::string() : body.back().text, head});
+        } else {
+            body.push_back(c);
+        }
+    }
     im.pinned_head = np > 0;
 
     st_.in_filter = true;
@@ -1356,6 +1404,7 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
         for (auto & c : cap) if (c.src >= 0 || !seen.count(c.text)) merged.push_back(std::move(c));
         cap = std::move(merged);
     }
+    if (!mapped.empty()) cap = place_mapped(std::move(cap), mapped);
     input_now_ = host_.input();
     long_seen_ = 0;
     {

@@ -79,3 +79,30 @@ TCASE("pin_rerank") {
     auto all = run({phrase("小翼", true), phrase("效益", true)});
     CHECK_EQ(texts(all), std::string("小翼,效益"));
 }
+
+Cand mapped(const std::string & text, const std::string & type) {
+    Cand c = phrase(text);
+    c.type = type;
+    return c;
+}
+
+TCASE("mapped_rerank") {
+    // 候选映射 xiaoyi→小翼（拼音键）：重排后仍紧跟首选，词表里原有的“小翼”不再重复出现
+    auto head = run({phrase("小姨"), mapped("小翼", "emoji_custom_head"), phrase("效益"), phrase("校医"), phrase("小翼")});
+    CHECK(head.size() > 1 && head[0].text != "小翼" && head[1].text == "小翼");
+    int n = 0;
+    for (auto & c : head) n += c.text == "小翼";
+    CHECK_EQ(n, 1);
+
+    // 词键（效益→📈）：跟着“效益”走，不管它被排到哪
+    auto word = run({phrase("小翼"), phrase("效益"), mapped("📈", "emoji_custom"), phrase("校医"), phrase("小姨")});
+    size_t at = 0;
+    for (size_t i = 0; i < word.size(); i++) if (word[i].text == "效益") at = i;
+    CHECK(at + 1 < word.size() && word[at + 1].text == "📈");
+
+    // 映射的词已经被排到首位：不再插第二份
+    auto top = run({phrase("校医"), mapped("校医", "emoji_custom_head"), phrase("小姨")});
+    n = 0;
+    for (auto & c : top) n += c.text == "校医";
+    CHECK_EQ(n, 1);
+}

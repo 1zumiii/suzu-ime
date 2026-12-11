@@ -36,11 +36,9 @@
                                     <ColumnDefinition Width="32" />
                                 </Grid.ColumnDefinitions>
                                 <TextBox Text="{x:Bind Key, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         PlaceholderText="如 haha 或 点赞"
                                          AutomationProperties.Name="拼音或词" />
                                 <TextBox Grid.Column="1"
                                          Text="{x:Bind Candidates, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         PlaceholderText="如 😄 🤣"
                                          AutomationProperties.Name="候选" />
                                 <Button Grid.Column="2" Click="{x:Bind Remove}"
                                         Background="Transparent" BorderThickness="0" Padding="6"
