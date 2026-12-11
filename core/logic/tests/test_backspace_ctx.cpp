@@ -181,21 +181,22 @@ TCASE("focus_switch") {
 }
 
 TCASE("stale_snapshot") {
-    // 宿主快照作废、会话历史也作废时，上文为空，不回退到旧内容
+    // 退格时先作废宿主快照，再推算会话历史、预热；预热不能拿编辑前的快照
     Rig r("bs_stale", true);
+    r.ai.reset_clears = true;
     r.commit("今天");
+    r.commit("天气");
     r.ai.host_ctx = "昨天的旧上文内容";
     CHECK_EQ(r.ctx(), std::string("昨天的旧上文内容"));
-    r.a.on_edit();
-    CHECK(r.ai.resets == 1);
-    r.ai.host_ctx = "";   // ctxlink 作废后读不到快照
+    r.ai.prepared.clear();
+    r.key(kBack);
+    CHECK(r.ai.resets >= 1);
+    CHECK_EQ(r.ctx(), std::string("今天天"));
+    CHECK(!r.ai.prepared.empty());
+    for (const auto & c : r.ai.prepared) CHECK(c != "昨天的旧上文内容");
+    // 快照与会话历史都作废时上文为空，不回退到旧内容
     r.p.host_edit(EditKey::Other);
     CHECK_EQ(r.ctx(), std::string(""));
-    // 只有快照作废、会话历史可推算时，用推算的会话历史
-    r.commit("天气");
-    r.commit("很好");
-    r.key(kBack);
-    CHECK_EQ(r.ctx(), std::string("天气很"));
 }
 
 TCASE("no_host_estimate_limit") {

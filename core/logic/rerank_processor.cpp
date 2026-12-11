@@ -283,6 +283,8 @@ bool RerankProcessor::absorb(const std::vector<CommitRecord> & all, bool bump) {
 // 普通退格删掉会话历史的最后一个字，普通 Delete 删的是光标后的字、光标前不变。其余情况整份会话历史作废
 KeyResult RerankProcessor::edit(EditKey kind, const std::vector<CommitRecord> & all) {
     shared().filter_cache.reset();   // 编辑后重打相同词必须重新推理
+    // 先让宿主快照作废，再推算会话历史、预热：否则预热读到的仍是编辑前的快照
+    if (st_.app_ctx && ai_) ai_->edit_reset_context();
     const bool can_estimate = st_.caret_known && st_.est_deletes < kMaxEstDeletes;
     if (can_estimate && kind == EditKey::Delete) return KeyResult::Rejected;
     if (can_estimate && kind == EditKey::Backspace) {
@@ -847,10 +849,11 @@ KeyResult RerankProcessor::process_key(const KeyInfo & key) {
     if (ai_) ai_->touch();
     if (host_.input().empty()) st_.rerank.reset();
     if (ai_ && !ai_->is_ready()) st_.last_prep_ctx.clear();
-    trigger_prepare();
 
     const auto all = host_.commit_history();
+    // 编辑键：作废、推算之后至多预热一次（在 edit 里），不先拿编辑前的上文预热
     if (host_.input().empty() && processor_edit_key(key.repr)) return edit(edit_key_kind(key.repr), all);
+    trigger_prepare();
     if (absorb(all, true)) trigger_prepare();
     return KeyResult::Noop;
 }

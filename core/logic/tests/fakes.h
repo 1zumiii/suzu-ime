@@ -152,7 +152,11 @@ struct FakeBackend : AiBackend {
     bool has_host_context() const override { return host_ctx.has_value(); }
     std::optional<std::string> llm_context() override { return host_ctx; }
     void kick_context() override { kicks++; }
-    void edit_reset_context() override { resets++; }
+    bool reset_clears = false;   // 模拟 ctxlink：作废后读不到宿主快照
+    void edit_reset_context() override {
+        resets++;
+        if (reset_clears) host_ctx.reset();
+    }
     void invalidate_context() override { invalidates++; }
     bool fg_changed() override { bool r = fg; fg = false; return r; }
     bool click_happened() override { bool r = clicked; clicked = false; return r; }
