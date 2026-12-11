@@ -548,4 +548,28 @@ std::unique_ptr<pipeline::Processor> make_cold_word_drop_processor() {
     return std::make_unique<ColdWordDropProcessor>();
 }
 
+ColdWordCheck make_cold_word_check(const std::string & user_dir) {
+    std::shared_ptr<ColdWordStore> st = get_or_load_store(user_dir, /*force_reload=*/false);
+    return [st](std::string_view word, std::string_view code) {
+        std::string wb, cb;
+        const std::string_view w = strip_spaces(word, wb);
+        const std::string_view c = strip_spaces(code, cb);
+        return st->is_drop(w) || st->is_hide(w, c);
+    };
+}
+
+void drop_cold_generated(std::vector<pipeline::Entry> & list, const ColdWordCheck & check,
+                         std::string_view input_compact) {
+    if (!check) return;
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const pipeline::Entry & e) {
+                                  if (e.origin != pipeline::Origin::Suzu || e.menu_index >= 0) return false;
+                                  const std::string & word = e.genuine.empty() ? e.cand.text : e.genuine;
+                                  const std::string_view code =
+                                      e.cand.preedit.empty() ? input_compact : std::string_view(e.cand.preedit);
+                                  return check(word, code);
+                              }),
+               list.end());
+}
+
 }  // namespace suzu::addons

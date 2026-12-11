@@ -15,6 +15,7 @@
 #include "logic/runtime_overrides.h"
 #include "logic/shared.h"
 #include "logic/utf8.h"
+#include "addons/cold_word_drop.h"
 #include "native/ai_link.h"
 #include "native/rime_cxx.h"
 #include "pipeline/rerank_ledger.h"
@@ -286,6 +287,8 @@ struct NativeSession::Impl {
     // 上屏时把 Rime 的文字换成改写后的
     std::vector<std::pair<std::string, std::string>> commit_fix;
     std::shared_ptr<logic::RerankFilter> filter;
+    // 方案里有冷词过滤器时：AI 重排新加的候选也按删词表与隐藏表过一遍（见 addons::drop_cold_generated）
+    addons::ColdWordCheck cold_check;
     bool passthrough = false;             // 重排出错：其余候选原样输出
     bool exhausted = true;
     std::vector<Entry> list;
@@ -392,6 +395,7 @@ struct NativeSession::Impl {
             return;
         }
         list = pulled.resolve(head);
+        addons::drop_cold_generated(list, cold_check, input_compact);
     }
 
     // 让列表至少有 n 个候选（或上游已用完）；之后的候选经 keep_tail 过滤
@@ -713,7 +717,12 @@ std::unique_ptr<NativeSession> NativeSession::create(uintptr_t rime_id) {
             }
             if (!starts_with(n, kToolFilter, rest)) continue;
             if (rest == "search" || rest.rfind("search@", 0) == 0) has_search = true;
-            if (auto f = addons::make_filter(rest)) impl->tools.add_filter(std::move(f));
+            const bool cold = rest == "cold_word_drop" || rest.rfind("cold_word_drop.filter", 0) == 0 ||
+                              rest.rfind("cold_word_drop@", 0) == 0;
+            if (auto f = addons::make_filter(rest)) {
+                impl->tools.add_filter(std::move(f));
+                if (cold && !impl->cold_check) impl->cold_check = addons::make_cold_word_check(host.user_dir());
+            }
         }
         if (has_search) {
             impl->search_key = host.config().get_string("key_binder/search")

@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "addons/addon_util.h"
+#include "addons/cold_word_drop.h"
 #include "harness.h"
 #include "logic/files.h"
 
@@ -269,4 +270,84 @@ TCASE("cold_word_drop 按动作名置顶、隐藏、降频（手机长按菜单�
     f->configure(h);
     out = t::run_filter(*f, in, src(), 10);
     CHECK(!out.empty() && !out[0].cand.pinned);
+}
+
+namespace {
+
+suzu::pipeline::Entry gen_entry(const std::string & text, const std::string & preedit) {
+    suzu::pipeline::Entry e;
+    e.cand.text = text;
+    e.cand.type = "phrase";
+    e.cand.preedit = preedit;
+    e.cand.src = -1;
+    e.menu_index = -1;
+    e.origin = suzu::pipeline::Origin::Suzu;
+    return e;
+}
+
+std::string entry_texts(const std::vector<suzu::pipeline::Entry> & v) {
+    std::string s;
+    for (const auto & e : v) s += (s.empty() ? "" : ",") + e.cand.text;
+    return s;
+}
+
+}  // namespace
+
+TCASE("cold_word_drop 删词与隐藏也作用于 AI 重排新加的候选") {
+    const std::string ud = mk_user_dir("generated");
+    write_raw(ud + "/suzu/cold_word_drop.tsv",
+              "drop\t校医\n"
+              "hide\t小姨\txiaoyi\n"
+              "reduce\t效益\txiaoyi\n");
+    auto check = suzu::addons::make_cold_word_check(ud);
+    CHECK(check("校医", "xiaoyi"));
+    CHECK(check("校医", "xiao"));            // 删词不分输入码
+    CHECK(check("小姨", "xiao yi"));         // 输入码里的空格去掉再比
+    CHECK(!check("小姨", "xiao"));           // 隐藏只在记下的输入码下生效
+    CHECK(!check("效益", "xiaoyi"));         // 降频不在这里处理
+
+    suzu::pipeline::Entry rime;
+    rime.cand.text = "校医";
+    rime.cand.src = 0;
+    rime.menu_index = 0;
+    std::vector<suzu::pipeline::Entry> list = {
+        gen_entry("校医", "xiao yi"),   // 模型生成的已删词：去掉
+        rime,                           // Rime 菜单里的候选已由冷词过滤器处理过：这里不动
+        gen_entry("小姨", ""),          // 没有 preedit：用整段输入码判隐藏
+        gen_entry("小姨", "xiao"),      // 别的输入码：留下
+        gen_entry("效益", "xiao yi"),
+        gen_entry("笑意", "xiao yi"),
+    };
+    suzu::addons::drop_cold_generated(list, check, "xiaoyi");
+    CHECK_EQ(entry_texts(list), std::string("校医,小姨,效益,笑意"));
+    CHECK(list.size() == 4 && list[0].menu_index == 0 && list[1].cand.preedit == "xiao");
+
+    // 没有查询函数（方案里没有冷词过滤器）：原样保留
+    std::vector<suzu::pipeline::Entry> keep = {gen_entry("校医", "")};
+    suzu::addons::drop_cold_generated(keep, suzu::addons::ColdWordCheck{}, "xiaoyi");
+    CHECK_EQ(keep.size(), 1u);
+}
+
+TCASE("cold_word_drop 对 AI 新加的候选按快捷键删除后立即生效") {
+    t::FakeToolHost h;
+    h.s.ud = mk_user_dir("generated_key");
+    auto check = suzu::addons::make_cold_word_check(h.s.ud);
+    auto p = suzu::addons::make_processor("cold_word_drop.processor");
+    p->configure(h);
+    t::Input in("xiao yi");
+    // 高亮的是模型生成的候选（会话里来源为 Suzu、菜单下标 -1）
+    t::Item gen = t::item("笑意", "phrase", "xiao yi");
+    gen.origin = suzu::pipeline::Origin::Suzu;
+    h.hl = &gen;
+    CHECK(!check("笑意", "xiaoyi"));
+    CHECK(p->action("drop", in.view(), h) == suzu::pipeline::KeyResult::Accepted);
+    CHECK(check("笑意", "xiaoyi"));
+    std::vector<suzu::pipeline::Entry> list = {gen_entry("笑意", "xiao yi"), gen_entry("效益", "xiao yi")};
+    suzu::addons::drop_cold_generated(list, check, "xiaoyi");
+    CHECK_EQ(entry_texts(list), std::string("效益"));
+
+    // 另一个会话重新加载存储后仍然有效（存进了 cold_word_drop.tsv）
+    auto f = suzu::addons::make_filter("cold_word_drop.filter");
+    f->configure(h);
+    CHECK(check("笑意", "xiaoyi"));
 }
