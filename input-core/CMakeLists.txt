@@ -242,5 +242,14 @@ if(SUZU_INPUT_CORE_TESTS)
     add_test(NAME suzu_breaker_engine_test
       COMMAND suzu_breaker_engine_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/engine")
     set_tests_properties(suzu_breaker_engine_test PROPERTIES SKIP_RETURN_CODE 77)
+
+    # 同步点只编入这一个测试的引擎副本，正常推理库不受影响。
+    add_executable(suzu_score_admission_test
+      tests/score_admission_test.cpp "${SUZU_REPO_ROOT}/core/runtime/engine.cpp")
+    target_compile_definitions(suzu_score_admission_test PRIVATE
+      SUZU_TEST_SCORE_ADMISSION=1 SUZU_REPACK_DEFAULT=$<BOOL:${SUZU_REPACK}>)
+    target_link_libraries(suzu_score_admission_test PRIVATE suzu_runtime)
+    add_test(NAME suzu_score_admission_test COMMAND suzu_score_admission_test)
+    set_tests_properties(suzu_score_admission_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 45)
   endif()
 endif()

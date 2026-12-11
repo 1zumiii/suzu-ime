@@ -35,6 +35,10 @@
 
 namespace suzu {
 
+#ifdef SUZU_TEST_SCORE_ADMISSION
+void wait_before_score_admission();
+#endif
+
 int count_perf_cores_from_metrics(const std::vector<int> & metrics, double ratio_threshold) {
     int max_v = 0;
     int valid = 0;
@@ -709,6 +713,9 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_score(const std::string & contex
     for (size_t i = 0; i < job->oov.size(); i++)
         for (Token t : job->cand_tokens[i]) if (vocab->is_unknown(t)) { job->oov[i] = 1; break; }
 
+#ifdef SUZU_TEST_SCORE_ADMISSION
+    wait_before_score_admission();
+#endif
     std::lock_guard<std::mutex> lk(mu_);
     // 锁外分词期间换了组合：词元按旧词表编号，不能交给新模型，也不能按它查缓存
     if (vocab_ != vocab) { stats_.skip_loading++; res->status = ScoreStatus::Loading; return nullptr; }
