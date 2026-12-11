@@ -240,6 +240,7 @@ if(SUZU_MAC_FRONTEND_TESTS)
     SuzuInput/Sources/Core/SuzuCoreApi.c
     SuzuInput/Sources/Input/RimeKey.swift
     SuzuInput/Sources/Input/InlineComposition.swift
+    SuzuInput/Sources/Input/CaretTracker.swift
     SuzuInput/Sources/UI/CandidatePanel.swift
     SuzuInput/Sources/UI/BadgeGlyph.swift
     SuzuSettings/Sources/Migration/SquirrelMigrator.swift

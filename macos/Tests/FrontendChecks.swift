@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import MachO
+import os
 
 @main
 struct FrontendChecks {
@@ -17,13 +18,14 @@ struct FrontendChecks {
         try geometry()
         try composition()
         try badges()
+        try caretTracker()
         let shared = try fixture(in: root)
         try rime(shared: shared, user: root.appendingPathComponent("user"))
         try termination(shared: shared, user: root.appendingPathComponent("signal"))
         try migration(in: root)
         try updater(in: root)
         try coreSwap(shared: shared, in: root)
-        print("Passed: key translation, panel geometry, UTF-16 and host actions, Rime paging and commit, SIGTERM, migration, updater, core swap")
+        print("Passed: key translation, panel geometry, UTF-16 and host actions, caret tracking, Rime paging and commit, SIGTERM, migration, updater, core swap")
     }
 
     private struct Failure: LocalizedError {
@@ -134,6 +136,186 @@ struct FrontendChecks {
         try check(attachments(single) == 0 && single.string == " ◇", "A single badge stays text")
         let box = BadgeGlyph.diamondBox(font: font)
         try check(box.width > 6 && box.height > 6, "Badge box follows the fallback font")
+    }
+
+    /// 光标换词的光标跟踪：用可控制返回时机的假读取器，只测读写时机与计数，不碰真实宿主
+    private static func caretTracker() throws {
+        try check(!CaretTracker.swappable(Array("你好".unicodeScalars), cursor: 2), "No swap at the end of a sentence")
+        try check(!CaretTracker.swappable(Array("你好，".unicodeScalars), cursor: 2), "No swap before punctuation")
+        try check(CaretTracker.swappable(Array("你好".unicodeScalars), cursor: 1), "Swap inside Han text")
+
+        let queue = DispatchQueue(label: "suzu.test.caret")
+        let clock = OSAllocatedUnfairLock(initialState: UInt64(10_000))
+        let moves = OSAllocatedUnfairLock(initialState: [Int]())
+        let results = OSAllocatedUnfairLock(initialState: [String]())
+        func advance(_ ms: UInt64) { clock.withLock { $0 += ms } }
+        // 处理一个通知可能再投递一轮工作，多等几轮
+        func drain() { for _ in 0..<4 { queue.sync {} } }
+        func settle(_ ms: Int = 120) {
+            Thread.sleep(forTimeInterval: Double(ms) / 1000)
+            drain()
+        }
+        @Sendable func record(_ result: CaretTracker.ContextResult) {
+            let line: String
+            switch result {
+            case .context(let c): line = "ctx:\(c.caret)"
+            case .noField: line = "nofield"
+            case .skipped: line = "skip"
+            }
+            results.withLock { $0.append(line) }
+        }
+        func make(_ source: FakeCaretSource) -> CaretTracker {
+            CaretTracker(source: source, executor: QueueExecutor(queue: queue), inputWindowMs: 40,
+                         now: { clock.withLock { $0 } }, moved: { caret in moves.withLock { $0.append(caret) } })
+        }
+        func emit(_ source: FakeCaretSource, _ events: [CaretEvent]) {
+            queue.async { for e in events { source.onEvent?(e) } }
+            drain()
+        }
+
+        let text = "我们今天去公园散步吧，天气很好。"
+        let source = FakeCaretSource()
+        source.set(text, caret: 5)
+        let tracker = make(source)
+        tracker.start()
+        settle()
+        try check(tracker.stats.queries > 0 && moves.withLock { $0 }.isEmpty, "Focus pass reads a baseline off the caller")
+
+        // 正常宿主：鼠标把光标移到句中，文字没变 → 触发换词
+        source.set(text, caret: 2)
+        emit(source, [.selectionChanged])
+        try check(moves.withLock { $0 } == [2], "A user caret move still triggers on a normal host")
+
+        // 连续输入（中文上屏、英文直通都一样）：按键窗口内的选区通知一次也不读宿主
+        var typed = text
+        var caret = 2
+        let beforeTyping = tracker.stats
+        for _ in 0..<20 {
+            tracker.noteInput()
+            typed.insert("a", at: typed.index(typed.startIndex, offsetBy: caret))
+            caret += 1
+            source.set(typed, caret: caret)
+            emit(source, [.selectionChanged])
+            advance(10)
+        }
+        var stats = tracker.stats
+        try check(stats.queries == beforeTyping.queries, "Typing does not query the host")
+        try check(stats.notifications - beforeTyping.notifications == 20 && stats.skippedForInput > beforeTyping.skippedForInput,
+                  "Self-caused caret changes are skipped before any read")
+        try check(moves.withLock { $0 } == [2], "Typing never triggers a swap")
+        // 停手之后只补读一次基准
+        advance(100)
+        settle()
+        stats = tracker.stats
+        try check(stats.queries > beforeTyping.queries && stats.queries <= beforeTyping.queries + 3,
+                  "One baseline refresh after the typing burst")
+        try check(moves.withLock { $0 } == [2], "The baseline refresh does not trigger")
+
+        // 打字之后再用鼠标移动光标：照常触发
+        source.set(typed, caret: 1)
+        emit(source, [.selectionChanged])
+        try check(moves.withLock { $0 } == [2, 1], "A caret move after typing triggers")
+
+        // 宿主自己改了光标附近的文字（没有按键）：算编辑，不触发
+        typed.insert("b", at: typed.startIndex)
+        source.set(typed, caret: 3)
+        emit(source, [.selectionChanged])
+        try check(moves.withLock { $0 } == [2, 1], "A host-side edit is not a user move")
+
+        // 高频通知合并成一次处理
+        let beforeBurst = tracker.stats
+        source.set(typed, caret: 6)
+        emit(source, Array(repeating: .selectionChanged, count: 10))
+        stats = tracker.stats
+        try check(stats.notifications - beforeBurst.notifications == 10 && stats.coalesced - beforeBurst.coalesced == 9,
+                  "Bursts of notifications coalesce")
+        try check(stats.queries - beforeBurst.queries <= 3 && moves.withLock { $0 } == [2, 1, 6],
+                  "A coalesced burst reads the host once")
+
+        // 慢宿主：读取未返回期间，调用方的按键路径立即返回；换词读取只保留最新一个
+        source.hold()
+        tracker.readContext(before: 40, after: 24) { record($0) }
+        try check(source.entered.wait(timeout: .now() + 2) == .success, "The slow read started")
+        let begin = DispatchTime.now().uptimeNanoseconds
+        for _ in 0..<50 {
+            tracker.noteInput()
+            tracker.setPaused(false)
+        }
+        tracker.readContext(before: 40, after: 24) { record($0) }
+        tracker.readContext(before: 40, after: 24) { record($0) }
+        let spentMs = (DispatchTime.now().uptimeNanoseconds - begin) / 1_000_000
+        try check(spentMs < 50, "Key handling never waits for a slow host")
+        source.release()
+        settle()
+        try check(results.withLock { $0 } == ["ctx:6", "skip", "ctx:6"], "One read in flight and only the newest pending")
+        try check(tracker.stats.contextReads == 3, "Count swap read requests")
+
+        // 焦点切换后，旧焦点上的核对与替换一律作废
+        results.withLock { $0.removeAll() }
+        tracker.readContext(before: 40, after: 24) { record($0) }
+        drain()
+        let oldEpoch = tracker.currentEpoch
+        emit(source, [.focusChanged])
+        settle()
+        let placed = OSAllocatedUnfairLock(initialState: [String]())
+        tracker.place(epoch: oldEpoch, caret: 6) { p in
+            placed.withLock { if case .placed = p { $0.append("placed") } else { $0.append("moved") } }
+        }
+        let original = String(decoding: Array(typed.utf16)[4..<6], as: UTF16.self)
+        tracker.replace(epoch: oldEpoch, caret: 6, range: NSRange(location: 4, length: 2), original: original, with: "公园")
+        drain()
+        try check(placed.withLock { $0 } == ["moved"] && source.replaced.isEmpty, "Stale results are dropped after a focus change")
+        let epoch = tracker.currentEpoch
+        tracker.place(epoch: epoch, caret: 6) { p in
+            placed.withLock { if case .placed(let r) = p, r != nil { $0.append("placed") } else { $0.append("moved") } }
+        }
+        tracker.replace(epoch: epoch, caret: 6, range: NSRange(location: 4, length: 2), original: "不对", with: "公园")
+        drain()
+        try check(placed.withLock { $0 } == ["moved", "placed"] && source.replaced.isEmpty,
+                  "Replacement re-checks the original text")
+        tracker.replace(epoch: epoch, caret: 6, range: NSRange(location: 4, length: 2), original: original, with: "公园")
+        drain()
+        try check(source.replaced == ["公园"], "Replacement on the current focus goes through")
+
+        // 会话结束：已在等宿主的调用返回后结果丢弃
+        source.hold()
+        results.withLock { $0.removeAll() }
+        tracker.readContext(before: 40, after: 24) { record($0) }
+        try check(source.entered.wait(timeout: .now() + 2) == .success, "The read before stop started")
+        tracker.stop()
+        source.release()
+        settle()
+        try check(results.withLock { $0 } == ["skip"] && tracker.stats.discarded >= 1, "A late result after stop is discarded")
+        let afterStop = tracker.stats
+        emit(source, [.selectionChanged, .focusChanged])
+        try check(tracker.stats.queries == afterStop.queries, "No reads after stop")
+
+        // 连续超时：暂停读取，直到焦点变化再试
+        let slow = FakeCaretSource()
+        slow.set(text, caret: 3)
+        let paused = make(slow)
+        paused.start()
+        settle()
+        moves.withLock { $0.removeAll() }
+        advance(1_000)
+        slow.setFailing(true)
+        for _ in 0..<CaretTracker.failureLimit { emit(slow, [.selectionChanged]) }
+        stats = paused.stats
+        try check(stats.suspensions == 1, "Repeated timeouts suspend caret reads")
+        for _ in 0..<5 { emit(slow, [.selectionChanged]) }
+        results.withLock { $0.removeAll() }
+        paused.readContext(before: 40, after: 24) { record($0) }
+        drain()
+        try check(paused.stats.queries == stats.queries && results.withLock { $0 } == ["skip"],
+                  "A suspended session stops asking the host")
+        slow.setFailing(false)
+        emit(slow, [.focusChanged])
+        settle()
+        slow.set(text, caret: 1)
+        emit(slow, [.selectionChanged])
+        try check(moves.withLock { $0 } == [1], "A focus change resumes caret reads")
+        paused.stop()
+        drain()
     }
 
     private static func fixture(in root: URL) throws -> URL {
@@ -473,4 +655,93 @@ struct FrontendChecks {
         let reloaded = UpdateState.load(from: dir)
         try check(reloaded.skippedVersion == "0.3.0" && reloaded.cachedLatest?.assetName == "suzu-macos-0.3.0.pkg", "Persist update state")
     }
+}
+
+/// 可控制返回时机的假读取器：文档、光标、失败与阻塞都由测试设置
+final class FakeCaretSource: CaretSource, @unchecked Sendable {
+    private struct Doc: Sendable {
+        var text: [UInt16] = []
+        var caret: Int? = 0
+        var failing = false
+        var holdNext = false
+        var replaced: [String] = []
+    }
+
+    private let doc = OSAllocatedUnfairLock(initialState: Doc())
+    private let gate = DispatchSemaphore(value: 0)
+    let entered = DispatchSemaphore(value: 0)
+    var onEvent: ((CaretEvent) -> Void)?
+
+    func set(_ text: String, caret: Int?) {
+        let units = Array(text.utf16)
+        doc.withLock {
+            $0.text = units
+            $0.caret = caret
+        }
+    }
+
+    func setFailing(_ failing: Bool) { doc.withLock { $0.failing = failing } }
+
+    /// 下一次读取停在宿主里，直到 release
+    func hold() { doc.withLock { $0.holdNext = true } }
+
+    func release() { gate.signal() }
+
+    var replaced: [String] { doc.withLock { $0.replaced } }
+
+    private func current() -> Doc {
+        let hold = doc.withLock { d -> Bool in
+            let h = d.holdNext
+            d.holdNext = false
+            return h
+        }
+        if hold {
+            entered.signal()
+            gate.wait()
+        }
+        return doc.withLock { $0 }
+    }
+
+    func start() -> CaretProbe<Void> { .value(()) }
+
+    func refocus() -> CaretProbe<Void> { current().failing ? .failed : .value(()) }
+
+    func caret() -> CaretProbe<Int> {
+        let d = current()
+        if d.failing { return .failed }
+        guard let caret = d.caret else { return .none }
+        return .value(caret)
+    }
+
+    func length() -> CaretProbe<Int> {
+        let d = current()
+        return d.failing ? .failed : .value(d.text.count)
+    }
+
+    func text(_ range: NSRange) -> CaretProbe<String> {
+        let d = current()
+        if d.failing { return .failed }
+        guard range.location >= 0, range.length >= 0, range.location + range.length <= d.text.count else { return .none }
+        return .value(String(decoding: d.text[range.location..<range.location + range.length], as: UTF16.self))
+    }
+
+    func bounds(_ range: NSRange) -> CaretProbe<CGRect> {
+        let d = current()
+        return d.failing ? .failed : .value(CGRect(x: Double(range.location) * 10, y: 0, width: 10, height: 20))
+    }
+
+    func replace(_ range: NSRange, with text: String) -> CaretProbe<Void> {
+        let d = current()
+        if d.failing { return .failed }
+        let lower = range.location, upper = range.location + range.length
+        guard lower >= 0, upper <= d.text.count else { return .none }
+        let units = Array(text.utf16)
+        doc.withLock {
+            $0.text.replaceSubrange(lower..<upper, with: units)
+            $0.replaced.append(text)
+        }
+        return .value(())
+    }
+
+    func stop() {}
 }
