@@ -34,6 +34,19 @@ class HostDeleteTrackerTest : BehaviorSpec({
             t.onSelection(1, 4, 4, 4, 4, 20) shouldBe Result.NONE
             t.onSelection(1, 4, 4, 2, 2, 60) shouldBe Result.MISMATCH
         }
+        Then("光标更新不是从退格前的位置出发，即使终点撞中预计落点也对不上") {
+            val t = HostDeleteTracker()
+            t.noteDelete(1, 4, 4, "今天天气", 0) shouldBe true
+            t.onSelection(1, 5, 5, 3, 3, 30) shouldBe Result.MISMATCH
+            t.pending shouldBe 0
+        }
+        Then("连续落地时起点跟着上一次落地处走") {
+            val t = HostDeleteTracker()
+            t.noteDelete(1, 4, 4, "今天天气", 0) shouldBe true
+            t.noteDelete(1, 4, 4, "今天天气", 10) shouldBe true
+            t.onSelection(1, 4, 4, 3, 3, 30) shouldBe Result.LANDED
+            t.onSelection(1, 3, 3, 2, 2, 50) shouldBe Result.LANDED
+        }
         Then("选区未知、非空或光标前文字不知道：无法核对") {
             HostDeleteTracker().noteDelete(1, -1, -1, "今天", 0) shouldBe false
             HostDeleteTracker().noteDelete(1, 1, 4, "今天天气", 0) shouldBe false
