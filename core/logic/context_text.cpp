@@ -33,6 +33,19 @@ bool ends_with_nav(const std::string & k) {
     }
     return false;
 }
+// 带任意修饰键的退格或删除：Control+BackSpace、Alt+BackSpace（macOS 的 Option+Delete）、Super+BackSpace、Shift+Delete 等。
+// 宿主多按词、按行删除，或删掉选区，删了多少无法推算
+bool modified_delete(const std::string & k) {
+    const auto plus = k.rfind('+');
+    if (plus == std::string::npos) return false;
+    const std::string base = k.substr(plus + 1);
+    return base == "BackSpace" || base == "Delete";
+}
+std::string strip_lock(const std::string & k) {
+    std::string s = k;
+    for (size_t p; (p = s.find("Lock+")) != std::string::npos;) s.erase(p, 5);
+    return s;
+}
 bool ctrl_edit(const std::string & k) {
     if (k.size() != 9 || k.compare(0, 8, "Control+") != 0) return false;
     const char c = k[8];
@@ -92,17 +105,43 @@ std::string clean_context(const std::string & t) {
 }
 
 bool processor_edit_key(const std::string & k) {
-    if (k == "BackSpace" || k == "Delete" || k == "Control+BackSpace" || k == "Control+Delete" || ctrl_edit(k))
-        return true;
+    if (k == "BackSpace" || k == "Delete" || modified_delete(k) || ctrl_edit(k)) return true;
     if (k == "Return" || k == "KP_Enter") return true;
     return ends_with_nav(k);
 }
 
 bool app_ctx_edit_key(const std::string & k) {
-    if (k == "BackSpace" || k == "Delete" || k == "Return" || k == "KP_Enter" || k == "Control+BackSpace" ||
-        k == "Control+Delete" || ctrl_edit(k))
+    if (k == "BackSpace" || k == "Delete" || k == "Return" || k == "KP_Enter" || modified_delete(k) || ctrl_edit(k))
         return true;
     return ends_with_nav(k);
+}
+
+EditKey edit_key_kind(const std::string & repr) {
+    const std::string k = strip_lock(repr);
+    if (k == "BackSpace") return EditKey::Backspace;
+    if (k == "Delete") return EditKey::Delete;
+    return processor_edit_key(k) ? EditKey::Other : EditKey::None;
+}
+
+namespace {
+// 与前一个字组成一个字形簇、单独删除时宿主行为不一致的码位
+bool joins_previous(uint32_t cp) {
+    return cp == 0x200D || cp == 0x20E3 || (cp >= 0xFE00 && cp <= 0xFE0F) || (cp >= 0x0300 && cp <= 0x036F) ||
+           (cp >= 0x1AB0 && cp <= 0x1AFF) || (cp >= 0x20D0 && cp <= 0x20FF) || (cp >= 0x1F3FB && cp <= 0x1F3FF) ||
+           (cp >= 0x1F1E6 && cp <= 0x1F1FF) || (cp >= 0xE0020 && cp <= 0xE007F) || (cp >= 0xE0100 && cp <= 0xE01EF);
+}
+}  // namespace
+
+std::optional<std::string> drop_last_char(const std::string & text) {
+    if (text.empty()) return std::string();
+    std::vector<uint32_t> cps;
+    if (!utf8_decode(text, cps) || cps.empty()) return std::nullopt;
+    const uint32_t last = cps.back();
+    if (joins_previous(last)) return std::nullopt;
+    if (cps.size() >= 2 && cps[cps.size() - 2] == 0x200D) return std::nullopt;
+    std::string out;
+    for (size_t i = 0; i + 1 < cps.size(); i++) out += utf8_char(cps[i]);
+    return out;
 }
 
 }  // namespace suzu::logic

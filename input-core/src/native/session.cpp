@@ -2,6 +2,8 @@
 // 包含顺序：业务层头文件在前，rime_api.h 在后（它把 Bool/True/False 定义成宏）。
 #include "native/session.h"
 
+#include "suzu_core.h"
+
 #include <algorithm>
 #include <deque>
 #include <exception>
@@ -565,6 +567,7 @@ struct NativeSession::Impl {
         }
         if (r == logic::KeyResult::Accepted) return true;
         if (r == logic::KeyResult::Rejected) {
+            if (app) app->on_edit();   // 编辑键交给应用：宿主快照作废，等前端推新快照
             // Rime 的处理器返回 kRejected 后，引擎仍记上屏历史、发未处理按键通知（退格撤销学词靠它）
             key_rejected(sid, keycode, modifiers);
             return false;
@@ -789,6 +792,18 @@ std::unique_ptr<NativeSession> NativeSession::create(uintptr_t rime_id) {
 }
 
 uintptr_t NativeSession::rime_id() const { return impl_->sid; }
+
+void NativeSession::host_edit(int kind) {
+    std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);
+    logic::EditKey k = logic::EditKey::Other;
+    if (kind == SUZU_HOST_EDIT_BACKSPACE) k = logic::EditKey::Backspace;
+    else if (kind == SUZU_HOST_EDIT_DELETE) k = logic::EditKey::Delete;
+    try {
+        if (impl_->proc) impl_->proc->host_edit(k);
+        if (impl_->app) impl_->app->on_edit();
+    } catch (const std::exception &) {
+    }
+}
 
 std::optional<bool> NativeSession::before_key(int keycode, int modifiers) {
     std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);

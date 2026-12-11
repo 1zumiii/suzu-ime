@@ -291,9 +291,17 @@ typedef enum SuzuCommand {
   SUZU_CMD_COMMIT_COMPOSITION = 6,   /* 上屏当前组合 */
   SUZU_CMD_CLEAR_COMPOSITION = 7,
   SUZU_CMD_SET_CARET = 8,            /* arg：输入串内的位置（字节，按 Rime 的 caret_pos） */
-  SUZU_CMD_REFRESH = 9               /* arg：SUZU_EVENT_CANDIDATES_STALE 的令牌。按原输入重算候选；令牌过期、超出时限、
+  SUZU_CMD_REFRESH = 9,              /* arg：SUZU_EVENT_CANDIDATES_STALE 的令牌。按原输入重算候选；令牌过期、超出时限、
                                         用户已翻页、移动高亮、移动光标或部分选词时不重算，快照的 handled 为 false */
+  SUZU_CMD_HOST_EDIT = 10            /* arg：SuzuHostEdit。宿主里发生了组字之外的编辑（按键没交给核心，或前端看到了选区、
+                                        点击等核心看不到的变化）。核心按它维护会话历史，并让宿主快照作废到前端推来新快照为止 */
 } SuzuCommand;
+
+typedef enum SuzuHostEdit {
+  SUZU_HOST_EDIT_BACKSPACE = 1,      /* 不带修饰键的退格，前端确认选区已收拢 */
+  SUZU_HOST_EDIT_DELETE = 2,         /* 不带修饰键的向后删除，前端确认选区已收拢 */
+  SUZU_HOST_EDIT_OTHER = 3           /* 其余编辑或光标移动：选区非空时的删除、点击、导航、撤销、粘贴等，无法推算 */
+} SuzuHostEdit;
 
 /* 非按键的操作，参数含义见 SuzuCommand。 */
 SUZU_CORE_API SuzuStatus suzu_session_command(SuzuSession *session, int32_t command,

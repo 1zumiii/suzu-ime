@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "logic/ai_backend.h"
+#include "logic/context_text.h"
 #include "logic/host.h"
 #include "logic/input_log.h"
 #include "logic/shared.h"
@@ -41,6 +42,8 @@ public:
     void on_option(const std::string & name);
     void on_select(const SelectQuery & q);
     void on_commit();
+    // 前端报告组字之外的编辑（按键没有经过处理器时，例如 Windows 空闲时直接交给应用的退格）
+    void host_edit(EditKey kind);
     // 选词上屏后立刻（3 秒内）退格时，返回那次上屏的词（取一次即清空），会话据此撤回“最近用过”
     std::optional<std::string> take_revised();
 
@@ -53,6 +56,8 @@ private:
     void wire_session();
     void trigger_prepare();
     void reset_history();
+    KeyResult edit(EditKey kind, const std::vector<CommitRecord> & all);
+    bool absorb(const std::vector<CommitRecord> & all, bool bump);
     void diag_line(const std::string & msg);
     void select_stats(const SelectQuery & q);
     void choice_memory(const SelectQuery & q);
@@ -96,6 +101,8 @@ public:
     KeyResult process_key(const KeyInfo & key);
     void on_option(const std::string & name);
     void on_commit();
+    // 组字之外的编辑（退格、点击等）：宿主快照立刻作废，等前端推新快照
+    void on_edit();
 
 private:
     void prepare_text(const std::string & c);

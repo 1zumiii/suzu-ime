@@ -1,5 +1,6 @@
 // 上文的净化与按键分类（原 ai_rerank_app_ctx.lua 与 ai_rerank_processor.lua 里的同名函数）。
 #pragma once
+#include <optional>
 #include <string>
 
 namespace suzu::logic {
@@ -15,5 +16,16 @@ std::string strip_spaces(const std::string & text);
 bool processor_edit_key(const std::string & repr);
 // 上文接入层的编辑键（ai_rerank_app_ctx.is_edit_key，与上面的差别在 Return 的判定方式）
 bool app_ctx_edit_key(const std::string & repr);
+
+// 编辑键按对光标前文字的影响分类（只看按键本身）。Backspace 是不带修饰键的退格，Delete 是不带修饰键的向后删除，
+// 都可能在光标与选区已知时推算结果；Other 是其余编辑键（带修饰键的删除、导航、回车、撤销、粘贴等），结果无法推算。
+// Caps Lock 的 Lock+ 前缀不算修饰键
+enum class EditKey { None, Backspace, Delete, Other };
+EditKey edit_key_kind(const std::string & repr);
+
+// 去掉最后一个字（一个码位），用于推算宿主退格后的文字。空串返回空串。
+// 最后一个字属于组合序列（零宽连接符、变体选择符、组合附加符、肤色修饰、区域旗帜、标签字符、键帽）时，
+// 宿主一次删掉多少无法确定，返回空值；非法 UTF-8 也返回空值
+std::optional<std::string> drop_last_char(const std::string & text);
 
 }  // namespace suzu::logic

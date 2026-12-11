@@ -23,6 +23,8 @@ struct HostContextState {
     int32_t source = SUZU_CONTEXT_NONE;
     std::string text;
     bool fg_changed = false;
+    // 宿主文字被改过（编辑键、点击、英文直通），前端还没推来新快照。按键时带来的旧快照不能再用
+    bool stale = false;
 };
 
 HostContextState & state() {
@@ -68,10 +70,11 @@ void ctxlink_bind_session(const SuzuSession * session, const std::string & app_i
     if (mark_fg_change && (st.active_session != session || st.active_app_id != app_id)) {
         st.fg_changed = true;
     }
+    if (st.active_session != session) st.stale = false;   // 换了会话：新会话的快照是它自己的
     st.active_session = session;
     st.active_app_id = app_id;
     st.secure_input = secure_input;
-    if (secure_input || source == SUZU_CONTEXT_NONE || text.empty()) {
+    if (secure_input || source == SUZU_CONTEXT_NONE || text.empty() || st.stale) {
         st.valid = false;
         st.source = SUZU_CONTEXT_NONE;
         st.text.clear();
@@ -89,6 +92,7 @@ void ctxlink_update_host_context(const SuzuSession * session, bool secure_input,
         auto & st = state();
         std::lock_guard<std::mutex> lock(st.mu);
         if (st.active_session != session) return;
+        st.stale = false;   // 前端推来的新快照（为空也算）
         st.secure_input = secure_input;
         if (secure_input || source == SUZU_CONTEXT_NONE || text.empty()) {
             st.valid = false;
@@ -112,6 +116,7 @@ void ctxlink_unbind_session(const SuzuSession * session) {
     if (st.active_session != session) return;
     st.active_session = nullptr;
     st.active_app_id.clear();
+    st.stale = false;
     st.secure_input = false;
     st.valid = false;
     st.source = SUZU_CONTEXT_NONE;
@@ -141,6 +146,7 @@ void edit_reset() {
     auto & st = suzu::input::state();
     std::lock_guard<std::mutex> lock(st.mu);
     st.valid = false;
+    st.stale = true;
     st.text.clear();
 }
 
@@ -148,6 +154,7 @@ void invalidate() {
     auto & st = suzu::input::state();
     std::lock_guard<std::mutex> lock(st.mu);
     st.valid = false;
+    st.stale = true;
     st.text.clear();
 }
 

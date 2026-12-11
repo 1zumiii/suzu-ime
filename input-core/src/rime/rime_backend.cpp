@@ -21,6 +21,7 @@
 
 #include "build_config.h"
 #include "ai/ctxlink_host.h"
+#include "platform/ctxlink.h"
 #include "api/core_internal.h"
 #include "rime/rime_state.h"
 #include "settings/settings.h"
@@ -777,7 +778,10 @@ SuzuStatus rime_session_command(RimeCoreState * core_state, RimeSessionState * s
         return SUZU_E_NOT_READY;
     }
 
-    if (command != SUZU_CMD_REFRESH) note_refreshable_locked(core_state, owner, false);   // 用户操作了候选：不再补刷
+    if (command == SUZU_CMD_HOST_EDIT && (arg < SUZU_HOST_EDIT_BACKSPACE || arg > SUZU_HOST_EDIT_OTHER))
+        return SUZU_E_INVALID_ARGUMENT;
+    if (command != SUZU_CMD_REFRESH && command != SUZU_CMD_HOST_EDIT)
+        note_refreshable_locked(core_state, owner, false);   // 用户操作了候选：不再补刷
     bool ok = false;
 #if defined(SUZU_NATIVE_PIPELINE)
     if (native::NativeSession * n = native_for_locked(session_state, api, id)) {
@@ -804,6 +808,10 @@ SuzuStatus rime_session_command(RimeCoreState * core_state, RimeSessionState * s
                 break;
             case SUZU_CMD_PAGE_DOWN:
                 ok = n->change_page(false);
+                break;
+            case SUZU_CMD_HOST_EDIT:
+                n->host_edit(arg);
+                ok = true;
                 break;
             default:
                 done = false;
@@ -855,6 +863,10 @@ SuzuStatus rime_session_command(RimeCoreState * core_state, RimeSessionState * s
         case SUZU_CMD_SET_CARET:
             if (arg < 0) return SUZU_E_INVALID_ARGUMENT;
             api->set_caret_pos(id, static_cast<size_t>(arg));
+            ok = true;
+            break;
+        case SUZU_CMD_HOST_EDIT:   // 没有业务层时只让宿主快照作废
+            ctxlink::edit_reset();
             ok = true;
             break;
         default:

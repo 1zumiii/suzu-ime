@@ -87,10 +87,21 @@ struct RerankState {
 };
 
 // 一个 Rime 会话（输入框）的状态，由同一会话的处理器、上文接入层与过滤器共用
+// 会话历史的可信度。Valid：全部来自上屏；Estimated：开头带着按退格推算出的残留文字；
+// Dirty：遇到无法推算的编辑，已作废，下次上屏前没有会话历史；Empty：还没有会话历史
+enum class CtxTrust { Empty, Valid, Estimated, Dirty };
+
 struct SessionState {
     // 处理器：本会话上屏词序列与上文基座
     std::vector<std::string> history, prev_hist;
     std::vector<CommitRecord> commit_base;
+    // history 开头的 hist_carried 条是退格推算后留下的文字（commit_base 之前的部分）。
+    // 它与之后的上屏同属一份会话历史，一起截断、一起作废，不单独作为上文来源
+    size_t hist_carried = 0;
+    CtxTrust hist_trust = CtxTrust::Empty;
+    // 光标位置已知：上一次上屏之后没有点击、导航或无法推算的编辑。只有已知时才推算退格
+    bool caret_known = false;
+    int est_deletes = 0;   // 上一次上屏之后连续推算的删除次数，超过上限按无法推算处理
     std::string last_prep_ctx;
     // 上文接入层（ai_rerank_app_ctx）
     bool app_ctx = false;

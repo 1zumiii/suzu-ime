@@ -237,7 +237,85 @@ void RerankProcessor::diag_line(const std::string & msg) {
 void RerankProcessor::reset_history() {
     st_.history.clear();
     st_.prev_hist.clear();
+    st_.hist_carried = 0;
+    st_.est_deletes = 0;
+    st_.hist_trust = CtxTrust::Empty;
     shared().pairs.reset();   // 编辑位置变了，个人词对的「前一个词」也作废
+}
+
+namespace {
+// 上一次上屏之后最多连续推算这么多次删除。终端等读不到宿主的应用只能靠推算，次数有限，超过就作废
+constexpr int kMaxEstDeletes = 16;
+}
+
+// 把 Rime 上屏记录里 commit_base 之后的新词接到会话历史末尾（接在退格残留文字之后）。有新词时返回 true
+bool RerankProcessor::absorb(const std::vector<CommitRecord> & all, bool bump) {
+    if (all.empty()) {
+        // Rime 的上屏记录被清空（退格、回车）。残留文字是本会话自己推算的，保留；
+        // 还有没对上的上屏词说明发生了没看到的编辑，整份会话历史作废
+        if (st_.history.size() > st_.hist_carried) {
+            reset_history();
+            st_.hist_trust = CtxTrust::Dirty;
+            st_.caret_known = false;
+        }
+        st_.commit_base.clear();
+        return false;
+    }
+    const size_t from = base_overlap(st_.commit_base, all);
+    if (all.size() <= from) return false;
+    std::vector<std::string> fresh;
+    for (size_t i = from; i < all.size(); i++) if (!all[i].text.empty()) fresh.push_back(all[i].text);
+    if (bump) {
+        const size_t overlap = find_overlap(st_.prev_hist, fresh);
+        for (size_t i = overlap; i < fresh.size(); i++) {
+            if (has_non_ascii(fresh[i])) shared().freq.bump(fresh[i]);
+        }
+    }
+    st_.prev_hist = fresh;
+    st_.history.resize(st_.hist_carried);
+    st_.history.insert(st_.history.end(), fresh.begin(), fresh.end());
+    if (st_.hist_carried > 0) st_.hist_trust = CtxTrust::Estimated;
+    else if (!st_.history.empty()) st_.hist_trust = CtxTrust::Valid;
+    return true;
+}
+
+// 组字之外的编辑。光标已知、选区已收拢（前端在选区非空时报告为 Other）时推算光标前的文字：
+// 普通退格删掉会话历史的最后一个字，普通 Delete 删的是光标后的字、光标前不变。其余情况整份会话历史作废
+KeyResult RerankProcessor::edit(EditKey kind, const std::vector<CommitRecord> & all) {
+    shared().filter_cache.reset();   // 编辑后重打相同词必须重新推理
+    const bool can_estimate = st_.caret_known && st_.est_deletes < kMaxEstDeletes;
+    if (can_estimate && kind == EditKey::Delete) return KeyResult::Rejected;
+    if (can_estimate && kind == EditKey::Backspace) {
+        absorb(all, false);
+        if (auto cut = drop_last_char(history_text())) {
+            st_.history.clear();
+            if (!cut->empty()) st_.history.push_back(*cut);
+            st_.hist_carried = st_.history.size();
+            st_.prev_hist.clear();
+            st_.commit_base = all;   // 已并入残留文字，之后只接新上屏
+            st_.hist_trust = st_.history.empty() ? CtxTrust::Empty : CtxTrust::Estimated;
+            st_.est_deletes++;
+            trigger_prepare();
+            return KeyResult::Rejected;
+        }
+    }
+    reset_history();
+    st_.hist_trust = CtxTrust::Dirty;
+    st_.caret_known = false;
+    st_.commit_base = all;           // 旧词永久忽略
+    trigger_prepare();
+    return KeyResult::Rejected;      // 本键直接还给应用
+}
+
+void RerankProcessor::host_edit(EditKey kind) {
+    if (kind == EditKey::None) return;
+    shared().pairs.reset();   // 与编辑键相同：个人词对的「前一个词」作废
+    if (!host_.get_option("ai_rerank")) {
+        st_.caret_known = false;
+        return;
+    }
+    if (!host_.input().empty()) kind = EditKey::Other;   // 组字时宿主文字被改，无法推算
+    edit(kind, host_.commit_history());
 }
 
 void RerankProcessor::trigger_prepare() {
@@ -452,6 +530,8 @@ void RerankProcessor::on_option(const std::string & name) {
     if (name == "ai_ctx_reset" && host_.get_option(name)) {
         host_.set_option(name, false);
         reset_history();
+        st_.hist_trust = CtxTrust::Dirty;
+        st_.caret_known = false;
         st_.commit_base = host_.commit_history();
         shared().filter_cache.reset();
         if (input_log_) input_log_->note_reset(host_.get_option("ai_no_log"));
@@ -470,6 +550,9 @@ void RerankProcessor::on_select(const SelectQuery & q) {
 }
 
 void RerankProcessor::on_commit() {
+    // 上屏后光标在刚上屏的文字之后，选区已收拢
+    st_.caret_known = true;
+    st_.est_deletes = 0;
     if (stats_on_ || corpus_on_) prev_commit_t_ = now_sec();
     const auto & h = host_.commit_history();
     if (!h.empty()) {
@@ -756,6 +839,8 @@ KeyResult RerankProcessor::process_key(const KeyInfo & key) {
             append_text(cpath_, "revise\t" + *last_corpus_id_ + "\n");
             last_corpus_id_.reset();
         }
+        // AI 关闭时不维护会话历史，光标位置也就不再算已知
+        if (!host_.get_option("ai_rerank")) st_.caret_known = false;
     }
 
     if (!host_.get_option("ai_rerank")) return KeyResult::Noop;
@@ -765,28 +850,8 @@ KeyResult RerankProcessor::process_key(const KeyInfo & key) {
     trigger_prepare();
 
     const auto all = host_.commit_history();
-    if (host_.input().empty() && processor_edit_key(key.repr)) {
-        reset_history();
-        st_.commit_base = all;           // 旧词永久忽略
-        shared().filter_cache.reset();   // 编辑后重打相同词必须重新推理
-        trigger_prepare();
-        return KeyResult::Rejected;      // 本键直接还给应用
-    }
-    if (all.empty() && (!st_.history.empty() || !st_.commit_base.empty())) {
-        st_.commit_base.clear();
-        reset_history();
-    }
-    const size_t from = base_overlap(st_.commit_base, all);
-    if (all.size() > from) {
-        st_.history.clear();
-        for (size_t i = from; i < all.size(); i++) if (!all[i].text.empty()) st_.history.push_back(all[i].text);
-        const size_t overlap = find_overlap(st_.prev_hist, st_.history);
-        for (size_t i = overlap; i < st_.history.size(); i++) {
-            if (has_non_ascii(st_.history[i])) shared().freq.bump(st_.history[i]);
-        }
-        st_.prev_hist = st_.history;
-        trigger_prepare();
-    }
+    if (host_.input().empty() && processor_edit_key(key.repr)) return edit(edit_key_kind(key.repr), all);
+    if (absorb(all, true)) trigger_prepare();
     return KeyResult::Noop;
 }
 
@@ -834,6 +899,10 @@ void AppContext::on_option(const std::string & name) {
     host_.set_option(name, false);
     if (!host_.input().empty() || host_.get_option("ascii_mode") || !host_.get_option("ai_rerank")) return;
     if (auto text = app_context_text()) prepare_text(*text);
+}
+
+void AppContext::on_edit() {
+    if (ai_ && host_.get_option("ai_rerank")) ai_->edit_reset_context();
 }
 
 void AppContext::on_commit() {
