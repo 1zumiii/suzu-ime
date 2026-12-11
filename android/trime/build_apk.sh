@@ -53,13 +53,13 @@ python3 -I "$SRC/gen_assets.py" --rime-suzu "$RS" --assets "$SRC/app/src/main/as
 # 2. 守护进程与应用内推理服务（由 core/ 交叉编译；客户端已并进 librime_jni.so，不构建 rime_llm_client）
 DEPS="${DEPS:-$IME_DEPS}"     # llama.cpp 源码所在目录（布局见 core/README.md）
 # 构建目录默认是 $W/build_host。CMake 缓存记着源码目录，同一父目录下的另一个 git worktree 也会用到这个工作目录，
-# 缓存属于别的工作树时 CMake 会拒绝配置，所以改用按本工作树目录名区分的 build_host-<目录名>。可用 HOST_BUILD 指定
+# 缓存属于别的工作树时 CMake 会拒绝配置，所以改用带源码路径散列的构建目录。可用 HOST_BUILD 指定
 if [[ -z "${HOST_BUILD:-}" ]]; then
   HOST_BUILD="$W/build_host"
   CACHED_SRC="$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$HOST_BUILD/CMakeCache.txt" 2>/dev/null || true)"
   if [[ -n "$CACHED_SRC" && "$CACHED_SRC" != "$REPO/core" ]]; then
-    HOST_BUILD="$W/build_host-$(basename "$REPO")"
-    echo "提示：$W/build_host 属于 $CACHED_SRC，本工作树改用 $HOST_BUILD"
+    HOST_BUILD="$W/build_host-$(printf '%s' "$REPO/core" | git hash-object --stdin)"
+    echo "提示：$W/build_host 属于 ${CACHED_SRC}，本工作树改用 $HOST_BUILD"
   fi
 fi
 cmake -S "$REPO/core" -B "$HOST_BUILD" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
