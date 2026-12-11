@@ -819,7 +819,7 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_generate(const std::string & con
     for (uint32_t e : entries) job->cand_tokens.push_back(lex->tokens(e));
 
     std::lock_guard<std::mutex> lk(mu_);
-    if (vocab_ != vocab) { res->status = ScoreStatus::Loading; return nullptr; }   // 同 begin_score：分词期间换了词表
+    if (vocab_ != vocab || lexicon_ != lex) { res->status = ScoreStatus::Loading; return nullptr; }
     if (job->ctx.empty()) { res->status = ScoreStatus::NoContext; return nullptr; }
     job->weight_a = cfg_.weight_a;
     job->wgen = weights_gen_;
@@ -989,6 +989,7 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
     bool plain_hit = false;
     {
         std::lock_guard<std::mutex> lk(mu_);
+        if (vocab_ != vocab || lexicon_ != lex) { res.status = ScoreStatus::Loading; return res; }
         if (ctx == lattice_snap_ctx_ && lex_gen == lattice_snap_lex_gen_) {
             auto it = lattice_snap_cache_.find(snap_key);
             if (it != lattice_snap_cache_.end()) {
@@ -1059,8 +1060,11 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
 
     {
         std::lock_guard<std::mutex> lk(mu_);
-        // 构词图期间换了词表：图里的词元不属于现在的模型
-        if (state_ != EngineState::Ready || vocab_ != vocab) { res.status = ScoreStatus::Loading; return res; }
+        // 构词图期间可能换了模型或词典。
+        if (state_ != EngineState::Ready || vocab_ != vocab || lexicon_ != lex) {
+            res.status = ScoreStatus::Loading;
+            return res;
+        }
         if (fault_) { res.status = ScoreStatus::Fault; return res; }        // 构词图期间熔断器可能已关闸
         if (paused_locked()) { res.status = ScoreStatus::Busy; return res; }
         job->submitted = Clock::now();
@@ -1124,9 +1128,15 @@ ScoreGenResult Engine::score_gen_impl(const std::string & context, const std::ve
     const Clock::time_point deadline =
         t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(budget_ms));
     ScoreGenResult out;
+    std::shared_ptr<const Vocab> vocab;
+    std::shared_ptr<const Lexicon> lex;
     {
         std::lock_guard<std::mutex> lk(mu_);
         stats_.sg_requests++;
+        if (mode != ScoreGenMode::GenFirst) {
+            vocab = vocab_;
+            lex = lexicon_;
+        }
     }
     if (mode == ScoreGenMode::GenFirst) {
         // 编码不合打分规则（如两个字母的简拼）：先生成，能生成才打分
@@ -1150,9 +1160,23 @@ ScoreGenResult Engine::score_gen_impl(const std::string & context, const std::ve
     {
         // 两边都要算：合成一个任务，工作线程共用一次解码（share_decode 关闭时照旧各排一个）
         std::lock_guard<std::mutex> lk(mu_);
-        if ((sj || gj) && state_ != EngineState::Ready) {
-            if (sj) { stats_.skip_loading++; out.score.status = ScoreStatus::Loading; sj.reset(); }
-            if (gj) { out.gen.status = ScoreStatus::Loading; gj.reset(); }
+        // 两个任务分别准备，期间模型可能已经换完并重新就绪。
+        if (state_ != EngineState::Ready || vocab_ != vocab) {
+            if (sj || out.score.status == ScoreStatus::Ok) {
+                stats_.skip_loading++;
+                out.score = {};
+                out.score.status = ScoreStatus::Loading;
+            }
+            if (gj || out.gen.status == ScoreStatus::Ok) {
+                out.gen = {};
+                out.gen.status = ScoreStatus::Loading;
+            }
+            return out;
+        }
+        if (lexicon_ != lex && (gj || out.gen.status == ScoreStatus::Ok)) {
+            gj.reset();
+            out.gen = {};
+            out.gen.status = ScoreStatus::Loading;
         }
         if (sj && gj && cfg_.share_decode && sj->ctx == gj->ctx) {
             sj->partner = gj;
