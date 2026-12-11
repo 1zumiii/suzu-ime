@@ -553,7 +553,7 @@ bool Engine::prepare(const std::string & context) {
     TokenSeq ctx = vocab->encode_context(context, chars);
     if (ctx.empty()) return false;
     std::lock_guard<std::mutex> lk(mu_);
-    if (state_ != EngineState::Ready) return false;
+    if (state_ != EngineState::Ready || vocab_ != vocab) return false;   // 分词期间换了词表：词元不属于现在的模型
     stats_.prepares++;
     const double t = now_ms();
     for (auto it = miss_recent_.begin(); it != miss_recent_.end(); ++it) {
@@ -710,6 +710,8 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_score(const std::string & contex
         for (Token t : job->cand_tokens[i]) if (vocab->is_unknown(t)) { job->oov[i] = 1; break; }
 
     std::lock_guard<std::mutex> lk(mu_);
+    // 锁外分词期间换了组合：词元按旧词表编号，不能交给新模型，也不能按它查缓存
+    if (vocab_ != vocab) { stats_.skip_loading++; res->status = ScoreStatus::Loading; return nullptr; }
     if (job->ctx.empty()) { stats_.no_context++; res->status = ScoreStatus::NoContext; return nullptr; }
     job->weight_a = cfg_.weight_a;
     job->wgen = weights_gen_;
@@ -817,6 +819,7 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_generate(const std::string & con
     for (uint32_t e : entries) job->cand_tokens.push_back(lex->tokens(e));
 
     std::lock_guard<std::mutex> lk(mu_);
+    if (vocab_ != vocab) { res->status = ScoreStatus::Loading; return nullptr; }   // 同 begin_score：分词期间换了词表
     if (job->ctx.empty()) { res->status = ScoreStatus::NoContext; return nullptr; }
     job->weight_a = cfg_.weight_a;
     job->wgen = weights_gen_;
@@ -1056,7 +1059,8 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
 
     {
         std::lock_guard<std::mutex> lk(mu_);
-        if (state_ != EngineState::Ready) { res.status = ScoreStatus::Loading; return res; }
+        // 构词图期间换了词表：图里的词元不属于现在的模型
+        if (state_ != EngineState::Ready || vocab_ != vocab) { res.status = ScoreStatus::Loading; return res; }
         if (fault_) { res.status = ScoreStatus::Fault; return res; }        // 构词图期间熔断器可能已关闸
         if (paused_locked()) { res.status = ScoreStatus::Busy; return res; }
         job->submitted = Clock::now();
