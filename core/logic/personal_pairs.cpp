@@ -157,7 +157,7 @@ void PersonalPairs::load_choices() {
             const std::string tmp = choice_path_ + ".tmp";
             std::string text;
             for (size_t i = first; i < keep.size(); i++) text += line_of(keep[i]) + "\n";
-            std::FILE * out = std::fopen(tmp.c_str(), "w");
+            std::FILE * out = std::fopen(tmp.c_str(), "wb");
             if (out) {
                 std::fwrite(text.data(), 1, text.size(), out);
                 std::fclose(out);
@@ -204,7 +204,7 @@ void PersonalPairs::init(const std::string & file_path) {
             const std::string tmp = path_ + ".tmp";
             std::string text;
             for (size_t i = first; i < keep.size(); i++) text += line_of(keep[i]) + "\n";
-            std::FILE * out = std::fopen(tmp.c_str(), "w");
+            std::FILE * out = std::fopen(tmp.c_str(), "wb");
             if (out) {
                 std::fwrite(text.data(), 1, text.size(), out);
                 std::fclose(out);

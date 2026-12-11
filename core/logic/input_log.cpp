@@ -52,7 +52,7 @@ void prune(const std::string & index_path, int days) {
             keep.push_back(line);
         }
     }
-    std::FILE * f = std::fopen(index_path.c_str(), "w");
+    std::FILE * f = std::fopen(index_path.c_str(), "wb");
     if (!f) return;
     std::string text;
     for (size_t k = 0; k < keep.size(); k++) text += keep[k] + "\n";

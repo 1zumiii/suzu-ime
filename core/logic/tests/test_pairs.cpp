@@ -182,6 +182,35 @@ TCASE("recent_words") {
     set_clock_for_test(nullptr);
 }
 
+TCASE("crlf_records") {
+    // Windows 上旧版本按文本模式追加，记录行是 \r\n 结尾：三份个人记录都要能读出来
+    auto d = t::fresh_dir("crlf");
+    const int64_t T = now_sec();
+    const std::string ts = std::to_string(T - 120);
+    t::spit(d / "recent_words.tsv", ts + "\t小翼\r\n");
+    t::spit(d / "recent_pairs.tsv", ts + "\t昨天\t小翼\r\n");
+    t::spit(d / "recent_choices.tsv", ts + "\t昨天\txiaoyi\t小翼\t2\r\n");
+    PersonalPairs pp;
+    pp.init((d / "recent_pairs.tsv").string());
+    CHECK(pp.eff("昨天", "小翼", T) > 0.9);
+    CHECK(pp.choice_eff("昨天", "xiaoyi", "小翼", T) > 1.9);
+    RecentConfig cfg;
+    cfg.unified = true;
+    RecentWords rw;
+    rw.init((d / "recent_words.tsv").string(), cfg, &pp);
+    std::vector<Cand> buf(1);
+    buf[0].text = "小翼";
+    buf[0].type = "phrase";
+    RankHints h;
+    std::vector<int> o;
+    rw.filter("xiaoyi", buf, {}, h, o);
+    CHECK_EQ(h.rec.count("小翼"), 1u);
+    // 新追加的记录不再带 \r
+    rw.on_commit({"小姨", "phrase"}, false, false);
+    CHECK(t::slurp(d / "recent_words.tsv").find("\t小姨\n") != std::string::npos);
+    CHECK(t::slurp(d / "recent_words.tsv").find("\t小姨\r\n") == std::string::npos);
+}
+
 #ifdef SUZU_REPO_ROOT
 TCASE("pair_base") {
     auto d = t::fresh_dir("base_test");

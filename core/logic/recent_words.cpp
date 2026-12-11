@@ -46,7 +46,7 @@ void RecentWords::init(const std::string & path, const RecentConfig & cfg, Perso
     if (!archive_append(path_, dropped)) return;   // 归档写不进去就先不截断
     std::string text;
     for (size_t i = raw.size() - maxr; i < raw.size(); i++) text += std::to_string(raw[i].ts) + "\t" + raw[i].text + "\n";
-    std::FILE * f = std::fopen(path_.c_str(), "w");
+    std::FILE * f = std::fopen(path_.c_str(), "wb");
     if (!f) return;
     std::fwrite(text.data(), 1, text.size(), f);
     std::fclose(f);

@@ -52,7 +52,7 @@ long long file_size(const std::string & path) {
 }
 
 bool append_text(const std::string & path, const std::string & text, long long * size_before) {
-    std::FILE * f = std::fopen(path.c_str(), "a");
+    std::FILE * f = std::fopen(path.c_str(), "ab");   // 二进制：Windows 上也写 \n，不转成 \r\n
     if (!f) { if (size_before) *size_before = -1; return false; }
     std::fseek(f, 0, SEEK_END);
     if (size_before) *size_before = std::ftell(f);
@@ -71,7 +71,10 @@ bool read_lines(const std::string & path, std::vector<std::string> & out) {
     std::ifstream in(path, std::ios::binary);
     if (!in) return false;
     std::string line;
-    while (std::getline(in, line)) out.push_back(line);
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        out.push_back(line);
+    }
     return true;
 }
 
@@ -104,7 +107,7 @@ bool archive_append(const std::string & path, const std::vector<std::string> & l
         text += lines[i];
     }
     text += '\n';
-    std::FILE * f = std::fopen(ap.c_str(), "a");
+    std::FILE * f = std::fopen(ap.c_str(), "ab");
     if (!f) return false;
     const bool ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
     std::fseek(f, 0, SEEK_END);

@@ -11,7 +11,7 @@ bool append_text(const std::string & path, const std::string & text, long long *
 long long file_size(const std::string & path);
 // 改名；目标已存在且改名失败时（Windows）先删目标再改
 bool replace_file(const std::string & src, const std::string & dst);
-// 按行读（去掉行尾的 \n，保留 \r，与 Lua 的 io.lines 一致）；文件打不开返回 false
+// 按行读，去掉行尾的 \n 与 \r（Windows 上旧版本按文本模式追加，记录行是 \r\n 结尾）；文件打不开返回 false
 bool read_lines(const std::string & path, std::vector<std::string> & out);
 std::string dir_of(const std::string & path);   // 最后一个 / 或 \ 之前；没有分隔符时为 "."
 std::string local_stamp();                      // os.date("%Y%m%d-%H%M%S")
