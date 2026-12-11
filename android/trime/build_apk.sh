@@ -5,7 +5,7 @@
 # 用法：android/trime/build_apk.sh [输出.apk]
 # 前提：JDK 17（brew install openjdk@17）、Android SDK（Gradle 会自动装平台）、NDK r28c（Trime 与推理部分共用）、
 #       CMake 3.31.6 的官方预编译包、llama.cpp 源码（见 core/README.md）、签名密钥（见 sign_apk.sh）。
-# 路径都可以用环境变量覆盖：工作目录 WORK 默认是仓库旁边的 rime-android-port/；CMake 与第三方源码在 IME_DEPS（默认 ~/Dev/ime-deps）；NDK 在 Android SDK 的 ndk/28.2.13676358。
+# 路径都可以用环境变量覆盖：工作目录 WORK 默认是仓库旁边的 rime-android-port/；CMake 与第三方源码在 IME_DEPS（默认 ~/Dev/ime-deps）；NDK 在 Android SDK 的 ndk/28.2.13676358；推理部分的 CMake 构建目录 HOST_BUILD 默认是 WORK 下的 build_host（见第 2 步）。
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -52,15 +52,25 @@ python3 -I "$SRC/gen_assets.py" --rime-suzu "$RS" --assets "$SRC/app/src/main/as
 
 # 2. 守护进程与应用内推理服务（由 core/ 交叉编译；客户端已并进 librime_jni.so，不构建 rime_llm_client）
 DEPS="${DEPS:-$IME_DEPS}"     # llama.cpp 源码所在目录（布局见 core/README.md）
-cmake -S "$REPO/core" -B "$W/build_host" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+# 构建目录默认是 $W/build_host。CMake 缓存记着源码目录，同一父目录下的另一个 git worktree 也会用到这个工作目录，
+# 缓存属于别的工作树时 CMake 会拒绝配置，所以改用按本工作树目录名区分的 build_host-<目录名>。可用 HOST_BUILD 指定
+if [[ -z "${HOST_BUILD:-}" ]]; then
+  HOST_BUILD="$W/build_host"
+  CACHED_SRC="$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$HOST_BUILD/CMakeCache.txt" 2>/dev/null || true)"
+  if [[ -n "$CACHED_SRC" && "$CACHED_SRC" != "$REPO/core" ]]; then
+    HOST_BUILD="$W/build_host-$(basename "$REPO")"
+    echo "提示：$W/build_host 属于 $CACHED_SRC，本工作树改用 $HOST_BUILD"
+  fi
+fi
+cmake -S "$REPO/core" -B "$HOST_BUILD" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-30 -DCMAKE_BUILD_TYPE=Release \
   -DSUZU_ANDROID_ARM_ARCH="$ARM_ARCH" -DSUZU_DEPS_ROOT="$DEPS" -DSUZU_BUILD_DAEMON=ON >/dev/null
-cmake --build "$W/build_host" --target rimellmd rimellm_service -j8
+cmake --build "$HOST_BUILD" --target rimellmd rimellm_service -j8
 JL="$SRC/app/src/main/jniLibs/arm64-v8a"; mkdir -p "$JL"
 rm -f "$JL/librime_llm.so"   # 旧版本残留，客户端已并进 librime_jni.so
-"$STRIP" --strip-unneeded -o "$JL/librimellmd.so" "$W/build_host/rimellmd"
+"$STRIP" --strip-unneeded -o "$JL/librimellmd.so" "$HOST_BUILD/rimellmd"
 # 应用自己的推理服务（AI 推理方式选“应用内”时由独立进程 :suzu_ai 加载）
-"$STRIP" --strip-unneeded -o "$JL/librimellm_service.so" "$W/build_host/librimellm_service.so"
+"$STRIP" --strip-unneeded -o "$JL/librimellm_service.so" "$HOST_BUILD/librimellm_service.so"
 
 # 3. Gradle（只编 arm64；未签名）
 ( cd "$SRC" && JAVA_HOME="$JAVA_HOME" PATH="$JAVA_HOME/bin:$PATH" ANDROID_HOME="$HOME/Library/Android/sdk" BUILD_ABI=arm64-v8a \
