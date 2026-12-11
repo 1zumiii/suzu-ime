@@ -56,6 +56,7 @@ set(SUZU_INPUT_SOURCES
   SuzuInput/Sources/Input/HostContextReader.swift
   SuzuInput/Sources/Input/SuzuInputController.swift
   SuzuInput/Sources/Input/InputActivity.swift
+  SuzuInput/Sources/Input/CaretTracker.swift
   SuzuInput/Sources/Input/CursorSwap.swift
   SuzuInput/Sources/UI/CandidatePanel.swift
   SuzuInput/Sources/UI/BadgeGlyph.swift)

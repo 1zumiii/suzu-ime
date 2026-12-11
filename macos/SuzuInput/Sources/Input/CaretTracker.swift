@@ -1,0 +1,479 @@
+import CoreGraphics
+import Foundation
+import os
+
+/// 读一次宿主的结果
+enum CaretProbe<Value> {
+    /// 宿主作答，有值
+    case value(Value)
+    /// 宿主作答，但眼下没有可用的值（有选区、读不到这段文字、不是可编辑的输入框等）
+    case none
+    /// 超时或出错：宿主没有及时作答
+    case failed
+
+    var value: Value? {
+        switch self {
+        case .value(let v): return v
+        case .none, .failed: return nil
+        }
+    }
+}
+
+/// 宿主送来的通知
+enum CaretEvent {
+    case focusChanged
+    case selectionChanged
+}
+
+/// 光标的读写来源（实际是辅助功能，测试里是假读取器）。
+/// 除了构造，所有方法和 onEvent 回调都只在 CaretTracker 的工作线程上调用
+protocol CaretSource: AnyObject {
+    var onEvent: ((CaretEvent) -> Void)? { get set }
+    /// 订阅焦点变化
+    func start() -> CaretProbe<Void>
+    /// 改为跟随宿主当前的焦点；.value 表示已订阅这个输入框的选区变化，.none 表示当前没有可用的输入框
+    func refocus() -> CaretProbe<Void>
+    /// 光标位置（宿主文档的 UTF-16 下标）；有选区时为 .none
+    func caret() -> CaretProbe<Int>
+    func length() -> CaretProbe<Int>
+    func text(_ range: NSRange) -> CaretProbe<String>
+    /// range 的屏幕矩形（原点在主屏左上，与辅助功能一致）
+    func bounds(_ range: NSRange) -> CaretProbe<CGRect>
+    func replace(_ range: NSRange, with text: String) -> CaretProbe<Void>
+    /// 退订全部通知
+    func stop()
+}
+
+/// 串行执行器。CaretTracker 的工作状态只在这里读写，同一时刻最多一个跨进程调用在等宿主
+protocol CaretExecutor: Sendable {
+    func run(_ work: @escaping @Sendable () -> Void)
+    func run(afterMs ms: Int, _ work: @escaping @Sendable () -> Void)
+}
+
+struct QueueExecutor: CaretExecutor {
+    let queue: DispatchQueue
+
+    func run(_ work: @escaping @Sendable () -> Void) { queue.async(execute: work) }
+
+    func run(afterMs ms: Int, _ work: @escaping @Sendable () -> Void) {
+        queue.asyncAfter(deadline: .now() + .milliseconds(ms), execute: work)
+    }
+}
+
+/// 计数，只有数字，不含任何文字
+struct CaretStats: Sendable, Equatable {
+    /// 收到的选区通知
+    var notifications = 0
+    /// 被合并进同一次处理的选区通知
+    var coalesced = 0
+    /// 刚按过键（自身编辑、上屏、英文直通、方向键）而没有读宿主的处理
+    var skippedForInput = 0
+    /// 实际向宿主发出的读写操作
+    var queries = 0
+    /// 其中超时或出错的
+    var failures = 0
+    /// 连续失败后暂停读取的次数
+    var suspensions = 0
+    /// 换词读取请求（调度）
+    var contextReads = 0
+    /// 判定为用户移动了光标、回调出去的次数（实际触发）
+    var moves = 0
+    /// 调用返回时结果已作废（会话已结束）而丢弃的次数
+    var discarded = 0
+    /// 单次操作的最长耗时
+    var slowestMs: UInt64 = 0
+}
+
+/// 跟踪宿主光标，判断用户是否主动移动了光标，并替光标换词读写宿主文字。
+///
+/// 所有跨进程读写都在执行器上串行进行，调用方（主线程）只投递请求、在回调里拿结果，从不等宿主。
+/// - 刚有按键或点击时（打字、上屏、删除、英文直通、方向键）收到的选区通知不读宿主，只把基准作废，
+///   停手 inputWindow 之后补读一次基准。方向键与点击由调用方自己发起换词。
+/// - 其余选区通知按原位置重读光标两侧的文字：文字没变而光标变了才算用户移动（例如鼠标），文字变了是编辑。
+/// - 通知与换词读取都合并：同一时刻最多一个在途操作、一个待处理的最新请求，旧请求直接以 nil 结束。
+/// - 连续 failureLimit 次超时或出错后暂停读取，直到焦点变化再试。
+/// - 焦点变化让 epoch 加一；带着旧 epoch 的核对与替换一律作废。stop 之后返回的结果全部丢弃。
+final class CaretTracker: @unchecked Sendable {
+    struct Context: Sendable {
+        let epoch: UInt64
+        let caret: Int
+        let before: String
+        let after: String
+    }
+
+    enum ContextResult: Sendable {
+        case context(Context)
+        /// 没有跟上可用的输入框，调用方可以改用 IMK
+        case noField
+        /// 读不到、已暂停或已作废：跳过这次换词
+        case skipped
+    }
+
+    enum Placement: @unchecked Sendable {
+        /// 光标动过、焦点换过或已作废
+        case moved
+        /// 光标还在原处；矩形读不到时为 nil
+        case placed(CGRect?)
+    }
+
+    static let window = 16
+    static let failureLimit = 3
+
+    private struct Shared: Sendable {
+        var stopped = false
+        var paused = false
+        var lastInput: UInt64 = 0
+        var epoch: UInt64 = 0
+        var stats = CaretStats()
+    }
+
+    private struct Baseline {
+        let caret: Int
+        let start: Int
+        let text: String
+    }
+
+    private struct ContextRequest {
+        let before: Int
+        let after: Int
+        let done: @Sendable (ContextResult) -> Void
+    }
+
+    private static let log = Logger(subsystem: "izumiii.suzu.inputmethod.Suzu", category: "caret")
+
+    private let source: CaretSource
+    private let executor: CaretExecutor
+    private let inputWindow: UInt64
+    private let now: @Sendable () -> UInt64
+    private let moved: @Sendable (Int) -> Void
+    private let shared = OSAllocatedUnfairLock(initialState: Shared())
+
+    // 以下只在执行器上读写
+    private var focused = false
+    private var epoch: UInt64 = 0
+    private var baseline: Baseline?
+    private var focusPending = false
+    private var selectionPending = false
+    private var passScheduled = false
+    private var refreshScheduled = false
+    private var failureRun = 0
+    private var suspended = false
+    private var contextRequest: ContextRequest?
+
+    init(source: CaretSource, executor: CaretExecutor, inputWindowMs: Int = 350,
+         now: @escaping @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds / 1_000_000 },
+         moved: @escaping @Sendable (Int) -> Void) {
+        self.source = source
+        self.executor = executor
+        inputWindow = UInt64(max(0, inputWindowMs))
+        self.now = now
+        self.moved = moved
+    }
+
+    // MARK: - 调用方（任意线程，不等宿主）
+
+    /// 订阅焦点变化。放到执行器上做：激活回调里宿主正等着输入法，向它注册通知会超时
+    func start() {
+        executor.run { [self] in
+            source.onEvent = { [weak self] event in self?.receive(event) }
+            register(retry: true)
+        }
+    }
+
+    /// 有按键或点击：之后一小段时间里的选区变化当作这次输入带动的，不读宿主
+    func noteInput() {
+        let t = now()
+        shared.withLock { $0.lastInput = t }
+    }
+
+    /// 正在组字或功能关闭时暂停读取
+    func setPaused(_ paused: Bool) {
+        let resumed = shared.withLock { s -> Bool in
+            let was = s.paused
+            s.paused = paused
+            return was && !paused
+        }
+        guard resumed else { return }
+        executor.run { [self] in
+            if !isStopped, focused, baseline == nil { scheduleRefresh() }
+        }
+    }
+
+    /// 结束跟踪。已经在等宿主的调用不能中途取消，它返回后结果会被丢弃
+    func stop() {
+        let first = shared.withLock { s -> Bool in
+            let was = s.stopped
+            s.stopped = true
+            return !was
+        }
+        guard first else { return }
+        executor.run { [self] in
+            finishContextRequest()
+            source.onEvent = nil
+            source.stop()
+            let s = stats
+            Self.log.debug("caret stop notifications=\(s.notifications) coalesced=\(s.coalesced) skipped=\(s.skippedForInput) queries=\(s.queries) failures=\(s.failures) suspensions=\(s.suspensions) reads=\(s.contextReads) moves=\(s.moves) discarded=\(s.discarded) slowestMs=\(s.slowestMs)")
+        }
+    }
+
+    var stats: CaretStats { shared.withLock { $0.stats } }
+
+    /// 当前焦点的代次，换焦点时加一
+    var currentEpoch: UInt64 { shared.withLock { $0.epoch } }
+
+    /// 读光标前后的文字。只保留最新的一个请求，被顶替的以 .skipped 结束；done 在执行器上调用
+    func readContext(before: Int, after: Int, done: @escaping @Sendable (ContextResult) -> Void) {
+        shared.withLock { $0.stats.contextReads += 1 }
+        executor.run { [self] in
+            guard !isStopped else {
+                done(.skipped)
+                return
+            }
+            if let old = contextRequest {
+                shared.withLock { $0.stats.coalesced += 1 }
+                old.done(.skipped)
+            }
+            contextRequest = ContextRequest(before: before, after: after, done: done)
+            schedulePass()
+        }
+    }
+
+    /// 核对焦点和光标都没变，再读候选窗的锚点（光标后一个字，行尾时取前一个字）；done 在执行器上调用
+    func place(epoch expected: UInt64, caret: Int, done: @escaping @Sendable (Placement) -> Void) {
+        executor.run { [self] in
+            guard !isStopped, focused, !suspended, expected == epoch,
+                  probe(source.caret()).value == caret, !discardIfStopped() else {
+                done(.moved)
+                return
+            }
+            var rect = probe(source.bounds(NSRange(location: caret, length: 1))).value
+            if rect == nil, caret > 0 { rect = probe(source.bounds(NSRange(location: caret - 1, length: 1))).value }
+            done(discardIfStopped() ? .moved : .placed(rect))
+        }
+    }
+
+    /// 替换前核对焦点、光标和原文都没变，否则什么也不改
+    func replace(epoch expected: UInt64, caret: Int, range: NSRange, original: String, with word: String) {
+        let location = range.location, length = range.length
+        executor.run { [self] in
+            let range = NSRange(location: location, length: length)
+            guard !isStopped, focused, !suspended, expected == epoch,
+                  probe(source.caret()).value == caret, !discardIfStopped(),
+                  probe(source.text(range)).value == original, !discardIfStopped() else { return }
+            _ = probe(source.replace(range, with: word))
+        }
+    }
+
+    /// 光标后一个字是汉字时才值得查：核心只查从光标处开始和跨过光标的各段，句尾、标点前查不出东西
+    static func swappable(_ scalars: [Unicode.Scalar], cursor: Int) -> Bool {
+        cursor >= 0 && cursor < scalars.count && (0x4E00...0x9FFF).contains(scalars[cursor].value)
+    }
+
+    // MARK: - 执行器
+
+    private var isStopped: Bool { shared.withLock { $0.stopped } }
+
+    /// 调用返回后检查：会话已结束时记一次丢弃
+    private func discardIfStopped() -> Bool {
+        shared.withLock { s -> Bool in
+            if s.stopped { s.stats.discarded += 1 }
+            return s.stopped
+        }
+    }
+
+    private func register(retry: Bool) {
+        guard !isStopped else { return }
+        switch probe(source.start()) {
+        case .value:
+            focusPending = true
+            schedulePass()
+        case .failed where retry:
+            executor.run(afterMs: 300) { [self] in register(retry: false) }
+        case .none, .failed:
+            break
+        }
+    }
+
+    private func receive(_ event: CaretEvent) {
+        guard !isStopped else { return }
+        switch event {
+        case .focusChanged:
+            focusPending = true
+        case .selectionChanged:
+            let merged = selectionPending
+            shared.withLock {
+                $0.stats.notifications += 1
+                if merged { $0.stats.coalesced += 1 }
+            }
+            guard focused else { return }
+            selectionPending = true
+        }
+        schedulePass()
+    }
+
+    private func schedulePass() {
+        guard !passScheduled else { return }
+        passScheduled = true
+        executor.run { [self] in pass() }
+    }
+
+    private func pass() {
+        passScheduled = false
+        guard !isStopped else {
+            finishContextRequest()
+            return
+        }
+        if focusPending {
+            focusPending = false
+            follow()
+        }
+        if selectionPending {
+            selectionPending = false
+            selectionChanged()
+        }
+        if let request = contextRequest {
+            contextRequest = nil
+            serve(request)
+        }
+    }
+
+    private func finishContextRequest() {
+        contextRequest?.done(.skipped)
+        contextRequest = nil
+    }
+
+    /// 焦点变了：作废旧基准和旧 epoch，清掉失败计数，重新订阅
+    private func follow() {
+        epoch &+= 1
+        let e = epoch
+        shared.withLock { $0.epoch = e }
+        baseline = nil
+        focused = false
+        failureRun = 0
+        suspended = false
+        let result = probe(source.refocus())
+        guard !discardIfStopped(), case .value = result else { return }
+        focused = true
+        scheduleRefresh()
+    }
+
+    private func sinceInput() -> (paused: Bool, elapsed: UInt64) {
+        let t = now()
+        let (paused, last) = shared.withLock { ($0.paused, $0.lastInput) }
+        return (paused, t >= last ? t - last : 0)
+    }
+
+    private func selectionChanged() {
+        guard focused else { return }
+        let (paused, elapsed) = sinceInput()
+        if paused || suspended {
+            baseline = nil
+            return
+        }
+        if elapsed < inputWindow {
+            // 这次输入带动的光标变化：不读宿主，停手后补读基准
+            baseline = nil
+            shared.withLock { $0.stats.skippedForInput += 1 }
+            scheduleRefresh(afterMs: Int(inputWindow - elapsed))
+            return
+        }
+        let old = baseline
+        baseline = nil
+        guard let current = snapshot(), !discardIfStopped() else { return }
+        baseline = current
+        // 没有可靠的基准时宁可不换词，保证正常输入
+        guard let old, current.caret != old.caret else { return }
+        // 按原位置重读：文字没变才是用户移动了光标
+        let range = NSRange(location: old.start, length: old.text.utf16.count)
+        guard probe(source.text(range)).value == old.text, !discardIfStopped() else { return }
+        shared.withLock { $0.stats.moves += 1 }
+        moved(current.caret)
+    }
+
+    private func scheduleRefresh(afterMs delay: Int = 0) {
+        guard !refreshScheduled else { return }
+        refreshScheduled = true
+        executor.run(afterMs: delay) { [self] in
+            refreshScheduled = false
+            refresh()
+        }
+    }
+
+    /// 补读基准。还在连续输入时继续往后推，打字期间不读宿主
+    private func refresh() {
+        guard !isStopped, focused, baseline == nil, !suspended else { return }
+        let (paused, elapsed) = sinceInput()
+        guard !paused else { return }
+        if elapsed < inputWindow {
+            scheduleRefresh(afterMs: Int(inputWindow - elapsed))
+            return
+        }
+        let current = snapshot()
+        if !discardIfStopped() { baseline = current }
+    }
+
+    /// 光标位置与两侧各 window 个 UTF-16 单元的文字；有选区或读不到时返回 nil
+    private func snapshot() -> Baseline? {
+        guard let caret = probe(source.caret()).value else { return nil }
+        let start = max(0, caret - Self.window)
+        let text: String?
+        switch probe(source.text(NSRange(location: start, length: caret - start + Self.window))) {
+        case .value(let t):
+            text = t
+        case .none:
+            text = probe(source.text(NSRange(location: start, length: caret - start))).value
+        case .failed:
+            return nil
+        }
+        guard let text else { return nil }
+        return Baseline(caret: caret, start: start, text: text)
+    }
+
+    private func serve(_ request: ContextRequest) {
+        guard focused else {
+            request.done(.noField)
+            return
+        }
+        guard !suspended, let caret = probe(source.caret()).value, !discardIfStopped() else {
+            request.done(.skipped)
+            return
+        }
+        let count = probe(source.length()).value ?? (caret + request.after)
+        let start = max(0, caret - request.before)
+        let end = min(max(count, caret), caret + request.after)
+        guard let before = probe(source.text(NSRange(location: start, length: caret - start))).value else {
+            request.done(.skipped)
+            return
+        }
+        let after = end > caret ? probe(source.text(NSRange(location: caret, length: end - caret))).value ?? "" : ""
+        guard !suspended, !discardIfStopped() else {
+            request.done(.skipped)
+            return
+        }
+        request.done(.context(Context(epoch: epoch, caret: caret, before: before, after: after)))
+    }
+
+    /// 发出一次读写并记账。暂停期间不碰宿主，直接当作失败
+    private func probe<T>(_ call: @autoclosure () -> CaretProbe<T>) -> CaretProbe<T> {
+        guard !suspended else { return .failed }
+        let begin = now()
+        let result = call()
+        let took = now() &- begin
+        let failed: Bool
+        if case .failed = result { failed = true } else { failed = false }
+        failureRun = failed ? failureRun + 1 : 0
+        let suspend = failed && failureRun >= Self.failureLimit
+        if suspend {
+            suspended = true
+            baseline = nil
+            Self.log.info("caret reads suspended until focus changes after \(Self.failureLimit) failures")
+        }
+        shared.withLock {
+            $0.stats.queries += 1
+            if failed { $0.stats.failures += 1 }
+            if suspend { $0.stats.suspensions += 1 }
+            $0.stats.slowestMs = max($0.stats.slowestMs, took)
+        }
+        return result
+    }
+}

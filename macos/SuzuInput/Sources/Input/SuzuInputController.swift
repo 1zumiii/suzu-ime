@@ -73,6 +73,8 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
     private func handleEvent(_ event: NSEvent, in client: IMKTextInput) -> Bool {
         guard !applying else { return false }
         if event.type == .keyDown { InputActivity.touch() }
+        // 按键、点击带动的选区变化不必读宿主：打字、上屏、删除、英文直通都算，方向键与点击下面自己发起换词
+        if event.type == .keyDown || event.type == .leftMouseDown { caretObserver?.noteInput() }
         // 换核心期间被激活的控制器没拿到会话，换完后的第一个键补上
         if SuzuApp.active !== self || session == nil { start(client) }
         host = client
@@ -80,7 +82,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         // 光标换词的候选正列着：数字键替换，Esc 收起，其他键收起后照常处理
         if let offer = swapper.offer, event.type == .keyDown {
             if let i = CursorSwapper.digitIndex(event), i < offer.options.count {
-                swapper.choose(i, client: client)
+                swapper.choose(i, client: client, observer: caretObserver)
                 SuzuApp.panel.hide()
                 return true
             }
@@ -425,6 +427,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
                 guard let self, SuzuApp.active === self, self.activation == current else { return }
                 self.caretMoved(to: caret)
             }
+            caretObserver?.setPaused(snapshot?.composing == true)
         }
     }
 
@@ -483,6 +486,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         }
         snapshot = next
         reader?.setComposing(next.composing)
+        caretObserver?.setPaused(next.composing || !SuzuApp.cursorSwapEnabled)
         let composition = InlineComposition(text: next.preedit, caret: next.caret,
                                             selectedStart: next.selectedStart, selectedEnd: next.selectedEnd)
         let inlineInterval = Self.signposter.beginInterval("inline_apply")
@@ -522,7 +526,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         guard !secure, SuzuApp.active === self, !CursorSwapper.unsupported(appID) else {
             return
         }
-        swapper.schedule(client: client, focused: caretObserver?.focused) { [weak self] offer in
+        swapper.schedule(client: client, observer: caretObserver) { [weak self] offer in
             guard let self, SuzuApp.active === self, !self.secure, self.snapshot?.composing != true,
                   let host = self.host else { self?.swapper.cancel(); return }
             self.showSwap(offer, on: host)
@@ -542,7 +546,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         SuzuApp.panel.show(page: swapper.page(offer), message: nil, anchor: rect,
                            hostLevel: Int(client.windowLevel())) { [weak self] action in
             guard let self, case .select(let index) = action, let host = self.host else { return }
-            self.swapper.choose(index, client: host)
+            self.swapper.choose(index, client: host, observer: self.caretObserver)
             SuzuApp.panel.hide()
         }
     }
