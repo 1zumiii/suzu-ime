@@ -64,6 +64,8 @@ interface EngineGateway {
     suspend fun simulateSequence(sequence: String): EngineResult
     suspend fun selectCandidate(index: Int): EngineResult
     suspend fun deleteCandidate(index: Int): EngineResult
+    /** pin（置顶，已置顶时取消）、hide（隐藏）、reduce（降频），作用在当前输入码下 */
+    suspend fun candidateAction(index: Int, action: String): EngineResult
     suspend fun candidatesRange(start: Int, limit: Int): List<Candidate>
     suspend fun schemaSwitches(): List<SchemaSwitch>
     suspend fun applySwitch(changes: Map<String, Boolean>)

@@ -163,6 +163,10 @@ class Rime {
     return suzu_jni::change_page(session(), backward);
   }
 
+  bool candidateAction(size_t index, const std::string& action) {
+    return suzu_jni::candidate_action(session(), index, action);
+  }
+
   std::vector<CandidateProto> getCandidates(int startIndex, int limit) {
     return suzu_jni::candidates(session(), startIndex, limit);
   }
@@ -402,6 +406,16 @@ Java_com_osfans_trime_core_Rime_deleteRimeCandidate(JNIEnv* env,
                                                     jint index,
                                                     jboolean global) {
   return Rime::Instance().deleteCandidate(index, global);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_osfans_trime_core_Rime_candidateRimeAction(JNIEnv* env,
+                                                    jclass /* thiz */,
+                                                    jint index,
+                                                    jstring action) {
+  if (index < 0) return false;
+  return Rime::Instance().candidateAction(static_cast<size_t>(index),
+                                          *CString(env, action));
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

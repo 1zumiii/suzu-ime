@@ -47,6 +47,8 @@ public:
     };
     bool select_at(size_t index);
     bool forget_at(size_t index);
+    // 对候选执行方案工具的动作：pin（置顶，已置顶时取消）、hide（隐藏）、reduce（降频），与对应快捷键相同
+    bool act_at(size_t index, const std::string & action);
     // 从 start 起最多 limit 个候选，按需向上游拉取；返回少于 limit 个表示已经到底
     std::vector<Candidate> candidates(size_t start, size_t limit);
     size_t highlighted() const;

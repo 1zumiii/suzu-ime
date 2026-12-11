@@ -220,6 +220,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
                     engineGateway.snapshot.value.composition.text
                 }
             },
+            rawInputProvider = { engineGateway.snapshot.value.rawInput },
             onReadOptions = { names -> keyboardCore.readOptions(names) },
             onAttachPrefs = { startPrefRelay() },
             onDetachPrefs = { stopPrefRelay() },

@@ -50,6 +50,9 @@ interface RimeApi {
 
     suspend fun deleteCandidate(idx: Int, global: Boolean): Boolean
 
+    /** 候选的置顶（pin，已置顶时取消）、隐藏（hide）、降频（reduce），与桌面快捷键相同 */
+    suspend fun candidateAction(idx: Int, action: String): Boolean
+
     suspend fun changeCandidatePage(backward: Boolean): Boolean
 
     suspend fun moveCursorPos(position: Int)

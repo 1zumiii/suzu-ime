@@ -230,3 +230,43 @@ TCASE("cold_word_drop 置顶快捷键") {
     CHECK_EQ(out.size(), 41u);
     CHECK(out.size() == 41 && out[0].cand.text == "词0" && out[40].cand.text == "远词");
 }
+
+TCASE("cold_word_drop 按动作名置顶、隐藏、降频（手机长按菜单）") {
+    t::FakeToolHost h;
+    h.s.ud = mk_user_dir("action");
+    auto p = suzu::addons::make_processor("cold_word_drop.processor");
+    auto f = suzu::addons::make_filter("cold_word_drop.filter");
+    p->configure(h);
+    t::Input in("xiao yi");
+    auto src = [] {
+        return std::vector<t::Item>{t::item("校医", "phrase", "xiao yi"), t::item("小姨", "phrase", "xiao yi"),
+                                    t::item("效益", "phrase", "xiao yi"), t::item("小翼", "phrase", "xiao yi"),
+                                    t::item("小义", "phrase", "xiao yi"), t::item("笑意", "phrase", "xiao yi")};
+    };
+    // 不认识的动作、没有高亮候选：不处理
+    CHECK(p->action("pin", in.view(), h) == suzu::pipeline::KeyResult::Noop);
+    t::Item pin = t::item("小翼", "phrase", "xiao yi");
+    h.hl = &pin;
+    CHECK(p->action("frobnicate", in.view(), h) == suzu::pipeline::KeyResult::Noop);
+
+    CHECK(p->action("pin", in.view(), h) == suzu::pipeline::KeyResult::Accepted);
+    t::Item hide = t::item("校医", "phrase", "xiao yi");
+    h.hl = &hide;
+    CHECK(p->action("hide", in.view(), h) == suzu::pipeline::KeyResult::Accepted);
+    t::Item red = t::item("小姨", "phrase", "xiao yi");
+    h.hl = &red;
+    CHECK(p->action("reduce", in.view(), h) == suzu::pipeline::KeyResult::Accepted);
+    CHECK_EQ(h.refreshed, 3);
+    f->configure(h);
+    auto out = t::run_filter(*f, in, src(), 10);
+    // 小翼置顶；校医隐藏；小姨降到置顶词之后的第 4 位
+    CHECK_EQ(t::join(t::texts(out)), std::string("小翼,效益,小义,笑意,小姨"));
+    CHECK(!out.empty() && out[0].cand.pinned);
+
+    // 再对置顶词执行 pin：取消
+    h.hl = &pin;
+    CHECK(p->action("pin", in.view(), h) == suzu::pipeline::KeyResult::Accepted);
+    f->configure(h);
+    out = t::run_filter(*f, in, src(), 10);
+    CHECK(!out.empty() && !out[0].cand.pinned);
+}

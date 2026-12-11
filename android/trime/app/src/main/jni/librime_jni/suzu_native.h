@@ -26,6 +26,8 @@ bool process_key(RimeSessionId id, int keycode, int mask);
 bool simulate_key_sequence(RimeSessionId id, const std::string& sequence);
 bool select_candidate(RimeSessionId id, size_t index, bool global);
 bool delete_candidate(RimeSessionId id, size_t index, bool global);
+// 候选长按菜单的置顶、隐藏、降频（NativeSession::act_at）；没有原生会话时返回 false
+bool candidate_action(RimeSessionId id, size_t index, const std::string& action);
 bool change_page(RimeSessionId id, bool backward);
 
 // 上屏文字（取走）：Rime 的上屏加上 Suzu 自己上屏的文字

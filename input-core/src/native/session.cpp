@@ -536,6 +536,25 @@ struct NativeSession::Impl {
         return ok;
     }
 
+    // 对第 i 个候选执行方案工具的动作（置顶、隐藏、降频，见 cold_word_drop）：先高亮它，再交给工具处理器
+    bool act_global(size_t i, const std::string & name) {
+        refresh_tools();
+        if (tool_procs.empty()) return false;
+        ensure(i + 1);
+        if (i >= list.size()) return false;
+        highlight(i);
+        const std::string in_raw = host->input();
+        const std::string in_compact = compact(in_raw);
+        try {
+            for (auto & p : tool_procs) {
+                if (p->action(name, {in_raw, in_compact, tools.config_gen()}, tool_host) == pipeline::KeyResult::Accepted)
+                    return true;
+            }
+        } catch (const std::exception &) {
+        }
+        return false;
+    }
+
     // ------------------------------------------------------------ 按键
     // 现在上屏会得到的文字（Rime 的 get_commit_text）：高亮的是 Suzu 生成的候选时按它算
     std::optional<std::string> current_commit_text() {
@@ -840,6 +859,11 @@ bool NativeSession::select_at(size_t index) {
 bool NativeSession::forget_at(size_t index) {
     std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);
     return impl_->forget_global(index);
+}
+
+bool NativeSession::act_at(size_t index, const std::string & action) {
+    std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);
+    return impl_->act_global(index, action);
 }
 
 bool NativeSession::active() const {

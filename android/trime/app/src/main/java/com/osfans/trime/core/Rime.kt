@@ -224,6 +224,10 @@ class Rime :
         deleteRimeCandidate(idx, global).also { emitResponse() }
     }
 
+    override suspend fun candidateAction(idx: Int, action: String): Boolean = withRimeContext {
+        candidateRimeAction(idx, action).also { emitResponse() }
+    }
+
     override suspend fun changeCandidatePage(backward: Boolean): Boolean = withRimeContext {
         changeRimeCandidatePage(backward).also { emitResponse() }
     }
@@ -631,6 +635,9 @@ class Rime :
 
         @JvmStatic
         external fun deleteRimeCandidate(index: Int, global: Boolean): Boolean
+
+        @JvmStatic
+        external fun candidateRimeAction(index: Int, action: String): Boolean
 
         @JvmStatic
         external fun changeRimeCandidatePage(backward: Boolean): Boolean

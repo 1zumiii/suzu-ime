@@ -62,6 +62,9 @@ class RimeEngineGateway(
     override suspend fun deleteCandidate(index: Int): EngineResult =
         runCaptured { deleteCandidate(index, global = true) }
 
+    override suspend fun candidateAction(index: Int, action: String): EngineResult =
+        runCaptured { candidateAction(index, action) }
+
     override suspend fun candidatesRange(start: Int, limit: Int): List<Candidate> =
         rime.runOnReady { getCandidates(start, limit).map { Candidate(it.text, it.comment) } }
 

@@ -30,6 +30,7 @@ class AndroidKeyboardRenderer(
     private val panelHost: PanelHost,
     private val keyStateProvider: () -> KeyState = { KeyState(false, false, false, "") },
     private val preeditProvider: () -> String = { "" },
+    private val rawInputProvider: () -> String = { "" },
     private val onReadOptions: (Set<String>) -> Unit = {},
     private val onAttachPrefs: () -> Unit = {},
     private val onDetachPrefs: () -> Unit = {},
@@ -52,6 +53,7 @@ class AndroidKeyboardRenderer(
             preeditProvider = preeditProvider,
             panelHost = panelHost,
             onPalette = onPalette,
+            rawInputProvider = rawInputProvider,
         )
         inputView = view
         service.setInputView(view)

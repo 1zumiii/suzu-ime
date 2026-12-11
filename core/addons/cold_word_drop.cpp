@@ -470,6 +470,21 @@ public:
         else if (hide_key_.matches(key)) action = 2;
         else if (reduce_key_.matches(key)) action = 3;
         else if (pin_key_.matches(key)) action = 4;
+        return apply(action, in, host);
+    }
+
+    // 动作名：drop、hide、reduce、pin，与快捷键 key_binder/*_cand 一一对应
+    pipeline::KeyResult action(std::string_view name, const pipeline::InputView & in, pipeline::ToolHost & host) override {
+        int action = 0;
+        if (name == "drop") action = 1;
+        else if (name == "hide") action = 2;
+        else if (name == "reduce") action = 3;
+        else if (name == "pin") action = 4;
+        return apply(action, in, host);
+    }
+
+private:
+    pipeline::KeyResult apply(int action, const pipeline::InputView & in, pipeline::ToolHost & host) {
         if (action == 0) return pipeline::KeyResult::Noop;
 
         const pipeline::Item * hl = host.highlighted();
@@ -514,7 +529,6 @@ public:
         return pipeline::KeyResult::Accepted;
     }
 
-private:
     std::shared_ptr<ColdWordStore> store_;
     KeySpec drop_key_;
     KeySpec hide_key_;

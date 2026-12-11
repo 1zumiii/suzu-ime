@@ -337,6 +337,10 @@
     <string name="suzu_rank_emoji_defer">Emoji 推迟位置</string>
     <string name="suzu_rank_emoji_defer_summary">将 Emoji 排在指定数量的文字候选之后，设为 0 时不调整位置。</string>
     <string name="suzu_module_status">功能状态</string>
+    <string name="suzu_pin_word">置顶</string>
+    <string name="suzu_unpin_word">取消置顶</string>
+    <string name="suzu_reduce_word">降频</string>
+    <string name="suzu_hide_word">在这个拼音下隐藏</string>
     <string name="suzu_mark_word">降低此 AI 候选的排序</string>
     <string name="suzu_unmark_word">取消降低排序</string>
     <string name="suzu_word_marked">之后排在同组候选末尾：%1$s</string>

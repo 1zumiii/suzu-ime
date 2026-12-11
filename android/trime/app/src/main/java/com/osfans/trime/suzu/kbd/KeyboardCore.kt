@@ -52,6 +52,8 @@ class KeyboardCore(
 
     override fun deleteCandidate(index: Int) = session.deleteCandidate(index)
 
+    override fun candidateAction(index: Int, action: String) = session.candidateAction(index, action)
+
     override fun commitText(text: String) = session.commitText(text)
 
     override fun replaceBeforeCursor(n: Int, text: String) = session.replaceBeforeCursor(n, text)

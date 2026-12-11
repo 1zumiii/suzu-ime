@@ -122,6 +122,7 @@ class SuzuInputView(
     private val keyStateProvider: () -> KeyState,
     private val preeditProvider: () -> String,
     private val panelHost: PanelHost,
+    private val rawInputProvider: () -> String = { "" },
     private val onPalette: (ThemeScope) -> Unit = {},
 ) : ConstraintLayout(context) {
     val themedContext = context.withTheme(android.R.style.Theme_DeviceDefault_Settings)
@@ -248,9 +249,12 @@ class SuzuInputView(
     private var secondLayoutPassNeeded = false
     private var secondLayoutPassDone = false
 
-    private val candidateActionMenu = CandidateActionMenu(context) { index ->
-        actions().deleteCandidate(index)
-    }
+    private val candidateActionMenu = CandidateActionMenu(
+        context,
+        deleteCandidate = { index -> actions().deleteCandidate(index) },
+        candidateAction = { index, action -> actions().candidateAction(index, action) },
+        rawInput = rawInputProvider,
+    )
 
     val candidateAdapter = CompactCandidateViewAdapter(themeScope).apply {
         setOnItemClickListener { _, _, position ->

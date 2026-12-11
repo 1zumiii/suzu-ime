@@ -408,6 +408,14 @@ class InputSession(
         }
     }
 
+    fun candidateAction(index: Int, action: String) {
+        enqueue(sessionScoped = true) {
+            if (current == null) return@enqueue
+            val result = engine.candidateAction(index, action)
+            applyEngineOutput(result.commits)
+        }
+    }
+
     suspend fun loadCandidates(start: Int, limit: Int): List<Candidate> {
         val requestedGeneration = generation
         val response = CompletableDeferred<List<Candidate>>(currentCoroutineContext()[Job])

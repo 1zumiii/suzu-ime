@@ -118,6 +118,11 @@ public:
     virtual void configure(ToolHost & host) = 0;
     // 在 Rime 处理按键之前调用。Noop 表示交给下一个处理器和 Rime
     virtual KeyResult process(const KeyEvent & key, const InputView & in, ToolHost & host) = 0;
+    // 前端的显式动作（如手机候选长按菜单的“置顶”），作用于高亮候选。不认识的动作返回 Noop
+    virtual KeyResult action(std::string_view name, const InputView & in, ToolHost & host) {
+        (void)name; (void)in; (void)host;
+        return KeyResult::Noop;
+    }
 };
 
 }  // namespace suzu::pipeline

@@ -198,6 +198,13 @@ bool delete_candidate(RimeSessionId id, size_t index, bool global) {
   return global ? n->forget_at(index) : n->forget_on_page(index);
 }
 
+bool candidate_action(RimeSessionId id, size_t index, const std::string& action) {
+  NativeSession* n = native_for(id);
+  if (!n) return false;
+  n->after_rime();
+  return n->act_at(index, action);
+}
+
 bool change_page(RimeSessionId id, bool backward) {
   NativeSession* n = native_for(id);
   if (!n) return api()->change_page(id, backward);

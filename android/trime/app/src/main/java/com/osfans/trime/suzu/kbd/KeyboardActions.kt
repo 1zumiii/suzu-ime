@@ -21,6 +21,8 @@ interface KeyboardActions {
 
     fun selectCandidate(index: Int)
     fun deleteCandidate(index: Int)
+    /** pin（置顶，已置顶时取消）、hide（隐藏）、reduce（降频） */
+    fun candidateAction(index: Int, action: String)
 
     fun commitText(text: String)
 

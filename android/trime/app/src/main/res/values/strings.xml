@@ -338,6 +338,10 @@
     <string name="suzu_rank_emoji_defer">Emoji position</string>
     <string name="suzu_rank_emoji_defer_summary">Show emoji after this many text candidates. Set to 0 to leave the order unchanged.</string>
     <string name="suzu_module_status">Feature status</string>
+    <string name="suzu_pin_word">Pin to top</string>
+    <string name="suzu_unpin_word">Unpin</string>
+    <string name="suzu_reduce_word">Move down</string>
+    <string name="suzu_hide_word">Hide for this input</string>
     <string name="suzu_mark_word">Lower this AI candidate</string>
     <string name="suzu_unmark_word">Undo candidate lowering</string>
     <string name="suzu_word_marked">Will rank last in its candidate group: %1$s</string>
