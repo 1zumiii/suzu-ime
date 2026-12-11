@@ -119,14 +119,22 @@ final class AXCaretSource: CaretSource {
     }
 
     func caret() -> CaretProbe<Int> {
+        switch selection() {
+        case .value(let range): return range.length == 0 ? .value(range.location) : .none
+        case .none: return .none
+        case .failed: return .failed
+        }
+    }
+
+    func selection() -> CaretProbe<NSRange> {
         guard let focused, !IsSecureEventInputEnabled() else { return .none }
         var sel: CFTypeRef?
         let st = AXUIElementCopyAttributeValue(focused, kAXSelectedTextRangeAttribute as CFString, &sel)
         guard st == .success else { return Self.miss(st) }
         guard let sel, CFGetTypeID(sel) == AXValueGetTypeID() else { return .none }
         var range = CFRange()
-        guard AXValueGetValue(sel as! AXValue, .cfRange, &range), range.length == 0 else { return .none }
-        return .value(range.location)
+        guard AXValueGetValue(sel as! AXValue, .cfRange, &range) else { return .none }
+        return .value(NSRange(location: range.location, length: range.length))
     }
 
     func length() -> CaretProbe<Int> {
@@ -164,13 +172,16 @@ final class AXCaretSource: CaretSource {
         return .value(rect)
     }
 
-    /// 选中 range 再写入新文字
-    func replace(_ range: NSRange, with text: String) -> CaretProbe<Void> {
+    func select(_ range: NSRange) -> CaretProbe<Void> {
         guard let focused, !IsSecureEventInputEnabled() else { return .none }
         var r = CFRange(location: range.location, length: range.length)
         guard let value = AXValueCreate(.cfRange, &r) else { return .none }
-        let ss = AXUIElementSetAttributeValue(focused, kAXSelectedTextRangeAttribute as CFString, value)
-        guard ss == .success else { return Self.miss(ss) }
+        let st = AXUIElementSetAttributeValue(focused, kAXSelectedTextRangeAttribute as CFString, value)
+        return st == .success ? .value(()) : Self.miss(st)
+    }
+
+    func insert(_ text: String) -> CaretProbe<Void> {
+        guard let focused, !IsSecureEventInputEnabled() else { return .none }
         let st = AXUIElementSetAttributeValue(focused, kAXSelectedTextAttribute as CFString, text as CFString)
         return st == .success ? .value(()) : Self.miss(st)
     }
@@ -216,8 +227,10 @@ final class CaretObserver {
         }
     }
 
-    func replace(epoch: UInt64, caret: Int, range: NSRange, original: String, with word: String) {
-        tracker.replace(epoch: epoch, caret: caret, range: range, original: original, with: word)
+    /// 选词时同步调用：按键代次和截止时间从这一刻算起。done 在辅助功能线程上调用
+    func replace(epoch: UInt64, caret: Int, range: NSRange, original: String, with word: String,
+                 done: @escaping @Sendable (CaretTracker.ReplaceResult) -> Void = { _ in }) {
+        tracker.replace(epoch: epoch, caret: caret, range: range, original: original, with: word, done: done)
     }
 
     /// 辅助功能的屏幕矩形（原点在主屏左上）换成 Cocoa 坐标（原点在主屏左下）
@@ -383,7 +396,8 @@ final class CursorSwapper {
         return CandidatePage(rows: rows, highlighted: 0, number: 0, last: true)
     }
 
-    /// 替换第 i 个候选。经辅助功能的替换在后台核对光标和原文后进行，这里只交出请求；
+    /// 替换第 i 个候选。返回 true 只表示这次选择已处理，不表示宿主已经改动：
+    /// 经辅助功能的替换交给后台，在截止时间内核对按键代次、焦点、光标和原文后才写入，结果计入 CaretTracker 的计数；
     /// 经 IMK 的光标动过或原文已不在原处时不替换，返回 false
     @discardableResult
     func choose(_ i: Int, client: IMKTextInput, observer: CaretObserver?) -> Bool {

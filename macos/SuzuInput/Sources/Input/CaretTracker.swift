@@ -35,11 +35,16 @@ protocol CaretSource: AnyObject {
     func refocus() -> CaretProbe<Void>
     /// 光标位置（宿主文档的 UTF-16 下标）；有选区时为 .none
     func caret() -> CaretProbe<Int>
+    /// 当前选区（含长度为 0 的光标）
+    func selection() -> CaretProbe<NSRange>
     func length() -> CaretProbe<Int>
     func text(_ range: NSRange) -> CaretProbe<String>
     /// range 的屏幕矩形（原点在主屏左上，与辅助功能一致）
     func bounds(_ range: NSRange) -> CaretProbe<CGRect>
-    func replace(_ range: NSRange, with text: String) -> CaretProbe<Void>
+    /// 把选区设为 range（替换的第一步，也用来把光标放回原处）
+    func select(_ range: NSRange) -> CaretProbe<Void>
+    /// 用 text 替换当前选区（替换的第二步）
+    func insert(_ text: String) -> CaretProbe<Void>
     /// 退订全部通知
     func stop()
 }
@@ -80,6 +85,14 @@ struct CaretStats: Sendable, Equatable {
     var moves = 0
     /// 调用返回时结果已作废（会话已结束）而丢弃的次数
     var discarded = 0
+    /// 换词替换请求
+    var writes = 0
+    /// 其中实际写入成功的
+    var replaced = 0
+    /// 核对不通过而放弃的（有新按键、焦点变了、过了截止时间、光标或原文变了）
+    var abandoned = 0
+    /// 写到一半作废或失败、把光标放回原处的
+    var restored = 0
     /// 单次操作的最长耗时
     var slowestMs: UInt64 = 0
 }
@@ -93,6 +106,8 @@ struct CaretStats: Sendable, Equatable {
 /// - 通知与换词读取都合并：同一时刻最多一个在途操作、一个待处理的最新请求，旧请求直接以 nil 结束。
 /// - 连续 failureLimit 次超时或出错后暂停读取，直到焦点变化再试。
 /// - 焦点变化让 epoch 加一；带着旧 epoch 的核对与替换一律作废。stop 之后返回的结果全部丢弃。
+/// - 替换分两步（先选中再写入）。写入前和两步之间都重新核对会话、焦点、按键代次与截止时间，
+///   中途作废时把光标放回原处，不留下选中的原文。
 final class CaretTracker: @unchecked Sendable {
     struct Context: Sendable {
         let epoch: UInt64
@@ -109,6 +124,14 @@ final class CaretTracker: @unchecked Sendable {
         case skipped
     }
 
+    enum ReplaceResult: Sendable {
+        case replaced
+        /// 核对不通过，宿主文字没有改动
+        case skipped
+        /// 写入出错或超时；已尝试把光标放回原处
+        case failed
+    }
+
     enum Placement: @unchecked Sendable {
         /// 光标动过、焦点换过或已作废
         case moved
@@ -118,11 +141,15 @@ final class CaretTracker: @unchecked Sendable {
 
     static let window = 16
     static let failureLimit = 3
+    /// 选词后多久之内还可以写入宿主，超过就放弃
+    static let replaceWindowMs = 250
 
     private struct Shared: Sendable {
         var stopped = false
         var paused = false
         var lastInput: UInt64 = 0
+        /// 按键或点击的代次，每次输入加一
+        var inputGeneration: UInt64 = 0
         var epoch: UInt64 = 0
         var stats = CaretStats()
     }
@@ -183,7 +210,10 @@ final class CaretTracker: @unchecked Sendable {
     /// 有按键或点击：之后一小段时间里的选区变化当作这次输入带动的，不读宿主
     func noteInput() {
         let t = now()
-        shared.withLock { $0.lastInput = t }
+        shared.withLock {
+            $0.lastInput = t
+            $0.inputGeneration &+= 1
+        }
     }
 
     /// 正在组字或功能关闭时暂停读取
@@ -212,7 +242,7 @@ final class CaretTracker: @unchecked Sendable {
             source.onEvent = nil
             source.stop()
             let s = stats
-            Self.log.debug("caret stop notifications=\(s.notifications) coalesced=\(s.coalesced) skipped=\(s.skippedForInput) queries=\(s.queries) failures=\(s.failures) suspensions=\(s.suspensions) reads=\(s.contextReads) moves=\(s.moves) discarded=\(s.discarded) slowestMs=\(s.slowestMs)")
+            Self.log.debug("caret stop notifications=\(s.notifications) coalesced=\(s.coalesced) skipped=\(s.skippedForInput) queries=\(s.queries) failures=\(s.failures) suspensions=\(s.suspensions) reads=\(s.contextReads) moves=\(s.moves) discarded=\(s.discarded) writes=\(s.writes) replaced=\(s.replaced) abandoned=\(s.abandoned) restored=\(s.restored) slowestMs=\(s.slowestMs)")
         }
     }
 
@@ -252,15 +282,30 @@ final class CaretTracker: @unchecked Sendable {
         }
     }
 
-    /// 替换前核对焦点、光标和原文都没变，否则什么也不改
-    func replace(epoch expected: UInt64, caret: Int, range: NSRange, original: String, with word: String) {
+    /// 替换 range。调用时记下按键代次，并定下截止时间（withinMs 之后）。
+    /// 写入前核对会话、焦点、按键代次、截止时间、光标和原文；两步之间再核对一次，并确认选区正是 range。
+    /// 任何一项不符都不写入，已经选中时把光标放回原处。done 在执行器上调用
+    func replace(epoch expected: UInt64, caret: Int, range: NSRange, original: String, with word: String,
+                 withinMs: Int = CaretTracker.replaceWindowMs,
+                 done: @escaping @Sendable (ReplaceResult) -> Void = { _ in }) {
         let location = range.location, length = range.length
+        let deadline = now() &+ UInt64(max(0, withinMs))
+        let generation = shared.withLock { s -> UInt64 in
+            s.stats.writes += 1
+            return s.inputGeneration
+        }
         executor.run { [self] in
-            let range = NSRange(location: location, length: length)
-            guard !isStopped, focused, !suspended, expected == epoch,
-                  probe(source.caret()).value == caret, !discardIfStopped(),
-                  probe(source.text(range)).value == original, !discardIfStopped() else { return }
-            _ = probe(source.replace(range, with: word))
+            let check = WriteCheck(epoch: expected, generation: generation, deadline: deadline)
+            let result = write(NSRange(location: location, length: length), caret: caret, original: original,
+                               word: word, check: check)
+            shared.withLock {
+                switch result {
+                case .replaced: $0.stats.replaced += 1
+                case .skipped: $0.stats.abandoned += 1
+                case .failed: break
+                }
+            }
+            done(result)
         }
     }
 
@@ -453,9 +498,56 @@ final class CaretTracker: @unchecked Sendable {
         request.done(.context(Context(epoch: epoch, caret: caret, before: before, after: after)))
     }
 
-    /// 发出一次读写并记账。暂停期间不碰宿主，直接当作失败
-    private func probe<T>(_ call: @autoclosure () -> CaretProbe<T>) -> CaretProbe<T> {
-        guard !suspended else { return .failed }
+    private struct WriteCheck {
+        let epoch: UInt64
+        let generation: UInt64
+        let deadline: UInt64
+    }
+
+    /// 会话没结束、焦点没变（也没有待处理的焦点变化）、选词之后没有新按键、还没过截止时间
+    private func valid(_ check: WriteCheck) -> Bool {
+        guard !discardIfStopped(), !focusPending, focused, !suspended, check.epoch == epoch else { return false }
+        let generation = shared.withLock { $0.inputGeneration }
+        return generation == check.generation && now() <= check.deadline
+    }
+
+    private func write(_ range: NSRange, caret: Int, original: String, word: String, check: WriteCheck) -> ReplaceResult {
+        guard valid(check), probe(source.caret()).value == caret, valid(check),
+              probe(source.text(range)).value == original, valid(check) else { return .skipped }
+        switch probe(source.select(range)) {
+        case .value:
+            break
+        case .none:
+            // 宿主拒绝设置选区，文字和光标都没动
+            return .skipped
+        case .failed:
+            // 超时的设置可能稍后才生效，放回光标，避免留下选中的原文
+            restore(caret)
+            return .failed
+        }
+        // 两步之间：用户可能刚按了键、点了别处或换了焦点。选区还是这次选中的才放回光标，
+        // 选区已经被用户改到别处时不再动它
+        let current = probe(source.selection()).value
+        guard current == range, valid(check) else {
+            if current == nil || current == range { restore(caret) }
+            return .skipped
+        }
+        guard case .value = probe(source.insert(word)) else {
+            restore(caret)
+            return .failed
+        }
+        return .replaced
+    }
+
+    /// 把光标放回选词时的位置，取消第一步留下的选区
+    private func restore(_ caret: Int) {
+        shared.withLock { $0.stats.restored += 1 }
+        _ = probe(source.select(NSRange(location: caret, length: 0)), force: true)
+    }
+
+    /// 发出一次读写并记账。暂停期间不碰宿主，直接当作失败；force 用于把光标放回原处，暂停时也要做
+    private func probe<T>(_ call: @autoclosure () -> CaretProbe<T>, force: Bool = false) -> CaretProbe<T> {
+        guard force || !suspended else { return .failed }
         let begin = now()
         let result = call()
         let took = now() &- begin

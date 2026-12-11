@@ -657,14 +657,18 @@ struct FrontendChecks {
     }
 }
 
-/// 可控制返回时机的假读取器：文档、光标、失败与阻塞都由测试设置
+/// 可控制返回时机的假读取器：文档、选区、失败与阻塞都由测试设置
 final class FakeCaretSource: CaretSource, @unchecked Sendable {
     private struct Doc: Sendable {
         var text: [UInt16] = []
-        var caret: Int? = 0
+        var selection: NSRange? = NSRange(location: 0, length: 0)
         var failing = false
+        var failInsert = false
         var holdNext = false
         var replaced: [String] = []
+        var selects = 0
+        /// 第一步（设置选区）成功之后、第二步之前执行一次，模拟这段时间里用户的操作
+        var betweenSteps: (@Sendable () -> Void)?
     }
 
     private let doc = OSAllocatedUnfairLock(initialState: Doc())
@@ -676,11 +680,17 @@ final class FakeCaretSource: CaretSource, @unchecked Sendable {
         let units = Array(text.utf16)
         doc.withLock {
             $0.text = units
-            $0.caret = caret
+            $0.selection = caret.map { NSRange(location: $0, length: 0) }
         }
     }
 
+    func setSelection(_ range: NSRange) { doc.withLock { $0.selection = range } }
+
     func setFailing(_ failing: Bool) { doc.withLock { $0.failing = failing } }
+
+    func setFailInsert(_ fail: Bool) { doc.withLock { $0.failInsert = fail } }
+
+    func betweenSteps(_ work: @escaping @Sendable () -> Void) { doc.withLock { $0.betweenSteps = work } }
 
     /// 下一次读取停在宿主里，直到 release
     func hold() { doc.withLock { $0.holdNext = true } }
@@ -688,6 +698,9 @@ final class FakeCaretSource: CaretSource, @unchecked Sendable {
     func release() { gate.signal() }
 
     var replaced: [String] { doc.withLock { $0.replaced } }
+    var string: String { doc.withLock { String(decoding: $0.text, as: UTF16.self) } }
+    var currentSelection: NSRange? { doc.withLock { $0.selection } }
+    var selects: Int { doc.withLock { $0.selects } }
 
     private func current() -> Doc {
         let hold = doc.withLock { d -> Bool in
@@ -709,8 +722,15 @@ final class FakeCaretSource: CaretSource, @unchecked Sendable {
     func caret() -> CaretProbe<Int> {
         let d = current()
         if d.failing { return .failed }
-        guard let caret = d.caret else { return .none }
-        return .value(caret)
+        guard let sel = d.selection, sel.length == 0 else { return .none }
+        return .value(sel.location)
+    }
+
+    func selection() -> CaretProbe<NSRange> {
+        let d = current()
+        if d.failing { return .failed }
+        guard let sel = d.selection else { return .none }
+        return .value(sel)
     }
 
     func length() -> CaretProbe<Int> {
@@ -730,14 +750,29 @@ final class FakeCaretSource: CaretSource, @unchecked Sendable {
         return d.failing ? .failed : .value(CGRect(x: Double(range.location) * 10, y: 0, width: 10, height: 20))
     }
 
-    func replace(_ range: NSRange, with text: String) -> CaretProbe<Void> {
+    func select(_ range: NSRange) -> CaretProbe<Void> {
         let d = current()
         if d.failing { return .failed }
-        let lower = range.location, upper = range.location + range.length
-        guard lower >= 0, upper <= d.text.count else { return .none }
+        guard range.location >= 0, range.length >= 0, range.location + range.length <= d.text.count else { return .none }
+        let hook = doc.withLock { doc -> (@Sendable () -> Void)? in
+            doc.selection = range
+            doc.selects += 1
+            let hook = range.length > 0 ? doc.betweenSteps : nil
+            if hook != nil { doc.betweenSteps = nil }
+            return hook
+        }
+        hook?()
+        return .value(())
+    }
+
+    func insert(_ text: String) -> CaretProbe<Void> {
+        let d = current()
+        if d.failing || d.failInsert { return .failed }
+        guard let sel = d.selection else { return .none }
         let units = Array(text.utf16)
         doc.withLock {
-            $0.text.replaceSubrange(lower..<upper, with: units)
+            $0.text.replaceSubrange(sel.location..<sel.location + sel.length, with: units)
+            $0.selection = NSRange(location: sel.location + units.count, length: 0)
             $0.replaced.append(text)
         }
         return .value(())
