@@ -215,15 +215,20 @@ final class CaretObserver {
 
     func setPaused(_ paused: Bool) { tracker.setPaused(paused) }
 
-    func context(before: Int, after: Int) async -> CaretTracker.ContextResult {
+    /// 开始一次换词：之后的按键作废这次换词的读取与定位
+    func ticket(ms: Int) -> CaretTracker.Ticket { tracker.ticket(ms: ms) }
+
+    func extend(_ ticket: CaretTracker.Ticket, ms: Int) -> CaretTracker.Ticket { tracker.extend(ticket, ms: ms) }
+
+    func context(ticket: CaretTracker.Ticket, before: Int, after: Int) async -> CaretTracker.ContextResult {
         await withCheckedContinuation { c in
-            tracker.readContext(before: before, after: after) { c.resume(returning: $0) }
+            tracker.readContext(ticket: ticket, before: before, after: after) { c.resume(returning: $0) }
         }
     }
 
-    func place(epoch: UInt64, caret: Int) async -> CaretTracker.Placement {
+    func place(ticket: CaretTracker.Ticket, epoch: UInt64, caret: Int) async -> CaretTracker.Placement {
         await withCheckedContinuation { c in
-            tracker.place(epoch: epoch, caret: caret) { c.resume(returning: $0) }
+            tracker.place(ticket: ticket, epoch: epoch, caret: caret) { c.resume(returning: $0) }
         }
     }
 
@@ -257,6 +262,10 @@ final class CursorSwapper {
     private static let readBefore = 40
     private static let readAfter = 24
     private static let delayMs = 60
+    /// 从发起换词到读完光标附近文字的期限（含等待宿主更新选区的 delayMs）
+    private static let readBudgetMs = 400
+    /// 查完词之后核对光标、取锚点的期限
+    private static let placeBudgetMs = 200
 
     private(set) var offer: Offer?
     private(set) var pendingCaret: Int?
@@ -271,7 +280,9 @@ final class CursorSwapper {
     }
 
     /// 稍等宿主更新选区，再读光标附近的文字去查；查到可列的候选时回调 show。
-    /// 辅助功能读写都在后台，读不到、宿主太慢或结果过期时跳过这次换词，不影响输入
+    /// 辅助功能读写都在后台，读不到、宿主太慢或结果过期时跳过这次换词，不影响输入。
+    /// 读取与定位各有期限（readBudgetMs、placeBudgetMs），选词后的替换另有期限（CaretTracker.replaceWindowMs）；
+    /// 核心查词的耗时不计在内
     func schedule(client: IMKTextInput, observer: CaretObserver?, show: @escaping @MainActor (Offer) -> Void) {
         cancel()
         guard SuzuApp.cursorSwapEnabled, let core = SuzuApp.core else {
@@ -279,14 +290,16 @@ final class CursorSwapper {
         }
         let current = token
         nonisolated(unsafe) let host = client
+        // 发起时就记下按键代次：之后再有按键，排队中的读取与定位都直接作废
+        let ticket = observer?.ticket(ms: Self.readBudgetMs)
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(Self.delayMs))
             guard let self, self.token == current else {
                 return
             }
             let result: CaretTracker.ContextResult
-            if let observer {
-                result = await observer.context(before: Self.readBefore, after: Self.readAfter)
+            if let observer, let ticket {
+                result = await observer.context(ticket: ticket, before: Self.readBefore, after: Self.readAfter)
             } else {
                 // 没有辅助功能权限时才改用 IMK；有权限却没有监听（例如功能是激活之后才打开的）时跳过，
                 // 不在主线程上同步读宿主
@@ -324,7 +337,9 @@ final class CursorSwapper {
                     // 核对光标没动；经辅助功能读的顺便取候选窗锚点
                     var anchor: NSRect?
                     if let epoch {
-                        guard let observer, case .placed(let rect) = await observer.place(epoch: epoch, caret: caret),
+                        guard let observer, let ticket,
+                              case .placed(let rect) = await observer.place(
+                                  ticket: observer.extend(ticket, ms: Self.placeBudgetMs), epoch: epoch, caret: caret),
                               self.token == current else { return }
                         anchor = rect.map { CaretObserver.cocoaRect($0) }
                     } else {

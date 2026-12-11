@@ -93,6 +93,8 @@ struct CaretStats: Sendable, Equatable {
     var abandoned = 0
     /// 写到一半作废或失败、把光标放回原处的
     var restored = 0
+    /// 换词的读取或定位因为开始之后有了新按键、过了截止时间而放弃的
+    var expired = 0
     /// 单次操作的最长耗时
     var slowestMs: UInt64 = 0
 }
@@ -103,7 +105,9 @@ struct CaretStats: Sendable, Equatable {
 /// - 刚有按键或点击时（打字、上屏、删除、英文直通、方向键）收到的选区通知不读宿主，只把基准作废，
 ///   停手 inputWindow 之后补读一次基准。方向键与点击由调用方自己发起换词。
 /// - 其余选区通知按原位置重读光标两侧的文字：文字没变而光标变了才算用户移动（例如鼠标），文字变了是编辑。
-/// - 通知与换词读取都合并：同一时刻最多一个在途操作、一个待处理的最新请求，旧请求直接以 nil 结束。
+/// - 通知、换词读取与定位都合并：同一时刻最多一个在途操作，每种请求只留一个待处理的最新请求，旧请求直接作废。
+/// - 换词的读取与定位各有截止时间，并带着开始时的按键代次：排队期间或读到一半有了新按键、过了截止时间就放弃，
+///   不再继续读宿主。
 /// - 连续 failureLimit 次超时或出错后暂停读取，直到焦点变化再试；同一步骤持续失败时，其他步骤的成功不清零它的计数。
 /// - 焦点变化让 epoch 加一；带着旧 epoch 的核对与替换一律作废。stop 之后返回的结果全部丢弃。
 /// - 焦点分四种状态：订阅中、超时、确认不支持、可用。只有确认不支持时调用方才改用 IMK，
@@ -173,10 +177,24 @@ final class CaretTracker: @unchecked Sendable {
         let text: String
     }
 
+    /// 一次换词的凭据：开始时的按键代次与这一阶段的截止时间
+    struct Ticket: Sendable {
+        let generation: UInt64
+        let deadline: UInt64
+    }
+
     private struct ContextRequest {
+        let ticket: Ticket?
         let before: Int
         let after: Int
         let done: @Sendable (ContextResult) -> Void
+    }
+
+    private struct PlaceRequest {
+        let ticket: Ticket?
+        let epoch: UInt64
+        let caret: Int
+        let done: @Sendable (Placement) -> Void
     }
 
     private static let log = Logger(subsystem: "izumiii.suzu.inputmethod.Suzu", category: "caret")
@@ -206,6 +224,7 @@ final class CaretTracker: @unchecked Sendable {
     private var stepFailures: [Step: Int] = [:]
     private var suspended = false
     private var contextRequest: ContextRequest?
+    private var placeRequest: PlaceRequest?
 
     init(source: CaretSource, executor: CaretExecutor, inputWindowMs: Int = 350,
          now: @escaping @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds / 1_000_000 },
@@ -262,7 +281,7 @@ final class CaretTracker: @unchecked Sendable {
             source.onEvent = nil
             source.stop()
             let s = stats
-            Self.log.debug("caret stop notifications=\(s.notifications) coalesced=\(s.coalesced) skipped=\(s.skippedForInput) queries=\(s.queries) failures=\(s.failures) suspensions=\(s.suspensions) reads=\(s.contextReads) moves=\(s.moves) discarded=\(s.discarded) writes=\(s.writes) replaced=\(s.replaced) abandoned=\(s.abandoned) restored=\(s.restored) slowestMs=\(s.slowestMs)")
+            Self.log.debug("caret stop notifications=\(s.notifications) coalesced=\(s.coalesced) skipped=\(s.skippedForInput) queries=\(s.queries) failures=\(s.failures) suspensions=\(s.suspensions) reads=\(s.contextReads) moves=\(s.moves) discarded=\(s.discarded) writes=\(s.writes) replaced=\(s.replaced) abandoned=\(s.abandoned) restored=\(s.restored) expired=\(s.expired) slowestMs=\(s.slowestMs)")
         }
     }
 
@@ -271,8 +290,20 @@ final class CaretTracker: @unchecked Sendable {
     /// 当前焦点的代次，换焦点时加一
     var currentEpoch: UInt64 { shared.withLock { $0.epoch } }
 
-    /// 读光标前后的文字。只保留最新的一个请求，被顶替的以 .skipped 结束；done 在执行器上调用
-    func readContext(before: Int, after: Int, done: @escaping @Sendable (ContextResult) -> Void) {
+    /// 开始一次换词：记下当前的按键代次，并定下这一阶段读写宿主的截止时间
+    func ticket(ms: Int) -> Ticket {
+        let generation = shared.withLock { $0.inputGeneration }
+        return Ticket(generation: generation, deadline: now() &+ UInt64(max(0, ms)))
+    }
+
+    /// 同一次换词的下一阶段：按键代次不变，截止时间从现在重新算
+    func extend(_ ticket: Ticket, ms: Int) -> Ticket {
+        Ticket(generation: ticket.generation, deadline: now() &+ UInt64(max(0, ms)))
+    }
+
+    /// 读光标前后的文字。只保留最新的一个请求，被顶替的以 .skipped 结束。
+    /// 带 ticket 时，排队期间或读到一半有了新按键、过了截止时间也以 .skipped 结束；done 在执行器上调用
+    func readContext(ticket: Ticket? = nil, before: Int, after: Int, done: @escaping @Sendable (ContextResult) -> Void) {
         shared.withLock { $0.stats.contextReads += 1 }
         executor.run { [self] in
             guard !isStopped else {
@@ -283,24 +314,26 @@ final class CaretTracker: @unchecked Sendable {
                 shared.withLock { $0.stats.coalesced += 1 }
                 old.done(.skipped)
             }
-            contextRequest = ContextRequest(before: before, after: after, done: done)
+            contextRequest = ContextRequest(ticket: ticket, before: before, after: after, done: done)
             schedulePass()
         }
     }
 
-    /// 核对焦点和光标都没变，再读候选窗的锚点（光标后一个字，行尾时取前一个字）；done 在执行器上调用
-    func place(epoch expected: UInt64, caret: Int, done: @escaping @Sendable (Placement) -> Void) {
+    /// 核对焦点和光标都没变，再读候选窗的锚点（光标后一个字，行尾时取前一个字）。
+    /// 与读取一样只保留最新的一个请求，被顶替、过期或焦点已变的以 .moved 结束；done 在执行器上调用
+    func place(ticket: Ticket? = nil, epoch expected: UInt64, caret: Int,
+               done: @escaping @Sendable (Placement) -> Void) {
         executor.run { [self] in
-            guard !isStopped, focused, !suspended, expected == epoch,
-                  probe(.caret, source.caret()).value == caret, !discardIfStopped() else {
+            guard !isStopped else {
                 done(.moved)
                 return
             }
-            var rect = probe(.bounds, source.bounds(NSRange(location: caret, length: 1))).value
-            if rect == nil, caret > 0 {
-                rect = probe(.bounds, source.bounds(NSRange(location: caret - 1, length: 1))).value
+            if let old = placeRequest {
+                shared.withLock { $0.stats.coalesced += 1 }
+                old.done(.moved)
             }
-            done(discardIfStopped() ? .moved : .placed(rect))
+            placeRequest = PlaceRequest(ticket: ticket, epoch: expected, caret: caret, done: done)
+            schedulePass()
         }
     }
 
@@ -405,11 +438,26 @@ final class CaretTracker: @unchecked Sendable {
             contextRequest = nil
             serve(request)
         }
+        if let request = placeRequest {
+            placeRequest = nil
+            serve(request)
+        }
     }
 
     private func finishContextRequest() {
         contextRequest?.done(.skipped)
         contextRequest = nil
+        placeRequest?.done(.moved)
+        placeRequest = nil
+    }
+
+    /// 这次换词已经过期：开始之后有了新按键，或过了这一阶段的截止时间。过期时记一次
+    private func expired(_ ticket: Ticket?) -> Bool {
+        guard let ticket else { return false }
+        let generation = shared.withLock { $0.inputGeneration }
+        let gone = generation != ticket.generation || now() > ticket.deadline
+        if gone { shared.withLock { $0.stats.expired += 1 } }
+        return gone
     }
 
     /// 焦点变了：作废旧基准和旧 epoch，清掉失败计数，重新订阅
@@ -517,6 +565,11 @@ final class CaretTracker: @unchecked Sendable {
     }
 
     private func serve(_ request: ContextRequest) {
+        let ticket = request.ticket
+        guard !expired(ticket) else {
+            request.done(.skipped)
+            return
+        }
         switch focus {
         case .ready:
             break
@@ -527,23 +580,39 @@ final class CaretTracker: @unchecked Sendable {
             request.done(.skipped)
             return
         }
-        guard !suspended, let caret = probe(.caret, source.caret()).value, !discardIfStopped() else {
+        guard !suspended, let caret = probe(.caret, source.caret()).value, !discardIfStopped(), !expired(ticket) else {
             request.done(.skipped)
             return
         }
         let count = probe(.length, source.length()).value ?? (caret + request.after)
         let start = max(0, caret - request.before)
         let end = min(max(count, caret), caret + request.after)
-        guard let before = probe(.text, source.text(NSRange(location: start, length: caret - start))).value else {
+        guard !expired(ticket),
+              let before = probe(.text, source.text(NSRange(location: start, length: caret - start))).value,
+              !expired(ticket) else {
             request.done(.skipped)
             return
         }
         let after = end > caret ? probe(.text, source.text(NSRange(location: caret, length: end - caret))).value ?? "" : ""
-        guard !suspended, !discardIfStopped() else {
+        guard !suspended, !discardIfStopped(), !expired(ticket) else {
             request.done(.skipped)
             return
         }
         request.done(.context(Context(epoch: epoch, caret: caret, before: before, after: after)))
+    }
+
+    private func serve(_ request: PlaceRequest) {
+        let caret = request.caret
+        guard !expired(request.ticket), focused, !suspended, request.epoch == epoch,
+              probe(.caret, source.caret()).value == caret, !discardIfStopped(), !expired(request.ticket) else {
+            request.done(.moved)
+            return
+        }
+        var rect = probe(.bounds, source.bounds(NSRange(location: caret, length: 1))).value
+        if rect == nil, caret > 0, !expired(request.ticket) {
+            rect = probe(.bounds, source.bounds(NSRange(location: caret - 1, length: 1))).value
+        }
+        request.done(discardIfStopped() || expired(request.ticket) ? .moved : .placed(rect))
     }
 
     private struct WriteCheck {
