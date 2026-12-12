@@ -328,8 +328,10 @@
     <string name="suzu_fuzzy">Fuzzy pinyin</string>
     <string name="suzu_fuzzy_ai">AI fuzzy pinyin</string>
     <string name="suzu_fuzzy_ai_summary">Favor fuzzy matches that fit the context. Takes effect immediately and may change the first suggestion for exact spellings.</string>
-    <string name="suzu_fuzzy_pairs">Optional initials</string>
-    <string name="suzu_fuzzy_deploy">Changes automatically redeploy the input method.</string>
+    <string name="suzu_fuzzy_deploy">Changes to these initials take effect after automatic redeployment.</string>
+    <string name="suzu_fuzzy_pending">Saved. Waiting to redeploy…</string>
+    <string name="suzu_fuzzy_deploying">Redeploying…</string>
+    <string name="suzu_fuzzy_retry">Redeployment failed. Tap to retry.</string>
     <string name="suzu_ranking">Ranking parameters</string>
     <string name="suzu_cat_long_sentence">Sentence input</string>
     <string name="suzu_cat_mixed">Mixed Chinese and English</string>

@@ -327,8 +327,10 @@
     <string name="suzu_fuzzy">模糊音</string>
     <string name="suzu_fuzzy_ai">AI 模糊音增强</string>
     <string name="suzu_fuzzy_ai_summary">让 AI 更倾向于选择符合上文的模糊音候选。立即生效，可能影响准确拼写时的首选。</string>
-    <string name="suzu_fuzzy_pairs">可选声母</string>
-    <string name="suzu_fuzzy_deploy">确认更改后将自动重新部署输入法。</string>
+    <string name="suzu_fuzzy_deploy">更改声母组合后，输入法会自动重新部署。</string>
+    <string name="suzu_fuzzy_pending">已保存，等待重新部署…</string>
+    <string name="suzu_fuzzy_deploying">正在重新部署…</string>
+    <string name="suzu_fuzzy_retry">重新部署失败，点按重试。</string>
     <string name="suzu_ranking">排序参数</string>
     <string name="suzu_cat_long_sentence">整句输入</string>
     <string name="suzu_cat_mixed">中英混输</string>

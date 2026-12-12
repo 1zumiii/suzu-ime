@@ -6,7 +6,12 @@
 package com.osfans.trime.suzu.settings
 
 import com.osfans.trime.TrimeApplication
+import com.osfans.trime.daemon.RimeDaemon
 import com.osfans.trime.daemon.RimeSession
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,17 +31,61 @@ object SettingsDeploy {
     private val _running = MutableStateFlow(false)
     val running: StateFlow<Boolean> = _running.asStateFlow()
 
+    // 设置页退出后 MainViewModel 的会话可能已释放，延迟部署单独持有会话。
+    internal val fuzzy by lazy {
+        FuzzyDeployQueue(TrimeApplication.getInstance().coroutineScope, running) {
+            val name = "SuzuFuzzyDeploy"
+            val session = RimeDaemon.createSession(name)
+            try {
+                deploy(session)
+            } finally {
+                RimeDaemon.destroySession(name)
+            }
+        }
+    }
+
+    private suspend fun deploy(rime: RimeSession): Boolean = try {
+        _running.value = true
+        withTimeoutOrNull(TIMEOUT_MS) {
+            runCatching { rime.runOnReady { deploy() } }.isSuccess
+        } ?: false
+    } finally {
+        _running.value = false
+    }
+
     /** 在主线程调用。已有部署在进行时不再发起，返回 false。[onFinished] 在主线程回调是否成功 */
     fun start(rime: RimeSession, onFinished: (Boolean) -> Unit = {}): Boolean {
         if (_running.value) return false
         _running.value = true
         TrimeApplication.getInstance().coroutineScope.launch {
-            val ok = withTimeoutOrNull(TIMEOUT_MS) {
-                runCatching { rime.runOnReady { deploy() } }.isSuccess
-            } ?: false
-            _running.value = false
-            onFinished(ok)
+            onFinished(deploy(rime))
         }
         return true
+    }
+}
+
+/** 主线程合并连续点选。只取消未开始的请求，部署中的改动留到本轮结束后一起应用。 */
+internal class FuzzyDeployQueue(
+    private val scope: CoroutineScope,
+    private val running: StateFlow<Boolean>,
+    private val deploy: suspend () -> Boolean,
+) {
+    enum class State { Idle, Pending, Deploying, Failed }
+
+    private val status = MutableStateFlow(State.Idle)
+    val state = status.asStateFlow()
+    private var pending: Job? = null
+
+    fun request() {
+        pending?.cancel()
+        status.value = State.Pending
+        pending = scope.launch {
+            delay(600)
+            running.first { !it }
+            pending = null
+            status.value = State.Deploying
+            val ok = runCatching { deploy() }.getOrDefault(false)
+            if (pending == null) status.value = if (ok) State.Idle else State.Failed
+        }
     }
 }
