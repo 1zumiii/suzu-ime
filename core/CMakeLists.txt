@@ -56,7 +56,7 @@ add_library(suzu_model STATIC
   model/fused_model.cpp)
 
 # ---------------------------------------------------------------- 词典索引（候选生成用；只依赖词表）
-add_library(suzu_lexicon STATIC lexicon/lexicon.cpp lexicon/lexicon_sources.cpp)
+add_library(suzu_lexicon STATIC lexicon/lexicon.cpp lexicon/lexicon_sources.cpp lexicon/lexicon_typo.cpp)
 target_include_directories(suzu_lexicon PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(suzu_model PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(suzu_model PRIVATE ${SUZU_LLAMA_DIR}/vendor/hash)

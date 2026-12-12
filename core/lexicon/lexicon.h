@@ -19,6 +19,10 @@
 
 namespace suzu {
 
+struct TypoLattice;
+struct TypoOptions;
+class Keyboard;
+
 struct InputUnit {
     std::string text;     // 音节（如 yang）或声母（如 s、zh）
     bool initial = false; // true：声母，匹配以它开头的任何音节
@@ -101,6 +105,11 @@ public:
     // 光标换词：这几个字按词典里的读音（每字至多 3 种）组合，找到含原文的同音组时返回组里的其他词
     // （按词频降序，至多 max 个，字数与原文相同）。不是词典里的词、读音对不上或没有同音词时返回空
     std::vector<std::string> homophones(const TokenSeq & toks, size_t max) const;
+
+    // 键盘误触纠错词图（实现与类型见 lexicon_typo.h / .cpp）：先调用 build_lattice 得到精确词图原样保留，
+    // 再按模式加纠错音节边，另走一轮 DFS 生成纠错词与 Context 词，追加在各跨度精确词之后
+    TypoLattice build_lattice_typo(const std::string & input, int max_homophones, int max_abbrev, const Keyboard & kb,
+                                   const TypoOptions & opt) const;
 
 private:
     static constexpr int kLatticeMaxChars = 8;

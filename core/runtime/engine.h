@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "lexicon/lexicon.h"
+#include "lexicon/lexicon_typo.h"
 #include "model/fused_model.h"
 #include "model/suzu_model.h"
 #include "runtime/clock.h"
@@ -84,6 +85,20 @@ struct MixedResult {
     std::vector<double> scores;
     bool has_plain = false;
     double plain = 0.0;
+};
+
+// 键盘误触纠错：纠错词图上的分池束搜索（零编辑池与纠错池各自剪枝），零编辑池用主模型上下文，
+// 纠错词用另一套模型上下文（同一份权重，KV 与词分缓存独立），零编辑路径的分数因此不受纠错计算影响。
+// 是否让纠错候选顶替精确首选由调用方按 margin / cost 判定
+struct TypoResult {
+    ScoreStatus status = ScoreStatus::Error;
+    std::vector<std::string> exact_texts;   // 零编辑池终点，按分数降序
+    std::vector<double> exact_scores;
+    std::string corr_text;                  // 纠错池最好的一条（恰好一次纠错）；空 = 没有
+    double corr_score = 0;
+    float cost = 0;                         // 它消费的纠错音节边的原始代价
+    double margin = 0;                      // 模型分差：纠错候选减精确首选（都去掉先验），两者都有时才有意义
+    bool has_margin = false;
 };
 
 // 第一阶段合并请求：打分与生成一次提交，共用一个时限
@@ -214,6 +229,10 @@ public:
     LatticeResult lattice_decode(const std::string & context, const std::string & input, int beam,
                                  int max_homophones, double budget_ms, int max_abbrev = 0,
                                  WaitPolicy policy = WaitPolicy::Sync);
+    // 键盘误触纠错（见 TypoResult）。输入须是小写字母串；没有可用的纠错音节边时返回 NotApplicable
+    TypoResult typo_decode(const std::string & context, const std::string & input, int beam, int beam_corr,
+                           int max_homophones, double budget_ms, const TypoOptions & opt,
+                           WaitPolicy policy = WaitPolicy::Sync);
     // 词的词典权重（词频先验）；词典未就绪或词不在索引里返回 -1。
     int word_weight(const std::string & word) const;
     // 同音词（见 Lexicon::homophones）；词典或词表未就绪时返回空
@@ -281,6 +300,9 @@ private:
     void start_lexicon_load_locked(const EngineConfig & cfg, uint64_t gen);
     void run_score(const std::shared_ptr<ScoreJob> & job);
     void run_lattice(const std::shared_ptr<ScoreJob> & job);
+    void run_typo(const std::shared_ptr<ScoreJob> & job);
+    bool ensure_typo_model();          // 工作线程：按需创建纠错用的第二套模型上下文
+    void drop_typo_model();
     LatticeResult lattice_decode_impl(const std::string & context, const std::string & input, int beam,
                                       int max_homophones, double budget_ms, int max_abbrev,
                                       const MixedOptions * mixed = nullptr,
@@ -383,6 +405,19 @@ private:
     static constexpr size_t kLatticeWordCacheMax = 65536;
     std::unordered_map<std::string, double> lattice_word_cache_;
     uint64_t lattice_word_wgen_ = 0;
+
+    // 纠错用的第二套模型上下文与它的词分缓存（只在工作线程上访问）。权重文件与主模型相同（mmap 共享页），
+    // 只多占 KV 与计算缓冲。主模型加载时记下选项，第一次纠错请求时创建，卸载或换模型时释放
+    std::shared_ptr<Scorer> typo_model_;
+    FusedModel * typo_fused_ = nullptr;
+    ModelOptions typo_mo_;
+    ModelPlan typo_plan_;
+    int typo_sched_ = 1;
+    bool typo_load_failed_ = false;
+    TokenSeq typo_word_ctx_;
+    uint64_t typo_word_lex_gen_ = 0;
+    uint64_t typo_word_wgen_ = 0;
+    std::unordered_map<std::string, double> typo_word_cache_;
 
     // 词图神经束搜索的完整结果快照缓存（受 mu_ 保护；退格或重输同一编码时秒回）
     struct LatticeSnapshot {

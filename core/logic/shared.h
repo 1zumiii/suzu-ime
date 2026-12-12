@@ -9,6 +9,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "logic/ai_backend.h"
 #include "logic/glyph_guard.h"
 #include "logic/personal_pairs.h"
 #include "logic/recent_words.h"
@@ -114,6 +115,9 @@ struct SessionState {
     RankHints rank_hints;
     std::optional<bool> refresh_opt;
     bool in_filter = false;
+    // 纠错结果按（上文, 输入）缓存，翻页和重绘不重算
+    std::string typo_key;
+    std::optional<TypoOutcome> typo_val;
 };
 
 }  // namespace suzu::logic

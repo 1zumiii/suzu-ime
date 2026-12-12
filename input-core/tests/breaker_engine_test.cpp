@@ -252,6 +252,19 @@ int main(int argc, char ** argv) {
         // 插队可能改变上文槽复用路径，不同批次矩阵核存在已知微弱浮点噪声（单词至多 ~0.05，整句累计 < 0.25）
         CHECK(std::abs(after_preempt.scores[0] - ref.scores[0]) < 0.25);
         engine.set_late_result_observer(nullptr);
+
+        // 5) 键盘误触纠错：jintiantisnqi（tian 的 a 按成 s）纠回“今天天气”；零编辑首选与普通词图一致
+        g_case = "typo_decode";
+        TypoOptions topt;
+        TypoResult tr = engine.typo_decode("", "jintiantisnqi", 2, 1, 7, 5000.0, topt);
+        CHECK(tr.status == ScoreStatus::Ok);
+        CHECK(tr.corr_text == "今天天气");
+        CHECK(tr.cost > 0);
+        TypoResult tz = engine.typo_decode(long_ctx_a, "womenmingtian", 2, 1, 7, 5000.0, topt);
+        LatticeResult lz = engine.lattice_decode(long_ctx_a, "womenmingtian", 2, 7, 5000.0);
+        CHECK(tz.status == ScoreStatus::Ok && lz.status == ScoreStatus::Ok);
+        CHECK(!tz.exact_texts.empty() && !lz.texts.empty() && tz.exact_texts[0] == lz.texts[0]);
+        CHECK(engine.typo_decode("", "Jintian", 2, 1, 7, 5000.0, topt).status == ScoreStatus::NotApplicable);
     }
 
     // ---------------------------------------------------------------- 0.6 长句超预算：不计入机器忙

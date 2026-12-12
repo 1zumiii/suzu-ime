@@ -63,6 +63,7 @@ public:
     bool has_score_gen() const override { return true; }
     bool has_lattice() const override { return true; }
     bool has_mixed() const override { return true; }
+    bool has_typo() const override { return true; }
     bool has_word_freq() const override { return true; }
     bool has_host_context() const override { return true; }
 
@@ -153,6 +154,25 @@ public:
         o.ok = true;
         o.paths = paths_of(r.texts, r.scores);
         if (r.has_plain) o.plain = r.plain;
+        return o;
+    }
+
+    logic::TypoOutcome typo(const std::string & ctx, const std::string & in, int beam, int beam_corr, int max_h,
+                            double budget, int keep) override {
+        TypoOptions opt;
+        opt.mode = TypoMode::Cost;
+        opt.keep_typo = static_cast<size_t>(keep);
+        TypoResult r = engine().typo_decode(ctx, in, beam, beam_corr, max_h, budget, opt);
+        logic::TypoOutcome o;
+        if (r.status != ScoreStatus::Ok) {
+            o.why = r.status == ScoreStatus::NotApplicable ? score_reason(r.status) : skip(r.status);
+            if (r.status == ScoreStatus::NotApplicable) o.ok = true;   // 没有纠错音节边：确定的结果，可缓存
+            return o;
+        }
+        o.ok = true;
+        o.text = r.corr_text;
+        o.cost = r.cost;
+        if (r.has_margin) o.margin = r.margin;
         return o;
     }
 

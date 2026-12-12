@@ -311,6 +311,11 @@ struct Engine::ScoreJob {
     double weight_a = 1.0;     // 组合推理：提交时的权重与它的代次（工作线程按它设置组合，代次过期的结果不进缓存）
     uint64_t wgen = 0;
     bool background = false;   // 可放弃的后台打分（光标换词）：排在前台任务之后，不发补刷，可整批撤掉
+    // 纠错任务（同时标 is_lattice：调度与抢占按词图任务处理）
+    bool is_typo = false;
+    std::shared_ptr<const TypoLattice> typo_lat;
+    int beam_corr = 1;
+    TypoResult typo_out;
 };
 
 namespace {
@@ -1450,6 +1455,8 @@ void Engine::worker_main() {
                 lk.lock();
                 fail_job_locked(*job);
                 lk.unlock();
+            } else if (job->is_typo) {
+                run_typo(job);
             } else if (job->is_lattice) {
                 run_lattice(job);
             } else {
@@ -1458,6 +1465,7 @@ void Engine::worker_main() {
             // 被取消的解码可能停在半途：清空模型的上文缓存（只有本线程碰模型，这里是安全的）
             const bool aborted = abort_flag_.exchange(false, std::memory_order_relaxed);
             if (aborted && model_) model_->reset();
+            if (aborted && typo_model_) typo_model_->reset();
             lk.lock();
             running_since_ms_ = 0;
             if (aborted) {
@@ -1516,6 +1524,7 @@ void Engine::worker_main() {
     // 退出：还在排队的请求一律以失败结束
     fail_queue_locked();
     lk.unlock();
+    drop_typo_model();
     fused_ = nullptr;
     model_.reset();
     pool_.clear();
@@ -1533,6 +1542,7 @@ void Engine::do_load(const EngineConfig & cfg) {
         stats_.loads++;
     }
     if (lexicon_thread_.joinable()) lexicon_thread_.join();   // 上一次加载的词典索引线程（它结束时要拿 mu_，此处不持锁）
+    drop_typo_model();
     fused_ = nullptr;
     model_.reset();
     const ModelPlan plan = model_plan(cfg);
@@ -1555,6 +1565,12 @@ void Engine::do_load(const EngineConfig & cfg) {
     mo.candidate_max_chars = kCandidateMaxChars;
     mo.repack = cfg.repack;
     mo.poll = cfg.poll;
+    // 纠错用的第二套上下文按需创建：记下选项。不做权重重排（重排后权重是私有内存，两份就占两倍）
+    typo_mo_ = mo;
+    typo_mo_.repack = false;
+    typo_plan_ = plan;
+    typo_sched_ = cfg.fusion_schedule;
+    typo_load_failed_ = false;
 
     // 已在池里、路径与选项都相同的实例直接复用；池里只留这次用到的
     std::vector<PoolEntry> next_pool;
@@ -1689,6 +1705,7 @@ void Engine::do_load(const EngineConfig & cfg) {
 
 void Engine::apply_weights(const ScoreJob & job) {
     if (fused_ && fused_->weight_a() != job.weight_a) fused_->set_weight_a(job.weight_a);
+    if (typo_fused_ && typo_fused_->weight_a() != job.weight_a) typo_fused_->set_weight_a(job.weight_a);
 }
 
 std::string Engine::fusion_status_json() const {
@@ -1751,6 +1768,7 @@ void Engine::start_lexicon_load_locked(const EngineConfig & cfg, uint64_t gen) {
 
 void Engine::do_unload(const char * why, bool keep_pool) {
     bool had = model_ != nullptr;
+    drop_typo_model();
     fused_ = nullptr;
     model_.reset();
     if (!keep_pool) pool_.clear();
@@ -2177,6 +2195,371 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
         log_event("slow lattice compute=%.1f beam=%d tok=%d decodes=%d cancelled=%d",
                   ms, job->beam, total_st.cand_tokens, total_st.decode_calls, cancelled ? 1 : 0);
     }
+}
+
+// ---------------------------------------------------------------- 键盘误触纠错
+
+void Engine::drop_typo_model() {
+    typo_fused_ = nullptr;
+    typo_model_.reset();
+    typo_word_cache_.clear();
+    typo_word_ctx_.clear();
+    typo_word_lex_gen_ = 0;
+}
+
+bool Engine::ensure_typo_model() {
+    if (typo_model_) return true;
+    if (typo_load_failed_ || typo_plan_.model.empty()) return false;
+    const Clock::time_point t0 = Clock::now();
+    std::string err;
+    auto load = [&](const std::string & path, const std::string & vocab) -> std::shared_ptr<SuzuModel> {
+        ModelOptions o = typo_mo_;
+        o.model_path = path;
+        o.vocab_path = vocab;
+        std::unique_ptr<SuzuModel> m = SuzuModel::load(o, &err);
+        return m ? std::shared_ptr<SuzuModel>(std::move(m)) : nullptr;
+    };
+    std::shared_ptr<SuzuModel> ma = load(typo_plan_.model, typo_plan_.vocab);
+    std::shared_ptr<SuzuModel> mb = typo_plan_.fused && ma ? load(typo_plan_.model_b, typo_plan_.vocab_b) : nullptr;
+    std::shared_ptr<Scorer> m;
+    FusedModel * fm = nullptr;
+    if (ma && (!typo_plan_.fused || mb)) {
+        if (typo_plan_.fused) {
+            std::unique_ptr<FusedModel> f = FusedModel::create(ma, mb, typo_sched_ != 0, &err);
+            if (f) {
+                f->set_weight_a(fused_ ? fused_->weight_a() : 0.5);
+                fm = f.get();
+                m = std::shared_ptr<Scorer>(std::move(f));
+            }
+        } else {
+            m = ma;
+        }
+    }
+    if (!m) {
+        typo_load_failed_ = true;
+        log_event("ERROR: typo context load failed: %s", err.c_str());
+        return false;
+    }
+    TokenSeq warm = {kBosToken, kUnkToken, kUnkToken};
+    std::vector<double> sc;
+    m->score(warm, {{kUnkToken}, {kUnkToken, kUnkToken}}, &sc, nullptr);
+    m->reset();
+    m->set_abort(&abort_flag_, &heartbeat_);
+    typo_model_ = std::move(m);
+    typo_fused_ = fm;
+    log_event("typo context ready in %.1f ms", ms_between(t0, Clock::now()));
+    return true;
+}
+
+TypoResult Engine::typo_decode(const std::string & context, const std::string & input, int beam, int beam_corr,
+                               int max_homophones, double budget_ms, const TypoOptions & opt, WaitPolicy policy) {
+    sync_wait_lexicon();
+    budget_ms = effective_budget(budget_ms);
+    const Clock::time_point t0 = Clock::now();
+    const Clock::time_point deadline =
+        t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(budget_ms));
+    TypoResult res;
+    auto finish = [&](ScoreStatus s) {
+        res.status = s;
+        const WaitOutcome wo = (policy == WaitPolicy::AsyncRefresh && s == ScoreStatus::Timeout) ? WaitOutcome::Deferred
+                                                                                                  : wait_outcome(s);
+        notify_wait(wo);
+        return res;
+    };
+    if (beam <= 0 || input.empty()) return finish(ScoreStatus::NotApplicable);
+    for (char c : input)
+        if (c < 'a' || c > 'z') return finish(ScoreStatus::NotApplicable);
+    beam = std::min(beam, 8);
+    beam_corr = std::max(1, std::min(beam_corr, 8));
+    if (max_homophones <= 0) max_homophones = 7;
+
+    std::shared_ptr<const Vocab> vocab;
+    std::shared_ptr<const Lexicon> lex;
+    int chars = 30;
+    uint64_t lex_gen = 0;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        last_use_ms_ = now_ms();
+        if (!enabled_) return finish(ScoreStatus::Disabled);
+        if (fault_) return finish(ScoreStatus::Fault);
+        if (paused_locked()) return finish(ScoreStatus::Busy);
+        if (state_ != EngineState::Ready) {
+            request_load_locked();
+            return finish(state_ == EngineState::Loading ? ScoreStatus::Loading : ScoreStatus::NoModel);
+        }
+        vocab = vocab_;
+        lex = lexicon_;
+        lex_gen = lexicon_gen_;
+        chars = cfg_.context_chars;
+    }
+    if (!lex || !vocab) return finish(ScoreStatus::NoLexicon);
+    TokenSeq ctx = vocab->encode(context);
+    if (chars > 0 && (int)ctx.size() > chars) ctx.erase(ctx.begin(), ctx.end() - chars);
+    ctx.insert(ctx.begin(), kBosToken);
+
+    // 锁外构词图（词典索引只读）
+    auto tl = std::make_shared<TypoLattice>(lex->build_lattice_typo(input, max_homophones, 0, Keyboard(), opt));
+    if (tl->lat.empty() || tl->syls.empty()) return finish(ScoreStatus::NotApplicable);
+
+    auto job = std::make_shared<ScoreJob>();
+    job->t0 = t0;
+    job->is_lattice = true;
+    job->is_typo = true;
+    job->ctx = ctx;
+    job->beam = beam;
+    job->beam_corr = beam_corr;
+    job->lex_gen = lex_gen;
+    job->typo_lat = std::move(tl);
+    job->vocab = vocab;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (state_ != EngineState::Ready || vocab_ != vocab || lexicon_ != lex) return finish(ScoreStatus::Loading);
+        if (fault_) return finish(ScoreStatus::Fault);
+        if (paused_locked()) return finish(ScoreStatus::Busy);
+        job->submitted = Clock::now();
+        job->weight_a = cfg_.weight_a;
+        job->wgen = weights_gen_;
+        push_job_locked(job);
+        cv_.notify_all();
+    }
+    std::unique_lock<std::mutex> lk(mu_);
+    wait_job(lk, job, deadline, budget_ms);
+    if (!job->done) {
+        job->abandoned = true;
+        lk.unlock();
+        return finish(ScoreStatus::Timeout);
+    }
+    if (!job->ok) {
+        lk.unlock();
+        return finish(ScoreStatus::Error);
+    }
+    res = std::move(job->typo_out);
+    lk.unlock();
+    return finish(ScoreStatus::Ok);
+}
+
+void Engine::run_typo(const std::shared_ptr<ScoreJob> & job) {
+    const Clock::time_point t0 = Clock::now();
+    bool ok = false;
+    bool cancelled = false;
+    TypoResult out;
+    DecodeStats total_st;
+    const TypoLattice & tl = *job->typo_lat;
+    const Lattice & lat = tl.lat;
+
+    if (model_ && !lat.empty() && ensure_typo_model()) {
+        apply_weights(*job);
+        auto reset_cache = [&](std::unordered_map<std::string, double> & cache, TokenSeq & cctx, uint64_t & cgen,
+                               uint64_t & cw) {
+            if (job->ctx != cctx || job->lex_gen != cgen || job->wgen != cw || cache.size() > kLatticeWordCacheMax) {
+                cache.clear();
+                cctx = job->ctx;
+                cgen = job->lex_gen;
+                cw = job->wgen;
+            }
+        };
+        // 零编辑池用主模型与词图的词分缓存（与普通词图任务共用，分数口径相同），纠错词用第二套上下文与它自己的缓存
+        reset_cache(lattice_word_cache_, lattice_word_ctx_, lattice_word_lex_gen_, lattice_word_wgen_);
+        reset_cache(typo_word_cache_, typo_word_ctx_, typo_word_lex_gen_, typo_word_wgen_);
+        const size_t N = lat.size() - 1;
+        const int w0 = std::max(1, job->beam), w1 = std::max(1, job->beam_corr);
+        const int max_cands = std::max(1, model_->options().max_candidates);
+        const int max_prefix = std::max(2, std::min(31, model_->n_ctx_train() - 12));
+
+        struct State {
+            TokenSeq tokens;
+            std::string text;
+            double score = 0, pri = 0;
+            int edits = 0;
+            bool corr = false;
+            float cost = 0;
+        };
+        // 按分数排序、去重留 width 条；by_edits 时去重键是（编辑次数, 文字），同字前缀不同预算的状态各自保留
+        auto prune = [](std::vector<State> & v, int width, bool by_edits) {
+            if (v.empty()) return;
+            std::sort(v.begin(), v.end(), [](const State & a, const State & b) { return a.score > b.score; });
+            std::vector<State> kept;
+            for (auto & s : v) {
+                bool dup = false;
+                for (const auto & k : kept)
+                    if (k.text == s.text && (!by_edits || k.edits == s.edits)) { dup = true; break; }
+                if (dup) continue;
+                kept.push_back(std::move(s));
+                if ((int)kept.size() >= width) break;
+            }
+            v.swap(kept);
+        };
+        auto make_prefix = [&](const TokenSeq & full) -> TokenSeq {
+            if ((int)full.size() <= max_prefix) return full;
+            const int excess = (int)full.size() - max_prefix;
+            const int drop = (excess + kLatticeWindowStep - 1) / kLatticeWindowStep * kLatticeWindowStep;
+            TokenSeq p;
+            p.push_back(kBosToken);
+            p.insert(p.end(), full.begin() + 1 + drop, full.end());
+            return p;
+        };
+        auto word_key = [](const TokenSeq & prefix, const TokenSeq & word) {
+            std::string key;
+            key.reserve((prefix.size() + word.size() + 1) * 2);
+            for (Token t : prefix) { key.push_back((char)(t & 0xFF)); key.push_back((char)((t >> 8) & 0xFF)); }
+            key.push_back((char)0xFF);
+            key.push_back((char)0xFF);
+            for (Token t : word) { key.push_back((char)(t & 0xFF)); key.push_back((char)((t >> 8) & 0xFF)); }
+            return key;
+        };
+        struct Req { TokenSeq prefix; std::vector<TokenSeq> words; std::vector<double> sc; };
+        // 与 run_lattice 相同：查缓存，缺的按 max_cands 切块，一次 score_groups（不支持时逐块 score）
+        auto score_reqs = [&](Scorer & m, std::unordered_map<std::string, double> & cache, std::vector<Req> & reqs) {
+            struct Miss { size_t r; std::vector<size_t> idx; std::vector<TokenSeq> toks; std::vector<std::string> keys; };
+            std::vector<Miss> miss;
+            for (size_t r = 0; r < reqs.size(); r++) {
+                Req & q = reqs[r];
+                q.sc.assign(q.words.size(), 0.0);
+                Miss ms{r, {}, {}, {}};
+                for (size_t i = 0; i < q.words.size(); i++) {
+                    std::string k = word_key(q.prefix, q.words[i]);
+                    auto it = cache.find(k);
+                    if (it != cache.end()) q.sc[i] = it->second;
+                    else { ms.idx.push_back(i); ms.toks.push_back(q.words[i]); ms.keys.push_back(std::move(k)); }
+                }
+                if (!ms.idx.empty()) miss.push_back(std::move(ms));
+            }
+            struct Piece { size_t m; size_t off; std::vector<TokenSeq> toks; };
+            std::vector<Piece> pieces;
+            for (size_t k = 0; k < miss.size(); k++)
+                for (size_t off = 0; off < miss[k].toks.size(); off += (size_t)max_cands) {
+                    const size_t cnt = std::min<size_t>((size_t)max_cands, miss[k].toks.size() - off);
+                    pieces.push_back({k, off, std::vector<TokenSeq>(miss[k].toks.begin() + (long)off,
+                                                                    miss[k].toks.begin() + (long)(off + cnt))});
+                }
+            if (pieces.empty()) return true;
+            auto take = [&](const Piece & p, const std::vector<double> & sc) {
+                const Miss & ms = miss[p.m];
+                for (size_t j = 0; j < p.toks.size(); j++) {
+                    reqs[ms.r].sc[ms.idx[p.off + j]] = sc[j];
+                    cache[ms.keys[p.off + j]] = sc[j];
+                }
+            };
+            if (m.supports_groups()) {
+                std::vector<ScoreGroup> groups;
+                for (auto & p : pieces) groups.push_back({&reqs[miss[p.m].r].prefix, &p.toks});
+                std::vector<std::vector<double>> sc;
+                DecodeStats dst;
+                const bool good = m.score_groups(groups, &sc, &dst);
+                total_st.cand_tokens += dst.cand_tokens + dst.ctx_tokens;
+                total_st.decode_calls += dst.decode_calls;
+                if (!good || sc.size() != pieces.size()) return false;
+                for (size_t k = 0; k < pieces.size(); k++) take(pieces[k], sc[k]);
+            } else {
+                for (auto & p : pieces) {
+                    std::vector<double> sc;
+                    DecodeStats dst;
+                    if (!m.score(reqs[miss[p.m].r].prefix, p.toks, &sc, &dst) || sc.size() != p.toks.size()) return false;
+                    total_st.cand_tokens += dst.cand_tokens;
+                    total_st.decode_calls += dst.decode_calls;
+                    take(p, sc);
+                }
+            }
+            return true;
+        };
+
+        std::vector<std::vector<State>> pools[2];
+        pools[0].assign(N + 1, {});
+        pools[1].assign(N + 1, {});
+        pools[0][0].push_back({job->ctx, "", 0.0});
+        bool failed = false;
+        struct Item { const State * st; size_t j, i; bool first; size_t r, k; };
+        for (size_t pos = 0; pos < N && !failed && !cancelled; pos++) {
+            prune(pools[0][pos], w0, true);
+            prune(pools[1][pos], w1, true);
+            if (lat[pos].empty()) continue;
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                if (abort_flag_.load(std::memory_order_relaxed)) { cancelled = true; break; }
+                if (job->abandoned) {
+                    for (const auto & q : score_queue_) if (q->is_lattice) { cancelled = true; break; }
+                    if (cancelled) break;
+                }
+            }
+            // 第一批：零编辑池状态的精确词（与普通词图任务的批次组成相同）；第二批：其余，走纠错上下文
+            std::vector<Req> r1, r2;
+            std::vector<Item> items;
+            for (int p = 0; p < 2; p++)
+                for (const auto & st : pools[p][pos]) {
+                    const TokenSeq pre = make_prefix(st.tokens);
+                    for (size_t j = 0; j < lat[pos].size(); j++) {
+                        const auto & sp = lat[pos][j];
+                        long a = -1, b = -1;
+                        for (size_t i = 0; i < sp.words.size(); i++) {
+                            const WordSource & s = tl.src[pos][j][i];
+                            if (s.kind == WordSource::Typo && st.edits >= 1) continue;   // 每条路径至多一处纠错
+                            if (sp.words[i].english) continue;
+                            const bool first = p == 0 && s.kind == WordSource::Exact;
+                            std::vector<Req> & R = first ? r1 : r2;
+                            long & id = first ? a : b;
+                            if (id < 0) { id = (long)R.size(); R.push_back({pre, {}, {}}); }
+                            items.push_back({&st, j, i, first, (size_t)id, R[(size_t)id].words.size()});
+                            R[(size_t)id].words.push_back(sp.words[i].tokens);
+                        }
+                    }
+                }
+            if (!score_reqs(*model_, lattice_word_cache_, r1)) { failed = true; break; }
+            if (!r2.empty() && !score_reqs(*typo_model_, typo_word_cache_, r2)) { failed = true; break; }
+            for (const auto & it : items) {
+                const Req & q = it.first ? r1[it.r] : r2[it.r];
+                const LatticeWord & lw = lat[pos][it.j].words[it.i];
+                const WordSource & s = tl.src[pos][it.j][it.i];
+                State n;
+                n.tokens = it.st->tokens;
+                n.tokens.insert(n.tokens.end(), lw.tokens.begin(), lw.tokens.end());
+                n.text = it.st->text + lw.text;
+                n.score = it.st->score + q.sc[it.k] + (double)lw.prior;
+                n.pri = it.st->pri + (double)lw.prior;
+                n.edits = it.st->edits + (s.kind == WordSource::Typo ? 1 : 0);
+                n.corr = it.st->corr || s.kind != WordSource::Exact;
+                n.cost = it.st->cost + (s.kind == WordSource::Typo ? s.cost : 0.f);
+                pools[n.corr ? 1 : 0][lat[pos][it.j].end].push_back(std::move(n));
+            }
+        }
+        if (!failed && !cancelled) {
+            prune(pools[0][N], w0, false);
+            std::vector<State> fin;
+            for (auto & s : pools[1][N]) if (s.edits > 0) fin.push_back(std::move(s));
+            prune(fin, 1, false);
+            for (const auto & s : pools[0][N]) {
+                out.exact_texts.push_back(s.text);
+                out.exact_scores.push_back(s.score);
+            }
+            if (!fin.empty()) {
+                bool shadow = false;   // 与精确候选同文时不算纠错
+                for (const auto & t : out.exact_texts) if (t == fin[0].text) shadow = true;
+                if (!shadow) {
+                    out.corr_text = fin[0].text;
+                    out.corr_score = fin[0].score;
+                    out.cost = fin[0].cost;
+                    if (!pools[0][N].empty()) {
+                        out.margin = (fin[0].score - fin[0].pri) - (pools[0][N][0].score - pools[0][N][0].pri);
+                        out.has_margin = true;
+                    }
+                }
+            }
+            ok = true;
+        }
+    }
+
+    const double ms = ms_between(t0, Clock::now());
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        stats_.cand_tokens += (uint64_t)total_st.cand_tokens;
+        stats_.decode_calls += (uint64_t)total_st.decode_calls;
+        if (ok) job->typo_out = std::move(out);
+        else if (cancelled) stats_.jobs_dropped++;
+        job->ok = ok;
+        job->done = true;
+        job->done_cv.notify_all();
+    }
+    if (ms > 80) log_event("slow typo compute=%.1f tok=%d decodes=%d cancelled=%d", ms, total_st.cand_tokens,
+                           total_st.decode_calls, cancelled ? 1 : 0);
 }
 
 void Engine::run_prepare(const TokenSeq & ctx) {

@@ -5,7 +5,7 @@
 //   generate / gen_k        候选生成与每次生成的词数
 //   fuzzy_penalty           靠模糊音凑出的候选扣分（统一排序用 unified/fp，这里只决定回放数据与旧参数）
 //   stage2 / stage2_context_chars / stage2_min_rest  四字两阶段
-//   lattice_*               整句词图神经束搜索；mixed_*  中英混输
+//   lattice_*               整句词图神经束搜索；mixed_*  中英混输；typo_*  键盘误触纠错
 //   long_sentence_chars / long_sentence_keep        长句只留前几条
 //   badge / badge2 / badge_dim                      首选的注释标记
 //   unified/<名字>          统一排序参数，见 rank_unified.h
@@ -941,6 +941,60 @@ struct RerankFilter::Impl {
     }
 
     // ------------------------------------------------ 主流程
+    // 键盘误触纠错：输入是小写字母、首位候选覆盖整段时，问后端要最好的纠错整句；
+    // 模型分差 / 纠错代价 >= typo_threshold（精确词图为空时直接）排到首位，否则不显示
+    std::optional<std::vector<Cand>> typo_insert(const std::vector<Cand> & all, const std::string & input) {
+        if (!(cfg.typo && llm && llm->has_typo() && !all.empty())) return std::nullopt;
+        if ((int)input.size() < cfg.typo_min_chars) return std::nullopt;
+        for (char c : input) if (c < 'a' || c > 'z') return std::nullopt;
+        if (all[0].start != 0) return std::nullopt;
+        const std::string context = strip_spaces(f.context_text());
+        const std::string key = context + "\x01" + input;
+        TypoOutcome r;
+        if (st.typo_val && st.typo_key == key) {
+            r = *st.typo_val;
+        } else {
+            int beam = cfg.lattice_beam ? *cfg.lattice_beam : 0;
+            if (beam <= 0) beam = llm->is_daemon() ? 1 : 2;
+            r = llm->typo(context, input, beam, cfg.typo_beam_corr, cfg.lattice_homophones, cfg.typo_budget_ms,
+                          cfg.typo_keep);
+            if (r.ok) {   // 超时等失败不缓存，下一次按键再试
+                st.typo_key = key;
+                st.typo_val = r;
+            }
+        }
+        if (!r.ok || r.text.empty() || r.cost <= 0) {
+            if (!r.ok) dbg("typo: no result " + r.why);
+            return std::nullopt;
+        }
+        const double ratio = r.margin ? *r.margin / r.cost : kInf;
+        if (r.margin && ratio < cfg.typo_threshold) return std::nullopt;
+        int found = -1;
+        for (size_t i = 0; i < all.size(); i++) {
+            if (all[i].text == r.text) { found = static_cast<int>(i); break; }
+        }
+        if (found == 0) return std::nullopt;
+        Cand cand;
+        if (found >= 0) {
+            cand = all[found];
+        } else {
+            std::string note;
+            if (cfg.typo_debug) {
+                char b[32];
+                std::snprintf(b, sizeof b, "t%.2f", ratio == kInf ? 999.0 : ratio);
+                note = b;
+            }
+            cand = new_cand("sentence", 0, input.size(), r.text, note, std::nullopt);
+        }
+        std::vector<Cand> out;
+        out.push_back(cand);
+        for (size_t i = 0; i < all.size(); i++) if (static_cast<int>(i) != found) out.push_back(all[i]);
+        char b[64];
+        std::snprintf(b, sizeof b, "typo: ratio=%.2f", ratio == kInf ? 999.0 : ratio);
+        dbg(b);
+        return out;
+    }
+
     std::vector<Cand> inner(std::vector<Cand> all) {
         std::vector<Cand> Yv;
         sh.weird.load(host.user_dir());
@@ -1395,6 +1449,9 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
         if (inp.size() >= 3 && lower_alpha_quote(inp)) {
             if (auto m = im.mixed_insert(cap, inp, true)) cap = *m;
         }
+    }
+    if (ok && cfg.typo && ai_ && host_.get_option("ai_rerank")) {
+        if (auto m = im.typo_insert(cap, host_.input())) cap = *m;
     }
     if (np > 0) {
         // 生成或拼出的候选可能与置顶词同文字：留置顶的那个

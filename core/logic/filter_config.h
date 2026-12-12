@@ -40,6 +40,14 @@ struct FilterConfig {
     double mixed_lower_first = 8;
     bool mixed_lower_base = true;   // 小写混输的基线取 max(词图纯中文分, 中文首选的模型分)
     bool mixed_debug = false;
+    // 键盘误触纠错：纠错整句的模型分差 / 纠错代价 >= typo_threshold 时排到首位，否则不显示
+    bool typo = true;
+    double typo_threshold = 2.03;
+    int typo_budget_ms = 60;
+    int typo_min_chars = 3;
+    int typo_keep = 7;
+    int typo_beam_corr = 1;
+    bool typo_debug = false;
     int lattice_abbrev = 0;
     int long_sentence_chars = 6;
     int long_sentence_keep = 2;

@@ -53,6 +53,15 @@ struct MixedOutcome {
     std::optional<double> plain;
 };
 
+// 键盘误触纠错（单处邻键替换）：最好的纠错整句，它的纠错代价与相对精确首选的模型分差
+struct TypoOutcome {
+    bool ok = false;
+    std::string why;
+    std::string text;              // 空 = 没有纠错候选
+    double cost = 0;
+    std::optional<double> margin;  // 精确词图为空时没有
+};
+
 // 下发给核心的配置（原 ai_rerank_processor.apply_config 写的属性）
 struct BackendConfig {
     std::optional<std::string> model_path, vocab_path;   // set_model；两者都空表示清除
@@ -77,6 +86,7 @@ public:
     virtual bool has_score_gen() const { return false; }
     virtual bool has_lattice() const { return false; }
     virtual bool has_mixed() const { return false; }
+    virtual bool has_typo() const { return false; }
     virtual bool has_word_freq() const { return false; }
     virtual bool is_daemon() const { return false; }      // Android 守护进程（Lua 里以 set_lexicon/set_enabled 是否存在来区分）
     virtual bool has_fix_note() const { return false; }
@@ -100,6 +110,8 @@ public:
                                bool /*async_refresh*/ = false) {
         return {};
     }
+    // ctx, input, beam, beam_corr, max_homophones, budget_ms, keep_typo
+    virtual TypoOutcome typo(const std::string &, const std::string &, int, int, int, double, int) { return {}; }
     virtual std::optional<int> word_freq(const std::string &) { return std::nullopt; }
 
     virtual bool prepare(const std::string & ctx) = 0;

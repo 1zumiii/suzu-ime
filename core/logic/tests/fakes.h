@@ -119,6 +119,13 @@ struct FakeBackend : AiBackend {
     bool daemon = false, fixnote = false;
     bool sg = false;                                                       // 提供 score_gen
     std::optional<MixedOutcome> mix;                                       // 有值时提供 mixed
+    std::optional<TypoOutcome> typo_r;                                     // 有值时提供 typo
+    int typo_calls = 0;
+    bool has_typo() const override { return typo_r.has_value(); }
+    TypoOutcome typo(const std::string &, const std::string &, int, int, int, double, int) override {
+        typo_calls++;
+        return typo_r ? *typo_r : TypoOutcome{};
+    }
     std::vector<std::string> prepared;
     int scores_called = 0;
 
