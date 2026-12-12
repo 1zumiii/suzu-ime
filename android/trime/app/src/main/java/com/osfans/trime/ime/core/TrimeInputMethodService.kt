@@ -65,6 +65,7 @@ import com.osfans.trime.suzu.kbd.android.AndroidHostActions
 import com.osfans.trime.suzu.kbd.android.AppPrefsKeyboardPort
 import com.osfans.trime.suzu.kbd.android.ConnectionEditorPort
 import com.osfans.trime.suzu.kbd.android.PreferenceRelay
+import com.osfans.trime.suzu.kbd.android.AppColorRules
 import com.osfans.trime.suzu.kbd.android.RimeEngineGateway
 import com.osfans.trime.suzu.kbd.android.ServiceHostColorSource
 import com.osfans.trime.suzu.kbd.android.followHostColors
@@ -105,10 +106,17 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
     internal lateinit var keyboardRenderer: AndroidKeyboardRenderer
     internal lateinit var keyboardCore: KeyboardCore
     private var prefRelay: PreferenceRelay? = null
+    private val appColors by lazy { AppColorRules(this) }
+    private var colorRelay: PreferenceRelay? = null
 
     private fun startPrefRelay() {
         if (prefRelay != null) return
         val sharedPrefs = PreferenceManager.getDefaultSharedPreferences(this)
+        colorRelay = PreferenceRelay(appColors.prefs) { pkg ->
+            if (pkg == currentInputEditorInfo?.packageName) {
+                keyboardCore.onPreferenceChanged(AppPrefs.Keyboard.COLOR_MODE)
+            }
+        }
         prefRelay = PreferenceRelay(sharedPrefs) { key ->
             keyboardCore.onPreferenceChanged(key)
             keyboardRenderer.onLayoutPreferenceChanged(key)
@@ -118,6 +126,8 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
     private fun stopPrefRelay() {
         prefRelay?.close()
         prefRelay = null
+        colorRelay?.close()
+        colorRelay = null
     }
 
     // 屏幕广播和输入生命周期回调须按到达顺序更新 Rime 选项。
@@ -240,6 +250,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
             config = SessionConfig(
                 followHostColors = { followHostColors(prefs) },
                 initialNight = resources.configuration.isNightMode(),
+                fixedAppDark = { pkg -> appColors.effective(pkg, prefs.keyboard.colorMode.getValue()) },
                 asciiSwitchTips = { prefs.general.asciiSwitchTips.getValue() },
                 asciiTipsText = { ascii ->
                     val schemaName = runCatching { rime.run { statusCached }.schemaName }.getOrDefault("")
@@ -407,13 +418,16 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
     @RequiresApi(Build.VERSION_CODES.R)
     override fun onCreateInlineSuggestionsRequest(uiExtras: Bundle): InlineSuggestionsRequest? {
         if (!inlineSuggestions) return null
-        val adaptive = followHostColors(prefs)
+        val pkg = currentInputEditorInfo?.packageName.orEmpty()
+        val mode = prefs.keyboard.colorMode.getValue()
+        val fixed = appColors.effective(pkg, mode)
+        val adaptive = fixed == null && pkg.isNotBlank() && followHostColors(prefs)
         val night = resources.configuration.isNightMode()
-        val host = if (adaptive) currentInputEditorInfo?.packageName?.let { hostColorCache.get(it, night) } else null
-        val dark = ThemeSelector.isDark(prefs.keyboard.colorMode.getValue(), night, host)
+        val host = if (adaptive) hostColorCache.get(pkg, night) else null
+        val dark = fixed ?: ThemeSelector.isDark(mode, night, host)
         val scheme = BuiltinThemes.scheme(dark, prefs.keyboard.keyBackground.getValue())
         val colors = ThemeScope(BuiltinTheme.theme).apply { updateScheme(scheme) }.colors
-        return InlineSuggestions.createRequest(this, colors, adaptive)
+        return InlineSuggestions.createRequest(this, colors, adaptive || fixed != null)
     }
 
     @RequiresApi(Build.VERSION_CODES.R)

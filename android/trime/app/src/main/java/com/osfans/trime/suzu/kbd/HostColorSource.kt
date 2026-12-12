@@ -43,6 +43,7 @@ internal class HostPalette(
     private val enabled: () -> Boolean,
     private val source: HostColorSource,
     private val cache: HostColorCache,
+    private val fixedDark: (String) -> Boolean? = { null },
     private val render: (HostColors?, Boolean) -> Unit,
 ) {
     private var pending: Job? = null
@@ -53,6 +54,17 @@ internal class HostPalette(
     }
 
     fun show(editor: EditorSpec, night: Boolean, refresh: Boolean = false) {
+        fixedDark(editor.packageName)?.let { dark ->
+            cancel()
+            // 无宿主颜色时，渲染器使用第二个参数作为配色，系统昼夜仍由 InputSession 保存。
+            render(null, dark)
+            return
+        }
+        if (editor.packageName.isBlank()) {
+            cancel()
+            render(null, night)
+            return
+        }
         val cached = if (enabled()) cache.get(editor.packageName, night) else null
         render(cached, night)
         if (refresh || (cached == null && pending?.isActive != true)) request(editor, night)
@@ -60,7 +72,7 @@ internal class HostPalette(
 
     fun request(editor: EditorSpec, night: Boolean) {
         cancel()
-        if (!enabled()) return
+        if (!enabled() || editor.packageName.isBlank() || fixedDark(editor.packageName) != null) return
         pending = scope.launch {
             val colors = try {
                 source.query(editor)
@@ -69,7 +81,7 @@ internal class HostPalette(
             } catch (_: Exception) {
                 null
             } ?: return@launch
-            if (!isActive || !enabled()) return@launch
+            if (!isActive || !enabled() || fixedDark(editor.packageName) != null) return@launch
             if (colors.background == null && colors.text?.let(ThemeSelector::decideFromText) == null) return@launch
             cache.put(editor.packageName, night, colors)
             render(colors, night)

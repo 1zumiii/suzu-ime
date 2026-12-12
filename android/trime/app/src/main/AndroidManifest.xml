@@ -24,6 +24,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
     <application
         android:name="com.osfans.trime.TrimeApplication"
         android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_app_icon"
         android:label="@string/trime_app_name"
         android:roundIcon="@mipmap/ic_app_icon_round"

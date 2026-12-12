@@ -38,6 +38,7 @@ data class SessionConfig(
     val followHostColors: () -> Boolean,
     /** 进入时的系统深浅色 */
     val initialNight: Boolean,
+    val fixedAppDark: (String) -> Boolean? = { null },
     /** 切换中英文时在预编辑栏显示提示 */
     val asciiSwitchTips: () -> Boolean = { false },
     /** 根据目标中英文状态生成提示文字，生产环境复用 Rime.asciiTipsText */
@@ -73,7 +74,7 @@ class InputSession(
     private var viewAttached: Boolean = false
     private var night: Boolean = config.initialNight
 
-    private val palette = HostPalette(scope, config.followHostColors, hostColors, hostColorCache) { colors, dark ->
+    private val palette = HostPalette(scope, config.followHostColors, hostColors, hostColorCache, config.fixedAppDark) { colors, dark ->
         renderer.apply(RenderUpdate.Palette(colors, dark))
     }
     private var composing: String = ""

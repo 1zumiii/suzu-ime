@@ -266,8 +266,12 @@
     <string name="emoji_custom">候选映射</string>
     <string name="color_mode">键盘配色</string>
     <string name="follow_editor_colors">跟随应用深浅色</string>
-    <string name="follow_editor_colors_summary">优先使用系统接口，无法获取时通过 Shizuku 获取应用外观配色。</string>
-    <string name="follow_editor_colors_unsupported">当前系统版本不支持此功能</string>
+    <string name="follow_editor_colors_summary">自动识别应用的深浅色，优先使用系统接口，其次使用 Shizuku。已固定的应用使用指定配色。</string>
+    <string name="follow_editor_colors_unsupported">自动识别需要 Android 14 或更高版本，仍可为单个应用固定配色。</string>
+    <string name="fixed_apps">已固定配色的应用</string>
+    <string name="fixed_apps_count">%1$d 个应用</string>
+    <string name="fixed_apps_empty">在应用中打开键盘菜单，点「当前应用」即可固定键盘配色。</string>
+    <string name="fixed_apps_clear">自动（清除固定配色）</string>
     <string name="follow_editor_colors_needs_follow_system">仅当键盘配色为跟随系统时生效</string>
     <string name="key_background">按键背景</string>
     <string name="keyboard_height">键盘高度</string>

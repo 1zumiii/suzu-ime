@@ -22,6 +22,7 @@ import com.osfans.trime.suzu.SuzuFeatures
 import com.osfans.trime.suzu.kbd.KeyboardActions
 import com.osfans.trime.suzu.kbd.SchemaSwitch
 import com.osfans.trime.suzu.kbd.android.followHostColors
+import com.osfans.trime.suzu.kbd.android.AppColorRules
 import com.osfans.trime.suzu.kbd.android.view.KeyboardPopupMenu
 import com.osfans.trime.suzu.kbd.switchEntryLabel
 import com.osfans.trime.util.AppUtils
@@ -35,12 +36,14 @@ internal class SwitchPanel(
     private val actions: () -> KeyboardActions,
     state: KeyState,
     options: Map<String, Boolean>,
+    private val editorPackage: () -> String,
 ) : KeyboardPanel {
     override val title = "菜单"
     private val prefs = AppPrefs.defaultInstance().keyboard
     private var values = options
     private var switches = emptyList<SchemaSwitch>()
     private val popup = KeyboardPopupMenu(context)
+    private val rules = AppColorRules(context)
     private var open = false
     private var loadVersion = 0
 
@@ -142,9 +145,27 @@ internal class SwitchPanel(
         }
         val known = switches.filter { it.name in KNOWN_SWITCHES && it.states.size == 2 }
         known.firstOrNull { it.name == "emoji" }?.let { tiles += switchTile(it) }
-        tiles += MenuItem.Wide("键盘配色", colorModeText(), R.drawable.ic_baseline_color_lens_24) {
+        tiles += MenuItem.Tile("键盘配色", colorModeText(), null, R.drawable.ic_baseline_color_lens_24, false) {
             actions().cycleColorMode()
             render()
+        }
+        val pkg = editorPackage()
+        val global = prefs.colorMode.getValue() != AppPrefs.Keyboard.ColorMode.FOLLOW_SYSTEM
+        val state = when {
+            pkg.isBlank() -> "不可用"
+            global -> "全局固定"
+            else -> when (rules.dark(pkg)) {
+                true -> "深色"
+                false -> "浅色"
+                null -> "自动"
+            }
+        }
+        tiles += MenuItem.Tile("当前应用", state, null, R.drawable.ic_baseline_color_lens_24, false) { anchor ->
+            when {
+                pkg.isBlank() -> android.widget.Toast.makeText(context, "无法识别当前应用", android.widget.Toast.LENGTH_SHORT).show()
+                global -> android.widget.Toast.makeText(context, "请先将键盘配色切回跟随系统", android.widget.Toast.LENGTH_SHORT).show()
+                pkg == editorPackage() -> showColorOptions(anchor, pkg)
+            }
         }
         for (name in KNOWN_SWITCHES) {
             if (name == "emoji") continue
@@ -159,6 +180,24 @@ internal class SwitchPanel(
         }
         adapter.submit(tiles)
         fitRows()
+    }
+
+    private fun showColorOptions(anchor: View, pkg: String) {
+        val selected = rules.dark(pkg)
+        val choices = listOf(null to "自动", false to "固定浅色", true to "固定深色")
+        popup.show(
+            anchor = anchor,
+            dark = ColorUtils.isContrastedDark(themeScope.colors.backColor),
+            title = rules.label(pkg).take(24),
+            entries = choices.map { (value, label) ->
+                KeyboardPopupMenu.Entry(if (selected == value) "✓  $label" else label) {
+                    if (open && pkg == editorPackage() && prefs.colorMode.getValue() == AppPrefs.Keyboard.ColorMode.FOLLOW_SYSTEM) {
+                        rules.set(pkg, value)
+                        render()
+                    }
+                }
+            },
+        )
     }
 
     private fun switchTile(switch: SchemaSwitch): MenuItem.Tile {

@@ -124,6 +124,7 @@ class SuzuInputView(
     private val panelHost: PanelHost,
     private val rawInputProvider: () -> String = { "" },
     private val onPalette: (ThemeScope) -> Unit = {},
+    private val editorPackage: () -> String = { "" },
 ) : ConstraintLayout(context) {
     val themedContext = context.withTheme(android.R.style.Theme_DeviceDefault_Settings)
 
@@ -592,7 +593,7 @@ class SuzuInputView(
             }
             is Panel.Clipboard -> ClipboardPanel(themedContext, themeScope, actions, panelHost, panel.tab)
             is Panel.Segments -> SegmentsPanel(themedContext, themeScope, actions, panelHost, panel.text)
-            Panel.Switches -> SwitchPanel(themedContext, themeScope, panelHost, actions, keyStateProvider(), currentOptions)
+            Panel.Switches -> SwitchPanel(themedContext, themeScope, panelHost, actions, keyStateProvider(), currentOptions, editorPackage)
             Panel.Editor -> EditorPanel(themedContext, themeScope, actions)
             Panel.Candidates -> UnrolledCandidatesPanel(themedContext, themeScope, panelHost.scope, actions) { index, text, comment, anchor ->
                 candidateActionMenu.show(index, text, comment, anchor, darkPalette)

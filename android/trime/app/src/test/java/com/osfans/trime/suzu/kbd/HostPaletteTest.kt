@@ -18,6 +18,53 @@ class HostPaletteTest {
     private val gray = 0xff888888.toInt()
 
     @Test
+    fun fixedAppIgnoresLateRequestAndClearingRefreshesWarmCache() = runTest {
+        val cache = HostColorCache.InMemory()
+        val warm = HostColors(null, -1)
+        val fresh = HostColors(null, 0xff000000.toInt())
+        cache.put("pkg", false, warm)
+        val late = CompletableDeferred<HostColors>()
+        var queries = 0
+        var fixed: Boolean? = null
+        var enabled = true
+        val source = object : HostColorSource {
+            override suspend fun query(editor: EditorSpec): HostColors =
+                if (++queries == 1) withContext(NonCancellable) { late.await() } else fresh
+        }
+        val rendered = mutableListOf<Pair<HostColors?, Boolean>>()
+        val palette = HostPalette(this, { enabled }, source, cache, { if (it == "pkg") fixed else null }) { c, fallback ->
+            rendered.add(c to fallback)
+        }
+        palette.show(editor, false, refresh = true)
+        yield()
+        fixed = false
+        palette.show(editor, true, refresh = true)
+        late.complete(fresh)
+        yield()
+        assertEquals(null to false, rendered.last())
+        assertEquals(warm, cache.get("pkg", false))
+        assertNull(cache.get("pkg", true))
+        enabled = false
+        fixed = true
+        palette.show(editor, false)
+        assertEquals(null to true, rendered.last())
+        palette.show(editor.copy(packageName = "other"), false)
+        assertEquals(null to false, rendered.last())
+        assertEquals(1, queries)
+        enabled = true
+        fixed = null
+        palette.show(editor, false, refresh = true)
+        assertEquals(warm, rendered.last().first)
+        yield()
+        assertEquals(2, queries)
+        assertEquals(fresh, rendered.last().first)
+        palette.show(editor.copy(packageName = ""), true)
+        yield()
+        assertEquals(2, queries)
+        assertEquals(null to true, rendered.last())
+    }
+
+    @Test
     fun ambiguousRejectedAndMissingTextAreUnknown() = runTest {
         var accept = false
         val source = ServiceHostColorSource({ accept }, { null }, 34) { false }

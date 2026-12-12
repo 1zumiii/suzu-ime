@@ -1,0 +1,3 @@
+<full-backup-content>
+    <exclude domain="sharedpref" path="app_color_rules.xml" />
+</full-backup-content>

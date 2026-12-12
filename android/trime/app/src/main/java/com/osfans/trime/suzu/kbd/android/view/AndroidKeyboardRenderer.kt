@@ -46,6 +46,7 @@ class AndroidKeyboardRenderer(
         effects.record(Effect.VIEW_CREATE, "SuzuInputView")
         val view = SuzuInputView(
             context = service,
+            editorPackage = { service.currentInputEditorInfo?.packageName.orEmpty() },
             actions = actions,
             prefs = prefs,
             scope = scope,
