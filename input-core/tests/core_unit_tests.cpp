@@ -553,7 +553,7 @@ void test_settings_describe_and_read() {
     CHECK(d.front() == '[' && d.back() == ']');
     size_t n = 0;
     for (size_t p = d.find("\"key\":"); p != std::string::npos; p = d.find("\"key\":", p + 1)) n++;
-    CHECK_EQ(n, (size_t)23);
+    CHECK_EQ(n, (size_t)27);
     CHECK(d.find(R"("key":"llm_rerank/unified/stick")") != std::string::npos);
     // 个人习惯的两项接到统一排序实际读取的键上，短词门控单列一项
     CHECK(d.find(R"("key":"llm_rerank/unified/pg")") != std::string::npos);
@@ -598,6 +598,39 @@ void test_settings_describe_and_read() {
 
     std::string tmp;
     CHECK_EQ(settings::read_json((g_root / "no_such_dir").u8string(), &tmp), SUZU_E_NOT_FOUND);
+}
+
+void test_fuzzy_settings() {
+    g_case = "fuzzy_settings";
+    auto dir = fresh_dir(g_case);
+    const auto file = dir / "suzu_settings.yaml";
+    const auto custom = dir / "rime_ice.custom.yaml";
+    const std::string patch = "patch:\n  \"speller/algebra/+\": [derive/^foo/bar/]\n";
+    spit(custom, patch);
+    spit(file, "patch:\n  \"llm_rerank/unified/stick\": 1.2\n");
+    std::string errors;
+    CHECK(read_settings(dir).find("\"llm_rerank/unified/fp\":false") != std::string::npos);
+    for (int mask = 7; mask >= 0; --mask) {
+        auto flag = [&](int bit) { return mask & bit ? "true" : "false"; };
+        std::string changes = std::string("{\"suzu_fuzzy/nl\":") + flag(1) +
+            ",\"suzu_fuzzy/rl\":" + flag(2) + ",\"suzu_fuzzy/fh\":" + flag(4) + "}";
+        CHECK_EQ(settings::write_json(dir.u8string(), changes, &errors), SUZU_OK);
+        CHECK_EQ(settings::write_json(dir.u8string(), std::string("{\"llm_rerank/unified/fp\":") + flag(1) + "}", &errors), SUZU_OK);
+        auto yaml = slurp(file);
+        auto state = read_settings(dir);
+        CHECK(state.find(std::string("\"llm_rerank/unified/fp\":") + flag(1)) != std::string::npos);
+        CHECK(yaml.find(mask & 1 ? "\"llm_rerank/unified/fp\": 2" : "\"llm_rerank/unified/fp\": 3") != std::string::npos);
+        CHECK((yaml.find("speller/algebra/+") != std::string::npos) == (mask != 0));
+        int bit = 1;
+        for (std::string pair : {"nl", "rl", "fh"}) {
+            CHECK(state.find("\"suzu_fuzzy/" + pair + "\":" + flag(bit)) != std::string::npos);
+            for (int i : {0, 1})
+                CHECK((yaml.find(std::string("derive/^") + pair[i] + "/" + pair[1-i] + "/") != std::string::npos) == bool(mask & bit));
+            bit *= 2;
+        }
+        CHECK(yaml.find("1.2") != std::string::npos);
+        CHECK_EQ(slurp(custom), patch);
+    }
 }
 
 void test_settings_write() {
@@ -1623,6 +1656,7 @@ int run_all_tests(const fs::path & root, const std::string & only = std::string(
     test_breaker_crash_trip_off();
     test_json();
     test_settings_describe_and_read();
+    test_fuzzy_settings();
     test_settings_write();
     test_settings_hook();
     test_pleroma();

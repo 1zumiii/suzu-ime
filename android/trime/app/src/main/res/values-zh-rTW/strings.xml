@@ -325,6 +325,11 @@
     <string name="suzu_choose_downloaded_file">選擇已下載的檔案</string>
     <string name="suzu_current_color">配色：%1$s</string>
     <string name="suzu_features">AI 與輸入輔助</string>
+    <string name="suzu_fuzzy">模糊音</string>
+    <string name="suzu_fuzzy_ai">AI 模糊音增強</string>
+    <string name="suzu_fuzzy_ai_summary">讓 AI 更傾向於選擇符合上文的模糊音候選。立即生效，可能影響正確拼寫時的首選。</string>
+    <string name="suzu_fuzzy_pairs">可選聲母</string>
+    <string name="suzu_fuzzy_deploy">確認變更後會自動重新部署輸入法。</string>
     <string name="suzu_ranking">排序參數</string>
     <string name="suzu_cat_long_sentence">整句輸入</string>
     <string name="suzu_cat_mixed">中英混輸</string>
@@ -608,6 +613,7 @@
     <string name="suzu_mapping_message">拼音匹配時插在首選後，詞匹配時插在該詞後。</string>
     <string name="suzu_save">儲存</string>
     <string name="suzu_save_failed">儲存失敗：%1$s</string>
+    <string name="suzu_shell_timeout">Shizuku 回應逾時，請檢查服務後重試。</string>
     <string name="suzu_shizuku_stop_stuck">Shizuku 守護程序停不下來，請重啟手機後再試</string>
     <string name="suzu_shizuku_stop_failed">停止 Shizuku 守護程序失敗（錯誤碼 %1$d）：%2$s</string>
     <string name="suzu_shizuku_not_in_use">當前推理方式未使用 Shizuku，或正在切換</string>

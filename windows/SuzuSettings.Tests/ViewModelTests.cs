@@ -260,6 +260,26 @@ public class DynamicSettingsViewModelTests
 
     private static JsonElement Json(string text) => JsonDocument.Parse(text).RootElement.Clone();
 
+    [Fact]
+    public async Task Fuzzy_preference_is_hot_and_pair_edits_share_one_deploy()
+    {
+        var paths = new[] { "llm_rerank/unified/fp", "suzu_fuzzy/nl", "suzu_fuzzy/rl" };
+        _service.Settings = (
+            paths.Select(p => new SettingFieldMeta("模糊音", p, "bool", 0, 1, 1, p, "", true)).ToList(),
+            paths.ToDictionary(p => p, p => Json("false")));
+        var vm = Create(safeOnly: true);
+        vm.SaveDelay = TimeSpan.FromMilliseconds(30);
+        await vm.ActivateAsync(CancellationToken.None);
+        var fields = vm.Fields.Cast<BoolFieldViewModel>().ToList();
+        fields[0].IsOn = true;
+        await vm.PendingSave;
+        Assert.DoesNotContain("deploy", _service.Calls);
+        fields[1].IsOn = true;
+        fields[2].IsOn = true;
+        await vm.PendingSave;
+        Assert.Single(_service.Calls.Where(c => c == "deploy"));
+    }
+
     private void SeedFields()
     {
         var fields = new List<SettingFieldMeta>

@@ -247,6 +247,11 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
             // 成功不弹提示：改动即生效，值就显示在控件上。
             foreach (var kv in changes) _saved[kv.Key] = kv.Value;
             _snapshots.ApplySaved(changes);
+            if (changes.Keys.Any(key => key.StartsWith("suzu_fuzzy/", StringComparison.Ordinal)))
+            {
+                var (ok, error) = await _service.TriggerDeployAsync();
+                if (!ok) Feedback.Show(FeedbackSeverity.Error, "音对已保存，请重新部署", error ?? "输入法服务没有响应。");
+            }
             return;
         }
 

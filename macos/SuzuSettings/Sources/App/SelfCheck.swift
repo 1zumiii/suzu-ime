@@ -18,10 +18,14 @@ func runSelfCheck(dirPath: String) -> Int32 {
         try SettingsBridge.writeChanges(userDataDir: dirURL, changes: [
             "llm_rerank/max_candidates": .number(12),
             "llm_rerank/stage2": .bool(false),
+            "llm_rerank/unified/fp": .bool(true),
+            "suzu_fuzzy/nl": .bool(true),
         ])
         let after = try SettingsBridge.readValues(userDataDir: dirURL)
         guard after["llm_rerank/max_candidates"] == .number(12),
-              after["llm_rerank/stage2"] == .bool(false) else {
+              after["llm_rerank/stage2"] == .bool(false),
+              after["llm_rerank/unified/fp"] == .bool(true),
+              after["suzu_fuzzy/nl"] == .bool(true) else {
             fputs("readback mismatch after write\n", stderr)
             return 1
         }

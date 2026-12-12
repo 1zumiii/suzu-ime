@@ -226,7 +226,12 @@ final class SettingsStore: ObservableObject {
             savedValues = values
             isDirty = false
             SettingsBridge.notifySettingsChanged()
-            statusText = String(localized: "已保存，立即生效")
+            if changes.keys.contains(where: { $0.hasPrefix("suzu_fuzzy/") }) {
+                SettingsBridge.notifyDeploy()
+                statusText = String(localized: "已保存，已通知输入法重新部署")
+            } else {
+                statusText = String(localized: "已保存，立即生效")
+            }
         } catch {
             errorText = error.localizedDescription
         }

@@ -15,6 +15,34 @@ class RankSettingsTest {
     private val dir = Files.createTempDirectory("rank").toFile()
 
     @Test
+    fun `old preferences and all fuzzy combinations survive reload and reset`() {
+        val file = dir.resolve(RankSettings.FILE)
+        file.writeText("patch:\n  llm_rerank/unified/stick: 1.8\n")
+        assertEquals(3.0, RankSettings.value(Field.FuzzyPenalty, RankSettings.load(dir)), 0.0)
+        for (mask in 7 downTo 0) {
+            val fields = RankSettings.pairs.keys.toList()
+            val values = RankSettings.load(dir).toMutableMap()
+            fields.forEachIndexed { i, f -> values[f] = ((mask shr i) and 1).toDouble() }
+            values[Field.FuzzyPenalty] = if (mask == 0) 3.0 else 2.0
+            RankSettings.saveFuzzy(values, dir)
+            val saved = RankSettings.load(dir)
+            val yaml = file.readText()
+            assertEquals(1.8, saved[Field.Stick]!!, 0.0)
+            assertNull(saved[Field.LongKeep])
+            assertEquals(values[Field.FuzzyPenalty], saved[Field.FuzzyPenalty])
+            assertEquals(mask != 0, yaml.contains("speller/algebra/+"))
+            fields.forEachIndexed { i, f ->
+                val pair = listOf("nl", "rl", "fh")[i]
+                assertEquals(values[f], saved[f])
+                for (p in listOf(pair, pair.reversed())) {
+                    assertEquals(values[f] == 1.0, yaml.contains("derive/^${p[0]}/${p[1]}/"))
+                }
+            }
+            if (mask == 7) assertTrue(yaml.indexOf("^l/r/") < yaml.indexOf("^n/l/"))
+        }
+    }
+
+    @Test
     fun `defaults apply without a file`() {
         val v = RankSettings.load(dir)
         assertEquals(1.5, RankSettings.value(Field.Stick, v), 0.0)

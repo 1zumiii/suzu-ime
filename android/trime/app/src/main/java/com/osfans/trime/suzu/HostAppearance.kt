@@ -7,8 +7,6 @@ package com.osfans.trime.suzu
 
 import android.util.Log
 import rikka.shizuku.Shizuku
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 /**
  * 经 Shizuku 以 shell 身份读 WindowManager 记录的宿主状态栏外观，判断当前应用是深色还是浅色。
@@ -21,44 +19,19 @@ object HostAppearance {
     private const val COMMAND =
         "dumpsys window displays | grep -E 'Display: mDisplayId=|DisplayFrames w=|mFocusedWindow=|mTopFullscreenOpaqueWindowState=|AppearanceRegion\\{'"
 
-    /** 单线程，查询排队执行，回调里自己判断结果是否已经过时 */
-    private val executor = Executors.newSingleThreadExecutor { Thread(it, "SuzuHostAppearance").apply { isDaemon = true } }
-    private val watchdog = Executors.newSingleThreadScheduledExecutor { Thread(it, "SuzuHostAppearanceTimeout").apply { isDaemon = true } }
+    private val calls = BoundedCalls("SuzuHostAppearance")
 
-    /**
-     * 在后台查一次，[onResult] 在后台线程回调：true 深色，false 浅色，null 判断不出
-     * （Shizuku 不可用、焦点窗口不是 [pkg]、输出格式不认识）。
-     */
-    fun query(pkg: String, onResult: (Boolean?) -> Unit) {
-        if (AiDaemonLauncher.availability() != AiDaemonLauncher.Availability.READY) {
-            onResult(null)
-            return
-        }
-        executor.execute {
-            val dark =
-                runCatching {
-                    val method =
-                        Shizuku::class.java.getDeclaredMethod(
-                            "newProcess",
-                            Array<String>::class.java,
-                            Array<String>::class.java,
-                            String::class.java,
-                        )
-                    method.isAccessible = true
-                    val proc = method.invoke(null, arrayOf("sh", "-c", COMMAND), null, null) as Process
-                    // readText 会一直等到子进程关闭输出。子进程卡住时由看门狗 2 秒后结束它，不让它堵死这个单线程队列
-                    val killer = watchdog.schedule({ proc.destroy() }, 2, TimeUnit.SECONDS)
-                    try {
-                        val out = proc.inputStream.bufferedReader().readText()
-                        if (!proc.waitFor(2, TimeUnit.SECONDS)) proc.destroy()
-                        parse(out, pkg)
-                    } finally {
-                        killer.cancel(false)
-                    }
-                }.onFailure { Log.w(TAG, "读取宿主窗口外观失败：${it.message}") }.getOrNull()
-            onResult(dark)
-        }
-    }
+    internal suspend fun query(pkg: String): Boolean? =
+        calls.run(2000) { track ->
+            val method = Shizuku::class.java.getDeclaredMethod(
+                "newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java,
+            )
+            method.isAccessible = true
+            val proc = method.invoke(null, arrayOf("sh", "-c", COMMAND), null, null) as Process
+            track(proc)
+            val out = proc.inputStream.bufferedReader().use { it.readText() }
+            if (proc.waitFor() == 0) parse(out, pkg) else null
+        }?.onFailure { Log.w(TAG, "读取宿主窗口外观失败：${it.message}") }?.getOrNull()
 
     private val displayHeader = Regex("""(?m)^[ \t]*Display: mDisplayId=\d+.*$""")
     private val displaySize = Regex("""DisplayFrames w=(\d+) h=(\d+)""")

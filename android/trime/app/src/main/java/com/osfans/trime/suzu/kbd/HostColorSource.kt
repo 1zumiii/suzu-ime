@@ -4,6 +4,12 @@
 
 package com.osfans.trime.suzu.kbd
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
 data class HostColors(val background: Int?, val text: Int?)
 
 /** 取宿主配色，可能很慢、可能失败、结果可能晚于下一次切换输入框才到 */
@@ -27,6 +33,46 @@ interface HostColorCache {
 
         override fun put(pkg: String, night: Boolean, colors: HostColors) {
             map[pkg to night] = colors
+        }
+    }
+}
+
+/** 在输入会话的主线程使用。输入框、昼夜或偏好改变时取消旧请求，包括同一包名的请求。 */
+internal class HostPalette(
+    private val scope: CoroutineScope,
+    private val enabled: () -> Boolean,
+    private val source: HostColorSource,
+    private val cache: HostColorCache,
+    private val render: (HostColors?, Boolean) -> Unit,
+) {
+    private var pending: Job? = null
+
+    fun cancel() {
+        pending?.cancel()
+        pending = null
+    }
+
+    fun show(editor: EditorSpec, night: Boolean, refresh: Boolean = false) {
+        val cached = if (enabled()) cache.get(editor.packageName, night) else null
+        render(cached, night)
+        if (refresh || (cached == null && pending?.isActive != true)) request(editor, night)
+    }
+
+    fun request(editor: EditorSpec, night: Boolean) {
+        cancel()
+        if (!enabled()) return
+        pending = scope.launch {
+            val colors = try {
+                source.query(editor)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            } ?: return@launch
+            if (!isActive || !enabled()) return@launch
+            if (colors.background == null && colors.text?.let(ThemeSelector::decideFromText) == null) return@launch
+            cache.put(editor.packageName, night, colors)
+            render(colors, night)
         }
     }
 }

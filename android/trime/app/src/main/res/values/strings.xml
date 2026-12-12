@@ -325,6 +325,11 @@
     <string name="suzu_choose_downloaded_file">Choose a downloaded file</string>
     <string name="suzu_current_color">Colors: %1$s</string>
     <string name="suzu_features">AI &amp; Typing Aids</string>
+    <string name="suzu_fuzzy">Fuzzy pinyin</string>
+    <string name="suzu_fuzzy_ai">AI fuzzy pinyin</string>
+    <string name="suzu_fuzzy_ai_summary">Favor fuzzy matches that fit the context. Takes effect immediately and may change the first suggestion for exact spellings.</string>
+    <string name="suzu_fuzzy_pairs">Optional initials</string>
+    <string name="suzu_fuzzy_deploy">Changes automatically redeploy the input method.</string>
     <string name="suzu_ranking">Ranking parameters</string>
     <string name="suzu_cat_long_sentence">Sentence input</string>
     <string name="suzu_cat_mixed">Mixed Chinese and English</string>
@@ -614,6 +619,7 @@
     <string name="suzu_mapping_message">Pinyin matches are inserted after the first candidate. Word matches are inserted after that word.</string>
     <string name="suzu_save">Save</string>
     <string name="suzu_save_failed">Save failed: %1$s</string>
+    <string name="suzu_shell_timeout">Shizuku timed out. Check the service and retry.</string>
     <string name="suzu_shizuku_stop_stuck">The Shizuku daemon cannot be stopped. Restart the phone and try again.</string>
     <string name="suzu_shizuku_stop_failed">Stopping the Shizuku daemon failed (code %1$d): %2$s</string>
     <string name="suzu_shizuku_not_in_use">The current inference mode does not use Shizuku, or a switch is in progress</string>

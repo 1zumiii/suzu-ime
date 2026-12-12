@@ -9,6 +9,11 @@ import com.osfans.trime.suzu.AiDaemonLauncher
 import com.osfans.trime.suzu.SuzuFeatures
 import com.osfans.trime.R
 import android.os.Bundle
+import android.widget.LinearLayout
+import androidx.preference.Preference
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.osfans.trime.ui.common.SheetButton
+import com.osfans.trime.ui.common.settingsSheet
 import android.os.Handler
 import android.os.Looper
 import androidx.fragment.app.activityViewModels
@@ -37,6 +42,7 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
 
     private lateinit var aiSwitch: SwitchPreferenceCompat
     private val featureSwitches = mutableMapOf<Feature, SwitchPreferenceCompat>()
+    private lateinit var fuzzyPairs: Preference
     private lateinit var ambiguousSwitch: SwitchPreferenceCompat
 
     // 点了 AI 开关后等待守护进程切换：目标状态与截止时间
@@ -71,6 +77,28 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
                         }
                     addPreference(aiSwitch)
                     addFeatures(Feature.Stage2, Feature.Generate)
+                }
+                addCategory(getString(R.string.suzu_fuzzy)) {
+                    val field = RankSettings.Field.FuzzyPenalty
+                    addPreference(SwitchPreferenceCompat(ctx).apply {
+                        isPersistent = false
+                        isIconSpaceReserved = false
+                        setTitle(R.string.suzu_fuzzy_ai)
+                        setSummary(R.string.suzu_fuzzy_ai_summary)
+                        isChecked = RankSettings.value(field, RankSettings.load()) == 2.0
+                        setOnPreferenceChangeListener { _, on ->
+                            saveFuzzy(mapOf(field to if (on == true) 2.0 else 3.0))
+                        }
+                    })
+                    fuzzyPairs = Preference(ctx).apply {
+                        isIconSpaceReserved = false
+                        setTitle(R.string.suzu_fuzzy_pairs)
+                        setOnPreferenceClickListener {
+                            editPairs()
+                            true
+                        }
+                    }
+                    addPreference(fuzzyPairs)
                 }
                 addCategory(getString(R.string.suzu_cat_mixed)) {
                     // 高歧义英文识别：方案配置 llm_rerank/mixed_ambiguous，与桌面设置页同一个键，存在 suzu_rank.yaml，运行时热更新
@@ -151,7 +179,11 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
         if (::ambiguousSwitch.isInitialized) {
             val field = RankSettings.Field.MixedAmbiguous
             ambiguousSwitch.isEnabled = working && !SettingsDeploy.running.value
-            ambiguousSwitch.isChecked = working && RankSettings.value(field, RankSettings.load()) != 0.0
+            val values = RankSettings.load()
+            fuzzyPairs.isEnabled = !SettingsDeploy.running.value
+            fuzzyPairs.summary = RankSettings.pairs.filterKeys { RankSettings.value(it, values) == 1.0 }
+                .values.joinToString("、").ifEmpty { getString(R.string.suzu_fuzzy_deploy) }
+            ambiguousSwitch.isChecked = working && RankSettings.value(field, values) != 0.0
             ambiguousSwitch.summary = getString(if (working) R.string.suzu_rank_mixed_ambiguous_summary else R.string.suzu_needs_ai_rerank)
         }
         for ((f, sw) in featureSwitches) {
@@ -165,6 +197,39 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
                 sw.summary = f.summary
             }
         }
+    }
+
+    private fun saveFuzzy(changes: Map<RankSettings.Field, Double>): Boolean =
+        runCatching { RankSettings.saveFuzzy(changes) }
+            .onFailure { requireContext().toast(getString(R.string.suzu_save_failed, it.message)) }.isSuccess
+
+    private fun editPairs() {
+        val ctx = requireContext()
+        val values = RankSettings.load()
+        val body = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val switches = RankSettings.pairs.mapValues { (field, label) ->
+            MaterialSwitch(ctx).apply {
+                text = label
+                isChecked = RankSettings.value(field, values) == 1.0
+                body.addView(this)
+            }
+        }
+        ctx.settingsSheet(
+            icon = "pencil_outline",
+            title = getString(R.string.suzu_fuzzy_pairs),
+            message = getString(R.string.suzu_fuzzy_deploy),
+            body = body,
+            confirm = SheetButton(getString(android.R.string.ok)) {
+                val next = switches.mapValues { if (it.value.isChecked) 1.0 else 0.0 }
+                if (!SettingsDeploy.running.value && next.any { (f, v) -> v != RankSettings.value(f, values) } && saveFuzzy(next)) {
+                    SettingsDeploy.start(viewModel.rime) { ok ->
+                        if (!ok) ctx.applicationContext.toast(ctx.getString(R.string.suzu_redeploy_failed))
+                    }
+                    refresh()
+                }
+            },
+            cancel = getString(android.R.string.cancel),
+        ).show()
     }
 
     private fun setAmbiguous(on: Boolean) {

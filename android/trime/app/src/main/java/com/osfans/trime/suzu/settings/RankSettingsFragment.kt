@@ -31,6 +31,10 @@ object RankSettings {
         LongKeep("llm_rerank/long_sentence_keep", 0.0, 10.0, 2.0, true),
         MixedAmbiguous("llm_rerank/mixed_ambiguous", 0.0, 1.0, 0.0, true, bool = true),
         EmojiDefer("emoji_defer_filter/min_position", 0.0, 20.0, 5.0, true),
+        FuzzyPenalty("llm_rerank/unified/fp", 2.0, 3.0, 3.0, true),
+        NL("suzu_fuzzy/nl", 0.0, 1.0, 0.0, true, bool = true),
+        RL("suzu_fuzzy/rl", 0.0, 1.0, 0.0, true, bool = true),
+        FH("suzu_fuzzy/fh", 0.0, 1.0, 0.0, true, bool = true),
 
         ;
 
@@ -43,6 +47,9 @@ object RankSettings {
 
         fun sliderValue(progress: Int): Double = min + progress.toDouble() / sliderScale
     }
+
+    private val initials = mapOf(Field.NL to "nl", Field.RL to "rl", Field.FH to "fh")
+    val pairs = initials.mapValues { (_, pair) -> "${pair[0]} ↔ ${pair[1]}" }
 
     fun load(dir: File = DataManager.userDataDir): Map<Field, Double> {
         val f = dir.resolve(FILE)
@@ -82,12 +89,33 @@ object RankSettings {
             else -> String.format(Locale.ROOT, "%.1f", v)
         }
 
-    /** 写出所有排序参数当前值（含恢复默认后的值），确保运行时覆盖掉上次部署编进 build 方案的旧值 */
+    /** 模糊音也能独立使用，首次设置时不覆盖自定义方案的其他排序参数。 */
+    fun saveFuzzy(changes: Map<Field, Double>, dir: File = DataManager.userDataDir) {
+        write(load(dir) + changes, dir)
+    }
+
+    /** 保留旧排序页显式写入默认值的行为，覆盖上次部署编进方案的旧值。 */
     fun save(values: Map<Field, Double>, dir: File = DataManager.userDataDir) {
+        val defaults = Field.entries.filter { it != Field.FuzzyPenalty && it !in pairs }.associateWith { it.def }
+        write(defaults + values, dir)
+    }
+
+    private fun write(values: Map<Field, Double>, dir: File) {
         val f = dir.resolve(FILE)
         val text = buildString {
             append("# Suzu 排序参数，由设置页写入\npatch:\n")
-            for (field in Field.entries) append("  ${field.path}: ${format(field, value(field, values))}\n")
+            for (field in Field.entries) {
+                val v = values[field] ?: continue
+                val raw = if (field == Field.FuzzyPenalty && v != 2.0 && v != 3.0) v.toString() else format(field, v)
+                append("  ${field.path}: $raw\n")
+            }
+            // 与 input-core/settings 相同，先从 l 派生，避免 n、r 间接互转。
+            val enabled = initials.filterKeys { value(it, values) == 1.0 }.values
+            if (enabled.isNotEmpty()) {
+                append("  speller/algebra/+:\n")
+                for (pair in enabled) append("    - derive/^${pair[1]}/${pair[0]}/\n")
+                for (pair in enabled) append("    - derive/^${pair[0]}/${pair[1]}/\n")
+            }
         }
         val tmp = dir.resolve("$FILE.tmp")
         tmp.writeText(text)

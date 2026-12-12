@@ -47,7 +47,16 @@ struct Field {
 
 // 最初与 suzu_settings.py 的 FIELDS 一致，之后新增的项只在这里（独立客户端的设置应用读这张表）。默认值取 rime-suzu 的 rime_ice.custom.yaml
 // 与 Lua 里的默认值，只在用户目录还没有编译产物时使用
+constexpr char kFuzzyPenalty[] = "llm_rerank/unified/fp";
 const Field kFields[] = {
+    {"模糊音", kFuzzyPenalty, Type::Bool, 0, 0, 0, 0, "AI 模糊音增强",
+     "让 AI 更倾向于选择符合上文的模糊音候选。保存后立即生效，可能影响准确拼写时的首选。", true},
+    {"模糊音", "suzu_fuzzy/nl", Type::Bool, 0, 0, 0, 0, "n ↔ l",
+     "允许混用声母 n 和 l。保存后自动重新部署。", true},
+    {"模糊音", "suzu_fuzzy/rl", Type::Bool, 0, 0, 0, 0, "r ↔ l",
+     "允许混用声母 r 和 l。保存后自动重新部署。", true},
+    {"模糊音", "suzu_fuzzy/fh", Type::Bool, 0, 0, 0, 0, "f ↔ h",
+     "允许混用声母 f 和 h。保存后自动重新部署。", true},
     {"AI 排序", "llm_rerank/unified/top_gate", Type::Float, 0, 10, 0.1, 1.5, "首位门控",
      "数值越大，AI 越倾向于保留原首选。0 为关闭。有上文且候选不超过 3 个字时改用短词首位门控。"},
     {"AI 排序", "llm_rerank/unified/short_gate", Type::Float, 0, 10, 0.1, 2.5, "短词首位门控",
@@ -273,7 +282,7 @@ std::optional<SettingVal> parse_value(const Field & f, const std::string & raw) 
         if (!valid_key_spec(s)) return std::nullopt;
         return SettingVal::from_str(s);
     }
-    if (f.type == Type::Bool) {
+    if (f.type == Type::Bool && f.path != kFuzzyPenalty) {
         std::string l;
         for (char c : s) l.push_back((char)std::tolower((unsigned char)c));
         if (l == "true" || l == "yes" || l == "on") return SettingVal::from_num(1.0);
@@ -284,11 +293,14 @@ std::optional<SettingVal> parse_value(const Field & f, const std::string & raw) 
     char * end = nullptr;
     double v = std::strtod(s.c_str(), &end);
     if (!end || *end != '\0' || !std::isfinite(v)) return std::nullopt;
+    // 设置页显示开关，文件仍使用原来的数值。保留用户自定义扣分，直到主动切换。
+    if (f.path == kFuzzyPenalty) return SettingVal{v == 2 ? 1.0 : 0.0, s, false};
     if (f.type == Type::Int) v = std::trunc(v);
     return SettingVal::from_num(v);
 }
 
 std::string fmt_yaml(const Field & f, const SettingVal & v) {
+    if (f.path == kFuzzyPenalty) return !v.str.empty() ? v.str : (v.num ? "2" : "3");
     if (f.type == Type::Key) return json::quote(v.str);
     if (f.type == Type::Bool) return v.num != 0 ? "true" : "false";
     if (f.type == Type::Int) return std::to_string((long long)v.num);
@@ -434,6 +446,21 @@ bool write_overrides(const Dir & d, const std::map<std::string, SettingVal> & va
         auto it = values.find(f.path);
         if (it != values.end()) text += std::string("  \"") + f.path + "\": " + fmt_yaml(f, it->second) + "\n";
     }
+    // 仅追加到用户方案已有规则之后。先从 l 派生，再派生到 l，避免 n 和 r 间接互转。
+    bool started = false;
+    auto append = [&](const char * pair, const char * rule) {
+        auto it = values.find(pair);
+        if (it == values.end() || !it->second.num) return;
+        if (!started) text += "  \"speller/algebra/+\":\n";
+        started = true;
+        text += std::string("    - derive/^") + rule + "/\n";
+    };
+    append("suzu_fuzzy/nl", "l/n");
+    append("suzu_fuzzy/rl", "l/r");
+    append("suzu_fuzzy/nl", "n/l");
+    append("suzu_fuzzy/rl", "r/l");
+    append("suzu_fuzzy/fh", "f/h");
+    append("suzu_fuzzy/fh", "h/f");
     return write_atomic(d.settings(), text);
 }
 

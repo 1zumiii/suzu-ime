@@ -18,12 +18,10 @@ import com.osfans.trime.suzu.ai.AiBackends
 import com.osfans.trime.suzu.ai.AppAiConnection
 import rikka.shizuku.Shizuku
 import java.io.File
-import java.util.concurrent.Executors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * 通过 Shizuku 在手机上直接拉起 AI 重排守护进程 rimellmd（不依赖电脑）。
@@ -44,8 +42,11 @@ object AiDaemonLauncher {
     private const val STUDENT_VOCAB = "suzu.vocab.txt"
     private val main = Handler(Looper.getMainLooper())
     private val scope = MainScope()
-    private val serial = Executors.newSingleThreadExecutor()
-    private val shell = serial.asCoroutineDispatcher()
+    private val shell = BoundedCalls("SuzuShell", workers = 1)
+    private val checks = BoundedCalls("SuzuShizukuCheck")
+
+    internal suspend fun readyWithin(timeoutMs: Long = 1500): Boolean =
+        checks.run(timeoutMs) { availability() }?.getOrNull() == Availability.READY
 
     @Volatile
     var lastAttemptMs = 0L
@@ -139,12 +140,9 @@ object AiDaemonLauncher {
                 File(dir, STUDENT_VOCAB).delete()
             }
         }
-        if (availability() != Availability.READY) return
-        serial.execute {
+        scope.launch {
+            if (!readyWithin()) return@launch
             runCatching {
-                val method =
-                    Shizuku::class.java.getDeclaredMethod("newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java)
-                method.isAccessible = true
                 val script =
                     """
                     D=/data/local/tmp/rimellm
@@ -153,8 +151,7 @@ object AiDaemonLauncher {
                     pidof rimellmd >/dev/null 2>&1 && kill -9 ${'$'}(pidof rimellmd) 2>/dev/null
                     rm -f ${'$'}D/rimellmd ${'$'}D/suzu.gguf ${'$'}D/suzu.vocab.txt ${'$'}D/args
                     """.trimIndent()
-                val proc = method.invoke(null, arrayOf("sh", "-c", script), null, null) as Process
-                proc.waitFor()
+                check(runShell(script).third == 0)
                 Log.i(TAG, "已停止 AI 服务并删除模型副本")
             }.onFailure { Log.w(TAG, "删除 AI 服务的模型副本失败：${it.message}") }
         }
@@ -166,7 +163,7 @@ object AiDaemonLauncher {
             val backend = AiBackends.current(context)
             if (backend.isAppService) {
                 if (AppAiConnection.isBound()) AiBackends.switchTo(context, backend) {}
-            } else if (availability() == Availability.READY) {
+            } else if (readyWithin()) {
                 startShell(context, onlyIfRunning = true)
             }
         }
@@ -182,7 +179,11 @@ object AiDaemonLauncher {
         """.trimIndent()
 
     /** 以 shell 身份跑一段脚本，返回（标准输出，标准错误，退出码） */
-    private fun runShell(script: String): Triple<String, String, Int> {
+    private suspend fun runShell(script: String, timeoutMs: Long = 10_000): Triple<String, String, Int> =
+        shell.run(timeoutMs) { track -> execute(script, track) }?.getOrThrow()
+            ?: throw java.util.concurrent.TimeoutException(appContext.getString(R.string.suzu_shell_timeout))
+
+    private fun execute(script: String, track: (Process) -> Unit): Triple<String, String, Int> {
         val method =
             Shizuku::class.java.getDeclaredMethod(
                 "newProcess",
@@ -192,8 +193,9 @@ object AiDaemonLauncher {
             )
         method.isAccessible = true
         val proc = method.invoke(null, arrayOf("sh", "-c", script), null, null) as Process
-        val out = proc.inputStream.bufferedReader().readText().trim()
-        val err = proc.errorStream.bufferedReader().readText().trim()
+        track(proc)
+        val out = proc.inputStream.bufferedReader().use { it.readText().trim() }
+        val err = proc.errorStream.bufferedReader().use { it.readText().trim() }
         return Triple(out, err, proc.waitFor())
     }
 
@@ -201,7 +203,7 @@ object AiDaemonLauncher {
      * 经 Shizuku 停掉守护进程（切换到应用内推理服务时用；监督进程收到 SIGTERM 会连同工作进程一起退出）。
      * 没在跑算成功。结果回到主线程。
      */
-    suspend fun stop(): Result = withContext(shell) {
+    suspend fun stop(): Result {
         val result =
             try {
                 val (out, err, code) = runShell(stopScript)
@@ -210,11 +212,15 @@ object AiDaemonLauncher {
                     out.contains("KILL_FAIL") -> Result.Failed(appContext.getString(R.string.suzu_shizuku_stop_stuck))
                     else -> Result.Failed(appContext.getString(R.string.suzu_shizuku_stop_failed, code, (out + " " + err).trim().take(120)))
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: java.util.concurrent.TimeoutException) {
+                Result.Failed(appContext.getString(R.string.suzu_shell_timeout))
             } catch (e: Throwable) {
                 Result.Failed("${e.javaClass.simpleName}: ${e.message?.take(100)}")
             }
         Log.i(TAG, "停止守护进程：$result")
-        result
+        return result
     }
 
     /** 在后台线程里经 Shizuku 以 shell 身份启动守护进程，结果回到主线程。 */
@@ -226,7 +232,7 @@ object AiDaemonLauncher {
         scope.launch(start = CoroutineStart.UNDISPATCHED) { onResult(startShell(context)) }
     }
 
-    suspend fun startShell(context: Context, onlyIfRunning: Boolean = false): Result = withContext(shell) {
+    suspend fun startShell(context: Context, onlyIfRunning: Boolean = false): Result {
         lastAttemptMs = System.currentTimeMillis()
         var replaced = false
         val result =
@@ -236,8 +242,8 @@ object AiDaemonLauncher {
                 if (!File(libDir, "librimellmd.so").exists()) {
                     Result.Failed(context.getString(R.string.suzu_apk_missing_ai))
                 } else {
-                    val (out, err, code) = runShell(shellScript(libDir, rimeDir, onlyIfRunning))
-                    if (out.contains("NOT_RUNNING")) return@withContext Result.AlreadyRunning
+                    val (out, err, code) = runShell(shellScript(libDir, rimeDir, onlyIfRunning), 30_000)
+                    if (out.contains("NOT_RUNNING")) return Result.AlreadyRunning
                     replaced = out.contains("REPLACED")
                     when {
                         out.contains("RUNNING") -> Result.AlreadyRunning
@@ -249,6 +255,10 @@ object AiDaemonLauncher {
                         else -> Result.Failed(context.getString(R.string.suzu_ai_start_failed_code, code, (out + " " + err).trim().take(120)))
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: java.util.concurrent.TimeoutException) {
+                Result.Failed(appContext.getString(R.string.suzu_shell_timeout))
             } catch (e: Throwable) {
                 Result.Failed("${e.javaClass.simpleName}: ${e.message?.take(100)}")
             }
@@ -259,7 +269,7 @@ object AiDaemonLauncher {
                 is Result.Failed -> "启动失败：${result.reason}"
             }
         if (result is Result.Failed) Log.w(TAG, lastResult) else Log.i(TAG, lastResult)
-        result
+        return result
     }
 
     /**

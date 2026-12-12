@@ -13,10 +13,12 @@ import android.content.Context
 import com.osfans.trime.TrimeApplication
 import com.osfans.trime.data.base.DataManager
 import com.osfans.trime.suzu.AiDaemonLauncher
+import com.osfans.trime.suzu.BoundedCalls
 import com.osfans.trime.suzu.SuzuAsset
 import com.osfans.trime.suzu.SuzuAssets
 import com.osfans.trime.suzu.SuzuFeatures
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -63,13 +65,38 @@ enum class AiBackend(
     }
 }
 
+/** 仅在主线程调度。旧任务即使延迟返回，也不能清除新任务的状态或发送旧回调。 */
+internal class BackendTransition(private val scope: CoroutineScope) {
+    private var current: Job? = null
+    val active get() = current?.isActive == true
+
+    fun <T> start(work: suspend () -> T, done: (Result<T>) -> Unit) {
+        current?.cancel()
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val result = try {
+                Result.success(work())
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            } finally {
+                if (current === coroutineContext[Job]) current = null
+            }
+            if (coroutineContext[Job]?.isActive == true) done(result)
+        }
+        current = job
+        job.start()
+    }
+}
+
 object AiBackends {
     private const val PREFS = "suzu_ai_backend"
     private const val KEY = "backend"
     private val scope = MainScope()
-    private var transition: Job? = null
+    private val transition = BackendTransition(scope)
+    private val probes = BoundedCalls("SuzuBackendProbe")
     private var imeActive = false
-    val switching get() = transition?.isActive == true
+    val switching get() = transition.active
 
     /**
      * 选了应用内推理，但端口仍被旧版 Shizuku 守护进程占着、又没法经 Shizuku 停掉它（多见于从 0.6.1 升级）。
@@ -120,23 +147,25 @@ object AiBackends {
     fun attach(context: Context) {
         val app = context.applicationContext
         if (locked || switching || AppAiConnection.isBound()) return
-        val job = scope.launch(start = CoroutineStart.LAZY) {
-            val shell = withContext(Dispatchers.IO) { PortProbe.owner(DataManager.userDataDir)?.host == "shell" }
-            if (shell && AiDaemonLauncher.availability() == AiDaemonLauncher.Availability.READY) {
-                val stop = AiDaemonLauncher.stop()
-                AiEvents.append(app, "attach: stop legacy shell -> $stop")
-            }
-            val stillShell = shell && withContext(Dispatchers.IO) { PortProbe.owner(DataManager.userDataDir)?.host == "shell" }
-            legacyShell = stillShell
-            transition = null
-            val backend = current(app)
-            if (!stillShell && imeActive && backend.isAppService) AppAiConnection.bind(app, backend)
-            AiEvents.append(app, "attach shell=$shell legacy=$stillShell")
-        }
-        // 判断期间按“正在切换”处理，AI 徽标不会抢先绑定
-        transition = job
-        job.start()
+        transition.start(
+            work = {
+                val shell = shellOwnsPort()
+                if (shell && AiDaemonLauncher.readyWithin()) {
+                    val stop = AiDaemonLauncher.stop()
+                    AiEvents.append(app, "attach: stop legacy shell -> $stop")
+                }
+                legacyShell = shell && shellOwnsPort()
+                val backend = current(app)
+                if (!legacyShell && imeActive && backend.isAppService) AppAiConnection.bind(app, backend)
+                AiEvents.append(app, "attach shell=$shell legacy=$legacyShell")
+            },
+            done = { it.onFailure { e -> AiEvents.append(app, "attach failed: ${e.javaClass.simpleName}") } },
+        )
     }
+
+    private suspend fun shellOwnsPort() =
+        probes.run(3000) { PortProbe.owner(DataManager.userDataDir)?.host == "shell" }?.getOrThrow()
+            ?: throw java.util.concurrent.TimeoutException("PortProbe")
 
     fun onImeDestroy() {
         imeActive = false
@@ -151,21 +180,14 @@ object AiBackends {
             return
         }
         val app = context.applicationContext
-        transition?.cancel()
-        val job = scope.launch(start = CoroutineStart.LAZY) {
-            val message = try {
-                change(app, target)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                app.getString(R.string.suzu_ai_switch_failed, e.javaClass.simpleName)
-            }
-            AiEvents.append(app, message)
-            transition = null
-            onDone(message)
-        }
-        transition = job
-        job.start()
+        transition.start(
+            work = { change(app, target) },
+            done = { result ->
+                val message = result.getOrElse { app.getString(R.string.suzu_ai_switch_failed, it.javaClass.simpleName) }
+                AiEvents.append(app, message)
+                onDone(message)
+            },
+        )
     }
 
     private suspend fun change(app: Context, target: AiBackend): String {
@@ -176,13 +198,20 @@ object AiBackends {
         val exited = withTimeoutOrNull(10_000) {
             val am = app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             val name = app.packageName + AppAiService.PROCESS_SUFFIX
-            while (withContext(Dispatchers.IO) { am.runningAppProcesses?.any { it.processName == name } == true }) delay(150)
+            while (true) {
+                val running = probes.run(2000) { am.runningAppProcesses?.any { it.processName == name } == true }
+                    ?.getOrThrow() ?: return@withTimeoutOrNull false
+                if (!running) break
+                delay(150)
+            }
             true
         }
-        if (exited == null) return app.getString(R.string.suzu_ai_process_busy)
+        if (exited != true) return app.getString(R.string.suzu_ai_process_busy)
 
-        val shellReady = AiDaemonLauncher.availability() == AiDaemonLauncher.Availability.READY
-        if (shellReady && (target.isAppService || old == AiBackend.SHIZUKU)) {
+        // 应用内推理在端口空闲时完全绕过 Shizuku，避免无关的 Binder 探测阻塞绑定。
+        val stopShell = if (target.isAppService) shellOwnsPort() else old == AiBackend.SHIZUKU
+        val shellReady = (stopShell || !target.isAppService) && AiDaemonLauncher.readyWithin()
+        if (shellReady && stopShell) {
             val stop = AiDaemonLauncher.stop()
             if (stop is AiDaemonLauncher.Result.Failed) return stop.reason
         }
@@ -210,7 +239,7 @@ object AiBackends {
                         if (!AppAiConnection.isBound() && AppAiConnection.problem == null) AppAiConnection.bind(app, target)
                         AppAiConnection.problem?.let { return@withTimeoutOrNull it }
                         if (AppAiConnection.readyPid > 0) break
-                    } else if (withContext(Dispatchers.IO) { PortProbe.owner(DataManager.userDataDir)?.host == "shell" }) break
+                    } else if (shellOwnsPort()) break
                     delay(200)
                 }
                 if (old == target) app.getString(R.string.suzu_ai_restarted) else app.getString(R.string.suzu_ai_switched, target.title)

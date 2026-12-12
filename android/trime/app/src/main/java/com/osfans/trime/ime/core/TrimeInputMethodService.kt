@@ -195,9 +195,9 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
                     false
                 }
             },
-            shizukuDark = { pkg, cb -> HostAppearance.query(pkg, cb) },
+            shizukuDark = HostAppearance::query,
             sdkInt = Build.VERSION.SDK_INT,
-            shizukuAvailable = { AiDaemonLauncher.availability() == AiDaemonLauncher.Availability.READY },
+            shizukuAvailable = { AiDaemonLauncher.readyWithin(500) },
         )
         val hostActions = AndroidHostActions(this, prefs)
         val prefsPort = AppPrefsKeyboardPort(prefs)

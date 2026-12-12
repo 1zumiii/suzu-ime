@@ -137,6 +137,28 @@ TCASE("runtime_overrides_rerank_filter_hot_reload") {
     CHECK_EQ(c3.long_sentence_keep, 5);
 }
 
+TCASE("fuzzy_preference_hot_reload") {
+    for (const char * file : {"suzu_settings.yaml", "suzu_rank.yaml"}) {
+        const auto dir = t::fresh_dir(file);
+        RerankFilter::reset_configs();
+        t::FakeHost host;
+        host.ud = dir.u8string();
+        SessionState state;
+        RerankFilter filter(host, state, nullptr);
+        const auto base = filter.config().uni;
+        CHECK_NEAR(base.fp, 3.0, 1e-9);
+        for (int fp : {2, 3}) {
+            t::spit(dir / file, std::string("patch:\n  llm_rerank/unified/fp: ") + std::to_string(fp) +
+                    "\n  speller/algebra/+:\n    - derive/^n/l/\n");
+            RuntimeOverrides::notify_changed();
+            const auto & updated = filter.config().uni;
+            CHECK_NEAR(updated.fp, fp, 1e-9);
+            CHECK_NEAR(updated.top_gate, base.top_gate, 1e-9);
+            CHECK_NEAR(updated.short_gate, base.short_gate, 1e-9);
+        }
+    }
+}
+
 TCASE("recent_words_update_config_expands_window") {
     const auto dir = t::fresh_dir("recent_hot_reload");
     const auto tsv = dir / "recent_words.tsv";
