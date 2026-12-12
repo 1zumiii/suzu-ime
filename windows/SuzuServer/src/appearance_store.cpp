@@ -13,16 +13,180 @@ namespace suzu::win::server {
 namespace {
 
 using JsonKV = std::vector<std::pair<std::string, suzu::input::json::Value>>;
+using suzu::input::json::Value;
 
-const suzu::input::json::Value* FindField(const JsonKV& kv,
-                                          const std::string& key) {
+const Value* FindField(const JsonKV& kv, const std::string& key) {
   for (const auto& item : kv) {
     if (item.first == key) return &item.second;
   }
   return nullptr;
 }
 
+// 数值项：键名、范围、默认值。与设置程序和候选框的取值范围一致。
+struct NumberSpec {
+  const char* key;
+  int min;
+  int max;
+  int def;
+};
+constexpr NumberSpec kNumbers[] = {
+    {"font_size", 12, 24, 16},
+    {"page_size", 3, 9, 5},
+    {"label_font_size", 9, 24, 16},
+    {"corner_radius", 0, 16, 6},
+    {"item_height", 18, 44, 24},
+    {"item_padding_x", 0, 28, 8},
+    {"item_spacing", 0, 16, 6},
+    {"panel_padding_x", 0, 16, 8},
+    {"panel_padding_y", 0, 14, 7},
+};
+
+struct BoolSpec {
+  const char* key;
+  bool def;
+};
+constexpr BoolSpec kBools[] = {
+    {"show_comment", true},
+    {"bold_highlight", false},
+    {"show_pagination", true},
+};
+
+// 自定义配色（theme 为 custom 时候选框使用）。默认值为内置浅色配色，便于从“浅色”改起。
+struct ColorSpec {
+  const char* key;
+  const char* def;
+};
+constexpr ColorSpec kColors[] = {
+    {"color_panel_bg", "#FCFCFD"},
+    {"color_highlight_bg", "#E0EEFF"},
+    {"color_text", "#1F2937"},
+    {"color_highlight_text", "#0F4C9C"},
+    {"color_label", "#1F2937"},
+    {"color_comment", "#6B7280"},
+};
+
+constexpr size_t kMaxFontFamilyBytes = 128;
+
+bool IsHexColor(const std::string& s) {
+  if (s.size() != 7 || s[0] != '#') return false;
+  for (size_t i = 1; i < s.size(); ++i) {
+    const char c = s[i];
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+          (c >= 'A' && c <= 'F'))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::string Upper(std::string s) {
+  for (char& c : s) {
+    if (c >= 'a' && c <= 'f') c = static_cast<char>(c - 'a' + 'A');
+  }
+  return s;
+}
+
+bool IsValidFontFamily(const std::string& s) {
+  if (s.size() > kMaxFontFamilyBytes) return false;
+  // 候选框按最简单的方式读这个字符串，不处理转义：引号和反斜杠一律不收
+  for (unsigned char c : s) {
+    if (c < 0x20 || c == 0x7F || c == '"' || c == '\\') return false;
+  }
+  return true;
+}
+
+// 校验并补全缺省项，输出规范化的 JSON。缺的键取默认值，不认识的键忽略。
+bool Normalize(const JsonKV& kv, std::string& out_json, std::string& out_error) {
+  std::string layout = "horizontal";
+  std::string theme = "system";
+  std::string font_family;
+
+  if (const auto* v = FindField(kv, "layout")) {
+    if (v->kind != Value::String ||
+        (v->str != "horizontal" && v->str != "vertical")) {
+      out_error = "layout 只能为 horizontal 或 vertical";
+      return false;
+    }
+    layout = v->str;
+  }
+  if (const auto* v = FindField(kv, "theme")) {
+    if (v->kind != Value::String ||
+        (v->str != "system" && v->str != "light" && v->str != "dark" &&
+         v->str != "custom")) {
+      out_error = "theme 只能为 system、light、dark 或 custom";
+      return false;
+    }
+    theme = v->str;
+  }
+  if (const auto* v = FindField(kv, "font_family")) {
+    if (v->kind != Value::String || !IsValidFontFamily(v->str)) {
+      out_error = "font_family 必须是不含控制字符、引号和反斜杠，不超过 128 字节的字体名";
+      return false;
+    }
+    font_family = v->str;
+  }
+
+  std::ostringstream norm;
+  norm << "{\"layout\":" << suzu::input::json::quote(layout)
+       << ",\"theme\":" << suzu::input::json::quote(theme)
+       << ",\"font_family\":" << suzu::input::json::quote(font_family);
+  for (const NumberSpec& n : kNumbers) {
+    int value = n.def;
+    if (const auto* v = FindField(kv, n.key)) {
+      if (v->kind != Value::Number || v->num < n.min || v->num > n.max) {
+        out_error = std::string(n.key) + " 必须在 " + std::to_string(n.min) +
+                    " 到 " + std::to_string(n.max) + " 之间";
+        return false;
+      }
+      value = static_cast<int>(v->num);
+    }
+    norm << ",\"" << n.key << "\":" << value;
+  }
+  for (const BoolSpec& b : kBools) {
+    bool value = b.def;
+    if (const auto* v = FindField(kv, b.key)) {
+      if (v->kind != Value::Bool) {
+        out_error = std::string(b.key) + " 必须为布尔值";
+        return false;
+      }
+      value = v->b;
+    }
+    norm << ",\"" << b.key << "\":" << (value ? "true" : "false");
+  }
+  for (const ColorSpec& c : kColors) {
+    std::string value = c.def;
+    if (const auto* v = FindField(kv, c.key)) {
+      if (v->kind != Value::String || !IsHexColor(v->str)) {
+        out_error = std::string(c.key) + " 必须是 #RRGGBB 格式的颜色";
+        return false;
+      }
+      value = Upper(v->str);
+    }
+    norm << ",\"" << c.key << "\":" << suzu::input::json::quote(value);
+  }
+  norm << "}\n";
+  out_json = norm.str();
+  return true;
+}
+
+int PageSizeOf(const std::string& normalized) {
+  JsonKV kv;
+  std::string err;
+  if (suzu::input::json::parse_flat_object(normalized, &kv, &err)) {
+    if (const auto* v = FindField(kv, "page_size"); v && v->kind == Value::Number) {
+      return static_cast<int>(v->num);
+    }
+  }
+  return 5;
+}
+
 }  // namespace
+
+std::string DefaultAppearanceJson() {
+  std::string out, err;
+  Normalize(JsonKV{}, out, err);
+  return out;
+}
 
 std::string ReadAppearanceJson(const std::string& user_dir_utf8) {
   std::filesystem::path p =
@@ -34,7 +198,7 @@ std::string ReadAppearanceJson(const std::string& user_dir_utf8) {
     std::string content = ss.str();
     if (!content.empty()) return content;
   }
-  return "{\"layout\":\"horizontal\",\"font_size\":16,\"page_size\":5,\"theme\":\"system\",\"show_comment\":true}";
+  return DefaultAppearanceJson();
 }
 
 uint32_t WriteAppearanceJson(const std::string& user_dir_utf8,
@@ -46,60 +210,15 @@ uint32_t WriteAppearanceJson(const std::string& user_dir_utf8,
     out_result_json = "{\"error\":\"外观 JSON 格式无效\"}";
     return SUZU_E_VALIDATION;
   }
-
-  std::string layout = "horizontal";
-  int font_size = 16;
-  int page_size = 5;
-  std::string theme = "system";
-  bool show_comment = true;
-
-  if (const auto* v = FindField(kv, "layout")) {
-    if (v->kind != suzu::input::json::Value::String ||
-        (v->str != "horizontal" && v->str != "vertical")) {
-      out_result_json = "{\"error\":\"layout 只能为 horizontal 或 vertical\"}";
-      return SUZU_E_VALIDATION;
-    }
-    layout = v->str;
+  std::string normalized, verr;
+  if (!Normalize(kv, normalized, verr)) {
+    out_result_json = "{\"error\":" + suzu::input::json::quote(verr) + "}";
+    return SUZU_E_VALIDATION;
   }
-  if (const auto* v = FindField(kv, "font_size")) {
-    if (v->kind != suzu::input::json::Value::Number || v->num < 12 ||
-        v->num > 24) {
-      out_result_json = "{\"error\":\"font_size 必须在 12 到 24 之间\"}";
-      return SUZU_E_VALIDATION;
-    }
-    font_size = static_cast<int>(v->num);
-  }
-  if (const auto* v = FindField(kv, "page_size")) {
-    if (v->kind != suzu::input::json::Value::Number || v->num < 3 ||
-        v->num > 9) {
-      out_result_json = "{\"error\":\"page_size 必须在 3 到 9 之间\"}";
-      return SUZU_E_VALIDATION;
-    }
-    page_size = static_cast<int>(v->num);
-  }
-  if (const auto* v = FindField(kv, "theme")) {
-    if (v->kind != suzu::input::json::Value::String ||
-        (v->str != "system" && v->str != "light" && v->str != "dark")) {
-      out_result_json = "{\"error\":\"theme 只能为 system、light 或 dark\"}";
-      return SUZU_E_VALIDATION;
-    }
-    theme = v->str;
-  }
-  if (const auto* v = FindField(kv, "show_comment")) {
-    if (v->kind != suzu::input::json::Value::Bool) {
-      out_result_json = "{\"error\":\"show_comment 必须为布尔值\"}";
-      return SUZU_E_VALIDATION;
-    }
-    show_comment = v->b;
-  }
+  const int page_size = PageSizeOf(normalized);
 
   std::ostringstream norm;
-  norm << "{\"layout\":" << suzu::input::json::quote(layout)
-       << ",\"font_size\":" << font_size
-       << ",\"page_size\":" << page_size
-       << ",\"theme\":" << suzu::input::json::quote(theme)
-       << ",\"show_comment\":" << (show_comment ? "true" : "false")
-       << "}\n";
+  norm << normalized;
 
   std::filesystem::path p =
       std::filesystem::u8path(user_dir_utf8) / "suzu_appearance.json";

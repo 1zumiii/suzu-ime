@@ -44,15 +44,22 @@ if(MSVC)
   target_compile_options(SuzuServer PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
 endif()
 
-# 服务进程里与界面、管道无关的小函数：更新提醒读状态文件、缺字扫描
+# 服务进程里与界面、管道无关的小函数：更新提醒读状态文件、缺字扫描、外观配置校验
 add_executable(suzu_win_server_unit_tests
   tests/server_unit_tests.cpp
   src/update_check.cpp
   src/glyph_scan.cpp
   src/server_lifecycle.cpp
+  src/appearance_store.cpp
+  ../../input-core/src/util/json_lite.cpp
 )
 target_compile_features(suzu_win_server_unit_tests PRIVATE cxx_std_17)
-target_include_directories(suzu_win_server_unit_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_include_directories(suzu_win_server_unit_tests
+  PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../input-core/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../input-core/src"
+)
 target_link_libraries(suzu_win_server_unit_tests PRIVATE dwrite suzu_win_pipe)
 if(MSVC)
   target_compile_options(suzu_win_server_unit_tests PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)

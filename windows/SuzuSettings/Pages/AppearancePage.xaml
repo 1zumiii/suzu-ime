@@ -3,162 +3,325 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ui="using:SuzuSettings.Views"
-    xmlns:vm="using:SuzuSettings.ViewModels">
+    xmlns:vm="using:SuzuSettings.ViewModels"
+    xmlns:models="using:SuzuSettings.Models">
+    <Page.Resources>
+        <!-- 一张卡片里的一行：左边标题，右边控件。行之间用细线隔开。 -->
+        <Style x:Key="CardRowDividerStyle" TargetType="Rectangle">
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Margin" Value="0,10" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="Fill" Value="{ThemeResource DividerStrokeColorDefaultBrush}" />
+        </Style>
+    </Page.Resources>
+
     <StackPanel Spacing="10">
-        <!-- 实时预览卡片 -->
+        <!-- 实时预览与配色预设 -->
         <Border Style="{StaticResource SettingsCardStyle}" Padding="20,18">
-            <StackPanel Spacing="12">
+            <StackPanel Spacing="14">
                 <TextBlock Text="预览" Style="{StaticResource CardTitleStyle}" />
                 <Border
                     HorizontalAlignment="Left"
-                    Padding="12,9"
-                    CornerRadius="4"
-                    Background="{x:Bind ui:UiConverters.PreviewCardBackground(ViewModel.Theme), Mode=OneWay}"
-                    BorderBrush="{x:Bind ui:UiConverters.PreviewCardBorder(ViewModel.Theme), Mode=OneWay}"
+                    Padding="{x:Bind ui:UiConverters.Pad(ViewModel.PanelPaddingX, ViewModel.PanelPaddingY), Mode=OneWay}"
+                    CornerRadius="{x:Bind ui:UiConverters.Radius(ViewModel.CornerRadius), Mode=OneWay}"
+                    Background="{x:Bind ui:UiConverters.HexBrush(ViewModel.Palette.Background), Mode=OneWay}"
+                    BorderBrush="{x:Bind ui:UiConverters.HexBrush(ViewModel.Palette.Border), Mode=OneWay}"
                     BorderThickness="1">
                     <StackPanel Spacing="6">
-                        <Grid ColumnSpacing="16">
+                        <Grid ColumnSpacing="16" Padding="{x:Bind ui:UiConverters.Pad(ViewModel.PreviewTextInset, 0), Mode=OneWay}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock
                                 Text="ni hao shi jie"
+                                FontFamily="{x:Bind ui:UiConverters.Font(ViewModel.FontFamily), Mode=OneWay}"
                                 FontSize="{x:Bind ViewModel.FontSize, Mode=OneWay}"
-                                Foreground="{x:Bind ui:UiConverters.PreviewPreeditBrush(ViewModel.Theme), Mode=OneWay}" />
+                                Foreground="{x:Bind ui:UiConverters.HexBrush(ViewModel.Palette.Preedit), Mode=OneWay}" />
                             <TextBlock
                                 Grid.Column="1"
                                 Text="✦ AI"
+                                FontFamily="{x:Bind ui:UiConverters.Font(ViewModel.FontFamily), Mode=OneWay}"
                                 FontSize="{x:Bind ViewModel.FontSize, Mode=OneWay}"
-                                Foreground="{x:Bind ui:UiConverters.PreviewBadgeBrush(ViewModel.Theme), Mode=OneWay}" />
+                                Foreground="{x:Bind ui:UiConverters.HexBrush(ViewModel.Palette.Badge), Mode=OneWay}" />
                         </Grid>
-                        <ItemsRepeater ItemsSource="{x:Bind ViewModel.PreviewCandidates, Mode=OneWay}">
-                            <!-- 每个页面自己的布局对象；不同页面共用一个静态布局实例会互相干扰。 -->
-                            <ItemsRepeater.Layout>
-                                <StackLayout
-                                    Orientation="{x:Bind ui:UiConverters.PreviewOrientation(ViewModel.IsVerticalLayout), Mode=OneWay}"
-                                    Spacing="{x:Bind ViewModel.PreviewSpacing, Mode=OneWay}" />
-                            </ItemsRepeater.Layout>
-                            <ItemsRepeater.ItemTemplate>
-                                <DataTemplate x:DataType="vm:PreviewCandidate">
-                                    <Border
-                                        Padding="4,2"
-                                        CornerRadius="4"
-                                        Background="{x:Bind ui:UiConverters.PreviewItemBackground(IsFirst, Theme)}">
-                                        <StackPanel Orientation="Horizontal" Spacing="4">
-                                            <TextBlock
-                                                Text="{x:Bind IndexText}"
-                                                FontSize="{x:Bind IndexFontSize}"
-                                                VerticalAlignment="Center"
-                                                Foreground="{x:Bind ui:UiConverters.PreviewItemForeground(IsFirst, Theme)}" />
-                                            <TextBlock
-                                                Text="{x:Bind Word}"
-                                                FontSize="{x:Bind WordFontSize}"
-                                                VerticalAlignment="Center"
-                                                Foreground="{x:Bind ui:UiConverters.PreviewItemForeground(IsFirst, Theme)}" />
-                                            <TextBlock
-                                                Text="{x:Bind Comment}"
-                                                FontSize="{x:Bind CommentFontSize}"
-                                                VerticalAlignment="Center"
-                                                Visibility="{x:Bind ui:UiConverters.ToVisibility(HasComment)}"
-                                                Foreground="{x:Bind ui:UiConverters.PreviewCommentForeground(IsFirst, Theme)}" />
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsRepeater.ItemTemplate>
-                        </ItemsRepeater>
+                        <StackPanel
+                            Orientation="{x:Bind ui:UiConverters.PreviewOrientation(ViewModel.IsVerticalLayout), Mode=OneWay}"
+                            Spacing="{x:Bind ViewModel.PreviewSpacing, Mode=OneWay}">
+                            <ItemsRepeater ItemsSource="{x:Bind ViewModel.PreviewCandidates, Mode=OneWay}">
+                                <!-- 每个页面自己的布局对象；不同页面共用一个静态布局实例会互相干扰。 -->
+                                <ItemsRepeater.Layout>
+                                    <StackLayout
+                                        Orientation="{x:Bind ui:UiConverters.PreviewOrientation(ViewModel.IsVerticalLayout), Mode=OneWay}"
+                                        Spacing="{x:Bind ViewModel.PreviewSpacing, Mode=OneWay}" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:PreviewCandidate">
+                                        <Border
+                                            Padding="{x:Bind ui:UiConverters.Pad(PaddingX, 0)}"
+                                            MinHeight="{x:Bind MinHeight}"
+                                            CornerRadius="{x:Bind ui:UiConverters.Radius(CornerRadius)}"
+                                            Background="{x:Bind ui:UiConverters.HexBrush(Background)}">
+                                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                <TextBlock
+                                                    Text="{x:Bind IndexText}"
+                                                    FontSize="{x:Bind IndexFontSize}"
+                                                    VerticalAlignment="Center"
+                                                    Foreground="{x:Bind ui:UiConverters.HexBrush(IndexColor)}" />
+                                                <TextBlock
+                                                    Text="{x:Bind Word}"
+                                                    FontSize="{x:Bind WordFontSize}"
+                                                    FontWeight="{x:Bind ui:UiConverters.Weight(Bold)}"
+                                                    VerticalAlignment="Center"
+                                                    Foreground="{x:Bind ui:UiConverters.HexBrush(WordColor)}" />
+                                                <TextBlock
+                                                    Text="{x:Bind Comment}"
+                                                    FontSize="{x:Bind CommentFontSize}"
+                                                    VerticalAlignment="Center"
+                                                    Visibility="{x:Bind ui:UiConverters.ToVisibility(HasComment)}"
+                                                    Foreground="{x:Bind ui:UiConverters.HexBrush(CommentColor)}" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                            <!-- 翻页箭头：示例里第一页，上一页画淡 -->
+                            <StackPanel
+                                Orientation="Horizontal"
+                                Spacing="6"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.PreviewShowPager), Mode=OneWay}">
+                                <TextBlock
+                                    Text="‹"
+                                    Opacity="0.3"
+                                    FontSize="{x:Bind ViewModel.FontSize, Mode=OneWay}"
+                                    Foreground="{x:Bind ui:UiConverters.HexBrush(ViewModel.Palette.Label), Mode=OneWay}" />
+                                <TextBlock
+                                    Text="›"
+                                    FontSize="{x:Bind ViewModel.FontSize, Mode=OneWay}"
+                                    Foreground="{x:Bind ui:UiConverters.HexBrush(ViewModel.Palette.Label), Mode=OneWay}" />
+                            </StackPanel>
+                        </StackPanel>
                     </StackPanel>
                 </Border>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="配色预设" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.Presets}">
+                        <ItemsRepeater.Layout>
+                            <StackLayout Orientation="Horizontal" Spacing="8" />
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="models:AppearancePreset">
+                                <Button Content="{x:Bind Name}" Click="Preset_Click" Tag="{x:Bind}" />
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+                </StackPanel>
             </StackPanel>
         </Border>
 
+        <!-- 候选栏 -->
         <TextBlock Text="候选栏" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" />
-
         <Border Style="{StaticResource SettingsCardStyle}">
-            <Grid>
+            <StackPanel>
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="排列方向" Style="{StaticResource CardTitleStyle}" />
+                        <TextBlock Text="横排占地方少，竖排方便看注释。" Style="{StaticResource CardDescriptionStyle}" />
+                    </StackPanel>
+                    <ComboBox Grid.Column="1" Width="150" SelectedIndex="{x:Bind ViewModel.LayoutIndex, Mode=TwoWay}">
+                        <ComboBoxItem Content="横排" />
+                        <ComboBoxItem Content="竖排" />
+                    </ComboBox>
+                </Grid>
+                <Rectangle Style="{StaticResource CardRowDividerStyle}" />
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="每页候选数" Style="{StaticResource CardTitleStyle}" />
+                        <TextBlock Text="3 到 9 个，默认 5 个。" Style="{StaticResource CardDescriptionStyle}" />
+                    </StackPanel>
+                    <NumberBox Grid.Column="1" Minimum="3" Maximum="9" Value="{x:Bind ViewModel.PageSizeInput, Mode=TwoWay}" SpinButtonPlacementMode="Inline" Width="120" />
+                </Grid>
+                <Rectangle Style="{StaticResource CardRowDividerStyle}" />
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="显示注释" Style="{StaticResource CardTitleStyle}" />
+                        <TextBlock Text="在候选后面显示提示，例如 ◇ 表示 AI 首选。" Style="{StaticResource CardDescriptionStyle}" />
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="1" MinWidth="0" HorizontalAlignment="Right" OnContent="" OffContent=""
+                                  IsOn="{x:Bind ViewModel.ShowComment, Mode=TwoWay}" />
+                </Grid>
+                <Rectangle Style="{StaticResource CardRowDividerStyle}" />
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="显示翻页箭头" Style="{StaticResource CardTitleStyle}" />
+                        <TextBlock Text="有多页候选时在末尾显示 ‹ ›。" Style="{StaticResource CardDescriptionStyle}" />
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="1" MinWidth="0" HorizontalAlignment="Right" OnContent="" OffContent=""
+                                  IsOn="{x:Bind ViewModel.ShowPagination, Mode=TwoWay}" />
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- 字体 -->
+        <TextBlock Text="字体与字号" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" />
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <StackPanel>
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="字体" Style="{StaticResource CardTitleStyle}" VerticalAlignment="Center" />
+                    <ComboBox
+                        Grid.Column="1"
+                        Width="240"
+                        ItemsSource="{x:Bind ViewModel.FontChoices, Mode=OneWay}"
+                        SelectedItem="{x:Bind ViewModel.SelectedFontChoice, Mode=TwoWay}" />
+                </Grid>
+                <Rectangle Style="{StaticResource CardRowDividerStyle}" />
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="候选字号" Style="{StaticResource CardTitleStyle}" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                        <Slider Minimum="12" Maximum="24" StepFrequency="1" Width="180" Value="{x:Bind ViewModel.FontSize, Mode=TwoWay}" />
+                        <TextBlock Text="{x:Bind ViewModel.FontSizeText, Mode=OneWay}" Width="48" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Grid>
+                <Rectangle Style="{StaticResource CardRowDividerStyle}" />
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="序号字号" Style="{StaticResource CardTitleStyle}" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                        <Slider Minimum="9" Maximum="24" StepFrequency="1" Width="180" Value="{x:Bind ViewModel.LabelFontSize, Mode=TwoWay}" />
+                        <TextBlock Text="{x:Bind ViewModel.LabelFontSizeText, Mode=OneWay}" Width="48" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Grid>
+                <Rectangle Style="{StaticResource CardRowDividerStyle}" />
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="加粗高亮候选" Style="{StaticResource CardTitleStyle}" VerticalAlignment="Center" />
+                    <ToggleSwitch Grid.Column="1" MinWidth="0" HorizontalAlignment="Right" OnContent="" OffContent=""
+                                  IsOn="{x:Bind ViewModel.BoldHighlight, Mode=TwoWay}" />
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- 配色 -->
+        <TextBlock Text="配色" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" />
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <StackPanel>
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="配色方案" Style="{StaticResource CardTitleStyle}" />
+                        <TextBlock Text="改下面任一颜色会切到自定义。" Style="{StaticResource CardDescriptionStyle}" />
+                    </StackPanel>
+                    <ComboBox Grid.Column="1" Width="150" SelectedIndex="{x:Bind ViewModel.ThemeIndex, Mode=TwoWay}">
+                        <ComboBoxItem Content="跟随系统" />
+                        <ComboBoxItem Content="浅色" />
+                        <ComboBoxItem Content="深色" />
+                        <ComboBoxItem Content="自定义" />
+                    </ComboBox>
+                </Grid>
+                <Rectangle Style="{StaticResource CardRowDividerStyle}" />
+                <!-- 六种颜色，两列排 -->
+                <Grid ColumnSpacing="32" RowSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <ui:ColorSwatchButton Grid.Row="0" Grid.Column="0" Title="候选框背景" Key="panel_bg"
+                        Hex="{x:Bind ViewModel.DisplayColors.PanelBackground, Mode=OneWay}" ColorPicked="Swatch_ColorPicked" />
+                    <ui:ColorSwatchButton Grid.Row="0" Grid.Column="1" Title="高亮背景" Key="highlight_bg"
+                        Hex="{x:Bind ViewModel.DisplayColors.HighlightBackground, Mode=OneWay}" ColorPicked="Swatch_ColorPicked" />
+                    <ui:ColorSwatchButton Grid.Row="1" Grid.Column="0" Title="候选文字" Key="text"
+                        Hex="{x:Bind ViewModel.DisplayColors.Text, Mode=OneWay}" ColorPicked="Swatch_ColorPicked" />
+                    <ui:ColorSwatchButton Grid.Row="1" Grid.Column="1" Title="高亮文字" Key="highlight_text"
+                        Hex="{x:Bind ViewModel.DisplayColors.HighlightText, Mode=OneWay}" ColorPicked="Swatch_ColorPicked" />
+                    <ui:ColorSwatchButton Grid.Row="2" Grid.Column="0" Title="序号" Key="label"
+                        Hex="{x:Bind ViewModel.DisplayColors.Label, Mode=OneWay}" ColorPicked="Swatch_ColorPicked" />
+                    <ui:ColorSwatchButton Grid.Row="2" Grid.Column="1" Title="注释与 ◇ 标志" Key="comment"
+                        Hex="{x:Bind ViewModel.DisplayColors.Comment, Mode=OneWay}" ColorPicked="Swatch_ColorPicked" />
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- 尺寸与间距 -->
+        <TextBlock Text="尺寸与间距" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" />
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <Grid ColumnSpacing="16" RowSpacing="8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="排列方向" Style="{StaticResource CardTitleStyle}" />
-                    <TextBlock Text="横排占地方少，竖排方便看注释。" Style="{StaticResource CardDescriptionStyle}" />
-                </StackPanel>
-                <ComboBox Grid.Column="1" Width="150" SelectedIndex="{x:Bind ViewModel.LayoutIndex, Mode=TwoWay}">
-                    <ComboBoxItem Content="横排" Tag="horizontal" />
-                    <ComboBoxItem Content="竖排" Tag="vertical" />
-                </ComboBox>
-            </Grid>
-        </Border>
-
-        <Border Style="{StaticResource SettingsCardStyle}">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="字号" Style="{StaticResource CardTitleStyle}" />
-                    <TextBlock Text="默认 16 pt。" Style="{StaticResource CardDescriptionStyle}" />
-                </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                    <Slider Minimum="12" Maximum="24" Value="{x:Bind ViewModel.FontSize, Mode=TwoWay}" Width="160" StepFrequency="1" />
-                    <TextBlock Text="{x:Bind ViewModel.FontSizeText, Mode=OneWay}" Width="42" VerticalAlignment="Center" />
-                </StackPanel>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <TextBlock Grid.Row="0" Text="圆角半径" VerticalAlignment="Center" />
+                <Slider Grid.Row="0" Grid.Column="1" Width="180" Minimum="0" Maximum="16" StepFrequency="1" Value="{x:Bind ViewModel.CornerRadius, Mode=TwoWay}" />
+                <TextBlock Grid.Row="0" Grid.Column="2" Width="48" VerticalAlignment="Center" Text="{x:Bind ViewModel.CornerRadiusText, Mode=OneWay}" />
+
+                <TextBlock Grid.Row="1" Text="候选行高" VerticalAlignment="Center" />
+                <Slider Grid.Row="1" Grid.Column="1" Width="180" Minimum="18" Maximum="44" StepFrequency="1" Value="{x:Bind ViewModel.ItemHeight, Mode=TwoWay}" />
+                <TextBlock Grid.Row="1" Grid.Column="2" Width="48" VerticalAlignment="Center" Text="{x:Bind ViewModel.ItemHeightText, Mode=OneWay}" />
+
+                <TextBlock Grid.Row="2" Text="候选左右留白" VerticalAlignment="Center" />
+                <Slider Grid.Row="2" Grid.Column="1" Width="180" Minimum="0" Maximum="28" StepFrequency="1" Value="{x:Bind ViewModel.ItemPaddingX, Mode=TwoWay}" />
+                <TextBlock Grid.Row="2" Grid.Column="2" Width="48" VerticalAlignment="Center" Text="{x:Bind ViewModel.ItemPaddingXText, Mode=OneWay}" />
+
+                <TextBlock Grid.Row="3" Text="候选间距" VerticalAlignment="Center" />
+                <Slider Grid.Row="3" Grid.Column="1" Width="180" Minimum="0" Maximum="16" StepFrequency="1" Value="{x:Bind ViewModel.ItemSpacing, Mode=TwoWay}" />
+                <TextBlock Grid.Row="3" Grid.Column="2" Width="48" VerticalAlignment="Center" Text="{x:Bind ViewModel.ItemSpacingText, Mode=OneWay}" />
+
+                <TextBlock Grid.Row="4" Text="面板水平边距" VerticalAlignment="Center" />
+                <Slider Grid.Row="4" Grid.Column="1" Width="180" Minimum="0" Maximum="16" StepFrequency="1" Value="{x:Bind ViewModel.PanelPaddingX, Mode=TwoWay}" />
+                <TextBlock Grid.Row="4" Grid.Column="2" Width="48" VerticalAlignment="Center" Text="{x:Bind ViewModel.PanelPaddingXText, Mode=OneWay}" />
+
+                <TextBlock Grid.Row="5" Text="面板垂直边距" VerticalAlignment="Center" />
+                <Slider Grid.Row="5" Grid.Column="1" Width="180" Minimum="0" Maximum="14" StepFrequency="1" Value="{x:Bind ViewModel.PanelPaddingY, Mode=TwoWay}" />
+                <TextBlock Grid.Row="5" Grid.Column="2" Width="48" VerticalAlignment="Center" Text="{x:Bind ViewModel.PanelPaddingYText, Mode=OneWay}" />
             </Grid>
         </Border>
-
-        <Border Style="{StaticResource SettingsCardStyle}">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="每页候选数" Style="{StaticResource CardTitleStyle}" />
-                    <TextBlock Text="3 到 9 个，默认 5 个。" Style="{StaticResource CardDescriptionStyle}" />
-                </StackPanel>
-                <NumberBox Grid.Column="1" Minimum="3" Maximum="9" Value="{x:Bind ViewModel.PageSizeInput, Mode=TwoWay}" SpinButtonPlacementMode="Inline" Width="120" />
-            </Grid>
-        </Border>
-
-        <Border Style="{StaticResource SettingsCardStyle}">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="显示注释" Style="{StaticResource CardTitleStyle}" />
-                    <TextBlock Text="在候选后面显示提示，例如 ◇ 表示 AI 首选。" Style="{StaticResource CardDescriptionStyle}" />
-                </StackPanel>
-                <ToggleSwitch
-                    Grid.Column="1"
-                    MinWidth="0"
-                    HorizontalAlignment="Right"
-                    IsOn="{x:Bind ViewModel.ShowComment, Mode=TwoWay}"
-                    OnContent=""
-                    OffContent="" />
-            </Grid>
-        </Border>
-
-        <Border Style="{StaticResource SettingsCardStyle}">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="配色" Style="{StaticResource CardTitleStyle}" />
-                    <TextBlock Text="默认跟随 Windows 的深浅色。" Style="{StaticResource CardDescriptionStyle}" />
-                </StackPanel>
-                <ComboBox Grid.Column="1" Width="150" SelectedIndex="{x:Bind ViewModel.ThemeIndex, Mode=TwoWay}">
-                    <ComboBoxItem Content="跟随系统" Tag="system" />
-                    <ComboBoxItem Content="浅色" Tag="light" />
-                    <ComboBoxItem Content="深色" Tag="dark" />
-                </ComboBox>
-            </Grid>
-        </Border>
-
     </StackPanel>
 </Page>

@@ -5,6 +5,9 @@
 
 namespace suzu::win::server {
 
+// Full default appearance (every key, normalized), used when no file exists.
+std::string DefaultAppearanceJson();
+
 // Reads suzu_appearance.json from user_dir (returning defaults if absent).
 std::string ReadAppearanceJson(const std::string& user_dir_utf8);
 

@@ -1,10 +1,11 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using SuzuSettings.Models;
 using SuzuSettings.Services;
 
 namespace SuzuSettings.ViewModels;
 
-/// <summary>候选栏预览中的一行候选。字号随用户设置的候选字号联动。</summary>
+/// <summary>候选栏预览中的一个候选。颜色是 #RRGGBB，视图里再转成画刷。</summary>
 public sealed record PreviewCandidate(
     string IndexText,
     string Word,
@@ -13,7 +14,14 @@ public sealed record PreviewCandidate(
     double IndexFontSize,
     double WordFontSize,
     double CommentFontSize,
-    string Theme)
+    string Background,
+    string IndexColor,
+    string WordColor,
+    string CommentColor,
+    bool Bold,
+    double PaddingX,
+    double MinHeight,
+    double CornerRadius)
 {
     public bool HasComment => Comment.Length > 0;
 }
@@ -23,6 +31,12 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     public const int MinPageSize = 3;
     public const int MaxPageSize = 9;
     public const int DefaultPageSize = 5;
+
+    /// <summary>字体下拉框里代表“不指定字体”的一项。</summary>
+    public const string DefaultFontChoice = "默认（微软雅黑 UI）";
+
+    /// <summary>注释与候选字的字号比例，与候选框（kCommentScale）一致。</summary>
+    public const double CommentScale = 0.75;
 
     private static readonly string[] PreviewWords = { "你好世界", "你好", "拟好", "泥嚎", "你豪", "妮好", "霓虹", "逆行", "泥河" };
     private static readonly string[] PreviewComments = { "◇", "", "", "", "", "", "", "", "" };
@@ -39,12 +53,11 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
         RebuildPreview();
     }
 
+    // ---------------------------------------------------------------- 候选栏
+
     /// <summary>"horizontal" 或 "vertical"。</summary>
     [ObservableProperty]
     private string _layout = "horizontal";
-
-    [ObservableProperty]
-    private double _fontSize = 16;
 
     /// <summary>数值框的原始输入，用户清空时可能为 NaN；保存与预览使用 <see cref="EffectivePageSize"/>。</summary>
     [ObservableProperty]
@@ -53,9 +66,58 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     [ObservableProperty]
     private bool _showComment = true;
 
-    /// <summary>"system"、"light" 或 "dark"。</summary>
+    [ObservableProperty]
+    private bool _showPagination = true;
+
+    // ---------------------------------------------------------------- 字体
+
+    /// <summary>空串表示默认字体（微软雅黑 UI）。</summary>
+    [ObservableProperty]
+    private string _fontFamily = "";
+
+    [ObservableProperty]
+    private double _fontSize = 16;
+
+    [ObservableProperty]
+    private double _labelFontSize = 16;
+
+    [ObservableProperty]
+    private bool _boldHighlight;
+
+    // ---------------------------------------------------------------- 配色
+
+    /// <summary>"system"、"light"、"dark" 或 "custom"。</summary>
     [ObservableProperty]
     private string _theme = "system";
+
+    /// <summary>自定义配色。只在 <see cref="Theme"/> 为 custom 时生效，切走再切回来还在。</summary>
+    private AppearanceColors _customColors = AppearanceColors.Light;
+
+    /// <summary>设置程序当前是否深色，“跟随系统”时预览和色块据此取内置配色。由页面设置。</summary>
+    [ObservableProperty]
+    private bool _systemIsDark;
+
+    // ---------------------------------------------------------------- 尺寸与间距
+
+    [ObservableProperty]
+    private double _cornerRadius = 6;
+
+    [ObservableProperty]
+    private double _itemHeight = 24;
+
+    [ObservableProperty]
+    private double _itemPaddingX = 8;
+
+    [ObservableProperty]
+    private double _itemSpacing = 6;
+
+    [ObservableProperty]
+    private double _panelPaddingX = 8;
+
+    [ObservableProperty]
+    private double _panelPaddingY = 7;
+
+    // ---------------------------------------------------------------- 预览
 
     /// <summary>
     /// 预览候选。每次整体替换成新列表，不在原集合上 Clear/Add：拖动字号滑块时
@@ -64,11 +126,29 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     [ObservableProperty]
     private IReadOnlyList<PreviewCandidate> _previewCandidates = Array.Empty<PreviewCandidate>();
 
+    [ObservableProperty]
+    private AppearancePalette _palette = AppearancePalette.Builtin(false);
+
     public bool IsVerticalLayout => Layout == "vertical";
 
-    public double PreviewSpacing => IsVerticalLayout ? 6 : 14;
+    public bool IsCustomTheme => Theme == "custom";
+
+    public double PreviewSpacing => ItemSpacing;
+
+    /// <summary>预览里输入码一行与候选文字左对齐：缩进半个候选留白。</summary>
+    public double PreviewTextInset => ItemPaddingX / 2;
+
+    /// <summary>预览里显示翻页箭头（示例里总有下一页）。</summary>
+    public bool PreviewShowPager => ShowPagination;
 
     public string FontSizeText => $"{(int)FontSize} pt";
+    public string LabelFontSizeText => $"{(int)LabelFontSize} pt";
+    public string CornerRadiusText => $"{(int)CornerRadius} px";
+    public string ItemHeightText => $"{(int)ItemHeight} px";
+    public string ItemPaddingXText => $"{(int)ItemPaddingX} px";
+    public string ItemSpacingText => $"{(int)ItemSpacing} px";
+    public string PanelPaddingXText => $"{(int)PanelPaddingX} px";
+    public string PanelPaddingYText => $"{(int)PanelPaddingY} px";
 
     public int EffectivePageSize =>
         (int)Math.Clamp(double.IsNaN(PageSizeInput) ? DefaultPageSize : PageSizeInput, MinPageSize, MaxPageSize);
@@ -84,56 +164,269 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
         }
     }
 
-    /// <summary>主题下拉框的索引：0 跟随系统，1 浅色，2 深色。</summary>
+    /// <summary>配色下拉框的索引：0 跟随系统，1 浅色，2 深色，3 自定义。</summary>
     public int ThemeIndex
     {
-        get => Theme switch { "light" => 1, "dark" => 2, _ => 0 };
+        get => Theme switch { "light" => 1, "dark" => 2, "custom" => 3, _ => 0 };
         set
         {
             if (value < 0) return;
-            Theme = value switch { 1 => "light", 2 => "dark", _ => "system" };
+            Theme = value switch { 1 => "light", 2 => "dark", 3 => "custom", _ => "system" };
         }
     }
+
+    // ---------------------------------------------------------------- 字体列表
+
+    /// <summary>字体下拉框的选项：第一项是默认字体，用户选过但系统里没有的字体也列出来。</summary>
+    [ObservableProperty]
+    private IReadOnlyList<string> _fontChoices = new[] { DefaultFontChoice };
+
+    private IReadOnlyList<string> _installedFonts = Array.Empty<string>();
+
+    /// <summary>页面打开时传入系统里的字体。</summary>
+    public void SetInstalledFonts(IEnumerable<string> fonts)
+    {
+        _installedFonts = fonts.Where(f => !string.IsNullOrWhiteSpace(f))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(f => f, StringComparer.CurrentCulture)
+            .ToList();
+        RebuildFontChoices();
+    }
+
+    private void RebuildFontChoices()
+    {
+        var list = new List<string> { DefaultFontChoice };
+        if (FontFamily.Length > 0 && !_installedFonts.Contains(FontFamily, StringComparer.OrdinalIgnoreCase))
+        {
+            list.Add(FontFamily);
+        }
+        list.AddRange(_installedFonts);
+        FontChoices = list;
+        OnPropertyChanged(nameof(SelectedFontChoice));
+    }
+
+    public string SelectedFontChoice
+    {
+        get => FontFamily.Length == 0 ? DefaultFontChoice : FontFamily;
+        set
+        {
+            if (value == null) return;   // 下拉框换列表时会短暂给 null
+            FontFamily = value == DefaultFontChoice ? "" : value;
+        }
+    }
+
+    // ---------------------------------------------------------------- 颜色
+
+    /// <summary>色块显示的颜色：自定义时是自定义配色，否则是当前生效的内置配色。</summary>
+    public AppearanceColors DisplayColors => IsCustomTheme ? _customColors : BuiltinColors();
+
+    private AppearanceColors BuiltinColors() => ResolvedDark() ? AppearanceColors.Dark : AppearanceColors.Light;
+
+    private bool ResolvedDark() => Theme switch
+    {
+        "dark" => true,
+        "light" => false,
+        _ => SystemIsDark,
+    };
+
+    /// <summary>
+    /// 改一种颜色。还不是自定义配色时先切到自定义，其余颜色沿用当前看到的配色，
+    /// 与 Mac 一样改了就生效。颜色没变时什么也不做（打开取色器时会回填一次当前值）。
+    /// </summary>
+    public void SetColor(string key, string hex)
+    {
+        string? norm = AppearanceHex.Normalize(hex);
+        if (norm == null) return;
+        AppearanceColors current = DisplayColors;
+        AppearanceColors next = key switch
+        {
+            "panel_bg" => current with { PanelBackground = norm },
+            "highlight_bg" => current with { HighlightBackground = norm },
+            "text" => current with { Text = norm },
+            "highlight_text" => current with { HighlightText = norm },
+            "label" => current with { Label = norm },
+            "comment" => current with { Comment = norm },
+            _ => current,
+        };
+        if (next == current) return;
+        _customColors = next;
+        if (!IsCustomTheme)
+        {
+            Theme = "custom";   // 触发预览重建和保存
+            return;
+        }
+        OnColorsChanged();
+        ScheduleSave();
+    }
+
+    public string GetColor(string key) => key switch
+    {
+        "panel_bg" => DisplayColors.PanelBackground,
+        "highlight_bg" => DisplayColors.HighlightBackground,
+        "text" => DisplayColors.Text,
+        "highlight_text" => DisplayColors.HighlightText,
+        "label" => DisplayColors.Label,
+        "comment" => DisplayColors.Comment,
+        _ => "#000000",
+    };
+
+    private void OnColorsChanged()
+    {
+        OnPropertyChanged(nameof(DisplayColors));
+        RebuildPreview();
+    }
+
+    // ---------------------------------------------------------------- 预设
+
+    public IReadOnlyList<AppearancePreset> Presets => AppearancePreset.All;
+
+    [RelayCommand]
+    private void ApplyPreset(AppearancePreset? preset)
+    {
+        if (preset == null) return;
+        // 一次改完再保存一次，不让中间状态各存一遍。
+        bool wasLoading = _loading;
+        _loading = true;
+        try
+        {
+            _customColors = preset.Colors;
+            Theme = preset.Theme;
+            CornerRadius = preset.CornerRadius;
+            ItemHeight = preset.ItemHeight;
+            ItemPaddingX = preset.ItemPaddingX;
+            ItemSpacing = preset.ItemSpacing;
+            PanelPaddingX = preset.PanelPaddingX;
+            PanelPaddingY = preset.PanelPaddingY;
+            ShowPagination = preset.ShowPagination;
+            BoldHighlight = preset.BoldHighlight;
+        }
+        finally
+        {
+            _loading = wasLoading;
+        }
+        OnColorsChanged();
+        ScheduleSave();
+    }
+
+    // ---------------------------------------------------------------- 变更通知
 
     partial void OnLayoutChanged(string value)
     {
         OnPropertyChanged(nameof(IsVerticalLayout));
-        OnPropertyChanged(nameof(PreviewSpacing));
         OnPropertyChanged(nameof(LayoutIndex));
-        RebuildPreview();
-        ScheduleSave();
+        Changed();
     }
 
     partial void OnThemeChanged(string value)
     {
         OnPropertyChanged(nameof(ThemeIndex));
-        RebuildPreview();
-        ScheduleSave();
+        OnPropertyChanged(nameof(IsCustomTheme));
+        OnPropertyChanged(nameof(DisplayColors));
+        Changed();
+    }
+
+    partial void OnSystemIsDarkChanged(bool value)
+    {
+        OnPropertyChanged(nameof(DisplayColors));
+        RebuildPreview();   // 只影响预览，不保存
+    }
+
+    partial void OnFontFamilyChanged(string value)
+    {
+        OnPropertyChanged(nameof(SelectedFontChoice));
+        Changed();
     }
 
     partial void OnFontSizeChanged(double value)
     {
         OnPropertyChanged(nameof(FontSizeText));
-        RebuildPreview();
-        ScheduleSave();
+        Changed();
     }
+
+    partial void OnLabelFontSizeChanged(double value)
+    {
+        OnPropertyChanged(nameof(LabelFontSizeText));
+        Changed();
+    }
+
+    partial void OnBoldHighlightChanged(bool value) => Changed();
 
     partial void OnPageSizeInputChanged(double value)
     {
         OnPropertyChanged(nameof(EffectivePageSize));
-        RebuildPreview();
-        ScheduleSave();
+        Changed();
     }
 
-    partial void OnShowCommentChanged(bool value)
+    partial void OnShowCommentChanged(bool value) => Changed();
+
+    partial void OnShowPaginationChanged(bool value)
+    {
+        OnPropertyChanged(nameof(PreviewShowPager));
+        Changed();
+    }
+
+    partial void OnCornerRadiusChanged(double value)
+    {
+        OnPropertyChanged(nameof(CornerRadiusText));
+        Changed();
+    }
+
+    partial void OnItemHeightChanged(double value)
+    {
+        OnPropertyChanged(nameof(ItemHeightText));
+        Changed();
+    }
+
+    partial void OnItemPaddingXChanged(double value)
+    {
+        OnPropertyChanged(nameof(ItemPaddingXText));
+        OnPropertyChanged(nameof(PreviewTextInset));
+        Changed();
+    }
+
+    partial void OnItemSpacingChanged(double value)
+    {
+        OnPropertyChanged(nameof(ItemSpacingText));
+        OnPropertyChanged(nameof(PreviewSpacing));
+        Changed();
+    }
+
+    partial void OnPanelPaddingXChanged(double value)
+    {
+        OnPropertyChanged(nameof(PanelPaddingXText));
+        Changed();
+    }
+
+    partial void OnPanelPaddingYChanged(double value)
+    {
+        OnPropertyChanged(nameof(PanelPaddingYText));
+        Changed();
+    }
+
+    private void Changed()
     {
         RebuildPreview();
         ScheduleSave();
     }
 
+    // ---------------------------------------------------------------- 读写
+
     /// <summary>当前设置对应的保存载荷。</summary>
     public AppearanceSettings ToSettings() =>
-        new(Layout, (int)FontSize, EffectivePageSize, ShowComment, Theme);
+        new(Layout, (int)FontSize, EffectivePageSize, ShowComment, Theme)
+        {
+            FontFamily = FontFamily,
+            LabelFontSize = (int)LabelFontSize,
+            BoldHighlight = BoldHighlight,
+            Colors = _customColors,
+            CornerRadius = (int)CornerRadius,
+            ItemHeight = (int)ItemHeight,
+            ItemPaddingX = (int)ItemPaddingX,
+            ItemSpacing = (int)ItemSpacing,
+            PanelPaddingX = (int)PanelPaddingX,
+            PanelPaddingY = (int)PanelPaddingY,
+            ShowPagination = ShowPagination,
+        };
 
     protected override async Task OnActivateAsync(CancellationToken cancellationToken)
     {
@@ -147,13 +440,26 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
             FontSize = s.FontSize;
             PageSizeInput = s.PageSize;
             ShowComment = s.ShowComment;
+            _customColors = s.Colors;
             Theme = s.Theme;
+            FontFamily = s.FontFamily;
+            LabelFontSize = s.LabelFontSize;
+            BoldHighlight = s.BoldHighlight;
+            CornerRadius = s.CornerRadius;
+            ItemHeight = s.ItemHeight;
+            ItemPaddingX = s.ItemPaddingX;
+            ItemSpacing = s.ItemSpacing;
+            PanelPaddingX = s.PanelPaddingX;
+            PanelPaddingY = s.PanelPaddingY;
+            ShowPagination = s.ShowPagination;
         }
         finally
         {
             _loading = false;
         }
         _loaded = true;
+        RebuildFontChoices();
+        OnPropertyChanged(nameof(DisplayColors));
         RebuildPreview();
     }
 
@@ -213,21 +519,35 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     {
         if (_loading) return;
 
+        AppearancePalette pal = IsCustomTheme
+            ? AppearancePalette.Custom(_customColors)
+            : AppearancePalette.Builtin(ResolvedDark());
+        Palette = pal;
+
         double fontSize = FontSize;
         int count = EffectivePageSize;
         var list = new List<PreviewCandidate>(count);
         for (int i = 0; i < count && i < PreviewWords.Length; i++)
         {
+            bool first = i == 0;
             string comment = ShowComment ? PreviewComments[i] : "";
             list.Add(new PreviewCandidate(
                 IndexText: $"{i + 1}.",
                 Word: PreviewWords[i],
                 Comment: comment,
-                IsFirst: i == 0,
-                IndexFontSize: fontSize,
+                IsFirst: first,
+                IndexFontSize: LabelFontSize,
                 WordFontSize: fontSize,
-                CommentFontSize: fontSize,
-                Theme: Theme));
+                CommentFontSize: fontSize * CommentScale,
+                Background: first ? pal.HighlightBackground : "",
+                IndexColor: first ? pal.HighlightText : pal.Label,
+                WordColor: first ? pal.HighlightText : pal.Text,
+                // ◇ 标志：内置配色与候选字同色，自定义配色用注释色（与候选框一致）
+                CommentColor: first ? pal.HighlightText : (IsCustomTheme ? pal.Comment : pal.Text),
+                Bold: first && BoldHighlight,
+                PaddingX: ItemPaddingX / 2,
+                MinHeight: ItemHeight,
+                CornerRadius: CornerRadius));
         }
         PreviewCandidates = list;
     }

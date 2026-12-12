@@ -1,11 +1,28 @@
 namespace SuzuSettings.Models;
 
+/// <summary>
+/// 候选框外观（suzu_appearance.json）。前五项是最早的设置，其余与 Mac 的外观设置对应，
+/// 尺寸单位是 96 DPI 下的像素，取值范围与服务端校验一致。Theme 为 "custom" 时用 <see cref="Colors"/>。
+/// </summary>
 public sealed record AppearanceSettings(
     string Layout,
     int FontSize,
     int PageSize,
     bool ShowComment,
-    string Theme);
+    string Theme)
+{
+    public string FontFamily { get; init; } = "";
+    public int LabelFontSize { get; init; } = 16;
+    public bool BoldHighlight { get; init; }
+    public AppearanceColors Colors { get; init; } = AppearanceColors.Light;
+    public int CornerRadius { get; init; } = 6;
+    public int ItemHeight { get; init; } = 24;
+    public int ItemPaddingX { get; init; } = 8;
+    public int ItemSpacing { get; init; } = 6;
+    public int PanelPaddingX { get; init; } = 8;
+    public int PanelPaddingY { get; init; } = 7;
+    public bool ShowPagination { get; init; } = true;
+}
 
 public sealed record SettingFieldMeta(
     string Group,

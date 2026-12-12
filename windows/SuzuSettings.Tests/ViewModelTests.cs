@@ -38,9 +38,12 @@ public class AppearanceViewModelTests
 
         vm.FontSize = 20;
         Assert.Equal(20, vm.PreviewCandidates[0].WordFontSize);
-        Assert.Equal(20, vm.PreviewCandidates[0].IndexFontSize);
-        Assert.Equal(20, vm.PreviewCandidates[0].CommentFontSize);
+        Assert.Equal(16, vm.PreviewCandidates[0].IndexFontSize);   // 序号字号单独设
+        Assert.Equal(15, vm.PreviewCandidates[0].CommentFontSize);  // 注释是候选字的 0.75 倍
         Assert.Equal("20 pt", vm.FontSizeText);
+
+        vm.LabelFontSize = 12;
+        Assert.Equal(12, vm.PreviewCandidates[1].IndexFontSize);
 
         vm.LayoutIndex = 1;
         Assert.True(vm.IsVerticalLayout);
@@ -122,6 +125,124 @@ public class AppearanceViewModelTests
 
         Assert.Equal(0, vm.LayoutIndex);
         Assert.Equal(16, vm.FontSize);
+    }
+
+    [Fact]
+    public async Task Editing_a_color_switches_to_custom_and_keeps_the_rest_of_the_visible_palette()
+    {
+        _service.Appearance = new AppearanceSettings("horizontal", 16, 5, true, "dark");
+        AppearanceViewModel vm = Create();
+        vm.SaveDelay = TimeSpan.FromMilliseconds(20);
+        await vm.ActivateAsync(CancellationToken.None);
+        Assert.Equal(AppearanceColors.Dark, vm.DisplayColors);
+
+        vm.SetColor("highlight_bg", "#00b175");
+        await vm.PendingSave;
+
+        Assert.Equal(3, vm.ThemeIndex);
+        Assert.Equal(AppearanceColors.Dark with { HighlightBackground = "#00B175" }, vm.DisplayColors);
+        Assert.Equal("#00B175", vm.PreviewCandidates[0].Background);
+        Assert.Equal(1, _service.AppearanceSaveCount);
+        Assert.Equal("custom", _service.SavedAppearance!.Theme);
+        Assert.Equal("#00B175", _service.SavedAppearance.Colors.HighlightBackground);
+    }
+
+    [Fact]
+    public async Task Setting_the_same_color_does_not_switch_to_custom()
+    {
+        _service.Appearance = new AppearanceSettings("horizontal", 16, 5, true, "light");
+        AppearanceViewModel vm = Create();
+        vm.SaveDelay = TimeSpan.Zero;
+        await vm.ActivateAsync(CancellationToken.None);
+
+        vm.SetColor("text", AppearanceColors.Light.Text);   // 打开取色器时回填当前值
+        await vm.PendingSave;
+
+        Assert.Equal(1, vm.ThemeIndex);
+        Assert.Equal(0, _service.AppearanceSaveCount);
+    }
+
+    [Fact]
+    public async Task Preset_sets_look_in_one_save_and_leaves_layout_and_fonts()
+    {
+        _service.Appearance = new AppearanceSettings("vertical", 20, 7, false, "system") { FontFamily = "楷体" };
+        AppearanceViewModel vm = Create();
+        vm.SaveDelay = TimeSpan.FromMilliseconds(20);
+        await vm.ActivateAsync(CancellationToken.None);
+
+        vm.ApplyPresetCommand.Execute(AppearancePreset.WeChat);
+        await vm.PendingSave;
+
+        Assert.Equal(1, _service.AppearanceSaveCount);
+        AppearanceSettings saved = _service.SavedAppearance!;
+        Assert.Equal("custom", saved.Theme);
+        Assert.Equal("#00B175", saved.Colors.HighlightBackground);
+        Assert.Equal(5, saved.CornerRadius);
+        Assert.Equal(2, saved.ItemSpacing);
+        Assert.False(saved.ShowPagination);
+        Assert.Equal("vertical", saved.Layout);
+        Assert.Equal(20, saved.FontSize);
+        Assert.Equal("楷体", saved.FontFamily);
+    }
+
+    [Fact]
+    public async Task Custom_colors_survive_switching_theme_away_and_back()
+    {
+        var custom = new AppearanceColors("#111111", "#222222", "#333333", "#444444", "#555555", "#666666");
+        _service.Appearance = new AppearanceSettings("horizontal", 16, 5, true, "custom") { Colors = custom };
+        AppearanceViewModel vm = Create();
+        await vm.ActivateAsync(CancellationToken.None);
+
+        vm.ThemeIndex = 1;
+        Assert.Equal(AppearanceColors.Light, vm.DisplayColors);
+        Assert.Equal(custom, vm.ToSettings().Colors);
+        vm.ThemeIndex = 3;
+        Assert.Equal(custom, vm.DisplayColors);
+    }
+
+    [Fact]
+    public void Font_choices_list_default_first_and_keep_a_missing_selected_font()
+    {
+        AppearanceViewModel vm = Create();
+        vm.FontFamily = "不存在的字体";
+        vm.SetInstalledFonts(new[] { "微软雅黑", "Arial", "arial" });
+
+        Assert.Equal(AppearanceViewModel.DefaultFontChoice, vm.FontChoices[0]);
+        Assert.Contains("不存在的字体", vm.FontChoices);
+        Assert.Equal(4, vm.FontChoices.Count);
+        Assert.Equal("不存在的字体", vm.SelectedFontChoice);
+
+        vm.SelectedFontChoice = AppearanceViewModel.DefaultFontChoice;
+        Assert.Equal("", vm.FontFamily);
+    }
+
+    [Fact]
+    public void Appearance_json_round_trips_and_old_files_get_defaults()
+    {
+        var s = new AppearanceSettings("vertical", 18, 7, false, "custom")
+        {
+            FontFamily = "霞鹜文楷",
+            LabelFontSize = 12,
+            BoldHighlight = true,
+            Colors = new AppearanceColors("#111111", "#222222", "#333333", "#444444", "#555555", "#666666"),
+            CornerRadius = 0,
+            ItemHeight = 30,
+            ItemPaddingX = 12,
+            ItemSpacing = 3,
+            PanelPaddingX = 5,
+            PanelPaddingY = 3,
+            ShowPagination = false,
+        };
+        string json = Services.SettingsService.SerializeAppearance(s);
+        Assert.Contains("\"font_family\":\"霞鹜文楷\"", json);
+        using (JsonDocument doc = JsonDocument.Parse(json))
+        {
+            Assert.Equal(s, Services.SettingsService.ParseAppearance(doc.RootElement));
+        }
+
+        using JsonDocument old = JsonDocument.Parse("{\"layout\":\"vertical\",\"font_size\":30,\"page_size\":5,\"theme\":\"neon\",\"show_comment\":true}");
+        AppearanceSettings parsed = Services.SettingsService.ParseAppearance(old.RootElement);
+        Assert.Equal(new AppearanceSettings("vertical", 24, 5, true, "system"), parsed);
     }
 }
 

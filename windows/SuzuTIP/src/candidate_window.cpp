@@ -20,10 +20,6 @@ constexpr wchar_t kCandidateWndClass[] = L"SuzuWinCandidateWindow";
 constexpr wchar_t kFontFamily[] = L"Microsoft YaHei UI";
 // Sizes in pixels at 96 DPI; scaled by the anchor monitor's DPI.
 constexpr float kFontSize = 16.0f;
-constexpr float kPaddingX = 12.0f;
-constexpr float kPaddingY = 9.0f;
-constexpr float kItemGap = 14.0f;
-constexpr float kVertItemGap = 5.0f;
 constexpr float kCommentGap = 4.0f;
 // 注释字号相对候选字的比例。Mac 候选字 17pt、注释 12pt（约 0.7）。
 constexpr float kCommentScale = 0.75f;
@@ -31,7 +27,11 @@ constexpr float kRowGap = 6.0f;
 constexpr float kBadgeGap = 12.0f;
 // AI 标记正方形的边长，按字号的比例。Android 把标记放大到注释字号的 1.25 倍。
 constexpr float kMarkerSide = 0.74f;
-constexpr float kMinLineHeight = 24.0f;
+// 面板四周的阴影宽度（96 DPI 像素）。窗口比面板大这么一圈，阴影画在这一圈里。
+constexpr float kShadowSize = 8.0f;
+constexpr int kShadowSteps = 6;
+// 翻页箭头与两个箭头之间的距离
+constexpr float kPagerGap = 6.0f;
 constexpr float kMinWidth = 140.0f;
 constexpr float kMaxWidth = 960.0f;
 constexpr UINT_PTR kPendingTimerId = 1;
@@ -103,6 +103,19 @@ bool ExtractJsonBool(const std::string& json,
     return true;
   }
   return false;
+}
+
+// "#RRGGBB" → 0xRRGGBB
+bool ExtractJsonColor(const std::string& json, const char* key, uint32_t& out) {
+  std::string s;
+  if (!ExtractJsonString(json, key, s) || s.size() != 7 || s[0] != '#') {
+    return false;
+  }
+  char* endp = nullptr;
+  const unsigned long v = std::strtoul(s.c_str() + 1, &endp, 16);
+  if (endp != s.c_str() + 7) return false;
+  out = static_cast<uint32_t>(v);
+  return true;
 }
 
 RECT ResolveFallbackToastAnchor() noexcept {
@@ -291,6 +304,43 @@ D2D1_COLOR_F Rgb(BYTE r, BYTE g, BYTE b) noexcept {
   return D2D1::ColorF(r / 255.0f, g / 255.0f, b / 255.0f, 1.0f);
 }
 
+D2D1_COLOR_F Hex(uint32_t rgb) noexcept {
+  return Rgb(static_cast<BYTE>((rgb >> 16) & 0xFF),
+             static_cast<BYTE>((rgb >> 8) & 0xFF),
+             static_cast<BYTE>(rgb & 0xFF));
+}
+
+D2D1_COLOR_F Mix(const D2D1_COLOR_F& a, const D2D1_COLOR_F& b, float t) noexcept {
+  return D2D1::ColorF(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t,
+                      a.b + (b.b - a.b) * t, 1.0f);
+}
+
+float Luma(const D2D1_COLOR_F& c) noexcept {
+  return 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
+}
+
+// 候选框各部分的颜色。内置的浅色、深色保持原来的样子（序号与候选字同色）；
+// 自定义配色与 Mac 一致，序号、注释与 ◇ 标志各用各的颜色。
+struct Palette {
+  D2D1_COLOR_F bg, border, preedit, hl_bg, hl_fg, text, label, comment, badge,
+      marker;
+};
+
+Palette BuiltinPalette(bool dark) noexcept {
+  Palette p{};
+  p.bg = dark ? Rgb(30, 31, 36) : Rgb(252, 252, 253);
+  p.border = dark ? Rgb(66, 70, 82) : Rgb(210, 214, 220);
+  p.preedit = dark ? Rgb(165, 180, 252) : Rgb(55, 65, 81);
+  p.hl_bg = dark ? Rgb(59, 76, 118) : Rgb(224, 238, 255);
+  p.hl_fg = dark ? Rgb(248, 250, 252) : Rgb(15, 76, 156);
+  p.text = dark ? Rgb(226, 232, 240) : Rgb(31, 41, 55);
+  p.label = p.text;
+  p.comment = dark ? Rgb(148, 163, 184) : Rgb(107, 114, 128);
+  p.badge = dark ? Rgb(192, 132, 252) : Rgb(109, 40, 217);
+  p.marker = p.text;
+  return p;
+}
+
 std::mutex g_wnd_class_mu;
 // DllMain 在加载器锁下写入，不能加锁，所以用原子量。
 std::atomic<HINSTANCE> g_module_instance{nullptr};
@@ -309,7 +359,8 @@ bool EnsureWindowClassRegistered() {
   HINSTANCE hinst = ResolveModuleInstance();
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof(wc);
-  wc.style = CS_DROPSHADOW;
+  // 不用 CS_DROPSHADOW：系统阴影是方的，圆角面板的阴影由 Render 自己画。
+  wc.style = 0;
   wc.lpfnWndProc = &CandidateWindow::WndProc;
   wc.hInstance = hinst;
   wc.hCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
@@ -362,7 +413,9 @@ bool CandidateWindow::EnsureCreated() {
     return false;
   }
   hwnd_ = CreateWindowExW(
-      WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+      // 分层窗口：内容由 Render 用 UpdateLayeredWindow 整块送出，带每像素透明度，
+      // 圆角外面和阴影是半透明的。
+      WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED,
       kCandidateWndClass, L"", WS_POPUP, 0, 0, 200, 48, nullptr, nullptr,
       ResolveModuleInstance(), this);
   return hwnd_ != nullptr;
@@ -424,10 +477,35 @@ void CandidateWindow::ReloadAppearanceIfNeeded() {
       cfg.theme = ThemeMode::kLight;
     } else if (theme == "dark") {
       cfg.theme = ThemeMode::kDark;
+    } else if (theme == "custom") {
+      cfg.theme = ThemeMode::kCustom;
     } else {
       cfg.theme = ThemeMode::kSystem;
     }
   }
+  std::string family;
+  if (ExtractJsonString(json, "font_family", family)) {
+    transport::Utf8ToWide(family, cfg.font_family);
+  }
+  auto number = [&](const char* key, float lo, float hi, float& dst) {
+    float v = 0;
+    if (ExtractJsonNumber(json, key, v)) dst = std::clamp(v, lo, hi);
+  };
+  number("label_font_size", 9.0f, 24.0f, cfg.label_font_size);
+  number("corner_radius", 0.0f, 16.0f, cfg.corner_radius);
+  number("item_height", 18.0f, 44.0f, cfg.item_height);
+  number("item_padding_x", 0.0f, 28.0f, cfg.item_padding_x);
+  number("item_spacing", 0.0f, 16.0f, cfg.item_spacing);
+  number("panel_padding_x", 0.0f, 16.0f, cfg.panel_padding_x);
+  number("panel_padding_y", 0.0f, 14.0f, cfg.panel_padding_y);
+  ExtractJsonBool(json, "bold_highlight", cfg.bold_highlight);
+  ExtractJsonBool(json, "show_pagination", cfg.show_pagination);
+  ExtractJsonColor(json, "color_panel_bg", cfg.panel_bg);
+  ExtractJsonColor(json, "color_highlight_bg", cfg.highlight_bg);
+  ExtractJsonColor(json, "color_text", cfg.text);
+  ExtractJsonColor(json, "color_highlight_text", cfg.highlight_text);
+  ExtractJsonColor(json, "color_label", cfg.label);
+  ExtractJsonColor(json, "color_comment", cfg.comment);
 
   appearance_ = cfg;
   appearance_mtime_ = attr.ftLastWriteTime;
@@ -436,14 +514,18 @@ void CandidateWindow::ReloadAppearanceIfNeeded() {
 
 bool CandidateWindow::EnsureTextFormat(UINT dpi) {
   const float desired_font = std::clamp(appearance_.font_size, 12.0f, 24.0f);
+  const std::wstring family =
+      appearance_.font_family.empty() ? std::wstring(kFontFamily)
+                                      : appearance_.font_family;
   if (format_ != nullptr && format_dpi_ == dpi &&
-      format_font_size_ == desired_font) {
+      format_font_size_ == desired_font && format_family_ == family) {
     return true;
   }
   SafeRelease(format_);
   scale_ = static_cast<float>(dpi) / 96.0f;
+  // 系统里没有这个字体时 DirectWrite 自动回退，不会失败。
   if (FAILED(dwrite_->CreateTextFormat(
-          kFontFamily, nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+          family.c_str(), nullptr, DWRITE_FONT_WEIGHT_NORMAL,
           DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
           desired_font * scale_, L"zh-CN", &format_))) {
     format_ = nullptr;
@@ -452,6 +534,7 @@ bool CandidateWindow::EnsureTextFormat(UINT dpi) {
   format_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
   format_dpi_ = dpi;
   format_font_size_ = desired_font;
+  format_family_ = family;
   return true;
 }
 
@@ -476,6 +559,40 @@ IDWriteTextLayout* CandidateWindow::MakeLayout(const std::wstring& text,
     return nullptr;
   }
   ApplyEmojiFont(layout, text);
+  DWRITE_TEXT_METRICS m{};
+  if (SUCCEEDED(layout->GetMetrics(&m))) {
+    width = m.widthIncludingTrailingWhitespace;
+    height = m.height;
+  }
+  return layout;
+}
+
+IDWriteTextLayout* CandidateWindow::MakeCandidateLayout(
+    const std::wstring& label,
+    const std::wstring& text,
+    bool selected,
+    float& width,
+    float& height) {
+  width = 0;
+  height = 0;
+  const std::wstring all = label + text;
+  IDWriteTextLayout* layout = nullptr;
+  if (FAILED(dwrite_->CreateTextLayout(all.c_str(),
+                                       static_cast<UINT32>(all.size()),
+                                       format_, 8192.0f, 1024.0f, &layout)) ||
+      layout == nullptr) {
+    return nullptr;
+  }
+  ApplyEmojiFont(layout, all);
+  const UINT32 label_len = static_cast<UINT32>(label.size());
+  const float label_size = std::clamp(appearance_.label_font_size, 9.0f, 24.0f);
+  if (label_len > 0 && label_size != format_font_size_) {
+    layout->SetFontSize(label_size * scale_, DWRITE_TEXT_RANGE{0, label_len});
+  }
+  if (selected && appearance_.bold_highlight && !text.empty()) {
+    layout->SetFontWeight(DWRITE_FONT_WEIGHT_BOLD,
+                          DWRITE_TEXT_RANGE{label_len, static_cast<UINT32>(text.size())});
+  }
   DWRITE_TEXT_METRICS m{};
   if (SUCCEEDED(layout->GetMetrics(&m))) {
     width = m.widthIncludingTrailingWhitespace;
@@ -559,50 +676,142 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
   }
   ReleaseRuns();
   const float s = scale_;
-  const float pad_x = kPaddingX * s;
-  const float pad_y = kPaddingY * s;
-  const float min_line_h =
-      std::max(kMinLineHeight, appearance_.font_size * 1.45f) * s;
+  const AppearanceConfig& ap = appearance_;
+  const float pad_x = ap.panel_padding_x * s;
+  const float pad_y = ap.panel_padding_y * s;
+  // 每个候选是一个“格子”：左右各留 item_padding_x 的一半，高至少 item_height，
+  // 高亮块填满格子；格子之间隔 item_spacing。与 Mac 的候选栏一致。
+  const float cell_pad = ap.item_padding_x * 0.5f * s;
+  const float spacing = ap.item_spacing * s;
+  const float min_cell_h = ap.item_height * s;
+  const float row_gap = kRowGap * s;
+  margin_ = static_cast<int>(std::ceil(kShadowSize * s));
 
-  float width = pad_x * 2;
+  float width = (pad_x + cell_pad) * 2;
   float y = pad_y;
 
-  // Row 1: preedit, AI badge right-aligned.
+  // Row 1: preedit (aligned with candidate text), AI badge right-aligned.
   std::wstring preedit_w;
   transport::Utf8ToWide(snapshot.preedit, preedit_w);
   preedit_w = Ellipsize(preedit_w, kMaxPreeditUnits, /*keep_tail=*/true);
-  Run* badge_run = nullptr;
   float badge_w = 0;
+  size_t badge_index = static_cast<size_t>(-1);
   if (!preedit_w.empty()) {
     float pw = 0, ph = 0;
-    float row_h = min_line_h;
-    if (IDWriteTextLayout* l = MakeLayout(preedit_w, pw, ph)) {
-      runs_.push_back(Run{l, pad_x, y, Role::kPreedit, false});
-      row_h = std::max(row_h, ph);
+    IDWriteTextLayout* pl = MakeLayout(preedit_w, pw, ph);
+    const float row_h = std::max(min_cell_h, ph);
+    const float ty = y + (row_h - ph) * 0.5f;
+    if (pl != nullptr) {
+      runs_.push_back(Run{pl, pad_x + cell_pad, ty, Role::kPreedit, false});
     }
-    float row_w = pad_x * 2 + pw;
+    float row_w = (pad_x + cell_pad) * 2 + pw;
     const std::wstring badge = BuildAiBadgeText(snapshot.ai_state);
     if (!badge.empty()) {
       float bh = 0;
       if (IDWriteTextLayout* l = MakeLayout(badge, badge_w, bh)) {
-        runs_.push_back(Run{l, pad_x + pw + kBadgeGap * s, y, Role::kBadge,
-                            false});
-        badge_run = &runs_.back();
+        runs_.push_back(Run{l, pad_x + cell_pad + pw + kBadgeGap * s,
+                            y + (row_h - bh) * 0.5f, Role::kBadge, false});
+        badge_index = runs_.size() - 1;
         row_w += kBadgeGap * s + badge_w;
       }
     }
     width = std::max(width, row_w);
-    y += row_h + kRowGap * s;
+    y += row_h + row_gap;
   }
-  const size_t badge_index =
-      badge_run != nullptr ? static_cast<size_t>(badge_run - runs_.data())
-                           : static_cast<size_t>(-1);
+
+  // 放一个候选：格子左上角 (cell_x, cell_y)，返回格子的宽和高。
+  auto add_candidate = [&](size_t i, float cell_x, float cell_y, float& cell_w,
+                           float& cell_h) -> bool {
+    const auto& c = snapshot.candidates[i];
+    std::wstring label_w;
+    if (!c.label.empty()) {
+      transport::Utf8ToWide(c.label, label_w);
+    } else {
+      label_w = std::to_wstring(i + 1);
+    }
+    label_w += L". ";
+    std::wstring text_w;
+    transport::Utf8ToWide(c.text, text_w);
+    text_w = Ellipsize(text_w, kMaxCandidateUnits, /*keep_tail=*/false);
+    const bool selected = static_cast<int32_t>(i) == snapshot.highlighted;
+
+    float mw = 0, mh = 0;
+    IDWriteTextLayout* main_l =
+        MakeCandidateLayout(label_w, text_w, selected, mw, mh);
+    if (main_l == nullptr) return false;
+    cell_h = std::max(min_cell_h, mh);
+    const float tx = cell_x + cell_pad;
+    const float ty = cell_y + (cell_h - mh) * 0.5f;
+    Run run{main_l, tx, ty, Role::kCandidate, selected};
+    run.label_len = static_cast<UINT32>(label_w.size());
+    runs_.push_back(std::move(run));
+    float item_w = mw;
+    if (ap.show_comment && !c.comment.empty()) {
+      std::wstring comment_w;
+      transport::Utf8ToWide(c.comment, comment_w);
+      float cw = 0, ch = 0, dy = 0;
+      const float mark_x = tx + mw + kCommentGap * s;
+      const float mark_w = AddMarkerRuns(comment_w, mark_x, ty, mh, selected);
+      if (mark_w >= 0) {
+        item_w += kCommentGap * s + mark_w;
+      } else if (IDWriteTextLayout* l =
+                     MakeCommentLayout(comment_w, main_l, cw, ch, dy)) {
+        runs_.push_back(Run{l, mark_x, ty + dy, Role::kComment, selected});
+        runs_.back().dim_ranges = FindDimMarkers(comment_w);
+        item_w += kCommentGap * s + cw;
+        cell_h = std::max(cell_h, (ty - cell_y) + dy + ch);
+      }
+    }
+    cell_w = item_w + cell_pad * 2;
+    if (selected) {
+      has_highlight_ = true;
+      hl_left_ = cell_x;
+      hl_top_ = cell_y;
+      hl_right_ = cell_x + cell_w;
+      hl_bottom_ = cell_y + cell_h;
+    }
+    return true;
+  };
+
+  // 翻页箭头：有上一页或下一页时显示，没有的那个方向画淡。
+  const bool show_pager = ap.show_pagination && !snapshot.candidates.empty() &&
+                          (snapshot.page_no > 0 || !snapshot.is_last_page);
+  size_t pager_first = static_cast<size_t>(-1);
+  float pager_w = 0, pager_h = 0;
+  if (show_pager) {
+    float w1 = 0, h1 = 0, w2 = 0, h2 = 0;
+    IDWriteTextLayout* prev = MakeLayout(L"‹", w1, h1);
+    IDWriteTextLayout* next = MakeLayout(L"›", w2, h2);
+    if (prev != nullptr && next != nullptr) {
+      pager_first = runs_.size();
+      Run a{prev, 0, 0, Role::kPager, false};
+      a.dim = snapshot.page_no == 0;
+      Run b{next, w1 + kPagerGap * s, 0, Role::kPager, false};
+      b.dim = snapshot.is_last_page;
+      runs_.push_back(std::move(a));
+      runs_.push_back(std::move(b));
+      pager_w = w1 + kPagerGap * s + w2;
+      pager_h = std::max(h1, h2);
+    } else {
+      SafeRelease(prev);
+      SafeRelease(next);
+    }
+  }
+  auto place_pager = [&](float x, float row_top, float row_h) {
+    if (pager_first >= runs_.size()) return;
+    const float ty = row_top + (row_h - pager_h) * 0.5f;
+    runs_[pager_first].x += x;
+    runs_[pager_first].y = ty;
+    runs_[pager_first + 1].x += x;
+    runs_[pager_first + 1].y = ty;
+  };
 
   // Row 2+: candidates laid out horizontally or vertically per appearance.
   if (!snapshot.candidates.empty()) {
-    if (!appearance_.vertical) {
+    if (!ap.vertical) {
       float x = pad_x;
-      float row_h = min_line_h;
+      float row_top = y;
+      float row_h = 0;
       // 一行放不下时换行，不让后面的候选跑到窗口或屏幕外面。
       float max_row_w = kMaxWidth * s;
       MONITORINFO mi{};
@@ -616,131 +825,76 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
       const float right_limit = max_row_w - pad_x;
       for (size_t i = 0; i < snapshot.candidates.size(); ++i) {
         const size_t first_run = runs_.size();
-        const auto& c = snapshot.candidates[i];
-        std::wstring label_w;
-        if (!c.label.empty()) {
-          transport::Utf8ToWide(c.label, label_w);
-        } else {
-          label_w = std::to_wstring(i + 1);
-        }
-        std::wstring text_w;
-        transport::Utf8ToWide(c.text, text_w);
-        text_w = Ellipsize(text_w, kMaxCandidateUnits, /*keep_tail=*/false);
-        const bool selected =
-            static_cast<int32_t>(i) == snapshot.highlighted;
-
-        float mw = 0, mh = 0;
-        IDWriteTextLayout* main_l =
-            MakeLayout(label_w + L". " + text_w, mw, mh);
-        if (main_l == nullptr) continue;
-        runs_.push_back(Run{main_l, x, y, Role::kCandidate, selected});
-        float item_w = mw;
-        row_h = std::max(row_h, mh);
-        if (appearance_.show_comment && !c.comment.empty()) {
-          std::wstring comment_w;
-          transport::Utf8ToWide(c.comment, comment_w);
-          float cw = 0, ch = 0, dy = 0;
-          const float mark_x = x + mw + kCommentGap * s;
-          const float mark_w = AddMarkerRuns(comment_w, mark_x, y, mh, selected);
-          if (mark_w >= 0) {
-            item_w += kCommentGap * s + mark_w;
-          } else if (IDWriteTextLayout* l =
-                         MakeCommentLayout(comment_w, main_l, cw, ch, dy)) {
-            runs_.push_back(Run{l, x + mw + kCommentGap * s, y + dy,
-                                Role::kComment, selected});
-            runs_.back().dim_ranges = FindDimMarkers(comment_w);
-            item_w += kCommentGap * s + cw;
-          }
-        }
-        if (x > pad_x && x + item_w > right_limit) {
+        float cw = 0, ch = 0;
+        if (!add_candidate(i, x, row_top, cw, ch)) continue;
+        if (x > pad_x && x + cw > right_limit) {
           // 换到下一行：把这个候选刚加的各段整体挪过去。
           const float dx = pad_x - x;
-          const float dy = row_h + kRowGap * s;
+          const float dy = row_h + row_gap;
           for (size_t k = first_run; k < runs_.size(); ++k) {
             runs_[k].x += dx;
             runs_[k].y += dy;
           }
-          width = std::max(width, x - kItemGap * s + pad_x);
-          x = pad_x;
-          y += dy;
-          row_h = std::max(min_line_h, mh);
-        }
-        if (selected) {
-          has_highlight_ = true;
-          hl_left_ = x - 4 * s;
-          hl_top_ = y - 2 * s;
-          hl_right_ = x + item_w + 4 * s;
-          hl_bottom_ = y + mh + 2 * s;
-        }
-        x += item_w + kItemGap * s;
-      }
-      width = std::max(width, x - kItemGap * s + pad_x);
-      y += row_h;
-    } else {
-      for (size_t i = 0; i < snapshot.candidates.size(); ++i) {
-        const auto& c = snapshot.candidates[i];
-        std::wstring label_w;
-        if (!c.label.empty()) {
-          transport::Utf8ToWide(c.label, label_w);
-        } else {
-          label_w = std::to_wstring(i + 1);
-        }
-        std::wstring text_w;
-        transport::Utf8ToWide(c.text, text_w);
-        text_w = Ellipsize(text_w, kMaxCandidateUnits, /*keep_tail=*/false);
-        const bool selected =
-            static_cast<int32_t>(i) == snapshot.highlighted;
-
-        float mw = 0, mh = 0;
-        IDWriteTextLayout* main_l =
-            MakeLayout(label_w + L". " + text_w, mw, mh);
-        if (main_l == nullptr) continue;
-        runs_.push_back(Run{main_l, pad_x, y, Role::kCandidate, selected});
-        float item_w = mw;
-        float row_h = std::max(min_line_h, mh);
-        if (appearance_.show_comment && !c.comment.empty()) {
-          std::wstring comment_w;
-          transport::Utf8ToWide(c.comment, comment_w);
-          float cw = 0, ch = 0, dy = 0;
-          const float mark_x = pad_x + mw + kCommentGap * s;
-          const float mark_w = AddMarkerRuns(comment_w, mark_x, y, mh, selected);
-          if (mark_w >= 0) {
-            item_w += kCommentGap * s + mark_w;
-          } else if (IDWriteTextLayout* l =
-                         MakeCommentLayout(comment_w, main_l, cw, ch, dy)) {
-            runs_.push_back(Run{l, pad_x + mw + kCommentGap * s, y + dy,
-                                Role::kComment, selected});
-            runs_.back().dim_ranges = FindDimMarkers(comment_w);
-            item_w += kCommentGap * s + cw;
-            row_h = std::max(row_h, ch + dy);
+          if (static_cast<int32_t>(i) == snapshot.highlighted && has_highlight_) {
+            hl_left_ += dx;
+            hl_right_ += dx;
+            hl_top_ += dy;
+            hl_bottom_ += dy;
           }
+          width = std::max(width, x - spacing + pad_x);
+          x = pad_x;
+          row_top += dy;
+          row_h = 0;
         }
-        if (selected) {
-          has_highlight_ = true;
-          hl_left_ = pad_x - 4 * s;
-          hl_top_ = y - 2 * s;
-          hl_right_ = pad_x + item_w + 4 * s;
-          hl_bottom_ = y + mh + 2 * s;
-        }
-        width = std::max(width, pad_x * 2 + item_w);
-        y += row_h + (i + 1 < snapshot.candidates.size() ? kVertItemGap * s : 0.0f);
+        row_h = std::max(row_h, ch);
+        x += cw + spacing;
+      }
+      float x_end = x - spacing;
+      if (show_pager && pager_first < runs_.size()) {
+        place_pager(x_end + spacing + cell_pad, row_top, row_h);
+        x_end += spacing + cell_pad * 2 + pager_w;
+      }
+      width = std::max(width, x_end + pad_x);
+      y = row_top + row_h;
+    } else {
+      float last_top = y, last_h = 0, last_w = 0;
+      for (size_t i = 0; i < snapshot.candidates.size(); ++i) {
+        float cw = 0, ch = 0;
+        if (!add_candidate(i, pad_x, y, cw, ch)) continue;
+        width = std::max(width, pad_x * 2 + cw);
+        last_top = y;
+        last_h = ch;
+        last_w = cw;
+        y += ch + spacing;
+      }
+      y -= spacing;
+      if (show_pager && pager_first < runs_.size()) {
+        // 竖排：箭头靠右放在最后一行，先留够宽度，最后再贴到右边。
+        width = std::max(width, pad_x * 2 + last_w + spacing + cell_pad * 2 + pager_w);
+        place_pager(0, last_top, last_h);
       }
     }
   } else {
-    y -= kRowGap * s;
+    y -= row_gap;
   }
 
   width = std::clamp(width, kMinWidth * s, kMaxWidth * s);
-  if (appearance_.vertical && has_highlight_) {
-    hl_right_ = std::max(hl_right_, width - pad_x + 4 * s);
+  if (ap.vertical && has_highlight_) {
+    hl_right_ = width - pad_x;
   }
   if (badge_index < runs_.size()) {
     Run& b = runs_[badge_index];
-    b.x = std::max(b.x, width - pad_x - badge_w);
+    b.x = std::max(b.x, width - pad_x - cell_pad - badge_w);
+  }
+  if (ap.vertical && pager_first < runs_.size()) {
+    const float px = width - pad_x - cell_pad - pager_w;
+    runs_[pager_first].x += px;
+    runs_[pager_first + 1].x += px;
   }
   width_ = static_cast<int>(std::ceil(width));
   height_ = static_cast<int>(std::ceil(y + pad_y));
 
+  Render();
   if (has_anchor || visible) {
     PlaceAt(anchor, width_, height_, true);
     if (pending_show_) KillTimer(hwnd_, kPendingTimerId);
@@ -751,7 +905,6 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
     pending_show_ = true;
     SetTimer(hwnd_, kPendingTimerId, kPendingTimeoutMs, nullptr);
   }
-  InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void CandidateWindow::PlaceAt(const RECT& anchor_rect,
@@ -770,7 +923,9 @@ void CandidateWindow::PlaceAt(const RECT& anchor_rect,
     if (y + height > wa.bottom) y = anchor_rect.top - height - 4;
     if (y < wa.top) y = wa.top;
   }
-  SetWindowPos(hwnd_, HWND_TOPMOST, x, y, width, height,
+  // 窗口比面板大一圈（阴影），按面板位置摆放。
+  SetWindowPos(hwnd_, HWND_TOPMOST, x - margin_, y - margin_,
+               width + 2 * margin_, height + 2 * margin_,
                SWP_NOACTIVATE | (show ? SWP_SHOWWINDOW : 0));
 }
 
@@ -790,7 +945,6 @@ void CandidateWindow::Reposition(const RECT& anchor_rect) {
   if (pending_show_) KillTimer(hwnd_, kPendingTimerId);
   PlaceAt(anchor_rect, width_, height_, true);
   pending_show_ = false;
-  InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void CandidateWindow::ShowModeToast(bool ascii_mode,
@@ -823,6 +977,7 @@ void CandidateWindow::ShowModeToast(bool ascii_mode,
 
   const float pad_x = 12.0f * s;
   const float pad_y = 6.0f * s;
+  margin_ = static_cast<int>(std::ceil(kShadowSize * s));
   const float box_w = std::max(tw + pad_x * 2, 36.0f * s);
   const float box_h = std::max(th + pad_y * 2, 32.0f * s);
   runs_.push_back(Run{l, (box_w - tw) * 0.5f, (box_h - th) * 0.5f,
@@ -830,9 +985,9 @@ void CandidateWindow::ShowModeToast(bool ascii_mode,
   width_ = static_cast<int>(std::ceil(box_w));
   height_ = static_cast<int>(std::ceil(box_h));
 
+  Render();
   PlaceAt(anchor, width_, height_, true);
   SetTimer(hwnd_, kToastTimerId, kToastTimeoutMs, nullptr);
-  InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void CandidateWindow::Hide() {
@@ -873,7 +1028,7 @@ void CandidateWindow::Destroy() {
 }
 
 void CandidateWindow::RefreshDarkMode() noexcept {
-  // 注册表只在显示或更新时读，不在每次重绘时读。
+  // 注册表只在显示或更新时读，不在每次重绘时读。自定义配色不看深浅色。
   dark_ = appearance_.theme == ThemeMode::kDark ||
           (appearance_.theme == ThemeMode::kSystem && IsSystemDarkMode());
 }
@@ -1000,106 +1155,196 @@ void CandidateWindow::DrawMarker(const Run& r, ID2D1SolidColorBrush* brush) {
   brush->SetOpacity(old_opacity);
 }
 
-void CandidateWindow::Paint(HDC hdc) {
-  RECT rc{};
-  GetClientRect(hwnd_, &rc);
-  if (d2d_ == nullptr) return;
-
-  if (rt_ == nullptr) {
-    const D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
-        D2D1_RENDER_TARGET_TYPE_DEFAULT,
-        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
-        96.0f, 96.0f);
-    if (FAILED(d2d_->CreateDCRenderTarget(&props, &rt_))) {
-      rt_ = nullptr;
-      return;
-    }
-  }
-  if (FAILED(rt_->BindDC(hdc, &rc))) {
+void CandidateWindow::Render() {
+  if (hwnd_ == nullptr || d2d_ == nullptr || width_ <= 0 || height_ <= 0) {
     return;
   }
+  const int m = margin_;
+  const int full_w = width_ + 2 * m;
+  const int full_h = height_ + 2 * m;
 
-  const bool dark = dark_;
-  const D2D1_COLOR_F bg_col = dark ? Rgb(30, 31, 36) : Rgb(252, 252, 253);
-  const D2D1_COLOR_F border_col = dark ? Rgb(66, 70, 82) : Rgb(210, 214, 220);
-  const D2D1_COLOR_F preedit_col =
-      dark ? Rgb(165, 180, 252) : Rgb(55, 65, 81);
-  const D2D1_COLOR_F hl_bg_col = dark ? Rgb(59, 76, 118) : Rgb(224, 238, 255);
-  const D2D1_COLOR_F hl_fg_col = dark ? Rgb(248, 250, 252) : Rgb(15, 76, 156);
-  const D2D1_COLOR_F text_col = dark ? Rgb(226, 232, 240) : Rgb(31, 41, 55);
-  const D2D1_COLOR_F comment_col =
-      dark ? Rgb(148, 163, 184) : Rgb(107, 114, 128);
-  const D2D1_COLOR_F badge_col = dark ? Rgb(192, 132, 252) : Rgb(109, 40, 217);
+  BITMAPINFO bi{};
+  bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bi.bmiHeader.biWidth = full_w;
+  bi.bmiHeader.biHeight = -full_h;  // 自上而下
+  bi.bmiHeader.biPlanes = 1;
+  bi.bmiHeader.biBitCount = 32;
+  bi.bmiHeader.biCompression = BI_RGB;
+  HDC screen = GetDC(nullptr);
+  HDC mem = CreateCompatibleDC(screen);
+  void* bits = nullptr;
+  HBITMAP bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+  if (mem == nullptr || bmp == nullptr) {
+    if (bmp != nullptr) DeleteObject(bmp);
+    if (mem != nullptr) DeleteDC(mem);
+    ReleaseDC(nullptr, screen);
+    return;
+  }
+  HGDIOBJ old_bmp = SelectObject(mem, bmp);
 
-  ID2D1SolidColorBrush* brush = nullptr;
-  rt_->BeginDraw();
-  rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
-  rt_->Clear(bg_col);
-  if (SUCCEEDED(rt_->CreateSolidColorBrush(border_col, &brush))) {
-    const float w = static_cast<float>(rc.right - rc.left);
-    const float h = static_cast<float>(rc.bottom - rc.top);
-    rt_->DrawRectangle(D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), brush,
-                       1.0f);
-    if (has_highlight_) {
-      brush->SetColor(hl_bg_col);
+  const Palette pal = [&] {
+    if (appearance_.theme != ThemeMode::kCustom) return BuiltinPalette(dark_);
+    Palette p{};
+    p.bg = Hex(appearance_.panel_bg);
+    p.hl_bg = Hex(appearance_.highlight_bg);
+    p.text = Hex(appearance_.text);
+    p.hl_fg = Hex(appearance_.highlight_text);
+    p.label = Hex(appearance_.label);
+    p.comment = Hex(appearance_.comment);
+    p.preedit = p.text;
+    p.marker = p.comment;
+    p.border = Mix(p.bg, p.text, 0.16f);
+    // AI 标志用高亮色；高亮背景太接近面板底色（浅色高亮块）时改用高亮文字色。
+    p.badge = std::fabs(Luma(p.hl_bg) - Luma(p.bg)) >=
+                      std::fabs(Luma(p.hl_fg) - Luma(p.bg))
+                  ? p.hl_bg
+                  : p.hl_fg;
+    return p;
+  }();
+  const float s = scale_;
+  const float w = static_cast<float>(width_);
+  const float h = static_cast<float>(height_);
+  const float radius =
+      std::min(std::clamp(appearance_.corner_radius, 0.0f, 16.0f) * s,
+               std::min(w, h) * 0.5f);
+
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    if (rt_ == nullptr) {
+      const D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+          D2D1_RENDER_TARGET_TYPE_DEFAULT,
+          D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
+                            D2D1_ALPHA_MODE_PREMULTIPLIED),
+          96.0f, 96.0f);
+      if (FAILED(d2d_->CreateDCRenderTarget(&props, &rt_))) {
+        rt_ = nullptr;
+        break;
+      }
+    }
+    const RECT rc{0, 0, full_w, full_h};
+    if (FAILED(rt_->BindDC(mem, &rc))) {
+      break;
+    }
+    ID2D1SolidColorBrush* brush = nullptr;
+    ID2D1SolidColorBrush* label_brush = nullptr;
+    ID2D1SolidColorBrush* label_hl_brush = nullptr;
+    rt_->BeginDraw();
+    rt_->Clear(D2D1::ColorF(0, 0, 0, 0));
+    // 底色有透明度的目标上 ClearType 不可用，用灰度抗锯齿。
+    rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    rt_->SetTransform(D2D1::Matrix3x2F::Translation(static_cast<float>(m),
+                                                    static_cast<float>(m)));
+    if (SUCCEEDED(rt_->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0), &brush))) {
+      rt_->CreateSolidColorBrush(pal.label, &label_brush);
+      rt_->CreateSolidColorBrush(pal.hl_fg, &label_hl_brush);
+      // 阴影：由外向内一圈圈叠半透明的圆角矩形，略向下偏。
+      for (int k = kShadowSteps; k >= 1; --k) {
+        const float e = static_cast<float>(m) * k / kShadowSteps;
+        brush->SetColor(D2D1::ColorF(0, 0, 0, 0.022f));
+        rt_->FillRoundedRectangle(
+            D2D1::RoundedRect(D2D1::RectF(-e, -e + e * 0.3f, w + e, h + e * 1.3f),
+                              radius + e, radius + e),
+            brush);
+      }
+      brush->SetColor(pal.bg);
       rt_->FillRoundedRectangle(
-          D2D1::RoundedRect(
-              D2D1::RectF(hl_left_, hl_top_, hl_right_, hl_bottom_),
-              4.0f * scale_, 4.0f * scale_),
-          brush);
-    }
-    for (const Run& r : runs_) {
-      if (r.role == Role::kMarker) {
-        brush->SetColor(r.selected ? hl_fg_col : text_col);
-        DrawMarker(r, brush);
-        continue;
+          D2D1::RoundedRect(D2D1::RectF(0, 0, w, h), radius, radius), brush);
+      brush->SetColor(pal.border);
+      rt_->DrawRoundedRectangle(
+          D2D1::RoundedRect(D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f),
+                            std::max(0.0f, radius - 0.5f),
+                            std::max(0.0f, radius - 0.5f)),
+          brush, 1.0f);
+      if (has_highlight_) {
+        const float hr = std::min(radius, (hl_bottom_ - hl_top_) * 0.5f);
+        brush->SetColor(pal.hl_bg);
+        rt_->FillRoundedRectangle(
+            D2D1::RoundedRect(
+                D2D1::RectF(hl_left_, hl_top_, hl_right_, hl_bottom_), hr, hr),
+            brush);
       }
-      if (r.layout == nullptr) continue;
-      switch (r.role) {
-        case Role::kPreedit:
-          brush->SetColor(preedit_col);
-          break;
-        case Role::kBadge:
-          brush->SetColor(badge_col);
-          break;
-        case Role::kCandidate:
-          brush->SetColor(r.selected ? hl_fg_col : text_col);
-          break;
-        case Role::kComment:
-          brush->SetColor(r.selected ? hl_fg_col : comment_col);
-          break;
-        case Role::kToast:
-          brush->SetColor(r.selected ? preedit_col : text_col);
-          break;
-        case Role::kMarker:
-          break;
-      }
-      // ENABLE_COLOR_FONT draws emoji from color fonts (Segoe UI Emoji) in
-      // color; GDI TextOut could only draw their monochrome outlines.
-      ID2D1SolidColorBrush* dim = nullptr;
-      if (!r.dim_ranges.empty() &&
-          SUCCEEDED(rt_->CreateSolidColorBrush(
-              brush->GetColor(), D2D1::BrushProperties(0.45f), &dim))) {
-        for (const DWRITE_TEXT_RANGE& range : r.dim_ranges) {
-          r.layout->SetDrawingEffect(dim, range);
+      for (const Run& r : runs_) {
+        if (r.role == Role::kMarker) {
+          brush->SetColor(r.selected ? pal.hl_fg : pal.marker);
+          DrawMarker(r, brush);
+          continue;
         }
-      }
-      rt_->DrawTextLayout(D2D1::Point2F(r.x, r.y), r.layout, brush,
-                          D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
-      if (dim != nullptr) {
-        for (const DWRITE_TEXT_RANGE& range : r.dim_ranges) {
-          r.layout->SetDrawingEffect(nullptr, range);
+        if (r.layout == nullptr) continue;
+        float opacity = 1.0f;
+        switch (r.role) {
+          case Role::kPreedit:
+            brush->SetColor(pal.preedit);
+            break;
+          case Role::kBadge:
+            brush->SetColor(pal.badge);
+            break;
+          case Role::kCandidate:
+            brush->SetColor(r.selected ? pal.hl_fg : pal.text);
+            break;
+          case Role::kComment:
+            brush->SetColor(r.selected ? pal.hl_fg : pal.comment);
+            break;
+          case Role::kToast:
+            brush->SetColor(r.selected ? pal.preedit : pal.text);
+            break;
+          case Role::kPager:
+            brush->SetColor(pal.label);
+            if (r.dim) opacity = 0.3f;
+            break;
+          case Role::kMarker:
+            break;
         }
-        dim->Release();
+        brush->SetOpacity(opacity);
+        // 序号用序号颜色（选中时用高亮文字色）
+        ID2D1SolidColorBrush* lb = r.selected ? label_hl_brush : label_brush;
+        const DWRITE_TEXT_RANGE label_range{0, r.label_len};
+        if (r.role == Role::kCandidate && r.label_len > 0 && lb != nullptr) {
+          r.layout->SetDrawingEffect(lb, label_range);
+        }
+        // ENABLE_COLOR_FONT draws emoji from color fonts (Segoe UI Emoji) in
+        // color; GDI TextOut could only draw their monochrome outlines.
+        ID2D1SolidColorBrush* dim = nullptr;
+        if (!r.dim_ranges.empty() &&
+            SUCCEEDED(rt_->CreateSolidColorBrush(
+                brush->GetColor(), D2D1::BrushProperties(0.45f), &dim))) {
+          for (const DWRITE_TEXT_RANGE& range : r.dim_ranges) {
+            r.layout->SetDrawingEffect(dim, range);
+          }
+        }
+        rt_->DrawTextLayout(D2D1::Point2F(r.x, r.y), r.layout, brush,
+                            D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        if (dim != nullptr) {
+          for (const DWRITE_TEXT_RANGE& range : r.dim_ranges) {
+            r.layout->SetDrawingEffect(nullptr, range);
+          }
+          dim->Release();
+        }
+        if (r.role == Role::kCandidate && r.label_len > 0 && lb != nullptr) {
+          r.layout->SetDrawingEffect(nullptr, label_range);
+        }
+        brush->SetOpacity(1.0f);
       }
     }
-    brush->Release();
+    SafeRelease(label_hl_brush);
+    SafeRelease(label_brush);
+    SafeRelease(brush);
+    const HRESULT hr = rt_->EndDraw();
+    if (hr == D2DERR_RECREATE_TARGET) {
+      // 显卡重置、远程桌面切换等：重建绘制目标再画一次。
+      SafeRelease(rt_);
+      continue;
+    }
+    break;
   }
-  if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) {
-    // 显卡重置、远程桌面切换等：重建后立即重画，否则窗口白着直到下一个键。
-    SafeRelease(rt_);
-    InvalidateRect(hwnd_, nullptr, FALSE);
-  }
+
+  POINT src{0, 0};
+  SIZE size{full_w, full_h};
+  BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+  UpdateLayeredWindow(hwnd_, screen, nullptr, &size, mem, &src, 0, &blend,
+                      ULW_ALPHA);
+  SelectObject(mem, old_bmp);
+  DeleteObject(bmp);
+  DeleteDC(mem);
+  ReleaseDC(nullptr, screen);
 }
 
 LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd,
@@ -1115,12 +1360,11 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd,
     return TRUE;
   }
   if (msg == WM_ERASEBKGND) {
-    return 1;  // Paint() fills the whole client area.
+    return 1;  // 分层窗口的内容由 Render() 整块送出。
   }
-  if (msg == WM_PAINT && self != nullptr) {
+  if (msg == WM_PAINT) {
     PAINTSTRUCT ps{};
-    HDC hdc = BeginPaint(hwnd, &ps);
-    self->Paint(hdc);
+    BeginPaint(hwnd, &ps);
     EndPaint(hwnd, &ps);
     return 0;
   }

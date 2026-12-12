@@ -31,62 +31,38 @@ public static class UiConverters
     public static Orientation PreviewOrientation(bool vertical) =>
         vertical ? Orientation.Vertical : Orientation.Horizontal;
 
-    private static bool IsDarkPreview(string? theme) => theme switch
-    {
-        "dark" => true,
-        "light" => false,
-        _ => Application.Current.RequestedTheme == ApplicationTheme.Dark,
-    };
-
     private static readonly SolidColorBrush TransparentBrush = new(Colors.Transparent);
-    private static readonly SolidColorBrush DarkCardBg = new(Color.FromArgb(255, 30, 31, 36));
-    private static readonly SolidColorBrush LightCardBg = new(Color.FromArgb(255, 252, 252, 253));
-    private static readonly SolidColorBrush DarkCardBorder = new(Color.FromArgb(255, 66, 70, 82));
-    private static readonly SolidColorBrush LightCardBorder = new(Color.FromArgb(255, 210, 214, 220));
-    private static readonly SolidColorBrush DarkPreedit = new(Color.FromArgb(255, 165, 180, 252));
-    private static readonly SolidColorBrush LightPreedit = new(Color.FromArgb(255, 55, 65, 81));
-    private static readonly SolidColorBrush DarkBadge = new(Color.FromArgb(255, 192, 132, 252));
-    private static readonly SolidColorBrush LightBadge = new(Color.FromArgb(255, 109, 40, 217));
-    private static readonly SolidColorBrush DarkHlBg = new(Color.FromArgb(255, 59, 76, 118));
-    private static readonly SolidColorBrush LightHlBg = new(Color.FromArgb(255, 224, 238, 255));
-    private static readonly SolidColorBrush DarkHlFg = new(Color.FromArgb(255, 248, 250, 252));
-    private static readonly SolidColorBrush LightHlFg = new(Color.FromArgb(255, 15, 76, 156));
-    private static readonly SolidColorBrush DarkText = new(Color.FromArgb(255, 226, 232, 240));
-    private static readonly SolidColorBrush LightText = new(Color.FromArgb(255, 31, 41, 55));
-    private static readonly SolidColorBrush DarkComment = new(Color.FromArgb(255, 148, 163, 184));
-    private static readonly SolidColorBrush LightComment = new(Color.FromArgb(255, 107, 114, 128));
+    private static readonly Dictionary<string, SolidColorBrush> HexBrushes = new(StringComparer.OrdinalIgnoreCase);
 
-    public static Brush PreviewCardBackground(string? theme) =>
-        IsDarkPreview(theme) ? DarkCardBg : LightCardBg;
-
-    public static Brush PreviewCardBorder(string? theme) =>
-        IsDarkPreview(theme) ? DarkCardBorder : LightCardBorder;
-
-    public static Brush PreviewPreeditBrush(string? theme) =>
-        IsDarkPreview(theme) ? DarkPreedit : LightPreedit;
-
-    public static Brush PreviewBadgeBrush(string? theme) =>
-        IsDarkPreview(theme) ? DarkBadge : LightBadge;
-
-    public static Brush PreviewItemBackground(bool isFirst, string? theme)
+    /// <summary>#RRGGBB 转画刷（缓存）；空串或不合法时透明。</summary>
+    public static Brush HexBrush(string? hex)
     {
-        if (!isFirst) return TransparentBrush;
-        return IsDarkPreview(theme) ? DarkHlBg : LightHlBg;
+        if (!AppearanceHex.TryParse(hex, out _)) return TransparentBrush;
+        if (!HexBrushes.TryGetValue(hex!, out SolidColorBrush? brush))
+        {
+            brush = new SolidColorBrush(HexColor(hex));
+            HexBrushes[hex!] = brush;
+        }
+        return brush;
     }
 
-    public static Brush PreviewItemForeground(bool isFirst, string? theme)
-    {
-        bool dark = IsDarkPreview(theme);
-        if (isFirst) return dark ? DarkHlFg : LightHlFg;
-        return dark ? DarkText : LightText;
-    }
+    public static Color HexColor(string? hex) =>
+        AppearanceHex.TryParse(hex, out uint v)
+            ? Color.FromArgb(255, (byte)(v >> 16), (byte)(v >> 8), (byte)v)
+            : Colors.Transparent;
 
-    public static Brush PreviewCommentForeground(bool isFirst, string? theme)
-    {
-        bool dark = IsDarkPreview(theme);
-        if (isFirst) return dark ? DarkHlFg : LightHlFg;
-        return dark ? DarkComment : LightComment;
-    }
+    public static string ColorToHex(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+
+    public static CornerRadius Radius(double r) => new(Math.Max(0, r));
+
+    public static Thickness Pad(double x, double y) => new(x, y, x, y);
+
+    /// <summary>空串用默认字体（微软雅黑 UI），与候选框一致。</summary>
+    public static FontFamily Font(string? family) =>
+        new(string.IsNullOrWhiteSpace(family) ? "Microsoft YaHei UI" : family);
+
+    public static FontWeight Weight(bool bold) =>
+        bold ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal;
 
     public static Brush CandidateWordBrush(bool isFirst) =>
         Resource(isFirst ? "AccentTextFillColorPrimaryBrush" : "TextFillColorPrimaryBrush");
