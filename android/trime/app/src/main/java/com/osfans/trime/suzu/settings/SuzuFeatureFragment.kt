@@ -175,7 +175,7 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
         }
         if (::ambiguousSwitch.isInitialized) {
             val field = RankSettings.Field.MixedAmbiguous
-            ambiguousSwitch.isEnabled = working && !SettingsDeploy.running.value
+            ambiguousSwitch.isEnabled = working
             val values = RankSettings.load()
             ambiguousSwitch.isChecked = working && RankSettings.value(field, values) != 0.0
             ambiguousSwitch.summary = getString(if (working) R.string.suzu_rank_mixed_ambiguous_summary else R.string.suzu_needs_ai_rerank)
