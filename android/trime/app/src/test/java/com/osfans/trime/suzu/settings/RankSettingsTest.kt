@@ -95,6 +95,15 @@ class RankSettingsTest {
     }
 
     @Test
+    fun `lattice async defaults on and is written explicitly`() {
+        assertEquals(1.0, RankSettings.value(Field.LatticeAsync, RankSettings.load(dir)), 0.0)
+        RankSettings.save(mapOf(Field.Stick to 1.5), dir)
+        assertTrue(dir.resolve(RankSettings.FILE).readText().contains("  llm_rerank/lattice_async: true\n"))
+        RankSettings.save(mapOf(Field.LatticeAsync to 0.0), dir)
+        assertTrue(dir.resolve(RankSettings.FILE).readText().contains("  llm_rerank/lattice_async: false\n"))
+    }
+
+    @Test
     fun `bool field defaults off and round-trips as true and false`() {
         assertEquals(0.0, RankSettings.value(Field.MixedAmbiguous, RankSettings.load(dir)), 0.0)
         RankSettings.save(mapOf(Field.MixedAmbiguous to 1.0), dir)

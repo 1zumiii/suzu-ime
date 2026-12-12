@@ -40,6 +40,7 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
     private lateinit var fuzzySwitch: SwitchPreferenceCompat
     private lateinit var fuzzyPairs: FuzzyPairsPreference
     private lateinit var ambiguousSwitch: SwitchPreferenceCompat
+    private lateinit var latticeAsyncSwitch: SwitchPreferenceCompat
 
     // 点了 AI 开关后等待守护进程切换：目标状态与截止时间
     private var aiTarget: Boolean? = null
@@ -73,6 +74,18 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
                         }
                     addPreference(aiSwitch)
                     addFeatures(Feature.Stage2, Feature.Generate)
+                    // 长句后台补算：方案配置 llm_rerank/lattice_async，与桌面设置页同一个键，存在 suzu_rank.yaml，运行时热更新
+                    latticeAsyncSwitch =
+                        SwitchPreferenceCompat(ctx).apply {
+                            isPersistent = false
+                            isIconSpaceReserved = false
+                            title = getString(R.string.suzu_rank_lattice_async)
+                            setOnPreferenceChangeListener { _, v ->
+                                setRankBool(RankSettings.Field.LatticeAsync, v as Boolean)
+                                true
+                            }
+                        }
+                    addPreference(latticeAsyncSwitch)
                 }
                 addCategory(getString(R.string.suzu_fuzzy)) {
                     val field = RankSettings.Field.FuzzyPenalty
@@ -97,7 +110,7 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
                             isIconSpaceReserved = false
                             title = getString(R.string.suzu_rank_mixed_ambiguous)
                             setOnPreferenceChangeListener { _, v ->
-                                setAmbiguous(v as Boolean)
+                                setRankBool(RankSettings.Field.MixedAmbiguous, v as Boolean)
                                 true
                             }
                         }
@@ -180,6 +193,11 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
             ambiguousSwitch.isChecked = working && RankSettings.value(field, values) != 0.0
             ambiguousSwitch.summary = getString(if (working) R.string.suzu_rank_mixed_ambiguous_summary else R.string.suzu_needs_ai_rerank)
         }
+        if (::latticeAsyncSwitch.isInitialized) {
+            latticeAsyncSwitch.isEnabled = working
+            latticeAsyncSwitch.isChecked = working && RankSettings.value(RankSettings.Field.LatticeAsync, RankSettings.load()) != 0.0
+            latticeAsyncSwitch.summary = getString(if (working) R.string.suzu_rank_lattice_async_summary else R.string.suzu_needs_ai_rerank)
+        }
         for ((f, sw) in featureSwitches) {
             if (f.needsAi && !working) {
                 sw.isEnabled = false
@@ -198,9 +216,9 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
             .onSuccess { if (it) SettingsDeploy.fuzzy.request() }
             .onFailure { requireContext().toast(getString(R.string.suzu_save_failed, it.message)) }.isSuccess
 
-    private fun setAmbiguous(on: Boolean) {
+    private fun setRankBool(field: RankSettings.Field, on: Boolean) {
         val app = requireContext().applicationContext
-        val next = RankSettings.load().toMutableMap().apply { put(RankSettings.Field.MixedAmbiguous, if (on) 1.0 else 0.0) }
+        val next = RankSettings.load().toMutableMap().apply { put(field, if (on) 1.0 else 0.0) }
         runCatching { RankSettings.save(next) }
             .onFailure { app.toast(app.getString(R.string.suzu_save_failed, it.message)) }
         refresh()

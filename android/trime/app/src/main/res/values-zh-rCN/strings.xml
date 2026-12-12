@@ -339,6 +339,8 @@
     <string name="suzu_cat_mixed">中英混输</string>
     <string name="suzu_rank_mixed_ambiguous">高歧义英文识别</string>
     <string name="suzu_rank_mixed_ambiguous_summary">识别能拼成拼音的英文单词，如 bug、meeting。开启后可能增加输入延迟。</string>
+    <string name="suzu_rank_lattice_async">长句后台补算</string>
+    <string name="suzu_rank_lattice_async_summary">长句的整句候选在时限内没算完时，后台继续计算，算完后自动刷新候选。</string>
     <string name="suzu_rank_stick">前缀稳定性</string>
     <string name="suzu_rank_stick_summary">数值越大，长句前缀越稳定。设为 0 时关闭。</string>
     <string name="suzu_rank_long_keep">长句候选上限</string>

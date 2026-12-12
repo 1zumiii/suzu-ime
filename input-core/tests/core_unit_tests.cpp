@@ -553,7 +553,7 @@ void test_settings_describe_and_read() {
     CHECK(d.front() == '[' && d.back() == ']');
     size_t n = 0;
     for (size_t p = d.find("\"key\":"); p != std::string::npos; p = d.find("\"key\":", p + 1)) n++;
-    CHECK_EQ(n, (size_t)27);
+    CHECK_EQ(n, (size_t)29);
     CHECK(d.find(R"("key":"llm_rerank/unified/stick")") != std::string::npos);
     // 个人习惯的两项接到统一排序实际读取的键上，短词门控单列一项
     CHECK(d.find(R"("key":"llm_rerank/unified/pg")") != std::string::npos);
@@ -565,6 +565,8 @@ void test_settings_describe_and_read() {
     CHECK(d.find(R"("key":"llm_rerank/mixed_ambiguous","group":"中英混输","type":"bool")") != std::string::npos);
     CHECK(d.find(R"("default":false,"safe":true})") != std::string::npos);
     CHECK(d.find(R"("key":"suzu_fix/cursor_swap","group":"输入编辑","type":"bool")") != std::string::npos);
+    CHECK(d.find(R"("key":"llm_rerank/typo","group":"输入编辑","type":"bool")") != std::string::npos);
+    CHECK(d.find(R"("key":"llm_rerank/lattice_async","group":"AI 重排","type":"bool")") != std::string::npos);
     CHECK(d.find(R"("default":true,"safe":true})") != std::string::npos);
     CHECK(d.find(R"("key":"llm_rerank/long_sentence_keep")") != std::string::npos);
     CHECK(d.find(R"("key":"llm_rerank/stage2","group":"AI 排序","type":"bool")") != std::string::npos);

@@ -30,6 +30,7 @@ object RankSettings {
         Stick("llm_rerank/unified/stick", 0.0, 5.0, 1.5, false),
         LongKeep("llm_rerank/long_sentence_keep", 0.0, 10.0, 2.0, true),
         MixedAmbiguous("llm_rerank/mixed_ambiguous", 0.0, 1.0, 0.0, true, bool = true),
+        LatticeAsync("llm_rerank/lattice_async", 0.0, 1.0, 1.0, true, bool = true),
         EmojiDefer("emoji_defer_filter/min_position", 0.0, 20.0, 5.0, true),
         FuzzyPenalty("llm_rerank/unified/fp", 2.0, 3.0, 3.0, true),
         NL("suzu_fuzzy/nl", 0.0, 1.0, 0.0, true, bool = true),
