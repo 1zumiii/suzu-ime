@@ -19,6 +19,8 @@ final class SettingsStore: ObservableObject {
     @Published var statusText: String?
     @Published var errorText: String?
     @Published var shortcutErrorText: String?
+    @Published var featureErrorText: String?
+    private let notifyFeatureChange: (Bool) -> Void
     @Published var isDirty: Bool = false
 
     @Published var appearance: AppearanceSettings
@@ -47,8 +49,13 @@ final class SettingsStore: ObservableObject {
 
     init(
         userDataDir: URL = SettingsBridge.defaultUserDataDir,
-        rimeDir: URL = SquirrelMigrator.defaultRimeDir
+        rimeDir: URL = SquirrelMigrator.defaultRimeDir,
+        notifyFeatureChange: @escaping (Bool) -> Void = { pairsChanged in
+            if pairsChanged { SettingsBridge.notifyDeploy(fuzzyPairsChanged: true) }
+            else { SettingsBridge.notifySettingsChanged() }
+        }
     ) {
+        self.notifyFeatureChange = notifyFeatureChange
         self.userDataDir = userDataDir
         self.rimeDir = rimeDir
         self.appearance = AppearanceSettings.load(from: userDataDir)
@@ -155,8 +162,7 @@ final class SettingsStore: ObservableObject {
     }
 
     func setBool(_ field: SettingField, _ newValue: Bool) {
-        values[field.key] = .bool(newValue)
-        updateDirty()
+        setValue(.bool(newValue), for: field)
     }
 
     func setNumber(_ field: SettingField, _ newValue: Double) {
@@ -167,12 +173,29 @@ final class SettingsStore: ObservableObject {
             clamped = newValue
         }
         let normalized = field.type == .int ? clamped.rounded() : (clamped * 1_000_000).rounded() / 1_000_000
-        values[field.key] = .number(normalized)
+        setValue(.number(normalized), for: field)
+    }
+
+    private func setValue(_ value: SettingValue, for field: SettingField) {
+        guard self.value(for: field) != value else { return }
+        if field.isSafe {
+            // 输入功能逐项写入，避免一并提交“AI 与排序”页的草稿。
+            do {
+                try SettingsBridge.writeChanges(userDataDir: userDataDir, changes: [field.key: value])
+                savedValues[field.key] = value
+                featureErrorText = nil
+                notifyFeatureChange(field.isFuzzyPair)
+            } catch {
+                featureErrorText = error.localizedDescription
+                return
+            }
+        }
+        values[field.key] = value
         updateDirty()
     }
 
     func resetToDefaults() {
-        for f in fields where f.type != .key {
+        for f in fields where !f.isSafe && f.type != .key {
             values[f.key] = f.defaultValue
         }
         updateDirty()
@@ -212,7 +235,7 @@ final class SettingsStore: ObservableObject {
         errorText = nil
         statusText = nil
         var changes: [String: SettingValue?] = [:]
-        for f in fields {
+        for f in fields where !f.isSafe && f.type != .key {
             let cur = value(for: f)
             if savedValues[f.key] != cur {
                 // 恢复到默认值时也显式写入，以覆盖上次部署编译进 build 方案的旧值，无需重新部署。
@@ -226,12 +249,7 @@ final class SettingsStore: ObservableObject {
             savedValues = values
             isDirty = false
             SettingsBridge.notifySettingsChanged()
-            if changes.keys.contains(where: { $0.hasPrefix("suzu_fuzzy/") }) {
-                SettingsBridge.notifyDeploy()
-                statusText = String(localized: "已保存，已通知输入法重新部署")
-            } else {
-                statusText = String(localized: "已保存，立即生效")
-            }
+            statusText = String(localized: "已保存，立即生效")
         } catch {
             errorText = error.localizedDescription
         }

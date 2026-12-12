@@ -104,34 +104,32 @@ struct InputFeaturesView: View {
     @ObservedObject var store: SettingsStore
 
     var body: some View {
-        VStack(spacing: 0) {
-            Form {
-                if let errorText = store.errorText {
-                    Section { Text(errorText).foregroundStyle(.red) }
-                } else if let statusText = store.statusText {
-                    Section { Text(statusText).foregroundStyle(.green) }
-                }
-                ForEach(store.safeGroupedFields, id: \.group) { section in
-                    Section(section.group) {
-                        ForEach(section.items) { field in
-                            FieldRowView(field: field, store: store)
+        Form {
+            if let error = store.featureErrorText ?? store.errorText {
+                Section { Text(error).foregroundStyle(.red) }
+            }
+            ForEach(store.safeGroupedFields, id: \.group) { section in
+                let pairs = section.items.filter(\.isFuzzyPair)
+                Section(section.group) {
+                    ForEach(section.items.filter { !$0.isFuzzyPair }) { field in
+                        FieldRowView(field: field, store: store)
+                    }
+                    if !pairs.isEmpty {
+                        HStack(spacing: 24) {
+                            ForEach(pairs) { field in
+                                Toggle(field.label, isOn: Binding(
+                                    get: { store.value(for: field).boolValue },
+                                    set: { store.setBool(field, $0) }
+                                ))
+                                .toggleStyle(.checkbox)
+                            }
                         }
+                        .padding(.vertical, 2)
                     }
                 }
             }
-            .formStyle(.grouped)
-
-            Divider()
-            HStack {
-                Spacer()
-                Button("保存") { store.save() }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!store.isDirty)
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
         }
+        .formStyle(.grouped)
     }
 }
 
@@ -144,7 +142,7 @@ struct FieldRowView: View {
     }
 
     var body: some View {
-        let help = isUnavailable ? String(localized: "此功能在Mac端目前存在性能问题，暂时禁用") : field.help
+        let help = isUnavailable ? String(localized: "此功能在Mac端目前存在性能问题，暂时禁用") : field.helpText
         VStack(alignment: .leading, spacing: 3) {
             LabeledContent(field.label) {
                 controlView

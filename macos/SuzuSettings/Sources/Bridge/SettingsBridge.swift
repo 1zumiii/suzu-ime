@@ -68,7 +68,15 @@ struct SettingField: Identifiable, Decodable {
     let safe: Bool?
 
     var id: String { key }
-    /// 开关类、改了不影响排序准确率的设置项，放在不加锁的“输入功能”页
+    var isFuzzyPair: Bool { key.hasPrefix("suzu_fuzzy/") }
+    var helpText: String {
+        if key == "llm_rerank/unified/fp" {
+            return String(localized: "让 AI 优先考虑符合上文的模糊音候选，可能影响准确拼写时的首选。")
+        }
+        return help
+    }
+
+    /// 输入功能和快捷键页的设置项。
     var isSafe: Bool { safe ?? false }
 
     enum CodingKeys: String, CodingKey {
@@ -178,11 +186,11 @@ enum SettingsBridge {
         }
     }
 
-    static func notifyDeploy() {
+    static func notifyDeploy(fuzzyPairsChanged: Bool = false) {
         DistributedNotificationCenter.default().postNotificationName(
             deployNotification,
             object: nil,
-            userInfo: nil,
+            userInfo: fuzzyPairsChanged ? ["fuzzyPairsChanged": true] : nil,
             deliverImmediately: true
         )
     }

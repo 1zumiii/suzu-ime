@@ -771,6 +771,27 @@ enum SuzuApp {
         active?.syncCursorSwap()
     }
 
+    private static var fuzzyDeployTask: Task<Void, Never>?
+
+    // 在输入法进程合并连续勾选，设置窗口关闭后仍能部署。上一次部署未结束时保留最后一次请求。
+    private static func scheduleFuzzyDeploy() {
+        fuzzyDeployTask?.cancel()
+        fuzzyDeployTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(600))
+            while !Task.isCancelled, let core {
+                if !core.isDeploying {
+                    let status = core.deploy(fullCheck: true)
+                    if status == SUZU_OK { return }
+                    if status != SUZU_E_NOT_READY {
+                        active?.showNotice("部署失败，请检查日志", duration: 2.5)
+                        return
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+        }
+    }
+
     static func requestDeploy(fullCheck: Bool = true) {
         guard let core else { return }
         let st = core.deploy(fullCheck: fullCheck)
@@ -835,8 +856,12 @@ enum SuzuApp {
         DistributedNotificationCenter.default().addObserver(
             forName: SuzuNotifications.deploy,
             object: nil, queue: .main
-        ) { _ in
-            Task { @MainActor in requestDeploy(fullCheck: true) }
+        ) { note in
+            let pairsChanged = note.userInfo?["fuzzyPairsChanged"] as? Bool == true
+            Task { @MainActor in
+                if pairsChanged { scheduleFuzzyDeploy() }
+                else { requestDeploy(fullCheck: true) }
+            }
         }
         DistributedNotificationCenter.default().addObserver(
             forName: SuzuNotifications.sync,

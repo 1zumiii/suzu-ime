@@ -57,6 +57,7 @@ func runSelfCheck(dirPath: String) -> Int32 {
         try checkModelLibrary(in: dirURL)
         try checkRangeDownloader(in: dirURL)
         try MainActor.assumeIsolated {
+            try checkInputFeatures(in: dirURL)
             try checkPleromaChoices(in: dirURL)
             try checkDictStore(in: dirURL)
         }
@@ -73,6 +74,46 @@ func runSelfCheck(dirPath: String) -> Int32 {
         fputs("SuzuSettings self-check failed: \(error.localizedDescription)\n", stderr)
         return 1
     }
+}
+
+@MainActor
+private func checkInputFeatures(in parent: URL) throws {
+    let dir = parent.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    var notifications: [Bool] = []
+    let store = SettingsStore(userDataDir: dir, rimeDir: dir.appendingPathComponent("Rime")) {
+        notifications.append($0)
+    }
+    let failure = NSError(domain: "SuzuSettings", code: 1, userInfo: [
+        NSLocalizedDescriptionKey: "输入功能自动保存或部署通知异常"
+    ])
+    let pairs = store.fields.filter(\.isFuzzyPair)
+    guard pairs.count == 3,
+          let ai = store.fields.first(where: { $0.key == "llm_rerank/unified/fp" }),
+          let emoji = store.fields.first(where: { $0.key == "emoji_defer_filter/min_position" }),
+          let rank = store.fields.first(where: { $0.key == "llm_rerank/max_candidates" }) else { throw failure }
+
+    store.setNumber(rank, 14)
+    store.setBool(ai, true)
+    store.setNumber(emoji, 8)
+    for field in pairs { store.setBool(field, true) }
+    let saved = try SettingsBridge.readValues(userDataDir: dir)
+    guard store.isDirty, saved[rank.key] == rank.defaultValue, saved[ai.key] == .bool(true),
+          saved[emoji.key] == .number(8), pairs.allSatisfy({ saved[$0.key] == .bool(true) }),
+          notifications == [false, false, true, true, true] else { throw failure }
+    store.resetToDefaults()
+    guard !store.isDirty, store.value(for: ai) == .bool(true) else { throw failure }
+    store.setBool(pairs[0], false)
+    let restored = try SettingsBridge.readValues(userDataDir: dir)
+    guard restored[pairs[0].key] == .bool(false), restored[pairs[1].key] == .bool(true),
+          !store.isDirty, notifications.last == true else { throw failure }
+    // 桥接层会创建缺失的目录，改用同名普通文件模拟无法保存。
+    try FileManager.default.removeItem(at: dir)
+    try Data().write(to: dir)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    store.setBool(ai, false)
+    guard store.featureErrorText != nil, store.value(for: ai) == .bool(true),
+          notifications.count == 6 else { throw failure }
 }
 
 @MainActor
