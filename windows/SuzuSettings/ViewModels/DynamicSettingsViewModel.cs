@@ -247,7 +247,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
             // 成功不弹提示：改动即生效，值就显示在控件上。
             foreach (var kv in changes) _saved[kv.Key] = kv.Value;
             _snapshots.ApplySaved(changes);
-            if (changes.Keys.Any(key => key.StartsWith("suzu_fuzzy/", StringComparison.Ordinal)))
+            if (ChangesFuzzyRules(changes.Keys))
             {
                 var (ok, error) = await _service.TriggerDeployAsync();
                 if (!ok) Feedback.Show(FeedbackSeverity.Error, "音对已保存，请重新部署", error ?? "输入法服务没有响应。");
@@ -278,6 +278,20 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         Feedback.Show(FeedbackSeverity.Error, "设置没有保存", marked > 0
             ? "请看下方标红的提示。"
             : ErrorLog.FirstLine(general ?? res.ErrorMessage ?? "输入法服务没有响应。"));
+    }
+
+    private const string FuzzyPreferencePath = "llm_rerank/unified/fp";
+
+    /// <summary>
+    /// 音对只在 AI 模糊音增强打开时写入拼写规则（input-core settings），规则变了才需要重新部署。在 <see cref="_saved"/> 更新后调用。
+    /// </summary>
+    private bool ChangesFuzzyRules(IEnumerable<string> changed)
+    {
+        bool On(string path) => _saved.TryGetValue(path, out object? v) && v is true;
+        bool IsPair(string path) => path.StartsWith(InlineOptionPrefix, StringComparison.Ordinal);
+        var keys = changed.ToList();
+        return (keys.Any(IsPair) && On(FuzzyPreferencePath))
+            || (keys.Contains(FuzzyPreferencePath) && _saved.Keys.Any(k => IsPair(k) && On(k)));
     }
 
     /// <summary>本页有没有和默认值不同的字段。“恢复默认”按钮据此启用。</summary>

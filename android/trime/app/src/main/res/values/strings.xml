@@ -327,8 +327,7 @@
     <string name="suzu_features">AI &amp; Typing Aids</string>
     <string name="suzu_fuzzy">Fuzzy pinyin</string>
     <string name="suzu_fuzzy_ai">AI fuzzy pinyin</string>
-    <string name="suzu_fuzzy_ai_summary">Favor fuzzy matches that fit the context. Takes effect immediately and may change the first suggestion for exact spellings.</string>
-    <string name="suzu_fuzzy_deploy">Changes to these initials take effect after automatic redeployment.</string>
+    <string name="suzu_fuzzy_ai_summary">Ranks fuzzy pinyin candidates higher. May change the first suggestion for correct pinyin.</string>
     <string name="suzu_fuzzy_pending">Saved. Waiting to redeploy…</string>
     <string name="suzu_fuzzy_deploying">Redeploying…</string>
     <string name="suzu_fuzzy_retry">Redeployment failed. Tap to retry.</string>
@@ -493,7 +492,7 @@
     <string name="suzu_delete_model_message">AI reranking will be turned off.</string>
     <string name="suzu_delete_grammar_message">Sentence-level selection will stop using the grammar model.</string>
     <string name="suzu_delete">Delete</string>
-    <string name="suzu_f_stage2">Two-stage inference</string>
+    <string name="suzu_f_stage2">Sentence input</string>
     <string name="suzu_f_stage2_summary">Generates sentence candidates for long input in segments</string>
     <string name="suzu_f_generate">Candidate generation</string>
     <string name="suzu_f_generate_summary">Adds words Rime did not offer when typing abbreviations</string>

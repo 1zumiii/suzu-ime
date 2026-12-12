@@ -326,8 +326,7 @@
     <string name="suzu_features">AI 与输入辅助</string>
     <string name="suzu_fuzzy">模糊音</string>
     <string name="suzu_fuzzy_ai">AI 模糊音增强</string>
-    <string name="suzu_fuzzy_ai_summary">让 AI 更倾向于选择符合上文的模糊音候选。立即生效，可能影响准确拼写时的首选。</string>
-    <string name="suzu_fuzzy_deploy">更改声母组合后，输入法会自动重新部署。</string>
+    <string name="suzu_fuzzy_ai_summary">提高模糊音候选的排序优先级，可能影响正确拼音的首选结果。</string>
     <string name="suzu_fuzzy_pending">已保存，等待重新部署…</string>
     <string name="suzu_fuzzy_deploying">正在重新部署…</string>
     <string name="suzu_fuzzy_retry">重新部署失败，点按重试。</string>
@@ -492,7 +491,7 @@
     <string name="suzu_delete_model_message">删除后将关闭 AI 重排。</string>
     <string name="suzu_delete_grammar_message">删除后，整句选字将停用语法模型。</string>
     <string name="suzu_delete">删除</string>
-    <string name="suzu_f_stage2">两段推理</string>
+    <string name="suzu_f_stage2">整句输入</string>
     <string name="suzu_f_stage2_summary">长输入分段生成整句候选</string>
     <string name="suzu_f_generate">候选生成</string>
     <string name="suzu_f_generate_summary">简拼时补充 Rime 没给出的词</string>

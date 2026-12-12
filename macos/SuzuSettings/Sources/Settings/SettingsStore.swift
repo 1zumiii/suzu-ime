@@ -184,7 +184,7 @@ final class SettingsStore: ObservableObject {
                 try SettingsBridge.writeChanges(userDataDir: userDataDir, changes: [field.key: value])
                 savedValues[field.key] = value
                 featureErrorText = nil
-                notifyFeatureChange(field.isFuzzyPair)
+                notifyFeatureChange(changesFuzzyRules(field))
             } catch {
                 featureErrorText = error.localizedDescription
                 return
@@ -192,6 +192,14 @@ final class SettingsStore: ObservableObject {
         }
         values[field.key] = value
         updateDirty()
+    }
+
+    /// 音对只在 AI 模糊音增强打开时写入拼写规则（input-core settings），规则变了才需要重新部署。
+    private func changesFuzzyRules(_ field: SettingField) -> Bool {
+        let on = { (key: String) in self.fields.first { $0.key == key }.map { self.value(for: $0).boolValue } ?? false }
+        if field.isFuzzyPair { return on(SettingField.fuzzyPreferenceKey) }
+        if field.key == SettingField.fuzzyPreferenceKey { return fields.contains { $0.isFuzzyPair && on($0.key) } }
+        return false
     }
 
     func resetToDefaults() {

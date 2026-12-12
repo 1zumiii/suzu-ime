@@ -37,6 +37,7 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
 
     private lateinit var aiSwitch: SwitchPreferenceCompat
     private val featureSwitches = mutableMapOf<Feature, SwitchPreferenceCompat>()
+    private lateinit var fuzzySwitch: SwitchPreferenceCompat
     private lateinit var fuzzyPairs: FuzzyPairsPreference
     private lateinit var ambiguousSwitch: SwitchPreferenceCompat
 
@@ -75,16 +76,16 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
                 }
                 addCategory(getString(R.string.suzu_fuzzy)) {
                     val field = RankSettings.Field.FuzzyPenalty
-                    addPreference(SwitchPreferenceCompat(ctx).apply {
+                    // 需要 AI 重排在工作；勾选了音对时切换开关会改拼写规则，要重新部署
+                    fuzzySwitch = SwitchPreferenceCompat(ctx).apply {
                         isPersistent = false
                         isIconSpaceReserved = false
                         setTitle(R.string.suzu_fuzzy_ai)
-                        setSummary(R.string.suzu_fuzzy_ai_summary)
-                        isChecked = RankSettings.value(field, RankSettings.load()) == 2.0
                         setOnPreferenceChangeListener { _, on ->
                             saveFuzzy(mapOf(field to if (on == true) 2.0 else 3.0))
                         }
-                    })
+                    }
+                    addPreference(fuzzySwitch)
                     fuzzyPairs = FuzzyPairsPreference(ctx)
                     addPreference(fuzzyPairs)
                 }
@@ -167,6 +168,11 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
                 st.loaded -> getString(R.string.suzu_on)
                 else -> getString(R.string.suzu_ai_on_lazy)
             }
+        if (::fuzzySwitch.isInitialized) {
+            fuzzySwitch.isEnabled = working
+            fuzzySwitch.isChecked = working && RankSettings.value(RankSettings.Field.FuzzyPenalty, RankSettings.load()) == 2.0
+            fuzzySwitch.summary = getString(if (working) R.string.suzu_fuzzy_ai_summary else R.string.suzu_needs_ai_rerank)
+        }
         if (::ambiguousSwitch.isInitialized) {
             val field = RankSettings.Field.MixedAmbiguous
             ambiguousSwitch.isEnabled = working && !SettingsDeploy.running.value
@@ -189,6 +195,7 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
 
     private fun saveFuzzy(changes: Map<RankSettings.Field, Double>): Boolean =
         runCatching { RankSettings.saveFuzzy(changes) }
+            .onSuccess { if (it) SettingsDeploy.fuzzy.request() }
             .onFailure { requireContext().toast(getString(R.string.suzu_save_failed, it.message)) }.isSuccess
 
     private fun setAmbiguous(on: Boolean) {

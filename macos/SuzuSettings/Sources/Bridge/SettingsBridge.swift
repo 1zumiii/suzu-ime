@@ -68,10 +68,11 @@ struct SettingField: Identifiable, Decodable {
     let safe: Bool?
 
     var id: String { key }
+    static let fuzzyPreferenceKey = "llm_rerank/unified/fp"
     var isFuzzyPair: Bool { key.hasPrefix("suzu_fuzzy/") }
     var helpText: String {
-        if key == "llm_rerank/unified/fp" {
-            return String(localized: "让 AI 优先考虑符合上文的模糊音候选，可能影响准确拼写时的首选。")
+        if key == Self.fuzzyPreferenceKey {
+            return String(localized: "提高模糊音候选的排序优先级，可能影响正确拼音的首选结果。")
         }
         return help
     }

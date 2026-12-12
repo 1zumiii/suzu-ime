@@ -43,6 +43,24 @@ class RankSettingsTest {
     }
 
     @Test
+    fun `pairs only reach the speller while the AI switch is on`() {
+        val file = dir.resolve(RankSettings.FILE)
+        // 开关关着：勾选只保存，不写拼写规则，也不需要部署
+        assertEquals(false, RankSettings.saveFuzzy(mapOf(Field.NL to 1.0), dir))
+        assertEquals(false, file.readText().contains("speller/algebra/+"))
+        assertEquals(1.0, RankSettings.load(dir)[Field.NL]!!, 0.0)
+        // 打开开关：规则变化，需要部署
+        assertEquals(true, RankSettings.saveFuzzy(mapOf(Field.FuzzyPenalty to 2.0), dir))
+        assertTrue(file.readText().contains("derive/^n/l/"))
+        assertEquals(true, RankSettings.saveFuzzy(mapOf(Field.RL to 1.0), dir))
+        assertEquals(true, RankSettings.saveFuzzy(mapOf(Field.FuzzyPenalty to 3.0), dir))
+        assertEquals(false, file.readText().contains("speller/algebra/+"))
+        // 没勾音对时切换开关只热更新
+        RankSettings.saveFuzzy(mapOf(Field.NL to 0.0, Field.RL to 0.0), dir)
+        assertEquals(false, RankSettings.saveFuzzy(mapOf(Field.FuzzyPenalty to 2.0), dir))
+    }
+
+    @Test
     fun `defaults apply without a file`() {
         val v = RankSettings.load(dir)
         assertEquals(1.5, RankSettings.value(Field.Stick, v), 0.0)

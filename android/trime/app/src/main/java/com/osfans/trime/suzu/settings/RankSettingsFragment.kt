@@ -89,10 +89,18 @@ object RankSettings {
             else -> String.format(Locale.ROOT, "%.1f", v)
         }
 
-    /** 模糊音也能独立使用，首次设置时不覆盖自定义方案的其他排序参数。 */
-    fun saveFuzzy(changes: Map<Field, Double>, dir: File = DataManager.userDataDir) {
-        write(load(dir) + changes, dir)
+    /** 首次设置时不覆盖自定义方案的其他排序参数。返回拼写规则是否变化，变了才需要重新部署。 */
+    fun saveFuzzy(changes: Map<Field, Double>, dir: File = DataManager.userDataDir): Boolean {
+        val old = load(dir)
+        val next = old + changes
+        write(next, dir)
+        return fuzzyPairs(old) != fuzzyPairs(next)
     }
+
+    /** 实际写进拼写规则的音对：只在 AI 模糊音增强打开时生效。 */
+    fun fuzzyPairs(values: Map<Field, Double>): List<String> =
+        if (value(Field.FuzzyPenalty, values) != 2.0) emptyList()
+        else initials.filterKeys { value(it, values) == 1.0 }.values.toList()
 
     /** 保留旧排序页显式写入默认值的行为，覆盖上次部署编进方案的旧值。 */
     fun save(values: Map<Field, Double>, dir: File = DataManager.userDataDir) {
@@ -110,7 +118,7 @@ object RankSettings {
                 append("  ${field.path}: $raw\n")
             }
             // 与 input-core/settings 相同，先从 l 派生，避免 n、r 间接互转。
-            val enabled = initials.filterKeys { value(it, values) == 1.0 }.values
+            val enabled = fuzzyPairs(values)
             if (enabled.isNotEmpty()) {
                 append("  speller/algebra/+:\n")
                 for (pair in enabled) append("    - derive/^${pair[1]}/${pair[0]}/\n")

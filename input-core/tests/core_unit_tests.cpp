@@ -620,12 +620,14 @@ void test_fuzzy_settings() {
         auto state = read_settings(dir);
         CHECK(state.find(std::string("\"llm_rerank/unified/fp\":") + flag(1)) != std::string::npos);
         CHECK(yaml.find(mask & 1 ? "\"llm_rerank/unified/fp\": 2" : "\"llm_rerank/unified/fp\": 3") != std::string::npos);
-        CHECK((yaml.find("speller/algebra/+") != std::string::npos) == (mask != 0));
+        // 音对只在 AI 模糊音增强（fp=2，本例随 mask 第 1 位）打开时写入拼写规则
+        const bool on = mask & 1;
+        CHECK((yaml.find("speller/algebra/+") != std::string::npos) == (on && mask != 0));
         int bit = 1;
         for (std::string pair : {"nl", "rl", "fh"}) {
             CHECK(state.find("\"suzu_fuzzy/" + pair + "\":" + flag(bit)) != std::string::npos);
             for (int i : {0, 1})
-                CHECK((yaml.find(std::string("derive/^") + pair[i] + "/" + pair[1-i] + "/") != std::string::npos) == bool(mask & bit));
+                CHECK((yaml.find(std::string("derive/^") + pair[i] + "/" + pair[1-i] + "/") != std::string::npos) == (on && bool(mask & bit)));
             bit *= 2;
         }
         CHECK(yaml.find("1.2") != std::string::npos);

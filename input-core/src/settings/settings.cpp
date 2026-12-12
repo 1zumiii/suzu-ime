@@ -50,7 +50,7 @@ struct Field {
 constexpr char kFuzzyPenalty[] = "llm_rerank/unified/fp";
 const Field kFields[] = {
     {"模糊音", kFuzzyPenalty, Type::Bool, 0, 0, 0, 0, "AI 模糊音增强",
-     "让 AI 更倾向于选择符合上文的模糊音候选。保存后立即生效，可能影响准确拼写时的首选。", true},
+     "提高模糊音候选的排序优先级，可能影响正确拼音的首选结果。", true},
     {"模糊音", "suzu_fuzzy/nl", Type::Bool, 0, 0, 0, 0, "n ↔ l",
      "允许混用声母 n 和 l。保存后自动重新部署。", true},
     {"模糊音", "suzu_fuzzy/rl", Type::Bool, 0, 0, 0, 0, "r ↔ l",
@@ -447,8 +447,12 @@ bool write_overrides(const Dir & d, const std::map<std::string, SettingVal> & va
         if (it != values.end()) text += std::string("  \"") + f.path + "\": " + fmt_yaml(f, it->second) + "\n";
     }
     // 仅追加到用户方案已有规则之后。先从 l 派生，再派生到 l，避免 n 和 r 间接互转。
+    // 音对只在 AI 模糊音增强打开时生效，关着时只保存勾选状态。
+    auto fp = values.find(kFuzzyPenalty);
+    const bool fuzzy_on = fp != values.end() && fp->second.num != 0;
     bool started = false;
     auto append = [&](const char * pair, const char * rule) {
+        if (!fuzzy_on) return;
         auto it = values.find(pair);
         if (it == values.end() || !it->second.num) return;
         if (!started) text += "  \"speller/algebra/+\":\n";

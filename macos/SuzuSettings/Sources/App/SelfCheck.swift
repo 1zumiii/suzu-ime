@@ -149,13 +149,18 @@ private func checkInputFeatures(in parent: URL) throws {
     let restored = try SettingsBridge.readValues(userDataDir: dir)
     guard restored[pairs[0].key] == .bool(false), restored[pairs[1].key] == .bool(true),
           !store.isDirty, notifications.last == true else { throw failure }
+    // 关掉增强开关会撤下已勾的音对，要部署；开关关着时改音对只保存
+    store.setBool(ai, false)
+    guard notifications.last == true else { throw failure }
+    store.setBool(pairs[0], true)
+    guard notifications.count == 8, notifications.last == false else { throw failure }
     // 桥接层会创建缺失的目录，改用同名普通文件模拟无法保存。
     try FileManager.default.removeItem(at: dir)
     try Data().write(to: dir)
     defer { try? FileManager.default.removeItem(at: dir) }
-    store.setBool(ai, false)
-    guard store.featureErrorText != nil, store.value(for: ai) == .bool(true),
-          notifications.count == 6 else { throw failure }
+    store.setBool(ai, true)
+    guard store.featureErrorText != nil, store.value(for: ai) == .bool(false),
+          notifications.count == 8 else { throw failure }
 }
 
 @MainActor

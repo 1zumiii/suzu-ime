@@ -271,13 +271,17 @@ public class DynamicSettingsViewModelTests
         vm.SaveDelay = TimeSpan.FromMilliseconds(30);
         await vm.ActivateAsync(CancellationToken.None);
         var fields = vm.Fields.Cast<BoolFieldViewModel>().ToList();
-        fields[0].IsOn = true;
+        // 增强开关关着：勾选音对只保存
+        fields[1].IsOn = true;
         await vm.PendingSave;
         Assert.DoesNotContain("deploy", _service.Calls);
-        fields[1].IsOn = true;
-        fields[2].IsOn = true;
+        // 打开开关会写入已勾的音对
+        fields[0].IsOn = true;
         await vm.PendingSave;
         Assert.Single(_service.Calls.Where(c => c == "deploy"));
+        fields[2].IsOn = true;
+        await vm.PendingSave;
+        Assert.Equal(2, _service.Calls.Count(c => c == "deploy"));
     }
 
     [Fact]

@@ -45,7 +45,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var subtitle: String {
         switch self {
         case .appearance: return String(localized: "调整候选栏的字体、颜色和间距。改动即时生效。")
-        case .inputFeatures: return String(localized: "设置会自动保存。更改模糊音组合后，输入法会自动重新部署。")
+        case .inputFeatures: return String(localized: "设置会自动保存。")
         case .shortcuts: return String(localized: "查看或修改候选操作的快捷键，以及各种输入工具的打法。")
         case .aiAndRanking: return String(localized: "调整候选排序和生成参数。保存后立即生效，无需重新部署。")
         case .models: return String(localized: "管理本地 AI 推理模式与语法模型。")
