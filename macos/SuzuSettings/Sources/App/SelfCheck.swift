@@ -58,6 +58,7 @@ func runSelfCheck(dirPath: String) -> Int32 {
         try checkRangeDownloader(in: dirURL)
         try MainActor.assumeIsolated {
             try checkInputFeatures(in: dirURL)
+            try checkSettingsMenu()
             try checkPleromaChoices(in: dirURL)
             try checkDictStore(in: dirURL)
         }
@@ -73,6 +74,47 @@ func runSelfCheck(dirPath: String) -> Int32 {
     } catch {
         fputs("SuzuSettings self-check failed: \(error.localizedDescription)\n", stderr)
         return 1
+    }
+}
+
+// 只在自检进程内分派合成事件。将退出命令指向探针，不影响已运行的设置和输入法。
+@MainActor
+private final class QuitProbe: NSObject {
+    var received = false
+    @objc func terminate(_ sender: Any?) { received = true }
+}
+
+@MainActor
+private func checkSettingsMenu() throws {
+    let app = NSApplication.shared
+    let delegate = SettingsAppDelegate()
+    delegate.installMainMenu(on: app)
+    let items = app.mainMenu?.items.flatMap { $0.submenu?.items ?? [] } ?? []
+    func command(_ key: String, _ action: String, _ flags: NSEvent.ModifierFlags = .command) throws -> NSMenuItem {
+        guard let item = items.first(where: {
+            $0.keyEquivalent == key && $0.keyEquivalentModifierMask == flags && $0.action == NSSelectorFromString(action)
+        }) else {
+            throw NSError(domain: "SuzuSettings", code: 1, userInfo: [NSLocalizedDescriptionKey: "Missing command: \(action)"])
+        }
+        return item
+    }
+    for (key, action) in [("w", "performClose:"), ("m", "performMiniaturize:"), ("h", "hide:"),
+                          ("x", "cut:"), ("c", "copy:"), ("v", "paste:"), ("a", "selectAll:"), ("z", "undo:")] {
+        _ = try command(key, action)
+    }
+    _ = try command("z", "redo:", [.command, .shift])
+    _ = try command("h", "hideOtherApplications:", [.command, .option])
+    _ = try command("f", "toggleFullScreen:", [.command, .control])
+    let quit = try command("q", "terminate:")
+    let probe = QuitProbe()
+    let original = quit.target
+    quit.target = probe
+    defer { quit.target = original }
+    guard original === app, let event = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0,
+        context: nil, characters: "q", charactersIgnoringModifiers: "q", isARepeat: false, keyCode: 12
+    ), app.mainMenu?.performKeyEquivalent(with: event) == true, probe.received else {
+        throw NSError(domain: "SuzuSettings", code: 1, userInfo: [NSLocalizedDescriptionKey: "⌘Q 未到达退出命令"])
     }
 }
 

@@ -9,6 +9,7 @@ final class SettingsAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        installMainMenu(on: NSApp)
         let store = SettingsStore()
         let hosting = NSHostingController(rootView: SettingsRootView(store: store))
         let win = NSWindow(contentViewController: hosting)
@@ -22,6 +23,60 @@ final class SettingsAppDelegate: NSObject, NSApplicationDelegate {
         win.makeKeyAndOrderFront(nil)
         self.window = win
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    static let showGuide = Notification.Name("SuzuSettings.showGuide")
+
+    @objc private func openGuide(_ sender: Any?) {
+        window?.makeKeyAndOrderFront(nil)
+        NotificationCenter.default.post(name: Self.showGuide, object: nil)
+    }
+
+    func installMainMenu(on app: NSApplication) {
+        let bar = NSMenu()
+        func submenu(_ title: String) -> NSMenu {
+            let menu = NSMenu(title: title)
+            bar.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = menu
+            return menu
+        }
+
+        let application = submenu("Suzu 设置")
+        application.addItem(withTitle: "关于 Suzu 设置", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        application.addItem(.separator())
+        let services = NSMenu(title: "服务")
+        application.addItem(withTitle: services.title, action: nil, keyEquivalent: "").submenu = services
+        application.addItem(.separator())
+        application.addItem(withTitle: "隐藏 Suzu 设置", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        application.addItem(withTitle: "隐藏其他", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+            .keyEquivalentModifierMask = [.command, .option]
+        application.addItem(withTitle: "全部显示", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        application.addItem(.separator())
+        application.addItem(withTitle: "退出 Suzu 设置", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = app
+
+        // 由当前第一响应者处理编辑和窗口命令，保留文本框各自的撤销栈。
+        let edit = submenu("编辑")
+        edit.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "重做", action: Selector(("redo:")), keyEquivalent: "z")
+            .keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "复制", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+
+        let windows = submenu("窗口")
+        windows.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windows.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windows.addItem(withTitle: "缩放", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windows.addItem(withTitle: "进入全屏幕", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+            .keyEquivalentModifierMask = [.command, .control]
+
+        let help = submenu("帮助")
+        help.addItem(withTitle: "使用引导", action: #selector(openGuide(_:)), keyEquivalent: "?").target = self
+        app.mainMenu = bar
+        app.servicesMenu = services
+        app.windowsMenu = windows
+        app.helpMenu = help
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

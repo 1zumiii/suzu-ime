@@ -166,6 +166,11 @@ struct SettingsRootView: View {
             guideAtInference = !fullGuide && !InferenceIntro.seen(userDataDir: store.userDataDir)
             showGuide = fullGuide || guideAtInference
         }
+        .onReceive(NotificationCenter.default.publisher(for: SettingsAppDelegate.showGuide)) { _ in
+            guard !showGuide else { return }
+            guideAtInference = false
+            showGuide = true
+        }
         .sheet(isPresented: $showGuide, onDismiss: {
             didDismissSetupGuide = true
             InferenceIntro.markSeen(userDataDir: store.userDataDir)

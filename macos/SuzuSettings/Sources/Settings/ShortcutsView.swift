@@ -121,8 +121,9 @@ private final class ShortcutRecorder: ObservableObject {
                 return nil
             }
             if flags.contains(.command) {
-                self.hintText = String(localized: "不支持 ⌘ 组合键，请改用 ⌃、⌥ 或 ⇧。")
-                return nil
+                // 让主菜单和第一响应者处理 ⌘ 快捷键，不把它们录成输入法按键。
+                self.stop()
+                return event
             }
             guard let rimeKey = RimeShortcutFormatter.rimeString(from: event) else {
                 self.hintText = String(localized: "该按键暂不支持，请按其他快捷键。")
