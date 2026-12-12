@@ -106,6 +106,10 @@ public sealed partial class BoolFieldViewModel : SettingFieldViewModel
 
     partial void OnIsOnChanged(bool value) => RaiseValueChanged();
 
+    /// <summary>并进本卡片、以一行复选框显示的同组开关（如模糊音的各组声母）。它们仍是页面里独立保存的字段。</summary>
+    public IReadOnlyList<BoolFieldViewModel> InlineOptions { get; internal set; } = Array.Empty<BoolFieldViewModel>();
+    public bool HasInlineOptions => InlineOptions.Count > 0;
+
     public override bool IsDefault => IsOn == (Meta.Default != 0);
 
     public override void ResetToDefault() => IsOn = Meta.Default != 0;

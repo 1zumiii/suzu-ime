@@ -264,6 +264,12 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
                 marked++;
             }
         }
+        // 复选框没有自己的报错行：错误显示在所在卡片上
+        foreach (BoolFieldViewModel host in DisplayFields.OfType<BoolFieldViewModel>())
+        {
+            BoolFieldViewModel? bad = host.InlineOptions.FirstOrDefault(o => o.HasError);
+            if (bad != null && !host.HasError) host.ErrorMessage = $"{bad.Label}：{bad.ErrorMessage}";
+        }
         // 只有真的标红了字段才让用户看下方；整体错误（如只读会话）直接写在提示里。
         string? general = res.FieldErrors
             .Where(kv => !Fields.Any(f => f.Path == kv.Key))
@@ -277,8 +283,47 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
     /// <summary>本页有没有和默认值不同的字段。“恢复默认”按钮据此启用。</summary>
     public bool CanResetDefaults => Fields.Any(f => !f.IsDefault);
 
+    /// <summary>以复选框并进上一张开关卡片的字段路径前缀。</summary>
+    private const string InlineOptionPrefix = "suzu_fuzzy/";
+
+    /// <summary>
+    /// 页面上逐张显示的卡片。与 <see cref="Fields"/> 相同，只是 <see cref="InlineOptionPrefix"/> 开头的开关
+    /// 并进同组前一张开关卡片（<see cref="BoolFieldViewModel.InlineOptions"/>），不再各占一张。
+    /// </summary>
+    public IReadOnlyList<SettingFieldViewModel> DisplayFields { get; private set; } = Array.Empty<SettingFieldViewModel>();
+
+    internal static IReadOnlyList<SettingFieldViewModel> BuildDisplayFields(IEnumerable<SettingFieldViewModel> fields)
+    {
+        var shown = new List<SettingFieldViewModel>();
+        BoolFieldViewModel? host = null;
+        List<BoolFieldViewModel>? options = null;
+        void Flush()
+        {
+            if (host != null) host.InlineOptions = options is { Count: > 0 } ? options : Array.Empty<BoolFieldViewModel>();
+            host = null;
+            options = null;
+        }
+        foreach (SettingFieldViewModel f in fields)
+        {
+            if (f is BoolFieldViewModel b && b.Path.StartsWith(InlineOptionPrefix, StringComparison.Ordinal) &&
+                host != null && b.Meta.Group == host.Meta.Group && !b.HasGroupHeader)
+            {
+                (options ??= new List<BoolFieldViewModel>()).Add(b);
+                continue;
+            }
+            Flush();
+            if (f is BoolFieldViewModel nextHost && !nextHost.Path.StartsWith(InlineOptionPrefix, StringComparison.Ordinal))
+                host = nextHost;
+            shown.Add(f);
+        }
+        Flush();
+        return shown;
+    }
+
     partial void OnFieldsChanged(ObservableCollection<SettingFieldViewModel> value)
     {
+        DisplayFields = BuildDisplayFields(value);
+        OnPropertyChanged(nameof(DisplayFields));
         OnPropertyChanged(nameof(CanResetDefaults));
         OnPropertyChanged(nameof(ShowSkeleton));
     }

@@ -38,6 +38,31 @@
                                 VerticalAlignment="Center"
                                 AutomationProperties.Name="{x:Bind Label}" />
                         </Grid>
+                        <!-- 并进本卡片的同组开关：分隔线下一行复选框 -->
+                        <StackPanel
+                            Spacing="8"
+                            Visibility="{x:Bind ui:UiConverters.ToVisibility(HasInlineOptions)}">
+                            <Rectangle
+                                Height="1"
+                                Margin="0,6,0,0"
+                                HorizontalAlignment="Stretch"
+                                Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                            <ItemsRepeater ItemsSource="{x:Bind InlineOptions}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Orientation="Horizontal" Spacing="24" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:BoolFieldViewModel">
+                                        <CheckBox
+                                            MinWidth="0"
+                                            Content="{x:Bind Label}"
+                                            IsChecked="{x:Bind IsOn, Mode=TwoWay}"
+                                            ToolTipService.ToolTip="{x:Bind Help}"
+                                            AutomationProperties.Name="{x:Bind Label}" />
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </StackPanel>
                         <TextBlock
                             Text="{x:Bind ErrorMessage, Mode=OneWay}"
                             FontSize="12"
@@ -294,7 +319,7 @@
         </StackPanel>
 
         <ItemsRepeater
-            ItemsSource="{x:Bind ViewModel.Fields, Mode=OneWay}"
+            ItemsSource="{x:Bind ViewModel.DisplayFields, Mode=OneWay}"
             ItemTemplate="{StaticResource FieldTemplateSelector}">
             <ItemsRepeater.Layout>
                 <StackLayout Orientation="Vertical" Spacing="8" />

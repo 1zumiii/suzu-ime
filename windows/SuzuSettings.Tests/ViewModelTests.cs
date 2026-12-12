@@ -280,6 +280,39 @@ public class DynamicSettingsViewModelTests
         Assert.Single(_service.Calls.Where(c => c == "deploy"));
     }
 
+    [Fact]
+    public async Task Fuzzy_pairs_show_as_checkboxes_in_the_preference_card()
+    {
+        var paths = new[] { "llm_rerank/unified/fp", "suzu_fuzzy/nl", "suzu_fuzzy/rl", "suzu_fuzzy/fh" };
+        var metas = paths.Select(p => new SettingFieldMeta("模糊音", p, "bool", 0, 1, 1, p, "", true)).ToList();
+        metas.Add(new SettingFieldMeta("输入编辑", "x.flag", "bool", 0, 1, 1, "x", "", true));
+        _service.Settings = (metas, metas.ToDictionary(m => m.Path, _ => Json("false")));
+        var vm = Create(safeOnly: true);
+        await vm.ActivateAsync(CancellationToken.None);
+
+        Assert.Equal(5, vm.Fields.Count);   // 保存、恢复默认仍按全部字段
+        Assert.Equal(new[] { "llm_rerank/unified/fp", "x.flag" }, vm.DisplayFields.Select(f => f.Path));
+        var host = Assert.IsType<BoolFieldViewModel>(vm.DisplayFields[0]);
+        Assert.Equal(paths.Skip(1), host.InlineOptions.Select(o => o.Path));
+        Assert.False(((BoolFieldViewModel)vm.DisplayFields[1]).HasInlineOptions);
+    }
+
+    [Fact]
+    public async Task Fuzzy_pairs_without_preference_card_stay_separate_cards()
+    {
+        var metas = new List<SettingFieldMeta>
+        {
+            new("模糊音", "suzu_fuzzy/nl", "bool", 0, 1, 1, "n", "", true),
+            new("模糊音", "suzu_fuzzy/rl", "bool", 0, 1, 1, "r", "", true),
+        };
+        _service.Settings = (metas, metas.ToDictionary(m => m.Path, _ => Json("false")));
+        var vm = Create(safeOnly: true);
+        await vm.ActivateAsync(CancellationToken.None);
+
+        Assert.Equal(new[] { "suzu_fuzzy/nl", "suzu_fuzzy/rl" }, vm.DisplayFields.Select(f => f.Path));
+        Assert.All(vm.DisplayFields, f => Assert.False(((BoolFieldViewModel)f).HasInlineOptions));
+    }
+
     private void SeedFields()
     {
         var fields = new List<SettingFieldMeta>
