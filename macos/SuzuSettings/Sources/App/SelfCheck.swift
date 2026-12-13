@@ -58,6 +58,7 @@ func runSelfCheck(dirPath: String) -> Int32 {
         try checkModelLibrary(in: dirURL)
         try checkRangeDownloader(in: dirURL)
         try checkDictPackUpdate(in: dirURL)
+        try checkSettingsBackup(in: dirURL)
         try MainActor.assumeIsolated {
             try checkInputFeatures(in: dirURL)
             try checkSettingsMenu()
@@ -462,6 +463,62 @@ func checkDictPackUpdate(in parent: URL) throws {
           fm.fileExists(atPath: user.appendingPathComponent("cn_dicts_frost/base.dict.yaml").path) else {
         throw CheckFailure(message: "installed files are wrong")
     }
+}
+
+/// 设置备份：导出后在另一个目录导入，只用临时目录，不发通知。
+func checkSettingsBackup(in parent: URL) throws {
+    struct CheckFailure: LocalizedError {
+        let message: String
+        var errorDescription: String? { "settings backup: \(message)" }
+    }
+    func check(_ condition: Bool, _ message: String) throws {
+        if !condition { throw CheckFailure(message: message) }
+    }
+    let fm = FileManager.default
+    let home = parent.appendingPathComponent("backup-home", isDirectory: true)
+    let office = parent.appendingPathComponent("backup-office", isDirectory: true)
+    try fm.createDirectory(at: home, withIntermediateDirectories: true)
+    try fm.createDirectory(at: office, withIntermediateDirectories: true)
+
+    try SettingsBridge.writeChanges(userDataDir: home, changes: [
+        "recent_boost_filter/idx": .number(4), "llm_rerank/unified/fp": .bool(true), "suzu_fuzzy/nl": .bool(true),
+    ])
+    _ = try SettingsBridge.saveEmojiEntries(userDataDir: home, entries: [.init(key: "xiao", candidates: "😄 😆")])
+    var look = AppearanceSettings.suzuDefault
+    look.fontSize = 21
+    try look.save(to: home)
+    let data = try SettingsBackup.export(userDataDir: home)
+
+    // 换一台：已有的映射被覆盖，外观、设置跟过去，模糊音规则变化要求重新部署
+    _ = try SettingsBridge.saveEmojiEntries(userDataDir: office, entries: [.init(key: "old", candidates: "旧")])
+    let summary = try SettingsBackup.apply(SettingsBackup.read(data), userDataDir: office)
+    let values = try SettingsBridge.readValues(userDataDir: office)
+    try check(values["recent_boost_filter/idx"] == .number(4), "backup setting not restored")
+    try check(summary.fuzzyRulesChanged && summary.appearance && summary.mapping == 1, "backup summary \(summary)")
+    let mapping = SettingsBridge.loadEmojiEntries(userDataDir: office)
+    try check(mapping.map(\.key) == ["xiao"] && mapping.first?.candidates == "😄 😆", "backup mapping \(mapping)")
+    try check(AppearanceSettings.load(from: office).fontSize == 21, "backup appearance not restored")
+
+    // 超出范围、未知的项和另一平台的外观跳过，不让整份作废
+    var root = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+    var settings = root["settings"] as! [String: Any]
+    settings["recent_boost_filter/idx"] = 99
+    settings["llm_rerank/max_candidates"] = 7
+    settings["no/such_key"] = true
+    root["settings"] = settings
+    root["platform"] = "windows"
+    root["appearance"] = ["font_size": 30]
+    let mixed = try SettingsBackup.apply(
+        SettingsBackup.read(JSONSerialization.data(withJSONObject: root)), userDataDir: office)
+    let after = try SettingsBridge.readValues(userDataDir: office)
+    try check(after["llm_rerank/max_candidates"] == .number(7) && after["recent_boost_filter/idx"] == .number(4),
+              "partial backup values \(after)")
+    try check(mixed.skippedSettings == 2 && mixed.appearanceFromOtherPlatform && !mixed.appearance, "partial summary \(mixed)")
+    try check(AppearanceSettings.load(from: office).fontSize == 21, "foreign appearance imported")
+
+    var rejected = false
+    do { _ = try SettingsBackup.read(Data("{\"format\":\"other\"}".utf8)) } catch { rejected = true }
+    try check(rejected, "foreign file accepted as backup")
 }
 
 /// 词库页的存储层：导入文本词表、改读音、启停、删除。只用临时目录，不发部署通知。

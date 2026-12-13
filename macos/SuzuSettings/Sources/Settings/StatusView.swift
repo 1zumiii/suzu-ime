@@ -73,6 +73,23 @@ struct StatusView: View {
                     }
                 }
 
+                Section {
+                    HStack(spacing: 10) {
+                        Button("导出设置…") { store.exportSettings() }
+                        Button("导入设置…") { store.importSettings() }
+                    }
+                    if let note = store.backupNote {
+                        Text(note).font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let err = store.backupError {
+                        Text(err).font(.caption).foregroundStyle(.red)
+                    }
+                } header: {
+                    Text("设置备份")
+                } footer: {
+                    Text("包含输入设置、快捷键、候选映射和外观，不含词库、个人习惯和模型。可用于重装或换电脑。")
+                }
+
                 Section("快捷操作") {
                     HStack(spacing: 10) {
                         Button("打开数据目录") { NSWorkspace.shared.open(store.statusInfo.userDataDir) }

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum UpdatePhase: Equatable {
     case idle
@@ -298,6 +299,65 @@ final class SettingsStore: ObservableObject {
             refreshStatus()
         } catch {
             emojiErrorText = error.localizedDescription
+        }
+    }
+
+    // MARK: - 设置备份
+
+    @Published var backupNote: String?
+    @Published var backupError: String?
+
+    func exportSettings() {
+        backupNote = nil
+        backupError = nil
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = SettingsBackup.suggestedFileName
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try SettingsBackup.export(userDataDir: userDataDir).write(to: url, options: .atomic)
+            backupNote = String(localized: "已导出设置")
+        } catch {
+            backupError = String(localized: "无法导出设置：\(error.localizedDescription)")
+        }
+    }
+
+    func importSettings() {
+        backupNote = nil
+        backupError = nil
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let contents: SettingsBackup.Contents
+        do {
+            contents = try SettingsBackup.read(Data(contentsOf: url))
+        } catch {
+            backupError = (error as? SettingsBackup.BackupError)?.errorDescription
+                ?? String(localized: "无法读取这份 Suzu 设置备份")
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = String(localized: "导入设置")
+        alert.informativeText = String(localized: "将覆盖本机的设置、候选映射和外观。")
+        alert.addButton(withTitle: String(localized: "导入"))
+        alert.addButton(withTitle: String(localized: "取消"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            let summary = try SettingsBackup.apply(contents, userDataDir: userDataDir)
+            reload()
+            reloadEmoji()
+            appearance = AppearanceSettings.load(from: userDataDir)
+            AppearanceSettings.notifyChanged()
+            if summary.fuzzyRulesChanged { SettingsBridge.notifyDeploy(fuzzyPairsChanged: true) }
+            else { SettingsBridge.notifySettingsChanged() }
+            refreshStatus()
+            var note = String(localized: "已导入设置")
+            if summary.skippedSettings > 0 { note += String(localized: "，\(summary.skippedSettings) 项本版本不支持，已跳过") }
+            if summary.appearanceFromOtherPlatform { note += String(localized: "。外观来自 Windows，未导入") }
+            backupNote = note
+        } catch {
+            backupError = String(localized: "无法导入设置：\(error.localizedDescription)")
         }
     }
 

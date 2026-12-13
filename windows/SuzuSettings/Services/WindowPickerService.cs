@@ -1,3 +1,4 @@
+using System.IO;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
 
@@ -35,6 +36,25 @@ public sealed class WindowPickerService : IPickerService
         picker.FileTypeFilter.Add(".yaml");
         picker.FileTypeFilter.Add(".scel");
         picker.FileTypeFilter.Add(".txt");
+        var picked = await picker.PickSingleFileAsync();
+        return picked?.Path;
+    }
+
+    public async Task<string?> PickBackupSaveFileAsync(string suggestedName)
+    {
+        var picker = new FileSavePicker();
+        InitializeWithWindow.Initialize(picker, WindowHandle);
+        picker.SuggestedFileName = Path.GetFileNameWithoutExtension(suggestedName);
+        picker.FileTypeChoices.Add("Suzu 设置备份", new List<string> { ".json" });
+        var picked = await picker.PickSaveFileAsync();
+        return picked?.Path;
+    }
+
+    public async Task<string?> PickBackupOpenFileAsync()
+    {
+        var picker = new FileOpenPicker();
+        InitializeWithWindow.Initialize(picker, WindowHandle);
+        picker.FileTypeFilter.Add(".json");
         var picked = await picker.PickSingleFileAsync();
         return picked?.Path;
     }

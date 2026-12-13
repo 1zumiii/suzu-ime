@@ -16,6 +16,8 @@ internal sealed class FakeSettingsService : ISettingsService
     public int AppearanceSaveCount { get; private set; }
     public (List<SettingFieldMeta>, Dictionary<string, JsonElement>) Settings { get; set; } = (new(), new());
     public SaveResult SettingsSaveResult { get; set; } = new(true, null, new());
+    /// <summary>设了就按每次保存的内容决定结果（模拟核心逐项校验）。</summary>
+    public Func<Dictionary<string, object?>, SaveResult>? SaveResponder { get; set; }
     public Dictionary<string, object?>? SavedChanges { get; set; }
     public MigrationPreviewInfo? Preview { get; set; }
     public MigrationExecuteResult ExecuteResult { get; set; } = new(true, 0, 0, null);
@@ -65,7 +67,7 @@ internal sealed class FakeSettingsService : ISettingsService
             if (SaveBlocker != null) await SaveBlocker();
             SavedChanges = changes;
             SaveHistory.Add(changes);
-            return SettingsSaveResult;
+            return SaveResponder?.Invoke(changes) ?? SettingsSaveResult;
         }
         finally
         {

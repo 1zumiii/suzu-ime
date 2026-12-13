@@ -68,6 +68,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/App/SelfCheck.swift
   SuzuSettings/Sources/Bridge/SettingsBridge.swift
   SuzuSettings/Sources/Settings/SettingsStore.swift
+  SuzuSettings/Sources/Settings/SettingsBackup.swift
   SuzuSettings/Sources/Settings/SettingsRootView.swift
   SuzuSettings/Sources/Settings/Components.swift
   SuzuSettings/Sources/Settings/AppearanceView.swift

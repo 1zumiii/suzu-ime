@@ -104,7 +104,7 @@ public partial class App : Application
     // input-core 设置表（settings.cpp）里快捷键字段的分组名
     private const string ShortcutsGroup = "快捷键";
 
-    private static ShellViewModel CreateShell(IPickerService pickers)
+    private static ShellViewModel CreateShell(WindowPickerService pickers)
     {
         ISettingsService service = new SettingsService(Program.CustomControlPipe);
         var updater = new GitHubUpdater();
@@ -172,6 +172,8 @@ public partial class App : Application
                 new StatusViewModel(service, shell, shell, shell, launcher, updater)
                 {
                     UpdateStateChanged = shell.RefreshUpdateBadge,
+                    PickBackupSaveFile = pickers.PickBackupSaveFileAsync,
+                    PickBackupOpenFile = pickers.PickBackupOpenFileAsync,
                 }),
         });
         return shell;

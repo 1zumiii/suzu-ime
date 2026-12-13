@@ -93,6 +93,26 @@
             </StackPanel>
         </Border>
 
+        <TextBlock Text="设置备份" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" />
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <Grid ColumnSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="导出或导入设置" Style="{StaticResource CardTitleStyle}" />
+                    <TextBlock
+                        Text="包含输入设置、快捷键、候选映射和外观，不含词库、个人习惯和模型。可用于重装或换电脑。"
+                        Style="{StaticResource CardDescriptionStyle}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button Content="导出设置…" Command="{x:Bind ViewModel.ExportSettingsCommand}" />
+                    <Button Content="导入设置…" Command="{x:Bind ViewModel.ImportSettingsCommand}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
         <TextBlock Text="维护工具" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" />
         <Border Style="{StaticResource SettingsCardStyle}">
             <StackPanel Orientation="Horizontal" Spacing="8">
