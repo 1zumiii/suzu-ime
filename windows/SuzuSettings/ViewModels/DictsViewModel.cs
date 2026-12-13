@@ -269,6 +269,24 @@ public sealed partial class DictsViewModel : PageViewModelBase
     private DictPackStatus? _packStatus;
 
 
+    /// <summary>有无可用更新变化时通知外壳，更新导航上的标记。</summary>
+    public Action<bool>? PackUpdateChanged { get; init; }
+
+    partial void OnPackUpdateChanged(DictRemotePack? value) => PackUpdateChanged?.Invoke(value != null);
+
+    /// <summary>打开设置时静默查一次；服务没连上或网络不通都不提示。</summary>
+    public async Task CheckPackUpdateOnStartupAsync()
+    {
+        try
+        {
+            if (PackStatus == null) await RefreshPackStatusAsync();
+            await CheckPackUpdateAsync(quiet: true);
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException or InvalidOperationException or OperationCanceledException)
+        {
+        }
+    }
+
     public bool PackBusy => PackPhase is PackPhaseKind.Checking or PackPhaseKind.Downloading or PackPhaseKind.Installing;
     public bool ShowPackUpdate => !PackBusy && PackUpdate != null;
     public bool ShowPackCheck => !PackBusy && PackUpdate == null && PackStatus != null;

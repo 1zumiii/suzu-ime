@@ -158,6 +158,9 @@ struct SettingsRootView: View {
         .frame(minWidth: 720, minHeight: 520)
         .onAppear {
             pleroma.refresh()
+            // 不等打开词库页，启动时就查一次词库更新，有新版本在侧栏标出来
+            dicts.refreshPackStatus()
+            dicts.checkPackUpdate(quiet: true)
             guard !didCheckGuide else { return }
             didCheckGuide = true
             // 安装包在没能自动添加输入法时用 --setup 打开设置，这时引导一定要出现。
@@ -186,17 +189,25 @@ struct SettingsRootView: View {
     private func sidebarRow(_ section: SettingsSection) -> some View {
         HStack {
             Label(section.title, systemImage: section.symbol)
-            if section == .status, store.availableUpdate != nil {
+            if let hint = updateHint(section) {
                 Spacer()
                 // 黄色在选中行的蓝底上也看得清
                 Circle()
                     .fill(Color.yellow)
                     .frame(width: 8, height: 8)
-                    .help("有新版本")
+                    .help(hint)
             }
         }
         .padding(.vertical, 3)
         .tag(section)
+    }
+
+    private func updateHint(_ section: SettingsSection) -> String? {
+        switch section {
+        case .status where store.availableUpdate != nil: return String(localized: "有新版本")
+        case .dicts where dicts.packUpdate != nil: return String(localized: "词库有更新")
+        default: return nil
+        }
     }
 
     private func pageHeader(_ section: SettingsSection) -> some View {

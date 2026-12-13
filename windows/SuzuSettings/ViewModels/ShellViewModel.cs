@@ -73,6 +73,10 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
 
     public bool HasUpdateBadge => UpdateBadgeVersion.Length > 0;
 
+    /// <summary>白霜词库有新版本时导航里“词库”上的标记。</summary>
+    [ObservableProperty]
+    private bool _hasDictUpdateBadge;
+
     /// <summary>按状态文件刷新新版本标记（后台检查、状态页的检查和跳过都会改这个文件）。</summary>
     public void RefreshUpdateBadge()
     {
@@ -167,11 +171,14 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
     }
 
     /// <summary>首次显示窗口时调用：先同步服务状态。</summary>
-    public Task InitializeAsync()
+    public async Task InitializeAsync()
     {
         RefreshUpdateBadge();
         _ = CheckUpdateIfDueAsync();
-        return RefreshStatusAsync();
+        await RefreshStatusAsync();
+        // 不等用户打开词库页，启动时就查一次词库更新，有新版本在导航上标出来
+        if (_sections.TryGetValue("dicts", out NavSection? dicts) && dicts.Page is DictsViewModel vm)
+            _ = vm.CheckPackUpdateOnStartupAsync();
     }
 
     /// <summary>切换到指定分区：取消上一个页面尚未完成的加载，再激活新页面。</summary>

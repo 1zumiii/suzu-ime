@@ -68,6 +68,14 @@
                 </NavigationViewItem>
 
                 <NavigationViewItem x:Name="NavDicts" Content="词库" Tag="dicts">
+                    <!-- 白霜词库有新版本时的标记，更新按钮在词库页 -->
+                    <NavigationViewItem.InfoBadge>
+                        <InfoBadge
+                            Style="{ThemeResource AttentionDotInfoBadgeStyle}"
+                            Background="{ThemeResource SystemFillColorCautionBrush}"
+                            Visibility="{x:Bind ViewModel.HasDictUpdateBadge, Mode=OneWay}"
+                            ToolTipService.ToolTip="词库有更新" />
+                    </NavigationViewItem.InfoBadge>
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE82D;" />
                     </NavigationViewItem.Icon>

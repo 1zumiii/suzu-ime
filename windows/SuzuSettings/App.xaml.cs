@@ -147,6 +147,7 @@ public partial class App : Application
                 new DictsViewModel(new DictService(Program.CustomControlPipe), shell, shell)
                 {
                     PickFile = pickers.PickDictFileAsync,
+                    PackUpdateChanged = has => shell.HasDictUpdateBadge = has,
                 }),
             new NavSection(
                 "ai",

@@ -300,6 +300,21 @@ public class DictsViewModelTests
     }
 
     [Fact]
+    public async Task Startup_check_flags_nav_badge_until_installed()
+    {
+        _service.RemotePack = new DictRemotePack { Id = "frost", Commit = new string('b', 40), Url = "https://github.com/1zumiii/x.zip", Sha256 = new string('0', 64), Size = 2_000_000 };
+        bool? badge = null;
+        DictsViewModel vm = new(_service, new RecordingFeedback(), new CountingBusy()) { PackUpdateChanged = has => badge = has };
+
+        // 没打开词库页也要查到
+        await vm.CheckPackUpdateOnStartupAsync();
+        Assert.True(badge);
+
+        await vm.UpdatePackAsync();
+        Assert.False(badge);
+    }
+
+    [Fact]
     public async Task Older_catalog_commit_is_not_offered_as_update()
     {
         // 本机装的比名录新（同步刚完成、开发构建）：不能把旧版本当更新
