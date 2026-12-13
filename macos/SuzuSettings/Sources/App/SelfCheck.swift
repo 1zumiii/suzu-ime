@@ -477,6 +477,9 @@ func checkSettingsBackup(in parent: URL) throws {
     let fm = FileManager.default
     let home = parent.appendingPathComponent("backup-home", isDirectory: true)
     let office = parent.appendingPathComponent("backup-office", isDirectory: true)
+    try? fm.removeItem(at: home)
+    try? fm.removeItem(at: office)
+    defer { try? fm.removeItem(at: home); try? fm.removeItem(at: office) }
     try fm.createDirectory(at: home, withIntermediateDirectories: true)
     try fm.createDirectory(at: office, withIntermediateDirectories: true)
 
