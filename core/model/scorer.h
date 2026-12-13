@@ -31,6 +31,8 @@ struct ModelOptions {
     int poll = 0;                // 常驻线程池做完一批后自旋等待的程度（0~100）。0 = 立即睡眠：省电，实测延迟不变
     int small_batch_threads = 4;      // 小批量使用的线程数（<= 0 或 >= n_threads 时不切换，始终用 n_threads）
     int small_batch_max_tokens = 4;   // 单次解码 token 数不超过此阈值时切到 small_batch_threads
+    int prefix_pool = 0;              // 词图前文池条数（<= 0 用默认 kPrefixPool；纠错上下文可收紧）
+    int compact_prefix_max = 0;       // > 0 时按该前文上限推导 unified KV 与 batch 大小（用于纠错独立上下文）
 };
 
 // 一次操作的计时与计数（只含数字）

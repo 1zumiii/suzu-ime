@@ -35,7 +35,18 @@ class SuzuModel : public Scorer {
 public:
     // 加载模型与词表。失败返回空指针，err 里写原因（只含路径与数字）。
     static std::unique_ptr<SuzuModel> load(const ModelOptions & opt, std::string * err);
+    // 共享只读模型权重与词表，按 opt 新建独立的 llama_context（供纠错等串行路径复用权重与线程池）
+    std::unique_ptr<SuzuModel> clone_context(const ModelOptions & opt, bool share_threadpool, std::string * err) const;
     ~SuzuModel() override;
+
+    struct ContextLayout {
+        int slots = 0;
+        int pool = 0;
+        int seq_max = 0;
+        int n_ctx = 0;
+        int n_batch = 0;
+    };
+    static ContextLayout plan_context(const ModelOptions & opt, int n_ctx_train);
     SuzuModel(const SuzuModel &) = delete;
     SuzuModel & operator=(const SuzuModel &) = delete;
 
@@ -119,12 +130,14 @@ private:
     int acquire_seq();
     void release_seq(int seq);
     int decode_batch(const llama_batch & batch);
+    bool init_context(const SuzuModel * thread_parent, std::string * err);
 
     ModelOptions opt_;
     Vocab vocab_;
+    std::shared_ptr<llama_model> weights_;
     llama_model * model_ = nullptr;
     llama_context * ctx_ = nullptr;
-    ggml_threadpool * pool_ = nullptr;
+    std::shared_ptr<ggml_threadpool> pool_;
     // ggml 线程池的工作线程（仅 Apple，类型为 pthread_t）。每次解码时临时把它们提到调用线程的 QoS
     std::vector<void *> pool_threads_;
     int active_threads_ = 0;

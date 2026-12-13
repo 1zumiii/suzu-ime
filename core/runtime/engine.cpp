@@ -1576,9 +1576,13 @@ void Engine::do_load(const EngineConfig & cfg) {
     mo.candidate_max_chars = kCandidateMaxChars;
     mo.repack = cfg.repack;
     mo.poll = cfg.poll;
-    // 纠错用的第二套上下文按需创建：记下选项。不做权重重排（重排后权重是私有内存，两份就占两倍）
+    // 纠错用的第二套上下文按需创建：只走 score_groups，不预留候选生成序列与双槽，按实际前文长度收紧 KV/batch，
+    // 创建时直接复用主模型的只读权重（含 repack）与常驻线程池，降低内存与冷启动开销
     typo_mo_ = mo;
-    typo_mo_.repack = false;
+    typo_mo_.gen_beam = 0;
+    typo_mo_.context_slots = 1;
+    typo_mo_.prefix_pool = 8;
+    typo_mo_.compact_prefix_max = 31;
     typo_mo_.identify_model = false;   // 状态页只用主模型的身份，避免再次读取整份权重计算哈希
     typo_plan_ = plan;
     typo_sched_ = cfg.fusion_schedule;
@@ -2234,7 +2238,21 @@ bool Engine::ensure_typo_model() {
         ModelOptions o = typo_mo_;
         o.model_path = path;
         o.vocab_path = vocab;
-        std::unique_ptr<SuzuModel> m = SuzuModel::load(o, &err);
+        const SuzuModel * main_m = nullptr;
+        for (const auto & e : pool_) {
+            if (e.key.rfind(path + '\t' + vocab + '|', 0) == 0 && e.model) {
+                main_m = e.model.get();
+                break;
+            }
+        }
+        std::unique_ptr<SuzuModel> m;
+        if (main_m) {
+            o.compact_prefix_max = std::max(2, std::min(31, main_m->n_ctx_train() - 12));
+            m = main_m->clone_context(o, /*share_threadpool=*/true, &err);
+        } else {
+            o.repack = false;
+            m = SuzuModel::load(o, &err);
+        }
         return m ? std::shared_ptr<SuzuModel>(std::move(m)) : nullptr;
     };
     std::shared_ptr<SuzuModel> ma = load(typo_plan_.model, typo_plan_.vocab);

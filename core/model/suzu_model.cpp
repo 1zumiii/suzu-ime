@@ -148,6 +148,34 @@ std::string hash_prefix(ModelFile file) {
 
 }  // namespace
 
+SuzuModel::ContextLayout SuzuModel::plan_context(const ModelOptions & opt, int n_ctx_train) {
+    ContextLayout l;
+    l.slots = std::max(1, opt.context_slots);
+    l.pool = opt.kv_unified ? (opt.prefix_pool > 0 ? opt.prefix_pool : kPrefixPool) : 0;
+    const int cands = std::max(2, opt.max_candidates) + 2 * opt.gen_beam + kLatticeSeqs;
+    l.seq_max = l.slots + l.pool + cands;
+    if (l.seq_max > 256) {   // llama.cpp 的序列上限（LLAMA_MAX_SEQ）
+        l.pool = 0;
+        l.seq_max = l.slots + cands;
+    }
+    const bool compact = opt.kv_unified && l.pool > 0 && opt.compact_prefix_max > 0;
+    // 主模型按上文槽 n_ctx_train 预留；纠错等紧凑上下文按实际前文上限 + 候选展开上限再加约 20% 碎片余量，向上对齐到 256
+    const int cells = compact
+        ? (((l.slots + l.pool) * opt.compact_prefix_max + cands) * 12 + 9) / 10
+        : (l.slots * n_ctx_train + (cands - kLatticeSeqs) * opt.candidate_max_chars);
+    l.n_ctx = opt.kv_unified
+        ? ((cells + 255) / 256 * 256)
+        : (l.seq_max * (n_ctx_train + opt.candidate_max_chars));
+    // llama.cpp 要求输出缓冲（n_batch）不小于序列数；紧凑上下文同时按单轮最大批大小收紧，降低 compute 缓冲占用
+    int batch_need = std::max(n_ctx_train, l.seq_max);
+    if (compact) {
+        const int max_chunk = std::max(l.seq_max, (int)kPrefixPerChunk * opt.compact_prefix_max + cands);
+        batch_need = std::min(batch_need, ((max_chunk + 63) / 64) * 64);
+    }
+    l.n_batch = batch_need;
+    return l;
+}
+
 std::unique_ptr<SuzuModel> SuzuModel::load(const ModelOptions & opt, std::string * err) {
     std::unique_ptr<SuzuModel> self(new SuzuModel());
     self->opt_ = opt;
@@ -159,16 +187,19 @@ std::unique_ptr<SuzuModel> SuzuModel::load(const ModelOptions & opt, std::string
     mp.n_gpu_layers = 0;              // Suzu 很小，CPU 比 GPU 快（见设计说明）
     mp.use_extra_bufts = opt.repack;
     ModelFile file(nullptr, &std::fclose);
+    llama_model * raw_model = nullptr;
     if (opt.identify_model) {
         file.reset(std::fopen(opt.model_path.c_str(), "rb"));
-        if (file) self->model_ = llama_model_load_from_file_ptr(file.get(), mp);
+        if (file) raw_model = llama_model_load_from_file_ptr(file.get(), mp);
     } else {
-        self->model_ = llama_model_load_from_file(opt.model_path.c_str(), mp);
+        raw_model = llama_model_load_from_file(opt.model_path.c_str(), mp);
     }
-    if (!self->model_) {
+    if (!raw_model) {
         if (err) *err = "model unreadable: " + opt.model_path;
         return nullptr;
     }
+    self->weights_.reset(raw_model, llama_model_free);
+    self->model_ = self->weights_.get();
     std::string arch = meta(self->model_, "general.architecture");
     self->n_vocab_ = llama_vocab_n_tokens(llama_model_get_vocab(self->model_));
     self->n_ctx_train_ = llama_model_n_ctx_train(self->model_);
@@ -181,58 +212,7 @@ std::unique_ptr<SuzuModel> SuzuModel::load(const ModelOptions & opt, std::string
         if (err) *err = "vocab has " + std::to_string(self->vocab_.size()) + " entries but model has " + std::to_string(self->n_vocab_);
         return nullptr;
     }
-
-    int slots = std::max(1, opt.context_slots);
-    int pool = opt.kv_unified ? kPrefixPool : 0;
-    int cands = self->seq_pool();
-    int seq_max = slots + pool + cands;
-    if (seq_max > 256) { pool = 0; seq_max = slots + cands; }   // llama.cpp 的序列上限（LLAMA_MAX_SEQ）
-    // 每条上文至多 n_ctx_train 格；候选路径每条至多 candidate_max_chars 格
-    // 前文池与词图序列不另加格数：上文槽按 n_ctx_train 预留，实际上文不超过 31 个字。词图高峰约占
-    // 两条上文 62 格、前文池 16 × 31 格、展开中的词约 112 × 7 格，远小于这里的格数
-    int cells = slots * self->n_ctx_train_ + (cands - kLatticeSeqs) * opt.candidate_max_chars;
-    llama_context_params cp = llama_context_default_params();
-    cp.n_seq_max = (uint32_t)seq_max;
-    cp.kv_unified = opt.kv_unified;
-    // 非共享存储时每条序列独占 n_ctx / n_seq_max 格，必须容得下一整条上文加候选
-    cp.n_ctx = opt.kv_unified ? (uint32_t)((cells + 255) / 256 * 256)
-                              : (uint32_t)(seq_max * (self->n_ctx_train_ + opt.candidate_max_chars));
-    // llama.cpp 要求输出缓冲（n_batch）不小于序列数：候选生成的序列池较大时 seq_max 可能超过 n_ctx_train
-    cp.n_batch = (uint32_t)std::max(self->n_ctx_train_, seq_max);
-    cp.n_ubatch = cp.n_batch;
-    cp.n_threads = opt.n_threads;
-    cp.n_threads_batch = opt.n_threads;
-    cp.no_perf = true;
-    self->ctx_ = llama_init_from_model(self->model_, cp);
-    if (!self->ctx_) {
-        if (err) *err = "cannot create context";
-        return nullptr;
-    }
-
-    if (opt.persistent_threads) {
-        // llama.cpp 不给线程池时，每次解码都临时创建并回收 n_threads 个线程；常驻的线程池省掉这笔开销与调度抖动
-        ggml_threadpool_params tp = ggml_threadpool_params_default(opt.n_threads);
-        tp.poll = (uint32_t)std::max(0, std::min(100, opt.poll));
-#if defined(__APPLE__)
-        const auto before = current_threads();
-#endif
-        self->pool_ = ggml_threadpool_new(&tp);
-#if defined(__APPLE__)
-        if (self->pool_) {
-            for (pthread_t t : current_threads()) {
-                if (std::find(before.begin(), before.end(), t) == before.end()) self->pool_threads_.push_back((void *)t);
-            }
-        }
-#endif
-        if (self->pool_) llama_attach_threadpool(self->ctx_, self->pool_, self->pool_);
-    }
-    self->active_threads_ = opt.n_threads;
-
-    self->slots_.resize((size_t)slots);
-    for (int i = 0; i < slots; i++) self->slots_[i].seq = i;
-    self->pool_seqs_.resize((size_t)pool);
-    for (int i = 0; i < pool; i++) self->pool_seqs_[i].seq = slots + i;
-    for (int s = seq_max - 1; s >= slots + pool; s--) self->free_seqs_.push_back(s);
+    if (!self->init_context(nullptr, err)) return nullptr;
     if (file) {
         self->identity_.name = meta(self->model_, "general.name");
         self->identity_.layers = llama_model_n_layer(self->model_);
@@ -245,6 +225,75 @@ std::unique_ptr<SuzuModel> SuzuModel::load(const ModelOptions & opt, std::string
         }
     }
     return self;
+}
+
+std::unique_ptr<SuzuModel> SuzuModel::clone_context(const ModelOptions & opt, bool share_threadpool,
+                                                    std::string * err) const {
+    if (!weights_) {
+        if (err) *err = "no model";
+        return nullptr;
+    }
+    std::unique_ptr<SuzuModel> child(new SuzuModel());
+    child->opt_ = opt;
+    child->vocab_ = vocab_;
+    child->weights_ = weights_;
+    child->model_ = weights_.get();
+    child->identity_ = identity_;
+    child->n_vocab_ = n_vocab_;
+    child->n_ctx_train_ = n_ctx_train_;
+    if (!child->init_context(share_threadpool ? this : nullptr, err)) return nullptr;
+    return child;
+}
+
+bool SuzuModel::init_context(const SuzuModel * thread_parent, std::string * err) {
+    const ContextLayout layout = plan_context(opt_, n_ctx_train_);
+    llama_context_params cp = llama_context_default_params();
+    cp.n_seq_max = (uint32_t)layout.seq_max;
+    cp.kv_unified = opt_.kv_unified;
+    cp.n_ctx = (uint32_t)layout.n_ctx;
+    cp.n_batch = (uint32_t)layout.n_batch;
+    cp.n_ubatch = cp.n_batch;
+    cp.n_threads = opt_.n_threads;
+    cp.n_threads_batch = opt_.n_threads;
+    cp.no_perf = true;
+    ctx_ = llama_init_from_model(model_, cp);
+    if (!ctx_) {
+        if (err) *err = "cannot create context";
+        return false;
+    }
+
+    if (opt_.persistent_threads) {
+        if (thread_parent && thread_parent->pool_) {
+            pool_ = thread_parent->pool_;
+            pool_threads_ = thread_parent->pool_threads_;
+        } else {
+            // llama.cpp 不给线程池时，每次解码都临时创建并回收 n_threads 个线程；常驻的线程池省掉这笔开销与调度抖动
+            ggml_threadpool_params tp = ggml_threadpool_params_default(opt_.n_threads);
+            tp.poll = (uint32_t)std::max(0, std::min(100, opt_.poll));
+#if defined(__APPLE__)
+            const auto before = current_threads();
+#endif
+            ggml_threadpool * raw_tp = ggml_threadpool_new(&tp);
+            if (raw_tp) pool_.reset(raw_tp, ggml_threadpool_free);
+#if defined(__APPLE__)
+            if (pool_) {
+                for (pthread_t t : current_threads()) {
+                    if (std::find(before.begin(), before.end(), t) == before.end()) pool_threads_.push_back((void *)t);
+                }
+            }
+#endif
+        }
+        if (pool_) llama_attach_threadpool(ctx_, pool_.get(), pool_.get());
+    }
+    active_threads_ = opt_.n_threads;
+
+    slots_.resize((size_t)layout.slots);
+    for (int i = 0; i < layout.slots; i++) slots_[i].seq = i;
+    pool_seqs_.resize((size_t)layout.pool);
+    for (int i = 0; i < layout.pool; i++) pool_seqs_[i].seq = layout.slots + i;
+    free_seqs_.clear();
+    for (int s = layout.seq_max - 1; s >= layout.slots + layout.pool; s--) free_seqs_.push_back(s);
+    return true;
 }
 
 void SuzuModel::set_abort(const std::atomic<bool> * flag, std::atomic<uint64_t> * beats) {
@@ -267,8 +316,8 @@ SuzuModel::~SuzuModel() {
         if (pool_) llama_detach_threadpool(ctx_);
         llama_free(ctx_);
     }
-    if (pool_) ggml_threadpool_free(pool_);
-    if (model_) llama_model_free(model_);
+    pool_.reset();
+    weights_.reset();
 }
 
 int SuzuModel::acquire_seq() {
@@ -495,9 +544,41 @@ bool SuzuModel::score_groups(const std::vector<ScoreGroup> & groups, std::vector
             need += n;
             g1++;
         }
-        if (need > free_seqs_.size() || !score_groups_chunk(groups, g0, g1, out, st)) {
+        if (need > free_seqs_.size()) {
+            // 单组超限（如超长词）：拆分成小块再算，不直接整次失败
+            const auto & grp = groups[g0];
+            const size_t total = grp.words->size();
+            const int max_chars = std::min(opt_.candidate_max_chars, n_ctx_train_ - (int)grp.prefix->size());
+            size_t off = 0;
+            while (off < total) {
+                size_t cnt = 1;
+                while (off + cnt < total) {
+                    std::vector<TokenSeq> sub(grp.words->begin() + (long)off, grp.words->begin() + (long)(off + cnt + 1));
+                    if ((size_t)PrefixTree(sub, max_chars, true).decode_count() > free_seqs_.size()) break;
+                    cnt++;
+                }
+                std::vector<TokenSeq> sub(grp.words->begin() + (long)off, grp.words->begin() + (long)(off + cnt));
+                if ((size_t)PrefixTree(sub, max_chars, true).decode_count() > free_seqs_.size()) { reset(); return false; }
+                std::vector<ScoreGroup> one{{grp.prefix, &sub}};
+                std::vector<std::vector<double>> sub_out(1, std::vector<double>(cnt, -1e10));
+                if (!score_groups_chunk(one, 0, 1, &sub_out, st)) {
+                    const bool aborted = abort_flag_ && abort_flag_->load(std::memory_order_relaxed);
+                    reset();
+                    if (aborted || !score_groups_chunk(one, 0, 1, &sub_out, st)) { reset(); return false; }
+                }
+                for (size_t k = 0; k < cnt; k++) (*out)[g0][off + k] = sub_out[0][k];
+                off += cnt;
+            }
+            g0 = g1;
+            continue;
+        }
+        if (!score_groups_chunk(groups, g0, g1, out, st)) {
+            const bool aborted = abort_flag_ && abort_flag_->load(std::memory_order_relaxed);
             reset();
-            return false;
+            if (aborted || !score_groups_chunk(groups, g0, g1, out, st)) {
+                reset();
+                return false;
+            }
         }
         g0 = g1;
     }

@@ -155,6 +155,100 @@ int main(int argc, char ** argv) {
         check(score_tokens(*m, z, &sc) == 0 && same(sc, reference(*m, z)), "slide: scores match a fresh model");
     }
 
+    // 6. plan_context：主模型保持原容量，纠错紧凑上下文按参数推导到 512 格 / batch 256，超限时自动扩容
+    {
+        ModelOptions main_opt;
+        main_opt.max_candidates = 16;
+        main_opt.gen_beam = 10;
+        main_opt.context_slots = 2;
+        main_opt.candidate_max_chars = 32;
+        const auto main_l = SuzuModel::plan_context(main_opt, 1024);
+        check(main_l.n_ctx == 3328 && main_l.n_batch == 1024 && main_l.pool == 16,
+              "plan_context: main model keeps 3328 ctx / 1024 batch");
+
+        ModelOptions g2_opt = main_opt;
+        g2_opt.gen_beam = 0;
+        g2_opt.context_slots = 1;
+        g2_opt.prefix_pool = 8;
+        g2_opt.compact_prefix_max = 31;
+        const auto g2_l = SuzuModel::plan_context(g2_opt, 1024);
+        check(g2_l.n_ctx == 512 && g2_l.n_batch == 256 && g2_l.pool == 8 && g2_l.seq_max == 137,
+              "plan_context: compact G2 derives 512 ctx / 256 batch");
+
+        ModelOptions g2_mc20 = g2_opt;
+        g2_mc20.max_candidates = 20;
+        const auto g2_mc20_l = SuzuModel::plan_context(g2_mc20, 1024);
+        check(g2_mc20_l.n_ctx == 512 && g2_mc20_l.n_batch == 256,
+              "plan_context: compact G2 with max_candidates=20 fits 512 ctx / 256 batch");
+
+        ModelOptions g2_big = g2_opt;
+        g2_big.prefix_pool = 16;
+        const auto g2_big_l = SuzuModel::plan_context(g2_big, 1024);
+        check(g2_big_l.n_ctx >= 768, "plan_context: larger pool expands n_ctx automatically");
+
+        ModelOptions non_uni = g2_opt;
+        non_uni.kv_unified = false;
+        const auto non_uni_l = SuzuModel::plan_context(non_uni, 256);
+        check(non_uni_l.pool == 0 && non_uni_l.n_ctx == non_uni_l.seq_max * (256 + 32),
+              "plan_context: non-unified KV keeps full per-seq allocation");
+    }
+
+    // 7. clone_context（共享权重与线程池）+ 512 格满池轮换 + 超长词单组自动拆分
+    {
+        ModelOptions g2_opt = m->options();
+        g2_opt.gen_beam = 0;
+        g2_opt.context_slots = 1;
+        g2_opt.prefix_pool = 8;
+        g2_opt.compact_prefix_max = 31;
+        g2_opt.candidate_max_chars = 32;
+        std::string clone_err;
+        auto g2 = m->clone_context(g2_opt, true, &clone_err);
+        check(g2 != nullptr, "clone_context: compact G2 created");
+        if (g2) {
+            bool full_ok = true;
+            for (int run = 0; run < 12 && full_ok; run++) {
+                std::vector<TokenSeq> ps(4, TokenSeq(31, 2));
+                for (int j = 0; j < 4; j++)
+                    for (int k = 1; k <= 30; k++)
+                        ps[j][k] = (Token)(10 + ((run * 131 + j * 37 + k * 7) % 4500));
+                const bool two_char = (run % 2 == 0);
+                const int ng = two_char ? 8 : 2;
+                std::vector<std::vector<TokenSeq>> ws((size_t)ng);
+                std::vector<ScoreGroup> groups;
+                for (int j = 0; j < ng; j++) {
+                    const int cnt = two_char ? 16 : (j == 0 ? 16 : 2);
+                    for (int k = 0; k < cnt; k++) {
+                        TokenSeq w(two_char ? 2 : 8);
+                        for (size_t t = 0; t < w.size(); t++)
+                            w[t] = (Token)(500 + ((run * 97 + j * 41 + k * 13 + (int)t * 3) % 4000));
+                        ws[(size_t)j].push_back(std::move(w));
+                    }
+                    groups.push_back({&ps[(size_t)(j % 4)], &ws[(size_t)j]});
+                }
+                std::vector<std::vector<double>> sc;
+                DecodeStats st;
+                full_ok = g2->score_groups(groups, &sc, &st) && sc.size() == groups.size();
+            }
+            check(full_ok, "clone_context: 512-cell full-pool rotation succeeds");
+
+            // 16 个 11 字无公共前缀词（decode_count=160 > free_seqs 128）：自动拆分不失败
+            TokenSeq p = seq(200, 30);
+            std::vector<TokenSeq> long_ws;
+            for (int k = 0; k < 16; k++) {
+                TokenSeq w(11);
+                for (int t = 0; t < 11; t++) w[(size_t)t] = (Token)(1000 + k * 20 + t);
+                long_ws.push_back(std::move(w));
+            }
+            std::vector<ScoreGroup> groups{{&p, &long_ws}};
+            std::vector<std::vector<double>> sc;
+            DecodeStats st;
+            bool split_ok = g2->score_groups(groups, &sc, &st) && sc.size() == 1 && sc[0].size() == 16;
+            if (split_ok)
+                for (double v : sc[0]) if (!(v > -1e9)) split_ok = false;
+            check(split_ok, "score_groups: oversized single group splits automatically");
+        }
+    }
+
     printf(g_fail ? "%d FAILED\n" : "ALL OK\n", g_fail);
     return g_fail ? 1 : 0;
 }
