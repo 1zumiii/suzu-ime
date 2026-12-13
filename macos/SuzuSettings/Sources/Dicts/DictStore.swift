@@ -271,6 +271,7 @@ final class DictStore: ObservableObject {
     /// 在线名录里的词库包；名录由 rime-suzu 的同步任务在上游有新提交时更新
     struct RemotePack: Decodable, Equatable {
         let id: String
+        let repo: String
         let commit: String
         let url: String
         let sha256: String
@@ -310,8 +311,12 @@ final class DictStore: ObservableObject {
         packError = nil
         Task {
             do {
-                let remote = try await Self.fetchRemotePack(id: current.pack)
-                packUpdate = remote.flatMap { $0.commit != current.commit ? $0 : nil }
+                var update: RemotePack?
+                if let remote = try await Self.fetchRemotePack(id: current.pack),
+                   try await Self.isNewer(remote, than: current.commit) {
+                    update = remote
+                }
+                packUpdate = update
                 packPhase = packUpdate == nil && !quiet ? .upToDate : .idle
             } catch {
                 packPhase = .idle
@@ -333,9 +338,50 @@ final class DictStore: ObservableObject {
         let catalog = try JSONDecoder().decode(RemoteCatalog.self, from: data)
         let hex = { (s: String, n: Int) in s.utf8.count == n && s.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } }
         return catalog.packs.first {
-            $0.id == id && hex($0.commit, 40) && hex($0.sha256.lowercased(), 64)
+            $0.id == id && hex($0.commit, 40) && hex($0.sha256.lowercased(), 64) && githubSlug($0.repo) != nil
                 && $0.url.hasPrefix("https://github.com/1zumiii/") && (1_048_576...512_000_000).contains($0.size)
         }
+    }
+
+    /// 上游仓库 https://github.com/<owner>/<repo>.git 的 owner/repo
+    nonisolated static func githubSlug(_ repo: String) -> String? {
+        let prefix = "https://github.com/", suffix = ".git"
+        guard repo.hasPrefix(prefix), repo.hasSuffix(suffix) else { return nil }
+        let slug = String(repo.dropFirst(prefix.count).dropLast(suffix.count))
+        let parts = slug.split(separator: "/", omittingEmptySubsequences: false)
+        let ok = parts.count == 2 && parts.allSatisfy { !$0.isEmpty && $0.allSatisfy { $0.isLetter || $0.isNumber || "-_.".contains($0) } && $0 != ".." }
+        return ok ? slug : nil
+    }
+
+    /// 名录里的提交是否比正在用的新。名录和本机谁先谁后都可能（同步刚完成、本机装的是开发构建），
+    /// 只比较是否相同会把旧版本当更新装回去。这里按上游仓库里两个提交的提交时间判断，查不到就当不是更新
+    nonisolated static func isNewer(_ remote: RemotePack, than local: String) async throws -> Bool {
+        guard remote.commit != local, let slug = githubSlug(remote.repo) else { return false }
+        async let remoteDate = commitDate(slug: slug, sha: remote.commit)
+        async let localDate = commitDate(slug: slug, sha: local)
+        return try await remoteDate > localDate
+    }
+
+    /// 提交时间（ISO 8601，UTC，可以按字符串比较）。用提交列表接口，响应里不带改动内容
+    nonisolated static func commitDate(slug: String, sha: String) async throws -> String {
+        struct Item: Decodable {
+            struct Commit: Decodable {
+                struct Person: Decodable { let date: String }
+                let committer: Person
+            }
+            let sha: String
+            let commit: Commit
+        }
+        var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(slug)/commits?sha=\(sha)&per_page=1")!,
+                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw URLError(.badServerResponse)
+        }
+        guard let item = try JSONDecoder().decode([Item].self, from: data).first, item.sha == sha,
+              item.commit.committer.date.hasSuffix("Z") else { throw URLError(.cannotParseResponse) }
+        return item.commit.committer.date
     }
 
     /// 下载、校验、解压，由核心换进用户目录，再请输入法部署（重新编译词库）
@@ -349,7 +395,8 @@ final class DictStore: ObservableObject {
             defer { try? FileManager.default.removeItem(at: staging) }
             do {
                 // 页面开着期间名录可能变了：下载前再读一次，以最新名录为准，和正在用的相同就不装
-                guard let remote = try await Self.fetchRemotePack(id: offered.id), remote.commit != current.commit else {
+                guard let remote = try await Self.fetchRemotePack(id: offered.id),
+                      try await Self.isNewer(remote, than: current.commit) else {
                     packUpdate = nil
                     packPhase = .upToDate
                     return

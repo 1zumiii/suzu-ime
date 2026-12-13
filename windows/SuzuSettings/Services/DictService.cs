@@ -102,6 +102,7 @@ public sealed class DictPackStatus
 public sealed class DictRemotePack
 {
     public string Id { get; init; } = "";
+    public string Repo { get; init; } = "";
     public string Commit { get; init; } = "";
     public string Url { get; init; } = "";
     public string Sha256 { get; init; } = "";
@@ -137,6 +138,8 @@ public interface IDictService
     Task<DictReply> PackStatusAsync();
     /// <summary>读在线名录里的这个词库包；名录里没有时为 null。</summary>
     Task<DictRemotePack?> FetchRemotePackAsync(string id, CancellationToken cancellationToken);
+    /// <summary>名录里的提交是否比 localCommit 新（按上游仓库里的提交时间）；查不到时抛出异常。</summary>
+    Task<bool> IsNewerAsync(DictRemotePack remote, string localCommit, CancellationToken cancellationToken);
     /// <summary>下载词库包、核对大小和 SHA-256 并解压，返回解压目录（调用方删掉它的上一级）。</summary>
     Task<string> DownloadPackAsync(DictRemotePack remote, CancellationToken cancellationToken);
     /// <summary>由核心把解压好的词库包换进用户目录；成功后服务请求部署。</summary>
@@ -196,6 +199,7 @@ public static class DictJson
             }
             var list = packs.Deserialize<List<DictRemotePack>>(Options) ?? new List<DictRemotePack>();
             return list.FirstOrDefault(p => p.Id == id && IsHex(p.Commit, 40) && IsHex(p.Sha256.ToLowerInvariant(), 64) &&
+                                            GitHubSlug(p.Repo) != null &&
                                             p.Url.StartsWith("https://github.com/1zumiii/", StringComparison.Ordinal) &&
                                             p.Size is >= 1_048_576 and <= 512_000_000);
         }
@@ -203,6 +207,18 @@ public static class DictJson
         {
             return null;
         }
+    }
+
+    /// <summary>上游仓库 https://github.com/&lt;owner&gt;/&lt;repo&gt;.git 的 owner/repo；格式不对时为 null。</summary>
+    public static string? GitHubSlug(string repo)
+    {
+        const string prefix = "https://github.com/", suffix = ".git";
+        if (!repo.StartsWith(prefix, StringComparison.Ordinal) || !repo.EndsWith(suffix, StringComparison.Ordinal)) return null;
+        string slug = repo[prefix.Length..^suffix.Length];
+        string[] parts = slug.Split('/');
+        bool ok = parts.Length == 2 && parts.All(p => p.Length > 0 && p != ".." &&
+                                                     p.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.'));
+        return ok ? slug : null;
     }
 
     private static bool IsHex(string s, int length) =>
@@ -308,6 +324,37 @@ public sealed class DictService : IDictService
         string json = await resp.Content.ReadAsStringAsync(timeout.Token);
         if (json.Length > 256 * 1024) throw new InvalidDataException("名录太大");
         return DictJson.ParseRemotePack(json, id);
+    }
+
+    // 名录和本机谁先谁后都可能（同步刚完成、装的是开发构建），只比较是否相同会把旧版本当更新装回去
+    public async Task<bool> IsNewerAsync(DictRemotePack remote, string localCommit, CancellationToken cancellationToken)
+    {
+        string? slug = DictJson.GitHubSlug(remote.Repo);
+        if (slug == null || remote.Commit == localCommit) return false;
+        Task<string> remoteDate = CommitDateAsync(slug, remote.Commit, cancellationToken);
+        Task<string> localDate = CommitDateAsync(slug, localCommit, cancellationToken);
+        return string.CompareOrdinal(await remoteDate, await localDate) > 0;
+    }
+
+    /// <summary>提交时间（ISO 8601，UTC，可以按字符串比较）。用提交列表接口，响应里不带改动内容。</summary>
+    private static async Task<string> CommitDateAsync(string slug, string sha, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{slug}/commits?sha={sha}&per_page=1");
+        request.Headers.Accept.ParseAdd("application/vnd.github+json");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        using HttpResponseMessage resp = await Http.SendAsync(request, timeout.Token);
+        resp.EnsureSuccessStatusCode();
+        using JsonDocument doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(timeout.Token));
+        JsonElement first = doc.RootElement.ValueKind == JsonValueKind.Array && doc.RootElement.GetArrayLength() > 0
+            ? doc.RootElement[0]
+            : throw new InvalidDataException("读不到上游提交");
+        string? date = first.GetProperty("commit").GetProperty("committer").GetProperty("date").GetString();
+        if (first.GetProperty("sha").GetString() != sha || date == null || !date.EndsWith('Z'))
+        {
+            throw new InvalidDataException("读不到上游提交");
+        }
+        return date;
     }
 
     public async Task<string> DownloadPackAsync(DictRemotePack remote, CancellationToken cancellationToken)

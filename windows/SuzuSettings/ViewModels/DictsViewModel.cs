@@ -297,7 +297,7 @@ public sealed partial class DictsViewModel : PageViewModelBase
         try
         {
             DictRemotePack? remote = await _dicts.FetchRemotePackAsync(current.Pack, CancellationToken.None);
-            PackUpdate = remote != null && remote.Commit != current.Commit ? remote : null;
+            PackUpdate = remote != null && await _dicts.IsNewerAsync(remote, current.Commit, CancellationToken.None) ? remote : null;
             PackPhase = PackUpdate == null && !quiet ? PackPhaseKind.UpToDate : PackPhaseKind.Idle;
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or TaskCanceledException)
@@ -318,7 +318,7 @@ public sealed partial class DictsViewModel : PageViewModelBase
         {
             // 页面开着期间名录可能变了：下载前再读一次，以最新名录为准，和正在用的相同就不装
             DictRemotePack? remote = await _dicts.FetchRemotePackAsync(offered.Id, CancellationToken.None);
-            if (remote == null || remote.Commit == current.Commit)
+            if (remote == null || !await _dicts.IsNewerAsync(remote, current.Commit, CancellationToken.None))
             {
                 PackUpdate = null;
                 PackPhase = PackPhaseKind.UpToDate;

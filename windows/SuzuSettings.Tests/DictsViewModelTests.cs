@@ -46,6 +46,10 @@ internal sealed class FakeDictService : IDictService
     public DictRemotePack? RemotePack { get; set; }
     public Exception? FetchFailure { get; set; }
     public DictReply? InstallReply { get; set; }
+    /// <summary>名录里的提交是否算更新；null 表示只要和本机不同就算（模拟名录比本机新）。</summary>
+    public bool? RemoteIsNewer { get; set; }
+    public Task<bool> IsNewerAsync(DictRemotePack remote, string localCommit, CancellationToken cancellationToken) =>
+        Task.FromResult(RemoteIsNewer ?? remote.Commit != localCommit);
     public List<string> InstalledDirs { get; } = new();
 
     public Task<DictReply> PackStatusAsync() => Task.FromResult(new DictReply(true, PackStatusJson, null, 0));
@@ -296,6 +300,20 @@ public class DictsViewModelTests
     }
 
     [Fact]
+    public async Task Older_catalog_commit_is_not_offered_as_update()
+    {
+        // 本机装的比名录新（同步刚完成、开发构建）：不能把旧版本当更新
+        _service.RemotePack = new DictRemotePack { Id = "frost", Repo = "https://github.com/gaboolic/rime-frost.git", Commit = new string('b', 40), Url = "https://github.com/1zumiii/x.zip", Sha256 = new string('0', 64), Size = 2_000_000 };
+        _service.RemoteIsNewer = false;
+        DictsViewModel vm = Create();
+        await vm.ActivateAsync(CancellationToken.None);
+        Assert.False(vm.ShowPackUpdate);
+        await vm.CheckPackUpdateAsync(quiet: false);
+        Assert.Equal("内置主词库 · 始终启用 · 已是最新版本", vm.MainDictDetail);
+        Assert.Empty(_service.InstalledDirs);
+    }
+
+    [Fact]
     public void Remote_catalog_frost_entry_is_accepted()
     {
         string json = File.ReadAllText(Path.Combine(RepoRoot(), "dicts.json"));
@@ -303,6 +321,8 @@ public class DictsViewModelTests
         Assert.NotNull(frost);
         Assert.Equal(40, frost!.Commit.Length);
         Assert.Null(DictJson.ParseRemotePack(json.Replace("https://github.com/1zumiii/rime-suzu", "https://example.com/x"), "frost"));
+        Assert.Equal("gaboolic/rime-frost", DictJson.GitHubSlug(frost.Repo));
+        Assert.Null(DictJson.GitHubSlug("https://github.com/a/../b.git"));
     }
 
     private static string RepoRoot()

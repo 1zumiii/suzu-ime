@@ -440,10 +440,13 @@ func checkDictPackUpdate(in parent: URL) throws {
         return box.result
     }
     // 校验不过的不解压
-    let corrupt = DictStore.RemotePack(id: "frost", commit: newer, url: zip.absoluteString, sha256: String(repeating: "0", count: 64), size: data.count)
+    let repo = "https://github.com/gaboolic/rime-frost.git"
+    guard DictStore.githubSlug(repo) == "gaboolic/rime-frost", DictStore.githubSlug("https://github.com/a/../b.git") == nil,
+          DictStore.githubSlug("https://example.com/a/b.git") == nil else { throw CheckFailure(message: "repo slug") }
+    let corrupt = DictStore.RemotePack(id: "frost", repo: repo, commit: newer, url: zip.absoluteString, sha256: String(repeating: "0", count: 64), size: data.count)
     guard case .failure = download(corrupt) else { throw CheckFailure(message: "bad checksum accepted") }
     try? fm.removeItem(at: staging)
-    let remote = DictStore.RemotePack(id: "frost", commit: newer, url: zip.absoluteString, sha256: sha, size: data.count)
+    let remote = DictStore.RemotePack(id: "frost", repo: repo, commit: newer, url: zip.absoluteString, sha256: sha, size: data.count)
     let dir = try download(remote).get()
     let (status, json) = DictStore.raw { out in
         user.path.withCString { u in shared.path.withCString { s in dir.path.withCString { d in
