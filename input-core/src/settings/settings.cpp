@@ -85,6 +85,8 @@ const Field kFields[] = {
      "每次最多提升的词数。0 为不提升。"},
     {"最近用过的词", "recent_boost_filter/min_pair", Type::Float, 0, 10, 0.1, 1.5, "词对提升阈值",
      "词对计数达到该值才提升。重复出现约两次可达 1.5。"},
+    {"最近用过的词", "recent_boost_filter/undo_seconds", Type::Int, 0, 10, 1, 3, "退格撤回时限（秒）",
+     "上屏后在这段时间内按退格，视为选错，不记入最近用过、词对和选择记录。0 为关闭。"},
     {"输入编辑", "suzu_fix/cursor_swap", Type::Bool, 0, 0, 0, 1, "光标换词",
      "移动光标至已输入的文字，结合语境提供同音替换候选。", true},
     {"输入编辑", "llm_rerank/typo", Type::Bool, 0, 0, 0, 1, "误触纠错",

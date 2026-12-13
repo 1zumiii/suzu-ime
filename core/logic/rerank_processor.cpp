@@ -569,6 +569,11 @@ void RerankProcessor::on_commit() {
     if (input_log_) input_log_->on_commit(host_.commit_history(), host_.get_option("ai_no_log"));
 }
 
+int64_t RerankProcessor::undo_seconds() const {
+    const int v = host_.config().get_int("recent_boost_filter/undo_seconds").value_or(3);
+    return std::max(0, std::min(10, v));
+}
+
 std::optional<std::string> RerankProcessor::take_revised() {
     auto r = std::move(revised_);
     revised_.reset();
@@ -834,12 +839,14 @@ KeyResult RerankProcessor::process_key(const KeyInfo & key) {
     if (host_.input().empty() && processor_edit_key(key.repr)) {
         shared().pairs.reset();
         // 选词后立刻退格：多半是选错了，撤回这次上屏记下的词对、纠错记忆与“最近用过”，不让选错的词以后更靠前
-        if (key.repr == "BackSpace" && last_commit_text_ && now_sec() - last_commit_t_ <= 3) {
-            shared().pairs.undo_last(*last_commit_text_);
+        // 时限由设置项“退格撤回时限”决定，0 为关闭
+        const int64_t undo_s = key.repr == "BackSpace" ? undo_seconds() : 0;
+        if (undo_s > 0 && last_commit_text_ && now_sec() - last_commit_t_ <= undo_s) {
+            shared().pairs.undo_last(*last_commit_text_, undo_s);
             revised_ = last_commit_text_;
             last_commit_text_.reset();
         }
-        if (key.repr == "BackSpace" && corpus_on_ && last_corpus_id_ && now_sec() - last_corpus_t_ <= 3) {
+        if (undo_s > 0 && corpus_on_ && last_corpus_id_ && now_sec() - last_corpus_t_ <= undo_s) {
             append_text(cpath_, "revise\t" + *last_corpus_id_ + "\n");
             last_corpus_id_.reset();
         }

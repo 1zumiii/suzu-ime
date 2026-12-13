@@ -562,7 +562,7 @@ struct NativeSession::Impl {
         try {
             if (proc) r = proc->process_key(k);
             if (proc && recent_ok) {
-                if (auto w = proc->take_revised()) rw.undo_last(*w);
+                if (auto w = proc->take_revised()) rw.undo_last(*w, proc->undo_seconds());
             }
             if (r == logic::KeyResult::Noop && app) r = app->process_key(k);
         } catch (const std::exception &) {

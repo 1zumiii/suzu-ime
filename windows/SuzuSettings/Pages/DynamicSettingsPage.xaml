@@ -235,7 +235,7 @@
                             <TextBlock Text="注意" FontWeight="SemiBold" Foreground="#8957E5" />
                         </StackPanel>
                         <TextBlock
-                            Text="以下配置已针对模型调优，通常情况下无需手动修改，否则可能会降低准确率。"
+                            Text="以下配置已针对模型调优，通常情况下无需手动修改，否则可能会降低准确率或导致部分功能不正常。"
                             TextWrapping="Wrap" />
                     </StackPanel>
                     <Button

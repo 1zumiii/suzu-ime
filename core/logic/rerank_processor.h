@@ -45,8 +45,10 @@ public:
     // 前端报告组字之外的编辑（按键没有经过处理器时，例如 Windows 空闲时直接交给应用的退格）
     // 宿主里发生了 count 次同类编辑（连按退格合成一条），推算完只预热一次
     void host_edit(EditKey kind, int count = 1);
-    // 选词上屏后立刻（3 秒内）退格时，返回那次上屏的词（取一次即清空），会话据此撤回“最近用过”
+    // 选词上屏后立刻（撤回时限内）退格时，返回那次上屏的词（取一次即清空），会话据此撤回“最近用过”
     std::optional<std::string> take_revised();
+    // 退格撤回时限（秒）：recent_boost_filter/undo_seconds，默认 3，0 为关闭。每次读配置，设置改完即生效
+    int64_t undo_seconds() const;
 
     // 测试用：模型配置是否按当前方案下发过
     static void reset_globals();

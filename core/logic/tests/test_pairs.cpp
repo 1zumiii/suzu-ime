@@ -298,6 +298,19 @@ TCASE("undo_after_backspace") {
     rw.undo_last("小姨");
     CHECK_NEAR(pp.eff("昨天", "小姨", at), e0, 1e-9);
     CHECK_NEAR(pp.choice_eff("昨天", "xiaoyi", "小姨", at), c0, 1e-9);
+
+    // 撤回时限可设：5 秒时 4 秒后仍撤回，默认 3 秒则不撤回
+    offset += 10;
+    commit("昨天");
+    pp.record_choice("昨天", "xiaoyi", "笑意", 2.0);
+    commit("笑意");
+    offset += 4;
+    rw.undo_last("笑意");
+    CHECK_EQ(used("笑意"), 1u);
+    rw.undo_last("笑意", 5);
+    pp.undo_last("笑意", 5);
+    CHECK_EQ(used("笑意"), 0u);
+    CHECK_EQ(pp.choice_eff("昨天", "xiaoyi", "笑意"), 0.0);
     CHECK_EQ(used("小姨"), 1u);
     CHECK(lines_with("recent_words.tsv", "小姨") == 1 && lines_with("recent_choices.tsv", "小姨") == 1);
 
