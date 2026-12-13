@@ -293,7 +293,7 @@ struct Engine::ScoreJob {
     Lattice lattice;
     int ctx_mode = 1;                  // 英文边之后的上文处理（MixedOptions::ctx_mode）
     Token punct_token = kUnkToken;     // ctx_mode = 2 时占位用的逗号
-    uint64_t lex_gen = 0;
+    std::string lex_key;
     std::string lattice_snap_key;
     std::vector<std::string> lattice_texts;
     Clock::time_point t0;      // 调用方开始等待的时刻
@@ -353,20 +353,17 @@ void Engine::set_config(const EngineConfig & cfg) {
     }
     if (relex && worker_running_) {
         lexicon_.reset();            // 旧词典的词不属于新方案：立即撤回，新索引读完后再发布
+        lex_base_.reset();
+        lex_bindings_.clear();
+        lex_base_sig_.clear();
         relex_requested_ = true;
     }
     if (reload) {
         cfg_gen_++;
-        // 换组合时先暂存词典索引：新组合的词表若与它相同（例如同架构的专家互换），加载后直接沿用
-        if (lexicon_ && vocab_ && enabled_) {
-            lex_stash_ = lexicon_;
-            lex_stash_vocab_ = vocab_;
-            lex_stash_sig_ = lexicon_sig_;
-            lex_stash_dir_ = old_lex_dir;   // 索引对应的是改之前的词典目录
-            lex_stash_user_dir_ = old_lex_user_dir;
-        }
+        // 换模型时保留 lex_base_ 与 lex_bindings_，新模型就绪后在同一代文本索引上直接重绑或复用视图
         // 调用方立即看到“未就绪”；真正的释放在工作线程上做
         vocab_.reset();
+        lexicon_.reset();
         cache_.clear();
         if (state_ != EngineState::Disabled) state_ = EngineState::Idle;
         if (worker_running_) unload_requested_ = true;
@@ -480,28 +477,24 @@ void Engine::request_load_locked() {
 
 int Engine::word_weight(const std::string & word) const {
     sync_wait_lexicon();
-    std::shared_ptr<const Lexicon> lex;
-    std::shared_ptr<const Vocab> vocab;
+    std::shared_ptr<const LexiconSnapshot> lex;
     {
         std::lock_guard<std::mutex> lk(mu_);
         lex = lexicon_;
-        vocab = vocab_;
     }
-    if (!lex || !vocab) return -1;
-    return lex->word_weight(vocab->encode(word));
+    if (!lex) return -1;
+    return lex->word_weight(word);
 }
 
 std::vector<std::string> Engine::homophones(const std::string & word, size_t max) const {
     sync_wait_lexicon();
-    std::shared_ptr<const Lexicon> lex;
-    std::shared_ptr<const Vocab> vocab;
+    std::shared_ptr<const LexiconSnapshot> lex;
     {
         std::lock_guard<std::mutex> lk(mu_);
         lex = lexicon_;
-        vocab = vocab_;
     }
-    if (!lex || !vocab) return {};
-    return lex->homophones(vocab->encode(word), max);
+    if (!lex) return {};
+    return lex->homophones(word, max);
 }
 
 void Engine::touch() {
@@ -793,9 +786,8 @@ void Engine::fill_generated(const ScoreJob & job, const std::vector<double> & fl
 std::shared_ptr<Engine::ScoreJob> Engine::begin_generate(const std::string & context, const std::string & input, int k,
                                                          Clock::time_point t0, GenResult * res, bool enqueue) {
     std::shared_ptr<const Vocab> vocab;
-    std::shared_ptr<const Lexicon> lex;
+    std::shared_ptr<const LexiconSnapshot> lex;
     int chars, beam;
-    uint64_t lex_gen;
     {
         std::lock_guard<std::mutex> lk(mu_);
         stats_.gen_requests++;
@@ -810,13 +802,12 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_generate(const std::string & con
         }
         vocab = vocab_;
         lex = lexicon_;
-        lex_gen = lexicon_gen_;
         chars = cfg_.context_chars;
         beam = cfg_.gen_beam;
     }
     if (!lex || beam <= 0) { res->status = ScoreStatus::NoLexicon; return nullptr; }
 
-    // 切分与匹配在锁外做（词典索引加载后只读）
+    // 切分与匹配在锁外做（不可变快照只读）
     bool full = false;
     auto segs = lex->segment(input, &full);
     if (full || segs.empty()) { res->status = ScoreStatus::NotApplicable; return nullptr; }
@@ -831,16 +822,20 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_generate(const std::string & con
     job->k = std::max(1, k);
     job->vocab = vocab;
     job->ctx = vocab->encode_context(context, chars);
-    for (uint32_t e : entries) job->cand_tokens.push_back(lex->tokens(e));
+    for (uint32_t e : entries) {
+        TokenSeq t;
+        if (lex->encode(e, &t)) job->cand_tokens.push_back(std::move(t));
+    }
+    if (job->cand_tokens.empty()) { res->status = ScoreStatus::FewCandidates; return nullptr; }
 
     std::lock_guard<std::mutex> lk(mu_);
     if (vocab_ != vocab || lexicon_ != lex) { res->status = ScoreStatus::Loading; return nullptr; }
     if (job->ctx.empty()) { res->status = ScoreStatus::NoContext; return nullptr; }
     job->weight_a = cfg_.weight_a;
     job->wgen = weights_gen_;
-    // 缓存的值是词条在这份词典匹配结果里的下标：键里必须带词典的代次，否则换词典后会把旧分数套到新词上
+    // 缓存的值是词条在这份快照匹配结果里的下标：键里必须带快照的 cache_key（索引代次 + 视图编号）
     job->key = ResultCache::make_key(job->ctx, {"\x01gen", input, std::to_string(beam), std::to_string(job->k),
-                                                std::to_string(lex_gen)});
+                                                lex->cache_key()});
     std::vector<double> flat;
     if (cache_.get(job->key, &flat)) {
         stats_.gen_ok++;
@@ -968,9 +963,8 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
     if (max_homophones <= 0) max_homophones = 7;
 
     std::shared_ptr<const Vocab> vocab;
-    std::shared_ptr<const Lexicon> lex;
+    std::shared_ptr<const LexiconSnapshot> lex;
     int chars = 30;
-    uint64_t lex_gen = 0;
     {
         std::lock_guard<std::mutex> lk(mu_);
         last_use_ms_ = now_ms();
@@ -984,10 +978,10 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
         }
         vocab = vocab_;
         lex = lexicon_;
-        lex_gen = lexicon_gen_;
         chars = cfg_.context_chars;
     }
     if (!lex || !vocab) { res.status = ScoreStatus::NoLexicon; return res; }
+    const std::string lex_key = lex->cache_key();
 
     TokenSeq ctx = vocab->encode(context);
     if (chars > 0 && (int)ctx.size() > chars) ctx.erase(ctx.begin(), ctx.end() - chars);
@@ -1015,7 +1009,7 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
     {
         std::lock_guard<std::mutex> lk(mu_);
         if (vocab_ != vocab || lexicon_ != lex) { res.status = ScoreStatus::Loading; return res; }
-        if (ctx == lattice_snap_ctx_ && lex_gen == lattice_snap_lex_gen_) {
+        if (ctx == lattice_snap_ctx_ && lex_key == lattice_snap_lex_key_) {
             auto it = lattice_snap_cache_.find(snap_key);
             if (it != lattice_snap_cache_.end()) {
                 res.texts = it->second.texts;
@@ -1048,9 +1042,9 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
         return res;
     }
 
-    // 锁外构词图（词典索引只读）
-    Lattice lattice = mixed ? lex->build_mixed_lattice(input, max_homophones, max_abbrev, *mixed)
-                            : lex->build_lattice(input, max_homophones, max_abbrev);
+    // 锁外构词图（不可变快照只读）
+    Lattice lattice = mixed ? lex->mixed_lattice(input, max_homophones, max_abbrev, *mixed)
+                            : lex->lattice(input, max_homophones, max_abbrev);
     if (lattice.empty()) { res.status = ScoreStatus::NotApplicable; return res; }
 
     auto job = std::make_shared<ScoreJob>();
@@ -1058,7 +1052,7 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
     job->is_lattice = true;
     job->ctx = ctx;
     job->beam = beam;
-    job->lex_gen = lex_gen;
+    job->lex_key = lex_key;
     job->lattice_snap_key = snap_key;
     job->lattice = std::move(lattice);
     if (mixed) {
@@ -1066,14 +1060,14 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
         const TokenSeq comma = vocab->encode("，");
         if (comma.size() == 1) job->punct_token = comma[0];
         if (want_plain && !plain_hit) {
-            Lattice plain_lat = lex->build_lattice(lower_input, max_homophones, 0);
+            Lattice plain_lat = lex->lattice(lower_input, max_homophones, 0);
             if (!plain_lat.empty()) {
                 auto pjob = std::make_shared<ScoreJob>();
                 pjob->t0 = t0;
                 pjob->is_lattice = true;
                 pjob->ctx = ctx;
                 pjob->beam = 1;
-                pjob->lex_gen = lex_gen;
+                pjob->lex_key = lex_key;
                 pjob->lattice_snap_key = plain_snap_key;
                 pjob->lattice = std::move(plain_lat);
                 pjob->vocab = vocab;
@@ -1154,7 +1148,7 @@ ScoreGenResult Engine::score_gen_impl(const std::string & context, const std::ve
         t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(budget_ms));
     ScoreGenResult out;
     std::shared_ptr<const Vocab> vocab;
-    std::shared_ptr<const Lexicon> lex;
+    std::shared_ptr<const LexiconSnapshot> lex;
     {
         std::lock_guard<std::mutex> lk(mu_);
         stats_.sg_requests++;
@@ -1539,8 +1533,10 @@ void Engine::worker_main() {
     fused_ = nullptr;
     model_.reset();
     pool_.clear();
-    lex_stash_.reset();
     lk.lock();
+    lex_base_.reset();
+    lex_bindings_.clear();
+    lexicon_.reset();
     worker_exited_ = true;
     exit_cv_.notify_all();
 }
@@ -1653,6 +1649,9 @@ void Engine::do_load(const EngineConfig & cfg) {
         m->set_abort(&abort_flag_, &heartbeat_);   // 熔断器取消任务、观察进展都经由它
     }
     double ms = ms_between(t0, Clock::now());
+    std::shared_ptr<const Lexicon> rebind_base;
+    std::shared_ptr<const Vocab> rebind_vocab;
+    std::string rebind_sig;
 
     {
         std::lock_guard<std::mutex> lk(mu_);
@@ -1699,22 +1698,46 @@ void Engine::do_load(const EngineConfig & cfg) {
             log_event("model ready in %.0f ms (threads=%d small=%d max_candidates=%d%s)", ms, mo.n_threads,
                       mo.small_batch_threads, cfg.max_candidates, plan.fused ? " fused" : "");
             if (!cfg.lexicon_dir.empty()) {
-                // 词表没变（例如组合里只换了同架构的专家）、词典文件也没动：沿用暂存的索引
-                const bool reuse = lex_stash_ && lex_stash_vocab_ && lex_stash_vocab_->same_as(*vocab_) &&
-                                   lex_stash_dir_ == cfg.lexicon_dir && lex_stash_user_dir_ == cfg.lexicon_user_dir &&
-                                   lex_stash_sig_ == lexicon_signature(cfg.lexicon_dir, cfg.lexicon_user_dir);
-                if (reuse) {
-                    lexicon_ = lex_stash_;
-                    lexicon_gen_++;
-                    lexicon_sig_ = lex_stash_sig_;
-                    log_event("lexicon reused (%zu words)", lexicon_->size());
+                // 词典目录与文件没变：复用同一代纯文本索引，按词表查缓存或稍后在锁外重绑视图（~9 ms），不整份重读词典
+                const std::string cur_sig = lexicon_signature(cfg.lexicon_dir, cfg.lexicon_user_dir);
+                const bool same_base = lex_base_ && lex_base_dir_ == cfg.lexicon_dir &&
+                                       lex_base_user_dir_ == cfg.lexicon_user_dir && lex_base_sig_ == cur_sig;
+                if (same_base) {
+                    std::shared_ptr<const ModelBinding> hit;
+                    for (const auto & b : lex_bindings_) {
+                        if (b->vocab().same_as(*vocab_)) { hit = b; break; }
+                    }
+                    if (hit) {
+                        lexicon_ = LexiconSnapshot::make(lex_base_, hit);
+                        lexicon_sig_ = cur_sig;
+                        log_event("lexicon reused (%zu words)", lexicon_->size());
+                    } else {
+                        rebind_base = lex_base_;
+                        rebind_vocab = vocab_;
+                        rebind_sig = cur_sig;
+                    }
                 } else {
                     start_lexicon_load_locked(cfg, gen);
                 }
             }
         }
-        lex_stash_.reset();
-        lex_stash_vocab_.reset();
+    }
+    if (rebind_base && rebind_vocab) {
+        const Clock::time_point tb = Clock::now();
+        auto binding = rebind_base->bind(rebind_vocab);
+        const double bms = ms_between(tb, Clock::now());
+        std::lock_guard<std::mutex> lk(mu_);
+        if (gen == loaded_gen_ && state_ == EngineState::Ready && lex_base_ == rebind_base && vocab_ == rebind_vocab) {
+            if (binding && binding->usable()) {
+                lex_bindings_.push_back(binding);
+                lexicon_ = LexiconSnapshot::make(rebind_base, binding);
+                lexicon_sig_ = rebind_sig;
+                log_event("lexicon rebound (%zu words in %.1f ms)", lexicon_->size(), bms);
+            } else {
+                lexicon_.reset();
+                log_event("WARN: lexicon has no encodable words for current vocab");
+            }
+        }
     }
     notify_load();
 }
@@ -1755,26 +1778,50 @@ void Engine::notify_load() {
 // 候选生成的词典索引：模型就绪之后在单独的线程里读，打分与预解码不必等它；读不到或加载失败只影响生成。
 // 读完若模型已换代或已卸载就丢弃。调用时持有 mu_。
 void Engine::start_lexicon_load_locked(const EngineConfig & cfg, uint64_t gen) {
-    std::shared_ptr<const Vocab> vocab = vocab_;
-    lexicon_sig_ = lexicon_signature(cfg.lexicon_dir, cfg.lexicon_user_dir);   // 在读之前取：读的途中文件又变了的话，下一次核对会发现
-    lexicon_thread_ = std::thread([this, cfg, gen, vocab] {
+    const std::string sig = lexicon_signature(cfg.lexicon_dir, cfg.lexicon_user_dir);
+    lexicon_sig_ = sig;   // 在读之前取：读的途中文件又变了的话，下一次核对会发现
+    lexicon_thread_ = std::thread([this, cfg, gen, sig] {
         const Clock::time_point tl = Clock::now();
         auto lex = std::make_shared<Lexicon>();
         std::string err;
         std::vector<std::string> files = lexicon_files(cfg.lexicon_dir, cfg.lexicon_user_dir);
-        bool ok = lex->load(files, *vocab, kGenMinChars, kGenMaxChars, &err);
+        bool ok = lex->load(files, kGenMinChars, kGenMaxChars, &err);
         if (ok) {
             // 中英混输用的英文词典：在词库目录旁边的 en_dicts/（与 cn_dicts 同为雾凇方案的一部分）
             const std::filesystem::path en = std::filesystem::path(cfg.lexicon_dir).parent_path() / "en_dicts";
             lex->load_english({(en / "en.dict.yaml").string(), (en / "en_ext.dict.yaml").string()});
         }
+        if (!ok) {
+            std::lock_guard<std::mutex> lk(mu_);
+            log_event("WARN: %s", err.c_str());
+            return;
+        }
+        std::shared_ptr<const Vocab> vocab;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (gen != loaded_gen_ || state_ != EngineState::Ready) return;
+            if (cfg_.lexicon_dir != cfg.lexicon_dir || cfg_.lexicon_user_dir != cfg.lexicon_user_dir) return;
+            vocab = vocab_;
+        }
+        if (!vocab) return;
+        auto binding = lex->bind(vocab);
         double ms = ms_between(tl, Clock::now());
         std::lock_guard<std::mutex> lk(mu_);
-        if (!ok) { log_event("WARN: %s", err.c_str()); return; }
-        if (gen != loaded_gen_ || state_ != EngineState::Ready) return;
-        if (cfg_.lexicon_dir != cfg.lexicon_dir) return;   // 读的期间方案又换了：丢弃，新目录的读取已排队
-        lexicon_ = std::move(lex);
-        lexicon_gen_++;
+        if (!binding || !binding->usable()) {
+            log_event("WARN: lexicon has no encodable words for current vocab");
+            return;
+        }
+        if (gen != loaded_gen_ || state_ != EngineState::Ready || vocab_ != vocab) return;
+        if (cfg_.lexicon_dir != cfg.lexicon_dir || cfg_.lexicon_user_dir != cfg.lexicon_user_dir) return;
+        auto snap = LexiconSnapshot::make(lex, binding);
+        if (!snap) return;
+        lex_base_ = std::move(lex);
+        lex_bindings_.clear();
+        lex_bindings_.push_back(std::move(binding));
+        lex_base_sig_ = sig;
+        lex_base_dir_ = cfg.lexicon_dir;
+        lex_base_user_dir_ = cfg.lexicon_user_dir;
+        lexicon_ = std::move(snap);
 #if defined(__GLIBC__)
         malloc_trim(0);   // 解析词典时的临时内存还给系统（glibc 默认留着不还）
 #endif
@@ -1790,18 +1837,13 @@ void Engine::do_unload(const char * why, bool keep_pool) {
     if (!keep_pool) pool_.clear();
     lattice_word_cache_.clear();
     lattice_word_ctx_.clear();
-    lattice_word_lex_gen_ = 0;
+    lattice_word_lex_key_.clear();
     {
     std::lock_guard<std::mutex> lk(mu_);
-    if (keep_pool && lexicon_ && vocab_) {
-        lex_stash_ = lexicon_;
-        lex_stash_vocab_ = vocab_;
-        lex_stash_sig_ = lexicon_sig_;
-        lex_stash_dir_ = cfg_.lexicon_dir;
-        lex_stash_user_dir_ = cfg_.lexicon_user_dir;
-    } else if (!keep_pool) {
-        lex_stash_.reset();
-        lex_stash_vocab_.reset();
+    if (!keep_pool) {
+        lex_base_.reset();
+        lex_bindings_.clear();
+        lex_base_sig_.clear();
     }
     vocab_.reset();
     lexicon_.reset();
@@ -1940,11 +1982,11 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
 
     if (model_ && !job->lattice.empty()) {
         apply_weights(*job);
-        if (job->ctx != lattice_word_ctx_ || job->lex_gen != lattice_word_lex_gen_ || job->wgen != lattice_word_wgen_ ||
+        if (job->ctx != lattice_word_ctx_ || job->lex_key != lattice_word_lex_key_ || job->wgen != lattice_word_wgen_ ||
             lattice_word_cache_.size() > kLatticeWordCacheMax) {
             lattice_word_cache_.clear();
             lattice_word_ctx_ = job->ctx;
-            lattice_word_lex_gen_ = job->lex_gen;
+            lattice_word_lex_key_ = job->lex_key;
             lattice_word_wgen_ = job->wgen;
         }
 
@@ -2184,11 +2226,11 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
         stats_.cand_tokens += (uint64_t)total_st.cand_tokens;
         stats_.decode_calls += (uint64_t)total_st.decode_calls;
         if (ok && job->wgen == weights_gen_) {
-            if (job->ctx != lattice_snap_ctx_ || job->lex_gen != lattice_snap_lex_gen_ ||
+            if (job->ctx != lattice_snap_ctx_ || job->lex_key != lattice_snap_lex_key_ ||
                 lattice_snap_cache_.size() >= 64) {
                 lattice_snap_cache_.clear();
                 lattice_snap_ctx_ = job->ctx;
-                lattice_snap_lex_gen_ = job->lex_gen;
+                lattice_snap_lex_key_ = job->lex_key;
             }
             lattice_snap_cache_[job->lattice_snap_key] = {out_texts, out_scores};
         }
@@ -2226,7 +2268,7 @@ void Engine::drop_typo_model() {
     typo_model_.reset();
     typo_word_cache_.clear();
     typo_word_ctx_.clear();
-    typo_word_lex_gen_ = 0;
+    typo_word_lex_key_.clear();
 }
 
 bool Engine::ensure_typo_model() {
@@ -2310,9 +2352,8 @@ TypoResult Engine::typo_decode(const std::string & context, const std::string & 
     if (max_homophones <= 0) max_homophones = 7;
 
     std::shared_ptr<const Vocab> vocab;
-    std::shared_ptr<const Lexicon> lex;
+    std::shared_ptr<const LexiconSnapshot> lex;
     int chars = 30;
-    uint64_t lex_gen = 0;
     {
         std::lock_guard<std::mutex> lk(mu_);
         last_use_ms_ = now_ms();
@@ -2325,7 +2366,6 @@ TypoResult Engine::typo_decode(const std::string & context, const std::string & 
         }
         vocab = vocab_;
         lex = lexicon_;
-        lex_gen = lexicon_gen_;
         chars = cfg_.context_chars;
     }
     if (!lex || !vocab) return finish(ScoreStatus::NoLexicon);
@@ -2333,8 +2373,8 @@ TypoResult Engine::typo_decode(const std::string & context, const std::string & 
     if (chars > 0 && (int)ctx.size() > chars) ctx.erase(ctx.begin(), ctx.end() - chars);
     ctx.insert(ctx.begin(), kBosToken);
 
-    // 锁外构词图（词典索引只读）
-    auto tl = std::make_shared<TypoLattice>(lex->build_lattice_typo(input, max_homophones, 0, Keyboard(), opt));
+    // 锁外构词图（不可变快照只读）
+    auto tl = std::make_shared<TypoLattice>(lex->typo_lattice(input, max_homophones, 0, Keyboard(), opt));
     if (tl->lat.empty() || tl->syls.empty()) return finish(ScoreStatus::NotApplicable);
 
     auto job = std::make_shared<ScoreJob>();
@@ -2344,7 +2384,7 @@ TypoResult Engine::typo_decode(const std::string & context, const std::string & 
     job->ctx = ctx;
     job->beam = beam;
     job->beam_corr = beam_corr;
-    job->lex_gen = lex_gen;
+    job->lex_key = lex->cache_key();
     job->typo_lat = std::move(tl);
     job->vocab = vocab;
     {
@@ -2385,18 +2425,18 @@ void Engine::run_typo(const std::shared_ptr<ScoreJob> & job) {
 
     if (model_ && !lat.empty() && ensure_typo_model()) {
         apply_weights(*job);
-        auto reset_cache = [&](std::unordered_map<std::string, double> & cache, TokenSeq & cctx, uint64_t & cgen,
+        auto reset_cache = [&](std::unordered_map<std::string, double> & cache, TokenSeq & cctx, std::string & ckey,
                                uint64_t & cw) {
-            if (job->ctx != cctx || job->lex_gen != cgen || job->wgen != cw || cache.size() > kLatticeWordCacheMax) {
+            if (job->ctx != cctx || job->lex_key != ckey || job->wgen != cw || cache.size() > kLatticeWordCacheMax) {
                 cache.clear();
                 cctx = job->ctx;
-                cgen = job->lex_gen;
+                ckey = job->lex_key;
                 cw = job->wgen;
             }
         };
         // 零编辑池用主模型与词图的词分缓存（与普通词图任务共用，分数口径相同），纠错词用第二套上下文与它自己的缓存
-        reset_cache(lattice_word_cache_, lattice_word_ctx_, lattice_word_lex_gen_, lattice_word_wgen_);
-        reset_cache(typo_word_cache_, typo_word_ctx_, typo_word_lex_gen_, typo_word_wgen_);
+        reset_cache(lattice_word_cache_, lattice_word_ctx_, lattice_word_lex_key_, lattice_word_wgen_);
+        reset_cache(typo_word_cache_, typo_word_ctx_, typo_word_lex_key_, typo_word_wgen_);
         const size_t N = lat.size() - 1;
         const int w0 = std::max(1, job->beam), w1 = std::max(1, job->beam_corr);
         const int max_cands = std::max(1, model_->options().max_candidates);

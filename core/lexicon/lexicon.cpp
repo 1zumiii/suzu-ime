@@ -1,6 +1,7 @@
 #include "lexicon/lexicon.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <fstream>
 #include <map>
@@ -10,6 +11,9 @@
 namespace suzu {
 
 namespace {
+
+std::atomic<uint64_t> g_lexicon_seq{0};
+std::atomic<uint64_t> g_binding_seq{0};
 
 std::vector<std::string> split(const std::string & s, char sep) {
     std::vector<std::string> out;
@@ -44,7 +48,132 @@ void compact_lattice_words(std::vector<LatticeWord> * vec, size_t keep_max) {
 
 }  // namespace
 
-const Lexicon::LatGroup * Lexicon::find_group(const uint16_t * ids, size_t n) const {
+// ---------------- ModelBinding
+
+bool ModelBinding::encode_chars(const uint16_t * c, size_t n, TokenSeq * out) const {
+    out->clear();
+    if (n == 0) return false;
+    TokenSeq tmp;
+    tmp.reserve(n);
+    const Token vsize = (Token)vocab_->size();
+    for (size_t i = 0; i < n; i++) {
+        if (c[i] >= to_model_.size()) return false;
+        const Token t = to_model_[c[i]];
+        // 二次核对：映射表出错时也不会交出特殊符号、<unk>、组合词表的单方字或越界编号
+        if (t <= kBosToken || t >= vsize || vocab_->is_unknown(t)) return false;
+        tmp.push_back(t);
+    }
+    out->swap(tmp);
+    return true;
+}
+
+bool ModelBinding::encode(const LatticeWord & w, TokenSeq * out) const {
+    out->clear();
+    if (w.english || w.lexicon_id != lexicon_id_ || w.chars.empty()) return false;
+    return encode_chars(w.chars.data(), w.chars.size(), out);
+}
+
+bool ModelBinding::encode(const Lexicon & lex, uint32_t entry, TokenSeq * out) const {
+    out->clear();
+    if (lex.id_ != lexicon_id_ || entry >= lex.entries_.size()) return false;
+    const auto & e = lex.entries_[entry];
+    return encode_chars(e.tok, e.n, out);
+}
+
+std::shared_ptr<const ModelBinding> Lexicon::bind(std::shared_ptr<const Vocab> vocab) const {
+    if (!vocab || id_ == 0) return nullptr;
+    std::shared_ptr<ModelBinding> b(new ModelBinding());
+    b->lexicon_id_ = id_;
+    b->id_ = g_binding_seq.fetch_add(1) + 1;
+    b->vocab_ = vocab;
+    b->to_model_.assign(token_text_.size(), -1);
+    for (size_t c = (size_t)kBosToken + 1; c < token_text_.size(); c++) {
+        const Token t = vocab->find(token_text_[c]);
+        // 与原实现 load 里的条件一致：<unk>、组合词表只有一方认识、特殊符号、超出 uint16 都算词表外
+        if (t < 0 || vocab->is_unknown(t) || t <= kBosToken || t > 0xFFFF) continue;
+        b->to_model_[c] = t;
+    }
+    auto ok = [&](const uint16_t * c, size_t n) {
+        for (size_t i = 0; i < n; i++) if (b->to_model_[c[i]] < 0) return false;
+        return true;
+    };
+    // 音节表：原实现只登记可编码行的音节。记下每个音节第一次出现在可编码行里的位置，还原登记顺序
+    const uint64_t kNever = UINT64_MAX;
+    std::vector<uint64_t> first(syllables_.size(), kNever);
+    b->syl_ok_.assign(syllables_.size(), 0);
+    b->group_ok_.assign(lat_groups_.size(), 0);
+    for (size_t gi = 0; gi < lat_groups_.size(); gi++) {
+        const LatGroup & g = lat_groups_[gi];
+        for (uint32_t k = 0; k < g.count; k++) {
+            const LatWord & w = lat_words_[g.begin + k];
+            if (!ok(&lat_toks_[w.tok_off], w.n)) continue;
+            b->group_ok_[gi] = 1;
+            for (uint8_t i = 0; i < g.key_n; i++) {
+                const uint16_t s = lat_keys_[g.key_off + i];
+                b->syl_ok_[s] = 1;
+                first[s] = std::min(first[s], ((uint64_t)w.tok_off * 2 + 1) * 16 + i);
+            }
+        }
+    }
+    for (const OrphanSyl & o : orphan_syls_) {
+        if (!ok(o.chars.data(), o.chars.size())) continue;
+        for (size_t i = 0; i < o.syls.size(); i++) {
+            b->syl_ok_[o.syls[i]] = 1;
+            first[o.syls[i]] = std::min(first[o.syls[i]], ((uint64_t)o.pos * 2) * 16 + i);
+        }
+    }
+    b->initial_ok_.assign(26, 0);
+    for (size_t s = 0; s < syllables_.size(); s++) {
+        if (!b->syl_ok_[s]) continue;
+        b->syl_order_.push_back((uint16_t)s);
+        b->max_syl_len_ = std::max(b->max_syl_len_, syllables_[s].size());
+        b->initial_ok_[(size_t)(syllables_[s][0] - 'a')] = 1;
+    }
+    std::stable_sort(b->syl_order_.begin(), b->syl_order_.end(),
+                     [&](uint16_t x, uint16_t y) { return first[x] < first[y]; });
+    for (const auto & kv : lat_initial_) {
+        for (uint32_t k = 0; k < kv.second.count; k++) {
+            const LatWord & w = lat_words_[kv.second.begin + k];
+            if (ok(&lat_toks_[w.tok_off], w.n)) { b->initial_keys_.insert(kv.first); break; }
+        }
+    }
+    for (const Entry & e : entries_)
+        if (ok(e.tok, e.n)) { b->has_entries_ = true; break; }
+    return b;
+}
+
+// ---------------- 视图辅助
+
+int Lexicon::syl_lookup(const std::string & s, const ModelBinding * b) const {
+    auto it = syllable_id_.find(s);
+    if (it == syllable_id_.end() || !syl_on(it->second, b)) return -1;
+    return it->second;
+}
+
+bool Lexicon::init_on(char c, const ModelBinding * b) const {
+    const size_t i = (size_t)(c - 'a');
+    return b ? b->initial_ok_[i] != 0 : initial_ok_[i] != 0;
+}
+
+bool Lexicon::has_initial(const std::string & key, const ModelBinding * b) const {
+    if (b) return b->initial_keys_.count(key) != 0;
+    return lat_initial_.count(key) != 0;
+}
+
+bool Lexicon::entry_ok(const Entry & e, const ModelBinding * b) const {
+    if (!b) return true;
+    for (int i = 0; i < e.n; i++) if (b->to_model_[e.tok[i]] < 0) return false;
+    return true;
+}
+
+bool Lexicon::accept(const LatWord & w, const ModelBinding * b) const {
+    if (!b) return true;
+    for (uint8_t i = 0; i < w.n; i++)
+        if (b->to_model_[lat_toks_[w.tok_off + i]] < 0) return false;
+    return true;
+}
+
+const Lexicon::LatGroup * Lexicon::find_group(const uint16_t * ids, size_t n, const ModelBinding * b) const {
     auto it = std::lower_bound(lat_groups_.begin(), lat_groups_.end(), 0, [&](const LatGroup & g, int) {
         return std::lexicographical_compare(lat_keys_.begin() + g.key_off, lat_keys_.begin() + g.key_off + g.key_n,
                                             ids, ids + n);
@@ -52,27 +181,59 @@ const Lexicon::LatGroup * Lexicon::find_group(const uint16_t * ids, size_t n) co
     if (it == lat_groups_.end() || it->key_n != n ||
         !std::equal(ids, ids + n, lat_keys_.begin() + it->key_off))
         return nullptr;
+    if (b && !b->group_ok_[(size_t)(it - lat_groups_.begin())]) return nullptr;
     return &*it;
 }
 
 LatticeWord Lexicon::make_word(const LatWord & w) const {
     LatticeWord out;
     out.weight = w.weight;
-    out.tokens.reserve(w.n);
+    out.lexicon_id = id_;
+    out.chars.reserve(w.n);
     for (uint8_t i = 0; i < w.n; i++) {
         const uint16_t t = lat_toks_[w.tok_off + i];
-        out.tokens.push_back((Token)t);
+        out.chars.push_back(t);
         if (t < token_text_.size()) out.text += token_text_[t];
     }
     return out;
 }
 
-void Lexicon::append_words(uint32_t begin, size_t count, std::vector<LatticeWord> * dst) const {
-    for (size_t i = 0; i < count; i++) dst->push_back(make_word(lat_words_[begin + i]));
+void Lexicon::append_words(uint32_t begin, size_t count, size_t keep, const ModelBinding * b,
+                           std::vector<LatticeWord> * dst) const {
+    size_t got = 0;
+    for (size_t i = 0; i < count && got < keep; i++) {
+        if (!accept(lat_words_[begin + i], b)) continue;
+        dst->push_back(make_word(lat_words_[begin + i]));
+        got++;
+    }
 }
 
-bool Lexicon::load(const std::vector<std::string> & dict_files, const Vocab & vocab, int min_chars, int max_chars,
-                   std::string * err) {
+std::vector<uint32_t> Lexicon::retained(const LatGroup & g, const ModelBinding * b) const {
+    std::vector<uint32_t> out;
+    for (uint32_t k = 0; k < g.count && out.size() < kLatticeKeepMax; k++)
+        if (accept(lat_words_[g.begin + k], b)) out.push_back(g.begin + k);
+    return out;
+}
+
+CharSeq Lexicon::lookup_chars(const std::string & text) const {
+    CharSeq out;
+    const unsigned char * p = (const unsigned char *)text.data();
+    const unsigned char * end = p + text.size();
+    while (p < end) {
+        int len = Vocab::utf8_len(*p);
+        if (len <= 0) len = 1;
+        if (p + len > end) len = (int)(end - p);
+        auto it = char_id_.find(std::string((const char *)p, (size_t)len));
+        if (it == char_id_.end()) return {};
+        out.push_back(it->second);
+        p += len;
+    }
+    return out;
+}
+
+bool Lexicon::load(const std::vector<std::string> & dict_files, int min_chars, int max_chars, std::string * err) {
+    id_ = 0;   // 原地重新加载时，旧视图立即失效（成功后换新代次）
+    orphan_syls_.clear();
     min_chars_ = std::max(1, min_chars);
     max_chars_ = std::min(3, std::max(min_chars_, max_chars));
     entries_.clear();
@@ -87,12 +248,35 @@ bool Lexicon::load(const std::vector<std::string> & dict_files, const Vocab & vo
     lat_initial_.clear();
     char_syl_.clear();
     std::vector<std::pair<int32_t, std::pair<uint16_t, uint16_t>>> raw_readings;   // 单字：词频、(字编号, 音节编号)
-    token_text_.assign(vocab.size(), std::string());
-    for (size_t i = 0; i < vocab.size(); i++) token_text_[i] = vocab.piece((Token)i);
+    char_id_.clear();
+    token_text_.assign((size_t)kBosToken + 1, std::string());   // 0～2 留空，与模型词表的特殊符号同位
+    // 词典字表：字第一次出现时编号。与原实现的差别：不按模型词表过滤，过滤放到 ModelBinding
+    auto encode_add = [&](const std::string & text) -> TokenSeq {
+        TokenSeq out;
+        const unsigned char * p = (const unsigned char *)text.data();
+        const unsigned char * end = p + text.size();
+        while (p < end) {
+            int len = Vocab::utf8_len(*p);
+            if (p + len > end) len = (int)(end - p);
+            std::string ch((const char *)p, (size_t)len);
+            auto it = char_id_.find(ch);
+            Token id;
+            if (it != char_id_.end()) {
+                id = it->second;
+            } else {
+                if (token_text_.size() > 0xFFFF) { out.push_back(0x10000); p += len; continue; }   // 超出 uint16：整词不收
+                id = (Token)token_text_.size();
+                token_text_.push_back(ch);
+                char_id_.emplace(ch, (uint16_t)id);
+            }
+            out.push_back(id);
+            p += len;
+        }
+        return out;
+    };
     initial_ok_.assign(26, 0);
     // 词图词条：读入时音节编号和字编号按同一偏移追加进 lat_keys_ 与 lat_toks_，词条先按读入顺序进 lat_words_，
-    // 读完后就地排序、分组，每组只留词频最高的 kLatticeKeepMax 条（同词频按读入顺序，偏移即读入顺序）。
-    // 被丢掉的词在两个池里留下的几个编号不回收，换来不需要任何大块临时数组
+    // 读完后就地排序、分组、去重（同词频按读入顺序，偏移即读入顺序）。不截断：哪些词占同音名额要看模型视图
     std::vector<std::pair<uint32_t, LatWord>> raw_init;   // 声母组：init_keys 的下标与单字
     std::vector<std::string> init_keys;
     std::unordered_map<std::string, uint32_t> init_key_id;
@@ -133,10 +317,11 @@ bool Lexicon::load(const std::vector<std::string> & dict_files, const Vocab & vo
             if (line.empty() || line[0] == '#') continue;
             auto f = split(line, '\t');
             if (f.size() < 2) continue;
-            TokenSeq toks = vocab.encode(f[0]);
+            if (f[0].empty() || f[0].size() > (size_t)kLatticeMaxChars * 4) continue;
+            TokenSeq toks = encode_add(f[0]);
             if (toks.empty() || (int)toks.size() > kLatticeMaxChars) continue;
             bool oov = false;
-            for (Token t : toks) if (vocab.is_unknown(t) || t <= kBosToken || t > 0xFFFF) oov = true;
+            for (Token t : toks) if (t <= kBosToken || t > 0xFFFF) oov = true;   // 只剩字表溢出；模型词表外字由视图剔除
             if (oov) continue;
             auto syl = split(f[1], ' ');
             if (syl.size() != toks.size()) continue;
@@ -144,6 +329,7 @@ bool Lexicon::load(const std::vector<std::string> & dict_files, const Vocab & vo
             uint16_t syl_ids[kLatticeMaxChars];
             std::string bucket_key;
             bool bad = false;
+            size_t reg = 0;   // 已登记进音节表的音节数
             for (size_t i = 0; i < toks.size(); i++) {
                 const std::string & s = syl[i];
                 if (s.empty() || s[0] < 'a' || s[0] > 'z') { bad = true; break; }
@@ -159,9 +345,20 @@ bool Lexicon::load(const std::vector<std::string> & dict_files, const Vocab & vo
                     id = it->second;
                 }
                 syl_ids[i] = id;
+                reg = i + 1;
                 bucket_key.push_back(s[0]);
             }
-            if (bad) continue;
+            if (bad) {
+                // 原实现：这一行的字都在词表内时，前面登记的音节留在音节表里
+                if (reg > 0) {
+                    OrphanSyl o;
+                    for (Token t : toks) o.chars.push_back((uint16_t)t);
+                    o.syls.assign(syl_ids, syl_ids + reg);
+                    o.pos = (uint32_t)lat_toks_.size();
+                    orphan_syls_.push_back(std::move(o));
+                }
+                continue;
+            }
             if ((int)toks.size() >= min_chars_ && (int)toks.size() <= max_chars_) {
                 Entry e{};
                 e.n = (uint8_t)toks.size();
@@ -194,10 +391,11 @@ bool Lexicon::load(const std::vector<std::string> & dict_files, const Vocab & vo
         lat_keys_ = {};
         lat_toks_ = {};
         lat_words_ = {};
+        orphan_syls_.clear();
         return false;
     }
 
-    // 词图分组：键相同的词按词频降序（同词频按读入顺序），按字编号去重，每组至多 kLatticeKeepMax 条
+    // 词图分组：键相同的词按词频降序（同词频按读入顺序），按字编号去重，不截断
     auto by_weight = [](const LatWord & a, const LatWord & b) {
         return a.weight != b.weight ? a.weight > b.weight : a.tok_off < b.tok_off;
     };
@@ -205,10 +403,10 @@ bool Lexicon::load(const std::vector<std::string> & dict_files, const Vocab & vo
         return a.n == b.n && std::equal(lat_toks_.begin() + a.tok_off, lat_toks_.begin() + a.tok_off + a.n,
                                         lat_toks_.begin() + b.tok_off);
     };
-    // 把 src[b, e)（已排序）里不重复的前 kLatticeKeepMax 条依次写到 lat_words_[w...]；写位置不超过读位置，可就地进行
+    // 把 src[b, e)（已排序）里不重复的词依次写到 lat_words_[w...]；写位置不超过读位置，可就地进行
     auto emit_group = [&](const LatWord * src, size_t b, size_t e, size_t * w) {
         const size_t start = *w;
-        for (size_t j = b; j < e && *w - start < kLatticeKeepMax; j++) {
+        for (size_t j = b; j < e; j++) {
             const LatWord r = src[j];
             bool dup = false;
             for (size_t k = start; k < *w && !dup; k++) dup = same_toks(r, lat_words_[k]);
@@ -242,7 +440,7 @@ bool Lexicon::load(const std::vector<std::string> & dict_files, const Vocab & vo
             size_t e = b + 1;
             while (e < total && !key_less(k, lat_words_[e])) e++;
             LatGroup g{k.tok_off, (uint32_t)w, k.n, 0};
-            g.count = (uint8_t)emit_group(lat_words_.data(), b, e, &w);
+            g.count = emit_group(lat_words_.data(), b, e, &w);
             lat_groups_.push_back(g);
             b = e;
         }
@@ -261,7 +459,7 @@ bool Lexicon::load(const std::vector<std::string> & dict_files, const Vocab & vo
             LatRange r;
             r.begin = (uint32_t)lat_words_.size();
             size_t w = lat_words_.size();
-            lat_words_.resize(w + std::min(grp.size(), kLatticeKeepMax));
+            lat_words_.resize(w + grp.size());
             r.count = emit_group(grp.data(), 0, grp.size(), &w);
             lat_words_.resize(w);
             lat_initial_[init_keys[raw_init[b].first]] = r;
@@ -289,6 +487,8 @@ bool Lexicon::load(const std::vector<std::string> & dict_files, const Vocab & vo
                 freq_.end());
     freq_.shrink_to_fit();
     entries_.shrink_to_fit();   // 逐条追加时数组按倍数扩容，收缩到实际大小（手机上内存紧）
+    orphan_syls_.shrink_to_fit();
+    id_ = g_lexicon_seq.fetch_add(1) + 1;
     return true;
 }
 
@@ -301,22 +501,22 @@ uint64_t Lexicon::hash_tokens(const uint16_t * t, size_t n) {
     return h;
 }
 
-int Lexicon::word_weight(const TokenSeq & toks) const {
-    if ((int)toks.size() < min_chars_ || (int)toks.size() > max_chars_) return -1;
-    uint16_t t[3];
-    for (size_t i = 0; i < toks.size(); i++) {
-        if (toks[i] > 0xFFFF) return -1;
-        t[i] = (uint16_t)toks[i];
-    }
-    uint64_t k = hash_tokens(t, toks.size());
+int Lexicon::word_weight(const std::string & text, const ModelBinding * b) const {
+    if (!compatible(b)) return -1;
+    const CharSeq c = lookup_chars(text);
+    if ((int)c.size() < min_chars_ || (int)c.size() > max_chars_) return -1;
+    if (b) for (uint16_t x : c) if (b->to_model_[x] < 0) return -1;   // 原实现只收可编码的词
+    uint64_t k = hash_tokens(c.data(), c.size());
     auto it = std::lower_bound(freq_.begin(), freq_.end(), k,
                                [](const FreqEntry & a, uint64_t key) { return a.key < key; });
     return (it != freq_.end() && it->key == k) ? it->weight : -1;
 }
 
-TokenSeq Lexicon::tokens(uint32_t e) const {
+std::string Lexicon::text(uint32_t e) const {
     const Entry & x = entries_[e];
-    return TokenSeq(x.tok, x.tok + x.n);
+    std::string out;
+    for (int i = 0; i < x.n; i++) out += token_text_[x.tok[i]];
+    return out;
 }
 
 bool Lexicon::unit_matches(const InputUnit & u, uint16_t syl) const {
@@ -325,20 +525,21 @@ bool Lexicon::unit_matches(const InputUnit & u, uint16_t syl) const {
     return s.compare(0, u.text.size(), u.text) == 0;
 }
 
-bool Lexicon::can_split_full(const std::string & s) const {
-    // 动态规划：ok[i] 表示前 i 个字母能切成纯音节
+bool Lexicon::can_split_full(const std::string & s, const ModelBinding * b) const {
+    // 动态规划：ok[i] 表示前 i 个字母能切成纯音节（只用视图里启用的音节）
     std::vector<char> ok(s.size() + 1, 0);
     ok[0] = 1;
+    const size_t max_len = max_syl(b);
     for (size_t i = 0; i < s.size(); i++) {
         if (!ok[i]) continue;
-        for (size_t len = 1; len <= max_syllable_len_ && i + len <= s.size(); len++)
-            if (syllable_id_.count(s.substr(i, len))) ok[i + len] = 1;
+        for (size_t len = 1; len <= max_len && i + len <= s.size(); len++)
+            if (syl_lookup(s.substr(i, len), b) >= 0) ok[i + len] = 1;
     }
     return ok[s.size()] != 0;
 }
 
 void Lexicon::segment_from(const std::string & s, size_t pos, Segmentation & cur, std::vector<Segmentation> * out,
-                           int max_segs) const {
+                           int max_segs, const ModelBinding * b) const {
     if ((int)out->size() >= max_segs) return;
     if (pos == s.size()) {
         if (!cur.empty()) out->push_back(cur);
@@ -346,48 +547,48 @@ void Lexicon::segment_from(const std::string & s, size_t pos, Segmentation & cur
     }
     if ((int)cur.size() >= max_chars_) return;
     // 完整音节（长的先试）
-    for (size_t len = std::min(max_syllable_len_, s.size() - pos); len >= 1; len--) {
+    for (size_t len = std::min(max_syl(b), s.size() - pos); len >= 1; len--) {
         std::string sub = s.substr(pos, len);
-        if (!syllable_id_.count(sub)) continue;
+        if (syl_lookup(sub, b) < 0) continue;
         cur.push_back({sub, false});
-        segment_from(s, pos + len, cur, out, max_segs);
+        segment_from(s, pos + len, cur, out, max_segs, b);
         cur.pop_back();
     }
     // 声母：zh、ch、sh，或单个首字母。单个字母本身也是音节时（如 a、e），作为声母时匹配以它开头的音节
     if (is_two_letter_initial(s, pos)) {
         cur.push_back({s.substr(pos, 2), true});
-        segment_from(s, pos + 2, cur, out, max_segs);
+        segment_from(s, pos + 2, cur, out, max_segs, b);
         cur.pop_back();
     }
     char c = s[pos];
-    if (c >= 'a' && c <= 'z' && initial_ok_[(size_t)(c - 'a')]) {
+    if (c >= 'a' && c <= 'z' && init_on(c, b)) {
         cur.push_back({std::string(1, c), true});
-        segment_from(s, pos + 1, cur, out, max_segs);
+        segment_from(s, pos + 1, cur, out, max_segs, b);
         cur.pop_back();
     }
 }
 
-std::vector<Segmentation> Lexicon::segment(const std::string & input, bool * full_pinyin, int max_segs) const {
+std::vector<Segmentation> Lexicon::segment(const std::string & input, const ModelBinding * b, bool * full_pinyin,
+                                           int max_segs) const {
     // 只认小写字母与隔音符（'）；隔音符处必须断开
     std::vector<Segmentation> out;
     if (full_pinyin) *full_pinyin = false;
-    if (input.empty() || entries_.empty()) return out;
+    if (!compatible(b)) return out;
+    if (input.empty() || entries_.empty() || (b && !b->has_entries_)) return out;
     for (char c : input)
         if (!((c >= 'a' && c <= 'z') || c == '\'')) return out;
     auto parts = split(input, '\'');
     if (parts.empty()) return out;
     if (full_pinyin) {
         bool all = true;
-        for (auto & p : parts) if (!can_split_full(p)) { all = false; break; }
+        for (auto & p : parts) if (!can_split_full(p, b)) { all = false; break; }
         *full_pinyin = all;
     }
-    // 各段分别切分，再按段组合（单元总数受 max_chars 限制）
     std::vector<Segmentation> acc = {Segmentation{}};
     for (auto & p : parts) {
-        // 一段内的单元数不超过 max_chars；最少单元数在各段组合之后再检查
         std::vector<Segmentation> mine;
         Segmentation cur;
-        segment_from(p, 0, cur, &mine, max_segs);
+        segment_from(p, 0, cur, &mine, max_segs, b);
         std::vector<Segmentation> next;
         for (auto & a : acc)
             for (auto & m : mine) {
@@ -405,8 +606,9 @@ std::vector<Segmentation> Lexicon::segment(const std::string & input, bool * ful
     return out;
 }
 
-std::vector<uint32_t> Lexicon::match(const std::vector<Segmentation> & segs) const {
+std::vector<uint32_t> Lexicon::match(const std::vector<Segmentation> & segs, const ModelBinding * b) const {
     std::vector<uint32_t> hits;
+    if (!compatible(b)) return hits;
     for (const auto & seg : segs) {
         std::string key;
         for (const auto & u : seg) key.push_back(u.text[0]);
@@ -414,12 +616,12 @@ std::vector<uint32_t> Lexicon::match(const std::vector<Segmentation> & segs) con
         if (it == buckets_.end()) continue;
         for (uint32_t e : it->second) {
             const Entry & x = entries_[e];
+            if (!entry_ok(x, b)) continue;
             bool ok = true;
             for (size_t i = 0; i < seg.size() && ok; i++) ok = unit_matches(seg[i], x.syl[i]);
             if (ok) hits.push_back(e);
         }
     }
-    // 按词频降序；同一个词（字的编号相同）只留词频最高的一条
     std::stable_sort(hits.begin(), hits.end(), [this](uint32_t a, uint32_t b) {
         return entries_[a].weight > entries_[b].weight;
     });
@@ -434,7 +636,9 @@ std::vector<uint32_t> Lexicon::match(const std::vector<Segmentation> & segs) con
     return out;
 }
 
-Lattice Lexicon::build_lattice(const std::string & input, int max_homophones, int max_abbrev) const {
+Lattice Lexicon::build_lattice(const std::string & input, int max_homophones, int max_abbrev,
+                               const ModelBinding * b) const {
+    if (!compatible(b) || (b && !b->has_entries_)) return {};
     if (input.empty() || lat_groups_.empty() || max_homophones <= 0) return {};
     const size_t keep = std::min<size_t>((size_t)max_homophones, kLatticeKeepMax);
     const size_t keep_abbr = std::max(keep, std::min<size_t>(max_abbrev > 0 ? (size_t)max_abbrev : 0, kLatticeAbbrevMax));
@@ -470,22 +674,24 @@ Lattice Lexicon::build_lattice(const std::string & input, int max_homophones, in
         std::string init;
     };
 
-    // 判断 sub 是否为某个合法音节的前缀（含自身）
+    // 判断 sub 是否为某个合法音节的前缀（含自身）；只看视图里启用的音节
     auto is_syl_prefix = [&](const std::string & sub) -> bool {
         if (sub.empty()) return false;
-        for (const auto & s : syllables_) {
-            if (s.size() >= sub.size() && s.compare(0, sub.size(), sub) == 0) return true;
+        for (size_t sid = 0; sid < syllables_.size(); sid++) {
+            const std::string & s = syllables_[sid];
+            if (syl_on((uint16_t)sid, b) && s.size() >= sub.size() && s.compare(0, sub.size(), sub) == 0) return true;
         }
         return false;
     };
+    const size_t max_len = max_syl(b);
 
     std::vector<std::vector<SylEdge>> full_edges(N);
     for (size_t u = 0; u < N; u++) {
-        const size_t lim = std::min(max_syllable_len_, N - u);
+        const size_t lim = std::min(max_len, N - u);
         for (size_t len = 1; len <= lim; len++) {
             if (crosses_break(u, u + len)) break;
-            auto it = syllable_id_.find(clean.substr(u, len));
-            if (it != syllable_id_.end()) full_edges[u].push_back({u + len, it->second});
+            const int id = syl_lookup(clean.substr(u, len), b);
+            if (id >= 0) full_edges[u].push_back({u + len, (uint16_t)id});
         }
     }
 
@@ -525,17 +731,17 @@ Lattice Lexicon::build_lattice(const std::string & input, int max_homophones, in
         for (size_t u = 0; u < N; u++) {
             if (is_two_letter_initial(clean, u) && !crosses_break(u, u + 2)) {
                 std::string s = clean.substr(u, 2);
-                if (lat_initial_.count(s)) init_edges[u].push_back({u + 2, std::move(s)});
+                if (has_initial(s, b)) init_edges[u].push_back({u + 2, std::move(s)});
             }
             char c = clean[u];
-            if (c >= 'a' && c <= 'z' && initial_ok_[(size_t)(c - 'a')]) {
+            if (c >= 'a' && c <= 'z' && init_on(c, b)) {
                 std::string s(1, c);
-                if (lat_initial_.count(s)) init_edges[u].push_back({u + 1, std::move(s)});
+                if (has_initial(s, b)) init_edges[u].push_back({u + 1, std::move(s)});
             }
             // 末尾未完音节（如 chuan -> chuang, tansu -> tansuo 的尾部前缀）
-            if (N - u >= 2 && N - u <= max_syllable_len_ && !crosses_break(u, N)) {
+            if (N - u >= 2 && N - u <= max_len && !crosses_break(u, N)) {
                 std::string tail = clean.substr(u, N - u);
-                if (!syllable_id_.count(tail) && is_syl_prefix(tail)) {
+                if (syl_lookup(tail, b) < 0 && is_syl_prefix(tail)) {
                     bool dup = false;
                     for (const auto & ie : init_edges[u]) if (ie.end == N) { dup = true; break; }
                     if (!dup) init_edges[u].push_back({N, std::move(tail)});
@@ -563,7 +769,7 @@ Lattice Lexicon::build_lattice(const std::string & input, int max_homophones, in
         std::unordered_set<uint64_t> seen_tok;
         for (uint32_t e : it->second) {
             const Entry & x = entries_[e];
-            if (x.n != steps.size()) continue;
+            if (x.n != steps.size() || !entry_ok(x, b)) continue;   // 原实现的桶里只有可编码的词
             bool ok = true;
             for (size_t i = 0; i < steps.size(); i++) {
                 const std::string & s = syllables_[x.syl[i]];
@@ -578,10 +784,10 @@ Lattice Lexicon::build_lattice(const std::string & input, int max_homophones, in
             if (!ok) continue;
             uint64_t tk = hash_tokens(x.tok, x.n);
             if (!seen_tok.insert(tk).second) continue;
-            // 只收该读音同音组里保留下来的词（与全拼精确边同一批词）
-            if (const LatGroup * g = find_group(x.syl, x.n)) {
-                for (uint32_t k = 0; k < g->count; k++) {
-                    const LatWord & lw = lat_words_[g->begin + k];
+            // 只收该读音同音组里保留下来的词（与全拼精确边同一批词）；保留的是前 kLatticeKeepMax 个可编码词
+            if (const LatGroup * g = find_group(x.syl, x.n, b)) {
+                for (uint32_t k : retained(*g, b)) {
+                    const LatWord & lw = lat_words_[k];
                     if (lw.n == x.n && std::equal(x.tok, x.tok + x.n, lat_toks_.begin() + lw.tok_off)) {
                         dst->push_back(make_word(lw));
                         found++;
@@ -608,8 +814,8 @@ Lattice Lexicon::build_lattice(const std::string & input, int max_homophones, in
                 visits++;
                 if (visits > 256) return;
                 key[key_n++] = e.id;
-                if (const LatGroup * g = find_group(key, key_n)) {
-                    append_words(g->begin, std::min<size_t>(keep, g->count), &spans[e.end]);
+                if (const LatGroup * g = find_group(key, key_n, b)) {
+                    append_words(g->begin, g->count, keep, b, &spans[e.end]);
                 }
                 self(self, e.end, depth + 1);
                 key_n--;
@@ -665,20 +871,20 @@ Lattice Lexicon::build_lattice(const std::string & input, int max_homophones, in
                 if (!bwd[ie.end]) continue;
                 if (spans.count(ie.end)) continue;
                 auto it = lat_initial_.find(ie.init);
-                if (it != lat_initial_.end()) {
-                    append_words(it->second.begin, std::min<size_t>(keep, it->second.count), &spans[ie.end]);
+                if (it != lat_initial_.end() && has_initial(ie.init, b)) {
+                    append_words(it->second.begin, it->second.count, keep, b, &spans[ie.end]);
                 } else if (ie.end == N) {
-                    // 末尾多字母未完音节（如 chuan 未在 initial 表里）：查以该前缀开头的单字
+                    // 末尾多字母未完音节（如 chuan 未在 initial 表里）：查以该前缀开头的单字。
+                    // 按原实现的音节登记顺序走（同词频时影响先后）
                     auto & dst = spans[ie.end];
-                    for (size_t sid = 0; sid < syllables_.size(); sid++) {
-                        const std::string & s = syllables_[sid];
+                    auto visit = [&](uint16_t sk) {
+                        const std::string & s = syllables_[sk];
                         if (s.size() >= ie.init.size() && s.compare(0, ie.init.size(), ie.init) == 0) {
-                            const uint16_t sk = (uint16_t)sid;
-                            if (const LatGroup * g = find_group(&sk, 1)) {
-                                append_words(g->begin, std::min<size_t>(keep, g->count), &dst);
-                            }
+                            if (const LatGroup * g = find_group(&sk, 1, b)) append_words(g->begin, g->count, keep, b, &dst);
                         }
-                    }
+                    };
+                    if (b) for (uint16_t sk : b->syl_order_) visit(sk);
+                    else for (size_t sid = 0; sid < syllables_.size(); sid++) visit((uint16_t)sid);
                 }
             }
         }
@@ -702,14 +908,16 @@ Lattice Lexicon::build_lattice(const std::string & input, int max_homophones, in
     return lattice;
 }
 
-std::vector<std::string> Lexicon::homophones(const TokenSeq & toks, size_t max) const {
+std::vector<std::string> Lexicon::homophones(const std::string & text, size_t max, const ModelBinding * b) const {
     std::vector<std::string> out;
+    if (!compatible(b)) return out;
+    const CharSeq toks = lookup_chars(text);
     const size_t n = toks.size();
     if (n == 0 || n > (size_t)kLatticeMaxChars || max == 0) return out;
+    if (b) for (uint16_t c : toks) if (b->to_model_[c] < 0) return out;   // 原实现：词表外字编不成号，查不到读音
     const std::vector<uint16_t> * rd[kLatticeMaxChars];
     for (size_t i = 0; i < n; i++) {
-        if (toks[i] < 0 || toks[i] > 0xFFFF) return out;
-        auto it = char_syl_.find((uint16_t)toks[i]);
+        auto it = char_syl_.find(toks[i]);
         if (it == char_syl_.end() || it->second.empty()) return out;
         rd[i] = &it->second;
     }
@@ -717,19 +925,22 @@ std::vector<std::string> Lexicon::homophones(const TokenSeq & toks, size_t max) 
     size_t idx[kLatticeMaxChars] = {0};
     for (int tries = 0; tries < 81; tries++) {
         for (size_t i = 0; i < n; i++) ids[i] = (*rd[i])[idx[i]];
-        if (const LatGroup * g = find_group(ids, n)) {
+        if (const LatGroup * g = find_group(ids, n, b)) {
             auto is_orig = [&](const LatWord & w) {
                 if (w.n != n) return false;
                 for (size_t i = 0; i < n; i++)
-                    if (lat_toks_[w.tok_off + i] != (uint16_t)toks[i]) return false;
+                    if (lat_toks_[w.tok_off + i] != toks[i]) return false;
                 return true;
             };
+            const std::vector<uint32_t> keep = retained(*g, b);
             bool has = false;
-            for (uint32_t k = 0; k < g->count && !has; k++) has = is_orig(lat_words_[g->begin + k]);
+            for (uint32_t k : keep) if (!has) has = is_orig(lat_words_[k]);
             if (has) {
-                for (uint32_t k = 0; k < g->count && out.size() < max; k++) {
-                    const LatWord & w = lat_words_[g->begin + k];
-                    if (!is_orig(w)) out.push_back(make_word(w).text);
+                for (uint32_t k : keep) {
+                    if (out.size() >= max) break;
+                    const LatWord & w = lat_words_[k];
+                    if (is_orig(w)) continue;
+                    out.push_back(make_word(w).text);
                 }
                 return out;
             }
@@ -745,36 +956,30 @@ std::vector<std::string> Lexicon::homophones(const TokenSeq & toks, size_t max) 
     return out;
 }
 
-bool Lexicon::full_pinyin(const std::string & s) const {
-    const size_t n = s.size();
-    std::vector<char> ok(n + 1, 0);
-    ok[0] = 1;
-    for (size_t i = 0; i < n; i++) {
-        if (!ok[i]) continue;
-        for (size_t len = 1; len <= max_syllable_len_ && i + len <= n; len++) {
-            if (syllable_id_.count(s.substr(i, len))) ok[i + len] = 1;
-        }
-    }
-    return ok[n];
+bool Lexicon::full_pinyin(const std::string & s, const ModelBinding * b) const {
+    return can_split_full(s, b);
 }
 
 // 全拼加上最后一个没打完的音节（如 zhegew 的 w）：用户在正常打拼音，全小写输入时不找英文
-bool Lexicon::pinyin_with_tail(const std::string & s) const {
+bool Lexicon::pinyin_with_tail(const std::string & s, const ModelBinding * b) const {
     const size_t n = s.size();
+    const size_t max_len = max_syl(b);
     std::vector<char> ok(n + 1, 0);
     ok[0] = 1;
     for (size_t i = 0; i < n; i++) {
         if (!ok[i]) continue;
-        for (size_t len = 1; len <= max_syllable_len_ && i + len <= n; len++) {
-            if (syllable_id_.count(s.substr(i, len))) ok[i + len] = 1;
+        for (size_t len = 1; len <= max_len && i + len <= n; len++) {
+            if (syl_lookup(s.substr(i, len), b) >= 0) ok[i + len] = 1;
         }
     }
     if (ok[n]) return true;
     for (size_t i = 0; i < n; i++) {
-        if (!ok[i] || n - i > max_syllable_len_) continue;
+        if (!ok[i] || n - i > max_len) continue;
         const std::string tail = s.substr(i);
-        for (const auto & syl : syllables_) {
-            if (syl.size() > tail.size() && syl.compare(0, tail.size(), tail) == 0) return true;
+        for (size_t sid = 0; sid < syllables_.size(); sid++) {
+            const std::string & syl = syllables_[sid];
+            if (syl_on((uint16_t)sid, b) && syl.size() > tail.size() && syl.compare(0, tail.size(), tail) == 0)
+                return true;
         }
     }
     return false;
@@ -812,8 +1017,87 @@ void Lexicon::load_english(const std::vector<std::string> & files) {
     }
 }
 
+
+// ---------------- LexiconSnapshot
+
+std::shared_ptr<const LexiconSnapshot> LexiconSnapshot::make(std::shared_ptr<const Lexicon> lex,
+                                                             std::shared_ptr<const ModelBinding> model) {
+    if (!lex || lex->id() == 0) return nullptr;
+    if (model && (!lex->compatible(model.get()) || !model->usable())) return nullptr;
+    std::shared_ptr<LexiconSnapshot> s(new LexiconSnapshot());
+    s->lex_ = std::move(lex);
+    s->model_ = std::move(model);
+    return s;
+}
+
+std::string LexiconSnapshot::cache_key() const {
+    return std::to_string(lex_->id()) + ":" + (model_ ? std::to_string(model_->id()) : std::string("text"));
+}
+
+Lattice LexiconSnapshot::lattice(const std::string & input, int max_homophones, int max_abbrev,
+                                 size_t * rejected) const {
+    if (rejected) *rejected = 0;
+    Lattice lat = lex_->build_lattice(input, max_homophones, max_abbrev, model_.get());
+    if (!model_) return lat;
+    for (auto & spans : lat)
+        for (auto & sp : spans) {
+            std::vector<LatticeWord> kept;
+            kept.reserve(sp.words.size());
+            for (auto & w : sp.words) {
+                if (model_->encode(w, &w.tokens)) kept.push_back(std::move(w));
+                else if (rejected) (*rejected)++;
+            }
+            sp.words.swap(kept);
+        }
+    return lat;
+}
+
+std::vector<Segmentation> LexiconSnapshot::segment(const std::string & input, bool * full_pinyin,
+                                                   int max_segs) const {
+    return lex_->segment(input, model_.get(), full_pinyin, max_segs);
+}
+
+std::vector<uint32_t> LexiconSnapshot::match(const std::vector<Segmentation> & segs) const {
+    return lex_->match(segs, model_.get());
+}
+
+bool LexiconSnapshot::encode(uint32_t entry, TokenSeq * out) const {
+    if (!model_) {
+        if (out) out->clear();
+        return false;
+    }
+    return model_->encode(*lex_, entry, out);
+}
+
+Lattice LexiconSnapshot::mixed_lattice(const std::string & input, int max_homophones, int max_abbrev,
+                                       const MixedOptions & opt, size_t * rejected) const {
+    if (rejected) *rejected = 0;
+    Lattice lat = lex_->build_mixed_lattice(input, max_homophones, max_abbrev, opt, model_.get());
+    if (!model_) return lat;
+    for (auto & spans : lat)
+        for (auto & sp : spans) {
+            std::vector<LatticeWord> kept;
+            kept.reserve(sp.words.size());
+            for (auto & w : sp.words) {
+                if (w.english || model_->encode(w, &w.tokens)) kept.push_back(std::move(w));
+                else if (rejected) (*rejected)++;
+            }
+            sp.words.swap(kept);
+        }
+    return lat;
+}
+
+int LexiconSnapshot::word_weight(const std::string & text) const {
+    return lex_->word_weight(text, model_.get());
+}
+
+std::vector<std::string> LexiconSnapshot::homophones(const std::string & text, size_t max) const {
+    return lex_->homophones(text, max, model_.get());
+}
+
 Lattice Lexicon::build_mixed_lattice(const std::string & input, int max_homophones, int max_abbrev,
-                                     const MixedOptions & opt) const {
+                                     const MixedOptions & opt, const ModelBinding * b) const {
+    if (!compatible(b) || (b && !b->has_entries_)) return {};
     std::string clean, typed;
     std::vector<char> upper;
     std::vector<char> brk(input.size() + 1, 0);
@@ -881,20 +1165,20 @@ Lattice Lexicon::build_mixed_lattice(const std::string & input, int max_homophon
             en_ends.insert(v);
         }
     }
-    const bool all_pinyin = !any_upper && pinyin_with_tail(clean);
+    const bool all_pinyin = !any_upper && pinyin_with_tail(clean, b);
     if (opt.lower && (!all_pinyin || opt.lower_ambiguous)) {
         // 高歧义英文识别（lower_ambiguous）：整串能切成全拼时，只收两端都落在音节边界上的英文词（xie|bug、ge|meeting），
         // 跨音节拼出的碎片（x|ing、l|ish）不进词图，省掉多数纯拼音输入的混输解码
         // 边界由全拼音节和词典里的小写英文词共同划分（meet|ing 这类连续英文也算）
         std::vector<char> at_start(N + 1, 1), at_end(N + 1, 1);
         if (all_pinyin) {
-            const size_t span = std::max(max_syllable_len_, kEnglishMaxLen);
+            const size_t span = std::max(max_syl(b), kEnglishMaxLen);
             auto unit = [&](size_t u, size_t v) {
                 if (crosses_break(u, v)) return false;
                 const std::string sub = clean.substr(u, v - u);
-                if (v - u <= max_syllable_len_ && syllable_id_.count(sub)) return true;
+                if (v - u <= max_syl(b) && syl_lookup(sub, b) >= 0) return true;
                 return v - u >= (size_t)std::max(1, opt.lower_min_len) && v - u <= kEnglishMaxLen && en_.count(sub) &&
-                       !full_pinyin(sub);
+                       !full_pinyin(sub, b);
             };
             std::fill(at_start.begin(), at_start.end(), 0);
             std::fill(at_end.begin(), at_end.end(), 0);
@@ -905,7 +1189,7 @@ Lattice Lexicon::build_mixed_lattice(const std::string & input, int max_homophon
             }
             at_end[N] = 1;
             for (size_t u = N; u-- > 0;) {
-                if (pinyin_with_tail(clean.substr(u))) { at_end[u] = 1; continue; }
+                if (pinyin_with_tail(clean.substr(u), b)) { at_end[u] = 1; continue; }
                 for (size_t v = u + 1; v <= N && v - u <= span && !at_end[u]; v++) if (at_end[v] && unit(u, v)) at_end[u] = 1;
             }
         }
@@ -917,7 +1201,7 @@ Lattice Lexicon::build_mixed_lattice(const std::string & input, int max_homophon
                 if (upper[v - 1]) break;   // 全小写的词；含大写的已由上面处理
                 const std::string sub = clean.substr(u, len);
                 auto it = en_.find(sub);
-                if (it == en_.end() || full_pinyin(sub) || !at_end[v]) continue;
+                if (it == en_.end() || full_pinyin(sub, b) || !at_end[v]) continue;
                 LatticeWord w;
                 w.text = sub;
                 w.english = true;
@@ -935,14 +1219,14 @@ Lattice Lexicon::build_mixed_lattice(const std::string & input, int max_homophon
     from.insert(0);
     to.insert(N);
     for (size_t a : from) {
-        for (size_t b : to) {
-            if (b <= a) continue;
+        for (size_t z : to) {
+            if (z <= a) continue;
             std::string raw;
-            for (size_t k = a; k < b; k++) {
+            for (size_t k = a; k < z; k++) {
                 if (k > a && brk[k]) raw.push_back('\'');
                 raw.push_back(clean[k]);
             }
-            Lattice sub = build_lattice(raw, max_homophones, max_abbrev);
+            Lattice sub = build_lattice(raw, max_homophones, max_abbrev, b);
             if (sub.empty()) continue;
             for (size_t p = 0; p < sub.size(); p++) {
                 for (auto & sp : sub[p]) {

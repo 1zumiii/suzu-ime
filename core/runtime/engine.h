@@ -365,11 +365,10 @@ private:
     double failed_at_ms_ = 0;
     uint64_t failed_gen_ = 0;
 
-    std::shared_ptr<const Vocab> vocab_;   // 调用方用它分词；模型就绪时发布，卸载时撤回
-    std::shared_ptr<const Lexicon> lexicon_;   // 候选生成的词典索引；与模型一同加载与卸载
-    std::string lexicon_sig_;              // 最近一次开始读词典时各文件的清单、大小与修改时间（见 set_lexicon_dir）
-    uint64_t lexicon_gen_ = 0;             // 每发布一份新的词典索引加一；生成结果的缓存键带上它，换词典后旧结果不会被取到
-    std::shared_ptr<Scorer> model_;        // 只在工作线程上访问：单个模型，或两个模型的组合
+    std::shared_ptr<const Vocab> vocab_;           // 调用方用它分词；模型就绪时发布，卸载时撤回
+    std::shared_ptr<const LexiconSnapshot> lexicon_;   // 当前生效的“文本索引 + 模型视图”不可变快照
+    std::string lexicon_sig_;                      // 最近一次开始读词典时各文件的清单、大小与修改时间（见 set_lexicon_dir）
+    std::shared_ptr<Scorer> model_;                // 只在工作线程上访问：单个模型，或两个模型的组合
     FusedModel * fused_ = nullptr;          // model_ 是组合时指向它（同样只在工作线程上访问）
     // 已加载的模型实例（只在工作线程上访问）：换组合时，仍被选中的模型直接复用，不重新读文件
     struct PoolEntry {
@@ -383,10 +382,11 @@ private:
     uint64_t weights_gen_ = 0;
     std::string fusion_error_;             // 最近一次加载失败的原因（只含路径与数字）
     std::string fusion_loaded_;            // 已加载的组合描述（JSON 片段）
-    // 换组合时暂存的词典索引：新组合的词表与它的词表完全相同、词典文件也没变时直接沿用，省掉重读
-    std::shared_ptr<const Lexicon> lex_stash_;
-    std::shared_ptr<const Vocab> lex_stash_vocab_;
-    std::string lex_stash_sig_, lex_stash_dir_, lex_stash_user_dir_;
+    // 词表解耦（ime-172 D2）：纯文本词典索引与按 Vocab::same_as 缓存的模型视图。
+    // 换模型但词典文件未变时直接在同一代文本索引上重绑/复用视图，不再整份重读词典；换代时清空视图缓存。
+    std::shared_ptr<const Lexicon> lex_base_;
+    std::vector<std::shared_ptr<const ModelBinding>> lex_bindings_;
+    std::string lex_base_sig_, lex_base_dir_, lex_base_user_dir_;
     std::mutex load_observer_mu_;
     std::shared_ptr<const LoadObserver> load_observer_;
 
@@ -402,7 +402,7 @@ private:
 
     // 词图神经束搜索的逐词分数缓存（只在工作线程上访问，无锁）
     TokenSeq lattice_word_ctx_;
-    uint64_t lattice_word_lex_gen_ = 0;
+    std::string lattice_word_lex_key_;
     // 超过上限时在下一次请求开始前整体清空。每条约 150 字节，长句每键会新增数千条，上限太小会让长句每键都从头算
     static constexpr size_t kLatticeWordCacheMax = 65536;
     std::unordered_map<std::string, double> lattice_word_cache_;
@@ -417,7 +417,7 @@ private:
     int typo_sched_ = 1;
     bool typo_load_failed_ = false;
     TokenSeq typo_word_ctx_;
-    uint64_t typo_word_lex_gen_ = 0;
+    std::string typo_word_lex_key_;
     uint64_t typo_word_wgen_ = 0;
     std::unordered_map<std::string, double> typo_word_cache_;
 
@@ -427,7 +427,7 @@ private:
         std::vector<double> scores;
     };
     TokenSeq lattice_snap_ctx_;
-    uint64_t lattice_snap_lex_gen_ = 0;
+    std::string lattice_snap_lex_key_;
     std::unordered_map<std::string, LatticeSnapshot> lattice_snap_cache_;
     EngineStats stats_;
     double last_use_ms_ = 0;

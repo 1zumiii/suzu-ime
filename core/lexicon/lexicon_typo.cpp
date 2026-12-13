@@ -63,22 +63,25 @@ bool Keyboard::adjacent(char a, char b) const {
 }
 
 TypoLattice Lexicon::build_lattice_typo(const std::string & input, int max_homophones, int max_abbrev,
-                                            const Keyboard & kb, const TypoOptions & opt) const {
+                                        const Keyboard & kb, const TypoOptions & opt, const ModelBinding * b) const {
     TypoLattice out;
-    out.lat = build_lattice(input, max_homophones, max_abbrev);   // 与正式实现逐字相同的精确词图
+    out.lat = build_lattice(input, max_homophones, max_abbrev, b);   // 视图版精确词图（已与原实现逐项对照）
     out.exact_empty = out.lat.empty();
     auto fill_exact_src = [&]() {
         out.src.assign(out.lat.size(), {});
         for (size_t u = 0; u < out.lat.size(); u++)
             for (const auto & sp : out.lat[u]) out.src[u].push_back(std::vector<WordSource>(sp.words.size()));
     };
-    if (opt.mode == TypoMode::None || input.empty() || lat_groups_.empty() || max_homophones <= 0) {
+    // 原实现：lat_groups_.empty()。视图下“这个模型没有任何组”与原实现“加载出空组表”等价；
+    // 视图不兼容（错代）时直接返回空，与其他查询接口一致
+    if (!compatible(b)) return {};
+    if (opt.mode == TypoMode::None || input.empty() || lat_groups_.empty() || (b && !b->has_entries_) ||
+        max_homophones <= 0) {
         fill_exact_src();
         return out;
     }
     const size_t keep = std::min<size_t>((size_t)max_homophones, kLatticeKeepMax);
 
-    // ---- 与 build_lattice 相同的输入清理、精确音节边、声母边（只用来判断可达，不改精确词图） ----
     std::string clean;
     std::vector<char> forced_break(input.size() + 1, 0);
     for (char c : input) {
@@ -92,20 +95,23 @@ TypoLattice Lexicon::build_lattice_typo(const std::string & input, int max_homop
         for (size_t k = u + 1; k < v; k++) if (forced_break[k]) return true;
         return false;
     };
+    // 原实现遍历 syllables_（加载时只登记可编码行的音节）；这里只看视图启用的音节
     auto is_syl_prefix = [&](const std::string & sub) {
-        for (const auto & s : syllables_)
-            if (s.size() >= sub.size() && s.compare(0, sub.size(), sub) == 0) return true;
+        for (size_t sid = 0; sid < syllables_.size(); sid++) {
+            const std::string & s = syllables_[sid];
+            if (syl_on((uint16_t)sid, b) && s.size() >= sub.size() && s.compare(0, sub.size(), sub) == 0) return true;
+        }
         return false;
     };
+    const size_t max_len = max_syl(b);
     struct Edge { size_t end; uint16_t id; };
     std::vector<std::vector<Edge>> full(N);
     for (size_t u = 0; u < N; u++)
-        for (size_t len = 1; len <= std::min(max_syllable_len_, N - u); len++) {
+        for (size_t len = 1; len <= std::min(max_len, N - u); len++) {
             if (crosses_break(u, u + len)) break;
-            auto it = syllable_id_.find(clean.substr(u, len));
-            if (it != syllable_id_.end()) full[u].push_back({u + len, it->second});
+            const int id = syl_lookup(clean.substr(u, len), b);
+            if (id >= 0) full[u].push_back({u + len, (uint16_t)id});
         }
-    // 声母边：与 build_lattice 相同，只在纯全拼到不了终点时启用（只用精确边判断，精确保护不变）
     std::vector<std::vector<std::pair<size_t, std::string>>> init(N);
     bool use_init = false;
     {
@@ -117,14 +123,13 @@ TypoLattice Lexicon::build_lattice_typo(const std::string & input, int max_homop
     }
     if (use_init) {
         for (size_t u = 0; u < N; u++) {
-            if (two_letter_initial(clean, u) && !crosses_break(u, u + 2) && lat_initial_.count(clean.substr(u, 2)))
+            if (two_letter_initial(clean, u) && !crosses_break(u, u + 2) && has_initial(clean.substr(u, 2), b))
                 init[u].push_back({u + 2, clean.substr(u, 2)});
             const char c = clean[u];
-            if (initial_ok_[(size_t)(c - 'a')] && lat_initial_.count(std::string(1, c)))
-                init[u].push_back({u + 1, std::string(1, c)});
-            if (N - u >= 2 && N - u <= max_syllable_len_ && !crosses_break(u, N)) {
+            if (init_on(c, b) && has_initial(std::string(1, c), b)) init[u].push_back({u + 1, std::string(1, c)});
+            if (N - u >= 2 && N - u <= max_len && !crosses_break(u, N)) {
                 std::string tail = clean.substr(u, N - u);
-                if (!syllable_id_.count(tail) && is_syl_prefix(tail)) {
+                if (syl_lookup(tail, b) < 0 && is_syl_prefix(tail)) {
                     bool dup = false;
                     for (const auto & ie : init[u]) if (ie.first == N) dup = true;
                     if (!dup) init[u].push_back({N, tail});
@@ -133,10 +138,10 @@ TypoLattice Lexicon::build_lattice_typo(const std::string & input, int max_homop
         }
     }
 
-    // ---- 纠错音节边：[u, u+len) 换一个字母后是音节。代价和启用条件按这条边自己的音节算 ----
+    // ---- 纠错音节边：目标音节须在视图里启用（原实现的音节表里根本没有只来自词表外字的音节）
     std::vector<std::vector<int32_t>> typo_from(N);
     for (size_t u = 0; u < N; u++)
-        for (size_t len = 1; len <= std::min(max_syllable_len_, N - u); len++) {
+        for (size_t len = 1; len <= std::min(max_len, N - u); len++) {
             if (crosses_break(u, u + len)) break;
             const std::string s = clean.substr(u, len);
             const bool s_prefix = is_syl_prefix(s);
@@ -144,12 +149,12 @@ TypoLattice Lexicon::build_lattice_typo(const std::string & input, int max_homop
                 for (char c : kb.neighbors(s[k])) {
                     std::string t = s;
                     t[k] = c;
-                    auto it = syllable_id_.find(t);
-                    if (it == syllable_id_.end()) continue;
+                    const int sid = syl_lookup(t, b);
+                    if (sid < 0) continue;
                     TypoSyl e;
                     e.begin = (uint32_t)u;
                     e.end = (uint32_t)(u + len);
-                    e.syl = it->second;
+                    e.syl = (uint16_t)sid;
                     e.pos = (uint32_t)(u + k);
                     e.typed = s[k];
                     e.truth = c;
@@ -174,9 +179,8 @@ TypoLattice Lexicon::build_lattice_typo(const std::string & input, int max_homop
     out.stats.typo_syls = out.syls.size();
     if (out.syls.empty()) { fill_exact_src(); return out; }
 
-    // ---- 带编辑次数的可达：f[e][u] 从 0 用恰好 e 次纠错到 u；b[e][v] 从 v 用恰好 e 次纠错到终点 ----
-    std::vector<char> f[2], b[2];
-    for (int e = 0; e < 2; e++) { f[e].assign(N + 1, 0); b[e].assign(N + 1, 0); }
+    std::vector<char> f[2], bk[2];
+    for (int e = 0; e < 2; e++) { f[e].assign(N + 1, 0); bk[e].assign(N + 1, 0); }
     f[0][0] = 1;
     for (size_t u = 0; u < N; u++)
         for (int e = 0; e < 2; e++) {
@@ -185,35 +189,35 @@ TypoLattice Lexicon::build_lattice_typo(const std::string & input, int max_homop
             for (const auto & x : init[u]) f[e][x.first] = 1;
             if (e == 0) for (int32_t t : typo_from[u]) f[1][out.syls[t].end] = 1;
         }
-    b[0][N] = 1;
+    bk[0][N] = 1;
     for (size_t u = N; u-- > 0;)
         for (int e = 0; e < 2; e++) {
             bool r = false;
-            for (const auto & x : full[u]) r = r || b[e][x.end];
-            for (const auto & x : init[u]) r = r || b[e][x.first];
-            if (e == 1) for (int32_t t : typo_from[u]) r = r || b[0][out.syls[t].end];
-            b[e][u] = r;
+            for (const auto & x : full[u]) r = r || bk[e][x.end];
+            for (const auto & x : init[u]) r = r || bk[e][x.first];
+            if (e == 1) for (int32_t t : typo_from[u]) r = r || bk[0][out.syls[t].end];
+            bk[e][u] = r;
         }
-    auto ctx_ok = [&](size_t u, size_t v) { return (f[1][u] && b[0][v]) || (f[0][u] && b[1][v]); };
+    auto ctx_ok = [&](size_t u, size_t v) { return (f[1][u] && bk[0][v]) || (f[0][u] && bk[1][v]); };
 
-    // ---- 纠错一轮：每个起点 DFS，一个词至多消费一条纠错音节边 ----
     if (out.lat.empty()) out.lat.assign(N + 1, {});
     fill_exact_src();
     struct Cand { LatticeWord w; WordSource s; };
     for (size_t u = 0; u < N; u++) {
-        if (!((f[0][u] || f[1][u]) && (b[0][u] || b[1][u]))) continue;
+        if (!((f[0][u] || f[1][u]) && (bk[0][u] || bk[1][u]))) continue;
         std::map<size_t, std::vector<Cand>> cands;
         uint16_t key[kLatticeMaxChars];
         size_t key_n = 0;
         int visits = 0;
         bool hit = false;
         auto emit = [&](size_t v, int32_t typo) {
-            const bool ok = typo >= 0 ? (f[0][u] && b[0][v]) : ctx_ok(u, v);
+            const bool ok = typo >= 0 ? (f[0][u] && bk[0][v]) : ctx_ok(u, v);
             if (!ok) return;
-            const LatGroup * g = find_group(key, key_n);
+            const LatGroup * g = find_group(key, key_n, b);
             if (!g) return;
-            for (uint32_t k = 0; k < g->count; k++) {
-                Cand c{make_word(lat_words_[g->begin + k]), {}};
+            // 原实现：组内（加载时过滤后截到 15）的全部词。视图：前 15 个可编码词
+            for (uint32_t wi : retained(*g, b)) {
+                Cand c{make_word(lat_words_[wi]), {}};
                 if (typo >= 0) {
                     c.s.kind = WordSource::Typo;
                     c.s.typo = typo;
@@ -227,17 +231,17 @@ TypoLattice Lexicon::build_lattice_typo(const std::string & input, int max_homop
         auto dfs = [&](auto && self, size_t cur, int depth, int32_t typo) -> void {
             if (cur >= N || depth >= kLatticeMaxChars) return;
             for (const auto & x : full[cur]) {
-                if (!(typo >= 0 ? b[0][x.end] : (b[0][x.end] || b[1][x.end]))) continue;
+                if (!(typo >= 0 ? bk[0][x.end] : (bk[0][x.end] || bk[1][x.end]))) continue;
                 if (++visits > opt.typo_visits) { hit = true; return; }
                 key[key_n++] = x.id;
                 emit(x.end, typo);
                 self(self, x.end, depth + 1, typo);
                 key_n--;
             }
-            if (typo >= 0) return;   // 一个词至多一处纠错
+            if (typo >= 0) return;
             for (int32_t t : typo_from[cur]) {
                 const TypoSyl & e = out.syls[t];
-                if (!b[0][e.end]) continue;
+                if (!bk[0][e.end]) continue;
                 if (++visits > opt.typo_visits) { hit = true; return; }
                 key[key_n++] = e.syl;
                 emit(e.end, t);
@@ -247,18 +251,18 @@ TypoLattice Lexicon::build_lattice_typo(const std::string & input, int max_homop
         };
         dfs(dfs, u, 0, -1);
         if (hit) out.stats.visit_cap_hits++;
-        // 声母单字边：纠错路径上新出现的位置也要能走下去（与 build_lattice 的兜底单字边相同，记为 Context）
         if (use_init) {
             for (const auto & ie : init[u]) {
                 if (!ctx_ok(u, ie.first) || cands.count(ie.first)) continue;
+                if (!has_initial(ie.second, b)) continue;
                 auto it = lat_initial_.find(ie.second);
                 if (it == lat_initial_.end()) continue;
-                for (uint32_t k = 0; k < std::min<uint32_t>((uint32_t)keep, it->second.count); k++)
-                    cands[ie.first].push_back({make_word(lat_words_[it->second.begin + k]), {WordSource::Context, -2, 0}});
+                std::vector<LatticeWord> ws;
+                append_words(it->second.begin, it->second.count, keep, b, &ws);
+                for (auto & w : ws) cands[ie.first].push_back({std::move(w), {WordSource::Context, -2, 0}});
             }
         }
 
-        // ---- 词边生成之后去重：同文同跨度精确优先，其次 Context，再次代价小的纠错来源 ----
         auto & spans = out.lat[u];
         for (auto & kv : cands) {
             const size_t v = kv.first;
@@ -274,20 +278,20 @@ TypoLattice Lexicon::build_lattice_typo(const std::string & input, int max_homop
                 auto it = best.find(c.w.text);
                 if (it == best.end()) { best.emplace(c.w.text, keep_c.size()); keep_c.push_back(std::move(c)); continue; }
                 Cand & o = keep_c[it->second];
-                auto better = [](const Cand & a, const Cand & b) {
-                    if (a.s.kind != b.s.kind) return a.s.kind == WordSource::Context;
-                    if (a.s.cost != b.s.cost) return a.s.cost < b.s.cost;
-                    return a.w.weight > b.w.weight;
+                auto better = [](const Cand & a, const Cand & bb) {
+                    if (a.s.kind != bb.s.kind) return a.s.kind == WordSource::Context;
+                    if (a.s.cost != bb.s.cost) return a.s.cost < bb.s.cost;
+                    return a.w.weight > bb.w.weight;
                 };
                 if (o.s.kind == WordSource::Typo || c.s.kind == WordSource::Typo) out.stats.typo_merged++;
                 if (better(c, o)) o = std::move(c);
             }
             std::vector<Cand> ctx, typ;
             for (auto & c : keep_c) (c.s.kind == WordSource::Context ? ctx : typ).push_back(std::move(c));
-            std::stable_sort(ctx.begin(), ctx.end(), [](const Cand & a, const Cand & b) { return a.w.weight > b.w.weight; });
-            std::stable_sort(typ.begin(), typ.end(), [&](const Cand & a, const Cand & b) {
-                if (!opt.typo_by_weight && a.s.cost != b.s.cost) return a.s.cost < b.s.cost;
-                return a.w.weight > b.w.weight;
+            std::stable_sort(ctx.begin(), ctx.end(), [](const Cand & a, const Cand & bb) { return a.w.weight > bb.w.weight; });
+            std::stable_sort(typ.begin(), typ.end(), [&](const Cand & a, const Cand & bb) {
+                if (!opt.typo_by_weight && a.s.cost != bb.s.cost) return a.s.cost < bb.s.cost;
+                return a.w.weight > bb.w.weight;
             });
             if (opt.keep_context && ctx.size() > opt.keep_context) {
                 out.stats.capped_context += ctx.size() - opt.keep_context;
@@ -311,19 +315,40 @@ TypoLattice Lexicon::build_lattice_typo(const std::string & input, int max_homop
                 }
         }
     }
-    // 纠错代价写进 prior，只写一次（解码器沿边累加 prior，打分器和重排层不得再扣）
     if (opt.apply_prior)
         for (size_t u = 0; u < out.lat.size(); u++)
             for (size_t j = 0; j < out.lat[u].size(); j++)
                 for (size_t i = 0; i < out.lat[u][j].words.size(); i++)
-                    if (out.src[u][j][i].kind == WordSource::Typo) out.lat[u][j].words[i].prior -= opt.prior_scale * out.src[u][j][i].cost;
-    // 词图本身须能从 0 走到 N
+                    if (out.src[u][j][i].kind == WordSource::Typo)
+                        out.lat[u][j].words[i].prior -= opt.prior_scale * out.src[u][j][i].cost;
     std::vector<char> lf(N + 1, 0);
     lf[0] = 1;
     for (size_t u = 0; u < N; u++)
         if (lf[u]) for (const auto & sp : out.lat[u]) lf[sp.end] = 1;
     if (!lf[N]) { out.lat.clear(); out.src.clear(); }
     return out;
+}
+
+TypoLattice LexiconSnapshot::typo_lattice(const std::string & input, int max_homophones, int max_abbrev,
+                                          const Keyboard & kb, const TypoOptions & opt, size_t * rejected) const {
+    if (rejected) *rejected = 0;
+    TypoLattice tl = lex_->build_lattice_typo(input, max_homophones, max_abbrev, kb, opt, model_.get());
+    if (!model_) return tl;
+    // 编码失败的词须连同 src 一起删，保持平行；正常应为 0
+    for (size_t u = 0; u < tl.lat.size(); u++)
+        for (size_t j = 0; j < tl.lat[u].size(); j++) {
+            auto & ws = tl.lat[u][j].words;
+            auto & ss = tl.src[u][j];
+            std::vector<LatticeWord> kw;
+            std::vector<WordSource> ks;
+            for (size_t i = 0; i < ws.size(); i++) {
+                if (model_->encode(ws[i], &ws[i].tokens)) { kw.push_back(std::move(ws[i])); ks.push_back(ss[i]); }
+                else if (rejected) (*rejected)++;
+            }
+            ws.swap(kw);
+            ss.swap(ks);
+        }
+    return tl;
 }
 
 }  // namespace suzu
