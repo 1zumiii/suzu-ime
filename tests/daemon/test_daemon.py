@@ -287,7 +287,7 @@ try:
     r = rpc(s, ["Q", "500", "我最近没有太多"] + cands)
     check("version-2 request Q works", r[0] == "R" and len(r) == 1 + 2 * len(cands) and set(r[1::2]) == set(cands), " > ".join(r[1::2]))   # 名次随权重而变，只查应答的形状
     # ---- 第一阶段合并请求（U，版本 4）：打分与生成一次提交，结果与分别请求 Q、W 逐字相同
-    check("daemon reports protocol version 4", status().get("version") == "4", str(status().get("version")))
+    check("daemon reports protocol version 5", status().get("version") == "5", str(status().get("version")))
     q = rpc(s, ["Q", "500", "他在公司当"] + cands)
     w = rpc(s, ["W", "500", "3", "他在公司当", "jl"])
     u = rpc(s, ["U", "500", "b", "3", "他在公司当", "jl"] + cands)

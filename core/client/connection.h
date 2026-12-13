@@ -29,12 +29,13 @@ public:
 
     // 一次请求/应答，总时限 timeout_ms（含必要的重连）。连接在上次请求之后才断开（守护进程刚重启）时，立即重连重试一次。
     bool rpc(const std::vector<std::string> & req, int timeout_ms, std::vector<std::string> * rep,
-             RpcPeer * peer = nullptr, const uint32_t * required_generation = nullptr);
+             RpcPeer * peer = nullptr, const uint32_t * required_generation = nullptr, int min_version = 0);
     uint32_t generation_for(const std::string & token) const;
 
     bool connected() const;
     // 当前连接上守护进程的协议版本（握手应答里的版本号）；没有连接时为 0
     int peer_version() const;
+    uint32_t connected_generation() const;
     void close();
 
 private:

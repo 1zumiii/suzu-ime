@@ -64,6 +64,11 @@ int Connection::peer_version() const {
     return fd_ >= 0 ? peer_version_ : 0;
 }
 
+uint32_t Connection::connected_generation() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return fd_ >= 0 ? generation_ : 0;
+}
+
 uint32_t Connection::generation_for(const std::string & token) const {
     std::lock_guard<std::mutex> lk(mu_);
     return token == peer_token_ ? generation_ : 0;
@@ -139,14 +144,14 @@ bool Connection::connect_locked(long long deadline) {
 }
 
 bool Connection::rpc(const std::vector<std::string> & req, int timeout_ms, std::vector<std::string> * rep,
-                     RpcPeer * peer, const uint32_t * required_generation) {
+                     RpcPeer * peer, const uint32_t * required_generation, int min_version) {
     std::lock_guard<std::mutex> lk(mu_);
     const long long deadline = ipc::mono_ms() + timeout_ms;   // 连接、认证、重发配置、请求本身，一共不超过 timeout_ms
     for (int attempt = 0; attempt < 2; attempt++) {
         bool was_connected = fd_ >= 0;
         bool ready = connect_locked(deadline);
         if (peer) *peer = {generation_, false};
-        if (!ready || (required_generation && *required_generation != generation_)) return false;
+        if (!ready || peer_version_ < min_version || (required_generation && *required_generation != generation_)) return false;
         long long t0 = ipc::mono_ms();
         int left = (int)(deadline - t0);
         if (left <= 0) return false;   // 连接已建好，留给下一次请求用

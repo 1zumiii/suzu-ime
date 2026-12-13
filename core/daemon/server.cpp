@@ -173,6 +173,7 @@ struct Worker {
             if (!ep.empty()) write_file_atomic(ep, v ? "1" : "0", 0664);
             return;
         }
+        if (key == "drop_typo") { engine.release_typo(); return; }
         if (key == "idle_unload_sec" && v >= 0 && v <= 86400) { idle_normal = (int)v; apply_idle(); return; }
         if (key == "n_threads" && v >= 1 && v <= 8) { c.n_threads = (int)v; engine.set_config(c); return; }
         if (key == "gen_beam" && v >= 0 && v <= 64) { c.gen_beam = (int)v; engine.set_config(c); return; }
@@ -227,6 +228,24 @@ struct Worker {
                 int budget = atoi(f[1].c_str());
                 if (budget <= 0 || budget > kMaxBudgetMs) budget = opt.budget_ms;
                 reply = generate(f[3], f[4], atoi(f[2].c_str()), budget);
+            } else if (op == 'Y' && f.size() == 8) {
+                int budget = atoi(f[1].c_str());
+                if (budget <= 0 || budget > kMaxBudgetMs) budget = opt.budget_ms;
+                TypoOptions options;
+                options.mode = TypoMode::Cost;
+                options.keep_typo = std::clamp(atoi(f[5].c_str()), 0, 30);
+                auto r = engine.typo_decode(f[6], f[7], atoi(f[2].c_str()), atoi(f[3].c_str()),
+                                            atoi(f[4].c_str()), budget, options);
+                if (r.status != ScoreStatus::Ok && r.status != ScoreStatus::NotApplicable) {
+                    reply = {"N", score_reason(r.status)};
+                } else if (r.corr_text.empty()) {
+                    reply = {"Y"};
+                } else {
+                    char cost[32], margin[32];
+                    snprintf(cost, sizeof cost, "%.17g", (double)r.cost);
+                    snprintf(margin, sizeof margin, "%.17g", r.margin);
+                    reply = {"Y", r.corr_text, cost, r.has_margin ? margin : "-"};
+                }
             } else if (op == 'L' && f.size() >= 6) {
                 int budget = atoi(f[1].c_str());
                 if (budget <= 0 || budget > kMaxBudgetMs) budget = opt.budget_ms;

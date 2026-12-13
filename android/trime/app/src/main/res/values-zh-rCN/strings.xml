@@ -339,6 +339,8 @@
     <string name="suzu_cat_mixed">中英混输</string>
     <string name="suzu_rank_mixed_ambiguous">高歧义英文识别</string>
     <string name="suzu_rank_mixed_ambiguous_summary">识别能拼成拼音的英文单词，如 bug、meeting。开启后可能增加输入延迟。</string>
+    <string name="suzu_rank_typo">误触纠错</string>
+    <string name="suzu_rank_typo_summary">按到相邻键时（如 tian 打成 tisn），把纠正后的结果排到首位。每次输入只纠正一处。</string>
     <string name="suzu_rank_lattice_async">长句后台补算</string>
     <string name="suzu_rank_lattice_async_summary">长句的整句候选在时限内没算完时，后台继续计算，算完后自动刷新候选。</string>
     <string name="suzu_rank_stick">前缀稳定性</string>

@@ -86,6 +86,8 @@ public:
     virtual bool has_score_gen() const { return false; }
     virtual bool has_lattice() const { return false; }
     virtual bool has_mixed() const { return false; }
+    virtual unsigned typo_generation() const { return 0; }  // 服务换代后不能复用旧模型的判定
+    virtual void release_typo() {}
     virtual bool has_typo() const { return false; }
     virtual bool has_word_freq() const { return false; }
     virtual bool is_daemon() const { return false; }      // Android 守护进程（Lua 里以 set_lexicon/set_enabled 是否存在来区分）

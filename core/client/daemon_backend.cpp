@@ -47,6 +47,12 @@ public:
     bool has_generate() const override { return true; }
     bool has_score_gen() const override { return true; }
     bool has_lattice() const override { return true; }
+    unsigned typo_generation() const override { return cc::conn().connected_generation(); }
+    void release_typo() override {
+        if (typo_used_) cc::release_typo();
+        typo_used_ = false;
+    }
+    bool has_typo() const override { return true; }
     bool has_mixed() const override { return true; }
     bool has_word_freq() const override { return false; }
     bool is_daemon() const override { return true; }
@@ -118,6 +124,14 @@ public:
             return std::nullopt;
         }
         return paths_of(texts, scores);
+    }
+
+    TypoOutcome typo(const std::string & ctx, const std::string & in, int beam, int beam_corr, int max_h,
+                     double budget, int keep) override {
+        typo_used_ = true;
+        auto out = cc::typo(ctx, in, beam, beam_corr, max_h, (int)budget, keep);
+        if (!out.ok) skip(out.why);
+        return out;
     }
 
     MixedOutcome mixed(const std::string & ctx, const std::string & in, int beam, int max_h, double budget,
@@ -213,6 +227,7 @@ private:
         return m;
     }
 
+    bool typo_used_ = false;
     std::atomic<long long> timeouts_{0};
     std::mutex mu_;
     std::vector<std::string> last_cands_;

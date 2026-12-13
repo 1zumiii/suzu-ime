@@ -55,7 +55,9 @@ def wait_for(pred, limit):
 binp, model, vocab = sys.argv[1:4]
 d = tempfile.mkdtemp(prefix="rimellm_embedded_test_")
 rime = os.path.join(d, "rime")
-os.makedirs(rime)
+os.makedirs(os.path.join(rime, "cn_dicts"))
+with open(os.path.join(rime, "cn_dicts", "base.dict.yaml"), "w", encoding="utf-8") as f:
+    f.write("---\nname: base\n...\n今天\tjin tian\t100\n")
 token_file = os.path.join(rime, "llm_token")
 status_file = os.path.join(rime, "ai_status.json")
 proc = None
@@ -69,7 +71,7 @@ try:
     proc = subprocess.Popen(
         [binp, "--model", model, "--student-vocab", vocab, "--rime-dir", rime, "--log-dir", d, "--port", str(PORT),
          "--threads", "2", "--idle-sec", "0", "--n-seq-max", "10", "--budget-ms", "500", "--sync-budget-ms", "500",
-         "--restarts", "3", "--last-exit", "LOW_MEMORY"],
+         "--gen-beam", "10", "--repack", "--restarts", "3", "--last-exit", "LOW_MEMORY"],
         stdout=open(os.path.join(d, "out.txt"), "w"), stderr=subprocess.STDOUT)
     time.sleep(1.5)
     check("port busy -> keeps running", proc.poll() is None, f"exit {proc.poll()}")
@@ -85,7 +87,7 @@ try:
     s = socket.create_connection(("127.0.0.1", PORT), timeout=5)
     check("heartbeat", rpc(s, ["B"]) == ["PONG"])
     r = rpc(s, ["H", token])
-    check("auth identifies this app worker", r[:2] == ["OK", str(proc.pid)] and r[3:] == ["app"], str(r))
+    check("auth identifies this app worker", r[:2] == ["OK", str(proc.pid)] and r[2:] == ["5", "app"], str(r))
     # 在反向切换中，启动失败的 shell 也不能覆盖仍在监听的 app 的令牌。
     shell = os.path.join(os.path.dirname(binp), "rimellmd")
     contender = subprocess.run([shell, "--port", str(PORT), "--model", model, "--rime-dir", rime, "--log-dir", d],
@@ -106,6 +108,15 @@ try:
     check("model ready", ready)
     r = rpc(s, ["Q", "500", "他在公司当", "经历", "经理"])
     check("score: 经理 above 经历", r[0] == "R" and r[1] == "经理", str(r[:5]))
+    def typo():
+        return rpc(s, ["Y", "1000", "2", "1", "7", "7", "", "jintisn"])
+
+    check("typo: lexicon ready", wait_for(lambda: typo() != ["N", "no_lexicon"], 10))
+    r = typo()
+    check("typo: adjacent key with repack", r == ["Y", "今天", "2", "-"], str(r))
+    check("typo: no applicable path", rpc(s, ["Y", "60", "2", "1", "7", "7", "", "J"]) == ["Y"])
+    check("typo: release", rpc(s, ["C", "drop_typo", "1"]) == ["OK"])
+    check("typo: reload", typo() == r)
     st = json.loads(rpc(s, ["G"])[0])
     check("status host=app", st.get("host") == "app", str(st.get("host")))
     check("status restarts/last_exit passed through", st.get("restarts") == 3 and st.get("last_exit") == "LOW_MEMORY",

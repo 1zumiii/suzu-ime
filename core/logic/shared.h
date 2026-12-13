@@ -116,6 +116,7 @@ struct SessionState {
     std::optional<bool> refresh_opt;
     bool in_filter = false;
     // 纠错结果按（上文, 输入）缓存，翻页和重绘不重算
+    unsigned typo_generation = 0;
     std::string typo_key;
     std::optional<TypoOutcome> typo_val;
 };

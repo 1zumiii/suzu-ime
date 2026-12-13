@@ -97,6 +97,12 @@ TCASE("typo_insert") {
     CHECK(!nothing.out.empty() && nothing.out[0] == "水如酒");
     auto upper = run("shuiRujiu", zh, corr("输入法", 2, 6.0));
     CHECK(upper.calls == 0);
+    TypoOutcome timeout;
+    timeout.why = "timeout";
+    auto retry = run("shuirujiu", zh, timeout, nullptr, 2);
+    CHECK(retry.calls == 2 && retry.out == off.out);
+    auto short_input = run("sh", zh, corr("输入法", 2, 6.0));
+    CHECK(short_input.calls == 0);
     // 同一（上文, 输入）只问一次
     auto twice = run("shuirujiu", zh, corr("输入法", 2, 6.0), nullptr, 3);
     CHECK(twice.calls == 1);

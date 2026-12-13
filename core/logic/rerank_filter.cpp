@@ -951,14 +951,15 @@ struct RerankFilter::Impl {
         const std::string context = strip_spaces(f.context_text());
         const std::string key = context + "\x01" + input;
         TypoOutcome r;
-        if (st.typo_val && st.typo_key == key) {
+        if (st.typo_val && st.typo_key == key && st.typo_generation == llm->typo_generation()) {
             r = *st.typo_val;
         } else {
             int beam = cfg.lattice_beam ? *cfg.lattice_beam : 0;
-            if (beam <= 0) beam = llm->is_daemon() ? 1 : 2;
+            if (beam <= 0) beam = 2;   // F3 精确池默认宽度，两端共用同一判定阈值
             r = llm->typo(context, input, beam, cfg.typo_beam_corr, cfg.lattice_homophones, cfg.typo_budget_ms,
                           cfg.typo_keep);
             if (r.ok) {   // 超时等失败不缓存，下一次按键再试
+                st.typo_generation = llm->typo_generation();
                 st.typo_key = key;
                 st.typo_val = r;
             }
@@ -1450,7 +1451,10 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
             if (auto m = im.mixed_insert(cap, inp, true)) cap = *m;
         }
     }
-    if (ok && cfg.typo && ai_ && host_.get_option("ai_rerank")) {
+    if (!cfg.typo && ai_ && ai_->is_daemon()) {
+        st_.typo_val.reset();
+        ai_->release_typo();
+    } else if (ok && cfg.typo && ai_ && host_.get_option("ai_rerank")) {
         if (auto m = im.typo_insert(cap, host_.input())) cap = *m;
     }
     if (np > 0) {

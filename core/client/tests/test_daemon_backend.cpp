@@ -86,6 +86,15 @@ struct FakeDaemon {
             return out;
         }
         if (op == "W") return {"R", "今天", "-1.5", "3", "金天", "-2.5", "9"};
+        if (op == "Y") {
+            if (r.size() != 8 || r[1] != "60" || r[2] != "2" || r[3] != "1" || r[4] != "7" ||
+                r[5] != "7" || r[7] != "tisn") return {"ERR", "args"};
+            if (r[6] == "empty") return {"Y"};
+            if (r[6] == "bad") return {"Y", "天", "2", "nan"};
+            if (r[6] == "short") return {"Y", "天", "2"};
+            if (r[6] == "timeout" || r[6] == "no_model") return {"N", r[6]};
+            return {"Y", "天", "2", r[6] == "none" ? "-" : "4.059999999"};
+        }
         if (op == "L") return {"R", "今天天气", "-3.25"};
         if (op == "M") return {"R", "-", "hello", "-1"};
         if (op == "U") return {"ERR", "op"};
@@ -231,11 +240,39 @@ TCASE("daemon_backend") {
     sg = ai.score_gen("上文", cands, "jintian", 10, true);
     CHECK(sg.gen_ok && sg.score.ok);
 
+    auto typo = [&](const char * ctx) { return ai.typo(ctx, "tisn", 2, 1, 7, 60, 7); };
+    const int before = d.rpc_count;
+    CHECK_EQ(typo("old").why, std::string("unsupported"));
+    CHECK_EQ(d.rpc_count.load(), before);
+    d.version = "5";
+    sc::conn().close();
+    CHECK(ai.has_typo());
+    auto y = typo("上文");
+    CHECK(y.ok && y.text == "天" && y.cost == 2 && y.margin && *y.margin / y.cost < 2.03);
+    auto no_exact = typo("none");
+    CHECK(no_exact.ok && no_exact.text == "天" && !no_exact.margin);
+    auto empty = typo("empty");
+    CHECK(empty.ok && empty.text.empty());
+    CHECK(!typo("bad").ok && !typo("short").ok);
+    CHECK_EQ(typo("no_model").why, std::string("no_model"));
+    CHECK_EQ(typo("timeout").why, std::string("timeout"));
+    CHECK_EQ(ai.timeouts(), 1LL);
+    CHECK(typo("恢复").ok);
+    const auto generation = ai.typo_generation();
+    CHECK(generation != 0);
+    sc::conn().close();
+    CHECK_EQ(ai.typo_generation(), 0u);
+    t::spit(dir / "llm_token", "replacement\n");
+    CHECK(typo("换模型").ok && ai.typo_generation() != generation);
+    d.version = "4";
+    sc::conn().close();
+    CHECK_EQ(typo("old").why, std::string("unsupported"));
+
     // 守护进程卡住：等到时限，原因 timeout，计数加一；之后进入退避，立即返回 down
     o = ai.score("slow", cands, false);
     CHECK(!o.ok);
     CHECK_EQ(o.why, std::string("timeout"));
-    CHECK_EQ(ai.timeouts(), 1LL);
+    CHECK_EQ(ai.timeouts(), 2LL);
     CHECK_EQ(ai.score("上文", cands, false).why, std::string("down"));
     d.shutdown_all();
 }

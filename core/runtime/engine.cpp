@@ -1415,6 +1415,17 @@ void Engine::worker_main() {
             lk.lock();
             continue;
         }
+        if (release_typo_requested_) {
+            release_typo_requested_ = false;
+            lk.unlock();
+            if (typo_model_) {
+                drop_typo_model();
+                log_event("typo context released");
+            }
+            typo_load_failed_ = false;
+            lk.lock();
+            continue;
+        }
         if (relex_requested_) {
             relex_requested_ = false;
             if (state_ == EngineState::Ready && model_ && !cfg_.lexicon_dir.empty()) {
@@ -1438,7 +1449,7 @@ void Engine::worker_main() {
         if (!score_queue_.empty()) {
             auto job = score_queue_.front();
             score_queue_.pop_front();
-            if (job->abandoned && !score_queue_.empty()) {   // 没人等了，后面还有更新的请求：不算
+            if (job->abandoned && (job->is_typo || !score_queue_.empty())) {   // 纠错无后台结果，超时即丢弃
                 job->done = true;
                 job->done_cv.notify_all();
                 if (job->partner) { job->partner->done = true; job->partner->done_cv.notify_all(); }
@@ -1568,6 +1579,7 @@ void Engine::do_load(const EngineConfig & cfg) {
     // 纠错用的第二套上下文按需创建：记下选项。不做权重重排（重排后权重是私有内存，两份就占两倍）
     typo_mo_ = mo;
     typo_mo_.repack = false;
+    typo_mo_.identify_model = false;   // 状态页只用主模型的身份，避免再次读取整份权重计算哈希
     typo_plan_ = plan;
     typo_sched_ = cfg.fusion_schedule;
     typo_load_failed_ = false;
@@ -2199,6 +2211,12 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
 
 // ---------------------------------------------------------------- 键盘误触纠错
 
+void Engine::release_typo() {
+    std::lock_guard<std::mutex> lk(mu_);
+    release_typo_requested_ = true;
+    cv_.notify_all();
+}
+
 void Engine::drop_typo_model() {
     typo_fused_ = nullptr;
     typo_model_.reset();
@@ -2475,10 +2493,11 @@ void Engine::run_typo(const std::shared_ptr<ScoreJob> & job) {
             if (lat[pos].empty()) continue;
             {
                 std::lock_guard<std::mutex> lk(mu_);
-                if (abort_flag_.load(std::memory_order_relaxed)) { cancelled = true; break; }
-                if (job->abandoned) {
-                    for (const auto & q : score_queue_) if (q->is_lattice) { cancelled = true; break; }
-                    if (cancelled) break;
+                // 空闲时继续填充词分缓存，避免长串重试反复超时。下一键打分或生成也应抢占迟到的纠错。
+                if (abort_flag_.load(std::memory_order_relaxed) ||
+                    (job->abandoned && (!score_queue_.empty() || release_typo_requested_))) {
+                    cancelled = true;
+                    break;
                 }
             }
             // 第一批：零编辑池状态的精确词（与普通词图任务的批次组成相同）；第二批：其余，走纠错上下文

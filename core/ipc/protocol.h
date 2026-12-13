@@ -8,7 +8,7 @@
 //   Q <时限毫秒> <上文> <候选>…           同上                    打分，时限由客户端给出（版本 2）
 //   I                                     1 | 0                   模型是否就绪
 //   T                                     OK                      刷新“最近使用”时间
-//   C <键> <整数>                         OK                      配置：enabled、idle_unload_sec、n_threads、gen_beam；其余的键（旧客户端的 max_ctx、min_tokens）应答 OK 并忽略
+//   C <键> <整数>                         OK                      配置：enabled、idle_unload_sec、n_threads、gen_beam、drop_typo（版本 5，释放纠错上下文）；其余的键（旧客户端的 max_ctx、min_tokens）应答 OK 并忽略
 //   Z <0|1>                               OK                      屏幕亮/灭
 //   G                                     <状态 JSON>
 //   K <计数>… [客户端 pid]                OK                      客户端上报本工作进程的计数，并入状态文件
@@ -19,6 +19,9 @@
 //                                                                b = 打分与生成一起排队（打分当场失败时不生成），g = 先生成，生成成功才打分。
 //                                                                状态为 ok、原因码（同 N 应答），或 not_tried（没有尝试）。
 //                                                                客户端看握手应答里的版本号：低于 4 时不发 U，改发 Q 与 W
+//   Y <时限毫秒> <精确池宽> <纠错池宽> <同音词数> <keep> <上文> <输入串>
+//                                         Y <纠错词> <代价> <模型分差或 -> | Y | N <原因>（版本 5）
+//                                         单独的 Y 表示没有纠错词，- 仅用于精确路径为空。旧服务不发 Y。
 //   X <目录名>                            OK | ERR               切换候选生成的词典目录（版本 3 的可选请求）：rime 目录下的子目录名，
 //                                                                只收字母、数字、下划线、连字符，且目录里须有 base.dict.yaml；只重读词典索引，模型不重载。
 //                                                                目录与当前相同时核对词典文件（含旁边 suzu_addons/ 的附加词库）的清单、大小与修改时间，变了才重读。
@@ -32,7 +35,8 @@
 namespace suzu::ipc {
 
 constexpr int kDefaultPort = 17920;
-constexpr const char * kVersion = "4";
+constexpr const char * kVersion = "5";
+constexpr int kTypoVersion = 5;
 
 // 客户端上报的计数，按这个顺序放在 K 帧里
 constexpr const char * kClientCounterNames[] = {

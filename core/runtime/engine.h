@@ -233,6 +233,7 @@ public:
     TypoResult typo_decode(const std::string & context, const std::string & input, int beam, int beam_corr,
                            int max_homophones, double budget_ms, const TypoOptions & opt,
                            WaitPolicy policy = WaitPolicy::Sync);
+    void release_typo();   // 仅释放独立纠错上下文，下一次纠错按需重建
     // 词的词典权重（词频先验）；词典未就绪或词不在索引里返回 -1。
     int word_weight(const std::string & word) const;
     // 同音词（见 Lexicon::homophones）；词典或词表未就绪时返回空
@@ -359,6 +360,7 @@ private:
     EngineState state_ = EngineState::Idle;
     bool load_requested_ = false;
     bool unload_requested_ = false;
+    bool release_typo_requested_ = false;
     bool relex_requested_ = false;     // 模型不动，只按当前 lexicon_dir 重读词典索引
     double failed_at_ms_ = 0;
     uint64_t failed_gen_ = 0;

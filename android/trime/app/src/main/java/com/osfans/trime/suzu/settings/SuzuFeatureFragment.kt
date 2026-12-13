@@ -40,6 +40,7 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
     private lateinit var fuzzySwitch: SwitchPreferenceCompat
     private lateinit var fuzzyPairs: FuzzyPairsPreference
     private lateinit var ambiguousSwitch: SwitchPreferenceCompat
+    private lateinit var typoSwitch: SwitchPreferenceCompat
     private lateinit var latticeAsyncSwitch: SwitchPreferenceCompat
 
     // 点了 AI 开关后等待守护进程切换：目标状态与截止时间
@@ -116,7 +117,19 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
                         }
                     addPreference(ambiguousSwitch)
                 }
-                addCategory(getString(R.string.suzu_cat_correction)) { addFeatures(Feature.FixHint, Feature.CursorSwap) }
+                addCategory(getString(R.string.suzu_cat_correction)) {
+                    typoSwitch = SwitchPreferenceCompat(ctx).apply {
+                        isPersistent = false
+                        isIconSpaceReserved = false
+                        setTitle(R.string.suzu_rank_typo)
+                        setOnPreferenceChangeListener { _, v ->
+                            setRankBool(RankSettings.Field.Typo, v as Boolean)
+                            false // refresh() 从已保存的设置读取实际状态
+                        }
+                    }
+                    addPreference(typoSwitch)
+                    addFeatures(Feature.FixHint, Feature.CursorSwap)
+                }
                 addCategory(getString(R.string.suzu_cat_habits)) { addFeatures(Feature.Recent, Feature.Pairs, Feature.Corr) }
             }
         lifecycleScope.launch {
@@ -192,6 +205,11 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
             val values = RankSettings.load()
             ambiguousSwitch.isChecked = working && RankSettings.value(field, values) != 0.0
             ambiguousSwitch.summary = getString(if (working) R.string.suzu_rank_mixed_ambiguous_summary else R.string.suzu_needs_ai_rerank)
+        }
+        if (::typoSwitch.isInitialized) {
+            typoSwitch.isEnabled = working
+            typoSwitch.isChecked = working && RankSettings.value(RankSettings.Field.Typo, RankSettings.load()) != 0.0
+            typoSwitch.summary = getString(if (working) R.string.suzu_rank_typo_summary else R.string.suzu_needs_ai_rerank)
         }
         if (::latticeAsyncSwitch.isInitialized) {
             latticeAsyncSwitch.isEnabled = working

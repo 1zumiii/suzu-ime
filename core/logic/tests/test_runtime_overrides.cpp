@@ -137,6 +137,24 @@ TCASE("runtime_overrides_rerank_filter_hot_reload") {
     CHECK_EQ(c3.long_sentence_keep, 5);
 }
 
+TCASE("android_typo_hot_reload") {
+    const auto dir = t::fresh_dir("typo_hot_reload");
+    RerankFilter::reset_configs();
+    t::FakeHost host;
+    host.ud = dir.u8string();
+    SessionState state;
+    RerankFilter filter(host, state, nullptr);
+    CHECK(filter.config().typo);
+    for (bool on : {false, true}) {
+        t::spit(dir / "suzu_rank.yaml", std::string("patch:\n  llm_rerank/typo: ") + (on ? "true" : "false"));
+        RuntimeOverrides::notify_changed();
+        const auto & cfg = filter.config();
+        CHECK(cfg.typo == on && cfg.typo_keep == 7 && cfg.typo_beam_corr == 1);
+        CHECK_NEAR(cfg.typo_threshold, 2.03, 1e-9);
+        CHECK_NEAR(cfg.uni.fp, 3.0, 1e-9);
+    }
+}
+
 TCASE("fuzzy_preference_hot_reload") {
     for (const char * file : {"suzu_settings.yaml", "suzu_rank.yaml"}) {
         const auto dir = t::fresh_dir(file);

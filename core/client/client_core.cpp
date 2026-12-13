@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -230,6 +231,47 @@ bool score(const std::string & ctx, const std::vector<std::string> & cands, int 
 bool generate(const std::string & ctx, const std::string & input, long long k, int budget, std::string * why,
               std::vector<std::string> * words, std::vector<double> * scores, std::vector<int> * ranks) {
     return do_generate(ctx, input, k, budget, why, words, scores, ranks);
+}
+
+logic::TypoOutcome typo(const std::string & ctx, const std::string & input, int beam, int beam_corr,
+                        int max_h, int budget, int keep) {
+    logic::TypoOutcome out;
+    std::vector<std::string> rep;
+    budget = std::clamp(budget, 1, 1000);
+    const std::vector<std::string> req = {"Y", std::to_string(budget), std::to_string(beam), std::to_string(beam_corr),
+                                          std::to_string(max_h), std::to_string(keep), ctx, input};
+    RpcPeer peer;
+    const auto start = ipc::mono_ms();
+    if (!conn().rpc(req, budget + kMarginMs, &rep, &peer, nullptr, ipc::kTypoVersion)) {
+        const int v = conn().peer_version();
+        if (v && v < ipc::kTypoVersion) out.why = "unsupported";
+        else out.why = peer.sent && ipc::mono_ms() - start >= budget ? "timeout" : "down";
+        return out;
+    }
+    // 只有显式的 "-" 才表示没有精确路径。截断或损坏的分差不能绕过首选保护。
+    auto number = [](const std::string & s, double & value) {
+        char * end = nullptr;
+        value = std::strtod(s.c_str(), &end);
+        return !s.empty() && end == s.data() + s.size() && std::isfinite(value);
+    };
+    if (rep.size() == 1 && rep[0] == "Y") {
+        out.ok = true;
+    } else if (rep.size() == 4 && rep[0] == "Y" && !rep[1].empty() &&
+               number(rep[2], out.cost) && out.cost > 0 &&
+               (rep[3] == "-" || number(rep[3], out.margin.emplace()))) {
+        out.ok = true;
+        out.text = rep[1];
+    } else {
+        out.why = rep.size() == 2 && rep[0] == "N" ? rep[1] : "protocol";
+    }
+    return out;
+}
+
+void release_typo() {
+    // 一次性释放，不记入重连时重发的配置。
+    if (conn().peer_version() < ipc::kTypoVersion) return;
+    std::vector<std::string> rep;
+    conn().rpc({"C", "drop_typo", "1"}, kMarginMs, &rep, nullptr, nullptr, ipc::kTypoVersion);
 }
 
 bool lattice(const std::string & ctx, const std::string & input, long long beam, long long max_h, int budget,

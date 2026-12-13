@@ -340,6 +340,8 @@
     <string name="suzu_cat_mixed">Mixed Chinese and English</string>
     <string name="suzu_rank_mixed_ambiguous">Recognize ambiguous English words</string>
     <string name="suzu_rank_mixed_ambiguous_summary">Recognizes English words that can also be read as pinyin, such as bug and meeting. May increase input latency.</string>
+    <string name="suzu_rank_typo">Correct nearby key typos</string>
+    <string name="suzu_rank_typo_summary">Suggests a correction first when you hit a nearby key, such as typing tisn for tian. Corrects one key per input.</string>
     <string name="suzu_rank_lattice_async">Finish long sentences in background</string>
     <string name="suzu_rank_lattice_async_summary">When a long-sentence candidate is not ready in time, keeps computing in the background and refreshes the candidates when done.</string>
     <string name="suzu_rank_stick">Prefix stability</string>

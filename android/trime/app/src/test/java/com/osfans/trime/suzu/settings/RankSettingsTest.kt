@@ -95,6 +95,18 @@ class RankSettingsTest {
     }
 
     @Test
+    fun `typo defaults on and toggles independently of fuzzy settings`() {
+        RankSettings.saveFuzzy(mapOf(Field.FuzzyPenalty to 2.0, Field.NL to 1.0), dir)
+        assertEquals(1.0, RankSettings.value(Field.Typo, RankSettings.load(dir)), 0.0)
+        for (v in listOf(0.0, 1.0)) {
+            RankSettings.save(RankSettings.load(dir) + (Field.Typo to v), dir)
+            assertTrue(dir.resolve(RankSettings.FILE).readText().contains("  llm_rerank/typo: ${v != 0.0}\n"))
+            assertEquals(v, RankSettings.load(dir)[Field.Typo]!!, 0.0)
+            assertEquals(listOf("nl"), RankSettings.fuzzyPairs(RankSettings.load(dir)))
+        }
+    }
+
+    @Test
     fun `lattice async defaults on and is written explicitly`() {
         assertEquals(1.0, RankSettings.value(Field.LatticeAsync, RankSettings.load(dir)), 0.0)
         RankSettings.save(mapOf(Field.Stick to 1.5), dir)
