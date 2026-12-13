@@ -265,7 +265,7 @@ bool RerankProcessor::absorb(const std::vector<CommitRecord> & all, bool bump) {
     if (all.size() <= from) return false;
     std::vector<std::string> fresh;
     for (size_t i = from; i < all.size(); i++) if (!all[i].text.empty()) fresh.push_back(all[i].text);
-    if (bump) {
+    if (bump && !host_.get_option("ai_no_log")) {
         const size_t overlap = find_overlap(st_.prev_hist, fresh);
         for (size_t i = overlap; i < fresh.size(); i++) {
             if (has_non_ascii(fresh[i])) shared().freq.bump(fresh[i]);
@@ -531,6 +531,13 @@ void RerankProcessor::on_option(const std::string & name) {
         }
         if (!done) ai_->set_enabled(v);
     }
+    if (name == "ai_no_log" && host_.get_option(name)) {
+        // 进入受限输入框时切断学习和撤回链，避免退格改写上一个输入框的记录。
+        shared().pairs.reset(/*discard_undo=*/true);
+        last_commit_text_.reset();
+        last_corpus_id_.reset();
+        revised_.reset();
+    }
     if (name == "ai_ctx_reset" && host_.get_option(name)) {
         host_.set_option(name, false);
         reset_history();
@@ -559,14 +566,15 @@ void RerankProcessor::on_commit() {
     st_.est_deletes = 0;
     if (stats_on_ || corpus_on_) prev_commit_t_ = now_sec();
     const auto & h = host_.commit_history();
-    if (!h.empty()) {
+    const bool no_log = host_.get_option("ai_no_log");
+    if (!no_log && !h.empty()) {
         last_commit_text_ = h.back().text;
         last_commit_t_ = now_sec();
     } else {
         last_commit_text_.reset();
     }
     revised_.reset();
-    if (input_log_) input_log_->on_commit(host_.commit_history(), host_.get_option("ai_no_log"));
+    if (input_log_) input_log_->on_commit(h, no_log);
 }
 
 int64_t RerankProcessor::undo_seconds() const {
@@ -840,7 +848,7 @@ KeyResult RerankProcessor::process_key(const KeyInfo & key) {
         shared().pairs.reset();
         // 选词后立刻退格：多半是选错了，撤回这次上屏记下的词对、纠错记忆与“最近用过”，不让选错的词以后更靠前
         // 时限由设置项“退格撤回时限”决定，0 为关闭
-        const int64_t undo_s = key.repr == "BackSpace" ? undo_seconds() : 0;
+        const int64_t undo_s = key.repr == "BackSpace" && !host_.get_option("ai_no_log") ? undo_seconds() : 0;
         if (undo_s > 0 && last_commit_text_ && now_sec() - last_commit_t_ <= undo_s) {
             shared().pairs.undo_last(*last_commit_text_, undo_s);
             revised_ = last_commit_text_;

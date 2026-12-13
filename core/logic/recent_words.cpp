@@ -74,8 +74,12 @@ void RecentWords::update_config(const RecentConfig & cfg) {
     }
 }
 
-void RecentWords::on_commit(const CommitRecord & rec, bool pairs_off, bool recent_off) {
+void RecentWords::on_commit(const CommitRecord & rec, bool pairs_off, bool recent_off, bool no_log) {
     undo_.reset();   // 新的上屏：上一次的记录不再可撤回
+    if (no_log) {
+        if (pp_) pp_->reset();
+        return;
+    }
     if (!eligible(rec.type)) return;
     const std::string & text = rec.text;
     if (text.empty() || text.find_first_of("\t\r\n") != std::string::npos) return;

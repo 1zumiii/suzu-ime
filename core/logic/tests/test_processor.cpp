@@ -250,6 +250,85 @@ TCASE("ctx_reset_and_history") {
     CHECK(shared().freq.eff("很好") > 0.9);
 }
 
+TCASE("restricted_editor_learning") {
+    auto d = t::fresh_dir("restricted_editor");
+    t::spit(d / "select_corpus.enabled", "");
+    t::FakeBackend ai;
+    t::FakeHost host;
+    host.ud = d.string();
+    host.opts["ai_rerank"] = true;
+    RerankProcessor::reset_globals();
+    shared().pairs.reset_all();
+    shared().freq.clear();
+    SessionState st;
+    RerankProcessor p(host, st, &ai);
+    host.on_option = [&](const std::string & n) { p.on_option(n); };
+    p.init();
+    RecentWords rw;
+    rw.init((d / "recent_words.tsv").string(), {}, &shared().pairs);
+    auto commit = [&](const std::string & text) {
+        host.history.push_back({text, "phrase"});
+        p.on_commit();
+        rw.on_commit(host.history.back(), host.get_option("suzu_pairs_off"), host.get_option("suzu_recent_off"),
+                     host.get_option("ai_no_log"));
+    };
+    auto backspace = [&] {
+        p.process_key({"BackSpace", false, false, false, 0xff08});
+        CHECK(!p.take_revised());
+    };
+    const auto snapshot = [&] {
+        return std::vector<std::string>{t::slurp(d / "recent_words.tsv"), t::slurp(d / "recent_pairs.tsv"),
+                                        t::slurp(d / "recent_choices.tsv"), t::slurp(d / "select_corpus.tsv")};
+    };
+    commit("昨天");
+    p.on_select(pick("校医", 1, "xiaoyi"));
+    commit("校医");
+    const auto before = snapshot();
+    for (const auto & file : before) CHECK(!file.empty());
+
+    // Android startInput 先设置 ai_no_log，再通知清上文。受限框里即使同词退格也不能改写先前的记录。
+    host.set_option("ai_no_log", true);
+    CHECK(!shared().pairs.prev());
+    host.set_option("ai_ctx_reset", true);
+    backspace();
+    commit("口令");
+    CHECK(!shared().pairs.prev());
+    p.process_key({"x", false, false, false, 'x'});
+    CHECK_EQ(shared().freq.eff("口令"), 0.0);
+    p.on_select(pick("校医", 1, "xiaoyi"));
+    commit("校医");
+    backspace();
+    CHECK(snapshot() == before);
+
+    commit("隐私");
+    CHECK(!shared().pairs.prev());
+    host.set_option("ai_no_log", false);
+    host.set_option("ai_ctx_reset", true);
+    backspace();
+    CHECK(snapshot() == before);
+    commit("明天");
+    CHECK_EQ(lines_of(d / "recent_pairs.tsv").size(), 1u);
+    p.on_select(pick("天气", 1, "tianqi"));
+    commit("天气");
+    CHECK_EQ(lines_of(d / "recent_words.tsv").size(), 4u);
+    CHECK(shared().pairs.eff("明天", "天气") > 0.9);
+    CHECK(shared().pairs.choice_eff("明天", "tianqi", "天气") > 1.9);
+
+    // 独立开关与临时禁学互不覆盖。切回后首词没有前词，同词退格不能撤销上个输入框的选择。
+    host.set_option("suzu_pairs_off", true);
+    host.set_option("suzu_recent_off", true);
+    host.set_option("ai_no_log", true);
+    host.set_option("ai_no_log", false);
+    commit("天气");
+    p.process_key({"BackSpace", false, false, false, 0xff08});
+    CHECK_EQ(p.take_revised().value_or(""), std::string("天气"));
+    CHECK(shared().pairs.choice_eff("明天", "tianqi", "天气") > 1.9);
+    commit("明天");
+    commit("晴天");
+    CHECK_EQ(lines_of(d / "recent_words.tsv").size(), 4u);
+    CHECK_EQ(shared().pairs.eff("明天", "晴天"), 0.0);
+}
+
 TCASE("backspace_undo_personal") {
     // 选词上屏后 3 秒内退格：撤回词对与纠错记忆，并把词交给会话撤回“最近用过”；超过 3 秒不撤回
     auto d = t::fresh_dir("bsundo");

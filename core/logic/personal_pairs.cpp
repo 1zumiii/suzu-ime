@@ -291,9 +291,13 @@ std::optional<std::string> PersonalPairs::prev(std::optional<int64_t> now) const
     return std::nullopt;
 }
 
-void PersonalPairs::reset() {
+void PersonalPairs::reset(bool discard_undo) {
     std::lock_guard<std::mutex> lk(mu_);
     prev_text_.reset();
+    if (discard_undo) {
+        undo_pair_.reset();
+        undo_choice_.reset();
+    }
 }
 
 double PersonalPairs::eff(const std::string & prev, const std::string & word, std::optional<int64_t> now) const {

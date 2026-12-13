@@ -33,7 +33,7 @@ public:
     void undo_last(const std::string & word, int64_t max_age = 3, std::optional<int64_t> now = std::nullopt);
 
     std::optional<std::string> prev(std::optional<int64_t> now = std::nullopt) const;
-    void reset();
+    void reset(bool discard_undo = false);
 
     double eff(const std::string & prev, const std::string & word, std::optional<int64_t> now = std::nullopt) const;
     double choice_eff(const std::string & prev, const std::string & input, const std::string & word,

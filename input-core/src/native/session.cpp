@@ -464,7 +464,8 @@ struct NativeSession::Impl {
         if (app) app->on_commit();
         if (recent_ok) {
             if (auto rec = last_commit(sid)) {
-                rw.on_commit(*rec, host->get_option("suzu_pairs_off"), host->get_option("suzu_recent_off"));
+                rw.on_commit(*rec, host->get_option("suzu_pairs_off"), host->get_option("suzu_recent_off"),
+                             host->get_option("ai_no_log"));
             }
         }
     }

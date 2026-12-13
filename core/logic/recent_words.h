@@ -49,7 +49,8 @@ public:
     void update_config(const RecentConfig & cfg);
 
     // 上屏通知（只处理可记录的类型）。pairs_off/recent_off 来自运行时选项 suzu_pairs_off/suzu_recent_off
-    void on_commit(const CommitRecord & rec, bool pairs_off, bool recent_off);
+    // 受限输入框（ai_no_log）连下一次学习用的前词也不能留下。
+    void on_commit(const CommitRecord & rec, bool pairs_off, bool recent_off, bool no_log = false);
 
     // 撤回最近一次上屏记的“最近用过”（选词后立刻退格时调用）：只撤回词等于 word、记下不超过 max_age 秒的那条；
     // 内存里恢复成记之前的值，recent_words.tsv 里删掉那一行。词对与选择由 PersonalPairs::undo_last 撤回
