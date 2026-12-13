@@ -6,7 +6,7 @@
 
 回放数据记录了打分组里每个候选的模型分和各融合项的原始计数，重新排序不需要再跑模型。
 排序逻辑与 core/logic/rerank_filter.cpp 一一对应（融合、门控、第二阶段、回填）；
-“当时配置”一行用记录里的参数重算，应当与记录的最终首位完全一致，不一致说明本脚本与过滤器已经不同步。
+“当时配置”只比较可回放的首位。打分后放回的置顶首位单列，不参与自检、命中率和覆盖率统计。
 
 第二阶段拼出的候选无法离线重算：某个配置让第一阶段的首位变了时，这条记录的第二阶段结果未知，计入“第二阶段未知”，
 不参与该配置的命中率。
@@ -250,6 +250,19 @@ def evaluate(rec, over, base_w1):
     return final_top(rec, p, base_w1)
 
 
+def outside_ranked_head(rec):
+    """置顶候选在打分前被移出，最终菜单首位不能由打分组重建。"""
+    rp = rec["rp"]
+    if "pinned" in rp:
+        return rp["pinned"] == 1
+    # 旧记录无来源标记。只有原首位保留、打分前的列表换了首位，且组内无同文时才排除。
+    # 不能只看 ft 是否在 g 里，其他覆盖长度和第二阶段也可能产生组外首位。
+    ft, g, nat = rec.get("ft"), rp.get("g"), rp.get("nat")
+    return bool(ft and ft == rec.get("of") and not rp.get("s2") and rp.get("gp1") == 1
+                and g and nat and ft != rp.get("n1") and rp.get("n1") == nat[0]["t"] == g[0]["t"]
+                and all(e["t"] != ft for e in g))
+
+
 def coverage(recs, rate):
     """所选词在不在打分范围内（回答“答案根本不在候选里”的比例）。"""
     w = defaultdict(float)
@@ -287,7 +300,7 @@ def main():
     ap.add_argument("--keep-revised", action="store_true")
     ap.add_argument("--set", action="append", default=[], metavar="名=值")
     ap.add_argument("--uset", action="append", default=[], metavar="名=值")
-    ap.add_argument("--check", action="store_true", help="只做自检：当时配置必须复现全部记录的最终首位，否则退出码 1")
+    ap.add_argument("--check", action="store_true", help="只做自检：当时配置必须复现可比较记录的最终首位，否则退出码 1")
     a = ap.parse_args()
 
     recs = [r for r in corpus_io.read_replay(a.paths) if r.get("v") == 1 and r.get("rp")]
@@ -299,6 +312,11 @@ def main():
     recs = [r for r in recs if r not in skipped_ew]
     if not recs:
         sys.exit("没有读到回放记录")
+
+    # 所有配置使用同一批可比较记录，避免置顶词也被算作模型救回或损失。
+    n_supported = len(recs)
+    recs = [r for r in recs if not outside_ranked_head(r)]
+    n_outside = n_supported - len(recs)
 
     # 自检：当时配置必须逐条复现
     base_w1 = {}
@@ -312,11 +330,14 @@ def main():
             mismatch += 1
         n_uni += bool(r["rp"].get("uni"))
         n_approx += bool(g) and u_feats(g)[1]
-    print(f"回放记录 {n_all} 条，去掉 revise {n_all - len(recs) - len(skipped_ew)} 条，"
-          f"不支持的配置（expected_length_weight>0）{len(skipped_ew)} 条；自检不一致 {mismatch} 条")
+    print(f"回放记录 {n_all} 条，去掉 revise {n_all - n_supported - len(skipped_ew)} 条，"
+          f"不支持的配置（expected_length_weight>0）{len(skipped_ew)} 条，"
+          f"置顶或疑似置顶首位不可比较 {n_outside} 条，可比较 {len(recs)} 条，自检不一致 {mismatch} 条")
     print(f"其中统一排序下记录的 {n_uni} 条；统一排序按近似特征评估的 {n_approx} 条")
     if a.check:
         sys.exit(1 if mismatch else 0)
+    if not recs:
+        return
 
     configs = list(CONFIGS)
     if a.set:

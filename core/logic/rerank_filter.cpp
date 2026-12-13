@@ -638,19 +638,24 @@ struct RerankFilter::Impl {
         return list;
     }
 
-    RFeat new_feat(const std::string & w, std::optional<double> s, const std::string & ty, int r,
+    RFeat new_feat(Cand cand, bool native, std::optional<double> s, int r,
                    const std::string & input, const std::optional<std::string> & prev_any, bool hv) {
         RFeat x;
+        const auto & w = cand.text;
         x.t = w;
         x.f.s = s;
-        x.ty = ty;
+        x.ty = cand.type;
         x.f.r = r;
+        // 上限外的原生候选经生成或词图补入时，沿用原候选的读音和覆盖范围。
+        x.inr = native ? 1 : 0;
+        x.f.fz = native && fuzzy_raw(cand, input);
         x.dw_int = word_dw(w);
         if (x.dw_int) x.f.dw = *x.dw_int;
         x.f.fq = word_freq_eff(w);
         x.f.pr = pp_eff(prev_any, w);
         x.f.ch = pp_choice(prev_any, input, w);
         if (hv && st.rank_hints.rec.count(w)) x.f.rec = 1;
+        x.cand = std::move(cand);
         return x;
     }
 
@@ -696,11 +701,9 @@ struct RerankFilter::Impl {
                 } else {
                     cand = new_cand("phrase", st0, input.size(), g.w, "", full_preedit(all, input, &g.w));
                 }
-                RFeat x = new_feat(g.w, g.s, cand.type, i ? i : std::max(g.r, n + 1), input, prev_any, hv);
+                RFeat x = new_feat(std::move(cand), i != 0, g.s, i ? i : std::max(g.r, n + 1), input, prev_any, hv);
                 x.gen = true;
                 x.gr = g.r;
-                x.inr = i ? 1 : 0;
-                x.cand = cand;
                 feats.push_back(std::move(x));
                 have[g.w] = static_cast<int>(feats.size()) - 1;
             }
@@ -769,10 +772,7 @@ struct RerankFilter::Impl {
                 cand = new_cand("sentence", st0, input.size(), w, "", full_preedit(all, input, &w));
             }
             extra_rank++;
-            RFeat x = new_feat(w, s, cand.type, i ? i : extra_rank, input, prev_any, hv);
-            x.inr = i ? 1 : 0;
-            x.cand = cand;
-            feats.push_back(std::move(x));
+            feats.push_back(new_feat(std::move(cand), i != 0, s, i ? i : extra_rank, input, prev_any, hv));
             have.insert(w);
         }
     }
@@ -1497,6 +1497,9 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
         info->mtop = im.flags.mtop;
         info->bt = im.flags.bt;
         if (ok && im.flags.rp) {
+            // 还原置顶和映射后再标记，避免回放用文字猜测同名候选的来源。
+            if (np || !mapped.empty())
+                im.flags.rp->set("pinned", JValue::integer(!cap.empty() && cap.front().pinned ? 1 : 0));
             info->rp = im.flags.rp;
             info->nat = im.flags.nat;
             info->has_nat = im.flags.has_nat;

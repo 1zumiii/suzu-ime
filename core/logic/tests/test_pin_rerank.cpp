@@ -22,7 +22,7 @@ Cand phrase(const std::string & text, bool pinned = false) {
     return c;
 }
 
-std::vector<Cand> run(const std::vector<Cand> & native) {
+std::vector<Cand> run(const std::vector<Cand> & native, std::optional<int> expected_pin = std::nullopt) {
     t::FakeHost host;
     host.ud = "/nonexistent/suzu-pin-rerank";
     host.cfg.v["translator/dictionary"] = "suzu";
@@ -31,6 +31,7 @@ std::vector<Cand> run(const std::vector<Cand> & native) {
     host.in = "xiaoyi";
     host.opts["ai_rerank"] = true;
     t::FakeBackend ai;
+    ai.fixnote = expected_pin.has_value();  // 让过滤器保留回放字段
     // 人名“小翼”模型分远低于“校医”
     const std::map<std::string, double> scores = {{"小翼", -12}, {"校医", -2}, {"小姨", -3}, {"效益", -5}};
     ai.score_of = [&](const std::string & s) -> std::optional<double> {
@@ -46,10 +47,16 @@ std::vector<Cand> run(const std::vector<Cand> & native) {
     for (size_t i = 0; i < cands.size(); i++) cands[i].src = static_cast<int>(i);
     RerankFilter filter(host, *st, &ai);
     size_t k = 0;
-    return filter.begin([&]() -> std::optional<Cand> {
+    auto out = filter.begin([&]() -> std::optional<Cand> {
         if (k >= cands.size()) return std::nullopt;
         return cands[k++];
     });
+    if (expected_pin) {
+        const auto & info = st->select_info;
+        const auto * pin = info && info->rp ? info->rp->get("pinned") : nullptr;
+        CHECK(pin && pin->encode() == std::to_string(*expected_pin));
+    }
+    return out;
 }
 
 std::string texts(const std::vector<Cand> & v) {
@@ -66,7 +73,7 @@ TCASE("pin_rerank") {
     CHECK(!plain.empty() && plain[0].text == "校医");
 
     // 置顶“小翼”：固定在首位，不挂模型标记，其后照常按模型重排
-    auto pinned = run({phrase("小翼", true), phrase("校医"), phrase("小姨"), phrase("效益")});
+    auto pinned = run({phrase("小翼", true), phrase("校医"), phrase("小姨"), phrase("效益")}, 1);
     CHECK_EQ(texts(pinned), std::string("小翼,校医,小姨,效益"));
     CHECK(!pinned.empty() && pinned[0].comment.find("◇") == std::string::npos);
     CHECK(pinned.size() > 1 && pinned[1].comment.find("◇") == std::string::npos);
@@ -88,7 +95,7 @@ Cand mapped(const std::string & text, const std::string & type) {
 
 TCASE("mapped_rerank") {
     // 候选映射 xiaoyi→小翼（拼音键）：重排后仍紧跟首选，词表里原有的“小翼”不再重复出现
-    auto head = run({phrase("小姨"), mapped("小翼", "emoji_custom_head"), phrase("效益"), phrase("校医"), phrase("小翼")});
+    auto head = run({phrase("小姨"), mapped("小翼", "emoji_custom_head"), phrase("效益"), phrase("校医"), phrase("小翼")}, 0);
     CHECK(head.size() > 1 && head[0].text != "小翼" && head[1].text == "小翼");
     int n = 0;
     for (auto & c : head) n += c.text == "小翼";
