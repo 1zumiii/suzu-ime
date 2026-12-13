@@ -268,7 +268,6 @@ public sealed partial class DictsViewModel : PageViewModelBase
     [NotifyPropertyChangedFor(nameof(ShowPackCheck))]
     private DictPackStatus? _packStatus;
 
-    private bool _packChecked;
 
     public bool PackBusy => PackPhase is PackPhaseKind.Checking or PackPhaseKind.Downloading or PackPhaseKind.Installing;
     public bool ShowPackUpdate => !PackBusy && PackUpdate != null;
@@ -289,12 +288,10 @@ public sealed partial class DictsViewModel : PageViewModelBase
         if (r.Ok && DictJson.Decode<DictPackStatus>(r.Json) is { } status) PackStatus = status;
     }
 
-    /// <summary>打开词库页时静默查一次；点“检查更新”时出错或已是最新都要告诉用户。</summary>
+    /// <summary>每次打开词库页静默查一次；点“检查更新”时出错或已是最新都要告诉用户。</summary>
     public async Task CheckPackUpdateAsync(bool quiet)
     {
-        if (quiet && _packChecked) return;
         if (PackBusy || PackStatus is not { Pack.Length: > 0 } current) return;
-        _packChecked = true;
         PackPhase = PackPhaseKind.Checking;
         AddonError = "";
         try
@@ -313,12 +310,20 @@ public sealed partial class DictsViewModel : PageViewModelBase
     /// <summary>下载、校验、解压，由核心换进用户目录；服务随后请求部署（重新编译词库）。</summary>
     public async Task UpdatePackAsync()
     {
-        if (PackBusy || PackUpdate is not { } remote) return;
+        if (PackBusy || PackUpdate is not { } offered || PackStatus is not { } current) return;
         PackPhase = PackPhaseKind.Downloading;
         AddonError = "";
         string? dir = null;
         try
         {
+            // 页面开着期间名录可能变了：下载前再读一次，以最新名录为准，和正在用的相同就不装
+            DictRemotePack? remote = await _dicts.FetchRemotePackAsync(offered.Id, CancellationToken.None);
+            if (remote == null || remote.Commit == current.Commit)
+            {
+                PackUpdate = null;
+                PackPhase = PackPhaseKind.UpToDate;
+                return;
+            }
             dir = await _dicts.DownloadPackAsync(remote, CancellationToken.None);
             PackPhase = PackPhaseKind.Installing;
             DictReply r = await _dicts.InstallPackAsync(dir);

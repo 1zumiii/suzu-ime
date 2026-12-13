@@ -6,7 +6,6 @@ import SwiftUI
 struct ParametersView: View {
     @ObservedObject var store: SettingsStore
     @State private var unlocked = false
-    @State private var showsWarning = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -36,15 +35,35 @@ struct ParametersView: View {
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
         }
-        .alert("自行调试此设置可能会降低重排的准确率", isPresented: $showsWarning) {
-            Button("取消", role: .cancel) {}
-            Button("仍要解锁", role: .destructive) {
-                withAnimation(.easeOut(duration: 0.2)) { unlocked = true }
-            }
-        } message: {
-            Text("默认值已按当前模型调好。改坏了可以点按“恢复默认”。")
+    }
+
+    /// 解锁前的警告。SwiftUI 的 alert 正文不能分段设样式，这里用 NSAlert，把后果标成红色粗体。
+    private func confirmUnlock() {
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = String(localized: "确定要解锁排序参数吗？")
+        let body = NSMutableAttributedString()
+        let size = NSFont.smallSystemFontSize
+        let plain: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor.labelColor]
+        let strong: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: size), .foregroundColor: NSColor.systemRed]
+        for (text, attrs) in [(String(localized: "修改排序参数可能"), plain), (String(localized: "降低重排准确率"), strong),
+                              (String(localized: "或"), plain), (String(localized: "导致部分功能不正常"), strong),
+                              (String(localized: "。默认参数已针对当前模型优化，需要还原时可点按“恢复默认”。"), plain)] {
+            body.append(NSAttributedString(string: text, attributes: attrs))
         }
-        .dialogSeverity(.critical)
+        let label = NSTextField(wrappingLabelWithString: "")
+        label.attributedStringValue = body
+        label.preferredMaxLayoutWidth = 260
+        label.frame.size = label.fittingSize
+        alert.accessoryView = label
+        let unlock = alert.addButton(withTitle: String(localized: "仍要解锁"))
+        unlock.hasDestructiveAction = true
+        alert.addButton(withTitle: String(localized: "取消")).keyEquivalent = "\u{1b}"
+        let apply: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .alertFirstButtonReturn else { return }
+            withAnimation(.easeOut(duration: 0.2)) { unlocked = true }
+        }
+        if let window = NSApp.keyWindow { alert.beginSheetModal(for: window, completionHandler: apply) } else { apply(alert.runModal()) }
     }
 
     /// 灰色蒙版：参数默认锁定，解锁后才能调整。
@@ -61,7 +80,7 @@ struct ParametersView: View {
                 Text("默认值已按当前模型调好，一般不需要修改。")
                     .foregroundStyle(.secondary)
                 Button {
-                    showsWarning = true
+                    confirmUnlock()
                 } label: {
                     Label("解锁", systemImage: "lock.open")
                         .padding(.horizontal, 8)

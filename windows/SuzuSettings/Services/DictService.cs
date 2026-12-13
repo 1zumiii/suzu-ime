@@ -298,7 +298,8 @@ public sealed class DictService : IDictService
 
     public async Task<DictRemotePack?> FetchRemotePackAsync(string id, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, CatalogUrl);
+        // raw.githubusercontent.com 由 CDN 缓存 5 分钟；带上时间参数取最新的名录，避免同步刚完成时还拿到旧版本
+        using var request = new HttpRequestMessage(HttpMethod.Get, CatalogUrl + "?t=" + DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         request.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true };
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));

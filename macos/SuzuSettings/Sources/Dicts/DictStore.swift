@@ -292,7 +292,6 @@ final class DictStore: ObservableObject {
     @Published private(set) var packUpdate: RemotePack?
     @Published private(set) var packPhase: PackPhase = .idle
     @Published private(set) var packError: String?
-    private var packChecked = false
 
     var packBusy: Bool { [.checking, .downloading, .installing].contains(packPhase) }
 
@@ -304,11 +303,9 @@ final class DictStore: ObservableObject {
         if status == SUZU_OK, let value: PackStatus = Self.decode(json) { packStatus = value }
     }
 
-    /// 打开词库页时静默查一次；点“检查更新”时出错或已是最新都要告诉用户
+    /// 每次打开词库页静默查一次；点“检查更新”时出错或已是最新都要告诉用户
     func checkPackUpdate(quiet: Bool) {
-        if quiet && packChecked { return }
         guard !packBusy, let current = packStatus, !current.pack.isEmpty else { return }
-        packChecked = true
         packPhase = .checking
         packError = nil
         Task {
@@ -324,7 +321,10 @@ final class DictStore: ObservableObject {
     }
 
     nonisolated static func fetchRemotePack(id: String) async throws -> RemotePack? {
-        let request = URLRequest(url: catalogURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        // raw.githubusercontent.com 由 CDN 缓存 5 分钟；带上时间参数取最新的名录，避免同步刚完成时还拿到旧版本
+        var parts = URLComponents(url: catalogURL, resolvingAgainstBaseURL: false)!
+        parts.queryItems = [URLQueryItem(name: "t", value: String(Int(Date().timeIntervalSince1970)))]
+        let request = URLRequest(url: parts.url!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw URLError(.badServerResponse)
@@ -340,7 +340,7 @@ final class DictStore: ObservableObject {
 
     /// 下载、校验、解压，由核心换进用户目录，再请输入法部署（重新编译词库）
     func updatePack() {
-        guard let remote = packUpdate, !packBusy, let shared = sharedDataDir?.path else { return }
+        guard let offered = packUpdate, let current = packStatus, !packBusy, let shared = sharedDataDir?.path else { return }
         packPhase = .downloading
         packError = nil
         let user = userDataDir
@@ -348,6 +348,12 @@ final class DictStore: ObservableObject {
             let staging = user.appendingPathComponent(".dict-pack-\(UUID().uuidString)", isDirectory: true)
             defer { try? FileManager.default.removeItem(at: staging) }
             do {
+                // 页面开着期间名录可能变了：下载前再读一次，以最新名录为准，和正在用的相同就不装
+                guard let remote = try await Self.fetchRemotePack(id: offered.id), remote.commit != current.commit else {
+                    packUpdate = nil
+                    packPhase = .upToDate
+                    return
+                }
                 let dir = try await Self.downloadPack(remote, into: staging)
                 packPhase = .installing
                 let (status, json) = await Task.detached {
