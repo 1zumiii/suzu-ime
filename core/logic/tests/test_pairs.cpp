@@ -179,6 +179,20 @@ TCASE("recent_words") {
     pp.record("明天", now_sec());
     pp.record_choice("明天", "tianqi", "天机", 2.0);
     CHECK_EQ(run(rw9, "tianqi", {"天启", "天空", "天气", "天机"})[1], std::string("天机"));
+
+    // 只提升覆盖整段输入的候选：最近上屏过的“天”只占 tian，不能挤到整词“天气”前面
+    rw9.on_commit({"天", "phrase"}, false, false);
+    {
+        std::vector<Cand> buf;
+        for (auto [s, end] : std::vector<std::pair<const char *, size_t>>{{"天启", 6}, {"天空", 6}, {"天气", 6}, {"天", 4}}) {
+            Cand c; c.text = s; c.type = "phrase"; c.end = end; buf.push_back(c);
+        }
+        RankHints h;
+        std::vector<int> order;
+        CHECK(rw9.filter("tianqi", buf, {}, h, order));
+        CHECK_EQ(join({buf[order[0]].text, buf[order[1]].text, buf[order[2]].text, buf[order[3]].text}),
+                 std::string("天启,天空,天气,天"));
+    }
     set_clock_for_test(nullptr);
 }
 

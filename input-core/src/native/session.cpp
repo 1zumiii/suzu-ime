@@ -53,7 +53,8 @@ bool plain_pinyin(const std::string & s) {   // Lua 的 code:match("^[a-z' ]+$")
 logic::RecentConfig read_recent_config(const logic::ConfigReader & sc, const std::string & ns) {
     logic::RecentConfig cfg;
     cfg.window_sec = static_cast<int64_t>(sc.get_int(ns + "/window_hours").value_or(72)) * 3600;
-    cfg.idx = sc.get_int(ns + "/idx").value_or(2);
+    // 首位留给词库和 AI 排序：选错的词逃过撤回后若能排首位，按空格又会上屏，越用越靠前。旧设置里的 1 当 2 用
+    cfg.idx = std::max(2, sc.get_int(ns + "/idx").value_or(2));
     cfg.max_boost = sc.get_int(ns + "/max_boost").value_or(2);
     cfg.scan = sc.get_int(ns + "/scan").value_or(40);
     cfg.min_count = sc.get_int(ns + "/min_count").value_or(1);
@@ -241,6 +242,8 @@ struct NativeSession::Impl {
                 Cand f;
                 f.text = it.cand.text;
                 f.type = it.cand.type;
+                f.start = it.cand.start;
+                f.end = it.cand.end;
                 fields.push_back(std::move(f));
             }
             auto order = s_->recent_filter(input_, fields);

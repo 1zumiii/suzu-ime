@@ -21,6 +21,7 @@
 #include "ipc_session_client.h"
 #include "key_flow.h"
 #include "key_translator.h"
+#include "preedit_caret.h"
 
 namespace {
 
@@ -36,6 +37,15 @@ void Expect(bool cond, const char* expr, int line) {
 }
 
 #define EXPECT(expr) Expect((expr), #expr, __LINE__)
+
+// 核心按 UTF-16 码元给光标：“没you”里光标在 y 后时为 2，不能当 UTF-8 字节去截（会落在“没”之前）
+void TestPreeditCaretIsUtf16() {
+  EXPECT(PreeditCaretPos(2, 4) == 2);
+  EXPECT(PreeditCaretPos(4, 4) == 4);
+  EXPECT(PreeditCaretPos(9, 4) == 4);
+  EXPECT(PreeditCaretPos(-1, 4) == 4);
+  EXPECT(PreeditCaretPos(0, 0) == 0);
+}
 
 void TestKeyTranslator() {
   // Lowercase 'a'
@@ -693,6 +703,7 @@ int main() {
   TestHostCapabilitiesByToken();
   TestToastAnchor();
   TestCursorSwapHelpers();
+  TestPreeditCaretIsUtf16();
   TestKeyFlowCompositionTerminated();
   TestLayoutTranslationFallback();
   TestClientBackoffAndFocusGeneration();

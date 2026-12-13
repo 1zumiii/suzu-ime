@@ -1,5 +1,6 @@
 #include "settings/settings.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -76,8 +77,8 @@ const Field kFields[] = {
      "数值越大，常用的前后词搭配越靠前。0 为关闭。"},
     {"个人习惯", "llm_rerank/unified/fb", Type::Float, 0, 5, 0.1, 0, "词频系数",
      "数值越大，本次会话用过的词越靠前。0 为关闭。"},
-    {"最近用过的词", "recent_boost_filter/idx", Type::Int, 1, 9, 1, 2, "提升到第几位",
-     "最近用过的词提升到的位置。1 为首位。"},
+    {"最近用过的词", "recent_boost_filter/idx", Type::Int, 2, 9, 1, 2, "提升到第几位",
+     "最近用过的词提升到的位置。首位留给词库和 AI 排序。"},
     {"最近用过的词", "recent_boost_filter/window_hours", Type::Int, 1, 720, 1, 72, "时间窗口（小时）",
      "多少小时内用过的词算作最近用过。"},
     {"最近用过的词", "recent_boost_filter/max_boost", Type::Int, 0, 5, 1, 2, "最多提升几个词",
@@ -300,6 +301,8 @@ std::optional<SettingVal> parse_value(const Field & f, const std::string & raw) 
     // 设置页显示开关，文件仍使用原来的数值。保留用户自定义扣分，直到主动切换。
     if (f.path == kFuzzyPenalty) return SettingVal{v == 2 ? 1.0 : 0.0, s, false};
     if (f.type == Type::Int) v = std::trunc(v);
+    // 取值范围收窄后（如“提升到第几位”去掉了 1），旧文件里的值收进范围，设置页不显示越界的数
+    if (f.type != Type::Bool) v = std::clamp(v, f.min, f.max);
     return SettingVal::from_num(v);
 }
 

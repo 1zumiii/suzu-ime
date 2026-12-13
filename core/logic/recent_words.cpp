@@ -127,9 +127,12 @@ bool RecentWords::filter(const std::string & code, const std::vector<Cand> & buf
     if (pp_) prev = pp_->prev(now);
     struct Pick { int pos; int64_t last; int count; double pair; };
     std::vector<Pick> picked;
+    // 只提升覆盖整段输入的候选：短词提到整句前面，按空格就只上屏前一两个字
+    size_t full_end = 0;
+    for (const auto & c : buf) full_end = std::max(full_end, c.end);
     for (size_t i = 0; i < buf.size(); i++) {
         const auto & c = buf[i];
-        if (!eligible(c.type)) continue;
+        if (!eligible(c.type) || c.end != full_end) continue;
         auto it = words_.find(c.text);
         const Word * e = it == words_.end() ? nullptr : &it->second;
         double pe = (prev && !sw.pairs_off) ? pp_->eff(*prev, c.text, now) : 0;

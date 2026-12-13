@@ -598,6 +598,10 @@ void test_settings_describe_and_read() {
     CHECK(j.find(R"("llm_rerank/stage2":true)") != std::string::npos);
     CHECK(j.find(R"("recent_boost_filter/idx":2)") != std::string::npos);   // 写坏的值回落到生效值
     CHECK(j.find("unknown") == std::string::npos);
+    // “提升到第几位”去掉了 1：旧文件里的 1 读成 2
+    spit(dir / "suzu_settings.yaml", "patch:\n  \"recent_boost_filter/idx\": 1\n");
+    j = read_settings(dir);
+    CHECK(j.find(R"("recent_boost_filter/idx":2)") != std::string::npos);
 
     std::string tmp;
     CHECK_EQ(settings::read_json((g_root / "no_such_dir").u8string(), &tmp), SUZU_E_NOT_FOUND);

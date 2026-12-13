@@ -1,7 +1,8 @@
 // 最近使用优先（原 recent_boost_filter.lua）。
 // 使用记录在用户目录的 recent_words.tsv（每行：时间戳<Tab>词），每个会话各自读取一次。
 // 统一排序时本模块不改顺序，只给排序点提供“最近用过”与提升前的原名次（RankHints）。
-// 方案没有写 llm_rerank/ranker: unified 时（现有方案都没写），按旧规则把最近用过或有个人词对的词提升到第 idx 位。
+// 方案没有写 llm_rerank/ranker: unified 时（现有方案都没写），按旧规则把最近用过或有个人词对的词提升到第 idx 位；
+// 只提升覆盖整段输入的候选，idx 不小于 2（read_recent_config 负责）。
 #pragma once
 #include <cstdint>
 #include <optional>

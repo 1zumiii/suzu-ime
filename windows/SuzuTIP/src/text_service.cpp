@@ -13,6 +13,7 @@
 
 #include "cursor_swap.h"
 #include "diag_log.h"
+#include "preedit_caret.h"
 #include "key_translator.h"
 
 namespace suzu::win::tip {
@@ -1217,20 +1218,10 @@ void TextService::ApplySnapshotInEditSession(
         if (SUCCEEDED(range->Clone(&caret)) && caret != nullptr) {
           caret->Collapse(ec, TF_ANCHOR_START);
           LONG shifted = 0;
-          // preedit_caret 是 UTF-8 字节偏移（Rime caret_pos），换算成 UTF-16 码元。
-          LONG caret16 = static_cast<LONG>(preedit_w.size());
-          if (snap.preedit_caret >= 0 &&
-              static_cast<size_t>(snap.preedit_caret) <= snap.preedit.size()) {
-            std::wstring head;
-            if (transport::Utf8ToWide(
-                    std::string_view(snap.preedit).substr(
-                        0, static_cast<size_t>(snap.preedit_caret)),
-                    head)) {
-              caret16 = static_cast<LONG>(head.size());
-            }
-          }
-          const LONG target_pos = std::clamp<LONG>(
-              caret16, 0, static_cast<LONG>(preedit_w.size()));
+          // 核心给的 preedit_caret 已按 UTF-16 码元计（suzu_core.h），直接用；
+          // 预编辑里有汉字时（部分选词后的“没you”）不能再按 UTF-8 字节截取。
+          const LONG target_pos = PreeditCaretPos(
+              snap.preedit_caret, static_cast<LONG>(preedit_w.size()));
           caret->ShiftStart(ec, target_pos, &shifted, nullptr);
           caret->Collapse(ec, TF_ANCHOR_START);
           TF_SELECTION sel{};
