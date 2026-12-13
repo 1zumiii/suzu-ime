@@ -101,6 +101,7 @@
                                 Minimum="{x:Bind Minimum}"
                                 Maximum="{x:Bind Maximum}"
                                 SmallChange="{x:Bind SmallChange}"
+                                ValidationMode="Disabled"
                                 Value="{x:Bind Number, Mode=TwoWay}"
                                 SpinButtonPlacementMode="Hidden"
                                 PlaceholderText="{x:Bind Placeholder}"
@@ -318,13 +319,18 @@
             </Border>
         </StackPanel>
 
-        <ItemsRepeater
+        <!-- 不用 ItemsRepeater：它会把滚出视野的卡片回收给别的字段，数值框先换上新范围、
+             把旧值夹到边界再双向写回，导致没碰过的设置被改掉（issue #8）。字段只有几十个，不需要虚拟化。 -->
+        <ItemsControl
             ItemsSource="{x:Bind ViewModel.DisplayFields, Mode=OneWay}"
-            ItemTemplate="{StaticResource FieldTemplateSelector}">
-            <ItemsRepeater.Layout>
-                <StackLayout Orientation="Vertical" Spacing="8" />
-            </ItemsRepeater.Layout>
-        </ItemsRepeater>
+            ItemTemplateSelector="{StaticResource FieldTemplateSelector}"
+            IsTabStop="False">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <StackPanel Orientation="Vertical" Spacing="8" />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+        </ItemsControl>
 
         <!-- 只读说明（“快捷键”页） -->
         <ItemsRepeater

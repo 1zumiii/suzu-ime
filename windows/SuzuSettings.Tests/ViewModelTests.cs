@@ -608,6 +608,29 @@ public class DynamicSettingsViewModelTests
     }
 
     [Fact]
+    public async Task Out_of_range_number_is_marked_and_not_saved_or_clamped()
+    {
+        DynamicSettingsViewModel vm = await LoadedAsync();
+        var count = (NumberFieldViewModel)vm.Fields[1];
+
+        count.Number = 72;   // 范围 1～10：不夹到 10，不保存
+        await vm.PendingSave;
+
+        Assert.Null(_service.SavedChanges);
+        Assert.Equal(72, count.Number);
+        Assert.Equal("超出范围 1～10", count.ErrorMessage);
+
+        count.Number = 0;
+        await vm.PendingSave;
+        Assert.Null(_service.SavedChanges);
+
+        count.Number = 6;
+        await vm.PendingSave;
+        Assert.Equal(6L, _service.SavedChanges!["a.count"]);
+        Assert.False(count.HasError);
+    }
+
+    [Fact]
     public async Task Rejected_save_maps_field_errors_and_keeps_input()
     {
         _service.SettingsSaveResult = new SaveResult(false, "x", new Dictionary<string, string> { ["b.weight"] = "必须小于 0.4" });

@@ -171,7 +171,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
     /// <summary>控件上的值与最近保存的值不同：用户改了、保存还没完成（或数值框正被清空重填）。</summary>
     private bool HasUnsavedEdit(SettingFieldViewModel f)
     {
-        if (f is NumberFieldViewModel n && double.IsNaN(n.Number)) return true;
+        if (f is NumberFieldViewModel n && (double.IsNaN(n.Number) || n.IsOutOfRange)) return true;
         if (f is KeyFieldViewModel { IsRecording: true }) return true;
         return f.TryCollect(out object? v) && (!_saved.TryGetValue(f.Path, out object? old) || !Equals(old, v));
     }
@@ -233,7 +233,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         foreach (SettingFieldViewModel f in Fields)
         {
             f.ClearError();
-            if (!f.TryCollect(out object? value)) return;   // 数值框清空：标红，等用户填好
+            if (!f.TryCollect(out object? value)) return;   // 数值框清空或超范围：标红，等用户填好
             if (!_saved.TryGetValue(f.Path, out object? old) || !Equals(old, value))
             {
                 changes[f.Path] = value;

@@ -244,6 +244,10 @@ public sealed partial class NumberFieldViewModel : SettingFieldViewModel
 
     partial void OnNumberChanged(double value) => RaiseValueChanged();
 
+    /// <summary>用户填的数超出允许范围（数值框不自动夹值）。</summary>
+    public bool IsOutOfRange => !double.IsNaN(Number) && Maximum > Minimum
+        && (Number < Minimum - 1e-9 || Number > Maximum + 1e-9);
+
     public override bool IsDefault => !double.IsNaN(Number) && Math.Abs(Number - Meta.Default) < 1e-9;
 
     public override void ResetToDefault()
@@ -265,6 +269,13 @@ public sealed partial class NumberFieldViewModel : SettingFieldViewModel
         if (double.IsNaN(Number))
         {
             ErrorMessage = InvalidNumberMessage;
+            value = null;
+            return false;
+        }
+        // 数值框不自动夹值（ValidationMode=Disabled），超范围在这里拦下，不保存也不改用户输入。
+        if (IsOutOfRange)
+        {
+            ErrorMessage = $"超出范围 {Fmt(Minimum)}～{Fmt(Maximum)}";
             value = null;
             return false;
         }
