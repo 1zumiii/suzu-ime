@@ -20,6 +20,7 @@
 #include "settings/settings.h"
 #include "lexicon/lexicon_sources.h"
 #include "logic/runtime_overrides.h"
+#include "dicts/dict_pack.h"
 #include "dicts/user_dicts.h"
 
 namespace fs = std::filesystem;
@@ -1598,6 +1599,88 @@ void test_user_dicts() {
 }
 
 // 宿主上文推入层：只有当前活跃会话推入的上文可读，安全输入时一律读不到，失焦后清空
+void test_dict_pack() {
+    g_case = "dict_pack";
+    dicts::set_main_dict("rime_ice");
+    const std::string a(40, 'a'), b(40, 'b'), c(40, 'c');
+    fs::path d = fresh_dir("dict_pack");
+    fs::path shared = d / "shared", user = d / "user";
+    fs::create_directories(shared / "cn_dicts");
+    fs::create_directories(user);
+    auto put = [](const fs::path & p, const std::string & text) {
+        fs::create_directories(p.parent_path());
+        std::ofstream(p, std::ios::binary) << text;
+    };
+    auto slurp = [](const fs::path & p) {
+        std::ifstream in(p, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    put(shared / "dict_pack.lock", "pack\tfrost\ncommit\t" + a + "\n");
+    put(shared / "suzu_pack.yaml", "patch:\n  schema/name: 白霜\n");
+    put(shared / "rime_ice.dict.yaml", "---\nname: rime_ice\nimport_tables:\n  - cn_dicts/base\n...\n");
+    put(shared / "cn_dicts/base.dict.yaml", "---\nname: base\n...\n你好\tni hao\t1\n");
+    auto make_staging = [&](const std::string & commit) {
+        fs::path s = d / "staging";
+        fs::remove_all(s);
+        put(s / "cn_dicts_frost/pack.main.yaml",
+            "---\nname: suzu\nimport_tables:\n  - cn_dicts_frost/base\n  - cn_dicts_frost_cell/x\n...\n");
+        put(s / "cn_dicts_frost/pack.lock", "pack\tfrost\ncommit\t" + commit + "\nlicense\tGPL-3.0\n");
+        put(s / "cn_dicts_frost/base.dict.yaml", "---\nname: base\n...\n世界\tshi jie\t1\n");
+        put(s / "cn_dicts_frost_cell/x.dict.yaml", "---\nname: x\n...\n星宫\txing gong\t1\n");
+        return s;
+    };
+    std::string j;
+    CHECK_EQ(dict_pack::status(user.u8string(), shared.u8string(), &j), SUZU_OK);
+    CHECK(j.find("\"downloaded\":false") != std::string::npos && j.find(a) != std::string::npos);
+    // 包里混了别的东西：拒绝，用户目录不动
+    {
+        fs::path s = make_staging(b);
+        put(s / "evil.txt", "x");
+        CHECK_EQ(dict_pack::install(user.u8string(), shared.u8string(), s.u8string(), &j), SUZU_E_VALIDATION);
+        CHECK(!fs::exists(user / "rime_ice.dict.yaml") && !fs::exists(user / "cn_dicts_frost"));
+    }
+    // 正常安装：词库目录换进用户目录，主词典改名，补丁指向下载的目录，锁文件记下内置版本
+    {
+        fs::path s = make_staging(b);
+        CHECK_EQ(dict_pack::install(user.u8string(), shared.u8string(), s.u8string(), &j), SUZU_OK);
+        CHECK(j.find("\"downloaded\":true") != std::string::npos && j.find("\"commit\":\"" + b) != std::string::npos);
+        CHECK(fs::is_regular_file(user / "cn_dicts_frost/base.dict.yaml"));
+        CHECK(fs::is_regular_file(user / "cn_dicts_frost_cell/x.dict.yaml"));
+        const std::string main = slurp(user / "rime_ice.dict.yaml");
+        CHECK(main.find("name: rime_ice\n") != std::string::npos && main.find("name: suzu") == std::string::npos);
+        CHECK(main.find("cn_dicts_frost_cell/x") != std::string::npos);
+        const std::string patch = slurp(user / "suzu_pack.yaml");
+        CHECK(patch.find("schema/name: 白霜") != std::string::npos);
+        CHECK(patch.find("llm_rerank/lexicon_dir: cn_dicts_frost") != std::string::npos);
+        CHECK(slurp(user / "dict_pack.lock").find("bundled\t" + a) != std::string::npos);
+    }
+    // 内置没变：保留下载版本
+    CHECK(!dict_pack::reconcile(user.u8string(), shared.u8string()));
+    CHECK(fs::exists(user / "rime_ice.dict.yaml"));
+    // 再更新一次，旧目录被替换
+    {
+        fs::path s = make_staging(c);
+        CHECK_EQ(dict_pack::install(user.u8string(), shared.u8string(), s.u8string(), &j), SUZU_OK);
+        CHECK(j.find("\"commit\":\"" + c) != std::string::npos);
+        CHECK(!fs::exists(user / ".cn_dicts_frost.old"));
+    }
+    // 安装包升级换了内置词库：下载版本删掉，回到内置
+    put(shared / "dict_pack.lock", "pack\tfrost\ncommit\t" + b + "\n");
+    CHECK(dict_pack::reconcile(user.u8string(), shared.u8string()));
+    for (const char * f : {"rime_ice.dict.yaml", "suzu_pack.yaml", "dict_pack.lock", "cn_dicts_frost", "cn_dicts_frost_cell"})
+        CHECK(!fs::exists(user / f));
+    CHECK(!dict_pack::reconcile(user.u8string(), shared.u8string()));
+    CHECK_EQ(dict_pack::status(user.u8string(), shared.u8string(), &j), SUZU_OK);
+    CHECK(j.find("\"downloaded\":false") != std::string::npos && j.find("\"commit\":\"" + b) != std::string::npos);
+    // 下载的和内置的同一版：也不再需要
+    {
+        fs::path s = make_staging(b);
+        CHECK_EQ(dict_pack::install(user.u8string(), shared.u8string(), s.u8string(), &j), SUZU_OK);
+        CHECK(dict_pack::reconcile(user.u8string(), shared.u8string()));
+        CHECK(!fs::exists(user / "rime_ice.dict.yaml"));
+    }
+}
+
 void test_ctxlink_host() {
     g_case = "ctxlink_host";
     const SuzuSession * a = reinterpret_cast<const SuzuSession *>(0x10);
@@ -1670,6 +1753,7 @@ int run_all_tests(const fs::path & root, const std::string & only = std::string(
     test_ctxlink_host();
     test_lexicon_sources();
     test_user_dicts();
+    test_dict_pack();
 
     // 模型名录、SHA-256 校验与原子切换
     {

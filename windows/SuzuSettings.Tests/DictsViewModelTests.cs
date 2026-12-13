@@ -41,6 +41,25 @@ internal sealed class FakeDictService : IDictService
         Task.FromResult(SetReadingReply);
     public Task<string> DownloadAddonAsync(DictAddon addon, CancellationToken cancellationToken) =>
         Task.FromResult(Path.Combine(Path.GetTempPath(), "suzu-test-nonexistent", addon.Id + ".dict.yaml"));
+
+    public string PackStatusJson { get; set; } = "{\"pack\":\"frost\",\"commit\":\"" + new string('a', 40) + "\",\"bundled_commit\":\"" + new string('a', 40) + "\",\"downloaded\":false}";
+    public DictRemotePack? RemotePack { get; set; }
+    public Exception? FetchFailure { get; set; }
+    public DictReply? InstallReply { get; set; }
+    public List<string> InstalledDirs { get; } = new();
+
+    public Task<DictReply> PackStatusAsync() => Task.FromResult(new DictReply(true, PackStatusJson, null, 0));
+    public Task<DictRemotePack?> FetchRemotePackAsync(string id, CancellationToken cancellationToken) =>
+        FetchFailure != null ? Task.FromException<DictRemotePack?>(FetchFailure) : Task.FromResult(RemotePack);
+    public Task<string> DownloadPackAsync(DictRemotePack remote, CancellationToken cancellationToken) =>
+        Task.FromResult(Path.Combine(Path.GetTempPath(), "suzu-test-nonexistent", "pack-" + remote.Commit[..6], "pack"));
+    public Task<DictReply> InstallPackAsync(string dir)
+    {
+        InstalledDirs.Add(dir);
+        string commit = RemotePack?.Commit ?? "";
+        return Task.FromResult(InstallReply ?? new DictReply(true,
+            "{\"pack\":\"frost\",\"commit\":\"" + commit + "\",\"bundled_commit\":\"" + new string('a', 40) + "\",\"downloaded\":true}", null, 0));
+    }
 }
 
 public class DictsViewModelTests
@@ -220,6 +239,70 @@ public class DictsViewModelTests
         List<DictAddon> addons = DictJson.ParseCatalog(File.ReadAllText(Path.Combine(RepoRoot(), "dicts.json")));
         Assert.Contains(addons, a => a.Id == "moegirl" && a.Weight == "uniform" && a.Size > 0);
         Assert.Contains(addons, a => a.Id == "colloquial" && a.Weight == "preserve");
+    }
+
+    [Fact]
+    public async Task Main_pack_update_is_offered_and_installed()
+    {
+        string newer = new string('b', 40);
+        _service.RemotePack = new DictRemotePack { Id = "frost", Commit = newer, Url = "https://github.com/1zumiii/x.zip", Sha256 = new string('0', 64), Size = 2_000_000 };
+        DictsViewModel vm = Create();
+        await vm.ActivateAsync(CancellationToken.None);
+
+        Assert.True(vm.ShowPackUpdate);
+        Assert.False(vm.ShowPackCheck);
+        Assert.Equal("内置主词库 · 始终启用", vm.MainDictDetail);
+
+        await vm.UpdatePackAsync();
+        Assert.Single(_service.InstalledDirs);
+        Assert.True(vm.PackStatus!.Downloaded);
+        Assert.Equal(newer, vm.PackStatus.Commit);
+        Assert.False(vm.ShowPackUpdate);
+        Assert.True(vm.ShowPackCheck);
+        Assert.Equal("", vm.AddonError);
+    }
+
+    [Fact]
+    public async Task Main_pack_check_reports_latest_and_failures()
+    {
+        DictsViewModel vm = Create();
+        _service.RemotePack = new DictRemotePack { Id = "frost", Commit = new string('a', 40), Url = "https://github.com/1zumiii/x.zip", Sha256 = new string('0', 64), Size = 2_000_000 };
+        await vm.ActivateAsync(CancellationToken.None);
+        // 静默检查不提示“已是最新”
+        Assert.Equal(DictsViewModel.PackPhaseKind.Idle, vm.PackPhase);
+        Assert.True(vm.ShowPackCheck);
+
+        await vm.CheckPackUpdateAsync(quiet: false);
+        Assert.Equal("内置主词库 · 始终启用 · 已是最新版本", vm.MainDictDetail);
+        Assert.False(vm.ShowPackUpdate);
+
+        _service.FetchFailure = new HttpRequestException("offline");
+        await vm.CheckPackUpdateAsync(quiet: false);
+        Assert.Equal("检查更新失败：offline", vm.AddonError);
+        Assert.Equal(DictsViewModel.PackPhaseKind.Idle, vm.PackPhase);
+    }
+
+    [Fact]
+    public async Task Main_pack_install_failure_keeps_update_button()
+    {
+        _service.RemotePack = new DictRemotePack { Id = "frost", Commit = new string('b', 40), Url = "https://github.com/1zumiii/x.zip", Sha256 = new string('0', 64), Size = 2_000_000 };
+        _service.InstallReply = new DictReply(false, "{\"error\":\"pack_content_mismatch\"}", "pack_content_mismatch", 6);
+        DictsViewModel vm = Create();
+        await vm.ActivateAsync(CancellationToken.None);
+        await vm.UpdatePackAsync();
+        Assert.Contains("下载的词库包内容不完整或不对", vm.AddonError);
+        Assert.True(vm.ShowPackUpdate);
+        Assert.False(vm.PackStatus!.Downloaded);
+    }
+
+    [Fact]
+    public void Remote_catalog_frost_entry_is_accepted()
+    {
+        string json = File.ReadAllText(Path.Combine(RepoRoot(), "dicts.json"));
+        DictRemotePack? frost = DictJson.ParseRemotePack(json, "frost");
+        Assert.NotNull(frost);
+        Assert.Equal(40, frost!.Commit.Length);
+        Assert.Null(DictJson.ParseRemotePack(json.Replace("https://github.com/1zumiii/rime-suzu", "https://example.com/x"), "frost"));
     }
 
     private static string RepoRoot()

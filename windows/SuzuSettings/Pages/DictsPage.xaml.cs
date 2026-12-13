@@ -55,6 +55,18 @@ public sealed partial class DictsPage : Page
 
     private static Brush Brush(string key) => (Brush)Application.Current.Resources[key];
 
+    // ---------------------------------------------------------------- 主词库更新
+
+    private async void OnCheckPackClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel != null) await ViewModel.CheckPackUpdateAsync(quiet: false);
+    }
+
+    private async void OnUpdatePackClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel != null) await ViewModel.UpdatePackAsync();
+    }
+
     // ---------------------------------------------------------------- 导入
 
     private async void OnImportClick(object sender, RoutedEventArgs e)

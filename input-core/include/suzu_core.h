@@ -448,6 +448,17 @@ SUZU_CORE_API SuzuStatus suzu_dicts_set_reading_json(const char *user_data_dir, 
                                                      const char *scope, const char *word, const char *old_reading,
                                                      const char *new_reading, char **out_json);
 
+/* ------------------------------------------------------------------ 桌面端主词库更新（不需要核心实例） */
+
+/* 主词库的状态：{"pack": 包名, "commit": 正在用的提交, "bundled_commit": 安装包自带的提交, "downloaded": bool} */
+SUZU_CORE_API SuzuStatus suzu_dict_pack_status_json(const char *user_data_dir, const char *shared_data_dir,
+                                                    char **out_json);
+/* 把解压好的词库包（目录里只有 cn_dicts_<包名>/ 与可选的 cn_dicts_<包名>_cell/）换进用户目录，盖住内置主词库，
+ * 并按新主词库重新合并用户导入词库。成功返回新状态，调用方随后请求部署；失败返回 {"error": 原因}，原文件不动。
+ * 安装包升级换了内置词库后，输入法部署前会删掉下载的这份。 */
+SUZU_CORE_API SuzuStatus suzu_dict_pack_install_json(const char *user_data_dir, const char *shared_data_dir,
+                                                     const char *staging_dir, char **out_json);
+
 /* ------------------------------------------------------------------ 共享模型管理与迁移（ABI v1 追加） */
 
 /* 解析 models.json 名录并结合本地 models_dir/user_data_dir 返回模型状态 JSON。 */

@@ -30,6 +30,7 @@
 
 #if defined(SUZU_HAS_RIME)
 #include "dicts/deploy.h"
+#include "dicts/dict_pack.h"
 #include <rime_api.h>
 #endif
 
@@ -145,7 +146,9 @@ void start_user_dicts_verify(RimeCoreState * st) {
 bool prepare_user_dicts(RimeCoreState * st) {
     if (st->dicts_busy.load()) return false;
     const std::string ud = st->core->user_data_dir;
-    return dicts::prepare(ud);
+    // 安装包换了内置主词库后，删掉不再更新的下载版本（删了要完整检查，词库要重新编译）
+    const bool pack_reset = dict_pack::reconcile(ud, st->core->shared_data_dir);
+    return dicts::prepare(ud) || pack_reset;
 }
 
 void on_rime_notification(void * context_object, RimeSessionId session_id, const char * message_type,

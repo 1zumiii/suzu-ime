@@ -242,7 +242,7 @@ void ControlDispatcher::DispatchDicts(const std::string& action,
     out_result_json = "{\"error\":\"输入核心版本太旧，不支持导入词库\"}";
   };
   const bool mutating = action == "dicts.commit" || action == "dicts.update" ||
-                        action == "dicts.set_reading";
+                        action == "dicts.set_reading" || action == "dicts.pack_install";
   if (mutating && !ctx_.is_writer) {
     out_status = SUZU_E_VALIDATION;
     out_result_json = "{\"error\":\"当前会话为只读实例，无法修改词库\"}";
@@ -260,6 +260,11 @@ void ControlDispatcher::DispatchDicts(const std::string& action,
     std::ostringstream ss;
     ss << f.rdbuf();
     out_result_json = ss.str();
+    return;
+  }
+  if (action == "dicts.pack_status") {
+    if (!api->dict_pack_status_json) return not_implemented();
+    finish(api->dict_pack_status_json(user, shared, &j), false);
     return;
   }
   if (action == "dicts.list") {
@@ -304,6 +309,13 @@ void ControlDispatcher::DispatchDicts(const std::string& action,
     finish(api->dicts_update_json(user, shared, id.c_str(),
                                   changes.empty() ? "{}" : changes.c_str(), &j),
            true);
+    return;
+  }
+  if (action == "dicts.pack_install") {
+    // 设置程序下载、校验并解压好的词库包目录；内容由核心再校验一遍，换进用户目录后请求部署
+    if (!api->dict_pack_install_json) return not_implemented();
+    const std::string dir = GetStringField(kv, "dir");
+    finish(api->dict_pack_install_json(user, shared, dir.c_str(), &j), true);
     return;
   }
   if (action == "dicts.set_reading") {

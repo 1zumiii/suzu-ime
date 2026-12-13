@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -88,6 +89,25 @@ public sealed class DictAddon
     public string Weight { get; init; } = "uniform";
 }
 
+/// <summary>主词库的状态：内置的那份，或者盖住它的下载版本。</summary>
+public sealed class DictPackStatus
+{
+    public string Pack { get; init; } = "";
+    public string Commit { get; init; } = "";
+    public string BundledCommit { get; init; } = "";
+    public bool Downloaded { get; init; }
+}
+
+/// <summary>在线名录里的词库包；名录由 rime-suzu 的同步任务在上游有新提交时更新。</summary>
+public sealed class DictRemotePack
+{
+    public string Id { get; init; } = "";
+    public string Commit { get; init; } = "";
+    public string Url { get; init; } = "";
+    public string Sha256 { get; init; } = "";
+    public long Size { get; init; }
+}
+
 public sealed class DictListResult
 {
     public List<DictInfo> Dicts { get; init; } = new();
@@ -114,6 +134,13 @@ public interface IDictService
     Task<DictReply> SetReadingAsync(string scope, string word, string oldReading, string newReading);
     /// <summary>下载附加词库到临时目录并核对大小和 SHA-256，返回文件路径（调用方删掉所在目录）。</summary>
     Task<string> DownloadAddonAsync(DictAddon addon, CancellationToken cancellationToken);
+    Task<DictReply> PackStatusAsync();
+    /// <summary>读在线名录里的这个词库包；名录里没有时为 null。</summary>
+    Task<DictRemotePack?> FetchRemotePackAsync(string id, CancellationToken cancellationToken);
+    /// <summary>下载词库包、核对大小和 SHA-256 并解压，返回解压目录（调用方删掉它的上一级）。</summary>
+    Task<string> DownloadPackAsync(DictRemotePack remote, CancellationToken cancellationToken);
+    /// <summary>由核心把解压好的词库包换进用户目录；成功后服务请求部署。</summary>
+    Task<DictReply> InstallPackAsync(string dir);
 }
 
 public static class DictJson
@@ -156,6 +183,30 @@ public static class DictJson
             return null;
         }
     }
+
+    /// <summary>在线名录里指定 id 的词库包；字段不合规的条目不认。</summary>
+    public static DictRemotePack? ParseRemotePack(string json, string id)
+    {
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("packs", out JsonElement packs) || packs.ValueKind != JsonValueKind.Array)
+            {
+                return null;
+            }
+            var list = packs.Deserialize<List<DictRemotePack>>(Options) ?? new List<DictRemotePack>();
+            return list.FirstOrDefault(p => p.Id == id && IsHex(p.Commit, 40) && IsHex(p.Sha256.ToLowerInvariant(), 64) &&
+                                            p.Url.StartsWith("https://github.com/1zumiii/", StringComparison.Ordinal) &&
+                                            p.Size is >= 1_048_576 and <= 512_000_000);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsHex(string s, int length) =>
+        s.Length == length && s.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 
     public static List<DictAddon> ParseCatalog(string json)
     {
@@ -237,6 +288,67 @@ public sealed class DictService : IDictService
     public Task<DictReply> SetReadingAsync(string scope, string word, string oldReading, string newReading) =>
         InvokeAsync("dicts.set_reading",
             new { scope, word, old_reading = oldReading, new_reading = newReading }, QuickTimeoutMs);
+
+    public const string CatalogUrl = "https://raw.githubusercontent.com/1zumiii/suzu-ime/main/dicts.json";
+
+    public Task<DictReply> PackStatusAsync() => InvokeAsync("dicts.pack_status", new { }, QuickTimeoutMs);
+
+    public Task<DictReply> InstallPackAsync(string dir) =>
+        InvokeAsync("dicts.pack_install", new { dir }, SlowTimeoutMs);
+
+    public async Task<DictRemotePack?> FetchRemotePackAsync(string id, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, CatalogUrl);
+        request.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true };
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        using HttpResponseMessage resp = await Http.SendAsync(request, timeout.Token);
+        resp.EnsureSuccessStatusCode();
+        string json = await resp.Content.ReadAsStringAsync(timeout.Token);
+        if (json.Length > 256 * 1024) throw new InvalidDataException("名录太大");
+        return DictJson.ParseRemotePack(json, id);
+    }
+
+    public async Task<string> DownloadPackAsync(DictRemotePack remote, CancellationToken cancellationToken)
+    {
+        if (!Uri.TryCreate(remote.Url, UriKind.Absolute, out Uri? uri) || uri.Scheme != Uri.UriSchemeHttps)
+        {
+            throw new InvalidDataException("文件校验没有通过，请重试");
+        }
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string dir = Path.Combine(localAppData, "Suzu", "staging", "downloads", "pack-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        string zip = Path.Combine(dir, "pack.zip");
+        try
+        {
+            using (HttpResponseMessage resp = await Http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken))
+            {
+                resp.EnsureSuccessStatusCode();
+                await using Stream src = await resp.Content.ReadAsStreamAsync(cancellationToken);
+                await using var dst = new FileStream(zip, FileMode.Create, FileAccess.Write, FileShare.None, 1024 * 1024, useAsync: true);
+                await src.CopyToAsync(dst, cancellationToken);
+            }
+            string digest;
+            await using (var stream = new FileStream(zip, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024, useAsync: true))
+            {
+                digest = Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken)).ToLowerInvariant();
+            }
+            if (new FileInfo(zip).Length != remote.Size || !string.Equals(digest, remote.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException("文件校验没有通过，请重试");
+            }
+            // ExtractToDirectory 拒绝解压到目标目录以外的条目
+            string extracted = Path.Combine(dir, "pack");
+            ZipFile.ExtractToDirectory(zip, extracted);
+            File.Delete(zip);
+            return extracted;
+        }
+        catch
+        {
+            TryDeleteDirectory(dir);
+            throw;
+        }
+    }
 
     public async Task<string> DownloadAddonAsync(DictAddon addon, CancellationToken cancellationToken)
     {

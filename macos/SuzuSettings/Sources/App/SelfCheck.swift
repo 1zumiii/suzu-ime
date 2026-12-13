@@ -1,5 +1,6 @@
 // 设置 App 的无窗口自检（--check-settings），供 ctest 调用。
 import AppKit
+import CryptoKit
 import SwiftUI
 
 func runSelfCheck(dirPath: String) -> Int32 {
@@ -56,6 +57,7 @@ func runSelfCheck(dirPath: String) -> Int32 {
         }
         try checkModelLibrary(in: dirURL)
         try checkRangeDownloader(in: dirURL)
+        try checkDictPackUpdate(in: dirURL)
         try MainActor.assumeIsolated {
             try checkInputFeatures(in: dirURL)
             try checkSettingsMenu()
@@ -393,6 +395,69 @@ func checkRangeDownloader(in parent: URL) throws {
     let unsupported = run(supportsRange: false, dropOnce: [])
     guard case .success(false) = unsupported.result, !FileManager.default.fileExists(atPath: destination.path) else {
         throw CheckFailure(message: "server without Range support did not fall back: \(unsupported.result)")
+    }
+}
+
+/// 主词库更新的离线自检：本地造一个词库包 ZIP，走下载校验、解压和核心安装，确认用户目录里的下载版本生效。
+func checkDictPackUpdate(in parent: URL) throws {
+    struct CheckFailure: LocalizedError {
+        let message: String
+        var errorDescription: String? { "dict pack: \(message)" }
+    }
+    let fm = FileManager.default
+    let root = parent.appendingPathComponent("dict-pack-check", isDirectory: true)
+    try? fm.removeItem(at: root)
+    defer { try? fm.removeItem(at: root) }
+    let shared = root.appendingPathComponent("shared"), user = root.appendingPathComponent("user")
+    let src = root.appendingPathComponent("src"), staging = root.appendingPathComponent("staging")
+    for dir in [shared, user, src.appendingPathComponent("cn_dicts_frost")] {
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+    let bundled = String(repeating: "a", count: 40), newer = String(repeating: "b", count: 40)
+    try "pack\tfrost\ncommit\t\(bundled)\n".write(to: shared.appendingPathComponent("dict_pack.lock"), atomically: true, encoding: .utf8)
+    try "patch:\n  schema/name: 白霜\n".write(to: shared.appendingPathComponent("suzu_pack.yaml"), atomically: true, encoding: .utf8)
+    let pack = src.appendingPathComponent("cn_dicts_frost")
+    try "---\nname: suzu\nimport_tables:\n  - cn_dicts_frost/base\n...\n".write(to: pack.appendingPathComponent("pack.main.yaml"), atomically: true, encoding: .utf8)
+    try "pack\tfrost\ncommit\t\(newer)\n".write(to: pack.appendingPathComponent("pack.lock"), atomically: true, encoding: .utf8)
+    try "---\nname: base\n...\n你好\tni hao\t1\n".write(to: pack.appendingPathComponent("base.dict.yaml"), atomically: true, encoding: .utf8)
+    let zip = root.appendingPathComponent("frost.zip")
+    let ditto = Process()
+    ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+    ditto.arguments = ["-c", "-k", src.path, zip.path]
+    try ditto.run()
+    ditto.waitUntilExit()
+    let data = try Data(contentsOf: zip)
+    let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+
+    final class Box: @unchecked Sendable { var result: Result<URL, Error> = .failure(CocoaError(.fileNoSuchFile)) }
+    func download(_ remote: DictStore.RemotePack) -> Result<URL, Error> {
+        let box = Box(), done = DispatchSemaphore(value: 0)
+        Task.detached {
+            do { box.result = .success(try await DictStore.downloadPack(remote, into: staging)) } catch { box.result = .failure(error) }
+            done.signal()
+        }
+        done.wait()
+        return box.result
+    }
+    // 校验不过的不解压
+    let corrupt = DictStore.RemotePack(id: "frost", commit: newer, url: zip.absoluteString, sha256: String(repeating: "0", count: 64), size: data.count)
+    guard case .failure = download(corrupt) else { throw CheckFailure(message: "bad checksum accepted") }
+    try? fm.removeItem(at: staging)
+    let remote = DictStore.RemotePack(id: "frost", commit: newer, url: zip.absoluteString, sha256: sha, size: data.count)
+    let dir = try download(remote).get()
+    let (status, json) = DictStore.raw { out in
+        user.path.withCString { u in shared.path.withCString { s in dir.path.withCString { d in
+            suzu_dict_pack_install_json(u, s, d, &out)
+        } } }
+    }
+    guard status == SUZU_OK, json.contains("\"downloaded\":true"), json.contains(newer) else {
+        throw CheckFailure(message: "install failed: \(status.rawValue) \(json)")
+    }
+    let main = try String(contentsOf: user.appendingPathComponent("rime_ice.dict.yaml"), encoding: .utf8)
+    let patch = try String(contentsOf: user.appendingPathComponent("suzu_pack.yaml"), encoding: .utf8)
+    guard main.hasPrefix("---\nname: rime_ice\n"), patch.contains("lexicon_dir: cn_dicts_frost"),
+          fm.fileExists(atPath: user.appendingPathComponent("cn_dicts_frost/base.dict.yaml").path) else {
+        throw CheckFailure(message: "installed files are wrong")
     }
 }
 

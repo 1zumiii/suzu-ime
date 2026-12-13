@@ -240,6 +240,108 @@ public sealed partial class DictsViewModel : PageViewModelBase
         cancellationToken.ThrowIfCancellationRequested();
         await RefreshAsync();
         if (IsBuilding) WatchBuild();
+        await RefreshPackStatusAsync();
+        _ = CheckPackUpdateAsync(quiet: true);
+    }
+
+    // ---- 主词库更新：名录里的白霜包有新提交时下载，由核心换进用户目录，盖住内置的那份
+
+    public enum PackPhaseKind
+    {
+        Idle,
+        Checking,
+        UpToDate,
+        Downloading,
+        Installing,
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MainDictDetail), nameof(PackBusy), nameof(ShowPackUpdate), nameof(ShowPackCheck))]
+    private PackPhaseKind _packPhase;
+
+    /// <summary>名录里有比正在用的更新的版本时不为空。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowPackUpdate), nameof(ShowPackCheck))]
+    private DictRemotePack? _packUpdate;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowPackCheck))]
+    private DictPackStatus? _packStatus;
+
+    private bool _packChecked;
+
+    public bool PackBusy => PackPhase is PackPhaseKind.Checking or PackPhaseKind.Downloading or PackPhaseKind.Installing;
+    public bool ShowPackUpdate => !PackBusy && PackUpdate != null;
+    public bool ShowPackCheck => !PackBusy && PackUpdate == null && PackStatus != null;
+
+    public string MainDictDetail => PackPhase switch
+    {
+        PackPhaseKind.Checking => "内置主词库 · 始终启用 · 正在检查更新…",
+        PackPhaseKind.Downloading => "正在下载新版词库…",
+        PackPhaseKind.Installing => "正在安装新版词库…",
+        PackPhaseKind.UpToDate => "内置主词库 · 始终启用 · 已是最新版本",
+        _ => "内置主词库 · 始终启用",
+    };
+
+    public async Task RefreshPackStatusAsync()
+    {
+        DictReply r = await _dicts.PackStatusAsync();
+        if (r.Ok && DictJson.Decode<DictPackStatus>(r.Json) is { } status) PackStatus = status;
+    }
+
+    /// <summary>打开词库页时静默查一次；点“检查更新”时出错或已是最新都要告诉用户。</summary>
+    public async Task CheckPackUpdateAsync(bool quiet)
+    {
+        if (quiet && _packChecked) return;
+        if (PackBusy || PackStatus is not { Pack.Length: > 0 } current) return;
+        _packChecked = true;
+        PackPhase = PackPhaseKind.Checking;
+        AddonError = "";
+        try
+        {
+            DictRemotePack? remote = await _dicts.FetchRemotePackAsync(current.Pack, CancellationToken.None);
+            PackUpdate = remote != null && remote.Commit != current.Commit ? remote : null;
+            PackPhase = PackUpdate == null && !quiet ? PackPhaseKind.UpToDate : PackPhaseKind.Idle;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or TaskCanceledException)
+        {
+            PackPhase = PackPhaseKind.Idle;
+            if (!quiet) AddonError = $"检查更新失败：{ex.Message}";
+        }
+    }
+
+    /// <summary>下载、校验、解压，由核心换进用户目录；服务随后请求部署（重新编译词库）。</summary>
+    public async Task UpdatePackAsync()
+    {
+        if (PackBusy || PackUpdate is not { } remote) return;
+        PackPhase = PackPhaseKind.Downloading;
+        AddonError = "";
+        string? dir = null;
+        try
+        {
+            dir = await _dicts.DownloadPackAsync(remote, CancellationToken.None);
+            PackPhase = PackPhaseKind.Installing;
+            DictReply r = await _dicts.InstallPackAsync(dir);
+            DictPackStatus? status = r.Ok ? DictJson.Decode<DictPackStatus>(r.Json) : null;
+            if (status == null)
+            {
+                AddonError = Failure(r, "更新白霜词库失败");
+                return;
+            }
+            PackStatus = status;
+            PackUpdate = null;
+            WatchBuild();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or TaskCanceledException)
+        {
+            AddonError = $"更新白霜词库失败：{ex.Message}";
+        }
+        finally
+        {
+            PackPhase = PackPhaseKind.Idle;
+            if (dir != null) DictService.TryDeleteDirectory(Path.GetDirectoryName(dir) ?? "");
+            await RefreshAsync();
+        }
     }
 
     public async Task RefreshAsync()
@@ -553,6 +655,8 @@ public sealed partial class DictsViewModel : PageViewModelBase
         "lookup_failed" => "编译后查不到词",
         "schema_failed" or "session_failed" => "输入方案加载失败",
         "maintenance_timeout" => "编译超时",
+        "pack_content_mismatch" or "pack_missing_files" => "下载的词库包内容不完整或不对",
+        "pack_not_bundled" => "这个词库包和内置主词库不是同一个",
         _ => code,
     };
 

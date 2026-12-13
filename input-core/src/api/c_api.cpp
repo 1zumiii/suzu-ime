@@ -25,6 +25,7 @@
 #include "settings/models/model_manager.h"
 #include "settings/pleroma.h"
 #include "settings/settings.h"
+#include "dicts/dict_pack.h"
 #include "dicts/user_dicts.h"
 #include "rime/snapshot_builder.h"
 #include "suzu_core.h"
@@ -727,6 +728,22 @@ extern "C" SuzuStatus suzu_dicts_set_reading_json(const char * user_data_dir, co
         return SUZU_E_INVALID_ARGUMENT;
     return dicts_call(out_json, [&](std::string * j) {
         return suzu::input::dicts::set_reading(user_data_dir, shared_data_dir, scope, word, old_reading, new_reading, j);
+    });
+}
+
+extern "C" SuzuStatus suzu_dict_pack_status_json(const char * user_data_dir, const char * shared_data_dir,
+                                                 char ** out_json) {
+    if (!user_data_dir || !shared_data_dir) return SUZU_E_INVALID_ARGUMENT;
+    return dicts_call(out_json, [&](std::string * j) {
+        return suzu::input::dict_pack::status(user_data_dir, shared_data_dir, j);
+    });
+}
+
+extern "C" SuzuStatus suzu_dict_pack_install_json(const char * user_data_dir, const char * shared_data_dir,
+                                                  const char * staging_dir, char ** out_json) {
+    if (!user_data_dir || !shared_data_dir || !staging_dir) return SUZU_E_INVALID_ARGUMENT;
+    return dicts_call(out_json, [&](std::string * j) {
+        return suzu::input::dict_pack::install(user_data_dir, shared_data_dir, staging_dir, j);
     });
 }
 

@@ -94,6 +94,9 @@ class CoreBridge {
     decltype(&suzu_dicts_update_json) dicts_update_json = nullptr;
     decltype(&suzu_dicts_entries_json) dicts_entries_json = nullptr;
     decltype(&suzu_dicts_set_reading_json) dicts_set_reading_json = nullptr;
+    // 主词库更新，旧核心没有时为空
+    decltype(&suzu_dict_pack_status_json) dict_pack_status_json = nullptr;
+    decltype(&suzu_dict_pack_install_json) dict_pack_install_json = nullptr;
     // 模型库与 Syzygy 组合推理（Pleroma），旧核心没有时为空
     decltype(&suzu_pleroma_library_json) pleroma_library_json = nullptr;
     decltype(&suzu_pleroma_read_json) pleroma_read_json = nullptr;

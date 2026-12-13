@@ -43,10 +43,24 @@
                 </Border>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock Text="白霜词库" Style="{StaticResource CardTitleStyle}" />
-                    <TextBlock Text="内置主词库" Style="{StaticResource CardDescriptionStyle}" />
+                    <TextBlock Text="{x:Bind ViewModel.MainDictDetail, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" />
                 </StackPanel>
-                <TextBlock Grid.Column="2" Text="始终启用" VerticalAlignment="Center"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <!-- 有新版本时显示“更新”，否则显示“检查更新”；检查、下载、安装时转圈 -->
+                <Grid Grid.Column="2" VerticalAlignment="Center">
+                    <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.PackBusy, Mode=OneWay}"
+                                  Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.PackBusy), Mode=OneWay}" />
+                    <Button Padding="10,3" FontSize="12" Click="OnUpdatePackClick"
+                            ToolTipService.ToolTip="白霜词库有新版本，下载后重新编译词库"
+                            IsEnabled="{x:Bind ui:UiConverters.Not(ViewModel.IsBuilding), Mode=OneWay}"
+                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowPackUpdate), Mode=OneWay}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE896;" FontSize="12" />
+                            <TextBlock Text="更新" />
+                        </StackPanel>
+                    </Button>
+                    <Button Content="检查更新" Padding="10,3" FontSize="12" Click="OnCheckPackClick"
+                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowPackCheck), Mode=OneWay}" />
+                </Grid>
             </Grid>
         </Border>
 

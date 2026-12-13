@@ -14,14 +14,17 @@ struct DictsView: View {
     var body: some View {
         Form {
             Section {
-                BuiltinMainRow()
+                BuiltinMainRow(store: store)
                 ForEach(store.addons) { addon in
                     AddonRow(store: store, addon: addon)
                 }
             } header: {
                 Text("内置词库")
             } footer: {
-                if let error = store.addonError { ErrorText(error) }
+                VStack(alignment: .leading, spacing: 4) {
+                    if let error = store.packError { ErrorText(error) }
+                    if let error = store.addonError { ErrorText(error) }
+                }
             }
             Section {
                 if store.imported.isEmpty {
@@ -50,7 +53,11 @@ struct DictsView: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { store.refresh() }
+        .onAppear {
+            store.refresh()
+            store.refreshPackStatus()
+            store.checkPackUpdate(quiet: true)
+        }
         .sheet(item: Binding(get: { store.preview }, set: { if $0 == nil { store.cancelPreview() } })) { preview in
             DictImportSheet(store: store, preview: preview)
         }
@@ -172,12 +179,32 @@ private struct RowText: View {
 }
 
 private struct BuiltinMainRow: View {
+    @ObservedObject var store: DictStore
+
     var body: some View {
         HStack(spacing: 10) {
             DictIcon(symbol: "character.book.closed")
-            RowText(title: String(localized: "白霜词库"), detail: String(localized: "内置主词库"))
+            RowText(title: String(localized: "白霜词库"), detail: detail)
             Spacer(minLength: 8)
-            Text("始终启用").font(.callout).foregroundStyle(.secondary)
+            if store.packBusy {
+                ProgressView().controlSize(.small)
+            } else if store.packUpdate != nil {
+                Button { store.updatePack() } label: { Label("更新", systemImage: "arrow.down.circle") }
+                    .disabled(store.isBuilding)
+                    .help("白霜词库有新版本，下载后重新编译词库")
+            } else if store.packStatus != nil {
+                Button("检查更新") { store.checkPackUpdate(quiet: false) }
+            }
+        }
+    }
+
+    private var detail: String {
+        switch store.packPhase {
+        case .checking: return String(localized: "内置主词库 · 始终启用 · 正在检查更新…")
+        case .downloading: return String(localized: "正在下载新版词库…")
+        case .installing: return String(localized: "正在安装新版词库…")
+        case .upToDate: return String(localized: "内置主词库 · 始终启用 · 已是最新版本")
+        case .idle: return String(localized: "内置主词库 · 始终启用")
         }
     }
 }

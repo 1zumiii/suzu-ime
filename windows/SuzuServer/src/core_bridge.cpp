@@ -130,6 +130,8 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
   LoadSym(mod, "suzu_dicts_update_json", mgmt_api_.dicts_update_json);
   LoadSym(mod, "suzu_dicts_entries_json", mgmt_api_.dicts_entries_json);
   LoadSym(mod, "suzu_dicts_set_reading_json", mgmt_api_.dicts_set_reading_json);
+  LoadSym(mod, "suzu_dict_pack_status_json", mgmt_api_.dict_pack_status_json);
+  LoadSym(mod, "suzu_dict_pack_install_json", mgmt_api_.dict_pack_install_json);
   LoadSym(mod, "suzu_pleroma_library_json", mgmt_api_.pleroma_library_json);
   LoadSym(mod, "suzu_pleroma_read_json", mgmt_api_.pleroma_read_json);
   LoadSym(mod, "suzu_pleroma_write_json", mgmt_api_.pleroma_write_json);
