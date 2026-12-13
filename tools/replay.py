@@ -6,7 +6,7 @@
 
 回放数据记录了打分组里每个候选的模型分和各融合项的原始计数，重新排序不需要再跑模型。
 排序逻辑与 core/logic/rerank_filter.cpp 一一对应（融合、门控、第二阶段、回填）；
-“当时配置”只比较可回放的首位。打分后放回的置顶首位单列，不参与自检、命中率和覆盖率统计。
+“当时配置”只比较可回放的首位。打分后改写和旧记录中无法还原的组外首位分开报告，不参与命中率统计。
 
 第二阶段拼出的候选无法离线重算：某个配置让第一阶段的首位变了时，这条记录的第二阶段结果未知，计入“第二阶段未知”，
 不参与该配置的命中率。
@@ -20,7 +20,7 @@ import argparse
 import math
 import os
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import corpus_io  # noqa: E402
@@ -136,6 +136,46 @@ def u_feats(g):
     return [dict(e, r=e.get("r", i + 1), rec=e.get("rec", 0)) for i, e in enumerate(g)], True
 
 
+def u_top(g, p, lam, smax):
+    """复现 unified_order 的首位。同分同名次时按 core/logic/lua_sort.h 分区。"""
+    keys = [(-u_score(e, p, lam, smax), e["r"]) for e in g]
+    best = min(keys)
+    if keys.count(best) == 1:
+        return g[keys.index(best)]
+    # 相等项的先后受其他候选影响，不能单独对并列项做稳定排序。
+    # 只求首位，分区后仅需继续处理主元左边的一段。
+    order = list(range(len(g)))
+    hi = len(g) - 1
+    while hi > 0:
+        if keys[order[hi]] < keys[order[0]]:
+            order[0], order[hi] = order[hi], order[0]
+        if hi == 1:
+            break
+        mid = hi // 2
+        if keys[order[mid]] < keys[order[0]]:
+            order[mid], order[0] = order[0], order[mid]
+        elif keys[order[hi]] < keys[order[mid]]:
+            order[hi], order[mid] = order[mid], order[hi]
+        if hi == 2:
+            break
+        order[mid], order[hi - 1] = order[hi - 1], order[mid]
+        pivot = keys[order[hi - 1]]
+        i, j = 0, hi - 1
+        while True:
+            i += 1
+            while keys[order[i]] < pivot:
+                i += 1
+            j -= 1
+            while pivot < keys[order[j]]:
+                j -= 1
+            if j < i:
+                order[i], order[hi - 1] = order[hi - 1], order[i]
+                break
+            order[i], order[j] = order[j], order[i]
+        hi = i - 1
+    return g[order[0]]
+
+
 def unified_top(rec, p):
     rp = rec["rp"]
     g = rp.get("g")
@@ -147,15 +187,14 @@ def unified_top(rec, p):
     lam = u_lam(p, ctx_han(rp), len(rec["input"]), use_model, cc)
     gate = u_gate(p, ctx_han(rp), cc)
     smax = max((e["s"] for e in g if e.get("s") is not None), default=NEG)
-    order = sorted(g, key=lambda e: (-u_score(e, p, lam, smax), e["r"]))
+    top = u_top(g, p, lam, smax)
     if lam > 0 and gate > 0:      # 首位门控，与 rank_unified.gate_top 相同
-        base = sorted(g, key=lambda e: (-u_score(e, p, 0.0, smax), e["r"]))[0]
-        if order[0] is not base:
-            s1, s0 = order[0].get("s"), base.get("s")
+        base = u_top(g, p, 0.0, smax)
+        if top is not base:
+            s1, s0 = top.get("s"), base.get("s")
             if s1 is None or s0 is None or s1 - s0 < gate:
-                order.remove(base)
-                order.insert(0, base)
-    w1 = order[0]["t"]
+                top = base
+    w1 = top["t"]
     if rp.get("s2") and lam > 0:
         if "s2cmp" not in rp or w1 != rp.get("s2w1"):
             return None, False
@@ -250,17 +289,37 @@ def evaluate(rec, over, base_w1):
     return final_top(rec, p, base_w1)
 
 
-def outside_ranked_head(rec):
-    """置顶候选在打分前被移出，最终菜单首位不能由打分组重建。"""
+HEAD_EXCLUSIONS = {"pinned": "置顶", "mixed": "混输改首位", "typo": "纠错改首位",
+                   "legacy_pin": "旧记录疑似置顶", "legacy_external": "旧记录组外来源未知"}
+
+
+def head_exclusion(rec):
+    """返回不能从打分组还原最终首位的原因，其余记录仍须做一致性检查。"""
     rp = rec["rp"]
-    if "pinned" in rp:
-        return rp["pinned"] == 1
-    # 旧记录无来源标记。只有原首位保留、打分前的列表换了首位，且组内无同文时才排除。
-    # 不能只看 ft 是否在 g 里，其他覆盖长度和第二阶段也可能产生组外首位。
+    if rp.get("pinned") == 1:
+        return "pinned"
+    if "post_head" in rec:
+        return {1: "mixed", 2: "typo"}.get(rec["post_head"])
+    # 旧记录先核对打分窗口与槽位。第二阶段、同文和槽位不明的记录不能仅凭 ft 猜测。
     ft, g, nat = rec.get("ft"), rp.get("g"), rp.get("nat")
-    return bool(ft and ft == rec.get("of") and not rp.get("s2") and rp.get("gp1") == 1
-                and g and nat and ft != rp.get("n1") and rp.get("n1") == nat[0]["t"] == g[0]["t"]
-                and all(e["t"] != ft for e in g))
+    slot = rp.get("gp1")
+    if (not ft or not g or not nat or rp.get("s2") or not isinstance(slot, int) or not 1 <= slot <= len(nat)
+            or rp.get("n1") != nat[0]["t"] or nat[slot - 1]["t"] != g[0]["t"] or any(e["t"] == ft for e in g)):
+        return None
+    if "pinned" not in rp and ft == rec.get("of") and ft != rp["n1"]:
+        return "legacy_pin"
+    # 组内、原生窗口及原首位都没有这个词。符合混输/纠错插入的条件，但旧数据未采集来源。
+    inp = rec.get("input", "")
+    if (rp.get("uni") and rec.get("of") == rp["n1"] and ft != rp["n1"]
+            and rp.get("be") and nat[slot - 1].get("e") == rp["be"] and g[0].get("o") == slot
+            and len(inp) >= 3 and all("a" <= ch <= "z" for ch in inp)
+            and all(e["t"] != ft for e in nat)):
+        return "legacy_external"
+    return None
+
+
+def outside_ranked_head(rec):
+    return head_exclusion(rec) is not None
 
 
 def coverage(recs, rate):
@@ -315,7 +374,15 @@ def main():
 
     # 所有配置使用同一批可比较记录，避免置顶词也被算作模型救回或损失。
     n_supported = len(recs)
-    recs = [r for r in recs if not outside_ranked_head(r)]
+    excluded = Counter()
+    comparable = []
+    for r in recs:
+        reason = head_exclusion(r)
+        if reason:
+            excluded[reason] += 1
+        else:
+            comparable.append(r)
+    recs = comparable
     n_outside = n_supported - len(recs)
 
     # 自检：当时配置必须逐条复现
@@ -332,7 +399,9 @@ def main():
         n_approx += bool(g) and u_feats(g)[1]
     print(f"回放记录 {n_all} 条，去掉 revise {n_all - n_supported - len(skipped_ew)} 条，"
           f"不支持的配置（expected_length_weight>0）{len(skipped_ew)} 条，"
-          f"置顶或疑似置顶首位不可比较 {n_outside} 条，可比较 {len(recs)} 条，自检不一致 {mismatch} 条")
+          f"首位不可比较 {n_outside} 条，可比较 {len(recs)} 条，自检不一致 {mismatch} 条")
+    if excluded:
+        print("不可比较分项  " + "，".join(f"{HEAD_EXCLUSIONS[k]} {n} 条" for k, n in sorted(excluded.items())))
     print(f"其中统一排序下记录的 {n_uni} 条；统一排序按近似特征评估的 {n_approx} 条")
     if a.check:
         sys.exit(1 if mismatch else 0)

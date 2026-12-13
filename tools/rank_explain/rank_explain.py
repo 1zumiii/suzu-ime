@@ -35,7 +35,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import corpus_io
-from replay import outside_ranked_head, evaluate
+from replay import HEAD_EXCLUSIONS, head_exclusion, evaluate
 
 def json_safe(value):
     """缺分时总分为负无穷，保持与 C++ 驱动相同的 JSON 字符串表示。"""
@@ -710,6 +710,7 @@ RP_FIELDS = {
     "g[].o": "候选窗位次", "g[].gen/gr/inr/spl": "生成与拼接来源", "ucfg": "有效统一排序参数（已含开关置 0）",
     "lam": "当时的 λ", "hn": "上文汉字数", "cc": "组首候选字数", "s2/s2w1/s2win/s2n/s2x/s2cmp": "第二阶段",
     "pinned": "最终首位是否为置顶候选（存在置顶或映射时记录）",
+    "post_head（顶层）": "打分回填后改首位的来源（0 无，1 混输，2 纠错），置顶另计",
     "gp1/be/cat": "打分组位置与合并方式",
 }
 NOT_IN_RP = [
@@ -771,9 +772,11 @@ def anon_replay_case(rid, rec):
     texts = [e.get("t") for e in g]
     meta = {"rid": rid, "n": len(g), "unknown": unknown, "lam_recorded": rp.get("lam"),
             "gated_recorded": rec.get("gated"),
-            "ft_idx": texts.index(rec["ft"]) if rec.get("ft") in texts else None,
+            "ft_indices": [i for i, t in enumerate(texts) if t == rec.get("ft")],
+            "original_matches": rec.get("ft") == rp["n1"] if rp.get("n1") else None,
             "chosen_idx": texts.index(rec["chosen"]) if rec.get("chosen") in texts else None,
-            "outside": outside_ranked_head(rec), "s2_present": bool(rp.get("s2")), "gp1": rp.get("gp1"), "kind": rec.get("kind"),
+            "outside": head_exclusion(rec), "s2_present": bool(rp.get("s2")),
+            "gp1": 1 if rp.get("cat") == 1 else rp.get("gp1"), "kind": rec.get("kind"),
             "kinds": ["生成" if e.get("inr") == 0 else ("拼接" if e.get("spl") else "原生") for e in g]}
     return "\n".join(L) + "\n", meta
 
@@ -799,15 +802,16 @@ def replay_explain(out, meta):
     res["max_abs_diff"] = mx
     top = out["order_gated"][0] if out["order_gated"] else None
     if meta["outside"]:
-        res["final_top_check"] = "不可比较（置顶或疑似置顶）"
+        res["final_top_check"] = f"不可比较（{HEAD_EXCLUSIONS[meta['outside']]}）"
     elif meta["s2_present"]:
         res["final_top_check"] = "unknown（有第二阶段，最终首位取决于第二阶段比分）"
-    elif meta["gp1"] not in (None, 1):
-        res["final_top_check"] = "unknown（打分组不在首槽，无法仅凭组内顺序验证首位）"
-    elif meta["ft_idx"] is None:
-        res["final_top_check"] = "不在打分组（置顶、混输、纠错或组外候选，rp 未采集这些步骤）"
+    elif meta["gp1"] == 1:
+        res["final_top_check"] = "一致" if top in meta["ft_indices"] else "不一致（打分组首位不同）"
+    elif meta["gp1"] and meta["original_matches"] is not None:
+        # 回填只改打分组覆盖的槽位，未触及首槽时保留 n1。
+        res["final_top_check"] = "一致" if meta["original_matches"] else "不一致（原首槽未保留）"
     else:
-        res["final_top_check"] = "一致" if meta["ft_idx"] == top else f"不一致（记录 c{meta['ft_idx']}，重算 c{top}）"
+        res["final_top_check"] = "unknown（缺少槽位或原首位）"
     res["chosen"] = f"c{meta['chosen_idx']}" if meta["chosen_idx"] is not None else "不在打分组"
     return res
 
@@ -835,6 +839,7 @@ def cmd_replay(a):
     if a.limit:
         rows = islice(rows, a.limit)
     final = Counter()
+    excluded = Counter()
     py_diff = Counter()
     details = []
     count = gate_diff = lam_diff = score_diff = 0
@@ -853,10 +858,12 @@ def cmd_replay(a):
             gate_diff += x["gated_recorded"] is not None and int(x["gated"]) != x["gated_recorded"]
             max_diff = max(max_diff, x["max_abs_diff"])
             score_diff += not x["total_recheck_ok"] or x["max_abs_diff"] > TOL
-            if not m["outside"]:
+            if m["outside"]:
+                excluded[HEAD_EXCLUSIONS[m["outside"]]] += 1
+            else:
                 py_top, known = evaluate(r, {}, None)
                 if known and py_top != r.get("ft"):
-                    if m["ft_idx"] is None and not m["s2_present"]:
+                    if not m["ft_indices"] and not m["s2_present"]:
                         py_diff["组外首位"] += 1
                     elif state == "一致":
                         py_diff["C++ 一致但 Python 不一致"] += 1
@@ -866,7 +873,8 @@ def cmd_replay(a):
                 details.append(x)
     if not count:
         raise ValueError("没有可回放的统一排序记录")
-    agg = {"records": count, "final_top": dict(final), "replay_py_mismatch": dict(py_diff),
+    agg = {"records": count, "final_top": dict(final), "excluded_heads": dict(excluded),
+           "replay_py_mismatch": dict(py_diff),
            "lam_mismatch": lam_diff, "gated_mismatch": gate_diff, "score_mismatch": score_diff,
            "max_abs_diff": max_diff}
     print(json.dumps(agg, ensure_ascii=False))

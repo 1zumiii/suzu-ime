@@ -23,6 +23,7 @@ Cand sent(const std::string & text, size_t end) {
 struct Run {
     std::vector<std::string> out;
     int calls = 0;
+    SelectInfo::PostHead post_head = SelectInfo::PostHead::Unchanged;
 };
 
 Run run(const std::string & input, const std::vector<Cand> & native, std::optional<TypoOutcome> typo,
@@ -52,6 +53,7 @@ Run run(const std::string & input, const std::vector<Cand> & native, std::option
             return cands[j++];
         });
         r.out.clear();
+        if (st->select_info) r.post_head = st->select_info->post_head;
         for (auto & c : head) r.out.push_back(c.text);
     }
     r.calls = ai.typo_calls;
@@ -79,9 +81,11 @@ TCASE("typo_insert") {
     const std::vector<Cand> zh = {sent("水如酒", 9), sent("睡入酒", 9)};
     auto win = run("shuirujiu", zh, corr("输入法", 2, 6.0));   // 6 / 2 = 3 >= 2.03
     CHECK(!win.out.empty() && win.out[0] == "输入法");
+    CHECK(win.post_head == SelectInfo::PostHead::Typo);
     CHECK(has(win.out, "水如酒"));
     auto lose = run("shuirujiu", zh, corr("输入法", 3, 6.0));  // 2 < 2.03
     CHECK(!lose.out.empty() && lose.out[0] == "水如酒");
+    CHECK(lose.post_head == SelectInfo::PostHead::Unchanged);
     CHECK(!has(lose.out, "输入法"));
     auto empty_exact = run("shuirujiu", zh, corr("输入法", 3, std::nullopt));   // 精确词图为空：直接置顶
     CHECK(!empty_exact.out.empty() && empty_exact.out[0] == "输入法");

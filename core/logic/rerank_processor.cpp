@@ -695,6 +695,7 @@ void RerankProcessor::select_stats(const SelectQuery & q) {
                     j.set("of", JValue::str(info->of));
                     j.set("s1", JValue::str(info->s1));
                     j.set("gated", JValue::integer(info->gated));
+                    j.set("post_head", JValue::integer(static_cast<int>(info->post_head)));
                     j.set("dt", JValue::integer(dt));
                     j.set("rp", *info->rp);
                     append(rpath_, j.encode() + "\n", 2 * 1024 * 1024);

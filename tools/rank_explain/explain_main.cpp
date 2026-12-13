@@ -329,6 +329,7 @@ void run_live(const LiveCase & lc, bool explain_on, J & j) {
         auto & si = *st->select_info;
         j.obj().k("gated").v(si.gated).k("mtop").v(si.mtop).k("bt").v(si.bt).k("ft").v(si.ft).k("of").v(si.of);
         j.k("s1").v(si.s1).k("s2").v(si.s2).k("n").v(si.n);
+        j.k("post_head").v(static_cast<int>(si.post_head));
         j.k("rp");
         if (si.rp) j.raw(si.rp->encode()); else j.null();
         j.end_obj();

@@ -60,6 +60,10 @@ std::vector<std::string> run(const std::string & input, const std::vector<Cand> 
     });
     std::vector<std::string> out;
     for (auto & c : head) out.push_back(c.text);
+    if (input == "dianzhondian") {
+        auto expected = use_base ? SelectInfo::PostHead::Unchanged : SelectInfo::PostHead::Mixed;
+        CHECK(st->select_info && st->select_info->post_head == expected);
+    }
     if (seen) *seen = ai.mixed_opts;
     return out;
 }

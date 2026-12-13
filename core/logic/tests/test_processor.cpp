@@ -203,6 +203,7 @@ TCASE("select_corpus") {
     auto cf2 = fields(cl.back());
     CHECK(cf2[4] == "精力" && cf2[7] == "hard");
     const std::string rs = t::slurp(d / "select_replay.jsonl");
+    CHECK(rs.find("\"post_head\":0") != std::string::npos);
     CHECK(rs.find("\"chosen\":\"精力\"") != std::string::npos && rs.find("\"input\":\"jinglia\"") != std::string::npos);
     CHECK(t::slurp(d / "recent_choices.tsv").find("明天\tjinglia\t精力") != std::string::npos);
     auto i10 = info_of("jinglib", {}, {{"精力", 2}}, 2, "hit");

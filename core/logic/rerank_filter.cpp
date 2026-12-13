@@ -1543,10 +1543,13 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
     host_.set_property("_suzu_stale", (to0 && to1 && *to1 > *to0) ? "1" : "");
     SUZU_EX(ex_->ok = ok; ex_step(ex_, "rerank_out", cap));
     if (!ok || cap.empty()) { cap = body; SUZU_EX(ex_step(ex_, "fallback_body", cap)); }
+    auto post_head = SelectInfo::PostHead::Unchanged;
     if (ok && cfg.mixed_lower && ai_ && host_.get_option("ai_rerank")) {
         const std::string inp = host_.input();
         if (inp.size() >= 3 && lower_alpha_quote(inp)) {
             if (auto m = im.mixed_insert(cap, inp, true)) {
+                if (!m->empty() && !cap.empty() && m->front().text != cap.front().text)
+                    post_head = SelectInfo::PostHead::Mixed;
                 cap = *m;
                 SUZU_EX(ex_->mixed_lower_applied = true; ex_step(ex_, "mixed_lower", cap));
             }
@@ -1557,6 +1560,7 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
         ai_->release_typo();
     } else if (ok && cfg.typo && ai_ && host_.get_option("ai_rerank")) {
         if (auto m = im.typo_insert(cap, host_.input())) {
+            post_head = SelectInfo::PostHead::Typo;
             cap = *m;
             SUZU_EX(ex_->typo_applied = true; ex_step(ex_, "typo", cap));
         }
@@ -1600,6 +1604,7 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
         info->s1 = im.flags.s1.empty() ? "-" : im.flags.s1;
         info->s2 = im.flags.s2.empty() ? "-" : im.flags.s2;
         info->ft = cap.empty() ? "" : cap[0].text;
+        info->post_head = post_head;
         info->of = native.empty() ? "" : native[0].text;
         info->mg = im.flags.mg;
         info->gated = im.flags.gated;

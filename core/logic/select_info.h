@@ -26,6 +26,9 @@ struct SelectInfo {
     int n = 0;
     std::string s1 = "-", s2 = "-";
     std::string ft, of;                       // 最终首位、原首位
+    // 回放字段 post_head：回填后由哪一步换了首位。置顶还原另见 rp.pinned。
+    enum class PostHead { Unchanged = 0, Mixed = 1, Typo = 2 };
+    PostHead post_head = PostHead::Unchanged;
     std::optional<double> mg;
     int gated = 0, mtop = 0;                  // mtop：模型首位（门控前）的原位次，-1 = 生成的候选，0 = 未知
     std::string bt;                           // 不用模型时的首位（λ=0 的统一排序）；空 = 本轮没走统一排序

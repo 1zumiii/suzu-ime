@@ -41,7 +41,7 @@ def main():
         rp = si["rp"] if isinstance(si["rp"], dict) else json.loads(si["rp"])
         recs.append({"v": 1, "id": case["id"], "kind": "anchor", "ar": 1.0, "input": case["input"],
                      "chosen": si.get("ft"), "ft": si.get("ft"), "of": si.get("of"), "s1": si.get("s1"),
-                     "gated": si.get("gated"), "rp": rp, "_final0": out["final"][0]["text"]})
+                     "gated": si.get("gated"), "post_head": si["post_head"], "rp": rp, "_final0": out["final"][0]["text"]})
     path = os.path.join(a.out, "synthetic_select_replay.jsonl")
     with open(path, "w", encoding="utf-8") as f:
         for r in recs:
