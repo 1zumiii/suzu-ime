@@ -1,0 +1,691 @@
+{
+ "note": "全部为合成数据（公开示例词），demo=true 的用例允许在报告里显示案例文字。每个用例单独重置状态。",
+ "readings": {
+  "黄": "huang",
+  "色": "se shai",
+  "簧": "huang",
+  "舌": "she",
+  "荒": "huang",
+  "蛇": "she yi",
+  "摆": "bai",
+  "设": "she",
+  "白": "bai",
+  "下": "xia",
+  "载": "zai",
+  "崽": "zai",
+  "虾": "xia",
+  "仔": "zai zi",
+  "小": "xiao",
+  "姨": "yi",
+  "校": "xiao",
+  "医": "yi",
+  "效": "xiao",
+  "益": "yi",
+  "翼": "yi",
+  "意": "yi",
+  "说": "shuo",
+  "硕": "shuo",
+  "门": "men",
+  "诊": "zhen"
+ },
+ "cases": [
+  {
+   "id": "H1",
+   "demo": true,
+   "title": "huangshe：黄色、簧舌、荒蛇，最近用过黄色，无前词（AI 关）",
+   "input": "huangshe",
+   "ai": false,
+   "cands": [
+    "黄色",
+    "簧舌",
+    "荒蛇"
+   ],
+   "recent": [
+    "黄色"
+   ],
+   "expect": {
+    "final": [
+     "簧舌",
+     "荒蛇",
+     "黄色"
+    ],
+    "winner": "unified_base",
+    "gated": 0
+   }
+  },
+  {
+   "id": "H1-ai",
+   "demo": true,
+   "title": "同 H1，AI 开但无上文、模型对这几个词没有有效分",
+   "input": "huangshe",
+   "ai": true,
+   "cands": [
+    "黄色",
+    "簧舌",
+    "荒蛇"
+   ],
+   "recent": [
+    "黄色"
+   ],
+   "expect": {
+    "final": [
+     "簧舌",
+     "荒蛇",
+     "黄色"
+    ],
+    "winner": "unified_base",
+    "gated": 0,
+    "lam": 0
+   }
+  },
+  {
+   "id": "H2",
+   "demo": true,
+   "title": "baishe：摆设、白色、白蛇，最近白色，无前词",
+   "input": "baishe",
+   "ai": false,
+   "cands": [
+    "摆设",
+    "白色",
+    "白蛇"
+   ],
+   "recent": [
+    "白色"
+   ],
+   "expect": {
+    "final": [
+     "摆设",
+     "白蛇",
+     "白色"
+    ],
+    "winner": "rime_kept"
+   }
+  },
+  {
+   "id": "H3",
+   "demo": true,
+   "title": "huangse：簧舌、荒蛇、黄色，最近黄色，无前词（精确拼法对照）",
+   "input": "huangse",
+   "ai": false,
+   "cands": [
+    "簧舌",
+    "荒蛇",
+    "黄色"
+   ],
+   "recent": [
+    "黄色"
+   ],
+   "expect": {
+    "final": [
+     "黄色",
+     "簧舌",
+     "荒蛇"
+    ],
+    "winner": "unified_base"
+   }
+  },
+  {
+   "id": "H4",
+   "demo": true,
+   "title": "xiazai：下崽、虾仔、下载，最近下载，无前词",
+   "input": "xiazai",
+   "ai": false,
+   "cands": [
+    "下崽",
+    "虾仔",
+    "下载"
+   ],
+   "recent": [
+    "下载"
+   ],
+   "expect": {
+    "final": [
+     "下载",
+     "下崽",
+     "虾仔"
+    ],
+    "winner": "unified_base"
+   }
+  },
+  {
+   "id": "G1-d0.50",
+   "demo": true,
+   "title": "G1 门控：xiaoyi，固定上文 7 个汉字，校医比小姨高 0.50（短词门槛 2.5 以下）",
+   "input": "xiaoyi",
+   "ai": true,
+   "history": [
+    "昨天就让他们把"
+   ],
+   "cands": [
+    "小姨",
+    "校医"
+   ],
+   "scores": {
+    "小姨": -3.0,
+    "校医": -2.5
+   },
+   "expect": {
+    "final": [
+     "小姨",
+     "校医"
+    ],
+    "winner": "gate",
+    "gated": 1
+   }
+  },
+  {
+   "id": "G1-d2.49",
+   "demo": true,
+   "title": "G1 门控：分差 2.49，门槛下侧",
+   "input": "xiaoyi",
+   "ai": true,
+   "history": [
+    "昨天就让他们把"
+   ],
+   "cands": [
+    "小姨",
+    "校医"
+   ],
+   "scores": {
+    "小姨": -3.0,
+    "校医": -0.51
+   },
+   "expect": {
+    "final": [
+     "小姨",
+     "校医"
+    ],
+    "winner": "gate",
+    "gated": 1
+   }
+  },
+  {
+   "id": "G1-d2.50",
+   "demo": true,
+   "title": "G1 门控：分差正好 2.50（≥ 门槛即放行）",
+   "input": "xiaoyi",
+   "ai": true,
+   "history": [
+    "昨天就让他们把"
+   ],
+   "cands": [
+    "小姨",
+    "校医"
+   ],
+   "scores": {
+    "小姨": -3.0,
+    "校医": -0.5
+   },
+   "expect": {
+    "final": [
+     "校医",
+     "小姨"
+    ],
+    "winner": "unified_model",
+    "gated": 0
+   }
+  },
+  {
+   "id": "G1-d2.51",
+   "demo": true,
+   "title": "G1 门控：分差 2.51，门槛上侧",
+   "input": "xiaoyi",
+   "ai": true,
+   "history": [
+    "昨天就让他们把"
+   ],
+   "cands": [
+    "小姨",
+    "校医"
+   ],
+   "scores": {
+    "小姨": -3.0,
+    "校医": -0.49
+   },
+   "expect": {
+    "final": [
+     "校医",
+     "小姨"
+    ],
+    "winner": "unified_model",
+    "gated": 0
+   }
+  },
+  {
+   "id": "G1-long-d2.00",
+   "demo": true,
+   "title": "G1 对照：4 字候选改用 top_gate 1.5，分差 2.00 放行（同分差在短词下会被拦）",
+   "input": "xiaoyimenzhen",
+   "ai": true,
+   "history": [
+    "昨天就让他们把"
+   ],
+   "cands": [
+    "小姨门诊",
+    "校医门诊"
+   ],
+   "scores": {
+    "小姨门诊": -3.0,
+    "校医门诊": -1.0
+   },
+   "expect": {
+    "final": [
+     "校医门诊",
+     "小姨门诊"
+    ],
+    "winner": "unified_model",
+    "gated": 0
+   }
+  },
+  {
+   "id": "PIN",
+   "demo": true,
+   "title": "置顶：小翼被置顶，模型更偏校医",
+   "input": "xiaoyi",
+   "ai": true,
+   "history": [
+    "昨天就让他们把"
+   ],
+   "cands": [
+    {
+     "text": "小翼",
+     "pinned": true
+    },
+    "校医",
+    "小姨",
+    "效益"
+   ],
+   "scores": {
+    "小翼": -12,
+    "校医": -2,
+    "小姨": -3,
+    "效益": -5
+   },
+   "expect": {
+    "final": [
+     "小翼",
+     "校医",
+     "小姨",
+     "效益"
+    ],
+    "winner": "pinned",
+    "gated": 0
+   }
+  },
+  {
+   "id": "DUP",
+   "demo": true,
+   "title": "同形不同来源：置顶的小翼与 Rime 的小翼；生成词与原生词同文字；超出候选数上限的原生词经生成入池",
+   "input": "xiaoyi",
+   "ai": true,
+   "history": [
+    "昨天就让他们把"
+   ],
+   "cfg": {
+    "llm_rerank/max_candidates": "3"
+   },
+   "cands": [
+    {
+     "text": "小翼",
+     "pinned": true
+    },
+    "小姨",
+    "效益",
+    "校医",
+    "小翼",
+    "小意"
+   ],
+   "scores": {
+    "小翼": -12,
+    "校医": -2,
+    "小姨": -3,
+    "效益": -5
+   },
+   "gen": [
+    {
+     "w": "校医",
+     "s": -2,
+     "r": 2
+    },
+    {
+     "w": "小意",
+     "s": -4,
+     "r": 9
+    },
+    {
+     "w": "晓忆",
+     "s": -6,
+     "r": 30
+    }
+   ],
+   "expect": {
+    "final_top": "小翼",
+    "winner": "pinned"
+   }
+  },
+  {
+   "id": "M1",
+   "demo": true,
+   "title": "缺模型分：λ>0 时效益没有有效模型分",
+   "input": "xiaoyi",
+   "ai": true,
+   "history": [
+    "昨天就让他们把"
+   ],
+   "cands": [
+    "小姨",
+    "效益",
+    "校医"
+   ],
+   "scores": {
+    "小姨": -3.0,
+    "校医": -2.9
+   },
+   "expect": {
+    "final": [
+     "小姨",
+     "校医",
+     "效益"
+    ],
+    "winner": "gate",
+    "gated": 1
+   }
+  },
+  {
+   "id": "M2",
+   "demo": true,
+   "title": "缺字段：最近使用提示与本次输入不一致（未采集），下载用过也不加分",
+   "input": "xiazai",
+   "ai": false,
+   "cands": [
+    "下崽",
+    "虾仔",
+    "下载"
+   ],
+   "recent": [
+    "下载"
+   ],
+   "hint_input": "xiaza",
+   "expect": {
+    "final": [
+     "下崽",
+     "虾仔",
+     "下载"
+    ],
+    "winner": "rime_kept"
+   }
+  },
+  {
+   "id": "K1",
+   "demo": true,
+   "title": "跳过重排：同一覆盖长度只有 1 个候选（group<2）",
+   "input": "xiaoyi",
+   "ai": true,
+   "history": [
+    "昨天就让他们把"
+   ],
+   "cands": [
+    {
+     "text": "小姨",
+     "end": 6
+    },
+    {
+     "text": "小",
+     "end": 4
+    },
+    {
+     "text": "校",
+     "end": 3
+    }
+   ],
+   "scores": {
+    "小姨": -3
+   },
+   "expect": {
+    "final": [
+     "小姨",
+     "小",
+     "校"
+    ],
+    "winner": "skip",
+    "skip": "group_lt2"
+   }
+  },
+  {
+   "id": "K2",
+   "demo": true,
+   "title": "跳过重排：输入含数字（非普通拼音）",
+   "input": "xiao1",
+   "ai": false,
+   "cands": [
+    {
+     "text": "小",
+     "end": 5
+    },
+    {
+     "text": "笑",
+     "end": 5
+    }
+   ],
+   "expect": {
+    "final": [
+     "小",
+     "笑"
+    ],
+    "winner": "skip",
+    "skip": "non_pinyin"
+   }
+  },
+  {
+   "id": "S2",
+   "demo": true,
+   "title": "二阶段：前缀组 小姨/校医 + 剩余 shuo，拼出的整句与 Rime 整句比分",
+   "input": "xiaoyishuo",
+   "ai": true,
+   "history": [
+    "昨天就让他们把"
+   ],
+   "opts": {
+    "ai_stage2": true
+   },
+   "cands": [
+    {
+     "text": "小姨说",
+     "type": "sentence"
+    },
+    {
+     "text": "小姨",
+     "end": 6
+    },
+    {
+     "text": "校医",
+     "end": 6
+    }
+   ],
+   "scores": {
+    "小姨": -3.0,
+    "校医": -0.2,
+    "说": -1,
+    "硕": -5,
+    "小姨说": -6,
+    "校医说": -2
+   },
+   "tails": {
+    "shuo": [
+     "说",
+     "硕"
+    ]
+   },
+   "expect": {
+    "final_top": "校医说",
+    "winner": "stage2"
+   }
+  },
+  {
+   "id": "C1",
+   "demo": true,
+   "title": "纠错记忆：前词“我”后在 huangshe 选过黄色（模拟用户目录在 tmp 下），Rime 顺序同 H1",
+   "input": "huangshe",
+   "ai": false,
+   "cands": [
+    "簧舌",
+    "荒蛇",
+    "黄色"
+   ],
+   "recent": [
+    "黄色"
+   ],
+   "pairs": {
+    "record": [
+     "我"
+    ],
+    "choices": [
+     {
+      "prev": "我",
+      "input": "huangshe",
+      "word": "黄色",
+      "w": 2.0
+     }
+    ]
+   },
+   "expect": {
+    "final": [
+     "黄色",
+     "簧舌",
+     "荒蛇"
+    ],
+    "winner": "unified_base"
+   }
+  },
+  {
+   "demo": true,
+   "input": "huangshe",
+   "ai": true,
+   "history": [
+    "昨天就让他们把"
+   ],
+   "cands": [
+    "簧舌",
+    "荒蛇",
+    "黄色"
+   ],
+   "recent": [
+    "黄色"
+   ],
+   "scores": {
+    "簧舌": -3.0,
+    "荒蛇": -3.0,
+    "黄色": -3.0
+   },
+   "gen": [
+    {
+     "w": "黄色",
+     "s": -3.0,
+     "r": 1
+    }
+   ],
+   "id": "FZ-k2",
+   "title": "过滤层注入生成结果，补入上限外的原生候选仍保留模糊音扣分",
+   "cfg": {
+    "llm_rerank/max_candidates": "2"
+   },
+   "expect": {
+    "final": [
+     "簧舌",
+     "荒蛇",
+     "黄色"
+    ],
+    "winner": "rime_kept",
+    "fuzzy_terms": {
+     "n2": -3
+    }
+   }
+  },
+  {
+   "demo": true,
+   "input": "huangshe",
+   "ai": true,
+   "history": [
+    "昨天就让他们把"
+   ],
+   "cands": [
+    "簧舌",
+    "荒蛇",
+    "黄色"
+   ],
+   "recent": [
+    "黄色"
+   ],
+   "scores": {
+    "簧舌": -3.0,
+    "荒蛇": -3.0,
+    "黄色": -3.0
+   },
+   "gen": [
+    {
+     "w": "黄色",
+     "s": -3.0,
+     "r": 1
+    }
+   ],
+   "id": "FZ-k10",
+   "title": "对照：同输入、上限 10，“黄色”按原生候选入池，保留模糊音扣分，排最后",
+   "expect": {
+    "final": [
+     "簧舌",
+     "荒蛇",
+     "黄色"
+    ],
+    "winner": "rime_kept",
+    "fuzzy_terms": {
+     "n2": -3
+    }
+   }
+  },
+  {
+   "demo": true,
+   "input": "huangshe",
+   "ai": true,
+   "history": [
+    "昨天就让他们把"
+   ],
+   "cands": [
+    "簧舌",
+    "荒蛇",
+    "黄色"
+   ],
+   "recent": [
+    "黄色"
+   ],
+   "scores": {
+    "簧舌": -3.0,
+    "荒蛇": -3.0,
+    "黄色": -3.0
+   },
+   "id": "FZ-lattice",
+   "title": "词图补入上限外的原生候选，沿用原生读音判定",
+   "cfg": {
+    "llm_rerank/max_candidates": "2",
+    "llm_rerank/lattice_min_chars": "2"
+   },
+   "expect": {
+    "final": [
+     "簧舌",
+     "荒蛇",
+     "黄色"
+    ],
+    "winner": "rime_kept",
+    "fuzzy_terms": {
+     "n2": -3
+    }
+   },
+   "lattice": [
+    {
+     "w": "黄色",
+     "s": -3.0,
+     "r": 1
+    }
+   ]
+  }
+ ]
+}

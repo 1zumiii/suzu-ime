@@ -35,18 +35,38 @@ struct Feat {
     int id = 0;                     // 调用方用来找回候选的编号
 };
 
+// 排序解释用（SUZU_RANK_EXPLAIN）：unified_score 当场写下的各项。默认构建不写
+struct UnifiedTerms {
+    double prior = 0, beta = 0, model = 0, fb = 0, pg = 0, cg = 0, mu = 0, fuzzy = 0, stick = 0;
+    bool weird = false;          // 怪词：总分 −∞，其余项未执行
+    bool model_on = false;       // λ > 0，模型项参与
+    bool model_missing = false;  // λ > 0 而模型分无效：总分 −∞，其后各项未执行
+    bool beta_on = false;
+};
+
+// 首位门控的判定过程（SUZU_RANK_EXPLAIN）
+struct GateTrace {
+    bool evaluated = false;      // 调用过 unified_gate_top
+    double lam = 0, gate = 0;
+    std::string reason;          // lam0、gate0、empty、same_top、passed、missing_score、below、base_absent
+    std::optional<double> s1, s0, diff;
+    bool moved = false;
+};
+
 int unified_chars(const std::string & t);
 int unified_han_count(const std::string & t);
 
 // cand_chars < 0 表示不给（旧规则：上文不足 2 个汉字一律为 0）
 double unified_lam(const UnifiedParams & p, int ctx_chars, int input_len, bool use_model, int cand_chars = -1);
 
-double unified_score(const Feat & f, const UnifiedParams & p, double lam, double smax);
+// terms 不为空且编译时定义了 SUZU_RANK_EXPLAIN 时写下各项；不影响返回值
+double unified_score(const Feat & f, const UnifiedParams & p, double lam, double smax, UnifiedTerms * terms = nullptr);
 
 // 按总分降序（同分按原名次）排好的下标与总分
 struct Ordered {
     std::vector<int> idx;           // feats 的下标
     std::vector<double> total;
+    double smax = 0;                // 组内最高模型分（没有时为 −∞）
 };
 Ordered unified_order(const std::vector<Feat> & feats, const UnifiedParams & p, double lam);
 
@@ -54,8 +74,9 @@ double unified_gate_for(const UnifiedParams & p, int ctx_chars, int cand_chars);
 
 // 首位门控：order 为 unified_order 的下标序列，base 为不用模型时的首位下标。需要时把 base 移回第一位，返回是否动过。
 // gate < 0 表示用 p.top_gate
+// trace 不为空且编译时定义了 SUZU_RANK_EXPLAIN 时写下判定过程
 bool unified_gate_top(std::vector<int> & order, int base, const std::vector<Feat> & feats, const UnifiedParams & p,
-                      double lam, double gate = -1);
+                      double lam, double gate = -1, GateTrace * trace = nullptr);
 
 bool unified_stage2_wins(const UnifiedParams & p, double lam, std::optional<double> s_n, std::optional<double> s_x);
 

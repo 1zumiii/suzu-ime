@@ -61,17 +61,33 @@ double unified_lam(const UnifiedParams & p, int ctx_chars, int input_len, bool u
     return l;
 }
 
-double unified_score(const Feat & f, const UnifiedParams & p, double lam, double smax) {
-    if (f.wd) return kNegInf;
+#if SUZU_RANK_EXPLAIN
+#define SUZU_EXPLAIN_DO(x) do { if (terms) { x; } } while (0)
+#else
+#define SUZU_EXPLAIN_DO(x) do { (void)terms; } while (0)
+#endif
+
+// 观察点只读已经算出的量或用与下一行完全相同的表达式求单项，不改变 t 的计算顺序
+double unified_score(const Feat & f, const UnifiedParams & p, double lam, double smax, UnifiedTerms * terms) {
+    SUZU_EXPLAIN_DO(*terms = UnifiedTerms{});
+    if (f.wd) { SUZU_EXPLAIN_DO(terms->weird = true); return kNegInf; }
     double t = -p.alpha * std::log(static_cast<double>(f.r));
-    if (p.beta != 0) t = t + p.beta * std::log(1 + (f.dw ? *f.dw : p.dw_unknown));
+    SUZU_EXPLAIN_DO(terms->prior = t);
+    if (p.beta != 0) {
+        SUZU_EXPLAIN_DO(terms->beta_on = true; terms->beta = p.beta * std::log(1 + (f.dw ? *f.dw : p.dw_unknown)));
+        t = t + p.beta * std::log(1 + (f.dw ? *f.dw : p.dw_unknown));
+    }
     if (lam > 0) {
-        if (!f.s) return kNegInf;
+        SUZU_EXPLAIN_DO(terms->model_on = true);
+        if (!f.s) { SUZU_EXPLAIN_DO(terms->model_missing = true); return kNegInf; }
+        SUZU_EXPLAIN_DO(terms->model = lam * (*f.s - smax));
         t = t + lam * (*f.s - smax);
     }
+    SUZU_EXPLAIN_DO(terms->fb = p.fb * std::log(1 + f.fq); terms->pg = p.pg * std::log(1 + f.pr);
+                    terms->cg = p.cg * std::log(1 + f.ch); terms->mu = p.mu * f.rec);
     t = t + p.fb * std::log(1 + f.fq) + p.pg * std::log(1 + f.pr) + p.cg * std::log(1 + f.ch) + p.mu * f.rec;
-    if (f.fz) t = t - p.fp;
-    if (f.stk) t = t + p.stick;
+    if (f.fz) { SUZU_EXPLAIN_DO(terms->fuzzy = -p.fp); t = t - p.fp; }
+    if (f.stk) { SUZU_EXPLAIN_DO(terms->stick = p.stick); t = t + p.stick; }
     return t;
 }
 
@@ -87,6 +103,7 @@ Ordered unified_order(const std::vector<Feat> & feats, const UnifiedParams & p, 
         return feats[a.first].r < feats[b.first].r;
     });
     Ordered o;
+    o.smax = smax;
     for (auto & [i, t] : arr) { o.idx.push_back(i); o.total.push_back(t); }
     return o;
 }
@@ -96,20 +113,34 @@ double unified_gate_for(const UnifiedParams & p, int ctx_chars, int cand_chars) 
     return p.top_gate;
 }
 
+#if SUZU_RANK_EXPLAIN
+#define SUZU_GATE_DO(x) do { if (trace) { x; } } while (0)
+#else
+#define SUZU_GATE_DO(x) do { (void)trace; } while (0)
+#endif
+
 bool unified_gate_top(std::vector<int> & order, int base, const std::vector<Feat> & feats, const UnifiedParams & p,
-                      double lam, double gate) {
+                      double lam, double gate, GateTrace * trace) {
     if (gate < 0) gate = p.top_gate;
-    if (lam <= 0 || gate <= 0 || order.empty() || order[0] == base) return false;
+    SUZU_GATE_DO(*trace = GateTrace{}; trace->evaluated = true; trace->lam = lam; trace->gate = gate);
+    if (lam <= 0 || gate <= 0 || order.empty() || order[0] == base) {
+        SUZU_GATE_DO(trace->reason = lam <= 0 ? "lam0" : gate <= 0 ? "gate0" : order.empty() ? "empty" : "same_top");
+        return false;
+    }
     const auto & s1 = feats[order[0]].s;
     const auto & s0 = feats[base].s;
-    if (s1 && s0 && *s1 - *s0 >= gate) return false;
+    SUZU_GATE_DO(trace->s1 = s1; trace->s0 = s0; if (s1 && s0) trace->diff = *s1 - *s0);
+    if (s1 && s0 && *s1 - *s0 >= gate) { SUZU_GATE_DO(trace->reason = "passed"); return false; }
+    SUZU_GATE_DO(trace->reason = (s1 && s0) ? "below" : "missing_score");
     for (size_t i = 1; i < order.size(); i++) {
         if (order[i] == base) {
             order.erase(order.begin() + i);
             order.insert(order.begin(), base);
+            SUZU_GATE_DO(trace->moved = true);
             return true;
         }
     }
+    SUZU_GATE_DO(trace->reason = "base_absent");
     return false;
 }
 

@@ -32,7 +32,39 @@
 #include "logic/rank_unified.h"
 #include "logic/utf8.h"
 
+// 排序解释的观察点：只在 SUZU_RANK_EXPLAIN=1 的离线工具构建里编译，接收器为空时不记录。
+// 观察点只读取已经算出的量，不改变候选、分数、顺序、门控、学习与日志。
+#if SUZU_RANK_EXPLAIN
+#include "logic/rank_explain.h"
+#define SUZU_EX(...) do { if (::suzu::logic::RankExplain * ex_ = ::suzu::logic::rank_explain_sink()) { __VA_ARGS__; } } while (0)
+#define SUZU_EX_GATE_PTR (::suzu::logic::rank_explain_sink() ? &::suzu::logic::rank_explain_sink()->gate : nullptr)
+#else
+#define SUZU_EX(...) do {} while (0)
+#define SUZU_EX_GATE_PTR nullptr
+#endif
+
 namespace suzu::logic {
+
+#if SUZU_RANK_EXPLAIN
+RankExplain *& rank_explain_sink() {
+    static thread_local RankExplain * p = nullptr;
+    return p;
+}
+namespace {
+ExplainItem ex_item(const Cand & c) {
+    ExplainItem x;
+    x.text = c.text; x.type = c.type; x.comment = c.comment; x.start = c.start; x.end = c.end; x.src = c.src;
+    x.pinned = c.pinned;
+    return x;
+}
+void ex_step(RankExplain * ex, const char * name, const std::vector<Cand> & v) {
+    ExplainStep st;
+    st.name = name;
+    for (const auto & c : v) st.items.push_back(ex_item(c));
+    ex->steps.push_back(std::move(st));
+}
+}  // namespace
+#endif
 
 namespace {
 
@@ -1004,6 +1036,7 @@ struct RerankFilter::Impl {
             std::optional<std::vector<Cand>> mixed;
             if (all.size() == 1 && llm && host.get_option("ai_rerank")) mixed = mixed_insert(all, in0, false);
             if (!mixed) dbg("skip: <2 candidates");
+            SUZU_EX(ex_->skip = mixed ? "lt2_mixed" : "lt2");
             return mixed ? *mixed : all;
         }
         const std::string input = host.input();
@@ -1026,13 +1059,16 @@ struct RerankFilter::Impl {
         bool gen_pre_tried = false;
         bool use_model = llm != nullptr && host.get_option("ai_rerank");
         gen_off = opt_off("suzu_gen_off");
+        SUZU_EX(ex_->shrinking = shrinking; ex_->use_model_initial = use_model; ex_->gen_off = gen_off);
         if (!lower_alpha_quote_space(input)) {
             auto mixed = use_model ? mixed_insert(all, input, false) : std::nullopt;
+            SUZU_EX(ex_->skip = mixed ? "non_pinyin_mixed" : "non_pinyin");
             return mixed ? *mixed : all;
         }
         if (use_model && !llm->match_code(cfg.code_pattern, input)) {
             use_model = false;
             gen_probe = cfg.generate && !gen_off && llm->has_generate();
+            SUZU_EX(ex_->code_match = false);
         }
 
         const std::vector<Cand> orig = all;
@@ -1060,8 +1096,11 @@ struct RerankFilter::Impl {
         if (best_e) {
             for (int i : groups[*best_e]) { full.push_back(orig[i - 1]); full_pos.push_back(i); }
         }
+        SUZU_EX(for (auto & [e, g] : groups) ex_->groups.emplace_back(e, g); ex_->best_e = best_e;
+                ex_->full_pos = full_pos);
         if (full.size() < 2) {
             dbg("skip: group<2");
+            SUZU_EX(ex_->skip = "group_lt2");
             return orig;
         }
         all = full;
@@ -1182,6 +1221,7 @@ struct RerankFilter::Impl {
                     char b[160];
                     std::snprintf(b, sizeof b, " max_candidates=%d 核心仅返回 %d 个候选，打分组降到 %d", kmax, k, k);
                     append_line("llm_errors.txt", now_hms("%Y-%m-%d %H:%M:%S") + b);
+                    SUZU_EX(ex_->skip = "cap_k"; ex_->s1 = flags.s1);
                     return orig;
                 }
                 scores = get_scores(r, cands);
@@ -1233,7 +1273,46 @@ struct RerankFilter::Impl {
         std::vector<int> sorted = unified_order(fv, p, lam).idx;
         const int base_top = lam > 0 ? unified_order(fv, p, 0).idx[0] : sorted[0];
         flags.mtop = feats[sorted[0]].o ? *feats[sorted[0]].o : -1;
-        if (unified_gate_top(sorted, base_top, fv, p, lam, unified_gate_for(p, hn, cc))) flags.gated = 1;
+#if SUZU_RANK_EXPLAIN
+        if (RankExplain * ex_ = rank_explain_sink()) {
+            ex_->kmax = kmax; ex_->n = n; ex_->s1 = flags.s1; ex_->has_model = has_model;
+            if (has_model) ex_->model_rank = result;
+            ex_->cfg_uni = cfg.uni; ex_->p = p;
+            ex_->sw_recent_off = opt_off("suzu_recent_off"); ex_->sw_pairs_off = opt_off("suzu_pairs_off");
+            ex_->sw_corr_off = opt_off("suzu_corr_off");
+            ex_->hints_valid = st.rank_hints.valid; ex_->hints_input_match = st.rank_hints.input == input;
+            ex_->hn = hn; ex_->cc = cc; ex_->input_len = static_cast<int>(input.size()); ex_->ctx_empty = context.empty();
+            ex_->lam = lam;
+            // 重新调用同一个 unified_order 取总分（生产代码只留了下标）；顺序必须与 sorted 相同
+            const Ordered o = unified_order(fv, p, lam);
+            const Ordered o0 = unified_order(fv, p, 0);
+            ex_->order_lam = o.idx;
+            ex_->order_base = o0.idx;
+            ex_->order_recheck_ok = o.idx == sorted && base_top == (lam > 0 ? o0.idx[0] : sorted[0]);
+            ex_->smax = o.smax; ex_->smax0 = o0.smax;
+            ex_->base_top = base_top;
+            const bool hv = st.rank_hints.valid && st.rank_hints.input == input;
+            for (size_t i = 0; i < feats.size(); i++) {
+                const RFeat & x = feats[i];
+                ExplainFeat e;
+                e.text = x.t; e.type = x.ty; e.src = x.cand.src; e.start = x.cand.start; e.end = x.cand.end;
+                e.kind = i < pn0 ? (x.gen ? "b" : "n") : i < pn1 ? "g" : i < pn2 ? "l" : "s";
+                e.o = x.o; e.mr = x.mr; e.gr = x.gr; e.inr = x.inr; e.dw = x.dw_int; e.q = x.q; e.f = x.f;
+                e.gen = x.gen; e.spl = x.spl;
+                if (hv) { auto it = st.rank_hints.ro.find(x.t); if (it != st.rank_hints.ro.end()) e.ro = it->second; }
+                const double t1 = unified_score(fv[i], p, lam, o.smax, &e.terms);
+                const double t0 = unified_score(fv[i], p, 0, o0.smax, &e.terms0);
+                for (size_t k = 0; k < o.idx.size(); k++) if (o.idx[k] == static_cast<int>(i)) e.total = o.total[k];
+                for (size_t k = 0; k < o0.idx.size(); k++) if (o0.idx[k] == static_cast<int>(i)) e.total0 = o0.total[k];
+                // 分项来自 unified_score，总分来自 unified_order：两者须逐位相等（同一函数同一输入）
+                if (!(t1 == e.total || (std::isinf(t1) && std::isinf(e.total)))) ex_->total_recheck_ok = false;
+                if (!(t0 == e.total0 || (std::isinf(t0) && std::isinf(e.total0)))) ex_->total_recheck_ok = false;
+                ex_->feats.push_back(std::move(e));
+            }
+        }
+#endif
+        if (unified_gate_top(sorted, base_top, fv, p, lam, unified_gate_for(p, hn, cc), SUZU_EX_GATE_PTR)) flags.gated = 1;
+        SUZU_EX(ex_->order_gated = sorted);
         if (rp) {
             JValue g = JValue::array();
             for (auto & x : feats) g.push(feat_json(x));
@@ -1248,22 +1327,31 @@ struct RerankFilter::Impl {
         // 第二阶段：拼出的句子与 Rime 的整句比分，胜了置顶，否则放第二位
         const Cand & o1 = orig[0];
         const bool o1_full = o1.end == input.size() && !is_emoji_cand(o1) && !weird(o1.text);
+        // 观察点：把下面 if 的条件逐项记下（同一组表达式，只读）
+        SUZU_EX(auto & s2_ = ex_->stage2; s2_.considered = true; s2_.c_model = has_model; s2_.c_lam = lam > 0;
+                s2_.c_prefix = *best_e < input.size(); s2_.c_ctx = !context.empty();
+                s2_.c_o1 = !(o1_full && o1.type != "sentence"); s2_.c_english = !english_input(orig, input);
+                s2_.c_cfg = cfg.stage2; s2_.c_opt = host.get_option("ai_stage2"); s2_.c_shrink = !shrinking;
+                s2_.c_rest = static_cast<int>(input.size() - *best_e) >= cfg.stage2_min_rest; s2_.placement = "none");
         if (has_model && lam > 0 && *best_e < input.size() && !context.empty() &&
             !(o1_full && o1.type != "sentence") && !english_input(orig, input) && cfg.stage2 &&
             host.get_option("ai_stage2") && !shrinking &&
             static_cast<int>(input.size() - *best_e) >= cfg.stage2_min_rest) {
             const std::string w1 = feats[sorted[0]].t;
             const std::string rest = input.substr(*best_e);
+            SUZU_EX(ex_->stage2.entered = true; ex_->stage2.w1 = w1);
             auto & fc = sh.filter_cache;
             std::optional<std::string> w2;
             if (fc && fc->s2 && fc->s2->w1 == w1 && fc->s2->rest == rest) {
                 w2 = fc->s2->w2;
                 flags.s2 = "hit";
+                SUZU_EX(ex_->stage2.cache_hit = true);
             } else {
                 flags.s2 = "run";
                 w2 = second_stage(context, w1, rest);
                 if (fc) fc->s2 = FilterCache::S2{w1, rest, w2};
             }
+            SUZU_EX(ex_->stage2.have_w2 = w2.has_value(); ex_->stage2.same_as_o1 = w2 && o1.text == w1 + *w2);
             if (w2 && o1.text != w1 + *w2) {
                 const std::string x = w1 + *w2;
                 bool win = true;
@@ -1291,6 +1379,8 @@ struct RerankFilter::Impl {
                 }
                 Cand cand = new_cand("sentence", o1.start, input.size(), x, cfg.badge2, full_preedit(orig, input, &x));
                 if (win) extra_first = cand; else extra_second = cand;
+                SUZU_EX(auto & s2_ = ex_->stage2; s2_.cmp = o1_full && o1.type == "sentence"; s2_.s_n = s_n; s2_.s_x = s_x;
+                        s2_.win = win; s2_.placement = win ? "first" : "second"; s2_.text = x);
                 if (rp) {
                     rp->set("s2w1", JValue::str(w1));
                     rp->set("s2win", JValue::integer(win ? 1 : 0));
@@ -1309,16 +1399,19 @@ struct RerankFilter::Impl {
                 b = (sorted[i] == base_top && cfg.badge_dim) ? cfg.badge + "\xEF\xB8\x8E" : cfg.badge;
             }
             if (!b.empty()) {
+                SUZU_EX(ex_->badge_on = c.text);
                 c.comment = c.comment.empty() ? b : c.comment + " " + b;
                 if (c.src >= 0) c.shadow = true;
             }
             out.push_back(c);
         }
         for (int i = n + 1; i <= static_cast<int>(all.size()); i++) if (!skip_tail.count(i)) out.push_back(all[i - 1]);
+        SUZU_EX(ex_step(ex_, "group_ranked", out));
         finish();
         // 不用模型时的首位：原首位不是整段候选时保持原样，否则是 λ=0 统一排序的首位（与 ◇ 的判定一致）
         const bool lead_full = std::find(full_pos.begin(), full_pos.end(), 1) != full_pos.end();
         flags.bt = !lead_full && !orig.empty() ? orig[0].text : feats[base_top].t;
+        SUZU_EX(ex_->bt = flags.bt; ex_step(ex_, "merged", Yv));
         if (cfg.debug_latency && !Yv.empty()) {
             // 候选池：哈希加来源（n 原生、b 原生且被生成、g 生成、l 词图、s 拼接）
             std::string pool;
@@ -1382,14 +1475,16 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
     tail_glyph_ = sh.glyph.count() > 0;
     Impl im(*this, cfg);
     if (sh.select_stats_on || (ai_ && ai_->has_fix_note())) im.flags.rp = JValue::object();
+    SUZU_EX(*ex_ = RankExplain{}; ex_->input = host_.input());
 
     std::vector<Cand> native;
     while (static_cast<int>(native.size()) < cfg.scan_limit) {
         auto c = pull();
         if (!c) break;
-        if (tail_glyph_ && sh.glyph.bad(c->text)) continue;
+        if (tail_glyph_ && sh.glyph.bad(c->text)) { SUZU_EX(ex_->glyph_dropped++); continue; }
         native.push_back(std::move(*c));
     }
+    SUZU_EX(ex_step(ex_, "native", native));
 
     // 超时补刷：前端切换内部选项 _suzu_refresh 触发按原输入重算，这一轮模型请求只给很短的时限
     const bool rv = host_.get_option("_suzu_refresh");
@@ -1426,6 +1521,8 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
         }
     }
     im.pinned_head = np > 0;
+    SUZU_EX(ex_->np = static_cast<int>(np); for (auto & m : mapped) ex_->mapped.push_back(ex_item(m.c));
+            ex_step(ex_, "body", body));
 
     st_.in_filter = true;
     bool ok = true;
@@ -1444,40 +1541,52 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
     }
     const std::optional<long long> to1 = ai_ ? std::optional<long long>(ai_->timeouts()) : std::nullopt;
     host_.set_property("_suzu_stale", (to0 && to1 && *to1 > *to0) ? "1" : "");
-    if (!ok || cap.empty()) cap = body;
+    SUZU_EX(ex_->ok = ok; ex_step(ex_, "rerank_out", cap));
+    if (!ok || cap.empty()) { cap = body; SUZU_EX(ex_step(ex_, "fallback_body", cap)); }
     if (ok && cfg.mixed_lower && ai_ && host_.get_option("ai_rerank")) {
         const std::string inp = host_.input();
         if (inp.size() >= 3 && lower_alpha_quote(inp)) {
-            if (auto m = im.mixed_insert(cap, inp, true)) cap = *m;
+            if (auto m = im.mixed_insert(cap, inp, true)) {
+                cap = *m;
+                SUZU_EX(ex_->mixed_lower_applied = true; ex_step(ex_, "mixed_lower", cap));
+            }
         }
     }
     if (!cfg.typo && ai_ && ai_->is_daemon()) {
         st_.typo_val.reset();
         ai_->release_typo();
     } else if (ok && cfg.typo && ai_ && host_.get_option("ai_rerank")) {
-        if (auto m = im.typo_insert(cap, host_.input())) cap = *m;
+        if (auto m = im.typo_insert(cap, host_.input())) {
+            cap = *m;
+            SUZU_EX(ex_->typo_applied = true; ex_step(ex_, "typo", cap));
+        }
     }
     if (np > 0) {
         // 生成或拼出的候选可能与置顶词同文字：留置顶的那个
         std::unordered_set<std::string> seen;
         for (const auto & c : pinned) seen.insert(c.text);
         std::vector<Cand> merged = pinned;
+        SUZU_EX(for (auto & c : cap) if (!(c.src >= 0 || !seen.count(c.text))) ex_->pin_dedup_dropped++);
         for (auto & c : cap) if (c.src >= 0 || !seen.count(c.text)) merged.push_back(std::move(c));
         cap = std::move(merged);
+        SUZU_EX(ex_step(ex_, "pin_restore", cap));
     }
-    if (!mapped.empty()) cap = place_mapped(std::move(cap), mapped);
+    if (!mapped.empty()) { cap = place_mapped(std::move(cap), mapped); SUZU_EX(ex_step(ex_, "mapped", cap)); }
     input_now_ = host_.input();
     long_seen_ = 0;
     {
         std::vector<Cand> kept;
         for (auto & c : cap) if (keep_tail_long(c)) kept.push_back(c);
+        SUZU_EX(ex_->long_dropped = static_cast<int>(cap.size() - kept.size()));
         cap = std::move(kept);
     }
     if (tail_glyph_) {
         std::vector<Cand> kept;
         for (auto & c : cap) if (!sh.glyph.bad(c.text)) kept.push_back(c);
+        SUZU_EX(ex_->glyph_tail_dropped = static_cast<int>(cap.size() - kept.size()));
         cap = std::move(kept);
     }
+    SUZU_EX(ex_step(ex_, "final", cap));
 
     // 选词信息：每个候选在原始顺序和最终顺序里的位次（整段上屏时补全选词记录要用）
     {
