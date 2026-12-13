@@ -188,9 +188,11 @@ struct SettingsRootView: View {
             Label(section.title, systemImage: section.symbol)
             if section == .status, store.availableUpdate != nil {
                 Spacer()
+                // 黄色在选中行的蓝底上也看得清
                 Circle()
-                    .fill(Color.accentColor)
-                    .frame(width: 7, height: 7)
+                    .fill(Color.yellow)
+                    .frame(width: 8, height: 8)
+                    .help("有新版本")
             }
         }
         .padding(.vertical, 3)

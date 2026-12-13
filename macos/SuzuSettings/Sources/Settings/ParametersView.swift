@@ -38,12 +38,13 @@ struct ParametersView: View {
         }
         .alert("自行调试此设置可能会降低重排的准确率", isPresented: $showsWarning) {
             Button("取消", role: .cancel) {}
-            Button("确定") {
+            Button("仍要解锁", role: .destructive) {
                 withAnimation(.easeOut(duration: 0.2)) { unlocked = true }
             }
         } message: {
             Text("默认值已按当前模型调好。改坏了可以点按“恢复默认”。")
         }
+        .dialogSeverity(.critical)
     }
 
     /// 灰色蒙版：参数默认锁定，解锁后才能调整。

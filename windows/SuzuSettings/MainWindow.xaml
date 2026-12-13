@@ -99,6 +99,7 @@
                     <NavigationViewItem.InfoBadge>
                         <InfoBadge
                             Style="{ThemeResource AttentionDotInfoBadgeStyle}"
+                            Background="{ThemeResource SystemFillColorCautionBrush}"
                             Visibility="{x:Bind ViewModel.HasUpdateBadge, Mode=OneWay}"
                             ToolTipService.ToolTip="{x:Bind ViewModel.UpdateBadgeVersion, Mode=OneWay}" />
                     </NavigationViewItem.InfoBadge>
