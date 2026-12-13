@@ -8,7 +8,7 @@ Suzu for macOS 是基于 macOS 原生输入法框架开发的独立输入法，�
 
 从 [发布页](https://github.com/1zumiii/suzu-ime/releases/latest) 下载并安装 `suzu-macos-*.pkg`。安装包未经 Apple 公证，首次安装如遇系统拦截，在“系统设置 → 隐私与安全性”中找到安装包被阻止的提示，点按“仍要打开”并完成身份验证，或执行 `xattr -d com.apple.quarantine ~/Downloads/suzu-macos-*.pkg` 后再双击安装。
 
-安装包把输入法装到当前用户的 `~/Library/Input Methods`，不需要管理员密码。首次安装结束后会打开 Suzu 设置的使用引导，依次完成三步：
+安装包把输入法装到当前用户的 `~/Library/Input Methods`，不需要管理员密码，并在“应用程序”里放一个“Suzu 设置”（`/Applications` 不可写时放在 `~/Applications`），没有输入框聚焦时也能从 Spotlight 或启动台打开设置。首次安装结束后会打开 Suzu 设置的使用引导，依次完成三步：
 
 1. 在系统设置里添加 Suzu。macOS 不允许安装包直接添加第三方输入法。添加后引导会自动切换到 Suzu。
 2. 授予辅助功能权限。可以跳过。
@@ -36,6 +36,7 @@ macos/scripts/install_dev.sh              # 签名后装到 ~/Library/Input Meth
 | `CMakeLists.txt` | 顶层工程，构建 Suzu.app、内嵌的 SuzuSettings.app 和前端检查 |
 | `SuzuInput/` | 输入法 Suzu.app。`Sources/App` 是入口和辅助功能状态上报，`Sources/Core` 是 C ABI 的 Swift 封装，`Sources/Input` 是 IMK 控制器、键码转换、行内组字和宿主上文读取，`Sources/UI` 是候选窗 |
 | `SuzuSettings/` | 设置应用。`Sources/App` 是入口和无窗口自检，`Sources/Bridge` 封装 `suzu_settings_*`，`Sources/Settings` 是各设置页，`Sources/Models`、`Sources/Migration`、`Sources/Setup` 分别是模型管理、鼠须管迁移和首次使用引导 |
+| `SettingsLauncher/` | 放进“应用程序”的设置启动器，打开 Suzu.app 里的设置应用，并处理 `suzu://settings`、`suzu://setup` 链接 |
 | `Shared/` | 两个应用共用的源码（外观设置、桥接头文件）和资源（图标、签名权限） |
 | `Tests/` | 无窗口的前端检查 |
 | `scripts/` | 开发安装、打包、组装内置方案、生成图标、提取设置文案 |

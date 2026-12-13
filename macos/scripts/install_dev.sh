@@ -66,6 +66,7 @@ while IFS= read -r -d '' dylib; do
   sign_target "$dylib"
 done < <(find "$STAGE_APP/Contents/Frameworks" -maxdepth 1 -type f -name '*.dylib' -print0)
 sign_target "$STAGE_APP/Contents/Helpers/SuzuSettings.app"
+sign_target "$STAGE_APP/Contents/Helpers/SuzuSettingsLauncher.app"
 sign_target "$STAGE_APP/Contents/Helpers/suzu-input-source"
 sign_target "$STAGE_APP"
 
@@ -89,6 +90,8 @@ echo "[4/4] 换核心或结束旧进程（不切换输入源，不手动 open）
 killall SuzuSettings 2>/dev/null || true
 # 与正式版 postinstall 相同：能换核心就不结束进程；前端有改动时有序重启；读不到构建身份时不动进程
 "$SCRIPT_DIR/stop_or_swap.sh"
+# 与正式版 postinstall 相同：把设置启动器放进“应用程序”
+"$DST_APP/Contents/Helpers/suzu-input-source" install-launcher || true
 
 echo ""
 echo "安装完成：$DST_APP"

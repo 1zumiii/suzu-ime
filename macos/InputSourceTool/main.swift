@@ -5,7 +5,9 @@
 // 输入模式的 kTISPropertyInputSourceIsEnabled 不可信：Info.plist 带 tsInputModeDefaultStateKey 时它恒为 true。
 // macOS 26.5 起 TISEnableInputSource 对输入模式返回 noErr 却不写启用列表（rime/squirrel#1212），这里如实记录结果。
 // 安装包不下载模型。首次安装结束时打开设置引导，由引导完成添加输入法、辅助功能和下载模型。
+// install-launcher 把设置启动器复制到 /Applications（不可写时用 ~/Applications），没有输入框聚焦时也能从 Spotlight 打开设置。
 import Carbon
+import CoreServices
 import Foundation
 import os
 
@@ -19,8 +21,9 @@ enum InstallerTasks {
         case "finish": return InputSourceInstaller().finish()
         case "enabled": return InputSourceInstaller.isListedAsEnabled(modeID: InputSourceInstaller().modeID) ? 0 : 1
         case "select-if-requested": return InputSourceInstaller().selectIfRequestedByInstaller() ? 0 : 1
+        case "install-launcher": return LauncherInstaller().install()
         default:
-            fputs("用法：suzu-input-source install | finish | enabled | select-if-requested\n", stderr)
+            fputs("用法：suzu-input-source install | finish | enabled | select-if-requested | install-launcher\n", stderr)
             return 2
         }
     }
@@ -205,5 +208,66 @@ struct InputSourceInstaller {
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         }
         return condition()
+    }
+}
+
+// MARK: - 设置启动器
+
+/// 把 Helpers/SuzuSettingsLauncher.app 复制成“Suzu 设置.app”。只替换自己装的那份（按包 ID 认），不动用户的同名应用。
+struct LauncherInstaller {
+    static let appName = "Suzu 设置.app"
+
+    func install() -> Int32 {
+        let fm = FileManager.default
+        let executable = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+        let source = executable.deletingLastPathComponent().appendingPathComponent("SuzuSettingsLauncher.app")
+        guard let launcherID = Bundle(url: source)?.bundleIdentifier else {
+            InstallerTasks.log("settings launcher not found at \(source.path)")
+            return 1
+        }
+        let system = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        let user = fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true)
+        // 已经装过就留在原处；首次优先 /Applications，不可写（非管理员）时放 ~/Applications。
+        let candidates = [system, user].filter { dir in
+            let target = dir.appendingPathComponent(Self.appName)
+            return Self.isOurs(target, id: launcherID)
+        } + [system, user].filter { fm.isWritableFile(atPath: $0.path) || $0 == user }
+        for dir in candidates {
+            let target = dir.appendingPathComponent(Self.appName)
+            if fm.fileExists(atPath: target.path), !Self.isOurs(target, id: launcherID) {
+                InstallerTasks.log("\(target.path) belongs to another app; skipping")
+                continue
+            }
+            do {
+                try place(source, at: target)
+                for other in [system, user] where other != dir {
+                    let stale = other.appendingPathComponent(Self.appName)
+                    if Self.isOurs(stale, id: launcherID) { try? fm.removeItem(at: stale) }
+                }
+                InstallerTasks.log("settings launcher at \(target.path): \(LSRegisterURL(target as CFURL, true))")
+                return 0
+            } catch {
+                InstallerTasks.log("could not place the settings launcher at \(target.path): \(error.localizedDescription)")
+            }
+        }
+        return 1
+    }
+
+    static func isOurs(_ url: URL, id: String) -> Bool {
+        Bundle(url: url)?.bundleIdentifier == id
+    }
+
+    /// 先复制到同目录的临时名，再换入，换入失败时旧的那份不受影响。
+    private func place(_ source: URL, at target: URL) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let staging = target.deletingLastPathComponent().appendingPathComponent(".Suzu-settings-launcher.new.app")
+        try? fm.removeItem(at: staging)
+        try fm.copyItem(at: source, to: staging)
+        if fm.fileExists(atPath: target.path) {
+            _ = try fm.replaceItemAt(target, withItemAt: staging)
+        } else {
+            try fm.moveItem(at: staging, to: target)
+        }
     }
 }

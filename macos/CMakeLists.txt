@@ -6,7 +6,7 @@
 #   tmp/build-macos/Suzu.app/Contents/MacOS/Suzu --handshake
 #
 # 应用包 Contents/Frameworks/ 里放 libsuzu_input_core.dylib、librime.1.dylib、librime-octagram.dylib，
-# Contents/Helpers/ 里放按需启动的 SuzuSettings.app，Contents/SharedSupport/ 里放内置 Suzu 简体方案。
+# Contents/Helpers/ 里放按需启动的 SuzuSettings.app 和设置启动器，Contents/SharedSupport/ 里放内置 Suzu 简体方案。
 cmake_minimum_required(VERSION 3.20)
 set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING "")
@@ -180,14 +180,33 @@ set_target_properties(suzu-input-source PROPERTIES Swift_LANGUAGE_VERSION 6)
 target_compile_options(suzu-input-source PRIVATE "-target" "${_swift_target}")
 target_link_libraries(suzu-input-source PRIVATE "-framework Carbon")
 
+# 设置启动器：安装时复制到 /Applications，供 Spotlight、启动台和 suzu:// 链接打开设置（见 SettingsLauncher/main.swift）
+add_executable(SuzuSettingsLauncher MACOSX_BUNDLE SettingsLauncher/main.swift)
+set_target_properties(SuzuSettingsLauncher PROPERTIES
+  OUTPUT_NAME "SuzuSettingsLauncher"
+  Swift_LANGUAGE_VERSION 6
+  MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/SettingsLauncher/Info.plist.in"
+  MACOSX_BUNDLE_GUI_IDENTIFIER "${SUZU_SETTINGS_BUNDLE_ID}.launcher"
+  MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+  MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")
+target_compile_options(SuzuSettingsLauncher PRIVATE "-target" "${_swift_target}")
+target_link_libraries(SuzuSettingsLauncher PRIVATE "-framework AppKit")
+add_dependencies(SuzuSettingsLauncher SuzuIconAssets)
+add_custom_command(TARGET SuzuSettingsLauncher POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E rm -f "$<TARGET_FILE:SuzuSettingsLauncher>.d"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettingsLauncher>/Resources"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_icon_out}/Assets.car" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettingsLauncher>/Resources/"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_shared_res}/AppIcon.icns" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettingsLauncher>/Resources/SuzuBrand.icns")
+
 set(_helpers "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Helpers")
 add_custom_target(SuzuHelpers ALL
   COMMAND ${CMAKE_COMMAND} -E make_directory "${_helpers}"
-  COMMAND ${CMAKE_COMMAND} -E rm -rf "${_helpers}/SuzuSettings.app"
+  COMMAND ${CMAKE_COMMAND} -E rm -rf "${_helpers}/SuzuSettings.app" "${_helpers}/SuzuSettingsLauncher.app"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_BUNDLE_DIR:SuzuSettings>" "${_helpers}/SuzuSettings.app"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_BUNDLE_DIR:SuzuSettingsLauncher>" "${_helpers}/SuzuSettingsLauncher.app"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:suzu-input-source>" "${_helpers}/suzu-input-source"
-  DEPENDS SuzuInput SuzuSettings suzu-input-source
-  COMMENT "复制 SuzuSettings.app 和 suzu-input-source 到 Suzu.app/Contents/Helpers")
+  DEPENDS SuzuInput SuzuSettings SuzuSettingsLauncher suzu-input-source
+  COMMENT "复制 SuzuSettings.app、设置启动器和 suzu-input-source 到 Suzu.app/Contents/Helpers")
 
 # 组装内置 Suzu 简体方案（固定版本的 rime-suzu + 白霜词库，方案组件换成原生占位组件）到 Contents/SharedSupport
 set(_shared_out "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/SharedSupport")

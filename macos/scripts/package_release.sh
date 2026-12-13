@@ -80,6 +80,7 @@ done
 if [[ -d "$STAGED_APP/Contents/Helpers/SuzuSettings.app" ]]; then
   codesign "${SIGN_FLAGS[@]}" "$STAGED_APP/Contents/Helpers/SuzuSettings.app"
 fi
+codesign "${SIGN_FLAGS[@]}" "$STAGED_APP/Contents/Helpers/SuzuSettingsLauncher.app"
 codesign "${SIGN_FLAGS[@]}" --identifier izumiii.suzu.input-source "$STAGED_APP/Contents/Helpers/suzu-input-source"
 
 codesign "${SIGN_FLAGS[@]}" "$STAGED_APP"
@@ -91,7 +92,7 @@ team_of() {
   codesign -dv "$1" 2>&1 | awk -F= '/^TeamIdentifier=/{print $2}'
 }
 APP_TEAM="$(team_of "$STAGED_APP")"
-for bin in "${DYLIBS[@]}" "$STAGED_APP/Contents/Helpers/SuzuSettings.app" "$STAGED_APP/Contents/Helpers/suzu-input-source"; do
+for bin in "${DYLIBS[@]}" "$STAGED_APP/Contents/Helpers/SuzuSettings.app" "$STAGED_APP/Contents/Helpers/SuzuSettingsLauncher.app" "$STAGED_APP/Contents/Helpers/suzu-input-source"; do
   BIN_TEAM="$(team_of "$bin")"
   if [[ "$BIN_TEAM" != "$APP_TEAM" ]]; then
     echo "错误：TeamIdentifier 不一致：$bin ($BIN_TEAM) != Suzu.app ($APP_TEAM)" >&2
@@ -107,6 +108,8 @@ echo "TeamIdentifier 校验通过：$APP_TEAM"
 /usr/bin/killall SuzuSettings 2>/dev/null || true
 # 注册输入源，Suzu 不在启用列表里时尝试启用。macOS 26.5 起系统不让程序启用第三方输入法，这时由收尾步骤打开设置引导。
 "$HOME/Library/Input Methods/Suzu.app/Contents/Helpers/suzu-input-source" install || true
+# 把设置启动器放进“应用程序”，没有输入框聚焦时也能从 Spotlight、启动台打开设置
+"$HOME/Library/Input Methods/Suzu.app/Contents/Helpers/suzu-input-source" install-launcher || true
 exit 0
 POSTINSTALL
 } > "$OUT_DIR/scripts/postinstall"
