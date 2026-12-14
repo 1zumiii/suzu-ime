@@ -544,7 +544,9 @@ std::string Engine::status_fields() const {
     if (hw_.requested) {
         char h[160];
         std::snprintf(h, sizeof h, "\"hw_accel\":{\"active\":%s,\"warmup_ms\":%.0f,\"gpu_ms\":%.2f,\"cpu_ms\":%.2f,",
-                      hw_.active ? "true" : "false", hw_.warmup_ms, hw_.gpu_ms, hw_.cpu_ms);
+                      // 只有模型就绪时才算在用：卸载是异步的，模型释放到 hw_ 清掉之间可能有短暂空档
+                      hw_.active && state_ == EngineState::Ready ? "true" : "false", hw_.warmup_ms, hw_.gpu_ms,
+                      hw_.cpu_ms);
         s += h;
         s += "\"device\":" + json_quote(hw_.device) + ",\"reason\":" + json_quote(hw_.reason) + "},";
     }
@@ -1402,6 +1404,7 @@ void Engine::shutdown() {
     load_requested_ = unload_requested_ = prepare_pending_ = false;
     vocab_.reset();
     lexicon_.reset();
+    hw_ = HwAccelState{};
     cache_.clear();
     last_prepared_.clear();
     clear_prep_track_locked();
