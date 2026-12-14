@@ -121,6 +121,7 @@ final class CandidatePanel: NSPanel {
     private let next = PanelButton(title: "›", target: nil, action: nil)
     private let notice = NSTextField(labelWithString: "")
     private var buttons: [PanelButton] = []
+    private var activeButtonCount = 0
     private var itemWidths: [CGFloat] = []
     private var page: CandidatePage?
     private var noticeText: String?
@@ -181,6 +182,9 @@ final class CandidatePanel: NSPanel {
         next.contentTintColor = theme.labelColor
         notice.font = theme.commentFont
         notice.textColor = theme.commentColor
+        for button in buttons {
+            button.layer?.cornerRadius = theme.cornerRadius
+        }
     }
 
     private nonisolated static let signposter = OSSignposter(
@@ -210,7 +214,7 @@ final class CandidatePanel: NSPanel {
             noticeText = message
             refreshHighlight(newPage?.highlighted)
         }
-        let hasRows = !buttons.isEmpty
+        let hasRows = activeButtonCount > 0
         let isStandaloneNotice = !hasRows && message != nil
         let isSingleChar = isStandaloneNotice && (message?.count == 1)
         let pagination = theme.showPagination && (newPage.map { $0.number > 0 || !$0.last } ?? false)
@@ -246,7 +250,7 @@ final class CandidatePanel: NSPanel {
                            noticeFont: noticeFont, noticeHeight: noticeHeight,
                            pagination: pagination, pagerWidth: pagerWidth)
         }
-        if needsLayout, let newPage, buttons.indices.contains(newPage.highlighted) {
+        if needsLayout, let newPage, newPage.highlighted >= 0, newPage.highlighted < activeButtonCount {
             document.scrollToVisible(buttons[newPage.highlighted].frame)
         }
         ignoresMouseEvents = newPage == nil
@@ -264,10 +268,10 @@ final class CandidatePanel: NSPanel {
     }
 
     private func rebuildRows(_ rows: [CandidatePage.Row]) {
-        buttons.forEach { $0.removeFromSuperview() }
-        itemWidths = []
+        itemWidths.removeAll(keepingCapacity: true)
         totalItemsWidth = 0
-        buttons = rows.enumerated().map { index, row in
+        // 复用 PanelButton 池：避免每次按键/隐藏销毁重建 NSButton 在 AppKit 内部累积 KVO 依赖泄漏。
+        while buttons.count < rows.count {
             let button = PanelButton(title: "", target: self, action: #selector(choose(_:)))
             button.isBordered = false
             button.focusRingType = .none
@@ -275,13 +279,26 @@ final class CandidatePanel: NSPanel {
             button.cell?.lineBreakMode = .byTruncatingTail
             button.wantsLayer = true
             button.layer?.cornerRadius = theme.cornerRadius
-            button.tag = index
-            let title = rowTitle(row, index: index, selected: false)
-            let w = ceil(measuredWidth(title)) + theme.itemPaddingX
-            itemWidths.append(w)
-            totalItemsWidth += w
+            button.tag = buttons.count
             document.addSubview(button)
-            return button
+            buttons.append(button)
+        }
+        activeButtonCount = rows.count
+        for index in 0..<buttons.count {
+            let button = buttons[index]
+            if index < rows.count {
+                button.isHidden = false
+                button.layer?.cornerRadius = theme.cornerRadius
+                let title = rowTitle(rows[index], index: index, selected: false)
+                let w = ceil(measuredWidth(title)) + theme.itemPaddingX
+                itemWidths.append(w)
+                totalItemsWidth += w
+            } else {
+                button.isHidden = true
+                button.attributedTitle = NSAttributedString()
+                button.layer?.backgroundColor = nil
+                button.setAccessibilitySelected(false)
+            }
         }
         if rows.count > 1 {
             totalItemsWidth += CGFloat(rows.count - 1) * theme.itemSpacing
@@ -290,7 +307,8 @@ final class CandidatePanel: NSPanel {
 
     private func refreshHighlight(_ index: Int?) {
         guard let page else { return }
-        for (i, button) in buttons.enumerated() {
+        for i in 0..<activeButtonCount {
+            let button = buttons[i]
             let selected = index == i
             button.attributedTitle = rowTitle(page.rows[i], index: i, selected: selected)
             button.layer?.backgroundColor = selected ? theme.highlightBackground.cgColor : nil
@@ -306,9 +324,9 @@ final class CandidatePanel: NSPanel {
         list.frame = NSRect(x: theme.padX, y: topOffset, width: listWidth, height: hasRows ? theme.itemHeight : 0)
         document.frame = NSRect(x: 0, y: 0, width: max(listWidth, totalItemsWidth), height: hasRows ? theme.itemHeight : 0)
         var x: CGFloat = 0
-        for (index, button) in buttons.enumerated() {
+        for index in 0..<activeButtonCount {
             let w = itemWidths[index]
-            button.frame = NSRect(x: x, y: 0, width: w, height: theme.itemHeight)
+            buttons[index].frame = NSRect(x: x, y: 0, width: w, height: theme.itemHeight)
             x += w + theme.itemSpacing
         }
         let pagerY = topOffset + (theme.itemHeight - 22) / 2
@@ -367,7 +385,7 @@ final class CandidatePanel: NSPanel {
     }
 
     @objc private func choose(_ sender: NSButton) {
-        guard buttons.indices.contains(sender.tag), buttons[sender.tag] === sender else { return }
+        guard sender.tag >= 0, sender.tag < activeButtonCount, buttons[sender.tag] === sender else { return }
         onAction?(.select(sender.tag))
     }
     @objc private func previousPage() { onAction?(.previous) }

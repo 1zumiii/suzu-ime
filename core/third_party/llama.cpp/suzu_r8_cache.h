@@ -1,8 +1,5 @@
 #pragma once
 
-#ifdef __APPLE__
-#include <CommonCrypto/CommonDigest.h>
-#endif
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -43,12 +40,12 @@ struct R8Cache {
 #ifdef __APPLE__
             const char * home = std::getenv("HOME");
             if (!home || *home != '/') return;
-            dir = std::filesystem::path(home) / "Library/Caches/izumiii.suzu.inputmethod.Suzu/r8-v1";
+            dir = std::filesystem::path(home) / "Library/Caches/izumiii.suzu.inputmethod.Suzu/r8-v2";
 #else
             if (model_path.empty()) return;
             auto parent = std::filesystem::path(model_path).parent_path();
             if (parent.empty()) return;
-            dir = parent / ".r8-v1";
+            dir = parent / ".r8-v2";
 #endif
         }
         std::error_code ec;
@@ -65,9 +62,6 @@ struct R8Cache {
 
     static Digest digest(const void * data, size_t size) {
         Digest d{};
-#ifdef __APPLE__
-        CC_SHA256(data, static_cast<CC_LONG>(size), d.data());
-#else
         // 4-lane 256-bit non-cryptographic integrity digest (~15 GB/s on arm64).
         auto mix = [](uint64_t a, uint64_t b) -> uint64_t {
             __uint128_t r = static_cast<__uint128_t>(a) * b;
@@ -105,7 +99,6 @@ struct R8Cache {
         std::memcpy(d.data() + 8, &s1, 8);
         std::memcpy(d.data() + 16, &s2, 8);
         std::memcpy(d.data() + 24, &s3, 8);
-#endif
         return d;
     }
 
