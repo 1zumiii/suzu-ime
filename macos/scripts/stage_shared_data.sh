@@ -121,6 +121,15 @@ for d in opencc en_dicts; do
     cp -R "$RIME_CONFIG_DIR/$d" "$STAGE_TMP/$d"
   fi
 done
+# 补齐简繁转换 OpenCC 数据（s2t.json + STCharacters/STPhrases.ocd2）
+if [[ -d "$REPO_ROOT/shared/opencc" ]]; then
+  mkdir -p "$STAGE_TMP/opencc"
+  for f in "$REPO_ROOT/shared/opencc/"*; do
+    [[ -f "$f" ]] || continue
+    base="$(basename "$f")"
+    [[ -f "$STAGE_TMP/opencc/$base" ]] || cp -p "$f" "$STAGE_TMP/opencc/$base"
+  done
+fi
 # 方案的 lua/ 目录里只有农历数据仍在用（原生农历翻译器按 lua/lunar.db 反查），脚本不带
 if [[ -f "$RIME_CONFIG_DIR/lua/lunar.db" ]]; then
   mkdir -p "$STAGE_TMP/lua"

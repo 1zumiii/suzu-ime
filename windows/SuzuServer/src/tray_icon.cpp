@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "resource_ids.h"
+#include "suzu_core.h"
 
 namespace suzu::win::server {
 
@@ -28,6 +29,12 @@ constexpr UINT kCmdDeploy = 1002;
 constexpr UINT kCmdSync = 1003;
 constexpr UINT kCmdOpenUserDir = 1004;
 constexpr UINT kCmdExit = 1005;
+constexpr UINT kCmdToggleAsciiMode = 1006;
+constexpr UINT kCmdToggleTraditionalization = 1007;
+constexpr UINT kCmdToggleAsciiPunct = 1008;
+constexpr UINT kCmdToggleAi = 1009;
+constexpr UINT kCmdRestoreAi = 1010;
+constexpr UINT kCmdAiStatusLabel = 1011;
 
 struct TrayState {
   TrayCallbacks* callbacks = nullptr;
@@ -121,9 +128,59 @@ void AddTrayIcon(HWND hwnd, TrayState* st) {
   }
 }
 
-void ShowContextMenu(HWND hwnd) {
+const wchar_t* AiStatusLabel(const TrayMenuState& ms) noexcept {
+  if (!ms.has_ai_status) return L"AI 重排：未就绪";
+  switch (ms.ai_state) {
+    case SUZU_AI_READY:
+      return L"AI 重排：已就绪";
+    case SUZU_AI_LOADING:
+      return L"AI 重排：加载中…";
+    case SUZU_AI_DISABLED:
+      return L"AI 重排：已关闭";
+    case SUZU_AI_BUSY:
+      return L"AI 重排：已暂停";
+    case SUZU_AI_TRIPPED:
+      return ms.trip_reason == SUZU_TRIP_STALLED ? L"AI 重排：推理无响应"
+                                                 : L"AI 重排：已熔断";
+    case SUZU_AI_NO_MODEL:
+    default:
+      return L"AI 重排：未加载";
+  }
+}
+
+void ShowContextMenu(HWND hwnd, TrayState* st) {
   HMENU menu = CreatePopupMenu();
   if (!menu) return;
+
+  TrayMenuState ms{};
+  if (st && st->callbacks && st->callbacks->query_menu_state) {
+    ms = st->callbacks->query_menu_state();
+  }
+
+  const UINT sess_flags = MF_STRING | (ms.has_session ? 0u : MF_GRAYED);
+  AppendMenuW(menu, sess_flags, kCmdToggleAsciiMode,
+              ms.ascii_mode ? L"切换为中文输入" : L"切换为英文输入");
+  AppendMenuW(menu, sess_flags, kCmdToggleTraditionalization,
+              ms.traditionalization ? L"切换为简体中文" : L"切换为繁体中文");
+  AppendMenuW(menu, sess_flags, kCmdToggleAsciiPunct,
+              ms.ascii_punct ? L"切换为中文标点" : L"切换为英文标点");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+
+  AppendMenuW(menu, MF_STRING | MF_GRAYED, kCmdAiStatusLabel,
+              AiStatusLabel(ms));
+  if (ms.has_ai_status) {
+    if (ms.ai_state == SUZU_AI_TRIPPED) {
+      const bool stalled = ms.trip_reason == SUZU_TRIP_STALLED;
+      AppendMenuW(menu, MF_STRING | (stalled ? MF_GRAYED : 0u), kCmdRestoreAi,
+                  stalled ? L"AI 推理无响应" : L"恢复 AI 重排");
+    } else {
+      const bool disabled = ms.ai_state == SUZU_AI_DISABLED;
+      AppendMenuW(menu, MF_STRING, kCmdToggleAi,
+                  disabled ? L"开启 AI 重排" : L"关闭 AI 重排");
+    }
+  }
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+
   AppendMenuW(menu, MF_STRING, kCmdOpenSettings, L"打开 Suzu 设置…");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING, kCmdDeploy, L"重新部署配置");
@@ -177,7 +234,7 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd,
           st->callbacks->on_open_settings();
         }
       } else if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) {
-        ShowContextMenu(hwnd);
+        ShowContextMenu(hwnd, st);
       } else if (ev == NIN_BALLOONUSERCLICK) {
         if (st && st->callbacks && st->callbacks->on_notification_click) {
           st->callbacks->on_notification_click();
@@ -201,6 +258,27 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd,
     case WM_COMMAND: {
       if (!st || !st->callbacks) return 0;
       switch (LOWORD(wparam)) {
+        case kCmdToggleAsciiMode:
+          if (st->callbacks->on_toggle_ascii_mode) {
+            st->callbacks->on_toggle_ascii_mode();
+          }
+          break;
+        case kCmdToggleTraditionalization:
+          if (st->callbacks->on_toggle_traditionalization) {
+            st->callbacks->on_toggle_traditionalization();
+          }
+          break;
+        case kCmdToggleAsciiPunct:
+          if (st->callbacks->on_toggle_ascii_punct) {
+            st->callbacks->on_toggle_ascii_punct();
+          }
+          break;
+        case kCmdToggleAi:
+          if (st->callbacks->on_toggle_ai) st->callbacks->on_toggle_ai();
+          break;
+        case kCmdRestoreAi:
+          if (st->callbacks->on_restore_ai) st->callbacks->on_restore_ai();
+          break;
         case kCmdOpenSettings:
           if (st->callbacks->on_open_settings) st->callbacks->on_open_settings();
           break;

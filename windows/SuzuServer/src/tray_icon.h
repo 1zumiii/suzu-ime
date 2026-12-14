@@ -7,7 +7,24 @@
 
 namespace suzu::win::server {
 
+struct TrayMenuState {
+  bool has_session = false;
+  bool ascii_mode = false;
+  bool traditionalization = false;
+  bool ascii_punct = false;
+  bool has_ai_status = false;
+  int ai_state = 0;      // SuzuAiState
+  int trip_reason = 0;   // SuzuTripReason
+};
+
 struct TrayCallbacks {
+  // 托盘右键弹菜单前同步查询当前输入状态与 AI 状态（可为空；内部应有超时保护，不卡托盘线程）
+  std::function<TrayMenuState()> query_menu_state;
+  std::function<void()> on_toggle_ascii_mode;
+  std::function<void()> on_toggle_traditionalization;
+  std::function<void()> on_toggle_ascii_punct;
+  std::function<void()> on_toggle_ai;
+  std::function<void()> on_restore_ai;
   std::function<void()> on_open_settings;
   std::function<void()> on_deploy;
   std::function<void()> on_sync;

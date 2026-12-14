@@ -1,4 +1,4 @@
-param(
+﻿param(
   [Parameter(Mandatory = $true)][string]$X64BuildDir,
   [Parameter(Mandatory = $true)][string]$X86BuildDir,
   [Parameter(Mandatory = $true)][string]$SettingsOutDir,
@@ -171,6 +171,21 @@ if ($RimeConfigDir) {
   foreach ($d in @("opencc", "en_dicts")) {
     $srcD = Join-Path $RimeConfigDir $d
     if (Test-Path $srcD) { Copy-Item -Path $srcD -Destination (Join-Path $shareDir $d) -Recurse -Force }
+  }
+  # 随包自带的 OpenCC 简繁转换数据（s2t.json + STCharacters/STPhrases.ocd2），
+  # 补齐 rime-suzu/opencc 只带 emoji 词表导致 Windows 简繁切换找不到 s2t.json 的缺失
+  $bundledOpencc = Join-Path $repoRoot "shared\opencc"
+  if (Test-Path -LiteralPath $bundledOpencc) {
+    $dstOpencc = Join-Path $shareDir "opencc"
+    if (-not (Test-Path -LiteralPath $dstOpencc)) {
+      New-Item -ItemType Directory -Path $dstOpencc -Force | Out-Null
+    }
+    Get-ChildItem -LiteralPath $bundledOpencc -File | ForEach-Object {
+      $target = Join-Path $dstOpencc $_.Name
+      if (-not (Test-Path -LiteralPath $target)) {
+        Copy-Item -LiteralPath $_.FullName -Destination $target -Force
+      }
+    }
   }
   # Of the schema's lua/ directory only the lunar data is still used (the native lunar translator looks up
   # lua/lunar.db); the scripts are not shipped.

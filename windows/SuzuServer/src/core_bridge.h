@@ -116,6 +116,12 @@ class CoreBridge {
   }
   SuzuCore* raw_core() const noexcept { return core_; }
 
+  // 托盘菜单兜底开关（均须在 CoreQueue 工作线程上调用）：
+  // 读最近活跃会话的开关值；没有任何活跃会话时返回 false。
+  bool ReadActiveOption(const char* option, bool& out_value) const;
+  // 按最近活跃会话的当前值取反，并同步应用到全部活跃会话。
+  bool ToggleOptionAllSessions(const char* option);
+
  private:
   void ApplyHostEdit(SuzuSession* session, int32_t host_edit);
   void ConvertSnapshot(const SuzuSnapshot* src,
@@ -138,6 +144,7 @@ class CoreBridge {
   // 加锁顺序：swap_mu_ 先，exit_mu_ 后。
   std::mutex swap_mu_;
   uint64_t next_session_id_ = 1;
+  uint64_t last_active_session_id_ = 0;
   std::unordered_map<uint64_t, SuzuSession*> sessions_;
 };
 

@@ -29,6 +29,7 @@ struct CoreBridge::Api {
   decltype(&suzu_session_command) session_command = nullptr;
   decltype(&suzu_session_set_host_context) session_set_host_context = nullptr;
   decltype(&suzu_session_set_option) session_set_option = nullptr;  // 可选
+  decltype(&suzu_session_get_option) session_get_option = nullptr;  // 可选
 };
 
 namespace {
@@ -100,6 +101,7 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
   }
 
   LoadSym(mod, "suzu_session_set_option", api->session_set_option);
+  LoadSym(mod, "suzu_session_get_option", api->session_get_option);
 
   // Load optional management & settings ABI symbols (best-effort).
   mgmt_api_ = ManagementApi{};
@@ -354,6 +356,7 @@ protocol::ErrorCode CoreBridge::CreateSession(uint64_t& out_session_id) {
   }
   const uint64_t id = next_session_id_++;
   sessions_.emplace(id, s);
+  last_active_session_id_ = id;
   out_session_id = id;
   return protocol::ErrorCode::kOk;
 }
@@ -367,6 +370,9 @@ protocol::ErrorCode CoreBridge::DestroySession(uint64_t session_id) {
     api_->session_destroy(it->second);
   }
   sessions_.erase(it);
+  if (last_active_session_id_ == session_id) {
+    last_active_session_id_ = sessions_.empty() ? 0 : sessions_.begin()->first;
+  }
   return protocol::ErrorCode::kOk;
 }
 
@@ -380,6 +386,7 @@ protocol::ErrorCode CoreBridge::ActivateSession(
   if (it == sessions_.end()) {
     return protocol::ErrorCode::kSessionNotFound;
   }
+  last_active_session_id_ = req.session_id;
   SuzuHostInfo host;
   SUZU_STRUCT_INIT(SuzuHostInfo, host);
   host.app_id = req.app_id.c_str();
@@ -447,6 +454,7 @@ protocol::ErrorCode CoreBridge::ProcessKey(
   if (it == sessions_.end()) {
     return protocol::ErrorCode::kSessionNotFound;
   }
+  last_active_session_id_ = req.session_id;
   ApplyHostEdit(it->second, req.host_edit);
   const SuzuSnapshot* snap = nullptr;
   const SuzuStatus st = api_->session_process_key(
@@ -469,6 +477,7 @@ protocol::ErrorCode CoreBridge::Command(const protocol::CommandRequest& req,
   if (it == sessions_.end()) {
     return protocol::ErrorCode::kSessionNotFound;
   }
+  last_active_session_id_ = req.session_id;
   ApplyHostEdit(it->second, req.host_edit);
   const SuzuSnapshot* snap = nullptr;
   const SuzuStatus st =
@@ -500,5 +509,40 @@ protocol::ErrorCode CoreBridge::SetHostContext(
   return MapStatus(api_->session_set_host_context(it->second, &ctx));
 }
 
+bool CoreBridge::ReadActiveOption(const char* option, bool& out_value) const {
+  if (core_ == nullptr || api_ == nullptr || api_->session_get_option == nullptr ||
+      option == nullptr || sessions_.empty()) {
+    return false;
+  }
+  SuzuSession* target = nullptr;
+  auto it = sessions_.find(last_active_session_id_);
+  if (it != sessions_.end()) {
+    target = it->second;
+  } else {
+    target = sessions_.begin()->second;
+  }
+  if (target == nullptr) return false;
+  bool val = false;
+  if (api_->session_get_option(target, option, &val) != SUZU_OK) return false;
+  out_value = val;
+  return true;
+}
+
+bool CoreBridge::ToggleOptionAllSessions(const char* option) {
+  if (core_ == nullptr || api_ == nullptr || api_->session_set_option == nullptr ||
+      option == nullptr || sessions_.empty()) {
+    return false;
+  }
+  bool cur = false;
+  ReadActiveOption(option, cur);
+  const bool next = !cur;
+  for (auto& kv : sessions_) {
+    if (kv.second == nullptr) continue;
+    const SuzuSnapshot* snap = nullptr;
+    api_->session_set_option(kv.second, option, next, &snap);
+    if (snap) api_->snapshot_release(snap);
+  }
+  return true;
+}
 
 }  // namespace suzu::win::server
