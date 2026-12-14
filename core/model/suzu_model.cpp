@@ -344,7 +344,9 @@ bool SuzuModel::warmup(const ContextLayout & layout) {
     const int nb = layout.n_batch;
     const int T = std::max(2, n_ctx_train_);
     std::vector<int> sizes;
-    for (int n = 1; n <= nb; n = n < 4 ? n + 1 : n * 3 / 2) sizes.push_back(n);
+    // 小批次逐个都要走一遍：ggml-vulkan 的矩阵向量乘按列数（1～8）各有一份管线，漏掉的列数会在打字时现编，
+    // 每份 250～450 ms（RTX 5070、驱动缓存为空时，ime-188）。16 以上按 1.5 倍递增
+    for (int n = 1; n <= nb; n = n < 16 ? n + 1 : n * 3 / 2) sizes.push_back(n);
     if (sizes.empty() || sizes.back() != nb) sizes.push_back(nb);
     for (int n : sizes) {
         for (int variant = 0; variant < 4; variant++) {
