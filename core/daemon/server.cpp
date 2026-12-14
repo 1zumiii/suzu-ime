@@ -228,23 +228,26 @@ struct Worker {
                 int budget = atoi(f[1].c_str());
                 if (budget <= 0 || budget > kMaxBudgetMs) budget = opt.budget_ms;
                 reply = generate(f[3], f[4], atoi(f[2].c_str()), budget);
-            } else if (op == 'Y' && f.size() == 8) {
+            } else if (op == 'Y' && (f.size() == 8 || f.size() == 9)) {
                 int budget = atoi(f[1].c_str());
                 if (budget <= 0 || budget > kMaxBudgetMs) budget = opt.budget_ms;
                 TypoOptions options;
                 options.mode = TypoMode::Cost;
                 options.keep_typo = std::clamp(atoi(f[5].c_str()), 0, 30);
                 auto r = engine.typo_decode(f[6], f[7], atoi(f[2].c_str()), atoi(f[3].c_str()),
-                                            atoi(f[4].c_str()), budget, options);
+                                            atoi(f[4].c_str()), budget, options, WaitPolicy::Sync,
+                                            f.size() == 9 ? f[8] : std::string());
                 if (r.status != ScoreStatus::Ok && r.status != ScoreStatus::NotApplicable) {
                     reply = {"N", score_reason(r.status)};
                 } else if (r.corr_text.empty()) {
                     reply = {"Y"};
                 } else {
-                    char cost[32], margin[32];
+                    char cost[32], margin[32], head_margin[32];
                     snprintf(cost, sizeof cost, "%.17g", (double)r.cost);
                     snprintf(margin, sizeof margin, "%.17g", r.margin);
+                    snprintf(head_margin, sizeof head_margin, "%.17g", r.head_margin);
                     reply = {"Y", r.corr_text, cost, r.has_margin ? margin : "-"};
+                    if (f.size() == 9) reply.push_back(r.has_head_margin ? head_margin : "-");
                 }
             } else if (op == 'L' && f.size() >= 6) {
                 int budget = atoi(f[1].c_str());

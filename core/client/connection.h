@@ -28,8 +28,10 @@ public:
     void remember_lexicon(const std::string & name, int timeout_ms);
 
     // 一次请求/应答，总时限 timeout_ms（含必要的重连）。连接在上次请求之后才断开（守护进程刚重启）时，立即重连重试一次。
+    // extra 非空时，连上的守护进程版本不低于 extra_version 才把它追加为请求的最后一段（按重连后的版本判断）
     bool rpc(const std::vector<std::string> & req, int timeout_ms, std::vector<std::string> * rep,
-             RpcPeer * peer = nullptr, const uint32_t * required_generation = nullptr, int min_version = 0);
+             RpcPeer * peer = nullptr, const uint32_t * required_generation = nullptr, int min_version = 0,
+             const std::string * extra = nullptr, int extra_version = 0);
     uint32_t generation_for(const std::string & token) const;
 
     bool connected() const;

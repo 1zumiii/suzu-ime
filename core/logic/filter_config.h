@@ -42,7 +42,7 @@ struct FilterConfig {
     bool mixed_debug = false;
     // 键盘误触纠错：纠错整句的模型分差 / 纠错代价 >= typo_threshold 时排到首位，否则不显示
     bool typo = true;
-    double typo_threshold = 2.03;
+    double typo_threshold = 1.85;
     int typo_budget_ms = 60;
     int typo_min_chars = 3;
     int typo_keep = 7;

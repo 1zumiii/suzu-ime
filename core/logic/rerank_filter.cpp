@@ -468,43 +468,28 @@ struct RerankFilter::Impl {
         return true;
     }
 
-    // 候选读音与输入的对应。Loose：每个音节可只取前缀（简拼、未打完的音节），与 Rime 的补全和派生拼写口径接近；
-    // Strict：每个音节要么打全，要么只打声母（b、zh 等），即 Suzu 词典索引自己能切出来的写法；
-    // TailPrefix：同 Strict，只有最后一个音节可以只打了前缀（还没打完）。读音拿不到时返回空。
-    enum class Spell { Loose, Strict, TailPrefix };
-    std::optional<bool> reading_match(const Cand & c, const std::string & input, Spell mode) {
+    bool fuzzy_raw(const Cand & c, const std::string & input) {
         auto sylls = comment_syllables(c.comment);
         if (!sylls) sylls = reverse_syllables(c.text);
-        if (!sylls) return std::nullopt;
+        if (!sylls) return false;
         std::string seg = input;
         if (c.end > c.start) seg = input.substr(std::min(c.start, input.size()), c.end - c.start);
         std::string s2;
         for (char ch : to_lower(seg)) if (ch >= 'a' && ch <= 'z') s2 += ch;
         seg = replace_all(s2, "v", "u");
-        if (seg.empty()) return std::nullopt;
+        if (seg.empty()) return false;
         const auto & sy = *sylls;
-        auto len_ok = [&](const std::string & opt, size_t len, size_t i) {
-            if (mode == Spell::Loose || len == opt.size() || len == 1) return true;
-            if (mode == Spell::TailPrefix && i + 1 == sy.size()) return true;
-            return len == 2 && opt.size() > 2 && opt[1] == 'h' && (opt[0] == 'z' || opt[0] == 'c' || opt[0] == 's');
-        };
         std::function<bool(size_t, size_t)> m = [&](size_t i, size_t pos) -> bool {
             if (i >= sy.size()) return pos == seg.size();
             for (const auto & opt : sy[i]) {
                 for (size_t len = 1; len <= opt.size(); len++) {
-                    if (pos + len <= seg.size() && seg.compare(pos, len, opt, 0, len) == 0 && len_ok(opt, len, i) &&
-                        m(i + 1, pos + len))
+                    if (pos + len <= seg.size() && seg.compare(pos, len, opt, 0, len) == 0 && m(i + 1, pos + len))
                         return true;
                 }
             }
             return false;
         };
-        return m(0, 0);
-    }
-
-    bool fuzzy_raw(const Cand & c, const std::string & input) {
-        auto r = reading_match(c, input, Spell::Loose);
-        return r && !*r;
+        return !m(0, 0);
     }
 
     // ------------------------------------------------ 杂项
@@ -995,24 +980,14 @@ struct RerankFilter::Impl {
         if ((int)input.size() < cfg.typo_min_chars) return std::nullopt;
         for (char c : input) if (c < 'a' || c > 'z') return std::nullopt;
         if (all[0].start != 0) return std::nullopt;
-        // 纠错的分差只和 Suzu 词典索引切出的精确整句比。索引只认打全的音节和声母，不认 Rime 对最后一个音节的补全
-        // （shiyon 读成“使用”）。首位是这样读出的整段候选时，精确池里没有它，分差比的是“是哟呢”这类凑出来的句子，
-        // 纠错几乎必胜；而用户多半还没打完这个音节。这时不插纠错，交给原排序。
-        // 派生拼写和模糊音（xui→xiu、diang→dian、ci→chi）读出的首位照旧判定：这类输入多是真误触。
-        if (all[0].end == input.size()) {
-            Cand head = all[0];   // 注释后面可能已挂上角标（◇ 等），只取［］里的读音
-            if (auto a = head.comment.find("［"), b = head.comment.find("］");
-                a != std::string::npos && b != std::string::npos && b > a)
-                head.comment = head.comment.substr(a, b + std::string("］").size() - a);
-            auto strict = reading_match(head, input, Spell::Strict);
-            auto tail = strict && !*strict ? reading_match(head, input, Spell::TailPrefix) : std::nullopt;
-            if (tail && *tail) {
-                dbg("typo: skip, head completes the last syllable");
-                return std::nullopt;
-            }
-        }
+        // 纠错要同时胜过精确池首选和用户眼下看到的首位。首位覆盖整段时把它的文字交给后端，后端在纠错的同一上文里
+        // 给它整段打分，返回纠错整句相对它的分差（head_margin）。首位可能来自 Rime 的补全、派生拼写或模糊音
+        // （shiyon→使用、baoci→保持），不在 Suzu 词典索引里，只和精确池比会拿凑出来的句子当对手。
+        // 只和首位比也不行：首位按词频等排上来，模型分常低于精确池首选，打字途中（ruya→儒雅）纠错会频繁顶上来。
+        // 两个分差取小的；只有一个时用它；都没有（精确池为空、首位打不了分）时直接置顶。
+        const std::string head = all[0].end == input.size() ? all[0].text : std::string();
         const std::string context = strip_spaces(f.context_text());
-        const std::string key = context + "\x01" + input;
+        const std::string key = context + "\x01" + input + "\x01" + head;
         TypoOutcome r;
         if (st.typo_val && st.typo_key == key && st.typo_generation == llm->typo_generation()) {
             r = *st.typo_val;
@@ -1020,7 +995,7 @@ struct RerankFilter::Impl {
             int beam = cfg.lattice_beam ? *cfg.lattice_beam : 0;
             if (beam <= 0) beam = 2;   // F3 精确池默认宽度，两端共用同一判定阈值
             r = llm->typo(context, input, beam, cfg.typo_beam_corr, cfg.lattice_homophones, cfg.typo_budget_ms,
-                          cfg.typo_keep);
+                          cfg.typo_keep, head);
             if (r.ok) {   // 超时等失败不缓存，下一次按键再试
                 st.typo_generation = llm->typo_generation();
                 st.typo_key = key;
@@ -1031,23 +1006,27 @@ struct RerankFilter::Impl {
             if (!r.ok) dbg("typo: no result " + r.why);
             return std::nullopt;
         }
-        const double ratio = r.margin ? *r.margin / r.cost : kInf;
-        if (r.margin && ratio < cfg.typo_threshold) return std::nullopt;
+        std::optional<double> margin = r.margin;
+        if (r.head_margin && (!margin || *r.head_margin < *margin)) margin = r.head_margin;
+        const double ratio = margin ? *margin / r.cost : kInf;
+        if (margin && ratio < cfg.typo_threshold) return std::nullopt;
         int found = -1;
         for (size_t i = 0; i < all.size(); i++) {
             if (all[i].text == r.text) { found = static_cast<int>(i); break; }
         }
         if (found == 0) return std::nullopt;
+        std::string note;
+        if (cfg.typo_debug) {   // t 判定用的分差/代价；h、e 分别是相对首位、相对精确池首选的（没有就不写）
+            char b[96];
+            std::snprintf(b, sizeof b, "t%.2f", ratio == kInf ? 999.0 : ratio);
+            note = b;
+            if (r.head_margin) { std::snprintf(b, sizeof b, " h%.2f", *r.head_margin / r.cost); note += b; }
+            if (r.margin) { std::snprintf(b, sizeof b, " e%.2f", *r.margin / r.cost); note += b; }
+        }
         Cand cand;
-        if (found >= 0) {
+        if (found >= 0 && note.empty()) {
             cand = all[found];
-        } else {
-            std::string note;
-            if (cfg.typo_debug) {
-                char b[32];
-                std::snprintf(b, sizeof b, "t%.2f", ratio == kInf ? 999.0 : ratio);
-                note = b;
-            }
+        } else {   // 调试时另建一条带注释的（原候选的注释在出候选时会按来源换回）
             cand = new_cand("sentence", 0, input.size(), r.text, note, std::nullopt);
         }
         std::vector<Cand> out;

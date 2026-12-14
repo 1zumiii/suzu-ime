@@ -60,6 +60,7 @@ struct TypoOutcome {
     std::string text;              // 空 = 没有纠错候选
     double cost = 0;
     std::optional<double> margin;  // 精确词图为空时没有
+    std::optional<double> head_margin;   // 纠错整句减去调用方给的首位（同一上下文、同一口径）；没给首位或首位打不了分时没有
 };
 
 // 下发给核心的配置（原 ai_rerank_processor.apply_config 写的属性）
@@ -112,8 +113,11 @@ public:
                                bool /*async_refresh*/ = false) {
         return {};
     }
-    // ctx, input, beam, beam_corr, max_homophones, budget_ms, keep_typo
-    virtual TypoOutcome typo(const std::string &, const std::string &, int, int, int, double, int) { return {}; }
+    // ctx, input, beam, beam_corr, max_homophones, budget_ms, keep_typo, head（当前首位的文字，可空）
+    virtual TypoOutcome typo(const std::string &, const std::string &, int, int, int, double, int,
+                             const std::string &) {
+        return {};
+    }
     virtual std::optional<int> word_freq(const std::string &) { return std::nullopt; }
 
     virtual bool prepare(const std::string & ctx) = 0;

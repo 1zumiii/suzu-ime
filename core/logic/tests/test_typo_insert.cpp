@@ -31,6 +31,7 @@ Cand word(const std::string & text, size_t end, const std::string & reading) {
 struct Run {
     std::vector<std::string> out;
     int calls = 0;
+    std::string head;   // 最后一次交给后端的首位
     SelectInfo::PostHead post_head = SelectInfo::PostHead::Unchanged;
 };
 
@@ -65,15 +66,18 @@ Run run(const std::string & input, const std::vector<Cand> & native, std::option
         for (auto & c : head) r.out.push_back(c.text);
     }
     r.calls = ai.typo_calls;
+    r.head = ai.typo_head;
     return r;
 }
 
-TypoOutcome corr(const std::string & text, double cost, std::optional<double> margin) {
+TypoOutcome corr(const std::string & text, double cost, std::optional<double> margin,
+                 std::optional<double> head_margin = std::nullopt) {
     TypoOutcome o;
     o.ok = true;
     o.text = text;
     o.cost = cost;
     o.margin = margin;
+    o.head_margin = head_margin;
     return o;
 }
 
@@ -87,11 +91,11 @@ bool has(const std::vector<std::string> & v, const std::string & s) {
 TCASE("typo_insert") {
     // shuirujiu（r 错成 j 之外的情形一律用假后端）：精确首选“水如酒”，纠错“输入法”
     const std::vector<Cand> zh = {sent("水如酒", 9), sent("睡入酒", 9)};
-    auto win = run("shuirujiu", zh, corr("输入法", 2, 6.0));   // 6 / 2 = 3 >= 2.03
+    auto win = run("shuirujiu", zh, corr("输入法", 2, 6.0));   // 6 / 2 = 3 >= 1.85
     CHECK(!win.out.empty() && win.out[0] == "输入法");
     CHECK(win.post_head == SelectInfo::PostHead::Typo);
     CHECK(has(win.out, "水如酒"));
-    auto lose = run("shuirujiu", zh, corr("输入法", 3, 6.0));  // 2 < 2.03
+    auto lose = run("shuirujiu", zh, corr("输入法", 4, 6.0));  // 1.5 < 1.85
     CHECK(!lose.out.empty() && lose.out[0] == "水如酒");
     CHECK(lose.post_head == SelectInfo::PostHead::Unchanged);
     CHECK(!has(lose.out, "输入法"));
@@ -120,41 +124,33 @@ TCASE("typo_insert") {
     CHECK(twice.calls == 1);
 }
 
-TCASE("typo_insert_tail_completion") {
-    // #8 shi yon：Rime 把没打完的末音节 yon 补全成 yong，首位“使用”；Suzu 词典索引不认 yon，精确池只有“是哟呢”之类，
-    // 纠错 yon→yin 的“是因”对它分差很大。首位只靠补全末音节读出时，不插纠错，也不问后端。
-    const std::vector<Cand> shiyon = {word("使用", 6, "shǐ yòng"), word("是用", 6, "shì yòng"), word("试用", 6, "shì yòng")};
-    auto keep = run("shiyon", shiyon, corr("是因", 2, 12.0));
+TCASE("typo_insert_vs_head") {
+    // #8 shi yon：首位“使用”是 Rime 补全末音节读出的，不在 Suzu 词典索引的精确池里。和精确池比，纠错“是因”分差很大；
+    // 和首位比，分差是负的，不该插
+    const std::vector<Cand> shiyon = {word("使用", 6, "shǐ yòng"), word("是用", 6, "shì yòng")};
+    auto keep = run("shiyon", shiyon, corr("是因", 2, 12.0, -3.0));
+    CHECK(keep.head == "使用");
     CHECK(!keep.out.empty() && keep.out[0] == "使用");
     CHECK(!has(keep.out, "是因"));
     CHECK(keep.post_head == SelectInfo::PostHead::Unchanged);
-    CHECK(keep.calls == 0);
-    // 精确词图为空（没有分差）时同样不插
-    auto keep_empty = run("shiyon", shiyon, corr("是因", 2, std::nullopt));
+    // 精确池为空时也按首位分差判定，不再直接置顶
+    auto keep_empty = run("shiyon", shiyon, corr("是因", 2, std::nullopt, -3.0));
     CHECK(!keep_empty.out.empty() && keep_empty.out[0] == "使用");
-
-    // 模糊音、派生拼写读出的首位照旧判定：这类输入多是真误触（xuihua→对话，F3 开发集里占多数）
-    auto fuzzy_head = run("baoci", {word("保持", 5, "bǎo chí")}, corr("保底", 3, 12.0));
-    CHECK(!fuzzy_head.out.empty() && fuzzy_head.out[0] == "保底");
-    auto derived = run("xuihua", {word("绣花", 6, "xiù huā")}, corr("对话", 2, 12.0));
+    // #8 bao ci：模糊音读出的“保持”同理
+    auto fuzzy_head = run("baoci", {word("保持", 5, "bǎo chí")}, corr("保底", 3, 12.0, 1.0));
+    CHECK(!fuzzy_head.out.empty() && fuzzy_head.out[0] == "保持");
+    // 真误触：纠错同时胜过精确池首选和首位才插（xuihua→对话，首位“绣花”是派生拼写读出的）
+    auto derived = run("xuihua", {word("绣花", 6, "xiù huā")}, corr("对话", 2, 8.0, 6.0));
     CHECK(!derived.out.empty() && derived.out[0] == "对话");
-    // 中间音节没打完不算补全（dayint：yin 不是末音节）
-    auto mid = run("dayint", {word("答应他", 6, "dā yìng tā")}, corr("答应", 2, 12.0));
-    CHECK(!mid.out.empty() && mid.out[0] == "答应");
-
-    // 对照：首位按打全的音节读得通（精确池里也有它），照旧按分差判定
-    auto strict = run("baoci", {word("褒词", 5, "bāo cí")}, corr("保底", 3, 12.0));
-    CHECK(!strict.out.empty() && strict.out[0] == "保底");
-    const std::vector<Cand> shiyong = {word("使用", 7, "shǐ yòng"), word("是用", 7, "shì yòng")};
-    auto full = run("shiyong", shiyong, corr("适应", 2, 12.0));
-    CHECK(!full.out.empty() && full.out[0] == "适应");
-    // 简拼（只打声母）是索引认得的写法：照旧判定
-    auto abbrev = run("shiy", {word("使用", 4, "shǐ yòng"), word("是用", 4, "shì yòng")}, corr("是以", 2, 12.0));
-    CHECK(!abbrev.out.empty() && abbrev.out[0] == "是以");
-    auto zh_initial = run("shuzh", {word("书桌", 5, "shū zhuō")}, corr("书柜", 2, 12.0));
-    CHECK(!zh_initial.out.empty() && zh_initial.out[0] == "书柜");
-    // 首位没覆盖整段：不看读音，照旧判定
+    // 只胜过首位不够：打字途中 ruya 的首位“儒雅”模型分低，纠错“如它”对它分差大，对精确池首选分差小，不插
+    auto midword = run("ruya", {word("儒雅", 4, "rú yǎ")}, corr("如它", 2, 1.0, 8.0));
+    CHECK(!midword.out.empty() && midword.out[0] == "儒雅");
+    // 首位没覆盖整段：不传首位，照旧和精确池比
     std::vector<Cand> part = {word("使", 3, "shǐ"), word("是", 3, "shì")};
     auto partial = run("shiyon", part, corr("是因", 2, 12.0));
+    CHECK(partial.head.empty());
     CHECK(!partial.out.empty() && partial.out[0] == "是因");
+    // 后端给不出首位分差（首位含英文等）：退回精确池分差
+    auto fallback = run("shiyon", shiyon, corr("是因", 2, 12.0));
+    CHECK(!fallback.out.empty() && fallback.out[0] == "是因");
 }

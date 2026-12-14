@@ -22,6 +22,9 @@
 //   Y <时限毫秒> <精确池宽> <纠错池宽> <同音词数> <keep> <上文> <输入串>
 //                                         Y <纠错词> <代价> <模型分差或 -> | Y | N <原因>（版本 5）
 //                                         单独的 Y 表示没有纠错词，- 仅用于精确路径为空。旧服务不发 Y。
+//   Y …同上… <首位>                       Y <纠错词> <代价> <模型分差或 -> <相对首位的分差或 -> | Y | N <原因>（版本 6）
+//                                         第 9 段是用户眼下看到的首位，守护进程把它整段打分，第 5 段给纠错词相对它的分差；
+//                                         首位打不了分时第 5 段为 -。客户端只对版本 6 起的守护进程发第 9 段
 //   X <目录名>                            OK | ERR               切换候选生成的词典目录（版本 3 的可选请求）：rime 目录下的子目录名，
 //                                                                只收字母、数字、下划线、连字符，且目录里须有 base.dict.yaml；只重读词典索引，模型不重载。
 //                                                                目录与当前相同时核对词典文件（含旁边 suzu_addons/ 的附加词库）的清单、大小与修改时间，变了才重读。
@@ -35,8 +38,9 @@
 namespace suzu::ipc {
 
 constexpr int kDefaultPort = 17920;
-constexpr const char * kVersion = "5";
+constexpr const char * kVersion = "6";
 constexpr int kTypoVersion = 5;
+constexpr int kTypoHeadVersion = 6;
 
 // 客户端上报的计数，按这个顺序放在 K 帧里
 constexpr const char * kClientCounterNames[] = {

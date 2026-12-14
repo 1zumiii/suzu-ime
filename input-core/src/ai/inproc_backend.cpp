@@ -158,11 +158,11 @@ public:
     }
 
     logic::TypoOutcome typo(const std::string & ctx, const std::string & in, int beam, int beam_corr, int max_h,
-                            double budget, int keep) override {
+                            double budget, int keep, const std::string & head) override {
         TypoOptions opt;
         opt.mode = TypoMode::Cost;
         opt.keep_typo = static_cast<size_t>(keep);
-        TypoResult r = engine().typo_decode(ctx, in, beam, beam_corr, max_h, budget, opt);
+        TypoResult r = engine().typo_decode(ctx, in, beam, beam_corr, max_h, budget, opt, WaitPolicy::Sync, head);
         logic::TypoOutcome o;
         if (r.status != ScoreStatus::Ok) {
             o.why = r.status == ScoreStatus::NotApplicable ? score_reason(r.status) : skip(r.status);
@@ -173,6 +173,7 @@ public:
         o.text = r.corr_text;
         o.cost = r.cost;
         if (r.has_margin) o.margin = r.margin;
+        if (r.has_head_margin) o.head_margin = r.head_margin;
         return o;
     }
 

@@ -87,13 +87,17 @@ struct FakeDaemon {
         }
         if (op == "W") return {"R", "今天", "-1.5", "3", "金天", "-2.5", "9"};
         if (op == "Y") {
-            if (r.size() != 8 || r[1] != "60" || r[2] != "2" || r[3] != "1" || r[4] != "7" ||
-                r[5] != "7" || r[7] != "tisn") return {"ERR", "args"};
+            // 第 9 段（首位）只有版本 6 起认
+            if ((r.size() != 8 && !(r.size() == 9 && version == "6")) || r[1] != "60" || r[2] != "2" ||
+                r[3] != "1" || r[4] != "7" || r[5] != "7" || r[7] != "tisn")
+                return {"ERR", "args"};
             if (r[6] == "empty") return {"Y"};
             if (r[6] == "bad") return {"Y", "天", "2", "nan"};
             if (r[6] == "short") return {"Y", "天", "2"};
             if (r[6] == "timeout" || r[6] == "no_model") return {"N", r[6]};
-            return {"Y", "天", "2", r[6] == "none" ? "-" : "4.059999999"};
+            std::vector<std::string> out = {"Y", "天", "2", r[6] == "none" ? "-" : "4.059999999"};
+            if (r.size() == 9) out.push_back(r[8] == "abc" ? "-" : r[6] == "badhead" ? "x" : "-1.5");
+            return out;
         }
         if (op == "L") return {"R", "今天天气", "-3.25"};
         if (op == "M") return {"R", "-", "hello", "-1"};
@@ -240,7 +244,9 @@ TCASE("daemon_backend") {
     sg = ai.score_gen("上文", cands, "jintian", 10, true);
     CHECK(sg.gen_ok && sg.score.ok);
 
-    auto typo = [&](const char * ctx) { return ai.typo(ctx, "tisn", 2, 1, 7, 60, 7); };
+    auto typo = [&](const char * ctx, const std::string & head = {}) {
+        return ai.typo(ctx, "tisn", 2, 1, 7, 60, 7, head);
+    };
     const int before = d.rpc_count;
     CHECK_EQ(typo("old").why, std::string("unsupported"));
     CHECK_EQ(d.rpc_count.load(), before);
@@ -258,12 +264,25 @@ TCASE("daemon_backend") {
     CHECK_EQ(typo("timeout").why, std::string("timeout"));
     CHECK_EQ(ai.timeouts(), 1LL);
     CHECK(typo("恢复").ok);
+    // 版本 5 的守护进程不认首位：不发第 9 段，也就没有 head_margin
+    auto v5_head = typo("上文", "天天");
+    CHECK(v5_head.ok && !v5_head.head_margin);
     const auto generation = ai.typo_generation();
     CHECK(generation != 0);
     sc::conn().close();
     CHECK_EQ(ai.typo_generation(), 0u);
     t::spit(dir / "llm_token", "replacement\n");
     CHECK(typo("换模型").ok && ai.typo_generation() != generation);
+    // 版本 6：带首位时多一段相对首位的分差；首位打不了分时为 -，损坏的分差整条作废
+    d.version = "6";
+    sc::conn().close();
+    auto vs_head = typo("上文", "天天");
+    CHECK(vs_head.ok && vs_head.head_margin && *vs_head.head_margin == -1.5 && vs_head.margin);
+    auto no_head_score = typo("上文", "abc");
+    CHECK(no_head_score.ok && !no_head_score.head_margin);
+    CHECK(!typo("badhead", "天天").ok);
+    auto without_head = typo("上文");
+    CHECK(without_head.ok && !without_head.head_margin);
     d.version = "4";
     sc::conn().close();
     CHECK_EQ(typo("old").why, std::string("unsupported"));

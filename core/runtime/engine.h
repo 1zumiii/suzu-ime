@@ -99,6 +99,8 @@ struct TypoResult {
     float cost = 0;                         // 它消费的纠错音节边的原始代价
     double margin = 0;                      // 模型分差：纠错候选减精确首选（都去掉先验），两者都有时才有意义
     bool has_margin = false;
+    double head_margin = 0;                 // 纠错候选减调用方给的首位（首位整段按主模型在同一上文下打分）
+    bool has_head_margin = false;
 };
 
 // 第一阶段合并请求：打分与生成一次提交，共用一个时限
@@ -230,9 +232,10 @@ public:
                                  int max_homophones, double budget_ms, int max_abbrev = 0,
                                  WaitPolicy policy = WaitPolicy::Sync);
     // 键盘误触纠错（见 TypoResult）。输入须是小写字母串；没有可用的纠错音节边时返回 NotApplicable
+    // head：用户眼下看到的首位（覆盖整段输入）。给了且能编码时，另算纠错候选相对它的分差 head_margin
     TypoResult typo_decode(const std::string & context, const std::string & input, int beam, int beam_corr,
                            int max_homophones, double budget_ms, const TypoOptions & opt,
-                           WaitPolicy policy = WaitPolicy::Sync);
+                           WaitPolicy policy = WaitPolicy::Sync, const std::string & head = {});
     void release_typo();   // 仅释放独立纠错上下文，下一次纠错按需重建
     // 词的词典权重（词频先验）；词典未就绪或词不在索引里返回 -1。
     int word_weight(const std::string & word) const;

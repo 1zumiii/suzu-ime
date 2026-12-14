@@ -234,7 +234,7 @@ bool generate(const std::string & ctx, const std::string & input, long long k, i
 }
 
 logic::TypoOutcome typo(const std::string & ctx, const std::string & input, int beam, int beam_corr,
-                        int max_h, int budget, int keep) {
+                        int max_h, int budget, int keep, const std::string & head) {
     logic::TypoOutcome out;
     std::vector<std::string> rep;
     budget = std::clamp(budget, 1, 1000);
@@ -242,7 +242,9 @@ logic::TypoOutcome typo(const std::string & ctx, const std::string & input, int 
                                           std::to_string(max_h), std::to_string(keep), ctx, input};
     RpcPeer peer;
     const auto start = ipc::mono_ms();
-    if (!conn().rpc(req, budget + kMarginMs, &rep, &peer, nullptr, ipc::kTypoVersion)) {
+    // 首位作为第 9 段，只发给版本 6 起的守护进程（按这次连上的版本判断）
+    if (!conn().rpc(req, budget + kMarginMs, &rep, &peer, nullptr, ipc::kTypoVersion, head.empty() ? nullptr : &head,
+                    ipc::kTypoHeadVersion)) {
         const int v = conn().peer_version();
         if (v && v < ipc::kTypoVersion) out.why = "unsupported";
         else out.why = peer.sent && ipc::mono_ms() - start >= budget ? "timeout" : "down";
@@ -256,9 +258,10 @@ logic::TypoOutcome typo(const std::string & ctx, const std::string & input, int 
     };
     if (rep.size() == 1 && rep[0] == "Y") {
         out.ok = true;
-    } else if (rep.size() == 4 && rep[0] == "Y" && !rep[1].empty() &&
+    } else if ((rep.size() == 4 || rep.size() == 5) && rep[0] == "Y" && !rep[1].empty() &&
                number(rep[2], out.cost) && out.cost > 0 &&
-               (rep[3] == "-" || number(rep[3], out.margin.emplace()))) {
+               (rep[3] == "-" || number(rep[3], out.margin.emplace())) &&
+               (rep.size() == 4 || rep[4] == "-" || number(rep[4], out.head_margin.emplace()))) {
         out.ok = true;
         out.text = rep[1];
     } else {

@@ -150,7 +150,7 @@ TCASE("android_typo_hot_reload") {
         RuntimeOverrides::notify_changed();
         const auto & cfg = filter.config();
         CHECK(cfg.typo == on && cfg.typo_keep == 7 && cfg.typo_beam_corr == 1);
-        CHECK_NEAR(cfg.typo_threshold, 2.03, 1e-9);
+        CHECK_NEAR(cfg.typo_threshold, 1.85, 1e-9);
         CHECK_NEAR(cfg.uni.fp, 3.0, 1e-9);
     }
 }

@@ -315,6 +315,7 @@ struct Engine::ScoreJob {
     bool is_typo = false;
     std::shared_ptr<const TypoLattice> typo_lat;
     int beam_corr = 1;
+    TokenSeq typo_head;   // 调用方给的首位（编码后）；空 = 不算 head_margin
     TypoResult typo_out;
 };
 
@@ -2330,7 +2331,8 @@ bool Engine::ensure_typo_model() {
 }
 
 TypoResult Engine::typo_decode(const std::string & context, const std::string & input, int beam, int beam_corr,
-                               int max_homophones, double budget_ms, const TypoOptions & opt, WaitPolicy policy) {
+                               int max_homophones, double budget_ms, const TypoOptions & opt, WaitPolicy policy,
+                               const std::string & head) {
     sync_wait_lexicon();
     budget_ms = effective_budget(budget_ms);
     const Clock::time_point t0 = Clock::now();
@@ -2387,6 +2389,13 @@ TypoResult Engine::typo_decode(const std::string & context, const std::string & 
     job->lex_key = lex->cache_key();
     job->typo_lat = std::move(tl);
     job->vocab = vocab;
+    if (!head.empty()) {
+        // 只收模型词表里的字：英文、数字、符号或词表外字的首位不比，调用方退回精确池分差
+        TokenSeq h = vocab->encode(head);
+        bool good = !h.empty() && h.size() <= 32;
+        for (Token t : h) if (t <= kBosToken || vocab->is_unknown(t)) good = false;
+        if (good) job->typo_head = std::move(h);
+    }
     {
         std::lock_guard<std::mutex> lk(mu_);
         if (state_ != EngineState::Ready || vocab_ != vocab || lexicon_ != lex) return finish(ScoreStatus::Loading);
@@ -2617,6 +2626,14 @@ void Engine::run_typo(const std::shared_ptr<ScoreJob> & job) {
                     if (!pools[0][N].empty()) {
                         out.margin = (fin[0].score - fin[0].pri) - (pools[0][N][0].score - pools[0][N][0].pri);
                         out.has_margin = true;
+                    }
+                    // 真实首位：整段当一个词，按主模型、零编辑池同一前缀与缓存打分（逐字条件概率之和，与路径分同一口径）
+                    if (!job->typo_head.empty()) {
+                        std::vector<Req> hr{{make_prefix(job->ctx), {job->typo_head}, {}}};
+                        if (score_reqs(*model_, lattice_word_cache_, hr) && hr[0].sc.size() == 1) {
+                            out.head_margin = (fin[0].score - fin[0].pri) - hr[0].sc[0];
+                            out.has_head_margin = true;
+                        }
                     }
                 }
             }

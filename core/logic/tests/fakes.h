@@ -121,9 +121,12 @@ struct FakeBackend : AiBackend {
     std::optional<MixedOutcome> mix;                                       // 有值时提供 mixed
     std::optional<TypoOutcome> typo_r;                                     // 有值时提供 typo
     int typo_calls = 0;
+    std::string typo_head;                                                 // 最近一次 typo 收到的首位
     bool has_typo() const override { return typo_r.has_value(); }
-    TypoOutcome typo(const std::string &, const std::string &, int, int, int, double, int) override {
+    TypoOutcome typo(const std::string &, const std::string &, int, int, int, double, int,
+                     const std::string & head) override {
         typo_calls++;
+        typo_head = head;
         return typo_r ? *typo_r : TypoOutcome{};
     }
     std::vector<std::string> prepared;

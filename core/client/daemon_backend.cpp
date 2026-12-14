@@ -127,9 +127,9 @@ public:
     }
 
     TypoOutcome typo(const std::string & ctx, const std::string & in, int beam, int beam_corr, int max_h,
-                     double budget, int keep) override {
+                     double budget, int keep, const std::string & head) override {
         typo_used_ = true;
-        auto out = cc::typo(ctx, in, beam, beam_corr, max_h, (int)budget, keep);
+        auto out = cc::typo(ctx, in, beam, beam_corr, max_h, (int)budget, keep, head);
         if (!out.ok) skip(out.why);
         return out;
     }

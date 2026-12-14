@@ -144,7 +144,8 @@ bool Connection::connect_locked(long long deadline) {
 }
 
 bool Connection::rpc(const std::vector<std::string> & req, int timeout_ms, std::vector<std::string> * rep,
-                     RpcPeer * peer, const uint32_t * required_generation, int min_version) {
+                     RpcPeer * peer, const uint32_t * required_generation, int min_version,
+                     const std::string * extra, int extra_version) {
     std::lock_guard<std::mutex> lk(mu_);
     const long long deadline = ipc::mono_ms() + timeout_ms;   // 连接、认证、重发配置、请求本身，一共不超过 timeout_ms
     for (int attempt = 0; attempt < 2; attempt++) {
@@ -155,7 +156,13 @@ bool Connection::rpc(const std::vector<std::string> & req, int timeout_ms, std::
         long long t0 = ipc::mono_ms();
         int left = (int)(deadline - t0);
         if (left <= 0) return false;   // 连接已建好，留给下一次请求用
-        if (ipc::send_frame(fd_, req, left)) {
+        std::vector<std::string> with_extra;
+        const bool append = extra && peer_version_ >= extra_version;
+        if (append) {
+            with_extra = req;
+            with_extra.push_back(*extra);
+        }
+        if (ipc::send_frame(fd_, append ? with_extra : req, left)) {
             if (peer) peer->sent = true;
             if (ipc::recv_frame(fd_, *rep, left, left)) return true;
         }

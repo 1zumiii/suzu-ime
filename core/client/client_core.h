@@ -51,9 +51,9 @@ bool score(const std::string & ctx, const std::vector<std::string> & cands, int 
 bool generate(const std::string & ctx, const std::string & input, long long k, int budget, std::string * why,
               std::vector<std::string> * words, std::vector<double> * scores, std::vector<int> * ranks);
 
-// 单处邻键纠错（Y，版本 5 起）
+// 单处邻键纠错（Y，版本 5 起；带首位的第 9 段版本 6 起）
 logic::TypoOutcome typo(const std::string & ctx, const std::string & input, int beam, int beam_corr,
-                        int max_h, int budget, int keep);
+                        int max_h, int budget, int keep, const std::string & head = {});
 void release_typo();
 
 // 词图神经束搜索（L）。max_abbrev 大于 0 时才随请求发送
