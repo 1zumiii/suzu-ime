@@ -20,6 +20,7 @@ SOURCES=(
   macos/SuzuSettings/Sources/Bridge/SettingsBridge.swift
   macos/SuzuSettings/Sources/Settings/SettingsStore.swift
   macos/SuzuSettings/Sources/Settings/SettingsRootView.swift
+  macos/SuzuSettings/Sources/Settings/ReleaseNotes.swift
   macos/SuzuSettings/Sources/Settings/Components.swift
   macos/SuzuSettings/Sources/Settings/AppearanceView.swift
   macos/SuzuSettings/Sources/Settings/ParametersView.swift

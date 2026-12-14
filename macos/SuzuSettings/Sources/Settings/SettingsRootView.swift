@@ -154,6 +154,16 @@ struct SettingsRootView: View {
                 }
             }
             .background(NoInitialFocus(trigger: section))
+            // 引导用了根视图的 sheet，更新弹窗挂在详情栏上，两个互不覆盖
+            .sheet(isPresented: $store.showUpdateSheet) {
+                if case .available(let release) = store.updatePhase {
+                    UpdateSheet(store: store, release: release)
+                } else if case .downloading(let release, _, _) = store.updatePhase {
+                    UpdateSheet(store: store, release: release)
+                } else if case .readyToInstall(let release, _) = store.updatePhase {
+                    UpdateSheet(store: store, release: release)
+                }
+            }
         }
         .frame(minWidth: 720, minHeight: 520)
         .onAppear {
@@ -163,6 +173,11 @@ struct SettingsRootView: View {
             dicts.checkPackUpdate(quiet: true)
             guard !didCheckGuide else { return }
             didCheckGuide = true
+            if CommandLine.arguments.contains("--preview-update") {
+                selection = .status
+                store.showUpdatePreview()
+                return
+            }
             // 安装包在没能自动添加输入法时用 --setup 打开设置，这时引导一定要出现。
             let fullGuide = !didDismissSetupGuide || CommandLine.arguments.contains("--setup")
             // 联合推理上线后，新老用户都看一次推理模式这一步；看过留下标记，之后的版本不再弹出

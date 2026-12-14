@@ -37,6 +37,11 @@ final class SettingsStore: ObservableObject {
 
     @Published var updateState: UpdateState
     @Published var updatePhase: UpdatePhase = .idle
+    /// 更新弹窗：手动检查发现新版时自动弹出，自动检查只在“状态与诊断”页提示
+    @Published var showUpdateSheet = false
+    /// 预览数据（--preview-update）：不写更新状态，不下载
+    @Published var updatePreviewNote: String?
+    private(set) var isUpdatePreview = false
 
     @Published var inspection: SquirrelInspection
     @Published var migrationOptions = SquirrelMigrationOptions()
@@ -393,6 +398,7 @@ final class SettingsStore: ObservableObject {
     func reloadUpdateState() {
         let loaded = UpdateState.load(from: userDataDir)
         updateState = loaded
+        if isUpdatePreview { return }
         if case .downloading = updatePhase { return }
         if case .readyToInstall = updatePhase { return }
         if case .checking = updatePhase { return }
@@ -429,6 +435,7 @@ final class SettingsStore: ObservableObject {
 
                 if let latest, latest.version > current {
                     self.updatePhase = .available(latest)
+                    self.showUpdateSheet = true
                 } else {
                     self.updatePhase = .upToDate
                 }
@@ -442,6 +449,10 @@ final class SettingsStore: ObservableObject {
     }
 
     func downloadAndInstallUpdate(_ release: GitHubReleaseInfo) {
+        if isUpdatePreview {
+            updatePreviewNote = String(localized: "这是预览数据，不会下载或安装。")
+            return
+        }
         updateTask?.cancel()
         updatePhase = .downloading(release: release, received: 0, total: release.assetSize)
         updateTask = Task { [weak self] in
@@ -466,6 +477,14 @@ final class SettingsStore: ObservableObject {
         }
     }
 
+    /// 用内置的发布说明展示更新弹窗，供查看界面；不改更新状态文件
+    func showUpdatePreview() {
+        isUpdatePreview = true
+        updatePreviewNote = nil
+        updatePhase = .available(ReleaseNotes.previewRelease())
+        showUpdateSheet = true
+    }
+
     func cancelUpdateDownload() {
         updateTask?.cancel()
         updateTask = nil
@@ -477,6 +496,12 @@ final class SettingsStore: ObservableObject {
     }
 
     func skipAvailableUpdate(_ release: GitHubReleaseInfo) {
+        if isUpdatePreview {
+            isUpdatePreview = false
+            updatePreviewNote = nil
+            updatePhase = .idle
+            return
+        }
         updateState.skippedVersion = release.version.description
         updateState.save(to: userDataDir)
         updatePhase = .idle

@@ -62,6 +62,7 @@ func runSelfCheck(dirPath: String) -> Int32 {
         try MainActor.assumeIsolated {
             try checkInputFeatures(in: dirURL)
             try checkFuzzyPenaltySync(in: dirURL)
+            try checkReleaseNotes(in: dirURL)
             try checkSettingsMenu()
             try checkPleromaChoices(in: dirURL)
             try checkDictStore(in: dirURL)
@@ -169,6 +170,79 @@ private func checkInputFeatures(in parent: URL) throws {
     store.setBool(ai, true)
     guard store.featureErrorText != nil, store.value(for: ai) == .bool(false),
           notifications.count == 8 else { throw failure }
+}
+
+/// 更新说明：解析 v1.7.0 原文的各类块，应用内截掉“下载”一节；预览数据不下载、不写更新状态
+@MainActor
+private func checkReleaseNotes(in parent: URL) throws {
+    func fail(_ step: String) -> NSError {
+        NSError(domain: "SuzuSettings", code: 1, userInfo: [NSLocalizedDescriptionKey: "更新说明解析异常：\(step)"])
+    }
+    let full = ReleaseNotes.parse(ReleaseNotes.sample)
+    let trimmed = ReleaseNotes.parse(ReleaseNotes.trimmedForApp(ReleaseNotes.sample))
+    let headings = trimmed.compactMap { if case .heading(2, let t) = $0 { return t } else { return nil } }
+    guard headings == ["新增", "改进与性能", "修复"] else { throw fail("标题 \(headings)") }
+    let lists = trimmed.compactMap { if case .list(false, let items) = $0 { return items } else { return nil } }
+    guard lists.map(\.count) == [6, 4, 4], lists[0][0].hasPrefix("**AI 键盘误触纠错**") else { throw fail("列表 \(lists.map(\.count))") }
+    guard trimmed.contains(where: { if case .quote(let inner) = $0 { return inner.count == 2 } else { return false } }) else {
+        throw fail("引用")
+    }
+    guard !trimmed.contains(where: { if case .table = $0 { return true } else { return false } }),
+          !trimmed.contains(.rule), trimmed.last.map({ if case .quote = $0 { return true } else { return false } }) == true else {
+        throw fail("应用内未截掉下载一节")
+    }
+    guard let table = full.first(where: { if case .table = $0 { return true } else { return false } }),
+          case .table(let header, let rows) = table, header == ["平台", "版本", "安装包"], rows.count == 3,
+          rows.allSatisfy({ $0.count == 3 }), full.contains(.rule) else { throw fail("表格") }
+    let link = ReleaseNotes.inline("请参阅 [README](https://github.com/1zumiii/suzu-ime) 与 ![图](https://example.com/a.png)")
+    guard link.runs.contains(where: { $0.link?.absoluteString == "https://github.com/1zumiii/suzu-ime" }),
+          !link.runs.contains(where: { $0.link?.host == "example.com" }),
+          String(link.characters).hasSuffix("与 图") else { throw fail("行内链接与图片") }
+    let ordered = ReleaseNotes.parse("1. 甲\n2. 乙\n\n```\nx = 1\n```")
+    guard ordered == [.list(ordered: true, items: ["甲", "乙"]), .code("x = 1")] else { throw fail("有序列表与代码块") }
+
+    let dir = parent.appendingPathComponent("update-preview-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = SettingsStore(userDataDir: dir, rimeDir: dir.appendingPathComponent("Rime")) { _ in }
+    store.showUpdatePreview()
+    guard store.showUpdateSheet, case .available(let rel) = store.updatePhase, rel.version > AppUpdater.currentVersion else {
+        throw fail("预览弹窗")
+    }
+    store.downloadAndInstallUpdate(rel)
+    guard store.updatePreviewNote != nil, case .available = store.updatePhase,
+          !FileManager.default.fileExists(atPath: dir.appendingPathComponent(UpdateState.fileName).path) else {
+        throw fail("预览不应下载或写状态")
+    }
+}
+
+/// 把更新弹窗的内容离屏画成图片，供开发时核对排版（--render-update-preview <png>）
+@MainActor
+func renderUpdatePreview(to path: String) -> Int32 {
+    _ = NSApplication.shared
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("suzu-update-render-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = SettingsStore(userDataDir: dir, rimeDir: dir.appendingPathComponent("Rime")) { _ in }
+    store.showUpdatePreview()
+    guard case .available(let rel) = store.updatePhase else { return 1 }
+    let sheet = UpdateSheet(store: store, release: rel)
+    let page = VStack(spacing: 0) {
+        sheet.header
+        Divider()
+        // 文件名以 -full.png 结尾时不截掉“下载”一节，用来核对表格
+        (path.hasSuffix("-full.png") ? ReleaseNotesView(blocks: ReleaseNotes.parse(rel.notes)) : ReleaseNotesView(markdown: rel.notes))
+            .padding(.horizontal, 24).padding(.vertical, 16)
+        Divider()
+        sheet.footer
+    }
+    .frame(width: 620)
+    .background(Color(nsColor: .windowBackgroundColor))
+    let renderer = ImageRenderer(content: page)
+    renderer.scale = 2
+    guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+          let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return 1 }
+    do { try png.write(to: URL(fileURLWithPath: path)) } catch { return 1 }
+    return 0
 }
 
 /// 模糊音候选扣分（#8）：切换增强只改预设值 3↔2，页面同步实际值和已保存基线，保留未保存的编辑，重开读回。

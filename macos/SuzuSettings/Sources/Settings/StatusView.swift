@@ -183,41 +183,18 @@ private struct UpdateSection: View {
                 .foregroundStyle(.secondary)
 
         case .available(let release):
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("发现新版本 v\(release.version.description)")
-                        .font(.callout.weight(.semibold))
-                    if release.assetSize > 0 {
-                        Text(Self.byteFormatter.string(fromByteCount: release.assetSize))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                }
-                if !release.notes.isEmpty {
-                    ScrollView {
-                        Text(release.notes)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .textSelection(.enabled)
-                    }
-                    .frame(maxHeight: 110)
-                    .padding(8)
-                    .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
-                }
-                HStack(spacing: 8) {
-                    Button("下载并安装") { store.downloadAndInstallUpdate(release) }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                    Button("打开发布页") { NSWorkspace.shared.open(release.htmlURL) }
-                        .controlSize(.small)
-                    Spacer()
-                    Button("跳过此版本") { store.skipAvailableUpdate(release) }
-                        .buttonStyle(.borderless)
+            HStack(spacing: 8) {
+                Text("发现新版本 v\(release.version.description)")
+                    .font(.callout.weight(.semibold))
+                if release.assetSize > 0 {
+                    Text(Self.byteFormatter.string(fromByteCount: release.assetSize))
+                        .font(.caption)
                         .foregroundStyle(.secondary)
-                        .controlSize(.small)
                 }
+                Spacer()
+                Button("查看更新") { store.showUpdateSheet = true }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
             }
             .padding(.vertical, 2)
 

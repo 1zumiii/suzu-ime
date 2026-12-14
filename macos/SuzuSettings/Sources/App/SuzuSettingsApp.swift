@@ -93,6 +93,10 @@ struct SuzuSettingsMain {
            idx + 1 < CommandLine.arguments.count {
             exit(runSelfCheck(dirPath: CommandLine.arguments[idx + 1]))
         }
+        if let idx = CommandLine.arguments.firstIndex(of: "--render-update-preview"),
+           idx + 1 < CommandLine.arguments.count {
+            exit(renderUpdatePreview(to: CommandLine.arguments[idx + 1]))
+        }
 
         let app = NSApplication.shared
         let delegate = SettingsAppDelegate()
