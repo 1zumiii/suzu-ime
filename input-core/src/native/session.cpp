@@ -654,7 +654,9 @@ struct NativeSession::Impl {
             list.clear();
             exhausted = true;
         }
-        if (!list.empty() && list[0].menu_index != 0) sync_rime_highlight();
+        // 重建后 Suzu 高亮第一项；Rime 的高亮可能不在那里（例如部分选词后退格，Rime 重开前一段并恢复到原先选的词），
+        // 一律同步过去，否则预编辑按 Rime 的高亮拼出来，与候选框和空格上屏的词对不上
+        if (!list.empty()) sync_rime_highlight();
     }
 
     // 工具送来的按键（Lua 的 engine:process_key）：走完整条按键流程
