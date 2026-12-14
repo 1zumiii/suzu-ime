@@ -331,7 +331,7 @@
     <string name="suzu_features">AI &amp; Typing Aids</string>
     <string name="suzu_fuzzy">Fuzzy pinyin</string>
     <string name="suzu_fuzzy_ai">AI fuzzy pinyin</string>
-    <string name="suzu_fuzzy_ai_summary">Ranks fuzzy pinyin candidates higher. May change the first suggestion for correct pinyin.</string>
+    <string name="suzu_fuzzy_ai_summary">Turning it on changes the default penalty from 3 to 2, and turning it off changes 2 back to 3. Other penalties set in Ranking parameters stay unchanged.</string>
     <string name="suzu_fuzzy_pending">Saved. Waiting to redeploy…</string>
     <string name="suzu_fuzzy_deploying">Redeploying…</string>
     <string name="suzu_fuzzy_retry">Redeployment failed. Tap to retry.</string>
@@ -351,6 +351,8 @@
     <string name="suzu_cat_candidates">Candidate display</string>
     <string name="suzu_rank_emoji_defer">Emoji position</string>
     <string name="suzu_rank_emoji_defer_summary">Show emoji after this many text candidates. Set to 0 to leave the order unchanged.</string>
+    <string name="suzu_rank_fuzzy_penalty">Fuzzy pinyin penalty</string>
+    <string name="suzu_rank_fuzzy_penalty_summary">Default 3. Lower values rank fuzzy pinyin candidates higher. Set to 0 to turn off the penalty and keep fuzzy matching.</string>
     <string name="suzu_module_status">Feature status</string>
     <string name="suzu_pin_word">Pin to top</string>
     <string name="suzu_unpin_word">Unpin</string>

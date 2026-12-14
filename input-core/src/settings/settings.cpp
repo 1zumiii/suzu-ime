@@ -20,8 +20,6 @@ namespace suzu::input::settings {
 
 namespace {
 
-const char * const kSchema = "rime_ice";
-const char * const kSettingsFile = "suzu_settings.yaml";
 const char * const kHook = "__patch: suzu_settings:/patch?";
 
 enum class Type { Bool, Int, Float, Key };
@@ -384,9 +382,10 @@ std::optional<SettingVal> check_value(const Field & f, const json::Value & v, st
 
 struct Dir {
     fs::path root;
-    fs::path custom() const { return root / (std::string(kSchema) + ".custom.yaml"); }
-    fs::path settings() const { return root / kSettingsFile; }
-    fs::path built() const { return root / "build" / (std::string(kSchema) + ".schema.yaml"); }
+    const Profile & p;
+    fs::path custom() const { return root / (std::string(p.schema) + ".custom.yaml"); }
+    fs::path settings() const { return root / p.file; }
+    fs::path built() const { return root / "build" / (std::string(p.schema) + ".schema.yaml"); }
 };
 
 bool hook_present(const std::string & text) {
@@ -401,6 +400,7 @@ std::string legacy_created_file() { return std::string("# 由 Suzu 设置页创�
 
 // 去掉旧版接入行。返回 true 表示改了文件，需要重新部署
 bool drop_legacy_hook(const Dir & d) {
+    if (!d.p.legacy_hook) return false;
     std::string text;
     if (!read_file(d.custom(), &text) || !hook_present(text)) return false;
     std::error_code ec;
@@ -456,8 +456,8 @@ std::map<std::string, SettingVal> read_effective(const Dir & d) {
 }
 
 bool write_overrides(const Dir & d, const std::map<std::string, SettingVal> & values) {
-    std::string text = std::string("# 由 Suzu 设置页生成，请在设置页里修改。由 ") + kSchema +
-                       ".schema.yaml 的 __patch 在 " + kSchema + ".custom 之后引用，优先于其中的同名设置。\npatch:\n";
+    std::string text = std::string("# 由 Suzu 设置页生成，请在设置页里修改。由 ") + d.p.schema +
+                       ".schema.yaml 的 __patch 在 " + d.p.schema + ".custom 之后引用，优先于其中的同名设置。\npatch:\n";
     for (const Field & f : kFields) {
         auto it = values.find(f.path);
         if (it != values.end()) text += std::string("  \"") + yaml_path(f) + "\": " + fmt_yaml(f, it->second) + "\n";
@@ -491,6 +491,9 @@ std::mutex & write_mutex() {
 
 }  // namespace
 
+const Profile kDesktop{"rime_ice", "suzu_settings.yaml", true};
+const Profile kAndroid{"suzu", "suzu_rank.yaml", false};
+
 std::string describe_json() {
     std::string o = "[";
     bool first = true;
@@ -509,8 +512,8 @@ std::string describe_json() {
     return o;
 }
 
-bool read_bool(const std::string & user_data_dir, const char * path, bool def) {
-    Dir d{upath(user_data_dir)};
+bool read_bool(const std::string & user_data_dir, const char * path, bool def, const Profile & p) {
+    Dir d{upath(user_data_dir), p};
     std::error_code ec;
     if (user_data_dir.empty() || !fs::is_directory(d.root, ec)) return def;
     const Field * f = find_field(path);
@@ -524,8 +527,8 @@ bool read_bool(const std::string & user_data_dir, const char * path, bool def) {
     return !v.is_str && v.num != 0;
 }
 
-SuzuStatus read_json(const std::string & user_data_dir, std::string * out_json) {
-    Dir d{upath(user_data_dir)};
+SuzuStatus read_json(const std::string & user_data_dir, std::string * out_json, const Profile & p) {
+    Dir d{upath(user_data_dir), p};
     std::error_code ec;
     if (!fs::is_directory(d.root, ec)) return SUZU_E_NOT_FOUND;
     auto over = read_overrides(d);
@@ -545,9 +548,10 @@ SuzuStatus read_json(const std::string & user_data_dir, std::string * out_json) 
     return SUZU_OK;
 }
 
-SuzuStatus write_json(const std::string & user_data_dir, const std::string & changes_json, std::string * out_errors) {
+SuzuStatus write_json(const std::string & user_data_dir, const std::string & changes_json, std::string * out_errors,
+                      const Profile & p) {
     out_errors->clear();
-    Dir d{upath(user_data_dir)};
+    Dir d{upath(user_data_dir), p};
     std::error_code ec;
     if (!fs::is_directory(d.root, ec)) return SUZU_E_NOT_FOUND;
 
@@ -600,7 +604,7 @@ SuzuStatus write_json(const std::string & user_data_dir, const std::string & cha
             if (cur == (on ? 3 : 2)) clean[kFuzzyPenalty] = SettingVal::from_num(on ? 2 : 3);
         }
     } else if (clean.count(kFuzzyPenalty) && !values.count(kFuzzySwitch))
-        values[kFuzzySwitch] = SettingVal::from_num(read_bool(user_data_dir, kFuzzySwitch, false));
+        values[kFuzzySwitch] = SettingVal::from_num(read_bool(user_data_dir, kFuzzySwitch, false, p));
     for (auto & kv : clean) {
         values[kv.first] = kv.second;
     }
@@ -611,7 +615,7 @@ SuzuStatus write_json(const std::string & user_data_dir, const std::string & cha
 
 bool migrate(const std::string & user_data_dir) {
     std::lock_guard<std::mutex> lk(write_mutex());
-    return drop_legacy_hook(Dir{upath(user_data_dir)});
+    return drop_legacy_hook(Dir{upath(user_data_dir), kDesktop});
 }
 
 }  // namespace suzu::input::settings

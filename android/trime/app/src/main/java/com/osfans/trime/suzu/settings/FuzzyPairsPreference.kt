@@ -38,7 +38,7 @@ internal class FuzzyPairsPreference(context: Context) : Preference(context) {
             box.isChecked = RankSettings.value(field, values) == 1.0
             box.setOnClickListener {
                 val change = field to if (box.isChecked) 1.0 else 0.0
-                runCatching { RankSettings.saveFuzzy(mapOf(change)) }
+                runCatching { RankSettings.save(mapOf(change)) }
                     .onSuccess { if (it) SettingsDeploy.fuzzy.request() }
                     .onFailure {
                         box.isChecked = !box.isChecked

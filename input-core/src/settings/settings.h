@@ -16,13 +16,25 @@
 
 namespace suzu::input::settings {
 
+// 覆盖值文件与方案。字段表、校验和模糊音联动规则各端共用，只有文件位置不同。
+struct Profile {
+    const char * schema;   // 生效值取自 build/<schema>.schema.yaml
+    const char * file;     // 覆盖值文件，由方案的 __patch 链引用
+    bool legacy_hook;      // 是否清理 <schema>.custom.yaml 里旧版的嵌套接入行（只有桌面端有过）
+};
+// Windows、macOS：rime_ice 方案，suzu_settings.yaml
+extern const Profile kDesktop;
+// Android：suzu 方案，suzu_rank.yaml（gen_assets.py 接在方案 __patch 链末尾），由 JNI 调用
+extern const Profile kAndroid;
+
 std::string describe_json();
-SuzuStatus read_json(const std::string & user_data_dir, std::string * out_json);
+SuzuStatus read_json(const std::string & user_data_dir, std::string * out_json, const Profile & p = kDesktop);
 // 核心内部读单个开关：覆盖值、编译产物、字段默认值依次取。目录不可用时返回 def
-bool read_bool(const std::string & user_data_dir, const char * path, bool def);
+bool read_bool(const std::string & user_data_dir, const char * path, bool def, const Profile & p = kDesktop);
 // changes_json：{"路径": 值}，值为 null 表示删除这一项覆盖（回到默认）。未出现的路径保持原样。
 // 校验失败返回 SUZU_E_VALIDATION，*out_errors 为 {"路径": "原因"}，此时不写任何文件
-SuzuStatus write_json(const std::string & user_data_dir, const std::string & changes_json, std::string * out_errors);
+SuzuStatus write_json(const std::string & user_data_dir, const std::string & changes_json, std::string * out_errors,
+                      const Profile & p = kDesktop);
 // 删掉旧版接入行（见文件头）。返回 true 表示改了 rime_ice.custom.yaml，需要完整部署一次
 bool migrate(const std::string & user_data_dir);
 

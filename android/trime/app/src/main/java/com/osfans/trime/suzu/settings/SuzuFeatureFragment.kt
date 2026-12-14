@@ -89,14 +89,15 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
                     addPreference(latticeAsyncSwitch)
                 }
                 addCategory(getString(R.string.suzu_fuzzy)) {
-                    val field = RankSettings.Field.FuzzyPenalty
-                    // 需要 AI 重排在工作；勾选了音对时切换开关会改拼写规则，要重新部署
+                    val field = RankSettings.Field.FuzzySwitch
+                    // 需要 AI 重排在工作；勾选了音对时切换开关会改拼写规则，要重新部署。
+                    // 预设扣分 3↔2 的联动由核心处理，自定扣分不受影响
                     fuzzySwitch = SwitchPreferenceCompat(ctx).apply {
                         isPersistent = false
                         isIconSpaceReserved = false
                         setTitle(R.string.suzu_fuzzy_ai)
                         setOnPreferenceChangeListener { _, on ->
-                            saveFuzzy(mapOf(field to if (on == true) 2.0 else 3.0))
+                            saveFuzzy(mapOf(field to if (on == true) 1.0 else 0.0))
                         }
                     }
                     addPreference(fuzzySwitch)
@@ -196,7 +197,7 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
             }
         if (::fuzzySwitch.isInitialized) {
             fuzzySwitch.isEnabled = working
-            fuzzySwitch.isChecked = working && RankSettings.value(RankSettings.Field.FuzzyPenalty, RankSettings.load()) == 2.0
+            fuzzySwitch.isChecked = working && RankSettings.isOn(RankSettings.Field.FuzzySwitch, RankSettings.load())
             fuzzySwitch.summary = getString(if (working) R.string.suzu_fuzzy_ai_summary else R.string.suzu_needs_ai_rerank)
         }
         if (::ambiguousSwitch.isInitialized) {
@@ -230,14 +231,14 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
     }
 
     private fun saveFuzzy(changes: Map<RankSettings.Field, Double>): Boolean =
-        runCatching { RankSettings.saveFuzzy(changes) }
+        runCatching { RankSettings.save(changes) }
             .onSuccess { if (it) SettingsDeploy.fuzzy.request() }
             .onFailure { requireContext().toast(getString(R.string.suzu_save_failed, it.message)) }.isSuccess
+            .also { refresh() }
 
     private fun setRankBool(field: RankSettings.Field, on: Boolean) {
         val app = requireContext().applicationContext
-        val next = RankSettings.load().toMutableMap().apply { put(field, if (on) 1.0 else 0.0) }
-        runCatching { RankSettings.save(next) }
+        runCatching { RankSettings.save(mapOf(field to if (on) 1.0 else 0.0)) }
             .onFailure { app.toast(app.getString(R.string.suzu_save_failed, it.message)) }
         refresh()
     }

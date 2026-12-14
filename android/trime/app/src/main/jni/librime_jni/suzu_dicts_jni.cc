@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// 用户导入词库（ime-151）与组合推理设置：安卓接三端共用的核心 input-core/src/dicts、input-core/src/settings/pleroma。
+// 用户导入词库（ime-151）、组合推理与排序设置：安卓接三端共用的核心 input-core/src/dicts、input-core/src/settings。
 // 这里只做 jstring 与 UTF-8 std::string 的转换，然后调核心，原样返回结果，不保存状态。
 // 转换走 UTF-16（GetStringChars/NewString），不用 modified UTF-8：后者处理不了扩展 B 区等四字节字符。
 
@@ -16,9 +16,11 @@
 #include "dicts/deploy.h"
 #include "dicts/user_dicts.h"
 #include "settings/pleroma.h"
+#include "settings/settings.h"
 
 namespace dicts = suzu::input::dicts;
 namespace pleroma = suzu::input::pleroma;
+namespace settings = suzu::input::settings;
 
 namespace {
 
@@ -213,4 +215,26 @@ PLEROMA_JNI(jboolean, references)(JNIEnv* env, jclass, jstring user, jstring pat
   } catch (...) {
     return true;
   }
+}
+
+// ------------------------------------------------------------------ 排序与输入设置：字段表、校验和模糊音联动规则与桌面端共用核心，
+// 只是覆盖值写 suzu_rank.yaml、生效值取 build/suzu.schema.yaml（settings::kAndroid）
+#define SETTINGS_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_com_osfans_trime_suzu_settings_SettingsCore_##name
+
+SETTINGS_JNI(jobjectArray, nativeDescribe)(JNIEnv* env, jclass) {
+  return guarded(env, [&](std::string* out) {
+    *out = settings::describe_json();
+    return SUZU_OK;
+  });
+}
+
+SETTINGS_JNI(jobjectArray, nativeRead)(JNIEnv* env, jclass, jstring user) {
+  return guarded(env, [&](std::string* out) { return settings::read_json(utf8(env, user), out, settings::kAndroid); });
+}
+
+// 校验失败时第 1 项是 {"键": "原因"}
+SETTINGS_JNI(jobjectArray, nativeWrite)(JNIEnv* env, jclass, jstring user, jstring changes) {
+  return guarded(env, [&](std::string* out) {
+    return settings::write_json(utf8(env, user), utf8(env, changes), out, settings::kAndroid);
+  });
 }

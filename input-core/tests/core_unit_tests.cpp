@@ -670,6 +670,56 @@ void test_fuzzy_settings() {
     CHECK(slurp(file).find("speller/algebra/+") == std::string::npos);
 }
 
+// Android 用同一套字段与模糊音规则，只是覆盖值写 suzu_rank.yaml、生效值取 build/suzu.schema.yaml（#8）
+void test_android_settings_profile() {
+    g_case = "android_settings";
+    auto dir = fresh_dir(g_case);
+    const auto& p = settings::kAndroid;
+    const auto file = dir / "suzu_rank.yaml";
+    auto read = [&] {
+        std::string j;
+        CHECK_EQ(settings::read_json(dir.u8string(), &j, p), SUZU_OK);
+        return j;
+    };
+    auto write = [&](const std::string & changes) {
+        std::string errors;
+        return settings::write_json(dir.u8string(), changes, &errors, p);
+    };
+    // 旧版 Kotlin 写的文件：键不加引号，开关只由 fp=2 表示
+    spit(file, "# Suzu 排序参数，由设置页写入\npatch:\n  llm_rerank/unified/stick: 1.8\n  llm_rerank/typo: false\n"
+               "  llm_rerank/unified/fp: 2\n  suzu_fuzzy/nl: true\n  speller/algebra/+:\n    - derive/^l/n/\n");
+    fs::create_directories(dir / "build");
+    spit(dir / "build" / "suzu.schema.yaml", "llm_rerank:\n  long_sentence_keep: 4\n");
+    auto j = read();
+    CHECK(j.find("\"llm_rerank/unified/stick\":1.8") != std::string::npos);
+    CHECK(j.find("\"llm_rerank/typo\":false") != std::string::npos);
+    CHECK(j.find("\"llm_rerank/unified/fp\":true") != std::string::npos);
+    CHECK(j.find("\"suzu_ai/fuzzy_penalty\":2") != std::string::npos);
+    CHECK(j.find("\"suzu_fuzzy/nl\":true") != std::string::npos);
+    CHECK(j.find("\"llm_rerank/long_sentence_keep\":4") != std::string::npos);
+    // 自定扣分后切换开关不改回预设，音对随开关进出拼写规则
+    CHECK_EQ(write(R"({"suzu_ai/fuzzy_penalty":1.5})"), SUZU_OK);
+    CHECK(slurp(file).find("derive/^n/l/") != std::string::npos);
+    CHECK_EQ(write(R"({"llm_rerank/unified/fp":false})"), SUZU_OK);
+    j = read();
+    CHECK(j.find("\"suzu_ai/fuzzy_penalty\":1.5") != std::string::npos);
+    CHECK(j.find("\"llm_rerank/unified/fp\":false") != std::string::npos);
+    CHECK(slurp(file).find("speller/algebra/+") == std::string::npos);
+    CHECK(j.find("\"llm_rerank/unified/stick\":1.8") != std::string::npos);
+    CHECK_EQ(write(R"({"suzu_ai/fuzzy_penalty":3})"), SUZU_OK);
+    CHECK_EQ(write(R"({"llm_rerank/unified/fp":true})"), SUZU_OK);
+    CHECK(read().find("\"suzu_ai/fuzzy_penalty\":2") != std::string::npos);
+    CHECK(slurp(file).find("derive/^l/n/") != std::string::npos);
+    // 核心热更新读的键：fp 是实际扣分，开关另存
+    CHECK(slurp(file).find("\"llm_rerank/unified/fp\": 2") != std::string::npos);
+    CHECK(slurp(file).find("\"suzu_fuzzy/enabled\": true") != std::string::npos);
+    // 不碰桌面端文件，也不建 suzu.custom.yaml
+    CHECK(!fs::exists(dir / "suzu_settings.yaml"));
+    CHECK(!fs::exists(dir / "suzu.custom.yaml"));
+    CHECK(!fs::exists(dir / "rime_ice.custom.yaml"));
+    CHECK_EQ(write(R"({"suzu_ai/fuzzy_penalty":11})"), SUZU_E_VALIDATION);
+}
+
 void test_settings_write() {
     g_case = "settings_write";
     fs::path dir = fresh_dir("settings_write");
@@ -1776,6 +1826,7 @@ int run_all_tests(const fs::path & root, const std::string & only = std::string(
     test_json();
     test_settings_describe_and_read();
     test_fuzzy_settings();
+    test_android_settings_profile();
     test_settings_write();
     test_settings_hook();
     test_pleroma();

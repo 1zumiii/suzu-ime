@@ -327,7 +327,7 @@
     <string name="suzu_features">AI 與輸入輔助</string>
     <string name="suzu_fuzzy">模糊音</string>
     <string name="suzu_fuzzy_ai">AI 模糊音增強</string>
-    <string name="suzu_fuzzy_ai_summary">提高模糊音候選的排序優先順序，可能影響正確拼音的首選結果。</string>
+    <string name="suzu_fuzzy_ai_summary">開啟時把預設扣分 3 改為 2，關閉時把 2 改回 3；在「排序參數」中自訂的其他扣分不受影響。</string>
     <string name="suzu_fuzzy_pending">已儲存，等待重新部署…</string>
     <string name="suzu_fuzzy_deploying">正在重新部署…</string>
     <string name="suzu_fuzzy_retry">重新部署失敗，點按重試。</string>
@@ -347,6 +347,8 @@
     <string name="suzu_cat_candidates">候選顯示</string>
     <string name="suzu_rank_emoji_defer">Emoji 推遲位置</string>
     <string name="suzu_rank_emoji_defer_summary">將 Emoji 排在指定數量的文字候選之後，設為 0 時不調整位置。</string>
+    <string name="suzu_rank_fuzzy_penalty">模糊音候選扣分</string>
+    <string name="suzu_rank_fuzzy_penalty_summary">預設 3。數值越小，模糊音候選越靠前。設為 0 只關閉扣分，保留模糊音比對。</string>
     <string name="suzu_module_status">功能狀態</string>
     <string name="suzu_pin_word">置頂</string>
     <string name="suzu_unpin_word">取消置頂</string>
