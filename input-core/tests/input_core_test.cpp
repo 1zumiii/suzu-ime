@@ -276,6 +276,42 @@ int run_core_test(const fs::path & root) {
     CHECK(suzu_session_activate(session, &host, &snap) == SUZU_OK);
     suzu_snapshot_release(snap);
 
+    // 0) 随时可按的开关键（ime-177）：键位读设置，带 Shift 的符号两种写法都认；改键后旧的默认键交给应用
+    {
+        constexpr int32_t kS = 1 << 0, kC = 1 << 2, kA = 1 << 3;
+        bool ai = false;
+        CHECK(suzu_session_get_option(session, "ai_rerank", &ai) == SUZU_OK && ai);
+        CHECK(suzu_session_process_key(session, '%', kC | kS, &snap) == SUZU_OK);   // Windows TIP 送 '%'
+        CHECK(snap && snap->handled && !snap->composing);
+        suzu_snapshot_release(snap);
+        CHECK(suzu_session_get_option(session, "ai_rerank", &ai) == SUZU_OK && !ai);
+        CHECK(suzu_session_process_key(session, '5', kC | kS, &snap) == SUZU_OK);   // 设置页录成 5
+        CHECK(snap && snap->handled);
+        suzu_snapshot_release(snap);
+        CHECK(suzu_session_get_option(session, "ai_rerank", &ai) == SUZU_OK && ai);
+        // Ctrl+C 之类没有绑定的组合键照旧交给应用
+        CHECK(suzu_session_process_key(session, 'c', kC, &snap) == SUZU_OK);
+        CHECK(snap && !snap->handled);
+        suzu_snapshot_release(snap);
+
+        char * errs = nullptr;
+        CHECK(suzu_settings_write_json(user_s.c_str(), R"({"key_binder/toggle_ai_rerank": "Control+Alt+a"})", &errs) == SUZU_OK);
+        suzu_string_free(errs);
+        CHECK(suzu_session_process_key(session, '%', kC | kS, &snap) == SUZU_OK);
+        CHECK(snap && !snap->handled);
+        suzu_snapshot_release(snap);
+        CHECK(suzu_session_get_option(session, "ai_rerank", &ai) == SUZU_OK && ai);
+        CHECK(suzu_session_process_key(session, 'a', kC | kA, &snap) == SUZU_OK);
+        CHECK(snap && snap->handled);
+        suzu_snapshot_release(snap);
+        CHECK(suzu_session_get_option(session, "ai_rerank", &ai) == SUZU_OK && !ai);
+        CHECK(suzu_session_set_option(session, "ai_rerank", true, &snap) == SUZU_OK);
+        suzu_snapshot_release(snap);
+        errs = nullptr;
+        CHECK(suzu_settings_write_json(user_s.c_str(), R"({"key_binder/toggle_ai_rerank": null})", &errs) == SUZU_OK);
+        suzu_string_free(errs);
+    }
+
     // 1) 基本拼音组字 + 翻页 + 选词上屏
     snap = send_text_keys(session, "nihao");
     CHECK(snap->handled);

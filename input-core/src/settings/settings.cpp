@@ -1,6 +1,7 @@
 #include "settings/settings.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -10,6 +11,7 @@
 #include <optional>
 #include <regex>
 #include <sstream>
+#include <string_view>
 #include <vector>
 
 #include "util/json_lite.h"
@@ -126,7 +128,22 @@ const Field kFields[] = {
      "上屏高亮候选的第一个字。", true, "bracketleft"},
     {"快捷键", "key_binder/select_last_character", Type::Key, 0, 0, 0, 0, "以词定字（末字）",
      "上屏高亮候选的最后一个字。", true, "bracketright"},
+    // 以下随时可按（不输入时也生效），由 input-core 的原生按键入口处理（见 native/session.cpp 的 global_hotkey）
+    {"快捷键", "key_binder/toggle_ascii_punct", Type::Key, 0, 0, 0, 0, "中英标点",
+     "切换中文标点与英文标点。", true, "Control+Shift+3"},
+    {"快捷键", "key_binder/toggle_traditionalization", Type::Key, 0, 0, 0, 0, "简繁切换",
+     "切换简体与繁体输出。", true, "Control+Shift+4"},
+    {"快捷键", "key_binder/toggle_ai_rerank", Type::Key, 0, 0, 0, 0, "AI 排序开关",
+     "只对当前输入框临时开关 AI 排序。", true, "Control+Shift+5"},
+    {"快捷键", "key_binder/switcher", Type::Key, 0, 0, 0, 0, "方案菜单",
+     "打开方案菜单，切换中英、全半角、简繁等。F4 也可打开。", true, "Control+grave"},
 };
+
+// 随时可按的快捷键：必须带 Ctrl、Alt 或 Win，或者是 F1～F12，否则会吞掉正常打字的键
+bool is_global_key(const Field & f) {
+    return std::string_view(f.path).rfind("key_binder/toggle_", 0) == 0 ||
+           std::string_view(f.path) == "key_binder/switcher";
+}
 
 const Field * find_field(const std::string & path) {
     for (const Field & f : kFields)
@@ -167,6 +184,52 @@ bool valid_key_spec(const std::string & s) {
         if (start >= s.size()) return false;
     }
     return false;
+}
+
+// 快捷键的规范写法，用来判断两个设置是不是同一个键：修饰键排序；按住 Shift 时
+// 美式键位同一个键的两种写法（3 与 numbersign、grave 与 asciitilde、d 与 D）算同一个（与 addons::KeySpec 一致）
+std::string canonical_key(const std::string & spec) {
+    static const std::pair<const char *, char> kNames[] = {
+        {"space", ' '}, {"exclam", '!'}, {"quotedbl", '"'}, {"numbersign", '#'}, {"dollar", '$'},
+        {"percent", '%'}, {"ampersand", '&'}, {"apostrophe", '\''}, {"parenleft", '('}, {"parenright", ')'},
+        {"asterisk", '*'}, {"plus", '+'}, {"comma", ','}, {"minus", '-'}, {"period", '.'}, {"slash", '/'},
+        {"colon", ':'}, {"semicolon", ';'}, {"less", '<'}, {"equal", '='}, {"greater", '>'}, {"question", '?'},
+        {"at", '@'}, {"bracketleft", '['}, {"backslash", '\\'}, {"bracketright", ']'}, {"asciicircum", '^'},
+        {"underscore", '_'}, {"grave", '`'}, {"braceleft", '{'}, {"bar", '|'}, {"braceright", '}'},
+        {"asciitilde", '~'}};
+    static constexpr char kShifted[] = "!@#$%^&*()_+{}|:\"<>?~";
+    static constexpr char kPlain[] = "1234567890-=[]\\;',./`";
+    std::string s = spec;
+    if (s.size() >= 2 && s.front() == '{' && s.back() == '}') s = s.substr(1, s.size() - 2);
+    bool ctrl = false, alt = false, shift = false, super = false;
+    size_t start = 0, plus;
+    while ((plus = s.find('+', start)) != std::string::npos && plus + 1 < s.size()) {
+        const std::string mod = s.substr(start, plus - start);
+        if (mod == "Control") ctrl = true;
+        else if (mod == "Alt") alt = true;
+        else if (mod == "Shift") shift = true;
+        else if (mod == "Super") super = true;
+        start = plus + 1;
+    }
+    std::string key = s.substr(start);
+    for (const auto & n : kNames)
+        if (key == n.first) key = std::string(1, n.second);
+    if (shift && key.size() == 1) {
+        char c = key[0];
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        for (int i = 0; kShifted[i] != 0; i++)
+            if (kShifted[i] == c) c = kPlain[i];
+        key[0] = c;
+    }
+    return std::string(ctrl ? "C" : "") + (alt ? "A" : "") + (shift ? "S" : "") + (super ? "W" : "") + "|" + key;
+}
+
+bool has_chord_modifier(const std::string & spec) {
+    const std::string c = canonical_key(spec);
+    const std::string mods = c.substr(0, c.find('|'));
+    if (mods.find_first_of("CAW") != std::string::npos) return true;
+    const std::string key = c.substr(c.find('|') + 1);
+    return key.size() >= 2 && key.size() <= 3 && key[0] == 'F' && std::isdigit(static_cast<unsigned char>(key[1]));
 }
 
 // ---------------------------------------------------------------- 文件
@@ -353,6 +416,10 @@ std::optional<SettingVal> check_value(const Field & f, const json::Value & v, st
         std::string s = strip(v.str);
         if (!valid_key_spec(s)) {
             *why = label + " 不是有效的快捷键";
+            return std::nullopt;
+        }
+        if (is_global_key(f) && !has_chord_modifier(s)) {
+            *why = label + " 需要带 Ctrl、Alt 等修饰键，或使用 F1～F12";
             return std::nullopt;
         }
         return SettingVal::from_str(s);
@@ -623,6 +690,37 @@ SuzuStatus write_json(const std::string & user_data_dir, const std::string & cha
         values[kFuzzySwitch] = SettingVal::from_num(read_bool(user_data_dir, kFuzzySwitch, false, p));
     for (auto & kv : clean) {
         values[kv.first] = kv.second;
+    }
+    // 快捷键不能与另一个快捷键相同（含同一个键的两种写法），只报这次改的那一项
+    {
+        auto eff = read_effective(d);
+        std::map<std::string, const Field *> taken;   // 规范写法 → 没改的那一项
+        auto key_of = [&](const Field & f) {
+            if (auto it = values.find(f.path); it != values.end()) return it->second.str;
+            if (auto it = eff.find(f.path); it != eff.end()) return it->second.str;
+            return default_val(f).str;
+        };
+        for (const Field & f : kFields)
+            if (f.type == Type::Key && !clean.count(f.path)) taken.emplace(canonical_key(key_of(f)), &f);
+        for (const Field & f : kFields) {
+            if (f.type != Type::Key || !clean.count(f.path)) continue;
+            const std::string c = canonical_key(key_of(f));
+            if (auto it = taken.find(c); it != taken.end())
+                errors[f.path] = std::string(f.label) + " 与“" + it->second->label + "”的快捷键相同";
+            else
+                taken.emplace(c, &f);
+        }
+        if (!errors.empty()) {
+            std::string o = "{";
+            bool first = true;
+            for (auto & kv : errors) {
+                if (!first) o += ",";
+                first = false;
+                o += json::quote(kv.first) + ":" + json::quote(kv.second);
+            }
+            *out_errors = o + "}";
+            return SUZU_E_VALIDATION;
+        }
     }
     if (!write_overrides(d, values)) return SUZU_E_IO;
     drop_legacy_hook(d);

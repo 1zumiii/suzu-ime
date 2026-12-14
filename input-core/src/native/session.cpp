@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <deque>
 #include <exception>
+#include <iterator>
 #include <mutex>
 #include <regex>
 #include <vector>
@@ -17,6 +18,7 @@
 #include "logic/runtime_overrides.h"
 #include "logic/shared.h"
 #include "logic/utf8.h"
+#include "addons/addon_util.h"
 #include "addons/cold_word_drop.h"
 #include "native/ai_link.h"
 #include "native/rime_cxx.h"
@@ -552,7 +554,61 @@ struct NativeSession::Impl {
         return t;
     }
 
+    // 随时可按的快捷键（设置页“快捷键”里的中英标点、简繁、AI 排序、方案菜单），键位读设置。
+    // rime-suzu 的 default.yaml 与 rime_ice.custom.yaml 仍按默认键绑定这几项（鼠须管、小狼毫兼容安装要用），
+    // 这里先按设置处理；用户改了键时，旧的默认键不再交给 Rime，直接交给应用。
+    // 只看带 Ctrl/Alt/Win 的键和 F1～F12，设置页也只允许这样的键（见 settings.cpp 的 is_global_key）。
+    std::optional<bool> global_hotkey(int keycode, int modifiers) {
+        if (modifiers & kRelease) return std::nullopt;
+        const bool fkey = keycode >= 0xffbe && keycode <= 0xffc9;
+        if ((modifiers & (kControl | kAlt | kSuper)) == 0 && !fkey) return std::nullopt;
+        struct Hotkey {
+            const char * path;
+            const char * def;
+            const char * option;   // 空：方案菜单
+            const char * legacy;   // default.yaml 里另一个默认键
+        };
+        static const Hotkey kHotkeys[] = {
+            {"key_binder/toggle_ascii_punct", "Control+Shift+3", "ascii_punct", nullptr},
+            {"key_binder/toggle_traditionalization", "Control+Shift+4", "traditionalization", nullptr},
+            {"key_binder/toggle_ai_rerank", "Control+Shift+5", "ai_rerank", nullptr},
+            {"key_binder/switcher", "Control+grave", nullptr, "Control+Shift+grave"},
+        };
+        logic::Shared & sh = logic::shared();
+        sh.overrides.refresh(host->user_dir());
+        logic::OverlayConfigReader cfg(host->config(), sh.overrides.snapshot());
+        const pipeline::KeyEvent ev{keycode, modifiers};
+        addons::KeySpec bound[std::size(kHotkeys)];
+        for (size_t i = 0; i < std::size(kHotkeys); i++) {
+            const Hotkey & h = kHotkeys[i];
+            bound[i] = addons::parse_key_spec(cfg.get_string(h.path).value_or(h.def));
+            if (!bound[i].matches(ev)) continue;
+            if (h.option) {
+                host->set_option(h.option, !host->get_option(h.option));
+                return true;
+            }
+            // 方案菜单只认 default.yaml 的 switcher/hotkeys：换成其中的 F4 交给 Rime
+            auto * a = api();
+            if (!a) return std::nullopt;
+            const bool handled = a->process_key(static_cast<RimeSessionId>(sid), 0xffc1, 0) != False;
+            after_rime();
+            return handled;
+        }
+        for (size_t i = 0; i < std::size(kHotkeys); i++) {
+            const Hotkey & h = kHotkeys[i];
+            const addons::KeySpec def = addons::parse_key_spec(h.def);
+            const bool same = bound[i].valid && bound[i].mask == def.mask &&
+                              ((def.mask & addons::kShiftMask) ? addons::unshift_us(bound[i].keycode) == addons::unshift_us(def.keycode)
+                                                                : bound[i].keycode == def.keycode);
+            const bool moved = !same;
+            if (!moved) continue;
+            if (def.matches(ev) || (h.legacy && addons::parse_key_spec(h.legacy).matches(ev))) return false;
+        }
+        return std::nullopt;
+    }
+
     std::optional<bool> before_key(int keycode, int modifiers) {
+        if (auto g = global_hotkey(keycode, modifiers)) return g;
         logic::KeyInfo k;
         k.repr = key_repr(keycode, modifiers);
         k.release = (modifiers & kRelease) != 0;
