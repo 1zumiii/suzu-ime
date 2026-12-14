@@ -28,6 +28,10 @@ public static class UiConverters
         _ => InfoBarSeverity.Informational,
     };
 
+    /// <summary>实验功能卡片左侧竖条的颜色（橙色），非实验项透明。</summary>
+    private static readonly SolidColorBrush ExperimentalBrush = new(Color.FromArgb(0xFF, 0xF7, 0x63, 0x0C));
+    public static Brush AccentBrush(bool experimental) => experimental ? ExperimentalBrush : TransparentBrush;
+
     public static Orientation PreviewOrientation(bool vertical) =>
         vertical ? Orientation.Vertical : Orientation.Horizontal;
 

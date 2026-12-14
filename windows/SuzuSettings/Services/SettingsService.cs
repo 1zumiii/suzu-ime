@@ -222,7 +222,8 @@ public sealed class SettingsService : ISettingsService
                 Default: def,
                 DefaultText: defText,
                 // 核心检测到设备不满足要求（目前只有硬件加速）：开关置灰，说明已换成原因
-                Available: !(item.TryGetProperty("available", out var av) && av.ValueKind == JsonValueKind.False)));
+                Available: !(item.TryGetProperty("available", out var av) && av.ValueKind == JsonValueKind.False),
+                Experimental: item.TryGetProperty("experimental", out var ex) && ex.ValueKind == JsonValueKind.True));
         }
         return fields;
     }

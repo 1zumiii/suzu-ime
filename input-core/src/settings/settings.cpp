@@ -42,6 +42,7 @@ struct Field {
     const char * help;
     bool safe = false;   // 开关类、改了不影响排序准确率：设置应用里放在不加锁的“输入功能”页
     const char * def_str = nullptr;  // Type::Key 默认值
+    bool experimental = false;       // 实验功能：设置应用在卡片左侧加橙色标记
 };
 
 // 最初与 suzu_settings.py 的 FIELDS 一致，之后新增的项只在这里（独立客户端的设置应用读这张表）。默认值取 rime-suzu 的 rime_ice.custom.yaml
@@ -108,9 +109,9 @@ const Field kFields[] = {
     {"AI 重排", "suzu_ai/crash_breaker", Type::Bool, 0, 0, 0, 0, "崩溃保护",
      "AI 重排开启时，输入法连续崩溃 3 次就停用 AI 重排，直到在菜单里手动恢复。", true},
     // 只有编入 GPU 后端的构建才列出；设备不满足要求时说明由 c_api 换掉（见 DeviceAvailability）
-    {"AI 重排", kHwAccelPath, Type::Bool, 0, 0, 0, 0, "硬件加速",
-     "用独立显卡运行 AI 模型，打字时 AI 排序的延迟约降低一半，会占用一部分显存。开启后和每次启动时要先准备约 1 秒，"
-     "期间暂不使用 AI 排序；实测显卡不比处理器快时自动改回处理器。", true},
+    {"AI 重排", kHwAccelPath, Type::Bool, 0, 0, 0, 0, "GPU 加速",
+     "使用独立显卡降低 AI 推理延迟（最高可降低约 50%），会占用部分显存。若加速效果不佳，将自动切换至 CPU。",
+     true, nullptr, true},
     {"候选显示", "emoji_defer_filter/min_position", Type::Int, 0, 20, 1, 5, "Emoji 推迟位置",
      "将 Emoji 排在指定数量的文字候选之后，设为 0 时不调整位置。", true},
     {"快捷键", "key_binder/drop_cand", Type::Key, 0, 0, 0, 0, "删词",
@@ -517,6 +518,7 @@ std::string describe_json(const DeviceAvailability & av) {
              ",\"type\":" + json::quote(type_name(f.type)) + ",\"label\":" + json::quote(f.label) +
              ",\"help\":" + json::quote(help) + ",\"default\":" + fmt_json(f, default_val(f));
         if (!available) o += ",\"available\":false";
+        if (f.experimental) o += ",\"experimental\":true";
         if (f.safe) o += ",\"safe\":true";
         if (f.type == Type::Int || f.type == Type::Float)
             o += ",\"min\":" + json::number(f.min) + ",\"max\":" + json::number(f.max) + ",\"step\":" + json::number(f.step);

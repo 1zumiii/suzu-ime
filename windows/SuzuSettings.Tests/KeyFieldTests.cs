@@ -121,6 +121,9 @@ public class KeyFieldViewModelTests
             "{\"key\":\"suzu_ai/crash_breaker\",\"type\":\"bool\",\"default\":false,\"safe\":true}]");
         Assert.False(fields[0].Available);
         Assert.True(fields[1].Available);
+        Assert.False(fields[0].Experimental);
+        Assert.True(SettingsService.ParseFieldsJson(
+            "[{\"key\":\"suzu_ai/hw_accel\",\"type\":\"bool\",\"experimental\":true}]")[0].Experimental);
         // 用户以前在别的设备上打开过：这台设备不支持，显示为关且不可切换
         var values = new Dictionary<string, System.Text.Json.JsonElement>
         {

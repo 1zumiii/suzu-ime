@@ -569,6 +569,8 @@ void test_settings_describe_and_read() {
         const std::string item = o.substr(at, o.find('}', at) - at);
         CHECK(item.find(R"("help":"当前设备不满足要求")") != std::string::npos);
         CHECK(item.find(R"("available":false)") != std::string::npos);
+        CHECK(item.find(R"("experimental":true)") != std::string::npos);   // 实验功能：设置页加橙色标记
+        CHECK(d.find(R"("key":"suzu_ai/crash_breaker","group":"AI 重排","type":"bool","label":"崩溃保护")") != std::string::npos);
         CHECK(d.find(R"("available":false)") == std::string::npos);
     }
     CHECK(d.find(R"("key":"llm_rerank/unified/stick")") != std::string::npos);

@@ -23,6 +23,9 @@ public abstract partial class SettingFieldViewModel : ObservableObject
     /// <summary>设备不满足要求（核心 describe 里 available 为 false）：控件置灰，说明已换成原因。</summary>
     public bool IsAvailable => Meta.Available;
 
+    /// <summary>实验功能（核心 describe 里 experimental 为 true）：卡片左侧加橙色标记。</summary>
+    public bool IsExperimental => Meta.Experimental;
+
     /// <summary>仅分组内的第一个字段携带分组标题，其余为空串。</summary>
     public string GroupHeader { get; }
     public bool HasGroupHeader => GroupHeader.Length > 0;

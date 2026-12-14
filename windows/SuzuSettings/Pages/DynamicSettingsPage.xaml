@@ -14,6 +14,9 @@
                     Style="{StaticResource SectionTitleStyle}"
                     AutomationProperties.HeadingLevel="Level2"
                     Visibility="{x:Bind ui:UiConverters.ToVisibility(HasGroupHeader)}" />
+                <!-- 实验功能：卡片左侧叠一条 4 px 橙色竖条，外层圆角把它裁成圆角 -->
+                <Border CornerRadius="8">
+                <Grid>
                 <Border Style="{StaticResource SettingsCardStyle}">
                     <StackPanel Spacing="6">
                         <Grid ColumnSpacing="16">
@@ -73,6 +76,9 @@
                             Visibility="{x:Bind ui:UiConverters.ToVisibility(HasError), Mode=OneWay}" />
                     </StackPanel>
                 </Border>
+                <Rectangle Width="4" HorizontalAlignment="Left" IsHitTestVisible="False" Fill="{x:Bind ui:UiConverters.AccentBrush(IsExperimental)}" Visibility="{x:Bind ui:UiConverters.ToVisibility(IsExperimental)}" />
+                </Grid>
+                </Border>
             </StackPanel>
         </DataTemplate>
 
@@ -84,6 +90,9 @@
                     Style="{StaticResource SectionTitleStyle}"
                     AutomationProperties.HeadingLevel="Level2"
                     Visibility="{x:Bind ui:UiConverters.ToVisibility(HasGroupHeader)}" />
+                <!-- 实验功能：卡片左侧叠一条 4 px 橙色竖条，外层圆角把它裁成圆角 -->
+                <Border CornerRadius="8">
+                <Grid>
                 <Border Style="{StaticResource SettingsCardStyle}">
                     <StackPanel Spacing="6">
                         <Grid ColumnSpacing="16">
@@ -120,6 +129,9 @@
                             Visibility="{x:Bind ui:UiConverters.ToVisibility(HasError), Mode=OneWay}" />
                     </StackPanel>
                 </Border>
+                <Rectangle Width="4" HorizontalAlignment="Left" IsHitTestVisible="False" Fill="{x:Bind ui:UiConverters.AccentBrush(IsExperimental)}" Visibility="{x:Bind ui:UiConverters.ToVisibility(IsExperimental)}" />
+                </Grid>
+                </Border>
             </StackPanel>
         </DataTemplate>
 
@@ -131,6 +143,9 @@
                     Style="{StaticResource SectionTitleStyle}"
                     AutomationProperties.HeadingLevel="Level2"
                     Visibility="{x:Bind ui:UiConverters.ToVisibility(HasGroupHeader)}" />
+                <!-- 实验功能：卡片左侧叠一条 4 px 橙色竖条，外层圆角把它裁成圆角 -->
+                <Border CornerRadius="8">
+                <Grid>
                 <Border Style="{StaticResource SettingsCardStyle}">
                     <StackPanel Spacing="6">
                         <Grid ColumnSpacing="16">
@@ -173,6 +188,9 @@
                             TextWrapping="Wrap"
                             Visibility="{x:Bind ui:UiConverters.ToVisibility(HasError), Mode=OneWay}" />
                     </StackPanel>
+                </Border>
+                <Rectangle Width="4" HorizontalAlignment="Left" IsHitTestVisible="False" Fill="{x:Bind ui:UiConverters.AccentBrush(IsExperimental)}" Visibility="{x:Bind ui:UiConverters.ToVisibility(IsExperimental)}" />
+                </Grid>
                 </Border>
             </StackPanel>
         </DataTemplate>
