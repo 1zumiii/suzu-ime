@@ -19,6 +19,7 @@
 extern "C" {
 #include "sha256/sha256.h"
 }
+#include "model/gpu_backend.h"
 #include "model/prefix_tree.h"
 
 namespace suzu {
@@ -184,8 +185,24 @@ std::unique_ptr<SuzuModel> SuzuModel::load(const ModelOptions & opt, std::string
     llama_backend_init();
     llama_model_params mp = llama_model_default_params();
     mp.load_mode = LLAMA_LOAD_MODE_MMAP;
-    mp.n_gpu_layers = 0;              // Suzu 很小，CPU 比 GPU 快（见设计说明）
-    mp.use_extra_bufts = opt.repack;
+    // 默认只用 CPU。显式给空设备列表：检测过设备后 Vulkan 已登记在进程里，不给列表时 llama.cpp 会带上所有 GPU，
+    // 大批次还会自动把算子搬到 GPU。硬件加速（ime-188）打开且有可用独显时，整个模型放到那块显卡上
+    static ggml_backend_dev_t no_devices[1] = {nullptr};
+    ggml_backend_dev_t gpu_devices[2] = {nullptr, nullptr};
+    mp.n_gpu_layers = 0;
+    mp.devices = no_devices;
+    if (opt.use_gpu) {
+        const GpuProbe & gp = gpu_probe();
+        if (!gp.supported) {
+            if (err) *err = "gpu unavailable: " + gp.reason;
+            return nullptr;
+        }
+        gpu_devices[0] = gp.dev;
+        mp.devices = gpu_devices;
+        mp.n_gpu_layers = 999;
+        self->on_gpu_ = true;
+    }
+    mp.use_extra_bufts = opt.repack && !opt.use_gpu;
     ModelFile file(nullptr, &std::fclose);
     llama_model * raw_model = nullptr;
     if (opt.identify_model) {
@@ -241,6 +258,7 @@ std::unique_ptr<SuzuModel> SuzuModel::clone_context(const ModelOptions & opt, bo
     child->identity_ = identity_;
     child->n_vocab_ = n_vocab_;
     child->n_ctx_train_ = n_ctx_train_;
+    child->on_gpu_ = on_gpu_;   // 权重在哪，新上下文就在哪
     if (!child->init_context(share_threadpool ? this : nullptr, err)) return nullptr;
     return child;
 }
@@ -293,7 +311,68 @@ bool SuzuModel::init_context(const SuzuModel * thread_parent, std::string * err)
     for (int i = 0; i < layout.pool; i++) pool_seqs_[i].seq = layout.slots + i;
     free_seqs_.clear();
     for (int s = layout.seq_max - 1; s >= layout.slots + layout.pool; s--) free_seqs_.push_back(s);
+    if (on_gpu_) warmup(layout);
     return true;
+}
+
+// GPU 后端第一次遇到某种批大小时才编译对应的管线，单次解码要 230～1380 ms（RTX 5070，ime-183），
+// 会让打分超时、AI 被暂停。上下文建好后按各种批大小先解码一遍，把管线编完，再清空 KV。
+// 位置编码只有 n_ctx_train 行：大批次分摊到多条序列，每条序列内的位置不超过 n_ctx_train
+void SuzuModel::warmup(const ContextLayout & layout) {
+    const auto t0 = std::chrono::steady_clock::now();
+    const int nb = layout.n_batch;
+    const int T = std::max(2, n_ctx_train_);
+    std::vector<int> sizes;
+    for (int n = 1; n <= nb; n = n < 4 ? n + 1 : n * 3 / 2) sizes.push_back(n);
+    if (sizes.empty() || sizes.back() != nb) sizes.push_back(nb);
+    for (int n : sizes) {
+        for (int variant = 0; variant < 4; variant++) {
+            const bool all_logits = variant & 1;
+            const int pre = (variant & 2) ? std::min(8, T / 2) : 0;
+            const int span = T - pre;
+            const int n_seqs = (n + span - 1) / span;
+            if (n_seqs > layout.seq_max || pre * n_seqs + n > layout.n_ctx || pre * n_seqs > nb) continue;
+            llama_memory_clear(llama_get_memory(ctx_), false);
+            if (pre > 0) {
+                Batch p(pre * n_seqs);
+                for (int s = 0; s < n_seqs; s++)
+                    for (int i = 0; i < pre; i++) p.add(1, i, s, i == pre - 1);
+                decode(ctx_, p.b);
+            }
+            Batch b(n);
+            for (int i = 0; i < n; i++) b.add(1, pre + i % span, i / span, all_logits || i == n - 1);
+            decode(ctx_, b.b);
+        }
+    }
+    llama_memory_clear(llama_get_memory(ctx_), false);
+    warmup_ms_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+
+// 硬件加速测速：用固定的几种小批次各解码若干次，返回单次解码耗时的中位数（毫秒）。
+// 引擎拿同一模型的 GPU 实例与临时 CPU 实例各测一次，GPU 不比 CPU 快就不用（ime-188）
+double SuzuModel::measure_decode_ms() {
+    const ContextLayout layout = plan_context(opt_, n_ctx_train_);
+    const int T = std::max(2, n_ctx_train_);
+    const int pre = std::min(8, T / 2);
+    std::vector<double> times;
+    for (int rep = 0; rep < 6; rep++) {
+        for (int n : {2, 4, 8, 16}) {
+            if (pre + n > T || pre + n > layout.n_ctx) continue;
+            llama_memory_clear(llama_get_memory(ctx_), false);
+            Batch p(pre);
+            for (int i = 0; i < pre; i++) p.add(1 + i, i, 0, i == pre - 1);
+            decode_batch(p.b);
+            Batch b(n);
+            for (int i = 0; i < n; i++) b.add(2 + i, pre + i, 0, true);
+            const auto t0 = std::chrono::steady_clock::now();
+            decode_batch(b.b);
+            times.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        }
+    }
+    llama_memory_clear(llama_get_memory(ctx_), false);
+    if (times.empty()) return 0;
+    std::nth_element(times.begin(), times.begin() + times.size() / 2, times.end());
+    return times[times.size() / 2];
 }
 
 void SuzuModel::set_abort(const std::atomic<bool> * flag, std::atomic<uint64_t> * beats) {

@@ -55,6 +55,16 @@ bool pleroma_loadable(const std::string & ud, const PleromaCfg & p, const Runtim
            (p.single || (file_exists(p.model_b) && file_exists(p.vocab_b)));
 }
 
+// 硬件加速（ime-188）：设置项 suzu_ai/hw_accel，经覆盖层热更新；改了就重新下发配置（核心按新设置重新加载模型）
+constexpr char kHwAccelSetting[] = "suzu_ai/hw_accel";
+bool read_hw_accel(const SessionHost & host) {
+    auto & ov = shared().overrides;
+    if (!host.user_dir().empty()) ov.refresh(host.user_dir());
+    OverlayConfigReader overlay(host.config(), ov.snapshot());
+    return overlay.get_bool(kHwAccelSetting).value_or(false);
+}
+std::optional<bool> g_applied_hw_accel;
+
 PleromaCfg read_pleroma(const std::string & ud, RuntimeOverrides::Snapshot * selection = nullptr) {
     PleromaCfg p;
     if (ud.empty()) return p;
@@ -413,6 +423,7 @@ void RerankProcessor::apply_config(const std::optional<std::string> & selection)
             bc.weight_a = 1.0;
         }
     }
+    if (!ai_->is_daemon()) bc.hw_accel = read_hw_accel(host_);
     ai_->apply_config(bc);
 }
 
@@ -465,13 +476,16 @@ void RerankProcessor::load_llm() {
     const bool active_changed = active != g_applied_active;   // 设置程序里切换了模型
     const std::string pleroma = ai_->is_daemon() ? std::string() : read_pleroma(host_.user_dir()).sig;
     const bool pleroma_changed = pleroma != g_applied_pleroma;   // 组合推理换了模型或权重
-    if (schema_changed || selection_changed || active_changed || pleroma_changed) {
+    const bool hw_accel = !ai_->is_daemon() && read_hw_accel(host_);
+    const bool hw_changed = !g_applied_hw_accel || *g_applied_hw_accel != hw_accel;
+    if (schema_changed || selection_changed || active_changed || pleroma_changed || hw_changed) {
         try {
             apply_config(selection);
             g_applied_selection = selection;
             g_applied_selection_set = true;
             g_applied_active = active;
             g_applied_pleroma = pleroma;
+            g_applied_hw_accel = hw_accel;
         } catch (const std::exception & e) {
             g_applied_schema.reset();
             diag_line(std::string("apply_config error: ") + e.what());

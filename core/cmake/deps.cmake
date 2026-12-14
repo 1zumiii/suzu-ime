@@ -24,9 +24,12 @@ endif()
 
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(GGML_OPENMP OFF CACHE BOOL "" FORCE)      # 用 ggml 自己的线程池；OpenMP 在输入法宿主里不可控
-set(GGML_METAL OFF CACHE BOOL "" FORCE)       # Suzu 用 CPU 更快（旧核心实测）
+set(GGML_METAL OFF CACHE BOOL "" FORCE)       # Suzu 用 CPU 更快（旧核心实测；M1 Pro 上 Metal 小批次慢约一倍，ime-183）
 set(GGML_CUDA OFF CACHE BOOL "" FORCE)
-set(GGML_VULKAN OFF CACHE BOOL "" FORCE)
+# 硬件加速（ime-188）：Windows 发布构建编入 Vulkan 后端，供设置项 suzu_ai/hw_accel 使用（独显实测末键延迟约降一半，ime-183）。
+# 编入后不自动注册（见下方 add_subdirectory 之后），只有用户打开硬件加速或设置页检测设备时才初始化 Vulkan
+option(SUZU_VULKAN "编入 Vulkan 后端（硬件加速，需要 Vulkan SDK 的 glslc）" OFF)
+set(GGML_VULKAN ${SUZU_VULKAN} CACHE BOOL "" FORCE)
 set(GGML_BLAS OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -55,6 +58,25 @@ elseif(APPLE)
   set(GGML_CPU_ARM_ARCH "armv8.4-a+dotprod+fp16" CACHE STRING "" FORCE)
 endif()
 add_subdirectory(${SUZU_LLAMA_DIR} llama EXCLUDE_FROM_ALL)
+
+if(SUZU_VULKAN)
+  # ggml 默认在第一次用后端注册表时就初始化 Vulkan（加载显卡驱动），只用 CPU 也一样。
+  # 去掉 GGML_USE_VULKAN，注册表不再自动登记 Vulkan，由 core/model/gpu_backend.cpp 按需登记
+  foreach(_prop COMPILE_DEFINITIONS INTERFACE_COMPILE_DEFINITIONS)
+    get_target_property(_defs ggml ${_prop})
+    if(_defs)
+      list(REMOVE_ITEM _defs GGML_USE_VULKAN)
+      set_property(TARGET ggml PROPERTY ${_prop} ${_defs})
+    endif()
+  endforeach()
+  target_compile_definitions(ggml-vulkan INTERFACE SUZU_HAS_VULKAN=1)
+  if(WIN32)
+    # 没有 Vulkan 运行库的机器（虚拟机、没装显卡驱动）也要能加载核心：vulkan-1.dll 延迟加载，
+    # 调用前由 gpu_backend.cpp 先确认系统里有它
+    target_link_options(ggml-vulkan INTERFACE "/DELAYLOAD:vulkan-1.dll")
+    target_link_libraries(ggml-vulkan INTERFACE delayimp)
+  endif()
+endif()
 
 # Suzu 自研差分注意力模型（Pleroma 系列）需要改过的 gpt2 计算图：编译时用 third_party/llama.cpp/gpt2.cpp
 # 替换 llama.cpp 的 src/models/gpt2.cpp，不改动依赖目录。标准 GPT-2 模型（PG200、PG100）的结果不变。

@@ -33,6 +33,7 @@ struct ModelOptions {
     int small_batch_max_tokens = 4;   // 单次解码 token 数不超过此阈值时切到 small_batch_threads
     int prefix_pool = 0;              // 词图前文池条数（<= 0 用默认 kPrefixPool；纠错上下文可收紧）
     int compact_prefix_max = 0;       // > 0 时按该前文上限推导 unified KV 与 batch 大小（用于纠错独立上下文）
+    bool use_gpu = false;             // 硬件加速（ime-188）：权重与计算放到 gpu_probe() 选中的独显上；没有可用独显时加载失败
 };
 
 // 一次操作的计时与计数（只含数字）

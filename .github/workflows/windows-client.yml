@@ -66,6 +66,17 @@ jobs:
         shell: pwsh
         run: powershell -NoProfile -ExecutionPolicy Bypass -File input-core/scripts/fetch_native_headers_win.ps1 -DepsRoot "$env:IME_DEPS"
 
+      - name: 安装 Vulkan SDK（硬件加速，ime-188；与本机开发用的 1.4.363 一致）
+        shell: pwsh
+        env:
+          VULKAN_VERSION: 1.4.363.0
+        run: |
+          curl.exe -o $env:RUNNER_TEMP/VulkanSDK-Installer.exe -L "https://sdk.lunarg.com/sdk/download/${env:VULKAN_VERSION}/windows/vulkansdk-windows-X64-${env:VULKAN_VERSION}.exe"
+          & "$env:RUNNER_TEMP\VulkanSDK-Installer.exe" --accept-licenses --default-answer --confirm-command install
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Add-Content $env:GITHUB_ENV "VULKAN_SDK=C:\VulkanSDK\${env:VULKAN_VERSION}"
+          Add-Content $env:GITHUB_PATH "C:\VulkanSDK\${env:VULKAN_VERSION}\bin"
+
       - name: 构建真依赖 rime_llm.dll、核对导出并运行全套 CTest
         shell: cmd
         run: |
@@ -76,9 +87,13 @@ jobs:
           set "PATH=%ProgramFiles%\LLVM\bin;%VS_DIR%\VC\Tools\Llvm\x64\bin;%PATH%"
           where clang-cl || exit /b 1
           clang-cl --version || exit /b 1
-          cmake -G Ninja -S input-core -B tmp/build-core-real-x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DSUZU_INPUT_CORE_WITH_RIME=ON -DSUZU_INPUT_CORE_WITH_AI=ON "-DSUZU_BOOST_SOURCE_DIR=%IME_DEPS%/boost-1.92.0" || exit /b 1
+          cmake -G Ninja -S input-core -B tmp/build-core-real-x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DSUZU_INPUT_CORE_WITH_RIME=ON -DSUZU_INPUT_CORE_WITH_AI=ON -DSUZU_VULKAN=ON "-DSUZU_BOOST_SOURCE_DIR=%IME_DEPS%/boost-1.92.0" || exit /b 1
           cmake --build tmp/build-core-real-x64 --parallel || exit /b 1
           dumpbin /exports tmp\build-core-real-x64\rime_llm.dll | findstr /C:"suzu_core_handshake" || exit /b 1
+          rem vulkan-1.dll 必须是延迟加载：放在普通导入表里时，没有显卡驱动的机器连核心都加载不了
+          dumpbin /imports tmp\build-core-real-x64\rime_llm.dll > tmp\rime_llm_imports.txt || exit /b 1
+          findstr /C:"Section contains the following delay load imports" tmp\rime_llm_imports.txt || exit /b 1
+          powershell -NoProfile -Command "$t = Get-Content -Raw tmp/rime_llm_imports.txt; $i = $t.IndexOf('delay load imports'); if ($i -lt 0 -or $t.Substring(0, $i) -match 'vulkan-1\.dll' -or $t.Substring($i) -notmatch 'vulkan-1\.dll') { exit 1 }" || exit /b 1
           ctest --test-dir tmp/build-core-real-x64 --output-on-failure || exit /b 1
 
       - uses: actions/upload-artifact@v4

@@ -137,7 +137,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
     private void Apply(SettingsSnapshot snapshot)
     {
         List<SettingFieldMeta> metas = Visible(snapshot).ToList();
-        if (Fields.Count == metas.Count && Fields.Select(f => f.Path).SequenceEqual(metas.Select(m => m.Path)))
+        if (Fields.Count == metas.Count && Fields.Select(f => (f.Path, f.IsAvailable)).SequenceEqual(metas.Select(m => (m.Path, m.Available))))
         {
             foreach (SettingFieldViewModel f in Fields)
             {

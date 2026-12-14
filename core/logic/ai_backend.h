@@ -76,6 +76,7 @@ struct BackendConfig {
     std::optional<std::string> model_b_path, vocab_b_path;
     std::optional<double> weight_a;          // 模型 A（model_path）的权重，0~1
     std::optional<int> fusion_schedule;
+    std::optional<bool> hw_accel;            // 硬件加速（ime-188）；只有进程内后端用
 };
 
 class AiBackend {

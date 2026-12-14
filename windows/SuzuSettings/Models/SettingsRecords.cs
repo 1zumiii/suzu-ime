@@ -35,7 +35,8 @@ public sealed record SettingFieldMeta(
     string Help,
     bool Safe,
     double Default = 0,
-    string DefaultText = "");
+    string DefaultText = "",
+    bool Available = true);
 
 public sealed record ModelCatalogItem(
     string Id,

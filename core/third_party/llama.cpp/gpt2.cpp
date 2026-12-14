@@ -43,9 +43,14 @@ static void diff_attn_v2_combine_cb(struct ggml_tensor * dst, int ith, int nth, 
     }
 }
 
-static bool use_fused_diff_combine() {
+// The fused combine is a CPU callback (GGML_OP_CUSTOM). GPU backends cannot run it, so a layer placed on a GPU
+// uses standard ops instead; otherwise every layer would bounce back to the CPU. SUZU_DIFF_V2_FUSED_COMBINE=0
+// forces standard ops everywhere (for comparisons).
+static bool use_fused_diff_combine(const llama_model & model, int il) {
     const char * env = std::getenv("SUZU_DIFF_V2_FUSED_COMBINE");
-    return !(env && env[0] == '0' && env[1] == '\0');
+    if (env && env[0] == '0' && env[1] == '\0') return false;
+    ggml_backend_dev_t dev = model.dev_layer(il);
+    return dev == nullptr || ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_CPU;
 }
 
 }  // namespace
@@ -197,7 +202,7 @@ llama_model_gpt2::graph::graph(const llama_model & model, const llm_graph_params
                     }
                 }
                 ggml_tensor * diff = nullptr;
-                if (use_fused_diff_combine()) {
+                if (use_fused_diff_combine(model, il)) {
                     ggml_tensor * args[2] = { kqv, lam_raw };
                     diff = ggml_custom_4d(ctx0, GGML_TYPE_F32, n_embd_head * n_head_kv, n_tokens, 1, 1,
                             args, 2, diff_attn_v2_combine_cb, GGML_N_TASKS_MAX, nullptr);

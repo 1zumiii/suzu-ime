@@ -33,10 +33,12 @@
                                 MinWidth="0"
                                 HorizontalAlignment="Right"
                                 IsOn="{x:Bind IsOn, Mode=TwoWay}"
+                                IsEnabled="{x:Bind IsAvailable}"
                                 OnContent=""
                                 OffContent=""
                                 VerticalAlignment="Center"
-                                AutomationProperties.Name="{x:Bind Label}" />
+                                AutomationProperties.Name="{x:Bind Label}"
+                                AutomationProperties.HelpText="{x:Bind Help}" />
                         </Grid>
                         <!-- 并进本卡片的同组开关：分隔线下一行复选框 -->
                         <StackPanel

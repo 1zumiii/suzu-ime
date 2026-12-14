@@ -111,4 +111,25 @@ public class KeyFieldViewModelTests
         Assert.Equal("Control+x", fields[0].DefaultText);
         Assert.Equal(5, fields[1].Default);
     }
+
+    [Fact]
+    public void Unavailable_bool_field_is_disabled_and_shows_off()
+    {
+        var fields = SettingsService.ParseFieldsJson(
+            "[{\"key\":\"suzu_ai/hw_accel\",\"type\":\"bool\",\"group\":\"AI 重排\",\"label\":\"硬件加速\"," +
+            "\"help\":\"当前设备不满足要求\",\"default\":false,\"available\":false,\"safe\":true}," +
+            "{\"key\":\"suzu_ai/crash_breaker\",\"type\":\"bool\",\"default\":false,\"safe\":true}]");
+        Assert.False(fields[0].Available);
+        Assert.True(fields[1].Available);
+        // 用户以前在别的设备上打开过：这台设备不支持，显示为关且不可切换
+        var values = new Dictionary<string, System.Text.Json.JsonElement>
+        {
+            ["suzu_ai/hw_accel"] = System.Text.Json.JsonDocument.Parse("true").RootElement,
+        };
+        var f = (BoolFieldViewModel)SettingFieldViewModel.Create(fields[0], values, null);
+        Assert.False(f.IsAvailable);
+        Assert.False(f.IsOn);
+        Assert.Equal("当前设备不满足要求", f.Help);
+        Assert.False(f.ApplyServerValue(values));
+    }
 }

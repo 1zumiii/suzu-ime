@@ -220,7 +220,9 @@ public sealed class SettingsService : ISettingsService
                 Help: item.TryGetProperty("help", out var hp) ? hp.GetString() ?? "" : "",
                 Safe: item.TryGetProperty("safe", out var sf) && sf.ValueKind == JsonValueKind.True,
                 Default: def,
-                DefaultText: defText));
+                DefaultText: defText,
+                // 核心检测到设备不满足要求（目前只有硬件加速）：开关置灰，说明已换成原因
+                Available: !(item.TryGetProperty("available", out var av) && av.ValueKind == JsonValueKind.False)));
         }
         return fields;
     }

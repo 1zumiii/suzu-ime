@@ -201,7 +201,8 @@ bool load_affecting_changed(const EngineConfig & a, const EngineConfig & b) {
            a.small_batch_threads != b.small_batch_threads ||
            a.context_chars != b.context_chars || a.max_candidates != b.max_candidates || a.repack != b.repack ||
            a.poll != b.poll || a.identify_model != b.identify_model ||
-           a.lexicon_dir.empty() != b.lexicon_dir.empty() || a.gen_beam != b.gen_beam;   // 词典目录换成另一个不在此列：只重读词典
+           a.lexicon_dir.empty() != b.lexicon_dir.empty() || a.gen_beam != b.gen_beam ||   // 词典目录换成另一个不在此列：只重读词典
+           a.hw_accel != b.hw_accel;
 }
 
 // 状态 JSON 里的字符串（路径）：只转义引号、反斜杠与控制字符
@@ -539,6 +540,13 @@ std::string Engine::status_fields() const {
         char f[96];
         std::snprintf(f, sizeof f, "\"fusion_weight_a\":%.4f,\"fusion_schedule\":%d,", cfg_.weight_a, cfg_.fusion_schedule);
         s += f;
+    }
+    if (hw_.requested) {
+        char h[160];
+        std::snprintf(h, sizeof h, "\"hw_accel\":{\"active\":%s,\"warmup_ms\":%.0f,\"gpu_ms\":%.2f,\"cpu_ms\":%.2f,",
+                      hw_.active ? "true" : "false", hw_.warmup_ms, hw_.gpu_ms, hw_.cpu_ms);
+        s += h;
+        s += "\"device\":" + json_quote(hw_.device) + ",\"reason\":" + json_quote(hw_.reason) + "},";
     }
     return s + stats_.json();
 }
@@ -1597,6 +1605,19 @@ void Engine::do_load(const EngineConfig & cfg) {
     mo.candidate_max_chars = kCandidateMaxChars;
     mo.repack = cfg.repack;
     mo.poll = cfg.poll;
+    // 硬件加速（ime-188）：设置打开且检测到可用独显时，模型放到 GPU 上；加载后再与 CPU 比一次速度
+    HwAccelState accel;
+    accel.requested = cfg.hw_accel;
+    if (cfg.hw_accel) {
+        const GpuProbe & gp = gpu_probe();
+        accel.device = gp.device;
+        if (gp.supported) {
+            mo.use_gpu = true;
+        } else {
+            accel.reason = gp.reason;
+            log_event("hw accel off: %s", gp.reason.c_str());
+        }
+    }
     // 纠错用的第二套上下文按需创建：只走 score_groups，不预留候选生成序列与双槽，按实际前文长度收紧 KV/batch，
     // 创建时直接复用主模型的只读权重（含 repack）与常驻线程池，降低内存与冷启动开销
     typo_mo_ = mo;
@@ -1617,8 +1638,8 @@ void Engine::do_load(const EngineConfig & cfg) {
         o.model_path = path;
         o.vocab_path = vocab;
         char opts[160];
-        std::snprintf(opts, sizeof opts, "|%d|%d|%d|%d|%d|%d|%d|%d", o.n_threads, o.small_batch_threads, o.max_candidates,
-                      o.gen_beam, o.repack ? 1 : 0, o.poll, o.identify_model ? 1 : 0, o.context_slots);
+        std::snprintf(opts, sizeof opts, "|%d|%d|%d|%d|%d|%d|%d|%d|%d", o.n_threads, o.small_batch_threads, o.max_candidates,
+                      o.gen_beam, o.repack ? 1 : 0, o.poll, o.identify_model ? 1 : 0, o.context_slots, o.use_gpu ? 1 : 0);
         const std::string key = path + '\t' + vocab + opts;
         for (auto & e : next_pool) if (e.key == key) return e.model;
         for (auto & e : pool_) {
@@ -1649,7 +1670,43 @@ void Engine::do_load(const EngineConfig & cfg) {
         pool_.swap(keep);
     }
     std::shared_ptr<SuzuModel> ma = acquire(plan.model, plan.vocab, plan.fused ? "model A" : "model");
-    std::shared_ptr<SuzuModel> mb = plan.fused ? acquire(plan.model_b, plan.vocab_b, "model B") : nullptr;
+    std::shared_ptr<SuzuModel> mb = plan.fused && ma ? acquire(plan.model_b, plan.vocab_b, "model B") : nullptr;
+    if (mo.use_gpu) {
+        // 加载失败，或 GPU 单次解码不比 CPU 快（例如显卡很弱、被别的程序占满）：改用 CPU 重新加载
+        bool keep = ma && (!plan.fused || mb);
+        if (!keep) accel.reason = "gpu_load_failed: " + err;
+        if (keep) {
+            accel.warmup_ms = ma->warmup_ms() + (mb ? mb->warmup_ms() : 0);
+            ModelOptions co = mo;
+            co.use_gpu = false;
+            co.identify_model = false;
+            co.model_path = plan.model;
+            co.vocab_path = plan.vocab;
+            std::string ce;
+            std::unique_ptr<SuzuModel> cpu_copy = SuzuModel::load(co, &ce);
+            accel.gpu_ms = ma->measure_decode_ms();
+            accel.cpu_ms = cpu_copy ? cpu_copy->measure_decode_ms() : 0;
+            if (cpu_copy && accel.gpu_ms >= accel.cpu_ms * kHwAccelMinGain) {
+                keep = false;
+                accel.reason = "slower_than_cpu";
+            }
+        }
+        if (!keep) {
+            log_event("hw accel off: %s (gpu %.2f ms, cpu %.2f ms)", accel.reason.c_str(), accel.gpu_ms, accel.cpu_ms);
+            ma.reset();
+            mb.reset();
+            next_pool.clear();
+            err.clear();
+            mo.use_gpu = false;
+            typo_mo_.use_gpu = false;
+            ma = acquire(plan.model, plan.vocab, plan.fused ? "model A" : "model");
+            mb = plan.fused && ma ? acquire(plan.model_b, plan.vocab_b, "model B") : nullptr;
+        } else {
+            accel.active = true;
+            log_event("hw accel on: %s (warmup %.0f ms, gpu %.2f ms, cpu %.2f ms)", accel.device.c_str(), accel.warmup_ms,
+                      accel.gpu_ms, accel.cpu_ms);
+        }
+    }
     std::shared_ptr<Scorer> m;
     FusedModel * fm = nullptr;
     if (ma && (!plan.fused || mb)) {
@@ -1701,6 +1758,7 @@ void Engine::do_load(const EngineConfig & cfg) {
             if (this == &shared_engine()) std::call_once(exit_hook, [] { std::atexit([] { shared_engine().shutdown(); }); });
             model_ = std::move(m);
             fused_ = fm;
+            hw_ = accel;
             identity_ = model_->identity();
             vocab_ = std::make_shared<Vocab>(model_->vocab());
             loaded_gen_ = gen;

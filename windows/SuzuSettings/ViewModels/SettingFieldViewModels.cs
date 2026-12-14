@@ -20,6 +20,9 @@ public abstract partial class SettingFieldViewModel : ObservableObject
     public string Help => Meta.Help;
     public bool HasHelp => !string.IsNullOrEmpty(Meta.Help);
 
+    /// <summary>设备不满足要求（核心 describe 里 available 为 false）：控件置灰，说明已换成原因。</summary>
+    public bool IsAvailable => Meta.Available;
+
     /// <summary>仅分组内的第一个字段携带分组标题，其余为空串。</summary>
     public string GroupHeader { get; }
     public bool HasGroupHeader => GroupHeader.Length > 0;
@@ -98,7 +101,7 @@ public sealed partial class BoolFieldViewModel : SettingFieldViewModel
     public BoolFieldViewModel(SettingFieldMeta meta, string? groupHeader, bool isOn)
         : base(meta, groupHeader)
     {
-        _isOn = isOn;
+        _isOn = isOn && meta.Available;
     }
 
     [ObservableProperty]
@@ -116,7 +119,8 @@ public sealed partial class BoolFieldViewModel : SettingFieldViewModel
 
     protected override bool ApplyServerValueCore(IReadOnlyDictionary<string, JsonElement> values)
     {
-        bool v = ReadBool(Meta, values);
+        // 不可用的开关一律显示为关：核心在这台设备上也不会启用它
+        bool v = ReadBool(Meta, values) && Meta.Available;
         if (v == IsOn) return false;
         IsOn = v;
         return true;

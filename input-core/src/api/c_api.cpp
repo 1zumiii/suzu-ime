@@ -485,7 +485,21 @@ extern "C" SuzuStatus suzu_session_set_host_context(SuzuSession * session, const
 
 extern "C" SuzuStatus suzu_settings_describe_json(char ** out_json) {
     if (!out_json) return SUZU_E_INVALID_ARGUMENT;
-    *out_json = suzu::input::json::dup(suzu::input::settings::describe_json());
+    namespace st = suzu::input::settings;
+    st::DeviceAvailability av;
+#if defined(SUZU_HAS_AI)
+    // 硬件加速：没编入 GPU 后端的构建（macOS、Android、不带 Vulkan 的 Windows 构建）不列出；
+    // 编入了就检测一次设备（第一次会初始化 Vulkan，之后用缓存），没有可用独显时置灰
+    if (!suzu::gpu_backend_compiled()) {
+        av.hidden.push_back(st::kHwAccelPath);
+    } else if (!suzu::gpu_probe().supported) {
+        av.unavailable.emplace_back(st::kHwAccelPath,
+                                    "当前设备不满足要求：需要支持 Vulkan、显存 1 GB 以上的独立显卡。");
+    }
+#else
+    av.hidden.push_back(st::kHwAccelPath);
+#endif
+    *out_json = suzu::input::json::dup(st::describe_json(av));
     return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
 }
 

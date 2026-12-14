@@ -45,9 +45,11 @@ x64 安装程序：NSIS（`suzu.nsi`）加安装助手 `SuzuSetup.exe`（`window
 
 核心由 input-core 直接调用方案工具和 AI 排序，不经 librime-lua。编译需要 librime 1.18.0 源码的头文件和 boost 1.92.0 头文件，先运行 `fetch_native_headers_win.ps1` 取齐。boost 放在 `<DepsRoot>\boost-1.92.0`，本机默认是 `E:\Suzu\cache\boost-1.92.0`，所有工作区共用这一份。
 
+发布构建加 `-DSUZU_VULKAN=ON`，设置里的“硬件加速”才可用（ime-188）。这一项需要 Vulkan SDK（本机装在 `C:\VulkanSDK\1.4.363.0`，构建前把它的 `Bin` 加进 `PATH`，并设 `VULKAN_SDK`）。`vulkan-1.dll` 是延迟加载的，没有显卡驱动的机器照常加载核心，只是硬件加速置灰。不加这一项时设置里没有“硬件加速”。
+
 ```bat
 powershell -NoProfile -ExecutionPolicy Bypass -File input-core/scripts/fetch_native_headers_win.ps1
-cmake -G Ninja -S input-core -B tmp/build-core-real-x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DSUZU_INPUT_CORE_WITH_RIME=ON -DSUZU_INPUT_CORE_WITH_AI=ON -DSUZU_BOOST_SOURCE_DIR=E:/Suzu/cache/boost-1.92.0
+cmake -G Ninja -S input-core -B tmp/build-core-real-x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DSUZU_INPUT_CORE_WITH_RIME=ON -DSUZU_INPUT_CORE_WITH_AI=ON -DSUZU_VULKAN=ON -DSUZU_BOOST_SOURCE_DIR=E:/Suzu/cache/boost-1.92.0
 cmake --build tmp/build-core-real-x64
 ```
 

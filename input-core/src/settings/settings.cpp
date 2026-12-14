@@ -107,6 +107,10 @@ const Field kFields[] = {
      "长句的整句候选在时限内没算完时，后台继续计算，算完后自动刷新候选。", true},
     {"AI 重排", "suzu_ai/crash_breaker", Type::Bool, 0, 0, 0, 0, "崩溃保护",
      "AI 重排开启时，输入法连续崩溃 3 次就停用 AI 重排，直到在菜单里手动恢复。", true},
+    // 只有编入 GPU 后端的构建才列出；设备不满足要求时说明由 c_api 换掉（见 DeviceAvailability）
+    {"AI 重排", kHwAccelPath, Type::Bool, 0, 0, 0, 0, "硬件加速",
+     "用独立显卡运行 AI 模型，打字时 AI 排序的延迟约降低一半，会占用一部分显存。开启后和每次启动时要先准备约 1 秒，"
+     "期间暂不使用 AI 排序；实测显卡不比处理器快时自动改回处理器。", true},
     {"候选显示", "emoji_defer_filter/min_position", Type::Int, 0, 20, 1, 5, "Emoji 推迟位置",
      "将 Emoji 排在指定数量的文字候选之后，设为 0 时不调整位置。", true},
     {"快捷键", "key_binder/drop_cand", Type::Key, 0, 0, 0, 0, "删词",
@@ -494,15 +498,25 @@ std::mutex & write_mutex() {
 const Profile kDesktop{"rime_ice", "suzu_settings.yaml", true};
 const Profile kAndroid{"suzu", "suzu_rank.yaml", false};
 
-std::string describe_json() {
+std::string describe_json(const DeviceAvailability & av) {
     std::string o = "[";
     bool first = true;
     for (const Field & f : kFields) {
+        if (std::find(av.hidden.begin(), av.hidden.end(), f.path) != av.hidden.end()) continue;
+        const char * help = f.help;
+        bool available = true;
+        for (const auto & u : av.unavailable) {
+            if (u.first == f.path) {
+                help = u.second.c_str();
+                available = false;
+            }
+        }
         if (!first) o += ",";
         first = false;
         o += "{\"key\":" + json::quote(f.path) + ",\"group\":" + json::quote(f.group) +
              ",\"type\":" + json::quote(type_name(f.type)) + ",\"label\":" + json::quote(f.label) +
-             ",\"help\":" + json::quote(f.help) + ",\"default\":" + fmt_json(f, default_val(f));
+             ",\"help\":" + json::quote(help) + ",\"default\":" + fmt_json(f, default_val(f));
+        if (!available) o += ",\"available\":false";
         if (f.safe) o += ",\"safe\":true";
         if (f.type == Type::Int || f.type == Type::Float)
             o += ",\"min\":" + json::number(f.min) + ",\"max\":" + json::number(f.max) + ",\"step\":" + json::number(f.step);

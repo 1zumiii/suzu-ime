@@ -53,7 +53,8 @@ add_library(suzu_model STATIC
   model/vocab.cpp
   model/prefix_tree.cpp
   model/suzu_model.cpp
-  model/fused_model.cpp)
+  model/fused_model.cpp
+  model/gpu_backend.cpp)
 
 # ---------------------------------------------------------------- 词典索引（候选生成用；只依赖词表）
 add_library(suzu_lexicon STATIC lexicon/lexicon.cpp lexicon/lexicon_sources.cpp lexicon/lexicon_typo.cpp)

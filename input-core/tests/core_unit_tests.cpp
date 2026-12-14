@@ -554,8 +554,23 @@ void test_settings_describe_and_read() {
     CHECK(d.front() == '[' && d.back() == ']');
     size_t n = 0;
     for (size_t p = d.find("\"key\":"); p != std::string::npos; p = d.find("\"key\":", p + 1)) n++;
-    CHECK_EQ(n, (size_t)31);
+    CHECK_EQ(n, (size_t)32);
     CHECK(d.find(R"("key":"suzu_ai/fuzzy_penalty","group":"AI 排序","type":"float")") != std::string::npos);
+    // 硬件加速：没有 GPU 后端时不列出；设备不满足要求时置灰并换说明
+    {
+        settings::DeviceAvailability hide;
+        hide.hidden.push_back(settings::kHwAccelPath);
+        CHECK(settings::describe_json(hide).find(settings::kHwAccelPath) == std::string::npos);
+        settings::DeviceAvailability off;
+        off.unavailable.emplace_back(settings::kHwAccelPath, "当前设备不满足要求");
+        const std::string o = settings::describe_json(off);
+        const size_t at = o.find(R"("key":"suzu_ai/hw_accel")");
+        CHECK(at != std::string::npos);
+        const std::string item = o.substr(at, o.find('}', at) - at);
+        CHECK(item.find(R"("help":"当前设备不满足要求")") != std::string::npos);
+        CHECK(item.find(R"("available":false)") != std::string::npos);
+        CHECK(d.find(R"("available":false)") == std::string::npos);
+    }
     CHECK(d.find(R"("key":"llm_rerank/unified/stick")") != std::string::npos);
     // 个人习惯的两项接到统一排序实际读取的键上，短词门控单列一项
     CHECK(d.find(R"("key":"llm_rerank/unified/pg")") != std::string::npos);

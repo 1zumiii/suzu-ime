@@ -25,6 +25,7 @@
 #include "lexicon/lexicon.h"
 #include "lexicon/lexicon_typo.h"
 #include "model/fused_model.h"
+#include "model/gpu_backend.h"
 #include "model/suzu_model.h"
 #include "runtime/clock.h"
 #include "runtime/result_cache.h"
@@ -162,7 +163,20 @@ struct EngineConfig {
     // 两个模型怎么算：0 依次（各用全部线程），1 同时（线程对半分，总线程数不变），2 同时（各用全部线程）。
     // M1 Pro 实测（ime Pleroma 探针）：1 比 0 的 P50 低约 18%、P99 与 CPU 时间也更低；2 线程超订，延迟高一个数量级
     int fusion_schedule = 1;
+    // 硬件加速（ime-188，设置项 suzu_ai/hw_accel）：有可用独显时把模型放到 GPU 上；加载后实测不比 CPU 快就退回 CPU
+    bool hw_accel = false;
 };
+
+// 硬件加速这次加载的结果（状态 JSON 的 hw_accel 字段）
+struct HwAccelState {
+    bool requested = false;   // 设置打开了
+    bool active = false;      // 模型实际在 GPU 上
+    std::string device;       // 选中的显卡
+    std::string reason;       // 没启用的原因：gpu_probe 的 reason、gpu_load_failed、slower_than_cpu
+    double warmup_ms = 0, gpu_ms = 0, cpu_ms = 0;
+};
+// GPU 单次解码要低于 CPU 的这个比例才启用（留余量，避免两边差不多时白白占用显卡）
+constexpr double kHwAccelMinGain = 0.9;
 
 // 实际要加载哪些模型（权重为 0 的不算）
 struct ModelPlan {
@@ -393,6 +407,7 @@ private:
     uint64_t weights_gen_ = 0;
     std::string fusion_error_;             // 最近一次加载失败的原因（只含路径与数字）
     std::string fusion_loaded_;            // 已加载的组合描述（JSON 片段）
+    HwAccelState hw_;                      // 最近一次加载的硬件加速结果
     // 词表解耦（ime-172 D2）：纯文本词典索引与按 Vocab::same_as 缓存的模型视图。
     // 换模型但词典文件未变时直接在同一代文本索引上重绑/复用视图，不再整份重读词典；换代时清空视图缓存。
     std::shared_ptr<const Lexicon> lex_base_;
