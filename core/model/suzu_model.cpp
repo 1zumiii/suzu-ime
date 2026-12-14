@@ -68,6 +68,14 @@ struct Batch {
     }
 };
 
+// 预热与测速的结果检查：logits 取得到且没有 NaN、无穷（GPU 驱动出错时可能算出垃圾而不报错）
+bool logits_ok(const float * p, int n_vocab) {
+    if (!p) return false;
+    for (int i = 0; i < n_vocab; i++)
+        if (!std::isfinite(p[i])) return false;
+    return true;
+}
+
 // 所有解码都经过这里。测量构建（SUZU_TEST_HOOKS）可按环境变量 SUZU_SLOWDOWN 的倍数拉长每次解码，
 // 模拟低频设备：拉长期间工作线程照样被占着，排队与超时的结构与真慢的设备一致。
 int decode(llama_context * ctx, const llama_batch & batch) {
@@ -182,6 +190,9 @@ std::unique_ptr<SuzuModel> SuzuModel::load(const ModelOptions & opt, std::string
     self->opt_ = opt;
     if (!self->vocab_.load(opt.vocab_path, err)) return nullptr;
 
+    // 先检测设备（会登记 Vulkan、自己拿注册表锁），再持锁加载：llama.cpp 加载时遍历 ggml 后端注册表
+    const GpuProbe * gp = opt.use_gpu ? &gpu_probe() : nullptr;
+    std::unique_lock<std::mutex> registry_lock(ggml_registry_mutex());
     llama_backend_init();
     llama_model_params mp = llama_model_default_params();
     mp.load_mode = LLAMA_LOAD_MODE_MMAP;
@@ -191,13 +202,12 @@ std::unique_ptr<SuzuModel> SuzuModel::load(const ModelOptions & opt, std::string
     ggml_backend_dev_t gpu_devices[2] = {nullptr, nullptr};
     mp.n_gpu_layers = 0;
     mp.devices = no_devices;
-    if (opt.use_gpu) {
-        const GpuProbe & gp = gpu_probe();
-        if (!gp.supported) {
-            if (err) *err = "gpu unavailable: " + gp.reason;
+    if (gp) {
+        if (!gp->supported) {
+            if (err) *err = "gpu unavailable: " + gp->reason;
             return nullptr;
         }
-        gpu_devices[0] = gp.dev;
+        gpu_devices[0] = gp->dev;
         mp.devices = gpu_devices;
         mp.n_gpu_layers = 999;
         self->on_gpu_ = true;
@@ -211,6 +221,7 @@ std::unique_ptr<SuzuModel> SuzuModel::load(const ModelOptions & opt, std::string
     } else {
         raw_model = llama_model_load_from_file(opt.model_path.c_str(), mp);
     }
+    registry_lock.unlock();   // init_context 自己再拿
     if (!raw_model) {
         if (err) *err = "model unreadable: " + opt.model_path;
         return nullptr;
@@ -274,7 +285,10 @@ bool SuzuModel::init_context(const SuzuModel * thread_parent, std::string * err)
     cp.n_threads = opt_.n_threads;
     cp.n_threads_batch = opt_.n_threads;
     cp.no_perf = true;
-    ctx_ = llama_init_from_model(model_, cp);
+    {
+        std::lock_guard<std::mutex> lk(ggml_registry_mutex());   // 建上下文时 llama.cpp 遍历后端注册表
+        ctx_ = llama_init_from_model(model_, cp);
+    }
     if (!ctx_) {
         if (err) *err = "cannot create context";
         return false;
@@ -311,14 +325,21 @@ bool SuzuModel::init_context(const SuzuModel * thread_parent, std::string * err)
     for (int i = 0; i < layout.pool; i++) pool_seqs_[i].seq = layout.slots + i;
     free_seqs_.clear();
     for (int s = layout.seq_max - 1; s >= layout.slots + layout.pool; s--) free_seqs_.push_back(s);
-    if (on_gpu_) warmup(layout);
+    if (on_gpu_ && !warmup(layout)) {
+        if (err) *err = "gpu warmup failed";
+        return false;
+    }
     return true;
 }
 
 // GPU 后端第一次遇到某种批大小时才编译对应的管线，单次解码要 230～1380 ms（RTX 5070，ime-183），
 // 会让打分超时、AI 被暂停。上下文建好后按各种批大小先解码一遍，把管线编完，再清空 KV。
 // 位置编码只有 n_ctx_train 行：大批次分摊到多条序列，每条序列内的位置不超过 n_ctx_train
-void SuzuModel::warmup(const ContextLayout & layout) {
+bool SuzuModel::warmup(const ContextLayout & layout) {
+#ifdef SUZU_TEST_HOOKS
+    // 测量构建：SUZU_TEST_GPU_FAIL=warmup 模拟 GPU 预热失败（=measure 见 measure_decode_ms），验证退回 CPU
+    if (const char * e = std::getenv("SUZU_TEST_GPU_FAIL"); e && std::string(e) == "warmup") return false;
+#endif
     const auto t0 = std::chrono::steady_clock::now();
     const int nb = layout.n_batch;
     const int T = std::max(2, n_ctx_train_);
@@ -337,20 +358,27 @@ void SuzuModel::warmup(const ContextLayout & layout) {
                 Batch p(pre * n_seqs);
                 for (int s = 0; s < n_seqs; s++)
                     for (int i = 0; i < pre; i++) p.add(1, i, s, i == pre - 1);
-                decode(ctx_, p.b);
+                if (decode(ctx_, p.b) != 0) return false;
             }
             Batch b(n);
             for (int i = 0; i < n; i++) b.add(1, pre + i % span, i / span, all_logits || i == n - 1);
-            decode(ctx_, b.b);
+            if (decode(ctx_, b.b) != 0) return false;
         }
     }
+    llama_synchronize(ctx_);   // GPU 解码是异步的：等它真的算完，出错也在这里暴露
+    if (!logits_ok(llama_get_logits_ith(ctx_, -1), n_vocab_)) return false;
     llama_memory_clear(llama_get_memory(ctx_), false);
     warmup_ms_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    return true;
 }
 
-// 硬件加速测速：用固定的几种小批次各解码若干次，返回单次解码耗时的中位数（毫秒）。
+// 硬件加速测速：用固定的几种小批次各解码若干次，返回单次解码耗时的中位数（毫秒），任何一次解码失败返回 -1。
+// 计时口径与正常打分一致：解码后等计算完成并取回 logits（GPU 上 llama_decode 返回时不一定算完）。
 // 引擎拿同一模型的 GPU 实例与临时 CPU 实例各测一次，GPU 不比 CPU 快就不用（ime-188）
 double SuzuModel::measure_decode_ms() {
+#ifdef SUZU_TEST_HOOKS
+    if (const char * e = std::getenv("SUZU_TEST_GPU_FAIL"); on_gpu_ && e && std::string(e) == "measure") return -1;
+#endif
     const ContextLayout layout = plan_context(opt_, n_ctx_train_);
     const int T = std::max(2, n_ctx_train_);
     const int pre = std::min(8, T / 2);
@@ -361,16 +389,20 @@ double SuzuModel::measure_decode_ms() {
             llama_memory_clear(llama_get_memory(ctx_), false);
             Batch p(pre);
             for (int i = 0; i < pre; i++) p.add(1 + i, i, 0, i == pre - 1);
-            decode_batch(p.b);
+            if (decode_batch(p.b) != 0) return -1;
+            llama_synchronize(ctx_);   // 前缀算完再开始计时
             Batch b(n);
             for (int i = 0; i < n; i++) b.add(2 + i, pre + i, 0, true);
             const auto t0 = std::chrono::steady_clock::now();
-            decode_batch(b.b);
+            if (decode_batch(b.b) != 0) return -1;
+            llama_synchronize(ctx_);
+            const float * last = llama_get_logits_ith(ctx_, n - 1);
             times.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            if (!logits_ok(last, n_vocab_)) return -1;
         }
     }
     llama_memory_clear(llama_get_memory(ctx_), false);
-    if (times.empty()) return 0;
+    if (times.empty()) return -1;
     std::nth_element(times.begin(), times.begin() + times.size() / 2, times.end());
     return times[times.size() / 2];
 }

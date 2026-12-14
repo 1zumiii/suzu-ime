@@ -4,6 +4,7 @@
 // 构建时编入 Vulkan（SUZU_VULKAN），但 ggml 不自动登记它，免得只用 CPU 的用户也加载显卡驱动。
 // 只有硬件加速打开、或设置页需要知道设备是否支持时才调用这里，第一次调用才初始化 Vulkan。
 
+#include <mutex>
 #include <string>
 
 struct ggml_backend_device;
@@ -24,5 +25,10 @@ bool gpu_backend_compiled();
 // 检测并缓存结果（只在第一次调用时初始化 Vulkan，线程安全）。
 // 只认独立显卡：集成显卡实测比 CPU 慢 2.3～2.6 倍（2 CU RDNA2，ime-183），主流核显未测，先不启用
 const GpuProbe & gpu_probe();
+
+// ggml 的后端注册表是没有锁的全局 vector：gpu_probe 第一次调用时往里登记 Vulkan，
+// 模型加载、建上下文时 llama.cpp 会遍历它。两者都要持有这把锁，免得设置页检测设备时恰逢模型加载。
+// 持锁期间不要调用 gpu_probe（它自己会拿这把锁）
+std::mutex & ggml_registry_mutex();
 
 }  // namespace suzu

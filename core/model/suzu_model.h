@@ -58,7 +58,7 @@ public:
     // 硬件加速（ime-188）：权重放在 GPU 上；加载时预热用了多久（毫秒）
     bool on_gpu() const { return on_gpu_; }
     double warmup_ms() const { return warmup_ms_; }
-    // 测速：几种小批次单次解码耗时的中位数（毫秒），会清空 KV。只在加载阶段、没有别的请求时调用
+    // 测速：几种小批次单次解码耗时的中位数（毫秒），解码失败返回 -1；会清空 KV。只在加载阶段、没有别的请求时调用
     double measure_decode_ms();
 
     // 按当前批次 token 数选择本次解码的线程数（不超过线程池上限 opt.n_threads）
@@ -137,7 +137,7 @@ private:
     void release_seq(int seq);
     int decode_batch(const llama_batch & batch);
     bool init_context(const SuzuModel * thread_parent, std::string * err);
-    void warmup(const ContextLayout & layout);
+    bool warmup(const ContextLayout & layout);   // 失败（解码出错、结果异常）返回 false
 
     ModelOptions opt_;
     bool on_gpu_ = false;

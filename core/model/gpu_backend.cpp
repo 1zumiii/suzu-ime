@@ -57,7 +57,10 @@ GpuProbe run_probe() {
     if (!vulkan_loader_present()) { p.reason = "no_loader"; return p; }
     ggml_backend_reg_t reg = vk_reg_guarded();
     if (!reg) { p.reason = "init_failed"; return p; }
-    ggml_backend_register(reg);
+    {
+        std::lock_guard<std::mutex> lk(ggml_registry_mutex());
+        ggml_backend_register(reg);
+    }
     bool saw_discrete = false;
     for (size_t i = 0; i < ggml_backend_reg_dev_count(reg); i++) {
         ggml_backend_dev_t d = ggml_backend_reg_dev_get(reg, i);
@@ -84,6 +87,11 @@ bool gpu_backend_compiled() {
 #else
     return false;
 #endif
+}
+
+std::mutex & ggml_registry_mutex() {
+    static std::mutex mu;
+    return mu;
 }
 
 const GpuProbe & gpu_probe() {

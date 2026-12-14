@@ -1580,6 +1580,7 @@ void Engine::do_load(const EngineConfig & cfg) {
         std::lock_guard<std::mutex> lk(mu_);
         gen = cfg_gen_;
         stats_.loads++;
+        hw_ = HwAccelState{};   // 旧模型马上释放：加载完成前不再报告硬件加速状态
     }
     if (lexicon_thread_.joinable()) lexicon_thread_.join();   // 上一次加载的词典索引线程（它结束时要拿 mu_，此处不持锁）
     drop_typo_model();
@@ -1685,8 +1686,15 @@ void Engine::do_load(const EngineConfig & cfg) {
             std::string ce;
             std::unique_ptr<SuzuModel> cpu_copy = SuzuModel::load(co, &ce);
             accel.gpu_ms = ma->measure_decode_ms();
-            accel.cpu_ms = cpu_copy ? cpu_copy->measure_decode_ms() : 0;
-            if (cpu_copy && accel.gpu_ms >= accel.cpu_ms * kHwAccelMinGain) {
+            if (accel.gpu_ms >= 0 && mb) {
+                const double b_ms = mb->measure_decode_ms();   // 模型 B 也在 GPU 上：同样要能正常解码
+                if (b_ms < 0) accel.gpu_ms = -1;
+            }
+            accel.cpu_ms = cpu_copy ? cpu_copy->measure_decode_ms() : -1;
+            if (accel.gpu_ms < 0) {
+                keep = false;
+                accel.reason = "gpu_decode_failed";
+            } else if (accel.cpu_ms > 0 && accel.gpu_ms >= accel.cpu_ms * kHwAccelMinGain) {
                 keep = false;
                 accel.reason = "slower_than_cpu";
             }
@@ -1750,6 +1758,8 @@ void Engine::do_load(const EngineConfig & cfg) {
             failed_gen_ = gen;
             fusion_error_ = err;
             fusion_loaded_.clear();
+            hw_ = accel;            // 保留没启用的原因，但模型没加载上，不算在用
+            hw_.active = false;
             log_event("ERROR: load failed: %s", err.c_str());
         } else {
             // 进程退出时先停工作线程、释放模型，再让 ggml 的静态对象析构。atexit 的处理函数按注册的逆序执行，
@@ -1932,6 +1942,7 @@ void Engine::do_unload(const char * why, bool keep_pool) {
     }
     vocab_.reset();
     lexicon_.reset();
+    hw_ = HwAccelState{};   // 模型已卸载
     cache_.clear();
     lattice_snap_cache_.clear();
     lattice_snap_ctx_.clear();
