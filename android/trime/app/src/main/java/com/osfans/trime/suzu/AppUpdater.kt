@@ -22,6 +22,7 @@ import com.osfans.trime.BuildConfig
 import com.osfans.trime.R
 import com.osfans.trime.ui.common.SheetButton
 import com.osfans.trime.ui.common.settingsSheet
+import com.osfans.trime.util.toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -233,20 +234,32 @@ object AppUpdater {
         }
     }
 
+    /** 用内置的发布说明展示更新弹窗，供查看界面：不下载，不写更新状态（adb 传 EXTRA_PREVIEW_UPDATE 打开） */
+    fun showPreview(activity: Activity, scope: LifecycleCoroutineScope) {
+        val v = currentVersion.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+        val next = "${v.getOrElse(0) { 0 }}.${v.getOrElse(1) { 0 } + 1}.0"
+        val release = Release(next, ReleaseNotes.SAMPLE, RELEASES_PAGE, RemoteFile("preview.apk", RELEASES_PAGE, "", 48_300_000L))
+        showAvailable(activity, scope, release, allowSkip = false, onStatusChanged = {}, preview = true)
+    }
+
     private fun showAvailable(
         activity: Activity,
         scope: LifecycleCoroutineScope,
         release: Release,
         allowSkip: Boolean,
         onStatusChanged: () -> Unit,
+        preview: Boolean = false,
     ) {
         val sizeMb = "%.1f".format(release.apk.size / 1048576.0)
-        val notes = plainNotes(release.notes).let { if (it.length > 1200) it.take(1200) + "…" else it }
         val message = activity.getString(
             R.string.suzu_update_available_message,
             currentVersion,
             sizeMb,
-        ) + if (notes.isNotEmpty()) "\n\n$notes" else ""
+        )
+        // 说明单独限高滚动，安装与稍后按钮保持在说明下方可见
+        val notes = release.notes.takeIf { it.isNotBlank() }?.let {
+            ReleaseNotes.view(activity, it, maxHeightPx = (activity.resources.displayMetrics.heightPixels * 0.5).toInt())
+        }
         val extra = if (allowSkip && availableVersion(activity) == release.version) {
             SheetButton(activity.getString(R.string.suzu_update_skip)) {
                 prefs(activity).edit { putString(PREF_SKIPPED, release.version) }
@@ -259,7 +272,10 @@ object AppUpdater {
             icon = "download_outline",
             title = activity.getString(R.string.suzu_update_available, release.version),
             message = message,
-            confirm = SheetButton(activity.getString(R.string.suzu_update_install)) { downloadAndInstall(activity, scope, release) },
+            body = notes,
+            confirm = SheetButton(activity.getString(R.string.suzu_update_install)) {
+                if (preview) activity.toast(R.string.suzu_update_preview_note) else downloadAndInstall(activity, scope, release)
+            },
             cancel = activity.getString(R.string.suzu_update_later),
             extra = extra,
         ).show()
@@ -368,15 +384,6 @@ object AppUpdater {
     }
 
     /** 发布说明是 Markdown，对话框里只显示纯文字：链接只留文字，去掉标题井号、加粗与行内代码记号 */
-    fun plainNotes(md: String): String =
-        md.lines().joinToString("\n") { line ->
-            line.replace(Regex("\\[([^\\]]+)]\\([^)]*\\)"), "$1")
-                .replace(Regex("^#{1,6}\\s*"), "")
-                .replace("**", "")
-                .replace("`", "")
-                .replace(Regex("^\\s*[-*]\\s+"), "• ")
-        }.replace(Regex("\n{3,}"), "\n\n").trim()
-
     private fun openPage(context: Context, url: String) {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
     }

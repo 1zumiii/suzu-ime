@@ -393,6 +393,7 @@
     <string name="suzu_update_open_page">Releases page</string>
     <string name="suzu_update_available">Version %1$s is available</string>
     <string name="suzu_update_available_message">Installed version %1$s. Download size %2$s MB.</string>
+    <string name="suzu_update_preview_note">Preview data. Nothing will be downloaded.</string>
     <string name="suzu_update_install">Download and install</string>
     <string name="suzu_update_later">Later</string>
     <string name="suzu_update_skip">Skip this version</string>

@@ -210,6 +210,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun processIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_PREVIEW_UPDATE, false) == true) {
+            intent.removeExtra(EXTRA_PREVIEW_UPDATE)
+            AppUpdater.showPreview(this, lifecycleScope)
+        }
         val action = intent?.action ?: return
         when (action) {
             Intent.ACTION_MAIN -> if (SetupActivity.shouldShowUp()) {
@@ -343,5 +347,7 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val NOTIFICATION_ASKED = "suzu_notification_permission_asked"
         const val EXTRA_SETTINGS_ROUTE = "${BuildConfig.APPLICATION_ID}.EXTRA_SETTINGS_ROUTE"
+        /** 用内置的发布说明预览更新弹窗：adb shell am start -n <包名>/com.osfans.trime.ui.main.MainActivity --ez suzu_preview_update true */
+        const val EXTRA_PREVIEW_UPDATE = "suzu_preview_update"
     }
 }

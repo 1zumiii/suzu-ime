@@ -57,13 +57,4 @@ class AppUpdaterTest :
             AppUpdater.compareVersions("0.3", "0.3.0") shouldBe 0
             AppUpdater.compareVersions("0.3.1-rc1", "0.3.1") shouldBe 0
         }
-
-        "release notes become plain text" {
-            AppUpdater.plainNotes("## 变化\n- **新功能**\n\n\n\n- 修复 `bug`") shouldBe "变化\n• 新功能\n\n• 修复 bug"
-        }
-
-        "markdown links keep only their text" {
-            AppUpdater.plainNotes("默认模型换为 [PG200](https://huggingface.co/x)，见 [models.json](https://github.com/y)") shouldBe
-                "默认模型换为 PG200，见 models.json"
-        }
     })

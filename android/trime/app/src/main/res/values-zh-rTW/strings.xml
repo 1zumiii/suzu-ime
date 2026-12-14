@@ -389,6 +389,7 @@
     <string name="suzu_update_open_page">發行頁面</string>
     <string name="suzu_update_available">發現新版本 %1$s</string>
     <string name="suzu_update_available_message">目前版本 %1$s，下載大小 %2$s MB。</string>
+    <string name="suzu_update_preview_note">這是預覽資料，不會下載或安裝。</string>
     <string name="suzu_update_install">下載並安裝</string>
     <string name="suzu_update_later">稍後</string>
     <string name="suzu_update_skip">略過此版本</string>
