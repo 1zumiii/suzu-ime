@@ -1,0 +1,20 @@
+# b11632 的 CPU_REPACK 在 repack.cpp 内部选择 tensor_traits。仅在构建目录插入选择入口。
+set(_repack_src "${SUZU_LLAMA_DIR}/ggml/src/ggml-cpu/repack.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_repack_src}")
+file(READ "${_repack_src}" _repack)
+string(REPLACE "\r\n" "\n" _repack "${_repack}")
+string(SHA256 _hash "${_repack}")
+if(NOT _hash STREQUAL "5fa9f24cc2631609f40fa47a64078f77dccbe9f327711af91af671cd29b8b87d")
+  message(FATAL_ERROR "ggml-cpu/repack.cpp 与 b11632 不符，请核对 ARM 重排接口或设置 SUZU_ARM_Q8_R8=OFF")
+endif()
+
+set(_entry "static const ggml::cpu::tensor_traits * ggml_repack_get_optimal_repack_type(const struct ggml_tensor * cur) {")
+set(_r8_header "${CMAKE_CURRENT_LIST_DIR}/../third_party/llama.cpp/suzu_q8_r8.h")
+string(REPLACE "${_entry}" "#include \"${_r8_header}\"\n${_entry}\n    if (auto * r8 = suzu_select_q8_r8(cur)) return r8;" _repack "${_repack}")
+set(_generated "${CMAKE_CURRENT_BINARY_DIR}/suzu_repack.cpp")
+file(CONFIGURE OUTPUT "${_generated}" CONTENT "@_repack@" @ONLY)
+
+get_target_property(_cpu_sources ggml-cpu SOURCES)
+list(FILTER _cpu_sources EXCLUDE REGEX "(^|/)ggml-cpu/repack\\.cpp$")
+set_property(TARGET ggml-cpu PROPERTY SOURCES "${_cpu_sources};${_generated}")
+unset(_repack)

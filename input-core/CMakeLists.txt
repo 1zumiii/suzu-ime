@@ -224,6 +224,11 @@ if(SUZU_INPUT_CORE_TESTS)
     COMMAND suzu_core_unit_tests "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/pleroma-load" pleroma_load_check)
 
   if(SUZU_INPUT_CORE_WITH_AI AND NOT WIN32)
+    if(APPLE AND SUZU_ARM_Q8_R8 AND GGML_CPU_REPACK)
+      add_executable(suzu_q8_r8_test tests/q8_r8_test.cpp)
+      target_link_libraries(suzu_q8_r8_test PRIVATE ggml)
+      add_test(NAME suzu_q8_r8_test COMMAND suzu_q8_r8_test)
+    endif()
 
     # 崩溃熔断的故障注入：经过 C ABI，在子进程里制造段错误、被杀与计划内退出
     add_executable(suzu_breaker_crash_test tests/breaker_crash_test.c)

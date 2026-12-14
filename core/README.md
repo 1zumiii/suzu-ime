@@ -86,7 +86,8 @@ CMake 选项：
 |---|---|---|
 | `SUZU_BUILD_DAEMON` | Linux 与 Android 上 ON | 守护进程 `rimellmd`、应用内推理服务与客户端静态库 `suzu_client` |
 | `SUZU_BUILD_TOOLS` | OFF | 基准与对照工具，以及端到端测试 `suzu_engine_test` |
-| `SUZU_REPACK` | OFF | 默认打开 CPU 权重重排 |
+| `SUZU_REPACK` | macOS 上 ON，其余平台 OFF | 设置推理引擎的 CPU 权重重排默认值 |
+| `SUZU_ARM_Q8_R8` | macOS 上 ON，其余平台 OFF | 启用重排时，ARM DotProd 构建可用八列内核计算 Q8_0 矩阵乘。i8mm 构建沿用原内核 |
 | `SUZU_TEST_HOOKS` | OFF | 测量用：按环境变量 `SUZU_SLOWDOWN` 的倍数拉长每次解码，发布构建不要打开 |
 
 桌面端不单独构建本目录：`input-core` 用 `add_subdirectory` 引入，只取静态库，见 [input-core/README.md](../input-core/README.md)。
@@ -102,6 +103,10 @@ tests/run_all.sh core/build <suzu.gguf> <suzu.vocab.txt>
 不需要模型的单测分在 `logic/tests`、`addons/tests`、`pipeline/tests`、`client/tests` 四个独立的 CMake 工程里，用法见 [tests/README.md](../tests/README.md)。
 
 macOS 上的指令集基线固定为 M1（`armv8.4-a+dotprod+fp16`），不用 `-mcpu=native`，这样在新芯片上编出的库也能在 M1 上运行。在 M1 Pro 上与 `-mcpu=native` 对比，延迟没有差别。
+
+macOS 加载模型时会在内存中重排权重，保留原始 GGUF 文件。使用 PG200 和 Sophia 联合推理时，重排会多占用约 95 MiB 内存。沿用旧构建目录时，CMake 会保留缓存中的设置，可用 `-DSUZU_REPACK=ON` 开启重排。
+
+如需减少内存占用，用 `-DSUZU_REPACK=OFF` 重新配置并构建。如需保留重排并改用 llama.cpp 原有内核，设置 `-DSUZU_REPACK=ON -DSUZU_ARM_Q8_R8=OFF`。
 
 ### Windows
 

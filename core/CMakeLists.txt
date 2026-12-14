@@ -37,7 +37,7 @@ else()
 endif()
 option(SUZU_BUILD_DAEMON     "守护进程 rimellmd 与客户端静态库 suzu_client（Android，也可在 Linux 上做主机构建）" ${SUZU_DAEMON_DEFAULT})
 option(SUZU_BUILD_TOOLS      "基准工具与推理核心的端到端测试" OFF)
-option(SUZU_REPACK           "默认打开 llama.cpp 的 CPU 权重重排" OFF)
+option(SUZU_REPACK           "默认打开 llama.cpp 的 CPU 权重重排" ${APPLE})
 option(SUZU_TEST_HOOKS       "测量用：按环境变量 SUZU_SLOWDOWN 拉长每次解码（模拟低频设备）" OFF)
 
 if(MSVC)

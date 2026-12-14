@@ -59,6 +59,11 @@ elseif(APPLE)
 endif()
 add_subdirectory(${SUZU_LLAMA_DIR} llama EXCLUDE_FROM_ALL)
 
+option(SUZU_ARM_Q8_R8 "ARM DotProd 的 Q8_0 权重重排使用八列内核" ${APPLE})
+if(SUZU_ARM_Q8_R8 AND GGML_CPU_REPACK AND (APPLE OR ANDROID))
+  include("${CMAKE_CURRENT_LIST_DIR}/arm_q8_r8.cmake")
+endif()
+
 if(SUZU_VULKAN)
   # ggml 默认在第一次用后端注册表时就初始化 Vulkan（加载显卡驱动），只用 CPU 也一样。
   # 去掉 GGML_USE_VULKAN，注册表不再自动登记 Vulkan，由 core/model/gpu_backend.cpp 按需登记
