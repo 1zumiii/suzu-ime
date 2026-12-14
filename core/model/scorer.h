@@ -34,6 +34,7 @@ struct ModelOptions {
     int prefix_pool = 0;              // 词图前文池条数（<= 0 用默认 kPrefixPool；纠错上下文可收紧）
     int compact_prefix_max = 0;       // > 0 时按该前文上限推导 unified KV 与 batch 大小（用于纠错独立上下文）
     bool use_gpu = false;             // 硬件加速（ime-188）：权重与计算放到 gpu_probe() 选中的独显上；没有可用独显时加载失败
+    const std::atomic<bool> * cancel = nullptr;   // 后台加载/预热时的取消标志：非空且为 true 时尽早中止 warmup 与测速
 };
 
 // 一次操作的计时与计数（只含数字）

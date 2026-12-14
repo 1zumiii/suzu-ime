@@ -172,7 +172,7 @@ struct HwAccelState {
     bool requested = false;   // 设置打开了
     bool active = false;      // 模型实际在 GPU 上
     std::string device;       // 选中的显卡
-    std::string reason;       // 没启用的原因：gpu_probe 的 reason、gpu_load_failed、slower_than_cpu
+    std::string reason;       // 没启用的原因：warming_up、gpu_probe 的 reason、gpu_load_failed、slower_than_cpu
     double warmup_ms = 0, gpu_ms = 0, cpu_ms = 0;
 };
 // GPU 单次解码要低于 CPU 的这个比例才启用（留余量，避免两边差不多时白白占用显卡）
@@ -317,6 +317,11 @@ private:
     void worker_main();
     void do_load(const EngineConfig & cfg);
     void do_unload(const char * why, bool keep_pool);
+    struct PendingGpuSwap;
+    void start_gpu_warmup(const EngineConfig & cfg, const ModelPlan & plan, const ModelOptions & gpu_mo, uint64_t gen,
+                          const HwAccelState & base_accel);
+    void cancel_and_join_gpu();
+    void apply_pending_gpu(std::unique_ptr<PendingGpuSwap> swap);
     void start_lexicon_load_locked(const EngineConfig & cfg, uint64_t gen);
     void run_score(const std::shared_ptr<ScoreJob> & job);
     void run_lattice(const std::shared_ptr<ScoreJob> & job);
@@ -368,6 +373,9 @@ private:
     std::condition_variable cv_;       // 唤醒工作线程
     std::thread worker_;
     std::thread lexicon_thread_;       // 读词典索引（只由工作线程启动；下一次加载前与 shutdown 时回收）
+    std::thread gpu_thread_;           // 后台加载与预热 GPU 模型（CPU 先顶班期间运行；由工作线程启动与回收）
+    std::atomic<bool> gpu_cancel_{false};
+    std::unique_ptr<PendingGpuSwap> pending_gpu_;   // 受 mu_ 保护：后台 GPU 准备好后交给工作线程热切
     bool worker_running_ = false;
     bool stop_ = false;
 

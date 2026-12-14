@@ -321,6 +321,15 @@ struct Engine::ScoreJob {
     TypoResult typo_out;
 };
 
+struct Engine::PendingGpuSwap {
+    uint64_t gen = 0;
+    std::shared_ptr<Scorer> model;
+    FusedModel * fused = nullptr;
+    std::vector<PoolEntry> pool;
+    HwAccelState accel;
+    bool ok = false;   // true = 切到 GPU；false = 加载失败或比 CPU 慢，只更新 hw_ 原因
+};
+
 namespace {
 constexpr size_t kPrepTrack = 8;          // 记最近几段上文的准备状态
 constexpr double kOtherCtxWindowMs = 3000; // 这段时间内有过别的预解码请求：算 other_ctx
@@ -363,6 +372,8 @@ void Engine::set_config(const EngineConfig & cfg) {
     }
     if (reload) {
         cfg_gen_++;
+        gpu_cancel_.store(true, std::memory_order_relaxed);
+        pending_gpu_.reset();
         // 换模型时保留 lex_base_ 与 lex_bindings_，新模型就绪后在同一代文本索引上直接重绑或复用视图
         // 调用方立即看到“未就绪”；真正的释放在工作线程上做
         vocab_.reset();
@@ -432,6 +443,8 @@ void Engine::set_enabled(bool on) {
     }
     enabled_ = on;
     if (!on) {
+        gpu_cancel_.store(true, std::memory_order_relaxed);
+        pending_gpu_.reset();
         vocab_.reset();
         cache_.clear();
         lattice_snap_cache_.clear();
@@ -1383,6 +1396,7 @@ void Engine::shutdown() {
         std::unique_lock<std::mutex> lk(mu_);
         if (!worker_running_ || worker_abandoned_) return;
         stop_ = true;
+        gpu_cancel_.store(true, std::memory_order_relaxed);
         cv_.notify_all();
         t = std::move(worker_);
         if (shared) {
@@ -1398,10 +1412,12 @@ void Engine::shutdown() {
     }
     if (t.joinable()) t.join();
     if (lexicon_thread_.joinable()) lexicon_thread_.join();
+    if (gpu_thread_.joinable()) gpu_thread_.join();
     std::lock_guard<std::mutex> lk(mu_);
     worker_running_ = false;
     stop_ = false;
     load_requested_ = unload_requested_ = prepare_pending_ = false;
+    pending_gpu_.reset();
     vocab_.reset();
     lexicon_.reset();
     hw_ = HwAccelState{};
@@ -1458,6 +1474,13 @@ void Engine::worker_main() {
             EngineConfig cfg = cfg_;
             lk.unlock();
             do_load(cfg);
+            lk.lock();
+            continue;
+        }
+        if (pending_gpu_) {
+            auto swap = std::move(pending_gpu_);
+            lk.unlock();
+            apply_pending_gpu(std::move(swap));
             lk.lock();
             continue;
         }
@@ -1565,6 +1588,7 @@ void Engine::worker_main() {
     // 退出：还在排队的请求一律以失败结束
     fail_queue_locked();
     lk.unlock();
+    cancel_and_join_gpu();
     drop_typo_model();
     fused_ = nullptr;
     model_.reset();
@@ -1577,6 +1601,190 @@ void Engine::worker_main() {
     exit_cv_.notify_all();
 }
 
+namespace {
+
+std::string model_pool_key(const std::string & path, const std::string & vocab, const ModelOptions & o) {
+    char opts[160];
+    std::snprintf(opts, sizeof opts, "|%d|%d|%d|%d|%d|%d|%d|%d|%d", o.n_threads, o.small_batch_threads,
+                  o.max_candidates, o.gen_beam, o.repack ? 1 : 0, o.poll, o.identify_model ? 1 : 0, o.context_slots,
+                  o.use_gpu ? 1 : 0);
+    return path + '\t' + vocab + opts;
+}
+
+}  // namespace
+
+void Engine::cancel_and_join_gpu() {
+    gpu_cancel_.store(true, std::memory_order_relaxed);
+    if (gpu_thread_.joinable()) gpu_thread_.join();
+    std::unique_ptr<PendingGpuSwap> stale;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        stale = std::move(pending_gpu_);
+    }
+    stale.reset();
+}
+
+void Engine::start_gpu_warmup(const EngineConfig & cfg, const ModelPlan & plan, const ModelOptions & gpu_mo,
+                              uint64_t gen, const HwAccelState & base_accel) {
+    if (gpu_thread_.joinable()) gpu_thread_.join();
+    gpu_cancel_.store(false, std::memory_order_relaxed);
+    log_event("hw accel: CPU serving while GPU warms up in background (%s)", base_accel.device.c_str());
+    gpu_thread_ = std::thread([this, cfg, plan, gpu_mo, gen, base_accel] {
+        auto cancelled = [&] { return gpu_cancel_.load(std::memory_order_relaxed); };
+        HwAccelState accel = base_accel;
+        accel.reason.clear();
+        std::vector<PoolEntry> next_pool;
+        std::string err;
+        auto load_one = [&](const std::string & path, const std::string & vocab,
+                            const char * which) -> std::shared_ptr<SuzuModel> {
+            if (cancelled()) return nullptr;
+            ModelOptions o = gpu_mo;
+            o.model_path = path;
+            o.vocab_path = vocab;
+            o.cancel = &gpu_cancel_;
+            const std::string key = model_pool_key(path, vocab, o);
+            for (auto & e : next_pool) if (e.key == key) return e.model;
+            std::string e1;
+            std::unique_ptr<SuzuModel> m = SuzuModel::load(o, &e1);
+            if (!m) {
+                if (err.empty()) err = std::string(which) + ": " + e1;
+                return nullptr;
+            }
+            std::shared_ptr<SuzuModel> sp(std::move(m));
+            next_pool.push_back({key, sp});
+            return sp;
+        };
+
+        std::shared_ptr<SuzuModel> ma = load_one(plan.model, plan.vocab, plan.fused ? "model A" : "model");
+        std::shared_ptr<SuzuModel> mb = plan.fused && ma ? load_one(plan.model_b, plan.vocab_b, "model B") : nullptr;
+        if (cancelled()) return;
+
+        bool keep = ma && (!plan.fused || mb);
+        if (!keep) accel.reason = "gpu_load_failed: " + err;
+        if (keep) {
+            accel.warmup_ms = ma->warmup_ms() + (mb ? mb->warmup_ms() : 0);
+            ModelOptions co = gpu_mo;
+            co.use_gpu = false;
+            co.identify_model = false;
+            co.model_path = plan.model;
+            co.vocab_path = plan.vocab;
+            co.cancel = &gpu_cancel_;
+            std::string ce;
+            std::unique_ptr<SuzuModel> cpu_copy = SuzuModel::load(co, &ce);
+            if (cancelled()) return;
+            accel.gpu_ms = ma->measure_decode_ms();
+            if (accel.gpu_ms >= 0 && mb && !cancelled()) {
+                const double b_ms = mb->measure_decode_ms();
+                if (b_ms < 0) accel.gpu_ms = -1;
+            }
+            if (cancelled()) return;
+            accel.cpu_ms = cpu_copy ? cpu_copy->measure_decode_ms() : -1;
+            cpu_copy.reset();
+            if (cancelled()) return;
+            if (accel.gpu_ms < 0) {
+                keep = false;
+                accel.reason = "gpu_decode_failed";
+            } else if (accel.cpu_ms > 0 && accel.gpu_ms >= accel.cpu_ms * kHwAccelMinGain) {
+                keep = false;
+                accel.reason = "slower_than_cpu";
+            }
+        }
+
+        auto swap = std::make_unique<PendingGpuSwap>();
+        swap->gen = gen;
+        swap->accel = accel;
+        if (keep) {
+            std::shared_ptr<Scorer> m;
+            FusedModel * fm = nullptr;
+            if (plan.fused) {
+                std::unique_ptr<FusedModel> f = FusedModel::create(ma, mb, cfg.fusion_schedule != 0, &err);
+                if (f) {
+                    f->set_weight_a(cfg.weight_a);
+                    fm = f.get();
+                    m = std::shared_ptr<Scorer>(std::move(f));
+                }
+            } else {
+                m = ma;
+            }
+            if (m && !cancelled()) {
+                TokenSeq warm = {kBosToken, kUnkToken, kUnkToken};
+                std::vector<double> sc;
+                m->score(warm, {{kUnkToken}, {kUnkToken, kUnkToken}}, &sc, nullptr);
+                m->reset();
+                swap->model = std::move(m);
+                swap->fused = fm;
+                swap->pool = std::move(next_pool);
+                swap->accel.active = true;
+                swap->accel.reason.clear();
+                swap->ok = true;
+            } else {
+                swap->accel.active = false;
+                swap->accel.reason = "gpu_load_failed: " + err;
+                swap->ok = false;
+            }
+        }
+        if (cancelled()) return;
+
+        std::unique_ptr<PendingGpuSwap> dropped;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (!cancelled() && !stop_ && gen == loaded_gen_ && state_ == EngineState::Ready && enabled_) {
+                pending_gpu_ = std::move(swap);
+                cv_.notify_all();
+            } else {
+                dropped = std::move(swap);
+            }
+        }
+        dropped.reset();
+    });
+}
+
+void Engine::apply_pending_gpu(std::unique_ptr<PendingGpuSwap> swap) {
+    if (!swap) return;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (swap->gen != loaded_gen_ || state_ != EngineState::Ready || !enabled_ || unload_requested_ ||
+            load_requested_) {
+            return;   // 配置已变或已卸载：在锁外释放 swap
+        }
+        if (!swap->ok) {
+            hw_ = swap->accel;
+            hw_.active = false;
+            log_event("hw accel off: %s (gpu %.2f ms, cpu %.2f ms)", hw_.reason.c_str(), hw_.gpu_ms, hw_.cpu_ms);
+        }
+    }
+    if (!swap->ok) {
+        notify_load();
+        return;
+    }
+
+    // 锁外热切工作线程独占的模型与实例池，旧 CPU 实例在函数返回时于锁外析构
+    drop_typo_model();
+    typo_mo_.use_gpu = true;
+    typo_load_failed_ = false;
+    swap->model->set_abort(&abort_flag_, &heartbeat_);
+    std::shared_ptr<Scorer> old_model = std::move(model_);
+    std::vector<PoolEntry> old_pool = std::move(pool_);
+    model_ = std::move(swap->model);
+    fused_ = swap->fused;
+    pool_ = std::move(swap->pool);
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (swap->gen == loaded_gen_ && state_ == EngineState::Ready) {
+            hw_ = swap->accel;
+            hw_.active = true;
+            decode_ms_base_ = token_ms_base_ = 0;
+            last_prepared_.clear();
+            clear_prep_track_locked();
+            log_event("hw accel on (switched from CPU): %s (warmup %.0f ms, gpu %.2f ms, cpu %.2f ms)",
+                      hw_.device.c_str(), hw_.warmup_ms, hw_.gpu_ms, hw_.cpu_ms);
+        }
+    }
+    old_model.reset();
+    old_pool.clear();
+    notify_load();
+}
+
 void Engine::do_load(const EngineConfig & cfg) {
     uint64_t gen;
     {
@@ -1586,6 +1794,7 @@ void Engine::do_load(const EngineConfig & cfg) {
         hw_ = HwAccelState{};   // 旧模型马上释放：加载完成前不再报告硬件加速状态
     }
     if (lexicon_thread_.joinable()) lexicon_thread_.join();   // 上一次加载的词典索引线程（它结束时要拿 mu_，此处不持锁）
+    cancel_and_join_gpu();
     drop_typo_model();
     fused_ = nullptr;
     model_.reset();
@@ -1635,16 +1844,33 @@ void Engine::do_load(const EngineConfig & cfg) {
     typo_load_failed_ = false;
 
     // 已在池里、路径与选项都相同的实例直接复用；池里只留这次用到的
+    // 硬件加速冷加载（池里尚无 GPU 实例且非同步回放）时：工作线程先用 CPU 秒开顶班，
+    // 后台线程加载并预热 GPU，就绪后无缝热切，免得冷缓存首次预热（~9 s）期间 AI 不可用
+    bool defer_gpu = false;
+    ModelOptions gpu_mo;
+    if (mo.use_gpu && !sync_ai()) {
+        auto in_pool = [&](const std::string & path, const std::string & vocab) {
+            const std::string key = model_pool_key(path, vocab, mo);
+            for (const auto & e : pool_) if (e.key == key && e.model) return true;
+            return false;
+        };
+        const bool all_cached = in_pool(plan.model, plan.vocab) && (!plan.fused || in_pool(plan.model_b, plan.vocab_b));
+        if (!all_cached) {
+            defer_gpu = true;
+            gpu_mo = mo;
+            mo.use_gpu = false;
+            typo_mo_.use_gpu = false;
+            accel.reason = "warming_up";
+        }
+    }
+
     std::vector<PoolEntry> next_pool;
     std::string err;
     auto acquire = [&](const std::string & path, const std::string & vocab, const char * which) -> std::shared_ptr<SuzuModel> {
         ModelOptions o = mo;
         o.model_path = path;
         o.vocab_path = vocab;
-        char opts[160];
-        std::snprintf(opts, sizeof opts, "|%d|%d|%d|%d|%d|%d|%d|%d|%d", o.n_threads, o.small_batch_threads, o.max_candidates,
-                      o.gen_beam, o.repack ? 1 : 0, o.poll, o.identify_model ? 1 : 0, o.context_slots, o.use_gpu ? 1 : 0);
-        const std::string key = path + '\t' + vocab + opts;
+        const std::string key = model_pool_key(path, vocab, o);
         for (auto & e : next_pool) if (e.key == key) return e.model;
         for (auto & e : pool_) {
             if (e.key == key && e.model) {
@@ -1838,6 +2064,14 @@ void Engine::do_load(const EngineConfig & cfg) {
         }
     }
     notify_load();
+    if (defer_gpu) {
+        bool start_bg = false;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            start_bg = (gen == loaded_gen_ && state_ == EngineState::Ready && enabled_ && !stop_);
+        }
+        if (start_bg) start_gpu_warmup(cfg, plan, gpu_mo, gen, accel);
+    }
 }
 
 void Engine::apply_weights(const ScoreJob & job) {
@@ -1928,6 +2162,7 @@ void Engine::start_lexicon_load_locked(const EngineConfig & cfg, uint64_t gen) {
 }
 
 void Engine::do_unload(const char * why, bool keep_pool) {
+    cancel_and_join_gpu();
     bool had = model_ != nullptr;
     drop_typo_model();
     fused_ = nullptr;

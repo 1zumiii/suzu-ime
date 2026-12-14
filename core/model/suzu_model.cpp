@@ -350,6 +350,7 @@ bool SuzuModel::warmup(const ContextLayout & layout) {
     if (sizes.empty() || sizes.back() != nb) sizes.push_back(nb);
     for (int n : sizes) {
         for (int variant = 0; variant < 4; variant++) {
+            if (opt_.cancel && opt_.cancel->load(std::memory_order_relaxed)) return false;
             const bool all_logits = variant & 1;
             const int pre = (variant & 2) ? std::min(8, T / 2) : 0;
             const int span = T - pre;
@@ -387,6 +388,7 @@ double SuzuModel::measure_decode_ms() {
     std::vector<double> times;
     for (int rep = 0; rep < 6; rep++) {
         for (int n : {2, 4, 8, 16}) {
+            if (opt_.cancel && opt_.cancel->load(std::memory_order_relaxed)) return -1;
             if (pre + n > T || pre + n > layout.n_ctx) continue;
             llama_memory_clear(llama_get_memory(ctx_), false);
             Batch p(pre);
