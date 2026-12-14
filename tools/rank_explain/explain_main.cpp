@@ -242,6 +242,7 @@ struct LiveCase {
     std::vector<Choice> choices;
     bool pair_init = false;
     bool stats = false;
+    std::optional<TypoOutcome> typo;   // 键盘误触纠错的假后端结果（脚本 typo 行）
     int repeat = 1;          // 同一会话里连续跑几次（第二次起命中打分缓存）
 };
 
@@ -267,6 +268,7 @@ void run_live(const LiveCase & lc, bool explain_on, J & j) {
     };
     fb.gen = lc.gen;
     fb.lat = lc.lattice;
+    fb.typo_r = lc.typo;
     Shared & sh = shared();
     sh.filter_cache.reset();
     sh.cand_cap.reset();
@@ -444,6 +446,14 @@ int main(int argc, char ** argv) {
         else if (c == "choice") lc.choices.push_back({at(1), at(2), at(3), std::stod(at(4))});
         else if (c == "stats") lc.stats = at(1) == "1";
         else if (c == "repeat") lc.repeat = std::max(1, std::stoi(at(1)));
+        else if (c == "typo") {   // typo 文字 代价 分差（NA = 精确词图为空）
+            TypoOutcome t;
+            t.ok = true;
+            t.text = at(1);
+            t.cost = std::stod(at(2));
+            t.margin = opt_num(at(3));
+            lc.typo = t;
+        }
         else if (c == "cand") {
             Cand x;
             x.text = at(1); x.type = at(2); x.start = std::stoul(at(3)); x.end = std::stoul(at(4));

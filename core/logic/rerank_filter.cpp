@@ -468,28 +468,43 @@ struct RerankFilter::Impl {
         return true;
     }
 
-    bool fuzzy_raw(const Cand & c, const std::string & input) {
+    // 候选读音与输入的对应。Loose：每个音节可只取前缀（简拼、未打完的音节），与 Rime 的补全和派生拼写口径接近；
+    // Strict：每个音节要么打全，要么只打声母（b、zh 等），即 Suzu 词典索引自己能切出来的写法；
+    // TailPrefix：同 Strict，只有最后一个音节可以只打了前缀（还没打完）。读音拿不到时返回空。
+    enum class Spell { Loose, Strict, TailPrefix };
+    std::optional<bool> reading_match(const Cand & c, const std::string & input, Spell mode) {
         auto sylls = comment_syllables(c.comment);
         if (!sylls) sylls = reverse_syllables(c.text);
-        if (!sylls) return false;
+        if (!sylls) return std::nullopt;
         std::string seg = input;
         if (c.end > c.start) seg = input.substr(std::min(c.start, input.size()), c.end - c.start);
         std::string s2;
         for (char ch : to_lower(seg)) if (ch >= 'a' && ch <= 'z') s2 += ch;
         seg = replace_all(s2, "v", "u");
-        if (seg.empty()) return false;
+        if (seg.empty()) return std::nullopt;
         const auto & sy = *sylls;
+        auto len_ok = [&](const std::string & opt, size_t len, size_t i) {
+            if (mode == Spell::Loose || len == opt.size() || len == 1) return true;
+            if (mode == Spell::TailPrefix && i + 1 == sy.size()) return true;
+            return len == 2 && opt.size() > 2 && opt[1] == 'h' && (opt[0] == 'z' || opt[0] == 'c' || opt[0] == 's');
+        };
         std::function<bool(size_t, size_t)> m = [&](size_t i, size_t pos) -> bool {
             if (i >= sy.size()) return pos == seg.size();
             for (const auto & opt : sy[i]) {
                 for (size_t len = 1; len <= opt.size(); len++) {
-                    if (pos + len <= seg.size() && seg.compare(pos, len, opt, 0, len) == 0 && m(i + 1, pos + len))
+                    if (pos + len <= seg.size() && seg.compare(pos, len, opt, 0, len) == 0 && len_ok(opt, len, i) &&
+                        m(i + 1, pos + len))
                         return true;
                 }
             }
             return false;
         };
-        return !m(0, 0);
+        return m(0, 0);
+    }
+
+    bool fuzzy_raw(const Cand & c, const std::string & input) {
+        auto r = reading_match(c, input, Spell::Loose);
+        return r && !*r;
     }
 
     // ------------------------------------------------ 杂项
@@ -980,6 +995,22 @@ struct RerankFilter::Impl {
         if ((int)input.size() < cfg.typo_min_chars) return std::nullopt;
         for (char c : input) if (c < 'a' || c > 'z') return std::nullopt;
         if (all[0].start != 0) return std::nullopt;
+        // 纠错的分差只和 Suzu 词典索引切出的精确整句比。索引只认打全的音节和声母，不认 Rime 对最后一个音节的补全
+        // （shiyon 读成“使用”）。首位是这样读出的整段候选时，精确池里没有它，分差比的是“是哟呢”这类凑出来的句子，
+        // 纠错几乎必胜；而用户多半还没打完这个音节。这时不插纠错，交给原排序。
+        // 派生拼写和模糊音（xui→xiu、diang→dian、ci→chi）读出的首位照旧判定：这类输入多是真误触。
+        if (all[0].end == input.size()) {
+            Cand head = all[0];   // 注释后面可能已挂上角标（◇ 等），只取［］里的读音
+            if (auto a = head.comment.find("［"), b = head.comment.find("］");
+                a != std::string::npos && b != std::string::npos && b > a)
+                head.comment = head.comment.substr(a, b + std::string("］").size() - a);
+            auto strict = reading_match(head, input, Spell::Strict);
+            auto tail = strict && !*strict ? reading_match(head, input, Spell::TailPrefix) : std::nullopt;
+            if (tail && *tail) {
+                dbg("typo: skip, head completes the last syllable");
+                return std::nullopt;
+            }
+        }
         const std::string context = strip_spaces(f.context_text());
         const std::string key = context + "\x01" + input;
         TypoOutcome r;

@@ -109,6 +109,10 @@ def to_script(case, readings, explain=True):
         L.append(f"gen\t{clean(g['w'])}\t{repr(float(g['s']))}\t{int(g['r'])}")
     for g in case.get("lattice") or []:
         L.append(f"lattice\t{clean(g['w'])}\t{float(g['s'])!r}")
+    if case.get("typo"):
+        t = case["typo"]
+        m = t.get("margin")
+        L.append(f"typo\t{clean(t['w'])}\t{float(t['cost'])!r}\t{'NA' if m is None else repr(float(m))}")
     for q, words in (case.get("tails") or {}).items():
         for w in words:
             L.append(f"tail\t{clean(q)}\t{clean(w)}\t0\t{len(q)}\tphrase")
@@ -197,8 +201,10 @@ class Ids:
             iid = "s2x"
         elif step in ("typo",):
             iid = "typo"
+            self.gen_ids[item["text"]] = iid   # 之后各步（final 等）沿用同一编号，首位不算被改
         elif step in ("mixed_lower",):
             iid = "mix"
+            self.gen_ids[item["text"]] = iid
         else:
             iid = "x?"
         self.text_of.setdefault(iid, item["text"])

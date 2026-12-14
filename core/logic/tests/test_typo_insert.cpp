@@ -20,6 +20,14 @@ Cand sent(const std::string & text, size_t end) {
     return c;
 }
 
+// Rime 词条：comment 是方案 spelling_hints 给的读音（［］包着）
+Cand word(const std::string & text, size_t end, const std::string & reading) {
+    Cand c = sent(text, end);
+    c.type = "phrase";
+    c.comment = "［" + reading + "］";
+    return c;
+}
+
 struct Run {
     std::vector<std::string> out;
     int calls = 0;
@@ -110,4 +118,43 @@ TCASE("typo_insert") {
     // 同一（上文, 输入）只问一次
     auto twice = run("shuirujiu", zh, corr("输入法", 2, 6.0), nullptr, 3);
     CHECK(twice.calls == 1);
+}
+
+TCASE("typo_insert_tail_completion") {
+    // #8 shi yon：Rime 把没打完的末音节 yon 补全成 yong，首位“使用”；Suzu 词典索引不认 yon，精确池只有“是哟呢”之类，
+    // 纠错 yon→yin 的“是因”对它分差很大。首位只靠补全末音节读出时，不插纠错，也不问后端。
+    const std::vector<Cand> shiyon = {word("使用", 6, "shǐ yòng"), word("是用", 6, "shì yòng"), word("试用", 6, "shì yòng")};
+    auto keep = run("shiyon", shiyon, corr("是因", 2, 12.0));
+    CHECK(!keep.out.empty() && keep.out[0] == "使用");
+    CHECK(!has(keep.out, "是因"));
+    CHECK(keep.post_head == SelectInfo::PostHead::Unchanged);
+    CHECK(keep.calls == 0);
+    // 精确词图为空（没有分差）时同样不插
+    auto keep_empty = run("shiyon", shiyon, corr("是因", 2, std::nullopt));
+    CHECK(!keep_empty.out.empty() && keep_empty.out[0] == "使用");
+
+    // 模糊音、派生拼写读出的首位照旧判定：这类输入多是真误触（xuihua→对话，F3 开发集里占多数）
+    auto fuzzy_head = run("baoci", {word("保持", 5, "bǎo chí")}, corr("保底", 3, 12.0));
+    CHECK(!fuzzy_head.out.empty() && fuzzy_head.out[0] == "保底");
+    auto derived = run("xuihua", {word("绣花", 6, "xiù huā")}, corr("对话", 2, 12.0));
+    CHECK(!derived.out.empty() && derived.out[0] == "对话");
+    // 中间音节没打完不算补全（dayint：yin 不是末音节）
+    auto mid = run("dayint", {word("答应他", 6, "dā yìng tā")}, corr("答应", 2, 12.0));
+    CHECK(!mid.out.empty() && mid.out[0] == "答应");
+
+    // 对照：首位按打全的音节读得通（精确池里也有它），照旧按分差判定
+    auto strict = run("baoci", {word("褒词", 5, "bāo cí")}, corr("保底", 3, 12.0));
+    CHECK(!strict.out.empty() && strict.out[0] == "保底");
+    const std::vector<Cand> shiyong = {word("使用", 7, "shǐ yòng"), word("是用", 7, "shì yòng")};
+    auto full = run("shiyong", shiyong, corr("适应", 2, 12.0));
+    CHECK(!full.out.empty() && full.out[0] == "适应");
+    // 简拼（只打声母）是索引认得的写法：照旧判定
+    auto abbrev = run("shiy", {word("使用", 4, "shǐ yòng"), word("是用", 4, "shì yòng")}, corr("是以", 2, 12.0));
+    CHECK(!abbrev.out.empty() && abbrev.out[0] == "是以");
+    auto zh_initial = run("shuzh", {word("书桌", 5, "shū zhuō")}, corr("书柜", 2, 12.0));
+    CHECK(!zh_initial.out.empty() && zh_initial.out[0] == "书柜");
+    // 首位没覆盖整段：不看读音，照旧判定
+    std::vector<Cand> part = {word("使", 3, "shǐ"), word("是", 3, "shì")};
+    auto partial = run("shiyon", part, corr("是因", 2, 12.0));
+    CHECK(!partial.out.empty() && partial.out[0] == "是因");
 }
