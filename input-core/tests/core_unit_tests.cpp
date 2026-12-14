@@ -571,7 +571,7 @@ void test_settings_describe_and_read() {
     CHECK(d.find(R"("key":"llm_rerank/lattice_async","group":"AI 重排","type":"bool")") != std::string::npos);
     CHECK(d.find(R"("default":true,"safe":true})") != std::string::npos);
     CHECK(d.find(R"("key":"llm_rerank/long_sentence_keep")") != std::string::npos);
-    CHECK(d.find(R"("key":"llm_rerank/stage2","group":"AI 排序","type":"bool")") != std::string::npos);
+    CHECK(d.find(R"("key":"llm_rerank/stage2","group":"AI 重排","type":"bool")") != std::string::npos);
     CHECK(d.find(R"("default":1.5,"min":0,"max":10,"step":0.1)") != std::string::npos);
     // 退格撤回时限：AI 与排序页（不是 safe），0～10 秒，默认 3
     CHECK(d.find(R"("key":"recent_boost_filter/undo_seconds","group":"最近用过的词","type":"int")") != std::string::npos);
@@ -734,8 +734,8 @@ void test_settings_write() {
                          "patch:\n"
                          "  \"llm_rerank/unified/top_gate\": 2.0\n"
                          "  \"llm_rerank/unified/alpha\": 0.123457\n"
-                         "  \"llm_rerank/stage2\": false\n"
-                         "  \"recent_boost_filter/idx\": 3\n"));
+                         "  \"recent_boost_filter/idx\": 3\n"
+                         "  \"llm_rerank/stage2\": false\n"));
     // 不再改动 rime_ice.custom.yaml（由方案 __patch 链直接引用 suzu_settings）
     CHECK_EQ(slurp(dir / "rime_ice.custom.yaml"), std::string(kCustom));
     CHECK(!fs::exists(dir / "rime_ice.custom.yaml.bak-before-settings"));
@@ -771,7 +771,7 @@ void test_settings_write() {
              SUZU_E_VALIDATION);
     CHECK(errors.find(R"("llm_rerank/unified/top_gate":"首位门控 须在 0 到 10 之间")") != std::string::npos);
     CHECK(errors.find(R"("llm_rerank/max_candidates":"重排候选数 须为整数")") != std::string::npos);
-    CHECK(errors.find(R"("llm_rerank/stage2":"四字两阶段排序 须为开或关")") != std::string::npos);
+    CHECK(errors.find(R"("llm_rerank/stage2":"长句嵌套推理 须为开或关")") != std::string::npos);
     CHECK(errors.find(R"("recent_boost_filter/idx":"提升到第几位 须为数字")") != std::string::npos);
     CHECK(errors.find(R"("bogus":"未知设置：bogus")") != std::string::npos);
     CHECK(errors.find("unified/fb") == std::string::npos);

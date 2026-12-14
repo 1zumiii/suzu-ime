@@ -502,8 +502,8 @@
     <string name="suzu_delete_model_message">AI reranking will be turned off.</string>
     <string name="suzu_delete_grammar_message">Sentence-level selection will stop using the grammar model.</string>
     <string name="suzu_delete">Delete</string>
-    <string name="suzu_f_stage2">Sentence input</string>
-    <string name="suzu_f_stage2_summary">Generates sentence candidates for long input in segments</string>
+    <string name="suzu_f_stage2">Nested inference for long sentences</string>
+    <string name="suzu_f_stage2_summary">Adds the earlier result to the context, runs inference again on the remaining pinyin, and adds a sentence candidate that fits the context better.</string>
     <string name="suzu_f_generate">Candidate generation</string>
     <string name="suzu_f_generate_summary">Adds words Rime did not offer when typing abbreviations</string>
     <string name="suzu_f_fixhint">Correction hints</string>

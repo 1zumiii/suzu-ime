@@ -501,8 +501,8 @@
     <string name="suzu_delete_model_message">删除后将关闭 AI 重排。</string>
     <string name="suzu_delete_grammar_message">删除后，整句选字将停用语法模型。</string>
     <string name="suzu_delete">删除</string>
-    <string name="suzu_f_stage2">整句输入</string>
-    <string name="suzu_f_stage2_summary">长输入分段生成整句候选</string>
+    <string name="suzu_f_stage2">长句嵌套推理</string>
+    <string name="suzu_f_stage2_summary">将前段推理结果纳入上文，对剩余拼音进行二次推理，补充更符合语境的整句候选。</string>
     <string name="suzu_f_generate">候选生成</string>
     <string name="suzu_f_generate_summary">简拼时补充 Rime 没给出的词</string>
     <string name="suzu_f_fixhint">选错修正提示</string>
