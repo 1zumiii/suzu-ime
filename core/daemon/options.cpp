@@ -31,6 +31,7 @@ bool parse_options(int argc, char ** argv, Options * o, int * exit_code) {
             continue;
         }
         if (a == "--repack") { o->repack = true; o->raw_args.push_back(a); continue; }
+        if (a == "--no-repack") { o->repack = false; o->raw_args.push_back(a); continue; }
         const char * v = need();
         if (!v) { print_usage(); *exit_code = 64; return false; }
         if (a == "--port") o->port = atoi(v);

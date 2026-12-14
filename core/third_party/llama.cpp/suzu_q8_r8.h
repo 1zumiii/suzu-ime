@@ -3,9 +3,9 @@
 // The layout is private to CPU_REPACK. GGUF weights and b11632 activation quantization stay unchanged.
 #pragma once
 
-#if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD) && !defined(__ARM_FEATURE_MATMUL_INT8)
+#if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
 #include <arm_neon.h>
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(__ANDROID__)
 #include "suzu_r8_cache.h"
 #endif
 
@@ -19,13 +19,13 @@ struct suzu_q8_block {
 static_assert(QK8_0 == 32 && sizeof(suzu_q8_block) == 8 * sizeof(block_q8_0));
 
 class suzu_q8_r8 final : public tensor_traits_base {
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(__ANDROID__)
     std::shared_ptr<void> mapping;
 #endif
     int repack(ggml_tensor * t, const void * data, size_t size) override {
         GGML_ASSERT(size == ggml_nbytes(t) && t->ne[1] % 8 == 0);
         GGML_LOG_DEBUG("repack tensor %s with suzu_q8_r8\n", t->name);
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(__ANDROID__)
         if (auto * cache = suzu::R8Cache::current) {
             auto mapped = cache->get(data, size, t->ne[0], [&](void * dst) { pack(t, data, dst); });
             if (mapped) {
@@ -124,7 +124,7 @@ class suzu_q8_r8 final : public tensor_traits_base {
 
         const int64_t groups = w->ne[1] / 8;
         const void * data = w->data;
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(__ANDROID__)
         if (mapping) data = mapping.get();
 #endif
         const int64_t end = groups * (p->ith + 1) / p->nth;

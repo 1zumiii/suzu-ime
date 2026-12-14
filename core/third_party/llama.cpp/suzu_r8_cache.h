@@ -1,6 +1,8 @@
 #pragma once
 
+#ifdef __APPLE__
 #include <CommonCrypto/CommonDigest.h>
+#endif
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -12,6 +14,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -22,17 +25,32 @@ namespace suzu {
 // Only the synchronous model loader opts in. Cloned contexts retain the same
 // mappings through the model's shared deleter, including after a hot swap.
 struct R8Cache {
+    using Digest = std::array<unsigned char, 32>;
     using Owners = std::vector<std::shared_ptr<void>>;
     std::shared_ptr<Owners> owners = std::make_shared<Owners>();
     inline static thread_local R8Cache * current = nullptr;
     R8Cache * previous = current;
     std::filesystem::path dir;
 
-    explicit R8Cache(bool enabled) {
+    explicit R8Cache(bool enabled, const std::string & model_path = "") {
+        (void)model_path;
         current = nullptr;
-        const char * home = std::getenv("HOME");
-        if (!enabled || !home || *home != '/') return;
-        dir = std::filesystem::path(home) / "Library/Caches/izumiii.suzu.inputmethod.Suzu/r8-v1";
+        if (!enabled) return;
+        const char * env_dir = std::getenv("SUZU_R8_CACHE_DIR");
+        if (env_dir && *env_dir == '/') {
+            dir = env_dir;
+        } else {
+#ifdef __APPLE__
+            const char * home = std::getenv("HOME");
+            if (!home || *home != '/') return;
+            dir = std::filesystem::path(home) / "Library/Caches/izumiii.suzu.inputmethod.Suzu/r8-v1";
+#else
+            if (model_path.empty()) return;
+            auto parent = std::filesystem::path(model_path).parent_path();
+            if (parent.empty()) return;
+            dir = parent / ".r8-v1";
+#endif
+        }
         std::error_code ec;
         std::filesystem::create_directories(dir, ec);
         struct stat st;
@@ -45,10 +63,49 @@ struct R8Cache {
     R8Cache(const R8Cache &) = delete;
     R8Cache & operator=(const R8Cache &) = delete;
 
-    using Digest = std::array<unsigned char, CC_SHA256_DIGEST_LENGTH>;
     static Digest digest(const void * data, size_t size) {
-        Digest d;
+        Digest d{};
+#ifdef __APPLE__
         CC_SHA256(data, static_cast<CC_LONG>(size), d.data());
+#else
+        // 4-lane 256-bit non-cryptographic integrity digest (~15 GB/s on arm64).
+        auto mix = [](uint64_t a, uint64_t b) -> uint64_t {
+            __uint128_t r = static_cast<__uint128_t>(a) * b;
+            return static_cast<uint64_t>(r) ^ static_cast<uint64_t>(r >> 64);
+        };
+        constexpr uint64_t k0 = 0xa0761d6478bd642full, k1 = 0xe7037ed1a0b428dbull;
+        constexpr uint64_t k2 = 0x8ebc6af09c88c6e3ull, k3 = 0x589965cc75374cc3ull;
+        uint64_t s0 = k0 ^ size, s1 = k1 ^ size, s2 = k2 ^ size, s3 = k3 ^ size;
+        const auto * p = static_cast<const unsigned char *>(data);
+        size_t n = size;
+        while (n >= 32) {
+            uint64_t v0, v1, v2, v3;
+            std::memcpy(&v0, p, 8);
+            std::memcpy(&v1, p + 8, 8);
+            std::memcpy(&v2, p + 16, 8);
+            std::memcpy(&v3, p + 24, 8);
+            s0 = mix(s0 ^ v0, k0);
+            s1 = mix(s1 ^ v1, k1);
+            s2 = mix(s2 ^ v2, k2);
+            s3 = mix(s3 ^ v3, k3);
+            p += 32;
+            n -= 32;
+        }
+        uint64_t tail[4] = {};
+        if (n) std::memcpy(tail, p, n);
+        s0 = mix(s0 ^ tail[0], k0 ^ s3);
+        s1 = mix(s1 ^ tail[1], k1 ^ s0);
+        s2 = mix(s2 ^ tail[2], k2 ^ s1);
+        s3 = mix(s3 ^ tail[3], k3 ^ s2);
+        s0 = mix(s0 ^ size, s2 ^ k1);
+        s1 = mix(s1 ^ size, s3 ^ k2);
+        s2 = mix(s2 ^ size, s0 ^ k3);
+        s3 = mix(s3 ^ size, s1 ^ k0);
+        std::memcpy(d.data(), &s0, 8);
+        std::memcpy(d.data() + 8, &s1, 8);
+        std::memcpy(d.data() + 16, &s2, 8);
+        std::memcpy(d.data() + 24, &s3, 8);
+#endif
         return d;
     }
 
@@ -83,7 +140,7 @@ struct R8Cache {
 
 private:
     // Bind the checksum to the source digest and width as well as the packed bytes.
-    static Digest checksum(std::string name, const void * data, size_t bytes) {
+    Digest checksum(std::string name, const void * data, size_t bytes) const {
         const auto sum = digest(data, bytes);
         name.append(reinterpret_cast<const char *>(sum.data()), sum.size());
         return digest(name.data(), name.size());
