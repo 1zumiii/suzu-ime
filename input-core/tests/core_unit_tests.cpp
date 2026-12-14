@@ -654,6 +654,20 @@ void test_fuzzy_settings() {
         CHECK(yaml.find("1.2") != std::string::npos);
         CHECK_EQ(slurp(custom), patch);
     }
+    // 自定扣分后再切换 AI 模糊音增强（含“输入功能”页恢复默认把开关写回 false）不改回预设（#8）
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"suzu_ai/fuzzy_penalty":0})", &errors), SUZU_OK);
+    for (auto on : {"true", "false"}) {
+        CHECK_EQ(settings::write_json(dir.u8string(), std::string("{\"llm_rerank/unified/fp\":") + on + "}", &errors), SUZU_OK);
+        CHECK(read_settings(dir).find("\"suzu_ai/fuzzy_penalty\":0") != std::string::npos);
+    }
+    // 备份同时指定开关与扣分时，显式数值优先。随后恢复输入功能默认也保留小数。
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"llm_rerank/unified/fp":true,"suzu_ai/fuzzy_penalty":1.5})", &errors), SUZU_OK);
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"llm_rerank/unified/fp":false})", &errors), SUZU_OK);
+    CHECK(read_settings(dir).find("\"suzu_ai/fuzzy_penalty\":1.5") != std::string::npos);
+    // 扣分恰好为 2、开关关：仍读作关（旧版 fp==2 推断开关只用于没有 suzu_fuzzy/enabled 的旧文件）
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"suzu_ai/fuzzy_penalty":2})", &errors), SUZU_OK);
+    CHECK(read_settings(dir).find("\"llm_rerank/unified/fp\":false") != std::string::npos);
+    CHECK(slurp(file).find("speller/algebra/+") == std::string::npos);
 }
 
 void test_settings_write() {

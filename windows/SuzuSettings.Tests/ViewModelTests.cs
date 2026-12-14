@@ -382,6 +382,30 @@ public class DynamicSettingsViewModelTests
     private static JsonElement Json(string text) => JsonDocument.Parse(text).RootElement.Clone();
 
     [Fact]
+    public async Task Reset_input_defaults_only_sends_fuzzy_switch_and_keeps_ai_penalty()
+    {
+        const string toggle = "llm_rerank/unified/fp";
+        const string penalty = "suzu_ai/fuzzy_penalty";
+        _service.Settings = (
+            new List<SettingFieldMeta>
+            {
+                new("模糊音", toggle, "bool", 0, 1, 1, "AI 模糊音增强", "", true, Default: 0),
+                new("AI 排序", penalty, "float", 0, 10, 0.1, "模糊音候选扣分", "", false, Default: 3),
+            },
+            new Dictionary<string, JsonElement> { [toggle] = Json("true"), [penalty] = Json("0") });
+        var input = Create(safeOnly: true);
+        await input.ActivateAsync(CancellationToken.None);
+        await input.ResetDefaultsCommand.ExecuteAsync(null);
+        Assert.Single(_service.SavedChanges!);
+        Assert.Equal(false, _service.SavedChanges![toggle]);
+        Assert.DoesNotContain("deploy", _service.Calls);
+
+        var ai = Create(safeOnly: false);
+        await ai.ActivateAsync(CancellationToken.None);
+        Assert.Equal(0, Assert.IsType<NumberFieldViewModel>(Assert.Single(ai.Fields)).Number);
+    }
+
+    [Fact]
     public async Task Fuzzy_preference_is_hot_and_pair_edits_share_one_deploy()
     {
         var paths = new[] { "llm_rerank/unified/fp", "suzu_fuzzy/nl", "suzu_fuzzy/rl" };

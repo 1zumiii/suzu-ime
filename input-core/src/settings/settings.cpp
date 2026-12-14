@@ -61,7 +61,7 @@ const char * yaml_path(const Field & f) {
 
 const Field kFields[] = {
     {"模糊音", kFuzzySwitch, Type::Bool, 0, 0, 0, 0, "AI 模糊音增强",
-     "开启时将模糊音扣分设为 2，关闭时设为 3。可在「AI 与排序」中另行调整扣分。", true},
+     "开启时把默认扣分 3 改为 2，关闭时把 2 改回 3；在「AI 与排序」中自定的其他扣分不受影响。", true},
     {"模糊音", "suzu_fuzzy/nl", Type::Bool, 0, 0, 0, 0, "n ↔ l",
      "允许混用声母 n 和 l。开启 AI 模糊音增强后生效。", true},
     {"模糊音", "suzu_fuzzy/rl", Type::Bool, 0, 0, 0, 0, "r ↔ l",
@@ -586,10 +586,20 @@ SuzuStatus write_json(const std::string & user_data_dir, const std::string & cha
     }
 
     auto values = read_overrides(d);
-    // 切换增强继续套用旧预设。导入同时包含两项时，以明确的数值为准。
-    if (auto it = clean.find(kFuzzySwitch); it != clean.end())
-        clean.emplace(kFuzzyPenalty, SettingVal::from_num(it->second.num ? 2 : 3));
-    else if (clean.count(kFuzzyPenalty) && !values.count(kFuzzySwitch))
+    // 切换增强继续套用旧预设，但只替换另一状态的预设值（开 3→2、关 2→3），用户自定的扣分保持不变。
+    // 导入同时包含两项时，以明确的数值为准。
+    if (auto it = clean.find(kFuzzySwitch); it != clean.end()) {
+        if (!clean.count(kFuzzyPenalty)) {
+            const bool on = it->second.num != 0;
+            double cur = 3;
+            if (auto o = values.find(kFuzzyPenalty); o != values.end()) cur = o->second.num;
+            else {
+                auto eff = read_effective(d);
+                if (auto e2 = eff.find(kFuzzyPenalty); e2 != eff.end()) cur = e2->second.num;
+            }
+            if (cur == (on ? 3 : 2)) clean[kFuzzyPenalty] = SettingVal::from_num(on ? 2 : 3);
+        }
+    } else if (clean.count(kFuzzyPenalty) && !values.count(kFuzzySwitch))
         values[kFuzzySwitch] = SettingVal::from_num(read_bool(user_data_dir, kFuzzySwitch, false));
     for (auto & kv : clean) {
         values[kv.first] = kv.second;
