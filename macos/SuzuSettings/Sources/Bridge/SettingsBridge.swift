@@ -69,13 +69,9 @@ struct SettingField: Identifiable, Decodable {
 
     var id: String { key }
     static let fuzzyPreferenceKey = "llm_rerank/unified/fp"
+    static let fuzzyPenaltyKey = "suzu_ai/fuzzy_penalty"
     var isFuzzyPair: Bool { key.hasPrefix("suzu_fuzzy/") }
-    var helpText: String {
-        if key == Self.fuzzyPreferenceKey {
-            return String(localized: "提高模糊音候选的排序优先级，可能影响正确拼音的首选结果。")
-        }
-        return help
-    }
+    var helpText: String { help }
 
     /// 输入功能和快捷键页的设置项。
     var isSafe: Bool { safe ?? false }

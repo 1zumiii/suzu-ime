@@ -181,6 +181,7 @@ final class SettingsStore: ObservableObject {
         guard self.value(for: field) != value else { return }
         if field.isSafe {
             // 输入功能逐项写入，避免一并提交“AI 与排序”页的草稿。
+            let drafts = draftKeys()
             do {
                 try SettingsBridge.writeChanges(userDataDir: userDataDir, changes: [field.key: value])
                 savedValues[field.key] = value
@@ -190,9 +191,27 @@ final class SettingsStore: ObservableObject {
                 featureErrorText = error.localizedDescription
                 return
             }
+            // 切换 AI 模糊音增强时，核心会把预设扣分 3↔2 一并改写，读回实际值
+            syncSavedValues(keepingDrafts: drafts)
         }
         values[field.key] = value
         updateDirty()
+    }
+
+    /// “AI 与排序”页尚未保存的编辑
+    private func draftKeys() -> Set<String> {
+        Set(fields.filter { $0.type != .key && values[$0.key] != savedValues[$0.key] }.map(\.key))
+    }
+
+    /// 写入成功后按核心读回的实际值更新已保存基线；未保存的编辑保留，其余项显示实际值，
+    /// 避免页面显示旧值，或下次保存时因基线过期而漏写、回写。
+    private func syncSavedValues(keepingDrafts drafts: Set<String>) {
+        guard let actual = try? SettingsBridge.readValues(userDataDir: userDataDir) else { return }
+        for f in fields where f.type != .key {
+            guard let v = actual[f.key] else { continue }
+            if !drafts.contains(f.key) { values[f.key] = v }
+            savedValues[f.key] = v
+        }
     }
 
     /// 音对只在 AI 模糊音增强打开时写入拼写规则（input-core settings），规则变了才需要重新部署。
@@ -256,8 +275,9 @@ final class SettingsStore: ObservableObject {
                 try SettingsBridge.writeChanges(userDataDir: userDataDir, changes: changes)
             }
             savedValues = values
-            isDirty = false
-            SettingsBridge.notifySettingsChanged()
+            syncSavedValues(keepingDrafts: [])
+            updateDirty()
+            notifyFeatureChange(false)
             statusText = String(localized: "已保存，立即生效")
         } catch {
             errorText = error.localizedDescription
