@@ -93,6 +93,17 @@ const char* StateName(State s) {
   return "?";
 }
 
+// 空闲时的 Ctrl/Alt 组合键（KeyFlow::IsIdleChord）不靠预测：TIP 在先到的回调里把键发给 Rime，
+// 按 Rime 的结果吞或放行，所以“吞不吞”天然一致，只检查 Rime 拒绝时有没有副作用。
+// 为防 Rime 把应用的常用快捷键也吃掉，随包配置下另外核对这几个键在空闲时必须被 Rime 拒绝。
+const char* const kAppShortcuts[] = {"A", "C", "V", "X", "Z", "Y", "S"};
+bool IsAppShortcut(const char* key) {
+  for (const char* k : kAppShortcuts) {
+    if (std::string(k) == key) return true;
+  }
+  return false;
+}
+
 // 已知、暂不修的不一致：技术债务，不是已解决。每条标明影响范围与类别：
 //   scope  “严格宿主”：只在只认测试结果的宿主（微信、WPS 表格编辑框等）出错；“所有宿主”：到处都出错。
 //   kind   “故障”：用户能感知的错误（丢键、功能打不开）；“差异”：契约不一致但有意保留，用户基本感知不到。
@@ -117,13 +128,6 @@ const KnownGap kKnownGaps[] = {
     {State::kComposingZhAsciiPunct, "Ctrl", nullptr, "严格宿主", "故障", "同上（英文标点状态）"},
     {State::kComposingZhAsciiPunct, "Alt", nullptr, "严格宿主", "故障", "同上（英文标点状态）"},
     {State::kComposingZhAsciiPunct, "Ctrl+Shift", nullptr, "严格宿主", "故障", "同上（英文标点状态）"},
-    // TIP 空闲时不把 Ctrl 组合键发给 Rime，key_binder 里 when: always 的开关打不开。
-    {State::kIdleZh, "Ctrl", "`", "所有宿主", "故障", "Ctrl+` 方案选单打不开"},
-    {State::kIdleEn, "Ctrl", "`", "所有宿主", "故障", "同上"},
-    {State::kIdleZh, "Ctrl+Shift", "3", "所有宿主", "故障", "Ctrl+Shift+3 切换中英标点无效"},
-    {State::kIdleZh, "Ctrl+Shift", "4", "所有宿主", "故障", "Ctrl+Shift+4 切换简繁无效"},
-    {State::kIdleEn, "Ctrl+Shift", "3", "所有宿主", "故障", "同上"},
-    {State::kIdleEn, "Ctrl+Shift", "4", "所有宿主", "故障", "同上"},
     // 英文标点状态下组字时按标点：Rime 先上屏候选，再把标点交给应用（拒绝但有副作用）。
     // 普通宿主里得到“候选+标点”，严格宿主里标点丢失。
     {State::kComposingZhAsciiPunct, "-", nullptr, "严格宿主", "故障", "英文标点状态组字后按标点，标点丢失"},
@@ -269,6 +273,7 @@ int wmain(int argc, wchar_t** argv) {
 
   // 设了 SUZU_KEY_CONTRACT_DUMP 就逐条打印预测与实际，供排查用。
   const bool dump = GetEnvironmentVariableW(L"SUZU_KEY_CONTRACT_DUMP", nullptr, 0) > 0;
+  const bool bundled = argc <= 4;  // 没给真实用户目录：只用随包默认配置
   int failures = 0, known = 0, healed = 0, checked = 0;
 
   // Caps Lock 按下本身（issue #3 追报：组字时开 Caps，字母和 Backspace 都失灵）。
@@ -413,7 +418,9 @@ int wmain(int argc, wchar_t** argv) {
           }
         }
         const protocol::SnapshotResponse before = h.last();
-        const bool claim = flow.TestKeyDown(ks, tk);
+        // 空闲组合键：TIP 发给 Rime 后按结果吞键，声明结果就是 after.handled，下面再补上。
+        const bool ask = flow.IsIdleChord(ks, tk);
+        bool claim = ask ? false : flow.TestKeyDown(ks, tk);
 
         protocol::SnapshotResponse after;
         if (!h.Send(tk.keycode, tk.modifiers, after)) {
@@ -422,6 +429,7 @@ int wmain(int argc, wchar_t** argv) {
           return 2;
         }
         ++checked;
+        if (ask) claim = after.handled;
         if (m.caps) {
           // 关掉 Caps，下一个用例从干净的中英状态开始。
           KeyFlow restore;
@@ -433,9 +441,9 @@ int wmain(int argc, wchar_t** argv) {
           }
         }
         if (dump) {
-          std::printf("DUMP\t%s\t%s\t%s\tclaim=%d\thandled=%d\tcommit=%s\tpreedit=%s\n", StateName(st), m.name,
-                      k.name, claim ? 1 : 0, after.handled ? 1 : 0, after.commit_text.c_str(),
-                      after.preedit.c_str());
+          std::printf("DUMP\t%s\t%s\t%s\tclaim=%d%s\thandled=%d\tcommit=%s\tpreedit=%s\n", StateName(st), m.name,
+                      k.name, claim ? 1 : 0, ask ? "(ask)" : "", after.handled ? 1 : 0,
+                      after.commit_text.c_str(), after.preedit.c_str());
         }
         // Rime 拒绝了这个键，却改了状态：宿主还会再处理一次这个键。
         const bool side_effect = !after.handled &&
@@ -443,6 +451,15 @@ int wmain(int argc, wchar_t** argv) {
                                   after.composing != before.composing ||
                                   after.preedit != before.preedit);
         const bool ok = claim == after.handled && !side_effect;
+        // 随包配置下，空闲时 Ctrl+A/C/V 等应用快捷键必须交给应用（Rime 不处理）。用户配置可能有意
+        // 改绑，那时不核对。
+        if (bundled && ask && (st == State::kIdleZh || st == State::kIdleEn) &&
+            std::string(m.name) == "Ctrl" && IsAppShortcut(k.name) && after.handled) {
+          ++failures;
+          std::printf("违约    %-8s %-10s %-9s 空闲时应用快捷键被 Rime 吞掉\n", StateName(st), m.name,
+                      k.name);
+          continue;
+        }
         const KnownGap* gap = FindKnown(st, m.name, k.name);
         if (ok) {
           if (gap != nullptr && gap->key != nullptr) {
