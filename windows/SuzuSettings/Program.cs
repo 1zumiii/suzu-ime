@@ -1,4 +1,4 @@
-﻿using System.Runtime.InteropServices;
+using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.Windows.AppLifecycle;
@@ -12,6 +12,14 @@ public static class Program
 
     /// <summary>启动参数 --page &lt;分区&gt; 指定的起始页（例如托盘的更新通知打开 status）。</summary>
     public static string? StartPage { get; private set; }
+
+    /// <summary>
+    /// 启动参数 --preview-update：打开“状态与诊断”并用内置的 v1.7.0 说明展示更新弹窗，供查看界面。
+    /// 不下载、不写更新状态，正式版也可用。
+    /// </summary>
+    public static bool PreviewUpdate { get; private set; }
+
+    public const string PreviewUpdateArg = "--preview-update";
 
     public static string? PageArg(IReadOnlyList<string> args)
     {
@@ -40,6 +48,8 @@ public static class Program
             return Services.InstallerDownloads.RunAsync(args).GetAwaiter().GetResult();
         }
         StartPage = PageArg(args);
+        PreviewUpdate = args.Contains(PreviewUpdateArg);
+        if (PreviewUpdate) StartPage = "status";
 
 #if SUZU_SETTINGS_TEST_CLI
         // Headless control-channel probe for CI & integration tests ONLY.

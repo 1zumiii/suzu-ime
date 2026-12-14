@@ -76,13 +76,16 @@ public partial class App : Application
     private void OnRedirectedActivation(object? sender, AppActivationArguments e)
     {
         // Activated 在后台线程触发，回到界面线程再动窗口。
-        string? page = e.Data is Windows.ApplicationModel.Activation.ILaunchActivatedEventArgs launch
-            ? Program.PageArg(launch.Arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-            : null;
+        string[] launchArgs = e.Data is Windows.ApplicationModel.Activation.ILaunchActivatedEventArgs launch
+            ? launch.Arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            : Array.Empty<string>();
+        string? page = Program.PageArg(launchArgs);
+        bool previewUpdate = launchArgs.Contains(Program.PreviewUpdateArg);
         _window?.DispatcherQueue.TryEnqueue(() =>
         {
             BringToFront();
-            if (page != null) (_window as MainWindow)?.SelectPage(page);
+            if (previewUpdate) (_window as MainWindow)?.ShowUpdatePreview();
+            else if (page != null) (_window as MainWindow)?.SelectPage(page);
         });
     }
 

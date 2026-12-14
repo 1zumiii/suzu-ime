@@ -54,18 +54,22 @@
                         </ToolTipService.ToolTip>
                     </Button>
                 </Grid>
-                <StackPanel
-                    Orientation="Horizontal"
-                    Spacing="8"
-                    Visibility="{x:Bind ViewModel.HasUpdate, Mode=OneWay}">
+                <!-- 有新版本时只留一行，更新说明、下载安装和跳过都在“查看更新”打开的弹窗里 -->
+                <Grid ColumnSpacing="16" Visibility="{x:Bind ViewModel.HasUpdate, Mode=OneWay}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        Text="{x:Bind ViewModel.UpdateSummaryText, Mode=OneWay}"
+                        FontWeight="SemiBold"
+                        VerticalAlignment="Center" />
                     <Button
+                        Grid.Column="1"
                         Style="{StaticResource AccentButtonStyle}"
-                        Content="下载并安装"
-                        IsEnabled="{x:Bind ViewModel.CanInstall, Mode=OneWay}"
-                        Command="{x:Bind ViewModel.InstallUpdateCommand}" />
-                    <Button Content="查看更新说明" Command="{x:Bind ViewModel.OpenReleaseNotesCommand}" />
-                    <Button Content="跳过这个版本" Command="{x:Bind ViewModel.SkipUpdateCommand}" />
-                </StackPanel>
+                        Content="查看更新"
+                        Command="{x:Bind ViewModel.ShowUpdateCommand}" />
+                </Grid>
                 <ProgressBar
                     Maximum="100"
                     Value="{x:Bind ViewModel.DownloadPercent, Mode=OneWay}"

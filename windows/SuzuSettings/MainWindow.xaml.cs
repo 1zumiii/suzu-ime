@@ -98,6 +98,11 @@ public sealed partial class MainWindow : Window
         {
             await ViewModel.InitializeAsync();
             if (!SelectPage(Program.StartPage)) NavView.SelectedItem = NavAppearance;
+            if (Program.PreviewUpdate)
+            {
+                ShowUpdatePreview();
+                return;
+            }
             // 升级后第一次打开：这一版引导还没弹过，直接打开推理模式那一步（全新安装由安装程序以 --page guide 打开整个引导）
             if (Program.StartPage != "guide" && _guideState.NeedsShow()) _ = ShowGuideAsync(SetupGuideViewModel.ModelStep);
         }
@@ -106,6 +111,13 @@ public sealed partial class MainWindow : Window
             ErrorLog.Write(nameof(MainWindow), ex);
             ViewModel.Show(FeedbackSeverity.Error, "操作未能完成", ErrorLog.FirstLine(ex.Message));
         }
+    }
+
+    /// <summary>--preview-update：切到“状态与诊断”，用内置说明打开更新弹窗。</summary>
+    public void ShowUpdatePreview()
+    {
+        SelectPage("status");
+        (ViewModel.PageFor("status") as StatusViewModel)?.ShowUpdatePreview();
     }
 
     /// <summary>选中 Tag 为 tag 的导航项；没有这一项返回 false。</summary>

@@ -1,0 +1,198 @@
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Media;
+using SuzuSettings.Services;
+
+namespace SuzuSettings.Views;
+
+/// <summary>
+/// 把 <see cref="ReleaseNotes"/> 解析出的块画成原生控件，排版对齐 macOS 的 ReleaseNotesView：
+/// 标题分级加粗，列表带圆点或序号，引用左侧一条强调色竖线，代码块与表格带浅色底板。文字都可选中复制。
+/// </summary>
+public static class ReleaseNotesView
+{
+    public static StackPanel Build(IReadOnlyList<ReleaseNotes.Block> blocks)
+    {
+        var panel = new StackPanel { Spacing = 10 };
+        foreach (ReleaseNotes.Block block in blocks) panel.Children.Add(BuildBlock(block));
+        return panel;
+    }
+
+    private static FrameworkElement BuildBlock(ReleaseNotes.Block block)
+    {
+        switch (block)
+        {
+            case ReleaseNotes.Heading h:
+            {
+                RichTextBlock text = Rich(h.Text);
+                text.FontSize = h.Level <= 1 ? 22 : h.Level == 2 ? 18 : 15;
+                text.FontWeight = FontWeights.SemiBold;
+                text.LineHeight = 0;
+                text.Margin = new Thickness(0, 6, 0, 0);
+                return text;
+            }
+            case ReleaseNotes.Paragraph p:
+                return Rich(p.Text);
+            case ReleaseNotes.ListBlock list:
+            {
+                var grid = new Grid { ColumnSpacing = 8, RowSpacing = 6, Margin = new Thickness(4, 0, 0, 0) };
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                for (int i = 0; i < list.Items.Count; i++)
+                {
+                    grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    var marker = new TextBlock
+                    {
+                        Text = list.Ordered ? $"{i + 1}." : "•",
+                        Foreground = Brush("TextFillColorSecondaryBrush"),
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                    };
+                    Grid.SetRow(marker, i);
+                    grid.Children.Add(marker);
+                    RichTextBlock item = Rich(list.Items[i]);
+                    Grid.SetRow(item, i);
+                    Grid.SetColumn(item, 1);
+                    grid.Children.Add(item);
+                }
+                return grid;
+            }
+            case ReleaseNotes.Quote q:
+            {
+                StackPanel inner = Build(q.Inner);
+                foreach (UIElement child in inner.Children)
+                {
+                    if (child is RichTextBlock r) r.Foreground = Brush("TextFillColorSecondaryBrush");
+                }
+                var bar = new Border
+                {
+                    Width = 3,
+                    CornerRadius = new CornerRadius(1.5),
+                    Background = Brush("AccentFillColorDefaultBrush"),
+                    Opacity = 0.6,
+                };
+                var grid = new Grid { ColumnSpacing = 10 };
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                grid.Children.Add(bar);
+                Grid.SetColumn(inner, 1);
+                grid.Children.Add(inner);
+                return grid;
+            }
+            case ReleaseNotes.Code c:
+                return new Border
+                {
+                    Padding = new Thickness(10),
+                    CornerRadius = new CornerRadius(6),
+                    Background = Brush("SubtleFillColorSecondaryBrush"),
+                    Child = new TextBlock
+                    {
+                        Text = c.Text,
+                        FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+                        FontSize = 13,
+                        TextWrapping = TextWrapping.Wrap,
+                        IsTextSelectionEnabled = true,
+                    },
+                };
+            case ReleaseNotes.Rule:
+                return new Border
+                {
+                    Height = 1,
+                    Margin = new Thickness(0, 4, 0, 4),
+                    Background = Brush("DividerStrokeColorDefaultBrush"),
+                };
+            case ReleaseNotes.Table t:
+                return BuildTable(t);
+            default:
+                return new TextBlock();
+        }
+    }
+
+    private static FrameworkElement BuildTable(ReleaseNotes.Table t)
+    {
+        var grid = new Grid { ColumnSpacing = 16, RowSpacing = 8 };
+        for (int c = 0; c < t.Header.Count; c++)
+        {
+            grid.ColumnDefinitions.Add(new ColumnDefinition
+            {
+                Width = c == t.Header.Count - 1 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto,
+            });
+        }
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (int c = 0; c < t.Header.Count; c++)
+        {
+            RichTextBlock cell = Rich(t.Header[c]);
+            cell.FontWeight = FontWeights.SemiBold;
+            Grid.SetColumn(cell, c);
+            grid.Children.Add(cell);
+        }
+        var divider = new Border { Height = 1, Background = Brush("DividerStrokeColorDefaultBrush") };
+        Grid.SetRow(divider, 1);
+        Grid.SetColumnSpan(divider, Math.Max(1, t.Header.Count));
+        grid.Children.Add(divider);
+        for (int r = 0; r < t.Rows.Count; r++)
+        {
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            for (int c = 0; c < t.Rows[r].Count; c++)
+            {
+                RichTextBlock cell = Rich(t.Rows[r][c]);
+                Grid.SetRow(cell, r + 2);
+                Grid.SetColumn(cell, c);
+                grid.Children.Add(cell);
+            }
+        }
+        return new Border
+        {
+            Padding = new Thickness(12),
+            CornerRadius = new CornerRadius(8),
+            Background = Brush("SubtleFillColorTertiaryBrush"),
+            Child = grid,
+        };
+    }
+
+    /// <summary>一段带行内格式的文字。链接用 Hyperlink（系统浏览器打开），行内代码用等宽字体。</summary>
+    private static RichTextBlock Rich(string markdown)
+    {
+        var para = new Paragraph();
+        foreach (ReleaseNotes.Span span in ReleaseNotes.Inline(markdown))
+        {
+            Inline run = MakeRun(span);
+            if (span.Link is { } link && Uri.TryCreate(link, UriKind.Absolute, out Uri? uri))
+            {
+                var hyper = new Hyperlink { NavigateUri = uri };
+                ToolTipService.SetToolTip(hyper, link);
+                hyper.Inlines.Add(run);
+                para.Inlines.Add(hyper);
+            }
+            else
+            {
+                para.Inlines.Add(run);
+            }
+        }
+        var block = new RichTextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true,
+            LineHeight = 22,
+        };
+        block.Blocks.Add(para);
+        return block;
+    }
+
+    private static Inline MakeRun(ReleaseNotes.Span span)
+    {
+        var run = new Run { Text = span.Text };
+        if (span.Bold) run.FontWeight = FontWeights.SemiBold;
+        if (span.Italic) run.FontStyle = Windows.UI.Text.FontStyle.Italic;
+        if (span.Code)
+        {
+            run.FontFamily = new FontFamily("Cascadia Mono, Consolas");
+            run.Foreground = Brush("AccentTextFillColorPrimaryBrush");
+        }
+        return run;
+    }
+
+    private static Brush Brush(string key) => (Brush)Application.Current.Resources[key];
+}
