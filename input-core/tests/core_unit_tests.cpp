@@ -1,5 +1,6 @@
 // 熔断器、设置读写与最小 JSON 的单元测试。直接编译 src/ 里的源文件，不经过动态库。
 // 用法：suzu_core_unit_tests <临时目录>（目录会被清空重建）
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -7,6 +8,7 @@
 #include <functional>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "ai/ai_breaker.h"
@@ -72,8 +74,24 @@ std::string slurp(const fs::path & p) {
 
 void spit(const fs::path & p, const std::string & s) {
     fs::create_directories(p.parent_path());
-    std::ofstream out(p, std::ios::binary);
-    out << s;
+    {
+        std::ofstream out(p, std::ios::binary);
+        out << s;
+    }
+    // Windows CI 虚拟机的文件系统时间戳粒度可达 15.6 ms：同毫秒内覆写或删后重建同体积文件时，
+    // last_write_time 可能不变，导致按 mtime 失效的哈希缓存假命中。保证同一路径每次写入的 mtime 严格递增
+    static std::unordered_map<std::string, fs::file_time_type> prev_mtime;
+    std::error_code ec;
+    auto t = fs::last_write_time(p, ec);
+    if (!ec) {
+        const std::string key = p.lexically_normal().u8string();
+        auto it = prev_mtime.find(key);
+        if (it != prev_mtime.end() && t <= it->second) {
+            t = it->second + std::chrono::seconds(1);
+            fs::last_write_time(p, t, ec);
+        }
+        prev_mtime[key] = t;
+    }
 }
 
 char marker(const fs::path & dir) {
