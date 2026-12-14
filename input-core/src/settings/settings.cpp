@@ -48,16 +48,28 @@ struct Field {
 
 // 最初与 suzu_settings.py 的 FIELDS 一致，之后新增的项只在这里（独立客户端的设置应用读这张表）。默认值取 rime-suzu 的 rime_ice.custom.yaml
 // 与 Lua 里的默认值，只在用户目录还没有编译产物时使用
-constexpr char kFuzzyPenalty[] = "llm_rerank/unified/fp";
+// 设置 API 的旧 fp 键是布尔值，保留它以兼容设置备份和音对部署判断。
+// 文件中的 fp 始终是排序实际读取的数值，另存开关，避免调整扣分时改变拼写规则。
+constexpr char kFuzzySwitch[] = "llm_rerank/unified/fp";
+constexpr char kFuzzyPenalty[] = "suzu_ai/fuzzy_penalty";
+constexpr char kFuzzyEnabledYaml[] = "suzu_fuzzy/enabled";
+const char * yaml_path(const Field & f) {
+    if (f.path == kFuzzySwitch) return kFuzzyEnabledYaml;
+    if (f.path == kFuzzyPenalty) return kFuzzySwitch;
+    return f.path;
+}
+
 const Field kFields[] = {
-    {"模糊音", kFuzzyPenalty, Type::Bool, 0, 0, 0, 0, "AI 模糊音增强",
-     "提高模糊音候选的排序优先级，可能影响正确拼音的首选结果。", true},
+    {"模糊音", kFuzzySwitch, Type::Bool, 0, 0, 0, 0, "AI 模糊音增强",
+     "开启时将模糊音扣分设为 2，关闭时设为 3。可在「AI 与排序」中另行调整扣分。", true},
     {"模糊音", "suzu_fuzzy/nl", Type::Bool, 0, 0, 0, 0, "n ↔ l",
      "允许混用声母 n 和 l。开启 AI 模糊音增强后生效。", true},
     {"模糊音", "suzu_fuzzy/rl", Type::Bool, 0, 0, 0, 0, "r ↔ l",
      "允许混用声母 r 和 l。开启 AI 模糊音增强后生效。", true},
     {"模糊音", "suzu_fuzzy/fh", Type::Bool, 0, 0, 0, 0, "f ↔ h",
      "允许混用声母 f 和 h。开启 AI 模糊音增强后生效。", true},
+    {"AI 排序", kFuzzyPenalty, Type::Float, 0, 10, 0.1, 3, "模糊音候选扣分",
+     "默认 3。数值越小，模糊音候选越靠前。设为 0 只关闭扣分，保留模糊音匹配。"},
     {"AI 排序", "llm_rerank/unified/top_gate", Type::Float, 0, 10, 0.1, 1.5, "首位门控",
      "数值越大，AI 越倾向于保留原首选。0 为关闭。有上文且候选不超过 3 个字时改用短词首位门控。"},
     {"AI 排序", "llm_rerank/unified/short_gate", Type::Float, 0, 10, 0.1, 2.5, "短词首位门控",
@@ -289,7 +301,7 @@ std::optional<SettingVal> parse_value(const Field & f, const std::string & raw) 
         if (!valid_key_spec(s)) return std::nullopt;
         return SettingVal::from_str(s);
     }
-    if (f.type == Type::Bool && f.path != kFuzzyPenalty) {
+    if (f.type == Type::Bool) {
         std::string l;
         for (char c : s) l.push_back((char)std::tolower((unsigned char)c));
         if (l == "true" || l == "yes" || l == "on") return SettingVal::from_num(1.0);
@@ -300,8 +312,6 @@ std::optional<SettingVal> parse_value(const Field & f, const std::string & raw) 
     char * end = nullptr;
     double v = std::strtod(s.c_str(), &end);
     if (!end || *end != '\0' || !std::isfinite(v)) return std::nullopt;
-    // 设置页显示开关，文件仍使用原来的数值。保留用户自定义扣分，直到主动切换。
-    if (f.path == kFuzzyPenalty) return SettingVal{v == 2 ? 1.0 : 0.0, s, false};
     if (f.type == Type::Int) v = std::trunc(v);
     // 取值范围收窄后（如“提升到第几位”去掉了 1），旧文件里的值收进范围，设置页不显示越界的数
     if (f.type != Type::Bool) v = std::clamp(v, f.min, f.max);
@@ -309,7 +319,6 @@ std::optional<SettingVal> parse_value(const Field & f, const std::string & raw) 
 }
 
 std::string fmt_yaml(const Field & f, const SettingVal & v) {
-    if (f.path == kFuzzyPenalty) return !v.str.empty() ? v.str : (v.num ? "2" : "3");
     if (f.type == Type::Key) return json::quote(v.str);
     if (f.type == Type::Bool) return v.num != 0 ? "true" : "false";
     if (f.type == Type::Int) return std::to_string((long long)v.num);
@@ -422,30 +431,28 @@ bool drop_legacy_hook(const Dir & d) {
 
 // ---------------------------------------------------------------- 覆盖值与生效值
 
-std::map<std::string, SettingVal> read_overrides(const Dir & d) {
+std::map<std::string, SettingVal> read_fields(const fs::path & file, const std::string & prefix) {
     std::map<std::string, SettingVal> out;
     std::string text;
-    if (!read_file(d.settings(), &text)) return out;
-    for (auto & kv : yaml_scalars(text)) {
-        if (kv.first.rfind("patch/", 0) != 0) continue;
-        const Field * f = find_field(kv.first.substr(6));
-        if (!f) continue;
-        if (auto v = parse_value(*f, kv.second)) out[f->path] = std::move(*v);
-    }
-    return out;
-}
-
-std::map<std::string, SettingVal> read_effective(const Dir & d) {
-    std::map<std::string, SettingVal> out;
-    std::string text;
-    if (!read_file(d.built(), &text)) return out;
+    if (!read_file(file, &text)) return out;
     auto flat = yaml_scalars(text);
     for (const Field & f : kFields) {
-        auto it = flat.find(f.path);
+        auto it = flat.find(prefix + yaml_path(f));
         if (it == flat.end()) continue;
         if (auto v = parse_value(f, it->second)) out[f.path] = std::move(*v);
     }
+    // 旧版没有单独保存开关，仅 fp=2 表示开启。
+    if (auto it = out.find(kFuzzyPenalty); it != out.end())
+        out.emplace(kFuzzySwitch, SettingVal::from_num(it->second.num == 2));
     return out;
+}
+
+std::map<std::string, SettingVal> read_overrides(const Dir & d) {
+    return read_fields(d.settings(), "patch/");
+}
+
+std::map<std::string, SettingVal> read_effective(const Dir & d) {
+    return read_fields(d.built(), "");
 }
 
 bool write_overrides(const Dir & d, const std::map<std::string, SettingVal> & values) {
@@ -453,11 +460,11 @@ bool write_overrides(const Dir & d, const std::map<std::string, SettingVal> & va
                        ".schema.yaml 的 __patch 在 " + kSchema + ".custom 之后引用，优先于其中的同名设置。\npatch:\n";
     for (const Field & f : kFields) {
         auto it = values.find(f.path);
-        if (it != values.end()) text += std::string("  \"") + f.path + "\": " + fmt_yaml(f, it->second) + "\n";
+        if (it != values.end()) text += std::string("  \"") + yaml_path(f) + "\": " + fmt_yaml(f, it->second) + "\n";
     }
     // 仅追加到用户方案已有规则之后。先从 l 派生，再派生到 l，避免 n 和 r 间接互转。
     // 音对只在 AI 模糊音增强打开时生效，关着时只保存勾选状态。
-    auto fp = values.find(kFuzzyPenalty);
+    auto fp = values.find(kFuzzySwitch);
     const bool fuzzy_on = fp != values.end() && fp->second.num != 0;
     bool started = false;
     auto append = [&](const char * pair, const char * rule) {
@@ -579,6 +586,11 @@ SuzuStatus write_json(const std::string & user_data_dir, const std::string & cha
     }
 
     auto values = read_overrides(d);
+    // 切换增强继续套用旧预设。导入同时包含两项时，以明确的数值为准。
+    if (auto it = clean.find(kFuzzySwitch); it != clean.end())
+        clean.emplace(kFuzzyPenalty, SettingVal::from_num(it->second.num ? 2 : 3));
+    else if (clean.count(kFuzzyPenalty) && !values.count(kFuzzySwitch))
+        values[kFuzzySwitch] = SettingVal::from_num(read_bool(user_data_dir, kFuzzySwitch, false));
     for (auto & kv : clean) {
         values[kv.first] = kv.second;
     }

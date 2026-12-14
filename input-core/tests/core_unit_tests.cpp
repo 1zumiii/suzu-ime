@@ -554,7 +554,8 @@ void test_settings_describe_and_read() {
     CHECK(d.front() == '[' && d.back() == ']');
     size_t n = 0;
     for (size_t p = d.find("\"key\":"); p != std::string::npos; p = d.find("\"key\":", p + 1)) n++;
-    CHECK_EQ(n, (size_t)30);
+    CHECK_EQ(n, (size_t)31);
+    CHECK(d.find(R"("key":"suzu_ai/fuzzy_penalty","group":"AI 排序","type":"float")") != std::string::npos);
     CHECK(d.find(R"("key":"llm_rerank/unified/stick")") != std::string::npos);
     // 个人习惯的两项接到统一排序实际读取的键上，短词门控单列一项
     CHECK(d.find(R"("key":"llm_rerank/unified/pg")") != std::string::npos);
@@ -620,6 +621,16 @@ void test_fuzzy_settings() {
     spit(file, "patch:\n  \"llm_rerank/unified/stick\": 1.2\n");
     std::string errors;
     CHECK(read_settings(dir).find("\"llm_rerank/unified/fp\":false") != std::string::npos);
+    CHECK(read_settings(dir).find("\"suzu_ai/fuzzy_penalty\":3") != std::string::npos);
+    spit(file, "patch:\n  \"llm_rerank/unified/fp\": 2\n  \"suzu_fuzzy/nl\": true\n  \"llm_rerank/unified/stick\": 1.2\n");
+    CHECK(read_settings(dir).find("\"llm_rerank/unified/fp\":true") != std::string::npos);
+    for (auto value : {"0", "0.5", "3"}) {
+        CHECK_EQ(settings::write_json(dir.u8string(), std::string("{\"suzu_ai/fuzzy_penalty\":") + value + "}", &errors), SUZU_OK);
+        CHECK(slurp(file).find(std::string("\"llm_rerank/unified/fp\": ") + value) != std::string::npos);
+        CHECK(slurp(file).find("derive/^n/l/") != std::string::npos);
+        CHECK(read_settings(dir).find(std::string("\"suzu_ai/fuzzy_penalty\":") + value) != std::string::npos);
+    }
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"suzu_ai/fuzzy_penalty":-1})", &errors), SUZU_E_VALIDATION);
     for (int mask = 7; mask >= 0; --mask) {
         auto flag = [&](int bit) { return mask & bit ? "true" : "false"; };
         std::string changes = std::string("{\"suzu_fuzzy/nl\":") + flag(1) +
