@@ -9,6 +9,7 @@
 #include <thread>
 
 #if defined(__APPLE__)
+#include <Accelerate/Accelerate.h>
 #include <mach/mach.h>
 #include <pthread.h>
 #include <pthread/qos.h>
@@ -21,6 +22,9 @@ extern "C" {
 }
 #include "model/gpu_backend.h"
 #include "model/prefix_tree.h"
+#ifdef SUZU_R8_CACHE
+#include "third_party/llama.cpp/suzu_r8_cache.h"
+#endif
 
 namespace suzu {
 
@@ -33,9 +37,26 @@ double ms_since(std::chrono::steady_clock::time_point t0) {
 // log-softmax 的归一化项：max 与 log(sum(exp(x - max)))，与旧核心同样用 double 累加
 void log_normalizer(const float * logits, int n, float * m_out, double * lse_out) {
     float m = -1e30f;
-    for (int k = 0; k < n; k++) if (logits[k] > m) m = logits[k];
     double se = 0;
+#if defined(__APPLE__)
+    float peak;
+    vDSP_maxv(logits, 1, &peak, n);
+    m = std::max(m, peak);
+    // 保留原来的 float 减法和 double 指数、求和。分块限制每条推理线程的栈占用。
+    constexpr int chunk = 512;
+    double shifted[chunk], values[chunk];
+    for (int i = 0; i < n; i += chunk) {
+        const int count = std::min(chunk, n - i);
+        for (int j = 0; j < count; ++j) shifted[j] = logits[i + j] - m;
+        vvexp(values, shifted, &count);
+        double sum;
+        vDSP_sveD(values, 1, &sum, count);
+        se += sum;
+    }
+#else
+    for (int k = 0; k < n; k++) if (logits[k] > m) m = logits[k];
     for (int k = 0; k < n; k++) se += std::exp((double)(logits[k] - m));
+#endif
     *m_out = m;
     *lse_out = std::log(se);
 }
@@ -213,6 +234,9 @@ std::unique_ptr<SuzuModel> SuzuModel::load(const ModelOptions & opt, std::string
         self->on_gpu_ = true;
     }
     mp.use_extra_bufts = opt.repack && !opt.use_gpu;
+#ifdef SUZU_R8_CACHE
+    R8Cache cache(mp.use_extra_bufts);
+#endif
     ModelFile file(nullptr, &std::fclose);
     llama_model * raw_model = nullptr;
     if (opt.identify_model) {
@@ -226,7 +250,11 @@ std::unique_ptr<SuzuModel> SuzuModel::load(const ModelOptions & opt, std::string
         if (err) *err = "model unreadable: " + opt.model_path;
         return nullptr;
     }
+#ifdef SUZU_R8_CACHE
+    self->weights_.reset(raw_model, [owners = cache.owners](llama_model * m) { llama_model_free(m); });
+#else
     self->weights_.reset(raw_model, llama_model_free);
+#endif
     self->model_ = self->weights_.get();
     std::string arch = meta(self->model_, "general.architecture");
     self->n_vocab_ = llama_vocab_n_tokens(llama_model_get_vocab(self->model_));

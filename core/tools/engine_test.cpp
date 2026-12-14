@@ -26,6 +26,9 @@
 #include <tlhelp32.h>
 #else
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#endif
 #endif
 
 #include "runtime/engine.h"
@@ -87,16 +90,12 @@ std::optional<long> self_mem_mb() {
     if (!GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&pmc, sizeof(pmc))) return std::nullopt;
     return (long)(pmc.PrivateUsage / (1024 * 1024));
 #elif defined(__APPLE__)
-    // footprint 的单位随大小变化（KB、MB、GB），卸载模型后常常只有几百 KB，统一换算成 MB
-    std::string cmd = "footprint -p " + std::to_string(getpid()) +
-                      " 2>/dev/null | awk '/Footprint:/ {v=$(NF-5); u=$(NF-4); if (u==\"KB\") v/=1024; else if (u==\"GB\") v*=1024; print int(v+0.5)}'";
-    FILE * f = popen(cmd.c_str(), "r");
-    if (!f) return std::nullopt;
-    long v = -1;
-    if (std::fscanf(f, "%ld", &v) != 1) v = -1;
-    pclose(f);
-    if (v < 0) return std::nullopt;
-    return v;
+    // R8 的只读映射不计入 phys_footprint。与 Linux 一样检查卸载时释放的驻留页。
+    mach_task_basic_info_data_t info{};
+    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS)
+        return std::nullopt;
+    return (long)(info.resident_size / (1024 * 1024));
 #else
     std::ifstream f("/proc/self/status");
     std::string line;
@@ -547,17 +546,17 @@ int run_idle(Caller & c) {
     check("default idle_unload_sec is 0 (off)", c.e.config().idle_unload_sec == 0);
     c.config([](suzu::EngineConfig & cfg) { cfg.idle_unload_sec = 1; });
     check("model loads", wait_ready(c));
-    auto loaded_mb = self_mem_mb();
 
     // 连续使用：每 0.3 秒打一次分，持续 3 秒（> 1 秒空闲时限），不应被卸载
     for (int i = 0; i < 10; i++) { score_it(); sleep_ms(300); }
     check("continuous use (every 0.3 s for 3 s, limit 1 s): NOT unloaded", c.e.is_ready());
 
+    auto loaded_mb = self_mem_mb();  // 打分后权重页已读入
+
     // 空闲：2.5 秒不用 → 应被卸载并还回内存
     sleep_ms(2500);
     check("idle > limit: unloaded", !c.e.is_ready());
     auto idle_mb = self_mem_mb();
-    // 权重是文件映射（干净页）加约 20 MB 的 KV 与计算缓冲区：卸载后应明显还回
     check("memory returned after idle unload", loaded_mb && idle_mb && *idle_mb < *loaded_mb - 5,
           std::to_string(loaded_mb.value_or(-1)) + " MB -> " + std::to_string(idle_mb.value_or(-1)) + " MB");
 

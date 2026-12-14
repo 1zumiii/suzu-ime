@@ -227,7 +227,7 @@ if(SUZU_INPUT_CORE_TESTS)
     if(APPLE AND SUZU_ARM_Q8_R8 AND GGML_CPU_REPACK)
       add_executable(suzu_q8_r8_test tests/q8_r8_test.cpp)
       target_link_libraries(suzu_q8_r8_test PRIVATE ggml)
-      add_test(NAME suzu_q8_r8_test COMMAND suzu_q8_r8_test)
+      add_test(NAME suzu_q8_r8_test COMMAND suzu_q8_r8_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch")
     endif()
 
     # 崩溃熔断的故障注入：经过 C ABI，在子进程里制造段错误、被杀与计划内退出

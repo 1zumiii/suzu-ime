@@ -22,7 +22,7 @@ struct ModelOptions {
     int gen_beam = 0;            // 候选生成每层最多展开的节点数（0 = 不生成）；序列池按 2 倍预留
     int context_slots = 2;       // 缓存几条上文
     int candidate_max_chars = 12;
-    bool repack = false;         // llama.cpp 的 CPU 权重重排（更快一些，但权重变成私有内存）
+    bool repack = false;         // CPU 权重重排，macOS 的 R8 内核优先使用只读文件映射
     // 以下用于对照测量，正常使用保持默认
     bool share_prefix = true;    // false = 每个候选单独解码（旧核心的做法）
     bool incremental = true;     // false = 上文每次从头解码

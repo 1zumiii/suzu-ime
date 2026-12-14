@@ -5,6 +5,9 @@
 
 #if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD) && !defined(__ARM_FEATURE_MATMUL_INT8)
 #include <arm_neon.h>
+#ifdef __APPLE__
+#include "suzu_r8_cache.h"
+#endif
 
 namespace ggml::cpu::repack {
 
@@ -16,11 +19,33 @@ struct suzu_q8_block {
 static_assert(QK8_0 == 32 && sizeof(suzu_q8_block) == 8 * sizeof(block_q8_0));
 
 class suzu_q8_r8 final : public tensor_traits_base {
+#ifdef __APPLE__
+    std::shared_ptr<void> mapping;
+#endif
     int repack(ggml_tensor * t, const void * data, size_t size) override {
         GGML_ASSERT(size == ggml_nbytes(t) && t->ne[1] % 8 == 0);
         GGML_LOG_DEBUG("repack tensor %s with suzu_q8_r8\n", t->name);
+#ifdef __APPLE__
+        if (auto * cache = suzu::R8Cache::current) {
+            auto mapped = cache->get(data, size, t->ne[0], [&](void * dst) { pack(t, data, dst); });
+            if (mapped) {
+                // Keep ggml's allocation and offsets intact, leaving its pages untouched.
+                auto traits = std::make_shared<suzu_q8_r8>();
+                traits->mapping = std::move(mapped);
+                cache->owners->push_back(traits);
+                t->extra = traits.get();
+                return 0;
+            }
+        }
+        if (mapping) mapping.reset();
+#endif
+        pack(t, data, t->data);
+        return 0;
+    }
+
+    static void pack(const ggml_tensor * t, const void * data, void * output) {
         const auto * src = static_cast<const block_q8_0 *>(data);
-        auto * dst = static_cast<suzu_q8_block *>(t->data);
+        auto * dst = static_cast<suzu_q8_block *>(output);
         const int64_t blocks = t->ne[0] / QK8_0;
         for (int64_t col = 0; col < t->ne[1]; col += 8) {
             for (int64_t b = 0; b < blocks; ++b, ++dst) {
@@ -33,7 +58,6 @@ class suzu_q8_r8 final : public tensor_traits_base {
                 }
             }
         }
-        return 0;
     }
 
     bool work_size(int, const ggml_tensor * op, size_t & size) override {
@@ -99,9 +123,13 @@ class suzu_q8_r8 final : public tensor_traits_base {
         ggml_barrier(p->threadpool);
 
         const int64_t groups = w->ne[1] / 8;
+        const void * data = w->data;
+#ifdef __APPLE__
+        if (mapping) data = mapping.get();
+#endif
         const int64_t end = groups * (p->ith + 1) / p->nth;
         for (int64_t g = groups * p->ith / p->nth; g < end; ++g) {
-            const auto * weights = static_cast<const suzu_q8_block *>(w->data) + g * blocks;
+            const auto * weights = static_cast<const suzu_q8_block *>(data) + g * blocks;
             for (int64_t r = 0; r < rows; r += 4) {
                 float * dst = static_cast<float *>(op->data) + r * w->ne[1] + g * 8;
                 const auto * src = a + r * blocks;

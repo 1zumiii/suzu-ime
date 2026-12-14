@@ -104,9 +104,9 @@ tests/run_all.sh core/build <suzu.gguf> <suzu.vocab.txt>
 
 macOS 上的指令集基线固定为 M1（`armv8.4-a+dotprod+fp16`），不用 `-mcpu=native`，这样在新芯片上编出的库也能在 M1 上运行。在 M1 Pro 上与 `-mcpu=native` 对比，延迟没有差别。
 
-macOS 加载模型时会在内存中重排权重，保留原始 GGUF 文件。使用 PG200 和 Sophia 联合推理时，重排会多占用约 95 MiB 内存。沿用旧构建目录时，CMake 会保留缓存中的设置，可用 `-DSUZU_REPACK=ON` 开启重排。
+macOS 首次加载模型时，会将 R8 重排后的权重写入 `~/Library/Caches/izumiii.suzu.inputmethod.Suzu/r8-v1/`，并以只读方式映射到内存。PG200 和 Sophia 两个模型的缓存共占用约 95 MiB 磁盘空间。缓存只包含重排后的模型权重和校验值，不包含输入内容。删除缓存不会影响原始 GGUF 文件，下次加载时会自动重建。缓存不可用时，推理核心会在内存中重排权重。
 
-如需减少内存占用，用 `-DSUZU_REPACK=OFF` 重新配置并构建。如需保留重排并改用 llama.cpp 原有内核，设置 `-DSUZU_REPACK=ON -DSUZU_ARM_Q8_R8=OFF`。
+沿用旧构建目录时，CMake 会保留原有设置。可用 `-DSUZU_REPACK=ON` 开启重排，或用 `-DSUZU_REPACK=OFF` 关闭重排。如需保留重排并改用 llama.cpp 原有内核，设置 `-DSUZU_REPACK=ON -DSUZU_ARM_Q8_R8=OFF`。
 
 ### Windows
 

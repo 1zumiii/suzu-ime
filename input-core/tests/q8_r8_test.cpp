@@ -3,15 +3,56 @@
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
+#include "../../core/third_party/llama.cpp/suzu_r8_cache.h"
+#include "../../core/third_party/llama.cpp/suzu_zero.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <vector>
 
 namespace {
 bool used_r8 = false;
+
+void test_memory(const char * scratch) {
+    namespace fs = std::filesystem;
+    // 故意让两端都不对齐，前后各留一个字节检查越界。
+    std::vector<unsigned char> buf(4 * getpagesize(), 42);
+    if (!suzu_zero_pages(buf.data() + 1, buf.size() - 2))
+        std::memset(buf.data() + 1, 0, buf.size() - 2);
+    GGML_ASSERT(buf.front() == 42 && buf.back() == 42);
+    GGML_ASSERT(std::all_of(buf.begin() + 1, buf.end() - 1, [](auto b) { return b == 0; }));
+
+    fs::create_directories(scratch);
+    auto home = (fs::absolute(scratch) / "r8.XXXXXX").string();
+    GGML_ASSERT(mkdtemp(home.data()) && !setenv("HOME", home.c_str(), 1));
+    std::shared_ptr<void> live;
+    {
+        suzu::R8Cache cache(true);
+        GGML_ASSERT(suzu::R8Cache::current == &cache);
+        int packs = 0;
+        auto load = [&](int width) {
+            return cache.get(buf.data(), buf.size(), width, [&](void * out) {
+                ++packs;
+                std::memcpy(out, buf.data(), buf.size());
+            });
+        };
+        GGML_ASSERT(load(32) && load(32) && packs == 1);
+        auto file = fs::directory_iterator(cache.dir)->path();
+        std::fstream(file, std::ios::in | std::ios::out | std::ios::binary).put('!');
+        live = load(32);
+        GGML_ASSERT(live && packs == 2 && std::memcmp(live.get(), buf.data(), buf.size()) == 0);
+        GGML_ASSERT(load(64) && packs == 3);
+        buf.front()++;
+        GGML_ASSERT(load(32) && packs == 4);
+        buf.front()--;
+        fs::remove_all(home);
+        GGML_ASSERT(!load(32)); // 目录不可用时回退
+    }
+    GGML_ASSERT(!suzu::R8Cache::current && std::memcmp(live.get(), buf.data(), buf.size()) == 0);
+}
 
 ggml_backend_buffer_type_t repack_buffer(ggml_backend_t backend) {
     auto dev = ggml_backend_get_device(backend);
@@ -61,7 +102,9 @@ std::vector<float> multiply(ggml_backend_t cpu, ggml_backend_buffer_type_t buffe
 }
 } // namespace
 
-int main() {
+int main(int argc, char ** argv) {
+    GGML_ASSERT(argc == 2);
+    test_memory(argv[1]);
     ggml_log_set([](ggml_log_level, const char * msg, void *) {
         if (std::strstr(msg, "with suzu_q8_r8")) used_r8 = true;
     }, nullptr);

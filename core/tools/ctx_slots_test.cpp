@@ -4,6 +4,7 @@
 // 输出：每项一行 ok 或 FAIL，全部通过时退出码为 0。
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -69,7 +70,7 @@ int prepare_tokens(SuzuModel & m, const TokenSeq & ctx) {
 
 int main(int argc, char ** argv) {
     if (argc < 3) {
-        fprintf(stderr, "usage: suzu_ctx_test <suzu.gguf> <suzu.vocab.txt>\n");
+        fprintf(stderr, "usage: suzu_ctx_test <suzu.gguf> <suzu.vocab.txt> [--repack]\n");
         return 64;
     }
     llama_log_set([](ggml_log_level lvl, const char * text, void *) {
@@ -78,6 +79,7 @@ int main(int argc, char ** argv) {
     ModelOptions opt;
     opt.model_path = argv[1];
     opt.vocab_path = argv[2];
+    opt.repack = argc > 3 && std::strcmp(argv[3], "--repack") == 0;
     opt.n_threads = 2;
     std::string err;
     auto m = SuzuModel::load(opt, &err);
@@ -246,6 +248,11 @@ int main(int argc, char ** argv) {
             if (split_ok)
                 for (double v : sc[0]) if (!(v > -1e9)) split_ok = false;
             check(split_ok, "score_groups: oversized single group splits automatically");
+            auto ref = reference(*g2, p);
+            m.reset();
+            std::vector<double> after;
+            check(score_tokens(*g2, p, &after) == (int)p.size() && after.size() == kCands.size() &&
+                  same(after, ref), "clone_context: weights remain valid after parent destruction");
         }
     }
 
