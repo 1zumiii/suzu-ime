@@ -89,6 +89,7 @@ public:
     virtual bool has_mixed() const { return false; }
     virtual unsigned typo_generation() const { return 0; }  // 服务换代后不能复用旧模型的判定
     virtual void release_typo() {}
+    virtual void want_typo() {}   // 纠错开着：请后端空闲时提前建好纠错上下文（可反复调用）
     virtual bool has_typo() const { return false; }
     virtual bool has_word_freq() const { return false; }
     virtual bool is_daemon() const { return false; }      // Android 守护进程（Lua 里以 set_lexicon/set_enabled 是否存在来区分）

@@ -55,6 +55,8 @@ bool generate(const std::string & ctx, const std::string & input, long long k, i
 logic::TypoOutcome typo(const std::string & ctx, const std::string & input, int beam, int beam_corr,
                         int max_h, int budget, int keep, const std::string & head = {});
 void release_typo();
+// 请守护进程空闲时预建纠错上下文。没连上或对方版本太旧时不发，返回 false
+bool want_typo();
 
 // 词图神经束搜索（L）。max_abbrev 大于 0 时才随请求发送
 bool lattice(const std::string & ctx, const std::string & input, long long beam, long long max_h, int budget,

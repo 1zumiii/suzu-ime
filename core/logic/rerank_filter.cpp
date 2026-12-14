@@ -1569,6 +1569,7 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
         st_.typo_val.reset();
         ai_->release_typo();
     } else if (ok && cfg.typo && ai_ && host_.get_option("ai_rerank")) {
+        ai_->want_typo();
         if (auto m = im.typo_insert(cap, host_.input())) {
             post_head = SelectInfo::PostHead::Typo;
             cap = *m;

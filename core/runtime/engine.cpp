@@ -169,6 +169,7 @@ constexpr double kOovScore = -1e12;   // 低于 Lua 端的有效分下限（-1e9
 
 namespace {
 
+constexpr int kWarmJobs = 8;   // 预热期最多这么多个任务：GPU 管线按批次形状首次编译，开头几种形状各慢一次（ime-185）
 constexpr double kRetryFailedLoadMs = 30000;   // 同一配置加载失败后，30 秒内不再重试（避免每次按键都去读盘）
 constexpr int kCandidateMaxChars = 32;   // 评分深度：候选最多打分的字数（ime-113：12 改 32，长句 Top-1 提高约 9 个百分点）
 constexpr int kNoContextMinChars = 6;   // 上文不足 2 个字时，最长候选至少这么多字才打分，上文只用开头标记（ime-116：短词没有上文时模型不如词频，整句仍有句内搭配可用）
@@ -515,7 +516,9 @@ EngineState Engine::state() const {
 
 EngineStats Engine::stats() const {
     std::lock_guard<std::mutex> lk(mu_);
-    return stats_;
+    EngineStats s = stats_;
+    s.warm_timeouts = warm_timeouts_.load(std::memory_order_relaxed);
+    return s;
 }
 
 ModelIdentity Engine::model_identity() const {
@@ -1248,6 +1251,12 @@ std::shared_ptr<const LateResultObserver> Engine::late_observer_for_locked(const
 }
 
 void Engine::notify_wait(WaitOutcome outcome) {
+    if (outcome == WaitOutcome::Ok) {
+        warm_.store(false, std::memory_order_relaxed);
+    } else if (outcome == WaitOutcome::Timeout && warm_.load(std::memory_order_relaxed)) {
+        outcome = WaitOutcome::Deferred;
+        if (warm_timeouts_.fetch_add(1, std::memory_order_relaxed) == 0) log_event("timeout during warm-up, not counted as busy");
+    }
     std::shared_ptr<const WaitObserver> p;
     {
         std::lock_guard<std::mutex> lk(observer_mu_);
@@ -1474,6 +1483,10 @@ void Engine::worker_main() {
             if (aborted && typo_model_) typo_model_->reset();
             lk.lock();
             running_since_ms_ = 0;
+            if (warm_.load(std::memory_order_relaxed) && ++warm_jobs_ >= kWarmJobs) {
+                warm_.store(false, std::memory_order_relaxed);
+                log_event("warm-up ended after %d jobs", warm_jobs_);
+            }
             if (aborted) {
                 stats_.aborts++;
                 last_prepared_.clear();
@@ -1510,6 +1523,17 @@ void Engine::worker_main() {
                 last_prepared_.clear();
                 clear_prep_track_locked();
             }
+            continue;
+        }
+        if (typo_wanted_ && state_ == EngineState::Ready && model_ && !typo_model_ && !typo_load_failed_ &&
+            !typo_plan_.model.empty()) {
+            // 空闲时预建纠错上下文。期间来的请求排队等它建完（通常几十毫秒）
+            running_since_ms_ = beat_sample_ms_ = now_ms();
+            beat_sample_ = heartbeat_.load(std::memory_order_relaxed);
+            lk.unlock();
+            ensure_typo_model();
+            lk.lock();
+            running_since_ms_ = 0;
             continue;
         }
         // 空闲：按需等到空闲卸载的时刻
@@ -1682,6 +1706,8 @@ void Engine::do_load(const EngineConfig & cfg) {
             loaded_gen_ = gen;
             state_ = EngineState::Ready;
             decode_ms_base_ = token_ms_base_ = 0;   // 换了模型或线程数，解码耗时重新取样
+            warm_jobs_ = 0;
+            warm_.store(true, std::memory_order_relaxed);
             stats_.last_load_ms = ms;
             last_use_ms_ = now_ms();
             fusion_error_.clear();
@@ -2261,6 +2287,14 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
 void Engine::release_typo() {
     std::lock_guard<std::mutex> lk(mu_);
     release_typo_requested_ = true;
+    typo_wanted_ = false;
+    cv_.notify_all();
+}
+
+void Engine::want_typo() {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (typo_wanted_) return;
+    typo_wanted_ = true;
     cv_.notify_all();
 }
 

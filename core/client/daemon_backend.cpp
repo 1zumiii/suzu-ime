@@ -51,6 +51,13 @@ public:
     void release_typo() override {
         if (typo_used_) cc::release_typo();
         typo_used_ = false;
+        want_sent_gen_ = ~0u;
+    }
+    void want_typo() override {
+        // 每条连接只发一次；守护进程重启（换代）后再发
+        const unsigned g = cc::conn().connected_generation();
+        if (g == want_sent_gen_) return;
+        if (cc::want_typo()) want_sent_gen_ = g;
     }
     bool has_typo() const override { return true; }
     bool has_mixed() const override { return true; }
@@ -228,6 +235,7 @@ private:
     }
 
     bool typo_used_ = false;
+    unsigned want_sent_gen_ = ~0u;
     std::atomic<long long> timeouts_{0};
     std::mutex mu_;
     std::vector<std::string> last_cands_;

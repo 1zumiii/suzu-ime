@@ -285,6 +285,34 @@ int main(int argc, char ** argv) {
         CHECK(wait_until([&] { return !engine.job_running(); }, 5'000));
     }
 
+    // ---------------------------------------------------------------- 0.7 模型刚就绪的预热期：冷启动超时不计入机器忙（ime-185）
+    g_case = "warm_up";
+    {
+        EngineConfig c2 = engine.config();
+        c2.n_threads = 3;   // 换线程数会重新加载，重新进入预热期
+        engine.set_config(c2);
+        CHECK(wait_until([&] { engine.prepare("今天天气"); return engine.is_ready() && engine.config().n_threads == 3; },
+                         60'000));
+        CHECK(wait_until([&] { return !engine.job_running(); }, 5'000));
+        const uint64_t warm0 = engine.stats().warm_timeouts;
+        engine.set_fault_injection({120, true, true});   // 冷启动：每个任务都慢，但在推进
+        for (int i = 0; i < 6; i++) CHECK_STATUS(key(engine, 70), ScoreStatus::Timeout);
+        CHECK(!breaker.status().busy);                    // 超过软暂停阈值（4）也不暂停
+        CHECK(breaker.status().consecutive_timeouts == 0);
+        CHECK(engine.stats().warm_timeouts >= warm0 + 6);
+        engine.set_fault_injection({});
+        CHECK(wait_until([&] { return !engine.job_running(); }, 2'000));
+        CHECK_STATUS(key(engine, 0), ScoreStatus::Ok);    // 第一次按时拿到结果，预热期结束
+        engine.set_fault_injection({120, true, true});
+        for (int i = 0; i < 2; i++) CHECK_STATUS(key(engine, 70), ScoreStatus::Timeout);
+        CHECK(breaker.status().consecutive_timeouts == 2);   // 之后的超时照常计数
+        engine.set_fault_injection({});
+        CHECK(wait_until([&] { return !engine.job_running(); }, 2'000));
+        CHECK_STATUS(key(engine, 0), ScoreStatus::Ok);
+        CHECK(breaker.status().consecutive_timeouts == 0);
+        CHECK(!breaker.status().busy);
+    }
+
     // ---------------------------------------------------------------- 1. 短时尖峰
     g_case = "spike";
     engine.set_fault_injection({120, true, true});   // 每个任务慢 120 ms，但在推进

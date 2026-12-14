@@ -237,6 +237,8 @@ public:
                            int max_homophones, double budget_ms, const TypoOptions & opt,
                            WaitPolicy policy = WaitPolicy::Sync, const std::string & head = {});
     void release_typo();   // 仅释放独立纠错上下文，下一次纠错按需重建
+    // 纠错开着：工作线程空闲时提前建好并预热纠错上下文，免得第一次纠错那一键付出创建与冷启动的代价。可反复调用
+    void want_typo();
     // 词的词典权重（词频先验）；词典未就绪或词不在索引里返回 -1。
     int word_weight(const std::string & word) const;
     // 同音词（见 Lexicon::homophones）；词典或词表未就绪时返回空
@@ -364,6 +366,12 @@ private:
     bool load_requested_ = false;
     bool unload_requested_ = false;
     bool release_typo_requested_ = false;
+    bool typo_wanted_ = false;          // 纠错在用：模型就绪后空闲时预建纠错上下文；release_typo 清掉
+    // 预热期：模型刚就绪，到第一次按时拿到结果或做完 kWarmJobs 个任务为止。期间的超时多半是冷启动
+    // （首次分配、GPU 管线按需编译），按 Deferred 上报，不计入机器忙；卡死检测照常
+    std::atomic<bool> warm_{false};
+    int warm_jobs_ = 0;                 // 预热期内做完的任务，锁内读写
+    std::atomic<uint64_t> warm_timeouts_{0};
     bool relex_requested_ = false;     // 模型不动，只按当前 lexicon_dir 重读词典索引
     double failed_at_ms_ = 0;
     uint64_t failed_gen_ = 0;

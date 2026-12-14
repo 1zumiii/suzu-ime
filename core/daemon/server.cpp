@@ -174,6 +174,7 @@ struct Worker {
             return;
         }
         if (key == "drop_typo") { engine.release_typo(); return; }
+        if (key == "want_typo") { engine.want_typo(); return; }
         if (key == "idle_unload_sec" && v >= 0 && v <= 86400) { idle_normal = (int)v; apply_idle(); return; }
         if (key == "n_threads" && v >= 1 && v <= 8) { c.n_threads = (int)v; engine.set_config(c); return; }
         if (key == "gen_beam" && v >= 0 && v <= 64) { c.gen_beam = (int)v; engine.set_config(c); return; }

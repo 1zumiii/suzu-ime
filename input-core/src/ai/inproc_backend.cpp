@@ -64,6 +64,7 @@ public:
     bool has_lattice() const override { return true; }
     bool has_mixed() const override { return true; }
     bool has_typo() const override { return true; }
+    void want_typo() override { engine().want_typo(); }
     bool has_word_freq() const override { return true; }
     bool has_host_context() const override { return true; }
 

@@ -33,6 +33,7 @@ struct EngineStats {
     uint64_t cache_hits = 0;
     uint64_t skip_timeout = 0;    // 在时限内没算完（结果会进缓存，下一次按键可直接用）
     uint64_t over_budget = 0;     // 其中预计本来就算不完（超预算，不计入机器忙）
+    uint64_t warm_timeouts = 0;   // 其中发生在模型刚就绪的预热期（不计入机器忙）
     uint64_t skip_loading = 0;    // 模型还在加载
     uint64_t skip_no_model = 0;   // 没有模型文件、加载失败或未配置
     uint64_t skip_off = 0;        // 手动关闭
