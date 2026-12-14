@@ -156,11 +156,7 @@ struct SettingsRootView: View {
             .background(NoInitialFocus(trigger: section))
             // 引导用了根视图的 sheet，更新弹窗挂在详情栏上，两个互不覆盖
             .sheet(isPresented: $store.showUpdateSheet) {
-                if case .available(let release) = store.updatePhase {
-                    UpdateSheet(store: store, release: release)
-                } else if case .downloading(let release, _, _) = store.updatePhase {
-                    UpdateSheet(store: store, release: release)
-                } else if case .readyToInstall(let release, _) = store.updatePhase {
+                if let release = store.updateSheetRelease {
                     UpdateSheet(store: store, release: release)
                 }
             }

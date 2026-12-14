@@ -214,6 +214,10 @@ private func checkReleaseNotes(in parent: URL) throws {
           !FileManager.default.fileExists(atPath: dir.appendingPathComponent(UpdateState.fileName).path) else {
         throw fail("预览不应下载或写状态")
     }
+    // 下载出错后弹窗仍显示原版本，不变成空白
+    store.lastUpdateRelease = rel
+    store.updatePhase = .failed("x")
+    guard store.updateSheetRelease == rel else { throw fail("出错后弹窗应保留版本说明") }
 }
 
 /// 把更新弹窗的内容离屏画成图片，供开发时核对排版（--render-update-preview <png>）

@@ -39,6 +39,18 @@ final class SettingsStore: ObservableObject {
     @Published var updatePhase: UpdatePhase = .idle
     /// 更新弹窗：手动检查发现新版时自动弹出，自动检查只在“状态与诊断”页提示
     @Published var showUpdateSheet = false
+    /// 最近一次在弹窗里操作的版本：下载出错后弹窗仍显示这个版本的说明，并在底部给出原因与重试
+    @Published var lastUpdateRelease: GitHubReleaseInfo?
+
+    /// 更新弹窗展示的版本。出错时沿用 lastUpdateRelease，不让弹窗变成空白
+    var updateSheetRelease: GitHubReleaseInfo? {
+        switch updatePhase {
+        case .available(let r): return r
+        case .downloading(let r, _, _): return r
+        case .readyToInstall(let r, _): return r
+        default: return lastUpdateRelease
+        }
+    }
     /// 预览数据（--preview-update）：不写更新状态，不下载
     @Published var updatePreviewNote: String?
     private(set) var isUpdatePreview = false
@@ -454,6 +466,7 @@ final class SettingsStore: ObservableObject {
             return
         }
         updateTask?.cancel()
+        lastUpdateRelease = release
         updatePhase = .downloading(release: release, received: 0, total: release.assetSize)
         updateTask = Task { [weak self] in
             guard let store = self else { return }
@@ -469,9 +482,9 @@ final class SettingsStore: ObservableObject {
                 guard !Task.isCancelled else { return }
                 store.updatePhase = .readyToInstall(release: release, fileURL: fileURL)
                 NSWorkspace.shared.open(fileURL)
-            } catch is CancellationError {
-                store.updatePhase = .available(release)
             } catch {
+                // 用户取消下载时 URLSession 抛的是 URLError.cancelled；状态已由 cancelUpdateDownload 恢复，不能再写成失败
+                if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return }
                 store.updatePhase = .failed(error.localizedDescription)
             }
         }

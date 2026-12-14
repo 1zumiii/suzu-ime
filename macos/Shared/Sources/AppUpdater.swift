@@ -67,7 +67,8 @@ struct UpdateState: Codable, Equatable, Sendable {
     var skippedVersion: String?
     var cachedLatest: GitHubReleaseInfo?
 
-    static let fileName = "update_state.json"
+    /// 测试构建指向本机假发布服务时，状态写到另一份文件，不动真实的更新状态
+    static var fileName: String { AppUpdater.devReleasesAPI == nil ? "update_state.json" : "update_state.dev.json" }
 
     static func load(from userDataDir: URL) -> UpdateState {
         let url = userDataDir.appendingPathComponent(fileName)
@@ -114,7 +115,21 @@ enum AppUpdaterError: LocalizedError {
 }
 
 enum AppUpdater {
-    static let releasesAPI = URL(string: "https://api.github.com/repos/1zumiii/suzu-ime/releases?per_page=20")!
+    static let githubReleasesAPI = URL(string: "https://api.github.com/repos/1zumiii/suzu-ime/releases?per_page=20")!
+    /// 实际查询的发布列表地址。正式构建固定为 GitHub；Debug 构建可用环境变量 SUZU_DEV_RELEASES_API
+    /// （只认本机地址，例如 http://127.0.0.1:8766/releases）换成本机假发布服务，走查“检查更新 → 弹窗 → 下载安装”。
+    static var releasesAPI: URL { devReleasesAPI ?? githubReleasesAPI }
+
+    static var devReleasesAPI: URL? {
+        #if DEBUG
+        if let value = ProcessInfo.processInfo.environment["SUZU_DEV_RELEASES_API"],
+           let url = URL(string: value), url.scheme == "http" || url.scheme == "https",
+           url.host == "127.0.0.1" || url.host == "localhost" {
+            return url
+        }
+        #endif
+        return nil
+    }
     static let releasesPageURL = URL(string: "https://github.com/1zumiii/suzu-ime/releases")!
     static let stateChangedNotification = Notification.Name("izumiii.suzu.inputmethod.Suzu.updateStateChanged")
 
@@ -257,6 +272,11 @@ enum AppUpdater {
 
         let safeName = (release.assetName as NSString).lastPathComponent
         let dest = caches.appendingPathComponent(safeName)
+        // 只留本次下载的安装包：以前下载过的版本和中断留下的半截文件都清掉，免得每次升级多占一份空间
+        for old in (try? FileManager.default.contentsOfDirectory(at: caches, includingPropertiesForKeys: nil)) ?? []
+            where old.lastPathComponent != safeName {
+            try? FileManager.default.removeItem(at: old)
+        }
         let part = dest.appendingPathExtension("part")
         try? FileManager.default.removeItem(at: part)
 
