@@ -76,6 +76,7 @@ bool KeyFlow::TestKeyDown(const KeyStateInput& ks,
   if (composing_) {
     return true;
   }
+  // 空闲时的 Ctrl/Alt 组合键不在这里声明吞掉：调用方先问 OnChordDown，由 Rime 的实际结果决定。
   if (ks.ctrl || ks.alt || ascii_mode_) {
     return false;
   }
@@ -95,6 +96,39 @@ bool KeyFlow::TestKeyDown(const KeyStateInput& ks,
     return false;
   }
   return IsPrintableKeysym(tk.keycode);
+}
+
+bool KeyFlow::IsIdleChord(const KeyStateInput& ks,
+                          const TranslatedKey& tk) const noexcept {
+  // Win 组合键是系统快捷键，Rime 的修饰键里也没有 Win，发过去会被当成不带 Win 的键。
+  return !composing_ && (ks.ctrl || ks.alt) && !ks.win && tk.valid &&
+         !IsModifierKey(ks.vk);
+}
+
+KeyFlow::ChordDown KeyFlow::OnChordDown(const KeyStateInput& ks,
+                                        const TranslatedKey& tk,
+                                        uint32_t event_time,
+                                        uint64_t now_ms) noexcept {
+  // 先判重：前一个回调发给 Rime 后可能进了组字（Ctrl+` 打开方案选单），这时再按
+  // IsIdleChord 判断会把同一个键当成组字中的键又发一次。
+  if (chord_handled_ && ks.vk == chord_vk_ && event_time == chord_time_ &&
+      now_ms - chord_at_ms_ < 1000) {
+    return ChordDown::kDone;
+  }
+  if (!IsIdleChord(ks, tk)) {
+    return ChordDown::kNone;
+  }
+  // 与 TestKeyDown 一样记下按键：Shift 按着时这是组合键，之后的 Shift 松开不算单按。
+  shift_up_handled_ = false;
+  if (shift_down_vk_ != 0 || ks.shift) {
+    shift_chord_ = true;
+  }
+  chord_handled_ = true;
+  chord_vk_ = ks.vk;
+  chord_time_ = event_time;
+  chord_at_ms_ = now_ms;
+  chord_eaten_ = false;
+  return ChordDown::kSend;
 }
 
 KeyFlow::ShiftUp KeyFlow::OnKeyUp(const KeyStateInput& ks,
@@ -180,6 +214,8 @@ void KeyFlow::Reset(bool shift_held) noexcept {
   caps_down_handled_ = false;
   caps_eaten_ = false;
   caps_resynced_ = false;
+  chord_handled_ = false;
+  chord_eaten_ = false;
   // ascii_mode_ is kept: it is a user preference that survives focus changes
   // and is refreshed by the next snapshot from the server.
 }

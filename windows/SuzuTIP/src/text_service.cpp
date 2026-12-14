@@ -675,8 +675,9 @@ STDMETHODIMP TextService::OnSetFocus(BOOL foreground) {
   }
 }
 
-// OnTestKeyDown only decides; it never sends the key to the server. TSF may
-// call it several times for one key, or not follow it with OnKeyDown.
+// OnTestKeyDown only decides; TSF may call it several times for one key, or not
+// follow it with OnKeyDown. 例外是 Caps Lock 按下与空闲时的 Ctrl/Alt 组合键：
+// 它们在 OnTestKeyDown 与 OnKeyDown 中先到的那个里发给服务，后到的只报告结果。
 STDMETHODIMP TextService::OnTestKeyDown(ITfContext* context,
                                         WPARAM wparam,
                                         LPARAM lparam,
@@ -722,6 +723,20 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* context,
     if (tk.valid && !KeyFlow::IsModifierKey(ks.vk) && key_flow_.NeedsCapsResync(ks)) {
       key_flow_.MarkCapsResynced();
       SendCapsLock(context, 0);
+    }
+    // 空闲时的 Ctrl/Alt 组合键：先到的回调发给 Rime，Rime 处理了才吞（见 KeyFlow::OnChordDown）。
+    switch (key_flow_.OnChordDown(ks, tk, static_cast<uint32_t>(GetMessageTime()), GetTickCount64())) {
+      case KeyFlow::ChordDown::kSend:
+        key_flow_.SetChordEaten(SendKeyToServer(context, ks, tk));
+        [[fallthrough]];
+      case KeyFlow::ChordDown::kDone:
+        *eaten = key_flow_.chord_eaten() ? TRUE : FALSE;
+        if (!*eaten) {
+          NotePassthroughKey(ks, lparam);
+        }
+        return S_OK;
+      case KeyFlow::ChordDown::kNone:
+        break;
     }
     *eaten = key_flow_.TestKeyDown(ks, tk) ? TRUE : FALSE;
     if (!*eaten) {
@@ -775,61 +790,80 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* context,
       key_flow_.MarkCapsResynced();
       SendCapsLock(context, 0);
     }
+    // 空闲时的 Ctrl/Alt 组合键：先到的回调发给 Rime，Rime 处理了才吞（见 KeyFlow::OnChordDown）。
+    switch (key_flow_.OnChordDown(ks, tk, static_cast<uint32_t>(GetMessageTime()), GetTickCount64())) {
+      case KeyFlow::ChordDown::kSend:
+        key_flow_.SetChordEaten(SendKeyToServer(context, ks, tk));
+        [[fallthrough]];
+      case KeyFlow::ChordDown::kDone:
+        *eaten = key_flow_.chord_eaten() ? TRUE : FALSE;
+        if (!*eaten) {
+          NotePassthroughKey(ks, lparam);
+        }
+        return S_OK;
+      case KeyFlow::ChordDown::kNone:
+        break;
+    }
     // Same policy as the test; also covers OnKeyDown without a prior test.
     if (!key_flow_.TestKeyDown(ks, tk)) {
       NotePassthroughKey(ks, lparam);  // 与测试阶段是同一条消息时不会重复记
       return S_OK;
     }
-
-    // The host ended our composition earlier: clear Rime's input first so
-    // this key does not continue the old pinyin.
-    if (key_flow_.TakeClearPending()) {
-      protocol::SnapshotResponse cleared;
-      ipc_client_.SendCommand(kCmdClearComposition, 0, cleared);
-    }
-
-    protocol::SnapshotResponse snap;
-#ifdef SUZU_TIP_DIAG
-    static thread_local diag::RepeatWatch repeat_watch;
-    if (const unsigned streak = repeat_watch.OnKeyDown(ks.vk)) {
-      SUZU_DIAG("repeat streak=%u (同一个键连续快速按下)", streak);
-    }
-    const ULONGLONG diag_t0 = diag::NowUs();
-#endif
-    const bool key_ok = ipc_client_.ProcessKey(tk.keycode, tk.modifiers, snap);
-#ifdef SUZU_TIP_DIAG
-    {
-      const ULONGLONG rtt_us = diag::NowUs() - diag_t0;
-      if (!key_ok || rtt_us > 80000) {
-        SUZU_DIAG("key rtt=%llu us ok=%d server_err=%d connected=%d composing=%d (测试阶段已声明吞掉，失败则回给应用)",
-                  rtt_us, key_ok ? 1 : 0, static_cast<int>(ipc_client_.last_error()),
-                  ipc_client_.IsConnected() ? 1 : 0, key_flow_.composing() ? 1 : 0);
-      }
-    }
-#endif
-    if (!key_ok) {
-      // Server unavailable, too slow or rejected the key: the key goes to the
-      // application, and any composition we still show is dropped.
-      if (key_flow_.composing() || composition_ != nullptr) {
-        ApplySnapshot(context, protocol::SnapshotResponse{});
-      }
-      key_flow_.OnSnapshot(false, key_flow_.ascii_mode());
-      return S_OK;
-    }
-
-    key_flow_.OnSnapshot(snap.composing, snap.ascii_mode);
-    if (snap.handled || !snap.commit_text.empty() || composition_ != nullptr) {
-      ApplySnapshot(context, snap);
-    }
-    *eaten = snap.handled ? TRUE : FALSE;
-
-    if (!snap.commit_text.empty()) {
-      PushHostContext(context);
-    }
+    *eaten = SendKeyToServer(context, ks, tk) ? TRUE : FALSE;
     return S_OK;
   } catch (...) {
     return E_FAIL;
   }
+}
+
+bool TextService::SendKeyToServer(ITfContext* context, const KeyStateInput& ks,
+                                  const TranslatedKey& tk) {
+  // The host ended our composition earlier: clear Rime's input first so
+  // this key does not continue the old pinyin.
+  if (key_flow_.TakeClearPending()) {
+    protocol::SnapshotResponse cleared;
+    ipc_client_.SendCommand(kCmdClearComposition, 0, cleared);
+  }
+
+  protocol::SnapshotResponse snap;
+#ifdef SUZU_TIP_DIAG
+  static thread_local diag::RepeatWatch repeat_watch;
+  if (const unsigned streak = repeat_watch.OnKeyDown(ks.vk)) {
+    SUZU_DIAG("repeat streak=%u (同一个键连续快速按下)", streak);
+  }
+  const ULONGLONG diag_t0 = diag::NowUs();
+#else
+  (void)ks;
+#endif
+  const bool key_ok = ipc_client_.ProcessKey(tk.keycode, tk.modifiers, snap);
+#ifdef SUZU_TIP_DIAG
+  {
+    const ULONGLONG rtt_us = diag::NowUs() - diag_t0;
+    if (!key_ok || rtt_us > 80000) {
+      SUZU_DIAG("key rtt=%llu us ok=%d server_err=%d connected=%d composing=%d (失败则回给应用)",
+                rtt_us, key_ok ? 1 : 0, static_cast<int>(ipc_client_.last_error()),
+                ipc_client_.IsConnected() ? 1 : 0, key_flow_.composing() ? 1 : 0);
+    }
+  }
+#endif
+  if (!key_ok) {
+    // Server unavailable, too slow or rejected the key: the key goes to the
+    // application, and any composition we still show is dropped.
+    if (key_flow_.composing() || composition_ != nullptr) {
+      ApplySnapshot(context, protocol::SnapshotResponse{});
+    }
+    key_flow_.OnSnapshot(false, key_flow_.ascii_mode());
+    return false;
+  }
+
+  key_flow_.OnSnapshot(snap.composing, snap.ascii_mode);
+  if (snap.handled || !snap.commit_text.empty() || composition_ != nullptr) {
+    ApplySnapshot(context, snap);
+  }
+  if (!snap.commit_text.empty()) {
+    PushHostContext(context);
+  }
+  return snap.handled;
 }
 
 STDMETHODIMP TextService::OnTestKeyUp(ITfContext* context,
