@@ -90,8 +90,29 @@ public static class UpdateService
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
+    /// <summary>
+    /// 实际查询的发布列表地址。正式构建固定为 GitHub。Debug 与测试命令行构建可用环境变量 SUZU_DEV_RELEASES_API
+    /// （只认本机地址，例如 http://127.0.0.1:8766/releases）换成本机的假发布服务，用于走一遍“检查更新 → 弹窗 → 下载安装”。
+    /// 这时更新状态写到 update_state.dev.json，不动真实的状态文件（SuzuServer 只读真实的那份）。
+    /// </summary>
+    public static string ReleasesApiUrl => DevReleasesApi() ?? ReleasesApi;
+
+    private static string? DevReleasesApi()
+    {
+#if DEBUG || SUZU_SETTINGS_TEST_CLI
+        string? dev = Environment.GetEnvironmentVariable("SUZU_DEV_RELEASES_API");
+        if (!string.IsNullOrWhiteSpace(dev) && Uri.TryCreate(dev, UriKind.Absolute, out Uri? u) &&
+            (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps) && u.IsLoopback)
+        {
+            return dev;
+        }
+#endif
+        return null;
+    }
+
     public static string DefaultStatePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Suzu", "state", "update_state.json");
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Suzu", "state",
+        DevReleasesApi() != null ? "update_state.dev.json" : "update_state.json");
 
     public static string DownloadDir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Suzu", "staging", "updates");
@@ -205,7 +226,7 @@ public static class UpdateService
     public static async Task<ReleaseInfo?> FetchLatestAsync(SemVer? current, CancellationToken ct)
     {
         using HttpClient http = CreateClient(current);
-        using var req = new HttpRequestMessage(HttpMethod.Get, ReleasesApi);
+        using var req = new HttpRequestMessage(HttpMethod.Get, ReleasesApiUrl);
         req.Headers.Accept.ParseAdd("application/vnd.github+json");
         using HttpResponseMessage resp = await http.SendAsync(req, ct);
         if (!resp.IsSuccessStatusCode)
