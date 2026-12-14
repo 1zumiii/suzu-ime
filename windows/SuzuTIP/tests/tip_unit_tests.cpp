@@ -348,8 +348,17 @@ void TestKeyFlowIdleChord() {
     EXPECT(flow.OnChordDown(win_ctrl_d, TranslateVirtualKey(win_ctrl_d), 502, 10502) == CD::kNone);
     const KeyStateInput ctrl_only = Key(VK_CONTROL, false, true);
     EXPECT(flow.OnChordDown(ctrl_only, TranslateVirtualKey(ctrl_only), 503, 10503) == CD::kNone);
-    KeyStateInput ctrl_f5 = Key(VK_F5, false, true);  // TIP 不认识的键不发
-    EXPECT(flow.OnChordDown(ctrl_f5, TranslateVirtualKey(ctrl_f5), 504, 10504) == CD::kNone);
+    // F1～F12 不带修饰键也发：F4 是方案菜单，开关键也可以改成 F 键（ime-177）
+    const KeyStateInput f4 = Key(VK_F4);
+    const TranslatedKey tf4 = TranslateVirtualKey(f4);
+    EXPECT(tf4.valid && tf4.keycode == 0xFFC1 && tf4.modifiers == 0);
+    EXPECT(flow.IsIdleChord(f4, tf4));
+    EXPECT(flow.OnChordDown(f4, tf4, 504, 10504) == CD::kSend);
+    KeyStateInput ctrl_f5 = Key(VK_F5, false, true);
+    EXPECT(TranslateVirtualKey(ctrl_f5).keycode == 0xFFC2);
+    EXPECT(flow.OnChordDown(ctrl_f5, TranslateVirtualKey(ctrl_f5), 504, 10506) == CD::kSend);
+    const KeyStateInput f13 = Key(VK_F13);  // TIP 不认识的键不发
+    EXPECT(flow.OnChordDown(f13, TranslateVirtualKey(f13), 504, 10507) == CD::kNone);
     KeyStateInput alt_x = Key('X');
     alt_x.alt = true;
     EXPECT(flow.OnChordDown(alt_x, TranslateVirtualKey(alt_x), 505, 10505) == CD::kSend);

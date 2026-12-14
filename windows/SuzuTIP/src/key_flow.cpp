@@ -101,7 +101,10 @@ bool KeyFlow::TestKeyDown(const KeyStateInput& ks,
 bool KeyFlow::IsIdleChord(const KeyStateInput& ks,
                           const TranslatedKey& tk) const noexcept {
   // Win 组合键是系统快捷键，Rime 的修饰键里也没有 Win，发过去会被当成不带 Win 的键。
-  return !composing_ && (ks.ctrl || ks.alt) && !ks.win && tk.valid &&
+  // F1～F12 组字中也走这条路：F4 打开方案菜单，设置页也能把开关键改成 F 键，其余 F 键 Rime 不处理，
+  // 照旧交给应用（组字中先声明吞掉再回“未处理”，严格宿主会丢键）。
+  const bool fkey = tk.keycode >= 0xFFBE && tk.keycode <= 0xFFC9;
+  return (fkey || (!composing_ && (ks.ctrl || ks.alt))) && !ks.win && tk.valid &&
          !IsModifierKey(ks.vk);
 }
 

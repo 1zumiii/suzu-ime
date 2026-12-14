@@ -30,7 +30,7 @@ class KeyFlow {
   // chord, so a later Shift release knows whether it was a lone tap.
   bool TestKeyDown(const KeyStateInput& ks, const TranslatedKey& tk) noexcept;
 
-  // 空闲（不在组字，中文、英文都算）时带 Ctrl 或 Alt 的键。随包 default.yaml 的 key_binder 有
+  // 空闲（不在组字，中文、英文都算）时带 Ctrl 或 Alt 的键，以及任何时候的 F1～F12。随包 default.yaml 的 key_binder 有
   // when: always 的开关（Ctrl+Shift+3 中英标点、Ctrl+Shift+4 简繁），switcher 有 Ctrl+` 方案选单，
   // 用户还能在设置页或 *.custom.yaml 里改绑。TIP 不知道生效的配置绑了哪些键，不能写死一张表，
   // 而 TestKeyDown 只看本地状态答不出来。所以和 Caps 按下一样：在 OnTestKeyDown 与 OnKeyDown 中

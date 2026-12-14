@@ -34,6 +34,13 @@ TranslatedKey TranslateVirtualKey(const KeyStateInput& input) noexcept {
     return out;
   }
 
+  // F1～F12：方案菜单（F4）与设置页里可改的快捷键会用到
+  if (vk >= VK_F1 && vk <= VK_F12) {
+    out.keycode = static_cast<int32_t>(0xFFBE + (vk - VK_F1));  // XK_F1
+    out.valid = true;
+    return out;
+  }
+
   switch (vk) {
     case VK_BACK:
       out.keycode = 0xFF08;  // XK_BackSpace

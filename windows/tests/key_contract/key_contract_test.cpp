@@ -63,6 +63,7 @@ const Key kKeys[] = {
     {VK_LEFT, "Left"},    {VK_RIGHT, "Right"},    {VK_DOWN, "Down"},
     {VK_PRIOR, "PgUp"},   {VK_HOME, "Home"},
     {VK_DELETE, "Del"},   {VK_NUMPAD1, "Num1"},
+    {VK_F4, "F4"},        {VK_F5, "F5"},
 };
 
 struct Mods {
