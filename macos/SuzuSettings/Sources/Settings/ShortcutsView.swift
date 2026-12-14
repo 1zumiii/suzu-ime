@@ -63,6 +63,30 @@ private let editableShortcuts: [EditableShortcutSpec] = [
         defaultRimeKey: "bracketright",
         help: String(localized: "上屏高亮候选的最后一个字。")
     ),
+    EditableShortcutSpec(
+        label: String(localized: "中英标点"),
+        settingKey: "key_binder/toggle_ascii_punct",
+        defaultRimeKey: "Control+Shift+3",
+        help: String(localized: "切换中文标点与英文标点。")
+    ),
+    EditableShortcutSpec(
+        label: String(localized: "简繁切换"),
+        settingKey: "key_binder/toggle_traditionalization",
+        defaultRimeKey: "Control+Shift+4",
+        help: String(localized: "切换简体与繁体输出。")
+    ),
+    EditableShortcutSpec(
+        label: String(localized: "AI 排序开关"),
+        settingKey: "key_binder/toggle_ai_rerank",
+        defaultRimeKey: "Control+Shift+5",
+        help: String(localized: "只对当前输入框临时开关 AI 排序。")
+    ),
+    EditableShortcutSpec(
+        label: String(localized: "方案菜单"),
+        settingKey: "key_binder/switcher",
+        defaultRimeKey: "Control+grave",
+        help: String(localized: "打开方案菜单，切换中英、全半角、简繁等。F4 也可打开。")
+    ),
 ]
 
 private let readonlyShortcutGroups: [ShortcutGroup] = [
@@ -76,12 +100,6 @@ private let readonlyShortcutGroups: [ShortcutGroup] = [
         ShortcutItem(label: String(localized: "取消输入"), keys: ["Esc"], help: ""),
         ShortcutItem(label: String(localized: "删除学到的词"), keys: ["⌃Delete"], help: String(localized: "从用户词库删除高亮的候选，或降低它的词频。")),
         ShortcutItem(label: String(localized: "撤销刚学的词"), keys: ["退格"], help: String(localized: "上屏后紧接着按退格，这次上屏不计入用户词库。")),
-    ]),
-    ShortcutGroup(title: String(localized: "开关"), items: [
-        ShortcutItem(label: String(localized: "方案菜单"), keys: ["F4", "⌃`"], help: String(localized: "切换中英、全半角、简繁等。")),
-        ShortcutItem(label: String(localized: "AI 排序开关"), keys: ["⌃⇧5"], help: String(localized: "只对当前输入框临时开关。")),
-        ShortcutItem(label: String(localized: "中英标点"), keys: ["⌃⇧3"], help: ""),
-        ShortcutItem(label: String(localized: "简繁切换"), keys: ["⌃⇧4"], help: ""),
     ]),
     ShortcutGroup(title: String(localized: "输入工具"), items: [
         ShortcutItem(label: String(localized: "日期与时间"), keys: ["rq", "sj", "xq", "dt", "ts"], help: String(localized: "日期、时间、星期、ISO 8601 时间、时间戳。rqzh 为中文日期，rqen 为英文日期，这两个和同拼音的词一起排。")),

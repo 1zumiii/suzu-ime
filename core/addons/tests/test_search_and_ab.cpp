@@ -21,6 +21,18 @@ TCASE("addons.key_spec_ext") {
     CHECK(cs_lower.matches({'d', m}));
     CHECK(cs_upper.matches({'d', m}));
     CHECK(cs_upper.matches({'D', m}));
+
+    // 带 Shift 的数字与符号：两种写法都认（Windows TIP 送 '#'，设置页可能录成 3 或 numbersign）
+    auto digit = suzu::addons::parse_key_spec("Control+Shift+3");
+    auto named = suzu::addons::parse_key_spec("Control+Shift+numbersign");
+    CHECK(digit.matches({'#', m}) && digit.matches({'3', m}));
+    CHECK(named.matches({'#', m}) && named.matches({'3', m}));
+    CHECK(!digit.matches({'4', m}) && !digit.matches({'3', suzu::addons::kControlMask}));
+    auto tilde = suzu::addons::parse_key_spec("Control+Shift+grave");
+    CHECK(tilde.matches({'~', m}) && tilde.matches({'`', m}));
+    // 不带 Shift 时仍按原键比较
+    auto plain = suzu::addons::parse_key_spec("Control+grave");
+    CHECK(plain.matches({'`', suzu::addons::kControlMask}) && !plain.matches({'~', suzu::addons::kControlMask}));
 }
 
 TCASE("addons.search_filter") {

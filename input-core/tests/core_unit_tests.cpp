@@ -554,7 +554,7 @@ void test_settings_describe_and_read() {
     CHECK(d.front() == '[' && d.back() == ']');
     size_t n = 0;
     for (size_t p = d.find("\"key\":"); p != std::string::npos; p = d.find("\"key\":", p + 1)) n++;
-    CHECK_EQ(n, (size_t)32);
+    CHECK_EQ(n, (size_t)36);
     CHECK(d.find(R"("key":"suzu_ai/fuzzy_penalty","group":"AI 排序","type":"float")") != std::string::npos);
     // 硬件加速：没有 GPU 后端时不列出；设备不满足要求时置灰并换说明
     {
@@ -778,6 +778,24 @@ void test_settings_write() {
     CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/drop_cand": null})", &errors), SUZU_OK);
     j = read_settings(dir);
     CHECK(j.find(R"("key_binder/drop_cand":"Control+d")") != std::string::npos);
+
+    // 随时可按的开关键：必须带修饰键或是 F 键；与其他快捷键相同（含 Shift 键的两种写法）时拒绝
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/toggle_ascii_punct": "p"})", &errors), SUZU_E_VALIDATION);
+    CHECK(errors.find("key_binder/toggle_ascii_punct") != std::string::npos);
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/switcher": "F2"})", &errors), SUZU_OK);
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/toggle_ai_rerank": "Control+Shift+numbersign"})", &errors),
+             SUZU_E_VALIDATION);
+    CHECK(errors.find("中英标点") != std::string::npos);
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/pin_cand": "Control+d"})", &errors), SUZU_E_VALIDATION);
+    // 先把中英标点改走，原来的键就能给别的项用
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/toggle_ascii_punct": "Control+Alt+p"})", &errors), SUZU_OK);
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/toggle_ai_rerank": "Control+Shift+3"})", &errors), SUZU_OK);
+    j = read_settings(dir);
+    CHECK(j.find(R"("key_binder/toggle_ai_rerank":"Control+Shift+3")") != std::string::npos);
+    CHECK_EQ(settings::write_json(dir.u8string(),
+                                  R"({"key_binder/toggle_ascii_punct": null, "key_binder/toggle_ai_rerank": null, "key_binder/switcher": null})",
+                                  &errors),
+             SUZU_OK);
 
     // 校验失败：全部报出，什么都不写
     const std::string before = slurp(dir / "suzu_settings.yaml");
