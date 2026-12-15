@@ -610,10 +610,21 @@ std::string normalize_display_code(const std::string & raw_code) {
     return out;
 }
 
+// librime 的 UserDictionary 不公开底层 Db，下面按 1.18.0 的成员布局读取。换了版本布局可能不同，直接停用。
+bool userdict_layout_supported() {
+    static const bool ok = [] {
+        RimeApi * api = rime_get_api();
+        if (!api || !RIME_API_AVAILABLE(api, get_version) || !api->get_version) return false;
+        const char * v = api->get_version();
+        return v && std::string(v) == "1.18.0";
+    }();
+    return ok;
+}
+
 // 从 UserDictionary 取底层共享 an<Db>：&ud->name() 指向 name_，其后按对齐偏移即 db_。
-// 用 db->name() == expected_name 做运行时自检，不匹配则拒绝使用。
+// 只在 librime 1.18.0 上使用，并用 db->name() == expected_name 做运行时自检。
 rime::an<rime::Db> db_of(const rime::UserDictionary * ud, const std::string & expected_name) {
-    if (!ud) return nullptr;
+    if (!ud || !userdict_layout_supported()) return nullptr;
     const auto * name_ptr = &ud->name();
     if (*name_ptr != expected_name) return nullptr;
     constexpr size_t kAlign = alignof(rime::an<rime::Db>);
@@ -624,16 +635,39 @@ rime::an<rime::Db> db_of(const rime::UserDictionary * ud, const std::string & ex
     return db;
 }
 
+bool db_in_transaction(const rime::an<rime::Db> & db) {
+    auto t = rime::As<rime::Transactional>(db);
+    return t && t->in_transaction();
+}
+
+// UserDictionary 析构时会提交共享 Db 上未提交的事务，这会让会话刚上屏的词失去退格撤回。
+// 只读路径用完的句柄若遇上会话事务未结束，先挂起，等事务结束（下次按键）或部署、关闭前再释放。
+struct ParkedUserDict {
+    rime::the<rime::UserDictionary> ud;
+    rime::an<rime::Db> db;
+};
+std::vector<ParkedUserDict> & parked_user_dicts() {
+    static auto * v = new std::vector<ParkedUserDict>;  // 进程退出时不析构，避免在 librime 卸载后提交
+    return *v;
+}
+
 struct OpenedUserDict {
     rime::the<rime::UserDictionary> ud;
     rime::an<rime::Db> db;
     bool readonly = false;
     bool ok = false;
+    bool was_loaded = false;  // 打开前已被会话加载
+    bool tick_valid = false;  // ud->tick() 可用（经 Load 或共享缓存状态）
+};
+
+enum class OpenMode {
+    Read,   // 已加载的词库原样使用，不提交事务；未加载的打开读取，允许只读回退
+    Write,  // 恢复词条：提交会话事务后写入，不允许只读回退
 };
 
 // 通过进程内 UserDictionaryComponent 的共享 db_pool_ 获取词库；不另开 LevelDB，不创建不存在的词库。
 OpenedUserDict open_shared_user_dict(const std::string & user_data_dir, const std::string & dict_name,
-                                     bool allow_readonly_fallback) {
+                                     OpenMode mode) {
     OpenedUserDict out;
     if (!userdb_dir_exists(user_data_dir, dict_name)) return out;
     auto * comp = rime::UserDictionary::Require("user_dictionary");
@@ -650,14 +684,18 @@ OpenedUserDict open_shared_user_dict(const std::string & user_data_dir, const st
     if (!out.ud) return out;
     out.db = db_of(out.ud.get(), dict_name);
     if (!out.db) {
-        out.ud.reset();
+        out.ud.reset();  // 未取到 Db 时句柄未加载，析构不会提交
         return out;
     }
 
     if (out.db->loaded()) {
-        // 已被活跃会话打开：不重复 Open，只同步 tick 与未提交事务
-        out.ud->Load();
-        out.ud->CommitPendingTransaction();
+        out.was_loaded = true;
+        if (mode == OpenMode::Write) {
+            out.ud->Load();
+            out.ud->CommitPendingTransaction();
+        }
+        // 已被会话加载时 tick 与会话共享，不需要 Load
+        out.tick_valid = true;
         out.readonly = out.db->readonly();
         out.ok = true;
         return out;
@@ -665,13 +703,13 @@ OpenedUserDict open_shared_user_dict(const std::string & user_data_dir, const st
 
     // 先由 db->Open() 直接打开，避免 UserDictionary::Load() 在权限只读失败时误调度 userdb_recovery_task 删除词库
     if (out.db->Open() && out.ud->Load()) {
-        out.ud->CommitPendingTransaction();
+        out.tick_valid = true;
         out.readonly = out.db->readonly();
         out.ok = true;
         return out;
     }
 
-    if (allow_readonly_fallback && out.db->OpenReadOnly()) {
+    if (mode == OpenMode::Read && out.db->OpenReadOnly()) {
         out.readonly = true;
         out.ok = true;
         return out;
@@ -683,59 +721,134 @@ OpenedUserDict open_shared_user_dict(const std::string & user_data_dir, const st
     return out;
 }
 
+// 释放只读句柄：会话事务未结束时挂起，避免析构提交
+void dispose_read_handle(OpenedUserDict & opened) {
+    if (opened.ud && opened.db && opened.was_loaded && db_in_transaction(opened.db)) {
+        parked_user_dicts().push_back({std::move(opened.ud), std::move(opened.db)});
+        return;
+    }
+    opened.ud.reset();
+    opened.db.reset();
+}
+
+std::string current_tick(const OpenedUserDict & opened) {
+    if (opened.tick_valid && opened.ud) return std::to_string(opened.ud->tick());
+    std::string tick;
+    if (opened.db) opened.db->MetaFetch("/tick", &tick);
+    return tick;
+}
+
 }  // namespace
 
-bool user_dict_peek_tick(const std::string & user_data_dir, const std::string & dict_name,
-                         std::string * out_tick, bool * out_readonly) {
-    if (out_tick) out_tick->clear();
-    if (out_readonly) *out_readonly = false;
+void release_idle_user_dict_handles(bool force) {
+    auto & v = parked_user_dicts();
+    if (v.empty()) return;
     try {
-        auto opened = open_shared_user_dict(user_data_dir, dict_name, /*allow_readonly_fallback=*/true);
-        if (out_readonly) *out_readonly = opened.readonly;
-        if (!opened.ok || !opened.db) return false;
-        std::string tick;
-        opened.db->MetaFetch("/tick", &tick);
-        if (out_tick) *out_tick = tick;
-        return true;
+        for (auto it = v.begin(); it != v.end();) {
+            if (force || !db_in_transaction(it->db)) {
+                it->ud.reset();
+                it = v.erase(it);
+            } else {
+                ++it;
+            }
+        }
     } catch (...) {
-        return false;
     }
 }
 
-DeletedDictScan scan_deleted_words_in_dict(const std::string & user_data_dir, const std::string & dict_name) {
+UserDictPeek peek_user_dict(const std::string & user_data_dir, const std::string & dict_name) {
+    UserDictPeek p;
+    if (!userdb_dir_exists(user_data_dir, dict_name)) return p;
+    p.exists = true;
+    try {
+        auto * comp = rime::UserDictionary::Require("user_dictionary");
+        if (!comp) return p;
+        auto * cfg = new rime::Config();
+        cfg->SetString("translator/user_dict", dict_name.c_str());
+        cfg->SetString("translator/db_class", "userdb");
+        rime::Schema schema("__suzu_userdict__", cfg);
+        rime::Ticket ticket(&schema, "translator");
+        OpenedUserDict h;
+        h.ud.reset(comp->Create(ticket));
+        if (!h.ud) return p;
+        h.db = db_of(h.ud.get(), dict_name);
+        if (h.db && h.db->loaded()) {
+            h.was_loaded = true;
+            p.loaded = true;
+            p.readonly = h.db->readonly();
+            p.tick = std::to_string(h.ud->tick());
+        }
+        dispose_read_handle(h);  // 未加载时句柄析构什么也不做，不会打开词库
+    } catch (...) {
+    }
+    return p;
+}
+
+DeletedDictScan scan_deleted_words_in_dict(const std::string & user_data_dir, const std::string & dict_name,
+                                           std::mutex & rime_mu, const std::function<bool()> & should_abort) {
     DeletedDictScan scan;
     scan.dict = dict_name;
-    try {
-        auto opened = open_shared_user_dict(user_data_dir, dict_name, /*allow_readonly_fallback=*/true);
-        scan.readonly = opened.readonly;
-        if (!opened.ok || !opened.db) {
-            scan.readable = false;
-            return scan;
+    OpenedUserDict opened;
+    rime::an<rime::DbAccessor> acc;
+    auto finish = [&] {
+        std::lock_guard<std::mutex> lk(rime_mu);
+        try {
+            acc.reset();
+            dispose_read_handle(opened);
+        } catch (...) {
         }
-        scan.readable = true;
-        opened.db->MetaFetch("/tick", &scan.tick);
-
-        auto acc = opened.db->QueryAll();
-        if (!acc) return scan;
+    };
+    try {
+        {
+            std::lock_guard<std::mutex> lk(rime_mu);
+            if (should_abort && should_abort()) {
+                scan.aborted = true;
+                return scan;
+            }
+            opened = open_shared_user_dict(user_data_dir, dict_name, OpenMode::Read);
+            scan.readonly = opened.readonly;
+            if (!opened.ok || !opened.db) {
+                scan.readable = false;
+            } else {
+                scan.readable = true;
+                scan.tick = current_tick(opened);
+                acc = opened.db->QueryAll();
+            }
+        }
+        // LevelDB 迭代器自带快照，可与会话写入交错；每批之间放开 rime_mu，大词库扫描不长时间挡住按键
+        constexpr int kBatch = 2048;
+        bool more = static_cast<bool>(acc);
         std::string key, value;
-        while (acc->GetNextRecord(&key, &value)) {
-            if (key.empty() || key[0] == '\x01') continue;
-            const size_t tab = key.find('\t');
-            if (tab == std::string::npos || tab == 0 || tab + 1 >= key.size()) continue;
-            rime::UserDbValue v;
-            if (!v.Unpack(value)) continue;
-            if (v.commits >= 0) continue;
+        while (more) {
+            std::lock_guard<std::mutex> lk(rime_mu);
+            if (should_abort && should_abort()) {
+                scan.aborted = true;
+                break;
+            }
+            for (int n = 0; n < kBatch; ++n) {
+                if (!acc->GetNextRecord(&key, &value)) {
+                    more = false;
+                    break;
+                }
+                if (key.empty() || key[0] == '\x01') continue;
+                const size_t tab = key.find('\t');
+                if (tab == std::string::npos || tab == 0 || tab + 1 >= key.size()) continue;
+                rime::UserDbValue v;
+                if (!v.Unpack(value)) continue;
+                if (v.commits >= 0) continue;
 
-            DeletedWordEntry item;
-            item.dict = dict_name;
-            item.raw_code = key.substr(0, tab);
-            item.code = normalize_display_code(item.raw_code);
-            item.text = key.substr(tab + 1);
-            scan.entries.push_back(std::move(item));
+                DeletedWordEntry item;
+                item.dict = dict_name;
+                item.raw_code = key.substr(0, tab);
+                item.code = normalize_display_code(item.raw_code);
+                item.text = key.substr(tab + 1);
+                scan.entries.push_back(std::move(item));
+            }
         }
     } catch (...) {
         scan.readable = false;
     }
+    finish();
     return scan;
 }
 
@@ -753,7 +866,7 @@ RestoreWordResult restore_deleted_word(const std::string & user_data_dir, const 
             res.error = "未找到对应的用户词库";
             return res;
         }
-        auto opened = open_shared_user_dict(user_data_dir, dict_name, /*allow_readonly_fallback=*/false);
+        auto opened = open_shared_user_dict(user_data_dir, dict_name, OpenMode::Write);
         if (!opened.ok || !opened.ud || !opened.db) {
             res.code = RestoreWordResult::Code::ReadOnly;
             res.error = "用户词库为只读或当前无法写入，无法恢复";

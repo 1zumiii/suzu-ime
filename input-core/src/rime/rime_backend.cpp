@@ -550,6 +550,17 @@ SuzuStatus rime_core_init(SuzuCore * core, RimeCoreStatePtr & out_state) {
     return SUZU_OK;
 }
 
+// 部署、同步前：放掉误删词查询挂起的词库句柄，清掉扫描缓存（维护会改词库）。已持有 rime_mu
+static void release_deleted_words_state_locked(RimeCoreState * state) {
+#if defined(SUZU_NATIVE_PIPELINE)
+    native::release_idle_user_dict_handles(/*force=*/true);
+    std::lock_guard<std::mutex> lk(state->deleted_cache_mu);
+    state->deleted_cache.clear();
+#else
+    (void)state;
+#endif
+}
+
 void rime_core_shutdown(RimeCoreState * state) {
     if (!state) return;
     RimeApi * api = rime();
@@ -559,7 +570,11 @@ void rime_core_shutdown(RimeCoreState * state) {
     }
     if (api) {
         api->join_maintenance_thread();
+        std::lock_guard<std::mutex> scan_lk(state->deleted_scan_mu);
         std::lock_guard<std::mutex> lock(state->rime_mu);
+#if defined(SUZU_NATIVE_PIPELINE)
+        native::release_idle_user_dict_handles(/*force=*/true);
+#endif
         api->set_notification_handler(nullptr, nullptr);
         api->cleanup_all_sessions();
         api->finalize();
@@ -575,11 +590,13 @@ SuzuStatus rime_core_deploy(RimeCoreState * state, bool full_check) {
     RimeApi * api = rime();
     if (!api) return SUZU_E_INTERNAL;
 
+    std::lock_guard<std::mutex> scan_lk(state->deleted_scan_mu);
     std::lock_guard<std::mutex> lock(state->rime_mu);
     if (api->is_maintenance_mode()) {
         return SUZU_E_NOT_READY;
     }
     state->deploy_state.store(SUZU_DEPLOY_RUNNING, std::memory_order_release);
+    release_deleted_words_state_locked(state);
     // 部署会关闭各会话共用的词典文件，留下的会话只剩用户词库可查（鼠须管、小狼毫同样在部署前清掉会话）。
     // 会话在下次按键时由 ensure_session_locked 重建。
     api->cleanup_all_sessions();
@@ -607,8 +624,10 @@ SuzuStatus rime_core_sync_user_data(RimeCoreState * state) {
     RimeApi * api = rime();
     if (!api) return SUZU_E_INTERNAL;
 
+    std::lock_guard<std::mutex> scan_lk(state->deleted_scan_mu);
     std::lock_guard<std::mutex> lock(state->rime_mu);
     if (api->is_maintenance_mode()) return SUZU_E_NOT_READY;
+    release_deleted_words_state_locked(state);
     api->cleanup_all_sessions();
     return api->sync_user_data() ? SUZU_OK : SUZU_E_INTERNAL;
 }
@@ -765,6 +784,7 @@ SnapshotData rime_session_process_key(RimeCoreState * core_state, RimeSessionSta
     } else {
         handled = api->process_key(id, keycode, modifiers) != False;
     }
+    native::release_idle_user_dict_handles(/*force=*/false);
 #else
     const bool handled = api->process_key(id, keycode, modifiers) != False;
 #endif
@@ -1083,36 +1103,46 @@ SuzuStatus rime_core_deleted_words_list_json(RimeCoreState * state, const char *
     const std::string user_dir = state->core->user_data_dir;
     const std::vector<std::string> dict_names = discover_user_dicts(user_dir);
 
-    // 1. 仅在词库 /tick 变化或首次扫描时持 rime_mu 扫盘；搜索与翻页零扫描、不阻塞输入
+    // 1. 仅在词库 /tick 变化或首次扫描时扫盘，扫描按批持 rime_mu；搜索与翻页零扫描。
+    // deleted_scan_mu 贯穿整个扫描，部署、同步和关闭前先等它，避免维护期间仍握着词库
     std::vector<RimeCoreState::DeletedDictCache> snapshots;
     snapshots.reserve(dict_names.size());
     {
+        std::lock_guard<std::mutex> scan_lk(state->deleted_scan_mu);
         std::unordered_map<std::string, RimeCoreState::DeletedDictCache> prev_cache;
         {
             std::lock_guard<std::mutex> lk(state->deleted_cache_mu);
             prev_cache = state->deleted_cache;
         }
         std::unordered_map<std::string, RimeCoreState::DeletedDictCache> next_cache;
+        auto maintaining = [] {
+            RimeApi * api = rime();
+            return api && api->is_maintenance_mode() != False;
+        };
         for (const std::string & dict : dict_names) {
-            std::string cur_tick;
-            bool cur_readonly = false;
-            bool peek_ok = false;
+            native::UserDictPeek peek;
             {
                 std::lock_guard<std::mutex> rlk(state->rime_mu);
-                RimeApi * api = rime();
-                if (api && api->is_maintenance_mode() != False) return SUZU_E_NOT_READY;
-                peek_ok = native::user_dict_peek_tick(user_dir, dict, &cur_tick, &cur_readonly);
-                auto it = prev_cache.find(dict);
-                if (peek_ok && it != prev_cache.end() && it->second.readable &&
-                    it->second.tick == cur_tick && it->second.readonly == cur_readonly) {
-                    snapshots.push_back(it->second);
-                    next_cache[dict] = it->second;
-                } else {
-                    auto scanned = to_cache_entry(native::scan_deleted_words_in_dict(user_dir, dict));
-                    snapshots.push_back(scanned);
-                    next_cache[dict] = std::move(scanned);
-                }
+                if (maintaining()) return SUZU_E_NOT_READY;
+                native::release_idle_user_dict_handles(/*force=*/false);
+                peek = native::peek_user_dict(user_dir, dict);
             }
+            if (!peek.exists) continue;
+            // 已加载的词库按 tick 判断是否变化；未加载的词库只有本进程的恢复、部署或同步会改它，
+            // 这些路径都会清缓存，所以有缓存就直接用，不为查询重新打开 LevelDB
+            auto it = prev_cache.find(dict);
+            const bool reuse = it != prev_cache.end() && it->second.readable &&
+                               (!peek.loaded || (it->second.tick == peek.tick && it->second.readonly == peek.readonly));
+            if (reuse) {
+                snapshots.push_back(it->second);
+                next_cache[dict] = it->second;
+                continue;
+            }
+            auto raw = native::scan_deleted_words_in_dict(user_dir, dict, state->rime_mu, maintaining);
+            if (raw.aborted) return SUZU_E_NOT_READY;
+            auto scanned = to_cache_entry(raw);
+            snapshots.push_back(scanned);
+            next_cache[dict] = std::move(scanned);
         }
         {
             std::lock_guard<std::mutex> lk(state->deleted_cache_mu);
@@ -1264,6 +1294,7 @@ SuzuStatus rime_core_deleted_word_restore_json(RimeCoreState * state, const char
         std::lock_guard<std::mutex> rlk(state->rime_mu);
         RimeApi * api = rime();
         if (api && api->is_maintenance_mode() != False) return SUZU_E_NOT_READY;
+        native::release_idle_user_dict_handles(/*force=*/false);
         r = native::restore_deleted_word(state->core->user_data_dir, dict_name, raw_code, text);
     }
 

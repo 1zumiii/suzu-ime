@@ -200,9 +200,12 @@ void ControlDispatcher::DispatchOffQueue(const std::string& action,
     if (j) {
       out_result_json = TakeCoreString(api->string_free, j);
       if (!ctx_.is_writer && out_status == SUZU_OK) {
-        const auto pos = out_result_json.find("\"readonly\":false");
-        if (pos != std::string::npos) {
-          out_result_json.replace(pos, 16, "\"readonly\":true");
+        // 只读实例不能恢复：顶层、各词库和各词条的 readonly 一律标为 true
+        static const std::string kFalse = "\"readonly\":false";
+        static const std::string kTrue = "\"readonly\":true";
+        for (size_t pos = out_result_json.find(kFalse); pos != std::string::npos;
+             pos = out_result_json.find(kFalse, pos + kTrue.size())) {
+          out_result_json.replace(pos, kFalse.size(), kTrue);
         }
       }
     } else if (out_status == SUZU_E_NOT_READY) {

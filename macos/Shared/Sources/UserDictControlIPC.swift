@@ -9,6 +9,12 @@ enum UserDictControlIPC {
         userDataDir.appendingPathComponent("control.sock")
     }
 
+    /// 对端已关闭时 write 返回 EPIPE，而不是向进程发送 SIGPIPE。
+    static func disableSigpipe(_ fd: Int32) {
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+    }
+
     struct Request: Codable, Sendable {
         let action: String
         var query: String?
@@ -47,6 +53,7 @@ enum UserDictControlIPC {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return .failure(.ioError("无法创建本地连接")) }
         defer { close(fd) }
+        UserDictControlIPC.disableSigpipe(fd)
 
         var tv = timeval(tv_sec: timeoutSec, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
@@ -115,6 +122,9 @@ final class UserDictControlServer: @unchecked Sendable {
 
     func start(userDataDir: URL,
                handler: @escaping @Sendable (UserDictControlIPC.Request) -> UserDictControlIPC.Response) {
+        // 对端提前关闭时，已断开的套接字上 setsockopt(SO_NOSIGPIPE) 会失败，写回仍会触发 SIGPIPE。
+        // 输入法进程不依赖 SIGPIPE，整体忽略，避免设置页关窗口或超时把输入法带崩
+        signal(SIGPIPE, SIG_IGN)
         queue.async { [self] in
             guard !started else { return }
             self.handler = handler
@@ -173,6 +183,8 @@ final class UserDictControlServer: @unchecked Sendable {
     private static func serve(clientFD: Int32,
                               handler: (@Sendable (UserDictControlIPC.Request) -> UserDictControlIPC.Response)?) {
         defer { close(clientFD) }
+        // 设置页在回包前断开时写回返回 EPIPE；对端已断开时这里可能设置失败，进程级忽略见 start()
+        UserDictControlIPC.disableSigpipe(clientFD)
         var tv = timeval(tv_sec: 10, tv_usec: 0)
         setsockopt(clientFD, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(clientFD, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))

@@ -33,6 +33,7 @@ constexpr int32_t kRimeControlMask = 1 << 2;
 constexpr int32_t kKeySpace = 0x0020;
 constexpr int32_t kKeyDelete = 0xFFFF;
 constexpr int32_t kKeyEscape = 0xFF1B;
+constexpr int32_t kKeyBackSpace = 0xFF08;
 
 void write_text(const fs::path & p, const std::string & content) {
     fs::create_directories(p.parent_path());
@@ -299,6 +300,19 @@ int main(int argc, char ** argv) {
         CHECK(contains(empty_json, "\"entries\":[]"));
         CHECK(contains(empty_json, "\"total\":0"));
         CHECK(contains(empty_json, "\"all_total\":0"));
+
+        // 1.1b 查询列表不得提交会话里尚未提交的学习事务：上屏后查一次列表，再退格仍能撤回刚学的词
+        teach_two_char_word(sess, "xingjing", "星", "鲸", "星鲸");
+        (void)list_deleted(core, "");
+        {
+            const SuzuSnapshot * bs = send_key(sess, kKeyBackSpace, 0);
+            suzu_snapshot_release(bs);
+            const SuzuSnapshot * s = type_pinyin(sess, "xingjing");
+            CHECK(find_candidate(s, "星鲸") < 0);
+            suzu_snapshot_release(s);
+            const SuzuSnapshot * esc = send_key(sess, kKeyEscape, 0);
+            suzu_snapshot_release(esc);
+        }
 
         // 1.2 学习合成词（靠逐字选词让 Rime 造词写入用户词库）：
         // - 星河 (xing he)：作为“旧记录”（本阶段删掉，重启后恢复）

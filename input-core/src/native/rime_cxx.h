@@ -5,6 +5,7 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <memory>
 #include <optional>
 #include <string>
@@ -87,7 +88,7 @@ struct SuzuCommit {
 SuzuCommit take_suzu_candidate(RimeSid sid, const logic::Cand & c);
 
 // 用户词库误删词（commits < 0）查询与恢复：通过进程内 UserDictionaryComponent 的共享 db_pool_ 访问，
-// 不另开 LevelDB，不绕过 UserDictionary 内存缓存。调用方必须持有 rime_mu。
+// 不另开 LevelDB，不绕过 UserDictionary 内存缓存。只读路径不提交会话事务（保留上屏后的退格撤回）。
 struct DeletedWordEntry {
     std::string dict;      // 词库名，如 "suzu" / "rime_ice"
     std::string code;      // 规范化显示与搜索用编码（去首尾空白），如 "ni hao"
@@ -100,15 +101,27 @@ struct DeletedDictScan {
     std::string tick;
     bool readonly = false;
     bool readable = false;
+    bool aborted = false;  // 扫描中进入部署或维护，结果不完整
     std::vector<DeletedWordEntry> entries;
 };
 
-// 读取词库当前 /tick 元数据（O(1)）；若词库未打开且磁盘不存在返回 false。
-bool user_dict_peek_tick(const std::string & user_data_dir, const std::string & dict_name,
-                         std::string * out_tick, bool * out_readonly);
+struct UserDictPeek {
+    bool exists = false;    // 磁盘上有这个 .userdb
+    bool loaded = false;    // 已被会话加载（此时 tick、readonly 有效）
+    bool readonly = false;
+    std::string tick;
+};
 
-// 扫描单个用户词库里所有 commits < 0 的记录。
-DeletedDictScan scan_deleted_words_in_dict(const std::string & user_data_dir, const std::string & dict_name);
+// 查看词库是否已被会话加载及其当前 tick。不打开未加载的词库，不提交事务。调用方持有 rime_mu。
+UserDictPeek peek_user_dict(const std::string & user_data_dir, const std::string & dict_name);
+
+// 扫描单个用户词库里所有 commits < 0 的记录。调用方不得持有 rime_mu：函数按批加锁，批间放开。
+// should_abort 在持锁时调用，返回 true 时中止（如进入维护）。
+DeletedDictScan scan_deleted_words_in_dict(const std::string & user_data_dir, const std::string & dict_name,
+                                           std::mutex & rime_mu, const std::function<bool()> & should_abort);
+
+// 释放只读路径挂起的词库句柄：会话事务结束后释放；force 时一律释放（部署、同步、关闭前）。调用方持有 rime_mu。
+void release_idle_user_dict_handles(bool force);
 
 struct RestoreWordResult {
     enum class Code {
@@ -123,7 +136,7 @@ struct RestoreWordResult {
     std::string error;
 };
 
-// 按词库 + raw_code + text 精确恢复一条已删除记录。
+// 按词库 + raw_code + text 精确恢复一条已删除记录。调用方持有 rime_mu。
 RestoreWordResult restore_deleted_word(const std::string & user_data_dir, const std::string & dict_name,
                                        const std::string & raw_code, const std::string & text);
 

@@ -31,6 +31,8 @@ namespace suzu::input {
 struct RimeCoreState {
     SuzuCore * core = nullptr;
     std::mutex rime_mu;  // 串行化全部 librime 调用
+    // 误删词扫描全程持有（先于 rime_mu）；部署、同步和关闭前先取它，等扫描放下词库句柄
+    std::mutex deleted_scan_mu;
 
     std::mutex sessions_mu;  // 仅保护 rime_id -> SuzuSession* 映射，供通知回调快速查询
     std::unordered_map<RimeSessionId, SuzuSession *> sessions;
