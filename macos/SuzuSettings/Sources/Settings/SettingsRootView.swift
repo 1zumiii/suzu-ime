@@ -260,12 +260,15 @@ struct SettingsRootView: View {
         }
         .onChange(of: pleromaActive) { oldVal, newVal in
             guard oldVal != newVal else { return }
+            let targetState = newVal ? 1 : 0
+            // 窗口刚打开时 pleroma.refresh() 会把初始 false 刷成真实状态；
+            // 若与上次记录一致，说明只是初始化加载，不播切换动画也不覆盖用户手动主题。
+            guard lastKnownSyzygyState != targetState else { return }
+            lastKnownSyzygyState = targetState
             if newVal {
                 syzygyDarkAutoMigrated = true
-                lastKnownSyzygyState = 1
                 triggerThemeSwitch(to: "dark", animated: true, fromBottomLeft: false)
             } else {
-                lastKnownSyzygyState = 0
                 triggerThemeSwitch(to: "light", animated: true, fromBottomLeft: false)
             }
         }
