@@ -25,4 +25,23 @@ public class GrammarSwitchTests
             if (Directory.Exists(dir)) Directory.Delete(dir, true);
         }
     }
+
+    [Fact]
+    public void Auto_patch_from_core_counts_as_enabled()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "suzu-grammar-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, GrammarSwitch.PatchFileName),
+                GrammarSwitch.AutoMarker + "\r\npatch:\n  grammar/language: \"\"\n");
+            Assert.True(GrammarSwitch.IsEnabled(dir));
+            GrammarSwitch.SetEnabled(dir, false);
+            Assert.False(GrammarSwitch.IsEnabled(dir));
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
 }

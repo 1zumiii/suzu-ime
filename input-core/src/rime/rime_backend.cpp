@@ -25,6 +25,7 @@
 #include "api/core_internal.h"
 #include "rime/rime_state.h"
 #include "settings/settings.h"
+#include "settings/grammar.h"
 #include "dicts/user_dicts.h"
 #include "suzu_core.h"
 
@@ -531,9 +532,11 @@ SuzuStatus rime_core_init(SuzuCore * core, RimeCoreStatePtr & out_state) {
     }
     // 删掉旧版设置页加在 rime_ice.custom.yaml 里的接入行后要完整部署，否则旧编译产物继续缺默认项
     const bool migrated = settings::migrate(core->user_data_dir);
+    // 没装语法模型时写入停用补丁，免得每个会话都去加载不存在的 .gram（issue #8）
+    const bool grammar_changed = settings::sync_grammar_patch(core->user_data_dir, core->shared_data_dir);
     const bool dicts_pending = prepare_user_dicts(st.get());
     // 装了新的合并词库就做完整检查：librime 按秒比较修改时间，同一秒内写的补丁可能检测不到
-    if (!api->start_maintenance((migrated || dicts_pending) ? True : False)) {
+    if (!api->start_maintenance((migrated || grammar_changed || dicts_pending) ? True : False)) {
         st->deploy_state.store(SUZU_DEPLOY_IDLE, std::memory_order_release);
         if (dicts_pending) start_user_dicts_verify(st.get());
     }
@@ -578,8 +581,11 @@ SuzuStatus rime_core_deploy(RimeCoreState * state, bool full_check) {
     if (RIME_API_AVAILABLE(api, deploy_config_file)) {
         api->deploy_config_file("suzu.yaml", "config_version");
     }
+    // 设置页下载或导入语法模型后会触发部署：这里删掉自动写的停用补丁（issue #8）
+    const bool grammar_changed = state->core &&
+        settings::sync_grammar_patch(state->core->user_data_dir, state->core->shared_data_dir);
     const bool dicts_pending = prepare_user_dicts(state);
-    if (!api->start_maintenance((full_check || dicts_pending) ? True : False)) {
+    if (!api->start_maintenance((full_check || grammar_changed || dicts_pending) ? True : False)) {
         state->deploy_state.store(SUZU_DEPLOY_IDLE, std::memory_order_release);
         if (dicts_pending) start_user_dicts_verify(state);
     }
