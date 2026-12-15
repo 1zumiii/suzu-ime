@@ -9,8 +9,9 @@ namespace SuzuSettings.Tests;
 public class ChoiceFieldTests
 {
     private const string MixedJson =
-        "[{\"key\":\"llm_rerank/mixed_mode\",\"group\":\"中英混输\",\"type\":\"choice\",\"label\":\"混合模式\",\"help\":\"\"," +
-        "\"default\":1,\"safe\":true,\"options\":[\"关闭\",\"仅大写开头\",\"大小写\"],\"min\":0,\"max\":2,\"step\":1}," +
+        "[{\"key\":\"llm_rerank/mixed_mode\",\"group\":\"中英混输\",\"type\":\"choice\",\"label\":\"混输模式\",\"help\":\"\"," +
+        "\"default\":1,\"safe\":true,\"options\":[\"关闭\",\"仅大写开头\",\"大小写\"],\"option_help\":[\"关\",\"大写\",\"全部\"]," +
+        "\"min\":0,\"max\":2,\"step\":1}," +
         "{\"key\":\"llm_rerank/mixed_ambiguous\",\"group\":\"中英混输\",\"type\":\"bool\",\"label\":\"增强英文识别\",\"help\":\"\"," +
         "\"default\":false,\"safe\":true}]";
 
@@ -27,6 +28,7 @@ public class ChoiceFieldTests
         Assert.Equal("choice", fields[0].Type);
         Assert.Equal(new[] { "关闭", "仅大写开头", "大小写" }, fields[0].Options);
         Assert.Equal(1, fields[0].Default);
+        Assert.Equal(new[] { "关", "大写", "全部" }, fields[0].OptionHelp);
         Assert.Null(fields[1].Options);
     }
 
@@ -37,10 +39,12 @@ public class ChoiceFieldTests
         var f = Assert.IsType<ChoiceFieldViewModel>(
             SettingFieldViewModel.Create(meta, Values("{\"llm_rerank/mixed_mode\":2}"), "中英混输"));
         Assert.Equal(2, f.SelectedIndex);
+        Assert.Equal("全部", f.CurrentHelp);
         Assert.False(f.IsDefault);
         int changed = 0;
         f.ValueChanged += (_, _) => changed++;
         f.SelectedIndex = 0;
+        Assert.Equal("关", f.CurrentHelp);
         Assert.True(f.TryCollect(out object? v));
         Assert.Equal(0L, v);
         // 下拉框重建时短暂的 -1 不算改动，保存仍用上一个有效值

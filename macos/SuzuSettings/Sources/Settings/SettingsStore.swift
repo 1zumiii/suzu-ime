@@ -179,7 +179,7 @@ final class SettingsStore: ObservableObject {
         values[field.key] ?? field.defaultValue
     }
 
-    /// 依赖的设置不满足时置灰（值保留）：增强英文识别只在混合模式为“大小写”时生效
+    /// 依赖的设置不满足时置灰（值保留）：增强英文识别只在混输模式为“大小写”时生效
     func isGated(_ field: SettingField) -> Bool {
         guard field.key == SettingField.mixedAmbiguousKey,
               let mode = fields.first(where: { $0.key == SettingField.mixedModeKey }) else { return false }

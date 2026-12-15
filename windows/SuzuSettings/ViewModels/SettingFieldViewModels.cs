@@ -114,7 +114,7 @@ public sealed partial class BoolFieldViewModel : SettingFieldViewModel
 
     partial void OnIsOnChanged(bool value) => RaiseValueChanged();
 
-    /// <summary>依赖的其他设置是否满足（如“增强英文识别”只在混合模式为“大小写”时生效）。不满足时开关置灰，值保留。</summary>
+    /// <summary>依赖的其他设置是否满足（如“增强英文识别”只在混输模式为“大小写”时生效）。不满足时开关置灰，值保留。</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanEdit))]
     private bool _dependencyMet = true;
@@ -254,7 +254,21 @@ public sealed partial class ChoiceFieldViewModel : SettingFieldViewModel
     }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CurrentHelp))]
+    [NotifyPropertyChangedFor(nameof(HasCurrentHelp))]
     private int _selectedIndex;
+
+    /// <summary>当前选项的说明（核心 describe 的 option_help）；没有时用字段的说明。</summary>
+    public string CurrentHelp
+    {
+        get
+        {
+            int i = SelectedIndex >= 0 ? SelectedIndex : _lastIndex;
+            return Meta.OptionHelp is { } h && i < h.Count ? h[i] : Meta.Help;
+        }
+    }
+
+    public bool HasCurrentHelp => CurrentHelp.Length > 0;
 
     /// <summary>最近一次有效的下标。下拉框重建时会短暂给出 -1，这时保存仍用它。</summary>
     private int _lastIndex;

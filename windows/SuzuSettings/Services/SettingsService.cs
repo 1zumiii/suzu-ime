@@ -225,12 +225,17 @@ public sealed class SettingsService : ISettingsService
                 Available: !(item.TryGetProperty("available", out var av) && av.ValueKind == JsonValueKind.False),
                 Experimental: item.TryGetProperty("experimental", out var ex) && ex.ValueKind == JsonValueKind.True,
                 // 下拉框（type 为 choice）的选项文字，值是选项下标
-                Options: item.TryGetProperty("options", out var op) && op.ValueKind == JsonValueKind.Array
-                    ? op.EnumerateArray().Select(o => o.GetString() ?? "").ToList()
-                    : null));
+                Options: Strings(item, "options"),
+                // 各选项的说明，设置页按当前选项显示
+                OptionHelp: Strings(item, "option_help")));
         }
         return fields;
     }
+
+    private static List<string>? Strings(JsonElement item, string name) =>
+        item.TryGetProperty(name, out var a) && a.ValueKind == JsonValueKind.Array
+            ? a.EnumerateArray().Select(o => o.GetString() ?? "").ToList()
+            : null;
 
     public async Task<SaveResult> SaveSettingsAsync(Dictionary<string, object?> changes)
     {

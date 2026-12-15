@@ -156,9 +156,9 @@
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="{x:Bind Label}" Style="{StaticResource CardTitleStyle}" />
                                 <TextBlock
-                                    Text="{x:Bind Help}"
+                                    Text="{x:Bind CurrentHelp, Mode=OneWay}"
                                     Style="{StaticResource CardDescriptionStyle}"
-                                    Visibility="{x:Bind ui:UiConverters.ToVisibility(HasHelp)}" />
+                                    Visibility="{x:Bind ui:UiConverters.ToVisibility(HasCurrentHelp), Mode=OneWay}" />
                             </StackPanel>
                             <ComboBox
                                 Grid.Column="1"
@@ -168,7 +168,7 @@
                                 MinWidth="140"
                                 VerticalAlignment="Center"
                                 AutomationProperties.Name="{x:Bind Label}"
-                                AutomationProperties.HelpText="{x:Bind Help}" />
+                                AutomationProperties.HelpText="{x:Bind CurrentHelp, Mode=OneWay}" />
                         </Grid>
                         <TextBlock
                             Text="{x:Bind ErrorMessage, Mode=OneWay}"

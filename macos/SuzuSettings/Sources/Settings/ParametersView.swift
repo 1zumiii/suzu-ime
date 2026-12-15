@@ -162,7 +162,7 @@ struct FieldRowView: View {
     }
 
     var body: some View {
-        let help = isUnavailable ? String(localized: "此功能在Mac端目前存在性能问题，暂时禁用") : field.helpText
+        let help = isUnavailable ? String(localized: "此功能在Mac端目前存在性能问题，暂时禁用") : currentHelp
         VStack(alignment: .leading, spacing: 3) {
             LabeledContent(field.label) {
                 controlView
@@ -175,6 +175,13 @@ struct FieldRowView: View {
             }
         }
         .padding(.vertical, 2)
+    }
+
+    /// 下拉框按当前选项显示说明，其他字段用字段说明
+    private var currentHelp: String {
+        guard field.type == .choice, let helps = field.optionHelp else { return field.helpText }
+        let i = Int(store.value(for: field).doubleValue.rounded())
+        return helps.indices.contains(i) ? helps[i] : field.helpText
     }
 
     @ViewBuilder

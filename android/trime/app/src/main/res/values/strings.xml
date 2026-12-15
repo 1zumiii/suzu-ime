@@ -339,8 +339,7 @@
     <string name="suzu_cat_long_sentence">Sentence input</string>
     <string name="suzu_cat_mixed">Mixed Chinese and English</string>
     <string name="suzu_rank_mixed_ambiguous">Enhanced English recognition</string>
-    <string name="suzu_rank_mixed_ambiguous_summary">Helps recognize English words that are easy to confuse with pinyin. May increase input latency.</string>
-    <string name="suzu_rank_mixed_ambiguous_needs_both">Only applies when mixed mode is set to Any case.</string>
+    <string name="suzu_rank_mixed_ambiguous_summary">Recognizes English words that are easy to confuse with pinyin. May increase input latency.</string>
     <string name="suzu_mixed_mode">Mixed mode</string>
     <string-array name="suzu_mixed_mode_entries">
         <item>Off</item>
@@ -348,9 +347,9 @@
         <item>Any case</item>
     </string-array>
     <string-array name="suzu_mixed_mode_summaries">
-        <item>Off: English words mixed into pinyin are not recognized</item>
-        <item>Capitalized only: only English words that start with a capital letter, such as Claude</item>
-        <item>Any case: lowercase English words such as bug are also recognized; pinyin is occasionally mistaken for English</item>
+        <item>Off: English words mixed into pinyin are not recognized.</item>
+        <item>Capitalized only: recognizes English words that start with a capital letter, such as Claude.</item>
+        <item>Any case: recognizes English words in any case, such as Claude and bug. Pinyin may occasionally be mistaken for English.</item>
     </string-array>
     <string name="suzu_rank_typo">Correct nearby key typos</string>
     <string name="suzu_rank_typo_summary">When you hit a nearby key by mistake, AI checks the context and shows the more likely correction first.</string>

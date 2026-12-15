@@ -143,7 +143,7 @@ TCASE("mixed_lower_unscored_head") {
 }
 
 TCASE("mixed_mode_setting") {
-    // 设置页“混合模式”：0 关闭，1 仅大写开头，2 大小写；有它时覆盖 mixed、mixed_lower 两个开关
+    // 设置页“混输模式”：0 关闭，1 仅大写开头，2 大小写；有它时覆盖 mixed、mixed_lower 两个开关
     auto load = [](const char * mode, const char * lower = nullptr) {
         t::FakeConfig c;
         if (mode) c.v["llm_rerank/mixed_mode"] = mode;

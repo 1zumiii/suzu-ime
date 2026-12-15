@@ -107,7 +107,7 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
                     addPreference(fuzzyPairs)
                 }
                 addCategory(getString(R.string.suzu_cat_mixed)) {
-                    // 混合模式：方案配置 llm_rerank/mixed_mode（0 关闭，1 仅大写开头，2 大小写），与桌面设置页同一个键，
+                    // 混输模式：方案配置 llm_rerank/mixed_mode（0 关闭，1 仅大写开头，2 大小写），与桌面设置页同一个键，
                     // 存在 suzu_rank.yaml，运行时热更新。手机上不方便按 Shift，新装默认关闭
                     mixedMode =
                         ListPreference(ctx).apply {
@@ -229,18 +229,12 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
         }
         if (::ambiguousSwitch.isInitialized) {
             val field = RankSettings.Field.MixedAmbiguous
-            // 只作用于小写混输：混合模式不是“大小写”时置灰，值保留
+            // 只作用于小写混输：混输模式不是“大小写”时置灰，值保留，说明不变
             val applies = working && mode == MIXED_BOTH
             ambiguousSwitch.isEnabled = applies
             val values = RankSettings.load()
             ambiguousSwitch.isChecked = applies && RankSettings.value(field, values) != 0.0
-            ambiguousSwitch.summary = getString(
-                when {
-                    !working -> R.string.suzu_needs_ai_rerank
-                    !applies -> R.string.suzu_rank_mixed_ambiguous_needs_both
-                    else -> R.string.suzu_rank_mixed_ambiguous_summary
-                },
-            )
+            ambiguousSwitch.summary = getString(if (working) R.string.suzu_rank_mixed_ambiguous_summary else R.string.suzu_needs_ai_rerank)
         }
         if (::typoSwitch.isInitialized) {
             typoSwitch.isEnabled = working
@@ -350,7 +344,7 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
     companion object {
         private const val START_MS = 20000L
 
-        /** 混合模式“大小写”，增强英文识别只在这一档生效 */
+        /** 混输模式“大小写”，增强英文识别只在这一档生效 */
         private const val MIXED_BOTH = 2
     }
 }

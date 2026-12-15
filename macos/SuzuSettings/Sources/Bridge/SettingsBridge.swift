@@ -69,13 +69,15 @@ struct SettingField: Identifiable, Decodable {
     let step: Double?
     let safe: Bool?
     let options: [String]?
+    /// 各选项的说明，设置页按当前选项显示
+    let optionHelp: [String]?
 
     var id: String { key }
     static let fuzzyPreferenceKey = "llm_rerank/unified/fp"
     static let fuzzyPenaltyKey = "suzu_ai/fuzzy_penalty"
     static let mixedModeKey = "llm_rerank/mixed_mode"
     static let mixedAmbiguousKey = "llm_rerank/mixed_ambiguous"
-    /// 混合模式“大小写”的下标；增强英文识别只在这一档生效
+    /// 混输模式“大小写”的下标；增强英文识别只在这一档生效
     static let mixedModeBoth = 2
     var isFuzzyPair: Bool { key.hasPrefix("suzu_fuzzy/") }
     var helpText: String { help }
@@ -87,6 +89,7 @@ struct SettingField: Identifiable, Decodable {
         case key, group, type, label, help
         case defaultValue = "default"
         case min, max, step, safe, options
+        case optionHelp = "option_help"
     }
 }
 

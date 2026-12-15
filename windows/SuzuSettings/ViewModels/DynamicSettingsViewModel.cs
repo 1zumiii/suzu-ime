@@ -174,7 +174,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
     private const string MixedAmbiguousPath = "llm_rerank/mixed_ambiguous";
     private const int MixedModeBoth = 2;
 
-    /// <summary>“增强英文识别”只作用于小写混输：混合模式不是“大小写”时置灰（值保留）。混合模式不在本页时不限制。</summary>
+    /// <summary>“增强英文识别”只作用于小写混输：混输模式不是“大小写”时置灰（值保留）。混输模式不在本页时不限制。</summary>
     private void UpdateDependencies()
     {
         var mode = Fields.OfType<ChoiceFieldViewModel>().FirstOrDefault(f => f.Path == MixedModePath);

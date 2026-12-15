@@ -45,7 +45,8 @@ struct Field {
     bool safe = false;   // 开关类、改了不影响排序准确率：设置应用里放在不加锁的“输入功能”页
     const char * def_str = nullptr;  // Type::Key 默认值
     bool experimental = false;       // 实验功能：设置应用在卡片左侧加橙色标记
-    const char * options = nullptr;  // Type::Choice 的选项文字，按下标用 | 分隔
+    const char * options = nullptr;      // Type::Choice 的选项文字，按下标用 | 分隔
+    const char * option_help = nullptr;  // Type::Choice 各选项的说明，与 options 一一对应，设置页按当前选项显示
 };
 
 // 最初与 suzu_settings.py 的 FIELDS 一致，之后新增的项只在这里（独立客户端的设置应用读这张表）。默认值取 rime-suzu 的 rime_ice.custom.yaml
@@ -105,12 +106,12 @@ const Field kFields[] = {
      "移动光标至已输入的文字，结合语境提供同音替换候选。", true},
     {"输入编辑", "llm_rerank/typo", Type::Bool, 0, 0, 0, 1, "误触纠错",
      "误触相邻按键时，AI 会结合语境判断并优先显示更合理的纠错结果。", true},
-    {"中英混输", kMixedMode, Type::Choice, 0, 2, 1, 1, "混合模式",
-     "关闭：不识别夹在拼音里的英文。仅大写开头：只识别大写字母开头的英文单词，例如 Claude。"
-     "大小写：小写的英文单词也识别，例如 bug，偶尔会把拼音误认成英文。",
-     true, nullptr, false, "关闭|仅大写开头|大小写"},
+    {"中英混输", kMixedMode, Type::Choice, 0, 2, 1, 1, "混输模式", "", true, nullptr, false, "关闭|仅大写开头|大小写",
+     "关闭：不识别拼音中混入的英文单词。|仅大写开头：识别以大写字母开头的英文单词，如 Claude。|"
+     "大小写：识别大小写英文单词，如 Claude、bug，偶尔可能将拼音误识别为英文。"},
+    // 只作用于小写混输：混输模式不是“大小写”时设置页置灰，说明不提这一点
     {"中英混输", "llm_rerank/mixed_ambiguous", Type::Bool, 0, 0, 0, 0, "增强英文识别",
-     "帮助识别容易与拼音混淆的英文单词。仅在混合模式为“大小写”时生效，开启后可能增加输入延迟。", true},
+     "识别容易与拼音混淆的英文单词，可能增加输入延迟。", true},
     {"AI 重排", "llm_rerank/stage2", Type::Bool, 0, 0, 0, 1, "长句嵌套推理",
      "将前段推理结果纳入上文，对剩余拼音进行二次推理，补充更符合语境的整句候选。", true},
     {"AI 重排", "llm_rerank/lattice_async", Type::Bool, 0, 0, 0, 1, "长句异步补刷",
@@ -596,18 +597,21 @@ std::string describe_json(const DeviceAvailability & av, const Profile & p) {
         if (!available) o += ",\"available\":false";
         if (f.experimental) o += ",\"experimental\":true";
         if (f.safe) o += ",\"safe\":true";
-        if (f.options) {
-            o += ",\"options\":[";
-            const std::string opts(f.options);
+        auto list = [&](const char * name, const char * items) {
+            if (!items) return;
+            o += std::string(",\"") + name + "\":[";
+            const std::string s(items);
             for (size_t a = 0;;) {
-                const size_t b = opts.find('|', a);
+                const size_t b = s.find('|', a);
                 if (a) o += ",";
-                o += json::quote(opts.substr(a, b == std::string::npos ? std::string::npos : b - a));
+                o += json::quote(s.substr(a, b == std::string::npos ? std::string::npos : b - a));
                 if (b == std::string::npos) break;
                 a = b + 1;
             }
             o += "]";
-        }
+        };
+        list("options", f.options);
+        list("option_help", f.option_help);
         if (f.type == Type::Int || f.type == Type::Float || f.type == Type::Choice)
             o += ",\"min\":" + json::number(f.min) + ",\"max\":" + json::number(f.max) + ",\"step\":" + json::number(f.step);
         o += "}";

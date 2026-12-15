@@ -649,10 +649,11 @@ void test_settings_describe_and_read() {
 void test_mixed_mode_settings() {
     g_case = "mixed_mode_settings";
     const std::string d = settings::describe_json();
-    CHECK(d.find(R"("key":"llm_rerank/mixed_mode","group":"中英混输","type":"choice","label":"混合模式")") != std::string::npos);
-    CHECK(d.find(R"("default":1,"safe":true,"options":["关闭","仅大写开头","大小写"],"min":0,"max":2,"step":1})") !=
+    CHECK(d.find(R"("key":"llm_rerank/mixed_mode","group":"中英混输","type":"choice","label":"混输模式")") != std::string::npos);
+    CHECK(d.find(R"("help":"","default":1,"safe":true,"options":["关闭","仅大写开头","大小写"],"option_help":["关闭：不识别拼音中混入的英文单词。",)") !=
           std::string::npos);
-    // 混合模式排在增强英文识别前面
+    CHECK(d.find(R"(如 Claude、bug，偶尔可能将拼音误识别为英文。"],"min":0,"max":2,"step":1})") != std::string::npos);
+    // 混输模式排在增强英文识别前面
     CHECK(d.find("llm_rerank/mixed_mode") < d.find("llm_rerank/mixed_ambiguous"));
 
     // 新装：没有编译产物，写默认值 1；再调用不改
