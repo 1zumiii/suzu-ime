@@ -573,8 +573,8 @@ std::mutex & write_mutex() {
 
 }  // namespace
 
-const Profile kDesktop{"rime_ice", "suzu_settings.yaml", true, 1};
-const Profile kAndroid{"suzu", "suzu_rank.yaml", false, 0};
+const Profile kDesktop{"rime_ice", "suzu_settings.yaml", true, 1, 2};
+const Profile kAndroid{"suzu", "suzu_rank.yaml", false, 0, 0};
 
 std::string describe_json(const DeviceAvailability & av, const Profile & p) {
     std::string o = "[";
@@ -761,10 +761,10 @@ bool init_mixed_mode(const std::string & user_data_dir, const Profile & p) {
     std::lock_guard<std::mutex> lk(write_mutex());
     auto values = read_overrides(d);
     if (values.count(kMixedMode)) return false;
-    // 部署过（有编译产物或 Rime 首次部署写的 installation.yaml）说明升级前就在用：老用户沿用“大小写”，
-    // 新装的写本端默认值（桌面仅大写开头，Android 关闭）。新装也要写下来，否则下次启动有了这些文件，会被当成老用户
+    // 部署过（有编译产物或 Rime 首次部署写的 installation.yaml）说明升级前就在用：桌面老用户沿用“大小写”，
+    // 新装写本端默认值（桌面仅大写开头）。Android 设置页没有这一项，新老用户都写关闭。新装也要写下来，否则下次启动有了这些文件，会被当成老用户
     const bool existing = fs::exists(d.built(), ec) || fs::exists(d.root / "installation.yaml", ec);
-    values[kMixedMode] = SettingVal::from_num(existing ? 2 : p.mixed_mode_default);
+    values[kMixedMode] = SettingVal::from_num(existing ? p.mixed_mode_existing : p.mixed_mode_default);
     return write_overrides(d, values);
 }
 

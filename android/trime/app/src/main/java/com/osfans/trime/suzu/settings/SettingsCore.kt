@@ -20,7 +20,7 @@ internal object SettingsCore : RankSettings.Backend {
 
     override fun write(dir: String, changes: String): RankSettings.Reply = call { nativeWrite(dir, changes) }
 
-    /** 覆盖值里还没有中英混输模式时写一次（升级前就在用的写“大小写”，新装写“关闭”）。返回是否写了文件 */
+    /** 覆盖值里还没有中英混输模式时写一次（新老用户都写“关闭”）。返回是否写了文件 */
     fun initMixedMode(dir: String): Boolean = runCatching { nativeInitMixedMode(dir) }.getOrDefault(false)
 
     private inline fun call(fn: () -> Array<String>): RankSettings.Reply {

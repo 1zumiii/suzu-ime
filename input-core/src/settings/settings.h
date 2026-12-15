@@ -24,6 +24,7 @@ struct Profile {
     const char * file;     // 覆盖值文件，由方案的 __patch 链引用
     bool legacy_hook;      // 是否清理 <schema>.custom.yaml 里旧版的嵌套接入行（只有桌面端有过）
     int mixed_mode_default;   // 中英混输模式的默认值：桌面 1 仅大写开头；Android 打字时不方便按 Shift，0 关闭
+    int mixed_mode_existing;  // 升级前就在用的用户写入的值：桌面 2 保持原来的行为；Android 设置页没有这一项，同样写 0
 };
 // Windows、macOS：rime_ice 方案，suzu_settings.yaml，混输默认仅大写开头
 extern const Profile kDesktop;
@@ -49,7 +50,7 @@ SuzuStatus write_json(const std::string & user_data_dir, const std::string & cha
                       const Profile & p = kDesktop);
 // 删掉旧版接入行（见文件头），并补写中英混输模式（init_mixed_mode）。返回 true 表示改了 rime_ice.custom.yaml，需要完整部署一次
 bool migrate(const std::string & user_data_dir);
-// 覆盖值里还没有中英混输模式时写一次：已部署过（升级前就在用）写 2“大小写”，新装写本端的默认值。
+// 覆盖值里还没有中英混输模式时写一次：已部署过（升级前就在用）写 mixed_mode_existing，新装写 mixed_mode_default。
 // 返回 true 表示写了覆盖值文件。Android 在启动 Rime 前调用，桌面端由 migrate 调用
 bool init_mixed_mode(const std::string & user_data_dir, const Profile & p);
 

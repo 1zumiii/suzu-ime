@@ -18,7 +18,7 @@ import timber.log.Timber
 object SuzuSetup {
     fun beforeMaintenance(): Boolean {
         if (DictCatalog.state.value == null) DictCatalog.loadCache()
-        // 中英混输模式：老用户保持“大小写”，新装默认关闭（手机上不方便按 Shift）。覆盖值文件运行时热重载，不需要完整检查
+        // 中英混输模式：手机上不方便按 Shift，设置页也没有这一项，新老用户都关闭。覆盖值文件运行时热重载，不需要完整检查
         SettingsCore.initMixedMode(DataManager.userDataDir.absolutePath)
         val migrated = runCatching { SuzuMigration.run() }
             .onFailure { Timber.e(it, "Suzu migration failed") }

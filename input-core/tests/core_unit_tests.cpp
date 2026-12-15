@@ -672,17 +672,17 @@ void test_mixed_mode_settings() {
     CHECK(read_settings(old).find(R"("llm_rerank/mixed_mode":2)") != std::string::npos);
     CHECK(read_settings(old).find(R"("llm_rerank/unified/top_gate":3)") != std::string::npos);
 
-    // 只有 installation.yaml（Android 的编译产物可能只在共享目录）：也是老用户
+    // 只有 installation.yaml（编译产物可能不在用户目录）：也是老用户
     auto inst = fresh_dir("mixed_mode_installation");
     spit(inst / "installation.yaml", "installation_id: \"x\"\n");
-    CHECK(settings::init_mixed_mode(inst.u8string(), settings::kAndroid));
-    CHECK(slurp(inst / "suzu_rank.yaml").find("\"llm_rerank/mixed_mode\": 2") != std::string::npos);
+    CHECK(settings::init_mixed_mode(inst.u8string(), settings::kDesktop));
+    CHECK(read_settings(inst).find(R"("llm_rerank/mixed_mode":2)") != std::string::npos);
 
-    // Android 方案：看 build/suzu.schema.yaml，写 suzu_rank.yaml
+    // Android 老用户：设置页没有这一项，同样写关闭，写进 suzu_rank.yaml
     auto android = fresh_dir("mixed_mode_android");
     spit(android / "build" / "suzu.schema.yaml", "llm_rerank:\n  max_candidates: 10\n");
     CHECK(settings::init_mixed_mode(android.u8string(), settings::kAndroid));
-    CHECK(slurp(android / "suzu_rank.yaml").find("\"llm_rerank/mixed_mode\": 2") != std::string::npos);
+    CHECK(slurp(android / "suzu_rank.yaml").find("\"llm_rerank/mixed_mode\": 0") != std::string::npos);
 
     // Android 新装默认关闭，describe 里的默认值也是 0
     auto android_new = fresh_dir("mixed_mode_android_new");
