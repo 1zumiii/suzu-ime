@@ -75,15 +75,6 @@ class RankSettingsTest {
     }
 
     @Test
-    fun `mixed mode is a choice read and written as an integer`() {
-        assertEquals(RankSettings.Meta(RankSettings.Type.Int, 0.0, 2.0, 1.0, 0.0), RankSettings.meta[Field.MixedMode])
-        core.values = mutableMapOf(Field.MixedMode.path to "2")
-        assertEquals(2.0, RankSettings.value(Field.MixedMode, RankSettings.load(dir)), 0.0)
-        RankSettings.save(mapOf(Field.MixedMode to 1.0), dir)
-        assertEquals("{\"${Field.MixedMode.path}\":1}", core.writes.last())
-    }
-
-    @Test
     fun `values decode booleans and numbers and fall back to defaults`() {
         core.values = mutableMapOf(Field.FuzzySwitch.path to "true", Field.FuzzyPenalty.path to "1.5", Field.LongKeep.path to "4")
         val v = RankSettings.load(dir)

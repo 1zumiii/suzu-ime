@@ -110,13 +110,26 @@ public sealed partial class BoolFieldViewModel : SettingFieldViewModel
     }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShownOn))]
     private bool _isOn;
 
     partial void OnIsOnChanged(bool value) => RaiseValueChanged();
 
+    /// <summary>开关上显示的状态：置灰（依赖不满足）时显示为关，保存的 <see cref="IsOn"/> 不变，条件满足后恢复。</summary>
+    public bool ShownOn
+    {
+        get => IsOn && DependencyMet;
+        set
+        {
+            if (DependencyMet) IsOn = value;
+            else OnPropertyChanged();   // 置灰时控件被拨动也退回显示为关
+        }
+    }
+
     /// <summary>依赖的其他设置是否满足（如“增强英文识别”只在混输模式为“大小写”时生效）。不满足时开关置灰，值保留。</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanEdit))]
+    [NotifyPropertyChangedFor(nameof(ShownOn))]
     private bool _dependencyMet = true;
 
     public bool CanEdit => IsAvailable && DependencyMet;

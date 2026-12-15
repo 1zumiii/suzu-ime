@@ -74,9 +74,14 @@ public class ChoiceFieldTests
         var ambiguous = vm.Fields.OfType<BoolFieldViewModel>().Single();
         Assert.False(ambiguous.CanEdit);
         Assert.True(ambiguous.IsOn);   // 置灰不改值
+        Assert.False(ambiguous.ShownOn);   // 但显示为关
+        ambiguous.ShownOn = true;
+        Assert.False(ambiguous.ShownOn);
         mode.SelectedIndex = 2;
         Assert.True(ambiguous.CanEdit);
+        Assert.True(ambiguous.ShownOn);   // 切回“大小写”恢复原状态
         mode.SelectedIndex = 0;
         Assert.False(ambiguous.CanEdit);
+        Assert.False(ambiguous.ShownOn);
     }
 }

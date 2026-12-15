@@ -56,9 +56,6 @@ object RankSettings {
     enum class Field(val path: String) {
         Stick("llm_rerank/unified/stick"),
         LongKeep("llm_rerank/long_sentence_keep"),
-        /** 混输模式：0 关闭，1 仅大写开头，2 大小写（核心字段类型 choice，按整数读写） */
-        MixedMode("llm_rerank/mixed_mode"),
-        MixedAmbiguous("llm_rerank/mixed_ambiguous"),
         Typo("llm_rerank/typo"),
         LatticeAsync("llm_rerank/lattice_async"),
         EmojiDefer("emoji_defer_filter/min_position"),

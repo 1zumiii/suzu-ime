@@ -35,7 +35,7 @@
                                 Grid.Column="1"
                                 MinWidth="0"
                                 HorizontalAlignment="Right"
-                                IsOn="{x:Bind IsOn, Mode=TwoWay}"
+                                IsOn="{x:Bind ShownOn, Mode=TwoWay}"
                                 IsEnabled="{x:Bind CanEdit, Mode=OneWay}"
                                 OnContent=""
                                 OffContent=""

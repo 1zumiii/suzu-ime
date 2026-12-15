@@ -336,20 +336,6 @@
     <string name="suzu_fuzzy_retry">重新部署失败，点按重试。</string>
     <string name="suzu_ranking">排序参数</string>
     <string name="suzu_cat_long_sentence">整句输入</string>
-    <string name="suzu_cat_mixed">中英混输</string>
-    <string name="suzu_rank_mixed_ambiguous">增强英文识别</string>
-    <string name="suzu_rank_mixed_ambiguous_summary">识别容易与拼音混淆的英文单词，可能增加输入延迟。</string>
-    <string name="suzu_mixed_mode">混输模式</string>
-    <string-array name="suzu_mixed_mode_entries">
-        <item>关闭</item>
-        <item>仅大写开头</item>
-        <item>大小写</item>
-    </string-array>
-    <string-array name="suzu_mixed_mode_summaries">
-        <item>关闭：不识别拼音中混入的英文单词。</item>
-        <item>仅大写开头：识别以大写字母开头的英文单词，如 Claude。</item>
-        <item>大小写：识别大小写英文单词，如 Claude、bug，偶尔可能将拼音误识别为英文。</item>
-    </string-array>
     <string name="suzu_rank_typo">误触纠错</string>
     <string name="suzu_rank_typo_summary">误触相邻按键时，AI 会结合语境判断并优先显示更合理的纠错结果。</string>
     <string name="suzu_rank_lattice_async">长句异步补刷</string>

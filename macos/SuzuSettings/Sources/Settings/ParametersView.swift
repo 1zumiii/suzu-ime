@@ -188,13 +188,15 @@ struct FieldRowView: View {
     private var controlView: some View {
         switch field.type {
         case .bool:
+            // 不可用或依赖不满足（置灰）时显示为关；保存的值不动，条件满足后恢复原状态
+            let off = isUnavailable || store.isGated(field)
             Toggle("", isOn: Binding(
-                get: { !isUnavailable && store.value(for: field).boolValue },
-                set: { if !isUnavailable { store.setBool(field, $0) } }
+                get: { !off && store.value(for: field).boolValue },
+                set: { if !off { store.setBool(field, $0) } }
             ))
             .labelsHidden()
             .toggleStyle(.switch)
-            .disabled(isUnavailable || store.isGated(field))
+            .disabled(off)
 
         case .int:
             NumberControl(field: field, store: store, range: (field.min ?? 0)...(field.max ?? 100),
