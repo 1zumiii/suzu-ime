@@ -59,7 +59,7 @@ elseif(APPLE)
 endif()
 add_subdirectory(${SUZU_LLAMA_DIR} llama EXCLUDE_FROM_ALL)
 include("${CMAKE_CURRENT_LIST_DIR}/sched_single_backend.cmake")
-if(APPLE OR ANDROID)
+if(APPLE OR ANDROID OR WIN32)
   include("${CMAKE_CURRENT_LIST_DIR}/apple_kv.cmake")
 endif()
 
