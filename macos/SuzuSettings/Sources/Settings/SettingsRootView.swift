@@ -320,18 +320,18 @@ struct SettingsRootView: View {
         rippleOpacity = 0.94
         rippleActive = true
 
-        withAnimation(.timingCurve(0.22, 0.95, 0.34, 1.0, duration: 0.28)) {
+        withAnimation(.timingCurve(0.22, 0.90, 0.34, 1.0, duration: 0.48)) {
             rippleProgress = 1.0
         }
 
         rippleTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 230_000_000)
+            try? await Task.sleep(nanoseconds: 420_000_000)
             guard !Task.isCancelled else { return }
             SyzygyTheme.applyAppAppearance(mode: mode)
-            withAnimation(.easeOut(duration: 0.24)) {
+            withAnimation(.easeOut(duration: 0.36)) {
                 rippleOpacity = 0.0
             }
-            try? await Task.sleep(nanoseconds: 250_000_000)
+            try? await Task.sleep(nanoseconds: 380_000_000)
             guard !Task.isCancelled else { return }
             rippleActive = false
         }
