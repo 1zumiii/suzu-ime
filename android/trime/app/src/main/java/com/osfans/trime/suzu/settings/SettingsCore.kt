@@ -20,6 +20,9 @@ internal object SettingsCore : RankSettings.Backend {
 
     override fun write(dir: String, changes: String): RankSettings.Reply = call { nativeWrite(dir, changes) }
 
+    /** 覆盖值里还没有中英混输模式时写一次（升级前就在用的写“大小写”，新装写“关闭”）。返回是否写了文件 */
+    fun initMixedMode(dir: String): Boolean = runCatching { nativeInitMixedMode(dir) }.getOrDefault(false)
+
     private inline fun call(fn: () -> Array<String>): RankSettings.Reply {
         val a = runCatching(fn).getOrNull() ?: return RankSettings.Reply(-1, "")
         return RankSettings.Reply(a[0].toIntOrNull() ?: -1, a[1])
@@ -30,4 +33,6 @@ internal object SettingsCore : RankSettings.Backend {
     @JvmStatic private external fun nativeRead(user: String): Array<String>
 
     @JvmStatic private external fun nativeWrite(user: String, changes: String): Array<String>
+
+    @JvmStatic private external fun nativeInitMixedMode(user: String): Boolean
 }

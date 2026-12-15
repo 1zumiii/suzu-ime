@@ -37,7 +37,8 @@ public sealed record SettingFieldMeta(
     double Default = 0,
     string DefaultText = "",
     bool Available = true,
-    bool Experimental = false);
+    bool Experimental = false,
+    IReadOnlyList<string>? Options = null);
 
 public sealed record ModelCatalogItem(
     string Id,

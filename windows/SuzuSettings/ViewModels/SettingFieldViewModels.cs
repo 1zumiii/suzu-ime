@@ -95,6 +95,8 @@ public abstract partial class SettingFieldViewModel : ObservableObject
     {
         if (meta.Type == "bool") return new BoolFieldViewModel(meta, groupHeader, ReadBool(meta, values));
         if (meta.Type == "key") return new KeyFieldViewModel(meta, groupHeader, ReadKey(meta, values));
+        if (meta.Type == "choice" && meta.Options is { Count: > 0 })
+            return new ChoiceFieldViewModel(meta, groupHeader, ChoiceFieldViewModel.ToIndex(meta, ReadNumber(meta, values)));
         return new NumberFieldViewModel(meta, groupHeader, ReadNumber(meta, values));
     }
 }
@@ -111,6 +113,13 @@ public sealed partial class BoolFieldViewModel : SettingFieldViewModel
     private bool _isOn;
 
     partial void OnIsOnChanged(bool value) => RaiseValueChanged();
+
+    /// <summary>依赖的其他设置是否满足（如“增强英文识别”只在混合模式为“大小写”时生效）。不满足时开关置灰，值保留。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanEdit))]
+    private bool _dependencyMet = true;
+
+    public bool CanEdit => IsAvailable && DependencyMet;
 
     /// <summary>并进本卡片、以一行复选框显示的同组开关（如模糊音的各组声母）。它们仍是页面里独立保存的字段。</summary>
     public IReadOnlyList<BoolFieldViewModel> InlineOptions { get; internal set; } = Array.Empty<BoolFieldViewModel>();
@@ -221,6 +230,57 @@ public sealed partial class KeyFieldViewModel : SettingFieldViewModel
     public override bool TryCollect(out object? value)
     {
         value = KeySpec;
+        return true;
+    }
+}
+
+/// <summary>下拉框字段：值是选项下标（核心 describe 里 type 为 choice，options 给出各项文字）。</summary>
+public sealed partial class ChoiceFieldViewModel : SettingFieldViewModel
+{
+    public ChoiceFieldViewModel(SettingFieldMeta meta, string? groupHeader, int index)
+        : base(meta, groupHeader)
+    {
+        _selectedIndex = index;
+        _lastIndex = index;
+    }
+
+    public IReadOnlyList<string> Options => Meta.Options ?? Array.Empty<string>();
+
+    internal static int ToIndex(SettingFieldMeta meta, double v)
+    {
+        int n = meta.Options?.Count ?? 0;
+        if (n == 0 || double.IsNaN(v)) return 0;
+        return Math.Clamp((int)Math.Round(v), 0, n - 1);
+    }
+
+    [ObservableProperty]
+    private int _selectedIndex;
+
+    /// <summary>最近一次有效的下标。下拉框重建时会短暂给出 -1，这时保存仍用它。</summary>
+    private int _lastIndex;
+
+    partial void OnSelectedIndexChanged(int value)
+    {
+        if (value < 0) return;
+        _lastIndex = value;
+        RaiseValueChanged();
+    }
+
+    public override bool IsDefault => (SelectedIndex >= 0 ? SelectedIndex : _lastIndex) == ToIndex(Meta, Meta.Default);
+
+    public override void ResetToDefault() => SelectedIndex = ToIndex(Meta, Meta.Default);
+
+    protected override bool ApplyServerValueCore(IReadOnlyDictionary<string, JsonElement> values)
+    {
+        int v = ToIndex(Meta, ReadNumber(Meta, values));
+        if (v == SelectedIndex) return false;
+        SelectedIndex = v;
+        return true;
+    }
+
+    public override bool TryCollect(out object? value)
+    {
+        value = (long)ToIndex(Meta, SelectedIndex >= 0 ? SelectedIndex : _lastIndex);
         return true;
     }
 }

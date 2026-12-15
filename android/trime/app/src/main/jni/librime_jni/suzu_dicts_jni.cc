@@ -223,13 +223,22 @@ PLEROMA_JNI(jboolean, references)(JNIEnv* env, jclass, jstring user, jstring pat
 
 SETTINGS_JNI(jobjectArray, nativeDescribe)(JNIEnv* env, jclass) {
   return guarded(env, [&](std::string* out) {
-    *out = settings::describe_json();
+    *out = settings::describe_json({}, settings::kAndroid);
     return SUZU_OK;
   });
 }
 
 SETTINGS_JNI(jobjectArray, nativeRead)(JNIEnv* env, jclass, jstring user) {
   return guarded(env, [&](std::string* out) { return settings::read_json(utf8(env, user), out, settings::kAndroid); });
+}
+
+// 覆盖值里还没有中英混输模式时写一次：升级前就在用的写“大小写”，新装写“关闭”（手机上不方便按 Shift）。返回是否写了文件
+SETTINGS_JNI(jboolean, nativeInitMixedMode)(JNIEnv* env, jclass, jstring user) {
+  try {
+    return settings::init_mixed_mode(utf8(env, user), settings::kAndroid) ? JNI_TRUE : JNI_FALSE;
+  } catch (...) {
+    return JNI_FALSE;
+  }
 }
 
 // 校验失败时第 1 项是 {"键": "原因"}

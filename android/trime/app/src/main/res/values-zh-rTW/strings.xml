@@ -336,6 +336,18 @@
     <string name="suzu_cat_mixed">中英混輸</string>
     <string name="suzu_rank_mixed_ambiguous">增強英文識別</string>
     <string name="suzu_rank_mixed_ambiguous_summary">協助識別容易與拼音混淆的英文單字。開啟後可能增加輸入延遲。</string>
+    <string name="suzu_rank_mixed_ambiguous_needs_both">僅在混合模式為「大小寫」時生效。</string>
+    <string name="suzu_mixed_mode">混合模式</string>
+    <string-array name="suzu_mixed_mode_entries">
+        <item>關閉</item>
+        <item>僅大寫開頭</item>
+        <item>大小寫</item>
+    </string-array>
+    <string-array name="suzu_mixed_mode_summaries">
+        <item>關閉：不識別夾在拼音裡的英文</item>
+        <item>僅大寫開頭：只識別大寫字母開頭的英文單字，例如 Claude</item>
+        <item>大小寫：小寫的英文單字也識別，例如 bug，偶爾會把拼音誤認成英文</item>
+    </string-array>
     <string name="suzu_rank_typo">誤觸糾錯</string>
     <string name="suzu_rank_typo_summary">誤觸相鄰按鍵時，AI 會結合語境判斷並優先顯示更合理的糾錯結果。</string>
     <string name="suzu_rank_lattice_async">長句非同步補刷</string>

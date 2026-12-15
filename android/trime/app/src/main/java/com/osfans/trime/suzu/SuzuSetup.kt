@@ -5,17 +5,21 @@
 
 package com.osfans.trime.suzu
 
+import com.osfans.trime.data.base.DataManager
 import com.osfans.trime.suzu.dict.DictAddons
 import com.osfans.trime.suzu.dict.DictCatalog
 import com.osfans.trime.suzu.dict.DictCore
 import com.osfans.trime.suzu.dict.DictPacks
 import com.osfans.trime.suzu.migration.SuzuMigration
+import com.osfans.trime.suzu.settings.SettingsCore
 import timber.log.Timber
 
 /** Rime 准备好之后、开始部署之前的步骤：迁移旧数据，确保启用了一个词库包。出错只记日志，不挡住 Rime 启动 */
 object SuzuSetup {
     fun beforeMaintenance(): Boolean {
         if (DictCatalog.state.value == null) DictCatalog.loadCache()
+        // 中英混输模式：老用户保持“大小写”，新装默认关闭（手机上不方便按 Shift）。覆盖值文件运行时热重载，不需要完整检查
+        SettingsCore.initMixedMode(DataManager.userDataDir.absolutePath)
         val migrated = runCatching { SuzuMigration.run() }
             .onFailure { Timber.e(it, "Suzu migration failed") }
             .getOrDefault(false)

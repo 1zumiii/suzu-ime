@@ -145,6 +145,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
                 if (f.ApplyServerValue(snapshot.Values) && f.TryCollect(out object? v)) _saved[f.Path] = v;
             }
             OnPropertyChanged(nameof(CanResetDefaults));
+            UpdateDependencies();
             return;
         }
 
@@ -166,6 +167,19 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
             next.Add(field);
         }
         Fields = next;
+        UpdateDependencies();
+    }
+
+    private const string MixedModePath = "llm_rerank/mixed_mode";
+    private const string MixedAmbiguousPath = "llm_rerank/mixed_ambiguous";
+    private const int MixedModeBoth = 2;
+
+    /// <summary>“增强英文识别”只作用于小写混输：混合模式不是“大小写”时置灰（值保留）。混合模式不在本页时不限制。</summary>
+    private void UpdateDependencies()
+    {
+        var mode = Fields.OfType<ChoiceFieldViewModel>().FirstOrDefault(f => f.Path == MixedModePath);
+        var ambiguous = Fields.OfType<BoolFieldViewModel>().FirstOrDefault(f => f.Path == MixedAmbiguousPath);
+        if (ambiguous != null) ambiguous.DependencyMet = mode == null || mode.SelectedIndex == MixedModeBoth;
     }
 
     /// <summary>控件上的值与最近保存的值不同：用户改了、保存还没完成（或数值框正被清空重填）。</summary>
@@ -194,6 +208,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
     private void OnFieldValueChanged(object? sender, EventArgs e)
     {
         OnPropertyChanged(nameof(CanResetDefaults));
+        if (sender is ChoiceFieldViewModel) UpdateDependencies();
         _saveCts?.Cancel();
         _saveCts?.Dispose();
         var cts = new CancellationTokenSource();

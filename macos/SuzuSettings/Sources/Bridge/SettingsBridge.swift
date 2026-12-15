@@ -5,6 +5,8 @@ enum SettingFieldType: String, Decodable {
     case int
     case float
     case key
+    /// 下拉框：值是选项下标，选项文字在 options 里
+    case choice
 }
 
 enum SettingValue: Equatable, Codable {
@@ -66,10 +68,15 @@ struct SettingField: Identifiable, Decodable {
     let max: Double?
     let step: Double?
     let safe: Bool?
+    let options: [String]?
 
     var id: String { key }
     static let fuzzyPreferenceKey = "llm_rerank/unified/fp"
     static let fuzzyPenaltyKey = "suzu_ai/fuzzy_penalty"
+    static let mixedModeKey = "llm_rerank/mixed_mode"
+    static let mixedAmbiguousKey = "llm_rerank/mixed_ambiguous"
+    /// 混合模式“大小写”的下标；增强英文识别只在这一档生效
+    static let mixedModeBoth = 2
     var isFuzzyPair: Bool { key.hasPrefix("suzu_fuzzy/") }
     var helpText: String { help }
 
@@ -79,7 +86,7 @@ struct SettingField: Identifiable, Decodable {
     enum CodingKeys: String, CodingKey {
         case key, group, type, label, help
         case defaultValue = "default"
-        case min, max, step, safe
+        case min, max, step, safe, options
     }
 }
 

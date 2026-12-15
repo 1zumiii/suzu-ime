@@ -58,6 +58,11 @@ FilterConfig FilterConfig::load(const ConfigReader & sc) {
     if (auto v = sc.get_double("llm_rerank/mixed_lower_show")) c.mixed_lower_show = *v;
     if (auto v = sc.get_double("llm_rerank/mixed_lower_first")) c.mixed_lower_first = *v;
     if (auto v = sc.get_bool("llm_rerank/mixed_debug")) c.mixed_debug = *v;
+    // 设置页的“混合模式”：0 关闭，1 仅大写开头，2 大小写。有这一项时以它为准，没有时沿用 mixed、mixed_lower 两个开关
+    if (auto v = sc.get_int("llm_rerank/mixed_mode")) {
+        c.mixed = *v > 0;
+        c.mixed_lower = *v >= 2;
+    }
     if (auto v = sc.get_bool("llm_rerank/typo")) c.typo = *v;
     if (auto v = sc.get_double("llm_rerank/typo_threshold")) c.typo_threshold = *v;
     if (auto v = sc.get_int("llm_rerank/typo_budget_ms")) c.typo_budget_ms = std::max(1, *v);

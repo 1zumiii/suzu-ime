@@ -179,6 +179,13 @@ final class SettingsStore: ObservableObject {
         values[field.key] ?? field.defaultValue
     }
 
+    /// 依赖的设置不满足时置灰（值保留）：增强英文识别只在混合模式为“大小写”时生效
+    func isGated(_ field: SettingField) -> Bool {
+        guard field.key == SettingField.mixedAmbiguousKey,
+              let mode = fields.first(where: { $0.key == SettingField.mixedModeKey }) else { return false }
+        return Int(value(for: mode).doubleValue.rounded()) != SettingField.mixedModeBoth
+    }
+
     func setBool(_ field: SettingField, _ newValue: Bool) {
         setValue(.bool(newValue), for: field)
     }
@@ -190,7 +197,8 @@ final class SettingsStore: ObservableObject {
         } else {
             clamped = newValue
         }
-        let normalized = field.type == .int ? clamped.rounded() : (clamped * 1_000_000).rounded() / 1_000_000
+        let normalized = field.type == .int || field.type == .choice
+            ? clamped.rounded() : (clamped * 1_000_000).rounded() / 1_000_000
         setValue(.number(normalized), for: field)
     }
 

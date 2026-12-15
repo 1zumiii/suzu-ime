@@ -36,7 +36,7 @@
                                 MinWidth="0"
                                 HorizontalAlignment="Right"
                                 IsOn="{x:Bind IsOn, Mode=TwoWay}"
-                                IsEnabled="{x:Bind IsAvailable}"
+                                IsEnabled="{x:Bind CanEdit, Mode=OneWay}"
                                 OnContent=""
                                 OffContent=""
                                 VerticalAlignment="Center"
@@ -135,6 +135,55 @@
             </StackPanel>
         </DataTemplate>
 
+        <!-- 下拉框字段：值是选项下标 -->
+        <DataTemplate x:Key="ChoiceFieldTemplate" x:DataType="vm:ChoiceFieldViewModel">
+            <StackPanel Spacing="8">
+                <TextBlock
+                    Text="{x:Bind GroupHeader}"
+                    Style="{StaticResource SectionTitleStyle}"
+                    AutomationProperties.HeadingLevel="Level2"
+                    Visibility="{x:Bind ui:UiConverters.ToVisibility(HasGroupHeader)}" />
+                <!-- 实验功能：卡片左侧叠一条 4 px 橙色竖条，外层圆角把它裁成圆角 -->
+                <Border CornerRadius="8">
+                <Grid>
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <StackPanel Spacing="6">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="{x:Bind Label}" Style="{StaticResource CardTitleStyle}" />
+                                <TextBlock
+                                    Text="{x:Bind Help}"
+                                    Style="{StaticResource CardDescriptionStyle}"
+                                    Visibility="{x:Bind ui:UiConverters.ToVisibility(HasHelp)}" />
+                            </StackPanel>
+                            <ComboBox
+                                Grid.Column="1"
+                                ItemsSource="{x:Bind Options}"
+                                SelectedIndex="{x:Bind SelectedIndex, Mode=TwoWay}"
+                                IsEnabled="{x:Bind IsAvailable}"
+                                MinWidth="140"
+                                VerticalAlignment="Center"
+                                AutomationProperties.Name="{x:Bind Label}"
+                                AutomationProperties.HelpText="{x:Bind Help}" />
+                        </Grid>
+                        <TextBlock
+                            Text="{x:Bind ErrorMessage, Mode=OneWay}"
+                            FontSize="12"
+                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind ui:UiConverters.ToVisibility(HasError), Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+                <Rectangle Width="4" HorizontalAlignment="Left" IsHitTestVisible="False" Fill="{x:Bind ui:UiConverters.AccentBrush(IsExperimental)}" Visibility="{x:Bind ui:UiConverters.ToVisibility(IsExperimental)}" />
+                </Grid>
+                </Border>
+            </StackPanel>
+        </DataTemplate>
+
         <!-- 快捷键字段：点“录制”后按下组合键 -->
         <DataTemplate x:Key="KeyFieldTemplate" x:DataType="vm:KeyFieldViewModel">
             <StackPanel Spacing="8">
@@ -199,7 +248,8 @@
             x:Key="FieldTemplateSelector"
             BoolTemplate="{StaticResource BoolFieldTemplate}"
             NumberTemplate="{StaticResource NumberFieldTemplate}"
-            KeyTemplate="{StaticResource KeyFieldTemplate}" />
+            KeyTemplate="{StaticResource KeyFieldTemplate}"
+            ChoiceTemplate="{StaticResource ChoiceFieldTemplate}" />
     </Page.Resources>
 
     <StackPanel Spacing="10">

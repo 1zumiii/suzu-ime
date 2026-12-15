@@ -24,7 +24,7 @@ namespace {
 
 const char * const kHook = "__patch: suzu_settings:/patch?";
 
-enum class Type { Bool, Int, Float, Key };
+enum class Type { Bool, Int, Float, Key, Choice };   // Choice：取值是选项下标（整数），设置页显示成下拉框
 
 struct SettingVal {
     double num = 0;
@@ -45,6 +45,7 @@ struct Field {
     bool safe = false;   // 开关类、改了不影响排序准确率：设置应用里放在不加锁的“输入功能”页
     const char * def_str = nullptr;  // Type::Key 默认值
     bool experimental = false;       // 实验功能：设置应用在卡片左侧加橙色标记
+    const char * options = nullptr;  // Type::Choice 的选项文字，按下标用 | 分隔
 };
 
 // 最初与 suzu_settings.py 的 FIELDS 一致，之后新增的项只在这里（独立客户端的设置应用读这张表）。默认值取 rime-suzu 的 rime_ice.custom.yaml
@@ -54,6 +55,8 @@ struct Field {
 constexpr char kFuzzySwitch[] = "llm_rerank/unified/fp";
 constexpr char kFuzzyPenalty[] = "suzu_ai/fuzzy_penalty";
 constexpr char kFuzzyEnabledYaml[] = "suzu_fuzzy/enabled";
+// 中英混输模式：0 关闭，1 仅大写开头，2 大小写。新装取本端默认值（Profile::mixed_mode_default）；升级前就在用的用户首次启动时写 2，保持原来的行为
+constexpr char kMixedMode[] = "llm_rerank/mixed_mode";
 const char * yaml_path(const Field & f) {
     if (f.path == kFuzzySwitch) return kFuzzyEnabledYaml;
     if (f.path == kFuzzyPenalty) return kFuzzySwitch;
@@ -102,8 +105,12 @@ const Field kFields[] = {
      "移动光标至已输入的文字，结合语境提供同音替换候选。", true},
     {"输入编辑", "llm_rerank/typo", Type::Bool, 0, 0, 0, 1, "误触纠错",
      "误触相邻按键时，AI 会结合语境判断并优先显示更合理的纠错结果。", true},
+    {"中英混输", kMixedMode, Type::Choice, 0, 2, 1, 1, "混合模式",
+     "关闭：不识别夹在拼音里的英文。仅大写开头：只识别大写字母开头的英文单词，例如 Claude。"
+     "大小写：小写的英文单词也识别，例如 bug，偶尔会把拼音误认成英文。",
+     true, nullptr, false, "关闭|仅大写开头|大小写"},
     {"中英混输", "llm_rerank/mixed_ambiguous", Type::Bool, 0, 0, 0, 0, "增强英文识别",
-     "帮助识别容易与拼音混淆的英文单词。开启后可能增加输入延迟。", true},
+     "帮助识别容易与拼音混淆的英文单词。仅在混合模式为“大小写”时生效，开启后可能增加输入延迟。", true},
     {"AI 重排", "llm_rerank/stage2", Type::Bool, 0, 0, 0, 1, "长句嵌套推理",
      "将前段推理结果纳入上文，对剩余拼音进行二次推理，补充更符合语境的整句候选。", true},
     {"AI 重排", "llm_rerank/lattice_async", Type::Bool, 0, 0, 0, 1, "长句异步补刷",
@@ -157,12 +164,14 @@ const char * type_name(Type t) {
         case Type::Int: return "int";
         case Type::Float: return "float";
         case Type::Key: return "key";
+        case Type::Choice: return "choice";
     }
     return "float";
 }
 
-SettingVal default_val(const Field & f) {
+SettingVal default_val(const Field & f, const Profile & p) {
     if (f.type == Type::Key) return SettingVal::from_str(f.def_str ? f.def_str : "");
+    if (f.path == kMixedMode) return SettingVal::from_num(p.mixed_mode_default);
     return SettingVal::from_num(f.def);
 }
 
@@ -378,7 +387,7 @@ std::optional<SettingVal> parse_value(const Field & f, const std::string & raw) 
     char * end = nullptr;
     double v = std::strtod(s.c_str(), &end);
     if (!end || *end != '\0' || !std::isfinite(v)) return std::nullopt;
-    if (f.type == Type::Int) v = std::trunc(v);
+    if (f.type == Type::Int || f.type == Type::Choice) v = std::trunc(v);
     // 取值范围收窄后（如“提升到第几位”去掉了 1），旧文件里的值收进范围，设置页不显示越界的数
     if (f.type != Type::Bool) v = std::clamp(v, f.min, f.max);
     return SettingVal::from_num(v);
@@ -387,7 +396,7 @@ std::optional<SettingVal> parse_value(const Field & f, const std::string & raw) 
 std::string fmt_yaml(const Field & f, const SettingVal & v) {
     if (f.type == Type::Key) return json::quote(v.str);
     if (f.type == Type::Bool) return v.num != 0 ? "true" : "false";
-    if (f.type == Type::Int) return std::to_string((long long)v.num);
+    if (f.type == Type::Int || f.type == Type::Choice) return std::to_string((long long)v.num);
     double r = std::round(v.num * 1e6) / 1e6;   // 与 Python 的 repr(round(v, 6)) 一致
     std::string s = json::number(r);
     if (s.find_first_of(".en") == std::string::npos) s += ".0";
@@ -397,7 +406,7 @@ std::string fmt_yaml(const Field & f, const SettingVal & v) {
 std::string fmt_json(const Field & f, const SettingVal & v) {
     if (f.type == Type::Key) return json::quote(v.str);
     if (f.type == Type::Bool) return v.num != 0 ? "true" : "false";
-    if (f.type == Type::Int) return std::to_string((long long)v.num);
+    if (f.type == Type::Int || f.type == Type::Choice) return std::to_string((long long)v.num);
     return json::number(v.num);
 }
 
@@ -434,7 +443,7 @@ std::optional<SettingVal> check_value(const Field & f, const json::Value & v, st
         return std::nullopt;
     }
     double x = v.num;
-    if (f.type == Type::Int && x != std::trunc(x)) {
+    if ((f.type == Type::Int || f.type == Type::Choice) && x != std::trunc(x)) {
         *why = label + " 须为整数";
         return std::nullopt;
     }
@@ -563,10 +572,10 @@ std::mutex & write_mutex() {
 
 }  // namespace
 
-const Profile kDesktop{"rime_ice", "suzu_settings.yaml", true};
-const Profile kAndroid{"suzu", "suzu_rank.yaml", false};
+const Profile kDesktop{"rime_ice", "suzu_settings.yaml", true, 1};
+const Profile kAndroid{"suzu", "suzu_rank.yaml", false, 0};
 
-std::string describe_json(const DeviceAvailability & av) {
+std::string describe_json(const DeviceAvailability & av, const Profile & p) {
     std::string o = "[";
     bool first = true;
     for (const Field & f : kFields) {
@@ -583,11 +592,23 @@ std::string describe_json(const DeviceAvailability & av) {
         first = false;
         o += "{\"key\":" + json::quote(f.path) + ",\"group\":" + json::quote(f.group) +
              ",\"type\":" + json::quote(type_name(f.type)) + ",\"label\":" + json::quote(f.label) +
-             ",\"help\":" + json::quote(help) + ",\"default\":" + fmt_json(f, default_val(f));
+             ",\"help\":" + json::quote(help) + ",\"default\":" + fmt_json(f, default_val(f, p));
         if (!available) o += ",\"available\":false";
         if (f.experimental) o += ",\"experimental\":true";
         if (f.safe) o += ",\"safe\":true";
-        if (f.type == Type::Int || f.type == Type::Float)
+        if (f.options) {
+            o += ",\"options\":[";
+            const std::string opts(f.options);
+            for (size_t a = 0;;) {
+                const size_t b = opts.find('|', a);
+                if (a) o += ",";
+                o += json::quote(opts.substr(a, b == std::string::npos ? std::string::npos : b - a));
+                if (b == std::string::npos) break;
+                a = b + 1;
+            }
+            o += "]";
+        }
+        if (f.type == Type::Int || f.type == Type::Float || f.type == Type::Choice)
             o += ",\"min\":" + json::number(f.min) + ",\"max\":" + json::number(f.max) + ",\"step\":" + json::number(f.step);
         o += "}";
     }
@@ -600,7 +621,7 @@ bool read_bool(const std::string & user_data_dir, const char * path, bool def, c
     std::error_code ec;
     if (user_data_dir.empty() || !fs::is_directory(d.root, ec)) return def;
     const Field * f = find_field(path);
-    SettingVal v = f ? default_val(*f) : SettingVal::from_num(def ? 1 : 0);
+    SettingVal v = f ? default_val(*f, p) : SettingVal::from_num(def ? 1 : 0);
     auto over = read_overrides(d);
     if (auto it = over.find(path); it != over.end()) v = it->second;
     else {
@@ -619,7 +640,7 @@ SuzuStatus read_json(const std::string & user_data_dir, std::string * out_json, 
     std::string o = "{";
     bool first = true;
     for (const Field & f : kFields) {
-        SettingVal v = default_val(f);
+        SettingVal v = default_val(f, p);
         if (auto it = over.find(f.path); it != over.end()) v = it->second;
         else if (auto it2 = eff.find(f.path); it2 != eff.end()) v = it2->second;
         if (!first) o += ",";
@@ -651,7 +672,7 @@ SuzuStatus write_json(const std::string & user_data_dir, const std::string & cha
             continue;
         }
         if (kv.second.kind == json::Value::Null) {
-            clean[f->path] = default_val(*f);
+            clean[f->path] = default_val(*f, p);
             continue;
         }
         std::string why;
@@ -698,7 +719,7 @@ SuzuStatus write_json(const std::string & user_data_dir, const std::string & cha
         auto key_of = [&](const Field & f) {
             if (auto it = values.find(f.path); it != values.end()) return it->second.str;
             if (auto it = eff.find(f.path); it != eff.end()) return it->second.str;
-            return default_val(f).str;
+            return default_val(f, p).str;
         };
         for (const Field & f : kFields)
             if (f.type == Type::Key && !clean.count(f.path)) taken.emplace(canonical_key(key_of(f)), &f);
@@ -727,7 +748,24 @@ SuzuStatus write_json(const std::string & user_data_dir, const std::string & cha
     return SUZU_OK;
 }
 
+bool init_mixed_mode(const std::string & user_data_dir, const Profile & p) {
+    if (user_data_dir.empty()) return false;
+    Dir d{upath(user_data_dir), p};
+    std::error_code ec;
+    // 新装首次启动时用户目录可能还没建，先建好再写，否则下次启动会被当成老用户
+    if (!fs::is_directory(d.root, ec) && !fs::create_directories(d.root, ec)) return false;
+    std::lock_guard<std::mutex> lk(write_mutex());
+    auto values = read_overrides(d);
+    if (values.count(kMixedMode)) return false;
+    // 部署过（有编译产物或 Rime 首次部署写的 installation.yaml）说明升级前就在用：老用户沿用“大小写”，
+    // 新装的写本端默认值（桌面仅大写开头，Android 关闭）。新装也要写下来，否则下次启动有了这些文件，会被当成老用户
+    const bool existing = fs::exists(d.built(), ec) || fs::exists(d.root / "installation.yaml", ec);
+    values[kMixedMode] = SettingVal::from_num(existing ? 2 : p.mixed_mode_default);
+    return write_overrides(d, values);
+}
+
 bool migrate(const std::string & user_data_dir) {
+    init_mixed_mode(user_data_dir, kDesktop);   // 覆盖值文件由核心热重载，不必为它重新部署
     std::lock_guard<std::mutex> lk(write_mutex());
     return drop_legacy_hook(Dir{upath(user_data_dir), kDesktop});
 }

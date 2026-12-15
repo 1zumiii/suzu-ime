@@ -187,7 +187,7 @@ struct FieldRowView: View {
             ))
             .labelsHidden()
             .toggleStyle(.switch)
-            .disabled(isUnavailable)
+            .disabled(isUnavailable || store.isGated(field))
 
         case .int:
             NumberControl(field: field, store: store, range: (field.min ?? 0)...(field.max ?? 100),
@@ -199,6 +199,20 @@ struct FieldRowView: View {
 
         case .key:
             EmptyView()
+
+        case .choice:
+            let options = field.options ?? []
+            Picker(field.label, selection: Binding(
+                get: { min(max(Int(store.value(for: field).doubleValue.rounded()), 0), max(options.count - 1, 0)) },
+                set: { store.setNumber(field, Double($0)) }
+            )) {
+                ForEach(options.indices, id: \.self) { i in
+                    Text(options[i]).tag(i)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .fixedSize()
         }
     }
 }

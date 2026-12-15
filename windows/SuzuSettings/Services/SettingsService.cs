@@ -223,7 +223,11 @@ public sealed class SettingsService : ISettingsService
                 DefaultText: defText,
                 // 核心检测到设备不满足要求（目前只有硬件加速）：开关置灰，说明已换成原因
                 Available: !(item.TryGetProperty("available", out var av) && av.ValueKind == JsonValueKind.False),
-                Experimental: item.TryGetProperty("experimental", out var ex) && ex.ValueKind == JsonValueKind.True));
+                Experimental: item.TryGetProperty("experimental", out var ex) && ex.ValueKind == JsonValueKind.True,
+                // 下拉框（type 为 choice）的选项文字，值是选项下标
+                Options: item.TryGetProperty("options", out var op) && op.ValueKind == JsonValueKind.Array
+                    ? op.EnumerateArray().Select(o => o.GetString() ?? "").ToList()
+                    : null));
         }
         return fields;
     }

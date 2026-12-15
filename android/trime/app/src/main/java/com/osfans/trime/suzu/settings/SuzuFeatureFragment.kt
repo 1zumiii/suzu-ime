@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
+import androidx.preference.ListPreference
 import androidx.preference.PreferenceCategory
 import androidx.preference.SwitchPreferenceCompat
 import com.osfans.trime.suzu.SuzuFeatures.AiBlock
@@ -39,6 +40,7 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
     private val featureSwitches = mutableMapOf<Feature, SwitchPreferenceCompat>()
     private lateinit var fuzzySwitch: SwitchPreferenceCompat
     private lateinit var fuzzyPairs: FuzzyPairsPreference
+    private lateinit var mixedMode: ListPreference
     private lateinit var ambiguousSwitch: SwitchPreferenceCompat
     private lateinit var typoSwitch: SwitchPreferenceCompat
     private lateinit var latticeAsyncSwitch: SwitchPreferenceCompat
@@ -105,6 +107,23 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
                     addPreference(fuzzyPairs)
                 }
                 addCategory(getString(R.string.suzu_cat_mixed)) {
+                    // 混合模式：方案配置 llm_rerank/mixed_mode（0 关闭，1 仅大写开头，2 大小写），与桌面设置页同一个键，
+                    // 存在 suzu_rank.yaml，运行时热更新。手机上不方便按 Shift，新装默认关闭
+                    mixedMode =
+                        ListPreference(ctx).apply {
+                            isPersistent = false
+                            isIconSpaceReserved = false
+                            title = getString(R.string.suzu_mixed_mode)
+                            dialogTitle = title
+                            entries = resources.getStringArray(R.array.suzu_mixed_mode_entries)
+                            entryValues = arrayOf("0", "1", "2")
+                            setOnPreferenceChangeListener { _, v ->
+                                val mode = (v as String).toDoubleOrNull() ?: return@setOnPreferenceChangeListener false
+                                saveRank(RankSettings.Field.MixedMode, mode)
+                                false // refresh() 从已保存的设置读取实际状态
+                            }
+                        }
+                    addPreference(mixedMode)
                     // 高歧义英文识别：方案配置 llm_rerank/mixed_ambiguous，与桌面设置页同一个键，存在 suzu_rank.yaml，运行时热更新
                     ambiguousSwitch =
                         SwitchPreferenceCompat(ctx).apply {
@@ -200,12 +219,28 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
             fuzzySwitch.isChecked = working && RankSettings.isOn(RankSettings.Field.FuzzySwitch, RankSettings.load())
             fuzzySwitch.summary = getString(if (working) R.string.suzu_fuzzy_ai_summary else R.string.suzu_needs_ai_rerank)
         }
+        val mode = RankSettings.value(RankSettings.Field.MixedMode, RankSettings.load()).toInt().coerceIn(0, MIXED_BOTH)
+        if (::mixedMode.isInitialized) {
+            mixedMode.isEnabled = working
+            mixedMode.value = mode.toString()
+            mixedMode.summary =
+                if (working) resources.getStringArray(R.array.suzu_mixed_mode_summaries)[mode]
+                else getString(R.string.suzu_needs_ai_rerank)
+        }
         if (::ambiguousSwitch.isInitialized) {
             val field = RankSettings.Field.MixedAmbiguous
-            ambiguousSwitch.isEnabled = working
+            // 只作用于小写混输：混合模式不是“大小写”时置灰，值保留
+            val applies = working && mode == MIXED_BOTH
+            ambiguousSwitch.isEnabled = applies
             val values = RankSettings.load()
-            ambiguousSwitch.isChecked = working && RankSettings.value(field, values) != 0.0
-            ambiguousSwitch.summary = getString(if (working) R.string.suzu_rank_mixed_ambiguous_summary else R.string.suzu_needs_ai_rerank)
+            ambiguousSwitch.isChecked = applies && RankSettings.value(field, values) != 0.0
+            ambiguousSwitch.summary = getString(
+                when {
+                    !working -> R.string.suzu_needs_ai_rerank
+                    !applies -> R.string.suzu_rank_mixed_ambiguous_needs_both
+                    else -> R.string.suzu_rank_mixed_ambiguous_summary
+                },
+            )
         }
         if (::typoSwitch.isInitialized) {
             typoSwitch.isEnabled = working
@@ -236,9 +271,11 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
             .onFailure { requireContext().toast(getString(R.string.suzu_save_failed, it.message)) }.isSuccess
             .also { refresh() }
 
-    private fun setRankBool(field: RankSettings.Field, on: Boolean) {
+    private fun setRankBool(field: RankSettings.Field, on: Boolean) = saveRank(field, if (on) 1.0 else 0.0)
+
+    private fun saveRank(field: RankSettings.Field, value: Double) {
         val app = requireContext().applicationContext
-        runCatching { RankSettings.save(mapOf(field to if (on) 1.0 else 0.0)) }
+        runCatching { RankSettings.save(mapOf(field to value)) }
             .onFailure { app.toast(app.getString(R.string.suzu_save_failed, it.message)) }
         refresh()
     }
@@ -312,5 +349,8 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
 
     companion object {
         private const val START_MS = 20000L
+
+        /** 混合模式“大小写”，增强英文识别只在这一档生效 */
+        private const val MIXED_BOTH = 2
     }
 }

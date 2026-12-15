@@ -75,6 +75,15 @@ class RankSettingsTest {
     }
 
     @Test
+    fun `mixed mode is a choice read and written as an integer`() {
+        assertEquals(RankSettings.Meta(RankSettings.Type.Int, 0.0, 2.0, 1.0, 0.0), RankSettings.meta[Field.MixedMode])
+        core.values = mutableMapOf(Field.MixedMode.path to "2")
+        assertEquals(2.0, RankSettings.value(Field.MixedMode, RankSettings.load(dir)), 0.0)
+        RankSettings.save(mapOf(Field.MixedMode to 1.0), dir)
+        assertEquals("{\"${Field.MixedMode.path}\":1}", core.writes.last())
+    }
+
+    @Test
     fun `values decode booleans and numbers and fall back to defaults`() {
         core.values = mutableMapOf(Field.FuzzySwitch.path to "true", Field.FuzzyPenalty.path to "1.5", Field.LongKeep.path to "4")
         val v = RankSettings.load(dir)
@@ -145,6 +154,7 @@ class RankSettingsTest {
             {"key":"llm_rerank/unified/stick","group":"AI 排序","type":"float","label":"","help":"","default":1.5,"min":0,"max":5,"step":0.1},
             {"key":"llm_rerank/long_sentence_keep","group":"AI 排序","type":"int","label":"","help":"","default":2,"min":0,"max":10,"step":1},
             {"key":"llm_rerank/typo","group":"输入编辑","type":"bool","label":"","help":"","default":true,"safe":true},
+            {"key":"llm_rerank/mixed_mode","group":"中英混输","type":"choice","label":"","help":"","default":0,"safe":true,"options":["关闭","仅大写开头","大小写"],"min":0,"max":2,"step":1},
             {"key":"llm_rerank/mixed_ambiguous","group":"中英混输","type":"bool","label":"","help":"","default":false,"safe":true},
             {"key":"llm_rerank/lattice_async","group":"AI 重排","type":"bool","label":"","help":"","default":true,"safe":true},
             {"key":"emoji_defer_filter/min_position","group":"候选显示","type":"int","label":"","help":"","default":5,"safe":true,"min":0,"max":20,"step":1},

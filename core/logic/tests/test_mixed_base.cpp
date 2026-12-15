@@ -25,7 +25,8 @@ Cand sent(const std::string & text, size_t end) {
 std::vector<std::string> run(const std::string & input, const std::vector<Cand> & native,
                              const std::map<std::string, double> & scores, const std::string & mixed_text,
                              double mixed_score, std::optional<double> plain, bool use_base,
-                             const char * ambiguous = nullptr, std::vector<MixedOptions> * seen = nullptr) {
+                             const char * ambiguous = nullptr, std::vector<MixedOptions> * seen = nullptr,
+                             const char * score_fail = nullptr) {
     t::FakeHost host;
     host.ud = "/nonexistent/suzu-mixed-base";
     host.cfg.v["translator/dictionary"] = "suzu";
@@ -41,6 +42,7 @@ std::vector<std::string> run(const std::string & input, const std::vector<Cand> 
         if (it == scores.end()) return std::nullopt;
         return it->second;
     };
+    if (score_fail) ai.fail_why = score_fail;
     MixedOutcome m;
     m.ok = true;
     m.paths.push_back({mixed_text, mixed_score});
@@ -123,4 +125,39 @@ TCASE("mixed_upper_missing_plain") {
     const std::vector<Cand> partial = {sent("隔壁", 4)};
     auto pure_upper = run("gebiCodex", partial, {}, "隔壁Codex", -15, std::nullopt, true);
     CHECK(!pure_upper.empty() && pure_upper[0] == "隔壁 Codex");
+}
+
+TCASE("mixed_lower_unscored_head") {
+    // 上文不足时不打分：don 靠 Rime 容错拼写才是 dong，词图纯中文分（-20）认不出“东西”，分差 10 不能当真，混输最多第 2
+    const std::vector<Cand> zh = {sent("东西", 5), sent("洞悉", 5)};
+    auto capped = run("donxi", zh, {}, "don西", -10, -20, true, nullptr, nullptr, "no_context");
+    CHECK(capped.size() >= 2 && capped[0] == "东西" && capped[1] == "don 西");
+
+    // 关掉基线修正时保持旧行为：置顶
+    auto old = run("donxi", zh, {}, "don西", -10, -20, false, nullptr, nullptr, "no_context");
+    CHECK(!old.empty() && old[0] == "don 西");
+
+    // 有分时照常比较：首选分低于混输 8 分以上仍置顶
+    auto scored = run("donxi", zh, {{"东西", -30}, {"洞悉", -32}}, "don西", -10, -20, true);
+    CHECK(!scored.empty() && scored[0] == "don 西");
+}
+
+TCASE("mixed_mode_setting") {
+    // 设置页“混合模式”：0 关闭，1 仅大写开头，2 大小写；有它时覆盖 mixed、mixed_lower 两个开关
+    auto load = [](const char * mode, const char * lower = nullptr) {
+        t::FakeConfig c;
+        if (mode) c.v["llm_rerank/mixed_mode"] = mode;
+        if (lower) c.v["llm_rerank/mixed_lower"] = lower;
+        return FilterConfig::load(c);
+    };
+    auto none = load(nullptr);
+    CHECK(none.mixed && none.mixed_lower);
+    auto legacy = load(nullptr, "false");
+    CHECK(legacy.mixed && !legacy.mixed_lower);
+    auto off = load("0", "true");
+    CHECK(!off.mixed && !off.mixed_lower);
+    auto upper = load("1", "true");
+    CHECK(upper.mixed && !upper.mixed_lower);
+    auto both = load("2", "false");
+    CHECK(both.mixed && both.mixed_lower);
 }

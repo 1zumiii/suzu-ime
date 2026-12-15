@@ -23,10 +23,11 @@ struct Profile {
     const char * schema;   // 生效值取自 build/<schema>.schema.yaml
     const char * file;     // 覆盖值文件，由方案的 __patch 链引用
     bool legacy_hook;      // 是否清理 <schema>.custom.yaml 里旧版的嵌套接入行（只有桌面端有过）
+    int mixed_mode_default;   // 中英混输模式的默认值：桌面 1 仅大写开头；Android 打字时不方便按 Shift，0 关闭
 };
-// Windows、macOS：rime_ice 方案，suzu_settings.yaml
+// Windows、macOS：rime_ice 方案，suzu_settings.yaml，混输默认仅大写开头
 extern const Profile kDesktop;
-// Android：suzu 方案，suzu_rank.yaml（gen_assets.py 接在方案 __patch 链末尾），由 JNI 调用
+// Android：suzu 方案，suzu_rank.yaml（gen_assets.py 接在方案 __patch 链末尾），由 JNI 调用，混输默认关闭
 extern const Profile kAndroid;
 
 // 依赖设备的字段（目前只有硬件加速）：hidden 里的字段不列出（这个构建没有该功能）；
@@ -38,7 +39,7 @@ struct DeviceAvailability {
 // 硬件加速开关的路径，核心按它决定模型放在哪个设备上
 inline constexpr char kHwAccelPath[] = "suzu_ai/hw_accel";
 
-std::string describe_json(const DeviceAvailability & av = {});
+std::string describe_json(const DeviceAvailability & av = {}, const Profile & p = kDesktop);
 SuzuStatus read_json(const std::string & user_data_dir, std::string * out_json, const Profile & p = kDesktop);
 // 核心内部读单个开关：覆盖值、编译产物、字段默认值依次取。目录不可用时返回 def
 bool read_bool(const std::string & user_data_dir, const char * path, bool def, const Profile & p = kDesktop);
@@ -46,7 +47,10 @@ bool read_bool(const std::string & user_data_dir, const char * path, bool def, c
 // 校验失败返回 SUZU_E_VALIDATION，*out_errors 为 {"路径": "原因"}，此时不写任何文件
 SuzuStatus write_json(const std::string & user_data_dir, const std::string & changes_json, std::string * out_errors,
                       const Profile & p = kDesktop);
-// 删掉旧版接入行（见文件头）。返回 true 表示改了 rime_ice.custom.yaml，需要完整部署一次
+// 删掉旧版接入行（见文件头），并补写中英混输模式（init_mixed_mode）。返回 true 表示改了 rime_ice.custom.yaml，需要完整部署一次
 bool migrate(const std::string & user_data_dir);
+// 覆盖值里还没有中英混输模式时写一次：已部署过（升级前就在用）写 2“大小写”，新装写本端的默认值。
+// 返回 true 表示写了覆盖值文件。Android 在启动 Rime 前调用，桌面端由 migrate 调用
+bool init_mixed_mode(const std::string & user_data_dir, const Profile & p);
 
 }  // namespace suzu::input::settings

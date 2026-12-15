@@ -572,7 +572,7 @@ void test_settings_describe_and_read() {
     CHECK(d.front() == '[' && d.back() == ']');
     size_t n = 0;
     for (size_t p = d.find("\"key\":"); p != std::string::npos; p = d.find("\"key\":", p + 1)) n++;
-    CHECK_EQ(n, (size_t)36);
+    CHECK_EQ(n, (size_t)37);
     CHECK(d.find(R"("key":"suzu_ai/fuzzy_penalty","group":"AI 排序","type":"float")") != std::string::npos);
     // 硬件加速：没有 GPU 后端时不列出；设备不满足要求时置灰并换说明
     {
@@ -644,6 +644,74 @@ void test_settings_describe_and_read() {
 
     std::string tmp;
     CHECK_EQ(settings::read_json((g_root / "no_such_dir").u8string(), &tmp), SUZU_E_NOT_FOUND);
+}
+
+void test_mixed_mode_settings() {
+    g_case = "mixed_mode_settings";
+    const std::string d = settings::describe_json();
+    CHECK(d.find(R"("key":"llm_rerank/mixed_mode","group":"中英混输","type":"choice","label":"混合模式")") != std::string::npos);
+    CHECK(d.find(R"("default":1,"safe":true,"options":["关闭","仅大写开头","大小写"],"min":0,"max":2,"step":1})") !=
+          std::string::npos);
+    // 混合模式排在增强英文识别前面
+    CHECK(d.find("llm_rerank/mixed_mode") < d.find("llm_rerank/mixed_ambiguous"));
+
+    // 新装：没有编译产物，写默认值 1；再调用不改
+    auto fresh = fresh_dir("mixed_mode_new");
+    CHECK(settings::init_mixed_mode(fresh.u8string(), settings::kDesktop));
+    CHECK(slurp(fresh / "suzu_settings.yaml").find("\"llm_rerank/mixed_mode\": 1") != std::string::npos);
+    spit(fresh / "build" / "rime_ice.schema.yaml", kBuilt);
+    CHECK(!settings::init_mixed_mode(fresh.u8string(), settings::kDesktop));
+    CHECK(read_settings(fresh).find(R"("llm_rerank/mixed_mode":1)") != std::string::npos);
+
+    // 老用户：编过方案、没写过这一项，写 2 保持原来的行为，已有的覆盖值保留
+    auto old = fresh_dir("mixed_mode_old");
+    spit(old / "build" / "rime_ice.schema.yaml", kBuilt);
+    spit(old / "suzu_settings.yaml", "patch:\n  \"llm_rerank/unified/top_gate\": 3.0\n");
+    CHECK(settings::init_mixed_mode(old.u8string(), settings::kDesktop));
+    CHECK(read_settings(old).find(R"("llm_rerank/mixed_mode":2)") != std::string::npos);
+    CHECK(read_settings(old).find(R"("llm_rerank/unified/top_gate":3)") != std::string::npos);
+
+    // 只有 installation.yaml（Android 的编译产物可能只在共享目录）：也是老用户
+    auto inst = fresh_dir("mixed_mode_installation");
+    spit(inst / "installation.yaml", "installation_id: \"x\"\n");
+    CHECK(settings::init_mixed_mode(inst.u8string(), settings::kAndroid));
+    CHECK(slurp(inst / "suzu_rank.yaml").find("\"llm_rerank/mixed_mode\": 2") != std::string::npos);
+
+    // Android 方案：看 build/suzu.schema.yaml，写 suzu_rank.yaml
+    auto android = fresh_dir("mixed_mode_android");
+    spit(android / "build" / "suzu.schema.yaml", "llm_rerank:\n  max_candidates: 10\n");
+    CHECK(settings::init_mixed_mode(android.u8string(), settings::kAndroid));
+    CHECK(slurp(android / "suzu_rank.yaml").find("\"llm_rerank/mixed_mode\": 2") != std::string::npos);
+
+    // Android 新装默认关闭，describe 里的默认值也是 0
+    auto android_new = fresh_dir("mixed_mode_android_new");
+    CHECK(settings::init_mixed_mode(android_new.u8string(), settings::kAndroid));
+    CHECK(slurp(android_new / "suzu_rank.yaml").find("\"llm_rerank/mixed_mode\": 0") != std::string::npos);
+    CHECK(settings::describe_json({}, settings::kAndroid).find(R"("default":0,"safe":true,"options":)") != std::string::npos);
+    {
+        std::string err;
+        CHECK_EQ(settings::write_json(android_new.u8string(), R"({"llm_rerank/mixed_mode":2})", &err, settings::kAndroid), SUZU_OK);
+        CHECK_EQ(settings::write_json(android_new.u8string(), R"({"llm_rerank/mixed_mode":null})", &err, settings::kAndroid), SUZU_OK);
+        CHECK(slurp(android_new / "suzu_rank.yaml").find("\"llm_rerank/mixed_mode\": 0") != std::string::npos);
+    }
+
+    // 目录还不存在（新装首次启动）：建好目录再写
+    auto missing = g_root / "mixed_mode_missing" / "user";
+    std::error_code ec;
+    fs::remove_all(missing.parent_path(), ec);
+    CHECK(settings::init_mixed_mode(missing.u8string(), settings::kDesktop));
+    CHECK(read_settings(missing).find(R"("llm_rerank/mixed_mode":1)") != std::string::npos);
+
+    // 取值只能是 0～2 的整数
+    std::string errors;
+    CHECK_EQ(settings::write_json(fresh.u8string(), R"({"llm_rerank/mixed_mode":0})", &errors), SUZU_OK);
+    CHECK(read_settings(fresh).find(R"("llm_rerank/mixed_mode":0)") != std::string::npos);
+    CHECK_EQ(settings::write_json(fresh.u8string(), R"({"llm_rerank/mixed_mode":3})", &errors), SUZU_E_VALIDATION);
+    CHECK_EQ(settings::write_json(fresh.u8string(), R"({"llm_rerank/mixed_mode":1.5})", &errors), SUZU_E_VALIDATION);
+    CHECK_EQ(settings::write_json(fresh.u8string(), R"({"llm_rerank/mixed_mode":true})", &errors), SUZU_E_VALIDATION);
+    // 恢复默认：写回 1
+    CHECK_EQ(settings::write_json(fresh.u8string(), R"({"llm_rerank/mixed_mode":null})", &errors), SUZU_OK);
+    CHECK(read_settings(fresh).find(R"("llm_rerank/mixed_mode":1)") != std::string::npos);
 }
 
 void test_fuzzy_settings() {
@@ -1878,6 +1946,7 @@ int run_all_tests(const fs::path & root, const std::string & only = std::string(
     test_breaker_crash_trip_off();
     test_json();
     test_settings_describe_and_read();
+    test_mixed_mode_settings();
     test_fuzzy_settings();
     test_android_settings_profile();
     test_settings_write();
