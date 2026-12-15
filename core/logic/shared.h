@@ -85,6 +85,7 @@ struct RerankState {
     // 本次输入各候选的模型分（重排时算的，与混输词图同一模型、同一上文），小写混输拿中文首选的分当基线
     std::string score_input;
     std::unordered_map<std::string, double> scores;
+    std::string no_ctx_input;   // 这次输入因上文不足没有打分（小写混输据此判断基线是否可信）
 };
 
 // 一个 Rime 会话（输入框）的状态，由同一会话的处理器、上文接入层与过滤器共用

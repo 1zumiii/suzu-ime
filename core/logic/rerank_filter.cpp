@@ -912,17 +912,25 @@ struct RerankFilter::Impl {
             text = mixed_spaces(best.w);
             // 基线：词图的纯中文路径认不出 Rime 能容错的拼写（zhon），这时用实际展示的中文首选的模型分
             std::optional<double> base = r.plain;
-            if (cfg.mixed_lower_base && st.rerank && st.rerank->score_input == input) {
+            // 上文不足时不打分，拿不到中文首选的模型分，只剩词图分；这时有整段中文首选就不让混输顶掉它（don xi → 东西）
+            bool zh_unscored = false;
+            if (cfg.mixed_lower_base) {
                 for (const auto & c : all) {
                     if (c.end != input.size() || has_alpha(c.text)) continue;
-                    auto it = st.rerank->scores.find(c.text);
-                    if (it != st.rerank->scores.end() && (!base || it->second > *base)) base = it->second;
+                    zh_unscored = st.rerank && st.rerank->no_ctx_input == input;
+                    if (st.rerank && st.rerank->score_input == input) {
+                        auto it = st.rerank->scores.find(c.text);
+                        if (it != st.rerank->scores.end()) {
+                            zh_unscored = false;
+                            if (!base || it->second > *base) base = it->second;
+                        }
+                    }
                     break;
                 }
             }
             margin = base ? best.s - *base : kInf;
             if (margin == kInf) pos = 2;
-            else if (margin >= cfg.mixed_lower_first) pos = 1;
+            else if (margin >= cfg.mixed_lower_first) pos = zh_unscored ? 2 : 1;
             else if (margin >= cfg.mixed_lower_show) pos = 2;
             else return std::nullopt;
         } else if (has_alpha(best.w)) {
@@ -1201,6 +1209,7 @@ struct RerankFilter::Impl {
         bool ok = false;
         std::vector<std::string> result;
         std::optional<std::unordered_map<std::string, double>> scores;
+        rs.no_ctx_input.clear();
         if (!use_model) {
             flags.s1 = "off";
         } else if (s1_hit) {
@@ -1243,6 +1252,7 @@ struct RerankFilter::Impl {
                 flags.s1 = "miss";
             } else {
                 flags.s1 = "skip:" + (r.why.empty() ? std::string("nil") : r.why);
+                if (r.why == "no_context") rs.no_ctx_input = input;
                 if (r.why == "unprepared") llm->prepare(context);
             }
         }
