@@ -132,7 +132,12 @@ struct SettingsRootView: View {
                             settingsThemeMode = next
                             SyzygyTheme.applyAppAppearance(mode: next, animated: true, fromBottomLeft: true)
                         } label: {
-                            Image(systemName: isEffectiveDark ? "sun.max" : "moon.stars")
+                            Image(systemName: isEffectiveDark ? "sun.max.fill" : "moon.stars.fill")
+                                .foregroundStyle(
+                                    isEffectiveDark
+                                        ? Color(red: 0.98, green: 0.72, blue: 0.18)
+                                        : Color(red: 0.45, green: 0.35, blue: 0.90)
+                                )
                                 .contentTransition(.symbolEffect(.replace))
                                 .frame(width: 18, height: 18)
                         }

@@ -82,70 +82,76 @@ enum SyzygyTheme {
         guard animated, !reduceMotion,
               let window = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible && !$0.isSheet }),
               let contentView = window.contentView,
-              contentView.bounds.width > 0, contentView.bounds.height > 0,
-              let rep = contentView.bitmapImageRepForCachingDisplay(in: contentView.bounds)
+              contentView.bounds.width > 0, contentView.bounds.height > 0
         else {
             NSApp.appearance = target
             return
         }
 
-        contentView.cacheDisplay(in: contentView.bounds, to: rep)
-        guard let cgImage = rep.cgImage else {
-            NSApp.appearance = target
-            return
-        }
+        // 1. 让 CoreAnimation 合成器对整窗做平滑 0.38s GPU 叠化，避免瞬切生硬感
+        contentView.wantsLayer = true
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = 0.38
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        contentView.layer?.add(fade, forKey: "suzuThemeCrossfade")
 
-        let overlay = NonInteractiveRippleOverlay(frame: contentView.bounds)
-        overlay.autoresizingMask = [.width, .height]
-        overlay.wantsLayer = true
-        overlay.layer?.contents = cgImage
-        overlay.layer?.contentsGravity = .resize
-        contentView.addSubview(overlay)
-
-        // 立刻切换底层真实外观，旧主题快照浮在上面，用圆形遮罩扩散揭开新主题
-        NSApp.appearance = target
-
+        // 2. 叠加一层从按钮/星云角落扩散的柔光波纹（切暗色用星云紫，切亮色用暖日光金）
+        let isToDark = (mode == "dark")
         let bounds = contentView.bounds
         let origin = fromBottomLeft
             ? CGPoint(x: min(160, bounds.width * 0.2), y: 28)
             : CGPoint(x: bounds.width * 0.84, y: bounds.height * 0.86)
         let dx = max(origin.x, bounds.width - origin.x)
         let dy = max(origin.y, bounds.height - origin.y)
-        let maxRadius = hypot(dx, dy) + 12
+        let maxRadius = hypot(dx, dy) + 24
 
-        let startPath = CGMutablePath()
-        startPath.addRect(bounds)
-        startPath.addEllipse(in: CGRect(x: origin.x - 1, y: origin.y - 1, width: 2, height: 2))
+        let overlay = NonInteractiveRippleOverlay(frame: bounds)
+        overlay.autoresizingMask = [.width, .height]
+        overlay.wantsLayer = true
+        contentView.addSubview(overlay)
 
-        let endPath = CGMutablePath()
-        endPath.addRect(bounds)
-        endPath.addEllipse(in: CGRect(x: origin.x - maxRadius, y: origin.y - maxRadius, width: maxRadius * 2, height: maxRadius * 2))
+        let waveColor = isToDark
+            ? NSColor(red: 0.48, green: 0.34, blue: 0.92, alpha: 0.22).cgColor
+            : NSColor(red: 0.98, green: 0.78, blue: 0.34, alpha: 0.20).cgColor
+        let ringColor = isToDark
+            ? NSColor(red: 0.68, green: 0.54, blue: 1.0, alpha: 0.45).cgColor
+            : NSColor(red: 0.98, green: 0.72, blue: 0.22, alpha: 0.42).cgColor
 
-        let maskLayer = CAShapeLayer()
-        maskLayer.fillRule = .evenOdd
-        maskLayer.path = endPath
-        overlay.layer?.mask = maskLayer
+        let startCircle = CGPath(ellipseIn: CGRect(x: origin.x - 4, y: origin.y - 4, width: 8, height: 8), transform: nil)
+        let endCircle = CGPath(ellipseIn: CGRect(x: origin.x - maxRadius, y: origin.y - maxRadius, width: maxRadius * 2, height: maxRadius * 2), transform: nil)
+
+        let waveLayer = CAShapeLayer()
+        waveLayer.frame = bounds
+        waveLayer.fillColor = waveColor
+        waveLayer.strokeColor = ringColor
+        waveLayer.lineWidth = 1.5
+        waveLayer.path = endCircle
+        waveLayer.opacity = 0
+        overlay.layer?.addSublayer(waveLayer)
+
+        // 触发真实主题切换（由上方的 CATransition 平滑叠化）
+        NSApp.appearance = target
 
         CATransaction.begin()
         CATransaction.setCompletionBlock {
             overlay.removeFromSuperview()
         }
 
-        let pathAnim = CABasicAnimation(keyPath: "path")
-        pathAnim.fromValue = startPath
-        pathAnim.toValue = endPath
-        pathAnim.duration = 0.42
-        pathAnim.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
-        maskLayer.add(pathAnim, forKey: "themeRipple")
+        let expand = CABasicAnimation(keyPath: "path")
+        expand.fromValue = startCircle
+        expand.toValue = endCircle
+        expand.duration = 0.48
+        expand.timingFunction = CAMediaTimingFunction(controlPoints: 0.20, 0.95, 0.32, 1.0)
+        waveLayer.add(expand, forKey: "waveExpand")
 
-        let fadeAnim = CABasicAnimation(keyPath: "opacity")
-        fadeAnim.fromValue = 1.0
-        fadeAnim.toValue = 0.0
-        fadeAnim.beginTime = CACurrentMediaTime() + 0.30
-        fadeAnim.duration = 0.14
-        fadeAnim.fillMode = .forwards
-        fadeAnim.isRemovedOnCompletion = false
-        overlay.layer?.add(fadeAnim, forKey: "themeRippleFade")
+        let opacityAnim = CAKeyframeAnimation(keyPath: "opacity")
+        opacityAnim.values = [0.0, 1.0, 0.7, 0.0]
+        opacityAnim.keyTimes = [0.0, 0.14, 0.55, 1.0]
+        opacityAnim.duration = 0.48
+        opacityAnim.fillMode = .forwards
+        opacityAnim.isRemovedOnCompletion = false
+        waveLayer.add(opacityAnim, forKey: "waveOpacity")
 
         CATransaction.commit()
     }
