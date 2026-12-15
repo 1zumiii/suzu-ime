@@ -172,8 +172,8 @@ void parse_legacy_map_lua(const std::string & path,
     }
 }
 
-void save_store_tsv(const ColdWordStore & st) {
-    if (st.tsv_path.empty()) return;
+bool save_store_tsv(const ColdWordStore & st) {
+    if (st.tsv_path.empty()) return false;
     std::string out;
     for (const auto & w : st.drop_words) {
         out += "drop\t";
@@ -207,7 +207,7 @@ void save_store_tsv(const ColdWordStore & st) {
             out.push_back('\n');
         }
     }
-    write_file_atomic(st.tsv_path, out);
+    return write_file_atomic(st.tsv_path, out);
 }
 
 void load_store_tsv(ColdWordStore & st) {
@@ -570,6 +570,29 @@ void drop_cold_generated(std::vector<pipeline::Entry> & list, const ColdWordChec
                                   return check(word, code);
                               }),
                list.end());
+}
+
+std::vector<std::string> list_cold_dropped_words(const std::string & user_dir) {
+    std::vector<std::string> out;
+    if (user_dir.empty()) return out;
+    auto st = get_or_load_store(user_dir, /*force_reload=*/false);
+    std::lock_guard<std::mutex> lk(store_registry_mutex());
+    out.assign(st->drop_words.begin(), st->drop_words.end());
+    return out;
+}
+
+ColdDropRestoreStatus restore_cold_dropped_word(const std::string & user_dir, const std::string & word) {
+    if (user_dir.empty() || word.empty()) return ColdDropRestoreStatus::AlreadyRestored;
+    auto st = get_or_load_store(user_dir, /*force_reload=*/false);
+    std::lock_guard<std::mutex> lk(store_registry_mutex());
+    auto it = st->drop_words.find(word);
+    if (it == st->drop_words.end()) return ColdDropRestoreStatus::AlreadyRestored;
+    st->drop_words.erase(it);
+    if (!save_store_tsv(*st)) {
+        st->drop_words.insert(word);
+        return ColdDropRestoreStatus::IoError;
+    }
+    return ColdDropRestoreStatus::Ok;
 }
 
 }  // namespace suzu::addons

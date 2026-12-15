@@ -32,4 +32,17 @@ ColdWordCheck make_cold_word_check(const std::string & user_dir);
 void drop_cold_generated(std::vector<pipeline::Entry> & list, const ColdWordCheck & check,
                          std::string_view input_compact);
 
+// 枚举 suzu/cold_word_drop.tsv 中的强制删词（drop）条目（不含 hide/reduce/pin），供小黑屋恢复列表使用。
+std::vector<std::string> list_cold_dropped_words(const std::string & user_dir);
+
+enum class ColdDropRestoreStatus {
+    Ok,
+    AlreadyRestored,
+    IoError,
+};
+
+// 从进程内共享存储与 suzu/cold_word_drop.tsv 中移除一条强制删词（drop），立即热生效；
+// 不改动 hide/reduce/pin 规则；写盘失败时回滚内存状态。
+ColdDropRestoreStatus restore_cold_dropped_word(const std::string & user_dir, const std::string & word);
+
 }  // namespace suzu::addons

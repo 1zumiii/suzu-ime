@@ -6,6 +6,7 @@
 #include "logic/shared.h"
 #endif
 #if defined(SUZU_NATIVE_PIPELINE)
+#include "addons/cold_word_drop.h"
 #include "native/rime_cxx.h"
 #endif
 
@@ -1119,6 +1120,24 @@ SuzuStatus rime_core_deleted_words_list_json(RimeCoreState * state, const char *
         }
     }
 
+    // 1.5 合并 Ctrl+D 强制删词（suzu/cold_word_drop.tsv 中的 drop 行，不含 hide/reduce/pin）
+    {
+        constexpr const char * kColdDropDict = "强制删词";
+        constexpr const char * kColdDropRawCode = "__cold_drop__";
+        const auto dropped = suzu::addons::list_cold_dropped_words(user_dir);
+        if (!dropped.empty()) {
+            RimeCoreState::DeletedDictCache cold;
+            cold.dict = kColdDropDict;
+            cold.readonly = false;
+            cold.readable = true;
+            cold.entries.reserve(dropped.size());
+            for (const std::string & word : dropped) {
+                cold.entries.push_back({kColdDropDict, "全局屏蔽", kColdDropRawCode, word});
+            }
+            snapshots.push_back(std::move(cold));
+        }
+    }
+
     // 2. 在锁外完成搜索过滤、排序、分页和 JSON 序列化
     const std::string q_raw = query ? std::string(query) : std::string();
     const std::string q_trim = trim_spaces(q_raw);
@@ -1216,6 +1235,28 @@ SuzuStatus rime_core_deleted_word_restore_json(RimeCoreState * state, const char
         !raw_code || raw_code[0] == '\0' || !text || text[0] == '\0') {
         return SUZU_E_INVALID_ARGUMENT;
     }
+
+    // Ctrl+D 强制删词（suzu/cold_word_drop.tsv 的 drop 行）：直接从进程内共享存储移除并原子写盘，立即热生效
+    if (std::strcmp(dict_name, "强制删词") == 0 || std::strcmp(raw_code, "__cold_drop__") == 0) {
+        const auto cr = suzu::addons::restore_cold_dropped_word(state->core->user_data_dir, text);
+        if (cr == suzu::addons::ColdDropRestoreStatus::IoError) {
+            if (out_json) {
+                *out_json = json::dup("{\"restored\":false,\"readonly\":false,\"error\":\"写入强制删词表失败，已保留原记录\"}");
+            }
+            return SUZU_E_IO;
+        }
+        if (out_json) {
+            std::string j = "{\"restored\":true,\"already_restored\":";
+            j += (cr == suzu::addons::ColdDropRestoreStatus::AlreadyRestored) ? "true" : "false";
+            j += ",\"dict\":\"强制删词\",\"code\":\"全局屏蔽\",\"text\":";
+            j += json::quote(text);
+            j += '}';
+            *out_json = json::dup(j);
+            if (!*out_json) return SUZU_E_INTERNAL;
+        }
+        return SUZU_OK;
+    }
+
     if (rime_core_is_maintaining(state)) return SUZU_E_NOT_READY;
 
     native::RestoreWordResult r;

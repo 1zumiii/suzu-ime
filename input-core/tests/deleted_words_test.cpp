@@ -131,8 +131,8 @@ translator:
   enable_sentence: true
 )");
 
-    // 放置独立的 cold_word_drop.tsv 屏蔽规则，验证全程字节级不被改动
-    write_text(user_dir / "suzu" / "cold_word_drop.tsv", "drop\t屏蔽样本\tpingbi\n");
+    // 放置独立的 cold_word_drop.tsv（hide/reduce 规则不进入已删除列表，且恢复用户词时原文件字节级不变）
+    write_text(user_dir / "suzu" / "cold_word_drop.tsv", "hide\t隐藏样本\tyincang\nreduce\t降频样本\tjiangpin\n");
 }
 
 SuzuCore * create_core(const fs::path & shared_dir, const fs::path & user_dir) {
@@ -453,8 +453,46 @@ int main(int argc, char ** argv) {
         suzu_core_destroy(core);
     }
 
-    // 独立屏蔽规则（cold_word_drop.tsv）字节级不变
+    // 独立屏蔽规则（cold_word_drop.tsv 的 hide/reduce）字节级不变
     CHECK(read_text(user_dir / "suzu" / "cold_word_drop.tsv") == initial_drop_tsv);
+
+    // ---------------------------------------------------------------- 阶段 3.5：Ctrl+D 强制删词（cold_word_drop.tsv drop 行）查询与恢复
+    {
+        write_text(user_dir / "suzu" / "cold_word_drop.tsv",
+                   "drop\t专门\ndrop\t强删样本\nhide\t隐藏样本\tyincang\nreduce\t降频样本\tjiangpin\n");
+        SuzuCore * core = create_core(shared_dir, user_dir);
+
+        const std::string list_all = list_deleted(core, "");
+        CHECK(contains(list_all, "\"dict\":\"强制删词\""));
+        CHECK(contains(list_all, "\"text\":\"专门\""));
+        CHECK(contains(list_all, "\"text\":\"强删样本\""));
+        CHECK(!contains(list_all, "\"text\":\"隐藏样本\""));
+        CHECK(!contains(list_all, "\"text\":\"降频样本\""));
+        CHECK(contains(list_deleted(core, "专门"), "\"text\":\"专门\""));
+
+        char * r_cold = nullptr;
+        CHECK(suzu_core_deleted_word_restore_json(core, "强制删词", "__cold_drop__", "专门", &r_cold) == SUZU_OK);
+        CHECK(r_cold && contains(r_cold, "\"restored\":true") && contains(r_cold, "\"already_restored\":false"));
+        suzu_string_free(r_cold);
+
+        // 幂等重复恢复
+        char * r_cold_dup = nullptr;
+        CHECK(suzu_core_deleted_word_restore_json(core, "强制删词", "__cold_drop__", "专门", &r_cold_dup) == SUZU_OK);
+        CHECK(r_cold_dup && contains(r_cold_dup, "\"restored\":true") && contains(r_cold_dup, "\"already_restored\":true"));
+        suzu_string_free(r_cold_dup);
+
+        // “专门”已移除，其余 drop/hide/reduce 完好
+        const std::string after_cold = list_deleted(core, "");
+        CHECK(!contains(after_cold, "\"text\":\"专门\""));
+        CHECK(contains(after_cold, "\"text\":\"强删样本\""));
+        const std::string tsv_after = read_text(user_dir / "suzu" / "cold_word_drop.tsv");
+        CHECK(!contains(tsv_after, "drop\t专门"));
+        CHECK(contains(tsv_after, "drop\t强删样本"));
+        CHECK(contains(tsv_after, "hide\t隐藏样本\tyincang"));
+        CHECK(contains(tsv_after, "reduce\t降频样本\tjiangpin"));
+
+        suzu_core_destroy(core);
+    }
 
     // ---------------------------------------------------------------- 阶段 4：只读词库边界（非 root 下生效）
 #if !defined(_WIN32)
