@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "logic/ai_backend.h"
+#include "logic/formula_variants.h"
 #include "logic/glyph_guard.h"
 #include "logic/personal_pairs.h"
 #include "logic/recent_words.h"
@@ -60,6 +61,7 @@ struct Shared {
     GlyphGuard glyph;
     WeirdWords weird;
     RuntimeOverrides overrides;
+    FormulaStore formulas;
     SessionFreq freq;
     std::optional<FilterCache> filter_cache;
     std::optional<int> cand_cap;        // 核心一次打分的候选上限（发现不够时记下）
@@ -120,6 +122,17 @@ struct SessionState {
     unsigned typo_generation = 0;
     std::string typo_key;
     std::optional<TypoOutcome> typo_val;
+    // 造词工坊：本会话最近一次已上屏变体的语义还原（仅供紧接的下一段模型上文使用，不持久化）
+    struct FormulaContextMap {
+        std::string surface;
+        std::string semantic;
+        bool active = false;
+        void clear() {
+            surface.clear();
+            semantic.clear();
+            active = false;
+        }
+    } formula_ctx;
 };
 
 }  // namespace suzu::logic

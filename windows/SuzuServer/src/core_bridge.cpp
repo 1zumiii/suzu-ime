@@ -116,6 +116,7 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
   LoadSym(mod, "suzu_core_diagnostics_json", mgmt_api_.diagnostics_json);
   LoadSym(mod, "suzu_core_mark_planned_exit", mark_planned_exit_);
   LoadSym(mod, "suzu_settings_describe_json", mgmt_api_.settings_describe_json);
+  LoadSym(mod, "suzu_formula_validate_json", mgmt_api_.formula_validate_json);
   LoadSym(mod, "suzu_settings_read_json", mgmt_api_.settings_read_json);
   LoadSym(mod, "suzu_settings_write_json", mgmt_api_.settings_write_json);
   LoadSym(mod, "suzu_core_reload_settings", mgmt_api_.reload_settings);

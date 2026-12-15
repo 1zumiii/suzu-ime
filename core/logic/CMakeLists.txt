@@ -20,7 +20,8 @@ if(NOT TARGET suzu_logic)
     mixed_preedit.cpp
     rerank_filter.cpp
     rerank_processor.cpp
-    ab_question.cpp)
+    ab_question.cpp
+    formula_variants.cpp)
   target_include_directories(suzu_logic PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
   target_compile_features(suzu_logic PUBLIC cxx_std_17)
   set_target_properties(suzu_logic PROPERTIES POSITION_INDEPENDENT_CODE ON)

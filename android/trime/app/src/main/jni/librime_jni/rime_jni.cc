@@ -466,3 +466,22 @@ Java_com_osfans_trime_core_Rime_getRimeResponse(JNIEnv* env, jclass clazz,
   return rimeResponseToJObject(env, jCommit, jComposition, jCandidates,
                                jStatus);
 }
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_osfans_trime_core_Rime_getRimeUntouched(JNIEnv* env, jclass clazz) {
+  return suzu_jni::untouched(Rime::Instance().session(false));
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_osfans_trime_core_Rime_getRimeComposeGen(JNIEnv* env, jclass clazz) {
+  return suzu_jni::compose_generation(Rime::Instance().session(false));
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_osfans_trime_core_Rime_validateFormulaYaml(JNIEnv* env, jclass clazz,
+                                                    jstring yaml) {
+  if (!yaml) return env->NewStringUTF("{}");
+  std::string s = CString(env, yaml);
+  std::string out = suzu_jni::validate_formula_yaml(s);
+  return env->NewStringUTF(out.c_str());
+}

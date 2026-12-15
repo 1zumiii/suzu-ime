@@ -5,8 +5,29 @@ import SwiftUI
 
 struct EmojiMappingView: View {
     @ObservedObject var store: SettingsStore
+    @State private var tab: Int = 0
 
     var body: some View {
+        VStack(spacing: 0) {
+            Picker("模式", selection: $tab) {
+                Text("固定映射").tag(0)
+                Text("造词工坊").tag(1)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 18)
+            .padding(.top, 12)
+            .padding(.bottom, 6)
+
+            if tab == 1 {
+                FormulaWorkshopView(store: store)
+            } else {
+                fixedMappingBody
+            }
+        }
+    }
+
+    private var fixedMappingBody: some View {
         VStack(spacing: 0) {
             Form {
                 if let err = store.emojiErrorText {

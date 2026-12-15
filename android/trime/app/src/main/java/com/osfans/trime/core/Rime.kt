@@ -352,12 +352,14 @@ class Rime :
         refreshJob = null
         val input = getRimeRawInput()
         if (input.isEmpty() || input == before || getRimeProperty("_suzu_stale") != "1") return
+        val gen0 = getRimeComposeGen()
         val t0 = SystemClock.uptimeMillis()
         refreshJob = lifecycleScope.launch {
             for (i in 0 until REFRESH_MAX) {
                 delay(if (i == 0) REFRESH_FIRST_MS else REFRESH_NEXT_MS)
                 val again = withRimeContext {
                     val untouched = getRimeRawInput() == input && getRimeCaretPos() == input.length && !paging &&
+                        getRimeUntouched() && getRimeComposeGen() == gen0 &&
                         SystemClock.uptimeMillis() - t0 <= REFRESH_WINDOW_MS
                     if (untouched) {
                         // 输入不变时 librime 不重算候选。切换内部选项让它按原输入重跑过滤器（命中缓存）
@@ -659,6 +661,15 @@ class Rime :
 
         @JvmStatic
         external fun getRimeResponse(pagingMode: Boolean): RimeResponse
+
+        @JvmStatic
+        external fun getRimeUntouched(): Boolean
+
+        @JvmStatic
+        external fun getRimeComposeGen(): Long
+
+        @JvmStatic
+        external fun validateFormulaYaml(yaml: String): String
 
         @JvmStatic
         fun handleRimeMessage(

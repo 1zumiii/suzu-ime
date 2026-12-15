@@ -10,6 +10,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
 
 #include "ipc/frame.h"
 #include "ipc/protocol.h"
@@ -201,6 +204,78 @@ Connection & fix_conn() {
     return *c;
 }
 
+// 造词工坊非阻塞异步打分：独立缓存 + 去重队列 + 单后台线程（复用独立连接，不阻塞输入法首屏）
+struct FormulaAsyncState {
+    std::mutex mu;
+    std::condition_variable cv;
+    struct CacheEntry {
+        std::string key;
+        std::vector<std::string> rank;
+        std::unordered_map<std::string, double> scores;
+    };
+    struct Job {
+        std::string key;
+        std::string ctx;
+        std::vector<std::string> cands;
+    };
+    std::vector<CacheEntry> cache;
+    std::vector<Job> queue;
+    std::unordered_set<std::string> inflight;
+    bool worker_started = false;
+    static constexpr size_t kMaxCache = 64;
+    static constexpr size_t kMaxQueue = 8;
+
+    static std::string make_key(const std::string & ctx, const std::vector<std::string> & cands) {
+        std::string k = ctx;
+        k.push_back('\x1f');
+        for (const auto & c : cands) {
+            k += c;
+            k.push_back('\x1e');
+        }
+        return k;
+    }
+
+    void worker_loop() {
+        for (;;) {
+            Job job;
+            {
+                std::unique_lock<std::mutex> lk(mu);
+                cv.wait(lk, [&] { return !queue.empty(); });
+                job = std::move(queue.front());
+                queue.erase(queue.begin());
+            }
+            std::vector<std::string> cs = head(job.cands, kMaxCandidates);
+            int budget = std::max(sync_budget_ms(), budget_ms());
+            std::vector<std::string> req = {"Q", std::to_string(budget), job.ctx};
+            req.insert(req.end(), cs.begin(), cs.end());
+            std::vector<std::string> rep;
+            Connection & c = fix_conn();
+            c.set_endpoint(conn().endpoint());
+            bool ok = c.rpc(req, budget + kMarginMs, &rep) && !rep.empty() && rep[0] == "R";
+            std::vector<std::string> rank;
+            std::unordered_map<std::string, double> scores;
+            if (ok) {
+                for (size_t i = 1; i + 1 < rep.size(); i += 2) {
+                    double sc = std::strtod(rep[i + 1].c_str(), nullptr);
+                    rank.push_back(rep[i]);
+                    scores[rep[i]] = sc;
+                }
+            }
+            std::lock_guard<std::mutex> lk(mu);
+            inflight.erase(job.key);
+            if (ok && !scores.empty()) {
+                if (cache.size() >= kMaxCache) cache.erase(cache.begin());
+                cache.push_back({job.key, std::move(rank), std::move(scores)});
+            }
+        }
+    }
+};
+
+FormulaAsyncState & formula_async_state() {
+    static FormulaAsyncState * s = new FormulaAsyncState;
+    return *s;
+}
+
 }  // namespace
 
 Connection & conn() {
@@ -226,6 +301,46 @@ void set_n_seq_max(long long v) { g_n_seq_max = v; }
 bool score(const std::string & ctx, const std::vector<std::string> & cands, int budget, std::string * why,
            std::vector<std::string> * ranked, std::vector<double> * scores) {
     return do_score(ctx, head(cands, kMaxCandidates), budget, why, ranked, scores);
+}
+
+logic::AsyncScoreOutcome formula_score_async(const std::string & ctx, const std::vector<std::string> & cands) {
+    logic::AsyncScoreOutcome o;
+    if (cands.size() < 2) {
+        o.state = logic::AsyncScoreOutcome::State::Unavailable;
+        o.why = "few_candidates";
+        return o;
+    }
+    if (!connected()) {
+        o.state = logic::AsyncScoreOutcome::State::Unavailable;
+        o.why = "down";
+        return o;
+    }
+    FormulaAsyncState & st = formula_async_state();
+    std::string key = FormulaAsyncState::make_key(ctx, cands);
+    std::lock_guard<std::mutex> lk(st.mu);
+    for (const auto & e : st.cache) {
+        if (e.key == key) {
+            o.state = logic::AsyncScoreOutcome::State::Ready;
+            o.rank = e.rank;
+            o.scores = e.scores;
+            return o;
+        }
+    }
+    if (st.inflight.insert(key).second) {
+        if (st.queue.size() >= FormulaAsyncState::kMaxQueue) {
+            st.inflight.erase(st.queue.front().key);
+            st.queue.erase(st.queue.begin());
+        }
+        st.queue.push_back({key, ctx, cands});
+        if (!st.worker_started) {
+            st.worker_started = true;
+            std::thread([&st] { st.worker_loop(); }).detach();
+        }
+        st.cv.notify_one();
+    }
+    o.state = logic::AsyncScoreOutcome::State::Pending;
+    o.why = "queued";
+    return o;
 }
 
 bool generate(const std::string & ctx, const std::string & input, long long k, int budget, std::string * why,

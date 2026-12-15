@@ -516,6 +516,14 @@ void ControlDispatcher::DispatchOnQueue(const std::string& action,
     return;
   }
 
+  if (action == "formula.validate") {
+    if (!api->formula_validate_json) { out_status = SUZU_E_NOT_IMPLEMENTED; return; }
+    char* j = nullptr;
+    out_status = static_cast<uint32_t>(api->formula_validate_json(payload_json.c_str(), &j));
+    if (j) out_result_json = TakeCoreString(api->string_free, j);
+    return;
+  }
+
   if (action == "settings.read") {
     if (!api->settings_read_json) { out_status = SUZU_E_NOT_IMPLEMENTED; return; }
     char* j = nullptr;

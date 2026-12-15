@@ -20,6 +20,7 @@
 #include "ai/ctxlink_host.h"
 #include "api/event_queue.h"
 #include "util/json_lite.h"
+#include "logic/formula_variants.h"
 #include "rime/rime_backend.h"
 #include "settings/migration/migration_manager.h"
 #include "settings/models/model_manager.h"
@@ -482,6 +483,18 @@ extern "C" SuzuStatus suzu_session_set_host_context(SuzuSession * session, const
 }
 
 // ------------------------------------------------------------------ 设置
+
+extern "C" SuzuStatus suzu_formula_validate_json(const char * yaml_utf8, char ** out_json) {
+    if (out_json) *out_json = nullptr;
+    if (!yaml_utf8 || !out_json) return SUZU_E_INVALID_ARGUMENT;
+    try {
+        std::string j = suzu::logic::formula_validate_json(yaml_utf8);
+        *out_json = suzu::input::json::dup(j);
+        return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
+}
 
 extern "C" SuzuStatus suzu_settings_describe_json(char ** out_json) {
     if (!out_json) return SUZU_E_INVALID_ARGUMENT;

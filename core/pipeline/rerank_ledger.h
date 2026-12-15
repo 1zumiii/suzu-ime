@@ -17,7 +17,9 @@ struct Entry {
     logic::Cand cand;
     int menu_index = -1;   // 在 Rime 菜单里的下标；Suzu 生成的候选为 -1
     Origin origin = Origin::Rime;
-    std::string genuine;   // 派生候选（emoji、简繁）的原文字
+    std::string genuine;   // 派生候选（emoji、简繁）的原文字；造词工坊条目绝不把原词放进这里
+    std::string formula_semantic;  // 仅造词工坊命中且需下一段语义还原时非空
+    std::string formula_rule_id;   // 仅造词工坊命中条目非空
 };
 
 class RerankLedger {

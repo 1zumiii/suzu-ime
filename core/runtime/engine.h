@@ -230,6 +230,9 @@ public:
     bool prepare(const std::string & context);
     // 打分：最多等待 budget_ms（<= 0 表示一直等到算完，只用于测试与工具）。
     ScoreResult score(const std::string & context, const std::vector<std::string> & cands, double budget_ms);
+    // 非阻塞异步打分（造词工坊多解组内消歧用）：命中缓存立刻返回 Ok；未命中则去重入队并立刻返回 Timeout（0ms 等待），
+    // 不计入熔断统计，后台算完进缓存后触发 late_result_observer 通知补刷。
+    ScoreResult score_async(const std::string & context, const std::vector<std::string> & cands);
     // 候选生成：按输入串（拼音、简拼或两者混合）在词典里匹配，由模型按上文挑出前 k 个。时限与缓存同 score。
     // 全拼输入（能完整切成纯音节）不生成，返回 NotApplicable。
     GenResult generate(const std::string & context, const std::string & input, int k, double budget_ms);

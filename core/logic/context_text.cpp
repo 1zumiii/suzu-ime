@@ -144,4 +144,21 @@ std::optional<std::string> drop_last_char(const std::string & text) {
     return out;
 }
 
+std::string append_commit_once(const std::string & base, const std::string & extra) {
+    if (extra.empty()) return base;
+    if (base.size() >= extra.size() &&
+        base.compare(base.size() - extra.size(), extra.size(), extra) == 0) {
+        return base;
+    }
+    return base + extra;
+}
+
+std::string apply_formula_context(const std::string & raw_ctx, const std::string & surface,
+                                  const std::string & semantic, bool active) {
+    if (!active || surface.empty() || semantic.empty() || surface == semantic) return raw_ctx;
+    if (raw_ctx.size() < surface.size()) return raw_ctx;
+    if (raw_ctx.compare(raw_ctx.size() - surface.size(), surface.size(), surface) != 0) return raw_ctx;
+    return raw_ctx.substr(0, raw_ctx.size() - surface.size()) + semantic;
+}
+
 }  // namespace suzu::logic

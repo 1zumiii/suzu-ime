@@ -505,6 +505,10 @@ SUZU_CORE_API SuzuStatus suzu_migration_execute_json(const char *source_dir,
                                                      const char *options_json,
                                                      char **out_result_json);
 
+/* 校验并预览造词工坊规则 YAML（suzu_variants.yaml），返回 JSON（含 ok、errors、warnings、previews、stats）。
+ * 界面与核心共用同一套校验与预览结果；结果字符串由 suzu_string_free 释放。 */
+SUZU_CORE_API SuzuStatus suzu_formula_validate_json(const char *yaml_utf8, char **out_json);
+
 #ifdef __cplusplus
 }  /* extern "C" */
 #endif

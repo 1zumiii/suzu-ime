@@ -47,6 +47,9 @@ void set_n_seq_max(long long v);        // 只记录，不下发
 bool score(const std::string & ctx, const std::vector<std::string> & cands, int budget, std::string * why,
            std::vector<std::string> * ranked, std::vector<double> * scores);
 
+// 非阻塞异步打分（造词工坊多解组内消歧用）：命中本地缓存立刻返回 Ready，未命中则去重投递后台线程并立刻返回 Pending（0ms 等待）。
+logic::AsyncScoreOutcome formula_score_async(const std::string & ctx, const std::vector<std::string> & cands);
+
 // 生成（W，守护进程版本 3 起）
 bool generate(const std::string & ctx, const std::string & input, long long k, int budget, std::string * why,
               std::vector<std::string> * words, std::vector<double> * scores, std::vector<int> * ranks);

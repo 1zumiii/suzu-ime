@@ -52,6 +52,24 @@ public:
         (void)limit;
         return {};
     }
+
+    // 精确二字词反查（造词工坊可逆模板用）：传入明确的音节边界 syl1、syl2，
+    // 仅返回整段、精确匹配且实际读音核验通过的二字词库词或用户词。
+    // weight 为同一词典下的可比词频权重；无可靠词典权重（如用户词或词典未提供）时为 nullopt。
+    struct ExactDictEntry {
+        std::string text;
+        std::optional<double> weight;
+        bool is_user = false;
+        bool reading_verified = false;
+    };
+    virtual std::vector<ExactDictEntry> lookup_exact_phrase(const std::string & syl1,
+                                                            const std::string & syl2,
+                                                            int limit) {
+        (void)syl1;
+        (void)syl2;
+        (void)limit;
+        return {};
+    }
 };
 
 }  // namespace suzu::logic

@@ -85,6 +85,10 @@ public:
         return o;
     }
 
+    AsyncScoreOutcome score_async(const std::string & ctx, const std::vector<std::string> & cands) override {
+        return cc::formula_score_async(ctx, cands);
+    }
+
     GenOutcome generate(const std::string & ctx, const std::string & in, int k, bool allow_sync) override {
         GenOutcome o;
         std::string why;

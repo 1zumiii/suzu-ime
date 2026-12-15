@@ -313,19 +313,24 @@ std::vector<Cand> place_mapped(std::vector<Cand> cap, const std::vector<MappedCa
 
 // ---------------------------------------------------------------- 上文
 
-std::string session_context(SessionHost & /*host*/, SessionState & st, AiBackend * ai, const std::string & extra) {
+std::string session_context(SessionHost & host, SessionState & st, AiBackend * ai, const std::string & extra) {
+    const bool allow_formula_map = st.formula_ctx.active && !host.get_option("ai_no_log");
+    auto map_ctx = [&](const std::string & raw) -> std::string {
+        return apply_formula_context(raw, st.formula_ctx.surface, st.formula_ctx.semantic, allow_formula_map);
+    };
     std::string base;
     for (const auto & h : st.history) base += h;
-    if (!st.app_ctx) return base;
+    if (!st.app_ctx) return map_ctx(append_commit_once(base, extra));
     // 上文接入层：先读宿主光标前的文字，截完不足 2 个汉字时退回上屏历史
     if (!st.history_mode && ai && ai->has_host_context()) {
         auto t = ai->llm_context();
         if (t && t->size() + extra.size() > 0) {
-            std::string c = clean_context(strip_spaces(*t + extra));
+            std::string merged = strip_spaces(append_commit_once(*t, extra));
+            std::string c = clean_context(map_ctx(merged));
             if (han_count(c) >= 2) return c;
         }
     }
-    return clean_context(base + extra);
+    return clean_context(map_ctx(append_commit_once(base, extra)));
 }
 
 // ---------------------------------------------------------------- 过滤器内部

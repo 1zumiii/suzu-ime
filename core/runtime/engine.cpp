@@ -907,6 +907,32 @@ ScoreResult Engine::score(const std::string & context, const std::vector<std::st
     return res;
 }
 
+ScoreResult Engine::score_async(const std::string & context, const std::vector<std::string> & cands) {
+    const Clock::time_point t0 = Clock::now();
+    ScoreResult res;
+    auto job = begin_score(context, cands, t0, &res, /*enqueue=*/false, /*background=*/false);
+    if (!job) return res;  // 缓存命中（Ok）或不可用（Disabled/Loading/NoModel/NoContext 等）
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        // 相同请求已在队列中时不再重复入队
+        bool already_queued = false;
+        for (const auto & qj : score_queue_) {
+            if (!qj->gen && !qj->is_lattice && !qj->is_typo && qj->key == job->key) {
+                already_queued = true;
+                break;
+            }
+        }
+        if (!already_queued) {
+            job->abandoned = true;  // 后台算完进缓存后通过 late_result_observer 触发补刷
+            push_job_locked(job);
+            cv_.notify_all();
+        }
+    }
+    res.status = ScoreStatus::Timeout;
+    res.over_budget = true;
+    return res;
+}
+
 ScoreResult Engine::score_quiet(const std::string & context, const std::vector<std::string> & cands, double budget_ms) {
     budget_ms = effective_budget(budget_ms);
     const Clock::time_point t0 = Clock::now();

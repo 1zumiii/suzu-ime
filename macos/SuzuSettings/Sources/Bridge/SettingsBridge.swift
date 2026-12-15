@@ -115,6 +115,7 @@ enum SettingsBridge {
     static let syncNotification = Notification.Name("izumiii.suzu.inputmethod.Suzu.sync")
     static let settingsChangedNotification = Notification.Name("izumiii.suzu.inputmethod.Suzu.settingsChanged")
     static let emojiFileName = "emoji_custom.txt"
+    static let formulaFileName = "suzu_variants.yaml"
     private static let emojiHeader = "# 候选映射：每行“键<Tab>候选”，候选可以是表情或任意文字，多个用空格隔开。键全是小写字母时按拼音匹配输入，否则按词匹配候选。\n"
 
     static var defaultUserDataDir: URL {
@@ -288,6 +289,82 @@ enum SettingsBridge {
         let url = userDataDir.appendingPathComponent(emojiFileName, isDirectory: false)
         try body.write(to: url, atomically: true, encoding: .utf8)
         return lines.count
+    }
+
+    // MARK: - 造词工坊（suzu_variants.yaml，校验与预览直接复用核心逻辑）
+
+    struct FormulaDiagnostic: Identifiable, Decodable, Equatable {
+        let line: Int
+        let code: String
+        let message: String
+        var id: String { "\(line)-\(code)-\(message)" }
+    }
+
+    struct FormulaPreviewItem: Identifiable, Decodable, Equatable {
+        let rule_id: String
+        let kind: String
+        let spelling: String
+        let compact_spelling: String
+        let surface: String
+        let semantic: String
+        let has_conflict: Bool
+        let conflict_note: String
+        var id: String { "\(rule_id)-\(spelling)-\(surface)-\(semantic)" }
+    }
+
+    struct FormulaStats: Decodable, Equatable {
+        let compiled_items: Int
+        let inverse_rules: Int
+    }
+
+    struct FormulaValidationResult: Decodable, Equatable {
+        let ok: Bool
+        let errors: [FormulaDiagnostic]
+        let warnings: [FormulaDiagnostic]
+        let previews: [FormulaPreviewItem]
+        let stats: FormulaStats
+    }
+
+    static func validateFormulaYaml(_ yaml: String) throws -> FormulaValidationResult {
+        var ptr: UnsafeMutablePointer<CChar>?
+        let status = yaml.withCString { cstr in
+            suzu_formula_validate_json(cstr, &ptr)
+        }
+        guard status == SUZU_OK, let ptr else {
+            throw SettingsBridgeError.coreFailed(status)
+        }
+        defer { suzu_string_free(ptr) }
+        let json = String(cString: ptr)
+        guard let data = json.data(using: .utf8) else {
+            throw SettingsBridgeError.invalidJSON("UTF-8 编码失败")
+        }
+        return try JSONDecoder().decode(FormulaValidationResult.self, from: data)
+    }
+
+    static func loadFormulaYaml(userDataDir: URL) -> String {
+        let url = userDataDir.appendingPathComponent(formulaFileName, isDirectory: false)
+        return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+    }
+
+    static func saveFormulaYaml(userDataDir: URL, text: String) throws -> FormulaValidationResult {
+        let check = try validateFormulaYaml(text)
+        guard check.ok else {
+            let msg = check.errors.map { e in
+                e.line > 0 ? "第 \(e.line) 行：\(e.message)" : e.message
+            }.joined(separator: "；")
+            throw SettingsBridgeError.validationFailed(["formula": msg])
+        }
+        try FileManager.default.createDirectory(at: userDataDir, withIntermediateDirectories: true)
+        let url = userDataDir.appendingPathComponent(formulaFileName, isDirectory: false)
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            if FileManager.default.fileExists(atPath: url.path) {
+                try FileManager.default.removeItem(at: url)
+            }
+            return check
+        }
+        try text.write(to: url, atomically: true, encoding: .utf8)
+        return check
     }
 
     // MARK: - 状态与诊断

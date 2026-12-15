@@ -38,4 +38,10 @@ std::vector<CandidateProto> candidates(RimeSessionId id, int start, int limit);
 // (数量，不确定时为 -1；高亮下标；前 limit 个候选)
 std::tuple<int, int, std::vector<CandidateProto>> bulk_candidates(RimeSessionId id, int limit);
 
+// 补刷安全校验：当前原生会话是否未被用户操作过（第一页、高亮首位、无 pending_prefix）及当前组字代次
+bool untouched(RimeSessionId id);
+int64_t compose_generation(RimeSessionId id);
+// 造词工坊规则校验与预览 JSON（与核心共用同一套逻辑）
+std::string validate_formula_yaml(const std::string& yaml);
+
 }  // namespace suzu_jni

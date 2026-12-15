@@ -15,6 +15,15 @@ struct ScoreOutcome {
     std::unordered_map<std::string, double> scores;   // 本次打分的分数（get_scores 的结果）
 };
 
+// 非阻塞异步打分结果（造词工坊多解组内消歧用：首屏 0 等待）
+struct AsyncScoreOutcome {
+    enum class State { Ready, Pending, Unavailable };
+    State state = State::Unavailable;
+    std::string why;                                  // Ready 为空；Pending 为 queued/inflight；Unavailable 为具体原因
+    std::vector<std::string> rank;                    // Ready 时按分数降序
+    std::unordered_map<std::string, double> scores;   // Ready 时各候选分数
+};
+
 struct GenWord {
     std::string w;
     double s = 0;   // 模型分
@@ -99,6 +108,13 @@ public:
     virtual bool has_host_context() const { return false; }
 
     virtual ScoreOutcome score(const std::string & ctx, const std::vector<std::string> & cands, bool allow_sync) = 0;
+    // 非阻塞查询或投递独立批量打分：命中缓存立刻返回 Ready，未命中则后台排队并立刻返回 Pending（不阻塞调用线程）；
+    // 关闭、未就绪、无上文或后端不支持时返回 Unavailable。
+    virtual AsyncScoreOutcome score_async(const std::string & ctx, const std::vector<std::string> & cands) {
+        (void)ctx;
+        (void)cands;
+        return {AsyncScoreOutcome::State::Unavailable, "unsupported", {}, {}};
+    }
     virtual GenOutcome generate(const std::string &, const std::string &, int, bool) { return {false, "unsupported", {}}; }
     virtual ScoreGenOutcome score_gen(const std::string &, const std::vector<std::string> &, const std::string &, int,
                                       bool /*gen_first*/) {

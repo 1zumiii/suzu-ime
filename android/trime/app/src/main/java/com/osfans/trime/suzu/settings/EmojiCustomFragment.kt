@@ -8,7 +8,9 @@ package com.osfans.trime.suzu.settings
 import com.osfans.trime.R
 import android.os.Bundle
 import android.widget.LinearLayout
+import androidx.navigation.fragment.findNavController
 import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.osfans.trime.ui.main.NavigationRoute
 import com.osfans.trime.data.base.DataManager
 import com.osfans.trime.ui.common.LabeledField
 import com.osfans.trime.ui.common.PaddingPreferenceFragment
@@ -80,6 +82,15 @@ class EmojiCustomFragment : PaddingPreferenceFragment() {
         val ctx = requireContext()
         val list = EmojiCustom.load()
         preferenceScreen = preferenceManager.createPreferenceScreen(ctx).apply {
+            addCategory(getString(R.string.suzu_formula_workshop)) {
+                addPreference(
+                    title = getString(R.string.suzu_formula_workshop),
+                    summary = getString(R.string.suzu_formula_workshop_entry_summary),
+                ) {
+                    findNavController().navigate(NavigationRoute.FormulaWorkshop)
+                }
+                getPreference(preferenceCount - 1).mdiIcon("auto_fix")
+            }
             addCategory(getString(R.string.suzu_cat_custom_candidates)) {
                 for ((i, e) in list.withIndex()) {
                     addPreference("${e.key} → ${e.emoji}") { edit(list, i) }

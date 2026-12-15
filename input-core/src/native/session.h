@@ -41,6 +41,8 @@ public:
     void host_edit(int kind, int count);
     // 补刷前的检查：组合没被动过（第一页、高亮第一个）
     bool untouched() const;
+    // 当前组字代次：每次进入新组字递增，供 Android 补刷核验防止同码重输复用旧结果
+    uint64_t compose_generation() const;
 
     // 按整张列表的下标操作（Android 的候选栏不分页，一次显示一长串）
     struct Candidate {

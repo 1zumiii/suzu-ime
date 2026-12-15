@@ -274,11 +274,18 @@ bool RerankProcessor::absorb(const std::vector<CommitRecord> & all, bool bump) {
     const size_t from = base_overlap(st_.commit_base, all);
     if (all.size() <= from) return false;
     std::vector<std::string> fresh;
-    for (size_t i = from; i < all.size(); i++) if (!all[i].text.empty()) fresh.push_back(all[i].text);
+    std::vector<std::string> fresh_types;
+    for (size_t i = from; i < all.size(); i++) {
+        if (!all[i].text.empty()) {
+            fresh.push_back(all[i].text);
+            fresh_types.push_back(all[i].type);
+        }
+    }
     if (bump && !host_.get_option("ai_no_log")) {
         const size_t overlap = find_overlap(st_.prev_hist, fresh);
         for (size_t i = overlap; i < fresh.size(); i++) {
-            if (has_non_ascii(fresh[i])) shared().freq.bump(fresh[i]);
+            // 造词工坊变体按提交事件类型排除学习计数，不按文本拉黑
+            if (fresh_types[i] != "formula" && has_non_ascii(fresh[i])) shared().freq.bump(fresh[i]);
         }
     }
     st_.prev_hist = fresh;
@@ -293,6 +300,7 @@ bool RerankProcessor::absorb(const std::vector<CommitRecord> & all, bool bump) {
 // 普通退格删掉会话历史的最后一个字，普通 Delete 删的是光标后的字、光标前不变。其余情况整份会话历史作废
 KeyResult RerankProcessor::edit(EditKey kind, const std::vector<CommitRecord> & all, bool prepare) {
     shared().filter_cache.reset();   // 编辑后重打相同词必须重新推理
+    st_.formula_ctx.clear();         // 任何编辑均清除下一段公式语义还原
     // 先让宿主快照作废，再推算会话历史、预热：否则预热读到的仍是编辑前的快照
     if (st_.app_ctx && ai_) ai_->edit_reset_context();
     const bool can_estimate = st_.caret_known && st_.est_deletes < kMaxEstDeletes;
@@ -547,6 +555,7 @@ void RerankProcessor::on_option(const std::string & name) {
     }
     if (name == "ai_no_log" && host_.get_option(name)) {
         // 进入受限输入框时切断学习和撤回链，避免退格改写上一个输入框的记录。
+        st_.formula_ctx.clear();
         shared().pairs.reset(/*discard_undo=*/true);
         last_commit_text_.reset();
         last_corpus_id_.reset();
@@ -554,6 +563,7 @@ void RerankProcessor::on_option(const std::string & name) {
     }
     if (name == "ai_ctx_reset" && host_.get_option(name)) {
         host_.set_option(name, false);
+        st_.formula_ctx.clear();
         reset_history();
         st_.hist_trust = CtxTrust::Dirty;
         st_.caret_known = false;
@@ -565,6 +575,10 @@ void RerankProcessor::on_option(const std::string & name) {
 }
 
 void RerankProcessor::on_select(const SelectQuery & q) {
+    if (q.cand && q.cand->type == "formula") {
+        // 造词工坊条目：跳过纠错偏好、选词统计、训练标注和误纠错反馈，保留正常清理钩子
+        return;
+    }
     choice_memory(q);
     if (stats_on_ || corpus_on_) select_stats(q);
     if (ai_ && ai_->has_fix_note()) fix_note(q);
@@ -907,7 +921,9 @@ std::optional<std::string> AppContext::app_context_text(const std::string & extr
     if (st_.history_mode || !ai_ || !ai_->has_host_context()) return std::nullopt;
     auto t = ai_->llm_context();
     if (t && t->size() + extra.size() > 0) {
-        std::string c = clean_context(strip_spaces(*t + extra));
+        std::string merged = strip_spaces(append_commit_once(*t, extra));
+        const bool allow_map = st_.formula_ctx.active && !host_.get_option("ai_no_log");
+        std::string c = clean_context(apply_formula_context(merged, st_.formula_ctx.surface, st_.formula_ctx.semantic, allow_map));
         if (han_count(c) >= 2) return c;
     }
     return std::nullopt;
@@ -937,6 +953,7 @@ void AppContext::on_option(const std::string & name) {
 }
 
 void AppContext::on_edit() {
+    st_.formula_ctx.clear();
     if (ai_ && host_.get_option("ai_rerank")) ai_->edit_reset_context();
 }
 
@@ -955,16 +972,25 @@ KeyResult AppContext::process_key(const KeyInfo & key) {
     if (!ai_ || !host_.get_option("ai_rerank")) return KeyResult::Noop;
     // 点击：光标可能移动，上屏历史不再代表光标前的内容
     if (ai_->click_happened()) {
+        st_.formula_ctx.clear();
         host_.set_option("ai_ctx_reset", true);
         ai_->edit_reset_context();
     }
     // 切换到别的应用：旧窗口的历史不能冒充新窗口的上文
-    if (ai_->fg_changed()) host_.set_option("ai_ctx_reset", true);
-    if (host_.input().empty() && app_ctx_edit_key(key.repr)) ai_->edit_reset_context();
+    if (ai_->fg_changed()) {
+        st_.formula_ctx.clear();
+        host_.set_option("ai_ctx_reset", true);
+    }
+    if (host_.input().empty() && app_ctx_edit_key(key.repr)) {
+        st_.formula_ctx.clear();
+        ai_->edit_reset_context();
+    }
     // 英文模式下直接打进应用的字符不经过上屏：只作废快照，不重读，也不预解码
     if (host_.get_option("ascii_mode")) {
-        if (host_.input().empty() && !key.ctrl && !key.alt && key.keycode >= 0x20 && key.keycode < 0x7f)
+        if (host_.input().empty() && !key.ctrl && !key.alt && key.keycode >= 0x20 && key.keycode < 0x7f) {
+            st_.formula_ctx.clear();
             ai_->invalidate_context();
+        }
         return KeyResult::Noop;
     }
     prepare_text(session_context(host_, st_, ai_));

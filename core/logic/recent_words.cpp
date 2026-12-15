@@ -80,6 +80,11 @@ void RecentWords::on_commit(const CommitRecord & rec, bool pairs_off, bool recen
         if (pp_) pp_->reset();
         return;
     }
+    if (rec.type == "formula") {
+        // 造词工坊变体：不写近期学习，并断开个人词对前词，防止把变体前后的普通词误连成词对
+        if (pp_) pp_->reset();
+        return;
+    }
     if (!eligible(rec.type)) return;
     const std::string & text = rec.text;
     if (text.empty() || text.find_first_of("\t\r\n") != std::string::npos) return;

@@ -17,6 +17,7 @@ import com.osfans.trime.ui.main.settings.KeyboardSettingsFragment
 import com.osfans.trime.ui.main.settings.ProfileSettingsFragment
 import com.osfans.trime.suzu.dict.DictPackFragment
 import com.osfans.trime.suzu.settings.EmojiCustomFragment
+import com.osfans.trime.suzu.settings.FormulaWorkshopFragment
 import com.osfans.trime.suzu.settings.ModelFragment
 import com.osfans.trime.suzu.settings.RankSettingsFragment
 import com.osfans.trime.suzu.settings.SuzuFeatureFragment
@@ -41,6 +42,9 @@ sealed class NavigationRoute : Parcelable {
 
     @Serializable
     data object EmojiCustom : NavigationRoute()
+
+    @Serializable
+    data object FormulaWorkshop : NavigationRoute()
 
     @Serializable
     data object Profile : NavigationRoute()
@@ -91,6 +95,9 @@ sealed class NavigationRoute : Parcelable {
             }
             fragment<EmojiCustomFragment, EmojiCustom> {
                 label = ctx.getString(R.string.emoji_custom)
+            }
+            fragment<FormulaWorkshopFragment, FormulaWorkshop> {
+                label = ctx.getString(R.string.suzu_formula_workshop)
             }
             fragment<ProfileSettingsFragment, Profile> {
                 label = ctx.getString(R.string.profile)

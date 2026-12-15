@@ -1,10 +1,13 @@
 // librime C++ 接口的适配。包含顺序有要求：先包含业务层头文件，再包含 Rime 头文件
 // （rime_api.h 把 Bool/True/False 定义成宏，业务层的 json.h 先解析完就不受影响）。本文件之后不再用 JValue。
 #include "native/rime_cxx.h"
+#include "logic/utf8.h"
 
+#include <cmath>
 #include <filesystem>
 #include <map>
 #include <mutex>
+#include <unordered_set>
 
 #include <rime_api.h>
 #include <rime/candidate.h>
@@ -256,6 +259,81 @@ public:
                     }
                     iter.Next();
                 }
+            }
+        } catch (...) {
+        }
+        return out;
+    }
+
+    std::vector<logic::SessionHost::ExactDictEntry> lookup_exact_phrase(const std::string & syl1,
+                                                                        const std::string & syl2,
+                                                                        int limit) override {
+        std::vector<logic::SessionHost::ExactDictEntry> out;
+        if (syl1.empty() || syl2.empty() || limit <= 0) return out;
+        const std::string schema = schema_id();
+        if (schema.empty()) return out;
+
+        // 复用当前方案已加载的 Rime 词典（DictionaryComponent 共享 prism/table 映射，不重复加载大词库）
+        auto it = dicts_.find(schema);
+        if (it == dicts_.end()) {
+            rime::an<rime::Dictionary> d;
+            try {
+                if (auto * comp = rime::Dictionary::Require("dictionary")) {
+                    rime::Schema sc(schema);
+                    rime::Ticket ticket(&sc, "translator");
+                    d.reset(comp->Create(ticket));
+                    if (d && !d->Load()) d.reset();
+                }
+            } catch (...) {
+                d.reset();
+            }
+            it = dicts_.emplace(schema, std::move(d)).first;
+        }
+        if (!it->second || !it->second->loaded() || !it->second->prism()) return out;
+
+        // 用 prism 精确查找两个音节的 SyllableId（仅 kNormalSpelling 且反解回原音节，零模糊音、零重新切分）
+        auto resolve_exact_syllable = [&](const std::string & syl) -> std::optional<rime::SyllableId> {
+            int val = 0;
+            if (!it->second->prism()->GetValue(syl, &val)) return std::nullopt;
+            rime::SpellingAccessor acc(it->second->prism()->QuerySpelling(val));
+            while (!acc.exhausted()) {
+                const rime::SyllableId sid = acc.syllable_id();
+                const rime::SpellingType stype = acc.properties().type;
+                acc.Next();
+                if (stype != rime::kNormalSpelling) continue;
+                if (it->second->primary_table()->GetSyllableById(sid) == syl) return sid;
+            }
+            return std::nullopt;
+        };
+
+        auto id1 = resolve_exact_syllable(syl1);
+        auto id2 = resolve_exact_syllable(syl2);
+        if (!id1 || !id2) return out;
+
+        rime::Code code;
+        code.push_back(*id1);
+        code.push_back(*id2);
+
+        std::unordered_set<std::string> seen;
+        try {
+            for (const auto & table : it->second->tables()) {
+                if (!table || !table->IsOpen()) continue;
+                rime::TableAccessor a = table->QueryPhrases(code);
+                while (!a.exhausted() && static_cast<int>(out.size()) < limit) {
+                    if (const auto * e = a.entry()) {
+                        std::string text = table->GetEntryText(*e);
+                        if (logic::utf8_len(text) == 2 && logic::han_count(text) == 2 &&
+                            seen.find(text) == seen.end()) {
+                            seen.insert(text);
+                            std::optional<double> w;
+                            const double raw_w = static_cast<double>(e->weight);
+                            if (std::isfinite(raw_w)) w = raw_w;
+                            out.push_back({std::move(text), w, /*is_user=*/false, /*reading_verified=*/true});
+                        }
+                    }
+                    a.Next();
+                }
+                if (static_cast<int>(out.size()) >= limit) break;
             }
         } catch (...) {
         }

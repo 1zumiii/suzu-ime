@@ -83,6 +83,33 @@ public:
         return o;
     }
 
+    logic::AsyncScoreOutcome score_async(const std::string & ctx, const std::vector<std::string> & cands0) override {
+        logic::AsyncScoreOutcome o;
+        if (cands0.size() < 2) {
+            o.state = logic::AsyncScoreOutcome::State::Unavailable;
+            o.why = "few_candidates";
+            return o;
+        }
+        std::vector<std::string> cands(cands0.begin(), cands0.begin() + std::min<size_t>(cands0.size(), 64));
+        ScoreResult r = engine().score_async(ctx, cands);
+        if (r.status == ScoreStatus::Ok) {
+            o.state = logic::AsyncScoreOutcome::State::Ready;
+            o.rank = ranking(r.cands, r.scores);
+            for (size_t i = 0; i < r.cands.size() && i < r.scores.size(); ++i) {
+                o.scores[r.cands[i]] = r.scores[i];
+            }
+            return o;
+        }
+        if (r.status == ScoreStatus::Timeout) {
+            o.state = logic::AsyncScoreOutcome::State::Pending;
+            o.why = "queued";
+            return o;
+        }
+        o.state = logic::AsyncScoreOutcome::State::Unavailable;
+        o.why = score_reason(r.status);
+        return o;
+    }
+
     logic::GenOutcome generate(const std::string & ctx, const std::string & in, int k, bool allow_sync) override {
         GenResult r = engine().generate(ctx, in, k, allow_sync ? sync_budget_ : budget_);
         logic::GenOutcome o;

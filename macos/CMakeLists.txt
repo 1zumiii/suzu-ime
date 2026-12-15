@@ -75,6 +75,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Settings/AppearanceView.swift
   SuzuSettings/Sources/Settings/ParametersView.swift
   SuzuSettings/Sources/Settings/EmojiMappingView.swift
+  SuzuSettings/Sources/Settings/FormulaWorkshopView.swift
   SuzuSettings/Sources/Dicts/DictStore.swift
   SuzuSettings/Sources/Dicts/DictsView.swift
   SuzuSettings/Sources/Settings/ShortcutsView.swift

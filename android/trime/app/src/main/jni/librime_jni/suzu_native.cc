@@ -3,6 +3,7 @@
 #include <rime/key_event.h>
 
 #include "frontend.h"
+#include "logic/formula_variants.h"
 #include "native/session.h"
 
 namespace suzu_jni {
@@ -262,6 +263,20 @@ std::tuple<int, int, std::vector<CandidateProto>> bulk_candidates(RimeSessionId 
   const int highlighted = n && n->active() ? static_cast<int>(n->highlighted())
                                            : static_cast<int>(rime_get_highlighted_candidate_index(id));
   return std::make_tuple(size, highlighted, std::move(list));
+}
+
+bool untouched(RimeSessionId id) {
+  NativeSession* n = native_for(id);
+  return !n || n->untouched();
+}
+
+int64_t compose_generation(RimeSessionId id) {
+  NativeSession* n = native_for(id);
+  return n ? static_cast<int64_t>(n->compose_generation()) : 0;
+}
+
+std::string validate_formula_yaml(const std::string& yaml) {
+  return suzu::logic::formula_validate_json(yaml);
 }
 
 }  // namespace suzu_jni

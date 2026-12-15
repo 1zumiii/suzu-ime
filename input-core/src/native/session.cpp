@@ -5,13 +5,17 @@
 #include "suzu_core.h"
 
 #include <algorithm>
+#include <cmath>
 #include <deque>
 #include <exception>
 #include <iterator>
+#include <limits>
 #include <mutex>
 #include <regex>
+#include <unordered_map>
 #include <vector>
 
+#include "logic/formula_variants.h"
 #include "logic/recent_words.h"
 #include "logic/rerank_filter.h"
 #include "logic/rerank_processor.h"
@@ -97,6 +101,11 @@ public:
                                                const std::string & code,
                                                int limit) override {
         return in_->dict_lookup_texts(schema, code, limit);
+    }
+    std::vector<logic::SessionHost::ExactDictEntry> lookup_exact_phrase(const std::string & syl1,
+                                                                        const std::string & syl2,
+                                                                        int limit) override {
+        return in_->lookup_exact_phrase(syl1, syl2, limit);
     }
 
 private:
@@ -310,6 +319,15 @@ struct NativeSession::Impl {
     std::string commit_out;      // 本次由 Suzu 上屏的文字
     std::string pending_prefix;  // 选了只覆盖前一段输入的 Suzu 候选：已选定、还没上屏的文字
 
+    // 造词工坊会话状态：当前组字固定规则快照版本，离开组字后刷新热重载
+    std::shared_ptr<const logic::FormulaSnapshot> composing_formula_snap;
+    logic::FormulaSpanHint active_formula_span;
+    std::string formula_inserted_text;
+    size_t formula_inserted_end = 0;
+    uint64_t compose_gen = 0;
+    bool was_composing = false;
+    bool last_commit_was_formula = false;
+
     // ------------------------------------------------------------ 拉取
     bool upstream(pipeline::Item & out) {
         if (!pending.empty()) {
@@ -377,9 +395,30 @@ struct NativeSession::Impl {
         hl = 0;
         tools_pos = 0;
         exhausted = true;
+        formula_inserted_text.clear();
+        formula_inserted_end = 0;
         if (!id || !cursor.open(sid)) {
             menu_id = nullptr;
+            if (was_composing) {
+                // 离开组字（取消或普通上屏结束）：仅保留刚通过公式上屏建立的下一段上文映射
+                if (!last_commit_was_formula) {
+                    global_state().formula_ctx.clear();
+                }
+                was_composing = false;
+                last_commit_was_formula = false;
+                composing_formula_snap.reset();
+                active_formula_span = {};
+            }
+            logic::shared().formulas.refresh(host->user_dir());
             return;
+        }
+        if (!was_composing) {
+            was_composing = true;
+            last_commit_was_formula = false;
+            active_formula_span = {};
+            ++compose_gen;
+            logic::shared().formulas.refresh(host->user_dir());
+            composing_formula_snap = logic::shared().formulas.current();
         }
         exhausted = false;
         refresh_tools();
@@ -404,6 +443,188 @@ struct NativeSession::Impl {
         }
         list = pulled.resolve(head);
         addons::drop_cold_generated(list, cold_check, input_compact);
+        apply_formula_candidate();
+    }
+
+    // 造词工坊 v0.3：支持独立词与句内（句首/句中/句末）完整公式片段识别、语义整句构句、区间保护与去重
+    void apply_formula_candidate() {
+        if (!composing_formula_snap || composing_formula_snap->empty()) return;
+        if (list.empty() || !pending_prefix.empty() || input_raw.empty()) return;
+        if (host->get_option("ascii_mode") || host->get_option("ai_no_log")) return;
+        if (host->schema_id().find("double_pinyin") != std::string::npos) return;
+        auto * a = api();
+        if (!a || a->get_caret_pos(static_cast<RimeSessionId>(sid)) != input_raw.size()) {
+            // 光标离开末尾时作废当前片段（v0.3 §1）
+            active_formula_span = {};
+            return;
+        }
+        // 要求没有已选前段（菜单起点为 0）
+        if (list[0].cand.start != 0) {
+            active_formula_span = {};
+            return;
+        }
+
+        const bool ai_on = host->get_option("ai_rerank");
+        const bool restricted = host->get_option("ai_no_log");
+        std::string base_ctx;
+        if (ai_on && !restricted) {
+            base_ctx = logic::session_context(*host, global_state(), &ai_backend());
+        }
+
+        bool any_pending_async = false;
+        auto translate_segment = [&](const std::string & seg_raw, const std::string & ctx_before) -> std::string {
+            if (seg_raw.empty()) return {};
+            bool ok = false;
+            auto q = host->query(seg_raw, logic::QuerySegment::Abc, 8, ok);
+            if (!ok || q.empty()) return {};
+            std::vector<std::string> full_cands;
+            for (const auto & c : q) {
+                if (c.end == seg_raw.size() && !c.text.empty()) {
+                    if (std::find(full_cands.begin(), full_cands.end(), c.text) == full_cands.end()) {
+                        full_cands.push_back(c.text);
+                    }
+                }
+            }
+            if (full_cands.empty()) return {};
+            if (ai_on && !restricted && !ctx_before.empty() && full_cands.size() >= 2 && ai_backend().is_ready()) {
+                auto ao = ai_backend().score_async(ctx_before, full_cands);
+                if (ao.state == logic::AsyncScoreOutcome::State::Ready) {
+                    double best_sc = -std::numeric_limits<double>::infinity();
+                    size_t best_idx = 0;
+                    bool has_valid = false;
+                    for (size_t i = 0; i < full_cands.size(); ++i) {
+                        auto it = ao.scores.find(full_cands[i]);
+                        if (it == ao.scores.end()) continue;
+                        if (!std::isfinite(it->second) || it->second <= -1e8) continue;
+                        if (!has_valid || it->second > best_sc) {
+                            best_sc = it->second;
+                            best_idx = i;
+                            has_valid = true;
+                        }
+                    }
+                    if (has_valid) return full_cands[best_idx];
+                } else if (ao.state == logic::AsyncScoreOutcome::State::Pending) {
+                    any_pending_async = true;
+                }
+            }
+            return full_cands[0];
+        };
+
+        std::unordered_map<std::string, std::string> prefix_cache;
+        auto resolve_prefix = [&](const std::string & p_raw) -> std::string {
+            auto it = prefix_cache.find(p_raw);
+            if (it != prefix_cache.end()) return it->second;
+            std::string txt = translate_segment(p_raw, base_ctx);
+            prefix_cache[p_raw] = txt;
+            return txt;
+        };
+
+        logic::FormulaEvalInput eval_in;
+        eval_in.raw_input = input_raw;
+        eval_in.ai_enabled = ai_on;
+        eval_in.restricted = restricted;
+        eval_in.model_context = base_ctx;
+
+        logic::FormulaMatchResult m;
+        try {
+            m = logic::evaluate_formula_in_sentence(*composing_formula_snap, eval_in, active_formula_span,
+                                                    *host, &ai_backend(), resolve_prefix);
+        } catch (const std::exception &) {
+            return;
+        }
+        if (!m.matched || m.surface.empty()) {
+            active_formula_span = {};
+            return;
+        }
+
+        // 记录当前有效命中区间（供后续续打优先沿用）
+        active_formula_span = {true, m.span_start, m.span_end};
+        if (m.pending_async) any_pending_async = true;
+
+        std::string prefix_text;
+        if (!m.prefix_raw.empty()) {
+            prefix_text = resolve_prefix(m.prefix_raw);
+            if (prefix_text.empty()) return;
+        }
+
+        std::string suffix_text;
+        if (!m.suffix_raw.empty()) {
+            const std::string & span_sem = m.semantic.empty() ? m.surface : m.semantic;
+            const std::string mid_ctx = base_ctx + prefix_text + span_sem;
+            suffix_text = translate_segment(m.suffix_raw, mid_ctx);
+            // 后段暂未闭合（例如末尾是未完成音节 zh）时保留普通候选，不伪造整句，也不清空 active_formula_span
+            if (suffix_text.empty()) {
+                if (any_pending_async) host->set_property("_suzu_stale", "1");
+                return;
+            }
+        }
+
+        if (any_pending_async) {
+            host->set_property("_suzu_stale", "1");
+        }
+
+        const std::string full_surface = prefix_text + m.surface + suffix_text;
+        const std::string full_semantic =
+            (!m.semantic.empty() && m.semantic != m.surface) ? (prefix_text + m.semantic + suffix_text) : std::string();
+
+        // 缺字过滤与隐藏过滤
+        logic::Shared & sh = logic::shared();
+        if (sh.glyph.bad(full_surface)) return;
+        const std::string span_raw_str = input_raw.substr(m.span_start, m.span_end - m.span_start);
+        if (cold_check && (cold_check(full_surface, input_compact) || cold_check(m.surface, span_raw_str))) return;
+
+        // 构造首位判定视图（保留普通候选真实来源）
+        std::vector<logic::FormulaNormalCandView> views;
+        views.reserve(list.size());
+        for (const auto & e : list) {
+            logic::FormulaNormalCandView v;
+            v.text = e.cand.text;
+            v.type = e.cand.type;
+            v.start = e.cand.start;
+            v.end = e.cand.end;
+            v.pinned = e.cand.pinned;
+            v.protected_mapping = (e.origin == pipeline::Origin::Derived || e.cand.type == "emoji");
+            v.confirmed_split = (e.cand.type == "sentence" &&
+                                 (e.origin == pipeline::Origin::Rime || e.origin == pipeline::Origin::Suzu));
+            v.confirmed_whole_word = (e.origin == pipeline::Origin::Rime &&
+                                      (e.cand.type == "phrase" || e.cand.type == "user_phrase"));
+            views.push_back(std::move(v));
+        }
+
+        auto dec = logic::decide_formula_position(views, full_surface, input_raw.size());
+        if (!dec.insert) return;
+
+        // 句内命中时额外在公式区间本身检查自然叠词与词库整词保护，避免加前后文绕过保护（v0.3 §4.1）
+        size_t insert_pos = dec.position;
+        if (insert_pos == 0 && (!m.prefix_raw.empty() || !m.suffix_raw.empty())) {
+            bool span_ok = false;
+            auto span_q = host->query(input_raw.substr(m.span_start, m.span_end - m.span_start),
+                                      logic::QuerySegment::Abc, 1, span_ok);
+            if (span_ok && !span_q.empty()) {
+                const auto & st = span_q[0];
+                const size_t span_len = m.span_end - m.span_start;
+                if (logic::is_natural_reduplication(st.text) ||
+                    (st.end == span_len && (st.type == "phrase" || st.type == "user_phrase"))) {
+                    insert_pos = 1;
+                }
+            }
+        }
+
+        Entry fe;
+        fe.cand.text = full_surface;
+        fe.cand.type = "formula";
+        fe.cand.start = 0;
+        fe.cand.end = input_raw.size();
+        fe.cand.src = -1;
+        fe.menu_index = -1;
+        fe.origin = pipeline::Origin::Suzu;
+        fe.formula_semantic = full_semantic;
+        fe.formula_rule_id = m.rule_id;
+
+        const size_t pos = std::min(insert_pos, list.size());
+        list.insert(list.begin() + static_cast<std::ptrdiff_t>(pos), std::move(fe));
+        formula_inserted_text = full_surface;
+        formula_inserted_end = input_raw.size();
     }
 
     // 让列表至少有 n 个候选（或上游已用完）；之后的候选经 keep_tail 过滤
@@ -423,6 +644,10 @@ struct NativeSession::Impl {
                     keep = true;
                 }
                 if (!keep) continue;
+            }
+            if (!formula_inserted_text.empty() && c.text == formula_inserted_text &&
+                c.start == 0 && c.end == formula_inserted_end) {
+                continue;
             }
             list.push_back({std::move(c), it.cand.src, it.origin, std::move(it.genuine)});
         }
@@ -461,11 +686,15 @@ struct NativeSession::Impl {
     }
 
     // ------------------------------------------------------------ 上屏与选择
-    void on_commit_hooks() {
+    void on_commit_hooks(bool is_formula = false, const std::string & formula_text = {}) {
         if (proc) proc->on_commit();
         if (app) app->on_commit();
         if (recent_ok) {
-            if (auto rec = last_commit(sid)) {
+            if (is_formula) {
+                logic::CommitRecord rec{formula_text, "formula"};
+                rw.on_commit(rec, host->get_option("suzu_pairs_off"), host->get_option("suzu_recent_off"),
+                             host->get_option("ai_no_log"));
+            } else if (auto rec = last_commit(sid)) {
                 rw.on_commit(*rec, host->get_option("suzu_pairs_off"), host->get_option("suzu_recent_off"),
                              host->get_option("ai_no_log"));
             }
@@ -476,6 +705,7 @@ struct NativeSession::Impl {
         ensure(i + 1);
         if (i >= list.size()) return false;
         const Entry e = list[i];
+        const bool is_formula = (e.origin == pipeline::Origin::Suzu && e.cand.type == "formula");
         logic::SelectQuery q;
         q.cand = e.cand;
         q.input = host->input();
@@ -484,6 +714,8 @@ struct NativeSession::Impl {
         if (proc) proc->on_select(q);
         auto * a = api();
         if (e.menu_index >= 0) {
+            global_state().formula_ctx.clear();
+            last_commit_was_formula = false;
             if (auto t = menu_candidate_text(sid, static_cast<size_t>(e.menu_index)); t && *t != e.cand.text) {
                 commit_fix.emplace_back(*t, e.cand.text);
             }
@@ -495,14 +727,23 @@ struct NativeSession::Impl {
         if (!r.committed.empty()) {
             commit_out += pending_prefix + r.committed;
             pending_prefix.clear();
+            if (is_formula && !e.formula_semantic.empty() && !host->get_option("ai_no_log")) {
+                global_state().formula_ctx = {e.cand.text, e.formula_semantic, true};
+                last_commit_was_formula = true;
+            } else {
+                global_state().formula_ctx.clear();
+                last_commit_was_formula = false;
+            }
             host->commit_override = r.committed;
             try {
-                on_commit_hooks();
+                on_commit_hooks(is_formula, r.committed);
             } catch (const std::exception &) {
             }
             host->commit_override.reset();
             if (a) a->clear_composition(static_cast<RimeSessionId>(sid));
         } else if (!r.rest_input.empty()) {
+            global_state().formula_ctx.clear();
+            last_commit_was_formula = false;
             pending_prefix += r.prefix + e.cand.text;
             if (a) a->set_input(static_cast<RimeSessionId>(sid), r.rest_input.c_str());
         }
@@ -526,6 +767,8 @@ struct NativeSession::Impl {
         if (tool_procs.empty()) return false;
         ensure(i + 1);
         if (i >= list.size()) return false;
+        // 造词工坊条目禁用不支持的菜单动作，禁止落到邻近 Rime 候选
+        if (list[i].origin == pipeline::Origin::Suzu && list[i].cand.type == "formula") return false;
         highlight(i);
         const std::string in_raw = host->input();
         const std::string in_compact = compact(in_raw);
@@ -947,6 +1190,11 @@ size_t NativeSession::highlighted() const {
 }
 
 bool NativeSession::untouched() const { return impl_->hl == 0 && impl_->pending_prefix.empty(); }
+
+uint64_t NativeSession::compose_generation() const {
+    std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);
+    return impl_->compose_gen;
+}
 
 void NativeSession::fill_snapshot(SnapshotData & d) {
     std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);

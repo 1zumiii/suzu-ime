@@ -28,4 +28,12 @@ EditKey edit_key_kind(const std::string & repr);
 // 宿主一次删掉多少无法确定，返回空值；非法 UTF-8 也返回空值
 std::optional<std::string> drop_last_char(const std::string & text);
 
+// 拼接刚上屏的 extra，若 base 末尾已包含 extra 则不重复追加
+std::string append_commit_once(const std::string & base, const std::string & extra);
+
+// 造词工坊下一段模型上文还原：仅当 active 且 raw_ctx 末尾完整匹配 surface 时，
+// 把最后这一次 surface 替换为 semantic（不替换上文中较早的同文）。
+std::string apply_formula_context(const std::string & raw_ctx, const std::string & surface,
+                                  const std::string & semantic, bool active);
+
 }  // namespace suzu::logic
