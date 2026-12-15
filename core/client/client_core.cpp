@@ -217,6 +217,9 @@ struct FormulaAsyncState {
         std::string key;
         std::string ctx;
         std::vector<std::string> cands;
+        int budget;
+        std::string dir;
+        int port;
     };
     std::vector<CacheEntry> cache;
     std::vector<Job> queue;
@@ -236,6 +239,7 @@ struct FormulaAsyncState {
     }
 
     void worker_loop() {
+        Connection c;
         for (;;) {
             Job job;
             {
@@ -245,12 +249,14 @@ struct FormulaAsyncState {
                 queue.erase(queue.begin());
             }
             std::vector<std::string> cs = head(job.cands, kMaxCandidates);
-            int budget = std::max(sync_budget_ms(), budget_ms());
+            const int budget = job.budget;
             std::vector<std::string> req = {"Q", std::to_string(budget), job.ctx};
             req.insert(req.end(), cs.begin(), cs.end());
             std::vector<std::string> rep;
-            Connection & c = fix_conn();
-            c.set_endpoint(conn().endpoint());
+            if (c.token_dir() != job.dir || c.port() != job.port) {
+                c.set_token_dir(job.dir);
+                c.set_port(job.port);
+            }
             bool ok = c.rpc(req, budget + kMarginMs, &rep) && !rep.empty() && rep[0] == "R";
             std::vector<std::string> rank;
             std::unordered_map<std::string, double> scores;
@@ -303,7 +309,8 @@ bool score(const std::string & ctx, const std::vector<std::string> & cands, int 
     return do_score(ctx, head(cands, kMaxCandidates), budget, why, ranked, scores);
 }
 
-logic::AsyncScoreOutcome formula_score_async(const std::string & ctx, const std::vector<std::string> & cands) {
+logic::AsyncScoreOutcome formula_score_async(const std::string & ctx, const std::vector<std::string> & cands,
+                                             const std::string & scope, bool submit) {
     logic::AsyncScoreOutcome o;
     if (cands.size() < 2) {
         o.state = logic::AsyncScoreOutcome::State::Unavailable;
@@ -316,7 +323,9 @@ logic::AsyncScoreOutcome formula_score_async(const std::string & ctx, const std:
         return o;
     }
     FormulaAsyncState & st = formula_async_state();
-    std::string key = FormulaAsyncState::make_key(ctx, cands);
+    const auto generation = conn().connected_generation();
+    std::string key = std::to_string(generation) + "|" + model_path() + "|" + scope + "|" +
+                      FormulaAsyncState::make_key(ctx, cands);
     std::lock_guard<std::mutex> lk(st.mu);
     for (const auto & e : st.cache) {
         if (e.key == key) {
@@ -326,12 +335,17 @@ logic::AsyncScoreOutcome formula_score_async(const std::string & ctx, const std:
             return o;
         }
     }
+    if (!submit && !st.inflight.count(key)) {
+        o.state = logic::AsyncScoreOutcome::State::Unavailable;
+        o.why = "expired";
+        return o;
+    }
     if (st.inflight.insert(key).second) {
         if (st.queue.size() >= FormulaAsyncState::kMaxQueue) {
             st.inflight.erase(st.queue.front().key);
             st.queue.erase(st.queue.begin());
         }
-        st.queue.push_back({key, ctx, cands});
+        st.queue.push_back({key, ctx, cands, std::max(sync_budget_ms(), budget_ms()), conn().token_dir(), conn().port()});
         if (!st.worker_started) {
             st.worker_started = true;
             std::thread([&st] { st.worker_loop(); }).detach();

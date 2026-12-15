@@ -922,8 +922,7 @@ std::optional<std::string> AppContext::app_context_text(const std::string & extr
     auto t = ai_->llm_context();
     if (t && t->size() + extra.size() > 0) {
         std::string merged = strip_spaces(append_commit_once(*t, extra));
-        const bool allow_map = st_.formula_ctx.active && !host_.get_option("ai_no_log");
-        std::string c = clean_context(apply_formula_context(merged, st_.formula_ctx.surface, st_.formula_ctx.semantic, allow_map));
+        std::string c = clean_context(st_.formula_ctx.map(host_, merged));
         if (han_count(c) >= 2) return c;
     }
     return std::nullopt;

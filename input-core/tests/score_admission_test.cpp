@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <future>
 #include <mutex>
+#include <thread>
 
 #include "runtime/engine.h"
 
@@ -132,6 +133,27 @@ int main() {
               "新请求应能计算此前无缓存的输入");
     }
 
+    if (failures == 0) {
+        // 主动异步任务不能被后续同批请求挤掉。固定第一条处于执行中，再检查去重和排队。
+        const auto start = engine.stats().queue_ms.count();
+        engine.set_fault_injection({100, true, true});
+        const std::vector<std::string> contexts{"正在输入前段", "正在输入原词", "正在输入后段"};
+        check(engine.score_async(contexts[0], cands).status == ScoreStatus::Timeout, "异步提交应立即返回");
+        const auto deadline = std::chrono::steady_clock::now() + kWait;
+        while (!engine.job_running() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        engine.set_fault_injection({});
+        for (const auto & ctx : contexts) {
+            engine.score_async(ctx, cands);
+            engine.score_async(ctx, cands);
+        }
+        while ((engine.job_running() || engine.queue_length()) && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        for (const auto & ctx : contexts)
+            check(engine.score_async(ctx, cands, false).cache_hit, "前段、原词和后段均应进入缓存");
+        check(engine.stats().queue_ms.count() == start + 3, "同一请求排队或运行期间不得重复提交");
+        check(engine.score_async("没有提交过", cands, false).status == ScoreStatus::Busy, "只查缓存不能发起新请求");
+    }
     if (failures == 0) std::puts("PASS: 新模型就绪后，有缓存和无缓存的旧请求均未进入缓存或队列");
     return failures == 0 ? 0 : 1;
 }

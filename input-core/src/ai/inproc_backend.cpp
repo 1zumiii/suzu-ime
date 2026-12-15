@@ -83,7 +83,8 @@ public:
         return o;
     }
 
-    logic::AsyncScoreOutcome score_async(const std::string & ctx, const std::vector<std::string> & cands0) override {
+    logic::AsyncScoreOutcome score_async(const std::string & ctx, const std::vector<std::string> & cands0,
+                                         const std::string &, bool submit) override {
         logic::AsyncScoreOutcome o;
         if (cands0.size() < 2) {
             o.state = logic::AsyncScoreOutcome::State::Unavailable;
@@ -91,7 +92,7 @@ public:
             return o;
         }
         std::vector<std::string> cands(cands0.begin(), cands0.begin() + std::min<size_t>(cands0.size(), 64));
-        ScoreResult r = engine().score_async(ctx, cands);
+        ScoreResult r = engine().score_async(ctx, cands, submit);
         if (r.status == ScoreStatus::Ok) {
             o.state = logic::AsyncScoreOutcome::State::Ready;
             o.rank = ranking(r.cands, r.scores);

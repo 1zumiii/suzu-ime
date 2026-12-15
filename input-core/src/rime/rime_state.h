@@ -101,6 +101,7 @@ struct RimeSessionState {
     RimeSessionId rime_id = 0;
     bool secure_saved_ai_valid = false;
     bool secure_saved_ai_rerank = true;
+    bool secure_saved_no_log = false;
     // 最近一次激活或按键时的宿主应用与安全输入状态；会话被清掉后重建时据此补回选项
     std::string app_id;
     bool secure_input = false;

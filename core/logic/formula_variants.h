@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "logic/ai_backend.h"
@@ -170,7 +171,9 @@ struct FormulaEvalInput {
     std::string model_context;      // 模型上文（仅多解消歧时用）
     bool ai_enabled = false;        // AI 重排开启
     bool restricted = false;        // 受限输入（不启用公式请求和语义映射）
-    bool allow_submit_async = true; // 本次是否允许提交新的异步打分（补刷时设为 false，只读缓存不重发）
+    bool allow_submit_async = true;
+    std::unordered_set<std::string> * submitted = nullptr;
+    std::string scope = {};
 };
 
 struct FormulaMatchResult {

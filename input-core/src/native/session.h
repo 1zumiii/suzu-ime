@@ -20,6 +20,9 @@
 
 namespace suzu::input::native {
 
+// 宿主快照来自任意线程。公式上文由上屏钩子和下一键负责预热，避免原文冲掉语义缓存。
+bool can_prepare_raw_context();
+
 class NativeSession {
 public:
     static std::unique_ptr<NativeSession> create(uintptr_t rime_id);

@@ -5,6 +5,7 @@
 #include "suzu_core.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <deque>
 #include <exception>
@@ -148,6 +149,11 @@ std::string compact(const std::string & in) {
 }
 
 }  // namespace
+
+bool can_prepare_raw_context() {
+    std::unique_lock<std::recursive_mutex> lk(logic::shared().mu, std::try_to_lock);
+    return lk.owns_lock() && !global_state().formula_ctx.active;
+}
 
 struct NativeSession::Impl {
     // 工具读的配置：方案配置叠上设置应用写的热更新覆盖层（ime-133），其余照会话适配
@@ -325,6 +331,7 @@ struct NativeSession::Impl {
     std::string formula_inserted_text;
     size_t formula_inserted_end = 0;
     uint64_t compose_gen = 0;
+    std::unordered_set<std::string> formula_submitted;
     bool was_composing = false;
     bool last_commit_was_formula = false;
 
@@ -406,6 +413,7 @@ struct NativeSession::Impl {
                 }
                 was_composing = false;
                 last_commit_was_formula = false;
+                formula_submitted.clear();
                 composing_formula_snap.reset();
                 active_formula_span = {};
             }
@@ -416,7 +424,9 @@ struct NativeSession::Impl {
             was_composing = true;
             last_commit_was_formula = false;
             active_formula_span = {};
-            ++compose_gen;
+            static std::atomic<uint64_t> next_generation{0};
+            compose_gen = ++next_generation;
+            formula_submitted.clear();
             logic::shared().formulas.refresh(host->user_dir());
             composing_formula_snap = logic::shared().formulas.current();
         }
@@ -471,7 +481,9 @@ struct NativeSession::Impl {
             base_ctx = logic::session_context(*host, global_state(), &ai_backend());
         }
 
+        const std::string scope = std::to_string(compose_gen) + ":" + std::to_string(composing_formula_snap->version);
         bool any_pending_async = false;
+        std::unordered_map<std::string, std::vector<std::string>> segment_options;
         auto translate_segment = [&](const std::string & seg_raw, const std::string & ctx_before) -> std::string {
             if (seg_raw.empty()) return {};
             bool ok = false;
@@ -486,8 +498,11 @@ struct NativeSession::Impl {
                 }
             }
             if (full_cands.empty()) return {};
+            segment_options.emplace(seg_raw, full_cands);
             if (ai_on && !restricted && !ctx_before.empty() && full_cands.size() >= 2 && ai_backend().is_ready()) {
-                auto ao = ai_backend().score_async(ctx_before, full_cands);
+                std::string key = scope + "|segment|" + seg_raw + "|" + ctx_before;
+                for (const auto & text : full_cands) key += '\x1e' + text;
+                auto ao = ai_backend().score_async(ctx_before, full_cands, key, formula_submitted.insert(key).second);
                 if (ao.state == logic::AsyncScoreOutcome::State::Ready) {
                     double best_sc = -std::numeric_limits<double>::infinity();
                     size_t best_idx = 0;
@@ -524,6 +539,8 @@ struct NativeSession::Impl {
         eval_in.ai_enabled = ai_on;
         eval_in.restricted = restricted;
         eval_in.model_context = base_ctx;
+        eval_in.scope = scope;
+        eval_in.submitted = &formula_submitted;
 
         logic::FormulaMatchResult m;
         try {
@@ -598,16 +615,30 @@ struct NativeSession::Impl {
         size_t insert_pos = dec.position;
         if (insert_pos == 0 && (!m.prefix_raw.empty() || !m.suffix_raw.empty())) {
             bool span_ok = false;
-            auto span_q = host->query(input_raw.substr(m.span_start, m.span_end - m.span_start),
-                                      logic::QuerySegment::Abc, 1, span_ok);
-            if (span_ok && !span_q.empty()) {
-                const auto & st = span_q[0];
-                const size_t span_len = m.span_end - m.span_start;
-                if (logic::is_natural_reduplication(st.text) ||
-                    (st.end == span_len && (st.type == "phrase" || st.type == "user_phrase"))) {
-                    insert_pos = 1;
+            auto span_q = host->query(span_raw_str, logic::QuerySegment::Abc, 8, span_ok);
+            // 独立查询的首选未必是整句采用的文字。只在普通首选能拆成已验证的
+            // 前段、完整散拼片段和后段时允许抢首位，无法对齐时保留普通首选。
+            bool split = false;
+            if (span_ok) {
+                for (const auto & c : span_q) {
+                    if (c.start || c.end != span_raw_str.size() || c.text.empty()) continue;
+                    // 普通句和公式句的前后段可能选中不同同音词，按各段完整候选对齐。
+                    const auto & top = views.front().text;
+                    const auto & left = segment_options[m.prefix_raw];
+                    const auto & right = segment_options[m.suffix_raw];
+                    auto aligns = [&](const std::string & prefix) {
+                        const size_t pos = prefix.size() + c.text.size();
+                        if (top.compare(0, prefix.size(), prefix) != 0 ||
+                            top.compare(prefix.size(), c.text.size(), c.text) != 0) return false;
+                        if (m.suffix_raw.empty()) return top.size() == pos;
+                        return std::find(right.begin(), right.end(), top.substr(pos)) != right.end();
+                    };
+                    if (m.prefix_raw.empty() ? !aligns("") : !std::any_of(left.begin(), left.end(), aligns)) continue;
+                    split = c.type == "sentence" && !logic::is_natural_reduplication(c.text);
+                    if (!split) break;
                 }
             }
+            if (!split) insert_pos = 1;
         }
 
         Entry fe;
@@ -728,7 +759,7 @@ struct NativeSession::Impl {
             commit_out += pending_prefix + r.committed;
             pending_prefix.clear();
             if (is_formula && !e.formula_semantic.empty() && !host->get_option("ai_no_log")) {
-                global_state().formula_ctx = {e.cand.text, e.formula_semantic, true};
+                global_state().formula_ctx = {e.cand.text, e.formula_semantic, true, host.get()};
                 last_commit_was_formula = true;
             } else {
                 global_state().formula_ctx.clear();
@@ -973,6 +1004,7 @@ NativeSession::NativeSession(std::unique_ptr<Impl> impl) : impl_(std::move(impl)
 NativeSession::~NativeSession() {
     if (!impl_) return;
     std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);
+    if (global_state().formula_ctx.owner == impl_->host.get()) global_state().formula_ctx.clear();
     impl_->conns.reset();
     try {
         if (impl_->proc) impl_->proc->fini();

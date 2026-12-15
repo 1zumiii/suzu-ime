@@ -378,10 +378,13 @@ void apply_secure_input_locked(RimeApi * api, RimeSessionState * ss, bool secure
     if (secure_input) {
         if (!ss->secure_saved_ai_valid) {
             ss->secure_saved_ai_rerank = api->get_option(ss->rime_id, "ai_rerank") != False;
+            ss->secure_saved_no_log = api->get_option(ss->rime_id, "ai_no_log") != False;
             ss->secure_saved_ai_valid = true;
         }
+        api->set_option(ss->rime_id, "ai_no_log", True);
         api->set_option(ss->rime_id, "ai_rerank", False);
     } else if (ss->secure_saved_ai_valid) {
+        api->set_option(ss->rime_id, "ai_no_log", ss->secure_saved_no_log ? True : False);
         api->set_option(ss->rime_id, "ai_rerank", ss->secure_saved_ai_rerank ? True : False);
         ss->secure_saved_ai_valid = false;
     }
@@ -740,6 +743,7 @@ SnapshotData rime_session_activate(RimeCoreState * core_state, RimeSessionState 
     session_state->secure_input = secure_input;
     RimeSessionId id = ensure_session_locked(core_state, session_state);
     RimeApi * api = rime();
+    note_refreshable_locked(core_state, owner, false);
     if (id != 0 && api) apply_session_options_locked(core_state, session_state, api);
     return capture_locked(session_state, api, id, /*handled=*/false);
 }
@@ -792,8 +796,13 @@ SnapshotData rime_session_process_key(RimeCoreState * core_state, RimeSessionSta
     core_state->has_global_ascii_mode = true;
     core_state->global_ascii_punct = api->get_option(id, "ascii_punct") != False;
     core_state->has_global_ascii_punct = true;
+    // 在生成候选前登记，避免快速完成的异步任务把通知发给上一键。释放键保留原令牌。
+    if (!(modifiers & (1 << 30))) {
+        const bool editing = (keycode >= 'a' && keycode <= 'z') || keycode == '\'' || keycode == 0xff08;
+        note_refreshable_locked(core_state, owner, editing && handled && !secure_input);
+    }
     SnapshotData snap = capture_locked(session_state, api, id, handled);
-    note_refreshable_locked(core_state, owner, snap.composing && !snap.preedit.empty());
+    if (!snap.composing || snap.preedit.empty()) note_refreshable_locked(core_state, owner, false);
     diag_after_key_locked(core_state, session_state, api, id, keycode, modifiers, handled, snap);
     return snap;
 }
@@ -818,7 +827,7 @@ SuzuStatus rime_session_command(RimeCoreState * core_state, RimeSessionState * s
         if (arg < 0 || kind < SUZU_HOST_EDIT_BACKSPACE || kind > SUZU_HOST_EDIT_OTHER || count > SUZU_HOST_EDIT_MAX_REPEAT)
             return SUZU_E_INVALID_ARGUMENT;
     }
-    if (command != SUZU_CMD_REFRESH && command != SUZU_CMD_HOST_EDIT)
+    if (command != SUZU_CMD_REFRESH)
         note_refreshable_locked(core_state, owner, false);   // 用户操作了候选：不再补刷
     bool ok = false;
 #if defined(SUZU_NATIVE_PIPELINE)
@@ -942,6 +951,11 @@ SuzuStatus rime_session_set_option(RimeCoreState * core_state, RimeSessionState 
     RimeSessionId id = ensure_session_locked(core_state, session_state);
     RimeApi * api = rime();
     if (!api || id == 0) return SUZU_E_NOT_READY;
+    note_refreshable_locked(core_state, session_state->owner, false);
+    if (session_state->secure_input) {
+        if (std::strcmp(option, "ai_no_log") == 0) value = true;
+        if (std::strcmp(option, "ai_rerank") == 0) value = false;
+    }
     api->set_option(id, option, value ? True : False);
     if (std::strcmp(option, "ascii_mode") == 0) {
         core_state->global_ascii_mode = value;

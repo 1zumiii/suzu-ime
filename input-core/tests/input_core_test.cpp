@@ -276,6 +276,23 @@ int run_core_test(const fs::path & root) {
     CHECK(suzu_session_activate(session, &host, &snap) == SUZU_OK);
     suzu_snapshot_release(snap);
 
+    // 安全输入须同时关闭模型和工坊，并保留进入前已有的隐私设置。
+    for (bool previous : {false, true}) {
+        CHECK(suzu_session_set_option(session, "ai_no_log", previous, nullptr) == SUZU_OK);
+        host.secure_input = true;
+        CHECK(suzu_session_activate(session, &host, &snap) == SUZU_OK);
+        suzu_snapshot_release(snap);
+        CHECK(suzu_session_get_option(session, "ai_no_log", &opt_val) == SUZU_OK && opt_val);
+        CHECK(suzu_session_get_option(session, "ai_rerank", &opt_val) == SUZU_OK && !opt_val);
+        CHECK(suzu_session_set_option(session, "ai_no_log", false, nullptr) == SUZU_OK);
+        CHECK(suzu_session_get_option(session, "ai_no_log", &opt_val) == SUZU_OK && opt_val);
+        host.secure_input = false;
+        CHECK(suzu_session_activate(session, &host, &snap) == SUZU_OK);
+        suzu_snapshot_release(snap);
+        CHECK(suzu_session_get_option(session, "ai_no_log", &opt_val) == SUZU_OK && opt_val == previous);
+    }
+    CHECK(suzu_session_set_option(session, "ai_no_log", false, nullptr) == SUZU_OK);
+
     // 0) 随时可按的开关键（ime-177）：键位读设置，带 Shift 的符号两种写法都认；改键后旧的默认键交给应用
     {
         constexpr int32_t kS = 1 << 0, kC = 1 << 2, kA = 1 << 3;

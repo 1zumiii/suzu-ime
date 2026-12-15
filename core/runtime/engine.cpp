@@ -289,6 +289,7 @@ struct Engine::ScoreJob {
     std::condition_variable done_cv;
     bool done = false;
     bool abandoned = false;    // 等待方已超时返回
+    bool async = false;        // 主动异步提交，仍需完成并通知补刷
     bool ok = false;
     std::vector<double> scores;
     bool is_lattice = false;
@@ -683,7 +684,7 @@ void Engine::wait_job(std::unique_lock<std::mutex> & lk, const std::shared_ptr<S
 
 std::shared_ptr<Engine::ScoreJob> Engine::begin_score(const std::string & context, const std::vector<std::string> & cands,
                                                       Clock::time_point t0, ScoreResult * res, bool enqueue,
-                                                      bool background) {
+                                                      bool background, bool async) {
     std::shared_ptr<const Vocab> vocab;
     int chars, max_cands;
     {
@@ -764,6 +765,21 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_score(const std::string & contex
     job->submitted = Clock::now();
     // 每层词元少时耗时由解码次数决定，每层词元多时由词元数决定，取两者中大的
     job->est_ms = std::max(decode_ms_base_ * job->est_decodes, token_ms_base_ * job->est_tokens);
+    if (async) {
+        // 与缓存检查共用同一把锁，排队及执行中的请求都要去重。
+        auto same = [&](const auto & other) {
+            return other && other->async && other->wgen == job->wgen && other->key == job->key;
+        };
+        if (same(running_async_) || std::any_of(score_queue_.begin(), score_queue_.end(), same)) {
+            res->status = ScoreStatus::Timeout;
+            return nullptr;
+        }
+        if (!enqueue || score_queue_.size() >= 8) {
+            res->status = ScoreStatus::Busy;
+            return nullptr;
+        }
+        job->async = true;
+    }
     if (enqueue) {
         push_job_locked(job);
         cv_.notify_all();
@@ -907,29 +923,11 @@ ScoreResult Engine::score(const std::string & context, const std::vector<std::st
     return res;
 }
 
-ScoreResult Engine::score_async(const std::string & context, const std::vector<std::string> & cands) {
-    const Clock::time_point t0 = Clock::now();
+ScoreResult Engine::score_async(const std::string & context, const std::vector<std::string> & cands, bool submit) {
     ScoreResult res;
-    auto job = begin_score(context, cands, t0, &res, /*enqueue=*/false, /*background=*/false);
-    if (!job) return res;  // 缓存命中（Ok）或不可用（Disabled/Loading/NoModel/NoContext 等）
-    {
-        std::lock_guard<std::mutex> lk(mu_);
-        // 相同请求已在队列中时不再重复入队
-        bool already_queued = false;
-        for (const auto & qj : score_queue_) {
-            if (!qj->gen && !qj->is_lattice && !qj->is_typo && qj->key == job->key) {
-                already_queued = true;
-                break;
-            }
-        }
-        if (!already_queued) {
-            job->abandoned = true;  // 后台算完进缓存后通过 late_result_observer 触发补刷
-            push_job_locked(job);
-            cv_.notify_all();
-        }
+    if (begin_score(context, cands, Clock::now(), &res, submit, false, true)) {
+        res.status = ScoreStatus::Timeout;  // Pending，不等待也不计入熔断
     }
-    res.status = ScoreStatus::Timeout;
-    res.over_budget = true;
     return res;
 }
 
@@ -1294,7 +1292,7 @@ void Engine::set_late_result_observer(LateResultObserver observer) {
 }
 
 std::shared_ptr<const LateResultObserver> Engine::late_observer_for_locked(const ScoreJob & job) {
-    if (job.background || !job.abandoned || !job.ok || !score_queue_.empty()) return {};
+    if (job.background || (!job.abandoned && !job.async) || !job.ok || !score_queue_.empty()) return {};
     std::lock_guard<std::mutex> lk(observer_mu_);
     return late_observer_;
 }
@@ -1338,7 +1336,7 @@ void Engine::push_job_locked(const std::shared_ptr<ScoreJob> & job) {
         return;
     }
     // 前台任务排在尚未开始的后台打分之前，前台之间保持先来后到
-    auto it = std::find_if(score_queue_.begin(), score_queue_.end(), [](const auto & j) { return j->background; });
+    auto it = std::find_if(score_queue_.begin(), score_queue_.end(), [&](const auto & j) { return j->background || (!job->async && j->async); });
     score_queue_.insert(it, job);
 }
 
@@ -1513,6 +1511,7 @@ void Engine::worker_main() {
         if (!score_queue_.empty()) {
             auto job = score_queue_.front();
             score_queue_.pop_front();
+            if (job->async) running_async_ = job;
             if (job->abandoned && (job->is_typo || !score_queue_.empty())) {   // 纠错无后台结果，超时即丢弃
                 job->done = true;
                 job->done_cv.notify_all();
@@ -1542,6 +1541,7 @@ void Engine::worker_main() {
             if (aborted && model_) model_->reset();
             if (aborted && typo_model_) typo_model_->reset();
             lk.lock();
+            running_async_.reset();
             running_since_ms_ = 0;
             if (warm_.load(std::memory_order_relaxed) && ++warm_jobs_ >= kWarmJobs) {
                 warm_.store(false, std::memory_order_relaxed);

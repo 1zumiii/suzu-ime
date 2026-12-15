@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "logic/ai_backend.h"
+#include "logic/context_text.h"
 #include "logic/formula_variants.h"
 #include "logic/glyph_guard.h"
 #include "logic/personal_pairs.h"
@@ -127,10 +128,22 @@ struct SessionState {
         std::string surface;
         std::string semantic;
         bool active = false;
+        const SessionHost * owner = nullptr;
+        std::string map(const SessionHost & host, const std::string & text) {
+            if (!active || owner != &host) return text;
+            if (host.get_option("ai_no_log")) {
+                clear();
+                return text;
+            }
+            auto mapped = apply_formula_context(text, surface, semantic, true);
+            if (!text.empty() && mapped == text) clear();  // 已观察到不一致，不允许同文跳转后重新命中
+            return mapped;
+        }
         void clear() {
             surface.clear();
             semantic.clear();
             active = false;
+            owner = nullptr;
         }
     } formula_ctx;
 };

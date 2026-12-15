@@ -175,6 +175,9 @@ class Rime {
     return suzu_jni::bulk_candidates(session(), 16);
   }
 
+  bool untouched() { return suzu_jni::untouched(session(false)); }
+  int64_t composeGeneration() { return suzu_jni::compose_generation(session(false)); }
+
   void exit() {
     suzu_jni::drop();
     session_.reset();
@@ -469,12 +472,12 @@ Java_com_osfans_trime_core_Rime_getRimeResponse(JNIEnv* env, jclass clazz,
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_osfans_trime_core_Rime_getRimeUntouched(JNIEnv* env, jclass clazz) {
-  return suzu_jni::untouched(Rime::Instance().session(false));
+  return Rime::Instance().untouched();
 }
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_osfans_trime_core_Rime_getRimeComposeGen(JNIEnv* env, jclass clazz) {
-  return suzu_jni::compose_generation(Rime::Instance().session(false));
+  return Rime::Instance().composeGeneration();
 }
 
 extern "C" JNIEXPORT jstring JNICALL

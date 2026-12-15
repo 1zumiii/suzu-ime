@@ -1377,11 +1377,12 @@ FormulaMatchResult evaluate_formula(const FormulaSnapshot & snap,
         if (merged.size() > 1) {
             res.disambig_sources.reserve(merged.size());
             for (const auto & c : merged) res.disambig_sources.push_back(c.text);
-            res.async_key = make_async_key(snap.version, in.raw_input, in.model_context, res.disambig_sources);
+            res.async_key = in.scope + "|" + make_async_key(snap.version, in.raw_input, in.model_context, res.disambig_sources);
 
             bool disambiguated_by_model = false;
             if (ai && in.ai_enabled && !in.model_context.empty() && ai->is_ready()) {
-                AsyncScoreOutcome ao = ai->score_async(in.model_context, res.disambig_sources);
+                const bool submit = in.allow_submit_async && (!in.submitted || in.submitted->insert(res.async_key).second);
+                AsyncScoreOutcome ao = ai->score_async(in.model_context, res.disambig_sources, res.async_key, submit);
                 if (ao.state == AsyncScoreOutcome::State::Ready) {
                     // 只在组内比较有限分数；分数相同沿用确定性回退顺序（即 merged 顺序）
                     double best_score = -std::numeric_limits<double>::infinity();
@@ -1599,6 +1600,7 @@ FormulaMatchResult evaluate_formula_in_sentence(const FormulaSnapshot & snap,
         const auto & sp = spans[i];
         FormulaEvalInput sub_in = in;
         sub_in.raw_input = sp.span_raw;
+        sub_in.scope += "|" + std::to_string(sp.start) + ":" + std::to_string(sp.end) + "|" + sp.prefix_raw;
         if (!sp.prefix_raw.empty() && prefix_text_fn) {
             std::string ptxt = prefix_text_fn(sp.prefix_raw);
             if (!ptxt.empty()) sub_in.model_context += ptxt;

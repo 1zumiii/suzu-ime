@@ -50,14 +50,18 @@ struct FakeDaemon {
         if (th.joinable()) th.join();
     }
     void loop() {
+        std::vector<std::thread> clients;
         while (!stop) {
             pollfd pf{listen_fd, POLLIN, 0};
             if (poll(&pf, 1, 50) <= 0) continue;
             int fd = accept(listen_fd, nullptr, nullptr);
             if (fd < 0) continue;
-            serve(fd);
-            ::close(fd);
+            clients.emplace_back([this, fd] {
+                serve(fd);
+                ::close(fd);
+            });
         }
+        for (auto & client : clients) client.join();
     }
     void serve(int fd) {
         std::vector<std::string> req;
@@ -286,6 +290,20 @@ TCASE("daemon_backend") {
     d.version = "4";
     sc::conn().close();
     CHECK_EQ(typo("old").why, std::string("unsupported"));
+
+    // 异步连接与主连接并行，同键补刷只读缓存，切换模型或换代不能复用旧响应。
+    const int calls = d.rpc_count;
+    auto batch = ai.score_async("测试上下文", cands, "scope-1", true);
+    CHECK(batch.state == AsyncScoreOutcome::State::Pending);
+    for (int i = 0; i < 100 && batch.state == AsyncScoreOutcome::State::Pending; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        batch = ai.score_async("测试上下文", cands, "scope-1", false);
+    }
+    CHECK(batch.state == AsyncScoreOutcome::State::Ready);
+    CHECK_EQ(d.rpc_count.load(), calls + 1);
+    CHECK(ai.score_async("测试上下文", cands, "scope-2", false).state == AsyncScoreOutcome::State::Unavailable);
+    sc::set_model_path("/m/other.gguf");
+    CHECK(ai.score_async("测试上下文", cands, "scope-1", false).state == AsyncScoreOutcome::State::Unavailable);
 
     // 守护进程卡住：等到时限，原因 timeout，计数加一；之后进入退避，立即返回 down
     o = ai.score("slow", cands, false);

@@ -6,6 +6,10 @@
 #include "platform/ctxlink.h"
 #include "suzu_core.h"
 
+#if defined(SUZU_NATIVE_PIPELINE)
+#include "native/session.h"
+#endif
+
 #if defined(SUZU_HAS_AI)
 #include "runtime/engine.h"
 #endif
@@ -44,6 +48,9 @@ const char * source_name(int32_t source) {
 void maybe_prepare_async(const std::string & text) {
 #if defined(SUZU_HAS_AI)
     if (text.empty()) return;
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (!native::can_prepare_raw_context()) return;
+#endif
     // 去掉空白字符后做后台预解码（与业务层的上文接入层 AppContext 一致）。
     // Engine::prepare 线程安全且不阻塞；模型未就绪时仅按需触发加载并立即返回。
     std::string compact;

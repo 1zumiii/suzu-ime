@@ -314,10 +314,7 @@ std::vector<Cand> place_mapped(std::vector<Cand> cap, const std::vector<MappedCa
 // ---------------------------------------------------------------- 上文
 
 std::string session_context(SessionHost & host, SessionState & st, AiBackend * ai, const std::string & extra) {
-    const bool allow_formula_map = st.formula_ctx.active && !host.get_option("ai_no_log");
-    auto map_ctx = [&](const std::string & raw) -> std::string {
-        return apply_formula_context(raw, st.formula_ctx.surface, st.formula_ctx.semantic, allow_formula_map);
-    };
+    auto map_ctx = [&](const std::string & raw) { return st.formula_ctx.map(host, raw); };
     std::string base;
     for (const auto & h : st.history) base += h;
     if (!st.app_ctx) return map_ctx(append_commit_once(base, extra));

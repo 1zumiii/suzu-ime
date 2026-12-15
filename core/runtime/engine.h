@@ -232,7 +232,7 @@ public:
     ScoreResult score(const std::string & context, const std::vector<std::string> & cands, double budget_ms);
     // 非阻塞异步打分（造词工坊多解组内消歧用）：命中缓存立刻返回 Ok；未命中则去重入队并立刻返回 Timeout（0ms 等待），
     // 不计入熔断统计，后台算完进缓存后触发 late_result_observer 通知补刷。
-    ScoreResult score_async(const std::string & context, const std::vector<std::string> & cands);
+    ScoreResult score_async(const std::string & context, const std::vector<std::string> & cands, bool submit = true);
     // 候选生成：按输入串（拼音、简拼或两者混合）在词典里匹配，由模型按上文挑出前 k 个。时限与缓存同 score。
     // 全拼输入（能完整切成纯音节）不生成，返回 NotApplicable。
     GenResult generate(const std::string & context, const std::string & input, int k, double budget_ms);
@@ -337,7 +337,7 @@ private:
                                       bool * has_plain_out = nullptr, double * plain_out = nullptr);
     std::shared_ptr<ScoreJob> begin_score(const std::string & context, const std::vector<std::string> & cands,
                                           Clock::time_point t0, ScoreResult * res, bool enqueue = true,
-                                          bool background = false);
+                                          bool background = false, bool async = false);
     void finish_score(const std::shared_ptr<ScoreJob> & job, Clock::time_point deadline, double budget_ms, ScoreResult * res);
     std::shared_ptr<ScoreJob> begin_generate(const std::string & context, const std::string & input, int k,
                                              Clock::time_point t0, GenResult * res, bool enqueue = true);
@@ -428,6 +428,7 @@ private:
     std::shared_ptr<const LoadObserver> load_observer_;
 
     std::deque<std::shared_ptr<ScoreJob>> score_queue_;
+    std::shared_ptr<ScoreJob> running_async_;
     bool prepare_pending_ = false;
     TokenSeq prepare_ctx_;
     TokenSeq last_prepared_;

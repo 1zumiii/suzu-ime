@@ -49,8 +49,8 @@ public:
     bool prepare(const std::string &) override { return ready; }
     bool is_ready() override { return ready; }
 
-    AsyncScoreOutcome score_async(const std::string & ctx, const std::vector<std::string> & cands) override {
-        async_calls++;
+    AsyncScoreOutcome score_async(const std::string & ctx, const std::vector<std::string> & cands, const std::string &, bool submit) override {
+        if (submit) async_calls++;
         last_ctx = ctx;
         last_cands = cands;
         AsyncScoreOutcome o;
@@ -296,6 +296,19 @@ TCASE("formula_homophone_disambiguation_and_fallback") {
     CHECK(m_pend.matched && m_pend.pending_async && m_pend.used_fallback);
     CHECK_EQ(m_pend.chosen_source, std::string("高词"));
 
+    std::unordered_set<std::string> submitted;
+    FormulaEvalInput input{"eeyouxinxin", "真是", true, false, true, &submitted, "session-1"};
+    const int before = ai.async_calls;
+    auto first = evaluate_formula_in_sentence(*r.snapshot, input, {}, host, &ai);
+    input.raw_input += "a";
+    auto next = evaluate_formula_in_sentence(*r.snapshot, input, {}, host, &ai);
+    CHECK(first.pending_async && next.pending_async && first.async_key == next.async_key);
+    CHECK_EQ(ai.async_calls, before + 1);
+    input.scope = "session-2";
+    auto fresh = evaluate_formula_in_sentence(*r.snapshot, input, {}, host, &ai);
+    CHECK(fresh.async_key != next.async_key);
+    CHECK_EQ(ai.async_calls, before + 2);
+
     // 6. AI 关闭 / 模型未加载 / 无上文：不发请求，走确定性回退
     int calls_before = ai.async_calls;
     auto m_off = evaluate_formula(*r.snapshot, {"eeyouxinxin", "偏向低词", /*ai_enabled=*/false, false, true}, host, &ai);
@@ -428,7 +441,9 @@ TCASE("formula_next_segment_context_and_learning_isolation") {
     st.app_ctx = true;
     st.history_mode = true;
     st.history = {"真是", "恶恶又心心"};
-    st.formula_ctx = {"恶恶又心心", "恶心", true};
+    st.formula_ctx = {"恶恶又心心", "恶心", true, &host};
+    FormulaFakeHost other;
+    CHECK_EQ(session_context(other, st, &ai), std::string("真是恶恶又心心"));
 
     CHECK_EQ(session_context(host, st, &ai), std::string("真是恶心"));
     // 宿主历史本身不变
@@ -437,6 +452,13 @@ TCASE("formula_next_segment_context_and_learning_isolation") {
     host.set_option("ai_no_log", true);
     CHECK_EQ(session_context(host, st, &ai), std::string("真是恶恶又心心"));
     host.set_option("ai_no_log", false);
+
+    CHECK(!st.formula_ctx.active);
+    st.formula_ctx = {"恶恶又心心", "恶心", true, &host};
+    st.history = {"文字已经不同"};
+    CHECK_EQ(session_context(host, st, &ai), std::string("文字已经不同"));
+    st.history = {"真是恶恶又心心"};
+    CHECK_EQ(session_context(host, st, &ai), std::string("真是恶恶又心心"));
 
     // 4. RecentWords & PersonalPairs 隔离：公式上屏不记近期词，并断开前后词对
     auto dir = t::fresh_dir("formula_recent");
