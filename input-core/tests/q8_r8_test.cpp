@@ -52,6 +52,23 @@ void test_memory(const char * scratch) {
         GGML_ASSERT(!load(32)); // 目录不可用时回退
     }
     GGML_ASSERT(!suzu::R8Cache::current && std::memcmp(live.get(), buf.data(), buf.size()) == 0);
+
+    // 释放只读文件映射的页后再读，内容从文件换回
+    const auto src = fs::absolute(scratch) / "r8-source.bin";
+    std::ofstream(src, std::ios::binary).write(reinterpret_cast<const char *>(buf.data()), buf.size());
+    int fd = open(src.c_str(), O_RDONLY);
+    GGML_ASSERT(fd >= 0);
+    void * map = mmap(nullptr, buf.size(), PROT_READ, MAP_SHARED, fd, 0);
+    close(fd);
+    GGML_ASSERT(map != MAP_FAILED);
+    {
+        suzu::R8Cache cache(true, "", true);
+        GGML_ASSERT(suzu::R8Cache::source_mapped);
+        suzu::R8Cache::release_source(static_cast<char *>(map) + 1, buf.size() - 2);
+    }
+    GGML_ASSERT(!suzu::R8Cache::source_mapped && std::memcmp(map, buf.data(), buf.size()) == 0);
+    munmap(map, buf.size());
+    fs::remove(src);
 }
 
 ggml_backend_buffer_type_t repack_buffer(ggml_backend_t backend) {

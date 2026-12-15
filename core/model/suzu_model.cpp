@@ -235,7 +235,7 @@ std::unique_ptr<SuzuModel> SuzuModel::load(const ModelOptions & opt, std::string
     }
     mp.use_extra_bufts = opt.repack && !opt.use_gpu;
 #ifdef SUZU_R8_CACHE
-    R8Cache cache(mp.use_extra_bufts, opt.model_path);
+    R8Cache cache(mp.use_extra_bufts, opt.model_path, mp.load_mode == LLAMA_LOAD_MODE_MMAP);
 #endif
     ModelFile file(nullptr, &std::fclose);
     llama_model * raw_model = nullptr;

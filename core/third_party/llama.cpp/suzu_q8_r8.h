@@ -34,12 +34,16 @@ class suzu_q8_r8 final : public tensor_traits_base {
                 traits->mapping = std::move(mapped);
                 cache->owners->push_back(traits);
                 t->extra = traits.get();
+                suzu::R8Cache::release_source(data, size);
                 return 0;
             }
         }
         if (mapping) mapping.reset();
 #endif
         pack(t, data, t->data);
+#if defined(__APPLE__) || defined(__ANDROID__)
+        suzu::R8Cache::release_source(data, size);
+#endif
         return 0;
     }
 

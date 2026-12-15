@@ -38,12 +38,16 @@ struct R8Cache {
     using Owners = std::vector<std::shared_ptr<void>>;
     std::shared_ptr<Owners> owners = std::make_shared<Owners>();
     inline static thread_local R8Cache * current = nullptr;
+    // 加载器把张量直接从 llama.cpp 的只读文件映射交给重排
+    inline static thread_local bool source_mapped = false;
     R8Cache * previous = current;
+    bool previous_mapped = source_mapped;
     std::filesystem::path dir;
 
-    explicit R8Cache(bool enabled, const std::string & model_path = "") {
+    explicit R8Cache(bool enabled, const std::string & model_path = "", bool mapped = false) {
         (void)model_path;
         current = nullptr;
+        source_mapped = enabled && mapped;
         if (!enabled) return;
 #if defined(_WIN32)
         // 每个用户自己的 %LOCALAPPDATA%，与模型目录分开，便于一处清理
@@ -83,7 +87,33 @@ struct R8Cache {
         trim();
         current = this;
     }
-    ~R8Cache() { current = previous; }
+    ~R8Cache() {
+        current = previous;
+        source_mapped = previous_mapped;
+    }
+
+    // 重排后原始数据不再需要，把它的映射页移出本进程。映射是共享只读的文件页，
+    // 之后再读（输出层与 token_embd 共用同一段字节）会从文件重新换入。
+    static void release_source(const void * data, size_t bytes) {
+#if defined(_WIN32)
+        (void)data;
+        (void)bytes;
+#else
+        if (!source_mapped || !bytes) return;
+        static const uintptr_t page = static_cast<uintptr_t>(sysconf(_SC_PAGESIZE));
+        const uintptr_t begin = (reinterpret_cast<uintptr_t>(data) + page - 1) & ~(page - 1);
+        const uintptr_t end = (reinterpret_cast<uintptr_t>(data) + bytes) & ~(page - 1);
+        if (end <= begin) return;
+        void * p = reinterpret_cast<void *>(begin);
+#ifdef __APPLE__
+        // macOS 的 madvise（DONTNEED、PAGEOUT）不减文件映射的驻留页，MS_INVALIDATE 才会
+        msync(p, end - begin, MS_INVALIDATE);
+#else
+        // Linux 的 MS_INVALIDATE 不动页表，DONTNEED 解除映射，页仍在页缓存里
+        madvise(p, end - begin, MADV_DONTNEED);
+#endif
+#endif
+    }
     R8Cache(const R8Cache &) = delete;
     R8Cache & operator=(const R8Cache &) = delete;
 
