@@ -69,7 +69,10 @@ else()
   set(_suzu_r8_default OFF)
 endif()
 option(SUZU_ARM_Q8_R8 "ARM DotProd 的 Q8_0 权重重排使用八列内核" ${_suzu_r8_default})
-if(SUZU_ARM_Q8_R8 AND GGML_CPU_REPACK AND (APPLE OR ANDROID))
+# x86：b11632 没有 Q8_0 重排。AVX-512 VNNI 内核只在这一处按该指令集编译，运行时检测到才选用，否则用 AVX2 内核，
+# DLL 仍是 AVX2 基线（ime-191）
+option(SUZU_X86_Q8_R8 "x86 的 Q8_0 权重重排（AVX-512 VNNI 与 AVX2 两个内核，运行时选择）" ${WIN32})
+if(GGML_CPU_REPACK AND ((SUZU_ARM_Q8_R8 AND (APPLE OR ANDROID)) OR (SUZU_X86_Q8_R8 AND WIN32)))
   include("${CMAKE_CURRENT_LIST_DIR}/arm_q8_r8.cmake")
 endif()
 

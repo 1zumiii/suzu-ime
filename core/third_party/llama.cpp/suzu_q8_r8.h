@@ -152,6 +152,8 @@ static const ggml::cpu::tensor_traits * suzu_select_q8_r8(const ggml_tensor * w)
     static const ggml::cpu::repack::suzu_q8_r8 kernel;
     return &kernel;
 }
+#elif defined(__x86_64__) || defined(_M_X64)
+#include "suzu_x86_q8_r8.h"
 #else
 static const ggml::cpu::tensor_traits * suzu_select_q8_r8(const ggml_tensor *) {
     return nullptr;

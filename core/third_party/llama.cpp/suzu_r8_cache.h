@@ -1,9 +1,21 @@
 #pragma once
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <intrin.h>
+#include <atomic>
+#else
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -33,6 +45,20 @@ struct R8Cache {
         (void)model_path;
         current = nullptr;
         if (!enabled) return;
+#if defined(_WIN32)
+        // 每个用户自己的 %LOCALAPPDATA%，与模型目录分开，便于一处清理
+        if (const wchar_t * env_dir = _wgetenv(L"SUZU_R8_CACHE_DIR"); env_dir && *env_dir) {
+            dir = env_dir;
+        } else if (const wchar_t * local = _wgetenv(L"LOCALAPPDATA"); local && *local) {
+            dir = std::filesystem::path(local) / L"Suzu" / L"cache" / L"r8-v2";
+        } else {
+            return;
+        }
+        if (!dir.is_absolute()) return;
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        if (ec || !std::filesystem::is_directory(std::filesystem::symlink_status(dir, ec)) || ec) return;
+#else
         const char * env_dir = std::getenv("SUZU_R8_CACHE_DIR");
         if (env_dir && *env_dir == '/') {
             dir = env_dir;
@@ -53,6 +79,7 @@ struct R8Cache {
         struct stat st;
         if (ec || lstat(dir.c_str(), &st) || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() ||
             chmod(dir.c_str(), 0700)) return;
+#endif
         trim();
         current = this;
     }
@@ -64,8 +91,14 @@ struct R8Cache {
         Digest d{};
         // 4-lane 256-bit non-cryptographic integrity digest (~15 GB/s on arm64).
         auto mix = [](uint64_t a, uint64_t b) -> uint64_t {
+#if defined(_MSC_VER) && !defined(__clang__)
+            uint64_t hi;
+            const uint64_t lo = _umul128(a, b, &hi);
+            return lo ^ hi;
+#else
             __uint128_t r = static_cast<__uint128_t>(a) * b;
             return static_cast<uint64_t>(r) ^ static_cast<uint64_t>(r >> 64);
+#endif
         };
         constexpr uint64_t k0 = 0xa0761d6478bd642full, k1 = 0xe7037ed1a0b428dbull;
         constexpr uint64_t k2 = 0x8ebc6af09c88c6e3ull, k3 = 0x589965cc75374cc3ull;
@@ -117,17 +150,30 @@ struct R8Cache {
         if (auto mapped = read_file(name, bytes)) return mapped;
 
         // Never write through a file mapping. ENOSPC must fall back to heap repacking.
-        std::string tmp = (dir / ".tmp.XXXXXX").string();
-        int fd = mkstemp(tmp.data());
-        if (fd < 0) return {};
         std::vector<unsigned char> buf(bytes);
         pack(buf.data());
         auto sum = checksum(name, buf.data(), bytes);
+#if defined(_WIN32)
+        static std::atomic<unsigned> seq{0};
+        const auto tmp = dir / (".tmp." + std::to_string(GetCurrentProcessId()) + "." + std::to_string(seq++));
+        HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return {};
+        bool ok = write_all(h, buf.data(), bytes) && write_all(h, sum.data(), sum.size());
+        if (!CloseHandle(h) || !ok || !MoveFileExW(tmp.c_str(), (dir / name).c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            DeleteFileW(tmp.c_str());
+            // 另一个进程可能已写好同名文件并正在映射（映射中的文件不能替换），直接读它
+            return read_file(name, bytes);
+        }
+#else
+        std::string tmp = (dir / ".tmp.XXXXXX").string();
+        int fd = mkstemp(tmp.data());
+        if (fd < 0) return {};
         bool ok = write_all(fd, buf.data(), bytes) && write_all(fd, sum.data(), sum.size());
         if (close(fd) || !ok || rename(tmp.c_str(), (dir / name).c_str())) {
             unlink(tmp.c_str());
             return {};
         }
+#endif
         return read_file(name, bytes);
     }
 
@@ -139,6 +185,41 @@ private:
         return digest(name.data(), name.size());
     }
 
+#if defined(_WIN32)
+    static bool write_all(HANDLE h, const unsigned char * p, size_t n) {
+        while (n) {
+            DWORD done = 0;
+            const DWORD chunk = static_cast<DWORD>(std::min<size_t>(n, size_t(1) << 30));
+            if (!WriteFile(h, p, chunk, &done, nullptr) || done == 0) return false;
+            p += done;
+            n -= done;
+        }
+        return true;
+    }
+
+    std::shared_ptr<void> read_file(const std::string & name, size_t bytes) const {
+        const size_t len = bytes + sizeof(Digest);
+        HANDLE h = CreateFileW((dir / name).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
+                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return {};
+        void * p = nullptr;
+        LARGE_INTEGER size{};
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (GetFileSizeEx(h, &size) && size.QuadPart == static_cast<LONGLONG>(len) &&
+            GetFileInformationByHandle(h, &info) && !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            if (HANDLE m = CreateFileMappingW(h, nullptr, PAGE_READONLY, 0, 0, nullptr)) {
+                p = MapViewOfFile(m, FILE_MAP_READ, 0, 0, len);
+                CloseHandle(m);   // 视图仍持有映射
+            }
+        }
+        CloseHandle(h);
+        if (!p) return {};
+        std::shared_ptr<void> owner(p, [](void * ptr) { UnmapViewOfFile(ptr); });
+        auto sum = checksum(name, p, bytes);
+        if (!std::equal(sum.begin(), sum.end(), static_cast<unsigned char *>(p) + bytes)) return {};
+        return owner;
+    }
+#else
     static bool write_all(int fd, const unsigned char * p, size_t n) {
         while (n) {
             ssize_t done = write(fd, p, n);
@@ -165,6 +246,8 @@ private:
         if (!std::equal(sum.begin(), sum.end(), static_cast<unsigned char *>(p) + bytes)) return {};
         return owner;
     }
+
+#endif
 
     // Drop old model revisions on subsequent loads. Unlinking leaves live mappings intact.
     void trim() const {
