@@ -542,6 +542,7 @@ enum WorkshopCodec {
 
 struct FormulaWorkshopView: View {
     @ObservedObject var store: SettingsStore
+    @Environment(\.syzygyActive) private var syzygyActive
 
     @State private var rules: [WorkshopRule] = []
     @State private var showTypePicker: Bool = false
@@ -589,6 +590,7 @@ struct FormulaWorkshopView: View {
                                 .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
                         }
                         .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
                         .fixedSize()
                         .help("导入或导出规则")
                         .accessibilityLabel("更多操作")
@@ -612,7 +614,7 @@ struct FormulaWorkshopView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 32)
-                        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+                        .background(SyzygyTheme.cardSurface(syzygyActive: syzygyActive), in: RoundedRectangle(cornerRadius: 12))
                         .overlay(
                             RoundedRectangle(cornerRadius: 12)
                                 .stroke(WorkshopPalette.cardBorder, lineWidth: 1)
@@ -839,7 +841,7 @@ struct FormulaWorkshopView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+        .background(SyzygyTheme.cardSurface(syzygyActive: syzygyActive), in: RoundedRectangle(cornerRadius: 12))
         .overlay(
             RoundedRectangle(cornerRadius: 12)
                 .stroke(WorkshopPalette.cardBorder, lineWidth: 1)

@@ -33,15 +33,47 @@ struct NoInitialFocus<Trigger: Equatable>: NSViewRepresentable {
     }
 }
 
+private struct SyzygyActiveKey: EnvironmentKey {
+    static let defaultValue: Bool = false
+}
+
+extension EnvironmentValues {
+    var syzygyActive: Bool {
+        get { self[SyzygyActiveKey.self] }
+        set { self[SyzygyActiveKey.self] = newValue }
+    }
+}
+
+enum SyzygyTheme {
+    /// Syzygy 联合推理模式主题色：浅色 #734FD9，深色 #9B7BF7
+    static let accent = Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        if isDark {
+            return NSColor(red: 0x9B / 255.0, green: 0x7B / 255.0, blue: 0xF7 / 255.0, alpha: 1.0)
+        } else {
+            return NSColor(red: 0x73 / 255.0, green: 0x4F / 255.0, blue: 0xD9 / 255.0, alpha: 1.0)
+        }
+    })
+
+    /// 卡片表面色：Syzygy 模式下保持半透明，与原生 grouped Form 一致，让精密星图底纹自然透出
+    static func cardSurface(syzygyActive: Bool) -> Color {
+        syzygyActive
+            ? Color(nsColor: .controlBackgroundColor).opacity(0.64)
+            : Color(nsColor: .controlBackgroundColor)
+    }
+}
+
 struct SettingsSymbol: View {
     let name: String
+    @Environment(\.syzygyActive) private var syzygyActive
 
     var body: some View {
+        let tintColor = syzygyActive ? SyzygyTheme.accent : Color.accentColor
         Image(systemName: name)
             .font(.system(size: 18, weight: .medium))
-            .foregroundStyle(Color.accentColor)
+            .foregroundStyle(tintColor)
             .frame(width: 42, height: 42)
-            .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+            .background(tintColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
             .accessibilityHidden(true)
     }
 }

@@ -86,25 +86,21 @@ struct SettingsRootView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $selection) {
-                Section("输入体验") {
-                    sidebarRow(.appearance)
-                    sidebarRow(.inputFeatures)
-                    sidebarRow(.shortcuts)
-                    sidebarRow(.emojiMapping)
-                    sidebarRow(.formulaWorkshop)
-                    sidebarRow(.dicts)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    sidebarGroup("输入体验", sections: [
+                        .appearance, .inputFeatures, .shortcuts, .emojiMapping, .formulaWorkshop, .dicts
+                    ])
+                    sidebarGroup("本地 AI", sections: [
+                        .aiAndRanking, .models
+                    ])
+                    sidebarGroup("维护", sections: [
+                        .migration, .status
+                    ])
                 }
-                Section("本地 AI") {
-                    sidebarRow(.aiAndRanking)
-                    sidebarRow(.models)
-                }
-                Section("维护") {
-                    sidebarRow(.migration)
-                    sidebarRow(.status)
-                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 10)
             }
-            .listStyle(.sidebar)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
                     Divider()
@@ -169,6 +165,8 @@ struct SettingsRootView: View {
             }
         }
         .frame(minWidth: 720, minHeight: 520)
+        .environment(\.syzygyActive, pleromaActive)
+        .tint(pleromaActive ? SyzygyTheme.accent : nil)
         .onAppear {
             pleroma.refresh()
             // 不等打开词库页，启动时就查一次词库更新，有新版本在侧栏标出来
@@ -204,20 +202,51 @@ struct SettingsRootView: View {
         }
     }
 
-    private func sidebarRow(_ section: SettingsSection) -> some View {
-        HStack {
-            Label(section.title, systemImage: section.symbol)
-            if let hint = updateHint(section) {
-                Spacer()
-                // 黄色在选中行的蓝底上也看得清
-                Circle()
-                    .fill(Color.yellow)
-                    .frame(width: 8, height: 8)
-                    .help(hint)
+    private func sidebarGroup(_ title: String, sections: [SettingsSection]) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 3)
+            ForEach(sections) { section in
+                sidebarRow(section)
             }
         }
-        .padding(.vertical, 3)
-        .tag(section)
+    }
+
+    private func sidebarRow(_ section: SettingsSection) -> some View {
+        let isSelected = (selection ?? .appearance) == section
+        let accent = pleromaActive ? SyzygyTheme.accent : Color.accentColor
+        return Button {
+            selection = section
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: section.symbol)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(isSelected ? Color.white : accent)
+                    .frame(width: 18, alignment: .center)
+                Text(section.title)
+                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                    .foregroundStyle(isSelected ? Color.white : Color.primary)
+                Spacer(minLength: 4)
+                if let hint = updateHint(section) {
+                    Circle()
+                        .fill(Color.yellow)
+                        .frame(width: 8, height: 8)
+                        .help(hint)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                isSelected ? accent : Color.clear,
+                in: RoundedRectangle(cornerRadius: 7)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7))
+        }
+        .buttonStyle(.plain)
     }
 
     private func updateHint(_ section: SettingsSection) -> String? {

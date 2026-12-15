@@ -5,6 +5,7 @@ import SwiftUI
 
 struct EmojiMappingView: View {
     @ObservedObject var store: SettingsStore
+    @Environment(\.syzygyActive) private var syzygyActive
 
     @State private var editingId: UUID?
     @State private var isNewDraft: Bool = false
@@ -73,7 +74,7 @@ struct EmojiMappingView: View {
                             }
                         }
                     }
-                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+                    .background(SyzygyTheme.cardSurface(syzygyActive: syzygyActive), in: RoundedRectangle(cornerRadius: 12))
                     .overlay(
                         RoundedRectangle(cornerRadius: 12)
                             .stroke(Color.primary.opacity(0.08), lineWidth: 1)

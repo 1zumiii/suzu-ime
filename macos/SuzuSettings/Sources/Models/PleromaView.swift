@@ -428,7 +428,7 @@ struct InferenceModeSwitch: View {
     }
 }
 
-/// 在原版系统背景色之上叠加若隐若现的大尺度几何圆弧纹理（不改变系统浅/深主题色）
+/// Syzygy 联合推理模式底纹（精密星图）：紫色双极微光 + 极淡星图点阵 + 两条克制细扫弧
 struct PleromaMacBackdrop: View {
     @Environment(\.colorScheme) private var scheme
 
@@ -439,40 +439,70 @@ struct PleromaMacBackdrop: View {
             let full = CGRect(origin: .zero, size: size)
             let isDark = scheme == .dark
 
-            // 1. 柔和的空间层次微光（顺应系统原版浅/深色）
-            let hazeColor = isDark
-                ? Color.accentColor.opacity(0.08)
-                : Color.accentColor.opacity(0.075)
+            // 0. 浅色模式下铺一层极淡的冷紫底晕，避免纯白底吃掉星图纵深感
+            if !isDark {
+                ctx.fill(
+                    Path(full),
+                    with: .color(Color(red: 0.45, green: 0.31, blue: 0.85).opacity(0.035))
+                )
+            }
+
+            // 1. 角落星云紫 / 靛蓝双极弥散微光
+            let topGlow = isDark
+                ? Color(red: 0.61, green: 0.48, blue: 0.97).opacity(0.14)
+                : Color(red: 0.45, green: 0.31, blue: 0.85).opacity(0.16)
+            let bottomGlow = isDark
+                ? Color(red: 0.39, green: 0.40, blue: 0.95).opacity(0.11)
+                : Color(red: 0.39, green: 0.40, blue: 0.95).opacity(0.13)
+
             ctx.fill(
                 Path(full),
                 with: .radialGradient(
-                    Gradient(colors: [hazeColor, hazeColor.opacity(0)]),
-                    center: CGPoint(x: w * 0.86, y: h * 0.14),
+                    Gradient(colors: [topGlow, topGlow.opacity(0)]),
+                    center: CGPoint(x: w * 0.84, y: h * 0.14),
                     startRadius: 0,
-                    endRadius: w * 0.65
+                    endRadius: w * 0.62
                 )
             )
             ctx.fill(
                 Path(full),
                 with: .radialGradient(
-                    Gradient(colors: [hazeColor.opacity(0.85), hazeColor.opacity(0)]),
-                    center: CGPoint(x: w * 0.10, y: h * 0.84),
+                    Gradient(colors: [bottomGlow, bottomGlow.opacity(0)]),
+                    center: CGPoint(x: w * 0.14, y: h * 0.88),
                     startRadius: 0,
-                    endRadius: w * 0.60
+                    endRadius: w * 0.56
                 )
             )
 
-            // 2. 清晰克制的大尺度几何扫弧纹理
-            let lineBase = isDark ? Color.white : Color.accentColor
+            // 2. 极淡紫色微点阵（精密星图）
+            let dotColor = isDark
+                ? Color(red: 0.73, green: 0.63, blue: 1.0).opacity(0.11)
+                : Color(red: 0.45, green: 0.31, blue: 0.85).opacity(0.155)
+            let step: CGFloat = 18
+            let radius: CGFloat = 0.9
+            var dots = Path()
+            var x: CGFloat = 10
+            while x < w {
+                var y: CGFloat = 10
+                while y < h {
+                    dots.addEllipse(in: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2))
+                    y += step
+                }
+                x += step
+            }
+            ctx.fill(dots, with: .color(dotColor))
+
+            // 3. 两条克制紫色细扫弧
+            let arcColor = isDark
+                ? Color(red: 0.73, green: 0.63, blue: 1.0)
+                : Color(red: 0.45, green: 0.31, blue: 0.85)
             let arcs: [(CGPoint, CGFloat, Double, CGFloat)] = [
-                (CGPoint(x: w * 0.78, y: h * 0.16), w * 0.44, isDark ? 0.14 : 0.15, 1.1),
-                (CGPoint(x: w * 0.78, y: h * 0.16), w * 0.62, isDark ? 0.08 : 0.09, 0.9),
-                (CGPoint(x: w * 1.04, y: h * 0.62), w * 0.70, isDark ? 0.12 : 0.13, 1.1),
-                (CGPoint(x: -w * 0.14, y: h * 0.80), w * 0.62, isDark ? 0.11 : 0.12, 1.1),
+                (CGPoint(x: w * 0.86, y: h * 0.14), w * 0.50, isDark ? 0.18 : 0.21, 1.0),
+                (CGPoint(x: w * 0.05, y: h * 0.95), w * 0.58, isDark ? 0.13 : 0.16, 1.0),
             ]
             for (c, r, alpha, lw) in arcs {
                 let rect = CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)
-                ctx.stroke(Path(ellipseIn: rect), with: .color(lineBase.opacity(alpha)), lineWidth: lw)
+                ctx.stroke(Path(ellipseIn: rect), with: .color(arcColor.opacity(alpha)), lineWidth: lw)
             }
         }
     }
