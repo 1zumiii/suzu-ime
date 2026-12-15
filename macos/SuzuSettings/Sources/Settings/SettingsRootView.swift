@@ -8,6 +8,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case aiAndRanking = "AI 与排序"
     case models = "模型"
     case emojiMapping = "候选映射"
+    case formulaWorkshop = "造词工坊"
     case dicts = "词库"
     case migration = "迁移"
     case status = "状态与诊断"
@@ -22,6 +23,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .aiAndRanking: return String(localized: "AI 与排序")
         case .models: return String(localized: "模型与推理")
         case .emojiMapping: return String(localized: "候选映射")
+        case .formulaWorkshop: return String(localized: "造词工坊")
         case .dicts: return String(localized: "词库")
         case .migration: return String(localized: "迁移")
         case .status: return String(localized: "状态与诊断")
@@ -36,6 +38,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .aiAndRanking: return "sparkles"
         case .models: return "cpu"
         case .emojiMapping: return "text.badge.plus"
+        case .formulaWorkshop: return "sparkle"
         case .dicts: return "books.vertical"
         case .migration: return "arrow.right.doc.on.clipboard"
         case .status: return "stethoscope"
@@ -50,6 +53,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .aiAndRanking: return String(localized: "调整候选排序和生成参数。保存后立即生效，无需重新部署。")
         case .models: return String(localized: "管理本地 AI 推理模式与语法模型。")
         case .emojiMapping: return String(localized: "为常用拼音或词语添加自定义候选。")
+        case .formulaWorkshop: return String(localized: "自定义构词方式，让 AI 理解你创造的语言。")
         case .dicts: return String(localized: "管理内置词库与自定义词库。")
         case .migration: return String(localized: "从鼠须管导入用户词库、个人习惯和模型。")
         case .status: return String(localized: "查看数据、部署和 AI 熔断状态。")
@@ -88,6 +92,7 @@ struct SettingsRootView: View {
                     sidebarRow(.inputFeatures)
                     sidebarRow(.shortcuts)
                     sidebarRow(.emojiMapping)
+                    sidebarRow(.formulaWorkshop)
                     sidebarRow(.dicts)
                 }
                 Section("本地 AI") {
@@ -135,6 +140,8 @@ struct SettingsRootView: View {
                         ModelSettingsView(store: models, pleroma: pleroma)
                     case .emojiMapping:
                         EmojiMappingView(store: store)
+                    case .formulaWorkshop:
+                        FormulaWorkshopView(store: store)
                     case .dicts:
                         DictsView(store: dicts)
                     case .migration:

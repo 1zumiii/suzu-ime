@@ -2,21 +2,35 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - 结构化数据模型（与 suzu_variants.yaml 双向转换，主界面零 YAML 暴露）
+// MARK: - 主题语义色（与原型图柔和紫/蓝视觉一致，兼顾深浅模式）
 
-enum FormulaBlock: Identifiable, Equatable {
-    case var1
-    case var2
-    case literal(id: UUID = UUID(), text: String, pinyin: String)
-
-    var id: String {
-        switch self {
-        case .var1: return "v1-\(UUID().uuidString)"
-        case .var2: return "v2-\(UUID().uuidString)"
-        case .literal(let id, _, _): return "lit-\(id.uuidString)"
+private enum WorkshopPalette {
+    static let brandPurple = Color(red: 0.45, green: 0.31, blue: 0.85)
+    static let softPurpleBg = Color(red: 0.48, green: 0.34, blue: 0.90).opacity(0.11)
+    static let softPurpleStrongBg = Color(red: 0.48, green: 0.34, blue: 0.90).opacity(0.18)
+    static let softBlueText = Color(red: 0.16, green: 0.45, blue: 0.86)
+    static let softBlueBg = Color(red: 0.22, green: 0.54, blue: 0.96).opacity(0.14)
+    static let heroGradient = LinearGradient(
+        colors: [
+            Color(red: 0.52, green: 0.36, blue: 0.94).opacity(0.09),
+            Color(red: 0.52, green: 0.36, blue: 0.94).opacity(0.18),
+        ],
+        startPoint: .leading,
+        endPoint: .trailing
+    )
+    static let previewCardBg = Color(red: 0.52, green: 0.36, blue: 0.94).opacity(0.08)
+    static let previewStripBg = Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        if isDark {
+            return NSColor(red: 0.45, green: 0.31, blue: 0.85, alpha: 0.08)
+        } else {
+            return NSColor(red: 0xF3 / 255.0, green: 0xEF / 255.0, blue: 0xFB / 255.0, alpha: 1.0)
         }
-    }
+    })
+    static let cardBorder = Color.primary.opacity(0.08)
 }
+
+// MARK: - 结构化数据模型（与 suzu_variants.yaml 双向无损编解码）
 
 struct FormulaTokenItem: Identifiable, Equatable {
     let id: UUID
@@ -47,6 +61,14 @@ struct FormulaTokenItem: Identifiable, Equatable {
         case .literal(_, let pinyin): return pinyin.trimmingCharacters(in: .whitespacesAndNewlines)
         }
     }
+
+    var shortFormulaText: String {
+        switch kind {
+        case .var1: return "A"
+        case .var2: return "B"
+        case .literal(let text, _): return text
+        }
+    }
 }
 
 struct FormulaWordEntry: Identifiable, Equatable {
@@ -67,6 +89,14 @@ enum FormulaRuleMode: String, CaseIterable, Identifiable {
     case alias = "指定读音"
 
     var id: String { rawValue }
+
+    var symbol: String {
+        switch self {
+        case .inverse: return "arrow.left.arrow.right"
+        case .wordSet: return "list.bullet.rectangle.portrait"
+        case .alias: return "character"
+        }
+    }
 }
 
 struct WorkshopRule: Identifiable, Equatable {
@@ -75,12 +105,12 @@ struct WorkshopRule: Identifiable, Equatable {
     var name: String
     var enabled: Bool
     var mode: FormulaRuleMode
-    var tokens: [FormulaTokenItem]          // inverse / wordSet 使用
-    var setName: String                     // wordSet 使用
-    var setEntries: [FormulaWordEntry]      // wordSet 使用
-    var aliasSurface: String                // alias 使用
-    var aliasSpelling: String               // alias 使用
-    var restoreContext: Bool                // AI 联想时按原词理解
+    var tokens: [FormulaTokenItem]
+    var setName: String
+    var setEntries: [FormulaWordEntry]
+    var aliasSurface: String
+    var aliasSpelling: String
+    var restoreContext: Bool
 
     init(
         id: UUID = UUID(),
@@ -116,123 +146,93 @@ struct WorkshopRule: Identifiable, Equatable {
         tokens.map(\.spellingFragment).filter { !$0.isEmpty }.joined(separator: " ")
     }
 
+    var formulaDisplayString: String {
+        switch mode {
+        case .alias:
+            return aliasSurface.isEmpty ? "指定读音" : aliasSurface
+        case .inverse, .wordSet:
+            let s = tokens.map(\.shortFormulaText).joined()
+            return s.isEmpty ? "—" : s
+        }
+    }
+
     var displayTitle: String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return trimmed }
         switch mode {
-        case .inverse: return formTemplate.isEmpty ? "二字词重组" : formTemplate.replacingOccurrences(of: "{1}", with: "A").replacingOccurrences(of: "{2}", with: "B")
+        case .inverse: return formulaDisplayString
         case .wordSet:
             if let first = setEntries.first, !first.word.isEmpty {
                 return "\(first.word)等 \(setEntries.count) 词"
             }
-            return "词集套用"
+            return "词集公式"
         case .alias:
             return aliasSurface.isEmpty ? "指定读音" : aliasSurface
         }
     }
 
-    func previewExampleText(word: String, pinyin: String) -> (input: String, surface: String, semantic: String?) {
+    func previewResult(sampleWord: String) -> (source: String, surface: String, semantic: String?, hint: String?) {
         switch mode {
         case .alias:
             let sp = aliasSpelling.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            return (sp.replacingOccurrences(of: " ", with: ""), aliasSurface, nil)
-        case .inverse, .wordSet:
-            let srcWord: String
-            let srcPinyin: String
-            if mode == .wordSet, let first = setEntries.first(where: { !$0.word.trimmingCharacters(in: .whitespaces).isEmpty }) {
-                srcWord = first.word.trimmingCharacters(in: .whitespaces)
-                srcPinyin = first.pinyin.trimmingCharacters(in: .whitespaces)
-            } else {
-                srcWord = word
-                srcPinyin = pinyin
+            return (sp.isEmpty ? "—" : sp, aliasSurface.isEmpty ? "—" : aliasSurface, nil, nil)
+        case .inverse:
+            let src = sampleWord.trimmingCharacters(in: .whitespaces)
+            if src.isEmpty {
+                let formula = formulaDisplayString
+                return ("AB", formula, restoreContext ? "AB" : nil, nil)
             }
-            let chars = Array(srcWord).map(String.init)
-            let syls = srcPinyin.split(whereSeparator: \.isWhitespace).map(String.init)
+            let chars = Array(src).map(String.init)
+            if chars.count != 2 {
+                return (src, "—", nil, "二字词重组仅支持输入 2 个字的原词试看")
+            }
             var outSurface = ""
-            var outSyls: [String] = []
             for t in tokens {
                 switch t.kind {
-                case .var1:
-                    outSurface += chars.indices.contains(0) ? chars[0] : "甲"
-                    outSyls.append(syls.indices.contains(0) ? syls[0] : "a")
-                case .var2:
-                    outSurface += chars.indices.contains(1) ? chars[1] : "乙"
-                    outSyls.append(syls.indices.contains(1) ? syls[1] : "b")
-                case .literal(let text, let py):
-                    outSurface += text
-                    let parts = py.split(whereSeparator: \.isWhitespace).map(String.init)
-                    outSyls.append(contentsOf: parts)
+                case .var1: outSurface += chars[0]
+                case .var2: outSurface += chars[1]
+                case .literal(let text, _): outSurface += text
                 }
             }
-            let sem = (restoreContext && !srcWord.isEmpty && srcWord != outSurface) ? srcWord : nil
-            return (outSyls.joined(), outSurface, sem)
+            if outSurface.isEmpty { outSurface = "—" }
+            let sem = (restoreContext && src != outSurface && outSurface != "—") ? src : nil
+            return (src, outSurface, sem, nil)
+        case .wordSet:
+            let custom = sampleWord.trimmingCharacters(in: .whitespaces)
+            let src: String
+            if !custom.isEmpty {
+                src = custom
+            } else if let first = setEntries.first(where: { !$0.word.trimmingCharacters(in: .whitespaces).isEmpty }) {
+                src = first.word.trimmingCharacters(in: .whitespaces)
+            } else {
+                let usesB = tokens.contains(where: { $0.kind == .var2 })
+                let placeholderSrc = usesB ? "AB" : "A"
+                return (placeholderSrc, formulaDisplayString, restoreContext ? placeholderSrc : nil, nil)
+            }
+            let chars = Array(src).map(String.init)
+            let usesB = tokens.contains(where: { $0.kind == .var2 })
+            if usesB && chars.count < 2 {
+                return (src, "—", nil, "当前公式含 B，请输入 2 个字的词试看")
+            }
+            if chars.count > 2 {
+                return (src, "—", nil, "词集条目仅支持 1 至 2 个字")
+            }
+            var outSurface = ""
+            for t in tokens {
+                switch t.kind {
+                case .var1: outSurface += chars[0]
+                case .var2: outSurface += chars[1]
+                case .literal(let text, _): outSurface += text
+                }
+            }
+            if outSurface.isEmpty { outSurface = "—" }
+            let sem = (restoreContext && src != outSurface && outSurface != "—") ? src : nil
+            return (src, outSurface, sem, nil)
         }
-    }
-
-    // 快捷预设模板
-    static func presetAAYouBB() -> WorkshopRule {
-        WorkshopRule(
-            ruleId: "open-repeat",
-            name: "叠字强调（AA又BB）",
-            enabled: true,
-            mode: .inverse,
-            tokens: [
-                .init(kind: .var1), .init(kind: .var1),
-                .init(kind: .literal(text: "又", pinyin: "you")),
-                .init(kind: .var2), .init(kind: .var2),
-            ],
-            restoreContext: true
-        )
-    }
-
-    static func presetAABB() -> WorkshopRule {
-        WorkshopRule(
-            ruleId: "open-double",
-            name: "双字叠词（AABB）",
-            enabled: true,
-            mode: .inverse,
-            tokens: [
-                .init(kind: .var1), .init(kind: .var1),
-                .init(kind: .var2), .init(kind: .var2),
-            ],
-            restoreContext: true
-        )
-    }
-
-    static func presetElementsJimi() -> WorkshopRule {
-        WorkshopRule(
-            ruleId: "jimi",
-            name: "元素基米",
-            enabled: true,
-            mode: .wordSet,
-            tokens: [
-                .init(kind: .var1),
-                .init(kind: .literal(text: "基米", pinyin: "ji mi")),
-            ],
-            setName: "elements",
-            setEntries: [
-                .init(word: "碳", pinyin: "tan"),
-                .init(word: "氖", pinyin: "nai"),
-                .init(word: "氚", pinyin: "chuan"),
-            ],
-            restoreContext: false
-        )
-    }
-
-    static func presetGuguGaga() -> WorkshopRule {
-        WorkshopRule(
-            ruleId: "gaga",
-            name: "谷谷歌歌",
-            enabled: true,
-            mode: .alias,
-            aliasSurface: "谷谷歌歌",
-            aliasSpelling: "gu gu ga ga",
-            restoreContext: false
-        )
     }
 }
 
-// MARK: - YAML 编解码（对用户完全透明）
+// MARK: - YAML 编解码（后台自动转换，对用户透明）
 
 enum WorkshopCodec {
     static func serialize(_ rules: [WorkshopRule]) -> String {
@@ -438,7 +438,6 @@ enum WorkshopCodec {
     }
 
     private static func parseTokens(form: String, spelling: String) -> [FormulaTokenItem] {
-        // 将 form 拆成 {1}、{2}、字面块，与 spelling 里的 {1}、{2}、拼音块按顺序对齐
         enum FormPart { case v1, v2, lit(String) }
         var formParts: [FormPart] = []
         var buf = ""
@@ -486,9 +485,7 @@ enum WorkshopCodec {
         var inQ = false
         for (idx, ch) in s.enumerated() {
             if ch == "\"" { inQ.toggle() }
-            if ch == "#" && !inQ {
-                return String(s.prefix(idx))
-            }
+            if ch == "#" && !inQ { return String(s.prefix(idx)) }
         }
         return s
     }
@@ -533,8 +530,7 @@ enum WorkshopCodec {
     }
 
     private static func sanitizeId(_ s: String) -> String {
-        let allowed = s.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
-        return allowed
+        s.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
     }
 
     private static func escapeYaml(_ s: String) -> String {
@@ -542,79 +538,17 @@ enum WorkshopCodec {
     }
 }
 
-// MARK: - 积木胶囊视觉组件（macOS 快捷指令风格）
-
-struct FormulaTokenPill: View {
-    let token: FormulaTokenItem
-    var compact: Bool = false
-    var onRemove: (() -> Void)? = nil
-
-    var body: some View {
-        HStack(spacing: 4) {
-            switch token.kind {
-            case .var1:
-                Image(systemName: "1.circle.fill")
-                    .font(.system(size: compact ? 11 : 12))
-                Text("第1字")
-                    .font(compact ? .caption.weight(.medium) : .callout.weight(.medium))
-            case .var2:
-                Image(systemName: "2.circle.fill")
-                    .font(.system(size: compact ? 11 : 12))
-                Text("第2字")
-                    .font(compact ? .caption.weight(.medium) : .callout.weight(.medium))
-            case .literal(let text, let pinyin):
-                Text(text)
-                    .font(compact ? .caption.weight(.medium) : .callout.weight(.medium))
-                if !compact && !pinyin.isEmpty {
-                    Text(pinyin)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            if let onRemove {
-                Button(action: onRemove) {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("移除积木")
-            }
-        }
-        .padding(.horizontal, compact ? 7 : 10)
-        .padding(.vertical, compact ? 3 : 5)
-        .background(pillBackground, in: Capsule())
-        .foregroundStyle(pillForeground)
-    }
-
-    private var pillBackground: Color {
-        switch token.kind {
-        case .var1: return Color.accentColor.opacity(0.16)
-        case .var2: return Color.purple.opacity(0.16)
-        case .literal: return Color.primary.opacity(0.07)
-        }
-    }
-
-    private var pillForeground: Color {
-        switch token.kind {
-        case .var1: return Color.accentColor
-        case .var2: return Color.purple
-        case .literal: return Color.primary
-        }
-    }
-}
-
-// MARK: - 主视图：造词工坊
+// MARK: - 主页面（1:1 还原原型图 1）
 
 struct FormulaWorkshopView: View {
     @ObservedObject var store: SettingsStore
 
     @State private var rules: [WorkshopRule] = []
+    @State private var showTypePicker: Bool = false
     @State private var editingRule: WorkshopRule?
     @State private var isCreatingNew: Bool = false
     @State private var deletingRule: WorkshopRule?
-    @State private var feedbackText: String?
+    @State private var showTrySheet: Bool = false
     @State private var errorText: String?
 
     private var userDir: URL { store.userDataDir }
@@ -622,16 +556,126 @@ struct FormulaWorkshopView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            headerBar
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    heroBanner
+
+                    if let err = errorText {
+                        Label(err, systemImage: "exclamationmark.triangle.fill")
+                            .font(.callout)
+                            .foregroundStyle(.red)
+                    }
+
+                    // 我的规则头部
+                    HStack(alignment: .center) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("我的规则")
+                                .font(.title3.weight(.semibold))
+                            Text("已启用 \(enabledCount) / \(rules.count) 条规则")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+
+                        Menu {
+                            Button("导入规则文件…") { importYamlFile() }
+                            Button("导出规则文件…") { exportYamlFile() }
+                                .disabled(rules.isEmpty)
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .frame(width: 34, height: 28)
+                                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("导入或导出规则")
+                        .accessibilityLabel("更多操作")
+
+                        Button {
+                            showTypePicker = true
+                        } label: {
+                            Label("新建规则", systemImage: "plus")
+                                .padding(.horizontal, 4)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                    }
+
+                    // 规则卡片列表 / 空态
+                    if rules.isEmpty {
+                        VStack(spacing: 10) {
+                            Text("还没有构词规则，点右上角「新建规则」开始创建。")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 32)
+                        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(WorkshopPalette.cardBorder, lineWidth: 1)
+                        )
+                    } else {
+                        VStack(spacing: 10) {
+                            ForEach(rules) { rule in
+                                ruleCard(rule)
+                            }
+                        }
+                        Text("规则修改后自动生效，无需重新部署。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.leading, 2)
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 20)
+            }
+
             Divider()
 
-            if rules.isEmpty {
-                emptyStateView
-            } else {
-                ruleListView
+            // 底部栏（原型图 1）
+            HStack {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("让表达不止一种可能。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    showTrySheet = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("试用规则")
+                        Image(systemName: "arrow.up.right")
+                            .font(.caption2)
+                    }
+                }
+                .buttonStyle(.bordered)
+                .disabled(enabledCount == 0)
             }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 12)
         }
         .onAppear { loadRules() }
+        // Step 1：类型选择弹窗（原型图 2）
+        .sheet(isPresented: $showTypePicker) {
+            RuleTypePickerSheet(
+                onSelect: { mode in
+                    showTypePicker = false
+                    isCreatingNew = true
+                    DispatchQueue.main.async {
+                        editingRule = makeNewRule(mode: mode)
+                    }
+                },
+                onCancel: { showTypePicker = false }
+            )
+        }
+        // Step 2：规则编辑弹窗（原型图 3、4、5）
         .sheet(item: $editingRule) { draft in
             RuleEditorSheet(
                 initialRule: draft,
@@ -644,6 +688,12 @@ struct FormulaWorkshopView: View {
                 onCancel: { editingRule = nil }
             )
         }
+        // 试用规则轻弹窗
+        .sheet(isPresented: $showTrySheet) {
+            TryRulesSheet(rules: rules.filter(\.enabled)) {
+                showTrySheet = false
+            }
+        }
         .alert("删除规则？", isPresented: Binding(
             get: { deletingRule != nil },
             set: { if !$0 { deletingRule = nil } }
@@ -652,7 +702,7 @@ struct FormulaWorkshopView: View {
             Button("删除", role: .destructive) {
                 if let target = deletingRule {
                     rules.removeAll { $0.id == target.id }
-                    persistRules(toast: "已删除「\(target.displayTitle)」")
+                    persistRules()
                 }
                 deletingRule = nil
             }
@@ -663,159 +713,88 @@ struct FormulaWorkshopView: View {
         }
     }
 
-    // 顶部页头：单主操作 + 极简状态
-    private var headerBar: some View {
-        HStack(spacing: 12) {
-            SettingsSymbol(name: "wand.and.stars")
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("造词工坊")
-                    .font(.headline)
-                if let err = errorText {
-                    Text(err)
-                        .font(.subheadline)
-                        .foregroundStyle(.red)
-                } else if let ok = feedbackText {
-                    Text(ok)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                } else if rules.isEmpty {
-                    Text("用积木组合构词公式，输入完整拼音直接出词。")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text("已启用 \(enabledCount) / \(rules.count) 条规则，下次组字自动生效。")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
+    // 淡紫渐变 Hero Banner（去掉具体梗词例子，只保留抽象公式展示）
+    private var heroBanner: some View {
+        HStack(spacing: 20) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("SUZU · WORDS")
+                    .font(.caption2.weight(.semibold))
+                    .tracking(2.2)
+                    .foregroundStyle(WorkshopPalette.brandPurple.opacity(0.85))
+                Text("一个公式，无数种表达。")
+                    .font(.system(size: 20, weight: .bold))
+                Text("创造独属于你的表达方式。")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
-
             Spacer()
-
-            Menu {
-                Button("导入规则文件…") { importYamlFile() }
-                Button("导出规则文件…") { exportYamlFile() }
-                    .disabled(rules.isEmpty)
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 16))
+            HStack(spacing: 6) {
+                Text("A").foregroundStyle(WorkshopPalette.brandPurple).fontWeight(.bold)
+                Text("A").foregroundStyle(WorkshopPalette.brandPurple).fontWeight(.bold)
+                Text("又").foregroundStyle(.secondary).fontWeight(.regular)
+                Text("B").foregroundStyle(WorkshopPalette.brandPurple).fontWeight(.bold)
+                Text("B").foregroundStyle(WorkshopPalette.brandPurple).fontWeight(.bold)
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help("导入或导出规则")
-            .accessibilityLabel("更多操作")
-
-            Button {
-                isCreatingNew = true
-                editingRule = WorkshopRule(
-                    ruleId: "rule-\(rules.count + 1)",
-                    mode: .inverse,
-                    tokens: [
-                        .init(kind: .var1), .init(kind: .var1),
-                        .init(kind: .literal(text: "又", pinyin: "you")),
-                        .init(kind: .var2), .init(kind: .var2),
-                    ]
-                )
-            } label: {
-                Label("新建规则", systemImage: "plus")
-            }
-            .buttonStyle(.borderedProminent)
+            .font(.system(size: 16))
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .background(Color(nsColor: .windowBackgroundColor).opacity(0.92), in: RoundedRectangle(cornerRadius: 10))
+            .shadow(color: Color.black.opacity(0.04), radius: 4, y: 2)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 14)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 20)
+        .background(WorkshopPalette.heroGradient, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(WorkshopPalette.brandPurple.opacity(0.14), lineWidth: 1)
+        )
     }
 
-    // 空状态：干净极简，不硬塞尴尬示例
-    private var emptyStateView: some View {
-        VStack(spacing: 14) {
-            Spacer()
-            Image(systemName: "sparkles.rectangle.stack")
-                .font(.system(size: 38))
-                .foregroundStyle(Color.accentColor.opacity(0.75))
+    // 规则卡片（去掉重复的铅笔按钮，保留开关与三点菜单；通用示例展示）
+    private func ruleCard(_ rule: WorkshopRule) -> some View {
+        let pv = rule.previewResult(sampleWord: "")
+        return HStack(spacing: 14) {
+            Image(systemName: rule.mode.symbol)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(WorkshopPalette.brandPurple)
+                .frame(width: 40, height: 40)
+                .background(WorkshopPalette.softPurpleBg, in: RoundedRectangle(cornerRadius: 10))
                 .accessibilityHidden(true)
-            Text("还没有构词规则")
-                .font(.title3.weight(.semibold))
-            Text("用积木组合字词与读音，打完整拼音直接出词。")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            Button {
-                isCreatingNew = true
-                editingRule = WorkshopRule(
-                    ruleId: "rule-1",
-                    mode: .inverse,
-                    tokens: [.init(kind: .var1), .init(kind: .var2)]
-                )
-            } label: {
-                Label("新建规则", systemImage: "plus")
-            }
-            .buttonStyle(.borderedProminent)
-            .padding(.top, 4)
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(24)
-    }
 
-    // 可视化规则卡片列表
-    private var ruleListView: some View {
-        Form {
-            Section {
-                ForEach(rules) { rule in
-                    ruleRow(rule)
-                }
-            }
-        }
-        .formStyle(.grouped)
-    }
-
-    private func ruleRow(_ rule: WorkshopRule) -> some View {
-        let preview = rule.previewExampleText(word: "甲乙", pinyin: "jia yi")
-        return HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
                     Text(rule.displayTitle)
-                        .font(.body.weight(.medium))
+                        .font(.body.weight(.semibold))
                     Text(rule.mode.rawValue)
                         .font(.caption2.weight(.medium))
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(Color.primary.opacity(0.06), in: Capsule())
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
                         .foregroundStyle(.secondary)
                 }
 
-                // 积木预览行
-                if rule.mode == .alias {
-                    HStack(spacing: 6) {
-                        Text(rule.aliasSpelling)
-                            .font(.system(.caption, design: .monospaced))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Color.primary.opacity(0.06), in: Capsule())
-                        Image(systemName: "arrow.right")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        Text(rule.aliasSurface)
-                            .font(.caption.weight(.medium))
-                    }
-                } else {
-                    HStack(spacing: 4) {
-                        ForEach(rule.tokens) { tok in
-                            FormulaTokenPill(token: tok, compact: true)
-                        }
-                    }
-                }
+                Text(rule.formulaDisplayString)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(WorkshopPalette.brandPurple)
 
-                // 实时效果示例
                 HStack(spacing: 6) {
-                    Text("示例：\(preview.input) → \(preview.surface)")
-                        .font(.caption)
+                    Text("\(pv.source) → ")
                         .foregroundStyle(.secondary)
-                    if let sem = preview.semantic {
-                        Text("· AI 按「\(sem)」联想")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    + Text(pv.surface)
+                        .foregroundStyle(.primary)
+                        .fontWeight(.medium)
+                    if rule.restoreContext && rule.mode != .alias {
+                        Text("·")
+                            .foregroundStyle(.tertiary)
+                        HStack(spacing: 3) {
+                            Image(systemName: "sparkle")
+                                .font(.system(size: 9))
+                            Text("AI 按原词理解")
+                        }
+                        .foregroundStyle(.secondary)
                     }
                 }
+                .font(.caption)
             }
             .opacity(rule.enabled ? 1.0 : 0.48)
 
@@ -827,7 +806,7 @@ struct FormulaWorkshopView: View {
                     set: { on in
                         if let idx = rules.firstIndex(where: { $0.id == rule.id }) {
                             rules[idx].enabled = on
-                            persistRules(toast: on ? "已启用「\(rule.displayTitle)」" : "已停用「\(rule.displayTitle)」")
+                            persistRules()
                         }
                     }
                 ))
@@ -836,33 +815,73 @@ struct FormulaWorkshopView: View {
                 .controlSize(.small)
                 .accessibilityLabel("启用或停用 \(rule.displayTitle)")
 
-                Button {
-                    isCreatingNew = false
-                    editingRule = rule
+                Menu {
+                    Button("编辑规则") {
+                        isCreatingNew = false
+                        editingRule = rule
+                    }
+                    Divider()
+                    Button("删除规则", role: .destructive) {
+                        deletingRule = rule
+                    }
                 } label: {
-                    Image(systemName: "pencil")
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(.borderless)
-                .help("编辑规则")
-                .accessibilityLabel("编辑 \(rule.displayTitle)")
-
-                Button {
-                    deletingRule = rule
-                } label: {
-                    Image(systemName: "trash")
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.secondary)
-                        .frame(width: 24, height: 24)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
-                .help("删除规则")
-                .accessibilityLabel("删除 \(rule.displayTitle)")
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("更多操作")
             }
         }
-        .padding(.vertical, 4)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(WorkshopPalette.cardBorder, lineWidth: 1)
+        )
     }
 
-    // 读写逻辑
+    private func makeNewRule(mode: FormulaRuleMode) -> WorkshopRule {
+        let rid = "rule-\(rules.count + 1)"
+        switch mode {
+        case .inverse:
+            return WorkshopRule(
+                ruleId: rid,
+                mode: .inverse,
+                tokens: [
+                    .init(kind: .var1), .init(kind: .var1),
+                    .init(kind: .literal(text: "又", pinyin: "you")),
+                    .init(kind: .var2), .init(kind: .var2),
+                ],
+                restoreContext: true
+            )
+        case .wordSet:
+            return WorkshopRule(
+                ruleId: rid,
+                mode: .wordSet,
+                tokens: [
+                    .init(kind: .var1), .init(kind: .var1),
+                    .init(kind: .literal(text: "又", pinyin: "you")),
+                    .init(kind: .var2), .init(kind: .var2),
+                ],
+                setName: "set_\(rules.count + 1)",
+                setEntries: [],
+                restoreContext: true
+            )
+        case .alias:
+            return WorkshopRule(
+                ruleId: rid,
+                mode: .alias,
+                restoreContext: false
+            )
+        }
+    }
+
     private func loadRules() {
         let yaml = SettingsBridge.loadFormulaYaml(userDataDir: userDir)
         rules = WorkshopCodec.parse(yaml)
@@ -877,15 +896,14 @@ struct FormulaWorkshopView: View {
             next[idx] = updated
         }
         rules = next
-        persistRules(toast: isNew ? "已添加「\(updated.displayTitle)」" : "已更新「\(updated.displayTitle)」")
+        persistRules()
     }
 
-    private func persistRules(toast: String) {
+    private func persistRules() {
         let yaml = WorkshopCodec.serialize(rules)
         do {
             _ = try SettingsBridge.saveFormulaYaml(userDataDir: userDir, text: yaml)
             errorText = nil
-            feedbackText = toast
         } catch {
             errorText = error.localizedDescription
             loadRules()
@@ -896,13 +914,11 @@ struct FormulaWorkshopView: View {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.yaml, .plainText]
         panel.canChooseDirectories = false
-        panel.message = "选择造词工坊规则文件（suzu_variants.yaml）"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let text = try String(contentsOf: url, encoding: .utf8)
             _ = try SettingsBridge.saveFormulaYaml(userDataDir: userDir, text: text)
             loadRules()
-            feedbackText = "已导入 \(rules.count) 条规则"
             errorText = nil
         } catch {
             errorText = "导入失败：\(error.localizedDescription)"
@@ -914,10 +930,8 @@ struct FormulaWorkshopView: View {
         panel.nameFieldStringValue = SettingsBridge.formulaFileName
         panel.allowedContentTypes = [.yaml, .plainText]
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let yaml = WorkshopCodec.serialize(rules)
         do {
-            try yaml.write(to: url, atomically: true, encoding: .utf8)
-            feedbackText = "已导出规则文件"
+            try WorkshopCodec.serialize(rules).write(to: url, atomically: true, encoding: .utf8)
             errorText = nil
         } catch {
             errorText = "导出失败：\(error.localizedDescription)"
@@ -925,7 +939,199 @@ struct FormulaWorkshopView: View {
     }
 }
 
-// MARK: - 「快捷指令」风积木编辑器弹窗
+// MARK: - Step 1：类型选择弹窗（1:1 还原原型图 2）
+
+private struct RuleTypePickerSheet: View {
+    let onSelect: (FormulaRuleMode) -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("新建规则")
+                    .font(.headline)
+                Spacer()
+                Button(action: onCancel) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭")
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 16)
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 14) {
+                Text("选择你想创造的表达方式。")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+
+                typeCard(
+                    mode: .inverse,
+                    description: "让任意二字词按你的公式变换。",
+                    example: "二字原词 → 衍生表达"
+                )
+                typeCard(
+                    mode: .wordSet,
+                    description: "为指定的一组词语套用同一个公式。",
+                    example: "自定义词集 → 衍生表达"
+                )
+                typeCard(
+                    mode: .alias,
+                    description: "为自定义文字指定输入拼音。",
+                    example: "指定拼音 → 目标文字"
+                )
+            }
+            .padding(22)
+
+            Divider()
+
+            HStack {
+                Button("取消", action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 14)
+        }
+        .frame(width: 440)
+    }
+
+    private func typeCard(mode: FormulaRuleMode, description: String, example: String) -> some View {
+        Button {
+            onSelect(mode)
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: mode.symbol)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(WorkshopPalette.brandPurple)
+                    .frame(width: 42, height: 42)
+                    .background(WorkshopPalette.softPurpleBg, in: RoundedRectangle(cornerRadius: 10))
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(mode.rawValue)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(description)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(example)
+                        .font(.caption)
+                        .foregroundStyle(WorkshopPalette.brandPurple)
+                }
+
+                Spacer()
+
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(14)
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(WorkshopPalette.cardBorder, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - 拖拽排序积木块（原型图 3、4）
+
+private struct DraggableTokenBlock: View {
+    let token: FormulaTokenItem
+    let onRemove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(token.shortFormulaText)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(foregroundColor)
+            Button(action: onRemove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(foregroundColor.opacity(0.65))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("移除 \(token.shortFormulaText)")
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(backgroundColor, in: RoundedRectangle(cornerRadius: 7))
+    }
+
+    private var backgroundColor: Color {
+        switch token.kind {
+        case .var1: return WorkshopPalette.softPurpleStrongBg
+        case .var2: return WorkshopPalette.softBlueBg
+        case .literal: return Color.primary.opacity(0.08)
+        }
+    }
+
+    private var foregroundColor: Color {
+        switch token.kind {
+        case .var1: return WorkshopPalette.brandPurple
+        case .var2: return WorkshopPalette.softBlueText
+        case .literal: return Color.primary
+        }
+    }
+}
+
+private struct TokenDropDelegate: DropDelegate {
+    let target: FormulaTokenItem
+    @Binding var tokens: [FormulaTokenItem]
+    @Binding var dragging: FormulaTokenItem?
+
+    func dropEntered(info: DropInfo) {
+        guard let dragging, dragging.id != target.id,
+              let from = tokens.firstIndex(where: { $0.id == dragging.id }),
+              let to = tokens.firstIndex(where: { $0.id == target.id }) else { return }
+        withAnimation(.easeInOut(duration: 0.15)) {
+            tokens.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+        }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dragging = nil
+        return true
+    }
+}
+
+// MARK: - Step 2：规则编辑弹窗（1:1 还原原型图 3、4、5）
+
+private enum PinyinHelper {
+    /// 将中文转为 Rime 全拼（空格分隔音节，ü 转 v）
+    static func autoPinyin(for text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        guard let latin = trimmed.applyingTransform(.mandarinToLatin, reverse: false) else {
+            return ""
+        }
+        let vFixed = latin
+            .replacingOccurrences(of: "ǖ", with: "v")
+            .replacingOccurrences(of: "ǘ", with: "v")
+            .replacingOccurrences(of: "ǚ", with: "v")
+            .replacingOccurrences(of: "ǜ", with: "v")
+            .replacingOccurrences(of: "ü", with: "v")
+        let stripped = vFixed.applyingTransform(.stripDiacritics, reverse: false) ?? vFixed
+        let tokens = stripped
+            .lowercased()
+            .split(whereSeparator: { !$0.isASCII || !$0.isLetter })
+            .map(String.init)
+            .filter { !$0.isEmpty }
+        return tokens.joined(separator: " ")
+    }
+
+    static func isPinyinToken(_ s: Substring) -> Bool {
+        !s.isEmpty && s.allSatisfy { $0.isASCII && $0.isLetter }
+    }
+}
 
 private struct RuleEditorSheet: View {
     @State private var draft: WorkshopRule
@@ -936,8 +1142,10 @@ private struct RuleEditorSheet: View {
 
     @State private var litText: String = ""
     @State private var litPinyin: String = ""
+    @State private var litPinyinManual: Bool = false
     @State private var sampleWord: String = ""
-    @State private var samplePinyin: String = ""
+    @State private var wordSetBulkText: String = ""
+    @State private var draggingToken: FormulaTokenItem?
     @State private var validation: SettingsBridge.FormulaValidationResult?
 
     init(
@@ -952,6 +1160,11 @@ private struct RuleEditorSheet: View {
         self.isNew = isNew
         self.onSave = onSave
         self.onCancel = onCancel
+        let bulk = initialRule.setEntries.map { e in
+            let auto = PinyinHelper.autoPinyin(for: e.word)
+            return (e.pinyin.isEmpty || e.pinyin == auto) ? e.word : "\(e.word) \(e.pinyin)"
+        }.joined(separator: "\n")
+        _wordSetBulkText = State(initialValue: bulk)
     }
 
     private var canSave: Bool {
@@ -960,58 +1173,50 @@ private struct RuleEditorSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // 弹窗标题栏
+            // 标题栏 + 右上角普通灰色类型文字
             HStack {
-                Text(isNew ? "新建构词规则" : "编辑构词规则")
+                Text(isNew ? "新建规则" : "编辑规则")
                     .font(.headline)
                 Spacer()
-                Picker("类型", selection: $draft.mode) {
-                    ForEach(FormulaRuleMode.allCases) { m in
-                        Text(m.rawValue).tag(m)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 280)
+                Text(draft.mode.rawValue)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 14)
 
             Divider()
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    // 规则名称
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("规则名称（选填）")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                        TextField("输入便于识别的名称", text: $draft.name)
-                            .textFieldStyle(.roundedBorder)
-                    }
-
-                    if draft.mode == .alias {
-                        aliasEditorSection
-                    } else {
-                        tokenBuilderSection
-                        if draft.mode == .wordSet {
-                            wordSetEditorSection
-                        }
-                        contextToggleSection
-                    }
-
-                    livePreviewCard
+            VStack(alignment: .leading, spacing: 14) {
+                // 规则名称：标签与输入框同行
+                HStack(spacing: 12) {
+                    Text("规则名称")
+                        .font(.subheadline.weight(.medium))
+                    TextField("选填，便于识别", text: $draft.name)
+                        .textFieldStyle(.roundedBorder)
                 }
-                .padding(20)
+
+                if draft.mode == .alias {
+                    aliasFieldsSection
+                } else {
+                    formulaBuilderSection
+                    if draft.mode == .wordSet {
+                        wordSetBulkSection
+                    }
+                }
+
+                compactPreviewAndSemanticSection
             }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
 
             Divider()
 
             HStack {
-                Button("取消") { onCancel() }
+                Button("取消", action: onCancel)
                     .keyboardShortcut(.cancelAction)
                 Spacer()
-                Button(isNew ? "添加规则" : "保存修改") {
+                Button(isNew ? "创建规则" : "保存修改") {
                     onSave(draft)
                 }
                 .buttonStyle(.borderedProminent)
@@ -1021,278 +1226,367 @@ private struct RuleEditorSheet: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
         }
-        .frame(width: 560, height: 580)
-        .onAppear { runValidation() }
+        .background(
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { dismissFocus() }
+        )
+        .frame(width: 540)
+        .fixedSize(horizontal: false, vertical: true)
+        .onAppear {
+            runValidation()
+            clearInitialFocus()
+        }
         .onChange(of: draft) { runValidation() }
     }
 
-    // 积木公式拼装画布
-    private var tokenBuilderSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    @MainActor
+    private func dismissFocus() {
+        for window in NSApp.windows where window.isSheet || window.isKeyWindow {
+            if window.firstResponder is NSTextView || window.firstResponder is NSTextField {
+                window.makeFirstResponder(nil)
+            }
+        }
+    }
+
+    private func clearInitialFocus() {
+        Task { @MainActor in
+            dismissFocus()
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            dismissFocus()
+        }
+    }
+
+    // 构词公式积木区（紧凑尺寸）
+    private var formulaBuilderSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("构词公式")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .font(.subheadline.weight(.medium))
                 Spacer()
-                if draft.mode == .inverse {
-                    HStack(spacing: 6) {
-                        presetChip("AA又BB") {
-                            draft.tokens = [
-                                .init(kind: .var1), .init(kind: .var1),
-                                .init(kind: .literal(text: "又", pinyin: "you")),
-                                .init(kind: .var2), .init(kind: .var2),
-                            ]
-                        }
-                        presetChip("AABB") {
-                            draft.tokens = [
-                                .init(kind: .var1), .init(kind: .var1),
-                                .init(kind: .var2), .init(kind: .var2),
-                            ]
-                        }
-                        presetChip("A里AB") {
-                            draft.tokens = [
-                                .init(kind: .var1),
-                                .init(kind: .literal(text: "里", pinyin: "li")),
-                                .init(kind: .var1), .init(kind: .var2),
-                            ]
-                        }
-                        presetChip("A不AB") {
-                            draft.tokens = [
-                                .init(kind: .var1),
-                                .init(kind: .literal(text: "不", pinyin: "bu")),
-                                .init(kind: .var1), .init(kind: .var2),
-                            ]
-                        }
+                HStack(spacing: 5) {
+                    presetChip("AA又BB", active: draft.formulaDisplayString == "AA又BB") {
+                        draft.tokens = [
+                            .init(kind: .var1), .init(kind: .var1),
+                            .init(kind: .literal(text: "又", pinyin: "you")),
+                            .init(kind: .var2), .init(kind: .var2),
+                        ]
+                    }
+                    presetChip("AABB", active: draft.formulaDisplayString == "AABB") {
+                        draft.tokens = [
+                            .init(kind: .var1), .init(kind: .var1),
+                            .init(kind: .var2), .init(kind: .var2),
+                        ]
+                    }
+                    presetChip("A里AB", active: draft.formulaDisplayString == "A里AB") {
+                        draft.tokens = [
+                            .init(kind: .var1),
+                            .init(kind: .literal(text: "里", pinyin: "li")),
+                            .init(kind: .var1), .init(kind: .var2),
+                        ]
+                    }
+                    presetChip("A不AB", active: draft.formulaDisplayString == "A不AB") {
+                        draft.tokens = [
+                            .init(kind: .var1),
+                            .init(kind: .literal(text: "不", pinyin: "bu")),
+                            .init(kind: .var1), .init(kind: .var2),
+                        ]
                     }
                 }
             }
 
-            // 积木画布
+            // 可拖拽排序的积木画布
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     if draft.tokens.isEmpty {
-                        Text("点下方按钮插入变量或文字，拼出你的构词公式")
+                        Text("点击下方 + A、+ B 或插入固定文字拼装公式")
                             .font(.callout)
                             .foregroundStyle(.tertiary)
                     } else {
                         ForEach(draft.tokens) { tok in
-                            FormulaTokenPill(token: tok) {
+                            DraggableTokenBlock(token: tok) {
                                 draft.tokens.removeAll { $0.id == tok.id }
                             }
+                            .onDrag {
+                                draggingToken = tok
+                                return NSItemProvider(object: tok.id.uuidString as NSString)
+                            }
+                            .onDrop(
+                                of: [UTType.text],
+                                delegate: TokenDropDelegate(
+                                    target: tok,
+                                    tokens: $draft.tokens,
+                                    dragging: $draggingToken
+                                )
+                            )
                         }
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
             }
-            .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+            .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
+            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
-                    .stroke(Color.primary.opacity(0.14), lineWidth: 1)
+                    .stroke(WorkshopPalette.cardBorder, lineWidth: 1)
             )
 
-            // 快捷积木工具栏
-            HStack(spacing: 8) {
+            // 插入工具栏
+            HStack(spacing: 7) {
                 Button {
+                    dismissFocus()
                     draft.tokens.append(.init(kind: .var1))
                 } label: {
-                    Label("第1字", systemImage: "plus.circle.fill")
+                    Text("+ A")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(WorkshopPalette.brandPurple)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(WorkshopPalette.softPurpleBg, in: RoundedRectangle(cornerRadius: 6))
                 }
-                .buttonStyle(.bordered)
-                .tint(.accentColor)
+                .buttonStyle(.plain)
 
                 Button {
+                    dismissFocus()
                     draft.tokens.append(.init(kind: .var2))
                 } label: {
-                    Label("第2字", systemImage: "plus.circle.fill")
+                    Text("+ B")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(WorkshopPalette.softBlueText)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(WorkshopPalette.softBlueBg, in: RoundedRectangle(cornerRadius: 6))
                 }
-                .buttonStyle(.bordered)
-                .tint(.purple)
-
-                Divider().frame(height: 18)
+                .buttonStyle(.plain)
 
                 TextField("固定文字", text: $litText)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 115)
-                TextField("对应拼音", text: $litPinyin)
+                    .onChange(of: litText) { _, newValue in
+                        if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            litPinyin = ""
+                            litPinyinManual = false
+                        } else if !litPinyinManual {
+                            litPinyin = PinyinHelper.autoPinyin(for: newValue)
+                        }
+                    }
+
+                TextField("读音", text: $litPinyin)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 115)
+                    .frame(width: 84)
+                    .onChange(of: litPinyin) { _, newValue in
+                        let auto = PinyinHelper.autoPinyin(for: litText)
+                        if newValue != auto && !newValue.isEmpty {
+                            litPinyinManual = true
+                        }
+                    }
+
                 Button("插入") {
                     let t = litText.trimmingCharacters(in: .whitespacesAndNewlines)
                     let p = litPinyin.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !t.isEmpty, !p.isEmpty else { return }
-                    draft.tokens.append(.init(kind: .literal(text: t, pinyin: p)))
+                    let finalPinyin = p.isEmpty ? PinyinHelper.autoPinyin(for: t) : p
+                    guard !t.isEmpty, !finalPinyin.isEmpty else { return }
+                    draft.tokens.append(.init(kind: .literal(text: t, pinyin: finalPinyin)))
                     litText = ""
                     litPinyin = ""
+                    litPinyinManual = false
                 }
+                .buttonStyle(.bordered)
                 .disabled(litText.trimmingCharacters(in: .whitespaces).isEmpty ||
-                          litPinyin.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-        }
-    }
-
-    private func presetChip(_ label: String, action: @escaping () -> Void) -> some View {
-        Button(label, action: action)
-            .buttonStyle(.borderless)
-            .font(.caption)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(Color.primary.opacity(0.06), in: Capsule())
-    }
-
-    // 词集管理区（仅词集套用模式）
-    private var wordSetEditorSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("套用的词集（1–2 个汉字，多音词可写多行）")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button {
-                    draft.setEntries.append(FormulaWordEntry())
-                } label: {
-                    Label("添加词条", systemImage: "plus")
-                        .font(.caption)
-                }
-                .buttonStyle(.borderless)
+                          (litPinyin.trimmingCharacters(in: .whitespaces).isEmpty &&
+                           PinyinHelper.autoPinyin(for: litText).isEmpty))
             }
 
-            VStack(spacing: 6) {
-                ForEach($draft.setEntries) { $entry in
-                    HStack(spacing: 8) {
-                        TextField("汉字（1–2 字）", text: $entry.word)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 140)
-                        TextField("读音（音节间用空格隔开）", text: $entry.pinyin)
-                            .textFieldStyle(.roundedBorder)
-                        Button {
-                            draft.setEntries.removeAll { $0.id == entry.id }
-                        } label: {
-                            Image(systemName: "minus.circle")
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("删除词条")
-                    }
-                }
-                if draft.setEntries.isEmpty {
-                    Button("添加第一条词") {
-                        draft.setEntries.append(FormulaWordEntry())
-                    }
-                    .buttonStyle(.bordered)
-                }
-            }
-            .padding(10)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-        }
-    }
-
-    // 指定读音区
-    private var aliasEditorSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("输出文字")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                TextField("输入目标文字", text: $draft.aliasSurface)
-                    .textFieldStyle(.roundedBorder)
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("完整拼音（音节之间用空格隔开）")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                TextField("输入空格隔开的拼音", text: $draft.aliasSpelling)
-                    .textFieldStyle(.roundedBorder)
-            }
-        }
-    }
-
-    // 人话开关（遵循 ui-state-copy：只说这一句）
-    private var contextToggleSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Toggle("AI 联想时按原词理解", isOn: $draft.restoreContext)
-            Text("上屏后，下一句 AI 会按原词继续联想。")
+            Text("A、B 分别代表原词的第一、第二个字，支持拖动排序。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
     }
 
-    // 所见即所得实时预览卡（中性占位，支持用户自由输入试打词）
-    private var livePreviewCard: some View {
-        let w = sampleWord.trimmingCharacters(in: .whitespaces).isEmpty ? "甲乙" : sampleWord
-        let p = samplePinyin.trimmingCharacters(in: .whitespaces).isEmpty ? "jia yi" : samplePinyin
-        let pv = draft.previewExampleText(word: w, pinyin: p)
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Label("实时预览", systemImage: "eye")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if draft.mode == .inverse {
-                    TextField("试打二字词", text: $sampleWord)
-                        .textFieldStyle(.roundedBorder)
-                        .controlSize(.small)
-                        .frame(width: 84)
-                    TextField("读音", text: $samplePinyin)
-                        .textFieldStyle(.roundedBorder)
-                        .controlSize(.small)
-                        .frame(width: 84)
+    private func presetChip(_ label: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            dismissFocus()
+            action()
+        } label: {
+            Text(label)
+        }
+            .buttonStyle(.plain)
+            .font(.caption.weight(active ? .medium : .regular))
+            .foregroundStyle(active ? WorkshopPalette.brandPurple : .secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(
+                active ? WorkshopPalette.softPurpleBg : Color.primary.opacity(0.03),
+                in: RoundedRectangle(cornerRadius: 6)
+            )
+    }
+
+    // 应用词集多行输入区
+    private var wordSetBulkSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("应用词集")
+                .font(.subheadline.weight(.medium))
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $wordSetBulkText)
+                    .font(.body)
+                    .scrollContentBackground(.hidden)
+                    .padding(6)
+                    .onChange(of: wordSetBulkText) { _, text in
+                        syncWordSetFromText(text)
+                    }
+                if wordSetBulkText.isEmpty {
+                    Text("输入词语，空格或换行分隔（自动识别拼音，多音字可在行内词后附拼音）")
+                        .font(.body)
+                        .foregroundStyle(.tertiary)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 10)
+                        .allowsHitTesting(false)
                 }
             }
+            .frame(height: 72)
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(Color.primary.opacity(0.14), lineWidth: 1)
+            )
+        }
+    }
 
+    private func syncWordSetFromText(_ text: String) {
+        let separators = CharacterSet.whitespaces.union(CharacterSet(charactersIn: ",，、;；"))
+        var entries: [FormulaWordEntry] = []
+        for raw in text.components(separatedBy: .newlines) {
+            let trimmed = raw.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty { continue }
+            let wsParts = trimmed.split(whereSeparator: \.isWhitespace)
+            if wsParts.count >= 2 && wsParts.dropFirst().allSatisfy({ PinyinHelper.isPinyinToken($0) }) {
+                let word = String(wsParts[0])
+                let py = wsParts.dropFirst().map { $0.lowercased() }.joined(separator: " ")
+                entries.append(FormulaWordEntry(word: word, pinyin: py))
+            } else {
+                let words = trimmed.components(separatedBy: separators).filter { !$0.isEmpty }
+                for w in words {
+                    entries.append(FormulaWordEntry(word: w, pinyin: PinyinHelper.autoPinyin(for: w)))
+                }
+            }
+        }
+        draft.setEntries = entries
+    }
+
+    // 指定读音区
+    private var aliasFieldsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                Text(pv.input.isEmpty ? "—" : pv.input)
-                    .font(.system(.body, design: .monospaced))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
-
-                Image(systemName: "arrow.right")
+                Text("输出文字")
+                    .font(.subheadline.weight(.medium))
+                TextField("输入想要的文字", text: $draft.aliasSurface)
+                    .textFieldStyle(.roundedBorder)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 12) {
+                    Text("对应拼音")
+                        .font(.subheadline.weight(.medium))
+                    TextField("输入空格分隔的拼音", text: $draft.aliasSpelling)
+                        .textFieldStyle(.roundedBorder)
+                }
+                Text("音节之间使用空格分隔。")
+                    .font(.caption)
                     .foregroundStyle(.secondary)
+                    .padding(.leading, 68)
+            }
+        }
+    }
 
-                Text(pv.surface.isEmpty ? "—" : pv.surface)
-                    .font(.title3.weight(.semibold))
+    // 单行淡紫预览条（#F3EFFB / 深色 8% 紫，无上方分割线）+ 合并后的 AI 语境说明
+    private var compactPreviewAndSemanticSection: some View {
+        let pv = draft.previewResult(sampleWord: sampleWord)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                HStack(spacing: 5) {
+                    Image(systemName: "eye")
+                        .font(.system(size: 12, weight: .medium))
+                    Text("预览")
+                        .font(.subheadline.weight(.medium))
+                }
+                .foregroundStyle(WorkshopPalette.brandPurple.opacity(0.88))
+
+                if draft.mode == .alias {
+                    Text(pv.source)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    TextField(draft.mode == .inverse ? "输入二字词" : "输入试打词", text: $sampleWord)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 100)
+                }
+
+                Text("→")
+                    .font(.subheadline)
+                    .foregroundStyle(WorkshopPalette.brandPurple.opacity(0.5))
+
+                if let hint = pv.hint {
+                    Text(hint)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                } else {
+                    Text(pv.surface)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(WorkshopPalette.brandPurple)
+                }
 
                 Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(minHeight: 42)
+            .background(WorkshopPalette.previewStripBg, in: RoundedRectangle(cornerRadius: 8))
 
-                if let sem = pv.semantic {
-                    Text("下句按「\(sem)」联想")
+            if draft.mode != .alias {
+                VStack(alignment: .leading, spacing: 3) {
+                    Toggle("保留原词语义", isOn: $draft.restoreContext)
+                        .toggleStyle(.checkbox)
+                        .font(.subheadline.weight(.medium))
+                        .onChange(of: draft.restoreContext) { dismissFocus() }
+                    Text(semanticCaption(for: pv))
                         .font(.caption)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.accentColor.opacity(0.12), in: Capsule())
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 20)
                 }
             }
 
-            // 校验错误与多音/重码提醒（由核心校验器实时驱动）
+            // 核心校验反馈（仅存在错误或提示时显示）
             if let v = validation {
                 if !v.errors.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 3) {
                         ForEach(v.errors) { e in
                             Label(e.message, systemImage: "exclamationmark.triangle.fill")
                                 .font(.caption)
                                 .foregroundStyle(.red)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                 } else if !v.warnings.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 3) {
                         ForEach(v.warnings) { w in
                             Label(w.message, systemImage: "info.circle.fill")
                                 .font(.caption)
                                 .foregroundStyle(.orange)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                 }
             }
         }
-        .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-        )
+    }
+
+    private func semanticCaption(for pv: (source: String, surface: String, semantic: String?, hint: String?)) -> String {
+        if !draft.restoreContext {
+            return "AI 将直接按衍生词理解后续输入。"
+        }
+        if pv.hint == nil && !pv.source.isEmpty && pv.source != "AB" && pv.source != "A" {
+            return "AI 将按“\(pv.source)”理解后续输入。"
+        }
+        return "AI 将按原词理解后续输入。"
     }
 
     private func runValidation() {
@@ -1304,5 +1598,65 @@ private struct RuleEditorSheet: View {
         }
         let yaml = WorkshopCodec.serialize(previewList)
         validation = try? SettingsBridge.validateFormulaYaml(yaml)
+    }
+}
+
+// MARK: - 「试用规则 ↗」快捷体验框
+
+private struct TryRulesSheet: View {
+    let rules: [WorkshopRule]
+    let onClose: () -> Void
+    @State private var inputText: String = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("试用规则")
+                    .font(.headline)
+                Spacer()
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+
+            Text("切换到 Suzu 输入法后，直接在下方输入框里试打你配置的拼音。")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            TextField("在这里试打拼音…", text: $inputText)
+                .textFieldStyle(.roundedBorder)
+                .font(.title3)
+
+            if !rules.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("当前已启用规则")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    ForEach(rules) { r in
+                        HStack {
+                            Text(r.displayTitle).font(.callout.weight(.medium))
+                            Spacer()
+                            Text(r.formulaDisplayString)
+                                .font(.callout.weight(.semibold))
+                                .foregroundStyle(WorkshopPalette.brandPurple)
+                        }
+                    }
+                }
+                .padding(12)
+                .background(WorkshopPalette.previewCardBg, in: RoundedRectangle(cornerRadius: 10))
+            }
+
+            HStack {
+                Spacer()
+                Button("完成", action: onClose)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 420)
     }
 }
