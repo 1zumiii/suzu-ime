@@ -1,5 +1,6 @@
 // 各设置页共用的小组件。
 import AppKit
+import QuartzCore
 import SwiftUI
 
 struct NoInitialFocus<Trigger: Equatable>: NSViewRepresentable {
@@ -61,6 +62,97 @@ enum SyzygyTheme {
             ? Color(nsColor: .controlBackgroundColor).opacity(0.64)
             : Color(nsColor: .controlBackgroundColor)
     }
+
+    @MainActor
+    static func applyAppAppearance(mode: String, animated: Bool, fromBottomLeft: Bool) {
+        let target: NSAppearance? = {
+            switch mode {
+            case "dark": return NSAppearance(named: .darkAqua)
+            case "light": return NSAppearance(named: .aqua)
+            default: return nil
+            }
+        }()
+
+        // 已经处于目标外观时不重复播放动画
+        if NSApp.appearance?.name == target?.name {
+            return
+        }
+
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        guard animated, !reduceMotion,
+              let window = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible && !$0.isSheet }),
+              let contentView = window.contentView,
+              contentView.bounds.width > 0, contentView.bounds.height > 0,
+              let rep = contentView.bitmapImageRepForCachingDisplay(in: contentView.bounds)
+        else {
+            NSApp.appearance = target
+            return
+        }
+
+        contentView.cacheDisplay(in: contentView.bounds, to: rep)
+        guard let cgImage = rep.cgImage else {
+            NSApp.appearance = target
+            return
+        }
+
+        let overlay = NonInteractiveRippleOverlay(frame: contentView.bounds)
+        overlay.autoresizingMask = [.width, .height]
+        overlay.wantsLayer = true
+        overlay.layer?.contents = cgImage
+        overlay.layer?.contentsGravity = .resize
+        contentView.addSubview(overlay)
+
+        // 立刻切换底层真实外观，旧主题快照浮在上面，用圆形遮罩扩散揭开新主题
+        NSApp.appearance = target
+
+        let bounds = contentView.bounds
+        let origin = fromBottomLeft
+            ? CGPoint(x: min(160, bounds.width * 0.2), y: 28)
+            : CGPoint(x: bounds.width * 0.84, y: bounds.height * 0.86)
+        let dx = max(origin.x, bounds.width - origin.x)
+        let dy = max(origin.y, bounds.height - origin.y)
+        let maxRadius = hypot(dx, dy) + 12
+
+        let startPath = CGMutablePath()
+        startPath.addRect(bounds)
+        startPath.addEllipse(in: CGRect(x: origin.x - 1, y: origin.y - 1, width: 2, height: 2))
+
+        let endPath = CGMutablePath()
+        endPath.addRect(bounds)
+        endPath.addEllipse(in: CGRect(x: origin.x - maxRadius, y: origin.y - maxRadius, width: maxRadius * 2, height: maxRadius * 2))
+
+        let maskLayer = CAShapeLayer()
+        maskLayer.fillRule = .evenOdd
+        maskLayer.path = endPath
+        overlay.layer?.mask = maskLayer
+
+        CATransaction.begin()
+        CATransaction.setCompletionBlock {
+            overlay.removeFromSuperview()
+        }
+
+        let pathAnim = CABasicAnimation(keyPath: "path")
+        pathAnim.fromValue = startPath
+        pathAnim.toValue = endPath
+        pathAnim.duration = 0.42
+        pathAnim.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+        maskLayer.add(pathAnim, forKey: "themeRipple")
+
+        let fadeAnim = CABasicAnimation(keyPath: "opacity")
+        fadeAnim.fromValue = 1.0
+        fadeAnim.toValue = 0.0
+        fadeAnim.beginTime = CACurrentMediaTime() + 0.30
+        fadeAnim.duration = 0.14
+        fadeAnim.fillMode = .forwards
+        fadeAnim.isRemovedOnCompletion = false
+        overlay.layer?.add(fadeAnim, forKey: "themeRippleFade")
+
+        CATransaction.commit()
+    }
+}
+
+private final class NonInteractiveRippleOverlay: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 struct SettingsSymbol: View {

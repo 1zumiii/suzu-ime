@@ -69,6 +69,10 @@ struct SettingsRootView: View {
     @StateObject private var dicts: DictStore
     @StateObject private var pleroma: PleromaStore
     @AppStorage("didDismissSetupGuide") private var didDismissSetupGuide = false
+    @AppStorage("settingsThemeMode") private var settingsThemeMode: String = "system"
+    @AppStorage("syzygyDarkAutoMigrated") private var syzygyDarkAutoMigrated: Bool = false
+    @AppStorage("lastKnownSyzygyState") private var lastKnownSyzygyState: Int = -1
+    @Environment(\.colorScheme) private var colorScheme
     @State private var selection: SettingsSection? = .appearance
     @State private var showGuide = false
     @State private var didCheckGuide = false
@@ -83,6 +87,14 @@ struct SettingsRootView: View {
     }
 
     private var pleromaActive: Bool { pleroma.isSyzygy }
+
+    private var isEffectiveDark: Bool {
+        switch settingsThemeMode {
+        case "dark": return true
+        case "light": return false
+        default: return colorScheme == .dark
+        }
+    }
 
     var body: some View {
         NavigationSplitView {
@@ -104,15 +116,31 @@ struct SettingsRootView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
                     Divider()
-                    Button {
-                        guideAtInference = false
-                        showGuide = true
-                    } label: {
-                        Label("使用引导", systemImage: "questionmark.circle")
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 8) {
+                        Button {
+                            guideAtInference = false
+                            showGuide = true
+                        } label: {
+                            Label("使用引导", systemImage: "questionmark.circle")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+
+                        Button {
+                            let next = isEffectiveDark ? "light" : "dark"
+                            settingsThemeMode = next
+                            SyzygyTheme.applyAppAppearance(mode: next, animated: true, fromBottomLeft: true)
+                        } label: {
+                            Image(systemName: isEffectiveDark ? "sun.max" : "moon.stars")
+                                .contentTransition(.symbolEffect(.replace))
+                                .frame(width: 18, height: 18)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                        .help(isEffectiveDark ? "切换到浅色外观" : "切换到深色外观")
+                        .accessibilityLabel(isEffectiveDark ? "切换到浅色外观" : "切换到深色外观")
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
                     .padding(12)
                 }
             }
@@ -169,6 +197,7 @@ struct SettingsRootView: View {
         .tint(pleromaActive ? SyzygyTheme.accent : nil)
         .onAppear {
             pleroma.refresh()
+            syncInitialThemeOnAppear()
             // 不等打开词库页，启动时就查一次词库更新，有新版本在侧栏标出来
             dicts.refreshPackStatus()
             dicts.checkPackUpdate(quiet: true)
@@ -185,6 +214,19 @@ struct SettingsRootView: View {
             guideAtInference = !fullGuide && !InferenceIntro.seen(userDataDir: store.userDataDir)
             showGuide = fullGuide || guideAtInference
         }
+        .onChange(of: pleromaActive) { oldVal, newVal in
+            guard oldVal != newVal else { return }
+            if newVal {
+                syzygyDarkAutoMigrated = true
+                lastKnownSyzygyState = 1
+                settingsThemeMode = "dark"
+                SyzygyTheme.applyAppAppearance(mode: "dark", animated: true, fromBottomLeft: false)
+            } else {
+                lastKnownSyzygyState = 0
+                settingsThemeMode = "light"
+                SyzygyTheme.applyAppAppearance(mode: "light", animated: true, fromBottomLeft: false)
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: SettingsAppDelegate.showGuide)) { _ in
             guard !showGuide else { return }
             guideAtInference = false
@@ -200,6 +242,25 @@ struct SettingsRootView: View {
                 showGuide = false
             }
         }
+    }
+
+    private func syncInitialThemeOnAppear() {
+        let isSyzygy = pleroma.isSyzygy
+        if isSyzygy {
+            if !syzygyDarkAutoMigrated || lastKnownSyzygyState == 0 {
+                syzygyDarkAutoMigrated = true
+                lastKnownSyzygyState = 1
+                settingsThemeMode = "dark"
+            }
+        } else {
+            if lastKnownSyzygyState == 1 {
+                lastKnownSyzygyState = 0
+                settingsThemeMode = "light"
+            } else if lastKnownSyzygyState == -1 {
+                lastKnownSyzygyState = 0
+            }
+        }
+        SyzygyTheme.applyAppAppearance(mode: settingsThemeMode, animated: false, fromBottomLeft: false)
     }
 
     private func sidebarGroup(_ title: String, sections: [SettingsSection]) -> some View {
