@@ -40,7 +40,9 @@ enum SettingsBackup {
     static func export(userDataDir: URL) throws -> Data {
         let values = try SettingsBridge.readValues(userDataDir: userDataDir)
         var settings: [String: Any] = [:]
-        for (key, value) in values {
+        // 核心会返回其他平台的默认值（如 Windows GPU 开关），只导出本机构建可设置的字段。
+        let known = Set(try SettingsBridge.describeFields().map(\.key))
+        for (key, value) in values where known.contains(key) {
             switch value {
             case .bool(let b): settings[key] = b
             case .number(let n): settings[key] = n

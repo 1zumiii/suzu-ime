@@ -640,7 +640,8 @@ func checkSettingsBackup(in parent: URL) throws {
     let summary = try SettingsBackup.apply(SettingsBackup.read(data), userDataDir: office)
     let values = try SettingsBridge.readValues(userDataDir: office)
     try check(values["recent_boost_filter/idx"] == .number(4), "backup setting not restored")
-    try check(summary.fuzzyRulesChanged && summary.appearance && summary.mapping == 1, "backup summary \(summary)")
+    try check(summary.skippedSettings == 0 && summary.fuzzyRulesChanged && summary.appearance && summary.mapping == 1,
+              "backup summary \(summary)")
     let mapping = SettingsBridge.loadEmojiEntries(userDataDir: office)
     try check(mapping.map(\.key) == ["xiao"] && mapping.first?.candidates == "😄 😆", "backup mapping \(mapping)")
     try check(AppearanceSettings.load(from: office).fontSize == 21, "backup appearance not restored")
