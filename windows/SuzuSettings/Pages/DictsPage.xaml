@@ -216,10 +216,10 @@
                 <FontIcon Glyph="&#xE74D;" FontSize="18" VerticalAlignment="Center"
                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                    <TextBlock Text="恢复误删的用户词条" Style="{StaticResource CardTitleStyle}" />
+                    <TextBlock Text="小黑屋" Style="{StaticResource CardTitleStyle}" />
                     <TextBlock Text="查找并恢复通过 Ctrl+Delete 删除的用户词条。" Style="{StaticResource CardDescriptionStyle}" />
                 </StackPanel>
-                <Button Grid.Column="2" Content="查看与恢复…" Click="OnOpenDeletedWordsClick"
+                <Button Grid.Column="2" Content="查找与恢复" Click="OnOpenDeletedWordsClick"
                         VerticalAlignment="Center" />
             </Grid>
         </Border>

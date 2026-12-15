@@ -325,8 +325,8 @@ public sealed partial class DictsPage : Page
     {
         var search = new TextBox
         {
-            PlaceholderText = "搜索词条或拼音（如 xing he / xinghe）",
-            Width = 300,
+            PlaceholderText = "搜索词条或拼音",
+            Width = 240,
             IsTabStop = false,
         };
         AutomationPropertiesHelper.SetName(search, "搜索已删除的词条");

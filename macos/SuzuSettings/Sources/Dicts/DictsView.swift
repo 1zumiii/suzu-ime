@@ -56,15 +56,16 @@ struct DictsView: View {
                 HStack(spacing: 12) {
                     DictIcon(symbol: "trash.slash")
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("恢复误删的用户词条")
+                        Text("小黑屋")
                         Text("查找并恢复通过快捷键删除的用户词条。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("查看与恢复…") {
+                    Button("查找与恢复") {
                         showingDeletedWords = true
                     }
+                    .fixedSize()
                 }
             } header: {
                 Text("已删除的词")

@@ -145,6 +145,7 @@ final class DeletedWordsStore: ObservableObject {
 
 struct DeletedWordsSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.syzygyActive) private var syzygyActive
     @StateObject private var store: DeletedWordsStore
     @State private var query: String = ""
     @State private var debounceTask: Task<Void, Never>?
@@ -153,35 +154,86 @@ struct DeletedWordsSheet: View {
         _store = StateObject(wrappedValue: DeletedWordsStore(userDataDir: userDataDir))
     }
 
+    private var tint: Color {
+        syzygyActive ? SyzygyTheme.accent : Color.accentColor
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
+        VStack(alignment: .leading, spacing: 14) {
+            // 顶部栏：左侧淡色圆角图标 + 标题/条数，右侧带放大镜搜索框 + 刷新按钮
+            HStack(spacing: 12) {
+                Image(systemName: "trash")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(tint)
+                    .frame(width: 36, height: 36)
+                    .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                    .accessibilityHidden(true)
+
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("已删除的词").font(.headline)
-                    Text(subtitleText).font(.caption).foregroundStyle(.secondary)
+                    Text("已删除的词")
+                        .font(.headline)
+                    Text(subtitleText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                Spacer()
-                TextField("搜索词条或拼音（如 xing he / xinghe）", text: $query)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 240)
-                    .onSubmit {
-                        debounceTask?.cancel()
-                        store.load(query: query, append: false)
-                    }
-                    .onChange(of: query) { _, newValue in
-                        debounceTask?.cancel()
-                        debounceTask = Task {
-                            try? await Task.sleep(for: .milliseconds(180))
-                            if !Task.isCancelled {
-                                store.load(query: newValue, append: false)
+
+                Spacer(minLength: 12)
+
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    TextField("搜索词条或拼音", text: $query)
+                        .textFieldStyle(.plain)
+                        .onSubmit {
+                            debounceTask?.cancel()
+                            store.load(query: query, append: false)
+                        }
+                        .onChange(of: query) { _, newValue in
+                            debounceTask?.cancel()
+                            debounceTask = Task {
+                                try? await Task.sleep(for: .milliseconds(180))
+                                if !Task.isCancelled {
+                                    store.load(query: newValue, append: false)
+                                }
                             }
                         }
+                    if !query.isEmpty {
+                        Button {
+                            query = ""
+                            debounceTask?.cancel()
+                            store.load(query: "", append: false)
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("清空搜索")
                     }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(width: 220)
+                .background(
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(Color(nsColor: .textBackgroundColor))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 1)
+                )
+
                 Button {
                     store.load(query: query, append: false)
                 } label: {
                     Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(tint)
+                        .frame(width: 30, height: 30)
+                        .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
                 }
+                .buttonStyle(.plain)
                 .help("刷新列表")
                 .disabled(store.loading)
             }
@@ -197,48 +249,101 @@ struct DeletedWordsSheet: View {
                 .foregroundStyle(Color(nsColor: .systemOrange))
             }
 
-            Group {
-                if store.loading && store.entries.isEmpty {
-                    ProgressView("正在读取已删除词条…")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if store.entries.isEmpty && store.error == nil {
-                    Text(store.allTotal == 0 ? "没有可恢复的已删除词条。" : "没有找到匹配的词条。")
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    List {
-                        ForEach(store.entries) { entry in
-                            HStack(spacing: 12) {
-                                Text(entry.text)
-                                    .lineLimit(1)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                Text(entry.code)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .frame(width: 150, alignment: .leading)
-                                Text(entry.dict)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 84, alignment: .trailing)
-                                Button("恢复") {
-                                    store.restore(entry)
+            // 中间表格卡片区：表头 + 干净的数据行，不出现原生 List 的空灰条
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    Text("词条")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text("拼音")
+                        .frame(width: 150, alignment: .leading)
+                    Text("方案")
+                        .frame(width: 96, alignment: .leading)
+                    Text("恢复")
+                        .foregroundStyle(tint)
+                        .frame(width: 64, alignment: .center)
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(tint.opacity(0.06))
+
+                Divider()
+
+                Group {
+                    if store.loading && store.entries.isEmpty {
+                        ProgressView("正在读取已删除词条…")
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if store.entries.isEmpty && store.error == nil {
+                        Text(store.allTotal == 0 ? "没有可恢复的已删除词条。" : "没有找到匹配的词条。")
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        ScrollView {
+                            LazyVStack(spacing: 0) {
+                                ForEach(store.entries) { entry in
+                                    let disabled = store.isReadonly || entry.readonly || store.busyID != nil
+                                    HStack(spacing: 12) {
+                                        Text(entry.text)
+                                            .fontWeight(.medium)
+                                            .lineLimit(1)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        Text(entry.code)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                            .frame(width: 150, alignment: .leading)
+                                        Text(entry.dict)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                            .frame(width: 96, alignment: .leading)
+                                        Button {
+                                            store.restore(entry)
+                                        } label: {
+                                            Text("恢复")
+                                                .font(.caption.weight(.medium))
+                                                .foregroundStyle(disabled ? Color.secondary : tint)
+                                                .padding(.horizontal, 12)
+                                                .padding(.vertical, 4)
+                                                .background(
+                                                    (disabled ? Color.secondary.opacity(0.12) : tint.opacity(0.12)),
+                                                    in: RoundedRectangle(cornerRadius: 6)
+                                                )
+                                        }
+                                        .buttonStyle(.plain)
+                                        .frame(width: 64, alignment: .center)
+                                        .disabled(disabled)
+                                        .help((store.isReadonly || entry.readonly) ? "词库为只读，无法恢复" : "恢复该词条")
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 9)
+
+                                    Divider()
+                                        .padding(.leading, 14)
                                 }
-                                .controlSize(.small)
-                                .disabled(store.isReadonly || entry.readonly || store.busyID != nil)
-                                .help((store.isReadonly || entry.readonly) ? "词库为只读，无法恢复" : "恢复该词条")
+
+                                if store.hasMore {
+                                    Button("加载更多") {
+                                        store.load(query: query, append: true)
+                                    }
+                                    .buttonStyle(.link)
+                                    .padding(.vertical, 10)
+                                }
                             }
-                        }
-                        if store.hasMore {
-                            Button("加载更多") {
-                                store.load(query: query, append: true)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .center)
                         }
                     }
-                    .listStyle(.inset(alternatesRowBackgrounds: true))
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(minHeight: 280)
+            .frame(minHeight: 300)
+            .background(
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Color(nsColor: .controlBackgroundColor))
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(Color(nsColor: .separatorColor).opacity(0.55), lineWidth: 1)
+            )
 
             if let status = store.statusMessage {
                 Label(status, systemImage: "checkmark.circle.fill")
@@ -251,8 +356,8 @@ struct DeletedWordsSheet: View {
                     .foregroundStyle(Color(nsColor: .systemRed))
             }
 
-            HStack {
-                Text("恢复后词条会重新参与候选与学习，顺序按后续使用自然调整。")
+            HStack(spacing: 8) {
+                Label("恢复后词条会重新参与候选与学习，顺序按后续使用自然调整。", systemImage: "info.circle")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -261,7 +366,8 @@ struct DeletedWordsSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 600, height: 470)
+        .frame(width: 620, height: 480)
+        .background(NoInitialFocus(trigger: true))
         .onAppear {
             store.load(query: "", append: false)
         }
