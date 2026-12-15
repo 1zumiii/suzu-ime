@@ -647,6 +647,84 @@ public sealed partial class DictsViewModel : PageViewModelBase
         if (dict != null) await UpdateAsync(dict, new Dictionary<string, object> { ["pending"] = "include" });
     }
 
+    // ---- 已删除的用户词条（ime-199）
+
+    private const int DeletedPageSize = 100;
+
+    public List<DeletedWordEntry> DeletedWords { get; private set; } = new();
+    public int DeletedTotal { get; private set; }
+    public int DeletedAllTotal { get; private set; }
+    public bool DeletedReadonly { get; private set; }
+    public bool DeletedAnyReadonly { get; private set; }
+    public string DeletedQuery { get; private set; } = "";
+    public string DeletedError { get; private set; } = "";
+    public string DeletedStatus { get; private set; } = "";
+    public bool HasMoreDeleted => DeletedWords.Count < DeletedTotal;
+
+    public async Task<bool> LoadDeletedWordsAsync(string query, bool append)
+    {
+        string q = query ?? "";
+        int offset = append ? DeletedWords.Count : 0;
+        if (!append)
+        {
+            DeletedQuery = q;
+            DeletedError = "";
+        }
+        DictReply r = await _dicts.ListDeletedWordsAsync(q, offset, DeletedPageSize);
+        if (!r.Ok)
+        {
+            DeletedError = Failure(r, "读取已删除词条失败");
+            return false;
+        }
+        DeletedWordsListResult? page = DictJson.Decode<DeletedWordsListResult>(r.Json);
+        if (page == null)
+        {
+            DeletedError = "读取已删除词条失败：返回数据格式异常";
+            return false;
+        }
+        DeletedError = "";
+        DeletedTotal = page.Total;
+        DeletedAllTotal = page.AllTotal;
+        DeletedReadonly = page.Readonly;
+        DeletedAnyReadonly = page.AnyReadonly || page.Readonly;
+        if (append)
+        {
+            var next = new List<DeletedWordEntry>(DeletedWords);
+            next.AddRange(page.Entries);
+            DeletedWords = next;
+        }
+        else
+        {
+            DeletedWords = page.Entries;
+        }
+        return true;
+    }
+
+    /// <summary>逐条恢复已删除词条，成功后保留当前搜索词重查列表。</summary>
+    public async Task<bool> RestoreDeletedWordAsync(DeletedWordEntry entry)
+    {
+        DeletedError = "";
+        DeletedStatus = "";
+        string rawCode = string.IsNullOrEmpty(entry.RawCode) ? entry.Code : entry.RawCode;
+        DictReply r = await _dicts.RestoreDeletedWordAsync(entry.Dict, rawCode, entry.Text);
+        DeletedWordRestoreResult? res = DictJson.Decode<DeletedWordRestoreResult>(r.Json);
+        if (!r.Ok || res is not { Restored: true })
+        {
+            if (res?.Readonly == true)
+            {
+                DeletedAnyReadonly = true;
+            }
+            DeletedError = res?.Error is { Length: > 0 } msg ? msg : Failure(r, "恢复词条失败");
+            return false;
+        }
+
+        DeletedStatus = res.AlreadyRestored
+            ? $"“{entry.Text}”已处于恢复状态。"
+            : $"已恢复“{entry.Text}”（{entry.Code}）。";
+        await LoadDeletedWordsAsync(DeletedQuery, append: false);
+        return true;
+    }
+
     // ---- 文案
 
     private static string Failure(DictReply r, string fallback)

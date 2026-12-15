@@ -195,6 +195,38 @@ final class CoreHandle: @unchecked Sendable {
 
     func reloadSettings() { _ = api.pointee.suzu_core_reload_settings(raw) }
 
+    /// 查询用户词库里仍保留删除标记（commits < 0）的词条（可在后台线程调用，不阻塞输入）。
+    func deletedWordsListJSON(query: String, offset: Int32, limit: Int32) -> (status: SuzuStatus, json: String) {
+        guard let fn = api.pointee.suzu_core_deleted_words_list_json else {
+            return (SUZU_E_NOT_IMPLEMENTED, "{\"error\":\"输入核心版本太旧，不支持恢复已删除词条\"}")
+        }
+        var out: UnsafeMutablePointer<CChar>?
+        let st = query.withCString { q in
+            fn(raw, q, offset, limit, &out)
+        }
+        defer { if let out { api.pointee.suzu_string_free(out) } }
+        let json = out.map { String(cString: $0) } ?? (st == SUZU_E_NOT_READY ? "{\"error\":\"正在部署或同步词库，请稍后重试\"}" : "{}")
+        return (st, json)
+    }
+
+    /// 精确恢复一条已删除的用户词条。
+    func restoreDeletedWordJSON(dict: String, rawCode: String, text: String) -> (status: SuzuStatus, json: String) {
+        guard let fn = api.pointee.suzu_core_deleted_word_restore_json else {
+            return (SUZU_E_NOT_IMPLEMENTED, "{\"restored\":false,\"readonly\":false,\"error\":\"输入核心版本太旧，不支持恢复已删除词条\"}")
+        }
+        var out: UnsafeMutablePointer<CChar>?
+        let st = dict.withCString { d in
+            rawCode.withCString { rc in
+                text.withCString { t in
+                    fn(raw, d, rc, t, &out)
+                }
+            }
+        }
+        defer { if let out { api.pointee.suzu_string_free(out) } }
+        let json = out.map { String(cString: $0) } ?? (st == SUZU_E_NOT_READY ? "{\"restored\":false,\"readonly\":false,\"error\":\"正在部署或同步词库，请稍后重试\"}" : "{}")
+        return (st, json)
+    }
+
     /// 方案配置里的布尔项；读不到时返回 nil
     func schemaBool(_ key: String) -> Bool? {
         let text = key.withCString { cKey in

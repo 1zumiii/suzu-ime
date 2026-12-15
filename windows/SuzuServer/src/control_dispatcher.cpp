@@ -45,7 +45,8 @@ bool ControlDispatcher::IsOffQueueAction(const std::string& action) noexcept {
   return action == "appearance.read" || action == "appearance.write" ||
          action == "models.list" || action == "models.install_staged" ||
          action == "migration.preview" || action == "migration.execute" ||
-         action.rfind("dicts.", 0) == 0 || action.rfind("pleroma.", 0) == 0;
+         action.rfind("dicts.", 0) == 0 || action.rfind("pleroma.", 0) == 0 ||
+         action.rfind("user_dict.deleted.", 0) == 0;
 }
 
 void ControlDispatcher::TriggerSyncUserData() const {
@@ -173,6 +174,72 @@ void ControlDispatcher::DispatchOffQueue(const std::string& action,
   // 改动类调用成功后请求部署：输入核心部署时装上新词库，验证通过才切换，失败保留上一份。
   if (action.rfind("dicts.", 0) == 0) {
     DispatchDicts(action, kv, out_status, out_result_json, out_request_deploy);
+    return;
+  }
+
+  // ---- 用户词库误删词查询与恢复（ime-199）。大词库查询不进 CoreQueue，避免阻塞输入；
+  // 核心内部用 rime_mu 串行化词库访问，搜索与分页在锁外完成。
+  if (action == "user_dict.deleted.list") {
+    SuzuCore* core = bridge_.raw_core();
+    if (core == nullptr) {
+      out_status = SUZU_E_NOT_READY;
+      out_result_json = "{\"error\":\"输入核心尚未就绪\"}";
+      return;
+    }
+    if (!api->deleted_words_list_json) {
+      out_status = SUZU_E_NOT_IMPLEMENTED;
+      out_result_json = "{\"error\":\"输入核心版本太旧，不支持恢复已删除词条\"}";
+      return;
+    }
+    const std::string query = GetStringField(kv, "query");
+    const int32_t offset = static_cast<int32_t>(GetNumberField(kv, "offset", 0));
+    const int32_t limit = static_cast<int32_t>(GetNumberField(kv, "limit", 200));
+    char* j = nullptr;
+    out_status = static_cast<uint32_t>(
+        api->deleted_words_list_json(core, query.c_str(), offset, limit, &j));
+    if (j) {
+      out_result_json = TakeCoreString(api->string_free, j);
+      if (!ctx_.is_writer && out_status == SUZU_OK) {
+        const auto pos = out_result_json.find("\"readonly\":false");
+        if (pos != std::string::npos) {
+          out_result_json.replace(pos, 16, "\"readonly\":true");
+        }
+      }
+    } else if (out_status == SUZU_E_NOT_READY) {
+      out_result_json = "{\"error\":\"正在部署或同步词库，请稍后重试\"}";
+    }
+    return;
+  }
+
+  if (action == "user_dict.deleted.restore") {
+    if (!ctx_.is_writer) {
+      out_status = SUZU_E_IO;
+      out_result_json = "{\"restored\":false,\"readonly\":true,\"error\":\"当前会话为只读实例，无法恢复词条\"}";
+      return;
+    }
+    SuzuCore* core = bridge_.raw_core();
+    if (core == nullptr) {
+      out_status = SUZU_E_NOT_READY;
+      out_result_json = "{\"restored\":false,\"readonly\":false,\"error\":\"输入核心尚未就绪\"}";
+      return;
+    }
+    if (!api->deleted_word_restore_json) {
+      out_status = SUZU_E_NOT_IMPLEMENTED;
+      out_result_json = "{\"restored\":false,\"readonly\":false,\"error\":\"输入核心版本太旧，不支持恢复已删除词条\"}";
+      return;
+    }
+    const std::string dict = GetStringField(kv, "dict");
+    std::string raw_code = GetStringField(kv, "raw_code");
+    if (raw_code.empty()) raw_code = GetStringField(kv, "code");
+    const std::string text = GetStringField(kv, "text");
+    char* j = nullptr;
+    out_status = static_cast<uint32_t>(
+        api->deleted_word_restore_json(core, dict.c_str(), raw_code.c_str(), text.c_str(), &j));
+    if (j) {
+      out_result_json = TakeCoreString(api->string_free, j);
+    } else if (out_status == SUZU_E_NOT_READY) {
+      out_result_json = "{\"restored\":false,\"readonly\":false,\"error\":\"正在部署或同步词库，请稍后重试\"}";
+    }
     return;
   }
 

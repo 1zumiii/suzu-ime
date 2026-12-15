@@ -41,7 +41,8 @@ set(SUZU_FRONTEND_ABI 1 CACHE STRING "输入法前端 ABI 号")
 set(SUZU_SHARED_SOURCES
   Shared/Sources/AppearanceSettings.swift
   Shared/Sources/AppUpdater.swift
-  Shared/Sources/MacInputFeatures.swift)
+  Shared/Sources/MacInputFeatures.swift
+  Shared/Sources/UserDictControlIPC.swift)
 
 set(SUZU_INPUT_SOURCES
   SuzuInput/Sources/App/main.swift
@@ -78,6 +79,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Settings/FormulaWorkshopView.swift
   SuzuSettings/Sources/Dicts/DictStore.swift
   SuzuSettings/Sources/Dicts/DictsView.swift
+  SuzuSettings/Sources/Dicts/DeletedWordsSheet.swift
   SuzuSettings/Sources/Settings/ShortcutsView.swift
   SuzuSettings/Sources/Settings/StatusView.swift
   SuzuSettings/Sources/Models/ModelLibrary.swift

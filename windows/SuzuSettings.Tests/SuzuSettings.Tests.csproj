@@ -31,6 +31,7 @@
     <Compile Include="..\SuzuSettings\Services\PleromaService.cs" Link="Linked\Services\PleromaService.cs" />
     <Compile Include="..\SuzuSettings\Services\GrammarSwitch.cs" Link="Linked\Services\GrammarSwitch.cs" />
     <Compile Include="..\SuzuSettings\Services\CandidateMappingStore.cs" Link="Linked\Services\CandidateMappingStore.cs" />
+    <Compile Include="..\SuzuSettings\Services\FormulaWorkshopStore.cs" Link="Linked\Services\FormulaWorkshopStore.cs" />
     <Compile Include="..\SuzuSettings\Services\SettingsBackup.cs" Link="Linked\Services\SettingsBackup.cs" />
     <Compile Include="..\SuzuSettings\Services\InputMethodList.cs" Link="Linked\Services\InputMethodList.cs" />
     <Compile Include="..\SuzuSettings\Services\SetupGuideState.cs" Link="Linked\Services\SetupGuideState.cs" />

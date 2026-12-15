@@ -55,5 +55,7 @@ const SuzuCoreApi *suzu_core_api_load(const char *path, char *error_buf, unsigne
   SUZU_LOAD(suzu_session_select_schema);
   SUZU_LOAD(suzu_session_set_host_context);
 #undef SUZU_LOAD
+  *(void **)&api->suzu_core_deleted_words_list_json = dlsym(lib, "suzu_core_deleted_words_list_json");
+  *(void **)&api->suzu_core_deleted_word_restore_json = dlsym(lib, "suzu_core_deleted_word_restore_json");
   return api;
 }

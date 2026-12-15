@@ -15,8 +15,11 @@
 #include <rime/config.h>
 #include <rime/context.h>
 #include <rime/deployer.h>
+#include <rime/dict/db.h>
 #include <rime/dict/dictionary.h>
 #include <rime/dict/reverse_lookup_dictionary.h>
+#include <rime/dict/user_db.h>
+#include <rime/dict/user_dictionary.h>
 #include <rime/component.h>
 #include <rime/engine.h>
 #include <rime/filter.h>
@@ -561,6 +564,306 @@ void register_components() {
     reg.Register("suzu_native_slot", new rime::Component<SlotFilter>);
     reg.Register("suzu_native_processor", new rime::Component<SlotProcessor>);
     reg.Register("suzu_native_translator", new rime::Component<SlotTranslator>);
+}
+
+// ---------------------------------------------------------------- 用户词库误删词查询与恢复
+
+namespace {
+
+bool is_safe_dict_name(const std::string & name) {
+    if (name.empty() || name[0] == '.') return false;
+    if (name.find('/') != std::string::npos || name.find('\\') != std::string::npos) return false;
+    if (name.find("..") != std::string::npos) return false;
+    return true;
+}
+
+bool userdb_dir_exists(const std::string & user_data_dir, const std::string & dict_name) {
+    if (user_data_dir.empty() || !is_safe_dict_name(dict_name)) return false;
+    std::error_code ec;
+    const auto p = std::filesystem::u8path(user_data_dir) / std::filesystem::u8path(dict_name + ".userdb");
+    return std::filesystem::is_directory(p, ec) && !ec;
+}
+
+std::string normalize_display_code(const std::string & raw_code) {
+    // 跳过可能存在的控制字符编码前缀（如 "\x7fenc "）
+    size_t start = 0;
+    if (!raw_code.empty() && (static_cast<unsigned char>(raw_code[0]) < 0x20 || raw_code[0] == 0x7f)) {
+        const size_t sp = raw_code.find(' ');
+        if (sp != std::string::npos) start = sp + 1;
+    }
+    std::string out;
+    out.reserve(raw_code.size() - start);
+    bool in_space = true;
+    for (size_t i = start; i < raw_code.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(raw_code[i]);
+        if (c <= ' ') {
+            if (!in_space) {
+                out.push_back(' ');
+                in_space = true;
+            }
+        } else {
+            out.push_back(static_cast<char>(c));
+            in_space = false;
+        }
+    }
+    if (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
+// 从 UserDictionary 取底层共享 an<Db>：&ud->name() 指向 name_，其后按对齐偏移即 db_。
+// 用 db->name() == expected_name 做运行时自检，不匹配则拒绝使用。
+rime::an<rime::Db> db_of(const rime::UserDictionary * ud, const std::string & expected_name) {
+    if (!ud) return nullptr;
+    const auto * name_ptr = &ud->name();
+    if (*name_ptr != expected_name) return nullptr;
+    constexpr size_t kAlign = alignof(rime::an<rime::Db>);
+    uintptr_t addr = reinterpret_cast<uintptr_t>(name_ptr) + sizeof(rime::string);
+    addr = (addr + kAlign - 1) & ~(kAlign - 1);
+    const auto & db = *reinterpret_cast<const rime::an<rime::Db> *>(addr);
+    if (!db || db->name() != expected_name) return nullptr;
+    return db;
+}
+
+struct OpenedUserDict {
+    rime::the<rime::UserDictionary> ud;
+    rime::an<rime::Db> db;
+    bool readonly = false;
+    bool ok = false;
+};
+
+// 通过进程内 UserDictionaryComponent 的共享 db_pool_ 获取词库；不另开 LevelDB，不创建不存在的词库。
+OpenedUserDict open_shared_user_dict(const std::string & user_data_dir, const std::string & dict_name,
+                                     bool allow_readonly_fallback) {
+    OpenedUserDict out;
+    if (!userdb_dir_exists(user_data_dir, dict_name)) return out;
+    auto * comp = rime::UserDictionary::Require("user_dictionary");
+    if (!comp) return out;
+
+    // Schema 接管 cfg 所有权；只调用 RIME_DLL 导出的 Config::Config / SetString
+    auto * cfg = new rime::Config();
+    cfg->SetString("translator/user_dict", dict_name.c_str());
+    cfg->SetString("translator/db_class", "userdb");
+    rime::Schema schema("__suzu_userdict__", cfg);
+    rime::Ticket ticket(&schema, "translator");
+
+    out.ud.reset(comp->Create(ticket));
+    if (!out.ud) return out;
+    out.db = db_of(out.ud.get(), dict_name);
+    if (!out.db) {
+        out.ud.reset();
+        return out;
+    }
+
+    if (out.db->loaded()) {
+        // 已被活跃会话打开：不重复 Open，只同步 tick 与未提交事务
+        out.ud->Load();
+        out.ud->CommitPendingTransaction();
+        out.readonly = out.db->readonly();
+        out.ok = true;
+        return out;
+    }
+
+    // 先由 db->Open() 直接打开，避免 UserDictionary::Load() 在权限只读失败时误调度 userdb_recovery_task 删除词库
+    if (out.db->Open() && out.ud->Load()) {
+        out.ud->CommitPendingTransaction();
+        out.readonly = out.db->readonly();
+        out.ok = true;
+        return out;
+    }
+
+    if (allow_readonly_fallback && out.db->OpenReadOnly()) {
+        out.readonly = true;
+        out.ok = true;
+        return out;
+    }
+
+    // 读写与只读均无法打开（例如只读文件系统导致无法加 LOCK）
+    out.readonly = true;
+    out.ok = false;
+    return out;
+}
+
+}  // namespace
+
+bool user_dict_peek_tick(const std::string & user_data_dir, const std::string & dict_name,
+                         std::string * out_tick, bool * out_readonly) {
+    if (out_tick) out_tick->clear();
+    if (out_readonly) *out_readonly = false;
+    try {
+        auto opened = open_shared_user_dict(user_data_dir, dict_name, /*allow_readonly_fallback=*/true);
+        if (out_readonly) *out_readonly = opened.readonly;
+        if (!opened.ok || !opened.db) return false;
+        std::string tick;
+        opened.db->MetaFetch("/tick", &tick);
+        if (out_tick) *out_tick = tick;
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+DeletedDictScan scan_deleted_words_in_dict(const std::string & user_data_dir, const std::string & dict_name) {
+    DeletedDictScan scan;
+    scan.dict = dict_name;
+    try {
+        auto opened = open_shared_user_dict(user_data_dir, dict_name, /*allow_readonly_fallback=*/true);
+        scan.readonly = opened.readonly;
+        if (!opened.ok || !opened.db) {
+            scan.readable = false;
+            return scan;
+        }
+        scan.readable = true;
+        opened.db->MetaFetch("/tick", &scan.tick);
+
+        auto acc = opened.db->QueryAll();
+        if (!acc) return scan;
+        std::string key, value;
+        while (acc->GetNextRecord(&key, &value)) {
+            if (key.empty() || key[0] == '\x01') continue;
+            const size_t tab = key.find('\t');
+            if (tab == std::string::npos || tab == 0 || tab + 1 >= key.size()) continue;
+            rime::UserDbValue v;
+            if (!v.Unpack(value)) continue;
+            if (v.commits >= 0) continue;
+
+            DeletedWordEntry item;
+            item.dict = dict_name;
+            item.raw_code = key.substr(0, tab);
+            item.code = normalize_display_code(item.raw_code);
+            item.text = key.substr(tab + 1);
+            scan.entries.push_back(std::move(item));
+        }
+    } catch (...) {
+        scan.readable = false;
+    }
+    return scan;
+}
+
+RestoreWordResult restore_deleted_word(const std::string & user_data_dir, const std::string & dict_name,
+                                       const std::string & raw_code, const std::string & text) {
+    RestoreWordResult res;
+    if (!is_safe_dict_name(dict_name) || raw_code.empty() || text.empty()) {
+        res.code = RestoreWordResult::Code::NotFound;
+        res.error = "词条定位参数无效";
+        return res;
+    }
+    try {
+        if (!userdb_dir_exists(user_data_dir, dict_name)) {
+            res.code = RestoreWordResult::Code::NotFound;
+            res.error = "未找到对应的用户词库";
+            return res;
+        }
+        auto opened = open_shared_user_dict(user_data_dir, dict_name, /*allow_readonly_fallback=*/false);
+        if (!opened.ok || !opened.ud || !opened.db) {
+            res.code = RestoreWordResult::Code::ReadOnly;
+            res.error = "用户词库为只读或当前无法写入，无法恢复";
+            return res;
+        }
+        if (opened.readonly || opened.ud->readonly()) {
+            res.code = RestoreWordResult::Code::ReadOnly;
+            res.error = "用户词库为只读，无法恢复";
+            return res;
+        }
+
+        // 精确定位 key：优先原样 raw_code，其次兼容传入未带尾空格的 code
+        std::string matched_raw_code = raw_code;
+        std::string matched_key = matched_raw_code + '\t' + text;
+        std::string old_val;
+        if (!opened.db->Fetch(matched_key, &old_val)) {
+            bool found = false;
+            if (!raw_code.empty() && raw_code.back() != ' ') {
+                const std::string alt_code = raw_code + ' ';
+                const std::string alt_key = alt_code + '\t' + text;
+                if (opened.db->Fetch(alt_key, &old_val)) {
+                    matched_raw_code = alt_code;
+                    matched_key = alt_key;
+                    found = true;
+                }
+            } else if (raw_code.size() > 1 && raw_code.back() == ' ') {
+                const std::string alt_code = raw_code.substr(0, raw_code.size() - 1);
+                const std::string alt_key = alt_code + '\t' + text;
+                if (opened.db->Fetch(alt_key, &old_val)) {
+                    matched_raw_code = alt_code;
+                    matched_key = alt_key;
+                    found = true;
+                }
+            }
+            if (!found) {
+                res.code = RestoreWordResult::Code::NotFound;
+                res.error = "词条记录不存在或已被清理";
+                return res;
+            }
+        }
+
+        res.normalized_code = normalize_display_code(matched_raw_code);
+        rime::UserDbValue old_v;
+        if (!old_v.Unpack(old_val)) {
+            res.code = RestoreWordResult::Code::IoError;
+            res.error = "词条记录格式异常，无法恢复";
+            return res;
+        }
+        if (old_v.commits >= 0) {
+            // 幂等：已被恢复或已重新学习
+            res.code = RestoreWordResult::Code::AlreadyRestored;
+            return res;
+        }
+
+        bool updated = false;
+        if (!matched_raw_code.empty() && matched_raw_code.back() == ' ') {
+            // 标准 Rime userdb key（末尾带空格）：直接走 UserDictionary::UpdateEntry(+1)，
+            // 同步更新 DB、/tick 与进程内共享 CacheState::pending_，当前会话立刻可召回。
+            rime::DictEntry entry;
+            entry.text = text;
+            entry.custom_code = matched_raw_code;
+            updated = opened.ud->UpdateEntry(entry, 1);
+        } else {
+            // 兼容极少数末尾无空格的历史异常 key：原地写回正 commits 并重建内存缓存
+            rime::UserDbValue revived = old_v;
+            revived.commits = (-old_v.commits) + 1;
+            const rime::TickCount next_tick = opened.ud->tick() + 1;
+            revived.tick = next_tick;
+            if (opened.db->Update(matched_key, revived.Pack())) {
+                if (opened.ud->UpdateTickCount(1)) {
+                    opened.ud->Reload();
+                    updated = true;
+                } else {
+                    opened.db->Update(matched_key, old_val);
+                }
+            }
+        }
+
+        if (!updated) {
+            // 写入失败时尽量回滚原值
+            std::string after_val;
+            if (opened.db->Fetch(matched_key, &after_val) && after_val != old_val) {
+                opened.db->Update(matched_key, old_val);
+                opened.ud->CommitPendingTransaction();
+            }
+            res.code = RestoreWordResult::Code::IoError;
+            res.error = "写入用户词库失败，已回滚原记录";
+            return res;
+        }
+
+        opened.ud->CommitPendingTransaction();
+
+        // 复核写入结果
+        std::string verify_val;
+        rime::UserDbValue verify_v;
+        if (!opened.db->Fetch(matched_key, &verify_val) || !verify_v.Unpack(verify_val) || verify_v.commits <= 0) {
+            opened.db->Update(matched_key, old_val);
+            opened.ud->CommitPendingTransaction();
+            res.code = RestoreWordResult::Code::IoError;
+            res.error = "恢复后校验失败，已回滚原记录";
+            return res;
+        }
+
+        res.code = RestoreWordResult::Code::Ok;
+        return res;
+    } catch (...) {
+        res.code = RestoreWordResult::Code::IoError;
+        res.error = "恢复词条时发生内部错误";
+        return res;
+    }
 }
 
 }  // namespace suzu::input::native

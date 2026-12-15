@@ -313,6 +313,245 @@ public sealed partial class DictsPage : Page
 
     // ---------------------------------------------------------------- 重命名、详情、删除
 
+    // ---------------------------------------------------------------- 已删除的词（ime-199）
+
+    private async void OnOpenDeletedWordsClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel == null) return;
+        await ShowDeletedWordsDialogAsync(ViewModel);
+    }
+
+    private async Task ShowDeletedWordsDialogAsync(DictsViewModel vm)
+    {
+        var search = new TextBox
+        {
+            PlaceholderText = "搜索词条或拼音（如 xing he / xinghe）",
+            Width = 300,
+            IsTabStop = false,
+        };
+        AutomationPropertiesHelper.SetName(search, "搜索已删除的词条");
+
+        var refreshBtn = new Button { Content = "刷新" };
+        var subtitle = Caption("");
+        subtitle.VerticalAlignment = VerticalAlignment.Center;
+
+        var topBar = new Grid { ColumnSpacing = 8 };
+        topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        topBar.Children.Add(subtitle);
+        Grid.SetColumn(search, 1);
+        topBar.Children.Add(search);
+        Grid.SetColumn(refreshBtn, 2);
+        topBar.Children.Add(refreshBtn);
+
+        var readonlyBar = new InfoBar
+        {
+            Severity = InfoBarSeverity.Warning,
+            IsClosable = false,
+            IsOpen = false,
+            Message = "当前用户词库为只读，仅可查看，无法恢复词条。",
+        };
+
+        var list = new StackPanel { Spacing = 6 };
+        var scroller = new ScrollViewer { Content = list, Height = 320, Padding = new Thickness(0, 0, 12, 0) };
+        var more = new HyperlinkButton { Content = "加载更多" };
+        var status = new TextBlock
+        {
+            FontSize = 12,
+            Foreground = Brush("SystemFillColorSuccessBrush"),
+            Visibility = Visibility.Collapsed,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        var error = ErrorText();
+
+        var root = new StackPanel { Spacing = 10, Width = 560 };
+        root.Children.Add(topBar);
+        root.Children.Add(readonlyBar);
+        root.Children.Add(scroller);
+        root.Children.Add(status);
+        root.Children.Add(error);
+        root.Children.Add(Caption("恢复后词条会重新参与候选与学习，顺序按后续使用自然调整。"));
+
+        bool busy = false;
+        CancellationTokenSource? searchCts = null;
+
+        void Render()
+        {
+            if (vm.DeletedAllTotal == 0)
+            {
+                subtitle.Text = "共 0 条";
+            }
+            else if (string.IsNullOrWhiteSpace(search.Text))
+            {
+                subtitle.Text = $"共 {DictsViewModel.Number(vm.DeletedAllTotal)} 条";
+            }
+            else
+            {
+                subtitle.Text = $"匹配 {DictsViewModel.Number(vm.DeletedTotal)} / {DictsViewModel.Number(vm.DeletedAllTotal)} 条";
+            }
+
+            readonlyBar.IsOpen = vm.DeletedReadonly || vm.DeletedAnyReadonly;
+            readonlyBar.Message = vm.DeletedReadonly
+                ? "当前用户词库或会话为只读，无法恢复词条。"
+                : "部分用户词库为只读，对应词条暂不可恢复。";
+
+            list.Children.Clear();
+            foreach (DeletedWordEntry entry in vm.DeletedWords)
+            {
+                list.Children.Add(DeletedWordRow(vm, entry, () => busy, v => busy = v, Render));
+            }
+            if (vm.DeletedWords.Count == 0 && vm.DeletedError.Length == 0)
+            {
+                string emptyMsg = vm.DeletedAllTotal == 0
+                    ? "没有可恢复的已删除词条。"
+                    : "没有找到匹配的词条。";
+                list.Children.Add(Caption(emptyMsg));
+            }
+            if (vm.HasMoreDeleted) list.Children.Add(more);
+
+            if (vm.DeletedStatus.Length > 0)
+            {
+                status.Text = vm.DeletedStatus;
+                status.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                status.Visibility = Visibility.Collapsed;
+            }
+
+            if (vm.DeletedError.Length > 0)
+            {
+                ShowError(error, vm.DeletedError);
+            }
+            else
+            {
+                error.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        async Task ReloadAsync(bool append)
+        {
+            if (busy) return;
+            busy = true;
+            try
+            {
+                await vm.LoadDeletedWordsAsync(search.Text, append);
+            }
+            finally
+            {
+                busy = false;
+            }
+            Render();
+        }
+
+        refreshBtn.Click += async (_, _) => await ReloadAsync(append: false);
+        more.Click += async (_, _) => await ReloadAsync(append: true);
+        search.KeyDown += async (_, args) =>
+        {
+            if (args.Key != Windows.System.VirtualKey.Enter) return;
+            args.Handled = true;
+            searchCts?.Cancel();
+            await ReloadAsync(append: false);
+        };
+        search.TextChanged += async (_, _) =>
+        {
+            searchCts?.Cancel();
+            var cts = new CancellationTokenSource();
+            searchCts = cts;
+            try
+            {
+                await Task.Delay(180, cts.Token);
+                if (!cts.IsCancellationRequested)
+                {
+                    await ReloadAsync(append: false);
+                }
+            }
+            catch (TaskCanceledException)
+            {
+            }
+        };
+
+        await vm.LoadDeletedWordsAsync("", append: false);
+        Render();
+
+        var dialog = NewDialog("已删除的词", root);
+        dialog.Resources["ContentDialogMaxWidth"] = 660.0;
+        dialog.CloseButtonText = "关闭";
+        dialog.Opened += (_, _) => search.IsTabStop = true;
+        await dialog.ShowAsync();
+        searchCts?.Cancel();
+    }
+
+    private static UIElement DeletedWordRow(
+        DictsViewModel vm,
+        DeletedWordEntry entry,
+        Func<bool> getBusy,
+        Action<bool> setBusy,
+        Action rerender)
+    {
+        var grid = new Grid { ColumnSpacing = 12, Padding = new Thickness(8, 6, 8, 6) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var word = new TextBlock
+        {
+            Text = entry.Text,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        var code = new TextBlock
+        {
+            Text = entry.Code,
+            Foreground = Brush("TextFillColorSecondaryBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        var dict = Caption(entry.Dict);
+        dict.VerticalAlignment = VerticalAlignment.Center;
+        dict.HorizontalAlignment = HorizontalAlignment.Right;
+
+        bool canRestore = !vm.DeletedReadonly && !entry.Readonly;
+        var btn = new Button
+        {
+            Content = "恢复",
+            IsEnabled = canRestore,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        if (!canRestore)
+        {
+            ToolTipService.SetToolTip(btn, "词库为只读，无法恢复");
+        }
+        AutomationPropertiesHelper.SetName(btn, $"恢复 {entry.Text}（{entry.Code}）");
+
+        btn.Click += async (_, _) =>
+        {
+            if (getBusy()) return;
+            setBusy(true);
+            btn.IsEnabled = false;
+            try
+            {
+                await vm.RestoreDeletedWordAsync(entry);
+            }
+            finally
+            {
+                setBusy(false);
+            }
+            rerender();
+        };
+
+        Grid.SetColumn(code, 1);
+        Grid.SetColumn(dict, 2);
+        Grid.SetColumn(btn, 3);
+        grid.Children.Add(word);
+        grid.Children.Add(code);
+        grid.Children.Add(dict);
+        grid.Children.Add(btn);
+        return grid;
+    }
+
     private async void OnRenameClick(object sender, RoutedEventArgs e)
     {
         if (ViewModel == null || (sender as FrameworkElement)?.Tag is not DictRowViewModel row) return;

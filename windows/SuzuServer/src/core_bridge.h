@@ -110,6 +110,9 @@ class CoreBridge {
     decltype(&suzu_pleroma_remove_json_ex) pleroma_remove_json_ex = nullptr;
     // 删除已下载的模型，旧核心没有时为空
     decltype(&suzu_models_remove) models_remove = nullptr;
+    // 用户词库误删词查询与恢复（ime-199），旧核心没有时为空
+    decltype(&suzu_core_deleted_words_list_json) deleted_words_list_json = nullptr;
+    decltype(&suzu_core_deleted_word_restore_json) deleted_word_restore_json = nullptr;
   };
 
   const ManagementApi* management_api() const noexcept {

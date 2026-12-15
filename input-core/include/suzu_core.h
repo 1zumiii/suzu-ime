@@ -509,6 +509,28 @@ SUZU_CORE_API SuzuStatus suzu_migration_execute_json(const char *source_dir,
  * 界面与核心共用同一套校验与预览结果；结果字符串由 suzu_string_free 释放。 */
 SUZU_CORE_API SuzuStatus suzu_formula_validate_json(const char *yaml_utf8, char **out_json);
 
+/* ------------------------------------------------------------------ 用户词库误删词恢复（ABI v1 追加） */
+
+/* 查询用户词库里仍保留删除标记（commits < 0）的词条。
+ * 必须由持有词库的进程通过 SuzuCore 调用，复用进程内已打开的 userdb 与缓存，不另开 LevelDB。
+ * query 为搜索词（可为 NULL 或空串），按词条文本或拼音/编码匹配（忽略大小写，兼容空格分隔与连续拼音）。
+ * offset / limit 分页（limit <= 0 时默认 200，上限 1000）。
+ * 返回 JSON：{"entries": [{"dict", "code", "raw_code", "text"}], "total", "all_total", "offset", "limit",
+ *   "dicts": [{"name", "readonly", "deleted_count"}], "readonly"}。
+ * 部署/同步期间返回 SUZU_E_NOT_READY。结果由 suzu_string_free 释放。 */
+SUZU_CORE_API SuzuStatus suzu_core_deleted_words_list_json(SuzuCore *core, const char *query,
+                                                           int32_t offset, int32_t limit,
+                                                           char **out_json);
+
+/* 按词库 + 编码 + 文本精确恢复一条已删除的用户词条。
+ * raw_code 传列表返回的 raw_code（兼容传入去掉尾空格的 code）。
+ * 重复恢复（当前 commits >= 0）幂等返回 SUZU_OK 与 {"restored": true, "already_restored": true, ...}。
+ * 只读或写入失败返回 SUZU_E_IO（写入异常时尽量回滚原值），并在 out_json 返回 {"restored": false, "error": ..., "readonly": bool}。
+ * 部署/同步期间返回 SUZU_E_NOT_READY；记录不存在返回 SUZU_E_NOT_FOUND。结果由 suzu_string_free 释放。 */
+SUZU_CORE_API SuzuStatus suzu_core_deleted_word_restore_json(SuzuCore *core, const char *dict_name,
+                                                             const char *raw_code, const char *text,
+                                                             char **out_json);
+
 #ifdef __cplusplus
 }  /* extern "C" */
 #endif

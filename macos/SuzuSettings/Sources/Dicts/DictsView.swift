@@ -10,6 +10,7 @@ struct DictsView: View {
 
     @State private var renaming: DictStore.Dict?
     @State private var details: DictStore.Dict?
+    @State private var showingDeletedWords = false
 
     var body: some View {
         Form {
@@ -51,8 +52,28 @@ struct DictsView: View {
                     if let summary = store.buildSummary { BuildStatus(store: store, text: summary) }
                 }
             }
+            Section {
+                HStack(spacing: 12) {
+                    DictIcon(symbol: "trash.slash")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("恢复误删的用户词条")
+                        Text("查找并恢复通过快捷键删除的用户词条。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("查看与恢复…") {
+                        showingDeletedWords = true
+                    }
+                }
+            } header: {
+                Text("已删除的词")
+            }
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $showingDeletedWords) {
+            DeletedWordsSheet(userDataDir: store.userDataDir)
+        }
         .onAppear {
             store.refresh()
             store.refreshPackStatus()

@@ -121,6 +121,46 @@ public sealed class DictEntriesResult
     public int Matched { get; init; }
 }
 
+public sealed class DeletedWordEntry
+{
+    public string Dict { get; init; } = "";
+    public string Code { get; init; } = "";
+    public string RawCode { get; init; } = "";
+    public string Text { get; init; } = "";
+    public bool Readonly { get; init; }
+}
+
+public sealed class DeletedDictInfo
+{
+    public string Name { get; init; } = "";
+    public bool Readonly { get; init; }
+    public bool Readable { get; init; } = true;
+    public int DeletedCount { get; init; }
+}
+
+public sealed class DeletedWordsListResult
+{
+    public List<DeletedWordEntry> Entries { get; init; } = new();
+    public int Total { get; init; }
+    public int AllTotal { get; init; }
+    public int Offset { get; init; }
+    public int Limit { get; init; }
+    public bool Readonly { get; init; }
+    public bool AnyReadonly { get; init; }
+    public List<DeletedDictInfo> Dicts { get; init; } = new();
+}
+
+public sealed class DeletedWordRestoreResult
+{
+    public bool Restored { get; init; }
+    public bool AlreadyRestored { get; init; }
+    public bool Readonly { get; init; }
+    public string Dict { get; init; } = "";
+    public string Code { get; init; } = "";
+    public string Text { get; init; } = "";
+    public string? Error { get; init; }
+}
+
 /// <summary>一次调用的结果：成功时 Json 是核心返回的内容；失败时 Error 是核心的原因代码或通道错误。</summary>
 public sealed record DictReply(bool Ok, string Json, string? Error, uint Status);
 
@@ -144,6 +184,10 @@ public interface IDictService
     Task<string> DownloadPackAsync(DictRemotePack remote, CancellationToken cancellationToken);
     /// <summary>由核心把解压好的词库包换进用户目录；成功后服务请求部署。</summary>
     Task<DictReply> InstallPackAsync(string dir);
+    /// <summary>查询用户词库里仍保留删除标记（commits &lt; 0）的词条。</summary>
+    Task<DictReply> ListDeletedWordsAsync(string query, int offset, int limit);
+    /// <summary>按词库 + 原始编码 + 文本精确恢复一条已删除的用户词条。</summary>
+    Task<DictReply> RestoreDeletedWordAsync(string dict, string rawCode, string text);
 }
 
 public static class DictJson
@@ -311,6 +355,12 @@ public sealed class DictService : IDictService
 
     public Task<DictReply> InstallPackAsync(string dir) =>
         InvokeAsync("dicts.pack_install", new { dir }, SlowTimeoutMs);
+
+    public Task<DictReply> ListDeletedWordsAsync(string query, int offset, int limit) =>
+        InvokeAsync("user_dict.deleted.list", new { query = query ?? "", offset, limit }, QuickTimeoutMs);
+
+    public Task<DictReply> RestoreDeletedWordAsync(string dict, string rawCode, string text) =>
+        InvokeAsync("user_dict.deleted.restore", new { dict, raw_code = rawCode, text }, QuickTimeoutMs);
 
     public async Task<DictRemotePack?> FetchRemotePackAsync(string id, CancellationToken cancellationToken)
     {

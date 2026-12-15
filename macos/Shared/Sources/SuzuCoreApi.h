@@ -35,6 +35,9 @@ typedef struct SuzuCoreApi {
   SUZU_API_FN(suzu_session_get_option);
   SUZU_API_FN(suzu_session_select_schema);
   SUZU_API_FN(suzu_session_set_host_context);
+  /* 可选符号（热更新兼容旧版核心） */
+  __typeof__(&suzu_core_deleted_words_list_json) _Nullable suzu_core_deleted_words_list_json;
+  __typeof__(&suzu_core_deleted_word_restore_json) _Nullable suzu_core_deleted_word_restore_json;
 } SuzuCoreApi;
 
 /* 打开 path 处的核心动态库并填好函数表。成功时返回的表与库一直有效，不卸载：

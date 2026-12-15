@@ -57,6 +57,29 @@ internal sealed class FakeDictService : IDictService
         FetchFailure != null ? Task.FromException<DictRemotePack?>(FetchFailure) : Task.FromResult(RemotePack);
     public Task<string> DownloadPackAsync(DictRemotePack remote, CancellationToken cancellationToken) =>
         Task.FromResult(Path.Combine(Path.GetTempPath(), "suzu-test-nonexistent", "pack-" + remote.Commit[..6], "pack"));
+    public Func<string, int, int, DictReply>? OnListDeletedWords { get; set; }
+    public Func<string, string, string, DictReply>? OnRestoreDeletedWord { get; set; }
+    public List<(string Query, int Offset, int Limit)> DeletedQueries { get; } = new();
+    public List<(string Dict, string RawCode, string Text)> RestoredWords { get; } = new();
+
+    public Task<DictReply> ListDeletedWordsAsync(string query, int offset, int limit)
+    {
+        DeletedQueries.Add((query, offset, limit));
+        if (OnListDeletedWords != null) return Task.FromResult(OnListDeletedWords(query, offset, limit));
+        return Task.FromResult(new DictReply(true,
+            "{\"entries\":[],\"total\":0,\"all_total\":0,\"offset\":0,\"limit\":100,\"readonly\":false,\"any_readonly\":false,\"dicts\":[]}",
+            null, 0));
+    }
+
+    public Task<DictReply> RestoreDeletedWordAsync(string dict, string rawCode, string text)
+    {
+        RestoredWords.Add((dict, rawCode, text));
+        if (OnRestoreDeletedWord != null) return Task.FromResult(OnRestoreDeletedWord(dict, rawCode, text));
+        return Task.FromResult(new DictReply(true,
+            JsonSerializer.Serialize(new { restored = true, already_restored = false, dict, code = rawCode.Trim(), text }),
+            null, 0));
+    }
+
     public Task<DictReply> InstallPackAsync(string dir)
     {
         InstalledDirs.Add(dir);

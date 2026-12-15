@@ -86,4 +86,45 @@ struct SuzuCommit {
 };
 SuzuCommit take_suzu_candidate(RimeSid sid, const logic::Cand & c);
 
+// 用户词库误删词（commits < 0）查询与恢复：通过进程内 UserDictionaryComponent 的共享 db_pool_ 访问，
+// 不另开 LevelDB，不绕过 UserDictionary 内存缓存。调用方必须持有 rime_mu。
+struct DeletedWordEntry {
+    std::string dict;      // 词库名，如 "suzu" / "rime_ice"
+    std::string code;      // 规范化显示与搜索用编码（去首尾空白），如 "ni hao"
+    std::string raw_code;  // LevelDB key 中 '\t' 之前的原始编码，如 "ni hao "
+    std::string text;      // 词条文本
+};
+
+struct DeletedDictScan {
+    std::string dict;
+    std::string tick;
+    bool readonly = false;
+    bool readable = false;
+    std::vector<DeletedWordEntry> entries;
+};
+
+// 读取词库当前 /tick 元数据（O(1)）；若词库未打开且磁盘不存在返回 false。
+bool user_dict_peek_tick(const std::string & user_data_dir, const std::string & dict_name,
+                         std::string * out_tick, bool * out_readonly);
+
+// 扫描单个用户词库里所有 commits < 0 的记录。
+DeletedDictScan scan_deleted_words_in_dict(const std::string & user_data_dir, const std::string & dict_name);
+
+struct RestoreWordResult {
+    enum class Code {
+        Ok,
+        AlreadyRestored,
+        NotFound,
+        ReadOnly,
+        IoError,
+    };
+    Code code = Code::IoError;
+    std::string normalized_code;
+    std::string error;
+};
+
+// 按词库 + raw_code + text 精确恢复一条已删除记录。
+RestoreWordResult restore_deleted_word(const std::string & user_data_dir, const std::string & dict_name,
+                                       const std::string & raw_code, const std::string & text);
+
 }  // namespace suzu::input::native

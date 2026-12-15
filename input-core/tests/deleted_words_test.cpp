@@ -1,0 +1,490 @@
+// 无窗口回归测试：用户词库误删词（commits < 0）查询与恢复（ime-199）。
+// 覆盖：空态、默认 Control+Delete 新删词、旧记录（重启前已删）、同词异码、
+// 中文/空格拼音/连续拼音搜索与无匹配、重复恢复幂等、恢复后当会话立即召回与继续学习、
+// 重启持久化、其他词条及独立屏蔽规则（cold_word_drop.tsv）不变、只读词库边界。
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "suzu_core.h"
+
+namespace fs = std::filesystem;
+
+namespace {
+
+int g_failures = 0;
+
+#define CHECK(cond)                                                                      \
+    do {                                                                                 \
+        if (!(cond)) {                                                                   \
+            std::fprintf(stderr, "%s:%d: 检查失败：%s\n", __FILE__, __LINE__, #cond);     \
+            ++g_failures;                                                                \
+        }                                                                                \
+    } while (0)
+
+constexpr int32_t kRimeControlMask = 1 << 2;
+constexpr int32_t kKeySpace = 0x0020;
+constexpr int32_t kKeyDelete = 0xFFFF;
+constexpr int32_t kKeyEscape = 0xFF1B;
+
+void write_text(const fs::path & p, const std::string & content) {
+    fs::create_directories(p.parent_path());
+    std::ofstream ofs(p, std::ios::binary);
+    ofs << content;
+}
+
+std::string read_text(const fs::path & p) {
+    std::ifstream ifs(p, std::ios::binary);
+    std::ostringstream ss;
+    ss << ifs.rdbuf();
+    return ss.str();
+}
+
+void wait_deploy_done(SuzuCore * core) {
+    for (int i = 0; i < 300; ++i) {
+        if (!suzu_core_is_maintaining(core) && suzu_core_deploy_state(core) != SUZU_DEPLOY_RUNNING) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
+
+void setup_test_rime_data(const fs::path & shared_dir, const fs::path & user_dir) {
+    write_text(shared_dir / "default.yaml", R"(config_version: '1.0'
+schema_list:
+  - schema: mini_del
+menu:
+  page_size: 5
+key_binder:
+  bindings: []
+recognizer:
+  patterns: {}
+)");
+
+    write_text(shared_dir / "mini_del.dict.yaml", R"(---
+name: mini_del
+version: "1.0"
+sort: by_weight
+...
+行	xing	300
+星	xing	100
+和	he	300
+河	he	100
+栏	lan	300
+蓝	lan	100
+京	jing	300
+鲸	jing	100
+运	yun	300
+云	yun	100
+反	fan	300
+帆	fan	100
+充	chong	300
+重	chong	100
+中	zhong	300
+重	zhong	100
+药	yao	300
+要	yao	100
+)");
+
+    write_text(shared_dir / "mini_del.schema.yaml", R"(schema:
+  schema_id: mini_del
+  name: "删词测试方案"
+  version: "1.0"
+
+switches:
+  - name: ascii_mode
+    reset: 0
+
+menu:
+  page_size: 5
+
+engine:
+  processors:
+    - ascii_composer
+    - speller
+    - selector
+    - navigator
+    - express_editor
+  segmentors:
+    - ascii_segmentor
+    - abc_segmentor
+    - fallback_segmentor
+  translators:
+    - script_translator
+
+speller:
+  alphabet: zyxwvutsrqponmlkjihgfedcba
+
+editor:
+  bindings:
+    Control+Delete: delete_candidate
+
+translator:
+  dictionary: mini_del
+  user_dict: mini_del
+  enable_user_dict: true
+  enable_sentence: true
+)");
+
+    // 放置独立的 cold_word_drop.tsv 屏蔽规则，验证全程字节级不被改动
+    write_text(user_dir / "suzu" / "cold_word_drop.tsv", "drop\t屏蔽样本\tpingbi\n");
+}
+
+SuzuCore * create_core(const fs::path & shared_dir, const fs::path & user_dir) {
+    SuzuCoreConfig cfg;
+    SUZU_STRUCT_INIT(SuzuCoreConfig, cfg);
+    const std::string shared_s = shared_dir.u8string();
+    const std::string user_s = user_dir.u8string();
+    const std::string log_s = (user_dir / "logs").u8string();
+    cfg.shared_data_dir = shared_s.c_str();
+    cfg.user_data_dir = user_s.c_str();
+    cfg.log_dir = log_s.c_str();
+    cfg.app_name = "rime.suzu.test.deleted";
+    cfg.distribution_name = "SuzuTest";
+    cfg.distribution_code_name = "SuzuTest";
+    cfg.distribution_version = "0.1.0";
+
+    SuzuCore * core = nullptr;
+    CHECK(suzu_core_create(&cfg, &core) == SUZU_OK);
+    CHECK(core != nullptr);
+    if (core) wait_deploy_done(core);
+    return core;
+}
+
+const SuzuSnapshot * send_key(SuzuSession * sess, int32_t key, int32_t mods = 0) {
+    const SuzuSnapshot * snap = nullptr;
+    CHECK(suzu_session_process_key(sess, key, mods, &snap) == SUZU_OK);
+    CHECK(snap != nullptr);
+    return snap;
+}
+
+// 逐字母输入拼音，返回最后一次按键后的快照（调用方释放）
+const SuzuSnapshot * type_pinyin(SuzuSession * sess, const std::string & letters) {
+    const SuzuSnapshot * last = nullptr;
+    for (char ch : letters) {
+        if (last) suzu_snapshot_release(last);
+        last = send_key(sess, static_cast<int32_t>(ch), 0);
+    }
+    return last;
+}
+
+int find_candidate(const SuzuSnapshot * snap, const std::string & text) {
+    if (!snap) return -1;
+    for (uint32_t i = 0; i < snap->candidate_count; ++i) {
+        if (snap->candidates[i].text && text == snap->candidates[i].text) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+// 逐字选出目标二字词并上屏，让 Rime 自动造词并写入用户词库
+void teach_two_char_word(SuzuSession * sess, const std::string & pinyin,
+                         const std::string & char1, const std::string & char2,
+                         const std::string & full_word) {
+    const SuzuSnapshot * snap = type_pinyin(sess, pinyin);
+    int idx = find_candidate(snap, full_word);
+    if (idx >= 0) {
+        suzu_snapshot_release(snap);
+        const SuzuSnapshot * sel = nullptr;
+        CHECK(suzu_session_command(sess, SUZU_CMD_SELECT, idx, &sel) == SUZU_OK);
+        CHECK(sel && sel->commit_text && full_word == sel->commit_text);
+        suzu_snapshot_release(sel);
+        return;
+    }
+    int i1 = find_candidate(snap, char1);
+    CHECK(i1 >= 0);
+    suzu_snapshot_release(snap);
+    if (i1 < 0) return;
+
+    const SuzuSnapshot * after1 = nullptr;
+    CHECK(suzu_session_command(sess, SUZU_CMD_SELECT, i1, &after1) == SUZU_OK);
+    int i2 = find_candidate(after1, char2);
+    CHECK(i2 >= 0);
+    suzu_snapshot_release(after1);
+    if (i2 < 0) return;
+
+    const SuzuSnapshot * after2 = nullptr;
+    CHECK(suzu_session_command(sess, SUZU_CMD_SELECT, i2, &after2) == SUZU_OK);
+    CHECK(after2 && after2->commit_text && full_word == after2->commit_text);
+    suzu_snapshot_release(after2);
+}
+
+// 直接从候选中选出已学/已恢复的词并上屏
+void learn_word(SuzuSession * sess, const std::string & pinyin, const std::string & expected_text) {
+    const SuzuSnapshot * snap = type_pinyin(sess, pinyin);
+    int idx = find_candidate(snap, expected_text);
+    CHECK(idx >= 0);
+    suzu_snapshot_release(snap);
+    if (idx < 0) {
+        const SuzuSnapshot * esc = send_key(sess, kKeyEscape, 0);
+        suzu_snapshot_release(esc);
+        return;
+    }
+    const SuzuSnapshot * sel = nullptr;
+    CHECK(suzu_session_command(sess, SUZU_CMD_SELECT, idx, &sel) == SUZU_OK);
+    CHECK(sel != nullptr);
+    if (sel) {
+        CHECK(sel->commit_text != nullptr && expected_text == sel->commit_text);
+        suzu_snapshot_release(sel);
+    }
+}
+
+// 在运行中会话输入拼音，高亮目标词，按 Windows/桌面默认 Control+Delete 删除
+void delete_word_via_ctrl_delete(SuzuSession * sess, const std::string & pinyin, const std::string & target_text) {
+    const SuzuSnapshot * snap = type_pinyin(sess, pinyin);
+    int idx = find_candidate(snap, target_text);
+    CHECK(idx >= 0);
+    suzu_snapshot_release(snap);
+    if (idx < 0) return;
+
+    if (idx > 0) {
+        const SuzuSnapshot * hl = nullptr;
+        CHECK(suzu_session_command(sess, SUZU_CMD_HIGHLIGHT, idx, &hl) == SUZU_OK);
+        if (hl) suzu_snapshot_release(hl);
+    }
+    const SuzuSnapshot * del = send_key(sess, kKeyDelete, kRimeControlMask);
+    CHECK(del && del->handled);
+    // 删掉后目标词不应再出现在候选中
+    CHECK(find_candidate(del, target_text) < 0);
+    suzu_snapshot_release(del);
+
+    const SuzuSnapshot * esc = send_key(sess, kKeyEscape, 0);
+    suzu_snapshot_release(esc);
+}
+
+std::string list_deleted(SuzuCore * core, const char * query = "") {
+    char * out = nullptr;
+    CHECK(suzu_core_deleted_words_list_json(core, query, 0, 200, &out) == SUZU_OK);
+    std::string s = out ? out : "";
+    suzu_string_free(out);
+    return s;
+}
+
+bool contains(const std::string & haystack, const std::string & needle) {
+    return haystack.find(needle) != std::string::npos;
+}
+
+}  // namespace
+
+int main(int argc, char ** argv) {
+    if (argc < 2) {
+        std::fprintf(stderr, "用法：%s <临时测试目录>\n", argv[0]);
+        return 2;
+    }
+    const fs::path root = fs::u8path(argv[1]);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const fs::path shared_dir = root / "shared";
+    const fs::path user_dir = root / "user";
+    setup_test_rime_data(shared_dir, user_dir);
+    const std::string initial_drop_tsv = read_text(user_dir / "suzu" / "cold_word_drop.tsv");
+
+    // ---------------------------------------------------------------- 阶段 1：空态、学词、Ctrl+Delete 删除
+    {
+        SuzuCore * core = create_core(shared_dir, user_dir);
+        SuzuSession * sess = nullptr;
+        CHECK(suzu_session_create(core, &sess) == SUZU_OK);
+        const SuzuSnapshot * act = nullptr;
+        SuzuHostInfo host;
+        SUZU_STRUCT_INIT(SuzuHostInfo, host);
+        CHECK(suzu_session_activate(sess, &host, &act) == SUZU_OK);
+        suzu_snapshot_release(act);
+
+        // 1.1 空态边界
+        const std::string empty_json = list_deleted(core, "");
+        CHECK(contains(empty_json, "\"entries\":[]"));
+        CHECK(contains(empty_json, "\"total\":0"));
+        CHECK(contains(empty_json, "\"all_total\":0"));
+
+        // 1.2 学习合成词（靠逐字选词让 Rime 造词写入用户词库）：
+        // - 星河 (xing he)：作为“旧记录”（本阶段删掉，重启后恢复）
+        // - 蓝鲸 (lan jing)：本阶段学习，下阶段新删并当会话恢复
+        // - 云帆 (yun fan)：正常保留词条，全程不删除
+        // - 重要 (chong yao 与 zhong yao)：同词异码，两个编码都学并都删
+        teach_two_char_word(sess, "xinghe", "星", "河", "星河");
+        teach_two_char_word(sess, "lanjing", "蓝", "鲸", "蓝鲸");
+        teach_two_char_word(sess, "yunfan", "云", "帆", "云帆");
+        teach_two_char_word(sess, "chongyao", "重", "要", "重要");
+        teach_two_char_word(sess, "zhongyao", "重", "要", "重要");
+
+        // 用默认 Control+Delete 删除“星河”和两条“重要”（同词异码）
+        delete_word_via_ctrl_delete(sess, "xinghe", "星河");
+        delete_word_via_ctrl_delete(sess, "chongyao", "重要");
+        delete_word_via_ctrl_delete(sess, "zhongyao", "重要");
+
+        const std::string j1 = list_deleted(core, "");
+        CHECK(contains(j1, "\"text\":\"星河\""));
+        CHECK(contains(j1, "\"code\":\"xing he\""));
+        CHECK(contains(j1, "\"code\":\"chong yao\""));
+        CHECK(contains(j1, "\"code\":\"zhong yao\""));
+        CHECK(!contains(j1, "\"text\":\"云帆\""));
+        CHECK(!contains(j1, "\"text\":\"蓝鲸\""));
+        CHECK(contains(j1, "\"all_total\":3"));
+
+        suzu_session_destroy(sess);
+        suzu_core_destroy(core);
+    }
+
+    // ---------------------------------------------------------------- 阶段 2：重启后验证旧记录、新删词、搜索、精确恢复与立即召回
+    {
+        SuzuCore * core = create_core(shared_dir, user_dir);
+        SuzuSession * sess = nullptr;
+        CHECK(suzu_session_create(core, &sess) == SUZU_OK);
+        const SuzuSnapshot * act = nullptr;
+        SuzuHostInfo host;
+        SUZU_STRUCT_INIT(SuzuHostInfo, host);
+        CHECK(suzu_session_activate(sess, &host, &act) == SUZU_OK);
+        suzu_snapshot_release(act);
+
+        // 2.1 旧记录（重启前删的“星河”和两条“重要”）依然可枚举
+        const std::string before_new = list_deleted(core, "");
+        CHECK(contains(before_new, "\"text\":\"星河\""));
+        CHECK(contains(before_new, "\"code\":\"chong yao\""));
+        CHECK(contains(before_new, "\"code\":\"zhong yao\""));
+        CHECK(contains(before_new, "\"all_total\":3"));
+
+        // 2.2 本会话新删词“蓝鲸”
+        delete_word_via_ctrl_delete(sess, "lanjing", "蓝鲸");
+
+        // 2.3 搜索：中文、空格拼音、连续拼音（大小写不敏感）、无匹配
+        CHECK(contains(list_deleted(core, "星河"), "\"text\":\"星河\""));
+        CHECK(contains(list_deleted(core, "lan jing"), "\"text\":\"蓝鲸\""));
+        CHECK(contains(list_deleted(core, "LanJing"), "\"text\":\"蓝鲸\""));
+        const std::string no_match = list_deleted(core, "完全不存在的词");
+        CHECK(contains(no_match, "\"entries\":[]"));
+        CHECK(contains(no_match, "\"total\":0"));
+        CHECK(contains(no_match, "\"all_total\":4"));
+
+        // 2.4 恢复旧记录“星河”与新删词“蓝鲸”，以及同词异码中的“zhong yao / 重要”（保留 chong yao / 重要）
+        char * r1 = nullptr;
+        CHECK(suzu_core_deleted_word_restore_json(core, "mini_del", "xing he ", "星河", &r1) == SUZU_OK);
+        CHECK(r1 && contains(r1, "\"restored\":true") && contains(r1, "\"already_restored\":false"));
+        suzu_string_free(r1);
+
+        // 重复恢复幂等检查
+        char * r1_dup = nullptr;
+        CHECK(suzu_core_deleted_word_restore_json(core, "mini_del", "xing he ", "星河", &r1_dup) == SUZU_OK);
+        CHECK(r1_dup && contains(r1_dup, "\"restored\":true") && contains(r1_dup, "\"already_restored\":true"));
+        suzu_string_free(r1_dup);
+
+        // 兼容未带尾空格的 code 恢复“蓝鲸”
+        char * r2 = nullptr;
+        CHECK(suzu_core_deleted_word_restore_json(core, "mini_del", "lan jing", "蓝鲸", &r2) == SUZU_OK);
+        CHECK(r2 && contains(r2, "\"restored\":true") && contains(r2, "\"already_restored\":false"));
+        suzu_string_free(r2);
+
+        // 同词异码：只恢复 zhong yao，不恢复 chong yao
+        char * r3 = nullptr;
+        CHECK(suzu_core_deleted_word_restore_json(core, "mini_del", "zhong yao ", "重要", &r3) == SUZU_OK);
+        CHECK(r3 && contains(r3, "\"restored\":true"));
+        suzu_string_free(r3);
+
+        // 恢复后重查：只剩 chong yao / 重要
+        const std::string after_restore = list_deleted(core, "");
+        CHECK(contains(after_restore, "\"all_total\":1"));
+        CHECK(contains(after_restore, "\"code\":\"chong yao\""));
+        CHECK(!contains(after_restore, "\"code\":\"zhong yao\""));
+        CHECK(!contains(after_restore, "\"text\":\"星河\""));
+        CHECK(!contains(after_restore, "\"text\":\"蓝鲸\""));
+
+        // 2.5 恢复后在同一个运行中会话立即重新召回并继续学习（不重启，验证内存缓存同步）
+        learn_word(sess, "xinghe", "星河");
+        learn_word(sess, "lanjing", "蓝鲸");
+        learn_word(sess, "zhongyao", "重要");
+
+        // 验证未恢复的 chong yao 仍不在候选中
+        {
+            const SuzuSnapshot * s = type_pinyin(sess, "chongyao");
+            CHECK(find_candidate(s, "重要") < 0);
+            suzu_snapshot_release(s);
+            const SuzuSnapshot * esc = send_key(sess, kKeyEscape, 0);
+            suzu_snapshot_release(esc);
+        }
+
+        // 其他未删除词条“云帆”照常召回
+        {
+            const SuzuSnapshot * s = type_pinyin(sess, "yunfan");
+            CHECK(find_candidate(s, "云帆") >= 0);
+            suzu_snapshot_release(s);
+            const SuzuSnapshot * esc = send_key(sess, kKeyEscape, 0);
+            suzu_snapshot_release(esc);
+        }
+
+        // 不存在的记录返回 SUZU_E_NOT_FOUND
+        char * r_nf = nullptr;
+        CHECK(suzu_core_deleted_word_restore_json(core, "mini_del", "no such ", "无此词", &r_nf) == SUZU_E_NOT_FOUND);
+        suzu_string_free(r_nf);
+
+        suzu_session_destroy(sess);
+        suzu_core_destroy(core);
+    }
+
+    // ---------------------------------------------------------------- 阶段 3：重启持久化验证 + 独立屏蔽规则不变
+    {
+        SuzuCore * core = create_core(shared_dir, user_dir);
+        SuzuSession * sess = nullptr;
+        CHECK(suzu_session_create(core, &sess) == SUZU_OK);
+        const SuzuSnapshot * act = nullptr;
+        SuzuHostInfo host;
+        SUZU_STRUCT_INIT(SuzuHostInfo, host);
+        CHECK(suzu_session_activate(sess, &host, &act) == SUZU_OK);
+        suzu_snapshot_release(act);
+
+        const std::string persisted = list_deleted(core, "");
+        CHECK(contains(persisted, "\"all_total\":1"));
+        CHECK(contains(persisted, "\"code\":\"chong yao\""));
+        CHECK(!contains(persisted, "\"text\":\"星河\""));
+        CHECK(!contains(persisted, "\"text\":\"蓝鲸\""));
+
+        // 重启后已恢复的词仍可召回
+        {
+            const SuzuSnapshot * s = type_pinyin(sess, "xinghe");
+            CHECK(find_candidate(s, "星河") >= 0);
+            suzu_snapshot_release(s);
+            const SuzuSnapshot * esc = send_key(sess, kKeyEscape, 0);
+            suzu_snapshot_release(esc);
+        }
+
+        suzu_session_destroy(sess);
+        suzu_core_destroy(core);
+    }
+
+    // 独立屏蔽规则（cold_word_drop.tsv）字节级不变
+    CHECK(read_text(user_dir / "suzu" / "cold_word_drop.tsv") == initial_drop_tsv);
+
+    // ---------------------------------------------------------------- 阶段 4：只读词库边界（非 root 下生效）
+#if !defined(_WIN32)
+    {
+        const fs::path db_dir = user_dir / "mini_del.userdb";
+        fs::permissions(db_dir, fs::perms::owner_read | fs::perms::owner_exec, fs::perm_options::replace, ec);
+        for (const auto & f : fs::directory_iterator(db_dir, ec)) {
+            fs::permissions(f.path(), fs::perms::owner_read, fs::perm_options::replace, ec);
+        }
+        SuzuCore * core = create_core(shared_dir, user_dir);
+        char * r_ro = nullptr;
+        const SuzuStatus st = suzu_core_deleted_word_restore_json(core, "mini_del", "chong yao ", "重要", &r_ro);
+        CHECK(st == SUZU_E_IO);
+        CHECK(r_ro && contains(r_ro, "\"readonly\":true"));
+        suzu_string_free(r_ro);
+        suzu_core_destroy(core);
+
+        // 还原权限以便清理
+        fs::permissions(db_dir, fs::perms::owner_all, fs::perm_options::replace, ec);
+        for (const auto & f : fs::directory_iterator(db_dir, ec)) {
+            fs::permissions(f.path(), fs::perms::owner_all, fs::perm_options::replace, ec);
+        }
+    }
+#endif
+
+    fs::remove_all(root, ec);
+    if (g_failures == 0) {
+        std::printf("suzu_deleted_words_test: 全部通过\n");
+        return 0;
+    }
+    std::fprintf(stderr, "suzu_deleted_words_test: %d 项失败\n", g_failures);
+    return 1;
+}

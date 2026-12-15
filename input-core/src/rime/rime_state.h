@@ -72,6 +72,26 @@ struct RimeCoreState {
     uint32_t diag_sid_seq = 0;
     int64_t diag_last_dump_ms = 0;
     uint32_t diag_dumps = 0;
+
+#if defined(SUZU_NATIVE_PIPELINE)
+    // 已删除词条（commits < 0）按词库缓存，键为 dict_name。仅在词库 /tick 变化时重扫 LevelDB，
+    // 搜索与翻页在锁外完成，大词库查询不阻塞输入。
+    struct DeletedWordCacheItem {
+        std::string dict;
+        std::string code;
+        std::string raw_code;
+        std::string text;
+    };
+    struct DeletedDictCache {
+        std::string dict;
+        std::string tick;
+        bool readonly = false;
+        bool readable = false;
+        std::vector<DeletedWordCacheItem> entries;
+    };
+    std::mutex deleted_cache_mu;
+    std::unordered_map<std::string, DeletedDictCache> deleted_cache;
+#endif
 };
 
 struct RimeSessionState {

@@ -5,7 +5,11 @@
 #if defined(SUZU_HAS_AI)
 #include "logic/shared.h"
 #endif
+#if defined(SUZU_NATIVE_PIPELINE)
+#include "native/rime_cxx.h"
+#endif
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -952,6 +956,334 @@ SuzuStatus rime_session_select_schema(RimeCoreState * core_state, RimeSessionSta
     return SUZU_OK;
 }
 
+// ------------------------------------------------------------------ 用户词库误删词查询与恢复
+
+#if defined(SUZU_NATIVE_PIPELINE)
+namespace {
+
+std::string ascii_lower_collapse_spaces(const std::string & s) {
+    std::string out;
+    out.reserve(s.size());
+    bool in_space = true;
+    for (unsigned char c : s) {
+        if (c <= ' ') {
+            if (!in_space) {
+                out.push_back(' ');
+                in_space = true;
+            }
+        } else if (c >= 'A' && c <= 'Z') {
+            out.push_back(static_cast<char>(c - 'A' + 'a'));
+            in_space = false;
+        } else {
+            out.push_back(static_cast<char>(c));
+            in_space = false;
+        }
+    }
+    if (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
+std::string ascii_lower_compact(const std::string & s) {
+    std::string out;
+    out.reserve(s.size());
+    for (unsigned char c : s) {
+        if (c <= ' ') continue;
+        if (c >= 'A' && c <= 'Z') {
+            out.push_back(static_cast<char>(c - 'A' + 'a'));
+        } else {
+            out.push_back(static_cast<char>(c));
+        }
+    }
+    return out;
+}
+
+std::string trim_spaces(const std::string & s) {
+    size_t a = 0;
+    while (a < s.size() && static_cast<unsigned char>(s[a]) <= ' ') ++a;
+    size_t b = s.size();
+    while (b > a && static_cast<unsigned char>(s[b - 1]) <= ' ') --b;
+    return s.substr(a, b - a);
+}
+
+std::vector<std::string> discover_user_dicts(const std::string & user_data_dir) {
+    std::vector<std::string> dicts;
+    if (user_data_dir.empty()) return dicts;
+    std::error_code ec;
+    const auto root = std::filesystem::u8path(user_data_dir);
+    if (!std::filesystem::is_directory(root, ec) || ec) return dicts;
+    constexpr const char * kSuffix = ".userdb";
+    constexpr size_t kSuffixLen = 7;
+    for (const auto & entry : std::filesystem::directory_iterator(root, ec)) {
+        if (ec) break;
+        if (!entry.is_directory(ec) || ec) continue;
+        const std::string fname = entry.path().filename().u8string();
+        if (fname.size() <= kSuffixLen || fname[0] == '.') continue;
+        if (fname.compare(fname.size() - kSuffixLen, kSuffixLen, kSuffix) != 0) continue;
+        const std::string name = fname.substr(0, fname.size() - kSuffixLen);
+        if (name.empty() || name[0] == '.') continue;
+        dicts.push_back(name);
+    }
+    std::sort(dicts.begin(), dicts.end());
+    dicts.erase(std::unique(dicts.begin(), dicts.end()), dicts.end());
+    return dicts;
+}
+
+// 命中优先级：0=精确匹配，1=前缀匹配，2=子串匹配，-1=不匹配
+int match_deleted_entry(const RimeCoreState::DeletedWordCacheItem & e,
+                        const std::string & q_trim,
+                        const std::string & q_lower,
+                        const std::string & q_compact) {
+    if (q_trim.empty()) return 0;
+
+    const std::string text_lower = ascii_lower_collapse_spaces(e.text);
+    const std::string code_lower = ascii_lower_collapse_spaces(e.code);
+    const std::string code_compact = ascii_lower_compact(e.code);
+
+    if (e.text == q_trim || text_lower == q_lower ||
+        code_lower == q_lower || (!q_compact.empty() && code_compact == q_compact)) {
+        return 0;
+    }
+    if (e.text.rfind(q_trim, 0) == 0 || text_lower.rfind(q_lower, 0) == 0 ||
+        code_lower.rfind(q_lower, 0) == 0 ||
+        (!q_compact.empty() && code_compact.rfind(q_compact, 0) == 0)) {
+        return 1;
+    }
+    if (e.text.find(q_trim) != std::string::npos || text_lower.find(q_lower) != std::string::npos ||
+        code_lower.find(q_lower) != std::string::npos ||
+        (!q_compact.empty() && code_compact.find(q_compact) != std::string::npos)) {
+        return 2;
+    }
+    return -1;
+}
+
+RimeCoreState::DeletedDictCache to_cache_entry(const native::DeletedDictScan & s) {
+    RimeCoreState::DeletedDictCache c;
+    c.dict = s.dict;
+    c.tick = s.tick;
+    c.readonly = s.readonly;
+    c.readable = s.readable;
+    c.entries.reserve(s.entries.size());
+    for (const auto & e : s.entries) {
+        c.entries.push_back({e.dict, e.code, e.raw_code, e.text});
+    }
+    return c;
+}
+
+}  // namespace
+
+SuzuStatus rime_core_deleted_words_list_json(RimeCoreState * state, const char * query,
+                                             int32_t offset, int32_t limit, char ** out_json) {
+    if (out_json) *out_json = nullptr;
+    if (!state || !state->core || !out_json) return SUZU_E_INVALID_ARGUMENT;
+    if (rime_core_is_maintaining(state)) return SUZU_E_NOT_READY;
+
+    const int32_t safe_offset = offset < 0 ? 0 : offset;
+    const int32_t safe_limit = limit <= 0 ? 200 : (limit > 1000 ? 1000 : limit);
+    const std::string user_dir = state->core->user_data_dir;
+    const std::vector<std::string> dict_names = discover_user_dicts(user_dir);
+
+    // 1. 仅在词库 /tick 变化或首次扫描时持 rime_mu 扫盘；搜索与翻页零扫描、不阻塞输入
+    std::vector<RimeCoreState::DeletedDictCache> snapshots;
+    snapshots.reserve(dict_names.size());
+    {
+        std::unordered_map<std::string, RimeCoreState::DeletedDictCache> prev_cache;
+        {
+            std::lock_guard<std::mutex> lk(state->deleted_cache_mu);
+            prev_cache = state->deleted_cache;
+        }
+        std::unordered_map<std::string, RimeCoreState::DeletedDictCache> next_cache;
+        for (const std::string & dict : dict_names) {
+            std::string cur_tick;
+            bool cur_readonly = false;
+            bool peek_ok = false;
+            {
+                std::lock_guard<std::mutex> rlk(state->rime_mu);
+                RimeApi * api = rime();
+                if (api && api->is_maintenance_mode() != False) return SUZU_E_NOT_READY;
+                peek_ok = native::user_dict_peek_tick(user_dir, dict, &cur_tick, &cur_readonly);
+                auto it = prev_cache.find(dict);
+                if (peek_ok && it != prev_cache.end() && it->second.readable &&
+                    it->second.tick == cur_tick && it->second.readonly == cur_readonly) {
+                    snapshots.push_back(it->second);
+                    next_cache[dict] = it->second;
+                } else {
+                    auto scanned = to_cache_entry(native::scan_deleted_words_in_dict(user_dir, dict));
+                    snapshots.push_back(scanned);
+                    next_cache[dict] = std::move(scanned);
+                }
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lk(state->deleted_cache_mu);
+            state->deleted_cache = std::move(next_cache);
+        }
+    }
+
+    // 2. 在锁外完成搜索过滤、排序、分页和 JSON 序列化
+    const std::string q_raw = query ? std::string(query) : std::string();
+    const std::string q_trim = trim_spaces(q_raw);
+    const std::string q_lower = ascii_lower_collapse_spaces(q_trim);
+    const std::string q_compact = ascii_lower_compact(q_trim);
+
+    struct RankedItem {
+        int rank = 0;
+        const RimeCoreState::DeletedWordCacheItem * entry = nullptr;
+        bool readonly = false;
+    };
+    std::vector<RankedItem> matched;
+    size_t all_total = 0;
+    bool any_readonly = false;
+    bool any_writable = false;
+
+    for (const auto & s : snapshots) {
+        if (s.readonly || !s.readable) any_readonly = true;
+        else any_writable = true;
+        all_total += s.entries.size();
+        for (const auto & e : s.entries) {
+            const int r = match_deleted_entry(e, q_trim, q_lower, q_compact);
+            if (r >= 0) {
+                matched.push_back({r, &e, s.readonly || !s.readable});
+            }
+        }
+    }
+
+    std::sort(matched.begin(), matched.end(), [](const RankedItem & a, const RankedItem & b) {
+        if (a.rank != b.rank) return a.rank < b.rank;
+        if (a.entry->dict != b.entry->dict) return a.entry->dict < b.entry->dict;
+        if (a.entry->code != b.entry->code) return a.entry->code < b.entry->code;
+        return a.entry->text < b.entry->text;
+    });
+
+    const size_t total = matched.size();
+    const size_t start = static_cast<size_t>(safe_offset) < total ? static_cast<size_t>(safe_offset) : total;
+    const size_t end = std::min(total, start + static_cast<size_t>(safe_limit));
+    const bool all_readonly = !snapshots.empty() && any_readonly && !any_writable;
+
+    std::string out;
+    out.reserve(256 + (end - start) * 96);
+    out += "{\"entries\":[";
+    for (size_t i = start; i < end; ++i) {
+        if (i > start) out += ',';
+        const auto & e = *matched[i].entry;
+        out += "{\"dict\":";
+        out += json::quote(e.dict);
+        out += ",\"code\":";
+        out += json::quote(e.code);
+        out += ",\"raw_code\":";
+        out += json::quote(e.raw_code);
+        out += ",\"text\":";
+        out += json::quote(e.text);
+        out += ",\"readonly\":";
+        out += matched[i].readonly ? "true" : "false";
+        out += '}';
+    }
+    out += "],\"total\":";
+    out += std::to_string(total);
+    out += ",\"all_total\":";
+    out += std::to_string(all_total);
+    out += ",\"offset\":";
+    out += std::to_string(safe_offset);
+    out += ",\"limit\":";
+    out += std::to_string(safe_limit);
+    out += ",\"readonly\":";
+    out += all_readonly ? "true" : "false";
+    out += ",\"any_readonly\":";
+    out += any_readonly ? "true" : "false";
+    out += ",\"dicts\":[";
+    for (size_t i = 0; i < snapshots.size(); ++i) {
+        if (i > 0) out += ',';
+        const auto & s = snapshots[i];
+        out += "{\"name\":";
+        out += json::quote(s.dict);
+        out += ",\"readonly\":";
+        out += (s.readonly || !s.readable) ? "true" : "false";
+        out += ",\"readable\":";
+        out += s.readable ? "true" : "false";
+        out += ",\"deleted_count\":";
+        out += std::to_string(s.entries.size());
+        out += '}';
+    }
+    out += "]}";
+
+    *out_json = json::dup(out);
+    return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
+}
+
+SuzuStatus rime_core_deleted_word_restore_json(RimeCoreState * state, const char * dict_name,
+                                               const char * raw_code, const char * text, char ** out_json) {
+    if (out_json) *out_json = nullptr;
+    if (!state || !state->core || !dict_name || dict_name[0] == '\0' ||
+        !raw_code || raw_code[0] == '\0' || !text || text[0] == '\0') {
+        return SUZU_E_INVALID_ARGUMENT;
+    }
+    if (rime_core_is_maintaining(state)) return SUZU_E_NOT_READY;
+
+    native::RestoreWordResult r;
+    {
+        std::lock_guard<std::mutex> rlk(state->rime_mu);
+        RimeApi * api = rime();
+        if (api && api->is_maintenance_mode() != False) return SUZU_E_NOT_READY;
+        r = native::restore_deleted_word(state->core->user_data_dir, dict_name, raw_code, text);
+    }
+
+    // 使对应词库的扫描缓存失效，确保紧接着重查立刻反映最新状态
+    {
+        std::lock_guard<std::mutex> lk(state->deleted_cache_mu);
+        state->deleted_cache.erase(dict_name);
+    }
+
+    auto make_err = [&](bool readonly, const std::string & msg) {
+        if (!out_json) return;
+        std::string j = "{\"restored\":false,\"readonly\":";
+        j += readonly ? "true" : "false";
+        j += ",\"error\":";
+        j += json::quote(msg);
+        j += '}';
+        *out_json = json::dup(j);
+    };
+
+    switch (r.code) {
+        case native::RestoreWordResult::Code::Ok:
+        case native::RestoreWordResult::Code::AlreadyRestored: {
+            if (out_json) {
+                std::string j = "{\"restored\":true,\"already_restored\":";
+                j += (r.code == native::RestoreWordResult::Code::AlreadyRestored) ? "true" : "false";
+                j += ",\"dict\":";
+                j += json::quote(dict_name);
+                j += ",\"code\":";
+                j += json::quote(r.normalized_code);
+                j += ",\"text\":";
+                j += json::quote(text);
+                j += '}';
+                *out_json = json::dup(j);
+                if (!*out_json) return SUZU_E_INTERNAL;
+            }
+            return SUZU_OK;
+        }
+        case native::RestoreWordResult::Code::NotFound:
+            make_err(false, r.error.empty() ? "未找到该词条记录" : r.error);
+            return SUZU_E_NOT_FOUND;
+        case native::RestoreWordResult::Code::ReadOnly:
+            make_err(true, r.error.empty() ? "用户词库为只读，无法恢复" : r.error);
+            return SUZU_E_IO;
+        case native::RestoreWordResult::Code::IoError:
+        default:
+            make_err(false, r.error.empty() ? "恢复词条失败" : r.error);
+            return SUZU_E_IO;
+    }
+}
+#else
+SuzuStatus rime_core_deleted_words_list_json(RimeCoreState *, const char *, int32_t, int32_t, char ** out_json) {
+    if (out_json) *out_json = nullptr;
+    return SUZU_E_NOT_IMPLEMENTED;
+}
+SuzuStatus rime_core_deleted_word_restore_json(RimeCoreState *, const char *, const char *, const char *,
+                                               char ** out_json) {
+    if (out_json) *out_json = nullptr;
+    return SUZU_E_NOT_IMPLEMENTED;
+}
+#endif
+
 #else  // !SUZU_HAS_RIME
 
 struct RimeCoreState {};
@@ -972,6 +1304,15 @@ SuzuStatus rime_core_config_get_json(RimeCoreState *, const char *, const char *
     return SUZU_E_NOT_IMPLEMENTED;
 }
 SuzuStatus rime_core_schema_list_json(RimeCoreState *, char ** out_json) {
+    if (out_json) *out_json = nullptr;
+    return SUZU_E_NOT_IMPLEMENTED;
+}
+SuzuStatus rime_core_deleted_words_list_json(RimeCoreState *, const char *, int32_t, int32_t, char ** out_json) {
+    if (out_json) *out_json = nullptr;
+    return SUZU_E_NOT_IMPLEMENTED;
+}
+SuzuStatus rime_core_deleted_word_restore_json(RimeCoreState *, const char *, const char *, const char *,
+                                               char ** out_json) {
     if (out_json) *out_json = nullptr;
     return SUZU_E_NOT_IMPLEMENTED;
 }

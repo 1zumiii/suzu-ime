@@ -203,5 +203,25 @@
                       Visibility="{x:Bind ui:UiConverters.ToCollapsedWhen(ViewModel.IsBuilding), Mode=OneWay}" />
             <TextBlock x:Name="BuildText" Text="{x:Bind ViewModel.BuildSummary, Mode=OneWay}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
         </StackPanel>
+
+        <!-- 已删除的词（ime-199） -->
+        <TextBlock Text="已删除的词" Style="{StaticResource SectionTitleStyle}" Margin="0,16,0,6" AutomationProperties.HeadingLevel="Level2" />
+        <Border Style="{StaticResource SettingCardStyle}">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <FontIcon Glyph="&#xE74D;" FontSize="18" VerticalAlignment="Center"
+                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="恢复误删的用户词条" Style="{StaticResource CardTitleStyle}" />
+                    <TextBlock Text="查找并恢复通过 Ctrl+Delete 删除的用户词条。" Style="{StaticResource CardDescriptionStyle}" />
+                </StackPanel>
+                <Button Grid.Column="2" Content="查看与恢复…" Click="OnOpenDeletedWordsClick"
+                        VerticalAlignment="Center" />
+            </Grid>
+        </Border>
     </StackPanel>
 </Page>

@@ -144,6 +144,8 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
   LoadSym(mod, "suzu_pleroma_write_json_ex", mgmt_api_.pleroma_write_json_ex);
   LoadSym(mod, "suzu_pleroma_remove_json_ex", mgmt_api_.pleroma_remove_json_ex);
   LoadSym(mod, "suzu_models_remove", mgmt_api_.models_remove);
+  LoadSym(mod, "suzu_core_deleted_words_list_json", mgmt_api_.deleted_words_list_json);
+  LoadSym(mod, "suzu_core_deleted_word_restore_json", mgmt_api_.deleted_word_restore_json);
 
   SuzuBuildInfo info;
   SUZU_STRUCT_INIT(SuzuBuildInfo, info);

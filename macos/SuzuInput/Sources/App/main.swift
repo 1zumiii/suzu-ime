@@ -77,6 +77,31 @@ AccessibilityStatusReporter.shared.start(userDataDir: support)
 GlyphScanner.startIfNeeded(userDataDir: support)
 UpdateNotifier.shared.start(userDataDir: support)
 CoreSwap.start()
+UserDictControlServer.shared.start(userDataDir: support) { req in
+    let core: CoreHandle? = DispatchQueue.main.sync { SuzuApp.core }
+    guard let core else {
+        return UserDictControlIPC.Response(status: Int32(SUZU_E_NOT_READY.rawValue),
+                                           json: "{\"error\":\"输入核心尚未就绪\"}")
+    }
+    switch req.action {
+    case "user_dict.deleted.list":
+        let (st, json) = core.deletedWordsListJSON(
+            query: req.query ?? "",
+            offset: req.offset ?? 0,
+            limit: req.limit ?? 100
+        )
+        return UserDictControlIPC.Response(status: Int32(st.rawValue), json: json)
+    case "user_dict.deleted.restore":
+        let dict = req.dict ?? ""
+        let rawCode = (req.raw_code?.isEmpty == false) ? (req.raw_code ?? "") : ""
+        let text = req.text ?? ""
+        let (st, json) = core.restoreDeletedWordJSON(dict: dict, rawCode: rawCode, text: text)
+        return UserDictControlIPC.Response(status: Int32(st.rawValue), json: json)
+    default:
+        return UserDictControlIPC.Response(status: Int32(SUZU_E_NOT_FOUND.rawValue),
+                                           json: "{\"error\":\"未知的控制动作\"}")
+    }
+}
 withExtendedLifetime((server, termination)) {
     NSApplication.shared.run()
 }

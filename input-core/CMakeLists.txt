@@ -192,6 +192,20 @@ if(SUZU_INPUT_CORE_TESTS)
     add_test(NAME suzu_input_core_test COMMAND suzu_input_core_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/core-ascii")
     add_test(NAME suzu_input_core_test_unicode COMMAND suzu_input_core_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/中文 用户 ไทย 核心")  # 泰文不在 GBK 里：中文系统上也能测出按系统代码页解释路径的问题
 
+    if(SUZU_INPUT_CORE_WITH_AI)
+      add_executable(suzu_deleted_words_test tests/deleted_words_test.cpp)
+      suzu_utf8_codepage(suzu_deleted_words_test)
+      target_link_libraries(suzu_deleted_words_test PRIVATE suzu_input_core)
+      if(MSVC)
+        target_compile_options(suzu_deleted_words_test PRIVATE /utf-8 /Zc:preprocessor)
+      endif()
+      if(APPLE)
+        set_target_properties(suzu_deleted_words_test PROPERTIES BUILD_RPATH "${SUZU_RIME_LIB_DIR};${SUZU_RIME_LIB_DIR}/rime-plugins;${CMAKE_CURRENT_BINARY_DIR}")
+      endif()
+      add_test(NAME suzu_deleted_words_test
+        COMMAND suzu_deleted_words_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/deleted-words")
+    endif()
+
     add_executable(suzu_replay tests/replay/suzu_replay.cpp)
     suzu_utf8_codepage(suzu_replay)
     target_link_libraries(suzu_replay PRIVATE suzu_input_core)

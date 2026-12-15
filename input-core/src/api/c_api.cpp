@@ -905,3 +905,27 @@ extern "C" SuzuStatus suzu_migration_execute_json(const char * source_dir,
         return SUZU_E_INTERNAL;
     }
 }
+
+extern "C" SuzuStatus suzu_core_deleted_words_list_json(SuzuCore * core, const char * query,
+                                                        int32_t offset, int32_t limit,
+                                                        char ** out_json) {
+    if (out_json) *out_json = nullptr;
+    if (!core || !core->rime || !out_json) return SUZU_E_INVALID_ARGUMENT;
+    try {
+        return suzu::input::rime_core_deleted_words_list_json(core->rime.get(), query, offset, limit, out_json);
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
+}
+
+extern "C" SuzuStatus suzu_core_deleted_word_restore_json(SuzuCore * core, const char * dict_name,
+                                                          const char * raw_code, const char * text,
+                                                          char ** out_json) {
+    if (out_json) *out_json = nullptr;
+    if (!core || !core->rime || !dict_name || !raw_code || !text) return SUZU_E_INVALID_ARGUMENT;
+    try {
+        return suzu::input::rime_core_deleted_word_restore_json(core->rime.get(), dict_name, raw_code, text, out_json);
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
+}
