@@ -5,29 +5,32 @@ using static SuzuSettings.Services.ReleaseNotes;
 
 namespace SuzuSettings.Tests;
 
-/// <summary>与 macOS SelfCheck 的 checkReleaseNotes、安卓 ReleaseNotesTest 同一组断言（v1.7.0 原文）。</summary>
+/// <summary>与 macOS SelfCheck 的 checkReleaseNotes、安卓 ReleaseNotesTest 同一组断言（v1.8.0 原文）。</summary>
 public class ReleaseNotesTests
 {
     [Fact]
-    public void Parses_v170_sections_lists_and_quote_and_trims_download()
+    public void Parses_v180_sections_lists_and_quote_and_trims_download()
     {
         IReadOnlyList<Block> trimmed = Parse(TrimmedForApp(Sample));
-        Assert.Equal(new[] { "新增", "改进与性能", "修复" },
+        Assert.Equal(new[] { "新增", "性能优化", "改进", "修复", "使用与升级说明" },
             trimmed.OfType<Heading>().Where(h => h.Level == 2).Select(h => h.Text));
         List<ListBlock> lists = trimmed.OfType<ListBlock>().Where(l => !l.Ordered).ToList();
-        Assert.Equal(new[] { 6, 4, 4 }, lists.Select(l => l.Items.Count));
-        Assert.StartsWith("**AI 键盘误触纠错**", lists[0].Items[0]);
-        Assert.Contains(trimmed, b => b is Quote { Inner.Count: 2 });
-        Assert.DoesNotContain(trimmed, b => b is Table);
+        Assert.Equal(new[] { 6, 4, 9 }, lists.Select(l => l.Items.Count));
+        Assert.StartsWith("**GPU 加速（实验性）**", lists[0].Items[0]);
+        IReadOnlyList<Block> quoteBlocks = Parse("> **提示**\n>\n> 内容");
+        Quote quote = Assert.IsType<Quote>(Assert.Single(quoteBlocks));
+        Assert.Equal(2, quote.Inner.Count);
+        Assert.Single(trimmed.OfType<Table>());
         Assert.DoesNotContain(trimmed, b => b is Rule);
-        Assert.IsType<Quote>(trimmed[^1]);
     }
 
     [Fact]
     public void Untrimmed_keeps_rule_and_3x3_table()
     {
         IReadOnlyList<Block> full = Parse(Sample);
-        Table table = Assert.Single(full.OfType<Table>());
+        List<Table> tables = full.OfType<Table>().ToList();
+        Assert.Equal(2, tables.Count);
+        Table table = tables[^1];
         Assert.Equal(new[] { "平台", "版本", "安装包" }, table.Header);
         Assert.Equal(3, table.Rows.Count);
         Assert.All(table.Rows, r => Assert.Equal(3, r.Count));

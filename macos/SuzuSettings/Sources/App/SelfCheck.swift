@@ -172,7 +172,7 @@ private func checkInputFeatures(in parent: URL) throws {
           notifications.count == 8 else { throw failure }
 }
 
-/// 更新说明：解析 v1.7.0 原文的各类块，应用内截掉“下载”一节；预览数据不下载、不写更新状态
+/// 更新说明：解析 v1.8.0 原文的各类块，应用内截掉“下载”一节；预览数据不下载、不写更新状态
 @MainActor
 private func checkReleaseNotes(in parent: URL) throws {
     func fail(_ step: String) -> NSError {
@@ -181,17 +181,20 @@ private func checkReleaseNotes(in parent: URL) throws {
     let full = ReleaseNotes.parse(ReleaseNotes.sample)
     let trimmed = ReleaseNotes.parse(ReleaseNotes.trimmedForApp(ReleaseNotes.sample))
     let headings = trimmed.compactMap { if case .heading(2, let t) = $0 { return t } else { return nil } }
-    guard headings == ["新增", "改进与性能", "修复"] else { throw fail("标题 \(headings)") }
+    guard headings == ["新增", "性能优化", "改进", "修复", "使用与升级说明"] else { throw fail("标题 \(headings)") }
     let lists = trimmed.compactMap { if case .list(false, let items) = $0 { return items } else { return nil } }
-    guard lists.map(\.count) == [6, 4, 4], lists[0][0].hasPrefix("**AI 键盘误触纠错**") else { throw fail("列表 \(lists.map(\.count))") }
-    guard trimmed.contains(where: { if case .quote(let inner) = $0 { return inner.count == 2 } else { return false } }) else {
+    guard lists.map(\.count) == [6, 4, 9], lists[0][0].hasPrefix("**GPU 加速（实验性）**") else { throw fail("列表 \(lists.map(\.count))") }
+    let quoteBlocks = ReleaseNotes.parse("> **提示**\n>\n> 内容")
+    guard quoteBlocks.count == 1, case .quote(let inner) = quoteBlocks[0], inner.count == 2 else {
         throw fail("引用")
     }
-    guard !trimmed.contains(where: { if case .table = $0 { return true } else { return false } }),
-          !trimmed.contains(.rule), trimmed.last.map({ if case .quote = $0 { return true } else { return false } }) == true else {
+    let trimmedTables = trimmed.filter { if case .table = $0 { return true } else { return false } }
+    guard trimmedTables.count == 1, !trimmed.contains(.rule),
+          !headings.contains("下载") else {
         throw fail("应用内未截掉下载一节")
     }
-    guard let table = full.first(where: { if case .table = $0 { return true } else { return false } }),
+    let fullTables = full.filter { if case .table = $0 { return true } else { return false } }
+    guard fullTables.count == 2, let table = fullTables.last,
           case .table(let header, let rows) = table, header == ["平台", "版本", "安装包"], rows.count == 3,
           rows.allSatisfy({ $0.count == 3 }), full.contains(.rule) else { throw fail("表格") }
     let link = ReleaseNotes.inline("请参阅 [README](https://github.com/1zumiii/suzu-ime) 与 ![图](https://example.com/a.png)")
