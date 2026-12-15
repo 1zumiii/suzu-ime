@@ -78,6 +78,13 @@ struct SettingsRootView: View {
     @State private var didCheckGuide = false
     /// 只为介绍联合推理打开引导：直接停在推理模式这一步
     @State private var guideAtInference = false
+    /// 纯 SwiftUI 圆形波纹切换动效状态
+    @State private var rippleActive = false
+    @State private var rippleProgress: CGFloat = 0
+    @State private var rippleOpacity: Double = 0
+    @State private var rippleToDark = true
+    @State private var rippleFromBottomLeft = true
+    @State private var rippleTask: Task<Void, Never>?
 
     init(store: SettingsStore) {
         self.store = store
@@ -129,10 +136,10 @@ struct SettingsRootView: View {
 
                         Button {
                             let next = isEffectiveDark ? "light" : "dark"
-                            settingsThemeMode = next
-                            SyzygyTheme.applyAppAppearance(mode: next, animated: true, fromBottomLeft: true)
+                            triggerThemeSwitch(to: next, animated: true, fromBottomLeft: true)
                         } label: {
                             Image(systemName: isEffectiveDark ? "sun.max.fill" : "moon.stars.fill")
+                                .font(.system(size: 13.5, weight: .medium))
                                 .foregroundStyle(
                                     isEffectiveDark
                                         ? Color(red: 0.98, green: 0.72, blue: 0.18)
@@ -142,6 +149,7 @@ struct SettingsRootView: View {
                                 .frame(width: 18, height: 18)
                         }
                         .buttonStyle(.bordered)
+                        .buttonBorderShape(.circle)
                         .controlSize(.large)
                         .help(isEffectiveDark ? "切换到浅色外观" : "切换到深色外观")
                         .accessibilityLabel(isEffectiveDark ? "切换到浅色外观" : "切换到深色外观")
@@ -198,6 +206,37 @@ struct SettingsRootView: View {
             }
         }
         .frame(minWidth: 720, minHeight: 520)
+        .overlay {
+            if rippleActive {
+                GeometryReader { geo in
+                    let w = geo.size.width
+                    let h = geo.size.height
+                    let origin = rippleFromBottomLeft
+                        ? CGPoint(x: 158, y: h - 28)
+                        : CGPoint(x: w * 0.86, y: h * 0.14)
+                    let maxR = hypot(max(origin.x, w - origin.x), max(origin.y, h - origin.y)) + 24
+                    let curR = max(6, maxR * rippleProgress)
+                    let fillCol = rippleToDark
+                        ? Color(red: 0.11, green: 0.10, blue: 0.15)
+                        : Color(red: 0.96, green: 0.95, blue: 0.99)
+                    let ringCol = rippleToDark
+                        ? Color(red: 0.62, green: 0.48, blue: 0.98)
+                        : Color(red: 0.98, green: 0.74, blue: 0.24)
+
+                    Circle()
+                        .fill(fillCol)
+                        .overlay(
+                            Circle()
+                                .stroke(ringCol.opacity(0.65), lineWidth: 2.5)
+                        )
+                        .frame(width: curR * 2, height: curR * 2)
+                        .position(origin)
+                        .opacity(rippleOpacity)
+                }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+            }
+        }
         .environment(\.syzygyActive, pleromaActive)
         .tint(pleromaActive ? SyzygyTheme.accent : nil)
         .onAppear {
@@ -224,12 +263,10 @@ struct SettingsRootView: View {
             if newVal {
                 syzygyDarkAutoMigrated = true
                 lastKnownSyzygyState = 1
-                settingsThemeMode = "dark"
-                SyzygyTheme.applyAppAppearance(mode: "dark", animated: true, fromBottomLeft: false)
+                triggerThemeSwitch(to: "dark", animated: true, fromBottomLeft: false)
             } else {
                 lastKnownSyzygyState = 0
-                settingsThemeMode = "light"
-                SyzygyTheme.applyAppAppearance(mode: "light", animated: true, fromBottomLeft: false)
+                triggerThemeSwitch(to: "light", animated: true, fromBottomLeft: false)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: SettingsAppDelegate.showGuide)) { _ in
@@ -265,7 +302,39 @@ struct SettingsRootView: View {
                 lastKnownSyzygyState = 0
             }
         }
-        SyzygyTheme.applyAppAppearance(mode: settingsThemeMode, animated: false, fromBottomLeft: false)
+        SyzygyTheme.applyAppAppearance(mode: settingsThemeMode)
+    }
+
+    private func triggerThemeSwitch(to mode: String, animated: Bool, fromBottomLeft: Bool) {
+        settingsThemeMode = mode
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        guard animated, !reduceMotion else {
+            SyzygyTheme.applyAppAppearance(mode: mode)
+            return
+        }
+
+        rippleTask?.cancel()
+        rippleToDark = (mode == "dark")
+        rippleFromBottomLeft = fromBottomLeft
+        rippleProgress = 0.01
+        rippleOpacity = 0.94
+        rippleActive = true
+
+        withAnimation(.timingCurve(0.22, 0.95, 0.34, 1.0, duration: 0.28)) {
+            rippleProgress = 1.0
+        }
+
+        rippleTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 230_000_000)
+            guard !Task.isCancelled else { return }
+            SyzygyTheme.applyAppAppearance(mode: mode)
+            withAnimation(.easeOut(duration: 0.24)) {
+                rippleOpacity = 0.0
+            }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            rippleActive = false
+        }
     }
 
     private func sidebarGroup(_ title: String, sections: [SettingsSection]) -> some View {
