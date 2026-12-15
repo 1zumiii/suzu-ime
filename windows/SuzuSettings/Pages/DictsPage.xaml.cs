@@ -374,6 +374,17 @@ public sealed partial class DictsPage : Page
         root.Children.Add(Caption("恢复后词条会重新参与候选与学习，顺序按后续使用自然调整。"));
 
         bool busy = false;
+        bool pendingSearch = false;
+
+        void FinishRequest()
+        {
+            busy = false;
+            if (pendingSearch)
+            {
+                pendingSearch = false;
+                _ = ReloadAsync(append: false);
+            }
+        }
         CancellationTokenSource? searchCts = null;
 
         void Render()
@@ -399,7 +410,7 @@ public sealed partial class DictsPage : Page
             list.Children.Clear();
             foreach (DeletedWordEntry entry in vm.DeletedWords)
             {
-                list.Children.Add(DeletedWordRow(vm, entry, () => busy, v => busy = v, Render));
+                list.Children.Add(DeletedWordRow(vm, entry, () => busy, v => { if (v) busy = true; else FinishRequest(); }, Render));
             }
             if (vm.DeletedWords.Count == 0 && vm.DeletedError.Length == 0)
             {
@@ -432,15 +443,19 @@ public sealed partial class DictsPage : Page
 
         async Task ReloadAsync(bool append)
         {
-            if (busy) return;
+            if (busy)
+            {
+                if (!append) pendingSearch = true;
+                return;
+            }
             busy = true;
             try
             {
-                await vm.LoadDeletedWordsAsync(search.Text, append);
+                await vm.LoadDeletedWordsAsync(search.Text, append && search.Text == vm.DeletedQuery);
             }
             finally
             {
-                busy = false;
+                FinishRequest();
             }
             Render();
         }

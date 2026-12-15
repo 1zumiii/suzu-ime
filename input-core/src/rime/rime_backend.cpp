@@ -1142,7 +1142,7 @@ SuzuStatus rime_core_deleted_words_list_json(RimeCoreState * state, const char *
             if (raw.aborted) return SUZU_E_NOT_READY;
             auto scanned = to_cache_entry(raw);
             snapshots.push_back(scanned);
-            next_cache[dict] = std::move(scanned);
+            if (!scanned.tick.empty()) next_cache[dict] = std::move(scanned);
         }
         {
             std::lock_guard<std::mutex> lk(state->deleted_cache_mu);
@@ -1267,7 +1267,7 @@ SuzuStatus rime_core_deleted_word_restore_json(RimeCoreState * state, const char
     }
 
     // Ctrl+D 强制删词（suzu/cold_word_drop.tsv 的 drop 行）：直接从进程内共享存储移除并原子写盘，立即热生效
-    if (std::strcmp(dict_name, "强制删词") == 0 || std::strcmp(raw_code, "__cold_drop__") == 0) {
+    if (std::strcmp(dict_name, "强制删词") == 0 && std::strcmp(raw_code, "__cold_drop__") == 0) {
         const auto cr = suzu::addons::restore_cold_dropped_word(state->core->user_data_dir, text);
         if (cr == suzu::addons::ColdDropRestoreStatus::IoError) {
             if (out_json) {
@@ -1289,6 +1289,8 @@ SuzuStatus rime_core_deleted_word_restore_json(RimeCoreState * state, const char
 
     if (rime_core_is_maintaining(state)) return SUZU_E_NOT_READY;
 
+    // 扫描发布快照与恢复失效必须串行，否则未加载的词库可能永久复用旧列表。
+    std::lock_guard<std::mutex> scan_lk(state->deleted_scan_mu);
     native::RestoreWordResult r;
     {
         std::lock_guard<std::mutex> rlk(state->rime_mu);

@@ -48,6 +48,16 @@ final class DeletedWordsStore: ObservableObject {
     private let userDataDir: URL
     private let pageSize: Int32 = 100
     private var currentQuery: String = ""
+    private var requestID: UInt64 = 0
+
+    func queryChanged(_ query: String) {
+        requestID &+= 1
+        currentQuery = query
+        loading = true
+        entries.removeAll()
+        total = 0
+        error = nil
+    }
 
     var hasMore: Bool { entries.count < total }
 
@@ -56,6 +66,9 @@ final class DeletedWordsStore: ObservableObject {
     }
 
     func load(query: String, append: Bool = false) {
+        if append && (loading || busyID != nil || query != currentQuery || !hasMore) { return }
+        requestID &+= 1
+        let request = requestID
         if !append {
             currentQuery = query
             error = nil
@@ -74,6 +87,7 @@ final class DeletedWordsStore: ObservableObject {
             let result = UserDictControlIPC.send(request: req, userDataDir: dir)
             await MainActor.run { [weak self] in
                 guard let self else { return }
+                guard request == self.requestID else { return }
                 self.loading = false
                 switch result {
                 case .failure(let err):
@@ -191,6 +205,7 @@ struct DeletedWordsSheet: View {
                         }
                         .onChange(of: query) { _, newValue in
                             debounceTask?.cancel()
+                            store.queryChanged(newValue)
                             debounceTask = Task {
                                 try? await Task.sleep(for: .milliseconds(180))
                                 if !Task.isCancelled {
@@ -326,6 +341,7 @@ struct DeletedWordsSheet: View {
                                         store.load(query: query, append: true)
                                     }
                                     .buttonStyle(.link)
+                                    .disabled(store.loading || store.busyID != nil)
                                     .padding(.vertical, 10)
                                 }
                             }

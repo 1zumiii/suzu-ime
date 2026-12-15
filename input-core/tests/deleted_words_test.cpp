@@ -374,10 +374,20 @@ int main(int argc, char ** argv) {
         CHECK(contains(no_match, "\"all_total\":4"));
 
         // 2.4 恢复旧记录“星河”与新删词“蓝鲸”，以及同词异码中的“zhong yao / 重要”（保留 chong yao / 重要）
+        // 查询允许看见恢复前或恢复后的快照。两者都完成后不能重新发布旧缓存。
+        SuzuStatus scan_status = SUZU_E_INTERNAL;
+        std::thread reader([&] {
+            char * result = nullptr;
+            scan_status = suzu_core_deleted_words_list_json(core, "星河", 0, 100, &result);
+            suzu_string_free(result);
+        });
         char * r1 = nullptr;
         CHECK(suzu_core_deleted_word_restore_json(core, "mini_del", "xing he ", "星河", &r1) == SUZU_OK);
         CHECK(r1 && contains(r1, "\"restored\":true") && contains(r1, "\"already_restored\":false"));
         suzu_string_free(r1);
+        reader.join();
+        CHECK(scan_status == SUZU_OK);
+        CHECK(contains(list_deleted(core, "星河"), "\"total\":0"));
 
         // 重复恢复幂等检查
         char * r1_dup = nullptr;
@@ -484,6 +494,11 @@ int main(int argc, char ** argv) {
         CHECK(!contains(list_all, "\"text\":\"降频样本\""));
         CHECK(contains(list_deleted(core, "专门"), "\"text\":\"专门\""));
 
+        // 仅一个定位字段匹配时不能误恢复同文的全局强制删词。
+        char * wrong = nullptr;
+        CHECK(suzu_core_deleted_word_restore_json(core, "mini_del", "__cold_drop__", "专门", &wrong) != SUZU_OK);
+        suzu_string_free(wrong);
+        CHECK(contains(list_deleted(core, "专门"), "专门"));
         char * r_cold = nullptr;
         CHECK(suzu_core_deleted_word_restore_json(core, "强制删词", "__cold_drop__", "专门", &r_cold) == SUZU_OK);
         CHECK(r_cold && contains(r_cold, "\"restored\":true") && contains(r_cold, "\"already_restored\":false"));

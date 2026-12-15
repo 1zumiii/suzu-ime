@@ -621,18 +621,22 @@ bool userdict_layout_supported() {
     return ok;
 }
 
-// 从 UserDictionary 取底层共享 an<Db>：&ud->name() 指向 name_，其后按对齐偏移即 db_。
-// 只在 librime 1.18.0 上使用，并用 db->name() == expected_name 做运行时自检。
+// 1.18.0 没有公开 Db getter。显式实例化成员指针，由编译器按 librime 头文件
+// 解析类型和布局，避免以 name_ 的地址推算相邻成员。版本不匹配仍禁用。
+struct UserDbMember {
+    using Pointer = rime::an<rime::Db> rime::UserDictionary::*;
+    friend Pointer db_member(UserDbMember);
+};
+template <UserDbMember::Pointer member>
+struct UserDbAccess {
+    friend UserDbMember::Pointer db_member(UserDbMember) { return member; }
+};
+template struct UserDbAccess<&rime::UserDictionary::db_>;
+
 rime::an<rime::Db> db_of(const rime::UserDictionary * ud, const std::string & expected_name) {
-    if (!ud || !userdict_layout_supported()) return nullptr;
-    const auto * name_ptr = &ud->name();
-    if (*name_ptr != expected_name) return nullptr;
-    constexpr size_t kAlign = alignof(rime::an<rime::Db>);
-    uintptr_t addr = reinterpret_cast<uintptr_t>(name_ptr) + sizeof(rime::string);
-    addr = (addr + kAlign - 1) & ~(kAlign - 1);
-    const auto & db = *reinterpret_cast<const rime::an<rime::Db> *>(addr);
-    if (!db || db->name() != expected_name) return nullptr;
-    return db;
+    if (!ud || !userdict_layout_supported() || ud->name() != expected_name) return nullptr;
+    auto db = ud->*db_member(UserDbMember{});
+    return db && db->name() == expected_name ? db : nullptr;
 }
 
 bool db_in_transaction(const rime::an<rime::Db> & db) {
@@ -669,7 +673,7 @@ enum class OpenMode {
 OpenedUserDict open_shared_user_dict(const std::string & user_data_dir, const std::string & dict_name,
                                      OpenMode mode) {
     OpenedUserDict out;
-    if (!userdb_dir_exists(user_data_dir, dict_name)) return out;
+    if (!userdict_layout_supported() || !userdb_dir_exists(user_data_dir, dict_name)) return out;
     auto * comp = rime::UserDictionary::Require("user_dictionary");
     if (!comp) return out;
 
@@ -691,8 +695,8 @@ OpenedUserDict open_shared_user_dict(const std::string & user_data_dir, const st
     if (out.db->loaded()) {
         out.was_loaded = true;
         if (mode == OpenMode::Write) {
-            out.ud->Load();
-            out.ud->CommitPendingTransaction();
+            if (db_in_transaction(out.db) && !out.ud->CommitPendingTransaction()) return out;
+            if (!out.ud->Load()) return out;
         }
         // 已被会话加载时 tick 与会话共享，不需要 Load
         out.tick_valid = true;
@@ -760,6 +764,7 @@ UserDictPeek peek_user_dict(const std::string & user_data_dir, const std::string
     UserDictPeek p;
     if (!userdb_dir_exists(user_data_dir, dict_name)) return p;
     p.exists = true;
+    if (!userdict_layout_supported()) return p;
     try {
         auto * comp = rime::UserDictionary::Require("user_dictionary");
         if (!comp) return p;
@@ -811,7 +816,8 @@ DeletedDictScan scan_deleted_words_in_dict(const std::string & user_data_dir, co
                 scan.readable = false;
             } else {
                 scan.readable = true;
-                scan.tick = current_tick(opened);
+                // 迭代器只看已提交数据；内存 tick 可能已前进到尚未提交的学习批次。
+                if (!db_in_transaction(opened.db)) scan.tick = current_tick(opened);
                 acc = opened.db->QueryAll();
             }
         }
@@ -921,6 +927,17 @@ RestoreWordResult restore_deleted_word(const std::string & user_data_dir, const 
             return res;
         }
 
+        // 词条和 /tick 必须进同一批次。失败时先撤销未提交的批次，再核验原始记录。
+        auto tx = rime::As<rime::Transactional>(opened.db);
+        if (!tx || !opened.ud->NewTransaction()) {
+            res.code = RestoreWordResult::Code::IoError;
+            res.error = "无法启动词库恢复事务";
+            return res;
+        }
+        struct AbortGuard {
+            rime::Transactional & tx;
+            ~AbortGuard() { if (tx.in_transaction()) tx.AbortTransaction(); }
+        } guard{*tx};
         bool updated = false;
         if (!matched_raw_code.empty() && matched_raw_code.back() == ' ') {
             // 标准 Rime userdb key（末尾带空格）：直接走 UserDictionary::UpdateEntry(+1)，
@@ -935,38 +952,24 @@ RestoreWordResult restore_deleted_word(const std::string & user_data_dir, const 
             revived.commits = (-old_v.commits) + 1;
             const rime::TickCount next_tick = opened.ud->tick() + 1;
             revived.tick = next_tick;
-            if (opened.db->Update(matched_key, revived.Pack())) {
-                if (opened.ud->UpdateTickCount(1)) {
-                    opened.ud->Reload();
-                    updated = true;
-                } else {
-                    opened.db->Update(matched_key, old_val);
-                }
-            }
+            updated = opened.db->Update(matched_key, revived.Pack()) && opened.ud->UpdateTickCount(1);
         }
 
-        if (!updated) {
-            // 写入失败时尽量回滚原值
-            std::string after_val;
-            if (opened.db->Fetch(matched_key, &after_val) && after_val != old_val) {
-                opened.db->Update(matched_key, old_val);
-                opened.ud->CommitPendingTransaction();
-            }
-            res.code = RestoreWordResult::Code::IoError;
-            res.error = "写入用户词库失败，已回滚原记录";
-            return res;
-        }
-
-        opened.ud->CommitPendingTransaction();
-
-        // 复核写入结果
+        const bool committed = updated && opened.ud->CommitPendingTransaction();
+        if (tx->in_transaction()) tx->AbortTransaction();
         std::string verify_val;
         rime::UserDbValue verify_v;
-        if (!opened.db->Fetch(matched_key, &verify_val) || !verify_v.Unpack(verify_val) || verify_v.commits <= 0) {
-            opened.db->Update(matched_key, old_val);
-            opened.ud->CommitPendingTransaction();
+        const bool read = opened.db->Fetch(matched_key, &verify_val);
+        if (!committed || !read || !verify_v.Unpack(verify_val) || verify_v.commits <= 0) {
+            // 不覆盖无法确认的落盘状态。Reload 同时清除本次写入留下的内存缓存。
+            const bool intact = !tx->in_transaction() && opened.ud->Reload() && read && verify_val == old_val;
             res.code = RestoreWordResult::Code::IoError;
-            res.error = "恢复后校验失败，已回滚原记录";
+            res.error = intact ? "恢复失败，原记录已保留" : "恢复失败，无法确认词库状态，请重新查询";
+            return res;
+        }
+        if (matched_raw_code.back() != ' ' && !opened.ud->Reload()) {
+            res.code = RestoreWordResult::Code::IoError;
+            res.error = "词条已写入，刷新词库缓存失败";
             return res;
         }
 
