@@ -66,7 +66,7 @@ const char * yaml_path(const Field & f) {
 
 const Field kFields[] = {
     {"模糊音", kFuzzySwitch, Type::Bool, 0, 0, 0, 0, "AI 模糊音增强",
-     "开启时把默认扣分 3 改为 2，关闭时把 2 改回 3；在「AI 与排序」中自定的其他扣分不受影响。", true},
+     "开启时把默认扣分 3 改为 2，关闭时把 2 改回 3；在“AI 与排序”中自定的其他扣分不受影响。", true},
     {"模糊音", "suzu_fuzzy/nl", Type::Bool, 0, 0, 0, 0, "n ↔ l",
      "允许混用声母 n 和 l。开启 AI 模糊音增强后生效。", true},
     {"模糊音", "suzu_fuzzy/rl", Type::Bool, 0, 0, 0, 0, "r ↔ l",
