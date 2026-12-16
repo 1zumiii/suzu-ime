@@ -58,7 +58,7 @@
         </Border>
 
         <StackPanel Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasRules), Mode=OneWay}">
-            <ItemsRepeater ItemsSource="{x:Bind ViewModel.Cards, Mode=OneWay}">
+            <ItemsRepeater x:Name="CardsRepeater" ItemsSource="{x:Bind ViewModel.Cards, Mode=OneWay}">
                 <ItemsRepeater.Layout>
                     <StackLayout Orientation="Vertical" Spacing="10" />
                 </ItemsRepeater.Layout>

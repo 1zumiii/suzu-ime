@@ -36,6 +36,9 @@ public sealed partial class FormulaWorkshopPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         Bindings.StopTracking();
+        // 视图模型会缓存复用：StopTracking 不会让列表退订 Cards，下次进页面重建卡片时，
+        // 已离开的旧页面还会收到集合通知并抛 COMException（未指定的错误）。离开时断开数据源。
+        CardsRepeater.ItemsSource = null;
         base.OnNavigatedFrom(e);
     }
 

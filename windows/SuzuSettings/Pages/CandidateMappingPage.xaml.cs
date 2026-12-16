@@ -37,6 +37,8 @@ public sealed partial class CandidateMappingPage : Page
             _ = ViewModel.CommitOrCancelAsync();
         }
         Bindings.StopTracking();
+        // 同造词工坊页：视图模型缓存复用，离开时断开列表数据源，免得旧页面收到 Rows 的集合通知时抛异常
+        RowsRepeater.ItemsSource = null;
         base.OnNavigatedFrom(e);
     }
 
