@@ -139,6 +139,8 @@
             </NavigationView.PaneFooter>
 
             <Grid>
+            <!-- Syzygy 模式下的星图底纹（照 Mac），只铺内容区 -->
+            <ui:SyzygyBackdrop x:Name="Backdrop" Visibility="Collapsed" />
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <!-- 左对齐、固定最大宽度，与 Windows 11 设置一致。之前居中的 StackPanel
                      会被某些页面里偏宽的子元素撑偏，整列内容向右溢出窗口。 -->

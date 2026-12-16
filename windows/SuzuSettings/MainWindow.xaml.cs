@@ -41,6 +41,9 @@ public sealed partial class MainWindow : Window
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         ConfigureWindowSize();
         InitTheme();
+        SyzygyTheme.Changed += OnSyzygyChanged;
+        OnSyzygyChanged();
+        Closed += (_, _) => SyzygyTheme.Changed -= OnSyzygyChanged;
         Activated += OnFirstActivated;
     }
 
@@ -142,6 +145,9 @@ public sealed partial class MainWindow : Window
         }
         return false;
     }
+
+    private void OnSyzygyChanged() =>
+        Backdrop.Visibility = SyzygyTheme.Active ? Visibility.Visible : Visibility.Collapsed;
 
     private void OnGuideClick(object sender, RoutedEventArgs e) => _ = ShowGuideAsync();
 

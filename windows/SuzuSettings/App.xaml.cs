@@ -22,39 +22,8 @@ public partial class App : Application
         UnhandledException += (_, e) => Models.ErrorLog.Write("Unhandled", e.Exception);
     }
 
-    private void ApplyAccentPalette()
-    {
-        var accent = new SolidColorBrush(SuzuAccent);
-        var hover = new SolidColorBrush(Color.FromArgb(255, 158, 156, 224));
-        var pressed = new SolidColorBrush(Color.FromArgb(255, 133, 131, 203));
-        var foreground = new SolidColorBrush(Color.FromArgb(255, 23, 21, 45));
-
-        // WinUI 原生模板中有直接取控件资源的状态，同一套色值覆盖普通、悬停和按下。
-        foreach (string theme in new[] { "Light", "Dark" })
-        {
-            var palette = (ResourceDictionary)Resources.ThemeDictionaries[theme];
-            palette["AccentFillColorDefaultBrush"] = accent;
-            palette["AccentFillColorSelectedTextBackgroundBrush"] = accent;
-            palette["AccentFillColorSecondaryBrush"] = hover;
-            palette["AccentFillColorTertiaryBrush"] = pressed;
-            palette["TextOnAccentFillColorPrimaryBrush"] = foreground;
-            palette["TextOnAccentFillColorSecondaryBrush"] = foreground;
-            palette["PleromaModeSelectedBrush"] = accent;
-            palette["PleromaModeSelectedTextBrush"] = foreground;
-            palette["ToggleSwitchFillOn"] = palette["ToggleSwitchStrokeOn"] = palette["AccentButtonBackground"] = accent;
-            palette["ToggleSwitchFillOnPointerOver"] = palette["ToggleSwitchStrokeOnPointerOver"] = palette["AccentButtonBackgroundPointerOver"] = hover;
-            palette["ToggleSwitchFillOnPressed"] = palette["ToggleSwitchStrokeOnPressed"] = palette["AccentButtonBackgroundPressed"] = pressed;
-            palette["ToggleSwitchKnobFillOn"] = palette["ToggleSwitchKnobFillOnPointerOver"] = palette["ToggleSwitchKnobFillOnPressed"] = foreground;
-            palette["AccentButtonForeground"] = palette["AccentButtonForegroundPointerOver"] = palette["AccentButtonForegroundPressed"] = foreground;
-            bool dark = theme == "Dark";
-            palette["AccentTextFillColorPrimaryBrush"] = new SolidColorBrush(dark
-                ? Color.FromArgb(255, 194, 191, 245) : Color.FromArgb(255, 81, 76, 151));
-            palette["AccentTextFillColorSecondaryBrush"] = new SolidColorBrush(dark
-                ? Color.FromArgb(255, 210, 208, 245) : Color.FromArgb(255, 69, 63, 132));
-            palette["AccentTextFillColorTertiaryBrush"] = new SolidColorBrush(dark
-                ? Color.FromArgb(255, 171, 168, 234) : Color.FromArgb(255, 92, 87, 163));
-        }
-    }
+    // 主题色与卡片底色的画刷交给 SyzygyTheme：平时 Suzu 淡紫，Syzygy 模式下换成 Mac 的 Syzygy 紫
+    private void ApplyAccentPalette() => SyzygyTheme.Install(Resources);
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
@@ -68,10 +37,28 @@ public partial class App : Application
 
         _window = window;
         _window.Activate();
+        _ = InitSyzygyThemeAsync();
 
         // 用户再次点托盘或开始菜单时，后启动的实例会把激活转到这里（见 Program）。
         AppInstance.GetCurrent().Activated += OnRedirectedActivation;
     }
+
+    // 照 Mac：模型页选了 Syzygy（联合推理）时换主题。启动时按已保存的选择定一次，之后跟着模型页的模式选择走
+    private static async Task InitSyzygyThemeAsync()
+    {
+        try
+        {
+            PleromaSelection? sel = await new PleromaService(Program.CustomControlPipe).ReadAsync();
+            if (sel is { Enabled: true, Mode: "fused" } && !s_syzygyDecided) SyzygyTheme.SetActive(true);
+        }
+        catch (Exception ex)
+        {
+            Models.ErrorLog.Write("SyzygyTheme", ex);
+        }
+    }
+
+    // 模型页已经给出过模式（读到选择或用户切换过）时，以它为准，启动时那次读取晚到也不覆盖
+    private static bool s_syzygyDecided;
 
     private void OnRedirectedActivation(object? sender, AppActivationArguments e)
     {
@@ -106,6 +93,17 @@ public partial class App : Application
 
     // input-core 设置表（settings.cpp）里快捷键字段的分组名
     private const string ShortcutsGroup = "快捷键";
+
+    private static ModelsViewModel WatchSyzygy(ModelsViewModel models)
+    {
+        models.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName != nameof(ModelsViewModel.IsSyzygy)) return;
+            s_syzygyDecided = true;
+            SyzygyTheme.SetActive(models.IsSyzygy);
+        };
+        return models;
+    }
 
     private static ShellViewModel CreateShell(WindowPickerService pickers)
     {
@@ -170,8 +168,8 @@ public partial class App : Application
                 "models",
                 "模型",
                 "管理本地 AI 推理模式与语法模型。",
-                new ModelsViewModel(service, shell, shell, pickers, shell, downloader,
-                    new PleromaService(Program.CustomControlPipe), launcher)),
+                WatchSyzygy(new ModelsViewModel(service, shell, shell, pickers, shell, downloader,
+                    new PleromaService(Program.CustomControlPipe), launcher))),
             new NavSection(
                 "migration",
                 "同步与迁移",
