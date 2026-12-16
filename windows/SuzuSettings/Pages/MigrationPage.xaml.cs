@@ -217,12 +217,18 @@ public sealed partial class MigrationPage : Page
 
         // 解除配对
         root.Children.Add(Divider());
+        Brush critical = Brush("SystemFillColorCriticalBrush");
         var forget = new HyperlinkButton
         {
             Content = "解除配对",
-            Foreground = Brush("SystemFillColorCriticalBrush"),
-            Padding = new Thickness(0, 8, 0, 0),
+            Foreground = critical,
+            // 悬停底色四周留白，再用负外边距让文字和上面的“同步选项”左对齐
+            Padding = new Thickness(8, 4, 8, 4),
+            Margin = new Thickness(-8, 4, 0, 0),
         };
+        // 只设 Foreground 时，悬停、按下会换回超链接默认的主题色
+        forget.Resources["HyperlinkButtonForegroundPointerOver"] = critical;
+        forget.Resources["HyperlinkButtonForegroundPressed"] = critical;
         forget.Click += async (_, _) => await ConfirmForgetAsync(vm, p);
         root.Children.Add(forget);
         return Card(root);
