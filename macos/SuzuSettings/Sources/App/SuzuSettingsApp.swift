@@ -20,8 +20,10 @@ final class SettingsAppDelegate: NSObject, NSApplicationDelegate {
         win.setContentSize(NSSize(width: 878, height: 688))
         win.contentMinSize = NSSize(width: 720, height: 520)
         win.center()
-        win.makeKeyAndOrderFront(nil)
         self.window = win
+        win.contentView?.layoutSubtreeIfNeeded()
+        SettingsScrollbars.shared.start(in: win)
+        win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 

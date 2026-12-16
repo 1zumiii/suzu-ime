@@ -95,7 +95,7 @@ struct ParametersView: View {
     }
 
     private var parameterForm: some View {
-            Form {
+            SettingsForm {
                 if let errorText = store.errorText {
                     Section {
                         Text(errorText).foregroundStyle(.red)
@@ -114,7 +114,6 @@ struct ParametersView: View {
                     }
                 }
             }
-            .formStyle(.grouped)
     }
 }
 
@@ -124,7 +123,7 @@ struct InputFeaturesView: View {
     @ObservedObject var store: SettingsStore
 
     var body: some View {
-        Form {
+        SettingsForm {
             if let error = store.featureErrorText ?? store.errorText {
                 Section { Text(error).foregroundStyle(.red) }
             }
@@ -149,7 +148,6 @@ struct InputFeaturesView: View {
                 }
             }
         }
-        .formStyle(.grouped)
     }
 }
 

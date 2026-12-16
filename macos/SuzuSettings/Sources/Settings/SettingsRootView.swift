@@ -78,13 +78,8 @@ struct SettingsRootView: View {
     @State private var didCheckGuide = false
     /// 只为介绍联合推理打开引导：直接停在推理模式这一步
     @State private var guideAtInference = false
-    /// 纯 SwiftUI 圆形波纹切换动效状态
-    @State private var rippleActive = false
-    @State private var rippleProgress: CGFloat = 0
-    @State private var rippleOpacity: Double = 0
-    @State private var rippleToDark = true
-    @State private var rippleFromBottomLeft = true
-    @State private var rippleTask: Task<Void, Never>?
+    @State private var wipe: DotWipe?
+    @State private var wipeTask: Task<Void, Never>?
 
     init(store: SettingsStore) {
         self.store = store
@@ -136,7 +131,7 @@ struct SettingsRootView: View {
 
                         Button {
                             let next = isEffectiveDark ? "light" : "dark"
-                            triggerThemeSwitch(to: next, animated: true, fromBottomLeft: true)
+                            triggerThemeSwitch(to: next)
                         } label: {
                             Image(systemName: isEffectiveDark ? "sun.max.fill" : "moon.stars.fill")
                                 .font(.system(size: 13.5, weight: .medium))
@@ -194,6 +189,7 @@ struct SettingsRootView: View {
             .background {
                 if pleromaActive {
                     PleromaMacBackdrop()
+                        .anchorPreference(key: BackdropOrigin.self, value: .topLeading) { $0 }
                         .ignoresSafeArea()
                 }
             }
@@ -206,39 +202,22 @@ struct SettingsRootView: View {
             }
         }
         .frame(minWidth: 720, minHeight: 520)
-        .overlay {
-            if rippleActive {
+        .overlayPreferenceValue(BackdropOrigin.self) { anchor in
+            if let wipe {
                 GeometryReader { geo in
-                    let w = geo.size.width
-                    let h = geo.size.height
-                    let origin = rippleFromBottomLeft
-                        ? CGPoint(x: 158, y: h - 28)
-                        : CGPoint(x: w * 0.86, y: h * 0.14)
-                    let maxR = hypot(max(origin.x, w - origin.x), max(origin.y, h - origin.y)) + 24
-                    let curR = max(6, maxR * rippleProgress)
-                    let fillCol = rippleToDark
-                        ? Color(red: 0.11, green: 0.10, blue: 0.15)
-                        : Color(red: 0.96, green: 0.95, blue: 0.99)
-                    let ringCol = rippleToDark
-                        ? Color(red: 0.62, green: 0.48, blue: 0.98)
-                        : Color(red: 0.98, green: 0.74, blue: 0.24)
-
-                    Circle()
-                        .fill(fillCol)
-                        .overlay(
-                            Circle()
-                                .stroke(ringCol.opacity(0.65), lineWidth: 2.5)
-                        )
-                        .frame(width: curR * 2, height: curR * 2)
-                        .position(origin)
-                        .opacity(rippleOpacity)
+                    WindowDotWipe(wipe: wipe, origin: anchor.map { geo[$0] } ?? .zero)
                 }
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
         }
         .environment(\.syzygyActive, pleromaActive)
         .tint(pleromaActive ? SyzygyTheme.accent : nil)
+        .onChange(of: selection) { SettingsScrollbars.shared.pageChanged() }
+        .onChange(of: pleromaActive, initial: true) { _, active in
+            SettingsScrollbars.shared.syzygy = active
+        }
         .onAppear {
             pleroma.refresh()
             syncInitialThemeOnAppear()
@@ -258,6 +237,7 @@ struct SettingsRootView: View {
             guideAtInference = !fullGuide && !InferenceIntro.seen(userDataDir: store.userDataDir)
             showGuide = fullGuide || guideAtInference
         }
+        .onDisappear { finishThemeSwitch() }
         .onChange(of: pleromaActive) { oldVal, newVal in
             guard oldVal != newVal else { return }
             let targetState = newVal ? 1 : 0
@@ -267,9 +247,9 @@ struct SettingsRootView: View {
             lastKnownSyzygyState = targetState
             if newVal {
                 syzygyDarkAutoMigrated = true
-                triggerThemeSwitch(to: "dark", animated: true, fromBottomLeft: false)
+                triggerThemeSwitch(to: "dark")
             } else {
-                triggerThemeSwitch(to: "light", animated: true, fromBottomLeft: false)
+                triggerThemeSwitch(to: "light")
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: SettingsAppDelegate.showGuide)) { _ in
@@ -308,36 +288,36 @@ struct SettingsRootView: View {
         SyzygyTheme.applyAppAppearance(mode: settingsThemeMode)
     }
 
-    private func triggerThemeSwitch(to mode: String, animated: Bool, fromBottomLeft: Bool) {
+    private func triggerThemeSwitch(to mode: String) {
+        finishThemeSwitch()
         settingsThemeMode = mode
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        guard animated, !reduceMotion else {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             SyzygyTheme.applyAppAppearance(mode: mode)
             return
         }
 
-        rippleTask?.cancel()
-        rippleToDark = (mode == "dark")
-        rippleFromBottomLeft = fromBottomLeft
-        rippleProgress = 0.01
-        rippleOpacity = 0.94
-        rippleActive = true
-
-        withAnimation(.timingCurve(0.22, 0.90, 0.34, 1.0, duration: 0.48)) {
-            rippleProgress = 1.0
-        }
-
-        rippleTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 420_000_000)
-            guard !Task.isCancelled else { return }
-            SyzygyTheme.applyAppAppearance(mode: mode)
-            withAnimation(.easeOut(duration: 0.36)) {
-                rippleOpacity = 0.0
+        wipe = DotWipe(dark: mode == "dark")
+        wipeTask = Task { @MainActor in
+            do {
+                try await Task.sleep(for: DotWipe.sweep)
+                SyzygyTheme.applyAppAppearance(mode: mode)
+                try await Task.sleep(for: .milliseconds(180))
+                wipe = DotWipe(dark: mode == "dark", revealing: true)
+                try await Task.sleep(for: DotWipe.sweep)
+                wipe = nil
+                wipeTask = nil
+            } catch {
+                // 新的切换或窗口关闭已接管外观。
             }
-            try? await Task.sleep(nanoseconds: 380_000_000)
-            guard !Task.isCancelled else { return }
-            rippleActive = false
         }
+    }
+
+    private func finishThemeSwitch() {
+        guard let wipeTask else { return }
+        wipeTask.cancel()
+        self.wipeTask = nil
+        wipe = nil
+        SyzygyTheme.applyAppAppearance(mode: settingsThemeMode)
     }
 
     private func sidebarGroup(_ title: String, sections: [SettingsSection]) -> some View {

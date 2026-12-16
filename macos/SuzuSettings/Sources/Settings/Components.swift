@@ -56,7 +56,7 @@ enum SyzygyTheme {
         }
     })
 
-    /// 卡片表面色：Syzygy 模式下保持半透明，与原生 grouped Form 一致，让精密星图底纹自然透出
+    /// 原生分组表单和自绘卡片共用底色，压低正文下方的星图对比度。
     static func cardSurface(syzygyActive: Bool) -> Color {
         syzygyActive
             ? Color(nsColor: .controlBackgroundColor).opacity(0.64)
@@ -75,6 +75,19 @@ enum SyzygyTheme {
         if NSApp.appearance?.name != target?.name {
             NSApp.appearance = target
         }
+    }
+}
+
+/// 仅用于星图上方的设置主页面。普通模式保留系统默认行背景。
+struct SettingsForm<Content: View>: View {
+    @Environment(\.syzygyActive) private var syzygyActive
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        Form {
+            content.listRowBackground(syzygyActive ? SyzygyTheme.cardSurface(syzygyActive: true) : nil)
+        }
+        .formStyle(.grouped)
     }
 }
 

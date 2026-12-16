@@ -215,7 +215,7 @@ struct SyncView: View {
     }
 
     var body: some View {
-        Form {
+        SettingsForm {
             if !store.available {
                 Section {
                     Text(store.error ?? String(localized: "未连接到 Suzu 输入法进程，请先切换到 Suzu 输入法后再试。"))
@@ -295,7 +295,6 @@ struct SyncView: View {
 
             MigrationSections(store: settings)
         }
-        .formStyle(.grouped)
         .onAppear { store.appear() }
         .onDisappear { store.disappear() }
         .sheet(isPresented: Binding(get: { store.prompt != nil }, set: { if !$0 { store.confirm(false) } })) {

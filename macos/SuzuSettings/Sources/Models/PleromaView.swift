@@ -474,23 +474,7 @@ struct PleromaMacBackdrop: View {
                 )
             )
 
-            // 2. 极淡紫色微点阵（精密星图）
-            let dotColor = isDark
-                ? Color(red: 0.73, green: 0.63, blue: 1.0).opacity(0.11)
-                : Color(red: 0.45, green: 0.31, blue: 0.85).opacity(0.155)
-            let step: CGFloat = 18
-            let radius: CGFloat = 0.9
-            var dots = Path()
-            var x: CGFloat = 10
-            while x < w {
-                var y: CGFloat = 10
-                while y < h {
-                    dots.addEllipse(in: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2))
-                    y += step
-                }
-                x += step
-            }
-            ctx.fill(dots, with: .color(dotColor))
+            StarDots.drawBase(in: &ctx, size: size, dark: isDark)
 
             // 3. 两条克制紫色细扫弧
             let arcColor = isDark
@@ -505,6 +489,7 @@ struct PleromaMacBackdrop: View {
                 ctx.stroke(Path(ellipseIn: rect), with: .color(arcColor.opacity(alpha)), lineWidth: lw)
             }
         }
+        .overlay { StarDots() }
     }
 }
 
@@ -586,7 +571,6 @@ struct PartnerModelGlyph: View {
 
 /// 顺应 macOS 原版浅/深色主题的 Syzygy 三弧日食纹理背景（不强行染紫，自然融入原生界面）
 struct SyzygyCardArt: View {
-    var cornerRadius: CGFloat = 10
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -594,34 +578,10 @@ struct SyzygyCardArt: View {
             let w = size.width
             let h = size.height
             let rect = CGRect(origin: .zero, size: size)
-            let clipPath = Path(roundedRect: rect, cornerRadius: cornerRadius)
             let isDark = scheme == .dark
 
             ctx.drawLayer { layer in
-                layer.clip(to: clipPath)
-
-                // 1. 轻盈半透明微渐变（融入外层 grouped Section 卡片，深色不再压出死黑块）
-                let bgStops: [Gradient.Stop] = isDark
-                    ? [
-                        .init(color: Color(red: 0.52, green: 0.44, blue: 0.90).opacity(0.09), location: 0.0),
-                        .init(color: Color.white.opacity(0.015), location: 0.55),
-                        .init(color: Color(red: 0.38, green: 0.46, blue: 0.92).opacity(0.06), location: 1.0),
-                    ]
-                    : [
-                        .init(color: Color(red: 0.960, green: 0.973, blue: 0.996).opacity(0.75), location: 0.0),
-                        .init(color: Color(red: 0.922, green: 0.945, blue: 0.988).opacity(0.55), location: 0.55),
-                        .init(color: Color(red: 0.892, green: 0.924, blue: 0.980).opacity(0.70), location: 1.0),
-                    ]
-                layer.fill(
-                    Path(rect),
-                    with: .linearGradient(
-                        Gradient(stops: bgStops),
-                        startPoint: .zero,
-                        endPoint: CGPoint(x: w * 0.25, y: h)
-                    )
-                )
-
-                // 三个圆精确共点于交汇点 F
+                // 1. 只绘制日食纹理，底色由外层 Section 提供。三个圆共点于 F。
                 let fx = w * 0.82
                 let fy = h * 0.29
 
@@ -920,10 +880,14 @@ struct SyzygySection: View {
                         )
                 )
             }
-            .padding(18)
-            .background(SyzygyCardArt(cornerRadius: 10))
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+            .background {
+                SyzygyCardArt()
+                    .mask(LinearGradient(stops: [
+                        .init(color: .clear, location: 0), .init(color: .black, location: 0.10),
+                        .init(color: .black, location: 0.90), .init(color: .clear, location: 1)
+                    ], startPoint: .top, endPoint: .bottom))
+                    .allowsHitTesting(false)
+            }
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 if !store.statusText.isEmpty {

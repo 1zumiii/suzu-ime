@@ -41,7 +41,7 @@ struct AppearanceView: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 12)
             Divider()
-            Form {
+            SettingsForm {
                 Section("字体与字号") {
                     Picker("字体", selection: Binding(
                         get: { store.appearance.fontFamily },
@@ -161,7 +161,6 @@ struct AppearanceView: View {
                     ))
                 }
             }
-            .formStyle(.grouped)
         }
     }
 

@@ -179,7 +179,7 @@ struct ShortcutsView: View {
     @StateObject private var recorder = ShortcutRecorder()
 
     var body: some View {
-        Form {
+        SettingsForm {
             if let notice = recorder.hintText ?? store.shortcutErrorText {
                 Section {
                     Label(notice, systemImage: "exclamationmark.triangle")
@@ -228,7 +228,6 @@ struct ShortcutsView: View {
                 }
             }
         }
-        .formStyle(.grouped)
         .onDisappear {
             recorder.stop()
         }

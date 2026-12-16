@@ -14,7 +14,7 @@ struct StatusView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Form {
+            SettingsForm {
                 if let note = store.statusActionNote {
                     Section {
                         Text(note).foregroundStyle(.secondary)
@@ -101,7 +101,6 @@ struct StatusView: View {
                     }
                 }
             }
-            .formStyle(.grouped)
 
             Divider()
             HStack {

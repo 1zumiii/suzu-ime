@@ -13,7 +13,7 @@ struct DictsView: View {
     @State private var showingDeletedWords = false
 
     var body: some View {
-        Form {
+        SettingsForm {
             Section {
                 BuiltinMainRow(store: store)
                 ForEach(store.addons) { addon in
@@ -71,7 +71,6 @@ struct DictsView: View {
                 Text("已删除的词")
             }
         }
-        .formStyle(.grouped)
         .sheet(isPresented: $showingDeletedWords) {
             DeletedWordsSheet(userDataDir: store.userDataDir)
         }

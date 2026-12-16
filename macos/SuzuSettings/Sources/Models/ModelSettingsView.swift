@@ -21,7 +21,7 @@ struct ModelSettingsView: View {
     @State private var pendingDownload: PendingDownload?
 
     var body: some View {
-        Form {
+        SettingsForm {
             Section {
                 Toggle("启用 AI 排序", isOn: Binding(get: { aiEnabled }, set: { setAI($0) }))
                     .disabled(store.isBusy)
@@ -98,7 +98,6 @@ struct ModelSettingsView: View {
                 Text("存储")
             }
         }
-        .formStyle(.grouped)
         .onAppear {
             store.refresh()
             pleroma.startWatching()
