@@ -41,6 +41,8 @@ public sealed partial class MigrationPage : Page
         {
             Sync.StateChanged += OnSyncStateChanged;
             Sync.PropertyChanged += OnSyncPropertyChanged;
+            // 卡片在代码里拼，颜色不会随主题自动换：切换外观后按新主题重画
+            ActualThemeChanged += (_, _) => Render();
             Render();
             _ = Sync.AppearAsync();
             _timer = DispatcherQueue.CreateTimer();
@@ -82,6 +84,7 @@ public sealed partial class MigrationPage : Page
 
     private void Render()
     {
+        s_theme = PageTheme;
         SyncViewModel? vm = Sync;
         SyncHost.Children.Clear();
         if (vm == null) return;
@@ -307,6 +310,7 @@ public sealed partial class MigrationPage : Page
 
     private async Task ShowPairDialogAsync(SyncPrompt p)
     {
+        s_theme = PageTheme;
         SyncViewModel? vm = Sync;
         if (vm == null || XamlRoot == null) return;
         var root = new StackPanel { Spacing = 14, HorizontalAlignment = HorizontalAlignment.Center, MinWidth = 320 };
@@ -390,8 +394,23 @@ public sealed partial class MigrationPage : Page
 
     // ------------------------------------------------------------------ 小部件
 
-    private static Brush Brush(string key) =>
-        Application.Current.Resources.TryGetValue(key, out object? b) && b is Brush brush ? brush : new SolidColorBrush(Microsoft.UI.Colors.Gray);
+    // 页面实际显示的外观。还没进可视树时（构造里第一次画）ActualTheme 只是程序启动时的系统主题，改用窗口记下的外观
+    private ElementTheme PageTheme => IsLoaded ? ActualTheme : ThemeBrushes.Current;
+
+    private static ElementTheme s_theme = ElementTheme.Default;
+
+    // 不能用 Application.Current.Resources[key]：它只按启动时的系统主题解析，左下角切到相反外观后会拿到另一套颜色
+    private static Brush Brush(string key)
+    {
+        try
+        {
+            return ThemeBrushes.Lookup(key, s_theme) is Brush brush ? brush : new SolidColorBrush(Microsoft.UI.Colors.Gray);
+        }
+        catch (Exception)
+        {
+            return new SolidColorBrush(Microsoft.UI.Colors.Gray);
+        }
+    }
 
     private static TextBlock Caption(string text) => new()
     {
