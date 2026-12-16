@@ -90,7 +90,7 @@ private let editableShortcuts: [EditableShortcutSpec] = [
     EditableShortcutSpec(
         label: String(localized: "方案菜单"),
         settingKey: "key_binder/switcher",
-        defaultRimeKey: "Control+grave",
+        defaultRimeKey: "Control+Alt+grave",
         help: String(localized: "打开方案菜单，切换中英、全半角、简繁等。F4 也可打开。")
     ),
 ]

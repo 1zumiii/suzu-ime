@@ -902,6 +902,13 @@ void test_settings_write() {
     CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/switcher": "F4"})", &errors), SUZU_OK);   // 方案菜单本来就认 F4
     CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/delete_candidate": null, "key_binder/switcher": null})", &errors),
              SUZU_OK);
+    // 方案菜单默认 Ctrl+Alt+`；Ctrl+` 与 Ctrl+Shift+` 让给应用，也能设给别的项
+    j = read_settings(dir);
+    CHECK(j.find(R"("key_binder/switcher":"Control+Alt+grave")") != std::string::npos);
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/pin_cand": "Control+grave", "key_binder/hide_cand": "Control+Shift+grave"})",
+                                  &errors),
+             SUZU_OK);
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/pin_cand": null, "key_binder/hide_cand": null})", &errors), SUZU_OK);
 
     // 校验失败：全部报出，什么都不写
     const std::string before = slurp(dir / "suzu_settings.yaml");

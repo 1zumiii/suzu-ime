@@ -829,8 +829,9 @@ struct NativeSession::Impl {
     }
 
     // 随时可按的快捷键（设置页“快捷键”里的中英标点、简繁、AI 排序、方案菜单），键位读设置。
-    // rime-suzu 的 default.yaml 与 rime_ice.custom.yaml 仍按默认键绑定这几项（鼠须管、小狼毫兼容安装要用），
+    // rime-suzu 的 default.yaml 与 rime_ice.custom.yaml 仍按旧键绑定这几项（鼠须管、小狼毫兼容安装要用），
     // 这里先按设置处理；用户改了键时，旧的默认键不再交给 Rime，直接交给应用。
+    // 方案菜单的默认键不用 default.yaml 的 Ctrl+` 与 Ctrl+Shift+`（VS Code 的终端快捷键），这两个键没设成快捷键时一律交给应用。
     // 只看带 Ctrl/Alt/Win 的键和 F1～F12，设置页也只允许这样的键（见 settings.cpp 的 is_global_key）。
     std::optional<bool> global_hotkey(int keycode, int modifiers) {
         if (modifiers & kRelease) return std::nullopt;
@@ -840,13 +841,13 @@ struct NativeSession::Impl {
             const char * path;
             const char * def;
             const char * option;   // 空：方案菜单
-            const char * legacy;   // default.yaml 里另一个默认键
+            const char * legacy[2];   // default.yaml 里绑着、Suzu 不再用的键
         };
         static const Hotkey kHotkeys[] = {
-            {"key_binder/toggle_ascii_punct", "Control+Shift+3", "ascii_punct", nullptr},
-            {"key_binder/toggle_traditionalization", "Control+Shift+4", "traditionalization", nullptr},
-            {"key_binder/toggle_ai_rerank", "Control+Shift+5", "ai_rerank", nullptr},
-            {"key_binder/switcher", "Control+grave", nullptr, "Control+Shift+grave"},
+            {"key_binder/toggle_ascii_punct", "Control+Shift+3", "ascii_punct", {}},
+            {"key_binder/toggle_traditionalization", "Control+Shift+4", "traditionalization", {}},
+            {"key_binder/toggle_ai_rerank", "Control+Shift+5", "ai_rerank", {}},
+            {"key_binder/switcher", "Control+Alt+grave", nullptr, {"Control+grave", "Control+Shift+grave"}},
         };
         logic::Shared & sh = logic::shared();
         sh.overrides.refresh(host->user_dir());
@@ -874,9 +875,9 @@ struct NativeSession::Impl {
             const bool same = bound[i].valid && bound[i].mask == def.mask &&
                               ((def.mask & addons::kShiftMask) ? addons::unshift_us(bound[i].keycode) == addons::unshift_us(def.keycode)
                                                                 : bound[i].keycode == def.keycode);
-            const bool moved = !same;
-            if (!moved) continue;
-            if (def.matches(ev) || (h.legacy && addons::parse_key_spec(h.legacy).matches(ev))) return false;
+            if (!same && def.matches(ev)) return false;
+            for (const char * l : h.legacy)
+                if (l && addons::parse_key_spec(l).matches(ev)) return false;
         }
         return std::nullopt;
     }

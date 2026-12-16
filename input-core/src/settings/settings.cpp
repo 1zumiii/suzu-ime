@@ -147,7 +147,7 @@ const Field kFields[] = {
     {"快捷键", "key_binder/toggle_ai_rerank", Type::Key, 0, 0, 0, 0, "AI 排序开关",
      "只对当前输入框临时开关 AI 排序。", true, "Control+Shift+5"},
     {"快捷键", "key_binder/switcher", Type::Key, 0, 0, 0, 0, "方案菜单",
-     "打开方案菜单，切换中英、全半角、简繁等。F4 也可打开。", true, "Control+grave"},
+     "打开方案菜单，切换中英、全半角、简繁等。F4 也可打开。", true, "Control+Alt+grave"},
 };
 
 // 随时可按的快捷键：必须带 Ctrl、Alt 或 Win，或者是 F1～F12，否则会吞掉正常打字的键
@@ -263,7 +263,7 @@ const char * fixed_key_use(const Field & f, const std::string & spec) {
         {"Alt+Left", "移到上一个音节"}, {"Alt+Right", "移到下一个音节"}, {"Left", "移动光标"}, {"Right", "移动光标"},
         {"Up", "移动高亮"}, {"Down", "移动高亮"}, {"Page_Up", "翻页"}, {"Page_Down", "翻页"}, {"Home", "移动光标"},
         {"End", "移动光标"}, {"minus", "翻页"}, {"equal", "翻页"}, {"apostrophe", "分隔音节"}, {"grave", "部件辅码"},
-        {"Control+space", "系统切换输入法"}, {"F4", "方案菜单"}, {"Control+Shift+grave", "方案菜单"},
+        {"Control+space", "系统切换输入法"}, {"F4", "方案菜单"},
     };
     const bool switcher = std::string_view(f.path) == "key_binder/switcher";
     for (const auto & k : kFixed) {
