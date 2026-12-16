@@ -101,6 +101,10 @@ SessionResult run_session(SecureChannel & ch, bool initiator, Host & host, const
         r.unpaired = true;
         return fail(r, body.empty() ? "对方已解除配对" : body);
     }
+    if (t == 'Z') {
+        r.busy = true;
+        return fail(r, body.empty() ? "对方正在和别的设备同步，请稍后再试" : body);
+    }
     if (t != 'H' || !decode_wants(body, &theirs)) return fail(r, "对方的消息不对");
     const bool userdb = prefs.userdb && theirs.userdb;
     const bool cold = prefs.cold && theirs.cold;

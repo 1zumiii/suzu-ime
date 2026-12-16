@@ -48,7 +48,7 @@ public:
     std::optional<Peer> find_any(const std::string & id) const;
     // 按 id 新增或替换
     bool put(const Peer & p);
-    // 解除配对：清空信任公钥并标为未配对，保留历史同步状态与偏好
+    // 解除配对：清空信任公钥并标为未配对，保留历史同步状态与偏好（have 清空：对方的快照已删）
     bool remove(const std::string & id);
 
     std::string dir() const;

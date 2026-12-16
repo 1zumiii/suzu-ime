@@ -156,7 +156,8 @@ object SuzuSync {
     fun startIfPaired(ctx: Context) {
         if (needsPermission(ctx)) return
         val peers = DataManager.userDataDir.resolve("suzu_sync/peers.tsv")
-        if (!peers.isFile || peers.readLines().count { it.isNotBlank() } <= 1) return
+        // 解除配对的设备仍留一行（公钥列为空，保留历史同步状态），不算已配对
+        if (!peers.isFile || peers.readLines().none { !it.startsWith("#") && it.split('\t').getOrNull(3)?.isNotEmpty() == true }) return
         start(ctx)
     }
 
@@ -351,8 +352,10 @@ object SuzuSync {
     fun syncNow(peer: String): Boolean {
         val n = _state.value.nearby.firstOrNull { it.id == peer }
         // 刚查到的地址优先，否则用上次连通的地址（由核心记录）
+        // 先标“同步中”再发起：连不上时 synced 事件可能在调用返回前就到了，后标会一直转圈
+        _state.update { it.copy(busy = it.busy + peer) }
         val ok = native?.syncNow(peer, n?.host ?: "", n?.port ?: 0) == true
-        if (ok) _state.update { it.copy(busy = it.busy + peer) }
+        if (!ok) _state.update { it.copy(busy = it.busy - peer) }
         return ok
     }
 

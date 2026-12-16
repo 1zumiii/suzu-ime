@@ -2,6 +2,7 @@
 #include "settings/settings.h"
 
 #include <filesystem>
+#include <map>
 #include <set>
 #include <string>
 #include <utility>
@@ -107,9 +108,18 @@ SuzuStatus import_shared(const std::string & user_data_dir, const std::string & 
     if (!json::parse_flat_object(incoming, &in, &perr)) return SUZU_E_INVALID_ARGUMENT;
 
     const auto allowed = shared_field_keys(p);
+    // 只写和本机当前值不同的项：值没变的不算“写入”，前端也就不必每次同步都重新部署
+    std::map<std::string, std::string> current;
+    std::string raw;
+    std::vector<std::pair<std::string, json::Value>> cur_kv;
+    if (read_json(user_data_dir, &raw, p) == SUZU_OK && json::parse_flat_object(raw, &cur_kv, &perr)) {
+        for (const auto & kv : cur_kv) current[kv.first] = format_value(kv.second);
+    }
     std::vector<std::pair<std::string, json::Value>> changes;
     for (const auto & kv : in) {
         if (!allowed.count(kv.first) || kv.second.kind == json::Value::Null) continue;
+        auto it = current.find(kv.first);
+        if (it != current.end() && it->second == format_value(kv.second)) continue;
         changes.push_back(kv);
     }
     if (changes.empty()) return SUZU_OK;

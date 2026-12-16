@@ -86,7 +86,11 @@ final class DeviceSync: @unchecked Sendable {
 
     private static func hasPeers(_ dir: URL) -> Bool {
         guard let t = try? String(contentsOf: dir.appendingPathComponent("suzu_sync/peers.tsv"), encoding: .utf8) else { return false }
-        return t.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count > 1
+        // 解除配对的设备仍留一行（公钥列为空，保留历史同步状态），不算已配对
+        return t.split(separator: "\n").contains { line in
+            let cols = line.split(separator: "\t", omittingEmptySubsequences: false)
+            return !line.hasPrefix("#") && cols.count > 3 && !cols[3].isEmpty
+        }
     }
 
     private func start(core: CoreHandle) {
@@ -357,9 +361,11 @@ final class DeviceSync: @unchecked Sendable {
             lock.lock()
             let n = nearby.values.first { $0.id == peer }
             lock.unlock()
-            // 刚查到的地址优先，否则用核心记下的上次连通地址（传空串）
+            // 刚查到的地址优先，否则用核心记下的上次连通地址（传空串）。
+            // 先标“同步中”再发起：连不上时 synced 事件可能在调用返回前就到了，后标会一直转圈
+            lock.lock(); busy.insert(peer); lock.unlock()
             let ok = peer.withCString { p in (n?.host ?? "").withCString { api.pointee.suzu_sync_now?(h, p, $0, n?.port ?? 0) } } == SUZU_OK
-            if ok { lock.lock(); busy.insert(peer); lock.unlock() }
+            if !ok { lock.lock(); busy.remove(peer); lock.unlock() }
             return done(ok, "不知道对方的地址，请打开“发现附近的设备”查找一次")
         case "sync.set_peer":
             let ok = peer.withCString { p in (req.prefs ?? "{}").withCString { api.pointee.suzu_sync_set_peer?(h, p, $0) } } == SUZU_OK

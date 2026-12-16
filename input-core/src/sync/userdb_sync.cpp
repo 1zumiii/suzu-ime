@@ -157,6 +157,12 @@ SuzuStatus stage_peer_snapshot(const std::string & user_dir, const std::string &
     return SUZU_OK;
 }
 
+void remove_peer_snapshot(const std::string & user_dir, const std::string & peer_id) {
+    if (!valid_id(peer_id) || peer_id == installation_id(user_dir)) return;
+    std::error_code ec;
+    fs::remove_all(upath(sync_dir(user_dir)) / peer_id, ec);
+}
+
 SuzuStatus read_own_snapshot(const std::string & user_dir, const std::string & db_name, std::string * out) {
     const std::string id = installation_id(user_dir);
     if (!valid_id(id) || !valid_db_name(db_name)) return SUZU_E_NOT_READY;

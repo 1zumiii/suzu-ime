@@ -193,6 +193,7 @@ bool Store::remove(const std::string & id) {
         if (p.id == id && p.paired) {
             p.paired = false;
             p.pub = {};
+            p.have.clear();   // 对方的快照已随解除配对删掉，重配后要重新收一份
             changed = true;
         }
     }

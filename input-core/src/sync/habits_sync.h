@@ -7,10 +7,11 @@
 //      - 上次存在但如今消失的规则标为墓碑 alive=0, ts=now（防止恢复后又被另一台设备同步回小黑屋）
 //      - 仍存在的规则保留原 ts
 //    合并时按同一 (kind, word, code) 取 ts 较大者（LWW-Element-Set），写回 cold_state.tsv，
-//    并把全部 alive=1 的条目原子写回 suzu/cold_word_drop.tsv。
+//    并把全部 alive=1 的条目原子写回 suzu/cold_word_drop.tsv。置顶词保留本机原有的先后，对方新置顶的排在最前。
 //
 // 2. 最近用词（recent_words.tsv）：
-//    每行 ts(秒)\tword。合并两端记录、去重、按时间升序保留最新 3000 条，原子写回。
+//    每行 ts(秒，取整到分钟)\tword，同一分钟用几次就有几行。合并时同一行取两端较多的次数，按时间升序原子写回；
+//    超出 3000 条时只丢对方带来的最老的行，本机的行由 RecentWords::init 归档截断。
 #pragma once
 
 #include <cstdint>

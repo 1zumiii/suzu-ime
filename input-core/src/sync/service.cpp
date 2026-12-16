@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <vector>
 
+#include "sync/userdb_sync.h"
 #include "util/json_lite.h"
 
 namespace suzu::input::sync {
@@ -179,13 +180,18 @@ void Service::handle(std::unique_ptr<TcpStream> s, bool initiator, Mode mode, co
             emit_("synced", "{\"peer\":" + json::quote(expect_peer) + ",\"ok\":false,\"error\":" + json::quote(h.error) + "}");
         return;
     }
-    if (!expect_peer.empty() && h.peer_id != expect_peer) {
-        emit_("synced", "{\"peer\":" + json::quote(expect_peer) + ",\"ok\":false,\"error\":\"对方不是这台已配对的设备\"}");
-        return;
+    if (!expect_peer.empty()) {
+        // 主动同步：对方必须正是信任列表里的那台（比完整公钥，不只比由公钥哈希出的 id）
+        auto known = store_.find(expect_peer);
+        if (h.peer_id != expect_peer || !known || known->pub != h.peer_pub) {
+            emit_("synced", "{\"peer\":" + json::quote(expect_peer) + ",\"ok\":false,\"error\":\"对方不是这台已配对的设备\"}");
+            return;
+        }
     }
     if (h.mode == Mode::Pair) {
         s->set_timeout(kConfirmMs + 10000);
         run_pair(*s, h, initiator, as_host, s->peer_host());
+        s->finish(1000);
         return;
     }
     if (h.mode == Mode::Unpair) {
@@ -193,18 +199,27 @@ void Service::handle(std::unique_ptr<TcpStream> s, bool initiator, Mode mode, co
         auto known = store_.find(h.peer_id);
         if (known && known->pub == h.peer_pub) {
             store_.remove(h.peer_id);
+            remove_peer_snapshot(user_dir_, h.peer_id);
             emit_("unpaired", "{\"peer\":" + json::quote(h.peer_id) + ",\"name\":" + json::quote(known->name) + "}");
         }
+        s->finish(1000);
         return;
     }
-    // 同步只接受已配对的设备：设备 id 由公钥决定，不在信任列表里就明确回报 'X'（对方已解除配对）后断开
+    // 同步只接受已配对的设备：设备 id 由公钥决定，不在信任列表里就明确回报 'X'（对方已解除配对）后断开。
+    // 先读掉对方的意愿帧再回 'X'，并体面地断开：直接关闭还有没读完数据的连接，Windows 会发 RST，对方收不到 'X'
     auto known = store_.find(h.peer_id);
     if (!known || known->pub != h.peer_pub) {
+        char t = 0;
+        std::string body;
+        if (!initiator) h.channel->recv(&t, &body);
         h.channel->send('X', "对方已解除配对");
+        s->finish(2000);
         return;
     }
+    h.channel->set_recv_limit(kMaxFrame);   // 已配对设备：放开到词典快照的大小
     s->set_timeout(60000);
     run_sync(h, initiator, s->peer_host());
+    s->finish(2000);
 }
 
 bool Service::wait_decision(const std::string & peer_id) {
@@ -293,7 +308,18 @@ void Service::run_pair(Stream & s, Handshake & h, bool initiator, bool as_host, 
 }
 
 void Service::run_sync(Handshake & h, bool initiator, const std::string & peer_host) {
-    std::lock_guard<std::mutex> lk(session_mu_);
+    // 同一时间一次会话。拿不到锁时不排队等：两台设备同时点“立即同步”时双方各占着自己的锁等对方，会一直卡到超时。
+    // 回 'Z'（正忙）让发起方马上收到结果；发起方先发、应答方先收，所以应答方先读掉对方的意愿帧再回
+    std::unique_lock<std::mutex> lk(session_mu_, std::try_to_lock);
+    if (!lk.owns_lock()) {
+        char t = 0;
+        std::string body;
+        if (!initiator) h.channel->recv(&t, &body);
+        h.channel->send('Z', "对方正在和别的设备同步，请稍后再试");
+        if (initiator)
+            emit_("synced", "{\"peer\":" + json::quote(h.peer_id) + ",\"ok\":false,\"error\":\"正在和别的设备同步，请稍后再试\"}");
+        return;
+    }
     auto p = store_.find(h.peer_id);
     if (!p) return;
     SessionPrefs prefs;
@@ -305,9 +331,11 @@ void Service::run_sync(Handshake & h, bool initiator, const std::string & peer_h
     prefs.have = p->have;
     prefs.port = running_ ? listener_.port() : 0;
     SessionResult r = run_session(*h.channel, initiator, host_, h.peer_id, prefs);
+    if (r.busy && !initiator) return;   // 对方发起后又说自己正忙：本机没要求同步，不记录、不提示
     if (r.unpaired) {
         // 对方已解除配对：本机同步清除配对（保留历史同步记录和偏好）
         store_.remove(h.peer_id);
+        remove_peer_snapshot(user_dir_, h.peer_id);
     } else if (auto cur = store_.find(h.peer_id)) {
         cur->last_ms = now_ms();
         cur->last_ok = r.ok;
@@ -360,6 +388,7 @@ bool Service::set_peer(const std::string & peer_id, const std::string & prefs_js
 bool Service::forget(const std::string & peer_id) {
     auto old = have_id_ ? store_.find(peer_id) : std::nullopt;
     const bool ok = store_.remove(peer_id);
+    if (ok && old) remove_peer_snapshot(user_dir_, peer_id);
     if (ok && old) {
         std::string host;
         int port = 0;
@@ -371,22 +400,10 @@ bool Service::forget(const std::string & peer_id) {
                 if (!s) return;
                 s->set_timeout(5000);
                 handshake_initiator(*s, id_, me_, Mode::Unpair);
+                s->finish(1000);
             });
         }
     }
     return ok;
 }
-
-bool parse_addr(const std::string & a, std::string * host, int * port) {
-    const auto colon = a.rfind(':');
-    if (colon == std::string::npos || colon + 1 >= a.size()) return false;
-    std::string h = a.substr(0, colon);
-    if (h.size() >= 2 && h.front() == '[' && h.back() == ']') h = h.substr(1, h.size() - 2);
-    const int p = std::atoi(a.c_str() + colon + 1);
-    if (h.empty() || p <= 0 || p > 65535) return false;
-    *host = std::move(h);
-    *port = p;
-    return true;
-}
-
 }  // namespace suzu::input::sync

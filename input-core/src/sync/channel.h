@@ -22,6 +22,8 @@ namespace suzu::input::sync {
 
 // 一帧的上限：词典快照上限 64 MB，加上余量
 inline constexpr uint32_t kMaxFrame = (64u << 20) + 4096;
+// 握手后、确认对方是已配对设备之前的帧上限（握手、配对、意愿交换的消息都很短）
+inline constexpr uint32_t kSmallFrame = 64u << 10;
 
 class Stream {
 public:
@@ -40,6 +42,9 @@ public:
     bool write_all(const void * buf, size_t n) override;
     void close() override;
     void set_timeout(int ms);
+    // 体面地断开：先关掉发送方向，再把对方已发来的数据读完（最多等 ms 毫秒）才关闭。
+    // 直接关闭一个还有没读完数据的连接，Windows 会发 RST，对方还没读到的最后几帧（如 'X'）就被丢掉
+    void finish(int ms);
     // 对方的 IP（数字形式；IPv4 映射的 IPv6 地址还原成 IPv4），取不到时为空
     std::string peer_host() const;
 
@@ -81,10 +86,13 @@ public:
     // 一帧：1 字节类型 + 内容
     bool send(char type, const std::string & payload);
     bool recv(char * type, std::string * payload);
+    // 收帧的长度上限（默认 kMaxFrame）。还没确认是已配对设备时压小，免得一帧就要分配 64 MB
+    void set_recv_limit(uint32_t n) { limit_ = n; }
 
 private:
     Stream & s_;
     Key32 send_key_, recv_key_;
+    uint32_t limit_ = kMaxFrame;
     uint64_t send_n_ = 0, recv_n_ = 0;
 };
 

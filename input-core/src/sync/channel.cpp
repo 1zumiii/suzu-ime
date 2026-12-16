@@ -241,6 +241,22 @@ bool TcpStream::write_all(const void * buf, size_t n) {
     return true;
 }
 
+void TcpStream::finish(int ms) {
+    if (sock_ == intptr_t(SUZU_BAD_SOCK)) return;
+#if defined(_WIN32)
+    ::shutdown(S(sock_), SD_SEND);
+#else
+    ::shutdown(S(sock_), SHUT_WR);
+#endif
+    set_timeout(ms);
+    char buf[4096];
+    for (int i = 0; i < 4096; i++) {   // 最多读 16 MB，防止对方一直发
+        const auto r = ::recv(S(sock_), buf, sizeof buf, 0);
+        if (r <= 0) break;
+    }
+    close();
+}
+
 void TcpStream::close() {
     if (sock_ != intptr_t(SUZU_BAD_SOCK)) {
         SUZU_CLOSE(S(sock_));
@@ -318,11 +334,15 @@ TcpListener::~TcpListener() { close(); }
 bool TcpListener::listen(int port, std::string * err) {
     net_init();
     close();
+    bool in_use = false;   // 端口被别的进程占着：不能再退回只绑 IPv4（Windows 允许和双栈的 [::]:port 并存）
     auto try_bind = [&](int family) -> bool {
         sock_t s = ::socket(family, SOCK_STREAM, IPPROTO_TCP);
         if (s == SUZU_BAD_SOCK) return false;
         int one = 1;
-#if !defined(_WIN32)
+#if defined(_WIN32)
+        // 独占端口：没有它，另一个进程（或另一个 Suzu）还能绑同一个端口，连接会被分走
+        setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char *>(&one), sizeof one);
+#else
         setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
 #endif
         int rc;
@@ -341,6 +361,14 @@ bool TcpListener::listen(int port, std::string * err) {
             a.sin_port = htons(static_cast<uint16_t>(port));
             rc = ::bind(s, reinterpret_cast<sockaddr *>(&a), sizeof a);
         }
+        if (rc != 0) {
+#if defined(_WIN32)
+            const int e = WSAGetLastError();
+            if (e == WSAEADDRINUSE || e == WSAEACCES) in_use = true;
+#else
+            if (errno == EADDRINUSE) in_use = true;
+#endif
+        }
         if (rc != 0 || ::listen(s, 8) != 0) {
             SUZU_CLOSE(s);
             return false;
@@ -351,11 +379,11 @@ bool TcpListener::listen(int port, std::string * err) {
         port_ = ntohs(ss.ss_family == AF_INET6 ? reinterpret_cast<sockaddr_in6 *>(&ss)->sin6_port
                                                : reinterpret_cast<sockaddr_in *>(&ss)->sin_port);
         sock_ = intptr_t(s);
-        (void)one;
         return true;
     };
-    if (try_bind(AF_INET6) || try_bind(AF_INET)) return true;
-    if (err) *err = "无法监听端口";
+    if (try_bind(AF_INET6)) return true;
+    if (!in_use && try_bind(AF_INET)) return true;
+    if (err) *err = in_use ? "端口被占用" : "无法监听端口";
     return false;
 }
 
@@ -424,7 +452,7 @@ bool SecureChannel::send(char type, const std::string & payload) {
 
 bool SecureChannel::recv(char * type, std::string * payload) {
     std::string sealed;
-    if (!read_frame(s_, &sealed) || sealed.size() < 17) return false;
+    if (!read_frame(s_, &sealed, limit_) || sealed.size() < 17) return false;
     std::string ad;
     put_u32(ad, static_cast<uint32_t>(sealed.size()));
     uint8_t nonce[24];
@@ -460,6 +488,7 @@ Handshake handshake_initiator(Stream & s, const KeyPair & id, const HelloInfo & 
     derive(m1 + m2 + m3, x25519(eph.secret, r.eph), x25519(eph.secret, r.stat), x25519(id.secret, r.eph), &i2r, &r2i, &h.code);
     wipe(eph.secret.data(), 32);
     h.channel = std::make_unique<SecureChannel>(s, i2r, r2i);
+    h.channel->set_recv_limit(kSmallFrame);   // 确认是已配对设备后由服务放开
     if (!confirm_keys(*h.channel, true)) return fail("密钥核对失败");
     h.ok = true;
     return h;
@@ -488,6 +517,7 @@ Handshake handshake_responder(Stream & s, const KeyPair & id, const HelloInfo & 
     derive(m1 + m2 + m3, x25519(eph.secret, i.eph), x25519(id.secret, i.eph), x25519(eph.secret, i.stat), &i2r, &r2i, &h.code);
     wipe(eph.secret.data(), 32);
     h.channel = std::make_unique<SecureChannel>(s, r2i, i2r);
+    h.channel->set_recv_limit(kSmallFrame);   // 确认是已配对设备后由服务放开
     if (!confirm_keys(*h.channel, false)) return fail("密钥核对失败");
     h.ok = true;
     return h;

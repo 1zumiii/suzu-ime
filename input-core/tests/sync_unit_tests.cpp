@@ -2,6 +2,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -93,6 +94,10 @@ void test_sync_settings_merge() {
     CHECK_EQ(st::read_json(a.u8string(), &ra), SUZU_OK);
     CHECK_EQ(st::read_json(b.u8string(), &rb), SUZU_OK);
     CHECK_EQ(ra, rb);
+    CHECK(!applied.empty());
+    // 再收一次同样的配置：值都没变，不算写入（前端不再每次同步都重新部署）
+    CHECK_EQ(st::import_shared(b.u8string(), ea, st::kDesktop, &applied), SUZU_OK);
+    CHECK(applied.empty());
     CHECK(rb.find(R"("llm_rerank/unified/top_gate":2.5)") != std::string::npos);
     CHECK(rb.find(R"("llm_rerank/unified/stick":1.5)") != std::string::npos);   // A 是默认值，同样覆盖
     // 只给出部分项时，没给出的项不动
@@ -127,7 +132,12 @@ void test_sync_userdb_snapshot() {
     namespace sy = suzu::input::sync;
     const fs::path u = fresh_dir("sync_userdb");
     const std::string sync_root = (u / "elsewhere").u8string();
-    spit(u / "installation.yaml", "installation_id: \"me-1\"\nsync_dir: \"" + sync_root + "\"\n");
+    std::string sync_root_yaml;   // YAML 双引号里的反斜杠要转义（Windows 路径）
+    for (char ch : sync_root) {
+        if (ch == '\\') sync_root_yaml += '\\';
+        sync_root_yaml += ch;
+    }
+    spit(u / "installation.yaml", "installation_id: \"me-1\"\nsync_dir: \"" + sync_root_yaml + "\"\n");
     CHECK_EQ(sy::installation_id(u.u8string()), std::string("me-1"));
     CHECK_EQ(sy::sync_dir(u.u8string()), sync_root);
 
@@ -148,6 +158,11 @@ void test_sync_userdb_snapshot() {
     CHECK_EQ(sy::stage_peer_snapshot(u.u8string(), "../x", "rime_ice", phone, &err), SUZU_E_INVALID_ARGUMENT);
     CHECK_EQ(sy::stage_peer_snapshot(u.u8string(), "pc-3", "rime_ice", "junk", &err), SUZU_E_VALIDATION);
     CHECK(!fs::exists(fs::u8path(sync_root) / "pc-3"));
+    // 解除配对后删掉对方的快照目录；本机 id 和不合法的 id 不动
+    sy::remove_peer_snapshot(u.u8string(), "phone-2");
+    CHECK(!fs::exists(fs::u8path(sync_root) / "phone-2"));
+    sy::remove_peer_snapshot(u.u8string(), "..");
+    CHECK(fs::exists(fs::u8path(sync_root)));
 
     std::string own;
     CHECK_EQ(sy::read_own_snapshot(u.u8string(), "rime_ice", &own), SUZU_E_NOT_FOUND);
@@ -392,6 +407,32 @@ void test_sync_habits() {
     CHECK(ch_a && ch_b);
     CHECK_EQ(slurp(da / "recent_words.tsv"), std::string("100\t哈基米\n150\t小黑屋\n200\t同步\n"));
     CHECK_EQ(slurp(db / "recent_words.tsv"), std::string("100\t哈基米\n150\t小黑屋\n200\t同步\n"));
+
+    // 4. 同一分钟用了两次同一个词：两行都留着；对方发回本机的记录不重复计数
+    spit(da / "recent_words.tsv", "300\t再见\n300\t再见\n");
+    spit(db / "recent_words.tsv", "300\t再见\n");
+    CHECK(sy::export_recent_words(da.u8string(), &ra, &err));
+    CHECK_EQ(ra, std::string("300\t再见\n300\t再见\n"));
+    CHECK(sy::merge_recent_words(db.u8string(), ra, &ch_b, &err));
+    CHECK(ch_b);
+    CHECK_EQ(slurp(db / "recent_words.tsv"), std::string("300\t再见\n300\t再见\n"));
+    CHECK(sy::merge_recent_words(da.u8string(), slurp(db / "recent_words.tsv"), &ch_a, &err));
+    CHECK(!ch_a);
+    CHECK_EQ(slurp(da / "recent_words.tsv"), std::string("300\t再见\n300\t再见\n"));
+
+    // 5. 置顶顺序：同一编码下 A 先置顶“甲”后置顶“乙”（乙在前），收到 B 新置顶的“丙”后，丙排最前，乙、甲的先后不变
+    const fs::path pa = fresh_dir("pin_a"), pb = fresh_dir("pin_b");
+    spit(pa / "suzu" / "cold_word_drop.tsv", "pin\t乙\tjia\npin\t甲\tjia\n");
+    spit(pb / "suzu" / "cold_word_drop.tsv", "pin\t丙\tjia\n");
+    CHECK(sy::export_cold_state(pa.u8string(), &sa, &err, 1000));
+    CHECK(sy::export_cold_state(pb.u8string(), &sb, &err, 3000));
+    CHECK(sy::merge_cold_state(pa.u8string(), sb, &ch_a, &err, 4000));
+    CHECK(ch_a);
+    CHECK_EQ(slurp(pa / "suzu" / "cold_word_drop.tsv"), std::string("pin\t丙\tjia\npin\t乙\tjia\npin\t甲\tjia\n"));
+    // 没有新规则时不重写文件，本机顺序原样保留
+    CHECK(sy::export_cold_state(pa.u8string(), &sa, &err, 5000));
+    CHECK(sy::merge_cold_state(pa.u8string(), sb, &ch_a, &err, 5000));
+    CHECK(!ch_a);
 }
 
 void test_sync_service() {

@@ -31,6 +31,9 @@ bool normalize_snapshot(const std::string & in, const std::string & db_name, std
 SuzuStatus stage_peer_snapshot(const std::string & user_dir, const std::string & peer_id, const std::string & db_name,
                                const std::string & snapshot, std::string * err);
 
+// 解除配对后删掉对方留在 <同步目录>/<peer_id>/ 的快照，否则以后每次 Rime 同步都会把它再合并一遍
+void remove_peer_snapshot(const std::string & user_dir, const std::string & peer_id);
+
 // 读本机快照 <同步目录>/<本机 id>/<db_name>.userdb.txt。先调 sync_user_data 让 Rime 写出最新的一份
 SuzuStatus read_own_snapshot(const std::string & user_dir, const std::string & db_name, std::string * out);
 

@@ -61,6 +61,7 @@ struct SessionPrefs {
 struct SessionResult {
     bool ok = false;
     bool unpaired = false;   // 对方已解除配对（回 'X' 帧），本端应同步清除配对状态
+    bool busy = false;       // 对方正在和别的设备同步（回 'Z' 帧），这次什么都没传
     std::string error;
     bool userdb_sent = false, userdb_received = false;
     bool cold_sent = false, cold_received = false;

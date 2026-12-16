@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "addons/cold_word_drop.h"
 #include "settings/settings.h"
 #include "sync/habits_sync.h"
 #include "sync/service.h"
@@ -120,7 +121,11 @@ class AndroidHost final : public sy::Host {
 
   bool import_cold(const std::string& data, std::string* err) override {
     bool changed = false;
-    return sy::merge_cold_state(user_dir_, data, &changed, err);
+    if (!sy::merge_cold_state(user_dir_, data, &changed, err)) return false;
+    // 刷新进程内共享的小黑屋表：否则还开着的会话下次删词、置顶时会用旧表覆盖刚合并的文件，
+    // 被覆盖掉的规则下次同步又会被当成删除传回别的设备
+    if (changed) suzu::addons::reload_cold_word_store(user_dir_);
+    return true;
   }
 
   bool export_recent(std::string* out, std::string* err) override {
