@@ -68,6 +68,7 @@ add_library(suzu_input_core SHARED
   third_party/monocypher/monocypher.c
   src/api/event_queue.cpp
   src/rime/rime_backend.cpp
+  src/rime/user_sync.cpp
   src/rime/config_json.cpp
   src/rime/key_diagnostics.cpp
   src/rime/snapshot_builder.cpp

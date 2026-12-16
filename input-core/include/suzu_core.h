@@ -96,8 +96,10 @@ typedef enum SuzuEventType {
   SUZU_EVENT_AI_STATE_CHANGED = 4,   /* 用 suzu_core_ai_get_status 读取新状态 */
   SUZU_EVENT_SCHEMA_CHANGED = 5,     /* session 非空，detail 为 "方案 ID/方案名" */
   SUZU_EVENT_OPTION_CHANGED = 6,     /* session 非空，detail 为选项名，关闭时前缀 "!" */
-  SUZU_EVENT_CANDIDATES_STALE = 7    /* 上一键超时的模型结果已算完，候选可以重算。session 为 NULL，detail 为刷新令牌
+  SUZU_EVENT_CANDIDATES_STALE = 7,   /* 上一键超时的模型结果已算完，候选可以重算。session 为 NULL，detail 为刷新令牌
                                         （十进制整数）。前端在主线程上对当前会话调用 SUZU_CMD_REFRESH，arg 为该令牌 */
+  SUZU_EVENT_SYNC_SUCCEEDED = 8,
+  SUZU_EVENT_SYNC_FAILED = 9
 } SuzuEventType;
 
 /* session 为 NULL 表示与具体会话无关的事件。detail 只在回调返回前有效。 */
@@ -143,7 +145,8 @@ typedef enum SuzuDeployState {
 SUZU_CORE_API SuzuStatus suzu_core_deploy(SuzuCore *core, bool full_check);
 SUZU_CORE_API SuzuDeployState suzu_core_deploy_state(SuzuCore *core);
 
-/* 同步用户词库与用户数据（对应“同步”菜单），在后台执行，立即返回。 */
+/* 同步用户词库与用户数据（对应“同步”菜单）。SUZU_OK 只表示已启动，
+ * 最终结果通过 SUZU_EVENT_SYNC_SUCCEEDED / SUZU_EVENT_SYNC_FAILED 通知。 */
 SUZU_CORE_API SuzuStatus suzu_core_sync_user_data(SuzuCore *core);
 
 /* Rime 是否处在维护期（部署或同步用户词库正在后台运行）。维护期内按键没有候选。

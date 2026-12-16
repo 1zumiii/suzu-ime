@@ -2,6 +2,7 @@
 // 独立于 c_api.cpp，便于与 T3（熔断与设置读写）并行开发。
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -37,7 +38,12 @@ void rime_core_shutdown(RimeCoreState * state);
 // 部署与同步
 SuzuStatus rime_core_deploy(RimeCoreState * state, bool full_check);
 SuzuDeployState rime_core_deploy_state(const RimeCoreState * state);
-SuzuStatus rime_core_sync_user_data(RimeCoreState * state);
+// 每次请求独立保存最终结果，避免后一次维护覆盖前一次结果。
+struct UserSyncResult {
+    std::atomic<SuzuStatus> status{SUZU_E_NOT_READY};
+    bool manual = false;
+};
+SuzuStatus rime_core_sync_user_data(RimeCoreState * state, std::shared_ptr<UserSyncResult> result = {});
 bool rime_core_is_maintaining(RimeCoreState * state);
 
 // 配置与方案列表（输出 malloc 分配的 JSON 字符串，由 suzu_string_free 释放）

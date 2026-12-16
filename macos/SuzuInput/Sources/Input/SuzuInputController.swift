@@ -386,7 +386,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         showNotice(Self.busyMessage, duration: 1.6)
     }
 
-    fileprivate func showNotice(_ text: String, duration: TimeInterval = 1.6) {
+    func showNotice(_ text: String, duration: TimeInterval = 1.6) {
         guard !applying, !updatePrivacy(), let host else { return }
         let deadline = ProcessInfo.processInfo.systemUptime + duration
         statusMessage = text
@@ -740,6 +740,10 @@ enum SuzuApp {
         case SUZU_EVENT_DEPLOY_FAILED:
             logger.error("Rime deploy failed: \(detail ?? "-")")
             active?.showNotice("部署失败，请检查日志", duration: 2.5)
+        case SUZU_EVENT_SYNC_SUCCEEDED:
+            active?.showNotice("已同步用户数据", duration: 1.5)
+        case SUZU_EVENT_SYNC_FAILED:
+            active?.showNotice("用户数据同步失败，请检查日志", duration: 2.5)
         default:
             break
         }
@@ -797,18 +801,6 @@ enum SuzuApp {
         let st = core.deploy(fullCheck: fullCheck)
         if st == SUZU_E_NOT_READY {
             active?.showNotice("正在部署中，请稍候", duration: 1.2)
-        }
-    }
-
-    static func requestSync() {
-        guard let core else { return }
-        let st = core.syncUserData()
-        if st == SUZU_OK {
-            active?.showNotice("已同步用户数据", duration: 1.5)
-        } else if st == SUZU_E_NOT_READY {
-            active?.showNotice("正在部署中，无法同步", duration: 1.5)
-        } else {
-            active?.showNotice("同步失败", duration: 1.8)
         }
     }
 

@@ -169,6 +169,18 @@ void on_rime_notification(void * context_object, RimeSessionId session_id, const
     SuzuSession * session = nullptr;
 
     if (std::strcmp(message_type, "deploy") == 0 && message_value) {
+        // librime 也用 deploy 通知词库同步。设备同步由协议回传结果，
+        // 手动同步单独通知前端，两者都不触发方案部署验证和回滚。
+        if (auto sync = std::atomic_load(&st->user_sync)) {
+            const bool ok = std::strcmp(message_value, "success") == 0;
+            if (ok || std::strcmp(message_value, "failure") == 0) {
+                sync->status.store(ok ? SUZU_OK : SUZU_E_IO);
+                std::atomic_store(&st->user_sync, std::shared_ptr<UserSyncResult>{});
+                if (sync->manual && st->core->events)
+                    st->core->events->post(ok ? SUZU_EVENT_SYNC_SUCCEEDED : SUZU_EVENT_SYNC_FAILED, nullptr, {});
+            }
+            return;
+        }
         if (std::strcmp(message_value, "start") == 0) {
             st->deploy_state.store(SUZU_DEPLOY_RUNNING, std::memory_order_release);
             ev_type = SUZU_EVENT_DEPLOY_STARTED;
@@ -200,7 +212,7 @@ void on_rime_notification(void * context_object, RimeSessionId session_id, const
     if (session_id != 0) {
         std::lock_guard<std::mutex> lock(st->sessions_mu);
         auto it = st->sessions.find(session_id);
-        if (it != st->sessions.end()) session = it->second;
+        if (it != st->sessions.end()) session = it->second->owner;
     }
 
     if (st->core->events) {
@@ -277,10 +289,10 @@ RimeTraits make_traits(const SuzuCore * core, const std::string & log_dir) {
     return traits;
 }
 
-void register_session_mapping(RimeCoreState * st, RimeSessionId id, SuzuSession * owner) {
+void register_session_mapping(RimeCoreState * st, RimeSessionId id, RimeSessionState * ss) {
     if (id == 0) return;
     std::lock_guard<std::mutex> lock(st->sessions_mu);
-    st->sessions[id] = owner;
+    st->sessions[id] = ss;
 }
 
 void unregister_session_mapping(RimeCoreState * st, RimeSessionId id) {
@@ -311,7 +323,7 @@ RimeSessionId ensure_session_locked(RimeCoreState * st, RimeSessionState * ss) {
     if (ss->rime_id != 0 && api->find_session(ss->rime_id)) {
         return ss->rime_id;
     }
-    const bool recreated = ss->rime_id != 0 || !ss->app_id.empty();
+    const bool recreated = ss->restore_options || ss->rime_id != 0 || !ss->app_id.empty();
     if (ss->rime_id != 0) {
         unregister_session_mapping(st, ss->rime_id);
         ss->rime_id = 0;
@@ -321,8 +333,9 @@ RimeSessionId ensure_session_locked(RimeCoreState * st, RimeSessionState * ss) {
     RimeSessionId id = api->create_session();
     if (id != 0) {
         ss->rime_id = id;
-        register_session_mapping(st, id, ss->owner);
+        register_session_mapping(st, id, ss);
         if (recreated) apply_session_options_locked(st, ss, api);
+        ss->restore_options = false;
     }
     return id;
 }
@@ -553,17 +566,6 @@ SuzuStatus rime_core_init(SuzuCore * core, RimeCoreStatePtr & out_state) {
     return SUZU_OK;
 }
 
-// 部署、同步前：放掉误删词查询挂起的词库句柄，清掉扫描缓存（维护会改词库）。已持有 rime_mu
-static void release_deleted_words_state_locked(RimeCoreState * state) {
-#if defined(SUZU_NATIVE_PIPELINE)
-    native::release_idle_user_dict_handles(/*force=*/true);
-    std::lock_guard<std::mutex> lk(state->deleted_cache_mu);
-    state->deleted_cache.clear();
-#else
-    (void)state;
-#endif
-}
-
 void rime_core_shutdown(RimeCoreState * state) {
     if (!state) return;
     RimeApi * api = rime();
@@ -579,7 +581,7 @@ void rime_core_shutdown(RimeCoreState * state) {
         native::release_idle_user_dict_handles(/*force=*/true);
 #endif
         api->set_notification_handler(nullptr, nullptr);
-        api->cleanup_all_sessions();
+        cleanup_sessions_locked(state, api);
         api->finalize();
     }
     {
@@ -598,11 +600,13 @@ SuzuStatus rime_core_deploy(RimeCoreState * state, bool full_check) {
     if (api->is_maintenance_mode()) {
         return SUZU_E_NOT_READY;
     }
+    // 上一次维护若异常退出、没有发结束通知，不能把本次部署认成同步。
+    std::atomic_store(&state->user_sync, std::shared_ptr<UserSyncResult>{});
     state->deploy_state.store(SUZU_DEPLOY_RUNNING, std::memory_order_release);
     release_deleted_words_state_locked(state);
     // 部署会关闭各会话共用的词典文件，留下的会话只剩用户词库可查（鼠须管、小狼毫同样在部署前清掉会话）。
     // 会话在下次按键时由 ensure_session_locked 重建。
-    api->cleanup_all_sessions();
+    cleanup_sessions_locked(state, api);
     if (RIME_API_AVAILABLE(api, deploy_config_file)) {
         api->deploy_config_file("suzu.yaml", "config_version");
     }
@@ -620,28 +624,6 @@ SuzuStatus rime_core_deploy(RimeCoreState * state, bool full_check) {
 SuzuDeployState rime_core_deploy_state(const RimeCoreState * state) {
     if (!state) return SUZU_DEPLOY_IDLE;
     return static_cast<SuzuDeployState>(state->deploy_state.load(std::memory_order_acquire));
-}
-
-SuzuStatus rime_core_sync_user_data(RimeCoreState * state) {
-    if (!state) return SUZU_E_INVALID_ARGUMENT;
-    RimeApi * api = rime();
-    if (!api) return SUZU_E_INTERNAL;
-
-    std::lock_guard<std::mutex> scan_lk(state->deleted_scan_mu);
-    std::lock_guard<std::mutex> lock(state->rime_mu);
-    if (api->is_maintenance_mode()) return SUZU_E_NOT_READY;
-    release_deleted_words_state_locked(state);
-    api->cleanup_all_sessions();
-    return api->sync_user_data() ? SUZU_OK : SUZU_E_INTERNAL;
-}
-
-bool rime_core_is_maintaining(RimeCoreState * state) {
-    if (!state) return false;
-    RimeApi * api = rime();
-    if (!api) return false;
-    // 与 deploy/sync 启动维护线程串行，避免读到正在赋值的维护状态。
-    std::lock_guard<std::mutex> lock(state->rime_mu);
-    return api->is_maintenance_mode() != False;
 }
 
 SuzuStatus rime_core_config_get_json(RimeCoreState * state, const char * config_id, const char * key,
@@ -725,6 +707,9 @@ void rime_session_destroy(RimeCoreState * core_state, RimeSessionState * session
         if (core_state->refresh_owner == session_state->owner) core_state->refresh_owner = nullptr;
     }
     if (session_state->rime_id != 0) {
+#if defined(SUZU_NATIVE_PIPELINE)
+        session_state->native.reset();
+#endif
         RimeApi * api = rime();
         if (api && api->find_session(session_state->rime_id)) {
             api->destroy_session(session_state->rime_id);
@@ -1385,7 +1370,7 @@ void rime_core_shutdown(RimeCoreState *) {}
 void rime_core_on_late_result(RimeCoreState *) {}
 SuzuStatus rime_core_deploy(RimeCoreState *, bool) { return SUZU_E_NOT_IMPLEMENTED; }
 SuzuDeployState rime_core_deploy_state(const RimeCoreState *) { return SUZU_DEPLOY_IDLE; }
-SuzuStatus rime_core_sync_user_data(RimeCoreState *) { return SUZU_E_NOT_IMPLEMENTED; }
+SuzuStatus rime_core_sync_user_data(RimeCoreState *, std::shared_ptr<UserSyncResult>) { return SUZU_E_NOT_IMPLEMENTED; }
 bool rime_core_is_maintaining(RimeCoreState *) { return false; }
 SuzuStatus rime_core_config_get_json(RimeCoreState *, const char *, const char *, char ** out_json) {
     if (out_json) *out_json = nullptr;

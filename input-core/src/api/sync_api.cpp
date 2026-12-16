@@ -96,19 +96,24 @@ private:
         using namespace std::chrono;
         const auto deadline = steady_clock::now() + minutes(5);
         SuzuStatus s;
-        while ((s = suzu_core_sync_user_data(core_)) == SUZU_E_NOT_READY && steady_clock::now() < deadline)
+        auto result = std::make_shared<suzu::input::UserSyncResult>();
+        while ((s = suzu::input::rime_core_sync_user_data(core_->rime.get(), result)) == SUZU_E_NOT_READY &&
+               steady_clock::now() < deadline)
             std::this_thread::sleep_for(milliseconds(200));   // 正在部署：等部署结束再同步
         if (s != SUZU_OK) {
             *err = s == SUZU_E_NOT_READY ? "输入法一直在部署" : "Rime 同步失败";
             return false;
         }
-        std::this_thread::sleep_for(milliseconds(50));
         while (suzu_core_is_maintaining(core_)) {
             if (steady_clock::now() >= deadline) {
                 *err = "Rime 同步超时";
                 return false;
             }
             std::this_thread::sleep_for(milliseconds(100));
+        }
+        if (result->status.load() != SUZU_OK) {
+            *err = "Rime 未能完成用户词库同步，请检查日志";
+            return false;
         }
         return true;
     }

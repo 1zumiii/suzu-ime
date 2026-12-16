@@ -4,6 +4,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -22,6 +23,7 @@ namespace {
 
 int g_failures = 0;
 const char * g_role = "A";
+std::atomic<int> sync_ok{0}, sync_failed{0}, deploy_failed{0};
 
 #define CHECK(cond)                                                                        \
     do {                                                                                   \
@@ -60,7 +62,7 @@ menu:
 engine:
   processors: [ascii_composer, speller, selector, navigator, express_editor]
   segmentors: [ascii_segmentor, abc_segmentor, fallback_segmentor]
-  translators: [script_translator]
+  translators: [script_translator, suzu_native_translator@ab_question_translator]
 speller:
   alphabet: zyxwvutsrqponmlkjihgfedcba
 translator:
@@ -87,6 +89,11 @@ SuzuCore * create_core(const fs::path & shared, const fs::path & user) {
     cfg.distribution_name = "SuzuTest";
     cfg.distribution_code_name = "SuzuTest";
     cfg.distribution_version = "0.1.0";
+    cfg.event_callback = [](void *, SuzuEventType type, SuzuSession *, const char *) {
+        if (type == SUZU_EVENT_SYNC_SUCCEEDED) ++sync_ok;
+        if (type == SUZU_EVENT_SYNC_FAILED) ++sync_failed;
+        if (type == SUZU_EVENT_DEPLOY_FAILED) ++deploy_failed;
+    };
     SuzuCore * core = nullptr;
     CHECK(suzu_core_create(&cfg, &core) == SUZU_OK);
     if (core) wait_idle(core);
@@ -138,11 +145,11 @@ void on_event(void *, const char * event, const char * detail) {
     g_ev.cv.notify_all();
 }
 
-bool wait_synced(int n, int seconds) {
+bool wait_synced(int successes, int failures = 0) {
     std::unique_lock<std::mutex> lk(g_ev.mu);
-    return g_ev.cv.wait_for(lk, std::chrono::seconds(seconds),
-                            [&] { return g_ev.synced_ok + g_ev.synced_fail >= n || g_ev.failed > 0; }) &&
-           g_ev.synced_ok >= n;
+    return g_ev.cv.wait_for(lk, std::chrono::seconds(120), [&] {
+        return g_ev.synced_ok + g_ev.synced_fail >= successes + failures || g_ev.failed > 0;
+    }) && g_ev.synced_ok == successes && g_ev.synced_fail == failures;
 }
 
 std::string installation_id(const fs::path & user) {
@@ -154,10 +161,10 @@ std::string installation_id(const fs::path & user) {
     return t.substr(p, e - p);
 }
 
-void type_and_pick(SuzuCore * core, const std::string & pinyin, const std::string & word) {
+SuzuSession * type_and_pick(SuzuCore * core, const std::string & pinyin, const std::string & word) {
     SuzuSession * sess = nullptr;
     CHECK(suzu_session_create(core, &sess) == SUZU_OK);
-    if (!sess) return;
+    if (!sess) return nullptr;
     SuzuHostInfo host;
     SUZU_STRUCT_INIT(SuzuHostInfo, host);
     const SuzuSnapshot * snap = nullptr;
@@ -177,10 +184,22 @@ void type_and_pick(SuzuCore * core, const std::string & pinyin, const std::strin
     const SuzuSnapshot * sel = nullptr;
     if (idx >= 0) CHECK(suzu_session_command(sess, SUZU_CMD_SELECT, idx, &sel) == SUZU_OK);
     if (sel) suzu_snapshot_release(sel);
-    suzu_session_destroy(sess);
+    return sess;
 }
 
-// B：监听、等两次同步，再看自己的词典里有没有 A 打的字、设置有没有被 A 覆盖
+// 正反问句会经原生候选管线再查一次 script_translator，输入结束后会话仍然存活。
+void query_translation(SuzuSession * sess) {
+    const SuzuSnapshot * snap = nullptr;
+    for (char ch : std::string("xingbuxinghe")) {
+        CHECK(suzu_session_process_key(sess, ch, 0, &snap) == SUZU_OK);
+        suzu_snapshot_release(snap);
+        snap = nullptr;
+    }
+    CHECK(suzu_session_command(sess, SUZU_CMD_CLEAR_COMPOSITION, 0, &snap) == SUZU_OK);
+    suzu_snapshot_release(snap);
+}
+
+// B：监听，核对双方同步结果、词典和设置
 int run_b(const fs::path & root) {
     g_role = "B";
     const fs::path user = root / "b";
@@ -203,7 +222,7 @@ int run_b(const fs::path & root) {
     write_text(root / "port.tmp", std::to_string(port));
     fs::rename(root / "port.tmp", root / "port");
 
-    CHECK(wait_synced(2, 120));
+    CHECK(wait_synced(2, 1));
     suzu_sync_destroy(g_ev.sync);
 
     // 再同步一次，让 Rime 导出合并后的本机快照
@@ -219,6 +238,7 @@ int run_b(const fs::path & root) {
     CHECK(values && std::string(values).find("\"suzu_personal/recent\":false") != std::string::npos);
     suzu_string_free(values);
     suzu_core_destroy(core);
+    CHECK(sync_ok == 1 && sync_failed == 0 && deploy_failed == 0);
     return g_failures == 0 ? 0 : 1;
 }
 
@@ -226,7 +246,8 @@ int run_a(const fs::path & root, pid_t child) {
     const fs::path user = root / "a";
     SuzuCore * core = create_core(root / "shared", user);
     if (!core) return 1;
-    type_and_pick(core, "xing", "星");   // A 打过“星”，B 没打过
+    auto * live = type_and_pick(core, "xing", "星");   // A 打过“星”，B 没打过
+    query_translation(live);
 
     int port = 0;
     for (int i = 0; i < 600 && !port; i++) {
@@ -256,15 +277,31 @@ int run_a(const fs::path & root, pid_t child) {
     suzu_string_free(peers);
     CHECK(!peer.empty());
     CHECK(suzu_sync_now(g_ev.sync, peer.c_str(), "", 0) == SUZU_OK);
-    CHECK(wait_synced(1, 120));
+    CHECK(wait_synced(1));
     CHECK(field(g_ev.last_synced, "userdb_sent") == "true");
     CHECK(field(g_ev.last_synced, "config_sent") == "true");
+    query_translation(live);
 
-    // 再同步一次（B 没打过字，A 的快照没变：这次没有新内容，仍然成功）
+    // 已有可读的旧快照，但本次后台合并失败。不能发送旧快照，也不能向任一端报成功。
+    const auto broken = user / "sync" / "broken" / "rime_ice.userdb.txt";
+    write_text(broken, "#@/db_name\trime_ice\n#@/db_type\tinvalid\n");
     CHECK(suzu_sync_now(g_ev.sync, peer.c_str(), "127.0.0.1", port) == SUZU_OK);
-    CHECK(wait_synced(2, 120));
+    CHECK(wait_synced(1, 1));
+    CHECK(field(g_ev.last_synced, "userdb_sent") == "false");
+    CHECK(!field(g_ev.last_synced, "error").empty());
+    CHECK(suzu_core_deploy_state(core) == SUZU_DEPLOY_IDLE);
+    CHECK(suzu_core_sync_user_data(core) == SUZU_OK);
+    wait_idle(core);
+    CHECK(suzu_core_deploy_state(core) == SUZU_DEPLOY_IDLE);
+    CHECK(fs::remove(broken));
+
+    // 排除故障后，保留原会话重试。
+    CHECK(suzu_sync_now(g_ev.sync, peer.c_str(), "127.0.0.1", port) == SUZU_OK);
+    CHECK(wait_synced(2, 1));
     suzu_sync_destroy(g_ev.sync);
+    suzu_session_destroy(live);
     suzu_core_destroy(core);
+    CHECK(sync_ok == 0 && sync_failed == 1 && deploy_failed == 0);
 
     int status = 0;
     waitpid(child, &status, 0);

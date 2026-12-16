@@ -5,6 +5,21 @@ import os
 
 private let syncLog = Logger(subsystem: "izumiii.suzu.inputmethod", category: "sync")
 
+extension SuzuApp {
+    // 菜单手动同步，完成或失败由核心事件通知。
+    static func requestSync() {
+        guard let core else { return }
+        switch core.syncUserData() {
+        case SUZU_OK:
+            active?.showNotice("正在同步用户数据…", duration: 1.5)
+        case SUZU_E_NOT_READY:
+            active?.showNotice("正在部署或同步，请稍后再试", duration: 1.5)
+        default:
+            active?.showNotice("同步失败", duration: 1.8)
+        }
+    }
+}
+
 /// 设备同步（ime-201）：输入法进程持有 Rime，同步服务跑在这里；设置 App 经控制通道读状态、发操作。
 ///
 /// - 用到同步功能才启动：已配对过设备，或设置 App 打开了同步页。没用过的用户不监听、不广播，也不会弹本地网络权限。

@@ -1,4 +1,4 @@
-// librime 后端的内部状态。rime_backend.cpp、key_diagnostics.cpp 与 config_json.cpp 共用，其他模块不直接包含。
+// librime 后端的内部状态，仅供 rime 模块使用。
 #pragma once
 
 #if defined(SUZU_HAS_RIME)
@@ -34,10 +34,11 @@ struct RimeCoreState {
     // 误删词扫描全程持有（先于 rime_mu）；部署、同步和关闭前先取它，等扫描放下词库句柄
     std::mutex deleted_scan_mu;
 
-    std::mutex sessions_mu;  // 仅保护 rime_id -> SuzuSession* 映射，供通知回调快速查询
-    std::unordered_map<RimeSessionId, SuzuSession *> sessions;
+    std::mutex sessions_mu;  // 保护会话映射，供通知回调快速查询
+    std::unordered_map<RimeSessionId, RimeSessionState *> sessions;
 
     std::atomic<int> deploy_state{SUZU_DEPLOY_IDLE};
+    std::shared_ptr<UserSyncResult> user_sync;
     std::string resolved_log_dir;
     bool has_global_ascii_mode = false;
     bool global_ascii_mode = false;
@@ -96,9 +97,14 @@ struct RimeCoreState {
 #endif
 };
 
+// 维护前清理，调用方持有 deleted_scan_mu 和 rime_mu。
+void release_deleted_words_state_locked(RimeCoreState * state);
+void cleanup_sessions_locked(RimeCoreState * state, RimeApi * api);
+
 struct RimeSessionState {
     SuzuSession * owner = nullptr;
     RimeSessionId rime_id = 0;
+    bool restore_options = false;
     bool secure_saved_ai_valid = false;
     bool secure_saved_ai_rerank = true;
     bool secure_saved_no_log = false;
