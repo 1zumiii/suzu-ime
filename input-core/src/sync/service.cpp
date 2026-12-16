@@ -7,9 +7,45 @@
 #include "sync/userdb_sync.h"
 #include "util/json_lite.h"
 
+#if defined(__APPLE__)
+#include <SystemConfiguration/SystemConfiguration.h>
+#elif defined(_WIN32)
+#include <windows.h>
+#endif
+
 namespace suzu::input::sync {
 
+bool valid_local_hostname(const std::string & name) {
+    // 只允许一个 DNS 标签，不能让对端指定任意域名或数字地址。
+    if (name.size() < 7 || name.size() > 69 || name.compare(name.size() - 6, 6, ".local") != 0) return false;
+    const auto end = name.size() - 6;
+    if (name.front() == '-' || name[end - 1] == '-') return false;
+    for (size_t i = 0; i < end; ++i) {
+        char c = name[i];
+        if (!(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') && c != '-') return false;
+    }
+    return true;
+}
+
 namespace {
+
+std::string local_hostname() {
+    char label[64]{};
+#if defined(__APPLE__)
+    auto name = SCDynamicStoreCopyLocalHostName(nullptr);
+    if (!name) return {};
+    bool ok = CFStringGetCString(name, label, sizeof label, kCFStringEncodingASCII);
+    CFRelease(name);
+    if (!ok) return {};
+#elif defined(_WIN32)
+    DWORD size = sizeof label;
+    if (!GetComputerNameExA(ComputerNameDnsHostname, label, &size)) return {};
+#else
+    return {};
+#endif
+    std::string name_local = std::string(label) + ".local";
+    return valid_local_hostname(name_local) ? name_local : std::string();
+}
 
 int64_t now_ms() {
     using namespace std::chrono;
@@ -143,48 +179,56 @@ bool Service::sync_now(const std::string & peer_id, const std::string & host_in,
         if (err) *err = "没有配对这台设备";
         return false;
     }
-    std::string host = host_in;
-    int port = port_in;
-    if (host.empty()) {
-        // 没给地址：用上次连通的地址（[v6]:port 或 v4:port）
-        if (!parse_addr(known->addr, &host, &port)) {
-            if (err) *err = "不知道对方的地址，打开“发现附近的设备”查找一次";
-            return false;
-        }
+    std::vector<std::pair<std::string, int>> targets;
+    if (!host_in.empty() && port_in > 0 && port_in <= 65535) targets.emplace_back(host_in, port_in);
+    std::string host;
+    int port = 0;
+    if (parse_addr(known->addr, &host, &port)) {
+        if (host != host_in || port != port_in) targets.emplace_back(host, port);
+        if (valid_local_hostname(known->hostname) && known->hostname != host &&
+            (known->hostname != host_in || port != port_in)) targets.emplace_back(known->hostname, port);
     }
-    spawn([this, peer_id, host, port] {
+    if (targets.empty()) {
+        if (err) *err = "不知道对方的地址，打开“发现附近的设备”查找一次";
+        return false;
+    }
+    spawn([this, peer_id, targets] {
         std::string e;
-        auto s = tcp_connect(host, port, 5000, &e);
-        if (!s) {
-            if (auto p = store_.find(peer_id)) {
-                p->last_ms = now_ms();
-                p->last_ok = false;
-                p->last_error = e;
-                store_.put(*p);
-            }
-            emit_("synced", "{\"peer\":" + json::quote(peer_id) + ",\"ok\":false,\"error\":" + json::quote(e) + "}");
-            return;
+        for (const auto & target : targets) {
+            auto s = tcp_connect(target.first, target.second, 5000, &e);
+            if (!s) continue;
+            // 旧 IP 可能已分配给别的设备。只在握手和身份校验阶段回退，绝不重放已开始的同步。
+            e.clear();
+            handle(std::move(s), true, Mode::Sync, peer_id, false, &e);
+            if (e.empty()) return;
         }
-        handle(std::move(s), true, Mode::Sync, peer_id, false);
+        if (auto p = store_.find(peer_id)) {
+            p->last_ms = now_ms();
+            p->last_ok = false;
+            p->last_error = e;
+            store_.put(*p);
+        }
+        emit_("synced", "{\"peer\":" + json::quote(peer_id) + ",\"ok\":false,\"error\":" + json::quote(e) + "}");
     });
     return true;
 }
 
-void Service::handle(std::unique_ptr<TcpStream> s, bool initiator, Mode mode, const std::string & expect_peer, bool as_host) {
+void Service::handle(std::unique_ptr<TcpStream> s, bool initiator, Mode mode, const std::string & expect_peer, bool as_host,
+                     std::string * connect_error) {
     s->set_timeout(15000);
     Handshake h = initiator ? handshake_initiator(*s, id_, me_, mode) : handshake_responder(*s, id_, me_);
     if (!h.ok) {
-        if (h.mode == Mode::Pair || mode == Mode::Pair)
+        if (connect_error)
+            *connect_error = h.error.empty() ? "握手失败" : h.error;
+        else if (h.mode == Mode::Pair || mode == Mode::Pair)
             emit_("pair_failed", "{\"peer\":" + json::quote(h.peer_id) + ",\"error\":" + json::quote(h.error) + "}");
-        else if (!expect_peer.empty())
-            emit_("synced", "{\"peer\":" + json::quote(expect_peer) + ",\"ok\":false,\"error\":" + json::quote(h.error) + "}");
         return;
     }
-    if (!expect_peer.empty()) {
+    if (connect_error) {
         // 主动同步：对方必须正是信任列表里的那台（比完整公钥，不只比由公钥哈希出的 id）
         auto known = store_.find(expect_peer);
         if (h.peer_id != expect_peer || !known || known->pub != h.peer_pub) {
-            emit_("synced", "{\"peer\":" + json::quote(expect_peer) + ",\"ok\":false,\"error\":\"对方不是这台已配对的设备\"}");
+            *connect_error = "对方不是这台已配对的设备";
             return;
         }
     }
@@ -330,6 +374,10 @@ void Service::run_sync(Handshake & h, bool initiator, const std::string & peer_h
     prefs.config = p->config;
     prefs.have = p->have;
     prefs.port = running_ ? listener_.port() : 0;
+    if (me_.platform != "android") prefs.hostname = local_hostname();
+    prefs.progress = [&](const char * stage) {
+        emit_("sync_progress", "{\"peer\":" + json::quote(h.peer_id) + ",\"stage\":" + json::quote(stage) + "}");
+    };
     SessionResult r = run_session(*h.channel, initiator, host_, h.peer_id, prefs);
     if (r.busy && !initiator) return;   // 对方发起后又说自己正忙：本机没要求同步，不记录、不提示
     if (r.unpaired) {
@@ -341,6 +389,7 @@ void Service::run_sync(Handshake & h, bool initiator, const std::string & peer_h
         cur->last_ok = r.ok;
         cur->last_error = r.error;
         cur->have = r.have;
+        if (valid_local_hostname(r.peer_hostname)) cur->hostname = r.peer_hostname;
         if (!peer_host.empty() && r.peer_port > 0) {
             const bool v6 = peer_host.find(':') != std::string::npos;
             cur->addr = (v6 ? "[" + peer_host + "]" : peer_host) + ":" + std::to_string(r.peer_port);

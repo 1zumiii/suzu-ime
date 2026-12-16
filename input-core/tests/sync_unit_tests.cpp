@@ -2,6 +2,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -435,9 +436,36 @@ void test_sync_habits() {
     CHECK(!ch_a);
 }
 
+void test_sync_interruption() {
+    g_case = "sync_interruption";
+    using namespace sync_test;
+    for (bool partial : {true, false}) {
+        auto a = std::make_shared<Pipe>(), b = std::make_shared<Pipe>();
+        MemStream local(a, b), old(b, a);
+        sy::Key32 key{};
+        sy::SecureChannel sender(old, key, key), receiver(local, key, key);
+        // 旧版的意愿帧没有主机名。分别在传输期间和发完数据、尚未确认时断开。
+        CHECK(sender.send('H', R"({"port":12345,"userdb":true})"));
+        if (!partial) CHECK(sender.send('E', ""));
+        old.close();
+        FakeHost host("snapshot", "");
+        sy::SessionPrefs prefs;
+        std::vector<std::string> stages;
+        prefs.progress = [&](const char * stage) { stages.emplace_back(stage); };
+        const auto r = sy::run_session(receiver, true, host, "old", prefs);
+        CHECK(!r.ok && r.peer_hostname.empty() && r.peer_port == 12345);
+        CHECK(!stages.empty() && stages.back() == (partial ? "transfer" : "wait"));
+        CHECK(r.error.find(partial ? "传输" : "等待") != std::string::npos);
+    }
+}
+
 void test_sync_service() {
     g_case = "sync_service";
     using namespace sync_test;
+    CHECK(sy::valid_local_hostname("work-station1.local"));
+    for (const char * bad : {"", ".local", "-pc.local", "pc-.local", "pc.local.example", "a.b.local", "a/b.local", "127.0.0.1"})
+        CHECK(!sy::valid_local_hostname(bad));
+    CHECK(!sy::valid_local_hostname(std::string(64, 'x') + ".local"));
     const fs::path da = fresh_dir("svc_a"), db = fresh_dir("svc_b");
     FakeHost ha("snapshot-of-A", R"({"llm_rerank/typo":false})"), hb("snapshot-of-B", R"({"llm_rerank/typo":true})");
     Events ea, eb;
@@ -505,13 +533,32 @@ void test_sync_service() {
     CHECK(hb.got_cfg == std::vector<std::string>{R"({"llm_rerank/typo":false})"});
     CHECK(ha.got_cfg.empty());
     CHECK_EQ(field(sb, "config_applied"), std::string("[\"llm_rerank/typo\"]"));
+    for (auto * events : {&ea, &eb}) {
+        int i = 0;
+        for (const char * stage : {"prepare", "transfer", "merge", "wait"}) {
+            const auto msg = events->wait("sync_progress", ++i, 100);
+            CHECK_EQ(field(msg, "stage"), std::string(stage));
+            CHECK_EQ(field(msg, "peer"), events == &ea ? id_b : id_a);
+        }
+    }
+    auto phone = sy::Store(da.u8string()).find(id_b);
+    CHECK(phone && phone->hostname.empty());
 
     // 3. 配置开关只在主机上：连接方改不了；主机关掉后不再同步配置，快照没变也不再发
     CHECK(!b.set_peer(id_a, R"({"config":false})", &err));
     CHECK(a.set_peer(id_b, R"({"config":false})", &err));
-    CHECK(b.sync_now(id_a, "127.0.0.1", port, &err));
+    // 发现记录指向错误的设备，必须校验公钥后回退到上次地址，只发一次最终结果。
+    FakeHost wrong_host("", "");
+    Events wrong_events;
+    sy::Service wrong(fresh_dir("svc_wrong").u8string(), {"Wrong", "macos"}, wrong_host, wrong_events.emit());
+    int wrong_port = 0;
+    CHECK(wrong.start(0, &wrong_port, &err));
+    CHECK(b.sync_now(id_a, "127.0.0.1", wrong_port, &err));
     sa = ea.wait("synced", 2);
     sb = eb.wait("synced", 2);
+    wrong.stop();
+    CHECK(wrong_host.exports == 0 && wrong_host.got_snap.empty());
+    CHECK(eb.count("synced") == 2);
     CHECK_EQ(field(sb, "ok"), std::string("true"));
     CHECK_EQ(field(sb, "config_received"), std::string("false"));
     CHECK_EQ(field(sa, "config_sent"), std::string("false"));
@@ -521,11 +568,22 @@ void test_sync_service() {
     // 4. 关掉词频：不交换快照。不给地址时用上次连通的地址
     CHECK(b.peers_json().find("\"addr\":\"127.0.0.1:" + std::to_string(port) + "\"") != std::string::npos);
     CHECK(b.set_peer(id_a, R"({"userdb":false})", &err));
+    // 可选的本机 mDNS 集成测试：替换缓存地址，保留真实监听端口，只靠系统解析 .local。
+    if (std::getenv("SUZU_TEST_LOCAL_MDNS")) {
+        sy::Store store(db.u8string());
+        auto saved = store.find(id_a);
+        CHECK(saved && sy::valid_local_hostname(saved->hostname));
+        if (saved) {
+            saved->addr = "[::1%invalid-interface]:" + std::to_string(port);
+            CHECK(store.put(*saved));
+        }
+    }
     const int exports_before = ha.exports;
     CHECK(b.sync_now(id_a, "", 0, &err));
     sb = eb.wait("synced", 3);
     CHECK_EQ(field(sb, "ok"), std::string("true"));
     CHECK_EQ(ha.exports, exports_before);
+    CHECK(b.peers_json().find("invalid-interface") == std::string::npos);
 
     // 5. 离线单方解除配对：A 取消配对时 B 未监听，B 再点同步收到 'X' 帧，自动清除配对且什么都不传
     CHECK(a.forget(id_b));
@@ -597,6 +655,7 @@ int main(int argc, char ** argv) {
     test_sync_userdb_snapshot();
     test_sync_channel();
     test_sync_habits();
+    test_sync_interruption();
     test_sync_service();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;

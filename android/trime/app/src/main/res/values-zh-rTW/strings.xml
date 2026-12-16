@@ -854,6 +854,11 @@
     <string name="suzu_sync_pairing">正在連線…</string>
     <string name="suzu_sync_now">立即同步</string>
     <string name="suzu_sync_running">正在同步…</string>
+    <string name="suzu_sync_connect">正在連線…</string>
+    <string name="suzu_sync_prepare">正在準備資料…</string>
+    <string name="suzu_sync_transfer">正在傳輸…</string>
+    <string name="suzu_sync_merge">正在合併資料…</string>
+    <string name="suzu_sync_wait">等待對方完成…</string>
     <string name="suzu_sync_never">還沒有同步過</string>
     <string name="suzu_sync_last_ok">上次同步：%1$s</string>
     <string name="suzu_sync_last_failed">上次同步失敗（%1$s）：%2$s</string>

@@ -15,13 +15,15 @@ struct Wants {
     bool host = false, config = false;
     int port = 0;
     std::string have;
+    std::string hostname;
 };
 
 std::string encode_wants(const SessionPrefs & p) {
     return std::string("{\"userdb\":") + (p.userdb ? "true" : "false") + ",\"cold\":" + (p.cold ? "true" : "false") +
            ",\"recent\":" + (p.recent ? "true" : "false") + ",\"host\":" + (p.host ? "true" : "false") +
            ",\"config\":" + (p.config ? "true" : "false") + ",\"port\":" + std::to_string(p.port) +
-           ",\"have\":" + json::quote(p.have) + "}";
+           ",\"have\":" + json::quote(p.have) +
+           (p.hostname.empty() ? "" : ",\"hostname\":" + json::quote(p.hostname)) + "}";
 }
 
 bool decode_wants(const std::string & s, Wants * w) {
@@ -34,7 +36,9 @@ bool decode_wants(const std::string & s, Wants * w) {
         else if (e.first == "recent" && e.second.kind == json::Value::Bool) w->recent = e.second.b;
         else if (e.first == "host" && e.second.kind == json::Value::Bool) w->host = e.second.b;
         else if (e.first == "config" && e.second.kind == json::Value::Bool) w->config = e.second.b;
-        else if (e.first == "port" && e.second.kind == json::Value::Number) w->port = static_cast<int>(e.second.num);
+        else if (e.first == "port" && e.second.kind == json::Value::Number && e.second.num > 0 && e.second.num <= 65535)
+            w->port = static_cast<int>(e.second.num);
+        else if (e.first == "hostname" && e.second.kind == json::Value::String) w->hostname = e.second.str;
         else if (e.first == "have" && e.second.kind == json::Value::String) w->have = e.second.str;
     }
     return true;
@@ -110,6 +114,7 @@ SessionResult run_session(SecureChannel & ch, bool initiator, Host & host, const
     const bool cold = prefs.cold && theirs.cold;
     const bool recent = prefs.recent && theirs.recent;
     r.peer_port = theirs.port;
+    r.peer_hostname = theirs.hostname;
     // 配置只从主机流向连接方，开关在主机上。两端角色对不上（都是主机或都是连接方）时不同步配置
     const bool roles_ok = prefs.host != theirs.host;
     const bool send_config = roles_ok && prefs.host && prefs.config;
@@ -117,6 +122,7 @@ SessionResult run_session(SecureChannel & ch, bool initiator, Host & host, const
     if (!roles_ok) r.note = "两台设备的主机设置对不上，没有同步配置，请重新配对";
 
     // 2. 导出本机内容
+    if (prefs.progress) prefs.progress("prepare");
     std::string snapshot, cold_out, recent_out, err;
     bool exported = false, cold_ok = false, recent_ok = false;
     if (userdb) {
@@ -156,14 +162,16 @@ SessionResult run_session(SecureChannel & ch, bool initiator, Host & host, const
     };
 
     // 3. 交换内容：I 先发后收，R 先收后发
+    if (prefs.progress) prefs.progress("transfer");
     Incoming in;
     if (initiator) {
-        if (!send_mine() || !receive_all(ch, &in)) return fail(r, "连接中断");
+        if (!send_mine() || !receive_all(ch, &in)) return fail(r, "传输数据时连接中断");
     } else {
-        if (!receive_all(ch, &in) || !send_mine()) return fail(r, "连接中断");
+        if (!receive_all(ch, &in) || !send_mine()) return fail(r, "传输数据时连接中断");
     }
 
     // 4. 导入对方内容（只收双方都同意的）
+    if (prefs.progress && (in.userdb || in.cold || in.recent || in.config)) prefs.progress("merge");
     bool ok = r.error.empty();
     if (userdb && in.userdb) {
         const std::string h = snapshot_hash(in.snapshot);
@@ -203,11 +211,12 @@ SessionResult run_session(SecureChannel & ch, bool initiator, Host & host, const
     }
 
     // 5. 交换结果
+    if (prefs.progress) prefs.progress("wait");
     const std::string done = ok ? "1" : "0";
     if (initiator) {
-        if (!ch.send('D', done) || !ch.recv(&t, &body)) return fail(r, "连接中断");
+        if (!ch.send('D', done) || !ch.recv(&t, &body)) return fail(r, "等待对方确认时连接中断");
     } else {
-        if (!ch.recv(&t, &body) || !ch.send('D', done)) return fail(r, "连接中断");
+        if (!ch.recv(&t, &body) || !ch.send('D', done)) return fail(r, "等待对方确认时连接中断");
     }
     if (t != 'D') return fail(r, "对方的消息不对");
     if (body != "1" && ok) {

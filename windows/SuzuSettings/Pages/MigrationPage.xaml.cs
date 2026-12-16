@@ -68,6 +68,7 @@ public sealed partial class MigrationPage : Page
 
     private void OnSyncStateChanged(object? sender, EventArgs e)
     {
+        if (_timer != null) _timer.Interval = TimeSpan.FromMilliseconds(Sync?.State.Busy.Count > 0 ? 200 : 1000);
         Render();
         UpdatePairDialog();
     }
@@ -97,7 +98,7 @@ public sealed partial class MigrationPage : Page
         var self = new StackPanel { Spacing = 4 };
         self.Children.Add(Row(new TextBlock { Text = "设备名称", VerticalAlignment = VerticalAlignment.Center },
             new TextBlock { Text = s.Name, Foreground = Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center }));
-        if (vm.Notice.Length > 0) self.Children.Add(Caption(vm.Notice));
+        if (s.Busy.Count == 0 && vm.Notice.Length > 0) self.Children.Add(Caption(vm.Notice));
         SyncHost.Children.Add(Card(self));
 
         // 已配对的设备
@@ -146,7 +147,15 @@ public sealed partial class MigrationPage : Page
         {
             var busy = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
             busy.Children.Add(new ProgressRing { IsActive = true, Width = 16, Height = 16 });
-            busy.Children.Add(Caption("正在同步…"));
+            busy.Children.Add(Caption(vm.State.Progress.GetValueOrDefault(p.Id) switch
+            {
+                "connect" => "正在连接…",
+                "prepare" => "正在准备数据…",
+                "transfer" => "正在传输…",
+                "merge" => "正在合并数据…",
+                "wait" => "等待对方完成…",
+                _ => "正在同步…",
+            }));
             action = busy;
         }
         else

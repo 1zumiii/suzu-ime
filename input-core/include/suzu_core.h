@@ -546,6 +546,7 @@ SUZU_CORE_API SuzuStatus suzu_core_deleted_word_restore_json(SuzuCore *core, con
  *                 （60 秒内）；role 为本机的角色：host 主机 / client 连接方
  *   "paired"      {"peer","name","platform"}                     已加入信任列表（不自动同步，由用户点“立即同步”）
  *   "pair_failed" {"peer","error"}                               取消、超时、被拒或中断，没有传任何数据
+ *   "sync_progress" {"peer","stage"}                           prepare / transfer / merge / wait
  *   "synced"      {"peer","ok","error","note","userdb_sent","userdb_received","config_sent","config_received",
  *                  "config_applied"}                             config_applied 为写入的配置项（JSON 数组的字符串），
  *                                                                非 "[]" 时前端按设置页的规则决定是否重新部署 */
@@ -569,8 +570,8 @@ SUZU_CORE_API SuzuStatus suzu_sync_peers_json(SuzuSync *sync, char **out_json);
 SUZU_CORE_API SuzuStatus suzu_sync_pair(SuzuSync *sync, const char *host, int32_t port, bool as_host);
 /* 用户核对短码后确认或拒绝。没有等待确认的配对时返回 SUZU_E_NOT_FOUND。 */
 SUZU_CORE_API SuzuStatus suzu_sync_confirm(SuzuSync *sync, const char *peer_id, bool accept);
-/* 立即与已配对设备同步，后台进行，结果见 "synced" 事件。host 为 NULL 或空串时用上次连通的地址
- * （peers 里的 addr），没有记录时返回 SUZU_E_NOT_FOUND。 */
+/* 立即与已配对设备同步，结果见 "synced" 事件。依次尝试给定地址、上次连通的地址和已知的 .local 主机名。
+ * 没有可用地址时返回 SUZU_E_NOT_FOUND。 */
 SUZU_CORE_API SuzuStatus suzu_sync_now(SuzuSync *sync, const char *peer_id, const char *host, int32_t port);
 /* 修改同步内容：{"userdb": bool, "config": bool}，只改给出的项；config 只有主机能改，连接方改返回 SUZU_E_VALIDATION。 */
 SUZU_CORE_API SuzuStatus suzu_sync_set_peer(SuzuSync *sync, const char *peer_id, const char *prefs_json);

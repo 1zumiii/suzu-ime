@@ -169,6 +169,19 @@ class SyncFragment : PaddingPreferenceFragment() {
         decorateForCards(screen)
     }
 
+    private fun syncButton(stage: String?): String =
+        getString(
+            when (stage) {
+                null -> R.string.suzu_sync_now
+                "connect" -> R.string.suzu_sync_connect
+                "prepare" -> R.string.suzu_sync_prepare
+                "transfer" -> R.string.suzu_sync_transfer
+                "merge" -> R.string.suzu_sync_merge
+                "wait" -> R.string.suzu_sync_wait
+                else -> R.string.suzu_sync_running
+            },
+        )
+
     private fun updateInPlace(
         screen: PreferenceGroup,
         s: SuzuSync.State,
@@ -186,7 +199,7 @@ class SyncFragment : PaddingPreferenceFragment() {
                 val newSummary = status(p, near)
                 if (title != newTitle) title = newTitle
                 if (summary != newSummary) summary = newSummary
-                updateButton(getString(if (busy) R.string.suzu_sync_running else R.string.suzu_sync_now), enabled = !busy)
+                updateButton(syncButton(s.busy[p.id]), enabled = !busy)
             }
             screen.findPreference<Preference>("peer_toggle_${p.id}")?.apply {
                 val optSum = peerOptionsSummary(p)
@@ -259,7 +272,7 @@ class SyncFragment : PaddingPreferenceFragment() {
             val busy = p.id in s.busy
             val expanded = p.id in expandedPeers
             cat.addPreference(
-                ButtonPreference(ctx, getString(if (busy) R.string.suzu_sync_running else R.string.suzu_sync_now), enabled = !busy) {
+                ButtonPreference(ctx, syncButton(s.busy[p.id]), enabled = !busy) {
                     if (!SuzuSync.syncNow(p.id)) Toast.makeText(ctx, R.string.suzu_sync_no_address, Toast.LENGTH_LONG).show()
                 }.apply {
                     key = "peer_head_${p.id}"

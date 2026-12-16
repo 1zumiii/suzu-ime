@@ -5,6 +5,7 @@
 //                role 为本机在这次配对里的角色（host 主机 / client 连接方），由发起方选
 //   paired       {"peer","name","platform"}                      两端都确认，已加入信任列表（不自动同步，等用户确认同步项后手动或定时触发）
 //   pair_failed  {"peer","error"}                                 取消、超时、短码被拒或连接中断，没有传任何数据
+//   sync_progress {"peer","stage"}  prepare / transfer / merge / wait
 //   synced       {"peer","ok","error","note","userdb_sent","userdb_received","config_sent","config_received","config_applied"}
 //                config_applied 是写入的配置项（JSON 数组，字符串形式），非空时前端按需重新部署
 //
@@ -25,6 +26,8 @@
 #include "sync/store.h"
 
 namespace suzu::input::sync {
+
+bool valid_local_hostname(const std::string & name);
 
 class Service {
 public:
@@ -61,7 +64,8 @@ public:
 
 private:
     void accept_loop();
-    void handle(std::unique_ptr<TcpStream> s, bool initiator, Mode mode, const std::string & expect_peer, bool as_host);
+    void handle(std::unique_ptr<TcpStream> s, bool initiator, Mode mode, const std::string & expect_peer, bool as_host,
+                std::string * connect_error = nullptr);
     void run_pair(Stream & s, Handshake & h, bool initiator, bool as_host, const std::string & peer_host);
     void run_sync(Handshake & h, bool initiator, const std::string & peer_host);
     bool wait_decision(const std::string & peer_id);

@@ -42,6 +42,18 @@ final class SyncStore: ObservableObject {
     @Published var peers: [SyncPeer] = []
     @Published var nearby: [SyncNearby] = []
     @Published var busy: Set<String> = []
+    @Published var progress: [String: String] = [:]
+
+    func progressText(_ id: String) -> String {
+        switch progress[id] {
+        case "connect": "正在连接…"
+        case "prepare": "正在准备数据…"
+        case "transfer": "正在传输…"
+        case "merge": "正在合并数据…"
+        case "wait": "等待对方完成…"
+        default: "正在同步…"
+        }
+    }
     @Published var pairing = false
     @Published var searching = false
     @Published var nearbyOn = false
@@ -60,8 +72,12 @@ final class SyncStore: ObservableObject {
     func appear() {
         discover()
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+        timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.refresh()
+                if self.busy.isEmpty { self.timer?.fireDate = Date(timeIntervalSinceNow: 1) }
+            }
         }
     }
 
@@ -89,6 +105,8 @@ final class SyncStore: ObservableObject {
     }
     func syncNow(_ p: SyncPeer) {
         busy.insert(p.id)
+        progress[p.id] = "connect"
+        timer?.fireDate = Date(timeIntervalSinceNow: 0.2)
         send(.init(action: "sync.now", peer: p.id))
     }
     func setUserdb(_ p: SyncPeer, _ on: Bool) { setPeer(p, ["userdb": on]) }
@@ -152,6 +170,7 @@ final class SyncStore: ObservableObject {
             SyncNearby(id: $0["id"] as? String ?? "", name: $0["name"] as? String ?? "", platform: $0["platform"] as? String ?? "")
         }.sorted { $0.name < $1.name }
         busy = Set(o["busy"] as? [String] ?? [])
+        progress = o["progress"] as? [String: String] ?? [:]
         pairing = o["pairing"] as? Bool ?? false
         searching = o["searching"] as? Bool ?? false
         nearbyOn = o["nearby_on"] as? Bool ?? false
@@ -207,7 +226,7 @@ struct SyncView: View {
                     LabeledContent("设备名称") {
                         Text(store.myName).foregroundStyle(.secondary)
                     }
-                    if let n = store.notice {
+                    if store.busy.isEmpty, let n = store.notice {
                         Text(n).font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -311,7 +330,7 @@ struct SyncView: View {
                 Spacer()
                 if store.busy.contains(p.id) {
                     ProgressView().controlSize(.small)
-                    Text("正在同步…").foregroundStyle(.secondary)
+                    Text(store.progressText(p.id)).foregroundStyle(.secondary)
                 } else {
                     Button("立即同步") { store.syncNow(p) }
                         .disabled(!store.isNear(p) && p.addr.isEmpty)

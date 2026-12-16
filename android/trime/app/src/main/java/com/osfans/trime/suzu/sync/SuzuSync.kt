@@ -90,7 +90,7 @@ object SuzuSync {
         val nearby: List<Nearby> = emptyList(),
         val peers: List<Peer> = emptyList(),
         val prompt: PairPrompt? = null,
-        val busy: Set<String> = emptySet(),
+        val busy: Map<String, String> = emptyMap(),
         val pairing: Boolean = false,
         val searching: Boolean = false,
         val nearbyOn: Boolean = false,
@@ -353,7 +353,7 @@ object SuzuSync {
         val n = _state.value.nearby.firstOrNull { it.id == peer }
         // 刚查到的地址优先，否则用上次连通的地址（由核心记录）
         // 先标“同步中”再发起：连不上时 synced 事件可能在调用返回前就到了，后标会一直转圈
-        _state.update { it.copy(busy = it.busy + peer) }
+        _state.update { it.copy(busy = it.busy + (peer to "connect")) }
         val ok = native?.syncNow(peer, n?.host ?: "", n?.port ?: 0) == true
         if (!ok) _state.update { it.copy(busy = it.busy - peer) }
         return ok
@@ -456,6 +456,9 @@ object SuzuSync {
                 _state.update {
                     it.copy(prompt = null, pairing = false, notice = Notice(++noticeSeq, peer, false, o.optString("error")))
                 }
+
+            "sync_progress" ->
+                _state.update { it.copy(busy = it.busy + (peer to o.optString("stage"))) }
 
             "synced" -> {
                 val ok = o.optBoolean("ok")

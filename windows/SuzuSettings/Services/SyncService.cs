@@ -34,6 +34,7 @@ public sealed record SyncState(
     IReadOnlyList<SyncPeer> Peers,
     IReadOnlyList<SyncNearby> Nearby,
     IReadOnlySet<string> Busy,
+    IReadOnlyDictionary<string, string> Progress,
     bool Pairing,
     bool Searching,
     bool NearbyOn,
@@ -41,7 +42,7 @@ public sealed record SyncState(
     SyncPrompt? Prompt)
 {
     public static readonly SyncState Empty = new("", "", Array.Empty<SyncPeer>(), Array.Empty<SyncNearby>(),
-        new HashSet<string>(), false, false, false, Array.Empty<SyncNotice>(), null);
+        new HashSet<string>(), new Dictionary<string, string>(), false, false, false, Array.Empty<SyncNotice>(), null);
 }
 
 public static class SyncJson
@@ -97,7 +98,10 @@ public static class SyncJson
             {
                 prompt = new SyncPrompt(Str(p, "peer"), Str(p, "name"), Str(p, "code"), Str(p, "role") == "host");
             }
-            return new SyncState(Str(o, "id"), Str(o, "name"), peers, nearby, busy,
+            var progress = new Dictionary<string, string>();
+            if (o.TryGetProperty("progress", out var stages) && stages.ValueKind == JsonValueKind.Object)
+                foreach (string id in busy) progress[id] = Str(stages, id);
+            return new SyncState(Str(o, "id"), Str(o, "name"), peers, nearby, busy, progress,
                 Bool(o, "pairing", false), Bool(o, "searching", false), Bool(o, "nearby_on", false), notices, prompt);
         }
         catch (JsonException)

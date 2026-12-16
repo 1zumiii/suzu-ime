@@ -86,6 +86,11 @@ public sealed class SyncTests
         await vm.RefreshAsync();
         Assert.Equal(1, changes);      // 状态没变不重画
 
+        fake.Reply = _ => new SyncReply(true, SyncJson.Parse(StateJson.Replace("\"busy\":", "\"progress\":{\"sz02\":\"merge\"},\"busy\":")), "", false);
+        await vm.RefreshAsync();
+        Assert.Equal("merge", vm.State.Progress["sz02"]);
+        Assert.Equal(2, changes);
+
         await vm.SetColdAsync("sz02", true);
         Assert.Equal(("sync.set_peer", "sz02", (bool?)null, "{\"cold\":true}"), fake.Calls[^1]);
         await vm.PairAsync("sz03", asHost: false);

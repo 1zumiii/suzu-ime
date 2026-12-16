@@ -92,7 +92,7 @@ class DeviceSync {
   int port_ = 0;
   std::map<std::string, Nearby> nearby_;   // 按实例名
   std::string prompt_;                     // pair_code 事件的原始 JSON，空为没有
-  std::set<std::string> busy_;
+  std::map<std::string, std::string> busy_;
   bool pairing_ = false;
   int notice_seq_ = 0;
   std::vector<std::string> notices_;       // 每项一段 JSON

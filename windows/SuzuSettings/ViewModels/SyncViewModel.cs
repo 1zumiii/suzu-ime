@@ -159,7 +159,7 @@ public sealed partial class SyncViewModel : ObservableObject
             s.Name,
             string.Join(";", s.Peers.Select(p => $"{p.Id},{p.Name},{p.Platform},{p.Userdb},{p.Cold},{p.Recent},{p.Host},{p.Config},{p.LastMs},{p.LastOk},{p.LastError},{p.Addr}")),
             string.Join(";", s.Nearby.Select(n => $"{n.Id},{n.Name},{n.Platform}")),
-            string.Join(";", s.Busy.OrderBy(b => b, StringComparer.Ordinal)),
+            string.Join(";", s.Busy.OrderBy(b => b, StringComparer.Ordinal).Select(b => $"{b},{s.Progress.GetValueOrDefault(b)}")),
             s.Pairing, s.Searching, s.NearbyOn,
             s.Prompt == null ? "" : $"{s.Prompt.Peer},{s.Prompt.Code},{s.Prompt.Host}");
 

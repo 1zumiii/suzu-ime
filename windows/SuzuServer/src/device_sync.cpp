@@ -206,6 +206,8 @@ void DeviceSync::OnEvent(const std::string& event, const std::string& detail) {
       prompt_.clear();
       pairing_ = false;
       AddNotice(peer, false, JsonStr(detail, "error"), true);
+    } else if (event == "sync_progress") {
+      busy_[peer] = JsonStr(detail, "stage");
     } else if (event == "synced") {
       busy_.erase(peer);
       const bool ok = JsonBool(detail, "ok");
@@ -298,7 +300,7 @@ void DeviceSync::Handle(const std::string& action, const JsonKVList& kv, uint32_
         }
       }
       // 先标“同步中”再发起：连不上时 synced 事件可能在调用返回前就到了
-      busy_.insert(peer);
+      busy_[peer] = "connect";
     }
     // 刚查到的地址优先，否则用核心记下的上次连通地址（传空串）
     if (!api->sync_now || api->sync_now(h, peer.c_str(), host.c_str(), port) != SUZU_OK) {
@@ -351,12 +353,19 @@ std::string DeviceSync::StateJson() {
     o += "{\"id\":" + json::quote(e.second.id) + ",\"name\":" + json::quote(e.second.name) +
          ",\"platform\":" + json::quote(e.second.platform) + "}";
   }
-  o += "],\"busy\":[";
+  o += "],\"progress\":{";
   first = true;
   for (const auto& b : busy_) {
     if (!first) o += ",";
     first = false;
-    o += json::quote(b);
+    o += json::quote(b.first) + ":" + json::quote(b.second);
+  }
+  o += "},\"busy\":[";
+  first = true;
+  for (const auto& b : busy_) {
+    if (!first) o += ",";
+    first = false;
+    o += json::quote(b.first);
   }
   o += std::string("],\"pairing\":") + (pairing_ ? "true" : "false") + ",\"searching\":" + (searching ? "true" : "false") +
        ",\"nearby_on\":" + (nearby_on ? "true" : "false") + ",\"notices\":[";

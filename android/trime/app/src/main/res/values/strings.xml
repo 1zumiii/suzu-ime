@@ -864,6 +864,11 @@
     <string name="suzu_sync_pairing">Connecting…</string>
     <string name="suzu_sync_now">Sync now</string>
     <string name="suzu_sync_running">Syncing…</string>
+    <string name="suzu_sync_connect">Connecting…</string>
+    <string name="suzu_sync_prepare">Preparing…</string>
+    <string name="suzu_sync_transfer">Transferring…</string>
+    <string name="suzu_sync_merge">Merging…</string>
+    <string name="suzu_sync_wait">Waiting for peer…</string>
     <string name="suzu_sync_never">Not synced yet</string>
     <string name="suzu_sync_last_ok">Last synced %1$s</string>
     <string name="suzu_sync_last_failed">Last sync failed (%1$s): %2$s</string>

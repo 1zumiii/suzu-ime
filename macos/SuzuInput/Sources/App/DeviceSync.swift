@@ -59,7 +59,7 @@ final class DeviceSync: @unchecked Sendable {
     private var resolving: [String: ResolveBox] = [:]
 
     private var prompt: [String: Any]?
-    private var busy: Set<String> = []
+    private var busy: [String: String] = [:]
     private var pairing = false
     private var noticeSeq = 0
     private var notices: [[String: Any]] = []             // 最近的结果提示，设置页按 seq 去重
@@ -159,7 +159,7 @@ final class DeviceSync: @unchecked Sendable {
         pendingCore = nil
         nearby.removeAll()
         prompt = nil
-        busy = []
+        busy = [:]
         pairing = false
         lock.unlock()
         queue.async { [self] in
@@ -299,13 +299,15 @@ final class DeviceSync: @unchecked Sendable {
             prompt = nil
             pairing = false
         case "unpaired":
-            busy.remove(peer)
+            busy[peer] = nil
         case "pair_failed":
             prompt = nil
             pairing = false
             addNotice(peer: peer, ok: false, text: o["error"] as? String ?? "", pair: true)
+        case "sync_progress":
+            busy[peer] = o["stage"] as? String ?? ""
         case "synced":
-            busy.remove(peer)
+            busy[peer] = nil
             let ok = o["ok"] as? Bool ?? false
             let unpaired = o["unpaired"] as? Bool ?? false
             let text = (ok ? o["note"] : o["error"]) as? String ?? ""
@@ -378,9 +380,9 @@ final class DeviceSync: @unchecked Sendable {
             lock.unlock()
             // 刚查到的地址优先，否则用核心记下的上次连通地址（传空串）。
             // 先标“同步中”再发起：连不上时 synced 事件可能在调用返回前就到了，后标会一直转圈
-            lock.lock(); busy.insert(peer); lock.unlock()
+            lock.lock(); busy[peer] = "connect"; lock.unlock()
             let ok = peer.withCString { p in (n?.host ?? "").withCString { api.pointee.suzu_sync_now?(h, p, $0, n?.port ?? 0) } } == SUZU_OK
-            if !ok { lock.lock(); busy.remove(peer); lock.unlock() }
+            if !ok { lock.lock(); busy[peer] = nil; lock.unlock() }
             return done(ok, "不知道对方的地址，请打开“发现附近的设备”查找一次")
         case "sync.set_peer":
             let ok = peer.withCString { p in (req.prefs ?? "{}").withCString { api.pointee.suzu_sync_set_peer?(h, p, $0) } } == SUZU_OK
@@ -401,7 +403,7 @@ final class DeviceSync: @unchecked Sendable {
         let near = nearby.values.map { ["id": $0.id, "name": $0.name, "platform": $0.platform] }
         var o: [String: Any] = [
             "id": myId, "name": myName, "peers": peers, "nearby": near,
-            "busy": Array(busy), "pairing": pairing, "searching": searching, "nearby_on": nearbyOn, "notices": notices,
+            "busy": Array(busy.keys), "progress": busy, "pairing": pairing, "searching": searching, "nearby_on": nearbyOn, "notices": notices,
         ]
         if let prompt { o["prompt"] = prompt }
         return Self.json(o)
