@@ -248,7 +248,16 @@ enum AppUpdater {
         return lower.contains("macos") || lower.contains("mac-") || lower.contains("-mac.")
     }
 
+    /// 先读公开发布页 releases/latest 的跳转得到最新正式版的 tag，本地比较版本号；只有发现新版本才调用 API 取更新说明与附件。
+    /// 未登录的 API 每个地址每小时 60 次，共用出口的用户很快用完：API 返回 403、429 时按命名规则拼出安装包地址，哈希读同名 .sha256。
+    /// 发布页读不到时退回只用 API。
     static func fetchLatestRelease(currentVersion: SemanticVersion = currentVersion) async throws -> GitHubReleaseInfo? {
+        let page = devReleasesAPI == nil ? try? await latestTagFromReleasePage(currentVersion: currentVersion) : nil
+        if let page, let probe = fallbackRelease(tag: page.tag, pageURL: page.url, sha256: nil, size: 0),
+           probe.version <= currentVersion {
+            return probe
+        }
+
         var req = URLRequest(url: releasesAPI)
         req.timeoutInterval = 15
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
@@ -256,9 +265,78 @@ enum AppUpdater {
 
         let (data, response) = try await URLSession.shared.data(for: req)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            if http.statusCode == 403 || http.statusCode == 429, let page,
+               let release = try? await releaseFromAssetNames(tag: page.tag, pageURL: page.url, currentVersion: currentVersion) {
+                return release
+            }
             throw AppUpdaterError.httpStatus(http.statusCode)
         }
         return try selectLatestMacRelease(from: data)
+    }
+
+    // MARK: - API 限流时的备用路径
+
+    static let repoWebURL = "https://github.com/1zumiii/suzu-ime"
+    private static let releaseTagPath = "/1zumiii/suzu-ime/releases/tag/"
+
+    /// 发布页 releases/latest 跳转地址里的 tag；不是本仓库的发布页时返回 nil。
+    static func tagOfReleaseURL(_ url: URL) -> String? {
+        guard url.scheme == "https", url.host == "github.com", url.path.hasPrefix(releaseTagPath) else { return nil }
+        let tag = String(url.path.dropFirst(releaseTagPath.count))
+        return tag.isEmpty || tag.contains("/") ? nil : tag
+    }
+
+    /// .sha256 文件（“哈希  文件名”）里的哈希。
+    static func sha256FromChecksumFile(_ text: String) -> String? {
+        guard let first = text.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" || $0 == "\r" }).first else { return nil }
+        let hex = first.lowercased()
+        return hex.count == 64 && hex.allSatisfy({ $0.isHexDigit }) ? hex : nil
+    }
+
+    /// 三端版本号与 tag 一致（1.9.0 起），安装包名由版本号拼出：suzu-macos-v<版本>.pkg
+    static func fallbackRelease(tag: String, pageURL: URL, sha256: String?, size: Int64) -> GitHubReleaseInfo? {
+        guard let ver = SemanticVersion.parse(tag) else { return nil }
+        let name = "suzu-macos-v\(ver.description).pkg"
+        guard let assetURL = URL(string: "\(repoWebURL)/releases/download/\(tag)/\(name)") else { return nil }
+        return GitHubReleaseInfo(tagName: tag, version: ver, title: tag, notes: "", htmlURL: pageURL,
+                                 assetName: name, assetURL: assetURL, assetSize: size, assetSHA256: sha256, publishedAt: nil)
+    }
+
+    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? { nil }
+    }
+
+    /// releases/latest 跳转（不跟过去）里的 tag。发布页本身跳过草稿与预发布，也不计入 API 次数。
+    static func latestTagFromReleasePage(currentVersion: SemanticVersion) async throws -> (tag: String, url: URL)? {
+        var head = URLRequest(url: URL(string: "\(repoWebURL)/releases/latest")!)
+        head.httpMethod = "HEAD"
+        head.timeoutInterval = 15
+        head.setValue("Suzu-macOS/\(currentVersion.description)", forHTTPHeaderField: "User-Agent")
+        let (_, resp) = try await URLSession.shared.data(for: head, delegate: NoRedirect())
+        guard let http = resp as? HTTPURLResponse, (300...399).contains(http.statusCode),
+              let loc = http.value(forHTTPHeaderField: "Location"), let url = URL(string: loc),
+              let tag = tagOfReleaseURL(url) else { return nil }
+        return (tag, url)
+    }
+
+    /// API 限流时：取同名 .sha256 与安装包大小，下载地址走 github.com。没有 .sha256 就当作这一版没有 macOS 包。
+    static func releaseFromAssetNames(tag: String, pageURL: URL, currentVersion: SemanticVersion) async throws -> GitHubReleaseInfo? {
+        guard let probe = fallbackRelease(tag: tag, pageURL: pageURL, sha256: nil, size: 0) else { return nil }
+        let ua = "Suzu-macOS/\(currentVersion.description)"
+        var shaReq = URLRequest(url: probe.assetURL.appendingPathExtension("sha256"))
+        shaReq.timeoutInterval = 15
+        shaReq.setValue(ua, forHTTPHeaderField: "User-Agent")
+        let (shaData, shaResp) = try await URLSession.shared.data(for: shaReq)
+        guard let shaHTTP = shaResp as? HTTPURLResponse, shaHTTP.statusCode == 200,
+              let sha = sha256FromChecksumFile(String(decoding: shaData, as: UTF8.self)) else { return nil }
+
+        var sizeReq = URLRequest(url: probe.assetURL)
+        sizeReq.httpMethod = "HEAD"
+        sizeReq.timeoutInterval = 15
+        sizeReq.setValue(ua, forHTTPHeaderField: "User-Agent")
+        let size = (try? await URLSession.shared.data(for: sizeReq).1.expectedContentLength).map { max($0, 0) } ?? 0
+        return fallbackRelease(tag: tag, pageURL: pageURL, sha256: sha, size: size)
     }
 
     /// 流式下载安装包到缓存目录，实时汇报进度并在有 digest 时校验 SHA-256。

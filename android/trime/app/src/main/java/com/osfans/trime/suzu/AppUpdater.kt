@@ -118,14 +118,25 @@ object AppUpdater {
             }
         }
 
+    /**
+     * 先读公开发布页 releases/latest 的跳转得到最新正式版的 tag，本地比较版本号；只有发现新版本才调用 API 取更新说明与附件。
+     * 未登录的 API 每个地址每小时 60 次，共用出口的用户很快用完：API 返回 403、429 时按命名规则拼出 APK 地址，哈希读同名 .sha256。
+     * 发布页读不到时退回只用 API。
+     */
     private fun fetchLatest(i8mm: Boolean): Release? {
+        val page = runCatching { latestTagFromReleasePage() }.getOrNull()?.takeIf { versionOfTag(it.first) != null }
+        if (page != null && compareVersions(versionOfTag(page.first)!!, currentVersion) <= 0) return null
         val conn = (URL(RELEASES_API).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 20_000
             setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", USER_AGENT)
         }
         val body = try {
             val code = conn.responseCode
+            if ((code == 403 || code == 429) && page != null) {
+                runCatching { releaseFromAssetNames(page.first, page.second, i8mm) }.getOrNull()?.let { return it }
+            }
             check(code == HttpURLConnection.HTTP_OK) { "HTTP $code" }
             conn.inputStream.bufferedReader().use { it.readText() }
         } finally {
@@ -133,6 +144,89 @@ object AppUpdater {
         }
         return parseReleases(body, i8mm)
             .maxWithOrNull { x, y -> compareVersions(x.version, y.version) }
+    }
+
+    private const val USER_AGENT = "Suzu-Android"
+    private const val RELEASE_TAG_PATH = "/1zumiii/suzu-ime/releases/tag/"
+
+    /** releases/latest 跳转（不跟过去）里的 tag 与发布页地址。发布页本身跳过草稿与预发布，也不计入 API 次数。 */
+    private fun latestTagFromReleasePage(): Pair<String, String>? {
+        val conn = (URL("$RELEASES_PAGE/latest").openConnection() as HttpURLConnection).apply {
+            requestMethod = "HEAD"
+            instanceFollowRedirects = false
+            connectTimeout = 15_000
+            readTimeout = 15_000
+            setRequestProperty("User-Agent", USER_AGENT)
+        }
+        return try {
+            if (conn.responseCode !in 300..399) return null
+            val location = conn.getHeaderField("Location") ?: return null
+            tagOfReleaseUrl(location)?.let { it to location }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** API 限流时：取同名 .sha256 与 APK 大小，下载地址走 github.com。没有 .sha256 就当作这一版没有对应的 APK。 */
+    private fun releaseFromAssetNames(tag: String, page: String, i8mm: Boolean): Release? {
+        val probe = fallbackRelease(tag, page, i8mm, sha256 = "", size = 0L) ?: return null
+        val sha = httpGet(probe.apk.url + ".sha256")?.let(::sha256FromChecksumFile) ?: return null
+        val size = runCatching {
+            val conn = (URL(probe.apk.url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                connectTimeout = 15_000
+                readTimeout = 15_000
+                setRequestProperty("User-Agent", USER_AGENT)
+            }
+            try {
+                if (conn.responseCode == HttpURLConnection.HTTP_OK) conn.contentLengthLong.coerceAtLeast(0L) else 0L
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrDefault(0L)
+        return fallbackRelease(tag, page, i8mm, sha, size)
+    }
+
+    private fun httpGet(url: String): String? {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 15_000
+            setRequestProperty("User-Agent", USER_AGENT)
+        }
+        return try {
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
+            conn.inputStream.bufferedReader().use { it.readText().take(4096) }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** 发布页地址里的 tag；不是本仓库的发布页时返回 null。 */
+    fun tagOfReleaseUrl(url: String): String? {
+        val u = runCatching { URL(url) }.getOrNull() ?: return null
+        if (u.protocol != "https" || u.host != "github.com" || !u.path.startsWith(RELEASE_TAG_PATH)) return null
+        val tag = java.net.URLDecoder.decode(u.path.removePrefix(RELEASE_TAG_PATH), Charsets.UTF_8.name())
+        return tag.takeIf { it.isNotBlank() && '/' !in it }
+    }
+
+    fun versionOfTag(tag: String): String? =
+        tag.takeIf { it.startsWith(TAG_PREFIX, ignoreCase = true) }?.substring(TAG_PREFIX.length)?.takeIf { it.isNotBlank() }
+
+    /** .sha256 文件（“哈希  文件名”）里的哈希。 */
+    fun sha256FromChecksumFile(text: String): String? =
+        text.trim().split(Regex("\\s+")).firstOrNull()?.lowercase()
+            ?.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
+
+    /** 三端版本号与 tag 一致（1.9.0 起），APK 名由版本号拼出：suzu-android-v<版本>-arm64[-i8mm].apk */
+    fun fallbackRelease(tag: String, page: String, i8mm: Boolean, sha256: String, size: Long): Release? {
+        val version = versionOfTag(tag) ?: return null
+        val name = "suzu-android-v$version-arm64${if (i8mm) "-i8mm" else ""}.apk"
+        return Release(
+            version = version,
+            notes = "",
+            page = page,
+            apk = RemoteFile(name, "$RELEASES_PAGE/download/$tag/$name", sha256, size),
+        )
     }
 
     /** 从 Releases API 选择新包名的正式版和适合本机的 APK。 */

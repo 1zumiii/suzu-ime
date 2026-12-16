@@ -51,6 +51,31 @@ class AppUpdaterTest :
             AppUpdater.parseReleases(json.replace(Regex("Suzu-ime-v", RegexOption.IGNORE_CASE), "android-v"), i8mm = false).shouldBeEmpty()
         }
 
+        "reads the tag from the latest-release redirect" {
+            AppUpdater.tagOfReleaseUrl("https://github.com/1zumiii/suzu-ime/releases/tag/Suzu-ime-v1.9.0") shouldBe "Suzu-ime-v1.9.0"
+            AppUpdater.tagOfReleaseUrl("https://github.com/other/repo/releases/tag/v9.0.0") shouldBe null
+            AppUpdater.tagOfReleaseUrl("https://github.com/1zumiii/suzu-ime/releases") shouldBe null
+            AppUpdater.tagOfReleaseUrl("http://github.com/1zumiii/suzu-ime/releases/tag/Suzu-ime-v1.9.0") shouldBe null
+            AppUpdater.versionOfTag("Suzu-ime-v1.9.0") shouldBe "1.9.0"
+            AppUpdater.versionOfTag("android-v0.4.0") shouldBe null
+        }
+
+        "builds the rate-limit fallback from the tag and the checksum file" {
+            val hex = "ab".repeat(32)
+            AppUpdater.sha256FromChecksumFile("${hex.uppercase()}  suzu-android-v1.9.0-arm64.apk\n") shouldBe hex
+            AppUpdater.sha256FromChecksumFile("not-a-hash  x.apk") shouldBe null
+            val page = "https://github.com/1zumiii/suzu-ime/releases/tag/Suzu-ime-v1.9.0"
+            val plain = AppUpdater.fallbackRelease("Suzu-ime-v1.9.0", page, i8mm = false, sha256 = hex, size = 42L)!!
+            plain.version shouldBe "1.9.0"
+            plain.notes shouldBe ""
+            plain.apk.name shouldBe "suzu-android-v1.9.0-arm64.apk"
+            plain.apk.url shouldBe "https://github.com/1zumiii/suzu-ime/releases/download/Suzu-ime-v1.9.0/suzu-android-v1.9.0-arm64.apk"
+            plain.apk.sha256 shouldBe hex
+            plain.apk.size shouldBe 42L
+            AppUpdater.fallbackRelease("Suzu-ime-v1.9.0", page, i8mm = true, sha256 = hex, size = 0L)!!.apk.name shouldBe
+                "suzu-android-v1.9.0-arm64-i8mm.apk"
+        }
+
         "compares versions numerically" {
             AppUpdater.compareVersions("0.10.0", "0.9.9") shouldBeGreaterThan 0
             AppUpdater.compareVersions("0.3.0", "0.3.1") shouldBeLessThan 0

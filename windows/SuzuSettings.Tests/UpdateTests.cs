@@ -53,6 +53,36 @@ public class UpdateServiceTests
         Assert.Equal("说明", r.Notes);
     }
 
+    [Theory]
+    [InlineData("https://github.com/1zumiii/suzu-ime/releases/tag/Suzu-ime-v1.9.0", "Suzu-ime-v1.9.0")]
+    [InlineData("https://github.com/other/repo/releases/tag/v9.0.0", null)]
+    [InlineData("https://github.com/1zumiii/suzu-ime/releases", null)]
+    [InlineData("http://github.com/1zumiii/suzu-ime/releases/tag/Suzu-ime-v1.9.0", null)]
+    [InlineData(null, null)]
+    public void Reads_tag_from_latest_release_redirect(string? url, string? tag)
+    {
+        Assert.Equal(tag, UpdateService.TagOfReleaseUrl(url));
+    }
+
+    [Fact]
+    public void Builds_fallback_release_from_tag_and_checksum_file()
+    {
+        string hex = string.Concat(Enumerable.Repeat("ab", 32));
+        Assert.Equal(hex, UpdateService.Sha256FromChecksumFile(hex.ToUpperInvariant() + "  suzu-windows-v1.9.0-x64.exe\n"));
+        Assert.Null(UpdateService.Sha256FromChecksumFile("not-a-hash  x.exe"));
+        Assert.Null(UpdateService.Sha256FromChecksumFile(""));
+
+        ReleaseInfo? r = UpdateService.FallbackRelease(
+            "Suzu-ime-v1.9.0", "https://github.com/1zumiii/suzu-ime/releases/tag/Suzu-ime-v1.9.0", hex, 42);
+        Assert.NotNull(r);
+        Assert.Equal("1.9.0", r!.Version);
+        Assert.Equal("suzu-windows-v1.9.0-x64.exe", r.AssetName);
+        Assert.Equal("https://github.com/1zumiii/suzu-ime/releases/download/Suzu-ime-v1.9.0/suzu-windows-v1.9.0-x64.exe", r.AssetUrl);
+        Assert.Equal(hex, r.AssetSha256);
+        Assert.Equal(42, r.AssetSize);
+        Assert.Equal("", r.Notes);
+    }
+
     private static ReleaseInfo Rel(string v) =>
         new("t", v, "t", "", "https://x", $"suzu-windows-v{v}-preview-x64.msi", "https://x/a.msi", 1, null);
 

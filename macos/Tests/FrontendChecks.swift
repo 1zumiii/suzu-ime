@@ -917,6 +917,24 @@ struct FrontendChecks {
         try check(picked?.assetName == "suzu-macos-0.3.0.pkg", "Pick macOS pkg asset")
         try check(picked?.assetSHA256?.count == 64, "Extract sha256 digest")
 
+        // API 限流时的备用路径：从发布页跳转地址取 tag，按版本号拼出安装包地址，哈希读 .sha256 文件
+        let page = URL(string: "https://github.com/1zumiii/suzu-ime/releases/tag/Suzu-ime-v1.9.0")!
+        try check(AppUpdater.tagOfReleaseURL(page) == "Suzu-ime-v1.9.0", "Tag from latest-release redirect")
+        try check(AppUpdater.tagOfReleaseURL(URL(string: "https://github.com/other/repo/releases/tag/v9.0.0")!) == nil,
+                  "Ignore other repositories")
+        try check(AppUpdater.tagOfReleaseURL(URL(string: "https://github.com/1zumiii/suzu-ime/releases")!) == nil,
+                  "Ignore release list page")
+        let hex = String(repeating: "ab", count: 32)
+        try check(AppUpdater.sha256FromChecksumFile("\(hex.uppercased())  suzu-macos-v1.9.0.pkg\n") == hex, "Parse .sha256 file")
+        try check(AppUpdater.sha256FromChecksumFile("not-a-hash  x.pkg") == nil, "Reject malformed .sha256 file")
+        let fb = AppUpdater.fallbackRelease(tag: "Suzu-ime-v1.9.0", pageURL: page, sha256: hex, size: 42)
+        try check(fb?.version == SemanticVersion(major: 1, minor: 9, patch: 0) && fb?.assetName == "suzu-macos-v1.9.0.pkg",
+                  "Fallback release version and asset name")
+        try check(fb?.assetURL.absoluteString == "https://github.com/1zumiii/suzu-ime/releases/download/Suzu-ime-v1.9.0/suzu-macos-v1.9.0.pkg",
+                  "Fallback asset download URL")
+        try check(fb?.assetURL.appendingPathExtension("sha256").lastPathComponent == "suzu-macos-v1.9.0.pkg.sha256",
+                  "Fallback checksum URL")
+
         // 节流与通知频控：每天自动检查，应用内持续显示，同版本系统通知 3 天冷却，跳过后静默
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         var st = UpdateState()

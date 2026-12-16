@@ -223,17 +223,119 @@ public static class UpdateService
         return http;
     }
 
+    /// <summary>
+    /// 先读公开发布页 releases/latest 的跳转得到最新正式版的 tag，本地比较版本号；只有发现新版本才调用 API 取更新说明与附件。
+    /// 未登录的 API 每个地址每小时 60 次，共用出口的用户很快用完：API 返回 403、429 时按命名规则拼出安装包地址，哈希读同名 .sha256。
+    /// 发布页读不到时退回只用 API。
+    /// </summary>
     public static async Task<ReleaseInfo?> FetchLatestAsync(SemVer? current, CancellationToken ct)
     {
+        (string Tag, string Url)? page = null;
+        if (DevReleasesApi() == null)
+        {
+            try
+            {
+                page = await LatestTagFromReleasePageAsync(current, ct);
+            }
+            catch (HttpRequestException)
+            {
+            }
+            catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+            {
+            }
+        }
+        if (page is { } p && current is { } cur && FallbackRelease(p.Tag, p.Url, null, 0) is { } probe &&
+            !(SemVer.Parse(probe.Version)!.Value > cur))
+        {
+            return probe;
+        }
+
         using HttpClient http = CreateClient(current);
         using var req = new HttpRequestMessage(HttpMethod.Get, ReleasesApiUrl);
         req.Headers.Accept.ParseAdd("application/vnd.github+json");
         using HttpResponseMessage resp = await http.SendAsync(req, ct);
         if (!resp.IsSuccessStatusCode)
         {
-            throw new HttpRequestException($"GitHub 返回 HTTP {(int)resp.StatusCode}，请稍后重试。");
+            int code = (int)resp.StatusCode;
+            if ((code == 403 || code == 429) && page is { } lp)
+            {
+                try
+                {
+                    if (await ReleaseFromAssetNamesAsync(lp.Tag, lp.Url, current, ct) is { } fb) return fb;
+                }
+                catch (HttpRequestException)
+                {
+                }
+                catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+                {
+                }
+            }
+            throw new HttpRequestException($"GitHub 返回 HTTP {code}，请稍后重试。");
         }
         return SelectLatestWindowsRelease(await resp.Content.ReadAsStringAsync(ct));
+    }
+
+    // ---------------------------------------------------------------- API 限流时的备用路径
+
+    public const string RepoWeb = "https://github.com/1zumiii/suzu-ime";
+    private const string ReleaseTagPath = "/1zumiii/suzu-ime/releases/tag/";
+
+    /// <summary>发布页 releases/latest 跳转地址里的 tag；不是本仓库的发布页时返回 null。</summary>
+    public static string? TagOfReleaseUrl(string? url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? u) || u.Scheme != Uri.UriSchemeHttps || u.Host != "github.com") return null;
+        string path = u.AbsolutePath;
+        if (!path.StartsWith(ReleaseTagPath, StringComparison.Ordinal)) return null;
+        string tag = Uri.UnescapeDataString(path[ReleaseTagPath.Length..]);
+        return tag.Length == 0 || tag.Contains('/') ? null : tag;
+    }
+
+    /// <summary>.sha256 文件（“哈希  文件名”）里的哈希。</summary>
+    public static string? Sha256FromChecksumFile(string? text)
+    {
+        string first = (text ?? "").Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+        return first.Length == 64 && first.All(Uri.IsHexDigit) ? first.ToLowerInvariant() : null;
+    }
+
+    /// <summary>三端版本号与 tag 一致（1.9.0 起），安装包名由版本号拼出：suzu-windows-v&lt;版本&gt;-x64.exe。</summary>
+    public static ReleaseInfo? FallbackRelease(string tag, string pageUrl, string? sha256, long size)
+    {
+        if (SemVer.Parse(tag) is not { } ver) return null;
+        string name = $"suzu-windows-v{ver}-x64.exe";
+        return new ReleaseInfo(tag, ver.ToString(), tag, "", pageUrl, name, $"{RepoWeb}/releases/download/{tag}/{name}", size, sha256);
+    }
+
+    /// <summary>releases/latest 跳转（不跟过去）里的 tag。发布页本身跳过草稿与预发布，也不计入 API 次数。</summary>
+    public static async Task<(string Tag, string Url)?> LatestTagFromReleasePageAsync(SemVer? current, CancellationToken ct)
+    {
+        using var noRedirect = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };
+        noRedirect.DefaultRequestHeaders.UserAgent.ParseAdd($"Suzu-Windows/{current?.ToString() ?? "0.0.0"}");
+        using var head = new HttpRequestMessage(HttpMethod.Head, $"{RepoWeb}/releases/latest");
+        using HttpResponseMessage resp = await noRedirect.SendAsync(head, ct);
+        int code = (int)resp.StatusCode;
+        string? loc = resp.Headers.Location?.ToString();
+        if (code < 300 || code > 399 || TagOfReleaseUrl(loc) is not { } tag) return null;
+        return (tag, loc!);
+    }
+
+    /// <summary>API 限流时：取同名 .sha256 与安装包大小，下载地址走 github.com。没有 .sha256 就当作这一版没有 Windows 包。</summary>
+    public static async Task<ReleaseInfo?> ReleaseFromAssetNamesAsync(string tag, string pageUrl, SemVer? current, CancellationToken ct)
+    {
+        if (FallbackRelease(tag, pageUrl, null, 0) is not { } probe) return null;
+        using HttpClient http = CreateClient(current);
+        using HttpResponseMessage shaResp = await http.GetAsync(probe.AssetUrl + ".sha256", ct);
+        if (!shaResp.IsSuccessStatusCode || Sha256FromChecksumFile(await shaResp.Content.ReadAsStringAsync(ct)) is not { } sha) return null;
+        long size = 0;
+        try
+        {
+            using var sizeReq = new HttpRequestMessage(HttpMethod.Head, probe.AssetUrl);
+            using HttpResponseMessage sizeResp = await http.SendAsync(sizeReq, ct);
+            size = sizeResp.IsSuccessStatusCode ? sizeResp.Content.Headers.ContentLength ?? 0 : 0;
+        }
+        catch (HttpRequestException)
+        {
+        }
+        return FallbackRelease(tag, pageUrl, sha, size);
     }
 
     /// <summary>下载安装包到 %LOCALAPPDATA%\Suzu\staging\updates，有摘要时校验 SHA-256。</summary>
