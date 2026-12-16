@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <future>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -31,6 +32,7 @@
 #include "server_locks.h"
 #include "server_lifecycle.h"
 #include "tray_icon.h"
+#include "device_sync.h"
 #include "update_check.h"
 
 namespace {
@@ -785,6 +787,22 @@ int RunServerMain(int argc, wchar_t** argv) {
              control_ctx.pleroma_catalog_path_utf8);
   ControlDispatcher dispatcher(core_bridge, control_ctx);
 
+  // 设备同步（ime-201）：只有写实例（持有账号的用户词库）能同步。已配对过设备时随服务启动，
+  // 否则等设置程序打开同步页再启动。收到主机的配置后在核心队列上重读设置并部署
+  std::unique_ptr<DeviceSync> device_sync;
+  if (is_writer) {
+    device_sync = std::make_unique<DeviceSync>(core_bridge, control_ctx.user_dir_utf8, [&core_queue, &core_bridge, &dispatcher]() {
+      (void)core_queue.Enqueue([&core_bridge, &dispatcher]() {
+        const auto* api = core_bridge.management_api();
+        SuzuCore* core = core_bridge.raw_core();
+        if (api && core && api->reload_settings) api->reload_settings(core);
+        dispatcher.TriggerDeployAsync();
+      });
+    });
+    dispatcher.SetDeviceSync(device_sync.get());
+    device_sync->StartIfPaired();
+  }
+
   PipeServer input_server(256);
   PipeServer control_server(16);
   // 输入管道放行同一用户的 UWP/AppContainer 与低完整性进程（开始菜单搜索、设置等），
@@ -1058,6 +1076,12 @@ int RunServerMain(int argc, wchar_t** argv) {
 
   g_input_server = nullptr;
   g_control_server = nullptr;
+
+  // 同步服务用着核心：先停它（等进行中的会话结束），再销毁核心
+  if (device_sync) {
+    dispatcher.SetDeviceSync(nullptr);
+    device_sync->Stop();
+  }
 
   // Shutdown order: connections stopped & sessions destroyed -> destroy core -> stop queue.
   RunOnCoreQueue(core_queue, [&]() { core_bridge.Shutdown(); });

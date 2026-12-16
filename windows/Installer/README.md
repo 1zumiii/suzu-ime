@@ -30,6 +30,7 @@ x64 安装程序：NSIS（`suzu.nsi`）加安装助手 `SuzuSetup.exe`（`window
      - `UPGRADINGPRODUCTCODE`：旧 MSI 因此把这次卸载当作升级，不注销 TIP，也不把 Suzu 移出输入法列表。
      - `MSIRESTARTMANAGERCONTROL=DisableShutdown`：照常按完整路径检查占用，但不关闭任何程序。不能用 `Disable`，那会退回按文件名匹配的旧式检测，把加载了同名 `vcruntime140_1.dll` 的其他程序误报进来。
   3. 卸载期间，旧版服务端不认暂停标记，被拉起时立刻结束它。
+- **设备同步的防火墙规则。** 安装时用 `netsh advfirewall` 加一条入站规则 `Suzu Device Sync`：只放行本地子网连进 `SuzuServer.exe` 的 TCP，卸载时删除。没有它，服务首次监听时 Windows 会弹防火墙提示，普通用户无法允许，局域网里的设备就连不进来。服务只在用户用过设备同步后才监听。
 - **不碰用户数据。** 词库、模型、设置都在用户目录，卸载也保留。
 - **卸载入口与清理。** 设置的“状态与诊断”页有“卸载 Suzu”，启动安装目录里的 `uninstall.exe`，“应用和功能”里也能卸载。TSF 的 `UnregisterCategory`、`UnregisterProfile` 只删最里层子项，`DllUnregisterServer` 再调用 `ITfInputProcessorProfiles::Unregister` 删掉整个 `CTF\TIP\{CLSID}`；当前用户的 `HKCU\…\CTF\TIP\{CLSID}` 由 `SuzuSetup uninstall` 删除。被占用的 TIP 和安装目录登记在重启后删除。
 - **安装时下载模型。** 安装前的“下载模型”页列出 AI 排序模型 PG100（12 层，约 94 MB）和语法模型（约 380 MB），默认勾选。用户目录里已有的模型显示为已安装，两个都有时（通常是升级）不显示这一页。静默安装（`/S`）不下载。

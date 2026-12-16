@@ -11,7 +11,7 @@
 | [SuzuTIP/](SuzuTIP/README.md) | `SuzuTIP.dll`（x86 / x64） | TSF COM 组件，仅链接系统库、transport 与 protocol，不导入推理核心 |
 | [SuzuServer/](SuzuServer/README.md) | `SuzuServer.exe`（x64） | 每登录会话单实例服务，管理会话互斥量、账号级写入锁与有界核心队列 |
 | [SuzuControl/](SuzuControl/README.md) | `SuzuControl.dll`（x64） | 供 WinUI 3 设置端 P/Invoke 的 C ABI 控制桥接库 |
-| [SuzuSettings/](SuzuSettings/README.md) | `SuzuSettings.exe`（x64） | 基于 C# / WinUI 3 的原生设置应用，提供输入设置、外观定制、模型管理、数据迁移及状态诊断 |
+| [SuzuSettings/](SuzuSettings/README.md) | `SuzuSettings.exe`（x64） | 基于 C# / WinUI 3 的原生设置应用，提供输入设置、外观定制、模型管理、设备同步与数据迁移及状态诊断 |
 | [SuzuSetup/](SuzuSetup/src/main.cpp) | `SuzuSetup.exe`（x64） | 安装程序调用的助手：停服务、迁移旧 MSI 版、替换被占用的 TIP 并注册、加入输入法列表 |
 | [Installer/](Installer/README.md) | `suzu-windows-v*-x64.exe` | NSIS 安装程序，汇集双位数 TIP、服务、控制桥接与设置应用（编译不触发安装） |
 | [tests/](tests/README.md) | `win_ipc_client` 与集成脚本 | x86/x64 跨进程集成测试、脱敏样本与手工实机验收清单 |

@@ -4,59 +4,73 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ui="using:SuzuSettings.Views">
     <StackPanel Spacing="10">
-        <Border Style="{StaticResource SettingsCardStyle}">
-            <StackPanel Spacing="10">
-                <TextBlock Text="小狼毫数据目录" Style="{StaticResource CardTitleStyle}" />
-                <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBox
-                        Text="{x:Bind ViewModel.SourceDir, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                        PlaceholderText="C:\Users\用户名\AppData\Roaming\Rime"
-                        AutomationProperties.Name="小狼毫数据目录" />
-                    <Button Grid.Column="1" Content="浏览" Command="{x:Bind ViewModel.BrowseCommand}" />
-                    <Button Grid.Column="2" Content="扫描词库" Command="{x:Bind ViewModel.PreviewCommand}" />
-                </Grid>
-            </StackPanel>
-        </Border>
+        <!-- 设备同步（ime-201）：内容随服务端状态在代码里生成，见 MigrationPage.xaml.cs -->
+        <StackPanel x:Name="SyncHost" Spacing="10" />
 
-        <Border Style="{StaticResource SettingsCardStyle}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsPreviewVisible), Mode=OneWay}">
-            <StackPanel Spacing="12">
-                <StackPanel>
-                    <TextBlock Text="找到的词库" Style="{StaticResource CardTitleStyle}" />
-                    <TextBlock Text="{x:Bind ViewModel.PreviewSummary, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" />
+        <TextBlock Text="从其他输入法迁移" Style="{StaticResource SectionTitleStyle}" />
+        <Expander
+            x:Name="MigrationExpander"
+            HorizontalAlignment="Stretch"
+            HorizontalContentAlignment="Stretch"
+            AutomationProperties.Name="从小狼毫迁移">
+            <Expander.Header>
+                <StackPanel Padding="0,8">
+                    <TextBlock Text="从小狼毫迁移" />
+                    <TextBlock Text="导入小狼毫的用户词库，保留原有输入习惯。" Style="{StaticResource CardDescriptionStyle}" />
                 </StackPanel>
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="替换同名词库" />
-                        <TextBlock Text="关闭时保留 Suzu 中已有的同名词库。" Style="{StaticResource CardDescriptionStyle}" />
-                    </StackPanel>
-                    <ToggleSwitch
-                        Grid.Column="1"
-                        MinWidth="0"
-                        OnContent=""
-                        OffContent=""
-                        AutomationProperties.Name="替换同名词库"
-                        IsOn="{x:Bind ViewModel.OverwriteExisting, Mode=TwoWay}" />
-                </Grid>
-                <Button
-                    Content="导入"
-                    Style="{StaticResource AccentButtonStyle}"
-                    IsEnabled="{x:Bind ViewModel.CanStartMigration, Mode=OneWay}"
-                    Command="{x:Bind ViewModel.ExecuteCommand}" />
-            </StackPanel>
-        </Border>
+            </Expander.Header>
+            <StackPanel Spacing="12">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="小狼毫数据目录" Style="{StaticResource CardTitleStyle}" />
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox
+                            Text="{x:Bind ViewModel.SourceDir, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                            PlaceholderText="C:\Users\用户名\AppData\Roaming\Rime"
+                            AutomationProperties.Name="小狼毫数据目录" />
+                        <Button Grid.Column="1" Content="浏览" Command="{x:Bind ViewModel.BrowseCommand}" />
+                        <Button Grid.Column="2" Content="扫描词库" Command="{x:Bind ViewModel.PreviewCommand}" />
+                    </Grid>
+                </StackPanel>
 
-        <TextBlock
-            Text="仅导入用户词库，不修改原有文件或导入配置。"
-            Style="{StaticResource CardDescriptionStyle}"
-            Margin="2,4,0,0" />
+                <StackPanel Spacing="12" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsPreviewVisible), Mode=OneWay}">
+                    <MenuFlyoutSeparator />
+                    <StackPanel>
+                        <TextBlock Text="找到的词库" Style="{StaticResource CardTitleStyle}" />
+                        <TextBlock Text="{x:Bind ViewModel.PreviewSummary, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" />
+                    </StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="替换同名词库" />
+                            <TextBlock Text="关闭时保留 Suzu 中已有的同名词库。" Style="{StaticResource CardDescriptionStyle}" />
+                        </StackPanel>
+                        <ToggleSwitch
+                            Grid.Column="1"
+                            MinWidth="0"
+                            OnContent=""
+                            OffContent=""
+                            AutomationProperties.Name="替换同名词库"
+                            IsOn="{x:Bind ViewModel.OverwriteExisting, Mode=TwoWay}" />
+                    </Grid>
+                    <Button
+                        Content="导入"
+                        Style="{StaticResource AccentButtonStyle}"
+                        IsEnabled="{x:Bind ViewModel.CanStartMigration, Mode=OneWay}"
+                        Command="{x:Bind ViewModel.ExecuteCommand}" />
+                </StackPanel>
+
+                <TextBlock
+                    Text="仅导入用户词库，不修改原有文件或导入配置。"
+                    Style="{StaticResource CardDescriptionStyle}" />
+            </StackPanel>
+        </Expander>
     </StackPanel>
 </Page>

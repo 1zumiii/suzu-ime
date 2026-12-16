@@ -11,6 +11,8 @@
 
 namespace suzu::win::server {
 
+class DeviceSync;
+
 struct ControlContext {
   std::string instance_id;
   bool is_writer = false;
@@ -51,6 +53,9 @@ class ControlDispatcher {
   void TriggerSyncUserData() const;
   void TriggerDeployAsync() const;
 
+  // 设备同步（ime-201）。只读实例不设，sync.* 动作回“只读”
+  void SetDeviceSync(DeviceSync* sync) noexcept { device_sync_ = sync; }
+
  private:
   using JsonKVList =
       std::vector<std::pair<std::string, suzu::input::json::Value>>;
@@ -64,6 +69,7 @@ class ControlDispatcher {
 
   CoreBridge& bridge_;
   const ControlContext& ctx_;
+  DeviceSync* device_sync_ = nullptr;
   mutable std::mutex write_io_mu_;
 };
 

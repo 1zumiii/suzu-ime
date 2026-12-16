@@ -5,6 +5,7 @@ add_executable(SuzuServer WIN32
   src/control_dispatcher.cpp
   src/core_bridge.cpp
   src/core_queue.cpp
+  src/device_sync.cpp
   src/glyph_scan.cpp
   src/server_locks.cpp
   src/server_lifecycle.cpp
@@ -38,6 +39,8 @@ target_link_libraries(SuzuServer
     shell32
     dwrite
     ole32
+    dnsapi
+    ws2_32
 )
 
 if(MSVC)

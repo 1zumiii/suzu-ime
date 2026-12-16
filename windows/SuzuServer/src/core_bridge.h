@@ -113,6 +113,17 @@ class CoreBridge {
     // 用户词库误删词查询与恢复（ime-199），旧核心没有时为空
     decltype(&suzu_core_deleted_words_list_json) deleted_words_list_json = nullptr;
     decltype(&suzu_core_deleted_word_restore_json) deleted_word_restore_json = nullptr;
+    // 设备同步（ime-201），旧核心没有时为空
+    decltype(&suzu_sync_create) sync_create = nullptr;
+    decltype(&suzu_sync_destroy) sync_destroy = nullptr;
+    decltype(&suzu_sync_start) sync_start = nullptr;
+    decltype(&suzu_sync_identity_json) sync_identity_json = nullptr;
+    decltype(&suzu_sync_peers_json) sync_peers_json = nullptr;
+    decltype(&suzu_sync_pair) sync_pair = nullptr;
+    decltype(&suzu_sync_confirm) sync_confirm = nullptr;
+    decltype(&suzu_sync_now) sync_now = nullptr;
+    decltype(&suzu_sync_set_peer) sync_set_peer = nullptr;
+    decltype(&suzu_sync_forget) sync_forget = nullptr;
   };
 
   const ManagementApi* management_api() const noexcept {

@@ -98,7 +98,7 @@
                 </NavigationViewItem>
 
                 <NavigationViewItemHeader Content="维护" />
-                <NavigationViewItem x:Name="NavMigration" Content="数据迁移" Tag="migration">
+                <NavigationViewItem x:Name="NavMigration" Content="同步与迁移" Tag="migration">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE8B5;" />
                     </NavigationViewItem.Icon>

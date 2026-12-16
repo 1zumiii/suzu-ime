@@ -8,6 +8,7 @@
 #include <string>
 
 #include "appearance_store.h"
+#include "device_sync_util.h"
 #include "glyph_scan.h"
 #include "server_lifecycle.h"
 #include "update_check.h"
@@ -132,6 +133,27 @@ void TestAppearanceStore(const std::filesystem::path& dir) {
   Check(ReadAppearanceJson(user) == saved, "rejected payload leaves file");
 }
 
+void TestDeviceSyncUtil() {
+  using namespace suzu::win::server::sync_util;
+  const std::string header = "# id\tname\tplatform\tpub\tuserdb\trole\n";
+  Check(!HasPairedPeers(""), "empty peers.tsv");
+  Check(!HasPairedPeers(header), "header only");
+  // 解除配对的设备：公钥列为空
+  Check(!HasPairedPeers(header + "sz01\tMac\tmacos\t\t1\thost\t0\t0\t0\t\t\t\t1\t1\n"), "unpaired row");
+  Check(HasPairedPeers(header + "sz01\tMac\tmacos\t\t1\thost\r\nsz02\tPhone\tandroid\tabcd\t1\tclient\r\n"), "paired row");
+  Check(InstanceLabel("ORION-PC") == "ORION-PC", "plain name");
+  Check(InstanceLabel("a.b\tc") == "a-bc", "dots and control chars");
+  Check(InstanceLabel("") == "Windows", "empty name");
+  const std::string longname(70, 'x');
+  Check(InstanceLabel(longname).size() == 63, "63 bytes");
+  std::string zh;
+  for (int i = 0; i < 30; i++) zh += "\xE4\xB8\xAD";   // 30 个“中”，90 字节
+  Check(InstanceLabel(zh).size() == 63, "cut at char boundary");
+  Check(InstanceNameOf("Orion's MacBook._suzu-sync._tcp.local") == "Orion's MacBook", "instance name");
+  Check(InstanceNameOf("Pixel._SUZU-SYNC._TCP.LOCAL.") == "Pixel", "case and trailing dot");
+  Check(InstanceNameOf("x._http._tcp.local").empty(), "other service");
+}
+
 int wmain(int argc, wchar_t** argv) {
   const std::filesystem::path scratch =
       argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::temp_directory_path() / L"suzu-server-tests";
@@ -139,6 +161,7 @@ int wmain(int argc, wchar_t** argv) {
   TestGlyphScan(scratch / L"glyph");
   TestInstallHold(scratch / L"hold");
   TestAppearanceStore(scratch / L"appearance");
+  TestDeviceSyncUtil();
   if (g_failures == 0) std::printf("server unit tests passed\n");
   return g_failures == 0 ? 0 : 1;
 }

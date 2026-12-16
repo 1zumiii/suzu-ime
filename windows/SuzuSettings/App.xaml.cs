@@ -174,9 +174,12 @@ public partial class App : Application
                     new PleromaService(Program.CustomControlPipe), launcher)),
             new NavSection(
                 "migration",
-                "数据迁移",
-                "从小狼毫导入用户词库，保留原有输入习惯。",
-                new MigrationViewModel(service, shell, shell, pickers)),
+                "同步与迁移",
+                "在局域网里的设备之间同步输入习惯，或从小狼毫导入用户词库。",
+                new MigrationViewModel(service, shell, shell, pickers)
+                {
+                    Sync = new SyncViewModel(new SyncService(Program.CustomControlPipe)),
+                }),
             new NavSection(
                 "status",
                 "状态与诊断",

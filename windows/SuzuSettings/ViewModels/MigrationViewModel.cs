@@ -5,7 +5,7 @@ using SuzuSettings.Services;
 
 namespace SuzuSettings.ViewModels;
 
-/// <summary>从小狼毫迁移：只迁移 *.userdb.txt 词频快照，界面不提供配置迁移。</summary>
+/// <summary>“同步与迁移”页：上面是设备同步（<see cref="Sync"/>），下面是从小狼毫迁移（只迁移 *.userdb.txt 词频快照，不迁移配置）。</summary>
 public sealed partial class MigrationViewModel : PageViewModelBase
 {
     private readonly ISettingsService _service;
@@ -18,6 +18,9 @@ public sealed partial class MigrationViewModel : PageViewModelBase
         _pickers = pickers;
         _sourceDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Rime");
     }
+
+    /// <summary>设备同步；没有时页面只显示迁移。</summary>
+    public SyncViewModel? Sync { get; init; }
 
     [ObservableProperty]
     private string _sourceDir;

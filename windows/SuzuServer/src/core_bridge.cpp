@@ -146,6 +146,16 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
   LoadSym(mod, "suzu_models_remove", mgmt_api_.models_remove);
   LoadSym(mod, "suzu_core_deleted_words_list_json", mgmt_api_.deleted_words_list_json);
   LoadSym(mod, "suzu_core_deleted_word_restore_json", mgmt_api_.deleted_word_restore_json);
+  LoadSym(mod, "suzu_sync_create", mgmt_api_.sync_create);
+  LoadSym(mod, "suzu_sync_destroy", mgmt_api_.sync_destroy);
+  LoadSym(mod, "suzu_sync_start", mgmt_api_.sync_start);
+  LoadSym(mod, "suzu_sync_identity_json", mgmt_api_.sync_identity_json);
+  LoadSym(mod, "suzu_sync_peers_json", mgmt_api_.sync_peers_json);
+  LoadSym(mod, "suzu_sync_pair", mgmt_api_.sync_pair);
+  LoadSym(mod, "suzu_sync_confirm", mgmt_api_.sync_confirm);
+  LoadSym(mod, "suzu_sync_now", mgmt_api_.sync_now);
+  LoadSym(mod, "suzu_sync_set_peer", mgmt_api_.sync_set_peer);
+  LoadSym(mod, "suzu_sync_forget", mgmt_api_.sync_forget);
 
   SuzuBuildInfo info;
   SUZU_STRUCT_INIT(SuzuBuildInfo, info);

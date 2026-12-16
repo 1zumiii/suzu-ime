@@ -541,7 +541,7 @@ SUZU_CORE_API SuzuStatus suzu_core_deleted_word_restore_json(SuzuCore *core, con
  * 事件在核心的内部线程上回调，detail 为一层 JSON：
  *   "pair_code"   {"peer","name","platform","code","incoming","role"}  请用户核对短码后调用 suzu_sync_confirm
  *                 （60 秒内）；role 为本机的角色：host 主机 / client 连接方
- *   "paired"      {"peer","name","platform"}                     已加入信任列表，随后自动同步一次
+ *   "paired"      {"peer","name","platform"}                     已加入信任列表（不自动同步，由用户点“立即同步”）
  *   "pair_failed" {"peer","error"}                               取消、超时、被拒或中断，没有传任何数据
  *   "synced"      {"peer","ok","error","note","userdb_sent","userdb_received","config_sent","config_received",
  *                  "config_applied"}                             config_applied 为写入的配置项（JSON 数组的字符串），
@@ -549,7 +549,7 @@ SUZU_CORE_API SuzuStatus suzu_core_deleted_word_restore_json(SuzuCore *core, con
 typedef struct SuzuSync SuzuSync;
 typedef void (*SuzuSyncCallback)(void *user_data, const char *event, const char *detail_json);
 
-/* device_name 为显示给对方的名称，platform 为 "macos" / "windows"。本机身份保存在用户目录的 suzu_sync/。 */
+/* device_name 为显示给对方的名称，platform 为 "macos" / "windows" / "android"。本机身份保存在用户目录的 suzu_sync/。 */
 SUZU_CORE_API SuzuStatus suzu_sync_create(SuzuCore *core, const char *device_name, const char *platform,
                                           SuzuSyncCallback callback, void *user_data, SuzuSync **out);
 /* 停止监听并等进行中的配对、同步结束。 */

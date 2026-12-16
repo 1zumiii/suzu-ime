@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "appearance_store.h"
+#include "device_sync.h"
 #include "util/json_lite.h"
 
 namespace suzu::win::server {
@@ -46,7 +47,7 @@ bool ControlDispatcher::IsOffQueueAction(const std::string& action) noexcept {
          action == "models.list" || action == "models.install_staged" ||
          action == "migration.preview" || action == "migration.execute" ||
          action.rfind("dicts.", 0) == 0 || action.rfind("pleroma.", 0) == 0 ||
-         action.rfind("user_dict.deleted.", 0) == 0;
+         action.rfind("user_dict.deleted.", 0) == 0 || action.rfind("sync.", 0) == 0;
 }
 
 void ControlDispatcher::TriggerSyncUserData() const {
@@ -140,6 +141,17 @@ void ControlDispatcher::DispatchOffQueue(const std::string& action,
   if (!suzu::input::json::parse_flat_object(payload_json, &kv, &perr)) {
     out_status = SUZU_E_VALIDATION;
     out_result_json = "{\"error\":\"请求 JSON 格式无效\"}";
+    return;
+  }
+
+  // ---- 设备同步（ime-201）。配对、同步都在核心的后台线程上进行，这里只发起、读状态
+  if (action.rfind("sync.", 0) == 0) {
+    if (!ctx_.is_writer || device_sync_ == nullptr) {
+      out_status = SUZU_E_NOT_READY;
+      out_result_json = "{\"error\":\"当前会话为只读实例，不能使用设备同步\"}";
+      return;
+    }
+    device_sync_->Handle(action, kv, out_status, out_result_json);
     return;
   }
 

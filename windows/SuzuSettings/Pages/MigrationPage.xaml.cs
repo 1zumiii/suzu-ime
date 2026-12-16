@@ -1,11 +1,28 @@
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using SuzuSettings.Services;
 using SuzuSettings.ViewModels;
 
 namespace SuzuSettings.Pages;
 
+/// <summary>
+/// “同步与迁移”页。上半部分是设备同步（ime-201），照 macOS 的 SyncView：本机、已配对的设备（每台一张卡片，
+/// 同步选项默认折叠）、附近的设备（开关默认关）。同步服务在 SuzuServer 里，本页打开时每秒读一次状态，
+/// 状态变了才重画。下半部分是从小狼毫迁移，收在折叠面板里。
+/// </summary>
 public sealed partial class MigrationPage : Page
 {
+    private DispatcherQueueTimer? _timer;
+    private readonly HashSet<string> _expanded = new();
+    private readonly Dictionary<string, bool> _asHost = new();   // 附近设备的“本机角色”选择，默认主机
+    private ContentDialog? _pairDialog;
+    private string _pairDialogPeer = "";
+    private bool _dialogOpen;
+
     public MigrationPage()
     {
         InitializeComponent();
@@ -13,18 +30,444 @@ public sealed partial class MigrationPage : Page
 
     public MigrationViewModel? ViewModel { get; private set; }
 
+    private SyncViewModel? Sync => ViewModel?.Sync;
+
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
         ViewModel = e.Parameter as MigrationViewModel;
         Bindings.Update();
+        if (Sync != null)
+        {
+            Sync.StateChanged += OnSyncStateChanged;
+            Sync.PropertyChanged += OnSyncPropertyChanged;
+            Render();
+            _ = Sync.AppearAsync();
+            _timer = DispatcherQueue.CreateTimer();
+            _timer.Interval = TimeSpan.FromSeconds(1);
+            _timer.Tick += (_, _) => _ = Sync?.RefreshAsync();
+            _timer.Start();
+        }
     }
 
     // Frame 每次导航都会新建页面，而视图模型是同一个。离开时停掉 x:Bind 的监听，
     // 否则已卸载的旧页面仍会响应视图模型的变更（外观页因此出现过越界崩溃）。
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
+        _timer?.Stop();
+        _timer = null;
+        if (Sync != null)
+        {
+            Sync.StateChanged -= OnSyncStateChanged;
+            Sync.PropertyChanged -= OnSyncPropertyChanged;
+        }
+        _pairDialog?.Hide();
         Bindings.StopTracking();
         base.OnNavigatedFrom(e);
     }
+
+    private void OnSyncStateChanged(object? sender, EventArgs e)
+    {
+        Render();
+        UpdatePairDialog();
+    }
+
+    private void OnSyncPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(SyncViewModel.Notice)) Render();
+    }
+
+    // ------------------------------------------------------------------ 画界面
+
+    private void Render()
+    {
+        SyncViewModel? vm = Sync;
+        SyncHost.Children.Clear();
+        if (vm == null) return;
+        SyncState s = vm.State;
+
+        SyncHost.Children.Add(SectionTitle("设备同步", first: true));
+        if (!vm.Available)
+        {
+            SyncHost.Children.Add(Card(Caption(vm.Error)));
+            return;
+        }
+
+        // 本机
+        var self = new StackPanel { Spacing = 4 };
+        self.Children.Add(Row(new TextBlock { Text = "设备名称", VerticalAlignment = VerticalAlignment.Center },
+            new TextBlock { Text = s.Name, Foreground = Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center }));
+        if (vm.Notice.Length > 0) self.Children.Add(Caption(vm.Notice));
+        SyncHost.Children.Add(Card(self));
+
+        // 已配对的设备
+        SyncHost.Children.Add(SectionTitle("已配对的设备"));
+        if (s.Peers.Count == 0)
+        {
+            var empty = Caption("暂无已配对的设备");
+            empty.HorizontalAlignment = HorizontalAlignment.Center;
+            empty.Margin = new Thickness(0, 10, 0, 10);
+            SyncHost.Children.Add(Card(empty));
+        }
+        foreach (SyncPeer p in s.Peers) SyncHost.Children.Add(PeerCard(vm, p));
+
+        // 附近的设备
+        SyncHost.Children.Add(SectionTitle("附近的设备"));
+        SyncHost.Children.Add(NearbyCard(vm, s));
+        if (s.NearbyOn)
+        {
+            var foot = Caption("配对时，请在两台设备上打开“同步与迁移”页面。");
+            foot.Margin = new Thickness(2, 0, 0, 0);
+            SyncHost.Children.Add(foot);
+        }
+    }
+
+    private UIElement PeerCard(SyncViewModel vm, SyncPeer p)
+    {
+        var root = new StackPanel { Spacing = 0 };
+
+        // 第一行：图标、名称与角色、状态；右边“立即同步”
+        var head = new Grid { ColumnSpacing = 12 };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var icon = new FontIcon { Glyph = Glyph(p.Platform), FontSize = 20, Foreground = Brush("AccentTextFillColorPrimaryBrush"), VerticalAlignment = VerticalAlignment.Center };
+        head.Children.Add(icon);
+        var title = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        var nameRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        nameRow.Children.Add(new TextBlock { Text = p.Name.Length > 0 ? p.Name : p.Id, VerticalAlignment = VerticalAlignment.Center });
+        nameRow.Children.Add(RoleBadge(p.Host));
+        title.Children.Add(nameRow);
+        title.Children.Add(Caption(SyncViewModel.StatusText(p, vm.State.NearbyOn, vm.IsNear(p), DateTimeOffset.Now)));
+        Grid.SetColumn(title, 1);
+        head.Children.Add(title);
+        UIElement action;
+        if (vm.State.Busy.Contains(p.Id))
+        {
+            var busy = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+            busy.Children.Add(new ProgressRing { IsActive = true, Width = 16, Height = 16 });
+            busy.Children.Add(Caption("正在同步…"));
+            action = busy;
+        }
+        else
+        {
+            var btn = new Button { Content = "立即同步", VerticalAlignment = VerticalAlignment.Center, IsEnabled = vm.IsNear(p) || p.Addr.Length > 0 };
+            btn.Click += (_, _) => _ = vm.SyncNowAsync(p.Id);
+            action = btn;
+        }
+        Grid.SetColumn((FrameworkElement)action, 2);
+        head.Children.Add(action);
+        root.Children.Add(head);
+
+        // 同步选项（默认折叠，点整行展开）
+        bool open = _expanded.Contains(p.Id);
+        root.Children.Add(Divider(new Thickness(0, 12, 0, 0)));
+        var optHead = new Grid { Padding = new Thickness(0, 10, 0, 10), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+        optHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        optHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        optHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        optHead.Children.Add(new TextBlock { Text = "同步选项", VerticalAlignment = VerticalAlignment.Center });
+        var summary = Caption(SyncViewModel.OptionsSummary(p));
+        summary.VerticalAlignment = VerticalAlignment.Center;
+        summary.Margin = new Thickness(0, 0, 10, 0);
+        Grid.SetColumn(summary, 1);
+        optHead.Children.Add(summary);
+        var chevron = new FontIcon { Glyph = open ? "" : "", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(chevron, 2);
+        optHead.Children.Add(chevron);
+        optHead.Tapped += (_, _) =>
+        {
+            if (!_expanded.Remove(p.Id)) _expanded.Add(p.Id);
+            Render();
+        };
+        AutomationName(optHead, "同步选项");
+        root.Children.Add(optHead);
+        if (open)
+        {
+            root.Children.Add(Divider());
+            root.Children.Add(ToggleRow("同步词频", "合并两台设备的用户词典", p.Userdb, on => vm.SetUserdbAsync(p.Id, on)));
+            root.Children.Add(Divider());
+            root.Children.Add(ToggleRow("同步小黑屋", "合并删词、隐藏与置顶记录", p.Cold, on => vm.SetColdAsync(p.Id, on)));
+            root.Children.Add(Divider());
+            root.Children.Add(ToggleRow("同步最近用词", "合并两台设备的近期用词", p.Recent, on => vm.SetRecentAsync(p.Id, on)));
+            root.Children.Add(Divider());
+            if (p.Host)
+            {
+                root.Children.Add(ToggleRow("同步配置到对方", $"本机是主机，本机的配置会整份覆盖 {p.Name}", p.Config, on => vm.SetConfigAsync(p.Id, on)));
+            }
+            else
+            {
+                var row = Row(new TextBlock { Text = "同步配置", VerticalAlignment = VerticalAlignment.Center }, Caption($"由主机 {p.Name} 决定"));
+                row.Padding = new Thickness(0, 10, 0, 10);
+                root.Children.Add(row);
+            }
+        }
+
+        // 解除配对
+        root.Children.Add(Divider());
+        var forget = new HyperlinkButton
+        {
+            Content = "解除配对",
+            Foreground = Brush("SystemFillColorCriticalBrush"),
+            Padding = new Thickness(0, 8, 0, 0),
+        };
+        forget.Click += async (_, _) => await ConfirmForgetAsync(vm, p);
+        root.Children.Add(forget);
+        return Card(root);
+    }
+
+    private UIElement NearbyCard(SyncViewModel vm, SyncState s)
+    {
+        var root = new StackPanel { Spacing = 0 };
+        root.Children.Add(ToggleRow("发现附近的设备", "关闭后不查找附近的设备，本机也不会被发现", s.NearbyOn, on => vm.SetNearbyAsync(on), padTop: false));
+        if (!s.NearbyOn) return Card(root);
+
+        var paired = s.Peers.Select(p => p.Id).ToHashSet();
+        var others = s.Nearby.Where(n => !paired.Contains(n.Id)).ToList();
+        foreach (SyncNearby n in others)
+        {
+            root.Children.Add(Divider());
+            var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 8, 0, 8) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(new FontIcon { Glyph = Glyph(n.Platform), FontSize = 18, VerticalAlignment = VerticalAlignment.Center });
+            var name = new TextBlock { Text = n.Name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            Grid.SetColumn(name, 1);
+            row.Children.Add(name);
+            bool asHost = !_asHost.TryGetValue(n.Id, out bool h) || h;
+            var role = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            string group = "role-" + n.Id;
+            var hostRadio = new RadioButton { Content = "主机", GroupName = group, IsChecked = asHost, IsEnabled = !s.Pairing, MinWidth = 0 };
+            var clientRadio = new RadioButton { Content = "连接方", GroupName = group, IsChecked = !asHost, IsEnabled = !s.Pairing, MinWidth = 0 };
+            hostRadio.Checked += (_, _) => _asHost[n.Id] = true;
+            clientRadio.Checked += (_, _) => _asHost[n.Id] = false;
+            role.Children.Add(hostRadio);
+            role.Children.Add(clientRadio);
+            AutomationName(role, "本机角色");
+            Grid.SetColumn(role, 2);
+            row.Children.Add(role);
+            var pair = new Button { Content = s.Pairing ? "正在连接…" : "配对", IsEnabled = !s.Pairing, VerticalAlignment = VerticalAlignment.Center };
+            pair.Click += (_, _) => _ = vm.PairAsync(n.Id, !_asHost.TryGetValue(n.Id, out bool v) || v);
+            Grid.SetColumn(pair, 3);
+            row.Children.Add(pair);
+            root.Children.Add(row);
+        }
+
+        root.Children.Add(Divider());
+        var foot = new Grid { Padding = new Thickness(0, 10, 0, 0) };
+        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        if (s.Searching)
+        {
+            var searching = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            searching.Children.Add(new ProgressRing { IsActive = true, Width = 16, Height = 16 });
+            searching.Children.Add(Caption("正在查找附近的设备…"));
+            foot.Children.Add(searching);
+        }
+        else
+        {
+            var done = Caption(others.Count > 0 ? "查找完成" : "没有找到其他设备");
+            done.VerticalAlignment = VerticalAlignment.Center;
+            foot.Children.Add(done);
+            var again = new Button { Content = "重新查找" };
+            again.Click += (_, _) => _ = vm.DiscoverAsync();
+            Grid.SetColumn(again, 1);
+            foot.Children.Add(again);
+        }
+        root.Children.Add(foot);
+        return Card(root);
+    }
+
+    // ------------------------------------------------------------------ 弹窗
+
+    private void UpdatePairDialog()
+    {
+        SyncPrompt? p = Sync?.State.Prompt;
+        if (p == null)
+        {
+            // 对方取消或超时：关掉还开着的核码弹窗
+            if (_dialogOpen) _pairDialog?.Hide();
+            return;
+        }
+        if (_dialogOpen && _pairDialogPeer == p.Peer) return;
+        if (_dialogOpen) return;   // 同时只开一个弹窗
+        _ = ShowPairDialogAsync(p);
+    }
+
+    private async Task ShowPairDialogAsync(SyncPrompt p)
+    {
+        SyncViewModel? vm = Sync;
+        if (vm == null || XamlRoot == null) return;
+        var root = new StackPanel { Spacing = 14, HorizontalAlignment = HorizontalAlignment.Center, MinWidth = 320 };
+        root.Children.Add(new FontIcon { Glyph = "", FontSize = 32, Foreground = Brush("AccentTextFillColorPrimaryBrush") });
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
+        titleRow.Children.Add(new TextBlock { Text = "确认配对码", FontSize = 18, FontWeight = FontWeights.SemiBold });
+        titleRow.Children.Add(RoleBadge(p.Host));
+        root.Children.Add(titleRow);
+        root.Children.Add(new TextBlock
+        {
+            Text = SyncViewModel.FormatCode(p.Code),
+            FontSize = 40,
+            FontWeight = FontWeights.Bold,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            IsTextSelectionEnabled = false,
+        });
+        var hint = Caption($"请确认 {p.Name} 上显示的配对码一致。\n两台设备均确认后即可完成配对。");
+        hint.TextAlignment = TextAlignment.Center;
+        hint.HorizontalAlignment = HorizontalAlignment.Center;
+        root.Children.Add(hint);
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Content = root,
+            PrimaryButtonText = "确认配对",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            RequestedTheme = ActualTheme,
+            Language = "zh-CN",
+        };
+        _pairDialog = dialog;
+        _pairDialogPeer = p.Peer;
+        _dialogOpen = true;
+        ContentDialogResult result;
+        try
+        {
+            result = await dialog.ShowAsync();
+        }
+        catch (Exception)
+        {
+            // 已有别的弹窗开着：不抢，等下次状态刷新再弹
+            _dialogOpen = false;
+            _pairDialog = null;
+            return;
+        }
+        _dialogOpen = false;
+        _pairDialog = null;
+        // 弹窗被关掉时配对已经结束（对方取消、超时）就不必再回复
+        if (vm.State.Prompt?.Peer == p.Peer) await vm.ConfirmAsync(result == ContentDialogResult.Primary);
+    }
+
+    private async Task ConfirmForgetAsync(SyncViewModel vm, SyncPeer p)
+    {
+        if (XamlRoot == null || _dialogOpen) return;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "解除配对",
+            Content = new TextBlock { Text = $"之后与“{p.Name}”不再同步，要同步得重新配对。", TextWrapping = TextWrapping.Wrap },
+            PrimaryButtonText = "解除配对",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+            RequestedTheme = ActualTheme,
+            Language = "zh-CN",
+        };
+        _dialogOpen = true;
+        try
+        {
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary) await vm.ForgetAsync(p.Id);
+        }
+        catch (Exception)
+        {
+        }
+        finally
+        {
+            _dialogOpen = false;
+        }
+        UpdatePairDialog();
+    }
+
+    // ------------------------------------------------------------------ 小部件
+
+    private static Brush Brush(string key) =>
+        Application.Current.Resources.TryGetValue(key, out object? b) && b is Brush brush ? brush : new SolidColorBrush(Microsoft.UI.Colors.Gray);
+
+    private static TextBlock Caption(string text) => new()
+    {
+        Text = text,
+        FontSize = 12,
+        TextWrapping = TextWrapping.Wrap,
+        Foreground = Brush("TextFillColorSecondaryBrush"),
+    };
+
+    private static TextBlock SectionTitle(string text, bool first = false)
+    {
+        var t = new TextBlock { Text = text, Style = (Style)Application.Current.Resources["SectionTitleStyle"] };
+        if (first) t.Margin = new Thickness(0, 0, 0, 8);
+        return t;
+    }
+
+    private static Border Card(UIElement child) => new()
+    {
+        Style = (Style)Application.Current.Resources["SettingsCardStyle"],
+        Child = child,
+    };
+
+    private static Border Divider(Thickness? margin = null) => new()
+    {
+        Height = 1,
+        Background = Brush("DividerStrokeColorDefaultBrush"),
+        Margin = margin ?? new Thickness(0),
+    };
+
+    private static Grid Row(FrameworkElement left, FrameworkElement right)
+    {
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.Children.Add(left);
+        Grid.SetColumn(right, 1);
+        right.VerticalAlignment = VerticalAlignment.Center;
+        g.Children.Add(right);
+        return g;
+    }
+
+    private static Grid ToggleRow(string title, string desc, bool on, Func<bool, Task> changed, bool padTop = true)
+    {
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock { Text = title });
+        text.Children.Add(new TextBlock
+        {
+            Text = desc,
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = Brush("TextFillColorSecondaryBrush"),
+            Margin = new Thickness(0, 2, 0, 0),
+        });
+        var toggle = new ToggleSwitch { MinWidth = 0, OnContent = "", OffContent = "", IsOn = on };
+        AutomationName(toggle, title);
+        toggle.Toggled += (_, _) => _ = changed(toggle.IsOn);   // 先设 IsOn 再挂事件，画界面时不触发
+        var row = Row(text, toggle);
+        row.Padding = new Thickness(0, padTop ? 10 : 0, 0, 10);
+        return row;
+    }
+
+    private static Border RoleBadge(bool host)
+    {
+        string key = host ? "AccentTextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush";
+        Brush fg = Brush(key);
+        Brush bg = fg is SolidColorBrush sc
+            ? new SolidColorBrush(Windows.UI.Color.FromArgb(36, sc.Color.R, sc.Color.G, sc.Color.B))
+            : Brush("SubtleFillColorSecondaryBrush");
+        return new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(8, 1, 8, 2),
+            Background = bg,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock { Text = host ? "主机" : "连接方", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = fg },
+        };
+    }
+
+    private static string Glyph(string platform) => platform switch
+    {
+        "android" => "",               // 手机
+        "macos" or "windows" => "",    // 笔记本
+        _ => "",                       // 台式机
+    };
+
+    private static void AutomationName(DependencyObject d, string name) =>
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(d, name);
 }
