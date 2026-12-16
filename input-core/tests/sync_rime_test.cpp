@@ -1,0 +1,295 @@
+// 无窗口集成测试：两台“设备”（两个进程，各自一个 Rime 与用户目录）在本机回环上配对并同步（ime-201）。
+// 覆盖：真实的 Rime 同步（维护线程异步进行，要等它结束）、对方的词频合并进本机词典、配置单向整份覆盖。
+// librime 一个进程只能有一个实例，所以 fork 出 B；只在 POSIX 上跑。
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <thread>
+
+#include "suzu_core.h"
+
+namespace fs = std::filesystem;
+
+namespace {
+
+int g_failures = 0;
+const char * g_role = "A";
+
+#define CHECK(cond)                                                                        \
+    do {                                                                                   \
+        if (!(cond)) {                                                                     \
+            std::fprintf(stderr, "[%s] %s:%d: 检查失败：%s\n", g_role, __FILE__, __LINE__, #cond); \
+            ++g_failures;                                                                  \
+        }                                                                                  \
+    } while (0)
+
+void write_text(const fs::path & p, const std::string & content) {
+    fs::create_directories(p.parent_path());
+    std::ofstream ofs(p, std::ios::binary);
+    ofs << content;
+}
+
+std::string read_text(const fs::path & p) {
+    std::ifstream ifs(p, std::ios::binary);
+    std::ostringstream ss;
+    ss << ifs.rdbuf();
+    return ss.str();
+}
+
+// 主词典按桌面端的名字叫 rime_ice（同步按主词典名收发快照）
+void setup_shared(const fs::path & shared) {
+    write_text(shared / "default.yaml", "config_version: '1.0'\nschema_list:\n  - schema: rime_ice\nmenu:\n  page_size: 5\n");
+    write_text(shared / "rime_ice.dict.yaml", "---\nname: rime_ice\nversion: \"1.0\"\nsort: by_weight\n...\n行\txing\t300\n星\txing\t100\n和\the\t300\n河\the\t100\n");
+    write_text(shared / "rime_ice.schema.yaml", R"(schema:
+  schema_id: rime_ice
+  name: "同步测试方案"
+  version: "1.0"
+switches:
+  - name: ascii_mode
+    reset: 0
+menu:
+  page_size: 5
+engine:
+  processors: [ascii_composer, speller, selector, navigator, express_editor]
+  segmentors: [ascii_segmentor, abc_segmentor, fallback_segmentor]
+  translators: [script_translator]
+speller:
+  alphabet: zyxwvutsrqponmlkjihgfedcba
+translator:
+  dictionary: rime_ice
+  enable_user_dict: true
+)");
+}
+
+void wait_idle(SuzuCore * core) {
+    for (int i = 0; i < 3000; ++i) {
+        if (!suzu_core_is_maintaining(core) && suzu_core_deploy_state(core) != SUZU_DEPLOY_RUNNING) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
+
+SuzuCore * create_core(const fs::path & shared, const fs::path & user) {
+    SuzuCoreConfig cfg;
+    SUZU_STRUCT_INIT(SuzuCoreConfig, cfg);
+    const std::string s = shared.u8string(), u = user.u8string(), l = (user / "logs").u8string();
+    cfg.shared_data_dir = s.c_str();
+    cfg.user_data_dir = u.c_str();
+    cfg.log_dir = l.c_str();
+    cfg.app_name = "rime.suzu.test.sync";
+    cfg.distribution_name = "SuzuTest";
+    cfg.distribution_code_name = "SuzuTest";
+    cfg.distribution_version = "0.1.0";
+    SuzuCore * core = nullptr;
+    CHECK(suzu_core_create(&cfg, &core) == SUZU_OK);
+    if (core) wait_idle(core);
+    return core;
+}
+
+// 事件：配对码到了就确认；同步结果计数
+struct Events {
+    std::mutex mu;
+    std::condition_variable cv;
+    int synced_ok = 0, synced_fail = 0, paired = 0, failed = 0;
+    std::string last_synced;
+    SuzuSync * sync = nullptr;
+};
+Events g_ev;
+
+std::string field(const std::string & json, const std::string & key) {
+    const std::string k = "\"" + key + "\":";
+    auto p = json.find(k);
+    if (p == std::string::npos) return {};
+    p += k.size();
+    if (json[p] == '"') {
+        auto e = json.find('"', p + 1);
+        return json.substr(p + 1, e - p - 1);
+    }
+    auto e = json.find_first_of(",}", p);
+    return json.substr(p, e - p);
+}
+
+void on_event(void *, const char * event, const char * detail) {
+    const std::string e = event, d = detail;
+    if (e == "pair_code") {
+        suzu_sync_confirm(g_ev.sync, field(d, "peer").c_str(), true);
+        return;
+    }
+    std::lock_guard<std::mutex> lk(g_ev.mu);
+    if (e == "paired") g_ev.paired++;
+    else if (e == "pair_failed") {
+        g_ev.failed++;
+        std::fprintf(stderr, "[%s] pair_failed %s\n", g_role, d.c_str());
+    } else if (e == "synced") {
+        if (field(d, "ok") == "true") g_ev.synced_ok++;
+        else {
+            g_ev.synced_fail++;
+            std::fprintf(stderr, "[%s] synced %s\n", g_role, d.c_str());
+        }
+        g_ev.last_synced = d;
+    }
+    g_ev.cv.notify_all();
+}
+
+bool wait_synced(int n, int seconds) {
+    std::unique_lock<std::mutex> lk(g_ev.mu);
+    return g_ev.cv.wait_for(lk, std::chrono::seconds(seconds),
+                            [&] { return g_ev.synced_ok + g_ev.synced_fail >= n || g_ev.failed > 0; }) &&
+           g_ev.synced_ok >= n;
+}
+
+std::string installation_id(const fs::path & user) {
+    const std::string t = read_text(user / "installation.yaml");
+    auto p = t.find("installation_id:");
+    if (p == std::string::npos) return {};
+    p = t.find_first_not_of(" \t\"", p + 16);
+    auto e = t.find_first_of("\"\r\n", p);
+    return t.substr(p, e - p);
+}
+
+void type_and_pick(SuzuCore * core, const std::string & pinyin, const std::string & word) {
+    SuzuSession * sess = nullptr;
+    CHECK(suzu_session_create(core, &sess) == SUZU_OK);
+    if (!sess) return;
+    SuzuHostInfo host;
+    SUZU_STRUCT_INIT(SuzuHostInfo, host);
+    const SuzuSnapshot * snap = nullptr;
+    suzu_session_activate(sess, &host, &snap);
+    suzu_snapshot_release(snap);
+    snap = nullptr;
+    for (char ch : pinyin) {
+        if (snap) suzu_snapshot_release(snap);
+        snap = nullptr;
+        suzu_session_process_key(sess, ch, 0, &snap);
+    }
+    int idx = -1;
+    for (uint32_t i = 0; snap && i < snap->candidate_count; ++i)
+        if (snap->candidates[i].text && word == snap->candidates[i].text) idx = static_cast<int>(i);
+    CHECK(idx >= 0);
+    suzu_snapshot_release(snap);
+    const SuzuSnapshot * sel = nullptr;
+    if (idx >= 0) CHECK(suzu_session_command(sess, SUZU_CMD_SELECT, idx, &sel) == SUZU_OK);
+    if (sel) suzu_snapshot_release(sel);
+    suzu_session_destroy(sess);
+}
+
+// B：监听、等两次同步，再看自己的词典里有没有 A 打的字、设置有没有被 A 覆盖
+int run_b(const fs::path & root) {
+    g_role = "B";
+    const fs::path user = root / "b";
+    SuzuCore * core = create_core(root / "shared", user);
+    if (!core) return 1;
+    {
+        // 输入法用过一次就有了本机词典（Rime 只合并本机已有的词典）；B 激活过但没打过字
+        SuzuSession * sess = nullptr;
+        CHECK(suzu_session_create(core, &sess) == SUZU_OK);
+        SuzuHostInfo host;
+        SUZU_STRUCT_INIT(SuzuHostInfo, host);
+        const SuzuSnapshot * snap = nullptr;
+        if (sess) suzu_session_activate(sess, &host, &snap);
+        suzu_snapshot_release(snap);
+        suzu_session_destroy(sess);
+    }
+    CHECK(suzu_sync_create(core, "Device B", "macos", on_event, nullptr, &g_ev.sync) == SUZU_OK);
+    int32_t port = 0;
+    CHECK(suzu_sync_start(g_ev.sync, 0, &port) == SUZU_OK);
+    write_text(root / "port.tmp", std::to_string(port));
+    fs::rename(root / "port.tmp", root / "port");
+
+    CHECK(wait_synced(2, 120));
+    suzu_sync_destroy(g_ev.sync);
+
+    // 再同步一次，让 Rime 导出合并后的本机快照
+    CHECK(suzu_core_sync_user_data(core) == SUZU_OK);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    wait_idle(core);
+    const std::string mine = read_text(user / "sync" / installation_id(user) / "rime_ice.userdb.txt");
+    CHECK(mine.find("\t星\t") != std::string::npos);
+
+    char * values = nullptr;
+    const std::string u = user.u8string();
+    CHECK(suzu_settings_read_json(u.c_str(), &values) == SUZU_OK);
+    CHECK(values && std::string(values).find("\"suzu_personal/recent\":false") != std::string::npos);
+    suzu_string_free(values);
+    suzu_core_destroy(core);
+    return g_failures == 0 ? 0 : 1;
+}
+
+int run_a(const fs::path & root, pid_t child) {
+    const fs::path user = root / "a";
+    SuzuCore * core = create_core(root / "shared", user);
+    if (!core) return 1;
+    type_and_pick(core, "xing", "星");   // A 打过“星”，B 没打过
+
+    int port = 0;
+    for (int i = 0; i < 600 && !port; i++) {
+        if (fs::exists(root / "port")) port = std::atoi(read_text(root / "port").c_str());
+        else std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    CHECK(port > 0);
+    CHECK(suzu_sync_create(core, "Device A", "macos", on_event, nullptr, &g_ev.sync) == SUZU_OK);
+    int32_t my_port = 0;
+    CHECK(suzu_sync_start(g_ev.sync, 0, &my_port) == SUZU_OK);
+    // A 改一项设置，配对时选本机做主机：配对后不自动同步，显式触发首次同步（直接用配对记住的地址）
+    const std::string u = user.u8string();
+    char * errs = nullptr;
+    CHECK(suzu_settings_write_json(u.c_str(), R"({"suzu_personal/recent":false})", &errs) == SUZU_OK);
+    suzu_string_free(errs);
+    CHECK(suzu_sync_pair(g_ev.sync, "127.0.0.1", port, true) == SUZU_OK);
+    {
+        std::unique_lock<std::mutex> lk(g_ev.mu);
+        CHECK(g_ev.cv.wait_for(lk, std::chrono::seconds(30), [] { return g_ev.paired >= 1 || g_ev.failed > 0; }));
+    }
+    CHECK(g_ev.paired == 1);
+    CHECK(g_ev.synced_ok == 0);
+
+    char * peers = nullptr;
+    CHECK(suzu_sync_peers_json(g_ev.sync, &peers) == SUZU_OK);
+    const std::string peer = peers ? field(peers, "id") : "";
+    suzu_string_free(peers);
+    CHECK(!peer.empty());
+    CHECK(suzu_sync_now(g_ev.sync, peer.c_str(), "", 0) == SUZU_OK);
+    CHECK(wait_synced(1, 120));
+    CHECK(field(g_ev.last_synced, "userdb_sent") == "true");
+    CHECK(field(g_ev.last_synced, "config_sent") == "true");
+
+    // 再同步一次（B 没打过字，A 的快照没变：这次没有新内容，仍然成功）
+    CHECK(suzu_sync_now(g_ev.sync, peer.c_str(), "127.0.0.1", port) == SUZU_OK);
+    CHECK(wait_synced(2, 120));
+    suzu_sync_destroy(g_ev.sync);
+    suzu_core_destroy(core);
+
+    int status = 0;
+    waitpid(child, &status, 0);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    return g_failures == 0 ? 0 : 1;
+}
+
+}  // namespace
+
+int main(int argc, char ** argv) {
+    if (argc < 2) {
+        std::fprintf(stderr, "用法：%s <临时测试目录>\n", argv[0]);
+        return 2;
+    }
+    const fs::path root = fs::u8path(argv[1]);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    setup_shared(root / "shared");
+    fs::create_directories(root / "a");
+    fs::create_directories(root / "b");
+    std::fflush(nullptr);
+    const pid_t child = fork();   // 在创建任何核心之前分出 B
+    if (child < 0) return 2;
+    if (child == 0) _exit(run_b(root));
+    const int rc = run_a(root, child);
+    std::printf(rc == 0 ? "sync_rime_test: OK\n" : "sync_rime_test: FAILED\n");
+    return rc;
+}

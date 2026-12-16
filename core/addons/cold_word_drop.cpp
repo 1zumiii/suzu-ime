@@ -595,4 +595,8 @@ ColdDropRestoreStatus restore_cold_dropped_word(const std::string & user_dir, co
     return ColdDropRestoreStatus::Ok;
 }
 
+void reload_cold_word_store(const std::string & user_dir) {
+    if (!user_dir.empty()) get_or_load_store(user_dir, /*force_reload=*/true);
+}
+
 }  // namespace suzu::addons

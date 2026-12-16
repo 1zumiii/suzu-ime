@@ -1,0 +1,562 @@
+// 设备同步模块单元测试（ime-201）：配置同步、词典快照、加密通道、习惯合并与服务状态机。
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+#include "settings/settings.h"
+#include "sync/channel.h"
+#include "sync/habits_sync.h"
+#include "sync/service.h"
+#include "sync/userdb_sync.h"
+#include "util/json_lite.h"
+
+namespace fs = std::filesystem;
+using namespace suzu::input;
+
+namespace {
+
+int g_failed = 0, g_checks = 0;
+const char * g_case = "";
+
+#define CHECK(cond)                                                                       \
+    do {                                                                                  \
+        g_checks++;                                                                       \
+        if (!(cond)) {                                                                    \
+            g_failed++;                                                                   \
+            std::fprintf(stderr, "FAIL [%s] %s:%d: %s\n", g_case, __FILE__, __LINE__, #cond); \
+        }                                                                                 \
+    } while (0)
+
+#define CHECK_EQ(a, b)                                                                              \
+    do {                                                                                            \
+        g_checks++;                                                                                 \
+        auto va_ = (a);                                                                             \
+        auto vb_ = (b);                                                                             \
+        if (!(va_ == vb_)) {                                                                        \
+            g_failed++;                                                                             \
+            std::ostringstream o_;                                                                  \
+            o_ << va_ << " != " << vb_;                                                             \
+            std::fprintf(stderr, "FAIL [%s] %s:%d: %s == %s (%s)\n", g_case, __FILE__, __LINE__, #a, #b, \
+                         o_.str().c_str());                                                         \
+        }                                                                                           \
+    } while (0)
+
+fs::path g_root;
+
+fs::path fresh_dir(const char * name) {
+    fs::path p = g_root / name;
+    fs::remove_all(p);
+    fs::create_directories(p);
+    return p;
+}
+
+std::string slurp(const fs::path & p) {
+    std::ifstream in(p, std::ios::binary);
+    std::ostringstream o;
+    o << in.rdbuf();
+    return o.str();
+}
+
+void spit(const fs::path & p, const std::string & s) {
+    fs::create_directories(p.parent_path());
+    std::ofstream out(p, std::ios::binary);
+    out << s;
+}
+
+void test_sync_settings_merge() {
+    g_case = "sync_settings";
+    namespace st = suzu::input::settings;
+    const fs::path a = fresh_dir("sync_a"), b = fresh_dir("sync_b");
+    std::string err;
+    // GPU 加速跟设备走、选错修正提示只在 Android，桌面端都不导出
+    std::string ea = st::export_shared(a.u8string());
+    CHECK(ea.find("suzu_ai/hw_accel") == std::string::npos);
+    CHECK(ea.find("suzu_fix/hint") == std::string::npos);
+    CHECK(ea.find("key_binder/drop_cand") != std::string::npos);
+    CHECK(ea.find("@t/") == std::string::npos);
+
+    // A 的配置是很早以前改的，B 刚改过：用 A 覆盖 B，B 就变成 A 的样子，不看谁先谁后
+    CHECK_EQ(st::write_json(a.u8string(), R"({"llm_rerank/typo":false,"llm_rerank/unified/top_gate":2.5})", &err), SUZU_OK);
+    ea = st::export_shared(a.u8string());
+    CHECK_EQ(st::write_json(b.u8string(), R"({"llm_rerank/unified/top_gate":4,"llm_rerank/unified/stick":3})", &err), SUZU_OK);
+    std::vector<std::string> applied;
+    CHECK_EQ(st::import_shared(b.u8string(), ea, st::kDesktop, &applied), SUZU_OK);
+    std::string ra, rb;
+    CHECK_EQ(st::read_json(a.u8string(), &ra), SUZU_OK);
+    CHECK_EQ(st::read_json(b.u8string(), &rb), SUZU_OK);
+    CHECK_EQ(ra, rb);
+    CHECK(rb.find(R"("llm_rerank/unified/top_gate":2.5)") != std::string::npos);
+    CHECK(rb.find(R"("llm_rerank/unified/stick":1.5)") != std::string::npos);   // A 是默认值，同样覆盖
+    // 只给出部分项时，没给出的项不动
+    CHECK_EQ(st::import_shared(b.u8string(), R"({"llm_rerank/typo":true})", st::kDesktop, &applied), SUZU_OK);
+    CHECK(applied == std::vector<std::string>{"llm_rerank/typo"});
+    CHECK_EQ(st::read_json(b.u8string(), &rb), SUZU_OK);
+    CHECK(rb.find(R"("llm_rerank/unified/top_gate":2.5)") != std::string::npos);
+
+    // Android：快捷键、GPU 加速、中英混输、不合法的值、不认识的项都跳过
+    const fs::path phone = fresh_dir("sync_phone");
+    const std::string from_desktop =
+        R"({"key_binder/drop_cand":"Control+k","suzu_ai/hw_accel":true,"llm_rerank/mixed_mode":2,)"
+        R"("llm_rerank/long_sentence_keep":99,"no/such":1,"suzu_personal/pairs":false})";
+    CHECK_EQ(st::import_shared(phone.u8string(), from_desktop, st::kAndroid, &applied), SUZU_OK);
+    CHECK(applied == std::vector<std::string>{"suzu_personal/pairs"});
+    CHECK(slurp(phone / "suzu_rank.yaml").find("suzu_personal/pairs") != std::string::npos);
+    CHECK(!fs::exists(phone / "suzu_settings.yaml"));
+
+    // 两个快捷键撞了：整批写不进去时逐项写，跳过撞的那一项
+    const fs::path c = fresh_dir("sync_keys");
+    CHECK_EQ(st::import_shared(c.u8string(),
+                               R"({"key_binder/drop_cand":"Control+q","key_binder/hide_cand":"Control+q","llm_rerank/typo":false})",
+                               st::kDesktop, &applied),
+             SUZU_OK);
+    CHECK_EQ(applied.size(), (size_t)2);
+    CHECK(slurp(c / "suzu_settings.yaml").find("Control+q") != std::string::npos);
+    CHECK_EQ(st::import_shared(c.u8string(), "not json", st::kDesktop, &applied), SUZU_E_INVALID_ARGUMENT);
+}
+
+void test_sync_userdb_snapshot() {
+    g_case = "sync_userdb";
+    namespace sy = suzu::input::sync;
+    const fs::path u = fresh_dir("sync_userdb");
+    const std::string sync_root = (u / "elsewhere").u8string();
+    spit(u / "installation.yaml", "installation_id: \"me-1\"\nsync_dir: \"" + sync_root + "\"\n");
+    CHECK_EQ(sy::installation_id(u.u8string()), std::string("me-1"));
+    CHECK_EQ(sy::sync_dir(u.u8string()), sync_root);
+
+    // 小狼毫导出的快照是 CRLF，Android 的词典名是 suzu：规范化后换成本机的 rime_ice
+    const std::string phone = "# Rime user dictionary\r\n#@/db_name\tsuzu\r\n#@/db_type\tuserdb\r\n#@/tick\t42\r\n"
+                              "ni hao \t你好\tc=3 d=1.2 t=40\r\n";
+    std::string out, err;
+    CHECK(sy::normalize_snapshot(phone, "rime_ice", &out, &err));
+    CHECK(out.find('\r') == std::string::npos);
+    CHECK(out.find("#@/db_name\trime_ice\n") != std::string::npos);
+    CHECK(out.find("ni hao \t你好\tc=3 d=1.2 t=40\n") != std::string::npos);
+    CHECK(!sy::normalize_snapshot("#@/db_name\tx\n#@/db_type\ttabledb\n", "rime_ice", &out, &err));
+    CHECK(!sy::normalize_snapshot("hello", "rime_ice", &out, &err));
+
+    CHECK_EQ(sy::stage_peer_snapshot(u.u8string(), "phone-2", "rime_ice", phone, &err), SUZU_OK);
+    CHECK(slurp(fs::u8path(sync_root) / "phone-2" / "rime_ice.userdb.txt").find("#@/db_name\trime_ice") != std::string::npos);
+    CHECK_EQ(sy::stage_peer_snapshot(u.u8string(), "me-1", "rime_ice", phone, &err), SUZU_E_INVALID_ARGUMENT);
+    CHECK_EQ(sy::stage_peer_snapshot(u.u8string(), "../x", "rime_ice", phone, &err), SUZU_E_INVALID_ARGUMENT);
+    CHECK_EQ(sy::stage_peer_snapshot(u.u8string(), "pc-3", "rime_ice", "junk", &err), SUZU_E_VALIDATION);
+    CHECK(!fs::exists(fs::u8path(sync_root) / "pc-3"));
+
+    std::string own;
+    CHECK_EQ(sy::read_own_snapshot(u.u8string(), "rime_ice", &own), SUZU_E_NOT_FOUND);
+    spit(fs::u8path(sync_root) / "me-1" / "rime_ice.userdb.txt", "#@/db_name\trime_ice\n#@/db_type\tuserdb\n");
+    CHECK_EQ(sy::read_own_snapshot(u.u8string(), "rime_ice", &own), SUZU_OK);
+    CHECK(own.find("rime_ice") != std::string::npos);
+    // 没有 installation.yaml 时用 <用户目录>/sync，读不到本机 id
+    const fs::path bare = fresh_dir("sync_bare");
+    CHECK_EQ(sy::sync_dir(bare.u8string()), (bare / "sync").u8string());
+    CHECK_EQ(sy::read_own_snapshot(bare.u8string(), "rime_ice", &own), SUZU_E_NOT_READY);
+}
+
+
+// 设备同步的传输（ime-201）：内存管道上握手与防篡改；两个服务在本机回环上配对、拒绝、同步、取消配对
+namespace sync_test {
+namespace sy = suzu::input::sync;
+
+struct Pipe {
+    std::mutex mu;
+    std::condition_variable cv;
+    std::deque<char> q;
+    bool closed = false;
+};
+class MemStream final : public sy::Stream {
+public:
+    MemStream(std::shared_ptr<Pipe> in, std::shared_ptr<Pipe> out) : in_(std::move(in)), out_(std::move(out)) {}
+    bool read_exact(void * buf, size_t n) override {
+        std::unique_lock<std::mutex> lk(in_->mu);
+        auto * p = static_cast<char *>(buf);
+        while (n > 0) {
+            if (!in_->cv.wait_for(lk, std::chrono::seconds(5), [&] { return !in_->q.empty() || in_->closed; })) return false;
+            if (in_->q.empty()) return false;
+            *p++ = in_->q.front();
+            in_->q.pop_front();
+            n--;
+        }
+        return true;
+    }
+    bool write_all(const void * buf, size_t n) override {
+        std::lock_guard<std::mutex> lk(out_->mu);
+        if (tamper_at >= 0 && written_ + n > size_t(tamper_at) && size_t(tamper_at) >= written_) {
+            std::string b(static_cast<const char *>(buf), n);
+            b[size_t(tamper_at) - written_] ^= 1;
+            out_->q.insert(out_->q.end(), b.begin(), b.end());
+            tamper_at = -1;
+        } else {
+            out_->q.insert(out_->q.end(), static_cast<const char *>(buf), static_cast<const char *>(buf) + n);
+        }
+        written_ += n;
+        out_->cv.notify_all();
+        return true;
+    }
+    void close() override {
+        std::lock_guard<std::mutex> lk(out_->mu);
+        out_->closed = true;
+        out_->cv.notify_all();
+    }
+    // 从下一次写出算起的第 off 个字节翻转一位
+    void tamper_next(long off) {
+        std::lock_guard<std::mutex> lk(out_->mu);
+        tamper_at = static_cast<long>(written_) + off;
+    }
+    long tamper_at = -1;
+
+private:
+    std::shared_ptr<Pipe> in_, out_;
+    size_t written_ = 0;
+};
+
+class FakeHost final : public sy::Host {
+public:
+    explicit FakeHost(std::string snap, std::string cfg) : snap_(std::move(snap)), cfg_(std::move(cfg)) {}
+    bool export_userdb(std::string * s, std::string *) override {
+        std::lock_guard<std::mutex> lk(mu);
+        exports++;
+        *s = snap_;
+        return true;
+    }
+    bool import_userdb(const std::string & peer, const std::string & s, std::string *) override {
+        std::lock_guard<std::mutex> lk(mu);
+        got_peer = peer;
+        got_snap.push_back(s);
+        return true;
+    }
+    std::string export_config() override { return cfg_; }
+    bool import_config(const std::string & c, std::string * applied, std::string *) override {
+        std::lock_guard<std::mutex> lk(mu);
+        got_cfg.push_back(c);
+        *applied = "[\"llm_rerank/typo\"]";
+        return true;
+    }
+    std::mutex mu;
+    int exports = 0;
+    std::string got_peer;
+    std::vector<std::string> got_snap, got_cfg;
+
+private:
+    std::string snap_, cfg_;
+};
+
+struct Events {
+    std::mutex mu;
+    std::condition_variable cv;
+    std::vector<std::pair<std::string, std::string>> list;
+    sy::Service::Emit emit() {
+        return [this](const std::string & e, const std::string & d) {
+            std::lock_guard<std::mutex> lk(mu);
+            list.emplace_back(e, d);
+            cv.notify_all();
+        };
+    }
+    // 等第 n 个名为 name 的事件（从 1 数），返回其内容；超时返回空
+    std::string wait(const std::string & name, int n = 1, int ms = 10000) {
+        std::unique_lock<std::mutex> lk(mu);
+        std::string out;
+        cv.wait_for(lk, std::chrono::milliseconds(ms), [&] {
+            int k = 0;
+            for (auto & e : list)
+                if (e.first == name && ++k == n) {
+                    out = e.second;
+                    return true;
+                }
+            return false;
+        });
+        return out;
+    }
+    int count(const std::string & name) {
+        std::lock_guard<std::mutex> lk(mu);
+        int k = 0;
+        for (auto & e : list) k += e.first == name;
+        return k;
+    }
+};
+
+std::string field(const std::string & json, const std::string & key) {
+    std::vector<std::pair<std::string, suzu::input::json::Value>> kv;
+    std::string err;
+    if (!suzu::input::json::parse_flat_object(json, &kv, &err)) return {};
+    for (auto & e : kv) {
+        if (e.first != key) continue;
+        if (e.second.kind == suzu::input::json::Value::String) return e.second.str;
+        if (e.second.kind == suzu::input::json::Value::Bool) return e.second.b ? "true" : "false";
+    }
+    return {};
+}
+
+}  // namespace sync_test
+
+void test_sync_channel() {
+    g_case = "sync_channel";
+    using namespace sync_test;
+    sy::KeyPair a, b;
+    CHECK(sy::make_keypair(&a) && sy::make_keypair(&b));
+    CHECK(sy::device_id_of(a.pub) != sy::device_id_of(b.pub));
+    for (int tamper = 0; tamper < 2; tamper++) {
+        auto p1 = std::make_shared<Pipe>(), p2 = std::make_shared<Pipe>();
+        MemStream si(p2, p1), sr(p1, p2);
+        sy::Handshake hr;
+        std::thread t([&] { hr = sy::handshake_responder(sr, b, {"B", "android"}); });
+        sy::Handshake hi = sy::handshake_initiator(si, a, {"A", "macos"}, sy::Mode::Pair);
+        t.join();
+        CHECK(hi.ok && hr.ok);
+        CHECK_EQ(hi.code.size(), (size_t)6);
+        CHECK_EQ(hi.code, hr.code);
+        CHECK_EQ(hi.peer_id, sy::device_id_of(b.pub));
+        CHECK_EQ(hr.peer_id, sy::device_id_of(a.pub));
+        CHECK_EQ(hr.peer.name, std::string("A"));
+        CHECK(hr.mode == sy::Mode::Pair);
+        if (!hi.ok || !hr.ok) return;
+        // 密文改动一位：对方解不开
+        if (tamper) si.tamper_next(4 + 16 + 2);
+        CHECK(hi.channel->send('X', "hello"));
+        char ty = 0;
+        std::string body;
+        const bool got = hr.channel->recv(&ty, &body);
+        if (tamper) CHECK(!got);
+        else CHECK(got && ty == 'X' && body == "hello");
+    }
+    // 承诺对不上（M3 被换掉）：应答方拒绝
+    {
+        auto p1 = std::make_shared<Pipe>(), p2 = std::make_shared<Pipe>();
+        MemStream si(p2, p1), sr(p1, p2);
+        sy::Handshake hr;
+        std::thread t([&] {
+            hr = sy::handshake_responder(sr, b, {"B", "android"});
+            if (!hr.ok) sr.close();
+        });
+        si.tamper_next(4 + 37 + 4 + 10);   // M1（4+37）之后，M3 的长度头之后第 10 字节（公钥里）
+        sy::Handshake hi = sy::handshake_initiator(si, a, {"A", "macos"}, sy::Mode::Sync);
+        si.close();
+        t.join();
+        CHECK(!hr.ok);
+        CHECK(!hi.ok);
+    }
+}
+
+void test_sync_habits() {
+    g_case = "sync_habits";
+    namespace sy = suzu::input::sync;
+    const fs::path da = fresh_dir("hab_a"), db = fresh_dir("hab_b");
+    std::string err;
+
+    // 1. 小黑屋：A 有 drop 坏词1、pin 好词；B 有 drop 坏词2、hide 怪词
+    spit(da / "suzu" / "cold_word_drop.tsv", "drop\t坏词1\npin\t好词\thaoci\n");
+    spit(db / "suzu" / "cold_word_drop.tsv", "drop\t坏词2\nhide\t怪词\tguaici\n");
+    std::string sa, sb;
+    bool ch_a = false, ch_b = false;
+    CHECK(sy::export_cold_state(da.u8string(), &sa, &err, 1000));
+    CHECK(sy::export_cold_state(db.u8string(), &sb, &err, 1000));
+    CHECK(sy::merge_cold_state(da.u8string(), sb, &ch_a, &err, 1000));
+    CHECK(sy::merge_cold_state(db.u8string(), sa, &ch_b, &err, 1000));
+    CHECK(ch_a && ch_b);
+    const std::string live_a1 = slurp(da / "suzu" / "cold_word_drop.tsv");
+    const std::string live_b1 = slurp(db / "suzu" / "cold_word_drop.tsv");
+    CHECK_EQ(live_a1, live_b1);
+    CHECK(live_a1.find("drop\t坏词1\n") != std::string::npos);
+    CHECK(live_a1.find("drop\t坏词2\n") != std::string::npos);
+    CHECK(live_a1.find("pin\t好词\thaoci\n") != std::string::npos);
+    CHECK(live_a1.find("hide\t怪词\tguaici\n") != std::string::npos);
+
+    // 2. 墓碑：A 从小黑屋恢复了“坏词1”，再次同步后 B 也会移除“坏词1”，且不会把“坏词1”拉回 A
+    spit(da / "suzu" / "cold_word_drop.tsv", "drop\t坏词2\nhide\t怪词\tguaici\npin\t好词\thaoci\n");
+    CHECK(sy::export_cold_state(da.u8string(), &sa, &err, 2000));
+    CHECK(sy::export_cold_state(db.u8string(), &sb, &err, 2000));
+    CHECK(sy::merge_cold_state(da.u8string(), sb, &ch_a, &err, 2000));
+    CHECK(sy::merge_cold_state(db.u8string(), sa, &ch_b, &err, 2000));
+    CHECK(!ch_a && ch_b);
+    const std::string live_a2 = slurp(da / "suzu" / "cold_word_drop.tsv");
+    const std::string live_b2 = slurp(db / "suzu" / "cold_word_drop.tsv");
+    CHECK_EQ(live_a2, live_b2);
+    CHECK(live_a2.find("坏词1") == std::string::npos);
+    CHECK(live_a2.find("drop\t坏词2\n") != std::string::npos);
+
+    // 3. 最近用词：两端合并去重并按时间升序
+    spit(da / "recent_words.tsv", "100\t哈基米\n200\t同步\n");
+    spit(db / "recent_words.tsv", "150\t小黑屋\n200\t同步\n");
+    std::string ra, rb;
+    CHECK(sy::export_recent_words(da.u8string(), &ra, &err));
+    CHECK(sy::export_recent_words(db.u8string(), &rb, &err));
+    CHECK(sy::merge_recent_words(da.u8string(), rb, &ch_a, &err));
+    CHECK(sy::merge_recent_words(db.u8string(), ra, &ch_b, &err));
+    CHECK(ch_a && ch_b);
+    CHECK_EQ(slurp(da / "recent_words.tsv"), std::string("100\t哈基米\n150\t小黑屋\n200\t同步\n"));
+    CHECK_EQ(slurp(db / "recent_words.tsv"), std::string("100\t哈基米\n150\t小黑屋\n200\t同步\n"));
+}
+
+void test_sync_service() {
+    g_case = "sync_service";
+    using namespace sync_test;
+    const fs::path da = fresh_dir("svc_a"), db = fresh_dir("svc_b");
+    FakeHost ha("snapshot-of-A", R"({"llm_rerank/typo":false})"), hb("snapshot-of-B", R"({"llm_rerank/typo":true})");
+    Events ea, eb;
+    sy::Service a(da.u8string(), {"Mac", "macos"}, ha, ea.emit());
+    sy::Service b(db.u8string(), {"Phone", "android"}, hb, eb.emit());
+    int port = 0;
+    std::string err;
+    CHECK(a.start(0, &port, &err));
+    CHECK(port > 0);
+    {
+        // 想要的端口被占用时由系统另挑一个
+        FakeHost hx("", "");
+        sy::Service other(fresh_dir("svc_port").u8string(), {"X", "macos"}, hx, [](const std::string &, const std::string &) {});
+        int got = 0;
+        CHECK(other.start(port, &got, &err));
+        CHECK(got > 0 && got != port);
+        other.stop();
+    }
+    const std::string id_a = field(a.identity_json(), "id"), id_b = field(b.identity_json(), "id");
+    CHECK(!id_a.empty() && id_a != id_b);
+    // 同一用户目录再开一次，身份不变
+    {
+        FakeHost hx("", "");
+        sy::Service again(da.u8string(), {"Mac", "macos"}, hx, [](const std::string &, const std::string &) {});
+        CHECK_EQ(field(again.identity_json(), "id"), id_a);
+    }
+
+    // 1. 拒绝：B 发起（选对方 A 做主机），A 拒绝，双方都没加入信任列表，也没传任何内容
+    CHECK(b.pair("127.0.0.1", port, false, &err));
+    std::string ca = ea.wait("pair_code"), cb = eb.wait("pair_code");
+    CHECK(!ca.empty() && field(ca, "code") == field(cb, "code"));
+    CHECK_EQ(field(ca, "incoming"), std::string("true"));
+    CHECK_EQ(field(ca, "name"), std::string("Phone"));
+    CHECK_EQ(field(ca, "role"), std::string("host"));     // 角色由发起方定，两端看到的相反
+    CHECK_EQ(field(cb, "role"), std::string("client"));
+    CHECK(b.confirm(id_a, true));
+    CHECK(a.confirm(id_b, false));
+    CHECK(!ea.wait("pair_failed").empty());
+    CHECK(!eb.wait("pair_failed").empty());
+    CHECK_EQ(a.peers_json(), std::string("[]"));
+    CHECK_EQ(b.peers_json(), std::string("[]"));
+    CHECK(hb.got_snap.empty() && ha.got_snap.empty());
+    CHECK(!a.confirm(id_b, true));   // 已经没有等待确认的配对
+
+    // 2. 两端都确认：配对成功但不自动同步（等用户调完同步项后再手动同步）；同时记住对方地址
+    CHECK(b.pair("127.0.0.1", port, false, &err));
+    CHECK(!ea.wait("pair_code", 2).empty() && !eb.wait("pair_code", 2).empty());
+    CHECK(a.confirm(id_b, true));
+    CHECK(b.confirm(id_a, true));
+    CHECK(!ea.wait("paired").empty() && !eb.wait("paired").empty());
+    CHECK(ha.got_snap.empty() && hb.got_snap.empty() && hb.got_cfg.empty());
+    CHECK(b.peers_json().find("\"addr\":\"127.0.0.1:" + std::to_string(port) + "\"") != std::string::npos);
+    CHECK(a.peers_json().find("\"name\":\"Phone\"") != std::string::npos);
+    CHECK(a.peers_json().find("\"role\":\"host\"") != std::string::npos);
+    CHECK(b.peers_json().find("\"role\":\"client\"") != std::string::npos);
+
+    // 首次手动同步（不给地址直接用配对记住的地址）：词频双向；配置从主机 A 单向覆盖连接方 B
+    CHECK(b.sync_now(id_a, "", 0, &err));
+    std::string sa = ea.wait("synced"), sb = eb.wait("synced");
+    CHECK_EQ(field(sa, "ok"), std::string("true"));
+    CHECK_EQ(field(sb, "ok"), std::string("true"));
+    CHECK(ha.got_snap == std::vector<std::string>{"snapshot-of-B"});
+    CHECK(hb.got_snap == std::vector<std::string>{"snapshot-of-A"});
+    CHECK_EQ(ha.got_peer, id_b);
+    CHECK(hb.got_cfg == std::vector<std::string>{R"({"llm_rerank/typo":false})"});
+    CHECK(ha.got_cfg.empty());
+    CHECK_EQ(field(sb, "config_applied"), std::string("[\"llm_rerank/typo\"]"));
+
+    // 3. 配置开关只在主机上：连接方改不了；主机关掉后不再同步配置，快照没变也不再发
+    CHECK(!b.set_peer(id_a, R"({"config":false})", &err));
+    CHECK(a.set_peer(id_b, R"({"config":false})", &err));
+    CHECK(b.sync_now(id_a, "127.0.0.1", port, &err));
+    sa = ea.wait("synced", 2);
+    sb = eb.wait("synced", 2);
+    CHECK_EQ(field(sb, "ok"), std::string("true"));
+    CHECK_EQ(field(sb, "config_received"), std::string("false"));
+    CHECK_EQ(field(sa, "config_sent"), std::string("false"));
+    CHECK_EQ(hb.got_cfg.size(), (size_t)1);
+    CHECK_EQ(field(sb, "userdb_received"), std::string("false"));   // A 的快照没变
+
+    // 4. 关掉词频：不交换快照。不给地址时用上次连通的地址
+    CHECK(b.peers_json().find("\"addr\":\"127.0.0.1:" + std::to_string(port) + "\"") != std::string::npos);
+    CHECK(b.set_peer(id_a, R"({"userdb":false})", &err));
+    const int exports_before = ha.exports;
+    CHECK(b.sync_now(id_a, "", 0, &err));
+    sb = eb.wait("synced", 3);
+    CHECK_EQ(field(sb, "ok"), std::string("true"));
+    CHECK_EQ(ha.exports, exports_before);
+
+    // 5. 离线单方解除配对：A 取消配对时 B 未监听，B 再点同步收到 'X' 帧，自动清除配对且什么都不传
+    CHECK(a.forget(id_b));
+    CHECK_EQ(a.peers_json(), std::string("[]"));
+    CHECK(b.set_peer(id_a, R"({"userdb":true})", &err));
+    const size_t got_before = ha.got_snap.size();
+    CHECK(b.sync_now(id_a, "127.0.0.1", port, &err));
+    sb = eb.wait("synced", 4);
+    CHECK_EQ(field(sb, "ok"), std::string("false"));
+    CHECK_EQ(field(sb, "unpaired"), std::string("true"));
+    CHECK_EQ(ha.got_snap.size(), got_before);
+    CHECK_EQ(b.peers_json(), std::string("[]"));
+    CHECK(!b.sync_now("sz-unknown", "127.0.0.1", port, &err));
+
+    // 5b. 解除配对后重配：保留历史同步状态（last_ms > 0、last_ok=true）与偏好（A 的 config=false）
+    int port_b = 0;
+    CHECK(b.start(0, &port_b, &err));
+    CHECK(b.pair("127.0.0.1", port, false, &err));
+    CHECK(!ea.wait("pair_code", 3).empty() && !eb.wait("pair_code", 3).empty());
+    CHECK(a.confirm(id_b, true));
+    CHECK(b.confirm(id_a, true));
+    CHECK(!ea.wait("paired", 2).empty() && !eb.wait("paired", 2).empty());
+    CHECK(a.peers_json().find("\"config\":false") != std::string::npos);
+    CHECK(a.peers_json().find("\"last_ms\":0") == std::string::npos);
+    CHECK(b.peers_json().find("\"last_ok\":true") != std::string::npos);
+
+    // 5c. 在线单方解除配对：A 解除配对顺手知会在线的 B，B 自动收到 unpaired 并清掉列表
+    CHECK(a.forget(id_b));
+    CHECK_EQ(a.peers_json(), std::string("[]"));
+    CHECK(!eb.wait("unpaired", 1, 5000).empty());
+    CHECK_EQ(b.peers_json(), std::string("[]"));
+    a.stop();
+    b.stop();
+
+    // 6. 前端在 pair_code 回调里立刻确认（不等）也要算数
+    {
+        const fs::path dc = fresh_dir("svc_c"), dd = fresh_dir("svc_d");
+        FakeHost hc("c", "{}"), hd("d", "{}");
+        Events ec, ed;
+        sy::Service * pc = nullptr;
+        sy::Service * pd = nullptr;
+        auto instant = [](Events & ev, sy::Service *& self) {
+            return [&ev, &self](const std::string & e, const std::string & d) {
+                if (e == "pair_code" && self) self->confirm(field(d, "peer"), true);
+                ev.emit()(e, d);
+            };
+        };
+        sy::Service c(dc.u8string(), {"C", "macos"}, hc, instant(ec, pc));
+        sy::Service d(dd.u8string(), {"D", "android"}, hd, instant(ed, pd));
+        pc = &c;
+        pd = &d;
+        int pport = 0;
+        CHECK(c.start(0, &pport, &err));
+        CHECK(d.pair("127.0.0.1", pport, true, &err));
+        CHECK(!ec.wait("paired", 1, 5000).empty());
+        CHECK(!ed.wait("paired", 1, 5000).empty());
+        c.stop();
+        d.stop();
+    }
+}
+
+
+}  // namespace
+
+int main(int argc, char ** argv) {
+    g_root = argc > 1 ? fs::u8path(argv[1]) : (fs::temp_directory_path() / "suzu_sync_unit_tests");
+    fs::create_directories(g_root);
+    test_sync_settings_merge();
+    test_sync_userdb_snapshot();
+    test_sync_channel();
+    test_sync_habits();
+    test_sync_service();
+    std::printf("%d checks, %d failed\n", g_checks, g_failed);
+    return g_failed == 0 ? 0 : 1;
+}

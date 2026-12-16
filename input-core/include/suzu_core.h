@@ -531,6 +531,49 @@ SUZU_CORE_API SuzuStatus suzu_core_deleted_word_restore_json(SuzuCore *core, con
                                                              const char *raw_code, const char *text,
                                                              char **out_json);
 
+/* ------------------------------------------------------------------ 设备同步（ime-201，ABI v1 追加） */
+
+/* 局域网里已配对的设备之间同步：词频（Rime 用户词典）双向合并；配置从主机单向整份覆盖连接方。
+ * 主机和连接方在配对时由发起方选定，之后不变（要换就重新配对）。
+ * 首次配对时两端显示同一个 6 位短码，用户在两端都确认后才互相信任；之后只与信任列表里的设备同步，全程加密。
+ * 发现附近设备由前端用系统的 DNS-SD（服务类型 _suzu-sync._tcp）做，这里只用给出的地址与端口。
+ *
+ * 事件在核心的内部线程上回调，detail 为一层 JSON：
+ *   "pair_code"   {"peer","name","platform","code","incoming","role"}  请用户核对短码后调用 suzu_sync_confirm
+ *                 （60 秒内）；role 为本机的角色：host 主机 / client 连接方
+ *   "paired"      {"peer","name","platform"}                     已加入信任列表，随后自动同步一次
+ *   "pair_failed" {"peer","error"}                               取消、超时、被拒或中断，没有传任何数据
+ *   "synced"      {"peer","ok","error","note","userdb_sent","userdb_received","config_sent","config_received",
+ *                  "config_applied"}                             config_applied 为写入的配置项（JSON 数组的字符串），
+ *                                                                非 "[]" 时前端按设置页的规则决定是否重新部署 */
+typedef struct SuzuSync SuzuSync;
+typedef void (*SuzuSyncCallback)(void *user_data, const char *event, const char *detail_json);
+
+/* device_name 为显示给对方的名称，platform 为 "macos" / "windows"。本机身份保存在用户目录的 suzu_sync/。 */
+SUZU_CORE_API SuzuStatus suzu_sync_create(SuzuCore *core, const char *device_name, const char *platform,
+                                          SuzuSyncCallback callback, void *user_data, SuzuSync **out);
+/* 停止监听并等进行中的配对、同步结束。 */
+SUZU_CORE_API void suzu_sync_destroy(SuzuSync *sync);
+/* 开始监听。优先用 port（建议固定的 SUZU_SYNC_PORT），被占用或为 0 时由系统选，*out_port 为实际端口（供 DNS-SD 广播）。 */
+#define SUZU_SYNC_PORT 47321
+SUZU_CORE_API SuzuStatus suzu_sync_start(SuzuSync *sync, int32_t port, int32_t *out_port);
+/* {"id","name","platform","port"}；结果由 suzu_string_free 释放。 */
+SUZU_CORE_API SuzuStatus suzu_sync_identity_json(SuzuSync *sync, char **out_json);
+/* [{"id","name","platform","userdb","role","config","paired_ms","last_ms","last_ok","last_error","addr"}]：role 为本机的角色
+ * （"host" / "client"），config 为主机是否把配置同步给连接方。结果由 suzu_string_free 释放。 */
+SUZU_CORE_API SuzuStatus suzu_sync_peers_json(SuzuSync *sync, char **out_json);
+/* 向对方发起配对，后台进行，结果见事件。as_host 为真时本机做主机（本机的配置同步给对方），否则对方做主机。 */
+SUZU_CORE_API SuzuStatus suzu_sync_pair(SuzuSync *sync, const char *host, int32_t port, bool as_host);
+/* 用户核对短码后确认或拒绝。没有等待确认的配对时返回 SUZU_E_NOT_FOUND。 */
+SUZU_CORE_API SuzuStatus suzu_sync_confirm(SuzuSync *sync, const char *peer_id, bool accept);
+/* 立即与已配对设备同步，后台进行，结果见 "synced" 事件。host 为 NULL 或空串时用上次连通的地址
+ * （peers 里的 addr），没有记录时返回 SUZU_E_NOT_FOUND。 */
+SUZU_CORE_API SuzuStatus suzu_sync_now(SuzuSync *sync, const char *peer_id, const char *host, int32_t port);
+/* 修改同步内容：{"userdb": bool, "config": bool}，只改给出的项；config 只有主机能改，连接方改返回 SUZU_E_VALIDATION。 */
+SUZU_CORE_API SuzuStatus suzu_sync_set_peer(SuzuSync *sync, const char *peer_id, const char *prefs_json);
+/* 取消配对：从信任列表删掉，之后对方连不进来。 */
+SUZU_CORE_API SuzuStatus suzu_sync_forget(SuzuSync *sync, const char *peer_id);
+
 #ifdef __cplusplus
 }  /* extern "C" */
 #endif

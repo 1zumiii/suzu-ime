@@ -51,6 +51,15 @@ bool read_bool(const std::string & user_data_dir, const char * path, bool def, c
 // 校验失败返回 SUZU_E_VALIDATION，*out_errors 为 {"路径": "原因"}，此时不写任何文件
 SuzuStatus write_json(const std::string & user_data_dir, const std::string & changes_json, std::string * out_errors,
                       const Profile & p = kDesktop);
+// ---------------------------------------------------------------- 设备同步（ime-201）
+// 配置按用户选定的方向整份覆盖：一层 JSON {"路径": 值}。
+// 导出本端有、不跟设备走的字段的当前值
+std::string export_shared(const std::string & user_data_dir, const Profile & p = kDesktop);
+// 用对方的配置覆盖本机：给出的项全部写入；本端没有的、跟设备走的、值不合法的项跳过，没给出的项不动。
+// *out_applied 为写入的路径
+SuzuStatus import_shared(const std::string & user_data_dir, const std::string & incoming, const Profile & p,
+                         std::vector<std::string> * out_applied);
+
 // 删掉旧版接入行（见文件头），并补写中英混输模式（init_mixed_mode）。返回 true 表示改了 rime_ice.custom.yaml，需要完整部署一次
 bool migrate(const std::string & user_data_dir);
 // 覆盖值里还没有中英混输模式时写一次：已部署过（升级前就在用）写 mixed_mode_existing，新装写 mixed_mode_default。

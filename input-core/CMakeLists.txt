@@ -57,6 +57,15 @@ configure_file(src/build_config.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/buil
 # ---------------------------------------------------------------- 输入核心
 add_library(suzu_input_core SHARED
   src/api/c_api.cpp
+  src/api/sync_api.cpp
+  src/sync/userdb_sync.cpp
+  src/sync/habits_sync.cpp
+  src/sync/crypto.cpp
+  src/sync/store.cpp
+  src/sync/channel.cpp
+  src/sync/session.cpp
+  src/sync/service.cpp
+  third_party/monocypher/monocypher.c
   src/api/event_queue.cpp
   src/rime/rime_backend.cpp
   src/rime/config_json.cpp
@@ -65,6 +74,7 @@ add_library(suzu_input_core SHARED
   src/ai/ai_breaker.cpp
   src/ai/ctxlink_host.cpp
   src/settings/settings.cpp
+  src/settings/settings_sync.cpp
   src/settings/pleroma.cpp
   src/settings/assets.cpp
   src/settings/grammar.cpp
@@ -75,6 +85,11 @@ add_library(suzu_input_core SHARED
   src/util/json_lite.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(suzu_input_core PRIVATE Threads::Threads)
+# 设备同步（ime-201）：Monocypher 做密钥交换与加密；Windows 上随机数与套接字要链 bcrypt、ws2_32
+target_include_directories(suzu_input_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher")
+if(WIN32)
+  target_link_libraries(suzu_input_core PRIVATE bcrypt ws2_32)
+endif()
 target_include_directories(suzu_input_core
   PUBLIC  "${CMAKE_CURRENT_SOURCE_DIR}/include"
   PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}/generated" "${SUZU_REPO_ROOT}/core")
@@ -204,6 +219,16 @@ if(SUZU_INPUT_CORE_TESTS)
       endif()
       add_test(NAME suzu_deleted_words_test
         COMMAND suzu_deleted_words_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/deleted-words")
+      # 设备同步：两个进程各带一个 Rime 在本机回环上配对、同步（fork，只在 POSIX 上）
+      if(NOT WIN32)
+        add_executable(suzu_sync_rime_test tests/sync_rime_test.cpp)
+        target_link_libraries(suzu_sync_rime_test PRIVATE suzu_input_core)
+        if(APPLE)
+          set_target_properties(suzu_sync_rime_test PROPERTIES BUILD_RPATH "${SUZU_RIME_LIB_DIR};${SUZU_RIME_LIB_DIR}/rime-plugins;${CMAKE_CURRENT_BINARY_DIR}")
+        endif()
+        add_test(NAME suzu_sync_rime_test
+          COMMAND suzu_sync_rime_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/sync-rime")
+      endif()
     endif()
 
     add_executable(suzu_replay tests/replay/suzu_replay.cpp)
@@ -227,6 +252,8 @@ if(SUZU_INPUT_CORE_TESTS)
   suzu_utf8_codepage(suzu_core_unit_tests)
   target_include_directories(suzu_core_unit_tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src" "${SUZU_REPO_ROOT}/core")
+  find_package(Threads REQUIRED)
+  target_link_libraries(suzu_core_unit_tests PRIVATE Threads::Threads)
   if(MSVC)
     target_compile_options(suzu_core_unit_tests PRIVATE /utf-8 /Zc:preprocessor)
   endif()
@@ -237,6 +264,26 @@ if(SUZU_INPUT_CORE_TESTS)
   # 组合推理加载前的文件校验：同体积坏词表被拒、换回后恢复、选择保留（ctest -R suzu_pleroma_load_check）
   add_test(NAME suzu_pleroma_load_check
     COMMAND suzu_core_unit_tests "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/pleroma-load" pleroma_load_check)
+
+  # 设备同步模块单元测试（ime-201）：配置导出覆盖、词典快照、加密通道、习惯合并与服务状态机
+  add_executable(suzu_sync_unit_tests
+    tests/sync_unit_tests.cpp src/util/json_lite.cpp
+    src/settings/settings.cpp src/settings/settings_sync.cpp
+    src/sync/userdb_sync.cpp src/sync/habits_sync.cpp src/sync/crypto.cpp src/sync/store.cpp src/sync/channel.cpp src/sync/session.cpp
+    src/sync/service.cpp third_party/monocypher/monocypher.c)
+  suzu_utf8_codepage(suzu_sync_unit_tests)
+  target_include_directories(suzu_sync_unit_tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src" "${SUZU_REPO_ROOT}/core"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher")
+  target_link_libraries(suzu_sync_unit_tests PRIVATE Threads::Threads)
+  if(WIN32)
+    target_link_libraries(suzu_sync_unit_tests PRIVATE bcrypt ws2_32)
+  endif()
+  if(MSVC)
+    target_compile_options(suzu_sync_unit_tests PRIVATE /utf-8 /Zc:preprocessor)
+  endif()
+  add_test(NAME suzu_sync_unit_tests
+    COMMAND suzu_sync_unit_tests "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/sync")
 
   if(SUZU_INPUT_CORE_WITH_AI AND NOT WIN32)
     if(APPLE AND SUZU_ARM_Q8_R8 AND GGML_CPU_REPACK)

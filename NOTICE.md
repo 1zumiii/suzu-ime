@@ -16,6 +16,10 @@
 
 推理使用 [llama.cpp](https://github.com/ggml-org/llama.cpp)（MIT），以静态链接方式编入桌面端的输入核心（macOS 的 `libsuzu_input_core.dylib`、Windows 的 `rime_llm.dll`）、Android 的守护进程与应用内推理服务。
 
+## 设备同步
+
+设备同步的密钥交换与加密使用 [Monocypher](https://monocypher.org/) 4.0.3（CC0 或 2-clause BSD，任选其一），源码原样放在 `input-core/third_party/monocypher/`，许可证见同目录的 `LICENCE.md`。
+
 ## 输入法配置
 
 `core/addons/` 的方案工具移植自雾凇拼音 [rime-ice](https://github.com/iDvel/rime-ice) 的 Lua 脚本（GPL-3.0），文件开头注明了出处。Rime 的配置约定也来自雾凇拼音。
