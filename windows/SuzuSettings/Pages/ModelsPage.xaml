@@ -159,7 +159,6 @@
                                 <TextBlock VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level2">
                                     <Run Text="Syzygy" FontSize="17" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                     <Run Text="  组合推理" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    <Run Text="  ·  实验性" FontSize="12" Foreground="{ThemeResource PleromaExperimentalBrush}" />
                                 </TextBlock>
                             </StackPanel>
 

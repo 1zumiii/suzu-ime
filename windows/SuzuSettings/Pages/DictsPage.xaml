@@ -100,7 +100,7 @@
         <TextBlock Text="{x:Bind ViewModel.AddonError, Mode=OneWay}" Style="{StaticResource CaptionErrorStyle}" Margin="2,4,0,0"
                    Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasAddonError), Mode=OneWay}" />
 
-        <!-- 外部词库：标题一行，左边标题和“实验性”徽标，右边小号导入按钮 -->
+        <!-- 外部词库：标题一行，左边标题，右边小号导入按钮 -->
         <Grid Margin="0,20,0,6" ColumnSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
@@ -110,11 +110,6 @@
             </Grid.ColumnDefinitions>
             <TextBlock Text="外部词库" Style="{StaticResource SectionTitleStyle}" Margin="0" VerticalAlignment="Center"
                        AutomationProperties.HeadingLevel="Level2" />
-            <Border Grid.Column="1" Padding="6,1" CornerRadius="8" VerticalAlignment="Center"
-                    Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
-                    AutomationProperties.Name="实验性功能">
-                <TextBlock Text="实验性" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
-            </Border>
             <Button Grid.Column="3" Padding="10,3" FontSize="12" Click="OnImportClick"
                     IsEnabled="{x:Bind ViewModel.CanImport, Mode=OneWay}">
                 <StackPanel Orientation="Horizontal" Spacing="6">
