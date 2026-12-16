@@ -22,6 +22,7 @@ import com.osfans.trime.suzu.settings.FormulaWorkshopFragment
 import com.osfans.trime.suzu.settings.ModelFragment
 import com.osfans.trime.suzu.settings.RankSettingsFragment
 import com.osfans.trime.suzu.settings.SuzuFeatureFragment
+import com.osfans.trime.suzu.sync.SyncFragment
 import com.osfans.trime.ui.main.settings.userdict.UserDictionaryFragment
 import kotlinx.parcelize.Parcelize
 import kotlinx.serialization.Serializable
@@ -55,6 +56,9 @@ sealed class NavigationRoute : Parcelable {
 
     @Serializable
     data object Features : NavigationRoute()
+
+    @Serializable
+    data object Sync : NavigationRoute()
 
     @Serializable
     data object Ranking : NavigationRoute()
@@ -110,6 +114,9 @@ sealed class NavigationRoute : Parcelable {
                 label = ctx.getString(R.string.profile)
             }
 
+            fragment<SyncFragment, Sync> {
+                label = ctx.getString(R.string.suzu_sync)
+            }
             fragment<SuzuFeatureFragment, Features> {
                 label = ctx.getString(R.string.suzu_features)
             }

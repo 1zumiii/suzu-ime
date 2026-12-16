@@ -15,6 +15,8 @@
 -keep class com.osfans.trime.suzu.SuzuAppContext { *; }
 # 选错修正建议的 JNI 入口（nativeTake、nativeScore）同在 librime_jni.so 里
 -keep class com.osfans.trime.suzu.SuzuFix { *; }
+# 设备同步的 JNI 入口与回调（syncUserData、onEvent）
+-keep class com.osfans.trime.suzu.sync.SyncNative { *; }
 
 # remove kotlin null checks
 -assumenosideeffects class kotlin.jvm.internal.Intrinsics {

@@ -13,6 +13,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- 与本机的 AI 重排守护进程（rimellmd）通信，下载模型、词库与更新 -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 设备同步：Android 17 起访问局域网设备要这个运行时权限 -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 检查更新：下载新版 APK 后调起系统安装器 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />

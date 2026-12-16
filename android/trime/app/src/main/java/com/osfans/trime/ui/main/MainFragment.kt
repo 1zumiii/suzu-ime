@@ -65,6 +65,7 @@ class MainFragment : PaddingPreferenceFragment() {
                 addDestinationPreference(R.string.emoji_custom, "emoticon_outline", NavigationRoute.EmojiCustom)
                 addDestinationPreference(R.string.suzu_formula_workshop, "auto_fix", NavigationRoute.FormulaWorkshop)
                 addDestinationPreference(R.string.profile, "folder_cog_outline", NavigationRoute.Profile)
+                addDestinationPreference(R.string.suzu_sync, "sync", NavigationRoute.Sync)
             }
             addCategory(R.string.main_section_preferences) {
                 // 界面模式（含联合推理的 Pleroma 主题）放第一条，原本在“高级”里
