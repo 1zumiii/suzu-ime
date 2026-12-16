@@ -133,9 +133,10 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
                     isIconSpaceReserved = false
                     title = f.title
                     setOnPreferenceChangeListener { _, v ->
-                        SuzuFeatures.set(f, v as Boolean)
+                        runCatching { SuzuFeatures.set(f, v as Boolean) }
+                            .onFailure { context.toast(context.getString(R.string.suzu_save_failed, it.message)) }
                         refresh()
-                        true
+                        false // refresh() 从已保存的设置读取实际状态
                     }
                 }
             featureSwitches[f] = sw

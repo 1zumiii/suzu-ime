@@ -572,7 +572,32 @@ void test_settings_describe_and_read() {
     CHECK(d.front() == '[' && d.back() == ']');
     size_t n = 0;
     for (size_t p = d.find("\"key\":"); p != std::string::npos; p = d.find("\"key\":", p + 1)) n++;
-    CHECK_EQ(n, (size_t)38);
+    CHECK_EQ(n, (size_t)42);
+    // 只在一端有的字段：快捷键、崩溃保护、中英混输只在桌面端，选错修正提示只在 Android；其余三端共用
+    {
+        const std::string a = settings::describe_json({}, settings::kAndroid);
+        size_t na = 0;
+        for (size_t p = a.find("\"key\":"); p != std::string::npos; p = a.find("\"key\":", p + 1)) na++;
+        CHECK_EQ(na, (size_t)29);
+        CHECK(a.find("llm_rerank/mixed_") == std::string::npos);
+        CHECK(a.find("key_binder/") == std::string::npos);
+        CHECK(a.find("suzu_ai/crash_breaker") == std::string::npos);
+        CHECK(a.find(settings::kHwAccelPath) == std::string::npos);
+        CHECK(a.find(R"("key":"suzu_fix/hint","group":"输入编辑","type":"bool")") != std::string::npos);
+        CHECK(a.find(R"("key":"suzu_fix/hint_pause")") != std::string::npos);
+        CHECK(d.find("suzu_fix/hint") == std::string::npos);
+        for (const char * k : {"llm_rerank/generate", "suzu_personal/recent", "suzu_personal/pairs", "suzu_personal/corr",
+                               "llm_rerank/unified/top_gate"}) {
+            const std::string key = std::string("\"key\":\"") + k + "\"";
+            CHECK(a.find(key) != std::string::npos);
+            CHECK(d.find(key) != std::string::npos);
+        }
+        // GPU 加速跟设备走，备份与同步不带
+        const size_t hw = d.find(R"("key":"suzu_ai/hw_accel")");
+        CHECK(hw != std::string::npos);
+        CHECK(d.substr(hw, d.find('}', hw) - hw).find(R"("device":true)") != std::string::npos);
+        CHECK(d.find(R"("device":true)") == d.rfind(R"("device":true)"));
+    }
     CHECK(d.find(R"("key":"suzu_ai/fuzzy_penalty","group":"AI 排序","type":"float")") != std::string::npos);
     // 硬件加速：没有 GPU 后端时不列出；设备不满足要求时置灰并换说明
     {
@@ -684,11 +709,11 @@ void test_mixed_mode_settings() {
     CHECK(settings::init_mixed_mode(android.u8string(), settings::kAndroid));
     CHECK(slurp(android / "suzu_rank.yaml").find("\"llm_rerank/mixed_mode\": 0") != std::string::npos);
 
-    // Android 新装默认关闭，describe 里的默认值也是 0
+    // Android 新装默认关闭，设置页不列出这一项
     auto android_new = fresh_dir("mixed_mode_android_new");
     CHECK(settings::init_mixed_mode(android_new.u8string(), settings::kAndroid));
     CHECK(slurp(android_new / "suzu_rank.yaml").find("\"llm_rerank/mixed_mode\": 0") != std::string::npos);
-    CHECK(settings::describe_json({}, settings::kAndroid).find(R"("default":0,"safe":true,"options":)") != std::string::npos);
+    CHECK(settings::describe_json({}, settings::kAndroid).find("llm_rerank/mixed_mode") == std::string::npos);   // Android 设置页不列出
     {
         std::string err;
         CHECK_EQ(settings::write_json(android_new.u8string(), R"({"llm_rerank/mixed_mode":2})", &err, settings::kAndroid), SUZU_OK);

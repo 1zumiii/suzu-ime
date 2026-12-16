@@ -43,8 +43,11 @@ public sealed partial class StatusViewModel
         {
             try
             {
-                var (_, values) = await _service.LoadSettingsAsync();
-                if (values.Count == 0) throw new IOException("读不到当前设置，请确认输入法服务正在运行");
+                var (fields, all) = await _service.LoadSettingsAsync();
+                if (all.Count == 0) throw new IOException("读不到当前设置，请确认输入法服务正在运行");
+                // 核心也返回别的平台才有的字段；只导出本机有、不跟设备走的（GPU 加速不导出）
+                var shared = fields.Where(f => !f.Device).Select(f => f.Path).ToHashSet(StringComparer.Ordinal);
+                var values = all.Where(kv => shared.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
                 AppearanceSettings? appearance = await _service.ReadAppearanceAsync();
                 string json = SettingsBackup.Export(values, CandidateMappingStore.Load(ResolveUserDir()), appearance);
                 await File.WriteAllTextAsync(path, json, new UTF8Encoding(false));
@@ -87,7 +90,7 @@ public sealed partial class StatusViewModel
             Feedback.Show(FeedbackSeverity.Error, "无法导入设置", "读不到设置项，请确认输入法服务正在运行");
             return;
         }
-        var known = fields.Select(f => f.Path).ToHashSet(StringComparer.Ordinal);
+        var known = fields.Where(f => !f.Device).Select(f => f.Path).ToHashSet(StringComparer.Ordinal);
         var changes = contents.Settings.Where(kv => known.Contains(kv.Key))
             .ToDictionary(kv => kv.Key, kv => (object?)kv.Value, StringComparer.Ordinal);
         int skipped = contents.Settings.Count - changes.Count;

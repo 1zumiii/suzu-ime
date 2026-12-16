@@ -58,7 +58,8 @@ class FixHintPreference(
         slider.setLabelFormatter { v -> context.getString(R.string.suzu_seconds, seconds((v * 1000).toLong())) }
         slider.addOnChangeListener { _, v, fromUser ->
             if (!fromUser) return@addOnChangeListener
-            SuzuFeatures.fixPauseMs = (v * 1000).toLong()
+            // 滑块按 0.5 秒一档，拖动时最多写几次
+            runCatching { SuzuFeatures.fixPauseMs = (v * 1000).toLong() }
             label.text = context.getString(R.string.suzu_fix_pause_label, seconds(SuzuFeatures.fixPauseMs))
         }
     }

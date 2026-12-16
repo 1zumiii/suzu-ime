@@ -79,9 +79,22 @@ public:
     explicit CommitAwareHost(std::unique_ptr<logic::SessionHost> inner) : in_(std::move(inner)) {}
     std::optional<std::string> commit_override;
 
+    static constexpr const char * kPersonalOffOptions[] = {"suzu_recent_off", "suzu_pairs_off", "suzu_corr_off"};
+    static constexpr const char * kPersonalKeys[] = {"suzu_personal/recent", "suzu_personal/pairs", "suzu_personal/corr"};
+
     std::string schema_id() const override { return in_->schema_id(); }
     const logic::ConfigReader & config() const override { return in_->config(); }
-    bool get_option(const std::string & n) const override { return in_->get_option(n); }
+    // 个人习惯三个开关存在设置文件里（suzu_personal/*，三端共用），过滤器和记录仍按“关”的运行时选项判断：
+    // 运行时选项开着，或设置里关了，都算关
+    bool get_option(const std::string & n) const override {
+        if (in_->get_option(n)) return true;
+        int i = 0;
+        for (const char * opt : kPersonalOffOptions) {
+            if (n == opt) return !personal_on(i);
+            i++;
+        }
+        return false;
+    }
     void set_option(const std::string & n, bool v) override { in_->set_option(n, v); }
     void set_property(const std::string & n, const std::string & v) override { in_->set_property(n, v); }
     std::string input() const override { return in_->input(); }
@@ -110,7 +123,23 @@ public:
     }
 
 private:
+    // 设置文件改了（覆盖值版本变了）才重读；按键路径上只比一次版本号
+    bool personal_on(int i) const {
+        logic::RuntimeOverrides & ov = logic::shared().overrides;
+        const uint64_t ver = ov.refresh(in_->user_dir());
+        if (!personal_read_ || ver != personal_ver_) {
+            logic::OverlayConfigReader cfg(in_->config(), ov.snapshot());
+            for (int k = 0; k < 3; k++) personal_[k] = cfg.get_bool(kPersonalKeys[k]).value_or(true);
+            personal_ver_ = ver;
+            personal_read_ = true;
+        }
+        return personal_[i];
+    }
+
     std::unique_ptr<logic::SessionHost> in_;
+    mutable bool personal_[3] = {true, true, true};
+    mutable uint64_t personal_ver_ = 0;
+    mutable bool personal_read_ = false;
 };
 
 using pipeline::Entry;

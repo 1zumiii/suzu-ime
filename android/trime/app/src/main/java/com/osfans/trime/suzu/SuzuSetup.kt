@@ -20,6 +20,8 @@ object SuzuSetup {
         if (DictCatalog.state.value == null) DictCatalog.loadCache()
         // 中英混输模式：手机上不方便按 Shift，设置页也没有这一项，新老用户都关闭。覆盖值文件运行时热重载，不需要完整检查
         SettingsCore.initMixedMode(DataManager.userDataDir.absolutePath)
+        // “AI 与输入辅助”的开关从 SharedPreferences 搬进共享设置（三端同一套字段）
+        runCatching { SuzuFeatures.migrateLegacy() }.onFailure { Timber.e(it, "Migrating Suzu feature switches failed") }
         val migrated = runCatching { SuzuMigration.run() }
             .onFailure { Timber.e(it, "Suzu migration failed") }
             .getOrDefault(false)

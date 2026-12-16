@@ -93,6 +93,23 @@ public sealed class SettingsBackupTests : IDisposable
         Assert.Contains("外观来自其他平台", feedback.Last.Message);
     }
 
+    [Fact]
+    public async Task Device_fields_and_android_backups_import_only_shared_settings()
+    {
+        // Android 导出的备份：本机没有的字段（选错修正提示）、跟设备走的字段（GPU 加速）都跳过
+        string json = """
+            {"format":"suzu-settings","version":1,"platform":"android",
+             "settings":{"suzu_fuzzy/nl":true,"suzu_fix/hint":false,"suzu_ai/hw_accel":true},
+             "candidate_mapping":[],"android":{"keyboard_height":300}}
+            """;
+        var (vm, service, _) = Create(_office);
+        var fields = Fields();
+        fields.Add(new("AI 重排", "suzu_ai/hw_accel", "bool", 0, 1, 1, "GPU 加速", "", true, Device: true));
+        service.Settings = (fields, new Dictionary<string, JsonElement>());
+        await vm.ApplyBackupAsync(SettingsBackup.Read(json));
+        Assert.Equal(new[] { "suzu_fuzzy/nl" }, service.SavedChanges!.Keys);
+    }
+
     [Theory]
     [InlineData("{}")]
     [InlineData("not json")]

@@ -5,6 +5,7 @@
 
 package com.osfans.trime.suzu
 
+import android.content.SharedPreferences
 import androidx.annotation.StringRes
 import com.osfans.trime.R
 import androidx.core.content.edit
@@ -12,32 +13,36 @@ import androidx.preference.PreferenceManager
 import com.osfans.trime.core.RimeApi
 import com.osfans.trime.data.base.DataManager
 import com.osfans.trime.suzu.ai.AiBackends
+import com.osfans.trime.suzu.settings.RankSettings
 import com.osfans.trime.util.appContext
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 /**
  * “AI 与输入辅助”设置页的开关。默认值都是开。
  *
- * - 原生管线的功能（两段、候选生成、个人习惯三项）在每次进入输入框时写成 Rime 运行时选项，见 [applyRuntimeOptions]。
- *   选项名用“关”的写法（suzu_gen_off 等），桌面端没有这些选项，读到 false，功能照常开着。
- * - 选错修正提示和光标换词在 Kotlin 里，[SuzuFix] 直接读。
+ * - 开关存在共享核心的设置文件里（suzu_rank.yaml，字段与桌面端相同，见 [RankSettings.Field]），原生管线直接读，
+ *   改完热重载。旧版存在 SharedPreferences，启动时搬一次，见 [migrateLegacy]。
+ * - 选错修正提示和光标换词在 Kotlin 里，[SuzuFix] 经 [RankSettings.cached] 读。
  * - AI 重排本身不存偏好：开关状态以守护进程为准（ai_status.json），见 [aiState]。
  * - 诊断记录用用户目录里的 .enabled 文件，原生管线在部署时读取，见 [Diag]。
  */
 object SuzuFeatures {
     enum class Feature(
+        /** 旧版 SharedPreferences 的键：只用于迁移和读旧备份 */
         val key: String,
+        val field: RankSettings.Field,
         @StringRes private val titleRes: Int,
         @StringRes private val summaryRes: Int,
         val needsAi: Boolean,
     ) {
-        Stage2("suzu_feature_stage2", R.string.suzu_f_stage2, R.string.suzu_f_stage2_summary, true),
-        Generate("suzu_feature_generate", R.string.suzu_f_generate, R.string.suzu_f_generate_summary, true),
-        FixHint("suzu_feature_fix_hint", R.string.suzu_f_fixhint, R.string.suzu_f_fixhint_summary, true),
-        CursorSwap("suzu_feature_cursor_swap", R.string.suzu_f_cursor, R.string.suzu_f_cursor_summary, true),
-        Recent("suzu_feature_recent", R.string.suzu_f_recent, R.string.suzu_f_recent_summary, false),
-        Pairs("suzu_feature_pairs", R.string.suzu_f_pairs, R.string.suzu_f_pairs_summary, false),
-        Corr("suzu_feature_corr", R.string.suzu_f_corr, R.string.suzu_f_corr_summary, false),
+        Stage2("suzu_feature_stage2", RankSettings.Field.Stage2, R.string.suzu_f_stage2, R.string.suzu_f_stage2_summary, true),
+        Generate("suzu_feature_generate", RankSettings.Field.Generate, R.string.suzu_f_generate, R.string.suzu_f_generate_summary, true),
+        FixHint("suzu_feature_fix_hint", RankSettings.Field.FixHint, R.string.suzu_f_fixhint, R.string.suzu_f_fixhint_summary, true),
+        CursorSwap("suzu_feature_cursor_swap", RankSettings.Field.CursorSwap, R.string.suzu_f_cursor, R.string.suzu_f_cursor_summary, true),
+        Recent("suzu_feature_recent", RankSettings.Field.Recent, R.string.suzu_f_recent, R.string.suzu_f_recent_summary, false),
+        Pairs("suzu_feature_pairs", RankSettings.Field.Pairs, R.string.suzu_f_pairs, R.string.suzu_f_pairs_summary, false),
+        Corr("suzu_feature_corr", RankSettings.Field.Corr, R.string.suzu_f_corr, R.string.suzu_f_corr_summary, false),
         ;
 
         val title: String get() = appContext.getString(titleRes)
@@ -49,7 +54,7 @@ object SuzuFeatures {
 
     private val prefs get() = PreferenceManager.getDefaultSharedPreferences(appContext)
 
-    fun isOn(f: Feature) = prefs.getBoolean(f.key, true)
+    fun isOn(f: Feature) = RankSettings.cached(f.field) != 0.0
 
     // ---- 设置页的 AI 重排开关 ----
     // 关闭时：AI 重排关闭，工具栏不显示 AI 徽标，三个点面板也不显示 AI 项，键盘弹出时不自动启动 AI 服务
@@ -67,29 +72,59 @@ object SuzuFeatures {
 
     const val FIX_PAUSE_STEP = 500
 
-    /** 取整到 0.5 秒并限制在范围内 */
+    /** 取整到 0.5 秒并限制在范围内。存的是秒（核心字段 suzu_fix/hint_pause） */
     var fixPauseMs: Long
-        get() = snapPause(prefs.getInt(FIX_PAUSE_KEY, FIX_PAUSE_DEFAULT)).toLong()
-        set(v) = prefs.edit { putInt(FIX_PAUSE_KEY, snapPause(v.toInt())) }
+        get() = snapPause((RankSettings.cached(RankSettings.Field.FixPause) * 1000).roundToInt()).toLong()
+        set(v) {
+            RankSettings.save(mapOf(RankSettings.Field.FixPause to snapPause(v.toInt()) / 1000.0))
+        }
 
     private fun snapPause(ms: Int) = ((ms + FIX_PAUSE_STEP / 2) / FIX_PAUSE_STEP * FIX_PAUSE_STEP).coerceIn(FIX_PAUSE_MIN, FIX_PAUSE_MAX)
 
+    /** 写入共享设置。写不进去时抛出异常，消息是核心给的原因 */
     fun set(
         f: Feature,
         on: Boolean,
-    ) = prefs.edit { putBoolean(f.key, on) }
+    ) {
+        RankSettings.save(mapOf(f.field to if (on) 1.0 else 0.0))
+    }
+
+    /**
+     * 旧版把这些开关存在 SharedPreferences：有值就写进共享设置，写成功后删掉旧键（旧备份或旧包迁移导入后再搬一次）。
+     * Rime 启动前调用，返回是否搬了
+     */
+    fun migrateLegacy(prefs: SharedPreferences = this.prefs): Boolean {
+        val changes = mutableMapOf<RankSettings.Field, Double>()
+        val keys = mutableListOf<String>()
+        for (f in Feature.entries) {
+            if (!prefs.contains(f.key)) continue
+            changes[f.field] = if (prefs.getBoolean(f.key, true)) 1.0 else 0.0
+            keys += f.key
+        }
+        if (prefs.contains(FIX_PAUSE_KEY)) {
+            changes[RankSettings.Field.FixPause] = snapPause(prefs.getInt(FIX_PAUSE_KEY, FIX_PAUSE_DEFAULT)) / 1000.0
+            keys += FIX_PAUSE_KEY
+        }
+        if (changes.isEmpty()) return false
+        RankSettings.save(changes)
+        prefs.edit { keys.forEach { remove(it) } }
+        return true
+    }
 
     /** 偏好开着，依赖 AI 的还要设置页的 AI 重排开着（不读文件，可以在按键路径上调用） */
     fun active(f: Feature) = isOn(f) && (!f.needsAi || aiMaster)
 
 
-    /** 进入输入框时调用（Rime 线程）：把开关写成运行时选项 */
+    /**
+     * 进入输入框时调用（Rime 线程）。开关改由原生管线读设置文件；这里把旧版写过的运行时选项复位，
+     * 免得它们继续把功能关着（选项开着就算关，见 input-core 的 CommitAwareHost）
+     */
     suspend fun applyRuntimeOptions(api: RimeApi) {
-        api.setRuntimeOption("ai_stage2", isOn(Feature.Stage2))
-        api.setRuntimeOption("suzu_gen_off", !isOn(Feature.Generate))
-        api.setRuntimeOption("suzu_recent_off", !isOn(Feature.Recent))
-        api.setRuntimeOption("suzu_pairs_off", !isOn(Feature.Pairs))
-        api.setRuntimeOption("suzu_corr_off", !isOn(Feature.Corr))
+        api.setRuntimeOption("ai_stage2", true)
+        api.setRuntimeOption("suzu_gen_off", false)
+        api.setRuntimeOption("suzu_recent_off", false)
+        api.setRuntimeOption("suzu_pairs_off", false)
+        api.setRuntimeOption("suzu_corr_off", false)
     }
 
     // ---- AI 重排的实际状态 ----

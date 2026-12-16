@@ -92,6 +92,12 @@ const Field kFields[] = {
      "数值越大，常用的前后词搭配越靠前。0 为关闭。"},
     {"个人习惯", "llm_rerank/unified/fb", Type::Float, 0, 5, 0.1, 0, "词频系数",
      "数值越大，本次会话中使用过的词语越容易排在前面。0 为关闭。"},
+    {"个人习惯", "suzu_personal/recent", Type::Bool, 0, 0, 0, 1, "最近使用优先",
+     "最近上屏过的词排得更靠前。关闭后不再记录最近用过的词。", true},
+    {"个人习惯", "suzu_personal/pairs", Type::Bool, 0, 0, 0, 1, "个人词对",
+     "常用的前后词搭配再次出现时排得更靠前。关闭后不再记录新的搭配。", true},
+    {"个人习惯", "suzu_personal/corr", Type::Bool, 0, 0, 0, 1, "纠错记忆",
+     "前一个词和拼音相同时，优先显示你上次选过的词。", true},
     {"最近用过的词", "recent_boost_filter/idx", Type::Int, 2, 9, 1, 2, "提升到第几位",
      "最近用过的词提升到的位置。首位留给词库和 AI 排序。"},
     {"最近用过的词", "recent_boost_filter/window_hours", Type::Int, 1, 720, 1, 72, "时间窗口（小时）",
@@ -104,6 +110,10 @@ const Field kFields[] = {
      "上屏后在指定时间内退格，撤销本次选词产生的学习记录。0 为关闭。"},
     {"输入编辑", "suzu_fix/cursor_swap", Type::Bool, 0, 0, 0, 1, "光标换词",
      "移动光标至已输入的文字，结合语境提供同音替换候选。", true},
+    {"输入编辑", "suzu_fix/hint", Type::Bool, 0, 0, 0, 1, "选错修正提示",
+     "上屏后停顿片刻，工具栏提示“A → B”，点按才替换。", true},
+    {"输入编辑", "suzu_fix/hint_pause", Type::Float, 0.5, 5, 0.5, 1.5, "修正提示停顿（秒）",
+     "上屏后停顿多久显示修正提示。数值越小，提示出现得越早。", true},
     {"输入编辑", "llm_rerank/typo", Type::Bool, 0, 0, 0, 1, "误触纠错",
      "误触相邻按键时，AI 会结合语境判断并优先显示更合理的纠错结果。", true},
     {"中英混输", kMixedMode, Type::Choice, 0, 2, 1, 1, "混输模式", "", true, nullptr, false, "关闭|仅大写开头|大小写",
@@ -114,6 +124,8 @@ const Field kFields[] = {
      "识别容易与拼音混淆的英文单词，可能增加输入延迟。", true},
     {"AI 重排", "llm_rerank/stage2", Type::Bool, 0, 0, 0, 1, "长句嵌套推理",
      "将前段推理结果纳入上文，对剩余拼音进行二次推理，补充更符合语境的整句候选。", true},
+    {"AI 重排", "llm_rerank/generate", Type::Bool, 0, 0, 0, 1, "AI 候选生成",
+     "输入简拼时，通过模型补充原有候选中未出现的词语。", true},
     {"AI 重排", "llm_rerank/lattice_async", Type::Bool, 0, 0, 0, 1, "长句异步补刷",
      "长句的整句候选在时限内没算完时，后台继续计算，算完后自动刷新候选。", true},
     {"AI 重排", "suzu_ai/crash_breaker", Type::Bool, 0, 0, 0, 0, "崩溃保护",
@@ -149,6 +161,24 @@ const Field kFields[] = {
     {"快捷键", "key_binder/switcher", Type::Key, 0, 0, 0, 0, "方案菜单",
      "打开方案菜单，切换中英、全半角、简繁等。F4 也可打开。", true, "Control+Alt+grave"},
 };
+
+// 只在一端有的功能：快捷键、崩溃保护、GPU 加速只在桌面端；中英混输在手机上不方便按 Shift，Android 固定关闭、不列出；
+// 选错修正提示是 Android 工具栏的功能
+enum class Platform { All, Desktop, Android };
+Platform field_platform(const Field & f) {
+    const std::string_view p(f.path);
+    if (p.rfind("key_binder/", 0) == 0 || p == "suzu_ai/crash_breaker" || p == kHwAccelPath || p == kMixedMode ||
+        p == "llm_rerank/mixed_ambiguous")
+        return Platform::Desktop;
+    if (p.rfind("suzu_fix/hint", 0) == 0) return Platform::Android;
+    return Platform::All;
+}
+bool on_platform(const Field & f, const Profile & p) {
+    const Platform at = field_platform(f);
+    return at == Platform::All || (at == Platform::Android) == p.android;
+}
+// 跟设备走的字段：设置备份与设备同步不带
+bool device_only(const Field & f) { return std::string_view(f.path) == kHwAccelPath; }
 
 // 随时可按的快捷键：必须带 Ctrl、Alt 或 Win，或者是 F1～F12，否则会吞掉正常打字的键
 bool is_global_key(const Field & f) {
@@ -610,12 +640,13 @@ std::mutex & write_mutex() {
 }  // namespace
 
 const Profile kDesktop{"rime_ice", "suzu_settings.yaml", true, 1, 2};
-const Profile kAndroid{"suzu", "suzu_rank.yaml", false, 0, 0};
+const Profile kAndroid{"suzu", "suzu_rank.yaml", false, 0, 0, true};
 
 std::string describe_json(const DeviceAvailability & av, const Profile & p) {
     std::string o = "[";
     bool first = true;
     for (const Field & f : kFields) {
+        if (!on_platform(f, p)) continue;
         if (std::find(av.hidden.begin(), av.hidden.end(), f.path) != av.hidden.end()) continue;
         const char * help = f.help;
         bool available = true;
@@ -633,6 +664,7 @@ std::string describe_json(const DeviceAvailability & av, const Profile & p) {
         if (!available) o += ",\"available\":false";
         if (f.experimental) o += ",\"experimental\":true";
         if (f.safe) o += ",\"safe\":true";
+        if (device_only(f)) o += ",\"device\":true";
         auto list = [&](const char * name, const char * items) {
             if (!items) return;
             o += std::string(",\"") + name + "\":[";

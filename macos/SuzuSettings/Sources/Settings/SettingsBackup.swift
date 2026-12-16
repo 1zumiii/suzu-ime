@@ -40,8 +40,8 @@ enum SettingsBackup {
     static func export(userDataDir: URL) throws -> Data {
         let values = try SettingsBridge.readValues(userDataDir: userDataDir)
         var settings: [String: Any] = [:]
-        // 核心会返回其他平台的默认值（如 Windows GPU 开关），只导出本机构建可设置的字段。
-        let known = Set(try SettingsBridge.describeFields().map(\.key))
+        // 核心会返回其他平台的字段，只导出本机构建可设置的字段；跟设备走的（GPU 加速）不导出。
+        let known = Set(try SettingsBridge.describeFields().filter { !$0.isDeviceOnly }.map(\.key))
         for (key, value) in values where known.contains(key) {
             switch value {
             case .bool(let b): settings[key] = b
@@ -94,7 +94,7 @@ enum SettingsBackup {
     static func apply(_ contents: Contents, userDataDir: URL) throws -> Summary {
         var summary = Summary()
         let fields = try SettingsBridge.describeFields()
-        let known = Set(fields.map(\.key))
+        let known = Set(fields.filter { !$0.isDeviceOnly }.map(\.key))
         let before = try SettingsBridge.readValues(userDataDir: userDataDir)
         var changes: [String: SettingValue?] = contents.settings.filter { known.contains($0.key) }
         summary.skippedSettings = contents.settings.count - changes.count

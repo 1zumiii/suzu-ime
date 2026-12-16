@@ -62,13 +62,13 @@ class ProfileSettingsFragment : PaddingPreferenceFragment() {
             val settings = result.getOrNull()
             when {
                 settings == null -> ctx.toast(R.string.settings_import_invalid)
-                settings.isEmpty() -> ctx.toast(R.string.settings_import_empty)
+                settings.isEmpty -> ctx.toast(R.string.settings_import_empty)
                 else -> showImportConfirmation(settings)
             }
         }
     }
 
-    private fun showImportConfirmation(settings: Map<String, Any>) {
+    private fun showImportConfirmation(settings: SettingsBackup.Contents) {
         val ctx = requireContext()
         ctx.settingsSheet(
             icon = "import",
@@ -78,7 +78,7 @@ class ProfileSettingsFragment : PaddingPreferenceFragment() {
             confirm = SheetButton(getString(R.string.settings_import_confirm)) {
                 viewLifecycleOwner.lifecycleScope.launch {
                     val imported = withContext(Dispatchers.IO) {
-                        runCatching { SettingsBackup.apply(ctx, settings, replace = true) }.getOrDefault(false)
+                        runCatching { SettingsBackup.apply(ctx, settings) }.getOrDefault(false)
                     }
                     ctx.toast(if (imported) R.string.settings_import_success else R.string.settings_import_failure)
                     if (imported) activity?.recreate()

@@ -39,7 +39,9 @@ public sealed record SettingFieldMeta(
     bool Available = true,
     bool Experimental = false,
     IReadOnlyList<string>? Options = null,
-    IReadOnlyList<string>? OptionHelp = null);
+    IReadOnlyList<string>? OptionHelp = null,
+    // 跟设备走的字段（如 GPU 加速）：设置备份与设备同步不带
+    bool Device = false);
 
 public sealed record ModelCatalogItem(
     string Id,

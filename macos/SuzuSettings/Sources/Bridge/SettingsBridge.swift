@@ -71,6 +71,8 @@ struct SettingField: Identifiable, Decodable {
     let options: [String]?
     /// 各选项的说明，设置页按当前选项显示
     let optionHelp: [String]?
+    /// 跟设备走的字段（如 GPU 加速）：设置备份与设备同步不带
+    let device: Bool?
 
     var id: String { key }
     static let fuzzyPreferenceKey = "llm_rerank/unified/fp"
@@ -84,11 +86,12 @@ struct SettingField: Identifiable, Decodable {
 
     /// 输入功能和快捷键页的设置项。
     var isSafe: Bool { safe ?? false }
+    var isDeviceOnly: Bool { device ?? false }
 
     enum CodingKeys: String, CodingKey {
         case key, group, type, label, help
         case defaultValue = "default"
-        case min, max, step, safe, options
+        case min, max, step, safe, options, device
         case optionHelp = "option_help"
     }
 }

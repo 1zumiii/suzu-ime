@@ -25,6 +25,7 @@ struct Profile {
     bool legacy_hook;      // 是否清理 <schema>.custom.yaml 里旧版的嵌套接入行（只有桌面端有过）
     int mixed_mode_default;   // 中英混输模式的默认值：桌面 1 仅大写开头；Android 打字时不方便按 Shift，0 关闭
     int mixed_mode_existing;  // 升级前就在用的用户写入的值：桌面 2 保持原来的行为；Android 设置页没有这一项，同样写 0
+    bool android = false;     // 只在某一端有的功能按它决定列不列出（见 settings.cpp 的 field_platform）
 };
 // Windows、macOS：rime_ice 方案，suzu_settings.yaml，混输默认仅大写开头
 extern const Profile kDesktop;
@@ -40,6 +41,8 @@ struct DeviceAvailability {
 // 硬件加速开关的路径，核心按它决定模型放在哪个设备上
 inline constexpr char kHwAccelPath[] = "suzu_ai/hw_accel";
 
+// 字段说明。只列出本端有的字段（快捷键只在桌面端，选错修正提示只在 Android）。
+// "device":true 的字段跟设备走（如 GPU 加速），设置备份与设备同步不带它
 std::string describe_json(const DeviceAvailability & av = {}, const Profile & p = kDesktop);
 SuzuStatus read_json(const std::string & user_data_dir, std::string * out_json, const Profile & p = kDesktop);
 // 核心内部读单个开关：覆盖值、编译产物、字段默认值依次取。目录不可用时返回 def

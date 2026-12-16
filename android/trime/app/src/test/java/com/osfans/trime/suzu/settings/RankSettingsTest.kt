@@ -134,6 +134,34 @@ class RankSettingsTest {
         assertEquals("true", RankSettings.format(Field.Typo, 1.0))
     }
 
+    @Test
+    fun `all numeric core fields are listed with choice options and the device flag`() {
+        val byKey = RankSettings.fields.associateBy { it.key }
+        assertFalse("快捷键不是数值字段", byKey.containsKey("key_binder/drop_cand"))
+        assertEquals(listOf("关闭", "仅大写开头", "大小写"), byKey["llm_rerank/mixed_mode"]!!.options)
+        assertEquals("首位门控", byKey["llm_rerank/unified/top_gate"]!!.label)
+        assertTrue(byKey["suzu_ai/hw_accel"]!!.device)
+        assertFalse(byKey["llm_rerank/unified/top_gate"]!!.device)
+    }
+
+    @Test
+    fun `saveAll writes by path and null removes the override`() {
+        RankSettings.saveAll(mapOf("llm_rerank/unified/top_gate" to 2.0, "suzu_personal/recent" to 0.0, "llm_rerank/long_sentence_keep" to null), dir)
+        val w = Json.parseToJsonElement(core.writes.last()).jsonObject
+        assertEquals("2.0", w["llm_rerank/unified/top_gate"].toString())
+        assertEquals("false", w["suzu_personal/recent"].toString())
+        assertEquals("null", w["llm_rerank/long_sentence_keep"].toString())
+    }
+
+    @Test
+    fun `cached value follows saves`() {
+        core.values = mutableMapOf(Field.FixHint.path to "true")
+        assertEquals(1.0, RankSettings.cached(Field.FixHint, dir), 0.0)
+        RankSettings.save(mapOf(Field.FixHint to 0.0), dir)
+        assertEquals(0.0, RankSettings.cached(Field.FixHint, dir), 0.0)
+        assertEquals(1.5, RankSettings.cached(Field.FixPause, dir), 0.0)
+    }
+
     companion object {
         // 摘自核心 describe_json 的输出格式
         private val DESCRIBE = """[
@@ -149,6 +177,16 @@ class RankSettingsTest {
             {"key":"llm_rerank/mixed_ambiguous","group":"中英混输","type":"bool","label":"","help":"","default":false,"safe":true},
             {"key":"llm_rerank/lattice_async","group":"AI 重排","type":"bool","label":"","help":"","default":true,"safe":true},
             {"key":"emoji_defer_filter/min_position","group":"候选显示","type":"int","label":"","help":"","default":5,"safe":true,"min":0,"max":20,"step":1},
+            {"key":"llm_rerank/stage2","group":"AI 重排","type":"bool","label":"","help":"","default":true,"safe":true},
+            {"key":"llm_rerank/generate","group":"AI 重排","type":"bool","label":"","help":"","default":true,"safe":true},
+            {"key":"suzu_fix/hint","group":"输入编辑","type":"bool","label":"","help":"","default":true,"safe":true},
+            {"key":"suzu_fix/hint_pause","group":"输入编辑","type":"float","label":"","help":"","default":1.5,"safe":true,"min":0.5,"max":5,"step":0.5},
+            {"key":"suzu_fix/cursor_swap","group":"输入编辑","type":"bool","label":"","help":"","default":true,"safe":true},
+            {"key":"suzu_personal/recent","group":"个人习惯","type":"bool","label":"","help":"","default":true,"safe":true},
+            {"key":"suzu_personal/pairs","group":"个人习惯","type":"bool","label":"","help":"","default":true,"safe":true},
+            {"key":"suzu_personal/corr","group":"个人习惯","type":"bool","label":"","help":"","default":true,"safe":true},
+            {"key":"llm_rerank/unified/top_gate","group":"AI 排序","type":"float","label":"首位门控","help":"说明","default":1.5,"min":0,"max":10,"step":0.1},
+            {"key":"suzu_ai/hw_accel","group":"AI 重排","type":"bool","label":"","help":"","default":false,"safe":true,"device":true},
             {"key":"key_binder/drop_cand","group":"快捷键","type":"key","label":"","help":"","default":"Control+d","safe":true}
         ]"""
     }
