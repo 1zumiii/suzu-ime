@@ -30,12 +30,11 @@ Suzu 是基于 Rime 的本地 AI 拼音输入法，通过语言模型理解输�
 v1.5.0 引入 **联合推理（Syzygy）** 架构与基于自研 DiffLM V2 差分注意力底座的 [**Pleroma · Aeon**](https://huggingface.co/IzumiThe3rd/Suzu-Pleroma) 系列模型。支持两个不同架构、不同字表的本地模型并行协同打分，按日常、正式、游戏、技术等场景提供针对性增强，首发五款 Aeon 模型每款仅约 55.1 MB，全部在设备本地运行。
 
 <p align="center">
-  <img src="docs/syzygy-dark.png#gh-dark-mode-only" width="520" alt="Syzygy 联合推理：综合增强（PG200 40% + Sophia 60%）">
-  <img src="docs/syzygy-light.png#gh-light-mode-only" width="520" alt="Syzygy 联合推理：综合增强（PG200 40% + Sophia 60%）">
+  <a href="docs/syzygy-macos.png"><img src="docs/syzygy-macos.png" width="100%" alt="macOS 版 Suzu 的联合推理设置，综合增强预设中 PG200 占 40%，Sophia 占 60%"></a>
 </p>
 
 <p align="center">
-  <sub>Syzygy 联合推理卡片：支持五套场景预设一键切换，也可自由搭配模型与权重比例。</sub><br>
+  <sub>macOS 版 Suzu 的联合推理设置。可一键切换五套场景预设，也可自行搭配模型并调整权重。</sub><br>
   <sub><i>另有一位未被列入名册的 Aeon，名为 Sige。祂本为言语而生，最终却归于沉默。</i></sub>
 </p>
 
