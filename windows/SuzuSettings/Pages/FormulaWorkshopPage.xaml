@@ -1,0 +1,143 @@
+<Page
+    x:Class="SuzuSettings.Pages.FormulaWorkshopPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ui="using:SuzuSettings.Views"
+    xmlns:vm="using:SuzuSettings.ViewModels">
+    <!--
+      造词工坊（ime-198），照 Mac 定稿 FormulaWorkshopView.swift：
+      “我的规则”标题行（⋯ 导入导出 + 新建规则）、规则卡片（开关 + ⋯ 编辑/删除）、底部“试用规则”。
+      新建分两步：先选类型，再在编辑弹窗里拼公式。弹窗在代码里搭建，见 FormulaWorkshopPage.xaml.cs。
+    -->
+    <Page.Resources>
+        <Style x:Key="WorkshopCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="Padding" Value="16,14" />
+        </Style>
+    </Page.Resources>
+
+    <StackPanel Spacing="20">
+        <!-- 我的规则 -->
+        <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel VerticalAlignment="Center" Spacing="2">
+                <TextBlock Text="我的规则" FontSize="20" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
+                <TextBlock Text="{x:Bind ViewModel.CountText, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" Margin="0" />
+            </StackPanel>
+            <Button Grid.Column="1" VerticalAlignment="Center" Padding="10,6" MinHeight="32"
+                    ToolTipService.ToolTip="导入或导出规则" AutomationProperties.Name="更多操作">
+                <FontIcon Glyph="&#xE712;" FontSize="14" />
+                <Button.Flyout>
+                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                        <MenuFlyoutItem Text="导入规则文件…" Click="OnImportClick" />
+                        <MenuFlyoutItem Text="导出规则文件…" Click="OnExportClick"
+                                        IsEnabled="{x:Bind ViewModel.HasRules, Mode=OneWay}" />
+                    </MenuFlyout>
+                </Button.Flyout>
+            </Button>
+            <Button Grid.Column="2" VerticalAlignment="Center" Style="{StaticResource AccentButtonStyle}"
+                    Padding="14,6" MinHeight="32" Click="OnNewRuleClick">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE710;" FontSize="12" />
+                    <TextBlock Text="新建规则" />
+                </StackPanel>
+            </Button>
+        </Grid>
+
+        <Border Style="{StaticResource WorkshopCardStyle}" Padding="16,32"
+                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsEmpty), Mode=OneWay}">
+            <TextBlock Text="还没有构词规则，点右上角「新建规则」开始创建。" HorizontalAlignment="Center"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </Border>
+
+        <StackPanel Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasRules), Mode=OneWay}">
+            <ItemsRepeater ItemsSource="{x:Bind ViewModel.Cards, Mode=OneWay}">
+                <ItemsRepeater.Layout>
+                    <StackLayout Orientation="Vertical" Spacing="10" />
+                </ItemsRepeater.Layout>
+                <ItemsRepeater.ItemTemplate>
+                    <DataTemplate x:DataType="vm:WorkshopRuleCardViewModel">
+                        <Border Style="{StaticResource WorkshopCardStyle}">
+                            <Grid ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Border Width="40" Height="40" CornerRadius="10" VerticalAlignment="Center"
+                                        Background="{ThemeResource WorkshopPurpleSoftBrush}"
+                                        Opacity="{x:Bind ContentOpacity, Mode=OneWay}">
+                                    <FontIcon Glyph="{x:Bind Glyph}" FontSize="16" Foreground="{ThemeResource WorkshopPurpleBrush}" />
+                                </Border>
+                                <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center"
+                                            Opacity="{x:Bind ContentOpacity, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <Border Padding="7,2" CornerRadius="5" VerticalAlignment="Center"
+                                                Background="{ThemeResource WorkshopNeutralChipBrush}">
+                                            <TextBlock Text="{x:Bind ModeText}" FontSize="11"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock TextTrimming="CharacterEllipsis">
+                                        <Run Text="{x:Bind MappingSource}" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" /><Run Text="  →  " FontSize="13" Foreground="{ThemeResource TextFillColorTertiaryBrush}" /><Run Text="{x:Bind MappingTarget}" FontSize="15" FontWeight="Bold" Foreground="{ThemeResource WorkshopPurpleBrush}" />
+                                    </TextBlock>
+                                    <StackPanel Orientation="Horizontal" Spacing="6"
+                                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ShowSemantic)}">
+                                        <FontIcon Glyph="&#xE945;" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <TextBlock Text="AI 按原词理解" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="2" OnContent="" OffContent="" MinWidth="0"
+                                              VerticalAlignment="Center"
+                                              IsOn="{x:Bind Enabled, Mode=TwoWay}"
+                                              AutomationProperties.Name="{x:Bind ToggleName}" />
+                                <Button Grid.Column="3" Style="{StaticResource SubtleButtonStyle}" Padding="8"
+                                        VerticalAlignment="Center"
+                                        AutomationProperties.Name="更多操作" ToolTipService.ToolTip="更多操作">
+                                    <FontIcon Glyph="&#xE712;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <Button.Flyout>
+                                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                            <MenuFlyoutItem Text="编辑规则" Tag="{x:Bind}" Click="OnEditClick" />
+                                            <MenuFlyoutSeparator />
+                                            <MenuFlyoutItem Text="删除规则" Tag="{x:Bind}" Click="OnDeleteClick"
+                                                            Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                                        </MenuFlyout>
+                                    </Button.Flyout>
+                                </Button>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsRepeater.ItemTemplate>
+            </ItemsRepeater>
+            <TextBlock Text="规则修改后自动生效，无需重新部署。" Style="{StaticResource CardDescriptionStyle}" Margin="2,0,0,0" />
+        </StackPanel>
+
+        <!-- 底部栏 -->
+        <Grid BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <FontIcon Glyph="&#xE945;" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock Text="让表达不止一种可能。" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+            <Button Grid.Column="1" Click="OnTryClick" IsEnabled="{x:Bind ViewModel.CanTry, Mode=OneWay}">
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                    <TextBlock Text="试用规则" />
+                    <FontIcon Glyph="&#xE8A7;" FontSize="10" />
+                </StackPanel>
+            </Button>
+        </Grid>
+    </StackPanel>
+</Page>

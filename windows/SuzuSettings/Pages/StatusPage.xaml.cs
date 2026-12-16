@@ -63,6 +63,7 @@ public sealed partial class StatusPage : Page
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
+            RequestedTheme = ActualTheme,
             Title = "导入设置",
             Content = "将覆盖本机的设置、候选映射和外观。",
             PrimaryButtonText = "导入",

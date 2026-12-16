@@ -26,6 +26,7 @@ public sealed partial class MainWindow : Window
     private bool _initialized;
     private bool _guideOpen;
     private readonly SetupGuideState _guideState = new();
+    private readonly SettingsThemeState _themeState = new();
 
     public MainWindow(ShellViewModel viewModel)
     {
@@ -39,6 +40,7 @@ public sealed partial class MainWindow : Window
 
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         ConfigureWindowSize();
+        InitTheme();
         Activated += OnFirstActivated;
     }
 
@@ -141,9 +143,62 @@ public sealed partial class MainWindow : Window
         return false;
     }
 
-    private void OnNavItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
+    private void OnGuideClick(object sender, RoutedEventArgs e) => _ = ShowGuideAsync();
+
+    private FrameworkElement ThemeRoot => (FrameworkElement)Content;
+
+    private void InitTheme()
     {
-        if (ReferenceEquals(args.InvokedItemContainer, NavGuide)) _ = ShowGuideAsync();
+        ThemeRoot.RequestedTheme = ToElementTheme(_themeState.Load());
+        ThemeRoot.ActualThemeChanged += (_, _) => UpdateThemeChrome();
+        NavView.PaneOpening += (_, _) => GuideButton.Visibility = Visibility.Visible;
+        NavView.PaneClosing += (_, _) => GuideButton.Visibility = Visibility.Collapsed;
+        UpdateThemeChrome();
+    }
+
+    private void OnThemeToggleClick(object sender, RoutedEventArgs e)
+    {
+        string next = SettingsThemeState.Toggle(ThemeRoot.ActualTheme == ElementTheme.Dark);
+        ThemeRoot.RequestedTheme = ToElementTheme(next);
+        _themeState.Save(next);
+    }
+
+    private static ElementTheme ToElementTheme(string? mode) => mode switch
+    {
+        SettingsThemeState.Light => ElementTheme.Light,
+        SettingsThemeState.Dark => ElementTheme.Dark,
+        _ => ElementTheme.Default,
+    };
+
+    /// <summary>跟 Mac 一样：深色时显示太阳（点了变浅色），浅色时显示月亮；标题栏按钮颜色跟着换。</summary>
+    private void UpdateThemeChrome()
+    {
+        ThemeBrushes.Current = ThemeRoot.ActualTheme;
+        bool dark = ThemeRoot.ActualTheme == ElementTheme.Dark;
+        ThemeGlyph.Glyph = dark ? "\uE706" : "\uE708";
+        ThemeGlyph.Foreground = new SolidColorBrush(dark
+            ? Windows.UI.Color.FromArgb(255, 250, 184, 46)
+            : Windows.UI.Color.FromArgb(255, 115, 89, 230));
+        string tip = dark ? "切换到浅色外观" : "切换到深色外观";
+        ToolTipService.SetToolTip(ThemeButton, tip);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ThemeButton, tip);
+        try
+        {
+            AppWindowTitleBar bar = AppWindow.GetFromWindowId(Win32Interop.GetWindowIdFromWindow(WindowHandle)).TitleBar;
+            Windows.UI.Color fg = dark ? Colors.White : Colors.Black;
+            bar.ButtonForegroundColor = fg;
+            bar.ButtonHoverForegroundColor = fg;
+            bar.ButtonPressedForegroundColor = fg;
+            bar.ButtonInactiveForegroundColor = dark ? Windows.UI.Color.FromArgb(255, 150, 150, 150) : Windows.UI.Color.FromArgb(255, 120, 120, 120);
+            bar.ButtonBackgroundColor = Colors.Transparent;
+            bar.ButtonInactiveBackgroundColor = Colors.Transparent;
+            bar.ButtonHoverBackgroundColor = dark ? Windows.UI.Color.FromArgb(24, 255, 255, 255) : Windows.UI.Color.FromArgb(20, 0, 0, 0);
+            bar.ButtonPressedBackgroundColor = dark ? Windows.UI.Color.FromArgb(40, 255, 255, 255) : Windows.UI.Color.FromArgb(36, 0, 0, 0);
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning("更新标题栏按钮颜色失败：" + ex.Message);
+        }
     }
 
     private async Task ShowGuideAsync(int? startStep = null)
@@ -205,6 +260,7 @@ public sealed partial class MainWindow : Window
             ModelsViewModel => typeof(ModelsPage),
             DictsViewModel => typeof(DictsPage),
             CandidateMappingViewModel => typeof(CandidateMappingPage),
+            FormulaWorkshopViewModel => typeof(FormulaWorkshopPage),
             MigrationViewModel => typeof(MigrationPage),
             StatusViewModel => typeof(StatusPage),
             _ => null,

@@ -16,6 +16,8 @@ public sealed partial class UpdateDialog : ContentDialog
         ViewModel = viewModel;
         InitializeComponent();
         XamlRoot = root;
+        // 弹出层不继承窗口内容的主题：跟随左下角切换的浅色/深色
+        if (root.Content is FrameworkElement host) RequestedTheme = host.ActualTheme;
         // 窗口小时缩小弹窗，保证底部操作区始终可见
         Body.Width = Math.Clamp(root.Size.Width - 96, 360, 620);
         Body.Height = Math.Clamp(root.Size.Height - 96, 320, 540);
@@ -52,8 +54,8 @@ public sealed partial class UpdateDialog : ContentDialog
 
     private void UpdateStatusLook()
     {
-        StatusText.Foreground = (Brush)Application.Current.Resources[
-            ViewModel.DialogStatusIsError ? "SystemFillColorCautionBrush" : "TextFillColorSecondaryBrush"];
+        StatusText.Foreground = SuzuSettings.Services.ThemeBrushes.Get(
+            ViewModel.DialogStatusIsError ? "SystemFillColorCautionBrush" : "TextFillColorSecondaryBrush");
         bool launched = ViewModel.LaunchedInstaller != null;
         ReopenButton.Visibility = launched ? Visibility.Visible : Visibility.Collapsed;
     }

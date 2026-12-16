@@ -42,8 +42,7 @@
             IsSettingsVisible="False"
             PaneDisplayMode="Left"
             OpenPaneLength="220"
-            SelectionChanged="OnNavSelectionChanged"
-            ItemInvoked="OnNavItemInvoked">
+            SelectionChanged="OnNavSelectionChanged">
             <NavigationView.MenuItems>
                 <NavigationViewItemHeader Content="输入体验" />
                 <NavigationViewItem x:Name="NavAppearance" Content="外观" Tag="appearance">
@@ -64,6 +63,11 @@
                 <NavigationViewItem x:Name="NavMapping" Content="候选映射" Tag="mapping">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE8AB;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavWorkshop" Content="造词工坊" Tag="workshop">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE771;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
 
@@ -113,13 +117,26 @@
                     </NavigationViewItem.InfoBadge>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
-            <NavigationView.FooterMenuItems>
-                <NavigationViewItem x:Name="NavGuide" Content="使用引导" SelectsOnInvoked="False">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE897;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-            </NavigationView.FooterMenuItems>
+            <!-- 照 Mac 侧栏底部：使用引导按钮，右边是浅色/深色切换按钮（与其他控件同样的圆角矩形）。窄窗口收起侧栏时只留切换按钮。 -->
+            <NavigationView.PaneFooter>
+                <Grid x:Name="PaneFooterRoot" Padding="12,8,12,12" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="GuideButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                            Height="36" Click="OnGuideClick" AutomationProperties.Name="使用引导">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE897;" FontSize="14" />
+                            <TextBlock Text="使用引导" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="ThemeButton" Grid.Column="1" Width="36" Height="36" Padding="0"
+                            Click="OnThemeToggleClick">
+                        <FontIcon x:Name="ThemeGlyph" FontSize="14" />
+                    </Button>
+                </Grid>
+            </NavigationView.PaneFooter>
 
             <Grid>
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">

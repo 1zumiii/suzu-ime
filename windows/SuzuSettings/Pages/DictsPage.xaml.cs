@@ -53,7 +53,7 @@ public sealed partial class DictsPage : Page
         BuildText.Foreground = Brush(ViewModel.BuildNeedsAttention || !ok ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush");
     }
 
-    private static Brush Brush(string key) => (Brush)Application.Current.Resources[key];
+    private static Brush Brush(string key) => ThemeBrushes.Get(key);
 
     // ---------------------------------------------------------------- 主词库更新
 
@@ -321,60 +321,225 @@ public sealed partial class DictsPage : Page
         await ShowDeletedWordsDialogAsync(ViewModel);
     }
 
+    // 照 Mac 定稿 DeletedWordsSheet.swift：顶部图标、标题与条数，右侧搜索框和刷新；
+    // 中间表格卡片（词条 / 拼音 / 方案 / 恢复）；底部状态、说明与关闭。
+    private const double DeletedPinyinWidth = 150, DeletedDictWidth = 96, DeletedRestoreWidth = 64;
+
+    private static Brush AccentSoft(double opacity) =>
+        new SolidColorBrush(ThemeBrushes.Color("SystemAccentColor", ThemeBrushes.Current)) { Opacity = opacity };
+
+    private static StackPanel IconLabel(string glyph, TextBlock text, string brush)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        row.Children.Add(new FontIcon
+        {
+            Glyph = glyph,
+            FontSize = 12,
+            Foreground = Brush(brush),
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 2, 0, 0),
+        });
+        text.FontSize = 12;
+        text.TextWrapping = TextWrapping.Wrap;
+        text.Foreground = Brush(brush);
+        text.MaxWidth = 540;
+        row.Children.Add(text);
+        return row;
+    }
+
+    private static Grid DeletedColumns()
+    {
+        var grid = new Grid { ColumnSpacing = 12 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(DeletedPinyinWidth) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(DeletedDictWidth) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(DeletedRestoreWidth) });
+        return grid;
+    }
+
     private async Task ShowDeletedWordsDialogAsync(DictsViewModel vm)
     {
-        var search = new TextBox
+        Brush accent = Brush("AccentTextFillColorPrimaryBrush");
+
+        // ---- 顶部栏
+        var icon = new Border
+        {
+            Width = 36,
+            Height = 36,
+            CornerRadius = new CornerRadius(10),
+            Background = AccentSoft(0.12),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new FontIcon { Glyph = "", FontSize = 16, Foreground = accent },
+        };
+        var titleStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        titleStack.Children.Add(new TextBlock { Text = "已删除的词", FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        var subtitle = Caption("");
+        titleStack.Children.Add(subtitle);
+
+        var search = new AutoSuggestBox
         {
             PlaceholderText = "搜索词条或拼音",
-            Width = 240,
+            Width = 220,
+            QueryIcon = new SymbolIcon(Symbol.Find),
             IsTabStop = false,
+            VerticalAlignment = VerticalAlignment.Center,
         };
         AutomationPropertiesHelper.SetName(search, "搜索已删除的词条");
 
-        var refreshBtn = new Button { Content = "刷新" };
-        var subtitle = Caption("");
-        subtitle.VerticalAlignment = VerticalAlignment.Center;
+        var refreshBtn = new Button
+        {
+            Width = 32,
+            Height = 32,
+            Padding = new Thickness(0),
+            Background = AccentSoft(0.12),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(8),
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = new FontIcon { Glyph = "", FontSize = 13, Foreground = accent },
+        };
+        ToolTipService.SetToolTip(refreshBtn, "刷新列表");
+        AutomationPropertiesHelper.SetName(refreshBtn, "刷新列表");
 
-        var topBar = new Grid { ColumnSpacing = 8 };
+        var topBar = new Grid { ColumnSpacing = 12 };
+        topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        topBar.Children.Add(subtitle);
-        Grid.SetColumn(search, 1);
+        topBar.Children.Add(icon);
+        Grid.SetColumn(titleStack, 1);
+        topBar.Children.Add(titleStack);
+        Grid.SetColumn(search, 2);
         topBar.Children.Add(search);
-        Grid.SetColumn(refreshBtn, 2);
+        Grid.SetColumn(refreshBtn, 3);
         topBar.Children.Add(refreshBtn);
 
-        var readonlyBar = new InfoBar
-        {
-            Severity = InfoBarSeverity.Warning,
-            IsClosable = false,
-            IsOpen = false,
-            Message = "当前用户词库为只读，仅可查看，无法恢复词条。",
-        };
+        var readonlyText = new TextBlock();
+        var readonlyRow = IconLabel("", readonlyText, "SystemFillColorCautionBrush");
 
-        var list = new StackPanel { Spacing = 6 };
-        var scroller = new ScrollViewer { Content = list, Height = 320, Padding = new Thickness(0, 0, 12, 0) };
-        var more = new HyperlinkButton { Content = "加载更多" };
-        var status = new TextBlock
+        // ---- 表格卡片
+        var header = DeletedColumns();
+        header.Padding = new Thickness(14, 9, 14, 9);
+        header.Background = AccentSoft(0.06);
+        string[] heads = { "词条", "拼音", "方案", "恢复" };
+        for (int i = 0; i < heads.Length; i++)
         {
-            FontSize = 12,
-            Foreground = Brush("SystemFillColorSuccessBrush"),
-            Visibility = Visibility.Collapsed,
-            TextWrapping = TextWrapping.Wrap,
-        };
-        var error = ErrorText();
+            var h = new TextBlock
+            {
+                Text = heads[i],
+                FontSize = 12,
+                FontWeight = Microsoft.UI.Text.FontWeights.Medium,
+                Foreground = i == 3 ? accent : Brush("TextFillColorSecondaryBrush"),
+                HorizontalAlignment = i == 3 ? HorizontalAlignment.Center : HorizontalAlignment.Left,
+            };
+            Grid.SetColumn(h, i);
+            header.Children.Add(h);
+        }
 
-        var root = new StackPanel { Spacing = 10, Width = 560 };
+        var list = new StackPanel();
+        var scroller = new ScrollViewer { Content = list };
+        var centerState = new Grid { Visibility = Visibility.Collapsed };
+        var body = new Grid();
+        body.Children.Add(scroller);
+        body.Children.Add(centerState);
+
+        var table = new Grid
+        {
+            Height = 300,
+            Background = Brush("CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = Brush("CardStrokeColorDefaultBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+        };
+        table.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        table.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        var headerBorder = new Border
+        {
+            Child = header,
+            BorderBrush = Brush("DividerStrokeColorDefaultBrush"),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+        };
+        table.Children.Add(headerBorder);
+        Grid.SetRow(body, 1);
+        table.Children.Add(body);
+
+        var more = new HyperlinkButton { Content = "加载更多", HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 6) };
+
+        var statusText = new TextBlock();
+        var statusRow = IconLabel("", statusText, "SystemFillColorSuccessBrush");
+        var errorText = new TextBlock();
+        var errorRow = IconLabel("", errorText, "SystemFillColorCriticalBrush");
+        var info = IconLabel("", new TextBlock { Text = "恢复后词条会重新参与候选与学习，顺序按后续使用自然调整。" }, "TextFillColorSecondaryBrush");
+
+        var root = new StackPanel { Spacing = 14, Width = 580 };
         root.Children.Add(topBar);
-        root.Children.Add(readonlyBar);
-        root.Children.Add(scroller);
-        root.Children.Add(status);
-        root.Children.Add(error);
-        root.Children.Add(Caption("恢复后词条会重新参与候选与学习，顺序按后续使用自然调整。"));
+        root.Children.Add(readonlyRow);
+        root.Children.Add(table);
+        root.Children.Add(statusRow);
+        root.Children.Add(errorRow);
+        root.Children.Add(info);
 
         bool busy = false;
+        bool loading = true;
         bool pendingSearch = false;
+        CancellationTokenSource? searchCts = null;
+
+        void ShowCenter(UIElement content)
+        {
+            centerState.Children.Clear();
+            centerState.Children.Add(content);
+            centerState.Visibility = Visibility.Visible;
+        }
+
+        void Render()
+        {
+            if (vm.DeletedAllTotal == 0)
+                subtitle.Text = "共 0 条";
+            else if (string.IsNullOrWhiteSpace(search.Text))
+                subtitle.Text = $"共 {DictsViewModel.Number(vm.DeletedAllTotal)} 条";
+            else
+                subtitle.Text = $"匹配 {DictsViewModel.Number(vm.DeletedTotal)} / {DictsViewModel.Number(vm.DeletedAllTotal)} 条";
+
+            readonlyRow.Visibility = vm.DeletedReadonly || vm.DeletedAnyReadonly ? Visibility.Visible : Visibility.Collapsed;
+            readonlyText.Text = vm.DeletedReadonly
+                ? "当前用户词库为只读，仅可查看，无法恢复词条。"
+                : "部分用户词库为只读，对应词条暂不可恢复。";
+
+            list.Children.Clear();
+            centerState.Visibility = Visibility.Collapsed;
+            if (loading && vm.DeletedWords.Count == 0)
+            {
+                var p = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                p.Children.Add(new ProgressRing { IsActive = true, Width = 20, Height = 20 });
+                p.Children.Add(Caption("正在读取已删除词条…"));
+                ShowCenter(p);
+            }
+            else if (vm.DeletedWords.Count == 0 && vm.DeletedError.Length == 0)
+            {
+                ShowCenter(new TextBlock
+                {
+                    Text = vm.DeletedAllTotal == 0 ? "没有可恢复的已删除词条。" : "没有找到匹配的词条。",
+                    Foreground = Brush("TextFillColorSecondaryBrush"),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+            }
+            else
+            {
+                foreach (DeletedWordEntry entry in vm.DeletedWords)
+                    list.Children.Add(DeletedWordRow(vm, entry, () => busy, v => { if (v) busy = true; else FinishRequest(); }, Render));
+                if (vm.HasMoreDeleted)
+                {
+                    more.IsEnabled = !busy;
+                    list.Children.Add(more);
+                }
+            }
+
+            statusText.Text = vm.DeletedStatus;
+            statusRow.Visibility = vm.DeletedStatus.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            errorText.Text = vm.DeletedError;
+            errorRow.Visibility = vm.DeletedError.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            refreshBtn.IsEnabled = !loading;
+        }
 
         void FinishRequest()
         {
@@ -383,61 +548,6 @@ public sealed partial class DictsPage : Page
             {
                 pendingSearch = false;
                 _ = ReloadAsync(append: false);
-            }
-        }
-        CancellationTokenSource? searchCts = null;
-
-        void Render()
-        {
-            if (vm.DeletedAllTotal == 0)
-            {
-                subtitle.Text = "共 0 条";
-            }
-            else if (string.IsNullOrWhiteSpace(search.Text))
-            {
-                subtitle.Text = $"共 {DictsViewModel.Number(vm.DeletedAllTotal)} 条";
-            }
-            else
-            {
-                subtitle.Text = $"匹配 {DictsViewModel.Number(vm.DeletedTotal)} / {DictsViewModel.Number(vm.DeletedAllTotal)} 条";
-            }
-
-            readonlyBar.IsOpen = vm.DeletedReadonly || vm.DeletedAnyReadonly;
-            readonlyBar.Message = vm.DeletedReadonly
-                ? "当前用户词库或会话为只读，无法恢复词条。"
-                : "部分用户词库为只读，对应词条暂不可恢复。";
-
-            list.Children.Clear();
-            foreach (DeletedWordEntry entry in vm.DeletedWords)
-            {
-                list.Children.Add(DeletedWordRow(vm, entry, () => busy, v => { if (v) busy = true; else FinishRequest(); }, Render));
-            }
-            if (vm.DeletedWords.Count == 0 && vm.DeletedError.Length == 0)
-            {
-                string emptyMsg = vm.DeletedAllTotal == 0
-                    ? "没有可恢复的已删除词条。"
-                    : "没有找到匹配的词条。";
-                list.Children.Add(Caption(emptyMsg));
-            }
-            if (vm.HasMoreDeleted) list.Children.Add(more);
-
-            if (vm.DeletedStatus.Length > 0)
-            {
-                status.Text = vm.DeletedStatus;
-                status.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                status.Visibility = Visibility.Collapsed;
-            }
-
-            if (vm.DeletedError.Length > 0)
-            {
-                ShowError(error, vm.DeletedError);
-            }
-            else
-            {
-                error.Visibility = Visibility.Collapsed;
             }
         }
 
@@ -449,12 +559,15 @@ public sealed partial class DictsPage : Page
                 return;
             }
             busy = true;
+            loading = true;
+            if (!append) Render();
             try
             {
                 await vm.LoadDeletedWordsAsync(search.Text, append && search.Text == vm.DeletedQuery);
             }
             finally
             {
+                loading = false;
                 FinishRequest();
             }
             Render();
@@ -462,38 +575,46 @@ public sealed partial class DictsPage : Page
 
         refreshBtn.Click += async (_, _) => await ReloadAsync(append: false);
         more.Click += async (_, _) => await ReloadAsync(append: true);
-        search.KeyDown += async (_, args) =>
+        search.QuerySubmitted += async (_, _) =>
         {
-            if (args.Key != Windows.System.VirtualKey.Enter) return;
-            args.Handled = true;
             searchCts?.Cancel();
             await ReloadAsync(append: false);
         };
-        search.TextChanged += async (_, _) =>
+        search.TextChanged += async (_, args) =>
         {
+            if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
             searchCts?.Cancel();
             var cts = new CancellationTokenSource();
             searchCts = cts;
             try
             {
                 await Task.Delay(180, cts.Token);
-                if (!cts.IsCancellationRequested)
-                {
-                    await ReloadAsync(append: false);
-                }
+                if (!cts.IsCancellationRequested) await ReloadAsync(append: false);
             }
             catch (TaskCanceledException)
             {
             }
         };
 
-        await vm.LoadDeletedWordsAsync("", append: false);
         Render();
-
-        var dialog = NewDialog("已删除的词", root);
-        dialog.Resources["ContentDialogMaxWidth"] = 660.0;
+        var dialog = NewDialog(null!, root);
+        dialog.Resources["ContentDialogMaxWidth"] = 680.0;
         dialog.CloseButtonText = "关闭";
-        dialog.Opened += (_, _) => search.IsTabStop = true;
+        dialog.Opened += async (_, _) =>
+        {
+            search.IsTabStop = true;
+            busy = true;
+            try
+            {
+                await vm.LoadDeletedWordsAsync("", append: false);
+            }
+            finally
+            {
+                loading = false;
+                FinishRequest();
+            }
+            Render();
+        };
         await dialog.ShowAsync();
         searchCts?.Cancel();
     }
@@ -505,15 +626,13 @@ public sealed partial class DictsPage : Page
         Action<bool> setBusy,
         Action rerender)
     {
-        var grid = new Grid { ColumnSpacing = 12, Padding = new Thickness(8, 6, 8, 6) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var grid = DeletedColumns();
+        grid.Padding = new Thickness(14, 9, 14, 9);
 
         var word = new TextBlock
         {
             Text = entry.Text,
+            FontWeight = Microsoft.UI.Text.FontWeights.Medium,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
@@ -524,21 +643,32 @@ public sealed partial class DictsPage : Page
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
-        var dict = Caption(entry.Dict);
-        dict.VerticalAlignment = VerticalAlignment.Center;
-        dict.HorizontalAlignment = HorizontalAlignment.Right;
+        var dict = new TextBlock
+        {
+            Text = entry.Dict,
+            Foreground = Brush("TextFillColorSecondaryBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
 
-        bool canRestore = !vm.DeletedReadonly && !entry.Readonly;
+        bool readOnly = vm.DeletedReadonly || entry.Readonly;
+        bool enabled = !readOnly && !getBusy();
         var btn = new Button
         {
             Content = "恢复",
-            IsEnabled = canRestore,
+            FontSize = 12,
+            FontWeight = Microsoft.UI.Text.FontWeights.Medium,
+            Padding = new Thickness(12, 3, 12, 3),
+            MinHeight = 0,
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
+            Foreground = enabled ? Brush("AccentTextFillColorPrimaryBrush") : Brush("TextFillColorDisabledBrush"),
+            Background = enabled ? AccentSoft(0.12) : Brush("SubtleFillColorSecondaryBrush"),
+            IsEnabled = enabled,
+            HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        if (!canRestore)
-        {
-            ToolTipService.SetToolTip(btn, "词库为只读，无法恢复");
-        }
+        ToolTipService.SetToolTip(btn, readOnly ? "词库为只读，无法恢复" : "恢复该词条");
         AutomationPropertiesHelper.SetName(btn, $"恢复 {entry.Text}（{entry.Code}）");
 
         btn.Click += async (_, _) =>
@@ -564,7 +694,12 @@ public sealed partial class DictsPage : Page
         grid.Children.Add(code);
         grid.Children.Add(dict);
         grid.Children.Add(btn);
-        return grid;
+        return new Border
+        {
+            Child = grid,
+            BorderBrush = Brush("DividerStrokeColorDefaultBrush"),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+        };
     }
 
     private async void OnRenameClick(object sender, RoutedEventArgs e)

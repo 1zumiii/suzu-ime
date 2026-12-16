@@ -31,6 +31,15 @@
                     <SolidColorBrush x:Key="PleromaExperimentalBrush" Color="#8E572E" />
                     <SolidColorBrush x:Key="PleromaSegmentTrackBrush" Color="#0E000000" />
                     <SolidColorBrush x:Key="PleromaSegmentStrokeBrush" Color="#14000000" />
+                    <!-- 造词工坊（ime-198），色值照 Mac 的 WorkshopPalette。 -->
+                    <SolidColorBrush x:Key="WorkshopPurpleBrush" Color="#734FD9" />
+                    <SolidColorBrush x:Key="WorkshopPurpleSoftBrush" Color="#1C7A57E6" />
+                    <SolidColorBrush x:Key="WorkshopPurpleStrongBrush" Color="#2E7A57E6" />
+                    <SolidColorBrush x:Key="WorkshopBlueBrush" Color="#2973DB" />
+                    <SolidColorBrush x:Key="WorkshopBlueSoftBrush" Color="#24388AF5" />
+                    <SolidColorBrush x:Key="WorkshopPreviewStripBrush" Color="#F3EFFB" />
+                    <SolidColorBrush x:Key="WorkshopPreviewCardBrush" Color="#14855CF0" />
+                    <SolidColorBrush x:Key="WorkshopNeutralChipBrush" Color="#0F000000" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="PleromaModeSelectedBrush" Color="#FF8E8CD8" />
@@ -51,6 +60,15 @@
                     <SolidColorBrush x:Key="PleromaExperimentalBrush" Color="#D6A17B" />
                     <SolidColorBrush x:Key="PleromaSegmentTrackBrush" Color="#14FFFFFF" />
                     <SolidColorBrush x:Key="PleromaSegmentStrokeBrush" Color="#1FFFFFFF" />
+                    <!-- 造词工坊（ime-198），色值照 Mac 的 WorkshopPalette。 -->
+                    <SolidColorBrush x:Key="WorkshopPurpleBrush" Color="#9B7BF7" />
+                    <SolidColorBrush x:Key="WorkshopPurpleSoftBrush" Color="#1C7A57E6" />
+                    <SolidColorBrush x:Key="WorkshopPurpleStrongBrush" Color="#2E7A57E6" />
+                    <SolidColorBrush x:Key="WorkshopBlueBrush" Color="#6FA8F5" />
+                    <SolidColorBrush x:Key="WorkshopBlueSoftBrush" Color="#24388AF5" />
+                    <SolidColorBrush x:Key="WorkshopPreviewStripBrush" Color="#14734FD9" />
+                    <SolidColorBrush x:Key="WorkshopPreviewCardBrush" Color="#14855CF0" />
+                    <SolidColorBrush x:Key="WorkshopNeutralChipBrush" Color="#14FFFFFF" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
                     <SolidColorBrush x:Key="PleromaModeSelectedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
@@ -65,6 +83,14 @@
                     <SolidColorBrush x:Key="PleromaExperimentalBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                     <SolidColorBrush x:Key="PleromaSegmentTrackBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="PleromaSegmentStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="WorkshopPurpleBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="WorkshopPurpleSoftBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="WorkshopPurpleStrongBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="WorkshopBlueBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="WorkshopBlueSoftBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="WorkshopPreviewStripBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="WorkshopPreviewCardBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="WorkshopNeutralChipBrush" Color="{ThemeResource SystemColorWindowColor}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 

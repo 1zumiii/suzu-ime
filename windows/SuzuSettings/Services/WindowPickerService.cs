@@ -59,6 +59,29 @@ public sealed class WindowPickerService : IPickerService
         return picked?.Path;
     }
 
+    /// <summary>造词工坊导入规则文件。</summary>
+    public async Task<string?> PickFormulaOpenFileAsync()
+    {
+        var picker = new FileOpenPicker();
+        InitializeWithWindow.Initialize(picker, WindowHandle);
+        picker.FileTypeFilter.Add(".yaml");
+        picker.FileTypeFilter.Add(".yml");
+        picker.FileTypeFilter.Add(".txt");
+        var picked = await picker.PickSingleFileAsync();
+        return picked?.Path;
+    }
+
+    /// <summary>造词工坊导出规则文件。</summary>
+    public async Task<string?> PickFormulaSaveFileAsync(string suggestedName)
+    {
+        var picker = new FileSavePicker();
+        InitializeWithWindow.Initialize(picker, WindowHandle);
+        picker.SuggestedFileName = Path.GetFileNameWithoutExtension(suggestedName);
+        picker.FileTypeChoices.Add("YAML", new List<string> { ".yaml" });
+        var picked = await picker.PickSaveFileAsync();
+        return picked?.Path;
+    }
+
     public async Task<string?> PickFolderAsync()
     {
         var picker = new FolderPicker();

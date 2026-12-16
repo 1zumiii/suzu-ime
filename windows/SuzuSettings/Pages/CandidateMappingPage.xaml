@@ -4,162 +4,151 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ui="using:SuzuSettings.Views"
     xmlns:vm="using:SuzuSettings.ViewModels">
-    <!-- 候选映射（固定映射 emoji_custom.txt + 造词工坊 suzu_variants.yaml） -->
-    <StackPanel Spacing="8">
-        <StackPanel Orientation="Horizontal" Spacing="8">
-            <RadioButton Content="固定映射" GroupName="MappingMode"
-                         IsChecked="{x:Bind ViewModel.IsFixedTab, Mode=OneWay}"
-                         Click="OnFixedTabClick" />
-            <RadioButton Content="造词工坊" GroupName="MappingMode"
-                         IsChecked="{x:Bind ViewModel.IsWorkshopTab, Mode=OneWay}"
-                         Click="OnWorkshopTabClick" />
-        </StackPanel>
+    <!--
+      候选映射（emoji_custom.txt），照 Mac 定稿 EmojiMappingView.swift：
+      “我的映射 · N 项” + 添加映射；表格卡片，平时只显示，点击或点铅笔行内编辑，回车或对勾即保存；
+      底部一行状态与“⋯ 重新读取”。造词工坊已拆成独立页面。
+    -->
+    <Grid x:Name="RootGrid" Background="Transparent" Tapped="OnBackgroundTapped" RowSpacing="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
 
-        <!-- 固定映射（保持原有 emoji_custom.txt 语义不变） -->
-        <StackPanel Spacing="4"
-                    Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsFixedTab), Mode=OneWay}">
-            <Border Style="{StaticResource SettingsCardStyle}">
-                <StackPanel Spacing="8">
-                    <TextBlock Text="还没有自定义映射，点“添加一行”开始。"
-                               Style="{StaticResource CardDescriptionStyle}"
-                               Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsEmpty), Mode=OneWay}" />
-
-                    <Grid ColumnSpacing="12"
-                          Visibility="{x:Bind ui:UiConverters.ToCollapsedWhen(ViewModel.IsEmpty), Mode=OneWay}">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="200" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="32" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="拼音或词" Style="{StaticResource CardDescriptionStyle}" />
-                        <TextBlock Grid.Column="1" Text="候选（多个用空格隔开）" Style="{StaticResource CardDescriptionStyle}" />
-                    </Grid>
-
-                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.Rows, Mode=OneWay}">
-                        <ItemsRepeater.Layout>
-                            <StackLayout Orientation="Vertical" Spacing="6" />
-                        </ItemsRepeater.Layout>
-                        <ItemsRepeater.ItemTemplate>
-                            <DataTemplate x:DataType="vm:CandidateMappingRowViewModel">
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="200" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="32" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBox Text="{x:Bind Key, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                             AutomationProperties.Name="拼音或词" />
-                                    <TextBox Grid.Column="1"
-                                             Text="{x:Bind Candidates, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                             AutomationProperties.Name="候选" />
-                                    <Button Grid.Column="2" Click="{x:Bind Remove}"
-                                            Background="Transparent" BorderThickness="0" Padding="6"
-                                            ToolTipService.ToolTip="删除此行"
-                                            AutomationProperties.Name="删除此行">
-                                        <FontIcon Glyph="&#xE74D;" FontSize="14"
-                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    </Button>
-                                </Grid>
-                            </DataTemplate>
-                        </ItemsRepeater.ItemTemplate>
-                    </ItemsRepeater>
-                </StackPanel>
-            </Border>
-
-            <TextBlock Text="键全为字母时按拼音匹配，候选插在首选之后；否则按候选词匹配，插在该词之后。保存后几秒内生效，无需重新部署。"
-                       Style="{StaticResource CardDescriptionStyle}" TextWrapping="Wrap" Margin="2,4,2,8" />
-
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button Content="添加一行" Click="OnAddClick" />
-                <Button Content="重新读取" Click="OnReloadClick" />
-                <Button Content="保存" Click="OnSaveClick"
-                        Style="{StaticResource AccentButtonStyle}"
-                        IsEnabled="{x:Bind ViewModel.IsDirty, Mode=OneWay}" />
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <TextBlock Text="我的映射" Style="{StaticResource SectionTitleStyle}" Margin="0"
+                           AutomationProperties.HeadingLevel="Level2" />
+                <TextBlock Text="{x:Bind ViewModel.CountText, Mode=OneWay}" VerticalAlignment="Bottom"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
-        </StackPanel>
-
-        <!-- 造词工坊（suzu_variants.yaml，与核心共用同一套校验与预览） -->
-        <StackPanel Spacing="8"
-                    Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsWorkshopTab), Mode=OneWay}">
-            <Border Style="{StaticResource SettingsCardStyle}">
-                <StackPanel Spacing="8">
-                    <TextBlock Text="快速添加构词公式（完整输入拼音直出，默认空规则）"
-                               Style="{StaticResource CardDescriptionStyle}" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button Content="+ AA又BB 重组" Click="OnAddAAYouBBClick" />
-                        <Button Content="+ AABB 重组" Click="OnAddAABBClick" />
-                        <Button Content="+ 异读示例（谷谷歌歌）" Click="OnAddAliasSampleClick" />
-                    </StackPanel>
+            <Button Grid.Column="1" Style="{StaticResource AccentButtonStyle}" Click="OnAddClick">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE710;" FontSize="12" />
+                    <TextBlock Text="添加映射" />
                 </StackPanel>
-            </Border>
+            </Button>
+        </Grid>
 
-            <Border Style="{StaticResource SettingsCardStyle}">
-                <StackPanel Spacing="6">
-                    <Grid>
-                        <TextBlock Text="规则定义（suzu_variants.yaml）" FontWeight="SemiBold" />
-                        <TextBlock Text="{x:Bind ViewModel.FormulaStatsText, Mode=OneWay}"
-                                   HorizontalAlignment="Right"
-                                   Style="{StaticResource CardDescriptionStyle}" />
-                    </Grid>
-                    <TextBox Text="{x:Bind ViewModel.FormulaYaml, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                             AcceptsReturn="True"
-                             TextWrapping="NoWrap"
-                             FontFamily="Consolas"
-                             MinHeight="180"
-                             ScrollViewer.VerticalScrollBarVisibility="Auto"
-                             PlaceholderText="version: 1&#x0a;rules: ..." />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button Content="校验并预览" Click="OnValidateFormulaClick" />
-                        <Button Content="重新读取" Click="OnReloadFormulaClick" />
-                        <Button Content="清空规则" Click="OnClearFormulaClick" />
-                        <Button Content="保存" Click="OnSaveFormulaClick"
-                                Style="{StaticResource AccentButtonStyle}"
-                                IsEnabled="{x:Bind ViewModel.CanSaveFormula, Mode=OneWay}" />
-                    </StackPanel>
-                </StackPanel>
-            </Border>
+        <Border Grid.Row="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="12">
+            <StackPanel>
+                <!-- 表头 -->
+                <Grid ColumnSpacing="12" Padding="16,10" Background="{ThemeResource SubtleFillColorTertiaryBrush}"
+                      BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1"
+                      CornerRadius="12,12,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="172" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="60" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="拼音或词语" FontSize="12" FontWeight="Medium" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Grid.Column="1" Text="自定义候选" FontSize="12" FontWeight="Medium" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Grid>
 
-            <Border Style="{StaticResource SettingsCardStyle}"
-                    Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasFormulaErrors), Mode=OneWay}">
-                <StackPanel Spacing="4">
-                    <TextBlock Text="校验错误（修复后才可保存）" FontWeight="SemiBold" Foreground="IndianRed" />
-                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.FormulaErrors, Mode=OneWay}">
-                        <ItemsRepeater.ItemTemplate>
-                            <DataTemplate x:DataType="x:String">
-                                <TextBlock Text="{x:Bind}" Foreground="IndianRed" TextWrapping="Wrap" />
-                            </DataTemplate>
-                        </ItemsRepeater.ItemTemplate>
-                    </ItemsRepeater>
-                </StackPanel>
-            </Border>
+                <TextBlock Text="还没有自定义映射，点击右上角“添加映射”创建。" HorizontalAlignment="Center" Margin="0,28"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsEmpty), Mode=OneWay}" />
 
-            <Border Style="{StaticResource SettingsCardStyle}"
-                    Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasFormulaWarnings), Mode=OneWay}">
-                <StackPanel Spacing="4">
-                    <TextBlock Text="多音字与重码提示（保存前请确认读音）" FontWeight="SemiBold" Foreground="DarkOrange" />
-                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.FormulaWarnings, Mode=OneWay}">
-                        <ItemsRepeater.ItemTemplate>
-                            <DataTemplate x:DataType="x:String">
-                                <TextBlock Text="{x:Bind}" Foreground="DarkOrange" TextWrapping="Wrap" />
-                            </DataTemplate>
-                        </ItemsRepeater.ItemTemplate>
-                    </ItemsRepeater>
-                </StackPanel>
-            </Border>
+                <ItemsRepeater ItemsSource="{x:Bind ViewModel.Rows, Mode=OneWay}">
+                    <ItemsRepeater.ItemTemplate>
+                        <DataTemplate x:DataType="vm:CandidateMappingRowViewModel">
+                            <Grid BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+                                <!-- 显示状态 -->
+                                <Grid ColumnSpacing="12" Padding="16,11" Background="Transparent"
+                                      Tag="{x:Bind}" Tapped="OnRowTapped"
+                                      Visibility="{x:Bind ui:UiConverters.ToVisibility(IsDisplaying), Mode=OneWay}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="172" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="60" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{x:Bind Key, Mode=OneWay}" FontWeight="Medium" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <TextBlock Text="→" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                        <TextBlock Text="{x:Bind Candidates, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right">
+                                        <Button Style="{StaticResource SubtleButtonStyle}" Padding="5" Tag="{x:Bind}" Click="OnEditClick"
+                                                ToolTipService.ToolTip="编辑此项" AutomationProperties.Name="{x:Bind EditName, Mode=OneWay}">
+                                            <FontIcon Glyph="&#xE70F;" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Button>
+                                        <Button Style="{StaticResource SubtleButtonStyle}" Padding="5" Tag="{x:Bind}" Click="OnDeleteClick"
+                                                ToolTipService.ToolTip="删除此项" AutomationProperties.Name="{x:Bind DeleteName, Mode=OneWay}">
+                                            <FontIcon Glyph="&#xE74D;" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                                <!-- 行内编辑 -->
+                                <Grid ColumnSpacing="12" Padding="16,8" Background="{ThemeResource SubtleFillColorTertiaryBrush}"
+                                      Tapped="OnEditorTapped"
+                                      Visibility="{x:Bind ui:UiConverters.ToVisibility(IsEditing), Mode=OneWay}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="172" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="60" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Text="{x:Bind EditKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             PlaceholderText="拼音或词" Tag="{x:Bind}" KeyDown="OnEditKeyDown" AutomationProperties.Name="拼音或词" />
+                                    <Grid Grid.Column="1" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="→" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                        <TextBox Grid.Column="1"
+                                                 Text="{x:Bind EditCandidates, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 PlaceholderText="多个候选以空格分隔" Tag="{x:Bind}" KeyDown="OnEditKeyDown"
+                                                 AutomationProperties.Name="自定义候选" />
+                                    </Grid>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right">
+                                        <Button Style="{StaticResource SubtleButtonStyle}" Padding="5" Tag="{x:Bind}" Click="OnCommitClick"
+                                                IsEnabled="{x:Bind CanCommit, Mode=OneWay}"
+                                                ToolTipService.ToolTip="保存" AutomationProperties.Name="保存修改">
+                                            <FontIcon Glyph="&#xE73E;" FontSize="12" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                        </Button>
+                                        <Button Style="{StaticResource SubtleButtonStyle}" Padding="5" Tag="{x:Bind}" Click="OnCancelClick"
+                                                ToolTipService.ToolTip="取消" AutomationProperties.Name="取消编辑">
+                                            <FontIcon Glyph="&#xE711;" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsRepeater.ItemTemplate>
+                </ItemsRepeater>
+            </StackPanel>
+        </Border>
 
-            <Border Style="{StaticResource SettingsCardStyle}"
-                    Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasFormulaPreviews), Mode=OneWay}">
-                <StackPanel Spacing="4">
-                    <TextBlock Text="实时预览（触发拼音 → 输出）" FontWeight="SemiBold" />
-                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.FormulaPreviews, Mode=OneWay}">
-                        <ItemsRepeater.ItemTemplate>
-                            <DataTemplate x:DataType="x:String">
-                                <TextBlock Text="{x:Bind}" FontFamily="Consolas" TextWrapping="Wrap" />
-                            </DataTemplate>
-                        </ItemsRepeater.ItemTemplate>
-                    </ItemsRepeater>
-                </StackPanel>
-            </Border>
-        </StackPanel>
-    </StackPanel>
+        <TextBlock Grid.Row="2" Text="纯字母按拼音匹配，其他内容按候选词匹配。多个候选以空格分隔。"
+                   Style="{StaticResource CardDescriptionStyle}" Margin="2,0,0,0" />
+
+        <!-- 底部状态栏 -->
+        <Grid Grid.Row="3" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel x:Name="StatusRow" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <FontIcon x:Name="StatusIcon" Glyph="{x:Bind ViewModel.StatusGlyph, Mode=OneWay}" FontSize="12" />
+                <TextBlock x:Name="StatusLabel" Text="{x:Bind ViewModel.StatusText, Mode=OneWay}" FontSize="12" TextWrapping="Wrap" />
+            </StackPanel>
+            <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Padding="6"
+                    ToolTipService.ToolTip="更多操作" AutomationProperties.Name="更多操作">
+                <FontIcon Glyph="&#xE712;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Button.Flyout>
+                    <MenuFlyout Placement="TopEdgeAlignedRight">
+                        <MenuFlyoutItem Text="重新读取" Click="OnReloadClick" />
+                    </MenuFlyout>
+                </Button.Flyout>
+            </Button>
+        </Grid>
+    </Grid>
 </Page>

@@ -41,7 +41,7 @@ public sealed class ColorSwatchButton : UserControl
 
     public ColorSwatchButton()
     {
-        _swatch.BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"];
+        _swatch.BorderBrush = SuzuSettings.Services.ThemeBrushes.Get("CardStrokeColorDefaultBrush");
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         content.Children.Add(_swatch);
         content.Children.Add(_hexText);

@@ -32,8 +32,10 @@
     <Compile Include="..\SuzuSettings\Services\GrammarSwitch.cs" Link="Linked\Services\GrammarSwitch.cs" />
     <Compile Include="..\SuzuSettings\Services\CandidateMappingStore.cs" Link="Linked\Services\CandidateMappingStore.cs" />
     <Compile Include="..\SuzuSettings\Services\FormulaWorkshopStore.cs" Link="Linked\Services\FormulaWorkshopStore.cs" />
+    <Compile Include="..\SuzuSettings\Services\PinyinLookup.cs" Link="Linked\Services\PinyinLookup.cs" />
     <Compile Include="..\SuzuSettings\Services\SettingsBackup.cs" Link="Linked\Services\SettingsBackup.cs" />
     <Compile Include="..\SuzuSettings\Services\InputMethodList.cs" Link="Linked\Services\InputMethodList.cs" />
     <Compile Include="..\SuzuSettings\Services\SetupGuideState.cs" Link="Linked\Services\SetupGuideState.cs" />
+    <Compile Include="..\SuzuSettings\Services\SettingsThemeState.cs" Link="Linked\Services\SettingsThemeState.cs" />
   </ItemGroup>
 </Project>

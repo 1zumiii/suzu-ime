@@ -194,5 +194,5 @@ public static class ReleaseNotesView
         return run;
     }
 
-    private static Brush Brush(string key) => (Brush)Application.Current.Resources[key];
+    private static Brush Brush(string key) => ThemeBrushes.Get(key);
 }

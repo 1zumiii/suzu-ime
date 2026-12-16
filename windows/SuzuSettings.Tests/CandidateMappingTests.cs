@@ -73,50 +73,70 @@ public class CandidateMappingTests : IDisposable
     }
 
     [Fact]
-    public async Task View_model_edits_saves_and_reloads()
+    public async Task Inline_edit_saves_on_commit_like_mac()
     {
         CandidateMappingStore.Save(_dir, new[] { new CandidateMapping("haha", "😄") });
-        var feedback = new RecordingFeedback();
-        var vm = new CandidateMappingViewModel(feedback, new CountingBusy(), null, () => _dir);
+        var vm = new CandidateMappingViewModel(new RecordingFeedback(), new CountingBusy(), null, () => _dir);
 
         await vm.ActivateAsync(CancellationToken.None);
         Assert.Single(vm.Rows);
-        Assert.False(vm.IsDirty);
-        Assert.False(vm.IsEmpty);
+        Assert.Equal("1 项", vm.CountText);
+        Assert.Equal("所有修改均已保存", vm.StatusText);
 
-        vm.Rows[0].Candidates = "😄 😆";
-        Assert.True(vm.IsDirty);
-        vm.AddRow();
-        vm.Rows[1].Key = "Dian Zan";
-        vm.Rows[1].Candidates = "👍";
+        // 编辑已有一行：回车即写文件
+        vm.Rows[0].BeginEdit();
+        Assert.Same(vm.Rows[0], vm.Editing);
+        Assert.Equal("编辑中，按回车保存", vm.StatusText);
+        vm.Rows[0].EditCandidates = "😄 😆";
+        await vm.Rows[0].CommitAsync();
+        Assert.Null(vm.Editing);
+        Assert.Equal(new[] { new CandidateMapping("haha", "😄 😆") }, CandidateMappingStore.Load(_dir));
 
-        // 有未保存的改动时切回本页不覆盖
-        await vm.ActivateAsync(CancellationToken.None);
+        // 新增：键会按 Mac 规则归一化；未提交前不计数
+        await vm.AddAsync();
         Assert.Equal(2, vm.Rows.Count);
-
-        await vm.SaveAsync();
-        Assert.False(vm.IsDirty);
-        Assert.Equal(FeedbackSeverity.Success, feedback.Items[^1].Severity);
+        Assert.Equal("1 项", vm.CountText);
+        vm.Editing!.EditKey = "Dian Zan";
+        vm.Editing.EditCandidates = "👍";
+        await vm.CommitEditAsync();
         Assert.Equal("dianzan", vm.Rows[1].Key);
-        Assert.Equal(new[] { new CandidateMapping("haha", "😄 😆"), new CandidateMapping("dianzan", "👍") },
-            CandidateMappingStore.Load(_dir));
-
-        // 删除一行后重新读取：放弃改动
-        vm.Rows[0].Remove();
-        Assert.Single(vm.Rows);
-        Assert.True(vm.IsDirty);
-        await vm.ReloadAsync();
-        Assert.Equal(2, vm.Rows.Count);
-        Assert.False(vm.IsDirty);
-
-        // 只填了一半：报错，不写文件，改动保留
-        vm.AddRow();
-        vm.Rows[2].Key = "xixi";
-        await vm.SaveAsync();
-        Assert.Equal(FeedbackSeverity.Error, feedback.Items[^1].Severity);
-        Assert.True(vm.IsDirty);
-        Assert.Equal(3, vm.Rows.Count);
+        Assert.Equal("2 项", vm.CountText);
         Assert.Equal(2, CandidateMappingStore.Load(_dir).Count);
+
+        // 新增后没填完就点空白：放弃这一行，不写文件
+        await vm.AddAsync();
+        vm.Editing!.EditKey = "xixi";
+        await vm.CommitOrCancelAsync();
+        Assert.Equal(2, vm.Rows.Count);
+        Assert.Null(vm.Editing);
+
+        // 正在编辑时切回本页不覆盖
+        vm.Rows[0].BeginEdit();
+        vm.Rows[0].EditKey = "hehe";
+        await vm.ActivateAsync(CancellationToken.None);
+        Assert.Equal("hehe", vm.Rows[0].EditKey);
+        vm.Rows[0].Cancel();
+        Assert.Equal("haha", vm.Rows[0].Key);
+
+        // 删除一行立即保存
+        await vm.Rows[0].RemoveAsync();
+        Assert.Equal(new[] { new CandidateMapping("dianzan", "👍") }, CandidateMappingStore.Load(_dir));
+    }
+
+    [Fact]
+    public async Task Invalid_commit_keeps_editing_and_file_untouched()
+    {
+        CandidateMappingStore.Save(_dir, new[] { new CandidateMapping("haha", "😄") });
+        var vm = new CandidateMappingViewModel(new RecordingFeedback(), new CountingBusy(), null, () => _dir);
+        await vm.ActivateAsync(CancellationToken.None);
+        vm.Rows[0].BeginEdit();
+        vm.Rows[0].EditKey = "a\tb";
+        vm.Rows[0].EditKey = "a	b";
+        await vm.Rows[0].CommitAsync();
+        Assert.True(vm.HasError);
+        Assert.Same(vm.Rows[0], vm.Editing);
+        Assert.Equal("haha", vm.Rows[0].Key);
+        Assert.Equal(new[] { new CandidateMapping("haha", "😄") }, CandidateMappingStore.Load(_dir));
     }
 
     [Fact]

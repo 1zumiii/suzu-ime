@@ -90,6 +90,7 @@ public sealed partial class ModelsPage : Page
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
+            RequestedTheme = ActualTheme,
             Title = "需要下载模型",
             Content = new TextBlock { Text = ModelsViewModel.DownloadPromptText(model), TextWrapping = TextWrapping.Wrap },
             PrimaryButtonText = "下载",
@@ -116,6 +117,7 @@ public sealed partial class ModelsPage : Page
         ViewModel?.ClearManagerMessage();
         try
         {
+            ManagerDialog.RequestedTheme = ActualTheme;
             await ManagerDialog.ShowAsync();
         }
         catch (System.Runtime.InteropServices.COMException)

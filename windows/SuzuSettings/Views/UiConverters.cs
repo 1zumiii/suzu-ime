@@ -81,5 +81,5 @@ public static class UiConverters
     public static Brush MessageForeground(bool error) =>
         Resource(error ? "SystemFillColorCriticalBrush" : "TextFillColorSecondaryBrush");
 
-    private static Brush Resource(string key) => (Brush)Application.Current.Resources[key];
+    private static Brush Resource(string key) => SuzuSettings.Services.ThemeBrushes.Get(key);
 }

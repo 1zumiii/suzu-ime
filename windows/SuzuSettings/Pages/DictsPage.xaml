@@ -206,18 +206,19 @@
 
         <!-- 已删除的词（ime-199） -->
         <TextBlock Text="已删除的词" Style="{StaticResource SectionTitleStyle}" Margin="0,16,0,6" AutomationProperties.HeadingLevel="Level2" />
-        <Border Style="{StaticResource SettingCardStyle}">
+        <Border Style="{StaticResource DictRowCardStyle}">
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <FontIcon Glyph="&#xE74D;" FontSize="18" VerticalAlignment="Center"
-                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Border Style="{StaticResource DictIconBoxStyle}">
+                    <FontIcon Glyph="&#xE74D;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Border>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                     <TextBlock Text="小黑屋" Style="{StaticResource CardTitleStyle}" />
-                    <TextBlock Text="查找并恢复通过 Ctrl+Delete 删除的用户词条。" Style="{StaticResource CardDescriptionStyle}" />
+                    <TextBlock Text="查找并恢复通过快捷键删除的用户词条。" Style="{StaticResource CardDescriptionStyle}" />
                 </StackPanel>
                 <Button Grid.Column="2" Content="查找与恢复" Click="OnOpenDeletedWordsClick"
                         VerticalAlignment="Center" />

@@ -5,7 +5,7 @@ using SuzuSettings.Services;
 
 namespace SuzuSettings.ViewModels;
 
-/// <summary>候选映射的一行，可直接编辑。</summary>
+/// <summary>“我的映射”里的一行：平时只显示，点击或点铅笔进入行内编辑。</summary>
 public sealed partial class CandidateMappingRowViewModel : ObservableObject
 {
     private readonly CandidateMappingViewModel _owner;
@@ -23,16 +23,43 @@ public sealed partial class CandidateMappingRowViewModel : ObservableObject
     [ObservableProperty]
     private string _candidates;
 
-    partial void OnKeyChanged(string value) => _owner.MarkDirty();
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsDisplaying))]
+    private bool _isEditing;
 
-    partial void OnCandidatesChanged(string value) => _owner.MarkDirty();
+    public bool IsDisplaying => !IsEditing;
 
-    public void Remove() => _owner.RemoveRow(this);
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCommit))]
+    private string _editKey = "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCommit))]
+    private string _editCandidates = "";
+
+    public bool CanCommit => EditKey.Trim().Length > 0 && EditCandidates.Trim().Length > 0;
+
+    /// <summary>新加还没保存过的行，取消编辑时直接移除。</summary>
+    internal bool IsNewDraft { get; set; }
+
+    public string EditName => $"编辑 {Key}";
+    public string DeleteName => $"删除 {Key}";
+
+    partial void OnKeyChanged(string value)
+    {
+        OnPropertyChanged(nameof(EditName));
+        OnPropertyChanged(nameof(DeleteName));
+    }
+
+    public void BeginEdit() => _owner.BeginEdit(this);
+    public Task CommitAsync() => _owner.CommitEditAsync();
+    public void Cancel() => _owner.CancelEdit();
+    public Task RemoveAsync() => _owner.DeleteAsync(this);
 }
 
 /// <summary>
-/// 候选映射页（照 Mac 的“候选映射”）：编辑用户目录下的 emoji_custom.txt。
-/// 键全是字母时按拼音匹配，否则按词匹配；候选插在拼音首选或该词之后。保存后几秒内生效。
+/// 候选映射页，照 Mac 定稿 EmojiMappingView：编辑用户目录下的 emoji_custom.txt。
+/// 每行行内编辑，按回车或点对勾即保存整份文件；键全是字母时按拼音匹配，否则按词匹配。保存后几秒内生效。
 /// </summary>
 public sealed partial class CandidateMappingViewModel : PageViewModelBase
 {
@@ -45,210 +72,164 @@ public sealed partial class CandidateMappingViewModel : PageViewModelBase
     {
         _status = status;
         _userDir = userDir;
-        Rows.CollectionChanged += (_, _) => OnPropertyChanged(nameof(IsEmpty));
+        Rows.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(IsEmpty));
+            OnPropertyChanged(nameof(HasRows));
+            OnPropertyChanged(nameof(CountText));
+        };
     }
 
     public ObservableCollection<CandidateMappingRowViewModel> Rows { get; } = new();
 
     public bool IsEmpty => Rows.Count == 0;
+    public bool HasRows => Rows.Count > 0;
+    public string CountText => $"{Rows.Count(r => !r.IsNewDraft)} 项";
+
+    public CandidateMappingRowViewModel? Editing { get; private set; }
 
     [ObservableProperty]
-    private bool _isDirty;
+    [NotifyPropertyChangedFor(nameof(StatusText), nameof(StatusGlyph), nameof(HasError))]
+    private string _errorText = "";
 
-    // ---- 造词工坊（suzu_variants.yaml）----
-    [ObservableProperty]
-    private bool _isWorkshopTab;
+    public bool HasError => ErrorText.Length > 0;
 
-    public bool IsFixedTab => !IsWorkshopTab;
+    public string StatusText =>
+        HasError ? ErrorText : Editing != null ? "编辑中，按回车保存" : "所有修改均已保存";
 
-    partial void OnIsWorkshopTabChanged(bool value) => OnPropertyChanged(nameof(IsFixedTab));
+    /// <summary>底部状态行图标：出错为警告，编辑中为铅笔，否则为对勾。</summary>
+    public string StatusGlyph => HasError ? "" : Editing != null ? "" : "";
 
-    [ObservableProperty]
-    private string _formulaYaml = "";
-
-    [ObservableProperty]
-    private bool _formulaDirty;
-
-    [ObservableProperty]
-    private bool _formulaValid = true;
-
-    [ObservableProperty]
-    private string _formulaStatsText = "默认空规则";
-
-    public ObservableCollection<string> FormulaErrors { get; } = new();
-    public ObservableCollection<string> FormulaWarnings { get; } = new();
-    public ObservableCollection<string> FormulaPreviews { get; } = new();
-
-    public bool HasFormulaErrors => FormulaErrors.Count > 0;
-    public bool HasFormulaWarnings => FormulaWarnings.Count > 0;
-    public bool HasFormulaPreviews => FormulaPreviews.Count > 0;
-    public bool CanSaveFormula => FormulaDirty && FormulaValid;
-
-    partial void OnFormulaYamlChanged(string value)
+    private void SetEditing(CandidateMappingRowViewModel? row)
     {
-        if (!_loading)
+        Editing = row;
+        OnPropertyChanged(nameof(Editing));
+        OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(StatusGlyph));
+        OnPropertyChanged(nameof(CountText));
+    }
+
+    protected override Task OnActivateAsync(CancellationToken cancellationToken)
+    {
+        // 正在编辑时切回本页不覆盖
+        if (Editing == null) Load();
+        return Task.CompletedTask;
+    }
+
+    /// <summary>右上角“添加映射”：末尾加一空行并进入编辑。</summary>
+    public async Task AddAsync()
+    {
+        if (Editing != null) await CommitOrCancelAsync();
+        var row = new CandidateMappingRowViewModel(this) { IsNewDraft = true };
+        Rows.Add(row);
+        row.EditKey = "";
+        row.EditCandidates = "";
+        row.IsEditing = true;
+        SetEditing(row);
+    }
+
+    internal async void BeginEdit(CandidateMappingRowViewModel row)
+    {
+        if (Editing == row) return;
+        if (Editing != null) await CommitOrCancelAsync();
+        if (!Rows.Contains(row)) return;
+        row.EditKey = row.Key;
+        row.EditCandidates = row.Candidates;
+        row.IsNewDraft = false;
+        row.IsEditing = true;
+        SetEditing(row);
+    }
+
+    /// <summary>保存正在编辑的行；键或候选为空时等同取消。</summary>
+    public async Task CommitEditAsync()
+    {
+        CandidateMappingRowViewModel? row = Editing;
+        if (row == null) return;
+        string k = row.EditKey.Trim(), c = row.EditCandidates.Trim();
+        if (k.Length == 0 || c.Length == 0)
         {
-            FormulaDirty = true;
-            OnPropertyChanged(nameof(CanSaveFormula));
-        }
-    }
-
-    partial void OnFormulaDirtyChanged(bool value) => OnPropertyChanged(nameof(CanSaveFormula));
-    partial void OnFormulaValidChanged(bool value) => OnPropertyChanged(nameof(CanSaveFormula));
-
-    private bool _loading;
-
-    internal void MarkDirty()
-    {
-        if (!_loading) IsDirty = true;
-    }
-
-    public void AddRow()
-    {
-        Rows.Add(new CandidateMappingRowViewModel(this));
-        IsDirty = true;
-    }
-
-    internal void RemoveRow(CandidateMappingRowViewModel row)
-    {
-        if (Rows.Remove(row)) IsDirty = true;
-    }
-
-    protected override async Task OnActivateAsync(CancellationToken cancellationToken)
-    {
-        // 有未保存的改动时切回本页不覆盖
-        if (!IsDirty) Load();
-        if (!FormulaDirty) await ReloadFormulaAsync();
-    }
-
-    public async Task ReloadFormulaAsync()
-    {
-        _loading = true;
-        try
-        {
-            FormulaYaml = FormulaWorkshopStore.Load(ResolveUserDir());
-            FormulaDirty = false;
-        }
-        finally
-        {
-            _loading = false;
-        }
-        await ValidateFormulaAsync();
-    }
-
-    public async Task ValidateFormulaAsync()
-    {
-        FormulaValidationResult res = await FormulaWorkshopStore.ValidateAsync(FormulaYaml);
-        FormulaValid = res.Ok;
-        FormulaStatsText = $"显式项 {res.CompiledItems} · 重组模板 {res.InverseRules}";
-        FormulaErrors.Clear();
-        foreach (var e in res.Errors) FormulaErrors.Add(e.DisplayText);
-        FormulaWarnings.Clear();
-        foreach (var w in res.Warnings) FormulaWarnings.Add(w.DisplayText);
-        FormulaPreviews.Clear();
-        foreach (var p in res.Previews.Take(30)) FormulaPreviews.Add(p.DisplayLine);
-        OnPropertyChanged(nameof(HasFormulaErrors));
-        OnPropertyChanged(nameof(HasFormulaWarnings));
-        OnPropertyChanged(nameof(HasFormulaPreviews));
-        OnPropertyChanged(nameof(CanSaveFormula));
-    }
-
-    public void AppendInverseRule(string template, bool restoreContext)
-    {
-        string baseYaml = EnsureFormulaHeader(FormulaYaml);
-        string prefix = template == "AA又BB" ? "open-repeat" : "open-double";
-        string rid = NextFormulaRuleId(baseYaml, prefix);
-        string block = $"  - id: {rid}\n    inverse: {template}\n" + (restoreContext ? "    context: source\n" : "");
-        FormulaYaml = baseYaml + block;
-    }
-
-    public void AppendAliasRule(string surface, string spelling)
-    {
-        if (string.IsNullOrWhiteSpace(surface) || string.IsNullOrWhiteSpace(spelling)) return;
-        string baseYaml = EnsureFormulaHeader(FormulaYaml);
-        string rid = NextFormulaRuleId(baseYaml, "alias");
-        FormulaYaml = baseYaml + $"  - id: {rid}\n    form: \"{surface.Trim()}\"\n    spelling: \"{spelling.Trim()}\"\n";
-    }
-
-    public void ClearFormulaYaml()
-    {
-        FormulaYaml = "";
-    }
-
-    public async Task SaveFormulaAsync()
-    {
-        await ValidateFormulaAsync();
-        if (!FormulaValid)
-        {
-            Feedback.Show(FeedbackSeverity.Error, "规则校验未通过", "请先修复错误后再保存，原有规则未改动。");
+            CancelEdit();
             return;
         }
-        try
+        string oldKey = row.Key, oldCandidates = row.Candidates;
+        bool wasNew = row.IsNewDraft;
+        row.Key = k;
+        row.Candidates = c;
+        if (await SaveAsync())
         {
-            FormulaWorkshopStore.SaveAtomic(ResolveUserDir(), FormulaYaml);
-            FormulaDirty = false;
-            Feedback.Show(FeedbackSeverity.Success, "已保存造词工坊规则", $"{FormulaStatsText}，将在下次组字生效。");
+            row.IsNewDraft = false;
+            row.IsEditing = false;
+            SetEditing(null);
+            Load();
         }
-        catch (Exception ex)
+        else
         {
-            Feedback.Show(FeedbackSeverity.Error, "保存失败", ex.Message);
+            // 保存失败：留在编辑状态，文件未改动
+            row.Key = oldKey;
+            row.Candidates = oldCandidates;
+            row.IsNewDraft = wasNew;
         }
     }
 
-    private static string EnsureFormulaHeader(string yaml)
+    public void CancelEdit()
     {
-        if (string.IsNullOrWhiteSpace(yaml)) return "version: 1\nrules:\n";
-        string outYaml = yaml.EndsWith('\n') ? yaml : yaml + "\n";
-        if (!outYaml.Contains("rules:")) outYaml += "rules:\n";
-        return outYaml;
+        CandidateMappingRowViewModel? row = Editing;
+        if (row == null) return;
+        if (row.IsNewDraft) Rows.Remove(row);
+        row.IsEditing = false;
+        SetEditing(null);
     }
 
-    private static string NextFormulaRuleId(string yaml, string prefix)
+    /// <summary>点空白处或切到别的行：填全了就保存，否则取消。</summary>
+    public Task CommitOrCancelAsync()
     {
-        int i = 1;
-        while (yaml.Contains($"id: {prefix}-{i}")) i++;
-        return $"{prefix}-{i}";
+        CandidateMappingRowViewModel? row = Editing;
+        if (row == null) return Task.CompletedTask;
+        if (row.CanCommit) return CommitEditAsync();
+        CancelEdit();
+        return Task.CompletedTask;
     }
 
-    /// <summary>重新读取文件，放弃未保存的改动。</summary>
+    public async Task DeleteAsync(CandidateMappingRowViewModel row)
+    {
+        if (Editing == row) SetEditing(null);
+        if (!Rows.Remove(row)) return;
+        if (row.IsNewDraft) return;
+        if (!await SaveAsync()) Load();
+    }
+
+    /// <summary>重新读取文件，放弃正在编辑的内容。</summary>
     public Task ReloadAsync() => GuardedAsync(() =>
     {
+        SetEditing(null);
         Load();
         return Task.CompletedTask;
     });
 
-    public Task SaveAsync() => GuardedAsync(() =>
+    /// <summary>把所有已提交的行写入文件；失败时在底部状态行显示原因。</summary>
+    private Task<bool> SaveAsync()
     {
-        int n;
         try
         {
-            n = CandidateMappingStore.Save(ResolveUserDir(),
-                Rows.Select(r => new CandidateMapping(r.Key, r.Candidates)).ToList());
+            CandidateMappingStore.Save(ResolveUserDir(),
+                Rows.Where(r => !r.IsNewDraft || r == Editing)
+                    .Select(r => new CandidateMapping(r.Key, r.Candidates)).ToList());
+            ErrorText = "";
+            return Task.FromResult(true);
         }
-        catch (ArgumentException ex)
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
         {
-            Feedback.Show(FeedbackSeverity.Error, "没有保存", ex.Message);
-            return Task.CompletedTask;
+            ErrorText = ex.Message;
+            return Task.FromResult(false);
         }
-        Load();
-        Feedback.Show(FeedbackSeverity.Success, "已保存", $"共 {n} 条映射，几秒后生效。");
-        return Task.CompletedTask;
-    });
+    }
 
     private void Load()
     {
-        _loading = true;
-        try
-        {
-            Rows.Clear();
-            foreach (CandidateMapping m in CandidateMappingStore.Load(ResolveUserDir()))
-                Rows.Add(new CandidateMappingRowViewModel(this, m.Key, m.Candidates));
-            IsDirty = false;
-        }
-        finally
-        {
-            _loading = false;
-        }
+        Rows.Clear();
+        foreach (CandidateMapping m in CandidateMappingStore.Load(ResolveUserDir()))
+            Rows.Add(new CandidateMappingRowViewModel(this, m.Key, m.Candidates));
+        OnPropertyChanged(nameof(CountText));
     }
 
     private string ResolveUserDir()

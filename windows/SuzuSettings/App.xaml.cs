@@ -141,8 +141,17 @@ public partial class App : Application
             new NavSection(
                 "mapping",
                 "候选映射",
-                "为常用拼音或词语添加自定义候选，比如表情。",
+                "为常用拼音或词语添加自定义候选。",
                 new CandidateMappingViewModel(shell, shell, shell)),
+            new NavSection(
+                "workshop",
+                "造词工坊",
+                "自定义构词方式，让 AI 理解你创造的语言。",
+                new FormulaWorkshopViewModel(shell, shell, shell)
+                {
+                    PickImportFile = pickers.PickFormulaOpenFileAsync,
+                    PickExportFile = pickers.PickFormulaSaveFileAsync,
+                }),
             new NavSection(
                 "dicts",
                 "词库",

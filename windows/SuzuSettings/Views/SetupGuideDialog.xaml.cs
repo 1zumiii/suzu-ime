@@ -7,6 +7,8 @@ using SuzuSettings.ViewModels;
 using Windows.System;
 using Windows.UI.Text;
 
+using SuzuSettings.Services;
+
 namespace SuzuSettings.Views;
 
 /// <summary>使用引导。见 SetupGuideViewModel；首次安装后由安装程序以 --page guide 打开。</summary>
@@ -20,6 +22,8 @@ public sealed partial class SetupGuideDialog : ContentDialog
         ViewModel = new SetupGuideViewModel(models, startStep: startStep);
         InitializeComponent();
         XamlRoot = root;
+        // 弹出层不继承窗口内容的主题：跟随左下角切换的浅色/深色
+        if (root.Content is FrameworkElement host) RequestedTheme = host.ActualTheme;
         GuideBody.Width = Math.Clamp(root.Size.Width - 96, 0, 800);
         // 用户可能在系统设置里添加输入法，模型也可能在下载：开着时定时刷新
         _timer.Tick += OnTick;
@@ -105,7 +109,7 @@ public static class GuideVisuals
     public static FontWeight Weight(bool emphasized) => emphasized ? FontWeights.SemiBold : FontWeights.Normal;
 
     public static Brush SegmentForeground(bool selected) =>
-        (Brush)Application.Current.Resources[selected ? "PleromaModeSelectedTextBrush" : "TextFillColorSecondaryBrush"];
+        ThemeBrushes.Get(selected ? "PleromaModeSelectedTextBrush" : "TextFillColorSecondaryBrush");
 
 }
 
@@ -125,7 +129,7 @@ public sealed class GuideFactLine : UserControl
     public GuideFactLine()
     {
         IsTabStop = false;
-        _icon.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        _icon.Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(_icon, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
         var grid = new Grid { ColumnSpacing = 12 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -165,15 +169,15 @@ public sealed class GuideNumberedLine : UserControl
     public GuideNumberedLine()
     {
         IsTabStop = false;
-        _number.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        _number.Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush");
         var badge = new Grid
         {
             Width = 20,
             Height = 20,
             CornerRadius = new CornerRadius(10),
             VerticalAlignment = VerticalAlignment.Top,
-            Background = (Brush)Application.Current.Resources["ControlFillColorSecondaryBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            Background = ThemeBrushes.Get("ControlFillColorSecondaryBrush"),
+            BorderBrush = ThemeBrushes.Get("CardStrokeColorDefaultBrush"),
             BorderThickness = new Thickness(1),
         };
         badge.Children.Add(_number);
@@ -205,7 +209,7 @@ public sealed class GuideInUseMark : UserControl
     public GuideInUseMark()
     {
         IsTabStop = false;
-        var success = (Brush)Application.Current.Resources["SystemFillColorSuccessBrush"];
+        var success = ThemeBrushes.Get("SystemFillColorSuccessBrush");
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         panel.Children.Add(new FontIcon { Glyph = "", FontSize = 14, Foreground = success });
         panel.Children.Add(new TextBlock { Text = "正在使用", FontSize = 13, Foreground = success, VerticalAlignment = VerticalAlignment.Center });

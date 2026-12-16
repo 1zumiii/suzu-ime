@@ -1,11 +1,16 @@
+using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using SuzuSettings.ViewModels;
 
+using SuzuSettings.Services;
+
 namespace SuzuSettings.Pages;
 
-/// <summary>候选映射页（含固定映射与造词工坊）。业务逻辑都在 <see cref="CandidateMappingViewModel"/>。</summary>
+/// <summary>候选映射页。业务逻辑都在 <see cref="CandidateMappingViewModel"/>。</summary>
 public sealed partial class CandidateMappingPage : Page
 {
     public CandidateMappingPage()
@@ -19,94 +24,111 @@ public sealed partial class CandidateMappingPage : Page
     {
         base.OnNavigatedTo(e);
         ViewModel = e.Parameter as CandidateMappingViewModel;
+        if (ViewModel != null) ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         Bindings.Update();
+        UpdateStatusStyle();
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
+        if (ViewModel != null)
+        {
+            ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _ = ViewModel.CommitOrCancelAsync();
+        }
         Bindings.StopTracking();
         base.OnNavigatedFrom(e);
     }
 
-    private void OnFixedTabClick(object sender, RoutedEventArgs e)
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (ViewModel != null) ViewModel.IsWorkshopTab = false;
+        if (e.PropertyName == nameof(CandidateMappingViewModel.HasError)) UpdateStatusStyle();
+        if (e.PropertyName == nameof(CandidateMappingViewModel.Editing) && ViewModel?.Editing is { } row) FocusEditor(row);
     }
 
-    private async void OnWorkshopTabClick(object sender, RoutedEventArgs e)
+    private void UpdateStatusStyle()
     {
         if (ViewModel == null) return;
-        ViewModel.IsWorkshopTab = true;
-        await ViewModel.ValidateFormulaAsync();
+        var brush = ThemeBrushes.Get(ViewModel.HasError ? "SystemFillColorCriticalBrush" : "TextFillColorSecondaryBrush");
+        StatusIcon.Foreground = brush;
+        StatusLabel.Foreground = brush;
     }
 
-    private void OnAddClick(object sender, RoutedEventArgs e) => ViewModel?.AddRow();
+    private static CandidateMappingRowViewModel? RowOf(object sender) =>
+        (sender as FrameworkElement)?.Tag as CandidateMappingRowViewModel;
+
+    private async void OnAddClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel != null) await ViewModel.AddAsync();
+    }
+
+    private void OnRowTapped(object sender, TappedRoutedEventArgs e)
+    {
+        e.Handled = true;
+        RowOf(sender)?.BeginEdit();
+    }
+
+    private void OnEditClick(object sender, RoutedEventArgs e) => RowOf(sender)?.BeginEdit();
+
+    private async void OnDeleteClick(object sender, RoutedEventArgs e)
+    {
+        if (RowOf(sender) is { } row) await row.RemoveAsync();
+    }
+
+    private async void OnCommitClick(object sender, RoutedEventArgs e)
+    {
+        if (RowOf(sender) is { } row) await row.CommitAsync();
+    }
+
+    private void OnCancelClick(object sender, RoutedEventArgs e) => RowOf(sender)?.Cancel();
 
     private async void OnReloadClick(object sender, RoutedEventArgs e)
     {
         if (ViewModel != null) await ViewModel.ReloadAsync();
     }
 
-    private async void OnSaveClick(object sender, RoutedEventArgs e)
+    private void OnEditorTapped(object sender, TappedRoutedEventArgs e) => e.Handled = true;
+
+    /// <summary>点列表外的空白处：填全了就保存，否则放弃这一行。</summary>
+    private async void OnBackgroundTapped(object sender, TappedRoutedEventArgs e)
     {
-        if (ViewModel != null) await ViewModel.SaveAsync();
+        if (ViewModel?.Editing != null) await ViewModel.CommitOrCancelAsync();
     }
 
-    private async void OnAddAAYouBBClick(object sender, RoutedEventArgs e)
+    private async void OnEditKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (ViewModel == null) return;
-        ViewModel.AppendInverseRule("AA又BB", restoreContext: true);
-        await ViewModel.ValidateFormulaAsync();
-    }
-
-    private async void OnAddAABBClick(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel == null) return;
-        ViewModel.AppendInverseRule("AABB", restoreContext: true);
-        await ViewModel.ValidateFormulaAsync();
-    }
-
-    private async void OnAddAliasSampleClick(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel == null) return;
-        ViewModel.AppendAliasRule("谷谷歌歌", "gu gu ga ga");
-        await ViewModel.ValidateFormulaAsync();
-    }
-
-    private async void OnValidateFormulaClick(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel != null) await ViewModel.ValidateFormulaAsync();
-    }
-
-    private async void OnReloadFormulaClick(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel != null) await ViewModel.ReloadFormulaAsync();
-    }
-
-    private async void OnClearFormulaClick(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel == null) return;
-        ViewModel.ClearFormulaYaml();
-        await ViewModel.ValidateFormulaAsync();
-    }
-
-    private async void OnSaveFormulaClick(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel == null) return;
-        await ViewModel.ValidateFormulaAsync();
-        if (ViewModel.HasFormulaWarnings && ViewModel.FormulaValid)
+        if (RowOf(sender) is not { } row) return;
+        if (e.Key == Windows.System.VirtualKey.Enter)
         {
-            var dlg = new ContentDialog
-            {
-                Title = "确认保存规则",
-                Content = "当前规则存在多音字或重码提示。请确认各条目的读音无误后再保存。",
-                PrimaryButtonText = "确认并保存",
-                CloseButtonText = "取消",
-                DefaultButton = ContentDialogButton.Primary,
-                XamlRoot = this.XamlRoot,
-            };
-            if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+            e.Handled = true;
+            if (row.CanCommit) await row.CommitAsync();
         }
-        await ViewModel.SaveFormulaAsync();
+        else if (e.Key == Windows.System.VirtualKey.Escape)
+        {
+            e.Handled = true;
+            row.Cancel();
+        }
+    }
+
+    /// <summary>进入编辑时把焦点放到这一行的“拼音或词”框。</summary>
+    private void FocusEditor(CandidateMappingRowViewModel row)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            TextBox? box = FindKeyBox(RootGrid, row);
+            box?.Focus(FocusState.Programmatic);
+        });
+    }
+
+    private static TextBox? FindKeyBox(DependencyObject root, CandidateMappingRowViewModel row)
+    {
+        int n = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < n; i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, i);
+            if (child is TextBox tb && tb.Tag == row && tb.PlaceholderText == "拼音或词") return tb;
+            if (FindKeyBox(child, row) is { } found) return found;
+        }
+        return null;
     }
 }
