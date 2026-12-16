@@ -14,14 +14,6 @@ Suzu 是基于 Rime 的本地 AI 拼音输入法，通过语言模型理解输�
 模型专为输入法场景设计，兼顾准确率、推理延迟与资源占用。所有推理均在设备本地完成，无需云端服务，输入内容不离开设备。
 
 <p align="center">
-  <img src="docs/preview.png" alt="Suzu Android：选错修正、光标换词与 AI 简拼重排" width="900">
-</p>
-
-<p align="center">
-  <sub>Android 版预览：选错修正、光标换词及 AI 简拼重排。候选栏中的 ◇ 表示模型参与了本次排序。</sub>
-</p>
-
-<p align="center">
   <b><a href="https://github.com/1zumiii/suzu-ime/releases/latest">Android 下载</a> · <a href="https://github.com/1zumiii/suzu-ime/releases/latest">macOS 下载</a> · <a href="https://github.com/1zumiii/suzu-ime/releases/latest">Windows 下载</a> · <a href="https://github.com/1zumiii/Suzu">模型与训练</a></b>
 </p>
 
@@ -54,6 +46,14 @@ v1.5.0 引入 **联合推理（Syzygy）** 架构与基于自研 DiffLM V2 差�
 AI 与 Rime 原有的排序机制协同工作。关闭 AI 后，仍保留 Rime 原始排序和个人习惯。
 
 ### Android 特性
+
+<p align="center">
+  <img src="docs/preview.png" alt="Suzu Android：选错修正、光标换词与 AI 简拼重排" width="900">
+</p>
+
+<p align="center">
+  <sub>Android 版预览：选错修正、光标换词及 AI 简拼重排。候选栏中的 ◇ 表示模型参与了本次排序。</sub>
+</p>
 
 Android 版基于同文输入法（Trime）开发，在共用的 AI 推理核心之外，提供移动端专属交互：
 
