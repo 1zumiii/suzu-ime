@@ -70,4 +70,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File windows/Installer/build_inst
   -StageDir tmp/stage-win -OutDir tmp/build-installer
 ```
 
-`build_installer.ps1` 需要 NSIS 3（`makensis.exe` 在 PATH 里或装在默认位置，也可以用 `-Makensis` 指定）。版本号取 `version.txt`，输出 `suzu-windows-v<版本>-preview-x64.exe` 和同名 `.sha256`。设置程序的应用内更新按这个文件名找安装包。
+`build_installer.ps1` 需要 NSIS 3（`makensis.exe` 在 PATH 里或装在默认位置，也可以用 `-Makensis` 指定）。版本号取 `version.txt`，输出 `suzu-windows-v<版本>-x64.exe` 和同名 `.sha256`。设置程序的应用内更新按这个文件名找安装包。

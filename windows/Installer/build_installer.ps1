@@ -27,7 +27,7 @@ foreach ($f in @("SuzuServer.exe", "SuzuSetup.exe", "SuzuControl.dll", "x64\Suzu
 }
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-$out = Join-Path (Resolve-Path $OutDir).ProviderPath "suzu-windows-v$version-preview-x64.exe"
+$out = Join-Path (Resolve-Path $OutDir).ProviderPath "suzu-windows-v$version-x64.exe"
 & $Makensis /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DSTAGE=$stage" "/DOUTFILE=$out" (Join-Path $here "suzu.nsi")
 if ($LASTEXITCODE -ne 0) { throw "makensis 失败（$LASTEXITCODE）" }
 $hash = (Get-FileHash $out -Algorithm SHA256).Hash.ToLowerInvariant()

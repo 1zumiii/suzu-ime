@@ -1,6 +1,6 @@
 # macOS
 
-Suzu for macOS 是基于 macOS 原生输入法框架开发的独立输入法，内置 Rime 输入方案、本地推理核心及设置应用，无需安装鼠须管。目前处于预览阶段。源码结构见下方“目录结构”，输入核心见 [input-core/README.md](../input-core/README.md)。
+Suzu for macOS 是基于 macOS 原生输入法框架开发的独立输入法，内置 Rime 输入方案、本地推理核心及设置应用，无需安装鼠须管。源码结构见下方“目录结构”，输入核心见 [input-core/README.md](../input-core/README.md)。
 
 ## 安装
 

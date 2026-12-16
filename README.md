@@ -22,7 +22,7 @@ Suzu 是基于 Rime 的本地 AI 拼音输入法，通过语言模型理解输�
 </p>
 
 <p align="center">
-  <b><a href="https://github.com/1zumiii/suzu-ime/releases/latest">Android 下载</a> · <a href="https://github.com/1zumiii/suzu-ime/releases/latest">macOS 下载（预览版）</a> · <a href="https://github.com/1zumiii/suzu-ime/releases/latest">Windows 下载（预览版）</a> · <a href="https://github.com/1zumiii/Suzu">模型与训练</a></b>
+  <b><a href="https://github.com/1zumiii/suzu-ime/releases/latest">Android 下载</a> · <a href="https://github.com/1zumiii/suzu-ime/releases/latest">macOS 下载</a> · <a href="https://github.com/1zumiii/suzu-ime/releases/latest">Windows 下载</a> · <a href="https://github.com/1zumiii/Suzu">模型与训练</a></b>
 </p>
 
 ## Syzygy 联合推理与 Pleroma 系列
@@ -76,7 +76,7 @@ Suzu for macOS 是围绕本地 AI 设计的原生输入法，采用统一的单�
 - **原生交互**：独立设计的候选面板与行内组字，支持预设配色与外观自定义，中英文与标点状态跨输入框全局同步。
 - **应用专属输入模式**：支持为不同应用设置默认输入语言，例如在终端中默认使用英文。
 
-macOS 版目前处于预览阶段，更多 AI 输入辅助功能与交互改进将陆续推出。
+更多 AI 输入辅助功能与交互改进将陆续推出。
 
 ### Windows 特性
 
@@ -86,7 +86,7 @@ Suzu for Windows 是基于 TSF 框架开发的原生输入法，内置 Rime 输�
 - **统一 AI 核心与 GPU 加速**：与 Android、macOS 共用推理核心，支持联合推理（Syzygy）、误触纠错与光标换词。配备独立显卡的设备可开启实验性 Vulkan GPU 加速，进一步压低输入延迟。
 - **原生候选窗与便捷操作**：自绘候选面板支持高 DPI 缩放、深浅色模式及外观自定义，支持系统托盘快捷切换与快捷键自定义。
 
-Windows 版目前处于预览阶段，选错修正和应用专属输入模式将在后续版本逐步补齐。
+选错修正和应用专属输入模式将在后续版本补齐。
 
 ## 快速开始
 
