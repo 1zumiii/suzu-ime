@@ -157,8 +157,8 @@ public sealed partial class MainWindow : Window
     {
         string? mode = initial ? _syzygyThemeState.OnInitial(syzygy) : _syzygyThemeState.OnChanged(syzygy);
         if (mode == null) return;
-        // 打开窗口时那次同步直接换（Mac 也不播），使用中切换模式时从右上角播波纹
-        SwitchTheme(mode, animated: !initial, fromButton: false);
+        // 打开窗口时那次同步直接换（Mac 也不播），使用中切换模式时播动画
+        SwitchTheme(mode, animated: !initial);
     }
 
     private void OnSyzygyChanged() =>
@@ -180,18 +180,20 @@ public sealed partial class MainWindow : Window
     private void OnThemeToggleClick(object sender, RoutedEventArgs e)
     {
         string next = SettingsThemeState.Toggle(ThemeRoot.ActualTheme == ElementTheme.Dark);
-        SwitchTheme(next, animated: true, fromButton: true);
+        SwitchTheme(next, animated: true);
     }
 
-    private int _rippleGeneration;
+    private DotWipe? _wipe;
 
     /// <summary>
-    /// 照 Mac 的 triggerThemeSwitch：从切换按钮（手动）或右上角（Syzygy 自动切换）扩散出一个填着目标底色的圆，
-    /// 0.42 秒时换外观，再淡出。系统关了动画效果时直接换。
+    /// 换外观。动画为半色调擦除（见 <see cref="DotWipe"/>）：点阵从左到右长大盖住窗口，换外观后再从左到右消失。
+    /// 系统关了动画效果、或窗口还没排版时直接换。
     /// </summary>
-    private void SwitchTheme(string mode, bool animated, bool fromButton)
+    private void SwitchTheme(string mode, bool animated)
     {
         _themeState.Save(mode);
+        _wipe?.Cancel();
+        _wipe = null;
         var root = (FrameworkElement)Content;
         bool animate = animated && new Windows.UI.ViewManagement.UISettings().AnimationsEnabled
             && root.ActualWidth > 0 && root.ActualHeight > 0;
@@ -200,74 +202,13 @@ public sealed partial class MainWindow : Window
             ThemeRoot.RequestedTheme = ToElementTheme(mode);
             return;
         }
-
-        int gen = ++_rippleGeneration;
-        double w = root.ActualWidth, h = root.ActualHeight;
-        Windows.Foundation.Point origin = new(w * 0.86, h * 0.14);
-        if (fromButton && ThemeButton.ActualWidth > 0)
-        {
-            Windows.Foundation.Point p = ThemeButton.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point(0, 0));
-            origin = new(p.X + ThemeButton.ActualWidth / 2, p.Y + ThemeButton.ActualHeight / 2);
-        }
-        double maxR = Math.Sqrt(Math.Pow(Math.Max(origin.X, w - origin.X), 2) + Math.Pow(Math.Max(origin.Y, h - origin.Y), 2)) + 24;
-        bool toDark = mode == SettingsThemeState.Dark;
-        var fill = toDark ? Windows.UI.Color.FromArgb(255, 28, 26, 38) : Windows.UI.Color.FromArgb(255, 245, 242, 252);
-        var ring = toDark ? Windows.UI.Color.FromArgb(166, 158, 122, 250) : Windows.UI.Color.FromArgb(166, 250, 189, 61);
-        var circle = new Microsoft.UI.Xaml.Shapes.Ellipse
-        {
-            Width = maxR * 2,
-            Height = maxR * 2,
-            Fill = new SolidColorBrush(fill),
-            Stroke = new SolidColorBrush(ring),
-            StrokeThickness = 2.5,
-            Opacity = 0.94,
-            RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5),
-            RenderTransform = new ScaleTransform { ScaleX = 0.01, ScaleY = 0.01 },
-        };
-        Canvas.SetLeft(circle, origin.X - maxR);
-        Canvas.SetTop(circle, origin.Y - maxR);
-        RippleLayer.Children.Clear();
-        RippleLayer.Children.Add(circle);
-        RippleLayer.Visibility = Visibility.Visible;
-
-        // 扩散：0.48 秒，曲线同 Mac 的 timingCurve(0.22, 0.90, 0.34, 1.0)
-        var grow = new Storyboard();
-        foreach (string axis in new[] { "ScaleX", "ScaleY" })
-        {
-            var frames = new DoubleAnimationUsingKeyFrames();
-            frames.KeyFrames.Add(new SplineDoubleKeyFrame
-            {
-                KeyTime = TimeSpan.FromMilliseconds(480),
-                Value = 1.0,
-                KeySpline = new KeySpline { ControlPoint1 = new(0.22, 0.90), ControlPoint2 = new(0.34, 1.0) },
-            });
-            Storyboard.SetTarget(frames, circle.RenderTransform);
-            Storyboard.SetTargetProperty(frames, axis);
-            grow.Children.Add(frames);
-        }
-        grow.Begin();
-
-        DispatcherQueue.TryEnqueue(async () =>
-        {
-            await Task.Delay(420);
-            if (gen != _rippleGeneration) return;
-            ThemeRoot.RequestedTheme = ToElementTheme(mode);
-            var fade = new Storyboard();
-            var anim = new DoubleAnimation
-            {
-                To = 0,
-                Duration = TimeSpan.FromMilliseconds(360),
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            };
-            Storyboard.SetTarget(anim, circle);
-            Storyboard.SetTargetProperty(anim, "Opacity");
-            fade.Children.Add(anim);
-            fade.Begin();
-            await Task.Delay(380);
-            if (gen != _rippleGeneration) return;
-            RippleLayer.Children.Clear();
-            RippleLayer.Visibility = Visibility.Collapsed;
-        });
+        // 盖住窗口用的是目标外观的底色（带一点紫）
+        var fill = mode == SettingsThemeState.Dark
+            ? Windows.UI.Color.FromArgb(255, 28, 26, 38)
+            : Windows.UI.Color.FromArgb(255, 245, 242, 252);
+        double scale = root.XamlRoot?.RasterizationScale ?? 1.0;
+        _wipe = DotWipe.Start(WipeLayer, root.ActualWidth, root.ActualHeight, scale, fill,
+            () => ThemeRoot.RequestedTheme = ToElementTheme(mode));
     }
 
     private static ElementTheme ToElementTheme(string? mode) => mode switch

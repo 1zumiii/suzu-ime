@@ -79,8 +79,8 @@ public sealed class SyzygyBackdrop : Grid
         Rgb topColor = dark ? new Rgb(0.61f, 0.48f, 0.97f) : purple;
         float topAlpha = dark ? 0.14f : 0.16f, bottomAlpha = dark ? 0.11f : 0.13f;
         Rgb dotColor = dark ? lilac : purple;
-        // 比 Mac 略重：Windows 多是 100%～150% 缩放，同样点数画出的点比 Retina 上细，看着发虚
-        float dotAlpha = dark ? 0.18f : 0.26f;
+        // 比 Mac 略重：Windows 多是 100%～150% 缩放，同样点数画出的点比 Retina 上细，看着发虚（取 Mac 与加重版的中间值）
+        float dotAlpha = dark ? 0.145f : 0.21f;
         Rgb arcColor = dark ? lilac : purple;
         float arc1Alpha = dark ? 0.18f : 0.21f, arc2Alpha = dark ? 0.13f : 0.16f;
 
@@ -88,7 +88,7 @@ public sealed class SyzygyBackdrop : Grid
         double botX = w * 0.14, botY = h * 0.88, botR = w * 0.56;
         double a1X = w * 0.86, a1Y = h * 0.14, a1R = w * 0.50;
         double a2X = w * 0.05, a2Y = h * 0.95, a2R = w * 0.58;
-        const double step = 18, origin = 10, dotR = 1.05, lineHalf = 0.5;
+        const double step = 18, origin = 10, dotR = 0.97, lineHalf = 0.5;
 
         var buf = new byte[pw * ph * 4];
         Parallel.For(0, ph, py =>

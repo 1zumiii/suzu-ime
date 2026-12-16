@@ -187,7 +187,7 @@
             </Grid>
         </NavigationView>
 
-        <!-- 浅色/深色切换的圆形波纹（照 Mac），盖住整个窗口，不挡鼠标 -->
-        <Canvas x:Name="RippleLayer" Grid.RowSpan="2" IsHitTestVisible="False" Visibility="Collapsed" />
+        <!-- 浅色/深色切换的半色调擦除（DotWipe），盖住整个窗口，不挡鼠标 -->
+        <Canvas x:Name="WipeLayer" Grid.RowSpan="2" IsHitTestVisible="False" Visibility="Collapsed" />
     </Grid>
 </Window>
