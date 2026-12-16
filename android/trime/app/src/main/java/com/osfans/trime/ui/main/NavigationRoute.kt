@@ -15,6 +15,7 @@ import com.osfans.trime.ui.main.settings.ClipboardSettingsFragment
 import com.osfans.trime.ui.main.settings.GeneralSettingsFragment
 import com.osfans.trime.ui.main.settings.KeyboardSettingsFragment
 import com.osfans.trime.ui.main.settings.ProfileSettingsFragment
+import com.osfans.trime.suzu.dict.DeletedWordsFragment
 import com.osfans.trime.suzu.dict.DictPackFragment
 import com.osfans.trime.suzu.settings.EmojiCustomFragment
 import com.osfans.trime.suzu.settings.FormulaWorkshopFragment
@@ -39,6 +40,9 @@ sealed class NavigationRoute : Parcelable {
 
     @Serializable
     data object UserDict : NavigationRoute()
+
+    @Serializable
+    data object DeletedWords : NavigationRoute()
 
     @Serializable
     data object EmojiCustom : NavigationRoute()
@@ -92,6 +96,9 @@ sealed class NavigationRoute : Parcelable {
             }
             fragment<UserDictionaryFragment, UserDict> {
                 label = ctx.getString(R.string.user_dictionary)
+            }
+            fragment<DeletedWordsFragment, DeletedWords> {
+                label = ctx.getString(R.string.suzu_deleted_words_title)
             }
             fragment<EmojiCustomFragment, EmojiCustom> {
                 label = ctx.getString(R.string.emoji_custom)

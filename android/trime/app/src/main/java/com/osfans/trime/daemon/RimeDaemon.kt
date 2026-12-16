@@ -50,7 +50,8 @@ object RimeDaemon {
 
     private val realRime by lazy { Rime() }
 
-    private val rimeImpl by lazy { object : RimeApi by realRime {} }
+    // 避免增量构建时匿名委托类遗漏 RimeApi 的新增方法。
+    private val rimeImpl: RimeApi get() = realRime
 
     private val sessions = mutableMapOf<String, RimeSession>()
 

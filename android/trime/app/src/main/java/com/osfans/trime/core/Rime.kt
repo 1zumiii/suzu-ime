@@ -286,6 +286,18 @@ class Rime :
         getRimeCandidates(startIndex, limit)
     }
 
+    override suspend fun notifyHostEdit(kind: Int, count: Int) = withRimeContext {
+        notifyRimeHostEdit(kind, count)
+    }
+
+    override suspend fun listDeletedWords(query: String, offset: Int, limit: Int): String = withRimeContext {
+        listDeletedWordsJson(DataManager.userDataDir.absolutePath, query, offset, limit)
+    }
+
+    override suspend fun restoreDeletedWord(dict: String, rawCode: String, text: String): String = withRimeContext {
+        restoreDeletedWordJson(DataManager.userDataDir.absolutePath, dict, rawCode, text)
+    }
+
     private fun startRime(fullCheck: Boolean) {
         DataManager.sync()
         val sharedDataDir = DataManager.sharedDataDir.absolutePath
@@ -670,6 +682,25 @@ class Rime :
 
         @JvmStatic
         external fun validateFormulaYaml(yaml: String): String
+
+        @JvmStatic
+        external fun notifyRimeHostEdit(kind: Int, count: Int)
+
+        @JvmStatic
+        external fun listDeletedWordsJson(
+            userDir: String,
+            query: String,
+            offset: Int,
+            limit: Int,
+        ): String
+
+        @JvmStatic
+        external fun restoreDeletedWordJson(
+            userDir: String,
+            dictName: String,
+            rawCode: String,
+            text: String,
+        ): String
 
         @JvmStatic
         fun handleRimeMessage(

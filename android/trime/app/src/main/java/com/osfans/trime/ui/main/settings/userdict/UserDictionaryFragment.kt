@@ -7,6 +7,7 @@ package com.osfans.trime.ui.main.settings.userdict
 
 import android.os.Bundle
 import androidx.lifecycle.lifecycleScope
+import androidx.navigation.fragment.findNavController
 import androidx.preference.Preference
 import com.google.android.material.snackbar.Snackbar
 import com.osfans.trime.R
@@ -15,8 +16,10 @@ import com.osfans.trime.ui.common.PaddingPreferenceFragment
 import com.osfans.trime.ui.common.SheetAction
 import com.osfans.trime.ui.common.actionSheet
 import com.osfans.trime.ui.common.mdiIcon
+import com.osfans.trime.ui.main.NavigationRoute
 import com.osfans.trime.util.addCategory
 import com.osfans.trime.util.importErrorDialog
+import com.osfans.trime.util.navigateWithAnim
 import com.osfans.trime.util.toast
 import io.github.whiredplanck.storageaccess.StorageAccess
 import io.github.whiredplanck.storageaccess.StorageDocument
@@ -61,6 +64,17 @@ class UserDictionaryFragment : PaddingPreferenceFragment() {
                                 val picked = storageAccess.pickFile(mimeTypes = arrayOf("text/plain")) ?: return@launch
                                 importFromDoc(picked, null)
                             }
+                            true
+                        }
+                    },
+                )
+                addPreference(
+                    Preference(ctx).apply {
+                        setTitle(R.string.suzu_deleted_words_title)
+                        setSummary(R.string.suzu_deleted_words_summary)
+                        mdiIcon("delete_outline")
+                        setOnPreferenceClickListener {
+                            findNavController().navigateWithAnim(NavigationRoute.DeletedWords)
                             true
                         }
                     },

@@ -41,7 +41,17 @@ std::tuple<int, int, std::vector<CandidateProto>> bulk_candidates(RimeSessionId 
 // 补刷安全校验：当前原生会话是否未被用户操作过（第一页、高亮首位、无 pending_prefix）及当前组字代次
 bool untouched(RimeSessionId id);
 int64_t compose_generation(RimeSessionId id);
+// 宿主发生组字外编辑（退格/删除/光标跳转/切输入框等），令会话历史与公式语义上文失效
+void host_edit(RimeSessionId id, int kind, int count);
 // 造词工坊规则校验与预览 JSON（与核心共用同一套逻辑）
 std::string validate_formula_yaml(const std::string& yaml);
+
+// 维护或退出前释放删词查询持有的词库句柄与缓存
+void release_deleted_words_state();
+// 查询用户词库与强制删词表中的已删除词条，返回 JSON（含 status / entries / total / all_total / readonly / any_readonly）
+std::string deleted_words_list_json(const std::string& user_dir, const std::string& query, int offset, int limit);
+// 按词库 + raw_code + text 精确恢复一条已删除词条，返回 JSON（含 status / restored / already_restored / readonly / error）
+std::string deleted_word_restore_json(const std::string& user_dir, const std::string& dict_name,
+                                      const std::string& raw_code, const std::string& text);
 
 }  // namespace suzu_jni

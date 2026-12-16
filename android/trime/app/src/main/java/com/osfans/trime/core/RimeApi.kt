@@ -91,6 +91,15 @@ interface RimeApi {
         limit: Int,
     ): Array<CandidateProto>
 
+    /** 宿主发生组字外编辑（1=退格，2=删除，3=光标跳动/切输入框等），令语义上文失效 */
+    suspend fun notifyHostEdit(kind: Int, count: Int = 1)
+
+    /** 查询用户词库与强制删词表里的已删除词条（返回 JSON） */
+    suspend fun listDeletedWords(query: String, offset: Int, limit: Int): String
+
+    /** 精确恢复一条已删除词条（返回 JSON） */
+    suspend fun restoreDeletedWord(dict: String, rawCode: String, text: String): String
+
     /** 执行 block，并返回执行期间 Rime 发出的全部消息，按发出顺序排列 */
     suspend fun <T> withMessageCapture(block: suspend RimeApi.() -> T): Pair<T, List<RimeMessage<*>>>
 }

@@ -63,6 +63,7 @@ class Rime {
 
   void startMaintenance(bool fullCheck) {
     if (!rime) return;
+    suzu_jni::release_deleted_words_state();
     rime->start_maintenance(fullCheck);
   }
 
@@ -177,6 +178,7 @@ class Rime {
 
   bool untouched() { return suzu_jni::untouched(session(false)); }
   int64_t composeGeneration() { return suzu_jni::compose_generation(session(false)); }
+  void hostEdit(int kind, int count) { suzu_jni::host_edit(session(false), kind, count); }
 
   void exit() {
     suzu_jni::drop();
@@ -486,5 +488,37 @@ Java_com_osfans_trime_core_Rime_validateFormulaYaml(JNIEnv* env, jclass clazz,
   if (!yaml) return env->NewStringUTF("{}");
   std::string s = CString(env, yaml);
   std::string out = suzu_jni::validate_formula_yaml(s);
+  return env->NewStringUTF(out.c_str());
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_osfans_trime_core_Rime_notifyRimeHostEdit(JNIEnv* env, jclass clazz,
+                                                   jint kind, jint count) {
+  Rime::Instance().hostEdit(kind, count);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_osfans_trime_core_Rime_listDeletedWordsJson(JNIEnv* env, jclass clazz,
+                                                     jstring user_dir,
+                                                     jstring query,
+                                                     jint offset,
+                                                     jint limit) {
+  std::string dir = user_dir ? std::string(CString(env, user_dir)) : std::string();
+  std::string q = query ? std::string(CString(env, query)) : std::string();
+  std::string out = suzu_jni::deleted_words_list_json(dir, q, offset, limit);
+  return env->NewStringUTF(out.c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_osfans_trime_core_Rime_restoreDeletedWordJson(JNIEnv* env, jclass clazz,
+                                                       jstring user_dir,
+                                                       jstring dict_name,
+                                                       jstring raw_code,
+                                                       jstring text) {
+  std::string dir = user_dir ? std::string(CString(env, user_dir)) : std::string();
+  std::string d = dict_name ? std::string(CString(env, dict_name)) : std::string();
+  std::string c = raw_code ? std::string(CString(env, raw_code)) : std::string();
+  std::string t = text ? std::string(CString(env, text)) : std::string();
+  std::string out = suzu_jni::deleted_word_restore_json(dir, d, c, t);
   return env->NewStringUTF(out.c_str());
 }

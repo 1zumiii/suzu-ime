@@ -6,414 +6,372 @@
 package com.osfans.trime.suzu.settings
 
 import android.os.Bundle
-import android.text.InputType
+import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.Menu
+import android.view.MenuInflater
+import android.view.MenuItem
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageButton
 import android.widget.LinearLayout
-import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
+import androidx.activity.addCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.widget.Toolbar
+import androidx.core.view.MenuProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.widget.NestedScrollView
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.activityViewModels
+import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.R as MR
+import com.google.android.material.materialswitch.MaterialSwitch
 import com.osfans.trime.R
-import com.osfans.trime.core.Rime
-import com.osfans.trime.data.base.DataManager
+import com.osfans.trime.suzu.settings.FormulaYamlCodec.Document
+import com.osfans.trime.suzu.settings.FormulaYamlCodec.Rule
+import com.osfans.trime.suzu.settings.FormulaYamlCodec.RuleKind
 import com.osfans.trime.ui.common.LabeledField
-import com.osfans.trime.ui.common.PaddingPreferenceFragment
+import com.osfans.trime.ui.common.SheetAction
 import com.osfans.trime.ui.common.SheetButton
-import com.osfans.trime.ui.common.mdiIcon
+import com.osfans.trime.ui.common.actionSheet
+import com.osfans.trime.ui.common.mdi
 import com.osfans.trime.ui.common.settingsSheet
-import com.osfans.trime.util.addCategory
-import com.osfans.trime.util.addPreference
+import com.osfans.trime.ui.common.themeColor
+import com.osfans.trime.ui.main.MainViewModel
 import com.osfans.trime.util.toast
-import org.json.JSONObject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-/**
- * 造词工坊：管理用户目录下的 suzu_variants.yaml，与原生核心共用同一套校验与预览结果。
- * 默认空规则，原子保存后在下次组字生效，不影响原有 emoji_custom.txt。
- */
-object FormulaWorkshopStore {
-    const val FILE_NAME = "suzu_variants.yaml"
-    private val file get() = DataManager.userDataDir.resolve(FILE_NAME)
-
-    data class Diagnostic(val line: Int, val code: String, val message: String)
-    data class PreviewItem(
-        val ruleId: String,
-        val kind: String,
-        val spelling: String,
-        val surface: String,
-        val semantic: String,
-        val hasConflict: Boolean,
-        val conflictNote: String,
-    )
-    data class Validation(
-        val ok: Boolean,
-        val errors: List<Diagnostic>,
-        val warnings: List<Diagnostic>,
-        val previews: List<PreviewItem>,
-        val compiledItems: Int,
-        val inverseRules: Int,
-    )
-
-    fun load(): String = runCatching {
-        if (file.exists()) file.readText() else ""
-    }.getOrDefault("")
-
-    fun validate(yaml: String): Validation {
-        val raw = runCatching { Rime.validateFormulaYaml(yaml) }.getOrDefault("")
-        if (raw.isBlank()) {
-            return Validation(false, listOf(Diagnostic(0, "jni_error", "校验服务未就绪")), emptyList(), emptyList(), 0, 0)
-        }
-        return runCatching {
-            val obj = JSONObject(raw)
-            val errors = buildList {
-                val arr = obj.optJSONArray("errors")
-                if (arr != null) {
-                    for (i in 0 until arr.length()) {
-                        val e = arr.getJSONObject(i)
-                        add(Diagnostic(e.optInt("line"), e.optString("code"), e.optString("message")))
-                    }
-                }
-            }
-            val warnings = buildList {
-                val arr = obj.optJSONArray("warnings")
-                if (arr != null) {
-                    for (i in 0 until arr.length()) {
-                        val w = arr.getJSONObject(i)
-                        add(Diagnostic(w.optInt("line"), w.optString("code"), w.optString("message")))
-                    }
-                }
-            }
-            val previews = buildList {
-                val arr = obj.optJSONArray("previews")
-                if (arr != null) {
-                    for (i in 0 until arr.length()) {
-                        val p = arr.getJSONObject(i)
-                        add(
-                            PreviewItem(
-                                ruleId = p.optString("rule_id"),
-                                kind = p.optString("kind"),
-                                spelling = p.optString("spelling"),
-                                surface = p.optString("surface"),
-                                semantic = p.optString("semantic"),
-                                hasConflict = p.optBoolean("has_conflict"),
-                                conflictNote = p.optString("conflict_note"),
-                            ),
-                        )
-                    }
-                }
-            }
-            val stats = obj.optJSONObject("stats")
-            Validation(
-                ok = obj.optBoolean("ok"),
-                errors = errors,
-                warnings = warnings,
-                previews = previews,
-                compiledItems = stats?.optInt("compiled_items") ?: 0,
-                inverseRules = stats?.optInt("inverse_rules") ?: 0,
-            )
-        }.getOrElse {
-            Validation(false, listOf(Diagnostic(0, "parse_error", it.message ?: "校验结果解析失败")), emptyList(), emptyList(), 0, 0)
-        }
-    }
-
-    fun save(yaml: String): Validation {
-        val res = validate(yaml)
-        require(res.ok) {
-            res.errors.joinToString("；") { e ->
-                if (e.line > 0) "第 ${e.line} 行：${e.message}" else e.message
-            }
-        }
-        val trimmed = yaml.trim()
-        if (trimmed.isEmpty()) {
-            if (file.exists()) file.delete()
-            return res
-        }
-        val tmp = DataManager.userDataDir.resolve("$FILE_NAME.tmp")
-        tmp.writeText(yaml)
-        if (!tmp.renameTo(file)) {
-            file.writeText(tmp.readText())
-            tmp.delete()
-        }
-        return res
-    }
+internal class WorkshopState : ViewModel() {
+    var draft: FormulaDraft? = null
+    var initial: FormulaDraft? = null
+    var yaml = ""
+    var document = Document()
+    var scroll = 0
 }
 
-class FormulaWorkshopFragment : PaddingPreferenceFragment() {
-    override fun onCreatePreferences(
-        savedInstanceState: Bundle?,
-        rootKey: String?,
-    ) {
-        build()
-    }
+class FormulaWorkshopFragment : Fragment() {
+    private val state by viewModels<WorkshopState>()
+    private val main by activityViewModels<MainViewModel>()
+    private val doc get() = state.document
+    private val toolbar get() = requireActivity().findViewById<Toolbar>(R.id.toolbar)
+    private val root get() = requireView() as LinearLayout
+    private val ui get() = WorkshopViews(requireContext())
+    private var editor: FormulaEditor? = null
+    private var ready = false
+    private var busy = false
+    private val cancel get() = getString(android.R.string.cancel)
 
-    private fun build() {
-        val ctx = requireContext()
-        val yaml = FormulaWorkshopStore.load()
-        val v = FormulaWorkshopStore.validate(yaml)
-
-        preferenceScreen = preferenceManager.createPreferenceScreen(ctx).apply {
-            addCategory(getString(R.string.suzu_formula_cat_quick)) {
-                addPreference(
-                    title = getString(R.string.suzu_formula_add_inverse),
-                    summary = getString(R.string.suzu_formula_add_inverse_summary),
-                ) { showAddInverseSheet(yaml) }
-                addPreference(
-                    title = getString(R.string.suzu_formula_add_set),
-                    summary = getString(R.string.suzu_formula_add_set_summary),
-                ) { showAddSetSheet(yaml) }
-                addPreference(
-                    title = getString(R.string.suzu_formula_add_alias),
-                    summary = getString(R.string.suzu_formula_add_alias_summary),
-                ) { showAddAliasSheet(yaml) }
-                addPreference(
-                    title = getString(R.string.suzu_formula_edit_yaml),
-                    summary = if (yaml.isBlank()) {
-                        getString(R.string.suzu_formula_empty_summary)
-                    } else {
-                        getString(R.string.suzu_formula_stats_summary, v.compiledItems, v.inverseRules)
-                    },
-                ) { showYamlEditorSheet(yaml) }
-                getPreference(preferenceCount - 1).mdiIcon("file_document_edit_outline")
-            }
-
-            if (v.errors.isNotEmpty()) {
-                addCategory(getString(R.string.suzu_formula_cat_errors)) {
-                    for (e in v.errors) {
-                        val msg = if (e.line > 0) "第 ${e.line} 行：${e.message}" else e.message
-                        addPreference(msg) { showYamlEditorSheet(yaml) }
-                    }
-                }
-            }
-
-            if (v.warnings.isNotEmpty()) {
-                addCategory(getString(R.string.suzu_formula_cat_warnings)) {
-                    for (w in v.warnings) {
-                        val msg = if (w.line > 0) "第 ${w.line} 行：${w.message}" else w.message
-                        addPreference(msg) { showYamlEditorSheet(yaml) }
-                    }
-                }
-            }
-
-            addCategory(getString(R.string.suzu_formula_cat_preview)) {
-                if (v.previews.isEmpty()) {
-                    addPreference(getString(R.string.suzu_formula_no_preview)) {}
-                } else {
-                    for (p in v.previews.take(30)) {
-                        val sum = buildString {
-                            if (p.semantic.isNotEmpty()) append("上文：${p.semantic}")
-                            if (p.hasConflict) {
-                                if (isNotEmpty()) append(" · ")
-                                append("重码：${p.conflictNote}")
-                            }
+    private val importFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val resolver = requireContext().contentResolver
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = checkNotNull(resolver.openInputStream(uri)).use { stream ->
+                        val buffer = ByteArray(1024 * 1024 + 1)
+                        var n = 0
+                        while (n < buffer.size) {
+                            val size = stream.read(buffer, n, buffer.size - n)
+                            if (size < 0) break
+                            n += size
                         }
-                        addPreference(
-                            title = "${p.spelling} → ${p.surface}",
-                            summary = sum.ifEmpty { null },
-                        ) {}
+                        require(n < buffer.size)
+                        buffer.decodeToString(0, n, throwOnInvalidSequence = true)
                     }
+                    decode(bytes).also { require(it.rules.isNotEmpty()) }
                 }
             }
-
-            if (yaml.isNotBlank()) {
-                addCategory(getString(R.string.suzu_formula_cat_actions)) {
-                    addPreference(getString(R.string.suzu_formula_clear)) {
-                        AlertDialog.Builder(ctx)
-                            .setTitle(R.string.suzu_formula_clear)
-                            .setMessage(R.string.suzu_formula_clear_confirm)
-                            .setNegativeButton(android.R.string.cancel, null)
-                            .setPositiveButton(android.R.string.ok) { _, _ ->
-                                saveWithConfirmation("")
-                            }
-                            .show()
-                    }
-                }
-            }
+            val imported = result.getOrNull() ?: return@launch requireContext().toast(R.string.suzu_formula_invalid)
+            requireContext().settingsSheet(
+                "file_import", getString(R.string.suzu_formula_replace, imported.rules.size),
+                confirm = SheetButton(getString(R.string.suzu_formula_import_file)) { save(imported) },
+                cancel = cancel,
+            ).show()
         }
     }
 
-    private fun ensureHeader(yaml: String): String {
-        val trimmed = yaml.trim()
-        if (trimmed.isEmpty()) return "version: 1\nrules:\n"
-        var out = yaml
-        if (!out.endsWith("\n")) out += "\n"
-        if (!out.contains("rules:")) out += "rules:\n"
-        return out
-    }
-
-    private fun nextId(yaml: String, prefix: String): String {
-        var idx = 1
-        while (yaml.contains("id: $prefix-$idx")) idx++
-        return "$prefix-$idx"
-    }
-
-    private fun showAddInverseSheet(currentYaml: String) {
-        val ctx = requireContext()
-        val choices = arrayOf("AA又BB（上文还原原词）", "AABB（上文还原原词）", "AA又BB（上文沿用原文）", "AABB（上文沿用原文）")
-        AlertDialog.Builder(ctx)
-            .setTitle(R.string.suzu_formula_add_inverse)
-            .setItems(choices) { _, which ->
-                val tmpl = if (which == 0 || which == 2) "AA又BB" else "AABB"
-                val restore = which < 2
-                val base = ensureHeader(currentYaml)
-                val rid = nextId(base, if (tmpl == "AA又BB") "open-repeat" else "open-double")
-                val block = buildString {
-                    append(base)
-                    append("  - id: $rid\n    inverse: $tmpl\n")
-                    if (restore) append("    context: source\n")
-                }
-                saveWithConfirmation(block)
+    private val exportFile = registerForActivityResult(ActivityResultContracts.CreateDocument("application/x-yaml")) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val resolver = requireContext().contentResolver
+        val yaml = state.yaml
+        viewLifecycleOwner.lifecycleScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching { checkNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(yaml.toByteArray()) } }.isSuccess
             }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            requireContext().toast(if (ok) R.string.suzu_formula_saved else R.string.suzu_formula_failed)
+        }
     }
 
-    private fun showAddSetSheet(currentYaml: String) {
-        val ctx = requireContext()
-        val setField = LabeledField(ctx, "词集名称", "elements")
-        val wordField = LabeledField(ctx, "源词（1-2 个汉字）", "碳")
-        val spField = LabeledField(ctx, "源词读音（空格隔开）", "tan")
-        val formField = LabeledField(ctx, "输出模板", "{1}基米")
-        val rspField = LabeledField(ctx, "触发读音模板", "{1} ji mi")
-        val pad = (16 * ctx.resources.displayMetrics.density).toInt()
-        val box = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            listOf(setField, wordField, spField, formField, rspField).forEachIndexed { i, f ->
-                addView(
-                    f.view,
-                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                        if (i > 0) topMargin = pad / 2
-                    },
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?) =
+        ui.column().apply { setPadding(ui.dp(16), 0, ui.dp(16), 0) }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        toolbar.addMenuProvider(object : MenuProvider {
+            override fun onCreateMenu(menu: Menu, menuInflater: MenuInflater) {
+                if (!ready || state.draft != null) return
+                menu.add(0, R.string.suzu_formula_import_file, 0, R.string.suzu_formula_import_file)
+                if (state.yaml.isNotBlank()) menu.add(0, R.string.suzu_formula_export_file, 1, R.string.suzu_formula_export_file)
+            }
+
+            override fun onMenuItemSelected(menuItem: MenuItem): Boolean {
+                when (menuItem.itemId) {
+                    R.string.suzu_formula_import_file -> importFile.launch(arrayOf("*/*"))
+                    R.string.suzu_formula_export_file -> exportFile.launch(FormulaWorkshopStore.FILE_NAME)
+                    else -> return false
+                }
+                return true
+            }
+        }, viewLifecycleOwner, Lifecycle.State.RESUMED)
+        requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner) {
+            if (state.draft == null) {
+                isEnabled = false
+                requireActivity().onBackPressedDispatcher.onBackPressed()
+                return@addCallback
+            }
+            if (busy) return@addCallback
+            if (state.draft == state.initial) home() else requireContext().settingsSheet(
+                "pencil_outline", getString(R.string.suzu_formula_discard),
+                confirm = SheetButton(getString(R.string.suzu_formula_discard_yes)) { home() },
+                cancel = cancel, destructive = true,
+            ).show()
+        }
+        val draft = state.draft
+        if (draft != null) {
+            ready = true
+            edit(draft)
+        } else load()
+    }
+
+    override fun onDestroyView() {
+        editor = null
+        busy = false
+        ready = false
+        super.onDestroyView()
+    }
+
+    private fun decode(yaml: String): Document {
+        if (yaml.isNotBlank()) require(FormulaWorkshopStore.validate(yaml).ok)
+        return FormulaYamlCodec.parse(yaml)
+    }
+
+    private fun load() {
+        root.removeAllViews()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { FormulaWorkshopStore.load().let { it to decode(it) } }
+            }
+            val (yaml, document) = result.getOrElse {
+                root.addView(ui.title(getString(R.string.suzu_formula_invalid)))
+                root.addView(ui.button(getString(R.string.suzu_deleted_retry)) { load() })
+                return@launch
+            }
+            state.yaml = yaml
+            state.document = document
+            ready = true
+            home()
+        }
+    }
+
+    private fun kindName(kind: RuleKind) = getString(when (kind) {
+        RuleKind.INVERSE -> R.string.suzu_formula_inverse
+        RuleKind.SET -> R.string.suzu_formula_set
+        RuleKind.ALIAS -> R.string.suzu_formula_alias
+    })
+
+    private fun displayName(rule: Rule) = rule.name.ifBlank {
+        if (rule.kind == RuleKind.ALIAS) rule.form else kindName(rule.kind)
+    }
+
+    private fun home() = with(ui) {
+        WindowCompat.getInsetsController(requireActivity().window, root).hide(WindowInsetsCompat.Type.ime())
+        state.draft = null
+        state.initial = null
+        editor = null
+        main.setToolbarTitle(getString(R.string.suzu_formula_workshop))
+        toolbar.invalidateMenu()
+        root.removeAllViews()
+        val header = column().apply {
+            place(card(hero = true).apply {
+                addView(title(getString(R.string.suzu_formula_hero)))
+                place(row().apply {
+                    gravity = Gravity.CENTER
+                    addView(tile(Block.A))
+                    place(tile(Block.B), 4)
+                    place(title("→"), 8)
+                    Block.presets.getValue("AABB").forEach { place(tile(it), 4) }
+                })
+            }, 4)
+            place(row().apply {
+                flex(column().apply {
+                    addView(title(getString(R.string.suzu_formula_mine)))
+                    if (doc.rules.isNotEmpty()) addView(label(getString(R.string.suzu_formula_count, doc.rules.count { it.enabled }, doc.rules.size)))
+                })
+                addView(button(getString(R.string.suzu_formula_new), MR.attr.materialButtonStyle) { chooseType() }.apply {
+                    icon = ctx.mdi("plus", currentTextColor)
+                })
+            }, 20)
+            if (doc.rules.isEmpty()) place(label(getString(R.string.suzu_formula_empty)).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(40), 0, dp(40))
+            })
+        }
+        val list = RecyclerView(ctx).apply {
+            layoutManager = LinearLayoutManager(ctx)
+            adapter = object : RecyclerView.Adapter<Holder>() {
+                override fun getItemCount() = doc.rules.size + 1
+                override fun getItemViewType(position: Int) = if (position == 0) 0 else 1
+                override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = Holder(column().apply {
+                    layoutParams = RecyclerView.LayoutParams(-1, -2)
+                })
+                override fun onBindViewHolder(holder: Holder, position: Int) {
+                    holder.box.removeAllViews()
+                    if (position == 0) {
+                        (header.parent as? ViewGroup)?.removeView(header)
+                        holder.box.addView(header)
+                    } else holder.box.place(ruleCard(doc.rules[position - 1]))
+                }
+            }
+            scrollToPosition(state.scroll.coerceAtMost(doc.rules.size))
+            addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                    state.scroll = (layoutManager as LinearLayoutManager).findFirstVisibleItemPosition().coerceAtLeast(0)
+                }
+            })
+        }
+        root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        if (doc.rules.any { it.enabled }) root.place(button(getString(R.string.suzu_formula_try)) {
+            val input = LabeledField(ctx, getString(R.string.suzu_formula_try_hint), "")
+            ctx.settingsSheet("keyboard_outline", getString(R.string.suzu_formula_try), body = input.view,
+                cancel = getString(android.R.string.ok)).show()
+        })
+    }
+
+    private class Holder(val box: LinearLayout) : RecyclerView.ViewHolder(box)
+
+    private fun ruleCard(rule: Rule) = with(ui) {
+        val blocks = runCatching { Block.decode(rule) }.getOrNull()
+        val titleText = displayName(rule)
+        val open = {
+            if (blocks == null) ctx.toast(R.string.suzu_formula_unsupported)
+            else edit(FormulaDraft(rule, words = doc.sets[rule.source].orEmpty().joinToString("\n") { it.word + " " + it.pinyin }))
+        }
+        card().apply {
+            setOnClickListener { open() }
+            addView(row().apply {
+                flex(title(titleText))
+                addView(MaterialSwitch(ctx).apply {
+                    contentDescription = getString(R.string.suzu_formula_enable, titleText)
+                    isChecked = rule.enabled
+                    setOnClickListener {
+                        isChecked = rule.enabled
+                        save(doc.copy(rules = doc.rules.map { if (it == rule) it.copy(enabled = !it.enabled) else it }.toMutableList()))
+                    }
+                })
+                addView(ImageButton(ctx, null, android.R.attr.borderlessButtonStyle).apply {
+                    contentDescription = getString(R.string.suzu_formula_more)
+                    setImageDrawable(ctx.mdi("dots_vertical", ctx.themeColor(MR.attr.colorOnSurfaceVariant)))
+                    setOnClickListener {
+                        ctx.actionSheet("auto_fix", titleText, listOf(
+                            SheetAction(getString(R.string.suzu_formula_edit_rule), leadingIcon = "pencil_outline") { open() },
+                            SheetAction(getString(R.string.suzu_delete), leadingIcon = "delete_outline") { delete(rule) },
+                        ), cancel)
+                    }
+                }, dp(48), dp(48))
+            })
+            if (rule.kind == RuleKind.ALIAS) addView(label(rule.spelling + "  →  " + rule.form))
+            else {
+                if (blocks != null && blocks.size <= 6 && blocks.all { it.label.length <= 1 }) {
+                    addView(row().apply { blocks.forEach { place(tile(it), 4) } })
+                } else addView(title(blocks?.joinToString("") { it.label } ?: kindName(rule.kind)))
+                val details = listOfNotNull(
+                    kindName(rule.kind).takeIf { titleText != it },
+                    getString(R.string.suzu_formula_original).takeIf { rule.restoreContext },
                 )
+                if (details.isNotEmpty()) place(label(details.joinToString(" · ")), 8)
             }
         }
-        ctx.settingsSheet(
-            icon = "auto_fix",
-            title = getString(R.string.suzu_formula_add_set),
-            message = getString(R.string.suzu_formula_add_set_summary),
-            body = box,
-            confirm = SheetButton(getString(R.string.suzu_save)) {
-                val sn = setField.input.text.toString().trim()
-                val sw = wordField.input.text.toString().trim()
-                val sp = spField.input.text.toString().trim()
-                val fm = formField.input.text.toString().trim()
-                val rsp = rspField.input.text.toString().trim()
-                if (sn.isEmpty() || sw.isEmpty() || sp.isEmpty() || fm.isEmpty() || rsp.isEmpty()) return@SheetButton
-                val pair = "[$sw, \"$sp\"]"
-                var next = currentYaml
-                if (next.isBlank()) {
-                    next = "version: 1\nsets:\n  $sn: [$pair]\nrules:\n"
-                } else if (!next.contains("sets:")) {
-                    next = next.replaceFirst("version: 1\n", "version: 1\nsets:\n  $sn: [$pair]\n")
-                } else if (!next.contains("  $sn:")) {
-                    next = next.replaceFirst("sets:\n", "sets:\n  $sn: [$pair]\n")
-                } else {
-                    next = next.replaceFirst("  $sn: [", "  $sn: [$pair, ")
+    }
+
+    private fun chooseType() {
+        requireContext().actionSheet("auto_fix", getString(R.string.suzu_formula_new),
+            RuleKind.entries.map { kind ->
+                val icon = when (kind) {
+                    RuleKind.INVERSE -> "auto_fix"
+                    RuleKind.SET -> "book_open_variant"
+                    RuleKind.ALIAS -> "alphabetical"
                 }
-                next = ensureHeader(next)
-                val rid = nextId(next, sn)
-                next += "  - id: $rid\n    source: $sn\n    form: \"$fm\"\n    spelling: \"$rsp\"\n"
-                saveWithConfirmation(next)
-            },
-            cancel = getString(android.R.string.cancel),
-        ).show()
-    }
-
-    private fun showAddAliasSheet(currentYaml: String) {
-        val ctx = requireContext()
-        val formField = LabeledField(ctx, "输出文字", "谷谷歌歌")
-        val spField = LabeledField(ctx, "完整拼音（空格隔开）", "gu gu ga ga")
-        val pad = (16 * ctx.resources.displayMetrics.density).toInt()
-        val box = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(formField.view)
-            addView(
-                spField.view,
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = pad / 2
-                },
-            )
-        }
-        ctx.settingsSheet(
-            icon = "translate",
-            title = getString(R.string.suzu_formula_add_alias),
-            message = getString(R.string.suzu_formula_add_alias_summary),
-            body = box,
-            confirm = SheetButton(getString(R.string.suzu_save)) {
-                val sf = formField.input.text.toString().trim()
-                val sp = spField.input.text.toString().trim()
-                if (sf.isEmpty() || sp.isEmpty()) return@SheetButton
-                val base = ensureHeader(currentYaml)
-                val rid = nextId(base, "alias")
-                val next = base + "  - id: $rid\n    form: \"$sf\"\n    spelling: \"$sp\"\n"
-                saveWithConfirmation(next)
-            },
-            cancel = getString(android.R.string.cancel),
-        ).show()
-    }
-
-    private fun showYamlEditorSheet(currentYaml: String) {
-        val ctx = requireContext()
-        val editor = LabeledField(ctx, "suzu_variants.yaml", currentYaml)
-        editor.input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-        editor.input.minLines = 8
-        editor.input.maxLines = 16
-        val hint = TextView(ctx).apply {
-            text = getString(R.string.suzu_formula_yaml_hint)
-            textSize = 12f
-        }
-        val box = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(editor.view)
-            addView(hint)
-        }
-        ctx.settingsSheet(
-            icon = "file_document_edit_outline",
-            title = getString(R.string.suzu_formula_edit_yaml),
-            message = getString(R.string.suzu_formula_yaml_desc),
-            body = box,
-            confirm = SheetButton(getString(R.string.suzu_save)) {
-                saveWithConfirmation(editor.input.text.toString())
-            },
-            cancel = getString(android.R.string.cancel),
-        ).show()
-    }
-
-    private fun saveWithConfirmation(yaml: String) {
-        val ctx = requireContext()
-        val check = FormulaWorkshopStore.validate(yaml)
-        if (!check.ok) {
-            val msg = check.errors.joinToString("\n") { e ->
-                if (e.line > 0) "第 ${e.line} 行：${e.message}" else e.message
-            }
-            AlertDialog.Builder(ctx)
-                .setTitle(R.string.suzu_formula_save_blocked)
-                .setMessage(msg)
-                .setPositiveButton(android.R.string.ok, null)
-                .show()
-            return
-        }
-        if (check.warnings.isNotEmpty()) {
-            val msg = check.warnings.joinToString("\n") { w ->
-                if (w.line > 0) "第 ${w.line} 行：${w.message}" else w.message
-            }
-            AlertDialog.Builder(ctx)
-                .setTitle(R.string.suzu_formula_confirm_warnings)
-                .setMessage(msg)
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.suzu_save) { _, _ ->
-                    commitSave(yaml)
+                SheetAction(kindName(kind), leadingIcon = icon, trailingIcon = "chevron_right") {
+                    val rule = Rule(FormulaYamlCodec.nextId(doc, "rule"), kind,
+                        inverse = if (kind == RuleKind.INVERSE) "AABB" else "",
+                        form = if (kind == RuleKind.SET) "{1}{1}{2}{2}" else "",
+                        spelling = if (kind == RuleKind.SET) "{1} {1} {2} {2}" else "",
+                        restoreContext = kind != RuleKind.ALIAS)
+                    edit(FormulaDraft(rule))
                 }
-                .show()
-            return
-        }
-        commitSave(yaml)
+            }, cancel)
     }
 
-    private fun commitSave(yaml: String) {
-        val ctx = requireContext()
-        runCatching { FormulaWorkshopStore.save(yaml) }
-            .onSuccess {
-                build()
-                ctx.toast(R.string.suzu_formula_saved)
+    private fun edit(draft: FormulaDraft) = with(ui) {
+        val existing = doc.rules.any { it.id == draft.original.id }
+        state.draft = draft
+        if (state.initial == null) state.initial = draft.copy(blocks = draft.blocks.toMutableList())
+        main.setToolbarTitle(kindName(draft.original.kind))
+        toolbar.invalidateMenu()
+        root.removeAllViews()
+        val form = FormulaEditor(this, draft)
+        editor = form
+        root.addView(NestedScrollView(ctx).apply { addView(form.content()) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.place(button(getString(if (existing) R.string.suzu_save else R.string.suzu_formula_create), MR.attr.materialButtonStyle) {
+            form.document(doc)?.let { save(it) }
+        })
+    }
+
+    private fun delete(rule: Rule) {
+        requireContext().settingsSheet("delete_outline", getString(R.string.suzu_formula_delete, displayName(rule)),
+            confirm = SheetButton(getString(R.string.suzu_delete)) {
+                val remaining = doc.rules.filterNot { it.id == rule.id }.toMutableList()
+                val sets = LinkedHashMap(doc.sets)
+                if (rule.source.isNotBlank() && remaining.none { it.source == rule.source }) sets.remove(rule.source)
+                save(Document(sets, remaining))
+            }, cancel = cancel, destructive = true).show()
+    }
+
+    private fun save(next: Document, confirmed: Boolean = false) {
+        if (busy) return
+        busy = true
+        val expected = state.yaml
+        viewLifecycleOwner.lifecycleScope.launch {
+            val (yaml, validation) = withContext(Dispatchers.IO) {
+                val yaml = FormulaYamlCodec.serialize(next)
+                yaml to FormulaWorkshopStore.validate(yaml)
             }
-            .onFailure {
-                ctx.toast(it.message ?: getString(R.string.suzu_save_failed))
+            busy = false
+            if (!validation.ok) {
+                val message = validation.errors.firstOrNull()?.message ?: getString(R.string.suzu_formula_incomplete)
+                editor?.showError(message) ?: requireContext().toast(message)
+                return@launch
             }
+            if (!confirmed && validation.warnings.isNotEmpty()) {
+                requireContext().settingsSheet("alert_outline", getString(R.string.suzu_formula_warning),
+                    message = validation.warnings.take(3).joinToString("\n") { it.message },
+                    confirm = SheetButton(getString(R.string.suzu_save)) { save(next, true) }, cancel = cancel).show()
+                return@launch
+            }
+            busy = true
+            val saved = withContext(Dispatchers.IO) { runCatching { FormulaWorkshopStore.save(yaml, expected) }.isSuccess }
+            busy = false
+            if (!saved) return@launch requireContext().toast(R.string.suzu_formula_failed)
+            state.yaml = yaml
+            state.document = next
+            home()
+        }
     }
 }

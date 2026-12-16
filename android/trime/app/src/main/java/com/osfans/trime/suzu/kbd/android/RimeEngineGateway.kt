@@ -103,6 +103,9 @@ class RimeEngineGateway(
 
     override suspend fun setOption(name: String, value: Boolean) {
         runCaptured {
+            if (name == "ai_ctx_reset" && value) {
+                notifyHostEdit(3, 1)
+            }
             setRuntimeOption(name, value)
             true
         }

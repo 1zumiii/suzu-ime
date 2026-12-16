@@ -21,6 +21,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.isVisible
 import androidx.fragment.app.activityViewModels
+import androidx.navigation.fragment.findNavController
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -40,7 +41,9 @@ import com.osfans.trime.ui.common.settingsSheet
 import com.osfans.trime.ui.common.choiceSheet
 import com.osfans.trime.ui.common.mdiIcon
 import com.osfans.trime.ui.main.MainViewModel
+import com.osfans.trime.ui.main.NavigationRoute
 import com.osfans.trime.util.addCategory
+import com.osfans.trime.util.navigateWithAnim
 import com.osfans.trime.util.toast
 import com.osfans.trime.util.appContext
 import kotlinx.coroutines.Dispatchers
@@ -219,6 +222,17 @@ class DictPackFragment : PaddingPreferenceFragment() {
             }
             statusPreference(ctx, listing, external)?.let(category::addPreference)
             addCategory(getString(R.string.suzu_cat_storage)) {
+                addPreference(
+                    Preference(ctx).apply {
+                        title = getString(R.string.suzu_deleted_words_title)
+                        summary = getString(R.string.suzu_deleted_words_summary)
+                        mdiIcon("delete_outline")
+                        setOnPreferenceClickListener {
+                            findNavController().navigateWithAnim(NavigationRoute.DeletedWords)
+                            true
+                        }
+                    },
+                )
                 addPreference(
                     Preference(ctx).apply {
                         title = getString(R.string.suzu_manage_dicts)

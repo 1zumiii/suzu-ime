@@ -63,6 +63,7 @@ class MainFragment : PaddingPreferenceFragment() {
                 addDestinationPreference(R.string.models, "chip", NavigationRoute.Models)
                 addDestinationPreference(R.string.user_dictionary, "account_box_outline", NavigationRoute.UserDict)
                 addDestinationPreference(R.string.emoji_custom, "emoticon_outline", NavigationRoute.EmojiCustom)
+                addDestinationPreference(R.string.suzu_formula_workshop, "auto_fix", NavigationRoute.FormulaWorkshop)
                 addDestinationPreference(R.string.profile, "folder_cog_outline", NavigationRoute.Profile)
             }
             addCategory(R.string.main_section_preferences) {
