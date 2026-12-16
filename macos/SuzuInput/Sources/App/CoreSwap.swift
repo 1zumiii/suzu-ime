@@ -131,6 +131,8 @@ enum CoreSwap {
     private static func releaseCurrentCore() async -> Bool {
         for controller in controllers.allObjects { controller.releaseCore() }
         SuzuApp.core?.cancelCursorSwap()
+        // 同步服务持有核心引用：先停掉，等进行中的会话结束
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in DeviceSync.shared.stop { c.resume() } }
         weak var old = SuzuApp.core
         SuzuApp.core = nil
         var waited = 0
@@ -149,6 +151,7 @@ enum CoreSwap {
         SuzuApp.runningVersion = version
         AppUpdater.runningVersionOverride = version
         SuzuApp.coreChanged()
+        if let dir = SuzuApp.userDataURL { DeviceSync.shared.attach(core: core, userDataDir: dir) }
         return true
     }
 }

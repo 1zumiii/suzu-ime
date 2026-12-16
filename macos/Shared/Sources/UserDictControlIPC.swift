@@ -23,6 +23,10 @@ enum UserDictControlIPC {
         var dict: String?
         var raw_code: String?
         var text: String?
+        // 设备同步（sync.*）
+        var peer: String?
+        var accept: Bool?
+        var prefs: String?
     }
 
     struct Response: Codable, Sendable {

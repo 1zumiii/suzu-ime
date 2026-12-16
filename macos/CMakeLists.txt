@@ -50,6 +50,7 @@ set(SUZU_INPUT_SOURCES
   SuzuInput/Sources/App/GlyphScanner.swift
   SuzuInput/Sources/App/UpdateNotifier.swift
   SuzuInput/Sources/App/CoreSwap.swift
+  SuzuInput/Sources/App/DeviceSync.swift
   SuzuInput/Sources/Core/CoreBridge.swift
   SuzuInput/Sources/Core/CoreRuntime.swift
   SuzuInput/Sources/Core/SuzuCoreApi.c
@@ -82,6 +83,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Dicts/DeletedWordsSheet.swift
   SuzuSettings/Sources/Settings/ShortcutsView.swift
   SuzuSettings/Sources/Settings/StatusView.swift
+  SuzuSettings/Sources/Settings/SyncView.swift
   SuzuSettings/Sources/Models/ModelLibrary.swift
   SuzuSettings/Sources/Models/RangeDownloader.swift
   SuzuSettings/Sources/Models/ModelStore.swift

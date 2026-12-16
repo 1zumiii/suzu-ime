@@ -10,7 +10,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case emojiMapping = "候选映射"
     case formulaWorkshop = "造词工坊"
     case dicts = "词库"
-    case migration = "迁移"
+    case sync = "同步与迁移"
     case status = "状态与诊断"
 
     var id: String { rawValue }
@@ -25,7 +25,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .emojiMapping: return String(localized: "候选映射")
         case .formulaWorkshop: return String(localized: "造词工坊")
         case .dicts: return String(localized: "词库")
-        case .migration: return String(localized: "迁移")
+        case .sync: return String(localized: "同步与迁移")
         case .status: return String(localized: "状态与诊断")
         }
     }
@@ -40,7 +40,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .emojiMapping: return "text.badge.plus"
         case .formulaWorkshop: return "sparkle"
         case .dicts: return "books.vertical"
-        case .migration: return "arrow.right.doc.on.clipboard"
+        case .sync: return "arrow.triangle.2.circlepath"
         case .status: return "stethoscope"
         }
     }
@@ -55,7 +55,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .emojiMapping: return String(localized: "为常用拼音或词语添加自定义候选。")
         case .formulaWorkshop: return String(localized: "自定义构词方式，让 AI 理解你创造的语言。")
         case .dicts: return String(localized: "管理内置词库与自定义词库。")
-        case .migration: return String(localized: "从鼠须管导入用户词库、个人习惯和模型。")
+        case .sync: return String(localized: "在同一网络里的设备之间同步词频和配置，或从鼠须管导入数据。")
         case .status: return String(localized: "查看数据、部署和 AI 熔断状态。")
         }
     }
@@ -114,7 +114,7 @@ struct SettingsRootView: View {
                         .aiAndRanking, .models
                     ])
                     sidebarGroup("维护", sections: [
-                        .migration, .status
+                        .sync, .status
                     ])
                 }
                 .padding(.horizontal, 10)
@@ -181,8 +181,8 @@ struct SettingsRootView: View {
                         FormulaWorkshopView(store: store)
                     case .dicts:
                         DictsView(store: dicts)
-                    case .migration:
-                        MigrationView(store: store)
+                    case .sync:
+                        SyncView(settings: store)
                     case .status:
                         StatusView(store: store)
                     }

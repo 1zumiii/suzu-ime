@@ -59,6 +59,7 @@ guard library.handshake().status == SUZU_OK else {
 func startCore() -> (any DispatchSourceSignal)? {
     guard let core = SuzuApp.makeCore(library: library, sharedDataDir: sharedDataDir) else { return nil }
     SuzuApp.core = core
+    DeviceSync.shared.attach(core: core, userDataDir: support)
     // Process termination can arrive while IMK is awaiting a host reply on the main thread.
     return core.handleSIGTERM()
 }
@@ -83,6 +84,7 @@ UserDictControlServer.shared.start(userDataDir: support) { req in
         return UserDictControlIPC.Response(status: Int32(SUZU_E_NOT_READY.rawValue),
                                            json: "{\"error\":\"输入核心尚未就绪\"}")
     }
+    if req.action.hasPrefix("sync.") { return DeviceSync.shared.handle(req) }
     switch req.action {
     case "user_dict.deleted.list":
         let (st, json) = core.deletedWordsListJSON(

@@ -1,21 +1,26 @@
 import AppKit
 import SwiftUI
 
-// MARK: - 从鼠须管迁移
+// MARK: - 从鼠须管迁移（放在“同步与迁移”页的同步内容下面）
 
-struct MigrationView: View {
+struct MigrationSections: View {
     @ObservedObject var store: SettingsStore
+    @State private var expanded = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            Form {
-                if !store.inspection.rimeDirExists {
-                    Section("鼠须管数据") {
-                        Text("未检测到 ~/Library/Rime 目录")
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    Section {
+        Section {
+            DisclosureGroup(isExpanded: $expanded) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Divider().padding(.top, 8)
+                    if !store.inspection.rimeDirExists {
+                        HStack {
+                            Text("未检测到 ~/Library/Rime 目录")
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("重新检测") { store.refreshInspection() }
+                        }
+                        .padding(.vertical, 10)
+                    } else {
                         Toggle(isOn: $store.migrationOptions.copyUserDB) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("用户词频")
@@ -25,7 +30,9 @@ struct MigrationView: View {
                             }
                         }
                         .disabled(!store.inspection.hasUserDB)
+                        .padding(.vertical, 10)
 
+                        Divider()
                         Toggle(isOn: $store.migrationOptions.copyHabits) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("个人习惯与自定义短语")
@@ -35,7 +42,9 @@ struct MigrationView: View {
                             }
                         }
                         .disabled(store.inspection.habitFiles.isEmpty)
+                        .padding(.vertical, 10)
 
+                        Divider()
                         Toggle(isOn: $store.migrationOptions.linkModel) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("AI 模型和语法模型")
@@ -45,42 +54,55 @@ struct MigrationView: View {
                             }
                         }
                         .disabled(!store.inspection.hasModel)
-                    } header: {
-                        Text("可迁移项")
-                    } footer: {
-                        Text("仅只读导入，不会改动鼠须管目录。")
+                        .padding(.vertical, 10)
+
+                        Divider()
+                        HStack {
+                            Button("重新检测") { store.refreshInspection() }
+                            Spacer()
+                            Button("开始迁移并重新部署") { store.runMigration() }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(!canRunMigration)
+                        }
+                        .padding(.top, 12)
+                        .padding(.bottom, 4)
                     }
                 }
-
-                if let report = store.migrationReport {
-                    Section("迁移结果") {
-                        ForEach(report.migrated, id: \.self) { line in
-                            Label(line, systemImage: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
-                        }
-                        ForEach(report.skipped, id: \.self) { line in
-                            Label(line, systemImage: "minus.circle")
-                                .foregroundStyle(.secondary)
-                        }
-                        ForEach(report.errors, id: \.self) { line in
-                            Label(line, systemImage: "xmark.circle.fill")
-                                .foregroundStyle(.red)
-                        }
+            } label: {
+                HStack {
+                    Text("从鼠须管迁移")
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        expanded.toggle()
                     }
                 }
             }
-            .formStyle(.grouped)
-
-            Divider()
-            HStack {
-                Button("重新检测") { store.refreshInspection() }
-                Spacer()
-                Button("开始迁移并重新部署") { store.runMigration() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!canRunMigration)
+        } header: {
+            Text("数据迁移")
+        } footer: {
+            if expanded && store.inspection.rimeDirExists {
+                Text("仅只读导入，不会改动鼠须管目录。")
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
+        }
+
+        if let report = store.migrationReport {
+            Section("迁移结果") {
+                ForEach(report.migrated, id: \.self) { line in
+                    Label(line, systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                }
+                ForEach(report.skipped, id: \.self) { line in
+                    Label(line, systemImage: "minus.circle")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(report.errors, id: \.self) { line in
+                    Label(line, systemImage: "xmark.circle.fill")
+                        .foregroundStyle(.red)
+                }
+            }
         }
     }
 

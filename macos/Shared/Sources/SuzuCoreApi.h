@@ -38,6 +38,17 @@ typedef struct SuzuCoreApi {
   /* 可选符号（热更新兼容旧版核心） */
   __typeof__(&suzu_core_deleted_words_list_json) _Nullable suzu_core_deleted_words_list_json;
   __typeof__(&suzu_core_deleted_word_restore_json) _Nullable suzu_core_deleted_word_restore_json;
+  /* 设备同步（ime-201） */
+  __typeof__(&suzu_sync_create) _Nullable suzu_sync_create;
+  __typeof__(&suzu_sync_destroy) _Nullable suzu_sync_destroy;
+  __typeof__(&suzu_sync_start) _Nullable suzu_sync_start;
+  __typeof__(&suzu_sync_identity_json) _Nullable suzu_sync_identity_json;
+  __typeof__(&suzu_sync_peers_json) _Nullable suzu_sync_peers_json;
+  __typeof__(&suzu_sync_pair) _Nullable suzu_sync_pair;
+  __typeof__(&suzu_sync_confirm) _Nullable suzu_sync_confirm;
+  __typeof__(&suzu_sync_now) _Nullable suzu_sync_now;
+  __typeof__(&suzu_sync_set_peer) _Nullable suzu_sync_set_peer;
+  __typeof__(&suzu_sync_forget) _Nullable suzu_sync_forget;
 } SuzuCoreApi;
 
 /* 打开 path 处的核心动态库并填好函数表。成功时返回的表与库一直有效，不卸载：
