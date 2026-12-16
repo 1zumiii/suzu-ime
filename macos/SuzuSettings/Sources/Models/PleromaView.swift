@@ -600,17 +600,17 @@ struct SyzygyCardArt: View {
             ctx.drawLayer { layer in
                 layer.clip(to: clipPath)
 
-                // 1. 原生质感底色微渐变（浅色为清透冰蓝银白，深色为克制石墨炭灰）
+                // 1. 轻盈半透明微渐变（融入外层 grouped Section 卡片，深色不再压出死黑块）
                 let bgStops: [Gradient.Stop] = isDark
                     ? [
-                        .init(color: Color(white: 0.165), location: 0.0),
-                        .init(color: Color(white: 0.142), location: 0.55),
-                        .init(color: Color(white: 0.180), location: 1.0),
+                        .init(color: Color(red: 0.52, green: 0.44, blue: 0.90).opacity(0.09), location: 0.0),
+                        .init(color: Color.white.opacity(0.015), location: 0.55),
+                        .init(color: Color(red: 0.38, green: 0.46, blue: 0.92).opacity(0.06), location: 1.0),
                     ]
                     : [
-                        .init(color: Color(red: 0.960, green: 0.973, blue: 0.996), location: 0.0),
-                        .init(color: Color(red: 0.922, green: 0.945, blue: 0.988), location: 0.55),
-                        .init(color: Color(red: 0.892, green: 0.924, blue: 0.980), location: 1.0),
+                        .init(color: Color(red: 0.960, green: 0.973, blue: 0.996).opacity(0.75), location: 0.0),
+                        .init(color: Color(red: 0.922, green: 0.945, blue: 0.988).opacity(0.55), location: 0.55),
+                        .init(color: Color(red: 0.892, green: 0.924, blue: 0.980).opacity(0.70), location: 1.0),
                     ]
                 layer.fill(
                     Path(rect),
@@ -688,8 +688,8 @@ struct SyzygyCardArt: View {
                     planet.clip(to: Path(ellipseIn: pRect))
                     let bodyStops: [Gradient.Stop] = isDark
                         ? [
-                            .init(color: Color(white: 0.115).opacity(0.90), location: 0),
-                            .init(color: Color(white: 0.138).opacity(0.58), location: 0.45),
+                            .init(color: Color(red: 0.12, green: 0.11, blue: 0.18).opacity(0.32), location: 0),
+                            .init(color: Color(red: 0.14, green: 0.13, blue: 0.20).opacity(0.16), location: 0.45),
                             .init(color: Color.clear, location: 1),
                         ]
                         : [
@@ -800,11 +800,11 @@ struct SyzygySection: View {
     static let colorB = Color.secondary.opacity(0.25)
 
     private var trayBg: Color {
-        scheme == .dark ? Color.black.opacity(0.24) : Color.white.opacity(0.65)
+        scheme == .dark ? Color.white.opacity(0.05) : Color.white.opacity(0.65)
     }
 
     private var trayBorder: Color {
-        scheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.08)
+        scheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.08)
     }
 
     private var chipBg: Color {
