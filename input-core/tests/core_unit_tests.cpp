@@ -572,7 +572,7 @@ void test_settings_describe_and_read() {
     CHECK(d.front() == '[' && d.back() == ']');
     size_t n = 0;
     for (size_t p = d.find("\"key\":"); p != std::string::npos; p = d.find("\"key\":", p + 1)) n++;
-    CHECK_EQ(n, (size_t)37);
+    CHECK_EQ(n, (size_t)38);
     CHECK(d.find(R"("key":"suzu_ai/fuzzy_penalty","group":"AI 排序","type":"float")") != std::string::npos);
     // 硬件加速：没有 GPU 后端时不列出；设备不满足要求时置灰并换说明
     {
@@ -882,6 +882,25 @@ void test_settings_write() {
     CHECK_EQ(settings::write_json(dir.u8string(),
                                   R"({"key_binder/toggle_ascii_punct": null, "key_binder/toggle_ai_rerank": null, "key_binder/switcher": null})",
                                   &errors),
+             SUZU_OK);
+
+    // 删除学到的词可以改键；与固定按键（打字、选词、翻页、编辑键、系统切换输入法）相同时拒绝
+    j = read_settings(dir);
+    CHECK(j.find(R"("key_binder/delete_candidate":"Control+Delete")") != std::string::npos);
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/delete_candidate": "Control+BackSpace"})", &errors),
+             SUZU_E_VALIDATION);
+    CHECK(errors.find("删除一个音节") != std::string::npos);
+    for (const char * bad : {R"({"key_binder/drop_cand": "q"})", R"({"key_binder/drop_cand": "Shift+Q"})",
+                             R"({"key_binder/drop_cand": "3"})", R"({"key_binder/drop_cand": "minus"})",
+                             R"({"key_binder/drop_cand": "space"})", R"({"key_binder/toggle_ai_rerank": "Control+space"})",
+                             R"({"key_binder/toggle_ai_rerank": "F4"})", R"({"key_binder/hide_cand": "Delete"})"}) {
+        CHECK_EQ(settings::write_json(dir.u8string(), bad, &errors), SUZU_E_VALIDATION);
+    }
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/pin_cand": "Control+Delete"})", &errors), SUZU_E_VALIDATION);
+    CHECK(errors.find("删除学到的词") != std::string::npos);
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/delete_candidate": "Control+k"})", &errors), SUZU_OK);
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/switcher": "F4"})", &errors), SUZU_OK);   // 方案菜单本来就认 F4
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/delete_candidate": null, "key_binder/switcher": null})", &errors),
              SUZU_OK);
 
     // 校验失败：全部报出，什么都不写

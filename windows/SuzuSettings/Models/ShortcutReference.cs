@@ -21,7 +21,6 @@ public static class ShortcutReference
             new ShortcutRef("上屏原始输入", "回车", "上屏打出的字母，不转换。"),
             new ShortcutRef("删除一个音节", "Ctrl+退格", ""),
             new ShortcutRef("取消输入", "Esc", ""),
-            new ShortcutRef("删除学到的词", "Ctrl+Delete", "从用户词库删除高亮的候选，或降低它的词频。"),
             new ShortcutRef("撤销刚学的词", "退格", "上屏后紧接着按退格，这次上屏不计入用户词库。"),
         }),
         new ShortcutRefGroup("光标换词", new[]

@@ -327,6 +327,31 @@ int run_core_test(const fs::path & root) {
         errs = nullptr;
         CHECK(suzu_settings_write_json(user_s.c_str(), R"({"key_binder/toggle_ai_rerank": null})", &errs) == SUZU_OK);
         suzu_string_free(errs);
+
+        // 删除学到的词改键：新键换成 Control+Delete 交给 Rime，旧键不再删词
+        suzu_snapshot_release(send_text_keys(session, "nihao"));
+        CHECK(suzu_session_process_key(session, 'k', kC, &snap) == SUZU_OK);
+        CHECK(snap && !snap->handled && snap->composing);   // 没改键时 Ctrl+K 不归输入法
+        suzu_snapshot_release(snap);
+        errs = nullptr;
+        CHECK(suzu_settings_write_json(user_s.c_str(), R"({"key_binder/delete_candidate": "Control+k"})", &errs) == SUZU_OK);
+        suzu_string_free(errs);
+        CHECK(suzu_session_process_key(session, 'k', kC, &snap) == SUZU_OK);
+        CHECK(snap && snap->handled && snap->composing);
+        suzu_snapshot_release(snap);
+        CHECK(suzu_session_process_key(session, 0xffff, kC, &snap) == SUZU_OK);
+        CHECK(snap && snap->handled && snap->composing);
+        suzu_snapshot_release(snap);
+        CHECK(suzu_session_process_key(session, 0xff1b, 0, &snap) == SUZU_OK);
+        CHECK(snap && !snap->composing);
+        suzu_snapshot_release(snap);
+        // 不在输入时新键交给应用
+        CHECK(suzu_session_process_key(session, 'k', kC, &snap) == SUZU_OK);
+        CHECK(snap && !snap->handled);
+        suzu_snapshot_release(snap);
+        errs = nullptr;
+        CHECK(suzu_settings_write_json(user_s.c_str(), R"({"key_binder/delete_candidate": null})", &errs) == SUZU_OK);
+        suzu_string_free(errs);
     }
 
     // 1) 基本拼音组字 + 翻页 + 选词上屏

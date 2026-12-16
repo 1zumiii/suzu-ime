@@ -132,6 +132,9 @@ const Field kFields[] = {
      "将指定候选词降至第 4 位或更后。", true, "Control+j"},
     {"快捷键", "key_binder/pin_cand", Type::Key, 0, 0, 0, 0, "置顶",
      "高亮的候选在这个拼音下固定为首选，AI 排序不再改动；再按一次取消。", true, "Control+t"},
+    // 雾凇的 editor 把 Control+Delete 绑到 delete_candidate；改了键时由 native/session.cpp 换成 Control+Delete 交给 Rime
+    {"快捷键", "key_binder/delete_candidate", Type::Key, 0, 0, 0, 0, "删除学到的词",
+     "从用户词库删除高亮的候选，或降低它的词频。", true, "Control+Delete"},
     {"快捷键", "key_binder/select_first_character", Type::Key, 0, 0, 0, 0, "以词定字（首字）",
      "上屏高亮候选的第一个字。", true, "bracketleft"},
     {"快捷键", "key_binder/select_last_character", Type::Key, 0, 0, 0, 0, "以词定字（末字）",
@@ -240,6 +243,35 @@ bool has_chord_modifier(const std::string & spec) {
     if (mods.find_first_of("CAW") != std::string::npos) return true;
     const std::string key = c.substr(c.find('|') + 1);
     return key.size() >= 2 && key.size() <= 3 && key[0] == 'F' && std::isdigit(static_cast<unsigned char>(key[1]));
+}
+
+// 设置页改不了的按键：打字、选词、翻页、编辑键（rime_ice.schema.yaml 的 editor 与 default.yaml 的 key_binder）
+// 以及系统切换输入法的 Ctrl+空格。快捷键设成这些键会让原来的功能失效，返回被占用的功能名
+const char * fixed_key_use(const Field & f, const std::string & spec) {
+    const std::string c = canonical_key(spec);
+    const std::string mods = c.substr(0, c.find('|'));
+    const std::string key = c.substr(c.find('|') + 1);
+    if ((mods.empty() || mods == "S") && key.size() == 1) {
+        const char ch = key[0];
+        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')) return "输入拼音";
+        if (ch >= '0' && ch <= '9') return mods.empty() ? "选词" : "输入标点";
+    }
+    static const std::pair<const char *, const char *> kFixed[] = {
+        {"space", "上屏高亮的候选"}, {"Return", "上屏原始输入"}, {"Control+Return", "上屏转换后的输入"},
+        {"Control+Shift+Return", "上屏注释"}, {"BackSpace", "退格"}, {"Control+BackSpace", "删除一个音节"},
+        {"Delete", "向后删除"}, {"Escape", "取消输入"}, {"Tab", "移到下一个音节"}, {"Shift+Tab", "移到上一个音节"},
+        {"Alt+Left", "移到上一个音节"}, {"Alt+Right", "移到下一个音节"}, {"Left", "移动光标"}, {"Right", "移动光标"},
+        {"Up", "移动高亮"}, {"Down", "移动高亮"}, {"Page_Up", "翻页"}, {"Page_Down", "翻页"}, {"Home", "移动光标"},
+        {"End", "移动光标"}, {"minus", "翻页"}, {"equal", "翻页"}, {"apostrophe", "分隔音节"}, {"grave", "部件辅码"},
+        {"Control+space", "系统切换输入法"}, {"F4", "方案菜单"}, {"Control+Shift+grave", "方案菜单"},
+    };
+    const bool switcher = std::string_view(f.path) == "key_binder/switcher";
+    for (const auto & k : kFixed) {
+        if (canonical_key(k.first) != c) continue;
+        if (switcher && std::string_view(k.second) == "方案菜单") return nullptr;
+        return k.second;
+    }
+    return nullptr;
 }
 
 // ---------------------------------------------------------------- 文件
@@ -430,6 +462,10 @@ std::optional<SettingVal> check_value(const Field & f, const json::Value & v, st
         }
         if (is_global_key(f) && !has_chord_modifier(s)) {
             *why = label + " 需要带 Ctrl、Alt 等修饰键，或使用 F1～F12";
+            return std::nullopt;
+        }
+        if (const char * fixed = fixed_key_use(f, s)) {
+            *why = label + " 与“" + fixed + "”的按键相同";
             return std::nullopt;
         }
         return SettingVal::from_str(s);

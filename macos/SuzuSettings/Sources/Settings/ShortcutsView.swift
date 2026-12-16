@@ -52,6 +52,12 @@ private let editableShortcuts: [EditableShortcutSpec] = [
         help: String(localized: "高亮的候选在这个拼音下固定为首选，AI 排序不再改动；再按一次取消。")
     ),
     EditableShortcutSpec(
+        label: String(localized: "删除学到的词"),
+        settingKey: "key_binder/delete_candidate",
+        defaultRimeKey: "Control+Delete",
+        help: String(localized: "从用户词库删除高亮的候选，或降低它的词频。⌦ 是向后删除键，MacBook 键盘上按 fn+⌃+退格。")
+    ),
+    EditableShortcutSpec(
         label: String(localized: "以词定字（首字）"),
         settingKey: "key_binder/select_first_character",
         defaultRimeKey: "bracketleft",
@@ -98,7 +104,6 @@ private let readonlyShortcutGroups: [ShortcutGroup] = [
         ShortcutItem(label: String(localized: "上屏原始输入"), keys: ["回车"], help: String(localized: "上屏打出的字母，不转换。")),
         ShortcutItem(label: String(localized: "删除一个音节"), keys: ["⌃退格"], help: ""),
         ShortcutItem(label: String(localized: "取消输入"), keys: ["Esc"], help: ""),
-        ShortcutItem(label: String(localized: "删除学到的词"), keys: ["⌃Delete"], help: String(localized: "从用户词库删除高亮的候选，或降低它的词频。")),
         ShortcutItem(label: String(localized: "撤销刚学的词"), keys: ["退格"], help: String(localized: "上屏后紧接着按退格，这次上屏不计入用户词库。")),
     ]),
     ShortcutGroup(title: String(localized: "输入工具"), items: [
@@ -352,7 +357,7 @@ private enum RimeShortcutFormatter {
     ]
 
     private static let displayNames: [String: String] = [
-        "BackSpace": "退格", "Return": "回车", "Escape": "Esc", "space": "空格",
+        "BackSpace": "退格", "Delete": "⌦", "Return": "回车", "Escape": "Esc", "space": "空格",
         "Page_Up": "Page Up", "Page_Down": "Page Down",
         "Left": "←", "Right": "→", "Up": "↑", "Down": "↓",
         "bracketleft": "[", "bracketright": "]", "minus": "-", "equal": "=", "grave": "`",

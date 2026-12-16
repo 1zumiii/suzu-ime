@@ -881,6 +881,30 @@ struct NativeSession::Impl {
         return std::nullopt;
     }
 
+    // 删除学到的词（设置页“快捷键”）。雾凇的 editor 只认 Control+Delete：用户改了键时，新键换成 Control+Delete
+    // 交给 Rime，旧的 Control+Delete 吞掉不删词。只在有候选时调用
+    std::optional<bool> delete_candidate_key(int keycode, int modifiers) {
+        static constexpr char kDefault[] = "Control+Delete";
+        logic::Shared & sh = logic::shared();
+        sh.overrides.refresh(host->user_dir());
+        logic::OverlayConfigReader cfg(host->config(), sh.overrides.snapshot());
+        const addons::KeySpec bound = addons::parse_key_spec(cfg.get_string("key_binder/delete_candidate").value_or(kDefault));
+        const addons::KeySpec def = addons::parse_key_spec(kDefault);
+        const pipeline::KeyEvent ev{keycode, modifiers};
+        const bool moved = !(bound.valid && bound.mask == def.mask && bound.keycode == def.keycode);
+        if (!moved) return std::nullopt;
+        if (bound.matches(ev)) {
+            auto * a = api();
+            if (!a) return std::nullopt;
+            sync_rime_highlight();
+            const bool handled = a->process_key(static_cast<RimeSessionId>(sid), def.keycode, def.mask) != False;
+            after_rime();
+            return handled;
+        }
+        if (def.matches(ev)) return true;
+        return std::nullopt;
+    }
+
     std::optional<bool> before_key(int keycode, int modifiers) {
         if (auto g = global_hotkey(keycode, modifiers)) return g;
         logic::KeyInfo k;
@@ -931,6 +955,7 @@ struct NativeSession::Impl {
             }
         }
         if (k.release || list.empty()) return std::nullopt;
+        if (auto d = delete_candidate_key(keycode, modifiers)) return d;
         if ((modifiers & (kControl | kAlt | kSuper)) == 0) {
             const size_t ps = static_cast<size_t>(page_size);
             const size_t page_start = (hl / ps) * ps;
