@@ -49,7 +49,7 @@ public partial class App : Application
         try
         {
             PleromaSelection? sel = await new PleromaService(Program.CustomControlPipe).ReadAsync();
-            if (sel is { Enabled: true, Mode: "fused" } && !s_syzygyDecided) SyzygyTheme.SetActive(true);
+            if (sel != null && !s_syzygyDecided) SyzygyTheme.Report(sel is { Enabled: true, Mode: "fused" }, initial: true);
         }
         catch (Exception ex)
         {
@@ -100,7 +100,7 @@ public partial class App : Application
         {
             if (e.PropertyName != nameof(ModelsViewModel.IsSyzygy)) return;
             s_syzygyDecided = true;
-            SyzygyTheme.SetActive(models.IsSyzygy);
+            SyzygyTheme.Report(models.IsSyzygy, initial: false);
         };
         return models;
     }

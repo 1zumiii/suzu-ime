@@ -6,7 +6,7 @@
     Title="Suzu 输入法设置">
     <!-- 界面文字是简体中文。不声明语言时，非简体中文系统（如繁体、日文 Win10）会按系统语言
          回退字体，部分简体字被画成繁体或日文字形，出现“輸入法设置”这样的简繁混排。 -->
-    <Grid Language="zh-CN">
+    <Grid Language="zh-CN" Background="{ThemeResource SyzygyWindowTintBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="40" />
             <RowDefinition Height="*" />
@@ -186,5 +186,8 @@
             </ScrollViewer>
             </Grid>
         </NavigationView>
+
+        <!-- 浅色/深色切换的圆形波纹（照 Mac），盖住整个窗口，不挡鼠标 -->
+        <Canvas x:Name="RippleLayer" Grid.RowSpan="2" IsHitTestVisible="False" Visibility="Collapsed" />
     </Grid>
 </Window>

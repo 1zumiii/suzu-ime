@@ -13,13 +13,13 @@ public static class SyzygyTheme
 {
     private sealed class Palette
     {
-        public Color Accent, Hover, Pressed, OnAccent, Text1, Text2, Text3, Card;
+        public Color Accent, Hover, Pressed, OnAccent, Text1, Text2, Text3, Card, Window;
     }
 
     private sealed class Brushes
     {
         public readonly SolidColorBrush Accent = new(), Hover = new(), Pressed = new(), OnAccent = new(),
-            Text1 = new(), Text2 = new(), Text3 = new(), Card = new();
+            Text1 = new(), Text2 = new(), Text3 = new(), Card = new(), Window = new();
 
         public void Set(Palette p)
         {
@@ -31,6 +31,7 @@ public static class SyzygyTheme
             Text2.Color = p.Text2;
             Text3.Color = p.Text3;
             Card.Color = p.Card;
+            Window.Color = p.Window;
         }
     }
 
@@ -42,24 +43,24 @@ public static class SyzygyTheme
     private static readonly Palette NormalLight = new()
     {
         Accent = Rgb(142, 140, 216), Hover = Rgb(158, 156, 224), Pressed = Rgb(133, 131, 203), OnAccent = SuzuOnAccent,
-        Text1 = Rgb(81, 76, 151), Text2 = Rgb(69, 63, 132), Text3 = Rgb(92, 87, 163), Card = Rgb(255, 255, 255, 0xB3),
+        Text1 = Rgb(81, 76, 151), Text2 = Rgb(69, 63, 132), Text3 = Rgb(92, 87, 163), Card = Rgb(255, 255, 255, 0xB3), Window = Rgb(0, 0, 0, 0),
     };
     private static readonly Palette NormalDark = new()
     {
         Accent = Rgb(142, 140, 216), Hover = Rgb(158, 156, 224), Pressed = Rgb(133, 131, 203), OnAccent = SuzuOnAccent,
-        Text1 = Rgb(194, 191, 245), Text2 = Rgb(210, 208, 245), Text3 = Rgb(171, 168, 234), Card = Rgb(255, 255, 255, 0x0D),
+        Text1 = Rgb(194, 191, 245), Text2 = Rgb(210, 208, 245), Text3 = Rgb(171, 168, 234), Card = Rgb(255, 255, 255, 0x0D), Window = Rgb(0, 0, 0, 0),
     };
 
     // Syzygy：Mac 的 SyzygyTheme.accent。浅色下主题色较深，按钮上用白字；卡片约 64% 不透明，与 Mac 的 cardSurface 一致
     private static readonly Palette SyzygyLight = new()
     {
         Accent = Rgb(0x73, 0x4F, 0xD9), Hover = Rgb(0x81, 0x61, 0xDD), Pressed = Rgb(0x67, 0x47, 0xC4), OnAccent = Rgb(255, 255, 255),
-        Text1 = Rgb(0x6A, 0x45, 0xD6), Text2 = Rgb(0x5B, 0x3A, 0xC2), Text3 = Rgb(0x7C, 0x5B, 0xDC), Card = Rgb(255, 255, 255, 0xA3),
+        Text1 = Rgb(0x6A, 0x45, 0xD6), Text2 = Rgb(0x5B, 0x3A, 0xC2), Text3 = Rgb(0x7C, 0x5B, 0xDC), Card = Rgb(255, 255, 255, 0xA3), Window = Rgb(0x73, 0x4F, 0xD9, 0x12),
     };
     private static readonly Palette SyzygyDark = new()
     {
         Accent = Rgb(0x9B, 0x7B, 0xF7), Hover = Rgb(0xA6, 0x89, 0xF8), Pressed = Rgb(0x8C, 0x6F, 0xDE), OnAccent = SuzuOnAccent,
-        Text1 = Rgb(0xB8, 0xA1, 0xFA), Text2 = Rgb(0xC9, 0xB8, 0xFB), Text3 = Rgb(0xA6, 0x8B, 0xF8), Card = Rgb(0x2B, 0x2B, 0x2B, 0xA3),
+        Text1 = Rgb(0xB8, 0xA1, 0xFA), Text2 = Rgb(0xC9, 0xB8, 0xFB), Text3 = Rgb(0xA6, 0x8B, 0xF8), Card = Rgb(0x2B, 0x2B, 0x2B, 0xA3), Window = Rgb(0, 0, 0, 0),
     };
 
     private static readonly Brushes LightBrushes = new();
@@ -97,7 +98,20 @@ public static class SyzygyTheme
             palette["AccentTextFillColorSecondaryBrush"] = b.Text2;
             palette["AccentTextFillColorTertiaryBrush"] = b.Text3;
             palette["CardBackgroundFillColorDefaultBrush"] = b.Card;
+            // 整个窗口（标题栏、侧栏、内容区）底下的一层淡紫：Syzygy 浅色下侧栏不再是一片纯白
+            palette["SyzygyWindowTintBrush"] = b.Window;
         }
+    }
+
+    /// <summary>
+    /// 模型页给出了当前模式（界面线程）。initial 为窗口打开后第一次读到，主窗口据此照 Mac 自动切深色。
+    /// </summary>
+    public static event Action<bool, bool>? ModeReported;
+
+    public static void Report(bool syzygy, bool initial)
+    {
+        SetActive(syzygy);
+        ModeReported?.Invoke(syzygy, initial);
     }
 
     /// <summary>切换 Syzygy 主题（界面线程）。</summary>
