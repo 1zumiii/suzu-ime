@@ -403,10 +403,7 @@ struct InferenceModeSwitch: View {
                     Capsule()
                         .fill(
                             LinearGradient(
-                                colors: [
-                                    Color.accentColor,
-                                    Color.accentColor.opacity(0.82),
-                                ],
+                                colors: [SyzygyTheme.accent, Color(red: 0.38, green: 0.23, blue: 0.78)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
@@ -415,7 +412,7 @@ struct InferenceModeSwitch: View {
                             Capsule()
                                 .strokeBorder(Color.white.opacity(0.38), lineWidth: 0.8)
                         )
-                        .shadow(color: Color.accentColor.opacity(scheme == .dark ? 0.45 : 0.30), radius: 5, y: 1)
+                        .shadow(color: SyzygyTheme.accent.opacity(scheme == .dark ? 0.45 : 0.30), radius: 5, y: 1)
                 } else if selected {
                     Capsule()
                         .fill(scheme == .dark ? Color.white.opacity(0.16) : Color.white)
@@ -607,7 +604,7 @@ struct SyzygyCardArt: View {
                         with: .radialGradient(
                             Gradient(stops: [
                                 .init(color: Color(red: 0.94, green: 0.78, blue: 0.62).opacity(0.36), location: 0),
-                                .init(color: Color.accentColor.opacity(0.14), location: 0.48),
+                                .init(color: SyzygyTheme.accent.opacity(0.14), location: 0.48),
                                 .init(color: Color.clear, location: 1),
                             ]),
                             center: CGPoint(x: fx - h * 0.02, y: fy - h * 0.015),
@@ -621,7 +618,7 @@ struct SyzygyCardArt: View {
                         with: .radialGradient(
                             Gradient(stops: [
                                 .init(color: Color(red: 0.96, green: 0.72, blue: 0.40).opacity(0.36), location: 0),
-                                .init(color: Color.accentColor.opacity(0.14), location: 0.46),
+                                .init(color: SyzygyTheme.accent.opacity(0.14), location: 0.46),
                                 .init(color: Color.clear, location: 1),
                             ]),
                             center: CGPoint(x: fx - h * 0.02, y: fy - h * 0.015),
@@ -635,8 +632,8 @@ struct SyzygyCardArt: View {
                 let backPeak = isDark
                     ? Color(red: 0.96, green: 0.84, blue: 0.70).opacity(0.58)
                     : Color(red: 0.80, green: 0.54, blue: 0.24).opacity(0.62)
-                let backMid = isDark ? Color.white.opacity(0.24) : Color.accentColor.opacity(0.28)
-                let backTail = isDark ? Color.white.opacity(0.10) : Color.accentColor.opacity(0.12)
+                let backMid = isDark ? Color.white.opacity(0.24) : SyzygyTheme.accent.opacity(0.28)
+                let backTail = isDark ? Color.white.opacity(0.10) : SyzygyTheme.accent.opacity(0.12)
                 strokeArc(in: &layer, center: c2, radius: r2, peakDeg: ang2Deg, spreadLeft: 62, spreadRight: 10, lineWidth: 1.0,
                           peak: backPeak, mid: backMid, tail: backTail)
                 strokeArc(in: &layer, center: c3, radius: r3, peakDeg: ang3Deg, spreadLeft: 10, spreadRight: 50, lineWidth: 1.0,
@@ -678,8 +675,8 @@ struct SyzygyCardArt: View {
                 let rimPeak = isDark
                     ? Color(red: 1.0, green: 0.92, blue: 0.80).opacity(0.92)
                     : Color(red: 0.86, green: 0.58, blue: 0.22).opacity(0.90)
-                let rimMid = isDark ? Color.white.opacity(0.36) : Color.accentColor.opacity(0.36)
-                let rimTail = isDark ? Color.white.opacity(0.12) : Color.accentColor.opacity(0.14)
+                let rimMid = isDark ? Color.white.opacity(0.36) : SyzygyTheme.accent.opacity(0.36)
+                let rimTail = isDark ? Color.white.opacity(0.12) : SyzygyTheme.accent.opacity(0.14)
                 strokeArc(in: &layer, center: c1, radius: r1, peakDeg: ang1Deg, spreadLeft: 66, spreadRight: 30, lineWidth: 1.25,
                           peak: rimPeak, mid: rimMid, tail: rimTail)
 
@@ -756,7 +753,7 @@ struct SyzygySection: View {
     @State private var showWeightPopover = false
     @Environment(\.colorScheme) private var scheme
 
-    static let colorA = Color.accentColor
+    static let colorA = SyzygyTheme.accent
     static let colorB = Color.secondary.opacity(0.25)
 
     private var trayBg: Color {
@@ -780,7 +777,7 @@ struct SyzygySection: View {
             VStack(alignment: .leading, spacing: 14) {
                 // 顶部：Syzygy 双环标识 + 副标题
                 HStack(spacing: 8) {
-                    SyzygyRingsGlyph(color: .accentColor, size: 20)
+                    SyzygyRingsGlyph(color: SyzygyTheme.accent, size: 20)
                     Text("Syzygy 联合推理 · 实验性")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -833,7 +830,8 @@ struct SyzygySection: View {
                             Capsule()
                                 .fill(Self.colorB)
                             Capsule()
-                                .fill(Self.colorA)
+                                .fill(LinearGradient(colors: [Self.colorA, Self.colorA.mix(with: .white, by: 0.22)],
+                                                     startPoint: .leading, endPoint: .trailing))
                                 .frame(width: fillW)
                         }
                     }
@@ -849,7 +847,7 @@ struct SyzygySection: View {
                             if let combination { choose(combination.replacing(.base, with: id)) }
                         }
                     ) {
-                        BaseModelGlyph(color: .accentColor, size: 16)
+                        BaseModelGlyph(color: SyzygyTheme.accent, size: 16)
                     }
 
                     slotDivider
@@ -861,7 +859,7 @@ struct SyzygySection: View {
                             if let combination { choose(combination.replacing(.partner, with: id)) }
                         }
                     ) {
-                        PartnerModelGlyph(color: .accentColor, size: 16)
+                        PartnerModelGlyph(color: SyzygyTheme.accent, size: 16)
                     }
 
                     slotDivider
@@ -951,71 +949,57 @@ struct SyzygySection: View {
         .contentShape(Capsule())
     }
 
-    /// 一栏：左侧图标和标题，右侧定宽胶囊，中间留空。放不下标题时只留图标。
-    private func slot<Icon: View, Control: View>(
-        title: String,
-        @ViewBuilder icon: () -> Icon,
-        @ViewBuilder control: () -> Control
-    ) -> some View {
-        let icon = icon()
-        let control = control()
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) {
-                icon
-                Text(title)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .fixedSize()
-                Spacer(minLength: 8)
-                control
-            }
-            HStack(spacing: 6) {
-                icon
-                Spacer(minLength: 4)
-                control
-            }
-            .help(title)
-        }
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(title)
-    }
-
+    /// 窄窗口将标签移到菜单上方，保留两个模型的角色名称。
     private func modelSlotMenu<Icon: View>(
         title: String,
         selectedId: String,
         onSelect: @escaping (String) -> Void,
         @ViewBuilder icon: () -> Icon
     ) -> some View {
-        slot(title: title, icon: icon) {
-            ModelMenuButton(
-                items: store.models.map { m in
-                    ModelMenuButton.Item(id: m.id, code: m.shortTitle, note: m.pickerNote,
-                                         selected: m.id == selectedId, needsDownload: !m.available,
-                                         enabled: m.available || m.canDownload)
-                },
-                onSelect: onSelect
-            ) {
-                chip(store.shortTitle(of: selectedId))
-            }
-            .fixedSize()
-            .disabled(store.combination == nil)
+        let label = HStack(spacing: 5) {
+            icon()
+            Text(title).font(.callout).foregroundStyle(.secondary).fixedSize()
         }
+        let menu = ModelMenuButton(
+            items: store.models.map { m in
+                ModelMenuButton.Item(id: m.id, code: m.shortTitle, note: m.pickerNote,
+                                     selected: m.id == selectedId, needsDownload: !m.available,
+                                     enabled: m.available || m.canDownload)
+            },
+            onSelect: onSelect
+        ) {
+            chip(store.shortTitle(of: selectedId))
+        }
+        .fixedSize()
+        .disabled(store.combination == nil)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                label
+                Spacer(minLength: 0)
+                menu
+            }
+            VStack(spacing: 6) {
+                label
+                menu
+            }
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private func weightControlSlot(_ weight: Double) -> some View {
-        slot(title: String(localized: "组合权重")) {
+        HStack(spacing: 6) {
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Color.accentColor)
-        } control: {
+                .foregroundStyle(SyzygyTheme.accent)
+                .accessibilityHidden(true)
             Button {
                 showWeightPopover.toggle()
             } label: {
                 chip("\(Self.percent(weight))% : \(Self.percent(1 - weight))%")
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("组合权重")
+            .accessibilityValue("\(Self.percent(weight))% : \(Self.percent(1 - weight))%")
             .popover(isPresented: $showWeightPopover, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("组合权重")
@@ -1043,6 +1027,8 @@ struct SyzygySection: View {
                 .padding(16)
             }
         }
+        .fixedSize()
+        .help("组合权重")
     }
 
     static func percent(_ w: Double) -> String { String(Int((w * 100).rounded())) }
