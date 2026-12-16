@@ -13,6 +13,7 @@
 #include <rime/composition.h>
 #include <rime/config/config_types.h>
 #include <rime/context.h>
+#include <rime/dict/prism.h>
 #include <rime/dict/reverse_lookup_dictionary.h>
 #include <rime/engine.h>
 #include <rime/key_event.h>
@@ -146,6 +147,52 @@ bool ReverseDb::Lookup(const string & text, string * result) {
     StringId value_id = metadata_->index.at[key_id];
     *result = value_trie_->GetString(value_id);
     return !result->empty();
+}
+
+// prism.cc（造词工坊精确二字词查音节，rime_cxx.cpp 的 lookup_exact_phrase）
+namespace {
+// prism.cc 里的文件内常量
+const int32_t kTypeIsCorrectionMask = 1 << 30;
+const int32_t kSpellingTypeMask = ~kTypeIsCorrectionMask;
+}  // namespace
+
+SpellingAccessor::SpellingAccessor(prism::SpellingMap * spelling_map, SyllableId spelling_id)
+    : spelling_id_(spelling_id), iter_(NULL), end_(NULL) {
+    if (spelling_map && spelling_id < static_cast<SyllableId>(spelling_map->size)) {
+        iter_ = spelling_map->at[spelling_id].begin();
+        end_ = spelling_map->at[spelling_id].end();
+    }
+}
+
+bool SpellingAccessor::Next() {
+    if (exhausted()) return false;
+    if (!iter_ || ++iter_ >= end_) spelling_id_ = -1;
+    return exhausted();
+}
+
+bool SpellingAccessor::exhausted() const {
+    return spelling_id_ == -1;
+}
+
+SyllableId SpellingAccessor::syllable_id() const {
+    if (iter_ && iter_ < end_) return iter_->syllable_id;
+    return spelling_id_;
+}
+
+SpellingProperties SpellingAccessor::properties() const {
+    SpellingProperties props;
+    if (iter_ && iter_ < end_) {
+        int32_t packed_type = iter_->type;
+        props.type = static_cast<SpellingType>(packed_type & kSpellingTypeMask);
+        props.is_correction = (packed_type & kTypeIsCorrectionMask) != 0;
+        props.credibility = iter_->credibility;
+        if (!iter_->tips.empty()) props.tips = iter_->tips.c_str();
+    }
+    return props;
+}
+
+SpellingAccessor Prism::QuerySpelling(SyllableId spelling_id) {
+    return SpellingAccessor(spelling_map_, spelling_id);
 }
 
 }  // namespace rime
