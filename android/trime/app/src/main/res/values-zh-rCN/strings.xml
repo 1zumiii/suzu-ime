@@ -839,7 +839,7 @@
     <string name="suzu_pleroma_custom">自定义组合</string>
     <string name="suzu_pleroma_pick_preset">选择组合预设</string>
     <string name="suzu_ai_fused_name">联合推理-%s</string>
-    <string name="suzu_deleted_words_title">已删除的词</string>
+    <string name="suzu_deleted_words_title">小黑屋</string>
     <string name="suzu_deleted_words_summary">找回误删的词</string>
     <string name="suzu_deleted_search_hint">搜索词条或拼音</string>
     <string name="suzu_deleted_refresh">刷新</string>

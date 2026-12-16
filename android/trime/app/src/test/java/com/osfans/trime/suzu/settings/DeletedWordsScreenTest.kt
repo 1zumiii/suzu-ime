@@ -15,7 +15,10 @@ import androidx.fragment.app.FragmentActivity
 import com.osfans.trime.R
 import com.osfans.trime.core.RimeApi
 import com.osfans.trime.daemon.RimeSession
+import com.osfans.trime.data.userdict.UserDictManager
 import com.osfans.trime.suzu.dict.DeletedWordsFragment
+import com.osfans.trime.ui.common.CardPreferenceAdapter
+import com.osfans.trime.ui.main.settings.userdict.UserDictionaryFragment
 import kotlinx.coroutines.CoroutineScope
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -25,6 +28,8 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import java.lang.reflect.Proxy
 
 private class DeletedWordsSession : RimeSession {
@@ -44,11 +49,39 @@ private class DeletedWordsSession : RimeSession {
     override val lifecycleScope: CoroutineScope get() = error("unexpected")
 }
 
+@Implements(UserDictManager::class)
+class LocalDictionariesShadow {
+    companion object {
+        @JvmStatic
+        @Implementation
+        fun getUserDictList() = arrayOf("suzu", "melt_eng")
+    }
+}
+
 @RunWith(RobolectricTestRunner::class)
 @Config(
     sdk = [34], application = Application::class, qualifiers = "zh-rCN",
 )
 class DeletedWordsScreenTest {
+    @Test
+    @Config(instrumentedPackages = ["com.osfans.trime.data.userdict"], shadows = [LocalDictionariesShadow::class])
+    fun deletedWordsHaveTheirOwnCardBelowLocalDictionaries() {
+        val controller = Robolectric.buildActivity(FragmentActivity::class.java)
+        val activity = controller.get()
+        activity.setTheme(R.style.Theme_TrimeAppTheme_Pleroma)
+        controller.setup()
+        val screen = UserDictionaryFragment()
+        activity.supportFragmentManager.beginTransaction().add(android.R.id.content, screen).commitNow()
+        shadowOf(Looper.getMainLooper()).idle()
+        val adapter = screen.listView.adapter as CardPreferenceAdapter
+        val positions = 0 until adapter.itemCount
+        val add = positions.single { adapter.getItem(it)?.title == activity.getString(R.string.user_dict_add) }
+        val entry = positions.single { adapter.getItem(it)?.title == "小黑屋" }
+        assertTrue(entry > add && adapter.isLastInCard(add))
+        assertTrue(adapter.isFirstInCard(entry) && adapter.isLastInCard(entry))
+        controller.pause().stop().destroy()
+    }
+
     @Test
     fun failedQueryHidesExceptionAndZeroCountAndRetryShowsEmptyState() {
         val controller = Robolectric.buildActivity(FragmentActivity::class.java)

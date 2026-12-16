@@ -830,8 +830,8 @@
     <string name="suzu_pleroma_custom">自訂組合</string>
     <string name="suzu_pleroma_pick_preset">選擇組合預設</string>
     <string name="suzu_ai_fused_name">聯合推理-%s</string>
-    <string name="suzu_deleted_words_title">已刪除的詞</string>
-    <string name="suzu_deleted_words_summary">搜尋並恢復誤刪的使用者詞條與強制刪詞</string>
+    <string name="suzu_deleted_words_title">小黑屋</string>
+    <string name="suzu_deleted_words_summary">找回誤刪的詞</string>
     <string name="suzu_deleted_search_hint">搜尋詞條或拼音</string>
     <string name="suzu_deleted_refresh">重新整理</string>
     <string name="suzu_deleted_count_all">共 %1$d 條</string>

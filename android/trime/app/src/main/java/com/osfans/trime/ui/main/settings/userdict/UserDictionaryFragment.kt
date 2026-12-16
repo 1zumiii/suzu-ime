@@ -68,6 +68,9 @@ class UserDictionaryFragment : PaddingPreferenceFragment() {
                         }
                     },
                 )
+            }
+            addCategory("") {
+                isIconSpaceReserved = false
                 addPreference(
                     Preference(ctx).apply {
                         setTitle(R.string.suzu_deleted_words_title)
