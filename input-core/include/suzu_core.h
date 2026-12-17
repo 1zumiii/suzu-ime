@@ -578,6 +578,33 @@ SUZU_CORE_API SuzuStatus suzu_sync_set_peer(SuzuSync *sync, const char *peer_id,
 /* 取消配对：从信任列表删掉，之后对方连不进来。 */
 SUZU_CORE_API SuzuStatus suzu_sync_forget(SuzuSync *sync, const char *peer_id);
 
+/* ------------------------------------------------------------------ 候选框图片（背景与挂件，ABI v1 追加，不需要核心实例） */
+
+/* 设置程序导入图片时调用：调用方把图片解码成 RGBA（每像素 4 字节，非预乘 alpha，按行紧排）传入，
+ * 动图的各帧尺寸相同，上下拼接成 frame_count 帧。每帧最长边 2048、最多 240 帧。
+ *   SUZU_SKIN_REMOVE_BACKGROUND  去掉与边框同色、从边缘连通的背景，以及横贯整幅的单色分隔线
+ *   SUZU_SKIN_PIXEL_ART          尝试还原像素画网格：结果每格一个像素，显示时按最近邻放大
+ * 结果裁掉了所有帧共同的透明边。图片全透明或超出上限时返回 SUZU_E_INVALID_ARGUMENT。
+ * 结果用 suzu_skin_image_free 释放。 */
+#define SUZU_SKIN_REMOVE_BACKGROUND 0x1u
+#define SUZU_SKIN_PIXEL_ART 0x2u
+
+typedef struct SuzuSkinImage {
+  uint32_t struct_size;
+  int32_t width;        /* 每帧的宽高 */
+  int32_t height;
+  int32_t frame_count;
+  uint8_t *rgba;        /* 各帧上下拼接，非预乘 alpha */
+  char *svg;            /* 像素画第一帧的 SVG（每格一个方块），不是像素画时为 NULL */
+  bool pixel_art;       /* 认出了像素网格 */
+  bool background_removed;
+  float cell;           /* 像素画每格在原图里的边长（像素） */
+} SuzuSkinImage;
+
+SUZU_CORE_API SuzuStatus suzu_skin_process(const uint8_t *rgba, int32_t width, int32_t height, int32_t frame_count,
+                                           uint32_t flags, SuzuSkinImage *out);
+SUZU_CORE_API void suzu_skin_image_free(SuzuSkinImage *image);
+
 #ifdef __cplusplus
 }  /* extern "C" */
 #endif

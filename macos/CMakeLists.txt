@@ -40,6 +40,7 @@ set(SUZU_FRONTEND_ABI 1 CACHE STRING "输入法前端 ABI 号")
 # 两个应用共用的 Swift 源码
 set(SUZU_SHARED_SOURCES
   Shared/Sources/AppearanceSettings.swift
+  Shared/Sources/SkinImages.swift
   Shared/Sources/AppUpdater.swift
   Shared/Sources/MacInputFeatures.swift
   Shared/Sources/UserDictControlIPC.swift)
@@ -68,6 +69,7 @@ set(SUZU_INPUT_SOURCES
 set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/App/SuzuSettingsApp.swift
   SuzuSettings/Sources/App/SelfCheck.swift
+  SuzuSettings/Sources/App/SkinSelfCheck.swift
   SuzuSettings/Sources/Bridge/SettingsBridge.swift
   SuzuSettings/Sources/Settings/SettingsStore.swift
   SuzuSettings/Sources/Settings/SettingsBackup.swift
@@ -77,6 +79,9 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Settings/ReleaseNotes.swift
   SuzuSettings/Sources/Settings/Components.swift
   SuzuSettings/Sources/Settings/AppearanceView.swift
+  SuzuSettings/Sources/Settings/SkinImport.swift
+  SuzuSettings/Sources/Settings/SkinStore.swift
+  SuzuSettings/Sources/Settings/SkinSections.swift
   SuzuSettings/Sources/Settings/ParametersView.swift
   SuzuSettings/Sources/Settings/EmojiMappingView.swift
   SuzuSettings/Sources/Settings/FormulaWorkshopView.swift
@@ -276,6 +281,7 @@ if(SUZU_MAC_FRONTEND_TESTS)
     SuzuInput/Sources/UI/CandidatePanel.swift
     SuzuInput/Sources/UI/BadgeGlyph.swift
     SuzuSettings/Sources/Migration/SquirrelMigrator.swift
+    Tests/SkinChecks.swift
     ${SUZU_SHARED_SOURCES})
   set_target_properties(SuzuFrontendChecks PROPERTIES
     Swift_LANGUAGE_VERSION 6

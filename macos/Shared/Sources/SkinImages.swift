@@ -1,0 +1,150 @@
+import AppKit
+import ImageIO
+import QuartzCore
+import UniformTypeIdentifiers
+
+/// 候选框的背景图与挂件：一帧或多帧图片，各帧的停留时间（秒）。
+struct SkinAnimation {
+    let frames: [CGImage]
+    let delays: [Double]
+
+    var isAnimated: Bool { frames.count > 1 }
+    var pixelSize: CGSize { CGSize(width: frames[0].width, height: frames[0].height) }
+    var duration: Double { delays.reduce(0, +) }
+}
+
+/// 图片放在用户目录的 skins/ 下，外观设置只记文件名。设置程序导入时写入，输入法只读。
+enum SkinImages {
+    static let directoryName = "skins"
+    static let maxFrames = 240
+
+    static func directory(in userDataDir: URL = AppearanceSettings.defaultUserDataDir) -> URL {
+        userDataDir.appendingPathComponent(directoryName, isDirectory: true)
+    }
+
+    /// 外观里记的文件名对应的路径。空名字或带路径的名字一律不认，防止外观文件指到 skins/ 以外
+    static func url(_ name: String, in userDataDir: URL = AppearanceSettings.defaultUserDataDir) -> URL? {
+        guard !name.isEmpty, !name.contains("/"), !name.contains(".."), !name.hasPrefix(".") else { return nil }
+        return directory(in: userDataDir).appendingPathComponent(name, isDirectory: false)
+    }
+
+    /// 读图片的各帧与停留时间（GIF、APNG、HEICS、WebP 动图都按系统解码）。maxFrames 为 1 时只读第一帧。
+    static func load(_ url: URL, maxFrames: Int = SkinImages.maxFrames) -> SkinAnimation? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+            return nil
+        }
+        let count = min(CGImageSourceGetCount(source), max(1, maxFrames))
+        var frames: [CGImage] = []
+        var delays: [Double] = []
+        for i in 0..<count {
+            guard let image = CGImageSourceCreateImageAtIndex(source, i, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else {
+                continue
+            }
+            frames.append(image)
+            delays.append(frameDelay(source, at: i))
+        }
+        guard !frames.isEmpty else { return nil }
+        return SkinAnimation(frames: frames, delays: delays)
+    }
+
+    /// 与浏览器一致：没写或不到 0.02 秒的帧按 0.1 秒算
+    private static func frameDelay(_ source: CGImageSource, at index: Int) -> Double {
+        guard let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] else { return 0.1 }
+        let containers: [(CFString, CFString, CFString)] = [
+            (kCGImagePropertyGIFDictionary, kCGImagePropertyGIFUnclampedDelayTime, kCGImagePropertyGIFDelayTime),
+            (kCGImagePropertyPNGDictionary, kCGImagePropertyAPNGUnclampedDelayTime, kCGImagePropertyAPNGDelayTime),
+            (kCGImagePropertyHEICSDictionary, kCGImagePropertyHEICSUnclampedDelayTime, kCGImagePropertyHEICSDelayTime),
+            (kCGImagePropertyWebPDictionary, kCGImagePropertyWebPUnclampedDelayTime, kCGImagePropertyWebPDelayTime),
+        ]
+        for (dict, unclamped, clamped) in containers {
+            guard let d = props[dict] as? [CFString: Any] else { continue }
+            let v = (d[unclamped] as? Double) ?? (d[clamped] as? Double) ?? 0
+            return v < 0.02 ? 0.1 : v
+        }
+        return 0.1
+    }
+
+    /// 存成 PNG，多帧时存成循环播放的 APNG
+    static func writePNG(_ anim: SkinAnimation, to url: URL) throws {
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, anim.frames.count, nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        if anim.isAnimated {
+            CGImageDestinationSetProperties(dest, [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGLoopCount: 0]] as CFDictionary)
+        }
+        for (frame, delay) in zip(anim.frames, anim.delays) {
+            let props: CFDictionary? = anim.isAnimated
+                ? [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGDelayTime: delay]] as CFDictionary
+                : nil
+            CGImageDestinationAddImage(dest, frame, props)
+        }
+        guard CGImageDestinationFinalize(dest) else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    /// 把图片装到图层上：单帧直接设内容，多帧用离散关键帧动画循环播放（由系统渲染进程驱动，不占输入法主线程）。
+    /// 像素画按最近邻缩放，放大后边缘仍然锐利。
+    static func apply(_ anim: SkinAnimation?, to layer: CALayer, pixelated: Bool) {
+        layer.removeAnimation(forKey: "skin")
+        layer.magnificationFilter = pixelated ? .nearest : .linear
+        layer.minificationFilter = pixelated ? .nearest : .linear
+        guard let anim else {
+            layer.contents = nil
+            return
+        }
+        layer.contents = anim.frames[0]
+        guard anim.isAnimated, anim.duration > 0 else { return }
+        let a = CAKeyframeAnimation(keyPath: "contents")
+        a.values = anim.frames
+        a.calculationMode = .discrete
+        var t = 0.0
+        var times: [NSNumber] = [0]
+        for d in anim.delays {
+            t += d
+            times.append(NSNumber(value: min(1, t / anim.duration)))
+        }
+        a.keyTimes = times
+        a.duration = anim.duration
+        a.repeatCount = .infinity
+        a.isRemovedOnCompletion = false
+        a.beginTime = CACurrentMediaTime()
+        layer.add(a, forKey: "skin")
+    }
+
+    /// 背景图层：按填充方式铺图，平铺时用图案色
+    static func applyBackground(_ image: CGImage?, to layer: CALayer, fit: SkinFit, opacity: Double, scale: CGFloat) {
+        layer.opacity = Float(opacity)
+        layer.contents = nil
+        layer.backgroundColor = nil
+        guard let image else { return }
+        switch fit {
+        case .fill, .fit:
+            layer.contents = image
+            layer.contentsGravity = fit == .fill ? .resizeAspectFill : .resizeAspect
+        case .tile:
+            let size = NSSize(width: CGFloat(image.width) / max(scale, 1), height: CGFloat(image.height) / max(scale, 1))
+            layer.backgroundColor = NSColor(patternImage: NSImage(cgImage: image, size: size)).cgColor
+        }
+    }
+
+    /// 挂件相对候选框的位置（AppKit 坐标，y 向上）。size 为挂件的点尺寸。
+    static func widgetFrame(box: NSRect, size: NSSize, position: SkinWidgetPosition, offset: NSPoint) -> NSRect {
+        let inset: CGFloat = 8
+        var origin: NSPoint
+        switch position {
+        case .topLeft: origin = NSPoint(x: box.minX + inset, y: box.maxY)
+        case .topRight: origin = NSPoint(x: box.maxX - inset - size.width, y: box.maxY)
+        case .left: origin = NSPoint(x: box.minX - size.width, y: box.midY - size.height / 2)
+        case .right: origin = NSPoint(x: box.maxX, y: box.midY - size.height / 2)
+        }
+        origin.x += offset.x
+        origin.y += offset.y
+        return NSRect(origin: origin, size: size)
+    }
+
+    /// 挂件高度固定为 height 点，宽度按图片比例
+    static func widgetSize(_ anim: SkinAnimation, height: Double) -> NSSize {
+        let px = anim.pixelSize
+        guard px.height > 0 else { return .zero }
+        return NSSize(width: (CGFloat(height) * px.width / px.height).rounded(), height: CGFloat(height))
+    }
+}

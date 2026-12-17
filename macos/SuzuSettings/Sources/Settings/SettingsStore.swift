@@ -26,6 +26,9 @@ final class SettingsStore: ObservableObject {
 
     @Published var appearance: AppearanceSettings
     @Published var appearanceToast: String?
+    @Published var skinBackground: CGImage?      // 设置页预览用的背景图与挂件（见 SkinStore.swift）
+    @Published var skinWidget: SkinAnimation?
+    @Published var skinBusy = false
 
     @Published var emojiEntries: [SettingsBridge.EmojiEntry] = []
     @Published var emojiStatusText: String?
@@ -76,7 +79,11 @@ final class SettingsStore: ObservableObject {
         self.notifyFeatureChange = notifyFeatureChange
         self.userDataDir = userDataDir
         self.rimeDir = rimeDir
-        self.appearance = AppearanceSettings.load(from: userDataDir)
+        let loadedAppearance = AppearanceSettings.load(from: userDataDir)
+        self.appearance = loadedAppearance
+        self.skinBackground = SkinImages.url(loadedAppearance.backgroundImage, in: userDataDir)
+            .flatMap { SkinImages.load($0, maxFrames: 1) }?.frames.first
+        self.skinWidget = SkinImages.url(loadedAppearance.widgetImage, in: userDataDir).flatMap { SkinImages.load($0) }
         self.emojiEntries = SettingsBridge.loadEmojiEntries(userDataDir: userDataDir)
         self.statusInfo = SettingsBridge.inspectStatus(userDataDir: userDataDir)
         let loadedUpdate = UpdateState.load(from: userDataDir)
@@ -143,8 +150,17 @@ final class SettingsStore: ObservableObject {
         scheduleAppearanceSave()
     }
 
+    /// 套用配色预设：背景图与挂件保持不变
     func applyPreset(_ preset: AppearanceSettings) {
-        appearance = preset
+        var next = preset
+        let cur = appearance
+        next.backgroundImage = cur.backgroundImage; next.backgroundFit = cur.backgroundFit
+        next.backgroundOpacity = cur.backgroundOpacity
+        next.widgetImage = cur.widgetImage; next.widgetSource = cur.widgetSource
+        next.widgetRemoveBackground = cur.widgetRemoveBackground; next.widgetRestorePixels = cur.widgetRestorePixels
+        next.widgetPixelated = cur.widgetPixelated; next.widgetPosition = cur.widgetPosition
+        next.widgetSize = cur.widgetSize; next.widgetOffsetX = cur.widgetOffsetX; next.widgetOffsetY = cur.widgetOffsetY
+        appearance = next
         saveAppearanceImmediately()
     }
 
@@ -164,7 +180,7 @@ final class SettingsStore: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: item)
     }
 
-    private func saveAppearanceImmediately() {
+    func saveAppearanceImmediately() {
         saveWorkItem?.cancel()
         do {
             try appearance.save(to: userDataDir)
@@ -394,6 +410,7 @@ final class SettingsStore: ObservableObject {
             reloadEmoji()
             appearance = AppearanceSettings.load(from: userDataDir)
             AppearanceSettings.notifyChanged()
+            reloadSkinPreview()
             if summary.fuzzyRulesChanged { SettingsBridge.notifyDeploy(fuzzyPairsChanged: true) }
             else { SettingsBridge.notifySettingsChanged() }
             refreshStatus()

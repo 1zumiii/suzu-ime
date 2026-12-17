@@ -59,6 +59,7 @@ func runSelfCheck(dirPath: String) -> Int32 {
         try checkRangeDownloader(in: dirURL)
         try checkDictPackUpdate(in: dirURL)
         try checkSettingsBackup(in: dirURL)
+        try checkSkinImport(in: dirURL)
         try MainActor.assumeIsolated {
             try checkInputFeatures(in: dirURL)
             try checkFuzzyPenaltySync(in: dirURL)

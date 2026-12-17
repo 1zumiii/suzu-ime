@@ -14,8 +14,8 @@ struct FrontendChecks {
         try check(arguments.count == 2, "Expected a scratch directory")
         let root = URL(fileURLWithPath: arguments[1]).appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        try keys()
-        try geometry()
+        try keys(); try geometry()
+        try SkinChecks.run(in: root.appendingPathComponent("skin"))
         try composition()
         try hostEstimate()
         try badges()
@@ -26,7 +26,7 @@ struct FrontendChecks {
         try migration(in: root)
         try updater(in: root)
         try coreSwap(shared: shared, in: root)
-        print("Passed: key translation, panel geometry, UTF-16 and host actions, host text estimates, caret tracking, Rime paging and commit, SIGTERM, migration, updater, core swap")
+        print("Passed: key translation, panel geometry, skins, UTF-16 and host actions, host text estimates, caret tracking, Rime paging and commit, SIGTERM, migration, updater, core swap")
     }
 
     private struct Failure: LocalizedError {

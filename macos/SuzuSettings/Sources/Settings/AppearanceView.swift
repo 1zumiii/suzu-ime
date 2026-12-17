@@ -25,7 +25,8 @@ struct AppearanceView: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
-                CandidatePreviewBar(appearance: store.appearance, backdrop: $backdrop)
+                CandidatePreviewBar(appearance: store.appearance, backdrop: $backdrop,
+                                    backgroundImage: store.skinBackground, widget: store.skinWidget)
                 HStack(spacing: 8) {
                     Text("配色预设").foregroundStyle(.secondary)
                     Button("Suzu 默认") { store.applyPreset(.suzuDefault) }
@@ -93,6 +94,8 @@ struct AppearanceView: View {
                     colorRow(String(localized: "序号颜色"), hex: \.labelColorHex)
                     colorRow(String(localized: "注释与 ◇ 标志"), hex: \.commentColorHex)
                 }
+
+                skinSections
 
                 Section("尺寸与间距") {
                     sliderRow(
@@ -164,7 +167,7 @@ struct AppearanceView: View {
         }
     }
 
-    private func sliderRow(
+    func sliderRow(
         title: String,
         value: Binding<Double>,
         range: ClosedRange<Double>,
@@ -212,6 +215,8 @@ struct CandidatePreviewBar: View {
     @Environment(\.colorScheme) private var colorScheme
     let appearance: AppearanceSettings
     @Binding var backdrop: PreviewBackdrop
+    var backgroundImage: CGImage?
+    var widget: SkinAnimation?
 
     private let samples: [(label: String, text: String, comment: String?)] = [
         ("1", "输入法", "◇"),
@@ -323,14 +328,62 @@ struct CandidatePreviewBar: View {
         .background {
             RoundedRectangle(cornerRadius: appearance.cornerRadius, style: .continuous)
                 .fill(color(appearance.panelBackgroundHex, fallback: .white))
+                .overlay { previewBackgroundImage }
+                .clipShape(RoundedRectangle(cornerRadius: appearance.cornerRadius, style: .continuous))
                 .shadow(color: .black.opacity(isDarkCanvas ? 0.35 : 0.12), radius: 8, y: 3)
         }
         .fixedSize()
+        .modifier(PreviewWidget(appearance: appearance, widget: widget))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("候选栏预览")
     }
 
+    @ViewBuilder
+    private var previewBackgroundImage: some View {
+        if let backgroundImage {
+            let image = Image(decorative: backgroundImage, scale: 2)
+            switch SkinFit(rawValue: appearance.backgroundFit) ?? .fill {
+            case .fill: image.resizable().scaledToFill().opacity(appearance.backgroundOpacity)
+            case .fit: image.resizable().scaledToFit().opacity(appearance.backgroundOpacity)
+            case .tile: image.resizable(resizingMode: .tile).opacity(appearance.backgroundOpacity)
+            }
+        }
+    }
+
     private func color(_ hex: String, fallback: Color) -> Color {
         Color(nsColor: AppearanceSettings.nsColor(hex: hex, fallback: NSColor(fallback)))
+    }
+}
+
+/// 预览里的挂件：位置与候选框一致（SwiftUI 的 y 向下，偏移量按 AppKit 的 y 向上换算），并留出挂件伸出的空间
+private struct PreviewWidget: ViewModifier {
+    let appearance: AppearanceSettings
+    let widget: SkinAnimation?
+
+    func body(content: Content) -> some View {
+        if let widget {
+            let size = SkinImages.widgetSize(widget, height: appearance.widgetSize)
+            let w = size.width, h = size.height
+            let dx = appearance.widgetOffsetX, dy = appearance.widgetOffsetY
+            let position = SkinWidgetPosition(rawValue: appearance.widgetPosition) ?? .topRight
+            let (align, x, y): (Alignment, CGFloat, CGFloat) = switch position {
+            case .topLeft: (.topLeading, 8 + dx, -h - dy)
+            case .topRight: (.topTrailing, -8 + dx, -h - dy)
+            case .left: (.leading, -w + dx, -dy)
+            case .right: (.trailing, w + dx, -dy)
+            }
+            content
+                .overlay(alignment: align) {
+                    SkinWidgetPreview(anim: widget, pixelated: appearance.widgetPixelated)
+                        .frame(width: w, height: h)
+                        .offset(x: x, y: y)
+                        .allowsHitTesting(false)
+                }
+                .padding(.top, position == .topLeft || position == .topRight ? max(0, h + dy) : 0)
+                .padding(.leading, position == .left ? max(0, w - dx) : 0)
+                .padding(.trailing, position == .right ? max(0, w + dx) : 0)
+        } else {
+            content
+        }
     }
 }

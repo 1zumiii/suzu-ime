@@ -114,7 +114,12 @@ final class CandidatePanel: NSPanel {
     private var themeVersion: UInt64 = 0
     private var renderedThemeVersion: UInt64 = 0
 
-    private let background = NSView()
+    private let container = NSView()        // 窗口内容：候选框加挂件，挂件伸出候选框的部分透明
+    private let background = NSView()        // 候选框本体
+    private let backgroundArt = NSView()     // 候选框底色之上、候选之下的背景图
+    private let widgetView = NSView()
+    private var backgroundImage: CGImage?
+    private var widget: SkinAnimation?
     private let list = NSScrollView()
     private let document = CandidateRows()
     private let previous = PanelButton(title: "‹", target: nil, action: nil)
@@ -145,8 +150,16 @@ final class CandidatePanel: NSPanel {
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .transient]
 
+        container.wantsLayer = true
+        contentView = container
         background.wantsLayer = true
-        contentView = background
+        container.addSubview(background)
+        backgroundArt.wantsLayer = true
+        backgroundArt.autoresizingMask = [.width, .height]
+        background.addSubview(backgroundArt)
+        widgetView.wantsLayer = true
+        widgetView.isHidden = true
+        container.addSubview(widgetView)
 
         list.drawsBackground = false
         list.borderType = .noBorder
@@ -158,15 +171,18 @@ final class CandidatePanel: NSPanel {
         configure(next, title: "下一页", action: #selector(nextPage))
         notice.lineBreakMode = .byTruncatingTail
         background.addSubview(notice)
+        loadSkin(initial, from: AppearanceSettings.defaultUserDataDir)
         applyThemeChrome()
     }
 
     func reloadAppearance(from userDataDir: URL = AppearanceSettings.defaultUserDataDir) {
         let nextAppearance = AppearanceSettings.load(from: userDataDir)
         guard nextAppearance != appearanceSettings else { return }
+        let skinChanged = Self.skinFields(nextAppearance) != Self.skinFields(appearanceSettings)
         appearanceSettings = nextAppearance
         theme = ResolvedTheme(nextAppearance)
         themeVersion &+= 1
+        if skinChanged { loadSkin(nextAppearance, from: userDataDir) }
         applyThemeChrome()
         if let currentPage = page {
             rebuildRows(currentPage.rows)
@@ -174,8 +190,25 @@ final class CandidatePanel: NSPanel {
         }
     }
 
+    /// 换图时才重新读文件：背景只取第一帧，挂件读全部帧
+    private static func skinFields(_ s: AppearanceSettings) -> [String] {
+        [s.backgroundImage, s.widgetImage, String(s.widgetPixelated)]
+    }
+
+    private func loadSkin(_ s: AppearanceSettings, from userDataDir: URL) {
+        backgroundImage = SkinImages.url(s.backgroundImage, in: userDataDir).flatMap { SkinImages.load($0, maxFrames: 1) }?.frames.first
+        widget = SkinImages.url(s.widgetImage, in: userDataDir).flatMap { SkinImages.load($0) }
+        if let layer = widgetView.layer { SkinImages.apply(widget, to: layer, pixelated: s.widgetPixelated) }
+    }
+
     private func applyThemeChrome() {
         background.layer?.backgroundColor = theme.panelBackground.cgColor
+        if let layer = backgroundArt.layer {
+            SkinImages.applyBackground(backgroundImage, to: layer, fit: SkinFit(rawValue: appearanceSettings.backgroundFit) ?? .fill,
+                                       opacity: appearanceSettings.backgroundOpacity,
+                                       scale: NSScreen.main?.backingScaleFactor ?? 2)
+        }
+        backgroundArt.isHidden = backgroundImage == nil
         background.layer?.cornerRadius = theme.cornerRadius
         background.layer?.masksToBounds = true
         previous.contentTintColor = theme.labelColor
@@ -239,14 +272,32 @@ final class CandidatePanel: NSPanel {
         background.layer?.cornerRadius = isStandaloneNotice ? 7 : theme.cornerRadius
         background.layer?.borderWidth = isStandaloneNotice ? 1 : 0
         background.layer?.borderColor = isStandaloneNotice ? theme.textColor.withAlphaComponent(0.18).cgColor : nil
-        let frame = PanelPlacement.frame(size: size, anchor: anchor, visible: screen.visibleFrame,
-                                         scale: screen.backingScaleFactor)
+        let box = PanelPlacement.frame(size: size, anchor: anchor, visible: screen.visibleFrame,
+                                       scale: screen.backingScaleFactor)
+        // 挂件只跟着候选出现，单独的提示（中/英等）不带挂件
+        let widgetRect: NSRect? = (hasRows ? widget : nil).map { anim in
+            let s = appearanceSettings
+            let rect = SkinImages.widgetFrame(box: box, size: SkinImages.widgetSize(anim, height: s.widgetSize),
+                                              position: SkinWidgetPosition(rawValue: s.widgetPosition) ?? .topRight,
+                                              offset: NSPoint(x: s.widgetOffsetX, y: s.widgetOffsetY))
+            let scale = screen.backingScaleFactor
+            return NSRect(x: (rect.minX * scale).rounded() / scale, y: (rect.minY * scale).rounded() / scale,
+                          width: rect.width, height: rect.height)
+        }
+        let frame = widgetRect.map { box.union($0) } ?? box
         let nextLevel = NSWindow.Level(rawValue: max(NSWindow.Level.popUpMenu.rawValue, hostLevel + 1))
         if level != nextLevel { level = nextLevel }
-        let resized = self.frame.size != frame.size
+        let boxInWindow = box.offsetBy(dx: -frame.minX, dy: -frame.minY)
+        let resized = background.frame.size != box.size
         if self.frame != frame { setFrame(frame, display: false) }
+        if background.frame != boxInWindow { background.frame = boxInWindow }
+        widgetView.isHidden = widgetRect == nil
+        if let widgetRect {
+            let rect = widgetRect.offsetBy(dx: -frame.minX, dy: -frame.minY)
+            if widgetView.frame != rect { widgetView.frame = rect }
+        }
         if needsLayout || resized {
-            layoutContents(frame.size, hasRows: hasRows, isStandaloneNotice: isStandaloneNotice,
+            layoutContents(box.size, hasRows: hasRows, isStandaloneNotice: isStandaloneNotice,
                            noticeFont: noticeFont, noticeHeight: noticeHeight,
                            pagination: pagination, pagerWidth: pagerWidth)
         }
@@ -255,6 +306,7 @@ final class CandidatePanel: NSPanel {
         }
         ignoresMouseEvents = newPage == nil
         if !isVisible { orderFrontRegardless() }
+        if widgetRect != nil { invalidateShadow() }
     }
 
     func hide() {
@@ -319,6 +371,7 @@ final class CandidatePanel: NSPanel {
     private func layoutContents(_ size: NSSize, hasRows: Bool, isStandaloneNotice: Bool,
                                 noticeFont: NSFont, noticeHeight: CGFloat,
                                 pagination: Bool, pagerWidth: CGFloat) {
+        backgroundArt.frame = NSRect(origin: .zero, size: size)
         let topOffset = noticeHeight > 0 ? (theme.padY + noticeHeight + (hasRows ? 2 : 0)) : theme.padY
         let listWidth = max(0, size.width - 2 * theme.padX - pagerWidth)
         list.frame = NSRect(x: theme.padX, y: topOffset, width: listWidth, height: hasRows ? theme.itemHeight : 0)

@@ -1,0 +1,36 @@
+import AppKit
+
+/// 自检：从 Swift 调核心处理挂件（suzu_skin_process）。生成一张按 5 倍放大、带纯色背景的小像素画，
+/// 去背景加还原像素画后应回到原尺寸，并生成 SVG；结果存成 PNG 后读得回来。
+func checkSkinImport(in parent: URL) throws {
+    func fail(_ detail: String) -> Error {
+        NSError(domain: "SuzuSettings", code: 1, userInfo: [NSLocalizedDescriptionKey: "挂件导入：\(detail)"])
+    }
+    let sprite = ["..##..", ".####.", "##..##", ".#..#."]
+    let k = 5, pad = 7
+    let w = sprite[0].count * k + 2 * pad, h = sprite.count * k + 2 * pad
+    var px = [UInt8](repeating: 0, count: w * h * 4)
+    for y in 0..<h {
+        for x in 0..<w {
+            let sx = (x - pad) / k, sy = (y - pad) / k
+            let on = x >= pad && y >= pad && sx < sprite[0].count && sy < sprite.count
+                && Array(sprite[sy])[sx] == "#"
+            let i = (y * w + x) * 4
+            (px[i], px[i + 1], px[i + 2], px[i + 3]) = on ? (203, 123, 93, 255) : (15, 20, 37, 255)
+        }
+    }
+    guard let image = px.withUnsafeBufferPointer({ SkinImport.image(rgba: $0.baseAddress!, width: w, height: h) }) else {
+        throw fail("合成图片失败")
+    }
+    let widget = try SkinImport.widget(SkinAnimation(frames: [image, image], delays: [0.1, 0.2]),
+                                       removeBackground: true, restorePixels: true)
+    guard widget.pixelArt, widget.anim.pixelSize == CGSize(width: 6, height: 4), widget.anim.frames.count == 2 else {
+        throw fail("还原结果 \(widget.anim.pixelSize)，像素画 \(widget.pixelArt)")
+    }
+    guard widget.svg?.hasPrefix("<svg") == true, widget.anim.delays == [0.1, 0.2] else { throw fail("SVG 或帧时长") }
+    let corner = SkinImport.rgba(widget.anim.frames[0], width: 6, height: 4)
+    guard corner[3] == 0, corner[(0 * 6 + 2) * 4 + 3] == 255, corner[(0 * 6 + 2) * 4] == 203 else { throw fail("背景没去掉或颜色不对") }
+    let url = parent.appendingPathComponent("skin-check.png")
+    try SkinImages.writePNG(widget.anim, to: url)
+    guard SkinImages.load(url)?.frames.count == 2 else { throw fail("APNG 读不回来") }
+}

@@ -58,6 +58,8 @@ configure_file(src/build_config.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/buil
 add_library(suzu_input_core SHARED
   src/api/c_api.cpp
   src/api/sync_api.cpp
+  src/api/skin_api.cpp
+  src/skin/skin_image.cpp
   src/sync/userdb_sync.cpp
   src/sync/habits_sync.cpp
   src/sync/crypto.cpp
@@ -291,6 +293,14 @@ if(SUZU_INPUT_CORE_TESTS)
   endif()
   add_test(NAME suzu_sync_unit_tests
     COMMAND suzu_sync_unit_tests "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/sync")
+
+  # 候选框图片导入：去背景、像素网格还原、裁边与 SVG
+  add_executable(suzu_skin_unit_tests tests/skin_unit_tests.cpp src/skin/skin_image.cpp)
+  target_include_directories(suzu_skin_unit_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  if(MSVC)
+    target_compile_options(suzu_skin_unit_tests PRIVATE /utf-8)
+  endif()
+  add_test(NAME suzu_skin_unit_tests COMMAND suzu_skin_unit_tests)
 
   if(SUZU_INPUT_CORE_WITH_AI)
     # 超时熔断接真实推理引擎。需要模型：环境变量 SUZU_TEST_MODEL、SUZU_TEST_VOCAB，没有时跳过

@@ -1,6 +1,14 @@
 import AppKit
 import Foundation
 
+enum SkinFit: String, CaseIterable, Sendable {
+    case fill, fit, tile   // 铺满（裁掉多余部分）、完整显示、平铺
+}
+
+enum SkinWidgetPosition: String, CaseIterable, Sendable {
+    case topLeft, topRight, left, right
+}
+
 struct AppearanceSettings: Codable, Equatable, Sendable {
     static let changedNotification = Notification.Name("izumiii.suzu.inputmethod.Suzu.appearanceChanged")
     static let fileName = "appearance.json"
@@ -28,7 +36,44 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     var panelPaddingY: Double = 3
     var showPagination: Bool = true
 
+    // 背景图片与小挂件：图片存在用户目录的 skins/ 下，这里只记文件名，空字符串表示不用（见 SkinImages.swift）
+    var backgroundImage: String = ""
+    var backgroundFit: String = SkinFit.fill.rawValue
+    var backgroundOpacity: Double = 0.6
+    var widgetImage: String = ""          // 处理好的挂件（动图存成 APNG）
+    var widgetSource: String = ""         // 导入的原图，改处理选项时从它重新处理
+    var widgetRemoveBackground: Bool = true
+    var widgetRestorePixels: Bool = true
+    var widgetPixelated: Bool = false     // 处理结果是像素画：按最近邻放大
+    var widgetPosition: String = SkinWidgetPosition.topRight.rawValue
+    var widgetSize: Double = 40           // 挂件高度（pt）
+    var widgetOffsetX: Double = 0
+    var widgetOffsetY: Double = 0
+
     static let suzuDefault = AppearanceSettings()
+
+    init() {}
+
+    // 逐项读取，缺的键用默认值：新版本加了字段，旧的 appearance.json 照样能读，不会整份退回默认
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func read<T: Decodable>(_ key: CodingKeys, _ value: inout T) {
+            if let v = try? c.decodeIfPresent(T.self, forKey: key) { value = v }
+        }
+        read(.fontFamily, &fontFamily); read(.fontSize, &fontSize); read(.labelFontSize, &labelFontSize)
+        read(.boldHighlight, &boldHighlight)
+        read(.panelBackgroundHex, &panelBackgroundHex); read(.highlightBackgroundHex, &highlightBackgroundHex)
+        read(.textColorHex, &textColorHex); read(.highlightTextColorHex, &highlightTextColorHex)
+        read(.labelColorHex, &labelColorHex); read(.commentColorHex, &commentColorHex)
+        read(.cornerRadius, &cornerRadius); read(.itemHeight, &itemHeight); read(.itemPaddingX, &itemPaddingX)
+        read(.itemSpacing, &itemSpacing); read(.panelPaddingX, &panelPaddingX); read(.panelPaddingY, &panelPaddingY)
+        read(.showPagination, &showPagination)
+        read(.backgroundImage, &backgroundImage); read(.backgroundFit, &backgroundFit); read(.backgroundOpacity, &backgroundOpacity)
+        read(.widgetImage, &widgetImage); read(.widgetSource, &widgetSource)
+        read(.widgetRemoveBackground, &widgetRemoveBackground); read(.widgetRestorePixels, &widgetRestorePixels)
+        read(.widgetPixelated, &widgetPixelated); read(.widgetPosition, &widgetPosition); read(.widgetSize, &widgetSize)
+        read(.widgetOffsetX, &widgetOffsetX); read(.widgetOffsetY, &widgetOffsetY)
+    }
 
     static let wechatDefault: AppearanceSettings = {
         var s = AppearanceSettings()
@@ -121,6 +166,12 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         c.itemSpacing = min(max(c.itemSpacing, 0), 16)
         c.panelPaddingX = min(max(c.panelPaddingX, 0), 16)
         c.panelPaddingY = min(max(c.panelPaddingY, 0), 14)
+        c.backgroundOpacity = min(max(c.backgroundOpacity, 0.05), 1)
+        if SkinFit(rawValue: c.backgroundFit) == nil { c.backgroundFit = SkinFit.fill.rawValue }
+        if SkinWidgetPosition(rawValue: c.widgetPosition) == nil { c.widgetPosition = SkinWidgetPosition.topRight.rawValue }
+        c.widgetSize = min(max(c.widgetSize, 16), 160)
+        c.widgetOffsetX = min(max(c.widgetOffsetX, -80), 80)
+        c.widgetOffsetY = min(max(c.widgetOffsetY, -80), 80)
         return c
     }
 
