@@ -1,24 +1,38 @@
 import AppKit
 import QuartzCore
 
-/// 候选框的图片边框。候选框与设置页预览共用，结果一致。
-///
-/// 拼法：四个角贴在候选框四角，四条边夹在相邻两角之间，所有块的外沿与候选框外沿对齐。
-/// 角比边厚时，角向内突出（常见的花角边框就是这样），边仍按自己的厚度画，不会被拉伸变形。
-/// 边的铺法：拉伸，或平铺。平铺时普通图片按整数段等分（每段略微伸缩，两端都是完整的一段）；
-/// 像素画不能伸缩，改为从两端各自向中间铺，接缝落在边的正中，两头紧贴角的都是完整的段。
+/// 边缘装饰绕候选框向外绘制。只扩大透明画布，不参与文字和背景布局。
 enum SkinFrame {
     typealias Pieces = [FramePiece: CGImage]
 
     struct Style: Equatable {
-        var scale: Double        // 每个图片像素画成多少 pt
-        var edge: SkinFrameEdge
-        var pixelated: Bool
+        let parts: [FramePiece: FramePart]
 
         init(_ s: AppearanceSettings) {
-            scale = s.frameScale
-            edge = SkinFrameEdge(rawValue: s.frameEdge) ?? .tile
-            pixelated = s.framePixelated
+            parts = Dictionary(uniqueKeysWithValues: FramePiece.allCases.map { ($0, s.part($0)) })
+        }
+
+        /// 固定内沿，四角的内顶点对准候选框顶点。偏移方向与挂件一致。
+        func rect(_ piece: FramePiece, image: CGImage, box: CGRect) -> CGRect {
+            let part = parts[piece]!
+            let w = CGFloat(image.width) * part.scale, h = CGFloat(image.height) * part.scale
+            let x = box.minX, y = box.minY, r = box.maxX, t = box.maxY
+            let rect: CGRect
+            switch piece {
+            case .topLeft: rect = CGRect(x: x - w, y: t, width: w, height: h)
+            case .top: rect = CGRect(x: x, y: t, width: box.width, height: h)
+            case .topRight: rect = CGRect(x: r, y: t, width: w, height: h)
+            case .left: rect = CGRect(x: x - w, y: y, width: w, height: box.height)
+            case .right: rect = CGRect(x: r, y: y, width: w, height: box.height)
+            case .bottomLeft: rect = CGRect(x: x - w, y: y - h, width: w, height: h)
+            case .bottom: rect = CGRect(x: x, y: y - h, width: box.width, height: h)
+            case .bottomRight: rect = CGRect(x: r, y: y - h, width: w, height: h)
+            }
+            return rect.offsetBy(dx: part.x, dy: part.y)
+        }
+
+        func canvas(_ pieces: Pieces, box: CGRect) -> CGRect {
+            pieces.reduce(box) { $0.union(rect($1.key, image: $1.value, box: box)) }
         }
     }
 
@@ -67,24 +81,6 @@ enum SkinFrame {
 
     // MARK: 几何
 
-    static func pieceSize(_ image: CGImage?, _ scale: Double) -> CGSize {
-        guard let image else { return .zero }
-        return CGSize(width: Double(image.width) * scale, height: Double(image.height) * scale)
-    }
-
-    /// 候选离边框需要让出的距离（pt）：每侧取那条边的厚度，没有边时取两角中较厚的
-    static func contentInsets(_ p: Pieces, scale: Double) -> NSEdgeInsets {
-        func side(_ edge: FramePiece, _ a: FramePiece, _ b: FramePiece, _ vertical: Bool) -> CGFloat {
-            let pick: (CGSize) -> CGFloat = { vertical ? $0.height : $0.width }
-            if let e = p[edge] { return pick(pieceSize(e, scale)) }
-            return max(pick(pieceSize(p[a], scale)), pick(pieceSize(p[b], scale)))
-        }
-        return NSEdgeInsets(top: side(.top, .topLeft, .topRight, true),
-                            left: side(.left, .topLeft, .bottomLeft, false),
-                            bottom: side(.bottom, .bottomLeft, .bottomRight, true),
-                            right: side(.right, .topRight, .bottomRight, false))
-    }
-
     /// 一条边上各段的起点与长度（沿边方向，从 0 到 span）
     static func runs(span: CGFloat, length: CGFloat, edge: SkinFrameEdge, pixelated: Bool) -> [(start: CGFloat, length: CGFloat)] {
         guard span > 0, length > 0 else { return [] }
@@ -105,69 +101,57 @@ enum SkinFrame {
 
     // MARK: 绘制
 
-    /// 画到 layer 上（AppKit 坐标，y 向上，layer 大小即候选框大小）。输入不变时不重建子图层。
-    static func layout(_ p: Pieces, in layer: CALayer, size: CGSize, style: Style, screenScale: CGFloat) {
-        let key = "\(size.width)x\(size.height)|\(style.scale)|\(style.edge.rawValue)|\(style.pixelated)|"
-            + FramePiece.allCases.map { p[$0].map { String(UInt(bitPattern: ObjectIdentifier($0).hashValue)) } ?? "-" }.joined(separator: ",")
-        if layer.value(forKey: "skinFrameKey") as? String == key { return }
-        layer.setValue(key, forKey: "skinFrameKey")
+    static func layout(_ p: Pieces, in layer: CALayer, box: CGRect, style: Style, screenScale: CGFloat) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         layer.sublayers?.forEach { $0.removeFromSuperlayer() }
-        guard !p.isEmpty, size.width > 0, size.height > 0 else { return }
+        guard !p.isEmpty, !box.isEmpty else { return }
         let s = max(screenScale, 1)
         func snap(_ v: CGFloat) -> CGFloat { (v * s).rounded() / s }
-        let filter: CALayerContentsFilter = style.pixelated ? .nearest : .linear
-        func add(_ image: CGImage, _ rect: CGRect, into parent: CALayer) {
+        func add(_ image: CGImage, _ rect: CGRect, into parent: CALayer, pixelated: Bool) {
             let l = CALayer()
             l.contents = image
             l.contentsGravity = .resize
-            l.magnificationFilter = filter
-            l.minificationFilter = style.pixelated ? .nearest : .trilinear
+            l.magnificationFilter = pixelated ? .nearest : .linear
+            l.minificationFilter = pixelated ? .nearest : .trilinear
             l.frame = CGRect(x: snap(rect.minX), y: snap(rect.minY),
                              width: snap(rect.maxX) - snap(rect.minX), height: snap(rect.maxY) - snap(rect.minY))
             parent.addSublayer(l)
         }
-        let W = size.width, H = size.height
-        let tl = pieceSize(p[.topLeft], style.scale), tr = pieceSize(p[.topRight], style.scale)
-        let bl = pieceSize(p[.bottomLeft], style.scale), br = pieceSize(p[.bottomRight], style.scale)
-
-        // 边：夹在两角之间，外沿贴边；各段放进一个裁剪容器，像素画中间重叠的部分不会伸出去
-        func edge(_ piece: FramePiece, _ span: CGRect, horizontal: Bool) {
-            guard let image = p[piece], span.width > 0, span.height > 0 else { return }
+        for piece in FramePiece.allCases where !piece.isCorner {
+            guard let image = p[piece], let part = style.parts[piece] else { continue }
+            let horizontal = piece == .top || piece == .bottom
+            let span = style.rect(piece, image: image, box: box)
             let clip = CALayer()
             clip.masksToBounds = true
             clip.frame = CGRect(x: snap(span.minX), y: snap(span.minY),
                                 width: snap(span.maxX) - snap(span.minX), height: snap(span.maxY) - snap(span.minY))
             layer.addSublayer(clip)
-            let tile = pieceSize(image, style.scale)
+            let length = CGFloat(horizontal ? image.width : image.height) * part.scale
             let along = horizontal ? clip.frame.width : clip.frame.height
-            for run in runs(span: along, length: horizontal ? tile.width : tile.height, edge: style.edge, pixelated: style.pixelated) {
+            for run in runs(span: along, length: length, edge: part.edge, pixelated: part.pixelated) {
                 let rect = horizontal
                     ? CGRect(x: run.start, y: 0, width: run.length, height: clip.frame.height)
                     : CGRect(x: 0, y: run.start, width: clip.frame.width, height: run.length)
-                add(image, rect, into: clip)
+                add(image, rect, into: clip, pixelated: part.pixelated)
             }
         }
-        let top = pieceSize(p[.top], style.scale), bottom = pieceSize(p[.bottom], style.scale)
-        let left = pieceSize(p[.left], style.scale), right = pieceSize(p[.right], style.scale)
-        edge(.top, CGRect(x: tl.width, y: H - top.height, width: W - tl.width - tr.width, height: top.height), horizontal: true)
-        edge(.bottom, CGRect(x: bl.width, y: 0, width: W - bl.width - br.width, height: bottom.height), horizontal: true)
-        edge(.left, CGRect(x: 0, y: bl.height, width: left.width, height: H - bl.height - tl.height), horizontal: false)
-        edge(.right, CGRect(x: W - right.width, y: br.height, width: right.width, height: H - br.height - tr.height), horizontal: false)
-        // 角最后画，盖住边的端头
-        if let i = p[.topLeft] { add(i, CGRect(x: 0, y: H - tl.height, width: tl.width, height: tl.height), into: layer) }
-        if let i = p[.topRight] { add(i, CGRect(x: W - tr.width, y: H - tr.height, width: tr.width, height: tr.height), into: layer) }
-        if let i = p[.bottomLeft] { add(i, CGRect(x: 0, y: 0, width: bl.width, height: bl.height), into: layer) }
-        if let i = p[.bottomRight] { add(i, CGRect(x: W - br.width, y: 0, width: br.width, height: br.height), into: layer) }
+        for piece in FramePiece.allCases where piece.isCorner {
+            guard let image = p[piece], let part = style.parts[piece] else { continue }
+            add(image, style.rect(piece, image: image, box: box), into: layer, pixelated: part.pixelated)
+        }
     }
 }
 
 /// 画边框的视图：不接收点击。候选框和设置页预览都用它。
 final class SkinFrameView: NSView {
-    var pieces: SkinFrame.Pieces = [:] { didSet { needsLayout = true } }
-    var style: SkinFrame.Style? { didSet { needsLayout = true } }
+    var pieces: SkinFrame.Pieces = [:] { didSet { dirty = true; needsLayout = true } }
+    private var dirty = true
+    private var previousBox = CGRect.null
+    private var previousScale: CGFloat = 0
+    var panelRect: CGRect? { didSet { if panelRect != oldValue { needsLayout = true } } }
+    var style: SkinFrame.Style? { didSet { if style != oldValue { dirty = true; needsLayout = true } } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -181,7 +165,12 @@ final class SkinFrameView: NSView {
     override func layout() {
         super.layout()
         guard let layer, let style else { return }
-        SkinFrame.layout(pieces, in: layer, size: bounds.size, style: style,
-                         screenScale: window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let box = panelRect ?? bounds
+        guard dirty || previousBox != box || previousScale != scale else { return }
+        dirty = false
+        previousBox = box
+        previousScale = scale
+        SkinFrame.layout(pieces, in: layer, box: box, style: style, screenScale: scale)
     }
 }

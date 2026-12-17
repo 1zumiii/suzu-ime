@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 外观页“个性装饰”里的“图片边框”一节
+/// 外观页“个性装饰”里的“边缘装饰”一节
 extension AppearanceForm {
     @ViewBuilder
     var frameSection: some View {
@@ -14,78 +14,157 @@ extension AppearanceForm {
             }
             .pickerStyle(.segmented)
             if SkinFrameMode(rawValue: options.frameMode) == .pieces {
-                ForEach(FramePiece.allCases, id: \.self) { piece in
-                    frameImageRow(title: Self.pieceTitle(piece), name: options.framePieces[piece.rawValue] ?? "",
-                                  choose: { store.chooseSkinImage { store.importFramePiece(piece, from: $0) } },
-                                  remove: { store.clearFramePiece(piece) })
-                }
+                pieceEditor
             } else {
                 frameImageRow(title: String(localized: "图片"), name: options.frameImage,
                               choose: { store.chooseSkinImage(store.importFrame) }, remove: store.clearFrame)
-            }
-            if !options.frameSource.isEmpty || !options.framePieces.isEmpty {
-                Toggle("去除纯色背景", isOn: Binding(
-                    get: { options.frameRemoveBackground },
-                    set: { v in store.appearance.frameRemoveBackground = v; reprocessFrame() }
-                ))
-                Toggle("还原像素画", isOn: Binding(
-                    get: { options.frameRestorePixels },
-                    set: { v in store.appearance.frameRestorePixels = v; reprocessFrame() }
-                ))
-            }
-            if !store.skinFrame.isEmpty {
-                if SkinFrameMode(rawValue: options.frameMode) != .pieces {
-                    LabeledContent("切线") {
+                if !options.frameSource.isEmpty {
+                    Toggle("去除纯色背景", isOn: Binding(
+                        get: { options.frameRemoveBackground },
+                        set: { v in store.appearance.frameRemoveBackground = v; store.reprocessFrame() }
+                    ))
+                    Toggle("还原像素画", isOn: Binding(
+                        get: { options.frameRestorePixels },
+                        set: { v in store.appearance.frameRestorePixels = v; store.reprocessFrame() }
+                    ))
+                }
+                if !store.skinFrame.isEmpty {
+                    LabeledContent("分割线") {
                         HStack(spacing: 8) {
                             if store.skinBusy { ProgressView().controlSize(.small) }
                             Text(options.framePixelated ? String(localized: "像素画") : String(localized: "图片"))
                                 .foregroundStyle(.secondary)
-                            Button("自动", action: store.autoFrameSlices)
+                            Button("自动识别", action: store.autoFrameSlices)
                         }
                     }
-                    sliceRow(String(localized: "上切线"), \.frameSliceTop)
-                    sliceRow(String(localized: "右切线"), \.frameSliceRight)
-                    sliceRow(String(localized: "下切线"), \.frameSliceBottom)
-                    sliceRow(String(localized: "左切线"), \.frameSliceLeft)
+                    sliceRow(String(localized: "距顶部"), \.frameSliceTop)
+                    sliceRow(String(localized: "距右侧"), \.frameSliceRight)
+                    sliceRow(String(localized: "距底部"), \.frameSliceBottom)
+                    sliceRow(String(localized: "距左侧"), \.frameSliceLeft)
+                    Picker("铺设方式", selection: Binding(
+                        get: { SkinFrameEdge(rawValue: options.frameEdge) ?? .tile },
+                        set: { v in store.updateAppearance { $0.frameEdge = v.rawValue } }
+                    )) {
+                        Text("平铺").tag(SkinFrameEdge.tile)
+                        Text("拉伸").tag(SkinFrameEdge.stretch)
+                    }
+                    .pickerStyle(.segmented)
+                    // 像素画按整数倍放大，每个像素画成 1～8 pt；普通图片按比例
+                    if options.framePixelated {
+                        sliderRow(
+                            title: String(localized: "缩放"),
+                            value: Binding(get: { store.appearance.frameScale.rounded() },
+                                           set: { v in store.updateAppearance { $0.frameScale = max(1, v.rounded()) } }),
+                            range: 1...8, step: 1, unit: "×"
+                        )
+                    } else {
+                        sliderRow(
+                            title: String(localized: "缩放"),
+                            value: Binding(get: { (store.appearance.frameScale * 200).rounded() },
+                                           set: { v in store.updateAppearance { $0.frameScale = v / 200 } }),
+                            range: 50...400, step: 5, unit: "%"
+                        )
+                    }
                 }
-                Picker("边的铺法", selection: Binding(
-                    get: { SkinFrameEdge(rawValue: options.frameEdge) ?? .tile },
-                    set: { v in store.updateAppearance { $0.frameEdge = v.rawValue } }
-                )) {
-                    Text("平铺").tag(SkinFrameEdge.tile)
-                    Text("拉伸").tag(SkinFrameEdge.stretch)
-                }
-                .pickerStyle(.segmented)
-                // 像素画按整数倍放大，每个像素画成 1～8 pt；普通图片按比例
-                if options.framePixelated {
-                    sliderRow(
-                        title: String(localized: "缩放"),
-                        value: Binding(get: { store.appearance.frameScale.rounded() },
-                                       set: { v in store.updateAppearance { $0.frameScale = max(1, v.rounded()) } }),
-                        range: 1...8, step: 1, unit: "×"
-                    )
-                } else {
-                    sliderRow(
-                        title: String(localized: "缩放"),
-                        value: Binding(get: { (store.appearance.frameScale * 200).rounded() },
-                                       set: { v in store.updateAppearance { $0.frameScale = v / 200 } }),
-                        range: 50...400, step: 5, unit: "%"
-                    )
-                }
-                Toggle("候选避开边框", isOn: Binding(
-                    get: { options.framePadding },
-                    set: { v in store.updateAppearance { $0.framePadding = v } }
-                ))
             }
         } header: {
-            Text("图片边框")
+            Text("边缘装饰")
         } footer: {
-            Text("整张图按九宫格切开：四角保持原样，四条边沿候选框伸缩，切线可自动识别或手动调。分块时四角和四边分别导入，角贴在候选框四角，边夹在两角之间、外沿对齐，角比边厚时向内突出。平铺的像素画边从两端向中间铺，两头都是完整的图案。")
+            if options.frameMode == SkinFrameMode.pieces.rawValue {
+                Text("放大装饰时，候选框大小保持不变。水平偏移为正时向右移，垂直偏移为正时向上移。")
+            } else {
+                Text("导入一张边框图，系统会自动识别四角和四边。四角保持原样，四边可平铺或拉伸。")
+            }
+        }
+        .disabled(store.skinBusy)
+    }
+
+    @ViewBuilder
+    private var pieceEditor: some View {
+        HStack(spacing: 20) {
+            Grid(horizontalSpacing: 4, verticalSpacing: 4) {
+                GridRow { cell(.topLeft); cell(.top); cell(.topRight) }
+                GridRow {
+                    cell(.left)
+                    Text("候选框").font(.caption).foregroundStyle(.secondary)
+                        .frame(width: 112, height: 40)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                    cell(.right)
+                }
+                GridRow { cell(.bottomLeft); cell(.bottom); cell(.bottomRight) }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                if let piece = selectedPiece {
+                    let exists = options.framePieces[piece.rawValue] != nil
+                    HStack {
+                        Text(Self.pieceTitle(piece)).fontWeight(.medium)
+                        if store.skinBusy { ProgressView().controlSize(.small) }
+                    }
+                    HStack {
+                        Button(exists ? String(localized: "更换…") : String(localized: "选择图片…")) {
+                            store.chooseSkinImage { store.importFramePiece(piece, from: $0) }
+                        }
+                        if exists { Button("移除") { store.clearFramePiece(piece) } }
+                    }
+                } else {
+                    Text("选择一条边或一个角").foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 6)
+        if let piece = selectedPiece, options.framePieces[piece.rawValue] != nil {
+            partControls(piece)
         }
     }
 
-    private func reprocessFrame() {
-        if SkinFrameMode(rawValue: store.appearance.frameMode) == .pieces { store.reprocessFramePieces() } else { store.reprocessFrame() }
+    private func cell(_ piece: FramePiece) -> some View {
+        FrameCell(piece: piece, image: store.skinFrame[piece], selected: selectedPiece == piece) {
+            selectedPiece = piece
+        }
+    }
+
+    @ViewBuilder
+    private func partControls(_ piece: FramePiece) -> some View {
+        let part = options.partOptions[piece.rawValue] ?? FramePart()
+        if !piece.isCorner {
+            Picker("铺设方式", selection: Binding(
+                get: { part.edge },
+                set: { v in store.updatePart(piece) { $0.edge = v } }
+            )) {
+                Text("平铺").tag(SkinFrameEdge.tile)
+                Text("拉伸").tag(SkinFrameEdge.stretch)
+            }
+            .pickerStyle(.segmented)
+        }
+        let factor = part.pixelated ? 1.0 : 200.0
+        sliderRow(title: String(localized: "缩放"),
+                  value: Binding(get: { (store.appearance.part(piece).scale * factor).rounded() },
+                                 set: { v in store.updatePart(piece) { $0.scale = v / factor } }),
+                  range: part.pixelated ? 1...8 : 50...400, step: part.pixelated ? 1 : 5,
+                  unit: part.pixelated ? "×" : "%")
+            .id("scale-\(piece.rawValue)-\(part.pixelated)")
+        offsetRow(piece, String(localized: "水平偏移"), \.x)
+        offsetRow(piece, String(localized: "垂直偏移"), \.y)
+        Toggle("去除纯色背景", isOn: Binding(
+            get: { part.removeBackground },
+            set: { v in store.reprocessPiece(piece) { $0.removeBackground = v } }
+        ))
+        Toggle("还原像素画", isOn: Binding(
+            get: { part.restorePixels },
+            set: { v in store.reprocessPiece(piece) { $0.restorePixels = v } }
+        ))
+        Button("恢复当前位置的默认设置") {
+            store.reprocessPiece(piece) { $0 = FramePart() }
+        }
+    }
+
+    private func offsetRow(_ piece: FramePiece, _ title: String, _ key: WritableKeyPath<FramePart, Double>) -> some View {
+        sliderRow(title: title,
+                  value: Binding(get: { store.appearance.part(piece)[keyPath: key] },
+                                 set: { v in store.updatePart(piece) { $0[keyPath: key] = v } }),
+                  range: FramePart.offsetRange, step: 0.5, unit: "pt")
+            .id("\(piece.rawValue)-\(title)")
     }
 
     private func sliceRow(_ title: String, _ kp: WritableKeyPath<AppearanceSettings, Double>) -> some View {
@@ -116,5 +195,45 @@ extension AppearanceForm {
         case .bottom: return String(localized: "下边")
         case .bottomRight: return String(localized: "右下角")
         }
+    }
+}
+
+/// 悬停只更新当前格，避免鼠标经过九宫格时刷新整张表单。
+private struct FrameCell: View {
+    let piece: FramePiece
+    let image: CGImage?
+    let selected: Bool
+    let select: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        let horizontal = piece == .top || piece == .bottom
+        let vertical = piece == .left || piece == .right
+        return Button(action: select) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 5)
+                    .fill(selected ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.10))
+                if let image {
+                    Image(decorative: image, scale: 1)
+                        .resizable().scaledToFit().padding(3)
+                } else {
+                    Image(systemName: "plus").font(.caption)
+                        .opacity(selected || hovered ? 1 : 0)
+                        .foregroundStyle(Color.accentColor)
+                }
+                RoundedRectangle(cornerRadius: 5)
+                    .strokeBorder(selected ? Color.accentColor : Color.secondary.opacity(0.42),
+                                  style: StrokeStyle(lineWidth: selected ? 1.5 : 1,
+                                                     dash: image == nil && !selected ? [3, 3] : []))
+            }
+            .frame(width: horizontal ? 112 : 32, height: vertical ? 40 : 32)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(AppearanceForm.pieceTitle(piece))
+        .accessibilityLabel(AppearanceForm.pieceTitle(piece))
+        .accessibilityValue(image == nil ? Text("未设置") : Text("已设置"))
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

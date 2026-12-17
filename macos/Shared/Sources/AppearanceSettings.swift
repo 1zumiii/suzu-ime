@@ -9,7 +9,7 @@ enum SkinFrameMode: String, CaseIterable, Sendable {
     case whole, pieces   // 整张图切九宫格、八块分别导入
 }
 
-enum SkinFrameEdge: String, CaseIterable, Sendable {
+enum SkinFrameEdge: String, Codable, CaseIterable, Sendable {
     case tile, stretch   // 平铺、拉伸
 }
 
@@ -18,6 +18,18 @@ enum FramePiece: String, CaseIterable, Sendable {
     case topLeft, top, topRight, left, right, bottomLeft, bottom, bottomRight
 
     var isCorner: Bool { [.topLeft, .topRight, .bottomLeft, .bottomRight].contains(self) }
+}
+
+struct FramePart: Codable, Equatable, Sendable {
+    var scale = 0.5
+    var x = 0.0
+    var y = 0.0    // 正值向上，与挂件一致
+    var edge = SkinFrameEdge.stretch
+    var pixelated = false
+    var removeBackground = false
+    var restorePixels = false
+
+    static let offsetRange = -64.0...64.0
 }
 
 struct AppearanceSettings: Codable, Equatable, Sendable {
@@ -79,7 +91,7 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     static let backgroundScrollSpeedRange: ClosedRange<Double> = 2...80
 
     // 图片边框：整张图按九宫格切开（frameSlice* 为切线，单位是处理后图片的像素），或者八块分别导入（framePieces）。
-    // 四个角贴在候选框四角，四条边夹在两角之间，外沿对齐；角比边厚时角向内突出，边按自身厚度画。
+    // 装饰从候选框边缘向外延伸，不占候选框内边距。
     var frameMode: String = SkinFrameMode.whole.rawValue
     var frameImage: String = ""
     var frameSource: String = ""
@@ -92,9 +104,21 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     var frameSliceLeft: Double = 0
     var framePieces: [String: String] = [:]        // 位置 → 处理后的图片
     var framePieceSources: [String: String] = [:]  // 位置 → 原图
+    var frameParts: [String: FramePart] = [:]
+
+    func part(_ piece: FramePiece) -> FramePart {
+        if frameMode == SkinFrameMode.pieces.rawValue {
+            if let part = frameParts[piece.rawValue] { return part }
+            if framePieces[piece.rawValue] == nil { return FramePart() }
+        }
+        return FramePart(scale: frameScale, edge: SkinFrameEdge(rawValue: frameEdge) ?? .tile,
+                         pixelated: framePixelated, removeBackground: frameRemoveBackground,
+                         restorePixels: frameRestorePixels)
+    }
+
     var frameEdge: String = SkinFrameEdge.tile.rawValue
     var frameScale: Double = 2                     // 每个图片像素画成多少 pt
-    var framePadding: Bool = true                  // 内边距加上边框厚度，候选不压在边框上
+    var framePadding: Bool = true                  // 仅保留旧配置字段，装饰不参与候选框布局
     static let frameScaleRange: ClosedRange<Double> = 0.25...8
 
     var hasFrame: Bool {
@@ -147,6 +171,7 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         read(.frameSliceTop, &frameSliceTop); read(.frameSliceRight, &frameSliceRight)
         read(.frameSliceBottom, &frameSliceBottom); read(.frameSliceLeft, &frameSliceLeft)
         read(.framePieces, &framePieces); read(.framePieceSources, &framePieceSources)
+        read(.frameParts, &frameParts)
         read(.frameEdge, &frameEdge); read(.frameScale, &frameScale); read(.framePadding, &framePadding)
         read(.widgetImage, &widgetImage); read(.widgetSource, &widgetSource)
         read(.widgetRemoveBackground, &widgetRemoveBackground); read(.widgetRestorePixels, &widgetRestorePixels)
@@ -255,6 +280,17 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         if SkinFrameMode(rawValue: c.frameMode) == nil { c.frameMode = SkinFrameMode.whole.rawValue }
         if SkinFrameEdge(rawValue: c.frameEdge) == nil { c.frameEdge = SkinFrameEdge.tile.rawValue }
         c.frameScale = c.frameScale.clamped(to: Self.frameScaleRange)
+        for piece in FramePiece.allCases {
+            let key = piece.rawValue
+            guard c.framePieces[key] != nil else { c.frameParts[key] = nil; continue }
+            var part = c.frameParts[key] ?? FramePart(scale: c.frameScale, edge: SkinFrameEdge(rawValue: c.frameEdge) ?? .tile,
+                                                      pixelated: c.framePixelated, removeBackground: c.frameRemoveBackground,
+                                                      restorePixels: c.frameRestorePixels)
+            part.scale = part.pixelated ? part.scale.rounded().clamped(to: 1...8) : part.scale.clamped(to: 0.25...2)
+            part.x = part.x.clamped(to: FramePart.offsetRange)
+            part.y = part.y.clamped(to: FramePart.offsetRange)
+            c.frameParts[key] = part
+        }
         for kp in [\AppearanceSettings.frameSliceTop, \.frameSliceRight, \.frameSliceBottom, \.frameSliceLeft] {
             c[keyPath: kp] = max(0, c[keyPath: kp].rounded())
         }

@@ -16,7 +16,7 @@ extension AppearanceForm {
                     ))
                 }
                 if let bg = store.skinBackground {
-                    LabeledContent("处理结果") {
+                    LabeledContent("图片信息") {
                         HStack(spacing: 8) {
                             if store.skinBusy { ProgressView().controlSize(.small) }
                             Text(options.backgroundPixelated
@@ -30,7 +30,7 @@ extension AppearanceForm {
                     get: { SkinFit(rawValue: options.backgroundFit) ?? .height },
                     set: { v in store.updateAppearance { $0.backgroundFit = v.rawValue } }
                 )) {
-                    Text("按高度裁切").tag(SkinFit.height)
+                    Text("适应高度").tag(SkinFit.height)
                     Text("铺满").tag(SkinFit.fill)
                     Text("完整显示").tag(SkinFit.fit)
                     Text("平铺").tag(SkinFit.tile)
@@ -46,17 +46,17 @@ extension AppearanceForm {
                             Text("右对齐").tag(1.0)
                         }
                         .pickerStyle(.segmented)
-                        Picker("超出图片宽度时", selection: Binding(
+                        Picker("图片宽度不足时", selection: Binding(
                             get: { options.backgroundRepeat },
                             set: { v in store.updateAppearance { $0.backgroundRepeat = v } }
                         )) {
                             Text("显示底色").tag(false)
-                            Text("重复拼接").tag(true)
+                            Text("重复平铺").tag(true)
                         }
                     }
                 }
                 // 滚动只在按高度裁切下有意义：其他填充方式下打开时自动切过去
-                Toggle("缓慢滚动", isOn: Binding(
+                Toggle("自动滚动", isOn: Binding(
                     get: { options.backgroundScroll && options.backgroundFit == SkinFit.height.rawValue },
                     set: { v in store.updateAppearance {
                         $0.backgroundScroll = v
@@ -84,7 +84,7 @@ extension AppearanceForm {
         } header: {
             Text("背景图片")
         } footer: {
-            Text("按高度裁切时图片保持原比例，候选框越宽露出越多，适合横向长图，也可以打开缓慢滚动。图片上方可以盖一层蒙版：深色蒙版配浅色文字，浅色蒙版配深色文字，能让候选更清楚。")
+            Text("横向长图可选“适应高度”。开启自动滚动后，图片会向左循环滚动。文字看不清时，可加深或调淡蒙版。")
         }
 
         Section {
@@ -100,7 +100,7 @@ extension AppearanceForm {
                     set: { v in store.appearance.widgetRestorePixels = v; store.reprocessWidget() }
                 ))
                 if let widget = store.skinWidget {
-                    LabeledContent("处理结果") {
+                    LabeledContent("图片信息") {
                         HStack(spacing: 8) {
                             if store.skinBusy { ProgressView().controlSize(.small) }
                             Text(widgetSummary(widget)).foregroundStyle(.secondary)
@@ -117,7 +117,7 @@ extension AppearanceForm {
                                    set: { v in store.updateAppearance { $0.widgetSize = v / 100 * 40 } }),
                     range: 40...400, step: 5, unit: "%"
                 )
-                Picker("锚点", selection: Binding(
+                Picker("对齐方式", selection: Binding(
                     get: { options.widgetAnchor },
                     set: { v in store.updateAppearance { $0.widgetAnchor = v; $0.widgetX = v == 0 ? 8 : (v == 1 ? -8 : 0) } }
                 )) {
@@ -142,7 +142,7 @@ extension AppearanceForm {
         } header: {
             Text("小挂件")
         } footer: {
-            Text("支持 PNG、GIF 和 APNG，动图循环播放，仅在有候选时显示。在预览中拖动挂件可调整位置，松手后自动选择最近的锚点，候选框宽度变化时挂件随锚点移动。")
+            Text("拖动预览中的挂件即可调整位置。挂件只在候选词出现时显示。支持 PNG、GIF 和 APNG，动图会循环播放。")
         }
     }
 

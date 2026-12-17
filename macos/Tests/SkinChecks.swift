@@ -102,10 +102,45 @@ enum SkinChecks {
         try check(back.frames.count == 3 && back.pixelSize == CGSize(width: 6, height: 4), "apng frames")
         try check(zip(back.delays, [0.05, 0.2, 0.1]).allSatisfy { abs($0 - $1) < 0.011 }, "apng delays \(back.delays)")
         try check(SkinImages.load(url, maxFrames: 1)?.frames.count == 1, "first frame only")
+        try checkFrameDecorations(frames[0])
         let layer = CALayer()
         SkinImages.apply(back, to: layer, pixelated: true)
         try check(layer.animation(forKey: "skin") != nil && layer.magnificationFilter == .nearest, "animated layer")
         SkinImages.apply(nil, to: layer, pixelated: false)
         try check(layer.animation(forKey: "skin") == nil && layer.contents == nil, "layer cleared")
+    }
+
+    private static func checkFrameDecorations(_ image: CGImage) throws {
+        let old = #"{"frameMode":"pieces","framePieces":{"top":"snow.png","left":"side.png"},"frameScale":0.75,"frameEdge":"stretch","framePadding":true}"#
+        var settings = try JSONDecoder().decode(AppearanceSettings.self, from: Data(old.utf8)).clamped()
+        try check(settings.part(.top).scale == 0.75 && settings.part(.left).edge == .stretch, "legacy frame options")
+        let box = CGRect(x: 12, y: 18, width: 200, height: 32)
+        let pieces: SkinFrame.Pieces = [.top: image, .left: image]
+        let before = SkinFrame.Style(settings)
+        settings.frameParts["top"] = FramePart(scale: 2, x: 3, y: 4, pixelated: true)
+        let after = SkinFrame.Style(settings)
+        let canvas = after.canvas(pieces, box: box)
+        try check(before.rect(.top, image: image, box: box).minY == box.maxY
+                  && after.rect(.top, image: image, box: box) == CGRect(x: 15, y: 54, width: 200, height: 8)
+                  && canvas.maxY == 62 && canvas.maxX == 215, "outward scaling and offset")
+        try check(before.rect(.left, image: image, box: box) == after.rect(.left, image: image, box: box)
+                  && SkinBackground.Style(settings) == SkinBackground.Style(AppearanceSettings()), "other pieces and background unchanged")
+        let layer = CALayer()
+        SkinFrame.layout(pieces, in: layer, box: box, style: after, screenScale: 2)
+        let top = layer.sublayers?.first
+        try check(top?.frame == CGRect(x: 15, y: 54, width: 200, height: 8)
+                  && top?.sublayers?.first?.magnificationFilter == .nearest
+                  && layer.sublayers?.last?.sublayers?.first?.magnificationFilter == .linear, "mixed frame filters")
+        let decoded = try JSONDecoder().decode(AppearanceSettings.self, from: JSONEncoder().encode(settings))
+        try check(decoded.clamped() == settings, "part options round trip")
+        settings.frameMode = "whole"
+        settings.frameScale = 1
+        let whole = SkinFrame.Style(settings)
+        let all = Dictionary(uniqueKeysWithValues: FramePiece.allCases.map { ($0, image) })
+        try check(whole.canvas(all, box: box) == box.insetBy(dx: -6, dy: -4), "whole image surrounds box")
+        for piece in FramePiece.allCases {
+            let rect = whole.rect(piece, image: image, box: box)
+            try check(rect.intersection(box).isEmpty, "decoration stays outside: \(piece)")
+        }
     }
 }

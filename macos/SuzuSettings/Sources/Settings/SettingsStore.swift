@@ -38,7 +38,6 @@ final class SettingsStore: ObservableObject {
     @Published var skinBackground: CGImage?      // 设置页预览用的背景图与挂件（见 SkinStore.swift）
     @Published var skinWidget: SkinAnimation?
     @Published var skinFrame: SkinFrame.Pieces = [:]     // 图片边框的八块（见 SkinStore.swift）
-    var framePiecePixelArt: [String: Bool] = [:]          // 本次运行中各分块是否识别成像素画
     @Published var skinBusy = false
 
     @Published var emojiEntries: [SettingsBridge.EmojiEntry] = []
@@ -186,6 +185,7 @@ final class SettingsStore: ObservableObject {
         for kp in [\AppearanceSettings.frameSliceTop, \.frameSliceRight, \.frameSliceBottom, \.frameSliceLeft, \.frameScale] {
             next[keyPath: kp] = cur[keyPath: kp]
         }
+        next.frameParts = cur.frameParts
         next.framePieces = cur.framePieces; next.framePieceSources = cur.framePieceSources
         appearance = next
         saveAppearanceImmediately()

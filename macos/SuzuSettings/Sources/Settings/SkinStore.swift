@@ -238,87 +238,83 @@ extension SettingsStore {
         reloadFramePreview()
     }
 
-    /// 分块：一块一块导入，每块单独处理，像素画状态以所有块都是像素画为准
     func importFramePiece(_ piece: FramePiece, from url: URL) {
-        guard let source = copySkinSource(url, prefix: "frame-\(piece.rawValue)-source") else { return }
-        let removeBackground = appearance.frameRemoveBackground, restorePixels = appearance.frameRestorePixels
+        guard !skinBusy, let source = copySkinSource(url, prefix: "frame-\(piece.rawValue)-source") else { return }
+        processPiece(piece, source: source, part: appearance.part(piece))
+    }
+
+    func updatePart(_ piece: FramePiece, _ edit: (inout FramePart) -> Void) {
+        guard appearance.frameMode == SkinFrameMode.pieces.rawValue, appearance.framePieces[piece.rawValue] != nil else { return }
+        var part = appearance.part(piece)
+        edit(&part)
+        updateAppearance { $0.frameParts[piece.rawValue] = part }
+    }
+
+    func reprocessPiece(_ piece: FramePiece, _ edit: (inout FramePart) -> Void) {
+        guard !skinBusy, let source = appearance.framePieceSources[piece.rawValue] else { return }
+        var part = appearance.part(piece)
+        edit(&part)
+        processPiece(piece, source: source, part: part)
+    }
+
+    private func processPiece(_ piece: FramePiece, source: String, part: FramePart) {
+        guard let url = SkinImages.url(source, in: userDataDir) else { return }
+        let previous = appearance.framePieceSources[piece.rawValue]
         skinBusy = true
         runSkinJob({
             guard let image = SkinImages.load(url, maxFrames: 1)?.frames.first else { throw SkinImport.Failure.unreadable }
-            return try SkinImport.frame(image, removeBackground: removeBackground, restorePixels: restorePixels)
+            return try SkinImport.frame(image, removeBackground: part.removeBackground, restorePixels: part.restorePixels)
         }) { [weak self] result in
             guard let self else { return }
-            switch result {
-            case .failure:
+            guard self.appearance.framePieceSources[piece.rawValue] == previous else { return }
+            guard case .success(let out) = result else {
+                if previous != source { self.removeSkinFileNamed(source) }
                 self.appearanceToast = String(localized: "无法读取这张图片")
-                self.removeSkinFileNamed(source)
-            case .success(let out):
-                self.storeFramePiece(piece, image: out.image, pixelArt: out.pixelArt, source: source)
-            }
-        }
-    }
-
-    /// 切换去背景、还原像素画后，所有分块从原图重新处理
-    func reprocessFramePieces() {
-        let sources = appearance.framePieceSources
-        let removeBackground = appearance.frameRemoveBackground, restorePixels = appearance.frameRestorePixels
-        let dir = userDataDir
-        skinBusy = true
-        runSkinJob({
-            var out: [(FramePiece, CGImage, Bool, String)] = []
-            for (key, name) in sources {
-                guard let piece = FramePiece(rawValue: key), let url = SkinImages.url(name, in: dir),
-                      let image = SkinImages.load(url, maxFrames: 1)?.frames.first else { continue }
-                let r = try SkinImport.frame(image, removeBackground: removeBackground, restorePixels: restorePixels)
-                out.append((piece, r.image, r.pixelArt, name))
-            }
-            return out
-        }) { [weak self] result in
-            guard let self, case .success(let pieces) = result else {
-                self?.appearanceToast = String(localized: "无法读取这张图片")
                 return
             }
-            for (piece, image, pixelArt, source) in pieces {
-                self.storeFramePiece(piece, image: image, pixelArt: pixelArt, source: source)
+            var next = part
+            if next.pixelated != out.pixelArt {
+                next.pixelated = out.pixelArt
+                next.scale = out.pixelArt ? 2 : 0.5
             }
+            self.storeFramePiece(piece, image: out.image, part: next, source: source)
         }
     }
 
     func clearFramePiece(_ piece: FramePiece) {
+        let before = appearance
         let old = [appearance.framePieces[piece.rawValue], appearance.framePieceSources[piece.rawValue]]
         appearance.framePieces[piece.rawValue] = nil
         appearance.framePieceSources[piece.rawValue] = nil
-        refreshFramePixelated()
+        appearance.frameParts[piece.rawValue] = nil
         saveAppearanceImmediately()
+        guard appearanceToast == nil else { appearance = before; return }
         old.compactMap { $0 }.forEach(removeSkinFileNamed)
         reloadFramePreview()
     }
 
-    private func storeFramePiece(_ piece: FramePiece, image: CGImage, pixelArt: Bool, source: String) {
+    private func storeFramePiece(_ piece: FramePiece, image: CGImage, part: FramePart, source: String) {
         do {
             let name = "frame-\(piece.rawValue)-\(Self.newSkinID()).png"
             try SkinImages.writePNG(SkinAnimation(frames: [image], delays: [0.1]), to: skinsDir.appendingPathComponent(name))
             let oldImage = appearance.framePieces[piece.rawValue]
             let oldSource = appearance.framePieceSources[piece.rawValue]
-            let wasEmpty = appearance.framePieces.isEmpty
+            let before = appearance
             appearance.framePieces[piece.rawValue] = name
             appearance.framePieceSources[piece.rawValue] = source
-            framePiecePixelArt[piece.rawValue] = pixelArt
-            refreshFramePixelated()
-            if wasEmpty { appearance.frameScale = appearance.framePixelated ? 2 : 0.5 }
+            appearance.frameParts[piece.rawValue] = part
             saveAppearanceImmediately()
+            guard appearanceToast == nil else {
+                appearance = before
+                removeSkinFileNamed(name)
+                return
+            }
             if let oldImage { removeSkinFileNamed(oldImage) }
             if let oldSource, oldSource != source { removeSkinFileNamed(oldSource) }
             reloadFramePreview()
         } catch {
             appearanceToast = String(localized: "保存图片失败：\(error.localizedDescription)")
         }
-    }
-
-    /// 所有分块都识别成像素画时才按像素画画（最近邻、整数倍），否则按普通图片
-    private func refreshFramePixelated() {
-        let keys = appearance.framePieces.keys
-        appearance.framePixelated = !keys.isEmpty && keys.allSatisfy { framePiecePixelArt[$0] ?? appearance.framePixelated }
     }
 
     private func processFrame(source: String, replacingSource oldSource: String?, resetSlices: Bool) {

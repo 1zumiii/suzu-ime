@@ -83,8 +83,7 @@ final class CandidatePanel: NSPanel {
         let padY: CGFloat
         let showPagination: Bool
 
-        /// frame：图片边框让出的距离，加到内边距上（左右、上下各取较厚的一侧）
-        init(_ s: AppearanceSettings, frame: NSEdgeInsets = NSEdgeInsetsZero) {
+        init(_ s: AppearanceSettings) {
             panelBackground = AppearanceSettings.nsColor(hex: s.panelBackgroundHex, fallback: .white)
             highlightBackground = AppearanceSettings.nsColor(
                 hex: s.highlightBackgroundHex,
@@ -104,8 +103,8 @@ final class CandidatePanel: NSPanel {
             itemHeight = CGFloat(s.itemHeight)
             itemPaddingX = CGFloat(s.itemPaddingX)
             itemSpacing = CGFloat(s.itemSpacing)
-            padX = CGFloat(s.panelPaddingX) + max(frame.left, frame.right)
-            padY = CGFloat(s.panelPaddingY) + max(frame.top, frame.bottom)
+            padX = CGFloat(s.panelPaddingX)
+            padY = CGFloat(s.panelPaddingY)
             showPagination = s.showPagination
         }
     }
@@ -138,6 +137,7 @@ final class CandidatePanel: NSPanel {
     private var itemWidths: [CGFloat] = []
     private var page: CandidatePage?
     private var noticeText: String?
+    private var placement: (anchor: NSRect, hostLevel: Int)?
     private var onAction: ((Action) -> Void)?
     private var totalItemsWidth: CGFloat = 0
 
@@ -147,9 +147,7 @@ final class CandidatePanel: NSPanel {
     init() {
         let initial = AppearanceSettings.load()
         self.appearanceSettings = initial
-        let pieces = SkinFrame.load(initial)
-        self.framePieces = pieces
-        self.theme = ResolvedTheme(initial, frame: Self.frameInsets(initial, pieces))
+        self.theme = ResolvedTheme(initial)
         super.init(contentRect: NSRect(x: 0, y: 0, width: 1, height: 1),
                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         isOpaque = false
@@ -200,12 +198,13 @@ final class CandidatePanel: NSPanel {
         let skinChanged = Self.skinFields(nextAppearance) != Self.skinFields(appearanceSettings)
         appearanceSettings = nextAppearance
         if skinChanged { loadSkin(nextAppearance, from: userDataDir) }
-        theme = ResolvedTheme(nextAppearance, frame: Self.frameInsets(nextAppearance, framePieces))
+        theme = ResolvedTheme(nextAppearance)
         themeVersion &+= 1
         applyThemeChrome()
-        if let currentPage = page {
-            rebuildRows(currentPage.rows)
-            refreshHighlight(currentPage.highlighted)
+        // 装饰可能伸出原窗口，已显示的候选框也要重新计算透明区域。
+        if isVisible, let placement, let onAction {
+            show(page: page, message: noticeText, anchor: placement.anchor,
+                 hostLevel: placement.hostLevel, onAction: onAction)
         }
     }
 
@@ -214,10 +213,6 @@ final class CandidatePanel: NSPanel {
         [s.backgroundImage, s.widgetImage, String(s.widgetPixelated), s.frameMode, s.frameImage,
          "\(s.frameSliceTop),\(s.frameSliceRight),\(s.frameSliceBottom),\(s.frameSliceLeft)",
          s.framePieces.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ";")]
-    }
-
-    private static func frameInsets(_ s: AppearanceSettings, _ pieces: SkinFrame.Pieces) -> NSEdgeInsets {
-        s.framePadding && !pieces.isEmpty ? SkinFrame.contentInsets(pieces, scale: s.frameScale) : NSEdgeInsetsZero
     }
 
     private func loadSkin(_ s: AppearanceSettings, from userDataDir: URL) {
@@ -279,6 +274,7 @@ final class CandidatePanel: NSPanel {
             return
         }
         let screen = screens[index]
+        placement = (anchor, hostLevel)
         self.onAction = onAction
         let themeChanged = renderedThemeVersion != themeVersion
         let needsLayout = themeChanged || page != newPage || noticeText != message
@@ -327,14 +323,19 @@ final class CandidatePanel: NSPanel {
             return NSRect(x: (rect.minX * scale).rounded() / scale, y: (rect.minY * scale).rounded() / scale,
                           width: rect.width, height: rect.height)
         }
-        let frame = widgetRect.map { box.union($0) } ?? box
+        let localBox = CGRect(origin: .zero, size: box.size)
+        let canvas = isStandaloneNotice ? localBox : (frameView.style?.canvas(framePieces, box: localBox).integral ?? localBox)
+        let decorated = canvas.offsetBy(dx: box.minX, dy: box.minY)
+        let frame = widgetRect.map { decorated.union($0) } ?? decorated
         let nextLevel = NSWindow.Level(rawValue: max(NSWindow.Level.popUpMenu.rawValue, hostLevel + 1))
         if level != nextLevel { level = nextLevel }
         let boxInWindow = box.offsetBy(dx: -frame.minX, dy: -frame.minY)
         let resized = background.frame.size != box.size
         if self.frame != frame { setFrame(frame, display: false) }
         if background.frame != boxInWindow { background.frame = boxInWindow }
-        if frameView.frame != boxInWindow { frameView.frame = boxInWindow }
+        let artRect = decorated.offsetBy(dx: -frame.minX, dy: -frame.minY)
+        frameView.panelRect = localBox.offsetBy(dx: -canvas.minX, dy: -canvas.minY)
+        if frameView.frame != artRect { frameView.frame = artRect }
         frameView.isHidden = framePieces.isEmpty || isStandaloneNotice
         widgetView.isHidden = widgetRect == nil
         if let widgetRect {
@@ -351,11 +352,12 @@ final class CandidatePanel: NSPanel {
         }
         ignoresMouseEvents = newPage == nil
         if !isVisible { orderFrontRegardless() }
-        if widgetRect != nil { invalidateShadow() }
+        if widgetRect != nil || !framePieces.isEmpty { invalidateShadow() }
     }
 
     func hide() {
         orderOut(nil)
+        placement = nil
         onAction = nil
         // A panel outlives the host session. Drop its candidate strings too.
         if page != nil { rebuildRows([]) }

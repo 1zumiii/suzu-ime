@@ -111,11 +111,11 @@ struct AppearanceOptions: Equatable {
     let frameImage: String
     let frameSource: String
     let framePieces: [String: String]
+    let partOptions: [String: FramePart]
     let framePixelated: Bool
     let frameRemoveBackground: Bool
     let frameRestorePixels: Bool
     let frameEdge: String
-    let framePadding: Bool
 
     init(_ a: AppearanceSettings) {
         fontFamily = a.fontFamily
@@ -140,11 +140,15 @@ struct AppearanceOptions: Equatable {
         frameImage = a.frameImage
         frameSource = a.frameSource
         framePieces = a.framePieces
+        // 连续变化的偏移和缩放只由滑块、预览订阅。
+        partOptions = a.frameParts.mapValues {
+            FramePart(edge: $0.edge, pixelated: $0.pixelated, removeBackground: $0.removeBackground,
+                      restorePixels: $0.restorePixels)
+        }
         framePixelated = a.framePixelated
         frameRemoveBackground = a.frameRemoveBackground
         frameRestorePixels = a.frameRestorePixels
         frameEdge = a.frameEdge
-        framePadding = a.framePadding
     }
 }
 
@@ -152,6 +156,7 @@ struct AppearanceForm: View {
     @ObservedObject var store: SettingsStore
     let page: AppearancePage
     let options: AppearanceOptions
+    @State var selectedPiece: FramePiece?
 
     var body: some View {
         SettingsForm {
@@ -256,7 +261,7 @@ struct AppearanceForm: View {
                         unit: "pt"
                     )
                     sliderRow(
-                        title: String(localized: "左右内边距"),
+                        title: String(localized: "候选框左右留白"),
                         value: Binding(
                             get: { store.appearance.panelPaddingX },
                             set: { v in store.updateAppearance { $0.panelPaddingX = v } }
@@ -266,7 +271,7 @@ struct AppearanceForm: View {
                         unit: "pt"
                     )
                     sliderRow(
-                        title: String(localized: "上下内边距"),
+                        title: String(localized: "候选框上下留白"),
                         value: Binding(
                             get: { store.appearance.panelPaddingY },
                             set: { v in store.updateAppearance { $0.panelPaddingY = v } }
@@ -287,9 +292,9 @@ struct AppearanceForm: View {
     /// 边框：统一粗细，或打开“四边分别设置”后逐边调
     @ViewBuilder
     private var borderSection: some View {
-        Section("边框") {
-            colorRow(String(localized: "边框颜色"), hex: \.borderColorHex)
-            Toggle("四边分别设置", isOn: Binding(
+        Section("候选框描边") {
+            colorRow(String(localized: "描边颜色"), hex: \.borderColorHex)
+            Toggle("分别设置四边粗细", isOn: Binding(
                 get: { options.borderPerSide },
                 set: { on in
                     store.updateAppearance {
@@ -398,11 +403,6 @@ struct CandidatePreviewBar: View {
     var frame: SkinFrame.Pieces = [:]
     var moveWidget: ((Double, Double, Double) -> Void)? = nil
 
-    /// 与候选框一致：开了“候选避开边框”时内边距加上边框厚度
-    private var frameInsets: NSEdgeInsets {
-        appearance.framePadding && !frame.isEmpty ? SkinFrame.contentInsets(frame, scale: appearance.frameScale) : NSEdgeInsetsZero
-    }
-
     private var isDarkCanvas: Bool {
         switch backdrop {
         case .system: return colorScheme == .dark
@@ -440,6 +440,7 @@ struct CandidatePreviewBar: View {
                 .controlSize(.small)
             }
 
+            let space = decorationSpace
             ViewThatFits(in: .horizontal) {
                 previewPanel(candidateCount: 5)
                 previewPanel(candidateCount: 4)
@@ -449,7 +450,8 @@ struct CandidatePreviewBar: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 16)
-            .padding(.top, widgetReserve)
+            .padding(.top, max(widgetReserve, space.top))
+            .padding(.bottom, space.bottom)
             .frame(maxWidth: .infinity)
             .background(canvasBackground, in: RoundedRectangle(cornerRadius: 10))
             .overlay(
@@ -457,6 +459,14 @@ struct CandidatePreviewBar: View {
                     .strokeBorder(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.5)
             )
         }
+    }
+
+    // 只给预览画布留白，不让装饰改变候选数或背景尺寸。
+    private var decorationSpace: (top: CGFloat, bottom: CGFloat) {
+        guard !frame.isEmpty else { return (0, 0) }
+        let box = CGRect(x: 0, y: 0, width: 100, height: appearance.itemHeight + 2 * appearance.panelPaddingY)
+        let area = SkinFrame.Style(appearance).canvas(frame, box: box)
+        return (min(80, max(0, area.maxY - box.maxY - 12)), min(80, max(0, -area.minY - 12)))
     }
 
     /// 给挂件预留的高度只随挂件大小变，不随拖动变，候选框在预览里的位置保持不动
@@ -468,8 +478,8 @@ struct CandidatePreviewBar: View {
     private func previewPanel(candidateCount: Int) -> some View {
         PreviewCandidates(appearance: appearance, candidateCount: candidateCount)
             .equatable()
-            .padding(.horizontal, appearance.panelPaddingX + max(frameInsets.left, frameInsets.right))
-            .padding(.vertical, appearance.panelPaddingY + max(frameInsets.top, frameInsets.bottom))
+            .padding(.horizontal, appearance.panelPaddingX)
+            .padding(.vertical, appearance.panelPaddingY)
             .background {
                 // 底色用直角矩形、整体只裁一次圆角：分别裁圆角时两层的半透明边缘叠在一起，角上会透出一圈底色
                 Rectangle()
@@ -479,7 +489,20 @@ struct CandidatePreviewBar: View {
                     .clipShape(RoundedRectangle(cornerRadius: appearance.cornerRadius, style: .continuous))
                     .shadow(color: .black.opacity(isDarkCanvas ? 0.35 : 0.12), radius: 8, y: 3)
             }
-            .overlay { if !frame.isEmpty { PreviewFrame(pieces: frame, style: SkinFrame.Style(appearance)) } }
+            .overlay {
+                if !frame.isEmpty {
+                    GeometryReader { proxy in
+                        let style = SkinFrame.Style(appearance)
+                        let box = CGRect(origin: .zero, size: proxy.size)
+                        let canvas = style.canvas(frame, box: box).integral
+                        PreviewFrame(pieces: frame, style: style,
+                                     panelRect: box.offsetBy(dx: -canvas.minX, dy: -canvas.minY))
+                            .frame(width: canvas.width, height: canvas.height)
+                            .offset(x: canvas.minX, y: box.height - canvas.maxY)
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
             .fixedSize()
             .modifier(PreviewWidget(appearance: appearance, widget: widget, move: moveWidget))
             .accessibilityElement(children: .ignore)
@@ -604,7 +627,7 @@ private struct PreviewWidget: ViewModifier {
                             .contentShape(Rectangle())
                             .pointerStyle(move == nil ? .default : .grabIdle)
                             .gesture(dragGesture(width: size.width))
-                            .help("拖动调整挂件位置")
+                            .help("拖动挂件调整位置")
                     }
                     .offset(x: minX, y: -size.height - y)
             }
@@ -658,10 +681,12 @@ private struct PreviewBackground: NSViewRepresentable {
 private struct PreviewFrame: NSViewRepresentable {
     let pieces: SkinFrame.Pieces
     let style: SkinFrame.Style
+    let panelRect: CGRect
 
     func makeNSView(context: Context) -> SkinFrameView { SkinFrameView() }
 
     func updateNSView(_ view: SkinFrameView, context: Context) {
+        view.panelRect = panelRect
         if view.style != style { view.style = style }
         if !Self.same(view.pieces, pieces) { view.pieces = pieces }
     }
