@@ -18,16 +18,16 @@
                     <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FF17152D" />
                     <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#FF17152D" />
                     <LinearGradientBrush x:Key="PleromaCardBrush" StartPoint="0,0" EndPoint="0.25,1">
-                        <GradientStop Color="#FCFBF9" Offset="0" />
-                        <GradientStop Color="#F8F6F2" Offset="0.55" />
-                        <GradientStop Color="#F4F1EC" Offset="1" />
+                        <GradientStop Color="#DBFFFFFF" Offset="0" />
+                        <GradientStop Color="#CFF6F4FF" Offset="0.55" />
+                        <GradientStop Color="#DCEEEAFF" Offset="1" />
                     </LinearGradientBrush>
-                    <SolidColorBrush x:Key="PleromaCardStrokeBrush" Color="#E6E0D6" />
-                    <SolidColorBrush x:Key="PleromaTrayBrush" Color="#F1ECE4" />
-                    <SolidColorBrush x:Key="PleromaTrayStrokeBrush" Color="#E7DFD2" />
+                    <SolidColorBrush x:Key="PleromaCardStrokeBrush" Color="#40734FD9" />
+                    <SolidColorBrush x:Key="PleromaTrayBrush" Color="#12734FD9" />
+                    <SolidColorBrush x:Key="PleromaTrayStrokeBrush" Color="#29734FD9" />
                     <SolidColorBrush x:Key="PleromaControlBrush" Color="#FFFFFF" />
-                    <SolidColorBrush x:Key="PleromaBarTrackBrush" Color="#DAD5CC" />
-                    <SolidColorBrush x:Key="PleromaGoldBrush" Color="#BC8839" />
+                    <SolidColorBrush x:Key="PleromaBarTrackBrush" Color="#30734FD9" />
+                    <SolidColorBrush x:Key="PleromaAccentBrush" Color="#734FD9" />
                     <SolidColorBrush x:Key="PleromaSegmentTrackBrush" Color="#0E000000" />
                     <SolidColorBrush x:Key="PleromaSegmentStrokeBrush" Color="#14000000" />
                     <!-- 造词工坊（ime-198），色值照 Mac 的 WorkshopPalette。 -->
@@ -46,16 +46,16 @@
                     <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FF17152D" />
                     <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#FF17152D" />
                     <LinearGradientBrush x:Key="PleromaCardBrush" StartPoint="0,0" EndPoint="0.25,1">
-                        <GradientStop Color="#2A2A2A" Offset="0" />
-                        <GradientStop Color="#242424" Offset="0.55" />
-                        <GradientStop Color="#2D2D2D" Offset="1" />
+                        <GradientStop Color="#D63C3653" Offset="0" />
+                        <GradientStop Color="#D12D2B3D" Offset="0.55" />
+                        <GradientStop Color="#DB332F46" Offset="1" />
                     </LinearGradientBrush>
-                    <SolidColorBrush x:Key="PleromaCardStrokeBrush" Color="#49443A" />
-                    <SolidColorBrush x:Key="PleromaTrayBrush" Color="#2C2A27" />
-                    <SolidColorBrush x:Key="PleromaTrayStrokeBrush" Color="#3E3A33" />
-                    <SolidColorBrush x:Key="PleromaControlBrush" Color="#252422" />
-                    <SolidColorBrush x:Key="PleromaBarTrackBrush" Color="#64615C" />
-                    <SolidColorBrush x:Key="PleromaGoldBrush" Color="#E9B85E" />
+                    <SolidColorBrush x:Key="PleromaCardStrokeBrush" Color="#52B19AFB" />
+                    <SolidColorBrush x:Key="PleromaTrayBrush" Color="#40201D34" />
+                    <SolidColorBrush x:Key="PleromaTrayStrokeBrush" Color="#36B19AFB" />
+                    <SolidColorBrush x:Key="PleromaControlBrush" Color="#E6262336" />
+                    <SolidColorBrush x:Key="PleromaBarTrackBrush" Color="#40C5B8FF" />
+                    <SolidColorBrush x:Key="PleromaAccentBrush" Color="#A58BFF" />
                     <SolidColorBrush x:Key="PleromaSegmentTrackBrush" Color="#14FFFFFF" />
                     <SolidColorBrush x:Key="PleromaSegmentStrokeBrush" Color="#1FFFFFFF" />
                     <!-- 造词工坊（ime-198），色值照 Mac 的 WorkshopPalette。 -->
@@ -77,7 +77,7 @@
                     <SolidColorBrush x:Key="PleromaTrayStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                     <SolidColorBrush x:Key="PleromaControlBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="PleromaBarTrackBrush" Color="{ThemeResource SystemColorGrayTextColor}" />
-                    <SolidColorBrush x:Key="PleromaGoldBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="PleromaAccentBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                     <SolidColorBrush x:Key="PleromaSegmentTrackBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="PleromaSegmentStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                     <SolidColorBrush x:Key="WorkshopPurpleBrush" Color="{ThemeResource SystemColorHighlightColor}" />

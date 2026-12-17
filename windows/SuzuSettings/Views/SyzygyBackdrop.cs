@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using Microsoft.UI.Xaml.Shapes;
+using Windows.UI.ViewManagement;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -15,14 +18,25 @@ namespace SuzuSettings.Views;
 public sealed class SyzygyBackdrop : Grid
 {
     private readonly Image _image = new() { Stretch = Stretch.Fill };
+    private readonly DispatcherQueue _queue = DispatcherQueue.GetForCurrentThread();
     private readonly DispatcherQueueTimer _debounce;
     private int _generation;
+    private const double Step = 18, Origin = 10, DotRadius = 0.97;
+    private readonly Canvas _stars = new() { UseLayoutRounding = false };
+    private readonly DispatcherQueueTimer _pulse;
+    private readonly UISettings _settings = new();
+    private XamlRoot? _root;
+    private readonly List<(Ellipse Dot, double X, double Y, int Seed)> _dots = new();
 
     public SyzygyBackdrop()
     {
         IsHitTestVisible = false;
         Children.Add(_image);
-        _debounce = DispatcherQueue.GetForCurrentThread().CreateTimer();
+        Children.Add(_stars);
+        _pulse = _queue.CreateTimer();
+        _pulse.Interval = TimeSpan.FromSeconds(1.0 / 15);
+        _pulse.Tick += (_, _) => UpdateStars();
+        _debounce = _queue.CreateTimer();
         _debounce.Interval = TimeSpan.FromMilliseconds(120);
         _debounce.IsRepeating = false;
         _debounce.Tick += (_, _) => _ = RedrawAsync();
@@ -31,15 +45,33 @@ public sealed class SyzygyBackdrop : Grid
         RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => Schedule());
         Loaded += (_, _) =>
         {
-            if (XamlRoot != null) XamlRoot.Changed += (_, _) => Schedule();
+            _root = XamlRoot;
+            _root.Changed += RootChanged;
+            _settings.AnimationsEnabledChanged += MotionChanged;
+            Schedule();
+        };
+        Unloaded += (_, _) =>
+        {
+            _settings.AnimationsEnabledChanged -= MotionChanged;
+            if (_root != null) _root.Changed -= RootChanged;
+            _root = null;
             Schedule();
         };
     }
 
+    private void RootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => Schedule();
+
+    private void MotionChanged(UISettings sender, object args) =>
+        _queue.TryEnqueue(RefreshStars);
+
     private void Schedule()
     {
-        if (Visibility != Visibility.Visible) return;
+        ++_generation;
         _debounce.Stop();
+        _pulse.Stop();
+        _stars.Children.Clear();
+        _dots.Clear();
+        if (_root?.IsHostVisible != true || Visibility != Visibility.Visible) return;
         _debounce.Start();
     }
 
@@ -50,7 +82,7 @@ public sealed class SyzygyBackdrop : Grid
         double scale = XamlRoot?.RasterizationScale ?? 1.0;
         int pw = (int)Math.Ceiling(w * scale), ph = (int)Math.Ceiling(h * scale);
         bool dark = ActualTheme == ElementTheme.Dark;
-        int gen = ++_generation;
+        int gen = _generation;
         byte[] pixels;
         try
         {
@@ -66,6 +98,50 @@ public sealed class SyzygyBackdrop : Grid
         using (Stream s = bmp.PixelBuffer.AsStream()) s.Write(pixels, 0, pixels.Length);
         bmp.Invalidate();
         _image.Source = bmp;
+        RefreshStars();
+    }
+
+    // 静态底图只在尺寸、缩放或主题改变时重画。每 5×5 格复用一个亮点。
+    private void RefreshStars()
+    {
+        _pulse.Stop();
+        _stars.Children.Clear();
+        _dots.Clear();
+        if (_root?.IsHostVisible != true || Visibility != Visibility.Visible ||
+            !_settings.AnimationsEnabled || _image.Source == null) return;
+
+        _stars.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, ActualWidth, ActualHeight) };
+        var brush = new SolidColorBrush(ActualTheme == ElementTheme.Dark
+            ? Windows.UI.Color.FromArgb(255, 207, 186, 255)
+            : Windows.UI.Color.FromArgb(255, 117, 82, 237));
+        for (double x = Origin; x < ActualWidth; x += Step * 5)
+        for (double y = Origin; y < ActualHeight; y += Step * 5)
+        {
+            var dot = new Ellipse { Width = DotRadius * 2, Height = DotRadius * 2,
+                Fill = brush, UseLayoutRounding = false };
+            _stars.Children.Add(dot);
+            _dots.Add((dot, x, y, HashCode.Combine(x, y)));
+        }
+        UpdateStars();
+        _pulse.Start();
+    }
+
+    private void UpdateStars()
+    {
+        double time = Stopwatch.GetTimestamp() / (3.2 * Stopwatch.Frequency);
+        double peak = ActualTheme == ElementTheme.Dark ? 0.28 : 0.20;
+        foreach (var (dot, x, y, seed) in _dots)
+        {
+            double phase = time + (seed & 1023) / 1024.0;
+            long cycle = (long)phase;
+            // 每个区域在亮度归零时换点，重建画布也不会打断相位。
+            int index = (int)((uint)HashCode.Combine(seed, cycle) % 25);
+            double left = x + index % 5 * Step - DotRadius;
+            double top = y + index / 5 * Step - DotRadius;
+            if (Canvas.GetLeft(dot) != left) Canvas.SetLeft(dot, left);
+            if (Canvas.GetTop(dot) != top) Canvas.SetTop(dot, top);
+            dot.Opacity = peak * (0.5 - 0.5 * Math.Cos(Math.Tau * (phase - cycle)));
+        }
     }
 
     private readonly record struct Rgb(float R, float G, float B);
@@ -88,7 +164,7 @@ public sealed class SyzygyBackdrop : Grid
         double botX = w * 0.14, botY = h * 0.88, botR = w * 0.56;
         double a1X = w * 0.86, a1Y = h * 0.14, a1R = w * 0.50;
         double a2X = w * 0.05, a2Y = h * 0.95, a2R = w * 0.58;
-        const double step = 18, origin = 10, dotR = 0.97, lineHalf = 0.5;
+        const double lineHalf = 0.5;
 
         var buf = new byte[pw * ph * 4];
         Parallel.For(0, ph, py =>
@@ -120,12 +196,12 @@ public sealed class SyzygyBackdrop : Grid
                 if (d < botR) Over(indigo, bottomAlpha * (float)(1 - d / botR));
 
                 // 2. 点阵：离最近的格点多远（换算成物理像素做抗锯齿）
-                if (x >= origin - 2 && y >= origin - 2)
+                if (x >= Origin - 2 && y >= Origin - 2)
                 {
-                    double gx = origin + Math.Round((x - origin) / step) * step;
-                    double gy = origin + Math.Round((y - origin) / step) * step;
+                    double gx = Origin + Math.Round((x - Origin) / Step) * Step;
+                    double gy = Origin + Math.Round((y - Origin) / Step) * Step;
                     double dp = Math.Sqrt((x - gx) * (x - gx) + (y - gy) * (y - gy)) * scale;
-                    double cover = Math.Clamp(dotR * scale + 0.5 - dp, 0, 1);
+                    double cover = Math.Clamp(DotRadius * scale + 0.5 - dp, 0, 1);
                     if (cover > 0) Over(dotColor, dotAlpha * (float)cover);
                 }
 

@@ -155,7 +155,7 @@
                         <StackPanel Padding="18" Spacing="14">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <ui:SyzygyRingsGlyph Width="20" Height="20" VerticalAlignment="Center"
-                                                     Foreground="{ThemeResource PleromaGoldBrush}" />
+                                                     Foreground="{ThemeResource PleromaAccentBrush}" />
                                 <TextBlock VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level2">
                                     <Run Text="Syzygy" FontSize="17" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                     <Run Text="  组合推理" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -193,7 +193,7 @@
                                         <ColumnDefinition Width="{x:Bind ui:UiConverters.Star(ViewModel.WeightPercent), Mode=OneWay}" />
                                         <ColumnDefinition Width="{x:Bind ui:UiConverters.Star(ViewModel.WeightPercentB), Mode=OneWay}" />
                                     </Grid.ColumnDefinitions>
-                                    <Border CornerRadius="3" Background="{ThemeResource PleromaGoldBrush}" />
+                                    <Border CornerRadius="3" Background="{ThemeResource PleromaAccentBrush}" />
                                 </Grid>
                             </StackPanel>
 
@@ -209,7 +209,7 @@
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
-                                        <ui:BaseModelGlyph VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <ui:BaseModelGlyph VerticalAlignment="Center" Foreground="{ThemeResource PleromaAccentBrush}" />
                                         <TextBlock Text="基础模型" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         <ComboBox MinWidth="170" VerticalAlignment="Center" Style="{StaticResource SyzygyComboBoxStyle}"
                                                   ItemsSource="{x:Bind ViewModel.ModelChoices, Mode=OneWay}"
@@ -219,7 +219,7 @@
                                     </StackPanel>
                                     <Rectangle Grid.Column="1" Width="1" Height="18" Margin="10,0" Fill="{ThemeResource PleromaTrayStrokeBrush}" />
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
-                                        <ui:PartnerModelGlyph VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <ui:PartnerModelGlyph VerticalAlignment="Center" Foreground="{ThemeResource PleromaAccentBrush}" />
                                         <TextBlock Text="协同模型" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         <ComboBox MinWidth="170" VerticalAlignment="Center" Style="{StaticResource SyzygyComboBoxStyle}"
                                                   ItemsSource="{x:Bind ViewModel.ModelChoices, Mode=OneWay}"
@@ -230,7 +230,7 @@
                                     <Rectangle Grid.Column="3" Width="1" Height="18" Margin="10,0" Fill="{ThemeResource PleromaTrayStrokeBrush}" />
                                     <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
                                         <FontIcon Glyph="&#xE9E9;" FontSize="14" VerticalAlignment="Center"
-                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                  Foreground="{ThemeResource PleromaAccentBrush}" />
                                         <TextBlock Text="组合权重" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         <Button MinWidth="110" Style="{StaticResource SyzygyWeightButtonStyle}" AutomationProperties.Name="组合权重">
                                             <StackPanel Orientation="Horizontal" Spacing="4">
