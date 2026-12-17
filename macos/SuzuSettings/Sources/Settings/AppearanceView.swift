@@ -26,7 +26,8 @@ struct AppearanceView: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 CandidatePreviewBar(appearance: store.appearance, backdrop: $backdrop,
-                                    backgroundImage: store.skinBackground, widget: store.skinWidget)
+                                    backgroundImage: store.skinBackground, widget: store.skinWidget,
+                                    moveWidget: { dx, dy in store.updateAppearance { $0.widgetOffsetX = dx; $0.widgetOffsetY = dy } })
                 HStack(spacing: 8) {
                     Text("配色预设").foregroundStyle(.secondary)
                     Button("Suzu 默认") { store.applyPreset(.suzuDefault) }
@@ -217,6 +218,7 @@ struct CandidatePreviewBar: View {
     @Binding var backdrop: PreviewBackdrop
     var backgroundImage: CGImage?
     var widget: SkinAnimation?
+    var moveWidget: ((Double, Double) -> Void)? = nil
 
     private let samples: [(label: String, text: String, comment: String?)] = [
         ("1", "输入法", "◇"),
@@ -333,7 +335,7 @@ struct CandidatePreviewBar: View {
                 .shadow(color: .black.opacity(isDarkCanvas ? 0.35 : 0.12), radius: 8, y: 3)
         }
         .fixedSize()
-        .modifier(PreviewWidget(appearance: appearance, widget: widget))
+        .modifier(PreviewWidget(appearance: appearance, widget: widget, move: moveWidget))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("候选栏预览")
     }
@@ -355,35 +357,62 @@ struct CandidatePreviewBar: View {
     }
 }
 
-/// 预览里的挂件：位置与候选框一致（SwiftUI 的 y 向下，偏移量按 AppKit 的 y 向上换算），并留出挂件伸出的空间
+/// 预览里的挂件：位置与候选框一致（SwiftUI 的 y 向下，偏移量按 AppKit 的 y 向上换算），并留出挂件伸出的空间。
+/// 可以直接拖动挂件，松手时写回水平、垂直偏移；拖动中只移动挂件，留白按松手后的位置更新，避免候选框跟着跳。
 private struct PreviewWidget: ViewModifier {
     let appearance: AppearanceSettings
     let widget: SkinAnimation?
+    let move: ((Double, Double) -> Void)?
+    @GestureState private var drag: CGSize = .zero
 
     func body(content: Content) -> some View {
         if let widget {
             let size = SkinImages.widgetSize(widget, height: appearance.widgetSize)
             let w = size.width, h = size.height
             let dx = appearance.widgetOffsetX, dy = appearance.widgetOffsetY
+            let (liveX, liveY) = Self.clamp(dx + drag.width, dy - drag.height)
             let position = SkinWidgetPosition(rawValue: appearance.widgetPosition) ?? .topRight
             let (align, x, y): (Alignment, CGFloat, CGFloat) = switch position {
-            case .topLeft: (.topLeading, 8 + dx, -h - dy)
-            case .topRight: (.topTrailing, -8 + dx, -h - dy)
-            case .left: (.leading, -w + dx, -dy)
-            case .right: (.trailing, w + dx, -dy)
+            case .topLeft: (.topLeading, 8 + liveX, -h - liveY)
+            case .topRight: (.topTrailing, -8 + liveX, -h - liveY)
+            case .left: (.leading, -w + liveX, -liveY)
+            case .right: (.trailing, w + liveX, -liveY)
             }
             content
                 .overlay(alignment: align) {
                     SkinWidgetPreview(anim: widget, pixelated: appearance.widgetPixelated)
                         .frame(width: w, height: h)
+                        .overlay {
+                            Color.clear
+                                .contentShape(Rectangle())
+                                .onHover { inside in
+                                    guard move != nil else { return }
+                                    if inside { NSCursor.openHand.push() } else { NSCursor.pop() }
+                                }
+                                .gesture(dragGesture(dx: dx, dy: dy))
+                                .help("拖动调整挂件位置")
+                        }
                         .offset(x: x, y: y)
-                        .allowsHitTesting(false)
                 }
                 .padding(.top, position == .topLeft || position == .topRight ? max(0, h + dy) : 0)
-                .padding(.leading, position == .left ? max(0, w - dx) : 0)
-                .padding(.trailing, position == .right ? max(0, w + dx) : 0)
+                .padding(.leading, max(0, (position == .left ? w : 0) - dx))
+                .padding(.trailing, max(0, (position == .right ? w : 0) + dx))
         } else {
             content
         }
+    }
+
+    private func dragGesture(dx: Double, dy: Double) -> some Gesture {
+        DragGesture(minimumDistance: 1)
+            .updating($drag) { value, state, _ in state = value.translation }
+            .onEnded { value in
+                let (x, y) = Self.clamp(dx + value.translation.width, dy - value.translation.height)
+                move?(x.rounded(), y.rounded())
+            }
+    }
+
+    static func clamp(_ x: Double, _ y: Double) -> (Double, Double) {
+        (min(max(x, -AppearanceSettings.widgetOffsetXRange), AppearanceSettings.widgetOffsetXRange),
+         min(max(y, -AppearanceSettings.widgetOffsetYRange), AppearanceSettings.widgetOffsetYRange))
     }
 }

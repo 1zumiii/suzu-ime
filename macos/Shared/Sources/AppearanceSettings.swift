@@ -49,6 +49,9 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     var widgetSize: Double = 40           // 挂件高度（pt）
     var widgetOffsetX: Double = 0
     var widgetOffsetY: Double = 0
+    // 水平偏移放宽到能把挂件沿候选框整条边拖到另一头
+    static let widgetOffsetXRange: Double = 400
+    static let widgetOffsetYRange: Double = 120
 
     static let suzuDefault = AppearanceSettings()
 
@@ -170,8 +173,8 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         if SkinFit(rawValue: c.backgroundFit) == nil { c.backgroundFit = SkinFit.fill.rawValue }
         if SkinWidgetPosition(rawValue: c.widgetPosition) == nil { c.widgetPosition = SkinWidgetPosition.topRight.rawValue }
         c.widgetSize = min(max(c.widgetSize, 16), 160)
-        c.widgetOffsetX = min(max(c.widgetOffsetX, -80), 80)
-        c.widgetOffsetY = min(max(c.widgetOffsetY, -80), 80)
+        c.widgetOffsetX = min(max(c.widgetOffsetX, -Self.widgetOffsetXRange), Self.widgetOffsetXRange)
+        c.widgetOffsetY = min(max(c.widgetOffsetY, -Self.widgetOffsetYRange), Self.widgetOffsetYRange)
         return c
     }
 

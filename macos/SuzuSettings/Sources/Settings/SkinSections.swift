@@ -74,19 +74,19 @@ extension AppearanceView {
                     title: String(localized: "水平偏移"),
                     value: Binding(get: { store.appearance.widgetOffsetX },
                                    set: { v in store.updateAppearance { $0.widgetOffsetX = v } }),
-                    range: -80...80, step: 1, unit: "pt"
+                    range: -AppearanceSettings.widgetOffsetXRange...AppearanceSettings.widgetOffsetXRange, step: 1, unit: "pt"
                 )
                 sliderRow(
                     title: String(localized: "垂直偏移"),
                     value: Binding(get: { store.appearance.widgetOffsetY },
                                    set: { v in store.updateAppearance { $0.widgetOffsetY = v } }),
-                    range: -80...80, step: 1, unit: "pt"
+                    range: -AppearanceSettings.widgetOffsetYRange...AppearanceSettings.widgetOffsetYRange, step: 1, unit: "pt"
                 )
             }
         } header: {
             Text("小挂件")
         } footer: {
-            Text("支持 PNG、GIF、APNG 等格式，动图会循环播放。挂件只在有候选时显示。")
+            Text("支持 PNG、GIF、APNG 等格式，动图会循环播放。可以在上方预览里直接拖动挂件。挂件只在有候选时显示。")
         }
     }
 
