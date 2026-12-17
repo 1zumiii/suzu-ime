@@ -332,9 +332,10 @@ struct AppearanceForm: View {
         value: @autoclosure @escaping () -> Binding<Double>,
         range: ClosedRange<Double>,
         step: Double,
-        unit: String
+        unit: String,
+        compact: Bool = false
     ) -> some View {
-        AppearanceSlider(title: title, binding: value, range: range, step: step, unit: unit)
+        AppearanceSlider(title: title, binding: value, range: range, step: step, unit: unit, compact: compact)
     }
 
     func colorRow(_ title: String, hex keyPath: WritableKeyPath<AppearanceSettings, String>) -> some View {
@@ -348,21 +349,28 @@ private struct AppearanceSlider: View {
     let range: ClosedRange<Double>
     let step: Double
     let unit: String
+    let compact: Bool
 
     var body: some View {
         let value = binding()
-        LabeledContent(title) {
-            HStack(spacing: 10) {
-                Slider(value: value, in: range, step: step)
-                    .frame(width: 160)
-                    .accessibilityLabel(title)
-                NumericField(title: title, value: value.wrappedValue, range: range, step: step) {
-                    value.wrappedValue = $0
-                }
-                Text(unit)
-                    .foregroundStyle(.secondary)
-                    .frame(minWidth: 16, alignment: .leading)
+        let controls = HStack(spacing: compact ? 6 : 10) {
+            Slider(value: value, in: range, step: step)
+                .frame(minWidth: compact ? 70 : 160, maxWidth: compact ? .infinity : 160)
+                .accessibilityLabel(title)
+            NumericField(title: title, value: value.wrappedValue, range: range, step: step) {
+                value.wrappedValue = $0
             }
+            Text(unit)
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 16, alignment: .leading)
+        }
+        if compact {
+            HStack(spacing: 10) {
+                Text(title).frame(width: 60, alignment: .leading)
+                controls
+            }
+        } else {
+            LabeledContent(title) { controls }
         }
     }
 }

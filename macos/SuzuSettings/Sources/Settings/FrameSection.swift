@@ -81,41 +81,64 @@ extension AppearanceForm {
 
     @ViewBuilder
     private var pieceEditor: some View {
-        HStack(spacing: 20) {
-            Grid(horizontalSpacing: 4, verticalSpacing: 4) {
-                GridRow { cell(.topLeft); cell(.top); cell(.topRight) }
-                GridRow {
-                    cell(.left)
-                    Text("候选框").font(.caption).foregroundStyle(.secondary)
-                        .frame(width: 112, height: 40)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-                    cell(.right)
-                }
-                GridRow { cell(.bottomLeft); cell(.bottom); cell(.bottomRight) }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 20) {
+                pieceGrid
+                pieceInspector.frame(minWidth: 250, idealWidth: 250, maxWidth: .infinity)
             }
-            VStack(alignment: .leading, spacing: 8) {
-                if let piece = selectedPiece {
-                    let exists = options.framePieces[piece.rawValue] != nil
-                    HStack {
-                        Text(Self.pieceTitle(piece)).fontWeight(.medium)
-                        if store.skinBusy { ProgressView().controlSize(.small) }
-                    }
-                    HStack {
-                        Button(exists ? String(localized: "更换…") : String(localized: "选择图片…")) {
-                            store.chooseSkinImage { store.importFramePiece(piece, from: $0) }
-                        }
-                        if exists { Button("移除") { store.clearFramePiece(piece) } }
-                    }
-                } else {
-                    Text("选择一条边或一个角").foregroundStyle(.secondary)
-                }
+            VStack(spacing: 14) {
+                pieceGrid
+                pieceInspector
             }
-            Spacer(minLength: 0)
         }
         .padding(.vertical, 6)
         if let piece = selectedPiece, options.framePieces[piece.rawValue] != nil {
-            partControls(piece)
+            processingControls(piece)
         }
+    }
+
+    private var pieceGrid: some View {
+        Grid(horizontalSpacing: 4, verticalSpacing: 4) {
+            GridRow { cell(.topLeft); cell(.top); cell(.topRight) }
+            GridRow {
+                cell(.left)
+                Text("候选框").font(.caption).foregroundStyle(.secondary)
+                    .frame(width: 112, height: 40)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                cell(.right)
+            }
+            GridRow { cell(.bottomLeft); cell(.bottom); cell(.bottomRight) }
+        }
+    }
+
+    private var pieceInspector: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let piece = selectedPiece {
+                let exists = options.framePieces[piece.rawValue] != nil
+                HStack(spacing: 8) {
+                    Text(Self.pieceTitle(piece)).fontWeight(.medium)
+                    if store.skinBusy { ProgressView().controlSize(.small) }
+                    Spacer(minLength: 0)
+                    Button(exists ? String(localized: "更换…") : String(localized: "选择图片…")) {
+                        store.chooseSkinImage { store.importFramePiece(piece, from: $0) }
+                    }
+                    if exists {
+                        Button("移除") { store.clearFramePiece(piece) }
+                        Button {
+                            store.reprocessPiece(piece) { $0 = FramePart() }
+                        } label: {
+                            Image(systemName: "arrow.counterclockwise")
+                        }
+                        .help("恢复当前位置的默认设置")
+                        .accessibilityLabel("恢复当前位置的默认设置")
+                    }
+                }
+                if exists { partControls(piece) }
+            } else {
+                Text("选择一条边或一个角").foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func cell(_ piece: FramePiece) -> some View {
@@ -128,24 +151,35 @@ extension AppearanceForm {
     private func partControls(_ piece: FramePiece) -> some View {
         let part = options.partOptions[piece.rawValue] ?? FramePart()
         if !piece.isCorner {
-            Picker("铺设方式", selection: Binding(
-                get: { part.edge },
-                set: { v in store.updatePart(piece) { $0.edge = v } }
-            )) {
-                Text("平铺").tag(SkinFrameEdge.tile)
-                Text("拉伸").tag(SkinFrameEdge.stretch)
+            HStack {
+                Text("铺设方式")
+                Spacer(minLength: 8)
+                Picker("铺设方式", selection: Binding(
+                    get: { part.edge },
+                    set: { v in store.updatePart(piece) { $0.edge = v } }
+                )) {
+                    Text("平铺").tag(SkinFrameEdge.tile)
+                    Text("拉伸").tag(SkinFrameEdge.stretch)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 128)
             }
-            .pickerStyle(.segmented)
         }
         let factor = part.pixelated ? 1.0 : 200.0
         sliderRow(title: String(localized: "缩放"),
                   value: Binding(get: { (store.appearance.part(piece).scale * factor).rounded() },
                                  set: { v in store.updatePart(piece) { $0.scale = v / factor } }),
                   range: part.pixelated ? 1...8 : 50...400, step: part.pixelated ? 1 : 5,
-                  unit: part.pixelated ? "×" : "%")
+                  unit: part.pixelated ? "×" : "%", compact: true)
             .id("scale-\(piece.rawValue)-\(part.pixelated)")
         offsetRow(piece, String(localized: "水平偏移"), \.x)
         offsetRow(piece, String(localized: "垂直偏移"), \.y)
+    }
+
+    @ViewBuilder
+    private func processingControls(_ piece: FramePiece) -> some View {
+        let part = options.partOptions[piece.rawValue] ?? FramePart()
         Toggle("去除纯色背景", isOn: Binding(
             get: { part.removeBackground },
             set: { v in store.reprocessPiece(piece) { $0.removeBackground = v } }
@@ -154,16 +188,13 @@ extension AppearanceForm {
             get: { part.restorePixels },
             set: { v in store.reprocessPiece(piece) { $0.restorePixels = v } }
         ))
-        Button("恢复当前位置的默认设置") {
-            store.reprocessPiece(piece) { $0 = FramePart() }
-        }
     }
 
     private func offsetRow(_ piece: FramePiece, _ title: String, _ key: WritableKeyPath<FramePart, Double>) -> some View {
         sliderRow(title: title,
                   value: Binding(get: { store.appearance.part(piece)[keyPath: key] },
                                  set: { v in store.updatePart(piece) { $0[keyPath: key] = v } }),
-                  range: FramePart.offsetRange, step: 0.5, unit: "pt")
+                  range: FramePart.offsetRange, step: 0.5, unit: "pt", compact: true)
             .id("\(piece.rawValue)-\(title)")
     }
 
