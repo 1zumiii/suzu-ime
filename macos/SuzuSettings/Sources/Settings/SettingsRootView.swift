@@ -391,11 +391,22 @@ struct SettingsRootView: View {
                 Button("管理模型") { selection = .models }
             } else if section == .appearance {
                 Menu {
+                    if let url = Bundle.main.url(forResource: "Octopet", withExtension: "zip") {
+                        Button("星夜初雪 · Octopet") { store.importTheme(url) }
+                        Divider()
+                    }
+                    Button("导入外观…") { store.chooseTheme() }
+                    Button("导出外观…") { store.exportTheme() }
+                    if store.previousAppearance != nil {
+                        Button("恢复上一次的外观") { store.restorePreviousAppearance() }
+                    }
+                    Divider()
                     Button("复制外观参数 JSON") { store.copyAppearanceJSON() }
                 } label: {
                     Label("外观操作", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
                 }
                 .fixedSize()
+                .disabled(store.skinBusy || store.themeBusy)
                 .help("外观操作")
             }
         }

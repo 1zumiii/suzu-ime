@@ -39,6 +39,8 @@ final class SettingsStore: ObservableObject {
     @Published var skinWidget: SkinAnimation?
     @Published var skinFrame: SkinFrame.Pieces = [:]     // 图片边框的八块（见 SkinStore.swift）
     @Published var skinBusy = false
+    @Published var themeBusy = false
+    @Published var previousAppearance: AppearanceSettings?
 
     @Published var emojiEntries: [SettingsBridge.EmojiEntry] = []
     @Published var emojiStatusText: String?

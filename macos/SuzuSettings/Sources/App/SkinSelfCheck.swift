@@ -86,3 +86,35 @@ func checkFrameSlices() throws {
         throw NSError(domain: "SuzuSettings", code: 1, userInfo: [NSLocalizedDescriptionKey: "边框切块尺寸不对"])
     }
 }
+
+func checkThemeArchive(in parent: URL) throws {
+    func failure(_ detail: String) -> Error {
+        NSError(domain: "SuzuSettings", code: 1, userInfo: [NSLocalizedDescriptionKey: "外观包：\(detail)"])
+    }
+    let root = parent.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    guard let sample = Bundle.main.url(forResource: "Octopet", withExtension: "zip") else { throw failure("找不到预设") }
+    let theme = try ThemeArchive.read(sample)
+    try theme.install(in: root)
+    let first = AppearanceSettings.load(from: root)
+    let (sky, pet, snow) = SkinImages.decorations(first, in: root)
+    guard sky?.width == 600, pet?.isAnimated == true, snow[.top] != nil,
+          first.backgroundScrollSpeed == 7, first.widgetX == -7, first.part(.top).edge == .stretch,
+          theme.images.keys.contains(where: { $0.hasSuffix(".svg") }) else { throw failure("预设内容不完整") }
+    let archive = root.appendingPathComponent("export.zip")
+    try ThemeArchive.export(first, from: root, to: archive)
+    let copy = try ThemeArchive.read(archive)
+    let target = root.appendingPathComponent("copy")
+    try copy.install(in: target)
+    guard copy.settings.widgetImage != first.widgetImage,
+          Set(copy.images.values) == Set(theme.images.values),
+          AppearanceSettings.load(from: target) == copy.settings else { throw failure("外观包往返不一致") }
+    var broken = first
+    broken.backgroundSource = "../appearance.json"
+    do {
+        try ThemeArchive.export(broken, from: root, to: archive)
+        throw failure("接受了越界文件名")
+    } catch ThemeArchive.Failure.invalid {}
+    guard AppearanceSettings.load(from: root) == first else { throw failure("错误修改原配置") }
+}

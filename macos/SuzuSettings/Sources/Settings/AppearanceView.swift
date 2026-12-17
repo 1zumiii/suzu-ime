@@ -59,9 +59,19 @@ struct AppearanceView: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 12)
             Divider()
-            AppearanceForm(store: store, page: page, options: AppearanceOptions(store.appearance))
-                .disabled(page == .decoration && !store.appearance.decorationsEnabled)
+            // 两页使用各自的滚动区。由窗口分配剩余空间，不按长表单的内容高度反复测量。
+            Color.clear.overlay {
+                ForEach(AppearancePage.allCases) { item in
+                    let active = page == item
+                    AppearanceForm(store: store, page: item, options: AppearanceOptions(store.appearance))
+                        .disabled(item == .decoration && !store.appearance.decorationsEnabled)
+                        .opacity(active ? 1 : 0)
+                        .allowsHitTesting(active)
+                        .accessibilityHidden(!active)
+                }
+            }
         }
+        .disabled(store.themeBusy)
     }
 
     /// 预览下方的页面切换：选中的一页用胶囊底色标出
@@ -70,7 +80,7 @@ struct AppearanceView: View {
             ForEach(AppearancePage.allCases) { item in
                 let selected = item == page
                 Button {
-                    withAnimation(.easeOut(duration: 0.15)) { page = item }
+                    page = item
                 } label: {
                     Text(item.title)
                         .font(.body.weight(selected ? .semibold : .regular))
@@ -78,6 +88,7 @@ struct AppearanceView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 6)
                         .background(Capsule().fill(selected ? Color.primary.opacity(0.1) : Color.clear))
+                        .animation(.easeOut(duration: 0.15), value: selected)
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -85,6 +96,11 @@ struct AppearanceView: View {
             }
             Spacer(minLength: 0)
             if page == .decoration {
+                if let url = Bundle.main.url(forResource: "Octopet", withExtension: "zip") {
+                    Button("星夜初雪") { store.importTheme(url) }
+                        .help("应用 Octopet 预设，包括基础样式和个性装饰")
+                        .disabled(store.skinBusy)
+                }
                 Toggle("启用个性装饰", isOn: Binding(
                     get: { store.appearance.decorationsEnabled },
                     set: { enabled in
@@ -367,9 +383,23 @@ private struct AppearanceSlider: View {
     var body: some View {
         let value = binding()
         let controls = HStack(spacing: compact ? 6 : 10) {
-            Slider(value: value, in: range, step: step)
-                .frame(minWidth: compact ? 70 : 160, maxWidth: compact ? .infinity : 160)
-                .accessibilityLabel(title)
+            // 大范围滑块不逐个绘制刻度，写回时仍按原步长对齐。
+            Group {
+                if (range.upperBound - range.lowerBound) / step > 40 {
+                    Slider(value: Binding(get: { value.wrappedValue }, set: { raw in
+                        let snapped = range.lowerBound + ((raw - range.lowerBound) / step).rounded() * step
+                        if snapped != value.wrappedValue { value.wrappedValue = snapped.clamped(to: range) }
+                    }), in: range)
+                    .accessibilityAdjustableAction { direction in
+                        let delta = direction == .increment ? step : -step
+                        value.wrappedValue = (value.wrappedValue + delta).clamped(to: range)
+                    }
+                } else {
+                    Slider(value: value, in: range, step: step)
+                }
+            }
+            .frame(minWidth: compact ? 70 : 160, maxWidth: compact ? .infinity : 160)
+            .accessibilityLabel(title)
             NumericField(title: title, value: value.wrappedValue, range: range, step: step) {
                 value.wrappedValue = $0
             }
