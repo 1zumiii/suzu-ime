@@ -115,6 +115,8 @@ struct AppearanceView: View {
                     colorRow(String(localized: "注释与 ◇ 标志"), hex: \.commentColorHex)
                 }
 
+                borderSection
+
 
                 Section("尺寸与间距") {
                     sliderRow(
@@ -185,6 +187,43 @@ struct AppearanceView: View {
                 }
             }
         }
+    }
+
+    /// 边框：统一粗细，或打开“四边分别设置”后逐边调
+    @ViewBuilder
+    private var borderSection: some View {
+        Section("边框") {
+            colorRow(String(localized: "边框颜色"), hex: \.borderColorHex)
+            Toggle("四边分别设置", isOn: Binding(
+                get: { store.appearance.borderPerSide },
+                set: { on in
+                    store.updateAppearance {
+                        if on {
+                            let w = $0.borderWidth
+                            ($0.borderTop, $0.borderRight, $0.borderBottom, $0.borderLeft) = (w, w, w, w)
+                        } else {
+                            $0.borderWidth = max($0.borderTop, $0.borderRight, $0.borderBottom, $0.borderLeft)
+                        }
+                        $0.borderPerSide = on
+                    }
+                }
+            ))
+            if store.appearance.borderPerSide {
+                borderRow(String(localized: "上边"), \.borderTop)
+                borderRow(String(localized: "右边"), \.borderRight)
+                borderRow(String(localized: "下边"), \.borderBottom)
+                borderRow(String(localized: "左边"), \.borderLeft)
+            } else {
+                borderRow(String(localized: "粗细"), \.borderWidth)
+            }
+        }
+    }
+
+    private func borderRow(_ title: String, _ kp: WritableKeyPath<AppearanceSettings, Double>) -> some View {
+        sliderRow(title: title,
+                  value: Binding(get: { store.appearance[keyPath: kp] },
+                                 set: { v in store.updateAppearance { $0[keyPath: kp] = v } }),
+                  range: AppearanceSettings.borderRange, step: 0.5, unit: "pt")
     }
 
     /// 预览下方的页面切换：选中的一页用胶囊底色标出
@@ -380,6 +419,7 @@ struct CandidatePreviewBar: View {
             RoundedRectangle(cornerRadius: appearance.cornerRadius, style: .continuous)
                 .fill(color(appearance.panelBackgroundHex, fallback: .white))
                 .overlay { previewBackgroundImage }
+                .overlay { PreviewBorder(appearance: appearance) }
                 .clipShape(RoundedRectangle(cornerRadius: appearance.cornerRadius, style: .continuous))
                 .shadow(color: .black.opacity(isDarkCanvas ? 0.35 : 0.12), radius: 8, y: 3)
         }
@@ -450,5 +490,20 @@ private struct PreviewWidget: ViewModifier {
                 let y = (appearance.widgetY - value.translation.height).clamped(to: AppearanceSettings.widgetYRange)
                 move?(snap.anchor, snap.x.clamped(to: AppearanceSettings.widgetXRange).rounded(), y.rounded())
             }
+    }
+}
+
+/// 预览里的边框：与候选框共用 PanelBorder 的路径
+private struct PreviewBorder: View {
+    let appearance: AppearanceSettings
+
+    var body: some View {
+        GeometryReader { geo in
+            if let path = PanelBorder.path(size: geo.size, radius: appearance.cornerRadius, insets: appearance, flipped: true) {
+                Path(path).fill(Color(nsColor: AppearanceSettings.nsColor(hex: appearance.borderColorHex, fallback: .lightGray)),
+                                style: FillStyle(eoFill: true))
+            }
+        }
+        .allowsHitTesting(false)
     }
 }

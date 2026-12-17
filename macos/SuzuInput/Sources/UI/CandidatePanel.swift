@@ -117,6 +117,9 @@ final class CandidatePanel: NSPanel {
     private let container = NSView()        // 窗口内容：候选框加挂件，挂件伸出候选框的部分透明
     private let background = NSView()        // 候选框本体
     private let backgroundArt = NSView()     // 候选框底色之上、候选之下的背景图
+    private let borderView = PassthroughView()  // 边框，盖在最上层，不接收点击
+    private let borderShape = CAShapeLayer()
+    private var showingNotice = false
     private let widgetView = NSView()
     private var backgroundImage: CGImage?
     private var widget: SkinAnimation?
@@ -171,6 +174,11 @@ final class CandidatePanel: NSPanel {
         configure(next, title: "下一页", action: #selector(nextPage))
         notice.lineBreakMode = .byTruncatingTail
         background.addSubview(notice)
+        borderView.wantsLayer = true
+        borderView.autoresizingMask = [.width, .height]
+        borderShape.fillRule = .evenOdd
+        borderView.layer?.addSublayer(borderShape)
+        background.addSubview(borderView)
         loadSkin(initial, from: AppearanceSettings.defaultUserDataDir)
         applyThemeChrome()
     }
@@ -201,8 +209,21 @@ final class CandidatePanel: NSPanel {
         if let layer = widgetView.layer { SkinImages.apply(widget, to: layer, pixelated: s.widgetPixelated) }
     }
 
+    private func updateBorder(_ size: NSSize, isStandaloneNotice: Bool) {
+        showingNotice = isStandaloneNotice
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        borderShape.frame = CGRect(origin: .zero, size: size)
+        borderShape.fillColor = AppearanceSettings.nsColor(hex: appearanceSettings.borderColorHex, fallback: .lightGray).cgColor
+        // 单独的提示（中/英等）沿用自己的细描边
+        borderShape.path = isStandaloneNotice ? nil
+            : PanelBorder.path(size: size, radius: theme.cornerRadius, insets: appearanceSettings, flipped: false)
+        CATransaction.commit()
+    }
+
     private func applyThemeChrome() {
         background.layer?.backgroundColor = theme.panelBackground.cgColor
+        updateBorder(background.frame.size, isStandaloneNotice: showingNotice)
         if let layer = backgroundArt.layer {
             SkinImages.applyBackground(backgroundImage, to: layer, fit: SkinFit(rawValue: appearanceSettings.backgroundFit) ?? .fill,
                                        opacity: appearanceSettings.backgroundOpacity,
@@ -371,6 +392,8 @@ final class CandidatePanel: NSPanel {
                                 noticeFont: NSFont, noticeHeight: CGFloat,
                                 pagination: Bool, pagerWidth: CGFloat) {
         backgroundArt.frame = NSRect(origin: .zero, size: size)
+        borderView.frame = NSRect(origin: .zero, size: size)
+        updateBorder(size, isStandaloneNotice: isStandaloneNotice)
         let topOffset = noticeHeight > 0 ? (theme.padY + noticeHeight + (hasRows ? 2 : 0)) : theme.padY
         let listWidth = max(0, size.width - 2 * theme.padX - pagerWidth)
         list.frame = NSRect(x: theme.padX, y: topOffset, width: listWidth, height: hasRows ? theme.itemHeight : 0)
@@ -451,4 +474,9 @@ private final class CandidateRows: NSView {
 private final class PanelButton: NSButton {
     override var needsPanelToBecomeKey: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// 不接收鼠标事件的视图：盖在候选上面画边框，点击穿到下面的候选
+private final class PassthroughView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

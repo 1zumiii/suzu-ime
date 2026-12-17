@@ -114,7 +114,7 @@ extension SettingsStore {
                 switch result {
                 case .failure(let error):
                     self.appearanceToast = error as? SkinImport.Failure == .empty
-                        ? String(localized: "图片处理后是空的，请换一张图片或关闭“去掉纯色背景”")
+                        ? String(localized: "图片处理后是空的，请换一张图片或关闭“去除纯色背景”")
                         : String(localized: "无法读取这张图片")
                     if oldSource != nil { self.removeSkinFile(source) }
                 case .success(let widget):

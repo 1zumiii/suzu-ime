@@ -20,6 +20,18 @@ enum SkinChecks {
         let round = try JSONDecoder().decode(AppearanceSettings.self, from: JSONEncoder().encode(a))
         try check(round == a, "appearance round trip")
 
+        // 边框：默认不画；四边分别设置时只在有粗细的边上有边框
+        var b = AppearanceSettings()
+        try check(PanelBorder.path(size: CGSize(width: 100, height: 40), radius: 6, insets: b, flipped: false) == nil, "no border by default")
+        b.borderPerSide = true
+        b.borderBottom = 2
+        let path = try PanelBorder.path(size: CGSize(width: 100, height: 40), radius: 0, insets: b, flipped: false)
+            ?? { throw Failure(detail: "per-side border missing") }()
+        try check(path.contains(CGPoint(x: 50, y: 1), using: .evenOdd) && !path.contains(CGPoint(x: 50, y: 39), using: .evenOdd)
+                  && !path.contains(CGPoint(x: 50, y: 20), using: .evenOdd), "bottom border only (AppKit y up)")
+        let flipped = PanelBorder.path(size: CGSize(width: 100, height: 40), radius: 0, insets: b, flipped: true)!
+        try check(flipped.contains(CGPoint(x: 50, y: 39), using: .evenOdd), "bottom border in flipped coordinates")
+
         try check(SkinImages.url("../x.png", in: root) == nil && SkinImages.url("a/b.png", in: root) == nil
                   && SkinImages.url("", in: root) == nil && SkinImages.url(".hidden", in: root) == nil, "skin names stay inside skins/")
         try check(SkinImages.url("widget-1.png", in: root)?.lastPathComponent == "widget-1.png", "skin name resolves")

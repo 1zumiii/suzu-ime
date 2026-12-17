@@ -32,6 +32,21 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     var panelPaddingY: Double = 3
     var showPagination: Bool = true
 
+    // 边框：默认统一粗细，打开 borderPerSide 后四条边各用各的粗细；粗细为 0 不画
+    var borderColorHex: String = "#C8C8CC"
+    var borderWidth: Double = 0
+    var borderPerSide: Bool = false
+    var borderTop: Double = 0
+    var borderRight: Double = 0
+    var borderBottom: Double = 0
+    var borderLeft: Double = 0
+    static let borderRange: ClosedRange<Double> = 0...8
+
+    /// 实际生效的四边粗细（上、右、下、左）
+    var borderInsets: (top: Double, right: Double, bottom: Double, left: Double) {
+        borderPerSide ? (borderTop, borderRight, borderBottom, borderLeft) : (borderWidth, borderWidth, borderWidth, borderWidth)
+    }
+
     // 背景图片与小挂件：图片存在用户目录的 skins/ 下，这里只记文件名，空字符串表示不用（见 SkinImages.swift）
     var backgroundImage: String = ""
     var backgroundFit: String = SkinFit.fill.rawValue
@@ -68,6 +83,9 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         read(.cornerRadius, &cornerRadius); read(.itemHeight, &itemHeight); read(.itemPaddingX, &itemPaddingX)
         read(.itemSpacing, &itemSpacing); read(.panelPaddingX, &panelPaddingX); read(.panelPaddingY, &panelPaddingY)
         read(.showPagination, &showPagination)
+        read(.borderColorHex, &borderColorHex); read(.borderWidth, &borderWidth); read(.borderPerSide, &borderPerSide)
+        read(.borderTop, &borderTop); read(.borderRight, &borderRight)
+        read(.borderBottom, &borderBottom); read(.borderLeft, &borderLeft)
         read(.backgroundImage, &backgroundImage); read(.backgroundFit, &backgroundFit); read(.backgroundOpacity, &backgroundOpacity)
         read(.widgetImage, &widgetImage); read(.widgetSource, &widgetSource)
         read(.widgetRemoveBackground, &widgetRemoveBackground); read(.widgetRestorePixels, &widgetRestorePixels)
@@ -166,6 +184,9 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         c.itemSpacing = min(max(c.itemSpacing, 0), 16)
         c.panelPaddingX = min(max(c.panelPaddingX, 0), 16)
         c.panelPaddingY = min(max(c.panelPaddingY, 0), 14)
+        for kp in [\AppearanceSettings.borderWidth, \.borderTop, \.borderRight, \.borderBottom, \.borderLeft] {
+            c[keyPath: kp] = c[keyPath: kp].clamped(to: Self.borderRange)
+        }
         c.backgroundOpacity = min(max(c.backgroundOpacity, 0.05), 1)
         if SkinFit(rawValue: c.backgroundFit) == nil { c.backgroundFit = SkinFit.fill.rawValue }
         c.widgetSize = min(max(c.widgetSize, 16), 160)
@@ -228,4 +249,25 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
 
 extension Comparable {
     func clamped(to range: ClosedRange<Self>) -> Self { min(max(self, range.lowerBound), range.upperBound) }
+}
+
+enum PanelBorder {
+    /// 边框区域：外框圆角矩形减去按四边粗细内缩后的圆角矩形（奇偶填充）。四边相同时与普通描边一致。
+    /// flipped 为 true 时 y 向下（SwiftUI），否则 y 向上（AppKit 图层）。没有边框时返回 nil。
+    static func path(size: CGSize, radius: CGFloat, insets s: AppearanceSettings, flipped: Bool) -> CGPath? {
+        let b = s.borderInsets
+        guard max(b.top, b.right, b.bottom, b.left) > 0, size.width > 0, size.height > 0 else { return nil }
+        let outer = CGRect(origin: .zero, size: size)
+        let topInset = CGFloat(flipped ? b.top : b.bottom), bottomInset = CGFloat(flipped ? b.bottom : b.top)
+        let inner = CGRect(x: CGFloat(b.left), y: topInset,
+                           width: size.width - CGFloat(b.left + b.right), height: size.height - topInset - bottomInset)
+        let r = min(radius, size.width / 2, size.height / 2)
+        let path = CGMutablePath()
+        path.addRoundedRect(in: outer, cornerWidth: r, cornerHeight: r)
+        if inner.width > 0, inner.height > 0 {
+            let ir = max(0, min(r - CGFloat(max(b.top, b.right, b.bottom, b.left)), inner.width / 2, inner.height / 2))
+            path.addRoundedRect(in: inner, cornerWidth: ir, cornerHeight: ir)
+        }
+        return path
+    }
 }

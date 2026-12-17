@@ -29,14 +29,14 @@ extension AppearanceView {
         } header: {
             Text("背景图片")
         } footer: {
-            Text("图片画在候选框底色上面。调低不透明度可以让候选文字更清楚。")
+            Text("图片显示在候选框底色之上。降低不透明度可提高文字清晰度。")
         }
 
         Section {
             imageRow(title: String(localized: "图片"), name: store.appearance.widgetSource,
                      choose: { store.chooseSkinImage(store.importWidget) }, remove: store.clearWidget)
             if !store.appearance.widgetSource.isEmpty {
-                Toggle("去掉纯色背景", isOn: Binding(
+                Toggle("去除纯色背景", isOn: Binding(
                     get: { store.appearance.widgetRemoveBackground },
                     set: { v in store.appearance.widgetRemoveBackground = v; store.reprocessWidget() }
                 ))
@@ -55,19 +55,20 @@ extension AppearanceView {
                         }
                     }
                 }
+                // 100% 对应 40 pt 高
                 sliderRow(
-                    title: String(localized: "挂件高度"),
-                    value: Binding(get: { store.appearance.widgetSize },
-                                   set: { v in store.updateAppearance { $0.widgetSize = v } }),
-                    range: 16...160, step: 1, unit: "pt"
+                    title: String(localized: "缩放"),
+                    value: Binding(get: { (store.appearance.widgetSize / 40 * 100).rounded() },
+                                   set: { v in store.updateAppearance { $0.widgetSize = v / 100 * 40 } }),
+                    range: 40...400, step: 5, unit: "%"
                 )
-                Picker("贴靠", selection: Binding(
+                Picker("锚点", selection: Binding(
                     get: { store.appearance.widgetAnchor },
                     set: { v in store.updateAppearance { $0.widgetAnchor = v; $0.widgetX = v == 0 ? 8 : (v == 1 ? -8 : 0) } }
                 )) {
-                    Text("左端").tag(0.0)
-                    Text("中间").tag(0.5)
-                    Text("右端").tag(1.0)
+                    Text("左侧").tag(0.0)
+                    Text("居中").tag(0.5)
+                    Text("右侧").tag(1.0)
                 }
                 .pickerStyle(.segmented)
                 sliderRow(
@@ -77,7 +78,7 @@ extension AppearanceView {
                     range: AppearanceSettings.widgetXRange, step: 1, unit: "pt"
                 )
                 sliderRow(
-                    title: String(localized: "高出上边"),
+                    title: String(localized: "垂直偏移"),
                     value: Binding(get: { store.appearance.widgetY },
                                    set: { v in store.updateAppearance { $0.widgetY = v } }),
                     range: AppearanceSettings.widgetYRange, step: 1, unit: "pt"
@@ -86,7 +87,7 @@ extension AppearanceView {
         } header: {
             Text("小挂件")
         } footer: {
-            Text("支持 PNG、GIF、APNG 等格式，动图会循环播放。候选框会随候选变宽变窄，挂件跟着贴靠的那一端走。在上方预览里拖动挂件时，会按松手的位置自动贴靠最近的一端。挂件只在有候选时显示。")
+            Text("支持 PNG、GIF 和 APNG，动图循环播放，仅在有候选时显示。在预览中拖动挂件可调整位置，松手后自动选择最近的锚点，候选框宽度变化时挂件随锚点移动。")
         }
     }
 
