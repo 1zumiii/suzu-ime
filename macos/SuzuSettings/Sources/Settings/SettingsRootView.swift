@@ -17,7 +17,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .appearance: return String(localized: "外观")
+        case .appearance: return String(localized: "灵感画廊")
         case .inputFeatures: return String(localized: "输入功能")
         case .shortcuts: return String(localized: "快捷键与工具")
         case .aiAndRanking: return String(localized: "AI 与排序")
