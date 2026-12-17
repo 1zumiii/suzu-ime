@@ -54,16 +54,23 @@ engine_tests() {
     run "engine $c" "$ET" "$c" "$MODEL" "$VOCAB" "$T/e_$c"
   done
 }
-# 第二组：留出集与基准逐题核对（首选一致率不低于 99.9%）。换模型版本时重新生成基准（见 tests/README.md），并改这两行
-PARITY_BASE="res_suzu-2.4.tsv"
-PARITY_SHA="a2ff2c46110c7ba4"      # Suzu-2.4 suzu.gguf 的 sha256 前 16 位
+# 第二组：留出集与固定基准逐题核对（首选一致率不低于 99.9%），按权重的 sha256 前 16 位挑基准。
+# 新增模型或有意改动打分时重新生成基准（见 tests/README.md），并在这里登记
+parity_base() {
+  case "$1" in
+    28782d8df7edc0b8) echo res_pg200.tsv ;;    # Suzu-UER6-PG200
+    62017d0b8b9693a5) echo res_pg100.tsv ;;    # Suzu-UER12-PG100
+    bc0ab1ea75b538f6) echo res_sophia.tsv ;;   # Suzu-Pleroma-Sophia
+  esac
+}
 parity() {
   # 题目与基准在 tests/parity/data/；换一套时用环境变量 SUZU_PARITY_DIR 指向含 cases.tsv 与基准文件的目录
   local REF="${SUZU_PARITY_DIR:-$REPO/tests/parity/data}"
-  [[ -f "$REF/cases.tsv" && -f "$REF/$PARITY_BASE" ]] || { echo "skip  holdout parity（${REF} 里没有 cases.tsv 或 ${PARITY_BASE}）"; return; }
-  # 基准分数是 Suzu-2.4（Q8_0）的；换了别的权重逐题必然有差异，此项只对这份权重有意义
   local sha; sha="$( (shasum -a 256 "$MODEL" 2>/dev/null || sha256sum "$MODEL" 2>/dev/null) | cut -c1-16)"
-  if [[ -n "$sha" && "$sha" != "$PARITY_SHA" ]]; then echo "skip  holdout parity（基准是 Suzu-2.4 的，当前权重 sha256 前缀 ${sha}）"; return; fi
+  local PARITY_BASE; PARITY_BASE="$(parity_base "$sha")"
+  # 基准分数只对生成它的那份权重有意义，没有登记的权重跳过此项
+  [[ -n "$PARITY_BASE" ]] || { echo "skip  holdout parity（没有 sha256 前缀 ${sha} 的基准）"; return; }
+  [[ -f "$REF/cases.tsv" && -f "$REF/$PARITY_BASE" ]] || { echo "skip  holdout parity（${REF} 里没有 cases.tsv 或 ${PARITY_BASE}）"; return; }
   local t0=$SECONDS
   "$B/suzu_parity_cases$EXE" "$MODEL" "$VOCAB" "$REF/cases.tsv" "$T/parity.tsv" 2 >/dev/null 2>&1
   local line pct

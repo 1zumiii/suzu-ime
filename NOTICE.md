@@ -26,4 +26,4 @@
 
 ## 模型
 
-当前默认的 Suzu-UER 系列（Suzu-UER6-PG200、Suzu-UER12-PG100）基于 UER 预训练权重继续训练，因上游未明确权重许可，暂不标注许可。早期的 Suzu-2.x 系列由 Qwen3.5 蒸馏得到，权重按 CC BY-SA 4.0 发布。详细的数据来源、许可与署名见 [Suzu](https://github.com/1zumiii/Suzu) 仓库的 `NOTICE.md`。
+当前默认的 Suzu-UER 系列（Suzu-UER6-PG200、Suzu-UER12-PG100）基于 UER 预训练权重继续训练，因上游未明确权重许可，暂不标注许可。Pleroma · Aeon 系列（Sophia、Aletheia、Anthropos、Nous、Nous-Mix）基于 Suzu 自研差分注意力架构，权重按 CC BY-SA 4.0 发布。早期的 Suzu-2.x 系列由 Qwen3.5 蒸馏得到，已停用，权重按 CC BY-SA 4.0 发布。详细的数据来源、许可与署名见 [Suzu](https://github.com/1zumiii/Suzu) 仓库的 `NOTICE.md`。

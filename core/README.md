@@ -132,6 +132,6 @@ cmake --build build_android --target rimellmd rimellm_service
 ## 发布
 
 1. 用发布配置构建（`SUZU_TEST_HOOKS` 保持 OFF）。
-2. 在 Linux 或 macOS 上跑 `tests/run_all.sh`，结果须为 `ALL OK`，其中留出集首选一致率不低于 99.9%（基准基于 Suzu-2.4，使用其他权重时跳过该项）。
+2. 在 Linux 或 macOS 上跑 `tests/run_all.sh`，结果须为 `ALL OK`，其中留出集首选一致率不低于 99.9%（基准按权重挑选，见 [tests/README.md](../tests/README.md)）。
 3. Android：`android/trime/build_apk.sh` 出包并安装，确认 AI 徽标在线。`ai_status.json` 的 `engine` 与 `client` 两个对象记录核心的统计。
 4. macOS、Windows：按各自目录的说明打包并实测。

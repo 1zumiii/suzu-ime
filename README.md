@@ -268,7 +268,7 @@ Suzu 将语言模型作为 Rime 原有排序机制的补充，同时保留用户
 | [推理核心设计](docs/design/core-design.md) | 核心架构、调度机制及设计取舍 |
 | [推理核心测量](docs/design/core-measurements.md) | 新旧核心对照、各项优化的测量结果及故障注入测试 |
 | [个人化](docs/personalization.md) | 个人输入习惯、语料记录与模型微调 |
-| [多模型设计](docs/multi-model.md) | 多模型支持的设计草案 |
+| [多模型设计](docs/multi-model.md) | 早期的多模型设计草案（未采用，已由 Syzygy 取代） |
 | [Android](android/README.md) | Android 前端、应用内推理服务、守护进程、部署与构建 |
 | [macOS](macos/README.md) | 原生输入法的安装、构建与设置 |
 | [Windows](windows/README.md) | Windows 原生输入法的架构、构建与安装包 |
