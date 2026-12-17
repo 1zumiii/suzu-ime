@@ -175,6 +175,36 @@ TypoLattice Lexicon::build_lattice_typo(const std::string & input, int max_homop
                     typo_from[u].push_back((int32_t)out.syls.size());
                     out.syls.push_back(e);
                 }
+            if (!opt.swap || s_prefix || opt.mode == TypoMode::Old) continue;
+            for (size_t k = 0; k + 1 < len; k++) {
+                if (s[k] == s[k + 1]) continue;
+                std::string t = s;
+                std::swap(t[k], t[k + 1]);
+                const int sid = syl_lookup(t, b);
+                if (sid < 0) continue;
+                TypoSyl e;
+                e.begin = (uint32_t)u;
+                e.end = (uint32_t)(u + len);
+                e.syl = (uint16_t)sid;
+                e.pos = (uint32_t)(u + k);
+                e.typed = s[k];
+                e.truth = t[k];
+                e.swap = true;
+                e.first = k == 0;
+                e.tail_initial = k + 2 == len && !no_initial(s[len - 1]);
+                e.cost = opt.cost.base + (e.first ? opt.cost.first_letter : 0.f) +
+                         (e.tail_initial ? opt.cost.tail_initial : 0.f);
+                bool on = true;
+                switch (opt.mode) {
+                    case TypoMode::CostLe2: on = e.cost <= 2.0f + 1e-6f; break;
+                    case TypoMode::NoTail: on = !e.tail_initial; break;
+                    case TypoMode::CostLe3: on = e.cost <= 3.0f + 1e-6f; break;
+                    default: break;
+                }
+                if (!on) continue;
+                typo_from[u].push_back((int32_t)out.syls.size());
+                out.syls.push_back(e);
+            }
         }
     out.stats.typo_syls = out.syls.size();
     if (out.syls.empty()) { fill_exact_src(); return out; }

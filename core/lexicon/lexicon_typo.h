@@ -1,4 +1,4 @@
-// 键盘误触纠错（单处邻键替换）的词图扩展：在精确词图上加纠错音节边，生成纠错词与 Context 词。
+// 键盘误触纠错（单处邻键替换，或音节内相邻两字母打反）的词图扩展：在精确词图上加纠错音节边，生成纠错词与 Context 词。
 // 纠错放在音节边上：每条纠错音节边自带音节编号、起止、编辑位置与代价，词典匹配真正消费了这条边，词才带上它的代价和来源；
 // 精确词原样保留，同文同跨度时精确优先。
 #pragma once
@@ -31,7 +31,7 @@ struct TypoCost {
     float tail_initial = 1.0f;   // 替换的是音节末字母，且输入里那个错字母不是 i/u/v（可作下一音节声母，易与简拼冲突）
 };
 
-// 纠错音节边：输入的 [begin, end) 换掉一个字母后是音节 syl。同一跨度、同一目标音节的编辑位置唯一，无需合并。
+// 纠错音节边：输入的 [begin, end) 换掉一个字母（或对调相邻两字母）后是音节 syl。同一跨度、同一目标音节的编辑位置唯一，无需合并。
 struct TypoSyl {
     uint32_t begin = 0, end = 0;   // 清理掉隔音符后的偏移
     uint16_t syl = 0;              // Lexicon 的音节编号
@@ -40,6 +40,7 @@ struct TypoSyl {
     char truth = 0;                // 音节里的字母
     bool first = false;            // 动的是音节首字母
     bool tail_initial = false;     // 动的是音节末字母且错字母不是 i/u/v
+    bool swap = false;             // 相邻两字母打反：pos 与 pos+1 对调（typed/truth 为 pos 处的输入与正确字母）
     bool old_ok = false;           // 符合旧 rime-suzu 规则（音节 >= 4 字母、不动首字母、末位只错成 i/u/v、错串不是任何音节的前缀）
     float cost = 0;                // 按当前模式算出的代价（旧规则模式为 0）
 };
@@ -75,6 +76,9 @@ struct TypoOptions {
     size_t keep_context = 7;      // 每个跨度至多保留的 Context 词数；0 = 不限
     int typo_visits = 1024;       // 纠错一轮 DFS 每个起点的访问上限（正式精确 DFS 是 256，不变）
     bool apply_prior = true;      // 把 -cost 写进 LatticeWord::prior（只写一次）
+    // 音节内相邻两字母打反（如 zhnog → zhong）。只在输入的这一段既不是音节也不是任何音节的前缀时加边，
+    // 两种读法都合法的（guo/gou、nie/nei）不纠；代价与替换同一套规则（动首字母、末位打成声母各加价）
+    bool swap = true;
 };
 
 struct TypoStats {

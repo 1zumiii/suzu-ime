@@ -265,6 +265,15 @@ int main(int argc, char ** argv) {
         CHECK(tz.status == ScoreStatus::Ok && lz.status == ScoreStatus::Ok);
         CHECK(!tz.exact_texts.empty() && !lz.texts.empty() && tz.exact_texts[0] == lz.texts[0]);
         CHECK(engine.typo_decode("", "Jintian", 2, 1, 7, 5000.0, topt).status == ScoreStatus::NotApplicable);
+        // 音节内相邻两字母打反：tain → tian；打反后仍是合法音节的（gou ↔ guo）不纠
+        TypoResult ts = engine.typo_decode("", "jintaintianqi", 2, 1, 7, 5000.0, topt);
+        CHECK(ts.status == ScoreStatus::Ok);
+        CHECK(ts.corr_text == "今天天气");
+        TypoResult tg = engine.typo_decode("", "zhonggou", 2, 1, 7, 5000.0, topt);
+        CHECK(tg.corr_text != "中国");
+        TypoOptions noswap;
+        noswap.swap = false;
+        CHECK(engine.typo_decode("", "jintaintianqi", 2, 1, 7, 5000.0, noswap).corr_text != "今天天气");
     }
 
     // ---------------------------------------------------------------- 0.6 长句超预算：不计入机器忙
