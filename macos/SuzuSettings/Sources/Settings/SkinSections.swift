@@ -5,7 +5,8 @@ import SwiftUI
 extension AppearanceForm {
     @ViewBuilder
     var skinSections: some View {
-        Section {
+        FoldSection("背景图片", id: "appearance.background", summary: Self.setSummary(options.backgroundImage),
+                    expanded: true, locked: locked) {
             imageRow(title: String(localized: "图片"), name: options.backgroundImage,
                      choose: { store.chooseSkinImage(store.importBackground) }, remove: store.clearBackground)
             if !options.backgroundImage.isEmpty {
@@ -81,13 +82,11 @@ extension AppearanceForm {
                     range: 0...95, step: 5, unit: "%"
                 )
             }
-        } header: {
-            Text("背景图片")
         } footer: {
             Text("横向长图可选“适应高度”。开启自动滚动后，图片会向左循环滚动。文字看不清时，可加深或调淡蒙版。")
         }
 
-        Section {
+        FoldSection("小挂件", id: "appearance.widget", summary: Self.setSummary(options.widgetSource), locked: locked) {
             imageRow(title: String(localized: "图片"), name: options.widgetSource,
                      choose: { store.chooseSkinImage(store.importWidget) }, remove: store.clearWidget)
             if !options.widgetSource.isEmpty {
@@ -140,8 +139,6 @@ extension AppearanceForm {
                     range: AppearanceSettings.widgetYRange, step: 1, unit: "pt"
                 )
             }
-        } header: {
-            Text("小挂件")
         } footer: {
             Text("拖动预览中的挂件即可调整位置。挂件只在候选词出现时显示。支持 PNG、GIF 和 APNG，动图会循环播放。")
         }
@@ -157,6 +154,10 @@ extension AppearanceForm {
             }
             .controlSize(.small)
         }
+    }
+
+    static func setSummary(_ name: String) -> String {
+        name.isEmpty ? String(localized: "未设置") : String(localized: "已设置")
     }
 
     private func widgetSummary(_ w: SkinAnimation) -> String {

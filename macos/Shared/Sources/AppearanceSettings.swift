@@ -9,6 +9,10 @@ enum SkinFrameMode: String, CaseIterable, Sendable {
     case whole, pieces   // 整张图切九宫格、八块分别导入
 }
 
+enum PanelShadowMode: String, CaseIterable, Sendable {
+    case system, custom, none   // 系统阴影、自定义、无阴影
+}
+
 enum SkinFrameEdge: String, Codable, CaseIterable, Sendable {
     case tile, stretch   // 平铺、拉伸
 }
@@ -68,6 +72,31 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     var borderBottom: Double = 0
     var borderLeft: Double = 0
     static let borderRange: ClosedRange<Double> = 0...8
+
+    // 阴影：system 用系统窗口阴影，custom 按下面的颜色、模糊和偏移自己画，none 不画。偏移的 y 为正时向下
+    var shadowMode: String = PanelShadowMode.system.rawValue
+    var shadowColorHex: String = "#00000059"
+    var shadowRadius: Double = 8
+    var shadowSpread: Double = 0          // 阴影比候选框四周大出多少
+    var shadowOffsetX: Double = 0
+    var shadowOffsetY: Double = 3
+    // 选中候选的阴影，画在高亮底色下面
+    var highlightShadow: Bool = false
+    var highlightShadowColorHex: String = "#00000040"
+    var highlightShadowRadius: Double = 3
+    var highlightShadowSpread: Double = 0
+    var highlightShadowOffsetX: Double = 0
+    var highlightShadowOffsetY: Double = 1
+    static let shadowRadiusRange: ClosedRange<Double> = 0...30
+    static let shadowOffsetRange: ClosedRange<Double> = -20...20
+    static let shadowSpreadRange: ClosedRange<Double> = 0...20
+
+    // AI 标志（◇、❖）相对原位置的偏移：x 为正时离候选词更远，y 为正时向上
+    var badgeOffsetX: Double = 0
+    var badgeOffsetY: Double = 0
+    var badgeScale: Double = 1            // 相对注释字号的倍数，缩放时标志中心高度不变
+    static let badgeOffsetRange: ClosedRange<Double> = -8...8
+    static let badgeScaleRange: ClosedRange<Double> = 0.5...2
 
     /// 实际生效的四边粗细（上、右、下、左）
     var borderInsets: (top: Double, right: Double, bottom: Double, left: Double) {
@@ -162,6 +191,13 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         read(.borderColorHex, &borderColorHex); read(.borderWidth, &borderWidth); read(.borderPerSide, &borderPerSide)
         read(.borderTop, &borderTop); read(.borderRight, &borderRight)
         read(.borderBottom, &borderBottom); read(.borderLeft, &borderLeft)
+        read(.shadowMode, &shadowMode); read(.shadowColorHex, &shadowColorHex); read(.shadowRadius, &shadowRadius)
+        read(.shadowOffsetX, &shadowOffsetX); read(.shadowOffsetY, &shadowOffsetY)
+        read(.highlightShadow, &highlightShadow); read(.highlightShadowColorHex, &highlightShadowColorHex)
+        read(.highlightShadowRadius, &highlightShadowRadius)
+        read(.highlightShadowOffsetX, &highlightShadowOffsetX); read(.highlightShadowOffsetY, &highlightShadowOffsetY)
+        read(.badgeOffsetX, &badgeOffsetX); read(.badgeOffsetY, &badgeOffsetY); read(.badgeScale, &badgeScale)
+        read(.shadowSpread, &shadowSpread); read(.highlightShadowSpread, &highlightShadowSpread)
         read(.backgroundImage, &backgroundImage); read(.backgroundFit, &backgroundFit); read(.backgroundMaskHex, &backgroundMaskHex)
         read(.backgroundMaskOpacity, &backgroundMaskOpacity)
         read(.backgroundSource, &backgroundSource); read(.backgroundRestorePixels, &backgroundRestorePixels)
@@ -289,6 +325,18 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         for kp in [\AppearanceSettings.borderWidth, \.borderTop, \.borderRight, \.borderBottom, \.borderLeft] {
             c[keyPath: kp] = c[keyPath: kp].clamped(to: Self.borderRange)
         }
+        if PanelShadowMode(rawValue: c.shadowMode) == nil { c.shadowMode = PanelShadowMode.system.rawValue }
+        for kp in [\AppearanceSettings.shadowRadius, \.highlightShadowRadius] {
+            c[keyPath: kp] = c[keyPath: kp].clamped(to: Self.shadowRadiusRange)
+        }
+        for kp in [\AppearanceSettings.shadowOffsetX, \.shadowOffsetY, \.highlightShadowOffsetX, \.highlightShadowOffsetY] {
+            c[keyPath: kp] = c[keyPath: kp].clamped(to: Self.shadowOffsetRange)
+        }
+        c.badgeOffsetX = c.badgeOffsetX.clamped(to: Self.badgeOffsetRange)
+        c.badgeOffsetY = c.badgeOffsetY.clamped(to: Self.badgeOffsetRange)
+        c.badgeScale = c.badgeScale.clamped(to: Self.badgeScaleRange)
+        c.shadowSpread = c.shadowSpread.clamped(to: Self.shadowSpreadRange)
+        c.highlightShadowSpread = c.highlightShadowSpread.clamped(to: Self.shadowSpreadRange)
         c.backgroundMaskOpacity = c.backgroundMaskOpacity.clamped(to: 0...0.95)
         if SkinFit(rawValue: c.backgroundFit) == nil { c.backgroundFit = SkinFit.height.rawValue }
         c.backgroundAlign = c.backgroundAlign < 0.25 ? 0 : (c.backgroundAlign > 0.75 ? 1 : 0.5)
@@ -398,6 +446,21 @@ struct BasicStyle: Codable, Equatable, Sendable {
     var borderRight: Double
     var borderBottom: Double
     var borderLeft: Double
+    var shadowMode: String
+    var shadowColorHex: String
+    var shadowRadius: Double
+    var shadowOffsetX: Double
+    var shadowOffsetY: Double
+    var highlightShadow: Bool
+    var highlightShadowColorHex: String
+    var highlightShadowRadius: Double
+    var highlightShadowOffsetX: Double
+    var highlightShadowOffsetY: Double
+    var badgeOffsetX: Double
+    var badgeOffsetY: Double
+    var badgeScale: Double
+    var shadowSpread: Double
+    var highlightShadowSpread: Double
 
     init(_ s: AppearanceSettings) {
         fontFamily = s.fontFamily; fontSize = s.fontSize; labelFontSize = s.labelFontSize; boldHighlight = s.boldHighlight
@@ -408,6 +471,13 @@ struct BasicStyle: Codable, Equatable, Sendable {
         panelPaddingX = s.panelPaddingX; panelPaddingY = s.panelPaddingY; showPagination = s.showPagination
         borderColorHex = s.borderColorHex; borderWidth = s.borderWidth; borderPerSide = s.borderPerSide
         borderTop = s.borderTop; borderRight = s.borderRight; borderBottom = s.borderBottom; borderLeft = s.borderLeft
+        shadowMode = s.shadowMode; shadowColorHex = s.shadowColorHex; shadowRadius = s.shadowRadius
+        shadowOffsetX = s.shadowOffsetX; shadowOffsetY = s.shadowOffsetY
+        highlightShadow = s.highlightShadow; highlightShadowColorHex = s.highlightShadowColorHex
+        highlightShadowRadius = s.highlightShadowRadius
+        highlightShadowOffsetX = s.highlightShadowOffsetX; highlightShadowOffsetY = s.highlightShadowOffsetY
+        badgeOffsetX = s.badgeOffsetX; badgeOffsetY = s.badgeOffsetY; badgeScale = s.badgeScale
+        shadowSpread = s.shadowSpread; highlightShadowSpread = s.highlightShadowSpread
     }
 
     // 与外观文件同名的键，缺的键取默认值
@@ -424,6 +494,13 @@ struct BasicStyle: Codable, Equatable, Sendable {
         s.panelPaddingX = panelPaddingX; s.panelPaddingY = panelPaddingY; s.showPagination = showPagination
         s.borderColorHex = borderColorHex; s.borderWidth = borderWidth; s.borderPerSide = borderPerSide
         s.borderTop = borderTop; s.borderRight = borderRight; s.borderBottom = borderBottom; s.borderLeft = borderLeft
+        s.shadowMode = shadowMode; s.shadowColorHex = shadowColorHex; s.shadowRadius = shadowRadius
+        s.shadowOffsetX = shadowOffsetX; s.shadowOffsetY = shadowOffsetY
+        s.highlightShadow = highlightShadow; s.highlightShadowColorHex = highlightShadowColorHex
+        s.highlightShadowRadius = highlightShadowRadius
+        s.highlightShadowOffsetX = highlightShadowOffsetX; s.highlightShadowOffsetY = highlightShadowOffsetY
+        s.badgeOffsetX = badgeOffsetX; s.badgeOffsetY = badgeOffsetY; s.badgeScale = badgeScale
+        s.shadowSpread = shadowSpread; s.highlightShadowSpread = highlightShadowSpread
     }
 }
 

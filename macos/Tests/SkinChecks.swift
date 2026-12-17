@@ -11,19 +11,54 @@ enum SkinChecks {
         if !condition { throw Failure(detail: detail) }
     }
 
+    /// AI 标志的偏移只作用在标志上：前一个字符加字距，标志本身移基线
+    private static func checkBadgeOffsets() throws {
+        let font = NSFont.systemFont(ofSize: 13)
+        // 放大标志：字号变大，基线下移，标志中心高度不变
+        let big = BadgeGlyph.attributed(" ◇", font: font, color: .black, scale: 1.5)
+        let bigFont = big.attribute(.font, at: 1, effectiveRange: nil) as? NSFont
+        let lift = big.attribute(.baselineOffset, at: 1, effectiveRange: nil) as? CGFloat ?? 0
+        let centre = { (f: NSFont) in BadgeGlyph.diamondBox(font: f).midY }
+        try check(bigFont?.pointSize == 19.5 && abs(centre(bigFont!) + lift - centre(font)) < 0.01,
+                  "Scaled badge keeps its centre")
+        let bigMerged = BadgeGlyph.attributed(" ❖ ◇", font: font, color: .black, scale: 1.5)
+        let att = bigMerged.attribute(.attachment, at: 1, effectiveRange: nil) as? NSTextAttachment
+        try check((att?.bounds.width ?? 0) > BadgeGlyph.diamondBox(font: font).width, "Merged badge scales too")
+        let moved = BadgeGlyph.attributed(" 注 ◇", font: font, color: .black, offset: CGPoint(x: 3, y: -2))
+        let ns = moved.string as NSString
+        let at = ns.range(of: "◇").location
+        try check(moved.attribute(.kern, at: at - 1, effectiveRange: nil) as? CGFloat == 3
+                  && moved.attribute(.kern, at: 1, effectiveRange: nil) == nil, "Badge gap moves only before the badge")
+        try check(moved.attribute(.baselineOffset, at: at, effectiveRange: nil) as? CGFloat == -2
+                  && moved.attribute(.baselineOffset, at: 1, effectiveRange: nil) == nil, "Only the badge moves vertically")
+        let mergedMoved = BadgeGlyph.attributed(" ❖ ◇", font: font, color: .black, offset: CGPoint(x: 0, y: 1))
+        try check(mergedMoved.attribute(.baselineOffset, at: mergedMoved.length - 1, effectiveRange: nil) as? CGFloat == 1,
+                  "Merged badge moves too")
+    }
+
     /// 开关个性装饰时，开、关两种状态各记一套基础样式
     private static func checkBasicStyles() throws {
         var s = AppearanceSettings()
         s.panelBackgroundHex = "#111111"
         s.setDecorations(true)
         try check(s.decorationsEnabled && s.panelBackgroundHex == "#111111", "first enable keeps current style")
-        s.panelBackgroundHex = "#222222"; s.fontSize = 20
+        s.panelBackgroundHex = "#222222"; s.fontSize = 20; s.shadowMode = PanelShadowMode.custom.rawValue; s.badgeOffsetY = 2
         s.setDecorations(false)
-        try check(s.panelBackgroundHex == "#111111" && s.fontSize == 17, "disable restores plain style")
+        try check(s.panelBackgroundHex == "#111111" && s.fontSize == 17 && s.shadowMode == "system" && s.badgeOffsetY == 0,
+                  "disable restores plain style")
         let saved = try JSONDecoder().decode(AppearanceSettings.self, from: JSONEncoder().encode(s))
         try check(saved == s && saved.otherBasicStyle?.panelBackgroundHex == "#222222", "other style survives save")
         s.setDecorations(true)
-        try check(s.panelBackgroundHex == "#222222" && s.fontSize == 20, "enable restores decorated style")
+        try check(s.panelBackgroundHex == "#222222" && s.fontSize == 20 && s.shadowMode == "custom" && s.badgeOffsetY == 2,
+                  "enable restores decorated style")
+        var wild = AppearanceSettings()
+        try check(wild.shadowMode == "system" && !wild.highlightShadow && wild.badgeOffsetX == 0, "shadow and badge defaults")
+        wild.shadowMode = "bogus"; wild.shadowRadius = 99; wild.highlightShadowOffsetY = -99; wild.badgeOffsetX = -50
+        wild.badgeScale = 9; wild.shadowSpread = -3
+        let tamed = wild.clamped()
+        try check(tamed.shadowMode == "system" && tamed.shadowRadius == 30 && tamed.highlightShadowOffsetY == -20
+                  && tamed.badgeOffsetX == -8 && tamed.badgeScale == 2 && tamed.shadowSpread == 0,
+                  "shadow and badge values are clamped")
         var fresh = AppearanceSettings()
         fresh.decorationsEnabled = true; fresh.panelBackgroundHex = "#333333"
         fresh.setDecorations(false)
@@ -48,6 +83,7 @@ enum SkinChecks {
         let round = try JSONDecoder().decode(AppearanceSettings.self, from: JSONEncoder().encode(a))
         try check(round == a, "appearance round trip")
         try checkBasicStyles()
+        try checkBadgeOffsets()
 
         // 图片边框的边：普通图片按整数段等分；像素画两端各铺完整的段；拉伸只有一段
         let even = SkinFrame.runs(span: 100, length: 30, edge: .tile, pixelated: false)

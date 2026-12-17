@@ -143,6 +143,8 @@ struct AppearanceOptions: Equatable {
     let frameRemoveBackground: Bool
     let frameRestorePixels: Bool
     let frameEdge: String
+    let shadowMode: String
+    let highlightShadow: Bool
 
     init(_ a: AppearanceSettings) {
         fontFamily = a.fontFamily
@@ -176,6 +178,8 @@ struct AppearanceOptions: Equatable {
         frameRemoveBackground = a.frameRemoveBackground
         frameRestorePixels = a.frameRestorePixels
         frameEdge = a.frameEdge
+        shadowMode = a.shadowMode
+        highlightShadow = a.highlightShadow
     }
 }
 
@@ -190,13 +194,12 @@ struct AppearanceForm: View {
     var body: some View {
         SettingsForm {
             if page == .decoration {
-                Group {
-                    skinSections
-                    frameSection
-                }
-                .disabled(locked)
+                skinSections
+                frameSection
             } else {
-                Section("字体与字号") {
+                FoldSection("字体与字号", id: "appearance.font",
+                            summary: options.fontFamily.isEmpty ? String(localized: "系统默认") : options.fontFamily,
+                            expanded: true) {
                     Picker("字体", selection: Binding(
                         get: { options.fontFamily },
                         set: { val in store.updateAppearance { $0.fontFamily = val } }
@@ -239,7 +242,7 @@ struct AppearanceForm: View {
                     ))
                 }
 
-                Section("颜色") {
+                FoldSection("颜色", id: "appearance.colors") {
                     colorRow(String(localized: "候选框背景"), hex: \.panelBackgroundHex)
                     colorRow(String(localized: "高亮背景"), hex: \.highlightBackgroundHex)
                     colorRow(String(localized: "候选文字"), hex: \.textColorHex)
@@ -249,9 +252,9 @@ struct AppearanceForm: View {
                 }
 
                 borderSection
+                shadowSection
 
-
-                Section("尺寸与间距") {
+                FoldSection("尺寸与间距", id: "appearance.layout") {
                     sliderRow(
                         title: String(localized: "圆角半径"),
                         value: Binding(
@@ -317,6 +320,8 @@ struct AppearanceForm: View {
                         set: { v in store.updateAppearance { $0.showPagination = v } }
                     ))
                 }
+
+                badgeSection
             }
         }
     }
@@ -324,7 +329,7 @@ struct AppearanceForm: View {
     /// 边框：统一粗细，或打开“四边分别设置”后逐边调
     @ViewBuilder
     private var borderSection: some View {
-        Section("候选框描边") {
+        FoldSection("候选框描边", id: "appearance.border") {
             colorRow(String(localized: "描边颜色"), hex: \.borderColorHex)
             Toggle("分别设置四边粗细", isOn: Binding(
                 get: { options.borderPerSide },
@@ -515,6 +520,20 @@ struct CandidatePreviewBar: View {
         }
     }
 
+    /// 系统默认阴影在预览里模仿窗口阴影
+    private var systemShadow: Color {
+        PanelShadowMode(rawValue: appearance.shadowMode) == .system ? .black.opacity(isDarkCanvas ? 0.35 : 0.12) : .clear
+    }
+
+    @ViewBuilder
+    private var customShadow: some View {
+        if PanelShadowMode(rawValue: appearance.shadowMode) == .custom {
+            ShadowShape(color: color(appearance.shadowColorHex, fallback: .black.opacity(0.35)),
+                        cornerRadius: appearance.cornerRadius, spread: appearance.shadowSpread,
+                        blur: appearance.shadowRadius, x: appearance.shadowOffsetX, y: appearance.shadowOffsetY)
+        }
+    }
+
     // 只给预览画布留白，不让装饰改变候选数或背景尺寸。
     private var decorationSpace: (top: CGFloat, bottom: CGFloat) {
         guard !frame.isEmpty else { return (0, 0) }
@@ -541,8 +560,9 @@ struct CandidatePreviewBar: View {
                     .overlay { previewBackgroundImage }
                     .overlay { PreviewBorder(appearance: appearance) }
                     .clipShape(RoundedRectangle(cornerRadius: appearance.cornerRadius, style: .continuous))
-                    .shadow(color: .black.opacity(isDarkCanvas ? 0.35 : 0.12), radius: 8, y: 3)
+                    .shadow(color: systemShadow, radius: 8, y: 3)
             }
+            .background { customShadow }
             .overlay {
                 if !frame.isEmpty {
                     GeometryReader { proxy in
@@ -597,6 +617,11 @@ private struct PreviewCandidates: View, Equatable {
             && a.itemPaddingX == b.itemPaddingX
             && a.itemSpacing == b.itemSpacing
             && a.showPagination == b.showPagination
+            && a.badgeOffsetX == b.badgeOffsetX && a.badgeOffsetY == b.badgeOffsetY && a.badgeScale == b.badgeScale
+            && a.highlightShadowSpread == b.highlightShadowSpread
+            && a.highlightShadow == b.highlightShadow && a.highlightShadowColorHex == b.highlightShadowColorHex
+            && a.highlightShadowRadius == b.highlightShadowRadius
+            && a.highlightShadowOffsetX == b.highlightShadowOffsetX && a.highlightShadowOffsetY == b.highlightShadowOffsetY
     }
 
     private static let samples: [(label: String, text: String, comment: String?)] = [
@@ -623,11 +648,15 @@ private struct PreviewCandidates: View, Equatable {
                             ? color(appearance.highlightTextColorHex, fallback: .white)
                             : color(appearance.textColorHex, fallback: .primary))
                     if let comment = item.comment {
+                        // 字体只设一次：Text 自己的 font 优先，后面再设不生效
                         Text(comment)
-                            .font(Font(appearance.resolvedLabelFont()))
+                            .font(Font(appearance.resolvedLabelFont().withSize(appearance.labelFontSize * appearance.badgeScale)))
                             .foregroundStyle(selected
                                 ? color(appearance.highlightTextColorHex, fallback: .white).opacity(0.85)
                                 : color(appearance.commentColorHex, fallback: .secondary))
+                            .baselineOffset(appearance.badgeOffsetY
+                                            + appearance.resolvedLabelFont().capHeight / 2 * (1 - appearance.badgeScale))
+                            .padding(.leading, appearance.badgeOffsetX)
                     }
                 }
                 .padding(.horizontal, appearance.itemPaddingX / 2)
@@ -638,6 +667,14 @@ private struct PreviewCandidates: View, Equatable {
                             ? color(appearance.highlightBackgroundHex, fallback: .green)
                             : Color.clear)
                 )
+                .background {
+                    if selected && appearance.highlightShadow {
+                        ShadowShape(color: color(appearance.highlightShadowColorHex, fallback: .black.opacity(0.25)),
+                                    cornerRadius: appearance.cornerRadius, spread: appearance.highlightShadowSpread,
+                                    blur: appearance.highlightShadowRadius,
+                                    x: appearance.highlightShadowOffsetX, y: appearance.highlightShadowOffsetY)
+                    }
+                }
             }
             if appearance.showPagination {
                 HStack(spacing: 4) {

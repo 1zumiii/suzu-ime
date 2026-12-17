@@ -4,10 +4,14 @@ import SwiftUI
 extension AppearanceForm {
     @ViewBuilder
     var frameSection: some View {
-        Section {
+        FoldSection("边缘装饰", id: "appearance.frame",
+                    summary: options.frameMode == SkinFrameMode.pieces.rawValue
+                        ? String(localized: "分块，已设置 \(options.framePieces.count) 个位置")
+                        : Self.setSummary(options.frameImage),
+                    locked: locked) {
             VStack(spacing: 12) {
                 HStack {
-                    Text("边缘装饰").font(.title3.weight(.semibold))
+                    Text("导入方式")
                     Spacer()
                     Picker("导入方式", selection: Binding(
                         get: { SkinFrameMode(rawValue: options.frameMode) ?? .whole },

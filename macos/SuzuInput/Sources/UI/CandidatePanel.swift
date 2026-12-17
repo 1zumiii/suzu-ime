@@ -82,6 +82,46 @@ final class CandidatePanel: NSPanel {
         let padX: CGFloat
         let padY: CGFloat
         let showPagination: Bool
+        let shadowMode: PanelShadowMode
+        let panelShadow: Shadow
+        let highlightShadow: Shadow?
+        let badgeOffset: CGPoint
+        let badgeScale: CGFloat
+
+        /// 阴影的颜色、模糊和偏移；offset 已换成 y 向上的 AppKit 方向
+        struct Shadow {
+            let color: NSColor
+            let radius: CGFloat
+            let spread: CGFloat
+            let offset: CGSize
+
+            init(hex: String, radius: Double, spread: Double, x: Double, y: Double) {
+                color = AppearanceSettings.nsColor(hex: hex, fallback: NSColor(white: 0, alpha: 0.35))
+                self.radius = CGFloat(radius)
+                self.spread = CGFloat(spread)
+                offset = CGSize(width: x, height: -y)
+            }
+
+            /// 阴影可能画到的范围，用来放大窗口
+            func extent(of rect: NSRect) -> NSRect {
+                let grow = -2 * radius - spread - 1
+                return rect.insetBy(dx: grow, dy: grow).offsetBy(dx: offset.width, dy: offset.height)
+            }
+
+            /// 阴影的形状：size 大小的圆角矩形向四周扩展 spread
+            func apply(to layer: CALayer?, size: CGSize, cornerRadius: CGFloat) {
+                guard let layer else { return }
+                let rect = CGRect(origin: .zero, size: size).insetBy(dx: -spread, dy: -spread)
+                let r = min(cornerRadius + spread, rect.width / 2, rect.height / 2)
+                let path = CGPath(roundedRect: rect, cornerWidth: max(0, r), cornerHeight: max(0, r), transform: nil)
+                layer.shadowColor = color.withAlphaComponent(1).cgColor
+                layer.shadowOpacity = Float(color.alphaComponent)
+                layer.shadowRadius = radius
+                layer.shadowOffset = offset
+                layer.shadowPath = path
+                layer.masksToBounds = false
+            }
+        }
 
         init(_ s: AppearanceSettings) {
             panelBackground = AppearanceSettings.nsColor(hex: s.panelBackgroundHex, fallback: .white)
@@ -106,6 +146,15 @@ final class CandidatePanel: NSPanel {
             padX = CGFloat(s.panelPaddingX)
             padY = CGFloat(s.panelPaddingY)
             showPagination = s.showPagination
+            shadowMode = PanelShadowMode(rawValue: s.shadowMode) ?? .system
+            panelShadow = Shadow(hex: s.shadowColorHex, radius: s.shadowRadius, spread: s.shadowSpread,
+                                 x: s.shadowOffsetX, y: s.shadowOffsetY)
+            highlightShadow = s.highlightShadow
+                ? Shadow(hex: s.highlightShadowColorHex, radius: s.highlightShadowRadius, spread: s.highlightShadowSpread,
+                         x: s.highlightShadowOffsetX, y: s.highlightShadowOffsetY)
+                : nil
+            badgeOffset = CGPoint(x: s.badgeOffsetX, y: s.badgeOffsetY)
+            badgeScale = CGFloat(s.badgeScale)
         }
     }
 
@@ -115,6 +164,8 @@ final class CandidatePanel: NSPanel {
     private var renderedThemeVersion: UInt64 = 0
 
     private let container = NSView()        // 窗口内容：候选框加挂件，挂件伸出候选框的部分透明
+    private let panelShadow = PassthroughView()      // 自定义阴影：垫在候选框下面，只画阴影
+    private let highlightShadowView = PassthroughView()  // 选中候选的阴影，在候选列表下面
     private let background = NSView()        // 候选框本体
     // 底色画在子视图上、由 background 统一裁一次圆角。底色直接画在 background 上时，与背景图各自的半透明圆角边缘叠加，角上会透出一圈底色
     private let baseFill = NSView()
@@ -160,6 +211,9 @@ final class CandidatePanel: NSPanel {
 
         container.wantsLayer = true
         contentView = container
+        panelShadow.wantsLayer = true
+        panelShadow.isHidden = true
+        container.addSubview(panelShadow)
         background.wantsLayer = true
         container.addSubview(background)
         container.addSubview(frameView)
@@ -169,6 +223,9 @@ final class CandidatePanel: NSPanel {
         backgroundArt.wantsLayer = true
         backgroundArt.autoresizingMask = [.width, .height]
         background.addSubview(backgroundArt)
+        highlightShadowView.wantsLayer = true
+        highlightShadowView.isHidden = true
+        background.addSubview(highlightShadowView)
         widgetView.wantsLayer = true
         widgetView.isHidden = true
         container.addSubview(widgetView)
@@ -179,6 +236,9 @@ final class CandidatePanel: NSPanel {
         list.hasHorizontalScroller = false
         list.documentView = document
         background.addSubview(list)
+        list.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(listScrolled),
+                                               name: NSView.boundsDidChangeNotification, object: list.contentView)
         configure(previous, title: "上一页", action: #selector(previousPage))
         configure(next, title: "下一页", action: #selector(nextPage))
         notice.lineBreakMode = .byTruncatingTail
@@ -241,6 +301,7 @@ final class CandidatePanel: NSPanel {
     }
 
     private func applyThemeChrome() {
+        hasShadow = theme.shadowMode == .system
         baseFill.layer?.backgroundColor = theme.panelBackground.cgColor
         frameView.pieces = framePieces
         frameView.style = SkinFrame.Style(appearanceSettings)
@@ -325,13 +386,25 @@ final class CandidatePanel: NSPanel {
         let localBox = CGRect(origin: .zero, size: box.size)
         let canvas = isStandaloneNotice ? localBox : (frameView.style?.canvas(framePieces, box: localBox).integral ?? localBox)
         let decorated = canvas.offsetBy(dx: box.minX, dy: box.minY)
-        let frame = widgetRect.map { decorated.union($0) } ?? decorated
+        let customShadow = theme.shadowMode == .custom && theme.panelShadow.color.alphaComponent > 0
+        var frame = widgetRect.map { decorated.union($0) } ?? decorated
+        // 自定义阴影画在窗口里，窗口要放大到能装下阴影
+        if customShadow { frame = frame.union(theme.panelShadow.extent(of: box)).integral }
         let nextLevel = NSWindow.Level(rawValue: max(NSWindow.Level.popUpMenu.rawValue, hostLevel + 1))
         if level != nextLevel { level = nextLevel }
         let boxInWindow = box.offsetBy(dx: -frame.minX, dy: -frame.minY)
         let resized = background.frame.size != box.size
         if self.frame != frame { setFrame(frame, display: false) }
         if background.frame != boxInWindow { background.frame = boxInWindow }
+        panelShadow.isHidden = !customShadow
+        if customShadow {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            panelShadow.frame = boxInWindow
+            let radius = isStandaloneNotice ? 7 : theme.cornerRadius
+            theme.panelShadow.apply(to: panelShadow.layer, size: box.size, cornerRadius: radius)
+            CATransaction.commit()
+        }
         let artRect = decorated.offsetBy(dx: -frame.minX, dy: -frame.minY)
         frameView.panelRect = localBox.offsetBy(dx: -canvas.minX, dy: -canvas.minY)
         if frameView.frame != artRect { frameView.frame = artRect }
@@ -348,6 +421,7 @@ final class CandidatePanel: NSPanel {
         }
         if needsLayout, let newPage, newPage.highlighted >= 0, newPage.highlighted < activeButtonCount {
             document.scrollToVisible(buttons[newPage.highlighted].frame)
+            updateHighlightShadow()
         }
         ignoresMouseEvents = newPage == nil
         if !isVisible { orderFrontRegardless() }
@@ -453,7 +527,28 @@ final class CandidatePanel: NSPanel {
         }
         notice.stringValue = noticeText ?? ""
         notice.isHidden = noticeText == nil
+        updateHighlightShadow()
     }
+
+    /// 选中候选的阴影跟着选中的候选走；阴影视图在列表下面，不会被列表裁掉
+    private func updateHighlightShadow() {
+        guard let shadow = theme.highlightShadow, let index = page?.highlighted,
+              index >= 0, index < activeButtonCount, !list.frame.isEmpty else {
+            highlightShadowView.isHidden = true
+            return
+        }
+        let button = buttons[index]
+        let rect = button.convert(button.bounds, to: background).intersection(list.frame)
+        guard !rect.isEmpty else { highlightShadowView.isHidden = true; return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        highlightShadowView.frame = rect
+        shadow.apply(to: highlightShadowView.layer, size: rect.size, cornerRadius: theme.cornerRadius)
+        CATransaction.commit()
+        highlightShadowView.isHidden = false
+    }
+
+    @objc private func listScrolled() { updateHighlightShadow() }
 
     private func rowTitle(_ row: CandidatePage.Row, index: Int, selected: Bool) -> NSAttributedString {
         let title = NSMutableAttributedString(string: "\(row.label ?? String(index + 1)) ", attributes: [
@@ -468,7 +563,8 @@ final class CandidatePanel: NSPanel {
         if let comment = row.comment, !comment.isEmpty {
             // ❖ 与 ◇ 同时出现时画成一个组合标记（BadgeGlyph）
             title.append(BadgeGlyph.attributed(" " + comment, font: theme.commentFont,
-                                               color: selected ? theme.highlightCommentColor : theme.commentColor))
+                                               color: selected ? theme.highlightCommentColor : theme.commentColor,
+                                               offset: theme.badgeOffset, scale: theme.badgeScale))
         }
         return title
     }
