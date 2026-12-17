@@ -130,8 +130,8 @@ extension SettingsStore {
         }
     }
 
-    var widgetHasSVG: Bool {
-        SkinImages.url(Self.svgName(appearance.widgetImage), in: userDataDir)
+    func widgetHasSVG(_ image: String) -> Bool {
+        SkinImages.url(Self.svgName(image), in: userDataDir)
             .map { FileManager.default.fileExists(atPath: $0.path) } ?? false
     }
 

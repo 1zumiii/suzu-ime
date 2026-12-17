@@ -59,22 +59,99 @@ struct AppearanceView: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 12)
             Divider()
-            SettingsForm {
-                if page == .decoration {
-                    skinSections
-                } else {
+            AppearanceForm(store: store, page: page, options: AppearanceOptions(store.appearance))
+        }
+    }
+
+    /// 预览下方的页面切换：选中的一页用胶囊底色标出
+    private var pageTabs: some View {
+        HStack(spacing: 6) {
+            ForEach(AppearancePage.allCases) { item in
+                let selected = item == page
+                Button {
+                    withAnimation(.easeOut(duration: 0.15)) { page = item }
+                } label: {
+                    Text(item.title)
+                        .font(.body.weight(selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? Color.primary : Color.secondary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(selected ? Color.primary.opacity(0.1) : Color.clear))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+/// 只把影响表单结构和选项的值传给表单。连续变化的数值、颜色由行视图读取。
+struct AppearanceOptions: Equatable {
+    let fontFamily: String
+    let backgroundImage: String
+    let backgroundSource: String
+    let backgroundFit: String
+    let widgetSource: String
+    let widgetImage: String
+    let boldHighlight: Bool
+    let borderPerSide: Bool
+    let showPagination: Bool
+    let backgroundRestorePixels: Bool
+    let backgroundPixelated: Bool
+    let backgroundRepeat: Bool
+    let backgroundScroll: Bool
+    let widgetPixelated: Bool
+    let widgetRemoveBackground: Bool
+    let widgetRestorePixels: Bool
+    let backgroundAlign: Double
+    let widgetAnchor: Double
+
+    init(_ a: AppearanceSettings) {
+        fontFamily = a.fontFamily
+        backgroundImage = a.backgroundImage
+        backgroundSource = a.backgroundSource
+        backgroundFit = a.backgroundFit
+        widgetSource = a.widgetSource
+        widgetImage = a.widgetImage
+        boldHighlight = a.boldHighlight
+        borderPerSide = a.borderPerSide
+        showPagination = a.showPagination
+        backgroundRestorePixels = a.backgroundRestorePixels
+        backgroundPixelated = a.backgroundPixelated
+        backgroundRepeat = a.backgroundRepeat
+        backgroundScroll = a.backgroundScroll
+        widgetPixelated = a.widgetPixelated
+        widgetRemoveBackground = a.widgetRemoveBackground
+        widgetRestorePixels = a.widgetRestorePixels
+        backgroundAlign = a.backgroundAlign
+        widgetAnchor = a.widgetAnchor
+    }
+}
+
+struct AppearanceForm: View {
+    @ObservedObject var store: SettingsStore
+    let page: AppearancePage
+    let options: AppearanceOptions
+
+    var body: some View {
+        SettingsForm {
+            if page == .decoration {
+                skinSections
+            } else {
                 Section("字体与字号") {
                     Picker("字体", selection: Binding(
-                        get: { store.appearance.fontFamily },
+                        get: { options.fontFamily },
                         set: { val in store.updateAppearance { $0.fontFamily = val } }
                     )) {
                         Text("系统默认").tag("")
                         ForEach(store.availableFonts, id: \.self) { fontName in
                             Text(fontName).tag(fontName)
                         }
-                        if !store.appearance.fontFamily.isEmpty,
-                           !store.availableFonts.contains(store.appearance.fontFamily) {
-                            Text(store.appearance.fontFamily).tag(store.appearance.fontFamily)
+                        if !options.fontFamily.isEmpty,
+                           !store.availableFonts.contains(options.fontFamily) {
+                            Text(options.fontFamily).tag(options.fontFamily)
                         }
                     }
 
@@ -101,7 +178,7 @@ struct AppearanceView: View {
                     )
 
                     Toggle("加粗高亮候选词", isOn: Binding(
-                        get: { store.appearance.boldHighlight },
+                        get: { options.boldHighlight },
                         set: { v in store.updateAppearance { $0.boldHighlight = v } }
                     ))
                 }
@@ -180,10 +257,9 @@ struct AppearanceView: View {
                         unit: "pt"
                     )
                     Toggle("显示右侧翻页箭头", isOn: Binding(
-                        get: { store.appearance.showPagination },
+                        get: { options.showPagination },
                         set: { v in store.updateAppearance { $0.showPagination = v } }
                     ))
-                }
                 }
             }
         }
@@ -195,7 +271,7 @@ struct AppearanceView: View {
         Section("边框") {
             colorRow(String(localized: "边框颜色"), hex: \.borderColorHex)
             Toggle("四边分别设置", isOn: Binding(
-                get: { store.appearance.borderPerSide },
+                get: { options.borderPerSide },
                 set: { on in
                     store.updateAppearance {
                         if on {
@@ -208,7 +284,7 @@ struct AppearanceView: View {
                     }
                 }
             ))
-            if store.appearance.borderPerSide {
+            if options.borderPerSide {
                 borderRow(String(localized: "上边"), \.borderTop)
                 borderRow(String(localized: "右边"), \.borderRight)
                 borderRow(String(localized: "下边"), \.borderBottom)
@@ -226,36 +302,31 @@ struct AppearanceView: View {
                   range: AppearanceSettings.borderRange, step: 0.5, unit: "pt")
     }
 
-    /// 预览下方的页面切换：选中的一页用胶囊底色标出
-    private var pageTabs: some View {
-        HStack(spacing: 6) {
-            ForEach(AppearancePage.allCases) { item in
-                let selected = item == page
-                Button {
-                    withAnimation(.easeOut(duration: 0.15)) { page = item }
-                } label: {
-                    Text(item.title)
-                        .font(.body.weight(selected ? .semibold : .regular))
-                        .foregroundStyle(selected ? Color.primary : Color.secondary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        .background(Capsule().fill(selected ? Color.primary.opacity(0.1) : Color.clear))
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-            Spacer(minLength: 0)
-        }
-    }
-
+    // Binding 初始化会读取当前值，延后到行内创建，避免整张 Form 订阅外观草稿。
     func sliderRow(
         title: String,
-        value: Binding<Double>,
+        value: @autoclosure @escaping () -> Binding<Double>,
         range: ClosedRange<Double>,
         step: Double,
         unit: String
     ) -> some View {
+        AppearanceSlider(title: title, binding: value, range: range, step: step, unit: unit)
+    }
+
+    func colorRow(_ title: String, hex keyPath: WritableKeyPath<AppearanceSettings, String>) -> some View {
+        AppearanceColor(store: store, title: title, keyPath: keyPath)
+    }
+}
+
+private struct AppearanceSlider: View {
+    let title: String
+    let binding: () -> Binding<Double>
+    let range: ClosedRange<Double>
+    let step: Double
+    let unit: String
+
+    var body: some View {
+        let value = binding()
         LabeledContent(title) {
             HStack(spacing: 10) {
                 Slider(value: value, in: range, step: step)
@@ -270,8 +341,14 @@ struct AppearanceView: View {
             }
         }
     }
+}
 
-    func colorRow(_ title: String, hex keyPath: WritableKeyPath<AppearanceSettings, String>) -> some View {
+private struct AppearanceColor: View {
+    let store: SettingsStore
+    let title: String
+    let keyPath: WritableKeyPath<AppearanceSettings, String>
+
+    var body: some View {
         let hex = store.appearance[keyPath: keyPath]
         return LabeledContent(title) {
             HStack(spacing: 8) {
@@ -300,14 +377,6 @@ struct CandidatePreviewBar: View {
     var backgroundImage: CGImage?
     var widget: SkinAnimation?
     var moveWidget: ((Double, Double, Double) -> Void)? = nil
-
-    private let samples: [(label: String, text: String, comment: String?)] = [
-        ("1", "输入法", "◇"),
-        ("2", "输入", nil),
-        ("3", "宿儒", nil),
-        ("4", "酥乳", nil),
-        ("5", "苏茹", nil),
-    ]
 
     private var isDarkCanvas: Bool {
         switch backdrop {
@@ -372,68 +441,110 @@ struct CandidatePreviewBar: View {
     }
 
     private func previewPanel(candidateCount: Int) -> some View {
-        HStack(spacing: appearance.itemSpacing) {
-        ForEach(Array(samples.prefix(candidateCount).enumerated()), id: \.offset) { idx, item in
-            let selected = idx == 0
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(item.label)
-                    .font(Font(appearance.resolvedLabelFont()))
-                    .foregroundStyle(selected
-                        ? color(appearance.highlightTextColorHex, fallback: .white).opacity(0.85)
-                        : color(appearance.labelColorHex, fallback: .gray))
-                Text(item.text)
-                    .font(Font(appearance.resolvedTextFont(bold: selected && appearance.boldHighlight)))
-                    .foregroundStyle(selected
-                        ? color(appearance.highlightTextColorHex, fallback: .white)
-                        : color(appearance.textColorHex, fallback: .primary))
-                if let comment = item.comment {
-                    Text(comment)
-                        .font(Font(appearance.resolvedLabelFont()))
-                        .foregroundStyle(selected
-                            ? color(appearance.highlightTextColorHex, fallback: .white).opacity(0.85)
-                            : color(appearance.commentColorHex, fallback: .secondary))
-                }
+        PreviewCandidates(appearance: appearance, candidateCount: candidateCount)
+            .equatable()
+            .padding(.horizontal, appearance.panelPaddingX)
+            .padding(.vertical, appearance.panelPaddingY)
+            .background {
+                // 底色用直角矩形、整体只裁一次圆角：分别裁圆角时两层的半透明边缘叠在一起，角上会透出一圈底色
+                Rectangle()
+                    .fill(color(appearance.panelBackgroundHex, fallback: .white))
+                    .overlay { previewBackgroundImage }
+                    .overlay { PreviewBorder(appearance: appearance) }
+                    .clipShape(RoundedRectangle(cornerRadius: appearance.cornerRadius, style: .continuous))
+                    .shadow(color: .black.opacity(isDarkCanvas ? 0.35 : 0.12), radius: 8, y: 3)
             }
-            .padding(.horizontal, appearance.itemPaddingX / 2)
-            .frame(height: appearance.itemHeight)
-            .background(
-                RoundedRectangle(cornerRadius: appearance.cornerRadius, style: .continuous)
-                    .fill(selected
-                        ? color(appearance.highlightBackgroundHex, fallback: .green)
-                        : Color.clear)
-            )
-        }
-        if appearance.showPagination {
-            HStack(spacing: 4) {
-                Text("‹")
-                Text("›")
-            }
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(color(appearance.labelColorHex, fallback: .gray))
-            .padding(.horizontal, 6)
-        }
-        }
-        .padding(.horizontal, appearance.panelPaddingX)
-        .padding(.vertical, appearance.panelPaddingY)
-        .background {
-            // 底色用直角矩形、整体只裁一次圆角：分别裁圆角时两层的半透明边缘叠在一起，角上会透出一圈底色
-            Rectangle()
-                .fill(color(appearance.panelBackgroundHex, fallback: .white))
-                .overlay { previewBackgroundImage }
-                .overlay { PreviewBorder(appearance: appearance) }
-                .clipShape(RoundedRectangle(cornerRadius: appearance.cornerRadius, style: .continuous))
-                .shadow(color: .black.opacity(isDarkCanvas ? 0.35 : 0.12), radius: 8, y: 3)
-        }
-        .fixedSize()
-        .modifier(PreviewWidget(appearance: appearance, widget: widget, move: moveWidget))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("候选栏预览")
+            .fixedSize()
+            .modifier(PreviewWidget(appearance: appearance, widget: widget, move: moveWidget))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("候选栏预览")
     }
 
     @ViewBuilder
     private var previewBackgroundImage: some View {
         if let backgroundImage {
             PreviewBackground(image: backgroundImage, style: SkinBackground.Style(appearance))
+        }
+    }
+
+    private func color(_ hex: String, fallback: Color) -> Color {
+        Color(nsColor: AppearanceSettings.nsColor(hex: hex, fallback: NSColor(fallback)))
+    }
+}
+
+/// 背景、边框或挂件变化时，复用各个可用宽度下的候选文字布局。
+private struct PreviewCandidates: View, Equatable {
+    let appearance: AppearanceSettings
+    let candidateCount: Int
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        let a = lhs.appearance, b = rhs.appearance
+        return lhs.candidateCount == rhs.candidateCount
+            && a.fontFamily == b.fontFamily
+            && a.fontSize == b.fontSize
+            && a.labelFontSize == b.labelFontSize
+            && a.boldHighlight == b.boldHighlight
+            && a.highlightBackgroundHex == b.highlightBackgroundHex
+            && a.textColorHex == b.textColorHex
+            && a.highlightTextColorHex == b.highlightTextColorHex
+            && a.labelColorHex == b.labelColorHex
+            && a.commentColorHex == b.commentColorHex
+            && a.cornerRadius == b.cornerRadius
+            && a.itemHeight == b.itemHeight
+            && a.itemPaddingX == b.itemPaddingX
+            && a.itemSpacing == b.itemSpacing
+            && a.showPagination == b.showPagination
+    }
+
+    private static let samples: [(label: String, text: String, comment: String?)] = [
+        ("1", "输入法", "◇"),
+        ("2", "输入", nil),
+        ("3", "宿儒", nil),
+        ("4", "酥乳", nil),
+        ("5", "苏茹", nil),
+    ]
+
+    var body: some View {
+        HStack(spacing: appearance.itemSpacing) {
+            ForEach(Array(Self.samples.prefix(candidateCount).enumerated()), id: \.offset) { idx, item in
+                let selected = idx == 0
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Text(item.label)
+                        .font(Font(appearance.resolvedLabelFont()))
+                        .foregroundStyle(selected
+                            ? color(appearance.highlightTextColorHex, fallback: .white).opacity(0.85)
+                            : color(appearance.labelColorHex, fallback: .gray))
+                    Text(item.text)
+                        .font(Font(appearance.resolvedTextFont(bold: selected && appearance.boldHighlight)))
+                        .foregroundStyle(selected
+                            ? color(appearance.highlightTextColorHex, fallback: .white)
+                            : color(appearance.textColorHex, fallback: .primary))
+                    if let comment = item.comment {
+                        Text(comment)
+                            .font(Font(appearance.resolvedLabelFont()))
+                            .foregroundStyle(selected
+                                ? color(appearance.highlightTextColorHex, fallback: .white).opacity(0.85)
+                                : color(appearance.commentColorHex, fallback: .secondary))
+                    }
+                }
+                .padding(.horizontal, appearance.itemPaddingX / 2)
+                .frame(height: appearance.itemHeight)
+                .background(
+                    RoundedRectangle(cornerRadius: appearance.cornerRadius, style: .continuous)
+                        .fill(selected
+                            ? color(appearance.highlightBackgroundHex, fallback: .green)
+                            : Color.clear)
+                )
+            }
+            if appearance.showPagination {
+                HStack(spacing: 4) {
+                    Text("‹")
+                    Text("›")
+                }
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(color(appearance.labelColorHex, fallback: .gray))
+                .padding(.horizontal, 6)
+            }
         }
     }
 

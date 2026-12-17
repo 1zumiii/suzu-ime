@@ -62,6 +62,8 @@ func runSelfCheck(dirPath: String) -> Int32 {
         try checkSkinImport(in: dirURL)
         try checkSkinBackground()
         try MainActor.assumeIsolated {
+            try checkAppearanceObservation(in: dirURL)
+            try checkStarLayers()
             try checkInputFeatures(in: dirURL)
             try checkFuzzyPenaltySync(in: dirURL)
             try checkReleaseNotes(in: dirURL)
@@ -123,6 +125,48 @@ private func checkSettingsMenu() throws {
     ), app.mainMenu?.performKeyEquivalent(with: event) == true, probe.received else {
         throw NSError(domain: "SuzuSettings", code: 1, userInfo: [NSLocalizedDescriptionKey: "⌘Q 未到达退出命令"])
     }
+}
+
+@MainActor
+private func checkAppearanceObservation(in dir: URL) throws {
+    @MainActor final class Probe { var changed = false }
+    let store = SettingsStore(userDataDir: dir, rimeDir: dir.appendingPathComponent("Rime")) { _ in }
+    var broadcasts = 0
+    let subscription = store.objectWillChange.sink { broadcasts += 1 }
+    defer { subscription.cancel() }
+    let preview = Probe()
+    let speed = withObservationTracking {
+        store.appearance.backgroundScrollSpeed
+    } onChange: {
+        MainActor.assumeIsolated { preview.changed = true }
+    }
+    store.appearance.backgroundScrollSpeed = speed + 1
+    guard preview.changed, broadcasts == 0, store.appearance.backgroundScrollSpeed == speed + 1 else {
+        throw NSError(domain: "SuzuSettings", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "外观编辑应通知预览，不应刷新整个设置窗口"
+        ])
+    }
+}
+
+@MainActor
+private func checkStarLayers() throws {
+    let field = BreathingStars.Field(frame: CGRect(x: 0, y: 0, width: 180, height: 180))
+    field.layoutSubtreeIfNeeded()
+    let failure = NSError(domain: "SuzuSettings", code: 1, userInfo: [
+        NSLocalizedDescriptionKey: "星图动画、主题更新或缩放异常"
+    ])
+    guard let stars = field.layer?.sublayers, stars.count == 4,
+          stars.allSatisfy({ star in
+              let pulse = star.animation(forKey: "pulse")
+              let jump = star.animation(forKey: "jump") as? CAKeyframeAnimation
+              return pulse?.duration == 1.6 && jump?.values?.count == 25
+                  && jump?.beginTime == pulse?.beginTime && jump?.duration == 80
+          }) else { throw failure }
+    field.dark = true
+    field.setFrameSize(CGSize(width: 90, height: 90))
+    field.layoutSubtreeIfNeeded()
+    guard let remaining = field.layer?.sublayers, remaining.count == 1,
+          stars.contains(remaining[0]), abs((remaining[0].backgroundColor?.alpha ?? 0) - 0.28) < 0.001 else { throw failure }
 }
 
 @MainActor

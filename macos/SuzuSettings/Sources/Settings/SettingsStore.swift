@@ -24,7 +24,16 @@ final class SettingsStore: ObservableObject {
     private let notifyFeatureChange: (Bool) -> Void
     @Published var isDirty: Bool = false
 
-    @Published var appearance: AppearanceSettings
+    // 外观编辑只刷新读取此值的 SwiftUI 视图，不广播给整个设置窗口。
+    @Observable fileprivate final class AppearanceDraft {
+        var value: AppearanceSettings
+        init(_ value: AppearanceSettings) { self.value = value }
+    }
+    private let draft: AppearanceDraft
+    var appearance: AppearanceSettings {
+        get { draft.value }
+        set { draft.value = newValue }
+    }
     @Published var appearanceToast: String?
     @Published var skinBackground: CGImage?      // 设置页预览用的背景图与挂件（见 SkinStore.swift）
     @Published var skinWidget: SkinAnimation?
@@ -80,7 +89,7 @@ final class SettingsStore: ObservableObject {
         self.userDataDir = userDataDir
         self.rimeDir = rimeDir
         let loadedAppearance = AppearanceSettings.load(from: userDataDir)
-        self.appearance = loadedAppearance
+        self.draft = AppearanceDraft(loadedAppearance)
         self.skinBackground = SkinImages.url(loadedAppearance.backgroundImage, in: userDataDir)
             .flatMap { SkinImages.load($0, maxFrames: 1) }?.frames.first
         self.skinWidget = SkinImages.url(loadedAppearance.widgetImage, in: userDataDir).flatMap { SkinImages.load($0) }
@@ -146,7 +155,10 @@ final class SettingsStore: ObservableObject {
     }
 
     func updateAppearance(_ mutate: (inout AppearanceSettings) -> Void) {
-        mutate(&appearance)
+        var next = appearance
+        mutate(&next)
+        guard next != appearance else { return }
+        appearance = next
         scheduleAppearanceSave()
     }
 
@@ -189,7 +201,7 @@ final class SettingsStore: ObservableObject {
         do {
             try appearance.save(to: userDataDir)
             AppearanceSettings.notifyChanged()
-            appearanceToast = nil
+            if appearanceToast != nil { appearanceToast = nil }
         } catch {
             appearanceToast = String(localized: "保存外观失败：\(error.localizedDescription)")
         }

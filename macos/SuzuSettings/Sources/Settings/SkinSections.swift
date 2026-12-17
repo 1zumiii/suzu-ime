@@ -2,16 +2,16 @@ import AppKit
 import SwiftUI
 
 /// 外观页的“背景图片”和“小挂件”两节
-extension AppearanceView {
+extension AppearanceForm {
     @ViewBuilder
     var skinSections: some View {
         Section {
-            imageRow(title: String(localized: "图片"), name: store.appearance.backgroundImage,
+            imageRow(title: String(localized: "图片"), name: options.backgroundImage,
                      choose: { store.chooseSkinImage(store.importBackground) }, remove: store.clearBackground)
-            if !store.appearance.backgroundImage.isEmpty {
-                if !store.appearance.backgroundSource.isEmpty {
+            if !options.backgroundImage.isEmpty {
+                if !options.backgroundSource.isEmpty {
                     Toggle("还原像素画", isOn: Binding(
-                        get: { store.appearance.backgroundRestorePixels },
+                        get: { options.backgroundRestorePixels },
                         set: { v in store.appearance.backgroundRestorePixels = v; store.reprocessBackground() }
                     ))
                 }
@@ -19,7 +19,7 @@ extension AppearanceView {
                     LabeledContent("处理结果") {
                         HStack(spacing: 8) {
                             if store.skinBusy { ProgressView().controlSize(.small) }
-                            Text(store.appearance.backgroundPixelated
+                            Text(options.backgroundPixelated
                                  ? String(localized: "像素画 \(bg.width)×\(bg.height)")
                                  : String(localized: "图片 \(bg.width)×\(bg.height)"))
                                 .foregroundStyle(.secondary)
@@ -27,7 +27,7 @@ extension AppearanceView {
                     }
                 }
                 Picker("填充方式", selection: Binding(
-                    get: { SkinFit(rawValue: store.appearance.backgroundFit) ?? .height },
+                    get: { SkinFit(rawValue: options.backgroundFit) ?? .height },
                     set: { v in store.updateAppearance { $0.backgroundFit = v.rawValue } }
                 )) {
                     Text("按高度裁切").tag(SkinFit.height)
@@ -35,10 +35,10 @@ extension AppearanceView {
                     Text("完整显示").tag(SkinFit.fit)
                     Text("平铺").tag(SkinFit.tile)
                 }
-                if SkinFit(rawValue: store.appearance.backgroundFit) == .height {
-                    if !store.appearance.backgroundScroll {
+                if SkinFit(rawValue: options.backgroundFit) == .height {
+                    if !options.backgroundScroll {
                         Picker("对齐", selection: Binding(
-                            get: { store.appearance.backgroundAlign },
+                            get: { options.backgroundAlign },
                             set: { v in store.updateAppearance { $0.backgroundAlign = v } }
                         )) {
                             Text("左对齐").tag(0.0)
@@ -47,7 +47,7 @@ extension AppearanceView {
                         }
                         .pickerStyle(.segmented)
                         Picker("超出图片宽度时", selection: Binding(
-                            get: { store.appearance.backgroundRepeat },
+                            get: { options.backgroundRepeat },
                             set: { v in store.updateAppearance { $0.backgroundRepeat = v } }
                         )) {
                             Text("显示底色").tag(false)
@@ -57,13 +57,13 @@ extension AppearanceView {
                 }
                 // 滚动只在按高度裁切下有意义：其他填充方式下打开时自动切过去
                 Toggle("缓慢滚动", isOn: Binding(
-                    get: { store.appearance.backgroundScroll && store.appearance.backgroundFit == SkinFit.height.rawValue },
+                    get: { options.backgroundScroll && options.backgroundFit == SkinFit.height.rawValue },
                     set: { v in store.updateAppearance {
                         $0.backgroundScroll = v
                         if v { $0.backgroundFit = SkinFit.height.rawValue }
                     } }
                 ))
-                if store.appearance.backgroundScroll && store.appearance.backgroundFit == SkinFit.height.rawValue {
+                if options.backgroundScroll && options.backgroundFit == SkinFit.height.rawValue {
                     sliderRow(
                         title: String(localized: "滚动速度"),
                         value: Binding(get: { store.appearance.backgroundScrollSpeed },
@@ -88,15 +88,15 @@ extension AppearanceView {
         }
 
         Section {
-            imageRow(title: String(localized: "图片"), name: store.appearance.widgetSource,
+            imageRow(title: String(localized: "图片"), name: options.widgetSource,
                      choose: { store.chooseSkinImage(store.importWidget) }, remove: store.clearWidget)
-            if !store.appearance.widgetSource.isEmpty {
+            if !options.widgetSource.isEmpty {
                 Toggle("去除纯色背景", isOn: Binding(
-                    get: { store.appearance.widgetRemoveBackground },
+                    get: { options.widgetRemoveBackground },
                     set: { v in store.appearance.widgetRemoveBackground = v; store.reprocessWidget() }
                 ))
                 Toggle("还原像素画", isOn: Binding(
-                    get: { store.appearance.widgetRestorePixels },
+                    get: { options.widgetRestorePixels },
                     set: { v in store.appearance.widgetRestorePixels = v; store.reprocessWidget() }
                 ))
                 if let widget = store.skinWidget {
@@ -104,7 +104,7 @@ extension AppearanceView {
                         HStack(spacing: 8) {
                             if store.skinBusy { ProgressView().controlSize(.small) }
                             Text(widgetSummary(widget)).foregroundStyle(.secondary)
-                            if store.appearance.widgetPixelated && store.widgetHasSVG {
+                            if options.widgetPixelated && store.widgetHasSVG(options.widgetImage) {
                                 Button("导出 SVG…", action: store.exportWidgetSVG)
                             }
                         }
@@ -118,7 +118,7 @@ extension AppearanceView {
                     range: 40...400, step: 5, unit: "%"
                 )
                 Picker("锚点", selection: Binding(
-                    get: { store.appearance.widgetAnchor },
+                    get: { options.widgetAnchor },
                     set: { v in store.updateAppearance { $0.widgetAnchor = v; $0.widgetX = v == 0 ? 8 : (v == 1 ? -8 : 0) } }
                 )) {
                     Text("左侧").tag(0.0)
@@ -159,7 +159,7 @@ extension AppearanceView {
 
     private func widgetSummary(_ w: SkinAnimation) -> String {
         let size = "\(Int(w.pixelSize.width))×\(Int(w.pixelSize.height))"
-        let kind = store.appearance.widgetPixelated ? String(localized: "像素画") : String(localized: "图片")
+        let kind = options.widgetPixelated ? String(localized: "像素画") : String(localized: "图片")
         return w.isAnimated ? String(localized: "\(kind) \(size)，\(w.frames.count) 帧") : "\(kind) \(size)"
     }
 }

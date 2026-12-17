@@ -23,33 +23,92 @@ struct StarDots: View {
 
     var body: some View {
         if !reduceMotion {
-            let dark = scheme == .dark
-            let color = dark ? Color(red: 0.81, green: 0.73, blue: 1)
-                             : Color(red: 0.46, green: 0.32, blue: 0.93)
-            // 静态星图不随时间重画。每 5×5 格随机点亮一个点，各区错开呼吸。
-            TimelineView(.animation(minimumInterval: 1.0 / 15)) { timeline in
-                let time = timeline.date.timeIntervalSinceReferenceDate / 3.2
-                Canvas { context, size in
-                    let pitch = DotWipe.step * 5
-                    for x in stride(from: DotWipe.offset, to: size.width, by: pitch) {
-                        for y in stride(from: DotWipe.offset, to: size.height, by: pitch) {
-                            var seed = Hasher()
-                            seed.combine(x)
-                            seed.combine(y)
-                            let phase = time + Double(seed.finalize() & 1023) / 1024
-                            seed.combine(Int(phase))
-                            let index = Int(seed.finalize().magnitude % 25)
-                            let px = x + CGFloat(index % 5) * DotWipe.step
-                            let py = y + CGFloat(index / 5) * DotWipe.step
-                            let pulse = 0.5 - 0.5 * cos(2 * .pi * phase)
-                            let alpha = pulse * (dark ? 0.28 : 0.20)
-                            context.fill(Path(ellipseIn: Self.dot(x: px, y: py)), with: .color(color.opacity(alpha)))
-                        }
+            BreathingStars(dark: scheme == .dark)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+/// 每 5×5 格一颗星。在亮度降到零时换位置，整段循环由合成器播放。
+struct BreathingStars: NSViewRepresentable {
+    let dark: Bool
+
+    func makeNSView(context: Context) -> Field { Field() }
+    func updateNSView(_ view: Field, context: Context) {
+        if view.dark != dark { view.dark = dark }
+    }
+
+    final class Field: NSView {
+        override var isFlipped: Bool { true }
+        var dark = false { didSet { needsLayout = true } }
+        private var stars: [Cell: CALayer] = [:]
+        private struct Cell: Hashable {
+            let x, y: CGFloat
+        }
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            layer?.masksToBounds = true
+        }
+
+        required init?(coder: NSCoder) { nil }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func layout() {
+            super.layout()
+            guard let layer else { return }
+            let color = dark ? NSColor(srgbRed: 0.81, green: 0.73, blue: 1, alpha: 0.28)
+                             : NSColor(srgbRed: 0.46, green: 0.32, blue: 0.93, alpha: 0.20)
+            let pitch = DotWipe.step * 5
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+            for (key, star) in stars where key.x >= bounds.width || key.y >= bounds.height {
+                star.removeFromSuperlayer()
+                stars[key] = nil
+            }
+            for x in stride(from: DotWipe.offset, to: bounds.width, by: pitch) {
+                for y in stride(from: DotWipe.offset, to: bounds.height, by: pitch) {
+                    let key = Cell(x: x, y: y)
+                    if stars[key] == nil {
+                        let star = makeStar(x: x, y: y)
+                        layer.addSublayer(star)
+                        stars[key] = star
                     }
+                    stars[key]?.backgroundColor = color.cgColor
                 }
             }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        }
+
+        private func makeStar(x: CGFloat, y: CGFloat) -> CALayer {
+            let star = CALayer()
+            star.bounds = CGRect(x: 0, y: 0, width: 1.8, height: 1.8)
+            star.cornerRadius = 0.9
+            let period = 3.2
+            let start = CACurrentMediaTime() - Double.random(in: 0..<period)
+            let pulse = CABasicAnimation(keyPath: "opacity")
+            pulse.fromValue = 0
+            pulse.toValue = 1
+            pulse.autoreverses = true
+            pulse.duration = period / 2
+            pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            pulse.beginTime = start
+            pulse.repeatCount = .infinity
+            star.add(pulse, forKey: "pulse")
+
+            let jump = CAKeyframeAnimation(keyPath: "position")
+            jump.values = (0..<25).shuffled().map { index in
+                NSValue(point: CGPoint(x: x + CGFloat(index % 5) * DotWipe.step,
+                                       y: y + CGFloat(index / 5) * DotWipe.step))
+            }
+            jump.calculationMode = .discrete
+            jump.duration = period * 25
+            jump.beginTime = start
+            jump.repeatCount = .infinity
+            star.add(jump, forKey: "jump")
+            return star
         }
     }
 }
