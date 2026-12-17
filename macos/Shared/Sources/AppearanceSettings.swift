@@ -50,7 +50,9 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     // 背景图片与小挂件：图片存在用户目录的 skins/ 下，这里只记文件名，空字符串表示不用（见 SkinImages.swift）
     var backgroundImage: String = ""
     var backgroundFit: String = SkinFit.height.rawValue
-    var backgroundOpacity: Double = 0.6
+    // 图片原样不透明地画在底色之上，上面再盖一层蒙版压暗或提亮，蒙版不透明度为 0 时不盖
+    var backgroundMaskHex: String = "#000000"
+    var backgroundMaskOpacity: Double = 0
     var backgroundSource: String = ""          // 导入的原图，切换“还原像素画”时从它重新处理
     var backgroundRestorePixels: Bool = true
     var backgroundPixelated: Bool = false      // 处理结果是像素画：按整数倍、最近邻放大
@@ -95,7 +97,8 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         read(.borderColorHex, &borderColorHex); read(.borderWidth, &borderWidth); read(.borderPerSide, &borderPerSide)
         read(.borderTop, &borderTop); read(.borderRight, &borderRight)
         read(.borderBottom, &borderBottom); read(.borderLeft, &borderLeft)
-        read(.backgroundImage, &backgroundImage); read(.backgroundFit, &backgroundFit); read(.backgroundOpacity, &backgroundOpacity)
+        read(.backgroundImage, &backgroundImage); read(.backgroundFit, &backgroundFit); read(.backgroundMaskHex, &backgroundMaskHex)
+        read(.backgroundMaskOpacity, &backgroundMaskOpacity)
         read(.backgroundSource, &backgroundSource); read(.backgroundRestorePixels, &backgroundRestorePixels)
         read(.backgroundPixelated, &backgroundPixelated); read(.backgroundAlign, &backgroundAlign)
         read(.backgroundRepeat, &backgroundRepeat); read(.backgroundScroll, &backgroundScroll)
@@ -200,7 +203,7 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         for kp in [\AppearanceSettings.borderWidth, \.borderTop, \.borderRight, \.borderBottom, \.borderLeft] {
             c[keyPath: kp] = c[keyPath: kp].clamped(to: Self.borderRange)
         }
-        c.backgroundOpacity = min(max(c.backgroundOpacity, 0.05), 1)
+        c.backgroundMaskOpacity = c.backgroundMaskOpacity.clamped(to: 0...0.95)
         if SkinFit(rawValue: c.backgroundFit) == nil { c.backgroundFit = SkinFit.height.rawValue }
         c.backgroundAlign = c.backgroundAlign < 0.25 ? 0 : (c.backgroundAlign > 0.75 ? 1 : 0.5)
         c.backgroundScrollSpeed = c.backgroundScrollSpeed.clamped(to: Self.backgroundScrollSpeedRange)

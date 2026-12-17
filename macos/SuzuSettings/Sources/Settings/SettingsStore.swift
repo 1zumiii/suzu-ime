@@ -155,7 +155,7 @@ final class SettingsStore: ObservableObject {
         var next = preset
         let cur = appearance
         next.backgroundImage = cur.backgroundImage; next.backgroundFit = cur.backgroundFit
-        next.backgroundOpacity = cur.backgroundOpacity
+        next.backgroundMaskHex = cur.backgroundMaskHex; next.backgroundMaskOpacity = cur.backgroundMaskOpacity
         next.backgroundSource = cur.backgroundSource; next.backgroundRestorePixels = cur.backgroundRestorePixels
         next.backgroundPixelated = cur.backgroundPixelated; next.backgroundAlign = cur.backgroundAlign
         next.backgroundRepeat = cur.backgroundRepeat; next.backgroundScroll = cur.backgroundScroll

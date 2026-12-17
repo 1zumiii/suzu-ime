@@ -5,7 +5,8 @@ import QuartzCore
 enum SkinBackground {
     struct Style: Equatable {
         var fit: SkinFit
-        var opacity: Double
+        var maskHex: String
+        var maskOpacity: Double
         var pixelated: Bool
         var align: Double
         var repeats: Bool
@@ -14,7 +15,8 @@ enum SkinBackground {
 
         init(_ s: AppearanceSettings) {
             fit = SkinFit(rawValue: s.backgroundFit) ?? .height
-            opacity = s.backgroundOpacity
+            maskHex = s.backgroundMaskHex
+            maskOpacity = s.backgroundMaskOpacity
             pixelated = s.backgroundPixelated
             align = s.backgroundAlign
             repeats = s.backgroundRepeat
@@ -52,7 +54,6 @@ enum SkinBackground {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        layer.opacity = Float(style.opacity)
         layer.masksToBounds = true
         layer.contents = nil
         layer.backgroundColor = nil
@@ -60,6 +61,10 @@ enum SkinBackground {
         layer.magnificationFilter = filter
         layer.minificationFilter = style.pixelated ? .nearest : .trilinear
         let track = trackLayer(in: layer)
+        let mask = maskLayer(in: layer)
+        mask.frame = CGRect(origin: .zero, size: size)
+        mask.backgroundColor = image == nil || style.maskOpacity <= 0 ? nil
+            : AppearanceSettings.nsColor(hex: style.maskHex, fallback: .black).withAlphaComponent(style.maskOpacity).cgColor
         guard let image else {
             track.isHidden = true
             track.removeAllAnimations()
@@ -102,6 +107,16 @@ enum SkinBackground {
             }
             updateScroll(track, strip: strip, style: style)
         }
+    }
+
+    /// 蒙版放在最上层，盖住图片
+    private static func maskLayer(in layer: CALayer) -> CALayer {
+        if let m = layer.sublayers?.first(where: { $0.name == "skin-mask" }) { return m }
+        let m = CALayer()
+        m.name = "skin-mask"
+        m.zPosition = 1
+        layer.addSublayer(m)
+        return m
     }
 
     private static func trackLayer(in layer: CALayer) -> CALayer {

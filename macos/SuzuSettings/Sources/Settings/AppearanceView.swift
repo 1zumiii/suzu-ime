@@ -271,7 +271,7 @@ struct AppearanceView: View {
         }
     }
 
-    private func colorRow(_ title: String, hex keyPath: WritableKeyPath<AppearanceSettings, String>) -> some View {
+    func colorRow(_ title: String, hex keyPath: WritableKeyPath<AppearanceSettings, String>) -> some View {
         let hex = store.appearance[keyPath: keyPath]
         return LabeledContent(title) {
             HStack(spacing: 8) {

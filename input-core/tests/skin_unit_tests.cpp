@@ -145,12 +145,33 @@ static void test_animation_shares_grid() {
     CHECK(same_sprite(r, 1, 1));
 }
 
+// 渐变色多的长条像素画（每行一种颜色），按 4 倍最近邻放大、左边裁掉 2 像素：靠精确格线识别，还原成原尺寸
+static void test_exact_gradient_strip() {
+    const int gw = 50, gh = 12, k = 4, cut = 2;
+    const int w = gw * k - cut, h = gh * k;
+    std::vector<uint8_t> px((size_t)w * h * 4);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const int cx = (x + cut) / k, cy = y / k;
+            uint8_t * p = &px[((size_t)y * w + x) * 4];
+            const bool star = (cx * 7 + cy * 3) % 13 == 0;
+            p[0] = star ? 250 : (uint8_t)(20 + cy * 6);
+            p[1] = star ? 240 : 20;
+            p[2] = star ? 200 : (uint8_t)(60 + cy * 5);
+            p[3] = 255;
+        }
+    sk::Result r;
+    CHECK(sk::process(px.data(), w, h, 1, {false, true}, &r));
+    CHECK(r.pixel_art && r.cell == k && r.width == gw && r.height == gh);
+    CHECK(r.rgba.size() == (size_t)gw * gh * 4 && r.rgba[((size_t)5 * gw + 10) * 4] == (uint8_t)(20 + 5 * 6));
+}
+
 static void test_limits() {
     std::vector<uint8_t> px(16, 0);
     sk::Result r;
     CHECK(!sk::process(px.data(), 2, 2, 1, {true, true}, &r));      // 全透明
     CHECK(!sk::process(px.data(), 0, 2, 1, {}, &r));
-    CHECK(!sk::process(px.data(), 4096, 1, 1, {}, &r));               // 超出最长边
+    CHECK(!sk::process(px.data(), 9000, 1, 1, {}, &r));               // 超出最长边
     CHECK(!sk::process(nullptr, 2, 2, 1, {}, &r));
 }
 
@@ -160,6 +181,7 @@ int main() {
     test_native_pixel_art();
     test_photo_is_not_pixel_art();
     test_animation_shares_grid();
+    test_exact_gradient_strip();
     test_limits();
     std::printf("%s\n", g_fail ? "FAILED" : "ALL OK");
     return g_fail ? 1 : 0;

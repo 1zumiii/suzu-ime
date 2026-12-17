@@ -54,32 +54,37 @@ extension AppearanceView {
                             Text("重复拼接").tag(true)
                         }
                     }
-                    Toggle("缓慢滚动", isOn: Binding(
-                        get: { store.appearance.backgroundScroll },
-                        set: { v in store.updateAppearance { $0.backgroundScroll = v } }
-                    ))
-                    if store.appearance.backgroundScroll {
-                        sliderRow(
-                            title: String(localized: "滚动速度"),
-                            value: Binding(get: { store.appearance.backgroundScrollSpeed },
-                                           set: { v in store.updateAppearance { $0.backgroundScrollSpeed = v } }),
-                            range: AppearanceSettings.backgroundScrollSpeedRange, step: 1, unit: "pt/s"
-                        )
-                    }
                 }
+                // 滚动只在按高度裁切下有意义：其他填充方式下打开时自动切过去
+                Toggle("缓慢滚动", isOn: Binding(
+                    get: { store.appearance.backgroundScroll && store.appearance.backgroundFit == SkinFit.height.rawValue },
+                    set: { v in store.updateAppearance {
+                        $0.backgroundScroll = v
+                        if v { $0.backgroundFit = SkinFit.height.rawValue }
+                    } }
+                ))
+                if store.appearance.backgroundScroll && store.appearance.backgroundFit == SkinFit.height.rawValue {
+                    sliderRow(
+                        title: String(localized: "滚动速度"),
+                        value: Binding(get: { store.appearance.backgroundScrollSpeed },
+                                       set: { v in store.updateAppearance { $0.backgroundScrollSpeed = v } }),
+                        range: AppearanceSettings.backgroundScrollSpeedRange, step: 1, unit: "pt/s"
+                    )
+                }
+                colorRow(String(localized: "蒙版颜色"), hex: \.backgroundMaskHex)
                 sliderRow(
-                    title: String(localized: "图片不透明度"),
+                    title: String(localized: "蒙版不透明度"),
                     value: Binding(
-                        get: { (store.appearance.backgroundOpacity * 100).rounded() },
-                        set: { v in store.updateAppearance { $0.backgroundOpacity = v / 100 } }
+                        get: { (store.appearance.backgroundMaskOpacity * 100).rounded() },
+                        set: { v in store.updateAppearance { $0.backgroundMaskOpacity = v / 100 } }
                     ),
-                    range: 5...100, step: 5, unit: "%"
+                    range: 0...95, step: 5, unit: "%"
                 )
             }
         } header: {
             Text("背景图片")
         } footer: {
-            Text("图片显示在候选框底色之上。按高度裁切时图片保持原比例，候选框越宽露出越多，适合横向长图。滚动时首尾相接循环播放。降低不透明度可提高文字清晰度。")
+            Text("按高度裁切时图片保持原比例，候选框越宽露出越多，适合横向长图，也可以打开缓慢滚动。图片上方可以盖一层蒙版：深色蒙版配浅色文字，浅色蒙版配深色文字，能让候选更清楚。")
         }
 
         Section {

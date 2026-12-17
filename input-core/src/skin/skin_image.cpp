@@ -5,6 +5,7 @@
 #include <complex>
 #include <cstdio>
 #include <deque>
+#include <numeric>
 #include <unordered_map>
 
 namespace suzu::input::skin {
@@ -372,6 +373,52 @@ bool crop(Result * r) {
     return true;
 }
 
+// 精确放大的像素画（最近邻放大，每格 k×k 完全同色）：相邻像素不同处就是格线，内部游程长度的最大公约数即格宽，
+// 格线相位须一致。渐变色多的像素画（天空、长卷背景）走不了调色板，靠这条路识别；照片的公约数很快变成 1。
+bool exact_grid(const Frames & im, const std::vector<uint8_t> & mask, int * cell, int * ox, int * oy) {
+    auto value = [&](int f, int x, int y) -> uint32_t {
+        const size_t i = im.index(f, x, y);
+        if (mask[i] || im.px[i * 4 + 3] < 16) return 0;
+        const uint8_t * p = im.px + i * 4;
+        return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+    };
+    int g = 0;
+    auto runs = [&](int len, auto && at) {
+        int start = 0;
+        for (int i = 1; i <= len; i++) {
+            if (i < len && at(i) == at(i - 1)) continue;
+            if (start > 0 && i < len) g = std::gcd(g, i - start);
+            start = i;
+        }
+    };
+    for (int f = 0; f < im.n; f++) {
+        for (int y = 0; y < im.h && g != 1; y++) runs(im.w, [&](int x) { return value(f, x, y); });
+        for (int x = 0; x < im.w && g != 1; x++) runs(im.h, [&](int y) { return value(f, x, y); });
+    }
+    if (g < 2 || g > 64) return false;
+    // 格线相位：所有格线位置对 g 取余须相同
+    int px = -1, py = -1;
+    bool ok = true;
+    for (int f = 0; f < im.n && ok; f++)
+        for (int y = 0; y < im.h && ok; y++)
+            for (int x = 0; x < im.w && ok; x++) {
+                const uint32_t v = value(f, x, y);
+                if (x > 0 && v != value(f, x - 1, y)) {
+                    if (px < 0) px = x % g;
+                    ok = x % g == px;
+                }
+                if (ok && y > 0 && v != value(f, x, y - 1)) {
+                    if (py < 0) py = y % g;
+                    ok = y % g == py;
+                }
+            }
+    if (!ok) return false;
+    *cell = g;
+    *ox = px < 0 ? 0 : px;
+    *oy = py < 0 ? 0 : py;
+    return true;
+}
+
 }  // namespace
 
 bool process(const uint8_t * rgba, int width, int height, int frames, const Options & opt, Result * out) {
@@ -397,7 +444,27 @@ bool process(const uint8_t * rgba, int width, int height, int frames, const Opti
     std::vector<int16_t> q;
     Grid grid;
     bool pixel = false;
-    if (opt.pixel_art && (int64_t)width * height * frames <= 16LL * 1000 * 1000 && build_palette(im, mask, &pal, &q)) {
+    int ek = 0, eox = 0, eoy = 0;
+    if (opt.pixel_art && (int64_t)width * height * frames <= 16LL * 1000 * 1000 && exact_grid(im, mask, &ek, &eox, &eoy)) {
+        // 格从 x0、y0 开始（相位不为 0 时第一格只露出一部分），每格取中心像素
+        const int x0 = eox > 0 ? eox - ek : 0, y0 = eoy > 0 ? eoy - ek : 0;
+        const int nx = (width - x0 + ek - 1) / ek, ny = (height - y0 + ek - 1) / ek;
+        r.width = nx;
+        r.height = ny;
+        r.rgba.assign((size_t)nx * ny * frames * 4, 0);
+        for (int f = 0; f < frames; f++)
+            for (int gy = 0; gy < ny; gy++)
+                for (int gx = 0; gx < nx; gx++) {
+                    const int sx = std::clamp(x0 + gx * ek + ek / 2, 0, width - 1);
+                    const int sy = std::clamp(y0 + gy * ek + ek / 2, 0, height - 1);
+                    const size_t i = im.index(f, sx, sy);
+                    if (mask[i] || rgba[i * 4 + 3] < 16) continue;
+                    uint8_t * d = &r.rgba[(((size_t)f * ny + gy) * nx + gx) * 4];
+                    std::copy(rgba + i * 4, rgba + i * 4 + 4, d);
+                }
+        r.cell = ek;
+        pixel = true;
+    } else if (opt.pixel_art && (int64_t)width * height * frames <= 16LL * 1000 * 1000 && build_palette(im, mask, &pal, &q)) {
         GridFinder finder(im, q);
         pixel = finder.find(&grid);
         if (pixel) {
