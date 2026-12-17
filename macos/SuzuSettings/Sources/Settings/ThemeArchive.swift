@@ -55,6 +55,7 @@ enum ThemeArchive {
     /// 两个方向共用同一份素材清单。禁止路径、通配符以及未知的分块键。
     private static func remap(_ source: AppearanceSettings, file: (String, String) throws -> String) throws -> AppearanceSettings {
         var s = source.clamped()
+        s.otherBasicStyle = nil   // 另一套基础样式只属于本机
         func copy(_ name: String, _ role: String) throws -> String {
             guard !name.isEmpty else { return "" }
             guard name.utf8.count <= 180, name.first != ".", !name.contains(".."),
@@ -126,7 +127,7 @@ enum ThemeArchive {
         let settings: AppearanceSettings
         let images: [String: Data]
 
-        func install(in dir: URL) throws {
+        func install(in dir: URL, settings: AppearanceSettings? = nil) throws {
             let skins = SkinImages.directory(in: dir)
             try FileManager.default.createDirectory(at: skins, withIntermediateDirectories: true)
             var created: [URL] = []
@@ -136,7 +137,7 @@ enum ThemeArchive {
                     try data.write(to: url, options: .withoutOverwriting)
                     created.append(url)
                 }
-                try settings.save(to: dir)
+                try (settings ?? self.settings).save(to: dir)
             } catch {
                 for url in created { try? FileManager.default.removeItem(at: url) }
                 throw error
@@ -230,9 +231,10 @@ extension SettingsStore {
                     appearanceToast = String(localized: "当前外观已更改，请重新导入")
                     return
                 }
-                try contents.install(in: userDataDir)
+                let settings = contents.settings.adoptingOtherStyle(from: current)
+                try contents.install(in: userDataDir, settings: settings)
                 previousAppearance = current
-                appearance = contents.settings
+                appearance = settings
                 reloadSkinPreview()
                 AppearanceSettings.notifyChanged()
                 appearanceToast = String(localized: "已应用外观。关闭设置前，可从右上角菜单恢复上一次的外观。")

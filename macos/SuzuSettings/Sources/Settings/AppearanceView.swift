@@ -63,8 +63,8 @@ struct AppearanceView: View {
             Color.clear.overlay {
                 ForEach(AppearancePage.allCases) { item in
                     let active = page == item
-                    AppearanceForm(store: store, page: item, options: AppearanceOptions(store.appearance))
-                        .disabled(item == .decoration && !store.appearance.decorationsEnabled)
+                    AppearanceForm(store: store, page: item, options: AppearanceOptions(store.appearance),
+                                   locked: item == .decoration && !store.appearance.decorationsEnabled)
                         .opacity(active ? 1 : 0)
                         .allowsHitTesting(active)
                         .accessibilityHidden(!active)
@@ -95,25 +95,21 @@ struct AppearanceView: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
             Spacer(minLength: 0)
-            if page == .decoration {
-                if let url = Bundle.main.url(forResource: "Octopet", withExtension: "zip") {
-                    Button("星夜初雪") { store.importTheme(url) }
-                        .controlSize(.small)
-                        .help("应用 Octopet 预设，包括基础样式和个性装饰")
-                        .disabled(store.skinBusy)
-                }
-                Toggle("启用个性装饰", isOn: Binding(
-                    get: { store.appearance.decorationsEnabled },
-                    set: { enabled in
-                        store.updateAppearance { $0.decorationsEnabled = enabled }
-                        store.reloadSkinPreview()
-                    }
-                ))
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .disabled(store.skinBusy)
-                .help("关闭后隐藏背景图片、挂件和边缘装饰，保留已设置的图片和参数。")
+            // 两页都显示：在基础样式页也能直接切换两套基础样式
+            if let url = Bundle.main.url(forResource: "Octopet", withExtension: "zip") {
+                Button("星夜初雪") { store.importTheme(url) }
+                    .controlSize(.small)
+                    .help("应用 Octopet 预设，包括基础样式和个性装饰")
+                    .disabled(store.skinBusy)
             }
+            Toggle("启用个性装饰", isOn: Binding(
+                get: { store.appearance.decorationsEnabled },
+                set: { store.setDecorationsEnabled($0) }
+            ))
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .disabled(store.skinBusy)
+            .help("开启和关闭时各用一套基础样式。关闭后隐藏背景图片、挂件和边缘装饰，换回开启前的基础样式，已设置的图片和参数仍然保留。")
         }
     }
 }
@@ -187,13 +183,18 @@ struct AppearanceForm: View {
     @ObservedObject var store: SettingsStore
     let page: AppearancePage
     let options: AppearanceOptions
+    /// 个性装饰关闭时只锁住各项设置，表单仍可滚动查看
+    var locked = false
     @State var selectedPiece: FramePiece?
 
     var body: some View {
         SettingsForm {
             if page == .decoration {
-                skinSections
-                frameSection
+                Group {
+                    skinSections
+                    frameSection
+                }
+                .disabled(locked)
             } else {
                 Section("字体与字号") {
                     Picker("字体", selection: Binding(

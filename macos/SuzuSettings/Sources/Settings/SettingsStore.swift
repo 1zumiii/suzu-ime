@@ -163,39 +163,18 @@ final class SettingsStore: ObservableObject {
         scheduleAppearanceSave()
     }
 
-    /// 套用配色预设：背景图与挂件保持不变
+    /// 套用样式预设：只换基础样式，装饰和另一套基础样式保持不变
     func applyPreset(_ preset: AppearanceSettings) {
-        var next = preset
-        let cur = appearance
-        next.decorationsEnabled = cur.decorationsEnabled
-        next.backgroundImage = cur.backgroundImage; next.backgroundFit = cur.backgroundFit
-        next.backgroundMaskHex = cur.backgroundMaskHex; next.backgroundMaskOpacity = cur.backgroundMaskOpacity
-        next.backgroundSource = cur.backgroundSource; next.backgroundRestorePixels = cur.backgroundRestorePixels
-        next.backgroundPixelated = cur.backgroundPixelated; next.backgroundAlign = cur.backgroundAlign
-        next.backgroundRepeat = cur.backgroundRepeat; next.backgroundScroll = cur.backgroundScroll
-        next.backgroundScrollSpeed = cur.backgroundScrollSpeed
-        next.widgetImage = cur.widgetImage; next.widgetSource = cur.widgetSource
-        next.widgetRemoveBackground = cur.widgetRemoveBackground; next.widgetRestorePixels = cur.widgetRestorePixels
-        next.widgetPixelated = cur.widgetPixelated
-        next.widgetSize = cur.widgetSize; next.widgetAnchor = cur.widgetAnchor; next.widgetX = cur.widgetX; next.widgetY = cur.widgetY
-        for kp in [\AppearanceSettings.frameMode, \.frameImage, \.frameSource, \.frameEdge] { next[keyPath: kp] = cur[keyPath: kp] }
-        for kp in [\AppearanceSettings.frameRemoveBackground, \.frameRestorePixels, \.framePixelated, \.framePadding] {
-            next[keyPath: kp] = cur[keyPath: kp]
-        }
-        for kp in [\AppearanceSettings.frameSliceTop, \.frameSliceRight, \.frameSliceBottom, \.frameSliceLeft, \.frameScale] {
-            next[keyPath: kp] = cur[keyPath: kp]
-        }
-        next.frameParts = cur.frameParts
-        next.framePieces = cur.framePieces; next.framePieceSources = cur.framePieceSources
+        var next = appearance
+        BasicStyle(preset).apply(to: &next)
         appearance = next
         saveAppearanceImmediately()
     }
 
-    func copyAppearanceJSON() {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(appearance.prettyJSON(), forType: .string)
-        appearanceToast = String(localized: "已复制当前外观参数 JSON")
+    /// 开关个性装饰，同时换成这种状态下的那套基础样式
+    func setDecorationsEnabled(_ on: Bool) {
+        updateAppearance { $0.setDecorations(on) }
+        reloadSkinPreview()
     }
 
     private func scheduleAppearanceSave() {

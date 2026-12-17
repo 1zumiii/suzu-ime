@@ -76,6 +76,8 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
 
     // 背景图片与小挂件：图片存在用户目录的 skins/ 下，这里只记文件名，空字符串表示不用（见 SkinImages.swift）
     var decorationsEnabled = false
+    // 开关个性装饰时各用一套基础样式：这里存另一种状态下的那套，切换时互换（见 setDecorations）
+    var otherBasicStyle: BasicStyle?
     var backgroundImage: String = ""
     var backgroundFit: String = SkinFit.height.rawValue
     // 图片原样不透明地画在底色之上，上面再盖一层蒙版压暗或提亮，蒙版不透明度为 0 时不盖
@@ -178,6 +180,7 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         read(.widgetRemoveBackground, &widgetRemoveBackground); read(.widgetRestorePixels, &widgetRestorePixels)
         read(.widgetPixelated, &widgetPixelated); read(.widgetSize, &widgetSize)
         read(.widgetAnchor, &widgetAnchor); read(.widgetX, &widgetX); read(.widgetY, &widgetY)
+        if let v = try? c.decodeIfPresent(BasicStyle.self, forKey: .otherBasicStyle) { otherBasicStyle = v }
         // 只有缺少开关的旧配置才按原来正在显示的装饰推断。
         if c.contains(.decorationsEnabled) {
             read(.decorationsEnabled, &decorationsEnabled)
@@ -248,14 +251,20 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         try data.write(to: Self.fileURL(in: userDataDir), options: .atomic)
     }
 
-    func prettyJSON() -> String {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(clamped()),
-              let str = String(data: data, encoding: .utf8) else {
-            return "{}"
-        }
-        return str
+    /// 开关个性装饰时交换两套基础样式。另一套还没记过时，开启沿用当前样式，关闭换回 Suzu 默认。
+    mutating func setDecorations(_ on: Bool) {
+        guard on != decorationsEnabled else { return }
+        let current = BasicStyle(self)
+        (otherBasicStyle ?? (on ? current : BasicStyle(.suzuDefault))).apply(to: &self)
+        otherBasicStyle = current
+        decorationsEnabled = on
+    }
+
+    /// 导入外观包后保留本机另一种状态的基础样式；包里带的那套属于作者，不用。
+    func adoptingOtherStyle(from current: AppearanceSettings) -> AppearanceSettings {
+        var next = self
+        next.otherBasicStyle = current.decorationsEnabled == decorationsEnabled ? current.otherBasicStyle : BasicStyle(current)
+        return next
     }
 
     static func notifyChanged() {
@@ -360,6 +369,61 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         let b = Int((min(max(srgb.blueComponent, 0), 1) * 255).rounded())
         let a = Int((min(max(srgb.alphaComponent, 0), 1) * 255).rounded())
         return a == 255 ? String(format: "#%02X%02X%02X", r, g, b) : String(format: "#%02X%02X%02X%02X", r, g, b, a)
+    }
+}
+
+/// 外观页“基础样式”一页的全部设置：字体、配色、描边、尺寸与间距
+struct BasicStyle: Codable, Equatable, Sendable {
+    var fontFamily: String
+    var fontSize: Double
+    var labelFontSize: Double
+    var boldHighlight: Bool
+    var panelBackgroundHex: String
+    var highlightBackgroundHex: String
+    var textColorHex: String
+    var highlightTextColorHex: String
+    var labelColorHex: String
+    var commentColorHex: String
+    var cornerRadius: Double
+    var itemHeight: Double
+    var itemPaddingX: Double
+    var itemSpacing: Double
+    var panelPaddingX: Double
+    var panelPaddingY: Double
+    var showPagination: Bool
+    var borderColorHex: String
+    var borderWidth: Double
+    var borderPerSide: Bool
+    var borderTop: Double
+    var borderRight: Double
+    var borderBottom: Double
+    var borderLeft: Double
+
+    init(_ s: AppearanceSettings) {
+        fontFamily = s.fontFamily; fontSize = s.fontSize; labelFontSize = s.labelFontSize; boldHighlight = s.boldHighlight
+        panelBackgroundHex = s.panelBackgroundHex; highlightBackgroundHex = s.highlightBackgroundHex
+        textColorHex = s.textColorHex; highlightTextColorHex = s.highlightTextColorHex
+        labelColorHex = s.labelColorHex; commentColorHex = s.commentColorHex
+        cornerRadius = s.cornerRadius; itemHeight = s.itemHeight; itemPaddingX = s.itemPaddingX; itemSpacing = s.itemSpacing
+        panelPaddingX = s.panelPaddingX; panelPaddingY = s.panelPaddingY; showPagination = s.showPagination
+        borderColorHex = s.borderColorHex; borderWidth = s.borderWidth; borderPerSide = s.borderPerSide
+        borderTop = s.borderTop; borderRight = s.borderRight; borderBottom = s.borderBottom; borderLeft = s.borderLeft
+    }
+
+    // 与外观文件同名的键，缺的键取默认值
+    init(from decoder: Decoder) throws {
+        self.init(try AppearanceSettings(from: decoder))
+    }
+
+    func apply(to s: inout AppearanceSettings) {
+        s.fontFamily = fontFamily; s.fontSize = fontSize; s.labelFontSize = labelFontSize; s.boldHighlight = boldHighlight
+        s.panelBackgroundHex = panelBackgroundHex; s.highlightBackgroundHex = highlightBackgroundHex
+        s.textColorHex = textColorHex; s.highlightTextColorHex = highlightTextColorHex
+        s.labelColorHex = labelColorHex; s.commentColorHex = commentColorHex
+        s.cornerRadius = cornerRadius; s.itemHeight = itemHeight; s.itemPaddingX = itemPaddingX; s.itemSpacing = itemSpacing
+        s.panelPaddingX = panelPaddingX; s.panelPaddingY = panelPaddingY; s.showPagination = showPagination
+        s.borderColorHex = borderColorHex; s.borderWidth = borderWidth; s.borderPerSide = borderPerSide
+        s.borderTop = borderTop; s.borderRight = borderRight; s.borderBottom = borderBottom; s.borderLeft = borderLeft
     }
 }
 

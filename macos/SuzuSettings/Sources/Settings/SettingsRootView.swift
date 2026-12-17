@@ -400,8 +400,6 @@ struct SettingsRootView: View {
                     if store.previousAppearance != nil {
                         Button("恢复上一次的外观") { store.restorePreviousAppearance() }
                     }
-                    Divider()
-                    Button("复制外观参数 JSON") { store.copyAppearanceJSON() }
                 } label: {
                     Label("外观操作", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
                 }

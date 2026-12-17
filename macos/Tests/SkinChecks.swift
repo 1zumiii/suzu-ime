@@ -11,6 +11,33 @@ enum SkinChecks {
         if !condition { throw Failure(detail: detail) }
     }
 
+    /// 开关个性装饰时，开、关两种状态各记一套基础样式
+    private static func checkBasicStyles() throws {
+        var s = AppearanceSettings()
+        s.panelBackgroundHex = "#111111"
+        s.setDecorations(true)
+        try check(s.decorationsEnabled && s.panelBackgroundHex == "#111111", "first enable keeps current style")
+        s.panelBackgroundHex = "#222222"; s.fontSize = 20
+        s.setDecorations(false)
+        try check(s.panelBackgroundHex == "#111111" && s.fontSize == 17, "disable restores plain style")
+        let saved = try JSONDecoder().decode(AppearanceSettings.self, from: JSONEncoder().encode(s))
+        try check(saved == s && saved.otherBasicStyle?.panelBackgroundHex == "#222222", "other style survives save")
+        s.setDecorations(true)
+        try check(s.panelBackgroundHex == "#222222" && s.fontSize == 20, "enable restores decorated style")
+        var fresh = AppearanceSettings()
+        fresh.decorationsEnabled = true; fresh.panelBackgroundHex = "#333333"
+        fresh.setDecorations(false)
+        try check(fresh.panelBackgroundHex == AppearanceSettings.suzuDefault.panelBackgroundHex, "no backup falls back to Suzu default")
+        var theme = AppearanceSettings()
+        theme.decorationsEnabled = true; theme.panelBackgroundHex = "#444444"
+        theme.otherBasicStyle = BasicStyle(.darkMinimal)
+        var plain = AppearanceSettings(); plain.panelBackgroundHex = "#555555"
+        var imported = theme.adoptingOtherStyle(from: plain)
+        try check(imported.otherBasicStyle?.panelBackgroundHex == "#555555", "import keeps local plain style")
+        imported.setDecorations(false)
+        try check(imported.panelBackgroundHex == "#555555", "disable after import restores local style")
+    }
+
     static func run(in root: URL) throws {
         // 旧版 appearance.json 没有图片字段：其他设置照常读出，图片字段取默认值
         let old = ##"{"fontSize": 20, "panelBackgroundHex": "#123456", "showPagination": false}"##
@@ -20,6 +47,7 @@ enum SkinChecks {
         try check(!AppearanceSettings().decorationsEnabled && !a.decorationsEnabled, "decorations off by default")
         let round = try JSONDecoder().decode(AppearanceSettings.self, from: JSONEncoder().encode(a))
         try check(round == a, "appearance round trip")
+        try checkBasicStyles()
 
         // 图片边框的边：普通图片按整数段等分；像素画两端各铺完整的段；拉伸只有一段
         let even = SkinFrame.runs(span: 100, length: 30, edge: .tile, pixelated: false)
