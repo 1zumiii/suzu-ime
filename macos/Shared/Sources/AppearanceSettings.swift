@@ -5,10 +5,6 @@ enum SkinFit: String, CaseIterable, Sendable {
     case fill, fit, tile   // 铺满（裁掉多余部分）、完整显示、平铺
 }
 
-enum SkinWidgetPosition: String, CaseIterable, Sendable {
-    case topLeft, topRight, left, right
-}
-
 struct AppearanceSettings: Codable, Equatable, Sendable {
     static let changedNotification = Notification.Name("izumiii.suzu.inputmethod.Suzu.appearanceChanged")
     static let fileName = "appearance.json"
@@ -45,13 +41,14 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     var widgetRemoveBackground: Bool = true
     var widgetRestorePixels: Bool = true
     var widgetPixelated: Bool = false     // 处理结果是像素画：按最近邻放大
-    var widgetPosition: String = SkinWidgetPosition.topRight.rawValue
     var widgetSize: Double = 40           // 挂件高度（pt）
-    var widgetOffsetX: Double = 0
-    var widgetOffsetY: Double = 0
-    // 水平偏移放宽到能把挂件沿候选框整条边拖到另一头
-    static let widgetOffsetXRange: Double = 400
-    static let widgetOffsetYRange: Double = 120
+    // 挂件贴靠候选框上边的左端、中点或右端（widgetAnchor 取 0、0.5、1）。候选框随候选变宽变窄时，挂件跟着贴靠的那一点走。
+    // widgetX 是挂件同一位置（左边、中线或右边）离贴靠点的水平距离，widgetY 是挂件底边高出候选框上边的距离（负值往下）
+    var widgetAnchor: Double = 0
+    var widgetX: Double = 8
+    var widgetY: Double = 0
+    static let widgetXRange: ClosedRange<Double> = -600...600
+    static let widgetYRange: ClosedRange<Double> = -160...160
 
     static let suzuDefault = AppearanceSettings()
 
@@ -74,8 +71,8 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         read(.backgroundImage, &backgroundImage); read(.backgroundFit, &backgroundFit); read(.backgroundOpacity, &backgroundOpacity)
         read(.widgetImage, &widgetImage); read(.widgetSource, &widgetSource)
         read(.widgetRemoveBackground, &widgetRemoveBackground); read(.widgetRestorePixels, &widgetRestorePixels)
-        read(.widgetPixelated, &widgetPixelated); read(.widgetPosition, &widgetPosition); read(.widgetSize, &widgetSize)
-        read(.widgetOffsetX, &widgetOffsetX); read(.widgetOffsetY, &widgetOffsetY)
+        read(.widgetPixelated, &widgetPixelated); read(.widgetSize, &widgetSize)
+        read(.widgetAnchor, &widgetAnchor); read(.widgetX, &widgetX); read(.widgetY, &widgetY)
     }
 
     static let wechatDefault: AppearanceSettings = {
@@ -171,10 +168,10 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         c.panelPaddingY = min(max(c.panelPaddingY, 0), 14)
         c.backgroundOpacity = min(max(c.backgroundOpacity, 0.05), 1)
         if SkinFit(rawValue: c.backgroundFit) == nil { c.backgroundFit = SkinFit.fill.rawValue }
-        if SkinWidgetPosition(rawValue: c.widgetPosition) == nil { c.widgetPosition = SkinWidgetPosition.topRight.rawValue }
         c.widgetSize = min(max(c.widgetSize, 16), 160)
-        c.widgetOffsetX = min(max(c.widgetOffsetX, -Self.widgetOffsetXRange), Self.widgetOffsetXRange)
-        c.widgetOffsetY = min(max(c.widgetOffsetY, -Self.widgetOffsetYRange), Self.widgetOffsetYRange)
+        c.widgetAnchor = c.widgetAnchor < 0.25 ? 0 : (c.widgetAnchor > 0.75 ? 1 : 0.5)
+        c.widgetX = c.widgetX.clamped(to: Self.widgetXRange)
+        c.widgetY = c.widgetY.clamped(to: Self.widgetYRange)
         return c
     }
 
@@ -227,4 +224,8 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         let b = Int((min(max(srgb.blueComponent, 0), 1) * 255).rounded())
         return String(format: "#%02X%02X%02X", r, g, b)
     }
+}
+
+extension Comparable {
+    func clamped(to range: ClosedRange<Self>) -> Self { min(max(self, range.lowerBound), range.upperBound) }
 }

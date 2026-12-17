@@ -126,19 +126,17 @@ enum SkinImages {
         }
     }
 
-    /// 挂件相对候选框的位置（AppKit 坐标，y 向上）。size 为挂件的点尺寸。
-    static func widgetFrame(box: NSRect, size: NSSize, position: SkinWidgetPosition, offset: NSPoint) -> NSRect {
-        let inset: CGFloat = 8
-        var origin: NSPoint
-        switch position {
-        case .topLeft: origin = NSPoint(x: box.minX + inset, y: box.maxY)
-        case .topRight: origin = NSPoint(x: box.maxX - inset - size.width, y: box.maxY)
-        case .left: origin = NSPoint(x: box.minX - size.width, y: box.midY - size.height / 2)
-        case .right: origin = NSPoint(x: box.maxX, y: box.midY - size.height / 2)
-        }
-        origin.x += offset.x
-        origin.y += offset.y
-        return NSRect(origin: origin, size: size)
+    /// 挂件的位置（AppKit 坐标，y 向上）：挂件的左边、中线或右边对齐候选框上边的左端、中点或右端（anchor 取 0、0.5、1），再偏移 x
+    static func widgetFrame(box: NSRect, size: NSSize, anchor: Double, x: Double, y: Double) -> NSRect {
+        let minX = box.minX + anchor * box.width - anchor * size.width + x
+        return NSRect(origin: NSPoint(x: minX, y: box.maxY + y), size: size)
+    }
+
+    /// 拖动结束时按挂件中心落在候选框的哪三分之一，自动改贴左端、中点或右端，并换算偏移量，挂件在当前宽度下位置不变
+    static func snapWidget(minX: Double, width: Double, boxWidth: Double) -> (anchor: Double, x: Double) {
+        let center = minX + width / 2
+        let anchor: Double = center < boxWidth / 3 ? 0 : (center > boxWidth * 2 / 3 ? 1 : 0.5)
+        return (anchor, minX - anchor * boxWidth + anchor * width)
     }
 
     /// 挂件高度固定为 height 点，宽度按图片比例

@@ -16,7 +16,7 @@ enum SkinChecks {
         let old = ##"{"fontSize": 20, "panelBackgroundHex": "#123456", "showPagination": false}"##
         let a = try JSONDecoder().decode(AppearanceSettings.self, from: Data(old.utf8))
         try check(a.fontSize == 20 && a.panelBackgroundHex == "#123456" && !a.showPagination, "old appearance keeps values")
-        try check(a.widgetImage.isEmpty && a.widgetSize == 40 && a.backgroundFit == "fill", "old appearance gets skin defaults")
+        try check(a.widgetImage.isEmpty && a.widgetSize == 40 && a.widgetX == 8 && a.backgroundFit == "fill", "old appearance gets skin defaults")
         let round = try JSONDecoder().decode(AppearanceSettings.self, from: JSONEncoder().encode(a))
         try check(round == a, "appearance round trip")
 
@@ -26,10 +26,19 @@ enum SkinChecks {
 
         let box = NSRect(x: 100, y: 200, width: 300, height: 40)
         let size = NSSize(width: 30, height: 20)
-        try check(SkinImages.widgetFrame(box: box, size: size, position: .topRight, offset: .zero)
-                  == NSRect(x: 362, y: 240, width: 30, height: 20), "widget sits on the top right edge")
-        try check(SkinImages.widgetFrame(box: box, size: size, position: .left, offset: NSPoint(x: 5, y: -3))
-                  == NSRect(x: 75, y: 207, width: 30, height: 20), "widget left of the box with offset")
+        try check(SkinImages.widgetFrame(box: box, size: size, anchor: 0, x: 8, y: 0)
+                  == NSRect(x: 108, y: 240, width: 30, height: 20), "widget sits on the top edge, anchored left")
+        try check(SkinImages.widgetFrame(box: NSRect(x: 100, y: 200, width: 500, height: 40), size: size, anchor: 0, x: 8, y: -5)
+                  == NSRect(x: 108, y: 235, width: 30, height: 20), "widget does not move when the box widens")
+        // 贴右端：候选框变宽，挂件跟着右端走
+        try check(SkinImages.widgetFrame(box: box, size: size, anchor: 1, x: -8, y: 0).maxX == box.maxX - 8
+                  && SkinImages.widgetFrame(box: box.insetBy(dx: -50, dy: 0), size: size, anchor: 1, x: -8, y: 0).maxX == box.maxX + 42,
+                  "right anchor follows the right edge")
+        // 拖到右三分之一自动贴右端，换算后位置不变
+        let snap = SkinImages.snapWidget(minX: 250, width: 30, boxWidth: 300)
+        try check(snap.anchor == 1 && snap.x == -20, "snap to right \(snap)")
+        try check(SkinImages.snapWidget(minX: 10, width: 30, boxWidth: 300).anchor == 0
+                  && SkinImages.snapWidget(minX: 140, width: 30, boxWidth: 300) == (0.5, 5), "snap left and middle")
 
         // 三帧动图存成 APNG 再读回：帧数、尺寸与停留时间不变
         var frames: [CGImage] = []

@@ -278,8 +278,7 @@ final class CandidatePanel: NSPanel {
         let widgetRect: NSRect? = (hasRows ? widget : nil).map { anim in
             let s = appearanceSettings
             let rect = SkinImages.widgetFrame(box: box, size: SkinImages.widgetSize(anim, height: s.widgetSize),
-                                              position: SkinWidgetPosition(rawValue: s.widgetPosition) ?? .topRight,
-                                              offset: NSPoint(x: s.widgetOffsetX, y: s.widgetOffsetY))
+                                              anchor: s.widgetAnchor, x: s.widgetX, y: s.widgetY)
             let scale = screen.backingScaleFactor
             return NSRect(x: (rect.minX * scale).rounded() / scale, y: (rect.minY * scale).rounded() / scale,
                           width: rect.width, height: rect.height)

@@ -158,8 +158,8 @@ final class SettingsStore: ObservableObject {
         next.backgroundOpacity = cur.backgroundOpacity
         next.widgetImage = cur.widgetImage; next.widgetSource = cur.widgetSource
         next.widgetRemoveBackground = cur.widgetRemoveBackground; next.widgetRestorePixels = cur.widgetRestorePixels
-        next.widgetPixelated = cur.widgetPixelated; next.widgetPosition = cur.widgetPosition
-        next.widgetSize = cur.widgetSize; next.widgetOffsetX = cur.widgetOffsetX; next.widgetOffsetY = cur.widgetOffsetY
+        next.widgetPixelated = cur.widgetPixelated
+        next.widgetSize = cur.widgetSize; next.widgetAnchor = cur.widgetAnchor; next.widgetX = cur.widgetX; next.widgetY = cur.widgetY
         appearance = next
         saveAppearanceImmediately()
     }

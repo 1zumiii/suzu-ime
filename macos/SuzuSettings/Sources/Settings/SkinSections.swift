@@ -55,38 +55,38 @@ extension AppearanceView {
                         }
                     }
                 }
-                Picker("位置", selection: Binding(
-                    get: { SkinWidgetPosition(rawValue: store.appearance.widgetPosition) ?? .topRight },
-                    set: { v in store.updateAppearance { $0.widgetPosition = v.rawValue } }
-                )) {
-                    Text("左上").tag(SkinWidgetPosition.topLeft)
-                    Text("右上").tag(SkinWidgetPosition.topRight)
-                    Text("左侧").tag(SkinWidgetPosition.left)
-                    Text("右侧").tag(SkinWidgetPosition.right)
-                }
                 sliderRow(
                     title: String(localized: "挂件高度"),
                     value: Binding(get: { store.appearance.widgetSize },
                                    set: { v in store.updateAppearance { $0.widgetSize = v } }),
                     range: 16...160, step: 1, unit: "pt"
                 )
+                Picker("贴靠", selection: Binding(
+                    get: { store.appearance.widgetAnchor },
+                    set: { v in store.updateAppearance { $0.widgetAnchor = v; $0.widgetX = v == 0 ? 8 : (v == 1 ? -8 : 0) } }
+                )) {
+                    Text("左端").tag(0.0)
+                    Text("中间").tag(0.5)
+                    Text("右端").tag(1.0)
+                }
+                .pickerStyle(.segmented)
                 sliderRow(
                     title: String(localized: "水平偏移"),
-                    value: Binding(get: { store.appearance.widgetOffsetX },
-                                   set: { v in store.updateAppearance { $0.widgetOffsetX = v } }),
-                    range: -AppearanceSettings.widgetOffsetXRange...AppearanceSettings.widgetOffsetXRange, step: 1, unit: "pt"
+                    value: Binding(get: { store.appearance.widgetX },
+                                   set: { v in store.updateAppearance { $0.widgetX = v } }),
+                    range: AppearanceSettings.widgetXRange, step: 1, unit: "pt"
                 )
                 sliderRow(
-                    title: String(localized: "垂直偏移"),
-                    value: Binding(get: { store.appearance.widgetOffsetY },
-                                   set: { v in store.updateAppearance { $0.widgetOffsetY = v } }),
-                    range: -AppearanceSettings.widgetOffsetYRange...AppearanceSettings.widgetOffsetYRange, step: 1, unit: "pt"
+                    title: String(localized: "高出上边"),
+                    value: Binding(get: { store.appearance.widgetY },
+                                   set: { v in store.updateAppearance { $0.widgetY = v } }),
+                    range: AppearanceSettings.widgetYRange, step: 1, unit: "pt"
                 )
             }
         } header: {
             Text("小挂件")
         } footer: {
-            Text("支持 PNG、GIF、APNG 等格式，动图会循环播放。可以在上方预览里直接拖动挂件。挂件只在有候选时显示。")
+            Text("支持 PNG、GIF、APNG 等格式，动图会循环播放。候选框会随候选变宽变窄，挂件跟着贴靠的那一端走。在上方预览里拖动挂件时，会按松手的位置自动贴靠最近的一端。挂件只在有候选时显示。")
         }
     }
 
