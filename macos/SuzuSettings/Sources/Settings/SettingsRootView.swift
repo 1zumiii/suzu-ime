@@ -17,7 +17,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .appearance: return String(localized: "灵感画廊")
+        case .appearance: return String(localized: "方寸绘境")
         case .inputFeatures: return String(localized: "输入功能")
         case .shortcuts: return String(localized: "快捷键与工具")
         case .aiAndRanking: return String(localized: "AI 与排序")
@@ -47,7 +47,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
     var subtitle: String {
         switch self {
-        case .appearance: return String(localized: "调整候选栏的字体、颜色和间距。改动即时生效。")
+        case .appearance: return String(localized: "从字体到光影，定义你的每一寸输入空间。")
         case .inputFeatures: return String(localized: "设置会自动保存。")
         case .shortcuts: return String(localized: "查看或修改候选操作的快捷键，以及各种输入工具的打法。")
         case .aiAndRanking: return String(localized: "调整候选排序和生成参数。保存后立即生效，无需重新部署。")
