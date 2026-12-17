@@ -34,3 +34,29 @@ func checkSkinImport(in parent: URL) throws {
     try SkinImages.writePNG(widget.anim, to: url)
     guard SkinImages.load(url)?.frames.count == 2 else { throw fail("APNG 读不回来") }
 }
+
+/// 自检：一张按 4 倍放大的 60×8 像素长图作为背景，应还原成 60×8 的像素画；关掉还原时保持原图
+func checkSkinBackground() throws {
+    func fail(_ detail: String) -> Error {
+        NSError(domain: "SuzuSettings", code: 1, userInfo: [NSLocalizedDescriptionKey: "背景导入：\(detail)"])
+    }
+    let gw = 60, gh = 8, k = 4
+    var px = [UInt8](repeating: 0, count: gw * k * gh * k * 4)
+    for y in 0..<(gh * k) {
+        for x in 0..<(gw * k) {
+            let cx = x / k, cy = y / k
+            let i = (y * gw * k + x) * 4
+            let star = (cx * 7 + cy * 13) % 11 == 0
+            (px[i], px[i + 1], px[i + 2], px[i + 3]) = star ? (250, 240, 200, 255) : (UInt8(30 + cy * 8), 24, UInt8(60 + cy * 6), 255)
+        }
+    }
+    guard let image = px.withUnsafeBufferPointer({ SkinImport.image(rgba: $0.baseAddress!, width: gw * k, height: gh * k) }) else {
+        throw fail("合成图片失败")
+    }
+    let restored = try SkinImport.background(image, restorePixels: true)
+    guard restored.pixelArt, restored.image.width == gw, restored.image.height == gh else {
+        throw fail("还原结果 \(restored.image.width)×\(restored.image.height)，像素画 \(restored.pixelArt)")
+    }
+    let plain = try SkinImport.background(image, restorePixels: false)
+    guard !plain.pixelArt, plain.image.width == gw * k else { throw fail("关掉还原后尺寸不对") }
+}

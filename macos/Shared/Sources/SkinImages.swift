@@ -110,22 +110,6 @@ enum SkinImages {
         layer.add(a, forKey: "skin")
     }
 
-    /// 背景图层：按填充方式铺图，平铺时用图案色
-    static func applyBackground(_ image: CGImage?, to layer: CALayer, fit: SkinFit, opacity: Double, scale: CGFloat) {
-        layer.opacity = Float(opacity)
-        layer.contents = nil
-        layer.backgroundColor = nil
-        guard let image else { return }
-        switch fit {
-        case .fill, .fit:
-            layer.contents = image
-            layer.contentsGravity = fit == .fill ? .resizeAspectFill : .resizeAspect
-        case .tile:
-            let size = NSSize(width: CGFloat(image.width) / max(scale, 1), height: CGFloat(image.height) / max(scale, 1))
-            layer.backgroundColor = NSColor(patternImage: NSImage(cgImage: image, size: size)).cgColor
-        }
-    }
-
     /// 挂件的位置（AppKit 坐标，y 向上）：挂件的左边、中线或右边对齐候选框上边的左端、中点或右端（anchor 取 0、0.5、1），再偏移 x
     static func widgetFrame(box: NSRect, size: NSSize, anchor: Double, x: Double, y: Double) -> NSRect {
         let minX = box.minX + anchor * box.width - anchor * size.width + x

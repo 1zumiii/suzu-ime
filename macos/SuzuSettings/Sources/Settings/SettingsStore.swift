@@ -156,6 +156,10 @@ final class SettingsStore: ObservableObject {
         let cur = appearance
         next.backgroundImage = cur.backgroundImage; next.backgroundFit = cur.backgroundFit
         next.backgroundOpacity = cur.backgroundOpacity
+        next.backgroundSource = cur.backgroundSource; next.backgroundRestorePixels = cur.backgroundRestorePixels
+        next.backgroundPixelated = cur.backgroundPixelated; next.backgroundAlign = cur.backgroundAlign
+        next.backgroundRepeat = cur.backgroundRepeat; next.backgroundScroll = cur.backgroundScroll
+        next.backgroundScrollSpeed = cur.backgroundScrollSpeed
         next.widgetImage = cur.widgetImage; next.widgetSource = cur.widgetSource
         next.widgetRemoveBackground = cur.widgetRemoveBackground; next.widgetRestorePixels = cur.widgetRestorePixels
         next.widgetPixelated = cur.widgetPixelated

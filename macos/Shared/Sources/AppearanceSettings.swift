@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 enum SkinFit: String, CaseIterable, Sendable {
-    case fill, fit, tile   // 铺满（裁掉多余部分）、完整显示、平铺
+    case height, fill, fit, tile   // 按高度裁切（等比缩放到候选框高度，宽度按候选框裁切）、铺满、完整显示、平铺
 }
 
 struct AppearanceSettings: Codable, Equatable, Sendable {
@@ -49,8 +49,17 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
 
     // 背景图片与小挂件：图片存在用户目录的 skins/ 下，这里只记文件名，空字符串表示不用（见 SkinImages.swift）
     var backgroundImage: String = ""
-    var backgroundFit: String = SkinFit.fill.rawValue
+    var backgroundFit: String = SkinFit.height.rawValue
     var backgroundOpacity: Double = 0.6
+    var backgroundSource: String = ""          // 导入的原图，切换“还原像素画”时从它重新处理
+    var backgroundRestorePixels: Bool = true
+    var backgroundPixelated: Bool = false      // 处理结果是像素画：按整数倍、最近邻放大
+    // 以下只对“按高度裁切”生效
+    var backgroundAlign: Double = 0            // 0 左对齐，0.5 居中，1 右对齐
+    var backgroundRepeat: Bool = false         // 候选框比图片宽时重复拼接，否则露出底色
+    var backgroundScroll: Bool = false         // 缓慢向左滚动，首尾相接循环
+    var backgroundScrollSpeed: Double = 12     // pt/s
+    static let backgroundScrollSpeedRange: ClosedRange<Double> = 2...80
     var widgetImage: String = ""          // 处理好的挂件（动图存成 APNG）
     var widgetSource: String = ""         // 导入的原图，改处理选项时从它重新处理
     var widgetRemoveBackground: Bool = true
@@ -87,6 +96,10 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         read(.borderTop, &borderTop); read(.borderRight, &borderRight)
         read(.borderBottom, &borderBottom); read(.borderLeft, &borderLeft)
         read(.backgroundImage, &backgroundImage); read(.backgroundFit, &backgroundFit); read(.backgroundOpacity, &backgroundOpacity)
+        read(.backgroundSource, &backgroundSource); read(.backgroundRestorePixels, &backgroundRestorePixels)
+        read(.backgroundPixelated, &backgroundPixelated); read(.backgroundAlign, &backgroundAlign)
+        read(.backgroundRepeat, &backgroundRepeat); read(.backgroundScroll, &backgroundScroll)
+        read(.backgroundScrollSpeed, &backgroundScrollSpeed)
         read(.widgetImage, &widgetImage); read(.widgetSource, &widgetSource)
         read(.widgetRemoveBackground, &widgetRemoveBackground); read(.widgetRestorePixels, &widgetRestorePixels)
         read(.widgetPixelated, &widgetPixelated); read(.widgetSize, &widgetSize)
@@ -188,7 +201,9 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
             c[keyPath: kp] = c[keyPath: kp].clamped(to: Self.borderRange)
         }
         c.backgroundOpacity = min(max(c.backgroundOpacity, 0.05), 1)
-        if SkinFit(rawValue: c.backgroundFit) == nil { c.backgroundFit = SkinFit.fill.rawValue }
+        if SkinFit(rawValue: c.backgroundFit) == nil { c.backgroundFit = SkinFit.height.rawValue }
+        c.backgroundAlign = c.backgroundAlign < 0.25 ? 0 : (c.backgroundAlign > 0.75 ? 1 : 0.5)
+        c.backgroundScrollSpeed = c.backgroundScrollSpeed.clamped(to: Self.backgroundScrollSpeedRange)
         c.widgetSize = min(max(c.widgetSize, 16), 160)
         c.widgetAnchor = c.widgetAnchor < 0.25 ? 0 : (c.widgetAnchor > 0.75 ? 1 : 0.5)
         c.widgetX = c.widgetX.clamped(to: Self.widgetXRange)

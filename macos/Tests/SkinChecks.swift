@@ -16,7 +16,7 @@ enum SkinChecks {
         let old = ##"{"fontSize": 20, "panelBackgroundHex": "#123456", "showPagination": false}"##
         let a = try JSONDecoder().decode(AppearanceSettings.self, from: Data(old.utf8))
         try check(a.fontSize == 20 && a.panelBackgroundHex == "#123456" && !a.showPagination, "old appearance keeps values")
-        try check(a.widgetImage.isEmpty && a.widgetSize == 40 && a.widgetX == 8 && a.backgroundFit == "fill", "old appearance gets skin defaults")
+        try check(a.widgetImage.isEmpty && a.widgetSize == 40 && a.widgetX == 8 && a.backgroundFit == "height", "old appearance gets skin defaults")
         let round = try JSONDecoder().decode(AppearanceSettings.self, from: JSONEncoder().encode(a))
         try check(round == a, "appearance round trip")
 
@@ -31,6 +31,26 @@ enum SkinChecks {
                   && !path.contains(CGPoint(x: 50, y: 20), using: .evenOdd), "bottom border only (AppKit y up)")
         let flipped = PanelBorder.path(size: CGSize(width: 100, height: 40), radius: 0, insets: b, flipped: true)!
         try check(flipped.contains(CGPoint(x: 50, y: 39), using: .evenOdd), "bottom border in flipped coordinates")
+
+        // 按高度裁切：普通图缩到候选框高度、按对齐放；像素画整数倍放大；重复拼接和滚动铺满宽度
+        var st = SkinBackground.Style(AppearanceSettings())
+        let cbox = CGSize(width: 300, height: 40)
+        try check(SkinBackground.strip(box: cbox, image: CGSize(width: 1200, height: 120), scale: 2, style: st)
+                  == .init(tileW: 400, tileH: 40, firstX: 0, y: 0, count: 1), "crop by height, left aligned")
+        st.align = 1
+        try check(SkinBackground.strip(box: cbox, image: CGSize(width: 1200, height: 120), scale: 2, style: st)?.firstX == -100, "right aligned")
+        st.pixelated = true
+        let px = SkinBackground.strip(box: cbox, image: CGSize(width: 240, height: 30), scale: 2, style: st)!
+        try check(px.tileH == 45 && px.tileW == 360 && px.y == -2.5, "pixel art integer scale \(px)")
+        st = SkinBackground.Style(AppearanceSettings())
+        st.repeats = true
+        st.align = 0.5
+        let rep = SkinBackground.strip(box: CGSize(width: 1000, height: 40), image: CGSize(width: 600, height: 120), scale: 2, style: st)!
+        try check(rep.firstX <= 0 && rep.firstX + CGFloat(rep.count) * rep.tileW >= 1000
+                  && (500 - 100 - rep.firstX).truncatingRemainder(dividingBy: rep.tileW) == 0, "repeat covers the width \(rep)")
+        st.scroll = true
+        let sc = SkinBackground.strip(box: CGSize(width: 1000, height: 40), image: CGSize(width: 600, height: 120), scale: 2, style: st)!
+        try check(sc.firstX == 0 && CGFloat(sc.count) * sc.tileW >= 1000 + sc.tileW, "scroll has one spare tile")
 
         try check(SkinImages.url("../x.png", in: root) == nil && SkinImages.url("a/b.png", in: root) == nil
                   && SkinImages.url("", in: root) == nil && SkinImages.url(".hidden", in: root) == nil, "skin names stay inside skins/")

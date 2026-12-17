@@ -432,12 +432,7 @@ struct CandidatePreviewBar: View {
     @ViewBuilder
     private var previewBackgroundImage: some View {
         if let backgroundImage {
-            let image = Image(decorative: backgroundImage, scale: 2)
-            switch SkinFit(rawValue: appearance.backgroundFit) ?? .fill {
-            case .fill: image.resizable().scaledToFill().opacity(appearance.backgroundOpacity)
-            case .fit: image.resizable().scaledToFit().opacity(appearance.backgroundOpacity)
-            case .tile: image.resizable(resizingMode: .tile).opacity(appearance.backgroundOpacity)
-            }
+            PreviewBackground(image: backgroundImage, style: SkinBackground.Style(appearance))
         }
     }
 
@@ -505,5 +500,18 @@ private struct PreviewBorder: View {
             }
         }
         .allowsHitTesting(false)
+    }
+}
+
+/// 预览里的背景图：与候选框共用 SkinBackground 的排布（裁切、对齐、重复、滚动）
+private struct PreviewBackground: NSViewRepresentable {
+    let image: CGImage
+    let style: SkinBackground.Style
+
+    func makeNSView(context: Context) -> SkinBackgroundView { SkinBackgroundView() }
+
+    func updateNSView(_ view: SkinBackgroundView, context: Context) {
+        if view.image !== image { view.image = image }
+        if view.style != style { view.style = style }
     }
 }

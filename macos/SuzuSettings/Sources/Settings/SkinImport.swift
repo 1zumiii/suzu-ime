@@ -12,9 +12,9 @@ enum SkinImport {
         case unreadable, empty
     }
 
-    static let maxSide = 2048
+    static let maxSide = 8192
     static let maxTotalPixels = 64_000_000
-    static let backgroundMaxSide = 1600
+    static let backgroundMaxHeight = 400   // 候选框最高约 60 pt，Retina 下 120 像素，留足余量
     static let widgetMaxSide = 512      // 挂件最高 160 pt，Retina 下 320 像素就够；像素画不受此限
 
     /// 画到 width×height 的 RGBA 缓冲区（非预乘 alpha）
@@ -54,8 +54,20 @@ enum SkinImport {
         return buf.withUnsafeBufferPointer { self.image(rgba: $0.baseAddress!, width: w, height: h) } ?? image
     }
 
-    static func background(_ image: CGImage) -> CGImage {
-        downscaled(image, maxSide: backgroundMaxSide)
+    /// 背景：可还原像素画（结果每格一像素，显示时整数倍放大）；其他图片把高度缩到 400 像素以内，宽度不超过 8192
+    static func background(_ image: CGImage, restorePixels: Bool) throws -> (image: CGImage, pixelArt: Bool) {
+        var src = image
+        let k = min(1.0, Double(maxSide) / Double(max(src.width, src.height)),
+                    (Double(maxTotalPixels) / Double(src.width * src.height)).squareRoot())
+        if k < 1 { src = downscaled(src, maxSide: Int(Double(max(src.width, src.height)) * k)) }
+        if restorePixels {
+            let w = try widget(SkinAnimation(frames: [src], delays: [0.1]), removeBackground: false, restorePixels: true)
+            if w.pixelArt { return (w.anim.frames[0], true) }
+        }
+        let h = src.height
+        guard h > backgroundMaxHeight else { return (src, false) }
+        let side = Int((Double(max(src.width, h)) * Double(backgroundMaxHeight) / Double(h)).rounded())
+        return (downscaled(src, maxSide: side), false)
     }
 
     /// 挂件：各帧拼起来一次处理，动图的所有帧共用同一套背景、网格与裁边

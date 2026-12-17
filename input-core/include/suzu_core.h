@@ -581,7 +581,7 @@ SUZU_CORE_API SuzuStatus suzu_sync_forget(SuzuSync *sync, const char *peer_id);
 /* ------------------------------------------------------------------ 候选框图片（背景与挂件，ABI v1 追加，不需要核心实例） */
 
 /* 设置程序导入图片时调用：调用方把图片解码成 RGBA（每像素 4 字节，非预乘 alpha，按行紧排）传入，
- * 动图的各帧尺寸相同，上下拼接成 frame_count 帧。每帧最长边 2048、最多 240 帧。
+ * 动图的各帧尺寸相同，上下拼接成 frame_count 帧。每帧最长边 8192、最多 240 帧，总像素不超过 6400 万。
  *   SUZU_SKIN_REMOVE_BACKGROUND  去掉与边框同色、从边缘连通的背景，以及横贯整幅的单色分隔线
  *   SUZU_SKIN_PIXEL_ART          尝试还原像素画网格：结果每格一个像素，显示时按最近邻放大
  * 结果裁掉了所有帧共同的透明边。图片全透明或超出上限时返回 SUZU_E_INVALID_ARGUMENT。

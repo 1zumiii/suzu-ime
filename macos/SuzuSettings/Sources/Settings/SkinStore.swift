@@ -21,32 +21,69 @@ extension SettingsStore {
         completion(url)
     }
 
+    /// 原图另存一份，切换“还原像素画”时从原图重新处理
     func importBackground(from url: URL) {
-        guard let first = SkinImages.load(url, maxFrames: 1)?.frames.first else {
-            appearanceToast = String(localized: "无法读取这张图片")
-            return
-        }
         do {
-            let name = "background-\(Self.skinID()).png"
+            let ext = url.pathExtension.isEmpty ? "img" : url.pathExtension.lowercased()
+            let source = "background-source-\(Self.skinID()).\(ext)"
             try FileManager.default.createDirectory(at: skinsDir, withIntermediateDirectories: true)
-            try SkinImages.writePNG(SkinAnimation(frames: [SkinImport.background(first)], delays: [0.1]),
-                                    to: skinsDir.appendingPathComponent(name))
-            let old = appearance.backgroundImage
-            appearance.backgroundImage = name
-            saveAppearanceImmediately()
-            removeSkinFile(old)
-            reloadSkinPreview()
+            try FileManager.default.copyItem(at: url, to: skinsDir.appendingPathComponent(source))
+            processBackground(source: source, replacingSource: appearance.backgroundSource)
         } catch {
-            appearanceToast = String(localized: "保存图片失败：\(error.localizedDescription)")
+            appearanceToast = String(localized: "无法读取这张图片")
         }
     }
 
+    func reprocessBackground() {
+        guard !appearance.backgroundSource.isEmpty else { return }
+        processBackground(source: appearance.backgroundSource, replacingSource: nil)
+    }
+
     func clearBackground() {
-        let old = appearance.backgroundImage
+        let old = [appearance.backgroundImage, appearance.backgroundSource]
         appearance.backgroundImage = ""
+        appearance.backgroundSource = ""
+        appearance.backgroundPixelated = false
         saveAppearanceImmediately()
-        removeSkinFile(old)
+        old.forEach(removeSkinFile)
         reloadSkinPreview()
+    }
+
+    private func processBackground(source: String, replacingSource oldSource: String?) {
+        guard let srcURL = SkinImages.url(source, in: userDataDir) else { return }
+        let restorePixels = appearance.backgroundRestorePixels
+        skinBusy = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result: Result<(image: CGImage, pixelArt: Bool), Error> = Result {
+                guard let first = SkinImages.load(srcURL, maxFrames: 1)?.frames.first else { throw SkinImport.Failure.unreadable }
+                return try SkinImport.background(first, restorePixels: restorePixels)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.skinBusy = false
+                switch result {
+                case .failure:
+                    self.appearanceToast = String(localized: "无法读取这张图片")
+                    if oldSource != nil { self.removeSkinFile(source) }
+                case .success(let bg):
+                    do {
+                        let name = "background-\(Self.skinID()).png"
+                        try SkinImages.writePNG(SkinAnimation(frames: [bg.image], delays: [0.1]),
+                                                to: self.skinsDir.appendingPathComponent(name))
+                        let oldImage = self.appearance.backgroundImage
+                        self.appearance.backgroundImage = name
+                        self.appearance.backgroundSource = source
+                        self.appearance.backgroundPixelated = bg.pixelArt
+                        self.saveAppearanceImmediately()
+                        self.removeSkinFile(oldImage)
+                        if let oldSource, oldSource != source { self.removeSkinFile(oldSource) }
+                        self.reloadSkinPreview()
+                    } catch {
+                        self.appearanceToast = String(localized: "保存图片失败：\(error.localizedDescription)")
+                    }
+                }
+            }
+        }
     }
 
     /// 原图另存一份，之后改“去掉纯色背景”“还原像素画”时从原图重新处理

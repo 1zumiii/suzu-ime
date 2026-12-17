@@ -41,6 +41,7 @@ set(SUZU_FRONTEND_ABI 1 CACHE STRING "输入法前端 ABI 号")
 set(SUZU_SHARED_SOURCES
   Shared/Sources/AppearanceSettings.swift
   Shared/Sources/SkinImages.swift
+  Shared/Sources/SkinBackground.swift
   Shared/Sources/AppUpdater.swift
   Shared/Sources/MacInputFeatures.swift
   Shared/Sources/UserDictControlIPC.swift)

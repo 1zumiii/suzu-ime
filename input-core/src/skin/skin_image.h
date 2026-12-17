@@ -21,8 +21,8 @@ struct Result {
     std::string svg;                        // 像素画第一帧的 SVG，否则为空
 };
 
-// 上限：每帧最长边 2048，最多 240 帧，总像素数 6400 万。
-constexpr int kMaxSide = 2048;
+// 上限：每帧最长边 8192（长卷背景），最多 240 帧，总像素数 6400 万。
+constexpr int kMaxSide = 8192;
 constexpr int kMaxFrames = 240;
 constexpr int64_t kMaxTotalPixels = 64LL * 1000 * 1000;
 

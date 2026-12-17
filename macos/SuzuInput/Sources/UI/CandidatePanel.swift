@@ -209,6 +209,13 @@ final class CandidatePanel: NSPanel {
         if let layer = widgetView.layer { SkinImages.apply(widget, to: layer, pixelated: s.widgetPixelated) }
     }
 
+    private func layoutBackgroundArt() {
+        guard let layer = backgroundArt.layer else { return }
+        SkinBackground.layout(backgroundImage, in: layer, size: backgroundArt.frame.size,
+                              style: SkinBackground.Style(appearanceSettings),
+                              scale: screen?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+    }
+
     private func updateBorder(_ size: NSSize, isStandaloneNotice: Bool) {
         showingNotice = isStandaloneNotice
         CATransaction.begin()
@@ -224,11 +231,7 @@ final class CandidatePanel: NSPanel {
     private func applyThemeChrome() {
         background.layer?.backgroundColor = theme.panelBackground.cgColor
         updateBorder(background.frame.size, isStandaloneNotice: showingNotice)
-        if let layer = backgroundArt.layer {
-            SkinImages.applyBackground(backgroundImage, to: layer, fit: SkinFit(rawValue: appearanceSettings.backgroundFit) ?? .fill,
-                                       opacity: appearanceSettings.backgroundOpacity,
-                                       scale: NSScreen.main?.backingScaleFactor ?? 2)
-        }
+        layoutBackgroundArt()
         backgroundArt.isHidden = backgroundImage == nil
         background.layer?.cornerRadius = theme.cornerRadius
         background.layer?.masksToBounds = true
@@ -392,6 +395,7 @@ final class CandidatePanel: NSPanel {
                                 noticeFont: NSFont, noticeHeight: CGFloat,
                                 pagination: Bool, pagerWidth: CGFloat) {
         backgroundArt.frame = NSRect(origin: .zero, size: size)
+        layoutBackgroundArt()
         borderView.frame = NSRect(origin: .zero, size: size)
         updateBorder(size, isStandaloneNotice: isStandaloneNotice)
         let topOffset = noticeHeight > 0 ? (theme.padY + noticeHeight + (hasRows ? 2 : 0)) : theme.padY

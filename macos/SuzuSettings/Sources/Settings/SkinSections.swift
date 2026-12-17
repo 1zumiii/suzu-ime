@@ -9,13 +9,63 @@ extension AppearanceView {
             imageRow(title: String(localized: "图片"), name: store.appearance.backgroundImage,
                      choose: { store.chooseSkinImage(store.importBackground) }, remove: store.clearBackground)
             if !store.appearance.backgroundImage.isEmpty {
+                if !store.appearance.backgroundSource.isEmpty {
+                    Toggle("还原像素画", isOn: Binding(
+                        get: { store.appearance.backgroundRestorePixels },
+                        set: { v in store.appearance.backgroundRestorePixels = v; store.reprocessBackground() }
+                    ))
+                }
+                if let bg = store.skinBackground {
+                    LabeledContent("处理结果") {
+                        HStack(spacing: 8) {
+                            if store.skinBusy { ProgressView().controlSize(.small) }
+                            Text(store.appearance.backgroundPixelated
+                                 ? String(localized: "像素画 \(bg.width)×\(bg.height)")
+                                 : String(localized: "图片 \(bg.width)×\(bg.height)"))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 Picker("填充方式", selection: Binding(
-                    get: { SkinFit(rawValue: store.appearance.backgroundFit) ?? .fill },
+                    get: { SkinFit(rawValue: store.appearance.backgroundFit) ?? .height },
                     set: { v in store.updateAppearance { $0.backgroundFit = v.rawValue } }
                 )) {
+                    Text("按高度裁切").tag(SkinFit.height)
                     Text("铺满").tag(SkinFit.fill)
                     Text("完整显示").tag(SkinFit.fit)
                     Text("平铺").tag(SkinFit.tile)
+                }
+                if SkinFit(rawValue: store.appearance.backgroundFit) == .height {
+                    if !store.appearance.backgroundScroll {
+                        Picker("对齐", selection: Binding(
+                            get: { store.appearance.backgroundAlign },
+                            set: { v in store.updateAppearance { $0.backgroundAlign = v } }
+                        )) {
+                            Text("左对齐").tag(0.0)
+                            Text("居中").tag(0.5)
+                            Text("右对齐").tag(1.0)
+                        }
+                        .pickerStyle(.segmented)
+                        Picker("超出图片宽度时", selection: Binding(
+                            get: { store.appearance.backgroundRepeat },
+                            set: { v in store.updateAppearance { $0.backgroundRepeat = v } }
+                        )) {
+                            Text("显示底色").tag(false)
+                            Text("重复拼接").tag(true)
+                        }
+                    }
+                    Toggle("缓慢滚动", isOn: Binding(
+                        get: { store.appearance.backgroundScroll },
+                        set: { v in store.updateAppearance { $0.backgroundScroll = v } }
+                    ))
+                    if store.appearance.backgroundScroll {
+                        sliderRow(
+                            title: String(localized: "滚动速度"),
+                            value: Binding(get: { store.appearance.backgroundScrollSpeed },
+                                           set: { v in store.updateAppearance { $0.backgroundScrollSpeed = v } }),
+                            range: AppearanceSettings.backgroundScrollSpeedRange, step: 1, unit: "pt/s"
+                        )
+                    }
                 }
                 sliderRow(
                     title: String(localized: "图片不透明度"),
@@ -29,7 +79,7 @@ extension AppearanceView {
         } header: {
             Text("背景图片")
         } footer: {
-            Text("图片显示在候选框底色之上。降低不透明度可提高文字清晰度。")
+            Text("图片显示在候选框底色之上。按高度裁切时图片保持原比例，候选框越宽露出越多，适合横向长图。滚动时首尾相接循环播放。降低不透明度可提高文字清晰度。")
         }
 
         Section {
