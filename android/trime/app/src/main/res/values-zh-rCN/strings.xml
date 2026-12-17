@@ -386,7 +386,7 @@
     <string name="suzu_ranking">排序参数</string>
     <string name="suzu_cat_long_sentence">整句输入</string>
     <string name="suzu_rank_typo">误触纠错</string>
-    <string name="suzu_rank_typo_summary">误触相邻按键时，AI 会结合语境判断并优先显示更合理的纠错结果。</string>
+    <string name="suzu_rank_typo_summary">误触相邻按键或把相邻字母打反时，AI 会结合语境判断并优先显示更合理的纠错结果。</string>
     <string name="suzu_rank_lattice_async">长句异步补刷</string>
     <string name="suzu_rank_lattice_async_summary">长句的整句候选在时限内没算完时，后台继续计算，算完后自动刷新候选。</string>
     <string name="suzu_rank_stick">前缀稳定性</string>

@@ -383,7 +383,7 @@
     <string name="suzu_ranking">排序參數</string>
     <string name="suzu_cat_long_sentence">整句輸入</string>
     <string name="suzu_rank_typo">誤觸糾錯</string>
-    <string name="suzu_rank_typo_summary">誤觸相鄰按鍵時，AI 會結合語境判斷並優先顯示更合理的糾錯結果。</string>
+    <string name="suzu_rank_typo_summary">誤觸相鄰按鍵或把相鄰字母打反時，AI 會結合語境判斷並優先顯示更合理的糾錯結果。</string>
     <string name="suzu_rank_lattice_async">長句非同步補刷</string>
     <string name="suzu_rank_lattice_async_summary">長句的整句候選在時限內沒算完時，背景繼續計算，算完後自動重新整理候選。</string>
     <string name="suzu_rank_stick">前綴穩定性</string>

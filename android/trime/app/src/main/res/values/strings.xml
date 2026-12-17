@@ -387,7 +387,7 @@
     <string name="suzu_ranking">Ranking parameters</string>
     <string name="suzu_cat_long_sentence">Sentence input</string>
     <string name="suzu_rank_typo">Correct nearby key typos</string>
-    <string name="suzu_rank_typo_summary">When you hit a nearby key by mistake, AI checks the context and shows the more likely correction first.</string>
+    <string name="suzu_rank_typo_summary">When you hit a nearby key or swap two adjacent letters by mistake, AI checks the context and shows the more likely correction first.</string>
     <string name="suzu_rank_lattice_async">Refresh long sentences asynchronously</string>
     <string name="suzu_rank_lattice_async_summary">When a long-sentence candidate is not ready in time, keeps computing in the background and refreshes the candidates when done.</string>
     <string name="suzu_rank_stick">Prefix stability</string>
