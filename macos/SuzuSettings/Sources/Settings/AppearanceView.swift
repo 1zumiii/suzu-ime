@@ -98,6 +98,7 @@ struct AppearanceView: View {
             if page == .decoration {
                 if let url = Bundle.main.url(forResource: "Octopet", withExtension: "zip") {
                     Button("星夜初雪") { store.importTheme(url) }
+                        .controlSize(.small)
                         .help("应用 Octopet 预设，包括基础样式和个性装饰")
                         .disabled(store.skinBusy)
                 }
@@ -109,6 +110,7 @@ struct AppearanceView: View {
                     }
                 ))
                 .toggleStyle(.switch)
+                .controlSize(.mini)
                 .disabled(store.skinBusy)
                 .help("关闭后隐藏背景图片、挂件和边缘装饰，保留已设置的图片和参数。")
             }

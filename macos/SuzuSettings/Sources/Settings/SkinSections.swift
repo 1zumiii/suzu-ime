@@ -106,6 +106,7 @@ extension AppearanceForm {
                             Text(widgetSummary(widget)).foregroundStyle(.secondary)
                             if options.widgetPixelated && store.widgetHasSVG(options.widgetImage) {
                                 Button("导出 SVG…", action: store.exportWidgetSVG)
+                                    .controlSize(.small)
                             }
                         }
                     }
@@ -154,6 +155,7 @@ extension AppearanceForm {
                 Button(name.isEmpty ? String(localized: "选择图片…") : String(localized: "更换…"), action: choose)
                 if !name.isEmpty { Button("移除", action: remove) }
             }
+            .controlSize(.small)
         }
     }
 

@@ -46,6 +46,7 @@ extension AppearanceForm {
                             Text(options.framePixelated ? String(localized: "像素画") : String(localized: "图片"))
                                 .foregroundStyle(.secondary)
                             Button("自动识别", action: store.autoFrameSlices)
+                                .controlSize(.small)
                         }
                     }
                     sliceRow(String(localized: "距顶部"), \.frameSliceTop)
@@ -146,34 +147,36 @@ extension AppearanceForm {
                     Text(Self.pieceTitle(piece)).fontWeight(.medium)
                     if store.skinBusy { ProgressView().controlSize(.small) }
                     Spacer(minLength: 0)
-                    Button(exists ? String(localized: "更换…") : String(localized: "选择图片…")) {
-                        store.chooseSkinImage { store.importFramePiece(piece, from: $0) }
-                    }
-                    .foregroundStyle(SyzygyTheme.accent)
-                    if exists {
-                        Button("移除") { store.clearFramePiece(piece) }
-                            .foregroundStyle(.secondary)
-                        Button {
-                            store.reprocessPiece(piece) { $0 = FramePart() }
-                        } label: {
-                            Image(systemName: "arrow.counterclockwise")
+                    // 与表单里的图片行用同一种小号按钮，彼此留出间距，省略号不会被看成文字截断。
+                    HStack(spacing: 6) {
+                        Button(exists ? String(localized: "更换…") : String(localized: "选择图片…")) {
+                            store.chooseSkinImage { store.importFramePiece(piece, from: $0) }
                         }
-                        .foregroundStyle(SyzygyTheme.accent)
-                        .help("恢复当前位置的默认设置")
-                        .accessibilityLabel("恢复当前位置的默认设置")
+                        if exists {
+                            Button("移除") { store.clearFramePiece(piece) }
+                            Button {
+                                store.reprocessPiece(piece) { $0 = FramePart() }
+                            } label: {
+                                Image(systemName: "arrow.counterclockwise")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("恢复当前位置的默认设置")
+                            .accessibilityLabel("恢复当前位置的默认设置")
+                        }
                     }
+                    .controlSize(.small)
+                    .fixedSize()
                 }
-                .buttonStyle(.plain)
                 if exists {
                     Divider()
                     partControls(piece)
                     Divider()
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 16) { processingControls(piece) }
-                        VStack(alignment: .leading, spacing: 6) { processingControls(piece) }
+                        VStack(alignment: .leading, spacing: 10) { processingControls(piece) }
                     }
                     .toggleStyle(.switch)
-                    .controlSize(.small)
+                    .controlSize(.mini)
                     .tint(SyzygyTheme.accent)
                 }
             } else {
@@ -248,6 +251,7 @@ extension AppearanceForm {
                 Button(name.isEmpty ? String(localized: "选择图片…") : String(localized: "更换…"), action: choose)
                 if !name.isEmpty { Button("移除", action: remove) }
             }
+            .controlSize(.small)
         }
     }
 
