@@ -286,7 +286,7 @@ struct AppearanceView: View {
                         let newHex = AppearanceSettings.hexString(from: NSColor(newColor))
                         store.updateAppearance { $0[keyPath: keyPath] = newHex }
                     }
-                ), supportsOpacity: false)
+                ), supportsOpacity: true)
                 .labelsHidden()
             }
         }

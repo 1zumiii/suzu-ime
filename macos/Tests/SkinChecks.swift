@@ -20,6 +20,11 @@ enum SkinChecks {
         let round = try JSONDecoder().decode(AppearanceSettings.self, from: JSONEncoder().encode(a))
         try check(round == a, "appearance round trip")
 
+        // 颜色支持 #RRGGBBAA，不透明时仍写成六位
+        let half = AppearanceSettings.nsColor(hex: "#11223380", fallback: .white)
+        try check(abs(half.alphaComponent - 128.0 / 255) < 0.001 && AppearanceSettings.hexString(from: half) == "#11223380", "hex with alpha")
+        try check(AppearanceSettings.hexString(from: AppearanceSettings.nsColor(hex: "#ABCDEF", fallback: .white)) == "#ABCDEF", "opaque hex stays six digits")
+
         // 边框：默认不画；四边分别设置时只在有粗细的边上有边框
         var b = AppearanceSettings()
         try check(PanelBorder.path(size: CGSize(width: 100, height: 40), radius: 6, insets: b, flipped: false) == nil, "no border by default")

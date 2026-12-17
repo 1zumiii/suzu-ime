@@ -246,14 +246,17 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         return NSFont(descriptor: desc, size: size) ?? NSFont.systemFont(ofSize: size)
     }
 
+    /// 支持 #RRGGBB 和带透明度的 #RRGGBBAA
     static func nsColor(hex: String, fallback: NSColor) -> NSColor {
         let cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "#", with: "")
-        guard cleaned.count == 6, let rgb = UInt32(cleaned, radix: 16) else { return fallback }
+        guard cleaned.count == 6 || cleaned.count == 8, let v = UInt32(cleaned, radix: 16) else { return fallback }
+        let rgb = cleaned.count == 8 ? v >> 8 : v
+        let a = cleaned.count == 8 ? CGFloat(v & 0xFF) / 255.0 : 1.0
         let r = CGFloat((rgb >> 16) & 0xFF) / 255.0
         let g = CGFloat((rgb >> 8) & 0xFF) / 255.0
         let b = CGFloat(rgb & 0xFF) / 255.0
-        return NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0)
+        return NSColor(srgbRed: r, green: g, blue: b, alpha: a)
     }
 
     static func hexString(from nsColor: NSColor) -> String {
@@ -261,7 +264,8 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         let r = Int((min(max(srgb.redComponent, 0), 1) * 255).rounded())
         let g = Int((min(max(srgb.greenComponent, 0), 1) * 255).rounded())
         let b = Int((min(max(srgb.blueComponent, 0), 1) * 255).rounded())
-        return String(format: "#%02X%02X%02X", r, g, b)
+        let a = Int((min(max(srgb.alphaComponent, 0), 1) * 255).rounded())
+        return a == 255 ? String(format: "#%02X%02X%02X", r, g, b) : String(format: "#%02X%02X%02X%02X", r, g, b, a)
     }
 }
 
