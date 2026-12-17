@@ -83,6 +83,16 @@ extern "C" JNIEXPORT jdoubleArray JNICALL Java_com_osfans_trime_suzu_SuzuFix_nat
     return out;
 }
 
+// SuzuPredict.nativePredict(上文, 个数, 时限毫秒)：联想推荐的词（UTF-8 字节数组），按排序分降序；不推荐时返回 null
+extern "C" JNIEXPORT jobjectArray JNICALL Java_com_osfans_trime_suzu_SuzuPredict_nativePredict(JNIEnv * env, jclass, jbyteArray ctx,
+                                                                                                  jint k, jint budget) {
+    auto v = predict(bytes_of(env, ctx), k, budget);
+    if (!v) return nullptr;
+    std::vector<std::string> words;
+    for (auto & [w, s] : *v) words.push_back(w);
+    return to_byte_arrays(env, words);
+}
+
 // SuzuFix.nativeLookupPut(文字 UTF-8, 光标位置)：放入一条词库查询，返回编号（之前没取走的请求作废）
 extern "C" JNIEXPORT jlong JNICALL Java_com_osfans_trime_suzu_SuzuFix_nativeLookupPut(JNIEnv * env, jclass, jbyteArray text,
                                                                                           jint cursor) {

@@ -64,9 +64,9 @@ class RankSettingsTest {
         assertEquals(RankSettings.Meta(RankSettings.Type.Float, 0.0, 10.0, 0.1, 3.0), m[Field.FuzzyPenalty])
         assertEquals(RankSettings.Type.Bool, m[Field.FuzzySwitch]!!.type)
         assertEquals(5.0, m[Field.EmojiDefer]!!.def, 0.0)
-        // 与核心源码的字段表对照，防止 Kotlin 侧的键与核心脱节
-        val src = File("../../../input-core/src/settings/settings.cpp").takeIf { it.isFile } ?: return
-        val text = src.readText()
+        // 与核心源码的字段表（settings_fields.h）对照，防止 Kotlin 侧的键与核心脱节
+        val srcDir = File("../../../input-core/src/settings").takeIf { it.isDirectory } ?: return
+        val text = listOf("settings.cpp", "settings_fields.h").joinToString("\n") { File(srcDir, it).readText() }
         for (f in Field.entries) {
             assertTrue(f.path, text.contains("\"${f.path}\"") || f == Field.FuzzySwitch || f == Field.FuzzyPenalty)
         }
@@ -182,6 +182,7 @@ class RankSettingsTest {
             {"key":"suzu_fix/hint","group":"输入编辑","type":"bool","label":"","help":"","default":true,"safe":true},
             {"key":"suzu_fix/hint_pause","group":"输入编辑","type":"float","label":"","help":"","default":1.5,"safe":true,"min":0.5,"max":5,"step":0.5},
             {"key":"suzu_fix/cursor_swap","group":"输入编辑","type":"bool","label":"","help":"","default":true,"safe":true},
+            {"key":"suzu_fix/predict","group":"输入编辑","type":"bool","label":"","help":"","default":true,"safe":true},
             {"key":"suzu_personal/recent","group":"个人习惯","type":"bool","label":"","help":"","default":true,"safe":true},
             {"key":"suzu_personal/pairs","group":"个人习惯","type":"bool","label":"","help":"","default":true,"safe":true},
             {"key":"suzu_personal/corr","group":"个人习惯","type":"bool","label":"","help":"","default":true,"safe":true},

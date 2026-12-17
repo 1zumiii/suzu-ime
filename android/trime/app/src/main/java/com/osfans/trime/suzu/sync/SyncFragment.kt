@@ -26,7 +26,11 @@ import androidx.preference.PreferenceViewHolder
 import androidx.preference.SwitchPreferenceCompat
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
+import androidx.navigation.fragment.findNavController
 import com.osfans.trime.R
+import com.osfans.trime.ui.main.NavigationRoute
+import com.osfans.trime.util.addPreference
+import com.osfans.trime.util.navigateWithAnim
 import com.osfans.trime.suzu.migration.LegacyPackageMigration
 import com.osfans.trime.suzu.migration.RimeMigrationArchive
 import com.osfans.trime.ui.common.FullBleed
@@ -460,6 +464,7 @@ class SyncFragment : PaddingPreferenceFragment() {
     private fun renderMigration(screen: PreferenceGroup) {
         val ctx = requireContext()
         val cat = category(screen, R.string.suzu_sync_migration)
+        cat.addPreference(R.string.profile) { findNavController().navigateWithAnim(NavigationRoute.Profile) }
         val host = activity as? MainActivity
         if (host != null && LegacyPackageMigration.hasLegacyPackage(host)) {
             cat.addPreference(

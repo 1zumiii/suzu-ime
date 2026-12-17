@@ -598,6 +598,22 @@ std::optional<std::vector<double>> fix_score(const std::string & ctx, const std:
     return v;
 }
 
+// ---------------------------------------------------------------- 联想
+std::optional<std::vector<std::pair<std::string, double>>> predict(const std::string & ctx, int k, int budget) {
+    Connection & c = fix_conn();
+    if (c.token_dir().empty()) {
+        c.set_token_dir(conn().token_dir());
+        c.set_port(conn().port());
+    }
+    if (c.token_dir().empty() || k <= 0) return std::nullopt;
+    std::vector<std::string> rep;
+    if (!c.rpc({"F", std::to_string(budget), std::to_string(k), ctx}, budget + kMarginMs, &rep) || rep.empty() || rep[0] != "R")
+        return std::nullopt;
+    std::vector<std::pair<std::string, double>> out;
+    for (size_t i = 1; i + 1 < rep.size(); i += 2) out.emplace_back(rep[i], atof(rep[i + 1].c_str()));
+    return out;
+}
+
 // ---------------------------------------------------------------- 光标换词
 long long lookup_request(const std::string & text, long long cursor) {
     std::string t = text;

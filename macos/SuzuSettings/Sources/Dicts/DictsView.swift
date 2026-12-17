@@ -42,7 +42,6 @@ struct DictsView: View {
             } header: {
                 HStack(spacing: 6) {
                     Text("外部词库")
-                    ExperimentalBadge()
                     Spacer()
                     importButton
                 }
@@ -129,18 +128,6 @@ struct DictsView: View {
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
         store.previewFile(url)
-    }
-}
-
-struct ExperimentalBadge: View {
-    var body: some View {
-        Text("实验性")
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(Color(nsColor: .systemOrange))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 1)
-            .background(Color(nsColor: .systemOrange).opacity(0.14), in: Capsule())
-            .accessibilityLabel("实验性功能")
     }
 }
 

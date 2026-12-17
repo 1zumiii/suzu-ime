@@ -17,6 +17,8 @@ import com.osfans.trime.core.RimeApi
 import com.osfans.trime.daemon.RimeSession
 import com.osfans.trime.data.userdict.UserDictManager
 import com.osfans.trime.suzu.dict.DeletedWordsFragment
+import com.osfans.trime.suzu.dict.addLocalDictionaries
+import com.osfans.trime.ui.main.NavigationRoute
 import com.osfans.trime.ui.common.CardPreferenceAdapter
 import com.osfans.trime.ui.main.settings.userdict.UserDictionaryFragment
 import kotlinx.coroutines.CoroutineScope
@@ -65,7 +67,7 @@ class LocalDictionariesShadow {
 class DeletedWordsScreenTest {
     @Test
     @Config(instrumentedPackages = ["com.osfans.trime.data.userdict"], shadows = [LocalDictionariesShadow::class])
-    fun deletedWordsHaveTheirOwnCardBelowLocalDictionaries() {
+    fun deletedWordsOpenFromDictionariesWithoutADuplicateInsideUserDictionary() {
         val controller = Robolectric.buildActivity(FragmentActivity::class.java)
         val activity = controller.get()
         activity.setTheme(R.style.Theme_TrimeAppTheme_Pleroma)
@@ -76,9 +78,18 @@ class DeletedWordsScreenTest {
         val adapter = screen.listView.adapter as CardPreferenceAdapter
         val positions = 0 until adapter.itemCount
         val add = positions.single { adapter.getItem(it)?.title == activity.getString(R.string.user_dict_add) }
-        val entry = positions.single { adapter.getItem(it)?.title == "小黑屋" }
-        assertTrue(entry > add && adapter.isLastInCard(add))
-        assertTrue(adapter.isFirstInCard(entry) && adapter.isLastInCard(entry))
+        assertTrue(adapter.isLastInCard(add))
+        val title = activity.getString(R.string.suzu_deleted_words_title)
+        assertTrue(positions.none { adapter.getItem(it)?.title == title })
+
+        val dictionaries = screen.preferenceManager.createPreferenceScreen(activity)
+        val destinations = mutableListOf<NavigationRoute>()
+        dictionaries.addLocalDictionaries { destinations.add(it) }
+        val local = dictionaries.getPreference(0) as androidx.preference.PreferenceCategory
+        val rows = (0 until local.preferenceCount).map { local.getPreference(it) }
+        rows.single { it.title == activity.getString(R.string.user_dictionary) }.performClick()
+        rows.single { it.title == title }.performClick()
+        assertTrue(destinations == listOf(NavigationRoute.UserDict, NavigationRoute.DeletedWords))
         controller.pause().stop().destroy()
     }
 

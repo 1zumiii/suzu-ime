@@ -32,7 +32,7 @@ internal class WorkshopViews(val ctx: Context) {
     fun card(hero: Boolean = false) = column().apply {
         setPadding(dp(16), dp(12), dp(16), dp(12))
         background = GradientDrawable().apply {
-            cornerRadius = dp(24).toFloat()
+            cornerRadius = ctx.resources.getDimension(R.dimen.settings_card_radius)
             setStroke(dp(1), ctx.themeColor(R.attr.suzuCardStroke))
             if (hero) {
                 this.orientation = GradientDrawable.Orientation.TL_BR

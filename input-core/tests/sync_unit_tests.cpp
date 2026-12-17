@@ -82,6 +82,7 @@ void test_sync_settings_merge() {
     std::string ea = st::export_shared(a.u8string());
     CHECK(ea.find("suzu_ai/hw_accel") == std::string::npos);
     CHECK(ea.find("suzu_fix/hint") == std::string::npos);
+    CHECK(ea.find("suzu_fix/predict") == std::string::npos);
     CHECK(ea.find("key_binder/drop_cand") != std::string::npos);
     CHECK(ea.find("@t/") == std::string::npos);
 

@@ -57,9 +57,14 @@ class KeyboardSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInst
     override fun headerPreference(screen: PreferenceScreen): Preference = KeyboardPreviewPreference(screen.context)
 
     override fun onPreferenceUiCreated(screen: PreferenceScreen) {
+        val mode = AppPrefs.defaultInstance().advanced.preferenceDelegatesUi.first { it.key == AppPrefs.Advanced.UI_MODE }
+        screen.findPreference<Preference>(AppPrefs.Keyboard.COLOR_MODE)?.parent?.addPreference(
+            mode.createUi(screen.context).apply { order = -1 },
+        )
         screen.findPreference<Preference>(AppPrefs.Keyboard.FOLLOW_EDITOR_COLORS)?.let { follow ->
             fixedApps = Preference(screen.context).apply {
                 setTitle(R.string.fixed_apps)
+                isIconSpaceReserved = false
                 order = follow.order
                 isPersistent = false
                 setOnPreferenceClickListener {

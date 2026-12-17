@@ -778,7 +778,7 @@ struct SyzygySection: View {
                 // 顶部：Syzygy 双环标识 + 副标题
                 HStack(spacing: 8) {
                     SyzygyRingsGlyph(color: SyzygyTheme.accent, size: 20)
-                    Text("Syzygy 联合推理 · 实验性")
+                    Text("Syzygy 联合推理")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }

@@ -78,6 +78,8 @@ object RankSettings {
         /** 选错修正提示的停顿时间（秒） */
         FixPause("suzu_fix/hint_pause"),
         CursorSwap("suzu_fix/cursor_swap"),
+        /** 联想（试验，只在 Android） */
+        Predict("suzu_fix/predict"),
         Recent("suzu_personal/recent"),
         Pairs("suzu_personal/pairs"),
         Corr("suzu_personal/corr"),

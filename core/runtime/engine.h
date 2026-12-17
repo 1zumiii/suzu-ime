@@ -236,6 +236,9 @@ public:
     // 候选生成：按输入串（拼音、简拼或两者混合）在词典里匹配，由模型按上文挑出前 k 个。时限与缓存同 score。
     // 全拼输入（能完整切成纯音节）不生成，返回 NotApplicable。
     GenResult generate(const std::string & context, const std::string & input, int k, double budget_ms);
+    // 联想：上屏后按上文推荐接下来的 k 个词（单字与 2～3 字词，候选池见 LexiconSnapshot::predict_pool）。
+    // 排序分 = 对数概率 + 0.5·ln(词频) + 字数。作为可放弃的后台任务排在前台任务之后，不计入熔断统计，超时后算完也不发补刷通知
+    GenResult predict(const std::string & context, int k, double budget_ms);
     // 打分加生成：一次提交，总共最多等 budget_ms。结果与分别调用 score、generate 相同（缓存也共用）
     ScoreGenResult score_gen(const std::string & context, const std::vector<std::string> & cands, const std::string & input,
                              int k, ScoreGenMode mode, double budget_ms);
@@ -403,6 +406,14 @@ private:
 
     std::shared_ptr<const Vocab> vocab_;           // 调用方用它分词；模型就绪时发布，卸载时撤回
     std::shared_ptr<const LexiconSnapshot> lexicon_;   // 当前生效的“文本索引 + 模型视图”不可变快照
+    // 联想候选池：随快照建一次（键为快照的 cache_key），各词的排序先验与编码一并存着
+    struct PredictPool {
+        std::string key;
+        std::vector<TokenSeq> tokens;
+        std::vector<std::string> texts;
+        std::vector<double> prior;
+    };
+    std::shared_ptr<const PredictPool> predict_pool_;
     std::string lexicon_sig_;                      // 最近一次开始读词典时各文件的清单、大小与修改时间（见 set_lexicon_dir）
     std::shared_ptr<Scorer> model_;                // 只在工作线程上访问：单个模型，或两个模型的组合
     FusedModel * fused_ = nullptr;          // model_ 是组合时指向它（同样只在工作线程上访问）

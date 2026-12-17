@@ -7,6 +7,7 @@ package com.osfans.trime.ui.main.settings
 
 import android.annotation.SuppressLint
 import android.content.Context
+import com.osfans.trime.R
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -47,6 +48,7 @@ class KeyboardPreviewView(context: Context) : View(context) {
     private val cornerTypeface: Typeface = runCatching { BuiltinTheme.theme.fonts.symbol }.getOrDefault(Typeface.DEFAULT)
 
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val cardRadius = resources.getDimension(R.dimen.settings_card_radius)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val cornerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val rect = RectF()
@@ -100,7 +102,7 @@ class KeyboardPreviewView(context: Context) : View(context) {
         // 整块键盘的底色，圆角卡片
         keyPaint.color = s.color("keyboard_back_color", "keyboard_back_color")
         rect.set(0f, 0f, width.toFloat(), height.toFloat())
-        canvas.drawRoundRect(rect, dp(CARD_RADIUS_DP), dp(CARD_RADIUS_DP), keyPaint)
+        canvas.drawRoundRect(rect, cardRadius, cardRadius, keyPaint)
         // 按键区四周留一点边，靠边的键不被卡片圆角切到
         val inset = dp(CARD_INSET_DP)
         canvas.save()
@@ -144,7 +146,6 @@ class KeyboardPreviewView(context: Context) : View(context) {
     }
 
     private companion object {
-        const val CARD_RADIUS_DP = 20f
         const val CARD_INSET_DP = 6f
     }
 }

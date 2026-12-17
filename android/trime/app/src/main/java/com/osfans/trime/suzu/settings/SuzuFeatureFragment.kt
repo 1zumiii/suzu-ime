@@ -8,6 +8,16 @@ package com.osfans.trime.suzu.settings
 import com.osfans.trime.suzu.AiDaemonLauncher
 import com.osfans.trime.suzu.SuzuFeatures
 import com.osfans.trime.R
+import androidx.navigation.fragment.findNavController
+import androidx.preference.PreferenceScreen
+import com.osfans.trime.data.prefs.AppPrefs
+import com.osfans.trime.data.prefs.SettingsSections
+import com.osfans.trime.suzu.kbd.android.RimeEngineGateway
+import com.osfans.trime.ui.main.NavigationRoute
+import com.osfans.trime.util.addPreference
+import com.osfans.trime.util.navigateWithAnim
+import kotlinx.coroutines.CancellationException
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -25,13 +35,15 @@ import com.osfans.trime.util.addCategory
 import com.osfans.trime.util.toast
 import kotlinx.coroutines.launch
 
+class SuzuFeatureFragment : FeatureSettingsFragment(inputPage = false)
+
 /**
- * “AI 与输入辅助”页。开关只显示实际生效的状态：条件不满足时开关是关的、不可点，摘要写明缺什么。
+ * “输入功能”和“AI 与排序”共用的设置逻辑。开关只显示实际生效的状态：条件不满足时开关是关的、不可点，摘要写明缺什么。
  *
  * AI 重排开关（[SuzuFeatures.aiMaster]）：关闭时 AI 重排关闭，工具栏不显示 AI 徽标。
  * 开着时，工具栏徽标仍可临时暂停或恢复 AI。开关只在 AI 服务在线时显示为开，点了以后等守护进程真正切换完成，页面每秒刷新一次。
  */
-class SuzuFeatureFragment : PaddingPreferenceFragment() {
+abstract class FeatureSettingsFragment(private val inputPage: Boolean) : PaddingPreferenceFragment() {
     private val viewModel: MainViewModel by activityViewModels()
     private val handler = Handler(Looper.getMainLooper())
 
@@ -61,67 +73,129 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
         val ctx = requireContext()
         preferenceScreen =
             preferenceManager.createPreferenceScreen(ctx).apply {
-                addCategory(getString(R.string.suzu_cat_ai_rerank)) {
-                    aiSwitch =
-                        SwitchPreferenceCompat(ctx).apply {
-                            isPersistent = false
-                            isIconSpaceReserved = false
-                            title = getString(R.string.suzu_cat_ai_rerank)
-                            setOnPreferenceChangeListener { _, v ->
-                                toggleAi(v as Boolean)
-                                false // 以守护进程的实际状态为准，由 refresh() 更新
-                            }
-                        }
-                    addPreference(aiSwitch)
-                    addFeatures(Feature.Stage2, Feature.Generate)
-                    // 长句后台补算：方案配置 llm_rerank/lattice_async，与桌面设置页同一个键，存在 suzu_rank.yaml，运行时热更新
-                    latticeAsyncSwitch =
-                        SwitchPreferenceCompat(ctx).apply {
-                            isPersistent = false
-                            isIconSpaceReserved = false
-                            title = getString(R.string.suzu_rank_lattice_async)
-                            setOnPreferenceChangeListener { _, v ->
-                                setRankBool(RankSettings.Field.LatticeAsync, v as Boolean)
-                                true
-                            }
-                        }
-                    addPreference(latticeAsyncSwitch)
-                }
-                addCategory(getString(R.string.suzu_fuzzy)) {
-                    val field = RankSettings.Field.FuzzySwitch
-                    // 需要 AI 重排在工作；勾选了音对时切换开关会改拼写规则，要重新部署。
-                    // 预设扣分 3↔2 的联动由核心处理，自定扣分不受影响
-                    fuzzySwitch = SwitchPreferenceCompat(ctx).apply {
-                        isPersistent = false
-                        isIconSpaceReserved = false
-                        setTitle(R.string.suzu_fuzzy_ai)
-                        setOnPreferenceChangeListener { _, on ->
-                            saveFuzzy(mapOf(field to if (on == true) 1.0 else 0.0))
-                        }
-                    }
-                    addPreference(fuzzySwitch)
-                    fuzzyPairs = FuzzyPairsPreference(ctx)
-                    addPreference(fuzzyPairs)
-                }
-                addCategory(getString(R.string.suzu_cat_correction)) {
-                    typoSwitch = SwitchPreferenceCompat(ctx).apply {
-                        isPersistent = false
-                        isIconSpaceReserved = false
-                        setTitle(R.string.suzu_rank_typo)
-                        setOnPreferenceChangeListener { _, v ->
-                            setRankBool(RankSettings.Field.Typo, v as Boolean)
-                            false // refresh() 从已保存的设置读取实际状态
-                        }
-                    }
-                    addPreference(typoSwitch)
-                    addFeatures(Feature.FixHint, Feature.CursorSwap)
-                }
-                addCategory(getString(R.string.suzu_cat_habits)) { addFeatures(Feature.Recent, Feature.Pairs, Feature.Corr) }
+                featureSwitches.clear()
+                if (inputPage) addInputSettings() else addAiSettings()
             }
-        lifecycleScope.launch {
-            SettingsDeploy.fuzzy.state.collect { fuzzyPairs.showState(it) }
+        if (inputPage) {
+            lifecycleScope.launch {
+                SettingsDeploy.fuzzy.state.collect { fuzzyPairs.showState(it) }
+            }
         }
         refresh()
+    }
+
+    private fun PreferenceScreen.addAiSettings() {
+        val ctx = context
+        addCategory(getString(R.string.suzu_cat_ai_rerank)) {
+            aiSwitch =
+                SwitchPreferenceCompat(ctx).apply {
+                    isPersistent = false
+                    isIconSpaceReserved = false
+                    title = getString(R.string.suzu_cat_ai_rerank)
+                    setOnPreferenceChangeListener { _, v ->
+                        toggleAi(v as Boolean)
+                        false // 以守护进程的实际状态为准，由 refresh() 更新
+                    }
+                }
+            addPreference(aiSwitch)
+            addFeatures(Feature.Stage2, Feature.Generate)
+            // 长句后台补算：方案配置 llm_rerank/lattice_async，与桌面设置页同一个键，存在 suzu_rank.yaml，运行时热更新
+            latticeAsyncSwitch =
+                SwitchPreferenceCompat(ctx).apply {
+                    isPersistent = false
+                    isIconSpaceReserved = false
+                    title = getString(R.string.suzu_rank_lattice_async)
+                    setOnPreferenceChangeListener { _, v ->
+                        setRankBool(RankSettings.Field.LatticeAsync, v as Boolean)
+                        true
+                    }
+                }
+            addPreference(latticeAsyncSwitch)
+        }
+        addCategory(getString(R.string.suzu_cat_habits)) { addFeatures(Feature.Recent, Feature.Pairs, Feature.Corr) }
+        addCategory(R.string.suzu_rank_advanced) {
+            addPreference(R.string.suzu_ranking) { findNavController().navigateWithAnim(NavigationRoute.Ranking) }
+        }
+    }
+
+    private fun PreferenceScreen.addInputSettings() {
+        val ctx = context
+        val general = AppPrefs.defaultInstance().general
+        general.createUi(this)
+        SettingsSections.arrange(this, general)
+        addCategory(R.string.suzu_input_aids) {
+            singleChar = SwitchPreferenceCompat(ctx).apply {
+                isPersistent = false
+                isIconSpaceReserved = false
+                isEnabled = false
+                setTitle(R.string.suzu_single_char)
+                setSummary(R.string.suzu_single_char_summary)
+                setOnPreferenceChangeListener { _, value ->
+                    updateSingleChar(value as Boolean)
+                    false
+                }
+            }
+            addPreference(singleChar)
+            addFeatures(Feature.Predict)
+        }
+        addCategory(getString(R.string.suzu_fuzzy)) {
+            val field = RankSettings.Field.FuzzySwitch
+            // 需要 AI 重排在工作；勾选了音对时切换开关会改拼写规则，要重新部署。
+            // 预设扣分 3↔2 的联动由核心处理，自定扣分不受影响
+            fuzzySwitch = SwitchPreferenceCompat(ctx).apply {
+                isPersistent = false
+                isIconSpaceReserved = false
+                setTitle(R.string.suzu_fuzzy_ai)
+                setOnPreferenceChangeListener { _, on ->
+                    saveFuzzy(mapOf(field to if (on == true) 1.0 else 0.0))
+                }
+            }
+            addPreference(fuzzySwitch)
+            fuzzyPairs = FuzzyPairsPreference(ctx)
+            addPreference(fuzzyPairs)
+        }
+        addCategory(getString(R.string.suzu_cat_correction)) {
+            typoSwitch = SwitchPreferenceCompat(ctx).apply {
+                isPersistent = false
+                isIconSpaceReserved = false
+                setTitle(R.string.suzu_rank_typo)
+                setOnPreferenceChangeListener { _, v ->
+                    setRankBool(RankSettings.Field.Typo, v as Boolean)
+                    false // refresh() 从已保存的设置读取实际状态
+                }
+            }
+            addPreference(typoSwitch)
+            addFeatures(Feature.FixHint, Feature.CursorSwap)
+        }
+    }
+
+    private lateinit var singleChar: SwitchPreferenceCompat
+
+    private fun updateSingleChar(value: Boolean? = null) {
+        val option = "search_single_char"
+        singleChar.isEnabled = false
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val gateway = RimeEngineGateway(viewModel.rime)
+                singleChar.isVisible = gateway.schemaSwitches().any { it.name == option }
+                if (!singleChar.isVisible) return@launch
+                if (value != null) gateway.applySwitch(mapOf(option to value))
+                singleChar.isChecked = viewModel.rime.runOnReady { getRuntimeOption(option) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                requireContext().toast(getString(R.string.suzu_option_failed))
+            } finally {
+                singleChar.isEnabled = true
+            }
+        }
+    }
+
+    override fun onStop() {
+        if (inputPage && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            AppPrefs.defaultInstance().syncToDeviceEncryptedStorage()
+        }
+        super.onStop()
     }
 
     private fun PreferenceCategory.addFeatures(vararg fs: Feature) {
@@ -146,6 +220,7 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
 
     override fun onResume() {
         super.onResume()
+        if (inputPage) updateSingleChar()
         handler.post(tick)
     }
 
@@ -155,7 +230,6 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
     }
 
     private fun refresh() {
-        if (!::aiSwitch.isInitialized) return
         val master = SuzuFeatures.aiMaster
         val st = SuzuFeatures.aiState()
         val online = st.block == null
@@ -166,21 +240,23 @@ class SuzuFeatureFragment : PaddingPreferenceFragment() {
             }
         if (waiting == null) aiTarget = null
         val working = master && st.working
-        aiSwitch.isChecked = master && online
-        aiSwitch.isEnabled = waiting == null && st.block != AiBlock.NoModel && st.block != AiBlock.ShizukuNotRunning
-        aiSwitch.summary =
-            when {
-                waiting == true -> getString(if (online) R.string.suzu_ai_turning_on else R.string.suzu_ai_starting_service)
-                waiting == false -> getString(R.string.suzu_turning_off)
-                st.block == AiBlock.NoModel -> getString(R.string.suzu_ai_need_model_page)
-                st.block == AiBlock.ShizukuNotRunning -> getString(R.string.suzu_ai_need_shizuku)
-                !master -> getString(R.string.suzu_ai_master_off)
-                st.block == AiBlock.NeedsPermission -> getString(R.string.suzu_ai_will_request_permission)
-                st.block == AiBlock.DaemonOffline -> getString(R.string.suzu_ai_will_start)
-                !st.enabled -> getString(R.string.suzu_ai_paused)
-                st.loaded -> getString(R.string.suzu_on)
-                else -> getString(R.string.suzu_ai_on_lazy)
-            }
+        if (::aiSwitch.isInitialized) {
+            aiSwitch.isChecked = master && online
+            aiSwitch.isEnabled = waiting == null && st.block != AiBlock.NoModel && st.block != AiBlock.ShizukuNotRunning
+            aiSwitch.summary =
+                when {
+                    waiting == true -> getString(if (online) R.string.suzu_ai_turning_on else R.string.suzu_ai_starting_service)
+                    waiting == false -> getString(R.string.suzu_turning_off)
+                    st.block == AiBlock.NoModel -> getString(R.string.suzu_ai_need_model_page)
+                    st.block == AiBlock.ShizukuNotRunning -> getString(R.string.suzu_ai_need_shizuku)
+                    !master -> getString(R.string.suzu_ai_master_off)
+                    st.block == AiBlock.NeedsPermission -> getString(R.string.suzu_ai_will_request_permission)
+                    st.block == AiBlock.DaemonOffline -> getString(R.string.suzu_ai_will_start)
+                    !st.enabled -> getString(R.string.suzu_ai_paused)
+                    st.loaded -> getString(R.string.suzu_on)
+                    else -> getString(R.string.suzu_ai_on_lazy)
+                }
+        }
         if (::fuzzySwitch.isInitialized) {
             fuzzySwitch.isEnabled = working
             fuzzySwitch.isChecked = working && RankSettings.isOn(RankSettings.Field.FuzzySwitch, RankSettings.load())

@@ -5,7 +5,6 @@
 
 package com.osfans.trime.ui.main.settings
 
-import com.osfans.trime.data.prefs.AppPrefs
-import com.osfans.trime.data.prefs.PreferenceDelegateFragment
+import com.osfans.trime.suzu.settings.FeatureSettingsFragment
 
-class GeneralSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInstance().general)
+class GeneralSettingsFragment : FeatureSettingsFragment(inputPage = true)

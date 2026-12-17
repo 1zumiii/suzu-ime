@@ -12,7 +12,6 @@ import androidx.navigation.fragment.findNavController
 import androidx.preference.Preference
 import androidx.preference.PreferenceGroup
 import com.osfans.trime.R
-import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.ui.common.FullBleed
 import com.osfans.trime.ui.common.PaddingPreferenceFragment
 import com.osfans.trime.ui.common.mdiIcon
@@ -58,26 +57,20 @@ class MainFragment : PaddingPreferenceFragment() {
                     isSelectable = false
                 },
             )
-            addCategory(R.string.main_section_resources) {
-                addDestinationPreference(R.string.dict_packs, "bookshelf", NavigationRoute.DictPacks)
-                addDestinationPreference(R.string.models, "chip", NavigationRoute.Models)
-                addDestinationPreference(R.string.user_dictionary, "account_box_outline", NavigationRoute.UserDict)
+            addCategory(R.string.main_section_input) {
+                addDestinationPreference(R.string.virtual_keyboard, "palette_outline", NavigationRoute.VirtualKeyboard)
+                addDestinationPreference(R.string.general, "keyboard_outline", NavigationRoute.General)
+                addDestinationPreference(R.string.clipboard, "clipboard_text_outline", NavigationRoute.Clipboard)
                 addDestinationPreference(R.string.emoji_custom, "emoticon_outline", NavigationRoute.EmojiCustom)
                 addDestinationPreference(R.string.suzu_formula_workshop, "auto_fix", NavigationRoute.FormulaWorkshop)
-                addDestinationPreference(R.string.profile, "folder_cog_outline", NavigationRoute.Profile)
-                addDestinationPreference(R.string.suzu_sync, "sync", NavigationRoute.Sync)
+                addDestinationPreference(R.string.dict_packs, "bookshelf", NavigationRoute.DictPacks)
             }
-            addCategory(R.string.main_section_preferences) {
-                // 界面模式（含联合推理的 Pleroma 主题）放第一条，原本在“高级”里
-                val advanced = AppPrefs.defaultInstance().advanced
-                advanced.preferenceDelegatesUi.firstOrNull { it.key == AppPrefs.Advanced.UI_MODE }?.let { ui ->
-                    addPreference(ui.createUi(ctx).apply { mdiIcon("palette_outline") })
-                }
+            addCategory(R.string.main_section_ai) {
                 addDestinationPreference(R.string.suzu_features, "robot_outline", NavigationRoute.Features)
-                addDestinationPreference(R.string.suzu_ranking, "sort", NavigationRoute.Ranking)
-                addDestinationPreference(R.string.general, "tune_variant", NavigationRoute.General)
-                addDestinationPreference(R.string.virtual_keyboard, "keyboard_outline", NavigationRoute.VirtualKeyboard)
-                addDestinationPreference(R.string.clipboard, "clipboard_text_outline", NavigationRoute.Clipboard)
+                addDestinationPreference(R.string.models, "chip", NavigationRoute.Models)
+            }
+            addCategory(R.string.main_section_maintenance) {
+                addDestinationPreference(R.string.suzu_sync, "sync", NavigationRoute.Sync)
                 addDestinationPreference(R.string.advanced, "cog_outline", NavigationRoute.Advanced)
             }
         }

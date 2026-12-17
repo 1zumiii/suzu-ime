@@ -46,7 +46,7 @@ enum class AiBackend(
     APP_SERVICE("app", R.string.suzu_backend_app, R.string.suzu_backend_app_summary),
 
     /** 同上，加 BIND_IMPORTANT，推理线程优先级提到 THREAD_PRIORITY_DISPLAY。实测与默认差别在 1～2 ms 内 */
-    APP_SERVICE_BOOSTED("app_boosted", R.string.suzu_backend_boosted, R.string.suzu_backend_boosted_summary, R.string.suzu_badge_experimental),
+    APP_SERVICE_BOOSTED("app_boosted", R.string.suzu_backend_boosted, R.string.suzu_backend_boosted_summary),
 
     /** 0.6.1 及以前的方式：Shizuku 以 shell 身份拉起 rimellmd（监督进程 + 工作进程），重启设备后要重新经 Shizuku 启动 */
     SHIZUKU("shizuku", R.string.suzu_backend_shizuku, R.string.suzu_backend_shizuku_summary),

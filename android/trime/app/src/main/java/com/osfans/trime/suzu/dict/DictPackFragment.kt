@@ -27,7 +27,12 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.preference.Preference
 import androidx.preference.SwitchPreferenceCompat
 import com.google.android.material.progressindicator.LinearProgressIndicator
+import androidx.navigation.fragment.findNavController
+import androidx.preference.PreferenceScreen
 import com.osfans.trime.R
+import com.osfans.trime.ui.main.NavigationRoute
+import com.osfans.trime.util.addPreference
+import com.osfans.trime.util.navigateWithAnim
 import com.osfans.trime.TrimeApplication
 import com.osfans.trime.ui.common.SheetButton
 import com.osfans.trime.ui.common.PaddingPreferenceFragment
@@ -54,6 +59,15 @@ import java.io.File
 
 /** 词库页：切换词库包，开关附加词库。方案只有一份，各包只差词库，用户词典共用 */
 private const val SKELETON_ROWS = 4
+
+internal fun PreferenceScreen.addLocalDictionaries(navigate: (NavigationRoute) -> Unit) {
+    addCategory(R.string.user_dict_local) {
+        addPreference(R.string.user_dictionary) { navigate(NavigationRoute.UserDict) }
+        addPreference(R.string.suzu_deleted_words_title, R.string.suzu_deleted_words_summary) {
+            navigate(NavigationRoute.DeletedWords)
+        }
+    }
+}
 
 class DictPackFragment : PaddingPreferenceFragment() {
     private val viewModel: MainViewModel by activityViewModels()
@@ -84,6 +98,7 @@ class DictPackFragment : PaddingPreferenceFragment() {
     /** 名录还没读到时的占位页，读到后 [build] 整页换成正式内容 */
     private fun buildSkeleton(ctx: Context) {
         preferenceScreen = preferenceManager.createPreferenceScreen(ctx).apply {
+            addLocalDictionaries { findNavController().navigateWithAnim(it) }
             repeat(SKELETON_ROWS) { addPreference(SkeletonPreference(ctx)) }
         }
     }
@@ -123,6 +138,7 @@ class DictPackFragment : PaddingPreferenceFragment() {
         val names = (PackInstaller.catalog.map { it.name } + installed).distinct()
         val activeEntry = active?.let(DictCatalog::pack)
         preferenceScreen = preferenceManager.createPreferenceScreen(ctx).apply {
+            addLocalDictionaries { findNavController().navigateWithAnim(it) }
             addCategory(getString(R.string.suzu_cat_dict_pack)) {
                 addPreference(
                     Preference(ctx).apply {
@@ -179,7 +195,6 @@ class DictPackFragment : PaddingPreferenceFragment() {
             val external = listing.dicts.filter { !DictAddons.isAddonId(it.id) }.reversed()
             val category = ActionCategory(ctx).apply {
                 title = getString(R.string.suzu_cat_external)
-                badgeText = getString(R.string.suzu_badge_experimental)
                 // 有词库时导入入口在标题右侧；没有时由空状态里的按钮承担
                 if (external.isNotEmpty()) {
                     actionText = getString(R.string.suzu_udict_import_short)

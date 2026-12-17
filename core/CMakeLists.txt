@@ -63,7 +63,7 @@ add_library(suzu_model STATIC
   model/gpu_backend.cpp)
 
 # ---------------------------------------------------------------- 词典索引（候选生成用；只依赖词表）
-add_library(suzu_lexicon STATIC lexicon/lexicon.cpp lexicon/lexicon_sources.cpp lexicon/lexicon_typo.cpp)
+add_library(suzu_lexicon STATIC lexicon/lexicon.cpp lexicon/lexicon_sources.cpp lexicon/lexicon_typo.cpp lexicon/lexicon_predict.cpp)
 target_include_directories(suzu_lexicon PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(suzu_model PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(suzu_model PRIVATE ${SUZU_LLAMA_DIR}/vendor/hash)
@@ -85,7 +85,8 @@ add_library(suzu_runtime STATIC
   runtime/log.cpp
   runtime/stats.cpp
   runtime/engine.cpp
-  runtime/cursor_swap.cpp)
+  runtime/cursor_swap.cpp
+  runtime/engine_predict.cpp)
 target_link_libraries(suzu_runtime PUBLIC suzu_model suzu_lexicon Threads::Threads)
 target_compile_definitions(suzu_runtime PRIVATE SUZU_REPACK_DEFAULT=$<BOOL:${SUZU_REPACK}>)
 
@@ -140,7 +141,7 @@ if(SUZU_BUILD_TOOLS)
   target_compile_definitions(suzu_ctx_test PRIVATE SUZU_REPACK_DEFAULT=$<BOOL:${SUZU_REPACK}>)
   add_executable(suzu_sg_test tools/score_gen_test.cpp)
   target_link_libraries(suzu_sg_test PRIVATE suzu_model)
-  add_executable(suzu_engine_test tools/engine_test.cpp)
+  add_executable(suzu_engine_test tools/engine_test.cpp tools/engine_predict_test.cpp)
   target_link_libraries(suzu_engine_test PRIVATE suzu_runtime)
   add_executable(suzu_parity_cases tools/parity_cases.cpp)
   target_link_libraries(suzu_parity_cases PRIVATE suzu_runtime)

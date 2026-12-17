@@ -41,7 +41,7 @@ class AdvancedSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInst
     // 诊断记录：用户目录里的 .enabled 文件。原生管线在部署时读取，所以改完重新部署一次。
     // 部署期间这几个开关都不可用（离开页面再回来也一样），部署结束或超时后恢复，见 SettingsDeploy
     override fun onPreferenceUiCreated(screen: PreferenceScreen) {
-        // 界面模式挪到了主页“偏好设置”第一条
+        // 界面模式由“外观与键盘”管理
         screen.findPreference<androidx.preference.Preference>(AppPrefs.Advanced.UI_MODE)?.let { it.parent?.removePreference(it) }
         screen.addCategory(screen.context.getString(R.string.suzu_cat_setup)) {
             addPreference(

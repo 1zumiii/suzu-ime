@@ -45,7 +45,7 @@ class ModelCardPreference(
         val ctx = holder.itemView.context
         val fg = ctx.themeColor(MR.attr.colorOnPrimaryContainer)
         val card = holder.findViewById(R.id.model_card)
-        val radius = 24 * ctx.resources.displayMetrics.density
+        val radius = ctx.resources.getDimension(R.dimen.settings_card_radius)
         val shape = GradientDrawable().apply {
             setColor(ctx.themeColor(MR.attr.colorPrimaryContainer))
             cornerRadius = radius

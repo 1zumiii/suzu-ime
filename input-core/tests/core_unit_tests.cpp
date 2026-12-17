@@ -578,14 +578,14 @@ void test_settings_describe_and_read() {
         const std::string a = settings::describe_json({}, settings::kAndroid);
         size_t na = 0;
         for (size_t p = a.find("\"key\":"); p != std::string::npos; p = a.find("\"key\":", p + 1)) na++;
-        CHECK_EQ(na, (size_t)29);
-        CHECK(a.find("llm_rerank/mixed_") == std::string::npos);
-        CHECK(a.find("key_binder/") == std::string::npos);
-        CHECK(a.find("suzu_ai/crash_breaker") == std::string::npos);
-        CHECK(a.find(settings::kHwAccelPath) == std::string::npos);
+        CHECK_EQ(na, (size_t)30);
+        CHECK(a.find("llm_rerank/mixed_") == std::string::npos && a.find("key_binder/") == std::string::npos);
+        CHECK(a.find("suzu_ai/crash_breaker") == std::string::npos && a.find(settings::kHwAccelPath) == std::string::npos);
         CHECK(a.find(R"("key":"suzu_fix/hint","group":"输入编辑","type":"bool")") != std::string::npos);
         CHECK(a.find(R"("key":"suzu_fix/hint_pause")") != std::string::npos);
         CHECK(d.find("suzu_fix/hint") == std::string::npos);
+        CHECK(d.find("suzu_fix/predict") == std::string::npos);   // 联想只在 Android，是实验功能
+        CHECK(a.find(R"(点按即可上屏。","default":true,"experimental":true,"safe":true})") != std::string::npos);
         for (const char * k : {"llm_rerank/generate", "suzu_personal/recent", "suzu_personal/pairs", "suzu_personal/corr",
                                "llm_rerank/unified/top_gate"}) {
             const std::string key = std::string("\"key\":\"") + k + "\"";
@@ -612,7 +612,7 @@ void test_settings_describe_and_read() {
         const std::string item = o.substr(at, o.find('}', at) - at);
         CHECK(item.find(R"("help":"当前设备不满足要求")") != std::string::npos);
         CHECK(item.find(R"("available":false)") != std::string::npos);
-        CHECK(item.find(R"("experimental":true)") != std::string::npos);   // 实验功能：设置页加橙色标记
+        CHECK(item.find("experimental") == std::string::npos);   // GPU 加速不再标为实验功能
         CHECK(d.find(R"("key":"suzu_ai/crash_breaker","group":"AI 重排","type":"bool","label":"崩溃保护")") != std::string::npos);
         CHECK(d.find(R"("available":false)") == std::string::npos);
     }

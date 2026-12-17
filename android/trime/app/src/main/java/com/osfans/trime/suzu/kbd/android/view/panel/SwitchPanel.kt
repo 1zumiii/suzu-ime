@@ -19,6 +19,7 @@ import com.osfans.trime.ime.keyboard.KeyCommand
 import com.osfans.trime.ime.keyboard.KeyState
 import com.osfans.trime.suzu.settings.ModuleStatusActivity
 import com.osfans.trime.suzu.SuzuFeatures
+import com.osfans.trime.suzu.SuzuPredict
 import com.osfans.trime.suzu.kbd.KeyboardActions
 import com.osfans.trime.suzu.kbd.SchemaSwitch
 import com.osfans.trime.suzu.kbd.android.followHostColors
@@ -27,6 +28,7 @@ import com.osfans.trime.suzu.kbd.android.view.KeyboardPopupMenu
 import com.osfans.trime.suzu.kbd.switchEntryLabel
 import com.osfans.trime.util.AppUtils
 import com.osfans.trime.util.ColorUtils
+import com.osfans.trime.util.toast
 import splitties.dimensions.dp
 
 internal class SwitchPanel(
@@ -45,14 +47,14 @@ internal class SwitchPanel(
     private val popup = KeyboardPopupMenu(context)
     private val rules = AppColorRules(context)
     private var open = false
+    private var aiReady = false
     private var loadVersion = 0
 
-    // 中英切换和 AI 重排在键盘与工具栏上已有入口，菜单里不重复显示
-    private val duplicatedSwitches = setOf("ascii_mode", "ai_rerank")
+    private val hiddenSwitches = setOf("ascii_mode", "ai_rerank", "search_single_char")
 
     private companion object {
         /** 有专门标题的方案开关，按菜单里的顺序排列 */
-        val KNOWN_SWITCHES = listOf("emoji", "traditionalization", "full_shape", "ascii_punct", "search_single_char")
+        val KNOWN_SWITCHES = listOf("emoji", "traditionalization", "full_shape", "ascii_punct")
     }
 
     private val adapter = MenuGridAdapter(themeScope)
@@ -101,6 +103,7 @@ internal class SwitchPanel(
 
     override fun onOpen() {
         open = true
+        aiReady = SuzuFeatures.aiMaster && SuzuFeatures.aiState().working
         render()
         reload()
     }
@@ -171,8 +174,9 @@ internal class SwitchPanel(
             if (name == "emoji") continue
             known.firstOrNull { it.name == name }?.let { tiles += switchTile(it) }
         }
+        tiles += predictionTile()
         for (entry in switches) {
-            if (entry.name in KNOWN_SWITCHES || entry.name in duplicatedSwitches) continue
+            if (entry.name in KNOWN_SWITCHES || entry.name in hiddenSwitches) continue
             val label = switchEntryLabel(entry, SuzuFeatures.settingsOnlySwitches) { values[it] == true } ?: continue
             val on = entry.name.isNotEmpty() && values[entry.name] == true
             val current = if (entry.name.isNotEmpty()) entry.states[if (on) 1 else 0] else label
@@ -180,6 +184,23 @@ internal class SwitchPanel(
         }
         adapter.submit(tiles)
         fitRows()
+    }
+
+    private fun predictionTile(): MenuItem.Tile {
+        val feature = SuzuFeatures.Feature.Predict
+        val on = aiReady && SuzuFeatures.isOn(feature)
+        return MenuItem.Tile("联想推理", onOff(on), "联", 0, on) {
+            aiReady = SuzuFeatures.aiMaster && SuzuFeatures.aiState().working
+            if (!aiReady) {
+                context.toast(context.getString(R.string.suzu_needs_ai_rerank))
+            } else {
+                val enable = !on
+                runCatching { SuzuFeatures.set(feature, enable) }
+                    .onSuccess { if (!enable) SuzuPredict.clear() }
+                    .onFailure { context.toast(context.getString(R.string.suzu_save_failed, it.message)) }
+            }
+            render()
+        }
     }
 
     private fun showColorOptions(anchor: View, pkg: String) {
@@ -208,7 +229,6 @@ internal class SwitchPanel(
             "traditionalization" -> Triple("简繁转换", if (on) "繁体" else "简体", label)
             "full_shape" -> Triple("字符宽度", label, label.take(1))
             "ascii_punct" -> Triple("中英标点", if (on) "英文" else "中文", label)
-            "search_single_char" -> Triple("单字优先", onOff(on), "字")
             else -> Triple(switch.name, label, label.take(1))
         }
         val icon = if (glyph == null) R.drawable.ic_baseline_emoji_emotions_24 else 0

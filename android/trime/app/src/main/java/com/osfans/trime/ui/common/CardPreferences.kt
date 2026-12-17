@@ -83,7 +83,7 @@ class CardPreferenceAdapter(
             view.layoutParams = lp
             return
         }
-        val r = ctx.dp(24).toFloat()
+        val r = ctx.resources.getDimension(R.dimen.settings_card_radius)
         val shape = ShapeAppearanceModel.builder().apply {
             if (isFirstInCard(position)) setTopLeftCornerSize(r).setTopRightCornerSize(r)
             if (isLastInCard(position)) setBottomLeftCornerSize(r).setBottomRightCornerSize(r)
@@ -118,7 +118,7 @@ class CardDividerDecoration(
         color = strokeColor
         strokeWidth = density
     }
-    private val cardRadius = context.dp(24).toFloat()
+    private val cardRadius = context.resources.getDimension(R.dimen.settings_card_radius)
     private val textInset = context.dp(16)
     private val iconInset = context.dp(72)
     private val endInset = context.dp(16)

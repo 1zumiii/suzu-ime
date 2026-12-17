@@ -59,6 +59,7 @@ import com.osfans.trime.suzu.kbd.EditorSpec
 import com.osfans.trime.suzu.kbd.EffectLog
 import com.osfans.trime.suzu.kbd.KeyboardCore
 import com.osfans.trime.suzu.kbd.android.PrefsHostColorCache
+import com.osfans.trime.suzu.SuzuPredict
 import com.osfans.trime.suzu.kbd.android.SuzuFixBridge
 import com.osfans.trime.suzu.kbd.SessionConfig
 import com.osfans.trime.suzu.kbd.android.AndroidHostActions
@@ -264,6 +265,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
             observer = SuzuFixBridge,
         )
         SuzuFix.inputConnection = { currentInputConnection }
+        SuzuPredict.inputConnection = { currentInputConnection }
         SuzuFix.requestLookup = { keyboardCore.session.requestOption("suzu_fix_lookup", true) }
 
         // ensure theme and color managers are initialized after rime is ready (for panels/inline suggestions until stage 6)

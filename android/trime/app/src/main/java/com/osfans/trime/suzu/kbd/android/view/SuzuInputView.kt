@@ -59,7 +59,6 @@ import com.osfans.trime.ime.keyboard.KeyPageView
 import com.osfans.trime.ime.keyboard.KeyState
 import com.osfans.trime.ime.keyboard.KeyboardPrefs.isLandscapeMode
 import com.osfans.trime.ime.keyboard.Pages
-import com.osfans.trime.suzu.FixChoicesUi
 import com.osfans.trime.suzu.SuzuFix
 import com.osfans.trime.suzu.kbd.BuiltinThemes
 import com.osfans.trime.suzu.kbd.Candidate
@@ -139,7 +138,6 @@ class SuzuInputView(
     }
 
     private var hasInputCandidates = false
-    private var hasFixChoices = false
     private var hasFixSuggestion = false
     private var hasClipboardSuggestion = false
     private var hasInlineSuggestions = false
@@ -167,12 +165,6 @@ class SuzuInputView(
             alwaysUi.fixUi.text.text = "${suggestion.pick.word} → ${suggestion.best}"
         }
         updateToolbar()
-    }
-
-    private val fixChoicesListener: (SuzuFix.Choices?) -> Unit = { choices ->
-        hasFixChoices = !choices?.options.isNullOrEmpty()
-        if (choices != null) fixChoicesUi.show(choices.options)
-        updateBar()
     }
 
     private val theme: Theme get() = themeScope.theme
@@ -336,10 +328,7 @@ class SuzuInputView(
         fixUi.dismiss.setOnClickListener { SuzuFix.dismiss() }
     }
 
-    private val fixChoicesUi = FixChoicesUi(themedContext, themeScope).apply {
-        onChoose = { i -> SuzuFix.choose(i) { before, after, text -> actions().replaceAroundCursor(before, after, text) } }
-        dismiss.setOnClickListener { SuzuFix.dismiss() }
-    }
+    private val choiceBars = ChoiceBars(themedContext, themeScope, actions) { updateBar() }
 
     private val tabUi = TabUi(themedContext, themeScope)
     private val emptyPanelBar = View(themedContext)
@@ -348,7 +337,8 @@ class SuzuInputView(
         add(alwaysUi.root, lParams(matchParent, matchParent))
         add(candidateUi.root, lParams(matchParent, matchParent))
         add(tabUi.root, lParams(matchParent, matchParent))
-        add(fixChoicesUi.root, lParams(matchParent, matchParent))
+        add(choiceBars.fix.root, lParams(matchParent, matchParent))
+        add(choiceBars.predict.root, lParams(matchParent, matchParent))
         visibility = if (prefs.keyboard.hideInputBar.getValue()) View.GONE else View.VISIBLE
         background = themeScope.decorDrawable(
             "candidate_background",
@@ -531,7 +521,7 @@ class SuzuInputView(
         )
         keyPreview.refreshColors()
         alwaysUi.refreshColors()
-        fixChoicesUi.refreshColors()
+        choiceBars.refreshColors()
         candidateUi.refreshColors()
         tabUi.refreshColors()
         activePanel?.refreshColors()
@@ -704,7 +694,8 @@ class SuzuInputView(
         val child = when {
             shownPanel != Panel.None && shownPanel != Panel.Candidates -> BAR_INDEX_TABS
             hasInputCandidates -> BAR_INDEX_CANDIDATES
-            hasFixChoices -> BAR_INDEX_FIX_CHOICES
+            choiceBars.hasFix -> BAR_INDEX_FIX_CHOICES
+            choiceBars.hasPredict -> BAR_INDEX_PREDICT
             else -> BAR_INDEX_TOOLBAR
         }
         if (child != barAnimator.displayedChild) barAnimator.displayedChild = child
@@ -895,9 +886,8 @@ class SuzuInputView(
         super.onAttachedToWindow()
         ClipboardHelper.addOnUpdateListener(clipboardListener)
         SuzuFix.listener = fixSuggestionListener
-        SuzuFix.choicesListener = fixChoicesListener
         fixSuggestionListener(SuzuFix.current)
-        fixChoicesListener(SuzuFix.choices)
+        choiceBars.attach()
         requestApplyInsets()
     }
 
@@ -906,7 +896,7 @@ class SuzuInputView(
         dismissCandidateActionMenu()
         ClipboardHelper.removeOnUpdateListener(clipboardListener)
         if (SuzuFix.listener === fixSuggestionListener) SuzuFix.listener = null
-        if (SuzuFix.choicesListener === fixChoicesListener) SuzuFix.choicesListener = null
+        choiceBars.detach()
         dismissClipboardSuggestion()
         clearInlineSuggestions()
         keyPreview.dismissAll()
@@ -993,6 +983,7 @@ class SuzuInputView(
         private const val BAR_INDEX_TABS = 2
         private const val PANEL_TRANSITION_MS = 60L
         private const val BAR_INDEX_FIX_CHOICES = 3
+        private const val BAR_INDEX_PREDICT = 4
         private const val CLIPBOARD_PREVIEW_LENGTH = 42
         private const val FALLBACK_NAVBAR_HEIGHT = 16
         const val PREF_KEYBOARD_HEIGHT = "keyboard_height"

@@ -41,8 +41,8 @@
     <string name="reset_failure">Reset Failed!</string>
     <string name="deploy_progress">Deploying…</string>
     <string name="other_ime">Other IMEs</string>
-    <string name="ui_mode">UI mode</string>
-    <string name="advanced">Advanced</string>
+    <string name="ui_mode">Settings theme</string>
+    <string name="advanced">Advanced &amp; diagnostics</string>
     <string name="user_data_dir">User directory</string>
     <string name="periodic_background_sync">Periodic background sync</string>
     <string name="periodic_background_sync_status">Last: %1$s (%2$s)</string>
@@ -110,7 +110,7 @@
     <string name="scroll_to_bottom">Jump to Bottom</string>
     <string name="developer">Developer</string>
     <string name="profile">Profile &amp; backup</string>
-    <string name="virtual_keyboard">Virtual Keyboard</string>
+    <string name="virtual_keyboard">Appearance &amp; keyboard</string>
     <string name="theme">Keyboard Style</string>
     <string name="theme_diagnostics">Theme diagnostics</string>
     <string name="theme_diagnostics_summary">Check the current theme for settings the runtime ignores or cannot resolve</string>
@@ -196,7 +196,7 @@
     <string name="periodic_background_sync_interval">Interval of background syncing (in minutes)</string>
     <string name="candidates_window">Candidates Window</string>
     <string name="show_candidates_window">Show candidates window</string>
-    <string name="general">General</string>
+    <string name="general">Input features</string>
     <string name="composing_text">Composing text</string>
     <string name="commit_text_preview">Commit text preview</string>
     <string name="raw_input">Raw input</string>
@@ -266,7 +266,6 @@
     <string name="dict_packs">Dictionaries</string>
     <string name="emoji_custom">Candidate mapping</string>
     <string name="suzu_formula_workshop">Word Formula Workshop</string>
-    <string name="suzu_formula_workshop_entry_summary">Create your own pinyin shortcuts</string>
     <string name="suzu_formula_hero">One pattern, many expressions.</string>
     <string name="suzu_formula_mine">My rules</string>
     <string name="suzu_formula_count">%1$d of %2$d on</string>
@@ -377,7 +376,7 @@
     <string name="suzu_open_shizuku">Open Shizuku</string>
     <string name="suzu_choose_downloaded_file">Choose a downloaded file</string>
     <string name="suzu_current_color">Colors: %1$s</string>
-    <string name="suzu_features">AI &amp; Typing Aids</string>
+    <string name="suzu_features">AI &amp; ranking</string>
     <string name="suzu_fuzzy">Fuzzy pinyin</string>
     <string name="suzu_fuzzy_ai">AI fuzzy pinyin</string>
     <string name="suzu_fuzzy_ai_summary">Turning it on changes the default penalty from 3 to 2, and turning it off changes 2 back to 3. Other penalties set in Ranking parameters stay unchanged.</string>
@@ -449,8 +448,14 @@
     <string name="suzu_update_downloading_progress">Downloading</string>
     <string name="suzu_update_download_failed">Update download failed</string>
     <string name="suzu_update_signature_mismatch">The downloaded package is signed with a different key from the installed app and cannot replace it. Install it manually from the Releases page.</string>
-    <string name="main_section_resources">Input resources</string>
-    <string name="main_section_preferences">Preferences</string>
+    <string name="main_section_input">Typing experience</string>
+    <string name="main_section_ai">Local AI</string>
+    <string name="main_section_maintenance">Maintenance</string>
+    <string name="suzu_rank_advanced">Advanced options</string>
+    <string name="suzu_input_aids">Typing aids</string>
+    <string name="suzu_single_char">Prefer single characters</string>
+    <string name="suzu_single_char_summary">Show single characters first when searching with auxiliary codes</string>
+    <string name="suzu_option_failed">Could not access the input scheme option</string>
     <string name="section_input">Input</string>
     <string name="section_layout_appearance">Layout and appearance</string>
     <string name="section_sound_vibration">Sound and vibration</string>
@@ -474,7 +479,6 @@
     <string name="suzu_backend_app_summary">Default. No Shizuku needed. The system manages the inference process.</string>
     <string name="suzu_backend_boosted">High-priority inference</string>
     <string name="suzu_backend_boosted_summary">No Shizuku needed. Raises process and thread priority.</string>
-    <string name="suzu_badge_experimental">Experimental</string>
     <string name="suzu_backend_shizuku">Shizuku daemon</string>
     <string name="suzu_backend_shizuku_summary">Requires Shizuku. Start Shizuku again after restarting the device.</string>
     <string name="suzu_ai_unlock_first">Unlock the device first</string>
@@ -557,6 +561,8 @@
     <string name="suzu_f_fixhint_summary">After a pause, the toolbar suggests \"A → B\". Tap to replace.</string>
     <string name="suzu_f_cursor">Cursor word swap</string>
     <string name="suzu_f_cursor_summary">When the cursor lands on text, lists homophone candidates</string>
+    <string name="suzu_f_predict">Next-word prediction · Experimental</string>
+    <string name="suzu_f_predict_summary">After you commit text, suggests likely next words in the candidate bar; tap one to enter it</string>
     <string name="suzu_f_recent">Prefer recent words</string>
     <string name="suzu_f_recent_summary">Recently committed words rank higher</string>
     <string name="suzu_f_pairs">Personal word pairs</string>
@@ -836,7 +842,7 @@
     <string name="suzu_pleroma_save_failed">Could not save: %s</string>
     <string name="suzu_pleroma_mode_single">Single model</string>
     <string name="suzu_pleroma_mode_fused">Joint inference</string>
-    <string name="suzu_pleroma_card_label">Syzygy joint inference · Experimental</string>
+    <string name="suzu_pleroma_card_label">Syzygy joint inference</string>
     <string name="suzu_pleroma_custom">Custom combination</string>
     <string name="suzu_pleroma_pick_preset">Choose a preset</string>
     <string name="suzu_ai_fused_name">Joint: %s</string>

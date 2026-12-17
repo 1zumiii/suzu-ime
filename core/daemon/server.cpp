@@ -132,6 +132,19 @@ struct Worker {
         return out;
     }
 
+    std::vector<std::string> predict(const std::string & ctx, int k, int budget) {
+        GenResult r = engine.predict(ctx, k, budget);
+        if (r.status != ScoreStatus::Ok) return {"N", score_reason(r.status)};
+        std::vector<std::string> out = {"R"};
+        for (size_t i = 0; i < r.words.size(); i++) {
+            char buf[40];
+            snprintf(buf, sizeof buf, "%.9g", r.scores[i]);
+            out.push_back(r.words[i]);
+            out.push_back(buf);
+        }
+        return out;
+    }
+
     std::vector<std::string> lattice(const std::string & ctx, const std::string & input, int beam, int max_h,
                                      int budget, int max_abbrev) {
         LatticeResult r = engine.lattice_decode(ctx, input, beam, max_h, budget, max_abbrev);
@@ -229,6 +242,10 @@ struct Worker {
                 int budget = atoi(f[1].c_str());
                 if (budget <= 0 || budget > kMaxBudgetMs) budget = opt.budget_ms;
                 reply = generate(f[3], f[4], atoi(f[2].c_str()), budget);
+            } else if (op == 'F' && f.size() >= 4) {
+                int budget = atoi(f[1].c_str());
+                if (budget <= 0 || budget > kMaxBudgetMs) budget = opt.budget_ms;
+                reply = predict(f[3], std::clamp(atoi(f[2].c_str()), 1, 10), budget);
             } else if (op == 'Y' && (f.size() == 8 || f.size() == 9)) {
                 int budget = atoi(f[1].c_str());
                 if (budget <= 0 || budget > kMaxBudgetMs) budget = opt.budget_ms;

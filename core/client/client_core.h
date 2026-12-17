@@ -124,6 +124,11 @@ bool fix_take(const std::string & word, std::vector<std::string> * out);
 // 修正建议的打分：走单独的连接，各候选的分数与输入同序；不打分时返回 nullopt
 std::optional<std::vector<double>> fix_score(const std::string & ctx, const std::vector<std::string> & cands, int budget);
 
+// ---------------------------------------------------------------- 联想（SuzuPredict）
+// 上屏后按上文推荐的前 k 个词（走选错修正那条单独的连接）。成功时返回 [词, 分数, 词, 分数…]，按分数降序；
+// 不推荐（上文不足、守护进程不在或版本太旧、超时、AI 关）时返回 nullopt
+std::optional<std::vector<std::pair<std::string, double>>> predict(const std::string & ctx, int k, int budget);
+
 // ---------------------------------------------------------------- 光标换词的词库查询（SuzuFix → 输入法线程）
 struct LookupTask {
     long long id = 0;

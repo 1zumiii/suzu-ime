@@ -171,7 +171,7 @@ class PleromaCardPreference(
         val ctx = holder.itemView.context
         val fg = ctx.getColor(R.color.pleroma_onPrimaryContainer)
         val density = ctx.resources.displayMetrics.density
-        val radius = 24 * density
+        val radius = ctx.resources.getDimension(R.dimen.settings_card_radius)
         val card = holder.findViewById(R.id.pleroma_card)
         val art = PleromaCardDrawable(
             start = ctx.getColor(R.color.pleroma_cardStart),

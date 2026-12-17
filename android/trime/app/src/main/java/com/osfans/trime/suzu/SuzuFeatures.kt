@@ -40,6 +40,7 @@ object SuzuFeatures {
         Generate("suzu_feature_generate", RankSettings.Field.Generate, R.string.suzu_f_generate, R.string.suzu_f_generate_summary, true),
         FixHint("suzu_feature_fix_hint", RankSettings.Field.FixHint, R.string.suzu_f_fixhint, R.string.suzu_f_fixhint_summary, true),
         CursorSwap("suzu_feature_cursor_swap", RankSettings.Field.CursorSwap, R.string.suzu_f_cursor, R.string.suzu_f_cursor_summary, true),
+        Predict("suzu_feature_predict", RankSettings.Field.Predict, R.string.suzu_f_predict, R.string.suzu_f_predict_summary, true),
         Recent("suzu_feature_recent", RankSettings.Field.Recent, R.string.suzu_f_recent, R.string.suzu_f_recent_summary, false),
         Pairs("suzu_feature_pairs", RankSettings.Field.Pairs, R.string.suzu_f_pairs, R.string.suzu_f_pairs_summary, false),
         Corr("suzu_feature_corr", RankSettings.Field.Corr, R.string.suzu_f_corr, R.string.suzu_f_corr_summary, false),

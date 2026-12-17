@@ -67,6 +67,13 @@ using Lattice = std::vector<std::vector<LatticeSpan>>;
 class Lexicon;
 class LexiconSnapshot;
 
+// 联想候选池里的一个词（见 LexiconSnapshot::predict_pool）
+struct PredictWord {
+    std::string text;
+    TokenSeq tokens;     // 模型编号
+    int32_t weight = 0;  // 词典权重
+};
+
 // 一个模型词表在一代索引上的视图。只能由 Lexicon::bind 生成，内容不公开。
 class ModelBinding {
 public:
@@ -134,6 +141,7 @@ private:
                                    const Keyboard & kb, const TypoOptions & opt, const ModelBinding * b) const;
     int word_weight(const std::string & text, const ModelBinding * b) const;
     std::vector<std::string> homophones(const std::string & text, size_t max, const ModelBinding * b) const;
+    std::vector<PredictWord> predict_pool(size_t max_multi, int max_chars, const ModelBinding * b) const;
 
     static constexpr int kLatticeMaxChars = 8;
     static constexpr size_t kLatticeKeepMax = 15;
@@ -242,6 +250,10 @@ public:
 
     int word_weight(const std::string & text) const;
     std::vector<std::string> homophones(const std::string & text, size_t max) const;
+
+    // 联想的候选池：词库里全部单字，加按词频取前 max_multi 个 2～max_chars 字词。同字形只留一条（取最大词频），
+    // 只收每个字都能编码的词，按词频降序
+    std::vector<PredictWord> predict_pool(size_t max_multi, int max_chars) const;
 
 private:
     std::shared_ptr<const Lexicon> lex_;

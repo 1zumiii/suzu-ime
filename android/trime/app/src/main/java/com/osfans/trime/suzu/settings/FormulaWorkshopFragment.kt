@@ -111,7 +111,7 @@ class FormulaWorkshopFragment : Fragment() {
     }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?) =
-        ui.column().apply { setPadding(ui.dp(16), 0, ui.dp(16), 0) }
+        ui.column().apply { setPadding(ui.dp(16), 0, ui.dp(16), ui.dp(16)) }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         toolbar.addMenuProvider(object : MenuProvider {
@@ -264,6 +264,7 @@ class FormulaWorkshopFragment : Fragment() {
             else edit(FormulaDraft(rule, words = doc.sets[rule.source].orEmpty().joinToString("\n") { it.word + " " + it.pinyin }))
         }
         card().apply {
+            setPadding(paddingLeft, paddingTop, paddingRight, dp(4))
             setOnClickListener { open() }
             addView(row().apply {
                 flex(title(titleText))
@@ -275,6 +276,26 @@ class FormulaWorkshopFragment : Fragment() {
                         save(doc.copy(rules = doc.rules.map { if (it == rule) it.copy(enabled = !it.enabled) else it }.toMutableList()))
                     }
                 })
+            })
+            val footer = if (rule.kind == RuleKind.ALIAS) {
+                label(rule.spelling + "  →  " + rule.form)
+            } else {
+                val details = listOfNotNull(
+                    kindName(rule.kind).takeIf { titleText != it },
+                    getString(R.string.suzu_formula_original).takeIf { rule.restoreContext },
+                )
+                // 无说明时公式和更多按钮共用一行，长公式改用可换行文本。
+                val tileLimit = if (details.isEmpty()) 5 else 6
+                val formula = if (blocks != null && blocks.size <= tileLimit && blocks.all { it.label.length <= 1 }) {
+                    row().apply { blocks.forEach { place(tile(it), 4) } }
+                } else title(blocks?.joinToString("") { it.label } ?: kindName(rule.kind))
+                if (details.isEmpty()) formula else {
+                    addView(formula)
+                    label(details.joinToString(" · "))
+                }
+            }
+            addView(row().apply {
+                flex(footer)
                 addView(ImageButton(ctx, null, android.R.attr.borderlessButtonStyle).apply {
                     contentDescription = getString(R.string.suzu_formula_more)
                     setImageDrawable(ctx.mdi("dots_vertical", ctx.themeColor(MR.attr.colorOnSurfaceVariant)))
@@ -286,17 +307,6 @@ class FormulaWorkshopFragment : Fragment() {
                     }
                 }, dp(48), dp(48))
             })
-            if (rule.kind == RuleKind.ALIAS) addView(label(rule.spelling + "  →  " + rule.form))
-            else {
-                if (blocks != null && blocks.size <= 6 && blocks.all { it.label.length <= 1 }) {
-                    addView(row().apply { blocks.forEach { place(tile(it), 4) } })
-                } else addView(title(blocks?.joinToString("") { it.label } ?: kindName(rule.kind)))
-                val details = listOfNotNull(
-                    kindName(rule.kind).takeIf { titleText != it },
-                    getString(R.string.suzu_formula_original).takeIf { rule.restoreContext },
-                )
-                if (details.isNotEmpty()) place(label(details.joinToString(" · ")), 8)
-            }
         }
     }
 

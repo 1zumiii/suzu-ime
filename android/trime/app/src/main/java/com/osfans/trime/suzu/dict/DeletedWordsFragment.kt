@@ -514,7 +514,7 @@ class DeletedWordsFragment() : Fragment() {
         override fun onBindViewHolder(holder: VH, position: Int) {
             val item = items[position]
             val ctx = holder.container.context
-            val radius = 24f * ctx.resources.displayMetrics.density
+            val radius = ctx.resources.getDimension(R.dimen.settings_card_radius)
             val top = if (position == 0) radius else 0f
             val bottom = if (position == items.lastIndex) radius else 0f
             holder.container.background = android.graphics.drawable.GradientDrawable().apply {

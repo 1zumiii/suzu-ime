@@ -10,7 +10,7 @@ import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.prefs.AppPrefs.Advanced.UiMode
 
 /**
- * Pleroma 主题是“用户界面模式”里的一个选项。切到联合推理时自动选上一次，切回单模型推理时
+ * Pleroma 是“设置页主题”里的一个选项。切到联合推理时自动选上一次，切回单模型推理时
  * 若还在用它就还原成原来的模式；其余时候用户在界面模式里怎么改都行。
  */
 object PleromaTheme {
