@@ -292,6 +292,20 @@ if(SUZU_INPUT_CORE_TESTS)
   add_test(NAME suzu_sync_unit_tests
     COMMAND suzu_sync_unit_tests "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/sync")
 
+  if(SUZU_INPUT_CORE_WITH_AI)
+    # 超时熔断接真实推理引擎。需要模型：环境变量 SUZU_TEST_MODEL、SUZU_TEST_VOCAB，没有时跳过
+    add_executable(suzu_breaker_engine_test tests/breaker_engine_test.cpp src/ai/ai_breaker.cpp src/util/json_lite.cpp)
+    suzu_utf8_codepage(suzu_breaker_engine_test)
+    if(MSVC)
+      target_compile_options(suzu_breaker_engine_test PRIVATE /utf-8 /Zc:preprocessor)
+    endif()
+    target_include_directories(suzu_breaker_engine_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(suzu_breaker_engine_test PRIVATE suzu_runtime)
+    add_test(NAME suzu_breaker_engine_test
+      COMMAND suzu_breaker_engine_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/engine")
+    set_tests_properties(suzu_breaker_engine_test PROPERTIES SKIP_RETURN_CODE 77)
+  endif()
+
   if(SUZU_INPUT_CORE_WITH_AI AND NOT WIN32)
     if(APPLE AND SUZU_ARM_Q8_R8 AND GGML_CPU_REPACK)
       add_executable(suzu_q8_r8_test tests/q8_r8_test.cpp)
@@ -311,15 +325,6 @@ if(SUZU_INPUT_CORE_TESTS)
     add_test(NAME suzu_breaker_crash_test
       COMMAND suzu_breaker_crash_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/crash")
     set_tests_properties(suzu_breaker_crash_test PROPERTIES SKIP_RETURN_CODE 77)
-
-    # 超时熔断接真实推理引擎。需要模型：环境变量 SUZU_TEST_MODEL、SUZU_TEST_VOCAB，没有时跳过
-    add_executable(suzu_breaker_engine_test tests/breaker_engine_test.cpp src/ai/ai_breaker.cpp src/util/json_lite.cpp)
-    suzu_utf8_codepage(suzu_breaker_engine_test)
-    target_include_directories(suzu_breaker_engine_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    target_link_libraries(suzu_breaker_engine_test PRIVATE suzu_runtime)
-    add_test(NAME suzu_breaker_engine_test
-      COMMAND suzu_breaker_engine_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/engine")
-    set_tests_properties(suzu_breaker_engine_test PROPERTIES SKIP_RETURN_CODE 77)
 
     # 同步点只编入这一个测试的引擎副本，正常推理库不受影响。
     add_executable(suzu_score_admission_test

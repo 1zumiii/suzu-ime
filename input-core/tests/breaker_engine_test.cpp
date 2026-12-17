@@ -79,6 +79,8 @@ bool wait_until(const std::function<bool()> & pred, double timeout_ms) {
     return pred();
 }
 
+void run_engine_test(const fs::path & dir, const char * model, const char * vocab);
+
 }  // namespace
 
 int main(int argc, char ** argv) {
@@ -151,6 +153,16 @@ int main(int argc, char ** argv) {
     fs::remove_all(dir);
     fs::create_directories(dir);
 
+    // Windows 要等 AiBreaker 析构、关闭 suzu_ai_run 后才能删除目录。
+    run_engine_test(dir, model, vocab);
+    if (!g_failed) fs::remove_all(dir);
+    std::fflush(stdout);
+    std::_Exit(g_failed ? 1 : 0);   // 卡着的测试线程还在睡，不等它
+}
+
+namespace {
+
+void run_engine_test(const fs::path & dir, const char * model, const char * vocab) {
     Engine & engine = shared_engine();
     EngineConfig cfg;
     cfg.model_path = model;
@@ -186,7 +198,9 @@ int main(int argc, char ** argv) {
     engine.prepare("今天天气");
     if (!wait_until([&] { engine.prepare("今天天气"); return engine.is_ready(); }, 60'000)) {
         std::fprintf(stderr, "FAIL: 模型 60 秒内没有加载完\n");
-        return 1;
+        engine.set_wait_observer(nullptr);
+        ++g_failed;
+        return;
     }
     CHECK_STATUS(key(engine, 0), ScoreStatus::Ok);
 
@@ -445,7 +459,6 @@ int main(int argc, char ** argv) {
     breaker.clean_exit();
     std::printf("breaker engine test: busy worst %.3f ms, fault worst %.3f ms, stuck shutdown %.0f ms; %s\n", busy_worst,
                 fault_worst, shut_ms, g_failed ? "FAILED" : "passed");
-    if (!g_failed) fs::remove_all(dir);
-    std::fflush(stdout);
-    std::_Exit(g_failed ? 1 : 0);   // 卡着的测试线程还在睡，不等它
 }
+
+}  // namespace
