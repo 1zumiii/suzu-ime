@@ -41,8 +41,8 @@ android {
         applicationId = "izumiii.suzu.ime"
         minSdk = 21
         targetSdk = 37
-        versionCode = 20261216
-        versionName = "1.9.0"
+        versionCode = 20261217
+        versionName = "1.10.0"
 
         multiDexEnabled = true
         buildConfigField("String", "BUILDER", "\"${project.builder}\"")
