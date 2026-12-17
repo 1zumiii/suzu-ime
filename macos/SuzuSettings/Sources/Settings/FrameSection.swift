@@ -5,17 +5,28 @@ extension AppearanceForm {
     @ViewBuilder
     var frameSection: some View {
         Section {
-            Picker("导入方式", selection: Binding(
-                get: { SkinFrameMode(rawValue: options.frameMode) ?? .whole },
-                set: { v in store.updateAppearance { $0.frameMode = v.rawValue }; store.reloadFramePreview() }
-            )) {
-                Text("整张图").tag(SkinFrameMode.whole)
-                Text("分块").tag(SkinFrameMode.pieces)
+            VStack(spacing: 12) {
+                HStack {
+                    Text("边缘装饰").font(.title3.weight(.semibold))
+                    Spacer()
+                    Picker("导入方式", selection: Binding(
+                        get: { SkinFrameMode(rawValue: options.frameMode) ?? .whole },
+                        set: { v in store.updateAppearance { $0.frameMode = v.rawValue }; store.reloadFramePreview() }
+                    )) {
+                        Text("整张图").tag(SkinFrameMode.whole)
+                        Text("分块").tag(SkinFrameMode.pieces)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 124)
+                    .tint(SyzygyTheme.accent)
+                }
+                if options.frameMode == SkinFrameMode.pieces.rawValue {
+                    pieceEditor
+                }
             }
-            .pickerStyle(.segmented)
-            if SkinFrameMode(rawValue: options.frameMode) == .pieces {
-                pieceEditor
-            } else {
+            .padding(.vertical, 5)
+            if options.frameMode == SkinFrameMode.whole.rawValue {
                 frameImageRow(title: String(localized: "图片"), name: options.frameImage,
                               choose: { store.chooseSkinImage(store.importFrame) }, remove: store.clearFrame)
                 if !options.frameSource.isEmpty {
@@ -67,8 +78,6 @@ extension AppearanceForm {
                     }
                 }
             }
-        } header: {
-            Text("边缘装饰")
         } footer: {
             if options.frameMode == SkinFrameMode.pieces.rawValue {
                 Text("放大装饰时，候选框大小保持不变。水平偏移为正时向右移，垂直偏移为正时向上移。")
@@ -82,32 +91,50 @@ extension AppearanceForm {
     @ViewBuilder
     private var pieceEditor: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 20) {
+            HStack(spacing: 16) {
                 pieceGrid
-                pieceInspector.frame(minWidth: 250, idealWidth: 250, maxWidth: .infinity)
+                pieceInspector.frame(minWidth: 242, idealWidth: 242, maxWidth: .infinity)
             }
             VStack(spacing: 14) {
                 pieceGrid
                 pieceInspector
             }
         }
-        .padding(.vertical, 6)
-        if let piece = selectedPiece, options.framePieces[piece.rawValue] != nil {
-            processingControls(piece)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 14)
+        .background(.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.08))
+                .allowsHitTesting(false)
+        }
+        .onAppear {
+            if selectedPiece == nil {
+                selectedPiece = FramePiece.allCases.first { options.framePieces[$0.rawValue] != nil }
+            }
         }
     }
 
     private var pieceGrid: some View {
-        Grid(horizontalSpacing: 4, verticalSpacing: 4) {
-            GridRow { cell(.topLeft); cell(.top); cell(.topRight) }
-            GridRow {
-                cell(.left)
-                Text("候选框").font(.caption).foregroundStyle(.secondary)
-                    .frame(width: 112, height: 40)
-                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-                cell(.right)
+        func cell(_ piece: FramePiece) -> some View {
+            FrameCell(piece: piece, image: store.skinFrame[piece], selected: selectedPiece == piece) {
+                selectedPiece = piece
             }
-            GridRow { cell(.bottomLeft); cell(.bottom); cell(.bottomRight) }
+        }
+        return VStack(spacing: 12) {
+            Grid(horizontalSpacing: 4, verticalSpacing: 4) {
+                GridRow { cell(.topLeft); cell(.top); cell(.topRight) }
+                GridRow {
+                    cell(.left)
+                    Text("候选框").font(.caption).foregroundStyle(.secondary)
+                        .frame(width: FrameCell.center, height: FrameCell.center)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
+                    cell(.right)
+                }
+                GridRow { cell(.bottomLeft); cell(.bottom); cell(.bottomRight) }
+            }
+            Text("已设置 \(store.skinFrame.count) / 8 个位置")
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -122,29 +149,38 @@ extension AppearanceForm {
                     Button(exists ? String(localized: "更换…") : String(localized: "选择图片…")) {
                         store.chooseSkinImage { store.importFramePiece(piece, from: $0) }
                     }
+                    .foregroundStyle(SyzygyTheme.accent)
                     if exists {
                         Button("移除") { store.clearFramePiece(piece) }
+                            .foregroundStyle(.secondary)
                         Button {
                             store.reprocessPiece(piece) { $0 = FramePart() }
                         } label: {
                             Image(systemName: "arrow.counterclockwise")
                         }
+                        .foregroundStyle(SyzygyTheme.accent)
                         .help("恢复当前位置的默认设置")
                         .accessibilityLabel("恢复当前位置的默认设置")
                     }
                 }
-                if exists { partControls(piece) }
+                .buttonStyle(.plain)
+                if exists {
+                    Divider()
+                    partControls(piece)
+                    Divider()
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 16) { processingControls(piece) }
+                        VStack(alignment: .leading, spacing: 6) { processingControls(piece) }
+                    }
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .tint(SyzygyTheme.accent)
+                }
             } else {
                 Text("选择一条边或一个角").foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func cell(_ piece: FramePiece) -> some View {
-        FrameCell(piece: piece, image: store.skinFrame[piece], selected: selectedPiece == piece) {
-            selectedPiece = piece
-        }
     }
 
     @ViewBuilder
@@ -234,6 +270,8 @@ private struct FrameCell: View {
     let piece: FramePiece
     let image: CGImage?
     let selected: Bool
+    static let center: CGFloat = 52
+    static let corner: CGFloat = 28
     let select: () -> Void
     @State private var hovered = false
 
@@ -242,22 +280,21 @@ private struct FrameCell: View {
         let vertical = piece == .left || piece == .right
         return Button(action: select) {
             ZStack {
-                RoundedRectangle(cornerRadius: 5)
-                    .fill(selected ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.10))
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(selected ? SyzygyTheme.accent.opacity(0.22) : Color.secondary.opacity(0.10))
                 if let image {
                     Image(decorative: image, scale: 1)
                         .resizable().scaledToFit().padding(3)
                 } else {
                     Image(systemName: "plus").font(.caption)
-                        .opacity(selected || hovered ? 1 : 0)
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(selected || hovered ? SyzygyTheme.accent : Color.secondary.opacity(0.65))
                 }
-                RoundedRectangle(cornerRadius: 5)
-                    .strokeBorder(selected ? Color.accentColor : Color.secondary.opacity(0.42),
-                                  style: StrokeStyle(lineWidth: selected ? 1.5 : 1,
+                RoundedRectangle(cornerRadius: 7)
+                    .strokeBorder(selected ? SyzygyTheme.accent : Color.secondary.opacity(0.42),
+                                  style: StrokeStyle(lineWidth: selected ? 2 : 1,
                                                      dash: image == nil && !selected ? [3, 3] : []))
             }
-            .frame(width: horizontal ? 112 : 32, height: vertical ? 40 : 32)
+            .frame(width: horizontal ? Self.center : Self.corner, height: vertical ? Self.center : Self.corner)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
