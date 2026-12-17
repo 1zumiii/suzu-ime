@@ -60,3 +60,29 @@ func checkSkinBackground() throws {
     let plain = try SkinImport.background(image, restorePixels: false)
     guard !plain.pixelArt, plain.image.width == gw * k else { throw fail("关掉还原后尺寸不对") }
 }
+
+/// 自检：28×28 的边框，边 4 像素厚、四角 8×8 实心、中间透明。自动切线应落在 8（角比边厚，切线跟着角走）
+func checkFrameSlices() throws {
+    let n = 28
+    var px = [UInt8](repeating: 0, count: n * n * 4)
+    for y in 0..<n {
+        for x in 0..<n {
+            let edge = x < 4 || y < 4 || x >= n - 4 || y >= n - 4
+            let corner = (x < 8 || x >= n - 8) && (y < 8 || y >= n - 8)
+            guard edge || corner else { continue }
+            let i = (y * n + x) * 4
+            (px[i], px[i + 1], px[i + 2], px[i + 3]) = (214, 160, 64, 255)
+        }
+    }
+    guard let image = px.withUnsafeBufferPointer({ SkinImport.image(rgba: $0.baseAddress!, width: n, height: n) }) else {
+        throw NSError(domain: "SuzuSettings", code: 1, userInfo: [NSLocalizedDescriptionKey: "边框切线：合成图片失败"])
+    }
+    let s = SkinImport.autoSlices(image)
+    guard s.top == 8, s.right == 8, s.bottom == 8, s.left == 8 else {
+        throw NSError(domain: "SuzuSettings", code: 1, userInfo: [NSLocalizedDescriptionKey: "边框切线：\(s)"])
+    }
+    let pieces = SkinFrame.slice(image, top: s.top, right: s.right, bottom: s.bottom, left: s.left)
+    guard pieces.count == 8, pieces[.top]?.width == 12, pieces[.left]?.height == 12, pieces[.topLeft]?.width == 8 else {
+        throw NSError(domain: "SuzuSettings", code: 1, userInfo: [NSLocalizedDescriptionKey: "边框切块尺寸不对"])
+    }
+}

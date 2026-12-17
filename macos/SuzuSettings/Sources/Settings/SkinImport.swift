@@ -105,3 +105,52 @@ enum SkinImport {
                       pixelArt: out.pixel_art, svg: svg)
     }
 }
+
+extension SkinImport {
+    /// 边框图片：与挂件同一套处理（去背景、还原像素画），只取第一帧
+    static func frame(_ image: CGImage, removeBackground: Bool, restorePixels: Bool) throws -> (image: CGImage, pixelArt: Bool) {
+        let w = try widget(SkinAnimation(frames: [image], delays: [0.1]), removeBackground: removeBackground, restorePixels: restorePixels)
+        return (w.anim.frames[0], w.pixelArt)
+    }
+
+    /// 自动找九宫格切线：从四边往里扫，扫到与图片中心一样（同色或同为透明）的一行、一列就停。
+    /// 只看中间三分之一，避开四角的花纹；扫不到时取三分之一。返回上、右、下、左（像素）。
+    static func autoSlices(_ image: CGImage) -> (top: Int, right: Int, bottom: Int, left: Int) {
+        let w = image.width, h = image.height
+        let px = rgba(image, width: w, height: h)
+        func at(_ x: Int, _ y: Int) -> (Int, Int, Int, Int) {
+            let i = (y * w + x) * 4
+            return (Int(px[i]), Int(px[i + 1]), Int(px[i + 2]), Int(px[i + 3]))
+        }
+        let c = at(w / 2, h / 2)
+        func interior(_ x: Int, _ y: Int) -> Bool {
+            let p = at(x, y)
+            if c.3 < 16 { return p.3 < 16 }
+            return p.3 >= 16 && abs(p.0 - c.0) + abs(p.1 - c.1) + abs(p.2 - c.2) < 40
+        }
+        func scan(_ count: Int, _ line: (Int) -> [Bool]) -> Int {
+            for d in 0..<max(1, count / 2) {
+                let l = line(d)
+                if !l.isEmpty, Double(l.filter { $0 }.count) / Double(l.count) >= 0.9 { return d }
+            }
+            return count / 3
+        }
+        let ys = Array((h / 3)..<max(h / 3 + 1, 2 * h / 3)), xs = Array((w / 3)..<max(w / 3 + 1, 2 * w / 3))
+        let tl = scan(w) { x in ys.map { interior(x, $0) } }
+        let tr = scan(w) { d in ys.map { interior(w - 1 - d, $0) } }
+        let tt = scan(h) { y in xs.map { interior($0, y) } }
+        let tb = scan(h) { d in xs.map { interior($0, h - 1 - d) } }
+        // 角上的花纹常比边厚：沿紧贴边内侧的那一行（列）从角往里量，花纹伸到哪里，切线就放到哪里，免得花纹被切进边里拉伸
+        func reach(_ count: Int, _ inside: (Int) -> Bool) -> Int {
+            var d = 0
+            while d < count / 2 - 1 && !inside(d) { d += 1 }
+            return d
+        }
+        let rowT = min(tt, h - 1), rowB = max(0, h - 1 - tb), colL = min(tl, w - 1), colR = max(0, w - 1 - tr)
+        let left = max(tl, reach(w) { interior($0, rowT) }, reach(w) { interior($0, rowB) })
+        let right = max(tr, reach(w) { interior(w - 1 - $0, rowT) }, reach(w) { interior(w - 1 - $0, rowB) })
+        let top = max(tt, reach(h) { interior(colL, $0) }, reach(h) { interior(colR, $0) })
+        let bottom = max(tb, reach(h) { interior(colL, h - 1 - $0) }, reach(h) { interior(colR, h - 1 - $0) })
+        return (top, right, bottom, left)
+    }
+}

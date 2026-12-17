@@ -5,6 +5,21 @@ enum SkinFit: String, CaseIterable, Sendable {
     case height, fill, fit, tile   // 按高度裁切（等比缩放到候选框高度，宽度按候选框裁切）、铺满、完整显示、平铺
 }
 
+enum SkinFrameMode: String, CaseIterable, Sendable {
+    case whole, pieces   // 整张图切九宫格、八块分别导入
+}
+
+enum SkinFrameEdge: String, CaseIterable, Sendable {
+    case tile, stretch   // 平铺、拉伸
+}
+
+/// 八块边框的位置，rawValue 存进外观文件
+enum FramePiece: String, CaseIterable, Sendable {
+    case topLeft, top, topRight, left, right, bottomLeft, bottom, bottomRight
+
+    var isCorner: Bool { [.topLeft, .topRight, .bottomLeft, .bottomRight].contains(self) }
+}
+
 struct AppearanceSettings: Codable, Equatable, Sendable {
     static let changedNotification = Notification.Name("izumiii.suzu.inputmethod.Suzu.appearanceChanged")
     static let fileName = "appearance.json"
@@ -62,6 +77,29 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     var backgroundScroll: Bool = false         // 缓慢向左滚动，首尾相接循环
     var backgroundScrollSpeed: Double = 12     // pt/s
     static let backgroundScrollSpeedRange: ClosedRange<Double> = 2...80
+
+    // 图片边框：整张图按九宫格切开（frameSlice* 为切线，单位是处理后图片的像素），或者八块分别导入（framePieces）。
+    // 四个角贴在候选框四角，四条边夹在两角之间，外沿对齐；角比边厚时角向内突出，边按自身厚度画。
+    var frameMode: String = SkinFrameMode.whole.rawValue
+    var frameImage: String = ""
+    var frameSource: String = ""
+    var frameRemoveBackground: Bool = false       // 边框素材多为透明底；整条实心的边会被误当成背景，默认关
+    var frameRestorePixels: Bool = true
+    var framePixelated: Bool = false
+    var frameSliceTop: Double = 0
+    var frameSliceRight: Double = 0
+    var frameSliceBottom: Double = 0
+    var frameSliceLeft: Double = 0
+    var framePieces: [String: String] = [:]        // 位置 → 处理后的图片
+    var framePieceSources: [String: String] = [:]  // 位置 → 原图
+    var frameEdge: String = SkinFrameEdge.tile.rawValue
+    var frameScale: Double = 2                     // 每个图片像素画成多少 pt
+    var framePadding: Bool = true                  // 内边距加上边框厚度，候选不压在边框上
+    static let frameScaleRange: ClosedRange<Double> = 0.25...8
+
+    var hasFrame: Bool {
+        SkinFrameMode(rawValue: frameMode) == .pieces ? !framePieces.isEmpty : !frameImage.isEmpty
+    }
     var widgetImage: String = ""          // 处理好的挂件（动图存成 APNG）
     var widgetSource: String = ""         // 导入的原图，改处理选项时从它重新处理
     var widgetRemoveBackground: Bool = true
@@ -103,6 +141,13 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         read(.backgroundPixelated, &backgroundPixelated); read(.backgroundAlign, &backgroundAlign)
         read(.backgroundRepeat, &backgroundRepeat); read(.backgroundScroll, &backgroundScroll)
         read(.backgroundScrollSpeed, &backgroundScrollSpeed)
+        read(.frameMode, &frameMode); read(.frameImage, &frameImage); read(.frameSource, &frameSource)
+        read(.frameRemoveBackground, &frameRemoveBackground); read(.frameRestorePixels, &frameRestorePixels)
+        read(.framePixelated, &framePixelated)
+        read(.frameSliceTop, &frameSliceTop); read(.frameSliceRight, &frameSliceRight)
+        read(.frameSliceBottom, &frameSliceBottom); read(.frameSliceLeft, &frameSliceLeft)
+        read(.framePieces, &framePieces); read(.framePieceSources, &framePieceSources)
+        read(.frameEdge, &frameEdge); read(.frameScale, &frameScale); read(.framePadding, &framePadding)
         read(.widgetImage, &widgetImage); read(.widgetSource, &widgetSource)
         read(.widgetRemoveBackground, &widgetRemoveBackground); read(.widgetRestorePixels, &widgetRestorePixels)
         read(.widgetPixelated, &widgetPixelated); read(.widgetSize, &widgetSize)
@@ -207,6 +252,12 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         if SkinFit(rawValue: c.backgroundFit) == nil { c.backgroundFit = SkinFit.height.rawValue }
         c.backgroundAlign = c.backgroundAlign < 0.25 ? 0 : (c.backgroundAlign > 0.75 ? 1 : 0.5)
         c.backgroundScrollSpeed = c.backgroundScrollSpeed.clamped(to: Self.backgroundScrollSpeedRange)
+        if SkinFrameMode(rawValue: c.frameMode) == nil { c.frameMode = SkinFrameMode.whole.rawValue }
+        if SkinFrameEdge(rawValue: c.frameEdge) == nil { c.frameEdge = SkinFrameEdge.tile.rawValue }
+        c.frameScale = c.frameScale.clamped(to: Self.frameScaleRange)
+        for kp in [\AppearanceSettings.frameSliceTop, \.frameSliceRight, \.frameSliceBottom, \.frameSliceLeft] {
+            c[keyPath: kp] = max(0, c[keyPath: kp].rounded())
+        }
         c.widgetSize = min(max(c.widgetSize, 16), 160)
         c.widgetAnchor = c.widgetAnchor < 0.25 ? 0 : (c.widgetAnchor > 0.75 ? 1 : 0.5)
         c.widgetX = c.widgetX.clamped(to: Self.widgetXRange)

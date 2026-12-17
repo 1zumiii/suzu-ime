@@ -42,6 +42,7 @@ set(SUZU_SHARED_SOURCES
   Shared/Sources/AppearanceSettings.swift
   Shared/Sources/SkinImages.swift
   Shared/Sources/SkinBackground.swift
+  Shared/Sources/SkinFrame.swift
   Shared/Sources/AppUpdater.swift
   Shared/Sources/MacInputFeatures.swift
   Shared/Sources/UserDictControlIPC.swift)
@@ -83,6 +84,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Settings/SkinImport.swift
   SuzuSettings/Sources/Settings/SkinStore.swift
   SuzuSettings/Sources/Settings/SkinSections.swift
+  SuzuSettings/Sources/Settings/FrameSection.swift
   SuzuSettings/Sources/Settings/ParametersView.swift
   SuzuSettings/Sources/Settings/EmojiMappingView.swift
   SuzuSettings/Sources/Settings/FormulaWorkshopView.swift

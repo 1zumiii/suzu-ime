@@ -20,6 +20,14 @@ enum SkinChecks {
         let round = try JSONDecoder().decode(AppearanceSettings.self, from: JSONEncoder().encode(a))
         try check(round == a, "appearance round trip")
 
+        // 图片边框的边：普通图片按整数段等分；像素画两端各铺完整的段；拉伸只有一段
+        let even = SkinFrame.runs(span: 100, length: 30, edge: .tile, pixelated: false)
+        try check(even.count == 3 && abs(even[2].start + even[2].length - 100) < 0.001, "round tiling fills the edge")
+        let pix = SkinFrame.runs(span: 100, length: 24, edge: .tile, pixelated: true)
+        try check(pix.first?.start == 0 && pix.contains { $0.start + $0.length == 100 } && pix.allSatisfy { $0.length == 24 },
+                  "pixel tiles start whole at both ends")
+        try check(SkinFrame.runs(span: 100, length: 24, edge: .stretch, pixelated: true).count == 1, "stretch is one run")
+
         // 颜色支持 #RRGGBBAA，不透明时仍写成六位
         let half = AppearanceSettings.nsColor(hex: "#11223380", fallback: .white)
         try check(abs(half.alphaComponent - 128.0 / 255) < 0.001 && AppearanceSettings.hexString(from: half) == "#11223380", "hex with alpha")

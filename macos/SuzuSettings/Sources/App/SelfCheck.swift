@@ -61,6 +61,7 @@ func runSelfCheck(dirPath: String) -> Int32 {
         try checkSettingsBackup(in: dirURL)
         try checkSkinImport(in: dirURL)
         try checkSkinBackground()
+        try checkFrameSlices()
         try MainActor.assumeIsolated {
             try checkAppearanceObservation(in: dirURL)
             try checkStarLayers()

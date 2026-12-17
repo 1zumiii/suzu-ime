@@ -39,7 +39,7 @@ struct AppearanceView: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 CandidatePreviewBar(appearance: store.appearance, backdrop: $backdrop,
-                                    backgroundImage: store.skinBackground, widget: store.skinWidget,
+                                    backgroundImage: store.skinBackground, widget: store.skinWidget, frame: store.skinFrame,
                                     moveWidget: { a, x, y in store.updateAppearance { $0.widgetAnchor = a; $0.widgetX = x; $0.widgetY = y } })
                 pageTabs
                 if page == .basic {
@@ -107,6 +107,15 @@ struct AppearanceOptions: Equatable {
     let widgetRestorePixels: Bool
     let backgroundAlign: Double
     let widgetAnchor: Double
+    let frameMode: String
+    let frameImage: String
+    let frameSource: String
+    let framePieces: [String: String]
+    let framePixelated: Bool
+    let frameRemoveBackground: Bool
+    let frameRestorePixels: Bool
+    let frameEdge: String
+    let framePadding: Bool
 
     init(_ a: AppearanceSettings) {
         fontFamily = a.fontFamily
@@ -127,6 +136,15 @@ struct AppearanceOptions: Equatable {
         widgetRestorePixels = a.widgetRestorePixels
         backgroundAlign = a.backgroundAlign
         widgetAnchor = a.widgetAnchor
+        frameMode = a.frameMode
+        frameImage = a.frameImage
+        frameSource = a.frameSource
+        framePieces = a.framePieces
+        framePixelated = a.framePixelated
+        frameRemoveBackground = a.frameRemoveBackground
+        frameRestorePixels = a.frameRestorePixels
+        frameEdge = a.frameEdge
+        framePadding = a.framePadding
     }
 }
 
@@ -139,6 +157,7 @@ struct AppearanceForm: View {
         SettingsForm {
             if page == .decoration {
                 skinSections
+                frameSection
             } else {
                 Section("字体与字号") {
                     Picker("字体", selection: Binding(
@@ -376,7 +395,13 @@ struct CandidatePreviewBar: View {
     @Binding var backdrop: PreviewBackdrop
     var backgroundImage: CGImage?
     var widget: SkinAnimation?
+    var frame: SkinFrame.Pieces = [:]
     var moveWidget: ((Double, Double, Double) -> Void)? = nil
+
+    /// 与候选框一致：开了“候选避开边框”时内边距加上边框厚度
+    private var frameInsets: NSEdgeInsets {
+        appearance.framePadding && !frame.isEmpty ? SkinFrame.contentInsets(frame, scale: appearance.frameScale) : NSEdgeInsetsZero
+    }
 
     private var isDarkCanvas: Bool {
         switch backdrop {
@@ -443,8 +468,8 @@ struct CandidatePreviewBar: View {
     private func previewPanel(candidateCount: Int) -> some View {
         PreviewCandidates(appearance: appearance, candidateCount: candidateCount)
             .equatable()
-            .padding(.horizontal, appearance.panelPaddingX)
-            .padding(.vertical, appearance.panelPaddingY)
+            .padding(.horizontal, appearance.panelPaddingX + max(frameInsets.left, frameInsets.right))
+            .padding(.vertical, appearance.panelPaddingY + max(frameInsets.top, frameInsets.bottom))
             .background {
                 // 底色用直角矩形、整体只裁一次圆角：分别裁圆角时两层的半透明边缘叠在一起，角上会透出一圈底色
                 Rectangle()
@@ -454,6 +479,7 @@ struct CandidatePreviewBar: View {
                     .clipShape(RoundedRectangle(cornerRadius: appearance.cornerRadius, style: .continuous))
                     .shadow(color: .black.opacity(isDarkCanvas ? 0.35 : 0.12), radius: 8, y: 3)
             }
+            .overlay { if !frame.isEmpty { PreviewFrame(pieces: frame, style: SkinFrame.Style(appearance)) } }
             .fixedSize()
             .modifier(PreviewWidget(appearance: appearance, widget: widget, move: moveWidget))
             .accessibilityElement(children: .ignore)
@@ -625,5 +651,22 @@ private struct PreviewBackground: NSViewRepresentable {
     func updateNSView(_ view: SkinBackgroundView, context: Context) {
         if view.image !== image { view.image = image }
         if view.style != style { view.style = style }
+    }
+}
+
+/// 预览里的图片边框：与候选框共用 SkinFrame 的拼法，不裁圆角
+private struct PreviewFrame: NSViewRepresentable {
+    let pieces: SkinFrame.Pieces
+    let style: SkinFrame.Style
+
+    func makeNSView(context: Context) -> SkinFrameView { SkinFrameView() }
+
+    func updateNSView(_ view: SkinFrameView, context: Context) {
+        if view.style != style { view.style = style }
+        if !Self.same(view.pieces, pieces) { view.pieces = pieces }
+    }
+
+    private static func same(_ a: SkinFrame.Pieces, _ b: SkinFrame.Pieces) -> Bool {
+        a.count == b.count && a.allSatisfy { b[$0.key] === $0.value }
     }
 }

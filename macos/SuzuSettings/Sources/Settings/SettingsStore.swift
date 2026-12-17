@@ -37,6 +37,8 @@ final class SettingsStore: ObservableObject {
     @Published var appearanceToast: String?
     @Published var skinBackground: CGImage?      // 设置页预览用的背景图与挂件（见 SkinStore.swift）
     @Published var skinWidget: SkinAnimation?
+    @Published var skinFrame: SkinFrame.Pieces = [:]     // 图片边框的八块（见 SkinStore.swift）
+    var framePiecePixelArt: [String: Bool] = [:]          // 本次运行中各分块是否识别成像素画
     @Published var skinBusy = false
 
     @Published var emojiEntries: [SettingsBridge.EmojiEntry] = []
@@ -93,6 +95,7 @@ final class SettingsStore: ObservableObject {
         self.skinBackground = SkinImages.url(loadedAppearance.backgroundImage, in: userDataDir)
             .flatMap { SkinImages.load($0, maxFrames: 1) }?.frames.first
         self.skinWidget = SkinImages.url(loadedAppearance.widgetImage, in: userDataDir).flatMap { SkinImages.load($0) }
+        self.skinFrame = loadedAppearance.hasFrame ? SkinFrame.load(loadedAppearance, from: userDataDir) : [:]
         self.emojiEntries = SettingsBridge.loadEmojiEntries(userDataDir: userDataDir)
         self.statusInfo = SettingsBridge.inspectStatus(userDataDir: userDataDir)
         let loadedUpdate = UpdateState.load(from: userDataDir)
@@ -176,6 +179,14 @@ final class SettingsStore: ObservableObject {
         next.widgetRemoveBackground = cur.widgetRemoveBackground; next.widgetRestorePixels = cur.widgetRestorePixels
         next.widgetPixelated = cur.widgetPixelated
         next.widgetSize = cur.widgetSize; next.widgetAnchor = cur.widgetAnchor; next.widgetX = cur.widgetX; next.widgetY = cur.widgetY
+        for kp in [\AppearanceSettings.frameMode, \.frameImage, \.frameSource, \.frameEdge] { next[keyPath: kp] = cur[keyPath: kp] }
+        for kp in [\AppearanceSettings.frameRemoveBackground, \.frameRestorePixels, \.framePixelated, \.framePadding] {
+            next[keyPath: kp] = cur[keyPath: kp]
+        }
+        for kp in [\AppearanceSettings.frameSliceTop, \.frameSliceRight, \.frameSliceBottom, \.frameSliceLeft, \.frameScale] {
+            next[keyPath: kp] = cur[keyPath: kp]
+        }
+        next.framePieces = cur.framePieces; next.framePieceSources = cur.framePieceSources
         appearance = next
         saveAppearanceImmediately()
     }

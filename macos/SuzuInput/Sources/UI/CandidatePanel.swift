@@ -83,7 +83,8 @@ final class CandidatePanel: NSPanel {
         let padY: CGFloat
         let showPagination: Bool
 
-        init(_ s: AppearanceSettings) {
+        /// frame：图片边框让出的距离，加到内边距上（左右、上下各取较厚的一侧）
+        init(_ s: AppearanceSettings, frame: NSEdgeInsets = NSEdgeInsetsZero) {
             panelBackground = AppearanceSettings.nsColor(hex: s.panelBackgroundHex, fallback: .white)
             highlightBackground = AppearanceSettings.nsColor(
                 hex: s.highlightBackgroundHex,
@@ -103,8 +104,8 @@ final class CandidatePanel: NSPanel {
             itemHeight = CGFloat(s.itemHeight)
             itemPaddingX = CGFloat(s.itemPaddingX)
             itemSpacing = CGFloat(s.itemSpacing)
-            padX = CGFloat(s.panelPaddingX)
-            padY = CGFloat(s.panelPaddingY)
+            padX = CGFloat(s.panelPaddingX) + max(frame.left, frame.right)
+            padY = CGFloat(s.panelPaddingY) + max(frame.top, frame.bottom)
             showPagination = s.showPagination
         }
     }
@@ -125,6 +126,8 @@ final class CandidatePanel: NSPanel {
     private let widgetView = NSView()
     private var backgroundImage: CGImage?
     private var widget: SkinAnimation?
+    private var framePieces: SkinFrame.Pieces = [:]
+    private let frameView = SkinFrameView()  // 图片边框，盖在候选框上，不裁圆角
     private let list = NSScrollView()
     private let document = CandidateRows()
     private let previous = PanelButton(title: "‹", target: nil, action: nil)
@@ -144,7 +147,9 @@ final class CandidatePanel: NSPanel {
     init() {
         let initial = AppearanceSettings.load()
         self.appearanceSettings = initial
-        self.theme = ResolvedTheme(initial)
+        let pieces = SkinFrame.load(initial)
+        self.framePieces = pieces
+        self.theme = ResolvedTheme(initial, frame: Self.frameInsets(initial, pieces))
         super.init(contentRect: NSRect(x: 0, y: 0, width: 1, height: 1),
                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         isOpaque = false
@@ -159,6 +164,7 @@ final class CandidatePanel: NSPanel {
         contentView = container
         background.wantsLayer = true
         container.addSubview(background)
+        container.addSubview(frameView)
         baseFill.wantsLayer = true
         baseFill.autoresizingMask = [.width, .height]
         background.addSubview(baseFill)
@@ -193,9 +199,9 @@ final class CandidatePanel: NSPanel {
         guard nextAppearance != appearanceSettings else { return }
         let skinChanged = Self.skinFields(nextAppearance) != Self.skinFields(appearanceSettings)
         appearanceSettings = nextAppearance
-        theme = ResolvedTheme(nextAppearance)
-        themeVersion &+= 1
         if skinChanged { loadSkin(nextAppearance, from: userDataDir) }
+        theme = ResolvedTheme(nextAppearance, frame: Self.frameInsets(nextAppearance, framePieces))
+        themeVersion &+= 1
         applyThemeChrome()
         if let currentPage = page {
             rebuildRows(currentPage.rows)
@@ -205,13 +211,20 @@ final class CandidatePanel: NSPanel {
 
     /// 换图时才重新读文件：背景只取第一帧，挂件读全部帧
     private static func skinFields(_ s: AppearanceSettings) -> [String] {
-        [s.backgroundImage, s.widgetImage, String(s.widgetPixelated)]
+        [s.backgroundImage, s.widgetImage, String(s.widgetPixelated), s.frameMode, s.frameImage,
+         "\(s.frameSliceTop),\(s.frameSliceRight),\(s.frameSliceBottom),\(s.frameSliceLeft)",
+         s.framePieces.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ";")]
+    }
+
+    private static func frameInsets(_ s: AppearanceSettings, _ pieces: SkinFrame.Pieces) -> NSEdgeInsets {
+        s.framePadding && !pieces.isEmpty ? SkinFrame.contentInsets(pieces, scale: s.frameScale) : NSEdgeInsetsZero
     }
 
     private func loadSkin(_ s: AppearanceSettings, from userDataDir: URL) {
         backgroundImage = SkinImages.url(s.backgroundImage, in: userDataDir).flatMap { SkinImages.load($0, maxFrames: 1) }?.frames.first
         widget = SkinImages.url(s.widgetImage, in: userDataDir).flatMap { SkinImages.load($0) }
         if let layer = widgetView.layer { SkinImages.apply(widget, to: layer, pixelated: s.widgetPixelated) }
+        framePieces = s.hasFrame ? SkinFrame.load(s, from: userDataDir) : [:]
     }
 
     private func layoutBackgroundArt() {
@@ -235,6 +248,8 @@ final class CandidatePanel: NSPanel {
 
     private func applyThemeChrome() {
         baseFill.layer?.backgroundColor = theme.panelBackground.cgColor
+        frameView.pieces = framePieces
+        frameView.style = SkinFrame.Style(appearanceSettings)
         updateBorder(background.frame.size, isStandaloneNotice: showingNotice)
         layoutBackgroundArt()
         backgroundArt.isHidden = backgroundImage == nil
@@ -319,6 +334,8 @@ final class CandidatePanel: NSPanel {
         let resized = background.frame.size != box.size
         if self.frame != frame { setFrame(frame, display: false) }
         if background.frame != boxInWindow { background.frame = boxInWindow }
+        if frameView.frame != boxInWindow { frameView.frame = boxInWindow }
+        frameView.isHidden = framePieces.isEmpty || isStandaloneNotice
         widgetView.isHidden = widgetRect == nil
         if let widgetRect {
             let rect = widgetRect.offsetBy(dx: -frame.minX, dy: -frame.minY)
