@@ -18,9 +18,22 @@ enum PreviewBackdrop: String, CaseIterable, Identifiable {
     }
 }
 
+/// 外观页分两页：基础样式（配色、字体、尺寸）和个性装饰（背景图片、小挂件）
+enum AppearancePage: String, CaseIterable, Identifiable {
+    case basic, decoration
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .basic: return String(localized: "基础样式")
+        case .decoration: return String(localized: "个性装饰")
+        }
+    }
+}
+
 struct AppearanceView: View {
     @ObservedObject var store: SettingsStore
     @State private var backdrop: PreviewBackdrop = .system
+    @State private var page: AppearancePage = .basic
 
     var body: some View {
         VStack(spacing: 0) {
@@ -28,6 +41,8 @@ struct AppearanceView: View {
                 CandidatePreviewBar(appearance: store.appearance, backdrop: $backdrop,
                                     backgroundImage: store.skinBackground, widget: store.skinWidget,
                                     moveWidget: { a, x, y in store.updateAppearance { $0.widgetAnchor = a; $0.widgetX = x; $0.widgetY = y } })
+                pageTabs
+                if page == .basic {
                 HStack(spacing: 8) {
                     Text("配色预设").foregroundStyle(.secondary)
                     Button("Suzu 默认") { store.applyPreset(.suzuDefault) }
@@ -35,6 +50,7 @@ struct AppearanceView: View {
                     Button("浅色极简") { store.applyPreset(.lightMinimal) }
                     Button("深色极简") { store.applyPreset(.darkMinimal) }
                     Spacer(minLength: 0)
+                }
                 }
                 if let toast = store.appearanceToast {
                     Text(toast).font(.caption).foregroundStyle(.secondary)
@@ -44,6 +60,9 @@ struct AppearanceView: View {
             .padding(.vertical, 12)
             Divider()
             SettingsForm {
+                if page == .decoration {
+                    skinSections
+                } else {
                 Section("字体与字号") {
                     Picker("字体", selection: Binding(
                         get: { store.appearance.fontFamily },
@@ -96,7 +115,6 @@ struct AppearanceView: View {
                     colorRow(String(localized: "注释与 ◇ 标志"), hex: \.commentColorHex)
                 }
 
-                skinSections
 
                 Section("尺寸与间距") {
                     sliderRow(
@@ -164,7 +182,31 @@ struct AppearanceView: View {
                         set: { v in store.updateAppearance { $0.showPagination = v } }
                     ))
                 }
+                }
             }
+        }
+    }
+
+    /// 预览下方的页面切换：选中的一页用胶囊底色标出
+    private var pageTabs: some View {
+        HStack(spacing: 6) {
+            ForEach(AppearancePage.allCases) { item in
+                let selected = item == page
+                Button {
+                    withAnimation(.easeOut(duration: 0.15)) { page = item }
+                } label: {
+                    Text(item.title)
+                        .font(.body.weight(selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? Color.primary : Color.secondary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(selected ? Color.primary.opacity(0.1) : Color.clear))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
         }
     }
 
