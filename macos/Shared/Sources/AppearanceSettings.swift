@@ -75,6 +75,7 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     }
 
     // 背景图片与小挂件：图片存在用户目录的 skins/ 下，这里只记文件名，空字符串表示不用（见 SkinImages.swift）
+    var decorationsEnabled = false
     var backgroundImage: String = ""
     var backgroundFit: String = SkinFit.height.rawValue
     // 图片原样不透明地画在底色之上，上面再盖一层蒙版压暗或提亮，蒙版不透明度为 0 时不盖
@@ -177,6 +178,12 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         read(.widgetRemoveBackground, &widgetRemoveBackground); read(.widgetRestorePixels, &widgetRestorePixels)
         read(.widgetPixelated, &widgetPixelated); read(.widgetSize, &widgetSize)
         read(.widgetAnchor, &widgetAnchor); read(.widgetX, &widgetX); read(.widgetY, &widgetY)
+        // 只有缺少开关的旧配置才按原来正在显示的装饰推断。
+        if c.contains(.decorationsEnabled) {
+            read(.decorationsEnabled, &decorationsEnabled)
+        } else {
+            decorationsEnabled = !backgroundImage.isEmpty || !widgetImage.isEmpty || hasFrame
+        }
     }
 
     static let wechatDefault: AppearanceSettings = {

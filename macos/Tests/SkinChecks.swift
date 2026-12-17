@@ -17,6 +17,7 @@ enum SkinChecks {
         let a = try JSONDecoder().decode(AppearanceSettings.self, from: Data(old.utf8))
         try check(a.fontSize == 20 && a.panelBackgroundHex == "#123456" && !a.showPagination, "old appearance keeps values")
         try check(a.widgetImage.isEmpty && a.widgetSize == 40 && a.widgetX == 8 && a.backgroundFit == "height", "old appearance gets skin defaults")
+        try check(!AppearanceSettings().decorationsEnabled && !a.decorationsEnabled, "decorations off by default")
         let round = try JSONDecoder().decode(AppearanceSettings.self, from: JSONEncoder().encode(a))
         try check(round == a, "appearance round trip")
 
@@ -98,6 +99,21 @@ enum SkinChecks {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let url = root.appendingPathComponent("anim.png")
         try SkinImages.writePNG(SkinAnimation(frames: frames, delays: [0.05, 0.2, 0.1]), to: url)
+        let dir = SkinImages.directory(in: root)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: url, to: dir.appendingPathComponent("anim.png"))
+        let legacy = #"{"backgroundImage":"anim.png","widgetImage":"anim.png","frameMode":"pieces","framePieces":{"top":"anim.png"}}"#
+        var decorated = try JSONDecoder().decode(AppearanceSettings.self, from: Data(legacy.utf8))
+        try check(decorated.decorationsEnabled, "preserve visible decorations on upgrade")
+        decorated.decorationsEnabled = false
+        try decorated.save(to: root)
+        var restored = AppearanceSettings.load(from: root)
+        let hidden = SkinImages.decorations(restored, in: root)
+        try check(!restored.decorationsEnabled && hidden.0 == nil && hidden.1 == nil && hidden.2.isEmpty,
+                  "saved off overrides existing decorations")
+        restored.decorationsEnabled = true
+        let visible = SkinImages.decorations(restored, in: root)
+        try check(visible.0 != nil && visible.1?.frames.count == 3 && visible.2[.top] != nil, "restore all decorations")
         let back = try SkinImages.load(url).map { $0 } ?? { throw Failure(detail: "apng unreadable") }()
         try check(back.frames.count == 3 && back.pixelSize == CGSize(width: 6, height: 4), "apng frames")
         try check(zip(back.delays, [0.05, 0.2, 0.1]).allSatisfy { abs($0 - $1) < 0.011 }, "apng delays \(back.delays)")

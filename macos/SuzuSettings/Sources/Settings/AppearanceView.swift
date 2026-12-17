@@ -60,6 +60,7 @@ struct AppearanceView: View {
             .padding(.vertical, 12)
             Divider()
             AppearanceForm(store: store, page: page, options: AppearanceOptions(store.appearance))
+                .disabled(page == .decoration && !store.appearance.decorationsEnabled)
         }
     }
 
@@ -83,6 +84,18 @@ struct AppearanceView: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
             Spacer(minLength: 0)
+            if page == .decoration {
+                Toggle("启用个性装饰", isOn: Binding(
+                    get: { store.appearance.decorationsEnabled },
+                    set: { enabled in
+                        store.updateAppearance { $0.decorationsEnabled = enabled }
+                        store.reloadSkinPreview()
+                    }
+                ))
+                .toggleStyle(.switch)
+                .disabled(store.skinBusy)
+                .help("关闭后隐藏背景图片、挂件和边缘装饰，保留已设置的图片和参数。")
+            }
         }
     }
 }

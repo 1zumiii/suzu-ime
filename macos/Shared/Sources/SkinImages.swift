@@ -18,6 +18,14 @@ enum SkinImages {
     static let directoryName = "skins"
     static let maxFrames = 240
 
+    /// 设置预览与输入法共用开关。关闭时保留配置，不解码图片。
+    static func decorations(_ s: AppearanceSettings, in dir: URL) -> (CGImage?, SkinAnimation?, SkinFrame.Pieces) {
+        guard s.decorationsEnabled else { return (nil, nil, [:]) }
+        let background = url(s.backgroundImage, in: dir).flatMap { load($0, maxFrames: 1) }?.frames.first
+        let widget = url(s.widgetImage, in: dir).flatMap { load($0) }
+        return (background, widget, s.hasFrame ? SkinFrame.load(s, from: dir) : [:])
+    }
+
     static func directory(in userDataDir: URL = AppearanceSettings.defaultUserDataDir) -> URL {
         userDataDir.appendingPathComponent(directoryName, isDirectory: true)
     }

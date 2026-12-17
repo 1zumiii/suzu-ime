@@ -7,10 +7,7 @@ extension SettingsStore {
 
     /// 设置页预览用：读当前外观引用的图片
     func reloadSkinPreview() {
-        skinBackground = SkinImages.url(appearance.backgroundImage, in: userDataDir)
-            .flatMap { SkinImages.load($0, maxFrames: 1) }?.frames.first
-        skinWidget = SkinImages.url(appearance.widgetImage, in: userDataDir).flatMap { SkinImages.load($0) }
-        reloadFramePreview()
+        (skinBackground, skinWidget, skinFrame) = SkinImages.decorations(appearance, in: userDataDir)
     }
 
     func chooseSkinImage(_ completion: @escaping (URL) -> Void) {
@@ -199,7 +196,7 @@ extension SettingsStore {
 
 extension SettingsStore {
     func reloadFramePreview() {
-        skinFrame = appearance.hasFrame ? SkinFrame.load(appearance, from: userDataDir) : [:]
+        skinFrame = appearance.decorationsEnabled && appearance.hasFrame ? SkinFrame.load(appearance, from: userDataDir) : [:]
     }
 
     /// 整张图：另存原图，处理后自动找切线

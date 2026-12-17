@@ -91,10 +91,6 @@ final class SettingsStore: ObservableObject {
         self.rimeDir = rimeDir
         let loadedAppearance = AppearanceSettings.load(from: userDataDir)
         self.draft = AppearanceDraft(loadedAppearance)
-        self.skinBackground = SkinImages.url(loadedAppearance.backgroundImage, in: userDataDir)
-            .flatMap { SkinImages.load($0, maxFrames: 1) }?.frames.first
-        self.skinWidget = SkinImages.url(loadedAppearance.widgetImage, in: userDataDir).flatMap { SkinImages.load($0) }
-        self.skinFrame = loadedAppearance.hasFrame ? SkinFrame.load(loadedAppearance, from: userDataDir) : [:]
         self.emojiEntries = SettingsBridge.loadEmojiEntries(userDataDir: userDataDir)
         self.statusInfo = SettingsBridge.inspectStatus(userDataDir: userDataDir)
         let loadedUpdate = UpdateState.load(from: userDataDir)
@@ -104,6 +100,7 @@ final class SettingsStore: ObservableObject {
         }
         self.inspection = SquirrelMigrator.inspect(rimeDir: rimeDir, suzuDir: userDataDir)
         self.availableFonts = Self.detectCommonFonts()
+        reloadSkinPreview()
         reload()
     }
 
@@ -168,6 +165,7 @@ final class SettingsStore: ObservableObject {
     func applyPreset(_ preset: AppearanceSettings) {
         var next = preset
         let cur = appearance
+        next.decorationsEnabled = cur.decorationsEnabled
         next.backgroundImage = cur.backgroundImage; next.backgroundFit = cur.backgroundFit
         next.backgroundMaskHex = cur.backgroundMaskHex; next.backgroundMaskOpacity = cur.backgroundMaskOpacity
         next.backgroundSource = cur.backgroundSource; next.backgroundRestorePixels = cur.backgroundRestorePixels

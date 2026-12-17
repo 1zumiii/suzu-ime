@@ -210,16 +210,15 @@ final class CandidatePanel: NSPanel {
 
     /// 换图时才重新读文件：背景只取第一帧，挂件读全部帧
     private static func skinFields(_ s: AppearanceSettings) -> [String] {
-        [s.backgroundImage, s.widgetImage, String(s.widgetPixelated), s.frameMode, s.frameImage,
+        guard s.decorationsEnabled else { return [] }
+        return [s.backgroundImage, s.widgetImage, String(s.widgetPixelated), s.frameMode, s.frameImage,
          "\(s.frameSliceTop),\(s.frameSliceRight),\(s.frameSliceBottom),\(s.frameSliceLeft)",
          s.framePieces.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ";")]
     }
 
     private func loadSkin(_ s: AppearanceSettings, from userDataDir: URL) {
-        backgroundImage = SkinImages.url(s.backgroundImage, in: userDataDir).flatMap { SkinImages.load($0, maxFrames: 1) }?.frames.first
-        widget = SkinImages.url(s.widgetImage, in: userDataDir).flatMap { SkinImages.load($0) }
+        (backgroundImage, widget, framePieces) = SkinImages.decorations(s, in: userDataDir)
         if let layer = widgetView.layer { SkinImages.apply(widget, to: layer, pixelated: s.widgetPixelated) }
-        framePieces = s.hasFrame ? SkinFrame.load(s, from: userDataDir) : [:]
     }
 
     private func layoutBackgroundArt() {
