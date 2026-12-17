@@ -116,6 +116,8 @@ final class CandidatePanel: NSPanel {
 
     private let container = NSView()        // 窗口内容：候选框加挂件，挂件伸出候选框的部分透明
     private let background = NSView()        // 候选框本体
+    // 底色画在子视图上、由 background 统一裁一次圆角。底色直接画在 background 上时，与背景图各自的半透明圆角边缘叠加，角上会透出一圈底色
+    private let baseFill = NSView()
     private let backgroundArt = NSView()     // 候选框底色之上、候选之下的背景图
     private let borderView = PassthroughView()  // 边框，盖在最上层，不接收点击
     private let borderShape = CAShapeLayer()
@@ -157,6 +159,9 @@ final class CandidatePanel: NSPanel {
         contentView = container
         background.wantsLayer = true
         container.addSubview(background)
+        baseFill.wantsLayer = true
+        baseFill.autoresizingMask = [.width, .height]
+        background.addSubview(baseFill)
         backgroundArt.wantsLayer = true
         backgroundArt.autoresizingMask = [.width, .height]
         background.addSubview(backgroundArt)
@@ -229,7 +234,7 @@ final class CandidatePanel: NSPanel {
     }
 
     private func applyThemeChrome() {
-        background.layer?.backgroundColor = theme.panelBackground.cgColor
+        baseFill.layer?.backgroundColor = theme.panelBackground.cgColor
         updateBorder(background.frame.size, isStandaloneNotice: showingNotice)
         layoutBackgroundArt()
         backgroundArt.isHidden = backgroundImage == nil
@@ -394,6 +399,7 @@ final class CandidatePanel: NSPanel {
     private func layoutContents(_ size: NSSize, hasRows: Bool, isStandaloneNotice: Bool,
                                 noticeFont: NSFont, noticeHeight: CGFloat,
                                 pagination: Bool, pagerWidth: CGFloat) {
+        baseFill.frame = NSRect(origin: .zero, size: size)
         backgroundArt.frame = NSRect(origin: .zero, size: size)
         layoutBackgroundArt()
         borderView.frame = NSRect(origin: .zero, size: size)

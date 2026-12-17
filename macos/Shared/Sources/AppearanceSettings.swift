@@ -198,8 +198,8 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         c.itemHeight = min(max(c.itemHeight, 18), 44)
         c.itemPaddingX = min(max(c.itemPaddingX, 4), 28)
         c.itemSpacing = min(max(c.itemSpacing, 0), 16)
-        c.panelPaddingX = min(max(c.panelPaddingX, 0), 16)
-        c.panelPaddingY = min(max(c.panelPaddingY, 0), 14)
+        c.panelPaddingX = min(max(c.panelPaddingX, 0), 24)
+        c.panelPaddingY = min(max(c.panelPaddingY, 0), 20)
         for kp in [\AppearanceSettings.borderWidth, \.borderTop, \.borderRight, \.borderBottom, \.borderLeft] {
             c[keyPath: kp] = c[keyPath: kp].clamped(to: Self.borderRange)
         }

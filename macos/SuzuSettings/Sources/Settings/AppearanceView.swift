@@ -160,22 +160,22 @@ struct AppearanceView: View {
                         unit: "pt"
                     )
                     sliderRow(
-                        title: String(localized: "面板水平边距"),
+                        title: String(localized: "左右内边距"),
                         value: Binding(
                             get: { store.appearance.panelPaddingX },
                             set: { v in store.updateAppearance { $0.panelPaddingX = v } }
                         ),
-                        range: 0...14,
+                        range: 0...24,
                         step: 1,
                         unit: "pt"
                     )
                     sliderRow(
-                        title: String(localized: "面板垂直边距"),
+                        title: String(localized: "上下内边距"),
                         value: Binding(
                             get: { store.appearance.panelPaddingY },
                             set: { v in store.updateAppearance { $0.panelPaddingY = v } }
                         ),
-                        range: 0...10,
+                        range: 0...20,
                         step: 1,
                         unit: "pt"
                     )
@@ -416,7 +416,8 @@ struct CandidatePreviewBar: View {
         .padding(.horizontal, appearance.panelPaddingX)
         .padding(.vertical, appearance.panelPaddingY)
         .background {
-            RoundedRectangle(cornerRadius: appearance.cornerRadius, style: .continuous)
+            // 底色用直角矩形、整体只裁一次圆角：分别裁圆角时两层的半透明边缘叠在一起，角上会透出一圈底色
+            Rectangle()
                 .fill(color(appearance.panelBackgroundHex, fallback: .white))
                 .overlay { previewBackgroundImage }
                 .overlay { PreviewBorder(appearance: appearance) }
