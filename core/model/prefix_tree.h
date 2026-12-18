@@ -3,6 +3,7 @@
 // 本层只描述结构，不做推理；推理层按层（深度）遍历它组织批次。
 #pragma once
 
+#include <memory>
 #include <vector>
 
 #include "model/vocab.h"
@@ -31,5 +32,9 @@ private:
     std::vector<PrefixNode> nodes_;
     int max_depth_ = 0;
 };
+
+// 生成用的共享前缀树（share = true）。词表很大时（联想候选池约 9 万词，每次请求的词表都相同）按内容指纹缓存最近一棵，
+// 同一份词表只建一次；词表小时直接新建。线程安全
+std::shared_ptr<const PrefixTree> shared_word_tree(const std::vector<TokenSeq> & words, int max_len);
 
 }  // namespace suzu

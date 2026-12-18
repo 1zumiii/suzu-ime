@@ -271,6 +271,11 @@ if(SUZU_INPUT_CORE_TESTS)
   add_test(NAME suzu_pleroma_load_check
     COMMAND suzu_core_unit_tests "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/pleroma-load" pleroma_load_check)
 
+  # 前缀树：哈希查子节点与联想候选池共享树的缓存
+  add_executable(suzu_prefix_tree_test tests/prefix_tree_test.cpp "${SUZU_REPO_ROOT}/core/model/prefix_tree.cpp")
+  target_include_directories(suzu_prefix_tree_test PRIVATE "${SUZU_REPO_ROOT}/core")
+  add_test(NAME suzu_prefix_tree_test COMMAND suzu_prefix_tree_test)
+
   # 设备同步模块单元测试（ime-201）：配置导出覆盖、词典快照、加密通道、习惯合并与服务状态机
   add_executable(suzu_sync_unit_tests
     tests/sync_unit_tests.cpp src/util/json_lite.cpp
