@@ -28,7 +28,7 @@ Suzu 是基于 Rime 的开源本地 AI 拼音输入法，支持 Android、macOS 
 桌面端内置多套外观预设，支持实时预览、自定义素材与外观包分享。个性装饰可随时开启或关闭，在简洁与个性之间自由切换。
 
 <p align="center">
-  <a href="docs/fangcun-macos.png"><img src="docs/fangcun-macos.png" width="100%" alt="macOS 版方寸绘境设置界面，实时预览樱下小憩候选框外观"></a>
+  <a href="docs/fangcun-macos.png"><img src="docs/fangcun-macos.png" width="80%" alt="macOS 版方寸绘境设置界面，实时预览樱下小憩候选框外观"></a>
 </p>
 
 <p align="center">
