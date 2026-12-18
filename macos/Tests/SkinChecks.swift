@@ -93,6 +93,27 @@ enum SkinChecks {
         try check(flipped.frames.count == 2 && flipped.delays == [0.1, 0.2], "widget flip keeps frames and timing")
     }
 
+    /// 分块边框参数宽松读取：一块缺字段或类型不对只影响这一块的这个字段，不是对象的条目跳过，完整的往返不变
+    private static func checkLooseFrameParts() throws {
+        let json = ##"""
+        {"frameScale": 0.75, "frameEdge": "stretch", "framePixelated": false, "frameRemoveBackground": true, "frameRestorePixels": false,
+         "framePieces": {"top": "t.png", "left": "l.png", "bottom": "b.png"},
+         "frameParts": {
+           "top": {"scale": 1.5, "x": 2, "y": -3, "edge": "tile", "pixelated": false, "removeBackground": false, "restorePixels": true},
+           "left": {"scale": 1.25, "edge": "wave", "x": "oops"},
+           "bottom": 7}}
+        """##
+        let a = try JSONDecoder().decode(AppearanceSettings.self, from: Data(json.utf8))
+        let top = a.frameParts["top"], left = a.frameParts["left"]
+        try check(top == FramePart(scale: 1.5, x: 2, y: -3, edge: .tile, pixelated: false, removeBackground: false, restorePixels: true),
+                  "complete frame part kept as is")
+        try check(left == FramePart(scale: 1.25, x: 0, y: 0, edge: .stretch, pixelated: false, removeBackground: true, restorePixels: false),
+                  "incomplete frame part falls back per field")
+        try check(a.frameParts["bottom"] == nil && a.frameParts.count == 2, "non-object frame part skipped")
+        let round = try JSONDecoder().decode(AppearanceSettings.self, from: JSONEncoder().encode(a))
+        try check(round.frameParts == a.frameParts, "frame parts round trip")
+    }
+
     static func run(in root: URL) throws {
         // 旧版 appearance.json 没有图片字段：其他设置照常读出，图片字段取默认值
         let old = ##"{"fontSize": 20, "panelBackgroundHex": "#123456", "showPagination": false}"##
@@ -107,6 +128,7 @@ enum SkinChecks {
         let flippedRound = try JSONDecoder().decode(AppearanceSettings.self, from: JSONEncoder().encode(flippedSettings))
         try check(!a.widgetFlipped && flippedRound.widgetFlipped, "widget flip defaults off and survives save")
         try checkWidgetFlip()
+        try checkLooseFrameParts()
         try checkBasicStyles()
         try checkBadgeOffsets()
 

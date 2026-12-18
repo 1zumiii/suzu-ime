@@ -36,6 +36,28 @@ struct FramePart: Codable, Equatable, Sendable {
     static let offsetRange = -64.0...64.0
 }
 
+/// 宽松读取的一块边框参数：每个字段单独读，缺失或类型不对的为 nil，由外观按整体边框设置补齐。
+/// 不是对象的条目 isObject 为 false，整块跳过（旧版用合成的 Decodable，一块缺字段整组 frameParts 都丢）
+private struct LooseFramePart: Decodable {
+    enum Key: String, CodingKey { case scale, x, y, edge, pixelated, removeBackground, restorePixels }
+    var isObject = false
+    var scale: Double?, x: Double?, y: Double?
+    var edge: SkinFrameEdge?
+    var pixelated: Bool?, removeBackground: Bool?, restorePixels: Bool?
+
+    init(from decoder: Decoder) throws {
+        guard let c = try? decoder.container(keyedBy: Key.self) else { return }
+        isObject = true
+        scale = try? c.decodeIfPresent(Double.self, forKey: .scale)
+        x = try? c.decodeIfPresent(Double.self, forKey: .x)
+        y = try? c.decodeIfPresent(Double.self, forKey: .y)
+        edge = (try? c.decodeIfPresent(String.self, forKey: .edge)).flatMap { $0.flatMap(SkinFrameEdge.init(rawValue:)) }
+        pixelated = try? c.decodeIfPresent(Bool.self, forKey: .pixelated)
+        removeBackground = try? c.decodeIfPresent(Bool.self, forKey: .removeBackground)
+        restorePixels = try? c.decodeIfPresent(Bool.self, forKey: .restorePixels)
+    }
+}
+
 struct AppearanceSettings: Codable, Equatable, Sendable {
     static let changedNotification = Notification.Name("izumiii.suzu.inputmethod.Suzu.appearanceChanged")
     static let fileName = "appearance.json"
@@ -211,8 +233,19 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         read(.frameSliceTop, &frameSliceTop); read(.frameSliceRight, &frameSliceRight)
         read(.frameSliceBottom, &frameSliceBottom); read(.frameSliceLeft, &frameSliceLeft)
         read(.framePieces, &framePieces); read(.framePieceSources, &framePieceSources)
-        read(.frameParts, &frameParts)
         read(.frameEdge, &frameEdge); read(.frameScale, &frameScale); read(.framePadding, &framePadding)
+        // 分块参数逐块、逐字段读：缺的字段沿用整体边框设置，偏移缺了按 0
+        if let raw = try? c.decodeIfPresent([String: LooseFramePart].self, forKey: .frameParts) {
+            let wholeEdge = SkinFrameEdge(rawValue: frameEdge) ?? .tile
+            var parts: [String: FramePart] = [:]
+            for (key, p) in raw where p.isObject {
+                parts[key] = FramePart(scale: p.scale ?? frameScale, x: p.x ?? 0, y: p.y ?? 0, edge: p.edge ?? wholeEdge,
+                                       pixelated: p.pixelated ?? framePixelated,
+                                       removeBackground: p.removeBackground ?? frameRemoveBackground,
+                                       restorePixels: p.restorePixels ?? frameRestorePixels)
+            }
+            frameParts = parts
+        }
         read(.widgetImage, &widgetImage); read(.widgetSource, &widgetSource)
         read(.widgetRemoveBackground, &widgetRemoveBackground); read(.widgetRestorePixels, &widgetRestorePixels)
         read(.widgetPixelated, &widgetPixelated); read(.widgetSize, &widgetSize); read(.widgetFlipped, &widgetFlipped)
