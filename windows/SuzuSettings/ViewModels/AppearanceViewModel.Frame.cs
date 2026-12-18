@@ -308,16 +308,17 @@ public sealed partial class AppearanceViewModel
         }
     }
 
-    /// <summary>位置或分块参数变了，重读编辑器里的所有绑定。</summary>
-    private void NotifyPieces()
+    /// <summary>位置或分块参数变了，重读编辑器里的所有绑定。仅图片或选中项变化时才通知九宫格缩略图重绘（C9）。</summary>
+    private void NotifyPieces(bool cellsChanged = true)
     {
         if (_loading) return;
+        if (cellsChanged) OnPropertyChanged(nameof(PieceCells));
         foreach (string name in PieceProperties) OnPropertyChanged(name);
     }
 
     private static readonly string[] PieceProperties =
     {
-        nameof(PieceCount), nameof(PieceCountText), nameof(PieceCells), nameof(SelectedPiece), nameof(HasSelectedPiece),
+        nameof(PieceCount), nameof(PieceCountText), nameof(SelectedPiece), nameof(HasSelectedPiece),
         nameof(SelectedPieceTitle), nameof(SelectedPieceExists), nameof(SelectedPieceButtonText), nameof(ShowPieceEdge),
         nameof(PieceEdgeIndex), nameof(PieceScale), nameof(PieceScaleMin), nameof(PieceScaleMax), nameof(PieceScaleStep),
         nameof(PieceScaleUnit), nameof(PieceX), nameof(PieceY), nameof(PieceRemoveBackground), nameof(PieceRestorePixels),

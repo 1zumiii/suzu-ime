@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <new>
 
 namespace suzu::win::skin {
 
@@ -130,11 +131,26 @@ bool CreateDecoder(IWICImagingFactory* f, const uint8_t* data, size_t size, ComP
   return SUCCEEDED(f->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &dec));
 }
 
+struct EffectiveLimits {
+  uint32_t max_w = kMaxSide;
+  uint32_t max_h = kMaxSide;
+  size_t max_pixels = kMaxTotalPixels;
+};
+
+EffectiveLimits ClampLimits(const DecodeLimits& lim) noexcept {
+  EffectiveLimits out;
+  out.max_w = lim.max_width > 0 ? std::min<uint32_t>(static_cast<uint32_t>(lim.max_width), kMaxSide) : kMaxSide;
+  out.max_h = lim.max_height > 0 ? std::min<uint32_t>(static_cast<uint32_t>(lim.max_height), kMaxSide) : kMaxSide;
+  out.max_pixels =
+      lim.max_total_pixels > 0 ? std::min<size_t>(lim.max_total_pixels, kMaxTotalPixels) : kMaxTotalPixels;
+  return out;
+}
+
 // 转成 RGBA（非预乘）
-bool ToRgba(IWICBitmapSource* src, int& w, int& h, std::vector<uint8_t>& out) {
+bool ToRgba(IWICBitmapSource* src, const EffectiveLimits& lim, int& w, int& h, std::vector<uint8_t>& out) {
   UINT uw = 0, uh = 0;
-  if (FAILED(src->GetSize(&uw, &uh)) || uw == 0 || uh == 0 || uw > kMaxSide || uh > kMaxSide ||
-      size_t(uw) * uh > kMaxTotalPixels) {
+  if (FAILED(src->GetSize(&uw, &uh)) || uw == 0 || uh == 0 || uw > lim.max_w || uh > lim.max_h ||
+      size_t(uw) * uh > lim.max_pixels) {
     return false;
   }
   ComPtr<IWICBitmapSource> conv;
@@ -193,11 +209,12 @@ void ClearRect(std::vector<uint8_t>& canvas, int cw, int ch, int x0, int y0, int
   }
 }
 
-// 画布能存几帧（另留一份画布本身）；画布不合法或一帧都放不下时为 0。帧太多时只取前面的
-size_t FramesThatFit(int cw, int ch) {
-  if (cw <= 0 || ch <= 0 || uint32_t(cw) > kMaxSide || uint32_t(ch) > kMaxSide) return 0;
-  const size_t fit = kMaxTotalPixels / (size_t(cw) * size_t(ch));
-  return fit < 2 ? 0 : fit - 1;
+// 画布能存几帧；画布超限或一帧都放不下时为 0。帧太多时只取前面的
+size_t FramesThatFit(int cw, int ch, const EffectiveLimits& lim) {
+  if (cw <= 0 || ch <= 0 || uint32_t(cw) > lim.max_w || uint32_t(ch) > lim.max_h) return 0;
+  const size_t pixels = size_t(cw) * size_t(ch);
+  if (pixels == 0 || pixels > lim.max_pixels) return 0;
+  return lim.max_pixels / pixels;
 }
 
 // ---- APNG ----
@@ -214,7 +231,7 @@ struct ApngFrame {
 
 // 有 acTL 时按 APNG 解码，is_apng 置真；没有时交给 WIC 当普通 PNG
 bool DecodeApng(IWICImagingFactory* f, const std::vector<Chunk>& chunks, Animation& out, size_t max_frames,
-                bool& is_apng) {
+                const EffectiveLimits& lim, bool& is_apng) {
   is_apng = false;
   for (const auto& c : chunks) {
     if (c.type == "IDAT") break;
@@ -225,6 +242,8 @@ bool DecodeApng(IWICImagingFactory* f, const std::vector<Chunk>& chunks, Animati
   const uint8_t* ihdr = chunks[0].data;
   const int cw = static_cast<int>(std::min<uint32_t>(Be32(ihdr), kMaxSide + 1));
   const int ch = static_cast<int>(std::min<uint32_t>(Be32(ihdr + 4), kMaxSide + 1));
+  const size_t fit = FramesThatFit(cw, ch, lim);
+  if (fit == 0) return false;
   std::vector<const Chunk*> extras;   // 解码每帧都要带上的块：调色板、透明色
   std::vector<ApngFrame> frames;
   int cur = -1;
@@ -251,8 +270,7 @@ bool DecodeApng(IWICImagingFactory* f, const std::vector<Chunk>& chunks, Animati
       if (cur >= 0) frames[cur].data.insert(frames[cur].data.end(), c.data + 4, c.data + c.size);
     }
   }
-  const size_t fit = FramesThatFit(cw, ch);
-  if (frames.empty() || fit == 0) return false;
+  if (frames.empty()) return false;
   if (frames.size() > fit) frames.resize(fit);
 
   std::vector<uint8_t> canvas(size_t(cw) * ch * 4, 0);
@@ -282,7 +300,7 @@ bool DecodeApng(IWICImagingFactory* f, const std::vector<Chunk>& chunks, Animati
     std::vector<uint8_t> rgba;
     int w = 0, h = 0;
     if (!CreateDecoder(f, png.data(), png.size(), dec) || FAILED(dec->GetFrame(0, &frame)) ||
-        !ToRgba(frame.Get(), w, h, rgba)) {
+        !ToRgba(frame.Get(), lim, w, h, rgba)) {
       break;
     }
     uint8_t dispose = fr.dispose;
@@ -326,7 +344,7 @@ UINT ReadMetaUInt(IWICMetadataQueryReader* r, const wchar_t* name, UINT def) {
   return out;
 }
 
-bool DecodeGif(IWICBitmapDecoder* dec, Animation& out, size_t max_frames) {
+bool DecodeGif(IWICBitmapDecoder* dec, Animation& out, size_t max_frames, const EffectiveLimits& lim) {
   UINT count = 0;
   if (FAILED(dec->GetFrameCount(&count)) || count == 0) return false;
   size_t n = std::min<size_t>(count, max_frames);
@@ -334,13 +352,14 @@ bool DecodeGif(IWICBitmapDecoder* dec, Animation& out, size_t max_frames) {
   (void)dec->GetMetadataQueryReader(&root);
   int cw = static_cast<int>(ReadMetaUInt(root.Get(), L"/logscrdesc/Width", 0));
   int ch = static_cast<int>(ReadMetaUInt(root.Get(), L"/logscrdesc/Height", 0));
+  if (cw > 0 && ch > 0 && FramesThatFit(cw, ch, lim) == 0) return false;
   std::vector<uint8_t> canvas, saved;
   for (UINT i = 0; i < n; i++) {
     ComPtr<IWICBitmapFrameDecode> frame;
     if (FAILED(dec->GetFrame(i, &frame))) break;
     std::vector<uint8_t> rgba;
     int w = 0, h = 0;
-    if (!ToRgba(frame.Get(), w, h, rgba)) break;
+    if (!ToRgba(frame.Get(), lim, w, h, rgba)) break;
     ComPtr<IWICMetadataQueryReader> meta;
     (void)frame->GetMetadataQueryReader(&meta);
     const int x0 = static_cast<int>(ReadMetaUInt(meta.Get(), L"/imgdesc/Left", 0));
@@ -352,7 +371,7 @@ bool DecodeGif(IWICBitmapDecoder* dec, Animation& out, size_t max_frames) {
         cw = x0 + w;
         ch = y0 + h;
       }
-      const size_t fit = FramesThatFit(cw, ch);
+      const size_t fit = FramesThatFit(cw, ch, lim);
       if (fit == 0) return false;
       n = std::min(n, fit);
       canvas.assign(size_t(cw) * ch * 4, 0);
@@ -374,7 +393,7 @@ bool DecodeGif(IWICBitmapDecoder* dec, Animation& out, size_t max_frames) {
 }
 
 // 其他格式：WIC 给出的各帧尺寸相同时都要，停留时间按 0.1 秒
-bool DecodeGeneric(IWICBitmapDecoder* dec, Animation& out, size_t max_frames) {
+bool DecodeGeneric(IWICBitmapDecoder* dec, Animation& out, size_t max_frames, const EffectiveLimits& lim) {
   UINT count = 0;
   if (FAILED(dec->GetFrameCount(&count)) || count == 0) return false;
   size_t total = 0;
@@ -383,7 +402,7 @@ bool DecodeGeneric(IWICBitmapDecoder* dec, Animation& out, size_t max_frames) {
     if (FAILED(dec->GetFrame(i, &frame))) break;
     std::vector<uint8_t> rgba;
     int w = 0, h = 0;
-    if (!ToRgba(frame.Get(), w, h, rgba)) break;
+    if (!ToRgba(frame.Get(), lim, w, h, rgba)) break;
     if (i == 0) {
       out.width = w;
       out.height = h;
@@ -391,7 +410,7 @@ bool DecodeGeneric(IWICBitmapDecoder* dec, Animation& out, size_t max_frames) {
       break;
     }
     total += size_t(w) * h;
-    if (total > kMaxTotalPixels) break;
+    if (total > lim.max_pixels) break;
     out.frames.push_back(std::move(rgba));
     out.delays.push_back(0.1);
   }
@@ -458,48 +477,59 @@ void PutSplit(std::vector<uint8_t>& out, const char* type, const std::vector<uin
 
 }  // namespace
 
-bool DecodeBytes(const uint8_t* data, size_t size, Animation& out, size_t max_frames) {
+bool DecodeBytes(const uint8_t* data, size_t size, Animation& out, size_t max_frames, const DecodeLimits& limits) {
   out = Animation{};
   if (data == nullptr || size == 0 || size > kMaxFileBytes) return false;
   if (max_frames == 0) max_frames = 1;
-  ComScope com;
-  ComPtr<IWICImagingFactory> f = CreateFactory();
-  if (!f) return false;
+  const EffectiveLimits lim = ClampLimits(limits);
+  try {
+    ComScope com;
+    ComPtr<IWICImagingFactory> f = CreateFactory();
+    if (!f) return false;
 
-  if (IsPng(data, size)) {
-    std::vector<Chunk> chunks;
-    if (ParseChunks(data, size, chunks)) {
-      bool is_apng = false;
-      const bool ok = DecodeApng(f.Get(), chunks, out, max_frames, is_apng);
-      if (is_apng) {
-        if (ok) return true;
-        out = Animation{};   // APNG 解坏了：退回 WIC 读默认图像
+    if (IsPng(data, size)) {
+      std::vector<Chunk> chunks;
+      if (ParseChunks(data, size, chunks)) {
+        bool is_apng = false;
+        const bool ok = DecodeApng(f.Get(), chunks, out, max_frames, lim, is_apng);
+        if (is_apng) {
+          if (ok) return true;
+          out = Animation{};   // APNG 解坏了或超限：退回 WIC 读默认图像（同样受 limits 限制）
+        }
       }
     }
-  }
 
-  ComPtr<IWICBitmapDecoder> dec;
-  if (!CreateDecoder(f.Get(), data, size, dec)) return false;
-  GUID container{};
-  bool ok = false;
-  if (SUCCEEDED(dec->GetContainerFormat(&container)) && container == GUID_ContainerFormatGif) {
-    ok = DecodeGif(dec.Get(), out, max_frames);
-  } else {
-    ok = DecodeGeneric(dec.Get(), out, max_frames);
+    ComPtr<IWICBitmapDecoder> dec;
+    if (!CreateDecoder(f.Get(), data, size, dec)) return false;
+    GUID container{};
+    bool ok = false;
+    if (SUCCEEDED(dec->GetContainerFormat(&container)) && container == GUID_ContainerFormatGif) {
+      ok = DecodeGif(dec.Get(), out, max_frames, lim);
+    } else {
+      ok = DecodeGeneric(dec.Get(), out, max_frames, lim);
+    }
+    if (!ok) out = Animation{};
+    return ok;
+  } catch (const std::bad_alloc&) {
+    out = Animation{};
+    return false;
   }
-  if (!ok) out = Animation{};
-  return ok;
 }
 
-bool DecodeFile(const std::wstring& path, Animation& out, size_t max_frames) {
+bool DecodeFile(const std::wstring& path, Animation& out, size_t max_frames, const DecodeLimits& limits) {
   out = Animation{};
-  std::error_code ec;
-  const auto size = std::filesystem::file_size(std::filesystem::path(path), ec);
-  if (ec || size == 0 || size > kMaxFileBytes) return false;
-  std::ifstream in(std::filesystem::path(path), std::ios::binary);
-  if (!in) return false;
-  std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  return DecodeBytes(bytes.data(), bytes.size(), out, max_frames);
+  try {
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(std::filesystem::path(path), ec);
+    if (ec || size == 0 || size > kMaxFileBytes) return false;
+    std::ifstream in(std::filesystem::path(path), std::ios::binary);
+    if (!in) return false;
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return DecodeBytes(bytes.data(), bytes.size(), out, max_frames, limits);
+  } catch (const std::bad_alloc&) {
+    out = Animation{};
+    return false;
+  }
 }
 
 bool EncodePngBytes(const Animation& anim, std::vector<uint8_t>& out) {
@@ -662,6 +692,41 @@ bool Resize(const Animation& in, int width, int height, Animation& out) {
   }
   out = std::move(res);
   return true;
+}
+
+bool ResizePbgra(const uint8_t* pbgra, int src_w, int src_h, int dst_w, int dst_h, std::vector<uint8_t>& out) {
+  out.clear();
+  if (pbgra == nullptr || src_w <= 0 || src_h <= 0 || dst_w <= 0 || dst_h <= 0 ||
+      uint32_t(src_w) > kMaxSide || uint32_t(src_h) > kMaxSide || uint32_t(dst_w) > kMaxSide ||
+      uint32_t(dst_h) > kMaxSide) {
+    return false;
+  }
+  try {
+    ComScope com;
+    ComPtr<IWICImagingFactory> f = CreateFactory();
+    if (!f) return false;
+    const size_t src_bytes = size_t(src_w) * src_h * 4;
+    ComPtr<IWICBitmap> bmp;
+    ComPtr<IWICBitmapScaler> scaler;
+    if (FAILED(f->CreateBitmapFromMemory(static_cast<UINT>(src_w), static_cast<UINT>(src_h),
+                                         GUID_WICPixelFormat32bppPBGRA, static_cast<UINT>(src_w) * 4,
+                                         static_cast<UINT>(src_bytes), const_cast<BYTE*>(pbgra), &bmp)) ||
+        FAILED(f->CreateBitmapScaler(&scaler)) ||
+        FAILED(scaler->Initialize(bmp.Get(), static_cast<UINT>(dst_w), static_cast<UINT>(dst_h),
+                                  WICBitmapInterpolationModeFant))) {
+      return false;
+    }
+    out.assign(size_t(dst_w) * dst_h * 4, 0);
+    if (FAILED(scaler->CopyPixels(nullptr, static_cast<UINT>(dst_w) * 4, static_cast<UINT>(out.size()),
+                                  out.data()))) {
+      out.clear();
+      return false;
+    }
+    return true;
+  } catch (const std::bad_alloc&) {
+    out.clear();
+    return false;
+  }
 }
 
 bool IsValidSkinName(std::string_view name) {

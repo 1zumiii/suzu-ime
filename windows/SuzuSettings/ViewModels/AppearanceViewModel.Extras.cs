@@ -41,9 +41,14 @@ public sealed partial class AppearanceViewModel
         {
             foreach (string name in names) OnPropertyChanged(name);
         }
-        if (key.StartsWith("frame_piece_", StringComparison.Ordinal) || key.StartsWith("frame_part_", StringComparison.Ordinal))
+        if (key.StartsWith("frame_piece_", StringComparison.Ordinal))
         {
-            NotifyPieces();
+            NotifyPieces(cellsChanged: true);
+        }
+        else if (key.StartsWith("frame_part_", StringComparison.Ordinal))
+        {
+            // 拖动分块偏移、缩放等参数时，九宫格缩略图没变，不通知 PieceCells 重建（C9）
+            NotifyPieces(cellsChanged: false);
         }
         NotifySummaries();
     }

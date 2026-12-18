@@ -14,7 +14,8 @@ public sealed partial class AppearanceViewModel
     public static readonly string[] SkinImageExtensions = { ".png", ".gif", ".apng", ".jpg", ".jpeg", ".bmp", ".webp" };
 
     /// <summary>已知图片的像素尺寸和帧数：导入结果给出，或打开页面时读文件头。</summary>
-    private readonly Dictionary<string, SkinImageInfo> _imageInfo = new(StringComparer.Ordinal);
+    // 缓存已读过的图片像素尺寸（包括读失败的 null），避免预览每次重算都同步读盘（C9）
+    private readonly Dictionary<string, SkinImageInfo?> _imageInfo = new(StringComparer.Ordinal);
 
     /// <summary>跑一次图片处理：处理期间锁住装饰设置项，结束后解锁。</summary>
     private async Task<T> RunSkinJobAsync<T>(Func<Task<T>> work)
@@ -111,7 +112,7 @@ public sealed partial class AppearanceViewModel
         string? dir = SkinsDir;
         if (dir == null) return null;
         info = SkinImageInfo.Read(Path.Combine(dir, image));
-        if (info != null) _imageInfo[image] = info;
+        _imageInfo[image] = info;
         return info;
     }
 

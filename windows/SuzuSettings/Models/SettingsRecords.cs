@@ -6,13 +6,13 @@ namespace SuzuSettings.Models;
 /// </summary>
 public sealed record AppearanceSettings(
     string Layout,
-    int FontSize,
+    double FontSize,
     int PageSize,
     bool ShowComment,
     string Theme)
 {
     public string FontFamily { get; init; } = "";
-    public int LabelFontSize { get; init; } = 16;
+    public double LabelFontSize { get; init; } = 16;
     public bool BoldHighlight { get; init; }
     public AppearanceColors Colors { get; init; } = AppearanceColors.Light;
     public int CornerRadius { get; init; } = 6;

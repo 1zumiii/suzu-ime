@@ -14,6 +14,8 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -24,15 +26,22 @@ namespace suzu::win::tip {
 
 class CandidateSkin {
  public:
-  CandidateSkin() = default;
+  CandidateSkin();
   ~CandidateSkin();
 
   CandidateSkin(const CandidateSkin&) = delete;
   CandidateSkin& operator=(const CandidateSkin&) = delete;
 
-  // 按外观读入 user_dir\skins 下的图片；装饰关闭时全部放掉。文件名和修改时间都没变的
-  // 图片不重新解码。返回 true 表示有图片换了。
-  bool Sync(const AppearanceConfig& cfg, const std::wstring& user_dir);
+  // 检查 user_dir\skins 下的图片路径与修改时间；装饰关闭时立刻放掉全部图片。
+  // 需要解码的图片交给线程池异步解码，完成后向 notify_hwnd 投递 notify_msg（解码期间按无装饰画）。
+  // 返回 true 表示当前已有同步变化（如关闭装饰、清空图片或整图切线变化）。
+  bool BeginSync(const AppearanceConfig& cfg, const std::wstring& user_dir,
+                 HWND notify_hwnd, UINT notify_msg);
+  // 在窗口线程收到 notify_msg 后调用：把后台解码结果换入当前槽位。返回 true 表示画面有变化。
+  bool ApplyAsyncResults(const AppearanceConfig& cfg);
+  // 窗口销毁前调用：阻止后台线程继续向已销毁的窗口投递消息。
+  void CancelAsync() noexcept;
+
   // 绘制目标要释放或重建前调用：放掉与它绑定的位图，解码结果保留
   void ReleaseDeviceResources() noexcept;
 
@@ -62,18 +71,35 @@ class CandidateSkin {
                   float sigma, uint32_t color, float dx, float dy);
 
   // 离下一次需要重画还有多少毫秒；0 表示没有动画
-  UINT NextFrameDelayMs(bool scrolling, bool widget_shown, double elapsed_s) const;
+  UINT NextFrameDelayMs(const AppearanceConfig& cfg, bool widget_shown, double elapsed_s,
+                        float scale) const;
+  // 当前背景滚动的取整像素偏移（未滚动时为 -1）与挂件当前帧号，用于动画定时器跳过无变化帧
+  int ScrollPixelOffset(const AppearanceConfig& cfg, float box_w, float box_h, double elapsed_s,
+                        float scale) const;
+  size_t WidgetFrameIndex(double elapsed_s) const;
 
  private:
+  enum class SlotKind { kBackground, kWidget, kFrameSource, kPiece };
+
   struct Image {
     std::wstring path;
     FILETIME mtime{};
+    std::wstring pending_path;
+    FILETIME pending_mtime{};
+    bool loading = false;
+    uint64_t gen = 0;
     int w = 0;
     int h = 0;
     std::vector<std::vector<uint8_t>> frames;   // BGRA，预乘透明度
     std::vector<double> delays;
     ID2D1Bitmap* bitmap = nullptr;
     size_t bitmap_frame = 0;
+  };
+  struct ScaledBgCache {
+    int dst_w = 0;
+    int dst_h = 0;
+    std::vector<uint8_t> pbgra;
+    ID2D1Bitmap* bitmap = nullptr;
   };
   struct ShadowCache {
     int mask_w = 0;
@@ -87,15 +113,32 @@ class CandidateSkin {
     std::vector<uint8_t> bgra;
     ID2D1Bitmap* bitmap = nullptr;
   };
+  struct CompletedSlot {
+    SlotKind kind = SlotKind::kBackground;
+    int piece_index = 0;
+    uint64_t gen = 0;
+    std::wstring path;
+    FILETIME mtime{};
+    int w = 0;
+    int h = 0;
+    std::vector<std::vector<uint8_t>> frames;
+    std::vector<double> delays;
+  };
+  struct AsyncState {
+    std::mutex mu;
+    bool alive = true;
+    std::vector<CompletedSlot> completed;
+  };
 
   static void Reset(Image& img) noexcept;
-  // path 为空表示不用这张图。返回 true 表示内容有变化。
-  static bool Load(Image& img, const std::wstring& path, size_t max_frames);
+  void ClearScaledBg() noexcept;
   void EnsureOwner(ID2D1RenderTarget* rt) noexcept;
   ID2D1Bitmap* BitmapFor(ID2D1RenderTarget* rt, Image& img, size_t frame);
+  ID2D1Bitmap* ScaledBackgroundBitmap(ID2D1RenderTarget* rt, int dst_w, int dst_h);
   void SliceFrame(const AppearanceConfig& cfg);
 
   Image background_;
+  ScaledBgCache bg_scaled_;
   Image widget_;
   Image frame_source_;   // 整图模式：切开前的原图
   std::array<Image, kFramePieceCount> pieces_;
@@ -103,6 +146,7 @@ class CandidateSkin {
   bool sliced_ = false;
   std::array<ShadowCache, 2> shadows_;
   ID2D1RenderTarget* owner_ = nullptr;
+  std::shared_ptr<AsyncState> async_state_;
 };
 
 // 描边：外框圆角矩形减去按四边粗细内缩的圆角矩形（奇偶填充），与 Mac 的 PanelBorder 相同

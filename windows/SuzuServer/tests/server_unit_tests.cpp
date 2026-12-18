@@ -373,6 +373,49 @@ void TestSkinStore(const std::filesystem::path& dir) {
   Check(RemoveSkins(user, "{\"names\":\"" + image + "|" + image2 + "|" + source + "|missing.png\"}", res) == 0,
         "remove");
   Check(!fs::exists(skins / image) && !fs::exists(skins / image2) && !fs::exists(skins / source), "removed files");
+
+  // C4：skin.normalize 按用途缩放重编码（背景高 > 400 缩到 400，挂件边长 > 512 缩到 512）
+  const auto big_bg = dir / L"big-bg.png";
+  Check(skin::EncodePngFile(big_bg.wstring(), MakeAnim(800, 800, 1)), "write big bg");
+  Check(NormalizeSkin(user, "{\"role\":\"background\",\"path\":" + suzu::input::json::quote(big_bg.u8string()) +
+                                ",\"pixelated\":false}",
+                      fns, res) == 0,
+        "normalize big bg");
+  Check(JsonField(res, "height") == "400" && JsonField(res, "width") == "400", "normalize bg downscaled to 400");
+  const auto big_widget = dir / L"big-widget.png";
+  Check(skin::EncodePngFile(big_widget.wstring(), MakeAnim(800, 600, 1)), "write big widget");
+  Check(NormalizeSkin(user, "{\"role\":\"widget\",\"path\":" + suzu::input::json::quote(big_widget.u8string()) +
+                                ",\"pixelated\":false}",
+                      fns, res) == 0,
+        "normalize big widget");
+  Check(JsonField(res, "width") == "512", "normalize widget downscaled to 512");
+
+  // W2：DecodeLimits 按用途拦截超尺寸图
+  skin::Animation limited;
+  skin::DecodeLimits bg_lim{8192, 400, 8192ULL * 400};
+  Check(!skin::DecodeFile(big_bg.wstring(), limited, 1, bg_lim), "DecodeLimits rejects 800x800 for bg");
+  skin::DecodeLimits ok_lim{8192, 800, 8192ULL * 800};
+  Check(skin::DecodeFile(big_bg.wstring(), limited, 1, ok_lim) && limited.width == 800, "DecodeLimits accepts within cap");
+
+  // W7 & W8：整数项取整、分块缺省沿用整体、decorations_enabled 按 frame_mode 推断
+  {
+    std::string out_json;
+    const std::string w78 =
+        "{\"page_size\":4.6,\"frame_slice_top\":3.7,\"frame_mode\":\"pieces\","
+        "\"frame_scale\":3,\"frame_edge\":\"tile\",\"frame_pixelated\":true,"
+        "\"frame_piece_top\":\"t.png\"}";
+    Check(WriteAppearanceJson(user, w78, out_json) == 0, "w7/w8 write");
+    const std::string saved = ReadAppearanceJson(user);
+    Check(JsonField(saved, "page_size") == "5" && JsonField(saved, "frame_slice_top") == "4", "w7 integer rounding");
+    Check(JsonField(saved, "frame_part_top_scale") == "3" && JsonField(saved, "frame_part_top_edge") == "tile" &&
+              JsonField(saved, "frame_part_top_pixelated") == "true",
+          "w8 piece inherits global frame settings");
+    // frame_mode=pieces 且仅有 frame_image（无分块图）时 decorations_enabled 应推断为 false
+    const std::string w8_mode = "{\"frame_mode\":\"pieces\",\"frame_image\":\"whole.png\"}";
+    Check(WriteAppearanceJson(user, w8_mode, out_json) == 0, "w8 mode write");
+    Check(JsonField(ReadAppearanceJson(user), "decorations_enabled") == "false",
+          "w8 decorations_enabled respects frame_mode");
+  }
   fs::remove_all(dir, ec);
 }
 

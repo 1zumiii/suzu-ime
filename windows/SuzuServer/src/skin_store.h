@@ -26,6 +26,11 @@ SkinSlices AutoSkinSlices(const uint8_t* rgba, int width, int height);
 uint32_t ImportSkin(const std::string& user_dir_utf8, const std::string& payload_json, const SkinCoreFns& core,
                     std::string& out_result_json);
 
+// skin.normalize：{"role", "path", "pixelated"}
+// 外观包导入已处理过的图片时调用：解码并按本机用途上限缩放重编码进 skins\，像素画挂件顺便生成 SVG（C4）。
+uint32_t NormalizeSkin(const std::string& user_dir_utf8, const std::string& payload_json, const SkinCoreFns& core,
+                       std::string& out_result_json);
+
 // skin.slices：{"image"} -> 四条切线
 uint32_t ReadSkinSlices(const std::string& user_dir_utf8, const std::string& payload_json,
                         std::string& out_result_json);

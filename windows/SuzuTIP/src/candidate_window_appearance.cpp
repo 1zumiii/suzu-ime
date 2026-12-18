@@ -58,7 +58,9 @@ void CandidateWindow::ReloadAppearanceIfNeeded() {
     // 设置程序可能用同一个文件名覆盖了图片，隔一会儿查一次修改时间
     if (now - last_skin_check_ms_ >= kSkinCheckIntervalMs) {
       last_skin_check_ms_ = now;
-      if (skin_.Sync(appearance_, GetUserDir())) anim_epoch_ms_ = now;
+      if (skin_.BeginSync(appearance_, GetUserDir(), hwnd_, kMsgSkinReady)) {
+        anim_epoch_ms_ = now;
+      }
     }
     return;
   }
@@ -94,7 +96,9 @@ void CandidateWindow::ReloadAppearanceIfNeeded() {
   appearance_mtime_ = attr.ftLastWriteTime;
   appearance_loaded_ = true;
   last_skin_check_ms_ = now;
-  if (skin_.Sync(appearance_, GetUserDir())) anim_epoch_ms_ = now;
+  if (skin_.BeginSync(appearance_, GetUserDir(), hwnd_, kMsgSkinReady)) {
+    anim_epoch_ms_ = now;
+  }
 }
 
 void CandidateWindow::UpdateCanvas() {
@@ -135,8 +139,7 @@ void CandidateWindow::UpdateAnimationTimer() {
   UINT ms = 0;
   if (appearance_.decorations_enabled && IsWindowVisible(hwnd_) != FALSE) {
     const bool widget = has_rows_ && !toast_mode_ && skin_.HasWidget();
-    ms = skin_.NextFrameDelayMs(skin_.BackgroundScrolls(appearance_), widget,
-                                AnimationElapsed());
+    ms = skin_.NextFrameDelayMs(appearance_, widget, AnimationElapsed(), scale_);
   }
   if (ms == 0) {
     if (anim_timer_) KillTimer(hwnd_, kAnimTimerId);
@@ -150,9 +153,35 @@ void CandidateWindow::UpdateAnimationTimer() {
 
 bool CandidateWindow::HandleSkinMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
                                         LRESULT& result) {
+  if (msg == kMsgSkinReady) {
+    if (skin_.ApplyAsyncResults(appearance_)) {
+      anim_epoch_ms_ = GetTickCount64();
+      if (IsWindowVisible(hwnd) != FALSE && width_ > 0 && height_ > 0) {
+        UpdateCanvas();
+        if (has_last_anchor_) {
+          POINT pos = ComputeWindowPos(last_anchor_, width_, height_);
+          Render(&pos);
+        } else {
+          Render();
+        }
+        UpdateAnimationTimer();
+      }
+    }
+    result = 0;
+    return true;
+  }
   if (msg == WM_TIMER && wparam == kAnimTimerId) {
     if (IsWindowVisible(hwnd) != FALSE) {
-      Render();
+      const double elapsed = AnimationElapsed();
+      const int cur_scroll =
+          skin_.ScrollPixelOffset(appearance_, static_cast<float>(width_),
+                                  static_cast<float>(height_), elapsed, scale_);
+      const bool widget = has_rows_ && !toast_mode_ && skin_.HasWidget();
+      const size_t cur_frame = widget ? skin_.WidgetFrameIndex(elapsed) : 0;
+      // 滚动取整后像素位置没变且挂件帧号没变时跳过整窗重画（W4）
+      if (cur_scroll != last_scroll_px_ || cur_frame != last_widget_frame_) {
+        Render();
+      }
       UpdateAnimationTimer();
     } else {
       KillTimer(hwnd, kAnimTimerId);
@@ -161,19 +190,7 @@ bool CandidateWindow::HandleSkinMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
     result = 0;
     return true;
   }
-  if (msg == WM_NCHITTEST) {
-    // 面板以外（阴影、装饰、挂件）点击穿透到下面的窗口
-    RECT wr{};
-    GetWindowRect(hwnd, &wr);
-    const LONG px = static_cast<short>(LOWORD(lparam));
-    const LONG py = static_cast<short>(HIWORD(lparam));
-    const LONG left = wr.left + margin_left_;
-    const LONG top = wr.top + margin_top_;
-    if (px < left || py < top || px >= left + width_ || py >= top + height_) {
-      result = HTTRANSPARENT;
-      return true;
-    }
-  }
+  (void)lparam;
   return false;
 }
 

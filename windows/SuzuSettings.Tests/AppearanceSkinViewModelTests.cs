@@ -284,8 +284,8 @@ public class AppearanceSkinViewModelTests
     [Fact]
     public async Task Importing_a_package_keeps_local_behavior_and_can_be_restored()
     {
-        string preset = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "macos", "SuzuSettings", "Resources", "Octopet.zip");
-        if (!File.Exists(preset)) return;
+        string preset = Path.Combine(AppContext.BaseDirectory, "Resources", "Octopet.zip");
+        Assert.True(File.Exists(preset), $"找不到随仓预设包：{preset}");
         string dir = Path.Combine(Path.GetTempPath(), "suzu-vm-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -298,6 +298,11 @@ public class AppearanceSkinViewModelTests
             Assert.True(vm.DecorationsEnabled);
             Assert.Equal("vertical", _service.SavedAppearance!.Layout);
             Assert.Equal(7, _service.SavedAppearance.PageSize);
+            // C4：3 张展示图（背景、挂件、上边分块）必须全部经服务端 skin.normalize 处理
+            Assert.Equal(3, _service.SkinNormalizes.Count);
+            Assert.Contains(_service.SkinNormalizes, x => x.Role == "background");
+            Assert.Contains(_service.SkinNormalizes, x => x.Role == "widget" && x.Pixelated);
+            Assert.Contains(_service.SkinNormalizes, x => x.Role == "piece");
             Assert.Equal(6, Directory.GetFiles(Path.Combine(dir, "skins")).Length);
             Assert.Equal("dark", Saved.Text("other_theme"));   // 本机原来的样式成了另一套
             Assert.True(vm.CanRestorePrevious);
@@ -318,6 +323,46 @@ public class AppearanceSkinViewModelTests
         {
             if (Directory.Exists(dir)) Directory.Delete(dir, true);
         }
+    }
+
+    [Fact]
+    public async Task ViewModel_decorations_switch_swaps_basic_styles_and_preview_badge_geometry()
+    {
+        AppearanceViewModel vm = await LoadAsync("""{"theme":"dark","font_size":16.5,"badge_scale":1.5,"badge_offset_x":2,"badge_offset_y":3}""");
+        Assert.Equal(16.5, vm.FontSize);
+        PreviewCandidate first = vm.PreviewCandidates[0];
+        Assert.Equal(Math.Round(16.5 * 0.74 * 1.5, 2), first.BadgeSide);
+        Assert.Equal(2, first.BadgeOffsetX);
+        Assert.Equal(-3, first.BadgeShiftY);
+
+        // 开启个性装饰：首次开启沿用当前样式并保存另一套
+        vm.DecorationsEnabled = true;
+        Assert.True(vm.DecorationsEnabled);
+        Assert.Equal("dark", vm.Theme);
+
+        // 装饰态下切到浅色
+        vm.ThemeIndex = 1;
+        Assert.Equal("light", vm.Theme);
+
+        // 关掉个性装饰：换回开启前的深色样式
+        vm.DecorationsEnabled = false;
+        Assert.False(vm.DecorationsEnabled);
+        Assert.Equal("dark", vm.Theme);
+    }
+
+    [Fact]
+    public async Task Dragging_piece_offset_does_not_rebuild_piece_cells()
+    {
+        AppearanceViewModel vm = await LoadAsync("""{"decorations_enabled":true,"frame_mode":"pieces","frame_piece_top":"p.png"}""");
+        vm.SelectedPiece = "top";
+        int cellNotifies = 0;
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(AppearanceViewModel.PieceCells)) cellNotifies++;
+        };
+        vm.PieceX = 4;
+        vm.PieceY = -2;
+        Assert.Equal(0, cellNotifies);
     }
 
     [Fact]

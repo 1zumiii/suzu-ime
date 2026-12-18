@@ -28,6 +28,9 @@ public interface ISettingsService
     /// <summary>导入或重新处理一张装饰图片（skin.import）。服务端只写图片文件，不改外观、不删旧图。</summary>
     Task<SkinImportResult> ImportSkinAsync(SkinImportRequest request);
 
+    /// <summary>归一化外观包里已处理过的展示图片（skin.normalize）：按用途上限缩放重编码进 skins，像素画挂件顺便生成 SVG。</summary>
+    Task<SkinImportResult> NormalizeSkinAsync(string role, string path, bool pixelated);
+
     /// <summary>自动识别边框图片的九宫格切线（skin.slices）。</summary>
     Task<(SkinSlices? Slices, string? Error)> ReadSkinSlicesAsync(string image);
 

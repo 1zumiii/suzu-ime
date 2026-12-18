@@ -435,18 +435,18 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
 
     /// <summary>当前设置对应的保存载荷。</summary>
     public AppearanceSettings ToSettings() =>
-        new(Layout, (int)FontSize, EffectivePageSize, ShowComment, Theme)
+        new(Layout, FontSize, EffectivePageSize, ShowComment, Theme)
         {
             FontFamily = FontFamily,
-            LabelFontSize = (int)LabelFontSize,
+            LabelFontSize = LabelFontSize,
             BoldHighlight = BoldHighlight,
             Colors = _customColors,
-            CornerRadius = (int)CornerRadius,
-            ItemHeight = (int)ItemHeight,
-            ItemPaddingX = (int)ItemPaddingX,
-            ItemSpacing = (int)ItemSpacing,
-            PanelPaddingX = (int)PanelPaddingX,
-            PanelPaddingY = (int)PanelPaddingY,
+            CornerRadius = (int)Math.Round(CornerRadius),
+            ItemHeight = (int)Math.Round(ItemHeight),
+            ItemPaddingX = (int)Math.Round(ItemPaddingX),
+            ItemSpacing = (int)Math.Round(ItemSpacing),
+            PanelPaddingX = (int)Math.Round(PanelPaddingX),
+            PanelPaddingY = (int)Math.Round(PanelPaddingY),
             ShowPagination = ShowPagination,
             Extras = AppearanceExtras.From(_x),
         };
@@ -545,6 +545,21 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     }
 
     private readonly SemaphoreSlim _saveGate = new(1, 1);
+
+    /// <summary>取消排队中的自动保存并在保存锁内提交外观，防止与并发自动保存交错（C2）。</summary>
+    private async Task<(bool Ok, string? Error)> SaveUnderGateAsync(AppearanceSettings settings)
+    {
+        _saveCts?.Cancel();
+        await _saveGate.WaitAsync();
+        try
+        {
+            return await _service.SaveAppearanceAsync(settings);
+        }
+        finally
+        {
+            _saveGate.Release();
+        }
+    }
 
     private void RebuildPreview()
     {

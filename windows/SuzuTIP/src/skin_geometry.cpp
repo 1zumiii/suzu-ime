@@ -19,17 +19,19 @@ RectF Offset(const RectF& r, float dx, float dy) noexcept {
 bool BackgroundStrip(float box_w, float box_h, float img_w, float img_h, bool pixelated,
                      float align, bool repeat, bool scroll, Strip& out) noexcept {
   if (!(box_w > 0 && box_h > 0 && img_w > 0 && img_h > 0)) return false;
+  constexpr int kMaxStripCount = 512;
   // 浮点误差不应让刚好整除的高度多放大一倍
   const float tile_h =
       pixelated ? img_h * std::max(1.0f, std::ceil(box_h / img_h - 1e-4f)) : box_h;
-  const float tile_w = img_w * tile_h / img_h;
+  // 极窄图给段宽设 1 像素下限，并限制段数上限，避免每帧发出成千上万次绘制调用
+  const float tile_w = std::max(1.0f, img_w * tile_h / img_h);
   out.tile_w = tile_w;
   out.tile_h = tile_h;
   out.y = (box_h - tile_h) / 2;
   if (scroll) {
     // 滚动：从左边开始，多铺一段，向左移动一段的宽度后无缝回到起点
     out.first_x = 0;
-    out.count = static_cast<int>(std::ceil(box_w / tile_w)) + 1;
+    out.count = std::min(kMaxStripCount, static_cast<int>(std::ceil(box_w / tile_w)) + 1);
     return true;
   }
   const float aligned = align * (box_w - tile_w);
@@ -40,7 +42,7 @@ bool BackgroundStrip(float box_w, float box_h, float img_w, float img_h, bool pi
   }
   // 重复拼接：保持对齐那一段的位置，向两边补齐
   out.first_x = aligned - std::ceil(std::max(0.0f, aligned) / tile_w) * tile_w;
-  out.count = std::max(1, static_cast<int>(std::ceil((box_w - out.first_x) / tile_w)));
+  out.count = std::clamp(static_cast<int>(std::ceil((box_w - out.first_x) / tile_w)), 1, kMaxStripCount);
   return true;
 }
 

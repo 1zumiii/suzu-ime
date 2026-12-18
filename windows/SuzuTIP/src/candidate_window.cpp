@@ -330,9 +330,9 @@ bool CandidateWindow::EnsureCreated() {
     return false;
   }
   hwnd_ = CreateWindowExW(
-      // 分层窗口：内容由 Render 用 UpdateLayeredWindow 整块送出，带每像素透明度，
-      // 圆角外面和阴影是半透明的。
-      WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED,
+      // 分层窗口：内容由 Render 用 UpdateLayeredWindow 整块送出，带每像素透明度。
+      // 候选窗不处理鼠标点击，直接加 WS_EX_TRANSPARENT 让整窗跨进程点击穿透（W5）。
+      WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT,
       kCandidateWndClass, L"", WS_POPUP, 0, 0, 200, 48, nullptr, nullptr,
       ResolveModuleInstance(), this);
   return hwnd_ != nullptr;
@@ -721,12 +721,16 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
   height_ = static_cast<int>(std::ceil(y + pad_y));
 
   UpdateCanvas();
-  Render();
   if (has_anchor || visible) {
-    PlaceAt(anchor, width_, height_, true);
+    // 先算位置，通过 UpdateLayeredWindow 一次原子提交位置与尺寸，避免边距变化闪错位（W6）
+    const POINT pos = ComputeWindowPos(anchor, width_, height_);
+    Render(&pos);
+    SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     if (pending_show_) KillTimer(hwnd_, kPendingTimerId);
     pending_show_ = false;
   } else {
+    Render();
     // Wait for the host to report a caret position (Reposition); the timer
     // shows the window near the focus window if the host never does.
     pending_show_ = true;
@@ -735,10 +739,9 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
   UpdateAnimationTimer();
 }
 
-void CandidateWindow::PlaceAt(const RECT& anchor_rect,
-                              int width,
-                              int height,
-                              bool show) {
+POINT CandidateWindow::ComputeWindowPos(const RECT& anchor_rect,
+                                        int width,
+                                        int height) const {
   int x = anchor_rect.left;
   int y = anchor_rect.bottom + 4;
   HMONITOR mon = MonitorFromRect(&anchor_rect, MONITOR_DEFAULTTONEAREST);
@@ -751,8 +754,16 @@ void CandidateWindow::PlaceAt(const RECT& anchor_rect,
     if (y + height > wa.bottom) y = anchor_rect.top - height - 4;
     if (y < wa.top) y = wa.top;
   }
+  return POINT{x - margin_left_, y - margin_top_};
+}
+
+void CandidateWindow::PlaceAt(const RECT& anchor_rect,
+                              int width,
+                              int height,
+                              bool show) {
+  const POINT pos = ComputeWindowPos(anchor_rect, width, height);
   // 窗口比面板大（阴影、装饰、挂件），按面板位置摆放。
-  SetWindowPos(hwnd_, HWND_TOPMOST, x - margin_left_, y - margin_top_,
+  SetWindowPos(hwnd_, HWND_TOPMOST, pos.x, pos.y,
                width + margin_left_ + margin_right_, height + margin_top_ + margin_bottom_,
                SWP_NOACTIVATE | (show ? SWP_SHOWWINDOW : 0));
 }
@@ -815,8 +826,10 @@ void CandidateWindow::ShowModeToast(bool ascii_mode,
   height_ = static_cast<int>(std::ceil(box_h));
 
   UpdateCanvas();
-  Render();
-  PlaceAt(anchor, width_, height_, true);
+  const POINT pos = ComputeWindowPos(anchor, width_, height_);
+  Render(&pos);
+  SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
   SetTimer(hwnd_, kToastTimerId, kToastTimeoutMs, nullptr);
   UpdateAnimationTimer();
 }
@@ -838,6 +851,7 @@ void CandidateWindow::Destroy() {
   pending_show_ = false;
   toast_mode_ = false;
   has_last_anchor_ = false;
+  skin_.CancelAsync();
   // 先销毁窗口（期间可能还会收到 WM_PAINT），再释放绘制资源。
   if (hwnd_ != nullptr) {
     HWND hwnd = hwnd_;
@@ -855,6 +869,7 @@ void CandidateWindow::Destroy() {
   anim_timer_ = false;
   skin_.ReleaseDeviceResources();
   SafeRelease(rt_);
+  ReleaseDib();
   SafeRelease(format_);
   format_dpi_ = 0;
   format_font_size_ = 0.0f;
@@ -996,13 +1011,11 @@ void CandidateWindow::DrawMarker(const Run& r, ID2D1SolidColorBrush* brush) {
   brush->SetOpacity(old_opacity);
 }
 
-void CandidateWindow::Render() {
-  if (hwnd_ == nullptr || d2d_ == nullptr || width_ <= 0 || height_ <= 0) {
-    return;
+bool CandidateWindow::EnsureDib(HDC screen, int full_w, int full_h) {
+  if (dib_dc_ != nullptr && dib_bmp_ != nullptr && dib_w_ == full_w && dib_h_ == full_h) {
+    return true;
   }
-  const int full_w = width_ + margin_left_ + margin_right_;
-  const int full_h = height_ + margin_top_ + margin_bottom_;
-
+  ReleaseDib();
   BITMAPINFO bi{};
   bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
   bi.bmiHeader.biWidth = full_w;
@@ -1010,17 +1023,52 @@ void CandidateWindow::Render() {
   bi.bmiHeader.biPlanes = 1;
   bi.bmiHeader.biBitCount = 32;
   bi.bmiHeader.biCompression = BI_RGB;
-  HDC screen = GetDC(nullptr);
   HDC mem = CreateCompatibleDC(screen);
   void* bits = nullptr;
   HBITMAP bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
   if (mem == nullptr || bmp == nullptr) {
     if (bmp != nullptr) DeleteObject(bmp);
     if (mem != nullptr) DeleteDC(mem);
+    return false;
+  }
+  dib_dc_ = mem;
+  dib_bmp_ = bmp;
+  dib_old_bmp_ = SelectObject(dib_dc_, dib_bmp_);
+  dib_w_ = full_w;
+  dib_h_ = full_h;
+  return true;
+}
+
+void CandidateWindow::ReleaseDib() noexcept {
+  if (dib_dc_ != nullptr) {
+    if (dib_old_bmp_ != nullptr) {
+      SelectObject(dib_dc_, dib_old_bmp_);
+      dib_old_bmp_ = nullptr;
+    }
+    DeleteDC(dib_dc_);
+    dib_dc_ = nullptr;
+  }
+  if (dib_bmp_ != nullptr) {
+    DeleteObject(dib_bmp_);
+    dib_bmp_ = nullptr;
+  }
+  dib_w_ = 0;
+  dib_h_ = 0;
+}
+
+void CandidateWindow::Render(const POINT* dst_pos) {
+  if (hwnd_ == nullptr || d2d_ == nullptr || width_ <= 0 || height_ <= 0) {
+    return;
+  }
+  const int full_w = width_ + margin_left_ + margin_right_;
+  const int full_h = height_ + margin_top_ + margin_bottom_;
+
+  HDC screen = GetDC(nullptr);
+  if (!EnsureDib(screen, full_w, full_h)) {
     ReleaseDC(nullptr, screen);
     return;
   }
-  HGDIOBJ old_bmp = SelectObject(mem, bmp);
+  HDC mem = dib_dc_;
 
   const Palette pal = [&] {
     Palette p = (appearance_.theme != ThemeMode::kCustom) ? BuiltinPalette(dark_) : [&] {
@@ -1054,6 +1102,10 @@ void CandidateWindow::Render() {
                std::min(w, h) * 0.5f);
   const AppearanceConfig& ap = appearance_;
   const double elapsed = AnimationElapsed();
+  last_scroll_px_ = skin_.ScrollPixelOffset(ap, w, h, elapsed, s);
+  last_widget_frame_ = (has_rows_ && !toast_mode_ && skin_.HasWidget())
+                           ? skin_.WidgetFrameIndex(elapsed)
+                           : 0;
 
   for (int attempt = 0; attempt < 2; ++attempt) {
     if (rt_ == nullptr) {
@@ -1226,11 +1278,14 @@ void CandidateWindow::Render() {
   POINT src{0, 0};
   SIZE size{full_w, full_h};
   BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-  UpdateLayeredWindow(hwnd_, screen, nullptr, &size, mem, &src, 0, &blend,
+  POINT pos_copy{};
+  POINT* ppt_dst = nullptr;
+  if (dst_pos != nullptr) {
+    pos_copy = *dst_pos;
+    ppt_dst = &pos_copy;
+  }
+  UpdateLayeredWindow(hwnd_, screen, ppt_dst, &size, mem, &src, 0, &blend,
                       ULW_ALPHA);
-  SelectObject(mem, old_bmp);
-  DeleteObject(bmp);
-  DeleteDC(mem);
   ReleaseDC(nullptr, screen);
 }
 

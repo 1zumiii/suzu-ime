@@ -131,9 +131,25 @@ internal sealed class FakeSettingsService : ISettingsService
     /// <summary>设了就按请求决定 skin.import 的结果；默认按用途生成新文件名。</summary>
     public Func<SkinImportRequest, SkinImportResult>? SkinImporter { get; set; }
     public List<SkinImportRequest> SkinImports { get; } = new();
+    public List<(string Role, string Path, bool Pixelated)> SkinNormalizes { get; } = new();
+    public Func<string, string, bool, SkinImportResult>? SkinNormalizer { get; set; }
     public List<string> RemovedSkins { get; } = new();
     public SkinSlices? Slices { get; set; } = new(4, 5, 6, 7);
     private int _skinSerial;
+
+    public Task<SkinImportResult> NormalizeSkinAsync(string role, string path, bool pixelated)
+    {
+        SkinNormalizes.Add((role, path, pixelated));
+        if (SkinNormalizer != null) return Task.FromResult(SkinNormalizer(role, path, pixelated));
+        string name = $"{role}-norm-{++_skinSerial}.png";
+        if (Status.Item2?.UserDir is { Length: > 0 } userDir && File.Exists(path))
+        {
+            string dir = Path.Combine(userDir, "skins");
+            Directory.CreateDirectory(dir);
+            File.Copy(path, Path.Combine(dir, name), overwrite: true);
+        }
+        return Task.FromResult(new SkinImportResult(true, null, name, "", pixelated, 32, 16, 1, null));
+    }
 
     public Task<SkinImportResult> ImportSkinAsync(SkinImportRequest request)
     {

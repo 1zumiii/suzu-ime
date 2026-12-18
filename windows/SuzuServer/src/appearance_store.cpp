@@ -34,6 +34,7 @@ struct NumberSpec {
   double min;
   double max;
   double def;
+  bool integer = false;
 };
 struct BoolSpec {
   const char* key;
@@ -102,7 +103,7 @@ constexpr EnumSpec kBasicEnums[] = {
 
 // 行为项：不属于基础样式。
 constexpr NumberSpec kBehaviorNumbers[] = {
-    {"page_size", 3, 9, 5},
+    {"page_size", 3, 9, 5, true},
 };
 constexpr BoolSpec kBehaviorBools[] = {
     {"show_comment", true},
@@ -118,10 +119,10 @@ constexpr NumberSpec kDecorNumbers[] = {
     {"widget_size", 16, 160, 40},
     {"widget_x", -600, 600, 8},
     {"widget_y", -160, 160, 0},
-    {"frame_slice_top", 0, 16384, 0},
-    {"frame_slice_right", 0, 16384, 0},
-    {"frame_slice_bottom", 0, 16384, 0},
-    {"frame_slice_left", 0, 16384, 0},
+    {"frame_slice_top", 0, 16384, 0, true},
+    {"frame_slice_right", 0, 16384, 0, true},
+    {"frame_slice_bottom", 0, 16384, 0, true},
+    {"frame_slice_left", 0, 16384, 0, true},
     {"frame_scale", 0.25, 8, 2},
 };
 constexpr BoolSpec kDecorBools[] = {
@@ -219,7 +220,7 @@ class Writer {
         error_ = key + " 必须在 " + FormatNumber(n.min) + " 到 " + FormatNumber(n.max) + " 之间";
         return false;
       }
-      value = v->num;
+      value = n.integer ? std::clamp(std::round(v->num), n.min, n.max) : v->num;
     }
     Emit(key, FormatNumber(value));
     return true;
@@ -360,7 +361,9 @@ bool WriteBasic(Writer& w, const std::string& prefix) {
 }
 
 // 分块边框的一块：有图片时才写缩放、偏移等参数。像素画缩放取 1～8 的整数，其余 0.25～2。
-bool WritePiece(Writer& w, const std::string& piece) {
+// 一项分块参数都没写时沿用整体的 frame_scale / frame_edge / frame_pixelated，与候选窗和 Mac clamped() 一致（W8）。
+bool WritePiece(Writer& w, const std::string& piece, double global_scale, const char* global_edge,
+                bool global_pixelated) {
   bool ok = true;
   const std::string image = w.File("frame_piece_" + piece, ok);
   if (!ok) return false;
@@ -368,9 +371,12 @@ bool WritePiece(Writer& w, const std::string& piece) {
   if (!ok || image.empty()) return ok;
 
   const std::string p = "frame_part_" + piece + "_";
-  bool pixelated = false;
+  const bool explicit_part = w.Has(p + "scale") || w.Has(p + "x") || w.Has(p + "y") ||
+                             w.Has(p + "edge") || w.Has(p + "pixelated") ||
+                             w.Has(p + "remove_background") || w.Has(p + "restore_pixels");
+  bool pixelated = explicit_part ? false : global_pixelated;
   if (const auto* v = w.Find(p + "pixelated"); v && v->kind == Value::Bool) pixelated = v->b;
-  double scale = 0.5;
+  double scale = explicit_part ? 0.5 : global_scale;
   if (const auto* v = w.Find(p + "scale")) {
     if (v->kind != Value::Number || v->num < 0.25 || v->num > 8) {
       return w.Number(NumberSpec{"scale", 0.25, 8, 0.5}, p);  // 借用统一的报错
@@ -381,8 +387,10 @@ bool WritePiece(Writer& w, const std::string& piece) {
   w.Emit(p + "scale", FormatNumber(scale));
   if (!w.Number(NumberSpec{"x", -64, 64, 0}, p)) return false;
   if (!w.Number(NumberSpec{"y", -64, 64, 0}, p)) return false;
-  if (!w.Enum(EnumSpec{"edge", "stretch", "|tile|stretch|"}, p)) return false;
-  if (!w.Bool(BoolSpec{"pixelated", false}, p)) return false;
+  if (!w.Enum(EnumSpec{"edge", explicit_part ? "stretch" : global_edge, "|tile|stretch|"}, p)) {
+    return false;
+  }
+  if (!w.Bool(BoolSpec{"pixelated", explicit_part ? false : global_pixelated}, p)) return false;
   if (!w.Bool(BoolSpec{"remove_background", false}, p)) return false;
   return w.Bool(BoolSpec{"restore_pixels", false}, p);
 }
@@ -428,18 +436,44 @@ bool Normalize(const JsonKV& kv, std::string& out_json, std::string& out_error) 
     if (!w.Color(c)) return false;
   }
   if (!w.Anchor("background_align", 0) || !w.Anchor("widget_anchor", 0)) return false;
+
+  // 记录整体边框参数，供分块缺省值沿用与 decorations_enabled 推断（W8）
+  const auto* fm_val = w.Find("frame_mode");
+  const bool frame_pieces_mode = (fm_val && fm_val->kind == Value::String && fm_val->str == "pieces");
+  double global_scale = 2.0;
+  if (const auto* fs_val = w.Find("frame_scale"); fs_val && fs_val->kind == Value::Number) {
+    global_scale = fs_val->num;
+  }
+  const char* global_edge = "tile";
+  if (const auto* fe_val = w.Find("frame_edge"); fe_val && fe_val->kind == Value::String && fe_val->str == "stretch") {
+    global_edge = "stretch";
+  }
+  bool global_pixelated = false;
+  if (const auto* fp_val = w.Find("frame_pixelated"); fp_val && fp_val->kind == Value::Bool) {
+    global_pixelated = fp_val->b;
+  }
+
   bool has_image = false;
   for (const char* key : kFiles) {
     bool ok = true;
     const std::string name = w.File(key, ok);
     if (!ok) return false;
     const std::string k = key;
-    if (!name.empty() && k.find("_source") == std::string::npos) has_image = true;
+    if (!name.empty() && k.find("_source") == std::string::npos) {
+      if (k == "frame_image") {
+        if (!frame_pieces_mode) has_image = true;
+      } else {
+        has_image = true;
+      }
+    }
   }
   for (const char* piece : kPieces) {
-    if (!WritePiece(w, piece)) return false;
-    if (const auto* v = w.Find(std::string("frame_piece_") + piece); v && v->kind == Value::String && !v->str.empty()) {
-      has_image = true;
+    if (!WritePiece(w, piece, global_scale, global_edge, global_pixelated)) return false;
+    if (frame_pieces_mode) {
+      if (const auto* v = w.Find(std::string("frame_piece_") + piece);
+          v && v->kind == Value::String && !v->str.empty()) {
+        has_image = true;
+      }
     }
   }
   // 总开关：旧文件没有这个键时，按原来有没有装饰推断

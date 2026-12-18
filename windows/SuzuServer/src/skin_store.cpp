@@ -391,6 +391,90 @@ uint32_t ImportSkin(const std::string& user_dir_utf8, const std::string& payload
   return SUZU_OK;
 }
 
+uint32_t NormalizeSkin(const std::string& user_dir_utf8, const std::string& payload_json, const SkinCoreFns& core,
+                       std::string& out) {
+  JsonKV kv;
+  std::string perr;
+  if (!json::parse_flat_object(payload_json, &kv, &perr)) return Fail(SUZU_E_VALIDATION, "请求格式不对：" + perr, out);
+  const std::string role = Str(kv, "role");
+  const bool is_background = role == "background", is_widget = role == "widget", is_frame = role == "frame",
+             is_piece = role == "piece";
+  if (!is_background && !is_widget && !is_frame && !is_piece) return Fail(SUZU_E_VALIDATION, "未知的图片用途", out);
+  const std::string path_utf8 = Str(kv, "path");
+  if (path_utf8.empty()) return Fail(SUZU_E_VALIDATION, "缺少图片路径", out);
+  const bool pixelated = Bool(kv, "pixelated", false);
+
+  const fs::path dir = SkinsPath(user_dir_utf8);
+  std::error_code ec;
+  fs::create_directories(dir, ec);
+  if (!fs::is_directory(dir, ec)) return Fail(SUZU_E_IO, "无法创建图片目录", out);
+
+  const size_t max_frames = is_widget ? kMaxFrames : 1;
+  const fs::path picked(Utf8ToWide(path_utf8));
+  std::vector<uint8_t> bytes;
+  skin::Animation anim;
+  if (picked.empty() || !picked.is_absolute() || !ReadBytes(picked, bytes) ||
+      !skin::DecodeBytes(bytes.data(), bytes.size(), anim, max_frames) || anim.frames.empty()) {
+    return Fail(SUZU_E_VALIDATION, kUnreadable, out);
+  }
+
+  if (is_background) {
+    const double k = std::min({1.0, double(kMaxSide) / std::max(anim.width, anim.height),
+                               std::sqrt(kMaxTotalPixels / (double(anim.width) * anim.height))});
+    if (k < 1 && !Downscale(anim, static_cast<int>(std::max(anim.width, anim.height) * k))) {
+      return Fail(SUZU_E_INTERNAL, kUnreadable, out);
+    }
+    if (anim.height > kBackgroundMaxHeight) {
+      const int side = static_cast<int>(
+          std::lround(double(std::max(anim.width, anim.height)) * kBackgroundMaxHeight / anim.height));
+      if (!Downscale(anim, std::min(side, kMaxSide))) return Fail(SUZU_E_INTERNAL, kUnreadable, out);
+    }
+    if (anim.frames.size() > 1) anim = FirstFrame(anim);
+  } else {
+    if (!is_widget && anim.frames.size() > 1) anim = FirstFrame(anim);
+    if (!Downscale(anim, kWidgetMaxSide)) return Fail(SUZU_E_INTERNAL, kUnreadable, out);
+    // 挂件总帧像素预算与候选窗保持一致（32 MB / 4 = 8,388,608 像素）
+    constexpr size_t kWidgetMaxTotalPixels = 8'388'608;
+    const size_t per_frame = size_t(anim.width) * anim.height;
+    if (is_widget && per_frame > 0) {
+      const size_t max_keep = std::max<size_t>(1, kWidgetMaxTotalPixels / per_frame);
+      if (anim.frames.size() > max_keep) {
+        anim.frames.resize(max_keep);
+        if (anim.delays.size() > max_keep) anim.delays.resize(max_keep);
+      }
+    }
+  }
+
+  // 像素画挂件尝试生成 SVG，让导入的外观包也能“导出 SVG”（不改动已处理好的像素数据）
+  std::string svg;
+  if (is_widget && pixelated && core.process != nullptr && core.free_image != nullptr) {
+    Processed probe;
+    if (ProcessWidget(core, anim, false, true, probe) == SUZU_OK && probe.pixel_art && !probe.svg.empty()) {
+      svg = std::move(probe.svg);
+    }
+  }
+
+  const std::string image = UniqueName(dir, role, "png");
+  const fs::path image_path = dir / fs::path(Utf8ToWide(image));
+  if (!skin::EncodePngFile(image_path.wstring(), anim)) {
+    RemoveQuietly(image_path);
+    return Fail(SUZU_E_IO, "保存图片失败", out);
+  }
+  std::string svg_name;
+  if (!svg.empty()) {
+    svg_name = image.substr(0, image.size() - 4) + ".svg";
+    if (!WriteBytes(dir / fs::path(Utf8ToWide(svg_name)), svg.data(), svg.size())) svg_name.clear();
+  }
+
+  std::string res = "{\"image\":" + json::quote(image) +
+                    ",\"width\":" + std::to_string(anim.width) +
+                    ",\"height\":" + std::to_string(anim.height) +
+                    ",\"frames\":" + std::to_string(anim.frames.size());
+  if (!svg_name.empty()) res += ",\"svg\":" + json::quote(svg_name);
+  out = res + "}";
+  return SUZU_OK;
+}
+
 uint32_t ReadSkinSlices(const std::string& user_dir_utf8, const std::string& payload_json, std::string& out) {
   JsonKV kv;
   std::string perr;

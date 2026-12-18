@@ -330,6 +330,15 @@ void ControlDispatcher::DispatchSkin(const std::string& action,
     out_status = ImportSkin(ctx_.user_dir_utf8, payload_json, fns, out_result_json);
     return;
   }
+  if (action == "skin.normalize") {
+    SkinCoreFns fns;
+    if (const auto* api = bridge_.management_api()) {
+      fns.process = api->skin_process;
+      fns.free_image = api->skin_image_free;
+    }
+    out_status = NormalizeSkin(ctx_.user_dir_utf8, payload_json, fns, out_result_json);
+    return;
+  }
   if (action == "skin.slices") {
     out_status = ReadSkinSlices(ctx_.user_dir_utf8, payload_json, out_result_json);
     return;

@@ -217,6 +217,11 @@ void TestBackgroundGeometry() {
   EXPECT(BackgroundStrip(100, 32, 16, 8, true, 0, false, false, st));
   EXPECT(Near(st.tile_h, 32));
   EXPECT(!BackgroundStrip(100, 30, 0, 8, true, 0, false, false, st));
+  // W9：极窄长图（1×16384）段宽下限 1 像素，段数受上限约束，不失控
+  EXPECT(BackgroundStrip(600, 40, 1, 16384, false, 0, true, false, st));
+  EXPECT(st.tile_w >= 1.0f && st.count <= 512);
+  EXPECT(BackgroundStrip(600, 40, 1, 16384, false, 0, false, true, st));
+  EXPECT(st.tile_w >= 1.0f && st.count <= 512);
 
   const RectF fill = AspectRect(100, 50, 10, 10, true);
   EXPECT(Near(fill.left, 0) && Near(fill.top, -25) && Near(fill.right, 100) && Near(fill.bottom, 75));

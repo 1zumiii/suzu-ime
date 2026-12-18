@@ -438,25 +438,52 @@ public sealed class DecorPreviewLayer : Canvas
         Children.Add(element);
     }
 
-    /// <summary>
-    /// 从 skins 目录读图。GIF 会自动循环播放。
-    /// TODO(windows): XAML 的 Image 没有最近邻插值，像素画在预览里放大后会发虚（候选框里用 D2D 最近邻，不受影响）。
-    /// 要一致的话换成 Composition：LoadedImageSurface + CompositionSurfaceBrush.BitmapInterpolationMode = NearestNeighbor。
-    /// TODO(windows): BitmapImage 不播放 APNG（只显示第一帧），GIF 正常。
-    /// TODO(windows): 确认未打包的 WinUI 3 程序里 BitmapImage 能用 file:/// 地址读 %LOCALAPPDATA% 下的图片。
-    /// </summary>
+    // 按路径和修改时间缓存 BitmapImage，平铺多段或反复重建时不再每段都 File.Exists + new BitmapImage（C9）
+    private static readonly Dictionary<string, (DateTime MtimeUtc, BitmapImage? Image)> s_bitmapCache = new(StringComparer.OrdinalIgnoreCase);
+    private const int MaxBitmapCacheEntries = 32;
+
+    private static BitmapImage? GetCachedBitmap(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return null;
+        DateTime mtime;
+        try
+        {
+            if (!File.Exists(path))
+            {
+                s_bitmapCache.Remove(path);
+                return null;
+            }
+            mtime = File.GetLastWriteTimeUtc(path);
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+        if (s_bitmapCache.TryGetValue(path, out var entry) && entry.MtimeUtc == mtime)
+        {
+            return entry.Image;
+        }
+        if (s_bitmapCache.Count >= MaxBitmapCacheEntries)
+        {
+            s_bitmapCache.Clear();
+        }
+        var bmp = new BitmapImage(new Uri(path));
+        s_bitmapCache[path] = (mtime, bmp);
+        return bmp;
+    }
+
     private static Image MakeImage(string path)
     {
         var image = new Image { Stretch = Stretch.Fill, IsHitTestVisible = false };
-        if (path.Length > 0 && File.Exists(path))
+        if (path.Length > 0)
         {
             if (ApngFrames.TryGetCached(path) is { } cached)
             {
                 image.Source = cached.FrameAt(NowSeconds(), out _);
             }
-            else
+            else if (GetCachedBitmap(path) is { } bmp)
             {
-                image.Source = new BitmapImage(new Uri(path));
+                image.Source = bmp;
             }
         }
         return image;

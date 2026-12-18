@@ -60,21 +60,30 @@ public static class AppearanceArchive
         }
 
         JsonObject mac = AppearanceFormat.ToMac(s, colors, names);
-        string tmp = outputPath + ".tmp";
-        using (var zip = ZipFile.Open(tmp, ZipArchiveMode.Create))
+        // 用随机后缀临时文件，失败时清理，避免残留 .tmp 导致后续同名导出一直失败（C7）
+        string tmp = outputPath + "." + Guid.NewGuid().ToString("N")[..8] + ".tmp";
+        try
         {
-            ZipArchiveEntry json = zip.CreateEntry("appearance.json");
-            using (var w = new StreamWriter(json.Open(), new UTF8Encoding(false)))
+            using (var zip = ZipFile.Open(tmp, ZipArchiveMode.Create))
             {
-                w.Write(Sorted(mac).ToJsonString(new JsonSerializerOptions
+                ZipArchiveEntry json = zip.CreateEntry("appearance.json");
+                using (var w = new StreamWriter(json.Open(), new UTF8Encoding(false)))
                 {
-                    WriteIndented = true,
-                    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-                }));
+                    w.Write(Sorted(mac).ToJsonString(new JsonSerializerOptions
+                    {
+                        WriteIndented = true,
+                        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+                    }));
+                }
+                foreach (var (entry, path) in files) zip.CreateEntryFromFile(path, entry);
             }
-            foreach (var (entry, path) in files) zip.CreateEntryFromFile(path, entry);
+            File.Move(tmp, outputPath, overwrite: true);
         }
-        File.Move(tmp, outputPath, overwrite: true);
+        catch
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch (IOException) { }
+            throw;
+        }
     }
 
     private static JsonObject Sorted(JsonObject o)
@@ -104,7 +113,7 @@ public static class AppearanceArchive
         }
         bool valid = mac.ValueKind == JsonValueKind.Object &&
                      mac.TryGetProperty("suzuThemeVersion", out JsonElement ver) && ver.ValueKind == JsonValueKind.Number &&
-                     ver.GetDouble() == 1 &&
+                     ver.TryGetDouble(out double verNum) && verNum == 1 &&
                      mac.TryGetProperty("fontSize", out JsonElement fs) && fs.ValueKind == JsonValueKind.Number &&
                      mac.TryGetProperty("frameMode", out JsonElement fm) && fm.ValueKind == JsonValueKind.String &&
                      mac.TryGetProperty("backgroundImage", out JsonElement bi) && bi.ValueKind == JsonValueKind.String &&
@@ -130,7 +139,17 @@ public static class AppearanceArchive
                     es.ReadExactly(bytes);
                 }
                 remaining -= bytes.Length;
-                string ext = SniffExtension(bytes) ?? throw new InvalidArchiveException("无法读取外观包中的图片");
+                string? ext = SniffExtension(bytes);
+                if (ext == null)
+                {
+                    // 原图可能是 Mac 支持但 Windows 不认的格式（HEIC、TIFF 等）：丢掉 *_source 键，处理后的图照常导入（C3）
+                    if (key.EndsWith("_source", StringComparison.Ordinal))
+                    {
+                        flat[key] = "";
+                        continue;
+                    }
+                    throw new InvalidArchiveException("无法读取外观包中的图片");
+                }
                 local = role + "-" + id + "." + ext;
                 images[local] = bytes;
                 localByEntry[name] = local;

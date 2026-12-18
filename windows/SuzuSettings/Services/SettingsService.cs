@@ -389,6 +389,20 @@ public sealed class SettingsService : ISettingsService
         return ParseSkinImport(reply.ResultJson);
     }
 
+    public async Task<SkinImportResult> NormalizeSkinAsync(string role, string path, bool pixelated)
+    {
+        var payload = new Dictionary<string, object>
+        {
+            ["role"] = role,
+            ["path"] = path,
+            ["pixelated"] = pixelated,
+        };
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "skin.normalize", JsonSerializer.Serialize(payload), 60000);
+        if (reply.Status != ControlStatus.Ok) return SkinImportResult.Fail("没有连上输入法服务");
+        if (reply.ActionStatus != 0) return SkinImportResult.Fail(ErrorMessage(reply.ResultJson) ?? "无法读取这张图片");
+        return ParseSkinImport(reply.ResultJson);
+    }
+
     /// <summary>解析 skin.import 的结果。</summary>
     internal static SkinImportResult ParseSkinImport(string? json)
     {

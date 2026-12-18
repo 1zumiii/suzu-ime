@@ -155,14 +155,163 @@ public class AppearanceGalleryTests
     [Fact]
     public void Reads_the_bundled_mac_preset()
     {
-        string preset = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "macos", "SuzuSettings", "Resources", "Octopet.zip");
-        if (!File.Exists(preset)) return;
+        string preset = Path.Combine(AppContext.BaseDirectory, "Resources", "Octopet.zip");
+        Assert.True(File.Exists(preset), $"找不到随仓预设包：{preset}");
         AppearanceArchive.Contents c = AppearanceArchive.Read(preset);
         Assert.True(c.Settings.Extras.Flag("decorations_enabled"));
         Assert.Equal("pieces", c.Settings.Extras.Text("frame_mode"));
         Assert.Equal(-2.5, c.Settings.Extras.Number("frame_part_top_y"));
         Assert.Equal("custom", c.Settings.Extras.Text("shadow_mode"));
         Assert.Equal("#664FB49E", c.Settings.Colors.HighlightBackground);
+        Assert.Equal(17, c.Settings.FontSize);
+        Assert.Equal(12, c.Settings.LabelFontSize);
+        Assert.Equal(0.475, c.Settings.Extras.Number("frame_scale"));
+        Assert.Equal(-7, c.Settings.Extras.Number("widget_x"));
+        Assert.Equal(1, c.Settings.Extras.Number("widget_anchor"));
+        Assert.Equal(7, c.Settings.Extras.Number("background_scroll_speed"));
+        Assert.Equal(0.5, c.Settings.Extras.Number("badge_offset_x"));
         Assert.Equal(6, c.Images.Count);
+    }
+
+    [Fact]
+    public void Fractional_font_sizes_are_preserved_across_round_trip()
+    {
+        AppearanceSettings s = Parse("""{"font_size":16.5,"label_font_size":13.5}""");
+        Assert.Equal(16.5, s.FontSize);
+        Assert.Equal(13.5, s.LabelFontSize);
+        string json = AppearanceFormat.Serialize(s);
+        Assert.Contains("\"font_size\":16.5", json);
+        Assert.Contains("\"label_font_size\":13.5", json);
+        Assert.Equal(s, Parse(json));
+    }
+
+    [Fact]
+    public void Exported_mac_json_includes_all_seven_frame_part_fields()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "suzu-m5-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string skins = Path.Combine(dir, "skins");
+            Directory.CreateDirectory(skins);
+            byte[] png = { 0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0 };
+            File.WriteAllBytes(Path.Combine(skins, "piece-top.png"), png);
+
+            AppearanceSettings s = Parse("""
+                {"decorations_enabled":true,"frame_mode":"pieces","frame_piece_top":"piece-top.png",
+                 "frame_part_top_scale":0.75,"frame_part_top_y":-2}
+                """);
+            string zipPath = Path.Combine(dir, "out.zip");
+            AppearanceArchive.Export(s, AppearanceColors.Light, skins, zipPath);
+
+            using ZipArchive zip = ZipFile.OpenRead(zipPath);
+            using StreamReader sr = new(zip.GetEntry("appearance.json")!.Open());
+            using JsonDocument doc = JsonDocument.Parse(sr.ReadToEnd());
+            JsonElement root = doc.RootElement;
+            Assert.Equal(1, root.GetProperty("suzuThemeVersion").GetInt32());
+            JsonElement topPart = root.GetProperty("frameParts").GetProperty("top");
+            foreach (string field in new[] { "scale", "x", "y", "edge", "pixelated", "removeBackground", "restorePixels" })
+            {
+                Assert.True(topPart.TryGetProperty(field, out _), $"Mac ThemeArchive 要求 frameParts 每块写全 7 个字段，缺少：{field}");
+            }
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void Archive_handles_overflow_number_heic_source_and_path_traversal()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "suzu-bad-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            byte[] png = { 0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0 };
+            // 伪造 HEIC 文件头（ftypheic）
+            byte[] heic = { 0, 0, 0, 0x18, (byte)'f', (byte)'t', (byte)'y', (byte)'p', (byte)'h', (byte)'e', (byte)'i', (byte)'c' };
+
+            // 1. C1：超大数值 1e400 不崩溃，回退默认值；C3：HEIC 原图被丢弃，处理图照常导入
+            string zip1 = Path.Combine(dir, "overflow-and-heic.zip");
+            using (var z = ZipFile.Open(zip1, ZipArchiveMode.Create))
+            {
+                using (var w = new StreamWriter(z.CreateEntry("appearance.json").Open()))
+                {
+                    w.Write("""
+                        {"suzuThemeVersion":1,"fontSize":1e400,"frameMode":"whole",
+                         "backgroundImage":"bg.png","backgroundSource":"bg-orig.heic","widgetImage":""}
+                        """);
+                }
+                using (var s = z.CreateEntry("skins/bg.png").Open()) s.Write(png);
+                using (var s = z.CreateEntry("skins/bg-orig.heic").Open()) s.Write(heic);
+            }
+            AppearanceArchive.Contents c1 = AppearanceArchive.Read(zip1);
+            Assert.Equal(16, c1.Settings.FontSize);
+            Assert.NotEmpty(c1.Settings.Extras.Text("background_image"));
+            Assert.Equal("", c1.Settings.Extras.Text("background_source"));
+            Assert.Single(c1.Images);
+
+            // 2. 路径穿越文件名 ../evil.png 被拒绝
+            string zip2 = Path.Combine(dir, "traversal.zip");
+            using (var z = ZipFile.Open(zip2, ZipArchiveMode.Create))
+            {
+                using (var w = new StreamWriter(z.CreateEntry("appearance.json").Open()))
+                {
+                    w.Write("""
+                        {"suzuThemeVersion":1,"fontSize":16,"frameMode":"whole",
+                         "backgroundImage":"../evil.png","widgetImage":""}
+                        """);
+                }
+            }
+            Assert.Throws<AppearanceArchive.InvalidArchiveException>(() => AppearanceArchive.Read(zip2));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void AdoptOtherStyle_preserves_other_when_decor_state_matches()
+    {
+        AppearanceSettings current = Parse("""
+            {"decorations_enabled":true,"theme":"custom","color_panel_bg":"#111111",
+             "other_style_saved":true,"other_theme":"dark","other_font_size":14}
+            """);
+        AppearanceSettings imported = Parse("""
+            {"decorations_enabled":true,"theme":"custom","color_panel_bg":"#222222"}
+            """);
+        AppearanceSettings adopted = AppearanceFormat.AdoptOtherStyle(imported, current);
+        Assert.Equal("#222222", adopted.Colors.PanelBackground);
+        Assert.True(adopted.Extras.Flag("other_style_saved"));
+        Assert.Equal("dark", adopted.Extras.Text("other_theme"));
+        Assert.Equal(14, adopted.Extras.Number("other_font_size"));
+    }
+
+    [Fact]
+    public void Export_failure_cleans_up_temp_file_so_retry_succeeds()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "suzu-c7-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string skins = Path.Combine(dir, "skins");
+            Directory.CreateDirectory(skins);
+            string outZip = Path.Combine(dir, "export.zip");
+
+            // 引用不存在的图片使导出失败
+            AppearanceSettings broken = Parse("""{"background_image":"missing.png"}""");
+            Assert.Throws<AppearanceArchive.InvalidArchiveException>(
+                () => AppearanceArchive.Export(broken, AppearanceColors.Light, skins, outZip));
+            Assert.Empty(Directory.GetFiles(dir, "*.tmp"));
+
+            // 之后同名导出应当成功
+            AppearanceSettings ok = Parse("""{}""");
+            AppearanceArchive.Export(ok, AppearanceColors.Light, skins, outZip);
+            Assert.True(File.Exists(outZip));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
     }
 }

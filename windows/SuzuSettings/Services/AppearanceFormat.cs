@@ -94,16 +94,16 @@ public static class AppearanceFormat
             }
         }
 
-        int Int(string key) => (int)(double)values[key];
+        int Int(string key) => (int)Math.Round((double)values[key]);
         return new AppearanceSettings(
             Layout: (string)values["layout"],
-            FontSize: Int("font_size"),
+            FontSize: (double)values["font_size"],
             PageSize: Int("page_size"),
             ShowComment: (bool)values["show_comment"],
             Theme: (string)values["theme"])
         {
             FontFamily = (string)values["font_family"],
-            LabelFontSize = Int("label_font_size"),
+            LabelFontSize = (double)values["label_font_size"],
             BoldHighlight = (bool)values["bold_highlight"],
             Colors = new AppearanceColors(
                 (string)values["color_panel_bg"],

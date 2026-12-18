@@ -124,23 +124,44 @@ public sealed partial class AppearancePage : Page
 
     private async void Starry_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel is { CanChangeTheme: true } vm) await vm.ApplyStarryPresetAsync();
+        if (ViewModel is not { CanChangeTheme: true } vm) return;
+        await RunUiActionAsync(vm, () => vm.ApplyStarryPresetAsync(), "应用预设失败");
     }
 
     private async void ImportTheme_Click(object sender, RoutedEventArgs e)
     {
         if (ViewModel is not { } vm || WindowPickerService.Shared is not { } pickers) return;
-        if (await pickers.PickThemeOpenFileAsync() is string path) await vm.ImportThemeAsync(path);
+        await RunUiActionAsync(vm, async () =>
+        {
+            if (await pickers.PickThemeOpenFileAsync() is string path) await vm.ImportThemeAsync(path);
+        }, "导入失败");
     }
 
     private async void ExportTheme_Click(object sender, RoutedEventArgs e)
     {
         if (ViewModel is not { } vm || WindowPickerService.Shared is not { } pickers) return;
-        if (await pickers.PickThemeSaveFileAsync() is string path) await vm.ExportThemeAsync(path);
+        await RunUiActionAsync(vm, async () =>
+        {
+            if (await pickers.PickThemeSaveFileAsync() is string path) await vm.ExportThemeAsync(path);
+        }, "导出失败");
     }
 
     private async void RestoreTheme_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel is { } vm) await vm.RestorePreviousAsync();
+        if (ViewModel is not { } vm) return;
+        await RunUiActionAsync(vm, () => vm.RestorePreviousAsync(), "恢复失败");
+    }
+
+    private static async Task RunUiActionAsync(AppearanceViewModel vm, Func<Task> action, string title)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceError($"{title}：{ex}");
+            vm.ReportError(title, ex.Message);
+        }
     }
 }

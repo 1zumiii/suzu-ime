@@ -176,20 +176,69 @@ public sealed partial class AppearanceViewModel
                 PageSize = current.PageSize,
                 ShowComment = current.ShowComment,
             };
+            // 展示图逐张交给服务端 skin.normalize 按用途缩放重编码（像素画挂件顺便生成 SVG），原图直接写入 skins（C4）
+            Dictionary<string, object> flat = AppearanceFormat.ToFlat(next);
+            var createdSkins = new List<string>();
+            var normalizedByLocal = new Dictionary<string, string>();
+            string tempDir = Path.Combine(Path.GetTempPath(), "suzu-theme-" + Guid.NewGuid().ToString("N"));
             try
             {
-                await Task.Run(() => AppearanceArchive.Install(contents, skinsDir));
+                Directory.CreateDirectory(tempDir);
+                Directory.CreateDirectory(skinsDir);
+
+                foreach (var (key, role, pixelKey) in DisplayImageSlots())
+                {
+                    if (flat.GetValueOrDefault(key) is not string { Length: > 0 } local) continue;
+                    if (!contents.Images.TryGetValue(local, out byte[]? bytes)) continue;
+                    if (!normalizedByLocal.TryGetValue(local, out string? normName))
+                    {
+                        string tmpFile = Path.Combine(tempDir, local);
+                        await File.WriteAllBytesAsync(tmpFile, bytes);
+                        bool pixelated = flat.GetValueOrDefault(pixelKey) is true;
+                        SkinImportResult res = await _service.NormalizeSkinAsync(role, tmpFile, pixelated);
+                        if (!res.Ok)
+                        {
+                            await _service.RemoveSkinsAsync(createdSkins);
+                            Feedback.Show(FeedbackSeverity.Error, "导入失败", res.Error ?? "无法处理外观包中的图片");
+                            return false;
+                        }
+                        Remember(res);
+                        normName = res.Image;
+                        normalizedByLocal[local] = normName;
+                        createdSkins.Add(normName);
+                    }
+                    flat[key] = normName;
+                }
+
+                foreach (var (key, bytes) in SourceImages(flat, contents.Images))
+                {
+                    string local = (string)flat[key];
+                    string dstPath = Path.Combine(skinsDir, local);
+                    await Task.Run(() =>
+                    {
+                        using var f = new FileStream(dstPath, FileMode.CreateNew, FileAccess.Write);
+                        f.Write(bytes);
+                    });
+                    createdSkins.Add(local);
+                }
+
+                next = AppearanceFormat.FromFlat(flat!);
             }
             catch (Exception ex) when (IsArchiveError(ex))
             {
+                await _service.RemoveSkinsAsync(createdSkins);
                 Feedback.Show(FeedbackSeverity.Error, "导入失败", ArchiveMessage(ex));
                 return false;
             }
-            _saveCts?.Cancel();
-            var (ok, error) = await _service.SaveAppearanceAsync(next);
+            finally
+            {
+                try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch (IOException) { }
+            }
+
+            var (ok, error) = await SaveUnderGateAsync(next);
             if (!ok)
             {
-                await _service.RemoveSkinsAsync(contents.Images.Keys.ToList());
+                await _service.RemoveSkinsAsync(createdSkins);
                 Feedback.Show(FeedbackSeverity.Error, "导入失败", error ?? "外观没有保存");
                 return false;
             }
@@ -199,6 +248,43 @@ public sealed partial class AppearanceViewModel
             Feedback.Show(FeedbackSeverity.Success, "已应用外观", "关闭设置前，可从预览右上角的 ⋯ 菜单恢复上一次的外观。");
             return true;
         });
+    }
+
+    private static IEnumerable<(string Key, string Role, string PixelKey)> DisplayImageSlots()
+    {
+        yield return ("background_image", "background", "background_pixelated");
+        yield return ("widget_image", "widget", "widget_pixelated");
+        yield return ("frame_image", "frame", "frame_pixelated");
+        foreach (var (piece, _) in AppearanceSchema.Pieces)
+        {
+            yield return ("frame_piece_" + piece, "piece", "frame_part_" + piece + "_pixelated");
+        }
+    }
+
+    private static IEnumerable<(string Key, byte[] Bytes)> SourceImages(
+        IReadOnlyDictionary<string, object> flat, IReadOnlyDictionary<string, byte[]> images)
+    {
+        var seen = new HashSet<string>();
+        foreach (string key in SourceImageKeys())
+        {
+            if (flat.GetValueOrDefault(key) is string { Length: > 0 } local &&
+                images.TryGetValue(local, out byte[]? bytes) &&
+                seen.Add(local))
+            {
+                yield return (key, bytes);
+            }
+        }
+    }
+
+    private static IEnumerable<string> SourceImageKeys()
+    {
+        yield return "background_source";
+        yield return "widget_source";
+        yield return "frame_source";
+        foreach (var (piece, _) in AppearanceSchema.Pieces)
+        {
+            yield return "frame_piece_" + piece + "_source";
+        }
     }
 
     /// <summary>导出当前外观（含已关闭的装饰引用的图片）。</summary>
@@ -229,8 +315,7 @@ public sealed partial class AppearanceViewModel
         if (_previous is not AppearanceSettings previous || SkinBusy) return;
         await RunSkinJobAsync(async () =>
         {
-            _saveCts?.Cancel();
-            var (ok, error) = await _service.SaveAppearanceAsync(previous);
+            var (ok, error) = await SaveUnderGateAsync(previous);
             if (!ok)
             {
                 Feedback.Show(FeedbackSeverity.Error, "恢复失败", error ?? "外观没有保存");
@@ -243,14 +328,19 @@ public sealed partial class AppearanceViewModel
         });
     }
 
+    /// <summary>供页面层未预料异常兜底提示（C1）。</summary>
+    public void ReportError(string title, string message) =>
+        Feedback.Show(FeedbackSeverity.Error, title, message);
+
     private static bool IsArchiveError(Exception ex) =>
         ex is AppearanceArchive.InvalidArchiveException or IOException or UnauthorizedAccessException
-            or System.IO.InvalidDataException or System.Text.Json.JsonException or NotSupportedException;
+            or System.IO.InvalidDataException or System.Text.Json.JsonException or FormatException
+            or NotSupportedException;
 
     private static string ArchiveMessage(Exception ex) => ex switch
     {
         AppearanceArchive.InvalidArchiveException => ex.Message,
-        System.IO.InvalidDataException or System.Text.Json.JsonException => "请选择 Suzu 导出的外观 ZIP 文件",
+        System.IO.InvalidDataException or System.Text.Json.JsonException or FormatException => "请选择 Suzu 导出的外观 ZIP 文件",
         FileNotFoundException => "找不到这个文件",
         _ => ex.Message,
     };

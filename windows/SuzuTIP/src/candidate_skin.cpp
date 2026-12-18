@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <new>
 
 #include <suzu/win/skin/skin_codec.h>
 #include <suzu/win/transport/pipe_endpoint.h>
@@ -11,10 +12,15 @@ namespace suzu::win::tip {
 namespace {
 
 constexpr size_t kMaxWidgetFrames = 240;
-// 背景自动滚动的重画间隔（约 40 帧每秒）
-constexpr UINT kScrollFrameMs = 25;
+// 背景自动滚动的最大等待间隔（慢速滚动也保持定时器响应）
+constexpr UINT kMaxScrollFrameMs = 100;
 // 动图帧间隔太短时不追，至少隔这么久重画一次
 constexpr UINT kMinFrameMs = 10;
+
+// 按用途限制解码尺寸和像素预算（W2）：避免恶意或未缩放的外观包把宿主进程内存撑爆
+constexpr ::suzu::win::skin::DecodeLimits kBgLimits{8192, 400, 8192ULL * 400};
+constexpr ::suzu::win::skin::DecodeLimits kWidgetLimits{512, 512, 8'388'608};  // 帧数据合计约 32 MB
+constexpr ::suzu::win::skin::DecodeLimits kFrameLimits{512, 512, 512ULL * 512};
 
 template <typename T>
 void SafeRelease(T*& p) noexcept {
@@ -46,14 +52,36 @@ uint8_t Premul(uint8_t c, uint8_t a) noexcept {
 
 }  // namespace
 
+CandidateSkin::CandidateSkin() : async_state_(std::make_shared<AsyncState>()) {}
+
 CandidateSkin::~CandidateSkin() {
+  CancelAsync();
   ReleaseDeviceResources();
+}
+
+void CandidateSkin::CancelAsync() noexcept {
+  if (async_state_) {
+    std::lock_guard<std::mutex> lock(async_state_->mu);
+    async_state_->alive = false;
+    async_state_->completed.clear();
+  }
+}
+
+void CandidateSkin::ClearScaledBg() noexcept {
+  SafeRelease(bg_scaled_.bitmap);
+  bg_scaled_.dst_w = 0;
+  bg_scaled_.dst_h = 0;
+  bg_scaled_.pbgra.clear();
 }
 
 void CandidateSkin::Reset(Image& img) noexcept {
   SafeRelease(img.bitmap);
   img.path.clear();
   img.mtime = FILETIME{};
+  img.pending_path.clear();
+  img.pending_mtime = FILETIME{};
+  img.loading = false;
+  ++img.gen;
   img.w = 0;
   img.h = 0;
   img.frames.clear();
@@ -61,54 +89,12 @@ void CandidateSkin::Reset(Image& img) noexcept {
   img.bitmap_frame = 0;
 }
 
-bool CandidateSkin::Load(Image& img, const std::wstring& path, size_t max_frames) {
-  const bool had = !img.frames.empty();
-  if (path.empty()) {
-    Reset(img);
-    return had;
-  }
-  WIN32_FILE_ATTRIBUTE_DATA attr{};
-  if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attr)) {
-    Reset(img);
-    return had;
-  }
-  if (img.path == path && CompareFileTime(&img.mtime, &attr.ftLastWriteTime) == 0) {
-    return false;   // 同一张图（解码失败的也不反复重试）
-  }
-  Reset(img);
-  img.path = path;
-  img.mtime = attr.ftLastWriteTime;
-  ::suzu::win::skin::Animation anim;
-  if (!::suzu::win::skin::DecodeFile(path, anim, max_frames) || anim.width <= 0 ||
-      anim.height <= 0) {
-    return had;
-  }
-  const size_t bytes = static_cast<size_t>(anim.width) * anim.height * 4;
-  for (size_t i = 0; i < anim.frames.size(); ++i) {
-    const std::vector<uint8_t>& src = anim.frames[i];
-    if (src.size() < bytes) break;
-    // RGBA 直通透明度 → D2D 要的 BGRA 预乘
-    std::vector<uint8_t> dst(bytes);
-    for (size_t p = 0; p < bytes; p += 4) {
-      const uint8_t a = src[p + 3];
-      dst[p] = Premul(src[p + 2], a);
-      dst[p + 1] = Premul(src[p + 1], a);
-      dst[p + 2] = Premul(src[p], a);
-      dst[p + 3] = a;
-    }
-    img.frames.push_back(std::move(dst));
-    img.delays.push_back(i < anim.delays.size() ? anim.delays[i] : 0.1);
-  }
-  if (img.frames.empty()) return had;
-  img.w = anim.width;
-  img.h = anim.height;
-  return true;
-}
-
-bool CandidateSkin::Sync(const AppearanceConfig& cfg, const std::wstring& user_dir) {
+bool CandidateSkin::BeginSync(const AppearanceConfig& cfg, const std::wstring& user_dir,
+                              HWND notify_hwnd, UINT notify_msg) {
   if (!cfg.decorations_enabled || user_dir.empty()) {
     const bool had = HasBackground() || HasWidget() || HasFrame();
     Reset(background_);
+    ClearScaledBg();
     Reset(widget_);
     Reset(frame_source_);
     for (Image& p : pieces_) Reset(p);
@@ -126,10 +112,64 @@ bool CandidateSkin::Sync(const AppearanceConfig& cfg, const std::wstring& user_d
     }
     return dir + L"\\" + w;
   };
-  bool changed = Load(background_, path_for(cfg.background_image), 1);
-  changed = Load(widget_, path_for(cfg.widget_image), kMaxWidgetFrames) || changed;
+
+  struct DecodeJob {
+    SlotKind kind;
+    int piece_index;
+    uint64_t gen;
+    std::wstring path;
+    FILETIME mtime;
+    size_t max_frames;
+    ::suzu::win::skin::DecodeLimits limits;
+  };
+  std::vector<DecodeJob> jobs;
+  bool changed = false;
+
+  auto schedule = [&](Image& img, SlotKind kind, int piece_idx, const std::wstring& path,
+                      size_t max_frames, const ::suzu::win::skin::DecodeLimits& limits) -> bool {
+    const bool had = !img.frames.empty();
+    if (path.empty()) {
+      if (had || img.loading || !img.path.empty()) {
+        Reset(img);
+        if (kind == SlotKind::kBackground) ClearScaledBg();
+        return had;
+      }
+      return false;
+    }
+    WIN32_FILE_ATTRIBUTE_DATA attr{};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attr)) {
+      if (had || img.loading || !img.path.empty()) {
+        Reset(img);
+        if (kind == SlotKind::kBackground) ClearScaledBg();
+        return had;
+      }
+      return false;
+    }
+    if (img.path == path && CompareFileTime(&img.mtime, &attr.ftLastWriteTime) == 0) {
+      return false;   // 同一张图（解码失败的也不反复重试）
+    }
+    if (img.loading && img.pending_path == path &&
+        CompareFileTime(&img.pending_mtime, &attr.ftLastWriteTime) == 0) {
+      return false;   // 已在后台解码中
+    }
+    // 先清掉旧图（解码完成前按无装饰画），递增 gen 使在途旧结果作废
+    Reset(img);
+    if (kind == SlotKind::kBackground) ClearScaledBg();
+    img.pending_path = path;
+    img.pending_mtime = attr.ftLastWriteTime;
+    img.loading = true;
+    jobs.push_back(DecodeJob{kind, piece_idx, img.gen, path, attr.ftLastWriteTime, max_frames, limits});
+    return had;
+  };
+
+  changed = schedule(background_, SlotKind::kBackground, 0, path_for(cfg.background_image), 1,
+                     kBgLimits) ||
+            changed;
+  changed = schedule(widget_, SlotKind::kWidget, 0, path_for(cfg.widget_image), kMaxWidgetFrames,
+                     kWidgetLimits) ||
+            changed;
   if (cfg.frame_pieces_mode) {
-    if (sliced_) {
+    if (sliced_ || frame_source_.loading || !frame_source_.path.empty()) {
       Reset(frame_source_);
       for (Image& p : pieces_) Reset(p);
       sliced_ = false;
@@ -137,18 +177,165 @@ bool CandidateSkin::Sync(const AppearanceConfig& cfg, const std::wstring& user_d
       changed = true;
     }
     for (int i = 0; i < kFramePieceCount; ++i) {
-      changed = Load(pieces_[i], path_for(cfg.frame_pieces[i]), 1) || changed;
+      changed = schedule(pieces_[i], SlotKind::kPiece, i, path_for(cfg.frame_pieces[i]), 1,
+                         kFrameLimits) ||
+                changed;
     }
   } else {
-    const bool src = Load(frame_source_, path_for(cfg.frame_image), 1);
+    const bool src_cleared = schedule(frame_source_, SlotKind::kFrameSource, 0,
+                                      path_for(cfg.frame_image), 1, kFrameLimits);
     const std::array<int, 4> slice{cfg.frame_slice_top, cfg.frame_slice_right,
                                    cfg.frame_slice_bottom, cfg.frame_slice_left};
-    if (src || !sliced_ || slice != slice_) {
+    if (src_cleared || !sliced_ || slice != slice_) {
       slice_ = slice;
       SliceFrame(cfg);
       sliced_ = true;
       changed = true;
     }
+  }
+
+  if (!jobs.empty() && notify_hwnd != nullptr && async_state_) {
+    struct AsyncBatch {
+      std::shared_ptr<AsyncState> state;
+      HWND hwnd;
+      UINT msg;
+      std::vector<DecodeJob> jobs;
+    };
+    auto* batch = new (std::nothrow) AsyncBatch{async_state_, notify_hwnd, notify_msg, std::move(jobs)};
+    if (batch != nullptr) {
+      const BOOL ok = TrySubmitThreadpoolCallback(
+          [](PTP_CALLBACK_INSTANCE, PVOID ctx) {
+            std::unique_ptr<AsyncBatch> b(static_cast<AsyncBatch*>(ctx));
+            std::vector<CompletedSlot> results;
+            results.reserve(b->jobs.size());
+            for (const DecodeJob& job : b->jobs) {
+              {
+                std::lock_guard<std::mutex> lock(b->state->mu);
+                if (!b->state->alive) return;
+              }
+              CompletedSlot out;
+              out.kind = job.kind;
+              out.piece_index = job.piece_index;
+              out.gen = job.gen;
+              out.path = job.path;
+              out.mtime = job.mtime;
+              try {
+                ::suzu::win::skin::Animation anim;
+                if (::suzu::win::skin::DecodeFile(job.path, anim, job.max_frames, job.limits) &&
+                    anim.width > 0 && anim.height > 0) {
+                  const size_t bytes = static_cast<size_t>(anim.width) * anim.height * 4;
+                  for (size_t i = 0; i < anim.frames.size(); ++i) {
+                    std::vector<uint8_t>& buf = anim.frames[i];
+                    if (buf.size() < bytes) break;
+                    // 原地 RGBA 直通透明度 → D2D 要的 BGRA 预乘，不再分配第二份副本（W2）
+                    for (size_t p = 0; p < bytes; p += 4) {
+                      const uint8_t r = buf[p];
+                      const uint8_t g = buf[p + 1];
+                      const uint8_t bl = buf[p + 2];
+                      const uint8_t a = buf[p + 3];
+                      buf[p] = Premul(bl, a);
+                      buf[p + 1] = Premul(g, a);
+                      buf[p + 2] = Premul(r, a);
+                      buf[p + 3] = a;
+                    }
+                    out.frames.push_back(std::move(buf));
+                    out.delays.push_back(i < anim.delays.size() ? anim.delays[i] : 0.1);
+                  }
+                  if (!out.frames.empty()) {
+                    out.w = anim.width;
+                    out.h = anim.height;
+                  }
+                }
+              } catch (...) {
+                // bad_alloc 或其他异常：按无装饰处理，不让宿主进程崩溃
+                out.frames.clear();
+                out.delays.clear();
+                out.w = 0;
+                out.h = 0;
+              }
+              results.push_back(std::move(out));
+            }
+            bool should_post = false;
+            {
+              std::lock_guard<std::mutex> lock(b->state->mu);
+              if (b->state->alive) {
+                for (auto& r : results) b->state->completed.push_back(std::move(r));
+                should_post = true;
+              }
+            }
+            if (should_post) {
+              PostMessageW(b->hwnd, b->msg, 0, 0);
+            }
+          },
+          batch, nullptr);
+      if (!ok) {
+        delete batch;
+        // 提交线程池失败时清理 loading 标记，下次按键可重试
+        background_.loading = false;
+        widget_.loading = false;
+        frame_source_.loading = false;
+        for (Image& p : pieces_) p.loading = false;
+      }
+    }
+  }
+  return changed;
+}
+
+bool CandidateSkin::ApplyAsyncResults(const AppearanceConfig& cfg) {
+  if (!async_state_) return false;
+  std::vector<CompletedSlot> batch;
+  {
+    std::lock_guard<std::mutex> lock(async_state_->mu);
+    batch.swap(async_state_->completed);
+  }
+  if (batch.empty()) return false;
+
+  bool changed = false;
+  bool frame_source_updated = false;
+  auto apply = [&](Image& img, CompletedSlot& slot, bool is_bg) {
+    if (slot.gen != img.gen) return;
+    SafeRelease(img.bitmap);
+    img.path = std::move(slot.path);
+    img.mtime = slot.mtime;
+    img.pending_path.clear();
+    img.pending_mtime = FILETIME{};
+    img.loading = false;
+    img.w = slot.w;
+    img.h = slot.h;
+    img.frames = std::move(slot.frames);
+    img.delays = std::move(slot.delays);
+    img.bitmap_frame = 0;
+    if (is_bg) ClearScaledBg();
+    if (!img.frames.empty()) changed = true;
+  };
+
+  for (CompletedSlot& slot : batch) {
+    switch (slot.kind) {
+      case SlotKind::kBackground:
+        apply(background_, slot, true);
+        break;
+      case SlotKind::kWidget:
+        apply(widget_, slot, false);
+        break;
+      case SlotKind::kFrameSource: {
+        const bool match = slot.gen == frame_source_.gen;
+        apply(frame_source_, slot, false);
+        if (match && !cfg.frame_pieces_mode) frame_source_updated = true;
+        break;
+      }
+      case SlotKind::kPiece:
+        if (slot.piece_index >= 0 && slot.piece_index < kFramePieceCount) {
+          apply(pieces_[slot.piece_index], slot, false);
+        }
+        break;
+    }
+  }
+
+  if (frame_source_updated) {
+    slice_ = {cfg.frame_slice_top, cfg.frame_slice_right, cfg.frame_slice_bottom,
+              cfg.frame_slice_left};
+    SliceFrame(cfg);
+    sliced_ = true;
   }
   return changed;
 }
@@ -180,6 +367,7 @@ void CandidateSkin::SliceFrame(const AppearanceConfig& cfg) {
 
 void CandidateSkin::ReleaseDeviceResources() noexcept {
   SafeRelease(background_.bitmap);
+  SafeRelease(bg_scaled_.bitmap);
   SafeRelease(widget_.bitmap);
   SafeRelease(frame_source_.bitmap);
   for (Image& p : pieces_) SafeRelease(p.bitmap);
@@ -216,6 +404,35 @@ ID2D1Bitmap* CandidateSkin::BitmapFor(ID2D1RenderTarget* rt, Image& img, size_t 
     }
   }
   return img.bitmap;
+}
+
+ID2D1Bitmap* CandidateSkin::ScaledBackgroundBitmap(ID2D1RenderTarget* rt, int dst_w, int dst_h) {
+  EnsureOwner(rt);
+  if (background_.frames.empty() || dst_w <= 0 || dst_h <= 0) return nullptr;
+  // 只有非像素画且缩小幅度大于 1.5 倍时才用 WIC Fant 预缩缓存，避免双线性采样锯齿（W3）
+  if (background_.w <= dst_w * 3 / 2 && background_.h <= dst_h * 3 / 2) return nullptr;
+  if (bg_scaled_.dst_w != dst_w || bg_scaled_.dst_h != dst_h || bg_scaled_.pbgra.empty()) {
+    SafeRelease(bg_scaled_.bitmap);
+    bg_scaled_.dst_w = 0;
+    bg_scaled_.dst_h = 0;
+    if (!::suzu::win::skin::ResizePbgra(background_.frames[0].data(), background_.w, background_.h,
+                                        dst_w, dst_h, bg_scaled_.pbgra)) {
+      return nullptr;
+    }
+    bg_scaled_.dst_w = dst_w;
+    bg_scaled_.dst_h = dst_h;
+  }
+  if (bg_scaled_.bitmap == nullptr) {
+    const D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    if (FAILED(rt->CreateBitmap(D2D1::SizeU(static_cast<UINT32>(dst_w), static_cast<UINT32>(dst_h)),
+                                bg_scaled_.pbgra.data(), static_cast<UINT32>(dst_w) * 4, &props,
+                                &bg_scaled_.bitmap))) {
+      bg_scaled_.bitmap = nullptr;
+      return nullptr;
+    }
+  }
+  return bg_scaled_.bitmap;
 }
 
 bool CandidateSkin::HasFrame() const noexcept {
@@ -272,7 +489,13 @@ void CandidateSkin::DrawBackground(ID2D1RenderTarget* rt, const AppearanceConfig
       const skin::RectF r =
           skin::AspectRect(box_w, box_h, iw, ih, cfg.background_fit == SkinFit::kFill);
       const D2D1_RECT_F dst = Snap(r.left, r.top, r.right, r.bottom);
-      rt->DrawBitmap(bmp, &dst, 1.0f, mode, nullptr);
+      ID2D1Bitmap* draw_bmp = bmp;
+      if (!cfg.background_pixelated) {
+        const int dw = static_cast<int>(std::lround(dst.right - dst.left));
+        const int dh = static_cast<int>(std::lround(dst.bottom - dst.top));
+        if (ID2D1Bitmap* scaled = ScaledBackgroundBitmap(rt, dw, dh)) draw_bmp = scaled;
+      }
+      rt->DrawBitmap(draw_bmp, &dst, 1.0f, mode, nullptr);
       break;
     }
     case SkinFit::kTile: {
@@ -294,6 +517,12 @@ void CandidateSkin::DrawBackground(ID2D1RenderTarget* rt, const AppearanceConfig
                                  cfg.background_align, cfg.background_repeat, scroll, st)) {
         break;
       }
+      ID2D1Bitmap* draw_bmp = bmp;
+      if (!cfg.background_pixelated) {
+        const int dw = static_cast<int>(std::lround(st.tile_w));
+        const int dh = static_cast<int>(std::lround(st.tile_h));
+        if (ID2D1Bitmap* scaled = ScaledBackgroundBitmap(rt, dw, dh)) draw_bmp = scaled;
+      }
       float shift = scroll ? skin::ScrollOffset(elapsed_s, cfg.background_scroll_speed * scale,
                                                 st.tile_w)
                            : 0.0f;
@@ -301,7 +530,7 @@ void CandidateSkin::DrawBackground(ID2D1RenderTarget* rt, const AppearanceConfig
       for (int i = 0; i < st.count; ++i) {
         const float x0 = st.first_x - shift + st.tile_w * static_cast<float>(i);
         const D2D1_RECT_F dst = Snap(x0, st.y, x0 + st.tile_w, st.y + st.tile_h);
-        rt->DrawBitmap(bmp, &dst, 1.0f, mode, nullptr);
+        rt->DrawBitmap(draw_bmp, &dst, 1.0f, mode, nullptr);
       }
       break;
     }
@@ -452,9 +681,17 @@ void CandidateSkin::DrawShadow(ID2D1RenderTarget* rt, int slot, const skin::Rect
   }
 }
 
-UINT CandidateSkin::NextFrameDelayMs(bool scrolling, bool widget_shown,
-                                     double elapsed_s) const {
-  UINT ms = scrolling ? kScrollFrameMs : 0;
+UINT CandidateSkin::NextFrameDelayMs(const AppearanceConfig& cfg, bool widget_shown,
+                                     double elapsed_s, float scale) const {
+  UINT ms = 0;
+  if (BackgroundScrolls(cfg)) {
+    const double speed_px = static_cast<double>(cfg.background_scroll_speed) * scale;
+    const UINT step_ms = speed_px > 0.0
+                             ? std::clamp<UINT>(static_cast<UINT>(std::floor(1000.0 / speed_px)),
+                                                kMinFrameMs, kMaxScrollFrameMs)
+                             : kMaxScrollFrameMs;
+    ms = step_ms;
+  }
   if (widget_shown && widget_.frames.size() > 1) {
     double next = 0;
     skin::AnimationFrameAt(widget_.delays, elapsed_s, next);
@@ -464,6 +701,25 @@ UINT CandidateSkin::NextFrameDelayMs(bool scrolling, bool widget_shown,
     }
   }
   return ms;
+}
+
+int CandidateSkin::ScrollPixelOffset(const AppearanceConfig& cfg, float box_w, float box_h,
+                                     double elapsed_s, float scale) const {
+  if (!BackgroundScrolls(cfg)) return -1;
+  skin::Strip st;
+  if (!skin::BackgroundStrip(box_w, box_h, static_cast<float>(background_.w),
+                             static_cast<float>(background_.h), cfg.background_pixelated,
+                             cfg.background_align, cfg.background_repeat, true, st)) {
+    return -1;
+  }
+  const float shift = skin::ScrollOffset(elapsed_s, cfg.background_scroll_speed * scale, st.tile_w);
+  return static_cast<int>(std::lround(shift));
+}
+
+size_t CandidateSkin::WidgetFrameIndex(double elapsed_s) const {
+  if (widget_.frames.size() <= 1) return 0;
+  double next = 0;
+  return skin::AnimationFrameAt(widget_.delays, elapsed_s, next);
 }
 
 void DrawPanelBorder(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2D1Brush* brush,

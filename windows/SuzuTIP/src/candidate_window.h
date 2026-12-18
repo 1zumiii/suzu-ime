@@ -106,17 +106,22 @@ class CandidateWindow {
                       float line_h, bool selected);
   void DrawMarker(const Run& r, ID2D1SolidColorBrush* brush);
   // 把当前内容画进分层窗口（每像素透明度：圆角与阴影）。尺寸取 width_、height_。
-  void Render();
+  // dst_pos 非空时由 UpdateLayeredWindow 原子提交位置与尺寸，避免边距变化闪错位（W6）。
+  void Render(const POINT* dst_pos = nullptr);
+  bool EnsureDib(HDC screen, int full_w, int full_h);
+  void ReleaseDib() noexcept;
   void RefreshDarkMode() noexcept;
   // 窗口 = 面板 ∪ 阴影 ∪ 边缘装饰 ∪ 挂件，按 width_、height_ 算出面板四周的边距
   void UpdateCanvas();
   // 有动图或背景滚动且窗口可见时开定时器，否则关掉
   void UpdateAnimationTimer();
   double AnimationElapsed() const noexcept;
-  // 动画定时器和点击穿透。处理了返回 true，结果写进 result。
+  // 动画定时器和异步皮肤解码就绪消息。处理了返回 true，结果写进 result。
   bool HandleSkinMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, LRESULT& result);
 
   static constexpr UINT_PTR kAnimTimerId = 3;
+  static constexpr UINT kMsgSkinReady = WM_APP + 1;
+  POINT ComputeWindowPos(const RECT& anchor_rect, int width, int height) const;
   void PlaceAt(const RECT& anchor_rect, int width, int height, bool show);
 
   HWND hwnd_ = nullptr;
@@ -144,6 +149,14 @@ class CandidateWindow {
   CandidateSkin skin_;
   ULONGLONG anim_epoch_ms_ = 0;
   bool anim_timer_ = false;
+  int last_scroll_px_ = -1;
+  size_t last_widget_frame_ = 0;
+  // 复用分层窗口的离屏 DIB 与内存 DC（W4），尺寸不变时不重复分配
+  HDC dib_dc_ = nullptr;
+  HBITMAP dib_bmp_ = nullptr;
+  HGDIOBJ dib_old_bmp_ = nullptr;
+  int dib_w_ = 0;
+  int dib_h_ = 0;
   // 当前显示的是否有候选（挂件只跟着候选出现）
   bool has_rows_ = false;
   std::vector<Run> runs_;

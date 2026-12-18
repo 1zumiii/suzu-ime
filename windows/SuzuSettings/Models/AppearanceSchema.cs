@@ -175,10 +175,10 @@ public static class AppearanceSchema
         }
     }
 
-    /// <summary>JSON 值转成字段值：数是 double，开关是 bool，其余是字符串。</summary>
+    /// <summary>JSON 值转成字段值：数是 double，开关是 bool，其余是字符串。超范围数字（如 1e400）按无效值丢弃（C1）。</summary>
     public static object? FromJson(JsonElement v) => v.ValueKind switch
     {
-        JsonValueKind.Number => v.GetDouble(),
+        JsonValueKind.Number => v.TryGetDouble(out double d) && double.IsFinite(d) ? d : null,
         JsonValueKind.True => true,
         JsonValueKind.False => false,
         JsonValueKind.String => v.GetString(),

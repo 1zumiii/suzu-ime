@@ -42,4 +42,8 @@
     <Compile Include="..\SuzuSettings\Services\SettingsThemeState.cs" Link="Linked\Services\SettingsThemeState.cs" />
     <Compile Include="..\SuzuSettings\Services\FoldState.cs" Link="Linked\Services\FoldState.cs" />
   </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\macos\SuzuSettings\Resources\Octopet.zip" Link="Resources\Octopet.zip" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

@@ -177,22 +177,25 @@
         <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Spacing="10" Padding="0,0,12,24">
                 <!-- 配色预设只在基础样式页 -->
-                <StackPanel Orientation="Horizontal" Spacing="8"
-                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowBasicPage), Mode=OneWay}">
-                    <TextBlock Text="配色预设" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.Presets}">
-                        <ItemsRepeater.Layout>
-                            <StackLayout Orientation="Horizontal" Spacing="8" />
-                        </ItemsRepeater.Layout>
-                        <ItemsRepeater.ItemTemplate>
-                            <DataTemplate x:DataType="models:AppearancePreset">
-                                <Button Content="{x:Bind Name}" Click="Preset_Click" Tag="{x:Bind}" Padding="10,4" FontSize="12" />
-                            </DataTemplate>
-                        </ItemsRepeater.ItemTemplate>
-                    </ItemsRepeater>
-                </StackPanel>
+                <ContentControl IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}"
+                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowBasicPage), Mode=OneWay}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="配色预设" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <ItemsRepeater ItemsSource="{x:Bind ViewModel.Presets}">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Orientation="Horizontal" Spacing="8" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="models:AppearancePreset">
+                                    <Button Content="{x:Bind Name}" Click="Preset_Click" Tag="{x:Bind}" Padding="10,4" FontSize="12" />
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+                    </StackPanel>
+                </ContentControl>
 
                 <local:AppearanceBasicForm x:Name="BasicForm"
+                                           IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}"
                                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowBasicPage), Mode=OneWay}" />
                 <local:AppearanceDecorForm x:Name="DecorForm"
                                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowDecorationPage), Mode=OneWay}" />

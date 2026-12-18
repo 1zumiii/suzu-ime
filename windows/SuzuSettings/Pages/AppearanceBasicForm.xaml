@@ -14,9 +14,9 @@
                               ItemsSource="{x:Bind ViewModel.FontChoices, Mode=OneWay}"
                               SelectedItem="{x:Bind ViewModel.SelectedFontChoice, Mode=TwoWay}" />
                 </ui:SettingRow>
-                <ui:SliderRow Title="候选字号" Minimum="12" Maximum="24" Step="1" Unit="pt"
+                <ui:SliderRow Title="候选字号" Minimum="12" Maximum="24" Step="0.5" Unit="pt"
                               Value="{x:Bind ViewModel.FontSize, Mode=TwoWay}" />
-                <ui:SliderRow Title="序号与标志字号" Minimum="9" Maximum="24" Step="1" Unit="pt"
+                <ui:SliderRow Title="序号与标志字号" Minimum="9" Maximum="24" Step="0.5" Unit="pt"
                               Value="{x:Bind ViewModel.LabelFontSize, Mode=TwoWay}" />
                 <ui:SettingRow Title="加粗高亮候选词">
                     <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.BoldHighlight, Mode=TwoWay}" />
@@ -126,8 +126,8 @@
                 <ui:SliderRow Title="候选行高" Minimum="18" Maximum="44" Step="1" Unit="px" Value="{x:Bind ViewModel.ItemHeight, Mode=TwoWay}" />
                 <ui:SliderRow Title="候选左右留白" Minimum="0" Maximum="28" Step="1" Unit="px" Value="{x:Bind ViewModel.ItemPaddingX, Mode=TwoWay}" />
                 <ui:SliderRow Title="候选间距" Minimum="0" Maximum="16" Step="1" Unit="px" Value="{x:Bind ViewModel.ItemSpacing, Mode=TwoWay}" />
-                <ui:SliderRow Title="候选框左右留白" Minimum="0" Maximum="16" Step="1" Unit="px" Value="{x:Bind ViewModel.PanelPaddingX, Mode=TwoWay}" />
-                <ui:SliderRow Title="候选框上下留白" Minimum="0" Maximum="14" Step="1" Unit="px" Value="{x:Bind ViewModel.PanelPaddingY, Mode=TwoWay}" />
+                <ui:SliderRow Title="候选框左右留白" Minimum="0" Maximum="24" Step="1" Unit="px" Value="{x:Bind ViewModel.PanelPaddingX, Mode=TwoWay}" />
+                <ui:SliderRow Title="候选框上下留白" Minimum="0" Maximum="20" Step="1" Unit="px" Value="{x:Bind ViewModel.PanelPaddingY, Mode=TwoWay}" />
                 <ui:SettingRow Title="显示右侧翻页箭头">
                     <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.ShowPagination, Mode=TwoWay}" />
                 </ui:SettingRow>
