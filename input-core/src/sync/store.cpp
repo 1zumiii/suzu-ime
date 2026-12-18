@@ -185,6 +185,19 @@ bool Store::put(const Peer & peer) {
     return save(file, all);
 }
 
+bool Store::update(const std::string & id, const std::function<bool(Peer &)> & fn, const Key32 * expect_pub) {
+    std::lock_guard<std::mutex> lk(store_mutex());
+    const fs::path file = fs::u8path(dir()) / "peers.tsv";
+    auto all = load(file);
+    for (Peer & p : all) {
+        if (p.id != id || !p.paired) continue;
+        if (expect_pub && p.pub != *expect_pub) return false;
+        if (!fn(p)) return false;
+        return save(file, all);
+    }
+    return false;
+}
+
 bool Store::remove(const std::string & id) {
     std::lock_guard<std::mutex> lk(store_mutex());
     const fs::path file = fs::u8path(dir()) / "peers.tsv";

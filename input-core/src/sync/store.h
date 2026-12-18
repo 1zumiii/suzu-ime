@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -49,6 +50,10 @@ public:
     std::optional<Peer> find_any(const std::string & id) const;
     // 按 id 新增或替换
     bool put(const Peer & p);
+    // 在锁内读、改、写一台仍为已配对的设备，避免 find 与 put 之间并发的解除配对、改开关被旧副本覆盖。
+    // expect_pub 非空时还要求信任公钥与之一致。fn 返回 false 表示放弃修改。
+    // 记录不存在、已解除配对、公钥不符或 fn 放弃时返回 false 且不写文件；写入失败也返回 false
+    bool update(const std::string & id, const std::function<bool(Peer &)> & fn, const Key32 * expect_pub = nullptr);
     // 解除配对：清空信任公钥并标为未配对，保留历史同步状态与偏好（have 清空：对方的快照已删）
     bool remove(const std::string & id);
 

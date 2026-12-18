@@ -202,12 +202,12 @@ bool Service::sync_now(const std::string & peer_id, const std::string & host_in,
             handle(std::move(s), true, Mode::Sync, peer_id, false, &e);
             if (e.empty()) return;
         }
-        if (auto p = store_.find(peer_id)) {
-            p->last_ms = now_ms();
-            p->last_ok = false;
-            p->last_error = e;
-            store_.put(*p);
-        }
+        store_.update(peer_id, [&](Peer & p) {
+            p.last_ms = now_ms();
+            p.last_ok = false;
+            p.last_error = e;
+            return true;
+        });
         emit_("synced", "{\"peer\":" + json::quote(peer_id) + ",\"ok\":false,\"error\":" + json::quote(e) + "}");
     });
     return true;
@@ -384,19 +384,22 @@ void Service::run_sync(Handshake & h, bool initiator, const std::string & peer_h
         // 对方已解除配对：本机同步清除配对（保留历史同步记录和偏好）
         store_.remove(h.peer_id);
         remove_peer_snapshot(user_dir_, h.peer_id);
-    } else if (auto cur = store_.find(h.peer_id)) {
-        cur->last_ms = now_ms();
-        cur->last_ok = r.ok;
-        cur->last_error = r.error;
-        cur->have = r.have;
-        if (valid_local_hostname(r.peer_hostname)) cur->hostname = r.peer_hostname;
-        if (!peer_host.empty() && r.peer_port > 0) {
-            const bool v6 = peer_host.find(':') != std::string::npos;
-            cur->addr = (v6 ? "[" + peer_host + "]" : peer_host) + ":" + std::to_string(r.peer_port);
-        }
-        // 对方改了名称（系统设备名变了）时跟着更新
-        if (!h.peer.name.empty()) cur->name = h.peer.name;
-        store_.put(*cur);
+    } else {
+        // 在锁内改：这期间用户解除配对或改了开关，不能用会话开始时的旧副本写回（公钥也要还是本次握手的那把）
+        store_.update(h.peer_id, [&](Peer & cur) {
+            cur.last_ms = now_ms();
+            cur.last_ok = r.ok;
+            cur.last_error = r.error;
+            cur.have = r.have;
+            if (valid_local_hostname(r.peer_hostname)) cur.hostname = r.peer_hostname;
+            if (!peer_host.empty() && r.peer_port > 0) {
+                const bool v6 = peer_host.find(':') != std::string::npos;
+                cur.addr = (v6 ? "[" + peer_host + "]" : peer_host) + ":" + std::to_string(r.peer_port);
+            }
+            // 对方改了名称（系统设备名变了）时跟着更新
+            if (!h.peer.name.empty()) cur.name = h.peer.name;
+            return true;
+        }, &h.peer_pub);
     }
     emit_("synced", "{\"peer\":" + json::quote(h.peer_id) + ",\"ok\":" + b(r.ok) + ",\"error\":" + json::quote(r.error) + ",\"note\":" + json::quote(r.note) +
                         ",\"unpaired\":" + b(r.unpaired) +
@@ -408,30 +411,31 @@ void Service::run_sync(Handshake & h, bool initiator, const std::string & peer_h
 }
 
 bool Service::set_peer(const std::string & peer_id, const std::string & prefs_json, std::string * err) {
-    auto p = store_.find(peer_id);
-    if (!p) {
-        if (err) *err = "没有配对这台设备";
-        return false;
-    }
     std::vector<std::pair<std::string, json::Value>> kv;
     std::string perr;
     if (!json::parse_flat_object(prefs_json, &kv, &perr)) {
         if (err) *err = "格式不对";
         return false;
     }
-    for (auto & e : kv) {
-        if (e.first == "userdb" && e.second.kind == json::Value::Bool) p->userdb = e.second.b;
-        else if (e.first == "cold" && e.second.kind == json::Value::Bool) p->cold = e.second.b;
-        else if (e.first == "recent" && e.second.kind == json::Value::Bool) p->recent = e.second.b;
-        else if (e.first == "config" && e.second.kind == json::Value::Bool) {
-            if (!p->host) {
-                if (err) *err = "同步配置由主机决定";
-                return false;
+    std::string why = "没有配对这台设备";
+    const bool ok = store_.update(peer_id, [&](Peer & p) {
+        for (auto & e : kv) {
+            if (e.first == "userdb" && e.second.kind == json::Value::Bool) p.userdb = e.second.b;
+            else if (e.first == "cold" && e.second.kind == json::Value::Bool) p.cold = e.second.b;
+            else if (e.first == "recent" && e.second.kind == json::Value::Bool) p.recent = e.second.b;
+            else if (e.first == "config" && e.second.kind == json::Value::Bool) {
+                if (!p.host) {
+                    why = "同步配置由主机决定";
+                    return false;
+                }
+                p.config = e.second.b;
             }
-            p->config = e.second.b;
         }
-    }
-    return store_.put(*p);
+        why = "写不进信任列表";
+        return true;
+    });
+    if (!ok && err) *err = why;
+    return ok;
 }
 
 bool Service::forget(const std::string & peer_id) {
