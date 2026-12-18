@@ -4,7 +4,7 @@
 
 本仓库起步于 [rime-llm-rerank](https://github.com/zhanghaozhecn/rime-llm-rerank)（作者 zhanghaozhecn）。该项目按自定的署名许可发布：允许自由使用、修改和分发，包括商用；商用时须在分发物中注明作者、项目名称与仓库地址。
 
-`core/` 是重写后的核心：推理、调度、守护进程与原生候选管线为新写的代码，重排的融合规则、`match_code` 的语义与打分口径沿用原项目。以下部分由原项目的代码移植而来，文件开头注明了出处：
+`core/` 是重写后的核心：推理、调度、守护进程、原生候选管线与统一排序公式（`core/logic/rank_unified.cpp`）为新写的代码；`match_code` 的语义、基础打分口径与四字两阶段（含其中的 `freq_beta`）沿用原项目。以下部分由原项目的代码移植而来，文件开头注明了出处：
 
 - `core/logic/rerank_filter.cpp`、`core/logic/rerank_processor.cpp`：经本仓库早期的 Lua 脚本 `ai_rerank_filter.lua`、`ai_rerank_processor.lua`，移植自原项目的 `llm_filter.lua`、`llm_processor.lua`。
 

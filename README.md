@@ -345,14 +345,14 @@ Suzu 由三个仓库组成，分别维护输入法与推理核心、输入方案
 | 仓库 | 内容 |
 |---|---|
 | **[suzu-ime](https://github.com/1zumiii/suzu-ime)** | Android、macOS 与 Windows 输入法、跨平台推理核心及 Rime 集成 |
-| [rime-suzu](https://github.com/1zumiii/rime-suzu) | Rime 输入方案、词库及桌面端安装包 |
+| [rime-suzu](https://github.com/1zumiii/rime-suzu) | Rime 输入方案、词库及鼠须管/小狼毫集成 |
 | [Suzu](https://github.com/1zumiii/Suzu) | 语言模型、训练代码及模型评测 |
 
 rime-suzu 的 AI 重排 Lua 与推理核心停在本仓库的 `1febd46`，此后不再同步。
 
 ## 致谢
 
-Suzu 最初基于 [rime-llm-rerank](https://github.com/zhanghaozhecn/rime-llm-rerank) 开发。目前推理核心与接入代码已重写，重排的融合规则仍源自该项目。
+Suzu 最初基于 [rime-llm-rerank](https://github.com/zhanghaozhecn/rime-llm-rerank) 开发。目前推理核心、接入代码与主重排规则已重写，部分早期模块与设计思路仍源自该项目。
 
 Android 前端独立分叉自 [Trime（同文输入法）](https://github.com/osfans/trime)。
 
