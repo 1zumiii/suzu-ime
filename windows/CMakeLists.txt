@@ -17,6 +17,7 @@ enable_testing()
 
 add_subdirectory(SuzuProtocol)
 add_subdirectory(SuzuTransport)
+add_subdirectory(SuzuSkin)
 add_subdirectory(SuzuTIP)
 add_subdirectory(tests/integration)
 

@@ -7,6 +7,9 @@ namespace SuzuSettings.Services;
 /// <summary>基于 WinUI 选择器的实现；需要窗口句柄做初始化，句柄在主窗口创建后由组合根注入。</summary>
 public sealed class WindowPickerService : IPickerService
 {
+    /// <summary>主窗口那一份，由 App.OnLaunched 设置。外观页的选择器从这里取，免得为视图模型再加一层接口。</summary>
+    public static WindowPickerService? Shared { get; set; }
+
     public IntPtr WindowHandle { get; set; }
 
     public async Task<string?> PickModelFileAsync()
@@ -89,5 +92,48 @@ public sealed class WindowPickerService : IPickerService
         picker.FileTypeFilter.Add("*");
         var folder = await picker.PickSingleFolderAsync();
         return folder?.Path;
+    }
+
+    /// <summary>外观页导入背景、挂件和边缘装饰图片。</summary>
+    public async Task<string?> PickSkinImageAsync()
+    {
+        var picker = new FileOpenPicker();
+        InitializeWithWindow.Initialize(picker, WindowHandle);
+        foreach (string ext in new[] { ".png", ".gif", ".apng", ".jpg", ".jpeg", ".webp", ".bmp" })
+            picker.FileTypeFilter.Add(ext);
+        var picked = await picker.PickSingleFileAsync();
+        return picked?.Path;
+    }
+
+    /// <summary>导入外观包（.zip）。</summary>
+    public async Task<string?> PickThemeOpenFileAsync()
+    {
+        var picker = new FileOpenPicker();
+        InitializeWithWindow.Initialize(picker, WindowHandle);
+        picker.FileTypeFilter.Add(".zip");
+        var picked = await picker.PickSingleFileAsync();
+        return picked?.Path;
+    }
+
+    /// <summary>导出外观包。</summary>
+    public async Task<string?> PickThemeSaveFileAsync()
+    {
+        var picker = new FileSavePicker();
+        InitializeWithWindow.Initialize(picker, WindowHandle);
+        picker.SuggestedFileName = "Suzu 外观";
+        picker.FileTypeChoices.Add("Suzu 外观包", new List<string> { ".zip" });
+        var picked = await picker.PickSaveFileAsync();
+        return picked?.Path;
+    }
+
+    /// <summary>导出像素画挂件的 SVG。</summary>
+    public async Task<string?> PickSvgSaveFileAsync()
+    {
+        var picker = new FileSavePicker();
+        InitializeWithWindow.Initialize(picker, WindowHandle);
+        picker.SuggestedFileName = "挂件";
+        picker.FileTypeChoices.Add("SVG", new List<string> { ".svg" });
+        var picked = await picker.PickSaveFileAsync();
+        return picked?.Path;
     }
 }

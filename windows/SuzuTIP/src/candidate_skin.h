@@ -1,0 +1,126 @@
+#pragma once
+
+// 候选框的个性装饰（背景图、边缘装饰、挂件）和自定义阴影、描边的绘制。
+// 绘制目标是分层窗口上的 DC 绘制目标，用不了 D2D 特效：阴影在内存里模糊后贴图。
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <d2d1.h>
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "appearance_config.h"
+#include "skin_geometry.h"
+
+namespace suzu::win::tip {
+
+class CandidateSkin {
+ public:
+  CandidateSkin() = default;
+  ~CandidateSkin();
+
+  CandidateSkin(const CandidateSkin&) = delete;
+  CandidateSkin& operator=(const CandidateSkin&) = delete;
+
+  // 按外观读入 user_dir\skins 下的图片；装饰关闭时全部放掉。文件名和修改时间都没变的
+  // 图片不重新解码。返回 true 表示有图片换了。
+  bool Sync(const AppearanceConfig& cfg, const std::wstring& user_dir);
+  // 绘制目标要释放或重建前调用：放掉与它绑定的位图，解码结果保留
+  void ReleaseDeviceResources() noexcept;
+
+  bool HasBackground() const noexcept { return !background_.frames.empty(); }
+  bool HasWidget() const noexcept { return !widget_.frames.empty(); }
+  bool HasFrame() const noexcept;
+  // 背景按高度裁切且开了自动滚动
+  bool BackgroundScrolls(const AppearanceConfig& cfg) const noexcept;
+
+  // 边缘装饰占的范围（候选框左上角为原点，设备像素），没有装饰时就是候选框本身
+  skin::RectF FrameCanvas(const AppearanceConfig& cfg, float box_w, float box_h,
+                          float scale) const;
+  // 挂件的位置（取整到像素）；没有挂件时返回 false
+  bool WidgetRect(const AppearanceConfig& cfg, float box_w, float scale,
+                  skin::RectF& out) const;
+
+  // 背景图和蒙版。调用方已把绘制范围裁成候选框的圆角矩形。
+  void DrawBackground(ID2D1RenderTarget* rt, const AppearanceConfig& cfg, float box_w,
+                      float box_h, double elapsed_s, float scale);
+  void DrawFrame(ID2D1RenderTarget* rt, const AppearanceConfig& cfg, float box_w, float box_h,
+                 float scale);
+  void DrawWidget(ID2D1RenderTarget* rt, const AppearanceConfig& cfg, const skin::RectF& rect,
+                  double elapsed_s);
+  // 模糊阴影：shape 是投下阴影的圆角矩形（已含 spread，取整到像素），corner 是它的圆角，
+  // sigma 是模糊程度，(dx, dy) 是偏移。slot 0 给面板、1 给选中候选，各缓存一份。
+  void DrawShadow(ID2D1RenderTarget* rt, int slot, const skin::RectF& shape, float corner,
+                  float sigma, uint32_t color, float dx, float dy);
+
+  // 离下一次需要重画还有多少毫秒；0 表示没有动画
+  UINT NextFrameDelayMs(bool scrolling, bool widget_shown, double elapsed_s) const;
+
+ private:
+  struct Image {
+    std::wstring path;
+    FILETIME mtime{};
+    int w = 0;
+    int h = 0;
+    std::vector<std::vector<uint8_t>> frames;   // BGRA，预乘透明度
+    std::vector<double> delays;
+    ID2D1Bitmap* bitmap = nullptr;
+    size_t bitmap_frame = 0;
+  };
+  struct ShadowCache {
+    int mask_w = 0;
+    int mask_h = 0;
+    int shape_w = -1;
+    int shape_h = -1;
+    float corner = -1.0f;
+    float sigma = -1.0f;
+    uint32_t color = 0;
+    int pad = 0;
+    std::vector<uint8_t> bgra;
+    ID2D1Bitmap* bitmap = nullptr;
+  };
+
+  static void Reset(Image& img) noexcept;
+  // path 为空表示不用这张图。返回 true 表示内容有变化。
+  static bool Load(Image& img, const std::wstring& path, size_t max_frames);
+  void EnsureOwner(ID2D1RenderTarget* rt) noexcept;
+  ID2D1Bitmap* BitmapFor(ID2D1RenderTarget* rt, Image& img, size_t frame);
+  void SliceFrame(const AppearanceConfig& cfg);
+
+  Image background_;
+  Image widget_;
+  Image frame_source_;   // 整图模式：切开前的原图
+  std::array<Image, kFramePieceCount> pieces_;
+  std::array<int, 4> slice_{-1, -1, -1, -1};
+  bool sliced_ = false;
+  std::array<ShadowCache, 2> shadows_;
+  ID2D1RenderTarget* owner_ = nullptr;
+};
+
+// 描边：外框圆角矩形减去按四边粗细内缩的圆角矩形（奇偶填充），与 Mac 的 PanelBorder 相同
+void DrawPanelBorder(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2D1Brush* brush,
+                     const AppearanceConfig& cfg, float w, float h, float radius, float scale);
+
+// 把之后的绘制裁到候选框的圆角矩形里，析构时恢复
+class PanelClip {
+ public:
+  PanelClip(ID2D1Factory* factory, ID2D1RenderTarget* rt, float w, float h, float radius);
+  ~PanelClip();
+  PanelClip(const PanelClip&) = delete;
+  PanelClip& operator=(const PanelClip&) = delete;
+
+ private:
+  ID2D1RenderTarget* rt_ = nullptr;
+  ID2D1Layer* layer_ = nullptr;
+  ID2D1RoundedRectangleGeometry* geometry_ = nullptr;
+};
+
+}  // namespace suzu::win::tip

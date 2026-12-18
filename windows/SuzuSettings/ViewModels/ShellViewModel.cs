@@ -28,7 +28,7 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
     private string _connectionBadge = "连接服务中…";
 
     [ObservableProperty]
-    private string _pageTitle = "外观";
+    private string _pageTitle = "方寸绘境";
 
     [ObservableProperty]
     private string _pageSubtitle = "调整候选栏的排列、字号和配色。改动即时生效。";

@@ -1,0 +1,257 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using SuzuSettings.Models;
+using SuzuSettings.Services;
+
+namespace SuzuSettings.ViewModels;
+
+/// <summary>预览里的一块边框装饰，坐标相对候选框（左上角为原点，向下为正）。四边的宽或高为 null 时跟随候选框。</summary>
+public sealed record FramePiecePreview(
+    string Piece, string ImagePath, double Width, double Height, double OffsetX, double OffsetY, bool Stretch, bool Pixelated);
+
+/// <summary>
+/// 设置页预览里的个性装饰。图片路径是 skins 目录下的完整路径，没有时为空串。
+/// 视图据此叠加背景、蒙版、边框和挂件；装饰关闭时 Enabled 为 false，其余字段照常给出。
+/// </summary>
+public sealed record DecorPreview(
+    bool Enabled,
+    string BackgroundPath,
+    string BackgroundFit,
+    double BackgroundAlign,
+    bool BackgroundRepeat,
+    bool BackgroundPixelated,
+    string MaskColor,
+    double MaskOpacity,
+    string WidgetPath,
+    double WidgetHeight,
+    double WidgetAnchor,
+    double WidgetX,
+    double WidgetY,
+    bool WidgetPixelated,
+    string FramePath,
+    double FrameScale,
+    double SliceTop,
+    double SliceRight,
+    double SliceBottom,
+    double SliceLeft,
+    bool FrameStretch,
+    bool FramePixelated,
+    IReadOnlyList<FramePiecePreview> Pieces,
+    SkinImageInfo? BackgroundSize = null,
+    SkinImageInfo? WidgetSize = null,
+    SkinImageInfo? FrameSize = null,
+    bool BackgroundScroll = false,
+    double BackgroundScrollSpeed = 12)
+{
+    public static readonly DecorPreview None = new(false, "", "height", 0, false, false, "#000000", 0, "", 40, 0, 8, 0, false,
+        "", 1, 0, 0, 0, 0, false, false, Array.Empty<FramePiecePreview>());
+
+    public bool HasBackground => BackgroundPath.Length > 0;
+    public bool HasWidget => WidgetPath.Length > 0;
+    public bool HasWholeFrame => FramePath.Length > 0;
+
+    /// <summary>挂件的显示宽度：高 WidgetHeight，宽按图片比例取整（与候选框的 WidgetWidth 相同）。</summary>
+    public double WidgetWidth =>
+        WidgetSize is { Width: > 0, Height: > 0 } s ? Math.Round(WidgetHeight * s.Width / s.Height) : WidgetHeight;
+}
+
+/// <summary>外观页的外观包（导入、导出、星夜初雪、恢复上一次）、用户目录和装饰预览。</summary>
+public sealed partial class AppearanceViewModel
+{
+    /// <summary>内置预设“星夜初雪”的外观包，随设置程序一起安装（csproj 里链接 Mac 的 Octopet.zip）。</summary>
+    public static string StarryPresetPath => Path.Combine(AppContext.BaseDirectory, "Octopet.zip");
+
+    /// <summary>用户数据目录（suzu_appearance.json 所在处）。读不到服务状态时用默认位置。</summary>
+    private string? _userDir;
+
+    /// <summary>skins 目录（与服务端、候选框的 SkinsDir 相同）。</summary>
+    public string? SkinsDir => string.IsNullOrEmpty(_userDir) ? null : Path.Combine(_userDir, "skins");
+
+    private string SkinPath(string name) => name.Length == 0 || SkinsDir is not string dir ? "" : Path.Combine(dir, name);
+
+    private async Task<string> ReadUserDirAsync()
+    {
+        try
+        {
+            var (status, info) = await _service.GetStatusAsync();
+            if (status == ControlStatus.Ok && !string.IsNullOrWhiteSpace(info?.UserDir)) return info.UserDir;
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException or InvalidOperationException)
+        {
+        }
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Suzu", "rime");
+    }
+
+    // ---------------------------------------------------------------- 装饰预览
+
+    [ObservableProperty]
+    private DecorPreview _decor = DecorPreview.None;
+
+    private DecorPreview BuildDecorPreview()
+    {
+        var pieces = new List<FramePiecePreview>();
+        bool piecesMode = IsFramePieces;
+        if (piecesMode)
+        {
+            foreach (var (piece, _) in AppearanceSchema.Pieces)
+            {
+                string image = T("frame_piece_" + piece);
+                if (image.Length == 0 || LookupImageInfo(image) is not SkinImageInfo info) continue;
+                string p = "frame_part_" + piece + "_";
+                double scale = N(p + "scale");
+                pieces.Add(new FramePiecePreview(piece, SkinPath(image), info.Width * scale, info.Height * scale,
+                    N(p + "x"), -N(p + "y"), T(p + "edge") != "tile", F(p + "pixelated")));
+            }
+        }
+        return new DecorPreview(
+            Enabled: F("decorations_enabled"),
+            BackgroundPath: SkinPath(T("background_image")),
+            BackgroundFit: T("background_fit"),
+            BackgroundAlign: N("background_align"),
+            BackgroundRepeat: F("background_repeat"),
+            BackgroundPixelated: F("background_pixelated"),
+            MaskColor: T("background_mask_color"),
+            MaskOpacity: N("background_mask_opacity"),
+            WidgetPath: SkinPath(T("widget_image")),
+            WidgetHeight: N("widget_size"),
+            WidgetAnchor: N("widget_anchor"),
+            WidgetX: N("widget_x"),
+            WidgetY: -N("widget_y"),
+            WidgetPixelated: F("widget_pixelated"),
+            FramePath: piecesMode ? "" : SkinPath(T("frame_image")),
+            FrameScale: N("frame_scale"),
+            SliceTop: N("frame_slice_top"),
+            SliceRight: N("frame_slice_right"),
+            SliceBottom: N("frame_slice_bottom"),
+            SliceLeft: N("frame_slice_left"),
+            FrameStretch: T("frame_edge") == "stretch",
+            FramePixelated: F("frame_pixelated"),
+            Pieces: pieces,
+            BackgroundSize: SizeOf(T("background_image")),
+            WidgetSize: SizeOf(T("widget_image")),
+            FrameSize: piecesMode ? null : SizeOf(T("frame_image")),
+            BackgroundScroll: F("background_scroll"),
+            BackgroundScrollSpeed: N("background_scroll_speed"));
+    }
+
+    private SkinImageInfo? SizeOf(string image) => image.Length == 0 ? null : LookupImageInfo(image);
+
+    // ---------------------------------------------------------------- 外观包
+
+    /// <summary>导入外观包前的外观，可以从菜单恢复。只在本次打开设置期间有效（与 Mac 相同）。</summary>
+    private AppearanceSettings? _previous;
+
+    public bool CanRestorePrevious => _previous != null;
+
+    /// <summary>套用内置的星夜初雪。</summary>
+    public Task ApplyStarryPresetAsync() => ImportThemeAsync(StarryPresetPath);
+
+    /// <summary>
+    /// 导入外观包：图片写进 skins（换成本机新文件名），外观换成包里的，行为项和另一套基础样式保留本机的。
+    /// 原来的图片不删，方便恢复上一次的外观。
+    /// </summary>
+    public async Task ImportThemeAsync(string zipPath)
+    {
+        if (!_loaded || SkinBusy || SkinsDir is not string skinsDir) return;
+        AppearanceSettings current = ToSettings();
+        await RunSkinJobAsync(async () =>
+        {
+            AppearanceArchive.Contents contents;
+            try
+            {
+                contents = await Task.Run(() => AppearanceArchive.Read(zipPath));
+            }
+            catch (Exception ex) when (IsArchiveError(ex))
+            {
+                Feedback.Show(FeedbackSeverity.Error, "导入失败", ArchiveMessage(ex));
+                return false;
+            }
+            if (ToSettings() != current)
+            {
+                Feedback.Show(FeedbackSeverity.Warning, "导入失败", "当前外观已更改，请重新导入");
+                return false;
+            }
+            AppearanceSettings next = AppearanceFormat.AdoptOtherStyle(contents.Settings, current) with
+            {
+                Layout = current.Layout,
+                PageSize = current.PageSize,
+                ShowComment = current.ShowComment,
+            };
+            try
+            {
+                await Task.Run(() => AppearanceArchive.Install(contents, skinsDir));
+            }
+            catch (Exception ex) when (IsArchiveError(ex))
+            {
+                Feedback.Show(FeedbackSeverity.Error, "导入失败", ArchiveMessage(ex));
+                return false;
+            }
+            _saveCts?.Cancel();
+            var (ok, error) = await _service.SaveAppearanceAsync(next);
+            if (!ok)
+            {
+                await _service.RemoveSkinsAsync(contents.Images.Keys.ToList());
+                Feedback.Show(FeedbackSeverity.Error, "导入失败", error ?? "外观没有保存");
+                return false;
+            }
+            _previous = current;
+            ApplySettings(next);
+            OnPropertyChanged(nameof(CanRestorePrevious));
+            Feedback.Show(FeedbackSeverity.Success, "已应用外观", "关闭设置前，可从预览右上角的 ⋯ 菜单恢复上一次的外观。");
+            return true;
+        });
+    }
+
+    /// <summary>导出当前外观（含已关闭的装饰引用的图片）。</summary>
+    public async Task ExportThemeAsync(string zipPath)
+    {
+        if (!_loaded || SkinBusy || SkinsDir is not string skinsDir) return;
+        AppearanceSettings s = ToSettings();
+        AppearanceColors colors = DisplayColors;
+        await RunSkinJobAsync(async () =>
+        {
+            try
+            {
+                await Task.Run(() => AppearanceArchive.Export(s, colors, skinsDir, zipPath));
+                Feedback.Show(FeedbackSeverity.Success, "外观已导出", Path.GetFileName(zipPath));
+                return true;
+            }
+            catch (Exception ex) when (IsArchiveError(ex))
+            {
+                Feedback.Show(FeedbackSeverity.Error, "导出失败", ArchiveMessage(ex));
+                return false;
+            }
+        });
+    }
+
+    /// <summary>恢复导入外观包之前的外观。</summary>
+    public async Task RestorePreviousAsync()
+    {
+        if (_previous is not AppearanceSettings previous || SkinBusy) return;
+        await RunSkinJobAsync(async () =>
+        {
+            _saveCts?.Cancel();
+            var (ok, error) = await _service.SaveAppearanceAsync(previous);
+            if (!ok)
+            {
+                Feedback.Show(FeedbackSeverity.Error, "恢复失败", error ?? "外观没有保存");
+                return false;
+            }
+            _previous = null;
+            ApplySettings(previous);
+            OnPropertyChanged(nameof(CanRestorePrevious));
+            return true;
+        });
+    }
+
+    private static bool IsArchiveError(Exception ex) =>
+        ex is AppearanceArchive.InvalidArchiveException or IOException or UnauthorizedAccessException
+            or System.IO.InvalidDataException or System.Text.Json.JsonException or NotSupportedException;
+
+    private static string ArchiveMessage(Exception ex) => ex switch
+    {
+        AppearanceArchive.InvalidArchiveException => ex.Message,
+        System.IO.InvalidDataException or System.Text.Json.JsonException => "请选择 Suzu 导出的外观 ZIP 文件",
+        FileNotFoundException => "找不到这个文件",
+        _ => ex.Message,
+    };
+}

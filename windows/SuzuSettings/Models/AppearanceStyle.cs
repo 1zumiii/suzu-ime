@@ -65,17 +65,28 @@ public sealed record AppearancePalette(
 
 public static class AppearanceHex
 {
-    /// <summary>解析 #RRGGBB。</summary>
-    public static bool TryParse(string? hex, out uint rgb)
+    /// <summary>解析 #RRGGBB 或带透明度的 #RRGGBBAA，rgb 只取颜色部分。</summary>
+    public static bool TryParse(string? hex, out uint rgb) => TryParse(hex, out rgb, out _);
+
+    /// <summary>解析 #RRGGBB 或 #RRGGBBAA；没有透明度时 alpha 为 255。</summary>
+    public static bool TryParse(string? hex, out uint rgb, out byte alpha)
     {
         rgb = 0;
-        if (hex is not { Length: 7 } || hex[0] != '#') return false;
-        return uint.TryParse(hex.AsSpan(1), System.Globalization.NumberStyles.HexNumber, null, out rgb);
+        alpha = 255;
+        if (hex is not { Length: 7 or 9 } || hex[0] != '#') return false;
+        if (!uint.TryParse(hex.AsSpan(1), System.Globalization.NumberStyles.HexNumber, null, out uint v)) return false;
+        if (hex.Length == 9)
+        {
+            alpha = (byte)(v & 0xFF);
+            v >>= 8;
+        }
+        rgb = v;
+        return true;
     }
 
-    /// <summary>规范成大写的 #RRGGBB；不合法时返回 null。</summary>
+    /// <summary>规范成大写的 #RRGGBB；带透明度时为 #RRGGBBAA，完全不透明的去掉 AA。不合法时返回 null。</summary>
     public static string? Normalize(string? hex) =>
-        TryParse(hex, out uint v) ? $"#{v:X6}" : null;
+        TryParse(hex, out uint v, out byte a) ? (a == 255 ? $"#{v:X6}" : $"#{v:X6}{a:X2}") : null;
 }
 
 /// <summary>

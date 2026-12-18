@@ -14,6 +14,9 @@
 
 #include <suzu/win/protocol/messages.h>
 
+#include "appearance_config.h"
+#include "candidate_skin.h"
+
 struct ID2D1Factory;
 struct ID2D1DCRenderTarget;
 struct ID2D1SolidColorBrush;
@@ -61,33 +64,6 @@ class CandidateWindow {
   //   kHollow ◇ 模型参与排序；kPetals ❖ 语法模型整句；kCombo ❖◇ 两者都参与，
   //   画成 ◇ 里套一个 ❖，只占一个位置；kNested ◈ 两阶段拼出的首选。
   enum class Marker { kHollow, kPetals, kCombo, kNested };
-  enum class ThemeMode { kSystem, kLight, kDark, kCustom };
-  // suzu_appearance.json 的内容。尺寸单位是 96 DPI 下的像素，取值范围与服务端校验一致。
-  // 各项含义与 Mac 的 AppearanceSettings 相同：item_padding_x 是候选左右留白之和，
-  // corner_radius 同时用于面板和高亮块。
-  struct AppearanceConfig {
-    bool vertical = false;
-    float font_size = 16.0f;
-    bool show_comment = true;
-    ThemeMode theme = ThemeMode::kSystem;
-    std::wstring font_family;   // 空：微软雅黑 UI
-    float label_font_size = 16.0f;
-    bool bold_highlight = false;
-    float corner_radius = 6.0f;
-    float item_height = 24.0f;
-    float item_padding_x = 8.0f;
-    float item_spacing = 6.0f;
-    float panel_padding_x = 8.0f;
-    float panel_padding_y = 7.0f;
-    bool show_pagination = true;
-    // theme 为 kCustom 时使用的颜色（0xRRGGBB）
-    uint32_t panel_bg = 0xFCFCFD;
-    uint32_t highlight_bg = 0xE0EEFF;
-    uint32_t text = 0x1F2937;
-    uint32_t highlight_text = 0x0F4C9C;
-    uint32_t label = 0x1F2937;
-    uint32_t comment = 0x6B7280;
-  };
   struct Run {
     IDWriteTextLayout* layout = nullptr;
     float x = 0;
@@ -132,6 +108,15 @@ class CandidateWindow {
   // 把当前内容画进分层窗口（每像素透明度：圆角与阴影）。尺寸取 width_、height_。
   void Render();
   void RefreshDarkMode() noexcept;
+  // 窗口 = 面板 ∪ 阴影 ∪ 边缘装饰 ∪ 挂件，按 width_、height_ 算出面板四周的边距
+  void UpdateCanvas();
+  // 有动图或背景滚动且窗口可见时开定时器，否则关掉
+  void UpdateAnimationTimer();
+  double AnimationElapsed() const noexcept;
+  // 动画定时器和点击穿透。处理了返回 true，结果写进 result。
+  bool HandleSkinMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, LRESULT& result);
+
+  static constexpr UINT_PTR kAnimTimerId = 3;
   void PlaceAt(const RECT& anchor_rect, int width, int height, bool show);
 
   HWND hwnd_ = nullptr;
@@ -142,13 +127,25 @@ class CandidateWindow {
   UINT format_dpi_ = 0;
   float format_font_size_ = 0.0f;
   std::wstring format_family_;
-  // 面板四周留给阴影的边距（像素）。窗口比面板大一圈，PlaceAt 按面板位置摆放。
-  int margin_ = 0;
+  // 面板四周留给阴影和装饰的边距（像素）。窗口比面板大，PlaceAt 按面板位置摆放，
+  // 多出的区域透明且点击穿透。sys_shadow_ 是系统样式阴影那一圈的宽度。
+  int margin_left_ = 0;
+  int margin_top_ = 0;
+  int margin_right_ = 0;
+  int margin_bottom_ = 0;
+  int sys_shadow_ = 0;
   float scale_ = 1.0f;
   AppearanceConfig appearance_{};
   FILETIME appearance_mtime_{};
   bool appearance_loaded_ = false;
   ULONGLONG last_appearance_check_ms_ = 0;
+  ULONGLONG last_skin_check_ms_ = 0;
+  // 个性装饰的图片；动画从 anim_epoch_ms_ 起算
+  CandidateSkin skin_;
+  ULONGLONG anim_epoch_ms_ = 0;
+  bool anim_timer_ = false;
+  // 当前显示的是否有候选（挂件只跟着候选出现）
+  bool has_rows_ = false;
   std::vector<Run> runs_;
   // Highlight rectangle of the selected candidate, in pixels.
   float hl_left_ = 0, hl_top_ = 0, hl_right_ = 0, hl_bottom_ = 0;

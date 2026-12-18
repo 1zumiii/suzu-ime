@@ -124,6 +124,9 @@ class CoreBridge {
     decltype(&suzu_sync_now) sync_now = nullptr;
     decltype(&suzu_sync_set_peer) sync_set_peer = nullptr;
     decltype(&suzu_sync_forget) sync_forget = nullptr;
+    // 候选框图片处理（方寸绘境导入背景、挂件、边框），旧核心没有时为空
+    decltype(&suzu_skin_process) skin_process = nullptr;
+    decltype(&suzu_skin_image_free) skin_image_free = nullptr;
   };
 
   const ManagementApi* management_api() const noexcept {

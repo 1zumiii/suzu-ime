@@ -45,7 +45,7 @@
             SelectionChanged="OnNavSelectionChanged">
             <NavigationView.MenuItems>
                 <NavigationViewItemHeader Content="输入体验" />
-                <NavigationViewItem x:Name="NavAppearance" Content="外观" Tag="appearance">
+                <NavigationViewItem x:Name="NavAppearance" Content="方寸绘境" Tag="appearance">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE790;" />
                     </NavigationViewItem.Icon>
@@ -141,10 +141,10 @@
             <Grid>
             <!-- Syzygy 模式下的星图底纹（照 Mac），只铺内容区 -->
             <ui:SyzygyBackdrop x:Name="Backdrop" Visibility="Collapsed" />
-            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <!-- 左对齐、固定最大宽度，与 Windows 11 设置一致。之前居中的 StackPanel
-                     会被某些页面里偏宽的子元素撑偏，整列内容向右溢出窗口。 -->
-                <Grid MaxWidth="1000" HorizontalAlignment="Stretch" Padding="36,20,36,40" RowSpacing="12">
+            <ScrollViewer x:Name="PageScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <!-- 外层不限宽撑满视口，避免 WinUI 3 ScrollViewer 直接包 MaxWidth 子元素时在缩放窗口后算错水平偏移。 -->
+                <Grid HorizontalAlignment="Stretch">
+                <Grid x:Name="ContentGrid" MaxWidth="1000" HorizontalAlignment="Stretch" Padding="36,20,36,40" RowSpacing="12">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
@@ -182,6 +182,7 @@
                         Message="{x:Bind ViewModel.FeedbackMessage, Mode=OneWay}" />
 
                     <Frame x:Name="ContentFrame" Grid.Row="2" />
+                </Grid>
                 </Grid>
             </ScrollViewer>
             </Grid>

@@ -317,6 +317,11 @@ public sealed partial class MainWindow : Window
         // 只淡入，在不同类型之间从下往上滑入，指定 EntranceNavigationTransitionInfo 也一样。
         // 所以关掉 Frame 的动画，每次切页都对新页面播同一个进场动画。
         if (pageType == null) return;
+        bool selfScroll = pageType == typeof(AppearancePage);
+        PageScroller.VerticalScrollMode = selfScroll ? ScrollMode.Disabled : ScrollMode.Enabled;
+        PageScroller.VerticalScrollBarVisibility = selfScroll ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
+        ContentGrid.Padding = selfScroll ? new Thickness(36, 20, 36, 12) : new Thickness(36, 20, 36, 40);
+        if (!selfScroll) PageScroller.ChangeView(null, 0, null, disableAnimation: true);
         if (ContentFrame.Navigate(pageType, page, new SuppressNavigationTransitionInfo()) &&
             ContentFrame.Content is UIElement content)
         {

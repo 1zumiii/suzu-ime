@@ -7,6 +7,7 @@
 
 #include "appearance_store.h"
 #include "device_sync.h"
+#include "skin_store.h"
 #include "util/json_lite.h"
 
 namespace suzu::win::server {
@@ -44,6 +45,7 @@ std::string TakeCoreString(decltype(&suzu_string_free) free_fn, char* s) {
 
 bool ControlDispatcher::IsOffQueueAction(const std::string& action) noexcept {
   return action == "appearance.read" || action == "appearance.write" ||
+         action.rfind("skin.", 0) == 0 ||
          action == "models.list" || action == "models.install_staged" ||
          action == "migration.preview" || action == "migration.execute" ||
          action.rfind("dicts.", 0) == 0 || action.rfind("pleroma.", 0) == 0 ||
@@ -113,6 +115,11 @@ void ControlDispatcher::DispatchOffQueue(const std::string& action,
         out_request_deploy = true;
       }
     }
+    return;
+  }
+
+  if (action.rfind("skin.", 0) == 0) {
+    DispatchSkin(action, payload_json, out_status, out_result_json);
     return;
   }
 
@@ -303,6 +310,36 @@ void ControlDispatcher::DispatchOffQueue(const std::string& action,
 
   out_status = SUZU_E_NOT_FOUND;
   out_result_json = "{\"error\":\"unknown off-queue control action\"}";
+}
+
+void ControlDispatcher::DispatchSkin(const std::string& action,
+                                     const std::string& payload_json,
+                                     uint32_t& out_status,
+                                     std::string& out_result_json) const {
+  if (action != "skin.slices" && !ctx_.is_writer) {
+    out_status = SUZU_E_VALIDATION;
+    out_result_json = "{\"error\":\"当前会话为只读实例，无法修改外观图片\"}";
+    return;
+  }
+  if (action == "skin.import") {
+    SkinCoreFns fns;
+    if (const auto* api = bridge_.management_api()) {
+      fns.process = api->skin_process;
+      fns.free_image = api->skin_image_free;
+    }
+    out_status = ImportSkin(ctx_.user_dir_utf8, payload_json, fns, out_result_json);
+    return;
+  }
+  if (action == "skin.slices") {
+    out_status = ReadSkinSlices(ctx_.user_dir_utf8, payload_json, out_result_json);
+    return;
+  }
+  if (action == "skin.remove") {
+    out_status = RemoveSkins(ctx_.user_dir_utf8, payload_json, out_result_json);
+    return;
+  }
+  out_status = SUZU_E_NOT_FOUND;
+  out_result_json = "{\"error\":\"unknown skin action\"}";
 }
 
 void ControlDispatcher::DispatchDicts(const std::string& action,
@@ -581,6 +618,11 @@ void ControlDispatcher::DispatchOnQueue(const std::string& action,
         (void)api->deploy(core, false);
       }
     }
+    return;
+  }
+
+  if (action.rfind("skin.", 0) == 0) {
+    DispatchSkin(action, payload_json, out_status, out_result_json);
     return;
   }
 

@@ -17,6 +17,13 @@ public static class UiConverters
 
     public static bool Not(bool value) => !value;
 
+    /// <summary>图片行的按钮文字：没图时“选择图片…”，有图时“更换…”（与 Mac 相同）。</summary>
+    public static string PickImageText(bool hasImage) => hasImage ? "更换…" : "选择图片…";
+
+    /// <summary>图片行的说明：没图时“未设置”，有图时显示尺寸和帧数，读不到时“已设置”。</summary>
+    public static string ImageStatus(bool hasImage, string info) =>
+        !hasImage ? "未设置" : info.Length > 0 ? info : "已设置";
+
     /// <summary>按比例分宽的列（比例条两段）。0 时给极小值，免得另一段独占时这段报错。</summary>
     public static GridLength Star(double value) => new(Math.Max(value, 0.0001), GridUnitType.Star);
 
@@ -38,7 +45,7 @@ public static class UiConverters
     private static readonly SolidColorBrush TransparentBrush = new(Colors.Transparent);
     private static readonly Dictionary<string, SolidColorBrush> HexBrushes = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>#RRGGBB 转画刷（缓存）；空串或不合法时透明。</summary>
+    /// <summary>#RRGGBB 或 #RRGGBBAA 转画刷（缓存）；空串或不合法时透明。</summary>
     public static Brush HexBrush(string? hex)
     {
         if (!AppearanceHex.TryParse(hex, out _)) return TransparentBrush;
@@ -51,11 +58,21 @@ public static class UiConverters
     }
 
     public static Color HexColor(string? hex) =>
-        AppearanceHex.TryParse(hex, out uint v)
-            ? Color.FromArgb(255, (byte)(v >> 16), (byte)(v >> 8), (byte)v)
+        AppearanceHex.TryParse(hex, out uint v, out byte a)
+            ? Color.FromArgb(a, (byte)(v >> 16), (byte)(v >> 8), (byte)v)
             : Colors.Transparent;
 
-    public static string ColorToHex(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+    /// <summary>不透明时写成 #RRGGBB，带透明度时写成 #RRGGBBAA（与外观文件相同）。</summary>
+    public static string ColorToHex(Color c) =>
+        c.A == 255 ? $"#{c.R:X2}{c.G:X2}{c.B:X2}" : $"#{c.R:X2}{c.G:X2}{c.B:X2}{c.A:X2}";
+
+    /// <summary>颜色按 opacity（0～1）再乘一次透明度，用于背景蒙版。</summary>
+    public static Brush HexBrushWithOpacity(string? hex, double opacity)
+    {
+        Color c = HexColor(hex);
+        c.A = (byte)Math.Clamp(Math.Round(c.A * opacity), 0, 255);
+        return new SolidColorBrush(c);
+    }
 
     public static CornerRadius Radius(double r) => new(Math.Max(0, r));
 

@@ -1,0 +1,366 @@
+using System.Text.Json;
+using SuzuSettings.Models;
+using SuzuSettings.Services;
+using SuzuSettings.ViewModels;
+using Xunit;
+
+namespace SuzuSettings.Tests;
+
+/// <summary>外观页个性装饰：换图、重新处理、移除、分块、外观包（照 Mac 的 SkinStore、ThemeArchive）。</summary>
+public class AppearanceSkinViewModelTests
+{
+    private readonly FakeSettingsService _service = new();
+    private readonly RecordingFeedback _feedback = new();
+    private readonly CountingBusy _busy = new();
+
+    private static AppearanceSettings Parse(string json)
+    {
+        using JsonDocument doc = JsonDocument.Parse(json);
+        return AppearanceFormat.Parse(doc.RootElement);
+    }
+
+    private async Task<AppearanceViewModel> LoadAsync(string json = """{"decorations_enabled":true}""")
+    {
+        _service.Appearance = Parse(json);
+        var vm = new AppearanceViewModel(_service, _feedback, _busy) { SaveDelay = TimeSpan.Zero };
+        await vm.ActivateAsync(CancellationToken.None);
+        return vm;
+    }
+
+    private AppearanceExtras Saved => _service.SavedAppearance!.Extras;
+
+    [Fact]
+    public async Task Importing_a_background_saves_names_and_removes_the_old_files_after_saving()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+
+        await vm.ImportBackgroundAsync(@"C:\pics\sky.png");
+        SkinImportRequest first = _service.SkinImports.Single();
+        Assert.Equal(("background", @"C:\pics\sky.png", (string?)null, true), (first.Role, first.Path, first.Source, first.RestorePixels));
+        Assert.Equal("background-1.png", Saved.Text("background_image"));
+        Assert.Equal("background-original-1.png", Saved.Text("background_source"));
+        Assert.True(Saved.Flag("background_pixelated"));
+        Assert.True(vm.HasBackground);
+        Assert.Equal("像素画 32×16", vm.BackgroundInfo);
+        Assert.Empty(_service.RemovedSkins);
+
+        await vm.ImportBackgroundAsync(@"C:\pics\sea.png");
+        Assert.Equal("background-2.png", Saved.Text("background_image"));
+        Assert.Equal(new[] { "background-1.png", "background-original-1.png" }, _service.RemovedSkins);
+        Assert.False(vm.SkinBusy);
+    }
+
+    [Fact]
+    public async Task Toggling_restore_pixels_reprocesses_from_the_kept_original()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        await vm.ImportBackgroundAsync(@"C:\pics\sky.png");
+
+        vm.BackgroundRestorePixels = false;
+        await WaitIdleAsync(vm);
+
+        SkinImportRequest again = _service.SkinImports[^1];
+        Assert.Null(again.Path);
+        Assert.Equal("background-original-1.png", again.Source);
+        Assert.False(again.RestorePixels);
+        Assert.False(Saved.Flag("background_restore_pixels"));
+        Assert.Equal("background-original-1.png", Saved.Text("background_source"));   // 原图沿用，不删
+        Assert.Equal(new[] { "background-1.png" }, _service.RemovedSkins);
+    }
+
+    [Fact]
+    public async Task Failed_save_rolls_back_and_removes_the_new_image()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        _service.AppearanceSaveResult = (false, "磁盘已满");
+
+        await vm.ImportWidgetAsync(@"C:\pics\cat.gif");
+
+        Assert.False(vm.HasWidget);
+        Assert.Contains("widget-1.png", _service.RemovedSkins);
+        Assert.Contains("widget-original-1.png", _service.RemovedSkins);
+        Assert.Equal("外观没有保存", _feedback.Last.Title);
+    }
+
+    [Fact]
+    public async Task Failed_import_keeps_the_switch_unchanged()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        await vm.ImportWidgetAsync(@"C:\pics\cat.gif");
+        _service.SkinImporter = _ => SkinImportResult.Fail("图片处理后是空的");
+
+        vm.WidgetRemoveBackground = false;
+        await WaitIdleAsync(vm);
+
+        Assert.True(vm.WidgetRemoveBackground);
+        Assert.Equal("图片处理后是空的", _feedback.Last.Message);
+    }
+
+    [Fact]
+    public async Task Images_cannot_change_while_decorations_are_off()
+    {
+        AppearanceViewModel vm = await LoadAsync("{}");
+        Assert.True(vm.DecorationLocked);
+
+        await vm.ImportBackgroundAsync(@"C:\pics\sky.png");
+
+        Assert.Empty(_service.SkinImports);
+    }
+
+    [Fact]
+    public async Task Clearing_the_widget_removes_image_source_and_svg()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        await vm.ImportWidgetAsync(@"C:\pics\cat.gif");
+
+        await vm.ClearWidgetAsync();
+
+        Assert.False(vm.HasWidget);
+        Assert.Equal("", Saved.Text("widget_image"));
+        Assert.Equal(new[] { "widget-1.png", "widget-original-1.png", "widget-1.svg" }, _service.RemovedSkins);
+    }
+
+    [Fact]
+    public async Task Widget_anchor_resets_the_horizontal_offset_and_scale_maps_100_percent_to_40()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+
+        vm.WidgetAnchorIndex = 2;
+        Assert.Equal(1.0, vm.ToSettings().Extras.Number("widget_anchor"));
+        Assert.Equal(-8, vm.WidgetX);
+        vm.WidgetAnchorIndex = 1;
+        Assert.Equal(0, vm.WidgetX);
+
+        vm.WidgetScalePercent = 150;
+        Assert.Equal(60, vm.ToSettings().Extras.Number("widget_size"));
+        Assert.Equal(150, vm.WidgetScalePercent);
+    }
+
+    [Fact]
+    public async Task Dragging_the_widget_snaps_to_the_nearest_side()
+    {
+        AppearanceViewModel vm = await LoadAsync("""{"decorations_enabled":true}""");
+
+        // 300 宽的框，30 宽的挂件拖到右边：贴右，偏移保持松手时的位置，垂直偏移取整并按范围收好
+        vm.MoveWidget(262, 30, 300, 12.4);
+        Assert.Equal(2, vm.WidgetAnchorIndex);
+        Assert.Equal(-8, vm.WidgetX);
+        Assert.Equal(12, vm.WidgetY);
+        vm.MoveWidget(140, 30, 300, 999);
+        Assert.Equal(1, vm.WidgetAnchorIndex);
+        Assert.Equal(160, vm.WidgetY);
+        await vm.PendingSave;
+
+        // 装饰关闭时不动
+        vm.DecorationsEnabled = false;
+        vm.MoveWidget(0, 30, 300, 0);
+        Assert.Equal(1, vm.WidgetAnchorIndex);
+    }
+
+    [Fact]
+    public async Task Panel_look_draws_the_palette_hairline_only_without_border_and_with_system_shadow()
+    {
+        AppearanceViewModel vm = await LoadAsync("{}");
+        Assert.True(vm.PanelLook.PaletteBorder);
+        Assert.True(vm.PanelLook.SystemShadow);
+        Assert.False(vm.PanelLook.HasBorder);
+
+        vm.BorderWidth = 2;
+        Assert.True(vm.PanelLook.HasBorder);
+        Assert.False(vm.PanelLook.PaletteBorder);
+        Assert.Equal((2.0, 2.0, 2.0, 2.0), (vm.PanelLook.Top, vm.PanelLook.Right, vm.PanelLook.Bottom, vm.PanelLook.Left));
+
+        vm.BorderPerSide = true;
+        vm.BorderLeft = 0;
+        Assert.Equal((2.0, 0.0), (vm.PanelLook.Top, vm.PanelLook.Left));
+
+        vm.ShadowModeIndex = 1;
+        Assert.False(vm.PanelLook.SystemShadow);
+        Assert.True(vm.PanelLook.HasCustomShadow);
+        vm.ShadowModeIndex = 2;
+        Assert.False(vm.PanelLook.SystemShadow);
+        Assert.False(vm.PanelLook.HasCustomShadow);
+
+        vm.BorderPerSide = false;
+        vm.BorderWidth = 0;
+        Assert.False(vm.PanelLook.HasBorder);
+        Assert.False(vm.PanelLook.PaletteBorder);   // 阴影为“无”时也不画细边框
+    }
+
+    [Fact]
+    public async Task Turning_on_scroll_switches_the_fit_to_height()
+    {
+        AppearanceViewModel vm = await LoadAsync("""{"decorations_enabled":true,"background_fit":"tile"}""");
+        Assert.False(vm.ShowScrollSpeed);
+
+        vm.BackgroundScroll = true;
+
+        Assert.Equal(0, vm.BackgroundFitIndex);
+        Assert.True(vm.ShowScrollSpeed);
+        Assert.False(vm.ShowBackgroundAlign);
+        vm.BackgroundMaskPercent = 33;
+        Assert.Equal(0.35, vm.ToSettings().Extras.Number("background_mask_opacity"), 6);
+    }
+
+    [Fact]
+    public async Task First_frame_import_takes_detected_slices_and_a_scale_for_its_kind()
+    {
+        AppearanceViewModel vm = await LoadAsync("""{"decorations_enabled":true,"frame_scale":3}""");
+        _service.SkinImporter = r => new SkinImportResult(true, null, "frame-9.png", "frame-original-9.png",
+            Pixelated: false, Width: 48, Height: 48, Frames: 1, Slices: new SkinSlices(10, 11, 12, 13));
+
+        await vm.ImportFrameAsync(@"C:\pics\frame.png");
+
+        Assert.Equal(0.5, Saved.Number("frame_scale"));
+        Assert.Equal(100, vm.FrameScalePercent);
+        Assert.Equal((10.0, 11.0, 12.0, 13.0), (vm.FrameSliceTop, vm.FrameSliceRight, vm.FrameSliceBottom, vm.FrameSliceLeft));
+        Assert.True(vm.ShowFrameControls);
+
+        vm.FrameScalePercent = 200;   // 第二次导入时保留用户的缩放
+        _service.SkinImporter = null;
+        await vm.ImportFrameAsync(@"C:\pics\frame2.png");
+        Assert.Equal(1, Saved.Number("frame_scale"));
+        Assert.Equal((1.0, 2.0), (vm.FrameSliceTop, vm.FrameSliceRight));
+
+        await vm.AutoFrameSlicesAsync();
+        Assert.Contains("skin.slices:frame-1.png", _service.Calls);
+        Assert.Equal((4.0, 5.0, 6.0, 7.0), (vm.FrameSliceTop, vm.FrameSliceRight, vm.FrameSliceBottom, vm.FrameSliceLeft));
+    }
+
+    [Fact]
+    public async Task Pieces_import_reset_and_clear()
+    {
+        AppearanceViewModel vm = await LoadAsync("""{"decorations_enabled":true,"frame_mode":"pieces"}""");
+        Assert.Null(vm.SelectedPiece);
+        Assert.Equal("选择一条边或一个角", vm.SelectedPieceTitle);
+
+        vm.SelectedPiece = "top";
+        Assert.False(vm.SelectedPieceExists);
+        _service.SkinImporter = r => new SkinImportResult(true, null, "piece-1.png", r.Source ?? "piece-original-1.png",
+            Pixelated: true, Width: 8, Height: 4, Frames: 1, Slices: null);
+        await vm.ImportPieceAsync(@"C:\pics\top.png");
+
+        SkinImportRequest req = _service.SkinImports[^1];
+        Assert.Equal(("piece", false, false), (req.Role, req.RemoveBackground, req.RestorePixels));
+        Assert.True(vm.SelectedPieceExists);
+        Assert.True(vm.ShowPieceEdge);
+        Assert.Equal(2, Saved.Number("frame_part_top_scale"));   // 识别成像素画：缩放回到 2×
+        Assert.Equal("×", vm.PieceScaleUnit);
+        Assert.Equal("已设置 1 / 8 个位置", vm.PieceCountText);
+        Assert.Equal("分块，已设置 1 个位置", vm.FrameSummary);
+
+        vm.PieceY = 2.3;
+        vm.PieceEdgeIndex = 0;
+        Assert.Equal(2.5, vm.PieceY);
+
+        _service.SkinImporter = r => new SkinImportResult(true, null, "piece-2.png", r.Source!,
+            Pixelated: false, Width: 8, Height: 4, Frames: 1, Slices: null);
+        await vm.ResetPieceAsync();
+        Assert.Equal(0, Saved.Number("frame_part_top_y"));
+        Assert.Equal("stretch", Saved.Text("frame_part_top_edge"));
+        Assert.Equal(0.5, Saved.Number("frame_part_top_scale"));
+        Assert.Contains("piece-1.png", _service.RemovedSkins);
+        Assert.DoesNotContain("piece-original-1.png", _service.RemovedSkins);
+
+        await vm.ClearPieceAsync();
+        Assert.Equal("", Saved.Text("frame_piece_top"));
+        Assert.Contains("piece-original-1.png", _service.RemovedSkins);
+        Assert.Equal(0, vm.PieceCount);
+    }
+
+    [Fact]
+    public async Task Decor_preview_lists_piece_sizes_from_import_results()
+    {
+        AppearanceViewModel vm = await LoadAsync("""{"decorations_enabled":true,"frame_mode":"pieces"}""");
+        vm.SelectedPiece = "top_left";
+        await vm.ImportPieceAsync(@"C:\pics\corner.png");   // 32×16，不是像素画：缩放 0.5
+
+        FramePiecePreview p = Assert.Single(vm.Decor.Pieces);
+        Assert.Equal(("top_left", 16.0, 8.0), (p.Piece, p.Width, p.Height));
+        Assert.EndsWith(Path.Combine("user", "skins", "piece-1.png"), p.ImagePath);
+        Assert.True(vm.Decor.Enabled);
+    }
+
+    [Fact]
+    public async Task Importing_a_package_keeps_local_behavior_and_can_be_restored()
+    {
+        string preset = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "macos", "SuzuSettings", "Resources", "Octopet.zip");
+        if (!File.Exists(preset)) return;
+        string dir = Path.Combine(Path.GetTempPath(), "suzu-vm-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            _service.Status = (ControlStatus.Ok, FakeSettingsService.Info("writer") with { UserDir = dir });
+            AppearanceViewModel vm = await LoadAsync("""{"layout":"vertical","page_size":7,"theme":"dark"}""");
+            Assert.False(vm.CanRestorePrevious);
+
+            await vm.ImportThemeAsync(preset);
+
+            Assert.True(vm.DecorationsEnabled);
+            Assert.Equal("vertical", _service.SavedAppearance!.Layout);
+            Assert.Equal(7, _service.SavedAppearance.PageSize);
+            Assert.Equal(6, Directory.GetFiles(Path.Combine(dir, "skins")).Length);
+            Assert.Equal("dark", Saved.Text("other_theme"));   // 本机原来的样式成了另一套
+            Assert.True(vm.CanRestorePrevious);
+
+            await vm.RestorePreviousAsync();
+            Assert.False(vm.DecorationsEnabled);
+            Assert.Equal("dark", _service.SavedAppearance.Theme);
+            Assert.False(vm.CanRestorePrevious);
+
+            string zip = Path.Combine(dir, "out.zip");
+            await vm.ImportThemeAsync(preset);
+            await vm.ExportThemeAsync(zip);
+            AppearanceArchive.Contents back = AppearanceArchive.Read(zip);
+            Assert.Equal(6, back.Images.Count);
+            Assert.Equal("pieces", back.Settings.Extras.Text("frame_mode"));
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public async Task Bad_package_shows_an_error_and_changes_nothing()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "suzu-vm-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string bad = Path.Combine(dir, "bad.zip");
+            File.WriteAllText(bad, "not a zip");
+            AppearanceViewModel vm = await LoadAsync();
+            int saves = _service.AppearanceSaveCount;
+
+            await vm.ImportThemeAsync(bad);
+
+            Assert.Equal("导入失败", _feedback.Last.Title);
+            Assert.Equal(saves, _service.AppearanceSaveCount);
+            Assert.False(vm.SkinBusy);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void Image_info_reads_png_apng_and_gif_headers()
+    {
+        byte[] png = Convert.FromHexString(
+            "89504E470D0A1A0A" + "0000000D49484452" + "00000020" + "00000010" + "0806000000" + "00000000" +
+            "000000086163544C" + "0000000C" + "00000000" + "00000000");
+        Assert.Equal(new SkinImageInfo(32, 16, 12), SkinImageInfo.Parse(png));
+        Assert.Equal(new SkinImageInfo(32, 16, 1), SkinImageInfo.Parse(png.AsSpan(0, 33)));
+        byte[] gif = "GIF89a"u8.ToArray().Concat(new byte[] { 40, 0, 20, 0 }).ToArray();
+        Assert.Equal(new SkinImageInfo(40, 20, 1), SkinImageInfo.Parse(gif));
+        Assert.Null(SkinImageInfo.Parse(new byte[] { 1, 2, 3 }));
+    }
+
+    /// <summary>开关触发的重新处理在后台跑，等它结束。</summary>
+    private static async Task WaitIdleAsync(AppearanceViewModel vm)
+    {
+        for (int i = 0; i < 100 && vm.SkinBusy; i++) await Task.Delay(10);
+        await vm.PendingSave;
+    }
+}

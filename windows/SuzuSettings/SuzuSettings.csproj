@@ -25,6 +25,8 @@
   <ItemGroup>
     <Content Include="..\assets\suzu.ico" Link="Assets\suzu.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\assets\suzu.png" Link="Assets\suzu.png" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 方寸绘境“星夜初雪”预设，与 Mac 共用同一个外观包 -->
+    <Content Include="..\..\macos\SuzuSettings\Resources\Octopet.zip" Link="Octopet.zip" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
