@@ -29,7 +29,6 @@ import android.widget.ViewAnimator
 import android.widget.inline.InlineContentView
 import androidx.annotation.RequiresApi
 import androidx.constraintlayout.widget.ConstraintLayout
-import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
 import androidx.recyclerview.widget.RecyclerView
 import androidx.transition.Slide
@@ -921,23 +920,12 @@ class SuzuInputView(
         return dp(heightDp)
     }
 
-    private fun getNavBarBottomInset(windowInsets: WindowInsets): Int {
+    private fun getNavBarBottomInset(windowInsets: WindowInsets): Int =
         if (ThemeManager.prefs.navbarBackground.getValue() != ThemePrefs.NavbarBackground.FULL) {
-            return 0
-        }
-        val insets = WindowInsetsCompat.toWindowInsetsCompat(windowInsets)
-        val navBars = WindowInsetsCompat.Type.navigationBars()
-        val gestures = WindowInsetsCompat.Type.systemGestures() or
-            WindowInsetsCompat.Type.mandatorySystemGestures()
-        return if (prefs.advanced.ignoreSystemGestureInsets.getValue()) {
-            val gesturesBottom = insets.getInsets(gestures).bottom
-            val navBarsBottom = insets.getInsets(navBars).bottom
-            if (gesturesBottom > 0) 0 else navBarsBottom
+            0
         } else {
-            val insetsBottom = insets.getInsets(navBars or gestures).bottom
-            if (insetsBottom > 0) max(insetsBottom, navBarFrameHeight) else insetsBottom
+            keyboardNavBarInset(windowInsets, prefs.advanced.ignoreSystemGestureInsets.getValue()) { navBarFrameHeight }
         }
-    }
 
     private fun updateUnrollVisibility(displayedCount: Int) {
         compactCandidateCount = displayedCount
