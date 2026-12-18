@@ -422,6 +422,23 @@ void test_sync_habits() {
     CHECK(!ch_a);
     CHECK_EQ(slurp(da / "recent_words.tsv"), std::string("300\t再见\n300\t再见\n"));
 
+    // 4b. 本机已满 3000 行：对方更新的行照样并入，本机行不丢（超出部分由 RecentWords::init 归档）
+    {
+        std::string full, full2998, newer;
+        for (int i = 0; i < 3000; i++) full += std::to_string(1000 + i) + "\t旧" + std::to_string(i) + "\n";
+        for (int i = 2; i < 3000; i++) full2998 += std::to_string(1000 + i) + "\t旧" + std::to_string(i) + "\n";
+        for (int i = 0; i < 5; i++) newer += std::to_string(9000 + i) + "\t新" + std::to_string(i) + "\n";
+        spit(da / "recent_words.tsv", full);
+        CHECK(sy::merge_recent_words(da.u8string(), full + newer, &ch_a, &err));
+        CHECK(ch_a);
+        CHECK_EQ(slurp(da / "recent_words.tsv"), full + newer);
+        // 接近 3000 行时被挡掉的应是对方最老的行，不是最新的
+        spit(da / "recent_words.tsv", full2998);
+        CHECK(sy::merge_recent_words(da.u8string(), full + newer, &ch_a, &err));
+        CHECK(ch_a);
+        CHECK_EQ(slurp(da / "recent_words.tsv"), full2998 + newer);
+    }
+
     // 5. 置顶顺序：同一编码下 A 先置顶“甲”后置顶“乙”（乙在前），收到 B 新置顶的“丙”后，丙排最前，乙、甲的先后不变
     const fs::path pa = fresh_dir("pin_a"), pb = fresh_dir("pin_b");
     spit(pa / "suzu" / "cold_word_drop.tsv", "pin\t乙\tjia\npin\t甲\tjia\n");
@@ -647,6 +664,33 @@ void test_sync_service() {
 }
 
 
+// Store::update 在锁内读改写：已解除配对或公钥不符时不写回（防止同步收尾用旧副本撤销“解除配对”）
+void test_store_update() {
+    using namespace sync_test;
+    const fs::path d = fresh_dir("store_update");
+    sy::Store store(d.u8string());
+    sy::Peer p;
+    p.pub.fill(7);
+    p.id = sy::device_id_of(p.pub);   // 读回时按公钥校验 id
+    const std::string id = p.id;
+    p.name = "手机";
+    CHECK(store.put(p));
+    sy::Key32 same{}, other{};
+    same.fill(7);
+    other.fill(9);
+    CHECK(store.update(id, [](sy::Peer & q) { q.last_error = "x"; return true; }, &same));
+    CHECK_EQ(store.find(id)->last_error, std::string("x"));
+    CHECK(!store.update(id, [](sy::Peer & q) { q.last_error = "y"; return true; }, &other));
+    CHECK(!store.update(id, [](sy::Peer & q) { q.last_error = "z"; return false; }));
+    CHECK_EQ(store.find(id)->last_error, std::string("x"));
+    CHECK(store.remove(id));
+    CHECK(!store.update(id, [](sy::Peer & q) { q.paired = true; return true; }));
+    CHECK(!store.find(id));
+    auto any = store.find_any(id);
+    CHECK(any && !any->paired);
+    CHECK(!store.update("nobody", [](sy::Peer &) { return true; }));
+}
+
 }  // namespace
 
 int main(int argc, char ** argv) {
@@ -658,6 +702,7 @@ int main(int argc, char ** argv) {
     test_sync_habits();
     test_sync_interruption();
     test_sync_service();
+    test_store_update();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

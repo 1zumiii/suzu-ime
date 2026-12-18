@@ -162,6 +162,7 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     var widgetRestorePixels: Bool = true
     var widgetPixelated: Bool = false     // 处理结果是像素画：按最近邻放大
     var widgetSize: Double = 40           // 挂件高度（pt）
+    var widgetFlipped: Bool = false       // 显示时水平翻转（不改图片文件）
     // 挂件贴靠候选框上边的左端、中点或右端（widgetAnchor 取 0、0.5、1）。候选框随候选变宽变窄时，挂件跟着贴靠的那一点走。
     // widgetX 是挂件同一位置（左边、中线或右边）离贴靠点的水平距离，widgetY 是挂件底边高出候选框上边的距离（负值往下）
     var widgetAnchor: Double = 0
@@ -214,7 +215,7 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         read(.frameEdge, &frameEdge); read(.frameScale, &frameScale); read(.framePadding, &framePadding)
         read(.widgetImage, &widgetImage); read(.widgetSource, &widgetSource)
         read(.widgetRemoveBackground, &widgetRemoveBackground); read(.widgetRestorePixels, &widgetRestorePixels)
-        read(.widgetPixelated, &widgetPixelated); read(.widgetSize, &widgetSize)
+        read(.widgetPixelated, &widgetPixelated); read(.widgetSize, &widgetSize); read(.widgetFlipped, &widgetFlipped)
         read(.widgetAnchor, &widgetAnchor); read(.widgetX, &widgetX); read(.widgetY, &widgetY)
         if let v = try? c.decodeIfPresent(BasicStyle.self, forKey: .otherBasicStyle) { otherBasicStyle = v }
         // 只有缺少开关的旧配置才按原来正在显示的装饰推断。

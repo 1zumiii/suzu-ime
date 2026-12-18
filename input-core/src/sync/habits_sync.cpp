@@ -268,22 +268,17 @@ std::string serialize_recent(std::vector<RecentRow> & rows) {
 
 // 合并：时间戳取整到分钟，同一 (时间, 词) 可以有几行，表示那一分钟用了几次。
 // 两端的同一行取较多的一边（对方发回的本机记录不会重复计数，真实的多次使用也不会被并成一次）。
-// 超出上限时只丢对方带来的最老的行；本机原有的行留给 RecentWords::init 按原逻辑归档截断
+// 按时间截断而不按来源：从新往旧数，排在合并结果最新 kMaxRecentRecords 行之外的对方行才丢；
+// 本机原有的行一律保留，超出部分留给 RecentWords::init 按原逻辑归档截断
 std::vector<RecentRow> merge_rows(const std::vector<RecentRow> & local, const std::vector<RecentRow> & remote) {
     std::map<RecentRow, std::pair<int, int>> count;   // 行 -> (本机次数, 对方次数)
     for (const auto & r : local) count[r].first++;
     for (const auto & r : remote) count[r].second++;
-    size_t total = 0, local_total = local.size();
-    for (const auto & kv : count) total += static_cast<size_t>(std::max(kv.second.first, kv.second.second));
-    const size_t cap = std::max(kMaxRecentRecords, local_total);
-    for (auto & kv : count) {   // map 按时间升序：从最老的开始丢对方多出来的行
-        if (total <= cap) break;
-        int extra = kv.second.second - kv.second.first;
-        while (extra > 0 && total > cap) {
-            kv.second.second--;
-            extra--;
-            total--;
-        }
+    size_t total = 0;
+    for (auto it = count.rbegin(); it != count.rend(); ++it) {   // map 按时间升序：倒着走就是从新到旧
+        auto & c = it->second;
+        if (total >= kMaxRecentRecords) c.second = std::min(c.second, c.first);
+        total += static_cast<size_t>(std::max(c.first, c.second));
     }
     std::vector<RecentRow> out;
     out.reserve(total);

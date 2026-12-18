@@ -126,6 +126,10 @@ extension AppearanceForm {
                     Text("右侧").tag(1.0)
                 }
                 .pickerStyle(.segmented)
+                Toggle("水平翻转", isOn: Binding(
+                    get: { options.widgetFlipped },
+                    set: { v in store.updateAppearance { $0.widgetFlipped = v } }
+                ))
                 sliderRow(
                     title: String(localized: "水平偏移"),
                     value: Binding(get: { store.appearance.widgetX },
@@ -171,6 +175,7 @@ extension AppearanceForm {
 struct SkinWidgetPreview: NSViewRepresentable {
     let anim: SkinAnimation
     let pixelated: Bool
+    var flipped = false
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
@@ -181,10 +186,11 @@ struct SkinWidgetPreview: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {
         guard let layer = view.layer else { return }
         let key = ObjectIdentifier(anim.frames[0])
-        if context.coordinator.key != key || context.coordinator.pixelated != pixelated {
+        if context.coordinator.key != key || context.coordinator.pixelated != pixelated || context.coordinator.flipped != flipped {
             context.coordinator.key = key
             context.coordinator.pixelated = pixelated
-            SkinImages.apply(anim, to: layer, pixelated: pixelated)
+            context.coordinator.flipped = flipped
+            SkinImages.apply(anim, to: layer, pixelated: pixelated, flipped: flipped)
         }
     }
 
@@ -193,5 +199,6 @@ struct SkinWidgetPreview: NSViewRepresentable {
     final class Coordinator {
         var key: ObjectIdentifier?
         var pixelated = false
+        var flipped = false
     }
 }

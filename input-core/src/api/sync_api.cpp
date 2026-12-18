@@ -73,12 +73,19 @@ public:
     }
 
     bool import_cold(const std::string & data, std::string * err) override {
-        bool changed = false;
-        if (!sy::merge_cold_state(core_->user_data_dir, data, &changed, err)) return false;
+        bool ok = false;
 #if defined(SUZU_HAS_AI)
-        if (changed) suzu::addons::reload_cold_word_store(core_->user_data_dir);
+        // 与删词、置顶共用文件锁：合并写盘期间快捷键改表不会用旧表覆盖，写完随即刷新共享表
+        suzu::addons::update_cold_word_file(core_->user_data_dir, [&] {
+            bool changed = false;
+            ok = sy::merge_cold_state(core_->user_data_dir, data, &changed, err);
+            return ok && changed;
+        });
+#else
+        bool changed = false;
+        ok = sy::merge_cold_state(core_->user_data_dir, data, &changed, err);
 #endif
-        return true;
+        return ok;
     }
 
     bool export_recent(std::string * out, std::string * err) override {

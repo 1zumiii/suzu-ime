@@ -258,3 +258,18 @@ extension SettingsStore {
         }
     }
 }
+
+/// 设置程序内置的外观预设（Resources 里的外观包）
+struct ThemePreset: Identifiable {
+    let id: String        // 资源文件名（不含 .zip）
+    let title: String
+    let subtitle: String
+
+    var menuTitle: String { title + " · " + subtitle }
+    var url: URL? { Bundle.main.url(forResource: id, withExtension: "zip") }
+
+    static let all = [
+        ThemePreset(id: "Octopet", title: "星夜初雪", subtitle: "Octopet"),
+        ThemePreset(id: "SakuraNap", title: "樱下小憩", subtitle: "Sakura Nap"),
+    ]
+}

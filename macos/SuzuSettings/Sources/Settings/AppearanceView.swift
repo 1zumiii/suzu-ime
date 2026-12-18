@@ -96,12 +96,16 @@ struct AppearanceView: View {
             }
             Spacer(minLength: 0)
             // 两页都显示：在基础样式页也能直接切换两套基础样式
-            if let url = Bundle.main.url(forResource: "Octopet", withExtension: "zip") {
-                Button("星夜初雪") { store.importTheme(url) }
-                    .controlSize(.small)
-                    .help("应用 Octopet 预设，包括基础样式和个性装饰")
-                    .disabled(store.skinBusy)
+            Menu("预设") {
+                ForEach(ThemePreset.all) { preset in
+                    if let url = preset.url { Button(preset.title) { store.importTheme(url) } }
+                }
             }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .controlSize(.small)
+            .help("应用内置预设，包括基础样式和个性装饰")
+            .disabled(store.skinBusy)
             Toggle("启用个性装饰", isOn: Binding(
                 get: { store.appearance.decorationsEnabled },
                 set: { store.setDecorationsEnabled($0) }
@@ -130,6 +134,7 @@ struct AppearanceOptions: Equatable {
     let backgroundRepeat: Bool
     let backgroundScroll: Bool
     let widgetPixelated: Bool
+    let widgetFlipped: Bool
     let widgetRemoveBackground: Bool
     let widgetRestorePixels: Bool
     let backgroundAlign: Double
@@ -161,6 +166,7 @@ struct AppearanceOptions: Equatable {
         backgroundRepeat = a.backgroundRepeat
         backgroundScroll = a.backgroundScroll
         widgetPixelated = a.widgetPixelated
+        widgetFlipped = a.widgetFlipped
         widgetRemoveBackground = a.widgetRemoveBackground
         widgetRestorePixels = a.widgetRestorePixels
         backgroundAlign = a.backgroundAlign
@@ -711,7 +717,7 @@ private struct PreviewWidget: ViewModifier {
             content
             .onGeometryChange(for: Double.self) { $0.size.width } action: { boxWidth = $0 }
             .overlay(alignment: .topLeading) {
-                SkinWidgetPreview(anim: widget, pixelated: appearance.widgetPixelated)
+                SkinWidgetPreview(anim: widget, pixelated: appearance.widgetPixelated, flipped: appearance.widgetFlipped)
                     .frame(width: size.width, height: size.height)
                     .overlay {
                         Color.clear

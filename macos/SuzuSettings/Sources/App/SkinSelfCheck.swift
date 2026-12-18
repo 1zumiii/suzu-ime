@@ -117,4 +117,14 @@ func checkThemeArchive(in parent: URL) throws {
         throw failure("接受了越界文件名")
     } catch ThemeArchive.Failure.invalid {}
     guard AppearanceSettings.load(from: root) == first else { throw failure("错误修改原配置") }
+    // 其余内置预设：能读、能装，引用的装饰图都解得出来
+    for preset in ThemePreset.all where preset.id != "Octopet" {
+        guard let url = preset.url else { throw failure("找不到预设 \(preset.title)") }
+        let dir = root.appendingPathComponent(preset.id)
+        try ThemeArchive.read(url).install(in: dir)
+        let s = AppearanceSettings.load(from: dir)
+        let (bg, widget, pieces) = SkinImages.decorations(s, in: dir)
+        guard s.decorationsEnabled, (bg != nil) == !s.backgroundImage.isEmpty, (widget != nil) == !s.widgetImage.isEmpty,
+              pieces.count == s.framePieces.count else { throw failure("预设 \(preset.title) 内容不完整") }
+    }
 }

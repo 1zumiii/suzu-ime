@@ -45,7 +45,11 @@ enum class ColdDropRestoreStatus {
 // 不改动 hide/reduce/pin 规则；写盘失败时回滚内存状态。
 ColdDropRestoreStatus restore_cold_dropped_word(const std::string & user_dir, const std::string & word);
 
-// 外部（如设备同步）更新 suzu/cold_word_drop.tsv 后强制刷新进程内共享存储。
+// 外部（如设备同步）改写 suzu/cold_word_drop.tsv：write 在与删词、置顶、恢复同一把文件锁内执行，
+// 返回 true（文件有改动）时随即从文件重载进程内共享表。这样合并写盘与快捷键改表不会互相用旧内容覆盖
+void update_cold_word_file(const std::string & user_dir, const std::function<bool()> & write);
+
+// 强制从文件重载进程内共享存储。
 void reload_cold_word_store(const std::string & user_dir);
 
 }  // namespace suzu::addons

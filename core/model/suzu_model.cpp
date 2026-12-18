@@ -944,8 +944,8 @@ bool SuzuModel::generate(const TokenSeq & ctx, const std::vector<TokenSeq> & wor
     const int max_chars = std::min(opt_.candidate_max_chars, n_ctx_train_ - ctx_len);
     if (max_chars < 1) return false;
 
-    PrefixTree tree(words, max_chars, true);
-    const auto & nodes = tree.nodes();
+    const auto tree = shared_word_tree(words, max_chars);   // 联想候选池的树只建一次
+    const auto & nodes = tree->nodes();
     std::vector<double> lp(nodes.size(), kNotReached);
     lp[0] = 0;
 
@@ -1049,8 +1049,8 @@ bool SuzuModel::generate_pair(SuzuModel & a, SuzuModel & b, const TokenSeq & ctx
         return (t >= 0 && (size_t)t < m.size()) ? m[(size_t)t] : kUnkToken;
     };
 
-    PrefixTree tree(words, max_chars, true);
-    const auto & nodes = tree.nodes();
+    const auto tree = shared_word_tree(words, max_chars);
+    const auto & nodes = tree->nodes();
     std::vector<double> la(nodes.size(), kNotReached), lb(nodes.size(), kNotReached), lp(nodes.size(), kNotReached);
     la[0] = lb[0] = lp[0] = 0;
 
