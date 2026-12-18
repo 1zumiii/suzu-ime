@@ -72,7 +72,7 @@ public static class AppearanceSchema
         Num("panel_padding_y", S, 7, 0, 20, "panelPaddingY"),
         Flag("show_pagination", S, true, "showPagination"),
         Flag("show_ai_badge", S, true),
-        Col("color_ai_badge", S, ""),
+        Col("color_ai_badge", S, "", "aiBadgeColorHex"),
         Col("border_color", S, "#C8C8CC", "borderColorHex"),
         Num("border_width", S, 0, 0, 8, "borderWidth"),
         Flag("border_per_side", S, false, "borderPerSide"),
