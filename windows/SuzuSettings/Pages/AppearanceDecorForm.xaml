@@ -98,6 +98,9 @@
                             <ComboBoxItem Content="右侧" />
                         </ComboBox>
                     </ui:SettingRow>
+                    <ui:SettingRow Title="水平翻转">
+                        <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.WidgetFlipped, Mode=TwoWay}" />
+                    </ui:SettingRow>
                     <ui:SliderRow Title="水平偏移" Minimum="-600" Maximum="600" Step="1" Unit="px"
                                   Value="{x:Bind ViewModel.WidgetX, Mode=TwoWay}" />
                     <ui:SliderRow Title="垂直偏移" Minimum="-160" Maximum="160" Step="1" Unit="px"

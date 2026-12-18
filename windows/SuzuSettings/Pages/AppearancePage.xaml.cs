@@ -128,6 +128,12 @@ public sealed partial class AppearancePage : Page
         await RunUiActionAsync(vm, () => vm.ApplyStarryPresetAsync(), "应用预设失败");
     }
 
+    private async void SakuraNap_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { CanChangeTheme: true } vm) return;
+        await RunUiActionAsync(vm, () => vm.ApplySakuraNapPresetAsync(), "应用预设失败");
+    }
+
     private async void ImportTheme_Click(object sender, RoutedEventArgs e)
     {
         if (ViewModel is not { } vm || WindowPickerService.Shared is not { } pickers) return;

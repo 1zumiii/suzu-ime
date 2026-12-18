@@ -592,6 +592,15 @@ void CandidateSkin::DrawWidget(ID2D1RenderTarget* rt, const AppearanceConfig& cf
   ID2D1Bitmap* bmp = BitmapFor(rt, widget_, frame);
   if (bmp == nullptr) return;
   const D2D1_RECT_F dst = D2D1::RectF(rect.left, rect.top, rect.right, rect.bottom);
+  if (cfg.widget_flipped) {
+    D2D1_MATRIX_3X2_F prev;
+    rt->GetTransform(&prev);
+    const float cx = (rect.left + rect.right) * 0.5f;
+    rt->SetTransform(D2D1::Matrix3x2F::Scale(-1.0f, 1.0f, D2D1::Point2F(cx, 0.0f)) * prev);
+    rt->DrawBitmap(bmp, &dst, 1.0f, Interp(cfg.widget_pixelated), nullptr);
+    rt->SetTransform(prev);
+    return;
+  }
   rt->DrawBitmap(bmp, &dst, 1.0f, Interp(cfg.widget_pixelated), nullptr);
 }
 

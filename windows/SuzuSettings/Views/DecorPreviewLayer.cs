@@ -131,7 +131,7 @@ public sealed class DecorPreviewLayer : Canvas
             return $"bg|{_boxW:F1}|{_boxH:F1}|{d.BackgroundPath}|{d.BackgroundSize?.Width}x{d.BackgroundSize?.Height}|{d.BackgroundFit}|{d.BackgroundAlign:F3}|{d.BackgroundRepeat}|{d.BackgroundScroll}|{d.BackgroundPixelated}";
         }
         string pieces = string.Join(";", d.Pieces.Select(p => $"{p.Piece}:{p.ImagePath}:{p.Width:F1}x{p.Height:F1}:{p.OffsetX:F1},{p.OffsetY:F1}:{p.Stretch}:{p.Pixelated}"));
-        return $"ov|{_boxW:F1}|{_boxH:F1}|{d.FramePath}|{d.FrameSize?.Width}x{d.FrameSize?.Height}|{d.FrameScale:F3}|{d.SliceTop},{d.SliceRight},{d.SliceBottom},{d.SliceLeft}|{d.FrameStretch}|{d.FramePixelated}|{pieces}|{d.WidgetPath}|{d.WidgetWidth:F1}x{d.WidgetHeight:F1}|{d.WidgetAnchor:F3}|{d.WidgetX:F1},{d.WidgetY:F1}|{d.WidgetPixelated}";
+        return $"ov|{_boxW:F1}|{_boxH:F1}|{d.FramePath}|{d.FrameSize?.Width}x{d.FrameSize?.Height}|{d.FrameScale:F3}|{d.SliceTop},{d.SliceRight},{d.SliceBottom},{d.SliceLeft}|{d.FrameStretch}|{d.FramePixelated}|{pieces}|{d.WidgetPath}|{d.WidgetWidth:F1}x{d.WidgetHeight:F1}|{d.WidgetAnchor:F3}|{d.WidgetX:F1},{d.WidgetY:F1}|{d.WidgetPixelated}|{d.WidgetFlipped}";
     }
 
     private void UpdateMask(DecorPreview d)
@@ -375,6 +375,11 @@ public sealed class DecorPreviewLayer : Canvas
         DecorRect r = DecorGeometry.WidgetRect(_boxW, w, h, d.WidgetAnchor, d.WidgetX, d.WidgetY);
         Image image = MakeImage(d.WidgetPath);
         image.Stretch = Stretch.Fill;
+        if (d.WidgetFlipped)
+        {
+            image.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
+            image.RenderTransform = new ScaleTransform { ScaleX = -1 };
+        }
         // 只有挂件能拖，其余装饰不挡住预览
         image.IsHitTestVisible = true;
         ToolTipService.SetToolTip(image, "拖动挂件调整位置");

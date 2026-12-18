@@ -45,5 +45,6 @@
 
   <ItemGroup>
     <Content Include="..\..\macos\SuzuSettings\Resources\Octopet.zip" Link="Resources\Octopet.zip" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\macos\SuzuSettings\Resources\SakuraNap.zip" Link="Resources\SakuraNap.zip" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

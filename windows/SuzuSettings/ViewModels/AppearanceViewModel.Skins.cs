@@ -304,6 +304,12 @@ public sealed partial class AppearanceViewModel
         }
     }
 
+    public bool WidgetFlipped
+    {
+        get => F("widget_flipped");
+        set => SetX("widget_flipped", value);
+    }
+
     public double WidgetX
     {
         get => N("widget_x");

@@ -436,6 +436,7 @@ bool ParseAppearanceJson(const std::string& json, AppearanceConfig& cfg) {
 
   r.Str("widget_image", cfg.widget_image);
   r.Bool("widget_pixelated", cfg.widget_pixelated);
+  r.Bool("widget_flipped", cfg.widget_flipped);
   r.Num("widget_size", 16.0f, 160.0f, cfg.widget_size);
   r.Snap3("widget_anchor", cfg.widget_anchor);
   r.Num("widget_x", -600.0f, 600.0f, cfg.widget_x);

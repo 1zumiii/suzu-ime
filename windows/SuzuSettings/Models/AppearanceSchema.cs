@@ -113,6 +113,7 @@ public static class AppearanceSchema
         Flag("widget_remove_background", D, true, "widgetRemoveBackground"),
         Flag("widget_restore_pixels", D, true, "widgetRestorePixels"),
         Flag("widget_pixelated", D, false, "widgetPixelated"),
+        Flag("widget_flipped", D, false, "widgetFlipped"),
         Num("widget_size", D, 40, 16, 160, "widgetSize"),
         new("widget_anchor", AppearanceKind.Anchor, D, 0.0, 0, 1, "widgetAnchor"),
         Num("widget_x", D, 8, -600, 600, "widgetX"),

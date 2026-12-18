@@ -40,7 +40,8 @@ public sealed record DecorPreview(
     SkinImageInfo? WidgetSize = null,
     SkinImageInfo? FrameSize = null,
     bool BackgroundScroll = false,
-    double BackgroundScrollSpeed = 12)
+    double BackgroundScrollSpeed = 12,
+    bool WidgetFlipped = false)
 {
     public static readonly DecorPreview None = new(false, "", "height", 0, false, false, "#000000", 0, "", 40, 0, 8, 0, false,
         "", 1, 0, 0, 0, 0, false, false, Array.Empty<FramePiecePreview>());
@@ -59,6 +60,9 @@ public sealed partial class AppearanceViewModel
 {
     /// <summary>内置预设“星夜初雪”的外观包，随设置程序一起安装（csproj 里链接 Mac 的 Octopet.zip）。</summary>
     public static string StarryPresetPath => Path.Combine(AppContext.BaseDirectory, "Octopet.zip");
+
+    /// <summary>内置预设“樱下小憩”的外观包，随设置程序一起安装（csproj 里链接 Mac 的 SakuraNap.zip）。</summary>
+    public static string SakuraNapPresetPath => Path.Combine(AppContext.BaseDirectory, "SakuraNap.zip");
 
     /// <summary>用户数据目录（suzu_appearance.json 所在处）。读不到服务状态时用默认位置。</summary>
     private string? _userDir;
@@ -130,7 +134,8 @@ public sealed partial class AppearanceViewModel
             WidgetSize: SizeOf(T("widget_image")),
             FrameSize: piecesMode ? null : SizeOf(T("frame_image")),
             BackgroundScroll: F("background_scroll"),
-            BackgroundScrollSpeed: N("background_scroll_speed"));
+            BackgroundScrollSpeed: N("background_scroll_speed"),
+            WidgetFlipped: F("widget_flipped"));
     }
 
     private SkinImageInfo? SizeOf(string image) => image.Length == 0 ? null : LookupImageInfo(image);
@@ -144,6 +149,9 @@ public sealed partial class AppearanceViewModel
 
     /// <summary>套用内置的星夜初雪。</summary>
     public Task ApplyStarryPresetAsync() => ImportThemeAsync(StarryPresetPath);
+
+    /// <summary>套用内置的樱下小憩。</summary>
+    public Task ApplySakuraNapPresetAsync() => ImportThemeAsync(SakuraNapPresetPath);
 
     /// <summary>
     /// 导入外观包：图片写进 skins（换成本机新文件名），外观换成包里的，行为项和另一套基础样式保留本机的。

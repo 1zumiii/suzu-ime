@@ -415,6 +415,11 @@ void TestSkinStore(const std::filesystem::path& dir) {
     Check(WriteAppearanceJson(user, w8_mode, out_json) == 0, "w8 mode write");
     Check(JsonField(ReadAppearanceJson(user), "decorations_enabled") == "false",
           "w8 decorations_enabled respects frame_mode");
+    Check(JsonField(ReadAppearanceJson(user), "widget_flipped") == "false",
+          "widget_flipped default false");
+    Check(WriteAppearanceJson(user, "{\"widget_flipped\":true}", out_json) == 0 &&
+              JsonField(ReadAppearanceJson(user), "widget_flipped") == "true",
+          "widget_flipped round trip");
   }
   fs::remove_all(dir, ec);
 }

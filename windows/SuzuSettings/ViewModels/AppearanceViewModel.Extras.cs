@@ -118,6 +118,7 @@ public sealed partial class AppearanceViewModel
         ["widget_pixelated"] = new[] { nameof(WidgetInfo) },
         ["widget_size"] = new[] { nameof(WidgetScalePercent) },
         ["widget_anchor"] = new[] { nameof(WidgetAnchorIndex) },
+        ["widget_flipped"] = new[] { nameof(WidgetFlipped) },
         ["widget_x"] = new[] { nameof(WidgetX) },
         ["widget_y"] = new[] { nameof(WidgetY) },
         ["frame_mode"] = new[] { nameof(FrameModeIndex), nameof(IsFrameWhole), nameof(IsFramePieces), nameof(ShowFrameControls) },

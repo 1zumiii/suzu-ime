@@ -133,6 +133,7 @@ constexpr BoolSpec kDecorBools[] = {
     {"widget_remove_background", true},
     {"widget_restore_pixels", true},
     {"widget_pixelated", false},
+    {"widget_flipped", false},
     {"frame_remove_background", false},
     {"frame_restore_pixels", true},
     {"frame_pixelated", false},

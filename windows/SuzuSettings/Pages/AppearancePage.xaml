@@ -40,6 +40,7 @@
                         <Button.Flyout>
                             <MenuFlyout Opening="ThemeMenu_Opening">
                                 <MenuFlyoutItem Text="星夜初雪 · Octopet" Click="Starry_Click" />
+                                <MenuFlyoutItem Text="樱下小憩 · Sakura Nap" Click="SakuraNap_Click" />
                                 <MenuFlyoutSeparator />
                                 <MenuFlyoutItem Text="导入外观…" Click="ImportTheme_Click" />
                                 <MenuFlyoutItem Text="导出外观…" Click="ExportTheme_Click" />
@@ -161,9 +162,16 @@
                                  IsChecked="{x:Bind ViewModel.ShowDecorationPage, Mode=OneWay}" Checked="DecorTab_Checked" />
                 </StackPanel>
             </Border>
-            <Button Grid.Column="2" Content="星夜初雪" Padding="10,4" FontSize="12" VerticalAlignment="Center"
-                    ToolTipService.ToolTip="应用 Octopet 预设，包括基础样式和个性装饰"
-                    IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}" Click="Starry_Click" />
+            <DropDownButton Grid.Column="2" Content="预设" Padding="10,4" FontSize="12" VerticalAlignment="Center"
+                            ToolTipService.ToolTip="应用内置外观预设，包括基础样式和个性装饰"
+                            IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}">
+                <DropDownButton.Flyout>
+                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                        <MenuFlyoutItem Text="星夜初雪" Click="Starry_Click" />
+                        <MenuFlyoutItem Text="樱下小憩" Click="SakuraNap_Click" />
+                    </MenuFlyout>
+                </DropDownButton.Flyout>
+            </DropDownButton>
             <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"
                         ToolTipService.ToolTip="开启和关闭时各用一套基础样式。关闭后隐藏背景图片、挂件和边缘装饰，换回开启前的基础样式，已设置的图片和参数仍然保留。">
                 <TextBlock Text="启用个性装饰" VerticalAlignment="Center" />

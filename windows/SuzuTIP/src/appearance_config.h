@@ -103,6 +103,7 @@ struct AppearanceConfig {
 
   std::string widget_image;
   bool widget_pixelated = false;
+  bool widget_flipped = false;
   float widget_size = 40.0f;
   float widget_anchor = 0.0f;   // 0、0.5、1
   float widget_x = 8.0f;

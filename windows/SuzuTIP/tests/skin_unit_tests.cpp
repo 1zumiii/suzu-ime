@@ -198,6 +198,10 @@ void TestFrameParts() {
   EXPECT(Near(bottom.scale, 0.5f));
   EXPECT(pieces.HasFrame());
   EXPECT(pieces.frame_pieces[static_cast<int>(FramePiece::kTop)] == "t.png");
+  EXPECT(!pieces.widget_flipped);
+  AppearanceConfig flipped;
+  EXPECT(ParseAppearanceJson(R"({"widget_flipped":true})", flipped));
+  EXPECT(flipped.widget_flipped);
 }
 
 void TestBackgroundGeometry() {

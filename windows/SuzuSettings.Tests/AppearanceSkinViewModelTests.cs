@@ -366,6 +366,41 @@ public class AppearanceSkinViewModelTests
     }
 
     [Fact]
+    public async Task Importing_sakura_nap_preset_loads_background_widget_and_flip_toggle()
+    {
+        string preset = Path.Combine(AppContext.BaseDirectory, "Resources", "SakuraNap.zip");
+        Assert.True(File.Exists(preset), $"找不到随仓预设包：{preset}");
+        string dir = Path.Combine(Path.GetTempPath(), "suzu-sakura-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            _service.Status = (ControlStatus.Ok, FakeSettingsService.Info("writer") with { UserDir = dir });
+            AppearanceViewModel vm = await LoadAsync("""{"layout":"horizontal","page_size":5}""");
+
+            await vm.ImportThemeAsync(preset);
+
+            Assert.True(vm.DecorationsEnabled);
+            Assert.True(vm.HasBackground);
+            Assert.True(vm.HasWidget);
+            Assert.Equal(2, _service.SkinNormalizes.Count);
+            Assert.Contains(_service.SkinNormalizes, x => x.Role == "background");
+            Assert.Contains(_service.SkinNormalizes, x => x.Role == "widget");
+            Assert.Equal(30, Saved.Number("widget_size"));
+            Assert.Equal(2, vm.WidgetAnchorIndex);   // 右侧
+            Assert.False(vm.WidgetFlipped);
+            Assert.False(vm.Decor.WidgetFlipped);
+
+            vm.WidgetFlipped = true;
+            Assert.True(vm.Decor.WidgetFlipped);
+            await vm.PendingSave;
+            Assert.True(Saved.Flag("widget_flipped"));
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
     public async Task Bad_package_shows_an_error_and_changes_nothing()
     {
         string dir = Path.Combine(Path.GetTempPath(), "suzu-vm-" + Guid.NewGuid().ToString("N"));

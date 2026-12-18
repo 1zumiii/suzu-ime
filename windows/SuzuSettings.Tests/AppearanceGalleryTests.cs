@@ -314,4 +314,55 @@ public class AppearanceGalleryTests
             Directory.Delete(dir, true);
         }
     }
+
+    [Fact]
+    public void Widget_flipped_defaults_false_and_round_trips_with_archive()
+    {
+        Assert.False(Parse("{}").Extras.Flag("widget_flipped"));
+        AppearanceSettings flipped = Parse("""{"decorations_enabled":true,"widget_flipped":true}""");
+        Assert.True(flipped.Extras.Flag("widget_flipped"));
+        string json = AppearanceFormat.Serialize(flipped);
+        Assert.Contains("\"widget_flipped\":true", json);
+        Assert.Equal(flipped, Parse(json));
+
+        string dir = Path.Combine(Path.GetTempPath(), "suzu-flip-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            string zip = Path.Combine(dir, "flipped.zip");
+            AppearanceArchive.Export(flipped, AppearanceColors.Light, dir, zip);
+            AppearanceArchive.Contents back = AppearanceArchive.Read(zip);
+            Assert.True(back.Settings.Extras.Flag("widget_flipped"));
+
+            // 旧包没有 widgetFlipped 键时按 false 处理
+            string legacyZip = Path.Combine(dir, "legacy.zip");
+            using (var z = ZipFile.Open(legacyZip, ZipArchiveMode.Create))
+            {
+                using var w = new StreamWriter(z.CreateEntry("appearance.json").Open());
+                w.Write("""{"suzuThemeVersion":1,"fontSize":16,"frameMode":"whole","backgroundImage":"","widgetImage":""}""");
+            }
+            Assert.False(AppearanceArchive.Read(legacyZip).Settings.Extras.Flag("widget_flipped"));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void Reads_the_bundled_sakura_nap_preset()
+    {
+        string preset = Path.Combine(AppContext.BaseDirectory, "Resources", "SakuraNap.zip");
+        Assert.True(File.Exists(preset), $"找不到随仓预设包：{preset}");
+        AppearanceArchive.Contents c = AppearanceArchive.Read(preset);
+        Assert.True(c.Settings.Extras.Flag("decorations_enabled"));
+        Assert.NotEmpty(c.Settings.Extras.Text("background_image"));
+        Assert.NotEmpty(c.Settings.Extras.Text("widget_image"));
+        Assert.Equal(30, c.Settings.Extras.Number("widget_size"));
+        Assert.Equal(1, c.Settings.Extras.Number("widget_anchor"));
+        Assert.False(c.Settings.Extras.Flag("widget_flipped"));
+        Assert.True(c.Settings.Extras.Flag("background_scroll"));
+        Assert.Equal(6, c.Settings.Extras.Number("background_scroll_speed"));
+        Assert.Equal(4, c.Images.Count);
+    }
 }
