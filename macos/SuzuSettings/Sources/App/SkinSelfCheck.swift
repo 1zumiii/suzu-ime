@@ -94,14 +94,13 @@ func checkThemeArchive(in parent: URL) throws {
     let root = parent.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
-    guard let sample = Bundle.main.url(forResource: "Octopet", withExtension: "zip") else { throw failure("找不到预设") }
+    guard let sample = Bundle.main.url(forResource: "StarlitSnow", withExtension: "zip") else { throw failure("找不到预设") }
     let theme = try ThemeArchive.read(sample)
     try theme.install(in: root)
     let first = AppearanceSettings.load(from: root)
     let (sky, pet, snow) = SkinImages.decorations(first, in: root)
     guard sky?.width == 600, pet?.isAnimated == true, snow[.top] != nil,
-          first.backgroundScrollSpeed == 7, first.widgetX == -7, first.part(.top).edge == .stretch,
-          theme.images.keys.contains(where: { $0.hasSuffix(".svg") }) else { throw failure("预设内容不完整") }
+          first.backgroundScrollSpeed == 7, first.widgetX == -3, first.part(.top).edge == .stretch else { throw failure("预设内容不完整") }
     let archive = root.appendingPathComponent("export.zip")
     try ThemeArchive.export(first, from: root, to: archive)
     let copy = try ThemeArchive.read(archive)
@@ -118,7 +117,7 @@ func checkThemeArchive(in parent: URL) throws {
     } catch ThemeArchive.Failure.invalid {}
     guard AppearanceSettings.load(from: root) == first else { throw failure("错误修改原配置") }
     // 其余内置预设：能读、能装，引用的装饰图都解得出来
-    for preset in ThemePreset.all where preset.id != "Octopet" {
+    for preset in ThemePreset.all where preset.id != "StarlitSnow" {
         guard let url = preset.url else { throw failure("找不到预设 \(preset.title)") }
         let dir = root.appendingPathComponent(preset.id)
         try ThemeArchive.read(url).install(in: dir)

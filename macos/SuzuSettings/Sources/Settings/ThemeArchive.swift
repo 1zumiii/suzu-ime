@@ -269,7 +269,7 @@ struct ThemePreset: Identifiable {
     var url: URL? { Bundle.main.url(forResource: id, withExtension: "zip") }
 
     static let all = [
-        ThemePreset(id: "Octopet", title: "星夜初雪", subtitle: "Octopet"),
+        ThemePreset(id: "StarlitSnow", title: "星夜初雪", subtitle: "Starlit Snow"),
         ThemePreset(id: "SakuraNap", title: "樱下小憩", subtitle: "Sakura Nap"),
     ]
 }
