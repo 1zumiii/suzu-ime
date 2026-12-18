@@ -391,10 +391,10 @@ struct SettingsRootView: View {
                 Button("管理模型") { selection = .models }
             } else if section == .appearance {
                 Menu {
-                    if let url = Bundle.main.url(forResource: "Octopet", withExtension: "zip") {
-                        Button("星夜初雪 · Octopet") { store.importTheme(url) }
-                        Divider()
+                    ForEach(ThemePreset.all) { preset in
+                        if let url = preset.url { Button(preset.menuTitle) { store.importTheme(url) } }
                     }
+                    Divider()
                     Button("导入外观…") { store.chooseTheme() }
                     Button("导出外观…") { store.exportTheme() }
                     if store.previousAppearance != nil {
