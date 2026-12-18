@@ -120,12 +120,15 @@ class AndroidHost final : public sy::Host {
   }
 
   bool import_cold(const std::string& data, std::string* err) override {
-    bool changed = false;
-    if (!sy::merge_cold_state(user_dir_, data, &changed, err)) return false;
-    // 刷新进程内共享的小黑屋表：否则还开着的会话下次删词、置顶时会用旧表覆盖刚合并的文件，
+    // 与删词、置顶共用文件锁并在写完后刷新进程内共享的小黑屋表：否则还开着的会话删词、置顶时会用旧表覆盖刚合并的文件，
     // 被覆盖掉的规则下次同步又会被当成删除传回别的设备
-    if (changed) suzu::addons::reload_cold_word_store(user_dir_);
-    return true;
+    bool ok = false;
+    suzu::addons::update_cold_word_file(user_dir_, [&] {
+      bool changed = false;
+      ok = sy::merge_cold_state(user_dir_, data, &changed, err);
+      return ok && changed;
+    });
+    return ok;
   }
 
   bool export_recent(std::string* out, std::string* err) override {
