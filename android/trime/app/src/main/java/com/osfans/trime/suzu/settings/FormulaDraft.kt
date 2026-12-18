@@ -30,7 +30,7 @@ internal data class Block(val text: String, val reading: String) {
         fun decode(rule: Rule): List<Block> {
             presets[rule.inverse]?.let { return it }
             if (rule.kind == RuleKind.ALIAS) return emptyList()
-            val markers = Regex("\\{[12]}")
+            val markers = Regex("\\{[12]\\}")   // 安卓的 ICU 正则不认未转义的 }，会抛 PatternSyntaxException
             val words = markers.split(rule.form)
             val sounds = markers.split(rule.spelling)
             val variables = markers.findAll(rule.form).map { it.value }.toList()
