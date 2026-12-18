@@ -4,7 +4,10 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 
 namespace SuzuSettings.Views;
 
-/// <summary>外观页的一行颜色：左边名称，右边色块和 #RRGGBB，点开是取色器。改色时发出 <see cref="ColorPicked"/>。</summary>
+/// <summary>
+/// 外观页的一行颜色：左边名称，右边色块和 #RRGGBB（带透明度时 #RRGGBBAA），点开是取色器。
+/// 改色时发出 <see cref="ColorPicked"/>。
+/// </summary>
 public sealed class ColorSwatchButton : UserControl
 {
     public static readonly DependencyProperty TitleProperty = DependencyProperty.Register(
@@ -28,11 +31,13 @@ public sealed class ColorSwatchButton : UserControl
     {
         FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas"),
         VerticalAlignment = VerticalAlignment.Center,
-        Width = 64,
+        Width = 84,
     };
     private readonly ColorPicker _picker = new()
     {
-        IsAlphaEnabled = false,
+        // 颜色都可以带透明度（与 Mac 的 #RRGGBBAA 相同），阴影颜色尤其需要
+        IsAlphaEnabled = true,
+        IsAlphaTextInputVisible = true,
         IsMoreButtonVisible = false,
         IsColorSliderVisible = true,
         IsHexInputVisible = true,
@@ -75,7 +80,7 @@ public sealed class ColorSwatchButton : UserControl
         set => SetValue(TitleProperty, value);
     }
 
-    /// <summary>颜色键（panel_bg、highlight_bg、text、highlight_text、label、comment）。</summary>
+    /// <summary>颜色键：六种候选栏颜色用短键（panel_bg 等），描边、阴影、蒙版用外观文件的键名。</summary>
     public string Key
     {
         get => (string)GetValue(KeyProperty);

@@ -1,0 +1,368 @@
+using System.IO.Compression;
+using System.Text.Json;
+using SuzuSettings.Models;
+using SuzuSettings.Services;
+using Xunit;
+
+namespace SuzuSettings.Tests;
+
+/// <summary>方寸绘境：新字段的读写、两套基础样式互换、与 Mac 外观包互通。</summary>
+public class AppearanceGalleryTests
+{
+    private static AppearanceSettings Parse(string json)
+    {
+        using JsonDocument doc = JsonDocument.Parse(json);
+        return AppearanceFormat.Parse(doc.RootElement);
+    }
+
+    [Fact]
+    public void New_fields_round_trip_and_clamp()
+    {
+        AppearanceSettings s = Parse("""
+            {"shadow_mode":"custom","shadow_color":"#010201a9","shadow_radius":99,"badge_scale":1.05,
+             "border_per_side":true,"border_top":1.5,"widget_anchor":0.9,"background_image":"bg.png",
+             "frame_mode":"pieces","frame_piece_top":"03-top.png","frame_part_top_y":-2.5,
+             "frame_piece_left":"l.png","frame_part_left_pixelated":true,"frame_part_left_scale":3.4,
+             "panel_padding_y":18,"color_text":"#FFFFFF80"}
+            """);
+        Assert.Equal("custom", s.Extras.Text("shadow_mode"));
+        Assert.Equal("#010201A9", s.Extras.Text("shadow_color"));
+        Assert.Equal(30, s.Extras.Number("shadow_radius"));
+        Assert.Equal(1.05, s.Extras.Number("badge_scale"));
+        Assert.Equal(1, s.Extras.Number("widget_anchor"));
+        Assert.Equal(-2.5, s.Extras.Number("frame_part_top_y"));
+        Assert.Equal(3, s.Extras.Number("frame_part_left_scale"));
+        Assert.Equal(18, s.PanelPaddingY);
+        Assert.Equal("#FFFFFF80", s.Colors.Text);
+        // 旧文件没有装饰开关：有图片就当作开着
+        Assert.True(s.Extras.Flag("decorations_enabled"));
+
+        string json = AppearanceFormat.Serialize(s);
+        Assert.Contains("\"badge_scale\":1.05", json);
+        Assert.Contains("\"font_size\":16", json);
+        Assert.Equal(s, Parse(json));
+    }
+
+    [Fact]
+    public void Invalid_values_fall_back_to_defaults()
+    {
+        AppearanceSettings s = Parse("""{"shadow_mode":"fancy","background_image":"../evil.png","border_color":"red","decorations_enabled":false,"widget_image":"w.png"}""");
+        Assert.Equal("system", s.Extras.Text("shadow_mode"));
+        Assert.Equal("", s.Extras.Text("background_image"));
+        Assert.Equal("#C8C8CC", s.Extras.Text("border_color"));
+        Assert.False(s.Extras.Flag("decorations_enabled"));
+        Assert.Equal(AppearanceExtras.Empty, Parse("{}").Extras);
+    }
+
+    [Fact]
+    public void Decorations_switch_swaps_two_basic_styles()
+    {
+        AppearanceSettings plain = Parse("""{"theme":"custom","color_panel_bg":"#111111","font_size":14}""");
+        AppearanceSettings on = AppearanceFormat.SetDecorations(plain, true);
+        Assert.True(on.Extras.Flag("decorations_enabled"));
+        Assert.Equal("#111111", on.Colors.PanelBackground);   // 第一次开启沿用当前样式
+
+        AppearanceSettings tuned = on with { Colors = on.Colors with { PanelBackground = "#222222" }, FontSize = 20 };
+        tuned = tuned with { Extras = Parse(AppearanceFormat.Serialize(tuned).Replace("\"shadow_mode\":\"system\"", "\"shadow_mode\":\"custom\"")).Extras };
+        AppearanceSettings off = AppearanceFormat.SetDecorations(tuned, false);
+        Assert.Equal("#111111", off.Colors.PanelBackground);
+        Assert.Equal(14, off.FontSize);
+        Assert.Equal("system", off.Extras.Text("shadow_mode"));
+
+        AppearanceSettings back = AppearanceFormat.SetDecorations(off, true);
+        Assert.Equal("#222222", back.Colors.PanelBackground);
+        Assert.Equal(20, back.FontSize);
+        Assert.Equal("custom", back.Extras.Text("shadow_mode"));
+        Assert.Equal(off, Parse(AppearanceFormat.Serialize(off)));   // 另一套样式能存下来
+
+        // 没存过另一套时关闭：换回 Suzu 默认
+        AppearanceSettings fresh = Parse("""{"decorations_enabled":true,"theme":"custom","color_panel_bg":"#333333"}""");
+        AppearanceSettings freshOff = AppearanceFormat.SetDecorations(fresh, false);
+        Assert.Equal("system", freshOff.Theme);
+        Assert.Equal(AppearanceColors.Light, freshOff.Colors);
+    }
+
+    [Fact]
+    public void Import_keeps_local_other_style()
+    {
+        AppearanceSettings local = Parse("""{"theme":"dark","decorations_enabled":false}""");
+        AppearanceSettings theme = Parse("""{"theme":"custom","color_panel_bg":"#444444","decorations_enabled":true,"other_style_saved":true,"other_theme":"light"}""");
+        AppearanceSettings merged = AppearanceFormat.AdoptOtherStyle(theme, local);
+        Assert.Equal("dark", merged.Extras.Text("other_theme"));
+        AppearanceSettings off = AppearanceFormat.SetDecorations(merged, false);
+        Assert.Equal("dark", off.Theme);
+    }
+
+    [Fact]
+    public void Mac_package_round_trips()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "suzu-archive-" + Guid.NewGuid().ToString("N"));
+        string skins = Path.Combine(dir, "skins");
+        Directory.CreateDirectory(skins);
+        byte[] png = { 0x89, (byte)'P', (byte)'N', (byte)'G', 13, 10, 26, 10, 0, 0 };
+        byte[] gif = { (byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a', 0 };
+        File.WriteAllBytes(Path.Combine(skins, "bg-1.png"), png);
+        File.WriteAllBytes(Path.Combine(skins, "w-src.gif"), gif);
+        File.WriteAllBytes(Path.Combine(skins, "top-1.png"), png);
+        try
+        {
+            AppearanceSettings s = Parse("""
+                {"layout":"vertical","theme":"custom","color_text":"#FAFAFA","decorations_enabled":true,
+                 "background_image":"bg-1.png","widget_source":"w-src.gif","frame_mode":"pieces",
+                 "frame_piece_top":"top-1.png","frame_part_top_y":-2.5,"badge_scale":1.05,
+                 "other_style_saved":true,"other_theme":"dark"}
+                """);
+            string zip = Path.Combine(dir, "theme.zip");
+            AppearanceArchive.Export(s, s.Colors, skins, zip);
+
+            using (ZipArchive z = ZipFile.OpenRead(zip))
+            {
+                Assert.NotNull(z.GetEntry("skins/01-background.png"));
+                Assert.NotNull(z.GetEntry("skins/02-widget-original.gif"));
+                Assert.NotNull(z.GetEntry("skins/03-top.png"));
+                using JsonDocument mac = JsonDocument.Parse(z.GetEntry("appearance.json")!.Open());
+                JsonElement root = mac.RootElement;
+                Assert.Equal("#FAFAFA", root.GetProperty("textColorHex").GetString());
+                Assert.Equal("03-top.png", root.GetProperty("framePieces").GetProperty("top").GetString());
+                Assert.Equal(-2.5, root.GetProperty("frameParts").GetProperty("top").GetProperty("y").GetDouble());
+                Assert.Equal(1, root.GetProperty("suzuThemeVersion").GetInt32());
+                Assert.False(root.TryGetProperty("otherBasicStyle", out _));
+                Assert.False(root.TryGetProperty("layout", out _));
+            }
+
+            AppearanceArchive.Contents c = AppearanceArchive.Read(zip);
+            Assert.Equal("custom", c.Settings.Theme);
+            Assert.Equal("#FAFAFA", c.Settings.Colors.Text);
+            Assert.Equal(1.05, c.Settings.Extras.Number("badge_scale"));
+            Assert.Equal(-2.5, c.Settings.Extras.Number("frame_part_top_y"));
+            Assert.False(c.Settings.Extras.Flag("other_style_saved"));
+            string top = c.Settings.Extras.Text("frame_piece_top");
+            Assert.StartsWith("03-top-", top);
+            Assert.EndsWith(".png", top);
+            Assert.EndsWith(".gif", c.Settings.Extras.Text("widget_source"));
+            Assert.Equal(3, c.Images.Count);
+
+            string target = Path.Combine(dir, "skins2");
+            AppearanceArchive.Install(c, target);
+            Assert.Equal(png, File.ReadAllBytes(Path.Combine(target, top)));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void Reads_the_bundled_mac_preset()
+    {
+        string preset = Path.Combine(AppContext.BaseDirectory, "Resources", "Octopet.zip");
+        Assert.True(File.Exists(preset), $"找不到随仓预设包：{preset}");
+        AppearanceArchive.Contents c = AppearanceArchive.Read(preset);
+        Assert.True(c.Settings.Extras.Flag("decorations_enabled"));
+        Assert.Equal("pieces", c.Settings.Extras.Text("frame_mode"));
+        Assert.Equal(-2.5, c.Settings.Extras.Number("frame_part_top_y"));
+        Assert.Equal("custom", c.Settings.Extras.Text("shadow_mode"));
+        Assert.Equal("#664FB49E", c.Settings.Colors.HighlightBackground);
+        Assert.Equal(17, c.Settings.FontSize);
+        Assert.Equal(12, c.Settings.LabelFontSize);
+        Assert.Equal(0.475, c.Settings.Extras.Number("frame_scale"));
+        Assert.Equal(-7, c.Settings.Extras.Number("widget_x"));
+        Assert.Equal(1, c.Settings.Extras.Number("widget_anchor"));
+        Assert.Equal(7, c.Settings.Extras.Number("background_scroll_speed"));
+        Assert.Equal(0.5, c.Settings.Extras.Number("badge_offset_x"));
+        Assert.Equal(6, c.Images.Count);
+    }
+
+    [Fact]
+    public void Fractional_font_sizes_are_preserved_across_round_trip()
+    {
+        AppearanceSettings s = Parse("""{"font_size":16.5,"label_font_size":13.5}""");
+        Assert.Equal(16.5, s.FontSize);
+        Assert.Equal(13.5, s.LabelFontSize);
+        string json = AppearanceFormat.Serialize(s);
+        Assert.Contains("\"font_size\":16.5", json);
+        Assert.Contains("\"label_font_size\":13.5", json);
+        Assert.Equal(s, Parse(json));
+    }
+
+    [Fact]
+    public void Exported_mac_json_includes_all_seven_frame_part_fields()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "suzu-m5-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string skins = Path.Combine(dir, "skins");
+            Directory.CreateDirectory(skins);
+            byte[] png = { 0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0 };
+            File.WriteAllBytes(Path.Combine(skins, "piece-top.png"), png);
+
+            AppearanceSettings s = Parse("""
+                {"decorations_enabled":true,"frame_mode":"pieces","frame_piece_top":"piece-top.png",
+                 "frame_part_top_scale":0.75,"frame_part_top_y":-2}
+                """);
+            string zipPath = Path.Combine(dir, "out.zip");
+            AppearanceArchive.Export(s, AppearanceColors.Light, skins, zipPath);
+
+            using ZipArchive zip = ZipFile.OpenRead(zipPath);
+            using StreamReader sr = new(zip.GetEntry("appearance.json")!.Open());
+            using JsonDocument doc = JsonDocument.Parse(sr.ReadToEnd());
+            JsonElement root = doc.RootElement;
+            Assert.Equal(1, root.GetProperty("suzuThemeVersion").GetInt32());
+            JsonElement topPart = root.GetProperty("frameParts").GetProperty("top");
+            foreach (string field in new[] { "scale", "x", "y", "edge", "pixelated", "removeBackground", "restorePixels" })
+            {
+                Assert.True(topPart.TryGetProperty(field, out _), $"Mac ThemeArchive 要求 frameParts 每块写全 7 个字段，缺少：{field}");
+            }
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void Archive_handles_overflow_number_heic_source_and_path_traversal()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "suzu-bad-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            byte[] png = { 0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0 };
+            // 伪造 HEIC 文件头（ftypheic）
+            byte[] heic = { 0, 0, 0, 0x18, (byte)'f', (byte)'t', (byte)'y', (byte)'p', (byte)'h', (byte)'e', (byte)'i', (byte)'c' };
+
+            // 1. C1：超大数值 1e400 不崩溃，回退默认值；C3：HEIC 原图被丢弃，处理图照常导入
+            string zip1 = Path.Combine(dir, "overflow-and-heic.zip");
+            using (var z = ZipFile.Open(zip1, ZipArchiveMode.Create))
+            {
+                using (var w = new StreamWriter(z.CreateEntry("appearance.json").Open()))
+                {
+                    w.Write("""
+                        {"suzuThemeVersion":1,"fontSize":1e400,"frameMode":"whole",
+                         "backgroundImage":"bg.png","backgroundSource":"bg-orig.heic","widgetImage":""}
+                        """);
+                }
+                using (var s = z.CreateEntry("skins/bg.png").Open()) s.Write(png);
+                using (var s = z.CreateEntry("skins/bg-orig.heic").Open()) s.Write(heic);
+            }
+            AppearanceArchive.Contents c1 = AppearanceArchive.Read(zip1);
+            Assert.Equal(16, c1.Settings.FontSize);
+            Assert.NotEmpty(c1.Settings.Extras.Text("background_image"));
+            Assert.Equal("", c1.Settings.Extras.Text("background_source"));
+            Assert.Single(c1.Images);
+
+            // 2. 路径穿越文件名 ../evil.png 被拒绝
+            string zip2 = Path.Combine(dir, "traversal.zip");
+            using (var z = ZipFile.Open(zip2, ZipArchiveMode.Create))
+            {
+                using (var w = new StreamWriter(z.CreateEntry("appearance.json").Open()))
+                {
+                    w.Write("""
+                        {"suzuThemeVersion":1,"fontSize":16,"frameMode":"whole",
+                         "backgroundImage":"../evil.png","widgetImage":""}
+                        """);
+                }
+            }
+            Assert.Throws<AppearanceArchive.InvalidArchiveException>(() => AppearanceArchive.Read(zip2));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void AdoptOtherStyle_preserves_other_when_decor_state_matches()
+    {
+        AppearanceSettings current = Parse("""
+            {"decorations_enabled":true,"theme":"custom","color_panel_bg":"#111111",
+             "other_style_saved":true,"other_theme":"dark","other_font_size":14}
+            """);
+        AppearanceSettings imported = Parse("""
+            {"decorations_enabled":true,"theme":"custom","color_panel_bg":"#222222"}
+            """);
+        AppearanceSettings adopted = AppearanceFormat.AdoptOtherStyle(imported, current);
+        Assert.Equal("#222222", adopted.Colors.PanelBackground);
+        Assert.True(adopted.Extras.Flag("other_style_saved"));
+        Assert.Equal("dark", adopted.Extras.Text("other_theme"));
+        Assert.Equal(14, adopted.Extras.Number("other_font_size"));
+    }
+
+    [Fact]
+    public void Export_failure_cleans_up_temp_file_so_retry_succeeds()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "suzu-c7-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string skins = Path.Combine(dir, "skins");
+            Directory.CreateDirectory(skins);
+            string outZip = Path.Combine(dir, "export.zip");
+
+            // 引用不存在的图片使导出失败
+            AppearanceSettings broken = Parse("""{"background_image":"missing.png"}""");
+            Assert.Throws<AppearanceArchive.InvalidArchiveException>(
+                () => AppearanceArchive.Export(broken, AppearanceColors.Light, skins, outZip));
+            Assert.Empty(Directory.GetFiles(dir, "*.tmp"));
+
+            // 之后同名导出应当成功
+            AppearanceSettings ok = Parse("""{}""");
+            AppearanceArchive.Export(ok, AppearanceColors.Light, skins, outZip);
+            Assert.True(File.Exists(outZip));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void Widget_flipped_defaults_false_and_round_trips_with_archive()
+    {
+        Assert.False(Parse("{}").Extras.Flag("widget_flipped"));
+        AppearanceSettings flipped = Parse("""{"decorations_enabled":true,"widget_flipped":true}""");
+        Assert.True(flipped.Extras.Flag("widget_flipped"));
+        string json = AppearanceFormat.Serialize(flipped);
+        Assert.Contains("\"widget_flipped\":true", json);
+        Assert.Equal(flipped, Parse(json));
+
+        string dir = Path.Combine(Path.GetTempPath(), "suzu-flip-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            string zip = Path.Combine(dir, "flipped.zip");
+            AppearanceArchive.Export(flipped, AppearanceColors.Light, dir, zip);
+            AppearanceArchive.Contents back = AppearanceArchive.Read(zip);
+            Assert.True(back.Settings.Extras.Flag("widget_flipped"));
+
+            // 旧包没有 widgetFlipped 键时按 false 处理
+            string legacyZip = Path.Combine(dir, "legacy.zip");
+            using (var z = ZipFile.Open(legacyZip, ZipArchiveMode.Create))
+            {
+                using var w = new StreamWriter(z.CreateEntry("appearance.json").Open());
+                w.Write("""{"suzuThemeVersion":1,"fontSize":16,"frameMode":"whole","backgroundImage":"","widgetImage":""}""");
+            }
+            Assert.False(AppearanceArchive.Read(legacyZip).Settings.Extras.Flag("widget_flipped"));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void Reads_the_bundled_sakura_nap_preset()
+    {
+        string preset = Path.Combine(AppContext.BaseDirectory, "Resources", "SakuraNap.zip");
+        Assert.True(File.Exists(preset), $"找不到随仓预设包：{preset}");
+        AppearanceArchive.Contents c = AppearanceArchive.Read(preset);
+        Assert.True(c.Settings.Extras.Flag("decorations_enabled"));
+        Assert.NotEmpty(c.Settings.Extras.Text("background_image"));
+        Assert.NotEmpty(c.Settings.Extras.Text("widget_image"));
+        Assert.Equal(30, c.Settings.Extras.Number("widget_size"));
+        Assert.Equal(1, c.Settings.Extras.Number("widget_anchor"));
+        Assert.False(c.Settings.Extras.Flag("widget_flipped"));
+        Assert.True(c.Settings.Extras.Flag("background_scroll"));
+        Assert.Equal(6, c.Settings.Extras.Number("background_scroll_speed"));
+        Assert.Equal(4, c.Images.Count);
+    }
+}

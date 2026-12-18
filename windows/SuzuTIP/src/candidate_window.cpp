@@ -19,7 +19,6 @@ namespace {
 constexpr wchar_t kCandidateWndClass[] = L"SuzuWinCandidateWindow";
 constexpr wchar_t kFontFamily[] = L"Microsoft YaHei UI";
 // Sizes in pixels at 96 DPI; scaled by the anchor monitor's DPI.
-constexpr float kFontSize = 16.0f;
 constexpr float kCommentGap = 4.0f;
 // 注释字号相对候选字的比例。Mac 候选字 17pt、注释 12pt（约 0.7）。
 constexpr float kCommentScale = 0.75f;
@@ -27,8 +26,6 @@ constexpr float kRowGap = 6.0f;
 constexpr float kBadgeGap = 12.0f;
 // AI 标记正方形的边长，按字号的比例。Android 把标记放大到注释字号的 1.25 倍。
 constexpr float kMarkerSide = 0.74f;
-// 面板四周的阴影宽度（96 DPI 像素）。窗口比面板大这么一圈，阴影画在这一圈里。
-constexpr float kShadowSize = 8.0f;
 constexpr int kShadowSteps = 6;
 // 翻页箭头与两个箭头之间的距离
 constexpr float kPagerGap = 6.0f;
@@ -38,86 +35,6 @@ constexpr UINT_PTR kPendingTimerId = 1;
 constexpr UINT kPendingTimeoutMs = 150;
 constexpr UINT_PTR kToastTimerId = 2;
 constexpr UINT kToastTimeoutMs = 850;
-constexpr ULONGLONG kAppearanceCheckIntervalMs = 250;
-
-std::wstring GetAppearanceFilePath() {
-  wchar_t buf[MAX_PATH * 4]{};
-  const DWORD n = GetEnvironmentVariableW(
-      L"LOCALAPPDATA", buf, static_cast<DWORD>(std::size(buf)));
-  if (n == 0 || n >= std::size(buf)) {
-    return {};
-  }
-  return std::wstring(buf, n) + L"\\Suzu\\rime\\suzu_appearance.json";
-}
-
-bool ExtractJsonString(const std::string& json,
-                       const char* key,
-                       std::string& out) {
-  const std::string pat = std::string("\"") + key + "\"";
-  size_t pos = json.find(pat);
-  if (pos == std::string::npos) return false;
-  pos = json.find(':', pos + pat.size());
-  if (pos == std::string::npos) return false;
-  pos = json.find('"', pos + 1);
-  if (pos == std::string::npos) return false;
-  const size_t end = json.find('"', pos + 1);
-  if (end == std::string::npos) return false;
-  out = json.substr(pos + 1, end - pos - 1);
-  return true;
-}
-
-bool ExtractJsonNumber(const std::string& json,
-                       const char* key,
-                       float& out) {
-  const std::string pat = std::string("\"") + key + "\"";
-  size_t pos = json.find(pat);
-  if (pos == std::string::npos) return false;
-  pos = json.find(':', pos + pat.size());
-  if (pos == std::string::npos) return false;
-  ++pos;
-  while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
-  if (pos >= json.size()) return false;
-  char* endp = nullptr;
-  const float val = std::strtof(json.c_str() + pos, &endp);
-  if (endp == json.c_str() + pos) return false;
-  out = val;
-  return true;
-}
-
-bool ExtractJsonBool(const std::string& json,
-                     const char* key,
-                     bool& out) {
-  const std::string pat = std::string("\"") + key + "\"";
-  size_t pos = json.find(pat);
-  if (pos == std::string::npos) return false;
-  pos = json.find(':', pos + pat.size());
-  if (pos == std::string::npos) return false;
-  ++pos;
-  while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
-  if (json.compare(pos, 4, "true") == 0) {
-    out = true;
-    return true;
-  }
-  if (json.compare(pos, 5, "false") == 0) {
-    out = false;
-    return true;
-  }
-  return false;
-}
-
-// "#RRGGBB" → 0xRRGGBB
-bool ExtractJsonColor(const std::string& json, const char* key, uint32_t& out) {
-  std::string s;
-  if (!ExtractJsonString(json, key, s) || s.size() != 7 || s[0] != '#') {
-    return false;
-  }
-  char* endp = nullptr;
-  const unsigned long v = std::strtoul(s.c_str() + 1, &endp, 16);
-  if (endp != s.c_str() + 7) return false;
-  out = static_cast<uint32_t>(v);
-  return true;
-}
-
 RECT ResolveFallbackToastAnchor() noexcept {
   GUITHREADINFO gti{};
   gti.cbSize = sizeof(gti);
@@ -304,10 +221,10 @@ D2D1_COLOR_F Rgb(BYTE r, BYTE g, BYTE b) noexcept {
   return D2D1::ColorF(r / 255.0f, g / 255.0f, b / 255.0f, 1.0f);
 }
 
-D2D1_COLOR_F Hex(uint32_t rgb) noexcept {
-  return Rgb(static_cast<BYTE>((rgb >> 16) & 0xFF),
-             static_cast<BYTE>((rgb >> 8) & 0xFF),
-             static_cast<BYTE>(rgb & 0xFF));
+// 0xRRGGBBAA，带透明度
+D2D1_COLOR_F Hex(uint32_t rgba) noexcept {
+  return D2D1::ColorF(((rgba >> 24) & 0xFF) / 255.0f, ((rgba >> 16) & 0xFF) / 255.0f,
+                      ((rgba >> 8) & 0xFF) / 255.0f, (rgba & 0xFF) / 255.0f);
 }
 
 D2D1_COLOR_F Mix(const D2D1_COLOR_F& a, const D2D1_COLOR_F& b, float t) noexcept {
@@ -413,103 +330,12 @@ bool CandidateWindow::EnsureCreated() {
     return false;
   }
   hwnd_ = CreateWindowExW(
-      // 分层窗口：内容由 Render 用 UpdateLayeredWindow 整块送出，带每像素透明度，
-      // 圆角外面和阴影是半透明的。
-      WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED,
+      // 分层窗口：内容由 Render 用 UpdateLayeredWindow 整块送出，带每像素透明度。
+      // 候选窗不处理鼠标点击，直接加 WS_EX_TRANSPARENT 让整窗跨进程点击穿透（W5）。
+      WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT,
       kCandidateWndClass, L"", WS_POPUP, 0, 0, 200, 48, nullptr, nullptr,
       ResolveModuleInstance(), this);
   return hwnd_ != nullptr;
-}
-
-void CandidateWindow::ReloadAppearanceIfNeeded() {
-  const ULONGLONG now = GetTickCount64();
-  // 文件不存在时（新装默认如此）也按间隔节流，不再每个键都查一次磁盘。
-  if (last_appearance_check_ms_ != 0 &&
-      now - last_appearance_check_ms_ < kAppearanceCheckIntervalMs) {
-    return;
-  }
-  last_appearance_check_ms_ = now;
-
-  const std::wstring path = GetAppearanceFilePath();
-  if (path.empty()) return;
-
-  WIN32_FILE_ATTRIBUTE_DATA attr{};
-  if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attr)) {
-    return;
-  }
-  if (appearance_loaded_ &&
-      attr.ftLastWriteTime.dwLowDateTime == appearance_mtime_.dwLowDateTime &&
-      attr.ftLastWriteTime.dwHighDateTime == appearance_mtime_.dwHighDateTime) {
-    return;
-  }
-
-  HANDLE f = CreateFileW(path.c_str(), GENERIC_READ,
-                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-  if (f == INVALID_HANDLE_VALUE) {
-    return;
-  }
-  char buf[4096]{};
-  DWORD read_bytes = 0;
-  const BOOL ok = ReadFile(f, buf, sizeof(buf) - 1, &read_bytes, nullptr);
-  CloseHandle(f);
-  if (!ok || read_bytes == 0) {
-    return;
-  }
-
-  const std::string json(buf, read_bytes);
-  AppearanceConfig cfg{};
-  std::string layout;
-  if (ExtractJsonString(json, "layout", layout)) {
-    cfg.vertical = (layout == "vertical");
-  }
-  float fs = kFontSize;
-  if (ExtractJsonNumber(json, "font_size", fs)) {
-    cfg.font_size = std::clamp(fs, 12.0f, 24.0f);
-  }
-  bool show_comment = true;
-  if (ExtractJsonBool(json, "show_comment", show_comment)) {
-    cfg.show_comment = show_comment;
-  }
-  std::string theme;
-  if (ExtractJsonString(json, "theme", theme)) {
-    if (theme == "light") {
-      cfg.theme = ThemeMode::kLight;
-    } else if (theme == "dark") {
-      cfg.theme = ThemeMode::kDark;
-    } else if (theme == "custom") {
-      cfg.theme = ThemeMode::kCustom;
-    } else {
-      cfg.theme = ThemeMode::kSystem;
-    }
-  }
-  std::string family;
-  if (ExtractJsonString(json, "font_family", family)) {
-    transport::Utf8ToWide(family, cfg.font_family);
-  }
-  auto number = [&](const char* key, float lo, float hi, float& dst) {
-    float v = 0;
-    if (ExtractJsonNumber(json, key, v)) dst = std::clamp(v, lo, hi);
-  };
-  number("label_font_size", 9.0f, 24.0f, cfg.label_font_size);
-  number("corner_radius", 0.0f, 16.0f, cfg.corner_radius);
-  number("item_height", 18.0f, 44.0f, cfg.item_height);
-  number("item_padding_x", 0.0f, 28.0f, cfg.item_padding_x);
-  number("item_spacing", 0.0f, 16.0f, cfg.item_spacing);
-  number("panel_padding_x", 0.0f, 16.0f, cfg.panel_padding_x);
-  number("panel_padding_y", 0.0f, 14.0f, cfg.panel_padding_y);
-  ExtractJsonBool(json, "bold_highlight", cfg.bold_highlight);
-  ExtractJsonBool(json, "show_pagination", cfg.show_pagination);
-  ExtractJsonColor(json, "color_panel_bg", cfg.panel_bg);
-  ExtractJsonColor(json, "color_highlight_bg", cfg.highlight_bg);
-  ExtractJsonColor(json, "color_text", cfg.text);
-  ExtractJsonColor(json, "color_highlight_text", cfg.highlight_text);
-  ExtractJsonColor(json, "color_label", cfg.label);
-  ExtractJsonColor(json, "color_comment", cfg.comment);
-
-  appearance_ = cfg;
-  appearance_mtime_ = attr.ftLastWriteTime;
-  appearance_loaded_ = true;
 }
 
 bool CandidateWindow::EnsureTextFormat(UINT dpi) {
@@ -685,7 +511,7 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
   const float spacing = ap.item_spacing * s;
   const float min_cell_h = ap.item_height * s;
   const float row_gap = kRowGap * s;
-  margin_ = static_cast<int>(std::ceil(kShadowSize * s));
+  has_rows_ = !snapshot.candidates.empty();
 
   float width = (pad_x + cell_pad) * 2;
   float y = pad_y;
@@ -705,7 +531,7 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
       runs_.push_back(Run{pl, pad_x + cell_pad, ty, Role::kPreedit, false});
     }
     float row_w = (pad_x + cell_pad) * 2 + pw;
-    const std::wstring badge = BuildAiBadgeText(snapshot.ai_state);
+    const std::wstring badge = ap.show_ai_badge ? BuildAiBadgeText(snapshot.ai_state) : std::wstring{};
     if (!badge.empty()) {
       float bh = 0;
       if (IDWriteTextLayout* l = MakeLayout(badge, badge_w, bh)) {
@@ -894,23 +720,28 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
   width_ = static_cast<int>(std::ceil(width));
   height_ = static_cast<int>(std::ceil(y + pad_y));
 
-  Render();
+  UpdateCanvas();
   if (has_anchor || visible) {
-    PlaceAt(anchor, width_, height_, true);
+    // 先算位置，通过 UpdateLayeredWindow 一次原子提交位置与尺寸，避免边距变化闪错位（W6）
+    const POINT pos = ComputeWindowPos(anchor, width_, height_);
+    Render(&pos);
+    SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     if (pending_show_) KillTimer(hwnd_, kPendingTimerId);
     pending_show_ = false;
   } else {
+    Render();
     // Wait for the host to report a caret position (Reposition); the timer
     // shows the window near the focus window if the host never does.
     pending_show_ = true;
     SetTimer(hwnd_, kPendingTimerId, kPendingTimeoutMs, nullptr);
   }
+  UpdateAnimationTimer();
 }
 
-void CandidateWindow::PlaceAt(const RECT& anchor_rect,
-                              int width,
-                              int height,
-                              bool show) {
+POINT CandidateWindow::ComputeWindowPos(const RECT& anchor_rect,
+                                        int width,
+                                        int height) const {
   int x = anchor_rect.left;
   int y = anchor_rect.bottom + 4;
   HMONITOR mon = MonitorFromRect(&anchor_rect, MONITOR_DEFAULTTONEAREST);
@@ -923,9 +754,17 @@ void CandidateWindow::PlaceAt(const RECT& anchor_rect,
     if (y + height > wa.bottom) y = anchor_rect.top - height - 4;
     if (y < wa.top) y = wa.top;
   }
-  // 窗口比面板大一圈（阴影），按面板位置摆放。
-  SetWindowPos(hwnd_, HWND_TOPMOST, x - margin_, y - margin_,
-               width + 2 * margin_, height + 2 * margin_,
+  return POINT{x - margin_left_, y - margin_top_};
+}
+
+void CandidateWindow::PlaceAt(const RECT& anchor_rect,
+                              int width,
+                              int height,
+                              bool show) {
+  const POINT pos = ComputeWindowPos(anchor_rect, width, height);
+  // 窗口比面板大（阴影、装饰、挂件），按面板位置摆放。
+  SetWindowPos(hwnd_, HWND_TOPMOST, pos.x, pos.y,
+               width + margin_left_ + margin_right_, height + margin_top_ + margin_bottom_,
                SWP_NOACTIVATE | (show ? SWP_SHOWWINDOW : 0));
 }
 
@@ -945,6 +784,7 @@ void CandidateWindow::Reposition(const RECT& anchor_rect) {
   if (pending_show_) KillTimer(hwnd_, kPendingTimerId);
   PlaceAt(anchor_rect, width_, height_, true);
   pending_show_ = false;
+  UpdateAnimationTimer();
 }
 
 void CandidateWindow::ShowModeToast(bool ascii_mode,
@@ -977,7 +817,7 @@ void CandidateWindow::ShowModeToast(bool ascii_mode,
 
   const float pad_x = 12.0f * s;
   const float pad_y = 6.0f * s;
-  margin_ = static_cast<int>(std::ceil(kShadowSize * s));
+  has_rows_ = false;
   const float box_w = std::max(tw + pad_x * 2, 36.0f * s);
   const float box_h = std::max(th + pad_y * 2, 32.0f * s);
   runs_.push_back(Run{l, (box_w - tw) * 0.5f, (box_h - th) * 0.5f,
@@ -985,9 +825,13 @@ void CandidateWindow::ShowModeToast(bool ascii_mode,
   width_ = static_cast<int>(std::ceil(box_w));
   height_ = static_cast<int>(std::ceil(box_h));
 
-  Render();
-  PlaceAt(anchor, width_, height_, true);
+  UpdateCanvas();
+  const POINT pos = ComputeWindowPos(anchor, width_, height_);
+  Render(&pos);
+  SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
   SetTimer(hwnd_, kToastTimerId, kToastTimeoutMs, nullptr);
+  UpdateAnimationTimer();
 }
 
 void CandidateWindow::Hide() {
@@ -997,14 +841,17 @@ void CandidateWindow::Hide() {
   if (hwnd_ != nullptr) {
     KillTimer(hwnd_, kPendingTimerId);
     KillTimer(hwnd_, kToastTimerId);
+    KillTimer(hwnd_, kAnimTimerId);
     ShowWindow(hwnd_, SW_HIDE);
   }
+  anim_timer_ = false;
 }
 
 void CandidateWindow::Destroy() {
   pending_show_ = false;
   toast_mode_ = false;
   has_last_anchor_ = false;
+  skin_.CancelAsync();
   // 先销毁窗口（期间可能还会收到 WM_PAINT），再释放绘制资源。
   if (hwnd_ != nullptr) {
     HWND hwnd = hwnd_;
@@ -1019,7 +866,10 @@ void CandidateWindow::Destroy() {
     }
   }
   ReleaseRuns();
+  anim_timer_ = false;
+  skin_.ReleaseDeviceResources();
   SafeRelease(rt_);
+  ReleaseDib();
   SafeRelease(format_);
   format_dpi_ = 0;
   format_font_size_ = 0.0f;
@@ -1043,10 +893,15 @@ float CandidateWindow::AddMarkerRuns(const std::wstring& comment, float x,
     }
   }
   const float em = format_ != nullptr ? format_->GetFontSize() : 16.0f * scale_;
-  const float side = em * kMarkerSide;
-  const float gap = em * 0.2f;
-  const float top = y + (line_h - side) * 0.5f;
-  float w = em * 0.1f;   // 标记比文字注释多留一点距离，不贴着候选字
+  // 外观可调大小（中心高度不变）和偏移，与 Mac 的 BadgeGlyph 一致
+  const skin::BadgeMetrics bm = skin::BadgeLayout(
+      em, kMarkerSide, y, line_h, scale_, appearance_.badge_scale, appearance_.badge_offset_x,
+      appearance_.badge_offset_y, kCommentGap);
+  const float side = bm.side;
+  const float gap = bm.gap;
+  const float top = bm.top;
+  float w = bm.lead;
+  int count = 0;
   const size_t n = comment.size();
   for (size_t i = 0; i < n; ++i) {
     Marker m;
@@ -1083,9 +938,10 @@ float CandidateWindow::AddMarkerRuns(const std::wstring& comment, float x,
     r.side = side;
     runs_.push_back(std::move(r));
     w += side + gap;
+    ++count;
     i = end - 1;
   }
-  return w > em * 0.1f ? w - gap : 0.0f;
+  return count > 0 ? std::max(0.0f, w - gap) : 0.0f;
 }
 
 void CandidateWindow::DrawMarker(const Run& r, ID2D1SolidColorBrush* brush) {
@@ -1155,14 +1011,11 @@ void CandidateWindow::DrawMarker(const Run& r, ID2D1SolidColorBrush* brush) {
   brush->SetOpacity(old_opacity);
 }
 
-void CandidateWindow::Render() {
-  if (hwnd_ == nullptr || d2d_ == nullptr || width_ <= 0 || height_ <= 0) {
-    return;
+bool CandidateWindow::EnsureDib(HDC screen, int full_w, int full_h) {
+  if (dib_dc_ != nullptr && dib_bmp_ != nullptr && dib_w_ == full_w && dib_h_ == full_h) {
+    return true;
   }
-  const int m = margin_;
-  const int full_w = width_ + 2 * m;
-  const int full_h = height_ + 2 * m;
-
+  ReleaseDib();
   BITMAPINFO bi{};
   bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
   bi.bmiHeader.biWidth = full_w;
@@ -1170,35 +1023,75 @@ void CandidateWindow::Render() {
   bi.bmiHeader.biPlanes = 1;
   bi.bmiHeader.biBitCount = 32;
   bi.bmiHeader.biCompression = BI_RGB;
-  HDC screen = GetDC(nullptr);
   HDC mem = CreateCompatibleDC(screen);
   void* bits = nullptr;
   HBITMAP bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
   if (mem == nullptr || bmp == nullptr) {
     if (bmp != nullptr) DeleteObject(bmp);
     if (mem != nullptr) DeleteDC(mem);
+    return false;
+  }
+  dib_dc_ = mem;
+  dib_bmp_ = bmp;
+  dib_old_bmp_ = SelectObject(dib_dc_, dib_bmp_);
+  dib_w_ = full_w;
+  dib_h_ = full_h;
+  return true;
+}
+
+void CandidateWindow::ReleaseDib() noexcept {
+  if (dib_dc_ != nullptr) {
+    if (dib_old_bmp_ != nullptr) {
+      SelectObject(dib_dc_, dib_old_bmp_);
+      dib_old_bmp_ = nullptr;
+    }
+    DeleteDC(dib_dc_);
+    dib_dc_ = nullptr;
+  }
+  if (dib_bmp_ != nullptr) {
+    DeleteObject(dib_bmp_);
+    dib_bmp_ = nullptr;
+  }
+  dib_w_ = 0;
+  dib_h_ = 0;
+}
+
+void CandidateWindow::Render(const POINT* dst_pos) {
+  if (hwnd_ == nullptr || d2d_ == nullptr || width_ <= 0 || height_ <= 0) {
+    return;
+  }
+  const int full_w = width_ + margin_left_ + margin_right_;
+  const int full_h = height_ + margin_top_ + margin_bottom_;
+
+  HDC screen = GetDC(nullptr);
+  if (!EnsureDib(screen, full_w, full_h)) {
     ReleaseDC(nullptr, screen);
     return;
   }
-  HGDIOBJ old_bmp = SelectObject(mem, bmp);
+  HDC mem = dib_dc_;
 
   const Palette pal = [&] {
-    if (appearance_.theme != ThemeMode::kCustom) return BuiltinPalette(dark_);
-    Palette p{};
-    p.bg = Hex(appearance_.panel_bg);
-    p.hl_bg = Hex(appearance_.highlight_bg);
-    p.text = Hex(appearance_.text);
-    p.hl_fg = Hex(appearance_.highlight_text);
-    p.label = Hex(appearance_.label);
-    p.comment = Hex(appearance_.comment);
-    p.preedit = p.text;
-    p.marker = p.comment;
-    p.border = Mix(p.bg, p.text, 0.16f);
-    // AI 标志用高亮色；高亮背景太接近面板底色（浅色高亮块）时改用高亮文字色。
-    p.badge = std::fabs(Luma(p.hl_bg) - Luma(p.bg)) >=
-                      std::fabs(Luma(p.hl_fg) - Luma(p.bg))
-                  ? p.hl_bg
-                  : p.hl_fg;
+    Palette p = (appearance_.theme != ThemeMode::kCustom) ? BuiltinPalette(dark_) : [&] {
+      Palette c{};
+      c.bg = Hex(appearance_.panel_bg);
+      c.hl_bg = Hex(appearance_.highlight_bg);
+      c.text = Hex(appearance_.text);
+      c.hl_fg = Hex(appearance_.highlight_text);
+      c.label = Hex(appearance_.label);
+      c.comment = Hex(appearance_.comment);
+      c.preedit = c.text;
+      c.marker = c.comment;
+      c.border = Mix(c.bg, c.text, 0.16f);
+      // AI 标志用高亮色；高亮背景太接近面板底色（浅色高亮块）时改用高亮文字色。
+      c.badge = std::fabs(Luma(c.hl_bg) - Luma(c.bg)) >=
+                        std::fabs(Luma(c.hl_fg) - Luma(c.bg))
+                    ? c.hl_bg
+                    : c.hl_fg;
+      return c;
+    }();
+    if (appearance_.has_ai_badge_color) {
+      p.badge = Hex(appearance_.ai_badge_color);
+    }
     return p;
   }();
   const float s = scale_;
@@ -1207,6 +1100,12 @@ void CandidateWindow::Render() {
   const float radius =
       std::min(std::clamp(appearance_.corner_radius, 0.0f, 16.0f) * s,
                std::min(w, h) * 0.5f);
+  const AppearanceConfig& ap = appearance_;
+  const double elapsed = AnimationElapsed();
+  last_scroll_px_ = skin_.ScrollPixelOffset(ap, w, h, elapsed, s);
+  last_widget_frame_ = (has_rows_ && !toast_mode_ && skin_.HasWidget())
+                           ? skin_.WidgetFrameIndex(elapsed)
+                           : 0;
 
   for (int attempt = 0; attempt < 2; ++attempt) {
     if (rt_ == nullptr) {
@@ -1231,35 +1130,62 @@ void CandidateWindow::Render() {
     rt_->Clear(D2D1::ColorF(0, 0, 0, 0));
     // 底色有透明度的目标上 ClearType 不可用，用灰度抗锯齿。
     rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-    rt_->SetTransform(D2D1::Matrix3x2F::Translation(static_cast<float>(m),
-                                                    static_cast<float>(m)));
+    rt_->SetTransform(D2D1::Matrix3x2F::Translation(static_cast<float>(margin_left_),
+                                                    static_cast<float>(margin_top_)));
     if (SUCCEEDED(rt_->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0), &brush))) {
       rt_->CreateSolidColorBrush(pal.label, &label_brush);
       rt_->CreateSolidColorBrush(pal.hl_fg, &label_hl_brush);
-      // 阴影：由外向内一圈圈叠半透明的圆角矩形，略向下偏。
-      for (int k = kShadowSteps; k >= 1; --k) {
-        const float e = static_cast<float>(m) * k / kShadowSteps;
-        brush->SetColor(D2D1::ColorF(0, 0, 0, 0.022f));
-        rt_->FillRoundedRectangle(
-            D2D1::RoundedRect(D2D1::RectF(-e, -e + e * 0.3f, w + e, h + e * 1.3f),
-                              radius + e, radius + e),
-            brush);
+      // 自定义阴影（模糊后贴图）：shape 向四周扩 spread，圆角跟着加大
+      auto custom_shadow = [&](int slot, const ShadowStyle& st, float l, float t, float r,
+                               float b, float corner) {
+        const float sp = std::round(st.spread * s);
+        skin_.DrawShadow(rt_, slot,
+                         skin::RectF{std::round(l) - sp, std::round(t) - sp,
+                                     std::round(r) + sp, std::round(b) + sp},
+                         corner + sp, st.radius * s, st.color, std::round(st.offset_x * s),
+                         std::round(st.offset_y * s));
+      };
+      if (ap.shadow_mode == ShadowMode::kSystem) {
+        // 系统样式阴影：由外向内一圈圈叠半透明的圆角矩形，略向下偏。
+        for (int k = kShadowSteps; k >= 1; --k) {
+          const float e = static_cast<float>(sys_shadow_) * k / kShadowSteps;
+          brush->SetColor(D2D1::ColorF(0, 0, 0, 0.022f));
+          rt_->FillRoundedRectangle(
+              D2D1::RoundedRect(D2D1::RectF(-e, -e + e * 0.3f, w + e, h + e * 1.3f),
+                                radius + e, radius + e),
+              brush);
+        }
+      } else if (ap.shadow_mode == ShadowMode::kCustom) {
+        custom_shadow(0, ap.shadow, 0, 0, w, h, radius);
       }
       brush->SetColor(pal.bg);
       rt_->FillRoundedRectangle(
           D2D1::RoundedRect(D2D1::RectF(0, 0, w, h), radius, radius), brush);
-      brush->SetColor(pal.border);
-      rt_->DrawRoundedRectangle(
-          D2D1::RoundedRect(D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f),
-                            std::max(0.0f, radius - 0.5f),
-                            std::max(0.0f, radius - 0.5f)),
-          brush, 1.0f);
+      const float hl_r = std::min(radius, (hl_bottom_ - hl_top_) * 0.5f);
+      const bool art = ap.decorations_enabled && skin_.HasBackground();
+      const bool hl_shadow = has_highlight_ && ap.highlight_shadow && !toast_mode_;
+      if (art || hl_shadow) {
+        // 背景图、蒙版和选中候选的阴影都裁在面板的圆角里
+        PanelClip clip(d2d_, rt_, w, h, radius);
+        if (art) skin_.DrawBackground(rt_, ap, w, h, elapsed, s);
+        if (hl_shadow) {
+          custom_shadow(1, ap.hl_shadow, hl_left_, hl_top_, hl_right_, hl_bottom_, hl_r);
+        }
+      }
+      // 细边线：提示框，以及没有自定义描边时的系统样式（与原来的外观一致）
+      if (toast_mode_ || (!ap.HasBorder() && ap.shadow_mode == ShadowMode::kSystem)) {
+        brush->SetColor(pal.border);
+        rt_->DrawRoundedRectangle(
+            D2D1::RoundedRect(D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f),
+                              std::max(0.0f, radius - 0.5f),
+                              std::max(0.0f, radius - 0.5f)),
+            brush, 1.0f);
+      }
       if (has_highlight_) {
-        const float hr = std::min(radius, (hl_bottom_ - hl_top_) * 0.5f);
         brush->SetColor(pal.hl_bg);
         rt_->FillRoundedRectangle(
             D2D1::RoundedRect(
-                D2D1::RectF(hl_left_, hl_top_, hl_right_, hl_bottom_), hr, hr),
+                D2D1::RectF(hl_left_, hl_top_, hl_right_, hl_bottom_), hl_r, hl_r),
             brush);
       }
       for (const Run& r : runs_) {
@@ -1323,6 +1249,18 @@ void CandidateWindow::Render() {
         }
         brush->SetOpacity(1.0f);
       }
+      // 自上而下：描边、边缘装饰、挂件。提示框只沿用细边线，不带装饰。
+      if (!toast_mode_) {
+        if (ap.HasBorder()) {
+          brush->SetColor(Hex(ap.border_color));
+          DrawPanelBorder(d2d_, rt_, brush, ap, w, h, radius, s);
+        }
+        if (ap.decorations_enabled && skin_.HasFrame()) skin_.DrawFrame(rt_, ap, w, h, s);
+        skin::RectF widget{};
+        if (ap.decorations_enabled && has_rows_ && skin_.WidgetRect(ap, w, s, widget)) {
+          skin_.DrawWidget(rt_, ap, widget, elapsed);
+        }
+      }
     }
     SafeRelease(label_hl_brush);
     SafeRelease(label_brush);
@@ -1330,6 +1268,7 @@ void CandidateWindow::Render() {
     const HRESULT hr = rt_->EndDraw();
     if (hr == D2DERR_RECREATE_TARGET) {
       // 显卡重置、远程桌面切换等：重建绘制目标再画一次。
+      skin_.ReleaseDeviceResources();
       SafeRelease(rt_);
       continue;
     }
@@ -1339,11 +1278,14 @@ void CandidateWindow::Render() {
   POINT src{0, 0};
   SIZE size{full_w, full_h};
   BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-  UpdateLayeredWindow(hwnd_, screen, nullptr, &size, mem, &src, 0, &blend,
+  POINT pos_copy{};
+  POINT* ppt_dst = nullptr;
+  if (dst_pos != nullptr) {
+    pos_copy = *dst_pos;
+    ppt_dst = &pos_copy;
+  }
+  UpdateLayeredWindow(hwnd_, screen, ppt_dst, &size, mem, &src, 0, &blend,
                       ULW_ALPHA);
-  SelectObject(mem, old_bmp);
-  DeleteObject(bmp);
-  DeleteDC(mem);
   ReleaseDC(nullptr, screen);
 }
 
@@ -1389,6 +1331,10 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd,
     }
     return 0;
   }
+  if (self != nullptr) {
+    LRESULT handled = 0;
+    if (self->HandleSkinMessage(hwnd, msg, wparam, lparam, handled)) return handled;
+  }
   if (msg == WM_MOUSEACTIVATE) {
     return MA_NOACTIVATE;
   }
@@ -1402,6 +1348,8 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd,
     // 下次显示会重新创建窗口；否则候选窗从此再也不出现。
     if (self != nullptr) {
       self->hwnd_ = nullptr;
+      self->anim_timer_ = false;
+      self->skin_.ReleaseDeviceResources();
       SafeRelease(self->rt_);
       self->pending_show_ = false;
       self->toast_mode_ = false;

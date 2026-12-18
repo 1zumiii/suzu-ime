@@ -13,10 +13,10 @@
             <ResourceDictionary.ThemeDictionaries>
                 <!-- Windows 模型页的 Syzygy 卡片与推理模式切换。 -->
                 <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="PleromaModeSelectedBrush" Color="#FF8E8CD8" />
-                    <SolidColorBrush x:Key="PleromaModeSelectedTextBrush" Color="#FF17152D" />
-                    <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FF17152D" />
-                    <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#FF17152D" />
+                    <SolidColorBrush x:Key="PleromaModeSelectedBrush" Color="#FF7B57D8" />
+                    <SolidColorBrush x:Key="PleromaModeSelectedTextBrush" Color="#FFFFFFFF" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FFFFFFFF" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#FFFFFFFF" />
                     <LinearGradientBrush x:Key="PleromaCardBrush" StartPoint="0,0" EndPoint="0.25,1">
                         <GradientStop Color="#DBFFFFFF" Offset="0" />
                         <GradientStop Color="#CFF6F4FF" Offset="0.55" />
@@ -41,10 +41,10 @@
                     <SolidColorBrush x:Key="WorkshopNeutralChipBrush" Color="#0F000000" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
-                    <SolidColorBrush x:Key="PleromaModeSelectedBrush" Color="#FF8E8CD8" />
-                    <SolidColorBrush x:Key="PleromaModeSelectedTextBrush" Color="#FF17152D" />
-                    <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FF17152D" />
-                    <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#FF17152D" />
+                    <SolidColorBrush x:Key="PleromaModeSelectedBrush" Color="#FF8864F0" />
+                    <SolidColorBrush x:Key="PleromaModeSelectedTextBrush" Color="#FFFFFFFF" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FFFFFFFF" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#FFFFFFFF" />
                     <LinearGradientBrush x:Key="PleromaCardBrush" StartPoint="0,0" EndPoint="0.25,1">
                         <GradientStop Color="#D63C3653" Offset="0" />
                         <GradientStop Color="#D12D2B3D" Offset="0.55" />
@@ -134,12 +134,12 @@
                 <Setter Property="Margin" Value="0,2,0,0" />
             </Style>
 
-            <!-- 推理模式切换胶囊（模型页、使用引导）：应用强调色标记选中状态。 -->
+            <!-- 分段切换条（外观页分页、模型页、使用引导）：Windows 小圆角风格，应用强调色标记选中状态。 -->
             <Style x:Key="SegmentTrackStyle" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource PleromaSegmentTrackBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource PleromaSegmentStrokeBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="16" />
+                <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="Padding" Value="3" />
                 <Setter Property="VerticalAlignment" Value="Center" />
             </Style>
@@ -152,7 +152,7 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="RadioButton">
-                            <Grid x:Name="Root" CornerRadius="13" Background="Transparent"
+                            <Grid x:Name="Root" CornerRadius="4" Background="Transparent"
                                   BorderBrush="Transparent" BorderThickness="1">
                                 <ContentPresenter x:Name="Presenter"
                                                   Content="{TemplateBinding Content}"

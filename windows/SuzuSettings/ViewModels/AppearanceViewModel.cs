@@ -21,9 +21,22 @@ public sealed record PreviewCandidate(
     bool Bold,
     double PaddingX,
     double MinHeight,
-    double CornerRadius)
+    double CornerRadius,
+    double BadgeOffsetX = 0,
+    double BadgeOffsetY = 0,
+    string ShadowColor = "",
+    double ShadowOutset = 0,
+    double ShadowX = 0,
+    double ShadowY = 0,
+    double BadgeSide = 12)
 {
     public bool HasComment => Comment.Length > 0;
+
+    /// <summary>AI 标志向上偏移为正，画面坐标向下为正。</summary>
+    public double BadgeShiftY => -BadgeOffsetY;
+
+    /// <summary>菱形在 Height=0 的 Canvas 里垂直居中用的顶部坐标。</summary>
+    public double BadgeHalfNeg => -BadgeSide * 0.5;
 }
 
 public sealed partial class AppearanceViewModel : PageViewModelBase
@@ -237,6 +250,11 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     {
         string? norm = AppearanceHex.Normalize(hex);
         if (norm == null) return;
+        if (AppearanceSchema.Find(key) is { Kind: AppearanceKind.Color })
+        {
+            SetX(key, norm);
+            return;
+        }
         AppearanceColors current = DisplayColors;
         AppearanceColors next = key switch
         {
@@ -259,6 +277,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
         ScheduleSave();
     }
 
+    /// <summary>当前颜色：六种候选栏颜色用短键，其余（描边、阴影、蒙版）用外观文件的键名。</summary>
     public string GetColor(string key) => key switch
     {
         "panel_bg" => DisplayColors.PanelBackground,
@@ -267,7 +286,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
         "highlight_text" => DisplayColors.HighlightText,
         "label" => DisplayColors.Label,
         "comment" => DisplayColors.Comment,
-        _ => "#000000",
+        _ => AppearanceSchema.Find(key) is { Kind: AppearanceKind.Color } ? T(key) : "#000000",
     };
 
     private void OnColorsChanged()
@@ -314,6 +333,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     {
         OnPropertyChanged(nameof(IsVerticalLayout));
         OnPropertyChanged(nameof(LayoutIndex));
+        OnPropertyChanged(nameof(CandidateBarSummary));
         Changed();
     }
 
@@ -334,6 +354,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     partial void OnFontFamilyChanged(string value)
     {
         OnPropertyChanged(nameof(SelectedFontChoice));
+        OnPropertyChanged(nameof(FontSummary));
         Changed();
     }
 
@@ -354,6 +375,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     partial void OnPageSizeInputChanged(double value)
     {
         OnPropertyChanged(nameof(EffectivePageSize));
+        OnPropertyChanged(nameof(CandidateBarSummary));
         Changed();
     }
 
@@ -413,26 +435,35 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
 
     /// <summary>当前设置对应的保存载荷。</summary>
     public AppearanceSettings ToSettings() =>
-        new(Layout, (int)FontSize, EffectivePageSize, ShowComment, Theme)
+        new(Layout, FontSize, EffectivePageSize, ShowComment, Theme)
         {
             FontFamily = FontFamily,
-            LabelFontSize = (int)LabelFontSize,
+            LabelFontSize = LabelFontSize,
             BoldHighlight = BoldHighlight,
             Colors = _customColors,
-            CornerRadius = (int)CornerRadius,
-            ItemHeight = (int)ItemHeight,
-            ItemPaddingX = (int)ItemPaddingX,
-            ItemSpacing = (int)ItemSpacing,
-            PanelPaddingX = (int)PanelPaddingX,
-            PanelPaddingY = (int)PanelPaddingY,
+            CornerRadius = (int)Math.Round(CornerRadius),
+            ItemHeight = (int)Math.Round(ItemHeight),
+            ItemPaddingX = (int)Math.Round(ItemPaddingX),
+            ItemSpacing = (int)Math.Round(ItemSpacing),
+            PanelPaddingX = (int)Math.Round(PanelPaddingX),
+            PanelPaddingY = (int)Math.Round(PanelPaddingY),
             ShowPagination = ShowPagination,
+            Extras = AppearanceExtras.From(_x),
         };
 
     protected override async Task OnActivateAsync(CancellationToken cancellationToken)
     {
+        Task<string> userDir = ReadUserDirAsync();
         AppearanceSettings? s = await _service.ReadAppearanceAsync();
+        _userDir = await userDir;
         if (s == null || cancellationToken.IsCancellationRequested) return;
+        ApplySettings(s);
+        _loaded = true;
+    }
 
+    /// <summary>把一份外观整体换进来（读取、开关装饰、导入外观包、恢复上一次的外观），不触发保存。</summary>
+    private void ApplySettings(AppearanceSettings s)
+    {
         _loading = true;
         try
         {
@@ -452,15 +483,15 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
             PanelPaddingX = s.PanelPaddingX;
             PanelPaddingY = s.PanelPaddingY;
             ShowPagination = s.ShowPagination;
+            _x = new Dictionary<string, object>(s.Extras.Values);
         }
         finally
         {
             _loading = false;
         }
-        _loaded = true;
         RebuildFontChoices();
         OnPropertyChanged(nameof(DisplayColors));
-        RebuildPreview();
+        NotifyAllExtras();
     }
 
     /// <summary>改动后等待多久再保存。连续拖动滑块时只在停下后写一次。</summary>
@@ -515,14 +546,38 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
 
     private readonly SemaphoreSlim _saveGate = new(1, 1);
 
+    /// <summary>取消排队中的自动保存并在保存锁内提交外观，防止与并发自动保存交错（C2）。</summary>
+    private async Task<(bool Ok, string? Error)> SaveUnderGateAsync(AppearanceSettings settings)
+    {
+        _saveCts?.Cancel();
+        await _saveGate.WaitAsync();
+        try
+        {
+            return await _service.SaveAppearanceAsync(settings);
+        }
+        finally
+        {
+            _saveGate.Release();
+        }
+    }
+
     private void RebuildPreview()
     {
         if (_loading) return;
+        Decor = BuildDecorPreview();
+        PanelLook = BuildPanelLook();
+        double badgeScale = N("badge_scale");
+        // 与候选框 candidate_window.cpp 的 kMarkerSide = 0.74 一致：side = font_size * 0.74 * badge_scale
+        double badgeSide = Math.Round(FontSize * 0.74 * badgeScale, 2);
+        bool highlightShadow = F("highlight_shadow");
+        string highlightShadowColor = highlightShadow ? HalfAlpha(T("highlight_shadow_color")) : "";
+        double highlightOutset = N("highlight_shadow_spread") + N("highlight_shadow_radius") / 2;
 
         AppearancePalette pal = IsCustomTheme
             ? AppearancePalette.Custom(_customColors)
             : AppearancePalette.Builtin(ResolvedDark());
         Palette = pal;
+        OnPropertyChanged(nameof(AiBadgeDisplayColor));
 
         double fontSize = FontSize;
         int count = EffectivePageSize;
@@ -538,7 +593,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
                 IsFirst: first,
                 IndexFontSize: LabelFontSize,
                 WordFontSize: fontSize,
-                CommentFontSize: fontSize * CommentScale,
+                CommentFontSize: fontSize * CommentScale * badgeScale,
                 Background: first ? pal.HighlightBackground : "",
                 IndexColor: first ? pal.HighlightText : pal.Label,
                 WordColor: first ? pal.HighlightText : pal.Text,
@@ -547,7 +602,14 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
                 Bold: first && BoldHighlight,
                 PaddingX: ItemPaddingX / 2,
                 MinHeight: ItemHeight,
-                CornerRadius: CornerRadius));
+                CornerRadius: CornerRadius,
+                BadgeOffsetX: N("badge_offset_x"),
+                BadgeOffsetY: N("badge_offset_y"),
+                ShadowColor: first ? highlightShadowColor : "",
+                ShadowOutset: highlightOutset,
+                ShadowX: N("highlight_shadow_offset_x"),
+                ShadowY: N("highlight_shadow_offset_y"),
+                BadgeSide: badgeSide));
         }
         PreviewCandidates = list;
     }

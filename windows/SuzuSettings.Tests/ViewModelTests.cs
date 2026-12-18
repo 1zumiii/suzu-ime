@@ -80,7 +80,7 @@ public class AppearanceViewModelTests
         await vm.PendingSave;
 
         Assert.Equal(1, _service.AppearanceSaveCount);
-        Assert.Equal(new AppearanceSettings("vertical", 18, 9, true, "light"), _service.SavedAppearance);
+        Assert.Equal(new AppearanceSettings("vertical", 18.7, 9, true, "light"), _service.SavedAppearance);
         Assert.Empty(_feedback.Items);
     }
 

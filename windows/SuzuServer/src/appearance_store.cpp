@@ -1,5 +1,8 @@
 #include "appearance_store.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -22,53 +25,137 @@ const Value* FindField(const JsonKV& kv, const std::string& key) {
   return nullptr;
 }
 
-// 数值项：键名、范围、默认值。与设置程序和候选框的取值范围一致。
+// 外观文件全部平铺成一层（parse_flat_object 不认嵌套），键名和范围见 memdb-docs
+// ime/tasks/2026-12-18-windows-appearance-gallery-task.md 的附录，与 Mac 的 AppearanceSettings 一一对应。
+// 尺寸单位是 96 DPI 下的像素，数值可以带小数。
+
 struct NumberSpec {
   const char* key;
-  int min;
-  int max;
-  int def;
+  double min;
+  double max;
+  double def;
+  bool integer = false;
 };
-constexpr NumberSpec kNumbers[] = {
+struct BoolSpec {
+  const char* key;
+  bool def;
+};
+struct ColorSpec {
+  const char* key;
+  const char* def;
+};
+struct EnumSpec {
+  const char* key;
+  const char* def;
+  const char* options;  // 用 | 分隔并包在两侧，如 "|a|b|"
+};
+
+// 基础样式：开关个性装饰时整组和 other_* 互换。
+constexpr NumberSpec kBasicNumbers[] = {
     {"font_size", 12, 24, 16},
-    {"page_size", 3, 9, 5},
     {"label_font_size", 9, 24, 16},
     {"corner_radius", 0, 16, 6},
     {"item_height", 18, 44, 24},
     {"item_padding_x", 0, 28, 8},
     {"item_spacing", 0, 16, 6},
-    {"panel_padding_x", 0, 16, 8},
-    {"panel_padding_y", 0, 14, 7},
+    {"panel_padding_x", 0, 24, 8},
+    {"panel_padding_y", 0, 20, 7},
+    {"border_width", 0, 8, 0},
+    {"border_top", 0, 8, 0},
+    {"border_right", 0, 8, 0},
+    {"border_bottom", 0, 8, 0},
+    {"border_left", 0, 8, 0},
+    {"shadow_spread", 0, 20, 0},
+    {"shadow_radius", 0, 30, 8},
+    {"shadow_offset_x", -20, 20, 0},
+    {"shadow_offset_y", -20, 20, 3},
+    {"highlight_shadow_spread", 0, 20, 0},
+    {"highlight_shadow_radius", 0, 30, 3},
+    {"highlight_shadow_offset_x", -20, 20, 0},
+    {"highlight_shadow_offset_y", -20, 20, 1},
+    {"badge_scale", 0.5, 2, 1},
+    {"badge_offset_x", -8, 8, 0},
+    {"badge_offset_y", -8, 8, 0},
 };
-
-struct BoolSpec {
-  const char* key;
-  bool def;
-};
-constexpr BoolSpec kBools[] = {
-    {"show_comment", true},
+constexpr BoolSpec kBasicBools[] = {
     {"bold_highlight", false},
     {"show_pagination", true},
+    {"show_ai_badge", true},
+    {"border_per_side", false},
+    {"highlight_shadow", false},
 };
-
 // 自定义配色（theme 为 custom 时候选框使用）。默认值为内置浅色配色，便于从“浅色”改起。
-struct ColorSpec {
-  const char* key;
-  const char* def;
-};
-constexpr ColorSpec kColors[] = {
+constexpr ColorSpec kBasicColors[] = {
     {"color_panel_bg", "#FCFCFD"},
     {"color_highlight_bg", "#E0EEFF"},
     {"color_text", "#1F2937"},
     {"color_highlight_text", "#0F4C9C"},
     {"color_label", "#1F2937"},
     {"color_comment", "#6B7280"},
+    {"border_color", "#C8C8CC"},
+    {"shadow_color", "#00000059"},
+    {"highlight_shadow_color", "#00000040"},
+};
+constexpr EnumSpec kBasicEnums[] = {
+    {"theme", "system", "|system|light|dark|custom|"},
+    {"shadow_mode", "system", "|system|custom|none|"},
 };
 
+// 行为项：不属于基础样式。
+constexpr NumberSpec kBehaviorNumbers[] = {
+    {"page_size", 3, 9, 5, true},
+};
+constexpr BoolSpec kBehaviorBools[] = {
+    {"show_comment", true},
+};
+constexpr EnumSpec kBehaviorEnums[] = {
+    {"layout", "horizontal", "|horizontal|vertical|"},
+};
+
+// 个性装饰
+constexpr NumberSpec kDecorNumbers[] = {
+    {"background_mask_opacity", 0, 0.95, 0},
+    {"background_scroll_speed", 2, 80, 12},
+    {"widget_size", 16, 160, 40},
+    {"widget_x", -600, 600, 8},
+    {"widget_y", -160, 160, 0},
+    {"frame_slice_top", 0, 16384, 0, true},
+    {"frame_slice_right", 0, 16384, 0, true},
+    {"frame_slice_bottom", 0, 16384, 0, true},
+    {"frame_slice_left", 0, 16384, 0, true},
+    {"frame_scale", 0.25, 8, 2},
+};
+constexpr BoolSpec kDecorBools[] = {
+    {"background_restore_pixels", true},
+    {"background_pixelated", false},
+    {"background_repeat", false},
+    {"background_scroll", false},
+    {"widget_remove_background", true},
+    {"widget_restore_pixels", true},
+    {"widget_pixelated", false},
+    {"widget_flipped", false},
+    {"frame_remove_background", false},
+    {"frame_restore_pixels", true},
+    {"frame_pixelated", false},
+};
+constexpr ColorSpec kDecorColors[] = {
+    {"background_mask_color", "#000000"},
+};
+constexpr EnumSpec kDecorEnums[] = {
+    {"background_fit", "height", "|height|fill|fit|tile|"},
+    {"frame_mode", "whole", "|whole|pieces|"},
+    {"frame_edge", "tile", "|tile|stretch|"},
+};
+constexpr const char* kFiles[] = {"background_image", "background_source", "widget_image",
+                                  "widget_source", "frame_image", "frame_source"};
+constexpr const char* kPieces[] = {"top_left", "top", "top_right", "left",
+                                   "right", "bottom_left", "bottom", "bottom_right"};
+
 constexpr size_t kMaxFontFamilyBytes = 128;
+constexpr size_t kMaxFileNameBytes = 180;
 
 bool IsHexColor(const std::string& s) {
-  if (s.size() != 7 || s[0] != '#') return false;
+  if ((s.size() != 7 && s.size() != 9) || s[0] != '#') return false;
   for (size_t i = 1; i < s.size(); ++i) {
     const char c = s[i];
     if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
@@ -95,75 +182,311 @@ bool IsValidFontFamily(const std::string& s) {
   return true;
 }
 
-// 校验并补全缺省项，输出规范化的 JSON。缺的键取默认值，不认识的键忽略。
-bool Normalize(const JsonKV& kv, std::string& out_json, std::string& out_error) {
-  std::string layout = "horizontal";
-  std::string theme = "system";
-  std::string font_family;
+// 图片只记 skins 目录下的文件名，不收路径
+bool IsValidFileName(const std::string& s) {
+  if (s.empty()) return true;
+  if (s.size() > kMaxFileNameBytes || s[0] == '.' || s.find("..") != std::string::npos) return false;
+  for (unsigned char c : s) {
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                    c == '.' || c == '_' || c == '-';
+    if (!ok) return false;
+  }
+  return true;
+}
 
-  if (const auto* v = FindField(kv, "layout")) {
-    if (v->kind != Value::String ||
-        (v->str != "horizontal" && v->str != "vertical")) {
-      out_error = "layout 只能为 horizontal 或 vertical";
-      return false;
-    }
-    layout = v->str;
+// 整数照原样写，小数最多保留四位，去掉末尾的 0
+std::string FormatNumber(double v) {
+  if (v == static_cast<double>(static_cast<long long>(v))) {
+    return std::to_string(static_cast<long long>(v));
   }
-  if (const auto* v = FindField(kv, "theme")) {
-    if (v->kind != Value::String ||
-        (v->str != "system" && v->str != "light" && v->str != "dark" &&
-         v->str != "custom")) {
-      out_error = "theme 只能为 system、light、dark 或 custom";
-      return false;
-    }
-    theme = v->str;
-  }
-  if (const auto* v = FindField(kv, "font_family")) {
-    if (v->kind != Value::String || !IsValidFontFamily(v->str)) {
-      out_error = "font_family 必须是不含控制字符、引号和反斜杠，不超过 128 字节的字体名";
-      return false;
-    }
-    font_family = v->str;
-  }
+  char buf[32];
+  std::snprintf(buf, sizeof(buf), "%.4f", v);
+  std::string s = buf;
+  while (!s.empty() && s.back() == '0') s.pop_back();
+  if (!s.empty() && s.back() == '.') s.pop_back();
+  return s;
+}
 
-  std::ostringstream norm;
-  norm << "{\"layout\":" << suzu::input::json::quote(layout)
-       << ",\"theme\":" << suzu::input::json::quote(theme)
-       << ",\"font_family\":" << suzu::input::json::quote(font_family);
-  for (const NumberSpec& n : kNumbers) {
-    int value = n.def;
-    if (const auto* v = FindField(kv, n.key)) {
+// 按规格逐项读出并写进规范化 JSON。prefix 用于 other_* 一组。
+class Writer {
+ public:
+  Writer(const JsonKV& kv, std::ostringstream& out, std::string& error)
+      : kv_(kv), out_(out), error_(error) {}
+
+  bool Number(const NumberSpec& n, const std::string& prefix = "") {
+    const std::string key = prefix + n.key;
+    double value = n.def;
+    if (const auto* v = FindField(kv_, key)) {
       if (v->kind != Value::Number || v->num < n.min || v->num > n.max) {
-        out_error = std::string(n.key) + " 必须在 " + std::to_string(n.min) +
-                    " 到 " + std::to_string(n.max) + " 之间";
+        error_ = key + " 必须在 " + FormatNumber(n.min) + " 到 " + FormatNumber(n.max) + " 之间";
         return false;
       }
-      value = static_cast<int>(v->num);
+      value = n.integer ? std::clamp(std::round(v->num), n.min, n.max) : v->num;
     }
-    norm << ",\"" << n.key << "\":" << value;
+    Emit(key, FormatNumber(value));
+    return true;
   }
-  for (const BoolSpec& b : kBools) {
+
+  bool Bool(const BoolSpec& b, const std::string& prefix = "") {
+    const std::string key = prefix + b.key;
     bool value = b.def;
-    if (const auto* v = FindField(kv, b.key)) {
+    if (const auto* v = FindField(kv_, key)) {
       if (v->kind != Value::Bool) {
-        out_error = std::string(b.key) + " 必须为布尔值";
+        error_ = key + " 必须为布尔值";
         return false;
       }
       value = v->b;
     }
-    norm << ",\"" << b.key << "\":" << (value ? "true" : "false");
+    Emit(key, value ? "true" : "false");
+    return true;
   }
-  for (const ColorSpec& c : kColors) {
+
+  bool Color(const ColorSpec& c, const std::string& prefix = "") {
+    const std::string key = prefix + c.key;
     std::string value = c.def;
-    if (const auto* v = FindField(kv, c.key)) {
+    if (const auto* v = FindField(kv_, key)) {
       if (v->kind != Value::String || !IsHexColor(v->str)) {
-        out_error = std::string(c.key) + " 必须是 #RRGGBB 格式的颜色";
+        error_ = key + " 必须是 #RRGGBB 或 #RRGGBBAA 格式的颜色";
         return false;
       }
       value = Upper(v->str);
     }
-    norm << ",\"" << c.key << "\":" << suzu::input::json::quote(value);
+    Emit(key, suzu::input::json::quote(value));
+    return true;
   }
+
+  bool OptionalColor(const std::string& key) {
+    std::string value;
+    if (const auto* v = FindField(kv_, key)) {
+      if (v->kind != Value::String || (!v->str.empty() && !IsHexColor(v->str))) {
+        error_ = key + " 必须是空字符串或 #RRGGBB / #RRGGBBAA 格式的颜色";
+        return false;
+      }
+      value = v->str.empty() ? "" : Upper(v->str);
+    }
+    Emit(key, suzu::input::json::quote(value));
+    return true;
+  }
+
+  bool Enum(const EnumSpec& e, const std::string& prefix = "") {
+    const std::string key = prefix + e.key;
+    std::string value = e.def;
+    if (const auto* v = FindField(kv_, key)) {
+      const bool ok = v->kind == Value::String && !v->str.empty() &&
+                      std::string(e.options).find("|" + v->str + "|") != std::string::npos;
+      if (!ok) {
+        error_ = key + " 的取值无效";
+        return false;
+      }
+      value = v->str;
+    }
+    Emit(key, suzu::input::json::quote(value));
+    return true;
+  }
+
+  bool FontFamily(const std::string& key) {
+    std::string value;
+    if (const auto* v = FindField(kv_, key)) {
+      if (v->kind != Value::String || !IsValidFontFamily(v->str)) {
+        error_ = key + " 必须是不含控制字符、引号和反斜杠，不超过 128 字节的字体名";
+        return false;
+      }
+      value = v->str;
+    }
+    Emit(key, suzu::input::json::quote(value));
+    return true;
+  }
+
+  // 返回读到的文件名，出错时 ok 为 false
+  std::string File(const std::string& key, bool& ok) {
+    ok = true;
+    std::string value;
+    if (const auto* v = FindField(kv_, key)) {
+      if (v->kind != Value::String || !IsValidFileName(v->str)) {
+        error_ = key + " 必须是 skins 目录下的文件名";
+        ok = false;
+        return {};
+      }
+      value = v->str;
+    }
+    Emit(key, suzu::input::json::quote(value));
+    return value;
+  }
+
+  // 左、中、右三档：0、0.5、1
+  bool Anchor(const std::string& key, double def) {
+    double value = def;
+    if (const auto* v = FindField(kv_, key)) {
+      if (v->kind != Value::Number || v->num < 0 || v->num > 1) {
+        error_ = key + " 必须在 0 到 1 之间";
+        return false;
+      }
+      value = v->num < 0.25 ? 0 : (v->num > 0.75 ? 1 : 0.5);
+    }
+    Emit(key, FormatNumber(value));
+    return true;
+  }
+
+  bool Has(const std::string& key) const { return FindField(kv_, key) != nullptr; }
+
+  const Value* Find(const std::string& key) const { return FindField(kv_, key); }
+
+  void Emit(const std::string& key, const std::string& raw) {
+    out_ << (first_ ? "{" : ",") << suzu::input::json::quote(key) << ":" << raw;
+    first_ = false;
+  }
+
+ private:
+  const JsonKV& kv_;
+  std::ostringstream& out_;
+  std::string& error_;
+  bool first_ = true;
+};
+
+// 基础样式一组。prefix 为空时是当前样式，为 "other_" 时是另一种开关状态的样式。
+bool WriteBasic(Writer& w, const std::string& prefix) {
+  for (const EnumSpec& e : kBasicEnums) {
+    if (!w.Enum(e, prefix)) return false;
+  }
+  if (!w.FontFamily(prefix + "font_family")) return false;
+  for (const NumberSpec& n : kBasicNumbers) {
+    if (!w.Number(n, prefix)) return false;
+  }
+  for (const BoolSpec& b : kBasicBools) {
+    if (!w.Bool(b, prefix)) return false;
+  }
+  for (const ColorSpec& c : kBasicColors) {
+    if (!w.Color(c, prefix)) return false;
+  }
+  return w.OptionalColor(prefix + "color_ai_badge");
+}
+
+// 分块边框的一块：有图片时才写缩放、偏移等参数。像素画缩放取 1～8 的整数，其余 0.25～2。
+// 一项分块参数都没写时沿用整体的 frame_scale / frame_edge / frame_pixelated，与候选窗和 Mac clamped() 一致（W8）。
+bool WritePiece(Writer& w, const std::string& piece, double global_scale, const char* global_edge,
+                bool global_pixelated) {
+  bool ok = true;
+  const std::string image = w.File("frame_piece_" + piece, ok);
+  if (!ok) return false;
+  w.File("frame_piece_" + piece + "_source", ok);
+  if (!ok || image.empty()) return ok;
+
+  const std::string p = "frame_part_" + piece + "_";
+  const bool explicit_part = w.Has(p + "scale") || w.Has(p + "x") || w.Has(p + "y") ||
+                             w.Has(p + "edge") || w.Has(p + "pixelated") ||
+                             w.Has(p + "remove_background") || w.Has(p + "restore_pixels");
+  bool pixelated = explicit_part ? false : global_pixelated;
+  if (const auto* v = w.Find(p + "pixelated"); v && v->kind == Value::Bool) pixelated = v->b;
+  double scale = explicit_part ? 0.5 : global_scale;
+  if (const auto* v = w.Find(p + "scale")) {
+    if (v->kind != Value::Number || v->num < 0.25 || v->num > 8) {
+      return w.Number(NumberSpec{"scale", 0.25, 8, 0.5}, p);  // 借用统一的报错
+    }
+    scale = v->num;
+  }
+  scale = pixelated ? std::clamp(std::round(scale), 1.0, 8.0) : std::clamp(scale, 0.25, 2.0);
+  w.Emit(p + "scale", FormatNumber(scale));
+  if (!w.Number(NumberSpec{"x", -64, 64, 0}, p)) return false;
+  if (!w.Number(NumberSpec{"y", -64, 64, 0}, p)) return false;
+  if (!w.Enum(EnumSpec{"edge", explicit_part ? "stretch" : global_edge, "|tile|stretch|"}, p)) {
+    return false;
+  }
+  if (!w.Bool(BoolSpec{"pixelated", explicit_part ? false : global_pixelated}, p)) return false;
+  if (!w.Bool(BoolSpec{"remove_background", false}, p)) return false;
+  return w.Bool(BoolSpec{"restore_pixels", false}, p);
+}
+
+// 校验并补全缺省项，输出规范化的 JSON。缺的键取默认值，不认识的键忽略。
+bool Normalize(const JsonKV& kv, std::string& out_json, std::string& out_error) {
+  std::ostringstream norm;
+  Writer w(kv, norm, out_error);
+
+  for (const EnumSpec& e : kBehaviorEnums) {
+    if (!w.Enum(e)) return false;
+  }
+  for (const NumberSpec& n : kBehaviorNumbers) {
+    if (!w.Number(n)) return false;
+  }
+  for (const BoolSpec& b : kBehaviorBools) {
+    if (!w.Bool(b)) return false;
+  }
+  if (!WriteBasic(w, "")) return false;
+
+  // 另一套基础样式，只在存过时写出
+  bool other_saved = false;
+  if (const auto* v = w.Find("other_style_saved")) {
+    if (v->kind != Value::Bool) {
+      out_error = "other_style_saved 必须为布尔值";
+      return false;
+    }
+    other_saved = v->b;
+  }
+  w.Emit("other_style_saved", other_saved ? "true" : "false");
+  if (other_saved && !WriteBasic(w, "other_")) return false;
+
+  for (const EnumSpec& e : kDecorEnums) {
+    if (!w.Enum(e)) return false;
+  }
+  for (const NumberSpec& n : kDecorNumbers) {
+    if (!w.Number(n)) return false;
+  }
+  for (const BoolSpec& b : kDecorBools) {
+    if (!w.Bool(b)) return false;
+  }
+  for (const ColorSpec& c : kDecorColors) {
+    if (!w.Color(c)) return false;
+  }
+  if (!w.Anchor("background_align", 0) || !w.Anchor("widget_anchor", 0)) return false;
+
+  // 记录整体边框参数，供分块缺省值沿用与 decorations_enabled 推断（W8）
+  const auto* fm_val = w.Find("frame_mode");
+  const bool frame_pieces_mode = (fm_val && fm_val->kind == Value::String && fm_val->str == "pieces");
+  double global_scale = 2.0;
+  if (const auto* fs_val = w.Find("frame_scale"); fs_val && fs_val->kind == Value::Number) {
+    global_scale = fs_val->num;
+  }
+  const char* global_edge = "tile";
+  if (const auto* fe_val = w.Find("frame_edge"); fe_val && fe_val->kind == Value::String && fe_val->str == "stretch") {
+    global_edge = "stretch";
+  }
+  bool global_pixelated = false;
+  if (const auto* fp_val = w.Find("frame_pixelated"); fp_val && fp_val->kind == Value::Bool) {
+    global_pixelated = fp_val->b;
+  }
+
+  bool has_image = false;
+  for (const char* key : kFiles) {
+    bool ok = true;
+    const std::string name = w.File(key, ok);
+    if (!ok) return false;
+    const std::string k = key;
+    if (!name.empty() && k.find("_source") == std::string::npos) {
+      if (k == "frame_image") {
+        if (!frame_pieces_mode) has_image = true;
+      } else {
+        has_image = true;
+      }
+    }
+  }
+  for (const char* piece : kPieces) {
+    if (!WritePiece(w, piece, global_scale, global_edge, global_pixelated)) return false;
+    if (frame_pieces_mode) {
+      if (const auto* v = w.Find(std::string("frame_piece_") + piece);
+          v && v->kind == Value::String && !v->str.empty()) {
+        has_image = true;
+      }
+    }
+  }
+  // 总开关：旧文件没有这个键时，按原来有没有装饰推断
+  bool decorations = has_image;
+  if (const auto* v = w.Find("decorations_enabled")) {
+    if (v->kind != Value::Bool) {
+      out_error = "decorations_enabled 必须为布尔值";
+      return false;
+    }
+    decorations = v->b;
+  }
+  w.Emit("decorations_enabled", decorations ? "true" : "false");
   norm << "}\n";
   out_json = norm.str();
   return true;

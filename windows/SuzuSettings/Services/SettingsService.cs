@@ -68,72 +68,10 @@ public sealed class SettingsService : ISettingsService
     }
 
     /// <summary>读外观 JSON。旧版文件缺的项取默认值，越界的数值收进范围。</summary>
-    internal static AppearanceSettings ParseAppearance(JsonElement root)
-    {
-        string Str(string key, string fallback) =>
-            root.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? fallback : fallback;
-        int Num(string key, int fallback, int min, int max) =>
-            (int)Math.Clamp(root.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : fallback, min, max);
-        bool Flag(string key, bool fallback) =>
-            root.TryGetProperty(key, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : fallback;
-        string Color(string key, string fallback) => AppearanceHex.Normalize(Str(key, fallback)) ?? fallback;
-
-        AppearanceColors d = AppearanceColors.Light;
-        string theme = Str("theme", "system");
-        if (theme is not ("system" or "light" or "dark" or "custom")) theme = "system";
-        string layout = Str("layout", "horizontal") == "vertical" ? "vertical" : "horizontal";
-        return new AppearanceSettings(
-            Layout: layout,
-            FontSize: Num("font_size", 16, 12, 24),
-            PageSize: Num("page_size", 5, 3, 9),
-            ShowComment: Flag("show_comment", true),
-            Theme: theme)
-        {
-            FontFamily = Str("font_family", ""),
-            LabelFontSize = Num("label_font_size", 16, 9, 24),
-            BoldHighlight = Flag("bold_highlight", false),
-            Colors = new AppearanceColors(
-                Color("color_panel_bg", d.PanelBackground),
-                Color("color_highlight_bg", d.HighlightBackground),
-                Color("color_text", d.Text),
-                Color("color_highlight_text", d.HighlightText),
-                Color("color_label", d.Label),
-                Color("color_comment", d.Comment)),
-            CornerRadius = Num("corner_radius", 6, 0, 16),
-            ItemHeight = Num("item_height", 24, 18, 44),
-            ItemPaddingX = Num("item_padding_x", 8, 0, 28),
-            ItemSpacing = Num("item_spacing", 6, 0, 16),
-            PanelPaddingX = Num("panel_padding_x", 8, 0, 16),
-            PanelPaddingY = Num("panel_padding_y", 7, 0, 14),
-            ShowPagination = Flag("show_pagination", true),
-        };
-    }
+    internal static AppearanceSettings ParseAppearance(JsonElement root) => AppearanceFormat.Parse(root);
 
     /// <summary>外观保存载荷：全部键都发，服务端缺键会补默认值。</summary>
-    internal static string SerializeAppearance(AppearanceSettings s) => JsonSerializer.Serialize(new Dictionary<string, object>
-    {
-        ["layout"] = s.Layout,
-        ["font_size"] = s.FontSize,
-        ["page_size"] = s.PageSize,
-        ["show_comment"] = s.ShowComment,
-        ["theme"] = s.Theme,
-        ["font_family"] = s.FontFamily,
-        ["label_font_size"] = s.LabelFontSize,
-        ["bold_highlight"] = s.BoldHighlight,
-        ["corner_radius"] = s.CornerRadius,
-        ["item_height"] = s.ItemHeight,
-        ["item_padding_x"] = s.ItemPaddingX,
-        ["item_spacing"] = s.ItemSpacing,
-        ["panel_padding_x"] = s.PanelPaddingX,
-        ["panel_padding_y"] = s.PanelPaddingY,
-        ["show_pagination"] = s.ShowPagination,
-        ["color_panel_bg"] = s.Colors.PanelBackground,
-        ["color_highlight_bg"] = s.Colors.HighlightBackground,
-        ["color_text"] = s.Colors.Text,
-        ["color_highlight_text"] = s.Colors.HighlightText,
-        ["color_label"] = s.Colors.Label,
-        ["color_comment"] = s.Colors.Comment,
-    }, new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+    internal static string SerializeAppearance(AppearanceSettings s) => AppearanceFormat.Serialize(s);
 
     public async Task<(bool Ok, string? Error)> SaveAppearanceAsync(AppearanceSettings s)
     {
@@ -430,6 +368,120 @@ public sealed class SettingsService : ISettingsService
         return reply.Status == ControlStatus.Ok && reply.ActionStatus == 0
             ? (true, null)
             : (false, reply.ResultJson ?? reply.Status.ToString());
+    }
+
+    // ---------------------------------------------------------------- 方寸绘境的图片
+
+    public async Task<SkinImportResult> ImportSkinAsync(SkinImportRequest request)
+    {
+        var payload = new Dictionary<string, object>
+        {
+            ["role"] = request.Role,
+            ["remove_background"] = request.RemoveBackground,
+            ["restore_pixels"] = request.RestorePixels,
+        };
+        if (!string.IsNullOrEmpty(request.Path)) payload["path"] = request.Path;
+        else payload["source"] = request.Source ?? "";
+        // 大图和动图的解码、去背景要一会儿，超时放宽
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "skin.import", JsonSerializer.Serialize(payload), 60000);
+        if (reply.Status != ControlStatus.Ok) return SkinImportResult.Fail("没有连上输入法服务");
+        if (reply.ActionStatus != 0) return SkinImportResult.Fail(ErrorMessage(reply.ResultJson) ?? "无法读取这张图片");
+        return ParseSkinImport(reply.ResultJson);
+    }
+
+    public async Task<SkinImportResult> NormalizeSkinAsync(string role, string path, bool pixelated)
+    {
+        var payload = new Dictionary<string, object>
+        {
+            ["role"] = role,
+            ["path"] = path,
+            ["pixelated"] = pixelated,
+        };
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "skin.normalize", JsonSerializer.Serialize(payload), 60000);
+        if (reply.Status != ControlStatus.Ok) return SkinImportResult.Fail("没有连上输入法服务");
+        if (reply.ActionStatus != 0) return SkinImportResult.Fail(ErrorMessage(reply.ResultJson) ?? "无法读取这张图片");
+        return ParseSkinImport(reply.ResultJson);
+    }
+
+    /// <summary>解析 skin.import 的结果。</summary>
+    internal static SkinImportResult ParseSkinImport(string? json)
+    {
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json ?? "");
+            JsonElement root = doc.RootElement;
+            string image = Text(root, "image");
+            string source = Text(root, "source");
+            if (image.Length == 0 || !AppearanceSchema.IsValidFileName(image) || !AppearanceSchema.IsValidFileName(source))
+            {
+                return SkinImportResult.Fail("无法读取这张图片");
+            }
+            return new SkinImportResult(true, null, image, source,
+                Pixelated: root.TryGetProperty("pixelated", out JsonElement px) && px.ValueKind == JsonValueKind.True,
+                Width: Int(root, "width"),
+                Height: Int(root, "height"),
+                Frames: Int(root, "frames"),
+                Slices: root.TryGetProperty("slice_top", out _) ? Slices(root) : null);
+        }
+        catch (JsonException)
+        {
+            return SkinImportResult.Fail("无法读取这张图片");
+        }
+    }
+
+    public async Task<(SkinSlices? Slices, string? Error)> ReadSkinSlicesAsync(string image)
+    {
+        string payload = JsonSerializer.Serialize(new { image });
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "skin.slices", payload, 30000);
+        if (reply.Status != ControlStatus.Ok) return (null, "没有连上输入法服务");
+        if (reply.ActionStatus != 0) return (null, ErrorMessage(reply.ResultJson) ?? "无法读取这张图片");
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(reply.ResultJson ?? "");
+            return (Slices(doc.RootElement), null);
+        }
+        catch (JsonException)
+        {
+            return (null, "无法读取这张图片");
+        }
+    }
+
+    public async Task<(bool Ok, string? Error)> RemoveSkinsAsync(IReadOnlyCollection<string> names)
+    {
+        if (names.Count == 0) return (true, null);
+        string payload = JsonSerializer.Serialize(new { names = string.Join("|", names) });
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "skin.remove", payload);
+        if (reply.Status != ControlStatus.Ok) return (false, "没有连上输入法服务");
+        return reply.ActionStatus == 0 ? (true, null) : (false, ErrorMessage(reply.ResultJson) ?? "删除图片失败");
+    }
+
+    private static SkinSlices Slices(JsonElement root) =>
+        new(Int(root, "slice_top"), Int(root, "slice_right"), Int(root, "slice_bottom"), Int(root, "slice_left"));
+
+    private static string Text(JsonElement root, string name) =>
+        root.ValueKind == JsonValueKind.Object && root.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.String
+            ? v.GetString() ?? ""
+            : "";
+
+    private static int Int(JsonElement root, string name) =>
+        root.ValueKind == JsonValueKind.Object && root.TryGetProperty(name, out JsonElement v) &&
+        v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int n)
+            ? n
+            : 0;
+
+    /// <summary>服务端失败时给 {"error": 原因}。</summary>
+    private static string? ErrorMessage(string? json)
+    {
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json ?? "");
+            string message = Text(doc.RootElement, "error");
+            return message.Length > 0 ? message : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static bool IsProcessElevated()

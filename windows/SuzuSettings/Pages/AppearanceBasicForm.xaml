@@ -1,0 +1,157 @@
+<UserControl
+    x:Class="SuzuSettings.Pages.AppearanceBasicForm"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ui="using:SuzuSettings.Views">
+    <!-- 方寸绘境的“基础样式”页。分组与文案照 Mac 的 AppearanceView、AppearanceShadowSections；
+         “候选栏”一组是 Windows 原有的设置（排列方向、每页候选数、注释）。 -->
+    <StackPanel Spacing="10">
+        <ui:FoldCard Title="字体与字号" FoldId="appearance.font" DefaultExpanded="True"
+                     Summary="{x:Bind ViewModel.FontSummary, Mode=OneWay}">
+            <StackPanel Spacing="10">
+                <ui:SettingRow Title="字体">
+                    <ComboBox Width="240"
+                              ItemsSource="{x:Bind ViewModel.FontChoices, Mode=OneWay}"
+                              SelectedItem="{x:Bind ViewModel.SelectedFontChoice, Mode=TwoWay}" />
+                </ui:SettingRow>
+                <ui:SliderRow Title="候选字号" Minimum="12" Maximum="24" Step="0.5" Unit="pt"
+                              Value="{x:Bind ViewModel.FontSize, Mode=TwoWay}" />
+                <ui:SliderRow Title="序号与标志字号" Minimum="9" Maximum="24" Step="0.5" Unit="pt"
+                              Value="{x:Bind ViewModel.LabelFontSize, Mode=TwoWay}" />
+                <ui:SettingRow Title="加粗高亮候选词">
+                    <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.BoldHighlight, Mode=TwoWay}" />
+                </ui:SettingRow>
+            </StackPanel>
+        </ui:FoldCard>
+
+        <ui:FoldCard Title="候选栏" FoldId="appearance.candidates"
+                     Summary="{x:Bind ViewModel.CandidateBarSummary, Mode=OneWay}">
+            <StackPanel Spacing="10">
+                <ui:SettingRow Title="排列方向" Description="横排占地方少，竖排方便看注释。">
+                    <ComboBox Width="150" SelectedIndex="{x:Bind ViewModel.LayoutIndex, Mode=TwoWay}">
+                        <ComboBoxItem Content="横排" />
+                        <ComboBoxItem Content="竖排" />
+                    </ComboBox>
+                </ui:SettingRow>
+                <ui:SettingRow Title="每页候选数" Description="3 到 9 个，默认 5 个。">
+                    <NumberBox Minimum="3" Maximum="9" Width="120" SpinButtonPlacementMode="Inline"
+                               Value="{x:Bind ViewModel.PageSizeInput, Mode=TwoWay}" />
+                </ui:SettingRow>
+                <ui:SettingRow Title="显示注释" Description="在候选后面显示提示，例如 ◇ 表示 AI 首选。">
+                    <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.ShowComment, Mode=TwoWay}" />
+                </ui:SettingRow>
+            </StackPanel>
+        </ui:FoldCard>
+
+        <ui:FoldCard Title="颜色" FoldId="appearance.colors">
+            <StackPanel Spacing="10">
+                <ui:SettingRow Title="配色方案" Description="改下面任一颜色会切到自定义。">
+                    <ComboBox Width="150" SelectedIndex="{x:Bind ViewModel.ThemeIndex, Mode=TwoWay}">
+                        <ComboBoxItem Content="跟随系统" />
+                        <ComboBoxItem Content="浅色" />
+                        <ComboBoxItem Content="深色" />
+                        <ComboBoxItem Content="自定义" />
+                    </ComboBox>
+                </ui:SettingRow>
+                <ui:ColorSwatchButton Title="候选框背景" Key="panel_bg" ColorPicked="Swatch_ColorPicked"
+                    Hex="{x:Bind ViewModel.DisplayColors.PanelBackground, Mode=OneWay}" />
+                <ui:ColorSwatchButton Title="高亮背景" Key="highlight_bg" ColorPicked="Swatch_ColorPicked"
+                    Hex="{x:Bind ViewModel.DisplayColors.HighlightBackground, Mode=OneWay}" />
+                <ui:ColorSwatchButton Title="候选文字" Key="text" ColorPicked="Swatch_ColorPicked"
+                    Hex="{x:Bind ViewModel.DisplayColors.Text, Mode=OneWay}" />
+                <ui:ColorSwatchButton Title="高亮文字" Key="highlight_text" ColorPicked="Swatch_ColorPicked"
+                    Hex="{x:Bind ViewModel.DisplayColors.HighlightText, Mode=OneWay}" />
+                <ui:ColorSwatchButton Title="序号颜色" Key="label" ColorPicked="Swatch_ColorPicked"
+                    Hex="{x:Bind ViewModel.DisplayColors.Label, Mode=OneWay}" />
+                <ui:ColorSwatchButton Title="注释与 ◇ 标志" Key="comment" ColorPicked="Swatch_ColorPicked"
+                    Hex="{x:Bind ViewModel.DisplayColors.Comment, Mode=OneWay}" />
+            </StackPanel>
+        </ui:FoldCard>
+
+        <ui:FoldCard Title="候选框描边" FoldId="appearance.border">
+            <StackPanel Spacing="10">
+                <ui:ColorSwatchButton Title="描边颜色" Key="border_color" ColorPicked="Swatch_ColorPicked"
+                    Hex="{x:Bind ViewModel.BorderColor, Mode=OneWay}" />
+                <ui:SettingRow Title="分别设置四边粗细">
+                    <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.BorderPerSide, Mode=TwoWay}" />
+                </ui:SettingRow>
+                <ui:SliderRow Title="粗细" Minimum="0" Maximum="8" Step="0.5" Unit="px"
+                              Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.BorderUniform), Mode=OneWay}"
+                              Value="{x:Bind ViewModel.BorderWidth, Mode=TwoWay}" />
+                <StackPanel Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.BorderPerSide), Mode=OneWay}">
+                    <ui:SliderRow Title="上边" Minimum="0" Maximum="8" Step="0.5" Unit="px" Value="{x:Bind ViewModel.BorderTop, Mode=TwoWay}" />
+                    <ui:SliderRow Title="右边" Minimum="0" Maximum="8" Step="0.5" Unit="px" Value="{x:Bind ViewModel.BorderRight, Mode=TwoWay}" />
+                    <ui:SliderRow Title="下边" Minimum="0" Maximum="8" Step="0.5" Unit="px" Value="{x:Bind ViewModel.BorderBottom, Mode=TwoWay}" />
+                    <ui:SliderRow Title="左边" Minimum="0" Maximum="8" Step="0.5" Unit="px" Value="{x:Bind ViewModel.BorderLeft, Mode=TwoWay}" />
+                </StackPanel>
+            </StackPanel>
+        </ui:FoldCard>
+
+        <ui:FoldCard Title="阴影" FoldId="appearance.shadow"
+                     Summary="{x:Bind ViewModel.ShadowSummary, Mode=OneWay}"
+                     Footer="大小是阴影比候选框四周多出的宽度，模糊越大边缘越柔和、范围越大。阴影颜色可以带透明度，越透明阴影越淡。偏移为正时，阴影向右、向下移。选中候选的阴影画在高亮底色下面，候选框留白较小时，超出候选框的部分不显示。">
+            <StackPanel Spacing="10">
+                <ui:SettingRow Title="候选框阴影">
+                    <ComboBox Width="150" SelectedIndex="{x:Bind ViewModel.ShadowModeIndex, Mode=TwoWay}">
+                        <ComboBoxItem Content="系统默认" />
+                        <ComboBoxItem Content="自定义" />
+                        <ComboBoxItem Content="无" />
+                    </ComboBox>
+                </ui:SettingRow>
+                <StackPanel Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsCustomShadow), Mode=OneWay}">
+                    <ui:ColorSwatchButton Title="阴影颜色" Key="shadow_color" ColorPicked="Swatch_ColorPicked"
+                        Hex="{x:Bind ViewModel.ShadowColor, Mode=OneWay}" />
+                    <ui:SliderRow Title="大小" Minimum="0" Maximum="20" Step="1" Unit="px" Value="{x:Bind ViewModel.ShadowSpread, Mode=TwoWay}" />
+                    <ui:SliderRow Title="模糊" Minimum="0" Maximum="30" Step="1" Unit="px" Value="{x:Bind ViewModel.ShadowRadius, Mode=TwoWay}" />
+                    <ui:SliderRow Title="水平偏移" Minimum="-20" Maximum="20" Step="1" Unit="px" Value="{x:Bind ViewModel.ShadowOffsetX, Mode=TwoWay}" />
+                    <ui:SliderRow Title="垂直偏移" Minimum="-20" Maximum="20" Step="1" Unit="px" Value="{x:Bind ViewModel.ShadowOffsetY, Mode=TwoWay}" />
+                </StackPanel>
+                <ui:SettingRow Title="选中候选的阴影">
+                    <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.HighlightShadow, Mode=TwoWay}" />
+                </ui:SettingRow>
+                <StackPanel Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HighlightShadow), Mode=OneWay}">
+                    <ui:ColorSwatchButton Title="选中阴影颜色" Key="highlight_shadow_color" ColorPicked="Swatch_ColorPicked"
+                        Hex="{x:Bind ViewModel.HighlightShadowColor, Mode=OneWay}" />
+                    <ui:SliderRow Title="选中阴影大小" Minimum="0" Maximum="20" Step="1" Unit="px" Value="{x:Bind ViewModel.HighlightShadowSpread, Mode=TwoWay}" />
+                    <ui:SliderRow Title="选中阴影模糊" Minimum="0" Maximum="30" Step="1" Unit="px" Value="{x:Bind ViewModel.HighlightShadowRadius, Mode=TwoWay}" />
+                    <ui:SliderRow Title="选中阴影水平偏移" Minimum="-20" Maximum="20" Step="1" Unit="px" Value="{x:Bind ViewModel.HighlightShadowOffsetX, Mode=TwoWay}" />
+                    <ui:SliderRow Title="选中阴影垂直偏移" Minimum="-20" Maximum="20" Step="1" Unit="px" Value="{x:Bind ViewModel.HighlightShadowOffsetY, Mode=TwoWay}" />
+                </StackPanel>
+            </StackPanel>
+        </ui:FoldCard>
+
+        <ui:FoldCard Title="尺寸与间距" FoldId="appearance.layout">
+            <StackPanel Spacing="10">
+                <ui:SliderRow Title="圆角半径" Minimum="0" Maximum="16" Step="1" Unit="px" Value="{x:Bind ViewModel.CornerRadius, Mode=TwoWay}" />
+                <ui:SliderRow Title="候选行高" Minimum="18" Maximum="44" Step="1" Unit="px" Value="{x:Bind ViewModel.ItemHeight, Mode=TwoWay}" />
+                <ui:SliderRow Title="候选左右留白" Minimum="0" Maximum="28" Step="1" Unit="px" Value="{x:Bind ViewModel.ItemPaddingX, Mode=TwoWay}" />
+                <ui:SliderRow Title="候选间距" Minimum="0" Maximum="16" Step="1" Unit="px" Value="{x:Bind ViewModel.ItemSpacing, Mode=TwoWay}" />
+                <ui:SliderRow Title="候选框左右留白" Minimum="0" Maximum="24" Step="1" Unit="px" Value="{x:Bind ViewModel.PanelPaddingX, Mode=TwoWay}" />
+                <ui:SliderRow Title="候选框上下留白" Minimum="0" Maximum="20" Step="1" Unit="px" Value="{x:Bind ViewModel.PanelPaddingY, Mode=TwoWay}" />
+                <ui:SettingRow Title="显示右侧翻页箭头">
+                    <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.ShowPagination, Mode=TwoWay}" />
+                </ui:SettingRow>
+            </StackPanel>
+        </ui:FoldCard>
+
+        <ui:FoldCard Title="AI 与推理标识" FoldId="appearance.badge"
+                     Footer="右上角 ✦ AI 表示本地 AI 开关与运行状态，开启背景图时可自定义颜色防止看不清。候选后的 ◇ 表示 Suzu 模型参与，❖ 表示万象语法模型参与，两者都参与时合成一个标识；大小以注释字号为 100%，水平偏移为正时离候选词更远，垂直偏移为正时向上移。">
+            <StackPanel Spacing="10">
+                <ui:SettingRow Title="显示右上角 AI 状态标识" Description="在候选框右上角显示 ✦ AI、AI… 或 AI 暂停。">
+                    <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.ShowAiBadge, Mode=TwoWay}" />
+                </ui:SettingRow>
+                <StackPanel Spacing="8" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowAiBadge), Mode=OneWay}">
+                    <ui:ColorSwatchButton Title="AI 状态标识颜色" Key="color_ai_badge" ColorPicked="Swatch_ColorPicked"
+                        Hex="{x:Bind ViewModel.AiBadgeDisplayColor, Mode=OneWay}" />
+                    <Button Content="恢复跟随配色" Padding="10,4" FontSize="12" HorizontalAlignment="Right"
+                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasCustomAiBadgeColor), Mode=OneWay}"
+                            Click="ResetAiBadgeColor_Click" />
+                </StackPanel>
+                <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="0,2" />
+                <ui:SliderRow Title="推理标识大小" Minimum="50" Maximum="200" Step="5" Unit="%" Value="{x:Bind ViewModel.BadgeScalePercent, Mode=TwoWay}" />
+                <ui:SliderRow Title="推理标识水平偏移" Minimum="-8" Maximum="8" Step="0.5" Unit="px" Value="{x:Bind ViewModel.BadgeOffsetX, Mode=TwoWay}" />
+                <ui:SliderRow Title="推理标识垂直偏移" Minimum="-8" Maximum="8" Step="0.5" Unit="px" Value="{x:Bind ViewModel.BadgeOffsetY, Mode=TwoWay}" />
+            </StackPanel>
+        </ui:FoldCard>
+    </StackPanel>
+</UserControl>

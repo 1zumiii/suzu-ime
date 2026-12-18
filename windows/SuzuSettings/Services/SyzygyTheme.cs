@@ -37,29 +37,29 @@ public static class SyzygyTheme
 
     private static Color Rgb(byte r, byte g, byte b, byte a = 255) => Color.FromArgb(a, r, g, b);
 
-    private static readonly Color SuzuOnAccent = Rgb(23, 21, 45);
+    private static readonly Color WhiteOnAccent = Rgb(255, 255, 255);
 
-    // 平时：Suzu 淡紫，两种外观共用主题色；卡片用 WinUI 的默认值
+    // 平时：Suzu 紫配纯白字，两种外观共用主题色；卡片用 WinUI 的默认值
     private static readonly Palette NormalLight = new()
     {
-        Accent = Rgb(142, 140, 216), Hover = Rgb(158, 156, 224), Pressed = Rgb(133, 131, 203), OnAccent = SuzuOnAccent,
+        Accent = Rgb(0x7B, 0x57, 0xD8), Hover = Rgb(0x8B, 0x69, 0xE2), Pressed = Rgb(0x6D, 0x4A, 0xC6), OnAccent = WhiteOnAccent,
         Text1 = Rgb(81, 76, 151), Text2 = Rgb(69, 63, 132), Text3 = Rgb(92, 87, 163), Card = Rgb(255, 255, 255, 0xB3), Window = Rgb(0, 0, 0, 0),
     };
     private static readonly Palette NormalDark = new()
     {
-        Accent = Rgb(142, 140, 216), Hover = Rgb(158, 156, 224), Pressed = Rgb(133, 131, 203), OnAccent = SuzuOnAccent,
+        Accent = Rgb(0x88, 0x64, 0xF0), Hover = Rgb(0x96, 0x76, 0xF4), Pressed = Rgb(0x78, 0x55, 0xDF), OnAccent = WhiteOnAccent,
         Text1 = Rgb(194, 191, 245), Text2 = Rgb(210, 208, 245), Text3 = Rgb(171, 168, 234), Card = Rgb(255, 255, 255, 0x0D), Window = Rgb(0, 0, 0, 0),
     };
 
-    // Syzygy：Mac 的 SyzygyTheme.accent。浅色下主题色较深，按钮上用白字；卡片约 64% 不透明，与 Mac 的 cardSurface 一致
+    // Syzygy：Mac 的 SyzygyTheme.accent，浅色和深色按钮上均用纯白字；卡片约 64% 不透明，与 Mac 的 cardSurface 一致
     private static readonly Palette SyzygyLight = new()
     {
-        Accent = Rgb(0x73, 0x4F, 0xD9), Hover = Rgb(0x81, 0x61, 0xDD), Pressed = Rgb(0x67, 0x47, 0xC4), OnAccent = Rgb(255, 255, 255),
+        Accent = Rgb(0x73, 0x4F, 0xD9), Hover = Rgb(0x81, 0x61, 0xDD), Pressed = Rgb(0x67, 0x47, 0xC4), OnAccent = WhiteOnAccent,
         Text1 = Rgb(0x6A, 0x45, 0xD6), Text2 = Rgb(0x5B, 0x3A, 0xC2), Text3 = Rgb(0x7C, 0x5B, 0xDC), Card = Rgb(255, 255, 255, 0xA3), Window = Rgb(0x73, 0x4F, 0xD9, 0x12),
     };
     private static readonly Palette SyzygyDark = new()
     {
-        Accent = Rgb(0x9B, 0x7B, 0xF7), Hover = Rgb(0xA6, 0x89, 0xF8), Pressed = Rgb(0x8C, 0x6F, 0xDE), OnAccent = SuzuOnAccent,
+        Accent = Rgb(0x88, 0x64, 0xF0), Hover = Rgb(0x96, 0x76, 0xF4), Pressed = Rgb(0x78, 0x55, 0xDF), OnAccent = WhiteOnAccent,
         Text1 = Rgb(0xB8, 0xA1, 0xFA), Text2 = Rgb(0xC9, 0xB8, 0xFB), Text3 = Rgb(0xA6, 0x8B, 0xF8), Card = Rgb(0x2B, 0x2B, 0x2B, 0xA3), Window = Rgb(0, 0, 0, 0),
     };
 

@@ -25,6 +25,9 @@
   <ItemGroup>
     <Content Include="..\assets\suzu.ico" Link="Assets\suzu.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\assets\suzu.png" Link="Assets\suzu.png" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 方寸绘境内置预设：星夜初雪为 Windows 微调版，樱下小憩与 Mac 共用 -->
+    <Content Include="Resources\Octopet.zip" Link="Octopet.zip" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\macos\SuzuSettings\Resources\SakuraNap.zip" Link="SakuraNap.zip" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

@@ -30,6 +30,7 @@ public partial class App : Application
         ApplyAccentPalette();
         // 组合根：服务与视图模型都在这里手工装配，没有 DI 容器。
         var pickers = new WindowPickerService();
+        WindowPickerService.Shared = pickers;
         ShellViewModel shell = CreateShell(pickers);
 
         var window = new MainWindow(shell);
@@ -120,8 +121,8 @@ public partial class App : Application
         {
             new NavSection(
                 "appearance",
-                "外观",
-                "调整候选栏的排列、字号和配色。改动即时生效。",
+                "方寸绘境",
+                "从字体到光影，定义你的每一寸输入空间。",
                 new AppearanceViewModel(service, shell, shell)),
             new NavSection(
                 "features",

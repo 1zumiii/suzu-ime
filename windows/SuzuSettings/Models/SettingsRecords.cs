@@ -6,13 +6,13 @@ namespace SuzuSettings.Models;
 /// </summary>
 public sealed record AppearanceSettings(
     string Layout,
-    int FontSize,
+    double FontSize,
     int PageSize,
     bool ShowComment,
     string Theme)
 {
     public string FontFamily { get; init; } = "";
-    public int LabelFontSize { get; init; } = 16;
+    public double LabelFontSize { get; init; } = 16;
     public bool BoldHighlight { get; init; }
     public AppearanceColors Colors { get; init; } = AppearanceColors.Light;
     public int CornerRadius { get; init; } = 6;
@@ -22,6 +22,63 @@ public sealed record AppearanceSettings(
     public int PanelPaddingX { get; init; } = 8;
     public int PanelPaddingY { get; init; } = 7;
     public bool ShowPagination { get; init; } = true;
+
+    /// <summary>上面没有单独列出的字段（描边、阴影、AI 标志、个性装饰、另一套基础样式），键名见 <see cref="AppearanceSchema"/>。</summary>
+    public AppearanceExtras Extras { get; init; } = AppearanceExtras.Empty;
+}
+
+/// <summary>
+/// 外观的其余字段。只存与默认值不同的项，按内容比较相等，便于记录类型整体比较。
+/// 值的类型：数是 double，开关是 bool，其余是字符串。
+/// </summary>
+public sealed class AppearanceExtras : IEquatable<AppearanceExtras>
+{
+    public static readonly AppearanceExtras Empty = new(new Dictionary<string, object>());
+
+    private readonly IReadOnlyDictionary<string, object> _values;
+
+    public AppearanceExtras(IReadOnlyDictionary<string, object> values)
+    {
+        _values = values;
+    }
+
+    /// <summary>与默认值不同的项。</summary>
+    public IReadOnlyDictionary<string, object> Values => _values;
+
+    public object Get(string key) =>
+        _values.TryGetValue(key, out object? v) ? v : DefaultOf(key);
+
+    public double Number(string key) => Get(key) is double d ? d : 0;
+    public bool Flag(string key) => Get(key) is true;
+    public string Text(string key) => Get(key) as string ?? "";
+
+    /// <summary>other_* 的默认值与对应的基础样式键相同。</summary>
+    public static object DefaultOf(string key)
+    {
+        if (key == "other_style_saved") return false;
+        string bare = key.StartsWith("other_", StringComparison.Ordinal) ? key["other_".Length..] : key;
+        return AppearanceSchema.Find(bare)?.Default ?? "";
+    }
+
+    /// <summary>从完整的键值表建一份：去掉与默认值相同的项。</summary>
+    public static AppearanceExtras From(IEnumerable<KeyValuePair<string, object>> values)
+    {
+        var sparse = new Dictionary<string, object>();
+        foreach (var (k, v) in values)
+        {
+            if (!Equals(DefaultOf(k), v)) sparse[k] = v;
+        }
+        return sparse.Count == 0 ? Empty : new AppearanceExtras(sparse);
+    }
+
+    public bool Equals(AppearanceExtras? other) =>
+        other != null && other._values.Count == _values.Count &&
+        _values.All(kv => other._values.TryGetValue(kv.Key, out object? v) && Equals(v, kv.Value));
+
+    public override bool Equals(object? obj) => Equals(obj as AppearanceExtras);
+
+    public override int GetHashCode() =>
+        _values.Aggregate(0, (h, kv) => h ^ HashCode.Combine(kv.Key, kv.Value));
 }
 
 public sealed record SettingFieldMeta(

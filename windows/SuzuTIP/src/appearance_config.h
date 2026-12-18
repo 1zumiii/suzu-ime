@@ -1,0 +1,136 @@
+#pragma once
+
+// 候选框外观（suzu_appearance.json）的解析，不依赖窗口和绘制，单测直接用。
+// 字段约定见 memdb-docs 的 ime/tasks/2026-12-18-windows-appearance-gallery-task.md 附录。
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+namespace suzu::win::tip {
+
+enum class ThemeMode { kSystem, kLight, kDark, kCustom };
+enum class ShadowMode { kSystem, kCustom, kNone };
+// 背景图：按高度裁切、铺满、完整显示、平铺
+enum class SkinFit { kHeight, kFill, kFit, kTile };
+enum class FrameEdge { kTile, kStretch };
+// 八块边缘装饰，顺序与 Mac 的 FramePiece 相同
+enum class FramePiece { kTopLeft, kTop, kTopRight, kLeft, kRight, kBottomLeft, kBottom, kBottomRight };
+constexpr int kFramePieceCount = 8;
+
+// 外观文件里的位置名，如 "top_left"
+const char* FramePieceKey(FramePiece piece) noexcept;
+bool IsCornerPiece(FramePiece piece) noexcept;
+
+// 阴影：颜色 0xRRGGBBAA，其余单位是 96 DPI 像素，offset_y 正值向下
+struct ShadowStyle {
+  uint32_t color = 0x00000059;
+  float spread = 0.0f;
+  float radius = 8.0f;
+  float offset_x = 0.0f;
+  float offset_y = 3.0f;
+};
+
+// 一块边缘装饰的摆法。scale 是每个图片像素画成多少 96 DPI 像素，y 正值向上（与 Mac 一致）。
+struct FramePart {
+  float scale = 0.5f;
+  float x = 0.0f;
+  float y = 0.0f;
+  FrameEdge edge = FrameEdge::kStretch;
+  bool pixelated = false;
+};
+
+// suzu_appearance.json 的内容。尺寸单位是 96 DPI 下的像素，取值范围与服务端校验一致。
+// 各项含义与 Mac 的 AppearanceSettings 相同：item_padding_x 是候选左右留白之和，
+// corner_radius 同时用于面板和高亮块。颜色一律是 0xRRGGBBAA。
+struct AppearanceConfig {
+  bool vertical = false;
+  float font_size = 16.0f;
+  bool show_comment = true;
+  ThemeMode theme = ThemeMode::kSystem;
+  std::wstring font_family;   // 空：微软雅黑 UI
+  float label_font_size = 16.0f;
+  bool bold_highlight = false;
+  float corner_radius = 6.0f;
+  float item_height = 24.0f;
+  float item_padding_x = 8.0f;
+  float item_spacing = 6.0f;
+  float panel_padding_x = 8.0f;
+  float panel_padding_y = 7.0f;
+  bool show_pagination = true;
+  bool show_ai_badge = true;
+  bool has_ai_badge_color = false;
+  uint32_t ai_badge_color = 0;
+  // theme 为 kCustom 时使用的颜色
+  uint32_t panel_bg = 0xFCFCFDFF;
+  uint32_t highlight_bg = 0xE0EEFFFF;
+  uint32_t text = 0x1F2937FF;
+  uint32_t highlight_text = 0x0F4C9CFF;
+  uint32_t label = 0x1F2937FF;
+  uint32_t comment = 0x6B7280FF;
+
+  // 描边：粗细为 0 不画
+  uint32_t border_color = 0xC8C8CCFF;
+  float border_width = 0.0f;
+  bool border_per_side = false;
+  float border_top = 0.0f;
+  float border_right = 0.0f;
+  float border_bottom = 0.0f;
+  float border_left = 0.0f;
+
+  ShadowMode shadow_mode = ShadowMode::kSystem;
+  ShadowStyle shadow{};
+  bool highlight_shadow = false;
+  ShadowStyle hl_shadow{0x00000040, 0.0f, 3.0f, 0.0f, 1.0f};
+
+  // AI 标志：大小倍数（中心高度不变）、标志前多留的距离、上移的距离
+  float badge_scale = 1.0f;
+  float badge_offset_x = 0.0f;
+  float badge_offset_y = 0.0f;
+
+  // 个性装饰，关闭时不画也不读图片
+  bool decorations_enabled = false;
+  std::string background_image;
+  SkinFit background_fit = SkinFit::kHeight;
+  uint32_t background_mask_color = 0x000000FF;
+  float background_mask_opacity = 0.0f;
+  bool background_pixelated = false;
+  float background_align = 0.0f;   // 0、0.5、1
+  bool background_repeat = false;
+  bool background_scroll = false;
+  float background_scroll_speed = 12.0f;   // 96 DPI 像素/秒
+
+  std::string widget_image;
+  bool widget_pixelated = false;
+  bool widget_flipped = false;
+  float widget_size = 40.0f;
+  float widget_anchor = 0.0f;   // 0、0.5、1
+  float widget_x = 8.0f;
+  float widget_y = 0.0f;        // 挂件底边高出候选框上边的距离
+
+  bool frame_pieces_mode = false;   // false：整张图切九宫格
+  std::string frame_image;
+  int frame_slice_top = 0;
+  int frame_slice_right = 0;
+  int frame_slice_bottom = 0;
+  int frame_slice_left = 0;
+  std::array<std::string, kFramePieceCount> frame_pieces;
+  // 实际生效的每块摆法：整图模式下八块都取 frame_scale、frame_edge、frame_pixelated
+  std::array<FramePart, kFramePieceCount> frame_parts;
+
+  // 上、右、下、左四边实际的描边粗细
+  void BorderInsets(float& top, float& right, float& bottom, float& left) const noexcept;
+  bool HasBorder() const noexcept;
+  bool HasFrame() const noexcept;
+};
+
+// "#RRGGBB"（不透明）或 "#RRGGBBAA" → 0xRRGGBBAA
+bool ParseHexColor(std::string_view s, uint32_t& out) noexcept;
+
+// 逐项读取，缺的键和格式不对的键保留 cfg 里的值（默认值），越界的数收进范围。
+// other_* 键（另一套基础样式）只供设置程序互换，这里不读。
+// 文件不是一个完整的 JSON 对象时返回 false（例如正被改写），调用方保留上一次的外观。
+bool ParseAppearanceJson(const std::string& json, AppearanceConfig& cfg);
+
+}  // namespace suzu::win::tip

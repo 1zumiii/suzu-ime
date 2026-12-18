@@ -22,4 +22,18 @@ public interface ISettingsService
     Task<MigrationExecuteResult> ExecuteMigrationAsync(string sourceDir, bool overwriteExisting);
     Task<(bool Ok, string? Error)> TriggerDeployAsync();
     Task<(bool Ok, string? Error)> TriggerSyncAsync();
+
+    // ---------------------------------------------------------------- 方寸绘境的图片（skins 目录）
+
+    /// <summary>导入或重新处理一张装饰图片（skin.import）。服务端只写图片文件，不改外观、不删旧图。</summary>
+    Task<SkinImportResult> ImportSkinAsync(SkinImportRequest request);
+
+    /// <summary>归一化外观包里已处理过的展示图片（skin.normalize）：按用途上限缩放重编码进 skins，像素画挂件顺便生成 SVG。</summary>
+    Task<SkinImportResult> NormalizeSkinAsync(string role, string path, bool pixelated);
+
+    /// <summary>自动识别边框图片的九宫格切线（skin.slices）。</summary>
+    Task<(SkinSlices? Slices, string? Error)> ReadSkinSlicesAsync(string image);
+
+    /// <summary>删除 skins 里不再引用的图片（skin.remove），不存在的文件跳过。</summary>
+    Task<(bool Ok, string? Error)> RemoveSkinsAsync(IReadOnlyCollection<string> names);
 }

@@ -1,0 +1,177 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Markup;
+using SuzuSettings.Services;
+
+namespace SuzuSettings.Views;
+
+/// <summary>折叠卡片里的一行：左边标题（可带一行说明），右边控件。</summary>
+[ContentProperty(Name = nameof(Control))]
+public sealed class SettingRow : UserControl
+{
+    public static readonly DependencyProperty TitleProperty = DependencyProperty.Register(
+        nameof(Title), typeof(string), typeof(SettingRow), new PropertyMetadata("", (d, _) => ((SettingRow)d).Refresh()));
+
+    public static readonly DependencyProperty DescriptionProperty = DependencyProperty.Register(
+        nameof(Description), typeof(string), typeof(SettingRow), new PropertyMetadata("", (d, _) => ((SettingRow)d).Refresh()));
+
+    public static readonly DependencyProperty ControlProperty = DependencyProperty.Register(
+        nameof(Control), typeof(object), typeof(SettingRow), new PropertyMetadata(null, (d, e) => ((SettingRow)d)._right.Content = e.NewValue));
+
+    private readonly TextBlock _title = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _description = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+    private readonly ContentPresenter _right = new() { VerticalAlignment = VerticalAlignment.Center };
+
+    public SettingRow()
+    {
+        var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        left.Children.Add(_title);
+        left.Children.Add(_description);
+        var grid = new Grid { ColumnSpacing = 16, MinHeight = 32 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.Children.Add(left);
+        Grid.SetColumn(_right, 1);
+        grid.Children.Add(_right);
+        Content = grid;
+        ApplyBrushes();
+        ActualThemeChanged += (_, _) => ApplyBrushes();
+        Refresh();
+    }
+
+    public string Title
+    {
+        get => (string)GetValue(TitleProperty);
+        set => SetValue(TitleProperty, value);
+    }
+
+    public string Description
+    {
+        get => (string)GetValue(DescriptionProperty);
+        set => SetValue(DescriptionProperty, value);
+    }
+
+    public object? Control
+    {
+        get => GetValue(ControlProperty);
+        set => SetValue(ControlProperty, value);
+    }
+
+    private void ApplyBrushes() => _description.Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush", ActualTheme);
+
+    private void Refresh()
+    {
+        _title.Text = Title;
+        _description.Text = Description;
+        _description.Visibility = Description.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_right.Content is UIElement e) AutomationProperties.SetName(e, Title);
+    }
+}
+
+/// <summary>
+/// 一行滑块：左边标题，右边滑块和当前值（带单位）。<see cref="Value"/> 可以 TwoWay 绑定到视图模型，
+/// 视图模型按范围和步长收好后再回传。
+/// </summary>
+public sealed class SliderRow : UserControl
+{
+    public static readonly DependencyProperty TitleProperty = DependencyProperty.Register(
+        nameof(Title), typeof(string), typeof(SliderRow), new PropertyMetadata("", (d, _) => ((SliderRow)d).Refresh()));
+
+    public static readonly DependencyProperty ValueProperty = DependencyProperty.Register(
+        nameof(Value), typeof(double), typeof(SliderRow), new PropertyMetadata(0.0, (d, _) => ((SliderRow)d).Refresh()));
+
+    public static readonly DependencyProperty MinimumProperty = DependencyProperty.Register(
+        nameof(Minimum), typeof(double), typeof(SliderRow), new PropertyMetadata(0.0, (d, _) => ((SliderRow)d).Refresh()));
+
+    public static readonly DependencyProperty MaximumProperty = DependencyProperty.Register(
+        nameof(Maximum), typeof(double), typeof(SliderRow), new PropertyMetadata(100.0, (d, _) => ((SliderRow)d).Refresh()));
+
+    public static readonly DependencyProperty StepProperty = DependencyProperty.Register(
+        nameof(Step), typeof(double), typeof(SliderRow), new PropertyMetadata(1.0, (d, _) => ((SliderRow)d).Refresh()));
+
+    public static readonly DependencyProperty UnitProperty = DependencyProperty.Register(
+        nameof(Unit), typeof(string), typeof(SliderRow), new PropertyMetadata("", (d, _) => ((SliderRow)d).Refresh()));
+
+    private readonly TextBlock _title = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+    private readonly Slider _slider = new() { Width = 200, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _value = new()
+    {
+        Width = 64,
+        VerticalAlignment = VerticalAlignment.Center,
+        TextAlignment = TextAlignment.Right,
+    };
+    private bool _syncing;
+
+    public SliderRow()
+    {
+        _slider.ValueChanged += (_, e) =>
+        {
+            if (_syncing) return;
+            Value = e.NewValue;
+        };
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        right.Children.Add(_slider);
+        right.Children.Add(_value);
+        var grid = new Grid { ColumnSpacing = 16, MinHeight = 32 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.Children.Add(_title);
+        Grid.SetColumn(right, 1);
+        grid.Children.Add(right);
+        Content = grid;
+        Refresh();
+    }
+
+    public string Title
+    {
+        get => (string)GetValue(TitleProperty);
+        set => SetValue(TitleProperty, value);
+    }
+
+    public double Value
+    {
+        get => (double)GetValue(ValueProperty);
+        set => SetValue(ValueProperty, value);
+    }
+
+    public double Minimum
+    {
+        get => (double)GetValue(MinimumProperty);
+        set => SetValue(MinimumProperty, value);
+    }
+
+    public double Maximum
+    {
+        get => (double)GetValue(MaximumProperty);
+        set => SetValue(MaximumProperty, value);
+    }
+
+    public double Step
+    {
+        get => (double)GetValue(StepProperty);
+        set => SetValue(StepProperty, value);
+    }
+
+    /// <summary>单位，例如 px、%、×。</summary>
+    public string Unit
+    {
+        get => (string)GetValue(UnitProperty);
+        set => SetValue(UnitProperty, value);
+    }
+
+    private void Refresh()
+    {
+        _syncing = true;
+        _slider.Minimum = Minimum;
+        _slider.Maximum = Maximum;
+        _slider.StepFrequency = Step;
+        _slider.SmallChange = Step;
+        _slider.Value = Math.Clamp(Value, Minimum, Math.Max(Minimum, Maximum));
+        _syncing = false;
+        _title.Text = Title;
+        string number = Value.ToString(Step < 1 ? "0.#" : "0", System.Globalization.CultureInfo.InvariantCulture);
+        _value.Text = Unit.Length == 0 ? number : Unit is "%" or "×" ? number + Unit : number + " " + Unit;
+        AutomationProperties.SetName(_slider, Title);
+    }
+}

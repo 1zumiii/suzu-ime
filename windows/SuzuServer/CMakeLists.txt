@@ -9,6 +9,7 @@ add_executable(SuzuServer WIN32
   src/glyph_scan.cpp
   src/server_locks.cpp
   src/server_lifecycle.cpp
+  src/skin_store.cpp
   src/tray_icon.cpp
   src/update_check.cpp
   src/main.cpp
@@ -33,6 +34,7 @@ target_link_libraries(SuzuServer
   PRIVATE
     suzu_win_pipe
     suzu_win_protocol
+    suzu_win_skin
     user32
     gdi32
     advapi32
@@ -47,13 +49,14 @@ if(MSVC)
   target_compile_options(SuzuServer PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
 endif()
 
-# 服务进程里与界面、管道无关的小函数：更新提醒读状态文件、缺字扫描、外观配置校验
+# 服务进程里与界面、管道无关的小函数：更新提醒读状态文件、缺字扫描、外观配置校验、候选框图片导入
 add_executable(suzu_win_server_unit_tests
   tests/server_unit_tests.cpp
   src/update_check.cpp
   src/glyph_scan.cpp
   src/server_lifecycle.cpp
   src/appearance_store.cpp
+  src/skin_store.cpp
   ../../input-core/src/util/json_lite.cpp
 )
 target_compile_features(suzu_win_server_unit_tests PRIVATE cxx_std_17)
@@ -63,7 +66,7 @@ target_include_directories(suzu_win_server_unit_tests
     "${CMAKE_CURRENT_SOURCE_DIR}/../../input-core/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../input-core/src"
 )
-target_link_libraries(suzu_win_server_unit_tests PRIVATE dwrite suzu_win_pipe)
+target_link_libraries(suzu_win_server_unit_tests PRIVATE dwrite suzu_win_pipe suzu_win_skin)
 if(MSVC)
   target_compile_options(suzu_win_server_unit_tests PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
 endif()

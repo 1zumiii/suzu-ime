@@ -1,17 +1,25 @@
-// SuzuServer 的小单测：更新提醒读版本号、缺字扫描写清单、安装期间暂停自启、外观配置校验
+// SuzuServer 的小单测：更新提醒读版本号、缺字扫描写清单、安装期间暂停自启、外观配置校验、候选框图片
 #include <windows.h>
 
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <string>
+#include <vector>
+
+#include <suzu/win/skin/skin_codec.h>
 
 #include "appearance_store.h"
 #include "device_sync_util.h"
 #include "glyph_scan.h"
 #include "server_lifecycle.h"
+#include "skin_store.h"
 #include "update_check.h"
+#include "util/json_lite.h"
 
 namespace {
 
@@ -131,6 +139,29 @@ void TestAppearanceStore(const std::filesystem::path& dir) {
   }
   // 校验失败不改文件
   Check(ReadAppearanceJson(user) == saved, "rejected payload leaves file");
+
+  // 方寸绘境：小数、带透明度的颜色、另一套基础样式、分块边框
+  Check(WriteAppearanceJson(user, "{\"font_size\":17.5,\"shadow_mode\":\"custom\",\"shadow_color\":\"#010201a9\","
+                                  "\"badge_scale\":1.05,\"other_style_saved\":true,\"other_theme\":\"dark\","
+                                  "\"frame_mode\":\"pieces\",\"frame_piece_top\":\"03-top.png\","
+                                  "\"frame_part_top_y\":-2.5,\"widget_anchor\":0.9}", res) == 0,
+        "gallery payload accepted");
+  saved = ReadAppearanceJson(user);
+  Check(saved.find("\"font_size\":17.5") != std::string::npos, "decimal kept");
+  Check(saved.find("\"shadow_color\":\"#010201A9\"") != std::string::npos, "rgba color");
+  Check(saved.find("\"badge_scale\":1.05") != std::string::npos, "badge scale");
+  Check(saved.find("\"other_theme\":\"dark\"") != std::string::npos, "other style saved");
+  Check(saved.find("\"frame_part_top_y\":-2.5") != std::string::npos, "piece part saved");
+  Check(saved.find("\"frame_part_left_") == std::string::npos, "pieces without image omitted");
+  Check(saved.find("\"widget_anchor\":1") != std::string::npos, "anchor snapped");
+  const char* bad_gallery[] = {
+      "{\"shadow_mode\":\"fancy\"}",
+      "{\"background_image\":\"../x.png\"}",
+      "{\"shadow_radius\":31}",
+  };
+  for (const char* payload : bad_gallery) {
+    Check(WriteAppearanceJson(user, payload, res) != 0, payload);
+  }
 }
 
 void TestDeviceSyncUtil() {
@@ -154,6 +185,245 @@ void TestDeviceSyncUtil() {
   Check(InstanceNameOf("x._http._tcp.local").empty(), "other service");
 }
 
+// 候选框图片：APNG 编码再解码像素不变、文件名校验、切线识别、导入与删除（核心处理用原样返回的替身）
+suzu::win::skin::Animation MakeAnim(int w, int h, int frames) {
+  suzu::win::skin::Animation a;
+  a.width = w;
+  a.height = h;
+  for (int f = 0; f < frames; f++) {
+    std::vector<uint8_t> px(size_t(w) * h * 4);
+    for (size_t i = 0; i < px.size(); i += 4) {
+      px[i] = static_cast<uint8_t>(i * 7 + f * 50);
+      px[i + 1] = static_cast<uint8_t>(i * 3);
+      px[i + 2] = static_cast<uint8_t>(255 - f * 80);
+      px[i + 3] = static_cast<uint8_t>(i % 12 == 0 ? 128 : 255);
+    }
+    px[4] = px[5] = px[6] = px[7] = 0;   // 一个全透明像素
+    a.frames.push_back(std::move(px));
+    a.delays.push_back(f == 0 ? 0.05 : 0.2);
+  }
+  return a;
+}
+
+void TestSkinCodec(const std::filesystem::path& dir) {
+  namespace skin = suzu::win::skin;
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+  std::filesystem::create_directories(dir);
+
+  Check(skin::IsValidSkinName("widget-1a2b3c4d.png"), "skin name plain");
+  Check(skin::IsValidSkinName("frame_top-left.v2.PNG"), "skin name mixed");
+  Check(skin::IsValidSkinName(std::string(180, 'a')), "skin name 180 bytes");
+  const char* bad_names[] = {"", ".png", "a..png", "a/b.png", "a\\b.png", "a b.png", "\xE4\xB8\xAD.png", "c:x.png"};
+  for (const char* n : bad_names) Check(!skin::IsValidSkinName(n), n);
+  Check(!skin::IsValidSkinName(std::string(181, 'a')), "skin name too long");
+  Check(skin::SkinsDir(L"C:\\u") == L"C:\\u\\skins" && skin::SkinsDir(L"C:\\u\\") == L"C:\\u\\skins", "skins dir");
+
+  // 动图：存成 APNG 再读回，像素与停留时间不变
+  const skin::Animation anim = MakeAnim(5, 3, 3);
+  const auto apng = dir / L"anim.png";
+  Check(skin::EncodePngFile(apng.wstring(), anim), "encode apng");
+  Check(ReadAll(apng).find("acTL") != std::string::npos, "apng has acTL");
+  skin::Animation back;
+  Check(skin::DecodeFile(apng.wstring(), back), "decode apng");
+  Check(back.width == 5 && back.height == 3 && back.frames.size() == 3 && back.delays.size() == 3, "apng shape");
+  if (back.frames.size() == 3) {
+    for (int f = 0; f < 3; f++) Check(back.frames[f] == anim.frames[f], "apng pixels");
+    Check(std::abs(back.delays[0] - 0.05) < 1e-6 && std::abs(back.delays[2] - 0.2) < 1e-6, "apng delays");
+  }
+  Check(skin::DecodeFile(apng.wstring(), back, 1) && back.frames.size() == 1 && back.frames[0] == anim.frames[0],
+        "apng first frame only");
+
+  // 静态图：普通 PNG，没有 acTL
+  const skin::Animation still = MakeAnim(4, 4, 1);
+  const auto png = dir / L"still.png";
+  Check(skin::EncodePngFile(png.wstring(), still), "encode png");
+  Check(ReadAll(png).find("acTL") == std::string::npos, "png has no acTL");
+  Check(skin::DecodeFile(png.wstring(), back) && back.frames.size() == 1 && back.frames[0] == still.frames[0],
+        "png round trip");
+  Check(!skin::DecodeFile((dir / L"missing.png").wstring(), back), "missing file");
+  const uint8_t junk[] = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+  Check(!skin::DecodeBytes(junk, sizeof(junk), back), "junk bytes");
+
+  // 缩放：尺寸对，全不透明的图缩完仍不透明
+  skin::Animation big;
+  big.width = 40;
+  big.height = 20;
+  big.frames.emplace_back(size_t(40) * 20 * 4, uint8_t(200));
+  big.delays.push_back(0.1);
+  for (size_t i = 3; i < big.frames[0].size(); i += 4) big.frames[0][i] = 255;
+  Check(skin::Resize(big, 10, 5, back) && back.width == 10 && back.height == 5 && back.frames[0][3] == 255 &&
+            std::abs(int(back.frames[0][0]) - 200) <= 1,
+        "resize");
+  std::filesystem::remove_all(dir, ec);
+}
+
+SuzuStatus FakeSkinProcess(const uint8_t* rgba, int32_t w, int32_t h, int32_t n, uint32_t flags,
+                           SuzuSkinImage* out) {
+  (void)flags;
+  const size_t bytes = size_t(w) * h * 4 * n;
+  out->width = w;
+  out->height = h;
+  out->frame_count = n;
+  out->rgba = static_cast<uint8_t*>(std::malloc(bytes));
+  if (out->rgba == nullptr) return SUZU_E_INTERNAL;
+  std::memcpy(out->rgba, rgba, bytes);
+  out->svg = nullptr;
+  out->pixel_art = false;
+  return SUZU_OK;
+}
+
+void FakeSkinFree(SuzuSkinImage* image) {
+  std::free(image->rgba);
+  image->rgba = nullptr;
+}
+
+std::string JsonField(const std::string& body, const char* key) {
+  std::vector<std::pair<std::string, suzu::input::json::Value>> kv;
+  std::string err;
+  if (!suzu::input::json::parse_flat_object(body, &kv, &err)) return {};
+  for (const auto& item : kv) {
+    if (item.first != key) continue;
+    if (item.second.kind == suzu::input::json::Value::String) return item.second.str;
+    if (item.second.kind == suzu::input::json::Value::Number) return std::to_string(static_cast<long long>(item.second.num));
+    if (item.second.kind == suzu::input::json::Value::Bool) return item.second.b ? "true" : "false";
+  }
+  return {};
+}
+
+void TestSkinStore(const std::filesystem::path& dir) {
+  namespace skin = suzu::win::skin;
+  using namespace suzu::win::server;
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir);
+  const std::string user = dir.u8string();
+  const fs::path skins = dir / L"skins";
+
+  // 九宫格切线：5 像素宽的红边，中间白色
+  std::vector<uint8_t> px(30 * 30 * 4, 255);
+  for (int y = 0; y < 30; y++) {
+    for (int x = 0; x < 30; x++) {
+      if (x < 5 || y < 5 || x >= 25 || y >= 25) {
+        uint8_t* p = &px[(size_t(y) * 30 + x) * 4];
+        p[1] = p[2] = 0;
+      }
+    }
+  }
+  const SkinSlices s = AutoSkinSlices(px.data(), 30, 30);
+  Check(s.top == 5 && s.right == 5 && s.bottom == 5 && s.left == 5, "auto slices");
+
+  SkinCoreFns fns;
+  fns.process = FakeSkinProcess;
+  fns.free_image = FakeSkinFree;
+  const auto picked = dir / L"\u9739\u96f3.png";   // 中文文件名
+  Check(skin::EncodePngFile(picked.wstring(), MakeAnim(20, 10, 2)), "write picked file");
+  std::string res;
+  const std::string payload =
+      "{\"role\":\"widget\",\"path\":" + suzu::input::json::quote(picked.u8string()) +
+      ",\"remove_background\":true,\"restore_pixels\":true}";
+  Check(ImportSkin(user, payload, fns, res) == 0, "import widget");
+  const std::string image = JsonField(res, "image"), source = JsonField(res, "source");
+  Check(image.rfind("widget-", 0) == 0 && source.rfind("widget-original-", 0) == 0 &&
+            source.size() > 4 && source.compare(source.size() - 4, 4, ".png") == 0,
+        "import names");
+  Check(JsonField(res, "frames") == "2" && JsonField(res, "width") == "20" && JsonField(res, "pixelated") == "false",
+        "import shape");
+  Check(fs::exists(skins / image) && fs::exists(skins / source), "import files");
+  Check(ReadAll(skins / source) == ReadAll(picked), "original copied");
+
+  // 从原图重新处理
+  Check(ImportSkin(user, "{\"role\":\"widget\",\"source\":" + suzu::input::json::quote(source) + "}", fns, res) == 0 &&
+            JsonField(res, "source") == source && JsonField(res, "image") != image,
+        "reprocess widget");
+  const std::string image2 = JsonField(res, "image");
+
+  // 边框：只取第一帧，带切线
+  const auto frame_pick = dir / L"frame.png";
+  suzu::win::skin::Animation frame_img;
+  frame_img.width = frame_img.height = 30;
+  frame_img.frames.push_back(px);
+  frame_img.delays.push_back(0.1);
+  Check(skin::EncodePngFile(frame_pick.wstring(), frame_img), "write frame file");
+  Check(ImportSkin(user, "{\"role\":\"frame\",\"path\":" + suzu::input::json::quote(frame_pick.u8string()) + "}",
+                   fns, res) == 0 &&
+            JsonField(res, "slice_top") == "5" && JsonField(res, "slice_left") == "5" &&
+            JsonField(res, "frames") == "1",
+        "import frame");
+  const std::string frame_name = JsonField(res, "image");
+  Check(ReadSkinSlices(user, "{\"image\":" + suzu::input::json::quote(frame_name) + "}", res) == 0 &&
+            JsonField(res, "slice_right") == "5" && JsonField(res, "slice_bottom") == "5",
+        "skin.slices");
+
+  const char* bad[] = {
+      "{\"role\":\"poster\",\"source\":\"a.png\"}",
+      "{\"role\":\"widget\"}",
+      "{\"role\":\"widget\",\"source\":\"../x.png\"}",
+      "{\"role\":\"widget\",\"source\":\"nope.png\"}",
+      "{\"role\":\"widget\",\"path\":\"relative.png\"}",
+  };
+  for (const char* p : bad) Check(ImportSkin(user, p, fns, res) == SUZU_E_VALIDATION, p);
+  Check(ImportSkin(user, "{\"role\":\"widget\",\"source\":" + suzu::input::json::quote(source) + "}", SkinCoreFns{},
+                   res) == SUZU_E_NOT_IMPLEMENTED,
+        "import without core");
+
+  Check(RemoveSkins(user, "{\"names\":\"ok.png|../evil.png\"}", res) == SUZU_E_VALIDATION, "remove rejects bad name");
+  Check(fs::exists(skins / image), "rejected remove leaves files");
+  Check(RemoveSkins(user, "{\"names\":\"" + image + "|" + image2 + "|" + source + "|missing.png\"}", res) == 0,
+        "remove");
+  Check(!fs::exists(skins / image) && !fs::exists(skins / image2) && !fs::exists(skins / source), "removed files");
+
+  // C4：skin.normalize 按用途缩放重编码（背景高 > 400 缩到 400，挂件边长 > 512 缩到 512）
+  const auto big_bg = dir / L"big-bg.png";
+  Check(skin::EncodePngFile(big_bg.wstring(), MakeAnim(800, 800, 1)), "write big bg");
+  Check(NormalizeSkin(user, "{\"role\":\"background\",\"path\":" + suzu::input::json::quote(big_bg.u8string()) +
+                                ",\"pixelated\":false}",
+                      fns, res) == 0,
+        "normalize big bg");
+  Check(JsonField(res, "height") == "400" && JsonField(res, "width") == "400", "normalize bg downscaled to 400");
+  const auto big_widget = dir / L"big-widget.png";
+  Check(skin::EncodePngFile(big_widget.wstring(), MakeAnim(800, 600, 1)), "write big widget");
+  Check(NormalizeSkin(user, "{\"role\":\"widget\",\"path\":" + suzu::input::json::quote(big_widget.u8string()) +
+                                ",\"pixelated\":false}",
+                      fns, res) == 0,
+        "normalize big widget");
+  Check(JsonField(res, "width") == "512", "normalize widget downscaled to 512");
+
+  // W2：DecodeLimits 按用途拦截超尺寸图
+  skin::Animation limited;
+  skin::DecodeLimits bg_lim{8192, 400, 8192ULL * 400};
+  Check(!skin::DecodeFile(big_bg.wstring(), limited, 1, bg_lim), "DecodeLimits rejects 800x800 for bg");
+  skin::DecodeLimits ok_lim{8192, 800, 8192ULL * 800};
+  Check(skin::DecodeFile(big_bg.wstring(), limited, 1, ok_lim) && limited.width == 800, "DecodeLimits accepts within cap");
+
+  // W7 & W8：整数项取整、分块缺省沿用整体、decorations_enabled 按 frame_mode 推断
+  {
+    std::string out_json;
+    const std::string w78 =
+        "{\"page_size\":4.6,\"frame_slice_top\":3.7,\"frame_mode\":\"pieces\","
+        "\"frame_scale\":3,\"frame_edge\":\"tile\",\"frame_pixelated\":true,"
+        "\"frame_piece_top\":\"t.png\"}";
+    Check(WriteAppearanceJson(user, w78, out_json) == 0, "w7/w8 write");
+    const std::string saved = ReadAppearanceJson(user);
+    Check(JsonField(saved, "page_size") == "5" && JsonField(saved, "frame_slice_top") == "4", "w7 integer rounding");
+    Check(JsonField(saved, "frame_part_top_scale") == "3" && JsonField(saved, "frame_part_top_edge") == "tile" &&
+              JsonField(saved, "frame_part_top_pixelated") == "true",
+          "w8 piece inherits global frame settings");
+    // frame_mode=pieces 且仅有 frame_image（无分块图）时 decorations_enabled 应推断为 false
+    const std::string w8_mode = "{\"frame_mode\":\"pieces\",\"frame_image\":\"whole.png\"}";
+    Check(WriteAppearanceJson(user, w8_mode, out_json) == 0, "w8 mode write");
+    Check(JsonField(ReadAppearanceJson(user), "decorations_enabled") == "false",
+          "w8 decorations_enabled respects frame_mode");
+    Check(JsonField(ReadAppearanceJson(user), "widget_flipped") == "false",
+          "widget_flipped default false");
+    Check(WriteAppearanceJson(user, "{\"widget_flipped\":true}", out_json) == 0 &&
+              JsonField(ReadAppearanceJson(user), "widget_flipped") == "true",
+          "widget_flipped round trip");
+  }
+  fs::remove_all(dir, ec);
+}
+
 int wmain(int argc, wchar_t** argv) {
   const std::filesystem::path scratch =
       argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::temp_directory_path() / L"suzu-server-tests";
@@ -162,6 +432,8 @@ int wmain(int argc, wchar_t** argv) {
   TestInstallHold(scratch / L"hold");
   TestAppearanceStore(scratch / L"appearance");
   TestDeviceSyncUtil();
+  TestSkinCodec(scratch / L"skin-codec");
+  TestSkinStore(scratch / L"skin-store");
   if (g_failures == 0) std::printf("server unit tests passed\n");
   return g_failures == 0 ? 0 : 1;
 }

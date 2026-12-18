@@ -217,6 +217,90 @@ try {
     }
     Write-Host "   Invalid appearance.write correctly rejected (exit=$($badProc.ExitCode))"
 
+    Write-Host "4a2. Appearance gallery: decoration keys round-trip, skin.import / skin.slices / skin.remove..."
+    # 用设置程序的 --invoke-control 调控制动作；返回 @{ Exit; Json }，Json 为结果里的 JSON 对象（解析失败时为 $null）。
+    function Invoke-TestControl([string]$Action, $Payload, [string]$Label) {
+      $payloadFile = Join-Path $WorkDir "$Label.payload.json"
+      $outFile = Join-Path $WorkDir "$Label.out.txt"
+      $json = if ($Payload -is [string]) { $Payload } else { $Payload | ConvertTo-Json -Compress }
+      [System.IO.File]::WriteAllText($payloadFile, $json, (New-Object System.Text.UTF8Encoding($false)))
+      $proc = Start-Process -FilePath $testSettingsExe `
+        -ArgumentList @("--invoke-control", $ctlPipe1, $Action, "--payload-file", $payloadFile, "--result-file", $outFile) `
+        -PassThru
+      $null = $proc.Handle
+      if (-not $proc.WaitForExit(30000)) { try { $proc.Kill() } catch {}; throw "$Label timed out" }
+      $proc.Refresh()
+      $text = if (Test-Path $outFile) { Get-Content $outFile -Raw } else { "" }
+      $obj = $null
+      $brace = $text.IndexOf("{")
+      if ($brace -ge 0) { try { $obj = $text.Substring($brace) | ConvertFrom-Json } catch {} }
+      return @{ Exit = $proc.ExitCode; Text = $text; Json = $obj }
+    }
+
+    # 基础样式的新键（描边、阴影、AI 标志）和个性装饰开关写进去要能原样读回
+    $decorWrite = Invoke-TestControl "appearance.write" @{
+      decorations_enabled = $true; border_per_side = $true; border_top = 2; border_left = 0.5
+      shadow_mode = "custom"; shadow_color = "#11223380"; badge_scale = 1.5; frame_mode = "pieces"
+    } "gallery_write"
+    if ($decorWrite.Exit -ne 0) { throw "appearance.write with gallery keys failed: $($decorWrite.Text)" }
+    $decorRead = Invoke-TestControl "appearance.read" "{}" "gallery_read"
+    if ($decorRead.Exit -ne 0 -or -not $decorRead.Json) { throw "appearance.read failed: $($decorRead.Text)" }
+    $r = $decorRead.Json
+    if (-not $r.decorations_enabled -or -not $r.border_per_side -or $r.border_top -ne 2 -or $r.shadow_mode -ne "custom" -or
+        $r.shadow_color -ne "#11223380" -or $r.frame_mode -ne "pieces") {
+      throw "Gallery keys did not round-trip: $($decorRead.Text)"
+    }
+    $outOfRange = Invoke-TestControl "appearance.write" '{"shadow_mode":"glow"}' "gallery_bad_mode"
+    if ($outOfRange.Exit -eq 0) { throw "appearance.write accepted shadow_mode=glow" }
+
+    # 12×12 的像素画边框：四角红、四边蓝、中间透明
+    $framePng = Join-Path $WorkDir "frame12.png"
+    [System.IO.File]::WriteAllBytes($framePng, [Convert]::FromBase64String(
+      "iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAYAAABWdVznAAAAJklEQVR4nGM4YWPzH4ZtKk5gxchqGGivAVmCAQdAUTMiNQy+iAMAoc0DhB+N9HcAAAAASUVORK5CYII="))
+    $imp = Invoke-TestControl "skin.import" @{ role = "frame"; path = $framePng; restore_pixels = $true } "skin_import"
+    if ($imp.Exit -ne 0 -or -not $imp.Json) { throw "skin.import failed: $($imp.Text)" }
+    $j = $imp.Json
+    if ($j.image -notmatch '^frame-.+\.png$' -or $j.source -notmatch '^frame-original-' -or $null -eq $j.slice_top) {
+      throw "skin.import result missing image/source/slices: $($imp.Text)"
+    }
+    Write-Host "   skin.import -> $($j.image) ($($j.width)x$($j.height), slices $($j.slice_top)/$($j.slice_right)/$($j.slice_bottom)/$($j.slice_left))"
+
+    $sl = Invoke-TestControl "skin.slices" @{ image = $j.image } "skin_slices"
+    if ($sl.Exit -ne 0 -or $null -eq $sl.Json.slice_top) { throw "skin.slices failed: $($sl.Text)" }
+    if ($sl.Json.slice_top -ne $j.slice_top -or $sl.Json.slice_left -ne $j.slice_left) { throw "skin.slices disagrees with skin.import: $($sl.Text)" }
+
+    # 重新处理：从保存的原图出发（source），不再读用户选的文件
+    $re = Invoke-TestControl "skin.import" @{ role = "frame"; source = $j.source; restore_pixels = $false } "skin_reimport"
+    if ($re.Exit -ne 0 -or $re.Json.image -eq $j.image) { throw "skin.import from source failed: $($re.Text)" }
+
+    # 不合法的请求必须被拒绝：相对路径、越出 skins 目录的文件名、未知用途、path 与 source 同时给
+    $badImports = @(
+      @{ role = "frame"; path = "frame12.png" },
+      @{ role = "frame"; source = "..\evil.png" },
+      @{ role = "wallpaper"; path = $framePng },
+      @{ role = "widget"; path = $framePng; source = $j.source }
+    )
+    $n = 0
+    foreach ($bad in $badImports) {
+      $n++
+      $res = Invoke-TestControl "skin.import" $bad "skin_bad_$n"
+      if ($res.Exit -eq 0) { throw "skin.import accepted a bad request #${n}: $($res.Text)" }
+    }
+    $badSlices = Invoke-TestControl "skin.slices" @{ image = "..\..\Windows\win.ini" } "skin_bad_slices"
+    if ($badSlices.Exit -eq 0) { throw "skin.slices accepted a path outside skins" }
+
+    $rm = Invoke-TestControl "skin.remove" @{ names = "$($j.image)|$($j.source)|$($re.Json.image)|missing-1.png" } "skin_remove"
+    if ($rm.Exit -ne 0) { throw "skin.remove failed: $($rm.Text)" }
+    $gone = Invoke-TestControl "skin.slices" @{ image = $j.image } "skin_gone"
+    if ($gone.Exit -eq 0) { throw "skin.remove left $($j.image) behind" }
+    $badRemove = Invoke-TestControl "skin.remove" @{ names = "ok.png|..\x.png" } "skin_bad_remove"
+    if ($badRemove.Exit -eq 0) { throw "skin.remove accepted a path outside skins" }
+
+    # 还原外观，免得影响后面的用例
+    $reset = Invoke-TestControl "appearance.write" "{}" "gallery_reset"
+    if ($reset.Exit -ne 0) { throw "appearance.write reset failed: $($reset.Text)" }
+    Write-Host "   Appearance gallery control actions OK"
+
     Write-Host "4b. Negative test: rogue copy of SuzuSettings.exe outside install dir MUST be rejected..."
     $rogueDir = Join-Path $WorkDir "rogue_settings"
     New-Item -ItemType Directory -Force -Path $rogueDir | Out-Null

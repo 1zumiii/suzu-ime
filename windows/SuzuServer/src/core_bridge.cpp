@@ -156,6 +156,8 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
   LoadSym(mod, "suzu_sync_now", mgmt_api_.sync_now);
   LoadSym(mod, "suzu_sync_set_peer", mgmt_api_.sync_set_peer);
   LoadSym(mod, "suzu_sync_forget", mgmt_api_.sync_forget);
+  LoadSym(mod, "suzu_skin_process", mgmt_api_.skin_process);
+  LoadSym(mod, "suzu_skin_image_free", mgmt_api_.skin_image_free);
 
   SuzuBuildInfo info;
   SUZU_STRUCT_INIT(SuzuBuildInfo, info);

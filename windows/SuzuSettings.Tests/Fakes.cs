@@ -127,6 +127,52 @@ internal sealed class FakeSettingsService : ISettingsService
         return Task.FromResult((true, (string?)null));
     }
     public Task<(bool Ok, string? Error)> TriggerSyncAsync() => Task.FromResult((true, (string?)null));
+
+    /// <summary>设了就按请求决定 skin.import 的结果；默认按用途生成新文件名。</summary>
+    public Func<SkinImportRequest, SkinImportResult>? SkinImporter { get; set; }
+    public List<SkinImportRequest> SkinImports { get; } = new();
+    public List<(string Role, string Path, bool Pixelated)> SkinNormalizes { get; } = new();
+    public Func<string, string, bool, SkinImportResult>? SkinNormalizer { get; set; }
+    public List<string> RemovedSkins { get; } = new();
+    public SkinSlices? Slices { get; set; } = new(4, 5, 6, 7);
+    private int _skinSerial;
+
+    public Task<SkinImportResult> NormalizeSkinAsync(string role, string path, bool pixelated)
+    {
+        SkinNormalizes.Add((role, path, pixelated));
+        if (SkinNormalizer != null) return Task.FromResult(SkinNormalizer(role, path, pixelated));
+        string name = $"{role}-norm-{++_skinSerial}.png";
+        if (Status.Item2?.UserDir is { Length: > 0 } userDir && File.Exists(path))
+        {
+            string dir = Path.Combine(userDir, "skins");
+            Directory.CreateDirectory(dir);
+            File.Copy(path, Path.Combine(dir, name), overwrite: true);
+        }
+        return Task.FromResult(new SkinImportResult(true, null, name, "", pixelated, 32, 16, 1, null));
+    }
+
+    public Task<SkinImportResult> ImportSkinAsync(SkinImportRequest request)
+    {
+        SkinImports.Add(request);
+        if (SkinImporter != null) return Task.FromResult(SkinImporter(request));
+        _skinSerial++;
+        string source = request.Source ?? $"{request.Role}-original-{_skinSerial}.png";
+        return Task.FromResult(new SkinImportResult(true, null, $"{request.Role}-{_skinSerial}.png", source,
+            Pixelated: request.RestorePixels, Width: 32, Height: 16, Frames: 1,
+            Slices: request.Role == "frame" ? new SkinSlices(1, 2, 3, 4) : null));
+    }
+
+    public Task<(SkinSlices? Slices, string? Error)> ReadSkinSlicesAsync(string image)
+    {
+        Calls.Add("skin.slices:" + image);
+        return Task.FromResult((Slices, Slices == null ? "无法读取这张图片" : (string?)null));
+    }
+
+    public Task<(bool Ok, string? Error)> RemoveSkinsAsync(IReadOnlyCollection<string> names)
+    {
+        RemovedSkins.AddRange(names);
+        return Task.FromResult((true, (string?)null));
+    }
 }
 
 internal sealed class RecordingFeedback : IFeedbackService
