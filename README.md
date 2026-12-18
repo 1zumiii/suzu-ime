@@ -9,6 +9,10 @@
   <img src="docs/slogan-light.svg#gh-light-mode-only" width="720" alt="让输入法理解语境，而不只是识别拼音。">
 </p>
 
+<p align="center">
+  <img src="docs/fangcun-hero.gif" width="395" alt="方寸绘境：樱下小憩、星夜初雪与极简三种候选框外观轮播">
+</p>
+
 Suzu 是基于 Rime 的本地 AI 拼音输入法，通过语言模型理解输入语境，优化候选词排序、补全简拼，并辅助修正选错的同音词。支持单模型与双模型联合推理（Syzygy），按使用场景自由搭配模型组合。
 
 模型专为输入法场景设计，兼顾准确率、推理延迟与资源占用。所有 AI 推理均在设备本地完成，无需云端服务。
