@@ -11,6 +11,21 @@ struct SkinAnimation {
     var isAnimated: Bool { frames.count > 1 }
     var pixelSize: CGSize { CGSize(width: frames[0].width, height: frames[0].height) }
     var duration: Double { delays.reduce(0, +) }
+
+    /// 每帧左右镜像
+    func flippedHorizontally() -> SkinAnimation {
+        let mirrored = frames.map { img -> CGImage in
+            guard let ctx = CGContext(data: nil, width: img.width, height: img.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return img }
+            ctx.translateBy(x: CGFloat(img.width), y: 0)
+            ctx.scaleBy(x: -1, y: 1)
+            ctx.interpolationQuality = .none
+            ctx.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+            return ctx.makeImage() ?? img
+        }
+        return SkinAnimation(frames: mirrored, delays: delays)
+    }
 }
 
 /// 图片放在用户目录的 skins/ 下，外观设置只记文件名。设置程序导入时写入，输入法只读。
@@ -91,7 +106,8 @@ enum SkinImages {
 
     /// 把图片装到图层上：单帧直接设内容，多帧用离散关键帧动画循环播放（由系统渲染进程驱动，不占输入法主线程）。
     /// 像素画按最近邻缩放，放大后边缘仍然锐利。
-    static func apply(_ anim: SkinAnimation?, to layer: CALayer, pixelated: Bool) {
+    static func apply(_ anim: SkinAnimation?, to layer: CALayer, pixelated: Bool, flipped: Bool = false) {
+        let anim = flipped ? anim?.flippedHorizontally() : anim
         layer.removeAnimation(forKey: "skin")
         layer.magnificationFilter = pixelated ? .nearest : .linear
         layer.minificationFilter = pixelated ? .nearest : .linear

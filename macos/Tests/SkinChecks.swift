@@ -73,6 +73,26 @@ enum SkinChecks {
         try check(imported.panelBackgroundHex == "#555555", "disable after import restores local style")
     }
 
+    /// 挂件水平翻转：左红右蓝的 2×1 图翻转后变成左蓝右红，帧数和停留时间不变
+    private static func checkWidgetFlip() throws {
+        let ctx = CGContext(data: nil, width: 2, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(red: 1, green: 0, blue: 0, alpha: 1); ctx.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+        ctx.setFillColor(red: 0, green: 0, blue: 1, alpha: 1); ctx.fill(CGRect(x: 1, y: 0, width: 1, height: 1))
+        let img = ctx.makeImage()!
+        let flipped = SkinAnimation(frames: [img, img], delays: [0.1, 0.2]).flippedHorizontally()
+        func pixel(_ image: CGImage, _ x: Int) -> (UInt8, UInt8) {
+            let c = CGContext(data: nil, width: 2, height: 1, bitsPerComponent: 8, bytesPerRow: 8,
+                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            c.draw(image, in: CGRect(x: 0, y: 0, width: 2, height: 1))
+            let p = c.data!.assumingMemoryBound(to: UInt8.self)
+            return (p[x * 4], p[x * 4 + 2])
+        }
+        let left = pixel(flipped.frames[0], 0), right = pixel(flipped.frames[0], 1)
+        try check(left.0 < 20 && left.1 > 235 && right.0 > 235 && right.1 < 20, "widget flip mirrors pixels")
+        try check(flipped.frames.count == 2 && flipped.delays == [0.1, 0.2], "widget flip keeps frames and timing")
+    }
+
     static func run(in root: URL) throws {
         // 旧版 appearance.json 没有图片字段：其他设置照常读出，图片字段取默认值
         let old = ##"{"fontSize": 20, "panelBackgroundHex": "#123456", "showPagination": false}"##
@@ -82,6 +102,11 @@ enum SkinChecks {
         try check(!AppearanceSettings().decorationsEnabled && !a.decorationsEnabled, "decorations off by default")
         let round = try JSONDecoder().decode(AppearanceSettings.self, from: JSONEncoder().encode(a))
         try check(round == a, "appearance round trip")
+        var flippedSettings = a
+        flippedSettings.widgetFlipped = true
+        let flippedRound = try JSONDecoder().decode(AppearanceSettings.self, from: JSONEncoder().encode(flippedSettings))
+        try check(!a.widgetFlipped && flippedRound.widgetFlipped, "widget flip defaults off and survives save")
+        try checkWidgetFlip()
         try checkBasicStyles()
         try checkBadgeOffsets()
 

@@ -134,6 +134,7 @@ struct AppearanceOptions: Equatable {
     let backgroundRepeat: Bool
     let backgroundScroll: Bool
     let widgetPixelated: Bool
+    let widgetFlipped: Bool
     let widgetRemoveBackground: Bool
     let widgetRestorePixels: Bool
     let backgroundAlign: Double
@@ -165,6 +166,7 @@ struct AppearanceOptions: Equatable {
         backgroundRepeat = a.backgroundRepeat
         backgroundScroll = a.backgroundScroll
         widgetPixelated = a.widgetPixelated
+        widgetFlipped = a.widgetFlipped
         widgetRemoveBackground = a.widgetRemoveBackground
         widgetRestorePixels = a.widgetRestorePixels
         backgroundAlign = a.backgroundAlign
@@ -715,7 +717,7 @@ private struct PreviewWidget: ViewModifier {
             content
             .onGeometryChange(for: Double.self) { $0.size.width } action: { boxWidth = $0 }
             .overlay(alignment: .topLeading) {
-                SkinWidgetPreview(anim: widget, pixelated: appearance.widgetPixelated)
+                SkinWidgetPreview(anim: widget, pixelated: appearance.widgetPixelated, flipped: appearance.widgetFlipped)
                     .frame(width: size.width, height: size.height)
                     .overlay {
                         Color.clear

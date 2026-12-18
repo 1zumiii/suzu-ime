@@ -180,7 +180,7 @@ set(_model_catalog "${SUZU_REPO_ROOT}/models.json")
 set(_pleroma_catalog "${SUZU_REPO_ROOT}/pleroma.json")
 set(_dict_catalog "${SUZU_REPO_ROOT}/dicts.json")
 set(_octopet_theme "${_settings_res}/Octopet.zip")
-set(_sakura_theme "${_settings_res}/Sakura.zip")
+set(_sakura_theme "${_settings_res}/SakuraNap.zip")
 set(_settings_strings "${_settings_res}/zh-Hans.lproj/Localizable.strings")
 set_property(TARGET SuzuSettings APPEND PROPERTY LINK_DEPENDS
   "${_model_catalog}" "${_pleroma_catalog}" "${_dict_catalog}" "${_octopet_theme}" "${_sakura_theme}" "${_settings_strings}" "${_icon_out}/Assets.car" "${_shared_res}/AppIcon.icns")

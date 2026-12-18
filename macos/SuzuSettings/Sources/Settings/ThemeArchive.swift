@@ -270,6 +270,6 @@ struct ThemePreset: Identifiable {
 
     static let all = [
         ThemePreset(id: "Octopet", title: "星夜初雪", subtitle: "Octopet"),
-        ThemePreset(id: "Sakura", title: "落樱", subtitle: "Sakura"),
+        ThemePreset(id: "SakuraNap", title: "樱下小憩", subtitle: "Sakura Nap"),
     ]
 }
