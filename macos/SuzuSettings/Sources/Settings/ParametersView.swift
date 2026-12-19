@@ -131,7 +131,11 @@ struct InputFeaturesView: View {
                 let pairs = section.items.filter(\.isFuzzyPair)
                 Section(section.group) {
                     ForEach(section.items.filter { !$0.isFuzzyPair }) { field in
-                        FieldRowView(field: field, store: store)
+                        if field.key == SettingField.shuangpinKey {
+                            ShuangpinRow(field: field, store: store)
+                        } else {
+                            FieldRowView(field: field, store: store)
+                        }
                     }
                     if !pairs.isEmpty {
                         HStack(spacing: 24) {
