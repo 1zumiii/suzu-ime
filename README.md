@@ -25,14 +25,14 @@ Suzu 是基于 Rime 的开源本地 AI 拼音输入法，支持 Android、macOS 
 
 从字体、配色到动态背景、自定义边框与挂件，自由设计属于你的候选框。
 
-桌面端内置多套外观预设，支持实时预览、自定义素材与外观包分享。个性装饰可随时开启或关闭，在简洁与个性之间自由切换。
+桌面端支持实时预览、自定义素材与外观包分享，官方外观可从“方寸画廊”下载。个性装饰可随时开启或关闭，在简洁与个性之间自由切换。
 
 <p align="center">
   <a href="docs/fangcun-macos.png"><img src="docs/fangcun-macos.png" width="80%" alt="macOS 版方寸绘境设置界面，实时预览樱下小憩候选框外观"></a>
 </p>
 
 <p align="center">
-  <sub>macOS 版方寸绘境：实时预览外观，一键切换预设与个性装饰。</sub>
+  <sub>macOS 版方寸绘境：实时预览外观，一键开关个性装饰。</sub>
 </p>
 
 ## Syzygy 联合推理与 Pleroma 系列
