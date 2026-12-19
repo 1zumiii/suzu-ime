@@ -50,6 +50,11 @@
                         <FontIcon Glyph="&#xE790;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem x:Name="NavGallery" Content="方寸画廊" Tag="gallery">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xF0E2;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem x:Name="NavFeatures" Content="输入功能" Tag="features">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE765;" />

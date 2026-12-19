@@ -1,4 +1,4 @@
-using CommunityToolkit.Mvvm.ComponentModel;
+﻿using CommunityToolkit.Mvvm.ComponentModel;
 using SuzuSettings.Models;
 using SuzuSettings.Services;
 
@@ -59,12 +59,40 @@ public sealed partial class GalleryViewModel : PageViewModelBase
             if (_appearance.UserDir == null) await _appearance.ActivateAsync(cancellationToken);
             if (_appearance.UserDir is not string dir || cancellationToken.IsCancellationRequested) return;
             Library = await Task.Run(() => _openLibrary(dir), cancellationToken);
+            Library.CardsPrepared += () => CardsPrepared?.Invoke();
         }
         Library.Refresh();
         Library.AppearanceChanged(_appearance.ToSettings());
+        _verifyStarted = false;
         Rebuild();
-        // 官方标识要哈希文件（有缓存），放后台；索引联网读取
-        await Task.WhenAll(Task.Run(Library.PrepareVerification, cancellationToken), LoadOnlineAsync(cancellationToken));
+        // 卡片（缩略图与官方标识）由画廊页按滚动位置分批准备，首批出来后再核对其余外观（StartVerification）
+        await LoadOnlineAsync(cancellationToken);
+    }
+
+    /// <summary>外观库在后台准备好一批卡片（任意线程）。</summary>
+    public event Action? CardsPrepared;
+
+    private bool _verifyStarted;
+
+    /// <summary>准备一批卡片的缩略图与官方标识（后台），备好后触发 <see cref="CardsPrepared"/>。</summary>
+    public Task PrepareCardsAsync(IEnumerable<GalleryThemeItem> batch) => Library?.PrepareCardsAsync(batch) ?? Task.CompletedTask;
+
+    /// <summary>
+    /// 首屏出来之后，在后台核对全部外观的官方标识（筛选栏的“官方”计数要用），不和首屏抢资源（同 Mac）。
+    /// 每次打开画廊页只做一次；有 .verify.json 缓存时很快。在界面线程调用。
+    /// </summary>
+    public async void StartVerification()
+    {
+        if (_verifyStarted || Library is not ThemeLibrary lib) return;
+        _verifyStarted = true;
+        try
+        {
+            await Task.Run(lib.PrepareVerification);
+        }
+        catch (Exception ex) when (ThemeLibrary.IsLibraryError(ex))
+        {
+            Models.ErrorLog.Write("GalleryVerify", ex);
+        }
         Rebuild();
     }
 
@@ -184,13 +212,6 @@ public sealed partial class GalleryViewModel : PageViewModelBase
         else Feedback.Show(FeedbackSeverity.Error, "导入失败", last ?? "无法读取外观包");
     });
 
-    /// <summary>把内置预设收进画廊（不应用），名字用预设名。</summary>
-    public Task ImportPresetAsync(string zipPath, string title) => RunAsync("导入失败", async lib =>
-    {
-        GalleryThemeItem item = await Task.Run(() => lib.Import(zipPath, title));
-        Feedback.Show(FeedbackSeverity.Success, "已导入到方寸画廊", item.Meta.Name);
-    });
-
     public async Task ApplyAsync(GalleryThemeItem item)
     {
         if (Library is not ThemeLibrary lib || IsBusy) return;
@@ -202,6 +223,13 @@ public sealed partial class GalleryViewModel : PageViewModelBase
     {
         AppearanceSettings? applied = await _appearance.ApplyGalleryThemeAsync(item);
         if (applied != null) lib.MarkApplied(item.Id, applied);
+    }
+
+    /// <summary>从方寸绘境右上角菜单保存当前外观；即使还没打开过画廊页，也会先初始化画廊库。</summary>
+    public async Task SaveCurrentToGalleryFromEditorAsync(string name, string author = "")
+    {
+        if (Library == null) await ActivateAsync(CancellationToken.None);
+        await SaveCurrentAsync(name, author);
     }
 
     /// <summary>把外观页当前的外观存为画廊里的自制外观。</summary>

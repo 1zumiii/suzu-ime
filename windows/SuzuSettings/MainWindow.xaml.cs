@@ -304,6 +304,7 @@ public sealed partial class MainWindow : Window
         Type? pageType = page switch
         {
             AppearanceViewModel => typeof(AppearancePage),
+            GalleryViewModel => typeof(GalleryPage),
             DynamicSettingsViewModel => typeof(DynamicSettingsPage),
             ModelsViewModel => typeof(ModelsPage),
             DictsViewModel => typeof(DictsPage),

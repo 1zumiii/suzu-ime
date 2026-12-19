@@ -326,7 +326,7 @@ public sealed partial class DictsPage : Page
     private const double DeletedPinyinWidth = 150, DeletedDictWidth = 96, DeletedRestoreWidth = 64;
 
     private static Brush AccentSoft(double opacity) =>
-        new SolidColorBrush(ThemeBrushes.Color("SystemAccentColor", ThemeBrushes.Current)) { Opacity = opacity };
+        new SolidColorBrush(((SolidColorBrush)ThemeBrushes.Get("AccentFillColorDefaultBrush")).Color) { Opacity = opacity };
 
     private static StackPanel IconLabel(string glyph, TextBlock text, string brush)
     {

@@ -55,15 +55,9 @@ public sealed record DecorPreview(
         WidgetSize is { Width: > 0, Height: > 0 } s ? Math.Round(WidgetHeight * s.Width / s.Height) : WidgetHeight;
 }
 
-/// <summary>外观页的外观包（导入、导出、星夜初雪、恢复上一次）、用户目录和装饰预览。</summary>
+/// <summary>外观页的外观包（导入、导出、恢复上一次）、用户目录和装饰预览。</summary>
 public sealed partial class AppearanceViewModel
 {
-    /// <summary>内置预设“星夜初雪”的外观包，随设置程序一起安装（csproj 里链接 Mac 的 Octopet.zip）。</summary>
-    public static string StarryPresetPath => Path.Combine(AppContext.BaseDirectory, "Octopet.zip");
-
-    /// <summary>内置预设“樱下小憩”的外观包，随设置程序一起安装（csproj 里链接 Mac 的 SakuraNap.zip）。</summary>
-    public static string SakuraNapPresetPath => Path.Combine(AppContext.BaseDirectory, "SakuraNap.zip");
-
     /// <summary>用户数据目录（suzu_appearance.json 所在处）。读不到服务状态时用默认位置。</summary>
     private string? _userDir;
 
@@ -148,13 +142,16 @@ public sealed partial class AppearanceViewModel
     /// <summary>导入外观包前的外观，可以从菜单恢复。只在本次打开设置期间有效（与 Mac 相同）。</summary>
     private AppearanceSettings? _previous;
 
+    /// <summary>外观页右上角“保存到方寸画廊”由组合根注入到画廊视图模型。</summary>
+    public Func<string, string, Task>? SaveToGallery { get; set; }
+
+    /// <summary>“保存到方寸画廊”弹窗的默认名称。</summary>
+    public Func<string>? DefaultGallerySaveName { get; set; }
+
+    /// <summary>外观页右上角“去方寸画廊找外观”：切到画廊页，由组合根注入。</summary>
+    public Action? OpenGallery { get; set; }
+
     public bool CanRestorePrevious => _previous != null;
-
-    /// <summary>套用内置的星夜初雪。</summary>
-    public Task ApplyStarryPresetAsync() => ImportThemeAsync(StarryPresetPath);
-
-    /// <summary>套用内置的樱下小憩。</summary>
-    public Task ApplySakuraNapPresetAsync() => ImportThemeAsync(SakuraNapPresetPath);
 
     /// <summary>
     /// 导入外观包：图片写进 skins（换成本机新文件名），外观换成包里的，行为项和另一套基础样式保留本机的。

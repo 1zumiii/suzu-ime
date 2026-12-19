@@ -15,7 +15,7 @@ namespace SuzuSettings.Services;
 /// 方法都是同步文件操作，调用方放到后台线程；同一时间只应有一个写操作（画廊页用忙碌标志保证，与 Mac 的 busy 相同）。
 /// 列表每次改动都换一份新列表（不原地改），界面线程正在遍历旧列表时后台写操作也不会让它出错。
 /// </summary>
-public sealed class ThemeLibrary
+public sealed partial class ThemeLibrary
 {
     private readonly string _galleryDir;
     private List<GalleryThemeItem> _items = new();
@@ -109,6 +109,8 @@ public sealed class ThemeLibrary
     /// </summary>
     public void Refresh()
     {
+        Dictionary<string, DateTimeOffset> previous = new(StringComparer.Ordinal);
+        foreach (GalleryThemeItem old in _items) previous.TryAdd(old.Id, old.Meta.UpdatedAt);
         var loaded = new List<GalleryThemeItem>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         if (Directory.Exists(ThemesRoot))
@@ -149,8 +151,15 @@ public sealed class ThemeLibrary
         // 还没有排序文件时按当前顺序写一份，之后重命名、更新不会让外观跑到最前（G16）
         if (loaded.Count > 0 && !File.Exists(OrderPath)) SaveOrder(loaded.Select(i => i.Id));
 
-        var valid = new HashSet<string>(loaded.Select(i => i.Id), StringComparer.Ordinal);
-        foreach (string id in _verified.Keys.Where(k => !valid.Contains(k)).ToList()) _verified.TryRemove(id, out _);
+        // 已不在的、内容变过（UpdatedAt 变了）的项：内存里的缩略图和核对结果作废；新出现和变过的在后台预热
+        var current = loaded.ToDictionary(i => i.Id, i => i.Meta.UpdatedAt, StringComparer.Ordinal);
+        foreach (string id in _verified.Keys.Concat(_preview.Keys).Distinct().ToList())
+        {
+            if (!current.TryGetValue(id, out DateTimeOffset at) || (previous.TryGetValue(id, out DateTimeOffset was) && was != at))
+                InvalidateCard(id);
+        }
+        var valid = new HashSet<string>(current.Keys, StringComparer.Ordinal);
+        WarmUp(previous);
         if (ActiveThemeId is string active && !valid.Contains(active)) ActiveThemeId = null;
     }
 
@@ -331,6 +340,7 @@ public sealed class ThemeLibrary
     /// <summary>用当前外观覆盖一项已有外观：保留 id、名字、作者、来源、收藏和创建时间，签名清掉（内容已不是签过的那份，G3）。</summary>
     public GalleryThemeItem Overwrite(GalleryThemeItem item, IReadOnlyDictionary<string, byte[]> package, AppearanceSettings current)
     {
+        WaitForCard(item.Id);
         GalleryThemeMeta meta = item.Meta.Clone();
         meta.UpdatedAt = DateTimeOffset.UtcNow;
         meta.Signature = null;
@@ -338,7 +348,7 @@ public sealed class ThemeLibrary
         meta.LegacyOfficial = false;
         meta.PackageDigest = ThemeVerification.PackageDigest(package);
         GalleryThemeItem result = Install(package, meta, existingFolder: item.Folder);
-        _verified.TryRemove(item.Id, out _);
+        InvalidateCard(item.Id);
         Refresh();
         MarkApplied(item.Id, current);
         return result;
@@ -350,6 +360,7 @@ public sealed class ThemeLibrary
     /// </summary>
     public GalleryThemeItem InstallGalleryPackage(string zipPath, GalleryCatalogTheme theme, GalleryThemeItem? existing)
     {
+        if (existing != null) WaitForCard(existing.Id);
         AppearanceArchive.Contents contents = AppearanceArchive.Read(zipPath);
         string? signature = null;
         if ((theme.Signature ?? contents.Signature) is string sig)
@@ -378,7 +389,7 @@ public sealed class ThemeLibrary
             PackageDigest = contents.PackageDigest,
         };
         GalleryThemeItem item = Install(contents.PackageFiles, meta, existing?.Folder);
-        if (existing != null) _verified.TryRemove(existing.Id, out _);
+        if (existing != null) InvalidateCard(existing.Id);
         Refresh();
         return item;
     }
@@ -471,8 +482,9 @@ public sealed class ThemeLibrary
 
     public void Delete(GalleryThemeItem item)
     {
+        WaitForCard(item.Id);
         Directory.Delete(item.Folder, recursive: true);
-        _verified.TryRemove(item.Id, out _);
+        InvalidateCard(item.Id);
         if (ActiveThemeId == item.Id) ActiveThemeId = null;
         _items = _items.Where(i => i.Id != item.Id).ToList();
         PersistOrder();
@@ -500,7 +512,7 @@ public sealed class ThemeLibrary
     public bool IsVerifiedOfficial(GalleryThemeItem item)
     {
         if (_verified.TryGetValue(item.Id, out bool cached)) return cached;
-        bool ok = Verify(item);
+        bool ok = Verify(item, cacheOnly: false) ?? false;
         _verified[item.Id] = ok;
         return ok;
     }
@@ -516,7 +528,8 @@ public sealed class ThemeLibrary
 
     private sealed record VerifyRecord(string Key, Dictionary<string, string> Stamps, bool Ok);
 
-    private static bool Verify(GalleryThemeItem item)
+    /// <summary>核对官方标识；cacheOnly 时只读 .verify.json，没有可用记录返回 null（界面线程用）。</summary>
+    private static bool? Verify(GalleryThemeItem item, bool cacheOnly)
     {
         GalleryThemeMeta m = item.Meta;
         if (m.Signature == null || m.PackageDigest == null) return false;
@@ -534,6 +547,7 @@ public sealed class ThemeLibrary
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
         }
+        if (cacheOnly) return null;
         bool ok;
         try
         {

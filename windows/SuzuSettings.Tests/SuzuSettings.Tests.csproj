@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- 不依赖 WinUI：直接链接设置程序中与界面无关的源文件（模型、服务接口、视图模型）。 -->
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <!-- 画廊缩略图用 Windows.Graphics.Imaging，测试与设置程序同一 Windows SDK 目标 -->
+    <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
@@ -45,6 +46,7 @@
     <Compile Include="..\SuzuSettings\Services\ThemeVerification.cs" Link="Linked\Services\ThemeVerification.cs" />
     <Compile Include="..\SuzuSettings\Services\GalleryThemeMeta.cs" Link="Linked\Services\GalleryThemeMeta.cs" />
     <Compile Include="..\SuzuSettings\Services\ThemeLibrary.cs" Link="Linked\Services\ThemeLibrary.cs" />
+    <Compile Include="..\SuzuSettings\Services\GalleryCardPrep.cs" Link="Linked\Services\GalleryCardPrep.cs" />
     <Compile Include="..\SuzuSettings\Services\ThemeMotion.cs" Link="Linked\Services\ThemeMotion.cs" />
     <Compile Include="..\SuzuSettings\Services\GalleryOrdering.cs" Link="Linked\Services\GalleryOrdering.cs" />
     <Compile Include="..\SuzuSettings\Services\OnlineGallery.cs" Link="Linked\Services\OnlineGallery.cs" />
@@ -56,6 +58,6 @@
     <Content Include="..\..\macos\SuzuSettings\Resources\Octopet.zip" Link="Resources\Octopet.zip" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\macos\SuzuSettings\Resources\SakuraNap.zip" Link="Resources\SakuraNap.zip" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\macos\SuzuSettings\Resources\StarlitSnow.zip" Link="Resources\StarlitSnow.zip" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="..\SuzuSettings\Resources\Octopet.zip" Link="Resources\WinOctopet.zip" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Resources\WinOctopet.zip" Link="Resources\WinOctopet.zip" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

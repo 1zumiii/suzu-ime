@@ -23,7 +23,7 @@ public sealed class GalleryTests : IDisposable
 
     public void Dispose()
     {
-        if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+        TestDirs.Delete(_dir);
     }
 
     // ---------------------------------------------------------------- 指纹与签名
@@ -84,6 +84,73 @@ public sealed class GalleryTests : IDisposable
     }
 
     // ---------------------------------------------------------------- 本地外观库
+
+    // ---------------------------------------------------------------- 卡片缓存（.thumbs 与 .verify.json，同 Mac GalleryCardPrep）
+
+    [Fact]
+    public async Task Prepared_cards_are_cached_on_disk_and_reused_by_a_fresh_library()
+    {
+        var lib = new ThemeLibrary(_dir);
+        GalleryThemeItem item = lib.Import(Res("SakuraNap.zip"), "樱下小憩");
+        await lib.PrepareCardsAsync(new[] { item });
+        Assert.True(lib.IsPrepared(item.Id));
+        GalleryPreviewMedia media = lib.Preview(item);
+        Assert.True(media.Animated);   // 打盹小猫是动图，动态标记随缩略图记下
+        Assert.True(File.Exists(media.Background) && File.Exists(media.Widget));
+        Assert.StartsWith(Path.Combine(item.Folder, ".thumbs"), media.Background);
+        Assert.True(File.Exists(Path.Combine(item.Folder, ".thumbs", "thumbs.json")));
+        // 缩略图不超过上限：背景最长边 1024，挂件 512
+        using (var bg = File.OpenRead(media.Background))
+        {
+            var (w, h) = PngSize(bg);
+            Assert.True(Math.Max(w, h) <= 1024 && w > 0 && h > 0);
+        }
+
+        // 新开的外观库只读磁盘缓存就能直接显示，不用后台任务；缓存文件不算外观内容，官方标识不受影响
+        var fresh = new ThemeLibrary(_dir);
+        GalleryThemeItem again = fresh.Find(item.Id)!;
+        Assert.True(fresh.LoadCachedCard(again));
+        Assert.True(fresh.CachedOfficial(again));
+        Assert.Equal(media, fresh.Preview(again));
+    }
+
+    [Fact]
+    public async Task Changing_a_source_image_invalidates_the_cached_thumbnail()
+    {
+        var lib = new ThemeLibrary(_dir);
+        GalleryThemeItem item = lib.Import(Res("SakuraNap.zip"), "樱下小憩");
+        await lib.PrepareCardsAsync(new[] { item });
+        string widget = item.PreviewImages.Widget;
+        File.SetLastWriteTimeUtc(widget, DateTime.UtcNow.AddMinutes(5));
+
+        var fresh = new ThemeLibrary(_dir);
+        GalleryThemeItem again = fresh.Find(item.Id)!;
+        Assert.False(fresh.LoadCachedCard(again));   // 原图变了：缩略图与核对记录都作废，交给后台重做
+        await fresh.PrepareCardsAsync(new[] { again });
+        Assert.True(fresh.IsPrepared(again.Id));
+        Assert.True(File.Exists(fresh.Preview(again).Widget));
+    }
+
+    [Fact]
+    public async Task Importing_warms_up_the_new_card_in_the_background()
+    {
+        var lib = new ThemeLibrary(_dir);
+        lib.Import(Res("SakuraNap.zip"), "樱下小憩");   // 第一次读列表不预热
+        var prepared = new TaskCompletionSource();
+        lib.CardsPrepared += () => prepared.TrySetResult();
+        GalleryThemeItem second = lib.Import(Res("WinOctopet.zip"), "星夜初雪");
+        Task done = await Task.WhenAny(prepared.Task, Task.Delay(TimeSpan.FromSeconds(20)));
+        Assert.Same(prepared.Task, done);
+        Assert.True(lib.IsPrepared(second.Id));
+    }
+
+    private static (int W, int H) PngSize(Stream png)
+    {
+        var head = new byte[24];
+        png.ReadExactly(head);
+        int Be(int o) => (head[o] << 24) | (head[o + 1] << 16) | (head[o + 2] << 8) | head[o + 3];
+        return (Be(16), Be(20));
+    }
 
     [Fact]
     public void Importing_an_official_package_keeps_it_verbatim_and_verified()
@@ -454,7 +521,7 @@ public sealed class GalleryViewModelTests : IDisposable
 
     public void Dispose()
     {
-        if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+        TestDirs.Delete(_dir);
     }
 
     private sealed class NoNetwork : HttpMessageHandler
@@ -502,5 +569,25 @@ public sealed class GalleryViewModelTests : IDisposable
         Assert.True(vm.IsActive(saved));
         Assert.False(vm.IsOfficial(saved));
         Assert.Equal(2, vm.Entries.Count);
+    }
+}
+
+/// <summary>导入后外观库会在后台预热卡片（缩略图），测试结束时可能还在收尾：删临时目录时稍等重试。</summary>
+internal static class TestDirs
+{
+    public static void Delete(string dir)
+    {
+        for (int i = 0; ; i++)
+        {
+            try
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+                return;
+            }
+            catch (Exception ex) when (i < 50 && ex is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(100);
+            }
+        }
     }
 }

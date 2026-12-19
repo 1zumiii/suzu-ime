@@ -117,13 +117,28 @@ public partial class App : Application
         var snapshots = new SettingsSnapshotStore(service);
         _ = snapshots.RefreshAsync();
 
+        var appearance = new AppearanceViewModel(service, shell, shell);
+        var gallery = new GalleryViewModel(
+            appearance,
+            new OnlineGallery(OnlineGallery.CreateClient(UpdateService.InstalledVersion()), UpdateService.InstalledVersion()),
+            shell,
+            shell);
+        appearance.SaveToGallery = gallery.SaveCurrentToGalleryFromEditorAsync;
+        appearance.DefaultGallerySaveName = () => gallery.DefaultSaveName;
+        appearance.OpenGallery = () => (((App)Current)._window as MainWindow)?.SelectPage("gallery");
+
         shell.RegisterSections(new[]
         {
             new NavSection(
                 "appearance",
                 "方寸绘境",
                 "从字体到光影，定义你的每一寸输入空间。",
-                new AppearanceViewModel(service, shell, shell)),
+                appearance),
+            new NavSection(
+                "gallery",
+                "方寸画廊",
+                "收藏、切换与管理你的外观作品。",
+                gallery),
             new NavSection(
                 "features",
                 "输入功能",
