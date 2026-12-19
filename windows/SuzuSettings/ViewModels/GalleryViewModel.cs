@@ -28,6 +28,34 @@ public sealed partial class GalleryViewModel : PageViewModelBase
     public ThemeLibrary? Library { get; private set; }
     public OnlineGallery Online => _online;
 
+    // 在线外观的预览图：整个程序运行期间只下一次（同 Mac GalleryOnlineStore.media），切走画廊页再回来不重下。
+    // 按“下载源 + id + 版本”记，换源或外观出新版本自然重下；下载失败的不留，下次显示时再试。
+    private readonly Dictionary<string, Task<(byte[]? Background, byte[]? Widget, byte[]? FrameTop)>> _onlinePreviews = new();
+
+    public static string OnlinePreviewKey(OnlineGallery online, GalleryCatalogTheme theme) =>
+        $"{online.CatalogUrl}|{theme.Id}@{theme.Version}";
+
+    public Task<(byte[]? Background, byte[]? Widget, byte[]? FrameTop)> OnlinePreviewsAsync(GalleryCatalogTheme theme)
+    {
+        string key = OnlinePreviewKey(_online, theme);
+        if (_onlinePreviews.TryGetValue(key, out var running)) return running;
+        var task = FetchPreviews(key, theme);
+        _onlinePreviews[key] = task;
+        return task;
+    }
+
+    private async Task<(byte[]?, byte[]?, byte[]?)> FetchPreviews(string key, GalleryCatalogTheme theme)
+    {
+        var r = await _online.FetchPreviewsAsync(theme);
+        bool expected(string? path, byte[]? got) => path == null || got != null;
+        if (!expected(theme.PreviewBackground, r.Background) || !expected(theme.PreviewWidget, r.Widget)
+            || !expected(theme.PreviewFrameTop, r.FrameTop))
+        {
+            _onlinePreviews.Remove(key);   // 有图没下到：这次先显示已有的，下次再试
+        }
+        return r;
+    }
+
     /// <summary>画廊自己的写操作（导入、保存、下载、导出）进行中。应用外观另由外观页的 SkinBusy 锁住。</summary>
     [ObservableProperty]
     private bool _isBusy;
@@ -66,7 +94,8 @@ public sealed partial class GalleryViewModel : PageViewModelBase
         _verifyStarted = false;
         Rebuild();
         // 卡片（缩略图与官方标识）由画廊页按滚动位置分批准备，首批出来后再核对其余外观（StartVerification）
-        await LoadOnlineAsync(cancellationToken);
+        // 在线索引只在第一次打开（或上次没读到）时读，之后切回画廊页直接用，要新的点“刷新”（同 Mac：phase == .idle 才 load）
+        if (!_onlineLoaded) await LoadOnlineAsync(cancellationToken);
     }
 
     /// <summary>外观库在后台准备好一批卡片（任意线程）。</summary>
@@ -96,6 +125,8 @@ public sealed partial class GalleryViewModel : PageViewModelBase
         Rebuild();
     }
 
+    private bool _onlineLoaded;
+
     public async Task LoadOnlineAsync(CancellationToken ct = default)
     {
         OnlineLoading = true;
@@ -103,6 +134,7 @@ public sealed partial class GalleryViewModel : PageViewModelBase
         {
             await _online.LoadAsync(ct);
             OnlineError = "";
+            _onlineLoaded = true;
         }
         catch (Exception ex) when (ex is HttpRequestException or OnlineGalleryException or TaskCanceledException
                                        or System.Text.Json.JsonException)
@@ -251,11 +283,23 @@ public sealed partial class GalleryViewModel : PageViewModelBase
         Feedback.Show(FeedbackSeverity.Success, "已用当前外观更新", item.Meta.Name);
     });
 
+    /// <summary>正在下载的在线外观 id：那张卡片显示“正在下载…”，不只是把按钮置灰（同 Mac OnlineThemeCard）。</summary>
+    [ObservableProperty]
+    private string? _downloadingId;
+
     /// <summary>下载或更新一个在线外观。</summary>
     public Task InstallOnlineAsync(GalleryCatalogTheme theme) => RunAsync("下载失败", async lib =>
     {
         bool update = OnlineGallery.LocalItem(theme, lib) != null;
-        await _online.InstallAsync(theme, lib);
+        DownloadingId = theme.Id;
+        try
+        {
+            await _online.InstallAsync(theme, lib);
+        }
+        finally
+        {
+            DownloadingId = null;
+        }
         Feedback.Show(FeedbackSeverity.Success, update ? "已更新" : "已下载到方寸画廊",
             update ? $"{theme.Name} {theme.Version}" : theme.Name);
     });

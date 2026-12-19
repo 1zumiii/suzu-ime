@@ -26,7 +26,6 @@ public sealed partial class GalleryPage : Page
         (GalleryFilter.Custom, "自制"),
     };
 
-    private readonly Dictionary<string, (byte[]? Bg, byte[]? Widget, byte[]? Top)> _onlinePreviewCache = new();
     private string? _draggingId;
     private bool _navigated;
 
@@ -156,6 +155,7 @@ public sealed partial class GalleryPage : Page
             or nameof(GalleryViewModel.Filter)
             or nameof(GalleryViewModel.Counts)
             or nameof(GalleryViewModel.IsBusy)
+            or nameof(GalleryViewModel.DownloadingId)
             or nameof(GalleryViewModel.OnlineError)
             or nameof(GalleryViewModel.OnlineLoading))
         {
@@ -358,39 +358,18 @@ public sealed partial class GalleryPage : Page
         if (!prepared) previewHost.Children.Add(MakeSkeleton());
         if (isActive)
         {
-            previewHost.Children.Add(MakePill("当前使用", AccentBrush,
-                WhiteBrush, HorizontalAlignment.Left, VerticalAlignment.Top));
+            previewHost.Children.Add(MakeBadge("\uE73E", "当前使用", AccentBrush, WhiteBrush, HorizontalAlignment.Left));
         }
         if (isAnimated)
         {
-            previewHost.Children.Add(MakePill("动态", new SolidColorBrush(Windows.UI.Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
-                new SolidColorBrush(Windows.UI.Color.FromArgb(0xC8, 0xFF, 0xFF, 0xFF)), HorizontalAlignment.Right, VerticalAlignment.Top));
+            previewHost.Children.Add(MakeMotionBadge());
         }
-
-        // 标题行
-        var titleRow = new Grid { ColumnSpacing = 6, Height = 22 };
-        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var leftInfo = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        leftInfo.Children.Add(new TextBlock
-        {
-            Text = item.Meta.Name,
-            FontSize = 13,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = TextPrimaryBrush,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxWidth = 140,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        if (isOfficial || !string.IsNullOrEmpty(author))
-            leftInfo.Children.Add(MakeAuthorBadge(author, isOfficial, isOfficial ? "已通过官方完整性校验" : "未验证作者身份"));
-        titleRow.Children.Add(leftInfo);
 
         var favBtn = new Button
         {
-            Padding = new Thickness(4),
+            Width = 28,
+            Height = 28,
+            Padding = new Thickness(0),
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             BorderThickness = new Thickness(0),
             IsEnabled = !busy,
@@ -405,43 +384,23 @@ public sealed partial class GalleryPage : Page
         };
         ToolTipService.SetToolTip(favBtn, item.Meta.Favorite ? "取消收藏" : "收藏");
         favBtn.Click += async (_, _) => await vm.ToggleFavoriteAsync(item);
-        Grid.SetColumn(favBtn, 1);
-        titleRow.Children.Add(favBtn);
 
         string sourceLabel = item.Meta.Source switch
         {
             GalleryThemeSource.Imported => "导入",
-            GalleryThemeSource.Gallery => "画廊",
+            GalleryThemeSource.Gallery => "来自画廊",
             _ => "自制",
         };
-        var sourceBadge = new Border
-        {
-            Padding = new Thickness(6, 2, 6, 2),
-            CornerRadius = new CornerRadius(10),
-            VerticalAlignment = VerticalAlignment.Center,
-            Background = SubtleFillBrush,
-            Child = new TextBlock
-            {
-                Text = sourceLabel,
-                FontSize = 11,
-                Foreground = TextSecondaryBrush,
-            },
-        };
-        Grid.SetColumn(sourceBadge, 2);
-        titleRow.Children.Add(sourceBadge);
-
-        // 按钮行
-        var actionRow = new Grid { ColumnSpacing = 6, Height = 26 };
-        actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var leftActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var leftActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         var applyBtn = MakePrimaryButton(isActive ? "重新应用" : "应用", !busy);
         applyBtn.Click += async (_, _) => await vm.ApplyAsync(item);
         leftActions.Children.Add(applyBtn);
 
-        if (update != null)
+        if (update != null && vm.DownloadingId == update.Id)
+        {
+            leftActions.Children.Insert(0, MakeDownloading());
+        }
+        else if (update != null)
         {
             var updateBtn = SmallButton(new Button
             {
@@ -450,13 +409,14 @@ public sealed partial class GalleryPage : Page
             });
             ToolTipService.SetToolTip(updateBtn, $"在线画廊有新版本 {update.Version}");
             updateBtn.Click += async (_, _) => await vm.InstallOnlineAsync(update);
-            leftActions.Children.Add(updateBtn);
+            leftActions.Children.Insert(0, updateBtn);
         }
-        actionRow.Children.Add(leftActions);
 
         var moreBtn = new Button
         {
-            Padding = new Thickness(6, 4, 6, 4),
+            Width = 28,
+            Height = 28,
+            Padding = new Thickness(0),
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             BorderThickness = new Thickness(0),
             IsEnabled = !busy,
@@ -501,13 +461,15 @@ public sealed partial class GalleryPage : Page
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(deleteItem);
         moreBtn.Flyout = menu;
-        Grid.SetColumn(moreBtn, 2);
-        actionRow.Children.Add(moreBtn);
+
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0, VerticalAlignment = VerticalAlignment.Center };
+        tools.Children.Add(favBtn);
+        tools.Children.Add(moreBtn);
 
         var body = new StackPanel { Spacing = 10 };
         body.Children.Add(previewHost);
-        body.Children.Add(titleRow);
-        body.Children.Add(actionRow);
+        body.Children.Add(MakeInfoBlock(item.Meta.Name, MakeMetaLine(author, isOfficial,
+            isOfficial ? "已通过官方完整性校验" : "未验证作者身份", sourceLabel), tools, leftActions));
 
         var card = new Border
         {
@@ -573,66 +535,30 @@ public sealed partial class GalleryPage : Page
         LoadOnlinePreview(vm, theme, preview, skeleton);
         if (theme.Animated)
         {
-            previewHost.Children.Add(MakePill("动态", new SolidColorBrush(Windows.UI.Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
-                new SolidColorBrush(Windows.UI.Color.FromArgb(0xC8, 0xFF, 0xFF, 0xFF)), HorizontalAlignment.Right, VerticalAlignment.Top));
+            previewHost.Children.Add(MakeMotionBadge());
         }
 
-        var titleRow = new Grid { ColumnSpacing = 6, Height = 22 };
-        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
 
-        var leftInfo = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        leftInfo.Children.Add(new TextBlock
-        {
-            Text = theme.Name,
-            FontSize = 13,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = TextPrimaryBrush,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxWidth = 140,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        leftInfo.Children.Add(MakeAuthorBadge(theme.Author, official,
-            official ? "官方外观，下载后会再次校验内容" : "未验证作者身份"));
-        titleRow.Children.Add(leftInfo);
-
-        var onlineBadge = new Border
-        {
-            Padding = new Thickness(6, 2, 6, 2),
-            CornerRadius = new CornerRadius(10),
-            VerticalAlignment = VerticalAlignment.Center,
-            Background = SubtleFillBrush,
-            Child = new TextBlock
-            {
-                Text = "在线",
-                FontSize = 11,
-                Foreground = TextSecondaryBrush,
-            },
-        };
-        Grid.SetColumn(onlineBadge, 1);
-        titleRow.Children.Add(onlineBadge);
-
-        var actionRow = new Grid { ColumnSpacing = 6, Height = 26 };
-        actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        OnlineThemeStatus status = vm.StatusOf(theme);
+        // 下载中只显示进度，不出按钮
+        bool downloading = vm.DownloadingId == theme.Id;
+        if (downloading) actions.Children.Add(MakeDownloading());
+        OnlineThemeStatus? status = downloading ? null : vm.StatusOf(theme);
         switch (status)
         {
             case OnlineThemeStatus.NotInstalled:
                 var dlBtn = MakePrimaryButton("下载", !busy);
                 dlBtn.Click += async (_, _) => await vm.InstallOnlineAsync(theme);
-                actionRow.Children.Add(dlBtn);
+                actions.Children.Add(dlBtn);
                 break;
             case OnlineThemeStatus.UpdateAvailable u:
                 var upBtn = MakePrimaryButton("更新", !busy);
                 ToolTipService.SetToolTip(upBtn, $"本地版本 {u.From}");
                 upBtn.Click += async (_, _) => await vm.InstallOnlineAsync(theme);
-                actionRow.Children.Add(upBtn);
+                actions.Children.Add(upBtn);
                 break;
             case OnlineThemeStatus.Installed:
-                actionRow.Children.Add(new TextBlock
+                actions.Children.Add(new TextBlock
                 {
                     Text = "已下载",
                     FontSize = 12,
@@ -641,7 +567,7 @@ public sealed partial class GalleryPage : Page
                 });
                 break;
             case OnlineThemeStatus.NeedsAppUpdate req:
-                actionRow.Children.Add(new TextBlock
+                actions.Children.Add(new TextBlock
                 {
                     Text = $"需要 Suzu {req.MinVersion} 或更新版本",
                     FontSize = 12,
@@ -651,20 +577,11 @@ public sealed partial class GalleryPage : Page
                 break;
         }
 
-        var metaText = new TextBlock
-        {
-            Text = $"v{theme.Version} · {FormatSize(theme.PackageSize)}",
-            FontSize = 11,
-            VerticalAlignment = VerticalAlignment.Center,
-            Foreground = TextSecondaryBrush,
-        };
-        Grid.SetColumn(metaText, 2);
-        actionRow.Children.Add(metaText);
-
         var body = new StackPanel { Spacing = 10 };
         body.Children.Add(previewHost);
-        body.Children.Add(titleRow);
-        body.Children.Add(actionRow);
+        body.Children.Add(MakeInfoBlock(theme.Name, MakeMetaLine(theme.Author, official,
+            official ? "官方外观，下载后会再次校验内容" : "未验证作者身份",
+            $"v{theme.Version}", FormatSize(theme.PackageSize)), null, actions));
 
         return new Border
         {
@@ -681,12 +598,10 @@ public sealed partial class GalleryPage : Page
     {
         try
         {
-            if (!_onlinePreviewCache.TryGetValue(theme.Id, out var imgs))
-            {
-                imgs = await vm.Online.FetchPreviewsAsync(theme);
-                _onlinePreviewCache[theme.Id] = imgs;
-            }
-            if (_navigated) await preview.SetOnlineImagesAsync(imgs.Bg, imgs.Widget, imgs.Top);
+            // 下过的预览图和解码过的图片都有缓存：已缓存时这里同步走完，骨架当帧就撤掉，不闪
+            var imgs = await vm.OnlinePreviewsAsync(theme);
+            if (_navigated)
+                await preview.SetOnlineImagesAsync(GalleryViewModel.OnlinePreviewKey(vm.Online, theme), imgs.Background, imgs.Widget, imgs.FrameTop);
         }
         catch (Exception)
         {
@@ -720,52 +635,115 @@ public sealed partial class GalleryPage : Page
         return b;
     }
 
-    private static Border MakePill(string text, Brush bg, Brush fg, HorizontalAlignment h, VerticalAlignment v) => new()
+    /// <summary>正在下载：小转圈 + “正在下载…”，替换那张卡片上的下载/更新按钮。</summary>
+    private UIElement MakeDownloading()
     {
-        Background = bg,
-        CornerRadius = new CornerRadius(10),
-        Padding = new Thickness(7, 2, 7, 2),
-        Margin = new Thickness(8),
-        HorizontalAlignment = h,
-        VerticalAlignment = v,
-        IsHitTestVisible = false,
-        Child = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = fg },
-    };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        row.Children.Add(new ProgressRing { IsActive = true, Width = 14, Height = 14, MinWidth = 0, MinHeight = 0 });
+        row.Children.Add(new TextBlock { Text = "正在下载…", FontSize = 12, Foreground = TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center });
+        return row;
+    }
 
-    private Border MakeAuthorBadge(string author, bool official, string tooltip)
+    /// <summary>预览左上角、右上角的小标记：图标 + 字，圆角与按钮一致（4），压在预览图上。</summary>
+    private static Border MakeBadge(string glyph, string text, Brush bg, Brush fg, HorizontalAlignment h)
     {
-        Brush accent = AccentBrush;
-        Brush secondary = TextSecondaryBrush;
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
-        row.Children.Add(new FontIcon
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        row.Children.Add(new FontIcon { Glyph = glyph, FontSize = 10, Foreground = fg, VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = fg, VerticalAlignment = VerticalAlignment.Center });
+        return new Border
         {
-            Glyph = official ? "\uE73E" : "\uE77B",
-            FontSize = 10,
-            Foreground = official ? accent : secondary,
+            Background = bg,
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(6, 2, 7, 3),
+            Margin = new Thickness(8),
+            HorizontalAlignment = h,
+            VerticalAlignment = VerticalAlignment.Top,
+            IsHitTestVisible = false,
+            Child = row,
+        };
+    }
+
+    /// <summary>“动态”：外观里有动图或滚动背景。深色半透明底，压在任何预览图上都看得清。</summary>
+    private static Border MakeMotionBadge()
+    {
+        Border b = MakeBadge("\uE768", "动态",
+            new SolidColorBrush(Windows.UI.Color.FromArgb(0x8C, 0x00, 0x00, 0x00)),
+            new SolidColorBrush(Windows.UI.Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF)), HorizontalAlignment.Right);
+        ToolTipService.SetToolTip(b, "包含动图或滚动背景");
+        return b;
+    }
+
+    /// <summary>
+    /// 卡片文字区（两行）：
+    ///   名称 ………………………… 收藏 ⋯
+    ///   ✓ 作者 · 来源/版本 ……… [按钮]
+    /// 作者和来源、版本合成一行淡色小字，不再各自套胶囊；在线卡片靠“下载”按钮自明，不另挂“在线”标签。
+    /// </summary>
+    private Grid MakeInfoBlock(string name, UIElement meta, UIElement? tools, UIElement actions)
+    {
+        var grid = new Grid { RowSpacing = 4, ColumnSpacing = 8 };
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(28) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(28) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.Children.Add(new TextBlock
+        {
+            Text = name,
+            FontSize = 14,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = TextPrimaryBrush,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        if (tools is FrameworkElement t)
+        {
+            t.HorizontalAlignment = HorizontalAlignment.Right;
+            t.Margin = new Thickness(0, 0, -6, 0);   // 图标按钮自带内边距，往右收齐到卡片内容边
+            Grid.SetColumn(t, 1);
+            grid.Children.Add(t);
+        }
+        Grid.SetRow((FrameworkElement)meta, 1);
+        grid.Children.Add(meta);
+        Grid.SetRow((FrameworkElement)actions, 1);
+        Grid.SetColumn((FrameworkElement)actions, 1);
+        grid.Children.Add(actions);
+        return grid;
+    }
+
+    /// <summary>“✓ 作者 · 附加信息”：官方作者前是强调色的勾，其余是淡色人像。</summary>
+    private StackPanel MakeMetaLine(string author, bool official, string tooltip, params string[] extras)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        Brush secondary = TextSecondaryBrush;
+        var who = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+        who.Children.Add(new FontIcon
+        {
+            Glyph = official ? "\uE930" : "\uE77B",
+            FontSize = 12,
+            Foreground = official ? AccentBrush : secondary,
             VerticalAlignment = VerticalAlignment.Center,
         });
         if (!string.IsNullOrEmpty(author))
         {
-            row.Children.Add(new TextBlock
+            who.Children.Add(new TextBlock
             {
                 Text = author,
-                FontSize = 11,
+                FontSize = 12,
                 Foreground = official ? TextPrimaryBrush : secondary,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = 84,
+                MaxWidth = 110,
                 VerticalAlignment = VerticalAlignment.Center,
             });
         }
-        var badge = new Border
+        ToolTipService.SetToolTip(who, tooltip);
+        row.Children.Add(who);
+        foreach (string extra in extras)
         {
-            Padding = new Thickness(5, 1, 5, 1),
-            CornerRadius = new CornerRadius(10),
-            Background = BadgeFillBrush(official),
-            Child = row,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        ToolTipService.SetToolTip(badge, tooltip);
-        return badge;
+            if (string.IsNullOrEmpty(extra)) continue;
+            row.Children.Add(new TextBlock { Text = "·", FontSize = 12, Foreground = secondary, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new TextBlock { Text = extra, FontSize = 12, Foreground = secondary, VerticalAlignment = VerticalAlignment.Center });
+        }
+        return row;
     }
 
     private static string FormatSize(long bytes) => bytes switch

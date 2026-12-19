@@ -19,11 +19,26 @@ namespace SuzuSettings.Views;
 /// </summary>
 public sealed class GalleryMiniPreview : Grid
 {
-    public const double PreviewHeight = 112;
+    public const double PreviewHeight = 150;
     public const double PreviewCornerRadius = 4;
-    public const double ContentScale = 1.21; // 1.1 × 1.1，与 Mac GalleryMiniPreview.contentScale 一致
+    // Windows 卡片比 Mac 高（预览 150 对 112），候选框跟着放大到 1.5 倍。以底边中点为原点缩放：
+    // 候选框底边离预览底 16×1.5=24，挂件最高处（40−8 + 候选框 ~32 + 16）×1.5≈120，顶上留 ~30
+    public const double ContentScale = 1.5;
     public const int BackgroundDecodeWidth = 1024;
     public const int WidgetDecodeWidth = 512;
+
+    // 解码后的图片在整个程序里共用（一张 BitmapImage 可同时给多个 Image 用）：
+    // 切页面、筛选、收藏引起的整页重画都直接复用，不重新解码、不闪。本地按“路径 + 修改时间”记，
+    // 覆盖外观后缩略图重做、修改时间变了自然换新；在线按“下载源 + id + 版本 + 角色”记。
+    private sealed record CachedImage(BitmapImage Image, int W, int H);
+    private static readonly Dictionary<string, CachedImage> s_images = new();
+    private const int ImageCacheLimit = 300;
+
+    private static void Remember(string key, CachedImage image)
+    {
+        if (s_images.Count >= ImageCacheLimit) s_images.Clear();
+        s_images[key] = image;
+    }
 
     private readonly Grid _stage;
     private readonly Grid _panelAssembly;
@@ -199,7 +214,7 @@ public sealed class GalleryMiniPreview : Grid
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
-            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransformOrigin = new Point(0.5, 1.0),
             RenderTransform = new ScaleTransform { ScaleX = ContentScale, ScaleY = ContentScale },
         };
         _stage.Children.Add(_panelAssembly);
@@ -313,14 +328,13 @@ public sealed class GalleryMiniPreview : Grid
 
     public void SetLocalImages(string bgPath, string widgetPath, string frameTopPath)
     {
-        _bgImage.Source = LoadLocal(bgPath);
+        _bgImage.Source = LoadLocal(bgPath)?.Image;
 
-        if (!string.IsNullOrEmpty(frameTopPath) && File.Exists(frameTopPath))
+        if (LoadLocal(frameTopPath) is { } top)
         {
-            var bmp = LoadLocal(frameTopPath);
-            _frameTopImage.Source = bmp;
-            ApplyFrameTopLayout(PixelSize(frameTopPath).H);
-            _frameTopImage.Visibility = bmp != null ? Visibility.Visible : Visibility.Collapsed;
+            _frameTopImage.Source = top.Image;
+            ApplyFrameTopLayout(top.H);
+            _frameTopImage.Visibility = Visibility.Visible;
         }
         else
         {
@@ -328,13 +342,11 @@ public sealed class GalleryMiniPreview : Grid
             _frameTopImage.Visibility = Visibility.Collapsed;
         }
 
-        if (!string.IsNullOrEmpty(widgetPath) && File.Exists(widgetPath))
+        if (LoadLocal(widgetPath) is { } widget)
         {
-            var bmp = LoadLocal(widgetPath);
-            var (w, h) = PixelSize(widgetPath);
-            SetWidgetPixels(w, h);
-            _widgetImage.Source = bmp;
-            _widgetImage.Visibility = bmp != null ? Visibility.Visible : Visibility.Collapsed;
+            SetWidgetPixels(widget.W, widget.H);
+            _widgetImage.Source = widget.Image;
+            _widgetImage.Visibility = Visibility.Visible;
             UpdateWidgetPosition();
         }
         else
@@ -344,13 +356,13 @@ public sealed class GalleryMiniPreview : Grid
         }
     }
 
-    public async Task SetOnlineImagesAsync(byte[]? bgBytes, byte[]? widgetBytes, byte[]? frameTopBytes)
+    public async Task SetOnlineImagesAsync(string cacheKey, byte[]? bgBytes, byte[]? widgetBytes, byte[]? frameTopBytes)
     {
-        _bgImage.Source = (await LoadBytesAsync(bgBytes, BackgroundDecodeWidth)).Image;
+        _bgImage.Source = (await LoadBytesAsync(cacheKey + "|bg", bgBytes, BackgroundDecodeWidth)).Image;
 
         if (frameTopBytes is { Length: > 0 })
         {
-            var (bmp, _, th) = await LoadBytesAsync(frameTopBytes, BackgroundDecodeWidth);
+            var (bmp, _, th) = await LoadBytesAsync(cacheKey + "|top", frameTopBytes, BackgroundDecodeWidth);
             _frameTopImage.Source = bmp;
             ApplyFrameTopLayout(th);
             _frameTopImage.Visibility = bmp != null ? Visibility.Visible : Visibility.Collapsed;
@@ -363,7 +375,7 @@ public sealed class GalleryMiniPreview : Grid
 
         if (widgetBytes is { Length: > 0 })
         {
-            var (bmp, w, h) = await LoadBytesAsync(widgetBytes, WidgetDecodeWidth);
+            var (bmp, w, h) = await LoadBytesAsync(cacheKey + "|widget", widgetBytes, WidgetDecodeWidth);
             SetWidgetPixels(w, h);
             _widgetImage.Source = bmp;
             _widgetImage.Visibility = bmp != null ? Visibility.Visible : Visibility.Collapsed;
@@ -411,16 +423,21 @@ public sealed class GalleryMiniPreview : Grid
         }
     }
 
-    private static BitmapImage? LoadLocal(string path)
+    private static CachedImage? LoadLocal(string path)
     {
         if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+        string key = $"file|{path}|{File.GetLastWriteTimeUtc(path).Ticks}";
+        if (s_images.TryGetValue(key, out CachedImage? hit)) return hit;
         try
         {
             // 本地卡片传进来的是画廊 .thumbs\ 里已缩好的小图：按原尺寸解码（像素画不被放大糊掉）；
             // 覆盖外观后小图路径不变，不走 WinUI 的按地址缓存，免得显示旧图
             var bmp = new BitmapImage { CreateOptions = BitmapCreateOptions.IgnoreImageCache };
             bmp.UriSource = new Uri(path);
-            return bmp;
+            var (w, h) = PixelSize(path);
+            var entry = new CachedImage(bmp, w, h);
+            Remember(key, entry);
+            return entry;
         }
         catch (Exception)
         {
@@ -432,9 +449,10 @@ public sealed class GalleryMiniPreview : Grid
     /// 在线预览图：比上限大才按最长边缩到上限（同 Mac 缩略图），小图按原尺寸解码，
     /// 免得把几十像素的像素画挂件放大到 512 再缩回来变糊。顺带返回原图像素宽高，用来算挂件比例。
     /// </summary>
-    private static async Task<(BitmapImage? Image, int W, int H)> LoadBytesAsync(byte[]? bytes, int maxPixel)
+    private static async Task<(BitmapImage? Image, int W, int H)> LoadBytesAsync(string key, byte[]? bytes, int maxPixel)
     {
         if (bytes == null || bytes.Length == 0) return (null, 0, 0);
+        if (s_images.TryGetValue(key, out CachedImage? hit)) return (hit.Image, hit.W, hit.H);
         try
         {
             using var stream = new InMemoryRandomAccessStream();
@@ -455,6 +473,7 @@ public sealed class GalleryMiniPreview : Grid
                 else bmp.DecodePixelHeight = maxPixel;
             }
             await bmp.SetSourceAsync(stream);
+            Remember(key, new CachedImage(bmp, w, h));
             return (bmp, w, h);
         }
         catch (Exception)

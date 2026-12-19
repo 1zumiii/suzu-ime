@@ -4,6 +4,7 @@ using System.Numerics;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml.Hosting;
 using System.Runtime.InteropServices;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -297,8 +298,66 @@ public sealed partial class MainWindow : Window
         _ = ViewModel.SelectSectionAsync(item.Tag?.ToString());
     }
 
+    private DispatcherQueueTimer? _toastTimer;
+
+    /// <summary>
+    /// 浮动通知：淡入并从下方滑上来，停留 2.5 秒起、每多 20 个字加 1 秒、最多 6 秒后淡出（同 Mac AppToast）。
+    /// 新通知直接替换旧的并重新计时。
+    /// </summary>
+    private void ShowToast()
+    {
+        string text = ViewModel.ToastText;
+        if (string.IsNullOrEmpty(text)) return;
+        ToastLabel.Text = text;
+        (string glyph, string brushKey)? icon = ViewModel.ToastSeverity switch
+        {
+            FeedbackSeverity.Success => ("\uE930", "SystemFillColorSuccessBrush"),
+            FeedbackSeverity.Warning => ("\uE7BA", "SystemFillColorCautionBrush"),
+            FeedbackSeverity.Error => ("\uE7BA", "SystemFillColorCriticalBrush"),
+            _ => null,
+        };
+        if (icon is { } i)
+        {
+            ToastIcon.Glyph = i.glyph;
+            ToastIcon.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources[i.brushKey];
+            ToastIcon.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            ToastIcon.Visibility = Visibility.Collapsed;
+        }
+
+        bool wasHidden = ToastHost.Visibility != Visibility.Visible || ToastHost.Opacity == 0;
+        ToastHost.Visibility = Visibility.Visible;
+        if (wasHidden) ToastHost.Translation = new System.Numerics.Vector3(0, 16, 32);
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            ToastHost.Opacity = 1;
+            ToastHost.Translation = new System.Numerics.Vector3(0, 0, 32);
+        });
+
+        _toastTimer ??= DispatcherQueue.CreateTimer();
+        _toastTimer.Stop();
+        _toastTimer.IsRepeating = false;
+        _toastTimer.Interval = TimeSpan.FromSeconds(Math.Min(6, 2.5 + text.Length / 20.0));
+        _toastTimer.Tick -= OnToastTimeout;
+        _toastTimer.Tick += OnToastTimeout;
+        _toastTimer.Start();
+    }
+
+    private void OnToastTimeout(DispatcherQueueTimer sender, object args)
+    {
+        ToastHost.Opacity = 0;
+        ToastHost.Translation = new System.Numerics.Vector3(0, 10, 32);
+    }
+
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(ShellViewModel.ToastSerial))
+        {
+            DispatcherQueue.TryEnqueue(ShowToast);
+            return;
+        }
         if (e.PropertyName != nameof(ShellViewModel.CurrentPage) || ViewModel.CurrentPage is not { } page) return;
 
         Type? pageType = page switch
