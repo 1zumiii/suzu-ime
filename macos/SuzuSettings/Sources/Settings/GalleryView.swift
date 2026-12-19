@@ -6,8 +6,6 @@ import UniformTypeIdentifiers
 private final class GalleryPager: ObservableObject {
     @Published var shown = 0
     @Published var want = 16
-    /// 上一次显示的顺序，见 GalleryOrdering。只在本次打开期间有效
-    var slots: [String] = []
 }
 
 private struct PrepKey: Hashable {
@@ -55,7 +53,7 @@ struct GalleryView: View {
                 let hasMore = limit < all.count
                 // 本地与在线合成一个列表，下载后位置不跳；本地卡片只显示已备好的前 limit 张
                 let shownIds = Set(shown.map(\.id))
-                let merged = GalleryOrdering.merge(slots: pager.slots, locals: all, remote: onlineOnly(for: filter))
+                let merged = GalleryOrdering.merge(slots: library.displaySlots, locals: all, remote: onlineOnly(for: filter))
                 let entries = Self.visible(merged, shownIds: shownIds, hasMore: hasMore)
                 let localIndex = Dictionary(all.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { a, _ in a })
                 filterBar
@@ -66,7 +64,7 @@ struct GalleryView: View {
                     LazyVGrid(columns: columns, spacing: 14) {
                         ForEach(entries) { entry in
                             switch entry {
-                            case .local(let item):
+                            case .local(let item, _):
                                 let index = localIndex[item.id] ?? 0
                                 let update = onlineUpdate(for: item)
                                 GalleryThemeCard(
@@ -149,10 +147,9 @@ struct GalleryView: View {
         }
         .onChange(of: mergedKeys(), initial: true) { _, keys in
             // 记下这次的顺序；下载后在线外观占回的位置也写进排序文件，下次打开还在原处
-            pager.slots = keys
-            if filter == .all {
-                library.adoptOrder(keys.filter { $0.hasPrefix("L:") }.map { String($0.dropFirst(2)) })
-            }
+            guard filter == .all else { return }
+            library.displaySlots = keys
+            library.adoptOrder(keys)
         }
         .onChange(of: filter) { _, _ in
             pager.shown = 0
@@ -361,7 +358,7 @@ struct GalleryView: View {
     }
 
     private func mergedKeys() -> [String] {
-        GalleryOrdering.merge(slots: pager.slots, locals: library.filteredItems(for: filter),
+        GalleryOrdering.merge(slots: library.displaySlots, locals: library.filteredItems(for: filter),
                               remote: onlineOnly(for: filter)).map(\.id)
     }
 
@@ -370,7 +367,7 @@ struct GalleryView: View {
         var out: [GalleryEntry] = []
         for entry in merged {
             // 分批还没轮到的本地卡片先不出现；已在显示范围内但缩略图还没备好的（刚下载完）照常占位，预览处显示骨架
-            if case .local(let item) = entry, !shownIds.contains(item.id), hasMore { break }
+            if case .local(let item, _) = entry, !shownIds.contains(item.id), hasMore { break }
             out.append(entry)
         }
         return out
@@ -558,7 +555,7 @@ private struct GalleryThemeCard: View {
                     .padding(.vertical, 2)
                     .background(Capsule().fill(Color.primary.opacity(0.07)))
             }
-
+            .frame(height: 22)   // 标题行、按钮行都定高，与在线卡片一致，下载前后卡片不变高
             HStack(spacing: 6) {
                 Button(isActive ? "重新应用" : "应用", action: onApply)
                     .buttonStyle(.borderedProminent)
@@ -597,6 +594,7 @@ private struct GalleryThemeCard: View {
                 .disabled(busy)
                 .help("更多操作")
             }
+            .frame(height: 24)
         }
         .padding(12)
         .background(

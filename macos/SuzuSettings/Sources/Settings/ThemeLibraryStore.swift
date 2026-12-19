@@ -691,18 +691,27 @@ final class ThemeLibraryStore: ObservableObject {
         guard fromId != toId,
               let fromIndex = items.firstIndex(where: { $0.id == fromId }),
               let toIndex = items.firstIndex(where: { $0.id == toId }) else { return }
+        let allKeys = GalleryOrdering.keys(items)
+        let fromKey = allKeys[fromIndex], toKey = allKeys[toIndex]
         let moved = items.remove(at: fromIndex)
         items.insert(moved, at: toIndex)
+        // 显示顺序里也挪过去（在线外观可能夹在中间）
+        if let a = displaySlots.firstIndex(of: fromKey), let b = displaySlots.firstIndex(of: toKey) {
+            let k = displaySlots.remove(at: a)
+            displaySlots.insert(k, at: b)
+        }
     }
 
+    /// 画廊页“全部”上一次显示的顺序（位置键，见 GalleryOrdering），只在本次打开期间有效
+    var displaySlots: [String] = []
+
     /// 按界面上的合并顺序调整本地顺序（在线外观下载后占回原位），与当前不同时才写排序文件
-    func adoptOrder(_ ids: [String]) {
-        guard ids.count == items.count, ids != items.map(\.id) else { return }
-        let byId = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let reordered = ids.compactMap { byId[$0] }
-        guard reordered.count == items.count else { return }
+    func adoptOrder(_ keys: [String]) {
+        let byKey = Dictionary(zip(GalleryOrdering.keys(items), items).map { ($0.0, $0.1) }, uniquingKeysWith: { a, _ in a })
+        let reordered = keys.compactMap { byKey[$0] }
+        guard reordered.count == items.count, reordered.map(\.id) != items.map(\.id) else { return }
         items = reordered
-        saveOrder(ids)
+        saveOrder(reordered.map(\.id))
     }
 
     /// 拖拽排序松手时写一次排序文件（拖动途中只改内存）
