@@ -378,6 +378,11 @@
     <string name="suzu_fuzzy_ai_summary">開啟時把預設扣分 3 改為 2，關閉時把 2 改回 3；在「排序參數」中自訂的其他扣分不受影響。</string>
     <string name="suzu_fuzzy_pending">已儲存，等待重新部署…</string>
     <string name="suzu_fuzzy_deploying">正在重新部署…</string>
+    <string name="suzu_sp_full">全拼</string>
+    <string name="suzu_sp_double">雙拼</string>
+    <string name="suzu_sp_scheme">雙拼方案</string>
+    <string name="suzu_sp_pending">重新部署後生效</string>
+    <string name="suzu_sp_pending_action">點按立即部署</string>
     <string name="suzu_fuzzy_retry">重新部署失敗，點按重試。</string>
     <string name="suzu_ranking">排序參數</string>
     <string name="suzu_cat_long_sentence">整句輸入</string>

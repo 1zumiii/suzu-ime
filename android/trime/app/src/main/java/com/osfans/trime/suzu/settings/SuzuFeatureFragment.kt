@@ -33,6 +33,7 @@ import com.osfans.trime.ui.common.PaddingPreferenceFragment
 import com.osfans.trime.ui.main.MainViewModel
 import com.osfans.trime.util.addCategory
 import com.osfans.trime.util.toast
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 class SuzuFeatureFragment : FeatureSettingsFragment(inputPage = false)
@@ -80,6 +81,9 @@ abstract class FeatureSettingsFragment(private val inputPage: Boolean) : Padding
             lifecycleScope.launch {
                 SettingsDeploy.fuzzy.state.collect { fuzzyPairs.showState(it) }
             }
+            lifecycleScope.launch {
+                SettingsDeploy.running.drop(1).collect { if (isAdded) shuangpin?.render() }
+            }
         }
         refresh()
     }
@@ -123,6 +127,31 @@ abstract class FeatureSettingsFragment(private val inputPage: Boolean) : Padding
         val general = AppPrefs.defaultInstance().general
         general.createUi(this)
         SettingsSections.arrange(this, general)
+        // 拼音方式（全拼、双拼）放在页面最上面
+        RankSettings.fields.firstOrNull { it.key == ShuangpinPrefs.KEY }?.let { info ->
+            val category = PreferenceCategory(ctx).apply {
+                title = info.group
+                order = -1
+            }
+            addPreference(category)
+            shuangpin = ShuangpinPrefs(
+                context = ctx,
+                info = info,
+                current = { RankSettings.loadAll()[info.key] ?: info.meta.def },
+                save = { v ->
+                    runCatching { RankSettings.saveAll(mapOf(info.key to v)) }
+                        .onFailure { ctx.toast(ctx.getString(R.string.suzu_save_failed, it.message)) }
+                },
+                deploy = {
+                    val app = ctx.applicationContext
+                    SettingsDeploy.start(viewModel.rime) { ok ->
+                        if (!ok) app.toast(app.getString(R.string.suzu_redeploy_failed))
+                        if (isAdded) shuangpin?.render()
+                    }
+                    shuangpin?.render()
+                },
+            ).also { it.addTo(category) }
+        }
         addCategory(R.string.suzu_input_aids) {
             singleChar = SwitchPreferenceCompat(ctx).apply {
                 isPersistent = false
@@ -170,6 +199,7 @@ abstract class FeatureSettingsFragment(private val inputPage: Boolean) : Padding
     }
 
     private lateinit var singleChar: SwitchPreferenceCompat
+    private var shuangpin: ShuangpinPrefs? = null
 
     private fun updateSingleChar(value: Boolean? = null) {
         val option = "search_single_char"
@@ -220,7 +250,10 @@ abstract class FeatureSettingsFragment(private val inputPage: Boolean) : Padding
 
     override fun onResume() {
         super.onResume()
-        if (inputPage) updateSingleChar()
+        if (inputPage) {
+            updateSingleChar()
+            shuangpin?.render()
+        }
         handler.post(tick)
     }
 

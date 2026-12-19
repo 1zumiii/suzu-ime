@@ -382,6 +382,11 @@
     <string name="suzu_fuzzy_ai_summary">Turning it on changes the default penalty from 3 to 2, and turning it off changes 2 back to 3. Other penalties set in Ranking parameters stay unchanged.</string>
     <string name="suzu_fuzzy_pending">Saved. Waiting to redeploy…</string>
     <string name="suzu_fuzzy_deploying">Redeploying…</string>
+    <string name="suzu_sp_full">Full pinyin</string>
+    <string name="suzu_sp_double">Shuangpin</string>
+    <string name="suzu_sp_scheme">Shuangpin scheme</string>
+    <string name="suzu_sp_pending">Takes effect after redeploy</string>
+    <string name="suzu_sp_pending_action">Tap to redeploy now</string>
     <string name="suzu_fuzzy_retry">Redeployment failed. Tap to retry.</string>
     <string name="suzu_ranking">Ranking parameters</string>
     <string name="suzu_cat_long_sentence">Sentence input</string>

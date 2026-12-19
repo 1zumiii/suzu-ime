@@ -283,7 +283,8 @@ class RankSettingsFragment : PaddingPreferenceFragment() {
             }
             all = RankSettings.loadAll()
             val shown = RankSettings.Field.entries.map { it.path }.toSet()
-            RankSettings.fields.filter { it.key !in shown && !it.device }.groupBy { it.group }.forEach { (group, infos) ->
+            // 拼音方式放在“输入功能”页最上面（ShuangpinPrefs），这里不再列出
+            RankSettings.fields.filter { it.key !in shown && !it.device && it.key != ShuangpinPrefs.KEY }.groupBy { it.group }.forEach { (group, infos) ->
                 addCategory(group) { infos.forEach { addPreference(extra(it)) } }
             }
         }
