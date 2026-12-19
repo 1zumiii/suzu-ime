@@ -85,6 +85,9 @@ public static class UiConverters
     public static FontWeight Weight(bool bold) =>
         bold ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal;
 
+    /// <summary>字重数值（100～900）转 FontWeight。</summary>
+    public static FontWeight Weight(int weight) => new() { Weight = (ushort)Math.Clamp(weight, 1, 999) };
+
     public static Brush CandidateWordBrush(bool isFirst) =>
         Resource(isFirst ? "AccentTextFillColorPrimaryBrush" : "TextFillColorPrimaryBrush");
 

@@ -345,6 +345,15 @@ bool AppearanceConfig::HasFrame() const noexcept {
   return false;
 }
 
+int AppearanceConfig::HighlightWeight() const noexcept {
+  if (highlight_font_weight > 0) return highlight_font_weight;
+  return bold_highlight ? std::max(600, font_weight) : font_weight;
+}
+
+int AppearanceConfig::LabelWeight() const noexcept {
+  return label_font_weight > 0 ? label_font_weight : font_weight;
+}
+
 bool ParseHexColor(std::string_view s, uint32_t& out) noexcept {
   if ((s.size() != 7 && s.size() != 9) || s[0] != '#') return false;
   uint32_t v = 0;
@@ -387,6 +396,12 @@ bool ParseAppearanceJson(const std::string& json, AppearanceConfig& cfg) {
   r.Num("panel_padding_x", 0.0f, 24.0f, cfg.panel_padding_x);
   r.Num("panel_padding_y", 0.0f, 20.0f, cfg.panel_padding_y);
   r.Bool("bold_highlight", cfg.bold_highlight);
+  r.Int("font_weight", 100, 900, cfg.font_weight);
+  // 高亮、序号 0 为跟随；1～99 当作 100
+  r.Int("highlight_font_weight", 0, 900, cfg.highlight_font_weight);
+  r.Int("label_font_weight", 0, 900, cfg.label_font_weight);
+  if (cfg.highlight_font_weight > 0) cfg.highlight_font_weight = std::max(cfg.highlight_font_weight, 100);
+  if (cfg.label_font_weight > 0) cfg.label_font_weight = std::max(cfg.label_font_weight, 100);
   r.Bool("show_pagination", cfg.show_pagination);
   r.Bool("show_ai_badge", cfg.show_ai_badge);
   if (r.Str("color_ai_badge", s) && !s.empty() && ParseHexColor(s, cfg.ai_badge_color)) {

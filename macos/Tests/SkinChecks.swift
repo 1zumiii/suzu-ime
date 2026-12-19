@@ -114,7 +114,26 @@ enum SkinChecks {
         try check(round.frameParts == a.frameParts, "frame parts round trip")
     }
 
+    /// 字重：旧文件只有加粗开关时高亮按 600、序号跟文字；新字段往返不变、越界收进范围；与 Windows 外观包同名
+    private static func checkFontWeights() throws {
+        let old = try JSONDecoder().decode(AppearanceSettings.self, from: Data(##"{"boldHighlight": true}"##.utf8))
+        try check(old.fontWeight == 400 && old.highlightWeight == 600 && old.labelWeight == 400, "old bold maps to 600")
+        let json = ##"{"fontWeight": 350, "highlightFontWeight": 780, "labelFontWeight": 1200}"##
+        let a = try JSONDecoder().decode(AppearanceSettings.self, from: Data(json.utf8)).clamped()
+        try check(a.fontWeight == 350 && a.highlightWeight == 780 && a.labelWeight == 900, "weights read and clamped")
+        let round = try JSONDecoder().decode(AppearanceSettings.self, from: JSONEncoder().encode(a))
+        try check(round.highlightFontWeight == 780 && round.labelFontWeight == 900, "weights round trip")
+        try check(AppearanceSettings.nsWeight(400) == .regular && AppearanceSettings.nsWeight(700) == .bold
+                  && AppearanceSettings.nsWeight(650).rawValue > NSFont.Weight.semibold.rawValue
+                  && AppearanceSettings.nsWeight(650).rawValue < NSFont.Weight.bold.rawValue, "css weight mapping")
+        let heavy = AppearanceSettings().resolvedTextFont(weight: 800)
+        let light = AppearanceSettings().resolvedTextFont(weight: 300)
+        let w = { (f: NSFont) in (f.fontDescriptor.object(forKey: .traits) as? [NSFontDescriptor.TraitKey: Any])?[.weight] as? CGFloat ?? 0 }
+        try check(w(heavy) > w(light), "system font follows weight")
+    }
+
     static func run(in root: URL) throws {
+        try checkFontWeights()
         // 旧版 appearance.json 没有图片字段：其他设置照常读出，图片字段取默认值
         let old = ##"{"fontSize": 20, "panelBackgroundHex": "#123456", "showPagination": false}"##
         let a = try JSONDecoder().decode(AppearanceSettings.self, from: Data(old.utf8))

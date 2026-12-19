@@ -18,9 +18,12 @@
                               Value="{x:Bind ViewModel.FontSize, Mode=TwoWay}" />
                 <ui:SliderRow Title="序号与标志字号" Minimum="9" Maximum="24" Step="0.5" Unit="pt"
                               Value="{x:Bind ViewModel.LabelFontSize, Mode=TwoWay}" />
-                <ui:SettingRow Title="加粗高亮候选词">
-                    <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.BoldHighlight, Mode=TwoWay}" />
-                </ui:SettingRow>
+                <ui:SliderRow Title="候选文字粗细" Minimum="100" Maximum="900" Step="50"
+                              Value="{x:Bind ViewModel.TextWeight, Mode=TwoWay}" />
+                <ui:SliderRow Title="高亮候选词粗细" Minimum="100" Maximum="900" Step="50"
+                              Value="{x:Bind ViewModel.HighlightWeight, Mode=TwoWay}" />
+                <ui:SliderRow Title="序号与标志粗细" Minimum="100" Maximum="900" Step="50"
+                              Value="{x:Bind ViewModel.LabelWeight, Mode=TwoWay}" />
             </StackPanel>
         </ui:FoldCard>
 

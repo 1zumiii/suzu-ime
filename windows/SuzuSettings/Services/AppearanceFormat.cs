@@ -214,6 +214,8 @@ public static class AppearanceFormat
         PanelPaddingY = p.PanelPaddingY,
         ShowPagination = p.ShowPagination,
         BoldHighlight = p.BoldHighlight,
+        // 预设只管“加不加粗”：高亮字重回到跟随，按预设的开关显示
+        Extras = s.Extras.With("highlight_font_weight", 0.0),
     };
 
     // ---------------------------------------------------------------- Mac 外观包

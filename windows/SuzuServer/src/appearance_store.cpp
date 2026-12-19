@@ -54,6 +54,10 @@ struct EnumSpec {
 constexpr NumberSpec kBasicNumbers[] = {
     {"font_size", 12, 24, 16},
     {"label_font_size", 9, 24, 16},
+    // 字重 100～900；高亮词、序号 0 为跟随（高亮按 bold_highlight，序号跟候选文字）
+    {"font_weight", 100, 900, 400, true},
+    {"highlight_font_weight", 0, 900, 0, true},
+    {"label_font_weight", 0, 900, 0, true},
     {"corner_radius", 0, 16, 6},
     {"item_height", 18, 44, 24},
     {"item_padding_x", 0, 28, 8},

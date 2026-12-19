@@ -52,6 +52,11 @@ struct AppearanceConfig {
   std::wstring font_family;   // 空：微软雅黑 UI
   float label_font_size = 16.0f;
   bool bold_highlight = false;
+  // 字重，含义同 CSS font-weight（100～900，400 常规，700 粗体），实际落到字体有的最近一档。
+  // 高亮词与序号取 0 表示跟随：高亮按旧开关 bold_highlight（开时至少 600），序号跟候选文字。
+  int font_weight = 400;
+  int highlight_font_weight = 0;
+  int label_font_weight = 0;
   float corner_radius = 6.0f;
   float item_height = 24.0f;
   float item_padding_x = 8.0f;
@@ -123,6 +128,9 @@ struct AppearanceConfig {
   void BorderInsets(float& top, float& right, float& bottom, float& left) const noexcept;
   bool HasBorder() const noexcept;
   bool HasFrame() const noexcept;
+  // 高亮词、序号实际用的字重（展开“跟随”）
+  int HighlightWeight() const noexcept;
+  int LabelWeight() const noexcept;
 };
 
 // "#RRGGBB"（不透明）或 "#RRGGBBAA" → 0xRRGGBBAA

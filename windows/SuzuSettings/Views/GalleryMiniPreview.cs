@@ -281,6 +281,16 @@ public sealed class GalleryMiniPreview : Grid
 
         double radius = Math.Clamp(Num(flat, "corner_radius", 6) * 0.85, 2, 12);
         bool boldHighlight = flat.GetValueOrDefault("bold_highlight") is true;
+        // 字重：高亮、序号 0 为跟随（同候选框 AppearanceConfig::HighlightWeight / LabelWeight）
+        double textWeight = Math.Clamp(Num(flat, "font_weight", 400), 100, 900);
+        double ownHighlight = Num(flat, "highlight_font_weight", 0);
+        double ownLabel = Num(flat, "label_font_weight", 0);
+        var wText = new Windows.UI.Text.FontWeight { Weight = (ushort)textWeight };
+        var wHighlight = new Windows.UI.Text.FontWeight
+        {
+            Weight = (ushort)(ownHighlight > 0 ? ownHighlight : boldHighlight ? Math.Max(600, textWeight) : textWeight),
+        };
+        var wLabel = new Windows.UI.Text.FontWeight { Weight = (ushort)(ownLabel > 0 ? ownLabel : textWeight) };
 
         bool borderPerSide = flat.GetValueOrDefault("border_per_side") is true;
         bool hasBorder = borderPerSide
@@ -298,7 +308,12 @@ public sealed class GalleryMiniPreview : Grid
         _hiBorder.Background = new SolidColorBrush(hiBg);
         _hiIndex.Foreground = new SolidColorBrush(hiText);
         _hiWord.Foreground = new SolidColorBrush(hiText);
-        _hiWord.FontWeight = boldHighlight ? FontWeights.SemiBold : FontWeights.Normal;
+        _hiWord.FontWeight = wHighlight;
+        _hiIndex.FontWeight = wLabel;
+        _cand2Index.FontWeight = wLabel;
+        _cand3Index.FontWeight = wLabel;
+        _cand2Word.FontWeight = wText;
+        _cand3Word.FontWeight = wText;
 
         _cand2Index.Foreground = new SolidColorBrush(label);
         _cand2Word.Foreground = new SolidColorBrush(text);

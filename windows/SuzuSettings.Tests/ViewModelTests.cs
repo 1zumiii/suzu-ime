@@ -186,6 +186,35 @@ public class AppearanceViewModelTests
     }
 
     [Fact]
+    public async Task Highlight_weight_follows_bold_until_set_and_keeps_old_switch_in_sync()
+    {
+        _service.Appearance = new AppearanceSettings("horizontal", 16, 5, true, "system") { BoldHighlight = true };
+        AppearanceViewModel vm = Create();
+        vm.SaveDelay = TimeSpan.FromMilliseconds(20);
+        await vm.ActivateAsync(CancellationToken.None);
+
+        Assert.Equal(400, vm.TextWeight);
+        Assert.Equal(600, vm.HighlightWeight);   // 跟随：旧开关开着按 600
+        Assert.Equal(400, vm.LabelWeight);
+
+        vm.TextWeight = 300;
+        Assert.Equal(300, vm.LabelWeight);       // 序号跟随候选文字
+
+        vm.HighlightWeight = 520;                // 收到 50 的倍数，低于 600 时旧开关跟着关
+        await vm.PendingSave;
+        Assert.Equal(500, vm.HighlightWeight);
+        AppearanceSettings saved = _service.SavedAppearance!;
+        Assert.False(saved.BoldHighlight);
+        Assert.Equal(500, saved.Extras.Number("highlight_font_weight"));
+        Assert.Equal(300, saved.Extras.Number("font_weight"));
+        Assert.Equal(0, saved.Extras.Number("label_font_weight"));
+
+        vm.HighlightWeight = 750;
+        await vm.PendingSave;
+        Assert.True(_service.SavedAppearance!.BoldHighlight);
+    }
+
+    [Fact]
     public async Task Custom_colors_survive_switching_theme_away_and_back()
     {
         var custom = new AppearanceColors("#111111", "#222222", "#333333", "#444444", "#555555", "#666666");
@@ -269,13 +298,13 @@ public class MigrationViewModelTests
         Assert.True(vm.IsPreviewVisible);
         Assert.True(vm.CanStartMigration);
         Assert.Contains("找到 3 个词库（约 2.0 KB），其中 1 个", vm.PreviewSummary);
-        Assert.Equal("查找完成", _feedback.Last.Title);
+        Assert.Equal("找到 3 个词库", _feedback.Last.Title);
 
         await vm.ExecuteCommand.ExecuteAsync(null);
 
         Assert.Equal((@"C:\Rime", true), _service.ExecutedWith);
         Assert.Equal(FeedbackSeverity.Success, _feedback.Last.Severity);
-        Assert.Contains("已导入 2 个词库，跳过 1 个", _feedback.Last.Message);
+        Assert.Equal("已导入 2 个词库，跳过 1 个", _feedback.Last.Title);
         Assert.Equal(0, _busy.Active);
     }
 
@@ -302,7 +331,7 @@ public class MigrationViewModelTests
         await vm.PreviewCommand.ExecuteAsync(null);
 
         Assert.False(vm.CanStartMigration);
-        Assert.Equal("这个文件夹里没有可导入的词库。", _feedback.Last.Message);
+        Assert.Equal("没有可导入的词库", _feedback.Last.Title);
     }
 
     [Fact]
@@ -315,7 +344,7 @@ public class MigrationViewModelTests
         await vm.PreviewCommand.ExecuteAsync(null);
 
         Assert.False(vm.IsPreviewVisible);
-        Assert.Equal("没有找到小狼毫数据", _feedback.Last.Title);
+        Assert.Equal("这个目录里没有小狼毫数据", _feedback.Last.Title);
     }
 
     [Fact]
@@ -326,7 +355,7 @@ public class MigrationViewModelTests
 
         await vm.PreviewCommand.ExecuteAsync(null);
 
-        Assert.Equal("请先选择目录", _feedback.Last.Title);
+        Assert.Equal("请先选择小狼毫的数据目录", _feedback.Last.Title);
         Assert.Equal(0, _busy.Begun);
     }
 

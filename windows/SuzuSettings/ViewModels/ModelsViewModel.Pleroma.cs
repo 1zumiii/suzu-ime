@@ -618,7 +618,7 @@ public sealed partial class ModelsViewModel
     {
         if (Draft is { Preset: null } draft && await CommitFusionAsync(draft))
         {
-            Feedback.Show(FeedbackSeverity.Success, "已启用组合推理", "下一次按键生效，不用重新部署。");
+            Feedback.Show(FeedbackSeverity.Success, "已启用组合推理", "");
         }
     }
 
@@ -665,7 +665,7 @@ public sealed partial class ModelsViewModel
             SetFusionIntent(null);
             if (await WriteAsync(new Dictionary<string, object> { ["enabled"] = true, ["mode"] = "single", ["id_single"] = id }))
             {
-                Feedback.Show(FeedbackSeverity.Success, "已切换模型", "下一次按键生效，不用重新部署。");
+                Feedback.Show(FeedbackSeverity.Success, "已切换模型", "");
             }
         });
 

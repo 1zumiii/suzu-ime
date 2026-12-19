@@ -382,7 +382,7 @@ extension SettingsStore {
                 reloadSkinPreview()
                 AppearanceSettings.notifyChanged()
                 pruneSkins()
-                notice(String(localized: "已应用外观。关闭设置前，可从右上角菜单恢复上一次的外观。"), .success)
+                notice(String(localized: "已应用外观"), .success)
             } catch {
                 notice(String(localized: "导入失败：\(error.localizedDescription)"), .error)
             }

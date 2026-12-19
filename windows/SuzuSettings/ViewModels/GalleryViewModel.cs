@@ -195,7 +195,7 @@ public sealed partial class GalleryViewModel : PageViewModelBase
         if (Library is not ThemeLibrary lib) return;
         if (IsBusy || _appearance.SkinBusy)
         {
-            Feedback.Show(FeedbackSeverity.Warning, failTitle, "正在处理其他外观，请稍后再试");
+            Feedback.Show(FeedbackSeverity.Warning, failTitle, "正在处理其他外观");
             return;
         }
         IsBusy = true;
@@ -239,8 +239,8 @@ public sealed partial class GalleryViewModel : PageViewModelBase
             return;
         }
         var (ok, failed, last) = await Task.Run(() => lib.ImportMany(zips));
-        if (failed == 0) Feedback.Show(FeedbackSeverity.Success, "导入完成", $"已批量导入 {ok} 个外观");
-        else if (ok > 0) Feedback.Show(FeedbackSeverity.Warning, "部分导入失败", $"已导入 {ok} 个外观，{failed} 个失败");
+        if (failed == 0) Feedback.Show(FeedbackSeverity.Success, $"已导入 {ok} 个外观", "");
+        else if (ok > 0) Feedback.Show(FeedbackSeverity.Warning, $"已导入 {ok} 个外观，{failed} 个失败", "");
         else Feedback.Show(FeedbackSeverity.Error, "导入失败", last ?? "无法读取外观包");
     });
 

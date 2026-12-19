@@ -181,6 +181,53 @@ public sealed partial class AppearanceViewModel
     public void ResetAiBadgeColor() => SetX("color_ai_badge", "");
 
     /// <summary>标志大小，50%～200%，以注释字号为 100%。</summary>
+    // ---------------------------------------------------------------- 字重
+
+    /// <summary>候选文字字重（100～900）。</summary>
+    public double TextWeight
+    {
+        get => N("font_weight");
+        set => SetNumber("font_weight", Math.Round(value / 50) * 50);
+    }
+
+    /// <summary>
+    /// 高亮词字重：显示实际用的值（跟随时按“加粗”开关展开）；一拖就成了单独的值。
+    /// 同时把旧开关 bold_highlight 设成“是否 ≥ 600”，旧版候选框照样知道要不要加粗。
+    /// </summary>
+    public double HighlightWeight
+    {
+        get
+        {
+            double own = N("highlight_font_weight");
+            if (own > 0) return own;
+            return BoldHighlight ? Math.Max(600, TextWeight) : TextWeight;
+        }
+        set
+        {
+            double w = Math.Clamp(Math.Round(value / 50) * 50, 100, 900);
+            bool bold = w >= 600;
+            if (BoldHighlight != bold)
+            {
+                bool wasLoading = _loading;
+                _loading = true;   // 两项一起改，只存一次
+                BoldHighlight = bold;
+                _loading = wasLoading;
+            }
+            SetNumber("highlight_font_weight", w);
+        }
+    }
+
+    /// <summary>序号与标志字重：跟随时等于候选文字字重。</summary>
+    public double LabelWeight
+    {
+        get
+        {
+            double own = N("label_font_weight");
+            return own > 0 ? own : TextWeight;
+        }
+        set => SetNumber("label_font_weight", Math.Clamp(Math.Round(value / 50) * 50, 100, 900));
+    }
+
     public double BadgeScalePercent
     {
         get => Math.Round(N("badge_scale") * 100);
