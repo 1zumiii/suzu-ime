@@ -123,7 +123,9 @@ enum ThemeArchive {
         return name
     }
 
-    static func export(_ settings: AppearanceSettings, from dir: URL, to output: URL) throws {
+    /// author、signature 只在画廊导出时传入，让作者名和官方签名随包流转；接收方导入时仍会重新验签。
+    static func export(_ settings: AppearanceSettings, from dir: URL, to output: URL,
+                       author: String = "", signature: String? = nil) throws {
         try workspace { root in
             let skins = SkinImages.directory(in: root)
             try FileManager.default.createDirectory(at: skins, withIntermediateDirectories: true)
@@ -142,6 +144,9 @@ enum ThemeArchive {
             guard var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(result)) as? [String: Any]
             else { throw Failure.invalid }
             json["suzuThemeVersion"] = 1
+            let cleanAuthor = author.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleanAuthor.isEmpty { json["author"] = String(cleanAuthor.prefix(40)) }
+            if let signature, !signature.isEmpty { json["suzuThemeSignature"] = signature }
             try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys])
                 .write(to: root.appendingPathComponent("appearance.json"))
             _ = try run("zip", ["-q", "-X", "-r", "theme.zip", "appearance.json", "skins"], in: root, limit: 4096)

@@ -98,7 +98,10 @@ struct GalleryView: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 16)
         }
-        .onAppear { library.refresh() }
+        .onAppear {
+            library.refresh()
+            library.loadOfficialDigests()
+        }
         .task(id: onlineMode) {
             if onlineMode && online.phase == .idle { await online.load() }
         }
@@ -352,6 +355,11 @@ private struct GalleryReorderDropDelegate: DropDelegate {
     @Binding var draggingId: String?
     let library: ThemeLibraryStore
 
+    /// 只接收画廊卡片自己的拖动；外部拖进来的文字或文件交给外层的导入处理。
+    func validateDrop(info: DropInfo) -> Bool {
+        draggingId != nil
+    }
+
     func dropEntered(info: DropInfo) {
         guard let sourceId = draggingId, sourceId != targetId else { return }
         withAnimation(.easeInOut(duration: 0.18)) {
@@ -365,6 +373,7 @@ private struct GalleryReorderDropDelegate: DropDelegate {
     }
 
     func performDrop(info: DropInfo) -> Bool {
+        guard draggingId != nil else { return false }
         draggingId = nil
         return true
     }
@@ -446,6 +455,7 @@ private struct GalleryThemeCard: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(busy)   // 覆盖更新会整体替换文件夹，期间写入的收藏状态会丢
                 .help(item.meta.favorite ? "取消收藏" : "收藏")
                 .accessibilityLabel(item.meta.favorite ? "取消收藏" : "收藏")
                 Text(item.meta.source.title)

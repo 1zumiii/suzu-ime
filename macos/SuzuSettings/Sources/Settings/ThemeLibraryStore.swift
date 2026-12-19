@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import Foundation
+import ImageIO
 import UniformTypeIdentifiers
 
 enum GalleryThemeSource: String, Codable, CaseIterable, Sendable {
@@ -92,89 +93,6 @@ struct GalleryThemeMeta: Codable, Equatable, Sendable {
     }
 }
 
-/// 官方作者验真：只信内容指纹（内置官方包）或 Ed25519 公钥签名，绝不信任包内自称的 author/verified 字符串。
-enum ThemeVerification {
-    /// 未来填入官方 Ed25519 公钥（Raw 32 bytes Base64），即可对外部 ZIP 包离线验签。
-    static let officialPublicKeyBase64: String? = "5IdJBExt2HtCR6Ua21qovgh4j5sNs4YjdrxnnbhMz30="
-    static let officialAuthorName = "1zumiii"
-
-    /// 对规范化后的外观设置（去除本机文件名与随机 ID）与所有引用图片计算确定性 SHA-256。
-    static func contentDigest(settings: AppearanceSettings, in dir: URL) -> String? {
-        var hasher = SHA256()
-        var normalized = settings.clamped()
-        normalized.otherBasicStyle = nil
-
-        var fileDigests: [(role: String, hex: String)] = []
-        func hashFile(_ name: String, role: String) -> String {
-            guard !name.isEmpty,
-                  let url = SkinImages.url(name, in: dir),
-                  let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
-                return ""
-            }
-            let d = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-            fileDigests.append((role, d))
-            return role
-        }
-
-        normalized.backgroundImage = hashFile(normalized.backgroundImage, role: "01-background")
-        normalized.backgroundSource = hashFile(normalized.backgroundSource, role: "01-background-original")
-        normalized.widgetImage = hashFile(normalized.widgetImage, role: "02-widget")
-        normalized.widgetSource = hashFile(normalized.widgetSource, role: "02-widget-original")
-        normalized.frameImage = hashFile(normalized.frameImage, role: "03-frame")
-        normalized.frameSource = hashFile(normalized.frameSource, role: "03-frame-original")
-        for key in normalized.framePieces.keys.sorted() {
-            if let n = normalized.framePieces[key] {
-                normalized.framePieces[key] = hashFile(n, role: "03-\(key)")
-            }
-        }
-        for key in normalized.framePieceSources.keys.sorted() {
-            if let n = normalized.framePieceSources[key] {
-                normalized.framePieceSources[key] = hashFile(n, role: "03-\(key)-original")
-            }
-        }
-
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        guard let json = try? encoder.encode(normalized) else { return nil }
-        hasher.update(data: Data("suzu-theme-v1\n".utf8))
-        hasher.update(data: json)
-        for (role, hex) in fileDigests.sorted(by: { $0.role < $1.role }) {
-            hasher.update(data: Data("\n\(role):\(hex)".utf8))
-        }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-
-    static func computeOfficialBundleDigests() -> Set<String> {
-        var set: Set<String> = []
-        let fm = FileManager.default
-        for preset in ThemePreset.all {
-            guard let url = preset.url else { continue }
-            let temp = fm.temporaryDirectory.appendingPathComponent("suzu-verify-\(UUID().uuidString)", isDirectory: true)
-            defer { try? fm.removeItem(at: temp) }
-            guard let contents = try? ThemeArchive.read(url) else { continue }
-            do {
-                try contents.install(in: temp, settings: contents.settings)
-                if let digest = contentDigest(settings: contents.settings, in: temp) {
-                    set.insert(digest)
-                }
-            } catch {
-                continue
-            }
-        }
-        return set
-    }
-
-    static func verifySignature(_ signatureBase64: String, digestHex: String) -> Bool {
-        guard let pubB64 = officialPublicKeyBase64,
-              let pubData = Data(base64Encoded: pubB64),
-              let sigData = Data(base64Encoded: signatureBase64),
-              let pubKey = try? Curve25519.Signing.PublicKey(rawRepresentation: pubData) else {
-            return false
-        }
-        return pubKey.isValidSignature(sigData, for: Data(digestHex.utf8))
-    }
-}
-
 struct GalleryThemeItem: Identifiable, Equatable, Sendable {
     var meta: GalleryThemeMeta
     var folderURL: URL
@@ -206,6 +124,8 @@ final class ThemeLibraryStore: ObservableObject {
     }
 
     private var toastTask: Task<Void, Never>?
+    /// 下一次 toast 赋值是否为“进行中”提示（不自动消失）。不再靠匹配“正在”二字，换语言后也成立。
+    private var toastIsProgress = false
     private var previewCache: [String: GalleryPreviewMedia] = [:]
     private var verifiedCache: [String: Bool] = [:]
     private var digestCache: [String: String] = [:]
@@ -224,14 +144,21 @@ final class ThemeLibraryStore: ObservableObject {
         self.userDataDir = userDataDir
         self.activeThemeId = UserDefaults.standard.string(forKey: Self.activeIdKey)
         refresh()
-        loadOfficialDigests()
+        // 官方预设摘要要解压、落盘、哈希全部内置外观包，只在打开画廊页时才算（见 GalleryView.onAppear）
+    }
+
+    private func showProgress(_ text: String) {
+        toastIsProgress = true
+        toast = text
     }
 
     private func scheduleToastDismiss() {
         toastTask?.cancel()
+        let sticky = toastIsProgress
+        toastIsProgress = false
         guard let current = toast, !current.isEmpty else { return }
-        // “正在…”这类进行中提示不提前消掉，等完成后的结果提示再自动淡出
-        if current.contains("正在") { return }
+        // 进行中提示不提前消掉，等完成后的结果提示再自动淡出
+        if sticky { return }
         toastTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(2500))
             guard !Task.isCancelled, let self, self.toast == current else { return }
@@ -239,7 +166,7 @@ final class ThemeLibraryStore: ObservableObject {
         }
     }
 
-    private func loadOfficialDigests() {
+    func loadOfficialDigests() {
         guard !didComputeOfficialDigests else { return }
         didComputeOfficialDigests = true
         Task {
@@ -309,25 +236,36 @@ final class ThemeLibraryStore: ObservableObject {
         filteredItems(for: filter).count
     }
 
+    /// 卡片只有约 400×112 pt，按最长边 2048 像素取缩略图即可；原先整图解码，外观包里的大图（最多 6400 万像素）
+    /// 会在主线程解出数百 MB 并常驻 previewCache。小于上限的图按原尺寸返回，像素画不受影响。
+    nonisolated private static func previewImage(_ url: URL, maxPixel: Int = 2048) -> CGImage? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              CGImageSourceGetCount(src) > 0 else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary)
+    }
+
     func preview(for item: GalleryThemeItem) -> GalleryPreviewMedia {
         if let cached = previewCache[item.id] { return cached }
         var media = GalleryPreviewMedia()
         if item.settings.decorationsEnabled {
             if !item.settings.backgroundImage.isEmpty,
-               let url = SkinImages.url(item.settings.backgroundImage, in: item.folderURL),
-               let anim = SkinImages.load(url, maxFrames: 1) {
-                media.background = anim.frames.first
+               let url = SkinImages.url(item.settings.backgroundImage, in: item.folderURL) {
+                media.background = Self.previewImage(url)
             }
             if !item.settings.widgetImage.isEmpty,
-               let url = SkinImages.url(item.settings.widgetImage, in: item.folderURL),
-               let anim = SkinImages.load(url, maxFrames: 1) {
-                media.widget = anim.frames.first
+               let url = SkinImages.url(item.settings.widgetImage, in: item.folderURL) {
+                media.widget = Self.previewImage(url, maxPixel: 512)
             }
             if let topName = item.settings.framePieces[FramePiece.top.rawValue],
                !topName.isEmpty,
-               let url = SkinImages.url(topName, in: item.folderURL),
-               let anim = SkinImages.load(url, maxFrames: 1) {
-                media.frameTop = anim.frames.first
+               let url = SkinImages.url(topName, in: item.folderURL) {
+                media.frameTop = Self.previewImage(url)
             }
         }
         media.animated = ThemeMotion.isAnimated(item.settings, in: item.folderURL)
@@ -365,8 +303,11 @@ final class ThemeLibraryStore: ObservableObject {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         var loaded: [GalleryThemeItem] = []
+        var seenIds = Set<String>()
 
-        for dir in dirs {
+        // 按文件夹名排序后去重：在 Finder 里复制主题文件夹会得到 meta.id 相同的两份，只保留一份，
+        // 否则 ForEach 出现重复 id，拖拽排序后 order.json 也会写入重复 id。
+        for dir in dirs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             guard (try? dir.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { continue }
             let metaURL = dir.appendingPathComponent(GalleryThemeMeta.fileName)
             let appURL = dir.appendingPathComponent(AppearanceSettings.fileName)
@@ -376,11 +317,14 @@ final class ThemeLibraryStore: ObservableObject {
                   let settings = try? JSONDecoder().decode(AppearanceSettings.self, from: appData) else {
                 continue
             }
+            guard seenIds.insert(meta.id).inserted else { continue }
             loaded.append(GalleryThemeItem(meta: meta, folderURL: dir, settings: settings.clamped()))
         }
 
         let savedOrder = loadOrder()
-        let orderIndex = Dictionary(uniqueKeysWithValues: savedOrder.enumerated().map { ($0.element, $0.offset) })
+        // order.json 可能被手工改过或含重复 id，uniqueKeysWithValues 遇到重复键会直接崩溃
+        let orderIndex = Dictionary(savedOrder.enumerated().map { ($0.element, $0.offset) },
+                                    uniquingKeysWith: { first, _ in first })
         loaded.sort { lhs, rhs in
             switch (orderIndex[lhs.id], orderIndex[rhs.id]) {
             case let (l?, r?): return l < r
@@ -413,7 +357,7 @@ final class ThemeLibraryStore: ObservableObject {
     /// 把当前「方寸绘境」外观保存为画廊中的独立自制主题。
     func saveCurrent(name: String, author: String = "", from settingsStore: SettingsStore, onDone: (@MainActor (Bool) -> Void)? = nil) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !busy else { return }
+        guard !trimmed.isEmpty, !busy, !settingsStore.skinBusy, !settingsStore.themeBusy else { return }
         let current = settingsStore.appearance
         let srcDir = settingsStore.userDataDir
         let root = themesRoot
@@ -421,7 +365,7 @@ final class ThemeLibraryStore: ObservableObject {
         let id = UUID().uuidString.lowercased()
         let dest = root.appendingPathComponent(id, isDirectory: true)
         busy = true
-        toast = String(localized: "正在保存外观…")
+        showProgress(String(localized: "正在保存外观…"))
 
         Task {
             defer { busy = false }
@@ -465,7 +409,7 @@ final class ThemeLibraryStore: ObservableObject {
 
     /// 用当前「方寸绘境」外观覆盖更新一个已有画廊主题。
     func overwrite(_ item: GalleryThemeItem, from settingsStore: SettingsStore) {
-        guard !busy else { return }
+        guard !busy, !settingsStore.skinBusy, !settingsStore.themeBusy else { return }
         let current = settingsStore.appearance
         let srcDir = settingsStore.userDataDir
         let root = themesRoot
@@ -485,7 +429,7 @@ final class ThemeLibraryStore: ObservableObject {
             signature: nil
         )
         busy = true
-        toast = String(localized: "正在更新外观…")
+        showProgress(String(localized: "正在更新外观…"))
 
         Task {
             defer { busy = false }
@@ -540,10 +484,13 @@ final class ThemeLibraryStore: ObservableObject {
             importArchive(from: zips[0], applyAfter: applySingle, to: settingsStore)
             return
         }
-        guard !busy, !settingsStore.skinBusy, !settingsStore.themeBusy else { return }
+        guard !busy, !settingsStore.skinBusy, !settingsStore.themeBusy else {
+            toast = String(localized: "正在处理其他外观，请稍后再导入")
+            return
+        }
         let root = themesRoot
         busy = true
-        toast = String(localized: "正在导入 \(zips.count) 个外观包…")
+        showProgress(String(localized: "正在导入 \(zips.count) 个外观包…"))
 
         Task {
             defer { busy = false }
@@ -601,14 +548,17 @@ final class ThemeLibraryStore: ObservableObject {
 
     /// 导入 ZIP 外观包进本地画廊，并按需立即应用到候选框。
     func importArchive(from url: URL, customName: String? = nil, applyAfter: Bool = true, to settingsStore: SettingsStore) {
-        guard !busy, !settingsStore.skinBusy, !settingsStore.themeBusy else { return }
+        guard !busy, !settingsStore.skinBusy, !settingsStore.themeBusy else {
+            toast = String(localized: "正在处理其他外观，请稍后再导入")
+            return
+        }
         let root = themesRoot
         let id = UUID().uuidString.lowercased()
         let dest = root.appendingPathComponent(id, isDirectory: true)
         let name = (customName?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
             ?? ThemeArchive.suggestedName(for: url)
         busy = true
-        toast = String(localized: "正在导入外观包…")
+        showProgress(String(localized: "正在导入外观包…"))
 
         Task {
             defer { busy = false }
@@ -659,7 +609,7 @@ final class ThemeLibraryStore: ObservableObject {
         let current = settingsStore.appearance
         let targetDir = settingsStore.userDataDir
         settingsStore.themeBusy = true
-        toast = String(localized: "正在应用外观…")
+        showProgress(String(localized: "正在应用外观…"))
 
         Task {
             defer { settingsStore.themeBusy = false }
@@ -670,6 +620,12 @@ final class ThemeLibraryStore: ObservableObject {
                     try contents.install(in: targetDir, settings: next)
                     return next
                 }.value
+                guard settingsStore.appearance == current else {
+                    // 复制期间外观已被改动：install 已写了 appearance.json，写回内存里的当前值，避免两边不一致
+                    try? settingsStore.appearance.save(to: targetDir)
+                    toast = String(localized: "当前外观已更改，请重新应用")
+                    return
+                }
                 settingsStore.previousAppearance = current
                 settingsStore.appearance = applied
                 settingsStore.reloadSkinPreview()
@@ -707,13 +663,15 @@ final class ThemeLibraryStore: ObservableObject {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let settings = item.settings
         let dir = item.folderURL
+        let author = item.meta.author
+        let signature = item.meta.signature
         busy = true
-        toast = String(localized: "正在导出外观…")
+        showProgress(String(localized: "正在导出外观…"))
         Task {
             defer { busy = false }
             do {
                 try await Task.detached(priority: .userInitiated) {
-                    try ThemeArchive.export(settings, from: dir, to: url)
+                    try ThemeArchive.export(settings, from: dir, to: url, author: author, signature: signature)
                 }.value
                 toast = String(localized: "已导出：\(item.meta.name)")
             } catch {
