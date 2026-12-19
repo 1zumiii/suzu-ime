@@ -67,6 +67,9 @@ public sealed partial class AppearanceViewModel
     /// <summary>用户数据目录（suzu_appearance.json 所在处）。读不到服务状态时用默认位置。</summary>
     private string? _userDir;
 
+    /// <summary>用户数据目录；页面还没读到时为 null。方寸画廊据此找 gallery\ 目录。</summary>
+    public string? UserDir => string.IsNullOrEmpty(_userDir) ? null : _userDir;
+
     /// <summary>skins 目录（与服务端、候选框的 SkinsDir 相同）。</summary>
     public string? SkinsDir => string.IsNullOrEmpty(_userDir) ? null : Path.Combine(_userDir, "skins");
 
@@ -159,24 +162,60 @@ public sealed partial class AppearanceViewModel
     /// </summary>
     public async Task ImportThemeAsync(string zipPath)
     {
-        if (!_loaded || SkinBusy || SkinsDir is not string skinsDir) return;
+        await ApplyPackageAsync(() => AppearanceArchive.Read(zipPath), "导入失败", "已应用外观");
+    }
+
+    /// <summary>
+    /// 应用方寸画廊里的一项外观：读画廊文件夹里的外观包，走与导入外观包相同的流程（展示图交服务端 skin.normalize）。
+    /// 成功时返回应用后的外观（画廊据此标“当前使用”），失败或外观在读包期间被改动时返回 null（已提示）。
+    /// </summary>
+    public Task<AppearanceSettings?> ApplyGalleryThemeAsync(GalleryThemeItem item) =>
+        ApplyPackageAsync(() => AppearanceArchive.ReadFolder(item.Folder), "应用失败", "已应用外观：" + item.Meta.Name);
+
+    /// <summary>
+    /// 把当前外观打成外观包文件表，供方寸画廊保存或覆盖（Mac ThemeArchive.snapshot）。外观页没读到外观、正在处理图片时返回 null。
+    /// author 写进包里的 appearance.json，随包流转。
+    /// </summary>
+    public async Task<(IReadOnlyDictionary<string, byte[]> Package, AppearanceSettings Current)?> SnapshotForGalleryAsync(string author = "")
+    {
+        if (!_loaded || SkinBusy || SkinsDir is not string skinsDir) return null;
+        AppearanceSettings s = ToSettings();
+        AppearanceColors colors = DisplayColors;
+        return await RunSkinJobAsync(async () =>
+        {
+            try
+            {
+                Dictionary<string, byte[]> package = await Task.Run(() => AppearanceArchive.BuildPackage(s, colors, skinsDir, author));
+                return ((IReadOnlyDictionary<string, byte[]>)package, s);
+            }
+            catch (Exception ex) when (IsArchiveError(ex))
+            {
+                Feedback.Show(FeedbackSeverity.Error, "保存失败", ArchiveMessage(ex));
+                return ((IReadOnlyDictionary<string, byte[]>, AppearanceSettings)?)null;
+            }
+        });
+    }
+
+    private async Task<AppearanceSettings?> ApplyPackageAsync(Func<AppearanceArchive.Contents> readPackage, string failTitle, string successTitle)
+    {
+        if (!_loaded || SkinBusy || SkinsDir is not string skinsDir) return null;
         AppearanceSettings current = ToSettings();
-        await RunSkinJobAsync(async () =>
+        return await RunSkinJobAsync(async () =>
         {
             AppearanceArchive.Contents contents;
             try
             {
-                contents = await Task.Run(() => AppearanceArchive.Read(zipPath));
+                contents = await Task.Run(readPackage);
             }
             catch (Exception ex) when (IsArchiveError(ex))
             {
-                Feedback.Show(FeedbackSeverity.Error, "导入失败", ArchiveMessage(ex));
-                return false;
+                Feedback.Show(FeedbackSeverity.Error, failTitle, ArchiveMessage(ex));
+                return null;
             }
             if (ToSettings() != current)
             {
-                Feedback.Show(FeedbackSeverity.Warning, "导入失败", "当前外观已更改，请重新导入");
-                return false;
+                Feedback.Show(FeedbackSeverity.Warning, failTitle, "当前外观已更改，请重新导入");
+                return null;
             }
             AppearanceSettings next = AppearanceFormat.AdoptOtherStyle(contents.Settings, current) with
             {
@@ -207,8 +246,8 @@ public sealed partial class AppearanceViewModel
                         if (!res.Ok)
                         {
                             await _service.RemoveSkinsAsync(createdSkins);
-                            Feedback.Show(FeedbackSeverity.Error, "导入失败", res.Error ?? "无法处理外观包中的图片");
-                            return false;
+                            Feedback.Show(FeedbackSeverity.Error, failTitle, res.Error ?? "无法处理外观包中的图片");
+                            return null;
                         }
                         Remember(res);
                         normName = res.Image;
@@ -235,8 +274,8 @@ public sealed partial class AppearanceViewModel
             catch (Exception ex) when (IsArchiveError(ex))
             {
                 await _service.RemoveSkinsAsync(createdSkins);
-                Feedback.Show(FeedbackSeverity.Error, "导入失败", ArchiveMessage(ex));
-                return false;
+                Feedback.Show(FeedbackSeverity.Error, failTitle, ArchiveMessage(ex));
+                return null;
             }
             finally
             {
@@ -247,14 +286,15 @@ public sealed partial class AppearanceViewModel
             if (!ok)
             {
                 await _service.RemoveSkinsAsync(createdSkins);
-                Feedback.Show(FeedbackSeverity.Error, "导入失败", error ?? "外观没有保存");
-                return false;
+                Feedback.Show(FeedbackSeverity.Error, failTitle, error ?? "外观没有保存");
+                return null;
             }
             _previous = current;
             ApplySettings(next);
             OnPropertyChanged(nameof(CanRestorePrevious));
-            Feedback.Show(FeedbackSeverity.Success, "已应用外观", "关闭设置前，可从预览右上角的 ⋯ 菜单恢复上一次的外观。");
-            return true;
+            await PruneSkinsAsync();
+            Feedback.Show(FeedbackSeverity.Success, successTitle, "关闭设置前，可从预览右上角的 ⋯ 菜单恢复上一次的外观。");
+            return (AppearanceSettings?)next;
         });
     }
 
@@ -332,8 +372,52 @@ public sealed partial class AppearanceViewModel
             _previous = null;
             ApplySettings(previous);
             OnPropertyChanged(nameof(CanRestorePrevious));
+            await PruneSkinsAsync();
             return true;
         });
+    }
+
+    /// <summary>
+    /// 回收 skins 里当前外观和上一次外观都不再引用的图片（Mac pruneSkins，G5）。每次导入或从画廊应用外观都会写一套新图片，
+    /// 不回收的话 skins 只增不减。只删 Suzu 按用途命名的文件：外观包原图（01-、02-、03- 开头）和服务端处理出的图
+    /// （background-、widget-、frame-、piece- 开头）；像素挂件旁的 SVG 跟着它的 PNG 走。删除失败只留下孤儿文件，不影响外观。
+    /// </summary>
+    private async Task PruneSkinsAsync()
+    {
+        if (SkinsDir is not string dir || !Directory.Exists(dir)) return;
+        var keep = new HashSet<string>(ReferencedImages(ToSettings()), StringComparer.Ordinal);
+        if (_previous is AppearanceSettings prev) keep.UnionWith(ReferencedImages(prev));
+        List<string> remove;
+        try
+        {
+            remove = Directory.EnumerateFiles(dir).Select(Path.GetFileName).OfType<string>()
+                .Where(n => IsPrunable(n, keep)).ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+        if (remove.Count == 0) return;
+        foreach (string n in remove) _imageInfo.Remove(n);
+        await _service.RemoveSkinsAsync(remove);
+    }
+
+    private static readonly string[] PrunablePrefixes = { "01-", "02-", "03-", "background-", "widget-", "frame-", "piece-" };
+
+    internal static bool IsPrunable(string name, IReadOnlySet<string> keep)
+    {
+        if (keep.Contains(name) || !AppearanceSchema.IsValidFileName(name)) return false;
+        if (!PrunablePrefixes.Any(p => name.StartsWith(p, StringComparison.Ordinal))) return false;
+        if (name.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) && keep.Contains(name[..^4] + ".png")) return false;
+        return true;
+    }
+
+    /// <summary>外观（含关闭的装饰）引用的全部图片文件名。</summary>
+    internal static IEnumerable<string> ReferencedImages(AppearanceSettings s)
+    {
+        Dictionary<string, object> flat = AppearanceFormat.ToFlat(s);
+        return AppearanceSchema.Keys.Where(k => k.Kind == AppearanceKind.File)
+            .Select(k => flat.GetValueOrDefault(k.Key) as string ?? "").Where(n => n.Length > 0);
     }
 
     /// <summary>供页面层未预料异常兜底提示（C1）。</summary>

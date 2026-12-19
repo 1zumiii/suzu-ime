@@ -26,9 +26,11 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         bool safeOnly,
         string? onlyGroup = null,
         string? excludeGroup = null,
-        SettingsSnapshotStore? snapshots = null)
+        SettingsSnapshotStore? snapshots = null,
+        ShuangpinMemory? shuangpinMemory = null)
         : base(feedback, busy)
     {
+        _shuangpinMemory = shuangpinMemory ?? new ShuangpinMemory();
         _service = service;
         _snapshots = snapshots ?? new SettingsSnapshotStore(service);
         _status = status;
@@ -120,6 +122,8 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         }
         LoadError = "";
         Apply(fresh);
+        _activation = cancellationToken;
+        RestartShuangpinWatch();
     }
 
     [RelayCommand]
@@ -209,6 +213,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
     {
         OnPropertyChanged(nameof(CanResetDefaults));
         if (sender is ChoiceFieldViewModel) UpdateDependencies();
+        if (sender is ChoiceFieldViewModel { Path: ShuangpinState.SchemePath } sp) OnShuangpinChanged(sp);
         _saveCts?.Cancel();
         _saveCts?.Dispose();
         var cts = new CancellationTokenSource();

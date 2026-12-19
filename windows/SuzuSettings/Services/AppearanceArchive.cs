@@ -19,8 +19,21 @@ public static class AppearanceArchive
         public InvalidArchiveException(string message) : base(message) { }
     }
 
-    /// <summary>读出的外观包：外观（行为项取默认值，由调用方换成本机的）和要写进 skins 的图片。</summary>
-    public sealed record Contents(AppearanceSettings Settings, IReadOnlyDictionary<string, byte[]> Images);
+    /// <summary>
+    /// 读出的外观包：外观（行为项取默认值，由调用方换成本机的）和要写进 skins 的图片。
+    /// 作者只用于展示（已去掉控制字符）；签名取自包内 signature.txt，未验证，须用 <see cref="ThemeVerification"/> 核对。
+    /// PackageFiles 是包里 appearance.json 与它引用的 skins/ 图片的原样字节，画廊存档与原样导出用，PackageDigest 是它们的指纹。
+    /// </summary>
+    public sealed record Contents(AppearanceSettings Settings, IReadOnlyDictionary<string, byte[]> Images)
+    {
+        public string Author { get; init; } = "";
+        public string? Signature { get; init; }
+        public string? PackageDigest { get; init; }
+        public IReadOnlyDictionary<string, byte[]> PackageFiles { get; init; } = new Dictionary<string, byte[]>();
+    }
+
+    /// <summary>按包内路径读一个文件；没有这个文件返回 null，超过 maxBytes 时抛出“过大”。</summary>
+    private delegate byte[]? EntryReader(string path, long maxBytes);
 
     /// <summary>各个图片字段在包里的文件名前缀，与 Mac 相同。</summary>
     private static IEnumerable<(string Key, string Role)> Roles()
@@ -38,12 +51,19 @@ public static class AppearanceArchive
         }
     }
 
-    /// <summary>导出当前外观。colors 是当前实际显示的配色。包含已关闭的装饰引用的图片和原图。</summary>
-    public static void Export(AppearanceSettings s, AppearanceColors colors, string skinsDir, string outputPath)
+    /// <summary>
+    /// 导出当前外观。colors 是当前实际显示的配色。包含已关闭的装饰引用的图片和原图。
+    /// author 只在从方寸画廊导出时传入，让作者名随包流转（接收方只用于展示）。
+    /// </summary>
+    public static void Export(AppearanceSettings s, AppearanceColors colors, string skinsDir, string outputPath, string author = "") =>
+        WriteZip(BuildPackage(s, colors, skinsDir, author), null, outputPath);
+
+    /// <summary>把外观打成外观包的文件表（appearance.json 与 skins/ 图片，路径到内容）。</summary>
+    public static Dictionary<string, byte[]> BuildPackage(AppearanceSettings s, AppearanceColors colors, string skinsDir, string author = "")
     {
         Dictionary<string, object> flat = AppearanceFormat.ToFlat(s);
         var names = new Dictionary<string, string>();
-        var files = new List<(string Entry, string Path)>();
+        var files = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         long total = 0;
         foreach (var (key, role) in Roles())
         {
@@ -54,29 +74,47 @@ public static class AppearanceArchive
             if (!File.Exists(path)) throw new InvalidArchiveException("找不到外观所需的图片：" + name);
             total += new FileInfo(path).Length;
             if (total > MaxBytes) throw new InvalidArchiveException("外观包或图片过大");
-            string entry = role + "." + (SniffExtension(File.ReadAllBytes(path)) ?? "png");
+            byte[] bytes = File.ReadAllBytes(path);
+            string entry = role + "." + (SniffExtension(bytes) ?? "png");
             names[name] = entry;
-            files.Add(("skins/" + entry, path));
+            files["skins/" + entry] = bytes;
         }
 
         JsonObject mac = AppearanceFormat.ToMac(s, colors, names);
-        // 用随机后缀临时文件，失败时清理，避免残留 .tmp 导致后续同名导出一直失败（C7）
+        string cleanAuthor = ThemeVerification.SanitizedAuthor(author);
+        if (cleanAuthor.Length > 0) mac["author"] = cleanAuthor;
+        files["appearance.json"] = new UTF8Encoding(false).GetBytes(Sorted(mac).ToJsonString(new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        }));
+        return files;
+    }
+
+    /// <summary>
+    /// 把外观包文件表写成 ZIP。signature 非空时另写 signature.txt（不计入指纹）。
+    /// 用随机后缀临时文件，失败时清理，避免残留 .tmp 导致后续同名导出一直失败（C7）。
+    /// </summary>
+    public static void WriteZip(IReadOnlyDictionary<string, byte[]> files, string? signature, string outputPath)
+    {
         string tmp = outputPath + "." + Guid.NewGuid().ToString("N")[..8] + ".tmp";
         try
         {
             using (var zip = ZipFile.Open(tmp, ZipArchiveMode.Create))
             {
-                ZipArchiveEntry json = zip.CreateEntry("appearance.json");
-                using (var w = new StreamWriter(json.Open(), new UTF8Encoding(false)))
+                // appearance.json 放最前，其余按路径排序，同样的内容每次打出的包顺序相同
+                foreach (string entry in files.Keys.OrderBy(k => k == "appearance.json" ? "" : k, StringComparer.Ordinal))
                 {
-                    w.Write(Sorted(mac).ToJsonString(new JsonSerializerOptions
-                    {
-                        WriteIndented = true,
-                        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-                    }));
+                    using Stream es = zip.CreateEntry(entry).Open();
+                    es.Write(files[entry]);
                 }
-                foreach (var (entry, path) in files) zip.CreateEntryFromFile(path, entry);
+                if (!string.IsNullOrWhiteSpace(signature))
+                {
+                    using Stream ss = zip.CreateEntry(ThemeVerification.SignatureFileName).Open();
+                    ss.Write(Encoding.UTF8.GetBytes(signature.Trim()));
+                }
             }
+            if (new FileInfo(tmp).Length > MaxBytes) throw new InvalidArchiveException("外观包或图片过大");
             File.Move(tmp, outputPath, overwrite: true);
         }
         catch
@@ -85,6 +123,23 @@ public static class AppearanceArchive
             throw;
         }
     }
+
+    /// <summary>把外观包原样文件写进文件夹（画廊存档）：appearance.json 与 skins/ 图片。</summary>
+    public static void WritePackage(IReadOnlyDictionary<string, byte[]> files, string dir)
+    {
+        Directory.CreateDirectory(Path.Combine(dir, "skins"));
+        foreach (var (entry, bytes) in files)
+        {
+            if (!IsPackagePath(entry)) throw new InvalidArchiveException("外观引用的图片文件名无效");
+            File.WriteAllBytes(Path.Combine(dir, entry.Replace('/', Path.DirectorySeparatorChar)), bytes);
+        }
+    }
+
+    /// <summary>包内允许的路径：appearance.json 或 skins/ 下文件名合法的图片。</summary>
+    private static bool IsPackagePath(string entry) =>
+        entry == "appearance.json" ||
+        (entry.StartsWith("skins/", StringComparison.Ordinal) && entry.Length > 6 &&
+         AppearanceSchema.IsValidFileName(entry[6..]));
 
     private static JsonObject Sorted(JsonObject o)
     {
@@ -102,12 +157,38 @@ public static class AppearanceArchive
         var info = new FileInfo(zipPath);
         if (!info.Exists || info.Length > MaxBytes) throw new InvalidArchiveException("外观包或图片过大");
         using ZipArchive zip = ZipFile.OpenRead(zipPath);
-        ZipArchiveEntry? jsonEntry = zip.GetEntry("appearance.json");
-        if (jsonEntry == null || jsonEntry.Length > 256 * 1024) throw new InvalidArchiveException("请选择 Suzu 导出的外观 ZIP 文件");
+        return Read((path, max) =>
+        {
+            ZipArchiveEntry? entry = zip.GetEntry(path);
+            if (entry == null) return null;
+            if (entry.Length > max) throw new InvalidArchiveException("外观包或图片过大");
+            byte[] bytes = new byte[entry.Length];
+            using Stream es = entry.Open();
+            es.ReadExactly(bytes);
+            return bytes;
+        });
+    }
+
+    /// <summary>读解开放在文件夹里的外观包（方寸画廊的存档：appearance.json 与 skins/）。规则与读 ZIP 相同。</summary>
+    public static Contents ReadFolder(string dir)
+    {
+        return Read((path, max) =>
+        {
+            if (!IsPackagePath(path) && path != ThemeVerification.SignatureFileName) return null;
+            string full = Path.Combine(dir, path.Replace('/', Path.DirectorySeparatorChar));
+            var fi = new FileInfo(full);
+            if (!fi.Exists) return null;
+            if (fi.Length > max) throw new InvalidArchiveException("外观包或图片过大");
+            return File.ReadAllBytes(full);
+        });
+    }
+
+    private static Contents Read(EntryReader read)
+    {
+        byte[] raw = read("appearance.json", 256 * 1024) ?? throw new InvalidArchiveException("请选择 Suzu 导出的外观 ZIP 文件");
 
         JsonElement mac;
-        using (Stream js = jsonEntry.Open())
-        using (JsonDocument doc = JsonDocument.Parse(js))
+        using (JsonDocument doc = JsonDocument.Parse(raw))
         {
             mac = doc.RootElement.Clone();
         }
@@ -120,25 +201,30 @@ public static class AppearanceArchive
                      mac.TryGetProperty("widgetImage", out JsonElement wi) && wi.ValueKind == JsonValueKind.String;
         if (!valid) throw new InvalidArchiveException("请选择 Suzu 导出的外观 ZIP 文件");
 
+        // 指纹要覆盖包里引用的全部图片（与 Mac ThemeArchive.read 相同），含 Windows 认不出、导入时会丢掉的原图
+        var packageFiles = new Dictionary<string, byte[]>(StringComparer.Ordinal) { ["appearance.json"] = raw };
+        long remaining = MaxBytes - raw.Length;
+        foreach (string name in ReferencedNames(mac))
+        {
+            if (!AppearanceSchema.IsValidFileName(name)) throw new InvalidArchiveException("请选择 Suzu 导出的外观 ZIP 文件");
+            string path = "skins/" + name;
+            if (packageFiles.ContainsKey(path)) continue;
+            byte[] bytes = read(path, remaining) ?? throw new InvalidArchiveException("找不到外观所需的图片");
+            remaining -= bytes.Length;
+            packageFiles[path] = bytes;
+        }
+
         Dictionary<string, object?> flat = AppearanceFormat.FromMac(mac);
         var images = new Dictionary<string, byte[]>();
         var localByEntry = new Dictionary<string, string>();
         string id = Guid.NewGuid().ToString("N")[..12];
-        long remaining = MaxBytes;
         foreach (var (key, role) in Roles())
         {
             if (flat.GetValueOrDefault(key) is not string { Length: > 0 } name) continue;
             if (!AppearanceSchema.IsValidFileName(name)) throw new InvalidArchiveException("请选择 Suzu 导出的外观 ZIP 文件");
             if (!localByEntry.TryGetValue(name, out string? local))
             {
-                ZipArchiveEntry entry = zip.GetEntry("skins/" + name) ?? throw new InvalidArchiveException("找不到外观所需的图片");
-                if (entry.Length > remaining) throw new InvalidArchiveException("外观包或图片过大");
-                byte[] bytes = new byte[entry.Length];
-                using (Stream es = entry.Open())
-                {
-                    es.ReadExactly(bytes);
-                }
-                remaining -= bytes.Length;
+                byte[] bytes = packageFiles.GetValueOrDefault("skins/" + name) ?? throw new InvalidArchiveException("找不到外观所需的图片");
                 string? ext = SniffExtension(bytes);
                 if (ext == null)
                 {
@@ -156,7 +242,50 @@ public static class AppearanceArchive
             }
             flat[key] = local;
         }
-        return new Contents(AppearanceFormat.FromFlat(flat), images);
+
+        string author = mac.TryGetProperty("author", out JsonElement a) && a.ValueKind == JsonValueKind.String
+            ? ThemeVerification.SanitizedAuthor(a.GetString()) : "";
+        string? signature = null;
+        try
+        {
+            byte[]? sig = read(ThemeVerification.SignatureFileName, 4096);
+            if (sig != null) signature = Encoding.UTF8.GetString(sig).Trim();
+        }
+        catch (InvalidArchiveException)
+        {
+            // 签名文件过大：当作没有签名
+        }
+        return new Contents(AppearanceFormat.FromFlat(flat), images)
+        {
+            Author = author,
+            Signature = string.IsNullOrEmpty(signature) ? null : signature,
+            PackageDigest = ThemeVerification.PackageDigest(packageFiles),
+            PackageFiles = packageFiles,
+        };
+    }
+
+    /// <summary>
+    /// appearance.json 引用的全部图片文件名（与 Mac ThemeArchive.remap 的清单相同）。
+    /// 分块边框里出现不认识的位置键时拒绝整个包（Mac 同样拒绝），免得两端算出的指纹不同。
+    /// </summary>
+    private static IEnumerable<string> ReferencedNames(JsonElement mac)
+    {
+        var known = new HashSet<string>(AppearanceSchema.Pieces.Select(p => p.Mac), StringComparer.Ordinal);
+        var names = new List<string>();
+        foreach (string key in new[] { "backgroundImage", "backgroundSource", "widgetImage", "widgetSource", "frameImage", "frameSource" })
+        {
+            if (mac.TryGetProperty(key, out JsonElement v) && v.ValueKind == JsonValueKind.String) names.Add(v.GetString()!);
+        }
+        foreach (string map in new[] { "framePieces", "framePieceSources" })
+        {
+            if (!mac.TryGetProperty(map, out JsonElement obj) || obj.ValueKind != JsonValueKind.Object) continue;
+            foreach (JsonProperty p in obj.EnumerateObject())
+            {
+                if (!known.Contains(p.Name)) throw new InvalidArchiveException("请选择 Suzu 导出的外观 ZIP 文件");
+                if (p.Value.ValueKind == JsonValueKind.String) names.Add(p.Value.GetString()!);
+            }
+        }
+        return names.Where(n => n.Length > 0).Distinct(StringComparer.Ordinal).ToList();
     }
 
     /// <summary>把图片写进 skins 目录。写到一半失败时删掉已写的文件。</summary>

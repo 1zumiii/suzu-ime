@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.3.2" />
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.4.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
     <PackageReference Include="xunit" Version="2.9.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
@@ -41,10 +42,20 @@
     <Compile Include="..\SuzuSettings\Services\SetupGuideState.cs" Link="Linked\Services\SetupGuideState.cs" />
     <Compile Include="..\SuzuSettings\Services\SettingsThemeState.cs" Link="Linked\Services\SettingsThemeState.cs" />
     <Compile Include="..\SuzuSettings\Services\FoldState.cs" Link="Linked\Services\FoldState.cs" />
+    <Compile Include="..\SuzuSettings\Services\ThemeVerification.cs" Link="Linked\Services\ThemeVerification.cs" />
+    <Compile Include="..\SuzuSettings\Services\GalleryThemeMeta.cs" Link="Linked\Services\GalleryThemeMeta.cs" />
+    <Compile Include="..\SuzuSettings\Services\ThemeLibrary.cs" Link="Linked\Services\ThemeLibrary.cs" />
+    <Compile Include="..\SuzuSettings\Services\ThemeMotion.cs" Link="Linked\Services\ThemeMotion.cs" />
+    <Compile Include="..\SuzuSettings\Services\GalleryOrdering.cs" Link="Linked\Services\GalleryOrdering.cs" />
+    <Compile Include="..\SuzuSettings\Services\OnlineGallery.cs" Link="Linked\Services\OnlineGallery.cs" />
+    <Compile Include="..\SuzuSettings\Services\GalleryCli.cs" Link="Linked\Services\GalleryCli.cs" />
+    <Compile Include="..\SuzuSettings\Services\ShuangpinState.cs" Link="Linked\Services\ShuangpinState.cs" />
   </ItemGroup>
 
   <ItemGroup>
     <Content Include="..\..\macos\SuzuSettings\Resources\Octopet.zip" Link="Resources\Octopet.zip" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\macos\SuzuSettings\Resources\SakuraNap.zip" Link="Resources\SakuraNap.zip" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\macos\SuzuSettings\Resources\StarlitSnow.zip" Link="Resources\StarlitSnow.zip" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\SuzuSettings\Resources\Octopet.zip" Link="Resources\WinOctopet.zip" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
