@@ -300,7 +300,7 @@ public sealed partial class StatusViewModel : PageViewModelBase
             BindUpdateState();
             if (AvailableUpdate == null)
             {
-                Feedback.Show(FeedbackSeverity.Success, "已是最新版本", $"当前版本 {current}。");
+                Feedback.Show(FeedbackSeverity.Success, $"已是最新版本 {current}", "");
             }
             else if (!IsPreview)
             {
@@ -376,7 +376,7 @@ public sealed partial class StatusViewModel : PageViewModelBase
         if (_updater == null || AvailableUpdate is not { } rel) return;
         _updater.SaveState(_updater.LoadState() with { SkippedVersion = rel.Version });
         BindUpdateState();
-        Feedback.Show(FeedbackSeverity.Informational, $"已跳过 {rel.Version}", "有更新的版本时会再提醒。");
+        Feedback.Show(FeedbackSeverity.Informational, $"已跳过 {rel.Version}", "");
     }
 
     [RelayCommand]
@@ -411,7 +411,7 @@ public sealed partial class StatusViewModel : PageViewModelBase
             Feedback.Show(
                 ok ? FeedbackSeverity.Success : FeedbackSeverity.Error,
                 ok ? "已开始重新部署" : "没能重新部署",
-                ok ? "几秒后生效。" : (error ?? "未知错误"));
+                ok ? "" : (error ?? "未知错误"));
         });
 
     [RelayCommand]
@@ -422,7 +422,7 @@ public sealed partial class StatusViewModel : PageViewModelBase
             Feedback.Show(
                 ok ? FeedbackSeverity.Success : FeedbackSeverity.Error,
                 ok ? "已开始同步用户数据" : "没能同步",
-                ok ? "同步在后台进行。" : (error ?? "未知错误"));
+                ok ? "" : (error ?? "未知错误"));
         });
 
     [RelayCommand]
@@ -460,7 +460,7 @@ public sealed partial class StatusViewModel : PageViewModelBase
         try
         {
             if (_launcher.TryOpenFolder(path)) return;
-            Feedback.Show(FeedbackSeverity.Warning, "目录还不存在", "输入法服务启动后再试。");
+            Feedback.Show(FeedbackSeverity.Warning, "目录还不存在", "");
         }
         catch (Exception ex)
         {

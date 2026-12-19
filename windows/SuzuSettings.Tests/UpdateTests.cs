@@ -254,7 +254,7 @@ public class StatusUpdateViewModelTests
         _updater.Latest = Rel("0.1.22");
         await vm.CheckUpdateCommand.ExecuteAsync(null);
         Assert.False(vm.HasUpdate);
-        Assert.Equal("已是最新版本", _feedback.Last.Title);
+        Assert.StartsWith("已是最新版本", _feedback.Last.Title);
 
         vm.AutoCheck = false;
         Assert.False(_updater.State.AutoCheckEnabled);

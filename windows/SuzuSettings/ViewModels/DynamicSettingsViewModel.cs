@@ -296,7 +296,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
             .Select(kv => kv.Value)
             .FirstOrDefault();
         Feedback.Show(FeedbackSeverity.Error, "设置没有保存", marked > 0
-            ? "请看下方标红的提示。"
+            ? "见标红项"
             : ErrorLog.FirstLine(general ?? res.ErrorMessage ?? "输入法服务没有响应。"));
     }
 
@@ -416,7 +416,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
             var (ok, error) = await _service.ResetAiBreakerAsync();
             if (ok)
             {
-                Feedback.Show(FeedbackSeverity.Success, "已解除 AI 熔断", "计数已清零，模型将在下次输入时重新启用。");
+                Feedback.Show(FeedbackSeverity.Success, "已解除 AI 熔断", "");
                 await _status.RefreshStatusAsync();
                 BindAiStatus(_status.CurrentStatus);
             }

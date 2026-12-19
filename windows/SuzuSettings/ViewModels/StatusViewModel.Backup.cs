@@ -51,7 +51,7 @@ public sealed partial class StatusViewModel
                 AppearanceSettings? appearance = await _service.ReadAppearanceAsync();
                 string json = SettingsBackup.Export(values, CandidateMappingStore.Load(ResolveUserDir()), appearance);
                 await File.WriteAllTextAsync(path, json, new UTF8Encoding(false));
-                Feedback.Show(FeedbackSeverity.Success, "已导出设置", path);
+                Feedback.Show(FeedbackSeverity.Success, "已导出设置", Path.GetFileName(path));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {

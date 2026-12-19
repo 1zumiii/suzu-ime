@@ -215,16 +215,22 @@
                 <Border.TranslationTransition>
                     <Vector3Transition Duration="0:0:0.22" />
                 </Border.TranslationTransition>
-                <StackPanel Orientation="Horizontal" Spacing="9">
+                <!-- 用 Grid 而不是横向 StackPanel：StackPanel 给文字无限宽，长句不换行，只会被截掉 -->
+                <Grid ColumnSpacing="9">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
                     <FontIcon x:Name="ToastIcon" FontSize="16" VerticalAlignment="Center" />
                     <TextBlock x:Name="ToastLabel"
+                               Grid.Column="1"
                                FontSize="14"
                                FontWeight="Medium"
                                TextWrapping="Wrap"
                                MaxLines="3"
                                TextTrimming="CharacterEllipsis"
                                VerticalAlignment="Center" />
-                </StackPanel>
+                </Grid>
             </Border>
             </Grid>
         </NavigationView>

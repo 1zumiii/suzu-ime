@@ -55,7 +55,7 @@ public sealed partial class MigrationViewModel : PageViewModelBase
             string src = SourceDir.Trim();
             if (string.IsNullOrEmpty(src))
             {
-                Feedback.Show(FeedbackSeverity.Warning, "请先选择目录", "填写或浏览小狼毫的数据目录，通常是 %APPDATA%\\Rime。");
+                Feedback.Show(FeedbackSeverity.Warning, "请先选择小狼毫的数据目录", "");
                 return;
             }
 
@@ -65,7 +65,7 @@ public sealed partial class MigrationViewModel : PageViewModelBase
                 if (info == null)
                 {
                     IsPreviewVisible = false;
-                    Feedback.Show(FeedbackSeverity.Warning, "没有找到小狼毫数据", "确认这个目录里有小狼毫的用户文件。");
+                    Feedback.Show(FeedbackSeverity.Warning, "这个目录里没有小狼毫数据", "");
                     return;
                 }
 
@@ -75,7 +75,7 @@ public sealed partial class MigrationViewModel : PageViewModelBase
                         $"小狼毫有 {info.LiveUserdbDirs} 个词库还没有导出。在小狼毫菜单里点一次“用户资料同步”，再回来扫描。";
                     CanStartMigration = false;
                     IsPreviewVisible = true;
-                    Feedback.Show(FeedbackSeverity.Warning, "需要先在小狼毫同步一次", "Suzu 只读取小狼毫“用户资料同步”导出的词库。");
+                    Feedback.Show(FeedbackSeverity.Warning, "请先在小狼毫里同步一次用户资料", "");
                     return;
                 }
 
@@ -86,8 +86,8 @@ public sealed partial class MigrationViewModel : PageViewModelBase
                 IsPreviewVisible = true;
                 Feedback.Show(
                     FeedbackSeverity.Informational,
-                    "查找完成",
-                    info.TotalFiles > 0 ? "点“导入”把词库合并到 Suzu。" : "这个文件夹里没有可导入的词库。");
+                    info.TotalFiles > 0 ? $"找到 {info.TotalFiles} 个词库" : "没有可导入的词库",
+                    "");
             }
         });
 
@@ -104,8 +104,8 @@ public sealed partial class MigrationViewModel : PageViewModelBase
             {
                 Feedback.Show(
                     FeedbackSeverity.Success,
-                    "导入完成",
-                    $"已导入 {res.CopiedFiles} 个词库，跳过 {res.SkippedFiles} 个。合并期间约一秒内候选可能暂时为空。");
+                    res.SkippedFiles > 0 ? $"已导入 {res.CopiedFiles} 个词库，跳过 {res.SkippedFiles} 个" : $"已导入 {res.CopiedFiles} 个词库",
+                    "");
             }
             else
             {

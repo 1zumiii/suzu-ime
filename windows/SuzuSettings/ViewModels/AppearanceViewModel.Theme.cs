@@ -290,7 +290,7 @@ public sealed partial class AppearanceViewModel
             ApplySettings(next);
             OnPropertyChanged(nameof(CanRestorePrevious));
             await PruneSkinsAsync();
-            Feedback.Show(FeedbackSeverity.Success, successTitle, "关闭设置前，可从预览右上角的 ⋯ 菜单恢复上一次的外观。");
+            Feedback.Show(FeedbackSeverity.Success, successTitle, "");
             return (AppearanceSettings?)next;
         });
     }

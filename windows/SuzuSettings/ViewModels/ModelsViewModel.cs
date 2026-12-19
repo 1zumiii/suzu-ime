@@ -232,7 +232,7 @@ public sealed partial class ModelsViewModel : PageViewModelBase
                     return;
                 }
                 await _service.TriggerDeployAsync();
-                Feedback.Show(FeedbackSeverity.Success, value ? "已启用语法模型" : "已停用语法模型", "正在重新部署，几秒后生效。");
+                Feedback.Show(FeedbackSeverity.Success, value ? "已启用语法模型" : "已停用语法模型", "");
             });
         }
     }
@@ -321,7 +321,7 @@ public sealed partial class ModelsViewModel : PageViewModelBase
         {
             if (_downloader == null)
             {
-                Feedback.Show(FeedbackSeverity.Warning, "无法下载", "这个版本不支持在线下载，请用“从文件导入”。");
+                Feedback.Show(FeedbackSeverity.Warning, "不支持在线下载，请从文件导入", "");
                 return;
             }
 
@@ -343,8 +343,8 @@ public sealed partial class ModelsViewModel : PageViewModelBase
                     {
                         Feedback.Show(
                             FeedbackSeverity.Success,
-                            $"{card.Item.Title} 已下载",
-                            card.Item.Active ? "已经在使用这个模型。" : "点“使用”切换到这个模型。");
+                            $"已下载 {card.Item.Title}",
+                            "");
                         card.IsDownloading = false;
                         await ReloadAsync(CancellationToken.None);
                     }
@@ -356,8 +356,7 @@ public sealed partial class ModelsViewModel : PageViewModelBase
             }
             catch (OperationCanceledException) when (cts.IsCancellationRequested)
             {
-                Feedback.Show(FeedbackSeverity.Informational, $"已停止下载 {card.Item.Title}",
-                    $"已下载的部分保留 {ModelDownloadService.PartialKeepDays} 天，点“继续下载”接着下。");
+                Feedback.Show(FeedbackSeverity.Informational, $"已暂停下载 {card.Item.Title}", "");
             }
             finally
             {
@@ -378,7 +377,7 @@ public sealed partial class ModelsViewModel : PageViewModelBase
                 var (ok, error) = await _service.InstallStagedModelAsync(item.Id, path);
                 if (ok)
                 {
-                    Feedback.Show(FeedbackSeverity.Success, $"{item.Title} 已导入", "文件已通过完整性检查。");
+                    Feedback.Show(FeedbackSeverity.Success, $"已导入 {item.Title}", "");
                     await ReloadAsync(_activeToken);
                 }
                 else
@@ -396,7 +395,7 @@ public sealed partial class ModelsViewModel : PageViewModelBase
             if (item.Active)
             {
                 // 服务端本来就选着它，只是被模型库接管了；交还后下一次按键生效，不用部署
-                Feedback.Show(FeedbackSeverity.Success, $"已切换到 {item.Title}", "下一次按键生效。");
+                Feedback.Show(FeedbackSeverity.Success, $"已切换到 {item.Title}", "");
                 await ReloadAsync(_activeToken);
                 return;
             }
@@ -405,7 +404,7 @@ public sealed partial class ModelsViewModel : PageViewModelBase
             {
                 // 服务端切换模型只改配置，重新部署后才加载新模型，这里替用户做掉。
                 await _service.TriggerDeployAsync();
-                Feedback.Show(FeedbackSeverity.Success, $"已切换到 {item.Title}", "正在重新部署，几秒后生效。");
+                Feedback.Show(FeedbackSeverity.Success, $"已切换到 {item.Title}", "");
                 await ReloadAsync(_activeToken);
             }
             else
@@ -422,7 +421,7 @@ public sealed partial class ModelsViewModel : PageViewModelBase
         {
             if (_downloader == null)
             {
-                Feedback.Show(FeedbackSeverity.Warning, "无法下载", "这个版本不支持在线下载，请用“从文件导入”。");
+                Feedback.Show(FeedbackSeverity.Warning, "不支持在线下载，请从文件导入", "");
                 return;
             }
 
@@ -440,8 +439,8 @@ public sealed partial class ModelsViewModel : PageViewModelBase
                     await _service.TriggerDeployAsync();
                     Feedback.Show(
                         FeedbackSeverity.Success,
-                        "语法模型已下载",
-                        "正在重新部署，几秒后生效。");
+                        "已下载语法模型",
+                        "");
                 }
             }
             catch (OperationCanceledException)
@@ -480,8 +479,8 @@ public sealed partial class ModelsViewModel : PageViewModelBase
                     await _service.TriggerDeployAsync();
                     Feedback.Show(
                         FeedbackSeverity.Success,
-                        "语法模型已导入",
-                        "正在重新部署，几秒后生效。");
+                        "已导入语法模型",
+                        "");
                 }
             }
             finally
