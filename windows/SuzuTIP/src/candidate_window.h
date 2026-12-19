@@ -131,6 +131,7 @@ class CandidateWindow {
   IDWriteTextFormat* format_ = nullptr;
   UINT format_dpi_ = 0;
   float format_font_size_ = 0.0f;
+  int format_font_weight_ = 0;
   std::wstring format_family_;
   // 面板四周留给阴影和装饰的边距（像素）。窗口比面板大，PlaceAt 按面板位置摆放，
   // 多出的区域透明且点击穿透。sys_shadow_ 是系统样式阴影那一圈的宽度。

@@ -343,15 +343,17 @@ bool CandidateWindow::EnsureTextFormat(UINT dpi) {
   const std::wstring family =
       appearance_.font_family.empty() ? std::wstring(kFontFamily)
                                       : appearance_.font_family;
+  const int weight = std::clamp(appearance_.font_weight, 100, 900);
   if (format_ != nullptr && format_dpi_ == dpi &&
-      format_font_size_ == desired_font && format_family_ == family) {
+      format_font_size_ == desired_font && format_family_ == family &&
+      format_font_weight_ == weight) {
     return true;
   }
   SafeRelease(format_);
   scale_ = static_cast<float>(dpi) / 96.0f;
   // 系统里没有这个字体时 DirectWrite 自动回退，不会失败。
   if (FAILED(dwrite_->CreateTextFormat(
-          family.c_str(), nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+          family.c_str(), nullptr, static_cast<DWRITE_FONT_WEIGHT>(weight),
           DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
           desired_font * scale_, L"zh-CN", &format_))) {
     format_ = nullptr;
@@ -360,6 +362,7 @@ bool CandidateWindow::EnsureTextFormat(UINT dpi) {
   format_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
   format_dpi_ = dpi;
   format_font_size_ = desired_font;
+  format_font_weight_ = weight;
   format_family_ = family;
   return true;
 }
@@ -415,8 +418,15 @@ IDWriteTextLayout* CandidateWindow::MakeCandidateLayout(
   if (label_len > 0 && label_size != format_font_size_) {
     layout->SetFontSize(label_size * scale_, DWRITE_TEXT_RANGE{0, label_len});
   }
-  if (selected && appearance_.bold_highlight && !text.empty()) {
-    layout->SetFontWeight(DWRITE_FONT_WEIGHT_BOLD,
+  // 字重：整段先按候选文字（format_），序号、高亮词不同时再单独设
+  const int label_weight = appearance_.LabelWeight();
+  if (label_len > 0 && label_weight != format_font_weight_) {
+    layout->SetFontWeight(static_cast<DWRITE_FONT_WEIGHT>(label_weight),
+                          DWRITE_TEXT_RANGE{0, label_len});
+  }
+  const int highlight_weight = appearance_.HighlightWeight();
+  if (selected && !text.empty() && highlight_weight != format_font_weight_) {
+    layout->SetFontWeight(static_cast<DWRITE_FONT_WEIGHT>(highlight_weight),
                           DWRITE_TEXT_RANGE{label_len, static_cast<UINT32>(text.size())});
   }
   DWRITE_TEXT_METRICS m{};

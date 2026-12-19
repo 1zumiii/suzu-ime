@@ -58,6 +58,11 @@ public static class AppearanceSchema
         Num("font_size", S, 16, 12, 24, "fontSize"),
         Num("label_font_size", S, 16, 9, 24, "labelFontSize"),
         Flag("bold_highlight", S, false, "boldHighlight"),
+        // 字重 100～900（同 CSS font-weight）。高亮词、序号取 0 表示跟随：高亮按 bold_highlight（开时至少 600），序号跟候选文字。
+        // bold_highlight 照旧写出（高亮字重 ≥ 600 时为 true），旧版候选框还认它
+        Num("font_weight", S, 400, 100, 900, "fontWeight"),
+        Num("highlight_font_weight", S, 0, 0, 900, "highlightFontWeight"),
+        Num("label_font_weight", S, 0, 0, 900, "labelFontWeight"),
         Col("color_panel_bg", S, "#FCFCFD", "panelBackgroundHex"),
         Col("color_highlight_bg", S, "#E0EEFF", "highlightBackgroundHex"),
         Col("color_text", S, "#1F2937", "textColorHex"),

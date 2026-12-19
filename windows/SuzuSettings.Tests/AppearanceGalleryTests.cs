@@ -16,6 +16,38 @@ public class AppearanceGalleryTests
     }
 
     [Fact]
+    public void Font_weights_default_to_follow_and_cross_to_mac()
+    {
+        // 旧文件只有加粗开关：字重取默认（文字 400，高亮、序号 0 = 跟随）
+        AppearanceSettings old = Parse("""{"bold_highlight":true}""");
+        Assert.Equal(400, old.Extras.Number("font_weight"));
+        Assert.Equal(0, old.Extras.Number("highlight_font_weight"));
+        Assert.Equal(0, old.Extras.Number("label_font_weight"));
+
+        AppearanceSettings s = Parse("""{"font_weight":350,"highlight_font_weight":780,"label_font_weight":1200}""");
+        Assert.Equal(350, s.Extras.Number("font_weight"));
+        Assert.Equal(780, s.Extras.Number("highlight_font_weight"));
+        Assert.Equal(900, s.Extras.Number("label_font_weight"));
+
+        // 与 Mac 外观包互通（驼峰键）
+        var mac = AppearanceFormat.ToMac(s, s.Colors, new Dictionary<string, string>());
+        Assert.Equal(350, (double)mac["fontWeight"]!);
+        Assert.Equal(780, (double)mac["highlightFontWeight"]!);
+        using JsonDocument doc = JsonDocument.Parse(mac.ToJsonString());
+        Dictionary<string, object?> back = AppearanceFormat.FromMac(doc.RootElement);
+        Assert.Equal(350.0, back["font_weight"]);
+        Assert.Equal(900.0, back["label_font_weight"]);
+    }
+
+    [Fact]
+    public void Preset_puts_highlight_weight_back_to_follow()
+    {
+        AppearanceSettings s = Parse("""{"highlight_font_weight":300}""");
+        AppearanceSettings p = AppearanceFormat.ApplyPreset(s, AppearancePreset.WeChat);
+        Assert.Equal(0, p.Extras.Number("highlight_font_weight"));
+    }
+
+    [Fact]
     public void New_fields_round_trip_and_clamp()
     {
         AppearanceSettings s = Parse("""

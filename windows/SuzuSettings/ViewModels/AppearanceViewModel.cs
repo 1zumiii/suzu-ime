@@ -18,7 +18,7 @@ public sealed record PreviewCandidate(
     string IndexColor,
     string WordColor,
     string CommentColor,
-    bool Bold,
+    int WordWeight,
     double PaddingX,
     double MinHeight,
     double CornerRadius,
@@ -28,7 +28,8 @@ public sealed record PreviewCandidate(
     double ShadowOutset = 0,
     double ShadowX = 0,
     double ShadowY = 0,
-    double BadgeSide = 12)
+    double BadgeSide = 12,
+    int IndexWeight = 400)
 {
     public bool HasComment => Comment.Length > 0;
 
@@ -318,6 +319,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
             PanelPaddingY = preset.PanelPaddingY;
             ShowPagination = preset.ShowPagination;
             BoldHighlight = preset.BoldHighlight;
+            SetX("highlight_font_weight", 0.0, save: false);   // 预设只管加不加粗：高亮字重回到跟随
         }
         finally
         {
@@ -370,7 +372,11 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
         Changed();
     }
 
-    partial void OnBoldHighlightChanged(bool value) => Changed();
+    partial void OnBoldHighlightChanged(bool value)
+    {
+        OnPropertyChanged(nameof(HighlightWeight));
+        Changed();
+    }
 
     partial void OnPageSizeInputChanged(double value)
     {
@@ -599,7 +605,8 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
                 WordColor: first ? pal.HighlightText : pal.Text,
                 // ◇ 标志：内置配色与候选字同色，自定义配色用注释色（与候选框一致）
                 CommentColor: first ? pal.HighlightText : (IsCustomTheme ? pal.Comment : pal.Text),
-                Bold: first && BoldHighlight,
+                WordWeight: (int)(first ? HighlightWeight : TextWeight),
+                IndexWeight: (int)LabelWeight,
                 PaddingX: ItemPaddingX / 2,
                 MinHeight: ItemHeight,
                 CornerRadius: CornerRadius,

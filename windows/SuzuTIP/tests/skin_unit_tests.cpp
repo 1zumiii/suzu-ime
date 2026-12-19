@@ -55,6 +55,10 @@ void TestOldFileCompat() {
   EXPECT(Near(cfg.label_font_size, 14));
   EXPECT(!cfg.show_comment);
   EXPECT(cfg.bold_highlight);
+  // 旧文件没有字重：文字常规，高亮按旧开关落到 600，序号跟文字
+  EXPECT(cfg.font_weight == 400);
+  EXPECT(cfg.HighlightWeight() == 600);
+  EXPECT(cfg.LabelWeight() == 400);
   EXPECT(cfg.panel_bg == 0xFCFCFDFFu);
   EXPECT(cfg.comment == 0x6B7280FFu);
   EXPECT(cfg.shadow_mode == ShadowMode::kSystem);
@@ -75,6 +79,28 @@ void TestOldFileCompat() {
 }
 
 // 只认完整键名：other_*、*_source 和字符串里的同名文字都不算
+// 字重：整体、高亮、序号分开；0 为跟随，越界收进范围
+void TestFontWeights() {
+  AppearanceConfig cfg = Parse("{\"font_weight\":300}");
+  EXPECT(cfg.font_weight == 300);
+  EXPECT(cfg.HighlightWeight() == 300);
+  EXPECT(cfg.LabelWeight() == 300);
+
+  cfg = Parse("{\"font_weight\":700,\"bold_highlight\":true}");
+  EXPECT(cfg.HighlightWeight() == 700);   // 跟随时至少 600，整体更粗就跟整体
+
+  cfg = Parse("{\"font_weight\":350,\"highlight_font_weight\":800,\"label_font_weight\":250,"
+              "\"bold_highlight\":false}");
+  EXPECT(cfg.font_weight == 350);
+  EXPECT(cfg.HighlightWeight() == 800);
+  EXPECT(cfg.LabelWeight() == 250);
+
+  cfg = Parse("{\"font_weight\":5000,\"highlight_font_weight\":40,\"label_font_weight\":-3}");
+  EXPECT(cfg.font_weight == 900);
+  EXPECT(cfg.highlight_font_weight == 100);
+  EXPECT(cfg.LabelWeight() == 900);   // -3 收到 0：跟随整体
+}
+
 void TestKeyIsolation() {
   const AppearanceConfig cfg = Parse(
       "{\"other_style_saved\":true,\"other_font_size\":22,\"other_shadow_mode\":\"none\","
@@ -484,6 +510,7 @@ void TestAsyncDecodeAcrossDeactivate() {
 int main() {
   TestOldFileCompat();
   TestKeyIsolation();
+  TestFontWeights();
   TestColors();
   TestRanges();
   TestBorderAndShadowMode();

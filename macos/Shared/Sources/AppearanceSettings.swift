@@ -67,6 +67,12 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     var fontSize: Double = 17
     var labelFontSize: Double = 12
     var boldHighlight: Bool = false
+    // 字重，同 CSS font-weight：100～900，400 常规，700 粗体，落到字体实际有的最近一档。
+    // 高亮词、序号取 0 表示跟随：高亮按旧开关 boldHighlight（开时至少 600），序号跟候选文字。
+    // boldHighlight 照旧写出（高亮字重 ≥ 600 时为 true），旧版本还认它。键名与 Windows 外观包一致
+    var fontWeight: Double = 400
+    var highlightFontWeight: Double = 0
+    var labelFontWeight: Double = 0
 
     // 配色（#RRGGBB）
     var panelBackgroundHex: String = "#FFFFFF"
@@ -205,6 +211,8 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         }
         read(.fontFamily, &fontFamily); read(.fontSize, &fontSize); read(.labelFontSize, &labelFontSize)
         read(.boldHighlight, &boldHighlight)
+        read(.fontWeight, &fontWeight); read(.highlightFontWeight, &highlightFontWeight)
+        read(.labelFontWeight, &labelFontWeight)
         read(.panelBackgroundHex, &panelBackgroundHex); read(.highlightBackgroundHex, &highlightBackgroundHex)
         read(.textColorHex, &textColorHex); read(.highlightTextColorHex, &highlightTextColorHex)
         read(.labelColorHex, &labelColorHex); read(.commentColorHex, &commentColorHex)
@@ -350,6 +358,9 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         var c = self
         c.fontSize = min(max(c.fontSize, 11), 28)
         c.labelFontSize = min(max(c.labelFontSize, 9), 20)
+        c.fontWeight = min(max(c.fontWeight, 100), 900)
+        c.highlightFontWeight = c.highlightFontWeight <= 0 ? 0 : min(max(c.highlightFontWeight, 100), 900)
+        c.labelFontWeight = c.labelFontWeight <= 0 ? 0 : min(max(c.labelFontWeight, 100), 900)
         c.cornerRadius = min(max(c.cornerRadius, 0), 16)
         c.itemHeight = min(max(c.itemHeight, 18), 44)
         c.itemPaddingX = min(max(c.itemPaddingX, 4), 28)
@@ -399,36 +410,57 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         return c
     }
 
-    func resolvedTextFont(bold: Bool = false) -> NSFont {
-        let size = CGFloat(fontSize)
-        let trimmed = fontFamily.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            return NSFont.systemFont(ofSize: size, weight: bold ? .medium : .regular)
-        }
-        if let base = NSFont(name: trimmed, size: size) {
-            if bold {
-                return NSFontManager.shared.convert(base, toHaveTrait: .boldFontMask)
-            }
-            return base
-        }
-        let desc = NSFontDescriptor(fontAttributes: [.family: trimmed])
-        if let familyFont = NSFont(descriptor: desc, size: size) {
-            return bold ? NSFontManager.shared.convert(familyFont, toHaveTrait: .boldFontMask) : familyFont
-        }
-        return NSFont.systemFont(ofSize: size, weight: bold ? .medium : .regular)
+    /// 高亮词实际用的字重（展开“跟随”）
+    var highlightWeight: Double {
+        highlightFontWeight > 0 ? highlightFontWeight : (boldHighlight ? max(600, fontWeight) : fontWeight)
     }
 
-    func resolvedLabelFont() -> NSFont {
-        let size = CGFloat(labelFontSize)
+    /// 序号与标志实际用的字重（展开“跟随”）
+    var labelWeight: Double { labelFontWeight > 0 ? labelFontWeight : fontWeight }
+
+    /// CSS 字重（100～900）换成 NSFont.Weight。系统字体和苹方字重齐全，中间值按相邻两档插值
+    static func nsWeight(_ css: Double) -> NSFont.Weight {
+        let stops: [(Double, CGFloat)] = [
+            (100, NSFont.Weight.ultraLight.rawValue), (200, NSFont.Weight.thin.rawValue),
+            (300, NSFont.Weight.light.rawValue), (400, NSFont.Weight.regular.rawValue),
+            (500, NSFont.Weight.medium.rawValue), (600, NSFont.Weight.semibold.rawValue),
+            (700, NSFont.Weight.bold.rawValue), (800, NSFont.Weight.heavy.rawValue),
+            (900, NSFont.Weight.black.rawValue),
+        ]
+        let w = min(max(css, 100), 900)
+        for i in 1..<stops.count where w <= stops[i].0 {
+            let (x0, y0) = stops[i - 1], (x1, y1) = stops[i]
+            return NSFont.Weight(rawValue: y0 + (y1 - y0) * CGFloat((w - x0) / (x1 - x0)))
+        }
+        return .black
+    }
+
+    /// 按字体名（或字族名）取指定字重的字体：字族里没有这一档时取最近的一档
+    private func resolvedFont(size: CGFloat, weight css: Double) -> NSFont {
+        let weight = Self.nsWeight(css)
         let trimmed = fontFamily.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            return NSFont.systemFont(ofSize: size)
+            return NSFont.systemFont(ofSize: size, weight: weight)
         }
-        if let base = NSFont(name: trimmed, size: size) {
-            return base
-        }
-        let desc = NSFontDescriptor(fontAttributes: [.family: trimmed])
-        return NSFont(descriptor: desc, size: size) ?? NSFont.systemFont(ofSize: size)
+        // 设置里存的可能是 PostScript 名，先换成字族名再按字重挑
+        let family = NSFont(name: trimmed, size: size)?.familyName ?? trimmed
+        let desc = NSFontDescriptor(fontAttributes: [
+            .family: family,
+            .traits: [NSFontDescriptor.TraitKey.weight: weight.rawValue],
+        ])
+        let matched = desc.matchingFontDescriptor(withMandatoryKeys: [.family]) ?? desc
+        if let font = NSFont(descriptor: matched, size: size) { return font }
+        return NSFont(name: trimmed, size: size) ?? NSFont.systemFont(ofSize: size, weight: weight)
+    }
+
+    /// 候选文字字体；weight 为空时用整体字重 fontWeight
+    func resolvedTextFont(weight: Double? = nil) -> NSFont {
+        resolvedFont(size: CGFloat(fontSize), weight: weight ?? fontWeight)
+    }
+
+    /// 序号与标志字体，字重为 labelWeight
+    func resolvedLabelFont() -> NSFont {
+        resolvedFont(size: CGFloat(labelFontSize), weight: labelWeight)
     }
 
     /// 支持 #RRGGBB 和带透明度的 #RRGGBBAA
@@ -460,6 +492,9 @@ struct BasicStyle: Codable, Equatable, Sendable {
     var fontSize: Double
     var labelFontSize: Double
     var boldHighlight: Bool
+    var fontWeight: Double
+    var highlightFontWeight: Double
+    var labelFontWeight: Double
     var panelBackgroundHex: String
     var highlightBackgroundHex: String
     var textColorHex: String
@@ -498,6 +533,7 @@ struct BasicStyle: Codable, Equatable, Sendable {
 
     init(_ s: AppearanceSettings) {
         fontFamily = s.fontFamily; fontSize = s.fontSize; labelFontSize = s.labelFontSize; boldHighlight = s.boldHighlight
+        fontWeight = s.fontWeight; highlightFontWeight = s.highlightFontWeight; labelFontWeight = s.labelFontWeight
         panelBackgroundHex = s.panelBackgroundHex; highlightBackgroundHex = s.highlightBackgroundHex
         textColorHex = s.textColorHex; highlightTextColorHex = s.highlightTextColorHex
         labelColorHex = s.labelColorHex; commentColorHex = s.commentColorHex
@@ -521,6 +557,7 @@ struct BasicStyle: Codable, Equatable, Sendable {
 
     func apply(to s: inout AppearanceSettings) {
         s.fontFamily = fontFamily; s.fontSize = fontSize; s.labelFontSize = labelFontSize; s.boldHighlight = boldHighlight
+        s.fontWeight = fontWeight; s.highlightFontWeight = highlightFontWeight; s.labelFontWeight = labelFontWeight
         s.panelBackgroundHex = panelBackgroundHex; s.highlightBackgroundHex = highlightBackgroundHex
         s.textColorHex = textColorHex; s.highlightTextColorHex = highlightTextColorHex
         s.labelColorHex = labelColorHex; s.commentColorHex = commentColorHex

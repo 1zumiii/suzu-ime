@@ -22,6 +22,9 @@ struct GalleryMiniPreview: View {
         let highlightText = color(settings.highlightTextColorHex, fallback: .white)
         let labelCol = color(settings.labelColorHex, fallback: .secondaryLabelColor)
         let borderCol = color(settings.borderColorHex, fallback: .separatorColor)
+        // 字重跟候选框一致：文字、高亮词、序号各自的粗细
+        let textFont = Font(NSFont.systemFont(ofSize: 11, weight: AppearanceSettings.nsWeight(settings.fontWeight)))
+        let labelFont = Font(NSFont.systemFont(ofSize: 8.5, weight: AppearanceSettings.nsWeight(settings.labelWeight)))
         let hasBorder = settings.borderPerSide
             ? (settings.borderTop > 0 || settings.borderRight > 0 || settings.borderBottom > 0 || settings.borderLeft > 0)
             : settings.borderWidth > 0
@@ -37,11 +40,11 @@ struct GalleryMiniPreview: View {
                     HStack(spacing: 6) {
                         HStack(spacing: 2) {
                             Text("1")
-                                .font(.system(size: 8.5))
+                                .font(labelFont)
                                 .foregroundStyle(highlightText.opacity(0.85))
                                 .fixedSize()
                             Text("方寸")
-                                .font(.system(size: 11, weight: settings.boldHighlight ? .semibold : .regular))
+                                .font(Font(NSFont.systemFont(ofSize: 11, weight: AppearanceSettings.nsWeight(settings.highlightWeight))))
                                 .foregroundStyle(highlightText)
                                 .lineLimit(1)
                                 .fixedSize()
@@ -51,14 +54,14 @@ struct GalleryMiniPreview: View {
                         .background(RoundedRectangle(cornerRadius: max(2, radius - 2)).fill(highlightBG))
 
                         HStack(spacing: 2) {
-                            Text("2").font(.system(size: 8.5)).foregroundStyle(labelCol).fixedSize()
-                            Text("画廊").font(.system(size: 11)).foregroundStyle(textCol)
+                            Text("2").font(labelFont).foregroundStyle(labelCol).fixedSize()
+                            Text("画廊").font(textFont).foregroundStyle(textCol)
                                 .lineLimit(1)
                                 .fixedSize()
                         }
                         HStack(spacing: 2) {
-                            Text("3").font(.system(size: 8.5)).foregroundStyle(labelCol).fixedSize()
-                            Text("输入").font(.system(size: 11)).foregroundStyle(textCol)
+                            Text("3").font(labelFont).foregroundStyle(labelCol).fixedSize()
+                            Text("输入").font(textFont).foregroundStyle(textCol)
                                 .lineLimit(1)
                                 .fixedSize()
                         }

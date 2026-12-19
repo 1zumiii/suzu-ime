@@ -124,6 +124,17 @@ void TestAppearanceStore(const std::filesystem::path& dir) {
   Check(saved.find("\"color_text\":\"#A1B2C3\"") != std::string::npos, "color upper-cased");
   Check(saved.find("\"corner_radius\":0") != std::string::npos, "zero radius kept");
   Check(saved.find("\"bold_highlight\":true") != std::string::npos, "bold saved");
+  Check(saved.find("\"font_weight\":400") != std::string::npos, "font weight default");
+  Check(saved.find("\"highlight_font_weight\":0") != std::string::npos, "highlight weight follows");
+
+  Check(WriteAppearanceJson(user, "{\"font_weight\":350,\"highlight_font_weight\":780,"
+                                  "\"label_font_weight\":250}", res) == 0,
+        "weights accepted");
+  saved = ReadAppearanceJson(user);
+  Check(saved.find("\"font_weight\":350") != std::string::npos, "font weight saved");
+  Check(saved.find("\"highlight_font_weight\":780") != std::string::npos, "highlight weight saved");
+  Check(saved.find("\"label_font_weight\":250") != std::string::npos, "label weight saved");
+  Check(WriteAppearanceJson(user, "{\"font_weight\":2000}", res) != 0, "weight out of range rejected");
 
   const char* bad[] = {
       "{\"theme\":\"neon\"}",

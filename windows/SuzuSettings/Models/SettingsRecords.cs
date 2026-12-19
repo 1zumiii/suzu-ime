@@ -48,6 +48,15 @@ public sealed class AppearanceExtras : IEquatable<AppearanceExtras>
     public object Get(string key) =>
         _values.TryGetValue(key, out object? v) ? v : DefaultOf(key);
 
+    /// <summary>换掉一项（等于默认值时去掉），返回新的一份。</summary>
+    public AppearanceExtras With(string key, object value)
+    {
+        var next = new Dictionary<string, object>(_values);
+        if (Equals(DefaultOf(key), value)) next.Remove(key);
+        else next[key] = value;
+        return new AppearanceExtras(next);
+    }
+
     public double Number(string key) => Get(key) is double d ? d : 0;
     public bool Flag(string key) => Get(key) is true;
     public string Text(string key) => Get(key) as string ?? "";

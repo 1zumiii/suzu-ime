@@ -228,10 +228,39 @@ struct AppearanceForm: View {
                         unit: "pt"
                     )
 
-                    Toggle("加粗高亮候选词", isOn: Binding(
-                        get: { options.boldHighlight },
-                        set: { v in store.updateAppearance { $0.boldHighlight = v } }
-                    ))
+                    sliderRow(
+                        title: String(localized: "候选文字粗细"),
+                        value: Binding(
+                            get: { store.appearance.fontWeight },
+                            set: { v in store.updateAppearance { $0.fontWeight = v } }
+                        ),
+                        range: 100...900,
+                        step: 50,
+                        unit: ""
+                    )
+
+                    // 显示实际用的字重（跟随时按“加粗”展开），一拖就成了单独的值；旧开关同步为“是否 ≥ 600”
+                    sliderRow(
+                        title: String(localized: "高亮候选词粗细"),
+                        value: Binding(
+                            get: { store.appearance.highlightWeight },
+                            set: { v in store.updateAppearance { $0.highlightFontWeight = v; $0.boldHighlight = v >= 600 } }
+                        ),
+                        range: 100...900,
+                        step: 50,
+                        unit: ""
+                    )
+
+                    sliderRow(
+                        title: String(localized: "序号与标志粗细"),
+                        value: Binding(
+                            get: { store.appearance.labelWeight },
+                            set: { v in store.updateAppearance { $0.labelFontWeight = v } }
+                        ),
+                        range: 100...900,
+                        step: 50,
+                        unit: ""
+                    )
                 }
 
                 FoldSection("颜色", id: "appearance.colors") {
@@ -599,6 +628,9 @@ private struct PreviewCandidates: View, Equatable {
             && a.fontSize == b.fontSize
             && a.labelFontSize == b.labelFontSize
             && a.boldHighlight == b.boldHighlight
+            && a.fontWeight == b.fontWeight
+            && a.highlightFontWeight == b.highlightFontWeight
+            && a.labelFontWeight == b.labelFontWeight
             && a.highlightBackgroundHex == b.highlightBackgroundHex
             && a.textColorHex == b.textColorHex
             && a.highlightTextColorHex == b.highlightTextColorHex
@@ -635,7 +667,7 @@ private struct PreviewCandidates: View, Equatable {
                             ? color(appearance.highlightTextColorHex, fallback: .white).opacity(0.85)
                             : color(appearance.labelColorHex, fallback: .gray))
                     Text(item.text)
-                        .font(Font(appearance.resolvedTextFont(bold: selected && appearance.boldHighlight)))
+                        .font(Font(appearance.resolvedTextFont(weight: selected ? appearance.highlightWeight : nil)))
                         .foregroundStyle(selected
                             ? color(appearance.highlightTextColorHex, fallback: .white)
                             : color(appearance.textColorHex, fallback: .primary))

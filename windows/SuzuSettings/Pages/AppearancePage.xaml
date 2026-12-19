@@ -101,9 +101,10 @@
                                                                 Background="{x:Bind ui:UiConverters.HexBrush(Background)}">
                                                             <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                                                 <TextBlock Text="{x:Bind IndexText}" FontSize="{x:Bind IndexFontSize}" VerticalAlignment="Center"
+                                                                           FontWeight="{x:Bind ui:UiConverters.Weight(IndexWeight)}"
                                                                            Foreground="{x:Bind ui:UiConverters.HexBrush(IndexColor)}" />
                                                                 <TextBlock Text="{x:Bind Word}" FontSize="{x:Bind WordFontSize}" VerticalAlignment="Center"
-                                                                           FontWeight="{x:Bind ui:UiConverters.Weight(Bold)}"
+                                                                           FontWeight="{x:Bind ui:UiConverters.Weight(WordWeight)}"
                                                                            Foreground="{x:Bind ui:UiConverters.HexBrush(WordColor)}" />
                                                                 <!-- 推理标识 ◇：用 Canvas(Height=0) 避免裁切且不撑高行高，大小与候选框 DrawMarker 1:1 对齐 -->
                                                                 <Canvas Width="{x:Bind BadgeSide}" Height="0" VerticalAlignment="Center"
