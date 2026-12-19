@@ -326,23 +326,6 @@ struct GalleryView: View {
                 Button("导入外观包") { library.chooseAndImport(applyAfter: true, to: store) }
                     .buttonStyle(.borderedProminent)
             }
-            if filter == .all || filter == .imported {
-                HStack(spacing: 8) {
-                    Text("也可以先收入内置预设：")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    ForEach(ThemePreset.all) { preset in
-                        if let url = preset.url {
-                            Button(preset.title) {
-                                library.importArchive(from: url, customName: preset.title, applyAfter: false, to: store)
-                            }
-                            .buttonStyle(.link)
-                            .font(.caption)
-                        }
-                    }
-                }
-                .padding(.top, 4)
-            }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 48)
@@ -424,7 +407,7 @@ struct GalleryView: View {
     private var emptySubtitle: String {
         switch filter {
         case .all: return String(localized: "导入 ZIP 外观包，或把方寸绘境中调好的样式保存下来。")
-        case .official: return String(localized: "收入内置预设后，通过完整性校验的官方外观会显示在这里。")
+        case .official: return String(localized: "从在线画廊下载的官方外观会显示在这里。")
         case .favorites: return String(localized: "点击卡片右上角的星标即可收藏常用外观。")
         case .imported: return String(localized: "导入的外观包会独立保存在本地，随时切换。")
         case .custom: return String(localized: "在方寸绘境调整好样式后，保存即可在此管理。")

@@ -419,9 +419,7 @@ struct SettingsRootView: View {
                 GalleryOnlineHeaderControls(online: onlineGallery)
             } else if section == .appearance {
                 Menu {
-                    ForEach(ThemePreset.all) { preset in
-                        if let url = preset.url { Button(preset.menuTitle) { store.importTheme(url) } }
-                    }
+                    Button("去方寸画廊找外观") { selection = .gallery }
                     Divider()
                     Button("保存到方寸画廊…") { showSaveToGallery = true }
                     Button("导入外观…") { store.chooseTheme() }

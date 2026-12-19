@@ -94,7 +94,9 @@ func checkThemeArchive(in parent: URL) throws {
     let root = parent.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
-    guard let sample = Bundle.main.url(forResource: "StarlitSnow", withExtension: "zip") else { throw failure("找不到预设") }
+    // 外观包样例不随 App 打包（官方外观改由方寸画廊下载），ctest 用环境变量指到源码里的 macos/SuzuSettings/Resources
+    guard let fixtures = ProcessInfo.processInfo.environment["SUZU_THEME_FIXTURES"] else { throw failure("没有设置 SUZU_THEME_FIXTURES") }
+    let sample = URL(fileURLWithPath: fixtures).appendingPathComponent("StarlitSnow.zip")
     let theme = try ThemeArchive.read(sample)
     try theme.install(in: root)
     let first = AppearanceSettings.load(from: root)
@@ -116,14 +118,14 @@ func checkThemeArchive(in parent: URL) throws {
         throw failure("接受了越界文件名")
     } catch ThemeArchive.Failure.invalid {}
     guard AppearanceSettings.load(from: root) == first else { throw failure("错误修改原配置") }
-    // 其余内置预设：能读、能装，引用的装饰图都解得出来
-    for preset in ThemePreset.all where preset.id != "StarlitSnow" {
-        guard let url = preset.url else { throw failure("找不到预设 \(preset.title)") }
-        let dir = root.appendingPathComponent(preset.id)
+    // 其余样例：能读、能装，引用的装饰图都解得出来
+    for name in ["SakuraNap"] {
+        let url = URL(fileURLWithPath: fixtures).appendingPathComponent(name + ".zip")
+        let dir = root.appendingPathComponent(name)
         try ThemeArchive.read(url).install(in: dir)
         let s = AppearanceSettings.load(from: dir)
         let (bg, widget, pieces) = SkinImages.decorations(s, in: dir)
         guard s.decorationsEnabled, (bg != nil) == !s.backgroundImage.isEmpty, (widget != nil) == !s.widgetImage.isEmpty,
-              pieces.count == s.framePieces.count else { throw failure("预设 \(preset.title) 内容不完整") }
+              pieces.count == s.framePieces.count else { throw failure("样例 \(name) 内容不完整") }
     }
 }
