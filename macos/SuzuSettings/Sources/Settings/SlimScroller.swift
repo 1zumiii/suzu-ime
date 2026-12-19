@@ -60,13 +60,28 @@ final class SettingsScrollbars: NSObject {
             bar.indicator.update(clip)
             return
         }
-        guard !pending.contains(scroll), belongsToSettings(scroll.window) else { return }
+        // 新建的滚动区第一次布局时往往还没放进窗口，等确认归属再替换就晚了，系统滚动条会先闪一下。
+        // 所以还没进窗口的也先设为透明（只改透明度，不动视图树），确认不属于设置窗口再恢复
+        guard !pending.contains(scroll), scroll.window == nil || belongsToSettings(scroll.window) else { return }
         pending.add(scroll)
-        // 布局通知内不修改视图树。
+        scroll.verticalScroller?.alphaValue = 0
+        settle(scroll, attempts: 5)
+    }
+
+    /// 布局通知内不修改视图树：下一轮主循环再替换。还没进窗口的多等几轮
+    private func settle(_ scroll: NSScrollView, attempts: Int) {
         DispatchQueue.main.async { [weak scroll] in
             guard let scroll else { return }
+            if scroll.window == nil, attempts > 0 {
+                self.settle(scroll, attempts: attempts - 1)
+                return
+            }
             self.pending.remove(scroll)
-            self.install(in: scroll)
+            if self.belongsToSettings(scroll.window) {
+                self.install(in: scroll)
+            } else if !(scroll.verticalScroller is SlimScroller) {
+                scroll.verticalScroller?.alphaValue = 1
+            }
         }
     }
 
