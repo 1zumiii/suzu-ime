@@ -207,6 +207,10 @@ TCASE("ab_question") {
     CHECK(run("jiemeijiej", {}).empty());
     CHECK(run("jiemeijiejue", {{"ab_question/enabled", "false"}}).empty());
     CHECK(run("jiemeijiejue", {}, "double_pinyin_flypy").empty());
+    // 设置页切到双拼后，rime_ice 方案编译进 suzu_shuangpin/compiled 标记：同样不做
+    host.cfg.lists["suzu_shuangpin/compiled"] = {"flypy"};
+    CHECK(run("jiemeijiejue", {}).empty());
+    host.cfg.lists.erase("suzu_shuangpin/compiled");
     out = run("youmeiyouhua", {});
     CHECK(out.size() == 1 && out[0].text == "优没优化");
     out = run("bugoutong", {});

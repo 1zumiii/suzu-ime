@@ -29,7 +29,9 @@
 #include "logic/json.h"
 #include "logic/lua_sort.h"
 #include "logic/mixed_preedit.h"
+#include "logic/ascii_match.h"
 #include "logic/rank_unified.h"
+#include "logic/shuangpin.h"
 #include "logic/utf8.h"
 
 // 排序解释的观察点：只在 SUZU_RANK_EXPLAIN=1 的离线工具构建里编译，接收器为空时不记录。
@@ -140,29 +142,6 @@ std::string tail_chars(const std::string & s, int n) {
     return utf8_last(s, n);
 }
 
-bool lower_alpha_quote_space(const std::string & s) {   // ^[a-z' ]+$
-    if (s.empty()) return false;
-    for (char c : s) if (!((c >= 'a' && c <= 'z') || c == '\'' || c == ' ')) return false;
-    return true;
-}
-bool lower_alpha_quote(const std::string & s) {          // ^[a-z']+$
-    if (s.empty()) return false;
-    for (char c : s) if (!((c >= 'a' && c <= 'z') || c == '\'')) return false;
-    return true;
-}
-bool alpha_quote(const std::string & s) {                // ^[%a']+$
-    if (s.empty()) return false;
-    for (char c : s) if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '\'')) return false;
-    return true;
-}
-bool has_upper(const std::string & s) {
-    for (char c : s) if (c >= 'A' && c <= 'Z') return true;
-    return false;
-}
-bool has_alpha(const std::string & s) {
-    for (char c : s) if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) return true;
-    return false;
-}
 bool is_w_or_p(unsigned char c) { return c < 128 && (std::isalnum(c) || std::ispunct(c)); }
 
 // 中文与英文、数字、标点之间加空格（原 mixed_spaces 的两次 gsub）
@@ -352,6 +331,7 @@ struct RerankFilter::Impl {
         bool has_nat = false;
     } flags;
     bool gen_off = false;
+    shuangpin::InputView sp;   // 双拼方案与这一键还原成的全拼；全拼时为空
     bool pinned_head = false;   // 最前面有置顶候选：重排后的首位不是最终首位，不挂模型标记
     const std::chrono::steady_clock::time_point t_start = std::chrono::steady_clock::now();
     double ms_since(std::chrono::steady_clock::time_point t) const {
@@ -368,7 +348,7 @@ struct RerankFilter::Impl {
     long long tos() const { return llm ? llm->timeouts() : 0; }
 
     Impl(RerankFilter & f_, const FilterConfig & c)
-        : f(f_), host(f_.host_), st(f_.st_), llm(f_.ai_), cfg(c) {}
+        : f(f_), host(f_.host_), st(f_.st_), llm(f_.ai_), cfg(c), sp(host.schema_id(), host.config(), host.input()) {}
 
     void append_line(const std::string & name, const std::string & line) {
         const std::string ud = host.user_dir();
@@ -474,6 +454,7 @@ struct RerankFilter::Impl {
         auto sylls = comment_syllables(c.comment);
         if (!sylls) sylls = reverse_syllables(c.text);
         if (!sylls) return false;
+        if (sp) return sp.fuzzy(c.start, c.end, input, *sylls);
         std::string seg = input;
         if (c.end > c.start) seg = input.substr(std::min(c.start, input.size()), c.end - c.start);
         std::string s2;
@@ -708,7 +689,7 @@ struct RerankFilter::Impl {
             gl.reset();   // 合并请求里已经试过，没生成出来
             okg = false;
         } else if (!gl) {
-            GenOutcome g = llm->generate(context, input, cfg.gen_k, false);
+            GenOutcome g = llm->generate(context, sp.gen_input(input), cfg.gen_k, false);
             if (g.ok) gl = g.words; else okg = false;
         }
         if (rp) rp->set("gen", JValue::integer(okg && gl ? static_cast<int64_t>(gl->size()) : -1));
@@ -724,7 +705,7 @@ struct RerankFilter::Impl {
             if (hi != have.end()) {
                 feats[hi->second].gen = true;
                 feats[hi->second].gr = g.r;
-            } else if (!weird(g.w) && drawable(g.w)) {
+            } else if (!weird(g.w) && drawable(g.w) && sp.fits(g.w)) {
                 auto pi = pos.find(g.w);
                 Cand cand;
                 int i = 0;
@@ -749,13 +730,13 @@ struct RerankFilter::Impl {
     void add_lattice(std::vector<RFeat> & feats, const std::vector<Cand> & all, int n, bool has_model,
                      std::optional<size_t> best_e, int cc, const std::string & input, const std::string & context,
                      std::unordered_set<int> & skip_tail) {
-        if (!(has_model && best_e && *best_e == input.size() && llm && llm->has_lattice())) return;
+        if (sp.restore_failed() || !(has_model && best_e && *best_e == input.size() && llm && llm->has_lattice())) return;
         if (cc < cfg.lattice_min_chars) return;
         int beam = cfg.lattice_beam ? *cfg.lattice_beam : (llm->is_daemon() ? 1 : 2);
         if (beam <= 0) return;
         const auto tl = std::chrono::steady_clock::now();
         const long long tl0 = tos();
-        auto ll = llm->lattice(context, input, beam, cfg.lattice_homophones, cfg.lattice_budget_ms, cfg.lattice_abbrev,
+        auto ll = llm->lattice(context, sp.gen_input(input), beam, cfg.lattice_homophones, cfg.lattice_budget_ms, cfg.lattice_abbrev,
                                cfg.lattice_async);
         pmark("lat", tl, tl0, ll && !ll->empty(), ll ? static_cast<int>(ll->size()) : -1);
         if (!ll || ll->empty()) return;
@@ -767,7 +748,7 @@ struct RerankFilter::Impl {
         std::unordered_map<std::string, double> fallback;
         for (const auto & item : *ll) {
             const std::string & w = item.w;
-            if (!w.empty() && !have.count(w) && !weird(w) && drawable(w)) {
+            if (!w.empty() && !have.count(w) && !weird(w) && drawable(w) && sp.fits(w)) {
                 novel.push_back(w);
                 fallback[w] = item.s;
             }
@@ -1054,7 +1035,7 @@ struct RerankFilter::Impl {
         if (all.size() < 2) {
             const std::string in0 = host.input();
             std::optional<std::vector<Cand>> mixed;
-            if (all.size() == 1 && llm && host.get_option("ai_rerank")) mixed = mixed_insert(all, in0, false);
+            if (all.size() == 1 && llm && !sp && host.get_option("ai_rerank")) mixed = mixed_insert(all, in0, false);
             if (!mixed) dbg("skip: <2 candidates");
             SUZU_EX(ex_->skip = mixed ? "lt2_mixed" : "lt2");
             return mixed ? *mixed : all;
@@ -1078,14 +1059,14 @@ struct RerankFilter::Impl {
         std::optional<std::vector<GenWord>> gen_pre;
         bool gen_pre_tried = false;
         bool use_model = llm != nullptr && host.get_option("ai_rerank");
-        gen_off = opt_off("suzu_gen_off");
+        gen_off = opt_off("suzu_gen_off") || sp.restore_failed();
         SUZU_EX(ex_->shrinking = shrinking; ex_->use_model_initial = use_model; ex_->gen_off = gen_off);
-        if (!lower_alpha_quote_space(input)) {
-            auto mixed = use_model ? mixed_insert(all, input, false) : std::nullopt;
+        if (!(sp ? sp.keys(input) : lower_alpha_quote_space(input))) {
+            auto mixed = use_model && !sp ? mixed_insert(all, input, false) : std::nullopt;
             SUZU_EX(ex_->skip = mixed ? "non_pinyin_mixed" : "non_pinyin");
             return mixed ? *mixed : all;
         }
-        if (use_model && !llm->match_code(cfg.code_pattern, input)) {
+        if (use_model && !llm->match_code(cfg.code_pattern, sp.code_input(input))) {
             use_model = false;
             gen_probe = cfg.generate && !gen_off && llm->has_generate();
             SUZU_EX(ex_->code_match = false);
@@ -1201,10 +1182,10 @@ struct RerankFilter::Impl {
         const long long ts0 = tos();
         if (gen_probe && *best_e == input.size()) {
             if (merged) {
-                ScoreGenOutcome r = llm->score_gen(context, cands, input, cfg.gen_k, true);
+                ScoreGenOutcome r = llm->score_gen(context, cands, sp.gen_input(input), cfg.gen_k, true);
                 if (r.gen_ok) { gen_pre = r.gen; gen_pre_tried = true; use_model = true; sg = r; }
             } else {
-                GenOutcome g = llm->generate(context, input, cfg.gen_k, false);
+                GenOutcome g = llm->generate(context, sp.gen_input(input), cfg.gen_k, false);
                 if (g.ok) { gen_pre = g.words; gen_pre_tried = true; use_model = true; }
             }
         }
@@ -1225,7 +1206,7 @@ struct RerankFilter::Impl {
             if (sg) {
                 r = sg->score;
             } else if (merged && wants_gen) {
-                ScoreGenOutcome x = llm->score_gen(context, cands, input, cfg.gen_k, false);
+                ScoreGenOutcome x = llm->score_gen(context, cands, sp.gen_input(input), cfg.gen_k, false);
                 r = x.score;
                 gen_pre_tried = x.gen_why != "not_tried" || x.gen_ok;
                 if (x.gen_ok) gen_pre = x.gen; else gen_pre.reset();
@@ -1566,7 +1547,7 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
     SUZU_EX(ex_->ok = ok; ex_step(ex_, "rerank_out", cap));
     if (!ok || cap.empty()) { cap = body; SUZU_EX(ex_step(ex_, "fallback_body", cap)); }
     auto post_head = SelectInfo::PostHead::Unchanged;
-    if (ok && cfg.mixed_lower && ai_ && host_.get_option("ai_rerank")) {
+    if (ok && cfg.mixed_lower && ai_ && !im.sp && host_.get_option("ai_rerank")) {
         const std::string inp = host_.input();
         if (inp.size() >= 3 && lower_alpha_quote(inp)) {
             if (auto m = im.mixed_insert(cap, inp, true)) {
@@ -1580,7 +1561,7 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
     if (!cfg.typo && ai_ && ai_->is_daemon()) {
         st_.typo_val.reset();
         ai_->release_typo();
-    } else if (ok && cfg.typo && ai_ && host_.get_option("ai_rerank")) {
+    } else if (ok && cfg.typo && ai_ && !im.sp && host_.get_option("ai_rerank")) {
         ai_->want_typo();
         if (auto m = im.typo_insert(cap, host_.input())) {
             post_head = SelectInfo::PostHead::Typo;

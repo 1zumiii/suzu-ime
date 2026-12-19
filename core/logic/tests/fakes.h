@@ -143,8 +143,9 @@ struct FakeBackend : AiBackend {
         mixed_opts.push_back(o);
         return mix ? *mix : MixedOutcome{};
     }
-    ScoreGenOutcome score_gen(const std::string & ctx, const std::vector<std::string> & cands, const std::string &, int,
-                              bool gen_first) override {
+    ScoreGenOutcome score_gen(const std::string & ctx, const std::vector<std::string> & cands, const std::string & in,
+                              int, bool gen_first) override {
+        gen_inputs.push_back(in);
         ScoreGenOutcome r;
         if (gen_first && !gen) {
             r.score.why = "not_tried";
@@ -191,13 +192,16 @@ struct FakeBackend : AiBackend {
         for (auto & p : v) o.rank.push_back(p.first);
         return o;
     }
-    GenOutcome generate(const std::string &, const std::string &, int, bool) override {
+    std::vector<std::string> gen_inputs, lat_inputs;                       // generate、lattice、score_gen 收到的拼音
+    GenOutcome generate(const std::string &, const std::string & in, int, bool) override {
+        gen_inputs.push_back(in);
         GenOutcome g;
         if (gen) { g.ok = true; g.words = *gen; }
         return g;
     }
-    std::optional<std::vector<PathScore>> lattice(const std::string &, const std::string &, int, int, double,
+    std::optional<std::vector<PathScore>> lattice(const std::string &, const std::string & in, int, int, double,
                                                   int, bool = false) override {
+        lat_inputs.push_back(in);
         return lat;
     }
     bool prepare(const std::string & c) override { prepared.push_back(c); return true; }

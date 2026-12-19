@@ -24,53 +24,12 @@
 #include "logic/runtime_overrides.h"
 #include "dicts/dict_pack.h"
 #include "dicts/user_dicts.h"
+#include "unit_check.h"
 
 namespace fs = std::filesystem;
 using namespace suzu::input;
 
 namespace {
-
-int g_failed = 0, g_checks = 0;
-const char * g_case = "";
-
-#define CHECK(cond)                                                                       \
-    do {                                                                                  \
-        g_checks++;                                                                       \
-        if (!(cond)) {                                                                    \
-            g_failed++;                                                                   \
-            std::fprintf(stderr, "FAIL [%s] %s:%d: %s\n", g_case, __FILE__, __LINE__, #cond); \
-        }                                                                                 \
-    } while (0)
-
-#define CHECK_EQ(a, b)                                                                              \
-    do {                                                                                            \
-        g_checks++;                                                                                 \
-        auto va_ = (a);                                                                             \
-        auto vb_ = (b);                                                                             \
-        if (!(va_ == vb_)) {                                                                        \
-            g_failed++;                                                                             \
-            std::ostringstream o_;                                                                  \
-            o_ << va_ << " != " << vb_;                                                             \
-            std::fprintf(stderr, "FAIL [%s] %s:%d: %s == %s (%s)\n", g_case, __FILE__, __LINE__, #a, #b, \
-                         o_.str().c_str());                                                         \
-        }                                                                                           \
-    } while (0)
-
-fs::path g_root;
-
-fs::path fresh_dir(const char * name) {
-    fs::path p = g_root / name;
-    fs::remove_all(p);
-    fs::create_directories(p);
-    return p;
-}
-
-std::string slurp(const fs::path & p) {
-    std::ifstream in(p, std::ios::binary);
-    std::ostringstream o;
-    o << in.rdbuf();
-    return o.str();
-}
 
 void spit(const fs::path & p, const std::string & s) {
     fs::create_directories(p.parent_path());
@@ -560,25 +519,19 @@ const char * kBuilt =
     "  - name: ascii_mode\n"
     "    states: [中, Ａ]\n";
 
-std::string read_settings(const fs::path & dir) {
-    std::string j;
-    CHECK_EQ(settings::read_json(dir.u8string(), &j), SUZU_OK);
-    return j;
-}
-
 void test_settings_describe_and_read() {
     g_case = "settings_read";
     std::string d = settings::describe_json();
     CHECK(d.front() == '[' && d.back() == ']');
     size_t n = 0;
     for (size_t p = d.find("\"key\":"); p != std::string::npos; p = d.find("\"key\":", p + 1)) n++;
-    CHECK_EQ(n, (size_t)42);
+    CHECK_EQ(n, (size_t)43);
     // 只在一端有的字段：快捷键、崩溃保护、中英混输只在桌面端，选错修正提示只在 Android；其余三端共用
     {
         const std::string a = settings::describe_json({}, settings::kAndroid);
         size_t na = 0;
         for (size_t p = a.find("\"key\":"); p != std::string::npos; p = a.find("\"key\":", p + 1)) na++;
-        CHECK_EQ(na, (size_t)30);
+        CHECK_EQ(na, (size_t)31);
         CHECK(a.find("llm_rerank/mixed_") == std::string::npos && a.find("key_binder/") == std::string::npos);
         CHECK(a.find("suzu_ai/crash_breaker") == std::string::npos && a.find(settings::kHwAccelPath) == std::string::npos);
         CHECK(a.find(R"("key":"suzu_fix/hint","group":"输入编辑","type":"bool")") != std::string::npos);
@@ -2000,6 +1953,7 @@ int run_all_tests(const fs::path & root, const std::string & only = std::string(
     test_settings_describe_and_read();
     test_mixed_mode_settings();
     test_fuzzy_settings();
+    test_shuangpin_settings();
     test_android_settings_profile();
     test_settings_write();
     test_settings_hook();

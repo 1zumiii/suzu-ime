@@ -99,6 +99,26 @@ struct SuzuSettingsMain {
            idx + 1 < CommandLine.arguments.count {
             exit(renderUpdatePreview(to: CommandLine.arguments[idx + 1]))
         }
+        if let idx = CommandLine.arguments.firstIndex(of: "--theme-digest"),
+           idx + 1 < CommandLine.arguments.count {
+            let url = URL(fileURLWithPath: CommandLine.arguments[idx + 1])
+            let temp = FileManager.default.temporaryDirectory
+                .appendingPathComponent("suzu-digest-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: temp) }
+            do {
+                let contents = try ThemeArchive.read(url)
+                try contents.install(in: temp, settings: contents.settings)
+                guard let digest = ThemeVerification.contentDigest(settings: contents.settings, in: temp) else {
+                    fputs("Failed to compute content digest\n", stderr)
+                    exit(1)
+                }
+                print(digest)
+                exit(0)
+            } catch {
+                fputs("Error: \(error.localizedDescription)\n", stderr)
+                exit(1)
+            }
+        }
 
         let app = NSApplication.shared
         let delegate = SettingsAppDelegate()

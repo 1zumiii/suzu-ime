@@ -5,6 +5,7 @@
 #include <sstream>
 #include <unordered_set>
 
+#include "logic/shuangpin.h"
 #include "logic/utf8.h"
 
 namespace suzu::logic {
@@ -57,7 +58,8 @@ void AbQuestion::init() {
     question_ = q ? *q : (id == "rime_ice" || id == "suzu" || id == "luna_pinyin");
     negated_ = sc.get_bool("ab_question/negated_word").value_or(false);
     auto dict = sc.get_string("translator/dictionary");
-    ready_ = (question_ || negated_) && dict && id.find("double_pinyin") == std::string::npos;
+    // 正反问按全拼匹配读音，双拼下不做
+    ready_ = (question_ || negated_) && dict && shuangpin::active_scheme(id, sc).empty();
     if (ready_) dict_ = *dict;
 }
 

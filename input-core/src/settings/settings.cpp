@@ -14,6 +14,7 @@
 #include <string_view>
 #include <vector>
 
+#include "logic/shuangpin_schemes.h"
 #include "settings/settings_fields.h"
 #include "util/json_lite.h"
 
@@ -451,6 +452,34 @@ std::map<std::string, SettingVal> read_effective(const Dir & d) {
     return read_fields(d.built(), "");
 }
 
+// YAML 单引号字符串：只需把 ' 写成 ''，反斜杠等原样保留
+std::string yaml_sq(std::string_view s) {
+    std::string o = "'";
+    for (char c : s) {
+        if (c == '\'') o += '\'';
+        o += c;
+    }
+    return o + "'";
+}
+
+// 双拼方案补丁，与上游雾凇双拼方案的差异一致：拼写规则、编码显示、字母表，V 引导符号（v 在双拼里是声母或韵母键），
+// 日期时间触发词改用全词。末尾的编译标记是列表，设置热更新只读平铺的标量，所以业务层要等重新部署后才切到双拼。
+void write_shuangpin(const logic::shuangpin::SchemeDef & sp, bool algebra_started, std::string * text) {
+    if (!algebra_started) *text += "  \"speller/algebra\":\n";
+    for (size_t i = 0; i < sp.algebra_n; ++i) *text += "    - " + yaml_sq(sp.algebra[i]) + "\n";
+    *text += "  \"translator/preedit_format\":\n";
+    for (size_t i = 0; i < sp.preedit_n; ++i) *text += "    - " + yaml_sq(sp.preedit[i]) + "\n";
+    *text += "  \"speller/alphabet\": " + yaml_sq(sp.alphabet) + "\n";
+    *text += "  \"recognizer/patterns/punct\": " + yaml_sq("^V([0-9]|10|[A-Za-z]+)$") + "\n";
+    *text += "  \"punctuator/symbols\":\n    __include: symbols_caps_v:/symbols\n";
+    static const char * const kDate[][2] = {{"date", "date"}, {"time", "time"},         {"week", "week"},
+                                             {"datetime", "datetime"}, {"timestamp", "timestamp"},
+                                             {"datezh", "datezh"}, {"dateen", "dateen"}};
+    for (auto & kv : kDate) *text += std::string("  \"date_translator/") + kv[0] + "\": " + kv[1] + "\n";
+    *text += "  \"lunar\": lunar\n";
+    *text += std::string("  \"") + logic::shuangpin::kCompiledKey + "\":\n    - " + sp.id + "\n";
+}
+
 bool write_overrides(const Dir & d, const std::map<std::string, SettingVal> & values) {
     std::string text = std::string("# 由 Suzu 设置页生成，请在设置页里修改。由 ") + d.p.schema +
                        ".schema.yaml 的 __patch 在 " + d.p.schema + ".custom 之后引用，优先于其中的同名设置。\npatch:\n";
@@ -460,6 +489,10 @@ bool write_overrides(const Dir & d, const std::map<std::string, SettingVal> & va
     }
     // 仅追加到用户方案已有规则之后。先从 l 派生，再派生到 l，避免 n 和 r 间接互转。
     // 音对只在 AI 模糊音增强打开时生效，关着时只保存勾选状态。
+    // 选了双拼时整段替换 speller/algebra：音对派生放在最前面，作用于全拼音节，再按方案规则转成双拼编码。
+    const logic::shuangpin::SchemeDef * sp = nullptr;
+    if (auto it = values.find(kShuangpinScheme); it != values.end())
+        sp = logic::shuangpin::scheme_by_setting((int)it->second.num);
     auto fp = values.find(kFuzzySwitch);
     const bool fuzzy_on = fp != values.end() && fp->second.num != 0;
     bool started = false;
@@ -467,7 +500,7 @@ bool write_overrides(const Dir & d, const std::map<std::string, SettingVal> & va
         if (!fuzzy_on) return;
         auto it = values.find(pair);
         if (it == values.end() || !it->second.num) return;
-        if (!started) text += "  \"speller/algebra/+\":\n";
+        if (!started) text += sp ? "  \"speller/algebra\":\n" : "  \"speller/algebra/+\":\n";
         started = true;
         text += std::string("    - derive/^") + rule + "/\n";
     };
@@ -477,6 +510,7 @@ bool write_overrides(const Dir & d, const std::map<std::string, SettingVal> & va
     append("suzu_fuzzy/rl", "r/l");
     append("suzu_fuzzy/fh", "f/h");
     append("suzu_fuzzy/fh", "h/f");
+    if (sp) write_shuangpin(*sp, started, &text);
     return write_atomic(d.settings(), text);
 }
 

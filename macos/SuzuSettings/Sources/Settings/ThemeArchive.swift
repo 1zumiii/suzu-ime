@@ -95,6 +95,34 @@ enum ThemeArchive {
         return ext
     }
 
+    static func snapshot(_ settings: AppearanceSettings, from dir: URL) throws -> Contents {
+        var images: [String: Data] = [:]
+        var remaining = limit
+        let id = UUID().uuidString.lowercased()
+        let result = try remap(settings) { name, role in
+            guard let url = SkinImages.url(name, in: dir),
+                  (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { throw Failure.missing }
+            let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            remaining -= data.count
+            guard remaining >= 0 else { throw Failure.tooLarge }
+            let ext = try imageExtension(data, original: role.hasSuffix("-original"))
+            let local = role + "-" + id + "." + ext
+            images[local] = data
+            return local
+        }
+        return Contents(settings: result, images: images)
+    }
+
+    static func suggestedName(for url: URL) -> String {
+        var name = url.deletingPathExtension().lastPathComponent
+            .replacingOccurrences(of: "（Suzu 外观预设与制作教程）", with: "")
+            .replacingOccurrences(of: "（Suzu 外观预设）", with: "")
+            .replacingOccurrences(of: "(Suzu 外观预设)", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { name = String(localized: "未命名外观") }
+        return name
+    }
+
     static func export(_ settings: AppearanceSettings, from dir: URL, to output: URL) throws {
         try workspace { root in
             let skins = SkinImages.directory(in: root)
@@ -126,6 +154,15 @@ enum ThemeArchive {
     struct Contents: Sendable {
         let settings: AppearanceSettings
         let images: [String: Data]
+        let author: String
+        let signature: String?
+
+        init(settings: AppearanceSettings, images: [String: Data], author: String = "", signature: String? = nil) {
+            self.settings = settings
+            self.images = images
+            self.author = author
+            self.signature = signature
+        }
 
         func install(in dir: URL, settings: AppearanceSettings? = nil) throws {
             let skins = SkinImages.directory(in: dir)
@@ -180,7 +217,18 @@ enum ThemeArchive {
                     images[(settings.widgetImage as NSString).deletingPathExtension + ".svg"] = Data(svg.utf8)
                 }
             }
-            return Contents(settings: settings, images: images)
+            // 读取可选的 author / signature 供展示和验签使用（绝不信任包内自称的 verified 字段）。
+            let author = ((json["author"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let safeAuthor = String(author.prefix(40))
+            let signature = (json["suzuThemeSignature"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return Contents(
+                settings: settings,
+                images: images,
+                author: safeAuthor,
+                signature: signature?.isEmpty == false ? signature : nil
+            )
         }
     }
 }

@@ -3,6 +3,7 @@ import SwiftUI
 
 enum SettingsSection: String, CaseIterable, Identifiable {
     case appearance = "外观"
+    case gallery = "画廊"
     case inputFeatures = "输入功能"
     case shortcuts = "快捷键与工具"
     case aiAndRanking = "AI 与排序"
@@ -18,6 +19,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .appearance: return String(localized: "方寸绘境")
+        case .gallery: return String(localized: "方寸画廊")
         case .inputFeatures: return String(localized: "输入功能")
         case .shortcuts: return String(localized: "快捷键与工具")
         case .aiAndRanking: return String(localized: "AI 与排序")
@@ -33,6 +35,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .appearance: return "paintbrush"
+        case .gallery: return "square.grid.2x2"
         case .inputFeatures: return "keyboard"
         case .shortcuts: return "command"
         case .aiAndRanking: return "sparkles"
@@ -48,6 +51,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var subtitle: String {
         switch self {
         case .appearance: return String(localized: "从字体到光影，定义你的每一寸输入空间。")
+        case .gallery: return String(localized: "收藏、切换与管理你的外观作品。")
         case .inputFeatures: return String(localized: "设置会自动保存。")
         case .shortcuts: return String(localized: "查看或修改候选操作的快捷键，以及各种输入工具的打法。")
         case .aiAndRanking: return String(localized: "调整候选排序和生成参数。保存后立即生效，无需重新部署。")
@@ -68,12 +72,14 @@ struct SettingsRootView: View {
     @StateObject private var models: ModelStore
     @StateObject private var dicts: DictStore
     @StateObject private var pleroma: PleromaStore
+    @StateObject private var gallery: ThemeLibraryStore
     @AppStorage("didDismissSetupGuide") private var didDismissSetupGuide = false
     @AppStorage("settingsThemeMode") private var settingsThemeMode: String = "system"
     @AppStorage("syzygyDarkAutoMigrated") private var syzygyDarkAutoMigrated: Bool = false
     @AppStorage("lastKnownSyzygyState") private var lastKnownSyzygyState: Int = -1
     @Environment(\.colorScheme) private var colorScheme
     @State private var selection: SettingsSection? = .appearance
+    @State private var showSaveToGallery = false
     @State private var showGuide = false
     @State private var didCheckGuide = false
     /// 只为介绍联合推理打开引导：直接停在推理模式这一步
@@ -86,6 +92,7 @@ struct SettingsRootView: View {
         _models = StateObject(wrappedValue: ModelStore(userDataDir: store.userDataDir, rimeDir: store.rimeDir))
         _dicts = StateObject(wrappedValue: DictStore(userDataDir: store.userDataDir))
         _pleroma = StateObject(wrappedValue: PleromaStore(userDataDir: store.userDataDir))
+        _gallery = StateObject(wrappedValue: ThemeLibraryStore(userDataDir: store.userDataDir))
     }
 
     private var pleromaActive: Bool { pleroma.isSyzygy }
@@ -103,7 +110,7 @@ struct SettingsRootView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     sidebarGroup("输入体验", sections: [
-                        .appearance, .inputFeatures, .shortcuts, .emojiMapping, .formulaWorkshop, .dicts
+                        .appearance, .gallery, .inputFeatures, .shortcuts, .emojiMapping, .formulaWorkshop, .dicts
                     ])
                     sidebarGroup("本地 AI", sections: [
                         .aiAndRanking, .models
@@ -162,6 +169,10 @@ struct SettingsRootView: View {
                     switch section {
                     case .appearance:
                         AppearanceView(store: store)
+                    case .gallery:
+                        GalleryView(store: store, library: gallery) {
+                            selection = .appearance
+                        }
                     case .inputFeatures:
                         InputFeaturesView(store: store)
                     case .shortcuts:
@@ -199,6 +210,18 @@ struct SettingsRootView: View {
                 if let release = store.updateSheetRelease {
                     UpdateSheet(store: store, release: release)
                 }
+            }
+            .sheet(isPresented: $showSaveToGallery) {
+                SaveThemeSheet(
+                    defaultName: String(localized: "我的外观 \(gallery.count(for: .custom) + 1)"),
+                    onSave: { name, author in
+                        gallery.saveCurrent(name: name, author: author, from: store) { ok in
+                            store.appearanceToast = ok
+                                ? String(localized: "已保存到方寸画廊：\(name.trimmingCharacters(in: .whitespacesAndNewlines))")
+                                : gallery.toast
+                        }
+                    }
+                )
             }
         }
         .frame(minWidth: 720, minHeight: 520)
@@ -395,6 +418,7 @@ struct SettingsRootView: View {
                         if let url = preset.url { Button(preset.menuTitle) { store.importTheme(url) } }
                     }
                     Divider()
+                    Button("保存到方寸画廊…") { showSaveToGallery = true }
                     Button("导入外观…") { store.chooseTheme() }
                     Button("导出外观…") { store.exportTheme() }
                     if store.previousAppearance != nil {

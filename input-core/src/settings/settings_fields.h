@@ -42,6 +42,8 @@ constexpr char kFuzzyPenalty[] = "suzu_ai/fuzzy_penalty";
 constexpr char kFuzzyEnabledYaml[] = "suzu_fuzzy/enabled";
 // 中英混输模式：0 关闭，1 仅大写开头，2 大小写。新装取本端默认值（Profile::mixed_mode_default）；升级前就在用的用户首次启动时写 2，保持原来的行为
 constexpr char kMixedMode[] = "llm_rerank/mixed_mode";
+// 双拼方案：0 全拼，1 起按 logic/shuangpin_schemes.h 的 kSchemes 顺序。选项文字须与 kSchemes 的 label 一致（单元测试核对）
+constexpr char kShuangpinScheme[] = "suzu_shuangpin/scheme";
 const char * yaml_path(const Field & f) {
     if (f.path == kFuzzySwitch) return kFuzzyEnabledYaml;
     if (f.path == kFuzzyPenalty) return kFuzzySwitch;
@@ -49,6 +51,11 @@ const char * yaml_path(const Field & f) {
 }
 
 const Field kFields[] = {
+    {"输入方案", kShuangpinScheme, Type::Choice, 0, 7, 1, 0, "双拼方案",
+     "选择双拼方案后，需要重新部署才会生效。", true, nullptr, false,
+     "全拼|小鹤双拼|自然码双拼|微软双拼|搜狗双拼|智能 ABC 双拼|紫光双拼|拼音加加双拼",
+     "按完整拼音输入。|每个音节按声母、韵母两个键。|每个音节按声母、韵母两个键。|每个音节按两个键，部分韵母用分号键。|"
+     "每个音节按两个键，部分韵母用分号键。|每个音节按声母、韵母两个键。|每个音节按两个键，部分韵母用分号键。|每个音节按声母、韵母两个键。"},
     {"模糊音", kFuzzySwitch, Type::Bool, 0, 0, 0, 0, "AI 模糊音增强",
      "开启时把默认扣分 3 改为 2，关闭时把 2 改回 3；在“AI 与排序”中自定的其他扣分不受影响。", true},
     {"模糊音", "suzu_fuzzy/nl", Type::Bool, 0, 0, 0, 0, "n ↔ l",
