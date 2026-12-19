@@ -172,9 +172,15 @@ final class ThemeLibraryStore: ObservableObject {
         // 官方预设摘要要解压、落盘、哈希全部内置外观包，只在打开画廊页时才算（见 GalleryView.onAppear）
     }
 
-    private func showProgress(_ text: String) {
-        toastIsProgress = true
+    /// 画廊的提示：记在 toast 里（无窗口自检会读），并交给 AppToast 显示
+    func say(_ text: String, _ style: AppToast.Style) {
+        toastIsProgress = style == .progress
         toast = text
+        AppToast.shared.show(text, style)
+    }
+
+    private func showProgress(_ text: String) {
+        say(text, .progress)
     }
 
     private func scheduleToastDismiss() {
@@ -366,10 +372,10 @@ final class ThemeLibraryStore: ObservableObject {
                 previewCache[id] = nil
                 verifiedCache[id] = nil
                 refresh()
-                toast = String(localized: "已保存到方寸画廊：\(trimmed)")
+                say(String(localized: "已保存到方寸画廊：\(trimmed)"), .success)
                 onDone?(true)
             } catch {
-                toast = String(localized: "保存失败：\(error.localizedDescription)")
+                say(String(localized: "保存失败：\(error.localizedDescription)"), .error)
                 onDone?(false)
             }
         }
@@ -426,9 +432,9 @@ final class ThemeLibraryStore: ObservableObject {
                 previewCache[item.id] = nil
                 verifiedCache[item.id] = nil
                 refresh()
-                toast = String(localized: "已用当前外观更新：\(item.meta.name)")
+                say(String(localized: "已用当前外观更新：\(item.meta.name)"), .success)
             } catch {
-                toast = String(localized: "更新失败：\(error.localizedDescription)")
+                say(String(localized: "更新失败：\(error.localizedDescription)"), .error)
             }
         }
     }
@@ -445,7 +451,7 @@ final class ThemeLibraryStore: ObservableObject {
     func importArchives(from urls: [URL], applySingle: Bool = true, to settingsStore: SettingsStore) {
         let zips = urls.filter { $0.pathExtension.lowercased() == "zip" }
         guard !zips.isEmpty else {
-            toast = String(localized: "请选择 Suzu 外观 ZIP 文件")
+            say(String(localized: "请选择 Suzu 外观 ZIP 文件"), .success)
             return
         }
         if zips.count == 1 {
@@ -453,7 +459,7 @@ final class ThemeLibraryStore: ObservableObject {
             return
         }
         guard !busy, !settingsStore.skinBusy, !settingsStore.themeBusy else {
-            toast = String(localized: "正在处理其他外观，请稍后再导入")
+            say(String(localized: "正在处理其他外观，请稍后再导入"), .progress)
             return
         }
         let root = themesRoot
@@ -508,11 +514,11 @@ final class ThemeLibraryStore: ObservableObject {
 
             refresh()
             if result.failed == 0 {
-                toast = String(localized: "已批量导入 \(result.ok) 个外观")
+                say(String(localized: "已批量导入 \(result.ok) 个外观"), .success)
             } else if result.ok > 0 {
-                toast = String(localized: "已导入 \(result.ok) 个外观，\(result.failed) 个失败")
+                say(String(localized: "已导入 \(result.ok) 个外观，\(result.failed) 个失败"), .error)
             } else {
-                toast = String(localized: "导入失败：\(result.lastError ?? String(localized: "无法读取外观包"))")
+                say(String(localized: "导入失败：\(result.lastError ?? String(localized: "无法读取外观包"))"), .error)
             }
         }
     }
@@ -520,7 +526,7 @@ final class ThemeLibraryStore: ObservableObject {
     /// 导入 ZIP 外观包进本地画廊，并按需立即应用到候选框。
     func importArchive(from url: URL, customName: String? = nil, applyAfter: Bool = true, to settingsStore: SettingsStore) {
         guard !busy, !settingsStore.skinBusy, !settingsStore.themeBusy else {
-            toast = String(localized: "正在处理其他外观，请稍后再导入")
+            say(String(localized: "正在处理其他外观，请稍后再导入"), .progress)
             return
         }
         let root = themesRoot
@@ -569,10 +575,10 @@ final class ThemeLibraryStore: ObservableObject {
                 if applyAfter {
                     apply(imported, to: settingsStore, toastPrefix: String(localized: "已导入并应用"))
                 } else {
-                    toast = String(localized: "已导入到方寸画廊：\(name)")
+                    say(String(localized: "已导入到方寸画廊：\(name)"), .success)
                 }
             } catch {
-                toast = String(localized: "导入失败：\(error.localizedDescription)")
+                say(String(localized: "导入失败：\(error.localizedDescription)"), .error)
             }
         }
     }
@@ -598,7 +604,7 @@ final class ThemeLibraryStore: ObservableObject {
                 guard settingsStore.appearance == current else {
                     // 复制期间外观已被改动：install 已写了 appearance.json，写回内存里的当前值，避免两边不一致
                     try? settingsStore.appearance.save(to: targetDir)
-                    toast = String(localized: "当前外观已更改，请重新应用")
+                    say(String(localized: "当前外观已更改，请重新应用"), .error)
                     return
                 }
                 settingsStore.previousAppearance = current
@@ -609,10 +615,10 @@ final class ThemeLibraryStore: ObservableObject {
                 appliedAppearance = applied
                 settingsStore.pruneSkins()
                 let prefix = toastPrefix ?? String(localized: "已应用外观")
-                toast = "\(prefix)：\(item.meta.name)"
-                settingsStore.appearanceToast = String(localized: "已应用外观：\(item.meta.name)")
+                say("\(prefix)：\(item.meta.name)", .success)
+                settingsStore.notice(String(localized: "已应用外观：\(item.meta.name)"), .success)
             } catch {
-                toast = String(localized: "应用失败：\(error.localizedDescription)")
+                say(String(localized: "应用失败：\(error.localizedDescription)"), .error)
             }
         }
     }
@@ -626,9 +632,9 @@ final class ThemeLibraryStore: ObservableObject {
         do {
             try Self.writeMeta(meta, to: item.folderURL)
             refresh()
-            toast = String(localized: "已重命名为：\(trimmed)")
+            say(String(localized: "已重命名为：\(trimmed)"), .success)
         } catch {
-            toast = String(localized: "重命名失败：\(error.localizedDescription)")
+            say(String(localized: "重命名失败：\(error.localizedDescription)"), .error)
         }
     }
 
@@ -658,9 +664,9 @@ final class ThemeLibraryStore: ObservableObject {
                         try ThemeArchive.export(settings, from: dir, to: url, author: author)
                     }
                 }.value
-                toast = String(localized: "已导出：\(item.meta.name)")
+                say(String(localized: "已导出：\(item.meta.name)"), .success)
             } catch {
-                toast = String(localized: "导出失败：\(error.localizedDescription)")
+                say(String(localized: "导出失败：\(error.localizedDescription)"), .error)
             }
         }
     }
@@ -673,11 +679,11 @@ final class ThemeLibraryStore: ObservableObject {
             if let idx = items.firstIndex(where: { $0.id == item.id }) {
                 items[idx].meta.favorite = meta.favorite
             }
-            toast = meta.favorite
+            say(meta.favorite
                 ? String(localized: "已收藏：\(item.meta.name)")
-                : String(localized: "已取消收藏：\(item.meta.name)")
+                : String(localized: "已取消收藏：\(item.meta.name)"), .success)
         } catch {
-            toast = String(localized: "操作失败：\(error.localizedDescription)")
+            say(String(localized: "操作失败：\(error.localizedDescription)"), .error)
         }
     }
 
@@ -713,9 +719,9 @@ final class ThemeLibraryStore: ObservableObject {
             items.removeAll { $0.id == item.id }
             saveOrder(items.map(\.id))
             refresh()
-            toast = String(localized: "已从方寸画廊移除：\(item.meta.name)")
+            say(String(localized: "已从方寸画廊移除：\(item.meta.name)"), .success)
         } catch {
-            toast = String(localized: "删除失败：\(error.localizedDescription)")
+            say(String(localized: "删除失败：\(error.localizedDescription)"), .error)
         }
     }
 

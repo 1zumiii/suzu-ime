@@ -100,10 +100,6 @@ struct ParametersView: View {
                     Section {
                         Text(errorText).foregroundStyle(.red)
                     }
-                } else if let statusText = store.statusText {
-                    Section {
-                        Text(statusText).foregroundStyle(.green)
-                    }
                 }
 
                 ForEach(store.groupedFields, id: \.group) { section in

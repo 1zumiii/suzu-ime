@@ -58,7 +58,6 @@ final class SyncStore: ObservableObject {
     @Published var searching = false
     @Published var nearbyOn = false
     @Published var prompt: SyncPrompt?
-    @Published var notice: String?
 
     private let userDataDir: URL
     private var timer: Timer?
@@ -146,7 +145,7 @@ final class SyncStore: ObservableObject {
             guard r.status == 0 else {
                 if r.status == 3 { available = false }
                 error = o["error"] as? String
-                if available { notice = error }
+                if available, let error { AppToast.shared.show(error, .error) }
                 return
             }
             available = true
@@ -190,11 +189,11 @@ final class SyncStore: ObservableObject {
             let ok = n["ok"] as? Bool ?? false
             let text = n["text"] as? String ?? ""
             if n["pair"] as? Bool ?? false {
-                notice = String(localized: "配对没有完成：\(text)")
+                AppToast.shared.show(String(localized: "配对没有完成：\(text)"), .error)
             } else if ok {
-                notice = text.isEmpty ? String(localized: "同步完成") : text
+                AppToast.shared.show(text.isEmpty ? String(localized: "同步完成") : text, .success)
             } else {
-                notice = String(localized: "同步失败：\(text)")
+                AppToast.shared.show(String(localized: "同步失败：\(text)"), .error)
             }
         }
     }
@@ -225,9 +224,6 @@ struct SyncView: View {
                 Section("本机") {
                     LabeledContent("设备名称") {
                         Text(store.myName).foregroundStyle(.secondary)
-                    }
-                    if store.busy.isEmpty, let n = store.notice {
-                        Text(n).font(.caption).foregroundStyle(.secondary)
                     }
                 }
 

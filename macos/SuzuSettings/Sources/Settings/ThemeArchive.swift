@@ -338,16 +338,16 @@ extension SettingsStore {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let current = appearance, dir = userDataDir
         themeBusy = true
-        appearanceToast = String(localized: "正在导出外观…")
+        notice(String(localized: "正在导出外观…"), .progress)
         Task {
             defer { themeBusy = false }
             do {
                 try await Task.detached(priority: .userInitiated) {
                     try ThemeArchive.export(current, from: dir, to: url)
                 }.value
-                appearanceToast = String(localized: "外观已导出")
+                notice(String(localized: "外观已导出"), .success)
             } catch {
-                appearanceToast = String(localized: "导出失败：\(error.localizedDescription)")
+                notice(String(localized: "导出失败：\(error.localizedDescription)"), .error)
             }
         }
     }
@@ -364,7 +364,7 @@ extension SettingsStore {
         guard !skinBusy, !themeBusy else { return }
         let current = appearance
         themeBusy = true
-        appearanceToast = String(localized: "正在读取外观…")
+        notice(String(localized: "正在读取外观…"), .progress)
         Task {
             defer { themeBusy = false }
             do {
@@ -372,7 +372,7 @@ extension SettingsStore {
                     try ThemeArchive.read(url)
                 }.value
                 guard appearance == current else {
-                    appearanceToast = String(localized: "当前外观已更改，请重新导入")
+                    notice(String(localized: "当前外观已更改，请重新导入"), .error)
                     return
                 }
                 let settings = contents.settings.adoptingOtherStyle(from: current)
@@ -382,9 +382,9 @@ extension SettingsStore {
                 reloadSkinPreview()
                 AppearanceSettings.notifyChanged()
                 pruneSkins()
-                appearanceToast = String(localized: "已应用外观。关闭设置前，可从右上角菜单恢复上一次的外观。")
+                notice(String(localized: "已应用外观。关闭设置前，可从右上角菜单恢复上一次的外观。"), .success)
             } catch {
-                appearanceToast = String(localized: "导入失败：\(error.localizedDescription)")
+                notice(String(localized: "导入失败：\(error.localizedDescription)"), .error)
             }
         }
     }
@@ -412,7 +412,7 @@ extension SettingsStore {
             pruneSkins()
             appearanceToast = nil
         } catch {
-            appearanceToast = String(localized: "恢复失败：\(error.localizedDescription)")
+            notice(String(localized: "恢复失败：\(error.localizedDescription)"), .error)
         }
     }
 }

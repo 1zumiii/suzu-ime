@@ -34,7 +34,13 @@ final class SettingsStore: ObservableObject {
         get { draft.value }
         set { draft.value = newValue }
     }
+    /// 外观相关操作的最近一条提示。显示交给 AppToast；不为 nil 也表示刚才的保存出了问题（SkinStore 据此回滚）
     @Published var appearanceToast: String?
+
+    func notice(_ text: String, _ style: AppToast.Style) {
+        appearanceToast = text
+        AppToast.shared.show(text, style)
+    }
     @Published var skinBackground: CGImage?      // 设置页预览用的背景图与挂件（见 SkinStore.swift）
     @Published var skinWidget: SkinAnimation?
     @Published var skinFrame: SkinFrame.Pieces = [:]     // 图片边框的八块（见 SkinStore.swift）
@@ -48,7 +54,6 @@ final class SettingsStore: ObservableObject {
     @Published var emojiDirty: Bool = false
 
     @Published var statusInfo: SettingsBridge.StatusInfo
-    @Published var statusActionNote: String?
 
     @Published var updateState: UpdateState
     @Published var updatePhase: UpdatePhase = .idle
@@ -193,7 +198,7 @@ final class SettingsStore: ObservableObject {
             AppearanceSettings.notifyChanged()
             if appearanceToast != nil { appearanceToast = nil }
         } catch {
-            appearanceToast = String(localized: "保存外观失败：\(error.localizedDescription)")
+            notice(String(localized: "保存外观失败：\(error.localizedDescription)"), .error)
         }
     }
 
@@ -326,6 +331,7 @@ final class SettingsStore: ObservableObject {
             updateDirty()
             notifyFeatureChange(false)
             statusText = String(localized: "已保存，立即生效")
+            AppToast.shared.show(statusText ?? "", .success)
         } catch {
             errorText = error.localizedDescription
         }
@@ -363,6 +369,7 @@ final class SettingsStore: ObservableObject {
             emojiEntries = SettingsBridge.loadEmojiEntries(userDataDir: userDataDir)
             emojiDirty = false
             emojiStatusText = String(localized: "已保存 \(count) 条映射，几秒内生效")
+            AppToast.shared.show(emojiStatusText ?? "", .success)
             refreshStatus()
         } catch {
             emojiErrorText = error.localizedDescription
@@ -371,27 +378,20 @@ final class SettingsStore: ObservableObject {
 
     // MARK: - 设置备份
 
-    @Published var backupNote: String?
-    @Published var backupError: String?
-
     func exportSettings() {
-        backupNote = nil
-        backupError = nil
         let panel = NSSavePanel()
         panel.nameFieldStringValue = SettingsBackup.suggestedFileName
         panel.allowedContentTypes = [.json]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try SettingsBackup.export(userDataDir: userDataDir).write(to: url, options: .atomic)
-            backupNote = String(localized: "已导出设置")
+            AppToast.shared.show(String(localized: "已导出设置"), .success)
         } catch {
-            backupError = String(localized: "无法导出设置：\(error.localizedDescription)")
+            AppToast.shared.show(String(localized: "无法导出设置：\(error.localizedDescription)"), .error)
         }
     }
 
     func importSettings() {
-        backupNote = nil
-        backupError = nil
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
@@ -400,8 +400,8 @@ final class SettingsStore: ObservableObject {
         do {
             contents = try SettingsBackup.read(Data(contentsOf: url))
         } catch {
-            backupError = (error as? SettingsBackup.BackupError)?.errorDescription
-                ?? String(localized: "无法读取这份 Suzu 设置备份")
+            AppToast.shared.show((error as? SettingsBackup.BackupError)?.errorDescription
+                ?? String(localized: "无法读取这份 Suzu 设置备份"), .error)
             return
         }
         let alert = NSAlert()
@@ -423,9 +423,9 @@ final class SettingsStore: ObservableObject {
             var note = String(localized: "已导入设置")
             if summary.skippedSettings > 0 { note += String(localized: "，\(summary.skippedSettings) 项本版本不支持，已跳过") }
             if summary.appearanceFromOtherPlatform { note += String(localized: "。外观来自 Windows，未导入") }
-            backupNote = note
+            AppToast.shared.show(note, .success)
         } catch {
-            backupError = String(localized: "无法导入设置：\(error.localizedDescription)")
+            AppToast.shared.show(String(localized: "无法导入设置：\(error.localizedDescription)"), .error)
         }
     }
 
@@ -554,12 +554,12 @@ final class SettingsStore: ObservableObject {
 
     func triggerDeployFromStatus() {
         SettingsBridge.notifyDeploy()
-        statusActionNote = String(localized: "已通知输入法重新部署")
+        AppToast.shared.show(String(localized: "已通知输入法重新部署"), .success)
     }
 
     func triggerSyncFromStatus() {
         SettingsBridge.notifySync()
-        statusActionNote = String(localized: "已通知输入法同步用户数据")
+        AppToast.shared.show(String(localized: "已通知输入法同步用户数据"), .success)
     }
 
     func runMigration() {

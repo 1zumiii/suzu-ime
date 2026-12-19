@@ -15,12 +15,6 @@ struct StatusView: View {
     var body: some View {
         VStack(spacing: 0) {
             SettingsForm {
-                if let note = store.statusActionNote {
-                    Section {
-                        Text(note).foregroundStyle(.secondary)
-                    }
-                }
-
                 UpdateSection(store: store)
 
                 Section("运行环境") {
@@ -78,12 +72,6 @@ struct StatusView: View {
                         Button("导出设置…") { store.exportSettings() }
                         Button("导入设置…") { store.importSettings() }
                     }
-                    if let note = store.backupNote {
-                        Text(note).font(.caption).foregroundStyle(.secondary)
-                    }
-                    if let err = store.backupError {
-                        Text(err).font(.caption).foregroundStyle(.red)
-                    }
                 } header: {
                     Text("设置备份")
                 } footer: {
@@ -114,6 +102,7 @@ struct StatusView: View {
             .padding(.vertical, 12)
         }
         .onAppear { store.refreshStatus() }
+        .appToastClearance(56)   // 底部按钮栏
     }
 }
 

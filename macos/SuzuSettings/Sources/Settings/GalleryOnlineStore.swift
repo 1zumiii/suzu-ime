@@ -252,7 +252,7 @@ extension ThemeLibraryStore {
         let root = themesRoot
         let existing = localItem(for: theme, compute: true)
         busy = true
-        toast = existing == nil ? String(localized: "正在下载：\(theme.name)") : String(localized: "正在更新：\(theme.name)")
+        say(existing == nil ? String(localized: "正在下载：\(theme.name)") : String(localized: "正在更新：\(theme.name)"), .progress)
         defer { busy = false }
         do {
             let zip = try await online.download(theme, into: root)
@@ -262,11 +262,11 @@ extension ThemeLibraryStore {
             }.value
             invalidateCaches(for: item.id)
             refresh()
-            toast = existing == nil ? String(localized: "已下载到方寸画廊：\(theme.name)")
-                : String(localized: "已更新：\(theme.name) \(theme.version)")
+            say(existing == nil ? String(localized: "已下载到方寸画廊：\(theme.name)")
+                : String(localized: "已更新：\(theme.name) \(theme.version)"), .success)
             return item
         } catch {
-            toast = String(localized: "下载失败：\(error.localizedDescription)")
+            say(String(localized: "下载失败：\(error.localizedDescription)"), .error)
             return nil
         }
     }

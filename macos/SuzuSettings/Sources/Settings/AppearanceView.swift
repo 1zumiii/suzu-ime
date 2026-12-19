@@ -52,9 +52,6 @@ struct AppearanceView: View {
                     Spacer(minLength: 0)
                 }
                 }
-                if let toast = store.appearanceToast {
-                    Text(toast).font(.caption).foregroundStyle(.secondary)
-                }
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 12)

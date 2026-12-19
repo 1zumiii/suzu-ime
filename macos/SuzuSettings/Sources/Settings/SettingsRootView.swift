@@ -85,6 +85,7 @@ struct SettingsRootView: View {
     /// 只为介绍联合推理打开引导：直接停在推理模式这一步
     @State private var guideAtInference = false
     @State private var wipe: DotWipe?
+    @State private var toastClearance: CGFloat = 0
     @State private var wipeTask: Task<Void, Never>?
     @StateObject private var onlineGallery = OnlineGallery()
 
@@ -203,6 +204,8 @@ struct SettingsRootView: View {
                         .ignoresSafeArea()
                 }
             }
+            .overlay { AppToastHost(clearance: toastClearance) }
+            .onPreferenceChange(AppToastClearanceKey.self) { toastClearance = $0 }
             .background(NoInitialFocus(trigger: section))
             // 引导用了根视图的 sheet，更新弹窗挂在详情栏上，两个互不覆盖
             .sheet(isPresented: $store.showUpdateSheet) {
@@ -215,9 +218,10 @@ struct SettingsRootView: View {
                     defaultName: String(localized: "我的外观 \(gallery.count(for: .custom) + 1)"),
                     onSave: { name, author in
                         gallery.saveCurrent(name: name, author: author, from: store) { ok in
-                            store.appearanceToast = ok
-                                ? String(localized: "已保存到方寸画廊：\(name.trimmingCharacters(in: .whitespacesAndNewlines))")
-                                : gallery.toast
+                            // 失败时画廊自己会提示原因
+                            if ok {
+                                store.notice(String(localized: "已保存到方寸画廊：\(name.trimmingCharacters(in: .whitespacesAndNewlines))"), .success)
+                            }
                         }
                     }
                 )

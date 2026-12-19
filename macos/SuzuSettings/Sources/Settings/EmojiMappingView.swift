@@ -146,6 +146,7 @@ struct EmojiMappingView: View {
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 12)
+            .appToastClearance(50)   // 浮动通知显示在这一栏上方
         }
     }
 

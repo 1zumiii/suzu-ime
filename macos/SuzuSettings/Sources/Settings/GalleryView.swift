@@ -177,22 +177,6 @@ struct GalleryView: View {
         .task(id: onlineMode) {
             if onlineMode && online.phase == .idle { await online.load() }
         }
-        .overlay(alignment: .bottom) {
-            if let toast = library.toast, !toast.isEmpty {
-                Text(toast)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
-                    .padding(.bottom, 16)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    .allowsHitTesting(false)
-            }
-        }
-        .animation(.easeInOut(duration: 0.2), value: library.toast)
         .overlay {
             if isDropTargeted && draggingId == nil {
                 ZStack {

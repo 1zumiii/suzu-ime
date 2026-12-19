@@ -28,7 +28,7 @@ extension SettingsStore {
             try FileManager.default.copyItem(at: url, to: skinsDir.appendingPathComponent(source))
             processBackground(source: source, replacingSource: appearance.backgroundSource)
         } catch {
-            appearanceToast = String(localized: "无法读取这张图片")
+            notice(String(localized: "无法读取这张图片"), .error)
         }
     }
 
@@ -61,7 +61,7 @@ extension SettingsStore {
                 self.skinBusy = false
                 switch result {
                 case .failure:
-                    self.appearanceToast = String(localized: "无法读取这张图片")
+                    self.notice(String(localized: "无法读取这张图片"), .error)
                     if oldSource != nil { self.removeSkinFile(source) }
                 case .success(let bg):
                     do {
@@ -77,7 +77,7 @@ extension SettingsStore {
                         if let oldSource, oldSource != source { self.removeSkinFile(oldSource) }
                         self.reloadSkinPreview()
                     } catch {
-                        self.appearanceToast = String(localized: "保存图片失败：\(error.localizedDescription)")
+                        self.notice(String(localized: "保存图片失败：\(error.localizedDescription)"), .error)
                     }
                 }
             }
@@ -93,7 +93,7 @@ extension SettingsStore {
             try FileManager.default.copyItem(at: url, to: skinsDir.appendingPathComponent(source))
             processWidget(source: source, replacingSource: appearance.widgetSource)
         } catch {
-            appearanceToast = String(localized: "无法读取这张图片")
+            notice(String(localized: "无法读取这张图片"), .error)
         }
     }
 
@@ -124,7 +124,7 @@ extension SettingsStore {
             if FileManager.default.fileExists(atPath: dest.path) { try FileManager.default.removeItem(at: dest) }
             try FileManager.default.copyItem(at: src, to: dest)
         } catch {
-            appearanceToast = String(localized: "导出失败：\(error.localizedDescription)")
+            notice(String(localized: "导出失败：\(error.localizedDescription)"), .error)
         }
     }
 
@@ -148,9 +148,9 @@ extension SettingsStore {
                 self.skinBusy = false
                 switch result {
                 case .failure(let error):
-                    self.appearanceToast = error as? SkinImport.Failure == .empty
+                    self.notice(error as? SkinImport.Failure == .empty
                         ? String(localized: "图片处理后是空的，请换一张图片或关闭“去除纯色背景”")
-                        : String(localized: "无法读取这张图片")
+                        : String(localized: "无法读取这张图片"), .error)
                     if oldSource != nil { self.removeSkinFile(source) }
                 case .success(let widget):
                     self.saveWidget(widget, source: source, replacingSource: oldSource)
@@ -176,7 +176,7 @@ extension SettingsStore {
             if let oldSource, oldSource != source { removeSkinFile(oldSource) }
             reloadSkinPreview()
         } catch {
-            appearanceToast = String(localized: "保存图片失败：\(error.localizedDescription)")
+            notice(String(localized: "保存图片失败：\(error.localizedDescription)"), .error)
         }
     }
 
@@ -266,7 +266,7 @@ extension SettingsStore {
             guard self.appearance.framePieceSources[piece.rawValue] == previous else { return }
             guard case .success(let out) = result else {
                 if previous != source { self.removeSkinFileNamed(source) }
-                self.appearanceToast = String(localized: "无法读取这张图片")
+                self.notice(String(localized: "无法读取这张图片"), .error)
                 return
             }
             var next = part
@@ -310,7 +310,7 @@ extension SettingsStore {
             if let oldSource, oldSource != source { removeSkinFileNamed(oldSource) }
             reloadFramePreview()
         } catch {
-            appearanceToast = String(localized: "保存图片失败：\(error.localizedDescription)")
+            notice(String(localized: "保存图片失败：\(error.localizedDescription)"), .error)
         }
     }
 
@@ -326,7 +326,7 @@ extension SettingsStore {
             guard let self else { return }
             switch result {
             case .failure:
-                self.appearanceToast = String(localized: "无法读取这张图片")
+                self.notice(String(localized: "无法读取这张图片"), .error)
                 if oldSource != nil { self.removeSkinFileNamed(source) }
             case .success(let (image, pixelArt, slices)):
                 do {
@@ -349,7 +349,7 @@ extension SettingsStore {
                     if let oldSource, oldSource != source { self.removeSkinFileNamed(oldSource) }
                     self.reloadFramePreview()
                 } catch {
-                    self.appearanceToast = String(localized: "保存图片失败：\(error.localizedDescription)")
+                    self.notice(String(localized: "保存图片失败：\(error.localizedDescription)"), .error)
                 }
             }
         }
@@ -363,7 +363,7 @@ extension SettingsStore {
             try FileManager.default.copyItem(at: url, to: skinsDir.appendingPathComponent(source))
             return source
         } catch {
-            appearanceToast = String(localized: "无法读取这张图片")
+            notice(String(localized: "无法读取这张图片"), .error)
             return nil
         }
     }
