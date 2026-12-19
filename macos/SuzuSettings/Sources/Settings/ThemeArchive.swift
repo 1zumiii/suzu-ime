@@ -17,6 +17,32 @@ enum ThemeArchive {
     }
 
     static let limit = 64 * 1024 * 1024
+    static let packageRecordDir = "package"
+
+    /// 按画廊文件夹里另存的原样记录复原外观包，并附上签名。只在本地文件未被改动时调用
+    static func exportOriginal(from dir: URL, to output: URL, signature: String?) throws {
+        let pkg = dir.appendingPathComponent(packageRecordDir, isDirectory: true)
+        let raw = try Data(contentsOf: pkg.appendingPathComponent("appearance.json"))
+        guard let names = try JSONSerialization.jsonObject(with: Data(contentsOf: pkg.appendingPathComponent("names.json")))
+                as? [String: String] else { throw Failure.invalid }
+        try workspace { root in
+            let skins = root.appendingPathComponent("skins", isDirectory: true)
+            try FileManager.default.createDirectory(at: skins, withIntermediateDirectories: true)
+            for (local, name) in names {
+                guard name.utf8.count <= 180, name.first != ".", !name.contains(".."), !name.contains("/"),
+                      let src = SkinImages.url(local, in: dir) else { throw Failure.invalid }
+                try FileManager.default.copyItem(at: src, to: skins.appendingPathComponent(name))
+            }
+            try raw.write(to: root.appendingPathComponent("appearance.json"))
+            var members = ["appearance.json", "skins"]
+            if let signature, !signature.isEmpty {
+                try Data(signature.utf8).write(to: root.appendingPathComponent(ThemeVerification.signatureFileName))
+                members.append(ThemeVerification.signatureFileName)
+            }
+            _ = try run("zip", ["-q", "-X", "-r", "theme.zip"] + members, in: root, limit: 4096)
+            try Data(contentsOf: root.appendingPathComponent("theme.zip")).write(to: output, options: .atomic)
+        }
+    }
 
     private static func run(_ tool: String, _ args: [String], in dir: URL, limit: Int) throws -> Data {
         let task = Process(), pipe = Pipe()
@@ -95,6 +121,47 @@ enum ThemeArchive {
         return ext
     }
 
+    /// 把外观引用的图片克隆到 target 的 skins/ 下（按角色加新 ID 命名），返回改好文件名的设置。失败时删掉已复制的文件
+    static func cloneImages(_ settings: AppearanceSettings, from dir: URL, into target: URL) throws -> AppearanceSettings {
+        let fm = FileManager.default
+        let skins = SkinImages.directory(in: target)
+        try fm.createDirectory(at: skins, withIntermediateDirectories: true)
+        let id = UUID().uuidString.lowercased()
+        var created: [URL] = []
+        do {
+            let result = try remap(settings) { name, role in
+                guard let src = SkinImages.url(name, in: dir),
+                      (try? src.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { throw Failure.missing }
+                let local = role + "-" + id + "." + (name as NSString).pathExtension.lowercased()
+                let dst = skins.appendingPathComponent(local)
+                try fm.copyItem(at: src, to: dst)
+                created.append(dst)
+                return local
+            }
+            // 像素挂件旁边的 SVG 跟着复制
+            let svg = (settings.widgetImage as NSString).deletingPathExtension + ".svg"
+            if !settings.widgetImage.isEmpty, let src = SkinImages.url(svg, in: dir), fm.fileExists(atPath: src.path) {
+                let dst = skins.appendingPathComponent((result.widgetImage as NSString).deletingPathExtension + ".svg")
+                try fm.copyItem(at: src, to: dst)
+                created.append(dst)
+            }
+            return result
+        } catch {
+            for url in created { try? fm.removeItem(at: url) }
+            throw error
+        }
+    }
+
+    /// 外观引用的全部图片文件名（含像素挂件旁的 SVG）
+    static func referencedImages(_ s: AppearanceSettings) -> Set<String> {
+        var names: Set<String> = [s.backgroundImage, s.backgroundSource, s.widgetImage, s.widgetSource, s.frameImage, s.frameSource]
+        names.formUnion(s.framePieces.values)
+        names.formUnion(s.framePieceSources.values)
+        if !s.widgetImage.isEmpty { names.insert((s.widgetImage as NSString).deletingPathExtension + ".svg") }
+        names.remove("")
+        return names
+    }
+
     static func snapshot(_ settings: AppearanceSettings, from dir: URL) throws -> Contents {
         var images: [String: Data] = [:]
         var remaining = limit
@@ -125,7 +192,7 @@ enum ThemeArchive {
 
     /// author、signature 只在画廊导出时传入，让作者名和官方签名随包流转；接收方导入时仍会重新验签。
     static func export(_ settings: AppearanceSettings, from dir: URL, to output: URL,
-                       author: String = "", signature: String? = nil) throws {
+                       author: String = "") throws {
         try workspace { root in
             let skins = SkinImages.directory(in: root)
             try FileManager.default.createDirectory(at: skins, withIntermediateDirectories: true)
@@ -146,7 +213,6 @@ enum ThemeArchive {
             json["suzuThemeVersion"] = 1
             let cleanAuthor = author.trimmingCharacters(in: .whitespacesAndNewlines)
             if !cleanAuthor.isEmpty { json["author"] = String(cleanAuthor.prefix(40)) }
-            if let signature, !signature.isEmpty { json["suzuThemeSignature"] = signature }
             try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys])
                 .write(to: root.appendingPathComponent("appearance.json"))
             _ = try run("zip", ["-q", "-X", "-r", "theme.zip", "appearance.json", "skins"], in: root, limit: 4096)
@@ -161,12 +227,31 @@ enum ThemeArchive {
         let images: [String: Data]
         let author: String
         let signature: String?
+        /// 外观包指纹（见 ThemeVerification），只有从外观包读入时才有
+        let packageDigest: String?
+        /// 包里 appearance.json 的原始字节与“本地文件名 → 包内文件名”，原样导出时用来复原外观包，签名仍然有效
+        let rawAppearance: Data?
+        let packageNames: [String: String]
 
-        init(settings: AppearanceSettings, images: [String: Data], author: String = "", signature: String? = nil) {
+        init(settings: AppearanceSettings, images: [String: Data], author: String = "", signature: String? = nil,
+             packageDigest: String? = nil, rawAppearance: Data? = nil, packageNames: [String: String] = [:]) {
             self.settings = settings
             self.images = images
             self.author = author
             self.signature = signature
+            self.packageDigest = packageDigest
+            self.rawAppearance = rawAppearance
+            self.packageNames = packageNames
+        }
+
+        /// 画廊文件夹里另存外观包原样（package/appearance.json 与 package/names.json），供原样导出
+        func writePackageRecord(in dir: URL) throws {
+            guard let rawAppearance else { return }
+            let pkg = dir.appendingPathComponent(ThemeArchive.packageRecordDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: pkg, withIntermediateDirectories: true)
+            try rawAppearance.write(to: pkg.appendingPathComponent("appearance.json"))
+            let names = try JSONSerialization.data(withJSONObject: packageNames, options: [.sortedKeys])
+            try names.write(to: pkg.appendingPathComponent("names.json"))
         }
 
         func install(in dir: URL, settings: AppearanceSettings? = nil) throws {
@@ -203,6 +288,8 @@ enum ThemeArchive {
                   [raw.frameSliceTop, raw.frameSliceBottom, raw.frameSliceLeft, raw.frameSliceRight]
                     .allSatisfy({ (0...16384).contains($0) }) else { throw Failure.invalid }
             var images: [String: Data] = [:]
+            var packageFiles: [String: Data] = ["appearance.json": data]
+            var packageNames: [String: String] = [:]
             var remaining = limit
             let id = UUID().uuidString.lowercased()
             let settings = try remap(raw) { name, role in
@@ -211,6 +298,8 @@ enum ThemeArchive {
                 let ext = try imageExtension(bytes, original: role.hasSuffix("-original"))
                 let local = role + "-" + id + "." + ext
                 images[local] = bytes
+                packageFiles["skins/" + name] = bytes
+                packageNames[local] = name
                 return local
             }
             // SVG 可从像素挂件重建，不直接信任外部文件中的矢量指令。
@@ -222,17 +311,19 @@ enum ThemeArchive {
                     images[(settings.widgetImage as NSString).deletingPathExtension + ".svg"] = Data(svg.utf8)
                 }
             }
-            // 读取可选的 author / signature 供展示和验签使用（绝不信任包内自称的 verified 字段）。
-            let author = ((json["author"] as? String) ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let safeAuthor = String(author.prefix(40))
-            let signature = (json["suzuThemeSignature"] as? String)?
+            // 作者只用于展示；签名在包内 signature.txt，不计入指纹。绝不信任包内自称的 verified 字段
+            let author = ThemeVerification.sanitizedAuthor((json["author"] as? String) ?? "")
+            let signature = (try? run("unzip", ["-p", "theme.zip", ThemeVerification.signatureFileName], in: root, limit: 4096))
+                .flatMap { String(data: $0, encoding: .utf8) }?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             return Contents(
                 settings: settings,
                 images: images,
-                author: safeAuthor,
-                signature: signature?.isEmpty == false ? signature : nil
+                author: author,
+                signature: signature?.isEmpty == false ? signature : nil,
+                packageDigest: ThemeVerification.packageDigest(files: packageFiles),
+                rawAppearance: data,
+                packageNames: packageNames
             )
         }
     }
@@ -290,10 +381,23 @@ extension SettingsStore {
                 appearance = settings
                 reloadSkinPreview()
                 AppearanceSettings.notifyChanged()
+                pruneSkins()
                 appearanceToast = String(localized: "已应用外观。关闭设置前，可从右上角菜单恢复上一次的外观。")
             } catch {
                 appearanceToast = String(localized: "导入失败：\(error.localizedDescription)")
             }
+        }
+    }
+
+    /// 回收 skins/ 里当前外观和上一次外观都不再引用的图片。只删 Suzu 按角色命名的文件（01-、02-、03- 开头）
+    func pruneSkins() {
+        var keep = ThemeArchive.referencedImages(appearance)
+        if let previousAppearance { keep.formUnion(ThemeArchive.referencedImages(previousAppearance)) }
+        let dir = SkinImages.directory(in: userDataDir)
+        guard let files = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return }
+        for name in files where !keep.contains(name)
+            && (name.hasPrefix("01-") || name.hasPrefix("02-") || name.hasPrefix("03-")) {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
         }
     }
 
@@ -305,6 +409,7 @@ extension SettingsStore {
             self.previousAppearance = nil
             reloadSkinPreview()
             AppearanceSettings.notifyChanged()
+            pruneSkins()
             appearanceToast = nil
         } catch {
             appearanceToast = String(localized: "恢复失败：\(error.localizedDescription)")

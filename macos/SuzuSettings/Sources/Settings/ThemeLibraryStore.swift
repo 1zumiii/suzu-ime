@@ -51,19 +51,28 @@ struct GalleryThemeMeta: Codable, Equatable, Sendable {
     var favorite: Bool = false
     /// 内容 SHA-256 指纹（仅用于本地快速验真；展示认证图标时仍会与可信源比对，防篡改）
     var contentDigest: String? = nil
-    /// 预留：未来由官方 Ed25519 私钥对 contentDigest 生成的 Base64 签名
+    /// 官方 Ed25519 私钥对 packageDigest 的 Base64 签名（来自外观包或画廊索引）
     var signature: String? = nil
+    /// 导入时算出的外观包指纹（见 ThemeVerification.packageDigest）
+    var packageDigest: String? = nil
+    /// 导入时文件夹内各文件的 SHA-256，之后据此复核本地文件没被改过
+    var fileHashes: [String: String]? = nil
+    /// 签名规范定下前就在本机的官方外观，按旧指纹认出后记为官方
+    var legacyOfficial: Bool = false
 
     static let fileName = "meta.json"
 
     enum CodingKeys: String, CodingKey {
         case id, name, author, source, version, createdAt, updatedAt, galleryId, favorite, contentDigest, signature
+        case packageDigest, fileHashes, legacyOfficial
     }
 
     init(id: String, name: String, author: String = "", source: GalleryThemeSource = .custom,
          version: String = "1.0.0", createdAt: Date = Date(), updatedAt: Date = Date(),
          galleryId: String? = nil, favorite: Bool = false, contentDigest: String? = nil,
-         signature: String? = nil) {
+         signature: String? = nil, packageDigest: String? = nil, fileHashes: [String: String]? = nil) {
+        self.packageDigest = packageDigest
+        self.fileHashes = fileHashes
         self.id = id
         self.name = name
         self.author = author
@@ -90,6 +99,9 @@ struct GalleryThemeMeta: Codable, Equatable, Sendable {
         favorite = try c.decodeIfPresent(Bool.self, forKey: .favorite) ?? false
         contentDigest = try c.decodeIfPresent(String.self, forKey: .contentDigest)
         signature = try c.decodeIfPresent(String.self, forKey: .signature)
+        packageDigest = try c.decodeIfPresent(String.self, forKey: .packageDigest)
+        fileHashes = try c.decodeIfPresent([String: String].self, forKey: .fileHashes)
+        legacyOfficial = try c.decodeIfPresent(Bool.self, forKey: .legacyOfficial) ?? false
     }
 }
 
@@ -129,8 +141,18 @@ final class ThemeLibraryStore: ObservableObject {
     private var previewCache: [String: GalleryPreviewMedia] = [:]
     private var verifiedCache: [String: Bool] = [:]
     private var digestCache: [String: String] = [:]
-    private var officialDigests: Set<String> = []
-    private var didComputeOfficialDigests = false
+    /// 最近一次从画廊应用的外观；当前外观与它不同时，“当前使用”标记随之消失
+    var appliedAppearance: AppearanceSettings?
+
+    /// 外观在别处被改动（方寸绘境里调整、菜单导入、恢复上一次）时清掉“当前使用”
+    func appearanceChanged(to appearance: AppearanceSettings) {
+        guard activeThemeId != nil else { return }
+        if let applied = appliedAppearance {
+            if applied != appearance { activeThemeId = nil }
+        } else {
+            appliedAppearance = appearance   // 刚启动：以当前外观为准
+        }
+    }
     let userDataDir: URL
 
     var themesRoot: URL {
@@ -166,36 +188,37 @@ final class ThemeLibraryStore: ObservableObject {
         }
     }
 
-    func loadOfficialDigests() {
-        guard !didComputeOfficialDigests else { return }
-        didComputeOfficialDigests = true
-        Task {
-            let digests = await Task.detached(priority: .utility) {
-                ThemeVerification.computeOfficialBundleDigests()
-            }.value
-            self.officialDigests = digests
-            self.verifiedCache = [:]
-            self.objectWillChange.send()
-        }
-    }
-
-    /// 实时按实际内容指纹校验是否为未篡改的官方外观。
+    /// 官方外观：本地文件与导入时一致，且（签名能用内置公钥验过外观包指纹，或是签名规范定下前就在本机的官方外观）。
+    /// 结果按 id 缓存；文件被改过就不再算官方
     func isVerifiedOfficial(_ item: GalleryThemeItem) -> Bool {
         if let cached = verifiedCache[item.id] { return cached }
-        guard !officialDigests.isEmpty || item.meta.signature != nil else { return false }
-        guard let digest = ThemeVerification.contentDigest(settings: item.settings, in: item.folderURL) else {
-            verifiedCache[item.id] = false
-            return false
+        var ok = false
+        if let hashes = item.meta.fileHashes {
+            let intact = ThemeVerification.folderHashes(item.folderURL) == hashes
+            let signed = item.meta.signature.flatMap { sig in
+                item.meta.packageDigest.map { ThemeVerification.verifySignature(sig, digestHex: $0) }
+            } ?? false
+            ok = intact && (signed || item.meta.legacyOfficial)
+        } else if let digest = contentDigest(of: item), ThemeVerification.legacyOfficialDigests.contains(digest) {
+            // 升级前收入的官方外观：认出后改记文件哈希，以后不再依赖旧指纹算法
+            ok = true
+            var meta = item.meta
+            meta.legacyOfficial = true
+            meta.fileHashes = ThemeVerification.folderHashes(item.folderURL)
+            if (try? Self.writeMeta(meta, to: item.folderURL)) != nil,
+               let idx = items.firstIndex(where: { $0.id == item.id }) {
+                items[idx].meta = meta
+            }
         }
-        let ok = officialDigests.contains(digest)
-            || (item.meta.signature.map { ThemeVerification.verifySignature($0, digestHex: digest) } ?? false)
         verifiedCache[item.id] = ok
         return ok
     }
 
+    /// 未验证的作者不能显示成官方作者名，免得只差一个图标就被当成官方
     func displayAuthor(for item: GalleryThemeItem) -> String {
         if isVerifiedOfficial(item) { return ThemeVerification.officialAuthorName }
-        return item.meta.author
+        let author = ThemeVerification.sanitizedAuthor(item.meta.author)
+        return author.caseInsensitiveCompare(ThemeVerification.officialAuthorName) == .orderedSame ? "" : author
     }
 
     private var orderFileURL: URL {
@@ -338,6 +361,10 @@ final class ThemeLibraryStore: ObservableObject {
             }
         }
         items = loaded
+        // 还没有排序文件时按当前顺序写一份，之后重命名、更新不会让外观跑到最前
+        if !loaded.isEmpty, !FileManager.default.fileExists(atPath: orderFileURL.path) {
+            saveOrder(loaded.map(\.id))
+        }
         let validIds = Set(loaded.map(\.id))
         previewCache = previewCache.filter { validIds.contains($0.key) }
         verifiedCache = verifiedCache.filter { validIds.contains($0.key) }
@@ -376,6 +403,7 @@ final class ThemeLibraryStore: ObservableObject {
                     try fm.createDirectory(at: dest, withIntermediateDirectories: true)
                     do {
                         try contents.install(in: dest, settings: contents.settings)
+                        try contents.writePackageRecord(in: dest)
                         let digest = ThemeVerification.contentDigest(settings: contents.settings, in: dest)
                         let now = Date()
                         let meta = GalleryThemeMeta(
@@ -508,6 +536,7 @@ final class ThemeLibraryStore: ObservableObject {
                         try fm.createDirectory(at: dest, withIntermediateDirectories: true)
                         do {
                             try contents.install(in: dest, settings: contents.settings)
+                            try contents.writePackageRecord(in: dest)
                             let digest = ThemeVerification.contentDigest(settings: contents.settings, in: dest)
                             let now = Date()
                             let meta = GalleryThemeMeta(
@@ -519,7 +548,9 @@ final class ThemeLibraryStore: ObservableObject {
                                 createdAt: now,
                                 updatedAt: now,
                                 contentDigest: digest,
-                                signature: contents.signature
+                                signature: contents.signature,
+                                packageDigest: contents.packageDigest,
+                                fileHashes: ThemeVerification.folderHashes(dest)
                             )
                             try Self.writeMeta(meta, to: dest)
                             ok += 1
@@ -569,6 +600,7 @@ final class ThemeLibraryStore: ObservableObject {
                     try fm.createDirectory(at: dest, withIntermediateDirectories: true)
                     do {
                         try contents.install(in: dest, settings: contents.settings)
+                        try contents.writePackageRecord(in: dest)
                         let digest = ThemeVerification.contentDigest(settings: contents.settings, in: dest)
                         let now = Date()
                         let meta = GalleryThemeMeta(
@@ -580,7 +612,9 @@ final class ThemeLibraryStore: ObservableObject {
                             createdAt: now,
                             updatedAt: now,
                             contentDigest: digest,
-                            signature: contents.signature
+                            signature: contents.signature,
+                            packageDigest: contents.packageDigest,
+                            fileHashes: ThemeVerification.folderHashes(dest)
                         )
                         try Self.writeMeta(meta, to: dest)
                         return GalleryThemeItem(meta: meta, folderURL: dest, settings: contents.settings.clamped())
@@ -615,9 +649,10 @@ final class ThemeLibraryStore: ObservableObject {
             defer { settingsStore.themeBusy = false }
             do {
                 let applied = try await Task.detached(priority: .userInitiated) {
-                    let contents = try ThemeArchive.snapshot(item.settings, from: item.folderURL)
-                    let next = contents.settings.adoptingOtherStyle(from: current)
-                    try contents.install(in: targetDir, settings: next)
+                    // 画廊里的图片导入时已校验过：直接克隆文件（APFS 上不占额外空间），不再整包读进内存逐帧校验
+                    let next = try ThemeArchive.cloneImages(item.settings, from: item.folderURL, into: targetDir)
+                        .adoptingOtherStyle(from: current)
+                    try next.save(to: targetDir)
                     return next
                 }.value
                 guard settingsStore.appearance == current else {
@@ -631,6 +666,8 @@ final class ThemeLibraryStore: ObservableObject {
                 settingsStore.reloadSkinPreview()
                 AppearanceSettings.notifyChanged()
                 activeThemeId = item.id
+                appliedAppearance = applied
+                settingsStore.pruneSkins()
                 let prefix = toastPrefix ?? String(localized: "已应用外观")
                 toast = "\(prefix)：\(item.meta.name)"
                 settingsStore.appearanceToast = String(localized: "已应用外观：\(item.meta.name)")
@@ -665,13 +702,21 @@ final class ThemeLibraryStore: ObservableObject {
         let dir = item.folderURL
         let author = item.meta.author
         let signature = item.meta.signature
+        // 本地文件与导入时一致、且留有外观包原样记录时原样导出，签名仍然有效；否则按当前设置重新打包，不带签名
+        let original = item.meta.fileHashes != nil
+            && FileManager.default.fileExists(atPath: dir.appendingPathComponent(ThemeArchive.packageRecordDir).path)
+            && ThemeVerification.folderHashes(dir) == item.meta.fileHashes
         busy = true
         showProgress(String(localized: "正在导出外观…"))
         Task {
             defer { busy = false }
             do {
                 try await Task.detached(priority: .userInitiated) {
-                    try ThemeArchive.export(settings, from: dir, to: url, author: author, signature: signature)
+                    if original {
+                        try ThemeArchive.exportOriginal(from: dir, to: url, signature: signature)
+                    } else {
+                        try ThemeArchive.export(settings, from: dir, to: url, author: author)
+                    }
                 }.value
                 toast = String(localized: "已导出：\(item.meta.name)")
             } catch {
@@ -702,6 +747,10 @@ final class ThemeLibraryStore: ObservableObject {
               let toIndex = items.firstIndex(where: { $0.id == toId }) else { return }
         let moved = items.remove(at: fromIndex)
         items.insert(moved, at: toIndex)
+    }
+
+    /// 拖拽排序松手时写一次排序文件（拖动途中只改内存）
+    func persistOrder() {
         saveOrder(items.map(\.id))
     }
 

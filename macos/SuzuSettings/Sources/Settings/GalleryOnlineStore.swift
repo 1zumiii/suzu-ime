@@ -35,6 +35,9 @@ struct GalleryCatalog: Decodable, Sendable {
         let tags: [String]
         let description: String
         let package: Package
+        /// 外观包指纹（见 ThemeVerification），官方签名针对它
+        let packageDigest: String?
+        /// 旧算法指纹，只用来认出本机升级前手动导入的同一外观
         let contentDigest: String?
         let signature: String?
         let previews: Previews
@@ -44,7 +47,7 @@ struct GalleryCatalog: Decodable, Sendable {
         let appearance: AppearanceSettings?
 
         enum CodingKeys: String, CodingKey {
-            case id, name, author, version, minAppVersion, tags, description, package, contentDigest, signature
+            case id, name, author, version, minAppVersion, tags, description, package, packageDigest, contentDigest, signature
             case previews, appearance, animated
         }
 
@@ -58,6 +61,7 @@ struct GalleryCatalog: Decodable, Sendable {
             tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
             description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
             package = try c.decode(Package.self, forKey: .package)
+            packageDigest = try c.decodeIfPresent(String.self, forKey: .packageDigest)
             contentDigest = try c.decodeIfPresent(String.self, forKey: .contentDigest)
             signature = try c.decodeIfPresent(String.self, forKey: .signature)
             previews = try c.decodeIfPresent(Previews.self, forKey: .previews) ?? Previews(background: nil, widget: nil, frameTop: nil)
@@ -67,8 +71,8 @@ struct GalleryCatalog: Decodable, Sendable {
 
         /// 索引声称的官方签名能用内置公钥验过（安装后还要再核对实际内容指纹）
         var claimsOfficial: Bool {
-            guard let signature, let contentDigest else { return false }
-            return ThemeVerification.verifySignature(signature, digestHex: contentDigest)
+            guard let signature, let packageDigest else { return false }
+            return ThemeVerification.verifySignature(signature, digestHex: packageDigest)
         }
     }
 }
@@ -230,8 +234,10 @@ extension ThemeLibraryStore {
     /// 下载时原地转成画廊来源，不另存一份
     func localItem(for theme: GalleryCatalog.Theme) -> GalleryThemeItem? {
         if let hit = items.first(where: { $0.meta.galleryId == theme.id }) { return hit }
+        if let pd = theme.packageDigest,
+           let hit = items.first(where: { $0.meta.galleryId == nil && $0.meta.packageDigest == pd }) { return hit }
         guard let digest = theme.contentDigest else { return nil }
-        return items.first(where: { $0.meta.galleryId == nil && contentDigest(of: $0) == digest })
+        return items.first(where: { $0.meta.galleryId == nil && $0.meta.packageDigest == nil && contentDigest(of: $0) == digest })
     }
 
     /// 下载在线外观并收入本地画廊。已装过同一外观时原地更新，保留本地 id、收藏和创建时间。
@@ -268,12 +274,13 @@ extension ThemeLibraryStore {
         try fm.createDirectory(at: temp, withIntermediateDirectories: true)
         do {
             try contents.install(in: temp, settings: contents.settings)
+            try contents.writePackageRecord(in: temp)
             let digest = ThemeVerification.contentDigest(settings: contents.settings, in: temp)
             var signature: String?
-            if let sig = theme.signature {
-                // 官方外观：签名与实际内容都要对上，否则视为被改动过，不安装
-                guard let digest, digest == theme.contentDigest,
-                      ThemeVerification.verifySignature(sig, digestHex: digest) else {
+            if let sig = theme.signature ?? contents.signature {
+                // 官方外观：签名必须对得上包的实际内容，否则视为被改动过，不安装
+                guard let pd = contents.packageDigest, theme.packageDigest == nil || theme.packageDigest == pd,
+                      ThemeVerification.verifySignature(sig, digestHex: pd) else {
                     throw OnlineGalleryError.signatureMismatch
                 }
                 signature = sig
@@ -291,7 +298,9 @@ extension ThemeLibraryStore {
                 galleryId: theme.id,
                 favorite: existing?.meta.favorite ?? false,
                 contentDigest: digest,
-                signature: signature
+                signature: signature,
+                packageDigest: contents.packageDigest,
+                fileHashes: ThemeVerification.folderHashes(temp)
             )
             try writeMeta(meta, to: temp)
             let dest = existing?.folderURL ?? root.appendingPathComponent(id, isDirectory: true)
@@ -320,45 +329,4 @@ enum ThemeMotion {
             return CGImageSourceGetCount(src) > 1
         }
     }
-}
-
-// MARK: - 无窗口自检：用 App 同一套代码从画廊源下载、安装到隔离目录并核对结果
-
-/// SuzuSettings --gallery-sync <catalog.json 地址> <隔离的用户目录>
-/// 每个外观装两遍（第二遍走原地更新），输出来源、版本、本地 id 与官方标识。不写真实用户目录。
-@MainActor
-func runGallerySync(catalog: String, userDataDir: String) async -> Int32 {
-    guard let url = URL(string: catalog) else { fputs("地址无效\n", stderr); return 2 }
-    let dir = URL(fileURLWithPath: userDataDir, isDirectory: true)
-    let online = OnlineGallery(catalogURL: url)
-    await online.load()
-    guard online.phase == .loaded else {
-        fputs("索引读取失败：\(online.phase)\n", stderr)
-        return 1
-    }
-    let library = ThemeLibraryStore(userDataDir: dir)
-    var failed = 0
-    for theme in online.themes {
-        let before = online.status(of: theme, in: library)
-        guard let first = await library.installOnline(theme, from: online) else {
-            print("✗ \(theme.id) \(library.toast ?? "")")
-            failed += 1
-            continue
-        }
-        let again = await library.installOnline(theme, from: online)
-        library.refresh()
-        let item = library.items.first(where: { $0.meta.galleryId == theme.id })
-        let official = item.map { library.isVerifiedOfficial($0) } ?? false
-        let animated = item.map { ThemeMotion.isAnimated($0.settings, in: $0.folderURL) } ?? false
-        let ok = item != nil && again?.id == first.id && item?.meta.source == .gallery
-            && item?.meta.version == theme.version && official == (theme.signature != nil)
-            && library.items.filter({ $0.meta.galleryId == theme.id }).count == 1
-            && animated == theme.animated
-        if !ok { failed += 1 }
-        print("\(ok ? "✓" : "✗") \(theme.id) \(theme.name) 安装前=\(before) 来源=\(item?.meta.source.rawValue ?? "-") "
-            + "版本=\(item?.meta.version ?? "-") 更新后同一项=\(again?.id == first.id) 官方标识=\(official) 动态=\(animated) "
-            + "作者=\(item.map { library.displayAuthor(for: $0) } ?? "-") 状态=\(online.status(of: theme, in: library))")
-    }
-    print("\(online.themes.count - failed)/\(online.themes.count) 通过")
-    return failed == 0 ? 0 : 1
 }

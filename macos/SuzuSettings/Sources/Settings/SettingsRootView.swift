@@ -171,9 +171,7 @@ struct SettingsRootView: View {
                     case .appearance:
                         AppearanceView(store: store)
                     case .gallery:
-                        GalleryView(store: store, library: gallery, online: onlineGallery) {
-                            selection = .appearance
-                        }
+                        GalleryView(store: store, library: gallery, online: onlineGallery)
                     case .inputFeatures:
                         InputFeaturesView(store: store)
                     case .shortcuts:

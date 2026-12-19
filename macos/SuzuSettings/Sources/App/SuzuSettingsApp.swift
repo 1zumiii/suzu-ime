@@ -118,6 +118,8 @@ struct SuzuSettingsMain {
                     fputs("Failed to compute content digest\n", stderr)
                     exit(1)
                 }
+                // 第一行是外观包指纹（签名用），第二行是旧算法指纹（只用来认出本机旧外观）
+                print(contents.packageDigest ?? "")
                 print(digest)
                 exit(0)
             } catch {

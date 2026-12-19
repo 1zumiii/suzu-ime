@@ -6,7 +6,6 @@ struct GalleryView: View {
     @ObservedObject var store: SettingsStore
     @ObservedObject var library: ThemeLibraryStore
     @ObservedObject var online: OnlineGallery
-    let onEditAppearance: () -> Void
 
     @Environment(\.syzygyActive) private var syzygyActive
     /// 右上角“在线”开关：打开时整页改为浏览在线画廊
@@ -49,10 +48,6 @@ struct GalleryView: View {
                                 isDragging: draggingId == item.id,
                                 busy: library.busy || store.themeBusy || store.skinBusy,
                                 onApply: { library.apply(item, to: store) },
-                                onEdit: {
-                                    library.apply(item, to: store)
-                                    onEditAppearance()
-                                },
                                 onToggleFavorite: { library.toggleFavorite(item) },
                                 onRename: {
                                     renameText = item.meta.name
@@ -68,6 +63,7 @@ struct GalleryView: View {
                                 }
                             )
                             .onDrag {
+                                if let stale = draggingId, stale != item.id { library.persistOrder() }
                                 draggingId = item.id
                                 return NSItemProvider(object: NSString(string: "suzu-theme:\(item.id)"))
                             }
@@ -100,8 +96,9 @@ struct GalleryView: View {
         }
         .onAppear {
             library.refresh()
-            library.loadOfficialDigests()
+            library.appearanceChanged(to: store.appearance)
         }
+        .onChange(of: store.appearance) { _, now in library.appearanceChanged(to: now) }
         .task(id: onlineMode) {
             if onlineMode && online.phase == .idle { await online.load() }
         }
@@ -146,7 +143,11 @@ struct GalleryView: View {
                 .allowsHitTesting(false)
             }
         }
-        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted, perform: handleDrop)
+        .onDrop(of: [.fileURL, .text], isTargeted: $isDropTargeted, perform: handleDrop)
+        .onChange(of: isDropTargeted) { _, targeted in
+            // 卡片拖到卡片之外松手、或拖出窗口后，拖动状态没有回调可清；拖动经过空白处离开时补一次收尾
+            if !targeted, draggingId != nil { finishReorder() }
+        }
         .sheet(isPresented: $showSaveSheet) {
             SaveThemeSheet(
                 defaultName: suggestedCurrentName,
@@ -300,7 +301,16 @@ struct GalleryView: View {
         )
     }
 
+    private func finishReorder() {
+        draggingId = nil
+        library.persistOrder()
+    }
+
     private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        if draggingId != nil {   // 画廊卡片自己的拖动落在空白处：结束排序，不当作导入
+            finishReorder()
+            return true
+        }
         let valid = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
         guard !valid.isEmpty else { return false }
         let group = DispatchGroup()
@@ -375,6 +385,7 @@ private struct GalleryReorderDropDelegate: DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         guard draggingId != nil else { return false }
         draggingId = nil
+        library.persistOrder()
         return true
     }
 }
@@ -388,7 +399,6 @@ private struct GalleryThemeCard: View {
     let isDragging: Bool
     let busy: Bool
     let onApply: () -> Void
-    let onEdit: () -> Void
     let onToggleFavorite: () -> Void
     let onRename: () -> Void
     let onOverwrite: () -> Void
@@ -469,10 +479,6 @@ private struct GalleryThemeCard: View {
             HStack(spacing: 6) {
                 Button(isActive ? "重新应用" : "应用", action: onApply)
                     .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(busy)
-                Button("编辑", action: onEdit)
-                    .buttonStyle(.bordered)
                     .controlSize(.small)
                     .disabled(busy)
                 if let updateVersion {

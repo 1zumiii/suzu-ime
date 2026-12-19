@@ -1,13 +1,62 @@
 import CryptoKit
 import Foundation
 
-/// 官方作者验真：只信内容指纹（内置官方包）或 Ed25519 公钥签名，绝不信任包内自称的 author/verified 字符串。
+/// 官方作者验真：只信 App 内置公钥对外观包指纹的签名，绝不信任包内自称的作者或认证字段。
+///
+/// 外观包指纹（v1，三端与画廊脚本共用同一算法，不依赖任何一端的 JSON 编码）：
+///   每行“包内路径 + 空格 + 该文件 SHA-256 十六进制”，文件为 appearance.json 与它引用的 skins/ 图片，
+///   按路径排序；第一行是 `suzu-theme-sig-v1`，各行以换行结尾，对整段 UTF-8 文本取 SHA-256。
+/// 签名是官方 Ed25519 私钥对指纹十六进制串 UTF-8 字节的签名，放在包内 signature.txt（Base64），不计入指纹。
+///
+/// 导入时在内存里验一次，指纹、签名和本地文件哈希记进 meta.json；之后只复核本地文件是否被改过。
 enum ThemeVerification {
-    /// 未来填入官方 Ed25519 公钥（Raw 32 bytes Base64），即可对外部 ZIP 包离线验签。
     static let officialPublicKeyBase64: String? = "5IdJBExt2HtCR6Ua21qovgh4j5sNs4YjdrxnnbhMz30="
     static let officialAuthorName = "1zumiii"
+    static let signatureFileName = "signature.txt"
+    static let digestVersion = "suzu-theme-sig-v1"
 
-    /// 对规范化后的外观设置（去除本机文件名与随机 ID）与所有引用图片计算确定性 SHA-256。
+    /// 签名规范定下之前收入画廊的官方外观（内置预设与首批画廊外观），按旧算法 contentDigest 得到的指纹。
+    /// 冻结，只用来认出升级前已在本机的这几份；认出后改记文件哈希，以后不再依赖旧算法
+    static let legacyOfficialDigests: Set<String> = [
+        "4186547b1c6810c5e8d6c1d0393ee1f0fc41750ec2ab0e1daa170c51157bd93f",   // 星夜初雪
+        "6fbea0cec03ac5f1fca915c78a3a7bdd20c599cc9608730308a4463e74084c46",   // 樱下小憩
+        "6da1d1ed3932a363931cf014404db30bfe600d8ab64b10e851dc52961b05bc9e",   // Octopet（旧版星夜初雪）
+        "a6750d343f0717ac4d4889887049f30faee7816cd7071de10825e5bda87d400f",   // 青岚夜班
+        "a697db4e2e078fd1a5542f05a7dd1538a31f4de2c4e7e3b31314ee598dd6a711",   // 奶油画室
+    ]
+
+    static func sha256Hex(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// 外观包指纹：files 是包内路径到内容（appearance.json 与引用的图片）
+    static func packageDigest(files: [String: Data]) -> String {
+        var text = digestVersion + "\n"
+        for path in files.keys.sorted() {
+            text += path + " " + sha256Hex(files[path]!) + "\n"
+        }
+        return sha256Hex(Data(text.utf8))
+    }
+
+    /// 画廊文件夹里除 meta.json 外全部文件的哈希（相对路径到 SHA-256），用来复核本地文件没被改过
+    static func folderHashes(_ dir: URL) -> [String: String]? {
+        let fm = FileManager.default
+        guard let walker = fm.enumerator(at: dir, includingPropertiesForKeys: [.isRegularFileKey],
+                                         options: [.skipsHiddenFiles]) else { return nil }
+        var out: [String: String] = [:]
+        let base = dir.standardizedFileURL.path + "/"
+        for case let url as URL in walker {
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            let rel = String(url.standardizedFileURL.path.dropFirst(base.count))
+            if rel == GalleryThemeMeta.fileName { continue }
+            guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+            out[rel] = sha256Hex(data)
+        }
+        return out
+    }
+
+    /// 旧算法：对规范化后的外观设置与所有引用图片计算 SHA-256。依赖 Swift 的 JSON 编码，只用于认出
+    /// legacyOfficialDigests 里的旧外观，以及在画廊里认出同一外观的重复副本
     static func contentDigest(settings: AppearanceSettings, in dir: URL) -> String? {
         var hasher = SHA256()
         var normalized = settings.clamped()
@@ -20,8 +69,7 @@ enum ThemeVerification {
                   let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
                 return ""
             }
-            let d = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-            fileDigests.append((role, d))
+            fileDigests.append((role, sha256Hex(data)))
             return role
         }
 
@@ -53,26 +101,6 @@ enum ThemeVerification {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    static func computeOfficialBundleDigests() -> Set<String> {
-        var set: Set<String> = []
-        let fm = FileManager.default
-        for preset in ThemePreset.all {
-            guard let url = preset.url else { continue }
-            let temp = fm.temporaryDirectory.appendingPathComponent("suzu-verify-\(UUID().uuidString)", isDirectory: true)
-            defer { try? fm.removeItem(at: temp) }
-            guard let contents = try? ThemeArchive.read(url) else { continue }
-            do {
-                try contents.install(in: temp, settings: contents.settings)
-                if let digest = contentDigest(settings: contents.settings, in: temp) {
-                    set.insert(digest)
-                }
-            } catch {
-                continue
-            }
-        }
-        return set
-    }
-
     static func verifySignature(_ signatureBase64: String, digestHex: String) -> Bool {
         guard let pubB64 = officialPublicKeyBase64,
               let pubData = Data(base64Encoded: pubB64),
@@ -81,5 +109,16 @@ enum ThemeVerification {
             return false
         }
         return pubKey.isValidSignature(sigData, for: Data(digestHex.utf8))
+    }
+
+    /// 去掉控制字符与格式字符（含 U+202E 这类方向控制符），截取前 40 个字符
+    static func sanitizedAuthor(_ raw: String) -> String {
+        let kept = raw.unicodeScalars.filter { s in
+            switch s.properties.generalCategory {
+            case .control, .format: return false
+            default: return true
+            }
+        }
+        return String(String(String.UnicodeScalarView(kept)).trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
     }
 }
