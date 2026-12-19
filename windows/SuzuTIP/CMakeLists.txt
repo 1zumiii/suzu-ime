@@ -72,6 +72,7 @@ add_test(NAME suzu_win_tip_unit_tests COMMAND suzu_win_tip_unit_tests)
 add_executable(suzu_win_tip_skin_tests
   tests/skin_unit_tests.cpp
   src/appearance_config.cpp
+  src/candidate_skin.cpp
   src/skin_geometry.cpp
 )
 target_compile_features(suzu_win_tip_skin_tests PRIVATE cxx_std_17)
@@ -82,6 +83,10 @@ target_include_directories(suzu_win_tip_skin_tests
 target_link_libraries(suzu_win_tip_skin_tests
   PRIVATE
     suzu_win_pipe
+    suzu_win_skin
+    ole32
+    user32
+    d2d1
 )
 if(MSVC)
   target_compile_options(suzu_win_tip_skin_tests PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)

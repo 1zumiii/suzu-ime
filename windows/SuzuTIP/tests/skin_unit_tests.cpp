@@ -1,11 +1,18 @@
-// 候选框外观解析与个性装饰几何的单测。不依赖窗口和绘制。
+// 候选框外观解析、个性装饰几何与图片异步解码的单测。不绘制。
+
+#include <windows.h>
 
 #include <cmath>
+#include <fstream>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 
+#include <suzu/win/skin/skin_codec.h>
+
 #include "appearance_config.h"
+#include "candidate_skin.h"
 #include "skin_geometry.h"
 
 namespace {
@@ -371,6 +378,107 @@ void TestAnimationFrames() {
   EXPECT(AnimationFrameAt(std::vector<double>{}, 5, next) == 0);
 }
 
+// —— 图片异步解码：CandidateSkin 随输入法实例复用，Deactivate（CancelAsync）后再激活仍要能解码 ——
+
+constexpr UINT kTestSkinMsg = WM_APP + 1;
+
+// 等待后台解码投递结果并换入，超时返回 false
+bool PumpSkin(CandidateSkin& skin, const AppearanceConfig& cfg, HWND hwnd) {
+  const ULONGLONG deadline = GetTickCount64() + 5000;
+  while (GetTickCount64() < deadline) {
+    MSG msg{};
+    while (PeekMessageW(&msg, hwnd, 0, 0, PM_REMOVE)) {
+      if (msg.message == kTestSkinMsg) {
+        skin.ApplyAsyncResults(cfg);
+        return true;
+      }
+    }
+    Sleep(5);
+  }
+  return false;
+}
+
+bool WriteTestPng(const std::wstring& path, uint8_t shade) {
+  suzu::win::skin::Animation anim;
+  anim.width = 8;
+  anim.height = 6;
+  anim.frames.emplace_back(static_cast<size_t>(8 * 6 * 4), shade);
+  anim.delays.push_back(0.1);
+  return suzu::win::skin::EncodePngFile(path, anim);
+}
+
+void CheckDecodeCycle(const AppearanceConfig& cfg, const std::wstring& user_dir, HWND hwnd,
+                      bool expect_bg) {
+  // 1）新实例首次解码
+  {
+    CandidateSkin skin;
+    skin.BeginSync(cfg, user_dir, hwnd, kTestSkinMsg);
+    EXPECT(PumpSkin(skin, cfg, hwnd));
+    EXPECT(skin.HasWidget());
+    if (expect_bg) EXPECT(skin.HasBackground());
+  }
+  // 2）解码途中被 Deactivate，再次激活后重新解码
+  {
+    CandidateSkin skin;
+    skin.BeginSync(cfg, user_dir, hwnd, kTestSkinMsg);
+    skin.CancelAsync();
+    skin.BeginSync(cfg, user_dir, hwnd, kTestSkinMsg);
+    EXPECT(PumpSkin(skin, cfg, hwnd));
+    EXPECT(skin.HasWidget());
+    if (expect_bg) EXPECT(skin.HasBackground());
+  }
+}
+
+void TestAsyncDecodeAcrossDeactivate() {
+  HWND hwnd = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr,
+                              nullptr);
+  EXPECT(hwnd != nullptr);
+  if (hwnd == nullptr) return;
+
+  wchar_t tmp[MAX_PATH]{};
+  GetTempPathW(MAX_PATH, tmp);
+  const std::wstring user_dir =
+      std::wstring(tmp) + L"suzu_tip_skin_test_" + std::to_wstring(GetCurrentProcessId());
+  const std::wstring skins = suzu::win::skin::SkinsDir(user_dir);
+  CreateDirectoryW(user_dir.c_str(), nullptr);
+  CreateDirectoryW(skins.c_str(), nullptr);
+  const std::wstring widget = skins + L"\\widget-test.png";
+  EXPECT(WriteTestPng(widget, 0x80));
+
+  AppearanceConfig cfg = Parse(R"({"decorations_enabled":true,"widget_image":"widget-test.png"})");
+  CheckDecodeCycle(cfg, user_dir, hwnd, false);
+
+  // 3）已画出挂件后 Deactivate，再激活时图片被换掉，也要解码出新图
+  {
+    CandidateSkin skin;
+    skin.BeginSync(cfg, user_dir, hwnd, kTestSkinMsg);
+    EXPECT(PumpSkin(skin, cfg, hwnd));
+    skin.CancelAsync();
+    Sleep(20);
+    EXPECT(WriteTestPng(widget, 0x40));
+    skin.BeginSync(cfg, user_dir, hwnd, kTestSkinMsg);
+    EXPECT(PumpSkin(skin, cfg, hwnd));
+    EXPECT(skin.HasWidget());
+  }
+
+  // 可选：SUZU_TEST_USER_DIR 指向真实用户目录时，用其中的外观与图片再走一遍
+  wchar_t real[MAX_PATH]{};
+  if (GetEnvironmentVariableW(L"SUZU_TEST_USER_DIR", real, MAX_PATH) > 0) {
+    std::ifstream in(std::wstring(real) + L"\\suzu_appearance.json", std::ios::binary);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    AppearanceConfig real_cfg = Parse(ss.str());
+    EXPECT(real_cfg.decorations_enabled && !real_cfg.widget_image.empty());
+    CheckDecodeCycle(real_cfg, real, hwnd, !real_cfg.background_image.empty());
+    std::cout << "real user dir checked\n";
+  }
+
+  DeleteFileW(widget.c_str());
+  RemoveDirectoryW(skins.c_str());
+  RemoveDirectoryW(user_dir.c_str());
+  DestroyWindow(hwnd);
+}
+
 }  // namespace
 
 int main() {
@@ -387,6 +495,7 @@ int main() {
   TestShadowMask();
   TestBadgeLayout();
   TestAnimationFrames();
+  TestAsyncDecodeAcrossDeactivate();
 
   if (g_failures > 0) {
     std::cerr << g_failures << " TIP skin test(s) failed.\n";

@@ -55,16 +55,44 @@ uint8_t Premul(uint8_t c, uint8_t a) noexcept {
 CandidateSkin::CandidateSkin() : async_state_(std::make_shared<AsyncState>()) {}
 
 CandidateSkin::~CandidateSkin() {
-  CancelAsync();
+  StopAsync();
   ReleaseDeviceResources();
 }
 
-void CandidateSkin::CancelAsync() noexcept {
+void CandidateSkin::StopAsync() noexcept {
   if (async_state_) {
     std::lock_guard<std::mutex> lock(async_state_->mu);
     async_state_->alive = false;
     async_state_->completed.clear();
   }
+}
+
+void CandidateSkin::CancelAsync() noexcept {
+  StopAsync();
+  // 旧状态已判死，在途批次结束时不再投递结果。换一份新状态，否则同一对象再次激活后
+  // 每个解码批次一进线程就退出，槽位永远停在“解码中”，背景与挂件再也画不出来。
+  try {
+    async_state_ = std::make_shared<AsyncState>();
+  } catch (...) {
+    async_state_.reset();   // 分配失败：BeginSync 按无异步处理，不会卡住
+  }
+  DropAllPending();
+}
+
+// 撤掉一次没有结果的解码：保留已有图片，下次 BeginSync 会重新提交；递增 gen 让迟到的结果作废
+void CandidateSkin::DropPending(Image& img) noexcept {
+  if (!img.loading) return;
+  img.loading = false;
+  img.pending_path.clear();
+  img.pending_mtime = FILETIME{};
+  ++img.gen;
+}
+
+void CandidateSkin::DropAllPending() noexcept {
+  DropPending(background_);
+  DropPending(widget_);
+  DropPending(frame_source_);
+  for (Image& p : pieces_) DropPending(p);
 }
 
 void CandidateSkin::ClearScaledBg() noexcept {
@@ -270,13 +298,14 @@ bool CandidateSkin::BeginSync(const AppearanceConfig& cfg, const std::wstring& u
           batch, nullptr);
       if (!ok) {
         delete batch;
-        // 提交线程池失败时清理 loading 标记，下次按键可重试
-        background_.loading = false;
-        widget_.loading = false;
-        frame_source_.loading = false;
-        for (Image& p : pieces_) p.loading = false;
+        DropAllPending();   // 提交线程池失败：撤掉解码中标记，下次检查时重试
       }
+    } else {
+      DropAllPending();
     }
+  } else if (!jobs.empty()) {
+    // 没有可投递的窗口或异步状态：撤掉解码中标记，否则后续 BeginSync 会一直误判为“解码中”
+    DropAllPending();
   }
   return changed;
 }
