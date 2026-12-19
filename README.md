@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/fangcun-hero.gif" width="395" alt="方寸绘境：樱下小憩、星夜初雪与极简外观预览">
+  <img src="docs/fangcun-hero.gif" width="395" alt="方寸绘境：樱下小憩、奶油画室与星夜初雪外观预览">
 </p>
 
 Suzu 是基于 Rime 的开源本地 AI 拼音输入法，支持 Android、macOS 与 Windows。通过语言模型理解输入语境，让简拼、整句输入和候选排序更加智能。
@@ -28,7 +28,7 @@ Suzu 是基于 Rime 的开源本地 AI 拼音输入法，支持 Android、macOS 
 桌面端支持实时预览、自定义素材与外观包分享，官方外观可从“方寸画廊”下载。个性装饰可随时开启或关闭，在简洁与个性之间自由切换。
 
 <p align="center">
-  <a href="docs/fangcun-macos.png"><img src="docs/fangcun-macos.png" width="80%" alt="macOS 版方寸绘境设置界面，实时预览樱下小憩候选框外观"></a>
+  <a href="docs/fangcun-macos.png"><img src="docs/fangcun-macos.png" width="80%" alt="macOS 版方寸绘境设置界面，实时预览奶油画室候选框外观"></a>
 </p>
 
 <p align="center">
@@ -42,7 +42,7 @@ Suzu 通过 **Syzygy 联合推理**，将通用模型与基于自研 DiffLM V2 �
 支持自由搭配不同架构的模型并调整组合权重。五款 Aeon 模型每款仅约 55.1 MB，兼顾输入准确率与运行效率。
 
 <p align="center">
-  <a href="docs/syzygy-macos.png"><img src="docs/syzygy-macos.png" width="100%" alt="Suzu 联合推理设置"></a>
+  <a href="docs/syzygy-macos.png"><img src="docs/syzygy-macos.png" width="80%" alt="Suzu 联合推理设置"></a>
 </p>
 
 <p align="center">
