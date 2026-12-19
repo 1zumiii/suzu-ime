@@ -244,12 +244,84 @@
             </StackPanel>
         </DataTemplate>
 
+        <!-- 双拼两级下拉框（suzu_shuangpin/scheme）：第一级全拼/双拼，第二级双拼方案，未部署时提示重新部署 -->
+        <DataTemplate x:Key="ShuangpinFieldTemplate" x:DataType="vm:ChoiceFieldViewModel">
+            <StackPanel Spacing="8">
+                <TextBlock
+                    Text="{x:Bind GroupHeader}"
+                    Style="{StaticResource SectionTitleStyle}"
+                    AutomationProperties.HeadingLevel="Level2"
+                    Visibility="{x:Bind ui:UiConverters.ToVisibility(HasGroupHeader)}" />
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <StackPanel Spacing="8">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="{x:Bind Label}" Style="{StaticResource CardTitleStyle}" />
+                                <TextBlock
+                                    Text="{x:Bind CurrentHelp, Mode=OneWay}"
+                                    Style="{StaticResource CardDescriptionStyle}"
+                                    Visibility="{x:Bind ui:UiConverters.ToVisibility(HasCurrentHelp), Mode=OneWay}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <ComboBox
+                                    x:Name="ShuangpinSchemeBox"
+                                    MinWidth="128"
+                                    Loaded="ShuangpinRow_Loaded"
+                                    SelectionChanged="ShuangpinScheme_Changed"
+                                    AutomationProperties.Name="双拼方案" />
+                                <ComboBox
+                                    x:Name="PinyinModeBox"
+                                    MinWidth="96"
+                                    Loaded="ShuangpinRow_Loaded"
+                                    SelectionChanged="PinyinMode_Changed"
+                                    AutomationProperties.Name="{x:Bind Label}">
+                                    <ComboBoxItem Content="全拼" />
+                                    <ComboBoxItem Content="双拼" />
+                                </ComboBox>
+                            </StackPanel>
+                        </Grid>
+                        <StackPanel
+                            Tag="ShuangpinPendingRow"
+                            Orientation="Horizontal"
+                            Spacing="8"
+                            HorizontalAlignment="Right"
+                            Visibility="Collapsed"
+                            Loaded="ShuangpinRow_Loaded">
+                            <FontIcon Glyph="&#xE72C;" FontSize="12" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
+                            <TextBlock
+                                Tag="ShuangpinPendingText"
+                                Text="重新部署后生效"
+                                FontSize="12"
+                                Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                VerticalAlignment="Center" />
+                            <Button
+                                Tag="ShuangpinDeployButton"
+                                Content="立即部署"
+                                Padding="10,3,10,3"
+                                Click="ShuangpinDeploy_Click" />
+                        </StackPanel>
+                        <TextBlock
+                            Text="{x:Bind ErrorMessage, Mode=OneWay}"
+                            FontSize="12"
+                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind ui:UiConverters.ToVisibility(HasError), Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </DataTemplate>
+
         <ui:SettingFieldTemplateSelector
             x:Key="FieldTemplateSelector"
             BoolTemplate="{StaticResource BoolFieldTemplate}"
             NumberTemplate="{StaticResource NumberFieldTemplate}"
             KeyTemplate="{StaticResource KeyFieldTemplate}"
-            ChoiceTemplate="{StaticResource ChoiceFieldTemplate}" />
+            ChoiceTemplate="{StaticResource ChoiceFieldTemplate}"
+            ShuangpinTemplate="{StaticResource ShuangpinFieldTemplate}" />
     </Page.Resources>
 
     <StackPanel Spacing="10">

@@ -1,0 +1,593 @@
+using System.IO.Compression;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using SuzuSettings.Models;
+using SuzuSettings.Services;
+using SuzuSettings.ViewModels;
+using Xunit;
+
+namespace SuzuSettings.Tests;
+
+/// <summary>方寸画廊：外观包指纹与官方签名、本地外观库、在线画廊、合并排序、回收 skins。</summary>
+public sealed class GalleryTests : IDisposable
+{
+    private static string Res(string name) => Path.Combine(AppContext.BaseDirectory, "Resources", name);
+
+    // 用 Python 按 Mac ThemeVerification 的算法独立算出的指纹（见报告“测试”一节）
+    private const string SakuraDigest = "13bf466083ca40a0693911a5b253f92f343884c31cc8b2999d3e82dbdcb71223";
+    private const string StarlitDigest = "fca00108081278e8d761cf11f0309489c620c55ff0f4f728e86e3ab531f8a764";
+
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "suzu-gallery-" + Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        TestDirs.Delete(_dir);
+    }
+
+    // ---------------------------------------------------------------- 指纹与签名
+
+    [Theory]
+    [InlineData("SakuraNap.zip", SakuraDigest)]
+    [InlineData("StarlitSnow.zip", StarlitDigest)]
+    public void Official_packages_have_the_cross_platform_digest_and_a_valid_signature(string zip, string digest)
+    {
+        AppearanceArchive.Contents c = AppearanceArchive.Read(Res(zip));
+        Assert.Equal(digest, c.PackageDigest);
+        Assert.NotNull(c.Signature);
+        Assert.True(ThemeVerification.VerifySignature(c.Signature, c.PackageDigest));
+    }
+
+    [Fact]
+    public void Signature_checks_reject_other_digests_and_garbage()
+    {
+        string sig = AppearanceArchive.Read(Res("SakuraNap.zip")).Signature!;
+        Assert.False(ThemeVerification.VerifySignature(sig, StarlitDigest));
+        Assert.False(ThemeVerification.VerifySignature(sig, SakuraDigest.ToUpperInvariant()));
+        Assert.False(ThemeVerification.VerifySignature("not base64!", SakuraDigest));
+        Assert.False(ThemeVerification.VerifySignature("", SakuraDigest));
+        Assert.False(ThemeVerification.VerifySignature(Convert.ToBase64String(new byte[64]), SakuraDigest));
+        Assert.Null(AppearanceArchive.Read(Res("WinOctopet.zip")).Signature);   // Windows 专属星夜初雪没有签名
+    }
+
+    [Fact]
+    public void Digest_is_the_same_for_the_zip_and_the_unpacked_folder()
+    {
+        AppearanceArchive.Contents c = AppearanceArchive.Read(Res("StarlitSnow.zip"));
+        AppearanceArchive.WritePackage(c.PackageFiles, _dir);
+        AppearanceArchive.Contents f = AppearanceArchive.ReadFolder(_dir);
+        Assert.Equal(c.PackageDigest, f.PackageDigest);
+        Assert.Equal(c.Images.Count, f.Images.Count);
+        Assert.DoesNotContain("README.md", c.PackageFiles.Keys);   // 指纹只算 appearance.json 与引用的图片
+    }
+
+    [Fact]
+    public void Unknown_frame_piece_keys_are_rejected_like_on_mac()
+    {
+        string zip = Path.Combine(_dir, "bad.zip");
+        Directory.CreateDirectory(_dir);
+        using (var z = ZipFile.Open(zip, ZipArchiveMode.Create))
+        {
+            using var w = new StreamWriter(z.CreateEntry("appearance.json").Open());
+            w.Write("""{"suzuThemeVersion":1,"fontSize":16,"frameMode":"pieces","backgroundImage":"","widgetImage":"","framePieces":{"middle":"x.png"}}""");
+        }
+        Assert.Throws<AppearanceArchive.InvalidArchiveException>(() => AppearanceArchive.Read(zip));
+    }
+
+    [Fact]
+    public void Author_is_sanitized()
+    {
+        Assert.Equal("abc", ThemeVerification.SanitizedAuthor("  a\u202Eb\u0007c \n"));
+        Assert.Equal(40, ThemeVerification.SanitizedAuthor(new string('字', 60)).Length);
+        Assert.Equal("", ThemeVerification.SanitizedAuthor(null));
+    }
+
+    // ---------------------------------------------------------------- 本地外观库
+
+    // ---------------------------------------------------------------- 卡片缓存（.thumbs 与 .verify.json，同 Mac GalleryCardPrep）
+
+    [Fact]
+    public async Task Prepared_cards_are_cached_on_disk_and_reused_by_a_fresh_library()
+    {
+        var lib = new ThemeLibrary(_dir);
+        GalleryThemeItem item = lib.Import(Res("SakuraNap.zip"), "樱下小憩");
+        await lib.PrepareCardsAsync(new[] { item });
+        Assert.True(lib.IsPrepared(item.Id));
+        GalleryPreviewMedia media = lib.Preview(item);
+        Assert.True(media.Animated);   // 打盹小猫是动图，动态标记随缩略图记下
+        Assert.True(File.Exists(media.Background) && File.Exists(media.Widget));
+        Assert.StartsWith(Path.Combine(item.Folder, ".thumbs"), media.Background);
+        Assert.True(File.Exists(Path.Combine(item.Folder, ".thumbs", "thumbs.json")));
+        // 缩略图不超过上限：背景最长边 1024，挂件 512
+        using (var bg = File.OpenRead(media.Background))
+        {
+            var (w, h) = PngSize(bg);
+            Assert.True(Math.Max(w, h) <= 1024 && w > 0 && h > 0);
+        }
+
+        // 新开的外观库只读磁盘缓存就能直接显示，不用后台任务；缓存文件不算外观内容，官方标识不受影响
+        var fresh = new ThemeLibrary(_dir);
+        GalleryThemeItem again = fresh.Find(item.Id)!;
+        Assert.True(fresh.LoadCachedCard(again));
+        Assert.True(fresh.CachedOfficial(again));
+        Assert.Equal(media, fresh.Preview(again));
+    }
+
+    [Fact]
+    public async Task Changing_a_source_image_invalidates_the_cached_thumbnail()
+    {
+        var lib = new ThemeLibrary(_dir);
+        GalleryThemeItem item = lib.Import(Res("SakuraNap.zip"), "樱下小憩");
+        await lib.PrepareCardsAsync(new[] { item });
+        string widget = item.PreviewImages.Widget;
+        File.SetLastWriteTimeUtc(widget, DateTime.UtcNow.AddMinutes(5));
+
+        var fresh = new ThemeLibrary(_dir);
+        GalleryThemeItem again = fresh.Find(item.Id)!;
+        Assert.False(fresh.LoadCachedCard(again));   // 原图变了：缩略图与核对记录都作废，交给后台重做
+        await fresh.PrepareCardsAsync(new[] { again });
+        Assert.True(fresh.IsPrepared(again.Id));
+        Assert.True(File.Exists(fresh.Preview(again).Widget));
+    }
+
+    [Fact]
+    public async Task Importing_warms_up_the_new_card_in_the_background()
+    {
+        var lib = new ThemeLibrary(_dir);
+        lib.Import(Res("SakuraNap.zip"), "樱下小憩");   // 第一次读列表不预热
+        var prepared = new TaskCompletionSource();
+        lib.CardsPrepared += () => prepared.TrySetResult();
+        GalleryThemeItem second = lib.Import(Res("WinOctopet.zip"), "星夜初雪");
+        Task done = await Task.WhenAny(prepared.Task, Task.Delay(TimeSpan.FromSeconds(20)));
+        Assert.Same(prepared.Task, done);
+        Assert.True(lib.IsPrepared(second.Id));
+    }
+
+    private static (int W, int H) PngSize(Stream png)
+    {
+        var head = new byte[24];
+        png.ReadExactly(head);
+        int Be(int o) => (head[o] << 24) | (head[o + 1] << 16) | (head[o + 2] << 8) | head[o + 3];
+        return (Be(16), Be(20));
+    }
+
+    [Fact]
+    public void Importing_an_official_package_keeps_it_verbatim_and_verified()
+    {
+        var lib = new ThemeLibrary(_dir);
+        GalleryThemeItem item = lib.Import(Res("SakuraNap.zip"), "樱下小憩");
+        Assert.Equal("樱下小憩", item.Meta.Name);
+        Assert.Equal(GalleryThemeSource.Imported, item.Meta.Source);
+        Assert.Equal(SakuraDigest, item.Meta.PackageDigest);
+        Assert.True(lib.IsVerifiedOfficial(item));
+        Assert.Equal(ThemeVerification.OfficialAuthorName, lib.DisplayAuthor(item));
+        Assert.True(File.Exists(Path.Combine(item.Folder, "skins", "01-sakura-sky.png")));
+        Assert.Equal(1, lib.Count(GalleryFilter.Official));
+        Assert.True(ThemeLibrary.IsAnimated(item));   // 打盹小猫是动图
+
+        // meta.json 与 Mac 同格式：驼峰键、到秒的 UTC 时间
+        using JsonDocument meta = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(item.Folder, "meta.json")));
+        Assert.Equal("imported", meta.RootElement.GetProperty("source").GetString());
+        Assert.Matches(@"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$", meta.RootElement.GetProperty("createdAt").GetString());
+        Assert.True(meta.RootElement.TryGetProperty("fileHashes", out _));
+
+        // 再开一次（.verify.json 缓存命中）结果相同
+        var again = new ThemeLibrary(_dir);
+        Assert.True(again.IsVerifiedOfficial(again.Items.Single()));
+    }
+
+    [Fact]
+    public void Export_keeps_the_signature_only_while_the_files_are_untouched()
+    {
+        var lib = new ThemeLibrary(_dir);
+        GalleryThemeItem item = lib.Import(Res("StarlitSnow.zip"));
+        string zip = Path.Combine(_dir, "out.zip");
+        lib.Export(item, zip);
+        AppearanceArchive.Contents back = AppearanceArchive.Read(zip);
+        Assert.Equal(StarlitDigest, back.PackageDigest);
+        Assert.True(ThemeVerification.VerifySignature(back.Signature, back.PackageDigest));
+
+        File.AppendAllText(Path.Combine(item.Folder, "skins", "01-night-sky.png"), "x");
+        var fresh = new ThemeLibrary(_dir);
+        GalleryThemeItem tampered = fresh.Items.Single();
+        Assert.False(fresh.IsVerifiedOfficial(tampered));
+        fresh.Export(tampered, zip);
+        Assert.Null(AppearanceArchive.Read(zip).Signature);
+    }
+
+    [Fact]
+    public void Unsigned_packages_cannot_borrow_the_official_author_name()
+    {
+        var lib = new ThemeLibrary(_dir);
+        GalleryThemeItem item = lib.Import(Res("WinOctopet.zip"));
+        GalleryThemeMeta meta = item.Meta.Clone();
+        meta.Author = "1ZUMIII";
+        meta.Write(item.Folder);
+        lib.Refresh();
+        GalleryThemeItem spoof = lib.Items.Single();
+        Assert.False(lib.IsVerifiedOfficial(spoof));
+        Assert.Equal("", lib.DisplayAuthor(spoof));
+    }
+
+    [Fact]
+    public void Copied_folders_and_duplicate_order_entries_do_not_break_the_list()
+    {
+        var lib = new ThemeLibrary(_dir);
+        GalleryThemeItem item = lib.Import(Res("WinOctopet.zip"));
+        CopyDir(item.Folder, Path.Combine(lib.ThemesRoot, "zz-copy"));
+        File.WriteAllText(Path.Combine(_dir, "gallery", "order.json"), $"[\"{item.Id}\",\"{item.Id}\"]");
+        var again = new ThemeLibrary(_dir);
+        Assert.Single(again.Items);
+    }
+
+    [Fact]
+    public void New_items_go_first_renames_keep_their_place_and_moves_persist()
+    {
+        var lib = new ThemeLibrary(_dir);
+        GalleryThemeItem a = lib.Import(Res("WinOctopet.zip"), "A");
+        GalleryThemeItem b = lib.Import(Res("SakuraNap.zip"), "B");
+        Assert.Equal(new[] { "B", "A" }, lib.Items.Select(i => i.Meta.Name));
+        lib.Rename(a, "A2");
+        Assert.Equal(new[] { "B", "A2" }, lib.Items.Select(i => i.Meta.Name));
+        lib.Move(a.Id, b.Id);
+        lib.PersistOrder();
+        Assert.Equal(new[] { "A2", "B" }, new ThemeLibrary(_dir).Items.Select(i => i.Meta.Name));
+    }
+
+    [Fact]
+    public void Overwrite_keeps_identity_and_drops_the_signature()
+    {
+        var lib = new ThemeLibrary(_dir);
+        GalleryThemeItem item = lib.Import(Res("SakuraNap.zip"));
+        lib.ToggleFavorite(item);
+        Dictionary<string, byte[]> package = AppearanceArchive.Read(Res("WinOctopet.zip")).PackageFiles.ToDictionary(kv => kv.Key, kv => kv.Value);
+        AppearanceSettings current = AppearanceFormat.FromFlat(new Dictionary<string, object?>());
+        GalleryThemeItem updated = lib.Overwrite(lib.Items.Single(), package, current);
+        Assert.Equal(item.Id, updated.Id);
+        Assert.True(updated.Meta.Favorite);
+        Assert.Null(updated.Meta.Signature);
+        Assert.False(lib.IsVerifiedOfficial(lib.Items.Single()));
+        Assert.Equal(item.Id, lib.ActiveThemeId);
+        Assert.Empty(Directory.GetDirectories(lib.ThemesRoot, ".*"));   // 临时文件夹都已清理
+    }
+
+    [Fact]
+    public void Delete_clears_the_active_mark_and_batch_import_reports_failures()
+    {
+        var lib = new ThemeLibrary(_dir);
+        GalleryThemeItem item = lib.Import(Res("WinOctopet.zip"));
+        lib.MarkApplied(item.Id, item.Settings);
+        Assert.Equal(item.Id, new ThemeLibrary(_dir).ActiveThemeId);
+        lib.Delete(item);
+        Assert.Null(lib.ActiveThemeId);
+        Assert.Empty(lib.Items);
+
+        string bad = Path.Combine(_dir, "bad.zip");
+        File.WriteAllText(bad, "not a zip");
+        var (ok, failed, last) = lib.ImportMany(new[] { Res("SakuraNap.zip"), bad, Path.Combine(_dir, "ignored.txt") });
+        Assert.Equal((1, 1), (ok, failed));
+        Assert.NotNull(last);
+    }
+
+    [Fact]
+    public void Active_mark_clears_when_the_appearance_changes_elsewhere()
+    {
+        var lib = new ThemeLibrary(_dir);
+        GalleryThemeItem item = lib.Import(Res("WinOctopet.zip"));
+        lib.MarkApplied(item.Id, item.Settings);
+        lib.AppearanceChanged(item.Settings);
+        Assert.Equal(item.Id, lib.ActiveThemeId);
+        lib.AppearanceChanged(item.Settings with { FontSize = item.Settings.FontSize + 1 });
+        Assert.Null(lib.ActiveThemeId);
+    }
+
+    private static void CopyDir(string from, string to)
+    {
+        Directory.CreateDirectory(to);
+        foreach (string f in Directory.GetFiles(from)) File.Copy(f, Path.Combine(to, Path.GetFileName(f)));
+        foreach (string d in Directory.GetDirectories(from)) CopyDir(d, Path.Combine(to, Path.GetFileName(d)));
+    }
+
+    // ---------------------------------------------------------------- 在线画廊
+
+    private sealed class FakeHandler : HttpMessageHandler
+    {
+        public Dictionary<string, byte[]> Files { get; } = new();
+        public List<string> Requests { get; } = new();
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            string path = request.RequestUri!.AbsolutePath;
+            Requests.Add(path);
+            return Task.FromResult(Files.TryGetValue(path, out byte[]? data)
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(data) }
+                : new HttpResponseMessage(HttpStatusCode.NotFound));
+        }
+    }
+
+    private static readonly Uri Catalog = new("https://gallery.test/suzu/catalog.json");
+
+    private static object ThemeJson(string id, string zipName, byte[] zip, string? digest, string? signature,
+        string version = "1.0.0", string minApp = "0.0.0", bool animated = false, long? size = null, string? sha = null) => new
+    {
+        id, name = id, author = "1zumiii", version, minAppVersion = minApp, tags = new[] { "官方" }, description = "",
+        package = new { path = "packages/" + zipName, size = size ?? zip.Length, sha256 = sha ?? Convert.ToHexString(SHA256.HashData(zip)).ToLowerInvariant() },
+        packageDigest = digest, signature, previews = new { background = "previews/" + id + ".png" }, animated,
+    };
+
+    private (FakeHandler, OnlineGallery) Online(params object[] themes)
+    {
+        var h = new FakeHandler();
+        h.Files["/suzu/catalog.json"] = JsonSerializer.SerializeToUtf8Bytes(new { schemaVersion = 1, themes });
+        h.Files["/suzu/packages/SakuraNap.zip"] = File.ReadAllBytes(Res("SakuraNap.zip"));
+        h.Files["/suzu/packages/WinOctopet.zip"] = File.ReadAllBytes(Res("WinOctopet.zip"));
+        h.Files["/suzu/packages/StarlitSnow.zip"] = File.ReadAllBytes(Res("StarlitSnow.zip"));
+        return (h, new OnlineGallery(new HttpClient(h), new SemVer(2, 0, 0), Path.Combine(_dir, "state"), Catalog));
+    }
+
+    [Fact]
+    public async Task Installing_an_online_theme_twice_updates_it_in_place()
+    {
+        byte[] zip = File.ReadAllBytes(Res("SakuraNap.zip"));
+        string sig = AppearanceArchive.Read(Res("SakuraNap.zip")).Signature!;
+        var (_, online) = Online(ThemeJson("sakura", "SakuraNap.zip", zip, SakuraDigest, sig, animated: true));
+        await online.LoadAsync();
+        GalleryCatalogTheme theme = online.Themes.Single();
+        Assert.True(theme.ClaimsOfficial);
+        var lib = new ThemeLibrary(_dir);
+        Assert.IsType<OnlineThemeStatus.NotInstalled>(online.StatusOf(theme, lib));
+
+        GalleryThemeItem first = await online.InstallAsync(theme, lib);
+        lib.ToggleFavorite(first);
+        GalleryThemeItem again = await online.InstallAsync(theme, lib);
+        Assert.Equal(first.Id, again.Id);
+        Assert.True(again.Meta.Favorite);
+        Assert.Equal(GalleryThemeSource.Gallery, again.Meta.Source);
+        Assert.True(lib.IsVerifiedOfficial(lib.Items.Single()));
+        Assert.True(ThemeLibrary.IsAnimated(lib.Items.Single()));
+        Assert.IsType<OnlineThemeStatus.Installed>(online.StatusOf(theme, lib));
+        Assert.Empty(Directory.GetFiles(lib.ThemesRoot, ".download-*"));
+    }
+
+    [Fact]
+    public async Task Status_reports_updates_and_required_app_versions()
+    {
+        byte[] zip = File.ReadAllBytes(Res("WinOctopet.zip"));
+        var (h, online) = Online(ThemeJson("octo", "WinOctopet.zip", zip, null, null));
+        await online.LoadAsync();
+        var lib = new ThemeLibrary(_dir);
+        await online.InstallAsync(online.Themes.Single(), lib);
+
+        h.Files["/suzu/catalog.json"] = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schemaVersion = 1,
+            themes = new[] { ThemeJson("octo", "WinOctopet.zip", zip, null, null, version: "1.2.0"),
+                             ThemeJson("future", "WinOctopet.zip", zip, null, null, minApp: "9.0.0") },
+        });
+        await online.LoadAsync();
+        var update = Assert.IsType<OnlineThemeStatus.UpdateAvailable>(online.StatusOf(online.Themes[0], lib));
+        Assert.Equal("1.0.0", update.From);
+        Assert.Equal("9.0.0", Assert.IsType<OnlineThemeStatus.NeedsAppUpdate>(online.StatusOf(online.Themes[1], lib)).MinVersion);
+        Assert.False(lib.IsVerifiedOfficial(lib.Items.Single()));   // 没签名的照常安装，不算官方
+    }
+
+    [Fact]
+    public async Task Bad_downloads_and_forged_signatures_are_rejected_without_leftovers()
+    {
+        byte[] sakura = File.ReadAllBytes(Res("SakuraNap.zip"));
+        byte[] octo = File.ReadAllBytes(Res("WinOctopet.zip"));
+        string sig = AppearanceArchive.Read(Res("SakuraNap.zip")).Signature!;
+        var (_, online) = Online(
+            ThemeJson("wrong-hash", "SakuraNap.zip", sakura, null, null, sha: new string('0', 64)),
+            ThemeJson("wrong-size", "SakuraNap.zip", sakura, null, null, size: 10),
+            // 把樱下小憩的签名安到星夜初雪（Windows 包）上：包的实际指纹对不上，拒绝
+            ThemeJson("forged", "WinOctopet.zip", octo, SakuraDigest, sig));
+        await online.LoadAsync();
+        var lib = new ThemeLibrary(_dir);
+        foreach (GalleryCatalogTheme t in online.Themes)
+        {
+            var ex = await Assert.ThrowsAsync<OnlineGalleryException>(() => online.InstallAsync(t, lib));
+            Assert.Contains(t.Id == "forged" ? "签名" : "不完整", ex.Message);
+        }
+        Assert.Empty(lib.Items);
+        Assert.Empty(Directory.GetFileSystemEntries(lib.ThemesRoot));
+    }
+
+    [Fact]
+    public async Task A_manual_import_is_recognized_by_package_digest_and_converted_in_place()
+    {
+        byte[] zip = File.ReadAllBytes(Res("StarlitSnow.zip"));
+        AppearanceArchive.Contents c = AppearanceArchive.Read(Res("StarlitSnow.zip"));
+        var (_, online) = Online(ThemeJson("starlit", "StarlitSnow.zip", zip, c.PackageDigest, c.Signature));
+        await online.LoadAsync();
+        var lib = new ThemeLibrary(_dir);
+        GalleryThemeItem manual = lib.Import(Res("StarlitSnow.zip"), "我的星夜");
+        Assert.IsType<OnlineThemeStatus.Installed>(online.StatusOf(online.Themes.Single(), lib));
+        GalleryThemeItem installed = await online.InstallAsync(online.Themes.Single(), lib);
+        Assert.Equal(manual.Id, installed.Id);
+        Assert.Equal("我的星夜", installed.Meta.Name);
+        Assert.Equal("starlit", installed.Meta.GalleryId);
+        Assert.Single(lib.Items);
+    }
+
+    [Fact]
+    public void Catalog_parsing_skips_broken_entries_and_rejects_other_schema_versions()
+    {
+        var themes = OnlineGallery.ParseCatalog(Encoding.UTF8.GetBytes(
+            """{"schemaVersion":1,"themes":[{"id":"x"},{"id":"ok","name":"好","author":"a\u202Eb","version":"1.0.0","package":{"path":"p.zip","size":1,"sha256":"00"},"appearance":{"fontSize":18}}]}"""));
+        GalleryCatalogTheme t = Assert.Single(themes);
+        Assert.Equal("ab", t.Author);
+        Assert.Equal(18, t.Appearance!.FontSize);
+        Assert.Throws<OnlineGalleryException>(() => OnlineGallery.ParseCatalog(Encoding.UTF8.GetBytes("""{"schemaVersion":2,"themes":[]}""")));
+    }
+
+    [Fact]
+    public void Custom_sources_are_remembered_and_reset()
+    {
+        string state = Path.Combine(_dir, "state");
+        var g = new OnlineGallery(new HttpClient(new FakeHandler()), null, state);
+        Assert.False(g.IsCustomSource);
+        g.SetSource(new Uri("http://127.0.0.1:8765/catalog.json"));
+        Assert.True(new OnlineGallery(new HttpClient(new FakeHandler()), null, state).IsCustomSource);
+        g.SetSource(null);
+        Assert.False(new OnlineGallery(new HttpClient(new FakeHandler()), null, state).IsCustomSource);
+        Assert.Throws<OnlineGalleryException>(() => g.SetSource(new Uri("file:///c:/catalog.json")));
+    }
+
+    [Fact]
+    public async Task Gallery_sync_self_test_passes_against_a_fake_source()
+    {
+        byte[] sakura = File.ReadAllBytes(Res("SakuraNap.zip"));
+        byte[] octo = File.ReadAllBytes(Res("WinOctopet.zip"));
+        string sig = AppearanceArchive.Read(Res("SakuraNap.zip")).Signature!;
+        var (h, _) = Online(ThemeJson("sakura", "SakuraNap.zip", sakura, SakuraDigest, sig, animated: true),
+            ThemeJson("octo", "WinOctopet.zip", octo, null, null, animated: true));   // 小章鱼挂件是 APNG
+        var output = new StringWriter();
+        int code = await GalleryCli.GallerySyncAsync(Catalog.AbsoluteUri, Path.Combine(_dir, "user"), output, new HttpClient(h));
+        Assert.True(code == 0, output.ToString());
+        Assert.Contains("2/2 通过", output.ToString());
+
+        var digestOut = new StringWriter();
+        Assert.Equal(0, GalleryCli.ThemeDigest(Res("StarlitSnow.zip"), digestOut, TextWriter.Null));
+        Assert.Equal(StarlitDigest, digestOut.ToString().Trim());
+    }
+
+    // ---------------------------------------------------------------- 合并排序
+
+    private static GalleryThemeItem Local(string id, string? galleryId = null) =>
+        new(new GalleryThemeMeta { Id = id, Name = id, GalleryId = galleryId }, "", AppearanceFormat.FromFlat(new Dictionary<string, object?>()));
+
+    private static GalleryCatalogTheme Remote(string id) =>
+        new(id, id, "", "1.0.0", "0.0.0", Array.Empty<string>(), "", "p.zip", 1, "00", null, null, null, null, null, null, false, null);
+
+    [Fact]
+    public void Merge_keeps_positions_stable_across_download_and_delete()
+    {
+        var slots = GalleryOrdering.Merge(Array.Empty<string>(), new[] { Local("a") }, new[] { Remote("r1"), Remote("r2") })
+            .Select(e => e.Key).ToList();
+        Assert.Equal(new[] { "L:a", "G:r1", "G:r2" }, slots);
+
+        // r1 下载后仍在第二位；新导入的 b 排最前
+        var after = GalleryOrdering.Merge(slots, new[] { Local("b"), Local("a"), Local("x", "r1") }, new[] { Remote("r1"), Remote("r2") });
+        Assert.Equal(new[] { "L:b", "L:a", "G:r1", "G:r2" }, after.Select(e => e.Key));
+        Assert.True(after[2].IsLocal);
+
+        // 删掉后变回在线外观，仍在原位；同一在线外观的手动副本改用本地键
+        var keys = GalleryOrdering.Keys(new[] { Local("x", "r1"), Local("y", "r1") });
+        Assert.Equal(new[] { "G:r1", "L:y" }, keys);
+        var deleted = GalleryOrdering.Merge(after.Select(e => e.Key).ToList(), new[] { Local("b"), Local("a") }, new[] { Remote("r1"), Remote("r2") });
+        Assert.Equal(new[] { "L:b", "L:a", "G:r1", "G:r2" }, deleted.Select(e => e.Key));
+        Assert.False(deleted[2].IsLocal);
+    }
+
+    // ---------------------------------------------------------------- 动图与回收
+
+    [Fact]
+    public void Frame_sniffing_tells_animations_from_still_images()
+    {
+        using ZipArchive z = ZipFile.OpenRead(Res("SakuraNap.zip"));
+        byte[] Entry(string n)
+        {
+            using var ms = new MemoryStream();
+            z.GetEntry(n)!.Open().CopyTo(ms);
+            return ms.ToArray();
+        }
+        Assert.True(ThemeMotion.IsMultiFrame(Entry("skins/02-napping-cat-original.gif")));
+        Assert.False(ThemeMotion.IsMultiFrame(Entry("skins/01-sakura-sky.png")));
+        Assert.False(ThemeMotion.IsMultiFrame("RIFF\0\0\0\0WEBPVP8 "u8));
+    }
+
+    [Fact]
+    public void Pruning_only_touches_unreferenced_role_named_files()
+    {
+        var keep = new HashSet<string> { "widget-abc.png", "01-background-original-1.png" };
+        Assert.True(AppearanceViewModel.IsPrunable("background-old.png", keep));
+        Assert.True(AppearanceViewModel.IsPrunable("02-widget-original-9.gif", keep));
+        Assert.False(AppearanceViewModel.IsPrunable("widget-abc.png", keep));
+        Assert.False(AppearanceViewModel.IsPrunable("widget-abc.svg", keep));   // 像素挂件的 SVG 跟着 PNG
+        Assert.True(AppearanceViewModel.IsPrunable("widget-old.svg", keep));
+        Assert.False(AppearanceViewModel.IsPrunable("my-photo.png", keep));      // 不是 Suzu 命名的不动
+        Assert.False(AppearanceViewModel.IsPrunable("01-background-original-1.png", keep));
+    }
+}
+
+/// <summary>画廊视图模型：应用经外观页流程、保存当前外观、应用后回收旧图片。</summary>
+public sealed class GalleryViewModelTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "suzu-gvm-" + Guid.NewGuid().ToString("N"));
+    private readonly FakeSettingsService _service = new();
+    private readonly RecordingFeedback _feedback = new();
+
+    public void Dispose()
+    {
+        TestDirs.Delete(_dir);
+    }
+
+    private sealed class NoNetwork : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            throw new HttpRequestException("offline");
+    }
+
+    [Fact]
+    public async Task Apply_goes_through_normalize_marks_active_and_prunes_old_images()
+    {
+        string user = Path.Combine(_dir, "user");
+        _service.Status = (ControlStatus.Ok, FakeSettingsService.Info("writer") with { UserDir = user });
+        using (JsonDocument doc = JsonDocument.Parse("""{"decorations_enabled":true,"background_image":"background-stale.png"}"""))
+        {
+            _service.Appearance = AppearanceFormat.Parse(doc.RootElement);
+        }
+        Directory.CreateDirectory(Path.Combine(user, "skins"));
+        File.WriteAllText(Path.Combine(user, "skins", "background-stale.png"), "x");
+        File.WriteAllText(Path.Combine(user, "skins", "background-orphan.png"), "x");
+
+        var appearance = new AppearanceViewModel(_service, _feedback, new CountingBusy()) { SaveDelay = TimeSpan.Zero };
+        var online = new OnlineGallery(new HttpClient(new NoNetwork()), null, Path.Combine(_dir, "state"));
+        var vm = new GalleryViewModel(appearance, online, _feedback, new CountingBusy());
+        await vm.ActivateAsync(CancellationToken.None);
+        Assert.NotNull(vm.Library);
+        Assert.Equal("无法连接画廊服务器", vm.OnlineError);
+
+        await vm.ImportAsync(new[] { Path.Combine(AppContext.BaseDirectory, "Resources", "SakuraNap.zip") }, applySingle: false);
+        GalleryThemeItem item = Assert.Single(vm.Library!.Items);
+        Assert.Equal(1, vm.Counts[GalleryFilter.All]);
+
+        await vm.ApplyAsync(item);
+        Assert.Contains(_service.SkinNormalizes, n => n.Role == "background");
+        Assert.True(vm.IsActive(item));
+        Assert.True(appearance.CanRestorePrevious);
+        // 上一次外观引用的图片保留，谁都不引用的回收
+        Assert.Contains("background-orphan.png", _service.RemovedSkins);
+        Assert.DoesNotContain("background-stale.png", _service.RemovedSkins);
+
+        await vm.SaveCurrentAsync("我的樱花", "Orion");
+        GalleryThemeItem saved = vm.Library.Items.First();
+        Assert.Equal(GalleryThemeSource.Custom, saved.Meta.Source);
+        Assert.Equal("Orion", saved.Meta.Author);
+        Assert.True(vm.IsActive(saved));
+        Assert.False(vm.IsOfficial(saved));
+        Assert.Equal(2, vm.Entries.Count);
+    }
+}
+
+/// <summary>导入后外观库会在后台预热卡片（缩略图），测试结束时可能还在收尾：删临时目录时稍等重试。</summary>
+internal static class TestDirs
+{
+    public static void Delete(string dir)
+    {
+        for (int i = 0; ; i++)
+        {
+            try
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+                return;
+            }
+            catch (Exception ex) when (i < 50 && ex is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(100);
+            }
+        }
+    }
+}

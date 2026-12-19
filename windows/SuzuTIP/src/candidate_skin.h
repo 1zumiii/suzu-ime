@@ -39,7 +39,8 @@ class CandidateSkin {
                  HWND notify_hwnd, UINT notify_msg);
   // 在窗口线程收到 notify_msg 后调用：把后台解码结果换入当前槽位。返回 true 表示画面有变化。
   bool ApplyAsyncResults(const AppearanceConfig& cfg);
-  // 窗口销毁前调用：阻止后台线程继续向已销毁的窗口投递消息。
+  // 窗口销毁前调用：作废在途的后台解码（不再向已销毁的窗口投递消息），并撤掉在途槽位的解码中标记。
+  // 本对象随输入法实例复用（Deactivate 后可能再 Activate），之后的 BeginSync 换用新状态重新解码。
   void CancelAsync() noexcept;
 
   // 绘制目标要释放或重建前调用：放掉与它绑定的位图，解码结果保留
@@ -131,6 +132,9 @@ class CandidateSkin {
   };
 
   static void Reset(Image& img) noexcept;
+  static void DropPending(Image& img) noexcept;
+  void DropAllPending() noexcept;
+  void StopAsync() noexcept;
   void ClearScaledBg() noexcept;
   void EnsureOwner(ID2D1RenderTarget* rt) noexcept;
   ID2D1Bitmap* BitmapFor(ID2D1RenderTarget* rt, Image& img, size_t frame);

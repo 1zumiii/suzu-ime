@@ -799,7 +799,7 @@ public class ShellViewModelTests
     }
 
     [Fact]
-    public async Task Offline_warning_survives_page_switch_but_page_feedback_does_not()
+    public async Task Offline_warning_survives_page_switch_and_page_feedback_is_a_toast()
     {
         var shell = new ShellViewModel(_service);
         var page = new ProbePage(shell, shell);
@@ -814,6 +814,8 @@ public class ShellViewModelTests
         _service.Status = (ControlStatus.Ok, FakeSettingsService.Info("writer"));
         await shell.RefreshStatusAsync();
         shell.Show(FeedbackSeverity.Success, "页面提示", "");
+        Assert.Equal("页面提示", shell.ToastText);
+        Assert.Equal(1, shell.ToastSerial);
         await shell.SelectSectionAsync("p");
         Assert.False(shell.IsFeedbackOpen);
     }
@@ -881,8 +883,9 @@ public class ShellViewModelTests
 
         await shell.SelectSectionAsync("boom");
 
-        Assert.Equal(FeedbackSeverity.Error, shell.FeedbackSeverity);
-        Assert.Equal("加载失败", shell.FeedbackMessage);
+        Assert.Equal(FeedbackSeverity.Error, shell.ToastSeverity);
+        Assert.Contains("加载失败", shell.ToastText);
+        Assert.False(shell.IsFeedbackOpen);   // 一次性的操作提示走浮动通知，不占横幅
     }
 
     private sealed class ProbePage : PageViewModelBase

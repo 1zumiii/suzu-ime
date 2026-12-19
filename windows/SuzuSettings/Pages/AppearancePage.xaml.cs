@@ -120,19 +120,20 @@ public sealed partial class AppearancePage : Page
     private void ThemeMenu_Opening(object sender, object e)
     {
         RestoreItem.Visibility = ViewModel?.CanRestorePrevious == true ? Visibility.Visible : Visibility.Collapsed;
+        SaveToGalleryItem.Visibility = ViewModel?.SaveToGallery != null ? Visibility.Visible : Visibility.Collapsed;
+        OpenGalleryItem.Visibility = ViewModel?.OpenGallery != null ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private async void Starry_Click(object sender, RoutedEventArgs e)
+    private async void SaveToGallery_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel is not { CanChangeTheme: true } vm) return;
-        await RunUiActionAsync(vm, () => vm.ApplyStarryPresetAsync(), "应用预设失败");
+        if (ViewModel is not { SaveToGallery: { } save } vm) return;
+        string defaultName = vm.DefaultGallerySaveName?.Invoke() ?? "我的外观";
+        if (await GalleryDialogs.ShowSaveAsync(XamlRoot, defaultName) is { } res)
+            await RunUiActionAsync(vm, () => save(res.Name, res.Author), "保存失败");
     }
 
-    private async void SakuraNap_Click(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel is not { CanChangeTheme: true } vm) return;
-        await RunUiActionAsync(vm, () => vm.ApplySakuraNapPresetAsync(), "应用预设失败");
-    }
+    // 官方外观不再随程序内置，改从方寸画廊下载（同 Mac）
+    private void OpenGallery_Click(object sender, RoutedEventArgs e) => ViewModel?.OpenGallery?.Invoke();
 
     private async void ImportTheme_Click(object sender, RoutedEventArgs e)
     {

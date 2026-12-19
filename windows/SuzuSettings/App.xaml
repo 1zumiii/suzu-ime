@@ -13,10 +13,20 @@
             <ResourceDictionary.ThemeDictionaries>
                 <!-- Windows 模型页的 Syzygy 卡片与推理模式切换。 -->
                 <ResourceDictionary x:Key="Light">
+                    <!-- 系统强调色一组改成 Suzu 紫，供直接取 SystemAccentColor* 的旧画刷用。
+                         控件用的强调色画刷（AccentFillColor*、TextOnAccentFillColor* 等）在 WinUI 字典内部解析，
+                         App 级同名覆盖对控件模板无效，由 SyzygyTheme 在启动时直接改框架画刷实例的颜色。 -->
+                    <Color x:Key="SystemAccentColor">#FF7B57D8</Color>
+                    <Color x:Key="SystemAccentColorLight1">#FF8B69E2</Color>
+                    <Color x:Key="SystemAccentColorLight2">#FFA58BEB</Color>
+                    <Color x:Key="SystemAccentColorLight3">#FFC3B2F3</Color>
+                    <Color x:Key="SystemAccentColorDark1">#FF6D4AC6</Color>
+                    <Color x:Key="SystemAccentColorDark2">#FF5F3FB3</Color>
+                    <Color x:Key="SystemAccentColorDark3">#FF4E3399</Color>
                     <SolidColorBrush x:Key="PleromaModeSelectedBrush" Color="#FF7B57D8" />
                     <SolidColorBrush x:Key="PleromaModeSelectedTextBrush" Color="#FFFFFFFF" />
-                    <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FFFFFFFF" />
-                    <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#FFFFFFFF" />
+                    <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="#00000000" />
+                    <SolidColorBrush x:Key="SyzygyWindowTintBrush" Color="#00000000" />
                     <LinearGradientBrush x:Key="PleromaCardBrush" StartPoint="0,0" EndPoint="0.25,1">
                         <GradientStop Color="#DBFFFFFF" Offset="0" />
                         <GradientStop Color="#CFF6F4FF" Offset="0.55" />
@@ -41,10 +51,20 @@
                     <SolidColorBrush x:Key="WorkshopNeutralChipBrush" Color="#0F000000" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
-                    <SolidColorBrush x:Key="PleromaModeSelectedBrush" Color="#FF8864F0" />
+                    <!-- 系统强调色一组改成 Suzu 紫，供直接取 SystemAccentColor* 的旧画刷用。
+                         控件用的强调色画刷（AccentFillColor*、TextOnAccentFillColor* 等）在 WinUI 字典内部解析，
+                         App 级同名覆盖对控件模板无效，由 SyzygyTheme 在启动时直接改框架画刷实例的颜色。 -->
+                    <Color x:Key="SystemAccentColor">#FF7B57D8</Color>
+                    <Color x:Key="SystemAccentColorLight1">#FF8B69E2</Color>
+                    <Color x:Key="SystemAccentColorLight2">#FFA58BEB</Color>
+                    <Color x:Key="SystemAccentColorLight3">#FFC3B2F3</Color>
+                    <Color x:Key="SystemAccentColorDark1">#FF6D4AC6</Color>
+                    <Color x:Key="SystemAccentColorDark2">#FF5F3FB3</Color>
+                    <Color x:Key="SystemAccentColorDark3">#FF4E3399</Color>
+                    <SolidColorBrush x:Key="PleromaModeSelectedBrush" Color="#FF7B57D8" />
                     <SolidColorBrush x:Key="PleromaModeSelectedTextBrush" Color="#FFFFFFFF" />
-                    <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FFFFFFFF" />
-                    <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#FFFFFFFF" />
+                    <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="#00000000" />
+                    <SolidColorBrush x:Key="SyzygyWindowTintBrush" Color="#00000000" />
                     <LinearGradientBrush x:Key="PleromaCardBrush" StartPoint="0,0" EndPoint="0.25,1">
                         <GradientStop Color="#D63C3653" Offset="0" />
                         <GradientStop Color="#D12D2B3D" Offset="0.55" />

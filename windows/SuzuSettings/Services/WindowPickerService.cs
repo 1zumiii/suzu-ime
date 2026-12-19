@@ -115,12 +115,25 @@ public sealed class WindowPickerService : IPickerService
         return picked?.Path;
     }
 
+    /// <summary>批量导入外观包（可多选 .zip）。</summary>
+    public async Task<IReadOnlyList<string>> PickThemeOpenFilesAsync()
+    {
+        var picker = new FileOpenPicker();
+        InitializeWithWindow.Initialize(picker, WindowHandle);
+        picker.FileTypeFilter.Add(".zip");
+        IReadOnlyList<Windows.Storage.StorageFile> picked = await picker.PickMultipleFilesAsync();
+        return picked.Select(f => f.Path).ToList();
+    }
+
     /// <summary>导出外观包。</summary>
-    public async Task<string?> PickThemeSaveFileAsync()
+    public Task<string?> PickThemeSaveFileAsync() => PickThemeSaveFileAsync("Suzu 外观");
+
+    /// <summary>导出外观包（指定默认文件名）。</summary>
+    public async Task<string?> PickThemeSaveFileAsync(string suggestedName)
     {
         var picker = new FileSavePicker();
         InitializeWithWindow.Initialize(picker, WindowHandle);
-        picker.SuggestedFileName = "Suzu 外观";
+        picker.SuggestedFileName = string.IsNullOrWhiteSpace(suggestedName) ? "Suzu 外观" : suggestedName.Trim();
         picker.FileTypeChoices.Add("Suzu 外观包", new List<string> { ".zip" });
         var picked = await picker.PickSaveFileAsync();
         return picked?.Path;

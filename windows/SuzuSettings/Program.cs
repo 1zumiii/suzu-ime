@@ -21,6 +21,28 @@ public static class Program
 
     public const string PreviewUpdateArg = "--preview-update";
 
+    /// <summary>跑一个无界面命令：输出写到标准输出（接了管道或重定向时可见），有 --result-file 时另写一份。</summary>
+    private static int RunCli(string[] args, Func<TextWriter, TextWriter, Task<int>> body)
+    {
+        var buffer = new StringWriter();
+        var err = new StringWriter();
+        int code = body(buffer, err).GetAwaiter().GetResult();
+        Console.Out.Write(buffer.ToString());
+        Console.Error.Write(err.ToString());
+        for (int i = 0; i + 1 < args.Length; i++)
+        {
+            if (args[i] != "--result-file") continue;
+            try
+            {
+                File.WriteAllText(args[i + 1], buffer.ToString() + err.ToString());
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+        return code;
+    }
+
     public static string? PageArg(IReadOnlyList<string> args)
     {
         for (int i = 0; i + 1 < args.Count; i++)
@@ -46,6 +68,15 @@ public static class Program
         if (args.Length >= 1 && args[0] == "--installer-downloads")
         {
             return Services.InstallerDownloads.RunAsync(args).GetAwaiter().GetResult();
+        }
+        // 方寸画廊的无界面命令（正式版也有，与 Mac 的同名参数对应）：打印外观包指纹、按画廊源自检下载安装
+        if (args.Length >= 2 && args[0] == "--theme-digest")
+        {
+            return RunCli(args, (o, e) => Task.FromResult(GalleryCli.ThemeDigest(args[1], o, e)));
+        }
+        if (args.Length >= 3 && args[0] == "--gallery-sync")
+        {
+            return RunCli(args, (o, _) => GalleryCli.GallerySyncAsync(args[1], args[2], o));
         }
         StartPage = PageArg(args);
         PreviewUpdate = args.Contains(PreviewUpdateArg);

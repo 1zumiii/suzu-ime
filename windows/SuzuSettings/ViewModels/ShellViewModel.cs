@@ -119,7 +119,32 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
     public PageViewModelBase? PageFor(string tag) =>
         _sections.TryGetValue(tag, out NavSection? section) ? section.Page : null;
 
+    /// <summary>
+    /// 操作结果的一次性提示（已保存、已下载、某操作失败）：窗口底部的浮动通知，几秒后自动淡出（同 Mac AppToast）。
+    /// 需要一直看得到的问题（服务未运行）仍用内容区顶部的横幅，见 <see cref="ShowBanner"/>。
+    /// </summary>
     public void Show(FeedbackSeverity severity, string title, string message)
+    {
+        string text = string.IsNullOrWhiteSpace(message) ? title.Trim()
+            : string.IsNullOrWhiteSpace(title) ? message.Trim()
+            : $"{title.Trim()}：{message.Trim()}";
+        if (text.Length == 0) return;
+        ToastSeverity = severity;
+        ToastText = text;
+        ToastSerial++;
+    }
+
+    /// <summary>浮动通知的内容；<see cref="ToastSerial"/> 每次显示加一，同一句话再来一遍也会重新计时。</summary>
+    [ObservableProperty]
+    private string _toastText = "";
+
+    [ObservableProperty]
+    private FeedbackSeverity _toastSeverity = FeedbackSeverity.Informational;
+
+    [ObservableProperty]
+    private int _toastSerial;
+
+    private void ShowBanner(FeedbackSeverity severity, string title, string message)
     {
         FeedbackSeverity = severity;
         FeedbackTitle = title;
@@ -198,7 +223,7 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
         var cts = new CancellationTokenSource();
         _pageCts = cts;
 
-        // 上一页的提示只属于上一页，切页时收起；服务离线的提示属于整个窗口，保留。
+        // 横幅只用来显示服务离线（属于整个窗口，切页保留）；操作提示是浮动通知，自己会淡出。
         if (_offlineMessage != null) ShowOffline();
         else IsFeedbackOpen = false;
         RefreshUpdateBadge();
@@ -210,7 +235,7 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
 
     private void ShowOffline()
     {
-        Show(FeedbackSeverity.Warning, "输入法服务未运行", _offlineMessage ?? "");
+        ShowBanner(FeedbackSeverity.Warning, "输入法服务未运行", _offlineMessage ?? "");
         OnPropertyChanged(nameof(ShowRefresh));
     }
 

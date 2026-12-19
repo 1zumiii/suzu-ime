@@ -1,0 +1,507 @@
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using SuzuSettings.Models;
+using SuzuSettings.Services;
+using Windows.Foundation;
+using Windows.Storage.Streams;
+using Windows.UI;
+
+namespace SuzuSettings.Views;
+
+/// <summary>
+/// 画廊卡片内的迷你候选框缩略预览，尺寸、配色、排版和挂件比例对齐 Mac 的 GalleryMiniPreview.swift。
+/// 本地外观用画廊 .thumbs\ 里的缩略图（背景与顶边最长边 1024，挂件 512，见 GalleryCardPrep）；在线外观的预览图解码时设 DecodePixelWidth。
+/// 注意：WinUI 3 的 Grid 会被大尺寸 Image 撑开，所以背景层和顶边层不参与布局测量，
+/// 而是跟着文字行 (candRow) 的实际大小同步宽高，确保候选条永远紧凑居中。
+/// </summary>
+public sealed class GalleryMiniPreview : Grid
+{
+    public const double PreviewHeight = 150;
+    public const double PreviewCornerRadius = 4;
+    // Windows 卡片比 Mac 高（预览 150 对 112），候选框跟着放大到 1.5 倍。以底边中点为原点缩放：
+    // 候选框底边离预览底 16×1.5=24，挂件最高处（40−8 + 候选框 ~32 + 16）×1.5≈120，顶上留 ~30
+    public const double ContentScale = 1.5;
+    public const int BackgroundDecodeWidth = 1024;
+    public const int WidgetDecodeWidth = 512;
+
+    // 解码后的图片在整个程序里共用（一张 BitmapImage 可同时给多个 Image 用）：
+    // 切页面、筛选、收藏引起的整页重画都直接复用，不重新解码、不闪。本地按“路径 + 修改时间”记，
+    // 覆盖外观后缩略图重做、修改时间变了自然换新；在线按“下载源 + id + 版本 + 角色”记。
+    private sealed record CachedImage(BitmapImage Image, int W, int H);
+    private static readonly Dictionary<string, CachedImage> s_images = new();
+    private const int ImageCacheLimit = 300;
+
+    private static void Remember(string key, CachedImage image)
+    {
+        if (s_images.Count >= ImageCacheLimit) s_images.Clear();
+        s_images[key] = image;
+    }
+
+    private readonly Grid _stage;
+    private readonly Grid _panelAssembly;
+    private readonly Border _panelClip;
+    private readonly Border _panelBorder;
+    private readonly Grid _bgClipHost;
+    private readonly Image _bgImage;
+    private readonly Border _maskLayer;
+    private readonly Image _frameTopImage;
+    private readonly StackPanel _candRow;
+    private readonly Border _hiBorder;
+    private readonly TextBlock _hiIndex;
+    private readonly TextBlock _hiWord;
+    private readonly TextBlock _cand2Index;
+    private readonly TextBlock _cand2Word;
+    private readonly TextBlock _cand3Index;
+    private readonly TextBlock _cand3Word;
+    private readonly Image _widgetImage;
+    private readonly ScaleTransform _widgetFlip;
+    private readonly TranslateTransform _frameTopOffset;
+    private readonly TranslateTransform _widgetOffset;
+
+    private double _frameTopScale = 1.0;
+    private double _frameTopX;
+    private double _frameTopY;
+    private double _widgetSize = 36;
+    private double _widgetAspect = 1;
+    private int _widgetAnchor = 2;
+    private double _panelWidth;
+    private double _panelHeight;
+
+    public GalleryMiniPreview()
+    {
+        Height = PreviewHeight;
+        CornerRadius = new CornerRadius(PreviewCornerRadius);   // Windows 原生控件圆角，比 Mac 的 9 收一些
+        // Mac: Color(red: 0.14, green: 0.14, blue: 0.16)
+        Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x24, 0x24, 0x29));
+
+        // 单行紧凑候选条：1 方寸  2 画廊  3 输入（唯一决定候选框宽高的元素）
+        _hiIndex = new TextBlock { Text = "1", FontSize = 8.5, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.85 };
+        _hiWord = new TextBlock { Text = "方寸", FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+        var hiRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        hiRow.Children.Add(_hiIndex);
+        hiRow.Children.Add(_hiWord);
+        _hiBorder = new Border
+        {
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(6.5, 3.5, 6.5, 3.5),
+            Child = hiRow,
+        };
+
+        _cand2Index = new TextBlock { Text = "2", FontSize = 8.5, VerticalAlignment = VerticalAlignment.Center };
+        _cand2Word = new TextBlock { Text = "画廊", FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+        var cand2Row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        cand2Row.Children.Add(_cand2Index);
+        cand2Row.Children.Add(_cand2Word);
+
+        _cand3Index = new TextBlock { Text = "3", FontSize = 8.5, VerticalAlignment = VerticalAlignment.Center };
+        _cand3Word = new TextBlock { Text = "输入", FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+        var cand3Row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        cand3Row.Children.Add(_cand3Index);
+        cand3Row.Children.Add(_cand3Word);
+
+        _candRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            Margin = new Thickness(8, 6, 8, 6),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        _candRow.Children.Add(_hiBorder);
+        _candRow.Children.Add(cand2Row);
+        _candRow.Children.Add(cand3Row);
+
+        // 背景图宿主：不参与撑大，严格锁定到 _panelBorder 的真实宽高
+        _bgImage = new Image
+        {
+            Stretch = Stretch.UniformToFill,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+        };
+        _maskLayer = new Border
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+        };
+        _bgClipHost = new Grid
+        {
+            Width = 0,
+            Height = 0,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            IsHitTestVisible = false,
+        };
+        _bgClipHost.Children.Add(_bgImage);
+        _bgClipHost.Children.Add(_maskLayer);
+
+        // 候选框主体
+        var panelInner = new Grid();
+        panelInner.Children.Add(_candRow);
+
+        _panelClip = new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            Child = panelInner,
+        };
+
+        _panelBorder = new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(0),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Child = _panelClip,
+        };
+
+        // 把背景图层叠在候选框底色之上、文字之下（用 Canvas 彻底脱离测量）
+        var bgCanvas = new Canvas { IsHitTestVisible = false };
+        bgCanvas.Children.Add(_bgClipHost);
+        panelInner.Children.Insert(0, bgCanvas);
+
+        _panelBorder.SizeChanged += (_, e) =>
+        {
+            _panelWidth = e.NewSize.Width;
+            _panelHeight = e.NewSize.Height;
+            UpdateOverlayBounds();
+        };
+
+        // 顶边装饰：用 Canvas 定位在候选框外缘顶部，不撑开宽度
+        _frameTopOffset = new TranslateTransform();
+        _frameTopImage = new Image
+        {
+            Stretch = Stretch.Fill,
+            Width = 0,
+            Height = 10,
+            RenderTransform = _frameTopOffset,
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+        };
+
+        // 挂件：用 Canvas 定位在候选框右上/左上外缘，不参与撑开布局
+        _widgetFlip = new ScaleTransform { ScaleX = 1, ScaleY = 1 };
+        _widgetOffset = new TranslateTransform();
+        var widgetTransforms = new TransformGroup();
+        widgetTransforms.Children.Add(_widgetFlip);
+        widgetTransforms.Children.Add(_widgetOffset);
+
+        _widgetImage = new Image
+        {
+            Height = 32,
+            Stretch = Stretch.Uniform,
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = widgetTransforms,
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+        };
+
+        var overlayCanvas = new Canvas { IsHitTestVisible = false };
+        overlayCanvas.Children.Add(_frameTopImage);
+        overlayCanvas.Children.Add(_widgetImage);
+
+        _panelAssembly = new Grid
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 0, 16),
+        };
+        _panelAssembly.Children.Add(_panelBorder);
+        _panelAssembly.Children.Add(overlayCanvas);
+
+        _stage = new Grid
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            RenderTransformOrigin = new Point(0.5, 1.0),
+            RenderTransform = new ScaleTransform { ScaleX = ContentScale, ScaleY = ContentScale },
+        };
+        _stage.Children.Add(_panelAssembly);
+
+        Children.Add(_stage);
+
+        SizeChanged += (_, e) =>
+        {
+            Clip = new RectangleGeometry
+            {
+                Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height),
+            };
+        };
+    }
+
+    private void UpdateOverlayBounds()
+    {
+        if (_panelWidth <= 0 || _panelHeight <= 0) return;
+        _bgClipHost.Width = _panelWidth;
+        _bgClipHost.Height = _panelHeight;
+        _bgClipHost.Clip = new RectangleGeometry
+        {
+            Rect = new Rect(0, 0, _panelWidth, _panelHeight),
+        };
+        _frameTopImage.Width = _panelWidth;
+        UpdateWidgetPosition();
+    }
+
+    /// <summary>
+    /// 挂件宽高按图片像素比例直接算出（同 Mac：比例夹在 0.35～3，高 = widget_size × 0.85 夹在 22～40），
+    /// 不读 ActualWidth：图片解码前后测得的宽度会变，读早了挂件就按“正方形”摆，整只往右歪出去。
+    /// Mac 的挂件在候选框右上角内缩 6；左侧锚点是 -150（从右上角往左挪 150）。
+    /// </summary>
+    private void UpdateWidgetPosition()
+    {
+        double h = _widgetSize;
+        double w = h * _widgetAspect;
+        _widgetImage.Height = h;
+        _widgetImage.Width = w;
+        if (_panelWidth <= 0) return;
+        double left = _widgetAnchor == 0 ? _panelWidth - w - 150 : _panelWidth - w - 6;
+        Canvas.SetLeft(_widgetImage, left);
+        Canvas.SetTop(_widgetImage, -h + 8);
+    }
+
+    private void SetWidgetPixels(int width, int height) =>
+        _widgetAspect = width > 0 && height > 0 ? Math.Clamp((double)width / height, 0.35, 3.0) : 1;
+
+    public void ApplySettings(AppearanceSettings? settings)
+    {
+        Dictionary<string, object> flat = settings != null
+            ? AppearanceFormat.ToFlat(settings)
+            : new Dictionary<string, object>();
+
+        bool dark = ThemeBrushes.Current == ElementTheme.Dark;
+        AppearancePalette builtin = AppearancePalette.Builtin(dark);
+
+        Color panelBg = ParseColor(Str(flat, "color_panel_bg", builtin.Background), ParseColor(builtin.Background, Color.FromArgb(0xFF, 0x1E, 0x1F, 0x24)));
+        Color hiBg = ParseColor(Str(flat, "color_highlight_bg", builtin.HighlightBackground), Color.FromArgb(0xFF, 0x8E, 0x8C, 0xD8));
+        Color text = ParseColor(Str(flat, "color_text", builtin.Text), Color.FromArgb(0xFF, 0xF0, 0xF0, 0xF4));
+        Color hiText = ParseColor(Str(flat, "color_highlight_text", builtin.HighlightText), Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
+        Color label = ParseColor(Str(flat, "color_label", builtin.Label), text);
+        Color border = ParseColor(Str(flat, "border_color", builtin.Border), Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF));
+
+        double radius = Math.Clamp(Num(flat, "corner_radius", 6) * 0.85, 2, 12);
+        bool boldHighlight = flat.GetValueOrDefault("bold_highlight") is true;
+
+        bool borderPerSide = flat.GetValueOrDefault("border_per_side") is true;
+        bool hasBorder = borderPerSide
+            ? Num(flat, "border_top", 0) > 0 || Num(flat, "border_right", 0) > 0
+              || Num(flat, "border_bottom", 0) > 0 || Num(flat, "border_left", 0) > 0
+            : Num(flat, "border_width", 0) > 0;
+
+        _panelClip.CornerRadius = new CornerRadius(radius);
+        _panelBorder.CornerRadius = new CornerRadius(radius);
+        _panelClip.Background = new SolidColorBrush(panelBg);
+        _panelBorder.BorderBrush = new SolidColorBrush(border);
+        _panelBorder.BorderThickness = hasBorder ? new Thickness(1) : new Thickness(0);
+
+        _hiBorder.CornerRadius = new CornerRadius(Math.Max(2, radius - 2));
+        _hiBorder.Background = new SolidColorBrush(hiBg);
+        _hiIndex.Foreground = new SolidColorBrush(hiText);
+        _hiWord.Foreground = new SolidColorBrush(hiText);
+        _hiWord.FontWeight = boldHighlight ? FontWeights.SemiBold : FontWeights.Normal;
+
+        _cand2Index.Foreground = new SolidColorBrush(label);
+        _cand2Word.Foreground = new SolidColorBrush(text);
+        _cand3Index.Foreground = new SolidColorBrush(label);
+        _cand3Word.Foreground = new SolidColorBrush(text);
+
+        bool decorOn = flat.GetValueOrDefault("decorations_enabled") is true;
+        double maskOpacity = decorOn ? Math.Clamp(Num(flat, "background_mask_opacity", 0), 0, 0.95) : 0;
+        Color maskColor = ParseColor(Str(flat, "background_mask_color", "#000000"), Color.FromArgb(0xFF, 0, 0, 0));
+        _maskLayer.Background = new SolidColorBrush(Color.FromArgb((byte)Math.Round(maskOpacity * 255), maskColor.R, maskColor.G, maskColor.B));
+
+        _frameTopScale = Num(flat, "frame_part_top_scale", 1.0);
+        _frameTopX = Num(flat, "frame_part_top_x", 0.0);
+        _frameTopY = Num(flat, "frame_part_top_y", 0.0);
+
+        _widgetSize = Math.Clamp(Num(flat, "widget_size", 40) * 0.85, 22, 40);
+        _widgetAnchor = (int)Math.Round(Num(flat, "widget_anchor", 2));
+        bool flipped = flat.GetValueOrDefault("widget_flipped") is true;
+        _widgetFlip.ScaleX = flipped ? -1 : 1;
+        UpdateWidgetPosition();
+
+        if (!decorOn)
+        {
+            ClearImages();
+        }
+    }
+
+    public void SetLocalImages(string bgPath, string widgetPath, string frameTopPath)
+    {
+        _bgImage.Source = LoadLocal(bgPath)?.Image;
+
+        if (LoadLocal(frameTopPath) is { } top)
+        {
+            _frameTopImage.Source = top.Image;
+            ApplyFrameTopLayout(top.H);
+            _frameTopImage.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _frameTopImage.Source = null;
+            _frameTopImage.Visibility = Visibility.Collapsed;
+        }
+
+        if (LoadLocal(widgetPath) is { } widget)
+        {
+            SetWidgetPixels(widget.W, widget.H);
+            _widgetImage.Source = widget.Image;
+            _widgetImage.Visibility = Visibility.Visible;
+            UpdateWidgetPosition();
+        }
+        else
+        {
+            _widgetImage.Source = null;
+            _widgetImage.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    public async Task SetOnlineImagesAsync(string cacheKey, byte[]? bgBytes, byte[]? widgetBytes, byte[]? frameTopBytes)
+    {
+        _bgImage.Source = (await LoadBytesAsync(cacheKey + "|bg", bgBytes, BackgroundDecodeWidth)).Image;
+
+        if (frameTopBytes is { Length: > 0 })
+        {
+            var (bmp, _, th) = await LoadBytesAsync(cacheKey + "|top", frameTopBytes, BackgroundDecodeWidth);
+            _frameTopImage.Source = bmp;
+            ApplyFrameTopLayout(th);
+            _frameTopImage.Visibility = bmp != null ? Visibility.Visible : Visibility.Collapsed;
+        }
+        else
+        {
+            _frameTopImage.Source = null;
+            _frameTopImage.Visibility = Visibility.Collapsed;
+        }
+
+        if (widgetBytes is { Length: > 0 })
+        {
+            var (bmp, w, h) = await LoadBytesAsync(cacheKey + "|widget", widgetBytes, WidgetDecodeWidth);
+            SetWidgetPixels(w, h);
+            _widgetImage.Source = bmp;
+            _widgetImage.Visibility = bmp != null ? Visibility.Visible : Visibility.Collapsed;
+            UpdateWidgetPosition();
+        }
+        else
+        {
+            _widgetImage.Source = null;
+            _widgetImage.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    /// <summary>顶边高 = 缩略图像素高 × 缩放 × 0.9，夹在 4～14（同 Mac），按像素尺寸直接算，不等解码。</summary>
+    private void ApplyFrameTopLayout(int pixelHeight)
+    {
+        double h = Math.Clamp((pixelHeight > 0 ? pixelHeight : 10) * _frameTopScale * 0.9, 4, 14);
+        _frameTopImage.Height = h;
+        _frameTopOffset.X = _frameTopX * 0.7;
+        _frameTopOffset.Y = -_frameTopY * 0.7 - h * 0.35;
+    }
+
+    public void ClearImages()
+    {
+        _bgImage.Source = null;
+        _frameTopImage.Source = null;
+        _frameTopImage.Visibility = Visibility.Collapsed;
+        _widgetImage.Source = null;
+        _widgetImage.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>读图片的像素宽高：缩略图都是 PNG，读文件头即可；其他格式返回 0。</summary>
+    private static (int W, int H) PixelSize(string path)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            Span<byte> head = stackalloc byte[24];
+            if (fs.Read(head) < 24 || head[0] != 0x89 || head[1] != (byte)'P' || head[12] != (byte)'I' || head[13] != (byte)'H') return (0, 0);
+            static int Be(ReadOnlySpan<byte> b) => (b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3];
+            return (Be(head[16..20]), Be(head[20..24]));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return (0, 0);
+        }
+    }
+
+    private static CachedImage? LoadLocal(string path)
+    {
+        if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+        string key = $"file|{path}|{File.GetLastWriteTimeUtc(path).Ticks}";
+        if (s_images.TryGetValue(key, out CachedImage? hit)) return hit;
+        try
+        {
+            // 本地卡片传进来的是画廊 .thumbs\ 里已缩好的小图：按原尺寸解码（像素画不被放大糊掉）；
+            // 覆盖外观后小图路径不变，不走 WinUI 的按地址缓存，免得显示旧图
+            var bmp = new BitmapImage { CreateOptions = BitmapCreateOptions.IgnoreImageCache };
+            bmp.UriSource = new Uri(path);
+            var (w, h) = PixelSize(path);
+            var entry = new CachedImage(bmp, w, h);
+            Remember(key, entry);
+            return entry;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 在线预览图：比上限大才按最长边缩到上限（同 Mac 缩略图），小图按原尺寸解码，
+    /// 免得把几十像素的像素画挂件放大到 512 再缩回来变糊。顺带返回原图像素宽高，用来算挂件比例。
+    /// </summary>
+    private static async Task<(BitmapImage? Image, int W, int H)> LoadBytesAsync(string key, byte[]? bytes, int maxPixel)
+    {
+        if (bytes == null || bytes.Length == 0) return (null, 0, 0);
+        if (s_images.TryGetValue(key, out CachedImage? hit)) return (hit.Image, hit.W, hit.H);
+        try
+        {
+            using var stream = new InMemoryRandomAccessStream();
+            using (var writer = new DataWriter(stream.GetOutputStreamAt(0)))
+            {
+                writer.WriteBytes(bytes);
+                await writer.StoreAsync();
+                writer.DetachStream();
+            }
+            stream.Seek(0);
+            var decoder = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
+            int w = (int)decoder.PixelWidth, h = (int)decoder.PixelHeight;
+            stream.Seek(0);
+            var bmp = new BitmapImage { DecodePixelType = DecodePixelType.Physical };
+            if (Math.Max(w, h) > maxPixel)
+            {
+                if (w >= h) bmp.DecodePixelWidth = maxPixel;
+                else bmp.DecodePixelHeight = maxPixel;
+            }
+            await bmp.SetSourceAsync(stream);
+            Remember(key, new CachedImage(bmp, w, h));
+            return (bmp, w, h);
+        }
+        catch (Exception)
+        {
+            return (null, 0, 0);
+        }
+    }
+
+    private static string Str(Dictionary<string, object> flat, string key, string fallback) =>
+        flat.GetValueOrDefault(key) is string s && s.Length > 0 ? s : fallback;
+
+    private static double Num(Dictionary<string, object> flat, string key, double fallback) =>
+        flat.GetValueOrDefault(key) switch
+        {
+            double d => d,
+            int i => i,
+            long l => l,
+            _ => fallback,
+        };
+
+    private static Color ParseColor(string? hex, Color fallback)
+    {
+        if (string.IsNullOrWhiteSpace(hex)) return fallback;
+        string s = hex.Trim().TrimStart('#');
+        if (s.Length == 6 && uint.TryParse(s, System.Globalization.NumberStyles.HexNumber, null, out uint rgb))
+            return Color.FromArgb(0xFF, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
+        if (s.Length == 8 && uint.TryParse(s, System.Globalization.NumberStyles.HexNumber, null, out uint argb))
+            return Color.FromArgb((byte)(argb & 0xFF), (byte)(argb >> 24), (byte)((argb >> 16) & 0xFF), (byte)((argb >> 8) & 0xFF));
+        return fallback;
+    }
+}
