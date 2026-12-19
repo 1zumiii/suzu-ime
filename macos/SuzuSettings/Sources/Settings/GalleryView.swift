@@ -5,9 +5,12 @@ import UniformTypeIdentifiers
 struct GalleryView: View {
     @ObservedObject var store: SettingsStore
     @ObservedObject var library: ThemeLibraryStore
+    @ObservedObject var online: OnlineGallery
     let onEditAppearance: () -> Void
 
     @Environment(\.syzygyActive) private var syzygyActive
+    /// 右上角“在线”开关：打开时整页改为浏览在线画廊
+    @AppStorage(OnlineGallery.modeKey) private var onlineMode = true
     @State private var filter: GalleryFilter = .all
     @State private var showSaveSheet = false
     @State private var renamingItem: GalleryThemeItem?
@@ -25,13 +28,18 @@ struct GalleryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                filterBar
                 let shown = library.filteredItems(for: filter)
-                if shown.isEmpty {
+                let remote = onlineOnly(for: filter)
+                filterBar
+                if onlineMode {
+                    OnlineStatusLine(online: online)
+                }
+                if shown.isEmpty && remote.isEmpty {
                     emptyState
                 } else {
                     LazyVGrid(columns: columns, spacing: 14) {
                         ForEach(shown) { item in
+                            let update = onlineUpdate(for: item)
                             GalleryThemeCard(
                                 item: item,
                                 media: library.preview(for: item),
@@ -53,7 +61,11 @@ struct GalleryView: View {
                                 onOverwrite: { library.overwrite(item, from: store) },
                                 onExport: { library.export(item) },
                                 onReveal: { library.revealInFinder(item) },
-                                onDelete: { deletingItem = item }
+                                onDelete: { deletingItem = item },
+                                updateVersion: update?.version,
+                                onUpdate: {
+                                    if let update { Task { await library.installOnline(update, from: online) } }
+                                }
                             )
                             .onDrag {
                                 draggingId = item.id
@@ -68,6 +80,18 @@ struct GalleryView: View {
                                 )
                             )
                         }
+                        // 在线画廊里本地还没有的外观排在后面；本地已有的合并进本地卡片
+                        ForEach(remote) { theme in
+                            OnlineThemeCard(
+                                theme: theme,
+                                media: online.media(for: theme),
+                                status: online.status(of: theme, in: library),
+                                downloading: online.isDownloading(theme),
+                                busy: library.busy || store.themeBusy || store.skinBusy,
+                                onDownload: { Task { await library.installOnline(theme, from: online) } },
+                                onApply: { _ in }
+                            )
+                        }
                     }
                 }
             }
@@ -75,6 +99,9 @@ struct GalleryView: View {
             .padding(.vertical, 16)
         }
         .onAppear { library.refresh() }
+        .task(id: onlineMode) {
+            if onlineMode && online.phase == .idle { await online.load() }
+        }
         .overlay(alignment: .bottom) {
             if let toast = library.toast, !toast.isEmpty {
                 Text(toast)
@@ -151,6 +178,26 @@ struct GalleryView: View {
         }
     }
 
+    /// 打开在线画廊时，本地还没有的在线外观（只在“全部”和“官方”里出现）
+    private func onlineOnly(for f: GalleryFilter) -> [GalleryCatalog.Theme] {
+        guard onlineMode, online.phase == .loaded else { return [] }
+        let rest = online.themes.filter { library.localItem(for: $0) == nil }
+        switch f {
+        case .all: return rest
+        case .official: return rest.filter(\.claimsOfficial)
+        default: return []
+        }
+    }
+
+    /// 本地外观在在线画廊里有新版本时，返回那一项
+    private func onlineUpdate(for item: GalleryThemeItem) -> GalleryCatalog.Theme? {
+        guard onlineMode, online.phase == .loaded else { return nil }
+        return online.themes.first { theme in
+            if case .updateAvailable(let localId, _) = online.status(of: theme, in: library) { return localId == item.id }
+            return false
+        }
+    }
+
     private var suggestedCurrentName: String {
         let idx = library.count(for: .custom) + 1
         return String(localized: "我的外观 \(idx)")
@@ -165,7 +212,7 @@ struct GalleryView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Text(item.title)
-                        Text("\(library.count(for: item))")
+                        Text("\(library.count(for: item) + onlineOnly(for: item).count)")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(selected ? Color.white.opacity(0.85) : Color.secondary)
                     }
@@ -339,6 +386,9 @@ private struct GalleryThemeCard: View {
     let onExport: () -> Void
     let onReveal: () -> Void
     let onDelete: () -> Void
+    /// 在线画廊有新版本时显示“更新”
+    var updateVersion: String? = nil
+    var onUpdate: () -> Void = {}
 
     @Environment(\.syzygyActive) private var syzygyActive
     @State private var hovered = false
@@ -349,9 +399,14 @@ private struct GalleryThemeCard: View {
         VStack(alignment: .leading, spacing: 10) {
             ZStack(alignment: .topLeading) {
                 GalleryMiniPreview(settings: item.settings, media: media)
-                    .frame(height: 112)
+                    .frame(height: GalleryMiniPreview.height)
                     .frame(maxWidth: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: 9))
+                if media.animated {
+                    GalleryMotionBadge()
+                        .frame(maxWidth: .infinity, alignment: .topTrailing)
+                        .padding(8)
+                }
                 if isActive {
                     Text("当前使用")
                         .font(.caption2.weight(.semibold))
@@ -410,6 +465,13 @@ private struct GalleryThemeCard: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .disabled(busy)
+                if let updateVersion {
+                    Button("更新", action: onUpdate)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(busy)
+                        .help("在线画廊有新版本 \(updateVersion)")
+                }
                 Spacer(minLength: 0)
                 Menu {
                     Button("重命名…", action: onRename)
@@ -450,7 +512,11 @@ private struct GalleryThemeCard: View {
 }
 
 /// 卡片内的迷你候选框实时缩略预览。
-private struct GalleryMiniPreview: View {
+struct GalleryMiniPreview: View {
+    /// 预览区高度与内容缩放，本地与在线卡片共用
+    static let height: CGFloat = 112
+    static let contentScale: CGFloat = 1.21   // 1.1 × 1.1：在原来放大一成的基础上再放大一成
+
     let settings: AppearanceSettings
     let media: GalleryPreviewMedia
 
@@ -559,6 +625,7 @@ private struct GalleryMiniPreview: View {
                 .padding(.bottom, 16)
             }
             .padding(.horizontal, 12)
+            .scaleEffect(Self.contentScale)
         }
     }
 }

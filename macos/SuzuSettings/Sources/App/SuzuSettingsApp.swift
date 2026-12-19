@@ -99,6 +99,12 @@ struct SuzuSettingsMain {
            idx + 1 < CommandLine.arguments.count {
             exit(renderUpdatePreview(to: CommandLine.arguments[idx + 1]))
         }
+        if let idx = CommandLine.arguments.firstIndex(of: "--gallery-sync"),
+           idx + 2 < CommandLine.arguments.count {
+            let catalog = CommandLine.arguments[idx + 1], dir = CommandLine.arguments[idx + 2]
+            Task { @MainActor in exit(await runGallerySync(catalog: catalog, userDataDir: dir)) }
+            RunLoop.main.run()
+        }
         if let idx = CommandLine.arguments.firstIndex(of: "--theme-digest"),
            idx + 1 < CommandLine.arguments.count {
             let url = URL(fileURLWithPath: CommandLine.arguments[idx + 1])

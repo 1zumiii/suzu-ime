@@ -86,6 +86,7 @@ struct SettingsRootView: View {
     @State private var guideAtInference = false
     @State private var wipe: DotWipe?
     @State private var wipeTask: Task<Void, Never>?
+    @StateObject private var onlineGallery = OnlineGallery()
 
     init(store: SettingsStore) {
         self.store = store
@@ -170,7 +171,7 @@ struct SettingsRootView: View {
                     case .appearance:
                         AppearanceView(store: store)
                     case .gallery:
-                        GalleryView(store: store, library: gallery) {
+                        GalleryView(store: store, library: gallery, online: onlineGallery) {
                             selection = .appearance
                         }
                     case .inputFeatures:
@@ -412,6 +413,8 @@ struct SettingsRootView: View {
             Spacer(minLength: 8)
             if section == .aiAndRanking {
                 Button("管理模型") { selection = .models }
+            } else if section == .gallery {
+                GalleryOnlineHeaderControls(online: onlineGallery)
             } else if section == .appearance {
                 Menu {
                     ForEach(ThemePreset.all) { preset in

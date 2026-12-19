@@ -188,12 +188,14 @@ struct GalleryPreviewMedia {
     var background: CGImage?
     var widget: CGImage?
     var frameTop: CGImage?
+    /// 有动图或背景滚动：卡片右上角标“动态”
+    var animated = false
 }
 
 @MainActor
 final class ThemeLibraryStore: ObservableObject {
     @Published private(set) var items: [GalleryThemeItem] = []
-    @Published private(set) var busy = false
+    @Published var busy = false
     @Published var toast: String? {
         didSet { scheduleToastDismiss() }
     }
@@ -206,6 +208,7 @@ final class ThemeLibraryStore: ObservableObject {
     private var toastTask: Task<Void, Never>?
     private var previewCache: [String: GalleryPreviewMedia] = [:]
     private var verifiedCache: [String: Bool] = [:]
+    private var digestCache: [String: String] = [:]
     private var officialDigests: Set<String> = []
     private var didComputeOfficialDigests = false
     let userDataDir: URL
@@ -327,8 +330,24 @@ final class ThemeLibraryStore: ObservableObject {
                 media.frameTop = anim.frames.first
             }
         }
+        media.animated = ThemeMotion.isAnimated(item.settings, in: item.folderURL)
         previewCache[item.id] = media
         return media
+    }
+
+    func invalidateCaches(for id: String) {
+        previewCache[id] = nil
+        verifiedCache[id] = nil
+        digestCache[id] = nil
+    }
+
+    /// 内容指纹：旧版导入的外观 meta 里没记，现场算一次并缓存
+    func contentDigest(of item: GalleryThemeItem) -> String? {
+        if let d = item.meta.contentDigest { return d }
+        if let d = digestCache[item.id] { return d }
+        let d = ThemeVerification.contentDigest(settings: item.settings, in: item.folderURL)
+        digestCache[item.id] = d
+        return d
     }
 
     func refresh() {
@@ -383,7 +402,7 @@ final class ThemeLibraryStore: ObservableObject {
         }
     }
 
-    nonisolated private static func writeMeta(_ meta: GalleryThemeMeta, to dir: URL) throws {
+    nonisolated static func writeMeta(_ meta: GalleryThemeMeta, to dir: URL) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601

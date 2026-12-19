@@ -86,6 +86,8 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Settings/ThemeArchive.swift
   SuzuSettings/Sources/Settings/ThemeLibraryStore.swift
   SuzuSettings/Sources/Settings/GalleryView.swift
+  SuzuSettings/Sources/Settings/GalleryOnlineStore.swift
+  SuzuSettings/Sources/Settings/GalleryOnlineView.swift
   SuzuSettings/Sources/Settings/SkinSections.swift
   SuzuSettings/Sources/Settings/FrameSection.swift
   SuzuSettings/Sources/Settings/AppearanceShadowSections.swift
