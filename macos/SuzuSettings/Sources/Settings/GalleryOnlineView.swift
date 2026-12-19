@@ -131,6 +131,8 @@ private struct GallerySourcePopover: View {
 struct OnlineThemeCard: View {
     let theme: GalleryCatalog.Theme
     let media: GalleryPreviewMedia
+    /// 预览图还在下载：显示骨架，不先画默认外观再换
+    var loading = false
     let status: OnlineThemeStatus
     let downloading: Bool
     let busy: Bool
@@ -145,12 +147,18 @@ struct OnlineThemeCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            GalleryMiniPreview(settings: theme.appearance ?? AppearanceSettings(), media: media)
+            Group {
+                if loading {
+                    GallerySkeleton()
+                } else {
+                    GalleryMiniPreview(settings: theme.appearance ?? AppearanceSettings(), media: media)
+                }
+            }
                 .frame(height: GalleryMiniPreview.height)
                 .frame(maxWidth: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 9))
                 .overlay(alignment: .topTrailing) {
-                    if theme.animated { GalleryMotionBadge().padding(8) }
+                    if theme.animated && !loading { GalleryMotionBadge().padding(8) }
                 }
 
             HStack(alignment: .center, spacing: 6) {
@@ -178,6 +186,7 @@ struct OnlineThemeCard: View {
                     .padding(.vertical, 2)
                     .background(Capsule().fill(Color.primary.opacity(0.07)))
             }
+            .frame(height: 22)   // 与本地卡片的标题行（收藏按钮 22 pt）等高，下载前后卡片高度不变
 
             HStack(spacing: 6) {
                 actionButton
@@ -186,6 +195,7 @@ struct OnlineThemeCard: View {
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
+            .frame(height: 24)   // 与本地卡片的按钮行（更多菜单 24 pt）等高
         }
         .padding(12)
         .background(

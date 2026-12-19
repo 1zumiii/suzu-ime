@@ -91,6 +91,8 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Settings/GalleryOnlineView.swift
   SuzuSettings/Sources/Settings/GallerySelfTest.swift
   SuzuSettings/Sources/Settings/GalleryCardPrep.swift
+  SuzuSettings/Sources/Settings/GalleryOrdering.swift
+  SuzuSettings/Sources/Settings/GalleryMiniPreview.swift
   SuzuSettings/Sources/Settings/SkinSections.swift
   SuzuSettings/Sources/Settings/FrameSection.swift
   SuzuSettings/Sources/Settings/AppearanceShadowSections.swift

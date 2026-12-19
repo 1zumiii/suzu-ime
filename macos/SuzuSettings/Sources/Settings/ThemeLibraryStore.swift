@@ -689,6 +689,16 @@ final class ThemeLibraryStore: ObservableObject {
         items.insert(moved, at: toIndex)
     }
 
+    /// 按界面上的合并顺序调整本地顺序（在线外观下载后占回原位），与当前不同时才写排序文件
+    func adoptOrder(_ ids: [String]) {
+        guard ids.count == items.count, ids != items.map(\.id) else { return }
+        let byId = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let reordered = ids.compactMap { byId[$0] }
+        guard reordered.count == items.count else { return }
+        items = reordered
+        saveOrder(ids)
+    }
+
     /// 拖拽排序松手时写一次排序文件（拖动途中只改内存）
     func persistOrder() {
         saveOrder(items.map(\.id))

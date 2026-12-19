@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
 private final class GalleryPager: ObservableObject {
     @Published var shown = 0
     @Published var want = 16
+    /// 上一次显示的顺序，见 GalleryOrdering。只在本次打开期间有效
+    var slots: [String] = []
 }
 
 private struct PrepKey: Hashable {
@@ -51,69 +53,77 @@ struct GalleryView: View {
                 let limit = max(shownLimit, all.prefix(wantLimit).prefix { library.loadCachedCard($0) }.count)
                 let shown = Array(all.prefix(limit)).filter { library.isPrepared($0.id) }
                 let hasMore = limit < all.count
-                let remote = hasMore ? [] : onlineOnly(for: filter)
+                // 本地与在线合成一个列表，下载后位置不跳；本地卡片只显示已备好的前 limit 张
+                let shownIds = Set(shown.map(\.id))
+                let merged = GalleryOrdering.merge(slots: pager.slots, locals: all, remote: onlineOnly(for: filter))
+                let entries = Self.visible(merged, shownIds: shownIds, hasMore: hasMore)
+                let localIndex = Dictionary(all.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { a, _ in a })
                 filterBar
                 if all.isEmpty && onlineOnly(for: filter).isEmpty {
                     emptyState
                     if onlineMode { OnlineStatusLine(online: online) }
                 } else {
                     LazyVGrid(columns: columns, spacing: 14) {
-                        ForEach(Array(shown.enumerated()), id: \.element.id) { index, item in
-                            let update = onlineUpdate(for: item)
-                            GalleryThemeCard(
-                                item: item,
-                                media: library.preview(for: item),
-                                author: library.displayAuthor(for: item),
-                                isVerified: library.isVerifiedOfficial(item),
-                                isActive: library.activeThemeId == item.id,
-                                isDragging: draggingId == item.id,
-                                busy: library.busy || store.themeBusy || store.skinBusy,
-                                onApply: { library.apply(item, to: store) },
-                                onToggleFavorite: { library.toggleFavorite(item) },
-                                onRename: {
-                                    renameText = item.meta.name
-                                    renamingItem = item
-                                },
-                                onOverwrite: { library.overwrite(item, from: store) },
-                                onExport: { library.export(item) },
-                                onReveal: { library.revealInFinder(item) },
-                                onDelete: { deletingItem = item },
-                                updateVersion: update?.version,
-                                onUpdate: {
-                                    if let update { Task { await library.installOnline(update, from: online) } }
-                                }
-                            )
-                            .onAppear {
-                                // 网格是懒加载的，卡片真正滚进视野才触发：离已显示的末尾还有一批时就预先准备下一批
-                                if index >= limit - Self.batchSize {
-                                    pager.want = max(wantLimit, min(all.count, limit + Self.batchSize))
-                                }
-                            }
-                            .onDrag {
-                                if let stale = draggingId, stale != item.id { library.persistOrder() }
-                                draggingId = item.id
-                                return NSItemProvider(object: NSString(string: "suzu-theme:\(item.id)"))
-                            }
-                            .onDrop(
-                                of: [UTType.text, UTType.plainText],
-                                delegate: GalleryReorderDropDelegate(
-                                    targetId: item.id,
-                                    draggingId: $draggingId,
-                                    library: library
+                        ForEach(entries) { entry in
+                            switch entry {
+                            case .local(let item):
+                                let index = localIndex[item.id] ?? 0
+                                let update = onlineUpdate(for: item)
+                                GalleryThemeCard(
+                                    item: item,
+                                    media: library.isPrepared(item.id) ? library.preview(for: item) : GalleryPreviewMedia(),
+                                    loading: !library.isPrepared(item.id),
+                                    author: library.displayAuthor(for: item),
+                                    isVerified: library.isVerifiedOfficial(item),
+                                    isActive: library.activeThemeId == item.id,
+                                    isDragging: draggingId == item.id,
+                                    busy: library.busy || store.themeBusy || store.skinBusy,
+                                    onApply: { library.apply(item, to: store) },
+                                    onToggleFavorite: { library.toggleFavorite(item) },
+                                    onRename: {
+                                        renameText = item.meta.name
+                                        renamingItem = item
+                                    },
+                                    onOverwrite: { library.overwrite(item, from: store) },
+                                    onExport: { library.export(item) },
+                                    onReveal: { library.revealInFinder(item) },
+                                    onDelete: { deletingItem = item },
+                                    updateVersion: update?.version,
+                                    onUpdate: {
+                                        if let update { Task { await library.installOnline(update, from: online) } }
+                                    }
                                 )
-                            )
-                        }
-                        // 在线画廊里本地还没有的外观排在后面；本地已有的合并进本地卡片
-                        ForEach(remote) { theme in
-                            OnlineThemeCard(
-                                theme: theme,
-                                media: online.media(for: theme),
-                                status: online.status(of: theme, in: library),
-                                downloading: online.isDownloading(theme),
-                                busy: library.busy || store.themeBusy || store.skinBusy,
-                                onDownload: { Task { await library.installOnline(theme, from: online) } },
-                                onApply: { _ in }
-                            )
+                                .onAppear {
+                                    // 网格是懒加载的，卡片真正滚进视野才触发：离已显示的末尾还有一批时就预先准备下一批
+                                    if index >= limit - Self.batchSize {
+                                        pager.want = max(wantLimit, min(all.count, limit + Self.batchSize))
+                                    }
+                                }
+                                .onDrag {
+                                    if let stale = draggingId, stale != item.id { library.persistOrder() }
+                                    draggingId = item.id
+                                    return NSItemProvider(object: NSString(string: "suzu-theme:\(item.id)"))
+                                }
+                                .onDrop(
+                                    of: [UTType.text, UTType.plainText],
+                                    delegate: GalleryReorderDropDelegate(
+                                        targetId: item.id,
+                                        draggingId: $draggingId,
+                                        library: library
+                                    )
+                                )
+                            case .online(let theme):
+                                OnlineThemeCard(
+                                    theme: theme,
+                                    media: online.media(for: theme),
+                                    loading: !online.hasMedia(theme),
+                                    status: online.status(of: theme, in: library),
+                                    downloading: online.isDownloading(theme),
+                                    busy: library.busy || store.themeBusy || store.skinBusy,
+                                    onDownload: { Task { await library.installOnline(theme, from: online) } },
+                                    onApply: { _ in }
+                                )
+                            }
                         }
                     }
                     if onlineMode && !hasMore {
@@ -136,6 +146,13 @@ struct GalleryView: View {
             library.refresh()
             library.appearanceChanged(to: store.appearance)
 
+        }
+        .onChange(of: mergedKeys(), initial: true) { _, keys in
+            // 记下这次的顺序；下载后在线外观占回的位置也写进排序文件，下次打开还在原处
+            pager.slots = keys
+            if filter == .all {
+                library.adoptOrder(keys.filter { $0.hasPrefix("L:") }.map { String($0.dropFirst(2)) })
+            }
         }
         .onChange(of: filter) { _, _ in
             pager.shown = 0
@@ -359,6 +376,22 @@ struct GalleryView: View {
         )
     }
 
+    private func mergedKeys() -> [String] {
+        GalleryOrdering.merge(slots: pager.slots, locals: library.filteredItems(for: filter),
+                              remote: onlineOnly(for: filter)).map(\.id)
+    }
+
+    /// 只显示到最后一张已备好的本地卡片为止；本地还有没备好的，后面的在线卡片先不出现
+    private static func visible(_ merged: [GalleryEntry], shownIds: Set<String>, hasMore: Bool) -> [GalleryEntry] {
+        var out: [GalleryEntry] = []
+        for entry in merged {
+            // 分批还没轮到的本地卡片先不出现；已在显示范围内但缩略图还没备好的（刚下载完）照常占位，预览处显示骨架
+            if case .local(let item) = entry, !shownIds.contains(item.id), hasMore { break }
+            out.append(entry)
+        }
+        return out
+    }
+
     private func finishReorder() {
         draggingId = nil
         library.persistOrder()
@@ -451,6 +484,8 @@ private struct GalleryReorderDropDelegate: DropDelegate {
 private struct GalleryThemeCard: View {
     let item: GalleryThemeItem
     let media: GalleryPreviewMedia
+    /// 缩略图还没备好（刚下载完等）：预览处显示骨架，不先画默认外观再换
+    var loading = false
     let author: String
     let isVerified: Bool
     let isActive: Bool
@@ -475,11 +510,17 @@ private struct GalleryThemeCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ZStack(alignment: .topLeading) {
-                GalleryMiniPreview(settings: item.settings, media: media)
+                Group {
+                    if loading {
+                        GallerySkeleton()
+                    } else {
+                        GalleryMiniPreview(settings: item.settings, media: media)
+                    }
+                }
                     .frame(height: GalleryMiniPreview.height)
                     .frame(maxWidth: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: 9))
-                if media.animated {
+                if media.animated && !loading {
                     GalleryMotionBadge()
                         .frame(maxWidth: .infinity, alignment: .topTrailing)
                         .padding(8)
@@ -552,6 +593,10 @@ private struct GalleryThemeCard: View {
                     Button("用当前外观覆盖", action: onOverwrite)
                     Divider()
                     Button("导出外观包…", action: onExport)
+                    if item.meta.source == .custom {
+                        // 自制外观：打开画廊仓库，按投稿说明分享
+                        Button("去画廊分享…") { NSWorkspace.shared.open(OnlineGallery.shareURL) }
+                    }
                     Button("在 Finder 中显示", action: onReveal)
                     Divider()
                     Button("删除", role: .destructive, action: onDelete)
@@ -585,124 +630,6 @@ private struct GalleryThemeCard: View {
     }
 }
 
-/// 卡片内的迷你候选框实时缩略预览。
-struct GalleryMiniPreview: View {
-    /// 预览区高度与内容缩放，本地与在线卡片共用
-    static let height: CGFloat = 112
-    static let contentScale: CGFloat = 1.21   // 1.1 × 1.1：在原来放大一成的基础上再放大一成
-
-    let settings: AppearanceSettings
-    let media: GalleryPreviewMedia
-
-    private func color(_ hex: String, fallback: NSColor) -> Color {
-        Color(nsColor: AppearanceSettings.nsColor(hex: hex, fallback: fallback))
-    }
-
-    var body: some View {
-        let radius = CGFloat(min(12, max(2, settings.cornerRadius * 0.85)))
-        let panelBG = color(settings.panelBackgroundHex, fallback: .windowBackgroundColor)
-        let highlightBG = color(settings.highlightBackgroundHex, fallback: .controlAccentColor)
-        let textCol = color(settings.textColorHex, fallback: .labelColor)
-        let highlightText = color(settings.highlightTextColorHex, fallback: .white)
-        let labelCol = color(settings.labelColorHex, fallback: .secondaryLabelColor)
-        let borderCol = color(settings.borderColorHex, fallback: .separatorColor)
-        let hasBorder = settings.borderPerSide
-            ? (settings.borderTop > 0 || settings.borderRight > 0 || settings.borderBottom > 0 || settings.borderLeft > 0)
-            : settings.borderWidth > 0
-
-        ZStack {
-            RoundedRectangle(cornerRadius: 9)
-                .fill(Color(red: 0.14, green: 0.14, blue: 0.16))
-
-            VStack(spacing: 0) {
-                Spacer(minLength: 18)
-                ZStack(alignment: .topTrailing) {
-                    // 候选框主体
-                    HStack(spacing: 6) {
-                        HStack(spacing: 2) {
-                            Text("1")
-                                .font(.system(size: 8.5))
-                                .foregroundStyle(highlightText.opacity(0.85))
-                                .fixedSize()
-                            Text("方寸")
-                                .font(.system(size: 11, weight: settings.boldHighlight ? .semibold : .regular))
-                                .foregroundStyle(highlightText)
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                        .padding(.horizontal, 6.5)
-                        .padding(.vertical, 3.5)
-                        .background(RoundedRectangle(cornerRadius: max(2, radius - 2)).fill(highlightBG))
-
-                        HStack(spacing: 2) {
-                            Text("2").font(.system(size: 8.5)).foregroundStyle(labelCol).fixedSize()
-                            Text("画廊").font(.system(size: 11)).foregroundStyle(textCol)
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                        HStack(spacing: 2) {
-                            Text("3").font(.system(size: 8.5)).foregroundStyle(labelCol).fixedSize()
-                            Text("输入").font(.system(size: 11)).foregroundStyle(textCol)
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .fixedSize()
-                    .background {
-                        ZStack {
-                            panelBG
-                            if settings.decorationsEnabled, let bg = media.background {
-                                Image(decorative: bg, scale: 1)
-                                    .interpolation(settings.backgroundPixelated ? .none : .medium)
-                                    .resizable()
-                                    .scaledToFill()
-                                if settings.backgroundMaskOpacity > 0 {
-                                    color(settings.backgroundMaskHex, fallback: .black)
-                                        .opacity(settings.backgroundMaskOpacity)
-                                }
-                            }
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: radius))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: radius)
-                            .strokeBorder(borderCol, lineWidth: hasBorder ? 1 : 0)
-                    )
-                    .overlay(alignment: .top) {
-                        if settings.decorationsEnabled, let top = media.frameTop {
-                            let part = settings.part(.top)
-                            let h = max(4, min(14, CGFloat(top.height) * CGFloat(part.scale) * 0.9))
-                            Image(decorative: top, scale: 1)
-                                .interpolation(part.pixelated ? .none : .medium)
-                                .resizable()
-                                .frame(height: h)
-                                .offset(x: CGFloat(part.x) * 0.7, y: -CGFloat(part.y) * 0.7 - h * 0.35)
-                        }
-                    }
-                    .shadow(color: .black.opacity(0.32), radius: 6, y: 3)
-
-                    // 挂件预览
-                    if settings.decorationsEnabled, let w = media.widget {
-                        let aspect = max(0.35, min(3.0, CGFloat(w.width) / max(1, CGFloat(w.height))))
-                        let h: CGFloat = min(40, max(22, CGFloat(settings.widgetSize * 0.85)))
-                        Image(decorative: w, scale: 1)
-                            .interpolation(settings.widgetPixelated ? .none : .medium)
-                            .resizable()
-                            .scaledToFit()
-                            .scaleEffect(x: settings.widgetFlipped ? -1 : 1, y: 1)
-                            .frame(width: h * aspect, height: h)
-                            .offset(x: settings.widgetAnchor == 0 ? -150 : -6, y: -h + 8)
-                    }
-                }
-                .padding(.bottom, 16)
-            }
-            .padding(.horizontal, 12)
-            .scaleEffect(Self.contentScale)
-        }
-    }
-}
 
 struct SaveThemeSheet: View {
     let defaultName: String

@@ -114,6 +114,8 @@ final class OnlineGallery: ObservableObject {
     /// `defaults write izumiii.suzu.settings galleryCatalogURL http://127.0.0.1:8765/catalog.json` 指向本地服务
     static let defaultCatalogURL = URL(string: "https://raw.githubusercontent.com/1zumiii/suzu-gallery/main/catalog.json")!
     static let catalogURLKey = "galleryCatalogURL"
+    /// 自制外观“去画廊分享”打开的投稿说明
+    static let shareURL = URL(string: "https://github.com/1zumiii/suzu-gallery/blob/main/CONTRIBUTING.md")!
     static let modeKey = "galleryOnlineMode"
 
     @Published private(set) var phase: Phase = .idle
@@ -166,6 +168,7 @@ final class OnlineGallery: ObservableObject {
     }
 
     func isDownloading(_ theme: GalleryCatalog.Theme) -> Bool { downloading.contains(theme.id) }
+    func hasMedia(_ theme: GalleryCatalog.Theme) -> Bool { media[theme.id] != nil }
 
     func media(for theme: GalleryCatalog.Theme) -> GalleryPreviewMedia {
         if let m = media[theme.id] { return m }
