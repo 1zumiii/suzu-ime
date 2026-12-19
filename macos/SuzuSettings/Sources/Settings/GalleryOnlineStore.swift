@@ -232,12 +232,14 @@ final class OnlineGallery: ObservableObject {
 extension ThemeLibraryStore {
     /// 本地画廊里对应这个在线外观的一项：先按 galleryId 找；找不到时按内容指纹认出以前手动导入的同一外观，
     /// 下载时原地转成画廊来源，不另存一份
-    func localItem(for theme: GalleryCatalog.Theme) -> GalleryThemeItem? {
+    /// compute：下载、更新时要确保认出旧外观，缺旧指纹就当场算；界面上只用已有的
+    func localItem(for theme: GalleryCatalog.Theme, compute: Bool = false) -> GalleryThemeItem? {
         if let hit = items.first(where: { $0.meta.galleryId == theme.id }) { return hit }
         if let pd = theme.packageDigest,
            let hit = items.first(where: { $0.meta.galleryId == nil && $0.meta.packageDigest == pd }) { return hit }
         guard let digest = theme.contentDigest else { return nil }
-        return items.first(where: { $0.meta.galleryId == nil && $0.meta.packageDigest == nil && contentDigest(of: $0) == digest })
+        return items.first(where: { $0.meta.galleryId == nil && $0.meta.packageDigest == nil
+            && (compute ? computeContentDigest(of: $0) : contentDigest(of: $0)) == digest })
     }
 
     /// 下载在线外观并收入本地画廊。已装过同一外观时原地更新，保留本地 id、收藏和创建时间。
@@ -245,7 +247,7 @@ extension ThemeLibraryStore {
     func installOnline(_ theme: GalleryCatalog.Theme, from online: OnlineGallery) async -> GalleryThemeItem? {
         guard !busy else { return nil }
         let root = themesRoot
-        let existing = localItem(for: theme)
+        let existing = localItem(for: theme, compute: true)
         busy = true
         toast = existing == nil ? String(localized: "正在下载：\(theme.name)") : String(localized: "正在更新：\(theme.name)")
         defer { busy = false }

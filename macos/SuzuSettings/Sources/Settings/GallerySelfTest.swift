@@ -113,3 +113,39 @@ private func checkSkinsPrune(_ library: ThemeLibraryStore, dir: URL) -> Int {
     print("\(ok ? "✓" : "✗") 来回应用 50 次后 skins/ 有 \(files.count) 个文件，共 \(bytes / 1024) KB，都是当前或上一次外观引用的")
     return ok ? 0 : 1
 }
+
+/// SuzuSettings --gallery-bench <用户目录>：逐项计时画廊卡片在主线程上要做的事（读列表、缩略图、动态判断、验真）
+@MainActor
+func runGalleryBench(userDataDir: String) -> Int32 {
+    let library = ThemeLibraryStore(userDataDir: URL(fileURLWithPath: userDataDir, isDirectory: true))
+    func ms(_ t: ContinuousClock.Instant) -> Double {
+        let d = ContinuousClock.now - t
+        return Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15
+    }
+    var t = ContinuousClock.now
+    library.refresh()
+    print(String(format: "refresh：%d 项，%.0f ms", library.items.count, ms(t)))
+    var thumbs = 0.0, motion = 0.0, verify = 0.0, verify2 = 0.0
+    for item in library.items {
+        t = .now; _ = library.preview(for: item); thumbs += ms(t)
+        t = .now; _ = ThemeMotion.isAnimated(item.settings, in: item.folderURL); motion += ms(t)
+        t = .now; _ = library.isVerifiedOfficial(item); verify += ms(t)
+    }
+    let again = ThemeLibraryStore(userDataDir: library.userDataDir)
+    again.refresh()
+    for item in again.items { t = .now; _ = again.isVerifiedOfficial(item); verify2 += ms(t) }
+    let third = ThemeLibraryStore(userDataDir: library.userDataDir)
+    third.refresh()
+    t = .now
+    let sem = DispatchSemaphore(value: 0)
+    Task { @MainActor in
+        await third.prepareCards(Array(third.items.prefix(16)))
+        print(String(format: "后台准备首批 16 张：%.0f ms，已备好 %d 张", ms(t), third.items.prefix(16).filter { third.isPrepared($0.id) }.count))
+        await third.prepareVerification()
+        print(String(format: "后台核对全部：%.0f ms，官方 %d 个", ms(t), third.filteredItems(for: .official).count))
+        sem.signal()
+    }
+    while sem.wait(timeout: .now()) == .timedOut { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    print(String(format: "缩略图（含动态判断）%.0f ms，其中单独动态判断 %.0f ms；验真首次 %.0f ms，再次打开 %.0f ms", thumbs, motion, verify, verify2))
+    return 0
+}

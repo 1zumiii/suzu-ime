@@ -105,6 +105,9 @@ struct SuzuSettingsMain {
             Task { @MainActor in exit(await runGallerySync(catalog: catalog, userDataDir: dir)) }
             RunLoop.main.run()
         }
+        if let idx = CommandLine.arguments.firstIndex(of: "--gallery-bench"), idx + 1 < CommandLine.arguments.count {
+            exit(MainActor.assumeIsolated { runGalleryBench(userDataDir: CommandLine.arguments[idx + 1]) })
+        }
         if let idx = CommandLine.arguments.firstIndex(of: "--theme-digest"),
            idx + 1 < CommandLine.arguments.count {
             let url = URL(fileURLWithPath: CommandLine.arguments[idx + 1])

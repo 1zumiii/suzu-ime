@@ -124,7 +124,7 @@ struct GalleryPreviewMedia {
 
 @MainActor
 final class ThemeLibraryStore: ObservableObject {
-    @Published private(set) var items: [GalleryThemeItem] = []
+    @Published var items: [GalleryThemeItem] = []
     @Published var busy = false
     @Published var toast: String? {
         didSet { scheduleToastDismiss() }
@@ -138,9 +138,12 @@ final class ThemeLibraryStore: ObservableObject {
     private var toastTask: Task<Void, Never>?
     /// 下一次 toast 赋值是否为“进行中”提示（不自动消失）。不再靠匹配“正在”二字，换语言后也成立。
     private var toastIsProgress = false
-    private var previewCache: [String: GalleryPreviewMedia] = [:]
-    private var verifiedCache: [String: Bool] = [:]
-    private var digestCache: [String: String] = [:]
+    // 卡片数据缓存，由 GalleryCardPrep.swift 在后台准备
+    var previewCache: [String: GalleryPreviewMedia] = [:]
+    var verifiedCache: [String: Bool] = [:]
+    var digestCache: [String: String] = [:]
+    /// 后台准备卡片的任务；切换页面或刷新时不重复启动
+    var prepTask: Task<Void, Never>?
     /// 最近一次从画廊应用的外观；当前外观与它不同时，“当前使用”标记随之消失
     var appliedAppearance: AppearanceSettings?
 
@@ -188,39 +191,6 @@ final class ThemeLibraryStore: ObservableObject {
         }
     }
 
-    /// 官方外观：本地文件与导入时一致，且（签名能用内置公钥验过外观包指纹，或是签名规范定下前就在本机的官方外观）。
-    /// 结果按 id 缓存；文件被改过就不再算官方
-    func isVerifiedOfficial(_ item: GalleryThemeItem) -> Bool {
-        if let cached = verifiedCache[item.id] { return cached }
-        var ok = false
-        if let hashes = item.meta.fileHashes {
-            let intact = ThemeVerification.folderHashes(item.folderURL) == hashes
-            let signed = item.meta.signature.flatMap { sig in
-                item.meta.packageDigest.map { ThemeVerification.verifySignature(sig, digestHex: $0) }
-            } ?? false
-            ok = intact && (signed || item.meta.legacyOfficial)
-        } else if let digest = contentDigest(of: item), ThemeVerification.legacyOfficialDigests.contains(digest) {
-            // 升级前收入的官方外观：认出后改记文件哈希，以后不再依赖旧指纹算法
-            ok = true
-            var meta = item.meta
-            meta.legacyOfficial = true
-            meta.fileHashes = ThemeVerification.folderHashes(item.folderURL)
-            if (try? Self.writeMeta(meta, to: item.folderURL)) != nil,
-               let idx = items.firstIndex(where: { $0.id == item.id }) {
-                items[idx].meta = meta
-            }
-        }
-        verifiedCache[item.id] = ok
-        return ok
-    }
-
-    /// 未验证的作者不能显示成官方作者名，免得只差一个图标就被当成官方
-    func displayAuthor(for item: GalleryThemeItem) -> String {
-        if isVerifiedOfficial(item) { return ThemeVerification.officialAuthorName }
-        let author = ThemeVerification.sanitizedAuthor(item.meta.author)
-        return author.caseInsensitiveCompare(ThemeVerification.officialAuthorName) == .orderedSame ? "" : author
-    }
-
     private var orderFileURL: URL {
         userDataDir.appendingPathComponent("gallery", isDirectory: true)
             .appendingPathComponent("order.json")
@@ -248,7 +218,7 @@ final class ThemeLibraryStore: ObservableObject {
     func filteredItems(for filter: GalleryFilter) -> [GalleryThemeItem] {
         switch filter {
         case .all: return items
-        case .official: return items.filter { isVerifiedOfficial($0) }
+        case .official: return items.filter { verifiedCache[$0.id] == true }   // 只看后台已核对的结果，不在主线程哈希
         case .favorites: return items.filter { $0.meta.favorite }
         case .imported: return items.filter { $0.meta.source == .imported || $0.meta.source == .gallery }
         case .custom: return items.filter { $0.meta.source == .custom }
@@ -259,59 +229,29 @@ final class ThemeLibraryStore: ObservableObject {
         filteredItems(for: filter).count
     }
 
-    /// 卡片只有约 400×112 pt，按最长边 2048 像素取缩略图即可；原先整图解码，外观包里的大图（最多 6400 万像素）
-    /// 会在主线程解出数百 MB 并常驻 previewCache。小于上限的图按原尺寸返回，像素画不受影响。
-    nonisolated private static func previewImage(_ url: URL, maxPixel: Int = 2048) -> CGImage? {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-              CGImageSourceGetCount(src) > 0 else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
-        ]
-        return CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary)
-    }
-
-    func preview(for item: GalleryThemeItem) -> GalleryPreviewMedia {
-        if let cached = previewCache[item.id] { return cached }
-        var media = GalleryPreviewMedia()
-        if item.settings.decorationsEnabled {
-            if !item.settings.backgroundImage.isEmpty,
-               let url = SkinImages.url(item.settings.backgroundImage, in: item.folderURL) {
-                media.background = Self.previewImage(url)
-            }
-            if !item.settings.widgetImage.isEmpty,
-               let url = SkinImages.url(item.settings.widgetImage, in: item.folderURL) {
-                media.widget = Self.previewImage(url, maxPixel: 512)
-            }
-            if let topName = item.settings.framePieces[FramePiece.top.rawValue],
-               !topName.isEmpty,
-               let url = SkinImages.url(topName, in: item.folderURL) {
-                media.frameTop = Self.previewImage(url)
-            }
-        }
-        media.animated = ThemeMotion.isAnimated(item.settings, in: item.folderURL)
-        previewCache[item.id] = media
-        return media
-    }
-
     func invalidateCaches(for id: String) {
         previewCache[id] = nil
         verifiedCache[id] = nil
         digestCache[id] = nil
     }
 
-    /// 内容指纹：旧版导入的外观 meta 里没记，现场算一次并缓存
+    /// 旧算法指纹，只用来认出与在线外观相同的本地外观。主线程上只读 meta 和缓存，不现算：
+    /// 缺的由后台核对时补算并写回 meta（见 GalleryCardPrep.prepareVerification）
     func contentDigest(of item: GalleryThemeItem) -> String? {
-        if let d = item.meta.contentDigest { return d }
-        if let d = digestCache[item.id] { return d }
+        item.meta.contentDigest ?? digestCache[item.id]
+    }
+
+    /// 无窗口自检等不经过后台核对的场合：没有就当场算
+    func computeContentDigest(of item: GalleryThemeItem) -> String? {
+        if let d = contentDigest(of: item) { return d }
         let d = ThemeVerification.contentDigest(settings: item.settings, in: item.folderURL)
-        digestCache[item.id] = d
+        if let d { digestCache[item.id] = d }
         return d
     }
 
     func refresh() {
+        let previous = Dictionary(items.map { ($0.id, $0.meta.updatedAt) }, uniquingKeysWith: { a, _ in a })
+        defer { warmUp(changedSince: previous) }
         let fm = FileManager.default
         guard let dirs = try? fm.contentsOfDirectory(
             at: themesRoot,

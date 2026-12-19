@@ -17,9 +17,11 @@ struct SemanticVersion: Comparable, Codable, Sendable, Hashable, CustomStringCon
     }
 
     /// 从版本串、tag 名或安装包名中提取第一组语义化版本号（如 "0.2.1"、"macos-v0.3.0"、"suzu-macos-0.3.1.pkg"）。
+    /// 画廊每张卡片都要比版本，正则只编译一次
+    private static let versionRegex = try? NSRegularExpression(pattern: #"(?:^|[^0-9])v?(\d+)\.(\d+)(?:\.(\d+))?(?:$|[^0-9])"#)
+
     static func parse(_ raw: String) -> SemanticVersion? {
-        let pattern = #"(?:^|[^0-9])v?(\d+)\.(\d+)(?:\.(\d+))?(?:$|[^0-9])"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
+        guard let regex = versionRegex,
               let match = regex.firstMatch(in: raw, range: NSRange(raw.startIndex..., in: raw)),
               let r1 = Range(match.range(at: 1), in: raw),
               let r2 = Range(match.range(at: 2), in: raw),

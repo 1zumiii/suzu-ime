@@ -2,6 +2,18 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+@MainActor
+private final class GalleryPager: ObservableObject {
+    @Published var shown = 0
+    @Published var want = 16
+}
+
+private struct PrepKey: Hashable {
+    let filter: GalleryFilter
+    let want: Int
+    let ids: [String]
+}
+
 struct GalleryView: View {
     @ObservedObject var store: SettingsStore
     @ObservedObject var library: ThemeLibraryStore
@@ -17,6 +29,13 @@ struct GalleryView: View {
     @State private var deletingItem: GalleryThemeItem?
     @State private var isDropTargeted = false
     @State private var draggingId: String?
+    /// 已显示的本地卡片数。卡片按滚动位置分批准备（缩略图和官方标识），备好一批才显示一批
+    /// 分批显示的进度。放在 ObservableObject 里：在 .task 的 await 之后改 @State，
+    /// SwiftUI 有时要等到下一个鼠标或键盘事件才重绘，首屏就一直停在转圈
+    @StateObject private var pager = GalleryPager()
+    private var shownLimit: Int { pager.shown }
+    private var wantLimit: Int { pager.want }
+    private static let batchSize = 16
 
     private var accent: Color { syzygyActive ? SyzygyTheme.accent : Color.accentColor }
 
@@ -27,17 +46,19 @@ struct GalleryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                let shown = library.filteredItems(for: filter)
-                let remote = onlineOnly(for: filter)
+                let all = library.filteredItems(for: filter)
+                // 有磁盘缓存的卡片当场读出（每张约 2 ms，不发通知），没缓存的才等后台任务
+                let limit = max(shownLimit, all.prefix(wantLimit).prefix { library.loadCachedCard($0) }.count)
+                let shown = Array(all.prefix(limit)).filter { library.isPrepared($0.id) }
+                let hasMore = limit < all.count
+                let remote = hasMore ? [] : onlineOnly(for: filter)
                 filterBar
-                if onlineMode {
-                    OnlineStatusLine(online: online)
-                }
-                if shown.isEmpty && remote.isEmpty {
+                if all.isEmpty && onlineOnly(for: filter).isEmpty {
                     emptyState
+                    if onlineMode { OnlineStatusLine(online: online) }
                 } else {
                     LazyVGrid(columns: columns, spacing: 14) {
-                        ForEach(shown) { item in
+                        ForEach(Array(shown.enumerated()), id: \.element.id) { index, item in
                             let update = onlineUpdate(for: item)
                             GalleryThemeCard(
                                 item: item,
@@ -62,6 +83,12 @@ struct GalleryView: View {
                                     if let update { Task { await library.installOnline(update, from: online) } }
                                 }
                             )
+                            .onAppear {
+                                // 网格是懒加载的，卡片真正滚进视野才触发：离已显示的末尾还有一批时就预先准备下一批
+                                if index >= limit - Self.batchSize {
+                                    pager.want = max(wantLimit, min(all.count, limit + Self.batchSize))
+                                }
+                            }
                             .onDrag {
                                 if let stale = draggingId, stale != item.id { library.persistOrder() }
                                 draggingId = item.id
@@ -89,6 +116,17 @@ struct GalleryView: View {
                             )
                         }
                     }
+                    if onlineMode && !hasMore {
+                        // 在线外观排在本地之后，读取状态也放在这里，不挡在本地外观前面
+                        OnlineStatusLine(online: online)
+                    }
+                    if hasMore && shown.isEmpty {
+                        // 只在第一批还没备好时出现；之后靠卡片提前预取，滚动时不再看到转圈
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                    }
                 }
             }
             .padding(.horizontal, 24)
@@ -97,6 +135,26 @@ struct GalleryView: View {
         .onAppear {
             library.refresh()
             library.appearanceChanged(to: store.appearance)
+
+        }
+        .onChange(of: filter) { _, _ in
+            pager.shown = 0
+            pager.want = Self.batchSize
+        }
+        .task(id: PrepKey(filter: filter, want: wantLimit, ids: library.items.map(\.id))) {
+            // 准备前 wantLimit 张（新增、更新、覆盖的外观也在这里补），备好后才显示
+            let all = library.filteredItems(for: filter)
+            let target = min(all.count, wantLimit)
+            await library.prepareCards(Array(all.prefix(target)))
+            guard !Task.isCancelled else { return }   // 筛选已切换或又要更多：交给新的一轮
+            pager.shown = max(shownLimit, target)
+            // 首屏出来之后，再在后台核对其余外观的官方标识（筛选栏的“官方”计数要用），不和首屏抢资源
+            if library.prepTask == nil {
+                library.prepTask = Task(priority: .utility) {
+                    await library.prepareVerification()
+                    library.prepTask = nil
+                }
+            }
         }
         .onChange(of: store.appearance) { _, now in library.appearanceChanged(to: now) }
         .task(id: onlineMode) {
