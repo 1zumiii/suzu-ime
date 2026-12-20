@@ -148,40 +148,42 @@ internal object MainPages {
      * 长按数字键直接上屏这个数字。英文与 26 键全拼走“26键”回到原来的主键盘
      */
     private fun t9() = Page(Pages.T9, AsciiPolicy.Chinese, listOf(
-        Row(48.0f, listOf(
-            key(Char(','), label = "，", width = SIDE, tone = Tone.H4, composing = T9Pick(0), long = Insert("<>", listOf(Nav.Left))),
+        t9Row(
+            key(Char(','), label = "，", width = SIDE, tone = Tone.Gn, composing = T9Pick(0), long = Insert("<>", listOf(Nav.Left))),
             key(Char('!'), label = "！", width = MID, tone = Tone.H1, composing = Insert("'"), long = Char('@'), swipeDown = Char('1')),
             digit('2', Tone.H1),
             digit('3', Tone.H1),
             key(Special(Nav.Backspace), label = "ic@backspace_outline", width = SIDE, tone = Tone.Bs, preview = "⇦"),
-        )),
-        Row(48.0f, listOf(
-            key(Char('.'), label = "。", width = SIDE, tone = Tone.H4, composing = T9Pick(1), long = OpenClipboard),
+        ),
+        t9Row(
+            key(Char('.'), label = "。", width = SIDE, tone = Tone.Gn, composing = T9Pick(1), long = OpenClipboard),
             digit('4', Tone.H2),
             digit('5', Tone.H2),
             digit('6', Tone.H2),
             key(Char('0'), width = SIDE, tone = Tone.Bs, composing = Special(Nav.Escape), long = Char('~')),
-        )),
-        Row(48.0f, listOf(
-            key(Char('?'), label = "？", width = SIDE, tone = Tone.H4, composing = T9Pick(2), long = Char('/')),
+        ),
+        t9Row(
+            key(Char('?'), label = "？", width = SIDE, tone = Tone.Gn, composing = T9Pick(2), long = Char('/')),
             digit('7', Tone.H3),
             digit('8', Tone.H3),
             digit('9', Tone.H3),
             key(Special(Nav.Return), label = EnterLabel, width = SIDE, tone = Tone.Enter, swipeUp = Special(Nav.Escape), composing = Special(Nav.Return), long = OpenSettings, preview = "↩"),
-        )),
-        Row(48.0f, listOf(
+        ),
+        t9Row(
             key(OpenSymbols(SymbolGroup.Symbols), label = "符号", width = SIDE, tone = Tone.Gn, textSp = 14.0f),
-            key(ShowPage(Pages.NUMPAD), label = "123", width = SIDE, tone = Tone.Gn, long = ToggleKeyHints),
-            key(Special(Nav.Space), label = "拼音", asciiLabel = "English", width = 100.0f - SIDE * 3, tone = Tone.Kg, long = ToggleAscii, swipeUp = Chord("6", ctrl = true, shift = true), swipeLeft = Special(Nav.Left), swipeRight = Special(Nav.Right), textSp = 16.0f, preview = " ", slideCursor = true),
+            key(ShowPage(Pages.NUMPAD), label = "123", width = SIDE, tone = Tone.Gn, textSp = 14f, long = ToggleKeyHints),
+            key(Special(Nav.Space), label = "ic@keyboard_space", asciiLabel = "English", width = 100.0f - SIDE * 3, tone = Tone.Kg, long = ToggleAscii, swipeUp = Chord("6", ctrl = true, shift = true), swipeLeft = Special(Nav.Left), swipeRight = Special(Nav.Right), textSp = 24f, preview = " ", slideCursor = true),
             key(ShowPage(Pages.DEFAULT), label = "26键", width = SIDE, tone = Tone.Gn, textSp = 14.0f),
-        )),
+        ),
     ))
+
+    private fun t9Row(vararg keys: KeySpec) = Row(48f, keys.map { it.copy(isT9 = true) })
 
     private const val SIDE = 16.0f
     private const val MID = (100.0f - SIDE * 2) / 3
 
     /** 数字键：标签是字母（英文状态下是数字本身），长按直接上屏数字 */
     private fun digit(d: kotlin.Char, tone: Tone) =
-        key(Char(d), label = T9.LETTERS.getValue(d), asciiLabel = d.toString(), width = MID, tone = tone, long = Commit(d.toString()))
+        key(Char(d), label = T9.LETTERS.getValue(d), asciiLabel = d.toString(), width = MID, tone = tone, textSp = 17f, long = Commit(d.toString()))
 
 }

@@ -48,8 +48,25 @@ class T9PageTest : BehaviorSpec({
             slot0.displayLabel(chinese.copy(composing = true, t9Options = listOf("ni", "mi"))) shouldBe "ni"
             find { it.composing == KeyCommand.T9Pick(2) }.displayLabel(chinese.copy(composing = true, t9Options = listOf("ni", "mi"))) shouldBe ""
         }
+        Then("九宫格只显示 1 到 9，侧栏和空格保留长按动作") {
+            keys.map { it.cornerLabel(chinese) }.joinToString("") shouldBe "123456789"
+            find { it.command == KeyCommand.Char('2') }.cornerLabel(KeyState(asciiMode = true)) shouldBe ""
+            find { it.composing == KeyCommand.T9Pick(1) }.long shouldBe KeyCommand.OpenClipboard
+            val space = find { it.slideCursor }
+            space.displayLabel(chinese) shouldBe "ic@keyboard_space"
+            space.long shouldBe KeyCommand.ToggleAscii
+            space.displayLabel(KeyState(asciiMode = true)) shouldBe "English"
+        }
+        Then("输入中取消与回车使用图标，空闲时保留输入框动作") {
+            val send = chinese.copy(enterLabel = "发送")
+            val enter = find { it.command == KeyCommand.Special(Nav.Return) }
+            enter.displayLabel(send) shouldBe "发送"
+            enter.displayLabel(send.copy(composing = true)) shouldBe "ic@keyboard_return"
+            find { it.command == KeyCommand.Char('0') }.displayLabel(send.copy(composing = true)) shouldBe "ic@close"
+        }
         Then("26 键页多一个回九键页的键，宽度仍合计 100%") {
             val qwerty = Pages.get(Pages.DEFAULT)
+            qwerty.rows.flatMap { it.keys }.any { it.isT9 } shouldBe false
             qwerty.rows.last().keys.any { it.command == KeyCommand.ShowPage(Pages.T9) } shouldBe true
             qwerty.rows.last().keys.sumOf { it.width.toDouble() }.toFloat() shouldBe (100f plusOrMinus 0.01f)
             find { it.command == KeyCommand.ShowPage(Pages.DEFAULT) }.displayLabel(chinese) shouldBe "26键"
