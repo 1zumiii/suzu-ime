@@ -25,7 +25,7 @@ import java.util.concurrent.Executors
 object SuzuPredict {
     private const val COUNT = 8
     private const val BUDGET_MS = 1000 // 超过守护进程的 kMaxBudgetMs 会回退到默认打分时限
-    private const val CONTEXT_MAX = 30
+    private const val CONTEXT_MAX = SuzuAppContext.MAX_CHARS
     private const val HOLD_MS = 1200L // 略长于请求时限，兜底收起
 
     private val loaded =
@@ -100,6 +100,7 @@ object SuzuPredict {
         worker.execute {
             if (g != gen) return@execute
             val before = runCatching { ic.getTextBeforeCursor(CONTEXT_MAX, 0)?.toString() }.getOrNull()
+                ?.let { SuzuAppContext.tail(it, CONTEXT_MAX) }
             if (before == null || !before.endsWith(text)) {
                 main.post { if (g == gen && holding) hide() }
                 return@execute

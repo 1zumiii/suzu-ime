@@ -10,7 +10,8 @@ import timber.log.Timber
 // AI 重排的光标上文：把输入框里光标前的文字交给 librime_jni.so 里的客户端，原生管线读取。只在内存里传递，不写文件、不记日志。
 // 客户端已并进 librime_jni.so，与 Rime 引擎在同一个库里，System.loadLibrary 加载的是同一个实例。
 object SuzuAppContext {
-    const val MAX_CHARS = 60
+    // 与 InputSession 读的长度一致：核心清洗后最多留 129 字，模型窗口 96 字
+    const val MAX_CHARS = 160
 
     private var last = ""
     private var blocked = false
@@ -38,10 +39,16 @@ object SuzuAppContext {
     }
 
     fun set(text: CharSequence?): Boolean =
-        push(if (blocked) "" else (text?.toString() ?: "").takeLast(MAX_CHARS))
+        push(if (blocked) "" else tail(text?.toString() ?: "", MAX_CHARS))
 
     // 上屏后先把上屏的文字接到旧快照后面，等 onUpdateSelection 再换成输入框里的真实文字
-    fun append(text: String): Boolean = !blocked && push((last + text).takeLast(MAX_CHARS))
+    fun append(text: String): Boolean = !blocked && push(tail(last + text, MAX_CHARS))
+
+    /** 取末尾 max 个 UTF-16 单元；起点切在代理对中间时丢掉孤立的后半，否则转 UTF-8 后会成为 '?' */
+    fun tail(s: String, max: Int): String {
+        val t = s.takeLast(max)
+        return if (t.isNotEmpty() && t[0].isLowSurrogate()) t.substring(1) else t
+    }
 
     fun clear() = push("")
 

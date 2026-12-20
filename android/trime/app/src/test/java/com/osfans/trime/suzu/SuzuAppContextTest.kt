@@ -22,6 +22,16 @@ class SuzuAppContextTest : BehaviorSpec({
             SuzuAppContext.cursorJumped(0, 0, 30) shouldBe false
         }
     }
+    Given("截取上文末尾") {
+        Then("不超过上限时原样保留") {
+            SuzuAppContext.tail("上文", 160) shouldBe "上文"
+        }
+        Then("起点切在代理对中间时丢掉孤立的后半") {
+            val s = "a\uD83D\uDE00" + "字".repeat(4)
+            SuzuAppContext.tail(s, 5) shouldBe "字字字字"
+            SuzuAppContext.tail(s, 6) shouldBe "\uD83D\uDE00字字字字"
+        }
+    }
     Given("宿主里出现选区") {
         Then("用户选字作废") {
             SuzuAppContext.selectionOpened(5, 5, 2, 5, 2000) shouldBe true

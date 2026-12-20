@@ -25,6 +25,9 @@ void DllAddRef() noexcept;
 void DllRelease() noexcept;
 long DllRefCount() noexcept;
 
+// 光标前读多少个 UTF-16 单元。核心清洗后最多留 129 字、模型窗口 96 字，160 与 macOS 一致，留出空白和标点
+constexpr LONG kContextReadChars = 160;
+
 class TextService final : public ITfTextInputProcessorEx,
                           public ITfKeyEventSink,
                           public ITfThreadMgrEventSink,

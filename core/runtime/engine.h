@@ -137,6 +137,15 @@ DefaultThreadPlan default_thread_plan();
 // 平台默认推理线程数（兼容旧接口）
 int default_inference_threads();
 
+// 模型实际训练过的位置数。DiffLM V2 预训练只到 128 位，GGUF 里的 context_length（1024）不代表训练长度，
+// 模型那一层的 n_ctx_train 检查拦不住。句首符 + 上文 + 候选（最后一个字只预测，不送进模型）不能超过它
+constexpr int kTrainedPositions = 128;
+constexpr int kCandidateMaxChars = 32;   // 评分深度：候选最多打分的字数（ime-113：12 改 32，长句 Top-1 提高约 9 个百分点）
+constexpr int kContextCharsMax = kTrainedPositions - kCandidateMaxChars;   // 96
+
+// 实际使用的上文窗口：配置超过上限或不设上限（<= 0）时按上限算
+inline int effective_context_chars(int want) { return want > 0 && want < kContextCharsMax ? want : kContextCharsMax; }
+
 struct EngineConfig {
     bool identify_model = false;
     std::string model_path;
@@ -145,8 +154,8 @@ struct EngineConfig {
     int small_batch_threads = default_thread_plan().small_batch_threads;
     // 上文窗口（词元数，约等于字数）。96：v5 上文窗口实验（2026-12-20）PG100+Nous
     // 全集 +0.92 点、线索只在 30 字外的题 +15 点，上文 ≤30 字的题分数逐位不变；DiffLM V2 预训练只到 128 位，
-    // 128 字上文会崩，96 + 候选 32 字正好用满
-    int context_chars = 96;
+    // 128 字上文会崩，96 + 候选 32 字正好用满。超过 kContextCharsMax 的按上限算
+    int context_chars = kContextCharsMax;
     int max_candidates = 16;
     bool repack = false;
     int poll = 0;                      // 常驻线程池做完一批后自旋等待的程度（0~100）

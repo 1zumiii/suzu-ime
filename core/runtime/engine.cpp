@@ -172,7 +172,6 @@ namespace {
 
 constexpr int kWarmJobs = 8;   // 预热期最多这么多个任务：GPU 管线按批次形状首次编译，开头几种形状各慢一次（ime-185）
 constexpr double kRetryFailedLoadMs = 30000;   // 同一配置加载失败后，30 秒内不再重试（避免每次按键都去读盘）
-constexpr int kCandidateMaxChars = 32;   // 评分深度：候选最多打分的字数（ime-113：12 改 32，长句 Top-1 提高约 9 个百分点）
 constexpr int kNoContextMinChars = 6;   // 上文不足 2 个字时，最长候选至少这么多字才打分，上文只用开头标记（ime-116：短词没有上文时模型不如词频，整句仍有句内搭配可用）
 constexpr int kContextSlots = 2;
 constexpr int kLatticeWindowStep = 8;           // 词图前文窗口每次滑动的字数（见 run_lattice 的 make_prefix）               // 第一阶段与第二阶段的上文各占一条
@@ -538,7 +537,7 @@ bool Engine::prepare(const std::string & context) {
         if (fault_ || paused_locked()) return false;   // 熔断器让出 CPU：预解码也停
         if (state_ != EngineState::Ready) { request_load_locked(); return false; }
         vocab = vocab_;
-        chars = cfg_.context_chars;
+        chars = effective_context_chars(cfg_.context_chars);
     }
     TokenSeq ctx = vocab->encode_context(context, chars);
     if (ctx.empty()) return false;
@@ -661,7 +660,7 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_score(const std::string & contex
             return nullptr;
         }
         vocab = vocab_;
-        chars = cfg_.context_chars;
+        chars = effective_context_chars(cfg_.context_chars);
         max_cands = cfg_.max_candidates;
     }
 
@@ -805,7 +804,7 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_generate(const std::string & con
         }
         vocab = vocab_;
         lex = lexicon_;
-        chars = cfg_.context_chars;
+        chars = effective_context_chars(cfg_.context_chars);
         beam = cfg_.gen_beam;
     }
     if (!lex || beam <= 0) { res->status = ScoreStatus::NoLexicon; return nullptr; }
@@ -989,7 +988,7 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
         }
         vocab = vocab_;
         lex = lexicon_;
-        chars = cfg_.context_chars;
+        chars = effective_context_chars(cfg_.context_chars);
     }
     if (!lex || !vocab) { res.status = ScoreStatus::NoLexicon; return res; }
     const std::string lex_key = lex->cache_key();
@@ -2699,7 +2698,7 @@ TypoResult Engine::typo_decode(const std::string & context, const std::string & 
         }
         vocab = vocab_;
         lex = lexicon_;
-        chars = cfg_.context_chars;
+        chars = effective_context_chars(cfg_.context_chars);
     }
     if (!lex || !vocab) return finish(ScoreStatus::NoLexicon);
     TokenSeq ctx = vocab->encode(context);

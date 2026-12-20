@@ -40,7 +40,7 @@ GenResult Engine::predict(const std::string & context, int k, double budget_ms) 
         vocab = vocab_;
         lex = lexicon_;
         pool = predict_pool_;
-        chars = cfg_.context_chars;
+        chars = effective_context_chars(cfg_.context_chars);
     }
     if (!lex) { res.status = ScoreStatus::NoLexicon; return res; }
     const std::string lex_key = lex->cache_key();

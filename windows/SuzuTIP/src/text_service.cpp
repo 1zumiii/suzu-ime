@@ -197,8 +197,6 @@ class ReadContextEditSession final : public ITfEditSession {
 // does not include the core header (it must not depend on the core).
 constexpr int32_t kCmdClearComposition = 7;
 constexpr int32_t kContextSourceTsf = 3;
-// 光标前读多少个 UTF-16 单元。核心清洗后最多留 129 字、模型窗口 96 字，160 与 macOS 一致，留出空白和标点
-constexpr LONG kContextReadChars = 160;
 // SUZU_HOST_EDIT_* in suzu_core.h：宿主里发生的、核心看不到的编辑。
 constexpr int32_t kHostEditBackspace = 1;
 constexpr int32_t kHostEditDelete = 2;
@@ -1344,7 +1342,7 @@ void TextService::ReadContextBeforeCursorInEditSession(
     wchar_t buf[kContextReadChars + 1]{};
     ULONG got = 0;
     if (SUCCEEDED(before->GetText(ec, 0, buf, kContextReadChars, &got)) && got > 0) {
-      transport::WideToUtf8(std::wstring_view(buf, got), out_utf8);
+      transport::WideToUtf8(std::wstring_view(buf, got).substr(buf[0] >= 0xDC00 && buf[0] <= 0xDFFF ? 1 : 0), out_utf8);  // 起点切在代理对中间时丢掉孤立的后半，否则整段转换失败
     }
     before->Release();
   }
