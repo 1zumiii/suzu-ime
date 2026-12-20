@@ -57,6 +57,19 @@ while IFS=$'\t' read -r repo revision file sha size vocab_sha vocab_size; do
 done < <(jq -r '.models[] | [.repo, .revision, .file, (.sha256 | ascii_downcase), (.size | tostring),
                               (.vocab_sha256 | ascii_downcase), (.vocab_size | tostring)] | @tsv' models.json)
 
+# 万象语法模型（amzxyz/rime-wanxiang-data 的 LTS 发布，CC BY 4.0）：按 GitHub 给出的哈希存成 blob，
+# 并写 catalog/grammar.json，GitHub API 连不上时客户端从这里取大小和哈希
+grammar_name=wanxiang-lts-zh-hans.gram
+gh api repos/amzxyz/rime-wanxiang-data/releases/tags/LTS \
+  --jq ".assets[] | select(.name == \"$grammar_name\") | {name, size, sha256: (.digest | ltrimstr(\"sha256:\")), updated_at}" \
+  > "$work_dir/grammar.json"
+jq -e '(.sha256 | test("^[0-9a-f]{64}$")) and .size > 1048576' "$work_dir/grammar.json" > /dev/null \
+  || { echo 'Invalid grammar release metadata.' >&2; exit 1; }
+ensure_blob "https://github.com/amzxyz/rime-wanxiang-data/releases/download/LTS/$grammar_name" \
+  "$(jq -r .sha256 "$work_dir/grammar.json")" "$(jq -r .size "$work_dir/grammar.json")" "$grammar_name"
+s3 put-object --key catalog/grammar.json --body "$work_dir/grammar.json" \
+  --content-type 'application/json; charset=utf-8' --cache-control 'public, max-age=300' > /dev/null
+
 # 词库各版本在上游仓库的提交时间：客户端比较词库新旧要用，GitHub API 连不上时读镜像上的这份。
 # 取 dicts.json 历次版本里出现过的提交，已记下的不再查
 s3 get-object --key catalog/commits.json "$work_dir/commits.json" > /dev/null 2>&1 || echo '{}' > "$work_dir/commits.json"
