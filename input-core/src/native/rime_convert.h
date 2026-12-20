@@ -2,11 +2,12 @@
 #pragma once
 #include <string>
 
+#include "logic/candidate.h"   // 业务层头文件在 rime_api.h 之前（它把 Bool/True/False 定义成宏）
+
+#include <rime_api.h>          // 定义 RIME_DLL，Rime 的 C++ 头文件要用
 #include <rime/candidate.h>
 #include <rime/composition.h>
 #include <rime/context.h>
-
-#include "logic/candidate.h"
 
 namespace suzu::input::native {
 
