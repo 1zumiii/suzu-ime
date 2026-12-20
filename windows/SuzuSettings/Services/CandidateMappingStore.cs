@@ -49,19 +49,37 @@ public static class CandidateMappingStore
     {
         var list = current.ToList();
         int i = old == null ? -1 : list.IndexOf(old);
-        if (i < 0 && old != null) i = list.FindIndex(m => m.Key == old.Key);
-        if (next == null)
+        if (i >= 0 || old == null)
         {
-            if (i >= 0) list.RemoveAt(i);
+            if (next == null)
+            {
+                if (i >= 0) list.RemoveAt(i);
+            }
+            else if (i >= 0)
+            {
+                list[i] = next;
+            }
+            else
+            {
+                list.Add(next);
+            }
+            return list;
         }
-        else if (i >= 0)
+        // 页面打开期间同步改过这一行：只撤掉页面上原有的候选，同步新加进来的候选留着
+        i = list.FindIndex(m => m.Key == old.Key);
+        if (i < 0)
         {
-            list[i] = next;
+            if (next != null) list.Add(next);
+            return list;
         }
-        else
-        {
-            list.Add(next);
-        }
+        static string[] Split(string s) => s.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var gone = new HashSet<string>(Split(old.Candidates));
+        string[] wanted = next != null && next.Key == old.Key ? Split(next.Candidates) : Array.Empty<string>();
+        var kept = Split(list[i].Candidates).Where(c => !gone.Contains(c) && !wanted.Contains(c)).ToList();
+        var merged = wanted.Concat(kept).ToList();
+        if (merged.Count == 0) list.RemoveAt(i);
+        else list[i] = new CandidateMapping(old.Key, string.Join(" ", merged));
+        if (next != null && next.Key != old.Key) list.Add(next);
         return list;
     }
 

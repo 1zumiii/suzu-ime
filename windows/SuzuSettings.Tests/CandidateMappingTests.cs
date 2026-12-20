@@ -157,10 +157,19 @@ public class CandidateMappingTests : IDisposable
     [Fact]
     public void Apply_matches_by_key_when_sync_changed_the_candidates()
     {
-        var current = new List<CandidateMapping> { new("haha", "😂") };
-        Assert.Equal(new[] { new CandidateMapping("haha", "😄") },
-            CandidateMappingStore.Apply(current, new CandidateMapping("haha", "😁"), new CandidateMapping("haha", "😄")));
-        Assert.Empty(CandidateMappingStore.Apply(current, new CandidateMapping("haha", "😁"), null));
+        // 别的设备给 haha 加了 😂，本机页面还是旧的 haha 😁
+        var current = new List<CandidateMapping> { new("haha", "😁 😂") };
+        var old = new CandidateMapping("haha", "😁");
+        // 改：换掉 😁，同步加进来的 😂 留着
+        Assert.Equal(new[] { new CandidateMapping("haha", "😄 😂") },
+            CandidateMappingStore.Apply(current, old, new CandidateMapping("haha", "😄")));
+        // 删：只删 😁
+        Assert.Equal(new[] { new CandidateMapping("haha", "😂") }, CandidateMappingStore.Apply(current, old, null));
+        // 改键：旧键留下同步来的候选，新键另起一行
+        Assert.Equal(new[] { new CandidateMapping("haha", "😂"), new CandidateMapping("hehe", "😁") },
+            CandidateMappingStore.Apply(current, old, new CandidateMapping("hehe", "😁")));
+        // 同步改掉的候选全是页面上原有的：删后整行去掉
+        Assert.Empty(CandidateMappingStore.Apply(new List<CandidateMapping> { new("haha", "😁") }, new CandidateMapping("haha", "😁 😂"), null));
         Assert.Equal(2, CandidateMappingStore.Apply(current, null, new CandidateMapping("xixi", "🤭")).Count);
     }
 

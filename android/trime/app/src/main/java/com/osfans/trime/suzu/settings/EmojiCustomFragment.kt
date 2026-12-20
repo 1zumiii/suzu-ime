@@ -47,17 +47,31 @@ object EmojiCustom {
 
     /**
      * 在 [current] 上只改一条：old 为 null 表示新增，next 为 null 表示删除。
-     * 先按键和候选找原条目，找不到（期间被同步改过）再只按键找；编辑时都找不到就新增。
+     * 先按键和候选找原条目；找不到说明页面打开期间同步改过这一行，再按键找，
+     * 只撤掉页面上原有的候选，同步新加进来的候选留着。都找不到就新增。
      */
     fun merged(current: List<Entry>, old: Entry?, next: Entry?): List<Entry> {
         val list = current.toMutableList()
-        var i = if (old == null) -1 else list.indexOf(old)
-        if (i < 0 && old != null) i = list.indexOfFirst { it.key == old.key }
-        when {
-            next == null -> if (i >= 0) list.removeAt(i)
-            i >= 0 -> list[i] = next
-            else -> list += next
+        val exact = if (old == null) -1 else list.indexOf(old)
+        if (old == null || exact >= 0) {
+            when {
+                next == null -> if (exact >= 0) list.removeAt(exact)
+                exact >= 0 -> list[exact] = next
+                else -> list += next
+            }
+            return list
         }
+        val i = list.indexOfFirst { it.key == old.key }
+        if (i < 0) {
+            if (next != null) list += next
+            return list
+        }
+        fun split(s: String) = s.split(' ').filter { it.isNotEmpty() }
+        val gone = split(old.emoji).toSet()
+        val wanted = if (next != null && next.key == old.key) split(next.emoji) else emptyList()
+        val merged = wanted + split(list[i].emoji).filter { it !in gone && it !in wanted }
+        if (merged.isEmpty()) list.removeAt(i) else list[i] = Entry(old.key, merged.joinToString(" "))
+        if (next != null && next.key != old.key) list += next
         return list
     }
 

@@ -22,10 +22,14 @@ class EmojiCustomMergeTest :
             EmojiCustom.merged(onDisk, e("haha", "😄"), null) shouldBe listOf(e("xixi", "🤭"))
         }
 
-        "matches by key when sync changed the candidates, and appends new entries" {
-            val onDisk = listOf(e("haha", "😂"))
-            EmojiCustom.merged(onDisk, e("haha", "😁"), e("haha", "😄")) shouldBe listOf(e("haha", "😄"))
-            EmojiCustom.merged(onDisk, e("haha", "😁"), null) shouldBe emptyList()
-            EmojiCustom.merged(onDisk, null, e("xixi", "🤭")) shouldBe listOf(e("haha", "😂"), e("xixi", "🤭"))
+        "keeps candidates another device added to the same key" {
+            // 别的设备给 haha 加了 😂，本机页面还是旧的 haha 😁
+            val onDisk = listOf(e("haha", "😁 😂"))
+            val old = e("haha", "😁")
+            EmojiCustom.merged(onDisk, old, e("haha", "😄")) shouldBe listOf(e("haha", "😄 😂"))
+            EmojiCustom.merged(onDisk, old, null) shouldBe listOf(e("haha", "😂"))
+            EmojiCustom.merged(onDisk, old, e("hehe", "😁")) shouldBe listOf(e("haha", "😂"), e("hehe", "😁"))
+            EmojiCustom.merged(listOf(e("haha", "😁")), e("haha", "😁 😂"), null) shouldBe emptyList()
+            EmojiCustom.merged(onDisk, null, e("xixi", "🤭")) shouldBe listOf(e("haha", "😁 😂"), e("xixi", "🤭"))
         }
     })
