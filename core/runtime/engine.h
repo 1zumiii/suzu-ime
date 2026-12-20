@@ -143,7 +143,10 @@ struct EngineConfig {
     std::string vocab_path;
     int n_threads = default_thread_plan().n_threads;
     int small_batch_threads = default_thread_plan().small_batch_threads;
-    int context_chars = 30;
+    // 上文窗口（词元数，约等于字数）。96：v5 上文窗口实验（2026-12-20）PG100+Nous
+    // 全集 +0.92 点、线索只在 30 字外的题 +15 点，上文 ≤30 字的题分数逐位不变；DiffLM V2 预训练只到 128 位，
+    // 128 字上文会崩，96 + 候选 32 字正好用满
+    int context_chars = 96;
     int max_candidates = 16;
     bool repack = false;
     int poll = 0;                      // 常驻线程池做完一批后自旋等待的程度（0~100）

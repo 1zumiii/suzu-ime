@@ -761,7 +761,7 @@ class InputSession(
     }
 
     companion object {
-        private const val MAX_CONTEXT_CHARS = 60
+        private const val MAX_CONTEXT_CHARS = 160
         private const val ASCII_TIPS_DURATION_MS = 1000L
         const val PREF_COLOR_MODE = "color_mode"
         const val PREF_KEY_BACKGROUND = "key_background"

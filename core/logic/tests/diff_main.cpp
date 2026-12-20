@@ -83,7 +83,7 @@ int main() {
             got = g17(lam) + "\t" + ids + "\t" + tt;
             want = f[10] + "\t" + f[11] + "\t" + f[12];
         } else if (f[0] == "C") {
-            got = hex(clean_context(unhex(f[1])));
+            got = hex(clean_context(unhex(f[1]), 80));   // 冻结的 Lua 参考只看末尾 81 个字符
             want = f.size() > 2 ? f[2] : "";
         } else if (f[0] == "J") {
             JValue v = JValue::object();

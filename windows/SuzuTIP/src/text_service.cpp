@@ -133,7 +133,7 @@ class RepositionEditSession final : public ITfEditSession {
   ITfContextView* view_;
 };
 
-// Read-only edit session to read up to 64 UTF-16 code units before the cursor.
+// Read-only edit session to read up to kContextReadChars UTF-16 code units before the cursor.
 class ReadContextEditSession final : public ITfEditSession {
  public:
   ReadContextEditSession(TextService* owner,
@@ -197,6 +197,8 @@ class ReadContextEditSession final : public ITfEditSession {
 // does not include the core header (it must not depend on the core).
 constexpr int32_t kCmdClearComposition = 7;
 constexpr int32_t kContextSourceTsf = 3;
+// 光标前读多少个 UTF-16 单元。核心清洗后最多留 129 字、模型窗口 96 字，160 与 macOS 一致，留出空白和标点
+constexpr LONG kContextReadChars = 160;
 // SUZU_HOST_EDIT_* in suzu_core.h：宿主里发生的、核心看不到的编辑。
 constexpr int32_t kHostEditBackspace = 1;
 constexpr int32_t kHostEditDelete = 2;
@@ -1338,10 +1340,10 @@ void TextService::ReadContextBeforeCursorInEditSession(
   if (SUCCEEDED(sel.range->Clone(&before)) && before != nullptr) {
     before->Collapse(ec, TF_ANCHOR_START);
     LONG shifted = 0;
-    before->ShiftStart(ec, -64, &shifted, nullptr);
-    wchar_t buf[65]{};
+    before->ShiftStart(ec, -kContextReadChars, &shifted, nullptr);
+    wchar_t buf[kContextReadChars + 1]{};
     ULONG got = 0;
-    if (SUCCEEDED(before->GetText(ec, 0, buf, 64, &got)) && got > 0) {
+    if (SUCCEEDED(before->GetText(ec, 0, buf, kContextReadChars, &got)) && got > 0) {
       transport::WideToUtf8(std::wstring_view(buf, got), out_utf8);
     }
     before->Release();

@@ -61,7 +61,7 @@
 | 配置 | 含义 |
 |---|---|
 | `model_path`、`vocab_path` | 模型与词表文件，必须成对 |
-| `context_chars` | 上文最多取最后几个字，默认 30 |
+| `context_chars` | 上文最多取最后几个字，默认 96 |
 | `n_threads`、`small_batch_threads` | 推理线程数，默认按 CPU 拓扑取大核数（桌面 2 到 6，移动端少一个） |
 | `max_candidates` | 每组打分的候选上限，默认 16 |
 | `idle_unload_sec` | 空闲多少秒后卸载模型，0 为不卸载（默认） |

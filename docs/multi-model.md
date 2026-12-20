@@ -36,7 +36,7 @@ suzu-2/
 | `license_url` | 是 | 许可证文本的地址 |
 | `domains` | 否 | 擅长的领域，如 `["written"]`、`["colloquial"]` |
 | `default_weight` | 否 | 默认权重，缺省为 1.0 |
-| `context_chars` | 否 | 上文最多取最后几个字，缺省为 30 |
+| `context_chars` | 否 | 上文最多取最后几个字，缺省为 96 |
 | `data` | 否 | 训练数据的来源与许可证，供署名使用 |
 | `homepage` | 否 | 模型主页 |
 
@@ -55,7 +55,7 @@ suzu-2/
   "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
   "domains": ["written"],
   "default_weight": 1.0,
-  "context_chars": 30,
+  "context_chars": 96,
   "data": [{"name": "Chinese Wikipedia", "license": "CC-BY-SA-3.0, GFDL"}],
   "homepage": "https://huggingface.co/IzumiThe3rd/Suzu-2"
 }

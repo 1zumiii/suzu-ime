@@ -63,7 +63,7 @@ std::string strip_spaces(const std::string & text) {
     return o;
 }
 
-std::string clean_context(const std::string & t) {
+std::string clean_context(const std::string & t, int look) {
     if (t.empty()) return "";
     std::vector<uint32_t> cps;
     // Lua 版用 utf8.codes 遍历，遇到非法 UTF-8 会报错，由调用方的 pcall 兜住，结果按没有上文处理
@@ -75,7 +75,7 @@ std::string clean_context(const std::string & t) {
     int run = 0;
     bool hit_bad = false;
     const long n = static_cast<long>(chars.size());
-    const long stop = std::max(1L, n - 80);
+    const long stop = std::max(1L, n - std::max(1, look));
     for (long i = n; i >= stop; i--) {
         const std::string & c = chars[i - 1];
         const uint32_t cp = cps[i - 1];
