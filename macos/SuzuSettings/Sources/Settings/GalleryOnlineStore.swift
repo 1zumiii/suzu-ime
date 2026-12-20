@@ -163,23 +163,23 @@ final class OnlineGallery: ObservableObject {
     func load() async {
         phase = .loading
         do {
-            let data: Data
+            let catalog: GalleryCatalog
             do {
-                data = try await fetch(catalogURL)
+                // 官方源（GitHub）只等一小会儿：被墙时连接常常既不失败也不返回，等满 30 秒才换镜像太慢
+                catalog = try Self.decodeCatalog(try await fetch(catalogURL, timeout: isCustomSource ? nil : Self.officialTimeout))
                 contentBase = catalogURL
             } catch {
-                // 官方源（GitHub）连不上时读 Suzu 镜像上的同一份索引；外观包照样核对哈希和官方签名
+                // 官方源连不上，或返回的不是画廊索引（拦截页、错误页）时，读 Suzu 镜像上的同一份索引；
+                // 外观包照样核对哈希和官方签名
                 guard !isCustomSource, !ReleaseMirror.isCancellation(error) else { throw error }
-                var mirrored: (Data, URL)?
+                var mirrored: (GalleryCatalog, URL)?
                 for url in ReleaseMirror.alternates(Self.mirrorCatalogURL) where mirrored == nil {
                     try Task.checkCancellation()
-                    if let d = try? await fetch(url) { mirrored = (d, url) }
+                    if let d = try? await fetch(url), let c = try? Self.decodeCatalog(d) { mirrored = (c, url) }
                 }
                 guard let mirrored else { throw error }
-                (data, contentBase) = mirrored
+                (catalog, contentBase) = mirrored
             }
-            let catalog = try JSONDecoder().decode(GalleryCatalog.self, from: data)
-            guard catalog.schemaVersion == 1 else { throw OnlineGalleryError.unsupportedCatalog }
             themes = catalog.themes
             phase = .loaded
         } catch {
@@ -226,8 +226,19 @@ final class OnlineGallery: ObservableObject {
         return .installed(localId: local.id)
     }
 
-    nonisolated private func fetch(_ url: URL, limit: Int = ThemeArchive.limit) async throws -> Data {
-        let (data, response) = try await session.data(from: url.absoluteURL)
+    /// 官方源读索引最多等多久，超时就换镜像
+    static let officialTimeout: TimeInterval = 8
+
+    nonisolated static func decodeCatalog(_ data: Data) throws -> GalleryCatalog {
+        let catalog = try JSONDecoder().decode(GalleryCatalog.self, from: data)
+        guard catalog.schemaVersion == 1 else { throw OnlineGalleryError.unsupportedCatalog }
+        return catalog
+    }
+
+    nonisolated private func fetch(_ url: URL, limit: Int = ThemeArchive.limit, timeout: TimeInterval? = nil) async throws -> Data {
+        var request = URLRequest(url: url.absoluteURL)
+        if let timeout { request.timeoutInterval = timeout }
+        let (data, response) = try await session.data(for: request)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
             throw OnlineGalleryError.badStatus(http.statusCode)
         }

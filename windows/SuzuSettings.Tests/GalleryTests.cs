@@ -350,6 +350,48 @@ public sealed class GalleryTests : IDisposable
         await Assert.ThrowsAsync<OnlineGalleryException>(() => online.DownloadAsync(theme, Path.Combine(_dir, "dl")));
     }
 
+    private sealed class BlockedGitHub : HttpMessageHandler
+    {
+        public FakeHandler Mirror { get; } = new();
+        public bool Hang { get; init; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.RequestUri!.Host != "raw.githubusercontent.com")
+                return await new HttpMessageInvoker(Mirror).SendAsync(request, ct);
+            if (Hang) await Task.Delay(Timeout.Infinite, ct);
+            // 拦截页：状态 200，内容不是画廊索引
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>blocked</html>") };
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Official_source_that_hangs_or_returns_a_block_page_falls_back_to_the_mirror(bool hang)
+    {
+        byte[] zip = File.ReadAllBytes(Res("SakuraNap.zip"));
+        var h = new BlockedGitHub { Hang = hang };
+        h.Mirror.Files["/gallery/catalog.json"] = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schemaVersion = 1, themes = new[] { ThemeJson("sakura", "SakuraNap.zip", zip, SakuraDigest, null) },
+        });
+        TimeSpan saved = OnlineGallery.OfficialTimeout;
+        OnlineGallery.OfficialTimeout = TimeSpan.FromMilliseconds(200);
+        try
+        {
+            var online = new OnlineGallery(new HttpClient(h), null, Path.Combine(_dir, "blocked-state-" + hang));
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            await online.LoadAsync();
+            Assert.Single(online.Themes);
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            OnlineGallery.OfficialTimeout = saved;
+        }
+    }
+
     [Fact]
     public async Task A_custom_source_does_not_fall_back_to_the_mirror()
     {

@@ -91,6 +91,9 @@ public sealed class OnlineGallery
     /// <summary>官方源（GitHub）连不上时改读的 Suzu 镜像索引，外观包和预览图也从镜像取。</summary>
     public static readonly Uri MirrorCatalogUrl = new(ReleaseMirror.Base + "gallery/catalog.json");
 
+    /// <summary>官方源读索引最多等多久，超时就换镜像（测试里可调短）。</summary>
+    internal static TimeSpan OfficialTimeout { get; set; } = TimeSpan.FromSeconds(8);
+
     /// <summary>镜像索引依次可试的线路：Cloudflare，再 EdgeOne。</summary>
     private static readonly Uri[] MirrorCatalogUrls = ReleaseMirror.Alternates(MirrorCatalogUrl.AbsoluteUri).Select(u => new Uri(u)).ToArray();
 
@@ -149,20 +152,25 @@ public sealed class OnlineGallery
     /// <summary>读画廊索引。schemaVersion 不是 1 时报“请更新 Suzu”。缺必需字段的条目跳过，不让一项坏数据拖垮整个画廊。</summary>
     public async Task LoadAsync(CancellationToken ct = default)
     {
-        byte[] data;
+        IReadOnlyList<GalleryCatalogTheme> themes;
         try
         {
-            data = await FetchAsync(CatalogUrl, 4L * 1024 * 1024, ct);
+            // 官方源（GitHub）只等一小会儿：被墙时连接常常既不失败也不返回，等满 30 秒才换镜像太慢
+            using var quick = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            if (!IsCustomSource) quick.CancelAfter(OfficialTimeout);
+            themes = ParseCatalog(await FetchAsync(CatalogUrl, 4L * 1024 * 1024, quick.Token));
             _contentBase = CatalogUrl;
         }
         catch (Exception ex) when (!IsCustomSource && !ct.IsCancellationRequested &&
-                                   ex is HttpRequestException or OnlineGalleryException or TaskCanceledException or IOException)
+                                   ex is HttpRequestException or OnlineGalleryException or OperationCanceledException
+                                       or IOException or JsonException)
         {
-            // 官方源（GitHub）连不上时读 Suzu 镜像上的同一份索引；外观包照样核对哈希和官方签名
-            (data, _contentBase) = await ReleaseMirror.FirstOfAsync(MirrorCatalogUrls.Select(u => u.AbsoluteUri),
-                async url => (await FetchAsync(new Uri(url), 4L * 1024 * 1024, ct), new Uri(url)), ct);
+            // 官方源连不上，或返回的不是画廊索引（拦截页、错误页）时，读 Suzu 镜像上的同一份索引；
+            // 外观包照样核对哈希和官方签名
+            (themes, _contentBase) = await ReleaseMirror.FirstOfAsync(MirrorCatalogUrls.Select(u => u.AbsoluteUri),
+                async url => (ParseCatalog(await FetchAsync(new Uri(url), 4L * 1024 * 1024, ct)), new Uri(url)), ct);
         }
-        Themes = ParseCatalog(data);
+        Themes = themes;
     }
 
     public static IReadOnlyList<GalleryCatalogTheme> ParseCatalog(byte[] data)
