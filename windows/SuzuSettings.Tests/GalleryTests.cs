@@ -327,6 +327,41 @@ public sealed class GalleryTests : IDisposable
     }
 
     [Fact]
+    public async Task Official_source_falls_back_to_the_mirror_and_still_checks_the_package()
+    {
+        byte[] zip = File.ReadAllBytes(Res("SakuraNap.zip"));
+        var h = new FakeHandler();
+        h.Files["/gallery/catalog.json"] = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schemaVersion = 1, themes = new[] { ThemeJson("sakura", "SakuraNap.zip", zip, SakuraDigest, null) },
+        });
+        h.Files["/gallery/packages/SakuraNap.zip"] = zip;
+        var online = new OnlineGallery(new HttpClient(h), null, Path.Combine(_dir, "mirror-state"));
+        Assert.False(online.IsCustomSource);
+
+        await online.LoadAsync();
+        GalleryCatalogTheme theme = online.Themes.Single();
+        string file = await online.DownloadAsync(theme, Path.Combine(_dir, "dl"));
+        Assert.Equal(zip, File.ReadAllBytes(file));
+        Assert.Equal(new[] { "/1zumiii/suzu-gallery/main/catalog.json", "/gallery/catalog.json", "/gallery/packages/SakuraNap.zip" }, h.Requests);
+
+        // 镜像上的包被改过时照样拒绝
+        h.Files["/gallery/packages/SakuraNap.zip"] = zip.Concat(new byte[] { 0 }).ToArray();
+        await Assert.ThrowsAsync<OnlineGalleryException>(() => online.DownloadAsync(theme, Path.Combine(_dir, "dl")));
+    }
+
+    [Fact]
+    public async Task A_custom_source_does_not_fall_back_to_the_mirror()
+    {
+        var h = new FakeHandler();
+        h.Files["/gallery/catalog.json"] = JsonSerializer.SerializeToUtf8Bytes(new { schemaVersion = 1, themes = Array.Empty<object>() });
+        var online = new OnlineGallery(new HttpClient(h), null, Path.Combine(_dir, "custom-state"));
+        online.SetSource(Catalog);
+        await Assert.ThrowsAsync<OnlineGalleryException>(() => online.LoadAsync());
+        Assert.DoesNotContain("/gallery/catalog.json", h.Requests);
+    }
+
+    [Fact]
     public async Task Installing_an_online_theme_twice_updates_it_in_place()
     {
         byte[] zip = File.ReadAllBytes(Res("SakuraNap.zip"));

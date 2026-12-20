@@ -75,6 +75,7 @@ public sealed class OnlineGallery
         stateDir ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Suzu", "state");
         _sourcePath = Path.Combine(stateDir, "gallery_source.txt");
         CatalogUrl = catalogUrl ?? ReadSource() ?? DefaultCatalogUrl;
+        _contentBase = CatalogUrl;
     }
 
     public static HttpClient CreateClient(SemVer? version)
@@ -86,6 +87,12 @@ public sealed class OnlineGallery
     }
 
     public Uri CatalogUrl { get; private set; }
+
+    /// <summary>官方源（GitHub）连不上时改读的 Suzu 镜像索引，外观包和预览图也从镜像取。</summary>
+    public static readonly Uri MirrorCatalogUrl = new(ReleaseMirror.Base + "gallery/catalog.json");
+
+    /// <summary>外观包和预览图按这份索引的地址解析相对路径。</summary>
+    private Uri _contentBase = DefaultCatalogUrl;
 
     /// <summary>非官方源时页面上注明来源。</summary>
     public bool IsCustomSource => CatalogUrl != DefaultCatalogUrl;
@@ -129,6 +136,7 @@ public sealed class OnlineGallery
         Uri next = url ?? DefaultCatalogUrl;
         if (next == CatalogUrl) return;
         CatalogUrl = next;
+        _contentBase = next;
         Themes = Array.Empty<GalleryCatalogTheme>();
     }
 
@@ -138,7 +146,19 @@ public sealed class OnlineGallery
     /// <summary>读画廊索引。schemaVersion 不是 1 时报“请更新 Suzu”。缺必需字段的条目跳过，不让一项坏数据拖垮整个画廊。</summary>
     public async Task LoadAsync(CancellationToken ct = default)
     {
-        byte[] data = await FetchAsync(CatalogUrl, 4L * 1024 * 1024, ct);
+        byte[] data;
+        try
+        {
+            data = await FetchAsync(CatalogUrl, 4L * 1024 * 1024, ct);
+            _contentBase = CatalogUrl;
+        }
+        catch (Exception ex) when (!IsCustomSource && !ct.IsCancellationRequested &&
+                                   ex is HttpRequestException or OnlineGalleryException or TaskCanceledException or IOException)
+        {
+            // 官方源（GitHub）连不上时读 Suzu 镜像上的同一份索引；外观包照样核对哈希和官方签名
+            data = await FetchAsync(MirrorCatalogUrl, 4L * 1024 * 1024, ct);
+            _contentBase = MirrorCatalogUrl;
+        }
         Themes = ParseCatalog(data);
     }
 
@@ -243,7 +263,17 @@ public sealed class OnlineGallery
     {
         if (theme.PackageSize > AppearanceArchive.MaxBytes || theme.PackageSize < 0) throw new OnlineGalleryException("外观包过大");
         Uri url = Resolve(theme.PackagePath) ?? throw new OnlineGalleryException("画廊索引里的外观包地址无效");
-        byte[] data = await FetchAsync(url, AppearanceArchive.MaxBytes, ct);
+        byte[] data;
+        try
+        {
+            data = await FetchAsync(url, AppearanceArchive.MaxBytes, ct);
+        }
+        catch (Exception ex) when (!IsCustomSource && _contentBase != MirrorCatalogUrl && !ct.IsCancellationRequested &&
+                                   ex is HttpRequestException or OnlineGalleryException or TaskCanceledException or IOException)
+        {
+            // 官方源连不上时从镜像取同一个包，下面照样核对体积和哈希
+            data = await FetchAsync(new Uri(MirrorCatalogUrl, theme.PackagePath), AppearanceArchive.MaxBytes, ct);
+        }
         if (data.Length != theme.PackageSize) throw new OnlineGalleryException("下载的外观包不完整或已被改动");
         string hex = Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
         if (hex != theme.PackageSha256.ToLowerInvariant()) throw new OnlineGalleryException("下载的外观包不完整或已被改动");
@@ -277,7 +307,7 @@ public sealed class OnlineGallery
 
     /// <summary>相对索引地址解析，只认 http 和 https。</summary>
     private Uri? Resolve(string path) =>
-        Uri.TryCreate(CatalogUrl, path, out Uri? u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp) ? u : null;
+        Uri.TryCreate(_contentBase, path, out Uri? u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp) ? u : null;
 
     private async Task<byte[]> FetchAsync(Uri url, long limit, CancellationToken ct)
     {

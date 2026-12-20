@@ -114,6 +114,7 @@ final class OnlineGallery: ObservableObject {
     /// `defaults write izumiii.suzu.settings galleryCatalogURL http://127.0.0.1:8765/catalog.json` 指向本地服务
     static let defaultCatalogURL = URL(string: "https://raw.githubusercontent.com/1zumiii/suzu-gallery/main/catalog.json")!
     static let catalogURLKey = "galleryCatalogURL"
+    static let mirrorCatalogURL = ReleaseMirror.base.appendingPathComponent("gallery/catalog.json")
     /// 自制外观“去画廊分享”打开的投稿说明
     static let shareURL = URL(string: "https://github.com/1zumiii/suzu-gallery/blob/main/CONTRIBUTING.md")!
     static let modeKey = "galleryOnlineMode"
@@ -123,12 +124,16 @@ final class OnlineGallery: ObservableObject {
     @Published private(set) var downloading: Set<String> = []
     @Published private var media: [String: GalleryPreviewMedia] = [:]
     @Published private(set) var catalogURL: URL
+    /// 外观包和预览图按这份索引的地址解析相对路径：官方源读不到时改读镜像，文件也从镜像取
+    private var contentBase: URL
     private let session: URLSession
     private var mediaTasks: Set<String> = []
 
     init(catalogURL: URL? = nil) {
         let override = UserDefaults.standard.string(forKey: Self.catalogURLKey).flatMap(URL.init(string:))
-        self.catalogURL = catalogURL ?? override ?? Self.defaultCatalogURL
+        let source = catalogURL ?? override ?? Self.defaultCatalogURL
+        self.catalogURL = source
+        contentBase = source
         let config = URLSessionConfiguration.ephemeral
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.timeoutIntervalForRequest = 30
@@ -148,6 +153,7 @@ final class OnlineGallery: ObservableObject {
         let next = url ?? Self.defaultCatalogURL
         guard next != catalogURL else { return }
         catalogURL = next
+        contentBase = next
         themes = []
         media = [:]
         mediaTasks = []
@@ -157,7 +163,16 @@ final class OnlineGallery: ObservableObject {
     func load() async {
         phase = .loading
         do {
-            let data = try await fetch(catalogURL)
+            let data: Data
+            do {
+                data = try await fetch(catalogURL)
+                contentBase = catalogURL
+            } catch {
+                // 官方源（GitHub）连不上时读 Suzu 镜像上的同一份索引；外观包照样核对哈希和官方签名
+                guard !isCustomSource, !ReleaseMirror.isCancellation(error) else { throw error }
+                data = try await fetch(Self.mirrorCatalogURL)
+                contentBase = Self.mirrorCatalogURL
+            }
             let catalog = try JSONDecoder().decode(GalleryCatalog.self, from: data)
             guard catalog.schemaVersion == 1 else { throw OnlineGalleryError.unsupportedCatalog }
             themes = catalog.themes
@@ -183,7 +198,7 @@ final class OnlineGallery: ObservableObject {
         var m = GalleryPreviewMedia()
         m.animated = theme.animated
         func image(_ path: String?) async -> CGImage? {
-            guard let path, let url = URL(string: path, relativeTo: catalogURL),
+            guard let path, let url = URL(string: path, relativeTo: contentBase),
                   let data = try? await fetch(url, limit: 8 * 1024 * 1024),
                   let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
             return CGImageSourceCreateImageAtIndex(src, 0, nil)
@@ -220,8 +235,18 @@ final class OnlineGallery: ObservableObject {
         downloading.insert(theme.id)
         defer { downloading.remove(theme.id) }
         guard theme.package.size <= ThemeArchive.limit else { throw OnlineGalleryError.tooLarge }
-        guard let url = URL(string: theme.package.path, relativeTo: catalogURL) else { throw OnlineGalleryError.badStatus(0) }
-        let data = try await fetch(url)
+        var bases = [contentBase]
+        if !isCustomSource, contentBase != Self.mirrorCatalogURL { bases.append(Self.mirrorCatalogURL) }
+        var data = Data()
+        for (i, base) in bases.enumerated() {
+            guard let url = URL(string: theme.package.path, relativeTo: base) else { throw OnlineGalleryError.badStatus(0) }
+            do {
+                data = try await fetch(url)
+                break
+            } catch {
+                guard i + 1 < bases.count, !ReleaseMirror.isCancellation(error) else { throw error }
+            }
+        }
         guard data.count == theme.package.size else { throw OnlineGalleryError.sizeMismatch }
         let hex = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         guard hex == theme.package.sha256.lowercased() else { throw OnlineGalleryError.hashMismatch }
