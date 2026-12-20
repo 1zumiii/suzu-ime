@@ -4,6 +4,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      replace:
+        description: 同名包在 R2 上与发布页不一致时覆盖（同一版本撤回后重新发布时用）
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -32,4 +37,5 @@ jobs:
           AWS_DEFAULT_REGION: auto
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          REPLACE: ${{ inputs.replace && 'true' || 'false' }}
         run: bash .github/scripts/sync-release-mirror.sh

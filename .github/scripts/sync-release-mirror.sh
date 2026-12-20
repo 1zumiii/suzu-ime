@@ -56,6 +56,15 @@ for i in "${!names[@]}"; do
   s3 get-object --key "$name" "$work_dir/remote" > /dev/null
   remote=$(sha256sum < "$work_dir/remote" | cut -d ' ' -f 1)
   expected=$(jq -r --arg id "${keys[i]}" '.[$id].sha256' <<< "$files")
+  if [[ $remote != "$expected" && ${REPLACE:-false} == true ]]; then
+    # 同一版本撤回后重新发布：手动触发并勾选覆盖时，换成发布页上的包。CDN 缓存要另外按网址刷新
+    echo "Replacing $name ($remote -> $expected)"
+    s3 put-object --key "$name" --body "$work_dir/$name" \
+      --content-type "${types[i]}" --content-disposition "attachment; filename=$name" \
+      --cache-control 'public, max-age=31536000, immutable' > /dev/null
+    s3 get-object --key "$name" "$work_dir/remote" > /dev/null
+    remote=$(sha256sum < "$work_dir/remote" | cut -d ' ' -f 1)
+  fi
   if [[ $remote != "$expected" ]]; then
     echo "R2 checksum mismatch: $name" >&2
     exit 1
