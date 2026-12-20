@@ -60,6 +60,7 @@ set(SUZU_INPUT_SOURCES
   SuzuInput/Sources/Core/SuzuCoreApi.c
   SuzuInput/Sources/Input/RimeKey.swift
   SuzuInput/Sources/Input/InlineComposition.swift
+  SuzuInput/Sources/Input/InlineDiag.swift
   SuzuInput/Sources/Input/HostContextReader.swift
   SuzuInput/Sources/Input/HostTextEstimate.swift
   SuzuInput/Sources/Input/SuzuInputController.swift
@@ -298,6 +299,7 @@ if(SUZU_MAC_FRONTEND_TESTS)
     SuzuInput/Sources/Core/SuzuCoreApi.c
     SuzuInput/Sources/Input/RimeKey.swift
     SuzuInput/Sources/Input/InlineComposition.swift
+  SuzuInput/Sources/Input/InlineDiag.swift
     SuzuInput/Sources/Input/HostTextEstimate.swift
     SuzuInput/Sources/Input/CaretTracker.swift
     SuzuInput/Sources/UI/CandidatePanel.swift
