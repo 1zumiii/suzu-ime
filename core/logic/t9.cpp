@@ -1,6 +1,7 @@
 #include "logic/t9.h"
 
 #include <functional>
+#include <vector>
 
 #include "logic/host.h"
 
@@ -47,14 +48,19 @@ bool matches(std::string_view seg0, const std::vector<std::vector<std::string>> 
     }
     if (seg.empty()) return false;
     auto same = [](char key, char r) { return key == r || (is_digit_key(key) && digit_of(r) == key); };
+    // 记下已经判定对不上的（第几个字，按键位置），避免同一状态反复展开：不记时最坏是指数级
+    std::vector<char> failed((sy.size() + 1) * (seg.size() + 1), 0);
     std::function<bool(size_t, size_t)> m = [&](size_t i, size_t pos) -> bool {
         if (i >= sy.size()) return pos == seg.size();
+        char & seen = failed[i * (seg.size() + 1) + pos];
+        if (seen) return false;
         for (const auto & opt : sy[i]) {
             for (size_t len = 1; len <= opt.size() && pos + len <= seg.size(); len++) {
                 if (!same(seg[pos + len - 1], opt[len - 1])) break;
                 if (m(i + 1, pos + len)) return true;
             }
         }
+        seen = 1;
         return false;
     };
     return m(0, 0);
