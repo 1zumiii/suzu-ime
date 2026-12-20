@@ -36,18 +36,22 @@ enum ReleaseMirror {
         }
 
         let version: String
+        let title: String?
+        let notes: String?
         let files: [String: File]
     }
 
     /// 清单里某个平台的安装包。文件名必须是这一版按命名规则拼出的名字，哈希必须是 64 位十六进制
     static func entry(_ data: Data, key: String,
-                      name: (SemanticVersion) -> String) -> (version: SemanticVersion, name: String, sha256: String)? {
+                      name: (SemanticVersion) -> String)
+        -> (version: SemanticVersion, name: String, sha256: String, title: String?, notes: String)? {
         guard let manifest = try? JSONDecoder().decode(Manifest.self, from: data), manifest.version.hasPrefix("v"),
               let version = SemanticVersion.parse(manifest.version),
               let file = manifest.files[key], file.name == name(version) else { return nil }
         let sha = file.sha256.lowercased()
         guard sha.count == 64, sha.allSatisfy({ $0.isHexDigit }) else { return nil }
-        return (version, file.name, sha)
+        let title = manifest.title.flatMap { $0.isEmpty ? nil : $0 }
+        return (version, file.name, sha, title, manifest.notes ?? "")
     }
 
     static func fetchManifest(userAgent: String) async throws -> Data {
@@ -133,12 +137,12 @@ extension AppUpdater {
 
     static func macPackageName(_ version: SemanticVersion) -> String { "suzu-macos-v\(version.description).pkg" }
 
-    /// 镜像清单对应的 macOS 发布：下载地址走镜像，哈希取清单，发布页仍指向 GitHub。清单里没有更新说明
+    /// 镜像清单对应的 macOS 发布：下载地址走镜像，哈希取清单，发布页仍指向 GitHub。标题和更新说明取清单里的（旧清单没有时为空）
     static func mirrorRelease(from data: Data) -> GitHubReleaseInfo? {
         guard let entry = ReleaseMirror.entry(data, key: mirrorKey, name: macPackageName) else { return nil }
         let tag = "Suzu-ime-v\(entry.version.description)"
         guard let page = URL(string: "\(repoWebURL)/releases/tag/\(tag)") else { return nil }
-        return GitHubReleaseInfo(tagName: tag, version: entry.version, title: tag, notes: "", htmlURL: page,
+        return GitHubReleaseInfo(tagName: tag, version: entry.version, title: entry.title ?? tag, notes: entry.notes, htmlURL: page,
                                  assetName: entry.name, assetURL: ReleaseMirror.base.appendingPathComponent(entry.name),
                                  assetSize: 0, assetSHA256: entry.sha256, publishedAt: nil)
     }

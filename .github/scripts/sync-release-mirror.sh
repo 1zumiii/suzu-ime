@@ -68,7 +68,10 @@ if [[ $(gh api "repos/$repo/releases/latest" --jq .tag_name) != "$tag" ]]; then
   exit 0
 fi
 
-jq -n --arg version "$version" --argjson files "$files" '{$version, $files}' > "$work_dir/latest.json"
+# 带上发布页的标题和更新说明（客户端从镜像拿到更新时也能显示），说明过长时截断
+gh api "repos/$repo/releases/tags/$tag" --jq '{title: (.name // ""), notes: ((.body // "")[:60000])}' > "$work_dir/release.json"
+jq -n --arg version "$version" --argjson files "$files" --slurpfile release "$work_dir/release.json" \
+  '{$version, title: $release[0].title, notes: $release[0].notes, $files}' > "$work_dir/latest.json"
 s3 put-object --key latest.json --body "$work_dir/latest.json" \
   --content-type 'application/json; charset=utf-8' --cache-control 'no-store' > /dev/null
 echo "Published the manifest for $version after verifying all four packages."

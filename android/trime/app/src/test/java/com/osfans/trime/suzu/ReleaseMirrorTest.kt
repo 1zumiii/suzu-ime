@@ -29,6 +29,11 @@ class ReleaseMirrorTest :
                 "https://download.suzu-ime.com/suzu-android-v2.1.0-arm64-i8mm.apk"
         }
 
+        "carries release notes when the manifest has them" {
+            val text = manifest().replaceFirst("""{"version":"v2.1.0",""", """{"version":"v2.1.0","title":"Suzu 2.1","notes":"## 新功能\n- 镜像",""")
+            ReleaseMirror.parse(text, i8mm = false)!!.notes shouldBe "## 新功能\n- 镜像"
+        }
+
         "maps hashes and catalogs to mirror addresses" {
             ReleaseMirror.blobUrls(hex.uppercase()) shouldBe
                 listOf("https://download.suzu-ime.com/blob/$hex", "https://mirror.suzu-ime.com/blob/$hex")

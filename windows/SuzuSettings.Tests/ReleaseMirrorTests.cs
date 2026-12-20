@@ -23,6 +23,16 @@ public class ReleaseMirrorTests
         Assert.Equal("https://github.com/1zumiii/suzu-ime/releases/tag/Suzu-ime-v2.1.0", r.HtmlUrl);
     }
 
+    [Fact]
+    public void CarriesTitleAndNotesWhenTheManifestHasThem()
+    {
+        Assert.Equal("", ReleaseMirror.Parse(Manifest())!.Notes);
+        string withNotes = Manifest().Replace("{\"version\":\"v2.1.0\",", "{\"version\":\"v2.1.0\",\"title\":\"Suzu 2.1\",\"notes\":\"## 新功能\\n- 镜像\",");
+        ReleaseInfo r = ReleaseMirror.Parse(withNotes)!;
+        Assert.Equal("Suzu 2.1", r.Title);
+        Assert.Equal("## 新功能\n- 镜像", r.Notes);
+    }
+
     [Theory]
     [InlineData("v2.1.0", "suzu-windows-v2.0.0-x64.exe", null)]
     [InlineData("v2.1.0", "../evil.exe", null)]

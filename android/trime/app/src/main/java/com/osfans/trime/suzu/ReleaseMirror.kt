@@ -49,7 +49,7 @@ object ReleaseMirror {
     /** 词库与模型目录的镜像，内容与仓库 main 分支上的相同 */
     fun catalogUrls(name: String) = alternates("${BASE}catalog/$name")
 
-    /** 清单里本机该下的 APK。文件名必须由版本号按命名规则拼出，哈希必须是 64 位十六进制；清单里没有更新说明 */
+    /** 清单里本机该下的 APK。文件名必须由版本号按命名规则拼出，哈希必须是 64 位十六进制；更新说明取清单里的（旧清单没有时为空） */
     fun parse(json: String, i8mm: Boolean): AppUpdater.Release? =
         runCatching {
             val root = Json.parseToJsonElement(json).jsonObject
@@ -61,7 +61,8 @@ object ReleaseMirror {
             if (file["name"]?.jsonPrimitive?.content != name) return null
             val sha = file["sha256"]?.jsonPrimitive?.content?.lowercase()
                 ?.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } } ?: return null
-            AppUpdater.Release(version, "", "${AppUpdater.RELEASES_PAGE}/tag/Suzu-ime-v$version", RemoteFile(name, BASE + name, sha, 0L))
+            val notes = runCatching { root["notes"]?.jsonPrimitive?.content }.getOrNull().orEmpty()
+            AppUpdater.Release(version, notes, "${AppUpdater.RELEASES_PAGE}/tag/Suzu-ime-v$version", RemoteFile(name, BASE + name, sha, 0L))
         }.getOrNull()
 
     /** 读镜像清单，再用 HEAD 取 APK 大小（进度条要用）；读不到返回 null */
@@ -82,7 +83,7 @@ object ReleaseMirror {
         runCatching {
             val conn = open(url)
             try {
-                if (conn.responseCode != HttpURLConnection.HTTP_OK) null else conn.inputStream.bufferedReader().use { it.readText().take(65536) }
+                if (conn.responseCode != HttpURLConnection.HTTP_OK) null else conn.inputStream.bufferedReader().use { it.readText().take(262144) }
             } finally {
                 conn.disconnect()
             }

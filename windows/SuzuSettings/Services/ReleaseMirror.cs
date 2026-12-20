@@ -39,7 +39,7 @@ public static class ReleaseMirror
     }
     private static readonly Regex VersionPattern = new(@"^v\d+\.\d+\.\d+$");
 
-    /// <summary>清单里的 Windows 安装包。文件名必须由版本号按命名规则拼出，哈希必须是 64 位十六进制；清单里没有更新说明。</summary>
+    /// <summary>清单里的 Windows 安装包。文件名必须由版本号按命名规则拼出，哈希必须是 64 位十六进制；标题和更新说明取清单里的（旧清单没有时为空）。</summary>
     public static ReleaseInfo? Parse(string json)
     {
         try
@@ -65,7 +65,10 @@ public static class ReleaseMirror
                 return null;
             }
             string tag = $"Suzu-ime-v{ver}";
-            return new ReleaseInfo(tag, ver.ToString(), tag, "", $"{UpdateService.RepoWeb}/releases/tag/{tag}", name, Base + name, 0, sha);
+            string? Text(string key) =>
+                root.TryGetProperty(key, out JsonElement t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
+            string title = Text("title") is { Length: > 0 } tt ? tt : tag;
+            return new ReleaseInfo(tag, ver.ToString(), title, Text("notes") ?? "", $"{UpdateService.RepoWeb}/releases/tag/{tag}", name, Base + name, 0, sha);
         }
         catch (JsonException)
         {

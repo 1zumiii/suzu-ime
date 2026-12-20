@@ -36,5 +36,10 @@ enum MirrorChecks {
         ], "Mirror lines: Cloudflare then EdgeOne")
         let github = URL(string: "https://github.com/1zumiii/suzu-ime/releases")!
         try check(ReleaseMirror.alternates(github) == [github], "Non-mirror URLs have no alternates")
+
+        let noted = Data(#"{"version":"v2.1.0","title":"Suzu 2.1","notes":"新功能\n- 镜像","files":{"mirror-macos":{"name":"suzu-macos-v2.1.0.pkg","sha256":"\#(hex)"}}}"#.utf8)
+        let withNotes = AppUpdater.mirrorRelease(from: noted)
+        try check(withNotes?.notes == "新功能\n- 镜像" && withNotes?.title == "Suzu 2.1", "Mirror manifest carries notes")
+        try check(release?.notes == "" && release?.title == "Suzu-ime-v2.1.0", "Old manifest without notes")
     }
 }
