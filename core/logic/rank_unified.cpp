@@ -23,7 +23,7 @@ constexpr double kNegInf = -std::numeric_limits<double>::infinity();
 const std::vector<std::string> & UnifiedParams::names() {
     static const std::vector<std::string> n = {"alpha", "beta", "dw_unknown", "mu", "fb", "pg", "cg", "fp",
                                                "lam_max", "lam_ctx_full", "lam_short", "top_gate", "short_chars",
-                                               "short_gate", "nc_min_chars", "stick"};
+                                               "short_gate", "nc_min_chars", "stick", "qa"};
     return n;
 }
 
@@ -35,6 +35,7 @@ bool UnifiedParams::set(const std::string & k, double v) {
     else if (k == "lam_short") t = &lam_short; else if (k == "top_gate") t = &top_gate;
     else if (k == "short_chars") t = &short_chars; else if (k == "short_gate") t = &short_gate;
     else if (k == "nc_min_chars") t = &nc_min_chars; else if (k == "stick") t = &stick;
+    else if (k == "qa") t = &qa;
     if (!t) return false;
     *t = v;
     return true;
@@ -88,6 +89,7 @@ double unified_score(const Feat & f, const UnifiedParams & p, double lam, double
     t = t + p.fb * std::log(1 + f.fq) + p.pg * std::log(1 + f.pr) + p.cg * std::log(1 + f.ch) + p.mu * f.rec;
     if (f.fz) { SUZU_EXPLAIN_DO(terms->fuzzy = -p.fp); t = t - p.fp; }
     if (f.stk) { SUZU_EXPLAIN_DO(terms->stick = p.stick); t = t + p.stick; }
+    if (p.qa != 0 && f.q) { SUZU_EXPLAIN_DO(terms->qa = p.qa * *f.q); t = t + p.qa * *f.q; }
     return t;
 }
 

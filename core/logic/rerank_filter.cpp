@@ -246,7 +246,7 @@ JValue feat_json(const RFeat & x) {
 JValue params_json(const UnifiedParams & p) {
     JValue o = JValue::object();
     const double v[] = {p.alpha, p.beta, p.dw_unknown, p.mu, p.fb, p.pg, p.cg, p.fp, p.lam_max, p.lam_ctx_full,
-                        p.lam_short, p.top_gate, p.short_chars, p.short_gate, p.nc_min_chars, p.stick};
+                        p.lam_short, p.top_gate, p.short_chars, p.short_gate, p.nc_min_chars, p.stick, p.qa};
     const auto & n = UnifiedParams::names();
     for (size_t i = 0; i < n.size(); i++) o.set(n[i], JValue::number(v[i]));
     return o;
@@ -634,7 +634,7 @@ struct RerankFilter::Impl {
             x.t = c.text;
             x.o = pos[i];
             x.ty = c.type;
-            if (is_finite(c.quality)) x.q = c.quality;
+            if (is_finite(c.quality)) x.q = x.f.q = c.quality;
             auto it = scores.find(c.text);
             if (it != scores.end() && valid_score(it->second)) x.f.s = it->second;
             auto mi = mrank.find(c.text);

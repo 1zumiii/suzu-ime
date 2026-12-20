@@ -101,6 +101,19 @@ TCASE("rank_unified") {
         f[1].r = 1;
         CHECK_EQ(unified_order(f, p, 0).idx[0], 0);
     }
+    {   // Rime quality：qa·q 计入总分；没有 quality 的候选不加；qa=0 关闭
+        CHECK_EQ(p.qa, 5.0);
+        std::vector<Feat> f(2);
+        f[0].r = 2; f[0].s = -5; f[0].q = 2.0;
+        f[1].r = 1; f[1].s = -5; f[1].q = 1.8;
+        CHECK_EQ(unified_order(f, p, 1).idx[0], 0);
+        CHECK_NEAR(unified_score(f[0], p, 1, -5) - unified_score(f[1], p, 1, -5), p.qa * 0.2 - p.alpha * std::log(2.0), 1e-9);
+        f[1].q.reset();
+        CHECK_EQ(unified_order(f, p, 1).idx[0], 0);
+        UnifiedParams q0 = p;
+        CHECK(q0.set("qa", 0));
+        CHECK_EQ(unified_order(f, q0, 1).idx[0], 1);
+    }
     {   // 无效分与怪词排到最后
         std::vector<Feat> f(3);
         f[0].r = 1; f[0].s = -1; f[0].wd = true;

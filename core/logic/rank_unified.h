@@ -3,6 +3,7 @@
 //
 //   总分 = −alpha·ln(r) + beta·ln(1+dw) + λ·(s − s_max) + U − 模糊音扣分
 //   U    = fb·ln(1+会话词频) + pg·ln(1+词对) + cg·ln(1+纠错记忆) + mu·最近用过 + stick·沿用上一键的首选前缀
+//          + qa·Rime quality（没有 quality 的候选不加）
 // 各项含义、λ 的取法与首位门控见 rank_unified.cpp 开头。
 #pragma once
 #include <optional>
@@ -16,6 +17,7 @@ struct UnifiedParams {
     double lam_max = 1.0, lam_ctx_full = 4, lam_short = 0.5, top_gate = 1.5;
     double short_chars = 3, short_gate = 2.5, nc_min_chars = 6;
     double stick = 1.5;
+    double qa = 5;                  // Rime quality 系数（ime-224 回放选定；内部参数，不进设置界面）
 
     // 按名字取、设参数（配置 llm_rerank/unified/<名字> 与测试用）；名字不认识时返回 false
     bool set(const std::string & name, double v);
@@ -32,12 +34,13 @@ struct Feat {
     double rec = 0;                 // 最近用过（0 或 1）
     bool fz = false;                // 模糊音
     bool stk = false;               // 沿用上一键首选的前缀
+    std::optional<double> q;        // Rime quality
     int id = 0;                     // 调用方用来找回候选的编号
 };
 
 // 排序解释用（SUZU_RANK_EXPLAIN）：unified_score 当场写下的各项。默认构建不写
 struct UnifiedTerms {
-    double prior = 0, beta = 0, model = 0, fb = 0, pg = 0, cg = 0, mu = 0, fuzzy = 0, stick = 0;
+    double prior = 0, beta = 0, model = 0, fb = 0, pg = 0, cg = 0, mu = 0, fuzzy = 0, stick = 0, qa = 0;
     bool weird = false;          // 怪词：总分 −∞，其余项未执行
     bool model_on = false;       // λ > 0，模型项参与
     bool model_missing = false;  // λ > 0 而模型分无效：总分 −∞，其后各项未执行

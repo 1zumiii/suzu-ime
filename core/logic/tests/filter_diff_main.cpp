@@ -182,7 +182,13 @@ int main() {
         std::string got_out;
         for (size_t i = 0; i < outl.size(); i++) got_out += (i ? ";" : "") + outl[i];
         const auto & info = st->select_info;
-        const std::string got_rp = (info && info->rp) ? hex(info->rp->encode()) : "-";
+        // 冻结的 Lua 参考早于 ime-224 的 qa（Rime quality 系数）：比对前去掉 ucfg 里的 qa，其余逐字比较
+        std::string rp_text = (info && info->rp) ? info->rp->encode() : "";
+        if (auto at = rp_text.find("\"qa\":"); at != std::string::npos) {
+            const auto end = rp_text.find_first_of(",}", at);
+            rp_text.erase(at, end - at + (rp_text[end] == ',' ? 1 : 0));
+        }
+        const std::string got_rp = (info && info->rp) ? hex(rp_text) : "-";
         const std::string got_ft = info ? hex(info->ft) : "", got_of = info ? hex(info->of) : "";
         std::string why;
         if (got_out != f[12]) why = "out";

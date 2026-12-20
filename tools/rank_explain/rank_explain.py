@@ -49,14 +49,14 @@ def json_safe(value):
 
 
 TOL = 1e-9          # 分项加总与 unified_score 总分的容差（绝对值）；实测见报告 max_abs_diff
-TERM_KEYS = ("prior", "beta", "model", "fb", "pg", "cg", "mu", "fuzzy", "stick")
+TERM_KEYS = ("prior", "beta", "model", "fb", "pg", "cg", "mu", "fuzzy", "stick", "qa")
 TERM_NAMES = {
     "prior": "名次先验 −alpha·ln r", "beta": "词典权重 beta·ln(1+dw)", "model": "模型 λ·(s−s_max)",
     "fb": "会话词频 fb·ln(1+fq)", "pg": "个人词对 pg·ln(1+pr)", "cg": "纠错记忆 cg·ln(1+ch)",
-    "mu": "最近用过 mu·rec", "fuzzy": "模糊音 −fp", "stick": "沿用上一键 +stick",
+    "mu": "最近用过 mu·rec", "fuzzy": "模糊音 −fp", "stick": "沿用上一键 +stick", "qa": "Rime quality qa·q",
 }
-COEF = {"beta": "beta", "fb": "fb", "pg": "pg", "cg": "cg", "mu": "mu", "fuzzy": "fp", "stick": "stick"}
-FEAT_OF = {"fb": "fq", "pg": "pr", "cg": "ch", "mu": "rec", "fuzzy": "fz", "stick": "stk"}
+COEF = {"beta": "beta", "fb": "fb", "pg": "pg", "cg": "cg", "mu": "mu", "fuzzy": "fp", "stick": "stick", "qa": "qa"}
+FEAT_OF = {"fb": "fq", "pg": "pr", "cg": "ch", "mu": "rec", "fuzzy": "fz", "stick": "stk", "qa": "q"}
 KIND_NAMES = {"n": "Rime 原生", "b": "Rime 原生（模型也生成了）", "g": "模型生成", "l": "词图整句", "s": "前缀拼接"}
 SKIP_NAMES = {
     "lt2": "候选不足 2 个，原样输出", "lt2_mixed": "候选不足 2 个，只做了中英混输插入",
@@ -750,6 +750,8 @@ def anon_replay_case(rid, rec):
         if ucfg and k not in ucfg:
             L.append(f"rparam\t{'short_chars' if k == 'short_gate' else k}\t0.0")
             unknown.append(f"ucfg.{k}（旧版记录，按 0）")
+    if ucfg and "qa" not in ucfg:  # ime-224 之前的记录：当时没有 Rime quality 项
+        L.append("rparam\tqa\t0.0")
     hn = rp.get("hn")
     if not isinstance(hn, int):
         unknown.append("hn（未采集，按 0：λ 只能从 lam 字段核对）")
@@ -772,7 +774,7 @@ def anon_replay_case(rid, rec):
             return "NA" if v is None else repr(float(v))
         L.append("rfeat\t" + "\t".join([str(int(e.get("r", i + 1))), nv("s", None), nv("fq"), nv("pr"), nv("ch"),
                                          nv("rec"), str(int(e.get("fz", 0) or 0)), str(int(e.get("wd", 0) or 0)),
-                                         str(int(e.get("stk", 0) or 0)), nv("dw", None)]))
+                                         str(int(e.get("stk", 0) or 0)), nv("dw", None), nv("q", None)]))
     L.append("rrun")
     # 记录里的结果只换成序号：最终首位、所选词在 g 里的下标（文字不出这个函数）
     texts = [e.get("t") for e in g]
