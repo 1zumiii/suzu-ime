@@ -522,7 +522,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         let commitBase = next.commitText == nil ? nil : reader?.freezeCommitBase()
         let inlineInterval = Self.signposter.beginInterval("inline_apply")
         inline.apply(commit: next.commitText, composition: composition,
-                     insert: InlineDiag.insert(client, appID: appID, frontMarked: inline.marked?.text.utf16.count ?? 0),
+                     insert: InlineDiag.insert(client, appID: appID, frontMarked: inline.marked?.text.utf16.count ?? 0, next: next),
                      mark: client.setMarkedText(_:selectionRange:replacementRange:)) { [weak self] style, range in
             self?.mark(forStyle: style, at: range) as? [NSAttributedString.Key: Any]
         }
