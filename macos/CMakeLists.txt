@@ -45,7 +45,8 @@ set(SUZU_SHARED_SOURCES
   Shared/Sources/SkinFrame.swift
   Shared/Sources/AppUpdater.swift
   Shared/Sources/MacInputFeatures.swift
-  Shared/Sources/UserDictControlIPC.swift)
+  Shared/Sources/UserDictControlIPC.swift
+  Shared/Sources/DefaultTheme.swift)
 
 set(SUZU_INPUT_SOURCES
   SuzuInput/Sources/App/main.swift
@@ -84,6 +85,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Settings/SkinImport.swift
   SuzuSettings/Sources/Settings/SkinStore.swift
   SuzuSettings/Sources/Settings/ThemeArchive.swift
+  SuzuSettings/Sources/Settings/DefaultThemeInstall.swift
   SuzuSettings/Sources/Settings/ThemeLibraryStore.swift
   SuzuSettings/Sources/Settings/ThemeVerification.swift
   SuzuSettings/Sources/Settings/GalleryView.swift
@@ -190,16 +192,20 @@ target_link_libraries(SuzuSettings PRIVATE suzu_input_core "-framework AppKit" "
 set(_model_catalog "${SUZU_REPO_ROOT}/models.json")
 set(_pleroma_catalog "${SUZU_REPO_ROOT}/pleroma.json")
 set(_dict_catalog "${SUZU_REPO_ROOT}/dicts.json")
+# 新用户的默认外观（方寸画廊的奶油画室），见 assets/default-theme/README.md
+set(_default_theme_zip "${SUZU_REPO_ROOT}/assets/default-theme/cream-studio.zip")
+set(_default_theme_json "${SUZU_REPO_ROOT}/assets/default-theme/cream-studio.json")
 set(_settings_strings "${_settings_res}/zh-Hans.lproj/Localizable.strings")
 set_property(TARGET SuzuSettings APPEND PROPERTY LINK_DEPENDS
-  "${_model_catalog}" "${_pleroma_catalog}" "${_dict_catalog}" "${_settings_strings}" "${_icon_out}/Assets.car" "${_shared_res}/AppIcon.icns")
+  "${_model_catalog}" "${_pleroma_catalog}" "${_dict_catalog}" "${_default_theme_zip}" "${_default_theme_json}"
+  "${_settings_strings}" "${_icon_out}/Assets.car" "${_shared_res}/AppIcon.icns")
 add_dependencies(SuzuSettings SuzuIconAssets)
 add_custom_command(TARGET SuzuSettings POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E rm -f "$<TARGET_FILE:SuzuSettings>.d"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${_model_catalog}" "${_pleroma_catalog}" "${_dict_catalog}" "${_icon_out}/Assets.car"
-    "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/"
+    "${_model_catalog}" "${_pleroma_catalog}" "${_dict_catalog}" "${_default_theme_zip}" "${_default_theme_json}"
+    "${_icon_out}/Assets.car" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_shared_res}/AppIcon.icns" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/SuzuBrand.icns"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/zh-Hans.lproj"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_settings_strings}"

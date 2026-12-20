@@ -63,6 +63,7 @@ func runSelfCheck(dirPath: String) -> Int32 {
         try checkSkinBackground()
         try checkFrameSlices()
         try checkThemeArchive(in: dirURL)
+        try checkDefaultTheme(in: dirURL)
         try MainActor.assumeIsolated {
             try checkAppearanceObservation(in: dirURL)
             try checkStarLayers()

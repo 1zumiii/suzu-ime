@@ -29,6 +29,8 @@ do {
     exit(EXIT_FAILURE)
 }
 SuzuApp.userDataURL = support
+// 从没用过 Suzu 的新用户：留标记，设置程序打开时装上默认外观。要在核心启动前判断，核心会写 installation.yaml
+DefaultTheme.markIfNewUser(support)
 
 // 核心与方案数据从版本目录运行（见 CoreRuntime），升级时可在进程内换核心。准备失败时直接用应用包里的文件，
 // 这时不能换核心，升级照旧结束进程。
