@@ -57,6 +57,23 @@ while IFS=$'\t' read -r repo revision file sha size vocab_sha vocab_size; do
 done < <(jq -r '.models[] | [.repo, .revision, .file, (.sha256 | ascii_downcase), (.size | tostring),
                               (.vocab_sha256 | ascii_downcase), (.vocab_size | tostring)] | @tsv' models.json)
 
+# 词库各版本在上游仓库的提交时间：客户端比较词库新旧要用，GitHub API 连不上时读镜像上的这份。
+# 取 dicts.json 历次版本里出现过的提交，已记下的不再查
+s3 get-object --key catalog/commits.json "$work_dir/commits.json" > /dev/null 2>&1 || echo '{}' > "$work_dir/commits.json"
+while IFS=$'\t' read -r slug sha; do
+  [[ $slug =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && $sha =~ ^[0-9a-f]{40}$ ]] || continue
+  jq -e --arg sha "$sha" 'has($sha)' "$work_dir/commits.json" > /dev/null && continue
+  date=$(gh api "repos/$slug/commits/$sha" --jq .commit.committer.date 2> /dev/null) || continue
+  [[ $date =~ ^[0-9T:-]+Z$ ]] || continue
+  jq --arg sha "$sha" --arg date "$date" '.[$sha] = $date' "$work_dir/commits.json" > "$work_dir/commits.next"
+  mv "$work_dir/commits.next" "$work_dir/commits.json"
+done < <(for rev in $(git log --format=%H -- dicts.json); do
+           git show "$rev:dicts.json" | jq -r '.packs[]? | select(.repo and .commit)
+             | [(.repo | sub("^https://github.com/"; "") | sub("\\.git$"; "")), .commit] | @tsv' 2> /dev/null || true
+         done | sort -u)
+s3 put-object --key catalog/commits.json --body "$work_dir/commits.json" \
+  --content-type 'application/json; charset=utf-8' --cache-control 'public, max-age=300' > /dev/null
+
 for catalog in dicts.json models.json; do
   s3 put-object --key "catalog/$catalog" --body "$catalog" \
     --content-type 'application/json; charset=utf-8' --cache-control 'public, max-age=300' > /dev/null
