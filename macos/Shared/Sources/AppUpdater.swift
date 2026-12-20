@@ -360,7 +360,16 @@ enum AppUpdater {
         do {
             return try await download(release, from: release.assetURL, sha256: release.assetSHA256, progress: progress)
         } catch {
-            guard !ReleaseMirror.isCancellation(error), release.assetURL.host == "github.com",
+            guard !ReleaseMirror.isCancellation(error) else { throw error }
+            // 发布信息本来就取自镜像（GitHub 整个连不上）：Cloudflare 那条线下载失败时换 EdgeOne
+            if release.assetURL.host == ReleaseMirror.base.host {
+                let rest = Array(ReleaseMirror.alternates(release.assetURL).dropFirst())
+                guard !rest.isEmpty else { throw error }
+                return try await ReleaseMirror.firstSuccess(rest) {
+                    try await download(release, from: $0, sha256: release.assetSHA256, progress: progress)
+                }
+            }
+            guard release.assetURL.host == "github.com",
                   let mirror = try? await fetchMirrorRelease(), mirror.assetName == release.assetName else { throw error }
             return try await ReleaseMirror.firstSuccess(ReleaseMirror.alternates(mirror.assetURL)) {
                 try await download(release, from: $0, sha256: release.assetSHA256 ?? mirror.assetSHA256, progress: progress)

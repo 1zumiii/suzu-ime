@@ -364,6 +364,14 @@ public static class UpdateService
             return await DownloadFromAsync(release, release.AssetUrl, release.AssetSha256, current, progress, ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested &&
+                                   release.AssetUrl.StartsWith(ReleaseMirror.Base, StringComparison.Ordinal) &&
+                                   ex is HttpRequestException or IOException or InvalidDataException or TaskCanceledException)
+        {
+            // 发布信息本来就取自镜像（GitHub 整个连不上）：Cloudflare 那条线下载失败时换 EdgeOne
+            return await ReleaseMirror.FirstOfAsync(ReleaseMirror.Alternates(release.AssetUrl).Skip(1),
+                url => DownloadFromAsync(release, url, release.AssetSha256, current, progress, ct), ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested &&
                                    release.AssetUrl.StartsWith("https://github.com/", StringComparison.Ordinal) &&
                                    ex is HttpRequestException or IOException or InvalidDataException or TaskCanceledException)
         {
