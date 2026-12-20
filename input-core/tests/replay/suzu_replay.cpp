@@ -129,10 +129,18 @@ std::vector<KeyToken> parse_key_sequence(const std::string & seq) {
                     i = end + 1;
                     continue;
                 }
+                // {shift}：与 macOS 前端短按左 Shift 松开时发给 Rime 的一对事件相同（按下带 Shift 位，松开带 Release 位）
+                if (name == "shift") {
+                    out.push_back({0xffe1, 1 << 0, "{shift}"});
+                    out.push_back({0xffe1, 1 << 30, "{shift-up}"});
+                    i = end + 1;
+                    continue;
+                }
             }
         }
         unsigned char ch = static_cast<unsigned char>(seq[i]);
-        out.push_back({static_cast<int32_t>(ch), 0, std::string(1, seq[i])});
+        // 大写字母按住 Shift 打出：带 Shift 位，与 macOS 前端一致
+        out.push_back({static_cast<int32_t>(ch), (ch >= 'A' && ch <= 'Z') ? 1 << 0 : 0, std::string(1, seq[i])});
         ++i;
     }
     return out;
