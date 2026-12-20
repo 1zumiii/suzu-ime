@@ -163,23 +163,12 @@ final class OnlineGallery: ObservableObject {
     func load() async {
         phase = .loading
         do {
-            let catalog: GalleryCatalog
-            do {
-                // 官方源（GitHub）只等一小会儿：被墙时连接常常既不失败也不返回，等满 30 秒才换镜像太慢
-                catalog = try Self.decodeCatalog(try await fetch(catalogURL, timeout: isCustomSource ? nil : Self.officialTimeout))
-                contentBase = catalogURL
-            } catch {
-                // 官方源连不上，或返回的不是画廊索引（拦截页、错误页）时，读 Suzu 镜像上的同一份索引；
-                // 外观包照样核对哈希和官方签名
-                guard !isCustomSource, !ReleaseMirror.isCancellation(error) else { throw error }
-                var mirrored: (GalleryCatalog, URL)?
-                for url in ReleaseMirror.alternates(Self.mirrorCatalogURL) where mirrored == nil {
-                    try Task.checkCancellation()
-                    if let d = try? await fetch(url), let c = try? Self.decodeCatalog(d) { mirrored = (c, url) }
-                }
-                guard let mirrored else { throw error }
-                (catalog, contentBase) = mirrored
-            }
+            // 官方源（GitHub）与两条镜像线路同时请求，先拿到有效索引的就用，其余取消。
+            // 不用先等官方源超时：被墙时连接常常既不失败也不返回；返回拦截页、错误页的同样算失败。
+            // 外观包照样核对哈希和官方签名
+            let sources = isCustomSource ? [catalogURL] : [catalogURL] + ReleaseMirror.alternates(Self.mirrorCatalogURL)
+            let (catalog, base) = try await firstCatalog(sources)
+            contentBase = base
             themes = catalog.themes
             phase = .loaded
         } catch {
@@ -226,8 +215,32 @@ final class OnlineGallery: ObservableObject {
         return .installed(localId: local.id)
     }
 
-    /// 官方源读索引最多等多久，超时就换镜像
-    static let officialTimeout: TimeInterval = 8
+    /// 同时读几个地址的索引，返回最先读到的有效的一份；都失败时抛出第一个地址（官方源）的错误
+    private func firstCatalog(_ urls: [URL]) async throws -> (GalleryCatalog, URL) {
+        try await withThrowingTaskGroup(of: (Int, Data?, Error?).self) { group in
+            for (i, url) in urls.enumerated() {
+                group.addTask { [self] in
+                    do {
+                        let data = try await fetch(url)
+                        _ = try Self.decodeCatalog(data)
+                        return (i, data, nil)
+                    } catch {
+                        return (i, nil, error)
+                    }
+                }
+            }
+            var errors: [Int: Error] = [:]
+            for try await (i, data, error) in group {
+                if let data {
+                    group.cancelAll()
+                    return (try Self.decodeCatalog(data), urls[i])
+                }
+                errors[i] = error
+            }
+            try Task.checkCancellation()
+            throw errors[0] ?? OnlineGalleryError.badStatus(0)
+        }
+    }
 
     nonisolated static func decodeCatalog(_ data: Data) throws -> GalleryCatalog {
         let catalog = try JSONDecoder().decode(GalleryCatalog.self, from: data)
@@ -235,10 +248,8 @@ final class OnlineGallery: ObservableObject {
         return catalog
     }
 
-    nonisolated private func fetch(_ url: URL, limit: Int = ThemeArchive.limit, timeout: TimeInterval? = nil) async throws -> Data {
-        var request = URLRequest(url: url.absoluteURL)
-        if let timeout { request.timeoutInterval = timeout }
-        let (data, response) = try await session.data(for: request)
+    nonisolated private func fetch(_ url: URL, limit: Int = ThemeArchive.limit) async throws -> Data {
+        let (data, response) = try await session.data(from: url.absoluteURL)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
             throw OnlineGalleryError.badStatus(http.statusCode)
         }

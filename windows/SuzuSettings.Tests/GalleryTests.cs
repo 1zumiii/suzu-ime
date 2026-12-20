@@ -343,7 +343,10 @@ public sealed class GalleryTests : IDisposable
         GalleryCatalogTheme theme = online.Themes.Single();
         string file = await online.DownloadAsync(theme, Path.Combine(_dir, "dl"));
         Assert.Equal(zip, File.ReadAllBytes(file));
-        Assert.Equal(new[] { "/1zumiii/suzu-gallery/main/catalog.json", "/gallery/catalog.json", "/gallery/packages/SakuraNap.zip" }, h.Requests);
+        // 官方源与镜像同时请求，官方源 404，用镜像的索引，外观包也从镜像取
+        Assert.Contains("/1zumiii/suzu-gallery/main/catalog.json", h.Requests);
+        Assert.Contains("/gallery/catalog.json", h.Requests);
+        Assert.Equal("/gallery/packages/SakuraNap.zip", h.Requests.Last());
 
         // 镜像上的包被改过时照样拒绝
         h.Files["/gallery/packages/SakuraNap.zip"] = zip.Concat(new byte[] { 0 }).ToArray();
@@ -376,20 +379,25 @@ public sealed class GalleryTests : IDisposable
         {
             schemaVersion = 1, themes = new[] { ThemeJson("sakura", "SakuraNap.zip", zip, SakuraDigest, null) },
         });
-        TimeSpan saved = OnlineGallery.OfficialTimeout;
-        OnlineGallery.OfficialTimeout = TimeSpan.FromMilliseconds(200);
-        try
+        var online = new OnlineGallery(new HttpClient(h), null, Path.Combine(_dir, "blocked-state-" + hang));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        await online.LoadAsync();
+        Assert.Single(online.Themes);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task Official_source_wins_when_it_answers()
+    {
+        var h = new FakeHandler();
+        h.Files["/1zumiii/suzu-gallery/main/catalog.json"] = JsonSerializer.SerializeToUtf8Bytes(new
         {
-            var online = new OnlineGallery(new HttpClient(h), null, Path.Combine(_dir, "blocked-state-" + hang));
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            await online.LoadAsync();
-            Assert.Single(online.Themes);
-            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5));
-        }
-        finally
-        {
-            OnlineGallery.OfficialTimeout = saved;
-        }
+            schemaVersion = 1, themes = new[] { ThemeJson("new", "New.zip", new byte[] { 1 }, null, null) },
+        });
+        h.Files["/gallery/catalog.json"] = JsonSerializer.SerializeToUtf8Bytes(new { schemaVersion = 1, themes = Array.Empty<object>() });
+        var online = new OnlineGallery(new HttpClient(h), null, Path.Combine(_dir, "official-state"));
+        await online.LoadAsync();
+        Assert.Equal("new", online.Themes.Single().Id);
     }
 
     [Fact]
