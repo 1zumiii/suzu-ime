@@ -49,6 +49,7 @@ final class SettingsStore: ObservableObject {
     @Published var previousAppearance: AppearanceSettings?
 
     @Published var emojiEntries: [SettingsBridge.EmojiEntry] = []
+    private var savedEmojiEntries: [SettingsBridge.EmojiEntry] = []
     @Published var emojiStatusText: String?
     @Published var emojiErrorText: String?
     @Published var emojiDirty: Bool = false
@@ -98,7 +99,9 @@ final class SettingsStore: ObservableObject {
         self.rimeDir = rimeDir
         let loadedAppearance = AppearanceSettings.load(from: userDataDir)
         self.draft = AppearanceDraft(loadedAppearance)
-        self.emojiEntries = SettingsBridge.loadEmojiEntries(userDataDir: userDataDir)
+        let mappings = SettingsBridge.loadEmojiEntries(userDataDir: userDataDir)
+        self.emojiEntries = mappings
+        self.savedEmojiEntries = mappings
         self.statusInfo = SettingsBridge.inspectStatus(userDataDir: userDataDir)
         let loadedUpdate = UpdateState.load(from: userDataDir)
         self.updateState = loadedUpdate
@@ -344,6 +347,7 @@ final class SettingsStore: ObservableObject {
 
     func reloadEmoji() {
         emojiEntries = SettingsBridge.loadEmojiEntries(userDataDir: userDataDir)
+        savedEmojiEntries = emojiEntries
         emojiDirty = false
         emojiErrorText = nil
         emojiStatusText = nil
@@ -364,10 +368,15 @@ final class SettingsStore: ObservableObject {
     func saveEmoji() {
         emojiErrorText = nil
         emojiStatusText = nil
+        let current = SettingsBridge.loadEmojiEntries(userDataDir: userDataDir)
+        guard savedEmojiEntries.elementsEqual(current, by: { $0.key == $1.key && $0.candidates == $1.candidates }) else {
+            emojiDirty = true
+            emojiErrorText = String(localized: "候选映射已在其他地方更新。请先保留本次修改，再从更多操作中重新读取。")
+            return
+        }
         do {
             let count = try SettingsBridge.saveEmojiEntries(userDataDir: userDataDir, entries: emojiEntries)
-            emojiEntries = SettingsBridge.loadEmojiEntries(userDataDir: userDataDir)
-            emojiDirty = false
+            reloadEmoji()
             emojiStatusText = String(localized: "已保存 \(count) 条映射，几秒内生效")
             AppToast.shared.show(emojiStatusText ?? "", .success)
             refreshStatus()

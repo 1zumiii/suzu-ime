@@ -148,6 +148,9 @@ struct EmojiMappingView: View {
             .padding(.vertical, 12)
             .appToastClearance(50)   // 浮动通知显示在这一栏上方
         }
+        .onAppear {
+            if editingId == nil && !store.emojiDirty { store.reloadEmoji() }
+        }
     }
 
     private func displayRow(_ entry: SettingsBridge.EmojiEntry) -> some View {

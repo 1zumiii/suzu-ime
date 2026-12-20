@@ -66,6 +66,7 @@ func runSelfCheck(dirPath: String) -> Int32 {
         try checkDefaultTheme(in: dirURL)
         try MainActor.assumeIsolated {
             try checkAppearanceObservation(in: dirURL)
+            try checkMappingSync(in: dirURL)
             try checkStarLayers()
             try checkInputFeatures(in: dirURL)
             try checkFuzzyPenaltySync(in: dirURL)
@@ -127,6 +128,23 @@ private func checkSettingsMenu() throws {
         context: nil, characters: "q", charactersIgnoringModifiers: "q", isARepeat: false, keyCode: 12
     ), app.mainMenu?.performKeyEquivalent(with: event) == true, probe.received else {
         throw NSError(domain: "SuzuSettings", code: 1, userInfo: [NSLocalizedDescriptionKey: "⌘Q 未到达退出命令"])
+    }
+}
+
+@MainActor
+private func checkMappingSync(in parent: URL) throws {
+    let dir = parent.appendingPathComponent("mapping-sync")
+    _ = try SettingsBridge.saveEmojiEntries(userDataDir: dir, entries: [])
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let store = SettingsStore(userDataDir: dir, rimeDir: dir.appendingPathComponent("Rime")) { _ in }
+    store.emojiEntries = [.init(key: "a", candidates: "甲")]
+    let incoming = [SettingsBridge.EmojiEntry(key: "b", candidates: "乙")]
+    _ = try SettingsBridge.saveEmojiEntries(userDataDir: dir, entries: incoming)
+    store.saveEmoji()
+    let blocked = store.emojiErrorText != nil && store.emojiEntries.first?.key == "a"
+    store.reloadEmoji()
+    guard blocked, store.emojiEntries.first?.key == "b" else {
+        throw NSError(domain: "SuzuSettings", code: 1, userInfo: [NSLocalizedDescriptionKey: "旧编辑内容覆盖了同步映射"])
     }
 }
 
