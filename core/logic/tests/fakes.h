@@ -76,6 +76,8 @@ struct FakeHost : SessionHost {
     std::string input() const override { return in; }
     std::vector<CommitRecord> commit_history() const override { return history; }
     std::optional<std::string> commit_text() const override { return ctext; }
+    std::string confirmed;   // 分段选词已选定、未上屏的文字
+    std::string confirmed_text() const override { return confirmed; }
     std::string user_dir() const override { return ud; }
     std::string shared_dir() const override { return sd; }
     std::optional<std::string> reverse_lookup(const std::string &, const std::string & ch) override {

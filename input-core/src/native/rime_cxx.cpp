@@ -34,6 +34,8 @@
 #include <rime/translation.h>
 #include <rime/translator.h>
 
+#include "native/rime_convert.h"   // 用到 Rime 头文件，放在它们之后
+
 namespace suzu::input::native {
 
 namespace {
@@ -57,19 +59,6 @@ rime::Engine * engine_of(const rime::an<rime::Session> & s) {
 rime::Context * context_of(RimeSid sid) {
     auto s = session_of(sid);
     return s ? s->context() : nullptr;
-}
-
-logic::Cand to_cand(const rime::an<rime::Candidate> & c, int src) {
-    logic::Cand x;
-    x.text = c->text();
-    x.type = c->type();
-    x.comment = c->comment();
-    x.preedit = c->preedit();
-    x.start = c->start();
-    x.end = c->end();
-    x.quality = c->quality();
-    x.src = src;
-    return x;
 }
 
 class RimeConfigReader : public logic::ConfigReader {
@@ -159,6 +148,7 @@ public:
         if (!c) return std::nullopt;
         return c->GetCommitText();
     }
+    std::string confirmed_text() const override { return confirmed_text_of(context_of(sid_)); }
     std::string user_dir() const override {
         return rime::Service::instance().deployer().user_data_dir.u8string();
     }

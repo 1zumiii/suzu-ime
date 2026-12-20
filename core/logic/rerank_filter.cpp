@@ -1462,7 +1462,7 @@ const FilterConfig & RerankFilter::config() {
     return *cfg_;
 }
 
-std::string RerankFilter::context_text() { return session_context(host_, st_, ai_); }
+std::string RerankFilter::context_text() { return live_context(host_, st_, ai_); }
 
 bool RerankFilter::is_fuzzy(const Cand & c, const std::string & input) {
     Impl im(*this, config());

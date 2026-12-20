@@ -35,6 +35,8 @@ public:
     virtual std::string input() const = 0;
     virtual std::vector<CommitRecord> commit_history() const = 0;
     virtual std::optional<std::string> commit_text() const = 0;   // ctx:get_commit_text()
+    // 分段选词时，组合里当前段之前已经选定、还没上屏的文字。没有分段时为空
+    virtual std::string confirmed_text() const { return {}; }
     virtual std::string user_dir() const = 0;
     virtual std::string shared_dir() const = 0;
     virtual bool is_weasel() const { return false; }

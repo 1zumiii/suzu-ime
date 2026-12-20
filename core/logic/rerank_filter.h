@@ -46,4 +46,10 @@ private:
 // 取 RerankFilter 与处理器共用的上文（原 _G.ai_rerank_context_get）
 std::string session_context(SessionHost & host, SessionState & st, AiBackend * ai, const std::string & extra = "");
 
+// 组字过程中的有效上文：session_context 再接上分段选词已选定、未上屏的文字。
+// 排序、预解码与缓存都用它；上屏通知里组合还没清空，按上屏文字算，不能再接一次
+inline std::string live_context(SessionHost & host, SessionState & st, AiBackend * ai) {
+    return session_context(host, st, ai, host.confirmed_text());
+}
+
 }  // namespace suzu::logic
