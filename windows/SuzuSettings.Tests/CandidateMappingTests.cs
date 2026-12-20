@@ -124,6 +124,47 @@ public class CandidateMappingTests : IDisposable
     }
 
     [Fact]
+    public async Task Saving_keeps_entries_synced_in_while_the_page_was_open()
+    {
+        CandidateMappingStore.Save(_dir, new[] { new CandidateMapping("haha", "😄"), new CandidateMapping("hehe", "😁") });
+        var vm = new CandidateMappingViewModel(new RecordingFeedback(), new CountingBusy(), null, () => _dir);
+        await vm.ActivateAsync(CancellationToken.None);
+
+        // 页面开着时同步写进了别的设备的映射
+        CandidateMappingStore.Save(_dir, new[]
+        {
+            new CandidateMapping("haha", "😄"), new CandidateMapping("hehe", "😁"), new CandidateMapping("xixi", "🤭"),
+        });
+
+        // 改一条：同步进来的 xixi 不能被旧列表覆盖掉
+        vm.Rows[0].BeginEdit();
+        vm.Rows[0].EditCandidates = "😄 😆";
+        await vm.Rows[0].CommitAsync();
+        Assert.Equal(new[]
+        {
+            new CandidateMapping("haha", "😄 😆"), new CandidateMapping("hehe", "😁"), new CandidateMapping("xixi", "🤭"),
+        }, CandidateMappingStore.Load(_dir));
+        Assert.Equal(3, vm.Rows.Count);
+
+        // 再同步删掉 hehe，页面上没刷新就删 haha：只删 haha，不把 hehe 写回去
+        CandidateMappingStore.Save(_dir, new[] { new CandidateMapping("haha", "😄 😆"), new CandidateMapping("xixi", "🤭") });
+        vm.Rows[0].BeginEdit();
+        vm.Rows[0].Cancel();
+        await vm.Rows[0].RemoveAsync();
+        Assert.Equal(new[] { new CandidateMapping("xixi", "🤭") }, CandidateMappingStore.Load(_dir));
+    }
+
+    [Fact]
+    public void Apply_matches_by_key_when_sync_changed_the_candidates()
+    {
+        var current = new List<CandidateMapping> { new("haha", "😂") };
+        Assert.Equal(new[] { new CandidateMapping("haha", "😄") },
+            CandidateMappingStore.Apply(current, new CandidateMapping("haha", "😁"), new CandidateMapping("haha", "😄")));
+        Assert.Empty(CandidateMappingStore.Apply(current, new CandidateMapping("haha", "😁"), null));
+        Assert.Equal(2, CandidateMappingStore.Apply(current, null, new CandidateMapping("xixi", "🤭")).Count);
+    }
+
+    [Fact]
     public async Task Invalid_commit_keeps_editing_and_file_untouched()
     {
         CandidateMappingStore.Save(_dir, new[] { new CandidateMapping("haha", "😄") });

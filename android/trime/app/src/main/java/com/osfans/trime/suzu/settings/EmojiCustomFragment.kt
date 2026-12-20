@@ -45,6 +45,28 @@ object EmojiCustom {
         }
     }.getOrDefault(emptyList())
 
+    /**
+     * 在 [current] 上只改一条：old 为 null 表示新增，next 为 null 表示删除。
+     * 先按键和候选找原条目，找不到（期间被同步改过）再只按键找；编辑时都找不到就新增。
+     */
+    fun merged(current: List<Entry>, old: Entry?, next: Entry?): List<Entry> {
+        val list = current.toMutableList()
+        var i = if (old == null) -1 else list.indexOf(old)
+        if (i < 0 && old != null) i = list.indexOfFirst { it.key == old.key }
+        when {
+            next == null -> if (i >= 0) list.removeAt(i)
+            i >= 0 -> list[i] = next
+            else -> list += next
+        }
+        return list
+    }
+
+    /**
+     * 重新读文件，只把这一处改动应用上去再写回。不整份写回页面上的列表：
+     * 页面打开期间可能来过同步，旧列表会覆盖掉同步进来的条目，下次同步时它们会被当成删除传到别的设备。
+     */
+    fun change(old: Entry?, next: Entry?) = save(merged(load(), old, next))
+
     fun save(list: List<Entry>) {
         val tmp = DataManager.userDataDir.resolve("emoji_custom.txt.tmp")
         tmp.writeText(HEADER + list.joinToString("") { "${it.key}\t${it.emoji}\n" })
@@ -110,7 +132,7 @@ class EmojiCustomFragment : PaddingPreferenceFragment() {
                 addView(
                     ctx.dialogActionRow("delete_outline", getString(R.string.suzu_delete_mapping)) {
                         dialog.dismiss()
-                        save(list.filterIndexed { i, _ -> i != index })
+                        change(old, null)
                     },
                     LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                         topMargin = pad / 2
@@ -128,10 +150,7 @@ class EmojiCustomFragment : PaddingPreferenceFragment() {
             confirm = SheetButton(getString(R.string.suzu_save)) {
                 val k = keyValue() ?: return@SheetButton
                 val e = candidateValue() ?: return@SheetButton
-                val next = list.toMutableList()
-                val entry = EmojiCustom.Entry(k, e)
-                if (index == null) next += entry else next[index] = entry
-                save(next)
+                change(old, EmojiCustom.Entry(k, e))
             },
             cancel = getString(android.R.string.cancel),
             configureConfirm = { button ->
@@ -146,8 +165,8 @@ class EmojiCustomFragment : PaddingPreferenceFragment() {
         dialog.show()
     }
 
-    private fun save(list: List<EmojiCustom.Entry>) {
-        runCatching { EmojiCustom.save(list) }
+    private fun change(old: EmojiCustom.Entry?, next: EmojiCustom.Entry?) {
+        runCatching { EmojiCustom.change(old, next) }
             .onFailure { context?.let { c -> c.toast(c.getString(R.string.suzu_save_failed, it.message)) } }
         build()
     }

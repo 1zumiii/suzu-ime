@@ -40,6 +40,31 @@ public static class CandidateMappingStore
 
     public static string PathIn(string userDir) => Path.Combine(userDir, FileName);
 
+    /// <summary>
+    /// 在文件现有内容上只改一条：old 为 null 表示新增，next 为 null 表示删除。
+    /// 先按键和候选找原条目，找不到（期间被同步改过）再只按键找；编辑时都找不到就新增。
+    /// 保存时以文件为准，页面打开期间同步进来的条目不会被旧列表覆盖，也就不会在下次同步时被当成删除。
+    /// </summary>
+    public static List<CandidateMapping> Apply(IReadOnlyList<CandidateMapping> current, CandidateMapping? old, CandidateMapping? next)
+    {
+        var list = current.ToList();
+        int i = old == null ? -1 : list.IndexOf(old);
+        if (i < 0 && old != null) i = list.FindIndex(m => m.Key == old.Key);
+        if (next == null)
+        {
+            if (i >= 0) list.RemoveAt(i);
+        }
+        else if (i >= 0)
+        {
+            list[i] = next;
+        }
+        else
+        {
+            list.Add(next);
+        }
+        return list;
+    }
+
     /// <summary>读出全部映射；文件不存在时为空表。跳过注释、空行和格式不对的行。</summary>
     public static List<CandidateMapping> Load(string userDir)
     {

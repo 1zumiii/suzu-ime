@@ -155,7 +155,7 @@ public sealed partial class CandidateMappingViewModel : PageViewModelBase
         bool wasNew = row.IsNewDraft;
         row.Key = k;
         row.Candidates = c;
-        if (await SaveAsync())
+        if (await SaveAsync(wasNew ? null : new CandidateMapping(oldKey, oldCandidates), new CandidateMapping(k, c)))
         {
             row.IsNewDraft = false;
             row.IsEditing = false;
@@ -195,7 +195,8 @@ public sealed partial class CandidateMappingViewModel : PageViewModelBase
         if (Editing == row) SetEditing(null);
         if (!Rows.Remove(row)) return;
         if (row.IsNewDraft) return;
-        if (!await SaveAsync()) Load();
+        await SaveAsync(new CandidateMapping(row.Key, row.Candidates), null);
+        Load();
     }
 
     /// <summary>重新读取文件，放弃正在编辑的内容。</summary>
@@ -206,14 +207,16 @@ public sealed partial class CandidateMappingViewModel : PageViewModelBase
         return Task.CompletedTask;
     });
 
-    /// <summary>把所有已提交的行写入文件；失败时在底部状态行显示原因。</summary>
-    private Task<bool> SaveAsync()
+    /// <summary>
+    /// 重新读文件，只把这一处改动（新增、修改或删除）应用上去再写回；失败时在底部状态行显示原因。
+    /// 不整份写回页面上的列表：页面打开期间可能来过同步，旧列表会覆盖掉同步进来的条目。
+    /// </summary>
+    private Task<bool> SaveAsync(CandidateMapping? old, CandidateMapping? next)
     {
         try
         {
-            CandidateMappingStore.Save(ResolveUserDir(),
-                Rows.Where(r => !r.IsNewDraft || r == Editing)
-                    .Select(r => new CandidateMapping(r.Key, r.Candidates)).ToList());
+            string dir = ResolveUserDir();
+            CandidateMappingStore.Save(dir, CandidateMappingStore.Apply(CandidateMappingStore.Load(dir), old, next));
             ErrorText = "";
             return Task.FromResult(true);
         }
