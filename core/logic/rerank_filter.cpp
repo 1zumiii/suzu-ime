@@ -1166,7 +1166,7 @@ struct RerankFilter::Impl {
         };
 
         const std::string context = strip_spaces(f.context_text());
-        if (rp) rp->set("c", JValue::str(tail_chars(context, 30)));
+        if (rp) { rp->set("c", JValue::str(context)); rp->set("cw", JValue::integer(llm ? llm->context_chars() : 0)); rp->set("cv", JValue::integer(2)); }
         const int kmax = cand_limit(!all.empty() && all[0].type == "sentence");
         std::vector<std::string> cands;
         for (size_t i = 0; i < all.size() && static_cast<int>(i) < kmax; i++) cands.push_back(all[i].text);

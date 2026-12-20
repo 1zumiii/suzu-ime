@@ -11,6 +11,7 @@
 #include "logic/candidate.h"
 #include "logic/json.h"
 #include "logic/select_info.h"
+#include "logic/shared.h"
 
 namespace suzu::logic {
 
@@ -24,8 +25,8 @@ public:
     void on_select(const std::vector<CommitRecord> & history, const std::optional<Selection> & s, bool ai_on,
                    bool no_log);
     void on_commit(const std::vector<CommitRecord> & history, bool no_log);
-    // 点击或拖动光标后清上文时：记一次失步
-    void note_reset(bool no_log);
+    // 点击或拖动光标后清上文时：记一次失步。在清空之前调用，顺带记下这次清空实际作废了什么（只有数字）
+    void note_reset(bool no_log, const SessionState & st);
     // 每次按键（按键抬起不调用）
     void on_key(const std::vector<CommitRecord> & history, const std::string & input, const std::string & repr,
                 bool ascii_mode, bool no_log);

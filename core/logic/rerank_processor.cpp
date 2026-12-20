@@ -563,13 +563,13 @@ void RerankProcessor::on_option(const std::string & name) {
     }
     if (name == "ai_ctx_reset" && host_.get_option(name)) {
         host_.set_option(name, false);
+        if (input_log_) input_log_->note_reset(host_.get_option("ai_no_log"), st_);   // 清空前记，带上清掉了什么
         st_.formula_ctx.clear();
         reset_history();
         st_.hist_trust = CtxTrust::Dirty;
         st_.caret_known = false;
         st_.commit_base = host_.commit_history();
         shared().filter_cache.reset();
-        if (input_log_) input_log_->note_reset(host_.get_option("ai_no_log"));
     }
     if (name == "suzu_fix_lookup" && ai_ && ai_->has_lookup()) fix_lookup_option();
 }

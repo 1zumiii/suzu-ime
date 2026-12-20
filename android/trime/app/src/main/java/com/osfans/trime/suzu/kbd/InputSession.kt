@@ -10,6 +10,7 @@ import android.view.inputmethod.EditorInfo
 import com.osfans.trime.ime.keyboard.KeyCommand
 import com.osfans.trime.ime.keyboard.Nav
 import com.osfans.trime.ime.keyboard.Pages
+import com.osfans.trime.suzu.CtxResetDiag
 import com.osfans.trime.suzu.HostDeleteTracker
 import com.osfans.trime.suzu.SuzuAppContext
 import kotlinx.coroutines.CancellationException
@@ -87,6 +88,12 @@ class InputSession(
     private var previewText: String = ""
     private var selectionIndex: Int = 0
     private var lastOwnEditAt: Long = 0L
+    private var lastKeyAt: Long = 0L
+
+    private fun diagReset(reason: Int, deltaStart: Int = 0, selLen: Int = selEnd - selStart) {
+        val now = clock.uptimeMillis()
+        CtxResetDiag.record(reason, composing.isNotEmpty(), deltaStart, selLen, now - lastOwnEditAt, now - lastKeyAt, now)
+    }
 
     // 宿主最近一次报告的选区，startInput 时取输入框给的初值（可能为 -1，表示不知道）
     private var selStart: Int = 0
@@ -149,6 +156,7 @@ class InputSession(
         selEnd = editor.selEnd
         hostDeletes.clear()
         enqueueOption("ai_no_log", editor.isRestricted)
+        diagReset(if (restarting) CtxResetDiag.RESTART else CtxResetDiag.START)
         enqueueOption("ai_ctx_reset", true)
         if (restarting) {
             composing = ""
@@ -190,7 +198,8 @@ class InputSession(
         val jumped = SuzuAppContext.cursorJumped(oldStart, newStart, now - lastOwnEditAt)
         // 自己发出的退格正好落在预计落点：核心按键时已按会话历史截断，这里不再作废。
         // 有待核对的退格而光标落在别处（含输入法自己编辑的时间窗内），说明截断不对应宿主，立即作废
-        val contextStale = when (hostDeletes.onSelection(generation, oldStart, oldEnd, newStart, newEnd, now)) {
+        val deleteCheck = hostDeletes.onSelection(generation, oldStart, oldEnd, newStart, newEnd, now)
+        val contextStale = when (deleteCheck) {
             HostDeleteTracker.Result.LANDED -> false
             HostDeleteTracker.Result.MISMATCH -> true
             HostDeleteTracker.Result.NONE ->
@@ -199,6 +208,13 @@ class InputSession(
         selStart = newStart
         selEnd = newEnd
         if (contextStale) {
+            val reason = when {
+                deleteCheck == HostDeleteTracker.Result.MISMATCH -> CtxResetDiag.DELETE_MISMATCH
+                jumped && newStart == 0 -> CtxResetDiag.JUMP_TO_ZERO
+                jumped -> CtxResetDiag.JUMP
+                else -> CtxResetDiag.SELECTION
+            }
+            diagReset(reason, newStart - oldStart, newEnd - newStart)
             enqueueOption("ai_ctx_reset", true)
         }
         val hasComposition = composingStart != composingEnd
@@ -225,6 +241,7 @@ class InputSession(
     }
 
     override fun onKey(command: KeyCommand) {
+        lastKeyAt = clock.uptimeMillis()
         when (command) {
             is KeyCommand.Char -> {
                 val c = command.char
@@ -736,6 +753,7 @@ class InputSession(
      */
     private fun noteHostDelete() {
         if (!hostDeletes.noteDelete(generation, selStart, selEnd, contextText, clock.uptimeMillis())) {
+            diagReset(CtxResetDiag.DELETE_UNKNOWN)
             enqueueOption("ai_ctx_reset", true)
         }
     }

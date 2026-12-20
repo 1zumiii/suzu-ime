@@ -1,5 +1,6 @@
 #include "logic/input_log.h"
 
+#include <algorithm>
 #include <cstdio>
 
 #include "logic/clock.h"
@@ -172,10 +173,18 @@ void InputLog::on_commit(const std::vector<CommitRecord> & history, bool no_log)
     flush_commits(history, false, no_log);
 }
 
-void InputLog::note_reset(bool no_log) {
+void InputLog::note_reset(bool no_log, const SessionState & st) {
     JValue ev = JValue::object();
     ev.set("k", JValue::str("cut"));
     ev.set("why", JValue::str("click"));
+    // 诊断（ime-230）：hl 清空前会话历史的字数，tr 历史可信度，fc 排序缓存是否有内容，pp 个人词对是否有前一个词。
+    // 四项都为 0 说明这次清空本来就是空操作
+    int hl = 0;
+    for (const auto & h : st.history) hl += std::max(0, utf8_len(h));
+    ev.set("hl", JValue::integer(hl));
+    ev.set("tr", JValue::integer(static_cast<int>(st.hist_trust)));
+    ev.set("fc", JValue::integer(shared().filter_cache ? 1 : 0));
+    ev.set("pp", JValue::integer(shared().pairs.prev() ? 1 : 0));
     write(std::move(ev), no_log);
 }
 

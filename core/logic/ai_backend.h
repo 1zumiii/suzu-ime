@@ -106,6 +106,7 @@ public:
     virtual bool has_fix_note() const { return false; }
     virtual bool has_lookup() const { return false; }
     virtual bool has_host_context() const { return false; }
+    virtual int context_chars() const { return 0; }   // 模型实际用的上文窗口（字），0 为不知道
 
     virtual ScoreOutcome score(const std::string & ctx, const std::vector<std::string> & cands, bool allow_sync) = 0;
     // 非阻塞查询或投递独立批量打分：命中缓存立刻返回 Ready，未命中则后台排队并立刻返回 Pending（不阻塞调用线程）；

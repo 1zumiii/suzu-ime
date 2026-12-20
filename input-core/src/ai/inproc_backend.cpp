@@ -214,6 +214,7 @@ public:
 
     bool prepare(const std::string & ctx) override { return engine().prepare(ctx); }
     bool is_ready() override { return engine().is_ready(); }
+    int context_chars() const override { return effective_context_chars(engine().config().context_chars); }
     void touch() override { engine().touch(); }
     std::string status() override { return "{\"backend\":\"inproc\"," + engine().status_fields() + "}"; }
 
