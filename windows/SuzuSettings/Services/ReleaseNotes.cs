@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -5,8 +6,9 @@ namespace SuzuSettings.Services;
 
 /// <summary>
 /// 更新说明（GitHub Release 的 Markdown）。与 macOS 的 ReleaseNotes.swift、安卓的 ReleaseNotes.kt 同一套块解析：
-/// 只认发布说明实际用到的写法：标题、段落、列表、引用、分隔线、表格和代码块；行内认粗体、斜体、代码和链接。
-/// 不加载远程图片（只显示说明文字），不执行 HTML，不用 WebView2：设置程序为一篇说明拉起浏览器内核不划算。
+/// 只认发布说明实际用到的写法：标题、段落、列表、引用、分隔线、表格、代码块和图片；行内认粗体、斜体、代码和链接。
+/// 图片：独占一行的 Markdown 图片和 HTML 的 img 标签成为图片块，只加载 GitHub 上的 https 图片，其他地址只留说明文字。
+/// 其余 HTML 标签一律去掉、不执行，不用 WebView2：设置程序为一篇说明拉起浏览器内核不划算。
 /// </summary>
 public static class ReleaseNotes
 {
@@ -34,6 +36,12 @@ public static class ReleaseNotes
     public sealed record Code(string Text) : Block;
 
     public sealed record Rule : Block;
+
+    /// <summary>
+    /// 一张图（含 GIF 动图）。Width 取自 img 的 width 属性：WidthIsPercent 时是占可用宽度的百分比，否则是像素上限；
+    /// 为空时按图片原始大小，不超过可用宽度。
+    /// </summary>
+    public sealed record Image(string Url, string Alt, double? Width = null, bool WidthIsPercent = false) : Block;
 
     public sealed record Table(IReadOnlyList<string> Header, IReadOnlyList<IReadOnlyList<string>> Rows) : Block
     {
@@ -88,6 +96,14 @@ public static class ReleaseNotes
                 blocks.Add(new Code(string.Join("\n", body)));
                 continue;
             }
+            if (IsHtmlLine(t))
+            {
+                Flush();
+                foreach (Match img in ImgTag.Matches(t)) AddImage(blocks, ImageFromTag(img.Value));
+                i++;
+                continue;
+            }
+            if (StandaloneImage(t) is { } md) { Flush(); AddImage(blocks, md); i++; continue; }
             if (HeadingOf(t) is { } h) { Flush(); blocks.Add(h); i++; continue; }
             if (IsRule(t)) { Flush(); blocks.Add(new Rule()); i++; continue; }
             if (t.StartsWith('>'))
@@ -158,6 +174,84 @@ public static class ReleaseNotes
         return blocks;
     }
 
+    // ---------------------------------------------------------------- 图片与 HTML
+
+    /// <summary>可以加载的图片域名：发布说明里的图都传在 GitHub 上（附件、仓库文件）。</summary>
+    private static readonly string[] ImageHosts =
+    [
+        "github.com",
+        "raw.githubusercontent.com",
+        "user-images.githubusercontent.com",
+        "private-user-images.githubusercontent.com",
+    ];
+
+    // 只认常见的 HTML 标签名，避免把“<5 ms”之类的正文当成标签
+    private const string HtmlTagNames =
+        "p|div|span|img|br|hr|a|picture|source|center|details|summary|sub|sup|b|i|em|strong|kbd|video";
+
+    private static readonly Regex HtmlTag = new($@"</?(?:{HtmlTagNames})\b[^<>]*/?>", RegexOptions.IgnoreCase);
+    private static readonly Regex ImgTag = new(@"<img\b[^<>]*>", RegexOptions.IgnoreCase);
+    private static readonly Regex Attr = new(@"\b([a-zA-Z-]+)\s*=\s*(?:""([^""]*)""|'([^']*)'|([^\s""'>]+))");
+    private static readonly Regex MdImage = new(@"^\[?!\[([^\]]*)\]\(\s*(\S+?)\s*(?:""[^""]*"")?\)(?:\]\([^)]*\))?$");
+
+    /// <summary>整行只有 HTML 标签（如 GitHub 上居中图片用的 &lt;p align="center"&gt;&lt;img …&gt;&lt;/p&gt;）。</summary>
+    private static bool IsHtmlLine(string t) => t.StartsWith('<') && HtmlTag.Replace(t, "").Trim().Length == 0;
+
+    /// <summary>独占一行的 Markdown 图片，也认外面包一层链接的写法。</summary>
+    private static Image? StandaloneImage(string t)
+    {
+        Match m = MdImage.Match(t);
+        return m.Success ? new Image(m.Groups[2].Value, m.Groups[1].Value) : null;
+    }
+
+    private static Image ImageFromTag(string tag)
+    {
+        var attrs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (Match a in Attr.Matches(tag))
+        {
+            string v = a.Groups[2].Success ? a.Groups[2].Value : a.Groups[3].Success ? a.Groups[3].Value : a.Groups[4].Value;
+            attrs.TryAdd(a.Groups[1].Value, WebUtility.HtmlDecode(v));
+        }
+        double? width = null;
+        bool percent = false;
+        if (attrs.TryGetValue("width", out string? w))
+        {
+            w = w.Trim();
+            percent = w.EndsWith('%');
+            string num = (percent ? w[..^1] : w.EndsWith("px", StringComparison.OrdinalIgnoreCase) ? w[..^2] : w).Trim();
+            if (double.TryParse(num, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture,
+                    out double v) && v > 0)
+            {
+                width = percent ? Math.Min(v, 100) : v;
+            }
+            else
+            {
+                percent = false;
+            }
+        }
+        return new Image(attrs.GetValueOrDefault("src", ""), attrs.GetValueOrDefault("alt", ""), width, percent);
+    }
+
+    /// <summary>只加载 GitHub 上的 https 图片；其他地址退回说明文字，没有说明就不显示。</summary>
+    private static void AddImage(List<Block> blocks, Image img)
+    {
+        if (IsAllowedImage(img.Url)) blocks.Add(img);
+        else if (img.Alt.Trim().Length > 0) blocks.Add(new Paragraph(img.Alt.Trim()));
+    }
+
+    public static bool IsAllowedImage(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) && uri.Scheme == Uri.UriSchemeHttps &&
+        ImageHosts.Contains(uri.Host, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>行内的 HTML 标签：img 换成说明文字，br 换行，其余去掉只留文字。</summary>
+    private static string StripInlineHtml(string s) => HtmlTag.Replace(s, m =>
+    {
+        string tag = m.Value;
+        if (tag.StartsWith("<img", StringComparison.OrdinalIgnoreCase)) return ImageFromTag(tag).Alt;
+        if (tag.StartsWith("<br", StringComparison.OrdinalIgnoreCase)) return "\n";
+        return "";
+    });
+
     private static Heading? HeadingOf(string t)
     {
         int hashes = 0;
@@ -209,11 +303,11 @@ public static class ReleaseNotes
 
     private const string EscapableChars = "\\`*_{}[]()#+-.!|>~";
 
-    /// <summary>行内格式。图片只留说明文字，不加载；反斜杠转义按字面显示。</summary>
+    /// <summary>行内格式。段落中间的图片只留说明文字，不加载；HTML 标签去掉；反斜杠转义按字面显示。</summary>
     public static IReadOnlyList<Span> Inline(string s)
     {
         var spans = new List<Span>();
-        ParseInline(s, new Style(false, false, null), spans);
+        ParseInline(StripInlineHtml(s), new Style(false, false, null), spans);
         return spans;
     }
 

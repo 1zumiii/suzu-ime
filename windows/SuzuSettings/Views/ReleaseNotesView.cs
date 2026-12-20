@@ -2,14 +2,17 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using SuzuSettings.Services;
 
 namespace SuzuSettings.Views;
 
 /// <summary>
 /// 把 <see cref="ReleaseNotes"/> 解析出的块画成原生控件，排版对齐 macOS 的 ReleaseNotesView：
-/// 标题分级加粗，列表带圆点或序号，引用左侧一条强调色竖线，代码块与表格带浅色底板。文字都可选中复制。
+/// 标题分级加粗，列表带圆点或序号，引用左侧一条强调色竖线，代码块与表格带浅色底板，图片居中（GIF 自动播放）。
+/// 文字都可选中复制。
 /// </summary>
 public static class ReleaseNotesView
 {
@@ -104,9 +107,42 @@ public static class ReleaseNotesView
                 };
             case ReleaseNotes.Table t:
                 return BuildTable(t);
+            case ReleaseNotes.Image img:
+                return BuildImage(img);
             default:
                 return new TextBlock();
         }
+    }
+
+    /// <summary>
+    /// 远程图片：不超过可用宽度，按 width 属性限宽（百分比随弹窗宽度变化），居中。加载失败时换成说明文字。
+    /// </summary>
+    private static FrameworkElement BuildImage(ReleaseNotes.Image img)
+    {
+        var host = new Grid();
+        var image = new Image
+        {
+            Source = new BitmapImage(new Uri(img.Url)),   // AutoPlay 默认开：GIF 自动循环播放
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        AutomationProperties.SetName(image, img.Alt);
+        if (img.Width is double w)
+        {
+            if (img.WidthIsPercent) host.SizeChanged += (_, e) => image.MaxWidth = Math.Max(1, e.NewSize.Width * w / 100);
+            else image.MaxWidth = w;
+        }
+        image.ImageFailed += (_, _) =>
+        {
+            host.Children.Clear();
+            if (img.Alt.Trim().Length == 0) return;
+            RichTextBlock alt = Rich(img.Alt.Trim());
+            alt.Foreground = Brush("TextFillColorSecondaryBrush");
+            alt.HorizontalAlignment = HorizontalAlignment.Center;
+            host.Children.Add(alt);
+        };
+        host.Children.Add(image);
+        return host;
     }
 
     private static FrameworkElement BuildTable(ReleaseNotes.Table t)
