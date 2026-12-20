@@ -19,6 +19,72 @@ public static class ReleaseMirror
     public static string[] Alternates(string url) =>
         url.StartsWith(Base, StringComparison.Ordinal) ? new[] { url, BackupBase + url[Base.Length..] } : new[] { url };
 
+    /// <summary>延迟竞速时，前一路还没结果，隔多久加发下一路。</summary>
+    public static TimeSpan HedgeDelay { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// 延迟竞速（hedged requests），用于读名录、清单这类小请求：先发第一路（通常是 GitHub），
+    /// 还没结果时每隔 <see cref="HedgeDelay"/> 加发下一路，某一路失败就立刻发下一路。
+    /// 先拿到有效结果的那路胜出，其余取消；都失败时抛出第一路的错误。GitHub 正常时镜像收不到请求。
+    /// </summary>
+    public static async Task<T> HedgedAsync<T>(IReadOnlyList<Func<CancellationToken, Task<T>>> attempts, CancellationToken ct)
+    {
+        using var race = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var timers = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var running = new List<Task<T>>();
+        var all = new List<Task<T>>();
+        int next = 0;
+        void Launch()
+        {
+            Task<T> t;
+            try
+            {
+                t = attempts[next](race.Token);
+            }
+            catch (Exception ex)
+            {
+                t = Task.FromException<T>(ex);
+            }
+            next++;
+            running.Add(t);
+            all.Add(t);
+        }
+        try
+        {
+            Launch();
+            while (running.Count > 0)
+            {
+                var waits = running.Cast<Task>().ToList();
+                Task? delay = next < attempts.Count ? Task.Delay(HedgeDelay, timers.Token) : null;
+                if (delay != null) waits.Add(delay);
+                Task done = await Task.WhenAny(waits);
+                if (done == delay)
+                {
+                    Launch();
+                    continue;
+                }
+                var finished = (Task<T>)done;
+                running.Remove(finished);
+                if (finished.IsCompletedSuccessfully)
+                {
+                    race.Cancel();
+                    return finished.Result;
+                }
+                if (next < attempts.Count) Launch();
+            }
+            ct.ThrowIfCancellationRequested();
+            return await all[0];
+        }
+        finally
+        {
+            timers.Cancel();
+        }
+    }
+
+    /// <summary>同上，每一路是一个地址。</summary>
+    public static Task<T> HedgedAsync<T>(IEnumerable<string> urls, Func<string, CancellationToken, Task<T>> attempt, CancellationToken ct) =>
+        HedgedAsync(urls.Select(u => (Func<CancellationToken, Task<T>>)(c => attempt(u, c))).ToList(), ct);
+
     /// <summary>依次试每个地址，返回第一个成功的结果；用户取消时不再换线路，都失败时抛出最后一个错误。</summary>
     public static async Task<T> FirstOfAsync<T>(IEnumerable<string> urls, Func<string, Task<T>> body, CancellationToken ct)
     {

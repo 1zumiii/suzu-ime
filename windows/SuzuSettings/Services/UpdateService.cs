@@ -230,16 +230,13 @@ public static class UpdateService
     /// </summary>
     public static async Task<ReleaseInfo?> FetchLatestAsync(SemVer? current, CancellationToken ct)
     {
-        try
+        if (DevReleasesApi() != null) return await FetchFromGitHubAsync(current, ct);
+        // 延迟竞速：先问 GitHub，1 秒还没结果再加读 Suzu 镜像的清单，先拿到的就用；两边都失败时报 GitHub 的错误
+        return await ReleaseMirror.HedgedAsync(new Func<CancellationToken, Task<ReleaseInfo?>>[]
         {
-            return await FetchFromGitHubAsync(current, ct);
-        }
-        catch (Exception ex) when (DevReleasesApi() == null &&
-                                   (ex is HttpRequestException or JsonException || (ex is TaskCanceledException && !ct.IsCancellationRequested)))
-        {
-            if (await ReleaseMirror.FetchAsync(current, ct) is not { } mirror) throw;
-            return mirror;
-        }
+            c => FetchFromGitHubAsync(current, c),
+            async c => await ReleaseMirror.FetchAsync(current, c) ?? throw new HttpRequestException("镜像清单读取失败"),
+        }, ct);
     }
 
     private static async Task<ReleaseInfo?> FetchFromGitHubAsync(SemVer? current, CancellationToken ct)

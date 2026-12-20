@@ -163,8 +163,8 @@ final class OnlineGallery: ObservableObject {
     func load() async {
         phase = .loading
         do {
-            // 官方源（GitHub）与两条镜像线路同时请求，先拿到有效索引的就用，其余取消。
-            // 不用先等官方源超时：被墙时连接常常既不失败也不返回；返回拦截页、错误页的同样算失败。
+            // 延迟竞速：先读官方源（GitHub），1 秒还没结果再加读 Cloudflare、EdgeOne，失败就立刻读下一个，先拿到有效索引的就用。
+            // 返回拦截页、错误页的同样算失败。
             // 外观包照样核对哈希和官方签名
             let sources = isCustomSource ? [catalogURL] : [catalogURL] + ReleaseMirror.alternates(Self.mirrorCatalogURL)
             let (catalog, base) = try await firstCatalog(sources)
@@ -215,31 +215,17 @@ final class OnlineGallery: ObservableObject {
         return .installed(localId: local.id)
     }
 
-    /// 同时读几个地址的索引，返回最先读到的有效的一份；都失败时抛出第一个地址（官方源）的错误
+    /// 延迟竞速读索引：先读第一个地址（官方源），1 秒还没结果再加读下一个，失败就立刻读下一个；
+    /// 返回最先读到的有效的一份，都失败时抛出官方源的错误
     private func firstCatalog(_ urls: [URL]) async throws -> (GalleryCatalog, URL) {
-        try await withThrowingTaskGroup(of: (Int, Data?, Error?).self) { group in
-            for (i, url) in urls.enumerated() {
-                group.addTask { [self] in
-                    do {
-                        let data = try await fetch(url)
-                        _ = try Self.decodeCatalog(data)
-                        return (i, data, nil)
-                    } catch {
-                        return (i, nil, error)
-                    }
-                }
+        let (data, url) = try await ReleaseMirror.hedged(urls.map { url in
+            { @Sendable [self] in
+                let data = try await fetch(url)
+                _ = try Self.decodeCatalog(data)
+                return (data, url)
             }
-            var errors: [Int: Error] = [:]
-            for try await (i, data, error) in group {
-                if let data {
-                    group.cancelAll()
-                    return (try Self.decodeCatalog(data), urls[i])
-                }
-                errors[i] = error
-            }
-            try Task.checkCancellation()
-            throw errors[0] ?? OnlineGalleryError.badStatus(0)
-        }
+        })
+        return (try Self.decodeCatalog(data), url)
     }
 
     nonisolated static func decodeCatalog(_ data: Data) throws -> GalleryCatalog {

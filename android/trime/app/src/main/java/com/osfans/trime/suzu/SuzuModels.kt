@@ -170,9 +170,14 @@ object SuzuModels {
     /** 在后台线程调用：拉取最新名录，成功则更新列表与缓存 */
     fun refresh() {
         loadCache()
-        // raw.githubusercontent.com 连不上时读 Suzu 镜像上的同一份名录
-        val text = (runCatching { fetchCatalog(CATALOG_URL) }.recoverCatching { ReleaseMirror.firstOf(ReleaseMirror.catalogUrls("models.json"), ::fetchCatalog) })
-            .onFailure { Timber.i("Model catalog fetch failed: %s", it.message) }.getOrNull() ?: return
+        // 延迟竞速：先读 GitHub，1 秒还没结果再加读 Suzu 镜像上的同一份名录；读到的不是有效名录（拦截页等）算失败
+        val text = runCatching {
+            ReleaseMirror.hedgedBlocking(
+                (listOf(CATALOG_URL) + ReleaseMirror.catalogUrls("models.json")).map { url ->
+                    { fetchCatalog(url).also { checkNotNull(parse(it)) } }
+                },
+            )
+        }.onFailure { Timber.i("Model catalog fetch failed: %s", it.message) }.getOrNull() ?: return
         val parsed = parse(text) ?: return
         _list.value = parsed
         runCatching { cacheFile.writeText(text) }

@@ -5,6 +5,14 @@
 
 package com.osfans.trime.suzu
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -27,6 +35,52 @@ object ReleaseMirror {
     /** 镜像地址依次可试的线路：Cloudflare，再 EdgeOne。不是镜像的地址原样返回 */
     fun alternates(url: String): List<String> =
         if (url.startsWith(BASE)) listOf(url, BACKUP + url.removePrefix(BASE)) else listOf(url)
+
+    /** 延迟竞速时，前一路还没结果，隔多久加发下一路 */
+    @Volatile var hedgeDelayMs = 1000L
+
+    private val hedgeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * 延迟竞速（hedged requests），用于读名录、清单这类小请求：先发第一路（通常是 GitHub），
+     * 还没结果时每隔 [hedgeDelayMs] 加发下一路，某一路失败就立刻发下一路。
+     * 先拿到有效结果的那路胜出，其余取消（阻塞的连接在后台自行超时，不再等它）；都失败时抛出第一路的错误。
+     * GitHub 正常时镜像收不到请求。
+     */
+    suspend fun <T> hedged(attempts: List<() -> T>): T {
+        require(attempts.isNotEmpty())
+        val results = Channel<Pair<Int, Result<T>>>(Channel.UNLIMITED)
+        val jobs = mutableListOf<Job>()
+        val errors = arrayOfNulls<Throwable>(attempts.size)
+        var next = 0
+        var pending = 0
+        fun start() {
+            val i = next++
+            pending++
+            jobs += hedgeScope.launch { results.send(i to runCatching { attempts[i]() }) }
+        }
+        start()
+        try {
+            while (pending > 0) {
+                val r = if (next < attempts.size) withTimeoutOrNull(hedgeDelayMs) { results.receive() } else results.receive()
+                if (r == null) {
+                    start()
+                    continue
+                }
+                pending--
+                val (i, result) = r
+                result.onSuccess { return it }
+                errors[i] = result.exceptionOrNull()
+                if (next < attempts.size) start()
+            }
+            throw errors[0] ?: errors.filterNotNull().first()
+        } finally {
+            jobs.forEach { it.cancel() }
+        }
+    }
+
+    /** 同上，供已在后台线程上的阻塞代码调用 */
+    fun <T> hedgedBlocking(attempts: List<() -> T>): T = runBlocking { hedged(attempts) }
 
     /** 依次试每个地址，返回第一个成功的结果；都失败时抛出最后一个错误 */
     fun <T> firstOf(urls: List<String>, block: (String) -> T): T {

@@ -365,19 +365,16 @@ public sealed class DictService : IDictService
     public async Task<DictRemotePack?> FetchRemotePackAsync(string id, CancellationToken cancellationToken)
     {
         // raw.githubusercontent.com 由 CDN 缓存 5 分钟；带上时间参数取最新的名录，避免同步刚完成时还拿到旧版本
-        string json;
-        try
+        // 延迟竞速：先读 GitHub，1 秒还没结果再加读 Suzu 镜像上的同一份名录；读到的不是有效名录（拦截页等）算失败
+        string[] urls = new[] { CatalogUrl + "?t=" + DateTimeOffset.UtcNow.ToUnixTimeSeconds() }
+            .Concat(ReleaseMirror.Alternates(ReleaseMirror.CatalogUrl("dicts.json"))).ToArray();
+        return await ReleaseMirror.HedgedAsync(urls, async (url, c) =>
         {
-            json = await GetTextAsync(CatalogUrl + "?t=" + DateTimeOffset.UtcNow.ToUnixTimeSeconds(), cancellationToken);
-        }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException)
-        {
-            // raw.githubusercontent.com 连不上时读 Suzu 镜像上的同一份名录
-            json = await ReleaseMirror.FirstOfAsync(ReleaseMirror.Alternates(ReleaseMirror.CatalogUrl("dicts.json")),
-                url => GetTextAsync(url, cancellationToken), cancellationToken);
-        }
-        if (json.Length > 256 * 1024) throw new InvalidDataException("名录太大");
-        return DictJson.ParseRemotePack(json, id);
+            string json = await GetTextAsync(url, c);
+            if (json.Length > 256 * 1024) throw new InvalidDataException("名录太大");
+            using (JsonDocument.Parse(json)) { }
+            return DictJson.ParseRemotePack(json, id);
+        }, cancellationToken);
     }
 
     private static async Task<string> GetTextAsync(string url, CancellationToken cancellationToken)
@@ -404,14 +401,12 @@ public sealed class DictService : IDictService
     /// <summary>提交时间（ISO 8601，UTC，可以按字符串比较）。GitHub API 连不上时读 Suzu 镜像记下的提交时间。</summary>
     private static async Task<string> CommitDateAsync(string slug, string sha, CancellationToken cancellationToken)
     {
-        try
+        // 延迟竞速：先问 GitHub API，1 秒还没结果再加读 Suzu 镜像记下的提交时间
+        return await ReleaseMirror.HedgedAsync(new Func<CancellationToken, Task<string>>[]
         {
-            return await GitHubCommitDateAsync(slug, sha, cancellationToken);
-        }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException)
-        {
-            return await ReleaseMirror.CommitDateAsync(Http, sha, cancellationToken);
-        }
+            c => GitHubCommitDateAsync(slug, sha, c),
+            c => ReleaseMirror.CommitDateAsync(Http, sha, c),
+        }, cancellationToken);
     }
 
     /// <summary>用提交列表接口，响应里不带改动内容。</summary>

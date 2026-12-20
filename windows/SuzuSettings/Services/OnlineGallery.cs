@@ -155,27 +155,10 @@ public sealed class OnlineGallery
             _contentBase = CatalogUrl;
             return;
         }
-        // 官方源（GitHub）与两条镜像线路同时请求，先拿到有效索引的就用，其余取消。
-        // 不用先等官方源超时：被墙时连接常常既不失败也不返回；返回拦截页、错误页的同样算失败。
-        // 镜像每几小时同步一次，先到的是镜像时新上架的外观可能晚一点出现；外观包照样核对哈希和官方签名
-        Uri[] sources = new[] { CatalogUrl }.Concat(MirrorCatalogUrls).ToArray();
-        using var race = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var pending = sources.Select(u => LoadFromAsync(u, race.Token)).ToList();
-        var all = pending.ToArray();
-        while (pending.Count > 0)
-        {
-            Task<(IReadOnlyList<GalleryCatalogTheme> Themes, Uri Url)> done = await Task.WhenAny(pending);
-            pending.Remove(done);
-            if (done.IsCompletedSuccessfully)
-            {
-                race.Cancel();
-                (Themes, _contentBase) = done.Result;
-                return;
-            }
-        }
-        ct.ThrowIfCancellationRequested();
-        // 都失败时报官方源的错误
-        await all[0];
+        // 延迟竞速：先发官方源（GitHub），1 秒还没结果再加发 Cloudflare、EdgeOne，失败就立刻发下一路，先拿到有效索引的就用。
+        // 返回拦截页、错误页的同样算失败。外观包照样核对哈希和官方签名
+        (Themes, _contentBase) = await ReleaseMirror.HedgedAsync(
+            new[] { CatalogUrl }.Concat(MirrorCatalogUrls).Select(u => u.AbsoluteUri), (url, c) => LoadFromAsync(new Uri(url), c), ct);
     }
 
     private const long CatalogLimit = 4L * 1024 * 1024;

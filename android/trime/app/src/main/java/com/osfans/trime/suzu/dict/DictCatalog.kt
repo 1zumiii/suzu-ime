@@ -218,7 +218,10 @@ object DictCatalog {
                     }
                 }
                 // raw.githubusercontent.com 连不上时读 Suzu 镜像上的同一份名录
-                val text = runCatching { fetch(CATALOG_URL) }.getOrElse { ReleaseMirror.firstOf(ReleaseMirror.catalogUrls(FILE), ::fetch) }
+                // 延迟竞速：先读 GitHub，1 秒还没结果再加读镜像；读到的不是有效名录（拦截页等）算失败
+                val text = ReleaseMirror.hedgedBlocking(
+                    (listOf(CATALOG_URL) + ReleaseMirror.catalogUrls(FILE)).map { url -> { fetch(url).also { checkNotNull(parse(it)) } } },
+                )
                 val parsed = parse(text) ?: return
                 synchronized(this) {
                     val file = cache

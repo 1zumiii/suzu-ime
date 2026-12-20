@@ -119,13 +119,14 @@ object AppUpdater {
         }
 
     /** GitHub 整个连不上（超时、断网、被干扰）时改读 Cloudflare 镜像的清单 */
+    /** 延迟竞速：先问 GitHub，1 秒还没结果再加读 Suzu 镜像的清单，先拿到的就用；两边都失败时报 GitHub 的错误 */
     private fun fetchLatestOrMirror(i8mm: Boolean): Release? =
-        try {
-            fetchLatest(i8mm)
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            ReleaseMirror.fetch(i8mm) ?: throw e
-        }
+        ReleaseMirror.hedgedBlocking(
+            listOf(
+                { fetchLatest(i8mm) },
+                { ReleaseMirror.fetch(i8mm) ?: error("Mirror manifest unavailable") },
+            ),
+        )
 
     /**
      * 先读公开发布页 releases/latest 的跳转得到最新正式版的 tag，本地比较版本号；只有发现新版本才调用 API 取更新说明与附件。

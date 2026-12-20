@@ -10,16 +10,34 @@ public sealed partial class ModelDownloadService
 {
     private static bool IsSha256(string s) => s.Length == 64 && s.All(Uri.IsHexDigit);
 
-    /// <summary>镜像上的 catalog/grammar.json（Sync Catalog Mirror 工作流按 GitHub 发布信息写的）；读不到返回 null。</summary>
-    private static async Task<(long Size, string Sha256)?> ReadMirroredGrammarAsync(CancellationToken cancellationToken)
+    /// <summary>GitHub 发布信息里的语法模型地址、大小和哈希；拿不到哈希时算失败。</summary>
+    private static async Task<(string, long, string?)> GitHubGrammarAsync(CancellationToken cancellationToken)
     {
-        foreach (string url in ReleaseMirror.Alternates(ReleaseMirror.CatalogUrl("grammar.json")))
+        using var req = new HttpRequestMessage(HttpMethod.Get, GrammarReleaseApiUrl);
+        req.Headers.Accept.ParseAdd("application/vnd.github+json");
+        using HttpResponseMessage metaResp = await Http.SendAsync(req, cancellationToken);
+        metaResp.EnsureSuccessStatusCode();
+        using JsonDocument doc = JsonDocument.Parse(await metaResp.Content.ReadAsStringAsync(cancellationToken));
+        if (doc.RootElement.TryGetProperty("assets", out JsonElement assets) && assets.ValueKind == JsonValueKind.Array)
         {
-            if (await ReadMirroredGrammarAsync(url, cancellationToken) is { } found) return found;
+            foreach (JsonElement asset in assets.EnumerateArray())
+            {
+                if (!(asset.TryGetProperty("name", out var n) && n.GetString() == GrammarFileName)) continue;
+                string url = asset.TryGetProperty("browser_download_url", out var u) && !string.IsNullOrEmpty(u.GetString())
+                    ? u.GetString()! : GrammarDirectUrl;
+                long size = asset.TryGetProperty("size", out var sz) && sz.TryGetInt64(out long s) && s > 0 ? s : GrammarKnownSize;
+                if (asset.TryGetProperty("digest", out var dg) && dg.GetString() is { } d &&
+                    d.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+                {
+                    return (url, size, d.Substring(7).ToLowerInvariant());
+                }
+                break;
+            }
         }
-        return null;
+        throw new InvalidDataException("GitHub 发布信息里没有语法模型的哈希");
     }
 
+    /// <summary>镜像上的 catalog/grammar.json（Sync Catalog Mirror 工作流按 GitHub 发布信息写的）；读不到返回 null。</summary>
     private static async Task<(long Size, string Sha256)?> ReadMirroredGrammarAsync(string url, CancellationToken cancellationToken)
     {
         try
@@ -82,62 +100,26 @@ public sealed partial class ModelDownloadService
             throw new InvalidOperationException("尚未获取到 Suzu 用户目录，请确认 SuzuServer 在线后重试。");
         }
 
-        string downloadUrl = GrammarDirectUrl;
         const long knownSize = GrammarKnownSize;
-        long expectedSize = knownSize;
-        string? expectedSha256 = null;
-
+        // 延迟竞速：先问 GitHub API，1 秒还没结果再加读 Suzu 镜像记下的大小和哈希；都拿不到时用固定地址和参考大小
+        (string downloadUrl, long expectedSize, string? expectedSha256) meta;
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, GrammarReleaseApiUrl);
-            req.Headers.Accept.ParseAdd("application/vnd.github+json");
-            using HttpResponseMessage metaResp = await Http.SendAsync(req, cancellationToken);
-            if (metaResp.IsSuccessStatusCode)
-            {
-                string json = await metaResp.Content.ReadAsStringAsync(cancellationToken);
-                using JsonDocument doc = JsonDocument.Parse(json);
-                if (doc.RootElement.TryGetProperty("assets", out JsonElement assets) &&
-                    assets.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (JsonElement asset in assets.EnumerateArray())
-                    {
-                        string? name = asset.TryGetProperty("name", out var n) ? n.GetString() : null;
-                        if (!string.Equals(name, GrammarFileName, StringComparison.Ordinal)) continue;
-
-                        if (asset.TryGetProperty("browser_download_url", out var u) && !string.IsNullOrEmpty(u.GetString()))
-                        {
-                            downloadUrl = u.GetString()!;
-                        }
-                        if (asset.TryGetProperty("size", out var sz) && sz.TryGetInt64(out long s) && s > 0)
-                        {
-                            expectedSize = s;
-                        }
-                        if (asset.TryGetProperty("digest", out var dg))
-                        {
-                            string? d = dg.GetString();
-                            if (!string.IsNullOrEmpty(d) && d.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
-                            {
-                                expectedSha256 = d.Substring(7).ToLowerInvariant();
-                            }
-                        }
-                        break;
-                    }
-                }
-            }
+            meta = await ReleaseMirror.HedgedAsync(
+                new Func<CancellationToken, Task<(string, long, string?)>>[] { GitHubGrammarAsync }
+                    .Concat(ReleaseMirror.Alternates(ReleaseMirror.CatalogUrl("grammar.json")).Select(url =>
+                        (Func<CancellationToken, Task<(string, long, string?)>>)(async c =>
+                            await ReadMirroredGrammarAsync(url, c) is { } m
+                                ? (GrammarDirectUrl, m.Size, m.Sha256)
+                                : throw new HttpRequestException("镜像上的语法模型信息读取失败"))))
+                    .ToList(),
+                cancellationToken);
         }
-        catch (OperationCanceledException)
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
-            throw;
+            meta = (GrammarDirectUrl, knownSize, null);
         }
-        catch
-        {
-            // GitHub API 限流或离线时直接回退到固定 LTS 下载地址
-        }
-        if (expectedSha256 == null && await ReadMirroredGrammarAsync(cancellationToken) is { } mirrored)
-        {
-            // 拿不到 GitHub 的发布信息时，用 Suzu 镜像记下的大小和哈希
-            (expectedSize, expectedSha256) = mirrored;
-        }
+        var (downloadUrl, expectedSize, expectedSha256) = meta;
 
         Directory.CreateDirectory(userDir);
         string targetPath = Path.Combine(userDir, GrammarFileName);

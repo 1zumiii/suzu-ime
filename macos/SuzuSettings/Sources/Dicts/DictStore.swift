@@ -329,12 +329,16 @@ final class DictStore: ObservableObject {
         // raw.githubusercontent.com 由 CDN 缓存 5 分钟；带上时间参数取最新的名录，避免同步刚完成时还拿到旧版本
         var parts = URLComponents(url: catalogURL, resolvingAgainstBaseURL: false)!
         parts.queryItems = [URLQueryItem(name: "t", value: String(Int(Date().timeIntervalSince1970)))]
-        let request = URLRequest(url: parts.url!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-        let (data, response) = try await ReleaseMirror.data(for: request, mirror: ReleaseMirror.catalogURL("dicts.json"))
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw URLError(.badServerResponse)
-        }
-        guard data.count < 256 * 1024 else { throw URLError(.cannotParseResponse) }
+        // 延迟竞速：先读 GitHub，1 秒还没结果再加读 Suzu 镜像上的同一份名录；读到的不是有效名录（拦截页等）算失败
+        let urls = [parts.url!] + ReleaseMirror.alternates(ReleaseMirror.catalogURL("dicts.json"))
+        let data = try await ReleaseMirror.hedged(urls.map { url in
+            { @Sendable in
+                let data = try await ReleaseMirror.fetchSmall(url)
+                guard data.count < 256 * 1024 else { throw URLError(.cannotParseResponse) }
+                _ = try JSONDecoder().decode(RemoteCatalog.self, from: data)
+                return data
+            }
+        })
         let catalog = try JSONDecoder().decode(RemoteCatalog.self, from: data)
         let hex = { (s: String, n: Int) in s.utf8.count == n && s.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } }
         return catalog.packs.first {
@@ -375,18 +379,20 @@ final class DictStore: ObservableObject {
         var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(slug)/commits?sha=\(sha)&per_page=1")!,
                                  cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                throw URLError(.badServerResponse)
-            }
-            guard let item = try JSONDecoder().decode([Item].self, from: data).first, item.sha == sha,
-                  item.commit.committer.date.hasSuffix("Z") else { throw URLError(.cannotParseResponse) }
-            return item.commit.committer.date
-        } catch {
-            guard !ReleaseMirror.isCancellation(error), let date = try? await ReleaseMirror.commitDate(sha: sha) else { throw error }
-            return date
-        }
+        let github = request
+        // 延迟竞速：先问 GitHub API，1 秒还没结果再加读 Suzu 镜像记下的提交时间
+        return try await ReleaseMirror.hedged([
+            {
+                let (data, response) = try await URLSession.shared.data(for: github)
+                if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                    throw URLError(.badServerResponse)
+                }
+                guard let item = try JSONDecoder().decode([Item].self, from: data).first, item.sha == sha,
+                      item.commit.committer.date.hasSuffix("Z") else { throw URLError(.cannotParseResponse) }
+                return item.commit.committer.date
+            },
+            { try await ReleaseMirror.commitDate(sha: sha) },
+        ])
     }
 
     /// 下载、校验、解压，由核心换进用户目录，再请输入法部署（重新编译词库）

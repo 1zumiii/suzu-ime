@@ -126,32 +126,41 @@ struct ModelLibrary: Sendable {
     }
 
     /// 语法模型的大小和哈希：先问 GitHub，连不上时读 Suzu 镜像记下的
+    private struct GrammarMeta: Sendable {
+        let size: Int64
+        let sha256: String
+    }
+
+    /// 语法模型的大小和哈希。延迟竞速：先问 GitHub，1 秒还没结果再加读 Suzu 镜像记下的
     private func grammarMetadata() async throws -> (size: Int64, sha256: String) {
-        do {
-            var request = URLRequest(url: Self.grammarRelease)
-            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-            let (data, response) = try await URLSession.shared.data(for: request)
-            try Self.checkHTTP(response)
-            let release = try JSONDecoder().decode(GrammarRelease.self, from: data)
-            guard let asset = release.assets.first(where: {
-                $0.name == Self.grammarFilename && $0.browser_download_url == Self.grammarDownload
-            }), let digest = asset.digest, digest.hasPrefix("sha256:"), Self.isSHA256(digest.dropFirst(7)),
-                (1_048_576...10_000_000_000).contains(asset.size) else {
-                throw Failure.grammarMetadata
-            }
-            return (asset.size, String(digest.dropFirst(7)))
-        } catch {
-            guard !ReleaseMirror.isCancellation(error),
-                  let data = try? await ReleaseMirror.firstSuccess(ReleaseMirror.alternates(ReleaseMirror.catalogURL("grammar.json")), {
-                      let (data, response) = try await URLSession.shared.data(from: $0)
-                      guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-                      return data
-                  }),
-                  let m = try? JSONDecoder().decode(MirroredGrammar.self, from: data),
-                  m.name == Self.grammarFilename, Self.isSHA256(Substring(m.sha256)),
-                  (1_048_576...10_000_000_000).contains(m.size) else { throw error }
-            return (m.size, m.sha256)
+        let mirrors = ReleaseMirror.alternates(ReleaseMirror.catalogURL("grammar.json")).map { url in
+            { @Sendable () async throws -> GrammarMeta in try await Self.mirroredGrammar(url) }
         }
+        let meta = try await ReleaseMirror.hedged([{ @Sendable () async throws -> GrammarMeta in try await Self.githubGrammar() }] + mirrors)
+        return (meta.size, meta.sha256)
+    }
+
+    private nonisolated static func githubGrammar() async throws -> GrammarMeta {
+        var request = URLRequest(url: grammarRelease)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        try checkHTTP(response)
+        let release = try JSONDecoder().decode(GrammarRelease.self, from: data)
+        guard let asset = release.assets.first(where: {
+            $0.name == grammarFilename && $0.browser_download_url == grammarDownload
+        }), let digest = asset.digest, digest.hasPrefix("sha256:"), isSHA256(digest.dropFirst(7)),
+            (1_048_576...10_000_000_000).contains(asset.size) else {
+            throw Failure.grammarMetadata
+        }
+        return GrammarMeta(size: asset.size, sha256: String(digest.dropFirst(7)))
+    }
+
+    private nonisolated static func mirroredGrammar(_ url: URL) async throws -> GrammarMeta {
+        let m = try JSONDecoder().decode(MirroredGrammar.self, from: try await ReleaseMirror.fetchSmall(url))
+        guard m.name == grammarFilename, isSHA256(Substring(m.sha256)), (1_048_576...10_000_000_000).contains(m.size) else {
+            throw Failure.grammarMetadata
+        }
+        return GrammarMeta(size: m.size, sha256: m.sha256)
     }
 
     func prepareGrammar(progress: @escaping @Sendable (Double) -> Void) async throws {

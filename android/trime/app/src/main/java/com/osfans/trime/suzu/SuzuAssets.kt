@@ -227,13 +227,11 @@ object SuzuAssets {
     }
 
     private suspend fun downloadGrammar() {
-        val (digest, size, date) = try {
-            githubGrammar()
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            // GitHub API 连不上时用 Suzu 镜像记下的大小和哈希，文件也会在 GitHub 下载失败时改从镜像取
-            mirroredGrammar() ?: throw e
-        }
+        // 延迟竞速：先问 GitHub API，1 秒还没结果再加读 Suzu 镜像记下的大小和哈希；文件也会在 GitHub 下载失败时改从镜像取
+        val (digest, size, date) = ReleaseMirror.hedged(
+            listOf<() -> Triple<String, Long, String>>({ githubGrammar() }) +
+                ReleaseMirror.catalogUrls("grammar.json").map { url -> { mirroredGrammarFrom(url) } },
+        )
         coroutineContext.ensureActive()
         userDir.mkdirs()
         val partDigest = userDir.resolve(GRAMMAR_PART_DIGEST)
@@ -250,10 +248,6 @@ object SuzuAssets {
         writeGrammarInfo(target, "", date, digest)
         partDigest.delete()
     }
-
-    private fun mirroredGrammar(): Triple<String, Long, String>? = runCatching {
-        ReleaseMirror.firstOf(ReleaseMirror.catalogUrls("grammar.json"), ::mirroredGrammarFrom)
-    }.getOrNull()
 
     private fun mirroredGrammarFrom(url: String): Triple<String, Long, String> {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {

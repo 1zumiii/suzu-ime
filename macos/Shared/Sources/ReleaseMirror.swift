@@ -15,6 +15,71 @@ enum ReleaseMirror {
         return [url] + (c.url.map { [$0] } ?? [])
     }
 
+    /// 延迟竞速时，前一路还没结果，隔多久加发下一路（纳秒）
+    static let hedgeDelay: UInt64 = 1_000_000_000
+
+    private enum HedgeEvent<T: Sendable>: Sendable {
+        case timer(Int)
+        case done(Int, Result<T, Error>)
+    }
+
+    /// 延迟竞速（hedged requests），用于读名录、清单这类小请求：先发第一路（通常是 GitHub），
+    /// 还没结果时每隔 delay 加发下一路，某一路失败就立刻发下一路。先拿到有效结果的那路胜出，其余取消；
+    /// 都失败时抛出第一路的错误。GitHub 正常时镜像收不到请求
+    static func hedged<T: Sendable>(_ attempts: [@Sendable () async throws -> T], delay: UInt64 = hedgeDelay) async throws -> T {
+        precondition(!attempts.isEmpty)
+        return try await withThrowingTaskGroup(of: HedgeEvent<T>.self) { group in
+            var next = 0
+            var pending = 0
+            var errors: [Int: Error] = [:]
+            func start() {
+                let i = next
+                let attempt = attempts[i]
+                next += 1
+                pending += 1
+                group.addTask {
+                    do {
+                        return .done(i, .success(try await attempt()))
+                    } catch {
+                        return .done(i, .failure(error))
+                    }
+                }
+                if next < attempts.count {
+                    let armed = next
+                    group.addTask {
+                        try? await Task.sleep(nanoseconds: delay)
+                        return .timer(armed)
+                    }
+                }
+            }
+            start()
+            while pending > 0, let event = try await group.next() {
+                switch event {
+                case .timer(let armed):
+                    // 这期间没有新发过请求才加发，失败时已经立刻发过的不重复
+                    if armed == next, next < attempts.count { start() }
+                case .done(_, .success(let value)):
+                    group.cancelAll()
+                    return value
+                case .done(let i, .failure(let error)):
+                    pending -= 1
+                    errors[i] = error
+                    if next < attempts.count { start() }
+                }
+            }
+            group.cancelAll()
+            throw errors[0] ?? errors.values.first ?? CancellationError()
+        }
+    }
+
+    /// 读一个小文件（名录、清单），非 2xx 算失败
+    static func fetchSmall(_ url: URL, timeout: TimeInterval = 15) async throws -> Data {
+        let (data, response) = try await URLSession.shared.data(for: URLRequest(
+            url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout))
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { throw URLError(.badServerResponse) }
+        return data
+    }
+
     /// 依次试每个地址，第一个成功的结果返回；用户取消时不再换线路
     static func firstSuccess<T>(_ urls: [URL], _ body: (URL) async throws -> T) async throws -> T {
         var last: Error = URLError(.badURL)
@@ -77,25 +142,7 @@ enum ReleaseMirror {
     /// 词库与模型目录的镜像（内容与仓库 main 分支上的相同）
     static func catalogURL(_ name: String) -> URL { base.appendingPathComponent("catalog/\(name)") }
 
-    /// 原站请求失败（连不上、非 2xx）时换镜像地址重试一次；取消不换线路
-    static func data(for request: URLRequest, mirror: URL) async throws -> (Data, URLResponse) {
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { throw URLError(.badServerResponse) }
-            return (data, response)
-        } catch {
-            guard !isCancellation(error) else { throw error }
-            return try await firstSuccess(alternates(mirror)) { url in
-                var retry = request
-                retry.url = url
-                let (data, response) = try await URLSession.shared.data(for: retry)
-                if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { throw URLError(.badServerResponse) }
-                return (data, response)
-            }
-        }
-    }
-
-    /// 同上，下载到临时文件
+    /// 原站下载失败（连不上、非 2xx）时依次换镜像线路；取消不换线路
     static func download(from url: URL, mirror: URL) async throws -> (URL, URLResponse) {
         do {
             let (file, response) = try await URLSession.shared.download(from: url)

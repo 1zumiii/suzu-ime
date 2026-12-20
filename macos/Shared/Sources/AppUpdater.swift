@@ -254,13 +254,16 @@ enum AppUpdater {
     /// 未登录的 API 每个地址每小时 60 次，共用出口的用户很快用完：API 返回 403、429 时按命名规则拼出安装包地址，哈希读同名 .sha256。
     /// 发布页读不到时退回只用 API。GitHub 整个连不上时改读 Cloudflare 镜像的清单；测试用的本机假发布服务不走镜像。
     static func fetchLatestRelease(currentVersion: SemanticVersion = currentVersion) async throws -> GitHubReleaseInfo? {
-        do {
-            return try await fetchFromGitHub(currentVersion: currentVersion)
-        } catch {
-            guard !ReleaseMirror.isCancellation(error), devReleasesAPI == nil,
-                  let mirror = try? await fetchMirrorRelease() else { throw error }
-            return mirror
-        }
+        guard devReleasesAPI == nil else { return try await fetchFromGitHub(currentVersion: currentVersion) }
+        // 延迟竞速：先问 GitHub，1 秒还没结果再加读 Suzu 镜像的清单，先拿到的就用；两边都失败时报 GitHub 的错误
+        let current = currentVersion
+        return try await ReleaseMirror.hedged([
+            { try await fetchFromGitHub(currentVersion: current) },
+            {
+                guard let mirror = try await fetchMirrorRelease() else { throw URLError(.cannotParseResponse) }
+                return mirror
+            },
+        ])
     }
 
     private static func fetchFromGitHub(currentVersion: SemanticVersion) async throws -> GitHubReleaseInfo? {

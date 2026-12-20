@@ -51,6 +51,63 @@ public class ReleaseMirrorTests
         Assert.Equal(new[] { "https://github.com/x" }, ReleaseMirror.Alternates("https://github.com/x"));
     }
 
+    private static Func<CancellationToken, Task<string>> Hang(List<string> started, string name) => async c =>
+    {
+        lock (started) started.Add(name);
+        await Task.Delay(Timeout.Infinite, c);
+        return name;
+    };
+
+    private static Func<CancellationToken, Task<string>> Ok(List<string> started, string name) => c =>
+    {
+        lock (started) started.Add(name);
+        return Task.FromResult(name);
+    };
+
+    private static Func<CancellationToken, Task<string>> Fail(List<string> started, string name) => c =>
+    {
+        lock (started) started.Add(name);
+        return Task.FromException<string>(new HttpRequestException(name + " down"));
+    };
+
+    [Fact]
+    public async Task HedgedRequestsKeepGitHubFirstAndOnlyCallMirrorsWhenNeeded()
+    {
+        TimeSpan saved = ReleaseMirror.HedgeDelay;
+        ReleaseMirror.HedgeDelay = TimeSpan.FromMilliseconds(300);
+        try
+        {
+            // GitHub 正常：镜像收不到请求
+            var started = new List<string>();
+            Assert.Equal("github", await ReleaseMirror.HedgedAsync(new[] { Ok(started, "github"), Ok(started, "cf") }, CancellationToken.None));
+            Assert.Equal(new[] { "github" }, started);
+
+            // GitHub 卡住：隔一会儿加发镜像，镜像胜出
+            started = new List<string>();
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            Assert.Equal("cf", await ReleaseMirror.HedgedAsync(new[] { Hang(started, "github"), Ok(started, "cf"), Ok(started, "eo") }, CancellationToken.None));
+            Assert.True(watch.Elapsed >= TimeSpan.FromMilliseconds(250));
+            Assert.Equal(new[] { "github", "cf" }, started);
+
+            // GitHub 立刻失败：不等间隔，马上发下一路
+            started = new List<string>();
+            watch.Restart();
+            Assert.Equal("cf", await ReleaseMirror.HedgedAsync(new[] { Fail(started, "github"), Ok(started, "cf") }, CancellationToken.None));
+            Assert.True(watch.Elapsed < TimeSpan.FromMilliseconds(200));
+
+            // 都失败：报第一路（GitHub）的错误
+            started = new List<string>();
+            var ex = await Assert.ThrowsAsync<HttpRequestException>(() =>
+                ReleaseMirror.HedgedAsync(new[] { Fail(started, "github"), Fail(started, "cf"), Fail(started, "eo") }, CancellationToken.None));
+            Assert.Equal("github down", ex.Message);
+            Assert.Equal(3, started.Count);
+        }
+        finally
+        {
+            ReleaseMirror.HedgeDelay = saved;
+        }
+    }
+
     [Fact]
     public async Task FirstOfTriesTheNextLineAfterAFailure()
     {
