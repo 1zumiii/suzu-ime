@@ -15,6 +15,12 @@ bucket=suzu-downloads
 endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
 s3() { aws --endpoint-url "$endpoint" --no-cli-pager s3api "$@" --bucket "$bucket"; }
 
+# 外观包核对：索引里写的 SHA-256 要与仓库里的文件一致，不一致就整个不同步（先核对再上传，免得镜像上的旧索引指向被替换的包）
+while IFS=$'\t' read -r path sha size; do
+  [[ $(sha256sum < "$src/$path" | cut -d ' ' -f 1) == "$sha" && $(stat -c %s "$src/$path") == "$size" ]] \
+    || { echo "Checksum or size mismatch: $path" >&2; exit 1; }
+done < <(jq -r '.themes[] | [.package.path, (.package.sha256 | ascii_downcase), (.package.size | tostring)] | @tsv' "$catalog")
+
 uploaded=0
 kept=0
 # 索引里的外观包与预览图路径；只认仓库内的普通相对路径
@@ -42,11 +48,6 @@ while IFS= read -r path; do
   echo "Mirrored $path"
 done < <(jq -r '[.themes[] | .package.path, (.previews // {} | .[])] + [.. | objects | .path? | strings] | unique | .[]' "$catalog")
 
-# 外观包核对：索引里写的 SHA-256 要与仓库里的文件一致，不一致就不更新镜像上的索引
-while IFS=$'\t' read -r path sha size; do
-  [[ $(sha256sum < "$src/$path" | cut -d ' ' -f 1) == "$sha" && $(stat -c %s "$src/$path") == "$size" ]] \
-    || { echo "Checksum or size mismatch: $path" >&2; exit 1; }
-done < <(jq -r '.themes[] | [.package.path, (.package.sha256 | ascii_downcase), (.package.size | tostring)] | @tsv' "$catalog")
 
 s3 put-object --key gallery/catalog.json --body "$catalog" \
   --content-type 'application/json; charset=utf-8' --cache-control 'public, max-age=300' > /dev/null
