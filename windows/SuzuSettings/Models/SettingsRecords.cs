@@ -120,7 +120,9 @@ public sealed record ModelCatalogItem(
     string Revision = "",
     long VocabSizeBytes = 0,
     bool VocabInstalled = false,
-    string VocabFile = "");
+    string VocabFile = "",
+    string Sha256 = "",
+    string VocabSha256 = "");
 
 public sealed record GrammarStatusInfo(
     bool Installed,

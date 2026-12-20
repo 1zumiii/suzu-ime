@@ -8,6 +8,7 @@ package com.osfans.trime.suzu.ai
 import com.osfans.trime.BuildConfig
 import com.osfans.trime.R
 import com.osfans.trime.data.base.DataManager
+import com.osfans.trime.suzu.ReleaseMirror
 import com.osfans.trime.util.appContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -33,7 +34,7 @@ object PleromaDownloads {
     } else {
         listOf("https://huggingface.co", "https://hf-mirror.com")
     }
-    private val installer get() = PleromaInstaller(DataManager.userDataDir.resolve("pleroma"), hosts)
+    private val installer get() = PleromaInstaller(DataManager.userDataDir.resolve("pleroma"), hosts, mirror = !BuildConfig.DEBUG)
     private var job: Job? = null
     private val _state = MutableStateFlow<State?>(null)
     val state = _state.asStateFlow()
@@ -135,6 +136,8 @@ internal class PleromaInstaller(
     private val directory: File,
     private val hosts: List<String>,
     private val transfer: PleromaTransfer = PleromaTransfer(),
+    /** 各源都不通时，最后按哈希从 Suzu 的 Cloudflare 镜像下载；装之前照样核对哈希 */
+    private val mirror: Boolean = false,
 ) {
     private val stagingRoot get() = directory.resolve(".downloads")
 
@@ -158,9 +161,9 @@ internal class PleromaInstaller(
         val shared = installedVocab.exists() && intact(installedVocab, model.vocab_size, model.vocab_sha256)
         val total = model.size + model.vocab_size
         try {
-            download(model, model.file, weights, model.size) { report(it, total) }
+            download(model, model.file, model.sha256, weights, model.size) { report(it, total) }
             if (!shared) {
-                download(model, model.vocab_remote, vocab, model.vocab_size) { report(model.size + it, total) }
+                download(model, model.vocab_remote, model.vocab_sha256, vocab, model.vocab_size) { report(model.size + it, total) }
             }
             verify(weights, model.size, model.sha256)
             if (!shared) verify(vocab, model.vocab_size, model.vocab_sha256)
@@ -184,11 +187,13 @@ internal class PleromaInstaller(
         }
     }
 
-    private suspend fun download(model: PleromaCore.Model, remote: String, target: File, size: Long, progress: (Long) -> Unit) {
+    private suspend fun download(model: PleromaCore.Model, remote: String, sha256: String, target: File, size: Long, progress: (Long) -> Unit) {
         var lastError: IOException? = null
-        for (host in hosts) {
+        val urls = hosts.map { "$it/${model.repo}/resolve/${model.revision}/$remote" } +
+            (if (mirror) ReleaseMirror.blobUrls(sha256) else emptyList())
+        for (url in urls) {
             try {
-                transfer.fetch("$host/${model.repo}/resolve/${model.revision}/$remote", target, size, progress)
+                transfer.fetch(url, target, size, progress)
                 return
             } catch (error: IOException) {
                 if (error is PleromaTransfer.IntegrityError) throw error

@@ -114,30 +114,66 @@ struct ModelLibrary: Sendable {
         let assets: [Asset]
     }
 
-    func prepareGrammar(progress: @escaping @Sendable (Double) -> Void) async throws {
-        var request = URLRequest(url: Self.grammarRelease)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        try Self.checkHTTP(response)
-        let release = try JSONDecoder().decode(GrammarRelease.self, from: data)
-        guard let asset = release.assets.first(where: {
-            $0.name == Self.grammarFilename && $0.browser_download_url == Self.grammarDownload
-        }), let digest = asset.digest, digest.hasPrefix("sha256:"),
-            digest.utf8.count == 71,
-            digest.dropFirst(7).utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-            (1_048_576...10_000_000_000).contains(asset.size) else {
-            throw Failure.grammarMetadata
+    /// 镜像上的 catalog/grammar.json（Sync Catalog Mirror 工作流按 GitHub 发布信息写的）
+    private struct MirroredGrammar: Decodable {
+        let name: String
+        let size: Int64
+        let sha256: String
+    }
+
+    private static func isSHA256(_ s: Substring) -> Bool {
+        s.utf8.count == 64 && s.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    /// 语法模型的大小和哈希：先问 GitHub，连不上时读 Suzu 镜像记下的
+    private func grammarMetadata() async throws -> (size: Int64, sha256: String) {
+        do {
+            var request = URLRequest(url: Self.grammarRelease)
+            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            try Self.checkHTTP(response)
+            let release = try JSONDecoder().decode(GrammarRelease.self, from: data)
+            guard let asset = release.assets.first(where: {
+                $0.name == Self.grammarFilename && $0.browser_download_url == Self.grammarDownload
+            }), let digest = asset.digest, digest.hasPrefix("sha256:"), Self.isSHA256(digest.dropFirst(7)),
+                (1_048_576...10_000_000_000).contains(asset.size) else {
+                throw Failure.grammarMetadata
+            }
+            return (asset.size, String(digest.dropFirst(7)))
+        } catch {
+            guard !ReleaseMirror.isCancellation(error),
+                  let (data, response) = try? await URLSession.shared.data(from: ReleaseMirror.catalogURL("grammar.json")),
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  let m = try? JSONDecoder().decode(MirroredGrammar.self, from: data),
+                  m.name == Self.grammarFilename, Self.isSHA256(Substring(m.sha256)),
+                  (1_048_576...10_000_000_000).contains(m.size) else { throw error }
+            return (m.size, m.sha256)
         }
+    }
+
+    func prepareGrammar(progress: @escaping @Sendable (Double) -> Void) async throws {
+        let asset = try await grammarMetadata()
 
         let fm = FileManager.default
         let staging = root.appendingPathComponent(".download-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: staging) }
         let file = staging.appendingPathComponent(Self.grammarFilename)
-        try await download(Self.grammarDownload, to: file, maxSize: asset.size) {
-            progress(Double($0) / Double(asset.size))
+        // GitHub 下载失败时按哈希改从 Suzu 镜像下载
+        let sources = [Self.grammarDownload, ReleaseMirror.blobURL(sha256: asset.sha256)]
+        for (i, url) in sources.enumerated() {
+            do {
+                try await download(url, to: file, maxSize: asset.size) {
+                    progress(Double($0) / Double(asset.size))
+                }
+                break
+            } catch {
+                try Task.checkCancellation()
+                guard i + 1 < sources.count else { throw error }
+                try? fm.removeItem(at: file)
+            }
         }
-        try Self.verify(file, size: asset.size, sha256: String(digest.dropFirst(7)))
+        try Self.verify(file, size: asset.size, sha256: asset.sha256)
         try Task.checkCancellation()
         try fm.moveItem(at: file, to: grammarFile)
     }

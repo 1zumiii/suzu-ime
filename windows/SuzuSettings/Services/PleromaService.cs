@@ -346,7 +346,7 @@ public static class PleromaDownloads
     /// <summary>交给下载器的条目（与“模型”页同一套下载、暂存与续传）。</summary>
     public static ModelCatalogItem ToCatalogItem(PleromaModel m) =>
         new(m.Id, m.Title, m.File, m.SizeBytes, false, false, m.Repo, m.Revision,
-            VocabSizeBytes: m.VocabSizeBytes, VocabFile: m.VocabRemote);
+            VocabSizeBytes: m.VocabSizeBytes, VocabFile: m.VocabRemote, Sha256: m.Sha256, VocabSha256: m.VocabSha256);
 
     private static async Task<string> Sha256Async(string path)
     {

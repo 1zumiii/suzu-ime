@@ -227,6 +227,49 @@ object SuzuAssets {
     }
 
     private suspend fun downloadGrammar() {
+        val (digest, size, date) = try {
+            githubGrammar()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            // GitHub API 连不上时用 Suzu 镜像记下的大小和哈希，文件也会在 GitHub 下载失败时改从镜像取
+            mirroredGrammar() ?: throw e
+        }
+        coroutineContext.ensureActive()
+        userDir.mkdirs()
+        val partDigest = userDir.resolve(GRAMMAR_PART_DIGEST)
+        if (!partDigest.isFile || partDigest.readText() != digest) {
+            val part = userDir.resolve("$GRAMMAR_FILE.part")
+            check(!part.exists() || part.delete()) { appContext.getString(R.string.suzu_file_save_failed) }
+            partDigest.writeText(digest)
+        }
+        val target = userDir.resolve(GRAMMAR_FILE)
+        set(SuzuAsset.Grammar, State.Downloading(0, size))
+        download(RemoteFile(GRAMMAR_FILE, GRAMMAR_DOWNLOAD, digest, size), target) { done ->
+            set(SuzuAsset.Grammar, State.Downloading(done, size))
+        }
+        writeGrammarInfo(target, "", date, digest)
+        partDigest.delete()
+    }
+
+    private fun mirroredGrammar(): Triple<String, Long, String>? = runCatching {
+        val conn = (URL(ReleaseMirror.catalogUrl("grammar.json")).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 30_000
+        }
+        val o = try {
+            check(conn.responseCode == HttpURLConnection.HTTP_OK)
+            conn.inputStream.bufferedReader().use { JSONObject(it.readText()) }
+        } finally {
+            conn.disconnect()
+        }
+        val digest = o.optString("sha256")
+        val size = o.optLong("size")
+        check(o.optString("name") == GRAMMAR_FILE && SHA256_HEX.matches(digest) && size >= MIN_GRAMMAR_BYTES)
+        Triple(digest, size, o.optString("updated_at").take(10))
+    }.getOrNull()
+
+    /** 摘要、大小、更新日期 */
+    private fun githubGrammar(): Triple<String, Long, String> {
         val conn = (URL(GRAMMAR_RELEASE_API).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 30_000
@@ -249,21 +292,7 @@ object SuzuAssets {
         check(checksum.startsWith("sha256:") && SHA256_HEX.matches(digest) && size >= MIN_GRAMMAR_BYTES) {
             appContext.getString(R.string.suzu_grammar_metadata_unavailable)
         }
-        coroutineContext.ensureActive()
-        userDir.mkdirs()
-        val partDigest = userDir.resolve(GRAMMAR_PART_DIGEST)
-        if (!partDigest.isFile || partDigest.readText() != digest) {
-            val part = userDir.resolve("$GRAMMAR_FILE.part")
-            check(!part.exists() || part.delete()) { appContext.getString(R.string.suzu_file_save_failed) }
-            partDigest.writeText(digest)
-        }
-        val target = userDir.resolve(GRAMMAR_FILE)
-        set(SuzuAsset.Grammar, State.Downloading(0, size))
-        download(RemoteFile(GRAMMAR_FILE, GRAMMAR_DOWNLOAD, digest, size), target) { done ->
-            set(SuzuAsset.Grammar, State.Downloading(done, size))
-        }
-        writeGrammarInfo(target, "", asset?.optString("updated_at").orEmpty().take(10), digest)
-        partDigest.delete()
+        return Triple(digest, size, asset?.optString("updated_at").orEmpty().take(10))
     }
 
     private fun writeGrammarInfo(target: File, name: String, date: String, digest: String) {

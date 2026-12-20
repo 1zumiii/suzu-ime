@@ -126,9 +126,9 @@ struct PleromaDownloads: Sendable {
         let shared = Self.intact(installedVocab, size: model.vocab_size, sha256: model.vocab_sha256)
         let total = Double(model.size + model.vocab_size)
         do {
-            try await fetch(model, remote: model.file, to: weights, size: model.size) { progress(Double($0) / total) }
+            try await fetch(model, remote: model.file, sha256: model.sha256, to: weights, size: model.size) { progress(Double($0) / total) }
             if !shared {
-                try await fetch(model, remote: model.vocab_remote, to: vocabulary, size: model.vocab_size) {
+                try await fetch(model, remote: model.vocab_remote, sha256: model.vocab_sha256, to: vocabulary, size: model.vocab_size) {
                     progress(Double(model.size + $0) / total)
                 }
             }
@@ -174,7 +174,7 @@ struct PleromaDownloads: Sendable {
         return stagingRoot.appendingPathComponent("\(model.id)-\(hash)", isDirectory: true)
     }
 
-    private func fetch(_ model: PleromaModel, remote: String, to target: URL, size: Int64,
+    private func fetch(_ model: PleromaModel, remote: String, sha256: String, to target: URL, size: Int64,
                        progress: @escaping @Sendable (Int64) -> Void) async throws {
         let complete = target.appendingPathExtension("complete")
         if FileManager.default.fileExists(atPath: complete.path), ModelLibrary.Files.fileSize(target) == size {
@@ -182,7 +182,9 @@ struct PleromaDownloads: Sendable {
             return
         }
         try? FileManager.default.removeItem(at: complete)
-        let urls = Self.hosts.map { $0.appendingPathComponent("\(model.repo)/resolve/\(model.revision)/\(remote)") }
+        var urls = Self.hosts.map { $0.appendingPathComponent("\(model.repo)/resolve/\(model.revision)/\(remote)") }
+        // 两个源都不通时，最后按哈希从 Suzu 的 Cloudflare 镜像下载；装之前照样核对哈希
+        if Self.hosts.first?.host == "huggingface.co" { urls.append(ReleaseMirror.blobURL(sha256: sha256)) }
         var lastError: Error = ModelLibrary.Failure.catalog
         for url in urls {
             try Task.checkCancellation()
