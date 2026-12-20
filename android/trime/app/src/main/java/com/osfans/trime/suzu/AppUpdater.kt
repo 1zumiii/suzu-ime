@@ -103,7 +103,7 @@ object AppUpdater {
     suspend fun check(context: Context): Result =
         withContext(Dispatchers.IO) {
             runCatching {
-                val latest = fetchLatest(supportsI8mm())
+                val latest = fetchLatestOrMirror(supportsI8mm())
                 // 只在成功拿到结果后才记检查时间，断网失败时下次打开还会重查
                 prefs(context).edit { putLong(PREF_LAST_CHECK, System.currentTimeMillis()) }
                 if (latest != null && compareVersions(latest.version, currentVersion) > 0) {
@@ -116,6 +116,15 @@ object AppUpdater {
                 Timber.w(it, "update check failed")
                 Result.Failed(it.message ?: it.javaClass.simpleName)
             }
+        }
+
+    /** GitHub 整个连不上（超时、断网、被干扰）时改读 Cloudflare 镜像的清单 */
+    private fun fetchLatestOrMirror(i8mm: Boolean): Release? =
+        try {
+            fetchLatest(i8mm)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            ReleaseMirror.fetch(i8mm) ?: throw e
         }
 
     /**
@@ -406,11 +415,19 @@ object AppUpdater {
                 withContext(Dispatchers.IO) {
                     if (!target.isFile || sha256(target) != release.apk.sha256) {
                         target.delete()
-                        SuzuAssets.download(release.apk, target) { done ->
+                        val progress: (Long) -> Unit = { done ->
                             val pct = if (release.apk.size > 0) (done * 100 / release.apk.size).toInt() else null
                             scope.launch(Dispatchers.Main) {
                                 dialog.update(activity.getString(R.string.suzu_update_downloading_progress), pct)
                             }
+                        }
+                        try {
+                            SuzuAssets.download(release.apk, target, progress = progress)
+                        } catch (e: Exception) {
+                            // GitHub 下载失败时同名 APK 改从 Cloudflare 镜像下载，已下的部分接着续传，最后照样核对 sha256
+                            if (e is CancellationException || !release.apk.url.startsWith("https://github.com/")) throw e
+                            val mirror = ReleaseMirror.fetch(supportsI8mm())?.apk?.takeIf { it.name == release.apk.name } ?: throw e
+                            SuzuAssets.download(mirror.copy(sha256 = release.apk.sha256.ifEmpty { mirror.sha256 }), target, progress = progress)
                         }
                     }
                     val archive = packageArchiveInfo(activity, target)

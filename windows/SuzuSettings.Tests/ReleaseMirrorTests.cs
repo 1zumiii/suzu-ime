@@ -1,0 +1,39 @@
+using SuzuSettings.Services;
+using Xunit;
+
+namespace SuzuSettings.Tests;
+
+public class ReleaseMirrorTests
+{
+    private static readonly string Hex = string.Concat(Enumerable.Repeat("c3", 32));
+
+    private static string Manifest(string version = "v2.1.0", string name = "suzu-windows-v2.1.0-x64.exe", string? sha = null) =>
+        "{\"version\":\"" + version + "\",\"files\":{\"mirror-macos\":{\"name\":\"suzu-macos-" + version + ".pkg\",\"sha256\":\"" + Hex +
+        "\"},\"mirror-windows\":{\"name\":\"" + name + "\",\"sha256\":\"" + (sha ?? Hex) + "\"}}}";
+
+    [Fact]
+    public void ParsesWindowsPackageFromMirrorManifest()
+    {
+        ReleaseInfo? r = ReleaseMirror.Parse(Manifest(sha: Hex.ToUpperInvariant()));
+        Assert.NotNull(r);
+        Assert.Equal("2.1.0", r!.Version);
+        Assert.Equal("suzu-windows-v2.1.0-x64.exe", r.AssetName);
+        Assert.Equal("https://download.suzu-ime.com/suzu-windows-v2.1.0-x64.exe", r.AssetUrl);
+        Assert.Equal(Hex, r.AssetSha256);
+        Assert.Equal("https://github.com/1zumiii/suzu-ime/releases/tag/Suzu-ime-v2.1.0", r.HtmlUrl);
+    }
+
+    [Theory]
+    [InlineData("v2.1.0", "suzu-windows-v2.0.0-x64.exe", null)]
+    [InlineData("v2.1.0", "../evil.exe", null)]
+    [InlineData("v2.1.0", "suzu-windows-v2.1.0-x64.exe", "abc")]
+    [InlineData("2.1.0", "suzu-windows-v2.1.0-x64.exe", null)]
+    public void RejectsManifestsOutsideTheNamingRule(string version, string name, string? sha) =>
+        Assert.Null(ReleaseMirror.Parse(Manifest(version, name, sha)));
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("[]")]
+    [InlineData("not json")]
+    public void RejectsMalformedManifests(string json) => Assert.Null(ReleaseMirror.Parse(json));
+}

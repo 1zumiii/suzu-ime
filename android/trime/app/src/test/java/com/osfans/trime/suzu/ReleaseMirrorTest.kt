@@ -1,0 +1,40 @@
+// SPDX-FileCopyrightText: 2026 Rime community
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package com.osfans.trime.suzu
+
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.shouldBe
+
+class ReleaseMirrorTest :
+    StringSpec({
+        val hex = "c3".repeat(32)
+
+        fun manifest(
+            version: String = "v2.1.0",
+            plain: String = "suzu-android-v2.1.0-arm64.apk",
+            i8mm: String = "suzu-android-v2.1.0-arm64-i8mm.apk",
+            sha: String = hex,
+        ) = """{"version":"$version","files":{"mirror-android":{"name":"$plain","sha256":"$sha"},""" +
+            """"mirror-android-i8mm":{"name":"$i8mm","sha256":"$hex"}}}"""
+
+        "picks the APK for this chip from the mirror manifest" {
+            val plain = ReleaseMirror.parse(manifest(sha = hex.uppercase()), i8mm = false)!!
+            plain.version shouldBe "2.1.0"
+            plain.notes shouldBe ""
+            plain.page shouldBe "https://github.com/1zumiii/suzu-ime/releases/tag/Suzu-ime-v2.1.0"
+            plain.apk shouldBe RemoteFile("suzu-android-v2.1.0-arm64.apk", "https://download.suzu-ime.com/suzu-android-v2.1.0-arm64.apk", hex, 0L)
+            ReleaseMirror.parse(manifest(), i8mm = true)!!.apk.url shouldBe
+                "https://download.suzu-ime.com/suzu-android-v2.1.0-arm64-i8mm.apk"
+        }
+
+        "rejects manifests that do not match the naming rule" {
+            ReleaseMirror.parse(manifest(plain = "suzu-android-v2.0.0-arm64.apk"), i8mm = false) shouldBe null
+            ReleaseMirror.parse(manifest(plain = "../evil.apk"), i8mm = false) shouldBe null
+            ReleaseMirror.parse(manifest(sha = "abc"), i8mm = false) shouldBe null
+            ReleaseMirror.parse(manifest(version = "2.1.0"), i8mm = false) shouldBe null
+            ReleaseMirror.parse("{}", i8mm = false) shouldBe null
+            ReleaseMirror.parse("not json", i8mm = false) shouldBe null
+        }
+    })

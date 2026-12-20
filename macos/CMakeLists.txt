@@ -44,6 +44,7 @@ set(SUZU_SHARED_SOURCES
   Shared/Sources/SkinBackground.swift
   Shared/Sources/SkinFrame.swift
   Shared/Sources/AppUpdater.swift
+  Shared/Sources/ReleaseMirror.swift
   Shared/Sources/MacInputFeatures.swift
   Shared/Sources/UserDictControlIPC.swift
   Shared/Sources/DefaultTheme.swift)
@@ -306,6 +307,7 @@ if(SUZU_MAC_FRONTEND_TESTS)
     SuzuInput/Sources/UI/BadgeGlyph.swift
     SuzuSettings/Sources/Migration/SquirrelMigrator.swift
     Tests/SkinChecks.swift
+    Tests/MirrorChecks.swift
     ${SUZU_SHARED_SOURCES})
   set_target_properties(SuzuFrontendChecks PROPERTIES
     Swift_LANGUAGE_VERSION 6

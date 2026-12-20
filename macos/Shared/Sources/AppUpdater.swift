@@ -252,8 +252,18 @@ enum AppUpdater {
 
     /// 先读公开发布页 releases/latest 的跳转得到最新正式版的 tag，本地比较版本号；只有发现新版本才调用 API 取更新说明与附件。
     /// 未登录的 API 每个地址每小时 60 次，共用出口的用户很快用完：API 返回 403、429 时按命名规则拼出安装包地址，哈希读同名 .sha256。
-    /// 发布页读不到时退回只用 API。
+    /// 发布页读不到时退回只用 API。GitHub 整个连不上时改读 Cloudflare 镜像的清单；测试用的本机假发布服务不走镜像。
     static func fetchLatestRelease(currentVersion: SemanticVersion = currentVersion) async throws -> GitHubReleaseInfo? {
+        do {
+            return try await fetchFromGitHub(currentVersion: currentVersion)
+        } catch {
+            guard !ReleaseMirror.isCancellation(error), devReleasesAPI == nil,
+                  let mirror = try? await fetchMirrorRelease() else { throw error }
+            return mirror
+        }
+    }
+
+    private static func fetchFromGitHub(currentVersion: SemanticVersion) async throws -> GitHubReleaseInfo? {
         let page = devReleasesAPI == nil ? try? await latestTagFromReleasePage(currentVersion: currentVersion) : nil
         if let page, let probe = fallbackRelease(tag: page.tag, pageURL: page.url, sha256: nil, size: 0),
            probe.version <= currentVersion {
@@ -342,8 +352,23 @@ enum AppUpdater {
     }
 
     /// 流式下载安装包到缓存目录，实时汇报进度并在有 digest 时校验 SHA-256。
+    /// 从 GitHub 下载失败（连不上、中断、校验不符）时，同名安装包改从 Cloudflare 镜像重下一次，哈希缺了就用镜像清单的。
     static func downloadPackage(
         release: GitHubReleaseInfo,
+        progress: @escaping @Sendable (Int64, Int64) -> Void
+    ) async throws -> URL {
+        do {
+            return try await download(release, from: release.assetURL, sha256: release.assetSHA256, progress: progress)
+        } catch {
+            guard !ReleaseMirror.isCancellation(error), release.assetURL.host == "github.com",
+                  let mirror = try? await fetchMirrorRelease(), mirror.assetName == release.assetName else { throw error }
+            return try await download(release, from: mirror.assetURL, sha256: release.assetSHA256 ?? mirror.assetSHA256,
+                                      progress: progress)
+        }
+    }
+
+    private static func download(
+        _ release: GitHubReleaseInfo, from url: URL, sha256: String?,
         progress: @escaping @Sendable (Int64, Int64) -> Void
     ) async throws -> URL {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -360,7 +385,7 @@ enum AppUpdater {
         let part = dest.appendingPathExtension("part")
         try? FileManager.default.removeItem(at: part)
 
-        var req = URLRequest(url: release.assetURL)
+        var req = URLRequest(url: url)
         req.timeoutInterval = 60
         req.setValue("Suzu-macOS/\(currentVersion.description)", forHTTPHeaderField: "User-Agent")
 
@@ -411,7 +436,7 @@ enum AppUpdater {
             throw AppUpdaterError.invalidPackage
         }
 
-        if let expectedSHA = release.assetSHA256 {
+        if let expectedSHA = sha256 {
             let actual = hasher.finalize().map { String(format: "%02x", $0) }.joined()
             if actual != expectedSHA {
                 try? FileManager.default.removeItem(at: part)

@@ -226,9 +226,23 @@ public static class UpdateService
     /// <summary>
     /// 先读公开发布页 releases/latest 的跳转得到最新正式版的 tag，本地比较版本号；只有发现新版本才调用 API 取更新说明与附件。
     /// 未登录的 API 每个地址每小时 60 次，共用出口的用户很快用完：API 返回 403、429 时按命名规则拼出安装包地址，哈希读同名 .sha256。
-    /// 发布页读不到时退回只用 API。
+    /// 发布页读不到时退回只用 API。GitHub 整个连不上时改读 Cloudflare 镜像的清单；测试用的本机假发布服务不走镜像。
     /// </summary>
     public static async Task<ReleaseInfo?> FetchLatestAsync(SemVer? current, CancellationToken ct)
+    {
+        try
+        {
+            return await FetchFromGitHubAsync(current, ct);
+        }
+        catch (Exception ex) when (DevReleasesApi() == null &&
+                                   (ex is HttpRequestException or JsonException || (ex is TaskCanceledException && !ct.IsCancellationRequested)))
+        {
+            if (await ReleaseMirror.FetchAsync(current, ct) is not { } mirror) throw;
+            return mirror;
+        }
+    }
+
+    private static async Task<ReleaseInfo?> FetchFromGitHubAsync(SemVer? current, CancellationToken ct)
     {
         (string Tag, string Url)? page = null;
         if (DevReleasesApi() == null)
@@ -338,16 +352,35 @@ public static class UpdateService
         return FallbackRelease(tag, pageUrl, sha, size);
     }
 
-    /// <summary>下载安装包到 %LOCALAPPDATA%\Suzu\staging\updates，有摘要时校验 SHA-256。</summary>
+    /// <summary>
+    /// 下载安装包到 %LOCALAPPDATA%\Suzu\staging\updates，有摘要时校验 SHA-256。
+    /// 从 GitHub 下载失败（连不上、中断、校验不符）时，同名安装包改从 Cloudflare 镜像重下一次，摘要缺了就用镜像清单的。
+    /// </summary>
     public static async Task<string> DownloadAsync(
         ReleaseInfo release, SemVer? current, IProgress<double>? progress, CancellationToken ct)
+    {
+        try
+        {
+            return await DownloadFromAsync(release, release.AssetUrl, release.AssetSha256, current, progress, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested &&
+                                   release.AssetUrl.StartsWith("https://github.com/", StringComparison.Ordinal) &&
+                                   ex is HttpRequestException or IOException or InvalidDataException or TaskCanceledException)
+        {
+            if (await ReleaseMirror.FetchAsync(current, ct) is not { } mirror || mirror.AssetName != release.AssetName) throw;
+            return await DownloadFromAsync(release, mirror.AssetUrl, release.AssetSha256 ?? mirror.AssetSha256, current, progress, ct);
+        }
+    }
+
+    private static async Task<string> DownloadFromAsync(
+        ReleaseInfo release, string url, string? expectedSha256, SemVer? current, IProgress<double>? progress, CancellationToken ct)
     {
         Directory.CreateDirectory(DownloadDir);
         string dest = Path.Combine(DownloadDir, Path.GetFileName(release.AssetName));
         string part = dest + ".part";
         using HttpClient http = CreateClient(current);
         http.Timeout = Timeout.InfiniteTimeSpan;
-        using HttpResponseMessage resp = await http.GetAsync(release.AssetUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+        using HttpResponseMessage resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
         if (!resp.IsSuccessStatusCode)
         {
             throw new HttpRequestException($"GitHub 返回 HTTP {(int)resp.StatusCode}，请稍后重试。");
@@ -371,7 +404,7 @@ public static class UpdateService
                 }
             }
             if (received == 0) throw new InvalidDataException("下载的安装包不完整，请重试。");
-            if (release.AssetSha256 is { } expected &&
+            if (expectedSha256 is { } expected &&
                 !string.Equals(Convert.ToHexString(sha.GetHashAndReset()), expected, StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidDataException("安装包校验失败，请重新下载。");
@@ -453,7 +486,8 @@ public static class UpdateService
         ReleaseInfo? latest;
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            // GitHub 连不上时发布页与 API 各要等满 30 秒，再留时间读镜像清单
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
             latest = await fetch(cur, cts.Token);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
