@@ -364,7 +364,7 @@
     <string name="suzu_pleroma_intro_open">Open Models &amp; inference</string>
     <string name="suzu_cat_setup">Setup guide</string>
     <string name="suzu_reopen_setup">Open the setup guide</string>
-    <string name="suzu_reopen_setup_summary">Go through the keyboard and inference mode steps again</string>
+    <string name="suzu_reopen_setup_summary">Set up the keyboard, pinyin layout and inference mode again</string>
     <string name="suzu_setup_inference_hint">New: joint inference. Two models score candidates together by weight; pick a combination for how you type. Models run on this device. Typing works without them.</string>
     <string name="suzu_setup_inference_needs">Download needed, about %1$d MB.</string>
     <string name="suzu_setup_inference_ready">Models downloaded.</string>
@@ -478,6 +478,9 @@
     <string name="user_dict_close">Close</string>
     <string name="setup_title_enable">Enable the keyboard</string>
     <string name="setup_title_select">Make it the default</string>
+    <string name="setup_title_pinyin">Choose a pinyin layout</string>
+    <string name="setup_pinyin_hint">Tap Shuangpin to choose a scheme. You can change your selection later in %1$s.</string>
+    <string name="setup_pinyin_retry">Could not load input options. Tap to retry.</string>
     <string name="setup_title_model">Choose an inference mode</string>
     <string name="setup_title_grammar">Download the grammar model</string>
     <string name="setup_title_ai">Start the AI service</string>

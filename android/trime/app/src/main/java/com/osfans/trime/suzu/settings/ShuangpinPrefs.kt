@@ -15,6 +15,45 @@ import com.osfans.trime.data.base.DataManager
 import java.io.File
 import kotlin.math.roundToInt
 
+/** 引导与输入设置共用两级选项。方案编号沿用核心，0 是全拼，不出现在双拼列表里。 */
+internal class PinyinPicker(
+    private val context: Context,
+    private val options: List<String>,
+    hasT9: Boolean,
+) {
+    enum class Mode(val title: Int) {
+        Full(R.string.suzu_sp_full), DoublePinyin(R.string.suzu_sp_double), Nine(R.string.suzu_sp_t9),
+    }
+
+    val modes = Mode.entries.filter { it != Mode.Nine || hasT9 }
+    private val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+    private val lastKey = "suzu_last_shuangpin_scheme"
+
+    fun mode(value: Int, nine: Boolean) = when {
+        nine -> Mode.Nine
+        value > 0 -> Mode.DoublePinyin
+        else -> Mode.Full
+    }
+
+    fun preferred(value: Int) = value.takeIf { it in 1 until options.size }
+        ?: prefs.getInt(lastKey, 1).takeIf { it in 1 until options.size } ?: 1
+
+    fun remember(value: Int) {
+        if (value in 1 until options.size) prefs.edit().putInt(lastKey, value).apply()
+    }
+
+    fun pickScheme(value: Int, onChoose: (Int) -> Unit) {
+        MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.suzu_sp_scheme)
+            .setSingleChoiceItems(options.drop(1).toTypedArray(), preferred(value) - 1) { dialog, index ->
+                dialog.dismiss()
+                onChoose(index + 1)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+}
+
 /**
  * “拼音方式”：先选全拼、双拼或九键，选了双拼再选具体方案（全拼、双拼与 Mac 设置页的两级下拉框一致，九键只在 Android）。
  * 双拼是核心的字段 suzu_shuangpin/scheme（0 全拼，1 起为各双拼方案，顺序同核心 kSchemes）；
@@ -34,11 +73,10 @@ internal class ShuangpinPrefs(
     private val t9: (() -> Boolean)? = null,
     private val saveT9: (Boolean) -> Unit = {},
 ) {
-    private val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-    private val schemes = info.options.drop(1)
+    private val picker = PinyinPicker(context, info.options, t9 != null)
 
     private val mode = item(info.label) { pickMode() }
-    private val scheme = item(context.getString(R.string.suzu_sp_scheme)) { pickScheme() }
+    private val scheme = item(context.getString(R.string.suzu_sp_scheme)) { picker.pickScheme(value(), ::set) }
     private val pending = item(context.getString(R.string.suzu_sp_pending)) { if (!SettingsDeploy.running.value) deploy() }
 
     fun addTo(group: PreferenceGroup) {
@@ -49,11 +87,6 @@ internal class ShuangpinPrefs(
     }
 
     private fun value() = current().roundToInt().coerceIn(0, info.options.size - 1)
-
-    /** 从双拼切回全拼再切回来时，恢复上次选的双拼方案 */
-    private var last: Int
-        get() = prefs.getInt(KEY_LAST, 1).takeIf { it in 1 until info.options.size } ?: 1
-        set(v) = prefs.edit().putInt(KEY_LAST, v).apply()
 
     private fun t9On() = t9?.invoke() == true
 
@@ -82,40 +115,25 @@ internal class ShuangpinPrefs(
     private fun set(v: Int) {
         val now = value()
         // 切回全拼前记下当前方案：值可能来自旧版设置页、备份恢复或其他设备同步，不一定经过这里
-        if (v == 0 && now > 0) last = now
-        if (v > 0) last = v
+        picker.remember(if (v == 0) now else v)
         if (v != now) save(v.toDouble())
         render()
     }
 
     private fun pickMode() {
-        val items = listOfNotNull(
-            context.getString(R.string.suzu_sp_full),
-            context.getString(R.string.suzu_sp_double),
-            if (t9 != null) context.getString(R.string.suzu_sp_t9) else null,
-        ).toTypedArray()
-        val checked = if (t9On()) 2 else if (value() > 0) 1 else 0
+        val items = picker.modes.map { context.getString(it.title) }.toTypedArray()
+        val checked = picker.modes.indexOf(picker.mode(value(), t9On()))
         MaterialAlertDialogBuilder(context)
             .setTitle(info.label)
             .setSingleChoiceItems(items, checked) { d, which ->
-                if (which == 2) {
+                val selected = picker.modes[which]
+                if (selected == PinyinPicker.Mode.Nine) {
                     if (!t9On()) saveT9(true)
                     render()
                 } else {
                     if (t9On()) saveT9(false)
-                    set(if (which == 0) 0 else if (value() > 0) value() else last)
+                    set(if (selected == PinyinPicker.Mode.Full) 0 else picker.preferred(value()))
                 }
-                d.dismiss()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
-    }
-
-    private fun pickScheme() {
-        MaterialAlertDialogBuilder(context)
-            .setTitle(R.string.suzu_sp_scheme)
-            .setSingleChoiceItems(schemes.toTypedArray(), value() - 1) { d, which ->
-                set(which + 1)
                 d.dismiss()
             }
             .setNegativeButton(android.R.string.cancel, null)
@@ -135,7 +153,6 @@ internal class ShuangpinPrefs(
 
     companion object {
         const val KEY = "suzu_shuangpin/scheme"
-        private const val KEY_LAST = "suzu_last_shuangpin_scheme"
 
         const val KEY_T9 = "suzu_t9/enabled"
 

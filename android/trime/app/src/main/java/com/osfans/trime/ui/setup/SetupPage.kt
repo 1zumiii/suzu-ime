@@ -24,10 +24,11 @@ import com.osfans.trime.data.base.DataManager
 import com.osfans.trime.util.InputMethodUtils
 import com.osfans.trime.util.appContext
 
-/** 前两步是必需的；后面都可以跳过，跳过的功能保持关闭，之后可在设置的“模型”页补上 */
+/** 前两步是必需的；其余步骤可以跳过，保留现有设置 */
 enum class SetupPage(val required: Boolean) {
     Enable(true),
     Select(true),
+    Pinyin(false),
     Model(false),
     Grammar(false),
     Ai(false),
@@ -45,6 +46,7 @@ enum class SetupPage(val required: Boolean) {
         when (this) {
             Enable -> R.string.setup_title_enable
             Select -> R.string.setup_title_select
+            Pinyin -> R.string.setup_title_pinyin
             Model -> R.string.setup_title_model
             Grammar -> R.string.setup_title_grammar
             Ai -> R.string.setup_title_ai
@@ -56,6 +58,7 @@ enum class SetupPage(val required: Boolean) {
         get() = when (this) {
             Enable -> "keyboard_outline"
             Select -> "keyboard_settings_outline"
+            Pinyin -> "keyboard_outline"
             Model -> "chip"
             Grammar -> "file_document_outline"
             Ai -> "auto_fix"
@@ -70,6 +73,7 @@ enum class SetupPage(val required: Boolean) {
     fun getHintText(context: Context, model: SuzuModel): CharSequence = when (this) {
         Enable -> context.getText(R.string.setup__enable_ime_hint)
         Select -> context.getText(R.string.setup__select_ime_hint)
+        Pinyin -> context.getString(R.string.setup_pinyin_hint, context.getString(R.string.general))
         Model -> context.getString(R.string.suzu_setup_model_hint, model.sizeMb) + stateText(context, SuzuAsset.Model)
         Grammar -> context.getString(R.string.suzu_setup_grammar_hint, SuzuAsset.Grammar.sizeMb) + stateText(context, SuzuAsset.Grammar)
         Ai -> when {
@@ -92,6 +96,7 @@ enum class SetupPage(val required: Boolean) {
     fun getButtonText(context: Context): CharSequence = when (this) {
         Enable -> context.getText(R.string.setup__enable_ime)
         Select -> context.getText(R.string.setup__select_ime)
+        Pinyin -> ""
         Model, Grammar -> context.getText(if (SuzuAssets.state(asset!!) is SuzuAssets.State.Downloading) R.string.suzu_cancel_download else R.string.suzu_download)
         Ai -> if (AiBackends.current(context).isAppService) context.getText(R.string.suzu_start_ai) else when (AiDaemonLauncher.availability()) {
             AiDaemonLauncher.Availability.READY -> context.getText(R.string.suzu_start_ai)
@@ -113,6 +118,7 @@ enum class SetupPage(val required: Boolean) {
         when (this) {
             Enable -> InputMethodUtils.showImeEnablerActivity(activity)
             Select -> InputMethodUtils.showImePicker()
+            Pinyin -> Unit // 直接点选卡片，无单独的操作按钮
             Model, Grammar -> {
                 val downloadAsset = requireNotNull(asset)
                 if (SuzuAssets.state(downloadAsset) is SuzuAssets.State.Downloading) {
@@ -161,6 +167,7 @@ enum class SetupPage(val required: Boolean) {
     fun isDone() = when (this) {
         Enable -> InputMethodUtils.checkIsTrimeEnabled()
         Select -> InputMethodUtils.checkIsTrimeSelected()
+        Pinyin -> false // 手动重开引导时，已启用输入法的用户可直接调整输入方案
         Model -> inferenceReady()
         Grammar -> SuzuAssets.isInstalled(asset!!)
         Ai -> aiStarted

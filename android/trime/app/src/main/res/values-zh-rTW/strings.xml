@@ -360,7 +360,7 @@
     <string name="suzu_pleroma_intro_open">前往模型與推理</string>
     <string name="suzu_cat_setup">使用引導</string>
     <string name="suzu_reopen_setup">重新開啟使用引導</string>
-    <string name="suzu_reopen_setup_summary">再走一遍啟用鍵盤和推理模式的設定步驟</string>
+    <string name="suzu_reopen_setup_summary">重新設定鍵盤、輸入方案和推理模式</string>
     <string name="suzu_setup_inference_hint">新增聯合推理：兩個模型按權重一起打分，可按使用情境選組合。模型都在本機執行，不下載也能輸入。</string>
     <string name="suzu_setup_inference_needs">需下載約 %1$d MB。</string>
     <string name="suzu_setup_inference_ready">模型已下載。</string>
@@ -474,6 +474,9 @@
     <string name="user_dict_close">關閉</string>
     <string name="setup_title_enable">啟用輸入法</string>
     <string name="setup_title_select">設為預設輸入法</string>
+    <string name="setup_title_pinyin">選擇輸入方案</string>
+    <string name="setup_pinyin_hint">點選「雙拼」可選擇具體方案。之後也可以在「%1$s」中變更。</string>
+    <string name="setup_pinyin_retry">無法載入輸入方案，點選重試。</string>
     <string name="setup_title_model">選擇推理模式</string>
     <string name="setup_title_grammar">下載語法模型</string>
     <string name="setup_title_ai">啟動 AI 服務</string>
