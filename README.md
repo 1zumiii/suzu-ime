@@ -18,7 +18,7 @@ Suzu 是基于 Rime 的开源本地 AI 拼音输入法，支持 Android、macOS 
 模型专为输入法场景设计，兼顾准确率、推理延迟与资源占用。所有 AI 推理均在设备本地完成，无需云端服务。
 
 <p align="center">
-  <b><a href="https://github.com/1zumiii/suzu-ime/releases/latest">下载最新版</a></b> · <a href="#快速开始">快速开始</a> · <a href="#功能详情">功能详情</a> · <a href="https://github.com/1zumiii/suzu-ime/releases">更新日志</a> · <a href="https://github.com/1zumiii/Suzu">模型与训练</a>
+  <b><a href="https://1zumiii.github.io/suzu-site/">官方网站</a></b> · <b><a href="https://github.com/1zumiii/suzu-ime/releases/latest">下载最新版</a></b> · <a href="#快速开始">快速开始</a> · <a href="#功能详情">功能详情</a> · <a href="https://github.com/1zumiii/suzu-ime/releases">更新日志</a> · <a href="https://github.com/1zumiii/Suzu">模型与训练</a>
 </p>
 
 ## 方寸绘境与方寸画廊
