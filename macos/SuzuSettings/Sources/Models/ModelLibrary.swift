@@ -142,8 +142,11 @@ struct ModelLibrary: Sendable {
             return (asset.size, String(digest.dropFirst(7)))
         } catch {
             guard !ReleaseMirror.isCancellation(error),
-                  let (data, response) = try? await URLSession.shared.data(from: ReleaseMirror.catalogURL("grammar.json")),
-                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  let data = try? await ReleaseMirror.firstSuccess(ReleaseMirror.alternates(ReleaseMirror.catalogURL("grammar.json")), {
+                      let (data, response) = try await URLSession.shared.data(from: $0)
+                      guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+                      return data
+                  }),
                   let m = try? JSONDecoder().decode(MirroredGrammar.self, from: data),
                   m.name == Self.grammarFilename, Self.isSHA256(Substring(m.sha256)),
                   (1_048_576...10_000_000_000).contains(m.size) else { throw error }
@@ -160,7 +163,7 @@ struct ModelLibrary: Sendable {
         defer { try? fm.removeItem(at: staging) }
         let file = staging.appendingPathComponent(Self.grammarFilename)
         // GitHub 下载失败时按哈希改从 Suzu 镜像下载
-        let sources = [Self.grammarDownload, ReleaseMirror.blobURL(sha256: asset.sha256)]
+        let sources = [Self.grammarDownload] + ReleaseMirror.alternates(ReleaseMirror.blobURL(sha256: asset.sha256))
         for (i, url) in sources.enumerated() {
             do {
                 try await download(url, to: file, maxSize: asset.size) {
@@ -330,7 +333,8 @@ struct ModelLibrary: Sendable {
             (weights: $0, vocab: $0.deletingLastPathComponent().appendingPathComponent(model.file + ".vocab.txt"))
         }
         // 两个源都不通时，最后从 Suzu 的 Cloudflare 镜像按哈希下载
-        sources.append((ReleaseMirror.blobURL(sha256: model.sha256), ReleaseMirror.blobURL(sha256: model.vocab_sha256)))
+        sources += zip(ReleaseMirror.alternates(ReleaseMirror.blobURL(sha256: model.sha256)),
+                       ReleaseMirror.alternates(ReleaseMirror.blobURL(sha256: model.vocab_sha256))).map { ($0, $1) }
         var lastError: Error?
         var downloaded = false
         for source in sources {

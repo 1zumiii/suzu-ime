@@ -5,6 +5,29 @@ import Foundation
 enum ReleaseMirror {
     static let base = URL(string: "https://download.suzu-ime.com/")!
     static let manifestURL = base.appendingPathComponent("latest.json")
+    /// 第二个镜像：腾讯云 EdgeOne 全球加速，回源到同一个 R2，内容相同。Cloudflare 那条线不通时再试它
+    static let backupHost = "mirror.suzu-ime.com"
+
+    /// 镜像地址依次可试的线路：Cloudflare，再 EdgeOne。不是镜像的地址原样返回
+    static func alternates(_ url: URL) -> [URL] {
+        guard url.host == base.host, var c = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return [url] }
+        c.host = backupHost
+        return [url] + (c.url.map { [$0] } ?? [])
+    }
+
+    /// 依次试每个地址，第一个成功的结果返回；用户取消时不再换线路
+    static func firstSuccess<T>(_ urls: [URL], _ body: (URL) async throws -> T) async throws -> T {
+        var last: Error = URLError(.badURL)
+        for url in urls {
+            do {
+                return try await body(url)
+            } catch {
+                if isCancellation(error) || Task.isCancelled { throw error }
+                last = error
+            }
+        }
+        throw last
+    }
 
     private struct Manifest: Decodable {
         struct File: Decodable {
@@ -28,13 +51,15 @@ enum ReleaseMirror {
     }
 
     static func fetchManifest(userAgent: String) async throws -> Data {
-        var request = URLRequest(url: manifestURL)
-        request.timeoutInterval = 15
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw AppUpdaterError.httpStatus(http.statusCode) }
-        return data
+        try await firstSuccess(alternates(manifestURL)) { url in
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 15
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw AppUpdaterError.httpStatus(http.statusCode) }
+            return data
+        }
     }
 
     /// 用户取消不换线路
@@ -56,9 +81,13 @@ enum ReleaseMirror {
             return (data, response)
         } catch {
             guard !isCancellation(error) else { throw error }
-            var retry = request
-            retry.url = mirror
-            return try await URLSession.shared.data(for: retry)
+            return try await firstSuccess(alternates(mirror)) { url in
+                var retry = request
+                retry.url = url
+                let (data, response) = try await URLSession.shared.data(for: retry)
+                if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { throw URLError(.badServerResponse) }
+                return (data, response)
+            }
         }
     }
 
@@ -73,14 +102,25 @@ enum ReleaseMirror {
             return (file, response)
         } catch {
             guard !isCancellation(error) else { throw error }
-            return try await URLSession.shared.download(from: mirror)
+            return try await firstSuccess(alternates(mirror)) { url in
+                let (file, response) = try await URLSession.shared.download(from: url)
+                if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                    try? FileManager.default.removeItem(at: file)
+                    throw URLError(.badServerResponse)
+                }
+                return (file, response)
+            }
         }
     }
 
     /// 上游提交的提交时间。GitHub API 连不上时读镜像上的 catalog/commits.json（工作流记下的词库各版本提交时间）
     static func commitDate(sha: String) async throws -> String {
-        let (data, response) = try await URLSession.shared.data(for: URLRequest(
-            url: catalogURL("commits.json"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
+        let (data, response) = try await firstSuccess(alternates(catalogURL("commits.json"))) { url in
+            let (data, response) = try await URLSession.shared.data(for: URLRequest(
+                url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+            return (data, response)
+        }
         guard (response as? HTTPURLResponse)?.statusCode == 200, data.count < 1_048_576,
               let dates = try? JSONDecoder().decode([String: String].self, from: data),
               let date = dates[sha], date.hasSuffix("Z") else { throw URLError(.cannotParseResponse) }

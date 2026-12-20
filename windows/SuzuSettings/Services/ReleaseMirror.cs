@@ -11,6 +11,32 @@ public static class ReleaseMirror
 {
     public const string Base = "https://download.suzu-ime.com/";
     public const string ManifestUrl = Base + "latest.json";
+
+    /// <summary>第二个镜像：腾讯云 EdgeOne 全球加速，回源到同一个 R2，内容相同。Cloudflare 那条线不通时再试它。</summary>
+    public const string BackupBase = "https://mirror.suzu-ime.com/";
+
+    /// <summary>镜像地址依次可试的线路：Cloudflare，再 EdgeOne。不是镜像的地址原样返回。</summary>
+    public static string[] Alternates(string url) =>
+        url.StartsWith(Base, StringComparison.Ordinal) ? new[] { url, BackupBase + url[Base.Length..] } : new[] { url };
+
+    /// <summary>依次试每个地址，返回第一个成功的结果；用户取消时不再换线路，都失败时抛出最后一个错误。</summary>
+    public static async Task<T> FirstOfAsync<T>(IEnumerable<string> urls, Func<string, Task<T>> body, CancellationToken ct)
+    {
+        Exception? last = null;
+        foreach (string url in urls)
+        {
+            try
+            {
+                return await body(url);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                last = ex;
+            }
+        }
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(last ?? new HttpRequestException("没有可用的镜像"));
+        throw null!;
+    }
     private static readonly Regex VersionPattern = new(@"^v\d+\.\d+\.\d+$");
 
     /// <summary>清单里的 Windows 安装包。文件名必须由版本号按命名规则拼出，哈希必须是 64 位十六进制；清单里没有更新说明。</summary>
@@ -56,11 +82,15 @@ public static class ReleaseMirror
     /// <summary>上游提交的提交时间。GitHub API 连不上时读镜像上的 catalog/commits.json（工作流记下的词库各版本提交时间）。</summary>
     public static async Task<string> CommitDateAsync(HttpClient http, string sha, CancellationToken ct)
     {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(15));
-        using HttpResponseMessage resp = await http.GetAsync(CatalogUrl("commits.json"), timeout.Token);
-        resp.EnsureSuccessStatusCode();
-        using JsonDocument doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(timeout.Token));
+        string json = await FirstOfAsync(Alternates(CatalogUrl("commits.json")), async url =>
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            using HttpResponseMessage resp = await http.GetAsync(url, timeout.Token);
+            resp.EnsureSuccessStatusCode();
+            return await resp.Content.ReadAsStringAsync(timeout.Token);
+        }, ct);
+        using JsonDocument doc = JsonDocument.Parse(json);
         return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty(sha, out JsonElement d) &&
                d.ValueKind == JsonValueKind.String && d.GetString() is { } date && date.EndsWith('Z')
             ? date
@@ -74,8 +104,18 @@ public static class ReleaseMirror
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
             http.DefaultRequestHeaders.UserAgent.ParseAdd($"Suzu-Windows/{current?.ToString() ?? "0.0.0"}");
-            using HttpResponseMessage resp = await http.GetAsync(ManifestUrl, ct);
-            return resp.IsSuccessStatusCode ? Parse(await resp.Content.ReadAsStringAsync(ct)) : null;
+            foreach (string url in Alternates(ManifestUrl))
+            {
+                try
+                {
+                    using HttpResponseMessage resp = await http.GetAsync(url, ct);
+                    if (resp.IsSuccessStatusCode) return Parse(await resp.Content.ReadAsStringAsync(ct));
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException)
+                {
+                }
+            }
+            return null;
         }
         catch (HttpRequestException)
         {

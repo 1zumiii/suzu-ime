@@ -13,11 +13,20 @@ public sealed partial class ModelDownloadService
     /// <summary>镜像上的 catalog/grammar.json（Sync Catalog Mirror 工作流按 GitHub 发布信息写的）；读不到返回 null。</summary>
     private static async Task<(long Size, string Sha256)?> ReadMirroredGrammarAsync(CancellationToken cancellationToken)
     {
+        foreach (string url in ReleaseMirror.Alternates(ReleaseMirror.CatalogUrl("grammar.json")))
+        {
+            if (await ReadMirroredGrammarAsync(url, cancellationToken) is { } found) return found;
+        }
+        return null;
+    }
+
+    private static async Task<(long Size, string Sha256)?> ReadMirroredGrammarAsync(string url, CancellationToken cancellationToken)
+    {
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(15));
-            using HttpResponseMessage resp = await Http.GetAsync(ReleaseMirror.CatalogUrl("grammar.json"), timeout.Token);
+            using HttpResponseMessage resp = await Http.GetAsync(url, timeout.Token);
             if (!resp.IsSuccessStatusCode) return null;
             using JsonDocument doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(timeout.Token));
             JsonElement r = doc.RootElement;
@@ -148,12 +157,16 @@ public sealed partial class ModelDownloadService
             catch (Exception) when (!cancellationToken.IsCancellationRequested && expectedSha256 != null)
             {
                 // GitHub 下载失败时按哈希改从 Suzu 镜像下载，下面照样核对哈希
-                await DownloadFileAsync(
-                    ReleaseMirror.BlobUrl(expectedSha256),
-                    tmpPath,
-                    expectedSize,
-                    bytes => progress?.Report(Math.Clamp((double)bytes / Math.Max(1, expectedSize), 0, 1.0)),
-                    cancellationToken);
+                await ReleaseMirror.FirstOfAsync(ReleaseMirror.Alternates(ReleaseMirror.BlobUrl(expectedSha256)), async url =>
+                {
+                    await DownloadFileAsync(
+                        url,
+                        tmpPath,
+                        expectedSize,
+                        bytes => progress?.Report(Math.Clamp((double)bytes / Math.Max(1, expectedSize), 0, 1.0)),
+                        cancellationToken);
+                    return true;
+                }, cancellationToken);
             }
 
             if (!string.IsNullOrEmpty(expectedSha256))

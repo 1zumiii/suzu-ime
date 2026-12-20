@@ -29,5 +29,12 @@ enum MirrorChecks {
         try check(AppUpdater.mirrorRelease(from: Data("{}".utf8)) == nil, "Reject empty manifest")
         try check(ReleaseMirror.isCancellation(URLError(.cancelled)) && !ReleaseMirror.isCancellation(URLError(.timedOut)),
                   "Cancellation does not switch to the mirror")
+
+        let blob = ReleaseMirror.blobURL(sha256: hex)
+        try check(ReleaseMirror.alternates(blob).map(\.absoluteString) == [
+            "https://download.suzu-ime.com/blob/\(hex)", "https://mirror.suzu-ime.com/blob/\(hex)",
+        ], "Mirror lines: Cloudflare then EdgeOne")
+        let github = URL(string: "https://github.com/1zumiii/suzu-ime/releases")!
+        try check(ReleaseMirror.alternates(github) == [github], "Non-mirror URLs have no alternates")
     }
 }

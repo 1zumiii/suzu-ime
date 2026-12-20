@@ -91,6 +91,9 @@ public sealed class OnlineGallery
     /// <summary>官方源（GitHub）连不上时改读的 Suzu 镜像索引，外观包和预览图也从镜像取。</summary>
     public static readonly Uri MirrorCatalogUrl = new(ReleaseMirror.Base + "gallery/catalog.json");
 
+    /// <summary>镜像索引依次可试的线路：Cloudflare，再 EdgeOne。</summary>
+    private static readonly Uri[] MirrorCatalogUrls = ReleaseMirror.Alternates(MirrorCatalogUrl.AbsoluteUri).Select(u => new Uri(u)).ToArray();
+
     /// <summary>外观包和预览图按这份索引的地址解析相对路径。</summary>
     private Uri _contentBase = DefaultCatalogUrl;
 
@@ -156,8 +159,8 @@ public sealed class OnlineGallery
                                    ex is HttpRequestException or OnlineGalleryException or TaskCanceledException or IOException)
         {
             // 官方源（GitHub）连不上时读 Suzu 镜像上的同一份索引；外观包照样核对哈希和官方签名
-            data = await FetchAsync(MirrorCatalogUrl, 4L * 1024 * 1024, ct);
-            _contentBase = MirrorCatalogUrl;
+            (data, _contentBase) = await ReleaseMirror.FirstOfAsync(MirrorCatalogUrls.Select(u => u.AbsoluteUri),
+                async url => (await FetchAsync(new Uri(url), 4L * 1024 * 1024, ct), new Uri(url)), ct);
         }
         Themes = ParseCatalog(data);
     }
@@ -268,11 +271,14 @@ public sealed class OnlineGallery
         {
             data = await FetchAsync(url, AppearanceArchive.MaxBytes, ct);
         }
-        catch (Exception ex) when (!IsCustomSource && _contentBase != MirrorCatalogUrl && !ct.IsCancellationRequested &&
+        catch (Exception ex) when (!IsCustomSource && !ct.IsCancellationRequested &&
                                    ex is HttpRequestException or OnlineGalleryException or TaskCanceledException or IOException)
         {
-            // 官方源连不上时从镜像取同一个包，下面照样核对体积和哈希
-            data = await FetchAsync(new Uri(MirrorCatalogUrl, theme.PackagePath), AppearanceArchive.MaxBytes, ct);
+            // 这条线连不上时从其余镜像取同一个包，下面照样核对体积和哈希
+            Uri[] rest = MirrorCatalogUrls.Where(u => u != _contentBase).ToArray();
+            if (rest.Length == 0) throw;
+            data = await ReleaseMirror.FirstOfAsync(rest.Select(u => new Uri(u, theme.PackagePath).AbsoluteUri),
+                url => FetchAsync(new Uri(url), AppearanceArchive.MaxBytes, ct), ct);
         }
         if (data.Length != theme.PackageSize) throw new OnlineGalleryException("下载的外观包不完整或已被改动");
         string hex = Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();

@@ -373,7 +373,8 @@ public sealed class DictService : IDictService
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException)
         {
             // raw.githubusercontent.com 连不上时读 Suzu 镜像上的同一份名录
-            json = await GetTextAsync(ReleaseMirror.CatalogUrl("dicts.json"), cancellationToken);
+            json = await ReleaseMirror.FirstOfAsync(ReleaseMirror.Alternates(ReleaseMirror.CatalogUrl("dicts.json")),
+                url => GetTextAsync(url, cancellationToken), cancellationToken);
         }
         if (json.Length > 256 * 1024) throw new InvalidDataException("名录太大");
         return DictJson.ParseRemotePack(json, id);
@@ -512,7 +513,11 @@ public sealed class DictService : IDictService
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
                                    ex is HttpRequestException or IOException or TaskCanceledException)
         {
-            await CopyToFileAsync(new Uri(ReleaseMirror.BlobUrl(sha256)), path, cancellationToken);
+            await ReleaseMirror.FirstOfAsync(ReleaseMirror.Alternates(ReleaseMirror.BlobUrl(sha256)), async url =>
+            {
+                await CopyToFileAsync(new Uri(url), path, cancellationToken);
+                return true;
+            }, cancellationToken);
         }
     }
 

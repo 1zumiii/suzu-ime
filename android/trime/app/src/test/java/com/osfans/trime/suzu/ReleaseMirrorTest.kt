@@ -30,10 +30,13 @@ class ReleaseMirrorTest :
         }
 
         "maps hashes and catalogs to mirror addresses" {
-            ReleaseMirror.blobUrls(hex.uppercase()) shouldBe listOf("https://download.suzu-ime.com/blob/$hex")
+            ReleaseMirror.blobUrls(hex.uppercase()) shouldBe
+                listOf("https://download.suzu-ime.com/blob/$hex", "https://mirror.suzu-ime.com/blob/$hex")
             ReleaseMirror.blobUrls("abc") shouldBe emptyList()
             ReleaseMirror.blobUrls("") shouldBe emptyList()
-            ReleaseMirror.catalogUrl("dicts.json") shouldBe "https://download.suzu-ime.com/catalog/dicts.json"
+            ReleaseMirror.catalogUrls("dicts.json").first() shouldBe "https://download.suzu-ime.com/catalog/dicts.json"
+            ReleaseMirror.alternates("https://github.com/x") shouldBe listOf("https://github.com/x")
+            ReleaseMirror.firstOf(listOf("a", "b")) { if (it == "a") error("down") else it } shouldBe "b"
         }
 
         "rejects manifests that do not match the naming rule" {

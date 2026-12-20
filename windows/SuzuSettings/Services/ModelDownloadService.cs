@@ -314,7 +314,8 @@ public sealed partial class ModelDownloadService : IModelDownloadService
         // 两个源都不通时，最后按哈希从 Suzu 的 Cloudflare 镜像下载（调用方照样核对哈希）
         if (_modelHosts == null && IsSha256(item.Sha256) && IsSha256(item.VocabSha256))
         {
-            sources.Add((ReleaseMirror.BlobUrl(item.Sha256), ReleaseMirror.BlobUrl(item.VocabSha256)));
+            sources.AddRange(ReleaseMirror.Alternates(ReleaseMirror.BlobUrl(item.Sha256))
+                .Zip(ReleaseMirror.Alternates(ReleaseMirror.BlobUrl(item.VocabSha256))));
         }
 
         Exception? lastError = null;

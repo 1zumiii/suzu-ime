@@ -252,7 +252,11 @@ object SuzuAssets {
     }
 
     private fun mirroredGrammar(): Triple<String, Long, String>? = runCatching {
-        val conn = (URL(ReleaseMirror.catalogUrl("grammar.json")).openConnection() as HttpURLConnection).apply {
+        ReleaseMirror.firstOf(ReleaseMirror.catalogUrls("grammar.json"), ::mirroredGrammarFrom)
+    }.getOrNull()
+
+    private fun mirroredGrammarFrom(url: String): Triple<String, Long, String> {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 30_000
         }
@@ -265,8 +269,8 @@ object SuzuAssets {
         val digest = o.optString("sha256")
         val size = o.optLong("size")
         check(o.optString("name") == GRAMMAR_FILE && SHA256_HEX.matches(digest) && size >= MIN_GRAMMAR_BYTES)
-        Triple(digest, size, o.optString("updated_at").take(10))
-    }.getOrNull()
+        return Triple(digest, size, o.optString("updated_at").take(10))
+    }
 
     /** 摘要、大小、更新日期 */
     private fun githubGrammar(): Triple<String, Long, String> {
@@ -529,7 +533,7 @@ object SuzuAssets {
             downloadFrom(file.url, file, target, dictionary, progress)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            for (url in ReleaseMirror.blobUrls(file.sha256).filter { it != file.url }) {
+            for (url in (ReleaseMirror.alternates(file.url).drop(1) + ReleaseMirror.blobUrls(file.sha256)).filter { it != file.url }) {
                 try {
                     return downloadFrom(url, file, target, dictionary, progress)
                 } catch (m: Exception) {

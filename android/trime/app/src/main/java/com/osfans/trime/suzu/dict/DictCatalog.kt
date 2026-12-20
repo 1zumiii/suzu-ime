@@ -218,7 +218,7 @@ object DictCatalog {
                     }
                 }
                 // raw.githubusercontent.com 连不上时读 Suzu 镜像上的同一份名录
-                val text = runCatching { fetch(CATALOG_URL) }.getOrElse { fetch(ReleaseMirror.catalogUrl(FILE)) }
+                val text = runCatching { fetch(CATALOG_URL) }.getOrElse { ReleaseMirror.firstOf(ReleaseMirror.catalogUrls(FILE), ::fetch) }
                 val parsed = parse(text) ?: return
                 synchronized(this) {
                     val file = cache

@@ -368,7 +368,8 @@ public static class UpdateService
                                    ex is HttpRequestException or IOException or InvalidDataException or TaskCanceledException)
         {
             if (await ReleaseMirror.FetchAsync(current, ct) is not { } mirror || mirror.AssetName != release.AssetName) throw;
-            return await DownloadFromAsync(release, mirror.AssetUrl, release.AssetSha256 ?? mirror.AssetSha256, current, progress, ct);
+            return await ReleaseMirror.FirstOfAsync(ReleaseMirror.Alternates(mirror.AssetUrl),
+                url => DownloadFromAsync(release, url, release.AssetSha256 ?? mirror.AssetSha256, current, progress, ct), ct);
         }
     }
 

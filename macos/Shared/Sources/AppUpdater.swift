@@ -362,8 +362,9 @@ enum AppUpdater {
         } catch {
             guard !ReleaseMirror.isCancellation(error), release.assetURL.host == "github.com",
                   let mirror = try? await fetchMirrorRelease(), mirror.assetName == release.assetName else { throw error }
-            return try await download(release, from: mirror.assetURL, sha256: release.assetSHA256 ?? mirror.assetSHA256,
-                                      progress: progress)
+            return try await ReleaseMirror.firstSuccess(ReleaseMirror.alternates(mirror.assetURL)) {
+                try await download(release, from: $0, sha256: release.assetSHA256 ?? mirror.assetSHA256, progress: progress)
+            }
         }
     }
 

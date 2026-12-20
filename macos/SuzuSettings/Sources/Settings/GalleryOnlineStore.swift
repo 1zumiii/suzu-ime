@@ -170,8 +170,13 @@ final class OnlineGallery: ObservableObject {
             } catch {
                 // 官方源（GitHub）连不上时读 Suzu 镜像上的同一份索引；外观包照样核对哈希和官方签名
                 guard !isCustomSource, !ReleaseMirror.isCancellation(error) else { throw error }
-                data = try await fetch(Self.mirrorCatalogURL)
-                contentBase = Self.mirrorCatalogURL
+                var mirrored: (Data, URL)?
+                for url in ReleaseMirror.alternates(Self.mirrorCatalogURL) where mirrored == nil {
+                    try Task.checkCancellation()
+                    if let d = try? await fetch(url) { mirrored = (d, url) }
+                }
+                guard let mirrored else { throw error }
+                (data, contentBase) = mirrored
             }
             let catalog = try JSONDecoder().decode(GalleryCatalog.self, from: data)
             guard catalog.schemaVersion == 1 else { throw OnlineGalleryError.unsupportedCatalog }
@@ -236,7 +241,7 @@ final class OnlineGallery: ObservableObject {
         defer { downloading.remove(theme.id) }
         guard theme.package.size <= ThemeArchive.limit else { throw OnlineGalleryError.tooLarge }
         var bases = [contentBase]
-        if !isCustomSource, contentBase != Self.mirrorCatalogURL { bases.append(Self.mirrorCatalogURL) }
+        if !isCustomSource { bases += ReleaseMirror.alternates(Self.mirrorCatalogURL).filter { $0 != contentBase } }
         var data = Data()
         for (i, base) in bases.enumerated() {
             guard let url = URL(string: theme.package.path, relativeTo: base) else { throw OnlineGalleryError.badStatus(0) }

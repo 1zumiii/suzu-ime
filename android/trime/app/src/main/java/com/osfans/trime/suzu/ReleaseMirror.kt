@@ -21,12 +21,33 @@ object ReleaseMirror {
     private val VERSION = Regex("v\\d+\\.\\d+\\.\\d+")
     private val SHA = Regex("[0-9a-f]{64}")
 
+    /** 第二个镜像：腾讯云 EdgeOne 全球加速，回源到同一个 R2，内容相同。Cloudflare 那条线不通时再试它 */
+    private const val BACKUP = "https://mirror.suzu-ime.com/"
+
+    /** 镜像地址依次可试的线路：Cloudflare，再 EdgeOne。不是镜像的地址原样返回 */
+    fun alternates(url: String): List<String> =
+        if (url.startsWith(BASE)) listOf(url, BACKUP + url.removePrefix(BASE)) else listOf(url)
+
+    /** 依次试每个地址，返回第一个成功的结果；都失败时抛出最后一个错误 */
+    fun <T> firstOf(urls: List<String>, block: (String) -> T): T {
+        var last: Exception = java.io.IOException("No mirror")
+        for (url in urls) {
+            try {
+                return block(url)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                last = e
+            }
+        }
+        throw last
+    }
+
     /** 词库包、模型等按 SHA-256 存放的文件（Sync Catalog Mirror 工作流上传前已核对哈希，下载后仍要自己核对） */
     fun blobUrls(sha256: String): List<String> =
-        sha256.lowercase().takeIf { SHA.matches(it) }?.let { listOf("${BASE}blob/$it") }.orEmpty()
+        sha256.lowercase().takeIf { SHA.matches(it) }?.let { alternates("${BASE}blob/$it") }.orEmpty()
 
     /** 词库与模型目录的镜像，内容与仓库 main 分支上的相同 */
-    fun catalogUrl(name: String) = "${BASE}catalog/$name"
+    fun catalogUrls(name: String) = alternates("${BASE}catalog/$name")
 
     /** 清单里本机该下的 APK。文件名必须由版本号按命名规则拼出，哈希必须是 64 位十六进制；清单里没有更新说明 */
     fun parse(json: String, i8mm: Boolean): AppUpdater.Release? =
@@ -45,7 +66,7 @@ object ReleaseMirror {
 
     /** 读镜像清单，再用 HEAD 取 APK 大小（进度条要用）；读不到返回 null */
     fun fetch(i8mm: Boolean): AppUpdater.Release? {
-        val release = get(MANIFEST)?.let { parse(it, i8mm) } ?: return null
+        val release = alternates(MANIFEST).firstNotNullOfOrNull(::get)?.let { parse(it, i8mm) } ?: return null
         return AppUpdater.Release(release.version, release.notes, release.page, release.apk.copy(size = headSize(release.apk.url)))
     }
 

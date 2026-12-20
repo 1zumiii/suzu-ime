@@ -171,7 +171,7 @@ object SuzuModels {
     fun refresh() {
         loadCache()
         // raw.githubusercontent.com 连不上时读 Suzu 镜像上的同一份名录
-        val text = (runCatching { fetchCatalog(CATALOG_URL) }.recoverCatching { fetchCatalog(ReleaseMirror.catalogUrl("models.json")) })
+        val text = (runCatching { fetchCatalog(CATALOG_URL) }.recoverCatching { ReleaseMirror.firstOf(ReleaseMirror.catalogUrls("models.json"), ::fetchCatalog) })
             .onFailure { Timber.i("Model catalog fetch failed: %s", it.message) }.getOrNull() ?: return
         val parsed = parse(text) ?: return
         _list.value = parsed

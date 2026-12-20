@@ -36,6 +36,19 @@ public class ReleaseMirrorTests
     {
         Assert.Equal("https://download.suzu-ime.com/blob/" + Hex, ReleaseMirror.BlobUrl(Hex.ToUpperInvariant()));
         Assert.Equal("https://download.suzu-ime.com/catalog/dicts.json", ReleaseMirror.CatalogUrl("dicts.json"));
+        Assert.Equal(new[] { "https://download.suzu-ime.com/blob/" + Hex, "https://mirror.suzu-ime.com/blob/" + Hex },
+            ReleaseMirror.Alternates(ReleaseMirror.BlobUrl(Hex)));
+        Assert.Equal(new[] { "https://github.com/x" }, ReleaseMirror.Alternates("https://github.com/x"));
+    }
+
+    [Fact]
+    public async Task FirstOfTriesTheNextLineAfterAFailure()
+    {
+        string got = await ReleaseMirror.FirstOfAsync(new[] { "a", "b" },
+            url => url == "a" ? Task.FromException<string>(new HttpRequestException("down")) : Task.FromResult(url), CancellationToken.None);
+        Assert.Equal("b", got);
+        await Assert.ThrowsAsync<HttpRequestException>(() => ReleaseMirror.FirstOfAsync(new[] { "a" },
+            _ => Task.FromException<string>(new HttpRequestException("down")), CancellationToken.None));
     }
 
     [Theory]
