@@ -210,7 +210,7 @@ final class DictStore: ObservableObject {
     /// 下载到临时目录并核对大小和 SHA-256，返回文件路径（调用方删掉所在目录）
     nonisolated static func download(_ addon: Addon) async throws -> URL {
         guard let url = URL(string: addon.url) else { throw DownloadFailure.integrity }
-        let (tmp, response) = try await URLSession.shared.download(from: url)
+        let (tmp, response) = try await ReleaseMirror.download(from: url, mirror: ReleaseMirror.blobURL(sha256: addon.sha256))
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             try? FileManager.default.removeItem(at: tmp)
             throw URLError(.badServerResponse)
@@ -330,7 +330,7 @@ final class DictStore: ObservableObject {
         var parts = URLComponents(url: catalogURL, resolvingAgainstBaseURL: false)!
         parts.queryItems = [URLQueryItem(name: "t", value: String(Int(Date().timeIntervalSince1970)))]
         let request = URLRequest(url: parts.url!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await ReleaseMirror.data(for: request, mirror: ReleaseMirror.catalogURL("dicts.json"))
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw URLError(.badServerResponse)
         }
@@ -375,13 +375,18 @@ final class DictStore: ObservableObject {
         var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(slug)/commits?sha=\(sha)&per_page=1")!,
                                  cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw URLError(.badServerResponse)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                throw URLError(.badServerResponse)
+            }
+            guard let item = try JSONDecoder().decode([Item].self, from: data).first, item.sha == sha,
+                  item.commit.committer.date.hasSuffix("Z") else { throw URLError(.cannotParseResponse) }
+            return item.commit.committer.date
+        } catch {
+            guard !ReleaseMirror.isCancellation(error), let date = try? await ReleaseMirror.commitDate(sha: sha) else { throw error }
+            return date
         }
-        guard let item = try JSONDecoder().decode([Item].self, from: data).first, item.sha == sha,
-              item.commit.committer.date.hasSuffix("Z") else { throw URLError(.cannotParseResponse) }
-        return item.commit.committer.date
     }
 
     /// 下载、校验、解压，由核心换进用户目录，再请输入法部署（重新编译词库）
@@ -434,7 +439,7 @@ final class DictStore: ObservableObject {
         guard let url = URL(string: remote.url) else { throw DownloadFailure.integrity }
         let fm = FileManager.default
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
-        let (tmp, response) = try await URLSession.shared.download(from: url)
+        let (tmp, response) = try await ReleaseMirror.download(from: url, mirror: ReleaseMirror.blobURL(sha256: remote.sha256))
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             try? fm.removeItem(at: tmp)
             throw URLError(.badServerResponse)

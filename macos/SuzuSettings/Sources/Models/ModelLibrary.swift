@@ -290,15 +290,19 @@ struct ModelLibrary: Sendable {
             $0.appendingPathComponent(model.repo).appendingPathComponent("resolve")
                 .appendingPathComponent(model.revision).appendingPathComponent(model.file)
         }
+        var sources = await RangeDownloader.orderBySpeed(candidates).map {
+            (weights: $0, vocab: $0.deletingLastPathComponent().appendingPathComponent(model.file + ".vocab.txt"))
+        }
+        // 两个源都不通时，最后从 Suzu 的 Cloudflare 镜像按哈希下载
+        sources.append((ReleaseMirror.blobURL(sha256: model.sha256), ReleaseMirror.blobURL(sha256: model.vocab_sha256)))
         var lastError: Error?
         var downloaded = false
-        for base in await RangeDownloader.orderBySpeed(candidates) {
+        for source in sources {
             do {
-                try await download(base, to: files.weights, maxSize: model.size) {
+                try await download(source.weights, to: files.weights, maxSize: model.size) {
                     progress(Double($0) / total)
                 }
-                try await download(base.deletingLastPathComponent().appendingPathComponent(model.file + ".vocab.txt"),
-                                   to: files.vocab, maxSize: model.vocab_size) {
+                try await download(source.vocab, to: files.vocab, maxSize: model.vocab_size) {
                     progress(Double(model.size + $0) / total)
                 }
                 try verify(files, model: model)

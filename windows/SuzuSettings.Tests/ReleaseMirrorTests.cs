@@ -31,6 +31,13 @@ public class ReleaseMirrorTests
     public void RejectsManifestsOutsideTheNamingRule(string version, string name, string? sha) =>
         Assert.Null(ReleaseMirror.Parse(Manifest(version, name, sha)));
 
+    [Fact]
+    public void MapsHashesAndCatalogsToMirrorAddresses()
+    {
+        Assert.Equal("https://download.suzu-ime.com/blob/" + Hex, ReleaseMirror.BlobUrl(Hex.ToUpperInvariant()));
+        Assert.Equal("https://download.suzu-ime.com/catalog/dicts.json", ReleaseMirror.CatalogUrl("dicts.json"));
+    }
+
     [Theory]
     [InlineData("{}")]
     [InlineData("[]")]

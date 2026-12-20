@@ -29,6 +29,13 @@ class ReleaseMirrorTest :
                 "https://download.suzu-ime.com/suzu-android-v2.1.0-arm64-i8mm.apk"
         }
 
+        "maps hashes and catalogs to mirror addresses" {
+            ReleaseMirror.blobUrls(hex.uppercase()) shouldBe listOf("https://download.suzu-ime.com/blob/$hex")
+            ReleaseMirror.blobUrls("abc") shouldBe emptyList()
+            ReleaseMirror.blobUrls("") shouldBe emptyList()
+            ReleaseMirror.catalogUrl("dicts.json") shouldBe "https://download.suzu-ime.com/catalog/dicts.json"
+        }
+
         "rejects manifests that do not match the naming rule" {
             ReleaseMirror.parse(manifest(plain = "suzu-android-v2.0.0-arm64.apk"), i8mm = false) shouldBe null
             ReleaseMirror.parse(manifest(plain = "../evil.apk"), i8mm = false) shouldBe null

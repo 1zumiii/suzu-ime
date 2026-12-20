@@ -16,6 +16,7 @@ import com.osfans.trime.R
 import com.osfans.trime.receiver.RimeIntentReceiver
 import com.osfans.trime.data.base.DataManager
 import com.osfans.trime.util.appContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -490,11 +491,32 @@ object SuzuAssets {
         appContext.sendBroadcast(Intent(RimeIntentReceiver.ACTION_DEPLOY).setPackage(appContext.packageName))
     }
 
-    /** 下载到 [target]。sha256 对不上时删掉临时文件，下次从头下载 */
+    /**
+     * 下载到 [target]。sha256 对不上时删掉临时文件，下次从头下载。
+     * GitHub、Hugging Face 都连不上时按哈希改从 Suzu 的 Cloudflare 镜像下载；已下的部分是同一个文件，接着续传。
+     */
     suspend fun download(file: RemoteFile, target: File, dictionary: Boolean = false, progress: (Long) -> Unit) {
+        try {
+            downloadFrom(file.url, file, target, dictionary, progress)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            for (url in ReleaseMirror.blobUrls(file.sha256).filter { it != file.url }) {
+                try {
+                    return downloadFrom(url, file, target, dictionary, progress)
+                } catch (m: Exception) {
+                    if (m is CancellationException) throw m
+                    Timber.i("Mirror download failed: %s", m.message)
+                }
+            }
+            throw e
+        }
+    }
+
+    private suspend fun downloadFrom(url: String, file: RemoteFile, target: File, dictionary: Boolean, progress: (Long) -> Unit) {
         val part = File(target.parentFile, target.name + ".part")
         var have = if (part.isFile) part.length() else 0L
-        val conn = if (dictionary) DictCatalog.openDownload(file.url, have) else (URL(file.url).openConnection() as HttpURLConnection).apply {
+        // 名录里的地址每次跳转都要检查；镜像地址是自己的域名，文件最后照样核对大小与哈希
+        val conn = if (dictionary && url == file.url) DictCatalog.openDownload(url, have) else (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 30_000
             instanceFollowRedirects = true

@@ -170,30 +170,34 @@ object SuzuModels {
     /** 在后台线程调用：拉取最新名录，成功则更新列表与缓存 */
     fun refresh() {
         loadCache()
-        val text = runCatching {
-            val conn = (URL(CATALOG_URL).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 10_000
-                readTimeout = 10_000
-            }
-            try {
-                check(conn.responseCode == HttpURLConnection.HTTP_OK)
-                conn.inputStream.use { input ->
-                    val out = java.io.ByteArrayOutputStream()
-                    val buf = ByteArray(16 * 1024)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                        check(out.size() <= MAX_CATALOG_BYTES)
-                    }
-                    out.toString("UTF-8")
-                }
-            } finally {
-                conn.disconnect()
-            }
-        }.onFailure { Timber.i("Model catalog fetch failed: %s", it.message) }.getOrNull() ?: return
+        // raw.githubusercontent.com 连不上时读 Suzu 镜像上的同一份名录
+        val text = (runCatching { fetchCatalog(CATALOG_URL) }.recoverCatching { fetchCatalog(ReleaseMirror.catalogUrl("models.json")) })
+            .onFailure { Timber.i("Model catalog fetch failed: %s", it.message) }.getOrNull() ?: return
         val parsed = parse(text) ?: return
         _list.value = parsed
         runCatching { cacheFile.writeText(text) }
+    }
+
+    private fun fetchCatalog(url: String): String {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10_000
+            readTimeout = 10_000
+        }
+        return try {
+            check(conn.responseCode == HttpURLConnection.HTTP_OK)
+            conn.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    check(out.size() <= MAX_CATALOG_BYTES)
+                }
+                out.toString("UTF-8")
+            }
+        } finally {
+            conn.disconnect()
+        }
     }
 }

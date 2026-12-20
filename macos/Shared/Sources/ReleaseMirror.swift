@@ -41,6 +41,51 @@ enum ReleaseMirror {
     static func isCancellation(_ error: Error) -> Bool {
         error is CancellationError || (error as? URLError)?.code == .cancelled
     }
+
+    /// 词库包、模型等按 SHA-256 存放的文件（Sync Catalog Mirror 工作流上传前已核对哈希，下载方仍要自己核对）
+    static func blobURL(sha256: String) -> URL { base.appendingPathComponent("blob/\(sha256.lowercased())") }
+
+    /// 词库与模型目录的镜像（内容与仓库 main 分支上的相同）
+    static func catalogURL(_ name: String) -> URL { base.appendingPathComponent("catalog/\(name)") }
+
+    /// 原站请求失败（连不上、非 2xx）时换镜像地址重试一次；取消不换线路
+    static func data(for request: URLRequest, mirror: URL) async throws -> (Data, URLResponse) {
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { throw URLError(.badServerResponse) }
+            return (data, response)
+        } catch {
+            guard !isCancellation(error) else { throw error }
+            var retry = request
+            retry.url = mirror
+            return try await URLSession.shared.data(for: retry)
+        }
+    }
+
+    /// 同上，下载到临时文件
+    static func download(from url: URL, mirror: URL) async throws -> (URL, URLResponse) {
+        do {
+            let (file, response) = try await URLSession.shared.download(from: url)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                try? FileManager.default.removeItem(at: file)
+                throw URLError(.badServerResponse)
+            }
+            return (file, response)
+        } catch {
+            guard !isCancellation(error) else { throw error }
+            return try await URLSession.shared.download(from: mirror)
+        }
+    }
+
+    /// 上游提交的提交时间。GitHub API 连不上时读镜像上的 catalog/commits.json（工作流记下的词库各版本提交时间）
+    static func commitDate(sha: String) async throws -> String {
+        let (data, response) = try await URLSession.shared.data(for: URLRequest(
+            url: catalogURL("commits.json"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
+        guard (response as? HTTPURLResponse)?.statusCode == 200, data.count < 1_048_576,
+              let dates = try? JSONDecoder().decode([String: String].self, from: data),
+              let date = dates[sha], date.hasSuffix("Z") else { throw URLError(.cannotParseResponse) }
+        return date
+    }
 }
 
 extension AppUpdater {

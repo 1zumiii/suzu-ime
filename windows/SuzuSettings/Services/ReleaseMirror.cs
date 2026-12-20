@@ -47,6 +47,26 @@ public static class ReleaseMirror
         }
     }
 
+    /// <summary>词库包、模型等按 SHA-256 存放的文件（Sync Catalog Mirror 工作流上传前已核对哈希，下载方仍要自己核对）。</summary>
+    public static string BlobUrl(string sha256) => Base + "blob/" + sha256.ToLowerInvariant();
+
+    /// <summary>词库与模型目录的镜像，内容与仓库 main 分支上的相同。</summary>
+    public static string CatalogUrl(string name) => Base + "catalog/" + name;
+
+    /// <summary>上游提交的提交时间。GitHub API 连不上时读镜像上的 catalog/commits.json（工作流记下的词库各版本提交时间）。</summary>
+    public static async Task<string> CommitDateAsync(HttpClient http, string sha, CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        using HttpResponseMessage resp = await http.GetAsync(CatalogUrl("commits.json"), timeout.Token);
+        resp.EnsureSuccessStatusCode();
+        using JsonDocument doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(timeout.Token));
+        return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty(sha, out JsonElement d) &&
+               d.ValueKind == JsonValueKind.String && d.GetString() is { } date && date.EndsWith('Z')
+            ? date
+            : throw new InvalidDataException("读不到上游提交");
+    }
+
     /// <summary>读镜像清单；读不到返回 null，由调用方沿用 GitHub 的错误。</summary>
     public static async Task<ReleaseInfo?> FetchAsync(SemVer? current, CancellationToken ct)
     {

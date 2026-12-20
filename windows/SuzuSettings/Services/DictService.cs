@@ -365,15 +365,29 @@ public sealed class DictService : IDictService
     public async Task<DictRemotePack?> FetchRemotePackAsync(string id, CancellationToken cancellationToken)
     {
         // raw.githubusercontent.com 由 CDN 缓存 5 分钟；带上时间参数取最新的名录，避免同步刚完成时还拿到旧版本
-        using var request = new HttpRequestMessage(HttpMethod.Get, CatalogUrl + "?t=" + DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        string json;
+        try
+        {
+            json = await GetTextAsync(CatalogUrl + "?t=" + DateTimeOffset.UtcNow.ToUnixTimeSeconds(), cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException)
+        {
+            // raw.githubusercontent.com 连不上时读 Suzu 镜像上的同一份名录
+            json = await GetTextAsync(ReleaseMirror.CatalogUrl("dicts.json"), cancellationToken);
+        }
+        if (json.Length > 256 * 1024) throw new InvalidDataException("名录太大");
+        return DictJson.ParseRemotePack(json, id);
+    }
+
+    private static async Task<string> GetTextAsync(string url, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true };
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
         using HttpResponseMessage resp = await Http.SendAsync(request, timeout.Token);
         resp.EnsureSuccessStatusCode();
-        string json = await resp.Content.ReadAsStringAsync(timeout.Token);
-        if (json.Length > 256 * 1024) throw new InvalidDataException("名录太大");
-        return DictJson.ParseRemotePack(json, id);
+        return await resp.Content.ReadAsStringAsync(timeout.Token);
     }
 
     // 名录和本机谁先谁后都可能（同步刚完成、装的是开发构建），只比较是否相同会把旧版本当更新装回去
@@ -386,8 +400,21 @@ public sealed class DictService : IDictService
         return string.CompareOrdinal(await remoteDate, await localDate) > 0;
     }
 
-    /// <summary>提交时间（ISO 8601，UTC，可以按字符串比较）。用提交列表接口，响应里不带改动内容。</summary>
+    /// <summary>提交时间（ISO 8601，UTC，可以按字符串比较）。GitHub API 连不上时读 Suzu 镜像记下的提交时间。</summary>
     private static async Task<string> CommitDateAsync(string slug, string sha, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await GitHubCommitDateAsync(slug, sha, cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException)
+        {
+            return await ReleaseMirror.CommitDateAsync(Http, sha, cancellationToken);
+        }
+    }
+
+    /// <summary>用提交列表接口，响应里不带改动内容。</summary>
+    private static async Task<string> GitHubCommitDateAsync(string slug, string sha, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{slug}/commits?sha={sha}&per_page=1");
         request.Headers.Accept.ParseAdd("application/vnd.github+json");
@@ -419,13 +446,7 @@ public sealed class DictService : IDictService
         string zip = Path.Combine(dir, "pack.zip");
         try
         {
-            using (HttpResponseMessage resp = await Http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken))
-            {
-                resp.EnsureSuccessStatusCode();
-                await using Stream src = await resp.Content.ReadAsStreamAsync(cancellationToken);
-                await using var dst = new FileStream(zip, FileMode.Create, FileAccess.Write, FileShare.None, 1024 * 1024, useAsync: true);
-                await src.CopyToAsync(dst, cancellationToken);
-            }
+            await FetchToFileAsync(uri, remote.Sha256, zip, cancellationToken);
             string digest;
             await using (var stream = new FileStream(zip, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024, useAsync: true))
             {
@@ -461,13 +482,7 @@ public sealed class DictService : IDictService
         string file = Path.Combine(dir, addon.Id + ".dict.yaml");
         try
         {
-            using (HttpResponseMessage resp = await Http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken))
-            {
-                resp.EnsureSuccessStatusCode();
-                await using Stream src = await resp.Content.ReadAsStreamAsync(cancellationToken);
-                await using var dst = new FileStream(file, FileMode.Create, FileAccess.Write, FileShare.None, 1024 * 1024, useAsync: true);
-                await src.CopyToAsync(dst, cancellationToken);
-            }
+            await FetchToFileAsync(uri, addon.Sha256, file, cancellationToken);
             var info = new FileInfo(file);
             string digest;
             await using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024, useAsync: true))
@@ -485,6 +500,29 @@ public sealed class DictService : IDictService
             TryDeleteDirectory(dir);
             throw;
         }
+    }
+
+    /// <summary>GitHub 连不上（含中途断开）时，按哈希改从 Suzu 的 Cloudflare 镜像重下一次；下完照样核对大小与哈希。</summary>
+    private static async Task FetchToFileAsync(Uri uri, string sha256, string path, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await CopyToFileAsync(uri, path, cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
+                                   ex is HttpRequestException or IOException or TaskCanceledException)
+        {
+            await CopyToFileAsync(new Uri(ReleaseMirror.BlobUrl(sha256)), path, cancellationToken);
+        }
+    }
+
+    private static async Task CopyToFileAsync(Uri uri, string path, CancellationToken cancellationToken)
+    {
+        using HttpResponseMessage resp = await Http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        resp.EnsureSuccessStatusCode();
+        await using Stream src = await resp.Content.ReadAsStreamAsync(cancellationToken);
+        await using var dst = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1024 * 1024, useAsync: true);
+        await src.CopyToAsync(dst, cancellationToken);
     }
 
     public static void TryDeleteDirectory(string dir)

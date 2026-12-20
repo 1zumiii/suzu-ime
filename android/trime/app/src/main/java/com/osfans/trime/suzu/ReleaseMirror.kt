@@ -19,6 +19,14 @@ object ReleaseMirror {
     const val BASE = "https://download.suzu-ime.com/"
     private const val MANIFEST = BASE + "latest.json"
     private val VERSION = Regex("v\\d+\\.\\d+\\.\\d+")
+    private val SHA = Regex("[0-9a-f]{64}")
+
+    /** 词库包、模型等按 SHA-256 存放的文件（Sync Catalog Mirror 工作流上传前已核对哈希，下载后仍要自己核对） */
+    fun blobUrls(sha256: String): List<String> =
+        sha256.lowercase().takeIf { SHA.matches(it) }?.let { listOf("${BASE}blob/$it") }.orEmpty()
+
+    /** 词库与模型目录的镜像，内容与仓库 main 分支上的相同 */
+    fun catalogUrl(name: String) = "${BASE}catalog/$name"
 
     /** 清单里本机该下的 APK。文件名必须由版本号按命名规则拼出，哈希必须是 64 位十六进制；清单里没有更新说明 */
     fun parse(json: String, i8mm: Boolean): AppUpdater.Release? =
