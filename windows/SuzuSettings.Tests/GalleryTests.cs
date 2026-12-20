@@ -570,6 +570,82 @@ public sealed class GalleryViewModelTests : IDisposable
         Assert.False(vm.IsOfficial(saved));
         Assert.Equal(2, vm.Entries.Count);
     }
+
+    // ---------------------------------------------------------------- 新用户的默认外观
+
+    private static string Res(string name) => Path.Combine(AppContext.BaseDirectory, "Resources", name);
+
+    private GalleryViewModel DefaultThemeVm(string user)
+    {
+        _service.Status = (ControlStatus.Ok, FakeSettingsService.Info("writer") with { UserDir = user });
+        using (JsonDocument doc = JsonDocument.Parse("{}"))
+        {
+            _service.Appearance = AppearanceFormat.Parse(doc.RootElement);
+        }
+        var appearance = new AppearanceViewModel(_service, _feedback, new CountingBusy()) { SaveDelay = TimeSpan.Zero };
+        var online = new OnlineGallery(new HttpClient(new NoNetwork()), null, Path.Combine(_dir, "state"));
+        return new GalleryViewModel(appearance, online, _feedback, new CountingBusy());
+    }
+
+    [Fact]
+    public void Bundled_default_theme_is_the_signed_cream_studio_with_an_animated_widget()
+    {
+        GalleryCatalogTheme theme = DefaultTheme.ReadEntry(Res("cream-studio.json"));
+        Assert.Equal("cream-studio", theme.Id);
+        Assert.Equal("奶油画室", theme.Name);
+        Assert.True(theme.ClaimsOfficial);
+        AppearanceArchive.Contents c = AppearanceArchive.Read(Res("cream-studio.zip"));
+        Assert.Equal(theme.PackageDigest, c.PackageDigest);
+        Assert.True(ThemeVerification.VerifySignature(theme.Signature, c.PackageDigest));
+        Assert.True(theme.Animated);
+    }
+
+    [Fact]
+    public async Task New_user_gets_the_default_theme_installed_and_applied()
+    {
+        string user = Path.Combine(_dir, "new-user");
+        Directory.CreateDirectory(user);
+        GalleryViewModel vm = DefaultThemeVm(user);
+        await vm.InstallDefaultThemeIfPendingAsync(Res("cream-studio.zip"), Res("cream-studio.json"));
+        GalleryThemeItem item = Assert.Single(vm.Library!.Items);
+        Assert.Equal("cream-studio", item.Meta.GalleryId);
+        Assert.Equal(GalleryThemeSource.Gallery, item.Meta.Source);
+        Assert.NotNull(item.Meta.Signature);
+        Assert.True(vm.IsActive(item));
+        Assert.Contains(_service.SkinNormalizes, n => n.Role == "widget");
+    }
+
+    [Fact]
+    public async Task Marked_user_still_gets_the_default_theme_after_the_core_wrote_installation_yaml()
+    {
+        string user = Path.Combine(_dir, "marked-user");
+        Directory.CreateDirectory(user);
+        File.WriteAllText(Path.Combine(user, DefaultTheme.PendingMarker), "");
+        File.WriteAllText(Path.Combine(user, "installation.yaml"), "");
+        GalleryViewModel vm = DefaultThemeVm(user);
+        await vm.InstallDefaultThemeIfPendingAsync(Res("cream-studio.zip"), Res("cream-studio.json"));
+        Assert.Single(vm.Library!.Items);
+    }
+
+    [Fact]
+    public async Task Existing_users_keep_their_appearance()
+    {
+        // 用过 Suzu（有 installation.yaml）、没改过外观：不装
+        string old = Path.Combine(_dir, "old-user");
+        Directory.CreateDirectory(old);
+        File.WriteAllText(Path.Combine(old, "installation.yaml"), "");
+        GalleryViewModel vm = DefaultThemeVm(old);
+        await vm.InstallDefaultThemeIfPendingAsync(Res("cream-studio.zip"), Res("cream-studio.json"));
+        Assert.Empty(vm.Library!.Items);
+
+        // 已有外观设置：不装，并清掉标记
+        string styled = Path.Combine(_dir, "styled-user");
+        Directory.CreateDirectory(styled);
+        File.WriteAllText(Path.Combine(styled, DefaultTheme.PendingMarker), "");
+        File.WriteAllText(Path.Combine(styled, "suzu_appearance.json"), "{}");
+        Assert.False(DefaultTheme.IsPending(styled));
+        Assert.False(File.Exists(Path.Combine(styled, DefaultTheme.PendingMarker)));
+    }
 }
 
 /// <summary>导入后外观库会在后台预热卡片（缩略图），测试结束时可能还在收尾：删临时目录时稍等重试。</summary>

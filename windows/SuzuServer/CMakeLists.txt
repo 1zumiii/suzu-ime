@@ -5,6 +5,7 @@ add_executable(SuzuServer WIN32
   src/control_dispatcher.cpp
   src/core_bridge.cpp
   src/core_queue.cpp
+  src/default_theme.cpp
   src/device_sync.cpp
   src/glyph_scan.cpp
   src/server_locks.cpp
@@ -53,6 +54,7 @@ endif()
 add_executable(suzu_win_server_unit_tests
   tests/server_unit_tests.cpp
   src/update_check.cpp
+  src/default_theme.cpp
   src/glyph_scan.cpp
   src/server_lifecycle.cpp
   src/appearance_store.cpp

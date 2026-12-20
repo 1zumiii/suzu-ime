@@ -39,6 +39,8 @@ public partial class App : Application
         _window = window;
         _window.Activate();
         _ = InitSyzygyThemeAsync();
+        // 新用户第一次打开设置：装上默认外观（奶油画室）
+        if (s_gallery != null) _ = s_gallery.InstallDefaultThemeIfPendingAsync();
 
         // 用户再次点托盘或开始菜单时，后启动的实例会把激活转到这里（见 Program）。
         AppInstance.GetCurrent().Activated += OnRedirectedActivation;
@@ -60,6 +62,7 @@ public partial class App : Application
 
     // 模型页已经给出过模式（读到选择或用户切换过）时，以它为准，启动时那次读取晚到也不覆盖
     private static bool s_syzygyDecided;
+    private static GalleryViewModel? s_gallery;
 
     private void OnRedirectedActivation(object? sender, AppActivationArguments e)
     {
@@ -125,6 +128,7 @@ public partial class App : Application
             shell);
         appearance.SaveToGallery = gallery.SaveCurrentToGalleryFromEditorAsync;
         appearance.DefaultGallerySaveName = () => gallery.DefaultSaveName;
+        s_gallery = gallery;
         appearance.OpenGallery = () => (((App)Current)._window as MainWindow)?.SelectPage("gallery");
 
         shell.RegisterSections(new[]

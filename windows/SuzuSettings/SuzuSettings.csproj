@@ -25,6 +25,9 @@
   <ItemGroup>
     <Content Include="..\assets\suzu.ico" Link="Assets\suzu.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\assets\suzu.png" Link="Assets\suzu.png" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 新用户的默认外观（方寸画廊的奶油画室），见 assets/default-theme/README.md -->
+    <Content Include="..\..\assets\default-theme\cream-studio.zip" Link="DefaultTheme\cream-studio.zip" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\assets\default-theme\cream-studio.json" Link="DefaultTheme\cream-studio.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
