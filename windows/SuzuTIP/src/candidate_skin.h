@@ -102,6 +102,15 @@ class CandidateSkin {
     std::vector<uint8_t> pbgra;
     ID2D1Bitmap* bitmap = nullptr;
   };
+  // 挂件预缩缓存：按挂件 gen 和目标尺寸作废，动图逐帧按需缩放
+  struct ScaledWidgetCache {
+    uint64_t gen = ~uint64_t{0};
+    int dst_w = 0;
+    int dst_h = 0;
+    std::vector<std::vector<uint8_t>> frames;
+    ID2D1Bitmap* bitmap = nullptr;
+    size_t bitmap_frame = 0;
+  };
   struct ShadowCache {
     int mask_w = 0;
     int mask_h = 0;
@@ -139,11 +148,13 @@ class CandidateSkin {
   void EnsureOwner(ID2D1RenderTarget* rt) noexcept;
   ID2D1Bitmap* BitmapFor(ID2D1RenderTarget* rt, Image& img, size_t frame);
   ID2D1Bitmap* ScaledBackgroundBitmap(ID2D1RenderTarget* rt, int dst_w, int dst_h);
+  ID2D1Bitmap* ScaledWidgetBitmap(ID2D1RenderTarget* rt, size_t frame, int dst_w, int dst_h);
   void SliceFrame(const AppearanceConfig& cfg);
 
   Image background_;
   ScaledBgCache bg_scaled_;
   Image widget_;
+  ScaledWidgetCache widget_scaled_;
   Image frame_source_;   // 整图模式：切开前的原图
   std::array<Image, kFramePieceCount> pieces_;
   std::array<int, 4> slice_{-1, -1, -1, -1};

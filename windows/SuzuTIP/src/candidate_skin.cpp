@@ -398,6 +398,7 @@ void CandidateSkin::ReleaseDeviceResources() noexcept {
   SafeRelease(background_.bitmap);
   SafeRelease(bg_scaled_.bitmap);
   SafeRelease(widget_.bitmap);
+  SafeRelease(widget_scaled_.bitmap);
   SafeRelease(frame_source_.bitmap);
   for (Image& p : pieces_) SafeRelease(p.bitmap);
   for (ShadowCache& c : shadows_) SafeRelease(c.bitmap);
@@ -462,6 +463,45 @@ ID2D1Bitmap* CandidateSkin::ScaledBackgroundBitmap(ID2D1RenderTarget* rt, int ds
     }
   }
   return bg_scaled_.bitmap;
+}
+
+ID2D1Bitmap* CandidateSkin::ScaledWidgetBitmap(ID2D1RenderTarget* rt, size_t frame, int dst_w,
+                                               int dst_h) {
+  EnsureOwner(rt);
+  if (frame >= widget_.frames.size() || dst_w <= 0 || dst_h <= 0) return nullptr;
+  // 与背景图同一条规则（W3）：缩小超过 1.5 倍时先用 WIC Fant 预缩，再按原尺寸贴。
+  // D2D 双线性一次缩好几倍只采 4 个点，发丝、描边会丢细节、起锯齿。
+  if (widget_.w <= dst_w * 3 / 2 && widget_.h <= dst_h * 3 / 2) return nullptr;
+  ScaledWidgetCache& c = widget_scaled_;
+  if (c.gen != widget_.gen || c.dst_w != dst_w || c.dst_h != dst_h ||
+      c.frames.size() != widget_.frames.size()) {
+    SafeRelease(c.bitmap);
+    c.gen = widget_.gen;
+    c.dst_w = dst_w;
+    c.dst_h = dst_h;
+    c.frames.assign(widget_.frames.size(), {});
+    c.bitmap_frame = 0;
+  }
+  std::vector<uint8_t>& px = c.frames[frame];
+  if (px.empty() && !::suzu::win::skin::ResizePbgra(widget_.frames[frame].data(), widget_.w,
+                                                    widget_.h, dst_w, dst_h, px)) {
+    return nullptr;
+  }
+  const UINT32 pitch = static_cast<UINT32>(dst_w) * 4;
+  if (c.bitmap == nullptr) {
+    const D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    if (FAILED(rt->CreateBitmap(D2D1::SizeU(static_cast<UINT32>(dst_w), static_cast<UINT32>(dst_h)),
+                                px.data(), pitch, &props, &c.bitmap))) {
+      c.bitmap = nullptr;
+      return nullptr;
+    }
+    c.bitmap_frame = frame;
+  } else if (c.bitmap_frame != frame) {
+    if (FAILED(c.bitmap->CopyFromMemory(nullptr, px.data(), pitch))) return nullptr;
+    c.bitmap_frame = frame;
+  }
+  return c.bitmap;
 }
 
 bool CandidateSkin::HasFrame() const noexcept {
@@ -618,7 +658,12 @@ void CandidateSkin::DrawWidget(ID2D1RenderTarget* rt, const AppearanceConfig& cf
                                const skin::RectF& rect, double elapsed_s) {
   double next = 0;
   const size_t frame = skin::AnimationFrameAt(widget_.delays, elapsed_s, next);
-  ID2D1Bitmap* bmp = BitmapFor(rt, widget_, frame);
+  ID2D1Bitmap* bmp = nullptr;
+  if (!cfg.widget_pixelated) {
+    bmp = ScaledWidgetBitmap(rt, frame, static_cast<int>(std::lround(rect.right - rect.left)),
+                             static_cast<int>(std::lround(rect.bottom - rect.top)));
+  }
+  if (bmp == nullptr) bmp = BitmapFor(rt, widget_, frame);
   if (bmp == nullptr) return;
   const D2D1_RECT_F dst = D2D1::RectF(rect.left, rect.top, rect.right, rect.bottom);
   if (cfg.widget_flipped) {

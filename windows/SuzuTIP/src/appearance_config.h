@@ -49,7 +49,7 @@ struct AppearanceConfig {
   float font_size = 16.0f;
   bool show_comment = true;
   ThemeMode theme = ThemeMode::kSystem;
-  std::wstring font_family;   // 空：微软雅黑 UI
+  std::wstring font_family;   // 空：内置霞鹜新晰黑（加载不了时微软雅黑 UI）
   float label_font_size = 16.0f;
   bool bold_highlight = false;
   // 字重，含义同 CSS font-weight（100～900，400 常规，700 粗体），实际落到字体有的最近一档。

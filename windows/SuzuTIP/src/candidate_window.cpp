@@ -2,11 +2,13 @@
 
 #include <d2d1.h>
 #include <dwrite.h>
+#include <dwrite_3.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <iterator>
 #include <mutex>
 #include <string>
 
@@ -18,6 +20,9 @@ namespace {
 
 constexpr wchar_t kCandidateWndClass[] = L"SuzuWinCandidateWindow";
 constexpr wchar_t kFontFamily[] = L"Microsoft YaHei UI";
+// 内置候选字体：安装目录 share\fonts\LXGWNeoXiHei.ttf（霞鹜新晰黑，IPA 字体许可）
+constexpr wchar_t kBundledFamily[] = L"LXGW Neo XiHei";
+constexpr wchar_t kBundledFontFile[] = L"share\\fonts\\LXGWNeoXiHei.ttf";
 // Sizes in pixels at 96 DPI; scaled by the anchor monitor's DPI.
 constexpr float kCommentGap = 4.0f;
 // 注释字号相对候选字的比例。Mac 候选字 17pt、注释 12pt（约 0.7）。
@@ -119,6 +124,15 @@ std::wstring BuildAiBadgeText(int32_t ai_state) {
 //   system aware   -> system DPI,
 //   per monitor    -> DPI of the monitor holding the anchor.
 // Win10 APIs are looked up at run time so the TIP imports stay minimal.
+// 系统“字体平滑”开着且类型是 ClearType。
+bool SystemClearType() noexcept {
+  BOOL smoothing = FALSE;
+  UINT type = 0;
+  return SystemParametersInfoW(SPI_GETFONTSMOOTHING, 0, &smoothing, 0) && smoothing &&
+         SystemParametersInfoW(SPI_GETFONTSMOOTHINGTYPE, 0, &type, 0) &&
+         type == FE_FONTSMOOTHINGCLEARTYPE;
+}
+
 UINT DpiForAnchor(const RECT& anchor) noexcept {
   using GetThreadCtxFn = void*(WINAPI*)();
   using GetAwarenessFn = int(WINAPI*)(void*);
@@ -184,7 +198,13 @@ std::vector<DWRITE_TEXT_RANGE> FindDimMarkers(const std::wstring& text) {
   return out;
 }
 
-void ApplyEmojiFont(IDWriteTextLayout* layout, const std::wstring& text) {
+// sys：格式用的是内置字体集合时传系统字体集合，Segoe UI Emoji/Symbol 要到系统集合里找。
+void ApplyEmojiFont(IDWriteTextLayout* layout, const std::wstring& text,
+                    IDWriteFontCollection* sys) {
+  auto use = [&](const wchar_t* family, DWRITE_TEXT_RANGE range) {
+    layout->SetFontFamilyName(family, range);
+    if (sys != nullptr) layout->SetFontCollection(sys, range);
+  };
   const size_t n = text.size();
   for (size_t i = 0; i < n; ++i) {
     size_t base_len =
@@ -196,20 +216,16 @@ void ApplyEmojiFont(IDWriteTextLayout* layout, const std::wstring& text) {
       ++end;
     }
     if (emoji) {
-      layout->SetFontFamilyName(
-          L"Segoe UI Emoji",
-          DWRITE_TEXT_RANGE{static_cast<UINT32>(i),
-                            static_cast<UINT32>(end - i)});
+      use(L"Segoe UI Emoji",
+          DWRITE_TEXT_RANGE{static_cast<UINT32>(i), static_cast<UINT32>(end - i)});
       i = end - 1;
     } else if (IsMarkerSymbol(text[i])) {
       // 标记后面的 U+FE0E（核心用它表示“暗标记”）必须和标记在同一个字体段里，
       // 否则它单独落在微软雅黑里，被画成一个方框。
       size_t mark_end = i + 1;
       if (mark_end < n && text[mark_end] == 0xFE0E) ++mark_end;
-      layout->SetFontFamilyName(
-          L"Segoe UI Symbol",
-          DWRITE_TEXT_RANGE{static_cast<UINT32>(i),
-                            static_cast<UINT32>(mark_end - i)});
+      use(L"Segoe UI Symbol",
+          DWRITE_TEXT_RANGE{static_cast<UINT32>(i), static_cast<UINT32>(mark_end - i)});
       i = mark_end - 1;
     } else {
       i += base_len - 1;
@@ -266,6 +282,53 @@ ATOM g_wnd_class_atom = 0;
 HINSTANCE ResolveModuleInstance() noexcept {
   HINSTANCE h = g_module_instance.load();
   return h != nullptr ? h : GetModuleHandleW(nullptr);
+}
+
+// SuzuTIP.dll 装在 <安装目录>\tip\<arch>\（或 payload\<arch>\），往上两级是安装目录。
+std::wstring BundledFontPath() {
+  wchar_t buf[MAX_PATH * 2] = {};
+  const DWORD n = GetModuleFileNameW(ResolveModuleInstance(), buf, static_cast<DWORD>(std::size(buf)));
+  if (n == 0 || n >= std::size(buf)) return {};
+  std::wstring p(buf, n);
+  for (int up = 0; up < 3; ++up) {   // 去掉文件名和两级目录
+    const size_t slash = p.find_last_of(L"\\/");
+    if (slash == std::wstring::npos) return {};
+    p.resize(slash);
+  }
+  return p + L"\\" + kBundledFontFile;
+}
+
+// 把内置字体文件做成私有字体集合（需要 Windows 10 1703 起的 IDWriteFactory5）。失败返回 nullptr。
+IDWriteFontCollection* LoadBundledFonts(IDWriteFactory* factory) {
+  if (factory == nullptr) return nullptr;
+  const std::wstring path = BundledFontPath();
+  if (path.empty() || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return nullptr;
+  IDWriteFactory5* f5 = nullptr;
+  if (FAILED(factory->QueryInterface(__uuidof(IDWriteFactory5), reinterpret_cast<void**>(&f5)))) {
+    return nullptr;
+  }
+  IDWriteFontSetBuilder1* builder = nullptr;
+  IDWriteFontFile* file = nullptr;
+  IDWriteFontSet* set = nullptr;
+  IDWriteFontCollection1* collection = nullptr;
+  if (SUCCEEDED(f5->CreateFontSetBuilder(&builder)) &&
+      SUCCEEDED(f5->CreateFontFileReference(path.c_str(), nullptr, &file)) &&
+      SUCCEEDED(builder->AddFontFile(file)) && SUCCEEDED(builder->CreateFontSet(&set))) {
+    if (FAILED(f5->CreateFontCollectionFromFontSet(set, &collection))) collection = nullptr;
+  }
+  SafeRelease(set);
+  SafeRelease(file);
+  SafeRelease(builder);
+  SafeRelease(f5);
+  // 集合里找不到这个家族名（文件坏了或换了版本）就当没加载
+  if (collection != nullptr) {
+    UINT32 index = 0;
+    BOOL exists = FALSE;
+    if (FAILED(collection->FindFamilyName(kBundledFamily, &index, &exists)) || !exists) {
+      SafeRelease(collection);
+    }
+  }
+  return collection;
 }
 
 bool EnsureWindowClassRegistered() {
@@ -340,9 +403,18 @@ bool CandidateWindow::EnsureCreated() {
 
 bool CandidateWindow::EnsureTextFormat(UINT dpi) {
   const float desired_font = std::clamp(appearance_.font_size, 12.0f, 24.0f);
-  const std::wstring family =
-      appearance_.font_family.empty() ? std::wstring(kFontFamily)
-                                      : appearance_.font_family;
+  if (!bundled_fonts_tried_) {
+    bundled_fonts_tried_ = true;
+    bundled_fonts_ = LoadBundledFonts(dwrite_);
+    if (bundled_fonts_ != nullptr && FAILED(dwrite_->GetSystemFontCollection(&system_fonts_))) {
+      system_fonts_ = nullptr;
+    }
+  }
+  // 没选字体时用内置的霞鹜新晰黑；内置字体加载不了（旧系统、文件缺失）退回微软雅黑。
+  // 显式选了霞鹜新晰黑也走内置副本，系统里没装也能用。
+  std::wstring family = appearance_.font_family;
+  if (family.empty()) family = bundled_fonts_ != nullptr ? kBundledFamily : kFontFamily;
+  IDWriteFontCollection* collection = family == kBundledFamily ? bundled_fonts_ : nullptr;
   const int weight = std::clamp(appearance_.font_weight, 100, 900);
   if (format_ != nullptr && format_dpi_ == dpi &&
       format_font_size_ == desired_font && format_family_ == family &&
@@ -353,7 +425,7 @@ bool CandidateWindow::EnsureTextFormat(UINT dpi) {
   scale_ = static_cast<float>(dpi) / 96.0f;
   // 系统里没有这个字体时 DirectWrite 自动回退，不会失败。
   if (FAILED(dwrite_->CreateTextFormat(
-          family.c_str(), nullptr, static_cast<DWRITE_FONT_WEIGHT>(weight),
+          family.c_str(), collection, static_cast<DWRITE_FONT_WEIGHT>(weight),
           DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
           desired_font * scale_, L"zh-CN", &format_))) {
     format_ = nullptr;
@@ -364,6 +436,7 @@ bool CandidateWindow::EnsureTextFormat(UINT dpi) {
   format_font_size_ = desired_font;
   format_font_weight_ = weight;
   format_family_ = family;
+  format_bundled_ = collection != nullptr;
   return true;
 }
 
@@ -387,7 +460,7 @@ IDWriteTextLayout* CandidateWindow::MakeLayout(const std::wstring& text,
       layout == nullptr) {
     return nullptr;
   }
-  ApplyEmojiFont(layout, text);
+  ApplyEmojiFont(layout, text, format_bundled_ ? system_fonts_ : nullptr);
   DWRITE_TEXT_METRICS m{};
   if (SUCCEEDED(layout->GetMetrics(&m))) {
     width = m.widthIncludingTrailingWhitespace;
@@ -412,7 +485,7 @@ IDWriteTextLayout* CandidateWindow::MakeCandidateLayout(
       layout == nullptr) {
     return nullptr;
   }
-  ApplyEmojiFont(layout, all);
+  ApplyEmojiFont(layout, all, format_bundled_ ? system_fonts_ : nullptr);
   const UINT32 label_len = static_cast<UINT32>(label.size());
   const float label_size = std::clamp(appearance_.label_font_size, 9.0f, 24.0f);
   if (label_len > 0 && label_size != format_font_size_) {
@@ -883,6 +956,10 @@ void CandidateWindow::Destroy() {
   SafeRelease(format_);
   format_dpi_ = 0;
   format_font_size_ = 0.0f;
+  SafeRelease(bundled_fonts_);
+  SafeRelease(system_fonts_);
+  bundled_fonts_tried_ = false;
+  format_bundled_ = false;
   SafeRelease(dwrite_);
   SafeRelease(d2d_);
 }
@@ -1138,8 +1215,11 @@ void CandidateWindow::Render(const POINT* dst_pos) {
     ID2D1SolidColorBrush* label_hl_brush = nullptr;
     rt_->BeginDraw();
     rt_->Clear(D2D1::ColorF(0, 0, 0, 0));
-    // 底色有透明度的目标上 ClearType 不可用，用灰度抗锯齿。
-    rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    // 文字都画在面板里。面板底色不透明时，背景图、高亮块叠上去仍不透明，可以用 ClearType；
+    // 底色半透明时 ClearType 会在透出的地方留下彩边，用灰度抗锯齿。系统关了 ClearType 也用灰度。
+    rt_->SetTextAntialiasMode(pal.bg.a >= 1.0f && SystemClearType()
+                                  ? D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE
+                                  : D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     rt_->SetTransform(D2D1::Matrix3x2F::Translation(static_cast<float>(margin_left_),
                                                     static_cast<float>(margin_top_)));
     if (SUCCEEDED(rt_->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0), &brush))) {

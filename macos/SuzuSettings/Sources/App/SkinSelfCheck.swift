@@ -129,3 +129,42 @@ func checkThemeArchive(in parent: URL) throws {
               pieces.count == s.framePieces.count else { throw failure("样例 \(name) 内容不完整") }
     }
 }
+
+/// 新用户的默认外观：内置外观包能读、验签通过、收进画廊；新用户判断与标记的去留
+func checkDefaultTheme(in parent: URL) throws {
+    func failure(_ detail: String) -> Error {
+        NSError(domain: "SuzuSettings", code: 1, userInfo: [NSLocalizedDescriptionKey: "默认外观：\(detail)"])
+    }
+    let fm = FileManager.default
+    let root = parent.appendingPathComponent(UUID().uuidString)
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+    guard let zip = Bundle.main.url(forResource: DefaultTheme.resourceName, withExtension: "zip"),
+          let json = Bundle.main.url(forResource: DefaultTheme.resourceName, withExtension: "json") else {
+        throw failure("应用包里没有内置外观包")
+    }
+    let theme = try JSONDecoder().decode(GalleryCatalog.Theme.self, from: Data(contentsOf: json))
+    let themes = root.appendingPathComponent("gallery/themes", isDirectory: true)
+    try fm.createDirectory(at: themes, withIntermediateDirectories: true)
+    let item = try ThemeLibraryStore.installGalleryPackage(zip, theme: theme, root: themes, existing: nil)
+    guard item.meta.signature != nil, item.meta.galleryId == theme.id else { throw failure("没有官方签名") }
+    guard ThemeMotion.isAnimated(item.settings, in: item.folderURL) else { throw failure("挂件或背景不是动态的") }
+
+    // 新用户：空目录要装；输入法留了标记、核心随后写了 installation.yaml，仍要装
+    let user = root.appendingPathComponent("user", isDirectory: true)
+    try fm.createDirectory(at: user, withIntermediateDirectories: true)
+    guard DefaultTheme.isPending(user) else { throw failure("空目录没有判为新用户") }
+    DefaultTheme.markIfNewUser(user)
+    try Data().write(to: user.appendingPathComponent("installation.yaml"))
+    guard DefaultTheme.isPending(user) else { throw failure("标记后没有判为待装") }
+    // 已有外观设置：不装，并清掉标记
+    try AppearanceSettings().save(to: user)
+    guard !DefaultTheme.isPending(user),
+          !fm.fileExists(atPath: user.appendingPathComponent(DefaultTheme.pendingMarker).path) else { throw failure("已有外观仍判为待装") }
+    // 老用户：有 installation.yaml、没有外观设置也不标记
+    let old = root.appendingPathComponent("old", isDirectory: true)
+    try fm.createDirectory(at: old, withIntermediateDirectories: true)
+    try Data().write(to: old.appendingPathComponent("installation.yaml"))
+    DefaultTheme.markIfNewUser(old)
+    guard !DefaultTheme.isPending(old) else { throw failure("老用户被判为新用户") }
+}

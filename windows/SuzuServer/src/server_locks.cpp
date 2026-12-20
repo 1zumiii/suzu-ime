@@ -8,6 +8,8 @@
 
 #include <filesystem>
 
+#include "default_theme.h"
+
 namespace suzu::win::server {
 
 bool EnsureDataDirs(const std::wstring& override_root, DataDirs& out_dirs) {
@@ -39,6 +41,8 @@ bool EnsureDataDirs(const std::wstring& override_root, DataDirs& out_dirs) {
       return false;
     }
   }
+  // 核心启动前判断是不是从没用过 Suzu 的新用户（核心随后会写 installation.yaml）
+  MarkNewUserForDefaultTheme(out_dirs.rime);
   return true;
 }
 

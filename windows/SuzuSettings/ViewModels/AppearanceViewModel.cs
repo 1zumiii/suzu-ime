@@ -47,7 +47,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     public const int DefaultPageSize = 5;
 
     /// <summary>字体下拉框里代表“不指定字体”的一项。</summary>
-    public const string DefaultFontChoice = "默认（微软雅黑 UI）";
+    public const string DefaultFontChoice = "默认（霞鹜新晰黑）";
 
     /// <summary>注释与候选字的字号比例，与候选框（kCommentScale）一致。</summary>
     public const double CommentScale = 0.75;
@@ -85,7 +85,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
 
     // ---------------------------------------------------------------- 字体
 
-    /// <summary>空串表示默认字体（微软雅黑 UI）。</summary>
+    /// <summary>空串表示默认字体（内置霞鹜新晰黑）。</summary>
     [ObservableProperty]
     private string _fontFamily = "";
 

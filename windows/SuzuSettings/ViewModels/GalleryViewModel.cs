@@ -80,17 +80,31 @@ public sealed partial class GalleryViewModel : PageViewModelBase
 
     partial void OnFilterChanged(GalleryFilter value) => Rebuild();
 
+    private Task<ThemeLibrary?>? _libraryInit;
+
+    /// <summary>画廊库：第一次用到时按外观页读到的用户目录建好。画廊页和启动时装默认外观可能同时要，只建一次。</summary>
+    private Task<ThemeLibrary?> EnsureLibraryAsync(CancellationToken cancellationToken)
+    {
+        if (Library != null) return Task.FromResult<ThemeLibrary?>(Library);
+        if (_libraryInit is { IsCompleted: false } running) return running;
+        return _libraryInit = CreateLibraryAsync(cancellationToken);
+    }
+
+    private async Task<ThemeLibrary?> CreateLibraryAsync(CancellationToken cancellationToken)
+    {
+        if (_appearance.UserDir == null) await _appearance.ActivateAsync(cancellationToken);
+        if (_appearance.UserDir is not string dir || cancellationToken.IsCancellationRequested) return null;
+        ThemeLibrary lib = await Task.Run(() => _openLibrary(dir), cancellationToken);
+        lib.CardsPrepared += () => CardsPrepared?.Invoke();
+        Library = lib;
+        return lib;
+    }
+
     protected override async Task OnActivateAsync(CancellationToken cancellationToken)
     {
-        if (Library == null)
-        {
-            if (_appearance.UserDir == null) await _appearance.ActivateAsync(cancellationToken);
-            if (_appearance.UserDir is not string dir || cancellationToken.IsCancellationRequested) return;
-            Library = await Task.Run(() => _openLibrary(dir), cancellationToken);
-            Library.CardsPrepared += () => CardsPrepared?.Invoke();
-        }
-        Library.Refresh();
-        Library.AppearanceChanged(_appearance.ToSettings());
+        if (await EnsureLibraryAsync(cancellationToken) is not ThemeLibrary lib) return;
+        lib.Refresh();
+        lib.AppearanceChanged(_appearance.ToSettings());
         _verifyStarted = false;
         Rebuild();
         // 卡片（缩略图与官方标识）由画廊页按滚动位置分批准备，首批出来后再核对其余外观（StartVerification）

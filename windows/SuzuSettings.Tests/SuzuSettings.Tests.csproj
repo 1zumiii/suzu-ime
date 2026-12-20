@@ -52,12 +52,15 @@
     <Compile Include="..\SuzuSettings\Services\OnlineGallery.cs" Link="Linked\Services\OnlineGallery.cs" />
     <Compile Include="..\SuzuSettings\Services\GalleryCli.cs" Link="Linked\Services\GalleryCli.cs" />
     <Compile Include="..\SuzuSettings\Services\ShuangpinState.cs" Link="Linked\Services\ShuangpinState.cs" />
+    <Compile Include="..\SuzuSettings\Services\DefaultTheme.cs" Link="Linked\Services\DefaultTheme.cs" />
   </ItemGroup>
 
   <ItemGroup>
     <Content Include="..\..\macos\SuzuSettings\Resources\Octopet.zip" Link="Resources\Octopet.zip" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\macos\SuzuSettings\Resources\SakuraNap.zip" Link="Resources\SakuraNap.zip" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\macos\SuzuSettings\Resources\StarlitSnow.zip" Link="Resources\StarlitSnow.zip" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\assets\default-theme\cream-studio.zip" Link="Resources\cream-studio.zip" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\assets\default-theme\cream-studio.json" Link="Resources\cream-studio.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Resources\WinOctopet.zip" Link="Resources\WinOctopet.zip" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

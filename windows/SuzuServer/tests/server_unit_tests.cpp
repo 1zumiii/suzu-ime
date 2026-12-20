@@ -14,6 +14,7 @@
 #include <suzu/win/skin/skin_codec.h>
 
 #include "appearance_store.h"
+#include "default_theme.h"
 #include "device_sync_util.h"
 #include "glyph_scan.h"
 #include "server_lifecycle.h"
@@ -73,6 +74,20 @@ void TestGlyphScan(const std::filesystem::path& dir) {
 
 
 // 安装期间暂停自启：有效期内为真，过期或期限不合理时为假并删掉标记
+void TestDefaultThemeMark(const std::filesystem::path& dir) {
+  using suzu::win::server::MarkNewUserForDefaultTheme;
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+  const auto fresh = dir / L"fresh", old = dir / L"old", styled = dir / L"styled";
+  for (const auto& d : {fresh, old, styled}) std::filesystem::create_directories(d, ec);
+  std::ofstream(old / L"installation.yaml").close();
+  std::ofstream(styled / L"suzu_appearance.json").close();
+  for (const auto& d : {fresh, old, styled}) MarkNewUserForDefaultTheme(d.wstring());
+  Check(std::filesystem::exists(fresh / L".default-theme-pending"), "new user is marked for the default theme");
+  Check(!std::filesystem::exists(old / L".default-theme-pending"), "user with installation.yaml is not marked");
+  Check(!std::filesystem::exists(styled / L".default-theme-pending"), "user with an appearance is not marked");
+}
+
 void TestInstallHold(const std::filesystem::path& dir) {
   namespace fs = std::filesystem;
   using namespace suzu::win::server;
@@ -441,6 +456,7 @@ int wmain(int argc, wchar_t** argv) {
   TestReadNotifiedVersion();
   TestGlyphScan(scratch / L"glyph");
   TestInstallHold(scratch / L"hold");
+  TestDefaultThemeMark(scratch / L"default-theme");
   TestAppearanceStore(scratch / L"appearance");
   TestDeviceSyncUtil();
   TestSkinCodec(scratch / L"skin-codec");
