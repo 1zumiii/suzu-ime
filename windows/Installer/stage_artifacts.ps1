@@ -13,7 +13,9 @@
   [string]$RimeConfigDir = "",
   [switch]$AllowUnpinnedRimeConfig,
   [string]$DictPackDir = "",
-  [string]$DictPackArchive = ""
+  [string]$DictPackArchive = "",
+  # 内置候选字体（霞鹜新晰黑）。不传就按固定地址下载；两种都核对 sha256。
+  [string]$BundledFontFile = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -141,6 +143,23 @@ $dictsJson = Join-Path $repoRoot "dicts.json"
 if (Test-Path $dictsJson) {
   Copy-Item -Path $dictsJson -Destination (Join-Path $shareDir "dicts.json") -Force
 }
+
+# 内置候选字体：霞鹜新晰黑 v1.309（IPA Font License 1.0，原样再分发须附许可证）。
+# 候选窗和设置预览从 share\fonts 私下加载，不装进系统字体目录。
+$fontUrl = "https://github.com/lxgw/LxgwNeoXiHei/releases/download/v1.309/LXGWNeoXiHei.ttf"
+$fontSha256 = "2E938517D1BB2D23C452829BAC6C2830A4577D9EEBBAD22445C5C4191EB4308F"
+$fontsDir = Join-Path $shareDir "fonts"
+New-Item -ItemType Directory -Force -Path $fontsDir | Out-Null
+$fontDst = Join-Path $fontsDir "LXGWNeoXiHei.ttf"
+if ($BundledFontFile) {
+  Copy-Item -LiteralPath $BundledFontFile -Destination $fontDst -Force
+} else {
+  Invoke-WebRequest -UseBasicParsing -Uri $fontUrl -OutFile $fontDst
+}
+if ((Get-FileHash -LiteralPath $fontDst -Algorithm SHA256).Hash -ne $fontSha256) {
+  throw "LXGWNeoXiHei.ttf sha256 mismatch"
+}
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot "fonts\LXGWNeoXiHei-LICENSE.md") -Destination (Join-Path $fontsDir "LXGWNeoXiHei-LICENSE.md") -Force
 
 if ($RimeConfigDir) {
   if (-not (Test-Path (Join-Path $RimeConfigDir "rime_ice.schema.yaml"))) {

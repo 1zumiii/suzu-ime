@@ -78,9 +78,25 @@ public static class UiConverters
 
     public static Thickness Pad(double x, double y) => new(x, y, x, y);
 
-    /// <summary>空串用默认字体（微软雅黑 UI），与候选框一致。</summary>
+    /// <summary>空串用默认字体，与候选框一致：安装目录 share\fonts 里内置的霞鹜新晰黑，没有这个文件时用微软雅黑 UI。</summary>
     public static FontFamily Font(string? family) =>
-        new(string.IsNullOrWhiteSpace(family) ? "Microsoft YaHei UI" : family);
+        new(string.IsNullOrWhiteSpace(family) ? DefaultFontSource : family);
+
+    // 设置程序在 <安装目录>\settings\，内置字体在 <安装目录>\share\fonts\。
+    private static readonly string DefaultFontSource = ResolveDefaultFont();
+
+    private static string ResolveDefaultFont()
+    {
+        try
+        {
+            string path = System.IO.Path.GetFullPath(System.IO.Path.Combine(
+                AppContext.BaseDirectory, "..", "share", "fonts", "LXGWNeoXiHei.ttf"));
+            if (System.IO.File.Exists(path))
+                return new Uri(path).AbsoluteUri + "#LXGW Neo XiHei";
+        }
+        catch (Exception) { }
+        return "Microsoft YaHei UI";
+    }
 
     public static FontWeight Weight(bool bold) =>
         bold ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal;
