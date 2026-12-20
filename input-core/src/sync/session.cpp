@@ -12,6 +12,7 @@ struct Wants {
     bool userdb = false;
     bool cold = false;
     bool recent = false;
+    bool mapping = false;
     bool host = false, config = false;
     int port = 0;
     std::string have;
@@ -20,7 +21,8 @@ struct Wants {
 
 std::string encode_wants(const SessionPrefs & p) {
     return std::string("{\"userdb\":") + (p.userdb ? "true" : "false") + ",\"cold\":" + (p.cold ? "true" : "false") +
-           ",\"recent\":" + (p.recent ? "true" : "false") + ",\"host\":" + (p.host ? "true" : "false") +
+           ",\"recent\":" + (p.recent ? "true" : "false") + ",\"mapping\":" + (p.mapping ? "true" : "false") +
+           ",\"host\":" + (p.host ? "true" : "false") +
            ",\"config\":" + (p.config ? "true" : "false") + ",\"port\":" + std::to_string(p.port) +
            ",\"have\":" + json::quote(p.have) +
            (p.hostname.empty() ? "" : ",\"hostname\":" + json::quote(p.hostname)) + "}";
@@ -34,6 +36,7 @@ bool decode_wants(const std::string & s, Wants * w) {
         if (e.first == "userdb" && e.second.kind == json::Value::Bool) w->userdb = e.second.b;
         else if (e.first == "cold" && e.second.kind == json::Value::Bool) w->cold = e.second.b;
         else if (e.first == "recent" && e.second.kind == json::Value::Bool) w->recent = e.second.b;
+        else if (e.first == "mapping" && e.second.kind == json::Value::Bool) w->mapping = e.second.b;
         else if (e.first == "host" && e.second.kind == json::Value::Bool) w->host = e.second.b;
         else if (e.first == "config" && e.second.kind == json::Value::Bool) w->config = e.second.b;
         else if (e.first == "port" && e.second.kind == json::Value::Number && e.second.num > 0 && e.second.num <= 65535)
@@ -51,8 +54,8 @@ SessionResult fail(SessionResult r, const std::string & why) {
 }
 
 struct Incoming {
-    bool userdb = false, same = false, config = false, cold = false, recent = false;
-    std::string snapshot, config_json, cold_data, recent_data;
+    bool userdb = false, same = false, config = false, cold = false, recent = false, mapping = false;
+    std::string snapshot, config_json, cold_data, recent_data, mapping_data;
 };
 
 bool receive_all(SecureChannel & ch, Incoming * in) {
@@ -74,6 +77,10 @@ bool receive_all(SecureChannel & ch, Incoming * in) {
             case 'B':
                 in->cold = true;
                 in->cold_data = std::move(body);
+                break;
+            case 'M':
+                in->mapping = true;
+                in->mapping_data = std::move(body);
                 break;
             case 'R':
                 in->recent = true;
@@ -113,6 +120,7 @@ SessionResult run_session(SecureChannel & ch, bool initiator, Host & host, const
     const bool userdb = prefs.userdb && theirs.userdb;
     const bool cold = prefs.cold && theirs.cold;
     const bool recent = prefs.recent && theirs.recent;
+    const bool mapping = prefs.mapping && theirs.mapping;
     r.peer_port = theirs.port;
     r.peer_hostname = theirs.hostname;
     // 配置只从主机流向连接方，开关在主机上。两端角色对不上（都是主机或都是连接方）时不同步配置
@@ -123,8 +131,8 @@ SessionResult run_session(SecureChannel & ch, bool initiator, Host & host, const
 
     // 2. 导出本机内容
     if (prefs.progress) prefs.progress("prepare");
-    std::string snapshot, cold_out, recent_out, err;
-    bool exported = false, cold_ok = false, recent_ok = false;
+    std::string snapshot, cold_out, recent_out, mapping_out, err;
+    bool exported = false, cold_ok = false, recent_ok = false, mapping_ok = false;
     if (userdb) {
         exported = host.export_userdb(&snapshot, &err);
         if (!exported) r.error = "导出词典失败：" + err;
@@ -136,6 +144,10 @@ SessionResult run_session(SecureChannel & ch, bool initiator, Host & host, const
     if (recent && r.error.empty()) {
         recent_ok = host.export_recent(&recent_out, &err);
         if (!recent_ok) r.error = "导出最近用词失败：" + err;
+    }
+    if (mapping && r.error.empty()) {
+        mapping_ok = host.export_mapping(&mapping_out, &err);
+        if (!mapping_ok) r.error = "导出候选映射失败：" + err;
     }
     auto send_mine = [&]() -> bool {
         if (userdb && exported && !snapshot.empty()) {   // 空：本机还没有用户词典，只收不发
@@ -154,6 +166,10 @@ SessionResult run_session(SecureChannel & ch, bool initiator, Host & host, const
             if (!ch.send('R', recent_out)) return false;
             r.recent_sent = true;
         }
+        if (mapping_ok) {
+            if (!ch.send('M', mapping_out)) return false;
+            r.mapping_sent = true;
+        }
         if (send_config) {
             if (!ch.send('C', host.export_config())) return false;
             r.config_sent = true;
@@ -171,7 +187,7 @@ SessionResult run_session(SecureChannel & ch, bool initiator, Host & host, const
     }
 
     // 4. 导入对方内容（只收双方都同意的）
-    if (prefs.progress && (in.userdb || in.cold || in.recent || in.config)) prefs.progress("merge");
+    if (prefs.progress && (in.userdb || in.cold || in.recent || in.mapping || in.config)) prefs.progress("merge");
     bool ok = r.error.empty();
     if (userdb && in.userdb) {
         const std::string h = snapshot_hash(in.snapshot);
@@ -197,6 +213,14 @@ SessionResult run_session(SecureChannel & ch, bool initiator, Host & host, const
         } else {
             ok = false;
             if (r.error.empty()) r.error = "合并最近用词失败：" + err;
+        }
+    }
+    if (mapping_ok) {
+        if (in.mapping && host.import_mapping(in.mapping_data, &err)) {
+            r.mapping_received = true;
+        } else {
+            ok = false;
+            if (r.error.empty()) r.error = in.mapping ? "合并候选映射失败：" + err : "对方未发送候选映射";
         }
     }
     if (recv_config && in.config) {

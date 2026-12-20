@@ -14,6 +14,7 @@ public sealed record SyncPeer(
     bool Userdb,
     bool Cold,
     bool Recent,
+    bool Mapping,
     bool Host,
     bool Config,
     double LastMs,
@@ -76,7 +77,7 @@ public static class SyncJson
                 .Where(p => p.ValueKind == JsonValueKind.Object)
                 .Select(p => new SyncPeer(
                     Str(p, "id"), Str(p, "name"), Str(p, "platform"),
-                    Bool(p, "userdb", true), Bool(p, "cold", true), Bool(p, "recent", true),
+                    Bool(p, "userdb", true), Bool(p, "cold", true), Bool(p, "recent", true), Bool(p, "mapping", true),
                     Str(p, "role") == "host", Bool(p, "config", true),
                     Num(p, "last_ms"), Bool(p, "last_ok", false), Str(p, "last_error"), Str(p, "addr")))
                 .ToList();

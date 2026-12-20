@@ -91,6 +91,7 @@ std::string Service::peers_json() {
         first = false;
         o += "{\"id\":" + json::quote(p.id) + ",\"name\":" + json::quote(p.name) + ",\"platform\":" + json::quote(p.platform) +
              ",\"userdb\":" + b(p.userdb) + ",\"cold\":" + b(p.cold) + ",\"recent\":" + b(p.recent) +
+             ",\"mapping\":" + b(p.mapping) +
              ",\"role\":" + json::quote(p.host ? "host" : "client") + ",\"config\":" + b(p.config) +
              ",\"paired_ms\":" + std::to_string(p.paired_ms) + ",\"last_ms\":" + std::to_string(p.last_ms) +
              ",\"last_ok\":" + b(p.last_ok) + ",\"last_error\":" + json::quote(p.last_error) + ",\"addr\":" + json::quote(p.addr) + "}";
@@ -370,6 +371,7 @@ void Service::run_sync(Handshake & h, bool initiator, const std::string & peer_h
     prefs.userdb = p->userdb;
     prefs.cold = p->cold;
     prefs.recent = p->recent;
+    prefs.mapping = p->mapping;
     prefs.host = p->host;
     prefs.config = p->config;
     prefs.have = p->have;
@@ -406,6 +408,7 @@ void Service::run_sync(Handshake & h, bool initiator, const std::string & peer_h
                         ",\"userdb_sent\":" + b(r.userdb_sent) + ",\"userdb_received\":" + b(r.userdb_received) +
                         ",\"cold_sent\":" + b(r.cold_sent) + ",\"cold_received\":" + b(r.cold_received) +
                         ",\"recent_sent\":" + b(r.recent_sent) + ",\"recent_received\":" + b(r.recent_received) +
+                        ",\"mapping_sent\":" + b(r.mapping_sent) + ",\"mapping_received\":" + b(r.mapping_received) +
                         ",\"config_sent\":" + b(r.config_sent) + ",\"config_received\":" + b(r.config_received) +
                         ",\"config_applied\":" + json::quote(r.config_applied) + "}");
 }
@@ -423,6 +426,7 @@ bool Service::set_peer(const std::string & peer_id, const std::string & prefs_js
             if (e.first == "userdb" && e.second.kind == json::Value::Bool) p.userdb = e.second.b;
             else if (e.first == "cold" && e.second.kind == json::Value::Bool) p.cold = e.second.b;
             else if (e.first == "recent" && e.second.kind == json::Value::Bool) p.recent = e.second.b;
+            else if (e.first == "mapping" && e.second.kind == json::Value::Bool) p.mapping = e.second.b;
             else if (e.first == "config" && e.second.kind == json::Value::Bool) {
                 if (!p.host) {
                     why = "同步配置由主机决定";

@@ -64,6 +64,7 @@ public sealed partial class SyncViewModel : ObservableObject
     public Task SetUserdbAsync(string peer, bool on) => SetPeerAsync(peer, "userdb", on);
     public Task SetColdAsync(string peer, bool on) => SetPeerAsync(peer, "cold", on);
     public Task SetRecentAsync(string peer, bool on) => SetPeerAsync(peer, "recent", on);
+    public Task SetMappingAsync(string peer, bool on) => SetPeerAsync(peer, "mapping", on);
     public Task SetConfigAsync(string peer, bool on) => SetPeerAsync(peer, "config", on);
     public Task ForgetAsync(string peer) => SendAsync("sync.forget", peer);
 
@@ -157,7 +158,7 @@ public sealed partial class SyncViewModel : ObservableObject
     private static string StateKey(SyncState s) =>
         string.Join("|",
             s.Name,
-            string.Join(";", s.Peers.Select(p => $"{p.Id},{p.Name},{p.Platform},{p.Userdb},{p.Cold},{p.Recent},{p.Host},{p.Config},{p.LastMs},{p.LastOk},{p.LastError},{p.Addr}")),
+            string.Join(";", s.Peers.Select(p => $"{p.Id},{p.Name},{p.Platform},{p.Userdb},{p.Cold},{p.Recent},{p.Mapping},{p.Host},{p.Config},{p.LastMs},{p.LastOk},{p.LastError},{p.Addr}")),
             string.Join(";", s.Nearby.Select(n => $"{n.Id},{n.Name},{n.Platform}")),
             string.Join(";", s.Busy.OrderBy(b => b, StringComparer.Ordinal).Select(b => $"{b},{s.Progress.GetValueOrDefault(b)}")),
             s.Pairing, s.Searching, s.NearbyOn,
@@ -193,6 +194,7 @@ public sealed partial class SyncViewModel : ObservableObject
         if (p.Userdb) items.Add("词频");
         if (p.Cold) items.Add("小黑屋");
         if (p.Recent) items.Add("最近用词");
+        if (p.Mapping) items.Add("候选映射");
         if (p.Host && p.Config) items.Add("配置");
         return items.Count == 0 ? "未开启同步项" : string.Join("、", items);
     }

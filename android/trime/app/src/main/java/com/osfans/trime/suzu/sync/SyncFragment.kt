@@ -222,6 +222,10 @@ class SyncFragment : PaddingPreferenceFragment() {
                 if (isVisible != expanded) isVisible = expanded
                 if (isChecked != p.recent) isChecked = p.recent
             }
+            screen.findPreference<SwitchPreferenceCompat>("peer_mapping_${p.id}")?.apply {
+                if (isVisible != expanded) isVisible = expanded
+                if (isChecked != p.mapping) isChecked = p.mapping
+            }
             screen.findPreference<Preference>("peer_config_${p.id}")?.apply {
                 if (isVisible != expanded) isVisible = expanded
                 if (p.host && this is SwitchPreferenceCompat && isChecked != p.config) isChecked = p.config
@@ -303,7 +307,7 @@ class SyncFragment : PaddingPreferenceFragment() {
                         }
                         pref.mdiIcon(if (nowExpanded) "chevron_up" else "chevron_down")
                         pref.icon?.mutate()?.setTint(ctx.themeColor(androidx.appcompat.R.attr.colorPrimary))
-                        listOf("peer_userdb_${p.id}", "peer_cold_${p.id}", "peer_recent_${p.id}", "peer_config_${p.id}")
+                        listOf("peer_userdb_${p.id}", "peer_cold_${p.id}", "peer_recent_${p.id}", "peer_mapping_${p.id}", "peer_config_${p.id}")
                             .forEach { k -> screen.findPreference<Preference>(k)?.isVisible = nowExpanded }
                         true
                     }
@@ -350,6 +354,21 @@ class SyncFragment : PaddingPreferenceFragment() {
                     isChecked = p.recent
                     setOnPreferenceChangeListener { _, v ->
                         SuzuSync.setRecent(p.id, v as Boolean)
+                        true
+                    }
+                },
+            )
+            cat.addPreference(
+                SwitchPreferenceCompat(ctx).apply {
+                    key = "peer_mapping_${p.id}"
+                    isVisible = expanded
+                    isPersistent = false
+                    isIconSpaceReserved = false
+                    title = getString(R.string.suzu_sync_mapping)
+                    summary = getString(R.string.suzu_sync_mapping_summary)
+                    isChecked = p.mapping
+                    setOnPreferenceChangeListener { _, v ->
+                        SuzuSync.setMapping(p.id, v as Boolean)
                         true
                     }
                 },
@@ -456,6 +475,7 @@ class SyncFragment : PaddingPreferenceFragment() {
         if (p.userdb) items += getString(R.string.suzu_sync_opt_userdb)
         if (p.cold) items += getString(R.string.suzu_sync_opt_cold)
         if (p.recent) items += getString(R.string.suzu_sync_opt_recent)
+        if (p.mapping) items += getString(R.string.suzu_sync_opt_mapping)
         if (p.host && p.config) items += getString(R.string.suzu_sync_opt_config)
         return if (items.isEmpty()) getString(R.string.suzu_sync_opt_none) else items.joinToString("、")
     }

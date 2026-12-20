@@ -202,6 +202,7 @@ public sealed partial class MigrationPage : Page
             root.Children.Add(ToggleRow("同步小黑屋", "合并删词、隐藏与置顶记录", p.Cold, on => vm.SetColdAsync(p.Id, on)));
             root.Children.Add(Divider());
             root.Children.Add(ToggleRow("同步最近用词", "合并两台设备的近期用词", p.Recent, on => vm.SetRecentAsync(p.Id, on)));
+            root.Children.Add(ToggleRow("同步候选映射", "双向合并，删除的映射也会同步", p.Mapping, on => vm.SetMappingAsync(p.Id, on)));
             root.Children.Add(Divider());
             if (p.Host)
             {

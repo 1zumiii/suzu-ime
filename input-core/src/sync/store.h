@@ -22,6 +22,7 @@ struct Peer {
     bool userdb = true;      // 词频双向同步
     bool cold = true;        // 小黑屋（删词、隐藏、降频、置顶）双向同步（含墓碑）
     bool recent = true;      // 最近用词双向同步
+    bool mapping = true;      // 候选映射双向同步
     // 配对时由发起方定下的角色：主机的配置单向整份覆盖连接方。host 为本机是主机；
     // config 只在本机是主机时有意义：是否把配置同步给对方（默认开，配对时双方已在核码弹窗里看到）
     bool host = false;

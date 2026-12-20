@@ -13,6 +13,7 @@ struct SyncPeer: Identifiable, Sendable {
     let userdb: Bool
     let cold: Bool        // 小黑屋（删词、隐藏、降频、置顶）双向同步
     let recent: Bool      // 最近用词双向同步
+    let mapping: Bool      // 候选映射双向同步
     let host: Bool        // 本机是主机：配置从主机单向覆盖连接方
     let config: Bool      // 主机是否把配置同步给连接方（开关在主机上）
     let lastMs: Double
@@ -111,6 +112,7 @@ final class SyncStore: ObservableObject {
     func setUserdb(_ p: SyncPeer, _ on: Bool) { setPeer(p, ["userdb": on]) }
     func setCold(_ p: SyncPeer, _ on: Bool) { setPeer(p, ["cold": on]) }
     func setRecent(_ p: SyncPeer, _ on: Bool) { setPeer(p, ["recent": on]) }
+    func setMapping(_ p: SyncPeer, _ on: Bool) { setPeer(p, ["mapping": on]) }
     func setConfig(_ p: SyncPeer, _ on: Bool) { setPeer(p, ["config": on]) }
     func forget(_ p: SyncPeer) { send(.init(action: "sync.forget", peer: p.id)) }
 
@@ -160,6 +162,7 @@ final class SyncStore: ObservableObject {
             SyncPeer(id: $0["id"] as? String ?? "", name: $0["name"] as? String ?? "",
                      platform: $0["platform"] as? String ?? "", userdb: $0["userdb"] as? Bool ?? true,
                      cold: $0["cold"] as? Bool ?? true, recent: $0["recent"] as? Bool ?? true,
+                     mapping: $0["mapping"] as? Bool ?? true,
                      host: $0["role"] as? String == "host", config: $0["config"] as? Bool ?? true,
                      lastMs: ($0["last_ms"] as? NSNumber)?.doubleValue ?? 0,
                      lastOk: $0["last_ok"] as? Bool ?? false, lastError: $0["last_error"] as? String ?? "",
@@ -361,6 +364,15 @@ struct SyncView: View {
                     .padding(.vertical, 10)
 
                     Divider()
+                    Toggle(isOn: Binding(get: { p.mapping }, set: { store.setMapping(p, $0) })) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("同步候选映射")
+                            Text("双向合并，删除的映射也会同步").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 10)
+
+                    Divider()
                     if p.host {
                         Toggle(isOn: Binding(get: { p.config }, set: { store.setConfig(p, $0) })) {
                             VStack(alignment: .leading, spacing: 2) {
@@ -404,6 +416,7 @@ struct SyncView: View {
         if p.userdb { items.append(String(localized: "词频")) }
         if p.cold { items.append(String(localized: "小黑屋")) }
         if p.recent { items.append(String(localized: "最近用词")) }
+        if p.mapping { items.append(String(localized: "候选映射")) }
         if p.host && p.config { items.append(String(localized: "配置")) }
         return items.isEmpty ? String(localized: "未开启同步项") : items.joined(separator: "、")
     }

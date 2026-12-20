@@ -13,6 +13,7 @@
 #include "addons/cold_word_drop.h"
 #include "settings/settings.h"
 #include "sync/habits_sync.h"
+#include "sync/mapping_sync.h"
 #include "sync/service.h"
 #include "sync/userdb_sync.h"
 #include "util/json_lite.h"
@@ -129,6 +130,14 @@ class AndroidHost final : public sy::Host {
       return ok && changed;
     });
     return ok;
+  }
+
+  bool export_mapping(std::string* out, std::string* err) override {
+    return sy::export_mapping(user_dir_, out, err);
+  }
+
+  bool import_mapping(const std::string& data, std::string* err) override {
+    return sy::merge_mapping(user_dir_, data, err);
   }
 
   bool export_recent(std::string* out, std::string* err) override {

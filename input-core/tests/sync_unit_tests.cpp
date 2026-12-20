@@ -16,6 +16,7 @@
 #include "settings/settings.h"
 #include "sync/channel.h"
 #include "sync/habits_sync.h"
+#include "sync/mapping_sync.h"
 #include "sync/service.h"
 #include "sync/userdb_sync.h"
 #include "util/json_lite.h"
@@ -250,6 +251,15 @@ public:
         return true;
     }
     std::string export_config() override { return cfg_; }
+    std::string mapping_dir;
+    bool export_mapping(std::string * out, std::string * err) override {
+        if (!mapping_dir.empty()) return sy::export_mapping(mapping_dir, out, err);
+        *out = "mapping-v1\n";
+        return true;
+    }
+    bool import_mapping(const std::string & data, std::string * err) override {
+        return mapping_dir.empty() || sy::merge_mapping(mapping_dir, data, err);
+    }
     bool import_config(const std::string & c, std::string * applied, std::string *) override {
         std::lock_guard<std::mutex> lk(mu);
         got_cfg.push_back(c);
@@ -472,9 +482,60 @@ void test_sync_interruption() {
         prefs.progress = [&](const char * stage) { stages.emplace_back(stage); };
         const auto r = sy::run_session(receiver, true, host, "old", prefs);
         CHECK(!r.ok && r.peer_hostname.empty() && r.peer_port == 12345);
+        CHECK(!r.mapping_sent && !r.mapping_received);
         CHECK(!stages.empty() && stages.back() == (partial ? "transfer" : "wait"));
         CHECK(r.error.find(partial ? "传输" : "等待") != std::string::npos);
     }
+}
+
+void test_sync_mapping() {
+    using namespace sync_test;
+    g_case = "sync_mapping";
+    const auto a = fresh_dir("map_a"), b = fresh_dir("map_b"), c = fresh_dir("map_c");
+    const auto file = "emoji_custom.txt";
+    std::string x, y, stale, err;
+    spit(a / file, "# local\r\nmao\t猫 喵\r\nmao\t猫\r\n");
+    spit(b / file, "mao\t🐱\n开心\t😄\n");
+    CHECK(sy::export_mapping(a.u8string(), &x, &err));
+    CHECK(x.find("local") == std::string::npos);
+    CHECK(sy::export_mapping(b.u8string(), &y, &err));
+    CHECK(sy::merge_mapping(a.u8string(), y, &err));
+    CHECK(sy::merge_mapping(b.u8string(), x, &err));
+    CHECK_EQ(slurp(a / file), std::string("# local\nmao\t猫 🐱 喵\n开心\t😄\n"));
+    CHECK(sy::export_mapping(a.u8string(), &x, &err));
+    CHECK(sy::export_mapping(b.u8string(), &y, &err));
+    CHECK_EQ(x, y);
+    CHECK(sy::merge_mapping(c.u8string(), x, &err));
+    CHECK(sy::export_mapping(c.u8string(), &stale, &err));
+    spit(a / file, "mao\t喵 猫\n");
+    spit(b / file, "mao\t猫 🐱 喵 新\n开心\t😄\n");
+    CHECK(sy::export_mapping(a.u8string(), &x, &err));
+    CHECK(sy::export_mapping(b.u8string(), &y, &err));
+    CHECK(sy::merge_mapping(a.u8string(), y, &err));
+    CHECK(sy::merge_mapping(b.u8string(), x, &err));
+    CHECK(sy::merge_mapping(b.u8string(), stale, &err));
+    CHECK_EQ(slurp(b / file), std::string("mao\t喵 猫 新\n"));
+    CHECK(sy::export_mapping(b.u8string(), &y, &err));
+    CHECK(sy::merge_mapping(c.u8string(), y, &err));
+    CHECK_EQ(slurp(c / file), slurp(b / file));
+    spit(c / file, "mao\t🐱\n");
+    CHECK(sy::export_mapping(c.u8string(), &x, &err));
+    CHECK(sy::merge_mapping(a.u8string(), x, &err));
+    CHECK_EQ(slurp(a / file), std::string("mao\t🐱\n"));
+    CHECK(!sy::merge_mapping(a.u8string(), "mapping-v1\n1\t2\t0\tkey\tbad value\n", &err));
+    CHECK_EQ(slurp(a / file), std::string("mao\t🐱\n"));
+    const auto bad = fresh_dir("map_bad");
+    fs::create_directory(bad / file);
+    CHECK(!sy::export_mapping(bad.u8string(), &x, &err));
+    // 写完映射但未提交版本记录就退出，重启后仍须记住删除。
+    const auto recovered = fresh_dir("map_recover");
+    const auto journal = recovered / "suzu_sync" / "mapping_pending.tsv";
+    const auto live = slurp(b / file);
+    spit(recovered / file, live);
+    spit(journal, sy::to_hex(sy::blake2b(live, 32)) + "\n" + y);
+    CHECK(sy::merge_mapping(recovered.u8string(), stale, &err));
+    CHECK(!fs::exists(journal));
+    CHECK_EQ(slurp(recovered / file), live);
 }
 
 void test_sync_service() {
@@ -486,6 +547,10 @@ void test_sync_service() {
     CHECK(!sy::valid_local_hostname(std::string(64, 'x') + ".local"));
     const fs::path da = fresh_dir("svc_a"), db = fresh_dir("svc_b");
     FakeHost ha("snapshot-of-A", R"({"llm_rerank/typo":false})"), hb("snapshot-of-B", R"({"llm_rerank/typo":true})");
+    ha.mapping_dir = da.u8string();
+    hb.mapping_dir = db.u8string();
+    spit(da / "emoji_custom.txt", "a\t甲\n");
+    spit(db / "emoji_custom.txt", "b\t乙\n");
     Events ea, eb;
     sy::Service a(da.u8string(), {"Mac", "macos"}, ha, ea.emit());
     sy::Service b(db.u8string(), {"Phone", "android"}, hb, eb.emit());
@@ -551,6 +616,11 @@ void test_sync_service() {
     CHECK(hb.got_cfg == std::vector<std::string>{R"({"llm_rerank/typo":false})"});
     CHECK(ha.got_cfg.empty());
     CHECK_EQ(field(sb, "config_applied"), std::string("[\"llm_rerank/typo\"]"));
+    CHECK_EQ(field(sb, "mapping_received"), std::string("true"));
+    CHECK_EQ(slurp(da / "emoji_custom.txt"), std::string("a\t甲\nb\t乙\n"));
+    CHECK_EQ(slurp(db / "emoji_custom.txt"), std::string("b\t乙\na\t甲\n"));
+    CHECK(b.set_peer(id_a, R"({"mapping":false})", &err));
+    spit(da / "emoji_custom.txt", "");
     for (auto * events : {&ea, &eb}) {
         int i = 0;
         for (const char * stage : {"prepare", "transfer", "merge", "wait"}) {
@@ -580,6 +650,9 @@ void test_sync_service() {
     CHECK_EQ(field(sb, "ok"), std::string("true"));
     CHECK_EQ(field(sb, "config_received"), std::string("false"));
     CHECK_EQ(field(sa, "config_sent"), std::string("false"));
+    CHECK_EQ(field(sa, "mapping_sent"), std::string("false"));
+    CHECK_EQ(slurp(db / "emoji_custom.txt"), std::string("b\t乙\na\t甲\n"));
+    CHECK(b.set_peer(id_a, R"({"mapping":true})", &err));
     CHECK_EQ(hb.got_cfg.size(), (size_t)1);
     CHECK_EQ(field(sb, "userdb_received"), std::string("false"));   // A 的快照没变
 
@@ -601,6 +674,8 @@ void test_sync_service() {
     sb = eb.wait("synced", 3);
     CHECK_EQ(field(sb, "ok"), std::string("true"));
     CHECK_EQ(ha.exports, exports_before);
+    CHECK_EQ(field(sb, "mapping_received"), std::string("true"));
+    CHECK_EQ(slurp(db / "emoji_custom.txt"), std::string(""));
     CHECK(b.peers_json().find("invalid-interface") == std::string::npos);
 
     // 5. 离线单方解除配对：A 取消配对时 B 未监听，B 再点同步收到 'X' 帧，自动清除配对且什么都不传
@@ -700,6 +775,7 @@ int main(int argc, char ** argv) {
     test_sync_userdb_snapshot();
     test_sync_channel();
     test_sync_habits();
+    test_sync_mapping();
     test_sync_interruption();
     test_sync_service();
     test_store_update();

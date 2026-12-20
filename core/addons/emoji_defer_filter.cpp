@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <ctime>
+#include <filesystem>
 #include <map>
 #include <set>
 #include <string>
@@ -296,15 +297,19 @@ private:
             last_file_size_ = -1;
             return;
         }
-        if (!force && sz == last_file_size_) return;
+        std::error_code ec;
+        const auto mtime = std::filesystem::last_write_time(std::filesystem::u8path(custom_path_), ec);
+        if (!force && !ec && sz == last_file_size_ && mtime == last_mtime_) return;
+
+        std::vector<std::string> lines;
+        if (!logic::read_lines(custom_path_, lines)) return;
 
         by_code_.clear();
         by_word_.clear();
         custom_count_ = 0;
         last_file_size_ = sz;
 
-        std::vector<std::string> lines;
-        if (!logic::read_lines(custom_path_, lines)) return;
+        last_mtime_ = mtime;
         for (auto & line : lines) {
             if (!line.empty() && line.back() == '\r') line.pop_back();
             if (line.empty() || line[0] == '#') continue;
@@ -337,6 +342,7 @@ private:
     std::string custom_path_;
     std::time_t last_checked_ = 0;
     long long last_file_size_ = -1;
+    std::filesystem::file_time_type last_mtime_{};
     int custom_count_ = 0;
     std::map<std::string, std::vector<std::string>, std::less<>> by_code_;
     std::map<std::string, std::vector<std::string>, std::less<>> by_word_;

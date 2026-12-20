@@ -920,11 +920,14 @@
     <string name="suzu_sync_cold">Sync word blocklist</string>
     <string name="suzu_sync_cold_summary">Merge dropped, hidden, and pinned words</string>
     <string name="suzu_sync_recent">Sync recent words</string>
+    <string name="suzu_sync_mapping">Sync candidate mappings</string>
     <string name="suzu_sync_recent_summary">Merge recent words across both devices</string>
+    <string name="suzu_sync_mapping_summary">Merge mappings and deletions in both directions</string>
     <string name="suzu_sync_options">Sync options</string>
     <string name="suzu_sync_opt_userdb">Word frequency</string>
     <string name="suzu_sync_opt_cold">Blocklist</string>
     <string name="suzu_sync_opt_recent">Recent words</string>
+    <string name="suzu_sync_opt_mapping">Candidate mappings</string>
     <string name="suzu_sync_opt_config">Settings</string>
     <string name="suzu_sync_opt_none">Nothing enabled</string>
     <string name="suzu_sync_config_send_to">Send settings to the other device</string>

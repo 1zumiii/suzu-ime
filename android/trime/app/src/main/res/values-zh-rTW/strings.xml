@@ -910,11 +910,14 @@
     <string name="suzu_sync_cold">同步小黑屋</string>
     <string name="suzu_sync_cold_summary">合併刪詞、隱藏與置頂記錄</string>
     <string name="suzu_sync_recent">同步最近用詞</string>
+    <string name="suzu_sync_mapping">同步候選映射</string>
     <string name="suzu_sync_recent_summary">合併兩台裝置的近期用詞</string>
+    <string name="suzu_sync_mapping_summary">雙向合併，刪除的映射也會同步</string>
     <string name="suzu_sync_options">同步選項</string>
     <string name="suzu_sync_opt_userdb">詞頻</string>
     <string name="suzu_sync_opt_cold">小黑屋</string>
     <string name="suzu_sync_opt_recent">最近用詞</string>
+    <string name="suzu_sync_opt_mapping">候選映射</string>
     <string name="suzu_sync_opt_config">設定</string>
     <string name="suzu_sync_opt_none">未開啟同步項</string>
     <string name="suzu_sync_config_send_to">同步設定到對方</string>

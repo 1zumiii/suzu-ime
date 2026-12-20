@@ -12,6 +12,7 @@
 #include "settings/settings.h"
 #include "suzu_core.h"
 #include "sync/habits_sync.h"
+#include "sync/mapping_sync.h"
 #include "sync/service.h"
 #include "sync/userdb_sync.h"
 #include "util/json_lite.h"
@@ -86,6 +87,14 @@ public:
         ok = sy::merge_cold_state(core_->user_data_dir, data, &changed, err);
 #endif
         return ok;
+    }
+
+    bool export_mapping(std::string * out, std::string * err) override {
+        return sy::export_mapping(core_->user_data_dir, out, err);
+    }
+
+    bool import_mapping(const std::string & data, std::string * err) override {
+        return sy::merge_mapping(core_->user_data_dir, data, err);
     }
 
     bool export_recent(std::string * out, std::string * err) override {

@@ -1,4 +1,22 @@
 #include "harness.h"
+#include <thread>
+
+TCASE("emoji_defer_filter 同步等长替换后重新加载") {
+    t::FakeToolHost h;
+    auto dir = t::fresh_dir("emoji_refresh");
+    h.s.ud = dir.string();
+    const auto path = dir / "emoji_custom.txt";
+    t::spit(path, "ma\t猫\n");
+    auto f = suzu::addons::make_filter("emoji_defer_filter");
+    f->configure(h);
+    auto run = [&] {
+        return t::join(t::texts(t::run_filter(*f, t::Input("ma"), {t::item("吗", "phrase")}, 10)));
+    };
+    CHECK_EQ(run(), std::string("吗,猫"));
+    std::this_thread::sleep_for(std::chrono::seconds(3));
+    t::spit(path, "ma\t马\n");
+    CHECK_EQ(run(), std::string("吗,马"));
+}
 
 TCASE("emoji_defer_filter 推迟表情至第二页与补全 U+FE0F") {
     t::FakeToolHost h;

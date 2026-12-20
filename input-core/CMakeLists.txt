@@ -62,6 +62,7 @@ add_library(suzu_input_core SHARED
   src/skin/skin_image.cpp
   src/sync/userdb_sync.cpp
   src/sync/habits_sync.cpp
+  src/sync/mapping_sync.cpp
   src/sync/crypto.cpp
   src/sync/store.cpp
   src/sync/channel.cpp
@@ -280,7 +281,7 @@ if(SUZU_INPUT_CORE_TESTS)
   add_executable(suzu_sync_unit_tests
     tests/sync_unit_tests.cpp src/util/json_lite.cpp
     src/settings/settings.cpp src/settings/settings_sync.cpp
-    src/sync/userdb_sync.cpp src/sync/habits_sync.cpp src/sync/crypto.cpp src/sync/store.cpp src/sync/channel.cpp src/sync/session.cpp
+    src/sync/userdb_sync.cpp src/sync/habits_sync.cpp src/sync/mapping_sync.cpp src/sync/crypto.cpp src/sync/store.cpp src/sync/channel.cpp src/sync/session.cpp
     src/sync/service.cpp third_party/monocypher/monocypher.c)
   suzu_utf8_codepage(suzu_sync_unit_tests)
   target_include_directories(suzu_sync_unit_tests PRIVATE

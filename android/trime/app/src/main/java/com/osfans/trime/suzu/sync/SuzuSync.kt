@@ -53,6 +53,7 @@ object SuzuSync {
         val userdb: Boolean,
         val cold: Boolean,
         val recent: Boolean,
+        val mapping: Boolean,
         /** 本机在这对配对里是主机（配置从主机单向覆盖连接方） */
         val host: Boolean,
         /** 主机是否把配置同步给连接方（开关在主机上） */
@@ -374,6 +375,11 @@ object SuzuSync {
         on: Boolean,
     ) = setPeer(peer, JSONObject().put("recent", on))
 
+    fun setMapping(
+        peer: String,
+        on: Boolean,
+    ) = setPeer(peer, JSONObject().put("mapping", on))
+
     /** 只有主机能改：是否把本机配置同步给对方 */
     fun setConfig(
         peer: String,
@@ -409,6 +415,7 @@ object SuzuSync {
                         o.optBoolean("userdb", true),
                         o.optBoolean("cold", true),
                         o.optBoolean("recent", true),
+                        o.optBoolean("mapping", true),
                         o.optString("role") == "host",
                         o.optBoolean("config", true),
                         o.optLong("paired_ms"),

@@ -26,6 +26,7 @@ add_library(rime_jni SHARED ${RIME_JNI_SOURCES}
   # 设备同步（ime-201）
   "${SUZU_REPO_ROOT}/input-core/src/sync/userdb_sync.cpp"
   "${SUZU_REPO_ROOT}/input-core/src/sync/habits_sync.cpp"
+  "${SUZU_REPO_ROOT}/input-core/src/sync/mapping_sync.cpp"
   "${SUZU_REPO_ROOT}/input-core/src/sync/crypto.cpp"
   "${SUZU_REPO_ROOT}/input-core/src/sync/store.cpp"
   "${SUZU_REPO_ROOT}/input-core/src/sync/channel.cpp"

@@ -2,7 +2,7 @@
 //
 //   双方交换 'H'：{"userdb":是否同步词频,"host":本机是否主机,"config":主机是否同步配置,"have":"上次收到对方词典快照的哈希"}
 //   词频两端都开才同步（双向）；配置只从主机单向整份覆盖连接方，开关在主机上。
-//   I 先发自己的内容再收 R 的，R 收完再发，各以 'E' 结束：'U' 词典快照、'u' 快照没变（哈希同 have）、'C' 配置。
+//   I 先发自己的内容再收 R 的，R 收完再发，各以 'E' 结束：'U' 词典快照、'u' 快照没变（哈希同 have）、'C' 配置、'M' 候选映射（双方声明支持并开启时）。
 //   双方都先导出、再导入收到的内容，最后交换 'D'（"1" 成功 / "0" 失败）。
 #pragma once
 
@@ -37,6 +37,8 @@ public:
         (void)err;
         return true;
     }
+    virtual bool export_mapping(std::string * out, std::string * err) = 0;
+    virtual bool import_mapping(const std::string & data, std::string * err) = 0;
     virtual bool export_recent(std::string * out, std::string * err) {
         (void)err;
         out->clear();
@@ -53,6 +55,7 @@ struct SessionPrefs {
     bool userdb = true;
     bool cold = true;
     bool recent = true;
+    bool mapping = true;
     bool host = false;     // 本机是主机
     bool config = true;    // 本机是主机时：是否把配置同步给对方
     int port = 0;          // 本机监听的端口，告诉对方下次直接连
@@ -69,6 +72,7 @@ struct SessionResult {
     bool userdb_sent = false, userdb_received = false;
     bool cold_sent = false, cold_received = false;
     bool recent_sent = false, recent_received = false;
+    bool mapping_sent = false, mapping_received = false;
     bool config_sent = false, config_received = false;
     std::string config_applied = "[]";
     std::string have;   // 这次收到的对方快照的哈希（没收到时沿用原值）
