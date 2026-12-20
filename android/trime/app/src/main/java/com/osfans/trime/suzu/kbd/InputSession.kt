@@ -9,6 +9,7 @@ import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import com.osfans.trime.ime.keyboard.KeyCommand
 import com.osfans.trime.ime.keyboard.Nav
+import com.osfans.trime.ime.keyboard.Pages
 import com.osfans.trime.suzu.HostDeleteTracker
 import com.osfans.trime.suzu.SuzuAppContext
 import kotlinx.coroutines.CancellationException
@@ -31,6 +32,9 @@ interface SessionControl {
 
     /** 切换中英文，照搬 SuzuKeyboard.toggleAscii（:310） */
     fun toggleAscii()
+
+    /** 用 [input] 替换整段输入码（九键拼音栏选了音节） */
+    fun replaceInput(input: String)
 }
 
 data class SessionConfig(
@@ -61,6 +65,8 @@ class InputSession(
     private val onCommitted: (String) -> Unit = {},
     private val onSchemaChanged: () -> Unit = {},
     private val observer: SessionObserver = SessionObserver.NoOp,
+    /** 输入码变了（九键拼音栏用） */
+    private val onRawInput: (String) -> Unit = {},
 ) : SessionUnderTest, SessionControl {
     private data class EngineJob(
         val generation: Int,
@@ -93,6 +99,7 @@ class InputSession(
     private var lastNotifiedComposing: Boolean = false
     private var lastAppliedComposition: Composition = Composition()
     private var lastAppliedOptions: Map<String, Boolean> = emptyMap()
+    private var lastRawInput: String = ""
     private var asciiTipsJob: Job? = null
     private val preferenceHistory = mutableListOf<String>()
 
@@ -116,12 +123,14 @@ class InputSession(
                 }
             }
         }
+        enqueue { if (syncT9()) onSchemaChanged() }
         scope.launch {
             engine.outOfBand.collect { event ->
                 enqueue {
                     engine.refresh()
+                    val t9Changed = syncT9()
                     applySnapshot(engine.snapshot.value)
-                    if (event == OutOfBand.SchemaChanged) {
+                    if (event == OutOfBand.SchemaChanged || t9Changed) {
                         onSchemaChanged()
                     }
                     if (event == OutOfBand.Deployed) {
@@ -568,7 +577,25 @@ class InputSession(
         applySnapshot(engine.snapshot.value)
     }
 
-    private fun applySnapshot(snap: EngineSnapshot) {
+    /** 从已部署的方案读九键标记；变了返回 true（页面布局随之重建） */
+    private suspend fun syncT9(): Boolean {
+        val on = runCatching { engine.t9Compiled() }.getOrDefault(Pages.t9Enabled)
+        return Pages.setT9Enabled(on)
+    }
+
+    override fun replaceInput(input: String) {
+        enqueue {
+            val result = engine.replaceInput(input)
+            applyEngineOutput(result.commits)
+        }
+    }
+
+    private fun applySnapshot(raw: EngineSnapshot) {
+        val snap = if (Pages.t9Enabled) T9Display.apply(raw) else raw
+        if (snap.rawInput != lastRawInput) {
+            lastRawInput = snap.rawInput
+            onRawInput(snap.rawInput)
+        }
         if (snap.preedit != composing) {
             previewText = ""
             editor.setComposingText(snap.preedit)

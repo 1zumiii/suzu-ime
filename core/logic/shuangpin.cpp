@@ -8,6 +8,7 @@
 #include <set>
 
 #include "logic/host.h"
+#include "logic/t9.h"
 #include "logic/utf8.h"
 
 namespace suzu::logic::shuangpin {
@@ -294,7 +295,9 @@ std::string active_scheme(const std::string & schema_id, const ConfigReader & co
 }
 
 InputView::InputView(const std::string & schema_id, const ConfigReader & compiled, std::string_view input)
-    : sp_(Scheme::get(active_scheme(schema_id, compiled))) {
+    : t9_(t9::active(compiled)) {
+    if (t9_) return;   // 九键与双拼的设置互斥（设置补丁只写一种），万一同时出现，以九键为准
+    sp_ = Scheme::get(active_scheme(schema_id, compiled));
     if (!sp_) return;
     auto units = sp_->split(input);
     if (!units) return;
@@ -305,6 +308,7 @@ InputView::InputView(const std::string & schema_id, const ConfigReader & compile
 bool InputView::fits(std::string_view w) const { return !sp_ || utf8_len(w) == static_cast<int>(units_); }
 
 bool InputView::keys(std::string_view s) const {
+    if (t9_) return t9::keys(s);
     for (char c : s) if (!(sp_->is_key(c) || c == '\'' || c == ' ')) return false;
     return !s.empty();
 }
@@ -312,6 +316,10 @@ bool InputView::keys(std::string_view s) const {
 std::string InputView::code_input(const std::string & input) const {
     std::string s = input;
     if (sp_) std::replace(s.begin(), s.end(), ';', 'z');
+    // 九键的数字按字母计：code_pattern（如 [a-z]{2,}）照常按键数判断
+    if (t9_)
+        for (auto & c : s)
+            if (t9::is_digit_key(c)) c = 'a';
     return s;
 }
 
@@ -319,6 +327,7 @@ bool InputView::fuzzy(size_t start, size_t end, std::string_view input,
                       const std::vector<std::vector<std::string>> & sy) const {
     const size_t a = std::min(start, input.size());
     const size_t b = end > start ? std::min(end, input.size()) : input.size();
+    if (t9_) return !t9::matches(input.substr(a, b - a), sy);
     auto units = sp_->split(input.substr(a, b - a));
     if (!units || units->size() != sy.size()) return false;
     auto norm = [](std::string s) {   // 读音里的 v 已换成 u

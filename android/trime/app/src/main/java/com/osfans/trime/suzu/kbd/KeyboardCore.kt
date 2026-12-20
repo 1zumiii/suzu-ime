@@ -113,6 +113,7 @@ class KeyboardCore(
                 onEngineState = { ascii, composing -> ctrl.onEngineState(ascii, composing) },
                 onCommitted = onCommitted,
                 onSchemaChanged = { ctrl.onSchemaChanged() },
+                onRawInput = { ctrl.onRawInput(it) },
                 observer = object : SessionObserver by observer {
                     override fun onCandidates(available: Boolean) {
                         ctrl.onCandidates(available)

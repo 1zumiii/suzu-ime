@@ -25,7 +25,8 @@ class KeyPageView(
     private fun placeKeys(w: Int, h: Int) {
         removeAllViews()
         val gapX = host.metrics.horizontalGapPx / 2
-        val gapY = host.metrics.verticalGapPx / 2
+        val halfGap = host.metrics.verticalGapPx / 2
+        val gapY = if (page.id == Pages.T9) minOf(halfGap, gapX * 3 / 2) else halfGap
         layoutPage(page, w, h).forEachIndexed { index, rect ->
             addView(
                 KeyCapView(context, rect.spec, host).apply {

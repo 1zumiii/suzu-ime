@@ -35,6 +35,8 @@ class KeyCapView(
     private var iconName: String? = null
     private val location = intArrayOf(0, 0)
     private val bounds = Rect()
+    private val glyphBounds = Rect()
+    private val digitBounds = Rect()
 
     init {
         setWillNotDraw(false)
@@ -125,19 +127,62 @@ class KeyCapView(
         val state = host.state()
         val look = host.palette.lookFor(spec, keyPressed, spec.isShift && state.shifted)
         look.background?.let {
-            if (it is GradientDrawable) it.cornerRadius = dp(host.metrics.roundCorner)
-            it.setBounds(paddingLeft, paddingTop, width - paddingRight, height - paddingBottom)
+            val radius = dp(host.metrics.roundCorner)
+            if (it is GradientDrawable) it.cornerRadius = radius
+            // 拼音栏的内侧圆角延伸到各自的裁剪区外，三个触摸区域仍独立响应。
+            val slot = (spec.composing as? KeyCommand.T9Pick)?.slot
+            val top = if (slot != null && slot > 0) -radius.toInt() - 1 else paddingTop
+            val bottom = if (slot != null && slot < T9.SLOTS - 1) height + radius.toInt() + 1 else height - paddingBottom
+            it.setBounds(paddingLeft, top, width - paddingRight, bottom)
             it.draw(canvas)
         }
         val label = spec.displayLabel(state)
+        val corner = if (host.metrics.hideCorner) "" else spec.cornerLabel(state)
+        if (spec.isT9 && label.isNotEmpty() && !label.isIconFont) {
+            drawT9Text(canvas, label, corner, look)
+            return
+        }
         if (label.isNotEmpty()) drawLabel(canvas, label, look.text)
-        val corner = spec.cornerLabel(state)
-        if (corner.isNotEmpty() && !host.metrics.hideCorner) drawCorner(canvas, corner, look.corner, isTop = true)
+        if (corner.isNotEmpty()) drawCorner(canvas, corner, look.corner, isTop = true)
         val hint = spec.hint.orEmpty()
         if (hint.isNotEmpty() && !host.metrics.hideHint) drawCorner(canvas, hint, look.corner, isTop = false)
     }
 
     private val centerX get() = (width - paddingLeft - paddingRight) / 2f + paddingLeft
+
+    /** 按实际字形居中，给长音节和低高度键盘留出边距。 */
+    private fun drawT9Text(canvas: Canvas, label: String, digit: String, look: KeyLook) {
+        textPaint.textAlign = Paint.Align.LEFT
+        textPaint.color = look.text
+        textPaint.typeface = host.metrics.keyTypeface
+        textPaint.textSize = sp(when {
+            spec.composing is KeyCommand.T9Pick && label.first().isLetter() -> 17f
+            spec.slideCursor -> 16f
+            spec.textSp > 0 -> spec.textSp
+            label.length > 1 -> host.metrics.longTextSp
+            else -> 21f
+        })
+        textPaint.getTextBounds(label, 0, label.length, glyphBounds)
+        val maxWidth = (width - paddingLeft - paddingRight) * 0.88f
+        val maxHeight = (height - paddingTop - paddingBottom) * 0.82f
+        val lineHeight = glyphBounds.height().toFloat()
+        val gap = dp(3f)
+        var blockHeight = lineHeight
+        if (digit.isNotEmpty()) {
+            cornerPaint.color = look.corner
+            cornerPaint.typeface = host.metrics.cornerTypeface
+            cornerPaint.textSize = sp(11f)
+            cornerPaint.getTextBounds(digit, 0, digit.length, digitBounds)
+            blockHeight += gap + digitBounds.height()
+        }
+        val scale = minOf(1f, maxWidth / textPaint.measureText(label), maxHeight / blockHeight)
+        canvas.save()
+        canvas.translate(centerX, height / 2f)
+        canvas.scale(scale, scale)
+        if (digit.isNotEmpty()) canvas.drawText(digit, 0f, -blockHeight / 2 - digitBounds.top, cornerPaint)
+        canvas.drawText(label, -glyphBounds.exactCenterX(), blockHeight / 2 - glyphBounds.bottom, textPaint)
+        canvas.restore()
+    }
 
     private fun drawLabel(canvas: Canvas, label: String, color: Int) {
         val isIcon = label.isIconFont

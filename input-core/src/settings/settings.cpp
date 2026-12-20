@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "logic/shuangpin_schemes.h"
+#include "logic/t9.h"
 #include "settings/settings_fields.h"
 #include "util/json_lite.h"
 
@@ -27,7 +28,7 @@ namespace {
 const char * const kHook = "__patch: suzu_settings:/patch?";
 
 // 跟设备走的字段：设置备份与设备同步不带
-bool device_only(const Field & f) { return std::string_view(f.path) == kHwAccelPath; }
+bool device_only(const Field & f) { return std::string_view(f.path) == kHwAccelPath || std::string_view(f.path) == kT9Enabled; }
 
 // 随时可按的快捷键：必须带 Ctrl、Alt 或 Win，或者是 F1～F12，否则会吞掉正常打字的键
 bool is_global_key(const Field & f) {
@@ -480,6 +481,17 @@ void write_shuangpin(const logic::shuangpin::SchemeDef & sp, bool algebra_starte
     *text += std::string("  \"") + logic::shuangpin::kCompiledKey + "\":\n    - " + sp.id + "\n";
 }
 
+// 九键补丁：整段替换拼写规则（音对派生在前），字母表与始码加上 2～9，编译标记同样是列表，部署后业务层才切到九键。
+// 保留候选的拼音注释（纠错组件默认清掉）：键盘按首选的拼音显示编码，数字串本身看不出拼的是什么
+void write_t9(bool algebra_started, std::string * text) {
+    if (!algebra_started) *text += "  \"speller/algebra\":\n";
+    for (size_t i = 0; i < logic::t9::kAlgebraN; ++i) *text += "    - " + yaml_sq(logic::t9::kAlgebra[i]) + "\n";
+    *text += "  \"speller/alphabet\": " + yaml_sq(logic::t9::kAlphabet) + "\n";
+    *text += "  \"speller/initials\": " + yaml_sq(logic::t9::kInitials) + "\n";
+    *text += "  \"translator/keep_comments\": true\n";
+    *text += std::string("  \"") + logic::t9::kCompiledKey + "\":\n    - " + logic::t9::kCompiledValue + "\n";
+}
+
 bool write_overrides(const Dir & d, const std::map<std::string, SettingVal> & values) {
     std::string text = std::string("# 由 Suzu 设置页生成，请在设置页里修改。由 ") + d.p.schema +
                        ".schema.yaml 的 __patch 在 " + d.p.schema + ".custom 之后引用，优先于其中的同名设置。\npatch:\n";
@@ -493,6 +505,10 @@ bool write_overrides(const Dir & d, const std::map<std::string, SettingVal> & va
     const logic::shuangpin::SchemeDef * sp = nullptr;
     if (auto it = values.find(kShuangpinScheme); it != values.end())
         sp = logic::shuangpin::scheme_by_setting((int)it->second.num);
+    // 九键只在 Android 生效，打开时不写双拼规则（双拼方案可能是从电脑同步来的，九键跟设备走）
+    bool t9 = false;
+    if (auto it = values.find(kT9Enabled); it != values.end()) t9 = d.p.android && it->second.num != 0;
+    if (t9) sp = nullptr;
     auto fp = values.find(kFuzzySwitch);
     const bool fuzzy_on = fp != values.end() && fp->second.num != 0;
     bool started = false;
@@ -500,7 +516,7 @@ bool write_overrides(const Dir & d, const std::map<std::string, SettingVal> & va
         if (!fuzzy_on) return;
         auto it = values.find(pair);
         if (it == values.end() || !it->second.num) return;
-        if (!started) text += sp ? "  \"speller/algebra\":\n" : "  \"speller/algebra/+\":\n";
+        if (!started) text += sp || t9 ? "  \"speller/algebra\":\n" : "  \"speller/algebra/+\":\n";
         started = true;
         text += std::string("    - derive/^") + rule + "/\n";
     };
@@ -511,6 +527,7 @@ bool write_overrides(const Dir & d, const std::map<std::string, SettingVal> & va
     append("suzu_fuzzy/fh", "f/h");
     append("suzu_fuzzy/fh", "h/f");
     if (sp) write_shuangpin(*sp, started, &text);
+    if (t9) write_t9(started, &text);
     return write_atomic(d.settings(), text);
 }
 

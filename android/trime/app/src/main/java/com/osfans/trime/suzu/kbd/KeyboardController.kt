@@ -9,6 +9,7 @@ import com.osfans.trime.ime.keyboard.AsciiPolicy
 import com.osfans.trime.ime.keyboard.KeyCommand
 import com.osfans.trime.ime.keyboard.Pages
 import com.osfans.trime.ime.keyboard.ShiftState
+import com.osfans.trime.ime.keyboard.T9
 import com.osfans.trime.ime.keyboard.targetAsciiMode
 
 interface KeyboardPrefsPort {
@@ -44,9 +45,9 @@ class KeyboardController(
         val forcedAscii = editor.isForcedAscii
         val targetPage = when {
             restarting && state.panel != Panel.None -> state.pageId
-            !forcedAscii -> if (wantsNumbers) Pages.NUMBER else Pages.DEFAULT
+            !forcedAscii -> if (wantsNumbers) Pages.NUMBER else Pages.resolve(Pages.HOME)
             state.pageId == Pages.NUMBER -> Pages.DEFAULT
-            else -> state.pageId
+            else -> Pages.resolve(state.pageId)
         }
         if (targetPage != state.pageId) {
             applyPageSwitchSideEffects(targetPage)
@@ -87,6 +88,10 @@ class KeyboardController(
                 onPanel(command)
                 switchPage(command.page)
             }
+            is KeyCommand.T9Pick -> {
+                val option = state.t9Options.getOrNull(command.slot) ?: return
+                T9.pick(state.rawInput, option)?.let(session::replaceInput)
+            }
             KeyCommand.ToggleAscii -> session.toggleAscii()
             KeyCommand.ToggleKeyHints -> prefs.toggleKeyHints()
             is KeyCommand.OpenSymbols -> openPanelFromKey(Panel.Symbols(command.group), command)
@@ -95,10 +100,12 @@ class KeyboardController(
             KeyCommand.OpenClipboard -> openPanelFromKey(Panel.Clipboard(), command)
             is KeyCommand.Char -> {
                 val c = command.char
-                val outgoing = if (state.shift.isActive && c in 'a'..'z') {
-                    KeyCommand.Char(c.uppercaseChar())
-                } else {
-                    command
+                val outgoing = when {
+                    state.shift.isActive && c in 'a'..'z' -> KeyCommand.Char(c.uppercaseChar())
+                    // 开了九键后 2～9 是方案的拼写键：九键页以外（数字页、26 键页长按）按出的数字直接上屏，不进组字
+                    Pages.t9Enabled && T9.isDigitKey(c) && state.pageId != Pages.T9 && !state.asciiMode ->
+                        KeyCommand.Commit(c.toString())
+                    else -> command
                 }
                 forward(outgoing)
             }
@@ -133,7 +140,13 @@ class KeyboardController(
     }
 
     fun onSchemaChanged() {
-        update(state.copy(pageId = Pages.DEFAULT, panel = Panel.None))
+        update(state.copy(pageId = Pages.resolve(Pages.HOME), panel = Panel.None))
+    }
+
+    /** 输入码变了：九键页上重算拼音栏 */
+    fun onRawInput(raw: String) {
+        val options = if (Pages.t9Enabled && state.pageId == Pages.T9) T9.options(raw).take(T9.SLOTS) else emptyList()
+        update(state.copy(rawInput = raw, t9Options = options))
     }
 
     fun onCandidates(nonEmpty: Boolean) {
@@ -175,7 +188,8 @@ class KeyboardController(
         }
     }
 
-    private fun switchPage(targetId: String) {
+    private fun switchPage(id: String) {
+        val targetId = Pages.resolve(id)
         if (targetId == state.pageId) return
         applyPageSwitchSideEffects(targetId)
         update(state.copy(pageId = targetId))
@@ -212,7 +226,8 @@ class KeyboardController(
         val keysChanged = new.shift != old.shift ||
             new.asciiMode != old.asciiMode ||
             new.composing != old.composing ||
-            new.enterLabel != old.enterLabel
+            new.enterLabel != old.enterLabel ||
+            new.t9Options != old.t9Options
         val visualChanged = new.showHints != old.showHints ||
             new.showSymbols != old.showSymbols
         state = new

@@ -8,6 +8,8 @@ import com.osfans.trime.core.RimeApi
 import com.osfans.trime.core.RimeConfig
 import com.osfans.trime.core.RimeMessage
 import com.osfans.trime.daemon.RimeSession
+import com.osfans.trime.ime.keyboard.Pages
+import com.osfans.trime.ime.keyboard.T9
 import com.osfans.trime.suzu.SuzuAppContext
 import com.osfans.trime.suzu.kbd.Candidate
 import com.osfans.trime.suzu.kbd.EngineGateway
@@ -66,7 +68,11 @@ class RimeEngineGateway(
         runCaptured { candidateAction(index, action) }
 
     override suspend fun candidatesRange(start: Int, limit: Int): List<Candidate> =
-        rime.runOnReady { getCandidates(start, limit).map { Candidate(it.text, it.comment) } }
+        rime.runOnReady {
+            // 九键下候选的拼音注释只给编码栏用（见 T9Display），展开的候选面板里也不显示
+            val hidePinyin = Pages.t9Enabled
+            getCandidates(start, limit).map { Candidate(it.text, it.comment?.takeUnless { c -> hidePinyin && T9.isPinyin(c) }) }
+        }
 
     override suspend fun schemaSwitches(): List<SchemaSwitch> =
         rime.runOnReady { currentSchema().switches.map { SchemaSwitch(it.name, it.states, it.options) } }
@@ -134,6 +140,11 @@ class RimeEngineGateway(
             asciiMode = nextAscii,
             options = mergedOptions,
         )
+    }
+
+    override suspend fun t9Compiled(): Boolean = rime.runOnReady {
+        val schema = currentSchema().schemaId.ifEmpty { "suzu" }
+        RimeConfig.openSchema(schema).use { it.getList("suzu_t9/compiled", RimeConfig::getString) }.contains("t9")
     }
 
     override suspend fun refresh() {

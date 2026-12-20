@@ -44,6 +44,8 @@ constexpr char kFuzzyEnabledYaml[] = "suzu_fuzzy/enabled";
 constexpr char kMixedMode[] = "llm_rerank/mixed_mode";
 // 双拼方案：0 全拼，1 起按 logic/shuangpin_schemes.h 的 kSchemes 顺序。选项文字须与 kSchemes 的 label 一致（单元测试核对）
 constexpr char kShuangpinScheme[] = "suzu_shuangpin/scheme";
+// 九键拼音：只在 Android，跟设备走、不随同步（九键是这台手机的键盘布局）。打开时设置补丁写九键拼写规则，优先于双拼方案
+constexpr char kT9Enabled[] = "suzu_t9/enabled";
 const char * yaml_path(const Field & f) {
     if (f.path == kFuzzySwitch) return kFuzzyEnabledYaml;
     if (f.path == kFuzzyPenalty) return kFuzzySwitch;
@@ -56,6 +58,8 @@ const Field kFields[] = {
      "全拼|小鹤双拼|自然码双拼|微软双拼|搜狗双拼|智能 ABC 双拼|紫光双拼|拼音加加双拼",
      "按完整拼音输入。|每个音节按声母、韵母两个键。|每个音节按声母、韵母两个键。|每个音节按两个键，部分韵母用分号键。|"
      "每个音节按两个键，部分韵母用分号键。|每个音节按声母、韵母两个键。|每个音节按两个键，部分韵母用分号键。|每个音节按声母、韵母两个键。"},
+    {"输入方案", kT9Enabled, Type::Bool, 0, 0, 0, 0, "九键拼音",
+     "中文键盘改用九宫格数字键，按全拼解码；26 键页仍可打全拼。打开或关闭后，需要重新部署才会生效。", true},
     {"模糊音", kFuzzySwitch, Type::Bool, 0, 0, 0, 0, "AI 模糊音增强",
      "开启时把默认扣分 3 改为 2，关闭时把 2 改回 3；在“AI 与排序”中自定的其他扣分不受影响。", true},
     {"模糊音", "suzu_fuzzy/nl", Type::Bool, 0, 0, 0, 0, "n ↔ l",
@@ -163,7 +167,7 @@ Platform field_platform(const Field & f) {
     if (p.rfind("key_binder/", 0) == 0 || p == "suzu_ai/crash_breaker" || p == kHwAccelPath || p == kMixedMode ||
         p == "llm_rerank/mixed_ambiguous")
         return Platform::Desktop;
-    if (p.rfind("suzu_fix/hint", 0) == 0 || p == "suzu_fix/predict") return Platform::Android;
+    if (p.rfind("suzu_fix/hint", 0) == 0 || p == "suzu_fix/predict" || p == kT9Enabled) return Platform::Android;
     return Platform::All;
 }
 bool on_platform(const Field & f, const Profile & p) {

@@ -31,6 +31,8 @@ import com.osfans.trime.suzu.ai.PleromaCore
 import com.osfans.trime.suzu.ai.PleromaDownloads
 import com.osfans.trime.suzu.settings.inferenceModeToggle
 import com.osfans.trime.suzu.settings.inferenceToggleHeight
+import com.osfans.trime.suzu.settings.SettingsDeploy
+import com.osfans.trime.suzu.settings.FuzzyDeployQueue.State
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.osfans.trime.util.serializable
@@ -61,6 +63,26 @@ class SetupFragment : Fragment() {
         savedInstanceState: Bundle?,
     ): View {
         binding = FragmentSetupBinding.inflate(inflater)
+        if (page == SetupPage.Pinyin) {
+            val queue = SettingsDeploy.fuzzy
+            val options = SetupPinyin(binding.modelOptions, deploy = queue::request)
+            options.render()
+            viewLifecycleOwner.lifecycleScope.launch {
+                queue.state.collect { state ->
+                    binding.secondaryButton.apply {
+                        visibility = if (state == State.Idle) View.GONE else View.VISIBLE
+                        isEnabled = state == State.Failed
+                        setOnClickListener { queue.request() }
+                        when (state) {
+                            State.Idle -> Unit
+                            State.Pending -> setText(R.string.suzu_fuzzy_pending)
+                            State.Deploying -> setText(R.string.suzu_fuzzy_deploying)
+                            State.Failed -> setText(R.string.suzu_fuzzy_retry)
+                        }
+                    }
+                }
+            }
+        }
         if (page == SetupPage.Model) {
             val downloading = SuzuAssets.state(SuzuAsset.Model) as? SuzuAssets.State.Downloading
             selectedModel = downloading?.model ?: SuzuModels.byId(savedInstanceState?.getString("selected_model")) ?: SuzuModels.default
@@ -121,6 +143,10 @@ class SetupFragment : Fragment() {
             stepText.text = page.getStepText(ctx)
             titleText.text = page.getTitle(ctx)
             hintText.text = page.getHintText(ctx, selectedModel)
+            if (page == SetupPage.Pinyin) {
+                actionButton.visibility = View.GONE
+                return
+            }
             if (page == SetupPage.Model) {
                 toggleHolder?.apply {
                     removeAllViews()

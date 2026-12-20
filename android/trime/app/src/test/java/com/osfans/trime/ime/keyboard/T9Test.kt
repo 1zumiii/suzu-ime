@@ -1,0 +1,73 @@
+// SPDX-FileCopyrightText: 2026 1zumiii
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package com.osfans.trime.ime.keyboard
+
+import io.kotest.core.spec.style.BehaviorSpec
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldStartWith
+import io.kotest.matchers.shouldBe
+import java.io.File
+
+class T9Test : BehaviorSpec({
+    Given("数字码") {
+        Then("字母换成键上的数字，其他字符丢掉") {
+            T9.code("ni'hao") shouldBe "64426"
+            T9.code("ni426") shouldBe "64426"
+            T9.code("lv") shouldBe "58"
+            T9.digitOf('s') shouldBe '7'
+            T9.digitOf('1') shouldBe null
+        }
+    }
+
+    Given("音节表") {
+        Then("与核心 shuangpin.cpp 的 kSyllables 是同一组音节") {
+            val src = generateSequence(File("").absoluteFile) { it.parentFile }
+                .map { File(it, "core/logic/shuangpin.cpp") }.firstOrNull { it.isFile }
+            if (src != null) {
+                val body = Regex("kSyllables =\\s*(.*?);", RegexOption.DOT_MATCHES_ALL).find(src.readText())!!.groupValues[1]
+                val core = Regex("\"([^\"]*)\"").findAll(body).joinToString("") { it.groupValues[1] }.split(' ').filter(String::isNotEmpty)
+                T9.SYLLABLES.sorted() shouldContainExactly core.sorted()
+            }
+            T9.SYLLABLES.size shouldBe 416
+        }
+    }
+
+    Given("拼音栏") {
+        Then("第一段数字开头的整音节，长的在前，同码常用的在前，最后是首键字母") {
+            T9.options("64426").take(3) shouldContainExactly listOf("ni", "mi", "m")
+            T9.options("64426") shouldStartWith listOf("ni", "mi")
+            T9.options("94664").first() shouldBe "zhong"
+            T9.options("9").shouldContainExactly(listOf("w", "x", "y", "z"))
+        }
+        Then("已经定下的字母跳过，只看后面的数字") {
+            T9.options("ni426").first() shouldBe "hao"
+            T9.options("nihao") shouldBe emptyList()
+            T9.options("") shouldBe emptyList()
+        }
+        Then("选了音节：开头那几个数字换成字母，其余不动") {
+            T9.pick("64426", "ni") shouldBe "ni426"
+            T9.pick("ni426", "hao") shouldBe "nihao"
+            T9.pick("64426", "m") shouldBe "m4426"
+            T9.pick("64426", "hao") shouldBe null
+            T9.pick("6", "ni") shouldBe null
+        }
+    }
+
+    Given("编码栏") {
+        Then("首选的拼音对上输入码时显示拼音，没对上的按键跟在后面") {
+            T9.display("64426", "ni hao") shouldBe "ni hao"
+            T9.display("748788", "shu ru") shouldBe "shu ru 8"
+            T9.display("ni426", "ni hao") shouldBe "ni hao"
+            T9.display("94'84", "zi ti") shouldBe "zi ti"
+        }
+        Then("对不上或没有拼音时照常显示 Rime 的编码") {
+            T9.display("ni426", "mi hao") shouldBe null
+            T9.display("64426", "li hao") shouldBe null
+            T9.display("64426", null) shouldBe null
+            T9.display("64426", "～") shouldBe null
+            T9.display("nihao", "ni hao") shouldBe null
+        }
+    }
+})
