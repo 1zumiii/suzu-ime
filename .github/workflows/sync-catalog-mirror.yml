@@ -1,0 +1,38 @@
+name: Sync Catalog Mirror
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - dicts.json
+      - models.json
+      - .github/scripts/sync-catalog-mirror.sh
+      - .github/workflows/sync-catalog-mirror.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: suzu-catalog-mirror
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == '1zumiii/suzu-ime'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: 校验并同步词库与模型到 R2
+        env:
+          R2_ACCOUNT_ID: ${{ vars.SUZU_R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.SUZU_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SUZU_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: bash .github/scripts/sync-catalog-mirror.sh

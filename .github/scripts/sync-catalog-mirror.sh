@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# 把词库目录、模型目录及其引用的文件同步到 Cloudflare R2 镜像（download.suzu-ime.com）。
+# 文件按 SHA-256 存成 blob/<哈希>：客户端从 GitHub 或 Hugging Face 下载失败时按目录里的哈希改从镜像下载，下完照样核对哈希。
+# 目录最后才上传到 catalog/，所以镜像上的目录引用的文件一定都已到位。
+set -euo pipefail
+
+: "${AWS_ACCESS_KEY_ID:?Missing R2 access key ID}"
+: "${AWS_SECRET_ACCESS_KEY:?Missing R2 secret access key}"
+[[ ${R2_ACCOUNT_ID:-} =~ ^[0-9a-f]{32}$ ]] || { echo 'Invalid R2 account ID.' >&2; exit 1; }
+
+bucket=suzu-downloads
+endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+mkdir -p tmp
+work_dir=$(mktemp -d "${PWD}/tmp/catalog-mirror.XXXXXX")
+trap 'rm -r -- "$work_dir"' EXIT
+
+s3() { aws --endpoint-url "$endpoint" --no-cli-pager s3api "$@" --bucket "$bucket"; }
+
+uploaded=0
+kept=0
+
+# ensure_blob <下载地址> <sha256> <大小> <文件名>
+ensure_blob() {
+  local url=$1 sha=$2 size=$3 name=$4 key="blob/$2"
+  [[ $url == https://* && $sha =~ ^[0-9a-f]{64}$ && $size =~ ^[0-9]+$ && $name =~ ^[A-Za-z0-9._-]+$ ]] \
+    || { echo "Invalid catalog entry: $name" >&2; exit 1; }
+  if s3 head-object --key "$key" > /dev/null 2>&1; then
+    kept=$((kept + 1))
+    return
+  fi
+  curl -fsSL --retry 3 --retry-all-errors -o "$work_dir/blob" "$url"
+  local actual
+  actual=$(sha256sum < "$work_dir/blob" | cut -d ' ' -f 1)
+  if [[ $actual != "$sha" || ( $size -gt 0 && $(stat -c %s "$work_dir/blob") -ne $size ) ]]; then
+    echo "Checksum or size mismatch: $name" >&2
+    exit 1
+  fi
+  s3 put-object --key "$key" --body "$work_dir/blob" --if-none-match '*' \
+    --content-type application/octet-stream --content-disposition "attachment; filename=$name" \
+    --cache-control 'public, max-age=31536000, immutable' > /dev/null
+  rm -f -- "$work_dir/blob"
+  uploaded=$((uploaded + 1))
+  echo "Mirrored $name"
+}
+
+# 词库包与附加词库
+while IFS=$'\t' read -r url sha size; do
+  ensure_blob "$url" "$sha" "$size" "${url##*/}"
+done < <(jq -r '(.packs[], .addons[]) | [.url, (.sha256 | ascii_downcase), (.size // 0 | tostring)] | @tsv' dicts.json)
+
+# 模型权重与词表：只认 IzumiThe3rd 名下固定 revision 的文件，与客户端的规则相同
+while IFS=$'\t' read -r repo revision file sha size vocab_sha vocab_size; do
+  [[ $repo == IzumiThe3rd/* && $revision =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid model entry: $file" >&2; exit 1; }
+  base="https://huggingface.co/$repo/resolve/$revision/$file"
+  ensure_blob "$base" "$sha" "$size" "$file"
+  ensure_blob "$base.vocab.txt" "$vocab_sha" "$vocab_size" "$file.vocab.txt"
+done < <(jq -r '.models[] | [.repo, .revision, .file, (.sha256 | ascii_downcase), (.size | tostring),
+                              (.vocab_sha256 | ascii_downcase), (.vocab_size | tostring)] | @tsv' models.json)
+
+for catalog in dicts.json models.json; do
+  s3 put-object --key "catalog/$catalog" --body "$catalog" \
+    --content-type 'application/json; charset=utf-8' --cache-control 'public, max-age=300' > /dev/null
+done
+echo "Catalogs published: $uploaded files uploaded, $kept already mirrored."
