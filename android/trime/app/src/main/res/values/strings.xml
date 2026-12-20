@@ -384,6 +384,7 @@
     <string name="suzu_fuzzy_deploying">Redeploying…</string>
     <string name="suzu_sp_full">Full pinyin</string>
     <string name="suzu_sp_double">Shuangpin</string>
+    <string name="suzu_sp_t9">T9 (9-key)</string>
     <string name="suzu_sp_scheme">Shuangpin scheme</string>
     <string name="suzu_sp_pending">Takes effect after redeploy</string>
     <string name="suzu_sp_pending_action">Tap to redeploy now</string>

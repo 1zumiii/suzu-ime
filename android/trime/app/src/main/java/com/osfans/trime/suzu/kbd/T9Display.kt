@@ -1,0 +1,29 @@
+// SPDX-FileCopyrightText: 2026 1zumiii
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package com.osfans.trime.suzu.kbd
+
+import com.osfans.trime.ime.keyboard.T9
+
+/**
+ * 九键下引擎快照的显示处理：开了九键时方案保留候选的拼音注释（核心设置补丁写 translator/keep_comments），
+ * 这里把它从候选栏拿掉，改用首选的拼音显示编码栏（64426 显示成 ni hao）。
+ * 对不上输入码时编码栏照常显示 Rime 的编码。只改显示，输入码与候选文字不动
+ */
+object T9Display {
+    fun apply(snap: EngineSnapshot): EngineSnapshot {
+        if (snap.candidates.none { T9.isPinyin(it.comment) }) return snap
+        val top = snap.candidates.getOrNull(snap.highlighted) ?: snap.candidates.firstOrNull()
+        val shown = T9.display(snap.rawInput, top?.comment)
+        val composition = if (shown != null && snap.composition.text.isNotEmpty()) {
+            Composition(text = shown, cursor = shown.length, selStart = shown.length, selEnd = shown.length)
+        } else {
+            snap.composition
+        }
+        return snap.copy(
+            candidates = snap.candidates.map { if (T9.isPinyin(it.comment)) it.copy(comment = null) else it },
+            composition = composition,
+        )
+    }
+}

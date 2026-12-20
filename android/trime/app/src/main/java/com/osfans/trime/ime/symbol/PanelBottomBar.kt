@@ -33,7 +33,7 @@ class PanelBottomBar(
 ) : LinearLayout(context) {
     private class Item(val ui: PanelItemUi, val weight: Float, val icon: ImageView? = null)
 
-    private val back = item("拼音", KeyCommand.ShowKeyboard(Pages.DEFAULT), 1.2f, bold = true)
+    private val back = item("拼音", KeyCommand.ShowKeyboard(Pages.HOME), 1.2f, bold = true)
     private val items = listOf(
         back,
         item("123", KeyCommand.ShowKeyboard(Pages.NUMPAD), 1.2f),

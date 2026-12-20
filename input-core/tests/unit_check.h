@@ -59,3 +59,4 @@ inline std::string read_settings(const std::filesystem::path & dir) {
 
 // 放在单独源文件里的用例
 void test_shuangpin_settings();
+void test_t9_settings();

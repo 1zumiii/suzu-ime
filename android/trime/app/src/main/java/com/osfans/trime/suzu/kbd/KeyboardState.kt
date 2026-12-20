@@ -17,7 +17,10 @@ data class KeyboardState(
     val showHints: Boolean = true,
     val showSymbols: Boolean = true,
     val panel: Panel = Panel.None,
+    /** Rime 的输入码（九键拼音栏据此计算） */
+    val rawInput: String = "",
+    val t9Options: List<String> = emptyList(),
 ) {
     /** 交给 KeySpec.displayLabel 等旧函数使用 */
-    fun keyState() = KeyState(asciiMode, composing, shift.isActive, enterLabel)
+    fun keyState() = KeyState(asciiMode, composing, shift.isActive, enterLabel, t9Options)
 }

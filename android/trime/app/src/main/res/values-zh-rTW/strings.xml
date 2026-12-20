@@ -380,6 +380,7 @@
     <string name="suzu_fuzzy_deploying">正在重新部署…</string>
     <string name="suzu_sp_full">全拼</string>
     <string name="suzu_sp_double">雙拼</string>
+    <string name="suzu_sp_t9">九鍵</string>
     <string name="suzu_sp_scheme">雙拼方案</string>
     <string name="suzu_sp_pending">重新部署後生效</string>
     <string name="suzu_sp_pending_action">點按立即部署</string>

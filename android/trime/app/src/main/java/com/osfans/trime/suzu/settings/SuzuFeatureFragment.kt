@@ -150,6 +150,13 @@ abstract class FeatureSettingsFragment(private val inputPage: Boolean) : Padding
                     }
                     shuangpin?.render()
                 },
+                t9 = RankSettings.fields.firstOrNull { it.key == ShuangpinPrefs.KEY_T9 }?.let { t9Info ->
+                    { (RankSettings.loadAll()[t9Info.key] ?: t9Info.meta.def) != 0.0 }
+                },
+                saveT9 = { on ->
+                    runCatching { RankSettings.saveAll(mapOf(ShuangpinPrefs.KEY_T9 to if (on) 1.0 else 0.0)) }
+                        .onFailure { ctx.toast(ctx.getString(R.string.suzu_save_failed, it.message)) }
+                },
             ).also { it.addTo(category) }
         }
         addCategory(R.string.suzu_input_aids) {

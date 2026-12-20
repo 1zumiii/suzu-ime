@@ -1,0 +1,123 @@
+/*
+ * SPDX-FileCopyrightText: 2026 1zumiii
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+package com.osfans.trime.ime.keyboard
+
+/**
+ * 九键拼音的按键层：数字键 2～9 发给 Rime，由方案的拼写规则（核心 logic/t9.h，设置页写入）解码。
+ * 这里只做三件 Rime 不管的事：拼音栏（数字串开头能拼出的音节）、选音节后改写输入码、编码栏按首选的拼音显示。
+ * 都是纯函数，不碰 Android，单测见 T9Test。
+ */
+object T9 {
+    /** 拼音栏最多列几项（键盘左列三格） */
+    const val SLOTS = 3
+
+    /**
+     * 白霜词库的全部音节（与核心 shuangpin.cpp 的 kSyllables 相同，单测核对），按雾凇 8105 字表与基础词库里各音节的词频之和从高到低排，
+     * 同码的音节常用的在前：64 先列 ni 再列 mi
+     */
+    val SYLLABLES: List<String> = (
+        "shi yi ji zhi de you li bu ren jian wei qi zhong zai zi gong wu da guo xiang xing yu fa ye di zhe " +
+        "ge jing xian xi shang dao xin hui jia jie yuan fu cheng shu wo ke sheng chu fang xiao jin zhu shou " +
+        "tong zheng le guan hua ying jiang dian he quan qing jiu yao chang si ta jiao qu shen yan zuo ti er " +
+        "bao mei ban wen ju dong yong xue min du ming ze lai fen xia hao liang yin zhan gao huo hai bei dan " +
+        "wang qian she zhang bi dui mian cai ru hu ci ding xie nian bian zhuan dai fan ni an duo tian chan " +
+        "hou yang san men biao ben fei xu suo neng shuo na gu lian pin yue nei shui lu ba kai tou wan liu " +
+        "dang ping gan ma mu zu tai kan ling zhen bing tu gui gai mo tiao zui huan su nan lv guang feng ran " +
+        "che zhao cha gou dou chi wai shan jue bai hen zong zhou zhuang duan chuan deng yun lao kong ri qiu " +
+        "liao ting ya zao luo kou qiang mi ce pai que bo lei shao rong chong xun xuan geng pei cun lun kuai " +
+        "ai tan qun cong hang jun pian han pi se me chuang kao man zhei te can xiu nv tui chao qin lin lan " +
+        "mao mai gang bie tao rang gei song sui la suan nong kuan zou lie e diao hong kuang ku huang a pu " +
+        "zeng zhun sha gen tuo qie re po pan ceng tie nin en chen meng long tang piao tuan cao hun lou bang " +
+        "dei chun eng ruan cuo shuang qiao hei xiong nao kang chou zhai ka zen sai nai pao cang peng lang " +
+        "miao niu mou huai zhuo leng ruo rou kuo ning pa sun ou dun ao zan mang zha heng shun cu lve zhui ha " +
+        "gua kun shai juan wa guai o za luan pang nu zun bin fou reng shei die kui sou shuai zang zhua rao " +
+        "cui ken fo teng chai nuo niao sa niang chui run kua shua sao rui pen ne gun mie sang nuan qia sen " +
+        "qiong diu beng tun zuan ca nang ga keng ang nie zei nen cou weng lia tei seng cuan nve chuo pou " +
+        "jiong shuan pie chuai miu zhuai yo cen chua dia lo kei cei ei den nou biang fiao rua nue nun"
+    ).split(' ')
+
+    private val rank: Map<String, Int> = SYLLABLES.withIndex().associate { it.value to it.index }
+
+    private const val MAP = "22233344455566677778889999"
+
+    /** 字母对应的数字键；不是小写字母时返回 null */
+    fun digitOf(c: Char): Char? = if (c in 'a'..'z') MAP[c - 'a'] else null
+
+    fun isDigitKey(c: Char) = c in '2'..'9'
+
+    /** 数字码：小写字母换成数字，数字 2～9 原样，其他字符丢掉 */
+    fun code(s: String): String = buildString {
+        for (c in s) {
+            val d = digitOf(c)
+            if (d != null) append(d) else if (isDigitKey(c)) append(c)
+        }
+    }
+
+    /** 每个键上的字母，[KeySpec] 的标签用 */
+    val LETTERS = mapOf('2' to "ABC", '3' to "DEF", '4' to "GHI", '5' to "JKL", '6' to "MNO", '7' to "PQRS", '8' to "TUV", '9' to "WXYZ")
+
+    /** 输入码里第一段还没定下来的数字：[start, end) */
+    fun pendingRun(raw: String): IntRange? {
+        val start = raw.indexOfFirst { isDigitKey(it) }
+        if (start < 0) return null
+        var end = start
+        while (end < raw.length && isDigitKey(raw[end])) end++
+        return start until end
+    }
+
+    /**
+     * 拼音栏：第一段数字开头能对上的整音节，长的在前，同长按常用程度；之后是首键的几个字母（定声母或简拼用）。
+     * 输入码里没有数字时为空
+     */
+    fun options(raw: String, limit: Int = 12): List<String> {
+        val run = pendingRun(raw) ?: return emptyList()
+        val digits = raw.substring(run.first, run.last + 1)
+        val sylls = SYLLABLES.filter { s -> s.length <= digits.length && digits.startsWith(code(s)) && s.length > 1 }
+            .sortedWith(compareBy<String>({ -it.length }, { rank[it] ?: Int.MAX_VALUE }))
+        val letters = LETTERS.getValue(digits[0]).lowercase().map { it.toString() }
+        return (sylls + letters).distinct().take(limit)
+    }
+
+    /**
+     * 选了拼音栏的 [option]：把第一段数字开头对应的几个数字换成字母，其余原样。
+     * Rime 的拼写里字母和数字不混排，字母段与后面的数字段自然断开，不需要补隔音符
+     */
+    fun pick(raw: String, option: String): String? {
+        val run = pendingRun(raw) ?: return null
+        val n = option.length
+        if (n == 0 || run.first + n > run.last + 1) return null
+        if (raw.substring(run.first, run.first + n) != code(option)) return null
+        return raw.substring(0, run.first) + option + raw.substring(run.first + n)
+    }
+
+    /** 注释是候选的拼音（核心在九键下保留拼写提示）：只有小写字母、空格和隔音符 */
+    fun isPinyin(comment: String?): Boolean =
+        !comment.isNullOrEmpty() && comment.any { it in 'a'..'z' } && comment.all { it in 'a'..'z' || it == ' ' || it == '\'' }
+
+    /**
+     * 编码栏显示：首选的拼音能对上输入码开头一段时，这一段显示成拼音，后面没对上的按键原样跟在后面（如 shu ru 88）。
+     * 对不上（拼音栏选的字母和首选读音不一致、没有拼音注释）时返回 null，照常显示 Rime 的编码
+     */
+    fun display(raw: String, pinyin: String?): String? {
+        if (!isPinyin(pinyin) || raw.none { isDigitKey(it) }) return null
+        val py = pinyin!!.trim()
+        val want = py.filter { it in 'a'..'z' }
+        // 逐个按键对拼音字母：数字比数字码，字母（拼音栏定下的）比字母本身；隔音符和空格跳过
+        var i = 0
+        var j = 0
+        while (i < raw.length && j < want.length) {
+            val k = raw[i]
+            if (k == '\'' || k == ' ') { i++; continue }
+            val ok = if (isDigitKey(k)) digitOf(want[j]) == k else k == want[j] || (k == 'v' && want[j] == 'u') || (k == 'u' && want[j] == 'v')
+            if (!ok) return null
+            i++
+            j++
+        }
+        if (j < want.length) return null
+        val rest = raw.substring(i).trimStart('\'', ' ')
+        return if (rest.isEmpty()) py else "$py $rest"
+    }
+}

@@ -16,8 +16,9 @@ import java.io.File
 import kotlin.math.roundToInt
 
 /**
- * “拼音方式”：先选全拼或双拼，选了双拼再选具体方案（与 Mac 设置页的两级下拉框一致）。
- * 设置值仍是核心的一个字段 suzu_shuangpin/scheme（0 全拼，1 起为各双拼方案，顺序同核心 kSchemes）。
+ * “拼音方式”：先选全拼、双拼或九键，选了双拼再选具体方案（全拼、双拼与 Mac 设置页的两级下拉框一致，九键只在 Android）。
+ * 双拼是核心的字段 suzu_shuangpin/scheme（0 全拼，1 起为各双拼方案，顺序同核心 kSchemes）；
+ * 九键是另一个字段 suzu_t9/enabled（跟设备走、不随同步），打开时核心不写双拼规则，所以选九键时双拼方案原样保留。
  * 拼写规则要重新部署才编译进方案，设置与已部署的方案不一致时显示“重新部署后生效”，点按立即部署。
  */
 internal class ShuangpinPrefs(
@@ -29,6 +30,9 @@ internal class ShuangpinPrefs(
     private val save: (Double) -> Unit,
     /** 发起重新部署 */
     private val deploy: () -> Unit,
+    /** 九键：读当前设置值；核心没有这个字段（旧版核心）时为 null，不列九键 */
+    private val t9: (() -> Boolean)? = null,
+    private val saveT9: (Boolean) -> Unit = {},
 ) {
     private val prefs = PreferenceManager.getDefaultSharedPreferences(context)
     private val schemes = info.options.drop(1)
@@ -51,16 +55,25 @@ internal class ShuangpinPrefs(
         get() = prefs.getInt(KEY_LAST, 1).takeIf { it in 1 until info.options.size } ?: 1
         set(v) = prefs.edit().putInt(KEY_LAST, v).apply()
 
+    private fun t9On() = t9?.invoke() == true
+
     fun render() {
         val v = value()
-        mode.summary = listOf(
-            context.getString(if (v == 0) R.string.suzu_sp_full else R.string.suzu_sp_double),
-            info.optionHelp.getOrNull(v)?.takeIf { it.isNotBlank() } ?: info.help,
-        ).joinToString("\n")
-        scheme.isVisible = v > 0
+        val nine = t9On()
+        mode.summary = if (nine) {
+            context.getString(R.string.suzu_sp_t9)
+        } else {
+            listOf(
+                context.getString(if (v == 0) R.string.suzu_sp_full else R.string.suzu_sp_double),
+                info.optionHelp.getOrNull(v)?.takeIf { it.isNotBlank() } ?: info.help,
+            ).joinToString("\n")
+        }
+        scheme.isVisible = v > 0 && !nine
         scheme.summary = info.options.getOrNull(v).orEmpty()
         val compiled = readCompiled(DataManager.userDataDir)
-        pending.isVisible = compiled != null && compiled != v
+        val compiledT9 = readCompiledT9(DataManager.userDataDir)
+        // 九键打开时核心只写九键规则：只比九键标记；否则双拼方案和九键标记都要对上
+        pending.isVisible = compiled != null && (if (nine) !compiledT9 else compiled != v || compiledT9)
         pending.summary = context.getString(
             if (SettingsDeploy.running.value) R.string.suzu_fuzzy_deploying else R.string.suzu_sp_pending_action,
         )
@@ -76,11 +89,22 @@ internal class ShuangpinPrefs(
     }
 
     private fun pickMode() {
-        val items = arrayOf(context.getString(R.string.suzu_sp_full), context.getString(R.string.suzu_sp_double))
+        val items = listOfNotNull(
+            context.getString(R.string.suzu_sp_full),
+            context.getString(R.string.suzu_sp_double),
+            if (t9 != null) context.getString(R.string.suzu_sp_t9) else null,
+        ).toTypedArray()
+        val checked = if (t9On()) 2 else if (value() > 0) 1 else 0
         MaterialAlertDialogBuilder(context)
             .setTitle(info.label)
-            .setSingleChoiceItems(items, if (value() > 0) 1 else 0) { d, which ->
-                set(if (which == 0) 0 else if (value() > 0) value() else last)
+            .setSingleChoiceItems(items, checked) { d, which ->
+                if (which == 2) {
+                    if (!t9On()) saveT9(true)
+                    render()
+                } else {
+                    if (t9On()) saveT9(false)
+                    set(if (which == 0) 0 else if (value() > 0) value() else last)
+                }
                 d.dismiss()
             }
             .setNegativeButton(android.R.string.cancel, null)
@@ -112,6 +136,30 @@ internal class ShuangpinPrefs(
     companion object {
         const val KEY = "suzu_shuangpin/scheme"
         private const val KEY_LAST = "suzu_last_shuangpin_scheme"
+
+        const val KEY_T9 = "suzu_t9/enabled"
+
+        /** 已部署的方案带九键标记 suzu_t9/compiled（列表，含 t9）。方案还没部署过或没有这一项时为 false */
+        fun readCompiledT9(dir: File): Boolean {
+            val text = runCatching { dir.resolve("build/suzu.schema.yaml").readText() }.getOrNull() ?: return false
+            val start = text.indexOf("\nsuzu_t9:\n").takeIf { it >= 0 } ?: return false
+            var inList = false
+            for (line in text.substring(start + "\nsuzu_t9:\n".length).lineSequence()) {
+                if (!line.startsWith("  ")) break
+                val t = line.trim()
+                when {
+                    t.startsWith("compiled:") -> {
+                        val rest = t.removePrefix("compiled:").trim()
+                        if (rest.startsWith("[")) return rest.trim('[', ']').split(',').any { it.trim().trim('"', '\'') == "t9" }
+                        inList = true
+                    }
+                    inList && t.startsWith("- ") -> if (t.removePrefix("- ").trim().trim('"', '\'') == "t9") return true
+                    inList && line.startsWith("    ") -> Unit
+                    else -> inList = false
+                }
+            }
+            return false
+        }
 
         /** 读已部署方案里的 suzu_shuangpin/scheme（部署时由设置补丁编译进去；没有这一项说明是全拼）。方案还没部署过时为 null，不提示 */
         fun readCompiled(dir: File): Int? {

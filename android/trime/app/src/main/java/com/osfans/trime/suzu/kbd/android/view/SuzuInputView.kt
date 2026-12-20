@@ -232,6 +232,7 @@ class SuzuInputView(
     private var currentOptions = emptyMap<String, Boolean>()
     internal val currentPanelView: View? get() = activePanel?.view
     private val pageCache = HashMap<String, KeyPageView>()
+    private var pageGeneration = Pages.generation
     var currentPageView: KeyPageView? = null
         private set
 
@@ -473,7 +474,7 @@ class SuzuInputView(
         }
 
         updateKeyboardSize()
-        showPage(Pages.DEFAULT)
+        showPage(Pages.resolve(Pages.HOME))
 
         add(
             preeditUi.root,
@@ -535,7 +536,15 @@ class SuzuInputView(
         onPalette(themeScope)
     }
 
-    fun showPage(pageId: String) {
+    fun showPage(id: String) {
+        val pageId = Pages.resolve(id)
+        // 九键开关变了：26 键页的布局也随之变（多一个“九键”键），丢掉缓存的页面重建
+        if (pageGeneration != Pages.generation) {
+            pageGeneration = Pages.generation
+            pageCache.clear()
+            currentPageView?.let { keyboardContainer.removeView(it) }
+            currentPageView = null
+        }
         if (currentPageView?.page?.id == pageId) return
         currentPageView?.let { keyboardContainer.removeView(it) }
         val pageView = pageCache.getOrPut(pageId) {
@@ -831,7 +840,7 @@ class SuzuInputView(
             }
             PREF_KEY_VERTICAL_GAP -> {
                 keyHost.refreshMetrics()
-                val activeId = currentPageView?.page?.id ?: Pages.DEFAULT
+                val activeId = currentPageView?.page?.id ?: Pages.HOME
                 currentPageView?.let { keyboardContainer.removeView(it) }
                 currentPageView = null
                 pageCache.clear()

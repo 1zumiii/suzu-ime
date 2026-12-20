@@ -82,4 +82,22 @@ interface EngineGateway {
 
     /** 重新读取 asciiMode，组字和候选保持不变 */
     suspend fun refresh()
+
+    /** 已部署的方案是否带九键标记 suzu_t9/compiled（设置页开九键后重新部署才有） */
+    suspend fun t9Compiled(): Boolean = false
+
+    /** 用 [input] 替换整段输入码（九键拼音栏选音节）。默认实现：清空后按顺序模拟按键 */
+    suspend fun replaceInput(input: String): EngineResult {
+        clearComposition()
+        val escaped = buildString(input.length) {
+            for (ch in input) {
+                when (ch) {
+                    '{' -> append("{braceleft}")
+                    '}' -> append("{braceright}")
+                    else -> append(ch)
+                }
+            }
+        }
+        return simulateSequence(escaped)
+    }
 }

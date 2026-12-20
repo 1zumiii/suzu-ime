@@ -79,6 +79,9 @@ sealed interface KeyCommand {
     data object ToggleKeyHints : KeyCommand
 
     data object InsertDateTime : KeyCommand
+
+    /** 九键拼音栏的第 [slot] 项：把输入码开头的数字换成这个音节（见 [T9.pick]） */
+    data class T9Pick(val slot: Int) : KeyCommand
 }
 
 /** 符号面板顶部的三组 */
@@ -173,11 +176,42 @@ object Pages {
     const val DEFAULT = "default"
     const val NUMBER = "number"
     const val NUMPAD = "numpad"
+    const val T9 = "t9"
+
+    /** 中文主页面：开了九键时是九键页，否则是 26 键页。只用作跳转目标，[get] 和 [resolve] 会把它换成实际页面 */
+    const val HOME = "home"
 
     private val cache = HashMap<String, Page>()
 
-    fun get(id: String): Page = cache.getOrPut(id) {
-        (MainPages.builders[id] ?: MainPages.builders.getValue(DEFAULT))()
+    /** 已部署的方案带九键标记（键盘每次部署、切方案后从方案里读） */
+    @Volatile
+    var t9Enabled: Boolean = false
+        private set
+
+    /** 页面布局随九键开关变化时加一，界面据此丢掉缓存的页面视图 */
+    @Volatile
+    var generation: Int = 0
+        private set
+
+    /** 返回开关是否变了 */
+    @Synchronized
+    fun setT9Enabled(on: Boolean): Boolean {
+        if (on == t9Enabled) return false
+        t9Enabled = on
+        cache.clear()
+        generation++
+        return true
+    }
+
+    fun resolve(id: String): String = when {
+        id == HOME -> if (t9Enabled) T9 else DEFAULT
+        id == T9 && !t9Enabled -> DEFAULT
+        else -> id
+    }
+
+    @Synchronized
+    fun get(id: String): Page = resolve(id).let { real ->
+        cache.getOrPut(real) { (MainPages.builders[real] ?: MainPages.builders.getValue(DEFAULT))() }
     }
 }
 
@@ -187,6 +221,8 @@ data class KeyState(
     val composing: Boolean = false,
     val shifted: Boolean = false,
     val enterLabel: String = "",
+    /** 九键拼音栏当前列出的音节（[T9.options]），没有在打九键时为空 */
+    val t9Options: List<String> = emptyList(),
 )
 
 /** 输入中的动作优先于普通点按，比如 Shift 输入中变成分词符 */
@@ -216,6 +252,7 @@ fun KeyCommand.defaultLabel(state: KeyState): String = when (this) {
     KeyCommand.PasteClipboard -> "粘贴"
     KeyCommand.OpenClipboard -> "剪贴"
     is KeyCommand.OpenSymbols -> group.label
+    is KeyCommand.T9Pick -> state.t9Options.getOrNull(slot).orEmpty()
     else -> ""
 }
 

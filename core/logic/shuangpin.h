@@ -64,15 +64,17 @@ private:
 // 认两种来源：编译后方案里的 suzu_shuangpin/compiled 标记（设置页写入），以及上游 double_pinyin* 方案名
 std::string active_scheme(const std::string & schema_id, const ConfigReader & compiled);
 
-// 一次重排里的双拼状态（RerankFilter 用）：方案与这一键还原成的全拼，全拼时为空。
+// 一次重排里的双拼或九键状态（RerankFilter 用）：方案与这一键还原成的全拼，全拼时为空。
 // 只有依赖全拼的模型功能（AI 生成、整句词图、模糊音判定）用还原后的拼音，模型打分与 Rime 查询照用原始输入；
-// 中英混输与误触纠错按全拼键位建模，双拼下不做
+// 中英混输与误触纠错按全拼键位建模，双拼和九键下都不做。
+// 九键（logic/t9.h）优先于双拼：一串数字对应多种拼音，还原不出唯一的全拼，第一版不做 AI 生成和整句词图，只按模型打分重排
 class InputView {
 public:
     InputView(const std::string & schema_id, const ConfigReader & compiled, std::string_view input);
-    explicit operator bool() const { return sp_ != nullptr; }
-    // 还原不出全拼（非法组合、推不出声母的落单键）：这一键不做生成和词图，只按模型打分重排
-    bool restore_failed() const { return sp_ && !full_; }
+    explicit operator bool() const { return sp_ != nullptr || t9_; }
+    bool t9() const { return t9_; }
+    // 还原不出全拼（非法组合、推不出声母的落单键，以及九键）：这一键不做生成和词图，只按模型打分重排
+    bool restore_failed() const { return t9_ || (sp_ && !full_); }
     // 交给生成与词图的拼音：全拼原样，双拼用还原后的全拼（音节间加隔音符）
     const std::string & gen_input(const std::string & input) const { return sp_ && full_ ? *full_ : input; }
     // 生成与词图的候选要逐音节对上：区段不能合并，字数等于音节数就说明每段恰好出一个字
@@ -87,6 +89,7 @@ public:
 
 private:
     const Scheme * sp_ = nullptr;
+    bool t9_ = false;
     std::optional<std::string> full_;
     size_t units_ = 0;
 };

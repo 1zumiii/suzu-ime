@@ -23,6 +23,7 @@
 #include "logic/runtime_overrides.h"
 #include "logic/shared.h"
 #include "logic/shuangpin.h"
+#include "logic/t9.h"
 #include "logic/utf8.h"
 #include "addons/addon_util.h"
 #include "addons/cold_word_drop.h"
@@ -486,11 +487,12 @@ struct NativeSession::Impl {
         apply_formula_candidate();
     }
 
-    // 造词工坊 v0.3：支持独立词与句内（句首/句中/句末）完整公式片段识别、语义整句构句、区间保护与去重；按全拼切分，双拼下不做
+    // 造词工坊 v0.3：支持独立词与句内（句首/句中/句末）完整公式片段识别、语义整句构句、区间保护与去重；按全拼切分，双拼和九键下不做
     void apply_formula_candidate() {
         if (!composing_formula_snap || composing_formula_snap->empty()) return;
         if (list.empty() || !pending_prefix.empty() || input_raw.empty() || host->get_option("ascii_mode")) return;
         if (host->get_option("ai_no_log") || !logic::shuangpin::active_scheme(host->schema_id(), host->config()).empty()) return;
+        if (logic::t9::active(host->config())) return;
         auto * a = api();
         if (!a || a->get_caret_pos(static_cast<RimeSessionId>(sid)) != input_raw.size()) {
             // 光标离开末尾时作废当前片段（v0.3 §1）

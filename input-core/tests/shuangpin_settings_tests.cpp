@@ -3,6 +3,7 @@
 
 #include "logic/runtime_overrides.h"
 #include "logic/shuangpin_schemes.h"
+#include "logic/t9.h"
 #include "settings/settings.h"
 #include "unit_check.h"
 
@@ -62,4 +63,61 @@ void test_shuangpin_settings() {
     CHECK(yaml.find(sp::kCompiledKey) == std::string::npos);
     CHECK(yaml.find("symbols_caps_v") == std::string::npos);
     CHECK_EQ(settings::write_json(dir.u8string(), R"({"suzu_shuangpin/scheme":8})", &errors), SUZU_E_VALIDATION);
+}
+
+// 九键拼音：只在 Android 列出、跟设备走；打开时整段替换拼写规则（音对派生在前），优先于双拼；编译标记是列表
+void test_t9_settings() {
+    g_case = "t9_settings";
+    namespace t9 = suzu::logic::t9;
+    namespace sp = suzu::logic::shuangpin;
+    const auto & A = settings::kAndroid;
+    CHECK(settings::describe_json({}, A).find("\"suzu_t9/enabled\"") != std::string::npos);
+    CHECK(settings::describe_json().find("suzu_t9/enabled") == std::string::npos);
+    auto dir = fresh_dir(g_case);
+    const auto file = dir / A.file;
+    std::string errors;
+    // 关着：不写九键规则
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"suzu_t9/enabled":false})", &errors, A), SUZU_OK);
+    CHECK(slurp(file).find(t9::kCompiledKey) == std::string::npos);
+    CHECK(slurp(file).find("speller/algebra") == std::string::npos);
+    // 打开：整段替换，数字映射与擦除规则在内，字母表加 2～9
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"suzu_t9/enabled":true})", &errors, A), SUZU_OK);
+    std::string yaml = slurp(file);
+    CHECK(yaml.find("\"speller/algebra\":\n    - 'erase/^hm$/'\n") != std::string::npos);
+    CHECK(yaml.find("    - 'derive/[wxyz]/9/'\n    - 'erase/^[a-z]+[2-9].*$/'\n") != std::string::npos);
+    CHECK(yaml.find("speller/algebra/+") == std::string::npos);
+    CHECK(yaml.find(std::string("\"speller/alphabet\": '") + t9::kAlphabet + "'") != std::string::npos);
+    CHECK(yaml.find(std::string("\"speller/initials\": '") + t9::kInitials + "'") != std::string::npos);
+    CHECK(yaml.find(std::string("\"") + t9::kCompiledKey + "\":\n    - t9\n") != std::string::npos);
+    CHECK(yaml.find("\"translator/keep_comments\": true\n") != std::string::npos);
+    {
+        auto flat = suzu::logic::RuntimeOverrides::parse_patch_yaml(yaml);
+        CHECK(!flat.count(t9::kCompiledKey));
+        CHECK(flat.count("suzu_t9/enabled"));
+    }
+    // 同时选了双拼（比如从电脑同步来）：九键优先，不写双拼规则；音对派生仍在最前
+    CHECK_EQ(settings::write_json(dir.u8string(),
+                                  R"({"suzu_shuangpin/scheme":1,"llm_rerank/unified/fp":true,"suzu_fuzzy/nl":true})", &errors, A),
+             SUZU_OK);
+    yaml = slurp(file);
+    CHECK(yaml.find("\"speller/algebra\":\n    - derive/^l/n/\n    - derive/^n/l/\n    - 'erase/^hm$/'") != std::string::npos);
+    CHECK(yaml.find(sp::kCompiledKey) == std::string::npos);
+    CHECK(yaml.find("preedit_format") == std::string::npos);
+    CHECK(yaml.find("    - t9\n") != std::string::npos);
+    // 关掉九键：回到双拼
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"suzu_t9/enabled":false})", &errors, A), SUZU_OK);
+    yaml = slurp(file);
+    CHECK(yaml.find(t9::kCompiledKey) == std::string::npos);
+    CHECK(yaml.find("keep_comments") == std::string::npos);
+    CHECK(yaml.find("    - flypy\n") != std::string::npos);
+    // 跟设备走：字段说明带 "device":true，设置备份与设备同步不带它
+    {
+        const std::string d = settings::describe_json({}, A);
+        const size_t at = d.find("\"suzu_t9/enabled\"");
+        CHECK(at != std::string::npos && d.find("\"device\":true", at) < d.find('}', at));
+    }
+    // 桌面端没有这一项
+    auto ddir = fresh_dir("t9_settings_desktop");
+    CHECK(settings::write_json(ddir.u8string(), R"({"suzu_t9/enabled":true})", &errors) != SUZU_OK ||
+          slurp(ddir / settings::kDesktop.file).find(t9::kCompiledKey) == std::string::npos);
 }
