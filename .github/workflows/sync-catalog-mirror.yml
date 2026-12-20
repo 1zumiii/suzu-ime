@@ -7,7 +7,11 @@ on:
       - dicts.json
       - models.json
       - .github/scripts/sync-catalog-mirror.sh
+      - .github/scripts/sync-gallery-mirror.sh
       - .github/workflows/sync-catalog-mirror.yml
+  # 画廊在另一个仓库，定时把它的更新同步过来
+  schedule:
+    - cron: '23 */6 * * *'
   workflow_dispatch:
 
 permissions:
@@ -38,3 +42,19 @@ jobs:
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
         run: bash .github/scripts/sync-catalog-mirror.sh
+
+      - uses: actions/checkout@v4
+        with:
+          repository: 1zumiii/suzu-gallery
+          path: tmp/suzu-gallery
+          persist-credentials: false
+
+      - name: 校验并同步方寸画廊到 R2
+        env:
+          R2_ACCOUNT_ID: ${{ vars.SUZU_R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.SUZU_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SUZU_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: bash .github/scripts/sync-gallery-mirror.sh tmp/suzu-gallery
