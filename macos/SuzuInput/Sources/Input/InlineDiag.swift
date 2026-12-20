@@ -69,6 +69,7 @@ enum InlineDiag {
             ]
             if length > frontMarked {
                 write(["# \(head[0]) \(appID ?? "-") commit=\(length) marked=\(frontMarked)"] + ring, to: "inline_diag_ring.tsv")
+                ring.removeAll()
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                 let later = client.selectedRange()
