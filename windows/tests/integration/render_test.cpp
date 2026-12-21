@@ -123,6 +123,15 @@ struct RenderTest {
     RECT rc{};
     CHECK(GetWindowRect(w.hwnd_, &rc) && rc.left + w.margin_left_ == 100 &&
           rc.top + w.margin_top_ == 124);
+    const RECT original = rc;
+    for (int i = 0; i < 12; ++i) w.Reposition(anchor);
+    CHECK(GetWindowRect(w.hwnd_, &rc) && EqualRect(&rc, &original));
+    RECT moved = anchor;
+    OffsetRect(&moved, 30, 12);
+    w.Reposition(moved);
+    CHECK(GetWindowRect(w.hwnd_, &rc) && rc.left == original.left + 30 &&
+          rc.top == original.top + 12);
+    w.Reposition(anchor);
     auto* data = static_cast<uint32_t*>(w.bits_);
     CHECK(std::any_of(data, data + w.dib_w_*w.dib_h_, [](uint32_t v) { return v >> 24; }));
     DWORD before = w.sequence_;

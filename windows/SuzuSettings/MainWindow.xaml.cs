@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Numerics;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Input;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI;
@@ -36,6 +37,10 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         Bindings.Update();
 
+        // WinUI 默认点击说明文字或空白不会移走 TextBox 的焦点。
+        Content.AddHandler(UIElement.PointerPressedEvent,
+            new PointerEventHandler(OnShellPointerPressed), true);
+
         SystemBackdrop = new MicaBackdrop();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
@@ -52,6 +57,25 @@ public sealed partial class MainWindow : Window
             SyzygyTheme.ModeReported -= OnSyzygyModeReported;
         };
         Activated += OnFirstActivated;
+    }
+
+    private void OnShellPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(null).Properties.IsLeftButtonPressed ||
+            FocusManager.GetFocusedElement(Content.XamlRoot) is not
+                (TextBox or NumberBox or PasswordBox or RichEditBox)) return;
+
+        // NumberBox 的编辑区、步进按钮和文本选择手柄都属于编辑器。
+        // 其他交互控件自己处理焦点，避免先转向页面再跳回控件。
+        for (var node = e.OriginalSource as DependencyObject; node != null;
+             node = VisualTreeHelper.GetParent(node))
+        {
+            if (node is TextBox or NumberBox or PasswordBox or RichEditBox ||
+                node is Control { IsTabStop: true } and not ScrollViewer and not Page and not Frame)
+                return;
+            if (node == PageScroller || node == Content) break;
+        }
+        PageScroller.Focus(FocusState.Pointer);
     }
 
     public ShellViewModel ViewModel { get; }

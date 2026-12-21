@@ -640,6 +640,7 @@ public class DynamicSettingsViewModelTests
         ((NumberFieldViewModel)vm.Fields[1]).Number = 4.6;
         await vm.PendingSave;
         Assert.Equal(5L, _service.SavedChanges!["a.count"]);
+        Assert.Equal((FeedbackSeverity.Success, "已保存", "数量 5"), _feedback.Last);
 
         _service.SavedChanges = null;
         ((NumberFieldViewModel)vm.Fields[1]).Number = 5;
@@ -658,6 +659,7 @@ public class DynamicSettingsViewModelTests
 
         Assert.Null(_service.SavedChanges);
         Assert.Equal("请输入有效数值", count.ErrorMessage);
+        Assert.DoesNotContain(_feedback.Items, item => item.Severity == FeedbackSeverity.Success);
     }
 
     [Fact]

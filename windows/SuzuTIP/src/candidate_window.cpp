@@ -325,6 +325,8 @@ void CandidateWindow::Reposition(const RECT& anchor_rect) {
   if (!visible && !pending_show_) {
     return;
   }
+  if (visible && !pending_show_ && has_last_anchor_ && EqualRect(&last_anchor_, &anchor_rect))
+    return;
   // A pending window was measured without knowing the monitor; if the
   // anchor's DPI differs, the next Update re-measures. Showing now beats
   // waiting for another key.

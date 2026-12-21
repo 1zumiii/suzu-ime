@@ -203,6 +203,9 @@ class TextService final : public ITfTextInputProcessorEx,
   ITfContext* composition_context_ = nullptr;
   ITfContext* layout_context_ = nullptr;
   DWORD layout_sink_cookie_ = TF_INVALID_COOKIE;
+  // 与 SetSelection 使用同一个 UTF-16 偏移，布局完成后重新计算屏幕坐标。
+  LONG composition_caret_offset_ = 0;
+  bool measured_caret_ = false;
   RECT last_valid_anchor_rect_{};
   bool has_valid_anchor_ = false;
   HostCapabilities host_caps_{};

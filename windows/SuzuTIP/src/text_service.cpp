@@ -1257,6 +1257,7 @@ void TextService::ApplySnapshotInEditSession(
           const LONG target_pos = PreeditCaretPos(
               snap.preedit_caret, static_cast<LONG>(preedit_w.size()));
           caret->ShiftStart(ec, target_pos, &shifted, nullptr);
+          composition_caret_offset_ = shifted;
           caret->Collapse(ec, TF_ANCHOR_START);
           TF_SELECTION sel{};
           sel.range = caret;
@@ -1289,7 +1290,9 @@ void TextService::ApplySnapshotInEditSession(
         SUCCEEDED(view->GetTextExt(ec, caret_range, &rc, &clipped)) &&
         IsValidAnchorRect(rc)) {
       out_anchor_rect = rc;
-    } else if (composition_ != nullptr) {
+      measured_caret_ = true;
+    } else if (composition_ != nullptr && !measured_caret_) {
+      // 已经定位过光标时，短暂的 TS_E_NOLAYOUT 沿用上次位置，避免退回组字起点。
       ITfRange* comp_range = nullptr;
       if (SUCCEEDED(composition_->GetRange(&comp_range)) &&
           comp_range != nullptr) {
@@ -2170,13 +2173,27 @@ STDMETHODIMP TextService::OnLayoutChange(ITfContext* context,
 void TextService::RepositionInEditSession(TfEditCookie ec,
                                           ITfContext* context,
                                           ITfContextView* view) {
-  if (context == nullptr || view == nullptr || composition_ == nullptr) return;
+  if (!context || context != composition_context_ || !view || !composition_) return;
   ITfRange* range = nullptr;
-  if (FAILED(composition_->GetRange(&range)) || range == nullptr) return;
+  if (FAILED(composition_->GetRange(&range)) || !range) return;
+  // 按键路径定位到光标；布局回调若直接用整段组字的左沿，窗口会左右跳。
   RECT rc{};
   BOOL clipped = FALSE;
-  if (SUCCEEDED(view->GetTextExt(ec, range, &rc, &clipped)) &&
-      IsValidAnchorRect(rc)) {
+  bool located = false;
+  ITfRange* caret = nullptr;
+  if (SUCCEEDED(range->Clone(&caret)) && caret) {
+    LONG shifted = 0;
+    located = SUCCEEDED(caret->Collapse(ec, TF_ANCHOR_START)) &&
+              SUCCEEDED(caret->ShiftStart(ec, composition_caret_offset_, &shifted, nullptr)) &&
+              shifted == composition_caret_offset_ &&
+              SUCCEEDED(caret->Collapse(ec, TF_ANCHOR_START)) &&
+              SUCCEEDED(view->GetTextExt(ec, caret, &rc, &clipped)) &&
+              IsValidAnchorRect(rc);
+    caret->Release();
+  }
+  if (located) measured_caret_ = true;
+  if (located || (!measured_caret_ && SUCCEEDED(view->GetTextExt(ec, range, &rc, &clipped)) &&
+                  IsValidAnchorRect(rc))) {
     last_valid_anchor_rect_ = rc;
     has_valid_anchor_ = true;
     candidate_window_.Reposition(rc);
@@ -2264,6 +2281,8 @@ void TextService::UpdateCandidateWindow(const protocol::SnapshotResponse& snap,
 }
 
 void TextService::DropCompositionRef() noexcept {
+  composition_caret_offset_ = 0;
+  measured_caret_ = false;
   if (composition_ != nullptr) {
     composition_->Release();
     composition_ = nullptr;

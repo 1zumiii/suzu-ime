@@ -265,9 +265,15 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         SaveResult res = await _service.SaveSettingsAsync(changes);
         if (res.Ok)
         {
-            // 成功不弹提示：改动即生效，值就显示在控件上。
             foreach (var kv in changes) _saved[kv.Key] = kv.Value;
             _snapshots.ApplySaved(changes);
+            // 数字框显示的可能还是编辑中的文本。只在服务端确认后提示实际写入值。
+            if (changes.Count == 1 &&
+                Fields.OfType<NumberFieldViewModel>().FirstOrDefault(f => changes.ContainsKey(f.Path)) is { } number &&
+                number.TryCollect(out var current) && Equals(current, changes[number.Path]))
+            {
+                Feedback.Show(FeedbackSeverity.Success, "已保存", $"{number.Label} {current}");
+            }
             if (ChangesFuzzyRules(changes.Keys) || ChangesShuangpinPreedit(changes.Keys))
             {
                 var (ok, error) = await _service.TriggerDeployAsync();
