@@ -45,12 +45,6 @@ jobs:
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
           REPLACE: ${{ inputs.replace && 'true' || 'false' }}
-          # 可选：覆盖同名包后清除 Cloudflare 与 EdgeOne 缓存。没配时覆盖会报错，提示手动清除
-          CLOUDFLARE_ZONE_ID: ${{ vars.SUZU_CLOUDFLARE_ZONE_ID }}
-          CLOUDFLARE_PURGE_TOKEN: ${{ secrets.SUZU_CLOUDFLARE_PURGE_TOKEN }}
-          EDGEONE_ZONE_ID: ${{ vars.SUZU_EDGEONE_ZONE_ID }}
-          TENCENTCLOUD_SECRET_ID: ${{ secrets.SUZU_TENCENTCLOUD_SECRET_ID }}
-          TENCENTCLOUD_SECRET_KEY: ${{ secrets.SUZU_TENCENTCLOUD_SECRET_KEY }}
         run: bash .github/scripts/sync-release-mirror.sh
 
       # 镜像清单换成新版本后通知官网改下载链接（suzu-site 的 follow-release.yml 自己核对四个安装包）。
