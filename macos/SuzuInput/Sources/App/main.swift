@@ -61,6 +61,7 @@ guard library.handshake().status == SUZU_OK else {
 func startCore() -> (any DispatchSourceSignal)? {
     guard let core = SuzuApp.makeCore(library: library, sharedDataDir: sharedDataDir) else { return nil }
     SuzuApp.core = core
+    SuzuApp.resetSchemaCache()
     DeviceSync.shared.attach(core: core, userDataDir: support)
     // Process termination can arrive while IMK is awaiting a host reply on the main thread.
     return core.handleSIGTERM()

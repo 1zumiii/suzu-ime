@@ -36,13 +36,23 @@ enum BadgeGlyph {
         return out
     }
 
-    /// 按外观开关去掉注释里不显示的部分：text 管拼音等文字，badge 管 AI 标志（◇、◈、❖，后面可跟 U+FE0E）。
+    /// 方案里自定义的 AI 标志（llm_rerank/badge、badge2）。默认的 ◇◈ 已在下面按字符认，这里只放改过的
+    nonisolated(unsafe) static var customMarks: [String] = []
+
+    /// 按外观开关去掉注释里不显示的部分：text 管拼音等文字，badge 管 AI 标志（◇、◈、❖ 与 customMarks，后面可跟 U+FE0E）。
     /// 两样都显示时原样返回；只留一样时去掉首尾空格；什么都不剩时返回 nil
-    static func visibleComment(_ comment: String, text: Bool, badge: Bool) -> String? {
+    static func visibleComment(_ comment: String, text: Bool, badge: Bool, custom: [String] = customMarks) -> String? {
         if text && badge { return comment.isEmpty ? nil : comment }
         guard text || badge else { return nil }
         var words = "", marks = ""
-        var scalars = comment.unicodeScalars.makeIterator()
+        var rest = comment
+        for mark in custom where !mark.isEmpty {
+            while let r = rest.range(of: mark) {
+                marks += rest[r]
+                rest.replaceSubrange(r, with: " ")
+            }
+        }
+        var scalars = rest.unicodeScalars.makeIterator()
         var pendingMark = false
         while let u = scalars.next() {
             switch u.value {

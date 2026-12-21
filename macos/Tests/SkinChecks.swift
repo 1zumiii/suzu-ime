@@ -155,6 +155,8 @@ enum SkinChecks {
         try check(BadgeGlyph.visibleComment("❖ ◇\u{FE0E}", text: true, badge: false) == nil, "Badge-only comment hides")
         try check(BadgeGlyph.visibleComment("shang ◇", text: false, badge: false) == nil, "Both off hides the comment")
         try check(BadgeGlyph.visibleComment("", text: true, badge: true) == nil, "Empty comment hides")
+        try check(BadgeGlyph.visibleComment("shang ✦", text: true, badge: false, custom: ["✦"]) == "shang", "Custom badge is split off")
+        try check(BadgeGlyph.visibleComment("shang ✦", text: false, badge: true, custom: ["✦"]) == "✦", "Custom badge stays with badges")
         let round = try JSONDecoder().decode(AppearanceSettings.self, from: JSONEncoder().encode(a))
         try check(round == a, "appearance round trip")
         var flippedSettings = a

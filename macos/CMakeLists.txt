@@ -65,6 +65,7 @@ set(SUZU_INPUT_SOURCES
   SuzuInput/Sources/Input/HostContextReader.swift
   SuzuInput/Sources/Input/HostTextEstimate.swift
   SuzuInput/Sources/Input/SuzuInputController.swift
+  SuzuInput/Sources/Input/SchemaSettingsCache.swift
   SuzuInput/Sources/Input/InputActivity.swift
   SuzuInput/Sources/Input/CaretTracker.swift
   SuzuInput/Sources/Input/CursorSwap.swift

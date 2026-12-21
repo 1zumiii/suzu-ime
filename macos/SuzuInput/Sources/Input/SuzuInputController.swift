@@ -711,7 +711,6 @@ enum SuzuApp {
     static var runningVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
     static weak var active: SuzuInputController?
     static let panel = CandidatePanel()
-    private static var cursorSwapSetting: Bool?
     /// 功能开放时读取方案设置。关闭期间忽略已有的开启配置。
     static var cursorSwapEnabled: Bool {
         guard MacInputFeatures.cursorSwapAvailable else { return false }
@@ -734,7 +733,7 @@ enum SuzuApp {
             active?.showNotice("正在重新部署…", duration: 1.5)
         case SUZU_EVENT_DEPLOY_SUCCEEDED:
             logger.info("Rime deploy succeeded")
-            cursorSwapSetting = nil
+            resetSchemaCache()
             active?.syncCursorSwap()
             active?.showNotice("部署完成", duration: 1.5)
         case SUZU_EVENT_DEPLOY_FAILED:
@@ -763,7 +762,7 @@ enum SuzuApp {
 
     /// 换上新核心后，丢掉按旧核心缓存的设置与状态。
     static func coreChanged() {
-        cursorSwapSetting = nil
+        resetSchemaCache()
         active?.syncCursorSwap()
         lastAIState = nil
         aiStateChanged()
@@ -771,7 +770,7 @@ enum SuzuApp {
 
     static func reloadSettings() {
         core?.reloadSettings()
-        cursorSwapSetting = nil
+        resetSchemaCache()
         active?.syncCursorSwap()
     }
 

@@ -227,6 +227,15 @@ final class CoreHandle: @unchecked Sendable {
         return (st, json)
     }
 
+    /// 方案配置里的字符串项；读不到时返回 nil
+    func schemaString(_ key: String) -> String? {
+        let text = key.withCString { cKey in
+            takeString { api.pointee.suzu_core_config_get_json(raw, "rime_ice.schema", cKey, $0) }
+        }
+        guard let data = text?.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)) as? String
+    }
+
     /// 方案配置里的布尔项；读不到时返回 nil
     func schemaBool(_ key: String) -> Bool? {
         let text = key.withCString { cKey in
