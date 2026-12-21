@@ -477,35 +477,56 @@ IDWriteTextLayout* CandidateWindow::MakeCandidateLayout(
     float& height) {
   width = 0;
   height = 0;
-  const std::wstring all = label + text;
-  IDWriteTextLayout* layout = nullptr;
-  if (FAILED(dwrite_->CreateTextLayout(all.c_str(),
-                                       static_cast<UINT32>(all.size()),
-                                       format_, 8192.0f, 1024.0f, &layout)) ||
-      layout == nullptr) {
-    return nullptr;
-  }
-  ApplyEmojiFont(layout, all, format_bundled_ ? system_fonts_ : nullptr);
   const UINT32 label_len = static_cast<UINT32>(label.size());
   const float label_size = std::clamp(appearance_.label_font_size, 9.0f, 24.0f);
-  if (label_len > 0 && label_size != format_font_size_) {
-    layout->SetFontSize(label_size * scale_, DWRITE_TEXT_RANGE{0, label_len});
-  }
-  // 字重：整段先按候选文字（format_），序号、高亮词不同时再单独设
   const int label_weight = appearance_.LabelWeight();
-  if (label_len > 0 && label_weight != format_font_weight_) {
-    layout->SetFontWeight(static_cast<DWRITE_FONT_WEIGHT>(label_weight),
-                          DWRITE_TEXT_RANGE{0, label_len});
-  }
   const int highlight_weight = appearance_.HighlightWeight();
-  if (selected && !text.empty() && highlight_weight != format_font_weight_) {
-    layout->SetFontWeight(static_cast<DWRITE_FONT_WEIGHT>(highlight_weight),
-                          DWRITE_TEXT_RANGE{label_len, static_cast<UINT32>(text.size())});
-  }
+  // 建一段“序号 + 文字”的排版，序号字号、字重与高亮字重照外观设置
+  auto build = [&](const std::wstring& body) -> IDWriteTextLayout* {
+    const std::wstring all = label + body;
+    IDWriteTextLayout* l = nullptr;
+    if (FAILED(dwrite_->CreateTextLayout(all.c_str(),
+                                         static_cast<UINT32>(all.size()),
+                                         format_, 8192.0f, 1024.0f, &l)) ||
+        l == nullptr) {
+      return nullptr;
+    }
+    ApplyEmojiFont(l, all, format_bundled_ ? system_fonts_ : nullptr);
+    if (label_len > 0 && label_size != format_font_size_) {
+      l->SetFontSize(label_size * scale_, DWRITE_TEXT_RANGE{0, label_len});
+    }
+    // 字重：整段先按候选文字（format_），序号、高亮词不同时再单独设
+    if (label_len > 0 && label_weight != format_font_weight_) {
+      l->SetFontWeight(static_cast<DWRITE_FONT_WEIGHT>(label_weight),
+                       DWRITE_TEXT_RANGE{0, label_len});
+    }
+    if (selected && !body.empty() && highlight_weight != format_font_weight_) {
+      l->SetFontWeight(static_cast<DWRITE_FONT_WEIGHT>(highlight_weight),
+                       DWRITE_TEXT_RANGE{label_len, static_cast<UINT32>(body.size())});
+    }
+    return l;
+  };
+  IDWriteTextLayout* layout = build(text);
+  if (layout == nullptr) return nullptr;
   DWRITE_TEXT_METRICS m{};
   if (SUCCEEDED(layout->GetMetrics(&m))) {
     width = m.widthIncludingTrailingWhitespace;
     height = m.height;
+  }
+  // emoji（Segoe UI Emoji）和回退字体的行高比主字体大，会把这一格撑高、文字下移。
+  // 比同样序号加一个汉字的行高还高时，改用这个行高与基线，各候选一样高。
+  if (IDWriteTextLayout* ref = build(L"\u5B57")) {
+    DWRITE_LINE_METRICS lm{};
+    UINT32 count = 0;
+    if (SUCCEEDED(ref->GetLineMetrics(&lm, 1, &count)) && count > 0 &&
+        height > lm.height + 0.5f &&
+        SUCCEEDED(layout->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,
+                                         lm.height, lm.baseline)) &&
+        SUCCEEDED(layout->GetMetrics(&m))) {
+      width = m.widthIncludingTrailingWhitespace;
+      height = m.height;
+    }
+    ref->Release();
   }
   return layout;
 }
