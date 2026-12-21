@@ -483,8 +483,8 @@ ID2D1Bitmap* CandidateSkin::BitmapFor(ID2D1RenderTarget* rt, Image& img, size_t 
 ID2D1Bitmap* CandidateSkin::ScaledBackgroundBitmap(ID2D1RenderTarget* rt, int dst_w, int dst_h) {
   EnsureOwner(rt);
   if (background_.frames.empty() || dst_w <= 0 || dst_h <= 0) return nullptr;
-  // 只有非像素画且缩小幅度大于 1.5 倍时才用 WIC Fant 预缩缓存，避免双线性采样锯齿（W3）
-  if (background_.w <= dst_w * 3 / 2 && background_.h <= dst_h * 3 / 2) return nullptr;
+  // 非像素画且尺寸与原图不同时，用 WIC HighQualityCubic 预缩并缓存，避免 D2D 双线性发糊
+  if (background_.w == dst_w && background_.h == dst_h) return nullptr;
   if (bg_scaled_.dst_w != dst_w || bg_scaled_.dst_h != dst_h || bg_scaled_.pbgra.empty()) {
     SafeRelease(bg_scaled_.bitmap);
     bg_scaled_.dst_w = 0;
@@ -513,9 +513,8 @@ ID2D1Bitmap* CandidateSkin::ScaledWidgetBitmap(ID2D1RenderTarget* rt, size_t fra
                                                int dst_h) {
   EnsureOwner(rt);
   if (frame >= widget_.frames.size() || dst_w <= 0 || dst_h <= 0) return nullptr;
-  // 与背景图同一条规则（W3）：缩小超过 1.5 倍时先用 WIC Fant 预缩，再按原尺寸贴。
-  // D2D 双线性一次缩好几倍只采 4 个点，发丝、描边会丢细节、起锯齿。
-  if (widget_.w <= dst_w * 3 / 2 && widget_.h <= dst_h * 3 / 2) return nullptr;
+  // 非像素画且尺寸与原图不同时，用 WIC HighQualityCubic 预缩并缓存，避免 D2D 双线性发糊与锯齿
+  if (widget_.w == dst_w && widget_.h == dst_h) return nullptr;
   ScaledWidgetCache& c = widget_scaled_;
   if (c.gen != widget_.gen || c.dst_w != dst_w || c.dst_h != dst_h ||
       c.frames.size() != widget_.frames.size()) {
@@ -702,24 +701,34 @@ void CandidateSkin::DrawWidget(ID2D1RenderTarget* rt, const AppearanceConfig& cf
                                const skin::RectF& rect, double elapsed_s) {
   double next = 0;
   const size_t frame = skin::AnimationFrameAt(widget_.delays, elapsed_s, next);
-  ID2D1Bitmap* bmp = nullptr;
+  const int dw = static_cast<int>(std::lround(rect.right - rect.left));
+  const int dh = static_cast<int>(std::lround(rect.bottom - rect.top));
+  if (dw <= 0 || dh <= 0) return;
+  ID2D1Bitmap* scaled_bmp = nullptr;
   if (!cfg.widget_pixelated) {
-    bmp = ScaledWidgetBitmap(rt, frame, static_cast<int>(std::lround(rect.right - rect.left)),
-                             static_cast<int>(std::lround(rect.bottom - rect.top)));
+    scaled_bmp = ScaledWidgetBitmap(rt, frame, dw, dh);
   }
-  if (bmp == nullptr) bmp = BitmapFor(rt, widget_, frame);
+  ID2D1Bitmap* bmp = scaled_bmp != nullptr ? scaled_bmp : BitmapFor(rt, widget_, frame);
   if (bmp == nullptr) return;
-  const D2D1_RECT_F dst = D2D1::RectF(rect.left, rect.top, rect.right, rect.bottom);
+  // 严格对齐整数物理像素，避免已高质量预缩的挂件再被 D2D 浮点坐标二次双线性糊掉
+  const float x0 = std::round(rect.left);
+  const float y0 = std::round(rect.top);
+  const D2D1_RECT_F dst =
+      D2D1::RectF(x0, y0, x0 + static_cast<float>(dw), y0 + static_cast<float>(dh));
+  const D2D1_BITMAP_INTERPOLATION_MODE mode =
+      (scaled_bmp != nullptr || cfg.widget_pixelated || (widget_.w == dw && widget_.h == dh))
+          ? D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR
+          : D2D1_BITMAP_INTERPOLATION_MODE_LINEAR;
   if (cfg.widget_flipped) {
     D2D1_MATRIX_3X2_F prev;
     rt->GetTransform(&prev);
-    const float cx = (rect.left + rect.right) * 0.5f;
+    const float cx = x0 + static_cast<float>(dw) * 0.5f;
     rt->SetTransform(D2D1::Matrix3x2F::Scale(-1.0f, 1.0f, D2D1::Point2F(cx, 0.0f)) * prev);
-    rt->DrawBitmap(bmp, &dst, 1.0f, Interp(cfg.widget_pixelated), nullptr);
+    rt->DrawBitmap(bmp, &dst, 1.0f, mode, nullptr);
     rt->SetTransform(prev);
     return;
   }
-  rt->DrawBitmap(bmp, &dst, 1.0f, Interp(cfg.widget_pixelated), nullptr);
+  rt->DrawBitmap(bmp, &dst, 1.0f, mode, nullptr);
 }
 
 void CandidateSkin::DrawShadow(ID2D1RenderTarget* rt, int slot, const skin::RectF& shape,

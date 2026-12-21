@@ -816,6 +816,26 @@ void CandidateRenderer::Render() {
         rt_ = nullptr;
         break;
       }
+      // 绑定系统 DirectWrite 渲染参数并适度增强对比度，使用对称自然抗锯齿，让文字锐利度看齐原生应用
+      IDWriteRenderingParams* def_params = nullptr;
+      if (dwrite_ != nullptr && SUCCEEDED(dwrite_->CreateRenderingParams(&def_params)) &&
+          def_params != nullptr) {
+        IDWriteRenderingParams* crisp_params = nullptr;
+        // 适度压低 Gamma（类似 CoreText 笔画微润）并增强对比度，让低分屏下细笔画更饱满
+        const float gamma = std::min(def_params->GetGamma(), 1.45f);
+        const float contrast = std::max(def_params->GetEnhancedContrast(), 1.0f);
+        if (SUCCEEDED(dwrite_->CreateCustomRenderingParams(
+                gamma, contrast, def_params->GetClearTypeLevel(),
+                def_params->GetPixelGeometry(), DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+                &crisp_params)) &&
+            crisp_params != nullptr) {
+          rt_->SetTextRenderingParams(crisp_params);
+          crisp_params->Release();
+        } else {
+          rt_->SetTextRenderingParams(def_params);
+        }
+        def_params->Release();
+      }
     }
     const RECT rc{0, 0, full_w, full_h};
     if (FAILED(rt_->BindDC(mem, &rc))) {
@@ -886,7 +906,9 @@ void CandidateRenderer::Render() {
         brush->SetColor(pal.hl_bg);
         rt_->FillRoundedRectangle(
             D2D1::RoundedRect(
-                D2D1::RectF(hl_left_, hl_top_, hl_right_, hl_bottom_), hl_r, hl_r),
+                D2D1::RectF(std::round(hl_left_), std::round(hl_top_),
+                            std::round(hl_right_), std::round(hl_bottom_)),
+                hl_r, hl_r),
             brush);
       }
       for (const Run& r : runs_) {
@@ -937,7 +959,7 @@ void CandidateRenderer::Render() {
             r.layout->SetDrawingEffect(dim, range);
           }
         }
-        rt_->DrawTextLayout(D2D1::Point2F(r.x, r.y), r.layout, brush,
+        rt_->DrawTextLayout(D2D1::Point2F(std::round(r.x), std::round(r.y)), r.layout, brush,
                             D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
         if (dim != nullptr) {
           for (const DWRITE_TEXT_RANGE& range : r.dim_ranges) {
