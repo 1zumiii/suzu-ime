@@ -575,7 +575,12 @@ void rime_core_shutdown(RimeCoreState * state) {
     }
     if (api) {
         api->join_maintenance_thread();
-        std::lock_guard<std::mutex> scan_lk(state->deleted_scan_mu);
+        struct AbortScanGuard {
+        std::atomic<int> & refs;
+        explicit AbortScanGuard(std::atomic<int> & r) : refs(r) { refs.fetch_add(1, std::memory_order_release); }
+        ~AbortScanGuard() { refs.fetch_sub(1, std::memory_order_release); }
+    } abort_scan(state->deleted_scan_abort_refs);
+    std::lock_guard<std::mutex> scan_lk(state->deleted_scan_mu);
         std::lock_guard<std::mutex> lock(state->rime_mu);
 #if defined(SUZU_NATIVE_PIPELINE)
         native::release_idle_user_dict_handles(/*force=*/true);
@@ -595,6 +600,11 @@ SuzuStatus rime_core_deploy(RimeCoreState * state, bool full_check) {
     RimeApi * api = rime();
     if (!api) return SUZU_E_INTERNAL;
 
+    struct AbortScanGuard {
+        std::atomic<int> & refs;
+        explicit AbortScanGuard(std::atomic<int> & r) : refs(r) { refs.fetch_add(1, std::memory_order_release); }
+        ~AbortScanGuard() { refs.fetch_sub(1, std::memory_order_release); }
+    } abort_scan(state->deleted_scan_abort_refs);
     std::lock_guard<std::mutex> scan_lk(state->deleted_scan_mu);
     std::lock_guard<std::mutex> lock(state->rime_mu);
     if (api->is_maintenance_mode()) {
@@ -1114,9 +1124,10 @@ SuzuStatus rime_core_deleted_words_list_json(RimeCoreState * state, const char *
             prev_cache = state->deleted_cache;
         }
         std::unordered_map<std::string, RimeCoreState::DeletedDictCache> next_cache;
-        auto maintaining = [] {
+        auto maintaining = [state] {
             RimeApi * api = rime();
-            return api && api->is_maintenance_mode() != False;
+            return state->deleted_scan_abort_refs.load(std::memory_order_acquire) > 0 ||
+                   (api && api->is_maintenance_mode() != False);
         };
         for (const std::string & dict : dict_names) {
             native::UserDictPeek peek;

@@ -42,6 +42,11 @@ SuzuStatus rime_core_sync_user_data(RimeCoreState * state, std::shared_ptr<UserS
     RimeApi * api = rime_get_api();
     if (!api) return SUZU_E_INTERNAL;
 
+    struct AbortScanGuard {
+        std::atomic<int> & refs;
+        explicit AbortScanGuard(std::atomic<int> & r) : refs(r) { refs.fetch_add(1, std::memory_order_release); }
+        ~AbortScanGuard() { refs.fetch_sub(1, std::memory_order_release); }
+    } abort_scan(state->deleted_scan_abort_refs);
     std::lock_guard<std::mutex> scan_lk(state->deleted_scan_mu);
     std::lock_guard<std::mutex> lock(state->rime_mu);
     if (api->is_maintenance_mode()) return SUZU_E_NOT_READY;

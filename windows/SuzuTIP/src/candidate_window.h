@@ -138,6 +138,16 @@ class CandidateWindow {
   IDWriteFontCollection* system_fonts_ = nullptr;   // 用内置字体时，表情和标记符号回到系统集合找
   bool bundled_fonts_tried_ = false;
   bool format_bundled_ = false;                     // format_ 用的是内置字体集合
+  // 候选参考行高缓存（按字号/字重/缩放/字体变化失效），避免每个候选都多建一次 DirectWrite 排版
+  IDWriteTextFormat* ref_format_ = nullptr;
+  float ref_scale_ = 0.0f;
+  float ref_label_size_ = 0.0f;
+  int ref_label_weight_ = 0;
+  float ref_font_size_ = 0.0f;
+  int ref_font_weight_ = 0;
+  float ref_line_height_ = 0.0f;
+  float ref_line_baseline_ = 0.0f;
+  bool ref_line_valid_ = false;
   // 面板四周留给阴影和装饰的边距（像素）。窗口比面板大，PlaceAt 按面板位置摆放，
   // 多出的区域透明且点击穿透。sys_shadow_ 是系统样式阴影那一圈的宽度。
   int margin_left_ = 0;

@@ -8,6 +8,7 @@
 
 #include <filesystem>
 
+#include "appearance_store.h"
 #include "default_theme.h"
 
 namespace suzu::win::server {
@@ -43,6 +44,8 @@ bool EnsureDataDirs(const std::wstring& override_root, DataDirs& out_dirs) {
   }
   // 核心启动前判断是不是从没用过 Suzu 的新用户（核心随后会写 installation.yaml）
   MarkNewUserForDefaultTheme(out_dirs.rime);
+  // 老用户升级时保留显示输入码原值（true），新用户保持默认关闭
+  MigrateLegacyShowPreedit(std::filesystem::path(out_dirs.rime).u8string());
   return true;
 }
 

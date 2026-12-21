@@ -29,6 +29,7 @@ target_compile_features(SuzuServer PRIVATE cxx_std_17)
 target_include_directories(SuzuServer
   PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../core"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../input-core/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../input-core/src"
 )
@@ -66,6 +67,7 @@ target_compile_features(suzu_win_server_unit_tests PRIVATE cxx_std_17)
 target_include_directories(suzu_win_server_unit_tests
   PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../core"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../input-core/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../input-core/src"
 )

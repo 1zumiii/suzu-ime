@@ -33,6 +33,8 @@ struct RimeCoreState {
     std::mutex rime_mu;  // 串行化全部 librime 调用
     // 误删词扫描全程持有（先于 rime_mu）；部署、同步和关闭前先取它，等扫描放下词库句柄
     std::mutex deleted_scan_mu;
+    // 部署或同步等待扫描让出锁时递增，扫描回调据此提前退出，避免核心线程干等扫描拖卡按键
+    std::atomic<int> deleted_scan_abort_refs{0};
 
     std::mutex sessions_mu;  // 保护会话映射，供通知回调快速查询
     std::unordered_map<RimeSessionId, RimeSessionState *> sessions;

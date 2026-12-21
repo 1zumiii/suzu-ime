@@ -89,13 +89,18 @@ bool RunOnCoreQueue(CoreQueue& queue, Fn&& fn) {
 // 扫描已删除的词时可能一占几十秒：一直等的话设置页每个请求都 5 秒超时，处理线程全卡在这里，
 // 16 个管道连接槽占满后连不走队列的请求也进不来。超时就回“正忙”，还没开始的请求不再执行。
 constexpr auto kControlQueueWait = std::chrono::milliseconds(4000);
+// 限制同时在核心队列里等待/被放弃的控制任务数量，避免轮询把输入队列（128）挤满。
+constexpr int kMaxInflightControls = 4;
+std::atomic<int> g_inflight_controls{0};
 
 struct QueuedControl {
   std::string action;
   std::string payload_json;
   uint32_t status_code = 0;
   std::string result_json;
+  bool ran = false;
   std::atomic<bool> abandoned{false};
+  ~QueuedControl() { g_inflight_controls.fetch_sub(1); }
 };
 
 void HandleConnection(PipeConnection& conn,
@@ -278,9 +283,22 @@ void HandleConnection(PipeConnection& conn,
                                [&]() { dispatcher.TriggerSyncUserData(); });
         }
         if (request_deploy) {
-          (void)core_queue.Enqueue([&]() { dispatcher.TriggerDeployAsync(); });
+          if (!core_queue.Enqueue([&]() { dispatcher.TriggerDeployAsync(); })) {
+            std::fprintf(stderr, "[suzu_server] stage=control deploy_enqueue_failed action=%s\n",
+                         ctrl_req.action.c_str());
+            std::fflush(stderr);
+          }
         }
       } else {
+        if (g_inflight_controls.fetch_add(1) >= kMaxInflightControls) {
+          g_inflight_controls.fetch_sub(1);
+          std::fprintf(stderr, "[suzu_server] stage=control inflight_limit action=%s\n",
+                       ctrl_req.action.c_str());
+          std::fflush(stderr);
+          SendError(conn, req_id, ErrorCode::kServerNotReady,
+                    "输入法正忙（正在部署或同步），请稍后重试");
+          continue;
+        }
         // 任务只持有共享状态：超时返回后它仍可能在核心线程上跑，不能引用这里的局部变量
         auto job = std::make_shared<QueuedControl>();
         job->action = ctrl_req.action;
@@ -292,6 +310,7 @@ void HandleConnection(PipeConnection& conn,
           if (!job->abandoned.load()) {
             disp->DispatchOnQueue(job->action, job->payload_json,
                                   job->status_code, job->result_json);
+            job->ran = true;
           }
           done->set_value();
         });
@@ -305,6 +324,18 @@ void HandleConnection(PipeConnection& conn,
           std::fflush(stderr);
           SendError(conn, req_id, ErrorCode::kServerNotReady,
                     "输入法正忙（正在部署或同步），请稍后重试");
+          continue;
+        }
+        try {
+          fut.get();
+        } catch (...) {
+          SendError(conn, req_id, ErrorCode::kInternalError,
+                    "服务正在退出，请求未执行");
+          continue;
+        }
+        if (!job->ran) {
+          SendError(conn, req_id, ErrorCode::kInternalError,
+                    "请求未能执行");
           continue;
         }
         ctrl_resp.status_code = job->status_code;

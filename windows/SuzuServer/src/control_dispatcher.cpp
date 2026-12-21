@@ -8,6 +8,7 @@
 
 #include "appearance_store.h"
 #include "device_sync.h"
+#include "logic/shuangpin_schemes.h"
 #include "skin_store.h"
 #include "util/json_lite.h"
 
@@ -43,23 +44,35 @@ std::string TakeCoreString(decltype(&suzu_string_free) free_fn, char* s) {
 }
 
 // 当前生效的双拼方案（suzu_shuangpin/scheme 的取值，0 是全拼）；不知道时返回 -1。
-// 读的是 librime 正在用的配置，不是设置页去翻 build 里的文件：核心在 rime_mu 里先确认不在部署
-// （维护）中再读，而部署也要先拿 rime_mu 才能开始，所以读到的不会是写了一半的方案。
-// 部署中返回“未就绪”，没部署过 rime_ice 时读不到 schema_id，这两种都是 -1。
+// 读 rime_ice.schema 里的编译标记 suzu_shuangpin/compiled：
+// 1. config_open("rime_ice") 读的是 rime_ice.yaml，不是编译后的方案文件，必须用 "rime_ice.schema"；
+// 2. suzu_shuangpin/scheme 是标量，会被 runtime_overrides 返回成设置值而不是已部署值；
+//    suzu_shuangpin/compiled 是列表，会被覆盖层忽略，读到的一定是已部署值。
 int ActiveShuangpin(SuzuCore* core,
                     const suzu::win::server::CoreBridge::ManagementApi* api) {
   if (core == nullptr || api == nullptr || api->config_get_json == nullptr) return -1;
   char* j = nullptr;
-  if (api->config_get_json(core, "rime_ice", "schema/schema_id", &j) != SUZU_OK) return -1;
+  if (api->config_get_json(core, "rime_ice.schema", "schema/schema_id", &j) != SUZU_OK) return -1;
   TakeCoreString(api->string_free, j);
   j = nullptr;
-  const SuzuStatus st = api->config_get_json(core, "rime_ice", "suzu_shuangpin/scheme", &j);
-  if (st == SUZU_E_NOT_FOUND) return 0;   // 方案里没有这一项：全拼
+  const SuzuStatus st = api->config_get_json(core, "rime_ice.schema",
+                                             suzu::logic::shuangpin::kCompiledKey, &j);
+  if (st == SUZU_E_NOT_FOUND) return 0;   // 已部署方案里没有双拼编译标记：全拼
   if (st != SUZU_OK || j == nullptr) return -1;
   const std::string v = TakeCoreString(api->string_free, j);
-  char* end = nullptr;
-  const long n = std::strtol(v.c_str(), &end, 10);
-  return (end != v.c_str() && n >= 0 && n < 100) ? static_cast<int>(n) : -1;
+  // suzu_shuangpin/compiled 是 JSON 字符串数组（如 ["flypy"]），取第一个字符串元素与 kSchemes 比对
+  const size_t lb = v.find('[');
+  const size_t q1 = (lb == std::string::npos) ? std::string::npos : v.find('"', lb + 1);
+  if (q1 == std::string::npos) return 0;
+  const size_t q2 = v.find('"', q1 + 1);
+  if (q2 == std::string::npos) return 0;
+  const std::string_view id(v.data() + q1 + 1, q2 - q1 - 1);
+  for (size_t i = 0; i < suzu::logic::shuangpin::kSchemeCount; ++i) {
+    if (id == suzu::logic::shuangpin::kSchemes[i].id) {
+      return static_cast<int>(i + 1);
+    }
+  }
+  return 0;
 }
 
 }  // namespace

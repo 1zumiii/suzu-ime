@@ -286,23 +286,37 @@
                         </Grid>
                         <StackPanel
                             Tag="ShuangpinPendingRow"
-                            Orientation="Horizontal"
-                            Spacing="8"
-                            HorizontalAlignment="Right"
+                            Spacing="10"
                             Visibility="Collapsed"
                             Loaded="ShuangpinRow_Loaded">
-                            <FontIcon Glyph="&#xE72C;" FontSize="12" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
-                            <TextBlock
-                                Tag="ShuangpinPendingText"
-                                Text="重新部署后生效"
-                                FontSize="12"
-                                Foreground="{ThemeResource SystemFillColorCautionBrush}"
-                                VerticalAlignment="Center" />
-                            <Button
-                                Tag="ShuangpinDeployButton"
-                                Content="立即部署"
-                                Padding="10,3,10,3"
-                                Click="ShuangpinDeploy_Click" />
+                            <Rectangle
+                                Height="1"
+                                Margin="0,4,0,0"
+                                HorizontalAlignment="Stretch"
+                                Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE72C;" FontSize="13" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
+                                    <TextBlock
+                                        Tag="ShuangpinPendingText"
+                                        Text="重新部署后生效"
+                                        FontSize="12"
+                                        Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                        VerticalAlignment="Center" />
+                                </StackPanel>
+                                <Button
+                                    Grid.Column="1"
+                                    Tag="ShuangpinDeployButton"
+                                    Style="{StaticResource AccentButtonStyle}"
+                                    Content="立即部署"
+                                    Padding="14,5,14,5"
+                                    FontSize="12"
+                                    Click="ShuangpinDeploy_Click" />
+                            </Grid>
                         </StackPanel>
                         <TextBlock
                             Text="{x:Bind ErrorMessage, Mode=OneWay}"

@@ -362,7 +362,7 @@ public sealed partial class DictsViewModel : PageViewModelBase
         finally
         {
             PackPhase = PackPhaseKind.Idle;
-            if (dir != null) DictService.TryDeleteDirectory(Path.GetDirectoryName(dir) ?? "");
+            if (dir != null) _ = Task.Run(() => DictService.TryDeleteDirectory(Path.GetDirectoryName(dir) ?? ""));
             await RefreshAsync();
         }
     }

@@ -233,19 +233,34 @@ IDWriteTextLayout* CandidateWindow::MakeCandidateLayout(
     height = m.height;
   }
   // emoji（Segoe UI Emoji）和回退字体的行高比主字体大，会把这一格撑高、文字下移。
-  // 比同样序号加一个汉字的行高还高时，改用这个行高与基线，各候选一样高。
-  if (IDWriteTextLayout* ref = build(L"\u5B57")) {
-    DWRITE_LINE_METRICS lm{};
-    UINT32 count = 0;
-    if (SUCCEEDED(ref->GetLineMetrics(&lm, 1, &count)) && count > 0 &&
-        height > lm.height + 0.5f &&
-        SUCCEEDED(layout->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,
-                                         lm.height, lm.baseline)) &&
-        SUCCEEDED(layout->GetMetrics(&m))) {
-      width = m.widthIncludingTrailingWhitespace;
-      height = m.height;
+  // 按字体/字号/字重/缩放缓存“序号 + 汉字”的参考行高，避免每次按键为每个候选多建一次排版。
+  if (!ref_line_valid_ || ref_format_ != format_ || ref_scale_ != scale_ ||
+      ref_label_size_ != label_size || ref_label_weight_ != label_weight ||
+      ref_font_size_ != format_font_size_ || ref_font_weight_ != format_font_weight_) {
+    ref_line_valid_ = false;
+    ref_format_ = format_;
+    ref_scale_ = scale_;
+    ref_label_size_ = label_size;
+    ref_label_weight_ = label_weight;
+    ref_font_size_ = format_font_size_;
+    ref_font_weight_ = format_font_weight_;
+    if (IDWriteTextLayout* ref = build(L"\u5B57")) {
+      DWRITE_LINE_METRICS lm{};
+      UINT32 count = 0;
+      if (SUCCEEDED(ref->GetLineMetrics(&lm, 1, &count)) && count > 0) {
+        ref_line_height_ = lm.height;
+        ref_line_baseline_ = lm.baseline;
+        ref_line_valid_ = true;
+      }
+      ref->Release();
     }
-    ref->Release();
+  }
+  if (ref_line_valid_ && height > ref_line_height_ + 0.5f &&
+      SUCCEEDED(layout->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,
+                                       ref_line_height_, ref_line_baseline_)) &&
+      SUCCEEDED(layout->GetMetrics(&m))) {
+    width = m.widthIncludingTrailingWhitespace;
+    height = m.height;
   }
   return layout;
 }

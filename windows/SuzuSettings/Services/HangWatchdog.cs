@@ -15,7 +15,7 @@ public static class HangWatchdog
 {
     private const long ThresholdMs = 5000;
     private const int ProbeIntervalMs = 500;
-    private const int MaxDumps = 3;
+    private const int MaxDumps = 2;
     private const int MaxDumpsPerRun = 2;
 
     public static string DumpDirectory { get; } = Path.Combine(DiagnosticsLog.LogDirectory, "settings-hang");
@@ -67,7 +67,7 @@ public static class HangWatchdog
     private static void OnHang(long hungMs)
     {
         string? dump = Interlocked.Increment(ref s_dumpsThisRun) <= MaxDumpsPerRun ? WriteDump() : null;
-        string where = dump != null ? $"转储 {dump}" : "本次运行已写满转储，未再写";
+        string where = dump != null ? $"转储 {dump}（转储含个人数据，请私下发送，不要贴到公开 issue）" : "本次运行已写满转储，未再写";
         DiagnosticsLog.Write("hang", $"界面线程 {hungMs} ms 未响应，{where}{Environment.NewLine}{RequestLog.Snapshot()}");
     }
 

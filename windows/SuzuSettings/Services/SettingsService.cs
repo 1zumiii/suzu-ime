@@ -215,7 +215,7 @@ public sealed class SettingsService : ISettingsService
         ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "ai.set_enabled", payload);
         return reply.Status == ControlStatus.Ok && reply.ActionStatus == 0
             ? (true, null)
-            : (false, reply.ResultJson ?? reply.Status.ToString());
+            : (false, reply.ResultJson ?? reply.ErrorDetail ?? reply.Status.ToString());
     }
 
     public async Task<(bool Ok, string? Error)> ResetAiBreakerAsync()
@@ -223,7 +223,7 @@ public sealed class SettingsService : ISettingsService
         ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "ai.reset_breaker");
         return reply.Status == ControlStatus.Ok && reply.ActionStatus == 0
             ? (true, null)
-            : (false, reply.ResultJson ?? reply.Status.ToString());
+            : (false, reply.ResultJson ?? reply.ErrorDetail ?? reply.Status.ToString());
     }
 
     public async Task<List<ModelCatalogItem>?> ListModelsAsync()
@@ -274,7 +274,7 @@ public sealed class SettingsService : ISettingsService
         ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "models.install_staged", payload, 30000);
         return reply.Status == ControlStatus.Ok && reply.ActionStatus == 0
             ? (true, null)
-            : (false, reply.ResultJson ?? reply.Status.ToString());
+            : (false, reply.ResultJson ?? reply.ErrorDetail ?? reply.Status.ToString());
     }
 
     public async Task<(bool Ok, string? Error)> ActivateModelAsync(string modelId)
@@ -283,7 +283,7 @@ public sealed class SettingsService : ISettingsService
         ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "models.activate", payload);
         return reply.Status == ControlStatus.Ok && reply.ActionStatus == 0
             ? (true, null)
-            : (false, reply.ResultJson ?? reply.Status.ToString());
+            : (false, reply.ResultJson ?? reply.ErrorDetail ?? reply.Status.ToString());
     }
 
     public async Task<(bool Ok, string? Error)> RemoveModelAsync(string modelId)
@@ -356,7 +356,7 @@ public sealed class SettingsService : ISettingsService
             }
             catch (Exception ex) { Trace.TraceWarning("migration.execute 响应解析失败：" + ex.Message); }
         }
-        return new MigrationExecuteResult(false, 0, 0, reply.ResultJson ?? reply.Status.ToString());
+        return new MigrationExecuteResult(false, 0, 0, reply.ResultJson ?? reply.ErrorDetail ?? reply.Status.ToString());
     }
 
     public async Task<(bool Ok, string? Error)> TriggerDeployAsync()
@@ -364,7 +364,7 @@ public sealed class SettingsService : ISettingsService
         ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "core.deploy");
         return reply.Status == ControlStatus.Ok && reply.ActionStatus == 0
             ? (true, null)
-            : (false, reply.ResultJson ?? reply.Status.ToString());
+            : (false, reply.ResultJson ?? reply.ErrorDetail ?? reply.Status.ToString());
     }
 
     public async Task<(bool Ok, string? Error)> TriggerSyncAsync()
@@ -372,7 +372,7 @@ public sealed class SettingsService : ISettingsService
         ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "core.sync");
         return reply.Status == ControlStatus.Ok && reply.ActionStatus == 0
             ? (true, null)
-            : (false, reply.ResultJson ?? reply.Status.ToString());
+            : (false, reply.ResultJson ?? reply.ErrorDetail ?? reply.Status.ToString());
     }
 
     // ---------------------------------------------------------------- 方寸绘境的图片
