@@ -97,6 +97,7 @@ final class SettingsStore: ObservableObject {
         self.notifyFeatureChange = notifyFeatureChange
         self.userDataDir = userDataDir
         self.rimeDir = rimeDir
+        NetworkRoutes.shared.bind(userDataDir: userDataDir)
         let loadedAppearance = AppearanceSettings.load(from: userDataDir)
         self.draft = AppearanceDraft(loadedAppearance)
         let mappings = SettingsBridge.loadEmojiEntries(userDataDir: userDataDir)

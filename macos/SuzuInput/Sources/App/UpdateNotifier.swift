@@ -19,6 +19,7 @@ final class UpdateNotifier {
         guard !started else { return }
         started = true
         self.userDataDir = userDataDir
+        NetworkRoutes.shared.bind(userDataDir: userDataDir)
         refreshCachedBadge()
 
         // 监听设置应用更新状态变化（例如用户点了跳过、开关或手动检查）

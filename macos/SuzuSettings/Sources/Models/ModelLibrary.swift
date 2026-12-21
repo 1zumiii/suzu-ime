@@ -131,12 +131,16 @@ struct ModelLibrary: Sendable {
         let sha256: String
     }
 
-    /// 语法模型的大小和哈希。延迟竞速：先问 GitHub，1 秒还没结果再加读 Suzu 镜像记下的
+    /// 语法模型的大小和哈希。按应用级资源线路在 GitHub 与 Suzu 镜像间延迟竞速
     private func grammarMetadata() async throws -> (size: Int64, sha256: String) {
-        let mirrors = ReleaseMirror.alternates(ReleaseMirror.catalogURL("grammar.json")).map { url in
-            { @Sendable () async throws -> GrammarMeta in try await Self.mirroredGrammar(url) }
-        }
-        let meta = try await ReleaseMirror.hedged([{ @Sendable () async throws -> GrammarMeta in try await Self.githubGrammar() }] + mirrors)
+        let meta = try await ReleaseMirror.hedgedResource(
+            github: { try await Self.githubGrammar() },
+            mirror: {
+                try await ReleaseMirror.firstSuccess(ReleaseMirror.alternates(ReleaseMirror.catalogURL("grammar.json"))) { url in
+                    try await Self.mirroredGrammar(url)
+                }
+            }
+        )
         return (meta.size, meta.sha256)
     }
 
@@ -171,8 +175,11 @@ struct ModelLibrary: Sendable {
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: staging) }
         let file = staging.appendingPathComponent(Self.grammarFilename)
-        // GitHub 下载失败时按哈希改从 Suzu 镜像下载
-        let sources = [Self.grammarDownload] + ReleaseMirror.alternates(ReleaseMirror.blobURL(sha256: asset.sha256))
+        // 按应用级资源线路依次尝试下载
+        let sources = NetworkRoutes.shared.orderedResourceURLs(
+            github: Self.grammarDownload,
+            mirror: ReleaseMirror.blobURL(sha256: asset.sha256)
+        )
         for (i, url) in sources.enumerated() {
             do {
                 try await download(url, to: file, maxSize: asset.size) {
@@ -333,17 +340,12 @@ struct ModelLibrary: Sendable {
 
         let files = Files(directory: staging)
         let total = Double(model.size + model.vocab_size)
-        // 先给每个源测速，快的排前面；一个源失败就换下一个。文件都按目录里的 SHA-256 校验，镜像同样可信。
-        let candidates = Self.modelHosts.map {
-            $0.appendingPathComponent(model.repo).appendingPathComponent("resolve")
-                .appendingPathComponent(model.revision).appendingPathComponent(model.file)
-        }
-        var sources = await RangeDownloader.orderBySpeed(candidates).map {
-            (weights: $0, vocab: $0.deletingLastPathComponent().appendingPathComponent(model.file + ".vocab.txt"))
-        }
-        // 两个源都不通时，最后从 Suzu 的 Cloudflare 镜像按哈希下载
-        sources += zip(ReleaseMirror.alternates(ReleaseMirror.blobURL(sha256: model.sha256)),
-                       ReleaseMirror.alternates(ReleaseMirror.blobURL(sha256: model.vocab_sha256))).map { ($0, $1) }
+        // 按应用级模型下载线路排序（手动选择或启动探测结果）；一个源失败就换下一个，文件均按 SHA-256 校验。
+        let sources = NetworkRoutes.shared.orderedModelPairs(
+            repo: model.repo, revision: model.revision,
+            weightsFile: model.file, vocabFile: model.file + ".vocab.txt",
+            weightsSHA256: model.sha256, vocabSHA256: model.vocab_sha256
+        )
         var lastError: Error?
         var downloaded = false
         for source in sources {

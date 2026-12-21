@@ -329,8 +329,8 @@ final class DictStore: ObservableObject {
         // raw.githubusercontent.com 由 CDN 缓存 5 分钟；带上时间参数取最新的名录，避免同步刚完成时还拿到旧版本
         var parts = URLComponents(url: catalogURL, resolvingAgainstBaseURL: false)!
         parts.queryItems = [URLQueryItem(name: "t", value: String(Int(Date().timeIntervalSince1970)))]
-        // 延迟竞速：先读 GitHub，1 秒还没结果再加读 Suzu 镜像上的同一份名录；读到的不是有效名录（拦截页等）算失败
-        let urls = [parts.url!] + ReleaseMirror.alternates(ReleaseMirror.catalogURL("dicts.json"))
+        // 按应用级资源线路排序做延迟竞速；读到的不是有效名录（拦截页等）算失败
+        let urls = NetworkRoutes.shared.orderedResourceURLs(github: parts.url!, mirror: ReleaseMirror.catalogURL("dicts.json"))
         let data = try await ReleaseMirror.hedged(urls.map { url in
             { @Sendable in
                 let data = try await ReleaseMirror.fetchSmall(url)
@@ -380,9 +380,9 @@ final class DictStore: ObservableObject {
                                  cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         let github = request
-        // 延迟竞速：先问 GitHub API，1 秒还没结果再加读 Suzu 镜像记下的提交时间
-        return try await ReleaseMirror.hedged([
-            {
+        // 按应用级资源线路策略在 GitHub API 与镜像之间延迟竞速
+        return try await ReleaseMirror.hedgedResource(
+            github: {
                 let (data, response) = try await URLSession.shared.data(for: github)
                 if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                     throw URLError(.badServerResponse)
@@ -391,8 +391,8 @@ final class DictStore: ObservableObject {
                       item.commit.committer.date.hasSuffix("Z") else { throw URLError(.cannotParseResponse) }
                 return item.commit.committer.date
             },
-            { try await ReleaseMirror.commitDate(sha: sha) },
-        ])
+            mirror: { try await ReleaseMirror.commitDate(sha: sha) }
+        )
     }
 
     /// 下载、校验、解压，由核心换进用户目录，再请输入法部署（重新编译词库）

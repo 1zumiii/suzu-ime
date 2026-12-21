@@ -15,6 +15,8 @@ struct StatusView: View {
     var body: some View {
         VStack(spacing: 0) {
             SettingsForm {
+                NetworkRoutesSection()
+
                 Section("运行环境") {
                     LabeledContent("用户数据目录") {
                         Text(store.statusInfo.userDataDir.path)
@@ -101,5 +103,152 @@ struct StatusView: View {
         }
         .onAppear { store.refreshStatus() }
         .appToastClearance(56)   // 底部按钮栏
+    }
+}
+
+// MARK: - 网络线路
+
+@MainActor
+private final class NetworkRouteMonitor: ObservableObject {
+    static let shared = NetworkRouteMonitor()
+
+    @Published private(set) var snapshot: NetworkRouteSnapshot
+    private var observer: NSObjectProtocol?
+
+    private init() {
+        snapshot = NetworkRoutes.shared.snapshot
+        observer = NotificationCenter.default.addObserver(
+            forName: NetworkRoutes.changedNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.snapshot = NetworkRoutes.shared.snapshot
+            }
+        }
+    }
+
+    func setResourceRoute(_ pref: ResourceRoutePreference) {
+        NetworkRoutes.shared.setResourceRoute(pref)
+    }
+
+    func setModelRoute(_ pref: ModelRoutePreference) {
+        NetworkRoutes.shared.setModelRoute(pref)
+    }
+
+    func probeNow() {
+        Task { await NetworkRoutes.shared.probeAll() }
+    }
+}
+
+private struct NetworkRoutesSection: View {
+    @ObservedObject private var monitor = NetworkRouteMonitor.shared
+
+    var body: some View {
+        let snap = monitor.snapshot
+        Section {
+            Picker(selection: Binding(
+                get: { snap.config.resourceRoute },
+                set: { monitor.setResourceRoute($0) }
+            )) {
+                ForEach(ResourceRoutePreference.allCases) { pref in
+                    Text(pref.title).tag(pref)
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("资源与更新线路")
+                    if snap.config.resourceRoute == .auto, snap.lastProbedAt != nil {
+                        Text("当前使用：\(snap.effectiveResourceEndpoint.displayName)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            Picker(selection: Binding(
+                get: { snap.config.modelRoute },
+                set: { monitor.setModelRoute($0) }
+            )) {
+                ForEach(ModelRoutePreference.allCases) { pref in
+                    Text(pref.title).tag(pref)
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("模型下载线路")
+                    if snap.config.modelRoute == .auto, snap.lastProbedAt != nil {
+                        Text("当前使用：\(snap.effectiveModelEndpoint.displayName)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            ForEach(RouteEndpoint.allCases) { endpoint in
+                endpointRow(endpoint, status: snap.status(of: endpoint))
+            }
+        } header: {
+            HStack {
+                Text("网络线路")
+                Spacer()
+                if snap.isProbing {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Button("重新探测") { monitor.probeNow() }
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                }
+            }
+        } footer: {
+            Text("自动模式下在原站不可用时切换镜像；手动指定后优先走所选线路，失败时仍自动回退。")
+        }
+    }
+
+    private func endpointRow(_ endpoint: RouteEndpoint, status: RouteProbeStatus) -> some View {
+        LabeledContent {
+            statusBadge(status)
+        } label: {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(dotColor(status))
+                    .frame(width: 7, height: 7)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(endpoint.displayName)
+                    Text(endpoint.host)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func statusBadge(_ status: RouteProbeStatus) -> some View {
+        switch status {
+        case .unknown:
+            Text("未探测")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        case .probing:
+            ProgressView()
+                .controlSize(.small)
+        case .reachable(let ms):
+            Text("\(ms) ms")
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(ms < 400 ? .green : .orange)
+        case .unreachable:
+            Text("不可用")
+                .font(.callout)
+                .foregroundStyle(.orange)
+        }
+    }
+
+    private func dotColor(_ status: RouteProbeStatus) -> Color {
+        switch status {
+        case .reachable(let ms): return ms < 400 ? .green : .orange
+        case .unreachable: return .orange
+        case .probing, .unknown: return .secondary.opacity(0.45)
+        }
     }
 }

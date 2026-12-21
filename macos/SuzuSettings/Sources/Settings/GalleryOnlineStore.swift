@@ -166,7 +166,9 @@ final class OnlineGallery: ObservableObject {
             // 延迟竞速：先读官方源（GitHub），1 秒还没结果再加读 Cloudflare、EdgeOne，失败就立刻读下一个，先拿到有效索引的就用。
             // 返回拦截页、错误页的同样算失败。
             // 外观包照样核对哈希和官方签名
-            let sources = isCustomSource ? [catalogURL] : [catalogURL] + ReleaseMirror.alternates(Self.mirrorCatalogURL)
+            let sources = isCustomSource
+                ? [catalogURL]
+                : NetworkRoutes.shared.orderedResourceURLs(github: catalogURL, mirror: Self.mirrorCatalogURL)
             let (catalog, base) = try await firstCatalog(sources)
             contentBase = base
             themes = catalog.themes
@@ -249,7 +251,10 @@ final class OnlineGallery: ObservableObject {
         defer { downloading.remove(theme.id) }
         guard theme.package.size <= ThemeArchive.limit else { throw OnlineGalleryError.tooLarge }
         var bases = [contentBase]
-        if !isCustomSource { bases += ReleaseMirror.alternates(Self.mirrorCatalogURL).filter { $0 != contentBase } }
+        if !isCustomSource {
+            bases += NetworkRoutes.shared.orderedResourceURLs(github: catalogURL, mirror: Self.mirrorCatalogURL)
+                .filter { $0 != contentBase }
+        }
         var data = Data()
         for (i, base) in bases.enumerated() {
             guard let url = URL(string: theme.package.path, relativeTo: base) else { throw OnlineGalleryError.badStatus(0) }

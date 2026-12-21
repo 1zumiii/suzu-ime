@@ -63,7 +63,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .formulaWorkshop: return String(localized: "自定义构词方式，让 AI 理解你创造的语言。")
         case .dicts: return String(localized: "管理内置词库与自定义词库。")
         case .sync: return String(localized: "在同一网络里的设备之间同步词频和配置，或从鼠须管导入数据。")
-        case .status: return String(localized: "查看数据、部署和 AI 熔断状态。")
+        case .status: return String(localized: "查看运行环境、网络线路和部署状态。")
         case .about: return String(localized: "版本、更新与项目信息。")
         }
     }
@@ -264,9 +264,12 @@ struct SettingsRootView: View {
             pleroma.refresh()
             syncInitialThemeOnAppear()
             gallery.installDefaultThemeIfPending(to: store)
-            // 不等打开词库页，启动时就查一次词库更新，有新版本在侧栏标出来
+            // 启动时统一探测各站点与 CDN 线路，各功能共用结果；再静默查词库更新，有新版本在侧栏标出来
             dicts.refreshPackStatus()
-            dicts.checkPackUpdate(quiet: true)
+            Task {
+                await NetworkRoutes.shared.probeIfNeeded()
+                dicts.checkPackUpdate(quiet: true)
+            }
             guard !didCheckGuide else { return }
             didCheckGuide = true
             if CommandLine.arguments.contains("--preview-update") {

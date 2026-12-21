@@ -45,6 +45,7 @@ set(SUZU_SHARED_SOURCES
   Shared/Sources/SkinFrame.swift
   Shared/Sources/AppUpdater.swift
   Shared/Sources/ReleaseMirror.swift
+  Shared/Sources/NetworkRoutes.swift
   Shared/Sources/MacInputFeatures.swift
   Shared/Sources/UserDictControlIPC.swift
   Shared/Sources/DefaultTheme.swift)
