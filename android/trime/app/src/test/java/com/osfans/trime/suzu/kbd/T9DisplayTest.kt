@@ -36,6 +36,9 @@ class T9DisplayTest : BehaviorSpec({
             val partial = snap.copy(candidates = listOf(Candidate("好", "hao"), Candidate("号", "hao")),
                 composition = Composition(text = "你426", cursor = 4, selStart = 1, selEnd = 4))
             T9Display.apply(partial).composition.text shouldBe "你hao"
+            // 高亮 Suzu 候选时核心把选择起点改成 0；核心先上屏一段时输入码只剩后面
+            T9Display.apply(partial.copy(composition = partial.composition.copy(selStart = 0))).composition.text shouldBe "你hao"
+            T9Display.apply(partial.copy(rawInput = "426")).composition.text shouldBe "你hao"
         }
         Then("没有拼音注释时原样返回") {
             val plain = snap.copy(candidates = listOf(Candidate("你好")))

@@ -59,19 +59,26 @@ object T9 {
     /** 每个键上的字母，[KeySpec] 的标签用 */
     val LETTERS = mapOf('2' to "ABC", '3' to "DEF", '4' to "GHI", '5' to "JKL", '6' to "MNO", '7' to "PQRS", '8' to "TUV", '9' to "WXYZ")
 
+    /** 部分选词：编码栏开头选好的字 [text]，它在输入码里占前 [inputLength] 个字符（核心先上屏一段时输入码只剩后面，为 0） */
+    data class Partial(val text: String, val inputLength: Int)
+
+    private fun isKeyChar(c: Char) = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '\'' || c == ' ' || c == 'ü'
+
     /**
-     * 部分选词后已确认的那段输入码有多长。Rime 的编码栏在 [selStart] 之前是选好的字，之后是还没确认的按键（音节间可能插了空格），
-     * 数出后面那段的按键数，从输入码末尾往前对。没有已确认的段或对不上时为 0
+     * 编码栏是“选好的字 + 还没确认的按键”时返回 [Partial]，否则 null。只看编码栏本身：高亮 Suzu 候选时核心把选择起点改成 0，靠不住。
+     * 末尾的按键数从输入码末尾往前对，对不上时也是 null
      */
-    fun confirmedLength(raw: String, preedit: String, selStart: Int): Int {
-        if (selStart <= 0 || selStart > preedit.length) return 0
-        var keys = preedit.substring(selStart).count { !it.isWhitespace() && it != '\'' }
+    fun partial(raw: String, preedit: String): Partial? {
+        var cut = preedit.length
+        while (cut > 0 && isKeyChar(preedit[cut - 1])) cut--
+        if (cut == 0 || cut == preedit.length) return null
+        var keys = preedit.substring(cut).count { it != ' ' && it != '\'' }
         var i = raw.length
         while (i > 0 && keys > 0) {
             i--
             if (raw[i] != '\'') keys--
         }
-        return if (keys == 0 && i in 1 until raw.length) i else 0
+        return if (keys == 0) Partial(preedit.substring(0, cut), i) else null
     }
 
     /** 输入码里第一段还没定下来的数字：[start, end) */

@@ -56,16 +56,18 @@ class T9Test : BehaviorSpec({
     }
 
     Given("部分选词（审查 R2）") {
-        Then("编码栏选好的字之后剩几个按键，输入码前面就确认了多少") {
-            T9.confirmedLength("64426", "你426", 1) shouldBe 2
-            T9.confirmedLength("6442669", "你4 26 69", 1) shouldBe 2
-            T9.confirmedLength("64'426", "你426", 1) shouldBe 3
+        Then("编码栏开头是选好的字，后面的按键数从输入码末尾对") {
+            T9.partial("64426", "你426") shouldBe T9.Partial("你", 2)
+            T9.partial("6442669", "你4 26 69") shouldBe T9.Partial("你", 2)
+            T9.partial("64'426", "你426") shouldBe T9.Partial("你", 3)
         }
-        Then("没有已确认的段、或对不上时为 0") {
-            T9.confirmedLength("64426", "64 426", 0) shouldBe 0
-            T9.confirmedLength("64426", "64 426", 6) shouldBe 0
-            T9.confirmedLength("64426", "你好", 2) shouldBe 0
-            T9.confirmedLength("426", "你好啊426", 3) shouldBe 0
+        Then("核心先上屏一段、输入码只剩后面时，选好的字仍算部分选词") {
+            T9.partial("426", "你426") shouldBe T9.Partial("你", 0)
+        }
+        Then("没有选好的字、全是选好的字或对不上时为 null") {
+            T9.partial("64426", "64 426") shouldBe null
+            T9.partial("64426", "你好") shouldBe null
+            T9.partial("26", "你好啊426") shouldBe null
         }
     }
 
