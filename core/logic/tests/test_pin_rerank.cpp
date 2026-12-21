@@ -160,5 +160,5 @@ TCASE("整句候选上限：不分字数只留前几条，0 为不限，词语�
     CHECK_EQ(count_type(two, "sentence"), static_cast<size_t>(2));
     auto all = run_sentences("0");
     CHECK_EQ(count_type(all, "sentence"), static_cast<size_t>(3));
-    CHECK_EQ(count_type(run_sentences(nullptr), "sentence"), static_cast<size_t>(3));
+    CHECK_EQ(count_type(run_sentences(nullptr), "sentence"), static_cast<size_t>(2));
 }

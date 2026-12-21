@@ -51,7 +51,7 @@ struct FilterConfig {
     int lattice_abbrev = 0;
     int long_sentence_chars = 6;
     int long_sentence_keep = 2;
-    int sentence_keep = 0;   // 覆盖全串的整句候选最多显示几条，不分字数；0 为不限
+    int sentence_keep = 2;   // 覆盖全串的整句候选最多显示几条，不分字数；0 为不限
     std::string badge = "◇";
     bool badge_dim = true;
     std::string badge2 = "◈";
