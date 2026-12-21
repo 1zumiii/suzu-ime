@@ -164,6 +164,13 @@ public sealed partial class AppearanceViewModel
         set => SetX("show_ai_badge", value);
     }
 
+    /// <summary>候选框第一行（输入码与右上角 AI 标识）是否显示；宿主里的组字照常显示。</summary>
+    public bool ShowPreedit
+    {
+        get => F("show_preedit");
+        set => SetX("show_preedit", value);
+    }
+
     /// <summary>显示注释打开时，是否显示拼音等文字注释。</summary>
     public bool ShowCommentText
     {

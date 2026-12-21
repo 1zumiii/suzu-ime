@@ -376,6 +376,7 @@ bool ParseAppearanceJson(const std::string& json, AppearanceConfig& cfg) {
 
   std::string s;
   if (r.Str("layout", s)) cfg.vertical = s == "vertical";
+  r.Bool("show_preedit", cfg.show_preedit);
   r.Bool("show_comment", cfg.show_comment);
   r.Bool("show_comment_text", cfg.show_comment_text);
   r.Bool("show_model_badge", cfg.show_model_badge);

@@ -510,6 +510,8 @@ void TestAsyncDecodeAcrossDeactivate() {
 void TestCommentSplit() {
   AppearanceConfig cfg;
   EXPECT(cfg.show_comment && cfg.show_comment_text && cfg.show_model_badge);
+  EXPECT(cfg.show_preedit);
+  EXPECT(!Parse(R"({"show_preedit":false})").show_preedit);
   CommentParts p = SplitComment(L"shang \u25C7", cfg);
   EXPECT(p.text == L"shang");
   EXPECT(p.marks == L"\u25C7");

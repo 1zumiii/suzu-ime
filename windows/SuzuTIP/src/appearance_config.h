@@ -47,6 +47,7 @@ struct FramePart {
 struct AppearanceConfig {
   bool vertical = false;
   float font_size = 16.0f;
+  bool show_preedit = true;       // 第一行（输入码与 AI 标识）；宿主里的组字照常显示
   bool show_comment = true;       // 注释总开关：关掉时文字和推理标识都不显示
   bool show_comment_text = true;  // 候选后的文字注释（拼音等）
   bool show_model_badge = true;   // 候选后的推理标识 ◇ ◈ ❖

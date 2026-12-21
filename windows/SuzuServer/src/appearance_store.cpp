@@ -110,6 +110,7 @@ constexpr NumberSpec kBehaviorNumbers[] = {
     {"page_size", 3, 9, 5, true},
 };
 constexpr BoolSpec kBehaviorBools[] = {
+    {"show_preedit", true},
     {"show_comment", true},
     {"show_comment_text", true},
     {"show_model_badge", true},

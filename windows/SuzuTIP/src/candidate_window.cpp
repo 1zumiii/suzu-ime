@@ -582,6 +582,11 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
     toast_mode_ = false;
   }
   ReloadAppearanceIfNeeded();
+  // 不显示输入码行时，没有候选就没有可显示的内容
+  if (!appearance_.show_preedit && snapshot.candidates.empty()) {
+    Hide();
+    return;
+  }
   RefreshDarkMode();
 
   // Without an anchor, a visible window keeps its place: reuse the last caret
@@ -621,12 +626,13 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
   float y = pad_y;
 
   // Row 1: preedit (aligned with candidate text), AI badge right-aligned.
+  // 外观里关掉“显示输入码”时整行（连同 AI 标识）都不画，宿主里的组字照常显示。
   std::wstring preedit_w;
   transport::Utf8ToWide(snapshot.preedit, preedit_w);
   preedit_w = Ellipsize(preedit_w, kMaxPreeditUnits, /*keep_tail=*/true);
   float badge_w = 0;
   size_t badge_index = static_cast<size_t>(-1);
-  if (!preedit_w.empty()) {
+  if (ap.show_preedit && !preedit_w.empty()) {
     float pw = 0, ph = 0;
     IDWriteTextLayout* pl = MakeLayout(preedit_w, pw, ph);
     const float row_h = std::max(min_cell_h, ph);

@@ -30,6 +30,9 @@
         <ui:FoldCard Title="候选栏" FoldId="appearance.candidates"
                      Summary="{x:Bind ViewModel.CandidateBarSummary, Mode=OneWay}">
             <StackPanel Spacing="10">
+                <ui:SettingRow Title="显示输入码" Description="在候选框第一行显示正在输入的拼音和 AI 状态。关闭后拼音只在输入处显示。">
+                    <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.ShowPreedit, Mode=TwoWay}" />
+                </ui:SettingRow>
                 <ui:SettingRow Title="排列方向" Description="横排占地方少，竖排方便看注释。">
                     <ComboBox Width="150" SelectedIndex="{x:Bind ViewModel.LayoutIndex, Mode=TwoWay}">
                         <ComboBoxItem Content="横排" />
