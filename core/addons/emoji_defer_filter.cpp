@@ -165,6 +165,9 @@ public:
         // emoji 排在前几个文字候选之后（设置应用“输入功能”页可改）。默认一页，0 为不推迟
         defer_ = s.config().get_int("emoji_defer_filter/min_position").value_or(page_size_);
         if (defer_ < 0) defer_ = 0;
+        // 词典里的 emoji 每次最多显示几个，0 为不限。自定义表情（emoji_custom.txt）不计入
+        max_count_ = s.config().get_int("emoji_defer_filter/max_count").value_or(0);
+        if (max_count_ < 0) max_count_ = 0;
         custom_path_ = s.user_dir().empty() ? std::string() : join_path(s.user_dir(), "emoji_custom.txt");
         refresh_custom(/*force=*/true);
         held_.reserve(static_cast<size_t>(cap()));
@@ -175,6 +178,7 @@ public:
         held_.clear();
         shown_.clear();
         normal_ = 0;
+        emoji_kept_ = 0;
         released_ = defer_ == 0;
         first_ = true;
         code_list_ = nullptr;
@@ -196,6 +200,10 @@ public:
             if (shown_.find(strip_vs16(it.cand.text, norm_buf_)) != shown_.end()) {
                 return;
             }
+        }
+        if (emoji && max_count_ > 0) {
+            if (emoji_kept_ >= max_count_) return;
+            ++emoji_kept_;
         }
         if (!released_ && emoji) {
             if (static_cast<int>(held_.size()) < cap()) {
@@ -339,6 +347,7 @@ private:
 
     int page_size_ = 5;
     int defer_ = 5;
+    int max_count_ = 0;
     std::string custom_path_;
     std::time_t last_checked_ = 0;
     long long last_file_size_ = -1;
@@ -350,6 +359,7 @@ private:
     std::vector<pipeline::Item> held_;
     std::set<std::string, std::less<>> shown_;
     int normal_ = 0;
+    int emoji_kept_ = 0;
     bool released_ = false;
     bool first_ = true;
     const std::vector<std::string> * code_list_ = nullptr;

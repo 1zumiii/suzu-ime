@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <suzu/win/transport/pipe_client.h>
 
 #include "pipe_io.h"
@@ -59,14 +60,19 @@ PipeClient::PipeClient() = default;
 PipeClient::~PipeClient() { Close(); }
 
 TransportStatus PipeClient::Connect(const std::wstring& pipe_name,
-                                    uint32_t timeout_ms) {
+                                    uint32_t timeout_ms,
+                                    uint32_t not_found_ms) {
   Close();
   if (pipe_name.empty()) {
     return TransportStatus::kInvalidArgument;
   }
 
+  const ULONGLONG start = GetTickCount64();
   const ULONGLONG deadline =
-      (timeout_ms == INFINITE) ? ~0ull : (GetTickCount64() + timeout_ms);
+      (timeout_ms == INFINITE) ? ~0ull : (start + timeout_ms);
+  const ULONGLONG not_found_deadline =
+      (not_found_ms == 0xFFFFFFFFu) ? deadline
+                                    : std::min<ULONGLONG>(deadline, start + not_found_ms);
 
   for (;;) {
     HANDLE h = CreateFileW(
@@ -103,7 +109,7 @@ TransportStatus PipeClient::Connect(const std::wstring& pipe_name,
     }
     if (err == ERROR_FILE_NOT_FOUND) {
       const ULONGLONG now = GetTickCount64();
-      if (now >= deadline) {
+      if (now >= not_found_deadline) {
         return TransportStatus::kConnectFailed;
       }
       Sleep(20);

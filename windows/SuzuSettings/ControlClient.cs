@@ -142,14 +142,18 @@ public static class ControlClient
             StructSize = (uint)Marshal.SizeOf<NativeInvokeResult>(),
         };
 
+        // 慢请求和失败请求写进诊断日志；界面卡住时也能看到哪些请求还没回来。
+        long logId = Models.RequestLog.Begin(action);
+        var status = ControlStatus.InternalError;
+        string? errorDetail = null;
         try
         {
-            var status = (ControlStatus)suzu_win_control_invoke(
+            status = (ControlStatus)suzu_win_control_invoke(
                 pipeName, timeoutMs, action, payloadJson, ref native);
             string? resultJson = native.ResultJson != IntPtr.Zero
                 ? Marshal.PtrToStringUTF8(native.ResultJson)
                 : null;
-            string? errorDetail = native.ErrorDetail != IntPtr.Zero
+            errorDetail = native.ErrorDetail != IntPtr.Zero
                 ? Marshal.PtrToStringUTF8(native.ErrorDetail)
                 : null;
 
@@ -161,6 +165,7 @@ public static class ControlClient
         }
         finally
         {
+            Models.RequestLog.End(logId, status, native.ActionStatus, errorDetail);
             if (native.ResultJson != IntPtr.Zero)
             {
                 suzu_win_control_free_string(native.ResultJson);

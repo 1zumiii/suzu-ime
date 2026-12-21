@@ -333,9 +333,10 @@ public sealed partial class ModelsViewModel : PageViewModelBase
             {
                 using (Busy.Begin())
                 {
-                    var progress = new Progress<double>(p => card.DownloadProgress = p);
+                    var progress = new ThrottledProgress(p => card.DownloadProgress = p);
                     // 下载不绑定页面切换 token，切到其他设置页时后台继续下载；只有“停止”按钮取消它。
-                    var (modelPath, vocabPath) = await _downloader.DownloadAiModelAsync(card.Item, progress, cts.Token);
+                    // 整个读写循环放到线程池上，界面线程只收限频后的进度。
+                    var (modelPath, vocabPath) = await Task.Run(() => _downloader.DownloadAiModelAsync(card.Item, progress, cts.Token));
                     var (ok, error) = await _service.InstallStagedModelAsync(card.Item.Id, modelPath, vocabPath);
                     // 下完了：装好了不再需要暂存；没装上（多半校验失败）也从头下
                     _downloader.DiscardPartial(card.Item);
@@ -431,9 +432,10 @@ public sealed partial class ModelsViewModel : PageViewModelBase
             {
                 using (Busy.Begin())
                 {
-                    var progress = new Progress<double>(p => GrammarDownloadProgress = p);
+                    var progress = new ThrottledProgress(p => GrammarDownloadProgress = p);
                     // 下载不绑定页面切换 token，切页时后台继续。
-                    GrammarStatusInfo info = await _downloader.DownloadGrammarAsync(ResolveUserDir(), progress, CancellationToken.None);
+                    string userDir = ResolveUserDir();
+                    GrammarStatusInfo info = await Task.Run(() => _downloader.DownloadGrammarAsync(userDir, progress, CancellationToken.None));
                     GrammarInstalled = info.Installed;
                     GrammarSizeBytes = info.SizeBytes;
                     await _service.TriggerDeployAsync();

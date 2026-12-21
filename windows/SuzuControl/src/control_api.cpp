@@ -67,6 +67,8 @@ int32_t MapProtocolError(ErrorCode code) {
 
 }  // namespace
 
+constexpr uint32_t kNotFoundGraceMs = 300;
+
 extern "C" {
 
 uint32_t suzu_win_control_abi_version(void) {
@@ -104,7 +106,8 @@ int32_t suzu_win_control_ping(const char* pipe_name_utf8,
     const uint32_t eff_timeout = timeout_ms == 0 ? 3000u : timeout_ms;
 
     PipeClient client;
-    TransportStatus ts = client.Connect(pipe_name, eff_timeout);
+    // 服务没在运行时 300 ms 内就报连不上，不空等满超时（设置程序会自己拉起服务再试）
+    TransportStatus ts = client.Connect(pipe_name, eff_timeout, kNotFoundGraceMs);
     if (ts != TransportStatus::kOk) {
       return MapTransportStatus(ts);
     }
@@ -223,7 +226,8 @@ int32_t suzu_win_control_invoke(const char* pipe_name_utf8,
     const uint32_t eff_timeout = timeout_ms == 0 ? 5000u : timeout_ms;
 
     PipeClient client;
-    TransportStatus ts = client.Connect(pipe_name, eff_timeout);
+    // 服务没在运行时 300 ms 内就报连不上，不空等满超时（设置程序会自己拉起服务再试）
+    TransportStatus ts = client.Connect(pipe_name, eff_timeout, kNotFoundGraceMs);
     if (ts != TransportStatus::kOk) {
       return MapTransportStatus(ts);
     }

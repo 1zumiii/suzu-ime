@@ -113,3 +113,52 @@ TCASE("mapped_rerank") {
     for (auto & c : top) n += c.text == "校医";
     CHECK_EQ(n, 1);
 }
+
+namespace {
+
+Cand sentence(const std::string & text) {
+    Cand c = phrase(text);
+    c.type = "sentence";
+    return c;
+}
+
+std::vector<Cand> run_sentences(const char * keep) {
+    t::FakeHost host;
+    host.ud = "/nonexistent/suzu-sentence-keep";
+    host.cfg.v["translator/dictionary"] = "suzu";
+    if (keep) host.cfg.v["llm_rerank/sentence_keep"] = keep;
+    host.sid = "sentence_keep";
+    host.in = "xiaoyi";
+    shared().filter_cache.reset();
+    shared().cand_cap.reset();
+    RerankFilter::reset_configs();
+    auto st = std::make_unique<SessionState>();
+    std::vector<Cand> cands = {sentence("小意"), phrase("校医"), sentence("小依"), sentence("晓意"), phrase("效益")};
+    for (size_t i = 0; i < cands.size(); i++) cands[i].src = static_cast<int>(i);
+    RerankFilter filter(host, *st, nullptr);
+    size_t k = 0;
+    auto out = filter.begin([&]() -> std::optional<Cand> {
+        if (k >= cands.size()) return std::nullopt;
+        return cands[k++];
+    });
+    return out;
+}
+
+size_t count_type(const std::vector<Cand> & v, const char * type) {
+    size_t n = 0;
+    for (const auto & c : v) n += c.type == type;
+    return n;
+}
+
+}  // namespace
+
+TCASE("整句候选上限：不分字数只留前几条，0 为不限，词语不受影响") {
+    auto one = run_sentences("1");
+    CHECK_EQ(count_type(one, "sentence"), static_cast<size_t>(1));
+    CHECK_EQ(count_type(one, "phrase"), static_cast<size_t>(2));
+    auto two = run_sentences("2");
+    CHECK_EQ(count_type(two, "sentence"), static_cast<size_t>(2));
+    auto all = run_sentences("0");
+    CHECK_EQ(count_type(all, "sentence"), static_cast<size_t>(3));
+    CHECK_EQ(count_type(run_sentences(nullptr), "sentence"), static_cast<size_t>(3));
+}

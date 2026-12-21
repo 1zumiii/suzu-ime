@@ -452,10 +452,13 @@ public sealed class DictService : IDictService
             {
                 throw new InvalidDataException("文件校验没有通过，请重试");
             }
-            // ExtractToDirectory 拒绝解压到目标目录以外的条目
+            // ExtractToDirectory 拒绝解压到目标目录以外的条目。包解压后有一两百 MB，放到后台线程，别卡住界面。
             string extracted = Path.Combine(dir, "pack");
-            ZipFile.ExtractToDirectory(zip, extracted);
-            File.Delete(zip);
+            await Task.Run(() =>
+            {
+                ZipFile.ExtractToDirectory(zip, extracted);
+                File.Delete(zip);
+            }, cancellationToken);
             return extracted;
         }
         catch

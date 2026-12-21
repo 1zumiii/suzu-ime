@@ -115,6 +115,8 @@ struct AppearanceOptions: Equatable {
     let boldHighlight: Bool
     let borderPerSide: Bool
     let showPagination: Bool
+    let showCommentText: Bool
+    let showModelBadge: Bool
     let backgroundRestorePixels: Bool
     let backgroundPixelated: Bool
     let backgroundRepeat: Bool
@@ -147,6 +149,8 @@ struct AppearanceOptions: Equatable {
         boldHighlight = a.boldHighlight
         borderPerSide = a.borderPerSide
         showPagination = a.showPagination
+        showCommentText = a.showCommentText
+        showModelBadge = a.showModelBadge
         backgroundRestorePixels = a.backgroundRestorePixels
         backgroundPixelated = a.backgroundPixelated
         backgroundRepeat = a.backgroundRepeat
@@ -340,6 +344,11 @@ struct AppearanceForm: View {
                         get: { options.showPagination },
                         set: { v in store.updateAppearance { $0.showPagination = v } }
                     ))
+                    Toggle("显示候选后的拼音等注释", isOn: Binding(
+                        get: { options.showCommentText },
+                        set: { v in store.updateAppearance { $0.showCommentText = v } }
+                    ))
+                    .help("关闭后，候选后面不再显示拼音等文字注释，AI 标志另在“AI 标志”里开关。")
                 }
 
                 badgeSection

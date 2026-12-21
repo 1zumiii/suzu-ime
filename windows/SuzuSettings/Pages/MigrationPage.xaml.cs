@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using SuzuSettings.Views;
 using SuzuSettings.Services;
 using SuzuSettings.ViewModels;
 
@@ -339,23 +340,14 @@ public sealed partial class MigrationPage : Page
         hint.HorizontalAlignment = HorizontalAlignment.Center;
         root.Children.Add(hint);
 
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            Content = root,
-            PrimaryButtonText = "确认配对",
-            CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Primary,
-            RequestedTheme = ActualTheme,
-            Language = "zh-CN",
-        };
+        var dialog = AppDialog.CreateForm(this, null, root, "确认配对");
         _pairDialog = dialog;
         _pairDialogPeer = p.Peer;
         _dialogOpen = true;
         ContentDialogResult result;
         try
         {
-            result = await dialog.ShowAsync();
+            result = await AppDialog.ShowAsync(dialog);
         }
         catch (Exception)
         {
@@ -373,21 +365,11 @@ public sealed partial class MigrationPage : Page
     private async Task ConfirmForgetAsync(SyncViewModel vm, SyncPeer p)
     {
         if (XamlRoot == null || _dialogOpen) return;
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            Title = "解除配对",
-            Content = new TextBlock { Text = $"之后与“{p.Name}”不再同步，要同步得重新配对。", TextWrapping = TextWrapping.Wrap },
-            PrimaryButtonText = "解除配对",
-            CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Close,
-            RequestedTheme = ActualTheme,
-            Language = "zh-CN",
-        };
         _dialogOpen = true;
         try
         {
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary) await vm.ForgetAsync(p.Id);
+            if (await AppDialog.ConfirmAsync(this, "解除配对", $"之后与“{p.Name}”不再同步，要同步得重新配对。", "解除配对"))
+                await vm.ForgetAsync(p.Id);
         }
         catch (Exception)
         {

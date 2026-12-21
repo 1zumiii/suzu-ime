@@ -29,7 +29,6 @@ struct TrayCallbacks {
   std::function<void()> on_deploy;
   std::function<void()> on_sync;
   std::function<void()> on_open_user_dir;
-  std::function<void()> on_exit;
   // 系统关机或注销（WM_ENDSESSION）时在托盘线程上调用。返回后系统随时可能结束进程，
   // 回调里要先做最要紧的事（标记计划退出），再等服务收尾。
   std::function<void()> on_session_end;

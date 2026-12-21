@@ -168,6 +168,7 @@ private struct PreviewCandidates: View, Equatable {
             && a.itemPaddingX == b.itemPaddingX
             && a.itemSpacing == b.itemSpacing
             && a.showPagination == b.showPagination
+            && a.showModelBadge == b.showModelBadge
             && a.badgeOffsetX == b.badgeOffsetX && a.badgeOffsetY == b.badgeOffsetY && a.badgeScale == b.badgeScale
             && a.highlightShadowSpread == b.highlightShadowSpread
             && a.highlightShadow == b.highlightShadow && a.highlightShadowColorHex == b.highlightShadowColorHex
@@ -198,7 +199,7 @@ private struct PreviewCandidates: View, Equatable {
                         .foregroundStyle(selected
                             ? color(appearance.highlightTextColorHex, fallback: .white)
                             : color(appearance.textColorHex, fallback: .primary))
-                    if let comment = item.comment {
+                    if let comment = item.comment, appearance.showModelBadge {
                         // 字体只设一次：Text 自己的 font 优先，后面再设不生效
                         Text(comment)
                             .font(Font(appearance.resolvedLabelFont().withSize(appearance.labelFontSize * appearance.badgeScale)))

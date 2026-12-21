@@ -507,6 +507,35 @@ void TestAsyncDecodeAcrossDeactivate() {
 
 }  // namespace
 
+void TestCommentSplit() {
+  AppearanceConfig cfg;
+  EXPECT(cfg.show_comment && cfg.show_comment_text && cfg.show_model_badge);
+  EXPECT(cfg.show_preedit);
+  EXPECT(!Parse(R"({"show_preedit":false})").show_preedit);
+  CommentParts p = SplitComment(L"shang \u25C7", cfg);
+  EXPECT(p.text == L"shang");
+  EXPECT(p.marks == L"\u25C7");
+  p = SplitComment(L"\u2756 \u25C7\uFE0E", cfg);
+  EXPECT(p.text.empty());
+  EXPECT(p.marks == L"\u2756\u25C7\uFE0E");
+
+  cfg = Parse(R"({"show_comment":false})");
+  p = SplitComment(L"shang \u25C7", cfg);
+  EXPECT(p.text.empty() && p.marks.empty());
+
+  cfg = Parse(R"({"show_comment_text":false})");
+  EXPECT(cfg.show_comment && !cfg.show_comment_text);
+  p = SplitComment(L"shang \u25C7", cfg);
+  EXPECT(p.text.empty());
+  EXPECT(p.marks == L"\u25C7");
+
+  cfg = Parse(R"({"show_model_badge":false})");
+  EXPECT(cfg.show_comment && !cfg.show_model_badge);
+  p = SplitComment(L"shang \u25C7", cfg);
+  EXPECT(p.text == L"shang");
+  EXPECT(p.marks.empty());
+}
+
 int main() {
   TestOldFileCompat();
   TestKeyIsolation();
@@ -520,6 +549,7 @@ int main() {
   TestFrameGeometry();
   TestWidgetAndShadowGeometry();
   TestShadowMask();
+  TestCommentSplit();
   TestBadgeLayout();
   TestAnimationFrames();
   TestAsyncDecodeAcrossDeactivate();

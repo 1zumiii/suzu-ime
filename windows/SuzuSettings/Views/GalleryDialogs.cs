@@ -30,20 +30,12 @@ public static class GalleryDialogs
         panel.Children.Add(nameBox);
         panel.Children.Add(authorBox);
 
-        var dialog = new ContentDialog
-        {
-            XamlRoot = root,
-            Title = "保存到方寸画廊",
-            Content = panel,
-            PrimaryButtonText = "保存",
-            CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Primary,
-            IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(nameBox.Text),
-        };
+        var dialog = AppDialog.CreateForm(root, "保存到方寸画廊", panel, "保存");
+        dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(nameBox.Text);
         nameBox.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(nameBox.Text);
         dialog.Opened += (_, _) => { nameBox.SelectAll(); nameBox.Focus(FocusState.Programmatic); };
 
-        ContentDialogResult result = await dialog.ShowAsync();
+        ContentDialogResult result = await AppDialog.ShowAsync(dialog);
         if (result != ContentDialogResult.Primary) return null;
         string name = nameBox.Text.Trim();
         return name.Length == 0 ? null : (name, authorBox.Text.Trim());
@@ -57,20 +49,12 @@ public static class GalleryDialogs
             Text = currentName,
             MinWidth = 300,
         };
-        var dialog = new ContentDialog
-        {
-            XamlRoot = root,
-            Title = "重命名外观",
-            Content = nameBox,
-            PrimaryButtonText = "确定",
-            CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Primary,
-            IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(nameBox.Text),
-        };
+        var dialog = AppDialog.CreateForm(root, "重命名外观", nameBox, "确定");
+        dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(nameBox.Text);
         nameBox.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(nameBox.Text);
         dialog.Opened += (_, _) => { nameBox.SelectAll(); nameBox.Focus(FocusState.Programmatic); };
 
-        ContentDialogResult result = await dialog.ShowAsync();
+        ContentDialogResult result = await AppDialog.ShowAsync(dialog);
         if (result != ContentDialogResult.Primary) return null;
         string name = nameBox.Text.Trim();
         return name.Length == 0 ? null : name;
@@ -78,16 +62,8 @@ public static class GalleryDialogs
 
     public static async Task<bool> ConfirmDeleteAsync(XamlRoot root, string themeName)
     {
-        var dialog = new ContentDialog
-        {
-            XamlRoot = root,
-            Title = "删除外观",
-            Content = $"将从方寸画廊移除“{themeName}”。当前正在使用的外观不受影响。",
-            PrimaryButtonText = "删除",
-            CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Close,
-        };
-        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+        return await AppDialog.ConfirmAsync(root, "删除外观",
+            $"将从方寸画廊移除“{themeName}”。当前正在使用的外观不受影响。", "删除", danger: true);
     }
 
     /// <summary>返回 (Applied, CustomUrl)。Applied=false 表示用户取消；Applied=true 且 CustomUrl=null 表示恢复官方源。</summary>
@@ -134,15 +110,7 @@ public static class GalleryDialogs
         panel.Children.Add(customHint);
         panel.Children.Add(statusText);
 
-        var dialog = new ContentDialog
-        {
-            XamlRoot = root,
-            Title = "下载源",
-            Content = panel,
-            PrimaryButtonText = "应用",
-            CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Primary,
-        };
+        var dialog = AppDialog.CreateForm(root, "下载源", panel, "应用");
 
         void UpdateState()
         {
@@ -158,7 +126,7 @@ public static class GalleryDialogs
         urlBox.TextChanged += (_, _) => UpdateState();
         UpdateState();
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return (false, null);
+        if (await AppDialog.ShowAsync(dialog) != ContentDialogResult.Primary) return (false, null);
         if (customRadio.IsChecked != true) return (true, null);
         return TryParseWebUrl(urlBox.Text, out Uri? url) ? (true, url) : (false, null);
     }

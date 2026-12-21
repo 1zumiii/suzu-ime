@@ -1582,6 +1582,7 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
     if (!mapped.empty()) { cap = place_mapped(std::move(cap), mapped); SUZU_EX(ex_step(ex_, "mapped", cap)); }
     input_now_ = host_.input();
     long_seen_ = 0;
+    sentence_seen_ = 0;
     {
         std::vector<Cand> kept;
         for (auto & c : cap) if (keep_tail_long(c)) kept.push_back(c);
@@ -1679,8 +1680,11 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
 
 bool RerankFilter::keep_tail_long(const Cand & c) {
     const FilterConfig & cfg = *cfg_;
+    const bool full_sentence = c.type == "sentence" && c.end == input_now_.size();
+    // 整句候选上限：不分字数，按显示顺序只留前 sentence_keep 条
+    if (full_sentence && cfg.sentence_keep > 0 && ++sentence_seen_ > cfg.sentence_keep) return false;
     if (cfg.long_sentence_keep <= 0) return true;
-    if (!(c.type == "sentence" && c.end == input_now_.size() && std::max(0, utf8_len(c.text)) >= cfg.long_sentence_chars))
+    if (!(full_sentence && std::max(0, utf8_len(c.text)) >= cfg.long_sentence_chars))
         return true;
     long_seen_++;
     return long_seen_ <= cfg.long_sentence_keep;

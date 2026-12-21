@@ -87,6 +87,8 @@ final class CandidatePanel: NSPanel {
         let highlightShadow: Shadow?
         let badgeOffset: CGPoint
         let badgeScale: CGFloat
+        let showCommentText: Bool
+        let showModelBadge: Bool
 
         /// 阴影的颜色、模糊和偏移；offset 已换成 y 向上的 AppKit 方向
         struct Shadow {
@@ -155,6 +157,8 @@ final class CandidatePanel: NSPanel {
                 : nil
             badgeOffset = CGPoint(x: s.badgeOffsetX, y: s.badgeOffsetY)
             badgeScale = CGFloat(s.badgeScale)
+            showCommentText = s.showCommentText
+            showModelBadge = s.showModelBadge
         }
     }
 
@@ -560,7 +564,8 @@ final class CandidatePanel: NSPanel {
             .font: selected ? theme.highlightTextFont : theme.textFont,
             .foregroundColor: selected ? theme.highlightTextColor : theme.textColor,
         ]))
-        if let comment = row.comment, !comment.isEmpty {
+        if let comment = row.comment.flatMap({ BadgeGlyph.visibleComment($0, text: theme.showCommentText,
+                                                                         badge: theme.showModelBadge) }) {
             // ❖ 与 ◇ 同时出现时画成一个组合标记（BadgeGlyph）
             title.append(BadgeGlyph.attributed(" " + comment, font: theme.commentFont,
                                                color: selected ? theme.highlightCommentColor : theme.commentColor,

@@ -51,7 +51,10 @@ public static class AppearanceSchema
     {
         Pick("layout", B, "horizontal", null, "horizontal", "vertical"),
         Num("page_size", B, 5, 3, 9),
+        Flag("show_preedit", B, true),
         Flag("show_comment", B, true),
+        Flag("show_comment_text", B, true),
+        Flag("show_model_badge", B, true),
 
         Pick("theme", S, "system", null, "system", "light", "dark", "custom"),
         new("font_family", AppearanceKind.Text, S, "", MacKey: "fontFamily"),

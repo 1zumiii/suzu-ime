@@ -17,7 +17,10 @@ class PipeClient {
   PipeClient(const PipeClient&) = delete;
   PipeClient& operator=(const PipeClient&) = delete;
 
-  TransportStatus Connect(const std::wstring& pipe_name, uint32_t timeout_ms);
+  // not_found_ms：管道不存在（服务没在运行）时最多重试多久，缺省等满 timeout_ms。
+  // 服务换下一个管道实例的空当里也会短暂“找不到”，所以不能一次就放弃。
+  TransportStatus Connect(const std::wstring& pipe_name, uint32_t timeout_ms,
+                          uint32_t not_found_ms = 0xFFFFFFFFu);
   void Close();
   bool IsConnected() const noexcept;
   // 对端（服务）是否还在：不收发数据，只问系统管道有没有断。未连接返回 false。

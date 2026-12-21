@@ -140,6 +140,21 @@ enum SkinChecks {
         try check(a.fontSize == 20 && a.panelBackgroundHex == "#123456" && !a.showPagination, "old appearance keeps values")
         try check(a.widgetImage.isEmpty && a.widgetSize == 40 && a.widgetX == 8 && a.backgroundFit == "height", "old appearance gets skin defaults")
         try check(!AppearanceSettings().decorationsEnabled && !a.decorationsEnabled, "decorations off by default")
+        try check(a.showCommentText && a.showModelBadge, "old appearance shows comment text and badges")
+        var mine = AppearanceSettings()
+        mine.showCommentText = false
+        mine.showModelBadge = false
+        let applied = AppearanceSettings.wechatDefault.adoptingOtherStyle(from: mine)
+        try check(!applied.showCommentText && !applied.showModelBadge && !applied.showPagination,
+                  "applying a theme keeps comment switches and takes the theme style")
+        // 注释文字与 AI 标志分开开关
+        try check(BadgeGlyph.visibleComment("shang ◇", text: true, badge: true) == "shang ◇", "Both on keeps the comment")
+        try check(BadgeGlyph.visibleComment("shang ◇", text: false, badge: true) == "◇", "Text off keeps the badge")
+        try check(BadgeGlyph.visibleComment("shang ◇", text: true, badge: false) == "shang", "Badge off keeps the text")
+        try check(BadgeGlyph.visibleComment("❖ ◇\u{FE0E}", text: false, badge: true) == "❖◇\u{FE0E}", "Dim marker stays with badges")
+        try check(BadgeGlyph.visibleComment("❖ ◇\u{FE0E}", text: true, badge: false) == nil, "Badge-only comment hides")
+        try check(BadgeGlyph.visibleComment("shang ◇", text: false, badge: false) == nil, "Both off hides the comment")
+        try check(BadgeGlyph.visibleComment("", text: true, badge: true) == nil, "Empty comment hides")
         let round = try JSONDecoder().decode(AppearanceSettings.self, from: JSONEncoder().encode(a))
         try check(round == a, "appearance round trip")
         var flippedSettings = a

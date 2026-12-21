@@ -241,7 +241,7 @@ final class SettingsStore: ObservableObject {
                 try SettingsBridge.writeChanges(userDataDir: userDataDir, changes: [field.key: value])
                 savedValues[field.key] = value
                 featureErrorText = nil
-                notifyFeatureChange(changesFuzzyRules(field))
+                notifyFeatureChange(changesSpellingRules(field))
             } catch {
                 featureErrorText = error.localizedDescription
                 return
@@ -270,10 +270,12 @@ final class SettingsStore: ObservableObject {
     }
 
     /// 音对只在 AI 模糊音增强打开时写入拼写规则（input-core settings），规则变了才需要重新部署。
-    private func changesFuzzyRules(_ field: SettingField) -> Bool {
+    /// 双拼时切换“显示按键字母”会换编码显示规则，同样要重新部署；全拼时只保存。
+    private func changesSpellingRules(_ field: SettingField) -> Bool {
         let on = { (key: String) in self.fields.first { $0.key == key }.map { self.value(for: $0).boolValue } ?? false }
         if field.isFuzzyPair { return on(SettingField.fuzzyPreferenceKey) }
         if field.key == SettingField.fuzzyPreferenceKey { return fields.contains { $0.isFuzzyPair && on($0.key) } }
+        if field.key == SettingField.shuangpinRawPreeditKey { return on(SettingField.shuangpinKey) }
         return false
     }
 

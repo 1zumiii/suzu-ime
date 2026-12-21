@@ -123,6 +123,19 @@ bool RunOnCoreQueue(CoreQueue& queue, Fn&& fn) {
   return true;
 }
 
+// 设置页的控制请求在核心队列上最多等这么久（比设置程序的 5 秒超时短）。核心线程在部署、同步、
+// 扫描已删除的词时可能一占几十秒：一直等的话设置页每个请求都 5 秒超时，处理线程全卡在这里，
+// 16 个管道连接槽占满后连不走队列的请求也进不来。超时就回“正忙”，还没开始的请求不再执行。
+constexpr auto kControlQueueWait = std::chrono::milliseconds(4000);
+
+struct QueuedControl {
+  std::string action;
+  std::string payload_json;
+  uint32_t status_code = 0;
+  std::string result_json;
+  std::atomic<bool> abandoned{false};
+};
+
 void HandleConnection(PipeConnection& conn,
                       ChannelKind allowed_channel,
                       CoreQueue& core_queue,
@@ -306,15 +319,34 @@ void HandleConnection(PipeConnection& conn,
           (void)core_queue.Enqueue([&]() { dispatcher.TriggerDeployAsync(); });
         }
       } else {
-        const bool queued = RunOnCoreQueue(core_queue, [&]() {
-          dispatcher.DispatchOnQueue(ctrl_req.action, ctrl_req.payload_json,
-                                     ctrl_resp.status_code,
-                                     ctrl_resp.result_json);
+        // 任务只持有共享状态：超时返回后它仍可能在核心线程上跑，不能引用这里的局部变量
+        auto job = std::make_shared<QueuedControl>();
+        job->action = ctrl_req.action;
+        job->payload_json = ctrl_req.payload_json;
+        auto done = std::make_shared<std::promise<void>>();
+        std::future<void> fut = done->get_future();
+        const ControlDispatcher* disp = &dispatcher;
+        const bool queued = core_queue.Enqueue([job, done, disp]() {
+          if (!job->abandoned.load()) {
+            disp->DispatchOnQueue(job->action, job->payload_json,
+                                  job->status_code, job->result_json);
+          }
+          done->set_value();
         });
         if (!queued) {
           SendError(conn, req_id, ErrorCode::kQueueFull, "core queue full");
           continue;
         }
+        if (fut.wait_for(kControlQueueWait) != std::future_status::ready) {
+          job->abandoned.store(true);
+          std::fprintf(stderr, "[suzu_server] stage=control queue_busy action=%s\n", job->action.c_str());
+          std::fflush(stderr);
+          SendError(conn, req_id, ErrorCode::kServerNotReady,
+                    "输入法正忙（正在部署或同步），请稍后重试");
+          continue;
+        }
+        ctrl_resp.status_code = job->status_code;
+        ctrl_resp.result_json = std::move(job->result_json);
       }
       std::vector<uint8_t> out_payload;
       if (EncodeControlResponse(ctrl_resp, out_payload) != ErrorCode::kOk) {
@@ -1003,7 +1035,6 @@ int RunServerMain(int argc, wchar_t** argv) {
       ShellExecuteW(nullptr, L"open", user_dir_w.c_str(), nullptr, nullptr,
                     SW_SHOWNORMAL);
     };
-    tc.on_exit = []() { RequestStopAll(); };
     // 关机、重启、注销：GUI 进程收不到控制台事件，只有托盘窗口能收到
     // WM_ENDSESSION。先标记计划退出（之后被系统结束也不算 AI 崩溃），
     // 再请服务正常退出并等它把用户词库写完，最多等 4 秒。

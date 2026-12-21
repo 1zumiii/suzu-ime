@@ -79,6 +79,8 @@ struct SettingField: Identifiable, Decodable {
     static let fuzzyPenaltyKey = "suzu_ai/fuzzy_penalty"
     static let mixedModeKey = "llm_rerank/mixed_mode"
     static let shuangpinKey = "suzu_shuangpin/scheme"
+    /// 双拼时输入码显示按键字母：换编码显示规则，双拼下要重新部署
+    static let shuangpinRawPreeditKey = "suzu_shuangpin/raw_preedit"
     static let mixedAmbiguousKey = "llm_rerank/mixed_ambiguous"
     /// 混输模式“大小写”的下标；增强英文识别只在这一档生效
     static let mixedModeBoth = 2

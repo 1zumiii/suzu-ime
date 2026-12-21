@@ -64,7 +64,8 @@
                             <Grid>
                                 <ui:DecorPreviewLayer x:Name="BackLayer" Decor="{x:Bind ViewModel.Decor, Mode=OneWay}" />
                                 <StackPanel Spacing="6" Margin="{x:Bind ui:UiConverters.Pad(ViewModel.PanelPaddingX, ViewModel.PanelPaddingY), Mode=OneWay}">
-                                    <Grid ColumnSpacing="16" Padding="{x:Bind ui:UiConverters.Pad(ViewModel.PreviewTextInset, 0), Mode=OneWay}">
+                                    <Grid ColumnSpacing="16" Padding="{x:Bind ui:UiConverters.Pad(ViewModel.PreviewTextInset, 0), Mode=OneWay}"
+                                          Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowPreedit), Mode=OneWay}">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />

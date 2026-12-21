@@ -135,10 +135,16 @@ enum SettingsBackup {
         return summary
     }
 
-    /// 模糊音拼写规则只在“AI 模糊音增强”打开时生效，规则变了要重新部署
+    /// 模糊音拼写规则只在“AI 模糊音增强”打开时生效，双拼的“显示按键字母”只在双拼时生效，规则变了要重新部署
     private static func fuzzyRules(_ values: [String: SettingValue], _ fields: [SettingField]) -> Set<String> {
         let on = { (key: String) in (values[key] ?? fields.first { $0.key == key }?.defaultValue)?.boolValue ?? false }
-        guard on(SettingField.fuzzyPreferenceKey) else { return [] }
-        return Set(fields.filter { $0.isFuzzyPair && on($0.key) }.map(\.key))
+        var rules: Set<String> = []
+        if on(SettingField.fuzzyPreferenceKey) {
+            rules.formUnion(fields.filter { $0.isFuzzyPair && on($0.key) }.map(\.key))
+        }
+        if on(SettingField.shuangpinKey) && on(SettingField.shuangpinRawPreeditKey) {
+            rules.insert(SettingField.shuangpinRawPreeditKey)
+        }
+        return rules
     }
 }

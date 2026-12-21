@@ -38,6 +38,16 @@ void test_shuangpin_settings() {
     CHECK(yaml.find("\"date_translator/date\": date") != std::string::npos);
     CHECK(yaml.find(std::string("\"") + sp::kCompiledKey + "\":\n    - flypy\n") != std::string::npos);
     CHECK(read_settings(dir).find("\"suzu_shuangpin/scheme\":1") != std::string::npos);
+    // 显示按键字母：编码显示规则写成空列表，其余双拼规则不变；关掉后恢复展开规则
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"suzu_shuangpin/raw_preedit":true})", &errors), SUZU_OK);
+    {
+        const std::string raw = slurp(file);
+        CHECK(raw.find("\"translator/preedit_format\": []\n") != std::string::npos);
+        CHECK(raw.find("\"speller/algebra\":\n    - 'erase/^xx$/'\n") != std::string::npos);
+        CHECK(read_settings(dir).find("\"suzu_shuangpin/raw_preedit\":true") != std::string::npos);
+    }
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"suzu_shuangpin/raw_preedit":false})", &errors), SUZU_OK);
+    CHECK(slurp(file).find("\"translator/preedit_format\":\n    - ") != std::string::npos);
     // 热更新只取平铺标量：编译标记与规则列表都不进覆盖层
     {
         auto flat = suzu::logic::RuntimeOverrides::parse_patch_yaml(yaml);
