@@ -12,43 +12,20 @@ namespace {
 constexpr wchar_t kBundledFamily[] = L"LXGW Neo XiHei";
 constexpr wchar_t kBundledFontFile[] = L"share\\fonts\\LXGWNeoXiHei.ttf";
 
-// SuzuTIP.dll 装在 <安装目录>\tip\<arch>\（或 payload\<arch>\），往上两级是安装目录。
 std::wstring BundledFontPath(HINSTANCE module_instance) {
   HINSTANCE h = module_instance != nullptr ? module_instance : GetModuleHandleW(nullptr);
   wchar_t buf[MAX_PATH * 2] = {};
   const DWORD n = GetModuleFileNameW(h, buf, static_cast<DWORD>(std::size(buf)));
   if (n == 0 || n >= std::size(buf)) return {};
   std::wstring p(buf, n);
-  for (int up = 0; up < 3; ++up) {   // 去掉文件名和两级目录
-    const size_t slash = p.find_last_of(L"\\/");
-    if (slash == std::wstring::npos) return {};
-    p.resize(slash);
-  }
+  const auto slash = p.find_last_of(L"\\/");
+  if (slash == std::wstring::npos) return {};
+  p.resize(slash);  // SuzuServer.exe 位于安装根目录
   return p + L"\\" + kBundledFontFile;
 }
 
 }  // namespace
 
-RECT ResolveFallbackToastAnchor() noexcept {
-  GUITHREADINFO gti{};
-  gti.cbSize = sizeof(gti);
-  if (GetGUIThreadInfo(GetCurrentThreadId(), &gti) &&
-      gti.hwndCaret != nullptr &&
-      (gti.rcCaret.right > gti.rcCaret.left ||
-       gti.rcCaret.bottom > gti.rcCaret.top)) {
-    POINT tl{gti.rcCaret.left, gti.rcCaret.top};
-    POINT br{gti.rcCaret.right, gti.rcCaret.bottom};
-    if (ClientToScreen(gti.hwndCaret, &tl) &&
-        ClientToScreen(gti.hwndCaret, &br)) {
-      return RECT{tl.x, tl.y, br.x, br.y};
-    }
-  }
-  POINT pt{};
-  if (GetCursorPos(&pt)) {
-    return RECT{pt.x + 8, pt.y + 8, pt.x + 8, pt.y + 8};
-  }
-  return RECT{200, 200, 200, 200};
-}
 
 // 过长的文字截断，加省略号。keep_tail：保留结尾（预编辑串，光标通常在末尾）。
 // 不拆开代理对。
@@ -105,47 +82,6 @@ bool SystemClearType() noexcept {
 }
 
 // DPI the candidate window should use at the anchor.
-UINT DpiForAnchor(const RECT& anchor) noexcept {
-  using GetThreadCtxFn = void*(WINAPI*)();
-  using GetAwarenessFn = int(WINAPI*)(void*);
-  using GetDpiForMonitorFn = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
-
-  HMODULE user32 = GetModuleHandleW(L"user32.dll");
-  int awareness = -1;  // unknown
-  if (user32 != nullptr) {
-    auto get_ctx = reinterpret_cast<GetThreadCtxFn>(
-        GetProcAddress(user32, "GetThreadDpiAwarenessContext"));
-    auto get_aw = reinterpret_cast<GetAwarenessFn>(
-        GetProcAddress(user32, "GetAwarenessFromDpiAwarenessContext"));
-    if (get_ctx != nullptr && get_aw != nullptr) {
-      awareness = get_aw(get_ctx());  // 0 unaware, 1 system, 2 per monitor
-    }
-  }
-  if (awareness == 0) {
-    return 96;
-  }
-  if (awareness == 2) {
-    static GetDpiForMonitorFn get_mon_dpi = []() -> GetDpiForMonitorFn {
-      HMODULE shcore =
-          LoadLibraryExW(L"shcore.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-      return shcore != nullptr ? reinterpret_cast<GetDpiForMonitorFn>(
-                                     GetProcAddress(shcore, "GetDpiForMonitor"))
-                               : nullptr;
-    }();
-    if (get_mon_dpi != nullptr) {
-      UINT dx = 0, dy = 0;
-      HMONITOR mon = MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST);
-      if (SUCCEEDED(get_mon_dpi(mon, 0 /*MDT_EFFECTIVE_DPI*/, &dx, &dy)) &&
-          dy >= 48) {
-        return dy;
-      }
-    }
-  }
-  HDC screen = GetDC(nullptr);
-  const int dpi = screen != nullptr ? GetDeviceCaps(screen, LOGPIXELSY) : 96;
-  if (screen != nullptr) ReleaseDC(nullptr, screen);
-  return dpi >= 48 ? static_cast<UINT>(dpi) : 96;
-}
 
 // 候选注释里的标记（◇ ◈ ❖ 等几何图形与装饰符号）。统一用 Segoe UI Symbol，几个标记一样大。
 bool IsMarkerSymbol(wchar_t ch) noexcept {

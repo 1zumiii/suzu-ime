@@ -31,7 +31,8 @@ class PipeConnection {
 
   // Receives the next frame; returns kStopped immediately when server stop is
   // signaled. Pass timeout_ms = 0xFFFFFFFFu (INFINITE) for idle wait.
-  TransportStatus RecvFrame(protocol::Frame& out_frame, uint32_t timeout_ms);
+  TransportStatus RecvFrame(protocol::Frame& out_frame, uint32_t timeout_ms,
+                            bool pump_messages = false);
   TransportStatus SendFrame(uint16_t message_type,
                             uint32_t request_id,
                             const std::vector<uint8_t>& payload,

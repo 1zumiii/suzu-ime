@@ -23,12 +23,10 @@ void SafeRelease(T*& p) noexcept {
   }
 }
 
-RECT ResolveFallbackToastAnchor() noexcept;
 std::wstring Ellipsize(const std::wstring& text, size_t max_units, bool keep_tail);
 bool IsSystemDarkMode() noexcept;
 std::wstring BuildAiBadgeText(int32_t ai_state);
 bool SystemClearType() noexcept;
-UINT DpiForAnchor(const RECT& anchor) noexcept;
 bool IsMarkerSymbol(wchar_t ch) noexcept;
 std::vector<DWRITE_TEXT_RANGE> FindDimMarkers(const std::wstring& text);
 void ApplyEmojiFont(IDWriteTextLayout* layout, const std::wstring& text,

@@ -138,10 +138,10 @@ bool PipeConnection::IsStopRequested() const noexcept {
 }
 
 TransportStatus PipeConnection::RecvFrame(protocol::Frame& out_frame,
-                                          uint32_t timeout_ms) {
+                                          uint32_t timeout_ms, bool pump_messages) {
   const TransportStatus st = detail::RecvFrameOverlapped(
       static_cast<HANDLE>(handle_), decoder_, out_frame, timeout_ms,
-      static_cast<HANDLE>(stop_event_));
+      static_cast<HANDLE>(stop_event_), pump_messages);
   if (st != TransportStatus::kOk) {
     Close();
   }

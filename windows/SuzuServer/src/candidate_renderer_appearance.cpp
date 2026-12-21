@@ -1,6 +1,6 @@
-#include "candidate_window.h"
+#include "candidate_renderer.h"
 
-// 候选窗的外观读取、窗口范围（阴影、装饰、挂件）和装饰动画。绘制见 candidate_window.cpp。
+// 候选窗的外观读取、窗口范围（阴影、装饰、挂件）和装饰动画。绘制见 candidate_renderer.cpp。
 
 #include <algorithm>
 #include <cmath>
@@ -16,28 +16,12 @@ constexpr ULONGLONG kAppearanceCheckIntervalMs = 250;
 constexpr ULONGLONG kSkinCheckIntervalMs = 2000;
 constexpr DWORD kMaxAppearanceBytes = 256 * 1024;
 
-// 用户目录（外观文件和 skins\ 所在的目录）
-std::wstring GetUserDir() {
-  wchar_t buf[MAX_PATH * 4]{};
-  const DWORD n = GetEnvironmentVariableW(
-      L"LOCALAPPDATA", buf, static_cast<DWORD>(std::size(buf)));
-  if (n == 0 || n >= std::size(buf)) {
-    return {};
-  }
-  return std::wstring(buf, n) + L"\\Suzu\\rime";
-}
-
-std::wstring GetAppearanceFilePath() {
-  const std::wstring dir = GetUserDir();
-  return dir.empty() ? dir : dir + L"\\suzu_appearance.json";
-}
-
 // 面板四周的阴影宽度（96 DPI 像素）。窗口比面板大这么一圈，阴影画在这一圈里。
 constexpr float kShadowSize = 8.0f;
 
 }  // namespace
 
-void CandidateWindow::ReloadAppearanceIfNeeded() {
+void CandidateRenderer::ReloadAppearanceIfNeeded() {
   const ULONGLONG now = GetTickCount64();
   // 文件不存在时（新装默认如此）也按间隔节流，不再每个键都查一次磁盘。
   if (last_appearance_check_ms_ != 0 &&
@@ -46,8 +30,7 @@ void CandidateWindow::ReloadAppearanceIfNeeded() {
   }
   last_appearance_check_ms_ = now;
 
-  const std::wstring path = GetAppearanceFilePath();
-  if (path.empty()) return;
+  const std::wstring path = user_dir_ + L"\\suzu_appearance.json";
 
   WIN32_FILE_ATTRIBUTE_DATA attr{};
   if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attr)) {
@@ -58,7 +41,7 @@ void CandidateWindow::ReloadAppearanceIfNeeded() {
     // 设置程序可能用同一个文件名覆盖了图片，隔一会儿查一次修改时间
     if (now - last_skin_check_ms_ >= kSkinCheckIntervalMs) {
       last_skin_check_ms_ = now;
-      if (skin_.BeginSync(appearance_, GetUserDir(), hwnd_, kMsgSkinReady)) {
+      if (skin_.BeginSync(appearance_, user_dir_, hwnd_, kMsgSkinReady)) {
         anim_epoch_ms_ = now;
       }
     }
@@ -96,12 +79,12 @@ void CandidateWindow::ReloadAppearanceIfNeeded() {
   appearance_mtime_ = attr.ftLastWriteTime;
   appearance_loaded_ = true;
   last_skin_check_ms_ = now;
-  if (skin_.BeginSync(appearance_, GetUserDir(), hwnd_, kMsgSkinReady)) {
+  if (skin_.BeginSync(appearance_, user_dir_, hwnd_, kMsgSkinReady)) {
     anim_epoch_ms_ = now;
   }
 }
 
-void CandidateWindow::UpdateCanvas() {
+void CandidateRenderer::UpdateCanvas() {
   const AppearanceConfig& ap = appearance_;
   const float s = scale_;
   const float w = static_cast<float>(width_);
@@ -130,14 +113,14 @@ void CandidateWindow::UpdateCanvas() {
   margin_bottom_ = static_cast<int>(std::ceil(std::max(0.0f, canvas.bottom - h)));
 }
 
-double CandidateWindow::AnimationElapsed() const noexcept {
+double CandidateRenderer::AnimationElapsed() const noexcept {
   return static_cast<double>(GetTickCount64() - anim_epoch_ms_) / 1000.0;
 }
 
-void CandidateWindow::UpdateAnimationTimer() {
+void CandidateRenderer::UpdateAnimationTimer() {
   if (hwnd_ == nullptr) return;
   UINT ms = 0;
-  if (appearance_.decorations_enabled && IsWindowVisible(hwnd_) != FALSE) {
+  if (appearance_.decorations_enabled && visible_) {
     const bool widget = has_rows_ && !toast_mode_ && skin_.HasWidget();
     ms = skin_.NextFrameDelayMs(appearance_, widget, AnimationElapsed(), scale_);
   }
@@ -146,24 +129,19 @@ void CandidateWindow::UpdateAnimationTimer() {
     anim_timer_ = false;
     return;
   }
-  // 定时器消息优先级最低，只在没有按键等消息时才来，不会挡住按键处理
+  // 连接线程等待下一条绘制请求时也分发动画消息。
   SetTimer(hwnd_, kAnimTimerId, ms, nullptr);
   anim_timer_ = true;
 }
 
-bool CandidateWindow::HandleSkinMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
+bool CandidateRenderer::HandleSkinMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
                                         LRESULT& result) {
   if (msg == kMsgSkinReady) {
     if (skin_.ApplyAsyncResults(appearance_)) {
       anim_epoch_ms_ = GetTickCount64();
-      if (IsWindowVisible(hwnd) != FALSE && width_ > 0 && height_ > 0) {
+      if (visible_ && width_ > 0 && height_ > 0) {
         UpdateCanvas();
-        if (has_last_anchor_) {
-          POINT pos = ComputeWindowPos(last_anchor_, width_, height_);
-          Render(&pos);
-        } else {
-          Render();
-        }
+        Render();
         UpdateAnimationTimer();
       }
     }
@@ -171,7 +149,7 @@ bool CandidateWindow::HandleSkinMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
     return true;
   }
   if (msg == WM_TIMER && wparam == kAnimTimerId) {
-    if (IsWindowVisible(hwnd) != FALSE) {
+    if (visible_) {
       const double elapsed = AnimationElapsed();
       const int cur_scroll =
           skin_.ScrollPixelOffset(appearance_, static_cast<float>(width_),

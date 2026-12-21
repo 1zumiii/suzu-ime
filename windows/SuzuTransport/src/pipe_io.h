@@ -95,7 +95,8 @@ inline TransportStatus RecvFrameOverlapped(HANDLE pipe,
                                            protocol::FrameDecoder& decoder,
                                            protocol::Frame& out_frame,
                                            uint32_t timeout_ms,
-                                           HANDLE stop_event = nullptr) {
+                                           HANDLE stop_event = nullptr,
+                                           bool pump_messages = false) {
   if (pipe == nullptr || pipe == INVALID_HANDLE_VALUE) {
     return TransportStatus::kDisconnected;
   }
@@ -134,7 +135,22 @@ inline TransportStatus RecvFrameOverlapped(HANDLE pipe,
     if (!ok) {
       const DWORD err = GetLastError();
       if (err == ERROR_IO_PENDING) {
-        const DWORD wait = WaitForIoOrStop(ev, stop_event, remaining);
+        DWORD wait;
+        if (pump_messages && stop_event && timeout_ms == INFINITE) {
+          // Only the renderer owns a message-only window. Never pump a TIP
+          // or input thread while it waits for a synchronous key response.
+          HANDLE handles[] = {stop_event, ev};
+          for (;;) {
+            wait = MsgWaitForMultipleObjectsEx(2, handles, INFINITE, QS_ALLINPUT,
+                                               MWMO_INPUTAVAILABLE);
+            if (wait != WAIT_OBJECT_0 + 2) break;
+            MSG msg{};
+            if (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+          }
+          if (wait == WAIT_FAILED) wait = WAIT_TIMEOUT;  // cancel and drain
+        } else {
+          wait = WaitForIoOrStop(ev, stop_event, remaining);
+        }
         const bool stopped = (stop_event != nullptr && wait == WAIT_OBJECT_0);
         const bool io_done =
             (stop_event == nullptr) ? (wait == WAIT_OBJECT_0)

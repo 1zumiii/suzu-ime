@@ -26,6 +26,7 @@
 #include <suzu/win/transport/pipe_server.h>
 
 #include "control_dispatcher.h"
+#include "render_service.h"
 #include "core_bridge.h"
 #include "core_queue.h"
 #include "glyph_scan.h"
@@ -1068,6 +1069,13 @@ int RunServerMain(int argc, wchar_t** argv) {
     }
   });
 
+  PipeServer render_server(16);
+  render_server.SetAllowSandboxedClients(true);
+  std::thread render_thread([&]() {
+    render_server.Run(input_pipe_name + suzu::win::render::kSuffix,
+                      [&](PipeConnection& conn) { HandleRender(conn, dirs.rime); });
+  });
+
   const TransportStatus input_status = input_server.Run(
       input_pipe_name,
       [&core_queue, &core_bridge, &dispatcher, policy, instance_id,
@@ -1077,6 +1085,8 @@ int RunServerMain(int argc, wchar_t** argv) {
       },
       on_endpoint_ready);
 
+  render_server.RequestStop();
+  render_thread.join();
   control_server.RequestStop();
   if (control_thread.joinable()) {
     control_thread.join();

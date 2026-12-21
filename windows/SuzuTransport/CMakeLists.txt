@@ -15,6 +15,7 @@ target_link_libraries(suzu_win_pipe
   PUBLIC
     suzu_win_protocol
   PRIVATE
+    user32
     advapi32
     kernel32
 )
