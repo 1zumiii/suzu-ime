@@ -13,6 +13,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case dicts = "词库"
     case sync = "同步与迁移"
     case status = "状态与诊断"
+    case about = "关于"
 
     var id: String { rawValue }
 
@@ -29,6 +30,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .dicts: return String(localized: "词库")
         case .sync: return String(localized: "同步与迁移")
         case .status: return String(localized: "状态与诊断")
+        case .about: return String(localized: "关于")
         }
     }
 
@@ -45,6 +47,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .dicts: return "books.vertical"
         case .sync: return "arrow.triangle.2.circlepath"
         case .status: return "stethoscope"
+        case .about: return "info.circle"
         }
     }
 
@@ -61,6 +64,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .dicts: return String(localized: "管理内置词库与自定义词库。")
         case .sync: return String(localized: "在同一网络里的设备之间同步词频和配置，或从鼠须管导入数据。")
         case .status: return String(localized: "查看数据、部署和 AI 熔断状态。")
+        case .about: return String(localized: "版本、更新与项目信息。")
         }
     }
 }
@@ -118,7 +122,7 @@ struct SettingsRootView: View {
                         .aiAndRanking, .models
                     ])
                     sidebarGroup("维护", sections: [
-                        .sync, .status
+                        .sync, .status, .about
                     ])
                 }
                 .padding(.horizontal, 10)
@@ -201,6 +205,8 @@ struct SettingsRootView: View {
                         SyncView(settings: store)
                     case .status:
                         StatusView(store: store)
+                    case .about:
+                        AboutView(store: store)
                     }
                 }
                 .scrollContentBackground(pleromaActive ? .hidden : .automatic)
@@ -264,7 +270,7 @@ struct SettingsRootView: View {
             guard !didCheckGuide else { return }
             didCheckGuide = true
             if CommandLine.arguments.contains("--preview-update") {
-                selection = .status
+                selection = .about
                 store.showUpdatePreview()
                 return
             }
@@ -293,6 +299,9 @@ struct SettingsRootView: View {
             guard !showGuide else { return }
             guideAtInference = false
             showGuide = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: SettingsAppDelegate.showAbout)) { _ in
+            selection = .about
         }
         .sheet(isPresented: $showGuide, onDismiss: {
             didDismissSetupGuide = true
@@ -406,7 +415,7 @@ struct SettingsRootView: View {
 
     private func updateHint(_ section: SettingsSection) -> String? {
         switch section {
-        case .status where store.availableUpdate != nil: return String(localized: "有新版本")
+        case .about where store.availableUpdate != nil: return String(localized: "有新版本")
         case .dicts where dicts.packUpdate != nil: return String(localized: "词库有更新")
         default: return nil
         }

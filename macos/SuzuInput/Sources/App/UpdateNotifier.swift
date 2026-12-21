@@ -96,7 +96,7 @@ final class UpdateNotifier {
                 guard granted else { return }
                 let content = UNMutableNotificationContent()
                 content.title = String(localized: "Suzu 有新版本 v\(ver)")
-                content.body = String(localized: "打开「Suzu 设置 → 状态与诊断」即可下载安装。")
+                content.body = String(localized: "打开「Suzu 设置 → 关于」即可下载安装。")
                 let req = UNNotificationRequest(
                     identifier: "suzu.update.\(ver)",
                     content: content,

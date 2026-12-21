@@ -58,7 +58,7 @@ final class SettingsStore: ObservableObject {
 
     @Published var updateState: UpdateState
     @Published var updatePhase: UpdatePhase = .idle
-    /// 更新弹窗：手动检查发现新版时自动弹出，自动检查只在“状态与诊断”页提示
+    /// 更新弹窗：手动检查发现新版时自动弹出，自动检查只在“关于”页提示
     @Published var showUpdateSheet = false
     /// 最近一次在弹窗里操作的版本：下载出错后弹窗仍显示这个版本的说明，并在底部给出原因与重试
     @Published var lastUpdateRelease: GitHubReleaseInfo?
