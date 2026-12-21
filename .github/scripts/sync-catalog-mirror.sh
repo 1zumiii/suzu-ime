@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 把词库目录、模型目录及其引用的文件同步到 Cloudflare R2 镜像（download.suzu-ime.com）。
+# 把词库目录、模型目录、Pleroma 名录及其引用的文件同步到 Cloudflare R2 镜像（download.suzu-ime.com）。
 # 文件按 SHA-256 存成 blob/<哈希>：客户端从 GitHub 或 Hugging Face 下载失败时按目录里的哈希改从镜像下载，下完照样核对哈希。
 # 目录最后才上传到 catalog/，所以镜像上的目录引用的文件一定都已到位。
 set -euo pipefail
@@ -56,6 +56,16 @@ while IFS=$'\t' read -r repo revision file sha size vocab_sha vocab_size; do
   ensure_blob "$base.vocab.txt" "$vocab_sha" "$vocab_size" "$file.vocab.txt"
 done < <(jq -r '.models[] | [.repo, .revision, .file, (.sha256 | ascii_downcase), (.size | tostring),
                               (.vocab_sha256 | ascii_downcase), (.vocab_size | tostring)] | @tsv' models.json)
+
+# Pleroma 专家库：词表按名录的 vocab_remote 取，缺省为 <file>.vocab.txt，与客户端相同
+while IFS=$'\t' read -r repo revision file sha size vocab_remote vocab_sha vocab_size; do
+  [[ $repo == IzumiThe3rd/* && $revision =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid Pleroma entry: $file" >&2; exit 1; }
+  base="https://huggingface.co/$repo/resolve/$revision"
+  ensure_blob "$base/$file" "$sha" "$size" "$file"
+  ensure_blob "$base/$vocab_remote" "$vocab_sha" "$vocab_size" "$vocab_remote"
+done < <(jq -r '.models[] | [.repo, .revision, .file, (.sha256 | ascii_downcase), (.size | tostring),
+                              (if (.vocab_remote // "") == "" then "\(.file).vocab.txt" else .vocab_remote end),
+                              (.vocab_sha256 | ascii_downcase), (.vocab_size | tostring)] | @tsv' pleroma.json)
 
 # 万象语法模型（amzxyz/rime-wanxiang-data 的 LTS 发布，CC BY 4.0）：按 GitHub 给出的哈希存成 blob，
 # 并写 catalog/grammar.json，GitHub API 连不上时客户端从这里取大小和哈希

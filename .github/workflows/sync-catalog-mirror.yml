@@ -6,6 +6,7 @@ on:
     paths:
       - dicts.json
       - models.json
+      - pleroma.json
       - .github/scripts/sync-catalog-mirror.sh
       - .github/scripts/sync-gallery-mirror.sh
       - .github/workflows/sync-catalog-mirror.yml
