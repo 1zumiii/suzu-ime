@@ -47,7 +47,9 @@ struct FramePart {
 struct AppearanceConfig {
   bool vertical = false;
   float font_size = 16.0f;
-  bool show_comment = true;
+  bool show_comment = true;       // 注释总开关：关掉时文字和推理标识都不显示
+  bool show_comment_text = true;  // 候选后的文字注释（拼音等）
+  bool show_model_badge = true;   // 候选后的推理标识 ◇ ◈ ❖
   ThemeMode theme = ThemeMode::kSystem;
   std::wstring font_family;   // 空：内置霞鹜新晰黑（加载不了时微软雅黑 UI）
   float label_font_size = 16.0f;
@@ -140,5 +142,13 @@ bool ParseHexColor(std::string_view s, uint32_t& out) noexcept;
 // other_* 键（另一套基础样式）只供设置程序互换，这里不读。
 // 文件不是一个完整的 JSON 对象时返回 false（例如正被改写），调用方保留上一次的外观。
 bool ParseAppearanceJson(const std::string& json, AppearanceConfig& cfg);
+
+// 候选注释拆成文字（拼音等）与推理标识（◇ ◈ ❖，后面可跟表示“暗标”的 U+FE0E），
+// 再按 show_comment（总开关）、show_comment_text、show_model_badge 去掉不显示的部分。文字去掉首尾空格，标识保持原顺序。
+struct CommentParts {
+  std::wstring text;
+  std::wstring marks;
+};
+CommentParts SplitComment(const std::wstring& comment, const AppearanceConfig& cfg);
 
 }  // namespace suzu::win::tip

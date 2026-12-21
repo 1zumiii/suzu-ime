@@ -591,7 +591,8 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
         for (int i = 0; i < count && i < PreviewWords.Length; i++)
         {
             bool first = i == 0;
-            string comment = ShowComment ? PreviewComments[i] : "";
+            // 预览里的注释只有推理标识 ◇
+            string comment = ShowComment && ShowModelBadge ? PreviewComments[i] : "";
             list.Add(new PreviewCandidate(
                 IndexText: $"{i + 1}.",
                 Word: PreviewWords[i],

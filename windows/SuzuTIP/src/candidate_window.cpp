@@ -658,17 +658,23 @@ void CandidateWindow::Update(const protocol::SnapshotResponse& snapshot,
     if (ap.show_comment && !c.comment.empty()) {
       std::wstring comment_w;
       transport::Utf8ToWide(c.comment, comment_w);
+      // 文字注释（拼音等）在前，推理标识画成图形跟在后面，两者各有开关
+      const CommentParts parts = SplitComment(comment_w, ap);
       float cw = 0, ch = 0, dy = 0;
-      const float mark_x = tx + mw + kCommentGap * s;
-      const float mark_w = AddMarkerRuns(comment_w, mark_x, ty, mh, selected);
-      if (mark_w >= 0) {
-        item_w += kCommentGap * s + mark_w;
-      } else if (IDWriteTextLayout* l =
-                     MakeCommentLayout(comment_w, main_l, cw, ch, dy)) {
-        runs_.push_back(Run{l, mark_x, ty + dy, Role::kComment, selected});
-        runs_.back().dim_ranges = FindDimMarkers(comment_w);
-        item_w += kCommentGap * s + cw;
-        cell_h = std::max(cell_h, (ty - cell_y) + dy + ch);
+      if (!parts.text.empty()) {
+        if (IDWriteTextLayout* l =
+                MakeCommentLayout(parts.text, main_l, cw, ch, dy)) {
+          runs_.push_back(Run{l, tx + item_w + kCommentGap * s, ty + dy,
+                              Role::kComment, selected});
+          runs_.back().dim_ranges = FindDimMarkers(parts.text);
+          item_w += kCommentGap * s + cw;
+          cell_h = std::max(cell_h, (ty - cell_y) + dy + ch);
+        }
+      }
+      if (!parts.marks.empty()) {
+        const float mark_w = AddMarkerRuns(
+            parts.marks, tx + item_w + kCommentGap * s, ty, mh, selected);
+        if (mark_w >= 0) item_w += kCommentGap * s + mark_w;
       }
     }
     cell_w = item_w + cell_pad * 2;

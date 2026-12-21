@@ -40,9 +40,20 @@
                     <NumberBox Minimum="3" Maximum="9" Width="120" SpinButtonPlacementMode="Inline"
                                Value="{x:Bind ViewModel.PageSizeInput, Mode=TwoWay}" />
                 </ui:SettingRow>
-                <ui:SettingRow Title="显示注释" Description="在候选后面显示提示，例如 ◇ 表示 AI 首选。">
-                    <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.ShowComment, Mode=TwoWay}" />
-                </ui:SettingRow>
+                <StackPanel Spacing="8">
+                    <ui:SettingRow Title="显示注释" Description="在候选后面显示提示，下面选显示哪些。">
+                        <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.ShowComment, Mode=TwoWay}" />
+                    </ui:SettingRow>
+                    <StackPanel Spacing="8" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowComment), Mode=OneWay}">
+                        <Rectangle Height="1" Margin="0,6,0,0" HorizontalAlignment="Stretch"
+                                   Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                        <StackPanel Orientation="Horizontal" Spacing="24">
+                            <CheckBox MinWidth="0" Content="拼音等文字" IsChecked="{x:Bind ViewModel.ShowCommentText, Mode=TwoWay}" />
+                            <CheckBox MinWidth="0" Content="推理标识 ◇ ❖" IsChecked="{x:Bind ViewModel.ShowModelBadge, Mode=TwoWay}"
+                                      ToolTipService.ToolTip="表示模型参与了这个候选。" />
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
             </StackPanel>
         </ui:FoldCard>
 

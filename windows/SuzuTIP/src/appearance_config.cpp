@@ -377,6 +377,8 @@ bool ParseAppearanceJson(const std::string& json, AppearanceConfig& cfg) {
   std::string s;
   if (r.Str("layout", s)) cfg.vertical = s == "vertical";
   r.Bool("show_comment", cfg.show_comment);
+  r.Bool("show_comment_text", cfg.show_comment_text);
+  r.Bool("show_model_badge", cfg.show_model_badge);
   if (r.Str("theme", s)) {
     cfg.theme = s == "light"    ? ThemeMode::kLight
                 : s == "dark"   ? ThemeMode::kDark
@@ -464,6 +466,27 @@ bool ParseAppearanceJson(const std::string& json, AppearanceConfig& cfg) {
         !cfg.background_image.empty() || !cfg.widget_image.empty() || cfg.HasFrame();
   }
   return true;
+}
+
+CommentParts SplitComment(const std::wstring& comment, const AppearanceConfig& cfg) {
+  CommentParts out;
+  const size_t n = comment.size();
+  for (size_t i = 0; i < n; ++i) {
+    const wchar_t ch = comment[i];
+    if (ch == 0x25C7 || ch == 0x25C8 || ch == 0x2756) {
+      out.marks.push_back(ch);
+      if (i + 1 < n && comment[i + 1] == 0xFE0E) out.marks.push_back(comment[++i]);
+    } else {
+      out.text.push_back(ch);
+    }
+  }
+  const size_t first = out.text.find_first_not_of(L' ');
+  out.text = first == std::wstring::npos
+                 ? std::wstring{}
+                 : out.text.substr(first, out.text.find_last_not_of(L' ') - first + 1);
+  if (!cfg.show_comment || !cfg.show_comment_text) out.text.clear();
+  if (!cfg.show_comment || !cfg.show_model_badge) out.marks.clear();
+  return out;
 }
 
 }  // namespace suzu::win::tip

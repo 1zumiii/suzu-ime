@@ -111,6 +111,8 @@ constexpr NumberSpec kBehaviorNumbers[] = {
 };
 constexpr BoolSpec kBehaviorBools[] = {
     {"show_comment", true},
+    {"show_comment_text", true},
+    {"show_model_badge", true},
 };
 constexpr EnumSpec kBehaviorEnums[] = {
     {"layout", "horizontal", "|horizontal|vertical|"},
