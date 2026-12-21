@@ -1,6 +1,10 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices.WindowsRuntime;
+using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Navigation;
 using SuzuSettings.Models;
 using SuzuSettings.Services;
@@ -25,6 +29,9 @@ public sealed partial class AppearancePage : Page
     }
 
     public AppearanceViewModel? ViewModel { get; private set; }
+    private bool _nativePreviewQueued;
+    private WriteableBitmap? _nativeBitmap;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _previewAnimTimer;
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
@@ -33,21 +40,114 @@ public sealed partial class AppearancePage : Page
         if (ViewModel != null)
         {
             ViewModel.SetInstalledFonts(SystemFonts.List());
+            ViewModel.PropertyChanged += OnViewModelPropertyChanged;
             SyncSystemTheme();
         }
         Bindings.Update();
         BasicForm.Attach(ViewModel);
         DecorForm.Attach(ViewModel);
+        QueueNativePreview();
+        UpdatePreviewAnimTimer();
     }
 
     // Frame 每次导航都会新建页面，而视图模型是同一个。离开时停掉 x:Bind 的监听，
     // 否则已卸载的旧页面仍会响应视图模型的变更（外观页因此出现过越界崩溃）。
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
+        StopPreviewAnimTimer();
+        NativePreviewRenderer.Release();
+        if (ViewModel != null)
+        {
+            ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        }
         Bindings.StopTracking();
         BasicForm.Detach();
         DecorForm.Detach();
         base.OnNavigatedFrom(e);
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        QueueNativePreview();
+        UpdatePreviewAnimTimer();
+    }
+
+    private void UpdatePreviewAnimTimer()
+    {
+        bool shouldAnimate = NativePreviewRenderer.IsAvailable && ViewModel is not null &&
+            (!string.IsNullOrEmpty(ViewModel.ToSettings().Extras.Get("experimental_shader") as string) ||
+             (ViewModel.DecorationsEnabled && ViewModel.ToSettings().Extras.Flag("background_scroll")));
+        if (!shouldAnimate)
+        {
+            StopPreviewAnimTimer();
+            return;
+        }
+        if (_previewAnimTimer is null)
+        {
+            _previewAnimTimer = DispatcherQueue.CreateTimer();
+            _previewAnimTimer.Interval = TimeSpan.FromMilliseconds(33);
+            _previewAnimTimer.IsRepeating = true;
+            _previewAnimTimer.Tick += (_, _) => RefreshNativePreview();
+        }
+        if (!_previewAnimTimer.IsRunning)
+        {
+            _previewAnimTimer.Start();
+        }
+    }
+
+    private void StopPreviewAnimTimer()
+    {
+        if (_previewAnimTimer is not null)
+        {
+            _previewAnimTimer.Stop();
+        }
+    }
+
+    private void QueueNativePreview()
+    {
+        if (!NativePreviewRenderer.IsAvailable || ViewModel is null || _nativePreviewQueued) return;
+        _nativePreviewQueued = true;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            _nativePreviewQueued = false;
+            RefreshNativePreview();
+        });
+    }
+
+    private void RefreshNativePreview()
+    {
+        if (ViewModel is not { } vm || !NativePreviewRenderer.IsAvailable)
+        {
+            NativePreviewHost.Visibility = Visibility.Collapsed;
+            FallbackPreviewHost.Visibility = Visibility.Visible;
+            return;
+        }
+        double scale = XamlRoot?.RasterizationScale ?? 1.0;
+        if (scale <= 0.0) scale = 1.0;
+        uint dpi = (uint)Math.Max(96, Math.Round(96.0 * scale));
+        string json = JsonSerializer.Serialize(AppearanceFormat.ToFlat(vm.ToSettings()));
+        if (!NativePreviewRenderer.TryRender(json, vm.UserDir, dpi, vm.SystemIsDark, vm.EffectivePageSize, out var frame) ||
+            frame is null)
+        {
+            NativePreviewHost.Visibility = Visibility.Collapsed;
+            FallbackPreviewHost.Visibility = Visibility.Visible;
+            return;
+        }
+
+        if (_nativeBitmap is null || _nativeBitmap.PixelWidth != frame.FullWidth || _nativeBitmap.PixelHeight != frame.FullHeight)
+        {
+            _nativeBitmap = new WriteableBitmap(frame.FullWidth, frame.FullHeight);
+            NativePreviewImage.Source = _nativeBitmap;
+        }
+        using (Stream stream = _nativeBitmap.PixelBuffer.AsStream())
+        {
+            stream.Write(frame.PbgraPixels, 0, frame.PbgraPixels.Length);
+        }
+        _nativeBitmap.Invalidate();
+        NativePreviewImage.Width = frame.FullWidth / scale;
+        NativePreviewImage.Height = frame.FullHeight / scale;
+        NativePreviewHost.Visibility = Visibility.Visible;
+        FallbackPreviewHost.Visibility = Visibility.Collapsed;
     }
 
     /// <summary>“跟随系统”时预览按设置程序当前的深浅色画。</summary>

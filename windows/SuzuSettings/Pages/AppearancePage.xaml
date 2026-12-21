@@ -54,6 +54,12 @@
                 <Border x:Name="Backdrop" Grid.Row="1" CornerRadius="8" Padding="32,56,32,28"
                         Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}">
                     <Grid x:Name="PreviewHost" HorizontalAlignment="Center">
+                        <!-- 与 SuzuServer 同源的原生 Direct2D/DirectWrite 实时预览 -->
+                        <Grid x:Name="NativePreviewHost" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Image x:Name="NativePreviewImage" Stretch="Fill" />
+                        </Grid>
+                        <!-- 开发态缺失 SuzuControl.dll 时的 XAML 回退预览 -->
+                        <Grid x:Name="FallbackPreviewHost" HorizontalAlignment="Center">
                         <ui:SoftShadow Look="{x:Bind ViewModel.PanelLook, Mode=OneWay}"
                                        Radius="{x:Bind ViewModel.CornerRadius, Mode=OneWay}" />
                         <Border x:Name="PanelBorder" SizeChanged="Panel_SizeChanged"
@@ -141,6 +147,7 @@
                             </Grid>
                         </Border>
                         <ui:DecorPreviewLayer x:Name="FrontLayer" Overlay="True" Decor="{x:Bind ViewModel.Decor, Mode=OneWay}" />
+                        </Grid>
                     </Grid>
                 </Border>
             </Grid>

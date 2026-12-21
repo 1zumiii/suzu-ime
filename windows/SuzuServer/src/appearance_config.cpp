@@ -461,6 +461,32 @@ bool ParseAppearanceJson(const std::string& json, AppearanceConfig& cfg) {
   r.Num("widget_y", -160.0f, 160.0f, cfg.widget_y);
 
   ReadFrame(r, cfg);
+  // Render Core 实验管线字段（可选，缺省保持经典模式）
+  r.Str("render_template", cfg.render_template);
+  r.Str("experimental_shader", cfg.experimental_shader);
+  if (r.Has("panel_gradient_end")) {
+    uint32_t c = 0;
+    const uint32_t sentinel = 0x12345678u;
+    c = sentinel;
+    r.Color("panel_gradient_end", c);
+    if (c != sentinel) {
+      cfg.has_panel_gradient = true;
+      cfg.panel_gradient_end = c;
+    }
+  }
+  r.Num("panel_gradient_angle", -360.0f, 360.0f, cfg.panel_gradient_angle);
+  if (r.Has("highlight_gradient_end")) {
+    uint32_t c = 0;
+    const uint32_t sentinel = 0x12345678u;
+    c = sentinel;
+    r.Color("highlight_gradient_end", c);
+    if (c != sentinel) {
+      cfg.has_highlight_gradient = true;
+      cfg.highlight_gradient_end = c;
+    }
+  }
+  r.Num("highlight_gradient_angle", -360.0f, 360.0f, cfg.highlight_gradient_angle);
+  r.Bool("glass_sheen", cfg.glass_sheen);
   // 缺开关的旧配置：原来显示着装饰就算开着
   if (!r.Bool("decorations_enabled", cfg.decorations_enabled)) {
     cfg.decorations_enabled =

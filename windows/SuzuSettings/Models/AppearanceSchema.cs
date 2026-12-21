@@ -103,6 +103,13 @@ public static class AppearanceSchema
         Num("badge_scale", S, 1, 0.5, 2, "badgeScale"),
         Num("badge_offset_x", S, 0, -8, 8, "badgeOffsetX"),
         Num("badge_offset_y", S, 0, -8, 8, "badgeOffsetY"),
+        Pick("render_template", S, "classic", "renderTemplate", "classic", "pill", "card_grid", "minimal_inline"),
+        Pick("experimental_shader", S, "", "experimentalShader", "", "liquid_prism", "celestial_orrery"),
+        Col("panel_gradient_end", S, "", "panelGradientEndHex"),
+        Num("panel_gradient_angle", S, 135, -360, 360, "panelGradientAngle"),
+        Col("highlight_gradient_end", S, "", "highlightGradientEndHex"),
+        Num("highlight_gradient_angle", S, 0, -360, 360, "highlightGradientAngle"),
+        Flag("glass_sheen", S, false, "glassSheen"),
 
         Flag("decorations_enabled", D, false, "decorationsEnabled"),
         FileKey("background_image", "backgroundImage"),

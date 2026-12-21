@@ -38,7 +38,7 @@ class CandidateSkin {
   // 需要解码的图片交给线程池异步解码，完成后向 notify_hwnd 投递 notify_msg（解码期间按无装饰画）。
   // 返回 true 表示当前已有同步变化（如关闭装饰、清空图片或整图切线变化）。
   bool BeginSync(const AppearanceConfig& cfg, const std::wstring& user_dir,
-                 HWND notify_hwnd, UINT notify_msg);
+                 HWND notify_hwnd, UINT notify_msg, bool synchronous = false);
   // 在窗口线程收到 notify_msg 后调用：把后台解码结果换入当前槽位。返回 true 表示画面有变化。
   bool ApplyAsyncResults(const AppearanceConfig& cfg);
   // 窗口销毁前调用：作废在途的后台解码（不再向已销毁的窗口投递消息），并撤掉在途槽位的解码中标记。

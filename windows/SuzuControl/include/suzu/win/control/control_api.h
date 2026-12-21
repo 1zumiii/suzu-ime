@@ -71,7 +71,32 @@ SUZU_WIN_CONTROL_API int32_t suzu_win_control_invoke(
     const char* payload_json_utf8,
     SuzuControlInvokeResult* out_result);
 
+typedef struct SuzuControlPreviewResult {
+  uint32_t struct_size;
+  int32_t full_w;
+  int32_t full_h;
+  int32_t panel_x;
+  int32_t panel_y;
+  int32_t panel_w;
+  int32_t panel_h;
+  // Owned premultiplied BGRA pixels (full_w * full_h * 4); release with suzu_win_control_free_bytes.
+  uint8_t* pbgra_pixels;
+  uint32_t pbgra_size;
+} SuzuControlPreviewResult;
+
 SUZU_WIN_CONTROL_API void suzu_win_control_free_string(char* str);
+SUZU_WIN_CONTROL_API void suzu_win_control_free_bytes(uint8_t* buf);
+SUZU_WIN_CONTROL_API void suzu_win_control_release_preview(void);
+
+// Renders a live candidate preview using the exact same Suzu Render Core + Direct2D/DirectWrite
+// pipeline as SuzuServer (including skins under user_dir\skins).
+SUZU_WIN_CONTROL_API int32_t suzu_win_control_render_preview(
+    const char* appearance_json_utf8,
+    const char* user_dir_utf8,
+    uint32_t dpi,
+    uint8_t system_dark,
+    int32_t page_size,
+    SuzuControlPreviewResult* out_result);
 
 #ifdef __cplusplus
 }

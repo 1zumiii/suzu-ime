@@ -5,12 +5,13 @@ add_library(suzu_renderer STATIC
   src/candidate_skin.cpp
   src/candidate_renderer.cpp
   src/candidate_renderer_appearance.cpp
+  src/celestial_orrery.cpp
   src/candidate_window_helpers.cpp
   src/skin_geometry.cpp
   src/render_service.cpp
 )
 target_compile_features(suzu_renderer PUBLIC cxx_std_17)
-target_link_libraries(suzu_renderer PUBLIC suzu_win_pipe suzu_win_skin d2d1 dwrite ole32 user32 gdi32)
+target_link_libraries(suzu_renderer PUBLIC suzu_win_pipe suzu_win_skin suzu_render_core d2d1 dwrite ole32 user32 gdi32)
 if(MSVC)
   target_compile_options(suzu_renderer PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
 endif()

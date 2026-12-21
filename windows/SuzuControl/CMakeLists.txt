@@ -8,9 +8,11 @@ target_include_directories(SuzuControl
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
   PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../SuzuServer/src"
 )
 target_link_libraries(SuzuControl
   PRIVATE
+    suzu_renderer
     suzu_win_pipe
     suzu_win_protocol
 )

@@ -1,10 +1,16 @@
 #define SUZU_WIN_CONTROL_EXPORTS
 #include <suzu/win/control/control_api.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
+
+#include "appearance_config.h"
+#include "candidate_renderer.h"
+#include "candidate_skin.h"
 
 #include <suzu/win/protocol/errors.h>
 #include <suzu/win/protocol/frame.h>
@@ -320,6 +326,110 @@ int32_t suzu_win_control_invoke(const char* pipe_name_utf8,
 
     out_result->action_status = ctrl_resp.status_code;
     out_result->result_json = DupString(ctrl_resp.result_json);
+    return SUZU_CONTROL_OK;
+  } catch (...) {
+    return SUZU_CONTROL_INTERNAL_ERROR;
+  }
+}
+
+void suzu_win_control_free_bytes(uint8_t* buf) {
+  std::free(buf);
+}
+
+namespace {
+thread_local std::unique_ptr<suzu::win::tip::CandidateRenderer> g_tl_preview_renderer;
+}  // namespace
+
+void suzu_win_control_release_preview(void) {
+  g_tl_preview_renderer.reset();
+}
+
+int32_t suzu_win_control_render_preview(
+    const char* appearance_json_utf8,
+    const char* user_dir_utf8,
+    uint32_t dpi,
+    uint8_t system_dark,
+    int32_t page_size,
+    SuzuControlPreviewResult* out_result) {
+  if (out_result == nullptr ||
+      out_result->struct_size != sizeof(SuzuControlPreviewResult) ||
+      appearance_json_utf8 == nullptr || appearance_json_utf8[0] == '\0') {
+    return SUZU_CONTROL_INVALID_ARGUMENT;
+  }
+  out_result->full_w = 0;
+  out_result->full_h = 0;
+  out_result->panel_x = 0;
+  out_result->panel_y = 0;
+  out_result->panel_w = 0;
+  out_result->panel_h = 0;
+  out_result->pbgra_pixels = nullptr;
+  out_result->pbgra_size = 0;
+
+  try {
+    suzu::win::tip::AppearanceConfig ap{};
+    if (!suzu::win::tip::ParseAppearanceJson(appearance_json_utf8, ap)) {
+      return SUZU_CONTROL_INVALID_ARGUMENT;
+    }
+
+    std::wstring user_dir;
+    if (user_dir_utf8 != nullptr && user_dir_utf8[0] != '\0') {
+      Utf8ToWide(user_dir_utf8, user_dir);
+    }
+
+    // 与设置页预览一致的示例候选（含首项推理标识 ◇ 与翻页状态）
+    static const char* kWords[9] = {
+        "\xE4\xBD\xA0\xE5\xA5\xBD\xE4\xB8\x96\xE7\x95\x8C",  // 你好世界
+        "\xE4\xBD\xA0\xE5\xA5\xBD",                          // 你好
+        "\xE6\x8B\x9F\xE5\xA5\xBD",                          // 拟好
+        "\xE6\xB3\xA5\xE5\x9A\x8E",                          // 泥嚎
+        "\xE4\xBD\xA0\xE8\xB1\xAA",                          // 你豪
+        "\xE5\xA6\xAE\xE5\xA5\xBD",                          // 妮好
+        "\xE9\x9C\x93\xE8\x99\xB9",                          // 霓虹
+        "\xE9\x80\x86\xE8\xA1\x8C",                          // 逆行
+        "\xE6\xB3\xA5\xE6\xB2\xB3",                          // 泥河
+    };
+    const int count = std::clamp(page_size <= 0 ? 5 : page_size, 1, 9);
+    suzu::win::protocol::SnapshotResponse snap{};
+    snap.preedit = "ni hao shi jie";
+    snap.highlighted = 0;
+    snap.page_no = 0;
+    snap.is_last_page = false;
+    snap.ai_state = 3;  // SUZU_AI_READY (✦ AI)
+    snap.candidates.reserve(static_cast<size_t>(count));
+    for (int i = 0; i < count; ++i) {
+      suzu::win::protocol::CandidateItem item{};
+      item.label = std::to_string(i + 1);
+      item.text = kWords[i];
+      if (i == 0) item.comment = "\xE2\x97\x87";  // ◇
+      snap.candidates.push_back(std::move(item));
+    }
+
+    static std::shared_ptr<suzu::win::tip::CandidateSkin::Cache> shared_cache =
+        std::make_shared<suzu::win::tip::CandidateSkin::Cache>();
+    if (!g_tl_preview_renderer) {
+      g_tl_preview_renderer =
+          std::make_unique<suzu::win::tip::CandidateRenderer>(L"", shared_cache);
+    }
+
+    suzu::win::tip::CandidateRenderer::PreviewOutput pv{};
+    if (!g_tl_preview_renderer->RenderPreview(ap, user_dir, dpi == 0 ? 96u : dpi, system_dark != 0, snap, pv) ||
+        pv.pbgra.empty()) {
+      return SUZU_CONTROL_INTERNAL_ERROR;
+    }
+
+    auto* buf = static_cast<uint8_t*>(std::malloc(pv.pbgra.size()));
+    if (buf == nullptr) {
+      return SUZU_CONTROL_INTERNAL_ERROR;
+    }
+    std::memcpy(buf, pv.pbgra.data(), pv.pbgra.size());
+    out_result->full_w = pv.full_w;
+    out_result->full_h = pv.full_h;
+    out_result->panel_x = pv.panel_x;
+    out_result->panel_y = pv.panel_y;
+    out_result->panel_w = pv.panel_w;
+    out_result->panel_h = pv.panel_h;
+    out_result->pbgra_pixels = buf;
+    out_result->pbgra_size = static_cast<uint32_t>(pv.pbgra.size());
     return SUZU_CONTROL_OK;
   } catch (...) {
     return SUZU_CONTROL_INTERNAL_ERROR;

@@ -119,7 +119,7 @@ void CandidateSkin::Reset(Image& img) noexcept {
 }
 
 bool CandidateSkin::BeginSync(const AppearanceConfig& cfg, const std::wstring& user_dir,
-                              HWND notify_hwnd, UINT notify_msg) {
+                              HWND notify_hwnd, UINT notify_msg, bool synchronous) {
   if (!cfg.decorations_enabled || user_dir.empty()) {
     if (cache_) {
       std::lock_guard<std::mutex> lock(cache_->mu);
@@ -257,6 +257,77 @@ bool CandidateSkin::BeginSync(const AppearanceConfig& cfg, const std::wstring& u
       sliced_ = true;
       changed = true;
     }
+  }
+
+  if (!jobs.empty() && synchronous) {
+    // 同步解码路径：供设置页实时预览首帧即出皮肤图，不依赖异步窗口消息
+    auto decode_one = [](const DecodeJob& job) -> CompletedSlot {
+      std::unique_lock<std::mutex> decode;
+      if (job.entry) {
+        decode = std::unique_lock<std::mutex>(job.entry->decode);
+        if (job.entry->ready.load(std::memory_order_acquire)) {
+          CompletedSlot hit = job.entry->result;
+          hit.gen = job.gen;
+          return hit;
+        }
+      }
+      CompletedSlot out;
+      out.kind = job.kind;
+      out.piece_index = job.piece_index;
+      out.gen = job.gen;
+      out.path = job.path;
+      out.mtime = job.mtime;
+      try {
+        ::suzu::win::skin::Animation anim;
+        if (::suzu::win::skin::DecodeFile(job.path, anim, job.max_frames, job.limits) &&
+            anim.width > 0 && anim.height > 0) {
+          const size_t bytes = static_cast<size_t>(anim.width) * anim.height * 4;
+          for (size_t i = 0; i < anim.frames.size(); ++i) {
+            std::vector<uint8_t>& buf = anim.frames[i];
+            if (buf.size() < bytes) break;
+            for (size_t p = 0; p < bytes; p += 4) {
+              const uint8_t r = buf[p];
+              const uint8_t g = buf[p + 1];
+              const uint8_t bl = buf[p + 2];
+              const uint8_t a = buf[p + 3];
+              buf[p] = Premul(bl, a);
+              buf[p + 1] = Premul(g, a);
+              buf[p + 2] = Premul(r, a);
+              buf[p + 3] = a;
+            }
+            out.frames.push_back(std::make_shared<const std::vector<uint8_t>>(std::move(buf)));
+            out.delays.push_back(i < anim.delays.size() ? anim.delays[i] : 0.1);
+          }
+          if (!out.frames.empty()) {
+            out.w = anim.width;
+            out.h = anim.height;
+          }
+        }
+      } catch (...) {
+        out.frames.clear();
+        out.delays.clear();
+        out.w = 0;
+        out.h = 0;
+      }
+      if (job.entry && !out.frames.empty()) {
+        job.entry->result = out;
+        job.entry->ready.store(true, std::memory_order_release);
+      }
+      return out;
+    };
+    if (async_state_) {
+      std::vector<CompletedSlot> results;
+      results.reserve(jobs.size());
+      for (const DecodeJob& job : jobs) results.push_back(decode_one(job));
+      {
+        std::lock_guard<std::mutex> lock(async_state_->mu);
+        for (auto& r : results) async_state_->completed.push_back(std::move(r));
+      }
+      changed = ApplyAsyncResults(cfg) || changed;
+    } else {
+      DropAllPending();
+    }
+    return changed;
   }
 
   if (!jobs.empty() && (notify_hwnd || cache_) && async_state_) {

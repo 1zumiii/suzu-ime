@@ -80,6 +80,8 @@ constexpr NumberSpec kBasicNumbers[] = {
     {"badge_scale", 0.5, 2, 1},
     {"badge_offset_x", -8, 8, 0},
     {"badge_offset_y", -8, 8, 0},
+    {"panel_gradient_angle", -360, 360, 135},
+    {"highlight_gradient_angle", -360, 360, 0},
 };
 constexpr BoolSpec kBasicBools[] = {
     {"bold_highlight", false},
@@ -87,6 +89,7 @@ constexpr BoolSpec kBasicBools[] = {
     {"show_ai_badge", true},
     {"border_per_side", false},
     {"highlight_shadow", false},
+    {"glass_sheen", false},
 };
 // 自定义配色（theme 为 custom 时候选框使用）。默认值为内置浅色配色，便于从“浅色”改起。
 constexpr ColorSpec kBasicColors[] = {
@@ -103,6 +106,8 @@ constexpr ColorSpec kBasicColors[] = {
 constexpr EnumSpec kBasicEnums[] = {
     {"theme", "system", "|system|light|dark|custom|"},
     {"shadow_mode", "system", "|system|custom|none|"},
+    {"render_template", "classic", "|classic|pill|card_grid|minimal_inline|"},
+    {"experimental_shader", "", "||liquid_prism|celestial_orrery|"},
 };
 
 // 行为项：不属于基础样式。
@@ -365,7 +370,9 @@ bool WriteBasic(Writer& w, const std::string& prefix) {
   for (const ColorSpec& c : kBasicColors) {
     if (!w.Color(c, prefix)) return false;
   }
-  return w.OptionalColor(prefix + "color_ai_badge");
+  return w.OptionalColor(prefix + "color_ai_badge") &&
+         w.OptionalColor(prefix + "panel_gradient_end") &&
+         w.OptionalColor(prefix + "highlight_gradient_end");
 }
 
 // 分块边框的一块：有图片时才写缩放、偏移等参数。像素画缩放取 1～8 的整数，其余 0.25～2。

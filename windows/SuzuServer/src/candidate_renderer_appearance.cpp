@@ -98,6 +98,13 @@ void CandidateRenderer::UpdateCanvas() {
                                                     ap.shadow.offset_x * s,
                                                     ap.shadow.offset_y * s));
   }
+  if (ap.experimental_shader == "celestial_orrery" && !toast_mode_) {
+    // 给悬浮 3D 八面体晶体与外扩倾斜金属星环留足空间，突破矩形边界
+    const float ox = 36.0f * s;
+    const float ot = 32.0f * s;
+    const float ob = 28.0f * s;
+    canvas = skin::Union(canvas, skin::RectF{-ox, -ot, w + ox, h + ob});
+  }
   if (ap.decorations_enabled && !toast_mode_) {
     if (skin_.HasFrame()) canvas = skin::Union(canvas, skin_.FrameCanvas(ap, w, h, s));
     skin::RectF widget{};
@@ -116,7 +123,9 @@ double CandidateRenderer::AnimationElapsed() const noexcept {
 void CandidateRenderer::UpdateAnimationTimer() {
   if (hwnd_ == nullptr) return;
   UINT ms = 0;
-  if (appearance_.decorations_enabled && visible_) {
+  if (visible_ && !toast_mode_ && !appearance_.experimental_shader.empty()) {
+    ms = 33;  // 实时实验光场 / 流光边框：30fps 丝滑驱动，隐藏即停
+  } else if (appearance_.decorations_enabled && visible_) {
     const bool widget = has_rows_ && !toast_mode_ && skin_.HasWidget();
     ms = skin_.NextFrameDelayMs(appearance_, widget, AnimationElapsed(), scale_);
   }
@@ -146,13 +155,14 @@ bool CandidateRenderer::HandleSkinMessage(HWND hwnd, UINT msg, WPARAM wparam, LP
   if (msg == WM_TIMER && wparam == kAnimTimerId) {
     if (visible_) {
       const double elapsed = AnimationElapsed();
+      const bool live_shader = !toast_mode_ && !appearance_.experimental_shader.empty();
       const int cur_scroll =
           skin_.ScrollPixelOffset(appearance_, static_cast<float>(width_),
                                   static_cast<float>(height_), elapsed, scale_);
       const bool widget = has_rows_ && !toast_mode_ && skin_.HasWidget();
       const size_t cur_frame = widget ? skin_.WidgetFrameIndex(elapsed) : 0;
-      // 滚动取整后像素位置没变且挂件帧号没变时跳过整窗重画（W4）
-      if (cur_scroll != last_scroll_px_ || cur_frame != last_widget_frame_) {
+      // 滚动取整后像素位置没变且挂件帧号没变时跳过整窗重画（W4）；实时光场每帧重绘
+      if (live_shader || cur_scroll != last_scroll_px_ || cur_frame != last_widget_frame_) {
         Render();
       }
       UpdateAnimationTimer();
