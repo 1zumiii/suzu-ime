@@ -340,12 +340,27 @@ struct ModelLibrary: Sendable {
 
         let files = Files(directory: staging)
         let total = Double(model.size + model.vocab_size)
-        // 按应用级模型下载线路排序（手动选择或启动探测结果）；一个源失败就换下一个，文件均按 SHA-256 校验。
-        let sources = NetworkRoutes.shared.orderedModelPairs(
+        // 按应用级模型下载线路排序（手动选择或启动探测结果）；自动模式下对前两位做 1 MB 测速排序，手动线路不测速。
+        var sources = NetworkRoutes.shared.orderedModelPairs(
             repo: model.repo, revision: model.revision,
             weightsFile: model.file, vocabFile: model.file + ".vocab.txt",
             weightsSHA256: model.sha256, vocabSHA256: model.vocab_sha256
         )
+        if NetworkRoutes.shared.snapshot.config.modelRoute == .auto, sources.count >= 2 {
+            let top = Array(sources.prefix(2))
+            let fastWeights = await RangeDownloader.orderBySpeed(top.map(\.weights))
+            var reordered: [(weights: URL, vocab: URL)] = []
+            for url in fastWeights {
+                if let pair = top.first(where: { $0.weights == url }) {
+                    reordered.append(pair)
+                }
+            }
+            for pair in top where !reordered.contains(where: { $0.weights == pair.weights }) {
+                reordered.append(pair)
+            }
+            reordered.append(contentsOf: sources.dropFirst(2))
+            sources = reordered
+        }
         var lastError: Error?
         var downloaded = false
         for source in sources {

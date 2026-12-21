@@ -88,6 +88,7 @@ class T9Test : BehaviorSpec({
             T9.display("6442", "ni fa", "64 42") shouldBe "ni fa"
             T9.display("64426", "li hao", "64 426") shouldBe "li hao"
             T9.display("6442688", "ni fa", "64 426 88") shouldBe "ni fa 88"
+            T9.display("644", "ni hao", "64 4") shouldBe null
             T9.display("ni426", "mi hao", "ni 426") shouldBe null
             T9.display("64426", null) shouldBe null
             T9.display("64426", "～") shouldBe null

@@ -490,7 +490,12 @@ final class SettingsStore: ObservableObject {
                 AppUpdater.postStateChanged()
                 if let avail = AppUpdater.hasAvailableUpdate(state: next, current: current),
                    !self.isUpdatePreview {
-                    self.updatePhase = .available(avail)
+                    switch self.updatePhase {
+                    case .checking, .downloading, .readyToInstall:
+                        break
+                    default:
+                        self.updatePhase = .available(avail)
+                    }
                 }
             } catch {
                 // 静默检查失败不打扰用户

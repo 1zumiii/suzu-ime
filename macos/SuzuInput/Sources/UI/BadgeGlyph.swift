@@ -45,16 +45,31 @@ enum BadgeGlyph {
         if text && badge { return comment.isEmpty ? nil : comment }
         guard text || badge else { return nil }
         var words = "", marks = ""
-        var rest = comment
+        var restScalars = Array(comment.unicodeScalars)
         for mark in custom where !mark.isEmpty {
-            while let r = rest.range(of: mark) {
-                marks += rest[r]
-                rest.replaceSubrange(r, with: " ")
+            let needle = Array(mark.unicodeScalars)
+            var out: [UnicodeScalar] = []
+            var i = 0
+            while i < restScalars.count {
+                if i + needle.count <= restScalars.count,
+                   Array(restScalars[i..<(i + needle.count)]) == needle {
+                    marks.unicodeScalars.append(contentsOf: needle)
+                    i += needle.count
+                    // 自定义标志后若紧跟文本变体选择符 U+FE0E，一并归入标志段
+                    if i < restScalars.count, restScalars[i].value == 0xFE0E {
+                        marks.unicodeScalars.append(restScalars[i])
+                        i += 1
+                    }
+                    out.append(" ")
+                } else {
+                    out.append(restScalars[i])
+                    i += 1
+                }
             }
+            restScalars = out
         }
-        var scalars = rest.unicodeScalars.makeIterator()
         var pendingMark = false
-        while let u = scalars.next() {
+        for u in restScalars {
             switch u.value {
             case 0x25C7, 0x25C8, 0x2756: marks.unicodeScalars.append(u); pendingMark = true
             case 0xFE0E where pendingMark: marks.unicodeScalars.append(u)

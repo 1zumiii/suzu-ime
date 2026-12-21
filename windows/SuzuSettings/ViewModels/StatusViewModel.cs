@@ -150,9 +150,8 @@ public sealed partial class StatusViewModel : PageViewModelBase
 
     private void OnNetworkRoutesChanged()
     {
-        NetworkRouteSnapshot snap = NetworkRoutes.Shared.Snapshot;
-        if (_uiContext != null) _uiContext.Post(_ => BindNetworkRoutes(snap), null);
-        else BindNetworkRoutes(snap);
+        if (_uiContext != null) _uiContext.Post(_ => BindNetworkRoutes(NetworkRoutes.Shared.Snapshot), null);
+        else BindNetworkRoutes(NetworkRoutes.Shared.Snapshot);
     }
 
     private void BindNetworkRoutes(NetworkRouteSnapshot snap)

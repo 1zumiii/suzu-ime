@@ -543,9 +543,14 @@ class InputSession(
             val before = engine.snapshot.value
             val nextAscii = !before.asciiMode
             var pending = before.rawInput.ifEmpty { before.preedit }.ifEmpty { before.composition.text }
-            // 九键一个键对应几个字母，拼音没法确定：先上屏中文首选，再切英文（切后引擎重新切分，会上屏数字串）
+            // 九键一个键对应几个字母，拼音没法确定：输入码达到 2 个键或已有部分选词时先上屏中文首选再切英文；
+            // 只按了 1 个键且未选词时直接清空，避免误上屏单字并记进用户词库。
             if (Pages.t9Enabled && before.rawInput.any(T9::isDigitKey)) {
-                applyEngineOutput(engine.commitComposition().commits)
+                if (before.composition.selStart == 0 && before.rawInput.count(T9::isDigitKey) < 2) {
+                    engine.clearComposition()
+                } else {
+                    applyEngineOutput(engine.commitComposition().commits)
+                }
                 pending = ""
             }
             effects.record(Effect.ENGINE_OPTION, "ascii_mode=$nextAscii")

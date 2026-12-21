@@ -173,12 +173,18 @@ object T9 {
 
     /**
      * 模糊音时按音节对应：Rime 编码里的每段数字是一个音节，首选拼音的音节按顺序替换前几段，多出的数字段原样跟在后面。
-     * 只在各段都是数字时这样做（拼音栏定下的字母要和读音一致，不能替换），首选的音节比数字段多时返回 null
+     * 只在各段都是数字、且每段长度与对应拼音音节吻合（允许差 1 位平翘舌/前后鼻音，排除单键简拼补全）时才替换，
+     * 避免没开模糊音按 644 时把未按完的 4 显示成 hao。
      */
     private fun bySyllable(preedit: String, py: String): String? {
         val segs = preedit.split(' ', '\'').filter { it.isNotEmpty() }
         val syl = py.split(' ', '\'').filter { it.isNotEmpty() }
         if (segs.isEmpty() || syl.size > segs.size || segs.any { s -> s.any { !isDigitKey(it) } }) return null
+        for (i in syl.indices) {
+            val dLen = segs[i].length
+            val sLen = syl[i].length
+            if ((dLen == 1 && sLen > 1) || dLen + 1 < sLen) return null
+        }
         return (syl + segs.drop(syl.size)).joinToString(" ")
     }
 }

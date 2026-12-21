@@ -233,7 +233,7 @@ public sealed partial class AboutViewModel : PageViewModelBase
     /// <summary>更新状态变了（检查、跳过）时通知壳层刷新导航上的新版本标记。</summary>
     public Action? UpdateStateChanged { get; init; }
 
-    private void BindUpdateState()
+    public void BindUpdateState()
     {
         if (_updater == null) return;
         UpdateStateChanged?.Invoke();

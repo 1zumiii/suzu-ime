@@ -44,8 +44,8 @@ final class UpdateNotifier: NSObject, UNUserNotificationCenterDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
             self?.checkIfDue()
         }
-        // 进程长驻时每 6 小时轮询一次
-        timer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
+        // 进程长驻时每小时轮询一次，由 AppUpdater.shouldAutoCheck 按 6 小时判断到期，避免卡边界隔次跳过
+        timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.checkIfDue() }
         }
     }
@@ -79,6 +79,8 @@ final class UpdateNotifier: NSObject, UNUserNotificationCenterDelegate {
         let now = Date()
         guard AppUpdater.shouldAutoCheck(state: state, now: now, interval: interval) else { return }
 
+        // 重载磁盘上的线路偏好，用户在设置里改完线路后无需重登即可生效
+        NetworkRoutes.shared.bind(userDataDir: dir)
         let current = AppUpdater.currentVersion
         Task.detached(priority: .utility) { [weak self] in
             do {

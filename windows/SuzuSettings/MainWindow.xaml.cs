@@ -167,6 +167,7 @@ public sealed partial class MainWindow : Window
         SelectPage("about");
         if (ViewModel.PageFor("about") is AboutViewModel about)
         {
+            about.BindUpdateState();
             about.ShowUpdateCommand.Execute(null);
         }
     }

@@ -366,12 +366,14 @@ public static class UpdateService
                 url => DownloadFromAsync(release, url, release.AssetSha256, current, progress, ct), ct);
         }
 
-        // 应用级线路偏好走镜像时，先走镜像，失败再兜底 GitHub
+        // 应用级线路偏好走镜像时，先走镜像，失败再兜底 GitHub（不再重复试镜像）
+        bool mirrorTried = false;
         if (release.AssetUrl.StartsWith("https://github.com/", StringComparison.Ordinal) &&
             NetworkRoutes.Shared.Snapshot.PrefersMirrorForResources &&
             await ReleaseMirror.FetchAsync(current, ct) is { } preferredMirror &&
             preferredMirror.AssetName == release.AssetName)
         {
+            mirrorTried = true;
             try
             {
                 return await ReleaseMirror.FirstOfAsync(ReleaseMirror.Alternates(preferredMirror.AssetUrl),
@@ -388,6 +390,7 @@ public static class UpdateService
             return await DownloadFromAsync(release, release.AssetUrl, release.AssetSha256, current, progress, ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested &&
+                                   !mirrorTried &&
                                    release.AssetUrl.StartsWith("https://github.com/", StringComparison.Ordinal) &&
                                    ex is HttpRequestException or IOException or InvalidDataException or TaskCanceledException)
         {

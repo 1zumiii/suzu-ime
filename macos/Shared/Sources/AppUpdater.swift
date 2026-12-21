@@ -374,9 +374,11 @@ enum AppUpdater {
                 try await download(release, from: $0, sha256: release.assetSHA256, progress: progress)
             }
         }
-        // 应用级线路偏好走镜像（手动选择镜像或启动探测发现 GitHub 不通）时，先走镜像，失败再兜底 GitHub
+        // 应用级线路偏好走镜像（手动选择镜像或启动探测发现 GitHub 不通）时，先走镜像，失败再兜底 GitHub（不再重复试镜像）
+        var mirrorTried = false
         if release.assetURL.host == "github.com", NetworkRoutes.shared.snapshot.prefersMirrorForResources,
            let mirror = try? await fetchMirrorRelease(), mirror.assetName == release.assetName {
+            mirrorTried = true
             do {
                 return try await ReleaseMirror.firstSuccess(ReleaseMirror.alternates(mirror.assetURL)) {
                     try await download(release, from: $0, sha256: release.assetSHA256 ?? mirror.assetSHA256, progress: progress)
@@ -389,7 +391,7 @@ enum AppUpdater {
             return try await download(release, from: release.assetURL, sha256: release.assetSHA256, progress: progress)
         } catch {
             guard !ReleaseMirror.isCancellation(error) else { throw error }
-            guard release.assetURL.host == "github.com",
+            guard !mirrorTried, release.assetURL.host == "github.com",
                   let mirror = try? await fetchMirrorRelease(), mirror.assetName == release.assetName else { throw error }
             return try await ReleaseMirror.firstSuccess(ReleaseMirror.alternates(mirror.assetURL)) {
                 try await download(release, from: $0, sha256: release.assetSHA256 ?? mirror.assetSHA256, progress: progress)

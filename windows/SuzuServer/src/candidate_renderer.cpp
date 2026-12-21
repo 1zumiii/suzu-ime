@@ -96,6 +96,8 @@ bool CandidateRenderer::EnsureTextFormat(UINT dpi) {
     return true;
   }
   SafeRelease(format_);
+  ref_line_valid_ = false;
+  ref_format_ = nullptr;
   scale_ = static_cast<float>(dpi) / 96.0f;
   // 系统里没有这个字体时 DirectWrite 自动回退，不会失败。
   if (FAILED(dwrite_->CreateTextFormat(
@@ -556,6 +558,8 @@ void CandidateRenderer::Destroy() {
   SafeRelease(rt_);
   ReleaseDib();
   SafeRelease(format_);
+  ref_line_valid_ = false;
+  ref_format_ = nullptr;
   format_dpi_ = 0;
   format_font_size_ = 0.0f;
   SafeRelease(bundled_fonts_);

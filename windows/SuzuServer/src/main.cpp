@@ -1022,7 +1022,7 @@ int RunServerMain(int argc, wchar_t** argv) {
       RunOnCoreQueue(core_queue, [&]() { dispatcher.TriggerSyncUserData(); });
     };
     tc.on_notification_click = [settings_exe]() {
-      ShellExecuteW(nullptr, L"open", settings_exe.c_str(), L"--page status", nullptr,
+      ShellExecuteW(nullptr, L"open", settings_exe.c_str(), L"--show-update", nullptr,
                     SW_SHOWNORMAL);
     };
     tc.on_open_user_dir = [user_dir_w]() {
@@ -1048,7 +1048,7 @@ int RunServerMain(int argc, wchar_t** argv) {
                          [&tray_icon](const std::wstring& version) {
                            tray_icon.ShowNotification(
                                L"Suzu 有新版本 " + version,
-                               L"点这里打开设置的“状态与诊断”页下载安装。");
+                               L"点这里查看更新。");
                          });
     }
   }

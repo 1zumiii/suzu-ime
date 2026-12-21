@@ -308,6 +308,12 @@ public sealed partial class ModelDownloadService : IModelDownloadService
             string? sha = IsSha256(item.Sha256) ? item.Sha256 : null;
             string? vocabSha = IsSha256(item.VocabSha256) ? item.VocabSha256 : null;
             sources = NetworkRoutes.Shared.OrderedModelPairs(item.Repo, item.Revision, item.File, vocabRemote, sha, vocabSha);
+            if (NetworkRoutes.Shared.Snapshot.Config.ModelRoute == ModelRoutePreference.Auto &&
+                sources.Count >= 2 &&
+                ReadTransferState(modelPath, item.SizeBytes)?.Done != item.SizeBytes)
+            {
+                sources = await OrderTopSourcesBySpeedAsync(sources, 2, cancellationToken);
+            }
         }
         else
         {
@@ -374,41 +380,58 @@ public sealed partial class ModelDownloadService : IModelDownloadService
     /// 下载前给每个源取 1 MB 测速，快的排前面；测速失败的排最后但仍会尝试。
     /// 原来固定先连 huggingface.co，只有失败才换镜像，慢但没断时会一直慢下去。
     /// </summary>
+    private static async Task<double> ProbeUrlSpeedAsync(string url, CancellationToken cancellationToken)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cts.CancelAfter(TimeSpan.FromSeconds(5));
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        long got = 0;
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 1024 * 1024 - 1);
+            using HttpResponseMessage resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+            if (!resp.IsSuccessStatusCode) return -1;
+            await using Stream s = await resp.Content.ReadAsStreamAsync(cts.Token);
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while (got < 1024 * 1024 && (n = await s.ReadAsync(buf, cts.Token)) > 0) got += n;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // 5 秒没测完：按已收到的字节算速度
+        }
+        catch (HttpRequestException)
+        {
+            return -1;
+        }
+        double secs = Math.Max(sw.Elapsed.TotalSeconds, 0.001);
+        return got / secs;
+    }
+
+    private static async Task<List<(string Model, string Vocab)>> OrderTopSourcesBySpeedAsync(
+        List<(string Model, string Vocab)> sources, int topCount, CancellationToken cancellationToken)
+    {
+        int n = Math.Min(topCount, sources.Count);
+        if (n <= 1) return sources;
+        var head = sources.Take(n).ToList();
+        double[] speeds = await Task.WhenAll(head.Select(s => ProbeUrlSpeedAsync(s.Model, cancellationToken)));
+        cancellationToken.ThrowIfCancellationRequested();
+        var ordered = head
+            .Select((s, i) => (s, speed: speeds[i], i))
+            .OrderByDescending(x => x.speed)
+            .ThenBy(x => x.i)
+            .Select(x => x.s)
+            .ToList();
+        ordered.AddRange(sources.Skip(n));
+        return ordered;
+    }
+
     private static async Task<string[]> OrderHostsBySpeedAsync(
         string[] hosts, string pathOnHost, CancellationToken cancellationToken)
     {
         if (hosts.Length == 1) return hosts;
-
-        async Task<double> ProbeAsync(string host)
-        {
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            cts.CancelAfter(TimeSpan.FromSeconds(5));
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            long got = 0;
-            try
-            {
-                using var req = new HttpRequestMessage(HttpMethod.Get, host + pathOnHost);
-                req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 1024 * 1024 - 1);
-                using HttpResponseMessage resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-                if (!resp.IsSuccessStatusCode) return -1;
-                await using Stream s = await resp.Content.ReadAsStreamAsync(cts.Token);
-                byte[] buf = new byte[64 * 1024];
-                int n;
-                while (got < 1024 * 1024 && (n = await s.ReadAsync(buf, cts.Token)) > 0) got += n;
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                // 5 秒没测完：按已收到的字节算速度
-            }
-            catch (HttpRequestException)
-            {
-                return -1;
-            }
-            double secs = Math.Max(sw.Elapsed.TotalSeconds, 0.001);
-            return got / secs;
-        }
-
-        double[] speeds = await Task.WhenAll(hosts.Select(ProbeAsync));
+        double[] speeds = await Task.WhenAll(hosts.Select(h => ProbeUrlSpeedAsync(h + pathOnHost, cancellationToken)));
         cancellationToken.ThrowIfCancellationRequested();
         return hosts
             .Select((h, i) => (h, speed: speeds[i]))

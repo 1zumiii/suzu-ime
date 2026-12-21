@@ -14,7 +14,8 @@ namespace suzu::win::server {
 namespace {
 
 constexpr DWORD kFirstDelayMs = 60 * 1000;
-constexpr DWORD kIntervalMs = 12 * 3600 * 1000;
+// 每小时唤醒一次，由 UpdateService.ShouldAutoCheck 按 6 小时判断到期，避免卡边界晚一倍。
+constexpr DWORD kIntervalMs = 1 * 3600 * 1000;
 constexpr DWORD kRunTimeoutMs = 120 * 1000;
 constexpr DWORD kExitNotify = 10;  // 与 UpdateService.ExitNotify 一致
 
