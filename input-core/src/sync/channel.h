@@ -52,7 +52,14 @@ private:
     intptr_t sock_;
 };
 
+// 按主机名连接时依次试解析出的地址。顺序先按 address_rank 排：.local 主机名会解析出对方所有网卡的地址，
+// 其中代理的虚拟网卡（198.18.0.0/15）、WSL、链路本地地址在本机常常也“连得上”（被本机代理接走后又断开），
+// 握手就报“连接中断”。所以局域网地址先试。
 std::unique_ptr<TcpStream> tcp_connect(const std::string & host, int port, int timeout_ms, std::string * err);
+
+// 数字地址的优先级，越小越先试：192.168 < 10 < 172.16/12 < 公网与 CGNAT < IPv6 全局 < 链路本地
+// < 代理虚拟网段 198.18/15 与 Teredo。不是数字地址时返回 5。
+int address_rank(const std::string & numeric_ip);
 
 class TcpListener {
 public:
