@@ -201,20 +201,20 @@ public:
                 return;
             }
         }
-        if (emoji && max_count_ > 0) {
-            if (emoji_kept_ >= max_count_) return;
-            ++emoji_kept_;
-        }
+        // 名额在真正输出时才占：推迟中的 emoji 放行前可能因与自定义表情重复被去掉，不该先占名额
+        if (emoji && full()) return;
         if (!released_ && emoji) {
             if (static_cast<int>(held_.size()) < cap()) {
                 held_.push_back(std::move(it));
                 return;
             }
             // 超出上限直接放行，保证有界
+            ++emoji_kept_;
             out.push(std::move(it));
             return;
         }
 
+        if (emoji) ++emoji_kept_;
         emit(std::move(it), out);
         ++normal_;
         if (!released_ && normal_ >= defer_) {
@@ -279,12 +279,17 @@ private:
 
     void release(pipeline::Sink & out) {
         for (auto & e : held_) {
+            if (full()) break;
             if (shown_.empty() || shown_.find(strip_vs16(e.cand.text, norm_buf_)) == shown_.end()) {
+                ++emoji_kept_;
                 out.push(std::move(e));
             }
         }
         held_.clear();
     }
+
+    // Emoji 数量上限已满（0 为不限）
+    bool full() const { return max_count_ > 0 && emoji_kept_ >= max_count_; }
 
     void refresh_custom(bool force) {
         if (custom_path_.empty()) {
