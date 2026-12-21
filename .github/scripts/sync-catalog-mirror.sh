@@ -43,29 +43,32 @@ ensure_blob() {
   echo "Mirrored $name"
 }
 
-# 词库包与附加词库
+# 词库包与附加词库。jq 的输出先写进文件：直接用 < <(jq …) 时 jq 出错不会触发 set -e，漏掉条目脚本仍报成功
+jq -r '(.packs[], .addons[]) | [.url, (.sha256 | ascii_downcase), (.size // 0 | tostring)] | @tsv' dicts.json > "$work_dir/dicts.tsv"
 while IFS=$'\t' read -r url sha size; do
   ensure_blob "$url" "$sha" "$size" "${url##*/}"
-done < <(jq -r '(.packs[], .addons[]) | [.url, (.sha256 | ascii_downcase), (.size // 0 | tostring)] | @tsv' dicts.json)
+done < "$work_dir/dicts.tsv"
 
 # 模型权重与词表：只认 IzumiThe3rd 名下固定 revision 的文件，与客户端的规则相同
+jq -r '.models[] | [.repo, .revision, .file, (.sha256 | ascii_downcase), (.size | tostring),
+                    (.vocab_sha256 | ascii_downcase), (.vocab_size | tostring)] | @tsv' models.json > "$work_dir/models.tsv"
 while IFS=$'\t' read -r repo revision file sha size vocab_sha vocab_size; do
   [[ $repo == IzumiThe3rd/* && $revision =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid model entry: $file" >&2; exit 1; }
   base="https://huggingface.co/$repo/resolve/$revision/$file"
   ensure_blob "$base" "$sha" "$size" "$file"
   ensure_blob "$base.vocab.txt" "$vocab_sha" "$vocab_size" "$file.vocab.txt"
-done < <(jq -r '.models[] | [.repo, .revision, .file, (.sha256 | ascii_downcase), (.size | tostring),
-                              (.vocab_sha256 | ascii_downcase), (.vocab_size | tostring)] | @tsv' models.json)
+done < "$work_dir/models.tsv"
 
 # Pleroma 专家库：词表按名录的 vocab_remote 取，缺省为 <file>.vocab.txt，与客户端相同
+jq -r '.models[] | [.repo, .revision, .file, (.sha256 | ascii_downcase), (.size | tostring),
+                    (if (.vocab_remote // "") == "" then "\(.file).vocab.txt" else .vocab_remote end),
+                    (.vocab_sha256 | ascii_downcase), (.vocab_size | tostring)] | @tsv' pleroma.json > "$work_dir/pleroma.tsv"
 while IFS=$'\t' read -r repo revision file sha size vocab_remote vocab_sha vocab_size; do
   [[ $repo == IzumiThe3rd/* && $revision =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid Pleroma entry: $file" >&2; exit 1; }
   base="https://huggingface.co/$repo/resolve/$revision"
   ensure_blob "$base/$file" "$sha" "$size" "$file"
   ensure_blob "$base/$vocab_remote" "$vocab_sha" "$vocab_size" "$vocab_remote"
-done < <(jq -r '.models[] | [.repo, .revision, .file, (.sha256 | ascii_downcase), (.size | tostring),
-                              (if (.vocab_remote // "") == "" then "\(.file).vocab.txt" else .vocab_remote end),
-                              (.vocab_sha256 | ascii_downcase), (.vocab_size | tostring)] | @tsv' pleroma.json)
+done < "$work_dir/pleroma.tsv"
 
 # 万象语法模型（amzxyz/rime-wanxiang-data 的 LTS 发布，CC BY 4.0）：按 GitHub 给出的哈希存成 blob，
 # 并写 catalog/grammar.json，GitHub API 连不上时客户端从这里取大小和哈希

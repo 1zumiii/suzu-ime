@@ -14,12 +14,18 @@ jq -e '.schemaVersion == 1 and (.themes | type == "array")' "$catalog" > /dev/nu
 bucket=suzu-downloads
 endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
 s3() { aws --endpoint-url "$endpoint" --no-cli-pager s3api "$@" --bucket "$bucket"; }
+# jq 的输出先写进文件：直接用 < <(jq …) 时 jq 出错不会触发 set -e，漏掉条目脚本仍报成功
+mkdir -p tmp
+work_dir=$(mktemp -d "${PWD}/tmp/gallery-mirror.XXXXXX")
+trap 'rm -r -- "$work_dir"' EXIT
+jq -r '.themes[] | [.package.path, (.package.sha256 | ascii_downcase), (.package.size | tostring)] | @tsv' "$catalog" > "$work_dir/packages.tsv"
+jq -r '[.themes[] | .package.path, (.previews // {} | .[])] + [.. | objects | .path? | strings] | unique | .[]' "$catalog" > "$work_dir/paths.txt"
 
 # 外观包核对：索引里写的 SHA-256 要与仓库里的文件一致，不一致就整个不同步（先核对再上传，免得镜像上的旧索引指向被替换的包）
 while IFS=$'\t' read -r path sha size; do
   [[ $(sha256sum < "$src/$path" | cut -d ' ' -f 1) == "$sha" && $(stat -c %s "$src/$path") == "$size" ]] \
     || { echo "Checksum or size mismatch: $path" >&2; exit 1; }
-done < <(jq -r '.themes[] | [.package.path, (.package.sha256 | ascii_downcase), (.package.size | tostring)] | @tsv' "$catalog")
+done < "$work_dir/packages.tsv"
 
 uploaded=0
 kept=0
@@ -46,7 +52,7 @@ while IFS= read -r path; do
     --cache-control 'public, max-age=3600' > /dev/null
   uploaded=$((uploaded + 1))
   echo "Mirrored $path"
-done < <(jq -r '[.themes[] | .package.path, (.previews // {} | .[])] + [.. | objects | .path? | strings] | unique | .[]' "$catalog")
+done < "$work_dir/paths.txt"
 
 
 s3 put-object --key gallery/catalog.json --body "$catalog" \
