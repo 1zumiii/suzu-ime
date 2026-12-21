@@ -38,6 +38,7 @@ private:
     AiBackend * ai_;
     const FilterConfig * cfg_ = nullptr;
     int long_seen_ = 0;
+    int sentence_seen_ = 0;
     std::string input_now_;
     bool tail_glyph_ = false;
     bool keep_tail_long(const Cand & c);
