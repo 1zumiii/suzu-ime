@@ -19,9 +19,19 @@ extension ReleaseNotes {
     private static let tagNames = "p|div|span|img|br|hr|a|picture|source|center|details|summary|sub|sup|b|i|em|strong|kbd|video"
     private static let htmlTag = try! NSRegularExpression(pattern: "</?(?:\(tagNames))\\b[^<>]*/?>", options: .caseInsensitive)
     private static let imgTag = try! NSRegularExpression(pattern: "<img\\b[^<>]*>", options: .caseInsensitive)
+    private static let htmlComment = try! NSRegularExpression(pattern: "<!--[\\s\\S]*?-->")
     private static let attr = try! NSRegularExpression(pattern: #"\b([a-zA-Z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#)
     private static let mdImage = try! NSRegularExpression(
         pattern: #"^\[?!\[([^\]]*)\]\(\s*(\S+?)\s*(?:"[^"]*")?\)(?:\]\([^)]*\))?$"#)
+
+    /// 逐行解析前的整理：HTML 注释（可跨行）去掉；跨行写的 img 标签并成一行，否则会被拆开当正文显示
+    static func normalizedHTML(_ s: String) -> String {
+        let stripped = replacing(htmlComment, in: s) { _ in "" }
+        return replacing(imgTag, in: stripped) { tag in
+            tag.contains("\n") ? tag.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+                .joined(separator: " ") : tag
+        }
+    }
 
     /// 整行只有 HTML 标签（如 GitHub 上居中图片用的 <p align="center"><img …></p>）
     static func isHTMLLine(_ t: String) -> Bool {
@@ -161,12 +171,19 @@ enum ReleaseNotesImageLoader {
     /// 同一张图在弹窗反复出现时不重下
     nonisolated(unsafe) private static let cache = NSCache<NSString, NSImage>()
     private static let maxBytes = 20 << 20
+    /// GitHub 连不上时不让每张图都转 60 秒（URLSession.shared 的默认超时）
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 60
+        return URLSession(configuration: config)
+    }()
 
     static func load(_ string: String) async -> NSImage? {
         guard ReleaseNotes.isAllowedImage(string), let url = URL(string: string) else { return nil }
         if let hit = cache.object(forKey: string as NSString) { return hit }
         // user-attachments 会跳到 GitHub 的存储，URLSession 默认跟随跳转
-        guard let (data, response) = try? await URLSession.shared.data(from: url),
+        guard let (data, response) = try? await session.data(from: url),
               let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
               data.count <= maxBytes, let image = NSImage(data: data) else { return nil }
         cache.setObject(image, forKey: string as NSString)

@@ -37,7 +37,7 @@ enum ReleaseNotes {
     }
 
     static func parse(_ markdown: String) -> [Block] {
-        parseLines(markdown.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n"))
+        parseLines(normalizedHTML(markdown.replacingOccurrences(of: "\r\n", with: "\n")).components(separatedBy: "\n"))
     }
 
     private static func parseLines(_ lines: [String]) -> [Block] {

@@ -36,6 +36,19 @@ func checkReleaseNotesImages() throws {
         throw fail("Markdown 图片与外站地址")
     }
 
+    // HTML 注释（含跨行）不显示；跨行写的 img 标签照样成为图片
+    let multi = ReleaseNotes.parse("""
+        <!-- 发版时替换截图 -->
+        <img src="https://github.com/user-attachments/assets/2"
+             alt="跨行" width="50%">
+        <!--
+        多行注释
+        -->
+        正文
+        """)
+    guard multi == [.image(url: "https://github.com/user-attachments/assets/2", alt: "跨行", width: 50, percent: true),
+                    .paragraph("正文")] else { throw fail("注释与跨行标签 \(multi)") }
+
     // 行内 HTML 去掉，比较符号照常显示
     let inline = String(ReleaseNotes.inline(#"甲<br>乙 <img src="https://x/a.png" alt="图"> <b>粗</b>"#).characters)
     guard inline == "甲\n乙 图 粗" else { throw fail("行内 HTML \(inline.debugDescription)") }
