@@ -39,3 +39,15 @@ jobs:
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
           REPLACE: ${{ inputs.replace && 'true' || 'false' }}
         run: bash .github/scripts/sync-release-mirror.sh
+
+      # 镜像清单换成新版本后通知官网改下载链接（suzu-site 的 follow-release.yml 自己核对四个安装包）。
+      # 令牌只授权 suzu-site 的 Actions 读写；没配或失效时只留警告，不影响镜像同步，官网每天的检查兜底
+      - name: 通知官网更新下载链接
+        env:
+          GH_TOKEN: ${{ secrets.SUZU_SITE_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo '::notice::SUZU_SITE_DISPATCH_TOKEN 未配置，跳过'
+          elif ! gh workflow run follow-release.yml -R 1zumiii/suzu-site --ref main; then
+            echo '::warning::通知官网失败，官网每天的检查会补上'
+          fi
