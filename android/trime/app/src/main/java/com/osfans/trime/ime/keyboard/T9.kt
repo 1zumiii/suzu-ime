@@ -66,19 +66,31 @@ object T9 {
 
     /**
      * 编码栏是“选好的字 + 还没确认的按键”时返回 [Partial]，否则 null。只看编码栏本身：高亮 Suzu 候选时核心把选择起点改成 0，靠不住。
-     * 末尾的按键数从输入码末尾往前对，对不上时也是 null
+     * 编码栏和输入码从末尾逐字符往前对（跳过空格和撇号），对得上的是还没确认的按键，第一个对不上的字符起往前是选好的字，
+     * 所以“卡拉OK”“3D”这类以英文或数字结尾的词不会被当成按键。输入码先对完、编码栏前面却还是数字时两边对不上，返回 null
      */
     fun partial(raw: String, preedit: String): Partial? {
         var cut = preedit.length
-        while (cut > 0 && isKeyChar(preedit[cut - 1])) cut--
-        if (cut == 0 || cut == preedit.length) return null
-        var keys = preedit.substring(cut).count { it != ' ' && it != '\'' }
         var i = raw.length
-        while (i > 0 && keys > 0) {
-            i--
-            if (raw[i] != '\'') keys--
+        while (cut > 0) {
+            val c = preedit[cut - 1]
+            if (c == ' ' || c == '\'') {
+                cut--
+                continue
+            }
+            var j = i
+            while (j > 0 && raw[j - 1] == '\'') j--
+            if (j == 0 || !isKeyChar(c) || raw[j - 1].lowercaseChar() != c.lowercaseChar()) break
+            cut--
+            i = j - 1
         }
-        return if (keys == 0) Partial(preedit.substring(0, cut), i) else null
+        if (cut == 0 || cut == preedit.length) return null
+        if (i == 0 && isDigitKey(preedit[cut - 1])) return null
+        // 停在了选好的字和按键之间的空格上：空格不属于选好的字
+        val text = preedit.substring(0, cut).trimEnd(' ', '\'')
+        val tail = preedit.substring(cut)
+        if (text.isEmpty() || tail.none { isKeyChar(it) && it != ' ' && it != '\'' }) return null
+        return Partial(text, i)
     }
 
     /** 输入码里第一段还没定下来的数字：[start, end) */

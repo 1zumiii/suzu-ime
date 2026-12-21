@@ -542,14 +542,14 @@ class InputSession(
         enqueue {
             val before = engine.snapshot.value
             val nextAscii = !before.asciiMode
-            effects.record(Effect.ENGINE_OPTION, "ascii_mode=$nextAscii")
-            engine.setOption("ascii_mode", nextAscii)
             var pending = before.rawInput.ifEmpty { before.preedit }.ifEmpty { before.composition.text }
-            // 九键的输入码是数字串：上屏编码栏的拼音，对不上时上屏首选
+            // 九键的输入码是数字串：上屏编码栏的拼音，对不上时先上屏首选再切英文（切后引擎重新切分，会上屏数字串）
             if (Pages.t9Enabled && before.rawInput.any(T9::isDigitKey)) {
                 pending = T9Display.asciiText(before).orEmpty()
                 if (pending.isEmpty()) applyEngineOutput(engine.commitComposition().commits)
             }
+            effects.record(Effect.ENGINE_OPTION, "ascii_mode=$nextAscii")
+            engine.setOption("ascii_mode", nextAscii)
             if (before.isComposing || pending.isNotEmpty()) {
                 if (pending.isNotEmpty() && current != null) {
                     commitTextToHost(pending)

@@ -63,6 +63,9 @@ class T9Test : BehaviorSpec({
         }
         Then("核心先上屏一段、输入码只剩后面时，选好的字仍算部分选词") {
             T9.partial("426", "你426") shouldBe T9.Partial("你", 0)
+            // 选好的词以英文或数字结尾：只有和输入码末尾对得上的才算按键
+            T9.partial("525265426", "卡拉OK426") shouldBe T9.Partial("卡拉OK", 6)
+            T9.partial("33426", "3D 426") shouldBe T9.Partial("3D", 2)
         }
         Then("没有选好的字、全是选好的字或对不上时为 null") {
             T9.partial("64426", "64 426") shouldBe null
