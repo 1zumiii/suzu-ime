@@ -267,10 +267,10 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
             // 成功不弹提示：改动即生效，值就显示在控件上。
             foreach (var kv in changes) _saved[kv.Key] = kv.Value;
             _snapshots.ApplySaved(changes);
-            if (ChangesFuzzyRules(changes.Keys))
+            if (ChangesFuzzyRules(changes.Keys) || ChangesShuangpinPreedit(changes.Keys))
             {
                 var (ok, error) = await _service.TriggerDeployAsync();
-                if (!ok) Feedback.Show(FeedbackSeverity.Error, "音对已保存，请重新部署", error ?? "输入法服务没有响应。");
+                if (!ok) Feedback.Show(FeedbackSeverity.Error, "设置已保存，请重新部署", error ?? "输入法服务没有响应。");
             }
             return;
         }
@@ -313,6 +313,15 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         return (keys.Any(IsPair) && On(FuzzyPreferencePath))
             || (keys.Contains(FuzzyPreferencePath) && _saved.Keys.Any(k => IsPair(k) && On(k)));
     }
+
+    private const string ShuangpinSchemePath = "suzu_shuangpin/scheme";
+    private const string ShuangpinRawPreeditPath = "suzu_shuangpin/raw_preedit";
+
+    /// <summary>双拼时改“显示按键字母”要换编码显示规则，重新部署才生效；全拼时只保存。</summary>
+    private bool ChangesShuangpinPreedit(IEnumerable<string> changed) =>
+        changed.Contains(ShuangpinRawPreeditPath)
+        && _saved.TryGetValue(ShuangpinSchemePath, out object? v)
+        && v is IConvertible c && c.ToDouble(System.Globalization.CultureInfo.InvariantCulture) != 0;
 
     /// <summary>本页有没有和默认值不同的字段。“恢复默认”按钮据此启用。</summary>
     public bool CanResetDefaults => Fields.Any(f => !f.IsDefault);

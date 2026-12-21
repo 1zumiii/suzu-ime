@@ -465,11 +465,17 @@ std::string yaml_sq(std::string_view s) {
 
 // 双拼方案补丁，与上游雾凇双拼方案的差异一致：拼写规则、编码显示、字母表，V 引导符号（v 在双拼里是声母或韵母键），
 // 日期时间触发词改用全词。末尾的编译标记是列表，设置热更新只读平铺的标量，所以业务层要等重新部署后才切到双拼。
-void write_shuangpin(const logic::shuangpin::SchemeDef & sp, bool algebra_started, std::string * text) {
+// raw_preedit：输入码显示按下的字母，不写展开成全拼的规则（空列表，覆盖方案里原有的规则）。
+void write_shuangpin(const logic::shuangpin::SchemeDef & sp, bool algebra_started, bool raw_preedit,
+                     std::string * text) {
     if (!algebra_started) *text += "  \"speller/algebra\":\n";
     for (size_t i = 0; i < sp.algebra_n; ++i) *text += "    - " + yaml_sq(sp.algebra[i]) + "\n";
-    *text += "  \"translator/preedit_format\":\n";
-    for (size_t i = 0; i < sp.preedit_n; ++i) *text += "    - " + yaml_sq(sp.preedit[i]) + "\n";
+    if (raw_preedit) {
+        *text += "  \"translator/preedit_format\": []\n";
+    } else {
+        *text += "  \"translator/preedit_format\":\n";
+        for (size_t i = 0; i < sp.preedit_n; ++i) *text += "    - " + yaml_sq(sp.preedit[i]) + "\n";
+    }
     *text += "  \"speller/alphabet\": " + yaml_sq(sp.alphabet) + "\n";
     *text += "  \"recognizer/patterns/punct\": " + yaml_sq("^V([0-9]|10|[A-Za-z]+)$") + "\n";
     *text += "  \"punctuator/symbols\":\n    __include: symbols_caps_v:/symbols\n";
@@ -526,7 +532,8 @@ bool write_overrides(const Dir & d, const std::map<std::string, SettingVal> & va
     append("suzu_fuzzy/rl", "r/l");
     append("suzu_fuzzy/fh", "f/h");
     append("suzu_fuzzy/fh", "h/f");
-    if (sp) write_shuangpin(*sp, started, &text);
+    auto raw = values.find(kShuangpinRawPreedit);
+    if (sp) write_shuangpin(*sp, started, raw != values.end() && raw->second.num != 0, &text);
     if (t9) write_t9(started, &text);
     return write_atomic(d.settings(), text);
 }

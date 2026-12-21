@@ -46,6 +46,8 @@ constexpr char kMixedMode[] = "llm_rerank/mixed_mode";
 constexpr char kShuangpinScheme[] = "suzu_shuangpin/scheme";
 // 九键拼音：只在 Android，跟设备走、不随同步（九键是这台手机的键盘布局）。打开时设置补丁写九键拼写规则，优先于双拼方案
 constexpr char kT9Enabled[] = "suzu_t9/enabled";
+// 双拼时输入码显示实际按下的字母（如 ulp），不展开成全拼：打开时 translator/preedit_format 写成空列表
+constexpr char kShuangpinRawPreedit[] = "suzu_shuangpin/raw_preedit";
 const char * yaml_path(const Field & f) {
     if (f.path == kFuzzySwitch) return kFuzzyEnabledYaml;
     if (f.path == kFuzzyPenalty) return kFuzzySwitch;
@@ -58,6 +60,8 @@ const Field kFields[] = {
      "全拼|小鹤双拼|自然码双拼|微软双拼|搜狗双拼|智能 ABC 双拼|紫光双拼|拼音加加双拼",
      "按完整拼音输入。|每个音节按声母、韵母两个键。|每个音节按声母、韵母两个键。|每个音节按两个键，部分韵母用分号键。|"
      "每个音节按两个键，部分韵母用分号键。|每个音节按声母、韵母两个键。|每个音节按两个键，部分韵母用分号键。|每个音节按声母、韵母两个键。"},
+    {"输入方案", kShuangpinRawPreedit, Type::Bool, 0, 0, 0, 0, "双拼显示按键字母",
+     "用双拼时，输入码显示实际按下的字母，不展开成全拼。", true},
     {"输入方案", kT9Enabled, Type::Bool, 0, 0, 0, 0, "九键拼音",
      "中文键盘改用九宫格数字键，按全拼解码；26 键页仍可打全拼。打开或关闭后，需要重新部署才会生效。", true},
     {"模糊音", kFuzzySwitch, Type::Bool, 0, 0, 0, 0, "AI 模糊音增强",
