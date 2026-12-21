@@ -12,33 +12,24 @@ WORK="$REPO/tmp/strings-extract"
 rm -rf "$WORK"
 mkdir -p "$WORK" "$(dirname "$STRINGS")"
 cd "$REPO"
-SOURCES=(
-  macos/Shared/Sources/AppearanceSettings.swift
-  macos/Shared/Sources/AppUpdater.swift
-  macos/SuzuSettings/Sources/App/SuzuSettingsApp.swift
-  macos/SuzuSettings/Sources/App/SelfCheck.swift
-  macos/SuzuSettings/Sources/Bridge/SettingsBridge.swift
-  macos/SuzuSettings/Sources/Settings/SettingsStore.swift
-  macos/SuzuSettings/Sources/Settings/SettingsRootView.swift
-  macos/SuzuSettings/Sources/Settings/ReleaseNotes.swift
-  macos/SuzuSettings/Sources/Settings/Components.swift
-  macos/SuzuSettings/Sources/Settings/AppearanceView.swift
-  macos/SuzuSettings/Sources/Settings/ParametersView.swift
-  macos/SuzuSettings/Sources/Settings/EmojiMappingView.swift
-  macos/SuzuSettings/Sources/Dicts/DictStore.swift
-  macos/SuzuSettings/Sources/Dicts/DictsView.swift
-  macos/SuzuSettings/Sources/Settings/ShortcutsView.swift
-  macos/SuzuSettings/Sources/Settings/StatusView.swift
-  macos/SuzuSettings/Sources/Models/ModelLibrary.swift
-  macos/SuzuSettings/Sources/Models/RangeDownloader.swift
-  macos/SuzuSettings/Sources/Models/ModelStore.swift
-  macos/SuzuSettings/Sources/Models/ModelSettingsView.swift
-  macos/SuzuSettings/Sources/Models/PleromaDownloads.swift
-  macos/SuzuSettings/Sources/Models/PleromaView.swift
-  macos/SuzuSettings/Sources/Migration/SquirrelMigrator.swift
-  macos/SuzuSettings/Sources/Migration/MigrationView.swift
-  macos/SuzuSettings/Sources/Setup/SetupGuideView.swift
-)
+# 源文件跟 CMake 里设置程序的目标走（SUZU_SETTINGS_SOURCES 与 SUZU_SHARED_SOURCES），增删文件不用改这里
+cmake_sources() {
+  awk -v head="set($1" '
+    index($0, head) == 1 { on = 1; next }
+    on {
+      line = $0
+      done = sub(/\).*/, "", line)
+      n = split(line, words, /[ \t]+/)
+      for (i = 1; i <= n; i++) if (words[i] ~ /\.swift$/) print "macos/" words[i]
+      if (done) exit
+    }' macos/CMakeLists.txt
+}
+SOURCES=()
+while IFS= read -r f; do SOURCES+=("$f"); done < <(cmake_sources SUZU_SETTINGS_SOURCES; cmake_sources SUZU_SHARED_SOURCES)
+if [ "${#SOURCES[@]}" -eq 0 ]; then
+  echo "没能从 macos/CMakeLists.txt 读出设置程序的源文件" >&2
+  exit 1
+fi
 swiftc -c -wmo -module-name SuzuSettings -swift-version 6 -target arm64-apple-macosx15.0 \
   -import-objc-header macos/Shared/Sources/SuzuCore-Bridging-Header.h -I input-core/include \
   -emit-localized-strings -emit-localized-strings-path "$WORK" -o "$WORK/SuzuSettings.o" "${SOURCES[@]}"
