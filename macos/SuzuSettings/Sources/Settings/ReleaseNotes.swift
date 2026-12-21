@@ -3,9 +3,9 @@ import SwiftUI
 
 // MARK: - 更新说明（GitHub Release 的 Markdown）
 //
-// 只渲染发布说明实际用到的写法：标题、段落、列表、引用、分隔线、表格和代码块。行内的粗体、斜体、
-// 代码和链接交给 AttributedString(markdown:)。不加载远程图片（只显示说明文字），不执行 HTML。
-// 不用 WebView：设置进程常驻内存，为一篇说明拉起 WebKit 不划算。
+// 只渲染发布说明实际用到的写法：标题、段落、列表、引用、分隔线、表格、代码块和图片。行内的粗体、斜体、
+// 代码和链接交给 AttributedString(markdown:)。图片只加载 GitHub 上的 https 图片，其余 HTML 标签去掉、不执行
+// （见 ReleaseNotesImages.swift）。不用 WebView：设置进程常驻内存，为一篇说明拉起 WebKit 不划算。
 
 enum ReleaseNotes {
     indirect enum Block: Equatable {
@@ -16,6 +16,8 @@ enum ReleaseNotes {
         case code(String)
         case rule
         case table(header: [String], rows: [[String]])
+        /// 一张图（含 GIF）。width 为 img 的 width：percent 时是占可用宽度的百分比，否则是像素上限；为空时按原始大小
+        case image(url: String, alt: String, width: Double?, percent: Bool)
     }
 
     /// 应用内不显示末尾的“下载”一节：三端安装包的表格在这里没有意义，应用自己会下载 macOS 安装包
@@ -61,6 +63,8 @@ enum ReleaseNotes {
                 blocks.append(.code(body.joined(separator: "\n")))
                 continue
             }
+            if isHTMLLine(t) { flush(); blocks += imageBlocks(htmlLine: t); i += 1; continue }
+            if let images = standaloneImage(t) { flush(); blocks += images; i += 1; continue }
             if let (level, text) = heading(t) { flush(); blocks.append(.heading(level: level, text: text)); i += 1; continue }
             if isRule(t) { flush(); blocks.append(.rule); i += 1; continue }
             if t.hasPrefix(">") {
@@ -154,9 +158,9 @@ enum ReleaseNotes {
         return nil
     }
 
-    /// 行内格式。图片只留说明文字，不加载
+    /// 行内格式。段落中间的图片只留说明文字，不加载；HTML 标签去掉
     static func inline(_ s: String) -> AttributedString {
-        let noImages = s.replacingOccurrences(of: #"!\[([^\]]*)\]\([^)]*\)"#, with: "$1", options: .regularExpression)
+        let noImages = strippingInlineHTML(s).replacingOccurrences(of: #"!\[([^\]]*)\]\([^)]*\)"#, with: "$1", options: .regularExpression)
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         return (try? AttributedString(markdown: noImages, options: opts)) ?? AttributedString(noImages)
     }
@@ -218,6 +222,8 @@ struct ReleaseNotesView: View {
                 .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
         case .rule:
             Divider().padding(.vertical, 4)
+        case .image(let url, let alt, let width, let percent):
+            ReleaseNotesImage(url: url, alt: alt, width: width, percent: percent)
         case .table(let header, let rows):
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
                 GridRow {

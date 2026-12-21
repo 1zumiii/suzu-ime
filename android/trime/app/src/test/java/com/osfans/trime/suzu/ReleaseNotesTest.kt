@@ -48,6 +48,42 @@ class ReleaseNotesTest :
             )
         }
 
+        // ime-227：与 windows/SuzuSettings.Tests/ReleaseNotesTests.cs 的三项对齐
+        "html centered images become image blocks" {
+            ReleaseNotes.parse(
+                """
+                <p align="center">
+                  <img width="75%" alt="方寸画廊预览" src="https://github.com/user-attachments/assets/b32f490f-3de9-47e8-824d-bed577740eef" />
+                </p>
+
+                Suzu 2.1.0 新增方寸画廊。
+                """.trimIndent(),
+            ) shouldBe listOf(
+                Block.Image("https://github.com/user-attachments/assets/b32f490f-3de9-47e8-824d-bed577740eef", "方寸画廊预览", 75.0, true),
+                Block.Paragraph("Suzu 2.1.0 新增方寸画廊。"),
+            )
+            ReleaseNotes.parse(
+                """<p align="center"><img src="https://raw.githubusercontent.com/1zumiii/suzu-ime/main/docs/fangcun-hero.gif" width="395" alt="樱下小憩 &amp; 星夜"></p>""",
+            ) shouldBe listOf(Block.Image("https://raw.githubusercontent.com/1zumiii/suzu-ime/main/docs/fangcun-hero.gif", "樱下小憩 & 星夜", 395.0, false))
+        }
+
+        "markdown images and untrusted hosts" {
+            ReleaseNotes.parse("![动图](https://raw.githubusercontent.com/a/b/main/x.gif)") shouldBe
+                listOf(Block.Image("https://raw.githubusercontent.com/a/b/main/x.gif", "动图"))
+            ReleaseNotes.parse("[![图](https://github.com/user-attachments/assets/1)](https://github.com/1zumiii/suzu-ime)") shouldBe
+                listOf(Block.Image("https://github.com/user-attachments/assets/1", "图"))
+            // 非 GitHub、非 https：只留说明文字，没有说明就不显示
+            ReleaseNotes.parse("""<img src="https://example.com/a.png" alt="外站图">""") shouldBe listOf(Block.Paragraph("外站图"))
+            ReleaseNotes.parse("![](http://raw.githubusercontent.com/a.png)") shouldBe emptyList()
+            ReleaseNotesHtml.isAllowedImage("https://raw.githubusercontent.com.evil.com/a.png") shouldBe false
+        }
+
+        "inline html is stripped but comparisons stay" {
+            ReleaseNotes.inline("""甲<br>乙 <img src="https://x/a.png" alt="图"> <b>粗</b>""").joinToString("") { it.text } shouldBe "甲\n乙 图 粗"
+            ReleaseNotes.inline("延迟 <5 ms，a<b").joinToString("") { it.text } shouldBe "延迟 <5 ms，a<b"
+            ReleaseNotes.parse("<5 ms 也算正文") shouldBe listOf(Block.Paragraph("<5 ms 也算正文"))
+        }
+
         "ordered lists and code blocks" {
             ReleaseNotes.parse("1. 甲\n2. 乙\n\n```\nx = 1\n```") shouldBe listOf(Block.Bullets(true, listOf("甲", "乙")), Block.Code("x = 1"))
         }

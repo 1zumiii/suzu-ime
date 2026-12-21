@@ -74,6 +74,7 @@ set(SUZU_INPUT_SOURCES
 set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/App/SuzuSettingsApp.swift
   SuzuSettings/Sources/App/SelfCheck.swift
+  SuzuSettings/Sources/App/ReleaseNotesImageCheck.swift
   SuzuSettings/Sources/App/SkinSelfCheck.swift
   SuzuSettings/Sources/Bridge/SettingsBridge.swift
   SuzuSettings/Sources/Settings/SettingsStore.swift
@@ -82,6 +83,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Settings/DotWipe.swift
   SuzuSettings/Sources/Settings/SlimScroller.swift
   SuzuSettings/Sources/Settings/ReleaseNotes.swift
+  SuzuSettings/Sources/Settings/ReleaseNotesImages.swift
   SuzuSettings/Sources/Settings/Components.swift
   SuzuSettings/Sources/Settings/AppearanceView.swift
   SuzuSettings/Sources/Settings/SkinImport.swift

@@ -28,8 +28,8 @@ import com.osfans.trime.ui.common.themeColor
 
 /**
  * 更新说明（GitHub Release 的 Markdown）。与 macOS 设置的 ReleaseNotes.swift 同一套块结构与截断规则：
- * 只处理发布说明实际用到的标题、段落、列表、引用、分隔线、表格和代码块；行内处理粗体、斜体、代码与链接。
- * 不加载远程图片（只留说明文字），不执行 HTML，不用 WebView。
+ * 只处理发布说明实际用到的标题、段落、列表、引用、分隔线、表格、代码块和图片；行内处理粗体、斜体、代码与链接。
+ * 图片只加载 GitHub 上的 https 图片，其余 HTML 标签去掉、不执行（见 ReleaseNotesImages.kt），不用 WebView。
  */
 object ReleaseNotes {
     sealed interface Block {
@@ -40,6 +40,9 @@ object ReleaseNotes {
         data class Code(val text: String) : Block
         data object Rule : Block
         data class Table(val header: List<String>, val rows: List<List<String>>) : Block
+
+        /** 一张图（含 GIF）。width 为 img 的 width：percent 时是占可用宽度的百分比，否则是像素上限；为空时按原始大小 */
+        data class Image(val url: String, val alt: String, val width: Double? = null, val percent: Boolean = false) : Block
     }
 
     /** 应用内不显示末尾的“下载”一节：三端安装包的表格在这里没有意义，应用自己会下载对应的 APK */
@@ -77,6 +80,8 @@ object ReleaseNotes {
                     i++
                     blocks += Block.Code(body.joinToString("\n"))
                 }
+                ReleaseNotesHtml.isHtmlLine(t) -> { flush(); blocks += ReleaseNotesHtml.imageBlocks(t); i++ }
+                ReleaseNotesHtml.standaloneImage(t) != null -> { flush(); blocks += ReleaseNotesHtml.standaloneImage(t)!!; i++ }
                 heading(t) != null -> { flush(); blocks += heading(t)!!; i++ }
                 isRule(t) -> { flush(); blocks += Block.Rule; i++ }
                 t.startsWith(">") -> {
@@ -162,8 +167,9 @@ object ReleaseNotes {
 
     private val inlineToken = Regex("""!\[([^\]]*)]\([^)]*\)|\[([^\]]+)]\(([^)\s]+)\)|`([^`]+)`|\*\*(.+?)\*\*|__(.+?)__|\*([^*\s][^*]*?)\*""")
 
-    /** 行内格式。图片只留说明文字，不加载 */
-    fun inline(s: String): List<Span> {
+    /** 行内格式。段落中间的图片只留说明文字，不加载；HTML 标签去掉 */
+    fun inline(raw: String): List<Span> {
+        val s = ReleaseNotesHtml.stripInline(raw)
         val out = mutableListOf<Span>()
         var pos = 0
         for (m in inlineToken.findAll(s)) {
@@ -266,6 +272,7 @@ object ReleaseNotes {
             setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
             background = rounded(context, MR.attr.colorSurfaceContainerHighest)
         }
+        is Block.Image -> ReleaseNotesImage.view(context, b)
         Block.Rule -> View(context).apply {
             setBackgroundColor(context.themeColor(MR.attr.colorOutlineVariant))
             minimumHeight = 1

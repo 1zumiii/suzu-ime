@@ -270,6 +270,7 @@ private func checkReleaseNotes(in parent: URL) throws {
           String(link.characters).hasSuffix("与 图") else { throw fail("行内链接与图片") }
     let ordered = ReleaseNotes.parse("1. 甲\n2. 乙\n\n```\nx = 1\n```")
     guard ordered == [.list(ordered: true, items: ["甲", "乙"]), .code("x = 1")] else { throw fail("有序列表与代码块") }
+    try checkReleaseNotesImages()
 
     let dir = parent.appendingPathComponent("update-preview-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
