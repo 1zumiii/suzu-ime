@@ -1,6 +1,6 @@
 // 直接用 librime 的 C++ 接口（macOS 发布包导出全部 C++ 符号；Android 静态链接源码）。
 // 本头文件不出现 Rime 的类型，也不包含 rime_api.h：rime_api.h 把 Bool/True/False 定义成宏，
-// 会与 core/logic/json.h 冲突，所以只有 rime_cxx.cpp 一个文件包含 Rime 头文件。
+// 会与 core/logic/json.h 冲突，所以只有 rime_cxx.cpp 与 rime_ledger.cpp 包含 Rime 头文件。
 // 调用方必须持有 rime_mu（与 C API 一样串行访问会话）。
 #pragma once
 #include <cstdint>

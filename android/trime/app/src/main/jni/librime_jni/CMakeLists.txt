@@ -14,6 +14,7 @@ add_subdirectory("${SUZU_REPO_ROOT}/core/client" suzu_client)
 aux_source_directory(. RIME_JNI_SOURCES)
 add_library(rime_jni SHARED ${RIME_JNI_SOURCES}
   "${SUZU_REPO_ROOT}/input-core/src/native/rime_cxx.cpp"
+  "${SUZU_REPO_ROOT}/input-core/src/native/rime_ledger.cpp"
   "${SUZU_REPO_ROOT}/input-core/src/native/session.cpp"
   "${SUZU_REPO_ROOT}/input-core/src/dicts/user_dicts.cpp"
   "${SUZU_REPO_ROOT}/input-core/src/dicts/deploy.cpp"

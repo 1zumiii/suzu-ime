@@ -67,6 +67,7 @@ void setup_minimal_rime_data(const fs::path & shared_dir, const fs::path & user_
     write_text(shared_dir / "default.yaml", R"(config_version: '1.0'
 schema_list:
   - schema: mini
+  - schema: mini_shift
 menu:
   page_size: 3
 key_binder:
@@ -136,6 +137,48 @@ translator:
   dictionary: mini
 )");
 
+    // 带 ascii_composer 的方案：短按左 Shift 上屏原始按键（commit_code），与正式方案相同
+    write_text(shared_dir / "mini_shift.schema.yaml", R"(schema:
+  schema_id: mini_shift
+  name: "Shift 测试方案"
+  version: "1.0"
+
+switches:
+  - name: ascii_mode
+    reset: 0
+
+ascii_composer:
+  switch_key:
+    Shift_L: commit_code
+
+engine:
+  processors:
+    - ascii_composer
+    - speller
+    - selector
+    - navigator
+    - express_editor
+  segmentors:
+    - abc_segmentor
+  translators:
+    - script_translator
+
+speller:
+  alphabet: zyxwvutsrqponmlkjihgfedcba
+
+translator:
+  dictionary: mini
+)");
+}
+
+// 短按左 Shift：按下带 Shift 位，松开带 Release 位（与 macOS 前端补发的一对事件相同）
+const SuzuSnapshot * tap_shift(SuzuSession * session) {
+    const SuzuSnapshot * snap = nullptr;
+    CHECK(suzu_session_process_key(session, 0xffe1, 1 << 0, &snap) == SUZU_OK);
+    suzu_snapshot_release(snap);
+    snap = nullptr;
+    CHECK(suzu_session_process_key(session, 0xffe1, 1 << 30, &snap) == SUZU_OK);
+    return snap;
 }
 
 const SuzuSnapshot * send_text_keys(SuzuSession * session, const std::string & keys) {
@@ -461,6 +504,44 @@ int run_core_test(const fs::path & root) {
         CHECK(snap && snap->candidate_count >= 1 && std::strcmp(snap->candidates[0].text, "你好") == 0);
         suzu_snapshot_release(snap);
         CHECK(suzu_session_command(session, SUZU_CMD_CLEAR_COMPOSITION, 0, &snap) == SUZU_OK);
+        suzu_snapshot_release(snap);
+    }
+
+    // ime-231：组合在 Rime 的上屏流程之外清空后（清空组合、Suzu 自己上屏），短按 Shift 只上屏这次打的字母，
+    // 不带上一段的按键（ascii_composer 记着原始按键，只在上屏通知里清零）
+    {
+        CHECK(suzu_session_select_schema(session, "mini_shift", &snap) == SUZU_OK);
+        suzu_snapshot_release(snap);
+        snap = send_text_keys(session, "nihao");
+        suzu_snapshot_release(snap);
+        CHECK(suzu_session_command(session, SUZU_CMD_CLEAR_COMPOSITION, 0, &snap) == SUZU_OK);
+        suzu_snapshot_release(snap);
+        snap = send_text_keys(session, "ni");
+        CHECK(snap && snap->composing);
+        suzu_snapshot_release(snap);
+        snap = tap_shift(session);
+        CHECK(snap && snap->commit_text && std::strcmp(snap->commit_text, "ni") == 0);
+        CHECK(snap && snap->ascii_mode);
+        suzu_snapshot_release(snap);
+        snap = tap_shift(session);   // 回到中文
+        CHECK(snap && !snap->ascii_mode);
+        suzu_snapshot_release(snap);
+
+        // Rime 自己上屏后同样不带旧按键
+        snap = send_text_keys(session, "nihao");
+        suzu_snapshot_release(snap);
+        CHECK(suzu_session_process_key(session, ' ', 0, &snap) == SUZU_OK);
+        CHECK(snap && snap->commit_text && std::strcmp(snap->commit_text, "你好") == 0);
+        suzu_snapshot_release(snap);
+        snap = send_text_keys(session, "hao");
+        suzu_snapshot_release(snap);
+        snap = tap_shift(session);
+        CHECK(snap && snap->commit_text && std::strcmp(snap->commit_text, "hao") == 0);
+        suzu_snapshot_release(snap);
+        snap = tap_shift(session);
+        suzu_snapshot_release(snap);
+
+        CHECK(suzu_session_select_schema(session, "mini", &snap) == SUZU_OK);
         suzu_snapshot_release(snap);
     }
 

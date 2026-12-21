@@ -2,6 +2,7 @@
 // （rime_api.h 把 Bool/True/False 定义成宏，业务层的 json.h 先解析完就不受影响）。本文件之后不再用 JValue。
 #include "native/rime_cxx.h"
 #include "logic/utf8.h"
+#include "native/rime_ledger.h"
 
 #include <cmath>
 #include <filesystem>
@@ -416,10 +417,6 @@ void key_rejected(RimeSid sid, int keycode, int mask) {
     c->unhandled_key_notifier()(c, key);
 }
 
-void record_raw_commit(RimeSid sid, const std::string & text) {
-    if (auto * c = context_of(sid)) c->commit_history().Push(rime::CommitRecord{"raw", text});
-}
-
 bool first_segment_has_tag(RimeSid sid, const std::string & tag) {
     auto * c = context_of(sid);
     if (!c || c->composition().empty()) return false;
@@ -468,7 +465,9 @@ std::shared_ptr<void> connect(RimeSid sid, Notifiers n) {
     if (n.select)
         h->conns.push_back(c->select_notifier().connect([f = n.select](rime::Context *) { f(); }));
     if (n.commit)
-        h->conns.push_back(c->commit_notifier().connect([f = n.commit](rime::Context *) { f(); }));
+        h->conns.push_back(c->commit_notifier().connect(
+            [f = n.commit](rime::Context *) { if (!key_ledger_resetting()) f(); }));
+    for (auto & k : watch_key_ledger(c)) h->conns.push_back(k);
     return h;
 }
 
