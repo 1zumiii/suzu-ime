@@ -313,10 +313,45 @@ void TestCApiHardening() {
   CHECK(view.abi_version == SUZU_RENDER_ABI_VERSION);
   CHECK(view.command_count >= 6);
 
-  // 错误结构体版本/尺寸必须拒绝
+  // 错误结构体版本/过小尺寸必须拒绝
   SuzuRenderBuildConfig bad_cfg = cfg;
   bad_cfg.abi_version = 999;
   CHECK(suzu_render_build(s, &bad_cfg, "hello", cands, 2, 0, CMeasure, nullptr, &view) == 0);
+  SuzuRenderBuildConfig tiny_cfg = cfg;
+  tiny_cfg.struct_size = 8;
+  CHECK(suzu_render_build(s, &tiny_cfg, "hello", cands, 2, 0, CMeasure, nullptr, &view) == 0);
+
+  // 前向兼容：模拟旧版 v1 最小结构体尺寸（缺失尾部 v1.1 扩展字段时安全回落默认值）
+  SuzuRenderBuildConfig v1_cfg = cfg;
+  v1_cfg.struct_size = static_cast<uint32_t>(SUZU_RENDER_BUILD_CONFIG_V1_MIN_SIZE);
+  CHECK(suzu_render_build(s, &v1_cfg, "hello", cands, 2, 0, CMeasure, nullptr, &view) == 1);
+  CHECK(view.command_count >= 6);
+
+  // 完整 v1.1 外观字段（AI 徽标、九宫格花边、背景图、自定义阴影、自定义翻页符）
+  SuzuRenderBuildConfig full_cfg{};
+  suzu_render_default_config(&full_cfg);
+  full_cfg.show_preedit = 1;
+  full_cfg.show_ai_badge = 1;
+  full_cfg.ai_badge_utf8 = "AI";
+  full_cfg.pager_prev_utf8 = "\xE2\x80\xB9";
+  full_cfg.pager_next_utf8 = "\xE2\x80\xBA";
+  full_cfg.is_last_page = 0;
+  full_cfg.decorations_enabled = 1;
+  full_cfg.background_asset_id = 10;
+  full_cfg.background_img_w = 120;
+  full_cfg.background_img_h = 40;
+  full_cfg.frame_parts[0] = SuzuRenderFramePart{20, 8, 8, 1.0f, 0, 0, 0, 0, {0, 0}};
+  full_cfg.shadow_mode = 2;
+  full_cfg.highlight_shadow = 1;
+  CHECK(suzu_render_build(s, &full_cfg, "nihao", cands, 2, 0, CMeasure, nullptr, &view) == 1);
+  bool saw_bg = false, saw_frame = false, saw_ai = false;
+  for (size_t i = 0; i < view.command_count; ++i) {
+    const SuzuRenderCommand& cmd = view.commands[i];
+    if (cmd.kind == 3 && cmd.asset_id == 10) saw_bg = true;
+    if (cmd.kind == 3 && cmd.asset_id == 20) saw_frame = true;
+    if (cmd.kind == 2 && cmd.text_role == 5) saw_ai = true;
+  }
+  CHECK(saw_bg && saw_frame && saw_ai);
 
   // 回调抛异常必须被 extern "C" 边界拦截返回 0，不能崩溃
   CHECK(suzu_render_build(s, &cfg, "hello", cands, 2, 0, CMeasureThrow, nullptr, &view) == 0);
@@ -331,6 +366,129 @@ void TestCApiHardening() {
   suzu_render_session_destroy(s);
 }
 
+void TestHorizontalEmojiBaselineAndWrapAndMarkers() {
+  using namespace suzu::render;
+  RenderSession session;
+  CandidateSnapshot snap;
+  snap.preedit = "ni hao";
+  snap.ai_badge = "\xE2\x9C\xA6 AI";
+  snap.highlighted = 0;
+  snap.candidates = {
+      {"1", "Plain", "\xE2\x9D\x96\xE2\x97\x87\xEF\xB8\x8E"},
+      {"2", "Emoji\xF0\x9F\x98\x80", "\xE2\x97\x88"},
+  };
+
+  Appearance ap;
+  ap.orientation = LayoutOrientation::kHorizontal;
+  ap.show_preedit = true;
+  ap.show_ai_badge = true;
+  ap.item_height = 24.0f;
+  ap.item_padding_x = 8.0f;
+
+  // 模拟横排里第 2 项含 Emoji（高度和 baseline 都比第 1 项大）
+  TextMeasurer measurer = [](std::string_view s, TextRole role, float px, int) {
+    if (role == TextRole::kCandidate && s.find("\xF0\x9F") != std::string_view::npos) {
+      return TextMetrics{56.0f, 26.0f, 21.0f};
+    }
+    if (role == TextRole::kLabel) return TextMetrics{14.0f, 16.0f, 13.0f};
+    return TextMetrics{static_cast<float>(s.size()) * px * 0.5f, 19.0f, 15.0f};
+  };
+
+  const DisplayList& dl = session.Build(snap, ap, 1.0f, measurer);
+  float base_plain = -1.0f, base_emoji = -1.0f;
+  bool saw_combo_dim = false, saw_nested = false, saw_ai_badge = false;
+  for (const DrawCommand& c : dl.commands) {
+    if (c.kind == DrawOpKind::kDrawText && c.text_role == TextRole::kCandidate) {
+      const std::string_view t = dl.TextOf(c);
+      if (t == "Plain") base_plain = c.rect.top + 15.0f;
+      if (t.find("\xF0\x9F") != std::string_view::npos) base_emoji = c.rect.top + 21.0f;
+    }
+    if (c.kind == DrawOpKind::kDrawMarker) {
+      if (c.marker_kind == MarkerKind::kCombo && c.dim) saw_combo_dim = true;
+      if (c.marker_kind == MarkerKind::kNested && !c.dim) saw_nested = true;
+    }
+    if (c.kind == DrawOpKind::kDrawText && c.text_role == TextRole::kAiBadge) {
+      saw_ai_badge = true;
+    }
+  }
+  CHECK(base_plain > 0.0f && base_emoji > 0.0f);
+  CHECK(std::fabs(base_plain - base_emoji) <= 1.0f);
+  CHECK(saw_combo_dim && saw_nested && saw_ai_badge);
+
+  // 横排 max_width 自动换行
+  Appearance wrap_ap = ap;
+  wrap_ap.show_preedit = false;
+  wrap_ap.max_width = 110.0f;
+  const DisplayList& dl_wrap = session.Build(snap, wrap_ap, 1.0f, measurer);
+  float y1 = -1.0f, y2 = -1.0f;
+  for (const DrawCommand& c : dl_wrap.commands) {
+    if (c.kind == DrawOpKind::kDrawText && c.text_role == TextRole::kCandidate) {
+      if (y1 < 0.0f) y1 = c.rect.top;
+      else y2 = c.rect.top;
+    }
+  }
+  CHECK(y1 > 0.0f && y2 > y1 + 10.0f);
+}
+
+void TestStage4TemplatesMaterialsAndPostProcess() {
+  using namespace suzu::render;
+  RenderSession session;
+  CandidateSnapshot snap;
+  snap.highlighted = 0;
+  snap.candidates = {{"1", "Alpha", ""}, {"2", "Beta", ""}};
+
+  Appearance ap;
+  ap.border_width = 1.0f;
+  TextMeasurer m = [](std::string_view s, TextRole, float px, int) {
+    return TextMetrics{static_cast<float>(s.size()) * px * 0.5f, px * 1.2f, px * 0.9f};
+  };
+
+  // 1) CardGrid + 材质绑定 + 后处理透传
+  RenderPipelineConfig pipe;
+  pipe.render_template.kind = RenderTemplateKind::kCardGrid;
+  MaterialSpec pmat{};
+  pmat.id = 1;
+  pmat.kind = MaterialKind::kLinearGradient;
+  MaterialSpec hmat{};
+  hmat.id = 2;
+  hmat.kind = MaterialKind::kNoisePaper;
+  pipe.materials = {pmat, hmat};
+  PostProcessPass grain{};
+  grain.kind = PostProcessKind::kPaperGrain;
+  grain.intensity = 0.4f;
+  pipe.post_passes = {grain};
+
+  const DisplayList& dl_card = session.Build(snap, ap, 1.0f, m, &pipe);
+  bool saw_panel_mat = false, saw_hl_mat = false, saw_unselected_card = false;
+  for (const DrawCommand& c : dl_card.commands) {
+    if (c.layer == RenderLayer::kPanelFill && c.material_id == 1) saw_panel_mat = true;
+    if (c.layer == RenderLayer::kHighlight && c.selected && c.material_id == 2) saw_hl_mat = true;
+    if (c.layer == RenderLayer::kHighlight && !c.selected && c.kind == DrawOpKind::kStrokeRoundedRect) {
+      saw_unselected_card = true;
+    }
+  }
+  CHECK(saw_panel_mat && saw_hl_mat && saw_unselected_card);
+  CHECK(dl_card.post_passes.size() == 1);
+
+  // 2) MinimalInline：无外框阴影与外边框，高亮变为底部细指示条，选中文字用强调色而非白底白字 hl_fg
+  RenderPipelineConfig min_pipe;
+  min_pipe.render_template.kind = RenderTemplateKind::kMinimalInline;
+  const DisplayList& dl_min = session.Build(snap, ap, 1.0f, m, &min_pipe);
+  bool saw_shadow = false, saw_border = false, saw_thin_bar = false, saw_sel_accent = false;
+  for (const DrawCommand& c : dl_min.commands) {
+    if (c.kind == DrawOpKind::kDrawShadow) saw_shadow = true;
+    if (c.kind == DrawOpKind::kStrokeRoundedRect && c.layer == RenderLayer::kBorderFrame) saw_border = true;
+    if (c.kind == DrawOpKind::kFillRoundedRect && c.layer == RenderLayer::kHighlight && c.rect.Height() <= 4.0f) {
+      saw_thin_bar = true;
+    }
+    if (c.kind == DrawOpKind::kDrawText && c.selected && c.text_role == TextRole::kCandidate) {
+      saw_sel_accent = (c.color.r == ap.palette.hl_bg.r && c.color.g == ap.palette.hl_bg.g &&
+                        c.color.b == ap.palette.hl_bg.b);
+    }
+  }
+  CHECK(!saw_shadow && !saw_border && saw_thin_bar && saw_sel_accent);
+}
+
 }  // namespace
 
 int main() {
@@ -341,6 +499,8 @@ int main() {
   TestBaselineAlignmentAndSkinOpsAndLayers();
   TestClassicCornerRadiusAndLargeLabelBaseline();
   TestCApiHardening();
+  TestHorizontalEmojiBaselineAndWrapAndMarkers();
+  TestStage4TemplatesMaterialsAndPostProcess();
   if (g_failed == 0) {
     std::cout << "suzu_render_tests: ALL PASSED\n";
     return 0;

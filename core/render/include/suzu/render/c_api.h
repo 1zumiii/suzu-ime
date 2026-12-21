@@ -11,6 +11,7 @@ extern "C" {
 #endif
 
 #define SUZU_RENDER_ABI_VERSION 1u
+#define SUZU_RENDER_FRAME_PIECE_COUNT 8u
 
 typedef struct SuzuRenderSession SuzuRenderSession;
 
@@ -33,6 +34,26 @@ typedef struct SuzuRenderTextMetrics {
   float height;
   float baseline;
 } SuzuRenderTextMetrics;
+
+typedef struct SuzuRenderShadowStyle {
+  float radius_pt;
+  float spread_pt;
+  float offset_x_pt;
+  float offset_y_pt;
+  SuzuRenderRgba color;
+} SuzuRenderShadowStyle;
+
+typedef struct SuzuRenderFramePart {
+  uint32_t asset_id;
+  int32_t img_w;
+  int32_t img_h;
+  float scale;
+  float x_pt;
+  float y_pt;
+  uint8_t edge;       // 0=Tile, 1=Stretch
+  uint8_t pixelated;  // 0/1
+  uint8_t reserved[2];
+} SuzuRenderFramePart;
 
 typedef SuzuRenderTextMetrics (*SuzuRenderMeasureFn)(
     void* user_data,
@@ -57,7 +78,7 @@ typedef struct SuzuRenderBuildConfig {
   uint8_t show_comment_text;
   uint8_t show_model_badge;
   uint8_t show_pager;
-  uint8_t template_kind;  // 0=ClassicBar, 1=FloatingPill, ...
+  uint8_t template_kind;  // 0=ClassicBar, 1=FloatingPill, 2=CardGrid, 3=MinimalInline
   uint8_t shadow_mode;    // 0=None, 1=System, 2=Custom
   float font_size_pt;
   float label_font_size_pt;
@@ -81,7 +102,60 @@ typedef struct SuzuRenderBuildConfig {
   float widget_anchor;
   float widget_x_pt;
   float widget_y_pt;
+
+  // ---- v1.1 完整外观扩展字段（尾部追加，支持旧结构体前向兼容） ----
+  int32_t font_weight;
+  int32_t label_weight;
+  int32_t highlight_weight;
+  float padding_x_pt;
+  float padding_y_pt;
+  float item_gap_pt;
+  float row_gap_pt;
+  float item_padding_x_pt;
+  float item_height_pt;
+  float label_gap_pt;
+  float min_width_pt;
+  float max_width_pt;
+  uint8_t show_ai_badge;
+  uint8_t vertical_pager_inline;
+  uint8_t highlight_shadow;
+  uint8_t decorations_enabled;
+  float badge_scale;
+  float badge_offset_x_pt;
+  float badge_offset_y_pt;
+  SuzuRenderRgba preedit_color;
+  SuzuRenderRgba label_color;
+  SuzuRenderRgba comment_color;
+  SuzuRenderRgba marker_color;
+  SuzuRenderRgba badge_color;
+  SuzuRenderShadowStyle shadow;
+  SuzuRenderShadowStyle hl_shadow;
+
+  // 背景图与滚动
+  uint32_t background_asset_id;
+  int32_t background_img_w;
+  int32_t background_img_h;
+  uint8_t background_fit;        // 0=Fill, 1=Fit, 2=Height
+  uint8_t background_repeat;
+  uint8_t background_scroll;
+  uint8_t background_pixelated;
+  float background_align;
+  float background_scroll_speed_pt;
+  SuzuRenderRgba background_mask_color;
+  double elapsed_s;
+
+  // 九宫格花边（TopLeft, Top, TopRight, Left, Right, BottomLeft, Bottom, BottomRight）
+  SuzuRenderFramePart frame_parts[SUZU_RENDER_FRAME_PIECE_COUNT];
+
+  // 可选 UTF-8 文本覆写（为空时用默认）
+  const char* ai_badge_utf8;
+  const char* pager_prev_utf8;
+  const char* pager_next_utf8;
 } SuzuRenderBuildConfig;
+
+// v1 最小前向兼容结构体大小（截至 widget_y_pt）
+#define SUZU_RENDER_BUILD_CONFIG_V1_MIN_SIZE \
+  (offsetof(SuzuRenderBuildConfig, widget_y_pt) + sizeof(float))
 
 typedef struct SuzuRenderCommand {
   uint8_t kind;
@@ -90,8 +164,8 @@ typedef struct SuzuRenderCommand {
   uint8_t text_role;
   uint8_t selected;
   uint8_t dim;
-  uint8_t flags;  // bit0: flip_x, bit1: pixelated
-  uint8_t reserved0;
+  uint8_t flags;        // bit0: flip_x, bit1: pixelated
+  uint8_t marker_kind;  // 0=Custom, 1=Hollow, 2=Petals, 3=Combo, 4=Nested
   uint32_t material_id;
   float opacity;
   SuzuRenderRectF rect;

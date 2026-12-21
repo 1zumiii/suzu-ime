@@ -1,5 +1,6 @@
 #include "suzu/render/c_api.h"
 
+#include <algorithm>
 #include <cstring>
 #include <limits>
 #include <new>
@@ -17,6 +18,11 @@ namespace {
 
 suzu::render::Rgba ToRgba(SuzuRenderRgba c) noexcept {
   return suzu::render::Rgba{c.r, c.g, c.b, c.a};
+}
+
+suzu::render::ShadowStyle ToShadow(const SuzuRenderShadowStyle& s) noexcept {
+  return suzu::render::ShadowStyle{
+      s.radius_pt, s.spread_pt, s.offset_x_pt, s.offset_y_pt, ToRgba(s.color)};
 }
 
 }  // namespace
@@ -51,6 +57,33 @@ void suzu_render_default_config(SuzuRenderBuildConfig* out_config) {
   out_config->widget_height_pt = 48.0f;
   out_config->widget_anchor = 1.0f;
   out_config->widget_y_pt = -6.0f;
+
+  // v1.1 默认值
+  out_config->font_weight = 400;
+  out_config->label_weight = 400;
+  out_config->highlight_weight = 400;
+  out_config->padding_x_pt = 12.0f;
+  out_config->padding_y_pt = 8.0f;
+  out_config->item_gap_pt = 12.0f;
+  out_config->row_gap_pt = 6.0f;
+  out_config->item_padding_x_pt = 12.0f;
+  out_config->item_height_pt = 0.0f;
+  out_config->label_gap_pt = 4.0f;
+  out_config->min_width_pt = 0.0f;
+  out_config->max_width_pt = 0.0f;
+  out_config->show_ai_badge = 1;
+  out_config->vertical_pager_inline = 0;
+  out_config->highlight_shadow = 0;
+  out_config->decorations_enabled = 1;
+  out_config->badge_scale = 1.0f;
+  out_config->preedit_color = SuzuRenderRgba{68, 74, 86, 255};
+  out_config->label_color = SuzuRenderRgba{110, 128, 172, 255};
+  out_config->comment_color = SuzuRenderRgba{124, 132, 148, 255};
+  out_config->marker_color = SuzuRenderRgba{110, 128, 172, 255};
+  out_config->badge_color = SuzuRenderRgba{110, 128, 172, 255};
+  out_config->shadow = SuzuRenderShadowStyle{10.0f, 0.0f, 0.0f, 4.0f, SuzuRenderRgba{0, 0, 0, 48}};
+  out_config->hl_shadow = SuzuRenderShadowStyle{3.0f, 0.0f, 0.0f, 1.0f, SuzuRenderRgba{0, 0, 0, 64}};
+  out_config->background_align = 0.5f;
 }
 
 SuzuRenderSession* suzu_render_session_create(void) {
@@ -79,16 +112,25 @@ int suzu_render_build(SuzuRenderSession* session,
                       SuzuRenderFrameView* out_view) {
   try {
     if (!session || !config || !out_view) return 0;
-    if (config->struct_size != sizeof(SuzuRenderBuildConfig) ||
-        config->abi_version != SUZU_RENDER_ABI_VERSION) {
+    // 前向兼容校验：允许 v1 最小前缀或未来追加的新字段，但拒绝版本不匹配或过小结构体
+    if (config->abi_version != SUZU_RENDER_ABI_VERSION ||
+        config->struct_size < SUZU_RENDER_BUILD_CONFIG_V1_MIN_SIZE) {
       return 0;
     }
 
+    SuzuRenderBuildConfig eff{};
+    suzu_render_default_config(&eff);
+    const size_t copy_bytes =
+        std::min<size_t>(static_cast<size_t>(config->struct_size), sizeof(SuzuRenderBuildConfig));
+    std::memcpy(&eff, config, copy_bytes);
+
     suzu::render::CandidateSnapshot snap;
     if (preedit) snap.preedit = preedit;
+    if (eff.ai_badge_utf8) snap.ai_badge = eff.ai_badge_utf8;
     snap.highlighted = highlighted;
-    snap.page_no = config->page_no;
-    snap.is_last_page = config->is_last_page != 0;
+    snap.page_no = eff.page_no;
+    snap.is_last_page = eff.is_last_page != 0;
+    snap.elapsed_s = eff.elapsed_s;
     snap.candidates.reserve(candidate_count);
     for (size_t i = 0; i < candidate_count; ++i) {
       suzu::render::CandidateItem item;
@@ -99,35 +141,91 @@ int suzu_render_build(SuzuRenderSession* session,
     }
 
     suzu::render::Appearance ap;
-    ap.orientation = config->vertical ? suzu::render::LayoutOrientation::kVertical
-                                      : suzu::render::LayoutOrientation::kHorizontal;
-    ap.show_preedit = config->show_preedit != 0;
-    ap.show_comment = config->show_comment != 0;
-    ap.show_comment_text = config->show_comment_text != 0;
-    ap.show_model_badge = config->show_model_badge != 0;
-    ap.show_pager = config->show_pager != 0;
-    if (config->font_size_pt > 0.0f) ap.font_size = config->font_size_pt;
-    if (config->label_font_size_pt > 0.0f) ap.label_font_size = config->label_font_size_pt;
-    ap.corner_radius = config->corner_radius_pt;
-    ap.border_width = config->border_width_pt;
-    ap.shadow_mode = static_cast<suzu::render::ShadowMode>(config->shadow_mode);
-    ap.palette.bg = ToRgba(config->bg_color);
-    ap.palette.border = ToRgba(config->border_color);
-    ap.palette.text = ToRgba(config->text_color);
-    ap.palette.hl_bg = ToRgba(config->hl_bg_color);
-    ap.palette.hl_fg = ToRgba(config->hl_fg_color);
-    ap.widget_asset_id = config->widget_asset_id;
-    ap.widget_img_w = config->widget_img_w;
-    ap.widget_img_h = config->widget_img_h;
-    ap.widget_height = config->widget_height_pt;
-    ap.widget_anchor = config->widget_anchor;
-    ap.widget_x = config->widget_x_pt;
-    ap.widget_y = config->widget_y_pt;
-    ap.widget_flipped = config->widget_flipped != 0;
-    ap.widget_pixelated = config->widget_pixelated != 0;
+    ap.orientation = eff.vertical ? suzu::render::LayoutOrientation::kVertical
+                                  : suzu::render::LayoutOrientation::kHorizontal;
+    ap.show_preedit = eff.show_preedit != 0;
+    ap.show_comment = eff.show_comment != 0;
+    ap.show_comment_text = eff.show_comment_text != 0;
+    ap.show_model_badge = eff.show_model_badge != 0;
+    ap.show_ai_badge = eff.show_ai_badge != 0;
+    ap.show_pager = eff.show_pager != 0;
+    ap.vertical_pager_inline = eff.vertical_pager_inline != 0;
+    if (eff.pager_prev_utf8 && eff.pager_prev_utf8[0] != '\0') ap.pager_prev = eff.pager_prev_utf8;
+    if (eff.pager_next_utf8 && eff.pager_next_utf8[0] != '\0') ap.pager_next = eff.pager_next_utf8;
+
+    if (eff.font_size_pt > 0.0f) ap.font_size = eff.font_size_pt;
+    if (eff.label_font_size_pt > 0.0f) ap.label_font_size = eff.label_font_size_pt;
+    if (eff.font_weight > 0) ap.font_weight = eff.font_weight;
+    if (eff.label_weight > 0) ap.label_weight = eff.label_weight;
+    if (eff.highlight_weight > 0) ap.highlight_weight = eff.highlight_weight;
+    ap.corner_radius = eff.corner_radius_pt;
+    ap.border_width = eff.border_width_pt;
+    ap.padding_x = eff.padding_x_pt;
+    ap.padding_y = eff.padding_y_pt;
+    ap.item_gap = eff.item_gap_pt;
+    ap.row_gap = eff.row_gap_pt;
+    ap.item_padding_x = eff.item_padding_x_pt;
+    ap.item_height = eff.item_height_pt;
+    ap.label_gap = eff.label_gap_pt;
+    ap.min_width = eff.min_width_pt;
+    ap.max_width = eff.max_width_pt;
+    if (eff.badge_scale > 0.0f) ap.badge_scale = eff.badge_scale;
+    ap.badge_offset_x = eff.badge_offset_x_pt;
+    ap.badge_offset_y = eff.badge_offset_y_pt;
+
+    ap.shadow_mode = static_cast<suzu::render::ShadowMode>(eff.shadow_mode);
+    ap.shadow = ToShadow(eff.shadow);
+    ap.highlight_shadow = eff.highlight_shadow != 0;
+    ap.hl_shadow = ToShadow(eff.hl_shadow);
+
+    ap.palette.bg = ToRgba(eff.bg_color);
+    ap.palette.border = ToRgba(eff.border_color);
+    ap.palette.text = ToRgba(eff.text_color);
+    ap.palette.hl_bg = ToRgba(eff.hl_bg_color);
+    ap.palette.hl_fg = ToRgba(eff.hl_fg_color);
+    ap.palette.preedit = ToRgba(eff.preedit_color);
+    ap.palette.label = ToRgba(eff.label_color);
+    ap.palette.comment = ToRgba(eff.comment_color);
+    ap.palette.marker = ToRgba(eff.marker_color);
+    ap.palette.badge = ToRgba(eff.badge_color);
+
+    ap.decorations_enabled = eff.decorations_enabled != 0;
+    ap.background_asset_id = eff.background_asset_id;
+    ap.background_img_w = eff.background_img_w;
+    ap.background_img_h = eff.background_img_h;
+    ap.background_fit = static_cast<suzu::render::SkinFit>(eff.background_fit);
+    ap.background_align = eff.background_align;
+    ap.background_repeat = eff.background_repeat != 0;
+    ap.background_scroll = eff.background_scroll != 0;
+    ap.background_scroll_speed = eff.background_scroll_speed_pt;
+    ap.background_pixelated = eff.background_pixelated != 0;
+    ap.background_mask_color = ToRgba(eff.background_mask_color);
+
+    for (size_t i = 0; i < SUZU_RENDER_FRAME_PIECE_COUNT; ++i) {
+      const SuzuRenderFramePart& src_fp = eff.frame_parts[i];
+      suzu::render::FramePart& dst_fp = ap.frame_parts[i];
+      dst_fp.asset_id = src_fp.asset_id;
+      dst_fp.img_w = src_fp.img_w;
+      dst_fp.img_h = src_fp.img_h;
+      dst_fp.scale = src_fp.scale > 0.0f ? src_fp.scale : 1.0f;
+      dst_fp.x = src_fp.x_pt;
+      dst_fp.y = src_fp.y_pt;
+      dst_fp.edge = static_cast<suzu::render::FrameEdge>(src_fp.edge);
+      dst_fp.pixelated = src_fp.pixelated != 0;
+    }
+
+    ap.widget_asset_id = eff.widget_asset_id;
+    ap.widget_img_w = eff.widget_img_w;
+    ap.widget_img_h = eff.widget_img_h;
+    ap.widget_height = eff.widget_height_pt;
+    ap.widget_anchor = eff.widget_anchor;
+    ap.widget_x = eff.widget_x_pt;
+    ap.widget_y = eff.widget_y_pt;
+    ap.widget_flipped = eff.widget_flipped != 0;
+    ap.widget_pixelated = eff.widget_pixelated != 0;
 
     suzu::render::RenderPipelineConfig pipe;
-    pipe.render_template.kind = static_cast<suzu::render::RenderTemplateKind>(config->template_kind);
+    pipe.render_template.kind = static_cast<suzu::render::RenderTemplateKind>(eff.template_kind);
 
     suzu::render::TextMeasurer measurer;
     if (measure_fn) {
@@ -143,7 +241,7 @@ int suzu_render_build(SuzuRenderSession* session,
     }
 
     const suzu::render::DisplayList& dl =
-        session->core.Build(snap, ap, config->dpi_scale, measurer, &pipe);
+        session->core.Build(snap, ap, eff.dpi_scale, measurer, &pipe);
     session->c_commands.clear();
     session->c_commands.reserve(dl.commands.size());
     for (const suzu::render::DrawCommand& c : dl.commands) {
@@ -155,6 +253,7 @@ int suzu_render_build(SuzuRenderSession* session,
       cc.selected = c.selected ? 1 : 0;
       cc.dim = c.dim ? 1 : 0;
       cc.flags = static_cast<uint8_t>((c.flip_x ? 1 : 0) | (c.pixelated ? 2 : 0));
+      cc.marker_kind = static_cast<uint8_t>(c.marker_kind);
       cc.material_id = c.material_id;
       cc.opacity = c.opacity;
       cc.rect = SuzuRenderRectF{c.rect.left, c.rect.top, c.rect.right, c.rect.bottom};

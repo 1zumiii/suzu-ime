@@ -1,11 +1,11 @@
 #pragma once
 
-// 可扩展渲染管线预留接口：材质（Material）、图层（Layer）、渲染模板（Template）与后处理（PostProcess）。
+// 可扩展渲染管线接口：材质（Material）、图层（Layer）、渲染模板（Template）与后处理（PostProcess）。
 // 当前实现状态：
 // - Layer（visible / opacity / blend）：已接入布局器并透传至 DrawCommand。
-// - RenderTemplate（ClassicBar / FloatingPill）：已接入布局器；CardGrid / MinimalInline 仅接口预留。
-// - MaterialSpec / PostProcessPass：当前阶段仅接口预留，由后续平台或实验后端消费。
-// 所有类型均为轻量值类型，默认保持零开销；不支持高级特性的薄后端可安全降级为纯色 / Normal 混合。
+// - RenderTemplate（ClassicBar / FloatingPill / CardGrid / MinimalInline）：已全部接入布局器。
+// - MaterialSpec（LinearGradient / BackdropBlur / NoisePaper）与 PostProcessPass（PaperGrain / Vignette / Bloom）：
+//   已接入布局器与 Headless 光栅器，不支持高级特性的薄后端可安全降级为纯色 / Normal 混合。
 
 #include <cstdint>
 #include <string>

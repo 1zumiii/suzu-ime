@@ -51,4 +51,25 @@ if(SUZU_RENDER_BUILD_TESTS)
   else()
     target_compile_options(suzu_render_headless PRIVATE -Wall -Wextra)
   endif()
+
+  # Headless 像素级视觉回归测试集（入库参考图在 tests/golden/*.png）
+  set(_suzu_render_golden_presets
+    classic_light_h
+    classic_dark_v
+    skin_full_decor
+    pill_light_h
+    emoji_baseline_h
+    card_grid_gradient
+    minimal_inline
+  )
+  foreach(_preset IN LISTS _suzu_render_golden_presets)
+    add_test(
+      NAME "suzu_render_golden_${_preset}"
+      COMMAND suzu_render_headless
+              --preset "${_preset}"
+              --out "${CMAKE_CURRENT_BINARY_DIR}/golden_${_preset}_actual.png"
+              --diff "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/${_preset}.png"
+              --max-diff 2
+    )
+  endforeach()
 endif()

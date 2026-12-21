@@ -17,6 +17,15 @@ enum class TextRole : uint8_t {
   kCandidate = 2,
   kComment = 3,
   kPager = 4,
+  kAiBadge = 5,
+};
+
+enum class MarkerKind : uint8_t {
+  kCustom = 0,
+  kHollow = 1,  // ◇
+  kPetals = 2,  // ❖
+  kCombo = 3,   // ❖◇
+  kNested = 4,  // ◈
 };
 
 struct TextMetrics {
@@ -54,6 +63,7 @@ struct DrawCommand {
   Rgba color{};
   // 文字 / 徽标指令参数
   TextRole text_role = TextRole::kCandidate;
+  MarkerKind marker_kind = MarkerKind::kCustom;
   float font_size_px = 0.0f;
   int font_weight = 400;
   bool selected = false;

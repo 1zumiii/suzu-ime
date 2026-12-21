@@ -113,12 +113,20 @@ struct Appearance {
   float padding_y = 8.0f;
   float item_gap = 12.0f;
   float row_gap = 6.0f;
+  float item_padding_x = 12.0f;  // 候选格子左右留白之和（每侧一半）
+  float item_height = 0.0f;      // 单格最小高度（dp），<=0 时按内容自适应
+  float label_gap = 4.0f;        // 序号与候选文字间距（dp）
+  float min_width = 0.0f;        // 面板最小宽（dp），<=0 不限
+  float max_width = 0.0f;        // 面板最大宽（dp），<=0 不限；横排超出时自动换行
   bool show_preedit = false;
   bool show_comment = true;
   bool show_comment_text = true;
   bool show_model_badge = true;
   bool show_ai_badge = true;
   bool show_pager = true;
+  bool vertical_pager_inline = false;  // 竖排翻页器贴在最后一行右侧
+  std::string pager_prev = "<";
+  std::string pager_next = ">";
   float badge_scale = 1.0f;
   float badge_offset_x = 0.0f;
   float badge_offset_y = 0.0f;
@@ -168,6 +176,7 @@ struct CandidateItem {
 
 struct CandidateSnapshot {
   std::string preedit;
+  std::string ai_badge;
   std::vector<CandidateItem> candidates;
   int highlighted = 0;
   int page_no = 0;
