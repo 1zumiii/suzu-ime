@@ -54,4 +54,10 @@ func checkReleaseNotesImages() throws {
     guard inline == "甲\n乙 图 粗" else { throw fail("行内 HTML \(inline.debugDescription)") }
     guard String(ReleaseNotes.inline("延迟 <5 ms，a<b").characters) == "延迟 <5 ms，a<b",
           ReleaseNotes.parse("<5 ms 也算正文") == [.paragraph("<5 ms 也算正文")] else { throw fail("正文里的 <") }
+
+    // GitHub Alert（[!IMPORTANT]、[!NOTE] 等）：剥掉标记行并转成对应提示块
+    let alert = ReleaseNotes.parse("> [!IMPORTANT]\n> 升级前请留意")
+    guard alert == [.alert(.important, [.paragraph("升级前请留意")])] else { throw fail("GitHub Alert \(alert)") }
+    let lowerAlert = ReleaseNotes.parse("> [!note]\n> 补充说明")
+    guard lowerAlert == [.alert(.note, [.paragraph("补充说明")])] else { throw fail("GitHub Alert 小写 \(lowerAlert)") }
 }

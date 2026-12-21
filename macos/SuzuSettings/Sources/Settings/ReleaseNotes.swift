@@ -8,11 +8,57 @@ import SwiftUI
 // （见 ReleaseNotesImages.swift）。不用 WebView：设置进程常驻内存，为一篇说明拉起 WebKit 不划算。
 
 enum ReleaseNotes {
+    enum AlertKind: String, Equatable {
+        case note
+        case tip
+        case important
+        case warning
+        case caution
+
+        static func parse(_ line: String) -> AlertKind? {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasPrefix("[!"), trimmed.hasSuffix("]") else { return nil }
+            let key = trimmed.dropFirst(2).dropLast().lowercased()
+            return AlertKind(rawValue: key)
+        }
+
+        var title: String {
+            switch self {
+            case .note: return String(localized: "说明")
+            case .tip: return String(localized: "提示")
+            case .important: return String(localized: "重要")
+            case .warning: return String(localized: "注意")
+            case .caution: return String(localized: "警告")
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .note: return "info.circle.fill"
+            case .tip: return "lightbulb.fill"
+            case .important: return "exclamationmark.bubble.fill"
+            case .warning: return "exclamationmark.triangle.fill"
+            case .caution: return "exclamationmark.octagon.fill"
+            }
+        }
+
+        var tint: Color {
+            switch self {
+            case .note: return .blue
+            case .tip: return .green
+            case .important: return .purple
+            case .warning: return .orange
+            case .caution: return .red
+            }
+        }
+    }
+
     indirect enum Block: Equatable {
         case heading(level: Int, text: String)
         case paragraph(String)
         case list(ordered: Bool, items: [String])
         case quote([Block])
+        case alert(AlertKind, [Block])
         case code(String)
         case rule
         case table(header: [String], rows: [[String]])
@@ -77,7 +123,11 @@ enum ReleaseNotes {
                     if rest.hasPrefix(" ") { rest = rest.dropFirst() }
                     inner.append(String(rest)); i += 1
                 }
-                blocks.append(.quote(parseLines(inner)))
+                if let first = inner.first, let kind = AlertKind.parse(first) {
+                    blocks.append(.alert(kind, parseLines(Array(inner.dropFirst()))))
+                } else {
+                    blocks.append(.quote(parseLines(inner)))
+                }
                 continue
             }
             if t.hasPrefix("|"), i + 1 < lines.count, isTableSeparator(lines[i + 1]) {
@@ -214,6 +264,22 @@ struct ReleaseNotesView: View {
                     .foregroundStyle(.secondary)
             }
             .fixedSize(horizontal: false, vertical: true)
+        case .alert(let kind, let inner):
+            HStack(alignment: .top, spacing: 10) {
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(kind.tint.opacity(0.85))
+                    .frame(width: 3)
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(kind.title, systemImage: kind.symbol)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(kind.tint)
+                    ReleaseNotesView(blocks: inner)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(kind.tint.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+            .fixedSize(horizontal: false, vertical: true)
         case .code(let text):
             Text(text)
                 .font(.callout.monospaced())
@@ -321,12 +387,10 @@ struct UpdateSheet: View {
                         .foregroundStyle(.secondary)
                 }
                 if total > 0 { ProgressView(value: Double(received), total: Double(total)) } else { ProgressView() }
-            case .readyToInstall(_, let fileURL):
-                HStack {
-                    Text("已打开安装器，请按提示完成更新。").foregroundStyle(.secondary)
-                    Spacer()
-                    Button("重新打开安装器") { NSWorkspace.shared.open(fileURL) }
-                }
+            case .readyToInstall:
+                Text("已打开安装器，请按提示完成更新。")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             case .failed(let message):
                 Text(message).foregroundStyle(.orange)
             default:
@@ -341,9 +405,15 @@ struct UpdateSheet: View {
                 }
                 .font(.callout)
                 Spacer()
-                if case .downloading = store.updatePhase {
+                switch store.updatePhase {
+                case .downloading:
                     Button("取消下载") { store.cancelUpdateDownload() }
-                } else {
+                case .readyToInstall(_, let fileURL):
+                    Button("关闭") { store.showUpdateSheet = false }
+                    Button("重新打开安装器") { NSWorkspace.shared.open(fileURL) }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                default:
                     Button("跳过此版本") {
                         store.showUpdateSheet = false
                         store.skipAvailableUpdate(release)
@@ -354,17 +424,11 @@ struct UpdateSheet: View {
                     Button("下载并安装") { store.downloadAndInstallUpdate(release) }
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
-                        .disabled(isReady)
                 }
             }
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 16)
-    }
-
-    private var isReady: Bool {
-        if case .readyToInstall = store.updatePhase { return true }
-        return false
     }
 }
 
