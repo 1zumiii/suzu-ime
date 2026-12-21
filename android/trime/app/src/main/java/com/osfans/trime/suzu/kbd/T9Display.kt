@@ -17,7 +17,8 @@ object T9Display {
         val top = snap.candidates.getOrNull(snap.highlighted) ?: snap.candidates.firstOrNull()
         // 部分选词后：选好的字原样留着，只把后面没确认的那段按拼音显示
         val part = T9.partial(snap.rawInput, snap.composition.text)
-        val shown = T9.display(snap.rawInput.substring(part?.inputLength ?: 0), T9.pinyinOf(top?.comment))?.let { (part?.text ?: "") + it }
+        val preedit = snap.composition.text.removePrefix(part?.text ?: "")
+        val shown = T9.display(snap.rawInput.substring(part?.inputLength ?: 0), T9.pinyinOf(top?.comment), preedit)?.let { (part?.text ?: "") + it }
         val composition = if (shown != null && snap.composition.text.isNotEmpty()) {
             Composition(text = shown, cursor = shown.length, selStart = shown.length, selEnd = shown.length)
         } else {
