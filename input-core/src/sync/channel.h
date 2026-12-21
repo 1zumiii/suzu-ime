@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "sync/crypto.h"
 
@@ -52,13 +53,17 @@ private:
     intptr_t sock_;
 };
 
-// 按主机名连接时依次试解析出的地址。顺序先按 address_rank 排：.local 主机名会解析出对方所有网卡的地址，
-// 其中代理的虚拟网卡（198.18.0.0/15）、WSL、链路本地地址在本机常常也“连得上”（被本机代理接走后又断开），
-// 握手就报“连接中断”。所以局域网地址先试。
+// 按主机名连接时依次试解析出的地址，顺序同 resolve_addresses，用第一个连得上的。
 std::unique_ptr<TcpStream> tcp_connect(const std::string & host, int port, int timeout_ms, std::string * err);
 
-// 数字地址的优先级，越小越先试：192.168 < 10 < 172.16/12 < 公网与 CGNAT < IPv6 全局 < 链路本地
-// < 代理虚拟网段 198.18/15 与 Teredo。不是数字地址时返回 5。
+// 把主机名解析成数字地址（去重，IPv6 链路本地带网卡），按 address_rank 稳定排序。
+// .local 主机名会解析出对方所有网卡的地址，其中代理的虚拟网卡（198.18.0.0/15）、链路本地地址、Teredo
+// 在本机常常也“连得上”（被本机代理接走后又断开），握手就报“连接中断”，所以挪到最后；其余保持系统给的顺序，
+// getaddrinfo 会把同网段的地址排在前面。解析失败时返回空并写 err。
+std::vector<std::string> resolve_addresses(const std::string & host, int port, std::string * err);
+
+// 数字地址往后挪的程度，越小越先试：普通地址 0（保持系统顺序）< 链路本地 1 < 代理虚拟网段 198.18/15 与 Teredo 2。
+// 不是数字地址时返回 0。
 int address_rank(const std::string & numeric_ip);
 
 class TcpListener {

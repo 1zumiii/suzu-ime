@@ -768,11 +768,11 @@ void test_store_update() {
 
 }  // namespace
 
-// .local 主机名解析出对方所有网卡：局域网地址先试，代理虚拟网段、WSL、链路本地、Teredo 靠后
+// .local 主机名解析出对方所有网卡：只把链路本地、代理虚拟网段、Teredo 挪后，其余保持系统顺序
 void test_address_rank() {
     using sync::address_rank;
-    CHECK(address_rank("192.168.2.15") < address_rank("10.0.0.5"));
-    CHECK(address_rank("10.0.0.5") < address_rank("172.30.48.1"));
+    CHECK(address_rank("192.168.2.15") == address_rank("10.0.0.5"));
+    CHECK(address_rank("10.0.0.5") == address_rank("172.30.48.1"));
     CHECK(address_rank("172.30.48.1") < address_rank("169.254.99.147"));
     CHECK(address_rank("169.254.99.147") < address_rank("198.18.0.1"));
     CHECK(address_rank("198.19.255.1") == address_rank("198.18.0.1"));
@@ -780,7 +780,7 @@ void test_address_rank() {
     CHECK(address_rank("::ffff:192.168.2.15") == address_rank("192.168.2.15"));
     CHECK(address_rank("2408:8207::1") < address_rank("fe80::1"));
     CHECK(address_rank("fe80::1") < address_rank("2001:0:14c9:d502::1"));
-    CHECK(address_rank("192.168.2.15") < address_rank("2408:8207::1"));
+    CHECK(address_rank("192.168.2.15") == address_rank("2408:8207::1"));
 }
 
 int main(int argc, char ** argv) {

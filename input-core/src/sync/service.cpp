@@ -196,12 +196,15 @@ bool Service::sync_now(const std::string & peer_id, const std::string & host_in,
     spawn([this, peer_id, targets] {
         std::string e;
         for (const auto & target : targets) {
-            auto s = tcp_connect(target.first, target.second, 5000, &e);
-            if (!s) continue;
-            // 旧 IP 可能已分配给别的设备。只在握手和身份校验阶段回退，绝不重放已开始的同步。
-            e.clear();
-            handle(std::move(s), true, Mode::Sync, peer_id, false, &e);
-            if (e.empty()) return;
+            // 主机名逐个地址试：连上后握手失败（被代理接走、连到本机自己的虚拟网卡）也换下一个地址
+            for (const auto & addr : resolve_addresses(target.first, target.second, &e)) {
+                auto s = tcp_connect(addr, target.second, 5000, &e);
+                if (!s) continue;
+                // 旧 IP 可能已分配给别的设备。只在握手和身份校验阶段回退，绝不重放已开始的同步。
+                e.clear();
+                handle(std::move(s), true, Mode::Sync, peer_id, false, &e);
+                if (e.empty()) return;
+            }
         }
         store_.update(peer_id, [&](Peer & p) {
             p.last_ms = now_ms();
