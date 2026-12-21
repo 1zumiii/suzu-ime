@@ -134,10 +134,13 @@ enum AppUpdater {
     }
     static let releasesPageURL = URL(string: "https://github.com/1zumiii/suzu-ime/releases")!
     static let stateChangedNotification = Notification.Name("izumiii.suzu.inputmethod.Suzu.updateStateChanged")
+    static let openUpdateSheetNotification = Notification.Name("izumiii.suzu.inputmethod.Suzu.openUpdateSheet")
 
-    /// 自动检查间隔：每天最多一次
-    static let checkInterval: TimeInterval = 24 * 3600
-    /// 同一新版本的系统通知冷却期：每 3 天最多提醒一次（应用内仍持续显示）
+    /// 自动检查间隔：每 6 小时一次；睡眠唤醒后 2 小时起补查；打开设置窗口时 1 小时起顺手查
+    static let checkInterval: TimeInterval = 6 * 3600
+    static let wakeCheckInterval: TimeInterval = 2 * 3600
+    static let settingsLaunchCheckInterval: TimeInterval = 3600
+    /// 同一新版本的系统通知冷却期：每 3 天最多提醒一次（新版本号不受旧版冷却限制，应用内仍持续显示）
     static let notifyInterval: TimeInterval = 3 * 24 * 3600
 
     /// 输入法进程换上新版核心后，以新版本为准（Info.plist 是启动时的缓存）。
@@ -149,10 +152,10 @@ enum AppUpdater {
         return SemanticVersion.parse(raw) ?? SemanticVersion(major: 0, minor: 0, patch: 0)
     }
 
-    static func shouldAutoCheck(state: UpdateState, now: Date = Date()) -> Bool {
+    static func shouldAutoCheck(state: UpdateState, now: Date = Date(), interval: TimeInterval = checkInterval) -> Bool {
         guard state.autoCheckEnabled else { return false }
         guard let last = state.lastCheckedAt else { return true }
-        return now.timeIntervalSince(last) >= checkInterval
+        return now.timeIntervalSince(last) >= interval
     }
 
     static func shouldNotify(release: GitHubReleaseInfo, current: SemanticVersion, state: UpdateState, now: Date = Date()) -> Bool {
@@ -174,6 +177,12 @@ enum AppUpdater {
     static func postStateChanged() {
         DistributedNotificationCenter.default().postNotificationName(
             stateChangedNotification, object: nil, userInfo: nil, deliverImmediately: true
+        )
+    }
+
+    static func postOpenUpdateSheet() {
+        DistributedNotificationCenter.default().postNotificationName(
+            openUpdateSheetNotification, object: nil, userInfo: nil, deliverImmediately: true
         )
     }
 
@@ -255,15 +264,14 @@ enum AppUpdater {
     /// 发布页读不到时退回只用 API。GitHub 整个连不上时改读 Cloudflare 镜像的清单；测试用的本机假发布服务不走镜像。
     static func fetchLatestRelease(currentVersion: SemanticVersion = currentVersion) async throws -> GitHubReleaseInfo? {
         guard devReleasesAPI == nil else { return try await fetchFromGitHub(currentVersion: currentVersion) }
-        // 延迟竞速：先问 GitHub，1 秒还没结果再加读 Suzu 镜像的清单，先拿到的就用；两边都失败时报 GitHub 的错误
         let current = currentVersion
-        return try await ReleaseMirror.hedged([
-            { try await fetchFromGitHub(currentVersion: current) },
-            {
+        return try await ReleaseMirror.hedgedResource(
+            github: { try await fetchFromGitHub(currentVersion: current) },
+            mirror: {
                 guard let mirror = try await fetchMirrorRelease() else { throw URLError(.cannotParseResponse) }
                 return mirror
-            },
-        ])
+            }
+        )
     }
 
     private static func fetchFromGitHub(currentVersion: SemanticVersion) async throws -> GitHubReleaseInfo? {
@@ -360,18 +368,27 @@ enum AppUpdater {
         release: GitHubReleaseInfo,
         progress: @escaping @Sendable (Int64, Int64) -> Void
     ) async throws -> URL {
+        // 镜像地址：按当前镜像线路偏好（Cloudflare / EdgeOne）依次尝试
+        if release.assetURL.host == ReleaseMirror.base.host || release.assetURL.host == ReleaseMirror.backupHost {
+            return try await ReleaseMirror.firstSuccess(ReleaseMirror.alternates(release.assetURL)) {
+                try await download(release, from: $0, sha256: release.assetSHA256, progress: progress)
+            }
+        }
+        // 应用级线路偏好走镜像（手动选择镜像或启动探测发现 GitHub 不通）时，先走镜像，失败再兜底 GitHub
+        if release.assetURL.host == "github.com", NetworkRoutes.shared.snapshot.prefersMirrorForResources,
+           let mirror = try? await fetchMirrorRelease(), mirror.assetName == release.assetName {
+            do {
+                return try await ReleaseMirror.firstSuccess(ReleaseMirror.alternates(mirror.assetURL)) {
+                    try await download(release, from: $0, sha256: release.assetSHA256 ?? mirror.assetSHA256, progress: progress)
+                }
+            } catch {
+                guard !ReleaseMirror.isCancellation(error) else { throw error }
+            }
+        }
         do {
             return try await download(release, from: release.assetURL, sha256: release.assetSHA256, progress: progress)
         } catch {
             guard !ReleaseMirror.isCancellation(error) else { throw error }
-            // 发布信息本来就取自镜像（GitHub 整个连不上）：Cloudflare 那条线下载失败时换 EdgeOne
-            if release.assetURL.host == ReleaseMirror.base.host {
-                let rest = Array(ReleaseMirror.alternates(release.assetURL).dropFirst())
-                guard !rest.isEmpty else { throw error }
-                return try await ReleaseMirror.firstSuccess(rest) {
-                    try await download(release, from: $0, sha256: release.assetSHA256, progress: progress)
-                }
-            }
             guard release.assetURL.host == "github.com",
                   let mirror = try? await fetchMirrorRelease(), mirror.assetName == release.assetName else { throw error }
             return try await ReleaseMirror.firstSuccess(ReleaseMirror.alternates(mirror.assetURL)) {

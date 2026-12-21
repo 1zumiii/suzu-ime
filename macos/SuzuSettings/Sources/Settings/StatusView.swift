@@ -15,7 +15,7 @@ struct StatusView: View {
     var body: some View {
         VStack(spacing: 0) {
             SettingsForm {
-                UpdateSection(store: store)
+                NetworkRoutesSection()
 
                 Section("运行环境") {
                     LabeledContent("用户数据目录") {
@@ -106,131 +106,149 @@ struct StatusView: View {
     }
 }
 
-// MARK: - 软件更新
+// MARK: - 网络线路
 
-private struct UpdateSection: View {
-    @ObservedObject var store: SettingsStore
+@MainActor
+private final class NetworkRouteMonitor: ObservableObject {
+    static let shared = NetworkRouteMonitor()
 
-    private static let byteFormatter: ByteCountFormatter = {
-        let f = ByteCountFormatter()
-        f.countStyle = .file
-        return f
-    }()
+    @Published private(set) var snapshot: NetworkRouteSnapshot
+    private var observer: NSObjectProtocol?
+
+    private init() {
+        snapshot = NetworkRoutes.shared.snapshot
+        observer = NotificationCenter.default.addObserver(
+            forName: NetworkRoutes.changedNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.snapshot = NetworkRoutes.shared.snapshot
+            }
+        }
+    }
+
+    func setResourceRoute(_ pref: ResourceRoutePreference) {
+        NetworkRoutes.shared.setResourceRoute(pref)
+    }
+
+    func setModelRoute(_ pref: ModelRoutePreference) {
+        NetworkRoutes.shared.setModelRoute(pref)
+    }
+
+    func probeNow() {
+        Task { await NetworkRoutes.shared.probeAll() }
+    }
+}
+
+private struct NetworkRoutesSection: View {
+    @ObservedObject private var monitor = NetworkRouteMonitor.shared
 
     var body: some View {
+        let snap = monitor.snapshot
         Section {
-            LabeledContent("当前版本") {
-                HStack(spacing: 10) {
-                    Text("v\(AppUpdater.currentVersion.description)")
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                    if case .checking = store.updatePhase {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else if case .downloading = store.updatePhase {
-                        EmptyView()
-                    } else {
-                        Button("检查更新") { store.checkForUpdates() }
-                            .controlSize(.small)
+            Picker(selection: Binding(
+                get: { snap.config.resourceRoute },
+                set: { monitor.setResourceRoute($0) }
+            )) {
+                ForEach(ResourceRoutePreference.allCases) { pref in
+                    Text(pref.title).tag(pref)
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("资源与更新线路")
+                    if snap.config.resourceRoute == .auto, snap.lastProbedAt != nil {
+                        Text("当前使用：\(snap.effectiveResourceEndpoint.displayName)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
 
-            Toggle(isOn: Binding(
-                get: { store.updateState.autoCheckEnabled },
-                set: { store.setAutoCheckUpdates($0) }
+            Picker(selection: Binding(
+                get: { snap.config.modelRoute },
+                set: { monitor.setModelRoute($0) }
             )) {
+                ForEach(ModelRoutePreference.allCases) { pref in
+                    Text(pref.title).tag(pref)
+                }
+            } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("自动检查更新")
-                    Text("每天检查一次并在应用内提示，系统通知每 3 天最多一次。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Text("模型下载线路")
+                    if snap.config.modelRoute == .auto, snap.lastProbedAt != nil {
+                        Text("当前使用：\(snap.effectiveModelEndpoint.displayName)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
 
-            phaseContent
+            ForEach(RouteEndpoint.allCases) { endpoint in
+                endpointRow(endpoint, status: snap.status(of: endpoint))
+            }
         } header: {
-            Text("软件更新")
+            HStack {
+                Text("网络线路")
+                Spacer()
+                if snap.isProbing {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Button("重新探测") { monitor.probeNow() }
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                }
+            }
+        } footer: {
+            Text("自动模式下在原站不可用时切换镜像；手动指定后优先走所选线路，失败时仍自动回退。")
+        }
+    }
+
+    private func endpointRow(_ endpoint: RouteEndpoint, status: RouteProbeStatus) -> some View {
+        LabeledContent {
+            statusBadge(status)
+        } label: {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(dotColor(status))
+                    .frame(width: 7, height: 7)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(endpoint.displayName)
+                    Text(endpoint.host)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
     }
 
     @ViewBuilder
-    private var phaseContent: some View {
-        switch store.updatePhase {
-        case .idle:
-            EmptyView()
-
-        case .checking:
-            Text("正在检查 GitHub Release…")
+    private func statusBadge(_ status: RouteProbeStatus) -> some View {
+        switch status {
+        case .unknown:
+            Text("未探测")
                 .font(.callout)
                 .foregroundStyle(.secondary)
-
-        case .upToDate:
-            Text("当前已是最新版本。")
+        case .probing:
+            ProgressView()
+                .controlSize(.small)
+        case .reachable(let ms):
+            Text("\(ms) ms")
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(ms < 400 ? .green : .orange)
+        case .unreachable:
+            Text("不可用")
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.orange)
+        }
+    }
 
-        case .available(let release):
-            HStack(spacing: 8) {
-                Text("发现新版本 v\(release.version.description)")
-                    .font(.callout.weight(.semibold))
-                if release.assetSize > 0 {
-                    Text(Self.byteFormatter.string(fromByteCount: release.assetSize))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("查看更新") { store.showUpdateSheet = true }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-            }
-            .padding(.vertical, 2)
-
-        case .downloading(let release, let received, let total):
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("正在下载 v\(release.version.description)…")
-                        .font(.callout)
-                    Spacer()
-                    if total > 0 {
-                        Text("\(Self.byteFormatter.string(fromByteCount: received)) / \(Self.byteFormatter.string(fromByteCount: total))")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text(Self.byteFormatter.string(fromByteCount: received))
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    Button("取消") { store.cancelUpdateDownload() }
-                        .controlSize(.small)
-                }
-                if total > 0 {
-                    ProgressView(value: Double(received), total: Double(total))
-                } else {
-                    ProgressView()
-                }
-            }
-            .padding(.vertical, 2)
-
-        case .readyToInstall(let release, let fileURL):
-            HStack {
-                Text("已打开 v\(release.version.description) 安装器，请按提示完成更新。")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("重新打开安装器") { NSWorkspace.shared.open(fileURL) }
-                    .controlSize(.small)
-            }
-
-        case .failed(let message):
-            HStack {
-                Text(message)
-                    .font(.callout)
-                    .foregroundStyle(.orange)
-                Spacer()
-                Button("打开发布页") { NSWorkspace.shared.open(AppUpdater.releasesPageURL) }
-                    .controlSize(.small)
-            }
+    private func dotColor(_ status: RouteProbeStatus) -> Color {
+        switch status {
+        case .reachable(let ms): return ms < 400 ? .green : .orange
+        case .unreachable: return .orange
+        case .probing, .unknown: return .secondary.opacity(0.45)
         }
     }
 }

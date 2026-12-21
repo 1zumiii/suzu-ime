@@ -69,7 +69,8 @@ public static class UpdateService
 {
     public const string ReleasesApi = "https://api.github.com/repos/1zumiii/suzu-ime/releases?per_page=20";
     public const string ReleasesPage = "https://github.com/1zumiii/suzu-ime/releases";
-    public static readonly TimeSpan CheckInterval = TimeSpan.FromDays(1);
+    public static readonly TimeSpan CheckInterval = TimeSpan.FromHours(6);
+    public static readonly TimeSpan SettingsLaunchCheckInterval = TimeSpan.FromHours(1);
     public static readonly TimeSpan NotifyInterval = TimeSpan.FromDays(3);
 
     /// <summary>后台检查要提醒时的退出码（SuzuServer 据此弹托盘通知）。</summary>
@@ -119,15 +120,17 @@ public static class UpdateService
 
     // ---------------------------------------------------------------- 规则
 
-    public static bool ShouldAutoCheck(UpdateState state, DateTimeOffset now) =>
-        state.AutoCheckEnabled && (state.LastCheckedAt is not { } last || now - last >= CheckInterval);
+    public static bool ShouldAutoCheck(UpdateState state, DateTimeOffset now, TimeSpan? interval = null) =>
+        state.AutoCheckEnabled && (state.LastCheckedAt is not { } last || now - last >= (interval ?? CheckInterval));
 
     public static bool ShouldNotify(ReleaseInfo release, SemVer current, UpdateState state, DateTimeOffset now)
     {
         if (SemVer.Parse(release.Version) is not { } v || !(v > current)) return false;
         if (state.SkippedVersion == release.Version) return false;
-        // 通知冷却不分版本：3 天内发过就不再发，新版本只在设置应用里标出
-        return state.LastNotifiedAt is not { } at || now - at >= NotifyInterval;
+        // 同一新版本 3 天内不重复系统通知；发布更高的新版本（例如热修）时不受旧版冷却限制
+        if (state.LastNotifiedVersion == release.Version && state.LastNotifiedAt is { } at)
+            return now - at >= NotifyInterval;
+        return true;
     }
 
     public static ReleaseInfo? AvailableUpdate(UpdateState state, SemVer? current)
@@ -231,12 +234,11 @@ public static class UpdateService
     public static async Task<ReleaseInfo?> FetchLatestAsync(SemVer? current, CancellationToken ct)
     {
         if (DevReleasesApi() != null) return await FetchFromGitHubAsync(current, ct);
-        // 延迟竞速：先问 GitHub，1 秒还没结果再加读 Suzu 镜像的清单，先拿到的就用；两边都失败时报 GitHub 的错误
-        return await ReleaseMirror.HedgedAsync(new Func<CancellationToken, Task<ReleaseInfo?>>[]
-        {
+        // 按应用级资源线路在 GitHub 与 Suzu 镜像间延迟竞速
+        return await ReleaseMirror.HedgedResourceAsync<ReleaseInfo?>(
             c => FetchFromGitHubAsync(current, c),
             async c => await ReleaseMirror.FetchAsync(current, c) ?? throw new HttpRequestException("镜像清单读取失败"),
-        }, ct);
+            ct);
     }
 
     private static async Task<ReleaseInfo?> FetchFromGitHubAsync(SemVer? current, CancellationToken ct)
@@ -356,17 +358,34 @@ public static class UpdateService
     public static async Task<string> DownloadAsync(
         ReleaseInfo release, SemVer? current, IProgress<double>? progress, CancellationToken ct)
     {
+        // 镜像地址：按当前镜像线路偏好（Cloudflare / EdgeOne）依次尝试
+        if (release.AssetUrl.StartsWith(ReleaseMirror.Base, StringComparison.Ordinal) ||
+            release.AssetUrl.StartsWith(ReleaseMirror.BackupBase, StringComparison.Ordinal))
+        {
+            return await ReleaseMirror.FirstOfAsync(ReleaseMirror.Alternates(release.AssetUrl),
+                url => DownloadFromAsync(release, url, release.AssetSha256, current, progress, ct), ct);
+        }
+
+        // 应用级线路偏好走镜像时，先走镜像，失败再兜底 GitHub
+        if (release.AssetUrl.StartsWith("https://github.com/", StringComparison.Ordinal) &&
+            NetworkRoutes.Shared.Snapshot.PrefersMirrorForResources &&
+            await ReleaseMirror.FetchAsync(current, ct) is { } preferredMirror &&
+            preferredMirror.AssetName == release.AssetName)
+        {
+            try
+            {
+                return await ReleaseMirror.FirstOfAsync(ReleaseMirror.Alternates(preferredMirror.AssetUrl),
+                    url => DownloadFromAsync(release, url, release.AssetSha256 ?? preferredMirror.AssetSha256, current, progress, ct), ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested &&
+                                       ex is HttpRequestException or IOException or InvalidDataException or TaskCanceledException)
+            {
+            }
+        }
+
         try
         {
             return await DownloadFromAsync(release, release.AssetUrl, release.AssetSha256, current, progress, ct);
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested &&
-                                   release.AssetUrl.StartsWith(ReleaseMirror.Base, StringComparison.Ordinal) &&
-                                   ex is HttpRequestException or IOException or InvalidDataException or TaskCanceledException)
-        {
-            // 发布信息本来就取自镜像（GitHub 整个连不上）：Cloudflare 那条线下载失败时换 EdgeOne
-            return await ReleaseMirror.FirstOfAsync(ReleaseMirror.Alternates(release.AssetUrl).Skip(1),
-                url => DownloadFromAsync(release, url, release.AssetSha256, current, progress, ct), ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested &&
                                    release.AssetUrl.StartsWith("https://github.com/", StringComparison.Ordinal) &&

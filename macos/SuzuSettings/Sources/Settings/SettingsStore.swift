@@ -58,7 +58,7 @@ final class SettingsStore: ObservableObject {
 
     @Published var updateState: UpdateState
     @Published var updatePhase: UpdatePhase = .idle
-    /// 更新弹窗：手动检查发现新版时自动弹出，自动检查只在“状态与诊断”页提示
+    /// 更新弹窗：手动检查发现新版时自动弹出，自动检查只在“关于”页提示
     @Published var showUpdateSheet = false
     /// 最近一次在弹窗里操作的版本：下载出错后弹窗仍显示这个版本的说明，并在底部给出原因与重试
     @Published var lastUpdateRelease: GitHubReleaseInfo?
@@ -97,6 +97,7 @@ final class SettingsStore: ObservableObject {
         self.notifyFeatureChange = notifyFeatureChange
         self.userDataDir = userDataDir
         self.rimeDir = rimeDir
+        NetworkRoutes.shared.bind(userDataDir: userDataDir)
         let loadedAppearance = AppearanceSettings.load(from: userDataDir)
         self.draft = AppearanceDraft(loadedAppearance)
         let mappings = SettingsBridge.loadEmojiEntries(userDataDir: userDataDir)
@@ -465,6 +466,36 @@ final class SettingsStore: ObservableObject {
         updateState.autoCheckEnabled = enabled
         updateState.save(to: userDataDir)
         AppUpdater.postStateChanged()
+    }
+
+    /// 打开设置时顺手静默检查（距上次检查满 1 小时才联网），查到新版本只在应用内提示，不主动弹窗。
+    func checkForUpdatesQuietlyIfDue() {
+        guard !isUpdatePreview else { return }
+        if case .checking = updatePhase { return }
+        if case .downloading = updatePhase { return }
+        if case .readyToInstall = updatePhase { return }
+        let dir = userDataDir
+        let st = UpdateState.load(from: dir)
+        guard AppUpdater.shouldAutoCheck(state: st, now: Date(), interval: AppUpdater.settingsLaunchCheckInterval) else { return }
+        let current = AppUpdater.currentVersion
+        Task { [weak self] in
+            do {
+                let latest = try await AppUpdater.fetchLatestRelease(currentVersion: current)
+                guard let self else { return }
+                var next = UpdateState.load(from: dir)
+                next.lastCheckedAt = Date()
+                next.cachedLatest = latest
+                next.save(to: dir)
+                self.updateState = next
+                AppUpdater.postStateChanged()
+                if let avail = AppUpdater.hasAvailableUpdate(state: next, current: current),
+                   !self.isUpdatePreview {
+                    self.updatePhase = .available(avail)
+                }
+            } catch {
+                // 静默检查失败不打扰用户
+            }
+        }
     }
 
     func checkForUpdates() {

@@ -935,14 +935,14 @@ struct FrontendChecks {
         try check(fb?.assetURL.appendingPathExtension("sha256").lastPathComponent == "suzu-macos-v1.9.0.pkg.sha256",
                   "Fallback checksum URL")
 
-        // 节流与通知频控：每天自动检查，应用内持续显示，同版本系统通知 3 天冷却，跳过后静默
+        // 节流与通知频控：每 6 小时自动检查，应用内持续显示，同版本系统通知 3 天冷却，跳过后静默
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         var st = UpdateState()
         try check(AppUpdater.shouldAutoCheck(state: st, now: t0), "First auto check due")
         st.lastCheckedAt = t0
         st.cachedLatest = picked
-        try check(!AppUpdater.shouldAutoCheck(state: st, now: t0.addingTimeInterval(23 * 3600)), "Skip within 1 day")
-        try check(AppUpdater.shouldAutoCheck(state: st, now: t0.addingTimeInterval(24 * 3600 + 1)), "Due after 1 day")
+        try check(!AppUpdater.shouldAutoCheck(state: st, now: t0.addingTimeInterval(5 * 3600)), "Skip within 6 hours")
+        try check(AppUpdater.shouldAutoCheck(state: st, now: t0.addingTimeInterval(6 * 3600 + 1)), "Due after 6 hours")
 
         let cur = SemanticVersion(major: 0, minor: 2, patch: 1)
         try check(AppUpdater.shouldNotify(release: picked!, current: cur, state: st, now: t0), "Notify first time")

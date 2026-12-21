@@ -301,21 +301,26 @@ public sealed partial class ModelDownloadService : IModelDownloadService
         string vocabPath = Path.Combine(runDir, item.File + ".vocab.txt");
 
         long totalExpected = Math.Max(1, item.SizeBytes + item.VocabSizeBytes);
-        string[] hosts = _modelHosts ?? ModelHosts();
-        if (ReadTransferState(modelPath, item.SizeBytes)?.Done != item.SizeBytes)
+        List<(string Model, string Vocab)> sources;
+        if (_modelHosts == null && ModelHosts()[0] == "https://huggingface.co")
         {
-            hosts = await OrderHostsBySpeedAsync(hosts, $"/{item.Repo}/resolve/{item.Revision}/{item.File}", cancellationToken);
+            // 按应用级模型下载线路排序（手动选择或启动探测结果）；文件均按 SHA-256 校验。
+            string? sha = IsSha256(item.Sha256) ? item.Sha256 : null;
+            string? vocabSha = IsSha256(item.VocabSha256) ? item.VocabSha256 : null;
+            sources = NetworkRoutes.Shared.OrderedModelPairs(item.Repo, item.Revision, item.File, vocabRemote, sha, vocabSha);
         }
-
-        var sources = hosts
-            .Select(host => (Model: $"{host}/{item.Repo}/resolve/{item.Revision}/{item.File}",
-                             Vocab: $"{host}/{item.Repo}/resolve/{item.Revision}/{vocabRemote}"))
-            .ToList();
-        // 两个源都不通时，最后按哈希从 Suzu 的 Cloudflare 镜像下载（调用方照样核对哈希）
-        if (_modelHosts == null && IsSha256(item.Sha256) && IsSha256(item.VocabSha256))
+        else
         {
-            sources.AddRange(ReleaseMirror.Alternates(ReleaseMirror.BlobUrl(item.Sha256))
-                .Zip(ReleaseMirror.Alternates(ReleaseMirror.BlobUrl(item.VocabSha256))));
+            string[] hosts = _modelHosts ?? ModelHosts();
+            if (ReadTransferState(modelPath, item.SizeBytes)?.Done != item.SizeBytes)
+            {
+                hosts = await OrderHostsBySpeedAsync(hosts, $"/{item.Repo}/resolve/{item.Revision}/{item.File}", cancellationToken);
+            }
+
+            sources = hosts
+                .Select(host => (Model: $"{host}/{item.Repo}/resolve/{item.Revision}/{item.File}",
+                                 Vocab: $"{host}/{item.Repo}/resolve/{item.Revision}/{vocabRemote}"))
+                .ToList();
         }
 
         Exception? lastError = null;

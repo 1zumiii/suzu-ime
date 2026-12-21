@@ -8,11 +8,25 @@ enum ReleaseMirror {
     /// 第二个镜像：腾讯云 EdgeOne 全球加速，回源到同一个 R2，内容相同。Cloudflare 那条线不通时再试它
     static let backupHost = "mirror.suzu-ime.com"
 
-    /// 镜像地址依次可试的线路：Cloudflare，再 EdgeOne。不是镜像的地址原样返回
+    /// 镜像地址依次可试的线路：按应用级线路偏好与探测结果排序（Cloudflare / EdgeOne）。不是镜像的地址原样返回
     static func alternates(_ url: URL) -> [URL] {
-        guard url.host == base.host, var c = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return [url] }
-        c.host = backupHost
-        return [url] + (c.url.map { [$0] } ?? [])
+        guard url.host == base.host || url.host == backupHost else { return [url] }
+        let hosts = NetworkRoutes.shared.orderedMirrorHosts()
+        let mapped = hosts.compactMap { NetworkRoutes.mirrorURL(url, host: $0) }
+        return mapped.isEmpty ? [url] : mapped
+    }
+
+    /// 按应用级资源线路策略对「GitHub 直连」与「镜像」做延迟竞速：
+    /// 已知 GitHub 不可用或用户手动选了镜像时，直接先打镜像，免去等待 GitHub 超时或竞速延迟。
+    static func hedgedResource<T: Sendable>(
+        github: @escaping @Sendable () async throws -> T,
+        mirror: @escaping @Sendable () async throws -> T,
+        delay: UInt64 = hedgeDelay
+    ) async throws -> T {
+        let attempts = NetworkRoutes.shared.snapshot.prefersMirrorForResources
+            ? [mirror, github]
+            : [github, mirror]
+        return try await hedged(attempts, delay: delay)
     }
 
     /// 延迟竞速时，前一路还没结果，隔多久加发下一路（纳秒）
@@ -142,25 +156,16 @@ enum ReleaseMirror {
     /// 词库与模型目录的镜像（内容与仓库 main 分支上的相同）
     static func catalogURL(_ name: String) -> URL { base.appendingPathComponent("catalog/\(name)") }
 
-    /// 原站下载失败（连不上、非 2xx）时依次换镜像线路；取消不换线路
+    /// 按应用级资源线路顺序下载；前一路失败（连不上、非 2xx）时依次切下一路，用户取消不换线路
     static func download(from url: URL, mirror: URL) async throws -> (URL, URLResponse) {
-        do {
-            let (file, response) = try await URLSession.shared.download(from: url)
+        let urls = NetworkRoutes.shared.orderedResourceURLs(github: url, mirror: mirror)
+        return try await firstSuccess(urls) { candidate in
+            let (file, response) = try await URLSession.shared.download(from: candidate)
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                 try? FileManager.default.removeItem(at: file)
                 throw URLError(.badServerResponse)
             }
             return (file, response)
-        } catch {
-            guard !isCancellation(error) else { throw error }
-            return try await firstSuccess(alternates(mirror)) { url in
-                let (file, response) = try await URLSession.shared.download(from: url)
-                if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                    try? FileManager.default.removeItem(at: file)
-                    throw URLError(.badServerResponse)
-                }
-                return (file, response)
-            }
         }
     }
 

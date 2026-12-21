@@ -112,7 +112,12 @@
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE9D9;" />
                     </NavigationViewItem.Icon>
-                    <!-- 有新版本时的标记，详情在状态页 -->
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavAbout" Content="关于" Tag="about">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE946;" />
+                    </NavigationViewItem.Icon>
+                    <!-- 有新版本时的标记，详情在关于页 -->
                     <NavigationViewItem.InfoBadge>
                         <InfoBadge
                             Style="{ThemeResource AttentionDotInfoBadgeStyle}"
@@ -122,25 +127,40 @@
                     </NavigationViewItem.InfoBadge>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
-            <!-- 照 Mac 侧栏底部：使用引导按钮，右边是浅色/深色切换按钮（与其他控件同样的圆角矩形）。窄窗口收起侧栏时只留切换按钮。 -->
+            <!-- 照 Mac 侧栏底部：有新版本时的直达按钮 + 使用引导按钮 + 浅色/深色切换按钮。窄窗口收起侧栏时只留切换按钮。 -->
             <NavigationView.PaneFooter>
-                <Grid x:Name="PaneFooterRoot" Padding="12,8,12,12" ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <Button x:Name="GuideButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                            Height="36" Click="OnGuideClick" AutomationProperties.Name="使用引导">
+                <StackPanel x:Name="PaneFooterRoot" Padding="12,8,12,12" Spacing="8">
+                    <Button x:Name="UpdateBannerButton"
+                            Style="{StaticResource AccentButtonStyle}"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            Height="36"
+                            Visibility="{x:Bind ViewModel.HasUpdateBadge, Mode=OneWay}"
+                            Click="OnUpdateBannerClick"
+                            AutomationProperties.Name="{x:Bind ViewModel.UpdateBannerText, Mode=OneWay}">
                         <StackPanel Orientation="Horizontal" Spacing="10">
-                            <FontIcon Glyph="&#xE897;" FontSize="14" />
-                            <TextBlock Text="使用引导" VerticalAlignment="Center" />
+                            <FontIcon Glyph="&#xE896;" FontSize="14" />
+                            <TextBlock Text="{x:Bind ViewModel.UpdateBannerText, Mode=OneWay}" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
-                    <Button x:Name="ThemeButton" Grid.Column="1" Width="36" Height="36" Padding="0"
-                            Click="OnThemeToggleClick">
-                        <FontIcon x:Name="ThemeGlyph" FontSize="14" />
-                    </Button>
-                </Grid>
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="GuideButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                Height="36" Click="OnGuideClick" AutomationProperties.Name="使用引导">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <FontIcon Glyph="&#xE897;" FontSize="14" />
+                                <TextBlock Text="使用引导" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="ThemeButton" Grid.Column="1" Width="36" Height="36" Padding="0"
+                                Click="OnThemeToggleClick">
+                            <FontIcon x:Name="ThemeGlyph" FontSize="14" />
+                        </Button>
+                    </Grid>
+                </StackPanel>
             </NavigationView.PaneFooter>
 
             <Grid>

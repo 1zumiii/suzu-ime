@@ -365,9 +365,10 @@ public sealed class DictService : IDictService
     public async Task<DictRemotePack?> FetchRemotePackAsync(string id, CancellationToken cancellationToken)
     {
         // raw.githubusercontent.com 由 CDN 缓存 5 分钟；带上时间参数取最新的名录，避免同步刚完成时还拿到旧版本
-        // 延迟竞速：先读 GitHub，1 秒还没结果再加读 Suzu 镜像上的同一份名录；读到的不是有效名录（拦截页等）算失败
-        string[] urls = new[] { CatalogUrl + "?t=" + DateTimeOffset.UtcNow.ToUnixTimeSeconds() }
-            .Concat(ReleaseMirror.Alternates(ReleaseMirror.CatalogUrl("dicts.json"))).ToArray();
+        // 按应用级资源线路排序做延迟竞速；读到的不是有效名录（拦截页等）算失败
+        string[] urls = NetworkRoutes.Shared.OrderedResourceUrls(
+            CatalogUrl + "?t=" + DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            ReleaseMirror.CatalogUrl("dicts.json"));
         return await ReleaseMirror.HedgedAsync(urls, async (url, c) =>
         {
             string json = await GetTextAsync(url, c);
@@ -401,12 +402,11 @@ public sealed class DictService : IDictService
     /// <summary>提交时间（ISO 8601，UTC，可以按字符串比较）。GitHub API 连不上时读 Suzu 镜像记下的提交时间。</summary>
     private static async Task<string> CommitDateAsync(string slug, string sha, CancellationToken cancellationToken)
     {
-        // 延迟竞速：先问 GitHub API，1 秒还没结果再加读 Suzu 镜像记下的提交时间
-        return await ReleaseMirror.HedgedAsync(new Func<CancellationToken, Task<string>>[]
-        {
+        // 按应用级资源线路策略在 GitHub API 与镜像之间延迟竞速
+        return await ReleaseMirror.HedgedResourceAsync(
             c => GitHubCommitDateAsync(slug, sha, c),
             c => ReleaseMirror.CommitDateAsync(Http, sha, c),
-        }, cancellationToken);
+            cancellationToken);
     }
 
     /// <summary>用提交列表接口，响应里不带改动内容。</summary>
@@ -501,22 +501,15 @@ public sealed class DictService : IDictService
         }
     }
 
-    /// <summary>GitHub 连不上（含中途断开）时，按哈希改从 Suzu 的 Cloudflare 镜像重下一次；下完照样核对大小与哈希。</summary>
+    /// <summary>按应用级资源线路依次尝试下载；下完照样核对大小与哈希。</summary>
     private static async Task FetchToFileAsync(Uri uri, string sha256, string path, CancellationToken cancellationToken)
     {
-        try
+        string[] urls = NetworkRoutes.Shared.OrderedResourceUrls(uri.AbsoluteUri, ReleaseMirror.BlobUrl(sha256));
+        await ReleaseMirror.FirstOfAsync(urls, async url =>
         {
-            await CopyToFileAsync(uri, path, cancellationToken);
-        }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
-                                   ex is HttpRequestException or IOException or TaskCanceledException)
-        {
-            await ReleaseMirror.FirstOfAsync(ReleaseMirror.Alternates(ReleaseMirror.BlobUrl(sha256)), async url =>
-            {
-                await CopyToFileAsync(new Uri(url), path, cancellationToken);
-                return true;
-            }, cancellationToken);
-        }
+            await CopyToFileAsync(new Uri(url), path, cancellationToken);
+            return true;
+        }, cancellationToken);
     }
 
     private static async Task CopyToFileAsync(Uri uri, string path, CancellationToken cancellationToken)

@@ -13,6 +13,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case dicts = "词库"
     case sync = "同步与迁移"
     case status = "状态与诊断"
+    case about = "关于"
 
     var id: String { rawValue }
 
@@ -29,6 +30,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .dicts: return String(localized: "词库")
         case .sync: return String(localized: "同步与迁移")
         case .status: return String(localized: "状态与诊断")
+        case .about: return String(localized: "关于")
         }
     }
 
@@ -45,6 +47,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .dicts: return "books.vertical"
         case .sync: return "arrow.triangle.2.circlepath"
         case .status: return "stethoscope"
+        case .about: return "info.circle"
         }
     }
 
@@ -60,7 +63,8 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .formulaWorkshop: return String(localized: "自定义构词方式，让 AI 理解你创造的语言。")
         case .dicts: return String(localized: "管理内置词库与自定义词库。")
         case .sync: return String(localized: "在同一网络里的设备之间同步词频和配置，或从鼠须管导入数据。")
-        case .status: return String(localized: "查看数据、部署和 AI 熔断状态。")
+        case .status: return String(localized: "查看运行环境、网络线路和部署状态。")
+        case .about: return String(localized: "版本、更新与项目信息。")
         }
     }
 }
@@ -118,7 +122,7 @@ struct SettingsRootView: View {
                         .aiAndRanking, .models
                     ])
                     sidebarGroup("维护", sections: [
-                        .sync, .status
+                        .sync, .status, .about
                     ])
                 }
                 .padding(.horizontal, 10)
@@ -127,36 +131,49 @@ struct SettingsRootView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
                     Divider()
-                    HStack(spacing: 8) {
-                        Button {
-                            guideAtInference = false
-                            showGuide = true
-                        } label: {
-                            Label("使用引导", systemImage: "questionmark.circle")
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(spacing: 8) {
+                        if let rel = store.availableUpdate {
+                            Button {
+                                selection = .about
+                                store.showUpdateSheet = true
+                            } label: {
+                                Label("更新到 v\(rel.version.description)", systemImage: "arrow.down.circle.fill")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
+                        HStack(spacing: 8) {
+                            Button {
+                                guideAtInference = false
+                                showGuide = true
+                            } label: {
+                                Label("使用引导", systemImage: "questionmark.circle")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.large)
 
-                        Button {
-                            let next = isEffectiveDark ? "light" : "dark"
-                            triggerThemeSwitch(to: next)
-                        } label: {
-                            Image(systemName: isEffectiveDark ? "sun.max.fill" : "moon.stars.fill")
-                                .font(.system(size: 13.5, weight: .medium))
-                                .foregroundStyle(
-                                    isEffectiveDark
-                                        ? Color(red: 0.98, green: 0.72, blue: 0.18)
-                                        : SyzygyTheme.accent
-                                )
-                                .contentTransition(.symbolEffect(.replace))
-                                .frame(width: 18, height: 18)
+                            Button {
+                                let next = isEffectiveDark ? "light" : "dark"
+                                triggerThemeSwitch(to: next)
+                            } label: {
+                                Image(systemName: isEffectiveDark ? "sun.max.fill" : "moon.stars.fill")
+                                    .font(.system(size: 13.5, weight: .medium))
+                                    .foregroundStyle(
+                                        isEffectiveDark
+                                            ? Color(red: 0.98, green: 0.72, blue: 0.18)
+                                            : SyzygyTheme.accent
+                                    )
+                                    .contentTransition(.symbolEffect(.replace))
+                                    .frame(width: 18, height: 18)
+                            }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.circle)
+                            .controlSize(.large)
+                            .help(isEffectiveDark ? "切换到浅色外观" : "切换到深色外观")
+                            .accessibilityLabel(isEffectiveDark ? "切换到浅色外观" : "切换到深色外观")
                         }
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.circle)
-                        .controlSize(.large)
-                        .help(isEffectiveDark ? "切换到浅色外观" : "切换到深色外观")
-                        .accessibilityLabel(isEffectiveDark ? "切换到浅色外观" : "切换到深色外观")
                     }
                     .padding(12)
                 }
@@ -201,6 +218,8 @@ struct SettingsRootView: View {
                         SyncView(settings: store)
                     case .status:
                         StatusView(store: store)
+                    case .about:
+                        AboutView(store: store)
                     }
                 }
                 .scrollContentBackground(pleromaActive ? .hidden : .automatic)
@@ -258,14 +277,26 @@ struct SettingsRootView: View {
             pleroma.refresh()
             syncInitialThemeOnAppear()
             gallery.installDefaultThemeIfPending(to: store)
-            // 不等打开词库页，启动时就查一次词库更新，有新版本在侧栏标出来
+            // 启动时统一探测各站点与 CDN 线路，各功能共用结果；再静默查软件更新与词库更新，有新版本在侧栏标出来
             dicts.refreshPackStatus()
-            dicts.checkPackUpdate(quiet: true)
+            Task {
+                await NetworkRoutes.shared.probeIfNeeded()
+                store.checkForUpdatesQuietlyIfDue()
+                dicts.checkPackUpdate(quiet: true)
+            }
             guard !didCheckGuide else { return }
             didCheckGuide = true
             if CommandLine.arguments.contains("--preview-update") {
-                selection = .status
+                selection = .about
                 store.showUpdatePreview()
+                return
+            }
+            if CommandLine.arguments.contains("--show-update") {
+                selection = .about
+                store.reloadUpdateState()
+                if store.availableUpdate != nil {
+                    store.showUpdateSheet = true
+                }
                 return
             }
             // 安装包在没能自动添加输入法时用 --setup 打开设置，这时引导一定要出现。
@@ -293,6 +324,16 @@ struct SettingsRootView: View {
             guard !showGuide else { return }
             guideAtInference = false
             showGuide = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: SettingsAppDelegate.showAbout)) { _ in
+            selection = .about
+        }
+        .onReceive(DistributedNotificationCenter.default().publisher(for: AppUpdater.openUpdateSheetNotification)) { _ in
+            selection = .about
+            store.reloadUpdateState()
+            if store.availableUpdate != nil {
+                store.showUpdateSheet = true
+            }
         }
         .sheet(isPresented: $showGuide, onDismiss: {
             didDismissSetupGuide = true
@@ -406,7 +447,7 @@ struct SettingsRootView: View {
 
     private func updateHint(_ section: SettingsSection) -> String? {
         switch section {
-        case .status where store.availableUpdate != nil: return String(localized: "有新版本")
+        case .about where store.availableUpdate != nil: return String(localized: "有新版本")
         case .dicts where dicts.packUpdate != nil: return String(localized: "词库有更新")
         default: return nil
         }

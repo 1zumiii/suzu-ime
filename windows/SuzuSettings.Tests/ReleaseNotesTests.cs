@@ -123,8 +123,8 @@ public class UpdateDialogViewModelTests
     private readonly RecordingFeedback _feedback = new();
     private readonly FakeUpdater _updater = new();
 
-    private StatusViewModel Create() =>
-        new(new FakeSettingsService(), _feedback, new CountingBusy(), new FakeStatusSource(), new NullLauncher(), _updater);
+    private AboutViewModel Create() =>
+        new(_feedback, new CountingBusy(), _updater);
 
     private static ReleaseInfo Rel(string v, string notes = "## 新增\n\n- 甲\n\n## 下载\n\n| a | b |\n| --- | --- |\n| 1 | 2 |") =>
         new("t", v, "Suzu IME v1.8.0", notes, "https://x/notes", $"suzu-windows-v{v}-x64.exe", "https://x/a.exe", 61_400_000, null);
@@ -134,7 +134,7 @@ public class UpdateDialogViewModelTests
     {
         int opened = 0;
         _updater.State = new UpdateState { CachedLatest = Rel("0.1.23") };
-        StatusViewModel vm = Create();
+        AboutViewModel vm = Create();
         vm.ShowUpdateDialog = () => { opened++; return Task.CompletedTask; };
         await vm.ActivateAsync(CancellationToken.None);
         // 自动检查留下的新版本：只显示一行，不弹窗
@@ -156,7 +156,7 @@ public class UpdateDialogViewModelTests
     [Fact]
     public async Task Dialog_request_before_page_opens_is_replayed()
     {
-        StatusViewModel vm = Create();
+        AboutViewModel vm = Create();
         await vm.ActivateAsync(CancellationToken.None);
         _updater.Latest = Rel("0.1.23");
         await vm.CheckUpdateCommand.ExecuteAsync(null);
@@ -169,7 +169,7 @@ public class UpdateDialogViewModelTests
     public async Task Install_reports_progress_in_dialog_and_can_reopen_installer()
     {
         _updater.State = new UpdateState { CachedLatest = Rel("0.1.23") };
-        StatusViewModel vm = Create();
+        AboutViewModel vm = Create();
         await vm.ActivateAsync(CancellationToken.None);
         await vm.InstallUpdateCommand.ExecuteAsync(null);
         Assert.Equal(@"C:\dl\suzu-windows-v0.1.23-x64.exe", _updater.Launched);
@@ -182,7 +182,7 @@ public class UpdateDialogViewModelTests
     public async Task Preview_never_downloads_or_writes_state()
     {
         _updater.State = new UpdateState { CachedLatest = Rel("0.1.23") };
-        StatusViewModel vm = Create();
+        AboutViewModel vm = Create();
         await vm.ActivateAsync(CancellationToken.None);
         int opened = 0;
         vm.ShowUpdateDialog = () => { opened++; return Task.CompletedTask; };

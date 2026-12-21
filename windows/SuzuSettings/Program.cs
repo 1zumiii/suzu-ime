@@ -18,8 +18,10 @@ public static class Program
     /// 不下载、不写更新状态，正式版也可用。
     /// </summary>
     public static bool PreviewUpdate { get; private set; }
+    public static bool ShowUpdate { get; private set; }
 
     public const string PreviewUpdateArg = "--preview-update";
+    public const string ShowUpdateArg = "--show-update";
 
     /// <summary>跑一个无界面命令：输出写到标准输出（接了管道或重定向时可见），有 --result-file 时另写一份。</summary>
     private static int RunCli(string[] args, Func<TextWriter, TextWriter, Task<int>> body)
@@ -58,6 +60,7 @@ public static class Program
         // SuzuServer 定时调起的无界面更新检查（正式版也有）：到时间才联网，要提醒时退出码为 10
         if (args.Length >= 1 && args[0] == "--background-update-check")
         {
+            Services.NetworkRoutes.Shared.BindDefault();
             return Services.UpdateService.RunBackgroundCheckAsync(
                 Services.UpdateService.DefaultStatePath,
                 Services.UpdateService.InstalledVersion(),
@@ -80,7 +83,8 @@ public static class Program
         }
         StartPage = PageArg(args);
         PreviewUpdate = args.Contains(PreviewUpdateArg);
-        if (PreviewUpdate) StartPage = "status";
+        ShowUpdate = args.Contains(ShowUpdateArg);
+        if (PreviewUpdate || ShowUpdate) StartPage = "about";
 
 #if SUZU_SETTINGS_TEST_CLI
         // Headless control-channel probe for CI & integration tests ONLY.

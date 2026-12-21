@@ -24,6 +24,12 @@ class T9DisplayTest : BehaviorSpec({
             out.candidates.map { it.text } shouldBe listOf("你好", "米糕", "😊")
             out.rawInput shouldBe "64426"
         }
+        Then("模型参与的候选注释带 AI 标志：拼音照样隐藏并用于编码栏，标志保留") {
+            val badged = snap.copy(candidates = listOf(Candidate("你好", "ni hao❖"), Candidate("米糕", "mi gao ◇\uFE0E")))
+            val shown = T9Display.apply(badged)
+            shown.composition.text shouldBe "ni hao"
+            shown.candidates.map { it.comment } shouldBe listOf("❖", "◇\uFE0E")
+        }
         Then("高亮第二个候选时按它的拼音显示") {
             T9Display.apply(snap.copy(highlighted = 1)).composition.text shouldBe "mi gao"
         }
@@ -39,12 +45,6 @@ class T9DisplayTest : BehaviorSpec({
             // 高亮 Suzu 候选时核心把选择起点改成 0；核心先上屏一段时输入码只剩后面
             T9Display.apply(partial.copy(composition = partial.composition.copy(selStart = 0))).composition.text shouldBe "你hao"
             T9Display.apply(partial.copy(rawInput = "426")).composition.text shouldBe "你hao"
-        }
-        Then("组字时切英文上屏拼音，不上屏数字串（审查 M5）") {
-            T9Display.asciiText(snap) shouldBe "nihao"
-            val partial = snap.copy(candidates = listOf(Candidate("好", "hao")), composition = Composition(text = "你426", selStart = 1))
-            T9Display.asciiText(partial) shouldBe "你hao"
-            T9Display.asciiText(snap.copy(candidates = listOf(Candidate("你好")))) shouldBe null
         }
         Then("没有拼音注释时原样返回") {
             val plain = snap.copy(candidates = listOf(Candidate("你好")))

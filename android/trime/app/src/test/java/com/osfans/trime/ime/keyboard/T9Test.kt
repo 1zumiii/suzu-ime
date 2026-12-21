@@ -84,6 +84,11 @@ class T9Test : BehaviorSpec({
         Then("对不上或没有拼音时照常显示 Rime 的编码") {
             T9.display("ni426", "mi hao") shouldBe null
             T9.display("64426", "li hao") shouldBe null
+            // 模糊音（h=f、n=l）：给了 Rime 切好的音节就按音节对应
+            T9.display("6442", "ni fa", "64 42") shouldBe "ni fa"
+            T9.display("64426", "li hao", "64 426") shouldBe "li hao"
+            T9.display("6442688", "ni fa", "64 426 88") shouldBe "ni fa 88"
+            T9.display("ni426", "mi hao", "ni 426") shouldBe null
             T9.display("64426", null) shouldBe null
             T9.display("64426", "～") shouldBe null
             T9.display("nihao", "ni hao") shouldBe null

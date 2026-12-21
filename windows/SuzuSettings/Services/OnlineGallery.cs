@@ -155,10 +155,10 @@ public sealed class OnlineGallery
             _contentBase = CatalogUrl;
             return;
         }
-        // 延迟竞速：先发官方源（GitHub），1 秒还没结果再加发 Cloudflare、EdgeOne，失败就立刻发下一路，先拿到有效索引的就用。
-        // 返回拦截页、错误页的同样算失败。外观包照样核对哈希和官方签名
+        // 按应用级资源线路排序做延迟竞速，先拿到有效索引的就用；外观包照样核对哈希和官方签名
+        string[] sources = NetworkRoutes.Shared.OrderedResourceUrls(CatalogUrl.AbsoluteUri, MirrorCatalogUrl.AbsoluteUri);
         (Themes, _contentBase) = await ReleaseMirror.HedgedAsync(
-            new[] { CatalogUrl }.Concat(MirrorCatalogUrls).Select(u => u.AbsoluteUri), (url, c) => LoadFromAsync(new Uri(url), c), ct);
+            sources, (url, c) => LoadFromAsync(new Uri(url), c), ct);
     }
 
     private const long CatalogLimit = 4L * 1024 * 1024;
@@ -275,8 +275,11 @@ public sealed class OnlineGallery
         catch (Exception ex) when (!IsCustomSource && !ct.IsCancellationRequested &&
                                    ex is HttpRequestException or OnlineGalleryException or TaskCanceledException or IOException)
         {
-            // 这条线连不上时从其余镜像取同一个包，下面照样核对体积和哈希
-            Uri[] rest = MirrorCatalogUrls.Where(u => u != _contentBase).ToArray();
+            // 这条线连不上时按应用级线路顺序从其余可用源取同一个包，下面照样核对体积和哈希
+            Uri[] rest = NetworkRoutes.Shared.OrderedResourceUrls(CatalogUrl.AbsoluteUri, MirrorCatalogUrl.AbsoluteUri)
+                .Select(u => new Uri(u))
+                .Where(u => u != _contentBase)
+                .ToArray();
             if (rest.Length == 0) throw;
             data = await ReleaseMirror.FirstOfAsync(rest.Select(u => new Uri(u, theme.PackagePath).AbsoluteUri),
                 url => FetchAsync(new Uri(url), AppearanceArchive.MaxBytes, ct), ct);

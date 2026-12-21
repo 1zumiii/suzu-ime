@@ -139,6 +139,11 @@ public sealed partial class MainWindow : Window
                 ShowUpdatePreview();
                 return;
             }
+            if (Program.ShowUpdate)
+            {
+                ShowUpdateFromEntry();
+                return;
+            }
             // 升级后第一次打开：这一版引导还没弹过，直接打开推理模式那一步（全新安装由安装程序以 --page guide 打开整个引导）
             if (Program.StartPage != "guide" && _guideState.NeedsShow()) _ = ShowGuideAsync(SetupGuideViewModel.ModelStep);
         }
@@ -149,11 +154,21 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>--preview-update：切到“状态与诊断”，用内置说明打开更新弹窗。</summary>
+    /// <summary>--preview-update：切到“关于”，用内置说明打开更新弹窗。</summary>
     public void ShowUpdatePreview()
     {
-        SelectPage("status");
-        (ViewModel.PageFor("status") as StatusViewModel)?.ShowUpdatePreview();
+        SelectPage("about");
+        (ViewModel.PageFor("about") as AboutViewModel)?.ShowUpdatePreview();
+    }
+
+    /// <summary>从侧栏更新胶囊或 --show-update 入口切到“关于”并直接弹出更新说明。</summary>
+    public void ShowUpdateFromEntry()
+    {
+        SelectPage("about");
+        if (ViewModel.PageFor("about") is AboutViewModel about)
+        {
+            about.ShowUpdateCommand.Execute(null);
+        }
     }
 
     /// <summary>选中 Tag 为 tag 的导航项；没有这一项返回 false。</summary>
@@ -191,14 +206,24 @@ public sealed partial class MainWindow : Window
 
     private void OnGuideClick(object sender, RoutedEventArgs e) => _ = ShowGuideAsync();
 
+    private void OnUpdateBannerClick(object sender, RoutedEventArgs e) => ShowUpdateFromEntry();
+
     private FrameworkElement ThemeRoot => (FrameworkElement)Content;
 
     private void InitTheme()
     {
         ThemeRoot.RequestedTheme = ToElementTheme(_themeState.Load());
         ThemeRoot.ActualThemeChanged += (_, _) => UpdateThemeChrome();
-        NavView.PaneOpening += (_, _) => GuideButton.Visibility = Visibility.Visible;
-        NavView.PaneClosing += (_, _) => GuideButton.Visibility = Visibility.Collapsed;
+        NavView.PaneOpening += (_, _) =>
+        {
+            GuideButton.Visibility = Visibility.Visible;
+            UpdateBannerButton.Visibility = ViewModel.HasUpdateBadge ? Visibility.Visible : Visibility.Collapsed;
+        };
+        NavView.PaneClosing += (_, _) =>
+        {
+            GuideButton.Visibility = Visibility.Collapsed;
+            UpdateBannerButton.Visibility = Visibility.Collapsed;
+        };
         UpdateThemeChrome();
     }
 
@@ -397,6 +422,7 @@ public sealed partial class MainWindow : Window
             FormulaWorkshopViewModel => typeof(FormulaWorkshopPage),
             MigrationViewModel => typeof(MigrationPage),
             StatusViewModel => typeof(StatusPage),
+            AboutViewModel => typeof(AboutPage),
             _ => null,
         };
         // 输入功能、快捷键、AI 与排序是同一个页面类型。Frame 自带的切换动画在同类型页面之间

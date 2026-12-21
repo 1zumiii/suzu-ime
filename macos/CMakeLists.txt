@@ -45,6 +45,7 @@ set(SUZU_SHARED_SOURCES
   Shared/Sources/SkinFrame.swift
   Shared/Sources/AppUpdater.swift
   Shared/Sources/ReleaseMirror.swift
+  Shared/Sources/NetworkRoutes.swift
   Shared/Sources/MacInputFeatures.swift
   Shared/Sources/UserDictControlIPC.swift
   Shared/Sources/DefaultTheme.swift)
@@ -114,6 +115,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Dicts/DeletedWordsSheet.swift
   SuzuSettings/Sources/Settings/ShortcutsView.swift
   SuzuSettings/Sources/Settings/StatusView.swift
+  SuzuSettings/Sources/Settings/AboutView.swift
   SuzuSettings/Sources/Settings/SyncView.swift
   SuzuSettings/Sources/Models/ModelLibrary.swift
   SuzuSettings/Sources/Models/RangeDownloader.swift

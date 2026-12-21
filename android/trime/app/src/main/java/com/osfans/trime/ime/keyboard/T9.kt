@@ -131,13 +131,29 @@ object T9 {
     fun isPinyin(comment: String?): Boolean =
         !comment.isNullOrEmpty() && comment.any { it in 'a'..'z' } && comment.all { it in 'a'..'z' || it == ' ' || it == '\'' }
 
+    /** AI 标志：Suzu 模型 ◇◈、万象语法模型 ❖，后面可跟表示暗标记的 U+FE0E */
+    private fun isBadge(c: Char) = c == '◇' || c == '◈' || c == '❖' || c == '\uFE0E'
+
+    /** 注释里的拼音（去掉 AI 标志后整段是拼音时），否则 null。模型参与的候选注释是“拼音 + 标志”，如 wo❖ */
+    fun pinyinOf(comment: String?): String? = comment?.filterNot(::isBadge)?.trim()?.takeIf(::isPinyin)
+
+    /** 九键下拼音注释要隐藏：拼音注释换成只剩 AI 标志（没有标志时为 null），其他注释原样 */
+    fun hidePinyin(comment: String?): String? =
+        if (pinyinOf(comment) == null) comment else comment!!.filter(::isBadge).ifEmpty { null }
+
     /**
      * 编码栏显示：首选的拼音能对上输入码开头一段时，这一段显示成拼音，后面没对上的按键原样跟在后面（如 shu ru 88）。
-     * 对不上（拼音栏选的字母和首选读音不一致、没有拼音注释）时返回 null，照常显示 Rime 的编码
+     * 对不上（拼音栏选的字母和首选读音不一致、没有拼音注释）时返回 null，照常显示 Rime 的编码。
+     * 开了模糊音时首选读音和按键会对不上（42 是 ha，首选“发”读 fa）：这时给了 Rime 切好音节的编码 [preedit]
+     * （如 64 42），就按音节逐个对应，见 [bySyllable]
      */
-    fun display(raw: String, pinyin: String?): String? {
+    fun display(raw: String, pinyin: String?, preedit: String? = null): String? {
         if (!isPinyin(pinyin) || raw.none { isDigitKey(it) }) return null
         val py = pinyin!!.trim()
+        return byKeys(raw, py) ?: preedit?.let { bySyllable(it, py) }
+    }
+
+    private fun byKeys(raw: String, py: String): String? {
         val want = py.filter { it in 'a'..'z' }
         // 逐个按键对拼音字母：数字比数字码，字母（拼音栏定下的）比字母本身；隔音符和空格跳过
         var i = 0
@@ -153,5 +169,16 @@ object T9 {
         if (j < want.length) return null
         val rest = raw.substring(i).trimStart('\'', ' ')
         return if (rest.isEmpty()) py else "$py $rest"
+    }
+
+    /**
+     * 模糊音时按音节对应：Rime 编码里的每段数字是一个音节，首选拼音的音节按顺序替换前几段，多出的数字段原样跟在后面。
+     * 只在各段都是数字时这样做（拼音栏定下的字母要和读音一致，不能替换），首选的音节比数字段多时返回 null
+     */
+    private fun bySyllable(preedit: String, py: String): String? {
+        val segs = preedit.split(' ', '\'').filter { it.isNotEmpty() }
+        val syl = py.split(' ', '\'').filter { it.isNotEmpty() }
+        if (segs.isEmpty() || syl.size > segs.size || segs.any { s -> s.any { !isDigitKey(it) } }) return null
+        return (syl + segs.drop(syl.size)).joinToString(" ")
     }
 }

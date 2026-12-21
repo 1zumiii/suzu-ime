@@ -543,10 +543,10 @@ class InputSession(
             val before = engine.snapshot.value
             val nextAscii = !before.asciiMode
             var pending = before.rawInput.ifEmpty { before.preedit }.ifEmpty { before.composition.text }
-            // 九键的输入码是数字串：上屏编码栏的拼音，对不上时先上屏首选再切英文（切后引擎重新切分，会上屏数字串）
+            // 九键一个键对应几个字母，拼音没法确定：先上屏中文首选，再切英文（切后引擎重新切分，会上屏数字串）
             if (Pages.t9Enabled && before.rawInput.any(T9::isDigitKey)) {
-                pending = T9Display.asciiText(before).orEmpty()
-                if (pending.isEmpty()) applyEngineOutput(engine.commitComposition().commits)
+                applyEngineOutput(engine.commitComposition().commits)
+                pending = ""
             }
             effects.record(Effect.ENGINE_OPTION, "ascii_mode=$nextAscii")
             engine.setOption("ascii_mode", nextAscii)

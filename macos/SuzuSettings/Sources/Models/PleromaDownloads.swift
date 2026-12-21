@@ -182,9 +182,14 @@ struct PleromaDownloads: Sendable {
             return
         }
         try? FileManager.default.removeItem(at: complete)
-        var urls = Self.hosts.map { $0.appendingPathComponent("\(model.repo)/resolve/\(model.revision)/\(remote)") }
-        // 两个源都不通时，最后按哈希从 Suzu 的 Cloudflare 镜像下载；装之前照样核对哈希
-        if Self.hosts.first?.host == "huggingface.co" { urls += ReleaseMirror.alternates(ReleaseMirror.blobURL(sha256: sha256)) }
+        let urls: [URL]
+        if Self.hosts.first?.host == "huggingface.co" {
+            urls = NetworkRoutes.shared.orderedModelURLs(
+                repo: model.repo, revision: model.revision, remotePath: remote, sha256: sha256
+            )
+        } else {
+            urls = Self.hosts.map { $0.appendingPathComponent("\(model.repo)/resolve/\(model.revision)/\(remote)") }
+        }
         var lastError: Error = ModelLibrary.Failure.catalog
         for url in urls {
             try Task.checkCancellation()

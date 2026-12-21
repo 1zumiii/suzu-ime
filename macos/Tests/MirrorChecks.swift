@@ -43,6 +43,74 @@ enum MirrorChecks {
         try check(release?.notes == "" && release?.title == "Suzu-ime-v2.1.0", "Old manifest without notes")
 
         try hedgedChecks()
+        try networkRouteChecks()
+    }
+
+    /// 应用级线路路由：自动探测结果切换、手动指定优先及兜底、镜像节点排序
+    private static func networkRouteChecks() throws {
+        defer { NetworkRoutes.shared.resetForTesting() }
+
+        // 自动模式：GitHub 不通时切到可用镜像（Cloudflare 优先；Cloudflare 不通切 EdgeOne）
+        var snap = NetworkRouteSnapshot()
+        snap.statuses[.github] = .unreachable
+        snap.statuses[.cloudflare] = .reachable(latencyMs: 90)
+        snap.statuses[.edgeone] = .reachable(latencyMs: 110)
+        try check(snap.orderedResourceEndpoints() == [.cloudflare, .edgeone, .github],
+                  "Auto route: GitHub down switches to Cloudflare then EdgeOne")
+        try check(snap.prefersMirrorForResources, "Auto route: prefers mirror when GitHub is down")
+
+        snap.statuses[.cloudflare] = .unreachable
+        try check(snap.orderedResourceEndpoints() == [.edgeone, .cloudflare, .github],
+                  "Auto route: Cloudflare down switches to EdgeOne")
+
+        // 自动模式：GitHub 正常时保持 GitHub 优先
+        snap.statuses[.github] = .reachable(latencyMs: 120)
+        snap.statuses[.cloudflare] = .reachable(latencyMs: 60)
+        try check(snap.orderedResourceEndpoints() == [.github, .cloudflare, .edgeone],
+                  "Auto route: GitHub reachable keeps GitHub first")
+        try check(!snap.prefersMirrorForResources, "Auto route: GitHub first does not prefer mirror")
+
+        // 自动模式：Hugging Face 不通时切 HF-Mirror；两者都不通时切可用 Suzu 镜像
+        snap.statuses[.huggingface] = .unreachable
+        snap.statuses[.hfMirror] = .reachable(latencyMs: 85)
+        try check(snap.orderedModelEndpoints().first == .hfMirror,
+                  "Auto model route: HF down switches to HF-Mirror")
+        snap.statuses[.hfMirror] = .unreachable
+        try check(snap.orderedModelEndpoints().prefix(2) == [.cloudflare, .edgeone],
+                  "Auto model route: HF & HF-Mirror down switch to Suzu mirrors")
+
+        // 手动指定：优先所选线路，仍保留其他线路作兜底；ReleaseMirror.alternates 同步生效
+        NetworkRoutes.shared.applyForTesting(
+            config: NetworkRouteConfig(resourceRoute: .edgeone, modelRoute: .cloudflare),
+            statuses: [.github: .reachable(latencyMs: 50), .huggingface: .reachable(latencyMs: 50)]
+        )
+        let blob = ReleaseMirror.blobURL(sha256: String(repeating: "a1", count: 32))
+        try check(ReleaseMirror.alternates(blob).first?.host == "mirror.suzu-ime.com",
+                  "Manual EdgeOne route puts EdgeOne first in ReleaseMirror.alternates")
+        let modelURLs = NetworkRoutes.shared.orderedModelURLs(
+            repo: "IzumiThe3rd/Suzu-UER6-PG200", revision: String(repeating: "0", count: 40),
+            remotePath: "suzu.gguf", sha256: String(repeating: "b2", count: 32)
+        )
+        try check(modelURLs.first?.host == "download.suzu-ime.com" && modelURLs.count == 4,
+                  "Manual Cloudflare model route puts Cloudflare first with fallbacks")
+
+        // 打开设置 1 小时节流 + 新版本号热修不受旧版 3 天冷却限制
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        var st = UpdateState()
+        st.lastCheckedAt = t0
+        st.lastNotifiedVersion = "0.3.0"
+        st.lastNotifiedAt = t0
+        try check(!AppUpdater.shouldAutoCheck(state: st, now: t0.addingTimeInterval(30 * 60), interval: AppUpdater.settingsLaunchCheckInterval),
+                  "Skip launch check within 1 hour")
+        try check(AppUpdater.shouldAutoCheck(state: st, now: t0.addingTimeInterval(3601), interval: AppUpdater.settingsLaunchCheckInterval),
+                  "Due launch check after 1 hour")
+        let page = URL(string: "https://github.com/1zumiii/suzu-ime/releases/tag/Suzu-ime-v0.3.1")!
+        let hotfix = GitHubReleaseInfo(tagName: "Suzu-ime-v0.3.1", version: SemanticVersion(major: 0, minor: 3, patch: 1),
+                                       title: "v0.3.1", notes: "", htmlURL: page, assetName: "suzu-macos-v0.3.1.pkg",
+                                       assetURL: page, assetSize: 100, assetSHA256: nil, publishedAt: nil)
+        try check(AppUpdater.shouldNotify(release: hotfix, current: SemanticVersion(major: 0, minor: 2, patch: 1),
+                                          state: st, now: t0.addingTimeInterval(3600)),
+                  "Newer hotfix version bypasses previous version cooldown")
     }
 
     /// 延迟竞速：GitHub 正常时不发镜像，卡住时隔一会儿用镜像，立刻失败时马上换，全失败报第一路的错误
