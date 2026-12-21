@@ -76,6 +76,7 @@ std::string snapshot_to_json(const SuzuSnapshot * snap, const std::string & even
         << ",\"ms\":" << dt_ms
         << ",\"commit\":" << json_escape(snap->commit_text)
         << ",\"preedit\":" << json_escape(snap->preedit)
+        << ",\"raw\":" << json_escape(snap->raw_input)
         << ",\"caret\":" << snap->preedit_caret
         << ",\"sel\":[" << snap->preedit_sel_start << "," << snap->preedit_sel_end << "]"
         << ",\"page_no\":" << snap->page_no
