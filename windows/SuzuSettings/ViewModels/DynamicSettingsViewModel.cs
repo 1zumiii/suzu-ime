@@ -349,6 +349,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         }
         foreach (SettingFieldViewModel f in fields)
         {
+            if (!f.IsShown) continue;
             if (f is BoolFieldViewModel b && b.Path.StartsWith(InlineOptionPrefix, StringComparison.Ordinal) &&
                 host != null && b.Meta.Group == host.Meta.Group && !b.HasGroupHeader)
             {
@@ -366,8 +367,8 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
 
     partial void OnFieldsChanged(ObservableCollection<SettingFieldViewModel> value)
     {
+        UpdateRawPreeditShown(rebuild: false);
         DisplayFields = BuildDisplayFields(value);
-        UpdateRawPreeditShown();
         OnPropertyChanged(nameof(DisplayFields));
         OnPropertyChanged(nameof(CanResetDefaults));
         OnPropertyChanged(nameof(ShowSkeleton));

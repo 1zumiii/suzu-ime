@@ -7,8 +7,10 @@ namespace SuzuSettings.ViewModels;
 /// <summary>
 /// “拼音方式”字段（suzu_shuangpin/scheme）的功能部分，照 Mac ShuangpinRow：
 /// 界面可做成两级下拉框（全拼或双拼，选了双拼再选方案），设置值仍是一个下标；
-/// 设置与已部署的方案不一致时 <see cref="ShuangpinPending"/> 为 true，界面提示“重新部署后生效”并给“立即部署”按钮。
-/// 部署由输入法服务完成，不一致时每 2 秒重读一次编译结果，一致后停止。
+/// 设置与输入法当前生效的方案不一致时 <see cref="ShuangpinPending"/> 为 true，界面提示“重新部署后生效”并给“立即部署”按钮。
+/// 生效的方案和部署状态都问服务端（status.get 的 active_shuangpin、deploy_state），不再自己读 build 里的方案文件：
+/// 那个文件由 librime 部署时直接覆盖写，跨进程去读会读到写了一半的内容，还可能挡住 librime 写入。
+/// 不一致时每 2 秒问一次，一致后停止；部署失败时提示并停止。
 /// 与 Mac 相同，切换方案不自动部署（模糊音音对变化时才自动部署）。
 /// </summary>
 public sealed partial class DynamicSettingsViewModel
@@ -17,14 +19,14 @@ public sealed partial class DynamicSettingsViewModel
     private CancellationToken _activation;
     private CancellationTokenSource? _shuangpinWatch;
 
-    /// <summary>两次读取已部署方案的间隔（测试改小）。</summary>
+    /// <summary>两次询问的间隔（测试改小）。</summary>
     public TimeSpan ShuangpinPollInterval { get; set; } = TimeSpan.FromSeconds(2);
 
     /// <summary>本页的“拼音方式”字段；不在本页时为 null。</summary>
     public ChoiceFieldViewModel? ShuangpinField =>
         Fields.OfType<ChoiceFieldViewModel>().FirstOrDefault(f => f.Path == ShuangpinState.SchemePath);
 
-    /// <summary>已部署的方案下标；读不到已部署的方案时为 null（不提示）。</summary>
+    /// <summary>当前生效的方案下标；不知道时（部署中、服务未连接、从没部署过）为 null，部署中保留上一次的值。</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShuangpinPending))]
     private int? _shuangpinCompiled;
@@ -91,10 +93,16 @@ public sealed partial class DynamicSettingsViewModel
         UpdateRawPreeditShown();
     }
 
-    /// <summary>“双拼显示按键字母”只对双拼有用：选了双拼方案才显示这张卡片。</summary>
-    private void UpdateRawPreeditShown()
+    /// <summary>“双拼显示按键字母”只对双拼有用：选了双拼方案才显示这张卡片，并从 DisplayFields 移除以免 ItemsControl 留出 8px 空隙。</summary>
+    private void UpdateRawPreeditShown(bool rebuild = true)
     {
-        if (Fields.FirstOrDefault(f => f.Path == ShuangpinRawPreeditPath) is { } raw) raw.IsShown = IsShuangpin;
+        if (Fields.FirstOrDefault(f => f.Path == ShuangpinRawPreeditPath) is not { } raw) return;
+        bool shown = IsShuangpin;
+        if (raw.IsShown == shown) return;
+        raw.IsShown = shown;
+        if (!rebuild) return;
+        DisplayFields = BuildDisplayFields(Fields);
+        OnPropertyChanged(nameof(DisplayFields));
     }
 
     /// <summary>重读一次已部署的方案；不一致时每隔 <see cref="ShuangpinPollInterval"/> 再读，一致或离开本页后停止。</summary>
@@ -103,24 +111,44 @@ public sealed partial class DynamicSettingsViewModel
         _shuangpinWatch?.Cancel();
         _shuangpinWatch?.Dispose();
         _shuangpinWatch = null;
-        if (ShuangpinField == null || _status.CurrentStatus?.UserDir is not { Length: > 0 } userDir) return;
+        if (ShuangpinField == null) return;
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_activation);
         _shuangpinWatch = cts;
-        ShuangpinWatch = WatchAsync(userDir, cts.Token);
+        ShuangpinWatch = WatchAsync(cts.Token);
     }
 
     /// <summary>最近一次启动的轮询（测试用来等待它结束）。</summary>
     public Task ShuangpinWatch { get; private set; } = Task.CompletedTask;
 
-    private async Task WatchAsync(string userDir, CancellationToken ct)
+    private async Task WatchAsync(CancellationToken ct)
     {
+        // 点了“立即部署”之后，要先看到一次“正在部署”，之后的“上次部署失败”才是这一次的结果；
+        // 部署请求在服务端排队，刚点完时问到的可能还是上一次部署留下的状态
+        bool sawDeploying = false;
         try
         {
             while (!ct.IsCancellationRequested)
             {
-                ShuangpinCompiled = await Task.Run(() => ShuangpinState.ReadCompiled(userDir), ct);
+                var (status, info) = await _service.GetStatusAsync();
+                ct.ThrowIfCancellationRequested();
+                int deploy = status == ControlStatus.Ok && info != null ? info.DeployState : -1;
+                if (deploy == 1)
+                {
+                    sawDeploying = true;   // 部署中：保留上一次的值，接着问
+                }
+                else
+                {
+                    ShuangpinCompiled = info is { ActiveShuangpin: >= 0 } i ? i.ActiveShuangpin : null;
+                }
                 NotifyShuangpin();
-                if (!ShuangpinPending)
+                if (deploy == 2 && (!ShuangpinDeployRequested || sawDeploying))
+                {
+                    if (ShuangpinDeployRequested)
+                        Feedback.Show(FeedbackSeverity.Error, "重新部署失败", "输入法仍在用上一版配置，可以稍后再部署一次。");
+                    ShuangpinDeployRequested = false;
+                    return;
+                }
+                if (deploy != 1 && !ShuangpinPending)
                 {
                     ShuangpinDeployRequested = false;
                     return;

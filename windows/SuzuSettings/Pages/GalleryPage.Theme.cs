@@ -9,7 +9,7 @@ namespace SuzuSettings.Pages;
 
 public sealed partial class GalleryPage
 {
-    private bool IsDark => ActualTheme == ElementTheme.Dark;
+    private bool IsDark => ThemeBrushes.IsDark(this);
 
     private SolidColorBrush AccentBrush => new(IsDark
         ? (SyzygyTheme.Active ? Windows.UI.Color.FromArgb(0xFF, 0x9B, 0x7B, 0xF7) : Windows.UI.Color.FromArgb(0xFF, 0x88, 0x64, 0xF0))

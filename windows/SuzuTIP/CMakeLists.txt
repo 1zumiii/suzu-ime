@@ -6,6 +6,7 @@ add_library(SuzuTIP SHARED
   src/candidate_skin.cpp
   src/candidate_window.cpp
   src/candidate_window_appearance.cpp
+  src/candidate_window_helpers.cpp
   src/cursor_swap.cpp
   src/dll_main.cpp
   src/host_adapter.cpp

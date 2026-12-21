@@ -522,8 +522,7 @@ public sealed class GalleryMiniPreview : Grid
 
     private void ApplyWellBackground()
     {
-        bool dark = ActualTheme == ElementTheme.Dark
-            || (ActualTheme == ElementTheme.Default && ThemeBrushes.Current == ElementTheme.Dark);
+        bool dark = ThemeBrushes.IsDark(this);
         Background = new SolidColorBrush(dark
             ? Color.FromArgb(0xFF, 0x24, 0x24, 0x29)
             : Color.FromArgb(0xFF, 0xE8, 0xE5, 0xDD));

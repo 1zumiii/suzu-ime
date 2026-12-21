@@ -25,10 +25,10 @@ public sealed class SettingRow : UserControl
 
     public SettingRow()
     {
-        var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
         left.Children.Add(_title);
         left.Children.Add(_description);
-        var grid = new Grid { ColumnSpacing = 16, MinHeight = 32 };
+        var grid = new Grid { ColumnSpacing = 16, MinHeight = 36 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.Children.Add(left);
@@ -58,7 +58,7 @@ public sealed class SettingRow : UserControl
         set => SetValue(ControlProperty, value);
     }
 
-    private void ApplyBrushes() => _description.Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush", ActualTheme);
+    private void ApplyBrushes() => _description.Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush", ThemeBrushes.ThemeOf(this));
 
     private void Refresh()
     {
@@ -113,7 +113,7 @@ public sealed class SliderRow : UserControl
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         right.Children.Add(_slider);
         right.Children.Add(_value);
-        var grid = new Grid { ColumnSpacing = 16, MinHeight = 32 };
+        var grid = new Grid { ColumnSpacing = 16, MinHeight = 36 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.Children.Add(_title);

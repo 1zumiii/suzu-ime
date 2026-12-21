@@ -31,6 +31,7 @@
 #include "glyph_scan.h"
 #include "server_locks.h"
 #include "server_lifecycle.h"
+#include "server_util.h"
 #include "tray_icon.h"
 #include "device_sync.h"
 #include "update_check.h"
@@ -62,45 +63,6 @@ BOOL WINAPI ConsoleCtrlHandler(DWORD ctrl_type) {
     return TRUE;
   }
   return FALSE;
-}
-
-std::string GenerateInstanceId() {
-  const DWORD pid = GetCurrentProcessId();
-  const ULONGLONG ticks = GetTickCount64();
-  LARGE_INTEGER qpc{};
-  QueryPerformanceCounter(&qpc);
-  std::ostringstream oss;
-  oss << "suzu-" << pid << "-" << ticks << "-" << qpc.QuadPart;
-  return oss.str();
-}
-
-std::wstring GetServerExeDir() {
-  wchar_t buf[MAX_PATH * 4]{};
-  DWORD n = GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(std::size(buf)));
-  if (n == 0 || n >= std::size(buf)) {
-    return {};
-  }
-  return std::filesystem::path(buf).parent_path().wstring();
-}
-
-std::wstring GetDefaultSharedDir() {
-  const std::wstring dir = GetServerExeDir();
-  if (dir.empty()) {
-    return {};
-  }
-  return (std::filesystem::path(dir) / L"share").wstring();
-}
-
-void SendError(PipeConnection& conn,
-               uint32_t request_id,
-               ErrorCode code,
-               const std::string& detail) {
-  ErrorResponse err{code, detail};
-  std::vector<uint8_t> payload;
-  if (EncodeErrorResponse(err, payload) == ErrorCode::kOk) {
-    conn.SendFrame(static_cast<uint16_t>(MessageType::kErrorResponse),
-                   request_id, payload, 2000);
-  }
 }
 
 template <typename Fn>

@@ -1,5 +1,6 @@
 #include "control_dispatcher.h"
 
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -39,6 +40,26 @@ std::string TakeCoreString(decltype(&suzu_string_free) free_fn, char* s) {
   std::string out(s);
   if (free_fn) free_fn(s);
   return out;
+}
+
+// 当前生效的双拼方案（suzu_shuangpin/scheme 的取值，0 是全拼）；不知道时返回 -1。
+// 读的是 librime 正在用的配置，不是设置页去翻 build 里的文件：核心在 rime_mu 里先确认不在部署
+// （维护）中再读，而部署也要先拿 rime_mu 才能开始，所以读到的不会是写了一半的方案。
+// 部署中返回“未就绪”，没部署过 rime_ice 时读不到 schema_id，这两种都是 -1。
+int ActiveShuangpin(SuzuCore* core,
+                    const suzu::win::server::CoreBridge::ManagementApi* api) {
+  if (core == nullptr || api == nullptr || api->config_get_json == nullptr) return -1;
+  char* j = nullptr;
+  if (api->config_get_json(core, "rime_ice", "schema/schema_id", &j) != SUZU_OK) return -1;
+  TakeCoreString(api->string_free, j);
+  j = nullptr;
+  const SuzuStatus st = api->config_get_json(core, "rime_ice", "suzu_shuangpin/scheme", &j);
+  if (st == SUZU_E_NOT_FOUND) return 0;   // 方案里没有这一项：全拼
+  if (st != SUZU_OK || j == nullptr) return -1;
+  const std::string v = TakeCoreString(api->string_free, j);
+  char* end = nullptr;
+  const long n = std::strtol(v.c_str(), &end, 10);
+  return (end != v.c_str() && n >= 0 && n < 100) ? static_cast<int>(n) : -1;
 }
 
 }  // namespace
@@ -554,11 +575,13 @@ void ControlDispatcher::DispatchOnQueue(const std::string& action,
     SUZU_STRUCT_INIT(SuzuAiStatus, ai);
     bool has_ai_status = false;
     std::string diag_json = "{}";
+    int active_shuangpin = -1;
 
     if (core != nullptr && api != nullptr) {
       if (api->deploy_state) {
         deploy_st = static_cast<int>(api->deploy_state(core));
       }
+      active_shuangpin = ActiveShuangpin(core, api);
       if (api->is_maintaining) {
         maintaining = api->is_maintaining(core);
       }
@@ -579,6 +602,7 @@ void ControlDispatcher::DispatchOnQueue(const std::string& action,
         << ",\"role\":" << suzu::input::json::quote(ctx_.is_writer ? "writer" : "readonly")
         << ",\"core_ready\":" << (bridge_.IsReady() ? "true" : "false")
         << ",\"deploy_state\":" << deploy_st
+        << ",\"active_shuangpin\":" << active_shuangpin
         << ",\"maintenance\":" << (maintaining ? "true" : "false")
         << ",\"ai_state\":" << (has_ai_status ? ai.state : 0)
         << ",\"trip_reason\":" << (has_ai_status ? ai.trip_reason : 0)

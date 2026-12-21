@@ -62,7 +62,7 @@ public sealed class FoldCard : UserControl
     {
         HorizontalAlignment = HorizontalAlignment.Stretch,
         HorizontalContentAlignment = HorizontalAlignment.Stretch,
-        Padding = new Thickness(18, 13, 16, 13),
+        Padding = new Thickness(20, 15, 18, 15),
         BorderThickness = new Thickness(0),
         Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
         CornerRadius = new CornerRadius(8),
@@ -70,21 +70,21 @@ public sealed class FoldCard : UserControl
     // ContentControl 的 IsEnabled 会传给里面所有控件，锁住时整组变灰、不能操作
     private readonly ContentControl _body = new()
     {
-        Margin = new Thickness(18, 0, 18, 16),
+        Margin = new Thickness(20, 16, 20, 20),
         IsTabStop = false,
         HorizontalContentAlignment = HorizontalAlignment.Stretch,
     };
     private readonly Rectangle _divider = new()
     {
         Height = 1,
-        Margin = new Thickness(18, 0, 18, 12),
+        Margin = new Thickness(20, 0, 20, 0),
         HorizontalAlignment = HorizontalAlignment.Stretch,
     };
     private readonly TextBlock _footer = new()
     {
         FontSize = 12,
         TextWrapping = TextWrapping.Wrap,
-        Margin = new Thickness(4, 6, 4, 0),
+        Margin = new Thickness(6, 8, 6, 4),
     };
     private readonly Border _card = new()
     {
@@ -130,7 +130,7 @@ public sealed class FoldCard : UserControl
     /// <summary>代码里建的控件不会自己跟着深浅色换 ThemeResource，切换外观时重新取一次。</summary>
     private void ApplyBrushes()
     {
-        ElementTheme theme = ActualTheme;
+        ElementTheme theme = ThemeBrushes.ThemeOf(this);
         Brush secondary = ThemeBrushes.Get("TextFillColorSecondaryBrush", theme);
         _summary.Foreground = secondary;
         _chevron.Foreground = secondary;

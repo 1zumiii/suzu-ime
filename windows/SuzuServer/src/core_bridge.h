@@ -76,6 +76,7 @@ class CoreBridge {
     decltype(&suzu_core_ai_set_enabled) ai_set_enabled = nullptr;
     decltype(&suzu_core_ai_reset_breaker) ai_reset_breaker = nullptr;
     decltype(&suzu_core_diagnostics_json) diagnostics_json = nullptr;
+    decltype(&suzu_core_config_get_json) config_get_json = nullptr;
     decltype(&suzu_settings_describe_json) settings_describe_json = nullptr;
     decltype(&suzu_formula_validate_json) formula_validate_json = nullptr;
     decltype(&suzu_settings_read_json) settings_read_json = nullptr;

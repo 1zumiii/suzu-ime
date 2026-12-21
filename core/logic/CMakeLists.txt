@@ -19,6 +19,7 @@ if(NOT TARGET suzu_logic)
     filter_config.cpp
     mixed_preedit.cpp
     rerank_filter.cpp
+    rerank_text.cpp
     rerank_processor.cpp
     ab_question.cpp
     formula_variants.cpp

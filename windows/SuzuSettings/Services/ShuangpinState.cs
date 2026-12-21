@@ -2,47 +2,11 @@ namespace SuzuSettings.Services;
 
 /// <summary>
 /// 双拼方案（Mac ShuangpinRow 的非界面部分）。设置值是一个字段 suzu_shuangpin/scheme：0 全拼，1 起为各双拼方案，
-/// 顺序同核心 shuangpin_schemes.h 的 kSchemes。拼写规则要重新部署才编译进方案，这里读已部署的方案判断要不要提示重新部署。
+/// 顺序同核心 shuangpin_schemes.h 的 kSchemes。拼写规则要重新部署才编译进方案；当前生效的方案由服务端在 status.get 里给出（active_shuangpin）。
 /// </summary>
 public static class ShuangpinState
 {
     public const string SchemePath = "suzu_shuangpin/scheme";
-
-    /// <summary>已部署的方案文件（桌面端方案为 rime_ice）。</summary>
-    public static string CompiledSchemaPath(string userDir) => Path.Combine(userDir, "build", "rime_ice.schema.yaml");
-
-    /// <summary>读已部署方案里的 suzu_shuangpin/scheme。读不到文件时返回 null（不提示），没有这一项说明是全拼，返回 0。</summary>
-    public static int? ReadCompiled(string userDir)
-    {
-        try
-        {
-            string path = CompiledSchemaPath(userDir);
-            return File.Exists(path) ? ParseCompiled(File.ReadAllText(path)) : null;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
-
-    /// <summary>从编译后的方案 YAML 里取 suzu_shuangpin 下的 scheme（顶层键、两格缩进，与 Mac 的读法相同）。</summary>
-    public static int? ParseCompiled(string yaml)
-    {
-        string[] lines = yaml.Replace("\r\n", "\n").Split('\n');
-        int start = Array.FindIndex(lines, l => l == "suzu_shuangpin:");
-        if (start < 0) return 0;
-        for (int i = start + 1; i < lines.Length; i++)
-        {
-            string line = lines[i];
-            if (!line.StartsWith("  ", StringComparison.Ordinal)) break;
-            string t = line.Trim();
-            if (t.StartsWith("scheme:", StringComparison.Ordinal))
-            {
-                return int.TryParse(t["scheme:".Length..].Trim(), out int v) ? v : null;
-            }
-        }
-        return 0;
-    }
 
     /// <summary>
     /// 两级下拉框的取值换算：第一级选全拼（0）或双拼（1），选双拼时恢复上次用过的方案 lastScheme（无效时用小鹤，即 1）。

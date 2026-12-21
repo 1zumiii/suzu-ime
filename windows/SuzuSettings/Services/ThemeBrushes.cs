@@ -13,6 +13,16 @@ public static class ThemeBrushes
     /// <summary>窗口当前实际显示的外观，由主窗口在启动和切换时更新。</summary>
     public static ElementTheme Current { get; set; } = ElementTheme.Default;
 
+    /// <summary>
+    /// 控件实际显示的深浅色。还没加载（页面 OnNavigatedTo、控件构造时）的控件，ActualTheme 取的是系统主题，
+    /// 可能与设置程序里选的相反（系统深色、程序选浅色）：按它建出来的卡片要等挂进窗口触发 ActualThemeChanged 才重画，
+    /// 中间先显示一帧反色（浅色下切到画廊页闪一下）。还没加载时改按窗口当前外观算。
+    /// </summary>
+    public static ElementTheme ThemeOf(FrameworkElement element) =>
+        element.IsLoaded || Current == ElementTheme.Default ? element.ActualTheme : Current;
+
+    public static bool IsDark(FrameworkElement element) => ThemeOf(element) == ElementTheme.Dark;
+
     /// <summary>按窗口当前外观取画刷。</summary>
     public static Brush Get(string key) => Get(key, Current);
 

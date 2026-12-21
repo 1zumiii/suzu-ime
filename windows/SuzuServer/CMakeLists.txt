@@ -10,6 +10,7 @@ add_executable(SuzuServer WIN32
   src/glyph_scan.cpp
   src/server_locks.cpp
   src/server_lifecycle.cpp
+  src/server_util.cpp
   src/skin_store.cpp
   src/tray_icon.cpp
   src/update_check.cpp

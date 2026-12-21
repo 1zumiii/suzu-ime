@@ -9,7 +9,10 @@ public sealed record ServerStatusInfo(
     string SharedDir,
     string UserDir,
     string ModelsDir,
-    string LogsDir)
+    string LogsDir,
+    // 输入法当前生效的双拼方案（suzu_shuangpin/scheme，0 是全拼），由服务端读 librime 正在用的配置；
+    // 部署中、没部署过或服务端不提供时为 -1
+    int ActiveShuangpin = -1)
 {
     public string AiLabel => AiState switch
     {

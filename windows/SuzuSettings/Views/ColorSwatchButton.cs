@@ -64,7 +64,7 @@ public sealed class ColorSwatchButton : UserControl
         };
         var button = new Button { Content = content, Flyout = flyout, Padding = new Thickness(8, 4, 8, 4) };
 
-        var grid = new Grid { ColumnSpacing = 12 };
+        var grid = new Grid { ColumnSpacing = 12, MinHeight = 36 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.Children.Add(_title);
