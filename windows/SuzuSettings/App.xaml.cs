@@ -75,10 +75,12 @@ public partial class App : Application
             : Array.Empty<string>();
         string? page = Program.PageArg(launchArgs);
         bool previewUpdate = launchArgs.Contains(Program.PreviewUpdateArg);
+        bool showUpdate = launchArgs.Contains(Program.ShowUpdateArg);
         _window?.DispatcherQueue.TryEnqueue(() =>
         {
             BringToFront();
             if (previewUpdate) (_window as MainWindow)?.ShowUpdatePreview();
+            else if (showUpdate) (_window as MainWindow)?.ShowUpdateFromEntry();
             else if (page != null) (_window as MainWindow)?.SelectPage(page);
         });
     }

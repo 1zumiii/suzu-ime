@@ -150,6 +150,17 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         menu.autoenablesItems = false
 
         let isASCII = session?.getOption("ascii_mode") ?? snapshot?.asciiMode ?? false
+        if let rel = UpdateNotifier.shared.availableRelease {
+            let updateItem = NSMenuItem(
+                title: "有新版本 v\(rel.version.description)…",
+                action: #selector(openUpdate),
+                keyEquivalent: ""
+            )
+            updateItem.target = self
+            menu.addItem(updateItem)
+            menu.addItem(NSMenuItem.separator())
+        }
+
         let modeItem = NSMenuItem(
             title: isASCII ? "切换为中文输入" : "切换为英文输入",
             action: #selector(toggleAsciiMode),
@@ -214,13 +225,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
 
         menu.addItem(NSMenuItem.separator())
 
-        let settingsTitle: String
-        if let rel = UpdateNotifier.shared.availableRelease {
-            settingsTitle = "Suzu 设置…（新版本 v\(rel.version.description)）"
-        } else {
-            settingsTitle = "Suzu 设置…"
-        }
-        let settingsItem = NSMenuItem(title: settingsTitle, action: #selector(openSettings), keyEquivalent: "")
+        let settingsItem = NSMenuItem(title: "Suzu 设置…", action: #selector(openSettings), keyEquivalent: "")
         settingsItem.target = self
         menu.addItem(settingsItem)
 
@@ -315,6 +320,10 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
             SuzuApp.core?.resetAI()
             showNotice("已恢复 AI 重排", duration: 1.2)
         }
+    }
+
+    @objc private func openUpdate() {
+        MainActor.assumeIsolated { SuzuApp.openSettingsApp(showUpdate: true) }
     }
 
     @objc private func openSettings() {
@@ -800,26 +809,6 @@ enum SuzuApp {
         let st = core.deploy(fullCheck: fullCheck)
         if st == SUZU_E_NOT_READY {
             active?.showNotice("正在部署中，请稍候", duration: 1.2)
-        }
-    }
-
-    static func openSettingsApp() {
-        let helperURL = Bundle.main.bundleURL
-            .appendingPathComponent("Contents/Helpers/SuzuSettings.app", isDirectory: true)
-        guard FileManager.default.fileExists(atPath: helperURL.path) else {
-            logger.error("SuzuSettings.app not found at \(helperURL.path)")
-            active?.showNotice("未找到 Suzu 设置应用", duration: 1.8)
-            return
-        }
-        let config = NSWorkspace.OpenConfiguration()
-        config.activates = true
-        NSWorkspace.shared.openApplication(at: helperURL, configuration: config) { _, error in
-            if let error {
-                Task { @MainActor in
-                    logger.error("Failed to open SuzuSettings.app: \(error.localizedDescription)")
-                    active?.showNotice("无法打开 Suzu 设置", duration: 1.8)
-                }
-            }
         }
     }
 

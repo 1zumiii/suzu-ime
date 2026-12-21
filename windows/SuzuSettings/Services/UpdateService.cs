@@ -69,7 +69,8 @@ public static class UpdateService
 {
     public const string ReleasesApi = "https://api.github.com/repos/1zumiii/suzu-ime/releases?per_page=20";
     public const string ReleasesPage = "https://github.com/1zumiii/suzu-ime/releases";
-    public static readonly TimeSpan CheckInterval = TimeSpan.FromDays(1);
+    public static readonly TimeSpan CheckInterval = TimeSpan.FromHours(6);
+    public static readonly TimeSpan SettingsLaunchCheckInterval = TimeSpan.FromHours(1);
     public static readonly TimeSpan NotifyInterval = TimeSpan.FromDays(3);
 
     /// <summary>后台检查要提醒时的退出码（SuzuServer 据此弹托盘通知）。</summary>
@@ -119,15 +120,17 @@ public static class UpdateService
 
     // ---------------------------------------------------------------- 规则
 
-    public static bool ShouldAutoCheck(UpdateState state, DateTimeOffset now) =>
-        state.AutoCheckEnabled && (state.LastCheckedAt is not { } last || now - last >= CheckInterval);
+    public static bool ShouldAutoCheck(UpdateState state, DateTimeOffset now, TimeSpan? interval = null) =>
+        state.AutoCheckEnabled && (state.LastCheckedAt is not { } last || now - last >= (interval ?? CheckInterval));
 
     public static bool ShouldNotify(ReleaseInfo release, SemVer current, UpdateState state, DateTimeOffset now)
     {
         if (SemVer.Parse(release.Version) is not { } v || !(v > current)) return false;
         if (state.SkippedVersion == release.Version) return false;
-        // 通知冷却不分版本：3 天内发过就不再发，新版本只在设置应用里标出
-        return state.LastNotifiedAt is not { } at || now - at >= NotifyInterval;
+        // 同一新版本 3 天内不重复系统通知；发布更高的新版本（例如热修）时不受旧版冷却限制
+        if (state.LastNotifiedVersion == release.Version && state.LastNotifiedAt is { } at)
+            return now - at >= NotifyInterval;
+        return true;
     }
 
     public static ReleaseInfo? AvailableUpdate(UpdateState state, SemVer? current)

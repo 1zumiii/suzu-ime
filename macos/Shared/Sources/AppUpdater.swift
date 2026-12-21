@@ -134,10 +134,13 @@ enum AppUpdater {
     }
     static let releasesPageURL = URL(string: "https://github.com/1zumiii/suzu-ime/releases")!
     static let stateChangedNotification = Notification.Name("izumiii.suzu.inputmethod.Suzu.updateStateChanged")
+    static let openUpdateSheetNotification = Notification.Name("izumiii.suzu.inputmethod.Suzu.openUpdateSheet")
 
-    /// 自动检查间隔：每天最多一次
-    static let checkInterval: TimeInterval = 24 * 3600
-    /// 同一新版本的系统通知冷却期：每 3 天最多提醒一次（应用内仍持续显示）
+    /// 自动检查间隔：每 6 小时一次；睡眠唤醒后 2 小时起补查；打开设置窗口时 1 小时起顺手查
+    static let checkInterval: TimeInterval = 6 * 3600
+    static let wakeCheckInterval: TimeInterval = 2 * 3600
+    static let settingsLaunchCheckInterval: TimeInterval = 3600
+    /// 同一新版本的系统通知冷却期：每 3 天最多提醒一次（新版本号不受旧版冷却限制，应用内仍持续显示）
     static let notifyInterval: TimeInterval = 3 * 24 * 3600
 
     /// 输入法进程换上新版核心后，以新版本为准（Info.plist 是启动时的缓存）。
@@ -149,10 +152,10 @@ enum AppUpdater {
         return SemanticVersion.parse(raw) ?? SemanticVersion(major: 0, minor: 0, patch: 0)
     }
 
-    static func shouldAutoCheck(state: UpdateState, now: Date = Date()) -> Bool {
+    static func shouldAutoCheck(state: UpdateState, now: Date = Date(), interval: TimeInterval = checkInterval) -> Bool {
         guard state.autoCheckEnabled else { return false }
         guard let last = state.lastCheckedAt else { return true }
-        return now.timeIntervalSince(last) >= checkInterval
+        return now.timeIntervalSince(last) >= interval
     }
 
     static func shouldNotify(release: GitHubReleaseInfo, current: SemanticVersion, state: UpdateState, now: Date = Date()) -> Bool {
@@ -174,6 +177,12 @@ enum AppUpdater {
     static func postStateChanged() {
         DistributedNotificationCenter.default().postNotificationName(
             stateChangedNotification, object: nil, userInfo: nil, deliverImmediately: true
+        )
+    }
+
+    static func postOpenUpdateSheet() {
+        DistributedNotificationCenter.default().postNotificationName(
+            openUpdateSheetNotification, object: nil, userInfo: nil, deliverImmediately: true
         )
     }
 

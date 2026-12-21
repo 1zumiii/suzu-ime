@@ -93,6 +93,24 @@ enum MirrorChecks {
         )
         try check(modelURLs.first?.host == "download.suzu-ime.com" && modelURLs.count == 4,
                   "Manual Cloudflare model route puts Cloudflare first with fallbacks")
+
+        // 打开设置 1 小时节流 + 新版本号热修不受旧版 3 天冷却限制
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        var st = UpdateState()
+        st.lastCheckedAt = t0
+        st.lastNotifiedVersion = "0.3.0"
+        st.lastNotifiedAt = t0
+        try check(!AppUpdater.shouldAutoCheck(state: st, now: t0.addingTimeInterval(30 * 60), interval: AppUpdater.settingsLaunchCheckInterval),
+                  "Skip launch check within 1 hour")
+        try check(AppUpdater.shouldAutoCheck(state: st, now: t0.addingTimeInterval(3601), interval: AppUpdater.settingsLaunchCheckInterval),
+                  "Due launch check after 1 hour")
+        let page = URL(string: "https://github.com/1zumiii/suzu-ime/releases/tag/Suzu-ime-v0.3.1")!
+        let hotfix = GitHubReleaseInfo(tagName: "Suzu-ime-v0.3.1", version: SemanticVersion(major: 0, minor: 3, patch: 1),
+                                       title: "v0.3.1", notes: "", htmlURL: page, assetName: "suzu-macos-v0.3.1.pkg",
+                                       assetURL: page, assetSize: 100, assetSHA256: nil, publishedAt: nil)
+        try check(AppUpdater.shouldNotify(release: hotfix, current: SemanticVersion(major: 0, minor: 2, patch: 1),
+                                          state: st, now: t0.addingTimeInterval(3600)),
+                  "Newer hotfix version bypasses previous version cooldown")
     }
 
     /// 延迟竞速：GitHub 正常时不发镜像，卡住时隔一会儿用镜像，立刻失败时马上换，全失败报第一路的错误

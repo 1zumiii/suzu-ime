@@ -69,9 +69,12 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
     /// <summary>有新版本时导航里“关于”上的标记。</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasUpdateBadge))]
+    [NotifyPropertyChangedFor(nameof(UpdateBannerText))]
     private string _updateBadgeVersion = "";
 
     public bool HasUpdateBadge => UpdateBadgeVersion.Length > 0;
+
+    public string UpdateBannerText => UpdateBadgeVersion.Length > 0 ? $"更新到 v{UpdateBadgeVersion}" : "";
 
     /// <summary>白霜词库有新版本时导航里“词库”上的标记。</summary>
     [ObservableProperty]
@@ -84,12 +87,12 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
         UpdateBadgeVersion = UpdateService.AvailableUpdate(Updater.LoadState(), Updater.InstalledVersion)?.Version ?? "";
     }
 
-    /// <summary>打开设置时到了检查时间就顺手查一次（每天最多一次），查到新版本只标出来，不弹通知。</summary>
+    /// <summary>打开设置时距上次检查满 1 小时就顺手查一次，查到新版本只标出来，不弹通知。</summary>
     public async Task CheckUpdateIfDueAsync()
     {
         if (Updater?.InstalledVersion == null) return;
         UpdateState state = Updater.LoadState();
-        if (!UpdateService.ShouldAutoCheck(state, DateTimeOffset.Now)) return;
+        if (!UpdateService.ShouldAutoCheck(state, DateTimeOffset.Now, UpdateService.SettingsLaunchCheckInterval)) return;
         try
         {
             ReleaseInfo? latest = await Updater.FetchLatestAsync(CancellationToken.None);

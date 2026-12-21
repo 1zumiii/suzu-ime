@@ -468,6 +468,36 @@ final class SettingsStore: ObservableObject {
         AppUpdater.postStateChanged()
     }
 
+    /// 打开设置时顺手静默检查（距上次检查满 1 小时才联网），查到新版本只在应用内提示，不主动弹窗。
+    func checkForUpdatesQuietlyIfDue() {
+        guard !isUpdatePreview else { return }
+        if case .checking = updatePhase { return }
+        if case .downloading = updatePhase { return }
+        if case .readyToInstall = updatePhase { return }
+        let dir = userDataDir
+        let st = UpdateState.load(from: dir)
+        guard AppUpdater.shouldAutoCheck(state: st, now: Date(), interval: AppUpdater.settingsLaunchCheckInterval) else { return }
+        let current = AppUpdater.currentVersion
+        Task { [weak self] in
+            do {
+                let latest = try await AppUpdater.fetchLatestRelease(currentVersion: current)
+                guard let self else { return }
+                var next = UpdateState.load(from: dir)
+                next.lastCheckedAt = Date()
+                next.cachedLatest = latest
+                next.save(to: dir)
+                self.updateState = next
+                AppUpdater.postStateChanged()
+                if let avail = AppUpdater.hasAvailableUpdate(state: next, current: current),
+                   !self.isUpdatePreview {
+                    self.updatePhase = .available(avail)
+                }
+            } catch {
+                // 静默检查失败不打扰用户
+            }
+        }
+    }
+
     func checkForUpdates() {
         updateTask?.cancel()
         updatePhase = .checking

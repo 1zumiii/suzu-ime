@@ -131,36 +131,49 @@ struct SettingsRootView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
                     Divider()
-                    HStack(spacing: 8) {
-                        Button {
-                            guideAtInference = false
-                            showGuide = true
-                        } label: {
-                            Label("使用引导", systemImage: "questionmark.circle")
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(spacing: 8) {
+                        if let rel = store.availableUpdate {
+                            Button {
+                                selection = .about
+                                store.showUpdateSheet = true
+                            } label: {
+                                Label("更新到 v\(rel.version.description)", systemImage: "arrow.down.circle.fill")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
+                        HStack(spacing: 8) {
+                            Button {
+                                guideAtInference = false
+                                showGuide = true
+                            } label: {
+                                Label("使用引导", systemImage: "questionmark.circle")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.large)
 
-                        Button {
-                            let next = isEffectiveDark ? "light" : "dark"
-                            triggerThemeSwitch(to: next)
-                        } label: {
-                            Image(systemName: isEffectiveDark ? "sun.max.fill" : "moon.stars.fill")
-                                .font(.system(size: 13.5, weight: .medium))
-                                .foregroundStyle(
-                                    isEffectiveDark
-                                        ? Color(red: 0.98, green: 0.72, blue: 0.18)
-                                        : SyzygyTheme.accent
-                                )
-                                .contentTransition(.symbolEffect(.replace))
-                                .frame(width: 18, height: 18)
+                            Button {
+                                let next = isEffectiveDark ? "light" : "dark"
+                                triggerThemeSwitch(to: next)
+                            } label: {
+                                Image(systemName: isEffectiveDark ? "sun.max.fill" : "moon.stars.fill")
+                                    .font(.system(size: 13.5, weight: .medium))
+                                    .foregroundStyle(
+                                        isEffectiveDark
+                                            ? Color(red: 0.98, green: 0.72, blue: 0.18)
+                                            : SyzygyTheme.accent
+                                    )
+                                    .contentTransition(.symbolEffect(.replace))
+                                    .frame(width: 18, height: 18)
+                            }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.circle)
+                            .controlSize(.large)
+                            .help(isEffectiveDark ? "切换到浅色外观" : "切换到深色外观")
+                            .accessibilityLabel(isEffectiveDark ? "切换到浅色外观" : "切换到深色外观")
                         }
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.circle)
-                        .controlSize(.large)
-                        .help(isEffectiveDark ? "切换到浅色外观" : "切换到深色外观")
-                        .accessibilityLabel(isEffectiveDark ? "切换到浅色外观" : "切换到深色外观")
                     }
                     .padding(12)
                 }
@@ -264,10 +277,11 @@ struct SettingsRootView: View {
             pleroma.refresh()
             syncInitialThemeOnAppear()
             gallery.installDefaultThemeIfPending(to: store)
-            // 启动时统一探测各站点与 CDN 线路，各功能共用结果；再静默查词库更新，有新版本在侧栏标出来
+            // 启动时统一探测各站点与 CDN 线路，各功能共用结果；再静默查软件更新与词库更新，有新版本在侧栏标出来
             dicts.refreshPackStatus()
             Task {
                 await NetworkRoutes.shared.probeIfNeeded()
+                store.checkForUpdatesQuietlyIfDue()
                 dicts.checkPackUpdate(quiet: true)
             }
             guard !didCheckGuide else { return }
@@ -275,6 +289,14 @@ struct SettingsRootView: View {
             if CommandLine.arguments.contains("--preview-update") {
                 selection = .about
                 store.showUpdatePreview()
+                return
+            }
+            if CommandLine.arguments.contains("--show-update") {
+                selection = .about
+                store.reloadUpdateState()
+                if store.availableUpdate != nil {
+                    store.showUpdateSheet = true
+                }
                 return
             }
             // 安装包在没能自动添加输入法时用 --setup 打开设置，这时引导一定要出现。
@@ -305,6 +327,13 @@ struct SettingsRootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: SettingsAppDelegate.showAbout)) { _ in
             selection = .about
+        }
+        .onReceive(DistributedNotificationCenter.default().publisher(for: AppUpdater.openUpdateSheetNotification)) { _ in
+            selection = .about
+            store.reloadUpdateState()
+            if store.availableUpdate != nil {
+                store.showUpdateSheet = true
+            }
         }
         .sheet(isPresented: $showGuide, onDismiss: {
             didDismissSetupGuide = true
