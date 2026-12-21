@@ -125,10 +125,15 @@ struct InputFeaturesView: View {
             }
             ForEach(store.safeGroupedFields, id: \.group) { section in
                 let pairs = section.items.filter(\.isFuzzyPair)
+                // “双拼显示按键字母”只对双拼有用：选了双拼方案才列出
+                let shuangpin = section.items.first { $0.key == SettingField.shuangpinKey }
+                    .map { store.value(for: $0).boolValue } ?? false
                 Section(section.group) {
                     ForEach(section.items.filter { !$0.isFuzzyPair }) { field in
                         if field.key == SettingField.shuangpinKey {
                             ShuangpinRow(field: field, store: store)
+                        } else if field.key == SettingField.shuangpinRawPreeditKey {
+                            if shuangpin { FieldRowView(field: field, store: store) }
                         } else {
                             FieldRowView(field: field, store: store)
                         }
