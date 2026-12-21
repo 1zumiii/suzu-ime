@@ -9,6 +9,7 @@ import android.content.Context
 import androidx.preference.Preference
 import androidx.preference.PreferenceGroup
 import androidx.preference.PreferenceManager
+import androidx.preference.SwitchPreferenceCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.osfans.trime.R
 import com.osfans.trime.data.base.DataManager
@@ -72,6 +73,10 @@ internal class ShuangpinPrefs(
     /** 九键：读当前设置值；核心没有这个字段（旧版核心）时为 null，不列九键 */
     private val t9: (() -> Boolean)? = null,
     private val saveT9: (Boolean) -> Unit = {},
+    /** “双拼显示按键字母”：核心字段的说明；读当前值；写入。旧版核心没有这个字段时为 null，不列出 */
+    private val rawInfo: RankSettings.Info? = null,
+    private val raw: () -> Boolean = { false },
+    private val saveRaw: (Boolean) -> Unit = {},
 ) {
     private val picker = PinyinPicker(context, info.options, t9 != null)
 
@@ -79,9 +84,28 @@ internal class ShuangpinPrefs(
     private val scheme = item(context.getString(R.string.suzu_sp_scheme)) { picker.pickScheme(value(), ::set) }
     private val pending = item(context.getString(R.string.suzu_sp_pending)) { if (!SettingsDeploy.running.value) deploy() }
 
+    // 只对双拼有用：选了双拼方案（且没开九键）才显示。换的是编码显示规则，切换后直接重新部署
+    private val rawPref = rawInfo?.let { info ->
+        SwitchPreferenceCompat(context).apply {
+            title = info.label
+            summary = info.help
+            isIconSpaceReserved = false
+            isSingleLineTitle = false
+            isPersistent = false
+            setOnPreferenceChangeListener { _, v ->
+                saveRaw(v as Boolean)
+                // 正在部署时排到本轮之后，改动不丢
+                if (SettingsDeploy.running.value) SettingsDeploy.fuzzy.request() else deploy()
+                render()
+                false // 以写入后的实际值为准
+            }
+        }
+    }
+
     fun addTo(group: PreferenceGroup) {
         group.addPreference(mode)
         group.addPreference(scheme)
+        rawPref?.let(group::addPreference)
         group.addPreference(pending)
         render()
     }
@@ -103,6 +127,10 @@ internal class ShuangpinPrefs(
         }
         scheme.isVisible = v > 0 && !nine
         scheme.summary = info.options.getOrNull(v).orEmpty()
+        rawPref?.apply {
+            isVisible = v > 0 && !nine
+            isChecked = raw()
+        }
         val compiled = readCompiled(DataManager.userDataDir)
         val compiledT9 = readCompiledT9(DataManager.userDataDir)
         // 九键打开时核心只写九键规则：只比九键标记；否则双拼方案和九键标记都要对上
@@ -155,6 +183,8 @@ internal class ShuangpinPrefs(
         const val KEY = "suzu_shuangpin/scheme"
 
         const val KEY_T9 = "suzu_t9/enabled"
+
+        const val KEY_RAW = "suzu_shuangpin/raw_preedit"
 
         /** 已部署的方案带九键标记 suzu_t9/compiled（列表，含 t9）。方案还没部署过或没有这一项时为 false */
         fun readCompiledT9(dir: File): Boolean {

@@ -157,6 +157,12 @@ abstract class FeatureSettingsFragment(private val inputPage: Boolean) : Padding
                     runCatching { RankSettings.saveAll(mapOf(ShuangpinPrefs.KEY_T9 to if (on) 1.0 else 0.0)) }
                         .onFailure { ctx.toast(ctx.getString(R.string.suzu_save_failed, it.message)) }
                 },
+                rawInfo = RankSettings.fields.firstOrNull { it.key == ShuangpinPrefs.KEY_RAW },
+                raw = { (RankSettings.loadAll()[ShuangpinPrefs.KEY_RAW] ?: 0.0) != 0.0 },
+                saveRaw = { on ->
+                    runCatching { RankSettings.saveAll(mapOf(ShuangpinPrefs.KEY_RAW to if (on) 1.0 else 0.0)) }
+                        .onFailure { ctx.toast(ctx.getString(R.string.suzu_save_failed, it.message)) }
+                },
             ).also { it.addTo(category) }
         }
         addCategory(R.string.suzu_input_aids) {
