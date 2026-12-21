@@ -13,18 +13,18 @@ import com.osfans.trime.ime.keyboard.T9
  */
 object T9Display {
     fun apply(snap: EngineSnapshot): EngineSnapshot {
-        if (snap.candidates.none { T9.isPinyin(it.comment) }) return snap
+        if (snap.candidates.none { T9.pinyinOf(it.comment) != null }) return snap
         val top = snap.candidates.getOrNull(snap.highlighted) ?: snap.candidates.firstOrNull()
         // 部分选词后：选好的字原样留着，只把后面没确认的那段按拼音显示
         val part = T9.partial(snap.rawInput, snap.composition.text)
-        val shown = T9.display(snap.rawInput.substring(part?.inputLength ?: 0), top?.comment)?.let { (part?.text ?: "") + it }
+        val shown = T9.display(snap.rawInput.substring(part?.inputLength ?: 0), T9.pinyinOf(top?.comment))?.let { (part?.text ?: "") + it }
         val composition = if (shown != null && snap.composition.text.isNotEmpty()) {
             Composition(text = shown, cursor = shown.length, selStart = shown.length, selEnd = shown.length)
         } else {
             snap.composition
         }
         return snap.copy(
-            candidates = snap.candidates.map { if (T9.isPinyin(it.comment)) it.copy(comment = null) else it },
+            candidates = snap.candidates.map { it.copy(comment = T9.hidePinyin(it.comment)) },
             composition = composition,
         )
     }

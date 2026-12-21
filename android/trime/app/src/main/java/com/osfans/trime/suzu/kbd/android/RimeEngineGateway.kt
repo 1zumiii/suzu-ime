@@ -71,7 +71,7 @@ class RimeEngineGateway(
         rime.runOnReady {
             // 九键下候选的拼音注释只给编码栏用（见 T9Display），展开的候选面板里也不显示
             val hidePinyin = Pages.t9Enabled
-            getCandidates(start, limit).map { Candidate(it.text, it.comment?.takeUnless { c -> hidePinyin && T9.isPinyin(c) }) }
+            getCandidates(start, limit).map { Candidate(it.text, if (hidePinyin) T9.hidePinyin(it.comment) else it.comment) }
         }
 
     override suspend fun schemaSwitches(): List<SchemaSwitch> =
