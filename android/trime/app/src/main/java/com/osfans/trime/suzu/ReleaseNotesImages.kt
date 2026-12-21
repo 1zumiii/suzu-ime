@@ -195,12 +195,24 @@ internal object ReleaseNotesImage {
         }
     }
 
+    // 比屏幕宽的图解码时就缩到屏幕宽：原尺寸的大图（约 2500 万像素以上）画的时候会超出位图上限而崩溃，
+    // 显示时也只会按可用宽度缩小，先缩不影响观感
     private fun decode(context: Context, bytes: ByteArray?): Drawable? {
         if (bytes == null) return null
+        val maxWidth = context.resources.displayMetrics.widthPixels.coerceAtLeast(1)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            return ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(bytes)))
+            return ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+                val w = info.size.width
+                val h = info.size.height
+                if (w > maxWidth && h > 0) decoder.setTargetSize(maxWidth, (h.toLong() * maxWidth / w).toInt().coerceAtLeast(1))
+            }
         }
-        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= maxWidth) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
         return BitmapDrawable(context.resources, bmp)
     }
 
