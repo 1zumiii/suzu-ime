@@ -1,0 +1,179 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace suzu::render {
+
+struct Rgba {
+  uint8_t r = 0, g = 0, b = 0, a = 255;
+
+  static constexpr Rgba FromHexRgb(uint32_t rgb, uint8_t alpha = 255) noexcept {
+    return Rgba{static_cast<uint8_t>((rgb >> 16) & 0xFF),
+                static_cast<uint8_t>((rgb >> 8) & 0xFF),
+                static_cast<uint8_t>(rgb & 0xFF), alpha};
+  }
+  static constexpr Rgba FromHexRgba(uint32_t rgba) noexcept {
+    return Rgba{static_cast<uint8_t>((rgba >> 24) & 0xFF),
+                static_cast<uint8_t>((rgba >> 16) & 0xFF),
+                static_cast<uint8_t>((rgba >> 8) & 0xFF),
+                static_cast<uint8_t>(rgba & 0xFF)};
+  }
+};
+
+struct RectF {
+  float left = 0, top = 0, right = 0, bottom = 0;
+  float Width() const noexcept { return right - left; }
+  float Height() const noexcept { return bottom - top; }
+  bool Empty() const noexcept { return !(right > left && bottom > top); }
+};
+
+struct PixelRect {
+  int x = 0, y = 0, w = 0, h = 0;
+};
+
+enum class LayoutOrientation : uint8_t {
+  kHorizontal = 0,
+  kVertical = 1,
+};
+
+enum class SkinFit : uint8_t {
+  kFill = 0,
+  kFit = 1,
+  kHeight = 2,
+};
+
+enum class FrameEdge : uint8_t {
+  kTile = 0,
+  kStretch = 1,
+};
+
+enum class FramePiece : uint8_t {
+  kTopLeft = 0,
+  kTop = 1,
+  kTopRight = 2,
+  kLeft = 3,
+  kRight = 4,
+  kBottomLeft = 5,
+  kBottom = 6,
+  kBottomRight = 7,
+};
+
+constexpr size_t kFramePieceCount = 8;
+
+struct FramePart {
+  uint32_t asset_id = 0;
+  int img_w = 0;
+  int img_h = 0;
+  float scale = 1.0f;
+  float x = 0.0f;
+  float y = 0.0f;
+  FrameEdge edge = FrameEdge::kTile;
+  bool pixelated = false;
+};
+
+enum class ShadowMode : uint8_t {
+  kNone = 0,
+  kSystem = 1,
+  kCustom = 2,
+};
+
+struct ShadowStyle {
+  float radius = 10.0f;
+  float spread = 0.0f;
+  float offset_x = 0.0f;
+  float offset_y = 4.0f;
+  Rgba color{0, 0, 0, 48};
+};
+
+struct Palette {
+  Rgba bg{250, 248, 244, 255};
+  Rgba border{214, 211, 204, 255};
+  Rgba text{28, 30, 36, 255};
+  Rgba preedit{68, 74, 86, 255};
+  Rgba label{110, 128, 172, 255};
+  Rgba comment{124, 132, 148, 255};
+  Rgba hl_bg{92, 133, 214, 255};
+  Rgba hl_fg{255, 255, 255, 255};
+  Rgba marker{110, 128, 172, 255};
+  Rgba badge{110, 128, 172, 255};
+};
+
+struct Appearance {
+  LayoutOrientation orientation = LayoutOrientation::kHorizontal;
+  float font_size = 16.0f;
+  float label_font_size = 14.0f;
+  int font_weight = 400;
+  int label_weight = 400;
+  int highlight_weight = 400;
+  float corner_radius = 10.0f;
+  float padding_x = 12.0f;
+  float padding_y = 8.0f;
+  float item_gap = 12.0f;
+  float row_gap = 6.0f;
+  bool show_preedit = false;
+  bool show_comment = true;
+  bool show_comment_text = true;
+  bool show_model_badge = true;
+  bool show_ai_badge = true;
+  bool show_pager = true;
+  float badge_scale = 1.0f;
+  float badge_offset_x = 0.0f;
+  float badge_offset_y = 0.0f;
+  ShadowMode shadow_mode = ShadowMode::kSystem;
+  ShadowStyle shadow{};
+  bool highlight_shadow = false;
+  ShadowStyle hl_shadow{};
+  float border_width = 1.0f;
+  Palette palette{};
+
+  // 背景图（background_asset_id != 0 时生效）
+  bool decorations_enabled = true;
+  uint32_t background_asset_id = 0;
+  int background_img_w = 0;
+  int background_img_h = 0;
+  SkinFit background_fit = SkinFit::kFill;
+  float background_align = 0.5f;
+  bool background_repeat = false;
+  bool background_scroll = false;
+  float background_scroll_speed = 0.0f;
+  bool background_pixelated = false;
+  Rgba background_mask_color{0, 0, 0, 0};
+
+  // 九宫格花边（每块 asset_id != 0 时生效）
+  std::array<FramePart, kFramePieceCount> frame_parts{};
+
+  // 挂件（widget_asset_id != 0 时生效）
+  uint32_t widget_asset_id = 0;
+  int widget_img_w = 0;
+  int widget_img_h = 0;
+  float widget_height = 48.0f;
+  float widget_anchor = 1.0f;
+  float widget_x = 0.0f;
+  float widget_y = -6.0f;
+  bool widget_flipped = false;
+  bool widget_pixelated = false;
+
+  // 自定义 AI 标志（与 Rime llm_rerank/badge 对应）
+  std::vector<std::string> custom_marks;
+};
+
+struct CandidateItem {
+  std::string label;
+  std::string text;
+  std::string comment;
+};
+
+struct CandidateSnapshot {
+  std::string preedit;
+  std::vector<CandidateItem> candidates;
+  int highlighted = 0;
+  int page_no = 0;
+  bool is_last_page = true;
+  bool dark_mode = false;
+  double elapsed_s = 0.0;
+};
+
+}  // namespace suzu::render

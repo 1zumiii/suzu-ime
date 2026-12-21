@@ -1,0 +1,49 @@
+cmake_minimum_required(VERSION 3.20)
+project(suzu_render_core LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+add_library(suzu_render_core STATIC
+  src/comment.cpp
+  src/skin_geom.cpp
+  src/image_ops.cpp
+  src/layout.cpp
+  src/c_api.cpp
+)
+
+target_include_directories(suzu_render_core PUBLIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/include"
+)
+
+if(MSVC)
+  target_compile_options(suzu_render_core PRIVATE /utf-8 /W4)
+else()
+  target_compile_options(suzu_render_core PRIVATE -Wall -Wextra)
+endif()
+
+option(SUZU_RENDER_BUILD_TESTS "Build suzu_render_core unit tests and headless renderer" ON)
+if(SUZU_RENDER_BUILD_TESTS)
+  enable_testing()
+
+  add_executable(suzu_render_tests
+    tests/render_core_tests.cpp
+  )
+  target_link_libraries(suzu_render_tests PRIVATE suzu_render_core)
+  if(MSVC)
+    target_compile_options(suzu_render_tests PRIVATE /utf-8 /W4)
+  else()
+    target_compile_options(suzu_render_tests PRIVATE -Wall -Wextra)
+  endif()
+  add_test(NAME suzu_render_tests COMMAND suzu_render_tests)
+
+  add_executable(suzu_render_headless
+    tools/headless_main.cpp
+  )
+  target_link_libraries(suzu_render_headless PRIVATE suzu_render_core)
+  if(MSVC)
+    target_compile_options(suzu_render_headless PRIVATE /utf-8 /W4)
+  else()
+    target_compile_options(suzu_render_headless PRIVATE -Wall -Wextra)
+  endif()
+endif()
