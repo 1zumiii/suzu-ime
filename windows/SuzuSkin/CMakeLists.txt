@@ -10,6 +10,7 @@ target_include_directories(suzu_win_skin
 )
 target_link_libraries(suzu_win_skin
   PUBLIC
+    suzu_render_core
     windowscodecs
     ole32
 )

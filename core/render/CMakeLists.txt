@@ -22,7 +22,12 @@ else()
   target_compile_options(suzu_render_core PRIVATE -Wall -Wextra)
 endif()
 
-option(SUZU_RENDER_BUILD_TESTS "Build suzu_render_core unit tests and headless renderer" ON)
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+  set(_suzu_render_default_tests ON)
+else()
+  set(_suzu_render_default_tests OFF)
+endif()
+option(SUZU_RENDER_BUILD_TESTS "Build suzu_render_core unit tests and headless renderer" ${_suzu_render_default_tests})
 if(SUZU_RENDER_BUILD_TESTS)
   enable_testing()
 

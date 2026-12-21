@@ -35,13 +35,16 @@ jobs:
       - name: 构建 rimellmd 与测试工具
         run: cmake --build core/build --target rimellmd suzu_bench suzu_engine_test suzu_parity_cases suzu_rescore
 
-      - name: 业务层、方案工具、管线运行器与客户端的单测（不需要模型）
+      - name: 业务层、方案工具、管线运行器、客户端与渲染核心的单测（不需要模型）
         run: |
           for t in logic addons pipeline client; do
             cmake -G Ninja -S "core/$t/tests" -B "tmp/$t-build" || exit 1
             cmake --build "tmp/$t-build" || exit 1
             ctest --test-dir "tmp/$t-build" --output-on-failure || exit 1
           done
+          cmake -G Ninja -S core/render -B tmp/render-build -DCMAKE_BUILD_TYPE=Release
+          cmake --build tmp/render-build
+          ctest --test-dir tmp/render-build --output-on-failure
 
       - name: 守护进程能启动并打印用法
         run: |

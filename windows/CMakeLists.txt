@@ -15,6 +15,10 @@ endif()
 
 enable_testing()
 
+# 引入跨端共享渲染核心（作为子目录时默认关闭核心单测，核心单测由 core/render 独立运行）
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../core/render"
+                 "${CMAKE_CURRENT_BINARY_DIR}/suzu_render_core")
+
 add_subdirectory(SuzuProtocol)
 add_subdirectory(SuzuTransport)
 add_subdirectory(SuzuSkin)

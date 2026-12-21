@@ -111,6 +111,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: 构建并运行跨端渲染核心（core/render）单测
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%I in (`^""%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath^"`) do set "VS_DIR=%%I"
+          if not defined VS_DIR exit /b 1
+          call "%VS_DIR%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -G Ninja -S core/render -B tmp/build-render-x64 -DCMAKE_BUILD_TYPE=Release || exit /b 1
+          cmake --build tmp/build-render-x64 --parallel || exit /b 1
+          ctest --test-dir tmp/build-render-x64 --output-on-failure || exit /b 1
+
       - name: 配置、构建并运行 x64 协议与传输测试（正式默认关闭测试开关）
         shell: cmd
         run: |
