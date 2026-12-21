@@ -106,11 +106,11 @@ public static class SyzygyTheme
 
     private static readonly Color WhiteOnAccent = Rgb(255, 255, 255);
 
-    // 平时：Suzu 紫配纯白字，两种外观共用主题色；卡片用 WinUI 的默认值
+    // 平时：浅色用官网暖纸钴蓝 #4F80CF，深色保持 Suzu 紫，均配纯白字
     private static readonly Palette NormalLight = new()
     {
-        Accent = Rgb(0x7B, 0x57, 0xD8), Hover = Rgb(0x8B, 0x69, 0xE2), Pressed = Rgb(0x6D, 0x4A, 0xC6), OnAccent = WhiteOnAccent,
-        Text1 = Rgb(81, 76, 151), Text2 = Rgb(69, 63, 132), Text3 = Rgb(92, 87, 163), Card = Rgb(255, 255, 255, 0xB3), Window = Rgb(0, 0, 0, 0),
+        Accent = Rgb(0x4F, 0x80, 0xCF), Hover = Rgb(0x5F, 0x8D, 0xD6), Pressed = Rgb(0x3D, 0x6C, 0xB8), OnAccent = WhiteOnAccent,
+        Text1 = Rgb(0x38, 0x64, 0xAB), Text2 = Rgb(0x2D, 0x54, 0x94), Text3 = Rgb(0x4F, 0x80, 0xCF), Card = Rgb(0xFF, 0xFE, 0xFB, 0xE0), Window = Rgb(0, 0, 0, 0),
     };
     private static readonly Palette NormalDark = new()
     {
@@ -118,11 +118,11 @@ public static class SyzygyTheme
         Text1 = Rgb(194, 191, 245), Text2 = Rgb(210, 208, 245), Text3 = Rgb(171, 168, 234), Card = Rgb(255, 255, 255, 0x0D), Window = Rgb(0, 0, 0, 0),
     };
 
-    // Syzygy：Mac 的 SyzygyTheme.accent，浅色和深色按钮上均用纯白字；卡片约 64% 不透明，与 Mac 的 cardSurface 一致
+    // Syzygy：浅色同步官网暖纸钴蓝（#4F80CF + 暖白卡片 #FFFEFB@84% + 暖米窗底 #F0EEE8），深色保持原有紫蓝星图
     private static readonly Palette SyzygyLight = new()
     {
-        Accent = Rgb(0x73, 0x4F, 0xD9), Hover = Rgb(0x81, 0x61, 0xDD), Pressed = Rgb(0x67, 0x47, 0xC4), OnAccent = WhiteOnAccent,
-        Text1 = Rgb(0x6A, 0x45, 0xD6), Text2 = Rgb(0x5B, 0x3A, 0xC2), Text3 = Rgb(0x7C, 0x5B, 0xDC), Card = Rgb(255, 255, 255, 0xA3), Window = Rgb(0x73, 0x4F, 0xD9, 0x12),
+        Accent = Rgb(0x4F, 0x80, 0xCF), Hover = Rgb(0x5F, 0x8D, 0xD6), Pressed = Rgb(0x3D, 0x6C, 0xB8), OnAccent = WhiteOnAccent,
+        Text1 = Rgb(0x38, 0x64, 0xAB), Text2 = Rgb(0x2D, 0x54, 0x94), Text3 = Rgb(0x4F, 0x80, 0xCF), Card = Rgb(0xFF, 0xFE, 0xFB, 0xD6), Window = Rgb(0xF0, 0xEE, 0xE8, 0xF2),
     };
     private static readonly Palette SyzygyDark = new()
     {

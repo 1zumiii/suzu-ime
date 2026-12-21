@@ -203,10 +203,10 @@ public sealed partial class MainWindow : Window
             ThemeRoot.RequestedTheme = ToElementTheme(mode);
             return;
         }
-        // 盖住窗口用的是目标外观的底色（带一点紫）
+        // 盖住窗口用的是目标外观的底色
         var fill = mode == SettingsThemeState.Dark
             ? Windows.UI.Color.FromArgb(255, 28, 26, 38)
-            : Windows.UI.Color.FromArgb(255, 245, 242, 252);
+            : Windows.UI.Color.FromArgb(255, 246, 244, 239);
         double scale = root.XamlRoot?.RasterizationScale ?? 1.0;
         _wipe = DotWipe.Start(WipeLayer, root.ActualWidth, root.ActualHeight, scale, fill,
             () => ThemeRoot.RequestedTheme = ToElementTheme(mode));
@@ -227,7 +227,7 @@ public sealed partial class MainWindow : Window
         ThemeGlyph.Glyph = dark ? "\uE706" : "\uE708";
         ThemeGlyph.Foreground = new SolidColorBrush(dark
             ? Windows.UI.Color.FromArgb(255, 250, 184, 46)
-            : Windows.UI.Color.FromArgb(255, 115, 89, 230));
+            : Windows.UI.Color.FromArgb(255, 79, 128, 207));
         string tip = dark ? "切换到浅色外观" : "切换到深色外观";
         ToolTipService.SetToolTip(ThemeButton, tip);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ThemeButton, tip);

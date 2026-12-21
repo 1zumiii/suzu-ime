@@ -74,9 +74,11 @@ public sealed partial class AppearancePage : Page
         if (Backdrop == null || BackdropBox == null) return;
         Backdrop.Background = BackdropBox.SelectedIndex switch
         {
-            1 => new SolidColorBrush(Color.FromArgb(0xFF, 0xF3, 0xF3, 0xF3)),
+            1 => new SolidColorBrush(Color.FromArgb(0xFF, 0xE8, 0xE5, 0xDD)),
             2 => new SolidColorBrush(Color.FromArgb(0xFF, 0x24, 0x24, 0x24)),
-            _ => (Brush)Application.Current.Resources["LayerOnMicaBaseAltFillColorDefaultBrush"],
+            _ => ActualTheme == ElementTheme.Dark
+                ? (Brush)Application.Current.Resources["LayerOnMicaBaseAltFillColorDefaultBrush"]
+                : new SolidColorBrush(Color.FromArgb(0xFF, 0xE8, 0xE5, 0xDD)),
         };
     }
 

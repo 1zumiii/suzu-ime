@@ -69,51 +69,6 @@ public sealed partial class GalleryPage : Page
         if (_navigated) DispatcherQueue.TryEnqueue(Render);
     }
 
-    private bool IsDark => ActualTheme == ElementTheme.Dark;
-
-    private SolidColorBrush AccentBrush => new(IsDark
-        ? (SyzygyTheme.Active ? Windows.UI.Color.FromArgb(0xFF, 0x9B, 0x7B, 0xF7) : Windows.UI.Color.FromArgb(0xFF, 0x88, 0x64, 0xF0))
-        : (SyzygyTheme.Active ? Windows.UI.Color.FromArgb(0xFF, 0x73, 0x4F, 0xD9) : Windows.UI.Color.FromArgb(0xFF, 0x7B, 0x57, 0xD8)));
-
-    private SolidColorBrush TextPrimaryBrush => new(IsDark
-        ? Windows.UI.Color.FromArgb(0xF2, 0xF4, 0xF4, 0xF8)
-        : Windows.UI.Color.FromArgb(0xFF, 0x1C, 0x1C, 0x22));
-
-    private SolidColorBrush TextSecondaryBrush => new(IsDark
-        ? Windows.UI.Color.FromArgb(0xFF, 0xA8, 0xA8, 0xB8)
-        : Windows.UI.Color.FromArgb(0xFF, 0x56, 0x56, 0x64));
-
-    private SolidColorBrush SubtleFillBrush => new(IsDark
-        ? Windows.UI.Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF)
-        : Windows.UI.Color.FromArgb(0x12, 0x00, 0x00, 0x00));
-
-    private SolidColorBrush CardFillBrush => new(IsDark
-        ? Windows.UI.Color.FromArgb(0x0E, 0xFF, 0xFF, 0xFF)
-        : Windows.UI.Color.FromArgb(0x9A, 0xFF, 0xFF, 0xFF));
-
-    private SolidColorBrush CardBorderBrush(bool isActive) => isActive
-        ? new SolidColorBrush(Windows.UI.Color.FromArgb(0x99, AccentBrush.Color.R, AccentBrush.Color.G, AccentBrush.Color.B))
-        : new SolidColorBrush(IsDark
-            ? Windows.UI.Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF)
-            : Windows.UI.Color.FromArgb(0x1C, 0x00, 0x00, 0x00));
-
-    private static SolidColorBrush WhiteBrush => new(Microsoft.UI.Colors.White);
-
-    private SolidColorBrush BadgeFillBrush(bool official) => new(IsDark
-        ? Windows.UI.Color.FromArgb(official ? (byte)0x1E : (byte)0x14, 0xFF, 0xFF, 0xFF)
-        : Windows.UI.Color.FromArgb(official ? (byte)0x16 : (byte)0x0E, 0x00, 0x00, 0x00));
-
-    // 紫底按钮一律用 AccentButtonStyle：只设 Background/Foreground 的话，悬停和按下时模板会换回默认的灰底黑字
-    private static Style AccentButtonStyle => (Style)Application.Current.Resources["AccentButtonStyle"];
-
-    private Button MakePrimaryButton(string text, bool isEnabled) => SmallButton(new Button
-    {
-        Content = text,
-        Style = AccentButtonStyle,
-        BorderThickness = new Thickness(0),
-        IsEnabled = isEnabled,
-    });
-
     public GalleryViewModel? ViewModel { get; private set; }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -610,17 +565,6 @@ public sealed partial class GalleryPage : Page
         skeleton.Visibility = Visibility.Collapsed;
     }
 
-    /// <summary>预览处的骨架：与迷你预览同大小的淡色块，盖住还没备好的预览。</summary>
-    private Border MakeSkeleton() => new()
-    {
-        Height = GalleryMiniPreview.PreviewHeight,
-        CornerRadius = new CornerRadius(GalleryMiniPreview.PreviewCornerRadius),
-        Background = new SolidColorBrush(IsDark
-            ? Windows.UI.Color.FromArgb(0xFF, 0x2A, 0x2A, 0x31)
-            : Windows.UI.Color.FromArgb(0xFF, 0xEC, 0xEC, 0xF1)),
-        Child = new ProgressRing { IsActive = true, Width = 18, Height = 18, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
-    };
-
     // ---------------------------------------------------------------- UI 辅助
 
     /// <summary>卡片里的小按钮：对应 Mac 的 controlSize(.small)，字 12、高 26，圆角用 Windows 原生的 4。</summary>
@@ -642,35 +586,6 @@ public sealed partial class GalleryPage : Page
         row.Children.Add(new ProgressRing { IsActive = true, Width = 14, Height = 14, MinWidth = 0, MinHeight = 0 });
         row.Children.Add(new TextBlock { Text = "正在下载…", FontSize = 12, Foreground = TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center });
         return row;
-    }
-
-    /// <summary>预览左上角、右上角的小标记：图标 + 字，圆角与按钮一致（4），压在预览图上。</summary>
-    private static Border MakeBadge(string glyph, string text, Brush bg, Brush fg, HorizontalAlignment h)
-    {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        row.Children.Add(new FontIcon { Glyph = glyph, FontSize = 10, Foreground = fg, VerticalAlignment = VerticalAlignment.Center });
-        row.Children.Add(new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = fg, VerticalAlignment = VerticalAlignment.Center });
-        return new Border
-        {
-            Background = bg,
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(6, 2, 7, 3),
-            Margin = new Thickness(8),
-            HorizontalAlignment = h,
-            VerticalAlignment = VerticalAlignment.Top,
-            IsHitTestVisible = false,
-            Child = row,
-        };
-    }
-
-    /// <summary>“动态”：外观里有动图或滚动背景。深色半透明底，压在任何预览图上都看得清。</summary>
-    private static Border MakeMotionBadge()
-    {
-        Border b = MakeBadge("\uE768", "动态",
-            new SolidColorBrush(Windows.UI.Color.FromArgb(0x8C, 0x00, 0x00, 0x00)),
-            new SolidColorBrush(Windows.UI.Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF)), HorizontalAlignment.Right);
-        ToolTipService.SetToolTip(b, "包含动图或滚动背景");
-        return b;
     }
 
     /// <summary>

@@ -113,7 +113,7 @@ public sealed class SyzygyBackdrop : Grid
         _stars.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, ActualWidth, ActualHeight) };
         var brush = new SolidColorBrush(ActualTheme == ElementTheme.Dark
             ? Windows.UI.Color.FromArgb(255, 207, 186, 255)
-            : Windows.UI.Color.FromArgb(255, 117, 82, 237));
+            : Windows.UI.Color.FromArgb(255, 79, 128, 207));
         for (double x = Origin; x < ActualWidth; x += Step * 5)
         for (double y = Origin; y < ActualHeight; y += Step * 5)
         {
@@ -129,7 +129,7 @@ public sealed class SyzygyBackdrop : Grid
     private void UpdateStars()
     {
         double time = Stopwatch.GetTimestamp() / (3.2 * Stopwatch.Frequency);
-        double peak = ActualTheme == ElementTheme.Dark ? 0.28 : 0.20;
+        double peak = ActualTheme == ElementTheme.Dark ? 0.28 : 0.22;
         foreach (var (dot, x, y, seed) in _dots)
         {
             double phase = time + (seed & 1023) / 1024.0;
@@ -149,19 +149,23 @@ public sealed class SyzygyBackdrop : Grid
     /// <summary>画出预乘 BGRA 像素。坐标按逻辑像素计算，与 Mac 的点数一致。</summary>
     internal static byte[] Render(int pw, int ph, double scale, double w, double h, bool dark)
     {
-        var purple = new Rgb(0.45f, 0.31f, 0.85f);
+        var paper = new Rgb(246 / 255f, 244 / 255f, 239 / 255f);
+        var sand = new Rgb(214 / 255f, 205 / 255f, 190 / 255f);
         var lilac = new Rgb(0.73f, 0.63f, 1.0f);
         var indigo = new Rgb(0.39f, 0.40f, 0.95f);
-        Rgb topColor = dark ? new Rgb(0.61f, 0.48f, 0.97f) : purple;
-        float topAlpha = dark ? 0.14f : 0.16f, bottomAlpha = dark ? 0.11f : 0.13f;
-        Rgb dotColor = dark ? lilac : purple;
-        // 比 Mac 略重：Windows 多是 100%～150% 缩放，同样点数画出的点比 Retina 上细，看着发虚（取 Mac 与加重版的中间值）
-        float dotAlpha = dark ? 0.145f : 0.21f;
-        Rgb arcColor = dark ? lilac : purple;
-        float arc1Alpha = dark ? 0.18f : 0.21f, arc2Alpha = dark ? 0.13f : 0.16f;
+        Rgb topColor = dark ? new Rgb(0.61f, 0.48f, 0.97f) : new Rgb(122 / 255f, 162 / 255f, 216 / 255f);
+        Rgb bottomColor = dark ? indigo : new Rgb(232 / 255f, 190 / 255f, 184 / 255f);
+        var centerColor = new Rgb(226 / 255f, 214 / 255f, 186 / 255f);
+        float topAlpha = dark ? 0.14f : 0.10f, bottomAlpha = dark ? 0.11f : 0.11f;
+        Rgb dotColor = dark ? lilac : new Rgb(116 / 255f, 108 / 255f, 98 / 255f);
+        // 比 Mac 略重：Windows 多是 100%～150% 缩放，同样点数画出的点比 Retina 上细，看着发虚
+        float dotAlpha = dark ? 0.145f : 0.145f;
+        Rgb arcColor = dark ? lilac : new Rgb(132 / 255f, 154 / 255f, 186 / 255f);
+        float arc1Alpha = dark ? 0.18f : 0.15f, arc2Alpha = dark ? 0.13f : 0.12f;
 
         double topX = w * 0.84, topY = h * 0.14, topR = w * 0.62;
-        double botX = w * 0.14, botY = h * 0.88, botR = w * 0.56;
+        double botX = w * (dark ? 0.14 : 0.16), botY = h * (dark ? 0.88 : 0.84), botR = w * (dark ? 0.56 : 0.58);
+        double midX = w * 0.52, midY = h * 0.48, midR = w * 0.52;
         double a1X = w * 0.86, a1Y = h * 0.14, a1R = w * 0.50;
         double a2X = w * 0.05, a2Y = h * 0.95, a2R = w * 0.58;
         const double lineHalf = 0.5;
@@ -186,14 +190,23 @@ public sealed class SyzygyBackdrop : Grid
                     a = alpha + a * k;
                 }
 
-                // 0. 浅色：极淡冷紫底晕
-                if (!dark) Over(purple, 0.035f);
+                // 0. 浅色：暖纸底 #F6F4EF + 极淡暖砂底晕（与官网、Mac 同步）
+                if (!dark)
+                {
+                    Over(paper, 1.0f);
+                    Over(sand, 0.08f);
+                }
 
-                // 1. 两团弥散微光（径向渐变，中心不透明度线性降到边缘为 0）
+                // 1. 弥散微光（径向渐变，中心不透明度线性降到边缘为 0）
                 double d = Math.Sqrt((x - topX) * (x - topX) + (y - topY) * (y - topY));
                 if (d < topR) Over(topColor, topAlpha * (float)(1 - d / topR));
                 d = Math.Sqrt((x - botX) * (x - botX) + (y - botY) * (y - botY));
-                if (d < botR) Over(indigo, bottomAlpha * (float)(1 - d / botR));
+                if (d < botR) Over(bottomColor, bottomAlpha * (float)(1 - d / botR));
+                if (!dark)
+                {
+                    d = Math.Sqrt((x - midX) * (x - midX) + (y - midY) * (y - midY));
+                    if (d < midR) Over(centerColor, 0.09f * (float)(1 - d / midR));
+                }
 
                 // 2. 点阵：离最近的格点多远（换算成物理像素做抗锯齿）
                 if (x >= Origin - 2 && y >= Origin - 2)

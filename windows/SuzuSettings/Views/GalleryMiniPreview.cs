@@ -74,8 +74,8 @@ public sealed class GalleryMiniPreview : Grid
     {
         Height = PreviewHeight;
         CornerRadius = new CornerRadius(PreviewCornerRadius);   // Windows 原生控件圆角，比 Mac 的 9 收一些
-        // Mac: Color(red: 0.14, green: 0.14, blue: 0.16)
-        Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x24, 0x24, 0x29));
+        ApplyWellBackground();
+        ActualThemeChanged += (_, _) => ApplyWellBackground();
 
         // 单行紧凑候选条：1 方寸  2 画廊  3 输入（唯一决定候选框宽高的元素）
         _hiIndex = new TextBlock { Text = "1", FontSize = 8.5, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.85 };
@@ -518,5 +518,14 @@ public sealed class GalleryMiniPreview : Grid
         if (s.Length == 8 && uint.TryParse(s, System.Globalization.NumberStyles.HexNumber, null, out uint argb))
             return Color.FromArgb((byte)(argb & 0xFF), (byte)(argb >> 24), (byte)((argb >> 16) & 0xFF), (byte)((argb >> 8) & 0xFF));
         return fallback;
+    }
+
+    private void ApplyWellBackground()
+    {
+        bool dark = ActualTheme == ElementTheme.Dark
+            || (ActualTheme == ElementTheme.Default && ThemeBrushes.Current == ElementTheme.Dark);
+        Background = new SolidColorBrush(dark
+            ? Color.FromArgb(0xFF, 0x24, 0x24, 0x29)
+            : Color.FromArgb(0xFF, 0xE8, 0xE5, 0xDD));
     }
 }
