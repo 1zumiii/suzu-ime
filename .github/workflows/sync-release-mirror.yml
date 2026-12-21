@@ -1,8 +1,11 @@
 name: Sync Release Mirror
 
+# 脚本总按 GitHub 上“当前最新正式版”生成镜像清单，不看触发它的是哪个版本。所以除了发布，
+# 撤回（unpublished）、删除（deleted）、编辑（edited，含改成预发布）、预发布转正式（released）
+# 也都重跑一遍：最新版变了，清单就跟着前进或回退；没变则只是重新核对一次。
 on:
   release:
-    types: [published]
+    types: [published, released, unpublished, deleted, edited]
   workflow_dispatch:
     inputs:
       replace:
@@ -19,7 +22,10 @@ concurrency:
 
 jobs:
   sync:
-    if: github.repository == '1zumiii/suzu-ime' && (github.event_name == 'workflow_dispatch' || !github.event.release.prerelease)
+    # 发布预发布版不动清单；撤回、删除、编辑时不管那个版本是不是预发布都要重算（例如正式版被改成预发布）
+    if: >-
+      github.repository == '1zumiii/suzu-ime' &&
+      (github.event_name == 'workflow_dispatch' || github.event.action != 'published' || !github.event.release.prerelease)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
