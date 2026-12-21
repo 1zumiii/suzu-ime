@@ -36,6 +36,10 @@ public abstract partial class SettingFieldViewModel : ObservableObject
 
     public bool HasError => ErrorMessage.Length > 0;
 
+    /// <summary>卡片是否显示。只对某些选项有意义的字段（如“双拼显示按键字母”）不适用时隐藏。</summary>
+    [ObservableProperty]
+    private bool _isShown = true;
+
     public void ClearError() => ErrorMessage = "";
 
     /// <summary>用户改了值。页面据此自动保存，不再要求点“保存”。</summary>

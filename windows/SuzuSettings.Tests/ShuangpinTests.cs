@@ -20,6 +20,10 @@ public sealed class ShuangpinTests : IDisposable
         "[{\"key\":\"suzu_shuangpin/scheme\",\"group\":\"输入方案\",\"type\":\"choice\",\"label\":\"拼音方式\",\"help\":\"\"," +
         "\"default\":0,\"safe\":true,\"options\":[\"全拼\",\"小鹤双拼\",\"自然码双拼\",\"微软双拼\"],\"min\":0,\"max\":3,\"step\":1}]";
 
+    private const string RawFieldJson =
+        "{\"key\":\"suzu_shuangpin/raw_preedit\",\"group\":\"输入方案\",\"type\":\"bool\",\"label\":\"双拼显示按键字母\"," +
+        "\"help\":\"\",\"default\":false,\"safe\":true}";
+
     private static Dictionary<string, JsonElement> Values(string json)
     {
         using var doc = JsonDocument.Parse(json);
@@ -53,11 +57,11 @@ public sealed class ShuangpinTests : IDisposable
             scheme == 0 ? "schema:\n  schema_id: rime_ice\n" : $"suzu_shuangpin:\n  scheme: {scheme}\n");
     }
 
-    private async Task<(DynamicSettingsViewModel, FakeSettingsService)> LoadAsync(int value)
+    private async Task<(DynamicSettingsViewModel, FakeSettingsService)> LoadAsync(int value, string fieldJson = FieldJson)
     {
         var service = new FakeSettingsService
         {
-            Settings = (SettingsService.ParseFieldsJson(FieldJson), Values($"{{\"suzu_shuangpin/scheme\":{value}}}")),
+            Settings = (SettingsService.ParseFieldsJson(fieldJson), Values($"{{\"suzu_shuangpin/scheme\":{value}}}")),
         };
         var status = new FakeStatusSource { CurrentStatus = FakeSettingsService.Info("writer") with { UserDir = Path.Combine(_dir, "user") } };
         var vm = new DynamicSettingsViewModel(service, new RecordingFeedback(), new CountingBusy(), status, safeOnly: true,
@@ -109,6 +113,20 @@ public sealed class ShuangpinTests : IDisposable
         Assert.Equal(3, vm.ShuangpinField.SelectedIndex);
         vm.SetShuangpinScheme(1);
         Assert.Equal(2, vm.ShuangpinField.SelectedIndex);
+        await vm.PendingSave;
+    }
+
+    [Fact]
+    public async Task Raw_preedit_card_is_shown_only_for_shuangpin()
+    {
+        WriteCompiled(0);
+        var (vm, _) = await LoadAsync(0, FieldJson[..^1] + "," + RawFieldJson + "]");
+        SettingFieldViewModel raw = vm.Fields.Single(f => f.Path == "suzu_shuangpin/raw_preedit");
+        Assert.False(raw.IsShown);
+        vm.SetPinyinMode(true);
+        Assert.True(raw.IsShown);
+        vm.SetPinyinMode(false);
+        Assert.False(raw.IsShown);
         await vm.PendingSave;
     }
 }

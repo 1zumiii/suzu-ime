@@ -150,6 +150,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
             }
             OnPropertyChanged(nameof(CanResetDefaults));
             UpdateDependencies();
+            UpdateRawPreeditShown();
             return;
         }
 
@@ -366,6 +367,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
     partial void OnFieldsChanged(ObservableCollection<SettingFieldViewModel> value)
     {
         DisplayFields = BuildDisplayFields(value);
+        UpdateRawPreeditShown();
         OnPropertyChanged(nameof(DisplayFields));
         OnPropertyChanged(nameof(CanResetDefaults));
         OnPropertyChanged(nameof(ShowSkeleton));

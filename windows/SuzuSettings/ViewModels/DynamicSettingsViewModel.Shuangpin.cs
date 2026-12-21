@@ -88,6 +88,13 @@ public sealed partial class DynamicSettingsViewModel
         OnPropertyChanged(nameof(ShuangpinPending));
         OnPropertyChanged(nameof(IsShuangpin));
         OnPropertyChanged(nameof(ShuangpinSchemes));
+        UpdateRawPreeditShown();
+    }
+
+    /// <summary>“双拼显示按键字母”只对双拼有用：选了双拼方案才显示这张卡片。</summary>
+    private void UpdateRawPreeditShown()
+    {
+        if (Fields.FirstOrDefault(f => f.Path == ShuangpinRawPreeditPath) is { } raw) raw.IsShown = IsShuangpin;
     }
 
     /// <summary>重读一次已部署的方案；不一致时每隔 <see cref="ShuangpinPollInterval"/> 再读，一致或离开本页后停止。</summary>

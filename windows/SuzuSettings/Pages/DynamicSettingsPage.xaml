@@ -8,7 +8,7 @@
     <Page.Resources>
         <!-- 开关型字段 -->
         <DataTemplate x:Key="BoolFieldTemplate" x:DataType="vm:BoolFieldViewModel">
-            <StackPanel Spacing="8">
+            <StackPanel Spacing="8" Visibility="{x:Bind ui:UiConverters.ToVisibility(IsShown), Mode=OneWay}">
                 <TextBlock
                     Text="{x:Bind GroupHeader}"
                     Style="{StaticResource SectionTitleStyle}"
