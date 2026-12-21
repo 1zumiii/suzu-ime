@@ -103,6 +103,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Settings/SkinSections.swift
   SuzuSettings/Sources/Settings/FrameSection.swift
   SuzuSettings/Sources/Settings/AppearanceShadowSections.swift
+  SuzuSettings/Sources/Settings/AppearancePreviewCandidates.swift
   SuzuSettings/Sources/Settings/ParametersView.swift
   SuzuSettings/Sources/Settings/ShuangpinRow.swift
   SuzuSettings/Sources/Settings/EmojiMappingView.swift

@@ -90,6 +90,9 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     var panelPaddingX: Double = 5
     var panelPaddingY: Double = 3
     var showPagination: Bool = true
+    // 候选注释：拼音等文字与 AI 标志（◇、◈、❖）分开开关。属于使用习惯，不随外观包切换（见 adoptingOtherStyle）
+    var showCommentText: Bool = true
+    var showModelBadge: Bool = true
 
     // 边框：默认统一粗细，打开 borderPerSide 后四条边各用各的粗细；粗细为 0 不画
     var borderColorHex: String = "#C8C8CC"
@@ -219,6 +222,7 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         read(.cornerRadius, &cornerRadius); read(.itemHeight, &itemHeight); read(.itemPaddingX, &itemPaddingX)
         read(.itemSpacing, &itemSpacing); read(.panelPaddingX, &panelPaddingX); read(.panelPaddingY, &panelPaddingY)
         read(.showPagination, &showPagination)
+        read(.showCommentText, &showCommentText); read(.showModelBadge, &showModelBadge)
         read(.borderColorHex, &borderColorHex); read(.borderWidth, &borderWidth); read(.borderPerSide, &borderPerSide)
         read(.borderTop, &borderTop); read(.borderRight, &borderRight)
         read(.borderBottom, &borderBottom); read(.borderLeft, &borderLeft)
@@ -342,6 +346,9 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     func adoptingOtherStyle(from current: AppearanceSettings) -> AppearanceSettings {
         var next = self
         next.otherBasicStyle = current.decorationsEnabled == decorationsEnabled ? current.otherBasicStyle : BasicStyle(current)
+        // 注释显示是使用习惯，换外观包时保留
+        next.showCommentText = current.showCommentText
+        next.showModelBadge = current.showModelBadge
         return next
     }
 

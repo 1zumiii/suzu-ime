@@ -24,14 +24,21 @@ extension AppearanceForm {
     /// AI 标志（◇、❖）的位置
     var badgeSection: some View {
         FoldSection("AI 标志", id: "appearance.badge") {
-            sliderRow(title: String(localized: "大小"),
-                      value: Binding(get: { (store.appearance.badgeScale * 100).rounded() },
-                                     set: { v in store.updateAppearance { $0.badgeScale = v / 100 } }),
-                      range: 50...200, step: 5, unit: "%")
-            offsetRow(String(localized: "水平偏移"), \.badgeOffsetX, range: AppearanceSettings.badgeOffsetRange, step: 0.5)
-            offsetRow(String(localized: "垂直偏移"), \.badgeOffsetY, range: AppearanceSettings.badgeOffsetRange, step: 0.5)
+            Toggle("显示 AI 标志", isOn: Binding(
+                get: { options.showModelBadge },
+                set: { v in store.updateAppearance { $0.showModelBadge = v } }
+            ))
+            Group {
+                sliderRow(title: String(localized: "大小"),
+                          value: Binding(get: { (store.appearance.badgeScale * 100).rounded() },
+                                         set: { v in store.updateAppearance { $0.badgeScale = v / 100 } }),
+                          range: 50...200, step: 5, unit: "%")
+                offsetRow(String(localized: "水平偏移"), \.badgeOffsetX, range: AppearanceSettings.badgeOffsetRange, step: 0.5)
+                offsetRow(String(localized: "垂直偏移"), \.badgeOffsetY, range: AppearanceSettings.badgeOffsetRange, step: 0.5)
+            }
+            .disabled(!options.showModelBadge)
         } footer: {
-            Text("◇ 表示 Suzu 模型参与了这个候选，❖ 表示万象语法模型参与，两者都参与时合成一个标志。大小以注释字号为 100%，调整时标志的中心高度不变。水平偏移为正时，标志离候选词更远；垂直偏移为正时，标志向上移。")
+            Text("◇ 表示 Suzu 模型参与了这个候选，❖ 表示万象语法模型参与，两者都参与时合成一个标志。关闭后候选后面不再显示这些标志，拼音等注释照常显示。大小以注释字号为 100%，调整时标志的中心高度不变。水平偏移为正时，标志离候选词更远；垂直偏移为正时，标志向上移。")
         }
     }
 
