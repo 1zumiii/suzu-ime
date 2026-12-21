@@ -44,7 +44,7 @@ public sealed partial class StatusPage : Page
                 await loaded.Task;
                 Loaded -= OnLoaded;
             }
-            await new UpdateDialog(XamlRoot!, ViewModel).ShowAsync();
+            await AppDialog.ShowAsync(new UpdateDialog(XamlRoot!, ViewModel), queue: true);
         }
         catch (Exception ex)
         {
@@ -58,20 +58,8 @@ public sealed partial class StatusPage : Page
         }
     }
 
-    private async Task<bool> ConfirmImportAsync()
-    {
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            RequestedTheme = ActualTheme,
-            Title = "导入设置",
-            Content = "将覆盖本机的设置、候选映射和外观。",
-            PrimaryButtonText = "导入",
-            CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Close,
-        };
-        return await dialog.ShowAsync() == ContentDialogResult.Primary;
-    }
+    private Task<bool> ConfirmImportAsync() =>
+        AppDialog.ConfirmAsync(this, "导入设置", "将覆盖本机的设置、候选映射和外观。", "导入");
 
     // Frame 每次导航都会新建页面，而视图模型是同一个。离开时停掉 x:Bind 的监听，
     // 否则已卸载的旧页面仍会响应视图模型的变更（外观页因此出现过越界崩溃）。

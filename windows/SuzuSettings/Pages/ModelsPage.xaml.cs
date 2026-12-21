@@ -2,6 +2,7 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
+using SuzuSettings.Views;
 using SuzuSettings.Services;
 using SuzuSettings.ViewModels;
 
@@ -87,22 +88,16 @@ public sealed partial class ModelsPage : Page
     private async void OnDownloadPrompt(PleromaModel model)
     {
         if (ViewModel is not { } vm) return;
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            RequestedTheme = ActualTheme,
-            Title = "需要下载模型",
-            Content = new TextBlock { Text = ModelsViewModel.DownloadPromptText(model), TextWrapping = TextWrapping.Wrap },
-            PrimaryButtonText = "下载",
-            IsPrimaryButtonEnabled = model.CanDownload,
-            SecondaryButtonText = "打开模型库文件夹",
-            CloseButtonText = "取消",
-            DefaultButton = model.CanDownload ? ContentDialogButton.Primary : ContentDialogButton.Close,
-        };
+        var dialog = AppDialog.Create(this, "需要下载模型", ModelsViewModel.DownloadPromptText(model));
+        dialog.PrimaryButtonText = "下载";
+        dialog.IsPrimaryButtonEnabled = model.CanDownload;
+        dialog.SecondaryButtonText = "打开模型库文件夹";
+        dialog.CloseButtonText = "取消";
+        dialog.DefaultButton = model.CanDownload ? ContentDialogButton.Primary : ContentDialogButton.Close;
         ContentDialogResult result;
         try
         {
-            result = await dialog.ShowAsync();
+            result = await AppDialog.ShowAsync(dialog);
         }
         catch (System.Runtime.InteropServices.COMException)
         {
@@ -118,7 +113,7 @@ public sealed partial class ModelsPage : Page
         try
         {
             ManagerDialog.RequestedTheme = ActualTheme;
-            await ManagerDialog.ShowAsync();
+            await AppDialog.ShowAsync(ManagerDialog);
         }
         catch (System.Runtime.InteropServices.COMException)
         {

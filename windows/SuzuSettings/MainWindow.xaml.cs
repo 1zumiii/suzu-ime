@@ -264,7 +264,7 @@ public sealed partial class MainWindow : Window
             if (models != null) _ = models.ActivateAsync(CancellationToken.None);
             var guide = new SetupGuideDialog(root, models, startStep);
             _guideState.MarkShown();
-            await guide.ShowAsync();
+            await AppDialog.ShowAsync(guide, queue: true);
             if (guide.OpenModels) SelectPage("models");
         }
         catch (Exception ex)
@@ -295,6 +295,8 @@ public sealed partial class MainWindow : Window
     private void OnNavSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
         if (args.SelectedItem is not NavigationViewItem item) return;
+        // 切页后整窗点不动时，最后几行能看出切到哪页、当时有没有对话框开着
+        Models.DiagnosticsLog.Write("nav", $"{item.Tag}｜{Services.PopupGuard.Describe(this)}");
         _ = ViewModel.SelectSectionAsync(item.Tag?.ToString());
     }
 

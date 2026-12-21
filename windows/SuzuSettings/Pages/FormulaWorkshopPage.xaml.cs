@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using SuzuSettings.Views;
 using SuzuSettings.Models;
 using SuzuSettings.Services;
 using SuzuSettings.ViewModels;
@@ -43,15 +44,6 @@ public sealed partial class FormulaWorkshopPage : Page
     }
 
     private static Brush Brush(string key) => ThemeBrushes.Get(key);
-
-    private ContentDialog NewDialog(object title, UIElement content) => new()
-    {
-        XamlRoot = XamlRoot,
-        Title = title,
-        Content = content,
-        RequestedTheme = ActualTheme,
-        Language = "zh-CN",
-    };
 
     private static TextBlock Caption(string text, string brush = "TextFillColorSecondaryBrush") => new()
     {
@@ -134,12 +126,7 @@ public sealed partial class FormulaWorkshopPage : Page
         _dialogOpen = true;
         try
         {
-            var text = new TextBlock { Text = $"删除后「{card.Title}」将不再触发。", TextWrapping = TextWrapping.Wrap };
-            var dialog = NewDialog("删除规则？", text);
-            dialog.PrimaryButtonText = "删除";
-            dialog.CloseButtonText = "取消";
-            dialog.DefaultButton = ContentDialogButton.Close;
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            if (await AppDialog.ConfirmAsync(this, "删除规则？", $"删除后「{card.Title}」将不再触发。", "删除"))
                 await ViewModel.DeleteAsync(card.Rule);
         }
         finally
@@ -235,9 +222,9 @@ public sealed partial class FormulaWorkshopPage : Page
         Add(FormulaRuleMode.WordSet, "为指定的一组词语套用同一个公式。", "自定义词集 → 衍生表达");
         Add(FormulaRuleMode.Alias, "为自定义文字指定输入拼音。", "指定拼音 → 目标文字");
 
-        dialog = NewDialog("新建规则", root);
+        dialog = AppDialog.Create(this, "新建规则", root);
         dialog.CloseButtonText = "取消";
-        await dialog.ShowAsync();
+        await AppDialog.ShowAsync(dialog);
         return chosen;
     }
 
@@ -395,7 +382,7 @@ public sealed partial class FormulaWorkshopPage : Page
         Grid.SetColumn(modeText, 1);
         title.Children.Add(modeText);
 
-        var dialog = NewDialog(title, new ScrollViewer { Content = root, Padding = new Thickness(0, 0, 4, 0) });
+        var dialog = AppDialog.Create(this, title, new ScrollViewer { Content = root, Padding = new Thickness(0, 0, 4, 0) });
         dialog.PrimaryButtonText = isNew ? "创建规则" : "保存修改";
         dialog.CloseButtonText = "取消";
         dialog.DefaultButton = ContentDialogButton.Primary;
@@ -489,7 +476,7 @@ public sealed partial class FormulaWorkshopPage : Page
 
         RenderPreview();
         Validate();
-        return await dialog.ShowAsync() == ContentDialogResult.Primary ? draft : null;
+        return await AppDialog.ShowAsync(dialog) == ContentDialogResult.Primary ? draft : null;
     }
 
     /// <summary>构词公式区：预设、可拖动排序的积木画布、+A/+B/固定文字工具栏。</summary>
@@ -800,7 +787,7 @@ public sealed partial class FormulaWorkshopPage : Page
             });
         }
 
-        var dialog = NewDialog("试用规则", root);
+        var dialog = AppDialog.Create(this, "试用规则", root);
         dialog.PrimaryButtonText = "完成";
         dialog.DefaultButton = ContentDialogButton.Primary;
         // 打开后直接把焦点给输入框，用户切到 Suzu 就能试打
@@ -809,6 +796,6 @@ public sealed partial class FormulaWorkshopPage : Page
             input.IsTabStop = true;
             input.Focus(FocusState.Programmatic);
         };
-        await dialog.ShowAsync();
+        await AppDialog.ShowAsync(dialog);
     }
 }

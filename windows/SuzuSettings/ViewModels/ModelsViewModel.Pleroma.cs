@@ -825,11 +825,12 @@ public sealed partial class ModelsViewModel
         {
             using (Busy.Begin())
             {
-                var progress = new Progress<double>(p =>
+                var progress = new ThrottledProgress(p =>
                 {
                     if (ReferenceEquals(_libraryDownloadCts, cts)) LibraryDownloadProgress = p;
                 });
-                await PleromaDownloads.InstallAsync(_downloader, m, dir, progress, cts.Token);
+                // 下载循环放到线程池上，界面线程只收限频后的进度
+                await Task.Run(() => PleromaDownloads.InstallAsync(_downloader, m, dir, progress, cts.Token));
             }
             ShowManagerMessage($"已下载 {m.DisplayTitle}。", error: false);
             Feedback.Show(FeedbackSeverity.Success, $"已下载 {m.DisplayTitle}", "");

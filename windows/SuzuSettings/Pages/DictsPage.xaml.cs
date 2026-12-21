@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using SuzuSettings.Views;
 using SuzuSettings.Services;
 using SuzuSettings.ViewModels;
 
@@ -130,7 +131,7 @@ public sealed partial class DictsPage : Page
         var willImport = Caption("");
         root.Children.Add(willImport);
 
-        var dialog = NewDialog("导入词库", root);
+        var dialog = AppDialog.Create(this, "导入词库", root);
         dialog.PrimaryButtonText = "导入";
         dialog.CloseButtonText = "取消";
         dialog.DefaultButton = ContentDialogButton.Primary;
@@ -177,7 +178,7 @@ public sealed partial class DictsPage : Page
                 deferral.Complete();
             }
         };
-        ContentDialogResult result = await dialog.ShowAsync();
+        ContentDialogResult result = await AppDialog.ShowAsync(dialog);
         if (result != ContentDialogResult.Primary) vm.CancelPreview();
         _reviewAfterImport = pending == "review";
         return imported;
@@ -251,14 +252,14 @@ public sealed partial class DictsPage : Page
         };
         Render();
 
-        var dialog = NewDialog("校对读音", root);
+        var dialog = AppDialog.Create(this, "校对读音", root);
         dialog.Resources["ContentDialogMaxWidth"] = 640.0;
         dialog.PrimaryButtonText = "完成";
         dialog.SecondaryButtonText = "全部使用推断读音";
         dialog.DefaultButton = ContentDialogButton.Primary;
         dialog.IsSecondaryButtonEnabled = vm.ReviewMatched > 0;
         dialog.Opened += (_, _) => search.IsTabStop = true;
-        ContentDialogResult result = await dialog.ShowAsync();
+        ContentDialogResult result = await AppDialog.ShowAsync(dialog);
         if (result == ContentDialogResult.Secondary)
         {
             await vm.AcceptAllPendingAsync();
@@ -597,7 +598,7 @@ public sealed partial class DictsPage : Page
         };
 
         Render();
-        var dialog = NewDialog(null!, root);
+        var dialog = AppDialog.Create(this, null!, root);
         dialog.Resources["ContentDialogMaxWidth"] = 680.0;
         dialog.CloseButtonText = "关闭";
         dialog.Opened += async (_, _) =>
@@ -615,7 +616,7 @@ public sealed partial class DictsPage : Page
             }
             Render();
         };
-        await dialog.ShowAsync();
+        await AppDialog.ShowAsync(dialog);
         searchCts?.Cancel();
     }
 
@@ -708,13 +709,13 @@ public sealed partial class DictsPage : Page
         DictInfo dict = row.Dict;
         var box = new TextBox { Text = dict.Name, IsTabStop = false, Width = 300 };
         AutomationPropertiesHelper.SetName(box, "词库名称");
-        var dialog = NewDialog("重命名词库", box);
+        var dialog = AppDialog.Create(this, "重命名词库", box);
         dialog.PrimaryButtonText = "重命名";
         dialog.CloseButtonText = "取消";
         dialog.DefaultButton = ContentDialogButton.Primary;
         box.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = box.Text.Trim().Length > 0;
         dialog.Opened += (_, _) => box.IsTabStop = true;
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        if (await AppDialog.ShowAsync(dialog) == ContentDialogResult.Primary)
         {
             string name = box.Text.Trim();
             if (name.Length > 0 && name != dict.Name) await ViewModel.RenameAsync(dict, name);
@@ -749,34 +750,21 @@ public sealed partial class DictsPage : Page
         var root = new StackPanel { Spacing = 14, Width = 392 };
         root.Children.Add(Rows(info));
         root.Children.Add(Group("词条分析", Rows(stats)));
-        var dialog = NewDialog(d.Name, root);
+        var dialog = AppDialog.Create(this, d.Name, root);
         dialog.CloseButtonText = "完成";
         dialog.DefaultButton = ContentDialogButton.Close;
-        await dialog.ShowAsync();
+        await AppDialog.ShowAsync(dialog);
     }
 
     private async void OnDeleteClick(object sender, RoutedEventArgs e)
     {
         if (ViewModel == null || (sender as FrameworkElement)?.Tag is not DictRowViewModel row) return;
-        var text = new TextBlock { Text = "只想暂时不用时，关闭开关即可。删除后要用需重新导入原文件。", TextWrapping = TextWrapping.Wrap };
-        var dialog = NewDialog($"删除词库“{row.Name}”？", text);
-        dialog.PrimaryButtonText = "删除";
-        dialog.CloseButtonText = "取消";
-        dialog.DefaultButton = ContentDialogButton.Close;
-        dialog.PrimaryButtonStyle = DangerButtonStyle();
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary) await ViewModel.DeleteAsync(row.Dict);
+        if (await AppDialog.ConfirmAsync(this, $"删除词库“{row.Name}”？",
+                "只想暂时不用时，关闭开关即可。删除后要用需重新导入原文件。", "删除", danger: true))
+            await ViewModel.DeleteAsync(row.Dict);
     }
 
     // ---------------------------------------------------------------- 小部件
-
-    private ContentDialog NewDialog(string title, UIElement content) => new()
-    {
-        XamlRoot = XamlRoot,
-        Title = title,
-        Content = content,
-        RequestedTheme = ActualTheme,
-        Language = "zh-CN",
-    };
 
     private static TextBlock Caption(string text) => new()
     {
@@ -842,14 +830,6 @@ public sealed partial class DictsPage : Page
         panel.Children.Add(new TextBlock { Text = title });
         panel.Children.Add(Caption(detail));
         return panel;
-    }
-
-    private static Style DangerButtonStyle()
-    {
-        var style = new Style(typeof(Button)) { BasedOn = (Style)Application.Current.Resources["DefaultButtonStyle"] };
-        style.Setters.Add(new Setter(Control.BackgroundProperty, Brush("SystemFillColorCriticalBrush")));
-        style.Setters.Add(new Setter(Control.ForegroundProperty, new SolidColorBrush(Microsoft.UI.Colors.White)));
-        return style;
     }
 
     /// <summary>文件名过长时中间省略。</summary>

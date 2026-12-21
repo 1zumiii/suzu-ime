@@ -102,4 +102,46 @@ public class RequestLogTests : IDisposable
         Assert.Contains("fail settings.read", log);
         Assert.DoesNotContain("models.list", log);
     }
+
+    [Fact]
+    public void ThrottledProgressDropsBurstsButAlwaysDeliversCompletion()
+    {
+        long now = 0;
+        var seen = new List<double>();
+        // 没有同步上下文时直接回调（xUnit 自带的上下文会异步投递，顺序不好断言）
+        SynchronizationContext? saved = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(null);
+        ThrottledProgress p;
+        try { p = new ThrottledProgress(seen.Add, intervalMs: 150, clock: () => now); }
+        finally { SynchronizationContext.SetSynchronizationContext(saved); }
+        p.Report(0.1);          // 首次投递
+        now = 50; p.Report(0.2);   // 太密，丢
+        now = 149; p.Report(0.3);  // 还差 1 ms，丢
+        now = 200; p.Report(0.4);  // 投递
+        now = 201; p.Report(1.0);  // 完成总是投递
+        Assert.Equal(new[] { 0.1, 0.4, 1.0 }, seen);
+    }
+
+    [Fact]
+    public void StuckDialogNeedsTwoBadChecksAndNormalDialogsStay()
+    {
+        var detector = new StuckDialogDetector();
+        object shown = new(), invisible = new(), orphan = new();
+
+        // 第一轮：异常只记一次，不关（避开打开动画那一下的 0 尺寸）
+        Assert.Empty(detector.Observe(new[] { (shown, true, true), (invisible, true, false), (orphan, false, true) }));
+        // 第二轮仍异常：两个都判定卡住，正常的不动
+        var stuck = detector.Observe(new[] { (shown, true, true), (invisible, true, false), (orphan, false, true) });
+        Assert.Equal(2, stuck.Count);
+        Assert.Contains(stuck, s => ReferenceEquals(s.Dialog, invisible) && s.Reason == "没有画出来");
+        Assert.Contains(stuck, s => ReferenceEquals(s.Dialog, orphan) && s.Reason == "已不在对话框队列里");
+
+        // 中间恢复正常或关掉的，计数清零
+        var flaky = new object();
+        detector.Observe(new[] { (flaky, true, false) });
+        detector.Observe(new[] { (flaky, true, true) });
+        Assert.Empty(detector.Observe(new[] { (flaky, true, false) }));
+        detector.Observe(Array.Empty<(object, bool, bool)>());
+        Assert.Empty(detector.Observe(new[] { (flaky, true, false) }));
+    }
 }
