@@ -40,12 +40,6 @@ class T9DisplayTest : BehaviorSpec({
             T9Display.apply(partial.copy(composition = partial.composition.copy(selStart = 0))).composition.text shouldBe "你hao"
             T9Display.apply(partial.copy(rawInput = "426")).composition.text shouldBe "你hao"
         }
-        Then("组字时切英文上屏拼音，不上屏数字串（审查 M5）") {
-            T9Display.asciiText(snap) shouldBe "nihao"
-            val partial = snap.copy(candidates = listOf(Candidate("好", "hao")), composition = Composition(text = "你426", selStart = 1))
-            T9Display.asciiText(partial) shouldBe "你hao"
-            T9Display.asciiText(snap.copy(candidates = listOf(Candidate("你好")))) shouldBe null
-        }
         Then("没有拼音注释时原样返回") {
             val plain = snap.copy(candidates = listOf(Candidate("你好")))
             T9Display.apply(plain) shouldBe plain

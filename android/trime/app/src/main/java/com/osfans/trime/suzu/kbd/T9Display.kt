@@ -12,13 +12,6 @@ import com.osfans.trime.ime.keyboard.T9
  * 对不上输入码时编码栏照常显示 Rime 的编码。只改显示，输入码与候选文字不动
  */
 object T9Display {
-    /**
-     * 九键组字时切到英文要上屏的文字：编码栏显示的拼音去掉空格（部分选词时带着选好的字）。
-     * 数字串上屏没有用，拼音对不上输入码时返回 null，由调用方上屏首选
-     */
-    fun asciiText(snap: EngineSnapshot): String? =
-        apply(snap).composition.text.filterNot { it == ' ' }.takeIf { it.isNotEmpty() && it.none(T9::isDigitKey) }
-
     fun apply(snap: EngineSnapshot): EngineSnapshot {
         if (snap.candidates.none { T9.isPinyin(it.comment) }) return snap
         val top = snap.candidates.getOrNull(snap.highlighted) ?: snap.candidates.firstOrNull()
