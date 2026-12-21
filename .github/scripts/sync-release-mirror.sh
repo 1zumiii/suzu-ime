@@ -43,6 +43,8 @@ for i in "${!names[@]}"; do
 done
 
 s3() { aws --endpoint-url "$endpoint" --no-cli-pager s3api "$@" --bucket "$bucket"; }
+public_base=https://download.suzu-ime.com
+replaced=()
 
 for i in "${!names[@]}"; do
   name=${names[i]}
@@ -57,8 +59,9 @@ for i in "${!names[@]}"; do
   remote=$(sha256sum < "$work_dir/remote" | cut -d ' ' -f 1)
   expected=$(jq -r --arg id "${keys[i]}" '.[$id].sha256' <<< "$files")
   if [[ $remote != "$expected" && ${REPLACE:-false} == true ]]; then
-    # 同一版本撤回后重新发布：手动触发并勾选覆盖时，换成发布页上的包。CDN 缓存要另外按网址刷新
+    # 同一版本撤回后重新发布：手动触发并勾选覆盖时，换成发布页上的包。CDN 缓存在清单发布后按网址刷新
     echo "Replacing $name ($remote -> $expected)"
+    replaced+=("$public_base/$name")
     s3 put-object --key "$name" --body "$work_dir/$name" \
       --content-type "${types[i]}" --content-disposition "attachment; filename=$name" \
       --cache-control 'public, max-age=31536000, immutable' > /dev/null
@@ -84,3 +87,19 @@ jq -n --arg version "$version" --argjson files "$files" --slurpfile release "$wo
 s3 put-object --key latest.json --body "$work_dir/latest.json" \
   --content-type 'application/json; charset=utf-8' --cache-control 'no-store' > /dev/null
 echo "Published the manifest for $version after verifying all four packages."
+
+# 安装包按一年 immutable 缓存：同名覆盖后不刷新，边缘节点仍给旧包，客户端按新清单校验会失败
+if (( ${#replaced[@]} > 0 )); then
+  if [[ -z ${CLOUDFLARE_ZONE_ID:-} || -z ${CLOUDFLARE_PURGE_TOKEN:-} ]]; then
+    printf '::error::已覆盖同名安装包，但没有配置 CLOUDFLARE_ZONE_ID / CLOUDFLARE_PURGE_TOKEN，请在 Cloudflare 手动清除这些网址的缓存：%s\n' "${replaced[*]}"
+    exit 1
+  fi
+  body=$(jq -n '{files: $ARGS.positional}' --args "${replaced[@]}")
+  if ! curl -fsS -X POST "https://api.cloudflare.com/client/v4/zones/$CLOUDFLARE_ZONE_ID/purge_cache" \
+      -H "Authorization: Bearer $CLOUDFLARE_PURGE_TOKEN" -H 'Content-Type: application/json' \
+      --data "$body" | jq -e '.success' > /dev/null; then
+    printf '::error::清除 CDN 缓存失败，请在 Cloudflare 手动清除：%s\n' "${replaced[*]}"
+    exit 1
+  fi
+  echo "Purged the CDN cache for ${#replaced[@]} replaced package(s)."
+fi

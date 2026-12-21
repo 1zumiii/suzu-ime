@@ -15,6 +15,7 @@ on:
 
 permissions:
   contents: read
+  issues: write   # 同步失败时开 issue 提醒
 
 concurrency:
   group: suzu-release-mirror
@@ -44,6 +45,9 @@ jobs:
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
           REPLACE: ${{ inputs.replace && 'true' || 'false' }}
+          # 可选：覆盖同名包后清除 CDN 缓存。令牌只需 Zone.Cache Purge 权限；没配时覆盖会报错，提示手动清除
+          CLOUDFLARE_ZONE_ID: ${{ vars.SUZU_CLOUDFLARE_ZONE_ID }}
+          CLOUDFLARE_PURGE_TOKEN: ${{ secrets.SUZU_CLOUDFLARE_PURGE_TOKEN }}
         run: bash .github/scripts/sync-release-mirror.sh
 
       # 镜像清单换成新版本后通知官网改下载链接（suzu-site 的 follow-release.yml 自己核对四个安装包）。
@@ -56,4 +60,23 @@ jobs:
             echo '::notice::SUZU_SITE_DISPATCH_TOKEN 未配置，跳过'
           elif ! gh workflow run follow-release.yml -R 1zumiii/suzu-site --ref main; then
             echo '::warning::通知官网失败，官网每天的检查会补上'
+          fi
+
+      # 失败只在 Actions 里看得到：撤回最新版后上一版缺安装包或 .sha256 时，清单会一直停在已撤回的版本。
+      # 开一个 issue 提醒（已有未关闭的就追加评论），修好后手动重跑本工作流
+      - name: 同步失败时开 issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TRIGGER: ${{ github.event_name }} ${{ github.event.action }} ${{ github.event.release.tag_name }}
+        run: |
+          title='下载镜像同步失败'
+          body="Sync Release Mirror 失败（触发：$TRIGGER）。镜像清单没有更新，官网也没有收到通知。日志：$RUN_URL"
+          num=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "in:title $title" --json number,title \
+            --jq "map(select(.title == \"$title\"))[0].number // empty")
+          if [ -n "$num" ]; then
+            gh issue comment "$num" -R "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "$body"
           fi
