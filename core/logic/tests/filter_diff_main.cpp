@@ -82,6 +82,7 @@ int main() {
     host.cfg.v["llm_rerank/mixed_lower_base"] = "false";
     host.cfg.v["llm_rerank/mixed_lower_show"] = "5";
     host.cfg.v["llm_rerank/mixed_lower_first"] = "10.5";
+    host.cfg.v["llm_rerank/sentence_keep"] = "0";   // 旧版不分字数的整句上限不存在
     t::FakeBackend ai;
     ai.score_of = hscore;
     auto st = std::make_unique<SessionState>();
@@ -167,6 +168,12 @@ int main() {
         }
         f.erase(f.begin() + 12, f.begin() + 14);
 
+        // 有意差异：前缀稳定性现在只沿用模型参与选出的首选（stick_anchor.h），参考实现一律沿用。
+        // 这里把上一键都标成模型选出的，恢复旧规则，其余行为仍逐字比较；新规则由 test_stick_anchor.cpp 覆盖
+        if (st->rerank) {
+            if (st->rerank->top) st->rerank->top->by_model = true;
+            if (st->rerank->prev) st->rerank->prev->by_model = true;
+        }
         RerankFilter filter(host, *st, &ai);
         size_t k = 0;
         auto head = filter.begin([&]() -> std::optional<Cand> {

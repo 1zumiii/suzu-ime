@@ -31,6 +31,7 @@
 #include "logic/mixed_preedit.h"
 #include "logic/ascii_match.h"
 #include "logic/rank_unified.h"
+#include "logic/stick_anchor.h"
 #include "logic/rerank_text.h"
 #include "logic/shuangpin.h"
 #include "logic/utf8.h"
@@ -467,20 +468,6 @@ struct RerankFilter::Impl {
     }
     double pp_choice(const std::optional<std::string> & prev, const std::string & input, const std::string & w) {
         return prev ? sh.pairs.choice_eff(*prev, input, w) : 0;
-    }
-
-    std::optional<std::pair<std::string, std::string>> stick_anchor(const std::string & input) {
-        if (!st.rerank) return std::nullopt;
-        auto prev = st.rerank->top;
-        if (prev && prev->input == input) prev = st.rerank->prev;
-        if (!prev || !prev->full || input.size() <= prev->input.size() ||
-            input.compare(0, prev->input.size(), prev->input) != 0)
-            return std::nullopt;
-        auto ch = utf8_chars(prev->text);
-        if (ch.size() < 3) return std::nullopt;
-        std::string anchor;
-        for (size_t i = 0; i + 1 < ch.size(); i++) anchor += ch[i];
-        return std::make_pair(anchor, prev->text);
     }
 
     // ------------------------------------------------ 第二阶段
@@ -1179,7 +1166,7 @@ struct RerankFilter::Impl {
         const size_t pn1 = feats.size();
         add_lattice(feats, all, n, has_model, best_e, cc, input, context, skip_tail);
         const size_t pn2 = feats.size();
-        if (auto an = stick_anchor(input)) {
+        if (auto an = stick_anchor(rs, input, lam)) {
             add_spliced(feats, all, n, has_model, input, context, an->first, an->second);
             for (auto & x : feats) if (x.t.compare(0, an->first.size(), an->first) == 0) x.f.stk = true;
         }
@@ -1587,8 +1574,9 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
     if (st_.rerank) {
         RerankState & rs = *st_.rerank;
         if (!(rs.top && rs.top->input == input_now_)) rs.prev = rs.top;
-        if (!cap.empty()) rs.top = RerankState::Top{input_now_, cap[0].text, cap[0].end == input_now_.size()};
+        if (!cap.empty()) rs.top = RerankState::Top{input_now_, cap[0].text, cap[0].end == input_now_.size(), rs.by_model};
         else rs.top.reset();
+        rs.by_model = false;
     }
     return cap;
 }

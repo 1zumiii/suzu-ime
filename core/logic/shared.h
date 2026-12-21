@@ -83,8 +83,9 @@ Shared & shared();
 struct RerankState {
     std::string last;
     std::optional<std::string> skip;
-    struct Top { std::string input, text; bool full = false; };
+    struct Top { std::string input, text; bool full = false, by_model = false; };
     std::optional<Top> top, prev;
+    bool by_model = false;     // 本键的首选由模型参与选出（见 stick_anchor.h）
     // 本次输入各候选的模型分（重排时算的，与混输词图同一模型、同一上文），小写混输拿中文首选的分当基线
     std::string score_input;
     std::unordered_map<std::string, double> scores;
