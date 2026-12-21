@@ -487,6 +487,27 @@ void TestAsyncDecodeAcrossDeactivate() {
     EXPECT(skin.HasWidget());
   }
 
+  // 连接销毁后立即复用已解码帧。同名文件被替换后不能沿用旧图。
+  {
+    auto cache = std::make_shared<CandidateSkin::Cache>();
+    {
+      CandidateSkin first(cache);
+      first.BeginSync(cfg, user_dir, hwnd, kTestSkinMsg);
+      EXPECT(PumpSkin(first, cfg, hwnd));
+      EXPECT(first.HasWidget());
+    }
+    CandidateSkin next(cache);
+    EXPECT(next.BeginSync(cfg, user_dir, hwnd, kTestSkinMsg));
+    EXPECT(next.HasWidget());
+    Sleep(20);
+    EXPECT(WriteTestPng(widget, 0x70));
+    CandidateSkin changed(cache);
+    changed.BeginSync(cfg, user_dir, hwnd, kTestSkinMsg);
+    EXPECT(!changed.HasWidget());
+    EXPECT(PumpSkin(changed, cfg, hwnd));
+    EXPECT(changed.HasWidget());
+  }
+
   // 可选：SUZU_TEST_USER_DIR 指向真实用户目录时，用其中的外观与图片再走一遍
   wchar_t real[MAX_PATH]{};
   if (GetEnvironmentVariableW(L"SUZU_TEST_USER_DIR", real, MAX_PATH) > 0) {

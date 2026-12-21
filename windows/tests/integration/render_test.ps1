@@ -39,6 +39,13 @@ try {
       if ($LASTEXITCODE) { throw "Render test failed ($client)" }
     }
   }
+  Copy-Item -LiteralPath "$root\rime\skins\test.png" -Destination "$root\rime\skins\widget.png"
+  $skin = '{"widget_image":"widget.png","widget_size":44,"widget_y":0,"decorations_enabled":true}'
+  Set-Content -LiteralPath "$root\rime\suzu_appearance.json" -Value $skin -Encoding ascii
+  foreach ($client in $Clients) {
+    & $client $pipe burst
+    if ($LASTEXITCODE) { throw "Decoration lost on reopen ($client)" }
+  }
   foreach ($client in $Clients) {
     $null = $fallback.Reset()
     Set-Content -LiteralPath "$root\rime\suzu_appearance.json" -Value '{"layout":"horizontal"}' -Encoding ascii

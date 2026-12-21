@@ -30,7 +30,9 @@ namespace suzu::win::tip {
 // One message-only window per active rendering connection.
 class CandidateRenderer {
  public:
-  explicit CandidateRenderer(const std::wstring& dir) : user_dir_(dir) {}
+  CandidateRenderer(const std::wstring& dir, const std::shared_ptr<CandidateSkin::Cache>& cache)
+      : user_dir_(dir), skin_(cache), anim_epoch_ms_(cache->epoch) {}
+  void Preload() { ReloadAppearanceIfNeeded(); }
   bool Visible() const { return visible_; }
   bool MayAnimate() const { return appearance_.decorations_enabled; }
   ~CandidateRenderer();

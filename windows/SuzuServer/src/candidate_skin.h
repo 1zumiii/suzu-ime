@@ -13,6 +13,7 @@
 #include <d2d1.h>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -26,7 +27,8 @@ namespace suzu::win::tip {
 
 class CandidateSkin {
  public:
-  CandidateSkin();
+  struct Cache;
+  explicit CandidateSkin(std::shared_ptr<Cache> cache = {});
   ~CandidateSkin();
 
   CandidateSkin(const CandidateSkin&) = delete;
@@ -82,6 +84,8 @@ class CandidateSkin {
  private:
   enum class SlotKind { kBackground, kWidget, kFrameSource, kPiece };
 
+  // 只共享只读像素，D2D 位图、缩放结果和解码通知仍归各自的连接。
+  using Pixels = std::shared_ptr<const std::vector<uint8_t>>;
   struct Image {
     std::wstring path;
     FILETIME mtime{};
@@ -91,7 +95,7 @@ class CandidateSkin {
     uint64_t gen = 0;
     int w = 0;
     int h = 0;
-    std::vector<std::vector<uint8_t>> frames;   // BGRA，预乘透明度
+    std::vector<Pixels> frames;   // BGRA，预乘透明度
     std::vector<double> delays;
     ID2D1Bitmap* bitmap = nullptr;
     size_t bitmap_frame = 0;
@@ -131,9 +135,27 @@ class CandidateSkin {
     FILETIME mtime{};
     int w = 0;
     int h = 0;
-    std::vector<std::vector<uint8_t>> frames;
+    std::vector<Pixels> frames;
     std::vector<double> delays;
   };
+  struct Entry {
+    std::wstring path;
+    FILETIME mtime{};
+    std::mutex decode;
+    std::atomic<bool> ready{false};
+    CompletedSlot result;  // ready 发布后只读
+  };
+
+ public:
+  // 每个用途只保留最新的一个版本。跨连接只共享皮肤，不缓存输入或候选。
+  struct Cache {
+    std::mutex mu;
+    std::array<std::shared_ptr<Entry>, 3 + kFramePieceCount> entries{};
+    const ULONGLONG epoch = GetTickCount64();
+  };
+
+ private:
+  std::shared_ptr<Cache> cache_;
   struct AsyncState {
     std::mutex mu;
     bool alive = true;

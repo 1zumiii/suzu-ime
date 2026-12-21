@@ -1072,8 +1072,7 @@ int RunServerMain(int argc, wchar_t** argv) {
   PipeServer render_server(16);
   render_server.SetAllowSandboxedClients(true);
   std::thread render_thread([&]() {
-    render_server.Run(input_pipe_name + suzu::win::render::kSuffix,
-                      [&](PipeConnection& conn) { HandleRender(conn, dirs.rime); });
+    RunRenderService(render_server, input_pipe_name, dirs.rime);
   });
 
   const TransportStatus input_status = input_server.Run(

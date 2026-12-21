@@ -2,5 +2,6 @@
 #include <suzu/win/protocol/render.h>
 #include <suzu/win/transport/pipe_server.h>
 namespace suzu::win::server {
-void HandleRender(transport::PipeConnection& conn, const std::wstring& user_dir);
+void RunRenderService(transport::PipeServer& server, const std::wstring& input_pipe,
+                      const std::wstring& user_dir);
 }

@@ -52,7 +52,8 @@ uint8_t Premul(uint8_t c, uint8_t a) noexcept {
 
 }  // namespace
 
-CandidateSkin::CandidateSkin() : async_state_(std::make_shared<AsyncState>()) {}
+CandidateSkin::CandidateSkin(std::shared_ptr<Cache> cache)
+    : cache_(std::move(cache)), async_state_(std::make_shared<AsyncState>()) {}
 
 CandidateSkin::~CandidateSkin() {
   StopAsync();
@@ -120,6 +121,10 @@ void CandidateSkin::Reset(Image& img) noexcept {
 bool CandidateSkin::BeginSync(const AppearanceConfig& cfg, const std::wstring& user_dir,
                               HWND notify_hwnd, UINT notify_msg) {
   if (!cfg.decorations_enabled || user_dir.empty()) {
+    if (cache_) {
+      std::lock_guard<std::mutex> lock(cache_->mu);
+      cache_->entries = {};
+    }
     const bool had = HasBackground() || HasWidget() || HasFrame();
     Reset(background_);
     ClearScaledBg();
@@ -147,6 +152,7 @@ bool CandidateSkin::BeginSync(const AppearanceConfig& cfg, const std::wstring& u
     uint64_t gen;
     std::wstring path;
     FILETIME mtime;
+    std::shared_ptr<Entry> entry;
     size_t max_frames;
     ::suzu::win::skin::DecodeLimits limits;
   };
@@ -156,7 +162,14 @@ bool CandidateSkin::BeginSync(const AppearanceConfig& cfg, const std::wstring& u
   auto schedule = [&](Image& img, SlotKind kind, int piece_idx, const std::wstring& path,
                       size_t max_frames, const ::suzu::win::skin::DecodeLimits& limits) -> bool {
     const bool had = !img.frames.empty();
+    const size_t index = static_cast<size_t>(kind) + piece_idx;
+    auto forget = [&] {
+      if (!cache_) return;
+      std::lock_guard<std::mutex> lock(cache_->mu);
+      cache_->entries[index].reset();
+    };
     if (path.empty()) {
+      forget();
       if (had || img.loading || !img.path.empty()) {
         Reset(img);
         if (kind == SlotKind::kBackground) ClearScaledBg();
@@ -166,6 +179,7 @@ bool CandidateSkin::BeginSync(const AppearanceConfig& cfg, const std::wstring& u
     }
     WIN32_FILE_ATTRIBUTE_DATA attr{};
     if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attr)) {
+      forget();
       if (had || img.loading || !img.path.empty()) {
         Reset(img);
         if (kind == SlotKind::kBackground) ClearScaledBg();
@@ -183,10 +197,33 @@ bool CandidateSkin::BeginSync(const AppearanceConfig& cfg, const std::wstring& u
     // 先清掉旧图（解码完成前按无装饰画），递增 gen 使在途旧结果作废
     Reset(img);
     if (kind == SlotKind::kBackground) ClearScaledBg();
+    std::shared_ptr<Entry> entry;
+    if (cache_) {
+      std::lock_guard<std::mutex> lock(cache_->mu);
+      auto& current = cache_->entries[index];
+      if (!current || current->path != path ||
+          CompareFileTime(&current->mtime, &attr.ftLastWriteTime) != 0) {
+        // 旧任务持有旧 Entry，晚到也不能覆盖新文件。
+        current = std::make_shared<Entry>();
+        current->path = path;
+        current->mtime = attr.ftLastWriteTime;
+      }
+      entry = current;
+    }
+    if (entry && entry->ready.load(std::memory_order_acquire)) {
+      const auto& result = entry->result;
+      img.path = path;
+      img.mtime = attr.ftLastWriteTime;
+      img.w = result.w;
+      img.h = result.h;
+      img.frames = result.frames;
+      img.delays = result.delays;
+      return true;
+    }
     img.pending_path = path;
     img.pending_mtime = attr.ftLastWriteTime;
     img.loading = true;
-    jobs.push_back(DecodeJob{kind, piece_idx, img.gen, path, attr.ftLastWriteTime, max_frames, limits});
+    jobs.push_back(DecodeJob{kind, piece_idx, img.gen, path, attr.ftLastWriteTime, entry, max_frames, limits});
     return had;
   };
 
@@ -222,7 +259,7 @@ bool CandidateSkin::BeginSync(const AppearanceConfig& cfg, const std::wstring& u
     }
   }
 
-  if (!jobs.empty() && notify_hwnd != nullptr && async_state_) {
+  if (!jobs.empty() && (notify_hwnd || cache_) && async_state_) {
     struct AsyncBatch {
       std::shared_ptr<AsyncState> state;
       HWND hwnd;
@@ -237,7 +274,16 @@ bool CandidateSkin::BeginSync(const AppearanceConfig& cfg, const std::wstring& u
             std::vector<CompletedSlot> results;
             results.reserve(b->jobs.size());
             for (const DecodeJob& job : b->jobs) {
-              {
+              // 仅后台解码任务可等待同一文件；绘制线程只检查 ready。
+              std::unique_lock<std::mutex> decode;
+              if (job.entry) {
+                decode = std::unique_lock<std::mutex>(job.entry->decode);
+                if (job.entry->ready.load(std::memory_order_acquire)) {
+                  results.push_back(job.entry->result);
+                  results.back().gen = job.gen;
+                  continue;
+                }
+              } else {
                 std::lock_guard<std::mutex> lock(b->state->mu);
                 if (!b->state->alive) return;
               }
@@ -266,7 +312,7 @@ bool CandidateSkin::BeginSync(const AppearanceConfig& cfg, const std::wstring& u
                       buf[p + 2] = Premul(r, a);
                       buf[p + 3] = a;
                     }
-                    out.frames.push_back(std::move(buf));
+                    out.frames.push_back(std::make_shared<const std::vector<uint8_t>>(std::move(buf)));
                     out.delays.push_back(i < anim.delays.size() ? anim.delays[i] : 0.1);
                   }
                   if (!out.frames.empty()) {
@@ -281,17 +327,15 @@ bool CandidateSkin::BeginSync(const AppearanceConfig& cfg, const std::wstring& u
                 out.w = 0;
                 out.h = 0;
               }
+              if (job.entry && !out.frames.empty()) {
+                job.entry->result = out;
+                job.entry->ready.store(true, std::memory_order_release);
+              }
               results.push_back(std::move(out));
             }
-            bool should_post = false;
-            {
-              std::lock_guard<std::mutex> lock(b->state->mu);
-              if (b->state->alive) {
-                for (auto& r : results) b->state->completed.push_back(std::move(r));
-                should_post = true;
-              }
-            }
-            if (should_post) {
+            std::lock_guard<std::mutex> lock(b->state->mu);
+            if (b->hwnd && b->state->alive) {
+              for (auto& r : results) b->state->completed.push_back(std::move(r));
               PostMessageW(b->hwnd, b->msg, 0, 0);
             }
           },
@@ -376,7 +420,7 @@ void CandidateSkin::SliceFrame(const AppearanceConfig& cfg) {
   const int h = frame_source_.h;
   const auto rects = skin::SliceRects(w, h, cfg.frame_slice_top, cfg.frame_slice_right,
                                       cfg.frame_slice_bottom, cfg.frame_slice_left);
-  const std::vector<uint8_t>& src = frame_source_.frames[0];
+  const std::vector<uint8_t>& src = *frame_source_.frames[0];
   for (int i = 0; i < kFramePieceCount; ++i) {
     const skin::PixelRect& r = rects[i];
     if (r.w <= 0 || r.h <= 0) continue;
@@ -389,7 +433,7 @@ void CandidateSkin::SliceFrame(const AppearanceConfig& cfg) {
     Image& piece = pieces_[i];
     piece.w = r.w;
     piece.h = r.h;
-    piece.frames.push_back(std::move(dst));
+    piece.frames.push_back(std::make_shared<const std::vector<uint8_t>>(std::move(dst)));
     piece.delays.push_back(0.1);
   }
 }
@@ -415,7 +459,7 @@ void CandidateSkin::EnsureOwner(ID2D1RenderTarget* rt) noexcept {
 ID2D1Bitmap* CandidateSkin::BitmapFor(ID2D1RenderTarget* rt, Image& img, size_t frame) {
   EnsureOwner(rt);
   if (frame >= img.frames.size() || img.w <= 0 || img.h <= 0) return nullptr;
-  const std::vector<uint8_t>& data = img.frames[frame];
+  const std::vector<uint8_t>& data = *img.frames[frame];
   const UINT32 pitch = static_cast<UINT32>(img.w) * 4;
   if (img.bitmap == nullptr) {
     const D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
@@ -445,7 +489,7 @@ ID2D1Bitmap* CandidateSkin::ScaledBackgroundBitmap(ID2D1RenderTarget* rt, int ds
     SafeRelease(bg_scaled_.bitmap);
     bg_scaled_.dst_w = 0;
     bg_scaled_.dst_h = 0;
-    if (!::suzu::win::skin::ResizePbgra(background_.frames[0].data(), background_.w, background_.h,
+    if (!::suzu::win::skin::ResizePbgra(background_.frames[0]->data(), background_.w, background_.h,
                                         dst_w, dst_h, bg_scaled_.pbgra)) {
       return nullptr;
     }
@@ -483,7 +527,7 @@ ID2D1Bitmap* CandidateSkin::ScaledWidgetBitmap(ID2D1RenderTarget* rt, size_t fra
     c.bitmap_frame = 0;
   }
   std::vector<uint8_t>& px = c.frames[frame];
-  if (px.empty() && !::suzu::win::skin::ResizePbgra(widget_.frames[frame].data(), widget_.w,
+  if (px.empty() && !::suzu::win::skin::ResizePbgra(widget_.frames[frame]->data(), widget_.w,
                                                     widget_.h, dst_w, dst_h, px)) {
     return nullptr;
   }

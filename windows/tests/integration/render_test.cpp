@@ -50,6 +50,37 @@ struct RenderTest {
     return 0;
   }
 
+  // A widget above the panel changes the canvas height. Its first frame
+  // after each commit must match the fully decoded one.
+  static int Burst(const std::wstring& pipe) {
+    CandidateWindow w;
+    w.test_pipe_ = pipe + render::kSuffix;
+    RECT anchor{100, 100, 101, 120};
+    protocol::SnapshotResponse snap;
+    snap.candidates = {{"候选"}, {"窗口"}, {"动画"}};
+    w.Update(snap, anchor);
+    const int first = w.dib_h_;
+    Pump(900);
+    CHECK(w.view_);
+    const int expected = w.dib_h_;
+    int misses = 0, fallbacks = 0;
+    for (int i = 0; i < 12; ++i) {
+      w.Hide();
+      Pump(40);
+      for (int j = 0; j < 4; ++j) {
+        snap.highlighted = j % 3;
+        w.Update(snap, anchor);
+        if (!w.view_) ++fallbacks;
+        if (j == 0 && w.dib_h_ != expected) ++misses;
+        Pump(32);
+      }
+    }
+    std::printf("burst: first=%d settled=%d undecorated=%d/12 fallback=%d/48\n",
+                first, expected, misses, fallbacks);
+    CHECK(!misses && !fallbacks && w.margin_top_ > 10);
+    return 0;
+  }
+
   static int Run(const std::wstring& pipe, bool animate) {
     // Bad metadata, stale responses and a write racing the copy must be rejected.
     auto s = std::make_unique<render::Surface>();
@@ -128,7 +159,8 @@ struct RenderTest {
 int wmain(int argc, wchar_t** argv) {
   if (argc != 3) return 2;
   CoInitialize(nullptr);
-  int rc = wcslen(argv[2]) > 1 ? suzu::win::tip::RenderTest::Restart(argv[1], argv[2])
+  int rc = std::wstring(argv[2]) == L"burst" ? suzu::win::tip::RenderTest::Burst(argv[1])
+           : wcslen(argv[2]) > 1 ? suzu::win::tip::RenderTest::Restart(argv[1], argv[2])
                               : suzu::win::tip::RenderTest::Run(argv[1], argv[2][0] == L'1');
   CoUninitialize();
   return rc;

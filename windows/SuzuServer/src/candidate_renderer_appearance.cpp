@@ -41,9 +41,7 @@ void CandidateRenderer::ReloadAppearanceIfNeeded() {
     // 设置程序可能用同一个文件名覆盖了图片，隔一会儿查一次修改时间
     if (now - last_skin_check_ms_ >= kSkinCheckIntervalMs) {
       last_skin_check_ms_ = now;
-      if (skin_.BeginSync(appearance_, user_dir_, hwnd_, kMsgSkinReady)) {
-        anim_epoch_ms_ = now;
-      }
+      skin_.BeginSync(appearance_, user_dir_, hwnd_, kMsgSkinReady);
     }
     return;
   }
@@ -79,9 +77,7 @@ void CandidateRenderer::ReloadAppearanceIfNeeded() {
   appearance_mtime_ = attr.ftLastWriteTime;
   appearance_loaded_ = true;
   last_skin_check_ms_ = now;
-  if (skin_.BeginSync(appearance_, user_dir_, hwnd_, kMsgSkinReady)) {
-    anim_epoch_ms_ = now;
-  }
+  skin_.BeginSync(appearance_, user_dir_, hwnd_, kMsgSkinReady);
 }
 
 void CandidateRenderer::UpdateCanvas() {
@@ -138,7 +134,6 @@ bool CandidateRenderer::HandleSkinMessage(HWND hwnd, UINT msg, WPARAM wparam, LP
                                         LRESULT& result) {
   if (msg == kMsgSkinReady) {
     if (skin_.ApplyAsyncResults(appearance_)) {
-      anim_epoch_ms_ = GetTickCount64();
       if (visible_ && width_ > 0 && height_ > 0) {
         UpdateCanvas();
         Render();
