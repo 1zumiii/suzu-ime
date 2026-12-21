@@ -28,7 +28,6 @@ constexpr UINT kCmdOpenSettings = 1001;
 constexpr UINT kCmdDeploy = 1002;
 constexpr UINT kCmdSync = 1003;
 constexpr UINT kCmdOpenUserDir = 1004;
-constexpr UINT kCmdExit = 1005;
 constexpr UINT kCmdToggleAsciiMode = 1006;
 constexpr UINT kCmdToggleTraditionalization = 1007;
 constexpr UINT kCmdToggleAsciiPunct = 1008;
@@ -186,8 +185,8 @@ void ShowContextMenu(HWND hwnd, TrayState* st) {
   AppendMenuW(menu, MF_STRING, kCmdDeploy, L"重新部署配置");
   AppendMenuW(menu, MF_STRING, kCmdSync, L"同步用户词库");
   AppendMenuW(menu, MF_STRING, kCmdOpenUserDir, L"打开用户数据目录");
-  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(menu, MF_STRING, kCmdExit, L"退出 Suzu 服务");
+  // 不提供“退出服务”：TIP 下次按键会自动拉起服务，退不掉，反而让人以为输入法关了。
+  // 关机、注销走 on_session_end，安装与卸载由 SuzuSetup stop 结束服务。
   SetMenuDefaultItem(menu, kCmdOpenSettings, FALSE);
 
   POINT pt{};
@@ -290,9 +289,6 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd,
           break;
         case kCmdOpenUserDir:
           if (st->callbacks->on_open_user_dir) st->callbacks->on_open_user_dir();
-          break;
-        case kCmdExit:
-          if (st->callbacks->on_exit) st->callbacks->on_exit();
           break;
       }
       return 0;

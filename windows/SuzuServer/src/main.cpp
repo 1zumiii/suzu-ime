@@ -1035,7 +1035,6 @@ int RunServerMain(int argc, wchar_t** argv) {
       ShellExecuteW(nullptr, L"open", user_dir_w.c_str(), nullptr, nullptr,
                     SW_SHOWNORMAL);
     };
-    tc.on_exit = []() { RequestStopAll(); };
     // 关机、重启、注销：GUI 进程收不到控制台事件，只有托盘窗口能收到
     // WM_ENDSESSION。先标记计划退出（之后被系统结束也不算 AI 崩溃），
     // 再请服务正常退出并等它把用户词库写完，最多等 4 秒。
