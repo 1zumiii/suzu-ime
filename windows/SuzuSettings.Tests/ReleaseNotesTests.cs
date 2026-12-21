@@ -116,6 +116,17 @@ public class ReleaseNotesTests
         Assert.Equal("延迟 <5 ms，a<b", string.Concat(Inline("延迟 <5 ms，a<b").Select(s => s.Text)));
         Assert.Equal(new Block[] { new Paragraph("<5 ms 也算正文") }, Parse("<5 ms 也算正文"));
     }
+
+    [Fact]
+    public void Parses_github_alert_blocks_without_raw_marker()
+    {
+        Assert.Equal(
+            new Block[] { new Alert(AlertKind.Important, new[] { new Paragraph("升级前请留意") }) },
+            Parse("> [!IMPORTANT]\n> 升级前请留意"));
+        Assert.Equal(
+            new Block[] { new Alert(AlertKind.Note, new[] { new Paragraph("补充说明") }) },
+            Parse("> [!note]\n> 补充说明"));
+    }
 }
 
 public class UpdateDialogViewModelTests

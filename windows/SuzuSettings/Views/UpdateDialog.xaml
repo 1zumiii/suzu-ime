@@ -89,18 +89,21 @@
                         Visibility="{x:Bind ViewModel.IsDownloading, Mode=OneWay}"
                         Command="{x:Bind ViewModel.CancelDownloadCommand}" />
                     <Button
+                        x:Name="SkipButton"
                         Content="跳过此版本"
                         Style="{StaticResource SubtleButtonStyle}"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         Visibility="{x:Bind ViewModel.IsNotDownloading, Mode=OneWay}"
                         Click="OnSkipClick" />
                     <Button
+                        x:Name="LaterButton"
                         Content="稍后"
                         Visibility="{x:Bind ViewModel.IsNotDownloading, Mode=OneWay}"
                         Click="OnLaterClick" />
                     <Button
                         x:Name="ReopenButton"
                         Content="重新打开安装程序"
+                        Style="{StaticResource AccentButtonStyle}"
                         Visibility="Collapsed"
                         Command="{x:Bind ViewModel.ReopenInstallerCommand}" />
                     <Button

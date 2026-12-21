@@ -83,6 +83,8 @@ public static class ReleaseNotesView
                 grid.Children.Add(inner);
                 return grid;
             }
+            case ReleaseNotes.Alert a:
+                return BuildAlert(a);
             case ReleaseNotes.Code c:
                 return new Border
                 {
@@ -112,6 +114,47 @@ public static class ReleaseNotesView
             default:
                 return new TextBlock();
         }
+    }
+
+    private static FrameworkElement BuildAlert(ReleaseNotes.Alert a)
+    {
+        (string title, string glyph, Windows.UI.Color tint) = a.Kind switch
+        {
+            ReleaseNotes.AlertKind.Note => ("说明", "\uE946", Windows.UI.Color.FromArgb(255, 59, 130, 246)),
+            ReleaseNotes.AlertKind.Tip => ("提示", "\uEA80", Windows.UI.Color.FromArgb(255, 34, 165, 90)),
+            ReleaseNotes.AlertKind.Important => ("重要", "\uE8F2", Windows.UI.Color.FromArgb(255, 139, 92, 246)),
+            ReleaseNotes.AlertKind.Warning => ("注意", "\uE7BA", Windows.UI.Color.FromArgb(255, 217, 119, 6)),
+            ReleaseNotes.AlertKind.Caution => ("警告", "\uEA39", Windows.UI.Color.FromArgb(255, 220, 38, 38)),
+            _ => ("说明", "\uE946", Windows.UI.Color.FromArgb(255, 59, 130, 246)),
+        };
+        var tintBrush = new SolidColorBrush(tint);
+        var bgBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(18, tint.R, tint.G, tint.B));
+        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        header.Children.Add(new FontIcon { Glyph = glyph, FontSize = 13, Foreground = tintBrush });
+        header.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, Foreground = tintBrush });
+        var content = new StackPanel { Spacing = 6 };
+        content.Children.Add(header);
+        content.Children.Add(Build(a.Inner));
+        var bar = new Border
+        {
+            Width = 3,
+            CornerRadius = new CornerRadius(1.5),
+            Background = tintBrush,
+            Opacity = 0.85,
+        };
+        var grid = new Grid { ColumnSpacing = 10 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.Children.Add(bar);
+        Grid.SetColumn(content, 1);
+        grid.Children.Add(content);
+        return new Border
+        {
+            Padding = new Thickness(10),
+            CornerRadius = new CornerRadius(8),
+            Background = bgBrush,
+            Child = grid,
+        };
     }
 
     /// <summary>

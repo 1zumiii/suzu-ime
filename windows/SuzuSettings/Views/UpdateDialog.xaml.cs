@@ -44,6 +44,7 @@ public sealed partial class UpdateDialog : ContentDialog
                 break;
             case nameof(AboutViewModel.DialogStatusIsError):
             case nameof(AboutViewModel.LaunchedInstaller):
+            case nameof(AboutViewModel.IsDownloading):
                 UpdateStatusLook();
                 break;
         }
@@ -58,6 +59,9 @@ public sealed partial class UpdateDialog : ContentDialog
             ViewModel.DialogStatusIsError ? "SystemFillColorCautionBrush" : "TextFillColorSecondaryBrush");
         bool launched = ViewModel.LaunchedInstaller != null;
         ReopenButton.Visibility = launched ? Visibility.Visible : Visibility.Collapsed;
+        SkipButton.Visibility = launched || ViewModel.IsDownloading ? Visibility.Collapsed : Visibility.Visible;
+        InstallButton.Visibility = launched || ViewModel.IsDownloading ? Visibility.Collapsed : Visibility.Visible;
+        LaterButton.Content = launched ? "关闭" : "稍后";
     }
 
     private void OnLaterClick(object sender, RoutedEventArgs e) => Hide();

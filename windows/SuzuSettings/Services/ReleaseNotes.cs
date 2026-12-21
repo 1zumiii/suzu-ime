@@ -12,6 +12,30 @@ namespace SuzuSettings.Services;
 /// </summary>
 public static class ReleaseNotes
 {
+    public enum AlertKind
+    {
+        Note,
+        Tip,
+        Important,
+        Warning,
+        Caution,
+    }
+
+    public static AlertKind? ParseAlertKind(string line)
+    {
+        string trimmed = line.Trim();
+        if (!trimmed.StartsWith("[!", StringComparison.Ordinal) || !trimmed.EndsWith(']')) return null;
+        return trimmed[2..^1].ToLowerInvariant() switch
+        {
+            "note" => AlertKind.Note,
+            "tip" => AlertKind.Tip,
+            "important" => AlertKind.Important,
+            "warning" => AlertKind.Warning,
+            "caution" => AlertKind.Caution,
+            _ => null,
+        };
+    }
+
     public abstract record Block;
 
     public sealed record Heading(int Level, string Text) : Block;
@@ -31,6 +55,13 @@ public static class ReleaseNotes
         public bool Equals(Quote? other) => other is not null && Inner.SequenceEqual(other.Inner);
 
         public override int GetHashCode() => Inner.Count;
+    }
+
+    public sealed record Alert(AlertKind Kind, IReadOnlyList<Block> Inner) : Block
+    {
+        public bool Equals(Alert? other) => other is not null && Kind == other.Kind && Inner.SequenceEqual(other.Inner);
+
+        public override int GetHashCode() => HashCode.Combine(Kind, Inner.Count);
     }
 
     public sealed record Code(string Text) : Block;
@@ -119,7 +150,10 @@ public static class ReleaseNotes
                     inner.Add(rest);
                     i++;
                 }
-                blocks.Add(new Quote(ParseLines(inner)));
+                if (inner.Count > 0 && ParseAlertKind(inner[0]) is { } alertKind)
+                    blocks.Add(new Alert(alertKind, ParseLines(inner.Skip(1).ToList())));
+                else
+                    blocks.Add(new Quote(ParseLines(inner)));
                 continue;
             }
             if (t.StartsWith('|') && i + 1 < lines.Count && IsTableSeparator(lines[i + 1]))
