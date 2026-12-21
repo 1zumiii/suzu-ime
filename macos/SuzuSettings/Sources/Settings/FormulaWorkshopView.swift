@@ -5,26 +5,26 @@ import UniformTypeIdentifiers
 // MARK: - 主题语义色（与原型图柔和紫/蓝视觉一致，兼顾深浅模式）
 
 private enum WorkshopPalette {
-    static let brandPurple = Color(red: 0.45, green: 0.31, blue: 0.85)
-    static let softPurpleBg = Color(red: 0.48, green: 0.34, blue: 0.90).opacity(0.11)
-    static let softPurpleStrongBg = Color(red: 0.48, green: 0.34, blue: 0.90).opacity(0.18)
+    static let brandPurple = SyzygyTheme.accent
+    static let softPurpleBg = SyzygyTheme.accent.opacity(0.11)
+    static let softPurpleStrongBg = SyzygyTheme.accent.opacity(0.18)
     static let softBlueText = Color(red: 0.16, green: 0.45, blue: 0.86)
     static let softBlueBg = Color(red: 0.22, green: 0.54, blue: 0.96).opacity(0.14)
     static let heroGradient = LinearGradient(
         colors: [
-            Color(red: 0.52, green: 0.36, blue: 0.94).opacity(0.09),
-            Color(red: 0.52, green: 0.36, blue: 0.94).opacity(0.18),
+            SyzygyTheme.accent.opacity(0.08),
+            SyzygyTheme.accent.opacity(0.16),
         ],
         startPoint: .leading,
         endPoint: .trailing
     )
-    static let previewCardBg = Color(red: 0.52, green: 0.36, blue: 0.94).opacity(0.08)
+    static let previewCardBg = SyzygyTheme.accent.opacity(0.08)
     static let previewStripBg = Color(nsColor: NSColor(name: nil) { appearance in
         let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         if isDark {
             return NSColor(red: 0.45, green: 0.31, blue: 0.85, alpha: 0.08)
         } else {
-            return NSColor(red: 0xF3 / 255.0, green: 0xEF / 255.0, blue: 0xFB / 255.0, alpha: 1.0)
+            return NSColor(srgbRed: 0xF1 / 255.0, green: 0xEF / 255.0, blue: 0xE9 / 255.0, alpha: 1.0)
         }
     })
     static let cardBorder = Color.primary.opacity(0.08)

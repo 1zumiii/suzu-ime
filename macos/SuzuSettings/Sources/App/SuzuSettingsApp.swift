@@ -16,6 +16,7 @@ final class SettingsAppDelegate: NSObject, NSApplicationDelegate {
         win.title = String(localized: "Suzu 设置")
         win.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         win.titlebarAppearsTransparent = false
+        win.backgroundColor = SyzygyTheme.windowBackgroundNSColor
         win.toolbarStyle = .unified
         win.setContentSize(NSSize(width: 878, height: 688))
         win.contentMinSize = NSSize(width: 720, height: 520)

@@ -403,7 +403,7 @@ struct InferenceModeSwitch: View {
                     Capsule()
                         .fill(
                             LinearGradient(
-                                colors: [SyzygyTheme.accent, Color(red: 0.38, green: 0.23, blue: 0.78)],
+                                colors: [SyzygyTheme.accent, SyzygyTheme.accentDeep],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
@@ -422,71 +422,6 @@ struct InferenceModeSwitch: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-    }
-}
-
-/// Syzygy 联合推理模式底纹（精密星图）：紫色双极微光 + 极淡星图点阵 + 两条克制细扫弧
-struct PleromaMacBackdrop: View {
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        Canvas { ctx, size in
-            let w = size.width
-            let h = size.height
-            let full = CGRect(origin: .zero, size: size)
-            let isDark = scheme == .dark
-
-            // 0. 浅色模式下铺一层极淡的冷紫底晕，避免纯白底吃掉星图纵深感
-            if !isDark {
-                ctx.fill(
-                    Path(full),
-                    with: .color(Color(red: 0.45, green: 0.31, blue: 0.85).opacity(0.035))
-                )
-            }
-
-            // 1. 角落星云紫 / 靛蓝双极弥散微光
-            let topGlow = isDark
-                ? Color(red: 0.61, green: 0.48, blue: 0.97).opacity(0.14)
-                : Color(red: 0.45, green: 0.31, blue: 0.85).opacity(0.16)
-            let bottomGlow = isDark
-                ? Color(red: 0.39, green: 0.40, blue: 0.95).opacity(0.11)
-                : Color(red: 0.39, green: 0.40, blue: 0.95).opacity(0.13)
-
-            ctx.fill(
-                Path(full),
-                with: .radialGradient(
-                    Gradient(colors: [topGlow, topGlow.opacity(0)]),
-                    center: CGPoint(x: w * 0.84, y: h * 0.14),
-                    startRadius: 0,
-                    endRadius: w * 0.62
-                )
-            )
-            ctx.fill(
-                Path(full),
-                with: .radialGradient(
-                    Gradient(colors: [bottomGlow, bottomGlow.opacity(0)]),
-                    center: CGPoint(x: w * 0.14, y: h * 0.88),
-                    startRadius: 0,
-                    endRadius: w * 0.56
-                )
-            )
-
-            StarDots.drawBase(in: &ctx, size: size, dark: isDark)
-
-            // 3. 两条克制紫色细扫弧
-            let arcColor = isDark
-                ? Color(red: 0.73, green: 0.63, blue: 1.0)
-                : Color(red: 0.45, green: 0.31, blue: 0.85)
-            let arcs: [(CGPoint, CGFloat, Double, CGFloat)] = [
-                (CGPoint(x: w * 0.86, y: h * 0.14), w * 0.50, isDark ? 0.18 : 0.21, 1.0),
-                (CGPoint(x: w * 0.05, y: h * 0.95), w * 0.58, isDark ? 0.13 : 0.16, 1.0),
-            ]
-            for (c, r, alpha, lw) in arcs {
-                let rect = CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)
-                ctx.stroke(Path(ellipseIn: rect), with: .color(arcColor.opacity(alpha)), lineWidth: lw)
-            }
-        }
-        .overlay { StarDots() }
     }
 }
 

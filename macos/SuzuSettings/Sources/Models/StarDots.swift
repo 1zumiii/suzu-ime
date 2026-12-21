@@ -1,5 +1,86 @@
 import SwiftUI
 
+/// Syzygy 联合推理模式底纹（精密星图）：深色紫蓝星图，浅色暖纸钴蓝星图（与官网同步）
+struct PleromaMacBackdrop: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width
+            let h = size.height
+            let full = CGRect(origin: .zero, size: size)
+            let isDark = scheme == .dark
+
+            // 0. 浅色模式下铺一层暖纸底色 #F6F4EF 与极淡暖砂底晕
+            if !isDark {
+                ctx.fill(
+                    Path(full),
+                    with: .color(Color(red: 246 / 255.0, green: 244 / 255.0, blue: 239 / 255.0))
+                )
+                ctx.fill(
+                    Path(full),
+                    with: .color(Color(red: 214 / 255.0, green: 205 / 255.0, blue: 190 / 255.0).opacity(0.08))
+                )
+            }
+
+            // 1. 角落弥散微光：深色紫/靛，浅色柔蓝/暖杏/米金
+            let topGlow = isDark
+                ? Color(red: 0.61, green: 0.48, blue: 0.97).opacity(0.14)
+                : Color(red: 122 / 255.0, green: 162 / 255.0, blue: 216 / 255.0).opacity(0.10)
+            let bottomGlow = isDark
+                ? Color(red: 0.39, green: 0.40, blue: 0.95).opacity(0.11)
+                : Color(red: 232 / 255.0, green: 190 / 255.0, blue: 184 / 255.0).opacity(0.11)
+
+            ctx.fill(
+                Path(full),
+                with: .radialGradient(
+                    Gradient(colors: [topGlow, topGlow.opacity(0)]),
+                    center: CGPoint(x: w * 0.84, y: h * 0.14),
+                    startRadius: 0,
+                    endRadius: w * 0.62
+                )
+            )
+            ctx.fill(
+                Path(full),
+                with: .radialGradient(
+                    Gradient(colors: [bottomGlow, bottomGlow.opacity(0)]),
+                    center: CGPoint(x: w * (isDark ? 0.14 : 0.16), y: h * (isDark ? 0.88 : 0.84)),
+                    startRadius: 0,
+                    endRadius: w * (isDark ? 0.56 : 0.58)
+                )
+            )
+            if !isDark {
+                let centerGlow = Color(red: 226 / 255.0, green: 214 / 255.0, blue: 186 / 255.0).opacity(0.09)
+                ctx.fill(
+                    Path(full),
+                    with: .radialGradient(
+                        Gradient(colors: [centerGlow, centerGlow.opacity(0)]),
+                        center: CGPoint(x: w * 0.52, y: h * 0.48),
+                        startRadius: 0,
+                        endRadius: w * 0.52
+                    )
+                )
+            }
+
+            StarDots.drawBase(in: &ctx, size: size, dark: isDark)
+
+            // 3. 两条克制细扫弧
+            let arcColor = isDark
+                ? Color(red: 0.73, green: 0.63, blue: 1.0)
+                : Color(red: 132 / 255.0, green: 154 / 255.0, blue: 186 / 255.0)
+            let arcs: [(CGPoint, CGFloat, Double, CGFloat)] = [
+                (CGPoint(x: w * 0.86, y: h * 0.14), w * 0.50, isDark ? 0.18 : 0.15, 1.0),
+                (CGPoint(x: w * 0.05, y: h * 0.95), w * 0.58, isDark ? 0.13 : 0.12, 1.0),
+            ]
+            for (c, r, alpha, lw) in arcs {
+                let rect = CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)
+                ctx.stroke(Path(ellipseIn: rect), with: .color(arcColor.opacity(alpha)), lineWidth: lw)
+            }
+        }
+        .overlay { StarDots() }
+    }
+}
+
 struct StarDots: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
@@ -11,7 +92,7 @@ struct StarDots: View {
     static func drawBase(in context: inout GraphicsContext, size: CGSize, dark: Bool) {
         let color = dark
             ? Color(red: 0.73, green: 0.63, blue: 1.0).opacity(0.11)
-            : Color(red: 0.45, green: 0.31, blue: 0.85).opacity(0.155)
+            : Color(red: 116 / 255.0, green: 108 / 255.0, blue: 98 / 255.0).opacity(0.11)
         var dots = Path()
         for x in stride(from: DotWipe.offset, to: size.width, by: DotWipe.step) {
             for y in stride(from: DotWipe.offset, to: size.height, by: DotWipe.step) {
@@ -60,7 +141,7 @@ struct BreathingStars: NSViewRepresentable {
             super.layout()
             guard let layer else { return }
             let color = dark ? NSColor(srgbRed: 0.81, green: 0.73, blue: 1, alpha: 0.28)
-                             : NSColor(srgbRed: 0.46, green: 0.32, blue: 0.93, alpha: 0.20)
+                             : NSColor(srgbRed: 79 / 255.0, green: 128 / 255.0, blue: 207 / 255.0, alpha: 0.22)
             let pitch = DotWipe.step * 5
             CATransaction.begin()
             CATransaction.setDisableActions(true)

@@ -200,11 +200,11 @@ struct OnlineThemeCard: View {
         .padding(12)
         .background(
             RoundedRectangle(cornerRadius: 12)
-                .fill(Color.primary.opacity(hovered ? 0.055 : 0.035))
+                .fill(SyzygyTheme.galleryCardSurface(hovered: hovered))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(Color.primary.opacity(hovered ? 0.16 : 0.09), lineWidth: 1)
+                .strokeBorder(SyzygyTheme.galleryCardBorder(hovered: hovered), lineWidth: 1)
         )
         .onHover { hovered = $0 }
         .animation(.easeOut(duration: 0.15), value: hovered)
@@ -253,17 +253,20 @@ struct OnlineThemeCard: View {
 
 /// 卡片预览右上角的“动态”标：外观里有动图或背景滚动。样式与卡片上的来源小标签一致，压在预览上用半透明底
 struct GalleryMotionBadge: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
+        let isDark = colorScheme == .dark
         HStack(spacing: 3) {
             Image(systemName: "sparkles")
                 .font(.system(size: 8.5, weight: .semibold))
             Text("动态")
                 .font(.caption2)
         }
-        .foregroundStyle(Color.white.opacity(0.78))
+        .foregroundStyle(isDark ? Color.white.opacity(0.78) : Color.primary.opacity(0.82))
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
-        .background(Capsule().fill(Color.white.opacity(0.10)))
+        .background(Capsule().fill(Color.white.opacity(isDark ? 0.10 : 0.82)))
         .help("包含动图或滚动背景")
         .accessibilityElement(children: .combine)
     }

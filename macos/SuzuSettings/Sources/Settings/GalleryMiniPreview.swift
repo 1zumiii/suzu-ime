@@ -31,7 +31,7 @@ struct GalleryMiniPreview: View {
 
         ZStack {
             RoundedRectangle(cornerRadius: 9)
-                .fill(Color(red: 0.14, green: 0.14, blue: 0.16))
+                .fill(SyzygyTheme.previewWell)
 
             VStack(spacing: 0) {
                 Spacer(minLength: 18)
@@ -125,14 +125,16 @@ struct GalleryMiniPreview: View {
 
 /// 预览还没备好时的骨架：与预览同尺寸的深色底，上面一条候选框形状的占位，缓慢明暗呼吸
 struct GallerySkeleton: View {
+    @Environment(\.colorScheme) private var colorScheme
     @State private var dim = false
 
     var body: some View {
+        let isDark = colorScheme == .dark
         ZStack {
             RoundedRectangle(cornerRadius: 9)
-                .fill(Color(red: 0.14, green: 0.14, blue: 0.16))
+                .fill(SyzygyTheme.previewWell)
             RoundedRectangle(cornerRadius: 7)
-                .fill(Color.white.opacity(dim ? 0.05 : 0.10))
+                .fill((isDark ? Color.white : Color.black).opacity(dim ? 0.05 : 0.10))
                 .frame(width: 150, height: 30)
                 .offset(y: 12)
         }

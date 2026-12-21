@@ -582,11 +582,11 @@ private struct GalleryThemeCard: View {
         .padding(12)
         .background(
             RoundedRectangle(cornerRadius: 12)
-                .fill(Color.primary.opacity(hovered ? 0.055 : 0.035))
+                .fill(SyzygyTheme.galleryCardSurface(hovered: hovered))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(isActive ? accent.opacity(0.55) : Color.primary.opacity(hovered ? 0.16 : 0.09),
+                .strokeBorder(isActive ? accent.opacity(0.75) : SyzygyTheme.galleryCardBorder(hovered: hovered),
                               lineWidth: isActive ? 1.5 : 1)
         )
         .opacity(isDragging ? 0.55 : 1.0)

@@ -147,7 +147,7 @@ struct SettingsRootView: View {
                                 .foregroundStyle(
                                     isEffectiveDark
                                         ? Color(red: 0.98, green: 0.72, blue: 0.18)
-                                        : Color(red: 0.45, green: 0.35, blue: 0.90)
+                                        : SyzygyTheme.accent
                                 )
                                 .contentTransition(.symbolEffect(.replace))
                                 .frame(width: 18, height: 18)
@@ -159,6 +159,16 @@ struct SettingsRootView: View {
                         .accessibilityLabel(isEffectiveDark ? "切换到浅色外观" : "切换到深色外观")
                     }
                     .padding(12)
+                }
+            }
+            .background {
+                if pleromaActive && !isEffectiveDark {
+                    LinearGradient(
+                        colors: [SyzygyTheme.sidebarTop, SyzygyTheme.sidebarBottom],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .ignoresSafeArea()
                 }
             }
             .navigationSplitViewColumnWidth(min: 165, ideal: 184, max: 224)

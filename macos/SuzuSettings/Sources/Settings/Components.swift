@@ -46,21 +46,85 @@ extension EnvironmentValues {
 }
 
 enum SyzygyTheme {
-    /// Syzygy 联合推理模式主题色：浅色 #734FD9，深色 #9B7BF7
-    static let accent = Color(nsColor: NSColor(name: nil) { appearance in
-        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        if isDark {
-            return NSColor(red: 0x9B / 255.0, green: 0x7B / 255.0, blue: 0xF7 / 255.0, alpha: 1.0)
-        } else {
-            return NSColor(red: 0x73 / 255.0, green: 0x4F / 255.0, blue: 0xD9 / 255.0, alpha: 1.0)
+    private static func dynamicColor(
+        light: (CGFloat, CGFloat, CGFloat, CGFloat),
+        dark: @escaping () -> NSColor
+    ) -> Color {
+        Color(nsColor: dynamicNSColor(light: light, dark: dark))
+    }
+
+    private static func dynamicNSColor(
+        light: (CGFloat, CGFloat, CGFloat, CGFloat),
+        dark: @escaping () -> NSColor
+    ) -> NSColor {
+        NSColor(name: nil) { appearance in
+            if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
+                return dark()
+            }
+            return NSColor(srgbRed: light.0, green: light.1, blue: light.2, alpha: light.3)
         }
-    })
+    }
+
+    /// Syzygy 联合推理模式主题色：浅色 #4F80CF（与官网暖纸亮色一致），深色 #9B7BF7
+    static let accent = dynamicColor(
+        light: (0x4F / 255.0, 0x80 / 255.0, 0xCF / 255.0, 1.0),
+        dark: { NSColor(srgbRed: 0x9B / 255.0, green: 0x7B / 255.0, blue: 0xF7 / 255.0, alpha: 1.0) }
+    )
+
+    /// 胶囊渐变深色端：浅色 #3D6CB8，深色 #613BC7
+    static let accentDeep = dynamicColor(
+        light: (0x3D / 255.0, 0x6C / 255.0, 0xB8 / 255.0, 1.0),
+        dark: { NSColor(srgbRed: 0x61 / 255.0, green: 0x3B / 255.0, blue: 0xC7 / 255.0, alpha: 1.0) }
+    )
+
+    /// 浅色暖纸详情底色 #F6F4EF；深色沿用系统窗口底色
+    static let detailBase = dynamicColor(
+        light: (0xF6 / 255.0, 0xF4 / 255.0, 0xEF / 255.0, 1.0),
+        dark: { .windowBackgroundColor }
+    )
+
+    /// 窗口与标题栏底色：浅色暖米 #F0EEE8，深色沿用系统窗口底色
+    static let windowBackgroundNSColor = dynamicNSColor(
+        light: (0xF0 / 255.0, 0xEE / 255.0, 0xE8 / 255.0, 1.0),
+        dark: { .windowBackgroundColor }
+    )
+
+    /// 浅色侧栏纵向暖石渐变 #F1EFE9 -> #EBE8E0
+    static let sidebarTop = Color(red: 0xF1 / 255.0, green: 0xEF / 255.0, blue: 0xE9 / 255.0)
+    static let sidebarBottom = Color(red: 0xEB / 255.0, green: 0xE8 / 255.0, blue: 0xE0 / 255.0)
+
+    /// 预览槽底色：浅色暖米灰 #E8E5DD，深色沿用暗炭灰
+    static let previewWell = dynamicColor(
+        light: (0xE8 / 255.0, 0xE5 / 255.0, 0xDD / 255.0, 1.0),
+        dark: { NSColor(srgbRed: 0.14, green: 0.14, blue: 0.16, alpha: 1.0) }
+    )
+
+    /// 亮色候选框预览槽底色（供固定浅色预览模式使用）
+    static let lightPreviewWell = Color(red: 0xE8 / 255.0, green: 0xE5 / 255.0, blue: 0xDD / 255.0)
 
     /// 原生分组表单和自绘卡片共用底色，压低正文下方的星图对比度。
     static func cardSurface(syzygyActive: Bool) -> Color {
-        syzygyActive
-            ? Color(nsColor: .controlBackgroundColor).opacity(0.64)
-            : Color(nsColor: .controlBackgroundColor)
+        guard syzygyActive else { return Color(nsColor: .controlBackgroundColor) }
+        return dynamicColor(
+            light: (0xFF / 255.0, 0xFE / 255.0, 0xFB / 255.0, 0.84),
+            dark: { NSColor.controlBackgroundColor.withAlphaComponent(0.64) }
+        )
+    }
+
+    /// 画廊卡片底色：浅色为暖白卡片，深色保持半透明微亮
+    static func galleryCardSurface(hovered: Bool) -> Color {
+        dynamicColor(
+            light: (0xFF / 255.0, 0xFE / 255.0, 0xFB / 255.0, hovered ? 0.94 : 0.84),
+            dark: { NSColor.labelColor.withAlphaComponent(hovered ? 0.055 : 0.035) }
+        )
+    }
+
+    /// 画廊卡片常规描边：浅色为暖灰细线，深色保持原有弱描边
+    static func galleryCardBorder(hovered: Bool) -> Color {
+        dynamicColor(
+            light: (88 / 255.0, 82 / 255.0, 74 / 255.0, hovered ? 0.22 : 0.12),
+            dark: { NSColor.labelColor.withAlphaComponent(hovered ? 0.16 : 0.09) }
+        )
     }
 
     @MainActor

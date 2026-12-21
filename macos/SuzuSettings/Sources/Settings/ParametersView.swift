@@ -69,7 +69,7 @@ struct ParametersView: View {
     /// 灰色蒙版：参数默认锁定，解锁后才能调整。
     private var lockOverlay: some View {
         ZStack {
-            Color(nsColor: .windowBackgroundColor).opacity(0.72)
+            SyzygyTheme.detailBase.opacity(0.76)
             VStack(spacing: 12) {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 28, weight: .medium))

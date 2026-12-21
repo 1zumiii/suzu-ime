@@ -90,7 +90,7 @@ struct DotWipe {
     func layer(origin: CGPoint) -> some View {
         let fill = dark
             ? Color(red: 28/255, green: 26/255, blue: 38/255)
-            : Color(red: 245/255, green: 242/255, blue: 252/255)
+            : Color(red: 246/255, green: 244/255, blue: 239/255)
         return TimelineView(.animation) { _ in
             let progress = (CACurrentMediaTime() - start) / Self.seconds
             Canvas { context, size in
