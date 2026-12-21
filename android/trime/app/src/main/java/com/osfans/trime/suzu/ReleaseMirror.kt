@@ -6,13 +6,15 @@
 package com.osfans.trime.suzu
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -47,6 +49,7 @@ object ReleaseMirror {
      * 先拿到有效结果的那路胜出，其余取消（阻塞的连接在后台自行超时，不再等它）；都失败时抛出第一路的错误。
      * GitHub 正常时镜像收不到请求。
      */
+    @OptIn(ExperimentalCoroutinesApi::class)
     suspend fun <T> hedged(attempts: List<() -> T>): T {
         require(attempts.isNotEmpty())
         val results = Channel<Pair<Int, Result<T>>>(Channel.UNLIMITED)
@@ -62,7 +65,16 @@ object ReleaseMirror {
         start()
         try {
             while (pending > 0) {
-                val r = if (next < attempts.size) withTimeoutOrNull(hedgeDelayMs) { results.receive() } else results.receive()
+                // 结果与计时用 select 一起等：withTimeoutOrNull 包住 receive 时，结果恰在超时那一刻到达会被丢掉，
+                // pending 减不到 0，其余几路都失败后最后的 receive 会一直等下去
+                val r = if (next < attempts.size) {
+                    select<Pair<Int, Result<T>>?> {
+                        results.onReceive { it }
+                        onTimeout(hedgeDelayMs) { null }
+                    }
+                } else {
+                    results.receive()
+                }
                 if (r == null) {
                     start()
                     continue

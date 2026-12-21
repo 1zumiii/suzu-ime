@@ -55,6 +55,20 @@ class T9Test : BehaviorSpec({
         }
     }
 
+    Given("部分选词（审查 R2）") {
+        Then("编码栏选好的字之后剩几个按键，输入码前面就确认了多少") {
+            T9.confirmedLength("64426", "你426", 1) shouldBe 2
+            T9.confirmedLength("6442669", "你4 26 69", 1) shouldBe 2
+            T9.confirmedLength("64'426", "你426", 1) shouldBe 3
+        }
+        Then("没有已确认的段、或对不上时为 0") {
+            T9.confirmedLength("64426", "64 426", 0) shouldBe 0
+            T9.confirmedLength("64426", "64 426", 6) shouldBe 0
+            T9.confirmedLength("64426", "你好", 2) shouldBe 0
+            T9.confirmedLength("426", "你好啊426", 3) shouldBe 0
+        }
+    }
+
     Given("编码栏") {
         Then("首选的拼音对上输入码时显示拼音，没对上的按键跟在后面") {
             T9.display("64426", "ni hao") shouldBe "ni hao"

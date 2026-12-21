@@ -15,7 +15,10 @@ object T9Display {
     fun apply(snap: EngineSnapshot): EngineSnapshot {
         if (snap.candidates.none { T9.isPinyin(it.comment) }) return snap
         val top = snap.candidates.getOrNull(snap.highlighted) ?: snap.candidates.firstOrNull()
-        val shown = T9.display(snap.rawInput, top?.comment)
+        // 部分选词后：选好的字原样留着，只把后面没确认的那段按拼音显示
+        val comp = snap.composition
+        val done = T9.confirmedLength(snap.rawInput, comp.text, comp.selStart)
+        val shown = T9.display(snap.rawInput.substring(done), top?.comment)?.let { if (done > 0) comp.text.substring(0, comp.selStart) + it else it }
         val composition = if (shown != null && snap.composition.text.isNotEmpty()) {
             Composition(text = shown, cursor = shown.length, selStart = shown.length, selEnd = shown.length)
         } else {

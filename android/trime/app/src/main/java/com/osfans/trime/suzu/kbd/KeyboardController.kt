@@ -46,8 +46,7 @@ class KeyboardController(
         val targetPage = when {
             restarting && state.panel != Panel.None -> state.pageId
             !forcedAscii -> if (wantsNumbers) Pages.NUMBER else Pages.resolve(Pages.HOME)
-            state.pageId == Pages.NUMBER -> Pages.DEFAULT
-            else -> Pages.resolve(state.pageId)
+            else -> Pages.forForcedAscii(state.pageId)
         }
         if (targetPage != state.pageId) {
             applyPageSwitchSideEffects(targetPage)
@@ -89,8 +88,7 @@ class KeyboardController(
                 switchPage(command.page)
             }
             is KeyCommand.T9Pick -> {
-                val option = state.t9Options.getOrNull(command.slot) ?: return
-                T9.pick(state.rawInput, option)?.let(session::replaceInput)
+                state.t9Options.getOrNull(command.slot)?.let(session::pickT9) ?: return
             }
             KeyCommand.ToggleAscii -> session.toggleAscii()
             KeyCommand.ToggleKeyHints -> prefs.toggleKeyHints()

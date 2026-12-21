@@ -210,6 +210,12 @@ object Pages {
         else -> id
     }
 
+    /** 密码、邮箱这类只能输英文的输入框：数字页和九键页都换成 26 键页（九键页在英文状态下只能打数字） */
+    fun forForcedAscii(id: String): String = when (val real = resolve(id)) {
+        NUMBER, T9 -> DEFAULT
+        else -> real
+    }
+
     @Synchronized
     fun get(id: String): Page = resolve(id).let { real ->
         cache.getOrPut(real) { (MainPages.builders[real] ?: MainPages.builders.getValue(DEFAULT))() }

@@ -27,6 +27,12 @@ class T9PageTest : BehaviorSpec({
         val chinese = KeyState()
         fun find(pred: (KeySpec) -> Boolean) = keys.first(pred)
 
+        Then("密码、邮箱这类只能输英文的输入框不停在九键页和数字页（审查 R3）") {
+            Pages.forForcedAscii(Pages.T9) shouldBe Pages.DEFAULT
+            Pages.forForcedAscii(Pages.HOME) shouldBe Pages.DEFAULT
+            Pages.forForcedAscii(Pages.NUMBER) shouldBe Pages.DEFAULT
+            Pages.forForcedAscii(Pages.NUMPAD) shouldBe Pages.NUMPAD
+        }
         Then("主页面是九键页，四行，每行宽度合计 100%") {
             page.id shouldBe Pages.T9
             page.ascii shouldBe AsciiPolicy.Chinese

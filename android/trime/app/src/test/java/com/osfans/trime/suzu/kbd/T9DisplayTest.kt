@@ -32,6 +32,11 @@ class T9DisplayTest : BehaviorSpec({
                 composition = Composition(text = "ni 426"))
             T9Display.apply(picked).composition.text shouldBe "ni 426"
         }
+        Then("部分选词后选好的字原样保留，后面按拼音显示（审查 R2）") {
+            val partial = snap.copy(candidates = listOf(Candidate("好", "hao"), Candidate("号", "hao")),
+                composition = Composition(text = "你426", cursor = 4, selStart = 1, selEnd = 4))
+            T9Display.apply(partial).composition.text shouldBe "你hao"
+        }
         Then("没有拼音注释时原样返回") {
             val plain = snap.copy(candidates = listOf(Candidate("你好")))
             T9Display.apply(plain) shouldBe plain

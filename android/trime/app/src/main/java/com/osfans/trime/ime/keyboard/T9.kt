@@ -59,6 +59,21 @@ object T9 {
     /** 每个键上的字母，[KeySpec] 的标签用 */
     val LETTERS = mapOf('2' to "ABC", '3' to "DEF", '4' to "GHI", '5' to "JKL", '6' to "MNO", '7' to "PQRS", '8' to "TUV", '9' to "WXYZ")
 
+    /**
+     * 部分选词后已确认的那段输入码有多长。Rime 的编码栏在 [selStart] 之前是选好的字，之后是还没确认的按键（音节间可能插了空格），
+     * 数出后面那段的按键数，从输入码末尾往前对。没有已确认的段或对不上时为 0
+     */
+    fun confirmedLength(raw: String, preedit: String, selStart: Int): Int {
+        if (selStart <= 0 || selStart > preedit.length) return 0
+        var keys = preedit.substring(selStart).count { !it.isWhitespace() && it != '\'' }
+        var i = raw.length
+        while (i > 0 && keys > 0) {
+            i--
+            if (raw[i] != '\'') keys--
+        }
+        return if (keys == 0 && i in 1 until raw.length) i else 0
+    }
+
     /** 输入码里第一段还没定下来的数字：[start, end) */
     fun pendingRun(raw: String): IntRange? {
         val start = raw.indexOfFirst { isDigitKey(it) }
