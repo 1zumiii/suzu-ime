@@ -1,0 +1,271 @@
+# 输入会话契约场景。每个场景从空的用户词典开始，默认绘制延迟为 0。
+#
+# 词典    word 词 词频 音节…        tool 音节…（工具候选，文字由引擎决定）
+# 场景    == 名称                    known 理由（现有引擎达不到，新引擎必须做到）
+# 输入框  use N（切到第 N 个，不触发失焦）  blur  host accept|reject（宿主是否接受上屏）
+# 键盘    type 字母   key space|backspace|enter|esc|pageup|pagedown|shift   digit 词（按它显示的数字）
+# 鼠标    click 词   click_first（选中的文字记为 $）   forget 词
+# 时间    delay 毫秒（绘制延迟）   advance 毫秒   late 编码 词（模型为该编码算出的结果现在才回来）
+# 其他    redraw（重取快照）  receipt_again（重复回执）  restart  restore 词 音节…  mark（记下显示的页）
+# 断言    expect doc|commits|composition|first|has|lacks|learned|same_page|other_page|no_cands
+#         composition 忽略空格与隔音符；has 等只看显示出来的页
+
+word 我 500 wo
+word 窝 100 wo
+word 想 300 xiang
+word 去 300 qu
+word 想去 400 xiang qu
+word 你 400 ni
+word 好 300 hao
+word 你好 900 ni hao
+word 星 100 xing
+word 行 300 xing
+word 河 100 he
+word 和 300 he
+word 西 300 xi
+word 安 300 an
+word 西安 500 xi an
+word 先 400 xian
+word 是 700 shi
+word 时 600 shi
+word 事 500 shi
+word 市 400 shi
+word 式 300 shi
+word 室 200 shi
+word 石 100 shi
+tool ri qi
+
+== 整词上屏一次，学习一次
+type nihao
+expect first 你好
+key space
+expect doc 你好
+expect commits 1
+expect no_cands
+expect learned 你好 1
+
+== 分段选词只在最后上屏
+type woxiangqu
+click 我
+expect doc
+expect commits 0
+expect composition 我xiangqu
+click 想去
+expect doc 我想去
+expect commits 1
+expect composition
+expect learned 我想去 1
+
+== 选了一半不学习
+type woxiangqu
+click 我
+key esc
+key esc
+expect doc
+expect composition
+expect learned 我 0
+expect learned 我想去 0
+
+== 数字键选中显示的词
+type wo
+digit 窝
+expect doc 窝
+
+== 退格撤销刚选的一段
+type woxiangqu
+click 我
+key backspace
+expect composition woxiangqu
+expect has 我
+click 我
+click 想去
+expect doc 我想去
+
+== 取消后 Shift 只上屏新输入
+type woxiangqu
+click 我
+key esc
+key esc
+type abc
+key shift
+expect doc abc
+
+== 工具候选上屏后 Shift 只上屏新输入
+type riqi
+click_first
+expect doc $
+type abc
+key shift
+expect doc $abc
+expect commits 2
+
+== 回车上屏原码
+type nihao
+key enter
+expect doc nihao
+expect learned 你好 0
+
+== 隔音符限定切分
+type xian
+expect has 先
+key esc
+type xi'an
+expect has 西安
+expect lacks 先
+
+== 翻页不上屏不学习
+type shi
+mark
+key pagedown
+expect other_page
+key pageup
+expect same_page
+expect commits 0
+key pagedown
+digit 室
+expect doc 室
+expect learned 室 1
+
+== 重取快照不重复上屏
+type nihao
+key space
+redraw
+redraw
+expect doc 你好
+expect commits 1
+
+== 重复回执只学习一次
+type nihao
+key space
+receipt_again
+expect learned 你好 1
+
+== 宿主拒绝上屏则不学习
+known C ABI 没有上屏回执，核心发出文字即学习
+host reject
+type nihao
+key space
+expect doc
+expect learned 你好 0
+
+== 旧页的点击不能选中新词
+known SUZU_CMD_SELECT 只有页内下标，没有页令牌
+delay 50
+type ni
+advance 50
+expect first 你
+key backspace
+key backspace
+type wo
+click 你
+advance 50
+expect doc
+expect composition wo
+
+== 同一组合里旧段的点击不能选中下一段
+known SUZU_CMD_SELECT 只有页内下标，没有页令牌
+delay 50
+type woxiangqu
+advance 50
+click 我
+click 我
+advance 50
+expect doc
+expect composition 我xiangqu
+
+== 双击同一候选只上屏一次
+delay 50
+type nihao
+advance 50
+click 你好
+click 你好
+advance 50
+expect doc 你好
+expect commits 1
+
+== 迟到的旧查询结果不改变当前组合
+type ni
+type hao
+mark
+late ni 呢
+expect same_page
+expect composition nihao
+expect commits 0
+
+== 迟到的当前查询结果不改动已显示的页
+type shi
+mark
+late shi 石
+expect same_page
+digit 时
+expect doc 时
+
+== 两个输入框交错输入互不影响
+use 0
+type woxiangqu
+click 我
+use 1
+type nihao
+use 0
+expect composition 我xiangqu
+click 想去
+use 1
+expect composition nihao
+key space
+expect doc 你好
+use 0
+expect doc 我想去
+
+== 上屏后立刻退格，撤回刚学的词
+type nihao
+key space
+key backspace
+expect doc 你
+expect learned 你好 0
+
+== 上屏后继续输入再删，不撤回学习
+type nihao
+key space
+type wo
+key backspace
+key backspace
+key backspace
+expect doc 你
+expect learned 你好 1
+
+== 学到的词重启后仍可召回
+type xinghe
+click 星
+click 河
+expect doc 星河
+restart
+type xinghe
+expect has 星河
+click 星河
+expect doc 星河星河
+expect learned 星河 2
+
+== 删除的词重启后不复活，恢复后可召回
+type xinghe
+click 星
+click 河
+type xinghe
+expect has 星河
+forget 星河
+expect lacks 星河
+key esc
+restart
+type xinghe
+expect lacks 星河
+key esc
+restore 星河 xing he
+type xinghe
+expect has 星河
+
+== 失焦后不留半截组合
+type wo
+blur
+expect composition
+expect no_cands
+type ni
+expect composition ni

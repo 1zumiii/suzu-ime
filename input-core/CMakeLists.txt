@@ -201,6 +201,28 @@ if(SUZU_INPUT_CORE_TESTS)
   endif()
   add_test(NAME suzu_abi_smoke COMMAND suzu_abi_smoke)
 
+  # 输入会话契约（ime-136）：同一份场景分别跑在参考引擎与现有引擎上。参考引擎不依赖 Rime，并注入故障核对场景确实抓得到
+  set(_suzu_contract_scenarios "${CMAKE_CURRENT_SOURCE_DIR}/tests/contract/scenarios.txt")
+  add_executable(suzu_contract_reference_test tests/contract/reference_test.cpp tests/contract/runner.cpp)
+  add_executable(suzu_contract_abi_test EXCLUDE_FROM_ALL tests/contract/abi_test.cpp tests/contract/runner.cpp)
+  foreach(t suzu_contract_reference_test suzu_contract_abi_test)
+    suzu_utf8_codepage(${t})
+    target_include_directories(${t} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    if(MSVC)
+      target_compile_options(${t} PRIVATE /utf-8 /Zc:preprocessor)
+    endif()
+  endforeach()
+  add_test(NAME suzu_contract_reference_test COMMAND suzu_contract_reference_test "${_suzu_contract_scenarios}")
+  if(SUZU_INPUT_CORE_WITH_RIME AND SUZU_INPUT_CORE_WITH_AI)   # 原生管线随 AI 一起编译
+    set_target_properties(suzu_contract_abi_test PROPERTIES EXCLUDE_FROM_ALL FALSE)
+    target_link_libraries(suzu_contract_abi_test PRIVATE suzu_input_core)
+    if(APPLE)
+      set_target_properties(suzu_contract_abi_test PROPERTIES BUILD_RPATH "${SUZU_RIME_LIB_DIR};${SUZU_RIME_LIB_DIR}/rime-plugins;${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
+    add_test(NAME suzu_contract_abi_test
+      COMMAND suzu_contract_abi_test "${_suzu_contract_scenarios}" "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/contract")
+  endif()
+
   if(SUZU_INPUT_CORE_WITH_RIME)
     add_executable(suzu_input_core_test tests/input_core_test.cpp)
     suzu_utf8_codepage(suzu_input_core_test)
