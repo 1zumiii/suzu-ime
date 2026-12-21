@@ -41,7 +41,7 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
     private string _currentTag = "appearance";
 
     /// <summary>这些页面的内容自动同步，不需要“刷新”；服务离线时仍然显示，好让用户连上后重试。</summary>
-    private static readonly HashSet<string> NoRefreshTags = new(StringComparer.Ordinal) { "features", "shortcuts", "mapping", "workshop", "migration" };
+    private static readonly HashSet<string> NoRefreshTags = new(StringComparer.Ordinal) { "features", "shortcuts", "mapping", "workshop", "migration", "about" };
 
     public bool ShowRefresh => _offlineMessage != null || !NoRefreshTags.Contains(CurrentTag);
 
@@ -66,7 +66,7 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
     /// <summary>更新检查。为 null 时不显示新版本标记（单测、开发时直接运行）。</summary>
     public IUpdater? Updater { get; init; }
 
-    /// <summary>有新版本时导航里“状态与诊断”上的标记。</summary>
+    /// <summary>有新版本时导航里“关于”上的标记。</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasUpdateBadge))]
     private string _updateBadgeVersion = "";
@@ -195,13 +195,20 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
         }
     }
 
-    /// <summary>首次显示窗口时调用：先同步服务状态。</summary>
+    /// <summary>首次显示窗口时调用：先同步服务状态，并启动应用级网络线路探测。</summary>
     public async Task InitializeAsync()
     {
+        NetworkRoutes.Shared.BindDefault();
         RefreshUpdateBadge();
-        _ = CheckUpdateIfDueAsync();
+        // 先并发探测各站点与 CDN 线路，各功能共用结果；再静默查更新与词库更新，避免原站不通时傻等
+        _ = RunStartupNetworkChecksAsync();
         await RefreshStatusAsync();
-        // 不等用户打开词库页，启动时就查一次词库更新，有新版本在导航上标出来
+    }
+
+    private async Task RunStartupNetworkChecksAsync()
+    {
+        await NetworkRoutes.Shared.ProbeIfNeededAsync();
+        _ = CheckUpdateIfDueAsync();
         if (_sections.TryGetValue("dicts", out NavSection? dicts) && dicts.Page is DictsViewModel vm)
             _ = vm.CheckPackUpdateOnStartupAsync();
     }

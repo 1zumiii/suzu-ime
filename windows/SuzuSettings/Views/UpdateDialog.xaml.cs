@@ -8,10 +8,10 @@ using SuzuSettings.ViewModels;
 
 namespace SuzuSettings.Views;
 
-/// <summary>更新弹窗：见 <see cref="StatusViewModel"/> 的更新弹窗部分。</summary>
+/// <summary>更新弹窗：见 <see cref="AboutViewModel"/> 的更新弹窗部分。</summary>
 public sealed partial class UpdateDialog : ContentDialog
 {
-    public UpdateDialog(XamlRoot root, StatusViewModel viewModel)
+    public UpdateDialog(XamlRoot root, AboutViewModel viewModel)
     {
         ViewModel = viewModel;
         InitializeComponent();
@@ -33,17 +33,17 @@ public sealed partial class UpdateDialog : ContentDialog
         };
     }
 
-    public StatusViewModel ViewModel { get; }
+    public AboutViewModel ViewModel { get; }
 
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
     {
         switch (e.PropertyName)
         {
-            case nameof(StatusViewModel.DialogNotes):
+            case nameof(AboutViewModel.DialogNotes):
                 RenderNotes();
                 break;
-            case nameof(StatusViewModel.DialogStatusIsError):
-            case nameof(StatusViewModel.LaunchedInstaller):
+            case nameof(AboutViewModel.DialogStatusIsError):
+            case nameof(AboutViewModel.LaunchedInstaller):
                 UpdateStatusLook();
                 break;
         }

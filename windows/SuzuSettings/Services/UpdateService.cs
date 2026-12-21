@@ -231,12 +231,11 @@ public static class UpdateService
     public static async Task<ReleaseInfo?> FetchLatestAsync(SemVer? current, CancellationToken ct)
     {
         if (DevReleasesApi() != null) return await FetchFromGitHubAsync(current, ct);
-        // 延迟竞速：先问 GitHub，1 秒还没结果再加读 Suzu 镜像的清单，先拿到的就用；两边都失败时报 GitHub 的错误
-        return await ReleaseMirror.HedgedAsync(new Func<CancellationToken, Task<ReleaseInfo?>>[]
-        {
+        // 按应用级资源线路在 GitHub 与 Suzu 镜像间延迟竞速
+        return await ReleaseMirror.HedgedResourceAsync<ReleaseInfo?>(
             c => FetchFromGitHubAsync(current, c),
             async c => await ReleaseMirror.FetchAsync(current, c) ?? throw new HttpRequestException("镜像清单读取失败"),
-        }, ct);
+            ct);
     }
 
     private static async Task<ReleaseInfo?> FetchFromGitHubAsync(SemVer? current, CancellationToken ct)
@@ -356,17 +355,34 @@ public static class UpdateService
     public static async Task<string> DownloadAsync(
         ReleaseInfo release, SemVer? current, IProgress<double>? progress, CancellationToken ct)
     {
+        // 镜像地址：按当前镜像线路偏好（Cloudflare / EdgeOne）依次尝试
+        if (release.AssetUrl.StartsWith(ReleaseMirror.Base, StringComparison.Ordinal) ||
+            release.AssetUrl.StartsWith(ReleaseMirror.BackupBase, StringComparison.Ordinal))
+        {
+            return await ReleaseMirror.FirstOfAsync(ReleaseMirror.Alternates(release.AssetUrl),
+                url => DownloadFromAsync(release, url, release.AssetSha256, current, progress, ct), ct);
+        }
+
+        // 应用级线路偏好走镜像时，先走镜像，失败再兜底 GitHub
+        if (release.AssetUrl.StartsWith("https://github.com/", StringComparison.Ordinal) &&
+            NetworkRoutes.Shared.Snapshot.PrefersMirrorForResources &&
+            await ReleaseMirror.FetchAsync(current, ct) is { } preferredMirror &&
+            preferredMirror.AssetName == release.AssetName)
+        {
+            try
+            {
+                return await ReleaseMirror.FirstOfAsync(ReleaseMirror.Alternates(preferredMirror.AssetUrl),
+                    url => DownloadFromAsync(release, url, release.AssetSha256 ?? preferredMirror.AssetSha256, current, progress, ct), ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested &&
+                                       ex is HttpRequestException or IOException or InvalidDataException or TaskCanceledException)
+            {
+            }
+        }
+
         try
         {
             return await DownloadFromAsync(release, release.AssetUrl, release.AssetSha256, current, progress, ct);
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested &&
-                                   release.AssetUrl.StartsWith(ReleaseMirror.Base, StringComparison.Ordinal) &&
-                                   ex is HttpRequestException or IOException or InvalidDataException or TaskCanceledException)
-        {
-            // 发布信息本来就取自镜像（GitHub 整个连不上）：Cloudflare 那条线下载失败时换 EdgeOne
-            return await ReleaseMirror.FirstOfAsync(ReleaseMirror.Alternates(release.AssetUrl).Skip(1),
-                url => DownloadFromAsync(release, url, release.AssetSha256, current, progress, ct), ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested &&
                                    release.AssetUrl.StartsWith("https://github.com/", StringComparison.Ordinal) &&

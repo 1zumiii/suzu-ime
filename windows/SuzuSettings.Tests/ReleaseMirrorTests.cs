@@ -118,6 +118,46 @@ public class ReleaseMirrorTests
             _ => Task.FromException<string>(new HttpRequestException("down")), CancellationToken.None));
     }
 
+    [Fact]
+    public void NetworkRoutesSwitchAutomaticallyAndRespectManualPreference()
+    {
+        try
+        {
+            NetworkRoutes.Shared.ResetForTesting();
+            // 自动模式：GitHub 不通切 Cloudflare，Cloudflare 也不通切 EdgeOne
+            var downGitHub = new Dictionary<RouteEndpoint, RouteProbeStatus>
+            {
+                [RouteEndpoint.GitHub] = RouteProbeStatus.Unreachable,
+                [RouteEndpoint.Cloudflare] = RouteProbeStatus.Reachable(90),
+                [RouteEndpoint.EdgeOne] = RouteProbeStatus.Reachable(110),
+                [RouteEndpoint.HuggingFace] = RouteProbeStatus.Unreachable,
+                [RouteEndpoint.HfMirror] = RouteProbeStatus.Reachable(85),
+            };
+            NetworkRoutes.Shared.ApplyForTesting(new NetworkRouteConfig(), downGitHub);
+            NetworkRouteSnapshot snap = NetworkRoutes.Shared.Snapshot;
+            Assert.Equal(new[] { RouteEndpoint.Cloudflare, RouteEndpoint.EdgeOne, RouteEndpoint.GitHub }, snap.OrderedResourceEndpoints());
+            Assert.True(snap.PrefersMirrorForResources);
+            Assert.Equal(RouteEndpoint.HfMirror, snap.OrderedModelEndpoints()[0]);
+
+            // 手动指定 EdgeOne 与 Cloudflare 模型线路
+            NetworkRoutes.Shared.ApplyForTesting(
+                new NetworkRouteConfig { ResourceRoute = ResourceRoutePreference.EdgeOne, ModelRoute = ModelRoutePreference.Cloudflare },
+                new Dictionary<RouteEndpoint, RouteProbeStatus>
+                {
+                    [RouteEndpoint.GitHub] = RouteProbeStatus.Reachable(50),
+                    [RouteEndpoint.HuggingFace] = RouteProbeStatus.Reachable(50),
+                });
+            Assert.Equal("https://mirror.suzu-ime.com/blob/" + Hex, ReleaseMirror.Alternates(ReleaseMirror.BlobUrl(Hex))[0]);
+            var pairs = NetworkRoutes.Shared.OrderedModelPairs("IzumiThe3rd/Suzu-UER6-PG200", new string('0', 40), "suzu.gguf", "suzu.vocab.txt", Hex, Hex);
+            Assert.StartsWith("https://download.suzu-ime.com/blob/", pairs[0].Model);
+            Assert.Equal(4, pairs.Count);
+        }
+        finally
+        {
+            NetworkRoutes.Shared.ResetForTesting();
+        }
+    }
+
     [Theory]
     [InlineData("{}")]
     [InlineData("[]")]

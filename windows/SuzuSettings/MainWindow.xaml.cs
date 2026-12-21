@@ -125,11 +125,11 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>--preview-update：切到“状态与诊断”，用内置说明打开更新弹窗。</summary>
+    /// <summary>--preview-update：切到“关于”，用内置说明打开更新弹窗。</summary>
     public void ShowUpdatePreview()
     {
-        SelectPage("status");
-        (ViewModel.PageFor("status") as StatusViewModel)?.ShowUpdatePreview();
+        SelectPage("about");
+        (ViewModel.PageFor("about") as AboutViewModel)?.ShowUpdatePreview();
     }
 
     /// <summary>选中 Tag 为 tag 的导航项；没有这一项返回 false。</summary>
@@ -373,6 +373,7 @@ public sealed partial class MainWindow : Window
             FormulaWorkshopViewModel => typeof(FormulaWorkshopPage),
             MigrationViewModel => typeof(MigrationPage),
             StatusViewModel => typeof(StatusPage),
+            AboutViewModel => typeof(AboutPage),
             _ => null,
         };
         // 输入功能、快捷键、AI 与排序是同一个页面类型。Frame 自带的切换动画在同类型页面之间

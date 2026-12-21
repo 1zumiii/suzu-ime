@@ -13,21 +13,23 @@ public sealed partial class StatusViewModel : PageViewModelBase
     private readonly ISettingsService _service;
     private readonly IStatusSource _status;
     private readonly IFolderLauncher _launcher;
-    private readonly IUpdater? _updater;
+    private readonly SynchronizationContext? _uiContext;
+    private bool _bindingRoutes;
 
     public StatusViewModel(
         ISettingsService service,
         IFeedbackService feedback,
         IBusyService busy,
         IStatusSource status,
-        IFolderLauncher launcher,
-        IUpdater? updater = null)
+        IFolderLauncher launcher)
         : base(feedback, busy)
     {
         _service = service;
         _status = status;
         _launcher = launcher;
-        _updater = updater;
+        _uiContext = SynchronizationContext.Current;
+        NetworkRoutes.Shared.Changed += OnNetworkRoutesChanged;
+        BindNetworkRoutes(NetworkRoutes.Shared.Snapshot);
     }
 
     [ObservableProperty]
@@ -51,340 +53,153 @@ public sealed partial class StatusViewModel : PageViewModelBase
     protected override Task OnActivateAsync(CancellationToken cancellationToken)
     {
         BindStatus(_status.CurrentStatus);
-        BindUpdateState();
+        BindNetworkRoutes(NetworkRoutes.Shared.Snapshot);
         return Task.CompletedTask;
     }
 
-    // ---------------------------------------------------------------- 版本与更新
+    // ---------------------------------------------------------------- 网络线路
 
-    /// <summary>本机装的是安装包（查得到版本）才提供更新；开发时直接运行不检查。</summary>
-    public bool CanUpdate => _updater?.InstalledVersion != null;
-
-    [ObservableProperty]
-    private string _versionText = Placeholder;
-
-    [ObservableProperty]
-    private string _updateText = "";
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasUpdate))]
-    private ReleaseInfo? _availableUpdate;
-
-    public bool HasUpdate => AvailableUpdate != null;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanInstall))]
-    [NotifyPropertyChangedFor(nameof(IsNotDownloading))]
-    private bool _isDownloading;
-
-    public bool IsNotDownloading => !IsDownloading;
-
-    public bool CanInstall => HasUpdate && !IsDownloading;
-
-    [ObservableProperty]
-    private double _downloadPercent;
-
-    /// <summary>状态页“发现新版本”一行：版本号与安装包大小。</summary>
-    public string UpdateSummaryText => AvailableUpdate is { } rel
-        ? rel.AssetSize > 0 ? $"发现新版本 {rel.Version} · {FormatBytes(rel.AssetSize)}" : $"发现新版本 {rel.Version}"
-        : "";
-
-    // ---------------------------------------------------------------- 更新弹窗
-
-    /// <summary>
-    /// 打开更新弹窗，由状态页设置（页面没打开时为 null，要弹的请求先记下，页面打开后补弹）。
-    /// 手动检查发现新版本时自动弹出；自动检查只在状态页显示“发现新版本〔查看更新〕”。
-    /// </summary>
-    public Func<Task>? ShowUpdateDialog
+    public IReadOnlyList<string> ResourceRouteOptions { get; } = new[]
     {
-        get => _showUpdateDialog;
-        set
+        "自动",
+        "GitHub",
+        "Cloudflare 镜像",
+        "EdgeOne 镜像",
+    };
+
+    public IReadOnlyList<string> ModelRouteOptions { get; } = new[]
+    {
+        "自动",
+        "Hugging Face",
+        "HF-Mirror",
+        "Cloudflare 镜像",
+        "EdgeOne 镜像",
+    };
+
+    [ObservableProperty]
+    private int _selectedResourceRouteIndex;
+
+    [ObservableProperty]
+    private int _selectedModelRouteIndex;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasResourceRouteHint))]
+    private string _resourceRouteHint = "";
+
+    public bool HasResourceRouteHint => ResourceRouteHint.Length > 0;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasModelRouteHint))]
+    private string _modelRouteHint = "";
+
+    public bool HasModelRouteHint => ModelRouteHint.Length > 0;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanProbeRoutes))]
+    private bool _isProbingRoutes;
+
+    public bool CanProbeRoutes => !IsProbingRoutes;
+
+    [ObservableProperty]
+    private string _gitHubStatusText = "未探测";
+
+    [ObservableProperty]
+    private string _cloudflareStatusText = "未探测";
+
+    [ObservableProperty]
+    private string _edgeOneStatusText = "未探测";
+
+    [ObservableProperty]
+    private string _huggingFaceStatusText = "未探测";
+
+    [ObservableProperty]
+    private string _hfMirrorStatusText = "未探测";
+
+    /// <summary>供页面刷新状态圆点与文字颜色。</summary>
+    public NetworkRouteSnapshot CurrentRoutesSnapshot { get; private set; } = NetworkRouteSnapshot.Initial();
+
+    partial void OnSelectedResourceRouteIndexChanged(int value)
+    {
+        if (_bindingRoutes) return;
+        ResourceRoutePreference pref = value switch
         {
-            _showUpdateDialog = value;
-            if (value != null && _dialogPending)
-            {
-                _dialogPending = false;
-                _ = value();
-            }
-        }
+            1 => ResourceRoutePreference.GitHub,
+            2 => ResourceRoutePreference.Cloudflare,
+            3 => ResourceRoutePreference.EdgeOne,
+            _ => ResourceRoutePreference.Auto,
+        };
+        NetworkRoutes.Shared.SetResourceRoute(pref);
     }
 
-    private Func<Task>? _showUpdateDialog;
-    private bool _dialogPending;
-
-    /// <summary>弹窗里显示的版本（新版本或预览数据）。</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(DialogTitle))]
-    [NotifyPropertyChangedFor(nameof(DialogSubtitle))]
-    private ReleaseInfo? _dialogRelease;
-
-    public string DialogTitle => DialogRelease is { } rel ? $"Suzu {rel.Version} 可用" : "";
-
-    public string DialogSubtitle
+    partial void OnSelectedModelRouteIndexChanged(int value)
     {
-        get
+        if (_bindingRoutes) return;
+        ModelRoutePreference pref = value switch
         {
-            if (DialogRelease is not { } rel) return "";
-            var parts = new List<string> { $"当前版本 {_updater?.InstalledVersion?.ToString() ?? "开发版"}" };
-            if (rel.AssetSize > 0) parts.Add(FormatBytes(rel.AssetSize));
-            if (rel.Title.Length > 0) parts.Add(rel.Title);
-            return string.Join(" · ", parts);
-        }
-    }
-
-    /// <summary>弹窗正文：截掉“下载”一节后的说明；没有说明时给一句提示。</summary>
-    public string DialogNotes => DialogRelease is { Notes.Length: > 0 } rel ? ReleaseNotes.TrimmedForApp(rel.Notes) : "此版本没有更新说明。";
-
-    /// <summary>预览数据（--preview-update）：不下载，不写更新状态。</summary>
-    [ObservableProperty]
-    private bool _isPreview;
-
-    /// <summary>弹窗底部的提示：下载进度、出错原因、安装程序已打开、预览数据说明。</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasDialogStatus))]
-    private string _dialogStatus = "";
-
-    public bool HasDialogStatus => DialogStatus.Length > 0;
-
-    [ObservableProperty]
-    private bool _dialogStatusIsError;
-
-    /// <summary>安装程序已打开，可以“重新打开安装程序”。</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanDownloadInDialog))]
-    private string? _launchedInstaller;
-
-    public bool CanDownloadInDialog => !IsDownloading && LaunchedInstaller == null;
-
-    partial void OnIsDownloadingChanged(bool value) => OnPropertyChanged(nameof(CanDownloadInDialog));
-
-    private CancellationTokenSource? _downloadCts;
-
-    partial void OnDialogReleaseChanged(ReleaseInfo? value) => OnPropertyChanged(nameof(DialogNotes));
-
-    private void RequestUpdateDialog()
-    {
-        if (DialogRelease == null) return;
-        if (_showUpdateDialog != null) _ = _showUpdateDialog();
-        else _dialogPending = true;
-    }
-
-    /// <summary>状态页“查看更新”。</summary>
-    [RelayCommand]
-    private void ShowUpdate()
-    {
-        if (AvailableUpdate is not { } rel) return;
-        if (!IsPreview && !Equals(DialogRelease, rel))
-        {
-            DialogRelease = rel;
-            LaunchedInstaller = null;
-            if (!IsDownloading) DialogStatus = "";
-        }
-        RequestUpdateDialog();
-    }
-
-    /// <summary>用内置的 v1.7.0 说明打开更新弹窗，供查看界面（--preview-update）；不下载，不写更新状态。</summary>
-    public void ShowUpdatePreview()
-    {
-        IsPreview = true;
-        DialogStatus = "";
-        DialogStatusIsError = false;
-        LaunchedInstaller = null;
-        DialogRelease = ReleaseNotes.PreviewRelease(_updater?.InstalledVersion);
-        RequestUpdateDialog();
-    }
-
-    /// <summary>弹窗关上了：预览结束，回到真实的更新状态。</summary>
-    public void OnUpdateDialogClosed()
-    {
-        if (!IsPreview) return;
-        IsPreview = false;
-        DialogStatus = "";
-        DialogRelease = AvailableUpdate;
+            1 => ModelRoutePreference.HuggingFace,
+            2 => ModelRoutePreference.HfMirror,
+            3 => ModelRoutePreference.Cloudflare,
+            4 => ModelRoutePreference.EdgeOne,
+            _ => ModelRoutePreference.Auto,
+        };
+        NetworkRoutes.Shared.SetModelRoute(pref);
     }
 
     [RelayCommand]
-    private void CancelDownload() => _downloadCts?.Cancel();
+    private Task ProbeRoutesAsync() => NetworkRoutes.Shared.ProbeAllAsync();
 
-    [RelayCommand]
-    private void ReopenInstaller()
+    private void OnNetworkRoutesChanged()
     {
-        if (_updater == null || LaunchedInstaller is not { } path) return;
-        try
-        {
-            _updater.LaunchInstaller(path);
-        }
-        catch (Exception ex)
-        {
-            ErrorLog.Write(nameof(StatusViewModel), ex);
-            DialogStatus = "没能打开安装程序：" + ErrorLog.FirstLine(ex.Message);
-            DialogStatusIsError = true;
-        }
+        NetworkRouteSnapshot snap = NetworkRoutes.Shared.Snapshot;
+        if (_uiContext != null) _uiContext.Post(_ => BindNetworkRoutes(snap), null);
+        else BindNetworkRoutes(snap);
     }
 
-    /// <summary>
-    /// 下载进度：有界面线程时投递回界面线程（同 Progress&lt;T&gt;），没有时（单测）直接调用，
-    /// 避免进度回调晚于“已打开安装程序”落到线程池上、把提示改回“正在下载”。
-    /// </summary>
-    private sealed class UiProgress<T>(Action<T> handler) : IProgress<T>
+    private void BindNetworkRoutes(NetworkRouteSnapshot snap)
     {
-        private readonly SynchronizationContext? _context = SynchronizationContext.Current;
-
-        public void Report(T value)
+        CurrentRoutesSnapshot = snap;
+        _bindingRoutes = true;
+        SelectedResourceRouteIndex = snap.Config.ResourceRoute switch
         {
-            if (_context == null) handler(value);
-            else _context.Post(_ => handler(value), null);
-        }
+            ResourceRoutePreference.GitHub => 1,
+            ResourceRoutePreference.Cloudflare => 2,
+            ResourceRoutePreference.EdgeOne => 3,
+            _ => 0,
+        };
+        SelectedModelRouteIndex = snap.Config.ModelRoute switch
+        {
+            ModelRoutePreference.HuggingFace => 1,
+            ModelRoutePreference.HfMirror => 2,
+            ModelRoutePreference.Cloudflare => 3,
+            ModelRoutePreference.EdgeOne => 4,
+            _ => 0,
+        };
+        _bindingRoutes = false;
+
+        ResourceRouteHint = snap.Config.ResourceRoute == ResourceRoutePreference.Auto && snap.LastProbedAt != null
+            ? $"当前使用：{NetworkRoutes.DisplayName(snap.EffectiveResourceEndpoint)}"
+            : "";
+        ModelRouteHint = snap.Config.ModelRoute == ModelRoutePreference.Auto && snap.LastProbedAt != null
+            ? $"当前使用：{NetworkRoutes.DisplayName(snap.EffectiveModelEndpoint)}"
+            : "";
+        IsProbingRoutes = snap.IsProbing;
+        GitHubStatusText = FormatProbe(snap.StatusOf(RouteEndpoint.GitHub));
+        CloudflareStatusText = FormatProbe(snap.StatusOf(RouteEndpoint.Cloudflare));
+        EdgeOneStatusText = FormatProbe(snap.StatusOf(RouteEndpoint.EdgeOne));
+        HuggingFaceStatusText = FormatProbe(snap.StatusOf(RouteEndpoint.HuggingFace));
+        HfMirrorStatusText = FormatProbe(snap.StatusOf(RouteEndpoint.HfMirror));
+        OnPropertyChanged(nameof(CurrentRoutesSnapshot));
     }
 
-    internal static string FormatBytes(long bytes) =>
-        bytes >= 1_000_000 ? $"{bytes / 1_000_000.0:0.0} MB" : bytes >= 1_000 ? $"{bytes / 1_000.0:0} KB" : $"{bytes} 字节";
-
-    private bool _bindingAutoCheck;
-
-    [ObservableProperty]
-    private bool _autoCheck = true;
-
-    partial void OnAvailableUpdateChanged(ReleaseInfo? value)
+    private static string FormatProbe(RouteProbeStatus status) => status.Kind switch
     {
-        OnPropertyChanged(nameof(CanInstall));
-        OnPropertyChanged(nameof(UpdateSummaryText));
-        if (!IsPreview && !IsDownloading && !Equals(DialogRelease, value))
-        {
-            DialogRelease = value;
-            LaunchedInstaller = null;
-            DialogStatus = "";
-        }
-    }
+        RouteProbeKind.Probing => "探测中…",
+        RouteProbeKind.Reachable => $"{status.LatencyMs} ms",
+        RouteProbeKind.Unreachable => "不可用",
+        _ => "未探测",
+    };
 
-    partial void OnAutoCheckChanged(bool value)
-    {
-        if (_bindingAutoCheck || _updater == null) return;
-        _updater.SaveState(_updater.LoadState() with { AutoCheckEnabled = value });
-    }
-
-    /// <summary>更新状态变了（检查、跳过）时通知壳层刷新导航上的新版本标记。</summary>
-    public Action? UpdateStateChanged { get; init; }
-
-    private void BindUpdateState()
-    {
-        if (_updater == null) return;
-        UpdateStateChanged?.Invoke();
-        SemVer? current = _updater.InstalledVersion;
-        VersionText = current?.ToString() ?? "开发版（未安装）";
-        UpdateState state = _updater.LoadState();
-        _bindingAutoCheck = true;
-        AutoCheck = state.AutoCheckEnabled;
-        _bindingAutoCheck = false;
-        AvailableUpdate = UpdateService.AvailableUpdate(state, current);
-        UpdateText = AvailableUpdate is { } rel
-            ? $"有新版本 {rel.Version}"
-            : state.LastCheckedAt != null ? "已是最新版本" : "";
-        CheckUpdateTip = state.LastCheckedAt is { } at ? $"上次检查：{at.ToLocalTime():yyyy-MM-dd HH:mm}" : "还没有检查过";
-    }
-
-    /// <summary>“检查更新”按钮的提示：上次检查的时间。</summary>
-    [ObservableProperty]
-    private string _checkUpdateTip = "还没有检查过";
-
-    [RelayCommand]
-    private Task CheckUpdateAsync() =>
-        BusyAsync(async () =>
-        {
-            if (_updater == null || _updater.InstalledVersion is not { } current) return;
-            ReleaseInfo? latest = await _updater.FetchLatestAsync(CancellationToken.None);
-            UpdateState state = _updater.LoadState() with { LastCheckedAt = DateTimeOffset.Now, CachedLatest = latest };
-            // 手动检查时取消“跳过”，让用户能装上刚跳过的版本
-            if (latest != null && state.SkippedVersion == latest.Version) state = state with { SkippedVersion = null };
-            _updater.SaveState(state);
-            BindUpdateState();
-            if (AvailableUpdate == null)
-            {
-                Feedback.Show(FeedbackSeverity.Success, $"已是最新版本 {current}", "");
-            }
-            else if (!IsPreview)
-            {
-                // 手动检查发现新版本：直接弹出更新说明
-                DialogRelease = AvailableUpdate;
-                RequestUpdateDialog();
-            }
-        });
-
-    [RelayCommand]
-    private async Task InstallUpdateAsync()
-    {
-        if (IsPreview)
-        {
-            DialogStatus = "这是预览数据，不会下载或安装。";
-            DialogStatusIsError = false;
-            return;
-        }
-        if (_updater == null || AvailableUpdate is not { } rel || IsDownloading) return;
-        IsDownloading = true;
-        DownloadPercent = 0;
-        DialogStatusIsError = false;
-        DialogStatus = "正在下载…";
-        UpdateText = $"正在下载 {rel.Version}";
-        _downloadCts?.Dispose();
-        _downloadCts = new CancellationTokenSource();
-        try
-        {
-            bool finished = false;
-            var progress = new UiProgress<double>(p =>
-            {
-                if (finished) return;
-                DownloadPercent = p * 100;
-                if (rel.AssetSize > 0)
-                {
-                    DialogStatus = $"正在下载… {FormatBytes((long)(p * rel.AssetSize))} / {FormatBytes(rel.AssetSize)}";
-                }
-            });
-            string installer = await _updater.DownloadAsync(rel, progress, _downloadCts.Token);
-            finished = true;
-            UpdateText = $"{rel.Version} 已下载，正在打开安装程序";
-            _updater.LaunchInstaller(installer);
-            LaunchedInstaller = installer;
-            DialogStatus = "已打开安装程序，请按提示完成更新。";
-        }
-        catch (OperationCanceledException)
-        {
-            UpdateText = $"有新版本 {rel.Version}";
-            DialogStatus = "";
-        }
-        catch (Exception ex)
-        {
-            ErrorLog.Write(nameof(StatusViewModel), ex);
-            UpdateText = $"有新版本 {rel.Version}";
-            DialogStatus = "没能下载新版本：" + ErrorLog.FirstLine(ex.Message);
-            DialogStatusIsError = true;
-            Feedback.Show(FeedbackSeverity.Error, "没能下载新版本", ErrorLog.FirstLine(ex.Message));
-        }
-        finally
-        {
-            IsDownloading = false;
-        }
-    }
-
-    [RelayCommand]
-    private void SkipUpdate()
-    {
-        if (IsPreview)
-        {
-            OnUpdateDialogClosed();
-            return;
-        }
-        if (_updater == null || AvailableUpdate is not { } rel) return;
-        _updater.SaveState(_updater.LoadState() with { SkippedVersion = rel.Version });
-        BindUpdateState();
-        Feedback.Show(FeedbackSeverity.Informational, $"已跳过 {rel.Version}", "");
-    }
-
-    [RelayCommand]
-    private void OpenReleaseNotes()
-    {
-        string url = (DialogRelease ?? AvailableUpdate)?.HtmlUrl is { Length: > 0 } u ? u : UpdateService.ReleasesPage;
-        _updater?.OpenUrl(url);
-    }
+    // ---------------------------------------------------------------- 运行状态与维护工具
 
     public void BindStatus(ServerStatusInfo? info)
     {
@@ -399,8 +214,7 @@ public sealed partial class StatusViewModel : PageViewModelBase
         CoreText = info.CoreReady ? "已就绪" : "正在加载";
         DeployText = info.DeployLabel;
         AiText = info.AiLabel;
-        DirsText =
-            info.UserDir;
+        DirsText = info.UserDir;
     }
 
     [RelayCommand]

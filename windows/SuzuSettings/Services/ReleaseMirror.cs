@@ -15,9 +15,27 @@ public static class ReleaseMirror
     /// <summary>第二个镜像：腾讯云 EdgeOne 全球加速，回源到同一个 R2，内容相同。Cloudflare 那条线不通时再试它。</summary>
     public const string BackupBase = "https://mirror.suzu-ime.com/";
 
-    /// <summary>镜像地址依次可试的线路：Cloudflare，再 EdgeOne。不是镜像的地址原样返回。</summary>
-    public static string[] Alternates(string url) =>
-        url.StartsWith(Base, StringComparison.Ordinal) ? new[] { url, BackupBase + url[Base.Length..] } : new[] { url };
+    /// <summary>镜像地址依次可试的线路：按应用级线路偏好与探测结果排序（Cloudflare / EdgeOne）。不是镜像的地址原样返回。</summary>
+    public static string[] Alternates(string url)
+    {
+        if (!url.StartsWith(Base, StringComparison.Ordinal) && !url.StartsWith(BackupBase, StringComparison.Ordinal))
+            return new[] { url };
+        return NetworkRoutes.Shared.OrderedMirrorBases()
+            .Select(b => NetworkRoutes.ReplaceMirrorBase(url, b))
+            .ToArray();
+    }
+
+    /// <summary>按应用级资源线路策略对「GitHub 直连」与「镜像」做延迟竞速。</summary>
+    public static Task<T> HedgedResourceAsync<T>(
+        Func<CancellationToken, Task<T>> github,
+        Func<CancellationToken, Task<T>> mirror,
+        CancellationToken ct)
+    {
+        var attempts = NetworkRoutes.Shared.Snapshot.PrefersMirrorForResources
+            ? new[] { mirror, github }
+            : new[] { github, mirror };
+        return HedgedAsync(attempts, ct);
+    }
 
     /// <summary>延迟竞速时，前一路还没结果，隔多久加发下一路。</summary>
     public static TimeSpan HedgeDelay { get; set; } = TimeSpan.FromSeconds(1);

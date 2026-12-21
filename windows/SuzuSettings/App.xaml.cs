@@ -204,12 +204,19 @@ public partial class App : Application
             new NavSection(
                 "status",
                 "状态与诊断",
-                "查看运行状态、管理更新及维护数据。",
-                new StatusViewModel(service, shell, shell, shell, launcher, updater)
+                "查看运行状态、网络线路及维护数据。",
+                new StatusViewModel(service, shell, shell, shell, launcher)
                 {
-                    UpdateStateChanged = shell.RefreshUpdateBadge,
                     PickBackupSaveFile = pickers.PickBackupSaveFileAsync,
                     PickBackupOpenFile = pickers.PickBackupOpenFileAsync,
+                }),
+            new NavSection(
+                "about",
+                "关于",
+                "版本、更新与项目信息。",
+                new AboutViewModel(shell, shell, updater)
+                {
+                    UpdateStateChanged = shell.RefreshUpdateBadge,
                 }),
         });
         return shell;

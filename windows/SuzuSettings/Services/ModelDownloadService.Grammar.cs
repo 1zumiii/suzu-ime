@@ -101,18 +101,16 @@ public sealed partial class ModelDownloadService
         }
 
         const long knownSize = GrammarKnownSize;
-        // 延迟竞速：先问 GitHub API，1 秒还没结果再加读 Suzu 镜像记下的大小和哈希；都拿不到时用固定地址和参考大小
+        // 按应用级资源线路在 GitHub API 与 Suzu 镜像间延迟竞速；都拿不到时用固定地址和参考大小
         (string downloadUrl, long expectedSize, string? expectedSha256) meta;
         try
         {
-            meta = await ReleaseMirror.HedgedAsync(
-                new Func<CancellationToken, Task<(string, long, string?)>>[] { GitHubGrammarAsync }
-                    .Concat(ReleaseMirror.Alternates(ReleaseMirror.CatalogUrl("grammar.json")).Select(url =>
-                        (Func<CancellationToken, Task<(string, long, string?)>>)(async c =>
-                            await ReadMirroredGrammarAsync(url, c) is { } m
-                                ? (GrammarDirectUrl, m.Size, m.Sha256)
-                                : throw new HttpRequestException("镜像上的语法模型信息读取失败"))))
-                    .ToList(),
+            meta = await ReleaseMirror.HedgedResourceAsync(
+                GitHubGrammarAsync,
+                c => ReleaseMirror.FirstOfAsync(ReleaseMirror.Alternates(ReleaseMirror.CatalogUrl("grammar.json")), async url =>
+                    await ReadMirroredGrammarAsync(url, c) is { } m
+                        ? (GrammarDirectUrl, m.Size, (string?)m.Sha256)
+                        : throw new HttpRequestException("镜像上的语法模型信息读取失败"), c),
                 cancellationToken);
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
@@ -127,29 +125,19 @@ public sealed partial class ModelDownloadService
 
         try
         {
-            try
+            string[] downloadUrls = expectedSha256 != null
+                ? NetworkRoutes.Shared.OrderedResourceUrls(downloadUrl, ReleaseMirror.BlobUrl(expectedSha256))
+                : new[] { downloadUrl };
+            await ReleaseMirror.FirstOfAsync(downloadUrls, async url =>
             {
                 await DownloadFileAsync(
-                    downloadUrl,
+                    url,
                     tmpPath,
                     expectedSize,
                     bytes => progress?.Report(Math.Clamp((double)bytes / Math.Max(1, expectedSize), 0, 1.0)),
                     cancellationToken);
-            }
-            catch (Exception) when (!cancellationToken.IsCancellationRequested && expectedSha256 != null)
-            {
-                // GitHub 下载失败时按哈希改从 Suzu 镜像下载，下面照样核对哈希
-                await ReleaseMirror.FirstOfAsync(ReleaseMirror.Alternates(ReleaseMirror.BlobUrl(expectedSha256)), async url =>
-                {
-                    await DownloadFileAsync(
-                        url,
-                        tmpPath,
-                        expectedSize,
-                        bytes => progress?.Report(Math.Clamp((double)bytes / Math.Max(1, expectedSize), 0, 1.0)),
-                        cancellationToken);
-                    return true;
-                }, cancellationToken);
-            }
+                return true;
+            }, cancellationToken);
 
             if (!string.IsNullOrEmpty(expectedSha256))
             {

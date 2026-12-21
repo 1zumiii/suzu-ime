@@ -200,8 +200,8 @@ public class StatusUpdateViewModelTests
     private readonly RecordingFeedback _feedback = new();
     private readonly FakeUpdater _updater = new();
 
-    private StatusViewModel Create() =>
-        new(new FakeSettingsService(), _feedback, new CountingBusy(), new FakeStatusSource(), new NullLauncher(), _updater);
+    private AboutViewModel Create() =>
+        new(_feedback, new CountingBusy(), _updater);
 
     private static ReleaseInfo Rel(string v) =>
         new("t", v, "t", "", "https://x/notes", $"suzu-windows-v{v}-preview-x64.msi", "https://x/a.msi", 1, null);
@@ -209,7 +209,7 @@ public class StatusUpdateViewModelTests
     [Fact]
     public async Task Check_then_install_downloads_and_launches_msiexec()
     {
-        StatusViewModel vm = Create();
+        AboutViewModel vm = Create();
         await vm.ActivateAsync(CancellationToken.None);
         Assert.Equal("0.1.22", vm.VersionText);
         Assert.False(vm.HasUpdate);
@@ -232,7 +232,7 @@ public class StatusUpdateViewModelTests
     public async Task Skip_hides_update_and_manual_check_clears_skip()
     {
         _updater.State = new UpdateState { CachedLatest = Rel("0.1.23") };
-        StatusViewModel vm = Create();
+        AboutViewModel vm = Create();
         await vm.ActivateAsync(CancellationToken.None);
         Assert.True(vm.HasUpdate);
 
@@ -249,7 +249,7 @@ public class StatusUpdateViewModelTests
     [Fact]
     public async Task Up_to_date_and_auto_check_toggle_saved()
     {
-        StatusViewModel vm = Create();
+        AboutViewModel vm = Create();
         await vm.ActivateAsync(CancellationToken.None);
         _updater.Latest = Rel("0.1.22");
         await vm.CheckUpdateCommand.ExecuteAsync(null);
@@ -265,7 +265,7 @@ public class StatusUpdateViewModelTests
     {
         _updater.InstalledVersion = null;
         _updater.State = new UpdateState { CachedLatest = Rel("0.1.23") };
-        StatusViewModel vm = Create();
+        AboutViewModel vm = Create();
         await vm.ActivateAsync(CancellationToken.None);
         Assert.False(vm.CanUpdate);
         Assert.False(vm.HasUpdate);

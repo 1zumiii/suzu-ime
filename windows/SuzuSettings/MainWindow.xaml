@@ -112,7 +112,12 @@
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE9D9;" />
                     </NavigationViewItem.Icon>
-                    <!-- 有新版本时的标记，详情在状态页 -->
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavAbout" Content="关于" Tag="about">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE946;" />
+                    </NavigationViewItem.Icon>
+                    <!-- 有新版本时的标记，详情在关于页 -->
                     <NavigationViewItem.InfoBadge>
                         <InfoBadge
                             Style="{ThemeResource AttentionDotInfoBadgeStyle}"
