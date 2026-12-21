@@ -18,6 +18,7 @@ endif()
 
 set(SUZU_INPUT_CORE_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory(../input-core input-core)
+add_subdirectory(../core/render suzu_render_core)
 
 set(SUZU_BUNDLE_ID "izumiii.suzu.inputmethod.Suzu" CACHE STRING "应用包 ID（TIS 要求含 .inputmethod.）")
 set(SUZU_SETTINGS_BUNDLE_ID "izumiii.suzu.settings" CACHE STRING "独立设置应用包 ID")
@@ -43,6 +44,7 @@ set(SUZU_SHARED_SOURCES
   Shared/Sources/SkinImages.swift
   Shared/Sources/SkinBackground.swift
   Shared/Sources/SkinFrame.swift
+  Shared/Sources/RenderCoreBridge.swift
   Shared/Sources/AppUpdater.swift
   Shared/Sources/ReleaseMirror.swift
   Shared/Sources/NetworkRoutes.swift
@@ -146,9 +148,10 @@ target_compile_options(SuzuInput PRIVATE
   "$<$<COMPILE_LANGUAGE:Swift>:${_bridging_header}>")
 # 输入法进程不在链接时绑定核心，运行时从版本目录 dlopen（见 CoreBridge.swift、CoreSwap.swift）
 set(_core_include "${CMAKE_CURRENT_SOURCE_DIR}/../input-core/include")
-target_include_directories(SuzuInput PRIVATE "${_core_include}" "${CMAKE_CURRENT_SOURCE_DIR}/Shared/Sources")
+set(_render_include "${CMAKE_CURRENT_SOURCE_DIR}/../core/render/include")
+target_include_directories(SuzuInput PRIVATE "${_core_include}" "${_render_include}" "${CMAKE_CURRENT_SOURCE_DIR}/Shared/Sources")
 add_dependencies(SuzuInput suzu_input_core)
-target_link_libraries(SuzuInput PRIVATE "-framework InputMethodKit" "-framework AppKit"
+target_link_libraries(SuzuInput PRIVATE suzu_render_core "-framework InputMethodKit" "-framework AppKit"
   "-framework Carbon" "-framework ApplicationServices" "-framework CoreText" "-framework UserNotifications")
 
 # macOS 26 起，图标要用 Icon Composer 格式（Suzu.icon）编译成 Assets.car，
@@ -196,7 +199,8 @@ target_compile_options(SuzuSettings PRIVATE
   "$<$<COMPILE_LANGUAGE:Swift>:-import-objc-header>"
   "$<$<COMPILE_LANGUAGE:Swift>:${_bridging_header}>"
   "$<$<AND:$<COMPILE_LANGUAGE:Swift>,$<CONFIG:Debug>>:-DDEBUG>")
-target_link_libraries(SuzuSettings PRIVATE suzu_input_core "-framework AppKit" "-framework SwiftUI" "-framework Carbon")
+target_include_directories(SuzuSettings PRIVATE "${_core_include}" "${_render_include}" "${CMAKE_CURRENT_SOURCE_DIR}/Shared/Sources")
+target_link_libraries(SuzuSettings PRIVATE suzu_input_core suzu_render_core "-framework AppKit" "-framework SwiftUI" "-framework Carbon")
 set(_model_catalog "${SUZU_REPO_ROOT}/models.json")
 set(_pleroma_catalog "${SUZU_REPO_ROOT}/pleroma.json")
 set(_dict_catalog "${SUZU_REPO_ROOT}/dicts.json")
@@ -323,8 +327,8 @@ if(SUZU_MAC_FRONTEND_TESTS)
     "-target" "${_swift_target}"
     "$<$<COMPILE_LANGUAGE:Swift>:-import-objc-header>"
     "$<$<COMPILE_LANGUAGE:Swift>:${_bridging_header}>")
-  target_include_directories(SuzuFrontendChecks PRIVATE "${_core_include}" "${CMAKE_CURRENT_SOURCE_DIR}/Shared/Sources")
-  target_link_libraries(SuzuFrontendChecks PRIVATE "-framework AppKit" "-framework Carbon" "-framework CoreText")
+  target_include_directories(SuzuFrontendChecks PRIVATE "${_core_include}" "${_render_include}" "${CMAKE_CURRENT_SOURCE_DIR}/Shared/Sources")
+  target_link_libraries(SuzuFrontendChecks PRIVATE suzu_render_core "-framework AppKit" "-framework Carbon" "-framework CoreText")
   add_dependencies(SuzuFrontendChecks SuzuInput SuzuHelpers suzu_input_core SuzuBuildIdentity)
   add_test(NAME suzu_frontend_checks COMMAND SuzuFrontendChecks "${CMAKE_CURRENT_BINARY_DIR}/frontend-test")
   set_tests_properties(suzu_frontend_checks PROPERTIES TIMEOUT 20)
