@@ -20,8 +20,12 @@ public sealed class SettingsService : ISettingsService
         {
             if (TryLaunchSiblingServer())
             {
-                await Task.Delay(700);
-                reply = await ControlClient.InvokeAsync(_pipeName, "status.get");
+                // 连不上时控制接口 300 ms 内就返回；服务启动要多久不定，每 300 ms 再试，最多约 6 秒
+                for (int i = 0; i < 20 && reply.Status == ControlStatus.ConnectFailed; i++)
+                {
+                    await Task.Delay(300);
+                    reply = await ControlClient.InvokeAsync(_pipeName, "status.get");
+                }
             }
         }
         if (reply.Status != ControlStatus.Ok || string.IsNullOrEmpty(reply.ResultJson))

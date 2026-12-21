@@ -74,6 +74,7 @@ class ControlDispatcher {
   const ControlContext& ctx_;
   DeviceSync* device_sync_ = nullptr;
   mutable std::mutex write_io_mu_;
+  mutable std::mutex appearance_mu_;   // appearance.write 串行，读不拿锁
 };
 
 }  // namespace suzu::win::server

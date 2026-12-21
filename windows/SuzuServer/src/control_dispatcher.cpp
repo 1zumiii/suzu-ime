@@ -80,7 +80,8 @@ void ControlDispatcher::DispatchOffQueue(const std::string& action,
   out_request_deploy = false;
 
   if (action == "appearance.read") {
-    std::lock_guard<std::mutex> write_lock(write_io_mu_);
+    // 不拿锁：写入是写临时文件再改名，读到的总是完整的一份。以前拿 write_io_mu_，
+    // 导入词库、安装模型期间打开外观页要等满 5 秒才失败。
     out_result_json = ReadAppearanceJson(ctx_.user_dir_utf8);
     return;
   }
@@ -91,7 +92,8 @@ void ControlDispatcher::DispatchOffQueue(const std::string& action,
       out_result_json = "{\"error\":\"当前会话为只读实例，无法写入外观设置\"}";
       return;
     }
-    std::lock_guard<std::mutex> write_lock(write_io_mu_);
+    // 外观单独一把锁，不和导入词库、安装模型这类长操作共用 write_io_mu_
+    std::lock_guard<std::mutex> write_lock(appearance_mu_);
     const std::string prev_json = ReadAppearanceJson(ctx_.user_dir_utf8);
     out_status = WriteAppearanceJson(ctx_.user_dir_utf8, payload_json, out_result_json);
     if (out_status == SUZU_OK) {
