@@ -80,3 +80,29 @@ TCASE("emoji_defer_filter 推迟位置可配置，0 为不推迟") {
     CHECK_EQ(run("0"), std::string("一,😄,二,三"));
     CHECK_EQ(run(nullptr), std::string("一,二,三,😄"));   // 默认一页（候选不足一页时放最后）
 }
+
+TCASE("emoji_defer_filter 数量上限：只留前几个，0 为不限，自定义表情不计入") {
+    auto run = [](const char * max) {
+        t::FakeToolHost h;
+        auto dir = t::fresh_dir("emoji_max");
+        h.s.ud = dir.string();
+        t::spit(dir / "emoji_custom.txt", "yi\t☝\n");
+        h.s.cfg.v["menu/page_size"] = "5";
+        h.s.cfg.v["emoji_defer_filter/min_position"] = "0";
+        if (max) h.s.cfg.v["emoji_defer_filter/max_count"] = max;
+        auto f = suzu::addons::make_filter("emoji_defer_filter");
+        f->configure(h);
+        std::vector<t::Item> src = {
+            t::item("一", "phrase"),
+            t::item("😄", "simplified", "", t::Origin::Derived),
+            t::item("😂", "simplified", "", t::Origin::Derived),
+            t::item("二", "phrase"),
+            t::item("🤣", "simplified", "", t::Origin::Derived),
+        };
+        return t::join(t::texts(t::run_filter(*f, t::Input("yi"), std::move(src), 10)));
+    };
+    CHECK_EQ(run("1"), std::string("一,☝️,😄,二"));
+    CHECK_EQ(run("2"), std::string("一,☝️,😄,😂,二"));
+    CHECK_EQ(run("0"), std::string("一,☝️,😄,😂,二,🤣"));
+    CHECK_EQ(run(nullptr), std::string("一,☝️,😄,😂,二,🤣"));
+}
