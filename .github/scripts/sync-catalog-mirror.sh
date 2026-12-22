@@ -2,6 +2,7 @@
 # 把词库目录、模型目录、Pleroma 名录及其引用的文件同步到 Cloudflare R2 镜像（download.suzu-ime.com）。
 # 文件按 SHA-256 存成 blob/<哈希>：客户端从 GitHub 或 Hugging Face 下载失败时按目录里的哈希改从镜像下载，下完照样核对哈希。
 # 目录最后才上传到 catalog/，所以镜像上的目录引用的文件一定都已到位。
+# 目录不缓存：EdgeOne 有节点不按 max-age 过期，旧目录会留好几天。
 set -euo pipefail
 
 : "${AWS_ACCESS_KEY_ID:?Missing R2 access key ID}"
@@ -81,7 +82,7 @@ jq -e '(.sha256 | test("^[0-9a-f]{64}$")) and .size > 1048576' "$work_dir/gramma
 ensure_blob "https://github.com/amzxyz/rime-wanxiang-data/releases/download/LTS/$grammar_name" \
   "$(jq -r .sha256 "$work_dir/grammar.json")" "$(jq -r .size "$work_dir/grammar.json")" "$grammar_name"
 s3 put-object --key catalog/grammar.json --body "$work_dir/grammar.json" \
-  --content-type 'application/json; charset=utf-8' --cache-control 'public, max-age=300' > /dev/null
+  --content-type 'application/json; charset=utf-8' --cache-control 'no-store' > /dev/null
 
 # 词库各版本在上游仓库的提交时间：客户端比较词库新旧要用，GitHub API 连不上时读镜像上的这份。
 # 取 dicts.json 历次版本里出现过的提交，已记下的不再查
@@ -98,10 +99,10 @@ done < <(for rev in $(git log --format=%H -- dicts.json); do
              | [(.repo | sub("^https://github.com/"; "") | sub("\\.git$"; "")), .commit] | @tsv' 2> /dev/null || true
          done | sort -u)
 s3 put-object --key catalog/commits.json --body "$work_dir/commits.json" \
-  --content-type 'application/json; charset=utf-8' --cache-control 'public, max-age=300' > /dev/null
+  --content-type 'application/json; charset=utf-8' --cache-control 'no-store' > /dev/null
 
 for catalog in dicts.json models.json; do
   s3 put-object --key "catalog/$catalog" --body "$catalog" \
-    --content-type 'application/json; charset=utf-8' --cache-control 'public, max-age=300' > /dev/null
+    --content-type 'application/json; charset=utf-8' --cache-control 'no-store' > /dev/null
 done
 echo "Catalogs published: $uploaded files uploaded, $kept already mirrored."

@@ -55,6 +55,7 @@ while IFS= read -r path; do
 done < "$work_dir/paths.txt"
 
 
+# 索引不缓存，原因同 sync-catalog-mirror.sh
 s3 put-object --key gallery/catalog.json --body "$catalog" \
-  --content-type 'application/json; charset=utf-8' --cache-control 'public, max-age=300' > /dev/null
+  --content-type 'application/json; charset=utf-8' --cache-control 'no-store' > /dev/null
 echo "Gallery: $uploaded files uploaded, $kept already mirrored."
