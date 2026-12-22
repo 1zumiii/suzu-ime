@@ -256,7 +256,7 @@ void DeviceSync::Handle(const std::string& action, const JsonKVList& kv, uint32_
       std::lock_guard<std::mutex> lk(mu_);
       busy_[peer] = "connect";
     }
-    if (!api->sync_now || api->sync_now(h, peer.c_str(), "", 0) != SUZU_OK) {
+    if (!api->sync_now || api->sync_now(h, peer.c_str()) != SUZU_OK) {
       {
         std::lock_guard<std::mutex> lk(mu_);
         busy_.erase(peer);

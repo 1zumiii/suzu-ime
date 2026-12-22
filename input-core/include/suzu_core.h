@@ -583,8 +583,8 @@ SUZU_CORE_API SuzuStatus suzu_sync_peers_json(SuzuSync *sync, char **out_json);
 SUZU_CORE_API SuzuStatus suzu_sync_pair_linked(SuzuSync *sync, const char *peer_id, bool as_host);
 /* 用户核对短码后确认或拒绝。没有等待确认的配对时返回 SUZU_E_NOT_FOUND。 */
 SUZU_CORE_API SuzuStatus suzu_sync_confirm(SuzuSync *sync, const char *peer_id, bool accept);
-/* 立即与已配对设备同步，结果见 "synced" 事件。没接上时返回 SUZU_E_NOT_FOUND。host 与 port 不再使用。 */
-SUZU_CORE_API SuzuStatus suzu_sync_now(SuzuSync *sync, const char *peer_id, const char *host, int32_t port);
+/* 立即与已配对设备同步，结果见 "synced" 事件。没接上时返回 SUZU_E_NOT_FOUND。 */
+SUZU_CORE_API SuzuStatus suzu_sync_now(SuzuSync *sync, const char *peer_id);
 /* 修改同步内容：{"userdb": bool, "config": bool}，只改给出的项；config 只有主机能改，连接方改返回 SUZU_E_VALIDATION。 */
 SUZU_CORE_API SuzuStatus suzu_sync_set_peer(SuzuSync *sync, const char *peer_id, const char *prefs_json);
 /* 取消配对：从信任列表删掉，之后对方连不进来。 */

@@ -347,7 +347,7 @@ int run_a(const fs::path & root, pid_t child) {
     CHECK(suzu_sync_peers_json(g_ev.sync, &peers) == SUZU_OK);
     CHECK(peers && field(peers, "id") == peer);
     suzu_string_free(peers);
-    CHECK(suzu_sync_now(g_ev.sync, peer.c_str(), "", 0) == SUZU_OK);
+    CHECK(suzu_sync_now(g_ev.sync, peer.c_str()) == SUZU_OK);
     CHECK(wait_synced(1));
     CHECK(field(g_ev.last_synced, "userdb_sent") == "true");
     CHECK(field(g_ev.last_synced, "config_sent") == "true");
@@ -356,7 +356,7 @@ int run_a(const fs::path & root, pid_t child) {
     // 已有可读的旧快照，但本次后台合并失败。不能发送旧快照，也不能向任一端报成功。
     const auto broken = user / "sync" / "broken" / "rime_ice.userdb.txt";
     write_text(broken, "#@/db_name\trime_ice\n#@/db_type\tinvalid\n");
-    CHECK(suzu_sync_now(g_ev.sync, peer.c_str(), "", 0) == SUZU_OK);
+    CHECK(suzu_sync_now(g_ev.sync, peer.c_str()) == SUZU_OK);
     CHECK(wait_synced(1, 1));
     CHECK(field(g_ev.last_synced, "userdb_sent") == "false");
     CHECK(!field(g_ev.last_synced, "error").empty());
@@ -368,7 +368,7 @@ int run_a(const fs::path & root, pid_t child) {
 
     // 排除故障后，等连接重新接上，保留原会话重试。
     CHECK(wait_links(2));
-    CHECK(suzu_sync_now(g_ev.sync, peer.c_str(), "", 0) == SUZU_OK);
+    CHECK(suzu_sync_now(g_ev.sync, peer.c_str()) == SUZU_OK);
     CHECK(wait_synced(2, 1));
     radio->last();
     suzu_sync_destroy(g_ev.sync);

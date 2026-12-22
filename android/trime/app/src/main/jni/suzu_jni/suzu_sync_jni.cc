@@ -272,7 +272,7 @@ SYNC_JNI(jboolean, nativeConfirm)(JNIEnv* env, jobject, jlong h, jbyteArray peer
 
 SYNC_JNI(jboolean, nativeSyncNow)(JNIEnv* env, jobject, jlong h, jbyteArray peer) {
   std::string err;
-  return h && H(h)->service->sync_now(bytes(env, peer), "", 0, &err) ? JNI_TRUE : JNI_FALSE;
+  return h && H(h)->service->sync_now(bytes(env, peer), &err) ? JNI_TRUE : JNI_FALSE;
 }
 
 SYNC_JNI(jboolean, nativeSetPeer)(JNIEnv* env, jobject, jlong h, jbyteArray peer, jbyteArray prefs) {

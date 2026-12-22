@@ -237,7 +237,7 @@ extern "C" SuzuStatus suzu_sync_confirm(SuzuSync * sync, const char * peer_id, b
     return sync->service->confirm(peer_id, accept) ? SUZU_OK : SUZU_E_NOT_FOUND;
 }
 
-extern "C" SuzuStatus suzu_sync_now(SuzuSync * sync, const char * peer_id, const char *, int32_t) {
+extern "C" SuzuStatus suzu_sync_now(SuzuSync * sync, const char * peer_id) {
     if (!sync || !peer_id) return SUZU_E_INVALID_ARGUMENT;
     std::string err;
     return sync->service->sync_now(peer_id, &err) ? SUZU_OK : SUZU_E_NOT_FOUND;

@@ -60,12 +60,6 @@ public:
     // 断开所有连接，等进行中的事结束
     void stop();
 
-    // host 与 port 不再使用，安卓的调用改掉后删
-    bool sync_now(const std::string & peer_id, const std::string & host, int port, std::string * err) {
-        (void)host, (void)port;
-        return sync_now(peer_id, err);
-    }
-
     // 向已接上的设备发起配对（后台进行，结果见事件）。as_host：本机做主机（本机的配置同步给对方），否则对方做主机
     bool pair_linked(const std::string & peer_id, bool as_host, std::string * err);
     // 用户核对短码后确认或拒绝

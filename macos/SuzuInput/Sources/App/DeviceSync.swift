@@ -273,7 +273,7 @@ final class DeviceSync: @unchecked Sendable {
             let near = nearby[peer] != nil
             if near { busy[peer] = "connect" }
             lock.unlock()
-            let ok = near && peer.withCString { p in "".withCString { api.pointee.suzu_sync_now?(h, p, $0, 0) } } == SUZU_OK
+            let ok = near && peer.withCString { api.pointee.suzu_sync_now?(h, $0) } == SUZU_OK
             if !ok { lock.lock(); busy[peer] = nil; lock.unlock() }
             return done(ok, "对方不在附近，请确认两台设备都打开了同步页")
         case "sync.set_peer":
