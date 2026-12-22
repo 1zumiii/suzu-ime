@@ -190,6 +190,18 @@ if(SUZU_INPUT_CORE_TESTS)
   endif()
   add_test(NAME suzu_hollow_backend_test
     COMMAND suzu_hollow_backend_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/hollow 用户" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+  # 误删词的查询与恢复（ime-199）
+  add_executable(suzu_deleted_words_test tests/deleted_words_test.cpp)
+  suzu_utf8_codepage(suzu_deleted_words_test)
+  target_link_libraries(suzu_deleted_words_test PRIVATE suzu_input_core)
+  if(MSVC)
+    target_compile_options(suzu_deleted_words_test PRIVATE /utf-8 /Zc:preprocessor)
+  endif()
+  if(APPLE)
+    set_target_properties(suzu_deleted_words_test PROPERTIES BUILD_RPATH "${_suzu_test_rpath}")
+  endif()
+  add_test(NAME suzu_deleted_words_test
+    COMMAND suzu_deleted_words_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/deleted-words")
   # 只读的 LevelDB 读取：样本由真正的 LevelDB 写出
   add_executable(suzu_level_db_test tests/level_db_test.cpp src/hollow/level_db.cpp)
   suzu_utf8_codepage(suzu_level_db_test)

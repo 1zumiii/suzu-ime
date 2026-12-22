@@ -461,7 +461,7 @@ std::vector<DeletedDict> deleted_words(RimeCoreState * st) {
     return out;
 }
 
-SuzuStatus restore_word(RimeCoreState * st, const std::string & dict, const std::string & raw_code, const std::string & text, std::string * code) {
+SuzuStatus restore_word(RimeCoreState * st, const std::string & dict, const std::string & raw_code, const std::string & text, std::string * code, bool * already) {
     std::lock_guard<std::mutex> lk(st->rime_mu);
     Backend & b = *st->hollow;
     if (!b.engine) return SUZU_E_NOT_READY;
@@ -471,9 +471,8 @@ SuzuStatus restore_word(RimeCoreState * st, const std::string & dict, const std:
     *code = !key.code.empty() && key.code[0] == '/' ? key.code.substr(1) : key.code;
     UserWords & words = b.engine->core().words();
     if (words.restore(key)) return SUZU_OK;
-    bool alive = false;                          // 已经恢复过的也算成功
-    words.each([&](const WordKey & k, const UserWords::Record &) { alive = alive || (k.code == key.code && k.text == key.text); });
-    return alive ? SUZU_OK : SUZU_E_NOT_FOUND;
+    words.each([&](const WordKey & k, const UserWords::Record &) { *already = *already || (k.code == key.code && k.text == key.text); });
+    return *already ? SUZU_OK : SUZU_E_NOT_FOUND;   // 已经恢复过的也算成功
 }
 
 std::shared_ptr<const session::FlatConfig> schema_config(RimeCoreState * st, const std::string & id) {

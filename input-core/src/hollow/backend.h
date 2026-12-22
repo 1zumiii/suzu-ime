@@ -53,7 +53,7 @@ bool syncing(const RimeCoreState * st);
 struct DeletedWord { std::string dict, code, raw_code, text; };
 struct DeletedDict { std::string name; std::vector<DeletedWord> words; };
 std::vector<DeletedDict> deleted_words(RimeCoreState * st);
-SuzuStatus restore_word(RimeCoreState * st, const std::string & dict, const std::string & raw_code, const std::string & text, std::string * code);
+SuzuStatus restore_word(RimeCoreState * st, const std::string & dict, const std::string & raw_code, const std::string & text, std::string * code, bool * already);
 
 // suzu_core_config_get_json 与 suzu_core_schema_list_json
 SuzuStatus config_json(RimeCoreState * st, const std::string & config_id, const std::string & key, std::string * out);

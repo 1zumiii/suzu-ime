@@ -321,8 +321,8 @@ int main(int argc, char ** argv) {
         // - 重要 (chong yao 与 zhong yao)：同词异码，两个编码都学并都删
         teach_two_char_word(sess, "xinghe", "星", "河", "星河");
         teach_two_char_word(sess, "lanjing", "蓝", "鲸", "蓝鲸");
-        teach_two_char_word(sess, "yunfan", "云", "帆", "云帆");
         teach_two_char_word(sess, "chongyao", "重", "要", "重要");
+        teach_two_char_word(sess, "yunfan", "云", "帆", "云帆");   // 隔开两次“重要”：连着上屏会记成词对，删词后仍按词对给出
         teach_two_char_word(sess, "zhongyao", "重", "要", "重要");
 
         // 用默认 Control+Delete 删除“星河”和两条“重要”（同词异码）

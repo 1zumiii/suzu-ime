@@ -259,9 +259,10 @@ SuzuStatus rime_core_deleted_word_restore_json(RimeCoreState * state, const char
 
     if (state->hollow) {
         std::string code;
-        const SuzuStatus st = hollow::restore_word(state, dict_name, raw_code, text, &code);
+        bool already = false;
+        const SuzuStatus st = hollow::restore_word(state, dict_name, raw_code, text, &code, &already);
         if (st == SUZU_E_NOT_READY || !out_json) return st;
-        *out_json = json::dup(st == SUZU_OK ? "{\"restored\":true,\"dict\":" + json::quote(dict_name) +
+        *out_json = json::dup(st == SUZU_OK ? std::string("{\"restored\":true,\"already_restored\":") + (already ? "true" : "false") + ",\"dict\":" + json::quote(dict_name) +
                                                   ",\"code\":" + json::quote(code) + ",\"text\":" + json::quote(text) + "}"
                                             : std::string("{\"restored\":false,\"readonly\":false,\"error\":\"未找到该词条记录\"}"));
         return *out_json ? st : SUZU_E_INTERNAL;
