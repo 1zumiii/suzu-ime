@@ -10,8 +10,6 @@
     <string name="app_name_release">suzu-ime</string>
     <string name="app_name_debug">suzu-ime (Debug)</string>
     <!-- Preference settings -->
-    <string name="librime_version">RIME version</string>
-    <string name="opencc_version">OpenCC version</string>
     <string name="current_version">Current version</string>
     <string name="license">License</string>
     <string name="build_info_format">Builder: %1$s\nBuild Git Hash: %2$s\nBuild Time: %3$s</string>
@@ -590,11 +588,7 @@
     <string name="suzu_grammar_short">Grammar model</string>
     <string name="suzu_fix_pause_label">Pause (seconds): %1$s</string>
     <string name="suzu_seconds">%1$s s</string>
-    <string name="suzu_mig_interrupted">Merging was interrupted twice in a row. Automatic retry is paused.</string>
-    <string name="suzu_mig_prepare_failed">Could not prepare old data. Schedule a retry on the Feature status page.</string>
-    <string name="suzu_mig_backup_failed">Could not back up the old dictionary. Check storage and try again.</string>
     <string name="suzu_mig_merge_failed">Merging the old dictionary failed. The original data was kept.</string>
-    <string name="suzu_mig_check_failed">%1$d records after merging, which failed the check against the %2$d records of the largest original dictionary</string>
     <string name="suzu_setup_ai_failed">AI could not start: %1$s</string>
     <string name="suzu_dict_url_unsupported">This dictionary download URL is not supported</string>
     <string name="suzu_dict_redirect_unsupported">This dictionary download redirect URL is not supported</string>

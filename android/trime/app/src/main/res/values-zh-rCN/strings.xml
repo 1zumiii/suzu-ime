@@ -9,8 +9,6 @@
     <!-- 输入法平台名称  -->
     <string name="app_name_release">suzu-ime</string>
     <string name="app_name_debug">suzu-ime（调试）</string>
-    <string name="librime_version">RIME 版本</string>
-    <string name="opencc_version">OpenCC 版本</string>
     <string name="current_version">当前版本</string>
     <string name="license">许可证</string>
     <string name="build_info_format">构建者：%1$s\n构建 Git 哈希：%2$s\n构建时间：%3$s</string>
@@ -589,11 +587,7 @@
     <string name="suzu_grammar_short">语法模型</string>
     <string name="suzu_fix_pause_label">停顿时间（秒）：%1$s</string>
     <string name="suzu_seconds">%1$s 秒</string>
-    <string name="suzu_mig_interrupted">数据合并连续 2 次中断，已暂停自动重试</string>
-    <string name="suzu_mig_prepare_failed">无法准备旧数据，请在功能状态页安排重试</string>
-    <string name="suzu_mig_backup_failed">无法备份旧词库，请检查存储空间后重试</string>
     <string name="suzu_mig_merge_failed">旧词库合并失败，已保留原数据</string>
-    <string name="suzu_mig_check_failed">合并后有 %1$d 条记录，与原词库最多的 %2$d 条相比未通过核对</string>
     <string name="suzu_setup_ai_failed">AI 未能启动：%1$s</string>
     <string name="suzu_dict_url_unsupported">词库下载地址不受支持</string>
     <string name="suzu_dict_redirect_unsupported">词库下载跳转地址不受支持</string>

@@ -5,31 +5,25 @@
 
 package com.osfans.trime.suzu.migration
 
-import com.osfans.trime.suzu.dict.DictPacks
 import com.osfans.trime.R
-import com.osfans.trime.core.Rime
 import com.osfans.trime.data.base.DataManager
 import com.osfans.trime.data.userdict.UserDictManager
 import com.osfans.trime.util.appContext
 import timber.log.Timber
-import java.io.File
 
 /**
  * 从“雾凇/白霜各一个方案、配置推到用户目录”的旧版本迁到“方案打包在 APK、只有 suzu”的新版本。
- * 在 Rime 准备好、还没有会话打开用户词典时运行（见 SuzuSetup）。每一步都可以重入，中途被杀下次接着做。
- * 状态写在用户目录的 suzu_migration.txt，只有步骤和条数，没有词条。
+ * 每一步都可以重入，中途被杀下次接着做。状态写在用户目录的 suzu_migration.txt，只有步骤和条数，没有词条。
  *
- * 1. 备份：旧词典的快照与 custom_phrase.txt 复制到 migration_backup/
- * 2. 合并：旧词典（rime_frost、rime_ice）的快照把 db_name 改成 suzu，用 levers 的 restore 并入 suzu.userdb
- * 3. 核对：合并后的条数不少于来源中最多的一份（允许 2% 的衰减条目解析失败）；不满足就停在这里，继续用旧配置
- * 4. 清理：按固定清单删除用户目录里的旧配置，清单之外的文件一概不动
- * 旧的 *.userdb 保留一个大版本，确认无误后再删。
+ * 1. 引擎启动前（[run]，见 SuzuSetup）：custom_phrase.txt 备份到 migration_backup/，按固定清单删除旧配置，
+ *    清单之外的文件一概不动。旧配置里有自己的 default.yaml，留着会盖住 APK 自带的方案
+ * 2. 引擎就绪后（[mergeOldWords]）：旧词典 rime_frost、rime_ice 的用户词并进现在的词典
+ * 旧的 *.userdb 只读，不删除。
  */
 object SuzuMigration {
     private val SOURCES = listOf("rime_frost", "rime_ice")
     private const val STATE_FILE = "suzu_migration.txt"
     private const val BACKUP_DIR = "migration_backup"
-    private const val MIN_RATIO = 0.98
 
     /** 旧版本推到用户目录的配置。只删这些名字，不按通配符删 */
     private val OLD_FILES = listOf(
@@ -96,112 +90,55 @@ object SuzuMigration {
 
     private fun hasOldConfig() = OLD_FILES.any { userDir.resolve(it).exists() } || OLD_DIRS.any { userDir.resolve(it).exists() }
 
-    /** 运行迁移；返回是否改动了用户目录（需要完整部署） */
+    private fun oldDicts() = SOURCES.filter { userDir.resolve("$it.userdb").isDirectory }
+
+    /** 引擎启动前：清理旧配置。返回是否改动了用户目录 */
     fun run(): Boolean {
         val state = state().toMutableMap()
-        if (state["done"] == "1") return false
-        if (state["failed"] != null) return false   // 核对没通过：停在旧配置，等状态页里手动重试
-        val sources = SOURCES.filter { userDir.resolve("$it.userdb").isDirectory }
-        if (sources.isEmpty() && !hasOldConfig()) {
+        if (state["done"] == "1" || state["cleaned"] == "1") return false
+        if (oldDicts().isEmpty() && !hasOldConfig()) {
             state["done"] = "1"
             save(state)
             return false
         }
-        Timber.i("Suzu migration: sources=%s", sources)
         val backup = userDir.resolve(BACKUP_DIR).apply { mkdirs() }
         userDir.resolve("custom_phrase.txt").takeIf { it.isFile && !backup.resolve(it.name).exists() }
             ?.copyTo(backup.resolve("custom_phrase.txt"))
-
-        if (state["merged"] != "1" && sources.isNotEmpty()) {
-            // 原生层出错会直接结束进程：连续两次没走完就不再自动尝试，免得每次启动都崩
-            val attempts = (state["attempts"]?.toIntOrNull() ?: 0) + 1
-            if (attempts > 2) return fail(state, appContext.getString(R.string.suzu_mig_interrupted))
-            state["attempts"] = attempts.toString()
-            save(state)
-            // levers 的 backup 要用同步目录与 installation_id，它们由 installation_update 设置。
-            // 没有 installation.yaml 时它只新建文件、不设同步目录（留下相对路径 sync），所以再跑一次
-            val fresh = !userDir.resolve("installation.yaml").isFile
-            if (!Rime.runRimeTask("installation_update") || (fresh && !Rime.runRimeTask("installation_update"))) {
-                return fail(state, appContext.getString(R.string.suzu_mig_prepare_failed))
-            }
-            val counts = sources.associateWith { count(it) }
-            for (src in sources) {
-                val snapshot = snapshotOf(src)
-                if (snapshot == null) {
-                    return fail(state, appContext.getString(R.string.suzu_mig_backup_failed))
-                }
-                snapshot.copyTo(backup.resolve(snapshot.name), overwrite = true)
-                val renamed = backup.resolve("$src.as-suzu.userdb.txt")
-                renamed.writeText(
-                    snapshot.readLines().joinToString("\n", postfix = "\n") {
-                        if (it.startsWith("#@/db_name\t")) "#@/db_name\t${DictPacks.SCHEMA}" else it
-                    },
-                )
-                if (!UserDictManager.restoreUserDict(renamed.absolutePath)) {
-                    return fail(state, appContext.getString(R.string.suzu_mig_merge_failed))
-                }
-            }
-            val merged = count(DictPacks.SCHEMA)
-            val need = counts.values.maxOrNull() ?: 0
-            counts.forEach { (k, v) -> state["count.$k"] = v.toString() }
-            state["count.suzu"] = merged.toString()
-            if (merged < need * MIN_RATIO) {
-                return fail(state, appContext.getString(R.string.suzu_mig_check_failed, merged, need))
-            }
-            state["merged"] = "1"
-            state.remove("failed")
-            save(state)
-        }
-
         val removed = (OLD_FILES + OLD_LUA).count { userDir.resolve(it).let { f -> f.isFile && f.delete() } } +
             OLD_DIRS.count { userDir.resolve(it).let { d -> d.isDirectory && d.deleteRecursively() } }
         state["removed"] = removed.toString()
-        selectSuzuSchema()
-        state["done"] = "1"
+        state["cleaned"] = "1"
         save(state)
-        Timber.i("Suzu migration done: removed %d old entries", removed)
+        Timber.i("Suzu migration: removed %d old entries", removed)
         return true
     }
 
-    /** 状态页的“重试迁移”：清掉失败记录，下次启动 Rime 时重新做 */
-    fun clearFailure() {
-        save(state() - "failed" - "attempts")
-    }
-
-    private fun fail(state: MutableMap<String, String>, reason: String): Boolean {
-        Timber.w("Suzu migration stopped: %s", reason)
-        state["failed"] = reason
-        save(state)
-        return false
-    }
-
-    /** 条数：导出成文本只为计数，临时文件随即删除 */
-    private fun count(dict: String): Int {
-        val tmp = File(appContext.cacheDir, "suzu-count-$dict.txt")
-        return try {
-            UserDictManager.exportUserDict(dict, tmp.absolutePath)
-        } finally {
-            tmp.delete()
+    /** 引擎就绪后（Rime 线程）：并入旧词典的用户词。没有要做的事时很快返回 */
+    fun mergeOldWords() {
+        val state = state().toMutableMap()
+        if (state["done"] == "1" || state["failed"] != null) return   // 失败过：等状态页里手动重试
+        if (state["merged"] != "1") {
+            var total = 0
+            for (name in oldDicts()) {
+                val count = UserDictManager.importOldUserDict(name)
+                if (count < 0) {
+                    Timber.w("Suzu migration: cannot merge %s", name)
+                    state["failed"] = appContext.getString(R.string.suzu_mig_merge_failed)
+                    save(state)
+                    return
+                }
+                state["count.$name"] = count.toString()
+                total = maxOf(total, count)
+            }
+            state["count.suzu"] = total.toString()
+            state["merged"] = "1"
         }
+        state["done"] = "1"
+        save(state)
     }
 
-    /** 用 levers 的 backup 生成快照：<sync_dir>/<installation_id>/<词典>.userdb.txt */
-    private fun snapshotOf(dict: String): File? {
-        if (!UserDictManager.backupUserDict(dict)) return null
-        val installation = runCatching { userDir.resolve("installation.yaml").readLines() }.getOrDefault(emptyList())
-        fun value(key: String) = installation.firstOrNull { it.startsWith("$key:") }
-            ?.substringAfter(':')?.trim()?.trim('"')?.takeIf { it.isNotEmpty() }
-        val syncDir = value("sync_dir")?.let(::File) ?: userDir.resolve("sync")
-        val id = value("installation_id") ?: return null
-        return syncDir.resolve(id).resolve("$dict.userdb.txt").takeIf { it.isFile }
-    }
-
-    /** user.yaml 记着上次选的方案，旧方案已经不在列表里了 */
-    private fun selectSuzuSchema() {
-        val file = userDir.resolve("user.yaml")
-        if (!file.isFile) return
-        val text = file.readText()
-        val updated = text.replace(Regex("(previously_selected_schema:\\s*)\\S+"), "$1${DictPacks.SCHEMA}")
-        if (updated != text) file.writeText(updated)
+    /** 状态页的“重试迁移”：清掉失败记录，下次启动引擎时重新做 */
+    fun clearFailure() {
+        save(state() - "failed")
     }
 }

@@ -25,14 +25,6 @@ import kotlinx.coroutines.flow.flow
 
 class RimeEngineGateway(
     private val rime: RimeSession,
-    private val savedSwitchNames: () -> Set<String> = {
-        RimeConfig.openConfig("default").use { it.getList("switcher/save_options", RimeConfig::getString).toSet() }
-    },
-    private val saveSwitchValues: (Map<String, Boolean>) -> Unit = { values ->
-        RimeConfig.openUserConfig("user").use { config ->
-            values.forEach { (name, value) -> config.setBool("var/option/$name", value) }
-        }
-    },
 ) : EngineGateway {
     private val _snapshot = MutableStateFlow(EngineSnapshot())
     override val snapshot: StateFlow<EngineSnapshot> = _snapshot.asStateFlow()
@@ -59,10 +51,10 @@ class RimeEngineGateway(
         runCaptured { simulateKeySequence(sequence) }
 
     override suspend fun selectCandidate(index: Int): EngineResult =
-        runCaptured { selectCandidate(index, global = true) }
+        runCaptured { selectCandidate(index) }
 
     override suspend fun deleteCandidate(index: Int): EngineResult =
-        runCaptured { deleteCandidate(index, global = true) }
+        runCaptured { deleteCandidate(index) }
 
     override suspend fun candidateAction(index: Int, action: String): EngineResult =
         runCaptured { candidateAction(index, action) }
@@ -79,10 +71,8 @@ class RimeEngineGateway(
 
     override suspend fun applySwitch(changes: Map<String, Boolean>) {
         runCaptured {
-            val saved = savedSwitchNames()
+            // 方案里 switcher/save_options 列出的开关由引擎记住，下次启动还在
             changes.forEach { (name, value) -> setRuntimeOption(name, value) }
-            val valuesToSave = changes.filterKeys { it in saved }
-            if (valuesToSave.isNotEmpty()) saveSwitchValues(valuesToSave)
             true
         }
     }

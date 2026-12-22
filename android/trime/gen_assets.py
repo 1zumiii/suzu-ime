@@ -4,15 +4,15 @@
 来源：rime-suzu 的一份导出（固定提交）。输出到 app/src/main/assets：
   shared/            方案、农历数据、默认配置，Trime 同步到共享目录。方案 ID 与主词典名都是 suzu
   rime/<词库目录>/    默认词库包，同步到用户目录；包的主词典与说明放在包目录里，由 App 启用时写到用户目录
-  rime/opencc/       rime-suzu 的 OpenCC 配置（emoji 等）。shared/opencc 归 OpenCC 数据任务管，不往里放
+  shared/opencc/     简繁词典，来自本仓库的 shared/opencc（三端同一份）
+  rime/opencc/       rime-suzu 的 emoji 等词表
   suzu_sources.txt   来源提交，状态页显示
   dicts.json         在线词库名录的内置副本
 另外把每个词库包打成内容确定的 zip 放进 --pack-out（同样的提交总是得到同样的 sha256），发布到下载地址。
-shared/ 里由 Trime 仓库跟踪的 opencc/ 保留，其余每次重新生成。
+shared/ 每次重新生成。
 
-原生候选管线（ime-140）：把方案里 Suzu 的 4 个 Lua 组件和全部方案工具（lua_*@*xxx）换成占位组件
-suzu_native_*，由 C++ 侧接管管线，规则与 macos/scripts/stage_shared_data.sh 相同。librime-lua 不再编入，
-方案的 Lua 脚本不打包，lua/ 目录里只留农历数据 lunar.db。
+方案里 Suzu 的 4 个 Lua 组件和全部方案工具（lua_*@*xxx）换成占位组件 suzu_native_*，由 C++ 实现（ime-140），
+规则与 macos/scripts/stage_shared_data.sh 相同。方案的 Lua 脚本不打包，lua/ 目录里只留农历数据 lunar.db。
 
 用法：gen_assets.py --rime-suzu <目录> --assets <目录> --pack <包名> --pack-out <目录> --sources <说明行>...
 """
@@ -28,7 +28,6 @@ import zipfile
 
 BASE = "rime_ice"          # rime-suzu 里的基座方案
 SCHEMA = "suzu"
-KEEP_IN_SHARED = {"opencc"}
 # 不进 APK：其他平台、文档、安装与工具脚本、词库（另行打包）、个人数据
 EXCLUDE_TOP = {
     ".git", ".github", ".gitignore", ".DS_Store", "others", "windows", "llm-mac", "llm-android", "tools",
@@ -81,8 +80,6 @@ def write(path, text):
 def clean_shared(shared):
     os.makedirs(shared, exist_ok=True)
     for name in os.listdir(shared):
-        if name in KEEP_IN_SHARED:
-            continue
         p = os.path.join(shared, name)
         shutil.rmtree(p) if os.path.isdir(p) and not os.path.islink(p) else os.remove(p)
 
@@ -266,6 +263,7 @@ def main():
     shared = os.path.join(a.assets, "shared")
     clean_shared(shared)
     copy_config(a.rime_suzu, shared)
+    shutil.copytree(os.path.join(repo, "shared", "opencc"), os.path.join(shared, "opencc"))
     keep_lunar_only(shared)
     n_native = make_suzu(a.rime_suzu, shared, labels[a.pack])
     if not os.path.isfile(os.path.join(shared, "lua", "lunar.db")):

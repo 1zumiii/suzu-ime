@@ -184,7 +184,7 @@ object RimeDaemon {
     }
 
     /**
-     * 关掉 Rime 再执行 [block]，结束后重新启动。用于覆盖 .userdb 等引擎打开着的文件。
+     * 关掉 Rime 再执行 [block]，结束后重新启动。用于覆盖用户词等引擎打开着的文件。
      * Rime 正在启动或部署时无法安全关闭，直接报错，由调用方提示失败，不在引擎运行中改文件。
      */
     fun <T> withRimeStopped(block: () -> T): T = lock.withLock {
@@ -200,16 +200,22 @@ object RimeDaemon {
         }
     }
 
+    /** 提示过“正在部署”，还没有结果。只在收消息的协程里用 */
+    private var deployShown = false
+
     private suspend fun handleRimeMessage(it: RimeMessage<*>) {
         if (it is RimeMessage.DeployMessage) {
             when (it.data) {
                 RimeMessage.DeployMessage.State.Start -> {
+                    deployShown = true
                     DeployNotification.showProgress()
                     withContext(Dispatchers.IO) { subprocess("logcat", "--clear") }
                 }
 
                 RimeMessage.DeployMessage.State.Success -> {
-                    DeployNotification.showSuccess()
+                    // 启动时很快就好的那种没提示过“正在部署”，结果也不提示
+                    if (deployShown) DeployNotification.showSuccess()
+                    deployShown = false
                 }
 
                 RimeMessage.DeployMessage.State.Failure -> {

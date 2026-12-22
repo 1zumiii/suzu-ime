@@ -1,50 +1,35 @@
 # SPDX-FileCopyrightText: 2015 - 2024 Rime community
+# SPDX-FileCopyrightText: 2026 1zumiii
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-find_package(Opencc REQUIRED)
+get_filename_component(SUZU_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../.." ABSOLUTE)
+# session 会带上 input、logic、pipeline 与 addons
+foreach(d session client)
+  add_subdirectory("${SUZU_REPO_ROOT}/core/${d}" "${CMAKE_BINARY_DIR}/suzu_${d}")
+endforeach()
 
-# Suzu：业务层、候选管线、方案工具与推理客户端（core/），以及原生候选管线（input-core/src/native）
-get_filename_component(SUZU_REPO_ROOT "${CMAKE_SOURCE_DIR}/../../../../../.." ABSOLUTE)
-add_subdirectory("${SUZU_REPO_ROOT}/core/logic" suzu_logic)
-add_subdirectory("${SUZU_REPO_ROOT}/core/pipeline" suzu_pipeline)
-add_subdirectory("${SUZU_REPO_ROOT}/core/addons" suzu_addons)
-add_subdirectory("${SUZU_REPO_ROOT}/core/client" suzu_client)
+# input-core 里手机端用到的部分。这一组源文件与 input-core/CMakeLists.txt 的 suzu_mobile_host_test 相同，改动时两边一起改
+set(_src "${SUZU_REPO_ROOT}/input-core/src")
+set(_input_core
+  mobile/host.cpp mobile/platform_mobile.cpp api/event_queue.cpp ai/ai_breaker.cpp native/global_init.cpp
+  hollow/backend.cpp hollow/config_api.cpp hollow/engine.cpp hollow/legacy_words.cpp hollow/legacy_db.cpp hollow/level_db.cpp
+  rime/session_common.cpp rime/deleted_words.cpp
+  settings/installation.cpp settings/settings.cpp settings/pleroma.cpp settings/assets.cpp settings/models/model_manager.cpp
+  sync/userdb_sync.cpp dicts/install.cpp dicts/user_dicts.cpp util/json_lite.cpp
+  # 设备同步（ime-201），只有安卓的 JNI 直接用
+  settings/settings_sync.cpp sync/habits_sync.cpp sync/mapping_sync.cpp sync/crypto.cpp sync/store.cpp sync/channel.cpp
+  sync/session.cpp sync/service.cpp)
+list(TRANSFORM _input_core PREPEND "${_src}/")
 
-aux_source_directory(. RIME_JNI_SOURCES)
-add_library(rime_jni SHARED ${RIME_JNI_SOURCES}
-  "${SUZU_REPO_ROOT}/input-core/src/native/rime_cxx.cpp"
-  "${SUZU_REPO_ROOT}/input-core/src/native/rime_ledger.cpp"
-  "${SUZU_REPO_ROOT}/input-core/src/native/session.cpp"
-  "${SUZU_REPO_ROOT}/input-core/src/native/global_init.cpp"
-  "${SUZU_REPO_ROOT}/input-core/src/dicts/user_dicts.cpp"
-  "${SUZU_REPO_ROOT}/input-core/src/dicts/install.cpp"
-  "${SUZU_REPO_ROOT}/input-core/src/dicts/deploy.cpp"
-  "${SUZU_REPO_ROOT}/input-core/src/settings/pleroma.cpp"
-  "${SUZU_REPO_ROOT}/input-core/src/settings/assets.cpp"
-  "${SUZU_REPO_ROOT}/input-core/src/settings/models/model_manager.cpp"
-  "${SUZU_REPO_ROOT}/input-core/src/settings/settings.cpp"
-  "${SUZU_REPO_ROOT}/input-core/src/settings/settings_sync.cpp"
-  "${SUZU_REPO_ROOT}/input-core/src/util/json_lite.cpp"
-  # 设备同步（ime-201）
-  "${SUZU_REPO_ROOT}/input-core/src/sync/userdb_sync.cpp"
-  "${SUZU_REPO_ROOT}/input-core/src/sync/habits_sync.cpp"
-  "${SUZU_REPO_ROOT}/input-core/src/sync/mapping_sync.cpp"
-  "${SUZU_REPO_ROOT}/input-core/src/sync/crypto.cpp"
-  "${SUZU_REPO_ROOT}/input-core/src/sync/store.cpp"
-  "${SUZU_REPO_ROOT}/input-core/src/sync/channel.cpp"
-  "${SUZU_REPO_ROOT}/input-core/src/sync/session.cpp"
-  "${SUZU_REPO_ROOT}/input-core/src/sync/service.cpp"
+add_library(rime_jni SHARED
+  rime_jni.cc suzu_ai_link.cc suzu_dicts_jni.cc suzu_sync_jni.cc
+  ${_input_core}
   "${SUZU_REPO_ROOT}/input-core/third_party/monocypher/monocypher.c")
-target_link_libraries(rime_jni rime-static ${Opencc_LIBRARY}
-  suzu_logic suzu_pipeline suzu_addons suzu_client)
+target_link_libraries(rime_jni PRIVATE suzu_session suzu_client log)
 target_include_directories(rime_jni PRIVATE
-  "${CMAKE_BINARY_DIR}/librime/src"
-  "${CMAKE_SOURCE_DIR}/librime/src"
-  "${Opencc_INCLUDE_PATH}"
-  "${SUZU_REPO_ROOT}/input-core/src"
+  "${_src}"
   "${SUZU_REPO_ROOT}/input-core/include"
   "${SUZU_REPO_ROOT}/core"
-  "${SUZU_REPO_ROOT}/input-core/third_party/monocypher"
-)
+  "${SUZU_REPO_ROOT}/input-core/third_party/monocypher")
 target_compile_options(rime_jni PRIVATE "-ffile-prefix-map=${SUZU_REPO_ROOT}=.")

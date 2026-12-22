@@ -12,6 +12,4 @@ object Const {
     const val LICENSE_SPDX_ID = "GPL-3.0-or-later"
     const val LICENSE_URL = "https://www.gnu.org/licenses/gpl-3.0.html"
     const val TRIME_URL = "https://github.com/osfans/trime"
-    const val LIBRIME_URL = "https://github.com/rime/librime"
-    const val OPENCC_URL = "https://github.com/BYVoid/OpenCC"
 }

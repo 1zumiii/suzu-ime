@@ -1,7 +1,7 @@
 #!/bin/bash
 # 从源码编出带 AI 重排的 Trime APK（arm64-v8a）：
 #   本目录的 Trime 源码（硬分叉自上游 ad5a14be）+ 守护进程 librimellmd.so + 应用内推理服务 librimellm_service.so
-#   （均由 core/ 构建）→ Gradle → 签名。客户端与原生候选管线已并进 librime_jni.so，由 Gradle 的 CMake 一并编译
+#   （均由 core/ 构建）→ Gradle → 签名。客户端与输入引擎都编进 librime_jni.so，由 Gradle 的 CMake 一并编译
 # 用法：android/trime/build_apk.sh [输出.apk]
 # 前提：JDK 17（brew install openjdk@17）、Android SDK（Gradle 会自动装平台）、NDK r28c（Trime 与推理部分共用）、
 #       CMake 3.31.6 的官方预编译包、llama.cpp 源码（见 core/README.md）、签名密钥（见 sign_apk.sh）。
@@ -21,14 +21,11 @@ STRIP="$NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-strip"
 # 如骁龙 8 Gen 2 用 ARM_ARCH=armv8.6-a+dotprod+fp16+i8mm（没有 i8mm 的芯片运行会直接崩溃）
 ARM_ARCH="${ARM_ARCH:-armv8.2-a+dotprod+fp16}"
 
-# 1. 第三方源码（librime、OpenCC 等）是固定提交的子模块，缺了就拉取
-if [[ ! -f "$SRC/app/src/main/jni/librime/deps/spdlog/CMakeLists.txt" ]]; then
-  git -C "$REPO" submodule update --init --recursive --depth 1
-fi
+# 1. 版本与方案资源
 printf 'sdk.dir=%s\ncmake.dir=%s\n' "$HOME/Library/Android/sdk" "$CMAKE_DIR" > "$SRC/local.properties"
 # 版本名：应用版本 + 本仓库提交，工作区有未提交改动时加 -dirty
 REV="$(git -C "$REPO" rev-parse --short HEAD)"
-git -C "$REPO" diff --quiet HEAD -- android core 2>/dev/null || { REV="$REV-dirty"; echo "警告：android/ 或 core/ 有未提交的改动，版本名带 -dirty"; }
+git -C "$REPO" diff --quiet HEAD -- android core input-core shared 2>/dev/null || { REV="$REV-dirty"; echo "警告：android/、core/、input-core/ 或 shared/ 有未提交的改动，版本名带 -dirty"; }
 APP_VERSION="$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' "$SRC/app/build.gradle.kts")"   # 应用版本只在 app/build.gradle.kts 里改
 export BUILD_VERSION_NAME="v$APP_VERSION-$REV"
 

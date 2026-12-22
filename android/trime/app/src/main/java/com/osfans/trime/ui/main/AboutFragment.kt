@@ -56,24 +56,6 @@ class AboutFragment : PaddingPreferenceFragment() {
                     ),
                 )
             }
-            addPreference(R.string.librime_version, BuildConfig.LIBRIME_VERSION) {
-                val hash = getCommitFromVersionName(BuildConfig.LIBRIME_VERSION)
-                startActivity(
-                    Intent(
-                        Intent.ACTION_VIEW,
-                        Uri.parse("${Const.LIBRIME_URL}/commit/$hash"),
-                    ),
-                )
-            }
-            addPreference(R.string.opencc_version, BuildConfig.OPENCC_VERSION) {
-                val hash = getCommitFromVersionName(BuildConfig.OPENCC_VERSION)
-                startActivity(
-                    Intent(
-                        Intent.ACTION_VIEW,
-                        Uri.parse("${Const.OPENCC_URL}/commit/$hash"),
-                    ),
-                )
-            }
             addPreference(
                 Preference(requireContext()).apply {
                     isIconSpaceReserved = false
@@ -118,17 +100,6 @@ class AboutFragment : PaddingPreferenceFragment() {
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Const.TRIME_URL)))
                 }
             }
-        }
-    }
-
-    companion object {
-        private val DASH_G_PATTERN = Regex("^(.*-g)([0-9a-f]+)(.*)$")
-        private val COMMON_PATTERN = Regex("^([^-]*)(-.*)$")
-
-        private fun getCommitFromVersionName(versionCode: String): String {
-            val dashG = DASH_G_PATTERN.find(versionCode)?.groupValues?.get(2)
-            val common = COMMON_PATTERN.find(versionCode)?.groupValues?.get(1)
-            return dashG ?: common ?: versionCode
         }
     }
 }

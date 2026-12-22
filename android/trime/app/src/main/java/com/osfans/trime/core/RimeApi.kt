@@ -22,8 +22,6 @@ interface RimeApi {
 
     val paging: Boolean
 
-    suspend fun isEmpty(): Boolean
-
     suspend fun deploy()
 
     suspend fun updateConfig()
@@ -46,9 +44,10 @@ interface RimeApi {
         sequence: String,
     ): Boolean
 
-    suspend fun selectCandidate(idx: Int, global: Boolean): Boolean
+    /** [idx] 从整列候选的第一个算起，不限于当前页 */
+    suspend fun selectCandidate(idx: Int): Boolean
 
-    suspend fun deleteCandidate(idx: Int, global: Boolean): Boolean
+    suspend fun deleteCandidate(idx: Int): Boolean
 
     /** 候选的置顶（pin，已置顶时取消）、隐藏（hide）、降频（reduce），与桌面快捷键相同 */
     suspend fun candidateAction(idx: Int, action: String): Boolean
@@ -56,18 +55,6 @@ interface RimeApi {
     suspend fun changeCandidatePage(backward: Boolean): Boolean
 
     suspend fun moveCursorPos(position: Int)
-
-    suspend fun availableSchemata(): Array<SchemaItem>
-
-    suspend fun enabledSchemata(): Array<SchemaItem>
-
-    suspend fun setEnabledSchemata(schemaIds: Array<String>): Boolean
-
-    suspend fun selectedSchemata(): Array<SchemaItem>
-
-    suspend fun selectedSchemaId(): String
-
-    suspend fun selectSchema(schemaId: String): Boolean
 
     suspend fun currentSchema(): RimeSchema
 

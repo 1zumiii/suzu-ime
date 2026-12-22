@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "addons/cold_word_drop.h"
+#include "jni-utils.h"
 #include "settings/settings.h"
 #include "sync/habits_sync.h"
 #include "sync/mapping_sync.h"
@@ -24,26 +25,6 @@ namespace st = suzu::input::settings;
 namespace {
 
 JavaVM* g_vm = nullptr;
-
-// 在同步服务的工作线程上回调 Java：没附加到 JVM 的线程临时附加，用完分离（ART 不允许线程带着附加状态退出）
-class ScopedEnv {
- public:
-  ScopedEnv() {
-    if (!g_vm) return;
-    if (g_vm->GetEnv(reinterpret_cast<void**>(&env_), JNI_VERSION_1_6) == JNI_EDETACHED) {
-      if (g_vm->AttachCurrentThread(&env_, nullptr) == JNI_OK) attached_ = true;
-      else env_ = nullptr;
-    }
-  }
-  ~ScopedEnv() {
-    if (attached_) g_vm->DetachCurrentThread();
-  }
-  JNIEnv* get() const { return env_; }
-
- private:
-  JNIEnv* env_ = nullptr;
-  bool attached_ = false;
-};
 
 std::string bytes(JNIEnv* env, jbyteArray a) {
   if (!a) return {};
@@ -72,7 +53,7 @@ class AndroidHost final : public sy::Host {
     env->DeleteLocalRef(c);
   }
   ~AndroidHost() override {
-    ScopedEnv e;
+    ScopedEnv e(g_vm);
     if (e.get() && callback_) e.get()->DeleteGlobalRef(callback_);
   }
 
@@ -150,7 +131,7 @@ class AndroidHost final : public sy::Host {
   }
 
   void emit(const std::string& event, const std::string& detail) {
-    ScopedEnv e;
+    ScopedEnv e(g_vm);
     JNIEnv* env = e.get();
     if (!env || !event_) return;
     jbyteArray a = to_bytes(env, event), b = to_bytes(env, detail);
@@ -162,7 +143,7 @@ class AndroidHost final : public sy::Host {
 
  private:
   bool sync_user_data() {
-    ScopedEnv e;
+    ScopedEnv e(g_vm);
     JNIEnv* env = e.get();
     if (!env || !sync_) return false;
     const jboolean ok = env->CallBooleanMethod(callback_, sync_);

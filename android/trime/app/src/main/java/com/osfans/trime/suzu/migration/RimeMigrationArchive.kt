@@ -14,7 +14,8 @@ internal object RimeMigrationArchive {
 
     fun includes(path: String): Boolean {
         val root = path.substringBefore('/')
-        return root !in excludedRoots && !root.startsWith("select_replay") &&
+        // suzu/index 是由词典生成的索引，换台设备会自己重建；suzu/ 里其余的是用户词
+        return root !in excludedRoots && path != "suzu/index" && !path.startsWith("suzu/index/") && !root.startsWith("select_replay") &&
             !root.startsWith(".suzu-migrate") && !root.endsWith(".log") &&
             !path.endsWith(".part") && !path.endsWith(".part.sha256")
     }

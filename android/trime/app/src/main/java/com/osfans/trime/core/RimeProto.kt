@@ -36,12 +36,6 @@ data class CompositionProto(
     )
 }
 
-data class ContextProto(
-    val composition: CompositionProto = CompositionProto(),
-    val input: String = "",
-    val caretPos: Int = 0,
-)
-
 data class StatusProto(
     val schemaId: String = "",
     val schemaName: String = "",

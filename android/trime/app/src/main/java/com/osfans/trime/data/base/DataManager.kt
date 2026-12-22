@@ -46,26 +46,6 @@ object DataManager {
     val sharedDataDir = File(externalFilesDir, "shared").also { it.mkdirs() }
     val userDataDir = File(externalFilesDir, "rime").also { it.mkdirs() }
 
-    val prebuiltDataDir = File(sharedDataDir, "build")
-    val stagingDir = File(userDataDir, "build")
-
-    /**
-     * Return the absolute path of the compiled config file
-     * based on given resource id.
-     *
-     * @param resourceId usually equals the config file name without the extension
-     * @return the absolute path of the compiled config file
-     */
-    @JvmStatic
-    fun resolveDeployedResourcePath(resourceId: String): String {
-        val defaultPath = File(stagingDir, "$resourceId.yaml")
-        if (!defaultPath.exists()) {
-            val fallbackPath = File(prebuiltDataDir, "$resourceId.yaml")
-            if (fallbackPath.exists()) return fallbackPath.absolutePath
-        }
-        return defaultPath.absolutePath
-    }
-
     fun sync() = lock.withLock {
         val destChecksumsFile = File(dataDir, DATA_CHECKSUMS_NAME)
         val oldChecksums =

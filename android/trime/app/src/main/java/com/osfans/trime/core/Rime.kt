@@ -10,7 +10,7 @@ import com.osfans.trime.data.base.DataManager
 import com.osfans.trime.suzu.SuzuSetup
 import com.osfans.trime.suzu.dict.DictAddons
 import com.osfans.trime.suzu.dict.DictCore
-import com.osfans.trime.data.opencc.OpenCCDictManager
+import com.osfans.trime.suzu.migration.SuzuMigration
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.ime.core.InlinePreeditMode
 import android.os.SystemClock
@@ -29,9 +29,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * Rime JNI and instance methods
- *
- * @see [librime](https://github.com/rime/librime)
+ * 输入引擎的 JNI 入口。引擎是仓库里的 core/ 与 input-core/src/mobile，类名沿用 Rime
  */
 class Rime :
     RimeApi,
@@ -63,7 +61,7 @@ class Rime :
         RimeDispatcher(
             object : RimeDispatcher.RimeController {
                 override fun nativeStartup() {
-                    startRime(false)
+                    startRime()
                     lifecycleRegistry.emitEvent(RimeLifecycle.Event.ON_READY)
                 }
 
@@ -77,6 +75,12 @@ class Rime :
     private val showAsciiSwitchTips by AppPrefs.defaultInstance().general.asciiSwitchTips
 
     private var asciiSwitchTipsJob: Job? = null
+
+    @Volatile
+    private var startupNotice: Job? = null
+
+    @Volatile
+    private var startedUp = false
     private var isNullInputType = true
     private var lastAsciiTipsText = ""
 
@@ -106,10 +110,6 @@ class Rime :
         }
     }
 
-    override suspend fun isEmpty(): Boolean = withRimeContext {
-        getCurrentRimeSchema() == ".default" // 無方案
-    }
-
     override suspend fun deploy() = RimeMaintenanceMutex.withLock {
         val deployFinished = CompletableDeferred<Boolean>()
         val deployHandler: (RimeMessage<*>) -> Unit = { message ->
@@ -129,10 +129,7 @@ class Rime :
         }
         registerRimeMessageHandler(deployHandler)
         try {
-            withRimeContext {
-                exitRime()
-                startRime(true)
-            }
+            withRimeContext { prepareAgain() }
             val success =
                 withContext(Dispatchers.IO) {
                     withTimeout(5.minutes) {
@@ -145,15 +142,11 @@ class Rime :
         }
     }
 
-    override suspend fun updateConfig() = withRimeContext {
-        exitRime()
-        startRime(false)
-    }
+    override suspend fun updateConfig() = withRimeContext { prepareAgain() }
 
     override suspend fun syncUserData(): Boolean = RimeMaintenanceMutex.withLock {
-        // RimeSyncUserData schedules maintenance asynchronously and returns once the
-        // worker is started. Wait for DeployMessage so callers (e.g. export) only
-        // proceed after sync/<installation_id>/ has been written.
+        // 同步在后台进行，结果用 DeployMessage 通知。等它结束再返回，调用方（如导出）才能读到
+        // sync/<installation_id>/ 里写好的快照
         val syncFinished = CompletableDeferred<Boolean>()
         val syncHandler: (RimeMessage<*>) -> Unit = { message ->
             if (message is RimeMessage.DeployMessage) {
@@ -216,12 +209,12 @@ class Rime :
         }.also { Timber.d("simulateKeySequence ${if (it) "success" else "failed"}") }
     }
 
-    override suspend fun selectCandidate(idx: Int, global: Boolean): Boolean = withRimeContext {
-        selectRimeCandidate(idx, global).also { emitResponse() }
+    override suspend fun selectCandidate(idx: Int): Boolean = withRimeContext {
+        selectRimeCandidate(idx).also { emitResponse() }
     }
 
-    override suspend fun deleteCandidate(idx: Int, global: Boolean): Boolean = withRimeContext {
-        deleteRimeCandidate(idx, global).also { emitResponse() }
+    override suspend fun deleteCandidate(idx: Int): Boolean = withRimeContext {
+        deleteRimeCandidate(idx).also { emitResponse() }
     }
 
     override suspend fun candidateAction(idx: Int, action: String): Boolean = withRimeContext {
@@ -236,18 +229,6 @@ class Rime :
         setRimeCaretPos(position)
         emitResponse()
     }
-
-    override suspend fun availableSchemata(): Array<SchemaItem> = withRimeContext { getAvailableRimeSchemaList() }
-
-    override suspend fun enabledSchemata(): Array<SchemaItem> = withRimeContext { getSelectedRimeSchemaList() }
-
-    override suspend fun setEnabledSchemata(schemaIds: Array<String>) = withRimeContext { selectRimeSchemas(schemaIds) }
-
-    override suspend fun selectedSchemata(): Array<SchemaItem> = withRimeContext { getRimeSchemaList() }
-
-    override suspend fun selectedSchemaId(): String = withRimeContext { getCurrentRimeSchema() }
-
-    override suspend fun selectSchema(schemaId: String) = withRimeContext { selectRimeSchema(schemaId) }
 
     override suspend fun currentSchema(): RimeSchema = withRimeContext {
         RimeSchema(getCurrentRimeSchema())
@@ -268,7 +249,10 @@ class Rime :
         option: String,
         value: Boolean,
     ): Unit = withRimeContext {
+        val composing = getRimeRawInput().isNotEmpty()
         setRimeOption(option, value)
+        // 组着字时切到英文会把编码上屏，切换简繁、emoji 会换掉候选
+        if (composing) emitResponse()
     }
 
     override suspend fun getRuntimeOption(option: String): Boolean = withRimeContext {
@@ -291,59 +275,56 @@ class Rime :
     }
 
     override suspend fun listDeletedWords(query: String, offset: Int, limit: Int): String = withRimeContext {
-        listDeletedWordsJson(DataManager.userDataDir.absolutePath, query, offset, limit)
+        listDeletedWordsJson(query, offset, limit)
     }
 
     override suspend fun restoreDeletedWord(dict: String, rawCode: String, text: String): String = withRimeContext {
-        restoreDeletedWordJson(DataManager.userDataDir.absolutePath, dict, rawCode, text)
+        restoreDeletedWordJson(dict, rawCode, text)
     }
 
-    private fun startRime(fullCheck: Boolean) {
+    private fun startRime() {
         DataManager.sync()
         val sharedDataDir = DataManager.sharedDataDir.absolutePath
         val userDataDir = DataManager.userDataDir.absolutePath
-        Timber.d(
-            """
-            Starting rime with:
-            sharedDataDir: $sharedDataDir
-            userDataDir: $userDataDir
-            fullCheck: $fullCheck
-            """.trimIndent(),
-        )
+        Timber.d("Starting engine: shared=%s user=%s", sharedDataDir, userDataDir)
+        startedUp = false
         prepareRime(sharedDataDir, userDataDir, BuildConfig.BUILD_VERSION_NAME)
-        // 还没有会话打开用户词典：迁移旧数据、启用词库包，改了文件就做完整检查
-        val changed = SuzuSetup.beforeMaintenance()
-        // 导入词库的启用状态变了：装上新的合并词库，完整检查，部署完再验证（见 verifyUserDicts）
-        val dictsPending = runCatching { DictCore.prepareDeploy() }
-            .onFailure { Timber.e(it, "Preparing user dicts failed") }
-            .getOrDefault(false)
-        startRimeMaintenance(fullCheck || changed || dictsPending)
+        SuzuSetup.beforeMaintenance()
+        startRimeMaintenance()
+        // 平时一眨眼就好，不打扰；第一次要建词典索引，等久了才提示正在部署
+        startupNotice = lifecycleScope.launch {
+            delay(STARTUP_NOTICE_MS)
+            if (!startedUp) handleRimeMessage(3, arrayOf("start"))
+        }
     }
 
-    /** 部署结束后在 Rime 线程上验证新装的合并词库；验证失败回滚后要再完整部署一次，才会换回旧词库 */
-    private fun verifyUserDicts() {
+    /** 重新合并配置、准备词典。引擎一直开着，准备好了才换上；组着的字会丢掉。在 Rime 线程上调用，结果用 DeployMessage 通知 */
+    private fun prepareAgain() {
+        val composing = getRimeRawInput().isNotEmpty()
+        SuzuSetup.beforeMaintenance()
+        startRimeMaintenance()
+        if (composing) emitResponse()
+    }
+
+    /** 部署结束后：并入旧版本留下的用户词；刚迁移的附加词库没通过验证时退回旧的导入方式，再部署一次 */
+    private fun afterDeploy(success: Boolean) {
         lifecycleScope.launch {
-            val result = withRimeContext {
-                if (!DictCore.hasPending()) return@withRimeContext "none"
-                runCatching { DictCore.verifyAfterDeploy() }
-                    .onFailure { Timber.e(it, "Verifying user dicts failed") }
-                    .getOrDefault("failed")
-            }
-            if (result != "none") Timber.i("User dicts after deploy: %s", result)
-            // 刚迁移的旧版附加词库验证失败：退回旧的导入方式（主词典变了，也要再部署）
             val restored = withRimeContext {
-                runCatching { DictAddons.afterVerify(result) }.onFailure { Timber.e(it, "Restoring legacy addons failed") }.getOrDefault(false)
+                if (success) runCatching { SuzuMigration.mergeOldWords() }.onFailure { Timber.e(it, "Merging old user words failed") }
+                // 合并词库由引擎装上、验证，查不到样例词时自己退回上一份
+                runCatching { DictAddons.afterVerify(DictCore.listing().build.last) }
+                    .onFailure { Timber.e(it, "Restoring legacy addons failed") }
+                    .getOrDefault(false)
             }
-            if (result == "rolled_back" || restored) runCatching { deploy() }.onFailure { Timber.e(it, "Redeploy after rollback failed") }
+            if (restored) runCatching { deploy() }.onFailure { Timber.e(it, "Redeploy after rollback failed") }
         }
     }
 
     private fun processKeyInner(value: Int, modifiers: Int, isVirtual: Boolean): Boolean {
         lastAsciiTipsText = asciiTipsText(getRimeStatus())
-        val before = getRimeRawInput()
         val handled = processRimeKey(value, modifiers)
         emitResponse()
-        scheduleRefresh(before)
+        scheduleRefresh()
         if (!handled) {
             handleRimeMessage(
                 10, // RimeMessage.MessageType.Key,
@@ -356,31 +337,25 @@ class Rime :
     private var refreshJob: Job? = null
 
     /**
-     * 超时补刷：这一键的模型请求超时（原生管线写入会话属性 _suzu_stale）时，结果仍在守护进程里算完并进缓存。
-     * 稍后按原输入重算一次候选。输入变了、光标不在末尾、翻过页，或超过时限时不刷。在 Rime 线程上调用
+     * 超时补刷：这一键的模型请求超时时，结果仍在守护进程里算完并进缓存，稍后重排一次就能用上。
+     * 引擎给出这次查询的编号；输入变过、翻过页、动过高亮，或超过时限时不刷。在 Rime 线程上调用
      */
-    private fun scheduleRefresh(before: String) {
+    private fun scheduleRefresh() {
         refreshJob?.cancel()
         refreshJob = null
-        val input = getRimeRawInput()
-        if (input.isEmpty() || input == before || getRimeProperty("_suzu_stale") != "1") return
-        val gen0 = getRimeComposeGen()
+        var query = getRimeLateQuery()
+        if (query == 0L) return
         val t0 = SystemClock.uptimeMillis()
         refreshJob = lifecycleScope.launch {
             for (i in 0 until REFRESH_MAX) {
                 delay(if (i == 0) REFRESH_FIRST_MS else REFRESH_NEXT_MS)
-                val again = withRimeContext {
-                    val untouched = getRimeRawInput() == input && getRimeCaretPos() == input.length && !paging &&
-                        getRimeUntouched() && getRimeComposeGen() == gen0 &&
-                        SystemClock.uptimeMillis() - t0 <= REFRESH_WINDOW_MS
-                    if (untouched) {
-                        // 输入不变时 librime 不重算候选。切换内部选项让它按原输入重跑过滤器（命中缓存）
-                        setRimeOption("_suzu_refresh", !getRimeOption("_suzu_refresh"))
-                        emitResponse()
-                    }
-                    untouched && getRimeProperty("_suzu_stale") == "1"
+                val done = withRimeContext {
+                    val refreshed = SystemClock.uptimeMillis() - t0 <= REFRESH_WINDOW_MS && refreshRimeQuery(query)
+                    if (refreshed) emitResponse()
+                    query = if (refreshed) getRimeLateQuery() else 0L
+                    query == 0L
                 }
-                if (!again) break
+                if (done) break
             }
         }
     }
@@ -389,7 +364,7 @@ class Rime :
         asciiTipsText(status.isAsciiMode, status.schemaName)
 
     private fun emitResponse(commit: CommitProto? = null) {
-        val response = getRimeResponse(false)
+        val response = getRimeResponse()
         handleRimeMessage(4, arrayOf(commit ?: response.commit))
         handlePreedit(response.composition)
         if (response.composition.length <= 0 && lastAsciiTipsText != asciiTipsText(response.status)) {
@@ -426,12 +401,12 @@ class Rime :
         when (it) {
             // 部署结束后模式可能变了，但不一定有选项消息
             is RimeMessage.DeployMessage -> {
-                when (it.data) {
-                    RimeMessage.DeployMessage.State.Start -> OpenCCDictManager.buildOpenCCDict()
-                    RimeMessage.DeployMessage.State.Success -> statusCached = getRimeStatus()
-                    else -> {}
+                if (it.data == RimeMessage.DeployMessage.State.Success) statusCached = getRimeStatus()
+                if (it.data != RimeMessage.DeployMessage.State.Start) {
+                    startedUp = true
+                    startupNotice?.cancel()
+                    afterDeploy(it.data == RimeMessage.DeployMessage.State.Success)
                 }
-                if (it.data != RimeMessage.DeployMessage.State.Start) verifyUserDicts()
             }
 
             is RimeMessage.SchemaMessage -> {
@@ -500,9 +475,8 @@ class Rime :
         asciiSwitchTipsJob?.cancel()
         asciiSwitchTipsJob = lifecycleScope.launch {
             delay(1000L)
-            // librime 只能在 Rime 线程上调用
-            val ctx = withRimeContext { getRimeContext() }
-            handleRimeMessage(6, arrayOf(ctx.composition))
+            val composition = withRimeContext { getRimeComposition() }
+            handleRimeMessage(6, arrayOf(composition))
         }
     }
 
@@ -540,6 +514,7 @@ class Rime :
     }
 
     companion object {
+        private const val STARTUP_NOTICE_MS = 800L
         private const val REFRESH_MAX = 3
         private const val REFRESH_FIRST_MS = 60L
         private const val REFRESH_NEXT_MS = 80L
@@ -566,22 +541,10 @@ class Rime :
         )
 
         @JvmStatic
-        external fun startRimeMaintenance(fullCheck: Boolean)
-
-        @JvmStatic
-        external fun runRimeTask(taskName: String): Boolean
+        external fun startRimeMaintenance()
 
         @JvmStatic
         external fun exitRime()
-
-        @JvmStatic
-        external fun deployRimeSchemaFile(schemaFile: String): Boolean
-
-        @JvmStatic
-        external fun deployRimeConfigFile(
-            fileName: String,
-            versionKey: String,
-        ): Boolean
 
         @JvmStatic
         external fun syncRimeUserData(): Boolean
@@ -604,7 +567,7 @@ class Rime :
         external fun getRimeCommit(): CommitProto
 
         @JvmStatic
-        external fun getRimeContext(): ContextProto
+        external fun getRimeComposition(): CompositionProto
 
         @JvmStatic
         external fun getRimeStatus(): StatusProto
@@ -620,18 +583,8 @@ class Rime :
         external fun getRimeOption(option: String): Boolean
 
         @JvmStatic
-        external fun getRimeProperty(prop: String): String
-
-        @JvmStatic
-        external fun getRimeSchemaList(): Array<SchemaItem>
-
-        @JvmStatic
         external fun getCurrentRimeSchema(): String
 
-        @JvmStatic
-        external fun selectRimeSchema(schemaId: String): Boolean
-
-        // testing
         @JvmStatic
         external fun simulateRimeKeySequence(keySequence: String): Boolean
 
@@ -639,16 +592,13 @@ class Rime :
         external fun getRimeRawInput(): String
 
         @JvmStatic
-        external fun getRimeCaretPos(): Int
-
-        @JvmStatic
         external fun setRimeCaretPos(caretPos: Int)
 
         @JvmStatic
-        external fun selectRimeCandidate(index: Int, global: Boolean): Boolean
+        external fun selectRimeCandidate(index: Int): Boolean
 
         @JvmStatic
-        external fun deleteRimeCandidate(index: Int, global: Boolean): Boolean
+        external fun deleteRimeCandidate(index: Int): Boolean
 
         @JvmStatic
         external fun candidateRimeAction(index: Int, action: String): Boolean
@@ -657,28 +607,20 @@ class Rime :
         external fun changeRimeCandidatePage(backward: Boolean): Boolean
 
         @JvmStatic
-        external fun getAvailableRimeSchemaList(): Array<SchemaItem>
-
-        @JvmStatic
-        external fun getSelectedRimeSchemaList(): Array<SchemaItem>
-
-        @JvmStatic
-        external fun selectRimeSchemas(schemaIds: Array<String>): Boolean
-
-        @JvmStatic
         external fun getRimeCandidates(
             startIndex: Int,
             limit: Int,
         ): Array<CandidateProto>
 
         @JvmStatic
-        external fun getRimeResponse(pagingMode: Boolean): RimeResponse
+        external fun getRimeResponse(): RimeResponse
+
+        /** 需要补刷的查询编号，0 表示不需要 */
+        @JvmStatic
+        external fun getRimeLateQuery(): Long
 
         @JvmStatic
-        external fun getRimeUntouched(): Boolean
-
-        @JvmStatic
-        external fun getRimeComposeGen(): Long
+        external fun refreshRimeQuery(query: Long): Boolean
 
         @JvmStatic
         external fun validateFormulaYaml(yaml: String): String
@@ -688,7 +630,6 @@ class Rime :
 
         @JvmStatic
         external fun listDeletedWordsJson(
-            userDir: String,
             query: String,
             offset: Int,
             limit: Int,
@@ -696,7 +637,6 @@ class Rime :
 
         @JvmStatic
         external fun restoreDeletedWordJson(
-            userDir: String,
             dictName: String,
             rawCode: String,
             text: String,

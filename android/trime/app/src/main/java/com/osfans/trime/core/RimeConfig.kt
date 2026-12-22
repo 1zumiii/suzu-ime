@@ -11,8 +11,8 @@ class RimeConfig private constructor(
     private var peer: Long,
 ) : AutoCloseable {
 
-    // 打开失败时 native 返回 0，关闭后也置 0：这时读取一律当作没有这一项，写入什么都不做，
-    // 免得把空指针或已释放的指针交给 librime
+    // 打开失败时 native 返回 0，关闭后也置 0：这时读取一律当作没有这一项，
+    // 免得把空指针或已释放的指针交给引擎
     fun getInt(key: String): Int? = if (peer == 0L) null else getRimeConfigInt(peer, key)
 
     fun getString(key: String): String? = if (peer == 0L) null else getRimeConfigString(peer, key)
@@ -32,10 +32,6 @@ class RimeConfig private constructor(
         return values
     }
 
-    fun setBool(key: String, value: Boolean) {
-        if (peer != 0L) setRimeConfigBool(peer, key, value)
-    }
-
     override fun close() {
         val p = peer
         if (p == 0L) return
@@ -46,18 +42,10 @@ class RimeConfig private constructor(
     companion object {
         fun openConfig(configId: String): RimeConfig = RimeConfig(openRimeConfig(configId))
 
-        fun openUserConfig(configId: String): RimeConfig = RimeConfig(openRimeUserConfig(configId))
-
-        fun openSchema(schemaId: String): RimeConfig = RimeConfig(openRimeSchema(schemaId))
+        fun openSchema(schemaId: String): RimeConfig = RimeConfig(openRimeConfig(schemaId))
 
         @JvmStatic
         private external fun openRimeConfig(configId: String): Long
-
-        @JvmStatic
-        private external fun openRimeUserConfig(configId: String): Long
-
-        @JvmStatic
-        private external fun openRimeSchema(schemaId: String): Long
 
         @JvmStatic
         private external fun getRimeConfigInt(peer: Long, key: String): Int?
@@ -67,9 +55,6 @@ class RimeConfig private constructor(
 
         @JvmStatic
         private external fun getRimeConfigListItemPath(peer: Long, key: String): Array<String>
-
-        @JvmStatic
-        private external fun setRimeConfigBool(peer: Long, key: String, value: Boolean)
 
         @JvmStatic
         private external fun closeRimeConfig(peer: Long)

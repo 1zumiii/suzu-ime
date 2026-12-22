@@ -211,7 +211,7 @@ object DictAddons {
      * 把旧版 suzu_addons/ 里的附加词库迁进词库核心：用原 id、原启用状态，按原权重合并，排序和升级前一致。
      * 先挪开旧目录、重写主词典（否则核心会把这些词当成主词库已有而跳过），再逐个导入。
      * 全部成功才把旧目录改名备份；任何一个失败就撤掉这次迁进去的，挪回旧目录、恢复主词典，下次启动再试。
-     * 在 Rime 线程、维护开始前调用。返回是否改了文件（要做完整检查）。
+     * 在 Rime 线程、引擎读词典之前调用。返回是否改了文件。
      */
     fun migrateLegacy(): Boolean {
         // 上次迁移中途退出：旧目录还在 .migrating，先挪回来重来
@@ -266,18 +266,18 @@ object DictAddons {
     }
 
     /**
-     * 部署验证之后（Rime 线程）调用。迁移后的第一次验证通过就确认迁移；
+     * 部署之后（Rime 线程）调用，[result] 是最近一次构建的结果（ok、failed 等）。迁移后的第一次验证通过就确认迁移；
      * 失败（合并词库已回滚）就撤回迁移：删掉迁进核心的词库，恢复旧目录和主词典的导入，排序与升级前一样，
      * 同一个安装不再重试。返回是否改了主词典（要再部署一次）。
      */
     fun afterVerify(result: String): Boolean {
         val marker = backupDir.resolve(UNCONFIRMED)
         if (!marker.isFile) return false
-        if (result == "committed") {
+        if (result == "ok") {
             marker.delete()
             return false
         }
-        if (result != "rolled_back" && result != "failed") return false
+        if (result != "failed") return false
         val ids = runCatching { marker.readLines().map { it.trim() }.filter(DictCatalog::validId) }.getOrDefault(emptyList())
         for (id in ids) runCatching { DictCore.update(id, "{\"delete\":true}") }
         marker.delete()
@@ -291,7 +291,7 @@ object DictAddons {
 
 /** 用户导入的外部词库与附加词库共用：部署并等核心验证完 */
 object UserDicts {
-    /** 部署后验证排在 Rime 线程上，最多等 30 秒；验证失败已回滚时抛出原因 */
+    /** 等合并词库验证完，最多 30 秒；验证失败、已退回上一份时抛出原因 */
     suspend fun deploy(rime: RimeApi) {
         rime.deploy()
         for (i in 0 until 150) {

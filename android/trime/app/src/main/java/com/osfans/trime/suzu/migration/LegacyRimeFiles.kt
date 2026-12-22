@@ -100,7 +100,7 @@ internal object LegacyRimeFiles {
             val move = {
                 entries.sumOf { entry -> moveEntry(entry, target.resolve(entry.name), replaceExisting) }
             }
-            // 覆盖时会替换 Rime 正打开着的 .userdb，先关掉引擎，免得 LevelDB 被热替换或被内存里的旧状态写回
+            // 覆盖时会替换引擎正用着的用户词文件，先关掉引擎，免得被内存里的旧状态写回。旧引擎的 .userdb 在重新启动时并入
             return if (replaceExisting) RimeDaemon.withRimeStopped(move) else move()
         } finally {
             stage.deleteRecursively()

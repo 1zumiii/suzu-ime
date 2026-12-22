@@ -10,8 +10,6 @@
     <string name="app_name_release">suzu-ime</string>
     <string name="app_name_debug">suzu-ime（除錯）</string>
     <!-- Preference settings -->
-    <string name="librime_version">RIME 版本</string>
-    <string name="opencc_version">OpenCC 版本</string>
     <string name="current_version">當前版本</string>
     <string name="license">許可證</string>
     <string name="build_info_format">建構者：%1$s\n建構 Git 雜湊值：%2$s\n建構時間：%3$s</string>
@@ -584,11 +582,7 @@
     <string name="suzu_grammar_short">語法模型</string>
     <string name="suzu_fix_pause_label">停頓時間（秒）：%1$s</string>
     <string name="suzu_seconds">%1$s 秒</string>
-    <string name="suzu_mig_interrupted">資料合併連續 2 次中斷，已暫停自動重試</string>
-    <string name="suzu_mig_prepare_failed">無法準備舊資料，請在功能狀態頁安排重試</string>
-    <string name="suzu_mig_backup_failed">無法備份舊詞庫，請檢查儲存空間後重試</string>
     <string name="suzu_mig_merge_failed">舊詞庫合併失敗，已保留原資料</string>
-    <string name="suzu_mig_check_failed">合併後有 %1$d 條記錄，與原詞庫最多的 %2$d 條相比未透過核對</string>
     <string name="suzu_setup_ai_failed">AI 未能啟動：%1$s</string>
     <string name="suzu_dict_url_unsupported">詞庫下載地址不受支援</string>
     <string name="suzu_dict_redirect_unsupported">詞庫下載跳轉地址不受支援</string>

@@ -88,4 +88,8 @@ object UserDictManager {
 
     @JvmStatic
     external fun importUserDict(dictName: String, textFile: String): Int
+
+    /** 并入用户目录里旧引擎留下的 [dictName].userdb，返回条数，读不了时为 -1。重复并入不会重复计数 */
+    @JvmStatic
+    external fun importOldUserDict(dictName: String): Int
 }

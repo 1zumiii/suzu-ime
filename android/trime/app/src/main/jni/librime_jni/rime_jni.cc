@@ -1,524 +1,364 @@
 // SPDX-FileCopyrightText: 2015 - 2024 Rime community
+// SPDX-FileCopyrightText: 2026 1zumiii
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include <rime_api.h>
+// 输入引擎的 JNI 入口。引擎、会话与用户词都在 input-core/src/mobile/host.h，这里只转换类型。
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
+#include <jni.h>
 
+#include <algorithm>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
-#include "frontend.h"
 #include "jni-utils.h"
-#include "objconv.h"
-#include "session.h"
-#include "suzu_native.h"
-#include "dicts/deploy.h"
+#include "logic/formula_variants.h"
+#include "mobile/host.h"
+#include "session/flat_config.h"
 
-#define MAX_BUFFER_LENGTH 2048
+using suzu::input::SnapshotData;
+using suzu::input::mobile::Host;
+using suzu::input::mobile::Notice;
+using Config = std::shared_ptr<const suzu::session::FlatConfig>;
 
-extern void rime_require_module_octagram();
-extern void rime_require_module_predict();
-// librime is compiled as a static library, we have to link modules explicitly
-static void declare_librime_module_dependencies() {
-  rime_require_module_octagram();
-  rime_require_module_predict();
-}
+namespace {
 
-class Rime {
- public:
-  Rime() : rime(rime_get_api()) {}
-  Rime(Rime const&) = delete;
-  void operator=(Rime const&) = delete;
+JavaVM* g_vm = nullptr;
 
-  static Rime& Instance() {
-    static Rime instance;
-    return instance;
-  }
-
-  // 拆成两步：prepare 之后 levers 接口可用、还没有会话打开用户词典，App 在此做迁移，再开始维护（部署）
-  void prepare(const RimeNotificationHandler& notificationHandler) {
-    if (!rime) return;
-    const char* userDir = getenv("RIME_USER_DATA_DIR");
-    const char* sharedDir = getenv("RIME_SHARED_DATA_DIR");
-    const char* versionName = getenv("RIME_DISTRIBUTION_VERSION");
-
-    RIME_STRUCT(RimeTraits, trime_traits)
-    trime_traits.shared_data_dir = sharedDir;
-    trime_traits.user_data_dir = userDir;
-    trime_traits.log_dir = "";  // set empty log_dir to log to logcat only
-    trime_traits.app_name = "rime.trime";
-    trime_traits.distribution_name = "Trime";
-    trime_traits.distribution_code_name = "trime";
-    trime_traits.distribution_version = versionName;
-
-    rime->setup(&trime_traits);
-    rime->initialize(&trime_traits);
-    // Suzu 原生管线的占位组件，必须在创建任何会话之前注册
-    suzu_jni::register_components();
-    // 提前加载 deployer 模块，迁移要在部署前跑 installation_update（模块加载可重复，维护开始时不会再加载一次）
-    rime->deployer_initialize(&trime_traits);
-    rime->set_notification_handler(notificationHandler, GlobalRef->jvm);
-  }
-
-  void startMaintenance(bool fullCheck) {
-    if (!rime) return;
-    suzu_jni::release_deleted_words_state();
-    rime->start_maintenance(fullCheck);
-  }
-
-  bool deploySchema(std::string_view schemaFile) {
-    return rime->deploy_schema(schemaFile.data());
-  }
-
-  bool deployConfigFile(std::string_view configFile,
-                        std::string_view versionKey) {
-    return rime->deploy_config_file(configFile.data(), versionKey.data());
-  }
-
-  bool processKey(int keycode, int mask) {
-    return suzu_jni::process_key(session(), keycode, mask);
-  }
-
-  bool simulateKeySequence(const std::string& sequence) {
-    return suzu_jni::simulate_key_sequence(session(), sequence);
-  }
-
-  bool commitComposition() { return rime->commit_composition(session()); }
-
-  void clearComposition() { rime->clear_composition(session()); }
-
-  std::unique_ptr<CommitProto> commit() {
-    return suzu_jni::commit(session());
-  }
-
-  std::unique_ptr<ContextProto> context(bool includeMenu = true) {
-    return suzu_jni::context(session(), includeMenu);
-  }
-
-  std::unique_ptr<StatusProto> status() {
-    RIME_STRUCT(RimeStatus, data)
-    if (rime->get_status(session(), &data)) {
-      auto p = std::make_unique<StatusProto>(&data);
-      rime->free_status(&data);
-      return p;
-    }
-    return std::make_unique<StatusProto>();
-  }
-
-  void setOption(std::string_view key, bool value) {
-    rime->set_option(session(), key.data(), value);
-  }
-
-  bool getOption(std::string_view key) {
-    return rime->get_option(session(), key.data());
-  }
-
-  std::string getProperty(std::string_view key) {
-    char buf[64] = {0};
-    if (!rime->get_property(session(), key.data(), buf, sizeof(buf))) buf[0] = 0;
-    return buf;
-  }
-
-  std::string currentSchemaId() {
-    char result[MAX_BUFFER_LENGTH];
-    return rime->get_current_schema(session(), result, MAX_BUFFER_LENGTH)
-               ? result
-               : "";
-  }
-
-  std::vector<SchemaItem> schemaList() {
-    std::vector<SchemaItem> result;
-    RimeSchemaList list{};
-    if (rime->get_schema_list(&list)) {
-      result = SchemaItem::fromCList(list);
-      rime->free_schema_list(&list);
-    }
-    return std::move(result);
-  }
-
-  bool selectSchema(std::string_view schemaId) {
-    return rime->select_schema(session(), schemaId.data());
-  }
-
-  std::string rawInput() {
-    auto cStr = rime->get_input(session());
-    return cStr ? cStr : "";
-  }
-
-  size_t caretPosition() { return rime->get_caret_pos(session()); }
-
-  void setCaretPosition(size_t caretPos) {
-    rime->set_caret_pos(session(), caretPos);
-  }
-
-  bool selectCandidate(size_t index, bool global) {
-    return suzu_jni::select_candidate(session(), index, global);
-  }
-
-  bool deleteCandidate(size_t index, bool global) {
-    return suzu_jni::delete_candidate(session(), index, global);
-  }
-
-  bool changePage(bool backward) {
-    return suzu_jni::change_page(session(), backward);
-  }
-
-  bool candidateAction(size_t index, const std::string& action) {
-    return suzu_jni::candidate_action(session(), index, action);
-  }
-
-  std::vector<CandidateProto> getCandidates(int startIndex, int limit) {
-    return suzu_jni::candidates(session(), startIndex, limit);
-  }
-
-  std::tuple<int, int, std::vector<CandidateProto>> getBulkCandidates() {
-    return suzu_jni::bulk_candidates(session(), 16);
-  }
-
-  bool untouched() { return suzu_jni::untouched(session(false)); }
-  int64_t composeGeneration() { return suzu_jni::compose_generation(session(false)); }
-  void hostEdit(int kind, int count) { suzu_jni::host_edit(session(false), kind, count); }
-
-  void exit() {
-    suzu_jni::drop();
-    session_.reset();
-    rime->finalize();
-  }
-
-  bool sync() {
-    suzu_jni::drop();
-    session_.reset();
-    return rime->sync_user_data();
-  }
-
- private:
-  RimeApi* rime;
-  std::shared_ptr<SessionHolder> session_;
-
-  RimeSessionId session(bool requestNewSession = true) {
-    if (!session_ && requestNewSession) {
-      try {
-        auto newSession = std::make_shared<SessionHolder>();
-        session_ = newSession;
-      } catch (...) {
-        session_ = nullptr;
-      }
-    }
-    if (!session_) {
-      return 0;
-    }
-    return session_->id();
+struct Class {
+  jclass cls = nullptr;
+  jmethodID init = nullptr;
+  void load(JNIEnv* env, const char* name, const char* signature) {
+    JRef<jclass> local(env, env->FindClass(name));
+    cls = static_cast<jclass>(env->NewGlobalRef(*local));
+    init = signature ? env->GetMethodID(cls, "<init>", signature) : nullptr;
   }
 };
+Class g_object, g_string, g_integer, g_candidate, g_commit, g_composition, g_status, g_response, g_bulk;
+jclass g_rime = nullptr;
+jmethodID g_handle_message = nullptr;
 
-GlobalRefSingleton* GlobalRef;
+// 引擎停着时为空，这时各函数返回空结果。调用中的函数自己持有一份，停引擎不会让它用到已释放的内容
+std::mutex g_mu;
+std::shared_ptr<Host> g_host;
 
-JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* jvm, void* reserved) {
-  GlobalRef = new GlobalRefSingleton(jvm);
-  declare_librime_module_dependencies();
+std::shared_ptr<Host> host() {
+  std::lock_guard<std::mutex> lk(g_mu);
+  return g_host;
+}
+
+void notify(Notice type, const std::string& value) {
+#ifdef __ANDROID__
+  if (type == Notice::Deploy && value == "failure")   // “部署失败”通知里的日志按这个标签取
+    if (auto h = host()) __android_log_write(ANDROID_LOG_WARN, "rime.trime", h->error().c_str());
+#endif
+  ScopedEnv scoped(g_vm);
+  JNIEnv* env = scoped.get();
+  if (!env) return;
+  JRef<jobjectArray> args(env, env->NewObjectArray(1, g_object.cls, nullptr));
+  JRef<jstring> text(env, jstr(env, value));
+  env->SetObjectArrayElement(*args, 0, *text);
+  env->CallStaticVoidMethod(g_rime, g_handle_message, static_cast<jint>(type), *args);
+  // 通知里出的错不影响引擎：记下日志，接着往下做
+  if (env->ExceptionCheck()) {
+    env->ExceptionDescribe();
+    env->ExceptionClear();
+  }
+}
+
+jobject commit_object(JNIEnv* env, const std::string& text) {
+  JRef<jstring> s(env, text.empty() ? nullptr : jstr(env, text));
+  return env->NewObject(g_commit.cls, g_commit.init, *s);
+}
+
+jobject composition_object(JNIEnv* env, const SnapshotData& d) {
+  const bool shown = d.composing;
+  JRef<jstring> preedit(env, shown ? jstr(env, d.preedit) : nullptr);
+  JRef<jstring> preview(env, shown && d.commit_preview ? jstr(env, *d.commit_preview) : nullptr);
+  const jint length = shown ? env->GetStringLength(*preedit) : 0;
+  return env->NewObject(g_composition.cls, g_composition.init, length, shown ? d.preedit_caret : 0,
+                        shown ? d.preedit_sel_start : 0, shown ? d.preedit_sel_end : 0, *preedit, *preview);
+}
+
+jobject status_object(JNIEnv* env, const SnapshotData& d) {
+  JRef<jstring> id(env, jstr(env, d.schema_id));
+  JRef<jstring> name(env, jstr(env, d.schema_name));
+  // 依次是 isDisabled、isComposing、isAsciiMode、isFullShape、isSimplified、isTraditional、isAsciiPunct
+  return env->NewObject(g_status.cls, g_status.init, *id, *name, JNI_FALSE, static_cast<jboolean>(d.composing),
+                        static_cast<jboolean>(d.ascii_mode), static_cast<jboolean>(d.full_shape),
+                        static_cast<jboolean>(d.simplified), JNI_FALSE, static_cast<jboolean>(d.ascii_punct));
+}
+
+jobjectArray candidate_array(JNIEnv* env, const std::vector<std::pair<std::string, std::string>>& list) {
+  jobjectArray a = env->NewObjectArray(static_cast<jsize>(list.size()), g_candidate.cls, nullptr);
+  JRef<jstring> label(env, jstr(env, ""));
+  for (size_t i = 0; a && i < list.size(); i++) {
+    JRef<jstring> text(env, jstr(env, list[i].first));
+    JRef<jstring> comment(env, jstr(env, list[i].second));
+    JRef<> item(env, env->NewObject(g_candidate.cls, g_candidate.init, *text, *comment, *label));
+    env->SetObjectArrayElement(a, static_cast<jsize>(i), *item);
+  }
+  return a;
+}
+
+jobjectArray string_array(JNIEnv* env, const std::vector<std::string>& list) {
+  jobjectArray a = env->NewObjectArray(static_cast<jsize>(list.size()), g_string.cls, nullptr);
+  for (size_t i = 0; a && i < list.size(); i++) {
+    JRef<jstring> s(env, jstr(env, list[i]));
+    env->SetObjectArrayElement(a, static_cast<jsize>(i), *s);
+  }
+  return a;
+}
+
+}  // namespace
+
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* /* reserved */) {
+  g_vm = vm;
+  JNIEnv* env = nullptr;
+  if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+#define CORE "com/osfans/trime/core/"
+#define STR "Ljava/lang/String;"
+  g_object.load(env, "java/lang/Object", nullptr);
+  g_string.load(env, "java/lang/String", nullptr);
+  g_integer.load(env, "java/lang/Integer", "(I)V");
+  g_candidate.load(env, CORE "CandidateProto", "(" STR STR STR ")V");
+  g_commit.load(env, CORE "CommitProto", "(" STR ")V");
+  g_composition.load(env, CORE "CompositionProto", "(IIII" STR STR ")V");
+  g_status.load(env, CORE "StatusProto", "(" STR STR "ZZZZZZZ)V");
+  g_response.load(env, CORE "RimeResponse",
+                  "(L" CORE "CommitProto;L" CORE "CompositionProto;L" CORE "Candidates;L" CORE "StatusProto;)V");
+  g_bulk.load(env, CORE "Candidates$Bulk", "(II[L" CORE "CandidateProto;)V");
+  JRef<jclass> rime(env, env->FindClass(CORE "Rime"));
+  g_rime = static_cast<jclass>(env->NewGlobalRef(*rime));
+  g_handle_message = env->GetStaticMethodID(g_rime, "handleRimeMessage", "(I[Ljava/lang/Object;)V");
+#undef STR
+#undef CORE
   return JNI_VERSION_1_6;
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_osfans_trime_core_Rime_prepareRime(
-    JNIEnv* env, jclass clazz, jstring shared_dir, jstring user_dir,
-    jstring version_name) {
-  // for rime shared data dir
-  setenv("RIME_SHARED_DATA_DIR", CString(env, shared_dir), 1);
-  // for rime user data dir
-  setenv("RIME_USER_DATA_DIR", CString(env, user_dir), 1);
-  setenv("RIME_DISTRIBUTION_VERSION", CString(env, version_name), 1);
+#define RIME_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_com_osfans_trime_core_Rime_##name
+#define CONFIG_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_com_osfans_trime_core_RimeConfig_##name
+#define USERDICT_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_com_osfans_trime_data_userdict_UserDictManager_##name
 
-  auto notificationHandler = [](void* context_object, RimeSessionId session_id,
-                                const char* message_type,
-                                const char* message_value) {
-    // 部署后验证词库用的临时会话：通知不转给上层
-    if (suzu::input::dicts::is_probe_session(session_id)) return;
-    auto env = GlobalRef->AttachEnv();
-    int type = 0;  // unknown
-    if (strcmp(message_type, "schema") == 0) {
-      type = 1;
-    } else if (strcmp(message_type, "option") == 0) {
-      // 超时补刷切换的内部选项只用来触发重算，不通知上层
-      if (message_value && strstr(message_value, "_suzu_refresh")) return;
-      type = 2;
-    } else if (strcmp(message_type, "deploy") == 0) {
-      type = 3;
-    }
-    auto vararg = JRef<jobjectArray>(
-        env, env->NewObjectArray(1, GlobalRef->Object, nullptr));
-    env->SetObjectArrayElement(vararg, 0, JString(env, message_value));
-    env->CallStaticVoidMethod(GlobalRef->Rime, GlobalRef->HandleRimeMessage,
-                              type, *vararg);
-  };
+// ---------------------------------------------------------------- 启动、部署、同步
 
-  Rime::Instance().prepare(notificationHandler);
+// 分两步：prepare 之后还没有读任何文件，App 在此迁移旧数据、启用词库包，再开始准备
+RIME_JNI(void, prepareRime)(JNIEnv* env, jclass, jstring shared_dir, jstring user_dir, jstring version_name) {
+  auto h = std::make_shared<Host>(utf8(env, shared_dir), utf8(env, user_dir), utf8(env, version_name), notify);
+  std::lock_guard<std::mutex> lk(g_mu);
+  g_host.swap(h);
 }
 
-// 部署任务（如 installation_update：设置同步目录与 installation_id，levers 的 backup 依赖它）
-extern "C" JNIEXPORT jboolean JNICALL Java_com_osfans_trime_core_Rime_runRimeTask(
-    JNIEnv* env, jclass /* thiz */, jstring task_name) {
-  return rime_get_api()->run_task(CString(env, task_name));
+RIME_JNI(void, startRimeMaintenance)(JNIEnv*, jclass) {
+  if (auto h = host()) h->start();
 }
 
-extern "C" JNIEXPORT void JNICALL
-Java_com_osfans_trime_core_Rime_startRimeMaintenance(JNIEnv* env,
-                                                     jclass /* thiz */,
-                                                     jboolean full_check) {
-  Rime::Instance().startMaintenance(full_check);
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_osfans_trime_core_Rime_exitRime(JNIEnv* env, jclass /* thiz */) {
-  Rime::Instance().exit();
-}
-
-// deployment
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_osfans_trime_core_Rime_deployRimeSchemaFile(JNIEnv* env,
-                                                     jclass /* thiz */,
-                                                     jstring schema_file) {
-  return Rime::Instance().deploySchema(*CString(env, schema_file));
-}
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_osfans_trime_core_Rime_deployRimeConfigFile(JNIEnv* env,
-                                                     jclass /* thiz */,
-                                                     jstring file_name,
-                                                     jstring version_key) {
-  return Rime::Instance().deployConfigFile(*CString(env, file_name),
-                                           *CString(env, version_key));
-}
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_osfans_trime_core_Rime_syncRimeUserData(JNIEnv* env,
-                                                 jclass /* thiz */) {
-  return Rime::Instance().sync();
-}
-
-// input
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_osfans_trime_core_Rime_processRimeKey(JNIEnv* env, jclass /* thiz */,
-                                               jint keycode, jint mask) {
-  return Rime::Instance().processKey(keycode, mask);
-}
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_osfans_trime_core_Rime_commitRimeComposition(JNIEnv* env,
-                                                      jclass /* thiz */) {
-  return Rime::Instance().commitComposition();
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_osfans_trime_core_Rime_clearRimeComposition(JNIEnv* env,
-                                                     jclass /* thiz */) {
-  Rime::Instance().clearComposition();
-}
-
-// output
-extern "C" JNIEXPORT jobject JNICALL
-Java_com_osfans_trime_core_Rime_getRimeCommit(JNIEnv* env, jclass /* thiz */) {
-  auto commit = Rime::Instance().commit();
-  return rimeCommitToJObject(env, *commit);
-}
-
-extern "C" JNIEXPORT jobject JNICALL
-Java_com_osfans_trime_core_Rime_getRimeContext(JNIEnv* env, jclass /* thiz */) {
-  auto context = Rime::Instance().context();
-  return rimeContextToJObject(env, *context);
-}
-
-extern "C" JNIEXPORT jobject JNICALL
-Java_com_osfans_trime_core_Rime_getRimeStatus(JNIEnv* env, jclass /* thiz */) {
-  auto status = Rime::Instance().status();
-  return rimeStatusToJObject(env, *status);
-}
-
-// runtime options
-extern "C" JNIEXPORT void JNICALL Java_com_osfans_trime_core_Rime_setRimeOption(
-    JNIEnv* env, jclass /* thiz */, jstring option, jboolean value) {
-  Rime::Instance().setOption(*CString(env, option), value);
-}
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_osfans_trime_core_Rime_getRimeOption(JNIEnv* env, jclass /* thiz */,
-                                              jstring option) {
-  return Rime::Instance().getOption(*CString(env, option));
-}
-
-// 会话属性（方案组件用 context 的 set_property 写入），不存在时返回空串
-extern "C" JNIEXPORT jstring JNICALL
-Java_com_osfans_trime_core_Rime_getRimeProperty(JNIEnv* env, jclass /* thiz */,
-                                                jstring prop) {
-  return env->NewStringUTF(Rime::Instance().getProperty(*CString(env, prop)).c_str());
-}
-
-extern "C" JNIEXPORT jobjectArray JNICALL
-Java_com_osfans_trime_core_Rime_getRimeSchemaList(JNIEnv* env,
-                                                  jclass /* thiz */) {
-  return rimeSchemaListToJObjectArray(env, Rime::Instance().schemaList());
-}
-
-extern "C" JNIEXPORT jstring JNICALL
-Java_com_osfans_trime_core_Rime_getCurrentRimeSchema(JNIEnv* env,
-                                                     jclass /* thiz */) {
-  return env->NewStringUTF(Rime::Instance().currentSchemaId().c_str());
-}
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_osfans_trime_core_Rime_selectRimeSchema(JNIEnv* env, jclass /* thiz */,
-                                                 jstring schema_id) {
-  return Rime::Instance().selectSchema(*CString(env, schema_id));
-}
-
-// testing
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_osfans_trime_core_Rime_simulateRimeKeySequence(JNIEnv* env,
-                                                        jclass /* thiz */,
-                                                        jstring key_sequence) {
-  return Rime::Instance().simulateKeySequence(CString(env, key_sequence));
-}
-
-extern "C" JNIEXPORT jstring JNICALL
-Java_com_osfans_trime_core_Rime_getRimeRawInput(JNIEnv* env,
-                                                jclass /* thiz */) {
-  return env->NewStringUTF(Rime::Instance().rawInput().data());
-}
-
-extern "C" JNIEXPORT jint JNICALL
-Java_com_osfans_trime_core_Rime_getRimeCaretPos(JNIEnv* env,
-                                                jclass /* thiz */) {
-  return static_cast<jint>(Rime::Instance().caretPosition());
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_osfans_trime_core_Rime_setRimeCaretPos(JNIEnv* env, jclass /* thiz */,
-                                                jint caret_pos) {
-  Rime::Instance().setCaretPosition(caret_pos);
-}
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_osfans_trime_core_Rime_selectRimeCandidate(JNIEnv* env,
-                                                    jclass /* thiz */,
-                                                    jint index,
-                                                    jboolean global) {
-  return Rime::Instance().selectCandidate(index, global);
-}
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_osfans_trime_core_Rime_deleteRimeCandidate(JNIEnv* env,
-                                                    jclass /* thiz */,
-                                                    jint index,
-                                                    jboolean global) {
-  return Rime::Instance().deleteCandidate(index, global);
-}
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_osfans_trime_core_Rime_candidateRimeAction(JNIEnv* env,
-                                                    jclass /* thiz */,
-                                                    jint index,
-                                                    jstring action) {
-  if (index < 0) return false;
-  return Rime::Instance().candidateAction(static_cast<size_t>(index),
-                                          *CString(env, action));
-}
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_osfans_trime_core_Rime_changeRimeCandidatePage(JNIEnv* env,
-                                                        jclass clazz,
-                                                        jboolean backward) {
-  return Rime::Instance().changePage(backward);
-}
-
-extern "C" JNIEXPORT jobjectArray JNICALL
-Java_com_osfans_trime_core_Rime_getRimeCandidates(JNIEnv* env, jclass clazz,
-                                                  jint start_index,
-                                                  jint limit) {
-  return rimeCandidateListToJObjectArray(
-      env, Rime::Instance().getCandidates(start_index, limit));
-}
-
-extern "C" JNIEXPORT jobject JNICALL
-Java_com_osfans_trime_core_Rime_getRimeResponse(JNIEnv* env, jclass clazz,
-                                                jboolean paging_mode) {
-  auto commit = Rime::Instance().commit();
-  // the menu is only needed in paging mode, otherwise its candidates would be
-  // duplicated by the bulk candidates query below
-  auto context = Rime::Instance().context(paging_mode);
-  auto status = Rime::Instance().status();
-  auto jCommit = JRef(env, rimeCommitToJObject(env, *commit));
-  auto jComposition =
-      JRef(env, rimeCompositionToJObject(env, context->composition));
-  auto jStatus = JRef(env, rimeStatusToJObject(env, *status));
-  // keep the local references alive until RimeResponse is constructed below
-  jobject jCandidates = nullptr;
-  if (paging_mode) {
-    // the candidate layout is queried right where the page is built, so the
-    // consumer does not need a separate rime option round-trip per key
-    auto& rime = Rime::Instance();
-    bool is_horizontal_layout =
-        rime.getOption("_linear") || rime.getOption("_horizontal");
-    jCandidates =
-        rimeCandidatesPagedToJObject(env, context->menu, is_horizontal_layout);
-  } else {
-    auto [size, highlighted, list] = Rime::Instance().getBulkCandidates();
-    auto jList =
-        JRef<jobjectArray>(env, rimeCandidateListToJObjectArray(env, list));
-    jCandidates =
-        env->NewObject(GlobalRef->CandidatesBulk, GlobalRef->CandidatesBulkInit,
-                       size, highlighted, *jList);
+// 返回时后台线程已结束，用户词已写入文件。别的线程上还有没做完的调用时先等它
+RIME_JNI(void, exitRime)(JNIEnv*, jclass) {
+  std::shared_ptr<Host> h;
+  {
+    std::lock_guard<std::mutex> lk(g_mu);
+    h.swap(g_host);
   }
-  return rimeResponseToJObject(env, jCommit, jComposition, jCandidates,
-                               jStatus);
+  if (h) h->stop();
 }
 
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_osfans_trime_core_Rime_getRimeUntouched(JNIEnv* env, jclass clazz) {
-  return Rime::Instance().untouched();
+RIME_JNI(jboolean, syncRimeUserData)(JNIEnv*, jclass) {
+  auto h = host();
+  return h && h->sync();
 }
 
-extern "C" JNIEXPORT jlong JNICALL
-Java_com_osfans_trime_core_Rime_getRimeComposeGen(JNIEnv* env, jclass clazz) {
-  return Rime::Instance().composeGeneration();
+// ---------------------------------------------------------------- 按键与候选
+
+RIME_JNI(jboolean, processRimeKey)(JNIEnv*, jclass, jint keycode, jint mask) {
+  auto h = host();
+  return h && h->key(keycode, mask);
 }
 
-extern "C" JNIEXPORT jstring JNICALL
-Java_com_osfans_trime_core_Rime_validateFormulaYaml(JNIEnv* env, jclass clazz,
-                                                    jstring yaml) {
-  if (!yaml) return env->NewStringUTF("{}");
-  std::string s = CString(env, yaml);
-  std::string out = suzu_jni::validate_formula_yaml(s);
-  return env->NewStringUTF(out.c_str());
+RIME_JNI(jboolean, simulateRimeKeySequence)(JNIEnv* env, jclass, jstring key_sequence) {
+  auto h = host();
+  return h && h->keys(utf8(env, key_sequence));
 }
 
-extern "C" JNIEXPORT void JNICALL
-Java_com_osfans_trime_core_Rime_notifyRimeHostEdit(JNIEnv* env, jclass clazz,
-                                                   jint kind, jint count) {
-  Rime::Instance().hostEdit(kind, count);
+RIME_JNI(jboolean, commitRimeComposition)(JNIEnv*, jclass) {
+  auto h = host();
+  return h && h->commit();
 }
 
-extern "C" JNIEXPORT jstring JNICALL
-Java_com_osfans_trime_core_Rime_listDeletedWordsJson(JNIEnv* env, jclass clazz,
-                                                     jstring user_dir,
-                                                     jstring query,
-                                                     jint offset,
-                                                     jint limit) {
-  std::string dir = user_dir ? std::string(CString(env, user_dir)) : std::string();
-  std::string q = query ? std::string(CString(env, query)) : std::string();
-  std::string out = suzu_jni::deleted_words_list_json(dir, q, offset, limit);
-  return env->NewStringUTF(out.c_str());
+RIME_JNI(void, clearRimeComposition)(JNIEnv*, jclass) {
+  if (auto h = host()) h->clear();
 }
 
-extern "C" JNIEXPORT jstring JNICALL
-Java_com_osfans_trime_core_Rime_restoreDeletedWordJson(JNIEnv* env, jclass clazz,
-                                                       jstring user_dir,
-                                                       jstring dict_name,
-                                                       jstring raw_code,
-                                                       jstring text) {
-  std::string dir = user_dir ? std::string(CString(env, user_dir)) : std::string();
-  std::string d = dict_name ? std::string(CString(env, dict_name)) : std::string();
-  std::string c = raw_code ? std::string(CString(env, raw_code)) : std::string();
-  std::string t = text ? std::string(CString(env, text)) : std::string();
-  std::string out = suzu_jni::deleted_word_restore_json(dir, d, c, t);
-  return env->NewStringUTF(out.c_str());
+RIME_JNI(jboolean, selectRimeCandidate)(JNIEnv*, jclass, jint index) {
+  auto h = host();
+  return h && index >= 0 && h->select(static_cast<size_t>(index));
+}
+
+RIME_JNI(jboolean, deleteRimeCandidate)(JNIEnv*, jclass, jint index) {
+  auto h = host();
+  return h && index >= 0 && h->forget(static_cast<size_t>(index));
+}
+
+RIME_JNI(jboolean, candidateRimeAction)(JNIEnv* env, jclass, jint index, jstring action) {
+  auto h = host();
+  return h && index >= 0 && h->act(static_cast<size_t>(index), utf8(env, action));
+}
+
+RIME_JNI(jboolean, changeRimeCandidatePage)(JNIEnv*, jclass, jboolean backward) {
+  auto h = host();
+  return h && h->page(backward);
+}
+
+RIME_JNI(jobjectArray, getRimeCandidates)(JNIEnv* env, jclass, jint start_index, jint limit) {
+  auto h = host();
+  if (!h || start_index < 0 || limit <= 0) return candidate_array(env, {});
+  return candidate_array(env, h->candidates(static_cast<size_t>(start_index), static_cast<size_t>(limit)));
+}
+
+RIME_JNI(jstring, getRimeRawInput)(JNIEnv* env, jclass) {
+  auto h = host();
+  return jstr(env, h ? h->input() : "");
+}
+
+RIME_JNI(void, setRimeCaretPos)(JNIEnv*, jclass, jint caret_pos) {
+  if (auto h = host()) h->set_caret(std::max(0, caret_pos));
+}
+
+RIME_JNI(void, notifyRimeHostEdit)(JNIEnv*, jclass, jint kind, jint count) {
+  if (auto h = host()) h->host_edit(kind, count);
+}
+
+// 0 = 不需要补刷
+RIME_JNI(jlong, getRimeLateQuery)(JNIEnv*, jclass) {
+  auto h = host();
+  return h ? static_cast<jlong>(h->late()) : 0;
+}
+
+RIME_JNI(jboolean, refreshRimeQuery)(JNIEnv*, jclass, jlong query) {
+  auto h = host();
+  return h && h->refresh(static_cast<uint64_t>(query));
+}
+
+// ---------------------------------------------------------------- 状态
+
+RIME_JNI(jobject, getRimeCommit)(JNIEnv* env, jclass) {
+  auto h = host();
+  return commit_object(env, h ? h->take_commit() : "");
+}
+
+RIME_JNI(jobject, getRimeComposition)(JNIEnv* env, jclass) {
+  auto h = host();
+  return composition_object(env, h ? h->view() : SnapshotData());
+}
+
+RIME_JNI(jobject, getRimeStatus)(JNIEnv* env, jclass) {
+  auto h = host();
+  return status_object(env, h ? h->view() : SnapshotData());
+}
+
+RIME_JNI(jstring, getCurrentRimeSchema)(JNIEnv* env, jclass) {
+  auto h = host();
+  return jstr(env, h ? h->view().schema_id : ".default");
+}
+
+// 一次按键之后前端要的全部内容：上屏文字（取走）、编码栏、前 16 个候选、状态
+RIME_JNI(jobject, getRimeResponse)(JNIEnv* env, jclass) {
+  constexpr size_t kFirst = 16;
+  auto h = host();
+  const SnapshotData d = h ? h->view() : SnapshotData();
+  const auto list = h ? h->candidates(0, kFirst) : std::vector<std::pair<std::string, std::string>>();
+  JRef<> commit(env, commit_object(env, h ? h->take_commit() : ""));
+  JRef<> composition(env, composition_object(env, d));
+  JRef<> status(env, status_object(env, d));
+  JRef<jobjectArray> items(env, candidate_array(env, list));
+  const jint total = list.size() < kFirst ? static_cast<jint>(list.size()) : -1;   // -1：后面还有，不知道一共多少
+  const jint highlighted = h ? std::max(0, h->highlighted()) : 0;
+  JRef<> candidates(env, env->NewObject(g_bulk.cls, g_bulk.init, total, highlighted, *items));
+  return env->NewObject(g_response.cls, g_response.init, *commit, *composition, *candidates, *status);
+}
+
+RIME_JNI(void, setRimeOption)(JNIEnv* env, jclass, jstring option, jboolean value) {
+  if (auto h = host()) h->set_option(utf8(env, option), value);
+}
+
+RIME_JNI(jboolean, getRimeOption)(JNIEnv* env, jclass, jstring option) {
+  auto h = host();
+  return h && h->option(utf8(env, option));
+}
+
+// ---------------------------------------------------------------- 造词工坊、小黑屋
+
+RIME_JNI(jstring, validateFormulaYaml)(JNIEnv* env, jclass, jstring yaml) {
+  return jstr(env, yaml ? suzu::logic::formula_validate_json(utf8(env, yaml)) : "{}");
+}
+
+RIME_JNI(jstring, listDeletedWordsJson)(JNIEnv* env, jclass, jstring query, jint offset, jint limit) {
+  auto h = host();
+  return jstr(env, h ? h->deleted_words(utf8(env, query), offset, limit) : "{}");
+}
+
+RIME_JNI(jstring, restoreDeletedWordJson)(JNIEnv* env, jclass, jstring dict_name, jstring raw_code, jstring text) {
+  auto h = host();
+  return jstr(env, h ? h->restore_deleted(utf8(env, dict_name), utf8(env, raw_code), utf8(env, text)) : "{}");
+}
+
+// ---------------------------------------------------------------- 配置。peer 指向一份 shared_ptr，0 表示没有
+
+CONFIG_JNI(jlong, openRimeConfig)(JNIEnv* env, jclass, jstring config_id) {
+  auto h = host();
+  Config c = h ? h->config(utf8(env, config_id)) : nullptr;
+  return c ? reinterpret_cast<jlong>(new Config(std::move(c))) : 0;
+}
+
+CONFIG_JNI(void, closeRimeConfig)(JNIEnv*, jclass, jlong peer) { delete reinterpret_cast<Config*>(peer); }
+
+CONFIG_JNI(jobject, getRimeConfigInt)(JNIEnv* env, jclass, jlong peer, jstring key) {
+  const auto v = (*reinterpret_cast<Config*>(peer))->get_int(utf8(env, key));
+  return v ? env->NewObject(g_integer.cls, g_integer.init, static_cast<jint>(*v)) : nullptr;
+}
+
+CONFIG_JNI(jstring, getRimeConfigString)(JNIEnv* env, jclass, jlong peer, jstring key) {
+  const auto v = (*reinterpret_cast<Config*>(peer))->get_string(utf8(env, key));
+  return v ? jstr(env, *v) : nullptr;
+}
+
+CONFIG_JNI(jobjectArray, getRimeConfigListItemPath)(JNIEnv* env, jclass, jlong peer, jstring key) {
+  return string_array(env, (*reinterpret_cast<Config*>(peer))->list_paths(utf8(env, key)));
+}
+
+// ---------------------------------------------------------------- 用户词典管理
+
+USERDICT_JNI(jobjectArray, getUserDictList)(JNIEnv* env, jclass) {
+  auto h = host();
+  return string_array(env, h ? h->dictionaries() : std::vector<std::string>());
+}
+
+USERDICT_JNI(jboolean, backupUserDict)(JNIEnv* env, jclass, jstring dict_name) {
+  auto h = host();
+  return h && h->backup(utf8(env, dict_name));
+}
+
+USERDICT_JNI(jboolean, restoreUserDict)(JNIEnv* env, jclass, jstring snapshot_file) {
+  auto h = host();
+  return h && h->restore(utf8(env, snapshot_file)) >= 0;
+}
+
+USERDICT_JNI(jint, exportUserDict)(JNIEnv* env, jclass, jstring dict_name, jstring text_file) {
+  auto h = host();
+  return h ? h->export_text(utf8(env, dict_name), utf8(env, text_file)) : -1;
+}
+
+USERDICT_JNI(jint, importUserDict)(JNIEnv* env, jclass, jstring dict_name, jstring text_file) {
+  auto h = host();
+  return h ? h->import_text(utf8(env, dict_name), utf8(env, text_file)) : -1;
+}
+
+USERDICT_JNI(jint, importOldUserDict)(JNIEnv* env, jclass, jstring dict_name) {
+  auto h = host();
+  return h ? h->import_old(utf8(env, dict_name)) : -1;
 }

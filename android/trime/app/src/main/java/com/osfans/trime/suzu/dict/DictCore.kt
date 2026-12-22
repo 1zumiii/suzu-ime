@@ -13,7 +13,7 @@ import kotlinx.serialization.json.Json
 /**
  * 三端共用的词库核心（input-core/src/dicts）的安卓入口。
  * 导入的词库、启用状态和合并结果都在用户目录的 suzu_dicts/ 里，由核心维护。
- * 合并词库经方案补丁 suzu_dicts.yaml（translator/packs）挂在 suzu 方案上，部署前装上、部署后验证。
+ * 合并词库经方案补丁 suzu_dicts.yaml（translator/packs）挂在 suzu 方案上，由引擎在准备词典时装上并验证。
  */
 object DictCore {
     /** 核心调用的结果：code 是 SuzuStatus（0 成功），body 是 JSON 或简单文本 */
@@ -145,13 +145,8 @@ object DictCore {
         runCatching { stamp.writeText(installed) }
     }
 
-    /** 部署前（Rime 线程）：返回 true 时要做完整检查，并在部署后调用 [verifyAfterDeploy] */
-    fun prepareDeploy(): Boolean = prepare(user)
-
+    /** 有新装上、还没通过验证的合并词库（引擎准备词典时验证） */
     fun hasPending(): Boolean = hasPending(user)
-
-    /** 部署后（Rime 线程）：返回 none、committed、rolled_back（要再部署一次）或 failed */
-    fun verifyAfterDeploy(): String = verifyAfterDeploy(user, DictPacks.SCHEMA)
 
     private fun result(a: Array<String>) = Result(a[0].toIntOrNull() ?: -1, a[1])
 
@@ -189,9 +184,5 @@ object DictCore {
 
     @JvmStatic private external fun forgetFailure(user: String)
 
-    @JvmStatic private external fun prepare(user: String): Boolean
-
     @JvmStatic private external fun hasPending(user: String): Boolean
-
-    @JvmStatic private external fun verifyAfterDeploy(user: String, schema: String): String
 }
