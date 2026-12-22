@@ -2,7 +2,7 @@
 
 本文记录 Suzu 三端客户端的准确率、推理延迟、内存占用及历史对照结果。当前发布的通用模型为 [Suzu-UER6-PG200](https://huggingface.co/IzumiThe3rd/Suzu-UER6-PG200) 和 [Suzu-UER12-PG100](https://huggingface.co/IzumiThe3rd/Suzu-UER12-PG100)，联合推理（Syzygy）默认使用“综合增强”组合（PG200 40% + [Suzu-Pleroma-Sophia](https://huggingface.co/IzumiThe3rd/Suzu-Pleroma) 60%）。离线模型评测见各模型卡，推理核心设计与测量见 [设计文档](design/README.md)。
 
-## 当前版本实测（2026-12-15，Android 1.8.0 / macOS 0.5.0 / Windows 0.4.0）
+## 最近一次实测（2026-12-15，Android 1.8.0 / macOS 0.5.0 / Windows 0.4.0）
 
 三端共用同一份推理与业务核心，全部采用新建构建目录的 Release 发布配置，接电源且无后台重负载。权重校验：PG200 `28782d8d`、PG100 `62017d0b`、Sophia `bc0ab1ea`。
 
@@ -28,6 +28,9 @@
 三端打分首位与参考版本一致，端到端输入准确率在 macOS 上实测一次，Windows 与 Android 沿用该结果。
 
 ### 端到端输入准确率与最后一键延迟（macOS）
+
+> [!NOTE]
+> 本节数据已过期，待补测。测试使用更换输入引擎前的版本，不代表 3.0.0 的表现。
 
 用 `suzu_replay` 驱动完整输入核心（按键间隔 20 ms，混输模式 1，关闭超时补刷，空用户目录仅放模型与语法模型）。长句取自 [Neutral 评测集](https://github.com/dd1000001000/zhiyi_models/tree/e12053fe/benchmarks)中 6 字及以上全拼题（v4 聊天集 203 题，v5 困难集抽样 593 题），简拼取自 devclean 验证集 1,196 题。
 
