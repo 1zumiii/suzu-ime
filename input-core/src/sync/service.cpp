@@ -378,12 +378,14 @@ void Service::run_sync(Handshake & h, bool initiator, const std::string & peer_h
     prefs.host = p->host;
     prefs.config = p->config;
     prefs.have = p->have;
+    prefs.sent_dir = sent_snapshot_dir(user_dir_);
     prefs.port = running_ ? listener_.port() : 0;
     if (me_.platform != "android") prefs.hostname = local_hostname();
     prefs.progress = [&](const char * stage) {
         emit_("sync_progress", "{\"peer\":" + json::quote(h.peer_id) + ",\"stage\":" + json::quote(stage) + "}");
     };
     SessionResult r = run_session(*h.channel, initiator, host_, h.peer_id, prefs);
+    if (r.bad_base) remove_peer_snapshot(user_dir_, h.peer_id);   // 下次收整份
     if (r.busy && !initiator) return;   // 对方发起后又说自己正忙：本机没要求同步，不记录、不提示
     if (r.unpaired) {
         // 对方已解除配对：本机同步清除配对（保留历史同步记录和偏好）

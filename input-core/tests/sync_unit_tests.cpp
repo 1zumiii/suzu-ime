@@ -6,18 +6,24 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
+#include <random>
 #include <sstream>
 #include <string>
 #include <thread>
 #include <unordered_map>
 #include <vector>
 
+#include "hollow/legacy_words.h"
+#include "input/user_words.h"
 #include "settings/settings.h"
 #include "sync/channel.h"
 #include "sync/habits_sync.h"
 #include "sync/mapping_sync.h"
+#include "sync/pack.h"
 #include "sync/service.h"
+#include "sync/snapshot_patch.h"
 #include "sync/userdb_sync.h"
 #include "util/json_lite.h"
 
@@ -206,6 +212,11 @@ public:
     }
     bool write_all(const void * buf, size_t n) override {
         std::lock_guard<std::mutex> lk(out_->mu);
+        if (cut_at >= 0 && written_ + n > size_t(cut_at)) {   // 发到这里断线：两个方向都断
+            out_->closed = true;
+            out_->cv.notify_all();
+            return false;
+        }
         if (tamper_at >= 0 && written_ + n > size_t(tamper_at) && size_t(tamper_at) >= written_) {
             std::string b(static_cast<const char *>(buf), n);
             b[size_t(tamper_at) - written_] ^= 1;
@@ -228,7 +239,8 @@ public:
         std::lock_guard<std::mutex> lk(out_->mu);
         tamper_at = static_cast<long>(written_) + off;
     }
-    long tamper_at = -1;
+    long tamper_at = -1, cut_at = -1;
+    size_t written() const { return written_; }
 
 private:
     std::shared_ptr<Pipe> in_, out_;
@@ -407,6 +419,8 @@ void test_sync_habits() {
     CHECK_EQ(live_a2, live_b2);
     CHECK(live_a2.find("坏词1") == std::string::npos);
     CHECK(live_a2.find("drop\t坏词2\n") != std::string::npos);
+    // 合并后两边导出的内容相同，下次同步才能跳过
+    CHECK(sy::export_cold_state(da.u8string(), &sa, &err, 9000) && sy::export_cold_state(db.u8string(), &sb, &err, 9500) && sa == sb);
 
     // 3. 最近用词：两端合并去重并按时间升序
     spit(da / "recent_words.tsv", "100\t哈基米\n200\t同步\n");
@@ -507,6 +521,225 @@ void test_sync_interruption() {
         CHECK(!stages.empty() && stages.back() == (partial ? "transfer" : "wait"));
         CHECK(r.error.find(partial ? "传输" : "等待") != std::string::npos);
     }
+}
+
+void test_sync_pack() {
+    g_case = "sync_pack";
+    namespace sy = suzu::input::sync;
+    std::mt19937 rnd(1);
+    std::string noise, text;
+    for (int i = 0; i < 5000; i++) noise += static_cast<char>(rnd());
+    for (int i = 0; i < 3000; i++) text += "ni hao \t词" + std::to_string(rnd() % 500) + "\tc=" + std::to_string(i % 7) + " d=1.5 t=" + std::to_string(9000 + i) + "\n";
+    std::string back;
+    for (const std::string & s : {std::string(), std::string("a"), std::string(1, '\0'), std::string(4000, '\xff'), noise, text})
+        CHECK(sy::unpack(sy::pack(s), s.size(), &back) && back == s);
+    const std::string p = sy::pack(text);
+    CHECK(p.size() * 5 < text.size() && sy::pack(noise).size() < noise.size() + 200);
+    // 各平台必须逐字节一致：换了算法要同时改协议版本
+    CHECK_EQ(sy::snapshot_hash(p).substr(0, 16), std::string("e28ec3a6099eb4f6"));
+    CHECK(!sy::unpack(p, text.size() - 1, &back));
+    for (size_t n : {size_t(0), size_t(5), size_t(11), p.size() / 2, p.size() - 6}) CHECK(!sy::unpack(p.substr(0, n), text.size(), &back));
+    for (int i = 0; i < 40; i++) {
+        std::string bad = p;
+        bad[rnd() % (p.size() - 8)] ^= static_cast<char>(1 + rnd() % 255);
+        CHECK(!sy::unpack(bad, text.size(), &back));
+    }
+}
+
+void test_sync_patch() {
+    g_case = "sync_patch";
+    namespace sy = suzu::input::sync;
+    const std::string head = "# Rime user dictionary\n#@/db_name\tmini\n#@/db_type\tuserdb\n#@/tick\t100\n";
+    const std::string base = head + "ni hao \t你好\tc=3 d=1.5 t=90\nni hao \t拟好\tc=1 d=1 t=40\nshi jie \t世界\tc=2 d=0.25 t=100\n";
+    std::string head2 = head;
+    head2.replace(head2.find("100"), 3, "1100");
+    // 全部后移 1000，“世界”又用了一次，“拟好”没了，多了“天气”和同音的“倪浩”
+    const std::string now = head2 + "ni hao \t你好\tc=3 d=1.5 t=1090\nni hao \t倪浩\tc=1 d=1 t=1100\nshi jie \t世界\tc=3 d=1.2 t=1099\ntian qi \t天气\tc=1 d=1 t=1098\n";
+    const std::string patch = sy::make_patch(base, now);
+    CHECK(!patch.empty() && patch.find("你好") == std::string::npos && patch.find("-ni hao \t拟好\n") != std::string::npos);
+    std::string out;
+    CHECK(sy::apply_patch(base, patch, &out) && out == now);
+    // 对方存下来时换成自己的词典名、带回车也认得
+    std::string stored;
+    for (char c : base) stored += c == '\n' ? std::string("\r\n") : std::string(1, c);
+    std::string err, normal;
+    CHECK(sy::normalize_snapshot(stored, "suzu", &normal, &err) && normal != base && sy::snapshot_id(normal) == sy::snapshot_id(base));
+    CHECK(sy::snapshot_id(stored) == sy::snapshot_id(base));
+    CHECK(sy::apply_patch(normal, patch, &out) && out == now);
+    CHECK(!sy::apply_patch(now, patch, &out) && !sy::apply_patch("", patch, &out) && !sy::apply_patch(base, "", &out));
+    CHECK(!sy::apply_patch(base, patch.substr(0, patch.size() - 5), &out));
+    CHECK(sy::apply_patch(now, sy::make_patch(now, base), &out) && out == base);          // 往回移也可以
+    CHECK(sy::apply_patch(base, sy::make_patch(base, base), &out) && out == base);
+    CHECK(sy::make_patch(base, "看不懂的内容\n").empty() && sy::make_patch("x", now).empty());
+}
+
+// 一台设备：真的用户词加真的快照读写
+class WordHost final : public sync_test::sy::Host {
+public:
+    WordHost(std::string name, std::string dir) : name_(std::move(name)), dir_(std::move(dir)) {}
+    bool export_userdb(std::string * s, std::string *) override {
+        *s = words.size() ? hollow::write_snapshot(words, name_, name_, "") : std::string();
+        return true;
+    }
+    bool import_userdb(const std::string & peer, const std::string & s, std::string * err) override {
+        std::string text;
+        if (!sync::normalize_snapshot(s, name_, &text, err)) return false;
+        held[peer] = text;
+        const auto w = hollow::parse_snapshot(text, "");
+        words.merge(w.entries, w.tick);
+        return !w.damaged;
+    }
+    bool peer_snapshot(const std::string & peer, std::string * out) override { *out = held[peer]; return true; }
+    bool export_cold(std::string * out, std::string *) override { *out = cold; return true; }
+    bool import_cold(const std::string &, std::string *) override { cold_received++; return true; }
+    std::string export_config() override { return "{}"; }
+    bool import_config(const std::string &, std::string *, std::string *) override { return true; }
+    bool export_mapping(std::string * out, std::string *) override { *out = mapping; return true; }
+    bool import_mapping(const std::string &, std::string *) override { mapping_received++; return true; }
+    void type(const std::string & word, int n = 1) { for (int i = 0; i < n; i++) words.learn({"ci", word}, {}); }
+    std::map<std::string, int> counts() const {
+        std::map<std::string, int> m;
+        words.each([&](const WordKey & k, const UserWords::Record & r) { m[k.text] = r.c; });
+        return m;
+    }
+    const std::string & name() const { return name_; }
+    const std::string & dir() const { return dir_; }
+
+    UserWords words;
+    std::map<std::string, std::string> held;
+    std::string cold = "cold", mapping = "mapping-v1\n";
+    int cold_received = 0, mapping_received = 0, version = 2;
+
+private:
+    std::string name_, dir_;
+};
+
+struct Pairing { sync_test::sy::SessionResult a, b; size_t bytes = 0; };
+// a 发起。cut：a 或 b 发到第几个字节时断线
+Pairing sync_words(WordHost & a, WordHost & b, long cut_a = -1, long cut_b = -1) {
+    using namespace sync_test;
+    auto ab = std::make_shared<Pipe>(), ba = std::make_shared<Pipe>();
+    MemStream sa(ba, ab), sb(ab, ba);
+    sa.cut_at = cut_a;
+    sb.cut_at = cut_b;
+    sy::Key32 k1{}, k2{};
+    k2[0] = 1;
+    sy::SecureChannel ca(sa, k1, k2), cb(sb, k2, k1);
+    const auto run = [](sy::SecureChannel & ch, MemStream & s, bool first, WordHost & me, WordHost & peer) {
+        sy::SessionPrefs p;
+        p.recent = false;
+        p.host = first;
+        p.version = me.version;
+        p.sent_dir = me.dir();
+        const auto r = sy::run_session(ch, first, me, peer.name(), p);
+        s.close();
+        return r;
+    };
+    Pairing r;
+    std::thread t([&] { r.b = run(cb, sb, false, b, a); });
+    r.a = run(ca, sa, true, a, b);
+    t.join();
+    r.bytes = sa.written() + sb.written();
+    return r;
+}
+
+void test_sync_delta() {
+    g_case = "sync_delta";
+    WordHost a("a", fresh_dir("delta_a").u8string()), b("b", fresh_dir("delta_b").u8string()), c("c", fresh_dir("delta_c").u8string());
+    for (int i = 0; i < 3000; i++) a.type("甲" + std::to_string(i));
+    for (int i = 0; i < 500; i++) b.type("乙" + std::to_string(i));
+    auto r = sync_words(a, b);
+    const size_t first = r.bytes;
+    CHECK(r.a.ok && r.b.ok && r.a.userdb_sent && r.b.userdb_sent && !r.a.userdb_partial && !r.b.userdb_partial);
+    CHECK(a.counts() == b.counts() && a.counts().size() == 3500);
+    CHECK(a.cold_received == 0 && b.cold_received == 0 && a.mapping_received == 0);   // 两边一样，不传
+    // 第二次：互相转来的词各传一次，之后什么都没有
+    r = sync_words(b, a);
+    CHECK(r.a.ok && r.b.ok && r.b.userdb_partial);
+    sync_words(a, b);
+    r = sync_words(a, b);
+    CHECK(r.a.ok && r.b.ok && r.bytes < 2500);
+    // 各打几个字：只传变化，结果与整份相同
+    a.type("新词", 3);
+    a.cold = "cold2";
+    b.type("甲7", 2);
+    b.words.forget({"ci", "乙3"});
+    r = sync_words(a, b);
+    CHECK(r.a.ok && r.b.ok && r.a.userdb_partial && r.b.userdb_partial && r.bytes < 2500 && r.bytes * 4 < first);
+    CHECK(a.counts() == b.counts() && a.counts()["乙3"] == -2 && b.counts()["新词"] == 3 && a.counts()["甲7"] == 3);
+    CHECK(a.cold_received == 1 && b.cold_received == 1);
+    // 经 b 转给 c
+    CHECK(sync_words(b, c).a.ok && c.counts() == b.counts());
+    a.type("转发", 1);
+    CHECK(sync_words(a, b).a.ok && sync_words(b, c).a.userdb_partial && c.counts()["转发"] == 1);
+
+    int cuts = 0;
+    // 对方发完、确认没送到：对方可能已经收下，也可能没有，下次都接得上
+    a.type("断线", 1);
+    r = sync_words(a, b, -1, 1);                                  // b 一开口就断
+    CHECK(!r.a.ok && !r.b.ok);
+    r = sync_words(a, b);
+    CHECK(r.a.ok && b.counts()["断线"] == 1);
+    for (long at = 380; at < 760; at += 10) {                     // 断在意愿、内容、确认的各个位置，之后都不必重发整份
+        a.type("断线甲", 1);
+        b.type("断线乙", 1);
+        cuts += !sync_words(a, b, at, -1).a.ok;
+        cuts += !sync_words(a, b, -1, at).b.ok;
+        r = sync_words(a, b);
+        CHECK(r.a.ok && r.b.ok && r.bytes < 3000 && a.counts() == b.counts());
+    }
+    CHECK(cuts > 30);
+
+    // 手上那份丢了、被改过：退回整份
+    b.held.clear();
+    a.type("重来", 1);
+    r = sync_words(a, b);
+    CHECK(r.a.ok && r.a.userdb_sent && !r.a.userdb_partial && b.counts()["重来"] == 1);
+    b.held["a"] += "ci \t多余\tc=1 d=1 t=1\n";
+    a.type("重来", 1);
+    r = sync_words(a, b);
+    CHECK(r.a.ok && !r.a.userdb_partial && b.counts()["重来"] == 2);
+
+    // 与旧版混用，两个方向
+    for (WordHost * old : {&a, &b}) {
+        old->version = 1;
+        a.type("旧版", 1);
+        b.type("旧版乙", 1);
+        r = sync_words(a, b);
+        CHECK(r.a.ok && r.b.ok && !r.a.userdb_partial && !r.b.userdb_partial && a.counts() == b.counts());
+        old->version = 2;
+        r = sync_words(b, a);
+        CHECK(r.a.ok && r.b.ok && a.counts() == b.counts());
+    }
+}
+
+void test_sync_random() {       // 三台设备随意打字、删除、恢复，随时断线，最后仍然一致
+    g_case = "sync_random";
+    std::mt19937 rnd(11);
+    std::vector<std::unique_ptr<WordHost>> d;
+    for (const char * name : {"a", "b", "c"}) d.push_back(std::make_unique<WordHost>(name, fresh_dir(("random_" + std::string(name)).c_str()).u8string()));
+    for (auto & x : d) for (int i = 0; i < 100; i++) x->type("词" + std::to_string(rnd() % 200));
+    int partial = 0, cut = 0;
+    for (int round = 0; round < 120; round++) {
+        for (auto & x : d) for (unsigned n = rnd() % 12; n > 0; n--) {
+            const WordKey k{"ci", "词" + std::to_string(rnd() % 200)};
+            const unsigned what = rnd() % 10;
+            if (what == 0) x->words.forget(k); else if (what == 1) x->words.restore(k); else x->words.learn(k, {});
+        }
+        if (rnd() % 40 == 0) d[rnd() % 3]->held.clear();
+        const size_t i = rnd() % 3, j = (i + 1 + rnd() % 2) % 3;
+        const long at = static_cast<long>(rnd() % 1500);
+        const unsigned which = rnd() % 4;
+        const auto r = sync_words(*d[i], *d[j], which == 0 ? at : -1, which == 1 ? at : -1);
+        partial += r.a.userdb_partial;
+        cut += !r.a.ok;
+    }
+    for (int n = 0; n < 2; n++) for (auto [i, j] : {std::pair<size_t, size_t>{0, 1}, {1, 2}, {0, 2}}) {
+        const auto r = sync_words(*d[i], *d[j]);
+        CHECK(r.a.ok && r.b.ok);
+    }
+    CHECK(d[0]->counts() == d[1]->counts() && d[1]->counts() == d[2]->counts());
+    CHECK(partial > 40 && cut > 10);
 }
 
 void test_sync_mapping() {
@@ -635,6 +868,8 @@ void test_sync_service() {
     CHECK(hb.got_snap == std::vector<std::string>{"snapshot-of-A"});
     CHECK_EQ(ha.got_peer, id_b);
     CHECK(hb.got_cfg == std::vector<std::string>{R"({"llm_rerank/typo":false})"});
+    std::string ma, mb;                                  // 合并后两边导出的映射相同，下次同步才能跳过
+    CHECK(sy::export_mapping(da.u8string(), &ma, &err) && sy::export_mapping(db.u8string(), &mb, &err) && ma == mb);
     CHECK(ha.got_cfg.empty());
     CHECK_EQ(field(sb, "config_applied"), std::string("[\"llm_rerank/typo\"]"));
     CHECK_EQ(field(sb, "mapping_received"), std::string("true"));
@@ -811,6 +1046,10 @@ int main(int argc, char ** argv) {
     test_sync_userdb_snapshot();
     test_sync_channel();
     test_sync_habits();
+    test_sync_pack();
+    test_sync_patch();
+    test_sync_delta();
+    test_sync_random();
     test_sync_mapping();
     test_sync_interruption();
     test_sync_service();

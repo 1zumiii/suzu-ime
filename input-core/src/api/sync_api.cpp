@@ -51,6 +51,11 @@ public:
         return rime_sync(err);
     }
 
+    bool peer_snapshot(const std::string & peer_id, std::string * out) override {
+        *out = sy::read_peer_snapshot(core_->user_data_dir, peer_id, suzu::input::dicts::main_dict());
+        return true;
+    }
+
     std::string export_config() override { return st::export_shared(core_->user_data_dir, st::kDesktop); }
 
     bool import_config(const std::string & config, std::string * applied, std::string * err) override {

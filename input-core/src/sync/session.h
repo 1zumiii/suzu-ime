@@ -4,6 +4,11 @@
 //   词频两端都开才同步（双向）；配置只从主机单向整份覆盖连接方，开关在主机上。
 //   I 先发自己的内容再收 R 的，R 收完再发，各以 'E' 结束：'U' 词典快照、'u' 快照没变（哈希同 have）、'C' 配置、'M' 候选映射（双方声明支持并开启时）。
 //   双方都先导出、再导入收到的内容，最后交换 'D'（"1" 成功 / "0" 失败）。
+//
+//   第 2 版（'H' 里 "v":2，两端都是才用；旧版会忽略不认识的项）：
+//   - "base" 是手上那份对方快照的 id。对方也留着同一份时只发变化：'W' 增量（snapshot_patch.h），否则照旧发 'U'
+//   - "cold_sum"、"recent_sum"、"mapping_sum" 是各类内容的哈希，两端相同就都不发
+//   - 'c' 是压缩过的一帧，解开后第一个字节是原来的类型
 #pragma once
 
 #include <functional>
@@ -23,6 +28,12 @@ public:
     virtual bool export_userdb(std::string * snapshot, std::string * err) = 0;
     // 合并对方的快照（放进同步目录后让 Rime 合并）
     virtual bool import_userdb(const std::string & peer_id, const std::string & snapshot, std::string * err) = 0;
+    // 手上那份对方的快照（上次 import_userdb 存下的），没有时 *out 为空。返回 false 表示这一端不支持增量
+    virtual bool peer_snapshot(const std::string & peer_id, std::string * out) {
+        (void)peer_id;
+        out->clear();
+        return false;
+    }
     virtual std::string export_config() = 0;
     // 用对方的配置整份覆盖本机。*applied 为写入的项（JSON 数组），由前端决定是否重新部署
     virtual bool import_config(const std::string & config, std::string * applied, std::string * err) = 0;
@@ -60,6 +71,8 @@ struct SessionPrefs {
     bool config = true;    // 本机是主机时：是否把配置同步给对方
     int port = 0;          // 本机监听的端口，告诉对方下次直接连
     std::string have;   // 上次收到对方快照的哈希
+    std::string sent_dir;  // 发给各设备的快照留在这里，下次据此只发变化。空 = 每次发整份
+    int version = 2;       // 只供测试：1 = 按旧版收发
     std::string hostname;
     std::function<void(const char *)> progress;
 };
@@ -70,6 +83,8 @@ struct SessionResult {
     bool busy = false;       // 对方正在和别的设备同步（回 'Z' 帧），这次什么都没传
     std::string error;
     bool userdb_sent = false, userdb_received = false;
+    bool userdb_partial = false;   // 发出的词频只含变化
+    bool bad_base = false;         // 增量拼不回来：手上那份不可信，要删掉重收整份
     bool cold_sent = false, cold_received = false;
     bool recent_sent = false, recent_received = false;
     bool mapping_sent = false, mapping_received = false;

@@ -83,6 +83,11 @@ class AndroidHost final : public sy::Host {
     return true;
   }
 
+  bool peer_snapshot(const std::string& peer_id, std::string* out) override {
+    *out = sy::read_peer_snapshot(user_dir_, peer_id, kDbName);
+    return true;
+  }
+
   std::string export_config() override { return st::export_shared(user_dir_, st::kAndroid); }
 
   bool import_config(const std::string& config, std::string* applied, std::string* err) override {
