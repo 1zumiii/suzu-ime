@@ -72,11 +72,9 @@ struct Pending {
 
 // 上次构建中途退出留下的 pending：恢复补丁、删掉未验证的产物。返回是否做了恢复
 bool recover(const std::string & user_dir);
-// next 与 active 不同时装上新的一份并写补丁，返回 true（随后要部署并验证）
+// next 与 active 不同时装上新的一份并写补丁，返回 true（随后由引擎读入并验证）
 bool install_next(const std::string & user_dir, Pending * out);
 bool read_pending(const std::string & user_dir, Pending * out);
-// 产物检查：本次代号的 table.bin 存在、不早于本次构建开始、非空
-bool check_artifact(const std::string & user_dir, const Pending & p, std::string * why);
 // 验证通过：切换 active，删旧代号的产物
 void commit_pending(const std::string & user_dir);
 // 验证失败：补丁指回旧代号，删新产物，记录原因。返回补丁是否变了（变了要重新部署）

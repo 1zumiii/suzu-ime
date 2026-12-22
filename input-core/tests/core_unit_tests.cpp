@@ -1565,9 +1565,7 @@ void test_user_dicts() {
     CHECK(slurp(user / "suzu_ud_1.dict.yaml").find("\nname: suzu_ud_1\n") != std::string::npos);
     CHECK(slurp(user / "suzu_dicts.yaml").find("[suzu_ud_1]") != std::string::npos);
     CHECK(!install_next(U, &p));   // 已有 pending
-    std::string why;
-    CHECK(!check_artifact(U, p, &why) && why == "table_missing");
-    CHECK(rollback_pending(U, why));
+    CHECK(rollback_pending(U, "lookup_failed"));
     CHECK(!is_file(user / "suzu_ud_1.dict.yaml"));
     CHECK(slurp(user / "suzu_dicts.yaml").find("[]") != std::string::npos);
     CHECK_EQ(kv_value(R / "status.txt", "state"), std::string("failed"));
@@ -1578,22 +1576,19 @@ void test_user_dicts() {
     CHECK(update(U, S, id1, "{\"name\":\"改名\"}", &out) == SUZU_OK);   // 用户改动
     CHECK(install_next(U, &p));
     CHECK_EQ(p.gen, (int64_t)2);
-    // 产物齐了（本次构建、表头正确）→ 切换
-    fs::create_directories(user / "build");
-    spit(user / "build" / "suzu_ud_2.table.bin", std::string("Rime::Table/4.0") + std::string(100, '\0'));
-    CHECK(check_artifact(U, p, &why));
+    // 验证通过 → 切换
     commit_pending(U);
     CHECK_EQ(kv_value(R / "active.txt", "pack"), std::string("suzu_ud_2"));
     CHECK_EQ(kv_value(R / "active.txt", "user_entries"), kv_value(R / "active.txt", "entries"));
     CHECK_EQ(suzu::active_user_dict_pack(U), std::string("suzu_ud_2"));
     CHECK(!install_next(U, &p));   // 没变化
-    // 表头不对也算失败
+    // 换成新的一份没通过：退回正在用的那份，旧引擎留下的编译产物一并删掉
+    fs::create_directories(user / "build");
     CHECK(update(U, S, id2, "{\"enabled\":false}", &out) == SUZU_OK);
     CHECK(install_next(U, &p));
     CHECK(p.pack == "suzu_ud_3" && p.prev_pack == "suzu_ud_2");
     spit(user / "build" / "suzu_ud_3.table.bin", std::string(100, 'x'));
-    CHECK(!check_artifact(U, p, &why) && why == "table_bad_header");
-    CHECK(rollback_pending(U, why));
+    CHECK(rollback_pending(U, "lookup_failed"));
     CHECK(slurp(user / "suzu_dicts.yaml").find("[suzu_ud_2]") != std::string::npos);
     CHECK(is_file(user / "suzu_ud_2.dict.yaml") && !is_file(user / "build" / "suzu_ud_3.table.bin"));
     // 重新启用：合并结果与生效的那份相同，不重装
@@ -1610,7 +1605,6 @@ void test_user_dicts() {
     CHECK(!fs::exists(R / id1));
     CHECK(install_next(U, &p));
     CHECK(p.pack.empty() && p.prev_pack == "suzu_ud_2");
-    CHECK(check_artifact(U, p, &why));
     commit_pending(U);
     CHECK(!is_file(user / "suzu_ud_2.dict.yaml"));
     CHECK(suzu::active_user_dict_pack(U).empty());
@@ -1643,6 +1637,7 @@ void test_user_dicts() {
     CHECK(has_line(next, "行星\thang xing\t9") && next.find("星宫荔枝") == std::string::npos);
     CHECK_EQ(slurp(R / "enabled.txt"), std::string("colloquial\n"));
     // 换用别的词库包：原权重按节点表换算，重新合并后生效
+    std::string why;
     set_source_weight_map({{0, 0}, {9, 900}, {100, 1000}});
     CHECK(compose(U, S, &why) == SUZU_OK);
     CHECK(has_line(slurp(R / "next.dict.yaml"), "行星\thang xing\t900"));

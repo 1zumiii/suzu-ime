@@ -149,14 +149,14 @@ const Field kFields[] = {
      "将指定候选词降至第 4 位或更后。", true, "Control+j"},
     {"快捷键", "key_binder/pin_cand", Type::Key, 0, 0, 0, 0, "置顶",
      "高亮的候选在这个拼音下固定为首选，AI 排序不再改动；再按一次取消。", true, "Control+t"},
-    // 雾凇的 editor 把 Control+Delete 绑到 delete_candidate；改了键时由 native/session.cpp 换成 Control+Delete 交给 Rime
+    // 雾凇的 editor 把 Control+Delete 绑到 delete_candidate；改了键时由 core/session/pipeline_session.cpp 按新键处理
     {"快捷键", "key_binder/delete_candidate", Type::Key, 0, 0, 0, 0, "删除学到的词",
      "从用户词库删除高亮的候选，或降低它的词频。", true, "Control+Delete"},
     {"快捷键", "key_binder/select_first_character", Type::Key, 0, 0, 0, 0, "以词定字（首字）",
      "上屏高亮候选的第一个字。", true, "bracketleft"},
     {"快捷键", "key_binder/select_last_character", Type::Key, 0, 0, 0, 0, "以词定字（末字）",
      "上屏高亮候选的最后一个字。", true, "bracketright"},
-    // 以下随时可按（不输入时也生效），由 input-core 的原生按键入口处理（见 native/session.cpp 的 global_hotkey）
+    // 以下随时可按（不输入时也生效），由输入引擎的按键入口处理
     {"快捷键", "key_binder/toggle_ascii_punct", Type::Key, 0, 0, 0, 0, "中英标点",
      "切换中文标点与英文标点。", true, "Control+Shift+3"},
     {"快捷键", "key_binder/toggle_traditionalization", Type::Key, 0, 0, 0, 0, "简繁切换",

@@ -1351,25 +1351,6 @@ bool install_next(const std::string & user_dir, Pending * out) {
     return true;
 }
 
-bool check_artifact(const std::string & user_dir, const Pending & p, std::string * why) {
-    if (p.pack.empty()) return true;
-    const fs::path t = P(user_dir) / "build" / (p.pack + ".table.bin");
-    std::error_code ec;
-    auto sz = fs::file_size(t, ec);
-    if (ec) { *why = "table_missing"; return false; }
-    if (sz < 64) { *why = "table_empty"; return false; }
-    auto mt = fs::last_write_time(t, ec);
-    if (ec) { *why = "table_unreadable"; return false; }
-    const auto sys = std::chrono::time_point_cast<std::chrono::milliseconds>(
-        mt - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
-    if (sys.time_since_epoch().count() + 2000 < p.started_ms) { *why = "table_stale"; return false; }
-    std::ifstream in(t, std::ios::binary);
-    char head[16] = {0};
-    in.read(head, sizeof head);
-    if (std::strncmp(head, "Rime::Table", 11) != 0) { *why = "table_bad_header"; return false; }
-    return true;
-}
-
 void commit_pending(const std::string & user_dir) {
     Pending p;
     if (!read_pending(user_dir, &p)) return;
