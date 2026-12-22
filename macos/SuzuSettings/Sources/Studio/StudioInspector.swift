@@ -76,8 +76,6 @@ struct AppearanceForm: View {
             fontPicker
             valueRow(String(localized: "候选字号"), \.fontSize, range: 12...24, step: 0.5)
             valueRow(String(localized: "圆角半径"), \.cornerRadius, range: 0...14)
-        } footer: {
-            Text("在画布上点选任意元素，可以单独设置它的颜色、大小和样式。")
         }
     }
 
@@ -200,8 +198,6 @@ struct AppearanceForm: View {
                 valueRow(String(localized: "间距"), \.pagerSpacing, range: AppearanceSettings.pagerSpacingRange)
             }
             .disabled(!options.showPagination)
-        } footer: {
-            Text("已经到第一页或最后一页时，对应的箭头会变淡。")
         }
     }
 
@@ -356,7 +352,7 @@ struct AppearanceForm: View {
                 if studio.sceneMoves { scaleRow(String(localized: "动画速度"), \.sceneSpeed) }
             }
         } footer: {
-            Text("场景用光影、材质和立体装饰绘制候选框。改动内置场景时会自动另存一份，原来的不变。")
+            Text("改动内置场景时会自动另存一份，原来的不变。")
         }
         if studio.sceneActive {
             Section {
@@ -431,8 +427,6 @@ struct AppearanceForm: View {
                 }
                 partDetails(p.kind)
                 if p.kind != .ring { motionGroup(p.kind) }
-            } footer: {
-                Text("在画布上拖动可以调整位置。")
             }
             Section {
                 HStack {
@@ -544,7 +538,7 @@ struct AppearanceForm: View {
             Toggle("启用个性装饰", isOn: Binding(get: { options.decorationsEnabled }, set: { studio.setShown(.decor, $0) }))
                 .disabled(store.skinBusy)
         } footer: {
-            Text("开启和关闭时各用一套基础样式，图片和参数都会保留。")
+            Text("关闭后图片和参数都会保留。")
         }
     }
 

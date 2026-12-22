@@ -828,7 +828,7 @@ struct SyzygySection: View {
                         .font(.callout)
                         .foregroundStyle(store.statusOK ? Color(nsColor: .systemGreen) : .secondary)
                 }
-                Text("按设定的权重融合两个模型的评分。权重为 0% 的模型不参与计算。")
+                Text("权重为 0% 的模型不参与计算。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

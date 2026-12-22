@@ -84,7 +84,7 @@ struct MigrationSections: View {
             Text("数据迁移")
         } footer: {
             if expanded && store.inspection.rimeDirExists {
-                Text("仅只读导入，不会改动鼠须管目录。")
+                Text("不会改动鼠须管的文件。")
             }
         }
 

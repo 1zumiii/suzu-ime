@@ -80,10 +80,8 @@ extension AppearanceForm {
                 }
             }
         } footer: {
-            if options.frameMode == SkinFrameMode.pieces.rawValue {
-                Text("放大装饰时，候选框大小保持不变。水平偏移为正时向右移，垂直偏移为正时向上移。")
-            } else {
-                Text("导入一张边框图，系统会自动识别四角和四边。四角保持原样，四边可平铺或拉伸。")
+            if options.frameMode != SkinFrameMode.pieces.rawValue {
+                Text("导入一张边框图，自动识别四角和四边。")
             }
         }
         .disabled(locked || store.skinBusy)
@@ -160,7 +158,7 @@ extension AppearanceForm {
                                 Image(systemName: "arrow.counterclockwise")
                             }
                             .buttonStyle(.borderless)
-                            .help("恢复当前位置的默认设置")
+                            .help("恢复默认")
                             .accessibilityLabel("恢复当前位置的默认设置")
                         }
                     }

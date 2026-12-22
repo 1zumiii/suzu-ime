@@ -204,7 +204,7 @@ final class DictStore: ObservableObject {
 
     enum DownloadFailure: LocalizedError {
         case integrity
-        var errorDescription: String? { String(localized: "文件校验没有通过，请重试") }
+        var errorDescription: String? { String(localized: "下载的文件不完整，请重试") }
     }
 
     /// 下载到临时目录并核对大小和 SHA-256，返回文件路径（调用方删掉所在目录）

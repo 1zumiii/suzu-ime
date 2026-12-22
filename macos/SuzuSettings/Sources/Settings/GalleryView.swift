@@ -188,7 +188,7 @@ struct GalleryView: View {
                         Text("松开以导入外观包")
                             .font(.headline)
                             .foregroundStyle(.primary)
-                        Text("支持一次拖入多个 .zip 文件")
+                        Text("支持多个 .zip 文件")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -406,11 +406,11 @@ struct GalleryView: View {
 
     private var emptySubtitle: String {
         switch filter {
-        case .all: return String(localized: "导入 ZIP 外观包，或把方寸绘境中调好的样式保存下来。")
-        case .official: return String(localized: "从在线画廊下载的官方外观会显示在这里。")
-        case .favorites: return String(localized: "点击卡片右上角的星标即可收藏常用外观。")
-        case .imported: return String(localized: "导入的外观包会独立保存在本地，随时切换。")
-        case .custom: return String(localized: "在方寸绘境调整好样式后，保存即可在此管理。")
+        case .all: return String(localized: "导入 ZIP 外观包，或保存当前外观。")
+        case .official: return String(localized: "可从在线画廊下载。")
+        case .favorites: return String(localized: "点卡片上的星标收藏。")
+        case .imported: return String(localized: "支持 Suzu 导出的 ZIP 外观包。")
+        case .custom: return String(localized: "在方寸绘境调好样式，再保存到画廊。")
         }
     }
 }
@@ -517,7 +517,7 @@ private struct GalleryThemeCard: View {
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1.5)
                     .background(Capsule().fill(Color.primary.opacity(isVerified ? 0.09 : 0.05)))
-                    .help(isVerified ? "已通过官方完整性校验" : "未验证作者身份")
+                    .help(isVerified ? "官方外观" : "未验证作者身份")
                 }
                 Spacer(minLength: 4)
                 Button(action: onToggleFavorite) {
@@ -608,7 +608,7 @@ struct SaveThemeSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("保存到方寸画廊")
                 .font(.headline)
-            Text("将当前样式与引用的图片保存为独立副本，之后修改方寸绘境不会影响已保存的版本。")
+            Text("之后修改方寸绘境，不影响已保存的版本。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 8) {

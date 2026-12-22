@@ -77,7 +77,6 @@ private struct AddMenu: View {
         }
         .fixedSize()
         .disabled(store.skinBusy || store.themeBusy)
-        .help("添加灯光、光环、模型或装饰")
     }
 
     private func decorate(_ target: CanvasTarget, _ use: @escaping (URL) -> Void) {
@@ -173,7 +172,6 @@ private struct LibraryView: View {
                     Spacer()
                     Button { studio.newScene() } label: { Label("新建空白场景", systemImage: "plus") }
                         .controlSize(.small)
-                        .help("从普通样式的候选框开始搭")
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 8)], spacing: 8) {
                     card("", String(localized: "无"), look(nil))
@@ -286,7 +284,7 @@ private struct MotionView: View {
             ContentUnavailableView {
                 Label("当前外观没有动态效果", systemImage: "play.circle")
             } description: {
-                Text("可以在资源库里选一个会动的场景，或添加 3D 模型、光环、背景图片。")
+                Text("可以换带动画的场景主题，或添加光环、3D 模型。")
             }
         } else {
             ScrollView {
@@ -355,7 +353,6 @@ private struct TrackRow: View {
             }
             .buttonStyle(.plain)
             .frame(width: 128)
-            .help("在画布中选中这个元素")
             Group {
                 Slider(value: Binding(get: { track.speed }, set: {
                     let v = (($0 / track.step).rounded() * track.step).clamped(to: track.range)

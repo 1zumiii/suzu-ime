@@ -130,7 +130,7 @@ internal fun Context.importDictSheet(
         body.addView(sectionTitle(getString(R.string.suzu_udict_pending)))
         val cards = column(this)
         val options = listOf(
-            SheetOption(getString(R.string.suzu_udict_pending_skip), getString(R.string.suzu_udict_pending_skip_desc)),
+            SheetOption(getString(R.string.suzu_udict_pending_skip)),
             SheetOption(getString(R.string.suzu_udict_pending_include), getString(R.string.suzu_udict_pending_include_desc)),
             SheetOption(getString(R.string.suzu_udict_pending_review), getString(R.string.suzu_udict_pending_review_desc)),
         )

@@ -608,7 +608,7 @@ struct FormulaWorkshopView: View {
                     // 规则卡片列表 / 空态
                     if rules.isEmpty {
                         VStack(spacing: 10) {
-                            Text("还没有构词规则，点右上角「新建规则」开始创建。")
+                            Text("还没有构词规则")
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                         }
@@ -625,10 +625,6 @@ struct FormulaWorkshopView: View {
                                 ruleCard(rule)
                             }
                         }
-                        Text("规则修改后自动生效。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(.leading, 2)
                     }
                 }
                 .padding(.horizontal, 24)
@@ -968,10 +964,6 @@ private struct RuleTypePickerSheet: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 14) {
-                Text("选择你想创造的表达方式。")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-
                 typeCard(
                     mode: .inverse,
                     description: "让任意二字词按你的公式变换。",
@@ -1301,7 +1293,7 @@ private struct RuleEditorSheet: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     if draft.tokens.isEmpty {
-                        Text("点击下方 + A、+ B 或插入固定文字拼装公式")
+                        Text("用下方按钮拼装公式")
                             .font(.callout)
                             .foregroundStyle(.tertiary)
                     } else {
@@ -1399,7 +1391,7 @@ private struct RuleEditorSheet: View {
                            PinyinHelper.autoPinyin(for: litText).isEmpty))
             }
 
-            Text("A、B 分别代表原词的第一、第二个字，支持拖动排序。")
+            Text("A、B 是原词的第一、第二个字，可拖动排序。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -1437,7 +1429,7 @@ private struct RuleEditorSheet: View {
                         syncWordSetFromText(text)
                     }
                 if wordSetBulkText.isEmpty {
-                    Text("输入词语，空格或换行分隔（自动识别拼音，多音字可在行内词后附拼音）")
+                    Text("用空格或换行分隔，多音字可在词后附拼音")
                         .font(.body)
                         .foregroundStyle(.tertiary)
                         .padding(.horizontal, 11)
@@ -1488,13 +1480,9 @@ private struct RuleEditorSheet: View {
                 HStack(spacing: 12) {
                     Text("对应拼音")
                         .font(.subheadline.weight(.medium))
-                    TextField("输入空格分隔的拼音", text: $draft.aliasSpelling)
+                    TextField("音节用空格分隔", text: $draft.aliasSpelling)
                         .textFieldStyle(.roundedBorder)
                 }
-                Text("音节之间使用空格分隔。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 68)
             }
         }
     }
@@ -1624,11 +1612,7 @@ private struct TryRulesSheet: View {
                 .buttonStyle(.plain)
             }
 
-            Text("切换到 Suzu 输入法后，直接在下方输入框里试打你配置的拼音。")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-
-            TextField("在这里试打拼音…", text: $inputText)
+            TextField("切换到 Suzu 后试打…", text: $inputText)
                 .textFieldStyle(.roundedBorder)
                 .font(.title3)
 

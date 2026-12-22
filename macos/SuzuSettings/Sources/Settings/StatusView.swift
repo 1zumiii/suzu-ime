@@ -40,8 +40,8 @@ struct StatusView: View {
                         case nil: Text("尚无记录").foregroundStyle(.secondary)
                         }
                     }
-                    LabeledContent("AI 熔断状态") {
-                        Text(store.statusInfo.breakerTripped ? String(localized: "已熔断（可在输入法菜单恢复）") : String(localized: "正常"))
+                    LabeledContent("AI 排序") {
+                        Text(store.statusInfo.breakerTripped ? String(localized: "出错，已暂停（可在输入法菜单恢复）") : String(localized: "正常"))
                             .foregroundStyle(store.statusInfo.breakerTripped ? .orange : .green)
                     }
                     LabeledContent("自定义候选映射") {
@@ -73,7 +73,7 @@ struct StatusView: View {
                         }
                     } label: {
                         Text("词库索引")
-                        Text("重新生成词库索引，保留已学词和设置。")
+                        Text("保留已学词和设置。")
                     }
                     HStack(spacing: 10) {
                         Button("打开数据目录") { NSWorkspace.shared.open(store.statusInfo.userDataDir) }
@@ -204,7 +204,7 @@ private struct NetworkRoutesSection: View {
                 }
             }
         } footer: {
-            Text("自动模式下在原站不可用时切换镜像；手动指定后优先走所选线路，失败时仍自动回退。")
+            Text("所选线路不可用时自动切换。")
         }
     }
 

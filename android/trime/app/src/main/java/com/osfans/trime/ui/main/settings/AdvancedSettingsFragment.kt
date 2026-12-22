@@ -49,7 +49,6 @@ class AdvancedSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInst
                 androidx.preference.Preference(context).apply {
                     isIconSpaceReserved = false
                     title = context.getString(R.string.suzu_reopen_setup)
-                    summary = context.getString(R.string.suzu_reopen_setup_summary)
                     setOnPreferenceClickListener {
                         context.startActivity(android.content.Intent(context, com.osfans.trime.ui.setup.SetupActivity::class.java))
                         true

@@ -121,12 +121,7 @@ private struct UpdateSection: View {
                 get: { store.updateState.autoCheckEnabled },
                 set: { store.setAutoCheckUpdates($0) }
             )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("自动检查更新")
-                    Text("每 6 小时检查一次并在应用内提示，同一版本系统通知每 3 天最多一次。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                Text("自动检查更新")
             }
 
             phaseContent

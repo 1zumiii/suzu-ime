@@ -73,13 +73,13 @@ private let editableShortcuts: [EditableShortcutSpec] = [
         label: String(localized: "中英标点"),
         settingKey: "key_binder/toggle_ascii_punct",
         defaultRimeKey: "Control+Shift+3",
-        help: String(localized: "切换中文标点与英文标点。")
+        help: ""
     ),
     EditableShortcutSpec(
         label: String(localized: "简繁切换"),
         settingKey: "key_binder/toggle_traditionalization",
         defaultRimeKey: "Control+Shift+4",
-        help: String(localized: "切换简体与繁体输出。")
+        help: ""
     ),
     EditableShortcutSpec(
         label: String(localized: "AI 排序开关"),
@@ -97,14 +97,14 @@ private let editableShortcuts: [EditableShortcutSpec] = [
 
 private let readonlyShortcutGroups: [ShortcutGroup] = [
     ShortcutGroup(title: String(localized: "选词与翻页"), items: [
-        ShortcutItem(label: String(localized: "选词"), keys: ["1–9", "0"], help: String(localized: "选当前页对应位置的候选。")),
+        ShortcutItem(label: String(localized: "选词"), keys: ["1–9", "0"], help: ""),
         ShortcutItem(label: String(localized: "上屏高亮的候选"), keys: ["空格"], help: ""),
         ShortcutItem(label: String(localized: "翻页"), keys: ["-", "=", "Page Up", "Page Down"], help: String(localized: "- 与 Page Up 向前，= 与 Page Down 向后。")),
         ShortcutItem(label: String(localized: "移动高亮"), keys: ["↑", "↓"], help: ""),
-        ShortcutItem(label: String(localized: "上屏原始输入"), keys: ["回车"], help: String(localized: "上屏打出的字母，不转换。")),
+        ShortcutItem(label: String(localized: "上屏原始输入"), keys: ["回车"], help: ""),
         ShortcutItem(label: String(localized: "删除一个音节"), keys: ["⌃退格"], help: ""),
         ShortcutItem(label: String(localized: "取消输入"), keys: ["Esc"], help: ""),
-        ShortcutItem(label: String(localized: "撤销刚学的词"), keys: ["退格"], help: String(localized: "上屏后紧接着按退格，这次上屏不计入用户词库。")),
+        ShortcutItem(label: String(localized: "撤销刚学的词"), keys: ["退格"], help: String(localized: "上屏后马上按，这次上屏不计入用户词库。")),
     ]),
     ShortcutGroup(title: String(localized: "输入工具"), items: [
         ShortcutItem(label: String(localized: "日期与时间"), keys: ["rq", "sj", "xq", "dt", "ts"], help: String(localized: "日期、时间、星期、ISO 8601 时间、时间戳。rqzh 为中文日期，rqen 为英文日期，这两个和同拼音的词一起排。")),
@@ -212,8 +212,6 @@ struct ShortcutsView: View {
                 }
             } header: {
                 Text("自定义快捷键")
-            } footer: {
-                Text("点击按钮后按下新的快捷键即可修改，修改后立即生效。")
             }
 
             ForEach(readonlyShortcutGroups) { group in

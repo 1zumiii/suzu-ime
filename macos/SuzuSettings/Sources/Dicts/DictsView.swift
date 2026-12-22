@@ -29,7 +29,7 @@ struct DictsView: View {
             }
             Section {
                 if store.imported.isEmpty {
-                    Text("还没有导入词库。支持 Rime 词库（.dict.yaml）、搜狗细胞词库（.scel）和文本词表（.txt）。")
+                    Text("还没有导入词库。支持 Rime（.dict.yaml）、搜狗（.scel）和文本词表（.txt）。")
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(store.imported) { dict in
@@ -56,7 +56,7 @@ struct DictsView: View {
                     DictIcon(symbol: "trash.slash")
                     VStack(alignment: .leading, spacing: 2) {
                         Text("小黑屋")
-                        Text("查找并恢复通过快捷键删除的用户词条。")
+                        Text("找回用快捷键删除的词。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -102,7 +102,7 @@ struct DictsView: View {
                 pendingDelete = nil
             }
         } message: {
-            Text("只想暂时不用时，关闭开关即可。删除后要用需重新导入原文件。")
+            Text("再次使用需要重新导入原文件。")
         }
     }
 
@@ -199,7 +199,7 @@ private struct BuiltinMainRow: View {
             } else if store.packUpdate != nil {
                 Button { store.updatePack() } label: { Label("更新", systemImage: "arrow.down.circle") }
                     .disabled(store.isBuilding)
-                    .help("白霜词库有新版本，下载后重新编译词库")
+                    .help("白霜词库有新版本")
             } else if store.packStatus != nil {
                 Button("检查更新") { store.checkPackUpdate(quiet: false) }
             }
@@ -411,7 +411,7 @@ private struct DictImportSheet: View {
                     }
                     .pickerStyle(.segmented)
                 } footer: {
-                    Text(mode == "common" ? "按常用词排序，与内置词库重复的词也会靠前。" : "只加入新词，不改变内置词库已有词的顺序。")
+                    Text(mode == "common" ? "与内置词库重复的词也会靠前。" : "只加入新词，不改变已有词的顺序。")
                 }
                 Section("词条分析") {
                     LabeledContent("词条总数", value: counts.total.formatted())
@@ -426,9 +426,9 @@ private struct DictImportSheet: View {
                 if counts.low_confidence > 0 {
                     Section("读音处理") {
                         Picker("读音处理", selection: $pending) {
-                            option("跳过待确认词条", "仅导入读音已确定的词条。").tag("skip")
-                            option("使用自动推断的读音", "导入全部词条，部分读音可能不准确。").tag("include")
-                            option("手动校对读音", "先导入读音已确定的词条，再逐条校对其余词条。").tag("review")
+                            Text("跳过待确认词条").tag("skip")
+                            option("使用自动推断的读音", "部分读音可能不准确。").tag("include")
+                            option("手动校对读音", "先导入读音已确定的，其余逐条校对。").tag("review")
                         }
                         .pickerStyle(.radioGroup)
                         .labelsHidden()
@@ -515,7 +515,7 @@ private struct ReadingReviewSheet: View {
             }
             Divider()
             HStack {
-                Text("修改读音后按回车确认，音节之间用空格分隔。").font(.caption).foregroundStyle(.secondary)
+                Text("音节用空格分隔，按回车确认。").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("全部使用推断读音") { store.acceptAllPending(dict) }
                     .disabled(store.reviewMatched == 0)

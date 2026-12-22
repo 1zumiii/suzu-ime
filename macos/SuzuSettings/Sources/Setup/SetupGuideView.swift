@@ -60,8 +60,8 @@ private enum SetupStep: Int, CaseIterable, Identifiable {
     var summary: String {
         switch self {
         case .enable: return String(localized: "添加后，就可以在菜单栏或用 Control-空格键切换到 Suzu。")
-        case .permissions: return String(localized: "Suzu 会参考光标前的文字给候选排序。这一步可以跳过，不影响正常输入。")
-        case .model: return String(localized: "新增联合推理：两个模型按权重一起打分，可按使用场景选组合。模型都在本机运行，不下载也能输入。")
+        case .permissions: return String(localized: "参考光标前的文字给候选排序。可以跳过，不影响输入。")
+        case .model: return String(localized: "模型都在本机运行，不下载也能输入。")
         }
     }
 }
@@ -163,11 +163,6 @@ struct SetupGuideView: View {
             Text("欢迎使用 Suzu")
                 .font(.title3.weight(.semibold))
                 .padding(.top, 12)
-            Text("完成下面几步就可以开始输入。")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 4)
 
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(SetupStep.allCases) { item in
@@ -314,9 +309,8 @@ struct SetupGuideView: View {
                 }
             }
             VStack(alignment: .leading, spacing: 12) {
-                FactLine(symbol: "text.cursor", text: String(localized: "只读取光标前的少量文字，用来判断哪个候选更合适。"))
+                FactLine(symbol: "text.cursor", text: String(localized: "只读取光标前的少量文字。"))
                 FactLine(symbol: "lock", text: String(localized: "文字只在本机处理，不会上传。"))
-                FactLine(symbol: "keyboard", text: String(localized: "不开启也可以正常输入，只是候选不参考上下文。"))
             }
             if axTrusted == false {
                 VStack(alignment: .leading, spacing: 6) {

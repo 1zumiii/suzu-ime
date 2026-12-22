@@ -65,8 +65,6 @@ struct ModelSettingsView: View {
                     }
                 } header: {
                     Text("AI 排序模型")
-                } footer: {
-                    Text("根据设备性能与输入需求选择模型。")
                 }
             }
             Section {
@@ -74,7 +72,7 @@ struct ModelSettingsView: View {
             } header: {
                 Text("语法模型")
             } footer: {
-                Text("改善整句组词效果，可与任意 AI 推理模式同时使用。")
+                Text("可与任意 AI 推理模式同时使用。")
             }
             Section {
                 Button {
@@ -268,9 +266,6 @@ struct ModelManagerSheet: View {
                 Text("模型管理")
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(.primary)
-                Text("模型文件独立于当前推理模式管理。")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
             }
             .padding([.horizontal, .top], 24)
             .padding(.bottom, 8)
@@ -520,7 +515,7 @@ struct GrammarModelRow: View {
         .confirmationDialog("删除语法模型？", isPresented: $confirmsRemoval, titleVisibility: .visible) {
             Button("删除", role: .destructive) { store.removeGrammar() }
         } message: {
-            Text("只想暂时不用时，关闭开关即可。删除后再次使用需要重新下载。")
+            Text("再次使用时需要重新下载。")
         }
     }
 

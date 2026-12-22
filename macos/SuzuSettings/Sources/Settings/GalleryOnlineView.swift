@@ -40,7 +40,6 @@ struct GalleryOnlineHeaderControls: View {
             Toggle("在线画廊", isOn: $onlineMode)
                 .toggleStyle(.switch)
                 .controlSize(.small)
-                .help("浏览并下载在线画廊中的外观")
             Button {
                 showSource = true
             } label: {
@@ -81,7 +80,7 @@ private struct GallerySourcePopover: View {
                 TextField("画廊索引地址（catalog.json）", text: $custom)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 320)
-                Text("填写画廊源里 catalog.json 的完整地址。只有带官方签名的外观才会显示官方标识。")
+                Text("只有带官方签名的外观才显示官方标识。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -178,7 +177,7 @@ struct OnlineThemeCard: View {
                 .padding(.horizontal, 5)
                 .padding(.vertical, 1.5)
                 .background(Capsule().fill(Color.primary.opacity(official ? 0.09 : 0.05)))
-                .help(official ? "官方外观，下载后会再次校验内容" : "未验证作者身份")
+                .help(official ? "官方外观" : "未验证作者身份")
                 Spacer(minLength: 4)
                 Text("在线")
                     .font(.caption2)

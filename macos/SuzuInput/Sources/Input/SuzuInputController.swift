@@ -256,7 +256,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         case Int32(SUZU_AI_BUSY.rawValue): return "AI 重排：忙时暂停"
         case Int32(SUZU_AI_TRIPPED.rawValue):
             let stalled = status.trip_reason == Int32(SUZU_TRIP_STALLED.rawValue)
-            return stalled ? "AI 重排：推理无响应" : "AI 重排：已熔断"
+            return stalled ? "AI 重排：推理无响应" : "AI 重排：出错，已暂停"
         default: return "AI 重排：未知状态"
         }
     }

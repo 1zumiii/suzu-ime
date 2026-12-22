@@ -310,7 +310,6 @@ class SyncFragment : PaddingPreferenceFragment() {
                     isPersistent = false
                     isIconSpaceReserved = false
                     title = getString(R.string.suzu_sync_userdb)
-                    summary = getString(R.string.suzu_sync_userdb_summary)
                     isChecked = p.userdb
                     setOnPreferenceChangeListener { _, v ->
                         SuzuSync.setUserdb(p.id, v as Boolean)
@@ -340,7 +339,6 @@ class SyncFragment : PaddingPreferenceFragment() {
                     isPersistent = false
                     isIconSpaceReserved = false
                     title = getString(R.string.suzu_sync_recent)
-                    summary = getString(R.string.suzu_sync_recent_summary)
                     isChecked = p.recent
                     setOnPreferenceChangeListener { _, v ->
                         SuzuSync.setRecent(p.id, v as Boolean)

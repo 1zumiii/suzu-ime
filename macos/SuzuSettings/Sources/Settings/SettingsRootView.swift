@@ -51,20 +51,13 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         }
     }
 
+    /// 只有标题说不清的页面才有，空的不显示
     var subtitle: String {
         switch self {
         case .appearance: return String(localized: "从字体到光影，定义你的每一寸输入空间。")
-        case .gallery: return String(localized: "收藏、切换与管理你的外观作品。")
-        case .inputFeatures: return String(localized: "设置会自动保存。")
-        case .shortcuts: return String(localized: "查看或修改候选操作的快捷键，以及各种输入工具的打法。")
-        case .aiAndRanking: return String(localized: "调整候选排序和生成参数。保存后立即生效。")
-        case .models: return String(localized: "管理本地 AI 推理模式与语法模型。")
-        case .emojiMapping: return String(localized: "为常用拼音或词语添加自定义候选。")
+        case .aiAndRanking: return String(localized: "保存后立即生效。")
         case .formulaWorkshop: return String(localized: "自定义构词方式，让 AI 理解你创造的语言。")
-        case .dicts: return String(localized: "管理内置词库与自定义词库。")
-        case .sync: return String(localized: "用蓝牙在设备之间同步词频和配置，或从鼠须管导入数据。")
-        case .status: return String(localized: "查看运行环境和网络线路。")
-        case .about: return String(localized: "版本、更新与项目信息。")
+        default: return ""
         }
     }
 }
@@ -462,9 +455,11 @@ struct SettingsRootView: View {
                 Text(section.title)
                     .font(.title2.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
-                Text(section.subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                if !section.subtitle.isEmpty {
+                    Text(section.subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
             }
             Spacer(minLength: 8)
             if section == .aiAndRanking {

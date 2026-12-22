@@ -55,7 +55,7 @@ struct EmojiMappingView: View {
                         Divider()
 
                         if store.emojiEntries.isEmpty {
-                            Text("还没有自定义映射，点击右上角“添加映射”创建。")
+                            Text("还没有自定义映射")
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity)
@@ -81,7 +81,7 @@ struct EmojiMappingView: View {
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 12))
 
-                    Text("纯字母按拼音匹配，其他内容按候选词匹配。多个候选以空格分隔。")
+                    Text("纯字母按拼音匹配，其他内容按候选词匹配。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.leading, 2)

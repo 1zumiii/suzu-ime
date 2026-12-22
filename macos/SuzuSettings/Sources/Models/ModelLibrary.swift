@@ -67,10 +67,10 @@ struct ModelLibrary: Sendable {
         var errorDescription: String? {
             switch self {
             case .catalog: return String(localized: "无法读取可下载模型的列表。")
-            case .grammarMetadata: return String(localized: "无法获取语法模型的大小和校验信息。请稍后重试。")
+            case .grammarMetadata: return String(localized: "无法获取语法模型的下载信息，请稍后重试。")
             case .grammarFile: return String(localized: "请选择万象语法模型文件（.gram）。")
-            case .response(let status): return String(localized: "模型服务器返回 HTTP \(status)。请稍后重试。")
-            case .integrity: return String(localized: "文件校验失败。请重新下载。")
+            case .response(let status): return String(localized: "模型服务器暂时无法访问（\(status)），请稍后重试。")
+            case .integrity: return String(localized: "下载的文件不完整，请重新下载。")
             case .missing: return String(localized: "模型文件或词表缺失。")
             case .inUse: return String(localized: "请先停用或切换当前模型，再删除文件。")
             }

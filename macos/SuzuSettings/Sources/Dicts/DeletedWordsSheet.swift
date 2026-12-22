@@ -256,8 +256,8 @@ struct DeletedWordsSheet: View {
             if store.isReadonly || store.anyReadonly {
                 Label(
                     store.isReadonly
-                        ? "当前用户词库为只读，仅可查看，无法恢复词条。"
-                        : "部分用户词库为只读，对应词条暂不可恢复。",
+                        ? "用户词库为只读，无法恢复。"
+                        : "部分用户词库为只读，其中的词无法恢复。",
                     systemImage: "exclamationmark.triangle.fill"
                 )
                 .font(.caption)
@@ -373,9 +373,6 @@ struct DeletedWordsSheet: View {
             }
 
             HStack(spacing: 8) {
-                Label("恢复后词条会重新参与候选与学习，顺序按后续使用自然调整。", systemImage: "info.circle")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 Spacer()
                 Button("关闭") { dismiss() }
                     .keyboardShortcut(.cancelAction)

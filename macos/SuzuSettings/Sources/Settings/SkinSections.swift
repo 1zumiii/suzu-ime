@@ -80,8 +80,6 @@ extension AppearanceForm {
                     range: 0...95, step: 5, unit: "%"
                 )
             }
-        } footer: {
-            Text("横向长图可选“适应高度”。开启自动滚动后，图片会向左循环滚动。文字看不清时，可加深或调淡蒙版。")
         }
         .disabled(locked)
     }
@@ -145,7 +143,7 @@ extension AppearanceForm {
                 )
             }
         } footer: {
-            Text("拖动画布中的挂件即可调整位置。挂件只在候选词出现时显示。支持 PNG、GIF 和 APNG，动图会循环播放。")
+            Text("支持 PNG、GIF 和 APNG。")
         }
         .disabled(locked)
     }

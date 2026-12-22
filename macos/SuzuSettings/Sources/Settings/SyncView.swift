@@ -243,7 +243,7 @@ struct SyncView: View {
                     Toggle(isOn: Binding(get: { store.nearbyOn }, set: { store.setNearby($0) })) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("发现附近的设备")
-                            Text("通过蓝牙直接连接，不需要网络。关闭后本机也不会被发现").font(.caption).foregroundStyle(.secondary)
+                            Text("通过蓝牙连接，不需要网络。关闭后本机不会被发现").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     if store.nearbyOn {
@@ -274,7 +274,7 @@ struct SyncView: View {
                 } header: {
                     Text("附近的设备")
                 } footer: {
-                    if store.nearbyOn { Text("配对和同步时，请在两台设备上都打开同步页面，离开后连接会断开。") }
+                    if store.nearbyOn { Text("两台设备都要打开同步页面，离开后会断开。") }
                 }
             }
 
@@ -351,10 +351,7 @@ struct SyncView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Divider().padding(.top, 8)
                     Toggle(isOn: Binding(get: { p.userdb }, set: { store.setUserdb(p, $0) })) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("同步词频")
-                            Text("合并两台设备的用户词典").font(.caption).foregroundStyle(.secondary)
-                        }
+                        Text("同步词频")
                     }
                     .padding(.vertical, 10)
 
@@ -362,17 +359,14 @@ struct SyncView: View {
                     Toggle(isOn: Binding(get: { p.cold }, set: { store.setCold(p, $0) })) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("同步小黑屋")
-                            Text("合并删词、隐藏与置顶记录").font(.caption).foregroundStyle(.secondary)
+                            Text("包括删词、隐藏与置顶").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     .padding(.vertical, 10)
 
                     Divider()
                     Toggle(isOn: Binding(get: { p.recent }, set: { store.setRecent(p, $0) })) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("同步最近用词")
-                            Text("合并两台设备的近期用词").font(.caption).foregroundStyle(.secondary)
-                        }
+                        Text("同步最近用词")
                     }
                     .padding(.vertical, 10)
 
@@ -380,7 +374,7 @@ struct SyncView: View {
                     Toggle(isOn: Binding(get: { p.mapping }, set: { store.setMapping(p, $0) })) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("同步候选映射")
-                            Text("双向合并，删除的映射也会同步").font(.caption).foregroundStyle(.secondary)
+                            Text("删除的映射也会同步").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     .padding(.vertical, 10)

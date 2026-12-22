@@ -17,7 +17,7 @@ extension AppearanceForm {
                 valueRow(String(localized: "垂直偏移"), \.badgeOffsetY, range: AppearanceSettings.badgeOffsetRange, step: 0.5)
             }
             .disabled(!options.showModelBadge)
-            Text("◇ 表示 Suzu 模型参与了这个候选，❖ 表示万象语法模型参与，两者都参与时合成一个标志。")
+            Text("◇ 表示 AI 模型参与，❖ 表示语法模型参与。")
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }
