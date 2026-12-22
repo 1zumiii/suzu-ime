@@ -86,7 +86,7 @@ TCASE("pin_rerank") {
     auto low = [](const std::string & text) { Cand c = phrase(text); c.not_before = 3; return c; };
     CHECK_EQ(texts(run({phrase("小翼"), phrase("小姨"), phrase("效益"), low("校医")})), std::string("小姨,效益,小翼,校医"));
     CHECK_EQ(texts(run({phrase("小翼"), low("校医"), phrase("小姨")})), std::string("小姨,小翼,校医"));
-    CHECK_EQ(texts(run({phrase("小翼", true), phrase("小姨"), phrase("效益"), low("校医"), phrase("小艺")})).substr(0, 24), std::string("小翼,小姨,效益,"));
+    CHECK_EQ(texts(run({phrase("小翼", true), phrase("小姨"), phrase("效益"), low("校医"), phrase("小艺")})).substr(0, 21), std::string("小翼,小姨,效益,"));
 
     // 全部是置顶词
     auto all = run({phrase("小翼", true), phrase("效益", true)});
