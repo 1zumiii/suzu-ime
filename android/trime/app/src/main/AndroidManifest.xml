@@ -44,6 +44,19 @@ SPDX-License-Identifier: GPL-3.0-or-later
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
 
+        <!-- 主进程在覆盖安装期间可能没能启动，更新通知必须由另一个进程接收。 -->
+        <receiver
+            android:name=".receiver.ImeUpdateReceiver"
+            android:exported="false"
+            android:process=":ime_update">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".receiver.ImeProcessReceiver"
+            android:exported="false" />
+
         <service
             android:name=".ime.core.TrimeInputMethodService"
             android:directBootAware="true"

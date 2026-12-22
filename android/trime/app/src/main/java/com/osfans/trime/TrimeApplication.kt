@@ -91,14 +91,14 @@ class TrimeApplication : Application() {
             getExternalFilesDir(null) ?: filesDir
         }
 
-    private var isAiProcess = false
+    private var isAuxiliaryProcess = false
 
     override fun onCreate() {
         super.onCreate()
-        isAiProcess = isAiServiceProcess()
-        // 应用自己的 AI 推理服务（独立进程 :suzu_ai）只跑推理：不初始化偏好、数据库与广播接收器，
+        isAuxiliaryProcess = isInAuxiliaryProcess()
+        // 推理服务和更新接收器所在的独立进程不初始化偏好、数据库与广播接收器，
         // 否则会改写主进程记下的 pid、并发打开剪贴板数据库
-        if (isAiProcess) return
+        if (isAuxiliaryProcess) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && !userManager.isUserUnlocked) {
             isDirectBootMode = true
             registerReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_UNLOCKED))
@@ -199,20 +199,20 @@ class TrimeApplication : Application() {
         }
     }
 
-    private fun isAiServiceProcess(): Boolean {
+    private fun isInAuxiliaryProcess(): Boolean {
         val name =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 getProcessName()
             } else {
                 runCatching { File("/proc/self/cmdline").readText().trimEnd('\u0000') }.getOrDefault("")
             }
-        return name.endsWith(AppAiService.PROCESS_SUFFIX)
+        return name.endsWith(AppAiService.PROCESS_SUFFIX) || name.endsWith(":ime_update")
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        // AI 推理进程没有初始化偏好，碰 ColorManager 会在类初始化时抛 Error 导致进程崩溃
-        if (isAiProcess) return
+        // 辅助进程没有初始化偏好，不能访问 ColorManager。
+        if (isAuxiliaryProcess) return
         try {
             ColorManager.onSystemNightModeChange(newConfig.isNightMode())
         } catch (e: Exception) {
