@@ -51,12 +51,27 @@ public sealed partial class MotionTrack : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SpeedText))]
     [NotifyPropertyChangedFor(nameof(IsActive))]
+    [NotifyPropertyChangedFor(nameof(CanReverseNow))]
+    [NotifyPropertyChangedFor(nameof(DirectionText))]
     private double _speed;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanReverseNow))]
     private bool _canEdit;
 
     public bool IsActive => Math.Abs(Speed) > 0.001;
+    public bool CanReverse => Minimum < 0;
+    public bool CanReverseNow => CanReverse && IsActive && CanEdit;
+
+    public string DirectionText
+    {
+        get
+        {
+            if (!IsActive) return "静止";
+            if (!CanReverse) return "滚动";
+            return Speed > 0 ? "正向" : "反向";
+        }
+    }
 
     public string SpeedText
     {
@@ -86,6 +101,11 @@ public sealed partial class MotionTrack : ObservableObject
     public void Stop()
     {
         if (IsActive && CanEdit) Speed = 0;
+    }
+
+    public void Reverse()
+    {
+        if (CanReverseNow) Speed = -Speed;
     }
 }
 

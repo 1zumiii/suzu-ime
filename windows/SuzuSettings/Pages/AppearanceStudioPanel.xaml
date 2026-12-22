@@ -218,8 +218,10 @@
                                         BorderThickness="1">
                                     <Grid ColumnSpacing="8">
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="148" />
+                                            <ColumnDefinition Width="156" />
                                             <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
@@ -231,11 +233,15 @@
                                             <Grid ColumnSpacing="8">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="*" />
                                                 </Grid.ColumnDefinitions>
-                                                <FontIcon Glyph="{x:Bind Glyph}" FontSize="13" VerticalAlignment="Center"
+                                                <Ellipse Width="6" Height="6" VerticalAlignment="Center"
+                                                         Fill="{ThemeResource AccentFillColorDefaultBrush}"
+                                                         Opacity="{x:Bind local:AppearanceStudioPanel.TrackDotOpacity(IsActive), Mode=OneWay}" />
+                                                <FontIcon Grid.Column="1" Glyph="{x:Bind Glyph}" FontSize="13" VerticalAlignment="Center"
                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                <StackPanel Grid.Column="1" Spacing="0" VerticalAlignment="Center">
+                                                <StackPanel Grid.Column="2" Spacing="0" VerticalAlignment="Center">
                                                     <TextBlock Text="{x:Bind Name}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
                                                     <TextBlock Text="{x:Bind Subtitle}" FontSize="10.5"
                                                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
@@ -249,13 +255,25 @@
                                                 IsEnabled="{x:Bind CanEdit, Mode=OneWay}"
                                                 Value="{x:Bind Speed, Mode=TwoWay}"
                                                 AutomationProperties.Name="{x:Bind Name}" />
-                                        <Border Grid.Column="2" CornerRadius="4" Padding="6,2" VerticalAlignment="Center"
+                                        <TextBlock Grid.Column="2" Text="{x:Bind DirectionText, Mode=OneWay}"
+                                                   FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                   VerticalAlignment="Center" MinWidth="26" TextAlignment="Right" />
+                                        <Border Grid.Column="3" CornerRadius="4" Padding="6,2" VerticalAlignment="Center"
                                                 Background="{ThemeResource StudioBadgeBrush}">
                                             <TextBlock Text="{x:Bind SpeedText, Mode=OneWay}"
                                                        FontSize="11.5" FontFamily="Consolas, Segoe UI Variable Text"
                                                        MinWidth="46" TextAlignment="Right" />
                                         </Border>
-                                        <Button Grid.Column="3" Style="{StaticResource SubtleButtonStyle}"
+                                        <Button Grid.Column="4" Style="{StaticResource SubtleButtonStyle}"
+                                                Padding="5,4" MinWidth="0" MinHeight="0"
+                                                Click="TrackReverse_Click" Tag="{x:Bind}"
+                                                Visibility="{x:Bind ui:UiConverters.ToVisibility(CanReverse)}"
+                                                IsEnabled="{x:Bind CanReverseNow, Mode=OneWay}"
+                                                AutomationProperties.Name="反转方向"
+                                                ToolTipService.ToolTip="反转方向">
+                                            <FontIcon Glyph="&#xE8AB;" FontSize="11" />
+                                        </Button>
+                                        <Button Grid.Column="5" Style="{StaticResource SubtleButtonStyle}"
                                                 Padding="5,4" MinWidth="0" MinHeight="0"
                                                 Click="TrackStop_Click" Tag="{x:Bind}"
                                                 IsEnabled="{x:Bind IsActive, Mode=OneWay}"

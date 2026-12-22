@@ -20,6 +20,7 @@ public sealed partial class AppearanceStudioPanel : UserControl
     public static Thickness Indent(int level) => new(level * 20, 0, 0, 0);
     public static string Chevron(bool expanded) => expanded ? "\uE70D" : "\uE76C";
     public static double Dim(bool shown) => shown ? 1 : 0.5;
+    public static double TrackDotOpacity(bool active) => active ? 1 : 0.18;
     public static string Eye(bool shown) => shown ? "\uE7B3" : "\uED1A";
 
     public void Attach(AppearanceViewModel? viewModel)
@@ -94,6 +95,11 @@ public sealed partial class AppearanceStudioPanel : UserControl
     private void TrackStop_Click(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: MotionTrack track }) track.Stop();
+    }
+
+    private void TrackReverse_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: MotionTrack track }) track.Reverse();
     }
 
     private void AddPart_Click(object sender, RoutedEventArgs e)
