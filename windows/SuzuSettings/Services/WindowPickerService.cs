@@ -1,10 +1,13 @@
 using System.IO;
-using Windows.Storage.Pickers;
-using WinRT.Interop;
+using Microsoft.UI;
+using Microsoft.Windows.Storage.Pickers;
 
 namespace SuzuSettings.Services;
 
-/// <summary>基于 WinUI 选择器的实现；需要窗口句柄做初始化，句柄在主窗口创建后由组合根注入。</summary>
+/// <summary>
+/// 文件选择框。用 Windows App SDK 的选择器：以管理员身份运行时也能用，关闭后焦点回到窗口。
+/// 每类文件带自己的标识，系统分别记住上次打开的文件夹。窗口句柄在主窗口创建后由组合根注入。
+/// </summary>
 public sealed class WindowPickerService : IPickerService
 {
     /// <summary>主窗口那一份，由 App.OnLaunched 设置。外观页的选择器从这里取，免得为视图模型再加一层接口。</summary>
@@ -12,126 +15,50 @@ public sealed class WindowPickerService : IPickerService
 
     public IntPtr WindowHandle { get; set; }
 
-    public async Task<string?> PickModelFileAsync()
-    {
-        var picker = new FileOpenPicker();
-        InitializeWithWindow.Initialize(picker, WindowHandle);
-        picker.FileTypeFilter.Add(".gguf");
-        picker.FileTypeFilter.Add("*");
-        var picked = await picker.PickSingleFileAsync();
-        return picked?.Path;
-    }
+    private WindowId Window => Win32Interop.GetWindowIdFromWindow(WindowHandle);
 
-    public async Task<string?> PickGrammarFileAsync()
-    {
-        var picker = new FileOpenPicker();
-        InitializeWithWindow.Initialize(picker, WindowHandle);
-        picker.FileTypeFilter.Add(".gram");
-        picker.FileTypeFilter.Add("*");
-        var picked = await picker.PickSingleFileAsync();
-        return picked?.Path;
-    }
+    public Task<string?> PickModelFileAsync() =>
+        OpenAsync("选择模型", "model", ("GGUF 模型", new[] { ".gguf" }), ("所有文件", new[] { "*" }));
 
-    public async Task<string?> PickDictFileAsync()
-    {
-        var picker = new FileOpenPicker();
-        InitializeWithWindow.Initialize(picker, WindowHandle);
-        picker.FileTypeFilter.Add(".yaml");
-        picker.FileTypeFilter.Add(".scel");
-        picker.FileTypeFilter.Add(".txt");
-        var picked = await picker.PickSingleFileAsync();
-        return picked?.Path;
-    }
+    public Task<string?> PickGrammarFileAsync() =>
+        OpenAsync("选择语法模型", "grammar", ("语法模型", new[] { ".gram" }), ("所有文件", new[] { "*" }));
 
-    public async Task<string?> PickBackupSaveFileAsync(string suggestedName)
-    {
-        var picker = new FileSavePicker();
-        InitializeWithWindow.Initialize(picker, WindowHandle);
-        picker.SuggestedFileName = Path.GetFileNameWithoutExtension(suggestedName);
-        picker.FileTypeChoices.Add("Suzu 设置备份", new List<string> { ".json" });
-        var picked = await picker.PickSaveFileAsync();
-        return picked?.Path;
-    }
+    public Task<string?> PickDictFileAsync() =>
+        OpenAsync("导入词库", "dict", ("词库文件", new[] { ".yaml", ".scel", ".txt" }));
 
-    public async Task<string?> PickBackupOpenFileAsync()
-    {
-        var picker = new FileOpenPicker();
-        InitializeWithWindow.Initialize(picker, WindowHandle);
-        picker.FileTypeFilter.Add(".json");
-        var picked = await picker.PickSingleFileAsync();
-        return picked?.Path;
-    }
+    public Task<string?> PickBackupSaveFileAsync(string suggestedName) =>
+        SaveAsync("导出设置备份", "backup", Path.GetFileNameWithoutExtension(suggestedName), "Suzu 设置备份", ".json");
+
+    public Task<string?> PickBackupOpenFileAsync() =>
+        OpenAsync("导入设置备份", "backup", ("Suzu 设置备份", new[] { ".json" }));
 
     /// <summary>造词工坊导入规则文件。</summary>
-    public async Task<string?> PickFormulaOpenFileAsync()
-    {
-        var picker = new FileOpenPicker();
-        InitializeWithWindow.Initialize(picker, WindowHandle);
-        picker.FileTypeFilter.Add(".yaml");
-        picker.FileTypeFilter.Add(".yml");
-        picker.FileTypeFilter.Add(".txt");
-        var picked = await picker.PickSingleFileAsync();
-        return picked?.Path;
-    }
+    public Task<string?> PickFormulaOpenFileAsync() =>
+        OpenAsync("导入造词规则", "formula", ("规则文件", new[] { ".yaml", ".yml", ".txt" }));
 
     /// <summary>造词工坊导出规则文件。</summary>
-    public async Task<string?> PickFormulaSaveFileAsync(string suggestedName)
-    {
-        var picker = new FileSavePicker();
-        InitializeWithWindow.Initialize(picker, WindowHandle);
-        picker.SuggestedFileName = Path.GetFileNameWithoutExtension(suggestedName);
-        picker.FileTypeChoices.Add("YAML", new List<string> { ".yaml" });
-        var picked = await picker.PickSaveFileAsync();
-        return picked?.Path;
-    }
+    public Task<string?> PickFormulaSaveFileAsync(string suggestedName) =>
+        SaveAsync("导出造词规则", "formula", Path.GetFileNameWithoutExtension(suggestedName), "YAML", ".yaml");
 
-    public async Task<string?> PickFolderAsync()
-    {
-        var picker = new FolderPicker();
-        InitializeWithWindow.Initialize(picker, WindowHandle);
-        picker.FileTypeFilter.Add("*");
-        var folder = await picker.PickSingleFolderAsync();
-        return folder?.Path;
-    }
+    public async Task<string?> PickFolderAsync() =>
+        (await new FolderPicker(Window) { Title = "选择文件夹", SettingsIdentifier = Id("folder") }.PickSingleFolderAsync())?.Path;
 
     /// <summary>外观页导入背景、挂件和边缘装饰图片。</summary>
-    public async Task<string?> PickSkinImageAsync()
-    {
-        var picker = new FileOpenPicker();
-        InitializeWithWindow.Initialize(picker, WindowHandle);
-        foreach (string ext in new[] { ".png", ".gif", ".apng", ".jpg", ".jpeg", ".webp", ".bmp" })
-            picker.FileTypeFilter.Add(ext);
-        var picked = await picker.PickSingleFileAsync();
-        return picked?.Path;
-    }
+    public Task<string?> PickSkinImageAsync() =>
+        OpenAsync("选择图片", "image", ("图片", new[] { ".png", ".gif", ".apng", ".jpg", ".jpeg", ".webp", ".bmp" }));
 
     /// <summary>往场景里导入 3D 模型。</summary>
-    public async Task<string?> PickModelAsync()
-    {
-        var picker = new FileOpenPicker();
-        InitializeWithWindow.Initialize(picker, WindowHandle);
-        picker.FileTypeFilter.Add(".glb");
-        var picked = await picker.PickSingleFileAsync();
-        return picked?.Path;
-    }
+    public Task<string?> PickModelAsync() =>
+        OpenAsync("导入 3D 模型", "scene-model", ("3D 模型", new[] { ".glb" }));
 
     /// <summary>导入外观包（.zip）。</summary>
-    public async Task<string?> PickThemeOpenFileAsync()
-    {
-        var picker = new FileOpenPicker();
-        InitializeWithWindow.Initialize(picker, WindowHandle);
-        picker.FileTypeFilter.Add(".zip");
-        var picked = await picker.PickSingleFileAsync();
-        return picked?.Path;
-    }
+    public Task<string?> PickThemeOpenFileAsync() =>
+        OpenAsync("导入外观", "theme", ("Suzu 外观包", new[] { ".zip" }));
 
     /// <summary>批量导入外观包（可多选 .zip）。</summary>
     public async Task<IReadOnlyList<string>> PickThemeOpenFilesAsync()
     {
-        var picker = new FileOpenPicker();
-        InitializeWithWindow.Initialize(picker, WindowHandle);
-        picker.FileTypeFilter.Add(".zip");
-        IReadOnlyList<Windows.Storage.StorageFile> picked = await picker.PickMultipleFilesAsync();
+        var picked = await Opener("导入外观", "theme", ("Suzu 外观包", new[] { ".zip" })).PickMultipleFilesAsync();
         return picked.Select(f => f.Path).ToList();
     }
 
@@ -139,24 +66,31 @@ public sealed class WindowPickerService : IPickerService
     public Task<string?> PickThemeSaveFileAsync() => PickThemeSaveFileAsync("Suzu 外观");
 
     /// <summary>导出外观包（指定默认文件名）。</summary>
-    public async Task<string?> PickThemeSaveFileAsync(string suggestedName)
-    {
-        var picker = new FileSavePicker();
-        InitializeWithWindow.Initialize(picker, WindowHandle);
-        picker.SuggestedFileName = string.IsNullOrWhiteSpace(suggestedName) ? "Suzu 外观" : suggestedName.Trim();
-        picker.FileTypeChoices.Add("Suzu 外观包", new List<string> { ".zip" });
-        var picked = await picker.PickSaveFileAsync();
-        return picked?.Path;
-    }
+    public Task<string?> PickThemeSaveFileAsync(string suggestedName) =>
+        SaveAsync("导出外观", "theme", string.IsNullOrWhiteSpace(suggestedName) ? "Suzu 外观" : suggestedName.Trim(), "Suzu 外观包", ".zip");
 
     /// <summary>导出像素画挂件的 SVG。</summary>
-    public async Task<string?> PickSvgSaveFileAsync()
+    public Task<string?> PickSvgSaveFileAsync() => SaveAsync("导出挂件", "svg", "挂件", "SVG", ".svg");
+
+    private static string Id(string kind) => "suzu." + kind;
+
+    private FileOpenPicker Opener(string title, string kind, params (string Name, string[] Extensions)[] types)
     {
-        var picker = new FileSavePicker();
-        InitializeWithWindow.Initialize(picker, WindowHandle);
-        picker.SuggestedFileName = "挂件";
-        picker.FileTypeChoices.Add("SVG", new List<string> { ".svg" });
-        var picked = await picker.PickSaveFileAsync();
-        return picked?.Path;
+        var picker = new FileOpenPicker(Window) { Title = title, SettingsIdentifier = Id(kind) };
+        foreach (var (name, extensions) in types) picker.FileTypeChoices.Add(name, extensions.ToList());
+        return picker;
+    }
+
+    private async Task<string?> OpenAsync(string title, string kind, params (string Name, string[] Extensions)[] types) =>
+        (await Opener(title, kind, types).PickSingleFileAsync())?.Path;
+
+    private async Task<string?> SaveAsync(string title, string kind, string name, string typeName, string extension)
+    {
+        var picker = new FileSavePicker(Window)
+        {
+            Title = title, SettingsIdentifier = Id(kind), SuggestedFileName = name, DefaultFileExtension = extension,
+        };
+        picker.FileTypeChoices.Add(typeName, new List<string> { extension });
+        return (await picker.PickSaveFileAsync())?.Path;
     }
 }
