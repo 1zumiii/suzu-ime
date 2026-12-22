@@ -12,6 +12,7 @@ public sealed class ClickTracker
     private long? _early;        // 界面先收到、轮询还没看到的那次
     private long _firstLost;
     private int _lost;
+    private long _popupAt = long.MinValue / 2;   // 最近一次看到菜单、浮出层开着
 
     public ClickTracker(long timeoutMs, long slackMs)
     {
@@ -42,6 +43,27 @@ public sealed class ClickTracker
             _lost = 0;
             return result;
         }
+    }
+
+    /// <summary>此刻有菜单或浮出层开着，由界面线程定时报告。</summary>
+    public void PopupSeen(long nowMs)
+    {
+        lock (_gate) _popupAt = nowMs;
+    }
+
+    /// <summary>
+    /// 刚报告的那次按下是不是用来关菜单的：按下前菜单还开着，现在没了。这一下由系统收走，界面收不到，
+    /// 不算丢。菜单还开着就不是，那是真的没反应。
+    /// </summary>
+    public bool ClosedPopup(long pressedMs, bool openNow)
+    {
+        lock (_gate) return !openNow && _popupAt >= pressedMs - 2 * _slackMs;
+    }
+
+    /// <summary>刚报告的那次不算丢，从计数里去掉。</summary>
+    public void Forgive()
+    {
+        lock (_gate) if (_lost > 0) _lost--;
     }
 
     /// <summary>有按下超时没收到时，返回连续丢了几次；每次按下只报告一回。</summary>

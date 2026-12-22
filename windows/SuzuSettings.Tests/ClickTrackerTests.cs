@@ -36,6 +36,19 @@ public class ClickTrackerTests
     }
 
     [Fact]
+    public void A_click_that_closes_a_menu_is_not_a_lost_click()
+    {
+        _t.PopupSeen(4900);
+        _t.Down(5000);
+        Assert.Equal(1, _t.Check(6000));
+        Assert.True(_t.ClosedPopup(5000, openNow: false));
+        _t.Forgive();
+        Assert.Null(_t.Received(6100));                       // 没有“恢复”可报
+        Assert.False(_t.ClosedPopup(5000, openNow: true));    // 菜单没关掉：真的没反应
+        Assert.False(_t.ClosedPopup(9000, openNow: false));   // 菜单早就关了，与这一下无关
+    }
+
+    [Fact]
     public void An_earlier_lost_click_is_still_reported_when_the_next_one_arrives()
     {
         _t.Down(0);

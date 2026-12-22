@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using SuzuSettings.Models;
@@ -19,7 +20,7 @@ namespace SuzuSettings.Services;
 /// </summary>
 public static class ClickWatch
 {
-    private const int PollMs = 20, TimeoutMs = 1000, SlackMs = 250, QuietMs = 3000, MaxLines = 60;
+    private const int PollMs = 20, TimeoutMs = 1000, SlackMs = 250, QuietMs = 3000, MaxLines = 60, PopupMs = 200;
     private const double TitleBarHeight = 40;
 
     private static readonly ClickTracker Tracker = new(TimeoutMs, SlackMs);
@@ -30,6 +31,7 @@ public static class ClickWatch
     private static volatile string s_page = "";
     private static string s_back = "一直在前台";   // 最近一次从哪个程序切回来，只在后台线程用
     private static long s_backAt;
+    private static DispatcherQueueTimer? s_popups;
 
     /// <summary>当前页，切页时更新。</summary>
     public static string Page { set => s_page = value; }
@@ -39,6 +41,10 @@ public static class ClickWatch
         if (Interlocked.Exchange(ref s_started, 1) != 0) return;
         window.Content.AddHandler(UIElement.PointerPressedEvent,
             new PointerEventHandler((_, e) => OnContentPressed(window, e)), true);
+        s_popups = window.DispatcherQueue.CreateTimer();
+        s_popups.Interval = TimeSpan.FromMilliseconds(PopupMs);
+        s_popups.Tick += (_, _) => { if (HasPopup(window)) Tracker.PopupSeen(RequestLog.NowMs); };
+        s_popups.Start();
         new Thread(() => Run(window, window.DispatcherQueue, hwnd))
         {
             IsBackground = true,
@@ -98,7 +104,8 @@ public static class ClickWatch
                 {
                     string native = DescribeNative(hwnd, at);
                     NativePoint point = at;
-                    if (!ui.TryEnqueue(DispatcherQueuePriority.High, () => OnLost(window, hwnd, point, lost, native))) return;
+                    long pressedMs = now - TimeoutMs;
+                    if (!ui.TryEnqueue(DispatcherQueuePriority.High, () => OnLost(window, hwnd, point, pressedMs, lost, native))) return;
                 }
             }
             catch (Exception ex)
@@ -148,12 +155,16 @@ public static class ClickWatch
 
     // ---------------------------------------------------------------- 界面线程
 
-    private static void OnLost(Window window, IntPtr hwnd, NativePoint p, int lost, string native)
+    private static void OnLost(Window window, IntPtr hwnd, NativePoint p, long pressedMs, int lost, string native)
     {
         try
         {
             // 弹出层不在窗口内容里，第一次点到时才接上监听；接上之后再丢才算
-            if (AttachPopups(window)) return;
+            if (AttachPopups(window) || Tracker.ClosedPopup(pressedMs, HasPopup(window)))
+            {
+                Tracker.Forgive();
+                return;
+            }
             uint queue = GetQueueStatus(0x04FF) >> 16;
             ScreenToClient(hwnd, ref p);
             double scale = window.Content.XamlRoot?.RasterizationScale ?? 1.0;
@@ -192,6 +203,11 @@ public static class ClickWatch
         if (Tracker.Received(RequestLog.NowMs) is { } back)
             Write("click-back", $"恢复，丢了 {back.Lost} 次，距第一次 {back.Ms} ms");
     }
+
+    /// <summary>有没有菜单、浮出层开着；悬停提示不算，它不接点击。</summary>
+    private static bool HasPopup(Window window) =>
+        window.Content?.XamlRoot is { } root &&
+        VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.Child is not (null or ToolTip));
 
     private static bool AttachPopups(Window window)
     {
