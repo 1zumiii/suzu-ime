@@ -549,11 +549,10 @@ SUZU_CORE_API SuzuStatus suzu_core_deleted_word_restore_json(SuzuCore *core, con
 
 /* ------------------------------------------------------------------ 设备同步（ime-201，ABI v1 追加） */
 
-/* 已配对的设备之间经蓝牙或局域网同步：词频（Rime 用户词典）双向合并；配置从主机单向整份覆盖连接方。
+/* 已配对的设备之间经蓝牙同步：词频（Rime 用户词典）双向合并；配置从主机单向整份覆盖连接方。
  * 主机和连接方在配对时由发起方选定，之后不变（要换就重新配对）。
  * 首次配对时两端显示同一个 6 位短码，用户在两端都确认后才互相信任；之后只与信任列表里的设备同步，全程加密。
- * 局域网：发现附近设备由前端用系统的 DNS-SD（服务类型 _suzu-sync._tcp）做，这里只用给出的地址与端口。
- * 蓝牙：扫描、广播、连接由前端做，每接上一台调用 suzu_sync_link_open，之后只收发包。接着时同步优先走蓝牙。
+ * 扫描、广播、连接由前端做，每接上一台调用 suzu_sync_link_open，之后只收发包。
  *
  * 事件在核心的内部线程上回调，detail 为一层 JSON：
  *   "pair_code"   {"peer","name","platform","code","incoming","role"}  请用户核对短码后调用 suzu_sync_confirm
@@ -572,24 +571,19 @@ typedef void (*SuzuSyncCallback)(void *user_data, const char *event, const char 
 /* device_name 为显示给对方的名称，platform 为 "macos" / "windows" / "android"。本机身份保存在用户目录的 suzu_sync/。 */
 SUZU_CORE_API SuzuStatus suzu_sync_create(SuzuCore *core, const char *device_name, const char *platform,
                                           SuzuSyncCallback callback, void *user_data, SuzuSync **out);
-/* 停止监听并等进行中的配对、同步结束。 */
+/* 断开所有连接，等进行中的配对、同步结束。 */
 SUZU_CORE_API void suzu_sync_destroy(SuzuSync *sync);
-/* 开始监听。优先用 port（建议固定的 SUZU_SYNC_PORT），被占用或为 0 时由系统选，*out_port 为实际端口（供 DNS-SD 广播）。 */
-#define SUZU_SYNC_PORT 47321
-SUZU_CORE_API SuzuStatus suzu_sync_start(SuzuSync *sync, int32_t port, int32_t *out_port);
-/* {"id","name","platform","port"}；结果由 suzu_string_free 释放。 */
+/* {"id","name","platform"}；结果由 suzu_string_free 释放。 */
 SUZU_CORE_API SuzuStatus suzu_sync_identity_json(SuzuSync *sync, char **out_json);
-/* [{"id","name","platform","userdb","role","config","paired_ms","last_ms","last_ok","last_error","addr"}]：role 为本机的角色
+/* [{"id","name","platform","userdb","role","config","paired_ms","last_ms","last_ok","last_error"}]：role 为本机的角色
  * （"host" / "client"），config 为主机是否把配置同步给连接方。结果由 suzu_string_free 释放。 */
 SUZU_CORE_API SuzuStatus suzu_sync_peers_json(SuzuSync *sync, char **out_json);
-/* 向对方发起配对，后台进行，结果见事件。as_host 为真时本机做主机（本机的配置同步给对方），否则对方做主机。 */
-SUZU_CORE_API SuzuStatus suzu_sync_pair(SuzuSync *sync, const char *host, int32_t port, bool as_host);
-/* 向蓝牙已接上的设备（见 "link" 事件）发起配对，其余同 suzu_sync_pair。没接上时返回 SUZU_E_NOT_FOUND。 */
+/* 向已接上的设备（见 "link" 事件）发起配对，后台进行，结果见事件。as_host 为真时本机做主机（本机的配置同步给对方），
+ * 否则对方做主机。没接上时返回 SUZU_E_NOT_FOUND。 */
 SUZU_CORE_API SuzuStatus suzu_sync_pair_linked(SuzuSync *sync, const char *peer_id, bool as_host);
 /* 用户核对短码后确认或拒绝。没有等待确认的配对时返回 SUZU_E_NOT_FOUND。 */
 SUZU_CORE_API SuzuStatus suzu_sync_confirm(SuzuSync *sync, const char *peer_id, bool accept);
-/* 立即与已配对设备同步，结果见 "synced" 事件。蓝牙接着就用蓝牙，否则依次尝试给定地址、上次连通的地址和已知的 .local 主机名。
- * 没有可用地址时返回 SUZU_E_NOT_FOUND。 */
+/* 立即与已配对设备同步，结果见 "synced" 事件。没接上时返回 SUZU_E_NOT_FOUND。host 与 port 不再使用。 */
 SUZU_CORE_API SuzuStatus suzu_sync_now(SuzuSync *sync, const char *peer_id, const char *host, int32_t port);
 /* 修改同步内容：{"userdb": bool, "config": bool}，只改给出的项；config 只有主机能改，连接方改返回 SUZU_E_VALIDATION。 */
 SUZU_CORE_API SuzuStatus suzu_sync_set_peer(SuzuSync *sync, const char *peer_id, const char *prefs_json);
@@ -600,6 +594,7 @@ SUZU_CORE_API SuzuStatus suzu_sync_forget(SuzuSync *sync, const char *peer_id);
  * 服务 7062DE7D-EDB9-4225-A2E3-C54371B9714C，两个特征都不要求加密，不做系统配对：
  *   3EA2051B-9A9B-47B3-A120-DC1ED327CCB1  中心 → 外设，无响应写
  *   FC49797B-D17A-431C-AA87-F11A28C2C029  外设 → 中心，通知
+ * Windows 当外设时服务改用 D747AC2E-9D2A-4E0F-99DF-FF430EA79630，特征不变，只有 Windows 会去连。
  * 中心订阅通知后两端各开一条。包的格式见 input-core/src/sync/packet_stream.h，前端原样收发，不用解析。 */
 typedef struct SuzuSyncLink SuzuSyncLink;
 #define SUZU_SYNC_LINK_DUPLICATE 6   /* closed 的原因：两台设备之间已有另一条连接，一分钟内不要再连这个地址 */

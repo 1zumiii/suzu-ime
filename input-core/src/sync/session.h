@@ -69,11 +69,9 @@ struct SessionPrefs {
     bool mapping = true;
     bool host = false;     // 本机是主机
     bool config = true;    // 本机是主机时：是否把配置同步给对方
-    int port = 0;          // 本机监听的端口，告诉对方下次直接连
     std::string have;   // 上次收到对方快照的哈希
     std::string sent_dir;  // 发给各设备的快照留在这里，下次据此只发变化。空 = 每次发整份
     int version = 2;       // 只供测试：1 = 按旧版收发
-    std::string hostname;
     std::function<void(const char *)> progress;
 };
 
@@ -92,8 +90,6 @@ struct SessionResult {
     std::string config_applied = "[]";
     std::string have;   // 这次收到的对方快照的哈希（没收到时沿用原值）
     std::string note;   // 不影响成功的提示（如两端角色对不上）
-    int peer_port = 0;  // 对方监听的端口
-    std::string peer_hostname;
 };
 
 SessionResult run_session(SecureChannel & ch, bool initiator, Host & host, const std::string & peer_id, const SessionPrefs & prefs);

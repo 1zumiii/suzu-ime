@@ -239,17 +239,6 @@ void TestDeviceSyncUtil() {
   // 解除配对的设备：公钥列为空
   Check(!HasPairedPeers(header + "sz01\tMac\tmacos\t\t1\thost\t0\t0\t0\t\t\t\t1\t1\n"), "unpaired row");
   Check(HasPairedPeers(header + "sz01\tMac\tmacos\t\t1\thost\r\nsz02\tPhone\tandroid\tabcd\t1\tclient\r\n"), "paired row");
-  Check(InstanceLabel("ORION-PC") == "ORION-PC", "plain name");
-  Check(InstanceLabel("a.b\tc") == "a-bc", "dots and control chars");
-  Check(InstanceLabel("") == "Windows", "empty name");
-  const std::string longname(70, 'x');
-  Check(InstanceLabel(longname).size() == 63, "63 bytes");
-  std::string zh;
-  for (int i = 0; i < 30; i++) zh += "\xE4\xB8\xAD";   // 30 个“中”，90 字节
-  Check(InstanceLabel(zh).size() == 63, "cut at char boundary");
-  Check(InstanceNameOf("Orion's MacBook._suzu-sync._tcp.local") == "Orion's MacBook", "instance name");
-  Check(InstanceNameOf("Pixel._SUZU-SYNC._TCP.LOCAL.") == "Pixel", "case and trailing dot");
-  Check(InstanceNameOf("x._http._tcp.local").empty(), "other service");
 }
 
 // 候选框图片：APNG 编码再解码像素不变、文件名校验、切线识别、导入与删除（核心处理用原样返回的替身）

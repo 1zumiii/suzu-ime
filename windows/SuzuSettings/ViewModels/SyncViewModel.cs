@@ -38,17 +38,15 @@ public sealed partial class SyncViewModel : ObservableObject
     /// <summary>状态（设备列表、查找进度、配对码等）有变化时触发，页面据此重画。</summary>
     public event EventHandler? StateChanged;
 
-    /// <summary>页面打开：查找一次附近设备（开关开着时）。</summary>
+    /// <summary>页面打开。之后每秒读一次状态，服务据此知道页面还开着，并查找附近的设备。</summary>
     public Task AppearAsync()
     {
         _lastSeq = -1;   // 打开页面前的结果不再提示
         Notice = "";
-        return SendAsync("sync.discover");
+        return RefreshAsync();
     }
 
     public Task RefreshAsync() => SendAsync("sync.state");
-    public Task DiscoverAsync() => SendAsync("sync.discover");
-    public Task SetNearbyAsync(bool on) => SendAsync("sync.nearby", accept: on);
 
     /// <summary>asHost：本机做主机（本机的配置同步给对方），否则对方做主机。</summary>
     public Task PairAsync(string peer, bool asHost) => SendAsync("sync.pair", peer, asHost);
@@ -71,8 +69,7 @@ public sealed partial class SyncViewModel : ObservableObject
     private Task SetPeerAsync(string peer, string key, bool on) =>
         SendAsync("sync.set_peer", peer, prefs: JsonSerializer.Serialize(new Dictionary<string, bool> { [key] = on }));
 
-    public bool IsNear(SyncPeer p) => State.Nearby.Any(n => n.Id == p.Id);
-    public bool IsLinked(SyncPeer p) => State.Nearby.Any(n => n.Id == p.Id && n.Linked);
+    public bool IsLinked(SyncPeer p) => State.Nearby.Any(n => n.Id == p.Id);
 
     private async Task SendAsync(string action, string? peer = null, bool? accept = null, string? prefs = null)
     {
@@ -159,14 +156,14 @@ public sealed partial class SyncViewModel : ObservableObject
     private static string StateKey(SyncState s) =>
         string.Join("|",
             s.Name,
-            string.Join(";", s.Peers.Select(p => $"{p.Id},{p.Name},{p.Platform},{p.Userdb},{p.Cold},{p.Recent},{p.Mapping},{p.Host},{p.Config},{p.LastMs},{p.LastOk},{p.LastError},{p.Addr}")),
-            string.Join(";", s.Nearby.Select(n => $"{n.Id},{n.Name},{n.Platform},{n.Linked}")),
+            string.Join(";", s.Peers.Select(p => $"{p.Id},{p.Name},{p.Platform},{p.Userdb},{p.Cold},{p.Recent},{p.Mapping},{p.Host},{p.Config},{p.LastMs},{p.LastOk},{p.LastError}")),
+            string.Join(";", s.Nearby.Select(n => $"{n.Id},{n.Name},{n.Platform}")),
             string.Join(";", s.Busy.OrderBy(b => b, StringComparer.Ordinal).Select(b => $"{b},{s.Progress.GetValueOrDefault(b)}")),
-            s.Pairing, s.Searching, s.NearbyOn, s.Bluetooth,
+            s.Pairing, s.Searching, s.Bluetooth, s.Visible,
             s.Prompt == null ? "" : $"{s.Prompt.Peer},{s.Prompt.Code},{s.Prompt.Host}");
 
     /// <summary>设备卡片下方的状态说明。</summary>
-    public static string StatusText(SyncPeer p, bool isNear, bool isLinked, DateTimeOffset now)
+    public static string StatusText(SyncPeer p, bool isLinked, DateTimeOffset now)
     {
         string s;
         if (p.LastMs <= 0)
@@ -185,7 +182,7 @@ public sealed partial class SyncViewModel : ObservableObject
             else s = ago.TotalSeconds < 60 ? $"上次同步失败：{p.LastError}" : $"上次同步失败（{rel}）：{p.LastError}";
         }
         if (isLinked) s += " · 已连接";
-        else if (!isNear && p.Addr.Length == 0) s += " · 不在附近";
+        else s += " · 不在附近";
         return s;
     }
 

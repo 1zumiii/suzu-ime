@@ -31,7 +31,7 @@ ManifestDPIAware true
 !define PRODUCT "Suzu 输入法"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Suzu"
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
-; 设备同步（ime-201）的入站防火墙规则名。用英文名：netsh 按控制台代码页解析参数
+; 旧版局域网同步的入站防火墙规则名，升级和卸载时删掉
 !define FW_RULE "Suzu Device Sync"
 
 !include "MUI2.nsh"
@@ -326,12 +326,8 @@ Section "Install"
   DetailPrint "正在注册输入法…"
   !insertmacro SetupStep 'install "$INSTDIR"' "无法注册 Suzu 输入法。"
 
-  ; 设备同步：放行局域网里其他设备连进 SuzuServer（只限本地子网的 TCP）。没有这条规则时，
-  ; 服务首次监听会弹防火墙提示，普通用户点不了“允许”，手机就连不进来。先删同名规则，换了安装目录也不留旧规则
-  DetailPrint "正在设置设备同步的防火墙规则…"
+  ; 旧版的同步走局域网，留了一条防火墙规则，现在用不到了
   nsExec::Exec 'netsh advfirewall firewall delete rule name="${FW_RULE}"'
-  Pop $0
-  nsExec::Exec 'netsh advfirewall firewall add rule name="${FW_RULE}" dir=in action=allow program="$INSTDIR\SuzuServer.exe" protocol=TCP remoteip=localsubnet profile=any enable=yes'
   Pop $0
 
   WriteRegStr HKLM "${RUN_KEY}" "SuzuServer" '"$INSTDIR\SuzuServer.exe"'

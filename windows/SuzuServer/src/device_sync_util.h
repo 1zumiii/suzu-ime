@@ -34,35 +34,4 @@ inline bool HasPairedPeers(std::string_view tsv) {
   return false;
 }
 
-// DNS-SD 服务实例名的第一段（设备名）：去掉点号和控制字符，UTF-8 不超过 63 字节且不截断半个字
-inline std::string InstanceLabel(std::string_view name) {
-  std::string out;
-  for (char c : name) {
-    const unsigned char u = static_cast<unsigned char>(c);
-    if (u < 0x20 || u == 0x7f) continue;
-    out += (c == '.') ? '-' : c;
-  }
-  if (out.size() > 63) {
-    size_t cut = 63;
-    while (cut > 0 && (static_cast<unsigned char>(out[cut]) & 0xC0) == 0x80) cut--;
-    out.resize(cut);
-  }
-  while (!out.empty() && out.back() == ' ') out.pop_back();
-  return out.empty() ? std::string("Windows") : out;
-}
-
-// 从完整实例名（"名称._suzu-sync._tcp.local"）取出名称；不是本服务类型时返回空
-inline std::string InstanceNameOf(std::string_view full) {
-  static constexpr std::string_view kSuffix = "._suzu-sync._tcp.local";
-  while (!full.empty() && full.back() == '.') full.remove_suffix(1);
-  if (full.size() <= kSuffix.size()) return {};
-  const std::string_view tail = full.substr(full.size() - kSuffix.size());
-  for (size_t i = 0; i < kSuffix.size(); i++) {
-    char a = tail[i], b = kSuffix[i];
-    if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
-    if (a != b) return {};
-  }
-  return std::string(full.substr(0, full.size() - kSuffix.size()));
-}
-
 }  // namespace suzu::win::server::sync_util

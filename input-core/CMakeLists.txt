@@ -91,13 +91,10 @@ add_library(suzu_input_core SHARED
   src/util/json_lite.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(suzu_input_core PRIVATE Threads::Threads)
-if(APPLE)
-  target_link_libraries(suzu_input_core PRIVATE "-framework SystemConfiguration" "-framework CoreFoundation")
-endif()
-# 设备同步（ime-201）：Monocypher 做密钥交换与加密；Windows 上随机数与套接字要链 bcrypt、ws2_32
+# 设备同步（ime-201）：Monocypher 做密钥交换与加密；Windows 上随机数要链 bcrypt
 target_include_directories(suzu_input_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher")
 if(WIN32)
-  target_link_libraries(suzu_input_core PRIVATE bcrypt ws2_32)
+  target_link_libraries(suzu_input_core PRIVATE bcrypt)
 endif()
 target_include_directories(suzu_input_core
   PUBLIC  "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -299,11 +296,8 @@ if(SUZU_INPUT_CORE_TESTS)
     "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src" "${SUZU_REPO_ROOT}/core"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher")
   target_link_libraries(suzu_sync_unit_tests PRIVATE Threads::Threads)
-  if(APPLE)
-    target_link_libraries(suzu_sync_unit_tests PRIVATE "-framework SystemConfiguration" "-framework CoreFoundation")
-  endif()
   if(WIN32)
-    target_link_libraries(suzu_sync_unit_tests PRIVATE bcrypt ws2_32)
+    target_link_libraries(suzu_sync_unit_tests PRIVATE bcrypt)
   endif()
   if(MSVC)
     target_compile_options(suzu_sync_unit_tests PRIVATE /utf-8 /Zc:preprocessor)

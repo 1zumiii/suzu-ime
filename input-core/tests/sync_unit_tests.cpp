@@ -510,7 +510,7 @@ void test_sync_interruption() {
         MemStream local(a, b), old(b, a);
         sy::Key32 key{};
         sy::SecureChannel sender(old, key, key), receiver(local, key, key);
-        // 旧版的意愿帧没有主机名。分别在传输期间和发完数据、尚未确认时断开。
+        // 旧版的意愿帧里还有不再使用的 port。分别在传输期间和发完数据、尚未确认时断开。
         CHECK(sender.send('H', R"({"port":12345,"userdb":true})"));
         if (!partial) CHECK(sender.send('E', ""));
         old.close();
@@ -519,7 +519,7 @@ void test_sync_interruption() {
         std::vector<std::string> stages;
         prefs.progress = [&](const char * stage) { stages.emplace_back(stage); };
         const auto r = sy::run_session(receiver, true, host, "old", prefs);
-        CHECK(!r.ok && r.peer_hostname.empty() && r.peer_port == 12345);
+        CHECK(!r.ok);
         CHECK(!r.mapping_sent && !r.mapping_received);
         CHECK(!stages.empty() && stages.back() == (partial ? "transfer" : "wait"));
         CHECK(r.error.find(partial ? "传输" : "等待") != std::string::npos);
@@ -804,209 +804,6 @@ void test_sync_mapping() {
     CHECK_EQ(slurp(recovered / file), live);
 }
 
-void test_sync_service() {
-    g_case = "sync_service";
-    using namespace sync_test;
-    CHECK(sy::valid_local_hostname("work-station1.local"));
-    for (const char * bad : {"", ".local", "-pc.local", "pc-.local", "pc.local.example", "a.b.local", "a/b.local", "127.0.0.1"})
-        CHECK(!sy::valid_local_hostname(bad));
-    CHECK(!sy::valid_local_hostname(std::string(64, 'x') + ".local"));
-    const fs::path da = fresh_dir("svc_a"), db = fresh_dir("svc_b");
-    FakeHost ha("snapshot-of-A", R"({"llm_rerank/typo":false})"), hb("snapshot-of-B", R"({"llm_rerank/typo":true})");
-    ha.mapping_dir = da.u8string();
-    hb.mapping_dir = db.u8string();
-    spit(da / "emoji_custom.txt", "a\t甲\n");
-    spit(db / "emoji_custom.txt", "b\t乙\n");
-    Events ea, eb;
-    sy::Service a(da.u8string(), {"Mac", "macos"}, ha, ea.emit());
-    sy::Service b(db.u8string(), {"Phone", "android"}, hb, eb.emit());
-    int port = 0;
-    std::string err;
-    CHECK(a.start(0, &port, &err));
-    CHECK(port > 0);
-    {
-        // 想要的端口被占用时由系统另挑一个
-        FakeHost hx("", "");
-        sy::Service other(fresh_dir("svc_port").u8string(), {"X", "macos"}, hx, [](const std::string &, const std::string &) {});
-        int got = 0;
-        CHECK(other.start(port, &got, &err));
-        CHECK(got > 0 && got != port);
-        other.stop();
-    }
-    const std::string id_a = field(a.identity_json(), "id"), id_b = field(b.identity_json(), "id");
-    CHECK(!id_a.empty() && id_a != id_b);
-    // 同一用户目录再开一次，身份不变
-    {
-        FakeHost hx("", "");
-        sy::Service again(da.u8string(), {"Mac", "macos"}, hx, [](const std::string &, const std::string &) {});
-        CHECK_EQ(field(again.identity_json(), "id"), id_a);
-    }
-
-    // 1. 拒绝：B 发起（选对方 A 做主机），A 拒绝，双方都没加入信任列表，也没传任何内容
-    CHECK(b.pair("127.0.0.1", port, false, &err));
-    std::string ca = ea.wait("pair_code"), cb = eb.wait("pair_code");
-    CHECK(!ca.empty() && field(ca, "code") == field(cb, "code"));
-    CHECK_EQ(field(ca, "incoming"), std::string("true"));
-    CHECK_EQ(field(ca, "name"), std::string("Phone"));
-    CHECK_EQ(field(ca, "role"), std::string("host"));     // 角色由发起方定，两端看到的相反
-    CHECK_EQ(field(cb, "role"), std::string("client"));
-    CHECK(b.confirm(id_a, true));
-    CHECK(a.confirm(id_b, false));
-    CHECK(!ea.wait("pair_failed").empty());
-    CHECK(!eb.wait("pair_failed").empty());
-    CHECK_EQ(a.peers_json(), std::string("[]"));
-    CHECK_EQ(b.peers_json(), std::string("[]"));
-    CHECK(hb.got_snap.empty() && ha.got_snap.empty());
-    CHECK(!a.confirm(id_b, true));   // 已经没有等待确认的配对
-
-    // 2. 两端都确认：配对成功但不自动同步（等用户调完同步项后再手动同步）；同时记住对方地址
-    CHECK(b.pair("127.0.0.1", port, false, &err));
-    CHECK(!ea.wait("pair_code", 2).empty() && !eb.wait("pair_code", 2).empty());
-    CHECK(a.confirm(id_b, true));
-    CHECK(b.confirm(id_a, true));
-    CHECK(!ea.wait("paired").empty() && !eb.wait("paired").empty());
-    CHECK(ha.got_snap.empty() && hb.got_snap.empty() && hb.got_cfg.empty());
-    CHECK(b.peers_json().find("\"addr\":\"127.0.0.1:" + std::to_string(port) + "\"") != std::string::npos);
-    CHECK(a.peers_json().find("\"name\":\"Phone\"") != std::string::npos);
-    CHECK(a.peers_json().find("\"role\":\"host\"") != std::string::npos);
-    CHECK(b.peers_json().find("\"role\":\"client\"") != std::string::npos);
-
-    // 首次手动同步（不给地址直接用配对记住的地址）：词频双向；配置从主机 A 单向覆盖连接方 B
-    CHECK(b.sync_now(id_a, "", 0, &err));
-    std::string sa = ea.wait("synced"), sb = eb.wait("synced");
-    CHECK_EQ(field(sa, "ok"), std::string("true"));
-    CHECK_EQ(field(sb, "ok"), std::string("true"));
-    CHECK(ha.got_snap == std::vector<std::string>{"snapshot-of-B"});
-    CHECK(hb.got_snap == std::vector<std::string>{"snapshot-of-A"});
-    CHECK_EQ(ha.got_peer, id_b);
-    CHECK(hb.got_cfg == std::vector<std::string>{R"({"llm_rerank/typo":false})"});
-    std::string ma, mb;                                  // 合并后两边导出的映射相同，下次同步才能跳过
-    CHECK(sy::export_mapping(da.u8string(), &ma, &err) && sy::export_mapping(db.u8string(), &mb, &err) && ma == mb);
-    CHECK(ha.got_cfg.empty());
-    CHECK_EQ(field(sb, "config_applied"), std::string("[\"llm_rerank/typo\"]"));
-    CHECK_EQ(field(sb, "mapping_received"), std::string("true"));
-    CHECK_EQ(slurp(da / "emoji_custom.txt"), std::string("a\t甲\nb\t乙\n"));
-    CHECK_EQ(slurp(db / "emoji_custom.txt"), std::string("b\t乙\na\t甲\n"));
-    CHECK(b.set_peer(id_a, R"({"mapping":false})", &err));
-    spit(da / "emoji_custom.txt", "");
-    for (auto * events : {&ea, &eb}) {
-        int i = 0;
-        for (const char * stage : {"prepare", "transfer", "merge", "wait"}) {
-            const auto msg = events->wait("sync_progress", ++i, 100);
-            CHECK_EQ(field(msg, "stage"), std::string(stage));
-            CHECK_EQ(field(msg, "peer"), events == &ea ? id_b : id_a);
-        }
-    }
-    auto phone = sy::Store(da.u8string()).find(id_b);
-    CHECK(phone && phone->hostname.empty());
-
-    // 3. 配置开关只在主机上：连接方改不了；主机关掉后不再同步配置，快照没变也不再发
-    CHECK(!b.set_peer(id_a, R"({"config":false})", &err));
-    CHECK(a.set_peer(id_b, R"({"config":false})", &err));
-    // 发现记录指向错误的设备，必须校验公钥后回退到上次地址，只发一次最终结果。
-    FakeHost wrong_host("", "");
-    Events wrong_events;
-    sy::Service wrong(fresh_dir("svc_wrong").u8string(), {"Wrong", "macos"}, wrong_host, wrong_events.emit());
-    int wrong_port = 0;
-    CHECK(wrong.start(0, &wrong_port, &err));
-    CHECK(b.sync_now(id_a, "127.0.0.1", wrong_port, &err));
-    sa = ea.wait("synced", 2);
-    sb = eb.wait("synced", 2);
-    wrong.stop();
-    CHECK(wrong_host.exports == 0 && wrong_host.got_snap.empty());
-    CHECK(eb.count("synced") == 2);
-    CHECK_EQ(field(sb, "ok"), std::string("true"));
-    CHECK_EQ(field(sb, "config_received"), std::string("false"));
-    CHECK_EQ(field(sa, "config_sent"), std::string("false"));
-    CHECK_EQ(field(sa, "mapping_sent"), std::string("false"));
-    CHECK_EQ(slurp(db / "emoji_custom.txt"), std::string("b\t乙\na\t甲\n"));
-    CHECK(b.set_peer(id_a, R"({"mapping":true})", &err));
-    CHECK_EQ(hb.got_cfg.size(), (size_t)1);
-    CHECK_EQ(field(sb, "userdb_received"), std::string("false"));   // A 的快照没变
-
-    // 4. 关掉词频：不交换快照。不给地址时用上次连通的地址
-    CHECK(b.peers_json().find("\"addr\":\"127.0.0.1:" + std::to_string(port) + "\"") != std::string::npos);
-    CHECK(b.set_peer(id_a, R"({"userdb":false})", &err));
-    // 可选的本机 mDNS 集成测试：替换缓存地址，保留真实监听端口，只靠系统解析 .local。
-    if (std::getenv("SUZU_TEST_LOCAL_MDNS")) {
-        sy::Store store(db.u8string());
-        auto saved = store.find(id_a);
-        CHECK(saved && sy::valid_local_hostname(saved->hostname));
-        if (saved) {
-            saved->addr = "[::1%invalid-interface]:" + std::to_string(port);
-            CHECK(store.put(*saved));
-        }
-    }
-    const int exports_before = ha.exports;
-    CHECK(b.sync_now(id_a, "", 0, &err));
-    sb = eb.wait("synced", 3);
-    CHECK_EQ(field(sb, "ok"), std::string("true"));
-    CHECK_EQ(ha.exports, exports_before);
-    CHECK_EQ(field(sb, "mapping_received"), std::string("true"));
-    CHECK_EQ(slurp(db / "emoji_custom.txt"), std::string(""));
-    CHECK(b.peers_json().find("invalid-interface") == std::string::npos);
-
-    // 5. 离线单方解除配对：A 取消配对时 B 未监听，B 再点同步收到 'X' 帧，自动清除配对且什么都不传
-    CHECK(a.forget(id_b));
-    CHECK_EQ(a.peers_json(), std::string("[]"));
-    CHECK(b.set_peer(id_a, R"({"userdb":true})", &err));
-    const size_t got_before = ha.got_snap.size();
-    CHECK(b.sync_now(id_a, "127.0.0.1", port, &err));
-    sb = eb.wait("synced", 4);
-    CHECK_EQ(field(sb, "ok"), std::string("false"));
-    CHECK_EQ(field(sb, "unpaired"), std::string("true"));
-    CHECK_EQ(ha.got_snap.size(), got_before);
-    CHECK_EQ(b.peers_json(), std::string("[]"));
-    CHECK(!b.sync_now("sz-unknown", "127.0.0.1", port, &err));
-
-    // 5b. 解除配对后重配：保留历史同步状态（last_ms > 0、last_ok=true）与偏好（A 的 config=false）
-    int port_b = 0;
-    CHECK(b.start(0, &port_b, &err));
-    CHECK(b.pair("127.0.0.1", port, false, &err));
-    CHECK(!ea.wait("pair_code", 3).empty() && !eb.wait("pair_code", 3).empty());
-    CHECK(a.confirm(id_b, true));
-    CHECK(b.confirm(id_a, true));
-    CHECK(!ea.wait("paired", 2).empty() && !eb.wait("paired", 2).empty());
-    CHECK(a.peers_json().find("\"config\":false") != std::string::npos);
-    CHECK(a.peers_json().find("\"last_ms\":0") == std::string::npos);
-    CHECK(b.peers_json().find("\"last_ok\":true") != std::string::npos);
-
-    // 5c. 在线单方解除配对：A 解除配对顺手知会在线的 B，B 自动收到 unpaired 并清掉列表
-    CHECK(a.forget(id_b));
-    CHECK_EQ(a.peers_json(), std::string("[]"));
-    CHECK(!eb.wait("unpaired", 1, 5000).empty());
-    CHECK_EQ(b.peers_json(), std::string("[]"));
-    a.stop();
-    b.stop();
-
-    // 6. 前端在 pair_code 回调里立刻确认（不等）也要算数
-    {
-        const fs::path dc = fresh_dir("svc_c"), dd = fresh_dir("svc_d");
-        FakeHost hc("c", "{}"), hd("d", "{}");
-        Events ec, ed;
-        sy::Service * pc = nullptr;
-        sy::Service * pd = nullptr;
-        auto instant = [](Events & ev, sy::Service *& self) {
-            return [&ev, &self](const std::string & e, const std::string & d) {
-                if (e == "pair_code" && self) self->confirm(field(d, "peer"), true);
-                ev.emit()(e, d);
-            };
-        };
-        sy::Service c(dc.u8string(), {"C", "macos"}, hc, instant(ec, pc));
-        sy::Service d(dd.u8string(), {"D", "android"}, hd, instant(ed, pd));
-        pc = &c;
-        pd = &d;
-        int pport = 0;
-        CHECK(c.start(0, &pport, &err));
-        CHECK(d.pair("127.0.0.1", pport, true, &err));
-        CHECK(!ec.wait("paired", 1, 5000).empty());
-        CHECK(!ed.wait("paired", 1, 5000).empty());
-        c.stop();
-        d.stop();
-    }
-}
-
-
 // Store::update 在锁内读改写：已解除配对或公钥不符时不写回（防止同步收尾用旧副本撤销“解除配对”）
 namespace sync_test {
 
@@ -1124,6 +921,188 @@ struct Radio {
 
 }  // namespace sync_test
 
+void test_sync_service() {
+    g_case = "sync_service";
+    using namespace sync_test;
+    const fs::path da = fresh_dir("svc_a"), db = fresh_dir("svc_b");
+    FakeHost ha("snapshot-of-A", R"({"llm_rerank/typo":false})"), hb("snapshot-of-B", R"({"llm_rerank/typo":true})");
+    ha.mapping_dir = da.u8string();
+    hb.mapping_dir = db.u8string();
+    spit(da / "emoji_custom.txt", "a\t甲\n");
+    spit(db / "emoji_custom.txt", "b\t乙\n");
+    Events ea, eb;
+    sy::Service a(da.u8string(), {"Mac", "macos"}, ha, ea.emit());
+    sy::Service b(db.u8string(), {"Phone", "android"}, hb, eb.emit());
+    std::string err;
+    const std::string id_a = field(a.identity_json(), "id"), id_b = field(b.identity_json(), "id");
+    CHECK(!id_a.empty() && id_a != id_b);
+    // 同一用户目录再开一次，身份不变
+    {
+        FakeHost hx("", "");
+        sy::Service again(da.u8string(), {"Mac", "macos"}, hx, [](const std::string &, const std::string &) {});
+        CHECK_EQ(field(again.identity_json(), "id"), id_a);
+    }
+
+    std::unique_ptr<Radio> radio;
+    const auto connect = [&] {   // a 是中心
+        const int na = ea.count("link"), nb = eb.count("link");
+        radio = std::make_unique<Radio>(a, b);
+        CHECK_EQ(field(ea.wait("link", na + 1), "up"), std::string("true"));
+        CHECK_EQ(field(eb.wait("link", nb + 1), "up"), std::string("true"));
+    };
+    const auto disconnect = [&] {
+        radio.reset();
+        CHECK_EQ(field(ea.wait("link", ea.count("link")), "up"), std::string("false"));
+    };
+    connect();
+
+    // 1. 拒绝：B 发起（选对方 A 做主机），A 拒绝，双方都没加入信任列表，也没传任何内容
+    CHECK(b.pair_linked(id_a, false, &err));
+    std::string ca = ea.wait("pair_code"), cb = eb.wait("pair_code");
+    CHECK(!ca.empty() && field(ca, "code") == field(cb, "code"));
+    CHECK_EQ(field(ca, "incoming"), std::string("true"));
+    CHECK_EQ(field(ca, "name"), std::string("Phone"));
+    CHECK_EQ(field(ca, "role"), std::string("host"));     // 角色由发起方定，两端看到的相反
+    CHECK_EQ(field(cb, "role"), std::string("client"));
+    CHECK(b.confirm(id_a, true));
+    CHECK(a.confirm(id_b, false));
+    CHECK(!ea.wait("pair_failed").empty());
+    CHECK(!eb.wait("pair_failed").empty());
+    CHECK_EQ(a.peers_json(), std::string("[]"));
+    CHECK_EQ(b.peers_json(), std::string("[]"));
+    CHECK(hb.got_snap.empty() && ha.got_snap.empty());
+    CHECK(!a.confirm(id_b, true));   // 已经没有等待确认的配对
+
+    CHECK(radio->wait_closed());     // 没办成就断开，由中心重新接
+    connect();
+
+    // 2. 两端都确认：配对成功但不自动同步（等用户调完同步项后再手动同步）
+    CHECK(b.pair_linked(id_a, false, &err));
+    CHECK(!ea.wait("pair_code", 2).empty() && !eb.wait("pair_code", 2).empty());
+    CHECK(a.confirm(id_b, true));
+    CHECK(b.confirm(id_a, true));
+    CHECK(!ea.wait("paired").empty() && !eb.wait("paired").empty());
+    CHECK(ha.got_snap.empty() && hb.got_snap.empty() && hb.got_cfg.empty());
+    CHECK(a.peers_json().find("\"name\":\"Phone\"") != std::string::npos);
+    CHECK(a.peers_json().find("\"role\":\"host\"") != std::string::npos);
+    CHECK(b.peers_json().find("\"role\":\"client\"") != std::string::npos);
+
+    // 首次手动同步：词频双向；配置从主机 A 单向覆盖连接方 B
+    CHECK(b.sync_now(id_a, &err));
+    std::string sa = ea.wait("synced"), sb = eb.wait("synced");
+    CHECK_EQ(field(sa, "ok"), std::string("true"));
+    CHECK_EQ(field(sb, "ok"), std::string("true"));
+    CHECK(ha.got_snap == std::vector<std::string>{"snapshot-of-B"});
+    CHECK(hb.got_snap == std::vector<std::string>{"snapshot-of-A"});
+    CHECK_EQ(ha.got_peer, id_b);
+    CHECK(hb.got_cfg == std::vector<std::string>{R"({"llm_rerank/typo":false})"});
+    std::string ma, mb;                                  // 合并后两边导出的映射相同，下次同步才能跳过
+    CHECK(sy::export_mapping(da.u8string(), &ma, &err) && sy::export_mapping(db.u8string(), &mb, &err) && ma == mb);
+    CHECK(ha.got_cfg.empty());
+    CHECK_EQ(field(sb, "config_applied"), std::string("[\"llm_rerank/typo\"]"));
+    CHECK_EQ(field(sb, "mapping_received"), std::string("true"));
+    CHECK_EQ(slurp(da / "emoji_custom.txt"), std::string("a\t甲\nb\t乙\n"));
+    CHECK_EQ(slurp(db / "emoji_custom.txt"), std::string("b\t乙\na\t甲\n"));
+    CHECK(b.set_peer(id_a, R"({"mapping":false})", &err));
+    spit(da / "emoji_custom.txt", "");
+    for (auto * events : {&ea, &eb}) {
+        int i = 0;
+        for (const char * stage : {"prepare", "transfer", "merge", "wait"}) {
+            const auto msg = events->wait("sync_progress", ++i, 100);
+            CHECK_EQ(field(msg, "stage"), std::string(stage));
+            CHECK_EQ(field(msg, "peer"), events == &ea ? id_b : id_a);
+        }
+    }
+    // 3. 配置开关只在主机上：连接方改不了；主机关掉后不再同步配置，快照没变也不再发
+    CHECK(!b.set_peer(id_a, R"({"config":false})", &err));
+    CHECK(a.set_peer(id_b, R"({"config":false})", &err));
+    CHECK(b.sync_now(id_a, &err));
+    sa = ea.wait("synced", 2);
+    sb = eb.wait("synced", 2);
+    CHECK(eb.count("synced") == 2);
+    CHECK_EQ(field(sb, "ok"), std::string("true"));
+    CHECK_EQ(field(sb, "config_received"), std::string("false"));
+    CHECK_EQ(field(sa, "config_sent"), std::string("false"));
+    CHECK_EQ(field(sa, "mapping_sent"), std::string("false"));
+    CHECK_EQ(slurp(db / "emoji_custom.txt"), std::string("b\t乙\na\t甲\n"));
+    CHECK(b.set_peer(id_a, R"({"mapping":true})", &err));
+    CHECK_EQ(hb.got_cfg.size(), (size_t)1);
+    CHECK_EQ(field(sb, "userdb_received"), std::string("false"));   // A 的快照没变
+
+    // 4. 关掉词频：不交换快照
+    CHECK(b.set_peer(id_a, R"({"userdb":false})", &err));
+    const int exports_before = ha.exports;
+    CHECK(b.sync_now(id_a, &err));
+    sb = eb.wait("synced", 3);
+    CHECK_EQ(field(sb, "ok"), std::string("true"));
+    CHECK_EQ(ha.exports, exports_before);
+    CHECK_EQ(field(sb, "mapping_received"), std::string("true"));
+    CHECK_EQ(slurp(db / "emoji_custom.txt"), std::string(""));
+
+    // 5. 没接着时单方解除配对：重新接上后 B 点同步收到 'X' 帧，自动清除配对且什么都不传
+    disconnect();
+    CHECK(!b.sync_now(id_a, &err));
+    CHECK(a.forget(id_b));
+    CHECK_EQ(a.peers_json(), std::string("[]"));
+    CHECK(b.set_peer(id_a, R"({"userdb":true})", &err));
+    const size_t got_before = ha.got_snap.size();
+    connect();
+    CHECK(b.sync_now(id_a, &err));
+    sb = eb.wait("synced", 4);
+    CHECK_EQ(field(sb, "ok"), std::string("false"));
+    CHECK_EQ(field(sb, "unpaired"), std::string("true"));
+    CHECK_EQ(ha.got_snap.size(), got_before);
+    CHECK_EQ(b.peers_json(), std::string("[]"));
+    CHECK(!b.sync_now("sz-unknown", &err));
+    CHECK(radio->wait_closed());
+
+    // 5b. 解除配对后重配：保留历史同步状态（last_ms > 0、last_ok=true）与偏好（A 的 config=false）
+    connect();
+    CHECK(b.pair_linked(id_a, false, &err));
+    CHECK(!ea.wait("pair_code", 3).empty() && !eb.wait("pair_code", 3).empty());
+    CHECK(a.confirm(id_b, true));
+    CHECK(b.confirm(id_a, true));
+    CHECK(!ea.wait("paired", 2).empty() && !eb.wait("paired", 2).empty());
+    CHECK(a.peers_json().find("\"config\":false") != std::string::npos);
+    CHECK(a.peers_json().find("\"last_ms\":0") == std::string::npos);
+    CHECK(b.peers_json().find("\"last_ok\":true") != std::string::npos);
+
+    // 5c. 在线单方解除配对：A 解除配对顺手知会在线的 B，B 自动收到 unpaired 并清掉列表
+    CHECK(a.forget(id_b));
+    CHECK_EQ(a.peers_json(), std::string("[]"));
+    CHECK(!eb.wait("unpaired", 1, 5000).empty());
+    CHECK_EQ(b.peers_json(), std::string("[]"));
+    a.stop();
+    b.stop();
+
+    // 6. 前端在 pair_code 回调里立刻确认（不等）也要算数
+    {
+        const fs::path dc = fresh_dir("svc_c"), dd = fresh_dir("svc_d");
+        FakeHost hc("c", "{}"), hd("d", "{}");
+        Events ec, ed;
+        sy::Service * pc = nullptr;
+        sy::Service * pd = nullptr;
+        auto instant = [](Events & ev, sy::Service *& self) {
+            return [&ev, &self](const std::string & e, const std::string & d) {
+                if (e == "pair_code" && self) self->confirm(field(d, "peer"), true);
+                ev.emit()(e, d);
+            };
+        };
+        sy::Service c(dc.u8string(), {"C", "macos"}, hc, instant(ec, pc));
+        sy::Service d(dd.u8string(), {"D", "android"}, hd, instant(ed, pd));
+        pc = &c;
+        pd = &d;
+        Radio link(c, d);
+        const std::string id_c = field(c.identity_json(), "id");
+        CHECK(!ed.wait("link").empty());
+        CHECK(d.pair_linked(id_c, true, &err));
+        CHECK(!ec.wait("paired", 1, 5000).empty());
+        CHECK(!ed.wait("paired", 1, 5000).empty());
+        c.stop();
+        d.stop();
+    }
+}
+
 void test_packet_stream() {
     g_case = "packet_stream";
     using namespace sync_test;
@@ -1203,7 +1182,7 @@ void test_sync_link() {
     const fs::path da = fresh_dir("link_a"), db = fresh_dir("link_b");
     FakeHost ha(big, R"({"llm_rerank/typo":false})"), hb("snapshot-of-B", "{}");
     Events ea, eb;
-    sy::Service pc(da.u8string(), {"PC", "windows"}, ha, ea.emit());       // 中心，不监听局域网
+    sy::Service pc(da.u8string(), {"PC", "windows"}, ha, ea.emit());       // 中心
     sy::Service mac(db.u8string(), {"Mac", "macos"}, hb, eb.emit());       // 外设
     std::string err;
     const std::string id_a = field(pc.identity_json(), "id"), id_b = field(mac.identity_json(), "id");
@@ -1216,21 +1195,20 @@ void test_sync_link() {
     CHECK_EQ(field(eb.wait("link"), "platform"), std::string("windows"));
 
     // 1. 外设发起配对；配对后连接还在，接着由中心、外设先后发起同步
-    CHECK(!pc.sync_now("nobody", "", 0, &err));
+    CHECK(!pc.sync_now("nobody", &err));
     CHECK(mac.pair_linked(id_a, false, &err));
     const std::string ca = ea.wait("pair_code"), cb = eb.wait("pair_code");
     CHECK(!ca.empty() && field(ca, "code") == field(cb, "code"));
     CHECK_EQ(field(ca, "incoming"), std::string("true"));
     CHECK(pc.confirm(id_b, true) && mac.confirm(id_a, true));
     CHECK(!ea.wait("paired").empty() && !eb.wait("paired").empty());
-    CHECK(pc.peers_json().find("\"addr\":\"\"") != std::string::npos);     // 没有局域网地址，也不误记
-    CHECK(pc.sync_now(id_b, "", 0, &err));
+    CHECK(pc.sync_now(id_b, &err));
     CHECK_EQ(field(ea.wait("synced", 1), "ok"), std::string("true"));
     CHECK_EQ(field(eb.wait("synced", 1), "ok"), std::string("true"));
     CHECK(hb.got_snap == std::vector<std::string>{big});
     CHECK(ha.got_snap == std::vector<std::string>{"snapshot-of-B"});
     CHECK_EQ(hb.got_cfg.size(), (size_t)1);
-    CHECK(mac.sync_now(id_a, "", 0, &err));
+    CHECK(mac.sync_now(id_a, &err));
     CHECK_EQ(field(ea.wait("synced", 2), "ok"), std::string("true"));
     CHECK_EQ(field(eb.wait("synced", 2), "ok"), std::string("true"));
     CHECK(radio->closed_a < 0 && radio->closed_b < 0);
@@ -1239,8 +1217,8 @@ void test_sync_link() {
     int n = 2;
     for (int i = 0; i < 20; i++) {
         const int before_a = ea.count("synced"), before_b = eb.count("synced");
-        std::thread t([&] { std::string e; mac.sync_now(id_a, "", 0, &e); });
-        pc.sync_now(id_b, "", 0, &err);
+        std::thread t([&] { std::string e; mac.sync_now(id_a, &e); });
+        pc.sync_now(id_b, &err);
         t.join();
         CHECK_EQ(field(ea.wait("synced", before_a + 1), "ok"), std::string("true"));
         CHECK_EQ(field(eb.wait("synced", before_b + 1), "ok"), std::string("true"));
@@ -1262,16 +1240,16 @@ void test_sync_link() {
     }
     radio->ab->on_cut = [r = radio.get()] { r->cut(); };
     radio->ab->cut_at = radio->ab->count + 60;
-    CHECK(mac.sync_now(id_a, "", 0, &err));
+    CHECK(mac.sync_now(id_a, &err));
     CHECK_EQ(field(eb.wait("synced", n + 1), "ok"), std::string("false"));
     CHECK_EQ(field(ea.wait("synced", n + 1), "ok"), std::string("false"));
     CHECK_EQ(field(ea.wait("link", 2), "up"), std::string("false"));
     CHECK(radio->wait_closed());
     CHECK_EQ(int(radio->closed_a), int(sy::LinkClose::Down));
-    CHECK(!pc.sync_now(id_b, "", 0, &err));                                // 没有连接也没有地址
+    CHECK(!pc.sync_now(id_b, &err));                                // 没有连接
     radio = std::make_unique<Radio>(pc, mac);
     CHECK(!ea.wait("link", 3).empty() && !eb.wait("link", 3).empty());
-    CHECK(mac.sync_now(id_a, "", 0, &err));
+    CHECK(mac.sync_now(id_a, &err));
     CHECK_EQ(field(eb.wait("synced", n + 2), "ok"), std::string("true"));
     CHECK_EQ(hb.got_snap.back(), big + "2");
 
@@ -1292,7 +1270,7 @@ void test_sync_link() {
         radio->ab->on_cut = [&] { extra = std::make_unique<Radio>(pc, mac); };
         radio->ab->cut_at = radio->ab->count + 20;
         const int s0 = ea.count("synced");
-        CHECK(pc.sync_now(id_b, "", 0, &err));
+        CHECK(pc.sync_now(id_b, &err));
         CHECK_EQ(field(ea.wait("synced", s0 + 1), "ok"), std::string("true"));
         CHECK_EQ(field(eb.wait("synced", s0 + 1), "ok"), std::string("true"));
         CHECK(extra && extra->wait_closed() && extra->closed_a == int(sy::LinkClose::Duplicate));
@@ -1308,7 +1286,7 @@ void test_sync_link() {
         CHECK(lost.closed_a == int(sy::LinkClose::Duplicate) && lost.closed_b == int(sy::LinkClose::Duplicate));
         CHECK(kept.closed_a < 0 && kept.closed_b < 0);
         const int s = ea.count("synced");
-        CHECK(pc.sync_now(id_b, "", 0, &err));
+        CHECK(pc.sync_now(id_b, &err));
         CHECK_EQ(field(ea.wait("synced", s + 1), "ok"), std::string("true"));
         crossed.reset();
         radio.reset();
@@ -1366,21 +1344,6 @@ void test_store_update() {
 
 }  // namespace
 
-// .local 主机名解析出对方所有网卡：只把链路本地、代理虚拟网段、Teredo 挪后，其余保持系统顺序
-void test_address_rank() {
-    using sync::address_rank;
-    CHECK(address_rank("192.168.2.15") == address_rank("10.0.0.5"));
-    CHECK(address_rank("10.0.0.5") == address_rank("172.30.48.1"));
-    CHECK(address_rank("172.30.48.1") < address_rank("169.254.99.147"));
-    CHECK(address_rank("169.254.99.147") < address_rank("198.18.0.1"));
-    CHECK(address_rank("198.19.255.1") == address_rank("198.18.0.1"));
-    CHECK(address_rank("198.20.0.1") < address_rank("198.18.0.1"));
-    CHECK(address_rank("::ffff:192.168.2.15") == address_rank("192.168.2.15"));
-    CHECK(address_rank("2408:8207::1") < address_rank("fe80::1"));
-    CHECK(address_rank("fe80::1") < address_rank("2001:0:14c9:d502::1"));
-    CHECK(address_rank("192.168.2.15") == address_rank("2408:8207::1"));
-}
-
 int main(int argc, char ** argv) {
     g_root = argc > 1 ? fs::u8path(argv[1]) : (fs::temp_directory_path() / "suzu_sync_unit_tests");
     fs::create_directories(g_root);
@@ -1398,7 +1361,6 @@ int main(int argc, char ** argv) {
     test_packet_stream();
     test_sync_link();
     test_store_update();
-    test_address_rank();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

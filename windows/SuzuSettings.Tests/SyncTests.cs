@@ -10,9 +10,9 @@ public sealed class SyncTests
     private const string StateJson = """
         {"id":"sz01","name":"ORION-PC","peers":[
           {"id":"sz02","name":"Mac","platform":"macos","userdb":true,"cold":false,"recent":true,"role":"host","config":true,
-           "paired_ms":1,"last_ms":0,"last_ok":false,"last_error":"","addr":"192.168.1.5:47321"}],
-         "nearby":[{"id":"sz03","name":"Pixel","platform":"android"},{"id":"sz02","name":"Mac","platform":"macos","linked":true}],
-         "busy":["sz02"],"pairing":false,"searching":true,"nearby_on":true,"bluetooth":"off",
+           "paired_ms":1,"last_ms":0,"last_ok":false,"last_error":""}],
+         "nearby":[{"id":"sz03","name":"Pixel","platform":"android"},{"id":"sz02","name":"Mac","platform":"macos"}],
+         "busy":["sz02"],"pairing":false,"searching":true,"bluetooth":"off","visible":false,
          "notices":[{"seq":1,"peer":"sz02","ok":true,"text":"","pair":false}],
          "prompt":{"peer":"sz03","name":"Pixel","platform":"android","code":"042137","incoming":true,"role":"client"}}
         """;
@@ -28,12 +28,12 @@ public sealed class SyncTests
         Assert.False(p.Cold);
         Assert.True(p.Mapping);
         Assert.Contains("候选映射", SyncViewModel.OptionsSummary(p));
-        Assert.Equal("192.168.1.5:47321", p.Addr);
         Assert.Equal(new[] { "Mac", "Pixel" }, s.Nearby.Select(n => n.Name));   // 按名称排序
         Assert.Contains("sz02", s.Busy);
-        Assert.True(s.Searching && s.NearbyOn && !s.Pairing);
+        Assert.True(s.Searching && !s.Pairing);
         Assert.True(s.BluetoothOff && !s.BluetoothOn);
-        Assert.Equal(new[] { true, false }, s.Nearby.Select(n => n.Linked));
+        Assert.True(!s.Visible && !s.HiddenFromWindows);   // 蓝牙关着时只提示打开
+        Assert.True((s with { Bluetooth = "on" }).HiddenFromWindows);
         Assert.NotNull(s.Prompt);
         Assert.False(s.Prompt!.Host);
         Assert.Equal("042137", s.Prompt.Code);
@@ -45,15 +45,14 @@ public sealed class SyncTests
     [Fact]
     public void TextHelpers()
     {
-        var p = new SyncPeer("sz02", "Mac", "macos", true, true, false, false, false, true, 0, false, "", "");
+        var p = new SyncPeer("sz02", "Mac", "macos", true, true, false, false, false, true, 0, false, "");
         DateTimeOffset now = DateTimeOffset.FromUnixTimeMilliseconds(10_000_000);
-        Assert.Equal("还没有同步过 · 不在附近", SyncViewModel.StatusText(p, isNear: false, isLinked: false, now));
-        Assert.Equal("还没有同步过", SyncViewModel.StatusText(p, isNear: true, isLinked: false, now));
-        Assert.Equal("还没有同步过 · 已连接", SyncViewModel.StatusText(p, isNear: true, isLinked: true, now));
-        var ok = p with { LastMs = 10_000_000 - 5 * 60_000, LastOk = true, Addr = "1.2.3.4:1" };
-        Assert.Equal("上次同步：5 分钟前", SyncViewModel.StatusText(ok, false, false, now));
+        Assert.Equal("还没有同步过 · 不在附近", SyncViewModel.StatusText(p, isLinked: false, now));
+        Assert.Equal("还没有同步过 · 已连接", SyncViewModel.StatusText(p, isLinked: true, now));
+        var ok = p with { LastMs = 10_000_000 - 5 * 60_000, LastOk = true };
+        Assert.Equal("上次同步：5 分钟前 · 不在附近", SyncViewModel.StatusText(ok, false, now));
         var bad = p with { LastMs = 10_000_000 - 1000, LastOk = false, LastError = "连不上对方" };
-        Assert.Equal("上次同步失败：连不上对方", SyncViewModel.StatusText(bad, true, false, now));
+        Assert.Equal("上次同步失败：连不上对方 · 已连接", SyncViewModel.StatusText(bad, true, now));
         // 连接方不显示“配置”
         Assert.Equal("词频、小黑屋", SyncViewModel.OptionsSummary(p));
         Assert.Equal("词频、小黑屋、配置", SyncViewModel.OptionsSummary(p with { Host = true }));
@@ -84,7 +83,7 @@ public sealed class SyncTests
         vm.StateChanged += (_, _) => changes++;
 
         await vm.AppearAsync();
-        Assert.Equal("sync.discover", fake.Calls[^1].Action);
+        Assert.Equal("sync.state", fake.Calls[^1].Action);
         Assert.Equal(1, changes);
         Assert.Equal("", vm.Notice);   // 打开页面前的结果不提示
 

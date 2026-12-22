@@ -32,8 +32,6 @@ struct Peer {
     bool last_ok = false;
     std::string last_error;
     std::string have;        // 上次收到对方词典快照的哈希，对方的快照没变就不再发
-    std::string addr;        // 最近一次连通时对方的地址（host:port），没开附近设备发现时“立即同步”用它
-    std::string hostname;    // 已配对设备通过加密通道提供的 .local 主机名
 };
 
 class Store {

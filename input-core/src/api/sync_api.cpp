@@ -178,15 +178,6 @@ extern "C" void suzu_sync_destroy(SuzuSync * sync) {
     delete sync;
 }
 
-extern "C" SuzuStatus suzu_sync_start(SuzuSync * sync, int32_t port, int32_t * out_port) {
-    if (!sync || port < 0 || port > 65535) return SUZU_E_INVALID_ARGUMENT;
-    int p = 0;
-    std::string err;
-    if (!sync->service->start(port, &p, &err)) return SUZU_E_IO;
-    if (out_port) *out_port = p;
-    return SUZU_OK;
-}
-
 extern "C" SuzuStatus suzu_sync_identity_json(SuzuSync * sync, char ** out_json) {
     if (!sync || !out_json) return SUZU_E_INVALID_ARGUMENT;
     *out_json = suzu::input::json::dup(sync->service->identity_json());
@@ -197,12 +188,6 @@ extern "C" SuzuStatus suzu_sync_peers_json(SuzuSync * sync, char ** out_json) {
     if (!sync || !out_json) return SUZU_E_INVALID_ARGUMENT;
     *out_json = suzu::input::json::dup(sync->service->peers_json());
     return SUZU_OK;
-}
-
-extern "C" SuzuStatus suzu_sync_pair(SuzuSync * sync, const char * host, int32_t port, bool as_host) {
-    if (!sync || !host || port <= 0 || port > 65535) return SUZU_E_INVALID_ARGUMENT;
-    std::string err;
-    return sync->service->pair(host, port, as_host, &err) ? SUZU_OK : SUZU_E_NOT_READY;
 }
 
 extern "C" SuzuStatus suzu_sync_pair_linked(SuzuSync * sync, const char * peer_id, bool as_host) {
@@ -252,11 +237,10 @@ extern "C" SuzuStatus suzu_sync_confirm(SuzuSync * sync, const char * peer_id, b
     return sync->service->confirm(peer_id, accept) ? SUZU_OK : SUZU_E_NOT_FOUND;
 }
 
-extern "C" SuzuStatus suzu_sync_now(SuzuSync * sync, const char * peer_id, const char * host, int32_t port) {
-    const bool stored = !host || !*host;   // 不给地址：用上次连通的地址
-    if (!sync || !peer_id || (!stored && (port <= 0 || port > 65535))) return SUZU_E_INVALID_ARGUMENT;
+extern "C" SuzuStatus suzu_sync_now(SuzuSync * sync, const char * peer_id, const char *, int32_t) {
+    if (!sync || !peer_id) return SUZU_E_INVALID_ARGUMENT;
     std::string err;
-    return sync->service->sync_now(peer_id, stored ? "" : host, stored ? 0 : port, &err) ? SUZU_OK : SUZU_E_NOT_FOUND;
+    return sync->service->sync_now(peer_id, &err) ? SUZU_OK : SUZU_E_NOT_FOUND;
 }
 
 extern "C" SuzuStatus suzu_sync_set_peer(SuzuSync * sync, const char * peer_id, const char * prefs_json) {

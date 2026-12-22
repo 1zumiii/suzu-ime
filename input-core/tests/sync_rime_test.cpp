@@ -1,15 +1,20 @@
-// 无窗口集成测试：两台“设备”（两个进程，各自一个 Rime 与用户目录）在本机回环上配对并同步（ime-201）。
+// 无窗口集成测试：两台“设备”（两个进程，各自一个 Rime 与用户目录）配对并同步（ime-201），蓝牙用一对本机套接字代替。
 // 覆盖：真实的 Rime 同步（维护线程异步进行，要等它结束）、对方的词频合并进本机词典、配置单向整份覆盖。
 // 两台设备各占一个进程，所以 fork 出 B；只在 POSIX 上跑。
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <csignal>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -104,8 +109,8 @@ SuzuCore * create_core(const fs::path & shared, const fs::path & user) {
 struct Events {
     std::mutex mu;
     std::condition_variable cv;
-    int synced_ok = 0, synced_fail = 0, paired = 0, failed = 0;
-    std::string last_synced;
+    int synced_ok = 0, synced_fail = 0, paired = 0, failed = 0, links = 0;
+    std::string last_synced, linked;
     SuzuSync * sync = nullptr;
 };
 Events g_ev;
@@ -131,6 +136,12 @@ void on_event(void *, const char * event, const char * detail) {
     }
     std::lock_guard<std::mutex> lk(g_ev.mu);
     if (e == "paired") g_ev.paired++;
+    else if (e == "link") {
+        if (field(d, "up") == "true") {
+            g_ev.links++;
+            g_ev.linked = field(d, "peer");
+        }
+    }
     else if (e == "pair_failed") {
         g_ev.failed++;
         std::fprintf(stderr, "[%s] pair_failed %s\n", g_role, d.c_str());
@@ -151,6 +162,69 @@ bool wait_synced(int successes, int failures = 0) {
         return g_ev.synced_ok + g_ev.synced_fail >= successes + failures || g_ev.failed > 0;
     }) && g_ev.synced_ok == successes && g_ev.synced_fail == failures;
 }
+
+bool wait_links(int n) {
+    std::unique_lock<std::mutex> lk(g_ev.mu);
+    return g_ev.cv.wait_for(lk, std::chrono::seconds(60), [&] { return g_ev.links >= n; });
+}
+
+// 代替蓝牙：每个包前加 2 字节长度，走一对套接字。同步失败后连接会断开，所以备了几对，断一条就接下一条
+constexpr int kRadios = 3;
+int g_radio[kRadios][2];
+
+class Radio {
+public:
+    explicit Radio(bool central) : central_(central), th_([this] { run(); }) {}
+    ~Radio() { th_.join(); }
+    // 断了不再接下一条。先调它，再 suzu_sync_destroy（会断开现有的），最后析构
+    void last() { quit_ = true; }
+
+private:
+    static bool all(int fd, uint8_t * p, size_t n, bool out) {
+        while (n > 0) {
+            const ssize_t r = out ? ::write(fd, p, n) : ::read(fd, p, n);
+            if (r < 0 && errno == EINTR) continue;
+            if (r <= 0) return false;
+            p += r;
+            n -= static_cast<size_t>(r);
+        }
+        return true;
+    }
+    static int32_t send(void * user, const uint8_t * data, int32_t size) {
+        uint8_t b[600];
+        b[0] = static_cast<uint8_t>(size >> 8);
+        b[1] = static_cast<uint8_t>(size & 0xff);
+        std::copy(data, data + size, b + 2);
+        return all(static_cast<Radio *>(user)->fd_, b, static_cast<size_t>(size) + 2, true) ? 1 : -1;
+    }
+    static void closed(void * user, int32_t) {
+        auto * me = static_cast<Radio *>(user);
+        me->closed_ = true;
+        ::shutdown(me->fd_, SHUT_RDWR);   // 让读的那边醒来；对方仍能读完已发出的包
+    }
+    void run() {
+        for (int i = 0; i < kRadios && !quit_; i++) {
+            fd_ = g_radio[i][central_ ? 0 : 1];
+            closed_ = false;
+            SuzuSyncLink * link = nullptr;
+            if (suzu_sync_link_open(g_ev.sync, central_, 244, send, closed, this, &link) != SUZU_OK) return;
+            suzu_sync_link_start(link);
+            uint8_t head[2], body[600];
+            while (all(fd_, head, 2, false)) {
+                const size_t n = (size_t(head[0]) << 8) | head[1];
+                if (n > sizeof body || !all(fd_, body, n, false)) break;
+                suzu_sync_link_packet(link, body, static_cast<int32_t>(n));
+            }
+            suzu_sync_link_close(link, true);
+            while (!closed_) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            suzu_sync_link_free(link);
+        }
+    }
+    const bool central_;
+    int fd_ = -1;
+    std::atomic<bool> closed_{false}, quit_{false};
+    std::thread th_;
+};
 
 std::string installation_id(const fs::path & user) {
     const std::string t = read_text(user / "installation.yaml");
@@ -199,7 +273,7 @@ void query_translation(SuzuSession * sess) {
     suzu_snapshot_release(snap);
 }
 
-// B：监听，核对双方同步结果、词典和设置
+// B：等 A 来连，核对双方同步结果、词典和设置
 int run_b(const fs::path & root) {
     g_role = "B";
     const fs::path user = root / "b";
@@ -217,13 +291,12 @@ int run_b(const fs::path & root) {
         suzu_session_destroy(sess);
     }
     CHECK(suzu_sync_create(core, "Device B", "macos", on_event, nullptr, &g_ev.sync) == SUZU_OK);
-    int32_t port = 0;
-    CHECK(suzu_sync_start(g_ev.sync, 0, &port) == SUZU_OK);
-    write_text(root / "port.tmp", std::to_string(port));
-    fs::rename(root / "port.tmp", root / "port");
-
-    CHECK(wait_synced(2, 1));
-    suzu_sync_destroy(g_ev.sync);
+    {
+        Radio radio(false);
+        CHECK(wait_synced(2, 1));
+        radio.last();
+        suzu_sync_destroy(g_ev.sync);
+    }
 
     // 再同步一次，让 Rime 导出合并后的本机快照
     CHECK(suzu_core_sync_user_data(core) == SUZU_OK);
@@ -249,21 +322,20 @@ int run_a(const fs::path & root, pid_t child) {
     auto * live = type_and_pick(core, "xing", "星");   // A 打过“星”，B 没打过
     query_translation(live);
 
-    int port = 0;
-    for (int i = 0; i < 600 && !port; i++) {
-        if (fs::exists(root / "port")) port = std::atoi(read_text(root / "port").c_str());
-        else std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    }
-    CHECK(port > 0);
     CHECK(suzu_sync_create(core, "Device A", "macos", on_event, nullptr, &g_ev.sync) == SUZU_OK);
-    int32_t my_port = 0;
-    CHECK(suzu_sync_start(g_ev.sync, 0, &my_port) == SUZU_OK);
-    // A 改一项设置，配对时选本机做主机：配对后不自动同步，显式触发首次同步（直接用配对记住的地址）
+    auto radio = std::make_unique<Radio>(true);
+    CHECK(wait_links(1));
+    const std::string peer = [] {
+        std::lock_guard<std::mutex> lk(g_ev.mu);
+        return g_ev.linked;
+    }();
+    CHECK(!peer.empty());
+    // A 改一项设置，配对时选本机做主机：配对后不自动同步，显式触发首次同步
     const std::string u = user.u8string();
     char * errs = nullptr;
     CHECK(suzu_settings_write_json(u.c_str(), R"({"suzu_personal/recent":false})", &errs) == SUZU_OK);
     suzu_string_free(errs);
-    CHECK(suzu_sync_pair(g_ev.sync, "127.0.0.1", port, true) == SUZU_OK);
+    CHECK(suzu_sync_pair_linked(g_ev.sync, peer.c_str(), true) == SUZU_OK);
     {
         std::unique_lock<std::mutex> lk(g_ev.mu);
         CHECK(g_ev.cv.wait_for(lk, std::chrono::seconds(30), [] { return g_ev.paired >= 1 || g_ev.failed > 0; }));
@@ -273,9 +345,8 @@ int run_a(const fs::path & root, pid_t child) {
 
     char * peers = nullptr;
     CHECK(suzu_sync_peers_json(g_ev.sync, &peers) == SUZU_OK);
-    const std::string peer = peers ? field(peers, "id") : "";
+    CHECK(peers && field(peers, "id") == peer);
     suzu_string_free(peers);
-    CHECK(!peer.empty());
     CHECK(suzu_sync_now(g_ev.sync, peer.c_str(), "", 0) == SUZU_OK);
     CHECK(wait_synced(1));
     CHECK(field(g_ev.last_synced, "userdb_sent") == "true");
@@ -285,7 +356,7 @@ int run_a(const fs::path & root, pid_t child) {
     // 已有可读的旧快照，但本次后台合并失败。不能发送旧快照，也不能向任一端报成功。
     const auto broken = user / "sync" / "broken" / "rime_ice.userdb.txt";
     write_text(broken, "#@/db_name\trime_ice\n#@/db_type\tinvalid\n");
-    CHECK(suzu_sync_now(g_ev.sync, peer.c_str(), "127.0.0.1", port) == SUZU_OK);
+    CHECK(suzu_sync_now(g_ev.sync, peer.c_str(), "", 0) == SUZU_OK);
     CHECK(wait_synced(1, 1));
     CHECK(field(g_ev.last_synced, "userdb_sent") == "false");
     CHECK(!field(g_ev.last_synced, "error").empty());
@@ -295,10 +366,13 @@ int run_a(const fs::path & root, pid_t child) {
     CHECK(suzu_core_deploy_state(core) == SUZU_DEPLOY_IDLE);
     CHECK(fs::remove(broken));
 
-    // 排除故障后，保留原会话重试。
-    CHECK(suzu_sync_now(g_ev.sync, peer.c_str(), "127.0.0.1", port) == SUZU_OK);
+    // 排除故障后，等连接重新接上，保留原会话重试。
+    CHECK(wait_links(2));
+    CHECK(suzu_sync_now(g_ev.sync, peer.c_str(), "", 0) == SUZU_OK);
     CHECK(wait_synced(2, 1));
+    radio->last();
     suzu_sync_destroy(g_ev.sync);
+    radio.reset();
     suzu_session_destroy(live);
     suzu_core_destroy(core);
     CHECK(sync_ok == 0 && sync_failed == 1 && deploy_failed == 0);
@@ -322,9 +396,13 @@ int main(int argc, char ** argv) {
     setup_shared(root / "shared");
     fs::create_directories(root / "a");
     fs::create_directories(root / "b");
+    std::signal(SIGPIPE, SIG_IGN);
+    for (auto & r : g_radio)
+        if (::socketpair(AF_UNIX, SOCK_STREAM, 0, r) != 0) return 2;
     std::fflush(nullptr);
     const pid_t child = fork();   // 在创建任何核心之前分出 B
     if (child < 0) return 2;
+    for (auto & r : g_radio) ::close(r[child == 0 ? 0 : 1]);   // 只留自己那一头，一端没了另一端才知道
     if (child == 0) _exit(run_b(root));
     const int rc = run_a(root, child);
     std::printf(rc == 0 ? "sync_rime_test: OK\n" : "sync_rime_test: FAILED\n");

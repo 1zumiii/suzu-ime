@@ -104,23 +104,22 @@ std::vector<Peer> load(const fs::path & file) {
         p.last_ok = c[8] == "1";
         p.last_error = c[9];
         p.have = c[10];
-        if (c.size() > 11) p.addr = c[11];
         if (c.size() > 12) p.cold = c[12] != "0";
         if (c.size() > 13) p.recent = c[13] != "0";
         if (c.size() > 15) p.mapping = c[15] != "0";
-        if (c.size() > 14) p.hostname = c[14];
         out.push_back(std::move(p));
     }
     return out;
 }
 
 bool save(const fs::path & file, const std::vector<Peer> & peers) {
+    // addr、hostname 是局域网同步时代的列，留空占位，列的位置不变
     std::string t = "# id\tname\tplatform\tpub\tuserdb\trole\tpaired_ms\tlast_ms\tlast_ok\tlast_error\thave\taddr\tcold\trecent\thostname\tmapping\n";
     for (const Peer & p : peers) {
         t += p.id + "\t" + clean(p.name) + "\t" + clean(p.platform) + "\t" + (p.paired ? to_hex(p.pub) : std::string()) + "\t" +
              (p.userdb ? "1" : "0") + "\t" + (p.host ? (p.config ? "host" : "host-off") : "client") + "\t" + std::to_string(p.paired_ms) + "\t" +
-             std::to_string(p.last_ms) + "\t" + (p.last_ok ? "1" : "0") + "\t" + clean(p.last_error) + "\t" + clean(p.have) + "\t" + clean(p.addr) +
-             "\t" + (p.cold ? "1" : "0") + "\t" + (p.recent ? "1" : "0") + "\t" + clean(p.hostname) + "\t" + (p.mapping ? "1" : "0") + "\n";
+             std::to_string(p.last_ms) + "\t" + (p.last_ok ? "1" : "0") + "\t" + clean(p.last_error) + "\t" + clean(p.have) + "\t\t" +
+             (p.cold ? "1" : "0") + "\t" + (p.recent ? "1" : "0") + "\t\t" + (p.mapping ? "1" : "0") + "\n";
     }
     return write_atomic(file, t, false);
 }

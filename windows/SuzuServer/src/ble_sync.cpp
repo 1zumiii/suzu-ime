@@ -1,39 +1,28 @@
-#include "ble_central.h"
+#include "ble_sync.h"
 
 #include <windows.h>
 
 #include <winrt/Windows.Devices.Bluetooth.Advertisement.h>
-#include <winrt/Windows.Devices.Bluetooth.GenericAttributeProfile.h>
-#include <winrt/Windows.Devices.Bluetooth.h>
 #include <winrt/Windows.Devices.Radios.h>
-#include <winrt/Windows.Foundation.Collections.h>
-#include <winrt/Windows.Foundation.h>
-#include <winrt/Windows.Storage.Streams.h>
 
 #include <algorithm>
 #include <atomic>
-#include <cstdio>
-#include <cstring>
 #include <vector>
+
+#include "ble_common.h"
 
 namespace suzu::win::server {
 
+using namespace ble;
+
 namespace {
 
-namespace wf = winrt::Windows::Foundation;
-namespace bt = winrt::Windows::Devices::Bluetooth;
 namespace adv = winrt::Windows::Devices::Bluetooth::Advertisement;
-namespace gatt = winrt::Windows::Devices::Bluetooth::GenericAttributeProfile;
 namespace radios = winrt::Windows::Devices::Radios;
-namespace streams = winrt::Windows::Storage::Streams;
-
-constexpr winrt::guid kService{0x7062DE7D, 0xEDB9, 0x4225, {0xA2, 0xE3, 0xC5, 0x43, 0x71, 0xB9, 0x71, 0x4C}};
-constexpr winrt::guid kInput{0x3EA2051B, 0x9A9B, 0x47B3, {0xA1, 0x20, 0xDC, 0x1E, 0xD3, 0x27, 0xCC, 0xB1}};
-constexpr winrt::guid kOutput{0xFC49797B, 0xD17A, 0x431C, {0xAA, 0x87, 0xF1, 0x1A, 0x28, 0xC2, 0xC0, 0x29}};
 
 constexpr int kPageMs = 6000;        // 同步页每秒来读一次状态，这么久没来就当它关了
 constexpr int kRadioMs = 2000;
-constexpr int kStepMs = 10000;       // 连接的每一步
+constexpr int kSearchMs = 15000;
 constexpr int kRetryMs = 2000;       // 断开后
 constexpr int kFailedMs = 5000;      // 连不上
 constexpr int kRefusedMs = 60000;    // 版本不同，或两台设备之间已有另一条连接
@@ -41,38 +30,13 @@ constexpr size_t kMaxLinks = 4;
 constexpr int kSlowInterval = 40;    // 单位 1.25 毫秒
 constexpr int kCloseVersion = 4;
 
-struct EventHandle {
-  HANDLE h = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-  EventHandle() = default;
-  ~EventHandle() { CloseHandle(h); }
-  EventHandle(const EventHandle&) = delete;
-  EventHandle& operator=(const EventHandle&) = delete;
-};
-
-// 等异步操作。超时或 quit 时取消并抛异常
-template <typename Op>
-auto Await(const Op& op, HANDLE quit, int ms = kStepMs) {
-  auto done = std::make_shared<EventHandle>();
-  op.Completed([done](auto&&, auto&&) { SetEvent(done->h); });
-  const HANDLE hs[] = {done->h, quit};
-  if (WaitForMultipleObjects(2, hs, FALSE, static_cast<DWORD>(ms)) != WAIT_OBJECT_0) {
-    op.Cancel();
-    throw winrt::hresult_canceled();
-  }
-  return op.GetResults();
-}
-
-void Log(const char* what, long code = 0) {
-  std::fprintf(stderr, "[suzu_server] stage=ble %s code=%ld\n", what, code);
-  std::fflush(stderr);
-}
-
 long long Now() { return static_cast<long long>(GetTickCount64()); }
 
-std::string RadioState(HANDLE quit) {
+std::string RadioState(HANDLE quit, bool* can_advertise) {
   try {
     const auto adapter = Await(bt::BluetoothAdapter::GetDefaultAsync(), quit);
     if (!adapter || !adapter.IsLowEnergySupported() || !adapter.IsCentralRoleSupported()) return "none";
+    *can_advertise = adapter.IsPeripheralRoleSupported();
     const auto radio = Await(adapter.GetRadioAsync(), quit);
     if (!radio) return "none";
     return radio.State() == radios::RadioState::On ? "on" : "off";
@@ -83,8 +47,9 @@ std::string RadioState(HANDLE quit) {
 
 }  // namespace
 
-struct BleCentral::Link : std::enable_shared_from_this<Link> {
-  Link(const CoreBridge::ManagementApi& a, uint64_t addr, bool rnd) : api(a), address(addr), random(rnd) {}
+struct BleSync::Link : std::enable_shared_from_this<Link> {
+  Link(const CoreBridge::ManagementApi& a, uint64_t addr, bool rnd, const winrt::guid& id)
+      : api(a), address(addr), random(rnd), service_id(id) {}
   ~Link() {
     if (core) api.sync_link_free(core);
   }
@@ -92,6 +57,7 @@ struct BleCentral::Link : std::enable_shared_from_this<Link> {
   const CoreBridge::ManagementApi& api;
   const uint64_t address;
   const bool random;
+  const winrt::guid service_id;
   std::thread thread;
   EventHandle quit;      // 要断开
   EventHandle closed;    // 核心用完了
@@ -128,7 +94,7 @@ struct BleCentral::Link : std::enable_shared_from_this<Link> {
     session.MaintainConnection(true);
     // 不用缓存：对方每次打开同步页都会重建服务，句柄可能变化。刚连上时可能还取不到，重试几次
     for (int i = 0;; i++) {
-      const auto r = Await(device.GetGattServicesForUuidAsync(kService, bt::BluetoothCacheMode::Uncached), quit.h);
+      const auto r = Await(device.GetGattServicesForUuidAsync(service_id, bt::BluetoothCacheMode::Uncached), quit.h);
       if (r.Status() == gatt::GattCommunicationStatus::Success && r.Services().Size() > 0) {
         service = r.Services().GetAt(0);
         break;
@@ -140,7 +106,7 @@ struct BleCentral::Link : std::enable_shared_from_this<Link> {
     for (int i = 0; i < 20 && session.MaxPduSize() <= 23; i++) {   // 23 是协商前的默认值
       if (WaitForSingleObject(quit.h, 50) == WAIT_OBJECT_0) break;
     }
-    return std::min<int>(session.MaxPduSize() - 3, 512);
+    return std::min<int>(session.MaxPduSize() - 3, kMaxPacket);
   }
 
   void Subscribe() {
@@ -166,10 +132,7 @@ struct BleCentral::Link : std::enable_shared_from_this<Link> {
     // 一次交一包。实测同时交多包不会更快
     if (writing.exchange(true)) return 0;
     try {
-      streams::Buffer buf(static_cast<uint32_t>(size));
-      std::memcpy(buf.data(), data, static_cast<size_t>(size));
-      buf.Length(static_cast<uint32_t>(size));
-      const auto op = input.WriteValueAsync(buf, gatt::GattWriteOption::WriteWithoutResponse);
+      const auto op = input.WriteValueAsync(MakeBuffer(data, size), gatt::GattWriteOption::WriteWithoutResponse);
       op.Completed([self = shared_from_this()](const auto& o, wf::AsyncStatus st) {
         bool ok = false;
         try {
@@ -209,6 +172,13 @@ struct BleCentral::Link : std::enable_shared_from_this<Link> {
     if (output && on_value) quietly([&] { output.ValueChanged(on_value); });
     if (device && on_status) quietly([&] { device.ConnectionStatusChanged(on_status); });
     for (int i = 0; i < 60 && writing; i++) Sleep(5);   // CLOSE 可能还在系统里
+    // 物理连接可能还被别处占着，不取消订阅的话对方不知道这条已经结束。quit 可能已置位，所以另用一个事件
+    if (output && on_value && device && device.ConnectionStatus() == bt::BluetoothConnectionStatus::Connected) quietly([&] {
+      EventHandle never;
+      Await(output.WriteClientCharacteristicConfigurationDescriptorAsync(
+                gatt::GattClientCharacteristicConfigurationDescriptorValue::None),
+            never.h, 1000);
+    });
     if (service) quietly([&] { service.Close(); });
     if (session) quietly([&] {
       session.MaintainConnection(false);
@@ -225,16 +195,17 @@ struct BleCentral::Link : std::enable_shared_from_this<Link> {
   }
 };
 
-struct BleCentral::Scan {
+struct BleSync::Scan {
   adv::BluetoothLEAdvertisementWatcher watcher;
   winrt::event_token token{};
-  explicit Scan(BleCentral* owner) {
+  explicit Scan(BleSync* owner) {
     // 服务 UUID 可能在扫描应答里，所以用主动扫描并自己比对
     watcher.ScanningMode(adv::BluetoothLEScanningMode::Active);
     token = watcher.Received([owner](auto&&, const adv::BluetoothLEAdvertisementReceivedEventArgs& e) {
-      uint32_t at = 0;
-      if (e.Advertisement().ServiceUuids().IndexOf(kService, at))
-        owner->Found(e.BluetoothAddress(), e.BluetoothAddressType() == bt::BluetoothAddressType::Random);
+      const bool random = e.BluetoothAddressType() == bt::BluetoothAddressType::Random;
+      for (const auto& id : e.Advertisement().ServiceUuids()) {
+        if (id == kService || id == kWindowsService) return owner->Found(e.BluetoothAddress(), random, id == kWindowsService);
+      }
     });
     watcher.Start();
   }
@@ -252,12 +223,12 @@ struct BleCentral::Scan {
   }
 };
 
-BleCentral::BleCentral(const CoreBridge::ManagementApi& api, SuzuSync* sync, std::function<bool()> in_use)
+BleSync::BleSync(const CoreBridge::ManagementApi& api, SuzuSync* sync, std::function<bool()> in_use)
     : api_(api), sync_(sync), in_use_(std::move(in_use)), quit_event_(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {
   thread_ = std::thread([this] { Loop(); });
 }
 
-BleCentral::~BleCentral() {
+BleSync::~BleSync() {
   {
     std::lock_guard<std::mutex> lk(mu_);
     quit_ = true;
@@ -268,48 +239,66 @@ BleCentral::~BleCentral() {
   CloseHandle(quit_event_);
 }
 
-void BleCentral::KeepAlive() {
+void BleSync::KeepAlive() {
   {
     std::lock_guard<std::mutex> lk(mu_);
-    active_until_ = Now() + kPageMs;
+    const long long now = Now();
+    if (now >= active_until_) opened_ = now;
+    active_until_ = now + kPageMs;
   }
   cv_.notify_all();
 }
 
-std::string BleCentral::State() {
+std::string BleSync::State() {
   std::lock_guard<std::mutex> lk(mu_);
   return state_;
 }
 
-void BleCentral::Found(uint64_t address, bool random) {
+bool BleSync::Searching() {
+  std::lock_guard<std::mutex> lk(mu_);
+  return (state_ == "on" || state_.empty()) && Now() - opened_ < kSearchMs;
+}
+
+bool BleSync::Visible() {
+  std::lock_guard<std::mutex> lk(mu_);
+  return can_advertise_;
+}
+
+void BleSync::Found(uint64_t address, bool random, bool windows) {
   {
     std::lock_guard<std::mutex> lk(mu_);
     if (quit_ || links_.size() >= kMaxLinks || links_.count(address)) return;
     const auto it = not_before_.find(address);
     if (it != not_before_.end() && it->second > Now()) return;
-    links_[address] = std::make_shared<Link>(api_, address, random);   // 线程由 Loop 启动，也由它收
+    links_[address] = std::make_shared<Link>(api_, address, random, windows ? kWindowsService : kService);   // 线程由 Loop 启动，也由它收
   }
   cv_.notify_all();
 }
 
-void BleCentral::Loop() {
+void BleSync::Loop() {
   winrt::init_apartment(winrt::apartment_type::multi_threaded);
   std::unique_ptr<Scan> scan;
-  long long checked = 0;
+  std::shared_ptr<BlePeripheral> server;
+  long long checked = 0, server_after = 0;
   std::unique_lock<std::mutex> lk(mu_);
   while (true) {
     const bool open = !quit_ && Now() < active_until_;
     lk.unlock();
     const bool keep = open || (scan && in_use_());
     std::string state;
+    bool can_advertise = true;
     if (open && (!checked || Now() - checked >= kRadioMs)) {
-      state = RadioState(quit_event_);
+      state = RadioState(quit_event_, &can_advertise);
       checked = Now();
     }
     if (!keep) checked = 0;   // 下次打开时马上重新查
     lk.lock();
-    if (!state.empty()) state_ = state;
+    if (!state.empty()) {
+      state_ = state;
+      if (state == "on") can_advertise_ = can_advertise;
+    }
     const bool on = keep && !quit_ && state_ == "on";
+    const bool serve = on && can_advertise_;
     std::vector<std::shared_ptr<Link>> done;
     for (auto it = links_.begin(); it != links_.end();) {
       const auto link = it->second;
@@ -340,6 +329,23 @@ void BleCentral::Loop() {
       scan.reset();
       Log("scan_failed", e.code());
     }
+    if (server && (!serve || !server->Alive())) {
+      server->Stop();
+      server.reset();
+    }
+    if (server) server->Reap();
+    if (!serve) server_after = 0;
+    if (serve && !server && Now() >= server_after) {
+      server = std::make_shared<BlePeripheral>(api_, sync_);
+      try {
+        server->Start(quit_event_);
+      } catch (const winrt::hresult_error& e) {   // 不影响连手机和 Mac
+        Log("advertise_failed", e.code());
+        server->Stop();
+        server.reset();
+        server_after = Now() + kFailedMs;
+      }
+    }
     lk.lock();
     if (finish) break;
     if (quit_ || on || !links_.empty()) cv_.wait_for(lk, std::chrono::milliseconds(500));
@@ -348,7 +354,7 @@ void BleCentral::Loop() {
   }
 }
 
-void BleCentral::RunLink(const std::shared_ptr<Link>& link) {
+void BleSync::RunLink(const std::shared_ptr<Link>& link) {
   winrt::init_apartment(winrt::apartment_type::multi_threaded);
   int wait = kFailedMs;
   try {

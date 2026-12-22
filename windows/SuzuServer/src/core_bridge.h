@@ -122,10 +122,8 @@ class CoreBridge {
     // 设备同步（ime-201），旧核心没有时为空
     decltype(&suzu_sync_create) sync_create = nullptr;
     decltype(&suzu_sync_destroy) sync_destroy = nullptr;
-    decltype(&suzu_sync_start) sync_start = nullptr;
     decltype(&suzu_sync_identity_json) sync_identity_json = nullptr;
     decltype(&suzu_sync_peers_json) sync_peers_json = nullptr;
-    decltype(&suzu_sync_pair) sync_pair = nullptr;
     decltype(&suzu_sync_confirm) sync_confirm = nullptr;
     decltype(&suzu_sync_now) sync_now = nullptr;
     decltype(&suzu_sync_set_peer) sync_set_peer = nullptr;

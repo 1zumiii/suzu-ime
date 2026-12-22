@@ -18,7 +18,8 @@ endif()
 
 add_executable(SuzuServer WIN32
   src/appearance_store.cpp
-  src/ble_central.cpp
+  src/ble_peripheral.cpp
+  src/ble_sync.cpp
   src/control_dispatcher.cpp
   src/control_maintenance.cpp
   src/core_bridge.cpp
@@ -64,10 +65,8 @@ target_link_libraries(SuzuServer
     shell32
     dwrite
     ole32
-    dnsapi
     runtimeobject
     oleaut32
-    ws2_32
 )
 
 if(MSVC)

@@ -147,7 +147,7 @@ public sealed partial class MigrationPage : Page
         nameRow.Children.Add(new TextBlock { Text = p.Name.Length > 0 ? p.Name : p.Id, VerticalAlignment = VerticalAlignment.Center });
         nameRow.Children.Add(RoleBadge(p.Host));
         title.Children.Add(nameRow);
-        title.Children.Add(Caption(SyncViewModel.StatusText(p, vm.IsNear(p), vm.IsLinked(p), DateTimeOffset.Now)));
+        title.Children.Add(Caption(SyncViewModel.StatusText(p, vm.IsLinked(p), DateTimeOffset.Now)));
         Grid.SetColumn(title, 1);
         head.Children.Add(title);
         UIElement action;
@@ -168,7 +168,7 @@ public sealed partial class MigrationPage : Page
         }
         else
         {
-            var btn = new Button { Content = "立即同步", VerticalAlignment = VerticalAlignment.Center, IsEnabled = vm.IsNear(p) || p.Addr.Length > 0 };
+            var btn = new Button { Content = "立即同步", VerticalAlignment = VerticalAlignment.Center, IsEnabled = vm.IsLinked(p) };
             btn.Click += (_, _) => _ = vm.SyncNowAsync(p.Id);
             action = btn;
         }
@@ -276,40 +276,26 @@ public sealed partial class MigrationPage : Page
             root.Children.Add(Divider());
         }
 
-        // 蓝牙一直在找，直到离开页面
+        // 离开页面前一直在找。找一会儿没有就不再转圈，之后有设备出现仍会列出来
         if (others.Count == 0)
         {
-            var hint = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Padding = new Thickness(0, 4, 0, 14) };
-            bool usable = s.BluetoothOn || s.Bluetooth.Length == 0;   // 空是还没查到，马上就有
-            if (usable) hint.Children.Add(new ProgressRing { IsActive = true, Width = 16, Height = 16 });
-            hint.Children.Add(Caption(usable ? "正在查找附近的设备…" : s.BluetoothOff ? "打开蓝牙后开始查找" : "这台电脑没有可用的蓝牙"));
+            var hint = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Padding = new Thickness(0, 4, 0, 4) };
+            if (s.Searching) hint.Children.Add(new ProgressRing { IsActive = true, Width = 16, Height = 16 });
+            hint.Children.Add(Caption(s.Searching ? "正在查找附近的设备…"
+                : s.BluetoothOff ? "打开蓝牙后开始查找"
+                : s.BluetoothOn ? "没有找到其他设备"
+                : "这台电脑没有可用的蓝牙"));
             root.Children.Add(hint);
-            root.Children.Add(Divider());
-        }
-
-        root.Children.Add(ToggleRow("同时在局域网查找", "蓝牙连不上时使用", s.NearbyOn, on => vm.SetNearbyAsync(on)));
-        if (!s.NearbyOn) return Card(root);
-        var foot = new Grid();
-        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        if (s.Searching)
-        {
-            var searching = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            searching.Children.Add(new ProgressRing { IsActive = true, Width = 16, Height = 16 });
-            searching.Children.Add(Caption("正在局域网查找…"));
-            foot.Children.Add(searching);
         }
         else
         {
-            var done = Caption(others.Any(n => !n.Linked) ? "查找完成" : "局域网里没有找到其他设备");
-            done.VerticalAlignment = VerticalAlignment.Center;
-            foot.Children.Add(done);
-            var again = new Button { Content = "重新查找" };
-            again.Click += (_, _) => _ = vm.DiscoverAsync();
-            Grid.SetColumn(again, 1);
-            foot.Children.Add(again);
+            root.Children.RemoveAt(root.Children.Count - 1);   // 最后一条分隔线
         }
-        root.Children.Add(foot);
+        if (s.HiddenFromWindows)
+        {
+            root.Children.Add(Divider(new Thickness(0, 8, 0, 8)));
+            root.Children.Add(Caption("受蓝牙适配器限制，可能连不上另一台 Windows 电脑"));
+        }
         return Card(root);
     }
 

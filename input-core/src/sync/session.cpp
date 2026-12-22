@@ -19,9 +19,7 @@ struct Wants {
     bool recent = false;
     bool mapping = false;
     bool host = false, config = false;
-    int port = 0;
     std::string have;
-    std::string hostname;
     int version = 1;
     std::string base, cold_sum, recent_sum, mapping_sum;
 };
@@ -30,11 +28,10 @@ std::string encode_wants(const SessionPrefs & p, const Wants & mine) {
     return std::string("{\"userdb\":") + (p.userdb ? "true" : "false") + ",\"cold\":" + (p.cold ? "true" : "false") +
            ",\"recent\":" + (p.recent ? "true" : "false") + ",\"mapping\":" + (p.mapping ? "true" : "false") +
            ",\"host\":" + (p.host ? "true" : "false") +
-           ",\"config\":" + (p.config ? "true" : "false") + ",\"port\":" + std::to_string(p.port) +
+           ",\"config\":" + (p.config ? "true" : "false") +
            ",\"have\":" + json::quote(mine.have) +
            (mine.version < 2 ? "" : ",\"v\":2,\"base\":" + json::quote(mine.base) + ",\"cold_sum\":" + json::quote(mine.cold_sum) +
-                                        ",\"recent_sum\":" + json::quote(mine.recent_sum) + ",\"mapping_sum\":" + json::quote(mine.mapping_sum)) +
-           (p.hostname.empty() ? "" : ",\"hostname\":" + json::quote(p.hostname)) + "}";
+                                        ",\"recent_sum\":" + json::quote(mine.recent_sum) + ",\"mapping_sum\":" + json::quote(mine.mapping_sum)) + "}";
 }
 
 bool decode_wants(const std::string & s, Wants * w) {
@@ -48,9 +45,6 @@ bool decode_wants(const std::string & s, Wants * w) {
         else if (e.first == "mapping" && e.second.kind == json::Value::Bool) w->mapping = e.second.b;
         else if (e.first == "host" && e.second.kind == json::Value::Bool) w->host = e.second.b;
         else if (e.first == "config" && e.second.kind == json::Value::Bool) w->config = e.second.b;
-        else if (e.first == "port" && e.second.kind == json::Value::Number && e.second.num > 0 && e.second.num <= 65535)
-            w->port = static_cast<int>(e.second.num);
-        else if (e.first == "hostname" && e.second.kind == json::Value::String) w->hostname = e.second.str;
         else if (e.first == "have" && e.second.kind == json::Value::String) w->have = e.second.str;
         else if (e.first == "v" && e.second.kind == json::Value::Number && e.second.num >= 2) w->version = 2;
         else if (e.first == "base" && e.second.kind == json::Value::String) w->base = e.second.str;
@@ -207,8 +201,6 @@ SessionResult run_session(SecureChannel & ch, bool initiator, Host & host, const
     const bool cold = prefs.cold && theirs.cold;
     const bool recent = prefs.recent && theirs.recent;
     const bool mapping = prefs.mapping && theirs.mapping;
-    r.peer_port = theirs.port;
-    r.peer_hostname = theirs.hostname;
     // 配置只从主机流向连接方，开关在主机上。两端角色对不上（都是主机或都是连接方）时不同步配置
     const bool roles_ok = prefs.host != theirs.host;
     const bool send_config = roles_ok && prefs.host && prefs.config;

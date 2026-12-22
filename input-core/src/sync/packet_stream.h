@@ -57,8 +57,6 @@ public:
     void close(LinkClose why);
     // 读写时多久没有进展就关闭（毫秒）
     void set_timeout(int ms) override;
-    // 一条连接上可以先后做几件事，一次会话结束不关闭，由连接的主人决定
-    void finish(int) override {}
 
     // 空闲时等：有数据可读返回 true；wake() 为真或已关闭返回 false
     bool wait_readable(const std::function<bool()> & wake);
