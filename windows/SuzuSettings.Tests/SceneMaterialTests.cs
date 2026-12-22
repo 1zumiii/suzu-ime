@@ -309,6 +309,40 @@ public sealed class SceneMaterialTests : IDisposable
     }
 
     [Fact]
+    public async Task Folded_groups_say_what_is_in_effect()
+    {
+        AppearanceViewModel vm = await LoadAsync(("border_width", 1.5), ("shadow_mode", "none"));
+        var changed = new HashSet<string?>();
+        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        Assert.Equal(("1.5 px", "无", "无"), (vm.BorderSummary, vm.ShadowSummary, vm.HighlightShadowSummary));
+        vm.BorderPerSide = true;
+        Assert.Equal("四边不同", vm.BorderSummary);
+        vm.BorderPerSide = false;
+        vm.BorderWidth = 0;
+        vm.ShadowModeIndex = 1;
+        vm.HighlightShadow = true;
+        Assert.Equal(("无", "自定义", "有"), (vm.BorderSummary, vm.ShadowSummary, vm.HighlightShadowSummary));
+        Assert.Superset(new HashSet<string?> { nameof(vm.BorderSummary), nameof(vm.ShadowSummary), nameof(vm.HighlightShadowSummary) }, changed);
+
+        vm.NewScene();
+        vm.Select(new(CanvasElement.Panel));
+        Assert.Equal(("整块底板", "无", "1 px"), (vm.BoardsSummary, vm.TextureSummary, vm.OutlineSummary));
+        changed.Clear();
+        vm.HasHeaderBoard = true;
+        vm.MaterialSlotIndex = 0;
+        vm.MaterialHasGradient = true;
+        vm.MaterialHasDots = true;
+        vm.OutlineWidth = 1.25;
+        Assert.Equal(("整块底板、输入码底板", "渐变、点阵", "1.25 px"), (vm.BoardsSummary, vm.TextureSummary, vm.OutlineSummary));
+        vm.AddPart(ScenePartKind.Halo);
+        Assert.Equal("无", vm.PartMotionSummary);
+        vm.PartPulses = true;
+        vm.PartSways = true;
+        Assert.Equal("呼吸、摆动", vm.PartMotionSummary);
+        Assert.Superset(new HashSet<string?> { nameof(vm.BoardsSummary), nameof(vm.TextureSummary), nameof(vm.OutlineSummary), nameof(vm.PartMotionSummary) }, changed);
+    }
+
+    [Fact]
     public async Task Blank_scene_travels_in_a_look_package()
     {
         AppearanceViewModel vm = await LoadAsync();

@@ -277,7 +277,7 @@ public sealed partial class AppearanceViewModel
         nameof(PartFront), nameof(PartBack), nameof(SceneDraft),
         nameof(PartLightWidth), nameof(PartLightHeight), nameof(PartIsHalo), nameof(PartPulsePhase), nameof(PartSwayPhaseX), nameof(PartSwayPhaseY),
         nameof(PartRingGlow), nameof(PartCount), nameof(PartStart), nameof(PartTicks), nameof(PartYaw), nameof(PartRoll),
-        nameof(PartPulses), nameof(PartPulseAmount), nameof(PartPulsePeriod), nameof(PartSways), nameof(PartSwaysByRatio),
+        nameof(PartMotionSummary), nameof(PartPulses), nameof(PartPulseAmount), nameof(PartPulsePeriod), nameof(PartSways), nameof(PartSwaysByRatio),
         nameof(PartSwaysByDistance), nameof(PartSwayX), nameof(PartSwayY), nameof(PartSwayPeriod),
     };
 
@@ -520,6 +520,8 @@ public sealed partial class AppearanceViewModel
     public void CenterPart(int axis) => SetPart(false, (s, p) => s.Center(p, axis), shared: true);
 
     // ---------------------------------------------------------------- 呼吸和摆动
+
+    public string PartMotionSummary => Listed((PartPulses, "呼吸"), (PartSways, "摆动"));
 
     public bool PartPulses
     {

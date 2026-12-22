@@ -33,6 +33,16 @@ public sealed partial class AppearanceViewModel
 
     public bool BorderUniform => !BorderPerSide;
 
+    /// <summary>折叠起来的一组设置，标题右边写的现状。</summary>
+    public string BorderSummary => BorderPerSide ? BorderSides.Any(s => N(s) > 0) ? "四边不同" : Off : Pixels(BorderWidth);
+    public string ShadowSummary => ShadowModeIndex switch { 0 => "系统默认", 1 => "自定义", _ => Off };
+    public string HighlightShadowSummary => HighlightShadow ? "有" : Off;
+
+    private const string Off = "无";
+    private static string Pixels(double width) => width > 0 ? width.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " px" : Off;
+    private static string Listed(params (bool On, string Name)[] items) =>
+        string.Join("、", items.Where(i => i.On).Select(i => i.Name)) is { Length: > 0 } text ? text : Off;
+
     private static readonly string[] BorderSides = { "border_top", "border_right", "border_bottom", "border_left" };
 
     public double BorderWidth

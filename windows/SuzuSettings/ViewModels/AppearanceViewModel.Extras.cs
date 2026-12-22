@@ -68,7 +68,6 @@ public sealed partial class AppearanceViewModel
     {
         OnPropertyChanged(nameof(FontSummary));
         OnPropertyChanged(nameof(SceneSummary));
-        OnPropertyChanged(nameof(ShadowSummary));
         OnPropertyChanged(nameof(BackgroundSummary));
         OnPropertyChanged(nameof(WidgetSummary));
         OnPropertyChanged(nameof(FrameSummary));
@@ -81,19 +80,19 @@ public sealed partial class AppearanceViewModel
         ["scene_shadow"] = new[] { nameof(SceneShadowPercent) },
         ["scene_speed"] = new[] { nameof(SceneSpeedPercent) },
         ["border_color"] = new[] { nameof(BorderColor) },
-        ["border_width"] = new[] { nameof(BorderWidth) },
-        ["border_per_side"] = new[] { nameof(BorderPerSide), nameof(BorderUniform) },
-        ["border_top"] = new[] { nameof(BorderTop) },
-        ["border_right"] = new[] { nameof(BorderRight) },
-        ["border_bottom"] = new[] { nameof(BorderBottom) },
-        ["border_left"] = new[] { nameof(BorderLeft) },
-        ["shadow_mode"] = new[] { nameof(ShadowModeIndex), nameof(IsCustomShadow) },
+        ["border_width"] = new[] { nameof(BorderWidth), nameof(BorderSummary) },
+        ["border_per_side"] = new[] { nameof(BorderPerSide), nameof(BorderUniform), nameof(BorderSummary) },
+        ["border_top"] = new[] { nameof(BorderTop), nameof(BorderSummary) },
+        ["border_right"] = new[] { nameof(BorderRight), nameof(BorderSummary) },
+        ["border_bottom"] = new[] { nameof(BorderBottom), nameof(BorderSummary) },
+        ["border_left"] = new[] { nameof(BorderLeft), nameof(BorderSummary) },
+        ["shadow_mode"] = new[] { nameof(ShadowModeIndex), nameof(IsCustomShadow), nameof(ShadowSummary) },
         ["shadow_color"] = new[] { nameof(ShadowColor) },
         ["shadow_spread"] = new[] { nameof(ShadowSpread) },
         ["shadow_radius"] = new[] { nameof(ShadowRadius) },
         ["shadow_offset_x"] = new[] { nameof(ShadowOffsetX) },
         ["shadow_offset_y"] = new[] { nameof(ShadowOffsetY) },
-        ["highlight_shadow"] = new[] { nameof(HighlightShadow) },
+        ["highlight_shadow"] = new[] { nameof(HighlightShadow), nameof(HighlightShadowSummary) },
         ["highlight_shadow_color"] = new[] { nameof(HighlightShadowColor) },
         ["highlight_shadow_spread"] = new[] { nameof(HighlightShadowSpread) },
         ["highlight_shadow_radius"] = new[] { nameof(HighlightShadowRadius) },
@@ -201,20 +200,6 @@ public sealed partial class AppearanceViewModel
     // ---------------------------------------------------------------- 分组摘要（收起时显示在标题行右侧）
 
     public string FontSummary => FontFamily.Length == 0 ? "系统默认" : FontFamily;
-
-    public string ShadowSummary
-    {
-        get
-        {
-            string mode = T("shadow_mode") switch
-            {
-                "custom" => "自定义",
-                "none" => "无阴影",
-                _ => "系统默认",
-            };
-            return F("highlight_shadow") ? mode + "，选中候选有阴影" : mode;
-        }
-    }
 
     public string BackgroundSummary => SetSummary(T("background_image"));
 

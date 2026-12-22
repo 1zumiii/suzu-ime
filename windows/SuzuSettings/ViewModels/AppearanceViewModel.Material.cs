@@ -97,6 +97,8 @@ public sealed partial class AppearanceViewModel
         set => SetBoard(SceneDocument.Header, value);
     }
 
+    public string BoardsSummary => Listed((HasPanelBoard, "整块底板"), (HasItemBoard, "候选卡片"), (HasHeaderBoard, "输入码底板"));
+
     private void SetBoard(string slot, bool on)
     {
         if (!BoardsEditable || on == (slot == SceneDocument.Item ? HasItemBoard : _scene!.HasSlot(slot))) return;
@@ -274,6 +276,9 @@ public sealed partial class AppearanceViewModel
 
     private double Dots(string key) => HasMaterial ? _scene!.DotsNumber(MaterialSlot, key) : 0;
 
+    public string TextureSummary => Listed((MaterialHasGradient, "渐变"), (MaterialHasDots, "点阵"));
+    public string OutlineSummary => Pixels(OutlineWidth);
+
     /// <summary>发光的颜色。颜色跟随用户配色或已改过配色时，光就是背景颜色，不单独列出。</summary>
     public bool MaterialGlows => HasMaterial && !MaterialHasOwnColor && SceneOwnsColors && RecoloredKey == null && _scene!.GlowColor(MaterialSlot) != null;
     public string MaterialGlowColor => HasMaterial ? _scene!.GlowColor(MaterialSlot) ?? "#FFFFFF" : "#FFFFFF";
@@ -405,6 +410,7 @@ public sealed partial class AppearanceViewModel
         nameof(MaterialDetails), nameof(MaterialIndex), nameof(MaterialSmooth), nameof(MaterialThickness), nameof(MaterialGrain), nameof(MaterialMetal),
         nameof(MaterialGlow), nameof(MaterialGlows), nameof(MaterialGlowColor), nameof(MaterialCanGradient), nameof(MaterialHasGradient),
         nameof(MaterialGradientColor), nameof(MaterialGradientAngle), nameof(MaterialOpacity), nameof(ShapeChamfer), nameof(ShapeElevation), nameof(ShapeCanLift), nameof(ShapeLift),
+        nameof(BoardsSummary), nameof(TextureSummary), nameof(OutlineSummary),
         nameof(BoardsEditable), nameof(HasPanelBoard), nameof(HasItemBoard), nameof(HasHeaderBoard), nameof(MaterialHasOwnColor), nameof(MaterialColor),
         nameof(MaterialHasDots), nameof(DotSpacing), nameof(DotRadius), nameof(DotStrength), nameof(OutlineAngle), nameof(HasOutlineMiddle),
         nameof(HasOutlineMiddle2), nameof(CanAddOutlineMiddle), nameof(OutlineMiddle1), nameof(OutlineMiddle2),
