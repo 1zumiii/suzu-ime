@@ -1,0 +1,108 @@
+// 新引擎在本进程里的一份实例：只读的方案资源（配置、词典索引、各种表）加上用户词，以及它的会话。
+// 不包含 librime 的类型。同一个引擎及其全部会话由调用方串行访问。
+#pragma once
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "input/session.h"
+#include "logic/ai_backend.h"
+#include "logic/shared.h"
+#include "rime/snapshot_builder.h"
+#include "session/flat_config.h"
+#include "session/pipeline_session.h"
+#include "session/tables.h"
+
+namespace suzu::input::hollow {
+
+// 由一份部署好的配置准备出来，之后只读。可以在后台线程上准备
+struct Assets {
+    std::string user_dir, shared_dir, schema_id, schema_name, dict;
+    std::string english;                                       // 英文词典名；不学习英文词时为空
+    std::shared_ptr<const session::FlatConfig> config;
+    std::shared_ptr<const WordIndex> words;
+    std::shared_ptr<const Spelling> spelling;
+    std::shared_ptr<const session::Tables> tables;
+    std::shared_ptr<PathScorer> grammar;                       // 没装语法模型时为空
+    Options options;
+    std::vector<std::pair<std::string, bool>> switches;        // 方案里带初值的开关
+    std::vector<std::string> kept;                             // 切换后要记住的开关（default.yaml 的 switcher/save_options）
+    std::vector<std::pair<std::string, bool>> old_kept;        // 旧引擎记在 user.yaml 里的值
+};
+std::string live_settings(const std::string & user_dir);       // 影响上面各项、却能不部署就改的设置；变了要重新准备
+std::shared_ptr<Assets> load_assets(const std::string & flat, const std::string & schema_id, const std::string & user_dir,
+                                          const std::string & shared_dir, std::string * err);
+
+class Engine {
+public:
+    Engine(std::shared_ptr<const Assets> assets, logic::SessionState & state, logic::AiBackend * ai);
+
+    const Assets & assets() const { return *assets_; }
+    Core & core() { return core_; }
+    logic::SessionState & state() { return state_; }
+    logic::AiBackend * ai() const { return ai_; }
+
+    // 用户切换过、要跨重启保留的开关
+    const std::map<std::string, bool> & kept() const { return kept_; }
+    void keep(const std::string & option, bool value);
+    // 旧用户词库自上次导入后有变化时并入
+    void import_legacy();
+    // 设备同步：并入别的设备的快照，再写出自己的
+    bool sync(const std::string & sync_dir, const std::string & own_id);
+    std::string status_fields() const;                         // 诊断用的 JSON 字段，只有数字与状态
+
+private:
+    std::string file(const std::string & name) const;
+    std::vector<std::pair<std::string, std::string>> dicts() const;   // 词典名与它的词在读音前的标记
+
+    std::shared_ptr<const Assets> assets_;
+    logic::SessionState & state_;
+    logic::AiBackend * ai_;
+    Core core_;
+    std::map<std::string, bool> kept_;
+    size_t imported_ = 0, skipped_ = 0;
+    std::string error_;
+};
+
+// 一个输入框。把新会话的输出换成 C 接口的快照
+class Session {
+public:
+    explicit Session(std::shared_ptr<Engine> engine);
+    ~Session();
+
+    void key(int code, int mods);
+    bool select(uint64_t page_token, int index);
+    bool highlight(uint64_t page_token, int index);
+    bool forget(uint64_t page_token, int index);
+    void page(bool backward);
+    void leave(Blur how);
+    void set_caret(int raw_pos);                               // 位置按整段编码的字节计
+    bool refresh();                                            // 组合没被用户动过时按原输入重排
+    void host_edit(logic::EditKey kind, int count);
+    bool option(const std::string & name) const { return s_.option(name); }
+    void set_option(const std::string & name, bool value);
+    void commit_result(uint64_t commit_id, bool ok);
+    // 上屏的结果没有回报时，会话的下一次操作视为成功
+    void settle();
+
+    bool composing() const { return last_.policy.composing; }
+    bool handled() const { return handled_; }
+    uint64_t page_token() const { return last_.page_token; }
+    SnapshotData snapshot(bool handled);                       // 取走还没给出去的上屏文字
+
+private:
+    bool take(Output o);
+
+    std::shared_ptr<Engine> engine_;
+    session::PipelineSession s_;
+    Snapshot last_;
+    bool handled_ = false;
+    std::string commit_;                                       // 还没给出去的上屏文字
+    uint64_t commit_id_ = 0;
+    std::vector<uint64_t> waiting_;                            // 等回报的提交号
+};
+
+}  // namespace suzu::input::hollow

@@ -17,6 +17,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 set(SUZU_INPUT_CORE_TESTS OFF CACHE BOOL "" FORCE)
+set(SUZU_ENGINE_HOLLOW ON CACHE BOOL "默认使用新输入引擎（ime-136）")
 add_subdirectory(../input-core input-core)
 add_subdirectory(../core/render suzu_render_core)
 

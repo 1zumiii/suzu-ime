@@ -256,6 +256,12 @@ int main(int argc, char ** argv) {
         suzu_core_destroy(core);
         return 1;
     }
+    // 新引擎在部署之后还要在后台准备一下，没准备好时返回 SUZU_E_NOT_READY
+    for (int i = 0; i < 6000; ++i) {
+        bool on = false;
+        if (suzu_session_get_option(session, "ascii_mode", &on) != SUZU_E_NOT_READY) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
 
     SuzuHostInfo host;
     SUZU_STRUCT_INIT(SuzuHostInfo, host);

@@ -47,6 +47,8 @@ struct SnapshotData {
     bool simplified = false;
     bool ascii_punct = false;
     int32_t ai_state = SUZU_AI_DISABLED;
+    uint64_t page_token = 0;
+    uint64_t commit_id = 0;
 };
 
 // 相对上一份快照的变化（SUZU_CHANGED_*）。prev 为空表示会话的第一份快照，全部算作变化。

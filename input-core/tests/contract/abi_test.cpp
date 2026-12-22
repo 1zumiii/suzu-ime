@@ -1,5 +1,5 @@
-// 用现有引擎（suzu_core.h 背后的 Rime 会话与原生管线）跑同一份场景，关闭 AI。
-// 标了 known 的场景必须仍然失败：哪天做到了，测试会提醒去掉标记。只写参数给出的临时目录。
+// 经 suzu_core.h 跑同一份场景，关闭 AI。环境变量 SUZU_ENGINE 选引擎：rime（默认，Rime 会话与原生管线）或 hollow（新引擎）。
+// 标了 known 的是旧引擎的偏差，它必须仍然失败：哪天做到了，测试会提醒去掉标记；新引擎必须全过。只写参数给出的临时目录。
 #include "contract/contract.h"
 
 #include "suzu_core.h"
@@ -79,9 +79,8 @@ public:
         suzu_session_process_key(at(s), key, mods, &snap);
         return take(snap);
     }
-    // 现有接口只传页内下标，页令牌用不上
-    View select(int s, uint64_t, int index) override { return command(s, SUZU_CMD_SELECT, index); }
-    View forget(int s, uint64_t, int index) override { return command(s, SUZU_CMD_FORGET, index); }
+    View select(int s, uint64_t token, int index) override { return on_page(s, SUZU_CMD_SELECT, token, index); }
+    View forget(int s, uint64_t token, int index) override { return on_page(s, SUZU_CMD_FORGET, token, index); }
     View blur(int s) override {
         const SuzuSnapshot * snap = nullptr;
         suzu_session_deactivate(at(s), &snap);
@@ -92,7 +91,7 @@ public:
         suzu_session_snapshot(at(s), &snap);
         return take(snap);
     }
-    void receipt(int, uint64_t, bool) override {}
+    void receipt(int s, uint64_t id, bool ok) override { suzu_session_commit_result(at(s), id, ok); }
     // 没有模型就没有真正迟到的结果，这里只核对没有登记过的刷新令牌会被拒绝
     View late_result(int s, const std::string &, const std::string &) override { return command(s, SUZU_CMD_REFRESH, 1); }
 
@@ -126,6 +125,14 @@ private:
         for (int i = 0; i < 1000 && (suzu_core_is_maintaining(core_) || suzu_core_deploy_state(core_) == SUZU_DEPLOY_RUNNING); i++)
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
+    // 部署完成后引擎还要在后台准备一下
+    bool ready() {
+        SuzuSession * s = nullptr;
+        bool on = false;
+        const bool ok = suzu_session_create(core_, &s) == SUZU_OK && suzu_session_get_option(s, "ascii_mode", &on) == SUZU_OK;
+        suzu_session_destroy(s);
+        return ok;
+    }
     void open() {
         const std::string sd = shared_.u8string(), ud = user_.u8string(), ld = (user_ / "logs").u8string();
         SuzuCoreConfig cfg;
@@ -136,6 +143,7 @@ private:
         cfg.app_name = "rime.suzu.test.contract";
         if (suzu_core_create(&cfg, &core_) != SUZU_OK) { core_ = nullptr; return; }
         settle();
+        for (int i = 0; i < 1000 && !ready(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
         suzu_core_ai_set_enabled(core_, false);
     }
     void close() {
@@ -160,12 +168,19 @@ private:
         suzu_session_command(at(s), cmd, arg, &snap);
         return take(snap);
     }
+    View on_page(int s, int cmd, uint64_t token, int index) {
+        const SuzuSnapshot * snap = nullptr;
+        suzu_session_page_command(at(s), cmd, token, index, &snap);
+        return take(snap);
+    }
     static View take(const SuzuSnapshot * snap) {
         View v;
         if (!snap) return v;
         v.handled = snap->handled;
         if (snap->commit_text) v.commit = snap->commit_text;
         v.composition = snap->preedit;
+        v.page_token = snap->page_token;
+        v.commit_id = snap->commit_id;
         for (uint32_t i = 0; i < snap->candidate_count; i++) v.cands.push_back(snap->candidates[i].text);
         suzu_snapshot_release(snap);
         return v;
@@ -179,6 +194,8 @@ private:
 }  // namespace
 
 int main(int argc, char ** argv) {
+    const char * engine = std::getenv("SUZU_ENGINE");
+    const bool strict = engine && std::string(engine) == "hollow";
     if (argc < 3) { std::fprintf(stderr, "用法：%s <scenarios.txt> <临时目录>\n", argv[0]); return 2; }
     Suite suite;
     std::string err;
@@ -196,6 +213,10 @@ int main(int argc, char ** argv) {
         fs::copy(root / "deployed" / "build", user / "build", fs::copy_options::recursive, ec);   // 省去重复部署
         std::string why;
         { AbiEngine e(root / "shared", user); why = run_scenario(s, e); }
+        if (strict) {
+            if (!why.empty()) { std::fprintf(stderr, "[失败] %s：%s\n", s.name.c_str(), why.c_str()); failures++; }
+            continue;
+        }
         if (s.known.empty() && !why.empty()) { std::fprintf(stderr, "[失败] %s：%s\n", s.name.c_str(), why.c_str()); failures++; }
         if (!s.known.empty() && why.empty()) { std::fprintf(stderr, "[已做到，请去掉 known] %s\n", s.name.c_str()); failures++; }
         if (!s.known.empty() && !why.empty()) { std::printf("[已知偏差] %s：%s（%s）\n", s.name.c_str(), s.known.c_str(), why.c_str()); known++; }

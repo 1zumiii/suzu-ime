@@ -47,3 +47,7 @@ struct SuzuSession {
 
     suzu::input::RimeSessionStatePtr rime;
 };
+
+namespace suzu::input {
+int32_t current_ai_state(const SuzuCore * core);   // SuzuAiState，含熔断与机器忙
+}

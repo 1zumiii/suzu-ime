@@ -668,7 +668,7 @@ void test_random_keys() {   // 任何按键顺序下：组合可清空、区间�
         else if (what == 90) o = s.highlight(before.view.page_token, static_cast<int>(rnd() % 6));
         else if (what < 96) o = s.select(before.view.page_token - rnd() % 2, static_cast<int>(rnd() % 6));
         else if (what < 98) o = s.forget(before.view.page_token, static_cast<int>(rnd() % 5));
-        else o = s.blur(rnd() % 2 ? Blur::Discard : Blur::CommitRaw);
+        else o = s.blur(static_cast<Blur>(rnd() % 3));
         CHECK(o.commit.empty() == (o.commit_id == 0));
         if (o.commit_id) {
             CHECK(o.view.picked.empty() && o.view.rest.size() <= 1);   // 上屏后至多接着留下刚按的那个键

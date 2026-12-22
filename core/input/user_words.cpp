@@ -221,6 +221,30 @@ bool UserWords::restore(const WordKey & k) {
     return true;
 }
 
+void UserWords::merge(const std::vector<Entry> & entries, uint64_t tick) {
+    const uint64_t now = std::max(tick_, tick);
+    bool changed = now != tick_;
+    if (words_.empty()) {                        // 整份搬过来，数值原样保留
+        for (const auto & e : entries) if (storable(e.key)) changed = words_.insert({e.key, e.rec}).second || changed;
+    } else {
+        for (const auto & e : entries) {
+            if (!storable(e.key)) continue;
+            const auto it = words_.find(e.key);
+            Record r = it == words_.end() ? Record{} : it->second;
+            const double ours = cooled(r.d, tick_, r.t), theirs = cooled(e.rec.d, tick, e.rec.t);
+            const bool more = std::abs(e.rec.c) > std::abs(r.c), hotter = theirs > ours;
+            if (it != words_.end() && !more && !hotter && now == tick_) continue;
+            if (more) r.c = e.rec.c;             // 次数带着“已删除”的符号一起取
+            r.d = std::max(ours, theirs);
+            r.t = now;
+            words_[e.key] = r;
+            changed = true;
+        }
+    }
+    tick_ = now;
+    if (changed && !path_.empty()) { unsaved_ = true; save(); }
+}
+
 int UserWords::count(std::string_view text) const {
     int n = 0;
     for (const auto & [k, r] : words_) if (k.text == text) n += std::max(r.c, 0);

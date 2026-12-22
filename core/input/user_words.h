@@ -44,6 +44,12 @@ public:
     bool forget(const WordKey & key);    // 没有这条或已删除时返回 false
     bool restore(const WordKey & key);
 
+    // 并入另一份用户词（旧词库、别的设备的快照），tick 是那一份的时刻。同一个词取较大的次数与热度，重复合并不会多算
+    struct Entry { WordKey key; Record rec; };
+    void merge(const std::vector<Entry> & entries, uint64_t tick);
+    uint64_t tick() const { return tick_; }
+    template <class F> void each(F && f) const { for (const auto & [k, r] : words_) f(k, r); }
+
     int count(std::string_view text) const;     // 各读音次数之和
     size_t size() const { return words_.size(); }
     size_t skipped_lines() const { return skipped_; }

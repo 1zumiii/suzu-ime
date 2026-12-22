@@ -29,6 +29,9 @@
 #include "platform/ctxlink.h"
 #include "api/core_internal.h"
 #include "rime/rime_state.h"
+#if defined(SUZU_NATIVE_PIPELINE)
+#include "hollow/backend.h"
+#endif
 #include "settings/settings.h"
 #include "settings/grammar.h"
 #include "dicts/user_dicts.h"
@@ -157,6 +160,23 @@ bool prepare_user_dicts(RimeCoreState * st) {
     return dicts::prepare(ud) || pack_reset;
 }
 
+// 新引擎按部署好的配置重新准备
+void rebuild_hollow(RimeCoreState * st) {
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (st->hollow) hollow::rebuild(st);
+#else
+    (void)st;
+#endif
+}
+
+void wait_hollow(RimeCoreState * st) {
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (st->hollow) hollow::wait_ready(st);
+#else
+    (void)st;
+#endif
+}
+
 void on_rime_notification(void * context_object, RimeSessionId session_id, const char * message_type,
                           const char * message_value) {
     auto * st = static_cast<RimeCoreState *>(context_object);
@@ -172,8 +192,11 @@ void on_rime_notification(void * context_object, RimeSessionId session_id, const
         // librime 也用 deploy 通知词库同步。设备同步由协议回传结果，
         // 手动同步单独通知前端，两者都不触发方案部署验证和回滚。
         if (auto sync = std::atomic_load(&st->user_sync)) {
-            const bool ok = std::strcmp(message_value, "success") == 0;
+            bool ok = std::strcmp(message_value, "success") == 0;
             if (ok || std::strcmp(message_value, "failure") == 0) {
+#if defined(SUZU_NATIVE_PIPELINE)
+                if (ok && hollow::active(st)) ok = hollow::sync(st);   // librime 只同步旧词库，新引擎的用户词由它自己并入与写出
+#endif
                 sync->status.store(ok ? SUZU_OK : SUZU_E_IO);
                 std::atomic_store(&st->user_sync, std::shared_ptr<UserSyncResult>{});
                 if (sync->manual && st->core->events)
@@ -191,11 +214,13 @@ void on_rime_notification(void * context_object, RimeSessionId session_id, const
             ev_type = SUZU_EVENT_DEPLOY_SUCCEEDED;
             detail = nullptr;
             should_emit = true;
+            rebuild_hollow(st);
             start_user_dicts_verify(st);
         } else if (std::strcmp(message_value, "failure") == 0) {
             st->deploy_state.store(SUZU_DEPLOY_FAILED, std::memory_order_release);
             ev_type = SUZU_EVENT_DEPLOY_FAILED;
             should_emit = true;
+            rebuild_hollow(st);
             start_user_dicts_verify(st);   // 部署失败时验证也会失败，随即回滚到上一份
         }
     } else if (std::strcmp(message_type, "schema") == 0) {
@@ -220,40 +245,11 @@ void on_rime_notification(void * context_object, RimeSessionId session_id, const
     }
 }
 
-// 超时补刷的时限与次数：最后一键之后这么久内、每键至多刷新这么多次。时限过后用户可能已在看候选，不再换顺序
-constexpr int64_t kRefreshWindowMs = 400;
-constexpr int kRefreshMax = 3;
-
-int64_t ms_since(std::chrono::steady_clock::time_point t) {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t).count();
-}
-
-// 按键之后登记（或清除）可刷新的组合。调用方已持有 rime_mu
-void note_refreshable_locked(RimeCoreState * st, const SuzuSession * owner, bool composing) {
-    std::lock_guard<std::mutex> lk(st->refresh_mu);
-    if (!composing) {
-        st->refresh_owner = nullptr;
-        return;
-    }
-    st->refresh_owner = owner;
-    st->refresh_token = st->refresh_token >= 0x7fffffff ? 1 : st->refresh_token + 1;
-    st->refresh_key_time = std::chrono::steady_clock::now();
-    st->refresh_count = 0;
-    st->refresh_posted = false;
-}
-
 // 按原输入重算候选。令牌过期、超出时限或次数、用户已操作候选（翻页、移动高亮、移动光标、部分选词）时不重算。
 // 调用方已持有 rime_mu
 bool refresh_candidates_locked(RimeCoreState * st, const SuzuSession * owner, RimeApi * api, RimeSessionId id,
                                int32_t token) {
-    {
-        std::lock_guard<std::mutex> lk(st->refresh_mu);
-        if (!st->refresh_owner || st->refresh_owner != owner || token != st->refresh_token ||
-            st->refresh_count >= kRefreshMax || ms_since(st->refresh_key_time) > kRefreshWindowMs)
-            return false;
-        st->refresh_count++;
-        st->refresh_posted = false;
-    }
+    if (!claim_refresh_locked(st, owner, token)) return false;
     RIME_STRUCT(RimeContext, ctx);
     if (!api->get_context(id, &ctx)) return false;
     const bool untouched = ctx.composition.length > 0 && ctx.composition.sel_start == 0 && ctx.menu.page_no == 0 &&
@@ -301,7 +297,6 @@ void unregister_session_mapping(RimeCoreState * st, RimeSessionId id) {
     st->sessions.erase(id);
 }
 
-void apply_app_options_locked(RimeCoreState * st, RimeApi * api, RimeSessionId id, const std::string & app_id);
 void apply_secure_input_locked(RimeApi * api, RimeSessionState * ss, bool secure_input);
 
 // 把全局中英文状态、按应用的选项和安全输入应用到会话（已持有 rime_mu）
@@ -310,7 +305,7 @@ void apply_session_options_locked(RimeCoreState * st, RimeSessionState * ss, Rim
     if (id == 0) return;
     if (st->has_global_ascii_mode) api->set_option(id, "ascii_mode", st->global_ascii_mode ? True : False);
     if (st->has_global_ascii_punct) api->set_option(id, "ascii_punct", st->global_ascii_punct ? True : False);
-    apply_app_options_locked(st, api, id, ss->app_id);
+    for (const auto & [name, on] : read_app_options(st, api, ss->app_id)) api->set_option(id, name.c_str(), on ? True : False);
     apply_secure_input_locked(api, ss, ss->secure_input);
 }
 
@@ -338,52 +333,6 @@ RimeSessionId ensure_session_locked(RimeCoreState * st, RimeSessionState * ss) {
         ss->restore_options = false;
     }
     return id;
-}
-
-// 配置文件在部署产物、用户目录或共享目录里是否存在。
-// 文件不存在时 Rime 的 config_open 也读不到任何内容，却会每次写一条警告日志。
-static bool rime_config_file_exists(const RimeCoreState * st, const char * config_id) {
-    if (!st || !st->core) return true;  // 拿不到目录时照旧交给 Rime
-    const std::string name = std::string(config_id) + ".yaml";
-    std::error_code ec;
-    for (const std::string * dir : {&st->core->user_data_dir, &st->core->shared_data_dir}) {
-        if (dir->empty()) continue;
-        const auto base = std::filesystem::u8path(*dir);
-        if (std::filesystem::exists(base / "build" / name, ec) || std::filesystem::exists(base / name, ec)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-// 读取 app_options/<app_id> 下的布尔选项并应用到 Rime 会话（先查 suzu 配置；macOS 再回退 squirrel）
-void apply_app_options_locked(RimeCoreState * st, RimeApi * api, RimeSessionId id, const std::string & app_id) {
-    if (id == 0 || app_id.empty()) return;
-#if defined(_WIN32)
-    const char * configs[] = {"suzu"};  // squirrel.yaml 是鼠须管的配置，Windows 上没有
-#else
-    const char * configs[] = {"suzu", "squirrel"};
-#endif
-    const std::string path = "app_options/" + app_id;
-    for (const char * cid : configs) {
-        if (!rime_config_file_exists(st, cid)) continue;
-        RimeConfig cfg{};
-        if (!api->config_open(cid, &cfg)) continue;
-        RimeConfigIterator it{};
-        bool applied = false;
-        if (api->config_begin_map(&it, &cfg, path.c_str())) {
-            while (api->config_next(&it)) {
-                Bool v = False;
-                if (it.key && it.path && api->config_get_bool(&cfg, it.path, &v)) {
-                    api->set_option(id, it.key, v);
-                    applied = true;
-                }
-            }
-            api->config_end(&it);
-        }
-        api->config_close(&cfg);
-        if (applied) break;
-    }
 }
 
 void apply_secure_input_locked(RimeApi * api, RimeSessionState * ss, bool secure_input) {
@@ -518,6 +467,9 @@ SuzuStatus rime_core_init(SuzuCore * core, RimeCoreStatePtr & out_state) {
 
     RimeCoreStatePtr st(new RimeCoreState());
     st->core = core;
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (hollow::wanted(core->user_data_dir)) st->hollow = hollow::create();
+#endif
 
     std::error_code ec;
     const auto user_dir = std::filesystem::u8path(core->user_data_dir);
@@ -559,6 +511,7 @@ SuzuStatus rime_core_init(SuzuCore * core, RimeCoreStatePtr & out_state) {
     // 装了新的合并词库就做完整检查：librime 按秒比较修改时间，同一秒内写的补丁可能检测不到
     if (!api->start_maintenance((migrated || grammar_changed || dicts_pending) ? True : False)) {
         st->deploy_state.store(SUZU_DEPLOY_IDLE, std::memory_order_release);
+        rebuild_hollow(st.get());
         if (dicts_pending) start_user_dicts_verify(st.get());
     }
 
@@ -568,6 +521,9 @@ SuzuStatus rime_core_init(SuzuCore * core, RimeCoreStatePtr & out_state) {
 
 void rime_core_shutdown(RimeCoreState * state) {
     if (!state) return;
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (state->hollow) hollow::shutdown(state);
+#endif
     RimeApi * api = rime();
     {
         std::lock_guard<std::mutex> lk(state->dicts_mu);
@@ -626,6 +582,7 @@ SuzuStatus rime_core_deploy(RimeCoreState * state, bool full_check) {
     const bool dicts_pending = prepare_user_dicts(state);
     if (!api->start_maintenance((full_check || grammar_changed || dicts_pending) ? True : False)) {
         state->deploy_state.store(SUZU_DEPLOY_IDLE, std::memory_order_release);
+        rebuild_hollow(state);
         if (dicts_pending) start_user_dicts_verify(state);
     }
     return SUZU_OK;
@@ -633,6 +590,9 @@ SuzuStatus rime_core_deploy(RimeCoreState * state, bool full_check) {
 
 SuzuDeployState rime_core_deploy_state(const RimeCoreState * state) {
     if (!state) return SUZU_DEPLOY_IDLE;
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (hollow::preparing(state)) return SUZU_DEPLOY_RUNNING;
+#endif
     return static_cast<SuzuDeployState>(state->deploy_state.load(std::memory_order_acquire));
 }
 
@@ -701,6 +661,9 @@ SuzuStatus rime_core_schema_list_json(RimeCoreState * state, char ** out_json) {
 RimeSessionStatePtr rime_session_create(RimeCoreState * core_state, SuzuSession * owner) {
     RimeSessionStatePtr ss(new RimeSessionState());
     ss->owner = owner;
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (hollow::active(core_state)) return ss;   // 激活或按键时再建
+#endif
     if (core_state) {
         std::lock_guard<std::mutex> lock(core_state->rime_mu);
         (void)ensure_session_locked(core_state, ss.get());
@@ -712,6 +675,9 @@ void rime_session_destroy(RimeCoreState * core_state, RimeSessionState * session
     if (!core_state || !session_state) return;
     ctxlink_unbind_session(session_state->owner);
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (core_state->hollow) hollow::destroy_session(core_state, session_state);
+#endif
     {
         std::lock_guard<std::mutex> lk(core_state->refresh_mu);
         if (core_state->refresh_owner == session_state->owner) core_state->refresh_owner = nullptr;
@@ -733,7 +699,11 @@ SnapshotData rime_session_activate(RimeCoreState * core_state, RimeSessionState 
                                    const SuzuSession * owner, const std::string & app_id, bool secure_input,
                                    int32_t ctx_source, const std::string & ctx_text) {
     ctxlink_bind_session(owner, app_id, secure_input, ctx_source, ctx_text, /*mark_fg_change=*/true);
+    wait_hollow(core_state);
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (hollow::active(core_state)) return hollow::activate(core_state, session_state, {owner, app_id, secure_input});
+#endif
     session_state->app_id = app_id;
     session_state->secure_input = secure_input;
     RimeSessionId id = ensure_session_locked(core_state, session_state);
@@ -747,6 +717,9 @@ SnapshotData rime_session_deactivate(RimeCoreState * core_state, RimeSessionStat
                                      const SuzuSession * owner) {
     ctxlink_unbind_session(owner);
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (hollow::active(core_state)) return hollow::deactivate(core_state, session_state, owner);
+#endif
     note_refreshable_locked(core_state, owner, false);
     RimeApi * api = rime();
     if (!api || session_state->rime_id == 0 || !api->find_session(session_state->rime_id)) {
@@ -763,7 +736,11 @@ SnapshotData rime_session_process_key(RimeCoreState * core_state, RimeSessionSta
                                       int32_t ctx_source, const std::string & ctx_text, int32_t keycode,
                                       int32_t modifiers) {
     ctxlink_bind_session(owner, app_id, secure_input, ctx_source, ctx_text, /*mark_fg_change=*/false);
+    wait_hollow(core_state);
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (hollow::active(core_state)) return hollow::process_key(core_state, session_state, {owner, app_id, secure_input}, keycode, modifiers);
+#endif
     session_state->app_id = app_id;
     session_state->secure_input = secure_input;
     RimeSessionId id = ensure_session_locked(core_state, session_state);
@@ -804,10 +781,15 @@ SnapshotData rime_session_process_key(RimeCoreState * core_state, RimeSessionSta
 
 SuzuStatus rime_session_command(RimeCoreState * core_state, RimeSessionState * session_state,
                                 const SuzuSession * owner, const std::string & app_id, bool secure_input,
-                                int32_t ctx_source, const std::string & ctx_text, int32_t command, int32_t arg,
-                                SnapshotData & out_data) {
+                                int32_t ctx_source, const std::string & ctx_text, int32_t command,
+                                const uint64_t * page_token, int32_t arg, SnapshotData & out_data) {
     ctxlink_bind_session(owner, app_id, secure_input, ctx_source, ctx_text, /*mark_fg_change=*/false);
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (hollow::active(core_state)) return hollow::command(core_state, session_state, {owner, app_id, secure_input}, command, page_token, arg, out_data);
+#else
+    (void)page_token;
+#endif
     session_state->app_id = app_id;
     session_state->secure_input = secure_input;
     RimeSessionId id = ensure_session_locked(core_state, session_state);
@@ -919,22 +901,28 @@ SuzuStatus rime_session_command(RimeCoreState * core_state, RimeSessionState * s
     return SUZU_OK;
 }
 
-void rime_core_on_late_result(RimeCoreState * st) {
-    if (!st || !st->core || !st->core->events) return;
-    int32_t token = 0;
-    {
-        std::lock_guard<std::mutex> lk(st->refresh_mu);
-        if (!st->refresh_owner || st->refresh_posted || st->refresh_count >= kRefreshMax ||
-            ms_since(st->refresh_key_time) > kRefreshWindowMs)
-            return;
-        st->refresh_posted = true;
-        token = st->refresh_token;
-    }
-    st->core->events->post(SUZU_EVENT_CANDIDATES_STALE, nullptr, std::to_string(token));
+SuzuStatus rime_session_commit_result(RimeCoreState * core_state, RimeSessionState * session_state, uint64_t commit_id, bool ok) {
+    std::lock_guard<std::mutex> lock(core_state->rime_mu);
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (hollow::active(core_state)) return hollow::commit_result(session_state, commit_id, ok);
+#endif
+    (void)session_state, (void)commit_id, (void)ok;   // 旧引擎上屏时就已学习
+    return SUZU_OK;
+}
+
+std::string rime_core_status_fields(RimeCoreState * state) {
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (state && state->hollow) return hollow::status_fields(state);
+#endif
+    (void)state;
+    return "\"engine\":\"rime\"";
 }
 
 SnapshotData rime_session_snapshot(RimeCoreState * core_state, RimeSessionState * session_state) {
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (hollow::active(core_state)) return hollow::snapshot(core_state, session_state);
+#endif
     RimeSessionId id = ensure_session_locked(core_state, session_state);
     return capture_locked(session_state, rime(), id, /*handled=*/false);
 }
@@ -943,6 +931,9 @@ SuzuStatus rime_session_set_option(RimeCoreState * core_state, RimeSessionState 
                                    const char * option, bool value, SnapshotData & out_data) {
     if (!option || option[0] == '\0') return SUZU_E_INVALID_ARGUMENT;
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (hollow::active(core_state)) return hollow::set_option(core_state, session_state, option, value, out_data);
+#endif
     RimeSessionId id = ensure_session_locked(core_state, session_state);
     RimeApi * api = rime();
     if (!api || id == 0) return SUZU_E_NOT_READY;
@@ -967,6 +958,9 @@ SuzuStatus rime_session_get_option(RimeCoreState * core_state, RimeSessionState 
                                    const char * option, bool * out_value) {
     if (!option || option[0] == '\0' || !out_value) return SUZU_E_INVALID_ARGUMENT;
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (hollow::active(core_state)) return hollow::get_option(core_state, session_state, option, out_value);
+#endif
     RimeSessionId id = ensure_session_locked(core_state, session_state);
     RimeApi * api = rime();
     if (!api || id == 0) return SUZU_E_NOT_READY;
@@ -978,6 +972,9 @@ SuzuStatus rime_session_select_schema(RimeCoreState * core_state, RimeSessionSta
                                       const char * schema_id, SnapshotData & out_data) {
     if (!schema_id || schema_id[0] == '\0') return SUZU_E_INVALID_ARGUMENT;
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (hollow::active(core_state)) return hollow::select_schema(core_state, session_state, schema_id, out_data);
+#endif
     RimeSessionId id = ensure_session_locked(core_state, session_state);
     RimeApi * api = rime();
     if (!api || id == 0) return SUZU_E_NOT_READY;
@@ -985,388 +982,6 @@ SuzuStatus rime_session_select_schema(RimeCoreState * core_state, RimeSessionSta
     out_data = capture_locked(session_state, api, id, /*handled=*/true);
     return SUZU_OK;
 }
-
-// ------------------------------------------------------------------ 用户词库误删词查询与恢复
-
-#if defined(SUZU_NATIVE_PIPELINE)
-namespace {
-
-std::string ascii_lower_collapse_spaces(const std::string & s) {
-    std::string out;
-    out.reserve(s.size());
-    bool in_space = true;
-    for (unsigned char c : s) {
-        if (c <= ' ') {
-            if (!in_space) {
-                out.push_back(' ');
-                in_space = true;
-            }
-        } else if (c >= 'A' && c <= 'Z') {
-            out.push_back(static_cast<char>(c - 'A' + 'a'));
-            in_space = false;
-        } else {
-            out.push_back(static_cast<char>(c));
-            in_space = false;
-        }
-    }
-    if (!out.empty() && out.back() == ' ') out.pop_back();
-    return out;
-}
-
-std::string ascii_lower_compact(const std::string & s) {
-    std::string out;
-    out.reserve(s.size());
-    for (unsigned char c : s) {
-        if (c <= ' ') continue;
-        if (c >= 'A' && c <= 'Z') {
-            out.push_back(static_cast<char>(c - 'A' + 'a'));
-        } else {
-            out.push_back(static_cast<char>(c));
-        }
-    }
-    return out;
-}
-
-std::string trim_spaces(const std::string & s) {
-    size_t a = 0;
-    while (a < s.size() && static_cast<unsigned char>(s[a]) <= ' ') ++a;
-    size_t b = s.size();
-    while (b > a && static_cast<unsigned char>(s[b - 1]) <= ' ') --b;
-    return s.substr(a, b - a);
-}
-
-std::vector<std::string> discover_user_dicts(const std::string & user_data_dir) {
-    std::vector<std::string> dicts;
-    if (user_data_dir.empty()) return dicts;
-    std::error_code ec;
-    const auto root = std::filesystem::u8path(user_data_dir);
-    if (!std::filesystem::is_directory(root, ec) || ec) return dicts;
-    constexpr const char * kSuffix = ".userdb";
-    constexpr size_t kSuffixLen = 7;
-    for (const auto & entry : std::filesystem::directory_iterator(root, ec)) {
-        if (ec) break;
-        if (!entry.is_directory(ec) || ec) continue;
-        const std::string fname = entry.path().filename().u8string();
-        if (fname.size() <= kSuffixLen || fname[0] == '.') continue;
-        if (fname.compare(fname.size() - kSuffixLen, kSuffixLen, kSuffix) != 0) continue;
-        const std::string name = fname.substr(0, fname.size() - kSuffixLen);
-        if (name.empty() || name[0] == '.') continue;
-        dicts.push_back(name);
-    }
-    std::sort(dicts.begin(), dicts.end());
-    dicts.erase(std::unique(dicts.begin(), dicts.end()), dicts.end());
-    return dicts;
-}
-
-// 命中优先级：0=精确匹配，1=前缀匹配，2=子串匹配，-1=不匹配
-int match_deleted_entry(const RimeCoreState::DeletedWordCacheItem & e,
-                        const std::string & q_trim,
-                        const std::string & q_lower,
-                        const std::string & q_compact) {
-    if (q_trim.empty()) return 0;
-
-    const std::string text_lower = ascii_lower_collapse_spaces(e.text);
-    const std::string code_lower = ascii_lower_collapse_spaces(e.code);
-    const std::string code_compact = ascii_lower_compact(e.code);
-
-    if (e.text == q_trim || text_lower == q_lower ||
-        code_lower == q_lower || (!q_compact.empty() && code_compact == q_compact)) {
-        return 0;
-    }
-    if (e.text.rfind(q_trim, 0) == 0 || text_lower.rfind(q_lower, 0) == 0 ||
-        code_lower.rfind(q_lower, 0) == 0 ||
-        (!q_compact.empty() && code_compact.rfind(q_compact, 0) == 0)) {
-        return 1;
-    }
-    if (e.text.find(q_trim) != std::string::npos || text_lower.find(q_lower) != std::string::npos ||
-        code_lower.find(q_lower) != std::string::npos ||
-        (!q_compact.empty() && code_compact.find(q_compact) != std::string::npos)) {
-        return 2;
-    }
-    return -1;
-}
-
-RimeCoreState::DeletedDictCache to_cache_entry(const native::DeletedDictScan & s) {
-    RimeCoreState::DeletedDictCache c;
-    c.dict = s.dict;
-    c.tick = s.tick;
-    c.readonly = s.readonly;
-    c.readable = s.readable;
-    c.entries.reserve(s.entries.size());
-    for (const auto & e : s.entries) {
-        c.entries.push_back({e.dict, e.code, e.raw_code, e.text});
-    }
-    return c;
-}
-
-}  // namespace
-
-SuzuStatus rime_core_deleted_words_list_json(RimeCoreState * state, const char * query,
-                                             int32_t offset, int32_t limit, char ** out_json) {
-    if (out_json) *out_json = nullptr;
-    if (!state || !state->core || !out_json) return SUZU_E_INVALID_ARGUMENT;
-    if (rime_core_is_maintaining(state)) return SUZU_E_NOT_READY;
-
-    const int32_t safe_offset = offset < 0 ? 0 : offset;
-    const int32_t safe_limit = limit <= 0 ? 200 : (limit > 1000 ? 1000 : limit);
-    const std::string user_dir = state->core->user_data_dir;
-    const std::vector<std::string> dict_names = discover_user_dicts(user_dir);
-
-    // 1. 仅在词库 /tick 变化或首次扫描时扫盘，扫描按批持 rime_mu；搜索与翻页零扫描。
-    // deleted_scan_mu 贯穿整个扫描，部署、同步和关闭前先等它，避免维护期间仍握着词库
-    std::vector<RimeCoreState::DeletedDictCache> snapshots;
-    snapshots.reserve(dict_names.size());
-    {
-        std::lock_guard<std::mutex> scan_lk(state->deleted_scan_mu);
-        std::unordered_map<std::string, RimeCoreState::DeletedDictCache> prev_cache;
-        {
-            std::lock_guard<std::mutex> lk(state->deleted_cache_mu);
-            prev_cache = state->deleted_cache;
-        }
-        std::unordered_map<std::string, RimeCoreState::DeletedDictCache> next_cache;
-        auto maintaining = [state] {
-            RimeApi * api = rime();
-            return state->deleted_scan_abort_refs.load(std::memory_order_acquire) > 0 ||
-                   (api && api->is_maintenance_mode() != False);
-        };
-        for (const std::string & dict : dict_names) {
-            native::UserDictPeek peek;
-            {
-                std::lock_guard<std::mutex> rlk(state->rime_mu);
-                if (maintaining()) return SUZU_E_NOT_READY;
-                native::release_idle_user_dict_handles(/*force=*/false);
-                peek = native::peek_user_dict(user_dir, dict);
-            }
-            if (!peek.exists) continue;
-            // 已加载的词库按 tick 判断是否变化；未加载的词库只有本进程的恢复、部署或同步会改它，
-            // 这些路径都会清缓存，所以有缓存就直接用，不为查询重新打开 LevelDB
-            auto it = prev_cache.find(dict);
-            const bool reuse = it != prev_cache.end() && it->second.readable &&
-                               (!peek.loaded || (it->second.tick == peek.tick && it->second.readonly == peek.readonly));
-            if (reuse) {
-                snapshots.push_back(it->second);
-                next_cache[dict] = it->second;
-                continue;
-            }
-            auto raw = native::scan_deleted_words_in_dict(user_dir, dict, state->rime_mu, maintaining);
-            if (raw.aborted) return SUZU_E_NOT_READY;
-            auto scanned = to_cache_entry(raw);
-            snapshots.push_back(scanned);
-            if (!scanned.tick.empty()) next_cache[dict] = std::move(scanned);
-        }
-        {
-            std::lock_guard<std::mutex> lk(state->deleted_cache_mu);
-            state->deleted_cache = std::move(next_cache);
-        }
-    }
-
-    // 1.5 合并 Ctrl+D 强制删词（suzu/cold_word_drop.tsv 中的 drop 行，不含 hide/reduce/pin）
-    {
-        constexpr const char * kColdDropDict = "强制删词";
-        constexpr const char * kColdDropRawCode = "__cold_drop__";
-        const auto dropped = suzu::addons::list_cold_dropped_words(user_dir);
-        if (!dropped.empty()) {
-            RimeCoreState::DeletedDictCache cold;
-            cold.dict = kColdDropDict;
-            cold.readonly = false;
-            cold.readable = true;
-            cold.entries.reserve(dropped.size());
-            for (const std::string & word : dropped) {
-                cold.entries.push_back({kColdDropDict, "全局屏蔽", kColdDropRawCode, word});
-            }
-            snapshots.push_back(std::move(cold));
-        }
-    }
-
-    // 2. 在锁外完成搜索过滤、排序、分页和 JSON 序列化
-    const std::string q_raw = query ? std::string(query) : std::string();
-    const std::string q_trim = trim_spaces(q_raw);
-    const std::string q_lower = ascii_lower_collapse_spaces(q_trim);
-    const std::string q_compact = ascii_lower_compact(q_trim);
-
-    struct RankedItem {
-        int rank = 0;
-        const RimeCoreState::DeletedWordCacheItem * entry = nullptr;
-        bool readonly = false;
-    };
-    std::vector<RankedItem> matched;
-    size_t all_total = 0;
-    bool any_readonly = false;
-    bool any_writable = false;
-
-    for (const auto & s : snapshots) {
-        if (s.readonly || !s.readable) any_readonly = true;
-        else any_writable = true;
-        all_total += s.entries.size();
-        for (const auto & e : s.entries) {
-            const int r = match_deleted_entry(e, q_trim, q_lower, q_compact);
-            if (r >= 0) {
-                matched.push_back({r, &e, s.readonly || !s.readable});
-            }
-        }
-    }
-
-    std::sort(matched.begin(), matched.end(), [](const RankedItem & a, const RankedItem & b) {
-        if (a.rank != b.rank) return a.rank < b.rank;
-        if (a.entry->dict != b.entry->dict) return a.entry->dict < b.entry->dict;
-        if (a.entry->code != b.entry->code) return a.entry->code < b.entry->code;
-        return a.entry->text < b.entry->text;
-    });
-
-    const size_t total = matched.size();
-    const size_t start = static_cast<size_t>(safe_offset) < total ? static_cast<size_t>(safe_offset) : total;
-    const size_t end = std::min(total, start + static_cast<size_t>(safe_limit));
-    const bool all_readonly = !snapshots.empty() && any_readonly && !any_writable;
-
-    std::string out;
-    out.reserve(256 + (end - start) * 96);
-    out += "{\"entries\":[";
-    for (size_t i = start; i < end; ++i) {
-        if (i > start) out += ',';
-        const auto & e = *matched[i].entry;
-        out += "{\"dict\":";
-        out += json::quote(e.dict);
-        out += ",\"code\":";
-        out += json::quote(e.code);
-        out += ",\"raw_code\":";
-        out += json::quote(e.raw_code);
-        out += ",\"text\":";
-        out += json::quote(e.text);
-        out += ",\"readonly\":";
-        out += matched[i].readonly ? "true" : "false";
-        out += '}';
-    }
-    out += "],\"total\":";
-    out += std::to_string(total);
-    out += ",\"all_total\":";
-    out += std::to_string(all_total);
-    out += ",\"offset\":";
-    out += std::to_string(safe_offset);
-    out += ",\"limit\":";
-    out += std::to_string(safe_limit);
-    out += ",\"readonly\":";
-    out += all_readonly ? "true" : "false";
-    out += ",\"any_readonly\":";
-    out += any_readonly ? "true" : "false";
-    out += ",\"dicts\":[";
-    for (size_t i = 0; i < snapshots.size(); ++i) {
-        if (i > 0) out += ',';
-        const auto & s = snapshots[i];
-        out += "{\"name\":";
-        out += json::quote(s.dict);
-        out += ",\"readonly\":";
-        out += (s.readonly || !s.readable) ? "true" : "false";
-        out += ",\"readable\":";
-        out += s.readable ? "true" : "false";
-        out += ",\"deleted_count\":";
-        out += std::to_string(s.entries.size());
-        out += '}';
-    }
-    out += "]}";
-
-    *out_json = json::dup(out);
-    return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
-}
-
-SuzuStatus rime_core_deleted_word_restore_json(RimeCoreState * state, const char * dict_name,
-                                               const char * raw_code, const char * text, char ** out_json) {
-    if (out_json) *out_json = nullptr;
-    if (!state || !state->core || !dict_name || dict_name[0] == '\0' ||
-        !raw_code || raw_code[0] == '\0' || !text || text[0] == '\0') {
-        return SUZU_E_INVALID_ARGUMENT;
-    }
-
-    // Ctrl+D 强制删词（suzu/cold_word_drop.tsv 的 drop 行）：直接从进程内共享存储移除并原子写盘，立即热生效
-    if (std::strcmp(dict_name, "强制删词") == 0 && std::strcmp(raw_code, "__cold_drop__") == 0) {
-        const auto cr = suzu::addons::restore_cold_dropped_word(state->core->user_data_dir, text);
-        if (cr == suzu::addons::ColdDropRestoreStatus::IoError) {
-            if (out_json) {
-                *out_json = json::dup("{\"restored\":false,\"readonly\":false,\"error\":\"写入强制删词表失败，已保留原记录\"}");
-            }
-            return SUZU_E_IO;
-        }
-        if (out_json) {
-            std::string j = "{\"restored\":true,\"already_restored\":";
-            j += (cr == suzu::addons::ColdDropRestoreStatus::AlreadyRestored) ? "true" : "false";
-            j += ",\"dict\":\"强制删词\",\"code\":\"全局屏蔽\",\"text\":";
-            j += json::quote(text);
-            j += '}';
-            *out_json = json::dup(j);
-            if (!*out_json) return SUZU_E_INTERNAL;
-        }
-        return SUZU_OK;
-    }
-
-    if (rime_core_is_maintaining(state)) return SUZU_E_NOT_READY;
-
-    // 扫描发布快照与恢复失效必须串行，否则未加载的词库可能永久复用旧列表。
-    std::lock_guard<std::mutex> scan_lk(state->deleted_scan_mu);
-    native::RestoreWordResult r;
-    {
-        std::lock_guard<std::mutex> rlk(state->rime_mu);
-        RimeApi * api = rime();
-        if (api && api->is_maintenance_mode() != False) return SUZU_E_NOT_READY;
-        native::release_idle_user_dict_handles(/*force=*/false);
-        r = native::restore_deleted_word(state->core->user_data_dir, dict_name, raw_code, text);
-    }
-
-    // 使对应词库的扫描缓存失效，确保紧接着重查立刻反映最新状态
-    {
-        std::lock_guard<std::mutex> lk(state->deleted_cache_mu);
-        state->deleted_cache.erase(dict_name);
-    }
-
-    auto make_err = [&](bool readonly, const std::string & msg) {
-        if (!out_json) return;
-        std::string j = "{\"restored\":false,\"readonly\":";
-        j += readonly ? "true" : "false";
-        j += ",\"error\":";
-        j += json::quote(msg);
-        j += '}';
-        *out_json = json::dup(j);
-    };
-
-    switch (r.code) {
-        case native::RestoreWordResult::Code::Ok:
-        case native::RestoreWordResult::Code::AlreadyRestored: {
-            if (out_json) {
-                std::string j = "{\"restored\":true,\"already_restored\":";
-                j += (r.code == native::RestoreWordResult::Code::AlreadyRestored) ? "true" : "false";
-                j += ",\"dict\":";
-                j += json::quote(dict_name);
-                j += ",\"code\":";
-                j += json::quote(r.normalized_code);
-                j += ",\"text\":";
-                j += json::quote(text);
-                j += '}';
-                *out_json = json::dup(j);
-                if (!*out_json) return SUZU_E_INTERNAL;
-            }
-            return SUZU_OK;
-        }
-        case native::RestoreWordResult::Code::NotFound:
-            make_err(false, r.error.empty() ? "未找到该词条记录" : r.error);
-            return SUZU_E_NOT_FOUND;
-        case native::RestoreWordResult::Code::ReadOnly:
-            make_err(true, r.error.empty() ? "用户词库为只读，无法恢复" : r.error);
-            return SUZU_E_IO;
-        case native::RestoreWordResult::Code::IoError:
-        default:
-            make_err(false, r.error.empty() ? "恢复词条失败" : r.error);
-            return SUZU_E_IO;
-    }
-}
-#else
-SuzuStatus rime_core_deleted_words_list_json(RimeCoreState *, const char *, int32_t, int32_t, char ** out_json) {
-    if (out_json) *out_json = nullptr;
-    return SUZU_E_NOT_IMPLEMENTED;
-}
-SuzuStatus rime_core_deleted_word_restore_json(RimeCoreState *, const char *, const char *, const char *,
-                                               char ** out_json) {
-    if (out_json) *out_json = nullptr;
-    return SUZU_E_NOT_IMPLEMENTED;
-}
-#endif
 
 #else  // !SUZU_HAS_RIME
 
@@ -1414,10 +1029,12 @@ SnapshotData rime_session_process_key(RimeCoreState *, RimeSessionState *, const
     return SnapshotData{};
 }
 SuzuStatus rime_session_command(RimeCoreState *, RimeSessionState *, const SuzuSession *, const std::string &, bool,
-                                int32_t, const std::string &, int32_t, int32_t, SnapshotData &) {
+                                int32_t, const std::string &, int32_t, const uint64_t *, int32_t, SnapshotData &) {
     return SUZU_E_NOT_IMPLEMENTED;
 }
 SnapshotData rime_session_snapshot(RimeCoreState *, RimeSessionState *) { return SnapshotData{}; }
+SuzuStatus rime_session_commit_result(RimeCoreState *, RimeSessionState *, uint64_t, bool) { return SUZU_OK; }
+std::string rime_core_status_fields(RimeCoreState *) { return "\"engine\":\"none\""; }
 SuzuStatus rime_session_set_option(RimeCoreState *, RimeSessionState *, const char *, bool, SnapshotData &) {
     return SUZU_E_NOT_IMPLEMENTED;
 }

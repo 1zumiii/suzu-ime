@@ -541,9 +541,9 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         if updatePanel, SuzuApp.active === self { self.updatePanel(for: client) }
     }
 
-    private func run(_ command: SuzuCommand, _ arg: Int32 = 0) {
+    private func run(_ command: SuzuCommand, _ arg: Int32 = 0, page: Snapshot? = nil) {
         guard !applying, SuzuApp.active === self, !updatePrivacy(), let host,
-              let next = session?.command(command, arg) else { return }
+              let next = page.map({ session?.select(arg, on: $0) }) ?? session?.command(command, arg) else { return }
         apply(next, to: host)
     }
 
@@ -647,10 +647,10 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
             SuzuApp.panel.hide()
             return
         }
-        SuzuApp.panel.show(page: page, message: notice, anchor: resolvedAnchor, hostLevel: Int(client.windowLevel())) { [weak self] action in
+        SuzuApp.panel.show(page: page, message: notice, anchor: resolvedAnchor, hostLevel: Int(client.windowLevel())) { [weak self, shown = snapshot] action in
             guard let self else { return }
             switch action {
-            case .select(let index): self.run(SUZU_CMD_SELECT, Int32(index))
+            case .select(let index): self.run(SUZU_CMD_SELECT, Int32(index), page: shown)
             case .previous: self.run(SUZU_CMD_PAGE_UP)
             case .next: self.run(SUZU_CMD_PAGE_DOWN)
             }

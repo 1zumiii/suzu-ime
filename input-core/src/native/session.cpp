@@ -24,6 +24,7 @@
 #include "addons/addon_util.h"
 #include "addons/cold_word_drop.h"
 #include "native/ai_link.h"
+#include "native/global_state.h"
 #include "session/commit_aware_host.h"
 #include "native/rime_cxx.h"
 #include "pipeline/formula_step.h"
@@ -45,12 +46,6 @@ using session::CommitAwareHost;
 constexpr int kShift = 1 << 0, kControl = 1 << 2, kAlt = 1 << 3, kSuper = 1 << 26, kRelease = 1 << 30;
 
 RimeApi * api() { return rime_get_api(); }
-
-// 与 Lua 模式相同：同一进程里所有会话共用一份业务状态（原 logic_binding 的 Binding.state）
-logic::SessionState & global_state() {
-    static logic::SessionState s;
-    return s;
-}
 
 using pipeline::Entry;
 

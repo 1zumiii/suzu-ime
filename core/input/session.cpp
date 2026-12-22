@@ -212,11 +212,16 @@ Output Session::out(bool handled) const {
     v.policy = policy();
     v.picked = picked_text();
     v.rest = raw_.substr(start());
+    v.raw = raw_;
+    if (!raw_.empty()) v.preview = preview();
     v.caret = caret_ - start();
     v.cuts = cuts();
     for (auto & c : v.cuts) c -= start();
     const size_t size = page_size(), page = hl_ / size, begin = page * size;
-    for (size_t i = begin; i < cands_.size() && i < begin + size; i++) v.candidates.push_back(cands_[i].text);
+    for (size_t i = begin; i < cands_.size() && i < begin + size; i++) {
+        v.candidates.push_back(cands_[i].text);
+        v.comments.push_back(cands_[i].comment);
+    }
     if (!v.candidates.empty()) v.highlighted = static_cast<int>(hl_ - begin);
     v.page = static_cast<int>(page);
     v.last_page = cands_.size() <= begin + size;
@@ -612,7 +617,11 @@ Output Session::blur(Blur how) {
     shift_alone_ = false;
     undoable_ = 0;
     if (raw_.empty()) return out(false);
-    if (how == Blur::CommitRaw) return finish_raw();
+    if (how != Blur::Discard) {
+        Output o = how == Blur::Commit && mode_ != Mode::Hold ? confirm_all() : finish_raw();
+        undoable_ = 0;                           // 已离开这个输入框，之后的退格与它无关
+        return o;
+    }
     clear();
     return out(true);
 }

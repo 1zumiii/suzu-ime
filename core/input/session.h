@@ -47,9 +47,12 @@ bool decide_key(const KeyPolicy & p, int key, int mods);   // true：输入法�
 struct Snapshot {
     KeyPolicy policy;
     std::string picked, rest;             // 已选的文字、还没选的编码
+    std::string raw;                      // 整段编码，rest 是它的后一截
+    std::string preview;                  // 现在失去焦点会上屏的文字
     uint32_t caret = 0;                   // 光标在 rest 的第几个字节后面；候选只对应光标之前的编码
     std::vector<uint32_t> cuts;           // 按高亮的候选切分，查询的编码里各音节在 rest 里的终点
     std::vector<std::string> candidates;  // 当前页
+    std::vector<std::string> comments;    // 与 candidates 一一对应，没有注释时为空
     int highlighted = -1;                 // 页内下标；没有候选时为 -1
     int page = 0;
     bool last_page = true;
@@ -173,7 +176,7 @@ public:
     virtual void committed_punct(const std::string & text) { (void)text; }   // 单独上屏或接在后面的标点
 };
 
-enum class Blur { CommitRaw, Discard };
+enum class Blur { Commit, CommitRaw, Discard };   // 上屏高亮的候选、原样上屏编码、丢弃
 
 class Session {
 public:

@@ -7,10 +7,12 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <rime_api.h>
@@ -18,8 +20,6 @@
 #include "rime/rime_backend.h"
 #include "rime/snapshot_builder.h"
 #if defined(SUZU_NATIVE_PIPELINE)
-#include <memory>
-
 #include "native/session.h"
 #endif
 
@@ -28,7 +28,13 @@ struct SuzuSession;
 
 namespace suzu::input {
 
+namespace hollow {
+struct Backend;
+class Session;
+}  // namespace hollow
+
 struct RimeCoreState {
+    std::shared_ptr<hollow::Backend> hollow;   // 不为空：会话由新引擎处理（hollow/backend.h）
     SuzuCore * core = nullptr;
     std::mutex rime_mu;  // 串行化全部 librime 调用
     // 误删词扫描全程持有（先于 rime_mu）；部署、同步和关闭前先取它，等扫描放下词库句柄
@@ -105,6 +111,7 @@ void cleanup_sessions_locked(RimeCoreState * state, RimeApi * api);
 
 struct RimeSessionState {
     SuzuSession * owner = nullptr;
+    std::shared_ptr<hollow::Session> hollow;
     RimeSessionId rime_id = 0;
     bool restore_options = false;
     bool secure_saved_ai_valid = false;
@@ -123,6 +130,11 @@ struct RimeSessionState {
     bool native_checked = false;
 #endif
 };
+
+// 新旧引擎共用（session_common.cpp）
+void note_refreshable_locked(RimeCoreState * st, const SuzuSession * owner, bool composing);
+bool claim_refresh_locked(RimeCoreState * st, const SuzuSession * owner, int32_t token);
+std::vector<std::pair<std::string, bool>> read_app_options(const RimeCoreState * st, RimeApi * api, const std::string & app_id);
 
 // 按键后检查候选是否异常，异常时把最近按键摘要写进用户目录的 suzu_diag.txt（key_diagnostics.cpp）。
 // 调用方已持有 rime_mu。

@@ -1,0 +1,322 @@
+#include "hollow/engine.h"
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <map>
+
+#include "hollow/legacy_words.h"
+#include "input/grammar.h"
+#include "input/spelling.h"
+#include "input/word_index.h"
+#include "logic/runtime_overrides.h"
+#include "util/json_lite.h"
+
+namespace suzu::input::hollow {
+
+namespace fs = std::filesystem;
+
+namespace {
+
+std::string read_file(const fs::path & p) {
+    std::ifstream in(p, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+bool write_file(const fs::path & p, const std::string & text) {
+    std::error_code ec;
+    fs::create_directories(p.parent_path(), ec);
+    fs::path tmp = p;
+    tmp += ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out << text;
+        out.close();
+        if (!out) { fs::remove(tmp, ec); return false; }
+    }
+    fs::rename(tmp, p, ec);
+    if (!ec) return true;
+    std::error_code ignored;
+    fs::remove(tmp, ignored);
+    return false;
+}
+
+constexpr const char * kTypoSetting = "llm_rerank/typo";
+
+}  // namespace
+
+std::string live_settings(const std::string & user_dir) {
+    auto & over = logic::shared().overrides;
+    over.refresh(user_dir);
+    const auto snap = over.snapshot();
+    const auto it = snap.values.find(kTypoSetting);
+    return it == snap.values.end() ? std::string() : it->second;
+}
+
+std::shared_ptr<Assets> load_assets(const std::string & flat, const std::string & schema_id, const std::string & user_dir,
+                                          const std::string & shared_dir, std::string * err) {
+    auto a = std::make_shared<Assets>();
+    a->user_dir = user_dir;
+    a->shared_dir = shared_dir;
+    a->schema_id = schema_id;
+    auto config = std::make_shared<session::FlatConfig>(session::FlatConfig::parse(flat));
+    a->config = config;
+    a->schema_name = config->get_string("schema/name").value_or(schema_id);
+    a->dict = config->get_string("translator/dictionary").value_or("");
+    if (config->get_bool("melt_eng/enable_user_dict").value_or(false)) a->english = config->get_string("melt_eng/dictionary").value_or("");
+
+    std::vector<std::string> files = session::dictionary_files(a->dict, user_dir, shared_dir);
+    for (const auto & pack : config->get_list("translator/packs"))      // 用户导入的词库
+        for (auto & f : session::dictionary_files(pack, user_dir, shared_dir)) files.push_back(std::move(f));
+    const std::string cache = (fs::u8path(user_dir) / "suzu" / "index").u8string();
+    a->words = WordIndex::load(files, cache, err);
+    if (!a->words) return nullptr;
+
+    std::vector<std::string> syllables;
+    for (size_t i = 0; i < a->words->syllable_count(); i++) syllables.push_back(a->words->syllable(static_cast<uint16_t>(i)));
+    const std::string typo = live_settings(user_dir);
+    RuleSpelling::Options so;
+    so.typo_rules = typo.empty() ? config->get_bool(kTypoSetting).value_or(true) : typo == "true";
+    a->spelling = std::make_shared<RuleSpelling>(syllables, config->get_list("speller/algebra"), so);
+    a->tables = session::Tables::load(config, {user_dir, shared_dir, cache}, *a->words, files, *a->spelling);
+    a->options = session::read_options(*config, a->tables);
+
+    const std::string lang = config->get_string("grammar/language").value_or("");
+    if (!lang.empty()) {
+        for (const std::string & dir : {user_dir, shared_dir}) {
+            std::error_code ec;
+            const fs::path p = fs::u8path(dir) / fs::u8path(lang + ".gram");
+            if (!fs::is_regular_file(p, ec)) continue;
+            std::string why;                                             // 读不了时不用语法模型，照常输入
+            if (auto g = Grammar::open(p.u8string(), &why)) a->grammar = std::make_shared<GrammarScorer>(std::move(g), a->options.score);
+            break;
+        }
+    }
+    for (int i = 0;; i++) {
+        const std::string at = "switches/@" + std::to_string(i);
+        if (config->get_keys(at).empty()) break;
+        const auto name = config->get_string(at + "/name");
+        const auto reset = config->get_int(at + "/reset");
+        if (name && reset) a->switches.push_back({*name, *reset != 0});
+    }
+    return a;
+}
+
+// ------------------------------------------------------------------ 引擎
+
+Engine::Engine(std::shared_ptr<const Assets> assets, logic::SessionState & state, logic::AiBackend * ai)
+    : assets_(std::move(assets)), state_(state), ai_(ai), core_(assets_->words, assets_->spelling, assets_->options) {
+    core_.set_scorer(assets_->grammar);
+    if (!core_.words().open(file(assets_->dict + ".words.tsv"), &error_)) error_ = error_.empty() ? "用户词文件不可用" : error_;
+    core_.habits().open(file("spelling_habits.tsv"));
+    for (const auto & [name, on] : assets_->old_kept) kept_[name] = on;
+    std::ifstream in(fs::u8path(file("options.tsv")));
+    std::string name;
+    for (int on = 0; in >> name >> on;) kept_[name] = on != 0;
+    import_legacy();
+}
+
+void Engine::keep(const std::string & option, bool value) {
+    const auto & names = assets_->kept;
+    if (std::find(names.begin(), names.end(), option) == names.end()) return;
+    const auto it = kept_.find(option);
+    if (it != kept_.end() && it->second == value) return;
+    kept_[option] = value;
+    std::string out;
+    for (const auto & [name, on] : kept_) out += name + "\t" + (on ? "1" : "0") + "\n";
+    write_file(fs::u8path(file("options.tsv")), out);
+}
+
+std::string Engine::file(const std::string & name) const {
+    return (fs::u8path(assets_->user_dir) / "suzu" / fs::u8path(name)).u8string();
+}
+
+std::vector<std::pair<std::string, std::string>> Engine::dicts() const {
+    std::vector<std::pair<std::string, std::string>> v{{assets_->dict, ""}};
+    if (!assets_->english.empty()) v.push_back({assets_->english, "/"});
+    return v;
+}
+
+void Engine::import_legacy() {
+    if (!core_.words().persistent()) return;
+    const fs::path mark = fs::u8path(file("legacy_import.tsv"));
+    std::map<std::string, std::string> done;
+    const std::string text = read_file(mark);
+    for (size_t at = 0; at < text.size();) {
+        const size_t end = std::min(text.find('\n', at), text.size()), tab = text.find('\t', at);
+        if (tab < end) done[text.substr(at, tab - at)] = text.substr(tab + 1, end - tab - 1);
+        at = end + 1;
+    }
+    bool changed = false;
+    for (const auto & [name, prefix] : dicts()) {
+        const std::string sig = legacy_signature(assets_->user_dir, name);
+        if (sig.empty() || done[name] == sig) continue;
+        const auto old = read_legacy(assets_->user_dir, name, prefix);
+        if (!old) { error_ = "旧用户词库读取失败：" + name; continue; }   // 不记完成，下次启动再试
+        core_.words().merge(old->entries, old->tick);
+        if (!core_.words().saved()) continue;
+        imported_ += old->entries.size();
+        skipped_ += old->skipped;
+        done[name] = sig;
+        changed = true;
+    }
+    if (!changed) return;
+    std::string out;
+    for (const auto & [name, sig] : done) if (!sig.empty()) out += name + "\t" + sig + "\n";
+    write_file(mark, out);
+}
+
+bool Engine::sync(const std::string & sync_dir, const std::string & own_id) {
+    if (own_id.empty()) return false;
+    std::error_code ec;
+    const fs::path root = fs::u8path(sync_dir);
+    bool ok = true;
+    for (const auto & [name, prefix] : dicts()) {
+        const std::string leaf = name + ".userdb.txt";
+        for (const auto & d : fs::directory_iterator(root, ec)) {
+            if (d.path().filename().u8string() == own_id) continue;
+            const fs::path f = d.path() / fs::u8path(leaf);
+            if (!fs::is_regular_file(f, ec)) continue;
+            const LegacyWords w = parse_snapshot(read_file(f), prefix);
+            core_.words().merge(w.entries, w.tick);
+        }
+        ok = write_file(root / fs::u8path(own_id) / fs::u8path(leaf), write_snapshot(core_.words(), name, own_id, prefix)) && ok;
+    }
+    // 同步时 librime 也改过旧词库。那些词都已在快照里并入，不必下次启动再导入一遍
+    return ok && core_.words().saved();
+}
+
+std::string Engine::status_fields() const {
+    auto & self = const_cast<Engine &>(*this);
+    return "\"engine\":\"hollow\",\"index_words\":" + std::to_string(assets_->words->word_count()) +
+           ",\"index_mapped\":" + (assets_->words->mapped() ? "true" : "false") + ",\"grammar\":" + (assets_->grammar ? "true" : "false") +
+           ",\"user_words\":" + std::to_string(self.core_.words().size()) + ",\"user_words_saved\":" + (self.core_.words().saved() ? "true" : "false") +
+           ",\"imported\":" + std::to_string(imported_) + ",\"import_skipped\":" + std::to_string(skipped_) + ",\"error\":" + json::quote(error_);
+}
+
+// ------------------------------------------------------------------ 会话
+
+namespace {
+
+int32_t utf16_units(const std::string & s) {
+    int32_t n = 0;
+    for (unsigned char c : s) if ((c & 0xC0) != 0x80) n += c >= 0xF0 ? 2 : 1;
+    return n;
+}
+
+session::Env env_of(Engine & e) {
+    session::Env v;
+    v.schema_id = e.assets().schema_id;
+    v.user_dir = e.assets().user_dir;
+    v.shared_dir = e.assets().shared_dir;
+    v.config = e.assets().config;
+    v.tables = e.assets().tables;
+    v.ai = e.ai();
+    return v;
+}
+
+}  // namespace
+
+Session::Session(std::shared_ptr<Engine> engine) : engine_(std::move(engine)), s_(engine_->core(), engine_->state(), env_of(*engine_)) {
+    for (const auto & [name, on] : engine_->kept()) s_.set_option(name, on);
+    for (const auto & [name, on] : engine_->assets().switches) s_.set_option(name, on);
+    last_ = s_.view().view;
+}
+
+Session::~Session() { settle(); }
+
+bool Session::take(Output o) {
+    handled_ = o.handled;
+    commit_ += o.commit;
+    if (o.commit_id) {
+        commit_id_ = o.commit_id;
+        waiting_.push_back(o.commit_id);
+    }
+    last_ = std::move(o.view);
+    return handled_;
+}
+
+void Session::settle() {
+    for (uint64_t id : std::exchange(waiting_, {})) s_.receipt(id, true);
+}
+
+void Session::commit_result(uint64_t id, bool ok) {
+    const auto it = std::find(waiting_.begin(), waiting_.end(), id);
+    if (it == waiting_.end()) return;
+    waiting_.erase(it);
+    s_.receipt(id, ok);
+}
+
+void Session::key(int code, int mods) { settle(); take(s_.key(code, mods)); }
+bool Session::select(uint64_t t, int i) { settle(); return take(s_.select(t, i)); }
+bool Session::highlight(uint64_t t, int i) { return take(s_.highlight(t, i)); }
+bool Session::forget(uint64_t t, int i) { settle(); return take(s_.forget(t, i)); }
+void Session::page(bool backward) { key(backward ? kPageUp : kPageDown, 0); }
+void Session::leave(Blur how) { settle(); take(s_.blur(how)); }
+void Session::set_caret(int pos) {
+    take(s_.set_caret(static_cast<uint32_t>(std::max(0, pos - static_cast<int>(last_.raw.size() - last_.rest.size())))));
+}
+bool Session::refresh() {
+    if (!composing() || !last_.picked.empty() || last_.page || last_.highlighted > 0 || last_.caret != last_.rest.size()) return false;
+    return take(s_.refresh(last_.query_id));
+}
+void Session::host_edit(logic::EditKey kind, int count) {
+    settle();
+    s_.host_edit(kind, count);
+    handled_ = true;
+}
+void Session::set_option(const std::string & name, bool value) { take(s_.set_option(name, value)); }
+
+SnapshotData Session::snapshot(bool handled) {
+    SnapshotData d;
+    d.handled = handled;
+    if (!commit_.empty()) d.commit_text = std::exchange(commit_, {});
+    d.commit_id = std::exchange(commit_id_, 0);
+
+    // 预编辑：已选的文字，后面跟按音节分开的编码。分隔用的空格不算编码，前端据此换算点击位置
+    const Snapshot & v = last_;
+    d.preedit = v.picked;
+    const int32_t picked = utf16_units(v.picked);
+    int32_t units = picked, caret = picked;
+    size_t cut = 0;
+    for (size_t i = 0; i < v.rest.size(); i++) {
+        if (i == v.caret) caret = units;         // 光标贴着前一个音节，不隔着空格
+        while (cut < v.cuts.size() && v.cuts[cut] < i) cut++;
+        if (i && cut < v.cuts.size() && v.cuts[cut] == i && v.rest[i] != '\'' && v.rest[i - 1] != '\'') { d.preedit += ' '; units++; }
+        const unsigned char c = static_cast<unsigned char>(v.rest[i]);
+        d.preedit += v.rest[i];
+        if ((c & 0xC0) != 0x80) units += c >= 0xF0 ? 2 : 1;
+    }
+    d.preedit_caret = v.caret >= v.rest.size() ? units : caret;
+    d.preedit_sel_start = picked;
+    d.preedit_sel_end = v.caret && v.caret < v.rest.size() ? caret : units;
+    if (!v.raw.empty()) {
+        d.raw_input = v.raw;
+        d.commit_preview = v.preview;
+    }
+
+    for (size_t i = 0; i < v.candidates.size(); i++) {
+        CandidateData c;
+        c.text = v.candidates[i];
+        if (i < v.comments.size() && !v.comments[i].empty()) c.comment = v.comments[i];
+        c.label = std::to_string((i + 1) % 10);
+        d.candidates.push_back(std::move(c));
+    }
+    d.highlighted = v.highlighted;
+    d.page_size = static_cast<uint32_t>(engine_->assets().options.page_size);
+    d.page_no = static_cast<uint32_t>(v.page);
+    d.is_last_page = v.last_page;
+    d.page_token = v.candidates.empty() ? 0 : v.page_token;
+
+    d.schema_id = engine_->assets().schema_id;
+    d.schema_name = engine_->assets().schema_name;
+    d.composing = v.policy.composing;
+    d.ascii_mode = option("ascii_mode");
+    d.full_shape = option("full_shape");
+    d.ascii_punct = option("ascii_punct");
+    d.simplified = option("simplification");
+    return d;
+}
+
+}  // namespace suzu::input::hollow

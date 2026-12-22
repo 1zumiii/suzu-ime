@@ -256,6 +256,8 @@ typedef struct SuzuSnapshot {
   bool ascii_punct;
   int32_t ai_state;                /* SuzuAiState */
   const char *raw_input;           /* Rime 原始输入，用于把可映射的预编辑位置换算成字节；可能为 NULL */
+  uint64_t page_token;             /* 本页候选的身份，交给 suzu_session_page_command；旧引擎恒为 0 */
+  uint64_t commit_id;              /* commit_text 的提交号，交给 suzu_session_commit_result；没有上屏或旧引擎时为 0 */
 } SuzuSnapshot;
 
 /* 释放快照。NULL 无操作。每份快照只释放一次。 */
@@ -314,6 +316,15 @@ typedef enum SuzuHostEdit {
 /* 非按键的操作，参数含义见 SuzuCommand。 */
 SUZU_CORE_API SuzuStatus suzu_session_command(SuzuSession *session, int32_t command,
                                               int32_t arg, const SuzuSnapshot **out_snapshot);
+
+/* 带页令牌的 SUZU_CMD_SELECT、SUZU_CMD_HIGHLIGHT、SUZU_CMD_FORGET：page_token 取自用户看到的那份快照。候选已经换过时
+ * 不执行，快照的 handled 为 false。旧引擎没有令牌，按当前页执行。其余命令返回 SUZU_E_INVALID_ARGUMENT。 */
+SUZU_CORE_API SuzuStatus suzu_session_page_command(SuzuSession *session, int32_t command, uint64_t page_token,
+                                                   int32_t index, const SuzuSnapshot **out_snapshot);
+
+/* 回报 commit_text 是否真的进了宿主。ok 为 false 时核心撤回这次学习。不回报时，会话的下一次操作视为成功。
+ * 不认识或已经结清的提交号忽略。 */
+SUZU_CORE_API SuzuStatus suzu_session_commit_result(SuzuSession *session, uint64_t commit_id, bool ok);
 
 /* 不改变状态，只取当前快照（例如重绘）。 */
 SUZU_CORE_API SuzuStatus suzu_session_snapshot(SuzuSession *session,

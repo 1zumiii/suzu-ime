@@ -101,6 +101,8 @@ const SuzuSnapshot * build_snapshot(const SnapshotData & d, uint64_t serial, uin
     snap->ascii_punct = d.ascii_punct;
     snap->ai_state = d.ai_state;
     snap->raw_input = arena.put(d.raw_input);
+    snap->page_token = d.page_token;
+    snap->commit_id = d.commit_id;
     return snap;
 }
 

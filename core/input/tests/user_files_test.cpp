@@ -110,6 +110,31 @@ void test_write_failure() {   // 写不进去时如实报告，内容不丢，�
     CHECK(slurp(habits) == "# suzu-spelling-habits 9\nwhatever\n");
 }
 
+void test_merge() {            // 并入别处的词库：次数取大的，删除记号跟着次数走，重复并入不变
+    const fs::path f = g_dir / "merge.tsv";
+    auto get = [](const UserWords & w, const WordKey & k) {
+        UserWords::Record r{};
+        w.each([&](const WordKey & key, const UserWords::Record & rec) { if (key.code == k.code && key.text == k.text) r = rec; });
+        return r;
+    };
+    const WordKey a{"ni hao", "你好"}, b{"shi jie", "世界"}, c{"tian qi", "天气"};
+    const std::vector<UserWords::Entry> theirs{{a, {5, 2.0, 90}}, {b, {-3, 0.5, 80}}, {c, {1, 0.1, 100}}};
+    {
+        UserWords w;
+        CHECK(w.open(f.u8string(), nullptr));
+        w.merge(theirs, 100);                       // 空的：原样搬入
+        CHECK(w.size() == 3 && w.tick() == 100 && get(w, a).c == 5 && get(w, a).d == 2.0 && get(w, a).t == 90 && get(w, b).c == -3);
+        const std::string before = slurp(f);
+        w.merge(theirs, 100);
+        CHECK(slurp(f) == before);
+        w.merge({{a, {2, 0.1, 50}}, {b, {4, 9.0, 60}}, {{"a b", "x\ty"}, {1, 1, 1}}}, 60);
+        CHECK(get(w, a).c == 5 && get(w, b).c == 4 && w.size() == 3);   // 次数更大的一方说了算；写不进文件的词不收
+        CHECK(w.tick() == 100);
+    }
+    UserWords w;
+    CHECK(w.open(f.u8string(), nullptr) && w.size() == 3 && w.tick() == 100 && get(w, b).c == 4);
+}
+
 }  // namespace
 
 int main(int argc, char ** argv) {
@@ -119,6 +144,7 @@ int main(int argc, char ** argv) {
     fs::create_directories(g_dir);
     test_user_file();
     test_write_failure();
+    test_merge();
     std::printf("%d 项失败\n", g_failed);
     return g_failed ? 1 : 0;
 }

@@ -78,8 +78,10 @@ SnapshotData rime_session_process_key(RimeCoreState * core_state, RimeSessionSta
                                       int32_t modifiers);
 SuzuStatus rime_session_command(RimeCoreState * core_state, RimeSessionState * session_state,
                                 const SuzuSession * owner, const std::string & app_id, bool secure_input,
-                                int32_t ctx_source, const std::string & ctx_text, int32_t command, int32_t arg,
-                                SnapshotData & out_data);
+                                int32_t ctx_source, const std::string & ctx_text, int32_t command,
+                                const uint64_t * page_token, int32_t arg, SnapshotData & out_data);
+SuzuStatus rime_session_commit_result(RimeCoreState * core_state, RimeSessionState * session_state, uint64_t commit_id, bool ok);
+std::string rime_core_status_fields(RimeCoreState * state);   // 诊断 JSON 的字段：哪个引擎在工作
 SnapshotData rime_session_snapshot(RimeCoreState * core_state, RimeSessionState * session_state);
 SuzuStatus rime_session_set_option(RimeCoreState * core_state, RimeSessionState * session_state,
                                    const char * option, bool value, SnapshotData & out_data);
