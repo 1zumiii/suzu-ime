@@ -73,7 +73,7 @@ public:
     int restore(const std::string & path);                     // 并入快照。别的设备上主词典名可能不同，除英文外都并进拼音词
     int export_text(const std::string & name, const std::string & path) const;   // 每行“词、读音、次数”
     int import_text(const std::string & name, const std::string & path);
-    int import_old(const std::string & name);                  // 并入用户目录里另一个名字的旧拼音词库
+    int import_old(const std::string & name);                  // 并入用户目录里旧引擎的词库，名字不必在 dicts() 里
     std::string status_fields() const;                         // 诊断用的 JSON 字段，只有数字与状态
 
 private:

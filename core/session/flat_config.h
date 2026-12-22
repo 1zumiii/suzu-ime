@@ -22,6 +22,7 @@ public:
     std::optional<std::string> get_string(const std::string & key) const override;
     std::vector<std::string> get_list(const std::string & key) const override;
     std::vector<std::string> get_keys(const std::string & key) const override;
+    std::vector<std::string> list_paths(const std::string & key) const;      // 列表各项的完整路径，项本身可以是一组键值
 
 private:
     struct Line { uint32_t at, path, size; };   // 在 text_ 里的位置、路径长度、整行长度。先后次序就是 at 的大小

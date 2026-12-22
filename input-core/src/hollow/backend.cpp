@@ -75,7 +75,8 @@ void adopt_locked(RimeCoreState * st) {
     b.engine = std::make_shared<Engine>(std::exchange(b.ready, nullptr), native::global_state(), &native::ai_backend());
     b.swaps++;
     b.up = true;
-    if (std::exchange(b.announce, false) && st->core->events) st->core->events->post(SUZU_EVENT_DEPLOY_SUCCEEDED, nullptr, "auto");
+    // 换上的这一份之后又有改动、还要再准备一遍：等那一遍的结果
+    if (std::exchange(b.announce, false) && !b.again && st->core->events) st->core->events->post(SUZU_EVENT_DEPLOY_SUCCEEDED, nullptr, "auto");
 }
 
 // 合并配置、准备词典与各种表。只读写文件，不碰正在用的引擎；最后一步才加锁换上
@@ -95,7 +96,7 @@ void prepare(RimeCoreState * st) {
         dicts::Pending p;
         if (b.up && !dicts::read_pending(ud, &p) && !config::changed(b.watch)) {
             b.checked = std::chrono::steady_clock::now();
-            if (b.ready || !st->core->events) return;       // 还没换上的那份换上时会通知
+            if (b.ready || b.again || !st->core->events) return;       // 还没换上的那份换上时会通知
             if (b.rejected) st->core->events->post(SUZU_EVENT_DEPLOY_FAILED, nullptr, b.error);
             else st->core->events->post(SUZU_EVENT_DEPLOY_SUCCEEDED, nullptr, "auto");
             return;
@@ -148,7 +149,7 @@ void prepare(RimeCoreState * st) {
             b.builtin = builtin;
             b.ready = std::move(a);
         }
-        if (b.rejected && st->core->events) st->core->events->post(SUZU_EVENT_DEPLOY_FAILED, nullptr, err);
+        if (b.rejected && !b.again && st->core->events) st->core->events->post(SUZU_EVENT_DEPLOY_FAILED, nullptr, err);
         if (!b.stopping) adopt_locked(st);
     }
 }

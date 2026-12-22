@@ -163,6 +163,7 @@ void test_basic(const fs::path & shared, const fs::path & user) {
     // 配置
     const auto c = h.config("mini");
     CHECK(c && c->get_int("menu/page_size") == 3 && c->get_list("switches/@2/options").size() == 2 && c->get_string("switches/@2/options/@1") == "b_two");
+    CHECK(c && c->list_paths("switches") == (std::vector<std::string>{"switches/@0", "switches/@1", "switches/@2"}) && c->list_paths("menu").empty());
     CHECK(h.config("default") && h.config("default")->get_list("switcher/save_options").size() == 1 && !h.config("nothing"));
     // 重新准备：什么都没改也有结果；改了词典就换上新的，组着的字丢掉
     h.start();
@@ -174,6 +175,14 @@ void test_basic(const fs::path & shared, const fs::path & user) {
     CHECK(h.keys("nihao"));
     CHECK(b.at("昵好") >= 0 && b.at("昵好") < b.at("你好"));
     CHECK(h.option("emoji"));
+    h.clear();
+    // 没有人要求重新准备、只是文件变了：自己换上，不报部署结果
+    b.clear();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    write_text(user / "mini.dict.yaml", read_text(shared / "mini.dict.yaml") + "倪好\tni hao\t9999\n");
+    h.keys("a{Escape}");
+    CHECK(b.wait(Notice::Schema, "mini/小方案") && b.count(Notice::Deploy, "success") == 0);
+    CHECK(h.keys("nihao") && b.at("倪好") >= 0 && b.at("昵好") < 0);
     h.clear();
 }
 
@@ -311,9 +320,9 @@ void test_broken(const fs::path & shared, const fs::path & user) {
     });
     h.start();
     CHECK(h.keys("nihao") && !h.candidates(0, 1).empty() && h.candidates(0, 1)[0].first == "你好");
-    for (int i = 0; i < 400; i++) { { std::lock_guard<std::mutex> lk(mu); if (got.size() > 1) break; } std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
+    for (int i = 0; i < 400; i++) { { std::lock_guard<std::mutex> lk(mu); if (!got.empty()) break; } std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
     std::lock_guard<std::mutex> lk(mu);
-    CHECK(got == (std::vector<std::string>{"start", "failure"}));
+    CHECK(got == std::vector<std::string>{"failure"} && !h.error().empty());
 }
 
 }  // namespace

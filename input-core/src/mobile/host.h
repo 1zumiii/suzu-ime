@@ -16,7 +16,8 @@ namespace suzu::session { class FlatConfig; }
 namespace suzu::input::mobile {
 
 // 编号与 Kotlin 的 RimeMessage.MessageType 一致。
-// Schema 为“ID/名称”，Option 为“名字”或“!名字”（关），Deploy 为 start、success、failure
+// Schema 为“ID/名称”，Option 为“名字”或“!名字”（关），Deploy 为 start、success、failure。
+// 改了文件自动换上时只有 Schema；Deploy 只回应 start() 与 sync()
 enum class Notice { Schema = 1, Option = 2, Deploy = 3 };
 // Option 在调用方的线程上通知，此时调用还没返回；Schema 与 Deploy 可能来自后台线程。通知里可以再调 Host 的函数
 using Listener = std::function<void(Notice, const std::string &)>;
@@ -24,12 +25,16 @@ using Listener = std::function<void(Notice, const std::string &)>;
 class Host {
 public:
     Host(std::string shared_dir, std::string user_dir, std::string version, Listener listener);
-    ~Host();                                    // 等后台线程结束，保存用户词
+    ~Host();
     Host(const Host &) = delete;
     Host & operator=(const Host &) = delete;
 
-    // 在后台合并配置、准备词典，好了换上并通知 Deploy。已经在运行时丢掉组合重新准备：什么都没变时很快，也会通知
+    // 在后台合并配置、准备词典，好了换上并通知 Deploy。已经在运行时丢掉组合重新准备：什么都没变时很快，也会通知。
+    // 第一次启动不通知 start：平时一眨眼就好，前端等久了再提示
     void start();
+    std::string error();                        // 最近一次没成功的原因
+    // 等后台线程结束，保存用户词。之后再调用别的函数都得到空结果
+    void stop();
     // 让各设备的用户词互相并入，并写出本机快照。结果同样用 Deploy 通知；没能开始时返回 false
     bool sync();
 

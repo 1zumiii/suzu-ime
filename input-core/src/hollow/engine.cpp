@@ -308,7 +308,7 @@ int Engine::import_text(const std::string & name, const std::string & path) {
 }
 
 int Engine::import_old(const std::string & name) {
-    const auto w = read_legacy(assets_->user_dir, name, "");
+    const auto w = read_legacy(assets_->user_dir, name, name == assets_->english ? "/" : "");
     if (!w) return -1;
     core_.words().merge(w->entries, w->tick);
     return core_.words().saved() ? static_cast<int>(w->entries.size()) : -1;
@@ -388,6 +388,7 @@ void Session::set_caret(int pos) {
 }
 bool Session::refresh() {
     if (!composing() || !last_.picked.empty() || last_.page || last_.highlighted > 0 || last_.caret != last_.rest.size()) return false;
+    late_ = false;
     return take(s_.refresh(last_.query_id));
 }
 void Session::host_edit(logic::EditKey kind, int count) {

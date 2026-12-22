@@ -1,6 +1,7 @@
 #include "mobile/host.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <filesystem>
 #include <mutex>
@@ -25,21 +26,28 @@ struct Host::Impl {
     SuzuCore core;
     RimeSessionState ss;                        // 由后端登记，要在后端停下之后才能释放
     Listener listener;
-    std::string commit;                         // 由 rime_mu 保护
+    std::atomic<bool> asked{false};             // start() 之后还没有报过结果
+    std::string commit, error;                  // 由 rime_mu 保护
 
     RimeCoreState * st() { return core.rime.get(); }
     bool running() { return core.rime->hollow != nullptr; }
 
-    static void on_event(void * self, SuzuEventType type, SuzuSession *, const char *) {
+    static void on_event(void * self, SuzuEventType type, SuzuSession *, const char * detail) {
         auto & im = *static_cast<Impl *>(self);
+        if (type == SUZU_EVENT_DEPLOY_FAILED || type == SUZU_EVENT_SYNC_FAILED) {
+            std::lock_guard<std::mutex> lk(im.st()->rime_mu);
+            im.error = detail ? detail : "";
+        }
         switch (type) {
         case SUZU_EVENT_DEPLOY_SUCCEEDED: {
             const SnapshotData d = im.view();
             im.listener(Notice::Schema, d.schema_id + "/" + d.schema_name);
-            im.listener(Notice::Deploy, "success");
+            if (im.asked.exchange(false)) im.listener(Notice::Deploy, "success");
             break;
         }
         case SUZU_EVENT_DEPLOY_FAILED:
+            if (im.asked.exchange(false)) im.listener(Notice::Deploy, "failure");
+            break;
         case SUZU_EVENT_SYNC_FAILED: im.listener(Notice::Deploy, "failure"); break;
         case SUZU_EVENT_SYNC_SUCCEEDED: im.listener(Notice::Deploy, "success"); break;
         default: break;
@@ -110,16 +118,24 @@ Host::Host(std::string shared_dir, std::string user_dir, std::string version, Li
     c.rime->core = &c;
 }
 
-Host::~Host() {
+Host::~Host() { stop(); }
+
+void Host::stop() {
     if (impl_->running()) hollow::shutdown(impl_->st());
     impl_->core.events->stop();
 }
 
 void Host::start() {
-    impl_->listener(Notice::Deploy, "start");
+    impl_->asked = true;
     if (!impl_->running()) return hollow::start(impl_->st(), true);
+    impl_->listener(Notice::Deploy, "start");
     clear();                                    // 组着字时不会换上新引擎
     hollow::rebuild(impl_->st());
+}
+
+std::string Host::error() {
+    std::lock_guard<std::mutex> lk(impl_->st()->rime_mu);
+    return impl_->error;
 }
 
 bool Host::sync() {

@@ -95,6 +95,11 @@ std::vector<std::string> FlatConfig::get_list(const std::string & key) const {
             if (auto v = value(key + "/" + std::string(n))) out.push_back(std::move(*v));
     return out;
 }
+std::vector<std::string> FlatConfig::list_paths(const std::string & key) const {
+    std::vector<std::string> out;
+    for (const auto n : children(key)) if (n.substr(0, 1) == "@") out.push_back(key + "/" + std::string(n));
+    return out;
+}
 std::vector<std::string> FlatConfig::get_keys(const std::string & key) const {
     const auto v = children(key);
     if (v.empty() || v[0].substr(0, 1) == "@") return {};
