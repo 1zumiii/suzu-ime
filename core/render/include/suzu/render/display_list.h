@@ -110,6 +110,29 @@ struct DisplayList {
   }
 };
 
+// 编辑器点选用：一条指令属于哪个可设置的元素。数值经 C ABI 传给设置页，只增不改。
+enum class HitKind : uint8_t {
+  kNone = 0,
+  kPanel = 1,
+  kHighlight = 2,
+  kText = 3,
+  kHighlightText = 4,
+  kLabel = 5,
+  kComment = 6,  // 注释文字与推理标识
+  kPreedit = 7,
+  kAiBadge = 8,
+  kPager = 9,
+};
+
+struct HitRegion {
+  HitKind kind = HitKind::kNone;
+  bool selected = false;  // 属于选中候选
+  RectF rect{};           // 与 DrawCommand::rect 同一坐标
+};
+
+// 按绘制顺序列出可点选的区域，第一项是面板；后面的盖在前面的上面。
+std::vector<HitRegion> CollectHitRegions(const DisplayList& list);
+
 // 长期持有的渲染会话：复用 DisplayList 缓冲区，减少每键堆分配
 class RenderSession {
  public:

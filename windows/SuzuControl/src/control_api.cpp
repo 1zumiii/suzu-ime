@@ -338,10 +338,20 @@ void suzu_win_control_free_bytes(uint8_t* buf) {
 
 namespace {
 thread_local std::unique_ptr<suzu::win::tip::CandidateRenderer> g_tl_preview_renderer;
+thread_local std::vector<SuzuControlPreviewRegion> g_tl_preview_regions;
 }  // namespace
 
 void suzu_win_control_release_preview(void) {
   g_tl_preview_renderer.reset();
+  g_tl_preview_regions.clear();
+}
+
+int32_t suzu_win_control_preview_regions(SuzuControlPreviewRegion* out_regions, int32_t capacity) {
+  const int32_t total = static_cast<int32_t>(g_tl_preview_regions.size());
+  if (out_regions != nullptr && capacity > 0) {
+    std::copy_n(g_tl_preview_regions.begin(), std::min(total, capacity), out_regions);
+  }
+  return total;
 }
 
 int32_t suzu_win_control_render_preview(
@@ -365,6 +375,7 @@ int32_t suzu_win_control_render_preview(
   out_result->pbgra_pixels = nullptr;
   out_result->pbgra_size = 0;
   out_result->flags = 0;
+  g_tl_preview_regions.clear();
 
   try {
     suzu::win::tip::AppearanceConfig ap{};
@@ -401,7 +412,8 @@ int32_t suzu_win_control_render_preview(
       suzu::win::protocol::CandidateItem item{};
       item.label = std::to_string(i + 1);
       item.text = kWords[i];
-      if (i == 0) item.comment = "\xE2\x97\x87";  // ◇
+      // 选中和未选中的标识颜色不同，候选够多时各给一个
+      if (i == 0 || (i == 2 && count > 3)) item.comment = "\xE2\x97\x87";  // ◇
       snap.candidates.push_back(std::move(item));
     }
 
@@ -431,6 +443,10 @@ int32_t suzu_win_control_render_preview(
     out_result->panel_h = pv.panel_h;
     out_result->pbgra_pixels = buf;
     out_result->pbgra_size = static_cast<uint32_t>(pv.pbgra.size());
+    for (const auto& r : pv.regions) {
+      g_tl_preview_regions.push_back({static_cast<int32_t>(r.kind), r.rect.left, r.rect.top,
+                                      r.rect.Width(), r.rect.Height()});
+    }
     out_result->flags = (pv.animated ? SUZU_CONTROL_PREVIEW_ANIMATED : 0u) |
                         (pv.scene_failed ? SUZU_CONTROL_PREVIEW_SCENE_FAILED : 0u);
     return SUZU_CONTROL_OK;

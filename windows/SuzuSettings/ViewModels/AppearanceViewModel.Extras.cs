@@ -108,7 +108,7 @@ public sealed partial class AppearanceViewModel
         ["label_font_weight"] = new[] { nameof(LabelWeight) },
         ["badge_offset_x"] = new[] { nameof(BadgeOffsetX) },
         ["badge_offset_y"] = new[] { nameof(BadgeOffsetY) },
-        ["decorations_enabled"] = new[] { nameof(DecorationsEnabled), nameof(DecorationLocked) },
+        ["decorations_enabled"] = new[] { nameof(DecorationsEnabled), nameof(DecorationLocked), nameof(DecorationEditable) },
         ["background_image"] = new[] { nameof(HasBackground), nameof(BackgroundInfo) },
         ["background_source"] = new[] { nameof(HasBackgroundSource) },
         ["background_fit"] = new[]
@@ -172,8 +172,9 @@ public sealed partial class AppearanceViewModel
         }
     }
 
-    /// <summary>个性装饰页的设置项是否锁住：装饰关闭或正在处理图片时。分组仍可展开查看。</summary>
+    /// <summary>个性装饰页的设置项是否锁住：装饰关闭或正在处理图片时。</summary>
     public bool DecorationLocked => !DecorationsEnabled || SkinBusy;
+    public bool DecorationEditable => !DecorationLocked;
 
     /// <summary>正在导入、处理图片或外观包。</summary>
     [CommunityToolkit.Mvvm.ComponentModel.ObservableProperty]
@@ -182,21 +183,13 @@ public sealed partial class AppearanceViewModel
     partial void OnSkinBusyChanged(bool value)
     {
         OnPropertyChanged(nameof(DecorationLocked));
+        OnPropertyChanged(nameof(DecorationEditable));
         OnPropertyChanged(nameof(CanChangeTheme));
+        NotifyHistory();
     }
 
     /// <summary>外观菜单、星夜初雪和装饰开关可用：已读到外观且没有在处理图片。</summary>
     public bool CanChangeTheme => !SkinBusy;
-
-    // ---------------------------------------------------------------- 两页
-
-    /// <summary>当前显示个性装饰页（否则是基础样式页）。只在界面里切换，不保存。</summary>
-    [CommunityToolkit.Mvvm.ComponentModel.ObservableProperty]
-    private bool _showDecorationPage;
-
-    partial void OnShowDecorationPageChanged(bool value) => OnPropertyChanged(nameof(ShowBasicPage));
-
-    public bool ShowBasicPage => !ShowDecorationPage;
 
     // ---------------------------------------------------------------- 分组摘要（收起时显示在标题行右侧）
 

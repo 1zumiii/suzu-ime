@@ -1124,6 +1124,16 @@ bool CandidateRenderer::RenderPreview(const AppearanceConfig& ap,
   out.panel_h = height_;
   out.animated = LiveBackdrop();
   out.scene_failed = scene_failed_;
+  out.regions = suzu::render::CollectHitRegions(dl);
+  const float dx = static_cast<float>(margin_left_ - dl.panel_x);
+  const float dy = static_cast<float>(margin_top_ - dl.panel_y);
+  for (suzu::render::HitRegion& h : out.regions) {
+    // 场景可以把选中候选整个抬高，点选范围跟着走
+    suzu::render::DrawCommand probe{};
+    probe.selected = h.selected;
+    const float lift = scene_ != nullptr ? suzu::render::SceneTextLift(*scene_, probe, scale_) : 0.0f;
+    h.rect = {h.rect.left + dx, h.rect.top + dy - lift, h.rect.right + dx, h.rect.bottom + dy - lift};
+  }
   out.pbgra.resize(bytes);
   std::memcpy(out.pbgra.data(), bits_, bytes);
   return true;

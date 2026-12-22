@@ -433,6 +433,7 @@ public sealed partial class MainWindow : Window
         bool selfScroll = pageType == typeof(AppearancePage);
         PageScroller.VerticalScrollMode = selfScroll ? ScrollMode.Disabled : ScrollMode.Enabled;
         PageScroller.VerticalScrollBarVisibility = selfScroll ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
+        ContentGrid.MaxWidth = selfScroll ? 1500 : 1000;   // 绘境左边是画布、右边是属性栏，用足宽度
         ContentGrid.Padding = selfScroll ? new Thickness(36, 20, 36, 12) : new Thickness(36, 20, 36, 40);
         if (!selfScroll) PageScroller.ChangeView(null, 0, null, disableAnimation: true);
         if (ContentFrame.Navigate(pageType, page, new SuppressNavigationTransitionInfo()) &&

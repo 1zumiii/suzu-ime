@@ -918,4 +918,32 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
   return list_;
 }
 
+std::vector<HitRegion> CollectHitRegions(const DisplayList& list) {
+  std::vector<HitRegion> out;
+  if (list.panel_w <= 0 || list.panel_h <= 0) return out;
+  const float px = static_cast<float>(list.panel_x);
+  const float py = static_cast<float>(list.panel_y);
+  out.push_back({HitKind::kPanel, false,
+                 RectF{px, py, px + static_cast<float>(list.panel_w), py + static_cast<float>(list.panel_h)}});
+  for (const DrawCommand& c : list.commands) {
+    HitKind kind = HitKind::kNone;
+    if (c.kind == DrawOpKind::kDrawText) {
+      switch (c.text_role) {
+        case TextRole::kPreedit: kind = HitKind::kPreedit; break;
+        case TextRole::kLabel: kind = HitKind::kLabel; break;
+        case TextRole::kCandidate: kind = c.selected ? HitKind::kHighlightText : HitKind::kText; break;
+        case TextRole::kComment: kind = HitKind::kComment; break;
+        case TextRole::kPager: kind = HitKind::kPager; break;
+        case TextRole::kAiBadge: kind = HitKind::kAiBadge; break;
+      }
+    } else if (c.kind == DrawOpKind::kDrawMarker) {
+      kind = HitKind::kComment;
+    } else if (c.kind == DrawOpKind::kFillRoundedRect && c.layer == RenderLayer::kHighlight && c.selected) {
+      kind = HitKind::kHighlight;
+    }
+    if (kind != HitKind::kNone && !c.rect.Empty()) out.push_back({kind, c.selected, c.rect});
+  }
+  return out;
+}
+
 }  // namespace suzu::render

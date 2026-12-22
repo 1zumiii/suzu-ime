@@ -288,6 +288,7 @@ public sealed partial class AppearanceViewModel
             }
             _previous = current;
             ApplySettings(next);
+            ResetHistory();
             OnPropertyChanged(nameof(CanRestorePrevious));
             await PruneSkinsAsync();
             Feedback.Show(FeedbackSeverity.Success, successTitle, "");
@@ -368,6 +369,7 @@ public sealed partial class AppearanceViewModel
             }
             _previous = null;
             ApplySettings(previous);
+            ResetHistory();
             OnPropertyChanged(nameof(CanRestorePrevious));
             await PruneSkinsAsync();
             return true;

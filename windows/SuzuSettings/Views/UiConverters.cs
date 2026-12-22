@@ -39,9 +39,6 @@ public static class UiConverters
     private static readonly SolidColorBrush ExperimentalBrush = new(Color.FromArgb(0xFF, 0xF7, 0x63, 0x0C));
     public static Brush AccentBrush(bool experimental) => experimental ? ExperimentalBrush : TransparentBrush;
 
-    public static Orientation PreviewOrientation(bool vertical) =>
-        vertical ? Orientation.Vertical : Orientation.Horizontal;
-
     private static readonly SolidColorBrush TransparentBrush = new(Colors.Transparent);
     private static readonly Dictionary<string, SolidColorBrush> HexBrushes = new(StringComparer.OrdinalIgnoreCase);
 
@@ -75,8 +72,6 @@ public static class UiConverters
     }
 
     public static CornerRadius Radius(double r) => new(Math.Max(0, r));
-
-    public static Thickness Pad(double x, double y) => new(x, y, x, y);
 
     /// <summary>空串用默认字体，与候选框一致：安装目录 share\fonts 里内置的霞鹜新晰黑，没有这个文件时用微软雅黑 UI。</summary>
     public static FontFamily Font(string? family) =>

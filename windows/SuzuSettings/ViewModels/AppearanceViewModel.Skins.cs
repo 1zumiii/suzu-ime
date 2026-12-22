@@ -64,9 +64,11 @@ public sealed partial class AppearanceViewModel
         {
             _x = before;
             NotifyAllExtras();
+            ResetHistory();
             await RemoveUnreferencedAsync(created);
             return false;
         }
+        ResetHistory();
         await RemoveUnreferencedAsync(obsolete);
         return true;
     }

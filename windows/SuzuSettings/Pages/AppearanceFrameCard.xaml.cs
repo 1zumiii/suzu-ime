@@ -8,7 +8,7 @@ using SuzuSettings.ViewModels;
 
 namespace SuzuSettings.Pages;
 
-/// <summary>“个性装饰”页的边缘装饰一组。九宫格的八个按钮在 <see cref="RebuildPieces"/> 里按 PieceCells 重建。</summary>
+/// <summary>属性栏里的边缘装饰。九宫格的八个按钮在 <see cref="RebuildPieces"/> 里按 PieceCells 重建。</summary>
 public sealed partial class AppearanceFrameCard : UserControl
 {
     // PieceCells 的顺序：左上、上、右上、左、右、左下、下、右下；对应九宫格的 (行, 列)。
@@ -90,7 +90,7 @@ public sealed partial class AppearanceFrameCard : UserControl
     /// <summary>有图时显示缩略图，没图时显示位置名称。</summary>
     private static UIElement PieceContent(FramePieceCell cell)
     {
-        // TODO(windows): 像素画缩略图在 Image 里会被平滑缩放，与 DecorPreviewLayer 同一个问题。
+        // TODO(windows): 像素画缩略图在 Image 里会被平滑缩放。
         if (cell.HasImage && File.Exists(cell.ImagePath))
         {
             return new Image

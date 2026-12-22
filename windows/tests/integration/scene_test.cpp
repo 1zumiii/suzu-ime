@@ -117,9 +117,24 @@ int Run(const fs::path& themes, const fs::path& temp) {
     return r.RenderPreview(ap, user, dpi, false, Sample(), out);
   };
 
+  // 点选区域：第一项是候选框本身，其余都有大小且落在图内
+  auto regions_ok = [](const Preview& p) {
+    using suzu::render::HitKind;
+    if (p.regions.empty() || p.regions[0].kind != HitKind::kPanel) return false;
+    const suzu::render::RectF& panel = p.regions[0].rect;
+    if (panel.left != p.panel_x || panel.top != p.panel_y || panel.Width() != p.panel_w || panel.Height() != p.panel_h) return false;
+    bool text = false;
+    for (const suzu::render::HitRegion& h : p.regions) {
+      if (h.rect.Empty() || h.rect.left < 0 || h.rect.top < 0 || h.rect.right > p.full_w || h.rect.bottom > p.full_h) return false;
+      text |= h.kind == HitKind::kHighlightText;
+    }
+    return text;
+  };
+
   Preview plain;
   AppearanceConfig base;
   CHECK(preview(base, plain) && !plain.animated && !plain.scene_failed);
+  CHECK(regions_ok(plain));
   Dump("plain", plain.full_w, plain.full_h, plain.pbgra.data());
 
   // 找不到主题：与普通样式逐像素相同，并如实报告
@@ -147,6 +162,7 @@ int Run(const fs::path& themes, const fs::path& temp) {
       c.shadow_mode = tip::ShadowMode::kCustom;
       c.border_width = 4;
       CHECK(preview(c, got) && !got.scene_failed);
+      CHECK(regions_ok(got));
       AppearanceConfig p = c;
       p.scene_theme.clear();
       if (!forced.empty()) p.render_template = forced;
@@ -181,10 +197,12 @@ int Run(const fs::path& themes, const fs::path& temp) {
     AppearanceConfig c;
     c.scene_theme = "frosted_glass";
     Preview own, ignored, tinted, still;
+    c.scene_speed = 0;   // 逐像素比较要停住动画，否则两次出图的时刻不同
     CHECK(preview(c, own));
     c.theme = tip::ThemeMode::kCustom;
     c.highlight_text = 0xFF0000FF;
     CHECK(preview(c, ignored) && ignored.pbgra == own.pbgra);
+    c.scene_speed = 1;
     c.scene_custom_colors = true;
     c.panel_bg = 0x208020FF;
     CHECK(preview(c, tinted) && tinted.pbgra != own.pbgra && tinted.animated);

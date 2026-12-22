@@ -6,7 +6,7 @@ using SuzuSettings.Services;
 
 namespace SuzuSettings.Views;
 
-/// <summary>折叠卡片里的一行：左边标题（可带一行说明），右边控件。</summary>
+/// <summary>属性栏里的一行：左边标题（可带一行说明），右边控件。</summary>
 [ContentProperty(Name = nameof(Control))]
 public sealed class SettingRow : UserControl
 {
@@ -70,7 +70,7 @@ public sealed class SettingRow : UserControl
 }
 
 /// <summary>
-/// 一行滑块：左边标题，右边滑块和当前值（带单位）。<see cref="Value"/> 可以 TwoWay 绑定到视图模型，
+/// 一项滑块：上面是标题和当前值（带单位），下面是滑块。<see cref="Value"/> 可以 TwoWay 绑定到视图模型，
 /// 视图模型按范围和步长收好后再回传。
 /// </summary>
 public sealed class SliderRow : UserControl
@@ -94,10 +94,9 @@ public sealed class SliderRow : UserControl
         nameof(Unit), typeof(string), typeof(SliderRow), new PropertyMetadata("", (d, _) => ((SliderRow)d).Refresh()));
 
     private readonly TextBlock _title = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
-    private readonly Slider _slider = new() { Width = 200, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Slider _slider = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly TextBlock _value = new()
     {
-        Width = 64,
         VerticalAlignment = VerticalAlignment.Center,
         TextAlignment = TextAlignment.Right,
     };
@@ -110,15 +109,17 @@ public sealed class SliderRow : UserControl
             if (_syncing) return;
             Value = e.NewValue;
         };
-        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        right.Children.Add(_slider);
-        right.Children.Add(_value);
-        var grid = new Grid { ColumnSpacing = 16, MinHeight = 36 };
+        var grid = new Grid { ColumnSpacing = 12 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.Children.Add(_title);
-        Grid.SetColumn(right, 1);
-        grid.Children.Add(right);
+        Grid.SetColumn(_value, 1);
+        grid.Children.Add(_value);
+        Grid.SetRow(_slider, 1);
+        Grid.SetColumnSpan(_slider, 2);
+        grid.Children.Add(_slider);
         Content = grid;
         Refresh();
     }

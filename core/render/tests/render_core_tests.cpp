@@ -856,6 +856,41 @@ void TestSceneThemeStrictAndBinding() {
   }
 }
 
+void TestHitRegions() {
+  using namespace suzu::render;
+  CandidateSnapshot snap;
+  snap.preedit = "ni hao";
+  snap.ai_badge = "AI";
+  snap.highlighted = 1;
+  snap.is_last_page = false;
+  snap.candidates = {{"1", "你好", ""}, {"2", "拟好", "\xE2\x97\x87"}, {"3", "泥嚎", ""}};
+  Appearance ap;
+  ap.show_preedit = true;
+  ap.show_ai_badge = true;
+  ap.show_pager = true;
+  auto measure = [](std::string_view t, TextRole, float px, int) {
+    return TextMetrics{static_cast<float>(t.size()) * px * 0.3f, px * 1.2f, px};
+  };
+  RenderSession session;
+  const DisplayList& dl = session.Build(snap, ap, 1.5f, measure);
+  const std::vector<HitRegion> hits = CollectHitRegions(dl);
+  CHECK(!hits.empty() && hits.front().kind == HitKind::kPanel);
+  int n[10] = {};
+  RectF highlight{};
+  for (const HitRegion& h : hits) {
+    ++n[static_cast<int>(h.kind)];
+    CHECK(!h.rect.Empty());
+    if (h.kind == HitKind::kHighlight) highlight = h.rect;
+    // 选中候选的内容都在选中框里，且排在它后面
+    if (h.selected && h.kind != HitKind::kHighlight) {
+      CHECK(!highlight.Empty() && h.rect.left >= highlight.left && h.rect.right <= highlight.right);
+    }
+  }
+  CHECK(n[0] == 0 && n[1] == 1 && n[2] == 1 && n[3] == 2 && n[4] == 1 && n[5] == 3 && n[6] == 1);
+  CHECK(n[7] == 1 && n[8] == 1 && n[9] == 2);
+  CHECK(CollectHitRegions(DisplayList{}).empty());
+}
+
 }  // namespace
 
 int main() {
@@ -874,6 +909,7 @@ int main() {
   TestGlbImport();
   TestSceneModelRepaint();
   TestSceneThemeStrictAndBinding();
+  TestHitRegions();
   if (g_failed == 0) {
     std::cout << "suzu_render_tests: ALL PASSED\n";
     return 0;

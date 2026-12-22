@@ -60,6 +60,7 @@ class CandidateRenderer {
     int panel_h = 0;
     bool animated = false;      // 底板持续变化，需要按帧重画
     bool scene_failed = false;  // 选了场景主题但读不出来
+    std::vector<suzu::render::HitRegion> regions;  // 可点选的元素，整张图的物理像素
     std::vector<uint8_t> pbgra;
   };
 

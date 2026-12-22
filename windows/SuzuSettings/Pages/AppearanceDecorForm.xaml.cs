@@ -6,7 +6,7 @@ using SuzuSettings.Views;
 
 namespace SuzuSettings.Pages;
 
-/// <summary>方寸绘境的“个性装饰”页，由 <see cref="AppearancePage"/> 放在共用预览下面。</summary>
+/// <summary>属性栏里的背景图片、小挂件、边缘装饰，由 <see cref="AppearanceInspector"/> 按选中的元素显示。</summary>
 public sealed partial class AppearanceDecorForm : UserControl
 {
     public AppearanceDecorForm()

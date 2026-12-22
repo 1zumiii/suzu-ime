@@ -3,15 +3,13 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ui="using:SuzuSettings.Views">
-    <!-- “个性装饰”页的边缘装饰一组（Mac 的 FrameSection）。整张图：导入后识别四角和四边；
+    <!-- 属性栏里的边缘装饰（Mac 的 FrameSection）。整张图：导入后识别四角和四边；
          分块：九宫格里选一个位置，单独导入图片和调参数。九宫格在代码里按 PieceCells 重建。 -->
-    <ui:FoldCard Title="边缘装饰" FoldId="appearance.frame"
-                 Summary="{x:Bind ViewModel.FrameSummary, Mode=OneWay}"
-                 Locked="{x:Bind ViewModel.DecorationLocked, Mode=OneWay}"
-                 Footer="{x:Bind FrameFooter(ViewModel.IsFramePieces), Mode=OneWay}">
+    <ContentControl IsTabStop="False" HorizontalContentAlignment="Stretch"
+                    IsEnabled="{x:Bind ViewModel.DecorationEditable, Mode=OneWay}">
         <StackPanel Spacing="10">
             <ui:SettingRow Title="导入方式">
-                <ComboBox Width="150" SelectedIndex="{x:Bind ViewModel.FrameModeIndex, Mode=TwoWay}">
+                <ComboBox Width="140" SelectedIndex="{x:Bind ViewModel.FrameModeIndex, Mode=TwoWay}">
                     <ComboBoxItem Content="整张图" />
                     <ComboBoxItem Content="分块" />
                 </ComboBox>
@@ -45,7 +43,7 @@
                     <ui:SliderRow Title="距底部" Minimum="0" Maximum="128" Step="1" Unit="px" Value="{x:Bind ViewModel.FrameSliceBottom, Mode=TwoWay}" />
                     <ui:SliderRow Title="距左侧" Minimum="0" Maximum="128" Step="1" Unit="px" Value="{x:Bind ViewModel.FrameSliceLeft, Mode=TwoWay}" />
                     <ui:SettingRow Title="铺设方式">
-                        <ComboBox Width="150" SelectedIndex="{x:Bind ViewModel.FrameEdgeIndex, Mode=TwoWay}">
+                        <ComboBox Width="140" SelectedIndex="{x:Bind ViewModel.FrameEdgeIndex, Mode=TwoWay}">
                             <ComboBoxItem Content="平铺" />
                             <ComboBoxItem Content="拉伸" />
                         </ComboBox>
@@ -97,7 +95,7 @@
                 </ui:SettingRow>
                 <StackPanel Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SelectedPieceExists), Mode=OneWay}">
                     <ui:SettingRow Title="铺设方式" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowPieceEdge), Mode=OneWay}">
-                        <ComboBox Width="150" SelectedIndex="{x:Bind ViewModel.PieceEdgeIndex, Mode=TwoWay}">
+                        <ComboBox Width="140" SelectedIndex="{x:Bind ViewModel.PieceEdgeIndex, Mode=TwoWay}">
                             <ComboBoxItem Content="平铺" />
                             <ComboBoxItem Content="拉伸" />
                         </ComboBox>
@@ -118,6 +116,7 @@
                     </ui:SettingRow>
                 </StackPanel>
             </StackPanel>
+            <TextBlock Style="{StaticResource CardDescriptionStyle}" Margin="0,12,0,0" Text="{x:Bind FrameFooter(ViewModel.IsFramePieces), Mode=OneWay}" />
         </StackPanel>
-    </ui:FoldCard>
+    </ContentControl>
 </UserControl>

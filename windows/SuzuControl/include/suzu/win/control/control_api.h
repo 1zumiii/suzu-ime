@@ -104,6 +104,21 @@ SUZU_WIN_CONTROL_API int32_t suzu_win_control_render_preview(
     int32_t page_size,
     SuzuControlPreviewResult* out_result);
 
+// One clickable element of the preview, in physical pixels of the full image.
+typedef struct SuzuControlPreviewRegion {
+  int32_t kind;  // suzu::render::HitKind
+  float x;
+  float y;
+  float w;
+  float h;
+} SuzuControlPreviewRegion;
+
+// Copies the regions of the last preview rendered on this thread, in drawing order (later ones are on top).
+// Returns the total count; pass capacity 0 to query it.
+SUZU_WIN_CONTROL_API int32_t suzu_win_control_preview_regions(
+    SuzuControlPreviewRegion* out_regions,
+    int32_t capacity);
+
 #ifdef __cplusplus
 }
 #endif

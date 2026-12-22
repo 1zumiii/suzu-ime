@@ -1,37 +1,26 @@
 using System.ComponentModel;
-using System.Runtime.InteropServices.WindowsRuntime;
-using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Navigation;
-using SuzuSettings.Models;
 using SuzuSettings.Services;
 using SuzuSettings.ViewModels;
 using SuzuSettings.Views;
-using Windows.UI;
 
 namespace SuzuSettings.Pages;
 
-/// <summary>方寸绘境：共用的实时预览，下面是“基础样式”“个性装饰”两页表单。</summary>
+/// <summary>方寸绘境：左边是可以点选的画布，右边是选中元素的设置。</summary>
 public sealed partial class AppearancePage : Page
 {
+    private const double SideBySideWidth = 720;   // 比这窄时设置放到画布下面
+
     public AppearancePage()
     {
         InitializeComponent();
-        ActualThemeChanged += (_, _) =>
-        {
-            SyncSystemTheme();
-            ApplyBackdrop();
-        };
-        FrontLayer.WidgetMoved += (left, width, boxWidth, yUp) => ViewModel?.MoveWidget(left, width, boxWidth, yUp);
+        ActualThemeChanged += (_, _) => SyncSystemTheme();
     }
 
     public AppearanceViewModel? ViewModel { get; private set; }
-    private bool _nativePreviewQueued;
-    private WriteableBitmap? _nativeBitmap;
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _previewAnimTimer;
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
@@ -44,119 +33,25 @@ public sealed partial class AppearancePage : Page
             SyncSystemTheme();
         }
         Bindings.Update();
-        BasicForm.Attach(ViewModel);
-        DecorForm.Attach(ViewModel);
-        QueueNativePreview();
-        UpdatePreviewAnimTimer();
+        Inspector.Attach(ViewModel);
+        Stage.Attach(ViewModel);
     }
 
     // Frame 每次导航都会新建页面，而视图模型是同一个。离开时停掉 x:Bind 的监听，
     // 否则已卸载的旧页面仍会响应视图模型的变更（外观页因此出现过越界崩溃）。
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
-        StopPreviewAnimTimer();
-        NativePreviewRenderer.Release();
-        if (ViewModel != null)
-        {
-            ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
-        }
+        if (ViewModel != null) ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        Stage.Detach();
+        Inspector.Detach();
         Bindings.StopTracking();
-        BasicForm.Detach();
-        DecorForm.Detach();
         base.OnNavigatedFrom(e);
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        QueueNativePreview();
-        UpdatePreviewAnimTimer();
-    }
-
-    /// <summary>上一帧预览的底板是否在动（场景里有运动，或实验光场），由原生渲染器给出。</summary>
-    private bool _previewAnimated;
-
-    private void UpdatePreviewAnimTimer()
-    {
-        bool shouldAnimate = NativePreviewRenderer.IsAvailable && ViewModel is not null &&
-            (_previewAnimated ||
-             (ViewModel.DecorationsEnabled && ViewModel.ToSettings().Extras.Flag("background_scroll")));
-        if (!shouldAnimate)
-        {
-            StopPreviewAnimTimer();
-            return;
-        }
-        if (_previewAnimTimer is null)
-        {
-            _previewAnimTimer = DispatcherQueue.CreateTimer();
-            _previewAnimTimer.Interval = TimeSpan.FromMilliseconds(33);
-            _previewAnimTimer.IsRepeating = true;
-            _previewAnimTimer.Tick += (_, _) => RefreshNativePreview();
-        }
-        if (!_previewAnimTimer.IsRunning)
-        {
-            _previewAnimTimer.Start();
-        }
-    }
-
-    private void StopPreviewAnimTimer()
-    {
-        if (_previewAnimTimer is not null)
-        {
-            _previewAnimTimer.Stop();
-        }
-    }
-
-    private void QueueNativePreview()
-    {
-        if (!NativePreviewRenderer.IsAvailable || ViewModel is null || _nativePreviewQueued) return;
-        _nativePreviewQueued = true;
-        DispatcherQueue.TryEnqueue(() =>
-        {
-            _nativePreviewQueued = false;
-            RefreshNativePreview();
-        });
-    }
-
-    private void RefreshNativePreview()
-    {
-        if (ViewModel is not { } vm || !NativePreviewRenderer.IsAvailable)
-        {
-            NativePreviewHost.Visibility = Visibility.Collapsed;
-            FallbackPreviewHost.Visibility = Visibility.Visible;
-            return;
-        }
-        double scale = XamlRoot?.RasterizationScale ?? 1.0;
-        if (scale <= 0.0) scale = 1.0;
-        uint dpi = (uint)Math.Max(96, Math.Round(96.0 * scale));
-        string json = JsonSerializer.Serialize(AppearanceFormat.ToFlat(vm.ToSettings()));
-        if (!NativePreviewRenderer.TryRender(json, vm.UserDir, dpi, vm.SystemIsDark, vm.EffectivePageSize, out var frame) ||
-            frame is null)
-        {
-            NativePreviewHost.Visibility = Visibility.Collapsed;
-            FallbackPreviewHost.Visibility = Visibility.Visible;
-            return;
-        }
-
-        if (_nativeBitmap is null || _nativeBitmap.PixelWidth != frame.FullWidth || _nativeBitmap.PixelHeight != frame.FullHeight)
-        {
-            _nativeBitmap = new WriteableBitmap(frame.FullWidth, frame.FullHeight);
-            NativePreviewImage.Source = _nativeBitmap;
-        }
-        using (Stream stream = _nativeBitmap.PixelBuffer.AsStream())
-        {
-            stream.Write(frame.PbgraPixels, 0, frame.PbgraPixels.Length);
-        }
-        _nativeBitmap.Invalidate();
-        NativePreviewImage.Width = frame.FullWidth / scale;
-        NativePreviewImage.Height = frame.FullHeight / scale;
-        NativePreviewHost.Visibility = Visibility.Visible;
-        FallbackPreviewHost.Visibility = Visibility.Collapsed;
-        vm.SceneFailed = frame.SceneFailed;
-        if (_previewAnimated != frame.Animated)
-        {
-            _previewAnimated = frame.Animated;
-            UpdatePreviewAnimTimer();
-        }
+        if (e.PropertyName == nameof(AppearanceViewModel.SelectedElement))
+            InspectorScroller.ChangeView(null, 0, null, disableAnimation: true);
     }
 
     /// <summary>“跟随系统”时预览按设置程序当前的深浅色画。</summary>
@@ -165,65 +60,41 @@ public sealed partial class AppearancePage : Page
         if (ViewModel != null) ViewModel.SystemIsDark = ThemeBrushes.IsDark(this);
     }
 
-    // ---------------------------------------------------------------- 预览
-
-    /// <summary>装饰层按候选框的实际大小重画（背景图在边框内侧，边缘装饰和挂件以候选框外缘为准）。</summary>
-    private void Panel_SizeChanged(object sender, SizeChangedEventArgs e)
+    private void Root_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        Thickness b = PanelBorder.BorderThickness;
-        BackLayer.SetBox(Math.Max(0, e.NewSize.Width - b.Left - b.Right), Math.Max(0, e.NewSize.Height - b.Top - b.Bottom));
-        FrontLayer.SetBox(e.NewSize.Width, e.NewSize.Height);
+        bool side = e.NewSize.Width >= SideBySideWidth;
+        InspectorColumn.Width = new GridLength(side ? 340 : 0);
+        CanvasRow.Height = new GridLength(side ? 1 : 2, GridUnitType.Star);
+        InspectorRow.Height = side ? new GridLength(0) : new GridLength(3, GridUnitType.Star);
+        Root.ColumnSpacing = side ? 12 : 0;
+        Root.RowSpacing = side ? 0 : 12;
+        Grid.SetColumn(InspectorCard, side ? 1 : 0);
+        Grid.SetRow(InspectorCard, side ? 0 : 1);
     }
 
-    /// <summary>预览背景：跟随系统、浅色、深色（Mac 的 PreviewBackdrop），只影响预览区底色。</summary>
-    private void Backdrop_Changed(object sender, SelectionChangedEventArgs e) => ApplyBackdrop();
-
-    private void ApplyBackdrop()
+    private void Zoom_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (Backdrop == null || BackdropBox == null) return;
-        Backdrop.Background = BackdropBox.SelectedIndex switch
-        {
-            1 => new SolidColorBrush(Color.FromArgb(0xFF, 0xE8, 0xE5, 0xDD)),
-            2 => new SolidColorBrush(Color.FromArgb(0xFF, 0x24, 0x24, 0x24)),
-            _ => ThemeBrushes.IsDark(this)
-                ? (Brush)Application.Current.Resources["LayerOnMicaBaseAltFillColorDefaultBrush"]
-                : new SolidColorBrush(Color.FromArgb(0xFF, 0xE8, 0xE5, 0xDD)),
-        };
+        if (Stage != null) Stage.Zoom = ZoomBox.SelectedIndex switch { 1 => 1.5, 2 => 2, _ => 1 };
     }
 
-    /// <summary>有自定义描边时按四边粗细画，否则只在系统默认阴影下画 1 px 配色边框（与候选框相同）。</summary>
-    public static Thickness BorderFor(PanelLook look) =>
-        look.HasBorder ? new Thickness(look.Left, look.Top, look.Right, look.Bottom)
-        : look.PaletteBorder ? new Thickness(1) : new Thickness(0);
-
-    public static Brush BorderBrushFor(PanelLook look, string paletteBorder) =>
-        UiConverters.HexBrush(look.HasBorder ? look.BorderColor : paletteBorder);
-
-    /// <summary>选中候选的阴影：四周外扩 outset，再按偏移移动（向右、向下为正）。</summary>
-    public static Thickness ShadowMargin(double outset, double x, double y) =>
-        new(-outset + x, -outset + y, -outset - x, -outset - y);
-
-    public static Visibility HasText(string text) =>
-        string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
-
-    // ---------------------------------------------------------------- 两页
-
-    private void BasicTab_Checked(object sender, RoutedEventArgs e)
+    /// <summary>只影响画布底色，不改外观。</summary>
+    private void Backdrop_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (ViewModel != null) ViewModel.ShowDecorationPage = false;
+        if (Stage != null) Stage.BackdropIndex = BackdropBox.SelectedIndex;
     }
 
-    private void DecorTab_Checked(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel != null) ViewModel.ShowDecorationPage = true;
-    }
+    private void Undo_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) =>
+        args.Handled = RunHistory(ViewModel?.UndoCommand);
 
-    private void Preset_Click(object sender, RoutedEventArgs e)
+    private void Redo_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) =>
+        args.Handled = RunHistory(ViewModel?.RedoCommand);
+
+    /// <summary>正在输入框里打字时，把快捷键留给输入框自己。</summary>
+    private bool RunHistory(System.Windows.Input.ICommand? command)
     {
-        if (sender is FrameworkElement { Tag: AppearancePreset preset })
-        {
-            ViewModel?.ApplyPresetCommand.Execute(preset);
-        }
+        if (command is null || FocusManager.GetFocusedElement(XamlRoot) is TextBox) return false;
+        if (command.CanExecute(null)) command.Execute(null);
+        return true;
     }
 
     // ---------------------------------------------------------------- 外观包

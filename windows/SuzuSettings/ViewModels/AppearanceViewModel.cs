@@ -475,6 +475,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
         if (s == null || cancellationToken.IsCancellationRequested) return;
         ApplySettings(s);
         _loaded = true;
+        if (ToSettings() != _settled) ResetHistory();   // 切走再切回来，外观没变就保留撤销记录
     }
 
     /// <summary>把一份外观整体换进来（读取、开关装饰、导入外观包、恢复上一次的外观），不触发保存。</summary>
@@ -524,6 +525,12 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     private void ScheduleSave()
     {
         if (_loading || !_loaded) return;
+        NoteEdit();
+        QueueSave();
+    }
+
+    private void QueueSave()
+    {
         _saveCts?.Cancel();
         _saveCts?.Dispose();
         var cts = new CancellationTokenSource();
@@ -541,6 +548,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
         {
             return;
         }
+        SettleEdit();
         // 一次只发一个保存；排队时又有新改动就让给新的那次（它取的是最新值）。
         await _saveGate.WaitAsync();
         try

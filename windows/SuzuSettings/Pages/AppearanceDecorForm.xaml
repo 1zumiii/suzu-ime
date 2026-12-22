@@ -4,13 +4,15 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ui="using:SuzuSettings.Views"
     xmlns:local="using:SuzuSettings.Pages">
-    <!-- 方寸绘境的“个性装饰”页：背景图片、小挂件、边缘装饰。分组与文案照 Mac 的 SkinSections、FrameSection。
-         关闭个性装饰或正在处理图片时，三组的设置项锁住（DecorationLocked），标题行仍可折叠。 -->
-    <StackPanel Spacing="10">
-        <ui:FoldCard Title="背景图片" FoldId="appearance.background" DefaultExpanded="True"
-                     Summary="{x:Bind ViewModel.BackgroundSummary, Mode=OneWay}"
-                     Locked="{x:Bind ViewModel.DecorationLocked, Mode=OneWay}"
-                     Footer="横向长图可选“适应高度”。开启自动滚动后，图片会向左循环滚动。文字看不清时，可加深或调淡蒙版。">
+    <!-- 属性栏里的背景图片、小挂件、边缘装饰。关闭个性装饰或正在处理图片时，设置项锁住（DecorationEditable）。 -->
+    <StackPanel Spacing="14">
+        <ui:SettingRow Title="启用个性装饰" Description="开启和关闭时各用一套基础样式，图片和参数都会保留。">
+            <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}"
+                          IsOn="{x:Bind ViewModel.DecorationsEnabled, Mode=TwoWay}" />
+        </ui:SettingRow>
+        <ContentControl IsTabStop="False" HorizontalContentAlignment="Stretch"
+                        IsEnabled="{x:Bind ViewModel.DecorationEditable, Mode=OneWay}"
+                        Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Background'), Mode=OneWay}">
             <StackPanel Spacing="10">
                 <ui:SettingRow Title="图片"
                                Description="{x:Bind ui:UiConverters.ImageStatus(ViewModel.HasBackground, ViewModel.BackgroundInfo), Mode=OneWay}">
@@ -27,7 +29,7 @@
                 </ui:SettingRow>
                 <StackPanel Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasBackground), Mode=OneWay}">
                     <ui:SettingRow Title="填充方式">
-                        <ComboBox Width="150" SelectedIndex="{x:Bind ViewModel.BackgroundFitIndex, Mode=TwoWay}">
+                        <ComboBox Width="140" SelectedIndex="{x:Bind ViewModel.BackgroundFitIndex, Mode=TwoWay}">
                             <ComboBoxItem Content="适应高度" />
                             <ComboBoxItem Content="铺满" />
                             <ComboBoxItem Content="完整显示" />
@@ -36,14 +38,14 @@
                     </ui:SettingRow>
                     <StackPanel Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowBackgroundAlign), Mode=OneWay}">
                         <ui:SettingRow Title="对齐">
-                            <ComboBox Width="150" SelectedIndex="{x:Bind ViewModel.BackgroundAlignIndex, Mode=TwoWay}">
+                            <ComboBox Width="140" SelectedIndex="{x:Bind ViewModel.BackgroundAlignIndex, Mode=TwoWay}">
                                 <ComboBoxItem Content="左对齐" />
                                 <ComboBoxItem Content="居中" />
                                 <ComboBoxItem Content="右对齐" />
                             </ComboBox>
                         </ui:SettingRow>
                         <ui:SettingRow Title="图片宽度不足时">
-                            <ComboBox Width="150" SelectedIndex="{x:Bind ViewModel.BackgroundRepeatIndex, Mode=TwoWay}">
+                            <ComboBox Width="140" SelectedIndex="{x:Bind ViewModel.BackgroundRepeatIndex, Mode=TwoWay}">
                                 <ComboBoxItem Content="显示底色" />
                                 <ComboBoxItem Content="重复平铺" />
                             </ComboBox>
@@ -60,13 +62,13 @@
                     <ui:SliderRow Title="蒙版不透明度" Minimum="0" Maximum="95" Step="5" Unit="%"
                                   Value="{x:Bind ViewModel.BackgroundMaskPercent, Mode=TwoWay}" />
                 </StackPanel>
+                <TextBlock Style="{StaticResource CardDescriptionStyle}" Margin="0,12,0,0" Text="横向长图可选“适应高度”。开启自动滚动后，图片会向左循环滚动。文字看不清时，可加深或调淡蒙版。" />
             </StackPanel>
-        </ui:FoldCard>
+        </ContentControl>
 
-        <ui:FoldCard Title="小挂件" FoldId="appearance.widget"
-                     Summary="{x:Bind ViewModel.WidgetSummary, Mode=OneWay}"
-                     Locked="{x:Bind ViewModel.DecorationLocked, Mode=OneWay}"
-                     Footer="拖动预览中的挂件即可调整位置。挂件只在候选词出现时显示。支持 PNG、GIF 和 APNG，动图会循环播放。">
+        <ContentControl IsTabStop="False" HorizontalContentAlignment="Stretch"
+                        IsEnabled="{x:Bind ViewModel.DecorationEditable, Mode=OneWay}"
+                        Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Widget'), Mode=OneWay}">
             <StackPanel Spacing="10">
                 <ui:SettingRow Title="图片"
                                Description="{x:Bind ui:UiConverters.ImageStatus(ViewModel.HasWidget, ViewModel.WidgetInfo), Mode=OneWay}">
@@ -92,7 +94,7 @@
                     <ui:SliderRow Title="缩放" Minimum="40" Maximum="400" Step="5" Unit="%"
                                   Value="{x:Bind ViewModel.WidgetScalePercent, Mode=TwoWay}" />
                     <ui:SettingRow Title="对齐方式">
-                        <ComboBox Width="150" SelectedIndex="{x:Bind ViewModel.WidgetAnchorIndex, Mode=TwoWay}">
+                        <ComboBox Width="140" SelectedIndex="{x:Bind ViewModel.WidgetAnchorIndex, Mode=TwoWay}">
                             <ComboBoxItem Content="左侧" />
                             <ComboBoxItem Content="居中" />
                             <ComboBoxItem Content="右侧" />
@@ -106,9 +108,11 @@
                     <ui:SliderRow Title="垂直偏移" Minimum="-160" Maximum="160" Step="1" Unit="px"
                                   Value="{x:Bind ViewModel.WidgetY, Mode=TwoWay}" />
                 </StackPanel>
+                <TextBlock Style="{StaticResource CardDescriptionStyle}" Margin="0,12,0,0" Text="拖动画布上的挂件即可调整位置。挂件只在候选词出现时显示。支持 PNG、GIF 和 APNG，动图会循环播放。" />
             </StackPanel>
-        </ui:FoldCard>
+        </ContentControl>
 
-        <local:AppearanceFrameCard x:Name="FrameCard" />
+        <local:AppearanceFrameCard x:Name="FrameCard"
+                                   Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Frame'), Mode=OneWay}" />
     </StackPanel>
 </UserControl>
