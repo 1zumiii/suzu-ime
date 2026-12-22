@@ -36,6 +36,84 @@ enum SkinChecks {
                   "Merged badge moves too")
     }
 
+    /// 只设一边时，描边不沿圆角跑到相邻的边上；对照 Windows 的 TestPanelBorderPerSide
+    private static func checkBorderPerSide() throws {
+        func draw(radius: CGFloat, scale: CGFloat = 1, _ set: (inout AppearanceSettings) -> Void) -> [UInt8] {
+            var s = AppearanceSettings()
+            set(&s)
+            var px = [UInt8](repeating: 0, count: 200 * 60)
+            px.withUnsafeMutableBytes { buf in
+                let ctx = CGContext(data: buf.baseAddress, width: 200, height: 60, bitsPerComponent: 8, bytesPerRow: 200,
+                                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+                ctx.translateBy(x: 0, y: 60)     // 内存第一行是上边
+                ctx.scaleBy(x: scale, y: -scale)
+                ctx.setFillColor(gray: 1, alpha: 1)
+                if let path = PanelBorder.path(size: CGSize(width: 200 / scale, height: 60 / scale), radius: radius, insets: s, flipped: true) {
+                    ctx.addPath(path)
+                    ctx.fillPath(using: .evenOdd)
+                }
+            }
+            return px
+        }
+        func maxIn(_ a: [UInt8], _ x0: Int, _ y0: Int, _ x1: Int, _ y1: Int) -> UInt8 {
+            var m: UInt8 = 0
+            for y in y0..<y1 { for x in x0..<x1 { m = max(m, a[y * 200 + x]) } }
+            return m
+        }
+        func side(_ t: Double, _ r: Double, _ b: Double, _ l: Double) -> (inout AppearanceSettings) -> Void {
+            { $0.borderPerSide = true; ($0.borderTop, $0.borderRight, $0.borderBottom, $0.borderLeft) = (t, r, b, l) }
+        }
+        for radius in [0.0, 6, 16] {
+            for scale in [1.0, 1.25, 2] {
+                let reach = Int((max(radius, 4) * scale).rounded(.up)), note = "radius \(radius), scale \(scale)"
+                var a = draw(radius: radius, scale: scale, side(0, 0, 0, 4))
+                try check(a[30 * 200 + 1] == 255 && maxIn(a, reach + 1, 0, 200, 60) <= 2, "left border only, \(note)")
+                a = draw(radius: radius, scale: scale, side(0, 4, 0, 0))
+                try check(a[30 * 200 + 198] == 255 && maxIn(a, 0, 0, 199 - reach, 60) <= 2, "right border only, \(note)")
+                a = draw(radius: radius, scale: scale, side(4, 0, 0, 0))
+                try check(a[200 + 100] == 255 && maxIn(a, 0, reach + 1, 200, 60) <= 2, "top border only, \(note)")
+                a = draw(radius: radius, scale: scale, side(0, 0, 4, 0))
+                try check(a[58 * 200 + 100] == 255 && maxIn(a, 0, 0, 200, 59 - reach) <= 2, "bottom border only, \(note)")
+            }
+        }
+        // 相邻两条边在拐角处相连，对角不受影响；四边一样粗时与统一设置相同
+        var a = draw(radius: 10, side(3, 0, 0, 3))
+        try check(a[4 * 200 + 4] > 200 && maxIn(a, 180, 40, 200, 60) <= 2, "adjacent borders join")
+        a = draw(radius: 8, side(2, 2, 2, 2))
+        try check(a == draw(radius: 8) { $0.borderWidth = 2 } && a[200 + 100] == 255 && a[30 * 200 + 198] == 255
+                  && maxIn(a, 9, 9, 191, 51) == 0, "equal sides match the uniform border")
+    }
+
+    /// 翻页箭头的样式独立于序号；旧外观没有这些键，颜色取序号的
+    private static func checkPagerFields() throws {
+        func load(_ json: String) throws -> AppearanceSettings { try JSONDecoder().decode(AppearanceSettings.self, from: Data(json.utf8)).clamped() }
+        var s = try load(##"{"labelColorHex":"#123456","otherBasicStyle":{"labelColorHex":"#654321"}}"##)
+        try check(s.pagerColorHex == "#123456" && s.otherBasicStyle?.pagerColorHex == "#654321" && s.pagerFontSize == 14
+                  && s.pagerFontWeight == 500 && s.pagerSpacing == 2, "old appearances keep their arrows")
+        s.labelColorHex = "#FFFFFF"; s.pagerFontSize = 20; s.pagerFontWeight = 700; s.pagerSpacing = 8
+        let back = try JSONDecoder().decode(AppearanceSettings.self, from: JSONEncoder().encode(s))
+        try check(back == s && back.pagerColorHex == "#123456", "arrow style is separate from labels")
+        let wild = try load(#"{"pagerFontSize":99,"pagerFontWeight":0,"pagerSpacing":-4}"#)
+        try check(wild.pagerFontSize == 28 && wild.pagerFontWeight == 100 && wild.pagerSpacing == 0, "arrow style is clamped")
+    }
+
+    /// 场景字段：默认不用场景；旧键兜底；越界收回；往返不丢；开关装饰时跟着基础样式走
+    private static func checkSceneFields() throws {
+        func load(_ json: String) throws -> AppearanceSettings { try JSONDecoder().decode(AppearanceSettings.self, from: Data(json.utf8)).clamped() }
+        var s = try load("{}")
+        try check(s.sceneTheme.isEmpty && !s.sceneCustomColors && s.sceneLight == 1 && s.sceneShadow == 1 && s.sceneSpeed == 1, "scene defaults")
+        try check(load(#"{"experimentalShader":"crystal"}"#).sceneTheme == "crystal", "legacy scene key")
+        try check(load(#"{"experimentalShader":"crystal","sceneTheme":"paper_light"}"#).sceneTheme == "paper_light", "new scene key wins")
+        try check(load(#"{"sceneTheme":"../x"}"#).sceneTheme.isEmpty && load(#"{"sceneLight":9,"sceneSpeed":-1}"#).sceneLight == 2
+                  && load(#"{"sceneSpeed":-1}"#).sceneSpeed == 0, "scene values are clamped")
+        s.sceneTheme = "crystal"; s.sceneCustomColors = true; s.sceneLight = 0.5
+        try check(JSONDecoder().decode(AppearanceSettings.self, from: JSONEncoder().encode(s)) == s, "scene fields survive save")
+        s.setDecorations(true)
+        s.sceneTheme = ""
+        s.setDecorations(false)
+        try check(s.sceneTheme == "crystal" && s.sceneLight == 0.5, "each decoration state keeps its scene")
+    }
+
     /// 开关个性装饰时，开、关两种状态各记一套基础样式
     private static func checkBasicStyles() throws {
         var s = AppearanceSettings()
@@ -192,6 +270,10 @@ enum SkinChecks {
                   && !path.contains(CGPoint(x: 50, y: 20), using: .evenOdd), "bottom border only (AppKit y up)")
         let flipped = PanelBorder.path(size: CGSize(width: 100, height: 40), radius: 0, insets: b, flipped: true)!
         try check(flipped.contains(CGPoint(x: 50, y: 39), using: .evenOdd), "bottom border in flipped coordinates")
+
+        try checkBorderPerSide()
+        try checkSceneFields()
+        try checkPagerFields()
 
         // 按高度裁切：普通图缩到候选框高度、按对齐放；像素画整数倍放大；重复拼接和滚动铺满宽度
         var st = SkinBackground.Style(AppearanceSettings())

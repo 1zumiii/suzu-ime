@@ -197,7 +197,7 @@ struct SettingsRootView: View {
                 Group {
                     switch section {
                     case .appearance:
-                        AppearanceView(store: store)
+                        AppearanceView(store: store, gallery: gallery)
                     case .gallery:
                         GalleryView(store: store, library: gallery, online: onlineGallery)
                     case .inputFeatures:
@@ -223,7 +223,7 @@ struct SettingsRootView: View {
                     }
                 }
                 .scrollContentBackground(pleromaActive ? .hidden : .automatic)
-                .frame(maxWidth: 840, maxHeight: .infinity)
+                .frame(maxWidth: section == .appearance ? .infinity : 840, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
@@ -487,9 +487,9 @@ struct SettingsRootView: View {
                 .help("外观操作")
             }
         }
-        .frame(maxWidth: 840)
+        .frame(maxWidth: section == .appearance ? .infinity : 840)
         .padding(.horizontal, 24)
-        .padding(.vertical, 16)
+        .padding(.vertical, section == .appearance ? 12 : 16)
     }
 }
 

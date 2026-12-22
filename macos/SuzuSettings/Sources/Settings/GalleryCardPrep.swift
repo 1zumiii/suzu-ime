@@ -222,15 +222,13 @@ extension ThemeLibraryStore {
         thumbnails(item, cacheOnly: false) ?? GalleryPreviewMedia()
     }
 
-    /// 卡片只有约 400×112 pt：背景和边框取最长边 1024 像素，挂件 512 像素
+    /// 卡片只有约 400×112 pt：背景取最长边 1024 像素，挂件 512 像素
     nonisolated static func thumbnails(_ item: GalleryThemeItem, cacheOnly: Bool) -> GalleryPreviewMedia? {
         let s = item.settings
         var sources: [String: (URL, Int)] = [:]
         if s.decorationsEnabled {
             if !s.backgroundImage.isEmpty, let u = SkinImages.url(s.backgroundImage, in: item.folderURL) { sources["background"] = (u, 1024) }
             if !s.widgetImage.isEmpty, let u = SkinImages.url(s.widgetImage, in: item.folderURL) { sources["widget"] = (u, 512) }
-            if let top = s.framePieces[FramePiece.top.rawValue], !top.isEmpty,
-               let u = SkinImages.url(top, in: item.folderURL) { sources["frameTop"] = (u, 1024) }
         }
         func stamp(_ u: URL) -> String {
             let v = try? u.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
@@ -242,11 +240,12 @@ extension ThemeLibraryStore {
         func assign(_ media: inout GalleryPreviewMedia, _ role: String, _ image: CGImage?) {
             switch role {
             case "background": media.background = image
-            case "widget": media.widget = image
-            default: media.frameTop = image
+            default: media.widget = image
             }
         }
-        var media = GalleryPreviewMedia()
+        // 边缘装饰按原图像素定位，不能缩；图本来就小，直接读
+        let frame = s.decorationsEnabled ? SkinFrame.load(s, from: item.folderURL) : [:]
+        var media = GalleryPreviewMedia(frame: frame)
         if let data = try? Data(contentsOf: recordURL),
            let rec = try? JSONDecoder().decode(ThumbRecord.self, from: data), rec.sources == stamps {
             var complete = true
@@ -261,7 +260,7 @@ extension ThemeLibraryStore {
                 media.animated = rec.animated
                 return media
             }
-            media = GalleryPreviewMedia()
+            media = GalleryPreviewMedia(frame: frame)
         }
         if cacheOnly { return nil }
         try? FileManager.default.removeItem(at: dir)

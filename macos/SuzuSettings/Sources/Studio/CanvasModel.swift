@@ -1,0 +1,168 @@
+import AppKit
+
+/// 绘境画布上可以单独设置的元素；part 是场景里的部件，可以有多个
+enum CanvasTarget: Hashable, Sendable {
+    case overall, panel, highlight, text, highlightText, label, comment, pager
+    case scene, part(ScenePartID)
+    case decor, background, widget, frame
+
+    var part: ScenePartID? { if case .part(let p) = self { p } else { nil } }
+    var isLight: Bool { part?.kind == .light }
+
+    /// 引擎给的编号（suzu::render::HitKind）对应的元素。Mac 的提示行没有单独的设置，归到底板
+    init?(native kind: Int32) {
+        switch kind {
+        case 1, 7: self = .panel
+        case 2: self = .highlight
+        case 3: self = .text
+        case 4: self = .highlightText
+        case 5: self = .label
+        case 6: self = .comment
+        case 9: self = .pager
+        default: return nil
+        }
+    }
+}
+
+/// 引擎给出的场景部件：静止时的中心和半宽半高。坐标以候选框左上角为原点、y 向下，单位 pt。灯光没有大小
+struct CanvasPart: Equatable {
+    var id: ScenePartID
+    var behind = false
+    var center: CGPoint
+    var half: CGSize = .zero
+    var tilt = 0.0            // 光环的倾斜（弧度）和线宽
+    var stroke = 0.0
+    var sparse = false        // 光环只画出一部分，见 SceneDocument.isSparse
+    var anchor = CGRect.zero  // 它所跟随的矩形，拖动时换算比例用
+}
+
+/// 画布上一个元素占的位置，坐标同 CanvasPart
+struct CanvasRegion: Equatable {
+    var target: CanvasTarget
+    var rect: CGRect          // 部件是没有倾斜时的外框
+    var part: CanvasPart?
+
+    func contains(_ p: CGPoint, slop: Double) -> Bool {
+        guard let part else {
+            return p.x >= rect.minX - slop && p.x < rect.maxX + slop && p.y >= rect.minY - slop && p.y < rect.maxY + slop
+        }
+        guard rect.width > 0, rect.height > 0 else { return false }
+        // 部件都是圆或椭圆；光环只有线条附近算点中
+        let dx = p.x - rect.midX, dy = p.y - rect.midY, c = cos(part.tilt), s = sin(part.tilt)
+        let r = hypot((dx * c + dy * s) / (rect.width / 2), (dy * c - dx * s) / (rect.height / 2))
+        if part.id.kind == .ring { return r > 0 && abs(r - 1) * hypot(dx, dy) / r <= part.stroke / 2 + slop }
+        return r <= 1 + (part.behind ? 0 : 2 * slop / min(rect.width, rect.height))
+    }
+}
+
+/// 画布点选：哪些元素在哪里、点到了谁。不依赖界面，便于测试
+enum CanvasHit {
+    /// 灯光标记的半径
+    static let lightRadius = 11.0
+
+    /// 按从下到上的顺序排出全部区域：垫在后面的部件、底板、背景图片、选中框、光环、文字等、前面的模型、边缘装饰、挂件、灯光标记。
+    /// 光环排在文字下面，免得点字时点到横过的线；重合的几个环里，整圈的线排在最上面，点到的应当是看得见的那条
+    static func compose(native: [CanvasRegion], box: CGSize, background: Bool = false, frames: [CGRect] = [], widget: CGRect? = nil,
+                        parts: [CanvasPart] = []) -> [CanvasRegion] {
+        func add(_ which: (CanvasPart) -> Bool) -> [CanvasRegion] {
+            parts.filter(which).map { p in
+                let half = p.id.kind == .light ? CGSize(width: lightRadius, height: lightRadius) : p.half
+                return CanvasRegion(target: .part(p.id), rect: CGRect(x: p.center.x - half.width, y: p.center.y - half.height,
+                                                                      width: half.width * 2, height: half.height * 2), part: p)
+            }
+        }
+        var all = add { $0.behind && $0.id.kind != .light }
+        all += native.filter { $0.target == .panel }
+        if background { all.append(CanvasRegion(target: .background, rect: CGRect(origin: .zero, size: box))) }
+        all += native.filter { $0.target == .highlight }
+        all += add { !$0.behind && $0.id.kind == .ring && $0.sparse }
+        all += add { !$0.behind && $0.id.kind == .ring && !$0.sparse }
+        all += native.filter { $0.target != .panel && $0.target != .highlight }
+        all += add { !$0.behind && ($0.id.kind == .model || $0.id.kind == .halo) }
+        all += frames.map { CanvasRegion(target: .frame, rect: $0) }
+        if let widget { all.append(CanvasRegion(target: .widget, rect: widget)) }
+        return all + add { $0.id.kind == .light }
+    }
+
+    /// 这一点上的元素，最上面的在前，不重复。slop 是小元素四周放宽的距离；lights 为 false 时灯光标记没有显示，不算
+    static func at(_ regions: [CanvasRegion], _ p: CGPoint, slop: Double, lights: Bool = true) -> [CanvasTarget] {
+        var hits: [CanvasTarget] = []
+        for r in regions.reversed() where lights || !r.target.isLight {
+            let small = r.target != .panel && r.target != .highlight && r.target != .background
+            if r.contains(p, slop: small ? slop : 0), !hits.contains(r.target) { hits.append(r.target) }
+        }
+        return hits
+    }
+
+    /// 这次点击选中谁。again 是紧接着在同一处又点了一次：往下选一层，到底后回到最上面。
+    /// 否则选最上面的；但已选中的部件也在这里、又和最上面的同类时保持不变，免得调完参数点回来却换成了另一个环
+    static func pick(_ hits: [CanvasTarget], current: CanvasTarget, again: Bool) -> CanvasTarget {
+        if again {
+            guard let i = hits.firstIndex(of: current), i + 1 < hits.count else { return hits[0] }
+            return hits[i + 1]
+        }
+        if let kind = current.part?.kind, hits[0].part?.kind == kind, hits.contains(current) { return current }
+        return hits[0]
+    }
+}
+
+/// 绘境画布的视口：缩放倍数和候选框在画布上的位置，100% 是候选框的实际大小，坐标 y 向下。
+/// “适合窗口”时自动缩到放得下（不放大）；缩放或平移过之后由用户决定，画布变大变小时位置相对画布中心不变
+struct CanvasViewport: Equatable {
+    static let range = 0.25...4.0
+    private static let keep = 48.0   // 平移到头时，候选框至少还露出这么多
+    private static let gap = 20.0    // 适合窗口时，画面离边缘至少这么远
+
+    private(set) var isFit = true
+    private(set) var zoom = 1.0
+    /// 候选框中心相对画布中心的偏移
+    private(set) var offset = CGPoint.zero
+
+    /// 按几倍出图：跟着缩放走，文字才清楚；最多两倍，再大就拉伸，免得动画跟不上。按 0.25 一档，连续缩放时不必每一下都换尺寸
+    var renderScale: Double { isFit ? 1 : ((zoom * 4 - 1e-6).rounded(.up) / 4).clamped(to: 1...2) }
+
+    mutating func fit() { isFit = true }
+
+    /// 缩放到指定倍数，候选框回到正中
+    mutating func setZoom(_ z: Double) {
+        isFit = false
+        zoom = z.clamped(to: Self.range)
+        offset = .zero
+    }
+
+    /// 以 p（相对画布中心）为不动点缩放
+    mutating func zoom(by factor: Double, at p: CGPoint) {
+        let next = (zoom * factor).clamped(to: Self.range)
+        offset = CGPoint(x: p.x - (p.x - offset.x) * next / zoom, y: p.y - (p.y - offset.y) * next / zoom)
+        zoom = next
+        isFit = false
+    }
+
+    mutating func pan(dx: Double, dy: Double) {
+        offset.x += dx
+        offset.y += dy
+        isFit = false
+    }
+
+    /// 候选框左上角在画布上的位置。content 是全部画面相对候选框左上角的范围，backing 是屏幕缩放
+    mutating func place(in stage: CGSize, box: CGSize, content: CGRect, backing: Double) -> CGPoint {
+        if isFit {
+            zoom = min(1, max(40, stage.width - Self.gap * 2) / content.width, max(40, stage.height - Self.gap * 2) / content.height)
+            // 候选框居中；四周的光影放不下时整体挪一点
+            func within(_ room: Double, _ center: Double, _ length: Double) -> Double {
+                (room / 2 - center).clamped(to: min(Self.gap, room - Self.gap - length)...max(Self.gap, room - Self.gap - length))
+            }
+            let left = within(stage.width, (box.width / 2 - content.minX) * zoom, content.width * zoom)
+            let top = within(stage.height, (box.height / 2 - content.minY) * zoom, content.height * zoom)
+            offset = CGPoint(x: left + (box.width / 2 - content.minX) * zoom - stage.width / 2,
+                             y: top + (box.height / 2 - content.minY) * zoom - stage.height / 2)
+        } else {
+            func reach(_ room: Double, _ length: Double) -> Double { room / 2 + max(0, length / 2 - Self.keep) }
+            let x = reach(stage.width, box.width * zoom), y = reach(stage.height, box.height * zoom)
+            offset = CGPoint(x: offset.x.clamped(to: -x...x), y: offset.y.clamped(to: -y...y))
+        }
+        // 对齐物理像素，文字才不会发虚
+        return CGPoint(x: ((stage.width / 2 + offset.x - box.width * zoom / 2) * backing).rounded() / backing,
+                       y: ((stage.height / 2 + offset.y - box.height * zoom / 2) * backing).rounded() / backing)
+    }
+}

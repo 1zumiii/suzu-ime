@@ -85,6 +85,10 @@ struct DisplayList {
   int panel_w = 0;        // 候选面板物理像素宽
   int panel_h = 0;
   bool allow_cleartype = true;  // 面板底色不透明时才允许 LCD 子像素抗锯齿
+  // 候选列表的可见范围与全部内容的宽度（物理像素）。内容更宽时，候选的指令要裁在可见范围内
+  RectF viewport{};
+  float rows_w = 0.0f;
+  std::vector<RectF> cells;  // 每个候选的格子，未按可见范围裁剪；平台用来判断点中了哪个
 
   std::vector<DrawCommand> commands;
   std::vector<MaterialSpec> materials;
@@ -95,6 +99,9 @@ struct DisplayList {
   void Clear() noexcept {
     canvas_w = canvas_h = panel_x = panel_y = panel_w = panel_h = 0;
     allow_cleartype = true;
+    viewport = RectF{};
+    rows_w = 0.0f;
+    cells.clear();
     active_template = RenderTemplateKind::kClassicBar;
     commands.clear();
     materials.clear();
@@ -141,6 +148,10 @@ class RenderSession {
                            float dpi_scale,
                            const TextMeasurer& measurer,
                            const RenderPipelineConfig* pipeline = nullptr);
+
+  // 只有一块底板的列表：“中/英”一类的提示框，文字由平台自己画。as_selected 为 true 时按选中框处理，
+  // 供没有整块底板的场景主题使用。尺寸为物理像素
+  const DisplayList& BuildNotice(int width, int height, float radius, bool as_selected);
 
   const DisplayList& CurrentList() const noexcept { return list_; }
 

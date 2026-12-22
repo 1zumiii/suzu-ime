@@ -117,7 +117,7 @@ struct GalleryThemeItem: Identifiable, Equatable, Sendable {
 struct GalleryPreviewMedia {
     var background: CGImage?
     var widget: CGImage?
-    var frameTop: CGImage?
+    var frame: SkinFrame.Pieces = [:]
     /// 有动图或背景滚动：卡片右上角标“动态”
     var animated = false
 }
@@ -331,6 +331,7 @@ final class ThemeLibraryStore: ObservableObject {
     func saveCurrent(name: String, author: String = "", from settingsStore: SettingsStore, onDone: (@MainActor (Bool) -> Void)? = nil) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !busy, !settingsStore.skinBusy, !settingsStore.themeBusy else { return }
+        settingsStore.flushPendingAppearance()
         let current = settingsStore.appearance
         let srcDir = settingsStore.userDataDir
         let root = themesRoot
@@ -384,6 +385,7 @@ final class ThemeLibraryStore: ObservableObject {
     /// 用当前「方寸绘境」外观覆盖更新一个已有画廊主题。
     func overwrite(_ item: GalleryThemeItem, from settingsStore: SettingsStore) {
         guard !busy, !settingsStore.skinBusy, !settingsStore.themeBusy else { return }
+        settingsStore.flushPendingAppearance()
         let current = settingsStore.appearance
         let srcDir = settingsStore.userDataDir
         let root = themesRoot
@@ -596,10 +598,7 @@ final class ThemeLibraryStore: ObservableObject {
             do {
                 let applied = try await Task.detached(priority: .userInitiated) {
                     // 画廊里的图片导入时已校验过：直接克隆文件（APFS 上不占额外空间），不再整包读进内存逐帧校验
-                    let next = try ThemeArchive.cloneImages(item.settings, from: item.folderURL, into: targetDir)
-                        .adoptingOtherStyle(from: current)
-                    try next.save(to: targetDir)
-                    return next
+                    try ThemeArchive.apply(item.settings, from: item.folderURL, into: targetDir, keepingOtherStyleOf: current)
                 }.value
                 guard settingsStore.appearance == current else {
                     // 复制期间外观已被改动：install 已写了 appearance.json，写回内存里的当前值，避免两边不一致
@@ -610,7 +609,7 @@ final class ThemeLibraryStore: ObservableObject {
                 settingsStore.previousAppearance = current
                 settingsStore.appearance = applied
                 settingsStore.reloadSkinPreview()
-                AppearanceSettings.notifyChanged()
+                AppearanceSettings.notifyChanged(in: targetDir)
                 activeThemeId = item.id
                 appliedAppearance = applied
                 settingsStore.pruneSkins()

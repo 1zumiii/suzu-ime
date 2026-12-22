@@ -2,7 +2,7 @@ import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 
-/// ZIP 内只读配置引用的图片。文件名不作为解压路径，导入时统一分配本地名称。
+/// ZIP 内只读配置引用的图片，以及自制场景（scenes/ 下的 .json 和模型）。文件名不作为解压路径，导入时统一分配本地名称。
 enum ThemeArchive {
     enum Failure: LocalizedError {
         case invalid, tooLarge, missing, corrupt
@@ -35,6 +35,11 @@ enum ThemeArchive {
             }
             try raw.write(to: root.appendingPathComponent("appearance.json"))
             var members = ["appearance.json", "skins"]
+            if let id = (try? JSONDecoder().decode(AppearanceSettings.self, from: raw))?.sceneTheme,
+               let scene = try PackagedScene.collect(id: id, in: dir) {
+                try write(scene, in: root)
+                members.append(SceneFiles.directoryName)
+            }
             if let signature, !signature.isEmpty {
                 try Data(signature.utf8).write(to: root.appendingPathComponent(ThemeVerification.signatureFileName))
                 members.append(ThemeVerification.signatureFileName)
@@ -42,6 +47,12 @@ enum ThemeArchive {
             _ = try run("zip", ["-q", "-X", "-r", "theme.zip"] + members, in: root, limit: 4096)
             try Data(contentsOf: root.appendingPathComponent("theme.zip")).write(to: output, options: .atomic)
         }
+    }
+
+    /// 按包内路径写出场景和它的模型
+    private static func write(_ scene: PackagedScene, in root: URL) throws {
+        try FileManager.default.createDirectory(at: SceneFiles.directory(in: root), withIntermediateDirectories: true)
+        for (path, data) in scene.files { try data.write(to: root.appendingPathComponent(path)) }
     }
 
     private static func run(_ tool: String, _ args: [String], in dir: URL, limit: Int) throws -> Data {
@@ -152,6 +163,25 @@ enum ThemeArchive {
         }
     }
 
+    /// 把画廊文件夹里的外观用到 target：复制图片，场景另存成自己的一份，再写外观文件。写失败时删掉新写的场景
+    static func apply(_ settings: AppearanceSettings, from dir: URL, into target: URL, keepingOtherStyleOf current: AppearanceSettings) throws -> AppearanceSettings {
+        let scene = try PackagedScene.collect(id: settings.sceneTheme, in: dir)
+        let next = try cloneImages(settings, from: dir, into: target).adoptingOtherStyle(from: current)
+        return try installScene(scene, into: target, settings: next) { try $0.save(to: target) }
+    }
+
+    private static func installScene(_ scene: PackagedScene?, into target: URL, settings: AppearanceSettings,
+                                     then save: (AppearanceSettings) throws -> Void) throws -> AppearanceSettings {
+        var next = settings
+        let installed = try scene?.install(in: target)
+        if let installed { next.sceneTheme = installed.id }
+        do { try save(next) } catch {
+            if let created = installed?.created { try? FileManager.default.removeItem(at: created) }
+            throw error
+        }
+        return next
+    }
+
     /// 外观引用的全部图片文件名（含像素挂件旁的 SVG）
     static func referencedImages(_ s: AppearanceSettings) -> Set<String> {
         var names: Set<String> = [s.backgroundImage, s.backgroundSource, s.widgetImage, s.widgetSource, s.frameImage, s.frameSource]
@@ -177,7 +207,7 @@ enum ThemeArchive {
             images[local] = data
             return local
         }
-        return Contents(settings: result, images: images)
+        return Contents(settings: result, images: images, scene: try PackagedScene.collect(id: result.sceneTheme, in: dir))
     }
 
     static func suggestedName(for url: URL) -> String {
@@ -215,7 +245,12 @@ enum ThemeArchive {
             if !cleanAuthor.isEmpty { json["author"] = String(cleanAuthor.prefix(40)) }
             try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys])
                 .write(to: root.appendingPathComponent("appearance.json"))
-            _ = try run("zip", ["-q", "-X", "-r", "theme.zip", "appearance.json", "skins"], in: root, limit: 4096)
+            var members = ["appearance.json", "skins"]
+            if let scene = try PackagedScene.collect(id: result.sceneTheme, in: dir) {
+                try write(scene, in: root)
+                members.append(SceneFiles.directoryName)
+            }
+            _ = try run("zip", ["-q", "-X", "-r", "theme.zip"] + members, in: root, limit: 4096)
             let archive = try Data(contentsOf: root.appendingPathComponent("theme.zip"))
             guard archive.count <= limit else { throw Failure.tooLarge }
             try archive.write(to: output, options: .atomic)
@@ -225,6 +260,8 @@ enum ThemeArchive {
     struct Contents: Sendable {
         let settings: AppearanceSettings
         let images: [String: Data]
+        /// 包里带的自制场景；用内置场景或没有场景时为 nil
+        let scene: PackagedScene?
         let author: String
         let signature: String?
         /// 外观包指纹（见 ThemeVerification），只有从外观包读入时才有
@@ -233,10 +270,11 @@ enum ThemeArchive {
         let rawAppearance: Data?
         let packageNames: [String: String]
 
-        init(settings: AppearanceSettings, images: [String: Data], author: String = "", signature: String? = nil,
+        init(settings: AppearanceSettings, images: [String: Data], scene: PackagedScene? = nil, author: String = "", signature: String? = nil,
              packageDigest: String? = nil, rawAppearance: Data? = nil, packageNames: [String: String] = [:]) {
             self.settings = settings
             self.images = images
+            self.scene = scene
             self.author = author
             self.signature = signature
             self.packageDigest = packageDigest
@@ -254,7 +292,20 @@ enum ThemeArchive {
             try names.write(to: pkg.appendingPathComponent("names.json"))
         }
 
+        /// 装进画廊文件夹：图片、原样的场景和外观文件
         func install(in dir: URL, settings: AppearanceSettings? = nil) throws {
+            if let scene { try ThemeArchive.write(scene, in: dir) }
+            try writeImages(in: dir) { try (settings ?? self.settings).save(to: dir) }
+        }
+
+        /// 用作当前外观：场景另存成自己的一份，不盖掉已有的。返回实际写入的外观
+        func apply(in dir: URL, keepingOtherStyleOf current: AppearanceSettings) throws -> AppearanceSettings {
+            try ThemeArchive.installScene(scene, into: dir, settings: settings.adoptingOtherStyle(from: current)) { next in
+                try writeImages(in: dir) { try next.save(to: dir) }
+            }
+        }
+
+        private func writeImages(in dir: URL, then save: () throws -> Void) throws {
             let skins = SkinImages.directory(in: dir)
             try FileManager.default.createDirectory(at: skins, withIntermediateDirectories: true)
             var created: [URL] = []
@@ -264,7 +315,7 @@ enum ThemeArchive {
                     try data.write(to: url, options: .withoutOverwriting)
                     created.append(url)
                 }
-                try (settings ?? self.settings).save(to: dir)
+                try save()
             } catch {
                 for url in created { try? FileManager.default.removeItem(at: url) }
                 throw error
@@ -302,6 +353,16 @@ enum ThemeArchive {
                 packageNames[local] = name
                 return local
             }
+            // 原样字节计入指纹，与 Windows 相同
+            let entries = Set(String(decoding: try run("unzip", ["-Z1", "theme.zip"], in: root, limit: 1024 * 1024), as: UTF8.self)
+                .split(separator: "\n").map(String.init))
+            let scene = try PackagedScene(id: settings.sceneTheme) { path, limit in
+                guard entries.contains(path) else { return nil }
+                let bytes = try run("unzip", ["-p", "theme.zip", path], in: root, limit: min(limit, remaining))
+                remaining -= bytes.count
+                return bytes
+            }
+            if let scene { packageFiles.merge(scene.files) { a, _ in a } }
             // SVG 可从像素挂件重建，不直接信任外部文件中的矢量指令。
             if settings.widgetPixelated, let bytes = images[settings.widgetSource] {
                 let widget = root.appendingPathComponent(settings.widgetSource)
@@ -319,6 +380,7 @@ enum ThemeArchive {
             return Contents(
                 settings: settings,
                 images: images,
+                scene: scene,
                 author: author,
                 signature: signature?.isEmpty == false ? signature : nil,
                 packageDigest: ThemeVerification.packageDigest(files: packageFiles),
@@ -334,8 +396,9 @@ extension SettingsStore {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.zip]
         panel.nameFieldStringValue = "Suzu 外观.zip"
-        panel.message = String(localized: "外观包会包含当前配置引用的图片和原图，包括已关闭的装饰。分享前请检查包内文件。")
+        panel.message = String(localized: "外观包会包含当前配置引用的图片和原图，包括已关闭的装饰，以及自制场景。分享前请检查包内文件。")
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        flushPendingAppearance()
         let current = appearance, dir = userDataDir
         themeBusy = true
         notice(String(localized: "正在导出外观…"), .progress)
@@ -375,12 +438,11 @@ extension SettingsStore {
                     notice(String(localized: "当前外观已更改，请重新导入"), .error)
                     return
                 }
-                let settings = contents.settings.adoptingOtherStyle(from: current)
-                try contents.install(in: userDataDir, settings: settings)
+                let settings = try contents.apply(in: userDataDir, keepingOtherStyleOf: current)
                 previousAppearance = current
                 appearance = settings
                 reloadSkinPreview()
-                AppearanceSettings.notifyChanged()
+                AppearanceSettings.notifyChanged(in: userDataDir)
                 pruneSkins()
                 notice(String(localized: "已应用外观"), .success)
             } catch {
@@ -408,7 +470,7 @@ extension SettingsStore {
             appearance = previousAppearance
             self.previousAppearance = nil
             reloadSkinPreview()
-            AppearanceSettings.notifyChanged()
+            AppearanceSettings.notifyChanged(in: userDataDir)
             pruneSkins()
             appearanceToast = nil
         } catch {

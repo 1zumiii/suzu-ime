@@ -201,7 +201,7 @@ final class OnlineGallery: ObservableObject {
         }
         m.background = await image(theme.previews.background)
         m.widget = await image(theme.previews.widget)
-        m.frameTop = await image(theme.previews.frameTop)
+        if let top = await image(theme.previews.frameTop) { m.frame = [.top: top] }
         media[theme.id] = m
     }
 

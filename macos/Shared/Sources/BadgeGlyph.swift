@@ -8,11 +8,19 @@ enum BadgeGlyph {
     private static let pattern = try! NSRegularExpression(pattern: "❖\\s*◇\u{FE0E}?")
 
     /// 把注释转成带组合标记的富文本，并按外观设置移动标记：offset.x 加大标记前的间距，offset.y 为正时上移
-    /// scale 放大或缩小标记，标记的中心高度保持不变
-    static func attributed(_ comment: String, font: NSFont, color: NSColor, offset: CGPoint = .zero,
-                           scale: CGFloat = 1) -> NSAttributedString {
+    /// scale 放大或缩小标记，标记的中心高度保持不变；badgeColor 为空时标记与文字同色
+    static func attributed(_ comment: String, font: NSFont, color: NSColor, badgeColor: NSColor? = nil,
+                           offset: CGPoint = .zero, scale: CGFloat = 1) -> NSAttributedString {
         let badgeFont = scale == 1 ? font : font.withSize(font.pointSize * scale)
-        let base = combined(comment, font: font, badgeFont: badgeFont, color: color)
+        var base = combined(comment, font: font, badgeFont: badgeFont, color: color, badgeColor: badgeColor ?? color)
+        if let badgeColor, badgeColor != color {
+            let tinted = NSMutableAttributedString(attributedString: base)
+            let text = tinted.string as NSString
+            for i in 0..<text.length where isBadge(text.character(at: i)) {
+                tinted.addAttribute(.foregroundColor, value: badgeColor, range: NSRange(location: i, length: 1))
+            }
+            base = tinted
+        }
         guard offset != .zero || scale != 1 else { return base }
         // 放大后字形中心会升高，按 ◇ 的墨迹中心把它挪回原来的高度
         let lift = offset.y + (scale == 1 ? 0 : diamondBox(font: font).midY - diamondBox(font: badgeFont).midY)
@@ -86,7 +94,8 @@ enum BadgeGlyph {
     }
 
     /// 没有组合时原样返回
-    private static func combined(_ comment: String, font: NSFont, badgeFont: NSFont, color: NSColor) -> NSAttributedString {
+    private static func combined(_ comment: String, font: NSFont, badgeFont: NSFont, color: NSColor,
+                                 badgeColor: NSColor) -> NSAttributedString {
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
         let ns = comment as NSString
         let matches = pattern.matches(in: comment, range: NSRange(location: 0, length: ns.length))
@@ -98,7 +107,7 @@ enum BadgeGlyph {
                 let head = ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor))
                 out.append(NSAttributedString(string: head, attributes: attrs))
             }
-            out.append(attachment(font: badgeFont, color: color))
+            out.append(attachment(font: badgeFont, color: badgeColor))
             cursor = m.range.location + m.range.length
         }
         if cursor < ns.length {

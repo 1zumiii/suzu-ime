@@ -32,7 +32,20 @@ final class SettingsStore: ObservableObject {
     private let draft: AppearanceDraft
     var appearance: AppearanceSettings {
         get { draft.value }
-        set { draft.value = newValue }
+        set {
+            draft.value = newValue
+            // 一步步的修改走 updateAppearance；直接赋值的都是换图片、导入、应用画廊外观这类整体替换
+            if !editingAppearance { loadedStudio?.appearanceReplaced() }
+        }
+    }
+    private var editingAppearance = false
+    private var loadedStudio: SceneStudio?
+    /// 方寸绘境的编辑状态，第一次打开外观页时建立
+    var studio: SceneStudio {
+        if let loadedStudio { return loadedStudio }
+        let s = SceneStudio(store: self)
+        loadedStudio = s
+        return s
     }
     /// 外观相关操作的最近一条提示。显示交给 AppToast；不为 nil 也表示刚才的保存出了问题（SkinStore 据此回滚）
     @Published var appearanceToast: String?
@@ -168,16 +181,22 @@ final class SettingsStore: ObservableObject {
         var next = appearance
         mutate(&next)
         guard next != appearance else { return }
-        appearance = next
+        editAppearance(next)
+        loadedStudio?.noteEdit()
         scheduleAppearanceSave()
     }
 
-    /// 套用样式预设：只换基础样式，装饰和另一套基础样式保持不变
-    func applyPreset(_ preset: AppearanceSettings) {
-        var next = appearance
-        BasicStyle(preset).apply(to: &next)
+    private func editAppearance(_ next: AppearanceSettings) {
+        editingAppearance = true
+        defer { editingAppearance = false }
         appearance = next
-        saveAppearanceImmediately()
+    }
+
+    /// 撤销和重做：换回某一步的外观，不再记成新的一步
+    func restoreAppearance(_ next: AppearanceSettings) {
+        editAppearance(next)
+        reloadSkinPreview()
+        scheduleAppearanceSave()
     }
 
     /// 开关个性装饰，同时换成这种状态下的那套基础样式
@@ -186,7 +205,7 @@ final class SettingsStore: ObservableObject {
         reloadSkinPreview()
     }
 
-    private func scheduleAppearanceSave() {
+    func scheduleAppearanceSave() {
         saveWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
             self?.saveAppearanceImmediately()
@@ -195,14 +214,23 @@ final class SettingsStore: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: item)
     }
 
-    func saveAppearanceImmediately() {
+    /// 打包或另存外观前，把还没写进文件的改动写完
+    func flushPendingAppearance() { if saveWorkItem != nil { saveAppearanceImmediately() } }
+
+    @discardableResult
+    func saveAppearanceImmediately() -> Bool {
         saveWorkItem?.cancel()
+        saveWorkItem = nil
         do {
+            try loadedStudio?.flushScenes()
             try appearance.save(to: userDataDir)
-            AppearanceSettings.notifyChanged()
+            loadedStudio?.finishSave()
+            AppearanceSettings.notifyChanged(in: userDataDir)
             if appearanceToast != nil { appearanceToast = nil }
+            return true
         } catch {
             notice(String(localized: "保存外观失败：\(error.localizedDescription)"), .error)
+            return false
         }
     }
 
@@ -427,7 +455,7 @@ final class SettingsStore: ObservableObject {
             reload()
             reloadEmoji()
             appearance = AppearanceSettings.load(from: userDataDir)
-            AppearanceSettings.notifyChanged()
+            AppearanceSettings.notifyChanged(in: userDataDir)
             reloadSkinPreview()
             if summary.fuzzyRulesChanged { SettingsBridge.notifyDeploy(fuzzyPairsChanged: true) }
             else { SettingsBridge.notifySettingsChanged() }

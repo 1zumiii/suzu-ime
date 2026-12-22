@@ -18,7 +18,7 @@ final class SettingsAppDelegate: NSObject, NSApplicationDelegate {
         win.titlebarAppearsTransparent = false
         win.backgroundColor = SyzygyTheme.windowBackgroundNSColor
         win.toolbarStyle = .unified
-        win.setContentSize(NSSize(width: 878, height: 688))
+        win.setContentSize(NSSize(width: 1040, height: 740))
         win.contentMinSize = NSSize(width: 720, height: 520)
         win.center()
         self.window = win

@@ -151,7 +151,8 @@ struct OnlineThemeCard: View {
                 if loading {
                     GallerySkeleton()
                 } else {
-                    GalleryMiniPreview(settings: theme.appearance ?? AppearanceSettings(), media: media)
+                    GalleryMiniPreview(settings: theme.appearance ?? AppearanceSettings(), media: media,
+                                       folder: URL(fileURLWithPath: "/var/empty"))   // 下载前只画得出内置场景
                 }
             }
                 .frame(height: GalleryMiniPreview.height)
