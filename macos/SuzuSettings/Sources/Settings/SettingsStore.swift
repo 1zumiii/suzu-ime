@@ -599,11 +599,6 @@ final class SettingsStore: ObservableObject {
         AppUpdater.postStateChanged()
     }
 
-    func triggerDeployFromStatus() {
-        SettingsBridge.notifyDeploy()
-        AppToast.shared.show(String(localized: "已通知输入法重新部署"), .success)
-    }
-
     func triggerSyncFromStatus() {
         SettingsBridge.notifySync()
         AppToast.shared.show(String(localized: "已通知输入法同步用户数据"), .success)

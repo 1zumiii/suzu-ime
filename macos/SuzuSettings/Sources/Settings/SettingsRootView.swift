@@ -57,13 +57,13 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .gallery: return String(localized: "收藏、切换与管理你的外观作品。")
         case .inputFeatures: return String(localized: "设置会自动保存。")
         case .shortcuts: return String(localized: "查看或修改候选操作的快捷键，以及各种输入工具的打法。")
-        case .aiAndRanking: return String(localized: "调整候选排序和生成参数。保存后立即生效，无需重新部署。")
+        case .aiAndRanking: return String(localized: "调整候选排序和生成参数。保存后立即生效。")
         case .models: return String(localized: "管理本地 AI 推理模式与语法模型。")
         case .emojiMapping: return String(localized: "为常用拼音或词语添加自定义候选。")
         case .formulaWorkshop: return String(localized: "自定义构词方式，让 AI 理解你创造的语言。")
         case .dicts: return String(localized: "管理内置词库与自定义词库。")
         case .sync: return String(localized: "在同一网络里的设备之间同步词频和配置，或从鼠须管导入数据。")
-        case .status: return String(localized: "查看运行环境、网络线路和部署状态。")
+        case .status: return String(localized: "查看运行环境和网络线路。")
         case .about: return String(localized: "版本、更新与项目信息。")
         }
     }

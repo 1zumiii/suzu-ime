@@ -162,8 +162,8 @@ if(SUZU_INPUT_CORE_WITH_AI)
   file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/rime_cxx/rime/build_config.h"
        "#ifndef RIME_BUILD_CONFIG_H_\n#define RIME_BUILD_CONFIG_H_\n#endif\n")
   target_sources(suzu_input_core PRIVATE src/native/rime_cxx.cpp src/native/rime_ledger.cpp src/native/session.cpp src/native/ai_link_inproc.cpp src/ai/inproc_backend.cpp
-    src/hollow/backend.cpp src/hollow/engine.cpp src/hollow/legacy_words.cpp src/hollow/rime_bridge.cpp)
-  set(_suzu_rime_cxx_sources src/native/rime_cxx.cpp src/native/rime_ledger.cpp src/hollow/rime_bridge.cpp)
+    src/hollow/backend.cpp src/hollow/config_api.cpp src/hollow/engine.cpp src/hollow/legacy_words.cpp src/hollow/legacy_db.cpp)
+  set(_suzu_rime_cxx_sources src/native/rime_cxx.cpp src/native/rime_ledger.cpp src/hollow/legacy_db.cpp)
   if(WIN32)
     # 官方 Windows 版 rime.dll 只导出部分 C++ 方法，缺的在这里照 librime 源码补上
     target_sources(suzu_input_core PRIVATE src/native/rime_win_compat.cpp)

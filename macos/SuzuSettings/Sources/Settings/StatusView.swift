@@ -6,12 +6,6 @@ import SwiftUI
 struct StatusView: View {
     @ObservedObject var store: SettingsStore
 
-    private static let dateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        return f
-    }()
-
     var body: some View {
         VStack(spacing: 0) {
             SettingsForm {
@@ -50,16 +44,6 @@ struct StatusView: View {
                         Text(store.statusInfo.breakerTripped ? String(localized: "已熔断（可在输入法菜单恢复）") : String(localized: "正常"))
                             .foregroundStyle(store.statusInfo.breakerTripped ? .orange : .green)
                     }
-                    LabeledContent("最近部署时间") {
-                        if let builtAt = store.statusInfo.builtAt {
-                            Text(Self.dateFormatter.string(from: builtAt))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                        } else {
-                            Text("尚未部署")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
                     LabeledContent("自定义候选映射") {
                         Text(String(localized: "\(store.statusInfo.emojiCount) 条"))
                             .monospacedDigit()
@@ -95,8 +79,6 @@ struct StatusView: View {
                 Button("刷新状态") { store.refreshStatus() }
                 Spacer()
                 Button("同步用户数据") { store.triggerSyncFromStatus() }
-                Button("重新部署") { store.triggerDeployFromStatus() }
-                    .buttonStyle(.borderedProminent)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 12)

@@ -625,7 +625,7 @@ struct FormulaWorkshopView: View {
                                 ruleCard(rule)
                             }
                         }
-                        Text("规则修改后自动生效，无需重新部署。")
+                        Text("规则修改后自动生效。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .padding(.leading, 2)

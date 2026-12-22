@@ -382,7 +382,6 @@ enum SettingsBridge {
         let modelSizeMB: Double?
         let modelIsSymlink: Bool
         let vocabExists: Bool
-        let builtAt: Date?
         let breakerTripped: Bool
         let emojiCount: Int
     }
@@ -390,7 +389,6 @@ enum SettingsBridge {
     static func inspectStatus(userDataDir: URL) -> StatusInfo {
         let fm = FileManager.default
         let selectedFiles = ModelLibrary(userDataDir: userDataDir).selectedFiles
-        let builtURL = userDataDir.appendingPathComponent("build/rime_ice.schema.yaml")
         let breakerURL = userDataDir.appendingPathComponent("suzu_ai_breaker.txt")
         let logDir = userDataDir.appendingPathComponent("logs")
 
@@ -405,7 +403,6 @@ enum SettingsBridge {
         }
 
         let vocabExists = selectedFiles.map { (ModelLibrary.Files.fileSize($0.vocab) ?? 0) > 0 } ?? false
-        let builtAt = (try? fm.attributesOfItem(atPath: builtURL.path))?[.modificationDate] as? Date
         var breakerTripped = false
         if let text = try? String(contentsOf: breakerURL, encoding: .utf8),
            text.contains("tripped=1") || text.contains("tripped: 1") {
@@ -419,7 +416,6 @@ enum SettingsBridge {
             modelSizeMB: modelSizeMB,
             modelIsSymlink: modelIsSymlink,
             vocabExists: vocabExists,
-            builtAt: builtAt,
             breakerTripped: breakerTripped,
             emojiCount: emojiCount
         )

@@ -60,7 +60,7 @@ struct MigrationSections: View {
                         HStack {
                             Button("重新检测") { store.refreshInspection() }
                             Spacer()
-                            Button("开始迁移并重新部署") { store.runMigration() }
+                            Button("开始迁移") { store.runMigration() }
                                 .buttonStyle(.borderedProminent)
                                 .disabled(!canRunMigration)
                         }

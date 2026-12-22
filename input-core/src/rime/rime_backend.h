@@ -45,6 +45,7 @@ struct UserSyncResult {
 };
 SuzuStatus rime_core_sync_user_data(RimeCoreState * state, std::shared_ptr<UserSyncResult> result = {});
 bool rime_core_is_maintaining(RimeCoreState * state);
+void rime_core_settings_changed(RimeCoreState * state);   // 设置页保存后调用
 
 // 配置与方案列表（输出 malloc 分配的 JSON 字符串，由 suzu_string_free 释放）
 SuzuStatus rime_core_config_get_json(RimeCoreState * state, const char * config_id, const char * key,

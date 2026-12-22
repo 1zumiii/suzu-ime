@@ -115,7 +115,7 @@ AI 出问题时，核心少发或停发模型请求，按纯 Rime 输入，打�
 
 - 覆盖值写在 `suzu_settings.yaml`，`rime_ice.custom.yaml` 的 patch 末尾用 `__patch: suzu_settings:/patch?` 引用它。没有这一行时自动加上，原文件先备份成 `.bak-before-settings`。
 - 当前值依次取覆盖值、编译产物 `build/rime_ice.schema.yaml` 里的生效值、内置默认值。
-- 字段、范围和校验文案与 Python 版一致。写入后要重新部署才生效，由调用方调用 `suzu_core_deploy`。
+- 字段、范围和校验文案与 Python 版一致。写入后新引擎自动生效；旧引擎要由调用方调用 `suzu_core_deploy`。
 
 过渡期的 Python 设置页可以指向独立客户端的用户目录：
 

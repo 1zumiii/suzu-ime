@@ -39,6 +39,7 @@ class Tables {
 public:
     struct Sources {
         std::string user_dir, shared_dir, cache_dir;
+        std::vector<std::string> * seen = nullptr;            // 找过的文件（含不存在的），供调用方发现变化
     };
     static std::shared_ptr<const Tables> load(std::shared_ptr<const logic::ConfigReader> cfg, const Sources & src, const input::WordIndex & lex,
                                               const std::vector<std::string> & lex_files, const input::Spelling & spelling);
@@ -67,6 +68,7 @@ private:
 };
 
 // 词典 name.dict.yaml 与它 import_tables 引入的全部文件，按先后次序
-std::vector<std::string> dictionary_files(const std::string & name, const std::string & user_dir, const std::string & shared_dir);
+std::vector<std::string> dictionary_files(const std::string & name, const std::string & user_dir, const std::string & shared_dir,
+                                          std::vector<std::string> * seen = nullptr);
 
 }  // namespace suzu::session

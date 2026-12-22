@@ -112,6 +112,7 @@ void cleanup_sessions_locked(RimeCoreState * state, RimeApi * api);
 struct RimeSessionState {
     SuzuSession * owner = nullptr;
     std::shared_ptr<hollow::Session> hollow;
+    std::vector<std::pair<std::string, bool>> hollow_options;   // 引擎换新时，这个输入框切换过的开关
     RimeSessionId rime_id = 0;
     bool restore_options = false;
     bool secure_saved_ai_valid = false;
@@ -130,6 +131,9 @@ struct RimeSessionState {
     bool native_checked = false;
 #endif
 };
+
+// 新引擎准备不起来时，由 librime 部署并顶上
+void rime_core_legacy_deploy(RimeCoreState * st);
 
 // 新旧引擎共用（session_common.cpp）
 void note_refreshable_locked(RimeCoreState * st, const SuzuSession * owner, bool composing);

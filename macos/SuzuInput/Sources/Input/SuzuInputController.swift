@@ -231,15 +231,6 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
 
         menu.addItem(NSMenuItem.separator())
 
-        let deployItem = NSMenuItem(
-            title: SuzuApp.core?.isDeploying == true ? "正在重新部署…" : "重新部署",
-            action: #selector(triggerDeploy),
-            keyEquivalent: ""
-        )
-        deployItem.target = self
-        deployItem.isEnabled = SuzuApp.core != nil && SuzuApp.core?.isDeploying != true
-        menu.addItem(deployItem)
-
         let syncItem = NSMenuItem(title: "同步用户数据", action: #selector(triggerSync), keyEquivalent: "")
         syncItem.target = self
         syncItem.isEnabled = SuzuApp.core != nil && SuzuApp.core?.isDeploying != true
@@ -328,10 +319,6 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
 
     @objc private func openSettings() {
         MainActor.assumeIsolated { SuzuApp.openSettingsApp() }
-    }
-
-    @objc private func triggerDeploy() {
-        MainActor.assumeIsolated { SuzuApp.requestDeploy(fullCheck: true) }
     }
 
     @objc private func triggerSync() {
@@ -705,13 +692,14 @@ enum SuzuApp {
             logger.info("Rime deploy started")
             active?.showNotice("正在重新部署…", duration: 1.5)
         case SUZU_EVENT_DEPLOY_SUCCEEDED:
-            logger.info("Rime deploy succeeded")
+            // detail 为 auto：设置或词库变了，核心已在后台换好，不打扰用户
+            logger.info("Configuration updated")
             resetSchemaCache()
             active?.syncCursorSwap()
-            active?.showNotice("部署完成", duration: 1.5)
+            if detail != "auto" { active?.showNotice("部署完成", duration: 1.5) }
         case SUZU_EVENT_DEPLOY_FAILED:
-            logger.error("Rime deploy failed: \(detail ?? "-")")
-            active?.showNotice("部署失败，请检查日志", duration: 2.5)
+            logger.error("Configuration rejected: \(detail ?? "-")")
+            active?.showNotice(detail.map { "配置有误，仍用原来的：\($0)" } ?? "部署失败，请检查日志", duration: 4)
         case SUZU_EVENT_SYNC_SUCCEEDED:
             active?.showNotice("已同步用户数据", duration: 1.5)
         case SUZU_EVENT_SYNC_FAILED:

@@ -31,7 +31,7 @@ if [ "${#SOURCES[@]}" -eq 0 ]; then
   exit 1
 fi
 swiftc -c -wmo -module-name SuzuSettings -swift-version 6 -target arm64-apple-macosx15.0 \
-  -import-objc-header macos/Shared/Sources/SuzuCore-Bridging-Header.h -I input-core/include \
+  -import-objc-header macos/Shared/Sources/SuzuCore-Bridging-Header.h -I input-core/include -I core/render/include \
   -emit-localized-strings -emit-localized-strings-path "$WORK" -o "$WORK/SuzuSettings.o" "${SOURCES[@]}"
 
 python3 -I - "$WORK" "$STRINGS" "${SOURCES[@]}" <<'PY'

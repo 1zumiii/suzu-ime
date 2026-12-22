@@ -1,5 +1,6 @@
 #if defined(SUZU_HAS_RIME)
 #if defined(SUZU_NATIVE_PIPELINE)
+#include "hollow/backend.h"
 #include "native/rime_cxx.h"
 #endif
 #include "rime/rime_state.h"
@@ -39,6 +40,9 @@ void cleanup_sessions_locked(RimeCoreState * state, RimeApi * api) {
 
 SuzuStatus rime_core_sync_user_data(RimeCoreState * state, std::shared_ptr<UserSyncResult> result) {
     if (!state) return SUZU_E_INVALID_ARGUMENT;
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (hollow::active(state)) return hollow::start_sync(state, std::move(result));
+#endif
     RimeApi * api = rime_get_api();
     if (!api) return SUZU_E_INTERNAL;
 
@@ -62,8 +66,19 @@ SuzuStatus rime_core_sync_user_data(RimeCoreState * state, std::shared_ptr<UserS
     return SUZU_E_INTERNAL;
 }
 
+void rime_core_settings_changed(RimeCoreState * state) {
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (state && state->hollow) hollow::settings_changed(state);
+#else
+    (void)state;
+#endif
+}
+
 bool rime_core_is_maintaining(RimeCoreState * state) {
     if (!state) return false;
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (hollow::active(state)) return hollow::preparing(state) || hollow::syncing(state);
+#endif
     RimeApi * api = rime_get_api();
     if (!api) return false;
     // 与 deploy/sync 启动维护线程串行，避免读到正在赋值的维护状态。

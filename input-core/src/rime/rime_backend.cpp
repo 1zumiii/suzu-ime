@@ -160,15 +160,6 @@ bool prepare_user_dicts(RimeCoreState * st) {
     return dicts::prepare(ud) || pack_reset;
 }
 
-// 新引擎按部署好的配置重新准备
-void rebuild_hollow(RimeCoreState * st) {
-#if defined(SUZU_NATIVE_PIPELINE)
-    if (st->hollow) hollow::rebuild(st);
-#else
-    (void)st;
-#endif
-}
-
 void wait_hollow(RimeCoreState * st) {
 #if defined(SUZU_NATIVE_PIPELINE)
     if (st->hollow) hollow::wait_ready(st);
@@ -192,11 +183,8 @@ void on_rime_notification(void * context_object, RimeSessionId session_id, const
         // librime 也用 deploy 通知词库同步。设备同步由协议回传结果，
         // 手动同步单独通知前端，两者都不触发方案部署验证和回滚。
         if (auto sync = std::atomic_load(&st->user_sync)) {
-            bool ok = std::strcmp(message_value, "success") == 0;
+            const bool ok = std::strcmp(message_value, "success") == 0;
             if (ok || std::strcmp(message_value, "failure") == 0) {
-#if defined(SUZU_NATIVE_PIPELINE)
-                if (ok && hollow::active(st)) ok = hollow::sync(st);   // librime 只同步旧词库，新引擎的用户词由它自己并入与写出
-#endif
                 sync->status.store(ok ? SUZU_OK : SUZU_E_IO);
                 std::atomic_store(&st->user_sync, std::shared_ptr<UserSyncResult>{});
                 if (sync->manual && st->core->events)
@@ -214,13 +202,11 @@ void on_rime_notification(void * context_object, RimeSessionId session_id, const
             ev_type = SUZU_EVENT_DEPLOY_SUCCEEDED;
             detail = nullptr;
             should_emit = true;
-            rebuild_hollow(st);
             start_user_dicts_verify(st);
         } else if (std::strcmp(message_value, "failure") == 0) {
             st->deploy_state.store(SUZU_DEPLOY_FAILED, std::memory_order_release);
             ev_type = SUZU_EVENT_DEPLOY_FAILED;
             should_emit = true;
-            rebuild_hollow(st);
             start_user_dicts_verify(st);   // 部署失败时验证也会失败，随即回滚到上一份
         }
     } else if (std::strcmp(message_type, "schema") == 0) {
@@ -495,6 +481,16 @@ SuzuStatus rime_core_init(SuzuCore * core, RimeCoreStatePtr & out_state) {
     native::register_rime_components();   // 过渡期的原生 Rime 组件，必须在创建会话之前
 #endif
 
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (st->hollow) {                            // 新引擎自己合并配置，不部署；只让 librime 建好 installation.yaml
+        if (RIME_API_AVAILABLE(api, deployer_initialize)) api->deployer_initialize(&traits);
+        if (RIME_API_AVAILABLE(api, run_task)) api->run_task("installation_update");
+        settings::migrate(core->user_data_dir);
+        hollow::rebuild(st.get());
+        out_state = std::move(st);
+        return SUZU_OK;
+    }
+#endif
     // 后台部署检查，不等待完成；先初始化 deployer 再调度 suzu.yaml（与鼠须管部署 squirrel.yaml 同理）
     st->deploy_state.store(SUZU_DEPLOY_RUNNING, std::memory_order_release);
     if (RIME_API_AVAILABLE(api, deployer_initialize)) {
@@ -511,7 +507,6 @@ SuzuStatus rime_core_init(SuzuCore * core, RimeCoreStatePtr & out_state) {
     // 装了新的合并词库就做完整检查：librime 按秒比较修改时间，同一秒内写的补丁可能检测不到
     if (!api->start_maintenance((migrated || grammar_changed || dicts_pending) ? True : False)) {
         st->deploy_state.store(SUZU_DEPLOY_IDLE, std::memory_order_release);
-        rebuild_hollow(st.get());
         if (dicts_pending) start_user_dicts_verify(st.get());
     }
 
@@ -551,11 +546,19 @@ void rime_core_shutdown(RimeCoreState * state) {
     }
 }
 
+void rime_core_legacy_deploy(RimeCoreState * st) { (void)rime_core_deploy(st, true); }
+
 SuzuStatus rime_core_deploy(RimeCoreState * state, bool full_check) {
     if (!state) return SUZU_E_INVALID_ARGUMENT;
     RimeApi * api = rime();
     if (!api) return SUZU_E_INTERNAL;
 
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (hollow::active(state)) {
+        hollow::rebuild(state);
+        return SUZU_OK;
+    }
+#endif
     struct AbortScanGuard {
         std::atomic<int> & refs;
         explicit AbortScanGuard(std::atomic<int> & r) : refs(r) { refs.fetch_add(1, std::memory_order_release); }
@@ -582,7 +585,6 @@ SuzuStatus rime_core_deploy(RimeCoreState * state, bool full_check) {
     const bool dicts_pending = prepare_user_dicts(state);
     if (!api->start_maintenance((full_check || grammar_changed || dicts_pending) ? True : False)) {
         state->deploy_state.store(SUZU_DEPLOY_IDLE, std::memory_order_release);
-        rebuild_hollow(state);
         if (dicts_pending) start_user_dicts_verify(state);
     }
     return SUZU_OK;
@@ -594,68 +596,6 @@ SuzuDeployState rime_core_deploy_state(const RimeCoreState * state) {
     if (hollow::preparing(state)) return SUZU_DEPLOY_RUNNING;
 #endif
     return static_cast<SuzuDeployState>(state->deploy_state.load(std::memory_order_acquire));
-}
-
-SuzuStatus rime_core_config_get_json(RimeCoreState * state, const char * config_id, const char * key,
-                                     char ** out_json) {
-    if (!state || !config_id || !out_json) return SUZU_E_INVALID_ARGUMENT;
-    *out_json = nullptr;
-#if defined(SUZU_HAS_AI)
-    if (key && *key && state->core && !state->core->user_data_dir.empty() &&
-        std::strcmp(config_id, "rime_ice.schema") == 0) {
-        if (auto over = suzu::logic::shared().overrides.get_json(state->core->user_data_dir, key)) {
-            *out_json = json::dup(*over);
-            return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
-        }
-    }
-#endif
-    RimeApi * api = rime();
-    if (!api) return SUZU_E_INTERNAL;
-
-    std::lock_guard<std::mutex> lock(state->rime_mu);
-    if (api->is_maintenance_mode()) return SUZU_E_NOT_READY;
-
-    RimeConfig cfg{};
-    if (!api->config_open(config_id, &cfg)) {
-        return SUZU_E_NOT_FOUND;
-    }
-    std::string json;
-    const bool ok = serialize_config_node(api, &cfg, key, json, 0);
-    api->config_close(&cfg);
-    if (!ok) return SUZU_E_NOT_FOUND;
-
-    *out_json = json::dup(json);
-    return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
-}
-
-SuzuStatus rime_core_schema_list_json(RimeCoreState * state, char ** out_json) {
-    if (!state || !out_json) return SUZU_E_INVALID_ARGUMENT;
-    *out_json = nullptr;
-    RimeApi * api = rime();
-    if (!api) return SUZU_E_INTERNAL;
-
-    std::lock_guard<std::mutex> lock(state->rime_mu);
-    if (api->is_maintenance_mode()) return SUZU_E_NOT_READY;
-
-    RimeSchemaList list{};
-    if (!api->get_schema_list(&list)) {
-        *out_json = json::dup("[]");
-        return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
-    }
-    std::string json = "[";
-    for (size_t i = 0; i < list.size; ++i) {
-        if (i > 0) json.push_back(',');
-        json += "{\"id\":";
-        json += json::quote(list.list[i].schema_id ? list.list[i].schema_id : "");
-        json += ",\"name\":";
-        json += json::quote(list.list[i].name ? list.list[i].name : "");
-        json.push_back('}');
-    }
-    json.push_back(']');
-    api->free_schema_list(&list);
-
-    *out_json = json::dup(json);
-    return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
 }
 
 RimeSessionStatePtr rime_session_create(RimeCoreState * core_state, SuzuSession * owner) {
@@ -997,6 +937,7 @@ void rime_core_on_late_result(RimeCoreState *) {}
 SuzuStatus rime_core_deploy(RimeCoreState *, bool) { return SUZU_E_NOT_IMPLEMENTED; }
 SuzuDeployState rime_core_deploy_state(const RimeCoreState *) { return SUZU_DEPLOY_IDLE; }
 SuzuStatus rime_core_sync_user_data(RimeCoreState *, std::shared_ptr<UserSyncResult>) { return SUZU_E_NOT_IMPLEMENTED; }
+void rime_core_settings_changed(RimeCoreState *) {}
 bool rime_core_is_maintaining(RimeCoreState *) { return false; }
 SuzuStatus rime_core_config_get_json(RimeCoreState *, const char *, const char *, char ** out_json) {
     if (out_json) *out_json = nullptr;

@@ -96,7 +96,7 @@ Snap take(SuzuStatus st, const SuzuSnapshot * p) {
 
 class Box {   // 一个核心与若干输入框
 public:
-    Box(const fs::path & shared, const fs::path & user) {
+    Box(const fs::path & shared, const fs::path & user, SuzuEventCallback on_event = nullptr) {
         const std::string sd = shared.u8string(), ud = user.u8string(), ld = (user / "logs").u8string();
         SuzuCoreConfig cfg;
         SUZU_STRUCT_INIT(SuzuCoreConfig, cfg);
@@ -104,6 +104,7 @@ public:
         cfg.user_data_dir = ud.c_str();
         cfg.log_dir = ld.c_str();
         cfg.app_name = "rime.suzu.test.hollow";
+        cfg.event_callback = on_event;
         if (suzu_core_create(&cfg, &core) != SUZU_OK) return;
         wait();
         suzu_core_ai_set_enabled(core, false);
@@ -323,17 +324,92 @@ void test_sync(const fs::path & shared, const fs::path & user) {
     b.key(kEsc);
 }
 
-void test_redeploy(const fs::path & shared, const fs::path & user) {
-    Box b(shared, user);
+int g_done = 0, g_bad = 0;
+std::string g_detail;
+void on_event(void *, SuzuEventType type, SuzuSession *, const char * detail) {
+    if (type == SUZU_EVENT_DEPLOY_SUCCEEDED) g_done++;
+    if (type == SUZU_EVENT_DEPLOY_FAILED) { g_bad++; g_detail = detail ? detail : ""; }
+}
+
+// 改了词典、补丁、设置，不必部署，停下来再打字就用上；组字中不换；写坏的配置不换上
+void test_update(const fs::path & shared, const fs::path & user) {
+    g_done = g_bad = 0;
+    Box b(shared, user, on_event);
+    auto soon = [&](auto && ok) {                                  // 模拟用户隔一会儿打一个词
+        return b.until([&] { const bool now = ok(b.type("nihao")); b.key(kEsc); std::this_thread::sleep_for(std::chrono::milliseconds(20)); return now; });
+    };
     CHECK(!b.type("nihao").has("泥号"));
     write_shared(shared, "泥号\tni hao\t5000\n");
-    CHECK(suzu_core_deploy(b.core, true) == SUZU_OK);
-    CHECK(b.until([&] { return suzu_core_deploy_state(b.core) != SUZU_DEPLOY_RUNNING && !suzu_core_is_maintaining(b.core); }));
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
-    CHECK(b.view().composing);                                     // 组字中不换引擎，打到一半的不丢
-    CHECK(b.type("a").handled);
-    CHECK(b.key(kEsc).handled);
-    CHECK(b.until([&] { const bool now = b.type("nihao").has("泥号"); b.key(kEsc); return now; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+    CHECK(b.key('a').composing && !b.view().has("泥号"));            // 打到一半的不受影响
+    b.key(kEsc);
+    CHECK(soon([](const Snap & v) { return v.has("泥号"); }));
+    CHECK(g_done == 1 && g_bad == 0);
+
+    // 输入框里切换过的开关不因为换引擎变回去
+    const SuzuSnapshot * p = nullptr;
+    suzu_session_set_option(b.s, "emoji", false, &p);
+    suzu_snapshot_release(p);
+    write_text(user / "mini.custom.yaml", "patch:\n  menu/page_size: 2\n");
+    CHECK(soon([](const Snap & v) { return v.cands.size() == 2; }));
+    bool on = true;
+    CHECK(suzu_session_get_option(b.s, "emoji", &on) == SUZU_OK && !on);
+    char * j = nullptr;
+    CHECK(suzu_core_config_get_json(b.core, "mini.schema", "menu", &j) == SUZU_OK && std::string(j) == "{\"page_size\":2}");
+    suzu_string_free(j);
+    CHECK(suzu_core_schema_list_json(b.core, &j) == SUZU_OK && std::string(j) == "[{\"id\":\"mini\",\"name\":\"小方案\"}]");
+    suzu_string_free(j);
+    CHECK(read_text(user / "build" / "mini.schema.yaml").find("page_size: 2\n") != std::string::npos);
+
+    // 写坏了：接着用原来的，说清是哪个文件哪一行；改好就用上
+    write_text(user / "mini.custom.yaml", "patch:\n  menu/page_size: 3\n   x: [\n");
+    CHECK(b.until([&] { b.type("nihao"); b.key(kEsc); return g_bad > 0; }));
+    CHECK(g_bad == 1 && g_detail.rfind("mini.custom.yaml 第 3 行", 0) == 0);
+    CHECK(b.type("nihao").cands.size() == 2);
+    b.key(kEsc);
+    write_text(user / "mini.custom.yaml", "patch:\n  menu/page_size: 3\n");
+    // 设置页保存后会通知，不必等按键
+    CHECK(suzu_core_reload_settings(b.core) == SUZU_OK);
+    CHECK(b.until([&] { return g_done == 3; }));
+    CHECK(b.type("nihao").cands.size() == 3);
+    b.key(kEsc);
+    CHECK(suzu_core_deploy(b.core, true) == SUZU_OK && b.until([&] { return g_done == 4; }));   // 旧接口仍可用
+    CHECK(!fs::exists(user / "build" / "mini.table.bin"));                                    // 全程没有让 librime 编译
+}
+
+// 用户导入的词库：装上、查得到样例词才算数，停用后撤下，都不必部署
+void test_packs(const fs::path & shared, const fs::path & user) {
+    auto renamed = [&](const char * from, const char * to, const std::string & extra) {   // 导入词库挂在主方案 rime_ice 上
+        std::string t = read_text(shared / from);
+        for (size_t i = 0; (i = t.find("mini", i)) != std::string::npos;) t.replace(i, 4, "rime_ice");
+        fs::remove(shared / from);
+        write_text(shared / to, t + extra);
+    };
+    renamed("default.yaml", "default.yaml", "");
+    renamed("mini.schema.yaml", "rime_ice.schema.yaml", "__patch: [suzu_dicts:/patch?]\n");
+    renamed("mini.dict.yaml", "rime_ice.dict.yaml", "");
+    g_done = g_bad = 0;
+    Box b(shared, user, on_event);
+    CHECK(!b.type("gongshihao").has("公是好"));
+    b.key(kEsc);
+    write_text(user / "my.txt", "公是好\tgong shi hao\n你是公\tni shi gong\n");
+    const std::string ud = user.u8string(), sd = shared.u8string(), file = (user / "my.txt").u8string();
+    auto call = [&](auto && f) { char * j = nullptr; CHECK(f(&j) == SUZU_OK); std::string r = j ? j : ""; suzu_string_free(j); return r; };
+    auto field = [](const std::string & j, const std::string & k) {
+        const size_t i = j.find("\"" + k + "\":\"");
+        return i == std::string::npos ? std::string() : j.substr(i + k.size() + 4, j.find('"', i + k.size() + 4) - i - k.size() - 4);
+    };
+    const std::string token = field(call([&](char ** j) { return suzu_dicts_preview_json(ud.c_str(), sd.c_str(), file.c_str(), j); }), "token");
+    call([&](char ** j) { return suzu_dicts_commit_json(ud.c_str(), sd.c_str(), token.c_str(), "{\"name\":\"我的\",\"mode\":\"supplement\"}", j); });
+    auto has = [&](bool want) {
+        return b.until([&] { const bool now = b.type("gongshihao").has("公是好"); b.key(kEsc); std::this_thread::sleep_for(std::chrono::milliseconds(20)); return now == want; });
+    };
+    CHECK(has(true));
+    CHECK(b.until([&] { return !fs::exists(user / "suzu_dicts" / "pending.txt"); }) && fs::exists(user / "suzu_dicts" / "active.txt"));
+    const std::string id = field(call([&](char ** j) { return suzu_dicts_list_json(ud.c_str(), j); }), "id");
+    call([&](char ** j) { return suzu_dicts_update_json(ud.c_str(), sd.c_str(), id.c_str(), "{\"enabled\":false}", j); });
+    CHECK(has(false));
+    CHECK(g_bad == 0);
 }
 
 // 用户切换过的开关跨重启保留；方案里带初值的不受影响
@@ -359,10 +435,9 @@ void test_kept(const fs::path & shared, const fs::path & user) {
 
 // 刚启动就来的按键不漏；词典读不了时由旧引擎接手，修好后换回来
 void test_startup(const fs::path & shared, const fs::path & user) {
-    {
-        Box b(shared, user);
-        CHECK(b.type("nihao").cands[0] == "你好");
-    }
+    use_engine("rime");
+    { Box b(shared, user); CHECK(b.type("nihao").cands[0] == "你好"); }
+    use_engine("hollow");
     const std::string sd = shared.u8string(), ud = user.u8string();
     auto first_key = [&](std::string * engine) {
         SuzuCoreConfig cfg;
@@ -375,7 +450,13 @@ void test_startup(const fs::path & shared, const fs::path & user) {
         const SuzuSnapshot * p = nullptr;
         suzu_core_create(&cfg, &core);
         suzu_session_create(core, &s);
-        const SuzuStatus st = suzu_session_process_key(s, 'n', 0, &p);
+        SuzuStatus st = suzu_session_process_key(s, 'n', 0, &p);
+        for (int i = 0; engine && i < 1000 && (suzu_core_is_maintaining(core) || !p || !p->handled); i++) {   // 旧引擎要先部署
+            suzu_snapshot_release(p);
+            p = nullptr;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            st = suzu_session_process_key(s, 'n', 0, &p);
+        }
         const Snap v = take(st, p);
         if (engine) { char * j = nullptr; suzu_core_diagnostics_json(core, &j); *engine = j; suzu_string_free(j); }
         suzu_session_destroy(s);
@@ -387,7 +468,7 @@ void test_startup(const fs::path & shared, const fs::path & user) {
     fs::remove(shared / "mini.dict.yaml");
     std::string diag;
     const Snap v = first_key(&diag);
-    CHECK(v.handled && v.raw == "n" && v.token == 0);
+    CHECK(v.handled && v.composing && v.token == 0);
     CHECK(diag.find("\"fallback\":true") != std::string::npos);
     write_text(shared / "mini.dict.yaml", dict);
     CHECK(first_key(nullptr).token != 0);
@@ -402,7 +483,7 @@ int main(int argc, char ** argv) {
     fs::remove_all(root, ec);
     use_engine("hollow");
     struct Case { const char * name; void (*run)(const fs::path &, const fs::path &); };
-    for (const Case & c : {Case{"view", test_view}, {"learning", test_learning}, {"deleted", test_deleted}, {"import", test_import}, {"sync", test_sync}, {"redeploy", test_redeploy}, {"kept", test_kept}, {"startup", test_startup}}) {
+    for (const Case & c : {Case{"view", test_view}, {"learning", test_learning}, {"deleted", test_deleted}, {"import", test_import}, {"sync", test_sync}, {"update", test_update}, {"packs", test_packs}, {"kept", test_kept}, {"startup", test_startup}}) {
         const int before = g_failures;
         write_shared(root / c.name / "shared");
         c.run(root / c.name / "shared", root / c.name / "user");

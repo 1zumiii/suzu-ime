@@ -7,19 +7,26 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <utility>
 
+#include "dicts/dict_pack.h"
+#include "dicts/user_dicts.h"
 #include "hollow/engine.h"
-#include "hollow/rime_bridge.h"
 #include "native/ai_link.h"
 #include "native/global_state.h"
 #include "native/session.h"
+#include "runtime/engine.h"
+#include "settings/grammar.h"
 #include "sync/userdb_sync.h"
 #include "util/json_lite.h"
-// 下面两个会带进 rime_api.h，它把 Bool 定义成宏，要放在业务层头文件之后
+// 下面几个会带进 rime_api.h，它把 Bool 定义成宏，要放在业务层头文件之后
 #include "api/core_internal.h"
+#include "dicts/deploy.h"
+#include "rime/rime_backend.h"
 #include "rime/rime_state.h"
 
 namespace suzu::input::hollow {
@@ -29,13 +36,17 @@ struct Backend {
     std::shared_ptr<const Assets> ready;        // 准备好、还没换上的
     std::vector<RimeSessionState *> sessions;   // 引擎换掉时要放下的会话
     std::string error;                          // 最近一次准备失败的原因
-    std::string live;                           // 最近一次准备时的设置（hollow::live_settings）
+    std::vector<std::string> notes;             // 正在用的配置里已知的问题
+    std::vector<config::Source> watch;          // 用过与找过的文件：变了就在后台重新准备
+    std::chrono::steady_clock::time_point checked;
+    bool announce = false;                      // 换上后通知前端
     std::atomic<bool> up{false}, fallback{false};   // 换上过引擎；第一次准备失败，暂由旧引擎处理
     std::condition_variable first;              // up 或 fallback 变了。配 worker_mu
 
     std::mutex worker_mu;
     std::thread worker;
-    std::atomic<bool> again{false}, busy{false}, stopping{false};
+    std::thread sync_worker;
+    std::atomic<bool> again{false}, busy{false}, stopping{false}, syncing{false};
 };
 
 namespace {
@@ -48,9 +59,12 @@ bool composing(const Backend & b) {
 void adopt_locked(RimeCoreState * st) {
     Backend & b = *st->hollow;
     if (!b.ready || composing(b)) return;
-    for (RimeSessionState * s : b.sessions) {
+    for (RimeSessionState * s : b.sessions) {   // 各输入框切换过的开关带到新引擎
+        if (!s->hollow) continue;
+        s->hollow_options.clear();
+        for (const auto & name : b.engine->assets().options_all) s->hollow_options.push_back({name, s->hollow->option(name)});
+        for (const char * name : {"ai_no_log", "ai_rerank"}) s->hollow_options.push_back({name, s->hollow->option(name)});
         s->hollow.reset();
-        s->secure_saved_ai_valid = false;
     }
     b.engine.reset();
     native::native_global_init(st->core->user_data_dir);
@@ -60,41 +74,67 @@ void adopt_locked(RimeCoreState * st) {
     b.engine = std::make_shared<Engine>(std::exchange(b.ready, nullptr), native::global_state(), &native::ai_backend());
     b.fallback = false;
     b.up = true;
+    if (std::exchange(b.announce, false) && st->core->events) st->core->events->post(SUZU_EVENT_DEPLOY_SUCCEEDED, nullptr, "auto");
 }
 
+// 合并配置、准备词典与各种表。只读写文件，不碰正在用的引擎；最后一步才加锁换上
 void prepare(RimeCoreState * st) {
     Backend & b = *st->hollow;
-    RimeApi * api = rime_get_api();
-    // 部署成功的通知在维护线程里发出，等它收尾
-    for (int i = 0; i < 6000 && !b.stopping && api->is_maintenance_mode(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    if (b.stopping) return;
-    std::string id;
-    std::optional<std::string> flat;
+    const std::string & ud = st->core->user_data_dir, & sd = st->core->shared_data_dir;
+    settings::sync_grammar_patch(ud, sd);       // 没装语法模型时停用它（issue #8）
+    dict_pack::reconcile(ud, sd);               // 安装包换了内置主词库后，删掉不再更新的下载版本
+    dicts::prepare(ud);                         // 用户导入的词库启用状态变了：装上新的一份
+
+    std::vector<config::Source> watch;
+    std::vector<std::string> notes;
+    std::string err;
+    std::shared_ptr<Assets> a = load_assets(ud, sd, &watch, &notes, &err);
+    watch.push_back(config::stat_source((std::filesystem::u8path(ud) / "suzu_dicts" / "next.txt").u8string()));
+    if (dicts::Pending p; dicts::read_pending(ud, &p)) {   // 新装的词库：查得到样例词才算数，否则退回上一份
+        const bool found = a && (p.pack.empty() || p.samples.empty() ||
+                                 std::any_of(p.samples.begin(), p.samples.end(), [&](const auto & w) { return has_word(*a->words, w.second, w.first); }));
+        if (found) {
+            dicts::commit_pending(ud);
+            suzu::shared_engine().refresh_lexicon();   // AI 候选生成用的那份一起换
+        } else if (dicts::rollback_pending(ud, a ? "lookup_failed" : "build_failed")) {
+            b.again = true;
+            return;
+        }
+    }
+    bool legacy = false;
     {
         std::lock_guard<std::mutex> lk(st->rime_mu);
-        RimeSchemaList list{};
-        if (api->get_schema_list(&list)) {
-            if (list.size && list.list[0].schema_id) id = list.list[0].schema_id;
-            api->free_schema_list(&list);
+        const auto fresh = std::find_if(notes.begin(), notes.end(), [&](const auto & n) { return std::find(b.notes.begin(), b.notes.end(), n) == b.notes.end(); });
+        // 刚改坏的配置不换上，接着用原来的；一直就有的问题不挡别的改动
+        if (a && b.up && fresh != notes.end()) { err = *fresh; a.reset(); }
+        b.watch = std::move(watch);
+        b.checked = std::chrono::steady_clock::now();
+        b.error = a ? (notes.empty() ? "" : notes[0]) : err;
+        if (a) {
+            // 设置页从这里读生效值；退回旧引擎时 librime 会认出它不是自己写的，重新生成
+            const std::string built = (std::filesystem::u8path(ud) / "build" / std::filesystem::u8path(a->schema_id + ".schema.yaml")).u8string();
+            std::ifstream in(std::filesystem::u8path(built), std::ios::binary);
+            if (std::string{std::istreambuf_iterator<char>(in), {}} != a->yaml) { in.close(); write_file(built, a->yaml); }
+            a->yaml.clear();
+            b.notes = std::move(notes);
+            b.announce = b.announce || b.up;
+            b.ready = std::move(a);
+        } else if (b.up && st->core->events) {
+            st->core->events->post(SUZU_EVENT_DEPLOY_FAILED, nullptr, err);
         }
-        if (!id.empty()) flat = flatten_config(id + ".schema");
+        if (!b.stopping) adopt_locked(st);
+        if (!b.engine && !b.stopping) legacy = !b.fallback.exchange(true);
     }
-    const std::string live = live_settings(st->core->user_data_dir);
-    std::string err = flat ? "" : "读不到部署好的方案";
-    std::vector<std::string> names;
-    if (const auto text = flatten_config("default")) names = session::FlatConfig::parse(*text).get_list("switcher/save_options");
-    std::shared_ptr<Assets> a;
-    if (flat) a = load_assets(*flat, id, st->core->user_data_dir, st->core->shared_data_dir, &err);
-    std::lock_guard<std::mutex> lk(st->rime_mu);
-    b.error = a ? "" : err;
-    b.live = live;
-    if (a) {                                    // 准备失败时继续用原来的
-        a->kept = names;
-        a->old_kept = read_kept_options(names);
-        b.ready = std::move(a);
-    }
-    if (!b.stopping) adopt_locked(st);
-    if (!b.engine) b.fallback = true;
+    if (legacy) rime_core_legacy_deploy(st);
+}
+
+// 停在没有组字的时候看一眼文件有没有变，最多每秒一次。持有 rime_mu
+void check_files(RimeCoreState * st) {
+    Backend & b = *st->hollow;
+    const auto now = std::chrono::steady_clock::now();
+    if (b.busy || now - b.checked < std::chrono::seconds(1)) return;
+    b.checked = now;
+    if (config::changed(b.watch)) rebuild(st);
 }
 
 // 把全局中英文状态、按应用的选项和受限输入应用到会话
@@ -102,7 +142,14 @@ void apply_options(RimeCoreState * st, RimeSessionState * ss) {
     Session & s = *ss->hollow;
     if (st->has_global_ascii_mode) s.set_option("ascii_mode", st->global_ascii_mode);
     if (st->has_global_ascii_punct) s.set_option("ascii_punct", st->global_ascii_punct);
-    for (const auto & [name, on] : read_app_options(st, rime_get_api(), ss->app_id)) s.set_option(name, on);
+    if (!ss->app_id.empty()) {
+        const std::string at = "app_options/" + ss->app_id;
+        for (const auto & cfg : st->hollow->engine->assets().app_options) {
+            const auto keys = cfg.get_keys(at);
+            for (const auto & name : keys) if (auto on = cfg.get_bool(at + "/" + name)) s.set_option(name, *on);
+            if (!keys.empty()) break;
+        }
+    }
     if (ss->secure_input) {
         if (!ss->secure_saved_ai_valid) {
             ss->secure_saved_ai_rerank = s.option("ai_rerank");
@@ -120,13 +167,14 @@ void apply_options(RimeCoreState * st, RimeSessionState * ss) {
 
 Session * session_of(RimeCoreState * st, RimeSessionState * ss) {
     Backend & b = *st->hollow;
-    if (b.engine && !b.busy && live_settings(st->core->user_data_dir) != b.live) rebuild(st);   // 改了不用部署的设置
+    if (!composing(b)) check_files(st);
     adopt_locked(st);
     if (!b.engine) return nullptr;
     if (!ss->hollow) {
         ss->hollow = std::make_shared<Session>(b.engine);
         if (std::find(b.sessions.begin(), b.sessions.end(), ss) == b.sessions.end()) b.sessions.push_back(ss);
-        apply_options(st, ss);
+        if (ss->hollow_options.empty()) apply_options(st, ss);
+        else for (const auto & [name, on] : std::exchange(ss->hollow_options, {})) ss->hollow->set_option(name, on);
     }
     return ss->hollow.get();
 }
@@ -167,8 +215,13 @@ bool active(const RimeCoreState * st) { return st && st->hollow && !st->hollow->
 bool preparing(const RimeCoreState * st) { return active(st) && !st->hollow->up; }
 
 void wait_ready(RimeCoreState * st) {
-    if (!preparing(st) || st->deploy_state == SUZU_DEPLOY_RUNNING) return;
     Backend & b = *st->hollow;
+    if (b.fallback) {                           // 由旧引擎顶着：文件修好了就换回来
+        std::lock_guard<std::mutex> lk(st->rime_mu);
+        check_files(st);
+        return;
+    }
+    if (b.up) return;
     std::unique_lock<std::mutex> lk(b.worker_mu);
     // 平时不到 0.1 秒；第一次要建词典索引，约 1 秒
     b.first.wait_for(lk, std::chrono::milliseconds(3000), [&] { return b.up || b.fallback || b.stopping || !b.busy; });
@@ -204,6 +257,7 @@ void shutdown(RimeCoreState * st) {
         t = std::move(b.worker);
     }
     if (t.joinable()) t.join();
+    if (b.sync_worker.joinable()) b.sync_worker.join();
     std::lock_guard<std::mutex> lk(st->rime_mu);
     for (RimeSessionState * s : b.sessions) s->hollow.reset();
     b.sessions.clear();
@@ -333,13 +387,39 @@ void destroy_session(RimeCoreState * st, RimeSessionState * ss) {
     adopt_locked(st);
 }
 
-bool sync(RimeCoreState * st) {
+void settings_changed(RimeCoreState * st) {
     std::lock_guard<std::mutex> lk(st->rime_mu);
-    Backend & b = *st->hollow;
-    for (RimeSessionState * s : b.sessions) if (s->hollow) s->hollow->settle();   // 刚上屏的词也要带上
-    const std::string & ud = st->core->user_data_dir;
-    return b.engine && b.engine->sync(sync::sync_dir(ud), sync::installation_id(ud));
+    st->hollow->checked = {};                   // 正在组字时留到下一次按键
+    if (!composing(*st->hollow)) check_files(st);
 }
+
+SuzuStatus start_sync(RimeCoreState * st, std::shared_ptr<UserSyncResult> result) {
+    Backend & b = *st->hollow;
+    std::lock_guard<std::mutex> lk(st->rime_mu);
+    if (!b.engine || b.stopping || b.syncing) return SUZU_E_NOT_READY;
+    if (b.sync_worker.joinable()) b.sync_worker.join();
+    if (!result) {
+        result = std::make_shared<UserSyncResult>();
+        result->manual = true;
+    }
+    b.syncing = true;
+    b.sync_worker = std::thread([st, &b, result] {
+        const std::string & ud = st->core->user_data_dir;
+        RimeApi * api = rime_get_api();
+        if (RIME_API_AVAILABLE(api, run_task)) api->run_task("backup_config_files");   // 同步目录里的配置备份
+        bool ok = false;
+        {
+            std::lock_guard<std::mutex> hold(st->rime_mu);
+            for (RimeSessionState * s : b.sessions) if (s->hollow) s->hollow->settle();   // 刚上屏的词也要带上
+            ok = b.engine && b.engine->sync(sync::sync_dir(ud), sync::installation_id(ud));
+        }
+        b.syncing = false;
+        result->status.store(ok ? SUZU_OK : SUZU_E_IO);
+        if (result->manual && st->core->events) st->core->events->post(ok ? SUZU_EVENT_SYNC_SUCCEEDED : SUZU_EVENT_SYNC_FAILED, nullptr, {});
+    });
+    return SUZU_OK;
+}
+bool syncing(const RimeCoreState * st) { return st->hollow->syncing; }
 
 std::vector<DeletedDict> deleted_words(RimeCoreState * st) {
     std::lock_guard<std::mutex> lk(st->rime_mu);
@@ -371,6 +451,12 @@ SuzuStatus restore_word(RimeCoreState * st, const std::string & dict, const std:
     bool alive = false;                          // 已经恢复过的也算成功
     words.each([&](const WordKey & k, const UserWords::Record &) { alive = alive || (k.code == key.code && k.text == key.text); });
     return alive ? SUZU_OK : SUZU_E_NOT_FOUND;
+}
+
+std::shared_ptr<const session::FlatConfig> schema_config(RimeCoreState * st, const std::string & id) {
+    std::lock_guard<std::mutex> lk(st->rime_mu);
+    const Backend & b = *st->hollow;
+    return b.engine && id == b.engine->assets().schema_id + ".schema" ? b.engine->assets().config : nullptr;
 }
 
 std::string status_fields(RimeCoreState * st) {

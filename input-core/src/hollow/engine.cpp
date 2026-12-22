@@ -5,12 +5,12 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <string_view>
 
 #include "hollow/legacy_words.h"
 #include "input/grammar.h"
 #include "input/spelling.h"
 #include "input/word_index.h"
-#include "logic/runtime_overrides.h"
 #include "util/json_lite.h"
 
 namespace suzu::input::hollow {
@@ -24,7 +24,10 @@ std::string read_file(const fs::path & p) {
     return {std::istreambuf_iterator<char>(in), {}};
 }
 
-bool write_file(const fs::path & p, const std::string & text) {
+}  // namespace
+
+bool write_file(const std::string & path, const std::string & text) {
+    const fs::path p = fs::u8path(path);
     std::error_code ec;
     fs::create_directories(p.parent_path(), ec);
     fs::path tmp = p;
@@ -42,44 +45,54 @@ bool write_file(const fs::path & p, const std::string & text) {
     return false;
 }
 
-constexpr const char * kTypoSetting = "llm_rerank/typo";
+std::shared_ptr<Assets> load_assets(const std::string & user_dir, const std::string & shared_dir, std::vector<config::Source> * watch,
+                                    std::vector<std::string> * notes, std::string * err) {
+    config::Loader loader({user_dir, shared_dir});
+    std::vector<std::string> seen;
+    struct Report {                              // 中途失败也要交出看过的文件
+        ~Report() {
+            *watch = loader.sources();
+            std::sort(seen.begin(), seen.end());
+            seen.erase(std::unique(seen.begin(), seen.end()), seen.end());
+            for (const auto & f : seen) watch->push_back(config::stat_source(f));
+            *notes = loader.problems();
+        }
+        config::Loader & loader;
+        std::vector<std::string> & seen;
+        std::vector<config::Source> * watch;
+        std::vector<std::string> * notes;
+    } report{loader, seen, watch, notes};
 
-}  // namespace
-
-std::string live_settings(const std::string & user_dir) {
-    auto & over = logic::shared().overrides;
-    over.refresh(user_dir);
-    const auto snap = over.snapshot();
-    const auto it = snap.values.find(kTypoSetting);
-    return it == snap.values.end() ? std::string() : it->second;
-}
-
-std::shared_ptr<Assets> load_assets(const std::string & flat, const std::string & schema_id, const std::string & user_dir,
-                                          const std::string & shared_dir, std::string * err) {
+    const auto defaults = loader.flat("default", err);
+    if (!defaults) return nullptr;
+    const auto base = session::FlatConfig::parse(*defaults);
+    const std::string schema_id = base.get_string("schema_list/@0/schema").value_or("");
+    if (schema_id.empty()) { *err = "default.yaml 里没有方案"; return nullptr; }
     auto a = std::make_shared<Assets>();
     a->user_dir = user_dir;
     a->shared_dir = shared_dir;
     a->schema_id = schema_id;
-    auto config = std::make_shared<session::FlatConfig>(session::FlatConfig::parse(flat));
+    const auto flat = loader.flat(schema_id + ".schema", err, &a->yaml);
+    if (!flat) return nullptr;
+    auto config = std::make_shared<session::FlatConfig>(session::FlatConfig::parse(*flat));
     a->config = config;
     a->schema_name = config->get_string("schema/name").value_or(schema_id);
     a->dict = config->get_string("translator/dictionary").value_or("");
     if (config->get_bool("melt_eng/enable_user_dict").value_or(false)) a->english = config->get_string("melt_eng/dictionary").value_or("");
 
-    std::vector<std::string> files = session::dictionary_files(a->dict, user_dir, shared_dir);
+    std::vector<std::string> files = session::dictionary_files(a->dict, user_dir, shared_dir, &seen);
     for (const auto & pack : config->get_list("translator/packs"))      // 用户导入的词库
-        for (auto & f : session::dictionary_files(pack, user_dir, shared_dir)) files.push_back(std::move(f));
+        for (auto & f : session::dictionary_files(pack, user_dir, shared_dir, &seen)) files.push_back(std::move(f));
     const std::string cache = (fs::u8path(user_dir) / "suzu" / "index").u8string();
     a->words = WordIndex::load(files, cache, err);
     if (!a->words) return nullptr;
 
     std::vector<std::string> syllables;
     for (size_t i = 0; i < a->words->syllable_count(); i++) syllables.push_back(a->words->syllable(static_cast<uint16_t>(i)));
-    const std::string typo = live_settings(user_dir);
     RuleSpelling::Options so;
-    so.typo_rules = typo.empty() ? config->get_bool(kTypoSetting).value_or(true) : typo == "true";
+    so.typo_rules = config->get_bool("llm_rerank/typo").value_or(true);
     a->spelling = std::make_shared<RuleSpelling>(syllables, config->get_list("speller/algebra"), so);
-    a->tables = session::Tables::load(config, {user_dir, shared_dir, cache}, *a->words, files, *a->spelling);
+    a->tables = session::Tables::load(config, {user_dir, shared_dir, cache, &seen}, *a->words, files, *a->spelling);
     a->options = session::read_options(*config, a->tables);
 
     const std::string lang = config->get_string("grammar/language").value_or("");
@@ -87,6 +100,7 @@ std::shared_ptr<Assets> load_assets(const std::string & flat, const std::string 
         for (const std::string & dir : {user_dir, shared_dir}) {
             std::error_code ec;
             const fs::path p = fs::u8path(dir) / fs::u8path(lang + ".gram");
+            seen.push_back(p.u8string());
             if (!fs::is_regular_file(p, ec)) continue;
             std::string why;                                             // 读不了时不用语法模型，照常输入
             if (auto g = Grammar::open(p.u8string(), &why)) a->grammar = std::make_shared<GrammarScorer>(std::move(g), a->options.score);
@@ -99,8 +113,46 @@ std::shared_ptr<Assets> load_assets(const std::string & flat, const std::string 
         const auto name = config->get_string(at + "/name");
         const auto reset = config->get_int(at + "/reset");
         if (name && reset) a->switches.push_back({*name, *reset != 0});
+        if (name) a->options_all.push_back(*name);
+    }
+    a->kept = base.get_list("switcher/save_options");
+#if defined(_WIN32)
+    const char * const apps[] = {"suzu"};        // squirrel.yaml 是鼠须管的配置，Windows 上没有
+#else
+    const char * const apps[] = {"suzu", "squirrel"};
+#endif
+    std::string ignored;
+    for (const char * id : apps) if (auto f = loader.flat(id, &ignored)) a->app_options.push_back(session::FlatConfig::parse(*f));
+    // 旧引擎在 user.yaml 里记住的开关。这个文件常变，不列入要留意的文件
+    config::Loader old({user_dir});
+    if (auto f = old.flat("user", &ignored)) {
+        const auto user = session::FlatConfig::parse(*f);
+        for (const auto & name : a->kept) if (auto on = user.get_bool("var/option/" + name)) a->old_kept.push_back({name, *on});
     }
     return a;
+}
+
+namespace {
+
+bool find_word(const WordIndex & w, WordIndex::Range r, std::string_view rest, const std::string & text) {
+    if (rest.empty()) {
+        const auto same = w.words(r);
+        for (uint32_t i = 0; i < same.count; i++) if (w.word_text(same.begin + i) == text) return true;
+        return false;
+    }
+    for (size_t n = 1; n <= std::min<size_t>(rest.size(), 6); n++) {
+        const int id = w.syllable_id(std::string(rest.substr(0, n)));
+        if (id < 0) continue;
+        const auto next = w.descend(r, static_cast<uint16_t>(id));
+        if (!next.empty() && find_word(w, next, rest.substr(n), text)) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+bool has_word(const WordIndex & words, const std::string & code, const std::string & text) {
+    return !code.empty() && find_word(words, words.all_codes(), code, text);
 }
 
 // ------------------------------------------------------------------ 引擎
@@ -125,7 +177,7 @@ void Engine::keep(const std::string & option, bool value) {
     kept_[option] = value;
     std::string out;
     for (const auto & [name, on] : kept_) out += name + "\t" + (on ? "1" : "0") + "\n";
-    write_file(fs::u8path(file("options.tsv")), out);
+    write_file(file("options.tsv"), out);
 }
 
 std::string Engine::file(const std::string & name) const {
@@ -164,7 +216,7 @@ void Engine::import_legacy() {
     if (!changed) return;
     std::string out;
     for (const auto & [name, sig] : done) if (!sig.empty()) out += name + "\t" + sig + "\n";
-    write_file(mark, out);
+    write_file(mark.u8string(), out);
 }
 
 bool Engine::sync(const std::string & sync_dir, const std::string & own_id) {
@@ -181,9 +233,8 @@ bool Engine::sync(const std::string & sync_dir, const std::string & own_id) {
             const LegacyWords w = parse_snapshot(read_file(f), prefix);
             core_.words().merge(w.entries, w.tick);
         }
-        ok = write_file(root / fs::u8path(own_id) / fs::u8path(leaf), write_snapshot(core_.words(), name, own_id, prefix)) && ok;
+        ok = write_file((root / fs::u8path(own_id) / fs::u8path(leaf)).u8string(), write_snapshot(core_.words(), name, own_id, prefix)) && ok;
     }
-    // 同步时 librime 也改过旧词库。那些词都已在快照里并入，不必下次启动再导入一遍
     return ok && core_.words().saved();
 }
 

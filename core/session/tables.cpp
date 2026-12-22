@@ -42,7 +42,9 @@ std::string find_file(const Tables::Sources & src, const std::string & name) {
     std::error_code ec;
     for (const std::string & dir : {src.user_dir, src.shared_dir}) {
         const fs::path p = fs::u8path(dir) / fs::u8path(name);
-        if (!dir.empty() && fs::is_regular_file(p, ec)) return p.u8string();
+        if (dir.empty()) continue;
+        if (src.seen) src.seen->push_back(p.u8string());
+        if (fs::is_regular_file(p, ec)) return p.u8string();
     }
     return {};
 }
@@ -294,9 +296,9 @@ std::vector<std::string> Converter::forms(const std::string & text) const {
 
 // ---------------------------------------------------------------- 加载
 
-std::vector<std::string> dictionary_files(const std::string & name, const std::string & user_dir, const std::string & shared_dir) {
+std::vector<std::string> dictionary_files(const std::string & name, const std::string & user_dir, const std::string & shared_dir, std::vector<std::string> * seen) {
     std::vector<std::string> files, body;
-    const std::string path = find_file({user_dir, shared_dir, {}}, name + ".dict.yaml");
+    const std::string path = find_file({user_dir, shared_dir, {}, seen}, name + ".dict.yaml");
     if (path.empty()) return files;
     std::ifstream in(fs::u8path(path), std::ios::binary);
     bool imports = false;
@@ -307,7 +309,7 @@ std::vector<std::string> dictionary_files(const std::string & name, const std::s
         if (b == std::string::npos) continue;
         if (l.compare(b, 2, "- ") != 0) { imports = l.compare(0, 14, "import_tables:") == 0; continue; }
         if (!imports) continue;
-        const std::string f = find_file({user_dir, shared_dir, {}}, l.substr(l.find_first_not_of(" \t\"'", b + 1)) + ".dict.yaml");
+        const std::string f = find_file({user_dir, shared_dir, {}, seen}, l.substr(l.find_first_not_of(" \t\"'", b + 1)) + ".dict.yaml");
         if (!f.empty()) files.push_back(f);
     }
     files.push_back(path);                       // 自己的词条
@@ -348,7 +350,7 @@ std::shared_ptr<const Tables> Tables::load(std::shared_ptr<const logic::ConfigRe
             t->parts_dict_ = dict;
             t->parts_prefix_ = prefix;
             t->parts_tag_ = c.get_string(ns + "/tag").value_or(ns);
-            const auto files = dictionary_files(dict, src.user_dir, src.shared_dir);
+            const auto files = dictionary_files(dict, src.user_dir, src.shared_dir, src.seen);
             t->parts_ = cached("parts", files, keys.stamp(), [&](TextTable::Builder & b) {
                 for (const auto & f : files) each_row(f, true, [&](const auto & col) {
                     if (col.size() < 2) return;
@@ -362,7 +364,7 @@ std::shared_ptr<const Tables> Tables::load(std::shared_ptr<const logic::ConfigRe
                 });
             });
         } else if (!dict.empty()) {              // 英文
-            const auto files = dictionary_files(dict, src.user_dir, src.shared_dir);
+            const auto files = dictionary_files(dict, src.user_dir, src.shared_dir, src.seen);
             t->english_ = cached("english", files, keys.stamp(), [&](TextTable::Builder & b) {
                 for (const auto & f : files) each_row(f, true, [&](const auto & col) {
                     for (const auto & k : english_keys(std::string(col.size() > 1 ? col[1] : col[0]), keys)) b.add(k, col[0], weight_of(col, 2));

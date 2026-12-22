@@ -1,4 +1,4 @@
-// Rime 配置节点转 JSON，供 suzu_core_config_get_json 使用。
+// 前端读配置与方案列表的接口：新引擎交给 hollow/config_api.cpp，旧引擎把 Rime 配置节点转成 JSON。
 #if defined(SUZU_HAS_RIME)
 
 #include <cmath>
@@ -9,6 +9,14 @@
 
 // json_lite.h 要在 rime_api.h 之前：rime_api.h 把 Bool 定义成宏
 #include "util/json_lite.h"
+#if defined(SUZU_HAS_AI)
+#include "logic/shared.h"
+#endif
+#if defined(SUZU_NATIVE_PIPELINE)
+#include "hollow/backend.h"
+#endif
+#include "api/core_internal.h"
+#include "rime/rime_backend.h"
 #include "rime/rime_state.h"
 
 namespace suzu::input {
@@ -94,6 +102,84 @@ bool serialize_config_node(RimeApi * api, RimeConfig * cfg, const char * key, st
     }
     out += json::quote(raw);
     return true;
+}
+
+SuzuStatus rime_core_config_get_json(RimeCoreState * state, const char * config_id, const char * key,
+                                     char ** out_json) {
+    if (!state || !config_id || !out_json) return SUZU_E_INVALID_ARGUMENT;
+    *out_json = nullptr;
+#if defined(SUZU_HAS_AI)
+    if (key && *key && state->core && !state->core->user_data_dir.empty() &&
+        std::strcmp(config_id, "rime_ice.schema") == 0) {
+        if (auto over = suzu::logic::shared().overrides.get_json(state->core->user_data_dir, key)) {
+            *out_json = json::dup(*over);
+            return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
+        }
+    }
+#endif
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (hollow::active(state)) {
+        std::string text;
+        const SuzuStatus r = hollow::config_json(state, config_id, key ? key : "", &text);
+        if (r == SUZU_OK) *out_json = json::dup(text);
+        return r != SUZU_OK || *out_json ? r : SUZU_E_INTERNAL;
+    }
+#endif
+    RimeApi * api = rime_get_api();
+    if (!api) return SUZU_E_INTERNAL;
+
+    std::lock_guard<std::mutex> lock(state->rime_mu);
+    if (api->is_maintenance_mode()) return SUZU_E_NOT_READY;
+
+    RimeConfig cfg{};
+    if (!api->config_open(config_id, &cfg)) {
+        return SUZU_E_NOT_FOUND;
+    }
+    std::string json;
+    const bool ok = serialize_config_node(api, &cfg, key, json, 0);
+    api->config_close(&cfg);
+    if (!ok) return SUZU_E_NOT_FOUND;
+
+    *out_json = json::dup(json);
+    return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
+}
+
+SuzuStatus rime_core_schema_list_json(RimeCoreState * state, char ** out_json) {
+    if (!state || !out_json) return SUZU_E_INVALID_ARGUMENT;
+    *out_json = nullptr;
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (hollow::active(state)) {
+        std::string text;
+        (void)hollow::schema_list(state, &text);
+        *out_json = json::dup(text);
+        return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
+    }
+#endif
+    RimeApi * api = rime_get_api();
+    if (!api) return SUZU_E_INTERNAL;
+
+    std::lock_guard<std::mutex> lock(state->rime_mu);
+    if (api->is_maintenance_mode()) return SUZU_E_NOT_READY;
+
+    RimeSchemaList list{};
+    if (!api->get_schema_list(&list)) {
+        *out_json = json::dup("[]");
+        return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
+    }
+    std::string json = "[";
+    for (size_t i = 0; i < list.size; ++i) {
+        if (i > 0) json.push_back(',');
+        json += "{\"id\":";
+        json += json::quote(list.list[i].schema_id ? list.list[i].schema_id : "");
+        json += ",\"name\":";
+        json += json::quote(list.list[i].name ? list.list[i].name : "");
+        json.push_back('}');
+    }
+    json.push_back(']');
+    api->free_schema_list(&list);
+
+    *out_json = json::dup(json);
+    return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
 }
 
 }  // namespace suzu::input

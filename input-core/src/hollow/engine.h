@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "input/session.h"
+#include "config/loader.h"
 #include "logic/ai_backend.h"
 #include "logic/shared.h"
 #include "rime/snapshot_builder.h"
@@ -31,10 +32,18 @@ struct Assets {
     std::vector<std::pair<std::string, bool>> switches;        // 方案里带初值的开关
     std::vector<std::string> kept;                             // 切换后要记住的开关（default.yaml 的 switcher/save_options）
     std::vector<std::pair<std::string, bool>> old_kept;        // 旧引擎记在 user.yaml 里的值
+    std::vector<std::string> options_all;                      // 方案里出现的全部开关
+    std::vector<session::FlatConfig> app_options;              // suzu.yaml，macOS 上还有 squirrel.yaml
+    std::string yaml;                                          // 合并后的方案
 };
-std::string live_settings(const std::string & user_dir);       // 影响上面各项、却能不部署就改的设置；变了要重新准备
-std::shared_ptr<Assets> load_assets(const std::string & flat, const std::string & schema_id, const std::string & user_dir,
-                                          const std::string & shared_dir, std::string * err);
+// 合并配置并准备好资源。watch 收到用过与找过的全部文件，失败时也有：变了就该重新准备。
+// notes 收到不影响使用、但该让用户知道的问题（例如某个补丁文件写错了）
+std::shared_ptr<Assets> load_assets(const std::string & user_dir, const std::string & shared_dir, std::vector<config::Source> * watch,
+                                    std::vector<std::string> * notes, std::string * err);
+// 先写临时文件再换上
+bool write_file(const std::string & path, const std::string & text);
+// 词典里有没有这个词。code 是不带空格的全拼
+bool has_word(const WordIndex & words, const std::string & code, const std::string & text);
 
 class Engine {
 public:

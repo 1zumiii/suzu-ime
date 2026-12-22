@@ -140,8 +140,10 @@ typedef enum SuzuDeployState {
   SUZU_DEPLOY_FAILED = 2      /* 上一次部署失败，仍在使用上一套可用配置 */
 } SuzuDeployState;
 
-/* 在后台重新部署。full_check 为 true 时检查全部方案与词典（对应“重新部署”菜单）。
- * 立即返回，进度通过事件回调和 suzu_core_deploy_state 获得。 */
+/* 在后台重新读入配置与词库，立即返回。
+ * 新引擎平时不必调用：用过的文件变了，它会自己在后台换上，并发 detail 为 "auto" 的 SUZU_EVENT_DEPLOY_SUCCEEDED；
+ * 新配置有误时继续用原来的，发 SUZU_EVENT_DEPLOY_FAILED，detail 为文件、行号与原因。
+ * 旧引擎由 librime 部署，full_check 为 true 时检查全部方案与词典，进度见事件回调和 suzu_core_deploy_state。 */
 SUZU_CORE_API SuzuStatus suzu_core_deploy(SuzuCore *core, bool full_check);
 SUZU_CORE_API SuzuDeployState suzu_core_deploy_state(SuzuCore *core);
 

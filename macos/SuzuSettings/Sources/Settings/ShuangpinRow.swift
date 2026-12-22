@@ -1,14 +1,13 @@
 import SwiftUI
 
 /// “拼音方式”行：右侧下拉框选全拼或双拼，选了双拼时左侧再出一个下拉框选具体方案。
-/// 设置值仍是一个字段（0 全拼，1 起为各双拼方案，顺序同核心 kSchemes）；拼写规则要重新部署才编译进方案，
-/// 设置与已部署的方案不一致时提示重新部署。
+/// 设置值仍是一个字段（0 全拼，1 起为各双拼方案，顺序同核心 kSchemes）；保存后输入法在后台换上新的拼写规则，
+/// 还没换好时显示“正在切换方案”。
 struct ShuangpinRow: View {
     let field: SettingField
     @ObservedObject var store: SettingsStore
-    /// 已部署（编译进 build/rime_ice.schema.yaml）的方案；读不到时为 nil，不提示
+    /// 输入法正在用的方案（它换好后写进 build/rime_ice.schema.yaml）；读不到时为 nil，不提示
     @State private var compiled: Int?
-    @State private var deployRequested = false
     /// 从双拼切回全拼再切回来时，恢复上次选的双拼方案
     @AppStorage("suzu.lastShuangpinScheme") private var lastScheme = 1
 
@@ -57,27 +56,19 @@ struct ShuangpinRow: View {
                 // 提示放在右侧，对齐上方的下拉框
                 HStack(spacing: 8) {
                     Spacer(minLength: 0)
-                    Label(deployRequested ? String(localized: "正在重新部署…") : String(localized: "重新部署后生效"),
-                          systemImage: "arrow.triangle.2.circlepath")
+                    Label(String(localized: "正在切换方案…"), systemImage: "arrow.triangle.2.circlepath")
                         .font(.caption)
-                        .foregroundStyle(.orange)
-                    if !deployRequested {
-                        Button(String(localized: "立即部署")) {
-                            deployRequested = true
-                            SettingsBridge.notifyDeploy()
-                        }
-                        .controlSize(.small)
-                    }
+                        .foregroundStyle(.secondary)
                 }
             }
         }
         .padding(.vertical, 2)
-        // 部署由输入法进程完成：不一致时每 2 秒重读一次编译结果，一致后停止
+        // 由输入法进程换上：不一致时隔一会儿重读一次，一致后停止
         .task(id: current) {
             while !Task.isCancelled {
                 compiled = Self.readCompiled(userDataDir: store.userDataDir)
-                if !pending { deployRequested = false; break }
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                if !pending { break }
+                try? await Task.sleep(for: .milliseconds(300))
             }
         }
     }
@@ -91,11 +82,10 @@ struct ShuangpinRow: View {
         // 切回全拼前记下当前方案：值可能来自旧版设置页、备份恢复或其他设备同步，不一定经过这里
         if v == 0, current > 0 { lastScheme = current }
         if v > 0 { lastScheme = v }
-        deployRequested = false
         store.setNumber(field, Double(v))
     }
 
-    /// 读已部署方案里的 suzu_shuangpin/scheme（部署时由设置补丁编译进去；没有这一项说明是全拼）
+    /// 读正在用的方案里的 suzu_shuangpin/scheme（来自设置补丁；没有这一项说明是全拼）
     static func readCompiled(userDataDir: URL) -> Int? {
         let url = userDataDir.appendingPathComponent("build/rime_ice.schema.yaml")
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }

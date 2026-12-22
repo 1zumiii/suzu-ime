@@ -506,6 +506,7 @@ extern "C" SuzuStatus suzu_core_reload_settings(SuzuCore * core) {
 #if defined(SUZU_HAS_AI)
     suzu::logic::RuntimeOverrides::notify_changed();
 #endif
+    suzu::input::rime_core_settings_changed(core->rime.get());
     return SUZU_OK;
 }
 
