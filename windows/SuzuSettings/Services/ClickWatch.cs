@@ -33,6 +33,7 @@ public static class ClickWatch
     private static string s_back = "一直在前台";   // 最近一次从哪个程序切回来，只在后台线程用
     private static long s_backAt;
     private static DispatcherQueueTimer? s_popups;
+    private static bool s_closed;   // 窗口已关，界面线程上不能再读它
 
     /// <summary>当前页，切页时更新。</summary>
     public static string Page { set => s_page = value; }
@@ -46,9 +47,14 @@ public static class ClickWatch
         s_popups.Interval = TimeSpan.FromMilliseconds(PopupMs);
         s_popups.Tick += (_, _) => { if (HasPopup(window)) Tracker.PopupSeen(RequestLog.NowMs); };
         s_popups.Start();
+        window.Closed += (_, _) =>
+        {
+            s_closed = true;
+            s_popups.Stop();
+        };
         window.Activated += (_, e) =>
         {
-            if (e.WindowActivationState == WindowActivationState.Deactivated) s_popups.Stop();
+            if (s_closed || e.WindowActivationState == WindowActivationState.Deactivated) s_popups.Stop();
             else s_popups.Start();
         };
         new Thread(() => Run(window, window.DispatcherQueue, hwnd))
@@ -166,6 +172,7 @@ public static class ClickWatch
 
     private static void OnLost(Window window, IntPtr hwnd, NativePoint p, long pressedMs, int lost, string native)
     {
+        if (s_closed) return;
         try
         {
             // 弹出层不在窗口内容里，第一次点到时才接上监听；接上之后再丢才算

@@ -57,6 +57,12 @@ public sealed partial class MainWindow : Window
         {
             SyzygyTheme.Changed -= OnSyzygyChanged;
             SyzygyTheme.ModeReported -= OnSyzygyModeReported;
+            ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _closed = true;
+            _toastTimer?.Stop();
+            // 关窗口不会触发 OnNavigatedFrom。换成空白页，让当前页停掉定时器和后台出图，
+            // 否则晚到的回调会去改已销毁的控件，进程随之崩溃。
+            ContentFrame.Navigate(typeof(Page), null, new SuppressNavigationTransitionInfo());
         };
         Activated += OnFirstActivated;
     }
@@ -408,6 +414,7 @@ public sealed partial class MainWindow : Window
     }
 
     private DispatcherQueueTimer? _toastTimer;
+    private bool _closed;
 
     /// <summary>
     /// 浮动通知：淡入并从下方滑上来，停留 2.5 秒起、每多 20 个字加 1 秒、最多 6 秒后淡出（同 Mac AppToast）。
@@ -416,7 +423,7 @@ public sealed partial class MainWindow : Window
     private void ShowToast()
     {
         string text = ViewModel.ToastText;
-        if (string.IsNullOrEmpty(text)) return;
+        if (_closed || string.IsNullOrEmpty(text)) return;
         ToastLabel.Text = text;
         (string glyph, string brushKey)? icon = ViewModel.ToastSeverity switch
         {

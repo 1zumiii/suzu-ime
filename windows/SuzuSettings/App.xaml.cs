@@ -37,6 +37,7 @@ public partial class App : Application
         pickers.WindowHandle = WindowNative.GetWindowHandle(window);
 
         _window = window;
+        window.Closed += (_, _) => _window = null;   // 关闭途中又被激活时不再动它
         _window.Activate();
         // 界面卡住 5 秒时记日志并写转储，见 HangWatchdog。
         HangWatchdog.Start(window.DispatcherQueue);

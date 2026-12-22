@@ -26,6 +26,7 @@ public static class PopupGuard
         s_timer.IsRepeating = true;
         s_timer.Tick += (_, _) => Check(window);
         s_timer.Start();
+        window.Closed += (_, _) => s_timer.Stop();   // 关掉的窗口不能再读，读了会让进程崩溃
     }
 
     /// <summary>一行描述当前开着的弹出层，切页时写进日志。</summary>
