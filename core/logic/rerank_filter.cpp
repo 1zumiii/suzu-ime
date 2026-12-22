@@ -25,10 +25,12 @@
 
 #include "logic/clock.h"
 #include "logic/context_text.h"
+#include "logic/demote.h"
 #include "logic/files.h"
 #include "logic/json.h"
 #include "logic/lua_sort.h"
 #include "logic/mixed_preedit.h"
+#include "logic/place_mapped.h"
 #include "logic/ascii_match.h"
 #include "logic/rank_unified.h"
 #include "logic/stick_anchor.h"
@@ -166,42 +168,6 @@ JValue params_json(const UnifiedParams & p) {
     const auto & n = UnifiedParams::names();
     for (size_t i = 0; i < n.size(); i++) o.set(n[i], JValue::number(v[i]));
     return o;
-}
-
-struct MappedCand {
-    Cand c;
-    std::string anchor;  // 词键：插在这个词后
-    bool head = false;   // 拼音键：插在首选后
-};
-
-// 把候选映射放回排好的候选里：拼音键的放在首选后，词键的放在锚点词后（锚点没了就放到最后）。
-// 同文字的候选已排在目标位置之前就不再放，排在之后的去掉（只留映射的这一个）
-std::vector<Cand> place_mapped(std::vector<Cand> cap, const std::vector<MappedCand> & mapped) {
-    for (const auto & m : mapped) {
-        size_t pos = cap.size();
-        if (m.head) {
-            pos = cap.empty() ? 0 : 1;
-            while (pos < cap.size() && cap[pos].type == "emoji_custom_head") pos++;
-        } else {
-            for (size_t i = 0; i < cap.size(); i++) {
-                if (cap[i].text == m.anchor) {
-                    pos = i + 1;
-                    while (pos < cap.size() && cap[pos].type == "emoji_custom") pos++;
-                    break;
-                }
-            }
-        }
-        bool before = false;
-        for (size_t i = 0; i < pos && i < cap.size(); i++) {
-            if (cap[i].text == m.c.text) { before = true; break; }
-        }
-        if (before) continue;
-        for (size_t i = cap.size(); i-- > pos;) {
-            if (cap[i].text == m.c.text) cap.erase(cap.begin() + static_cast<std::ptrdiff_t>(i));
-        }
-        cap.insert(cap.begin() + static_cast<std::ptrdiff_t>(std::min(pos, cap.size())), m.c);
-    }
-    return cap;
 }
 
 }  // namespace
@@ -1409,8 +1375,7 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
     const std::optional<long long> to0 = ai_ ? std::optional<long long>(ai_->timeouts()) : std::nullopt;
 
     // 置顶候选（pin_cand_filter）是用户明确的指定：按置顶顺序固定在最前面，只重排其后的候选
-    size_t np = 0;
-    while (np < native.size() && native[np].pinned) np++;
+    const size_t np = static_cast<size_t>(std::find_if(native.begin(), native.end(), [](const Cand & c) { return !c.pinned; }) - native.begin());
     const std::vector<Cand> pinned(native.begin(), native.begin() + static_cast<std::ptrdiff_t>(np));
     // 候选映射（emoji_defer_filter 按用户的 emoji_custom.txt 插入）也是用户写明的位置：
     // 不参与打分，排完后放回原处——拼音键的跟在首选后，词键的跟在对应的词后
@@ -1481,6 +1446,7 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
         cap = std::move(merged);
         SUZU_EX(ex_step(ex_, "pin_restore", cap));
     }
+    cap = keep_demoted(std::move(cap), native);
     if (!mapped.empty()) { cap = place_mapped(std::move(cap), mapped); SUZU_EX(ex_step(ex_, "mapped", cap)); }
     input_now_ = host_.input();
     long_seen_ = 0;

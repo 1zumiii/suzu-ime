@@ -82,6 +82,12 @@ TCASE("pin_rerank") {
     auto two = run({phrase("小翼", true), phrase("小姨", true), phrase("效益"), phrase("校医")});
     CHECK_EQ(texts(two), std::string("小翼,小姨,校医,效益"));
 
+    // 降频：模型给分最高也不早于第 4 位；候选不够时排在最后；置顶的词仍在它前面
+    auto low = [](const std::string & text) { Cand c = phrase(text); c.not_before = 3; return c; };
+    CHECK_EQ(texts(run({phrase("小翼"), phrase("小姨"), phrase("效益"), low("校医")})), std::string("小姨,效益,小翼,校医"));
+    CHECK_EQ(texts(run({phrase("小翼"), low("校医"), phrase("小姨")})), std::string("小姨,小翼,校医"));
+    CHECK_EQ(texts(run({phrase("小翼", true), phrase("小姨"), phrase("效益"), low("校医"), phrase("小艺")})).substr(0, 24), std::string("小翼,小姨,效益,"));
+
     // 全部是置顶词
     auto all = run({phrase("小翼", true), phrase("效益", true)});
     CHECK_EQ(texts(all), std::string("小翼,效益"));

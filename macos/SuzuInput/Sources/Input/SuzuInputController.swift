@@ -11,23 +11,23 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         subsystem: "izumiii.suzu.inputmethod.Suzu",
         category: "performance"
     )
-    private weak var host: IMKTextInput?
-    private var appID: String?
+    weak var host: IMKTextInput?
+    var appID: String?
     private var session: SessionHandle?
-    private var reader: HostContextReader?
+    var reader: HostContextReader?
     private var generation: UInt64 = 0
-    private var activation = UUID()
-    private var snapshot: Snapshot?
-    private var candidates: CandidatePage?
+    var activation = UUID()
+    var snapshot: Snapshot?
+    var candidates: CandidatePage?
     private var keys = RimeKeyTranslator()
     private let inline = InlinePresenter()
-    private var secure = false
-    private var anchor: NSRect?
+    var secure = false
+    var anchor: NSRect?
     private var statusMessage: String?
     private var statusUntil: TimeInterval = 0
     private var applying = false
-    private let swapper = CursorSwapper()
-    private var caretObserver: CaretObserver?
+    let swapper = CursorSwapper()
+    var caretObserver: CaretObserver?
 
     override func activateServer(_ sender: Any!) {
         super.activateServer(sender)
@@ -82,12 +82,12 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         // 光标换词的候选正列着：数字键替换，Esc 收起，其他键收起后照常处理
         if let offer = swapper.offer, event.type == .keyDown {
             if let i = CursorSwapper.digitIndex(event), i < offer.options.count {
-                swapper.choose(i, observer: caretObserver)
+                keepKey(offer); chooseSwap(i, typed: event.characters)
                 SuzuApp.panel.hide()
                 return true
             }
             dismissSwap()
-            if event.keyCode == 53 { return true }
+            if event.keyCode == 53 { keepKey(offer); return true }
         } else if event.type != .flagsChanged {
             swapper.cancel()
         }
@@ -442,7 +442,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
 
     /// 光标换词的开关、辅助功能权限与监听对齐：可用时按需建立监听，不可用时作废换词、收起换词面板并拆掉监听。
     /// 组字期间只暂停（见 apply）。激活、设置变化、发起换词时调用
-    fileprivate func syncCursorSwap() {
+    func syncCursorSwap() {
         guard SuzuApp.active === self else { return }
         let usable = SuzuApp.cursorSwapEnabled && !secure && !CursorSwapper.unsupported(appID) && AXIsProcessTrusted()
         if usable {
@@ -561,42 +561,6 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         }
         if swapper.offer?.caret == caret || swapper.pendingCaret == caret { return }
         scheduleSwap()
-    }
-
-    /// 发起一次换词。旧的换词先作废，列着的换词面板跟着收起（光标移到别处、改主意不换了都会走到这里）
-    private func scheduleSwap() {
-        dismissSwap()
-        guard SuzuApp.cursorSwapEnabled, !secure, SuzuApp.active === self, !CursorSwapper.unsupported(appID) else {
-            return
-        }
-        syncCursorSwap()
-        swapper.schedule(observer: caretObserver) { [weak self] offer in
-            guard let self, SuzuApp.active === self, !self.secure, self.snapshot?.composing != true,
-                  let host = self.host else { self?.swapper.cancel(); return }
-            self.showSwap(offer, on: host)
-        }
-    }
-
-    private func showSwap(_ offer: CursorSwapper.Offer, on client: IMKTextInput) {
-        guard let rect = offer.anchor,
-              PanelPlacement.screenIndex(for: rect, frames: NSScreen.screens.map(\.frame)) != nil else {
-            swapper.cancel()
-            return
-        }
-        anchor = rect
-        SuzuApp.panel.show(page: swapper.page(offer), message: nil, anchor: rect,
-                           hostLevel: Int(client.windowLevel())) { [weak self] action in
-            guard let self, case .select(let index) = action, let host = self.host else { return }
-            self.swapper.choose(index, observer: self.caretObserver)
-            SuzuApp.panel.hide()
-        }
-    }
-
-    /// 作废换词；列着换词面板时一并收起。正在组字（有输入候选）时面板属于输入候选，不动它
-    private func dismissSwap() {
-        let shown = swapper.offer != nil
-        swapper.cancel()
-        if shown, candidates == nil { SuzuApp.panel.hide() }
     }
 
     private func clearMarkedText() {

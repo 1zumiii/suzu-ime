@@ -69,6 +69,7 @@ set(SUZU_INPUT_SOURCES
   SuzuInput/Sources/Input/HostTextEstimate.swift
   SuzuInput/Sources/Input/SuzuInputController.swift
   SuzuInput/Sources/Input/SchemaSettingsCache.swift
+  SuzuInput/Sources/Input/SwapActions.swift
   SuzuInput/Sources/Input/InputActivity.swift
   SuzuInput/Sources/Input/CaretTracker.swift
   SuzuInput/Sources/Input/CursorSwap.swift
@@ -305,6 +306,7 @@ if(SUZU_MAC_FRONTEND_TESTS)
   enable_testing()
   add_executable(SuzuFrontendChecks
     Tests/FrontendChecks.swift
+    Tests/CaretCommitChecks.swift
     SuzuInput/Sources/Core/CoreBridge.swift
     SuzuInput/Sources/Core/CoreRuntime.swift
     SuzuInput/Sources/Core/SuzuCoreApi.c
