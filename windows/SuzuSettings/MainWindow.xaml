@@ -175,25 +175,27 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
-                    <Grid Margin="0,0,0,4">
+                    <Grid x:Name="PageHeaderGrid" Margin="0,0,0,4">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <StackPanel Spacing="4">
+                        <StackPanel Spacing="2">
                             <TextBlock
+                                x:Name="PageTitleBlock"
                                 Text="{x:Bind ViewModel.PageTitle, Mode=OneWay}"
                                 FontSize="26"
                                 FontWeight="SemiBold"
                                 AutomationProperties.HeadingLevel="Level1" />
                             <TextBlock
+                                x:Name="PageSubtitleBlock"
                                 Text="{x:Bind ViewModel.PageSubtitle, Mode=OneWay}"
                                 FontSize="13"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                 TextWrapping="Wrap" />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <ProgressRing Width="22" Height="22" IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsBusy), Mode=OneWay}" />
+                            <ProgressRing Width="20" Height="20" IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsBusy), Mode=OneWay}" />
                             <Button Content="刷新" Command="{x:Bind ViewModel.RefreshCommand}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowRefresh), Mode=OneWay}" ToolTipService.ToolTip="重新读取设置和服务状态" />
                         </StackPanel>
                     </Grid>
@@ -207,6 +209,58 @@
                         Message="{x:Bind ViewModel.FeedbackMessage, Mode=OneWay}" />
 
                     <Frame x:Name="ContentFrame" Grid.Row="2" />
+
+                    <!-- 首次打开设置页时的加载过渡：轨道微光环 + Suzu 菱形呼吸动画 -->
+                    <StackPanel x:Name="StartupOverlay"
+                                Grid.Row="2"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Spacing="16"
+                                IsHitTestVisible="False">
+                        <StackPanel.OpacityTransition>
+                            <ScalarTransition Duration="0:0:0.24" />
+                        </StackPanel.OpacityTransition>
+                        <Grid Width="64" Height="64" HorizontalAlignment="Center">
+                            <Ellipse Width="64" Height="64"
+                                     Stroke="{ThemeResource StudioDividerBrush}"
+                                     StrokeThickness="1.5" />
+                            <Ellipse x:Name="StartupOuterOrbit"
+                                     Width="64" Height="64"
+                                     Stroke="{ThemeResource AccentFillColorDefaultBrush}"
+                                     StrokeThickness="2"
+                                     StrokeDashArray="10 14"
+                                     StrokeDashCap="Round"
+                                     Opacity="0.85" />
+                            <Ellipse x:Name="StartupInnerOrbit"
+                                     Width="44" Height="44"
+                                     Stroke="{ThemeResource AccentFillColorDefaultBrush}"
+                                     StrokeThickness="1.5"
+                                     StrokeDashArray="4 10"
+                                     StrokeDashCap="Round"
+                                     Opacity="0.45" />
+                            <Border x:Name="StartupDiamond"
+                                    Width="12" Height="12"
+                                    CornerRadius="2"
+                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    RenderTransformOrigin="0.5,0.5">
+                                <Border.RenderTransform>
+                                    <RotateTransform Angle="45" />
+                                </Border.RenderTransform>
+                            </Border>
+                        </Grid>
+                        <StackPanel Spacing="4" HorizontalAlignment="Center">
+                            <TextBlock Text="正在唤醒方寸绘境"
+                                       FontSize="13.5"
+                                       FontWeight="SemiBold"
+                                       HorizontalAlignment="Center" />
+                            <TextBlock Text="同步输入法服务与实时渲染引擎…"
+                                       FontSize="12"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </StackPanel>
                 </Grid>
                 </Grid>
             </ScrollViewer>

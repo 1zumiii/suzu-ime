@@ -12,13 +12,14 @@ public sealed class PaneSplitter : UserControl
 {
     private readonly Border _grip = new()
     {
-        CornerRadius = new CornerRadius(2),
-        Opacity = 0.35,
+        CornerRadius = new CornerRadius(1.5),
+        Opacity = 0.24,
         HorizontalAlignment = HorizontalAlignment.Center,
         VerticalAlignment = VerticalAlignment.Center,
     };
     private bool _sideBySide;
     private bool _dragging;
+    private bool _hovered;
     private double _last;
 
     public PaneSplitter()
@@ -30,12 +31,13 @@ public sealed class PaneSplitter : UserControl
         Turn();
         ApplyBrush();
         ActualThemeChanged += (_, _) => ApplyBrush();
-        PointerEntered += (_, _) => _grip.Opacity = 0.8;
-        PointerExited += (_, _) => { if (!_dragging) _grip.Opacity = 0.35; };
+        PointerEntered += (_, _) => { _hovered = true; ApplyBrush(); };
+        PointerExited += (_, _) => { _hovered = false; ApplyBrush(); };
         PointerPressed += (_, e) =>
         {
             _last = Along(e);
             _dragging = CapturePointer(e.Pointer);
+            ApplyBrush();
             e.Handled = true;
         };
         PointerMoved += (_, e) =>
@@ -49,7 +51,7 @@ public sealed class PaneSplitter : UserControl
         PointerCaptureLost += (_, _) =>
         {
             _dragging = false;
-            _grip.Opacity = 0.35;
+            ApplyBrush();
         };
         DoubleTapped += (_, _) => ResetRequested?.Invoke();
         KeyDown += (_, e) =>
@@ -76,10 +78,10 @@ public sealed class PaneSplitter : UserControl
 
     private void Turn()
     {
-        Width = _sideBySide ? 12 : double.NaN;
-        Height = _sideBySide ? double.NaN : 12;
-        _grip.Width = _sideBySide ? 4 : 36;
-        _grip.Height = _sideBySide ? 36 : 4;
+        Width = _sideBySide ? 10 : double.NaN;
+        Height = _sideBySide ? double.NaN : 10;
+        _grip.Width = _sideBySide ? 3 : 32;
+        _grip.Height = _sideBySide ? 32 : 3;
         ProtectedCursor = InputSystemCursor.Create(_sideBySide ? InputSystemCursorShape.SizeWestEast : InputSystemCursorShape.SizeNorthSouth);
     }
 
@@ -93,6 +95,12 @@ public sealed class PaneSplitter : UserControl
     public event Action<double>? Moved;
     public event Action? ResetRequested;
 
-    private void ApplyBrush() =>
-        _grip.Background = Services.ThemeBrushes.Get("TextFillColorSecondaryBrush", Services.ThemeBrushes.ThemeOf(this));
+    private void ApplyBrush()
+    {
+        bool active = _hovered || _dragging;
+        _grip.Opacity = _dragging ? 0.95 : _hovered ? 0.8 : 0.24;
+        _grip.Background = Services.ThemeBrushes.Get(
+            active ? "AccentFillColorDefaultBrush" : "TextFillColorSecondaryBrush",
+            Services.ThemeBrushes.ThemeOf(this));
+    }
 }

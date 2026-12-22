@@ -19,19 +19,20 @@ public sealed class ColorSwatchButton : UserControl
     public static readonly DependencyProperty HexProperty = DependencyProperty.Register(
         nameof(Hex), typeof(string), typeof(ColorSwatchButton), new PropertyMetadata("#000000", (d, _) => ((ColorSwatchButton)d).Refresh()));
 
-    private readonly TextBlock _title = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _title = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
     private readonly Border _swatch = new()
     {
-        Width = 28,
+        Width = 18,
         Height = 18,
         CornerRadius = new CornerRadius(4),
         BorderThickness = new Thickness(1),
     };
     private readonly TextBlock _hexText = new()
     {
+        FontSize = 12,
         FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas"),
         VerticalAlignment = VerticalAlignment.Center,
-        Width = 84,
+        MinWidth = 66,
     };
     private readonly ColorPicker _picker = new()
     {
@@ -66,16 +67,29 @@ public sealed class ColorSwatchButton : UserControl
         {
             Content = content,
             Flyout = flyout,
-            Padding = new Thickness(10, 7, 10, 7),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(7, 4, 9, 4),
+            MinHeight = 28,
+            HorizontalAlignment = HorizontalAlignment.Right,
             HorizontalContentAlignment = HorizontalAlignment.Left,
         };
 
-        var stack = new StackPanel { Spacing = 8 };
-        stack.Children.Add(_title);
-        stack.Children.Add(button);
-        Content = stack;
+        var row = new Grid { ColumnSpacing = 10, MinHeight = 32 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Children.Add(_title);
+        Grid.SetColumn(button, 1);
+        row.Children.Add(button);
+        Content = row;
+        ApplyBrushes();
+        ActualThemeChanged += (_, _) => ApplyBrushes();
         Refresh();
+    }
+
+    private void ApplyBrushes()
+    {
+        ElementTheme theme = SuzuSettings.Services.ThemeBrushes.ThemeOf(this);
+        _title.Foreground = SuzuSettings.Services.ThemeBrushes.Get("TextFillColorSecondaryBrush", theme);
+        _swatch.BorderBrush = SuzuSettings.Services.ThemeBrushes.Get("StudioHudStrokeBrush", theme);
     }
 
     public string Title

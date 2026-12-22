@@ -27,93 +27,126 @@
             <ColumnDefinition x:Name="InspectorColumn" Width="340" />
         </Grid.ColumnDefinitions>
 
-        <Border Style="{StaticResource SettingsCardStyle}" Padding="12">
-            <Grid RowSpacing="8">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
-                <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Orientation="Horizontal" Spacing="4">
-                        <Button Style="{StaticResource SubtleButtonStyle}" Padding="8,6" Command="{x:Bind ViewModel.UndoCommand, Mode=OneWay}"
+        <Border Style="{StaticResource StudioPanelCardStyle}" Padding="0">
+            <Grid>
+                <ui:PreviewCanvas x:Name="Stage" ZoomChanged="Stage_ZoomChanged" />
+
+                <!-- 左上悬浮胶囊：撤销 / 重做 -->
+                <Border Style="{StaticResource StudioHudPillStyle}"
+                        HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10,10,0,0">
+                    <StackPanel Orientation="Horizontal" Spacing="2">
+                        <Button Style="{StaticResource SubtleButtonStyle}" Padding="7,5" MinWidth="0" MinHeight="0"
+                                Command="{x:Bind ViewModel.UndoCommand, Mode=OneWay}"
                                 AutomationProperties.Name="撤销" ToolTipService.ToolTip="撤销（Ctrl+Z）">
-                            <FontIcon Glyph="&#xE7A7;" FontSize="16" />
+                            <FontIcon Glyph="&#xE7A7;" FontSize="14" />
                         </Button>
-                        <Button Style="{StaticResource SubtleButtonStyle}" Padding="8,6" Command="{x:Bind ViewModel.RedoCommand, Mode=OneWay}"
+                        <Button Style="{StaticResource SubtleButtonStyle}" Padding="7,5" MinWidth="0" MinHeight="0"
+                                Command="{x:Bind ViewModel.RedoCommand, Mode=OneWay}"
                                 AutomationProperties.Name="重做" ToolTipService.ToolTip="重做（Ctrl+Y）">
-                            <FontIcon Glyph="&#xE7A6;" FontSize="16" />
+                            <FontIcon Glyph="&#xE7A6;" FontSize="14" />
                         </Button>
                     </StackPanel>
-                    <DropDownButton x:Name="ZoomButton" Grid.Column="2" Width="92" Content="适合" AutomationProperties.Name="画布缩放"
-                                    ToolTipService.ToolTip="画布缩放（滚轮）">
-                        <DropDownButton.Flyout>
-                            <MenuFlyout>
-                                <MenuFlyoutItem Text="适合窗口" Tag="0" Click="Zoom_Click" KeyboardAcceleratorTextOverride="Ctrl+0" />
-                                <MenuFlyoutSeparator />
-                                <MenuFlyoutItem Text="50%" Tag="0.5" Click="Zoom_Click" />
-                                <MenuFlyoutItem Text="100%" Tag="1" Click="Zoom_Click" />
-                                <MenuFlyoutItem Text="150%" Tag="1.5" Click="Zoom_Click" />
-                                <MenuFlyoutItem Text="200%" Tag="2" Click="Zoom_Click" />
-                                <MenuFlyoutItem Text="300%" Tag="3" Click="Zoom_Click" />
-                                <MenuFlyoutItem Text="400%" Tag="4" Click="Zoom_Click" />
-                            </MenuFlyout>
-                        </DropDownButton.Flyout>
-                    </DropDownButton>
-                    <ComboBox x:Name="BackdropBox" Grid.Column="3" Width="112" SelectedIndex="0"
-                              AutomationProperties.Name="画布底色" ToolTipService.ToolTip="画布底色"
-                              SelectionChanged="Backdrop_Changed">
-                        <ComboBoxItem Content="跟随系统" />
-                        <ComboBoxItem Content="浅色" />
-                        <ComboBoxItem Content="深色" />
-                    </ComboBox>
-                    <Button Grid.Column="4" Style="{StaticResource SubtleButtonStyle}" Padding="8,6"
-                            AutomationProperties.Name="外观操作" ToolTipService.ToolTip="外观操作"
-                            IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}">
-                        <FontIcon Glyph="&#xE712;" FontSize="16" />
-                        <Button.Flyout>
-                            <MenuFlyout Opening="ThemeMenu_Opening">
-                                <MenuFlyoutItem x:Name="OpenGalleryItem" Text="去方寸画廊找外观" Click="OpenGallery_Click" />
-                                <MenuFlyoutSeparator />
-                                <MenuFlyoutItem x:Name="SaveToGalleryItem" Text="保存到方寸画廊…" Click="SaveToGallery_Click" />
-                                <MenuFlyoutItem Text="导入外观…" Click="ImportTheme_Click" />
-                                <MenuFlyoutItem Text="导出外观…" Click="ExportTheme_Click" />
-                                <MenuFlyoutItem x:Name="RestoreItem" Text="恢复上一次的外观" Click="RestoreTheme_Click" />
-                            </MenuFlyout>
-                        </Button.Flyout>
-                    </Button>
-                </Grid>
-                <ui:PreviewCanvas x:Name="Stage" Grid.Row="1" ZoomChanged="Stage_ZoomChanged" />
-                <TextBlock Grid.Row="1" Style="{StaticResource CardDescriptionStyle}" IsHitTestVisible="False" Opacity="0.8"
-                           HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,6"
-                           Text="点击选中，连点选下面一层；滚轮缩放，拖动空白处平移" />
+                </Border>
+
+                <!-- 右上悬浮胶囊：缩放 / 适应 / 画布底色 / 外观操作 -->
+                <Border Style="{StaticResource StudioHudPillStyle}"
+                        HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,10,0">
+                    <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                        <DropDownButton x:Name="ZoomButton" MinWidth="68" Padding="8,4,6,4" MinHeight="0" FontSize="12"
+                                        Background="Transparent" BorderThickness="0"
+                                        Content="100%" AutomationProperties.Name="画布缩放"
+                                        ToolTipService.ToolTip="画布缩放（滚轮）">
+                            <DropDownButton.Flyout>
+                                <MenuFlyout>
+                                    <MenuFlyoutItem Text="适合窗口" Tag="0" Click="Zoom_Click" KeyboardAcceleratorTextOverride="Ctrl+0" />
+                                    <MenuFlyoutSeparator />
+                                    <MenuFlyoutItem Text="50%" Tag="0.5" Click="Zoom_Click" />
+                                    <MenuFlyoutItem Text="100%" Tag="1" Click="Zoom_Click" />
+                                    <MenuFlyoutItem Text="150%" Tag="1.5" Click="Zoom_Click" />
+                                    <MenuFlyoutItem Text="200%" Tag="2" Click="Zoom_Click" />
+                                    <MenuFlyoutItem Text="300%" Tag="3" Click="Zoom_Click" />
+                                    <MenuFlyoutItem Text="400%" Tag="4" Click="Zoom_Click" />
+                                </MenuFlyout>
+                            </DropDownButton.Flyout>
+                        </DropDownButton>
+                        <Button Style="{StaticResource SubtleButtonStyle}" Padding="6,5" MinWidth="0" MinHeight="0"
+                                Tag="0" Click="Zoom_Click"
+                                AutomationProperties.Name="适合窗口" ToolTipService.ToolTip="适合窗口（Ctrl+0）">
+                            <FontIcon Glyph="&#xE9A6;" FontSize="13" />
+                        </Button>
+                        <Border Width="1" Height="16" Margin="4,0" Background="{ThemeResource StudioDividerBrush}" VerticalAlignment="Center" />
+                        <ComboBox x:Name="BackdropBox" MinWidth="92" Padding="8,4,6,4" MinHeight="26" FontSize="12"
+                                  Background="Transparent" BorderThickness="0" SelectedIndex="0"
+                                  AutomationProperties.Name="画布底色" ToolTipService.ToolTip="画布底色"
+                                  SelectionChanged="Backdrop_Changed">
+                            <ComboBoxItem Content="跟随系统" />
+                            <ComboBoxItem Content="浅色" />
+                            <ComboBoxItem Content="深色" />
+                        </ComboBox>
+                        <Border Width="1" Height="16" Margin="4,0" Background="{ThemeResource StudioDividerBrush}" VerticalAlignment="Center" />
+                        <Button Style="{StaticResource SubtleButtonStyle}" Padding="7,5" MinWidth="0" MinHeight="0"
+                                AutomationProperties.Name="外观操作" ToolTipService.ToolTip="外观操作"
+                                IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}">
+                            <FontIcon Glyph="&#xE712;" FontSize="14" />
+                            <Button.Flyout>
+                                <MenuFlyout Opening="ThemeMenu_Opening">
+                                    <MenuFlyoutItem x:Name="OpenGalleryItem" Text="去方寸画廊找外观" Click="OpenGallery_Click" />
+                                    <MenuFlyoutSeparator />
+                                    <MenuFlyoutItem x:Name="SaveToGalleryItem" Text="保存到方寸画廊…" Click="SaveToGallery_Click" />
+                                    <MenuFlyoutItem Text="导入外观…" Click="ImportTheme_Click" />
+                                    <MenuFlyoutItem Text="导出外观…" Click="ExportTheme_Click" />
+                                    <MenuFlyoutItem x:Name="RestoreItem" Text="恢复上一次的外观" Click="RestoreTheme_Click" />
+                                </MenuFlyout>
+                            </Button.Flyout>
+                        </Button>
+                    </StackPanel>
+                </Border>
+
+                <!-- 左下角极简操作提示胶囊 -->
+                <Border IsHitTestVisible="False"
+                        HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="10,0,0,8"
+                        Padding="8,3" CornerRadius="6"
+                        Background="{ThemeResource StudioHudBrush}"
+                        BorderBrush="{ThemeResource StudioDividerBrush}"
+                        BorderThickness="1"
+                        Opacity="0.72">
+                    <TextBlock FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               Text="点选编辑 · 连点穿透 · 滚轮缩放 · 拖拽平移" />
+                </Border>
             </Grid>
         </Border>
 
         <ui:PaneSplitter x:Name="Splitter" Grid.Row="1" AutomationProperties.Name="调整画布高度" />
         <ui:PaneSplitter x:Name="SideSplitter" Grid.Column="1" Grid.RowSpan="3" SideBySide="True" AutomationProperties.Name="调整属性栏宽度" />
 
-        <Border Grid.Row="2" Style="{StaticResource SettingsCardStyle}" Padding="12">
+        <Border Grid.Row="2" Style="{StaticResource StudioPanelCardStyle}" Padding="0">
             <local:AppearanceStudioPanel x:Name="Studio" />
         </Border>
 
-        <Border x:Name="InspectorCard" Grid.Column="2" Grid.RowSpan="3" Style="{StaticResource SettingsCardStyle}" Padding="0">
+        <Border x:Name="InspectorCard" Grid.Column="2" Grid.RowSpan="3" Style="{StaticResource StudioPanelCardStyle}" Padding="0">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
-                <ComboBox Margin="16,12,16,8" HorizontalAlignment="Stretch" AutomationProperties.Name="正在设置的元素"
-                          ItemsSource="{x:Bind ViewModel.ElementNames, Mode=OneWay}"
-                          SelectedIndex="{x:Bind ViewModel.SelectedElementIndex, Mode=TwoWay}" />
+                <Border Background="{ThemeResource StudioHeaderBrush}"
+                        BorderBrush="{ThemeResource StudioDividerBrush}"
+                        BorderThickness="0,0,0,1"
+                        CornerRadius="10,10,0,0"
+                        Padding="14,10,14,10">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon Glyph="&#xE9E9;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                        <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="正在设置的元素"
+                                  ItemsSource="{x:Bind ViewModel.ElementNames, Mode=OneWay}"
+                                  SelectedIndex="{x:Bind ViewModel.SelectedElementIndex, Mode=TwoWay}" />
+                    </Grid>
+                </Border>
                 <ScrollViewer x:Name="InspectorScroller" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <local:AppearanceInspector x:Name="Inspector" Margin="16,4,16,20" />
+                    <local:AppearanceInspector x:Name="Inspector" Margin="14,12,14,20" />
                 </ScrollViewer>
             </Grid>
         </Border>

@@ -120,7 +120,12 @@ public sealed partial class AppearancePage : Page
         else Stage.FitView();
     }
 
-    private void Stage_ZoomChanged(double zoom) => ZoomButton.Content = $"{Math.Round(zoom * 100)}%";
+    private void Stage_ZoomChanged(double zoom)
+    {
+        int pct = (int)Math.Round(zoom * 100);
+        if (Math.Abs(pct - 100) <= 1) pct = 100;
+        ZoomButton.Content = $"{pct}%";
+    }
 
     private void FitView_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {

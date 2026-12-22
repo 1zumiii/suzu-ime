@@ -5,6 +5,7 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using SuzuSettings.Services;
 using SuzuSettings.ViewModels;
@@ -81,15 +82,53 @@ public sealed class ScenePicker : UserControl
         int generation = ++_generation;
         if (_list.Items.Count != vm.SceneChoices.Count || !_list.Items.OfType<FrameworkElement>().Select(i => (string)i.Tag).SequenceEqual(vm.SceneChoices))
         {
+            ElementTheme theme = ThemeBrushes.ThemeOf(this);
+            Brush cardBg = ThemeBrushes.Get("StudioSceneCardBrush", theme);
+            Brush cardBorder = ThemeBrushes.Get("StudioDividerBrush", theme);
+            Brush thumbBg = ThemeBrushes.Get("StudioCanvasCardBrush", theme);
             _syncing = true;
             _list.Items.Clear();
             _images.Clear();
             foreach (string name in vm.SceneChoices)
             {
-                var image = new Image { Height = 56, MaxWidth = 150, HorizontalAlignment = HorizontalAlignment.Center };
-                var card = new StackPanel { Width = 158, Padding = new Thickness(4, 6, 4, 6), Spacing = 4, Tag = name };
-                card.Children.Add(image);
-                card.Children.Add(new TextBlock { Text = name, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+                var image = new Image
+                {
+                    MaxHeight = 56,
+                    MaxWidth = 148,
+                    Stretch = Stretch.Uniform,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Opacity = 0,
+                    OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(160) },
+                };
+                var thumbBox = new Border
+                {
+                    Height = 64,
+                    CornerRadius = new CornerRadius(6),
+                    Background = thumbBg,
+                    Padding = new Thickness(6, 4, 6, 4),
+                    Child = image,
+                };
+                var stack = new StackPanel { Spacing = 6 };
+                stack.Children.Add(thumbBox);
+                stack.Children.Add(new TextBlock
+                {
+                    Text = name,
+                    FontSize = 12,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                });
+                var card = new Border
+                {
+                    Width = 166,
+                    CornerRadius = new CornerRadius(8),
+                    BorderThickness = new Thickness(1),
+                    Background = cardBg,
+                    BorderBrush = cardBorder,
+                    Padding = new Thickness(6, 6, 6, 8),
+                    Child = stack,
+                    Tag = name,
+                };
                 AutomationProperties.SetName(card, name);
                 _images.Add(image);
                 _list.Items.Add(card);
@@ -119,6 +158,7 @@ public sealed class ScenePicker : UserControl
                 using (Stream s = bitmap.PixelBuffer.AsStream()) s.Write(frame.PbgraPixels, 0, frame.PbgraPixels.Length);
                 bitmap.Invalidate();
                 _images[index].Source = bitmap;
+                _images[index].Opacity = 1;
             }
             RenderNext(generation, index + 1);
         });

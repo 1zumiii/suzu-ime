@@ -22,8 +22,8 @@ public sealed class SettingRow : UserControl
     public static readonly DependencyProperty ControlProperty = DependencyProperty.Register(
         nameof(Control), typeof(object), typeof(SettingRow), new PropertyMetadata(null, (d, _) => ((SettingRow)d).PlaceControl()));
 
-    private readonly TextBlock _title = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
-    private readonly TextBlock _description = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _title = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _description = new() { FontSize = 11.5, Opacity = 0.85, TextWrapping = TextWrapping.Wrap };
     private readonly ContentPresenter _right = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly Grid _grid = new() { ColumnSpacing = 12 };
 
@@ -74,15 +74,20 @@ public sealed class SettingRow : UserControl
         }
         _right.Content = Control;
         _right.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        _grid.RowSpacing = below ? 8 : 0;
-        _grid.MinHeight = below ? 0 : 36;
+        _grid.RowSpacing = below ? 5 : 0;
+        _grid.MinHeight = below ? 0 : 32;
         Grid.SetRow(_right, below ? 1 : 0);
         Grid.SetColumn(_right, below ? 0 : 1);
         Grid.SetColumnSpan(_right, below ? 2 : 1);
         Refresh();
     }
 
-    private void ApplyBrushes() => _description.Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush", ThemeBrushes.ThemeOf(this));
+    private void ApplyBrushes()
+    {
+        ElementTheme theme = ThemeBrushes.ThemeOf(this);
+        _title.Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush", theme);
+        _description.Foreground = ThemeBrushes.Get("TextFillColorTertiaryBrush", theme);
+    }
 
     private void Refresh()
     {
@@ -117,12 +122,20 @@ public sealed class SliderRow : UserControl
     public static readonly DependencyProperty UnitProperty = DependencyProperty.Register(
         nameof(Unit), typeof(string), typeof(SliderRow), new PropertyMetadata("", (d, _) => ((SliderRow)d).Refresh()));
 
-    private readonly TextBlock _title = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
-    private readonly Slider _slider = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly TextBlock _title = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+    private readonly Slider _slider = new() { HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, -2, 0, -4) };
     private readonly TextBlock _value = new()
     {
+        FontSize = 11.5,
+        FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas, Segoe UI Variable Text"),
         VerticalAlignment = VerticalAlignment.Center,
         TextAlignment = TextAlignment.Right,
+    };
+    private readonly Border _valuePill = new()
+    {
+        CornerRadius = new CornerRadius(4),
+        Padding = new Thickness(6, 1, 6, 1),
+        VerticalAlignment = VerticalAlignment.Center,
     };
     private bool _syncing;
 
@@ -133,19 +146,30 @@ public sealed class SliderRow : UserControl
             if (_syncing) return;
             Value = e.NewValue;
         };
-        var grid = new Grid { ColumnSpacing = 12 };
+        _valuePill.Child = _value;
+        var grid = new Grid { ColumnSpacing = 8 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.Children.Add(_title);
-        Grid.SetColumn(_value, 1);
-        grid.Children.Add(_value);
+        Grid.SetColumn(_valuePill, 1);
+        grid.Children.Add(_valuePill);
         Grid.SetRow(_slider, 1);
         Grid.SetColumnSpan(_slider, 2);
         grid.Children.Add(_slider);
         Content = grid;
+        ApplyBrushes();
+        ActualThemeChanged += (_, _) => ApplyBrushes();
         Refresh();
+    }
+
+    private void ApplyBrushes()
+    {
+        ElementTheme theme = ThemeBrushes.ThemeOf(this);
+        _title.Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush", theme);
+        _value.Foreground = ThemeBrushes.Get("TextFillColorPrimaryBrush", theme);
+        _valuePill.Background = ThemeBrushes.Get("StudioBadgeBrush", theme);
     }
 
     public string Title

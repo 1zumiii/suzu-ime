@@ -26,6 +26,7 @@ namespace SuzuSettings;
 public sealed partial class MainWindow : Window
 {
     private bool _initialized;
+    private bool _startupDismissed;
     private bool _guideOpen;
     private readonly SetupGuideState _guideState = new();
     private readonly SettingsThemeState _themeState = new();
@@ -48,6 +49,7 @@ public sealed partial class MainWindow : Window
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         ConfigureWindowSize();
         InitTheme();
+        StartStartupAnimation();
         SyzygyTheme.Changed += OnSyzygyChanged;
         SyzygyTheme.ModeReported += OnSyzygyModeReported;
         OnSyzygyChanged();
@@ -151,7 +153,61 @@ public sealed partial class MainWindow : Window
         {
             ErrorLog.Write(nameof(MainWindow), ex);
             ViewModel.Show(FeedbackSeverity.Error, "操作未能完成", ErrorLog.FirstLine(ex.Message));
+            DismissStartupOverlay();
         }
+    }
+
+    /// <summary>首屏加载动画：双轨道反向旋转 + 中心菱形呼吸。</summary>
+    private void StartStartupAnimation()
+    {
+        try
+        {
+            void Spin(UIElement el, float size, float toDeg, double seconds)
+            {
+                Visual v = ElementCompositionPreview.GetElementVisual(el);
+                v.CenterPoint = new Vector3(size / 2f, size / 2f, 0);
+                ScalarKeyFrameAnimation anim = v.Compositor.CreateScalarKeyFrameAnimation();
+                anim.InsertKeyFrame(0f, 0f);
+                anim.InsertKeyFrame(1f, toDeg, v.Compositor.CreateLinearEasingFunction());
+                anim.Duration = TimeSpan.FromSeconds(seconds);
+                anim.IterationBehavior = AnimationIterationBehavior.Forever;
+                v.StartAnimation("RotationAngleInDegrees", anim);
+            }
+            Spin(StartupOuterOrbit, 64f, 360f, 2.6);
+            Spin(StartupInnerOrbit, 44f, -360f, 1.9);
+
+            Visual dv = ElementCompositionPreview.GetElementVisual(StartupDiamond);
+            ScalarKeyFrameAnimation pulse = dv.Compositor.CreateScalarKeyFrameAnimation();
+            pulse.InsertKeyFrame(0f, 0.45f);
+            pulse.InsertKeyFrame(0.5f, 1f);
+            pulse.InsertKeyFrame(1f, 0.45f);
+            pulse.Duration = TimeSpan.FromSeconds(1.4);
+            pulse.IterationBehavior = AnimationIterationBehavior.Forever;
+            dv.StartAnimation("Opacity", pulse);
+        }
+        catch { }
+    }
+
+    private void DismissStartupOverlay()
+    {
+        if (_startupDismissed) return;
+        _startupDismissed = true;
+        StartupOverlay.Opacity = 0;
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(260);
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) =>
+        {
+            StartupOverlay.Visibility = Visibility.Collapsed;
+            try
+            {
+                ElementCompositionPreview.GetElementVisual(StartupOuterOrbit).StopAnimation("RotationAngleInDegrees");
+                ElementCompositionPreview.GetElementVisual(StartupInnerOrbit).StopAnimation("RotationAngleInDegrees");
+                ElementCompositionPreview.GetElementVisual(StartupDiamond).StopAnimation("Opacity");
+            }
+            catch { }
+        };
+        timer.Start();
     }
 
     /// <summary>--preview-update：切到“关于”，用内置说明打开更新弹窗。</summary>
@@ -434,12 +490,16 @@ public sealed partial class MainWindow : Window
         bool selfScroll = pageType == typeof(AppearancePage);
         PageScroller.VerticalScrollMode = selfScroll ? ScrollMode.Disabled : ScrollMode.Enabled;
         PageScroller.VerticalScrollBarVisibility = selfScroll ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
-        ContentGrid.MaxWidth = selfScroll ? 1500 : 1000;   // 绘境左边是画布、右边是属性栏，用足宽度
-        ContentGrid.Padding = selfScroll ? new Thickness(36, 20, 36, 12) : new Thickness(36, 20, 36, 40);
+        ContentGrid.MaxWidth = selfScroll ? 1680 : 1000;   // 绘境左边是画布、右边是属性栏，用足宽度
+        ContentGrid.Padding = selfScroll ? new Thickness(24, 12, 24, 14) : new Thickness(36, 20, 36, 40);
+        ContentGrid.RowSpacing = selfScroll ? 8 : 12;
+        PageTitleBlock.FontSize = selfScroll ? 22 : 26;
+        PageHeaderGrid.Margin = selfScroll ? new Thickness(0, 0, 0, 0) : new Thickness(0, 0, 0, 4);
         if (!selfScroll) PageScroller.ChangeView(null, 0, null, disableAnimation: true);
         if (ContentFrame.Navigate(pageType, page, new SuppressNavigationTransitionInfo()) &&
             ContentFrame.Content is UIElement content)
         {
+            DismissStartupOverlay();
             PlayEntrance(content);
         }
     }

@@ -49,6 +49,16 @@
                     <SolidColorBrush x:Key="WorkshopPreviewStripBrush" Color="#F1EFE9" />
                     <SolidColorBrush x:Key="WorkshopPreviewCardBrush" Color="#144F80CF" />
                     <SolidColorBrush x:Key="WorkshopNeutralChipBrush" Color="#0F000000" />
+                    <!-- 方寸绘境 Studio 工作台层级画刷 -->
+                    <SolidColorBrush x:Key="StudioPanelBrush" Color="#EBFAF9F6" />
+                    <SolidColorBrush x:Key="StudioCanvasCardBrush" Color="#EFF2F0EA" />
+                    <SolidColorBrush x:Key="StudioHeaderBrush" Color="#09000000" />
+                    <SolidColorBrush x:Key="StudioDividerBrush" Color="#16000000" />
+                    <SolidColorBrush x:Key="StudioHudBrush" Color="#F2FFFFFF" />
+                    <SolidColorBrush x:Key="StudioHudStrokeBrush" Color="#22000000" />
+                    <SolidColorBrush x:Key="StudioBadgeBrush" Color="#0D000000" />
+                    <SolidColorBrush x:Key="StudioSceneCardBrush" Color="#08000000" />
+                    <SolidColorBrush x:Key="StudioSceneCardSelectedBrush" Color="#184F80CF" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <!-- 系统强调色一组改成 Suzu 紫，供直接取 SystemAccentColor* 的旧画刷用。
@@ -87,6 +97,16 @@
                     <SolidColorBrush x:Key="WorkshopPreviewStripBrush" Color="#14734FD9" />
                     <SolidColorBrush x:Key="WorkshopPreviewCardBrush" Color="#14855CF0" />
                     <SolidColorBrush x:Key="WorkshopNeutralChipBrush" Color="#14FFFFFF" />
+                    <!-- 方寸绘境 Studio 工作台层级画刷 -->
+                    <SolidColorBrush x:Key="StudioPanelBrush" Color="#C81E1D26" />
+                    <SolidColorBrush x:Key="StudioCanvasCardBrush" Color="#D417161E" />
+                    <SolidColorBrush x:Key="StudioHeaderBrush" Color="#0EFFFFFF" />
+                    <SolidColorBrush x:Key="StudioDividerBrush" Color="#18FFFFFF" />
+                    <SolidColorBrush x:Key="StudioHudBrush" Color="#EB252430" />
+                    <SolidColorBrush x:Key="StudioHudStrokeBrush" Color="#28FFFFFF" />
+                    <SolidColorBrush x:Key="StudioBadgeBrush" Color="#14FFFFFF" />
+                    <SolidColorBrush x:Key="StudioSceneCardBrush" Color="#0AFFFFFF" />
+                    <SolidColorBrush x:Key="StudioSceneCardSelectedBrush" Color="#287B57D8" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
                     <SolidColorBrush x:Key="PleromaModeSelectedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
@@ -108,6 +128,15 @@
                     <SolidColorBrush x:Key="WorkshopPreviewStripBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="WorkshopPreviewCardBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="WorkshopNeutralChipBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="StudioPanelBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="StudioCanvasCardBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="StudioHeaderBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="StudioDividerBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="StudioHudBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="StudioHudStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="StudioBadgeBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="StudioSceneCardBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="StudioSceneCardSelectedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
@@ -131,6 +160,31 @@
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="CornerRadius" Value="8" />
                 <Setter Property="Padding" Value="18,14" />
+            </Style>
+
+            <!-- 方寸绘境 Studio 工作台面板卡片 -->
+            <Style x:Key="StudioPanelCardStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource StudioPanelBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource StudioDividerBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="10" />
+            </Style>
+
+            <!-- 画布内悬浮胶囊工具栏 -->
+            <Style x:Key="StudioHudPillStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource StudioHudBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource StudioHudStrokeBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Padding" Value="4" />
+            </Style>
+
+            <!-- 属性检查器分组标题 -->
+            <Style x:Key="InspectorSectionTitleStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="11.5" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="Margin" Value="0,6,0,0" />
             </Style>
 
             <Style x:Key="SectionTitleStyle" TargetType="TextBlock">
