@@ -82,7 +82,7 @@ static void remove_managed_files(const Options & opt) {
     const std::string d = opt.log_dir;
     if (d.empty() || access((d + "/args").c_str(), F_OK) != 0) return;
     auto in_dir = [&](const std::string & p) { return p.size() > d.size() + 1 && p.compare(0, d.size() + 1, d + "/") == 0; };
-    std::vector<std::string> files = {d + "/rimellmd", d + "/suzu.gguf", d + "/suzu.vocab.txt", d + "/daemon.log", d + "/args"};
+    std::vector<std::string> files = {d + "/suzud", d + "/suzu.gguf", d + "/suzu.vocab.txt", d + "/daemon.log", d + "/args"};
     if (in_dir(opt.model)) files.push_back(opt.model);
     if (in_dir(opt.student_vocab)) files.push_back(opt.student_vocab);
     for (const auto & f : files) unlink(f.c_str());

@@ -10,8 +10,8 @@
 #include "ai/ai_breaker.h"
 #include "ai/ctxlink_host.h"
 #include "api/core_internal.h"
-#include "rime/rime_backend.h"
-#include "rime/snapshot_builder.h"
+#include "backend/core_backend.h"
+#include "backend/snapshot_builder.h"
 #include "suzu_core.h"
 
 #if defined(SUZU_HAS_AI)

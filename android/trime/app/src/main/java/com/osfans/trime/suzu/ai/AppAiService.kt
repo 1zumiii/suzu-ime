@@ -22,11 +22,11 @@ import android.os.SystemClock
 import java.io.File
 
 /**
- * 应用自己的推理服务：在独立进程 :suzu_ai 里跑与 rimellmd 相同的工作进程（librimellm_service.so，core/daemon/embedded.h）。
+ * 应用自己的推理服务：在独立进程 :suzu_ai 里跑与 suzud 相同的工作进程（libsuzu_ai_service.so，core/daemon/embedded.h）。
  *
  * - 输入法进程以 BIND_AUTO_CREATE 绑定它。进程被系统回收或被看门狗杀掉后，只要绑定还在，Android 会重新创建服务，
  *   不需要 Shizuku，也不需要监督进程。不在应用里 fork 子进程：Android 12 起幽灵进程会被系统清掉。
- * - 线路协议、令牌与状态文件和 rimellmd 相同，客户端库不区分两种方案。
+ * - 线路协议、令牌与状态文件和 suzud 相同，客户端库不区分两种方案。
  * - 本进程不跑 TrimeApplication 的初始化（见 TrimeApplication.onCreate），所以路径都由绑定的 Intent 带过来。
  * - 所有绑定都解除时结束整个进程：推理线程停不下来，留着就一直占着模型内存和端口。
  */
@@ -92,7 +92,7 @@ class AppAiService : Service() {
             }
             val code =
                 try {
-                    System.loadLibrary("rimellm_service")
+                    System.loadLibrary("suzu_ai_service")
                     publish(SERVING)
                     nativeRun(args)
                 } catch (e: Throwable) {
@@ -111,7 +111,7 @@ class AppAiService : Service() {
     private fun buildArgs(ctx: Context, rimeDir: String?, restarts: Int, lastExit: String, pleroma: PleromaCore.Load?): Array<String>? {
         if (rimeDir.isNullOrEmpty()) return null
         val src = File(rimeDir)
-        val dst = File(ctx.noBackupFilesDir, "rimellm").also { it.mkdirs() }
+        val dst = File(ctx.noBackupFilesDir, "suzu_ai").also { it.mkdirs() }
         // 模型复制到内部存储：/sdcard 是 FUSE，mmap 读模型比内部存储慢（Shizuku 方案同样复制到 /data/local/tmp）
         val fused = mutableListOf<String>()
         val model: File
@@ -163,9 +163,9 @@ class AppAiService : Service() {
         }
     }
 
-    /** 本次开机以来推理服务进程启动的次数减一（第一次启动为 0），与 rimellmd 的 restarts 口径相同 */
+    /** 本次开机以来推理服务进程启动的次数减一（第一次启动为 0），与 suzud 的 restarts 口径相同 */
     private fun bumpRestarts(ctx: Context): Int {
-        val f = File(ctx.noBackupFilesDir, "rimellm/restarts.txt")
+        val f = File(ctx.noBackupFilesDir, "suzu_ai/restarts.txt")
         f.parentFile?.mkdirs()
         val boot = (System.currentTimeMillis() - SystemClock.elapsedRealtime()) / 60000   // 开机时刻（分钟），换了就是重启过手机
         val parts = runCatching { f.readText().trim().split(' ') }.getOrNull()
@@ -219,6 +219,22 @@ class AppAiService : Service() {
         private const val MODEL = "suzu.gguf"
         private const val VOCAB = "suzu.vocab.txt"
         private val lock = Any()
+
+        /** 从 2.x 升级：旧目录都叫 rimellm。日志和事件记录搬到新目录，复制的模型（每个 50～100 MB）删掉，要用时会重新复制。只由主进程调用 */
+        fun removeLegacyDirs(ctx: Context) {
+            for (parent in listOfNotNull(ctx.getExternalFilesDir(null), ctx.filesDir)) {
+                val old = File(parent, "rimellm")
+                val new = File(parent, "suzu_ai")
+                old.listFiles()?.forEach { f ->
+                    new.mkdirs()
+                    val to = File(new, f.name)
+                    // 新版先写了同名文件时，旧的换个名字留着
+                    f.renameTo(if (to.exists()) File(new, "${f.name}.old") else to)
+                }
+                old.delete() // 没搬完就不是空的，删不掉，下次启动再来
+            }
+            File(ctx.noBackupFilesDir, "rimellm").deleteRecursively()
+        }
 
         @Volatile
         private var started = false

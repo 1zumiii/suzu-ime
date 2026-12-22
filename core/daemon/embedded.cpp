@@ -8,7 +8,7 @@
 namespace suzu::daemon {
 
 int run_embedded(const std::vector<std::string> & args) {
-    std::vector<std::string> owned = {"rimellm-embedded"};
+    std::vector<std::string> owned = {"suzu-ai-embedded"};
     owned.insert(owned.end(), args.begin(), args.end());
     std::vector<char *> argv;
     for (auto & s : owned) argv.push_back(const_cast<char *>(s.c_str()));

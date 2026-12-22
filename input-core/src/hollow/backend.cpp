@@ -24,8 +24,8 @@
 #include "sync/userdb_sync.h"
 #include "util/json_lite.h"
 #include "api/core_internal.h"
-#include "rime/rime_backend.h"
-#include "rime/rime_state.h"
+#include "backend/core_backend.h"
+#include "backend/core_state.h"
 
 namespace suzu::input::hollow {
 

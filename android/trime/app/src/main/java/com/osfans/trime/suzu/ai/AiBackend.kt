@@ -29,7 +29,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * AI 重排的推理由谁来跑。两种方案说同一套线路协议（127.0.0.1:17920、用户目录里的 llm_token 与 ai_status.json），
- * 客户端（并在 librime_jni.so 里）与管线不区分，所以切换不用重装，也不用重新部署。同一时间只让一种方案在跑：
+ * 客户端（并在 libsuzu_jni.so 里）与管线不区分，所以切换不用重装，也不用重新部署。同一时间只让一种方案在跑：
  * 端口只有一个，切换时先停旧的再起新的。
  *
  */
@@ -48,7 +48,7 @@ enum class AiBackend(
     /** 同上，加 BIND_IMPORTANT，推理线程优先级提到 THREAD_PRIORITY_DISPLAY。实测与默认差别在 1～2 ms 内 */
     APP_SERVICE_BOOSTED("app_boosted", R.string.suzu_backend_boosted, R.string.suzu_backend_boosted_summary),
 
-    /** 0.6.1 及以前的方式：Shizuku 以 shell 身份拉起 rimellmd（监督进程 + 工作进程），重启设备后要重新经 Shizuku 启动 */
+    /** 0.6.1 及以前的方式：Shizuku 以 shell 身份拉起守护进程（监督进程 + 工作进程），重启设备后要重新经 Shizuku 启动 */
     SHIZUKU("shizuku", R.string.suzu_backend_shizuku, R.string.suzu_backend_shizuku_summary),
     ;
 

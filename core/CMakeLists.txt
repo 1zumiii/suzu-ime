@@ -5,8 +5,8 @@
 #   lexicon/  候选生成用的词典索引与拼音切分（只依赖词表，加载后只读）
 #   runtime/  调度：独占模型的工作线程、带时限的请求、结果缓存、统计与日志
 #   ipc/      守护进程与客户端的线路协议
-#   daemon/   Android 守护进程 rimellmd（监督进程 + 工作进程）
-#   client/   Android 客户端：suzu_client（连接、RPC、AiBackend 实现），编进 Trime 的 librime_jni.so
+#   daemon/   Android 守护进程 suzud（监督进程 + 工作进程）
+#   client/   Android 客户端：suzu_client（连接、RPC、AiBackend 实现），编进 Trime 的 libsuzu_jni.so
 #   tools/    基准、对照工具与推理核心的端到端测试
 #
 # 依赖的位置（默认取环境变量 IME_DEPS，其次 ~/Dev/ime-deps，见 cmake/deps.cmake）：
@@ -35,7 +35,7 @@ if(UNIX AND NOT APPLE)
 else()
   set(SUZU_DAEMON_DEFAULT OFF)
 endif()
-option(SUZU_BUILD_DAEMON     "守护进程 rimellmd 与客户端静态库 suzu_client（Android，也可在 Linux 上做主机构建）" ${SUZU_DAEMON_DEFAULT})
+option(SUZU_BUILD_DAEMON     "守护进程 suzud 与客户端静态库 suzu_client（Android，也可在 Linux 上做主机构建）" ${SUZU_DAEMON_DEFAULT})
 option(SUZU_BUILD_TOOLS      "基准工具与推理核心的端到端测试" OFF)
 if(APPLE OR ANDROID OR WIN32)
   # Windows：x86 的 Q8_0 重排按 CPU 选内核（AVX-512 VNNI 或 AVX2，运行时检测），见 suzu_x86_q8_r8.h（ime-191）
@@ -97,7 +97,7 @@ add_subdirectory(logic)
 
 # ---------------------------------------------------------------- 守护进程与客户端
 if(SUZU_BUILD_DAEMON)
-  # 工作进程的公共部分：rimellmd（Shizuku 或 adb 以 shell 身份拉起）与应用自己的推理服务共用
+  # 工作进程的公共部分：suzud（Shizuku 或 adb 以 shell 身份拉起）与应用自己的推理服务共用
   add_library(suzu_daemon_core STATIC
     daemon/options.cpp
     daemon/server.cpp
@@ -111,25 +111,25 @@ if(SUZU_BUILD_DAEMON)
     target_link_libraries(suzu_daemon_core PUBLIC log)
   endif()
 
-  add_executable(rimellmd daemon/main.cpp)
-  target_link_libraries(rimellmd PRIVATE suzu_daemon_core)
+  add_executable(suzud daemon/main.cpp)
+  target_link_libraries(suzud PRIVATE suzu_daemon_core)
   if(ANDROID)
-    target_link_options(rimellmd PRIVATE -Wl,--gc-sections)
+    target_link_options(suzud PRIVATE -Wl,--gc-sections)
   endif()
 
-  # 嵌入方式：Android 上是推理服务加载的 JNI 库 librimellm_service.so，主机上是测试用的小程序
+  # 嵌入方式：Android 上是推理服务加载的 JNI 库 libsuzu_ai_service.so，主机上是测试用的小程序
   if(ANDROID)
-    add_library(rimellm_service SHARED daemon/jni_service.cpp)
-    target_link_libraries(rimellm_service PRIVATE suzu_daemon_core)
-    target_link_options(rimellm_service PRIVATE -Wl,--gc-sections)
+    add_library(suzu_ai_service SHARED daemon/jni_service.cpp)
+    target_link_libraries(suzu_ai_service PRIVATE suzu_daemon_core)
+    target_link_options(suzu_ai_service PRIVATE -Wl,--gc-sections)
   else()
-    add_executable(rimellm_embedded daemon/embedded_host.cpp)
-    target_link_libraries(rimellm_embedded PRIVATE suzu_daemon_core)
+    add_executable(suzu_ai_embedded daemon/embedded_host.cpp)
+    target_link_libraries(suzu_ai_embedded PRIVATE suzu_daemon_core)
   endif()
 
 endif()
 
-# 客户端静态库 suzu_client（可被别的工程单独 add_subdirectory，如 Trime 的 librime_jni.so）
+# 客户端静态库 suzu_client（可被别的工程单独 add_subdirectory，如 Trime 的 libsuzu_jni.so）
 if(SUZU_BUILD_DAEMON)
   add_subdirectory(client)
 endif()

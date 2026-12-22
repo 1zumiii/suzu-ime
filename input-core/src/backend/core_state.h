@@ -9,8 +9,8 @@
 #include <utility>
 #include <vector>
 
-#include "rime/rime_backend.h"
-#include "rime/snapshot_builder.h"
+#include "backend/core_backend.h"
+#include "backend/snapshot_builder.h"
 
 struct SuzuCore;
 struct SuzuSession;

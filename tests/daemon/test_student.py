@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """学生模式的端到端检查：在手机上单独起一个守护进程（端口 17921，不影响 Trime 里正在用的），
 用几组同音词核对排序，并测候选 6 个时的打分延迟。
-用法：python3 -I test_student.py <rimellmd 二进制> <suzu.gguf> <suzu.vocab.txt>"""
+用法：python3 -I test_student.py <suzud 二进制> <suzu.gguf> <suzu.vocab.txt>"""
 import os, socket, struct, subprocess, sys, time
 ADB = os.environ.get("ADB", "adb"); PORT = 17921; SEP = "\x1f"; D = "/data/local/tmp/stutest"
 def sh(c): return subprocess.run([ADB, "shell", c], capture_output=True, text=True).stdout.replace("\r", "").strip()
@@ -18,9 +18,9 @@ def rpc(s, f):
 binp, gguf, vocab = sys.argv[1:4]
 sh(f"mkdir -p {D}/rime; pkill -f '[r]imellmd.*{PORT}'")
 for f in (binp, gguf, vocab): subprocess.run([ADB, "push", f, D + "/"], check=True, capture_output=True)
-sh(f"chmod 755 {D}/rimellmd")
+sh(f"chmod 755 {D}/suzud")
 name = os.path.basename
-sh(f"cd {D}; (setsid nohup ./rimellmd --model {D}/{name(gguf)} --student-vocab {D}/{name(vocab)} --rime-dir {D}/rime --log-dir {D} --port {PORT} --threads 2 --idle-sec 0 --n-seq-max 11 > {D}/out.log 2>&1 < /dev/null &) >/dev/null 2>&1")
+sh(f"cd {D}; (setsid nohup ./suzud --model {D}/{name(gguf)} --student-vocab {D}/{name(vocab)} --rime-dir {D}/rime --log-dir {D} --port {PORT} --threads 2 --idle-sec 0 --n-seq-max 11 > {D}/out.log 2>&1 < /dev/null &) >/dev/null 2>&1")
 time.sleep(1.5)
 subprocess.run([ADB, "forward", f"tcp:{PORT}", f"tcp:{PORT}"], check=True, capture_output=True)
 s = socket.create_connection(("127.0.0.1", PORT), timeout=30)

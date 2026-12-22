@@ -2,7 +2,7 @@
 
 Suzu 独立客户端的跨平台输入核心。平台前端（macOS 的 IMK、Windows 的 TSF 服务）只通过 [`include/suzu_core.h`](include/suzu_core.h) 的窄 C ABI 调用它。核心封装输入引擎、候选管线、进程内推理、AI 熔断和设置读写。
 
-输入引擎自己合并配置、读词典，不需要 librime。Android 把同一个引擎编进 `librime_jni.so`，经 `src/mobile/` 的单会话接口调用，不经 C ABI。
+输入引擎自己合并配置、读词典，不需要 librime。Android 把同一个引擎编进 `libsuzu_jni.so`，经 `src/mobile/` 的单会话接口调用，不经 C ABI。
 
 ## 构成
 
@@ -19,7 +19,7 @@ Suzu 独立客户端的跨平台输入核心。平台前端（macOS 的 IMK、Wi
 | `include/suzu_core.h` | 对前端公开的 C ABI，唯一的公开头文件 |
 | `src/api/` | C ABI 的实现（`c_api.cpp`）、核心与会话的内部结构（`core_internal.h`）和事件投递队列 |
 | `src/hollow/` | 输入引擎的接入层：后台准备与换上（`backend.cpp`）、入口（`entry.cpp`）、旧用户词库的导入（`legacy_db.cpp`，用只读的 `level_db.cpp` 读取，不改动原文件） |
-| `src/rime/` | C ABI 与输入引擎之间的接口（`rime_backend.h`）、快照组装、误删词列表与内部状态，名字沿用旧称 |
+| `src/backend/` | C ABI 与输入引擎之间的接口（`core_backend.h`）、快照组装、误删词列表与内部状态 |
 | `src/native/` | 进程级初始化与推理后端的接入（`global_init.cpp`、`ai_link_inproc.cpp`） |
 | `src/mobile/` | Android 用的单会话接口（`host.h`）：整列候选、九键、部署与同步的通知 |
 | `src/ai/` | AI 熔断（`ai_breaker.cpp`）、推理后端（`inproc_backend.cpp`）和宿主上文推入（`ctxlink_host.cpp`，实现 `core/platform/ctxlink.h`） |
@@ -29,7 +29,7 @@ Suzu 独立客户端的跨平台输入核心。平台前端（macOS 的 IMK、Wi
 | `tests/replay/` | 无界面回放工具 `suzu_replay` 与对照脚本，见其 README |
 | `cmake/` | Windows 上把进程代码页设为 UTF-8 的清单 |
 
-源码里的 `#include` 一律从 `src/` 写起，如 `#include "rime/rime_backend.h"`。推理核心的头文件从 `core/` 写起，如 `runtime/engine.h`。
+源码里的 `#include` 一律从 `src/` 写起，如 `#include "backend/core_backend.h"`。推理核心的头文件从 `core/` 写起，如 `runtime/engine.h`。
 
 ## 依赖
 

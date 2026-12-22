@@ -1,4 +1,4 @@
-// rime/rime_backend.h 的实现：每个入口绑好宿主上文、取锁，再交给后端。
+// backend/core_backend.h 的实现：每个入口绑好宿主上文、取锁，再交给后端。
 #include <cstring>
 
 #include "ai/ctxlink_host.h"
@@ -6,7 +6,7 @@
 #include "hollow/backend.h"
 #include "logic/shared.h"
 #include "platform/ctxlink.h"
-#include "rime/rime_state.h"
+#include "backend/core_state.h"
 #include "util/json_lite.h"
 
 namespace suzu::input {

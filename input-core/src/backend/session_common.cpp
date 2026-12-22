@@ -5,7 +5,7 @@
 #include "runtime/engine.h"
 #endif
 #include "api/core_internal.h"
-#include "rime/rime_state.h"
+#include "backend/core_state.h"
 
 namespace suzu::input {
 

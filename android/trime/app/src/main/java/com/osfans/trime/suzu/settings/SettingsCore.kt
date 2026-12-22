@@ -11,7 +11,7 @@ package com.osfans.trime.suzu.settings
  */
 internal object SettingsCore : RankSettings.Backend {
     init {
-        runCatching { System.loadLibrary("rime_jni") }
+        runCatching { System.loadLibrary("suzu_jni") }
     }
 
     override fun describe(): RankSettings.Reply = call { nativeDescribe() }

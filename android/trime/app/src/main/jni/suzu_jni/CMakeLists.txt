@@ -14,7 +14,7 @@ set(_src "${SUZU_REPO_ROOT}/input-core/src")
 set(_input_core
   mobile/host.cpp mobile/platform_mobile.cpp api/event_queue.cpp ai/ai_breaker.cpp native/global_init.cpp
   hollow/backend.cpp hollow/config_api.cpp hollow/engine.cpp hollow/legacy_words.cpp hollow/legacy_db.cpp hollow/level_db.cpp
-  rime/session_common.cpp rime/deleted_words.cpp
+  backend/session_common.cpp backend/deleted_words.cpp
   settings/installation.cpp settings/settings.cpp settings/pleroma.cpp settings/assets.cpp settings/models/model_manager.cpp
   sync/userdb_sync.cpp dicts/install.cpp dicts/user_dicts.cpp util/json_lite.cpp
   # 设备同步（ime-201），只有安卓的 JNI 直接用
@@ -22,14 +22,14 @@ set(_input_core
   sync/packet_stream.cpp sync/pack.cpp sync/snapshot_patch.cpp sync/session.cpp sync/service.cpp)
 list(TRANSFORM _input_core PREPEND "${_src}/")
 
-add_library(rime_jni SHARED
-  rime_jni.cc suzu_ai_link.cc suzu_dicts_jni.cc suzu_sync_jni.cc
+add_library(suzu_jni SHARED
+  engine_jni.cc suzu_ai_link.cc suzu_dicts_jni.cc suzu_sync_jni.cc
   ${_input_core}
   "${SUZU_REPO_ROOT}/input-core/third_party/monocypher/monocypher.c")
-target_link_libraries(rime_jni PRIVATE suzu_session suzu_client log)
-target_include_directories(rime_jni PRIVATE
+target_link_libraries(suzu_jni PRIVATE suzu_session suzu_client log)
+target_include_directories(suzu_jni PRIVATE
   "${_src}"
   "${SUZU_REPO_ROOT}/input-core/include"
   "${SUZU_REPO_ROOT}/core"
   "${SUZU_REPO_ROOT}/input-core/third_party/monocypher")
-target_compile_options(rime_jni PRIVATE "-ffile-prefix-map=${SUZU_REPO_ROOT}=.")
+target_compile_options(suzu_jni PRIVATE "-ffile-prefix-map=${SUZU_REPO_ROOT}=.")

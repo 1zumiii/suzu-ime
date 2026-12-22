@@ -12,7 +12,7 @@
 #include "config/loader.h"
 #include "hollow/backend.h"
 #include "hollow/engine.h"
-#include "rime/rime_state.h"
+#include "backend/core_state.h"
 #include "session/flat_config.h"
 #include "sync/userdb_sync.h"
 

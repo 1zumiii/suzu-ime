@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""rimellmd 端到端测试：协议、认证、非法输入、打分正确性、时限、并发；加 --chaos 再做破坏性测试。
+"""suzud 端到端测试：协议、认证、非法输入、打分正确性、时限、并发；加 --chaos 再做破坏性测试。
 
 两种运行方式：
   手机：python3 -I tests/daemon/test_daemon.py [--chaos]
-        守护进程已在手机上运行（rimellmctl.sh start 或经 Shizuku），经 adb forward 访问。
-  主机：python3 -I tests/daemon/test_daemon.py --host <rimellmd> <suzu.gguf> <suzu.vocab.txt> [--chaos]
+        守护进程已在手机上运行（suzudctl.sh start 或经 Shizuku），经 adb forward 访问。
+  主机：python3 -I tests/daemon/test_daemon.py --host <suzud> <suzu.gguf> <suzu.vocab.txt> [--chaos]
         在本机临时目录里以「监督进程 + 工作进程」方式起一个守护进程（端口 17950），测完自动结束。
 
 --chaos：kill -9 工作进程、SIGSTOP 冻结工作进程、删除模型文件后重启，验证监督进程自动恢复、令牌更换、
@@ -39,7 +39,7 @@ class Phone:
     def token(self): return self.sh(f"cat {self.RIME}/llm_token")
     def status_file(self): return json.loads(self.sh(f"cat {self.RIME}/ai_status.json"))
     def now(self): return int(self.sh("date +%s"))
-    def pids(self): return self.sh("pidof rimellmd").split()
+    def pids(self): return self.sh("pidof suzud").split()
     def kill(self, pid, sig): self.sh(f"kill -{sig} {pid}")
     def model_path(self): return None   # 手机上不做删除模型的测试
     def stop(self): pass
@@ -49,7 +49,7 @@ class Host:
     port = 17950
 
     def __init__(self, binp, model, vocab):
-        self.dir = tempfile.mkdtemp(prefix="rimellmd_test_")
+        self.dir = tempfile.mkdtemp(prefix="suzud_test_")
         self.rime = os.path.join(self.dir, "rime")
         os.makedirs(self.rime)
         # 模型复制到临时目录，这样删除模型的测试不会动到原文件
@@ -79,7 +79,7 @@ class Host:
     def now(self): return int(time.time())
 
     def pids(self):
-        out = subprocess.run(["pgrep", "-f", f"rimellmd.*--port {self.port}"], capture_output=True, text=True).stdout.split()
+        out = subprocess.run(["pgrep", "-f", f"suzud.*--port {self.port}"], capture_output=True, text=True).stdout.split()
         return out
 
     def kill(self, pid, sig): os.kill(int(pid), getattr(signal, "SIG" + sig))

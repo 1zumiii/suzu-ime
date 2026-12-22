@@ -35,7 +35,7 @@ class NativeCacheHashPlugin : Plugin<Project> {
                         appendLine(buildAbiOverride)
                         // 引擎与客户端的源码在仓库根的 core/ 与 input-core/
                         appendLine(runCmd("git rev-parse HEAD:core HEAD:input-core"))
-                        fileTree("src/main/jni/librime_jni").forEach { source ->
+                        fileTree("src/main/jni/suzu_jni").forEach { source ->
                             appendLine(sha256(source))
                         }
                         appendLine(sha256(file("src/main/jni/CMakeLists.txt")))

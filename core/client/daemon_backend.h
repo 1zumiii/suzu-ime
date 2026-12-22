@@ -1,5 +1,5 @@
 // 守护进程客户端的 AiBackend 实现：语义沿用迁移前 Android 的 Lua 客户端库 librime_llm.so。
-// 推理在独立进程（rimellmd 或应用内推理服务），这里通过 client_core 的 IPC 与它通信；连不上时立即失败，候选保持原顺序。
+// 推理在独立进程（suzud 或应用内推理服务），这里通过 client_core 的 IPC 与它通信；连不上时立即失败，候选保持原顺序。
 #pragma once
 
 #include <string>

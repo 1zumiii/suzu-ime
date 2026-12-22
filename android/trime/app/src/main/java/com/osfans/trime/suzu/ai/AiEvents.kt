@@ -14,7 +14,7 @@ import java.util.Locale
 
 /**
  * 推理服务的事件记录：启动、上次退出的原因、看门狗杀进程、切换方案。A/B 对比时用来数“后台被回收几次”。
- * 文件在应用的外部目录（/sdcard/Android/data/<包名>/files/rimellm/service_events.txt），adb shell 能直接读；
+ * 文件在应用的外部目录（/sdcard/Android/data/<包名>/files/suzu_ai/service_events.txt），adb shell 能直接读；
  * 两个进程（输入法与 :suzu_ai）都往里追加短行。只有时间与原因，不含任何输入内容。
  */
 object AiEvents {
@@ -22,7 +22,7 @@ object AiEvents {
     private const val MAX_BYTES = 256 * 1024
 
     fun dir(context: Context): File =
-        File(context.getExternalFilesDir(null) ?: context.filesDir, "rimellm").also { it.mkdirs() }
+        File(context.getExternalFilesDir(null) ?: context.filesDir, "suzu_ai").also { it.mkdirs() }
 
     fun file(context: Context) = File(dir(context), "service_events.txt")
 

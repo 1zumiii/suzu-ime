@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-#include "rime/snapshot_builder.h"
+#include "backend/snapshot_builder.h"
 #include "suzu_core.h"
 
 struct SuzuSession;

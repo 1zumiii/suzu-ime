@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """嵌入方式的工作进程（Android 应用自己的推理服务走的路径）在主机上的端到端测试。
 
-用法：python3 -I tests/daemon/test_embedded.py <rimellm_embedded> <suzu.gguf> <suzu.vocab.txt>
-  rimellm_embedded 是 core/ 主机构建里的小程序（daemon/embedded_host.cpp），与 Android 的 JNI 入口
+用法：python3 -I tests/daemon/test_embedded.py <suzu_ai_embedded> <suzu.gguf> <suzu.vocab.txt>
+  suzu_ai_embedded 是 core/ 主机构建里的小程序（daemon/embedded_host.cpp），与 Android 的 JNI 入口
   （daemon/jni_service.cpp）调用同一个 run_embedded。端口 17951，临时目录测完删除。
 
-检查：端口被占时不退出、不写令牌，空出来后接着监听；协议与 rimellmd 相同（认证、打分）；
+检查：端口被占时不退出、不写令牌，空出来后接着监听；协议与 suzud 相同（认证、打分）；
 状态里 host 为 app、没有监督进程；被 kill -9 后不会自己重启（重启交给 Android）。
 """
 import json, os, shutil, signal, socket, struct, subprocess, sys, tempfile, time
@@ -53,7 +53,7 @@ def wait_for(pred, limit):
 
 
 binp, model, vocab = sys.argv[1:4]
-d = tempfile.mkdtemp(prefix="rimellm_embedded_test_")
+d = tempfile.mkdtemp(prefix="suzu_ai_embedded_test_")
 rime = os.path.join(d, "rime")
 os.makedirs(os.path.join(rime, "cn_dicts"))
 with open(os.path.join(rime, "cn_dicts", "base.dict.yaml"), "w", encoding="utf-8") as f:
@@ -89,7 +89,7 @@ try:
     r = rpc(s, ["H", token])
     check("auth identifies this app worker", r[:2] == ["OK", str(proc.pid)] and r[2:] == ["5", "app"], str(r))
     # 在反向切换中，启动失败的 shell 也不能覆盖仍在监听的 app 的令牌。
-    shell = os.path.join(os.path.dirname(binp), "rimellmd")
+    shell = os.path.join(os.path.dirname(binp), "suzud")
     contender = subprocess.run([shell, "--port", str(PORT), "--model", model, "--rime-dir", rime, "--log-dir", d],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
     with socket.create_connection(("127.0.0.1", PORT), timeout=5) as probe:
@@ -125,14 +125,14 @@ try:
     check("status file written with host=app",
           wait_for(lambda: os.path.exists(status_file) and json.load(open(status_file)).get("host") == "app", 7))
 
-    pids = subprocess.run(["pgrep", "-f", f"rimellm_embedded.*--port {PORT}"], capture_output=True, text=True).stdout.split()
+    pids = subprocess.run(["pgrep", "-f", f"suzu_ai_embedded.*--port {PORT}"], capture_output=True, text=True).stdout.split()
     check("single process (no supervisor)", pids == [str(proc.pid)], str(pids))
 
     # SIGTERM 不装处理：按默认动作结束（宿主进程的信号归宿主管）
     os.kill(proc.pid, signal.SIGKILL)
     proc.wait(5)
     time.sleep(1.0)
-    pids = subprocess.run(["pgrep", "-f", f"rimellm_embedded.*--port {PORT}"], capture_output=True, text=True).stdout.split()
+    pids = subprocess.run(["pgrep", "-f", f"suzu_ai_embedded.*--port {PORT}"], capture_output=True, text=True).stdout.split()
     check("killed -> stays down (restart is the host's job)", pids == [], str(pids))
 finally:
     if proc and proc.poll() is None:

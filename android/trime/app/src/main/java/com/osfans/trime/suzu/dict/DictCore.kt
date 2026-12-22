@@ -88,7 +88,7 @@ object DictCore {
     fun errorOf(r: Result): String = runCatching { json.decodeFromString<ErrorBody>(r.body).error }.getOrDefault("")
 
     init {
-        // librime_jni 由 Rime 的伴生对象加载
+        // suzu_jni 由 Rime 的伴生对象加载
         Rime.Companion
         setMainDict(DictPacks.SCHEMA)
     }

@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# librime_jni.so：输入引擎（core/ 与 input-core/src/mobile）、AI 推理的客户端、设备同步与设置的 JNI 入口。
+# libsuzu_jni.so：输入引擎（core/ 与 input-core/src/mobile）、AI 推理的客户端、设备同步与设置的 JNI 入口。
 # 源码都在本仓库，不需要子模块。推理核心在另外的进程里，见 build_apk.sh
 cmake_minimum_required(VERSION 3.20)
 
@@ -16,4 +16,4 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-add_subdirectory(librime_jni)
+add_subdirectory(suzu_jni)

@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-#include "rime/snapshot_builder.h"
+#include "backend/snapshot_builder.h"
 
 namespace suzu::session { class FlatConfig; }
 

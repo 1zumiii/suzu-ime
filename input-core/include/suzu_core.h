@@ -1,5 +1,5 @@
 /*
- * suzu_core.h：Suzu Input Core 的窄 C ABI（ABI 版本 1）。
+ * suzu_core.h：Suzu Input Core 的窄 C ABI（ABI 版本 2）。
  *
  * 平台前端（macOS 的 Swift IMK、Windows 的服务进程）只通过本文件调用输入核心。
  * 核心用 C++ 实现，封装输入引擎、进程内推理、AI 熔断与配置读写。
@@ -49,7 +49,7 @@ extern "C" {
 /* ------------------------------------------------------------------ 版本与握手 */
 
 /* 主版本不同即不兼容。只在结构体末尾追加字段、追加函数或枚举值时不改版本。 */
-#define SUZU_CORE_ABI_VERSION 1
+#define SUZU_CORE_ABI_VERSION 2
 
 #define SUZU_STRUCT_INIT(type, var) \
   do { memset(&(var), 0, sizeof(type)); (var).struct_size = (uint32_t)sizeof(type); } while (0)
@@ -71,8 +71,6 @@ typedef struct SuzuBuildInfo {
   uint32_t abi_version;          /* 核心实现的 SUZU_CORE_ABI_VERSION */
   const char *core_version;      /* 例如 "0.1.0" */
   const char *git_commit;        /* 构建时的 suzu-ime 提交，可能是 "unknown" */
-  const char *librime_version;   /* 早先带 librime 时的版本，现在总是 NULL */
-  bool has_rime;                 /* 早先带 librime 时为 true，现在总是 false */
   bool has_ai;                   /* 本构建链接了进程内推理核心（core/runtime） */
 } SuzuBuildInfo;
 

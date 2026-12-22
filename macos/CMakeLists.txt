@@ -36,7 +36,7 @@ set(_settings_res "${CMAKE_CURRENT_SOURCE_DIR}/SuzuSettings/Resources")
 # 核心令牌的占位值。构建最后由 stamp_build_identity.sh 换成内容摘要，版本目录名用它。
 # 前端 ABI 号：输入法前端与核心、方案数据之间的约定有不兼容改动时加 1，升级时就不在进程内换核心，改为结束进程。
 string(REPLACE "." "_" SUZU_CORE_TOKEN "${PROJECT_VERSION}")
-set(SUZU_FRONTEND_ABI 1 CACHE STRING "输入法前端 ABI 号")
+set(SUZU_FRONTEND_ABI 2 CACHE STRING "输入法前端 ABI 号")
 
 # 两个应用共用的 Swift 源码
 set(SUZU_SHARED_SOURCES

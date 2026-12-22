@@ -7,8 +7,8 @@ package com.osfans.trime.suzu
 
 import timber.log.Timber
 
-// AI 重排的光标上文：把输入框里光标前的文字交给 librime_jni.so 里的客户端，原生管线读取。只在内存里传递，不写文件、不记日志。
-// 客户端已并进 librime_jni.so，与 Rime 引擎在同一个库里，System.loadLibrary 加载的是同一个实例。
+// AI 重排的光标上文：把输入框里光标前的文字交给 libsuzu_jni.so 里的客户端，原生管线读取。只在内存里传递，不写文件、不记日志。
+// 客户端已并进 libsuzu_jni.so，与 Rime 引擎在同一个库里，System.loadLibrary 加载的是同一个实例。
 object SuzuAppContext {
     // 与 InputSession 读的长度一致：核心清洗后最多留 129 字，模型窗口 96 字
     const val MAX_CHARS = 160
@@ -17,8 +17,8 @@ object SuzuAppContext {
     private var blocked = false
 
     private val loaded =
-        runCatching { System.loadLibrary("rime_jni") }
-            .onFailure { Timber.w("SuzuAppContext: librime_jni.so not loaded") }
+        runCatching { System.loadLibrary("suzu_jni") }
+            .onFailure { Timber.w("SuzuAppContext: libsuzu_jni.so not loaded") }
             .isSuccess
 
     @JvmStatic

@@ -31,7 +31,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal object AppAiConnection : AppAiConnectionManager() {
-    private val clientLoaded by lazy { runCatching { System.loadLibrary("rime_jni") }.isSuccess }
+    private val clientLoaded by lazy { runCatching { System.loadLibrary("suzu_jni") }.isSuccess }
 
     override suspend fun probe(pid: Int): ProbeResult = withContext(Dispatchers.IO) {
         val owner = PortProbe.owner(DataManager.userDataDir)

@@ -24,9 +24,9 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 /**
- * 通过 Shizuku 在手机上直接拉起 AI 重排守护进程 rimellmd（不依赖电脑）。
- * 二进制随 APK 打包为 librimellmd.so；这里以 shell 身份把它复制到 /data/local/tmp/rimellm/ 再启动。
- * 模型只用 Suzu：Trime 用户目录里的 suzu.gguf 与 suzu.vocab.txt，每次启动复制到 /data/local/tmp/rimellm/；缺任一文件就不启动（不再回退 Qwen）。
+ * 通过 Shizuku 在手机上直接拉起 AI 重排守护进程 suzud（不依赖电脑）。
+ * 二进制随 APK 打包为 libsuzud.so；这里以 shell 身份把它复制到 /data/local/tmp/suzu_ai/ 再启动。
+ * 模型只用 Suzu：Trime 用户目录里的 suzu.gguf 与 suzu.vocab.txt，每次启动复制到 /data/local/tmp/suzu_ai/；缺任一文件就不启动（不再回退 Qwen）。
  */
 object AiDaemonLauncher {
     enum class Availability { SHIZUKU_NOT_RUNNING, NEEDS_PERMISSION, READY }
@@ -57,6 +57,18 @@ object AiDaemonLauncher {
         private set
 
     private const val TAG = "SuzuAi"
+
+    // 从 2.x 升级：旧守护进程叫 rimellmd，目录是 /data/local/tmp/rimellm。pidof 接受多个名字，新旧一起查、一起停
+    private const val DAEMON_NAMES = "suzud rimellmd"
+
+    // 旧进程确认不在了才删：只删本应用放进去的文件，目录空了才移除。整段写成一行，不影响脚本的 trimIndent
+    private val removeLegacyDir =
+        "pidof rimellmd >/dev/null 2>&1 || { L=/data/local/tmp/rimellm; " +
+            listOf(
+                "rimellmd", "rimellmd.new", "suzu.gguf", "suzu.gguf.new", "suzu.vocab.txt", "suzu.vocab.txt.new",
+                "model.gguf", "args", "daemon.log", "daemon.log.1", "rime_llm_log.txt", "rime_llm_log.txt.old",
+            ).joinToString(" ", "rm -f ") { "\$L/$it" } +
+            "; rmdir \$L 2>/dev/null || true; }"
 
     @Volatile
     private var checked = false
@@ -93,49 +105,49 @@ object AiDaemonLauncher {
 
     private fun shellScript(libDir: String, rimeDir: String, onlyIfRunning: Boolean = false): String =
         """
-        D=/data/local/tmp/rimellm
+        D=/data/local/tmp/suzu_ai
         mkdir -p ${'$'}D || exit 11
         # --repack：CPU 权重重排。手机离线回放 5671 条选词，首位只变 3 条，打分快约 45%，常驻内存多约 41 MiB
         ARGS="--model ${'$'}D/suzu.gguf --student-vocab ${'$'}D/suzu.vocab.txt --n-seq-max 17 --gen-beam 10 --repack"
         TAIL="--rime-dir $rimeDir --log-dir ${'$'}D --port 17920 --idle-sec 0"
-        ${if (onlyIfRunning) "pidof rimellmd >/dev/null 2>&1 || { echo NOT_RUNNING; exit 0; }" else ""}
-        if pidof rimellmd >/dev/null 2>&1; then
-          cmp -s "$libDir/librimellmd.so" ${'$'}D/rimellmd && cmp -s "$rimeDir/$STUDENT_MODEL" ${'$'}D/suzu.gguf &&
+        ${if (onlyIfRunning) "pidof $DAEMON_NAMES >/dev/null 2>&1 || { echo NOT_RUNNING; exit 0; }" else ""}
+        if pidof $DAEMON_NAMES >/dev/null 2>&1; then
+          ! pidof rimellmd >/dev/null 2>&1 && cmp -s "$libDir/libsuzud.so" ${'$'}D/suzud && cmp -s "$rimeDir/$STUDENT_MODEL" ${'$'}D/suzu.gguf &&
             cmp -s "$rimeDir/$STUDENT_VOCAB" ${'$'}D/suzu.vocab.txt &&
             [ "${'$'}(cat ${'$'}D/args 2>/dev/null)" = "${'$'}ARGS ${'$'}TAIL" ] && { echo RUNNING; exit 0; }
           # 程序、模型或启动参数与这次的不同（APK 升级、换了模型、改了参数，或早先用 adb 推的）：
-          # 停掉所有 rimellmd（监督进程和工作进程，包括父进程已不在的），确认都退出了再换上新的
-          kill ${'$'}(pidof rimellmd) 2>/dev/null
-          i=0; while pidof rimellmd >/dev/null 2>&1 && [ ${'$'}i -lt 50 ]; do sleep 0.1; i=${'$'}((i+1)); done
+          # 停掉所有守护进程（监督进程和工作进程，包括父进程已不在的），确认都退出了再换上新的
+          kill ${'$'}(pidof $DAEMON_NAMES) 2>/dev/null
+          i=0; while pidof $DAEMON_NAMES >/dev/null 2>&1 && [ ${'$'}i -lt 50 ]; do sleep 0.1; i=${'$'}((i+1)); done
           # 5 秒还没退出（卡死、不响应 SIGTERM）：强制结束
-          pidof rimellmd >/dev/null 2>&1 && { kill -9 ${'$'}(pidof rimellmd) 2>/dev/null; sleep 0.5; }
-          pidof rimellmd >/dev/null 2>&1 && { echo KILL_FAIL; exit 16; }
+          pidof $DAEMON_NAMES >/dev/null 2>&1 && { kill -9 ${'$'}(pidof $DAEMON_NAMES) 2>/dev/null; sleep 0.5; }
+          pidof $DAEMON_NAMES >/dev/null 2>&1 && { echo KILL_FAIL; exit 16; }
           echo REPLACED
         fi
-        cp "$libDir/librimellmd.so" ${'$'}D/rimellmd.new && chmod 755 ${'$'}D/rimellmd.new && mv -f ${'$'}D/rimellmd.new ${'$'}D/rimellmd || { echo COPY_FAIL; exit 12; }
+        $removeLegacyDir
+        cp "$libDir/libsuzud.so" ${'$'}D/suzud.new && chmod 755 ${'$'}D/suzud.new && mv -f ${'$'}D/suzud.new ${'$'}D/suzud || { echo COPY_FAIL; exit 12; }
         [ -f "$rimeDir/$STUDENT_MODEL" ] && [ -f "$rimeDir/$STUDENT_VOCAB" ] || { echo NO_MODEL; exit 13; }
         # 先复制成临时文件再改名，复制到一半失败也不会留下半截的模型
         cp "$rimeDir/$STUDENT_MODEL" ${'$'}D/suzu.gguf.new && cp "$rimeDir/$STUDENT_VOCAB" ${'$'}D/suzu.vocab.txt.new &&
           mv -f ${'$'}D/suzu.gguf.new ${'$'}D/suzu.gguf && mv -f ${'$'}D/suzu.vocab.txt.new ${'$'}D/suzu.vocab.txt ||
           { rm -f ${'$'}D/suzu.gguf.new ${'$'}D/suzu.vocab.txt.new; echo MODEL_COPY_FAIL; exit 14; }
-        rm -f ${'$'}D/model.gguf                              # 旧版回退用的 Qwen 副本，不再使用
         cd ${'$'}D
         echo "${'$'}ARGS ${'$'}TAIL" > ${'$'}D/args
-        ( setsid nohup ./rimellmd --supervise ${'$'}ARGS --rime-dir "$rimeDir" --log-dir ${'$'}D \
+        ( setsid nohup ./suzud --supervise ${'$'}ARGS --rime-dir "$rimeDir" --log-dir ${'$'}D \
             --port 17920 --idle-sec 0 >> ${'$'}D/daemon.log 2>&1 < /dev/null & ) > /dev/null 2>&1 < /dev/null
         sleep 1
-        pidof rimellmd >/dev/null 2>&1 && echo STARTED || { echo START_FAIL; exit 15; }
+        pidof suzud >/dev/null 2>&1 && echo STARTED || { echo START_FAIL; exit 15; }
         """.trimIndent()
 
     /**
-     * 删除模型后调用：经 Shizuku 停掉 AI 服务，删掉复制到 /data/local/tmp/rimellm 的程序、模型、词表和参数记录。
+     * 删除模型后调用：经 Shizuku 停掉 AI 服务，删掉复制到 /data/local/tmp/suzu_ai 的程序、模型、词表和参数记录。
      * 只删这几个文件，同目录里的其他文件不动。Shizuku 不可用时什么都不做（下次启动时会按缺模型处理）
      */
     fun stopAndRemoveCopies(context: Context) {
         main.post {
             if (AiBackends.current(context).isAppService) {
                 AppAiConnection.unbind()
-                val dir = File(context.noBackupFilesDir, "rimellm")
+                val dir = File(context.noBackupFilesDir, "suzu_ai")
                 File(dir, STUDENT_MODEL).delete()
                 File(dir, STUDENT_VOCAB).delete()
             }
@@ -145,11 +157,13 @@ object AiDaemonLauncher {
             runCatching {
                 val script =
                     """
-                    D=/data/local/tmp/rimellm
-                    kill ${'$'}(pidof rimellmd) 2>/dev/null
-                    i=0; while pidof rimellmd >/dev/null 2>&1 && [ ${'$'}i -lt 50 ]; do sleep 0.1; i=${'$'}((i+1)); done
-                    pidof rimellmd >/dev/null 2>&1 && kill -9 ${'$'}(pidof rimellmd) 2>/dev/null
-                    rm -f ${'$'}D/rimellmd ${'$'}D/suzu.gguf ${'$'}D/suzu.vocab.txt ${'$'}D/args
+                    D=/data/local/tmp/suzu_ai
+                    kill ${'$'}(pidof $DAEMON_NAMES) 2>/dev/null
+                    i=0; while pidof $DAEMON_NAMES >/dev/null 2>&1 && [ ${'$'}i -lt 50 ]; do sleep 0.1; i=${'$'}((i+1)); done
+                    pidof $DAEMON_NAMES >/dev/null 2>&1 && { kill -9 ${'$'}(pidof $DAEMON_NAMES) 2>/dev/null; sleep 0.5; }
+                    pidof $DAEMON_NAMES >/dev/null 2>&1 && exit 16
+                    $removeLegacyDir
+                    rm -f ${'$'}D/suzud ${'$'}D/suzu.gguf ${'$'}D/suzu.vocab.txt ${'$'}D/args
                     """.trimIndent()
                 check(runShell(script).third == 0)
                 Log.i(TAG, "已停止 AI 服务并删除模型副本")
@@ -171,10 +185,11 @@ object AiDaemonLauncher {
 
     private val stopScript =
         """
-        pidof rimellmd >/dev/null 2>&1 || { echo NOT_RUNNING; exit 0; }
-        kill ${'$'}(pidof rimellmd) 2>/dev/null
-        i=0; while pidof rimellmd >/dev/null 2>&1 && [ ${'$'}i -lt 50 ]; do sleep 0.1; i=${'$'}((i+1)); done
-        pidof rimellmd >/dev/null 2>&1 && { echo KILL_FAIL; exit 16; }
+        pidof $DAEMON_NAMES >/dev/null 2>&1 || { $removeLegacyDir; echo NOT_RUNNING; exit 0; }
+        kill ${'$'}(pidof $DAEMON_NAMES) 2>/dev/null
+        i=0; while pidof $DAEMON_NAMES >/dev/null 2>&1 && [ ${'$'}i -lt 50 ]; do sleep 0.1; i=${'$'}((i+1)); done
+        pidof $DAEMON_NAMES >/dev/null 2>&1 && { echo KILL_FAIL; exit 16; }
+        $removeLegacyDir
         echo STOPPED
         """.trimIndent()
 
@@ -239,7 +254,7 @@ object AiDaemonLauncher {
             try {
                 val libDir = context.applicationInfo.nativeLibraryDir
                 val rimeDir = DataManager.userDataDir.absolutePath
-                if (!File(libDir, "librimellmd.so").exists()) {
+                if (!File(libDir, "libsuzud.so").exists()) {
                     Result.Failed(context.getString(R.string.suzu_apk_missing_ai))
                 } else {
                     val (out, err, code) = runShell(shellScript(libDir, rimeDir, onlyIfRunning), 30_000)

@@ -9,8 +9,8 @@
 
 #include "ai/ai_breaker.h"
 #include "api/event_queue.h"
-#include "rime/rime_backend.h"
-#include "rime/snapshot_builder.h"
+#include "backend/core_backend.h"
+#include "backend/snapshot_builder.h"
 #include "suzu_core.h"
 
 struct SuzuCore {

@@ -32,8 +32,8 @@ jobs:
         run: cmake -G Ninja -S core -B core/build -DSUZU_BUILD_TOOLS=ON
 
       # 推理核心的端到端测试要模型，在开发机上用 tests/run_all.sh 跑；这里只确认能编译
-      - name: 构建 rimellmd 与测试工具
-        run: cmake --build core/build --target rimellmd suzu_bench suzu_engine_test suzu_parity_cases suzu_rescore
+      - name: 构建 suzud 与测试工具
+        run: cmake --build core/build --target suzud suzu_bench suzu_engine_test suzu_parity_cases suzu_rescore
 
       - name: 业务层、方案工具、管线运行器、客户端与渲染核心的单测（不需要模型）
         run: |
@@ -48,5 +48,5 @@ jobs:
 
       - name: 守护进程能启动并打印用法
         run: |
-          rc=0; core/build/rimellmd >/dev/null 2>&1 || rc=$?
+          rc=0; core/build/suzud >/dev/null 2>&1 || rc=$?
           test "$rc" -eq 64

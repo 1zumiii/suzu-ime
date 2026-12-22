@@ -12,7 +12,7 @@
 #include "config/loader.h"
 #include "logic/ai_backend.h"
 #include "logic/shared.h"
-#include "rime/snapshot_builder.h"
+#include "backend/snapshot_builder.h"
 #include "session/flat_config.h"
 #include "session/pipeline_session.h"
 #include "session/tables.h"

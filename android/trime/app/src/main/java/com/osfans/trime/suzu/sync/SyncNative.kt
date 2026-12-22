@@ -110,8 +110,8 @@ class SyncNative(
         const val PORT = 47321
 
         private val loaded =
-            runCatching { System.loadLibrary("rime_jni") }
-                .onFailure { Timber.w("SyncNative: librime_jni.so not loaded") }
+            runCatching { System.loadLibrary("suzu_jni") }
+                .onFailure { Timber.w("SyncNative: libsuzu_jni.so not loaded") }
                 .isSuccess
 
         private fun String.utf8() = toByteArray(Charsets.UTF_8)

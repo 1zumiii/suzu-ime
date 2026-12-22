@@ -20,14 +20,14 @@
 #include "api/event_queue.h"
 #include "util/json_lite.h"
 #include "logic/formula_variants.h"
-#include "rime/rime_backend.h"
+#include "backend/core_backend.h"
 #include "settings/migration/migration_manager.h"
 #include "settings/models/model_manager.h"
 #include "settings/pleroma.h"
 #include "settings/settings.h"
 #include "dicts/dict_pack.h"
 #include "dicts/user_dicts.h"
-#include "rime/snapshot_builder.h"
+#include "backend/snapshot_builder.h"
 #include "suzu_core.h"
 
 #if defined(SUZU_HAS_AI)
@@ -72,8 +72,6 @@ extern "C" SuzuStatus suzu_core_handshake(uint32_t client_abi_version, SuzuBuild
         out->abi_version = SUZU_CORE_ABI_VERSION;
         out->core_version = SUZU_CORE_VERSION_STRING;
         out->git_commit = SUZU_GIT_COMMIT_STRING;
-        out->librime_version = nullptr;
-        out->has_rime = false;
 #if defined(SUZU_HAS_AI)
         out->has_ai = true;
 #else

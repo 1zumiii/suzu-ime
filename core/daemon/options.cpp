@@ -7,7 +7,7 @@ namespace suzu::daemon {
 
 void print_usage() {
     fprintf(stderr,
-            "usage: rimellmd [--supervise] --model PATH [--student-vocab PATH] [--rime-dir DIR] [--port N]\n"
+            "usage: suzud [--supervise] --model PATH [--student-vocab PATH] [--rime-dir DIR] [--port N]\n"
             "                [--model-b PATH --vocab-b PATH --weight-a X [--fusion-schedule N]]\n"
             "                [--log-dir DIR] [--threads N] [--n-seq-max N] [--gen-beam N] [--idle-sec N] [--screen-off-sec N]\n"
             "                [--orphan-sec N] [--budget-ms N] [--sync-budget-ms N] [--repack] [--poll N]\n"

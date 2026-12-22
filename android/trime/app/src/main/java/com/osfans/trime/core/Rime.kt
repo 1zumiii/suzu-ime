@@ -519,7 +519,7 @@ class Rime :
         private val rimeMessageHandlers = CopyOnWriteArrayList<(RimeMessage<*>) -> Unit>()
 
         init {
-            System.loadLibrary("rime_jni")
+            System.loadLibrary("suzu_jni")
         }
 
         // init

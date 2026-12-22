@@ -72,9 +72,9 @@ add_library(suzu_input_core SHARED
   src/sync/service.cpp
   third_party/monocypher/monocypher.c
   src/api/event_queue.cpp
-  src/rime/deleted_words.cpp
-  src/rime/session_common.cpp
-  src/rime/snapshot_builder.cpp
+  src/backend/deleted_words.cpp
+  src/backend/session_common.cpp
+  src/backend/snapshot_builder.cpp
   src/ai/ai_breaker.cpp
   src/ai/ctxlink_host.cpp
   src/settings/settings.cpp
@@ -198,7 +198,7 @@ if(SUZU_INPUT_CORE_TESTS)
   add_executable(suzu_mobile_host_test tests/mobile_host_test.cpp
     src/mobile/host.cpp src/mobile/platform_mobile.cpp src/api/event_queue.cpp src/ai/ai_breaker.cpp src/native/global_init.cpp
     src/hollow/backend.cpp src/hollow/config_api.cpp src/hollow/engine.cpp src/hollow/legacy_words.cpp src/hollow/legacy_db.cpp src/hollow/level_db.cpp
-    src/rime/session_common.cpp src/rime/deleted_words.cpp
+    src/backend/session_common.cpp src/backend/deleted_words.cpp
     src/settings/installation.cpp src/settings/settings.cpp src/settings/pleroma.cpp src/settings/assets.cpp src/settings/models/model_manager.cpp
     src/sync/userdb_sync.cpp src/dicts/install.cpp src/dicts/user_dicts.cpp src/util/json_lite.cpp)
   suzu_utf8_codepage(suzu_mobile_host_test)

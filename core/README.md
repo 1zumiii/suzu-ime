@@ -1,6 +1,6 @@
 # core：推理核心
 
-本目录包含输入法候选重排的推理核心，仅支持 Suzu 模型。macOS 与 Windows 客户端通过 `input-core` 在进程内使用本核心。Android 同文输入法通过守护进程 `rimellmd` 或应用内推理服务调用，客户端 `suzu_client` 编进 Trime 的 `librime_jni.so`。三端共用同一份推理与调度代码，以及 `logic/`、`pipeline/`、`addons/` 里的原生候选管线。
+本目录包含输入法候选重排的推理核心，仅支持 Suzu 模型。macOS 与 Windows 客户端通过 `input-core` 在进程内使用本核心。Android 同文输入法通过守护进程 `suzud` 或应用内推理服务调用，客户端 `suzu_client` 编进 Trime 的 `libsuzu_jni.so`。三端共用同一份推理与调度代码，以及 `logic/`、`pipeline/`、`addons/` 里的原生候选管线。
 
 设计说明见 [docs/design/core-design.md](../docs/design/core-design.md)，测量报告见 [docs/design/core-measurements.md](../docs/design/core-measurements.md)。
 
@@ -84,7 +84,7 @@ CMake 选项：
 
 | 选项 | 默认 | 作用 |
 |---|---|---|
-| `SUZU_BUILD_DAEMON` | Linux 与 Android 上 ON | 守护进程 `rimellmd`、应用内推理服务与客户端静态库 `suzu_client` |
+| `SUZU_BUILD_DAEMON` | Linux 与 Android 上 ON | 守护进程 `suzud`、应用内推理服务与客户端静态库 `suzu_client` |
 | `SUZU_BUILD_TOOLS` | OFF | 基准与对照工具，以及端到端测试 `suzu_engine_test` |
 | `SUZU_REPACK` | macOS、Android、Windows 上 ON，其余平台 OFF | 设置推理引擎的 CPU 权重重排默认值 |
 | `SUZU_ARM_Q8_R8` | macOS 与 Android 上 ON，其余平台 OFF | 启用重排时，ARM 构建可用八列内核计算 Q8_0 矩阵乘，重排结果经本地文件映射缓存 |
@@ -118,13 +118,13 @@ AVX2 覆盖约 2013 年以后的 Intel 与 2015 年以后的 AMD CPU，在 Ryzen
 
 ### Android（同文输入法）
 
-依赖 Android NDK r28c（`28.2.13676358`）。完整的 APK 构建由 [android/trime/build_apk.sh](../android/trime/build_apk.sh) 完成。客户端 `client/`、业务层与原生管线由 Trime 的 Gradle 编进 `librime_jni.so`，这里只编守护进程与应用内推理服务：
+依赖 Android NDK r28c（`28.2.13676358`）。完整的 APK 构建由 [android/trime/build_apk.sh](../android/trime/build_apk.sh) 完成。客户端 `client/`、业务层与原生管线由 Trime 的 Gradle 编进 `libsuzu_jni.so`，这里只编守护进程与应用内推理服务：
 
 ```bash
 cmake -G Ninja -S core -B build_android \
   -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-30
-cmake --build build_android --target rimellmd rimellm_service
+cmake --build build_android --target suzud suzu_ai_service
 ```
 
 交叉编译默认使用 `armv8.2-a+dotprod+fp16`（约 2018 年以后的 arm64 芯片），可用 `-DSUZU_ANDROID_ARM_ARCH=...` 修改。默认不加 i8mm：没有 i8mm 的手机（约 2022 年以前的芯片）运行带 i8mm 的守护进程会直接崩溃。

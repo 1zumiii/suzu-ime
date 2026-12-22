@@ -34,6 +34,7 @@ import kotlinx.coroutines.plus
 import splitties.systemservices.userManager
 import timber.log.Timber
 import java.io.File
+import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 
 /**
@@ -193,6 +194,8 @@ class TrimeApplication : Application() {
                 ThemeManager.syncToDeviceEncryptedStorage()
             }
             registerBroadcastReceiver()
+            // 解锁前访问不了这些目录，留到下次启动
+            if (!isDirectBootMode) thread(name = "suzu-legacy-cleanup") { runCatching { AppAiService.removeLegacyDirs(applicationContext) } }
         } catch (e: Exception) {
             e.fillInStackTrace()
             return

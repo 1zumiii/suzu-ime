@@ -29,8 +29,8 @@ object SuzuPredict {
     private const val HOLD_MS = 1200L // 略长于请求时限，兜底收起
 
     private val loaded =
-        runCatching { System.loadLibrary("rime_jni") }
-            .onFailure { Timber.w("SuzuPredict: librime_jni.so not loaded") }
+        runCatching { System.loadLibrary("suzu_jni") }
+            .onFailure { Timber.w("SuzuPredict: libsuzu_jni.so not loaded") }
             .isSuccess
 
     @JvmStatic

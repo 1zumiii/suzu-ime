@@ -27,8 +27,8 @@ done
 
 # array of folders to format
 native_path=(
-	"app/src/main/jni/librime_jni/*.h"
-	"app/src/main/jni/librime_jni/*.cc"
+	"app/src/main/jni/suzu_jni/*.h"
+	"app/src/main/jni/suzu_jni/*.cc"
 )
 
 # iterate over all files in current entry

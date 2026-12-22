@@ -1,4 +1,4 @@
-// Android 应用自己的推理服务的 JNI 入口：librimellm_service.so。
+// Android 应用自己的推理服务的 JNI 入口：libsuzu_ai_service.so。
 // Kotlin 侧 com.osfans.trime.suzu.ai.AppAiService 在独立进程 :suzu_ai 里的工作线程上调用 nativeRun，
 // 它阻塞到进程结束（服务被解绑后 Android 回收进程，或看门狗 Process.killProcess）。
 #include <jni.h>

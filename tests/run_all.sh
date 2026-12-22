@@ -3,7 +3,7 @@
 # 用法：tests/run_all.sh <构建目录> <suzu.gguf> <suzu.vocab.txt> [--quick] [--serial | --parallel]
 #   路径可以是相对路径（相对于当前目录），脚本会先转成绝对路径并检查文件存在。
 #   <构建目录>：core/ 的 CMake 构建目录，用 -DSUZU_BUILD_TOOLS=ON 构建，需要 suzu_engine_test 与 suzu_parity_cases；
-#     有 rimellmd 时一并测守护进程（只在 Linux 上构建）
+#     有 suzud 时一并测守护进程（只在 Linux 上构建）
 #   --quick：跳过守护进程的破坏性测试
 #   --serial / --parallel：三组测试依次或并行运行。引擎测试、留出集对照、守护进程测试互不依赖，各用各的进程、端口与临时目录；
 #   默认在 6 核及以上的机器上并行，核数更少时依次运行（CPU 不够时，计时检查会因为超时而失败）。
@@ -82,12 +82,12 @@ parity() {
 
 # 第三组：守护进程（主机构建）
 daemon_tests() {
-  [[ -x "$B/rimellmd" ]] || { echo "skip  test_daemon.py（构建目录里没有 rimellmd）"; return; }
+  [[ -x "$B/suzud" ]] || { echo "skip  test_daemon.py（构建目录里没有 suzud）"; return; }
   local chaos="--chaos"; [[ $QUICK -eq 1 ]] && chaos=""
-  run "test_daemon.py --host $chaos" python3 -I daemon/test_daemon.py --host "$B/rimellmd" "$MODEL" "$VOCAB" $chaos
+  run "test_daemon.py --host $chaos" python3 -I daemon/test_daemon.py --host "$B/suzud" "$MODEL" "$VOCAB" $chaos
   # 嵌入方式（Android 应用自己的推理服务走的路径）
-  if [[ -x "$B/rimellm_embedded" ]]; then run "test_embedded.py" python3 -I daemon/test_embedded.py "$B/rimellm_embedded" "$MODEL" "$VOCAB"
-  else echo "skip  test_embedded.py（构建目录里没有 rimellm_embedded）"; fi
+  if [[ -x "$B/suzu_ai_embedded" ]]; then run "test_embedded.py" python3 -I daemon/test_embedded.py "$B/suzu_ai_embedded" "$MODEL" "$VOCAB"
+  else echo "skip  test_embedded.py（构建目录里没有 suzu_ai_embedded）"; fi
 }
 
 cd "$REPO/tests"

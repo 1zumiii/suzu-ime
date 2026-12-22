@@ -291,7 +291,7 @@ Android、macOS 和 Windows 共用 `core/` 中的推理、调度、业务层与�
 
 | 平台 | 输入法前端 | 运行方式 |
 |---|---|---|
-| Android | 改版同文输入法（Trime） | 默认在应用内的独立推理进程中运行，也可改用 Shizuku 或 adb 启动的守护进程 `rimellmd` |
+| Android | 改版同文输入法（Trime） | 默认在应用内的独立推理进程中运行，也可改用 Shizuku 或 adb 启动的守护进程 `suzud` |
 | macOS | Suzu for macOS | 通过 `input-core` 在进程内运行 Suzu 的输入引擎和推理核心 |
 | Windows | Suzu for Windows | 独立服务进程 `SuzuServer.exe` 运行 `input-core`，TSF 前端经本地命名管道通信 |
 

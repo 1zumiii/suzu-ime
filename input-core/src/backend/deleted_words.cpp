@@ -11,7 +11,7 @@
 #include "addons/cold_word_drop.h"
 #include "hollow/backend.h"
 #include "api/core_internal.h"
-#include "rime/rime_state.h"
+#include "backend/core_state.h"
 
 namespace suzu::input {
 
