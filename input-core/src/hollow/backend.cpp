@@ -13,17 +13,14 @@
 #include <thread>
 #include <utility>
 
-#include "dicts/dict_pack.h"
 #include "dicts/install.h"
 #include "dicts/user_dicts.h"
 #include "hollow/engine.h"
+#include "hollow/platform.h"
 #include "native/ai_link.h"
 #include "native/global_init.h"
 #include "native/global_state.h"
-#include "runtime/engine.h"
-#include "settings/grammar.h"
 #include "settings/installation.h"
-#include "settings/settings.h"
 #include "sync/userdb_sync.h"
 #include "util/json_lite.h"
 #include "api/core_internal.h"
@@ -85,8 +82,7 @@ void adopt_locked(RimeCoreState * st) {
 void prepare(RimeCoreState * st) {
     Backend & b = *st->hollow;
     const std::string & ud = st->core->user_data_dir, & sd = st->core->shared_data_dir;
-    settings::sync_grammar_patch(ud, sd);       // 没装语法模型时停用它（issue #8）
-    dict_pack::reconcile(ud, sd);               // 安装包换了内置主词库后，删掉不再更新的下载版本
+    platform_prepare(ud, sd);
     // 导入词库的安装标记：装上后就没有了，之后再出现才是新的改动
     const std::string mark = (std::filesystem::u8path(ud) / "suzu_dicts" / "next.txt").u8string();
     config::Source next = config::stat_source(mark);
@@ -116,7 +112,7 @@ void prepare(RimeCoreState * st) {
                                  std::any_of(p.samples.begin(), p.samples.end(), [&](const auto & w) { return has_word(*a->words, w.second, w.first); }));
         if (found) {
             dicts::commit_pending(ud);
-            suzu::shared_engine().refresh_lexicon();   // AI 候选生成用的那份一起换
+            platform_lexicon_changed();
         } else if (dicts::rollback_pending(ud, a ? "lookup_failed" : "build_failed")) {
             b.again = true;
             return;
@@ -227,6 +223,9 @@ void set_host(RimeSessionState * ss, const Host & h) {
 
 }  // namespace
 
+Session * session(RimeCoreState * st, RimeSessionState * ss) { return session_of(st, ss); }
+Engine * engine(RimeCoreState * st) { return st->hollow->engine.get(); }
+
 bool preparing(const RimeCoreState * st) { return !st->hollow->up && st->hollow->busy; }
 SuzuDeployState deploy_state(const RimeCoreState * st) {
     if (preparing(st)) return SUZU_DEPLOY_RUNNING;
@@ -241,13 +240,14 @@ void wait_ready(RimeCoreState * st) {
     b.first.wait_for(lk, std::chrono::milliseconds(3000), [&] { return b.up || b.stopping || !b.busy; });
 }
 
-void start(RimeCoreState * st) {
+void start(RimeCoreState * st, bool announce) {
     const SuzuCore & c = *st->core;
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::u8path(c.user_data_dir), ec);
     if (!c.log_dir.empty()) std::filesystem::create_directories(std::filesystem::u8path(c.log_dir), ec);
     st->hollow = std::make_shared<Backend>();
-    settings::migrate(c.user_data_dir);         // 要在建 installation.yaml 之前：没有它才是新装
+    st->hollow->announce = announce;
+    platform_start(c.user_data_dir);
     settings::ensure_installation(c.user_data_dir, c.distribution_name, c.distribution_code_name, c.distribution_version);
     rebuild(st);
 }
@@ -284,6 +284,7 @@ void shutdown(RimeCoreState * st) {
     std::lock_guard<std::mutex> lk(st->rime_mu);
     for (RimeSessionState * s : b.sessions) s->hollow.reset();
     b.sessions.clear();
+    b.ready.reset();                            // 之后再有调用也不会换上它
     b.engine.reset();
 }
 

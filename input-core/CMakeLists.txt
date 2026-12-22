@@ -4,7 +4,8 @@
 #   - C ABI 的实现（src/）
 #   - 进程内推理核心 core/runtime（静态链入，含 llama.cpp）
 #   - 新输入引擎的接入层（src/hollow/），桌面客户端只用它
-# src/native/ 里基于 librime 的旧引擎只有 Android 还在编译，见 README。
+#
+# Android 不用这个动态库：它在 android/trime 里直接编译 src/mobile/ 与所需的源文件，推理在另一个进程。
 #
 # 依赖位置与 core/ 相同：环境变量 IME_DEPS，其次 ~/Dev/ime-deps。
 #
@@ -118,7 +119,7 @@ endif()
 # 新输入引擎（ime-136）：会话由 core/session 处理，自己合并配置、读词典，不需要 librime
 target_sources(suzu_input_core PRIVATE src/native/global_init.cpp src/native/ai_link_inproc.cpp src/ai/inproc_backend.cpp
   src/hollow/backend.cpp src/hollow/config_api.cpp src/hollow/engine.cpp src/hollow/legacy_words.cpp src/hollow/legacy_db.cpp src/hollow/level_db.cpp
-  src/hollow/entry.cpp)
+  src/hollow/entry.cpp src/hollow/platform_desktop.cpp)
 target_compile_definitions(suzu_input_core PRIVATE SUZU_NATIVE_PIPELINE=1)
 add_subdirectory("${SUZU_REPO_ROOT}/core/pipeline" suzu_pipeline EXCLUDE_FROM_ALL)
 add_subdirectory("${SUZU_REPO_ROOT}/core/addons" suzu_addons EXCLUDE_FROM_ALL)
@@ -190,6 +191,22 @@ if(SUZU_INPUT_CORE_TESTS)
   endif()
   add_test(NAME suzu_hollow_backend_test
     COMMAND suzu_hollow_backend_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/hollow 用户" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+  # 手机端的接口（src/mobile）：与安卓编译同一组源文件，推理后端换成假的，不链接推理核心
+  add_executable(suzu_mobile_host_test tests/mobile_host_test.cpp
+    src/mobile/host.cpp src/mobile/platform_mobile.cpp src/api/event_queue.cpp src/ai/ai_breaker.cpp src/native/global_init.cpp
+    src/hollow/backend.cpp src/hollow/config_api.cpp src/hollow/engine.cpp src/hollow/legacy_words.cpp src/hollow/legacy_db.cpp src/hollow/level_db.cpp
+    src/rime/session_common.cpp src/rime/deleted_words.cpp
+    src/settings/installation.cpp src/settings/settings.cpp src/settings/pleroma.cpp src/settings/assets.cpp src/settings/models/model_manager.cpp
+    src/sync/userdb_sync.cpp src/dicts/install.cpp src/dicts/user_dicts.cpp src/util/json_lite.cpp)
+  suzu_utf8_codepage(suzu_mobile_host_test)
+  target_include_directories(suzu_mobile_host_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src" "${SUZU_REPO_ROOT}/core")
+  target_link_libraries(suzu_mobile_host_test PRIVATE suzu_pipeline suzu_addons suzu_session Threads::Threads)
+  if(MSVC)
+    target_compile_options(suzu_mobile_host_test PRIVATE /utf-8 /Zc:preprocessor)
+  endif()
+  add_test(NAME suzu_mobile_host_test
+    COMMAND suzu_mobile_host_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/mobile 用户" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
   # 误删词的查询与恢复（ime-199）
   add_executable(suzu_deleted_words_test tests/deleted_words_test.cpp)
   suzu_utf8_codepage(suzu_deleted_words_test)

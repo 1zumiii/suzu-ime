@@ -373,6 +373,8 @@ bool Session::reopen() {
 }
 
 Output Session::key(int code, int mods) {
+    // 能开始一段拼写的键：小写字母，以及方案另外用到的（双拼的分号、九键的数字）
+    const auto spells = [&](int k) { return is_letter(k) || (printable(k) && core_.extra_keys_.find(static_cast<char>(k)) != std::string::npos); };
     if (is_shift(code)) {
         if (!(mods & kRelease)) { shift_alone_ = !(mods & kModifiers); return out(false); }
         if (!std::exchange(shift_alone_, false) || (code == kShiftR && !core_.opt_.right_shift)) return out(false);
@@ -411,12 +413,11 @@ Output Session::key(int code, int mods) {
     const auto & opt = core_.opt_;
 
     if (!composing) {
-        if (switches_.full_shape && (switches_.ascii || is_digit(code) || code == kSpace)) {
+        if (switches_.full_shape && (switches_.ascii || (is_digit(code) && !spells(code)) || code == kSpace)) {
             after_digit_ = is_digit(code);
             return finish(std::string(1, c), {}, {});
         }
-        const bool starts = is_letter(code) || core_.extra_keys_.find(c) != std::string::npos || opt.start_keys.find(c) != std::string::npos;
-        if (starts) return begin(c, {});
+        if (spells(code) || opt.start_keys.find(c) != std::string::npos) return begin(c, {});
         if (after_digit && !switches_.ascii_punct && opt.punct.digit_separators.find(c) != std::string::npos) {
             mode_ = Mode::Hold;
             return begin(c, {});
@@ -429,13 +430,13 @@ Output Session::key(int code, int mods) {
         if (code == kBackspace) { clear(); return out(true); }
         if (mods & kModifiers || code == kTab || code == kLeft || code == kRight || code == kHome || code == kEnd || code == kDelete) return out(true);
         if (mode_ == Mode::Hold) {
-            if (is_digit(code) || code == kSpace) {
+            if ((is_digit(code) && !spells(code)) || code == kSpace) {
                 Output o = finish_raw();
                 o.commit += shape(std::string(1, c));
                 after_digit_ = is_digit(code);
                 return o;
             }
-            if (same || is_letter(code)) {       // 恢复成中文标点；组合先清掉，通知时已不在组合中
+            if (same || spells(code)) {          // 恢复成中文标点；组合先清掉，通知时已不在组合中
                 const char sep = raw_[0];
                 clear();
                 Output o = finish(punct_text(sep), {}, {});
@@ -444,7 +445,7 @@ Output Session::key(int code, int mods) {
         } else if (same) {
             goto_candidate((hl_ + 1) % cands_.size());
             return out(true);
-        } else if (is_letter(code)) {
+        } else if (spells(code)) {
             return begin(c, confirm_all());
         }
     }
@@ -504,8 +505,7 @@ Output Session::key(int code, int mods) {
         return out(true);
     }
 
-    if (is_letter(code) || (code >= 'A' && code <= 'Z') || code == '\'' || (opt.aux_key && c == opt.aux_key && caret_ > start()) ||
-        (printable(code) && core_.extra_keys_.find(c) != std::string::npos)) {
+    if (spells(code) || (code >= 'A' && code <= 'Z') || code == '\'' || (opt.aux_key && c == opt.aux_key && caret_ > start())) {
         insert(c);
         return out(true);
     }
@@ -562,6 +562,22 @@ Output Session::key(int code, int mods) {
     default: break;
     }
     return printable(code) ? punct(c) : out(true);
+}
+
+std::vector<std::pair<std::string, std::string>> Session::list(size_t start, size_t limit) {
+    fill(start + limit);
+    const size_t end = std::min(start + limit, cands_.size());
+    published_ = std::max(published_, end);
+    std::vector<std::pair<std::string, std::string>> v;
+    for (size_t i = start; i < end; i++) v.push_back({cands_[i].text, cands_[i].comment});
+    return v;
+}
+
+uint64_t Session::token_of(size_t index) {
+    fill(index + 1);
+    if (index >= cands_.size()) return 0;
+    published_ = std::max(published_, index + 1);
+    return token(index / page_size());
 }
 
 Output Session::highlight(uint64_t t, int index) {

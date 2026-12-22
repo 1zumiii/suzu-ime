@@ -67,12 +67,17 @@ public:
     void import_legacy();
     // 设备同步：并入别的设备的快照，再写出自己的
     bool sync(const std::string & sync_dir, const std::string & own_id);
+    // 手机端的用户词典管理页。name 见 dicts()，拼音词典之外的名字都不认；返回词条数，失败为 -1
+    std::vector<std::pair<std::string, std::string>> dicts() const;   // 词典名与它的词在读音前的标记
+    bool backup(const std::string & name, const std::string & path, const std::string & own_id) const;   // 写一份快照
+    int restore(const std::string & path);                     // 并入快照。别的设备上主词典名可能不同，除英文外都并进拼音词
+    int export_text(const std::string & name, const std::string & path) const;   // 每行“词、读音、次数”
+    int import_text(const std::string & name, const std::string & path);
+    int import_old(const std::string & name);                  // 并入用户目录里另一个名字的旧拼音词库
     std::string status_fields() const;                         // 诊断用的 JSON 字段，只有数字与状态
 
 private:
     std::string file(const std::string & name) const;
-    std::vector<std::pair<std::string, std::string>> dicts() const;   // 词典名与它的词在读音前的标记
-
     std::shared_ptr<const Assets> assets_;
     logic::SessionState & state_;
     logic::AiBackend * ai_;
@@ -92,9 +97,16 @@ public:
     bool select(uint64_t page_token, int index);
     bool highlight(uint64_t page_token, int index);
     bool forget(uint64_t page_token, int index);
+    bool act(uint64_t page_token, int index, const std::string & action);   // 置顶、隐藏、降频
+    // 整列候选，见 input::Session
+    std::vector<std::pair<std::string, std::string>> list(size_t start, size_t limit) { return s_.list(start, limit); }
+    uint64_t token_of(size_t index) { return s_.token_of(index); }
     void page(bool backward);
     void leave(Blur how);
     void set_caret(int raw_pos);                               // 位置按整段编码的字节计
+    bool late() const { return late_; }                        // 这次排序有模型请求超时，后台算完后值得重排
+    uint64_t query_id() const { return last_.query_id; }
+    int caret() const { return static_cast<int>(last_.raw.size() - last_.rest.size() + last_.caret); }   // 按整段编码的字节计
     bool refresh();                                            // 组合没被用户动过时按原输入重排
     void host_edit(logic::EditKey kind, int count);
     bool option(const std::string & name) const { return s_.option(name); }
@@ -112,6 +124,7 @@ private:
     bool take(Output o);
 
     std::shared_ptr<Engine> engine_;
+    bool late_ = false;                                        // 会话创建时就可能写到
     session::PipelineSession s_;
     Snapshot last_;
     bool handled_ = false;

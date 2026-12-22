@@ -1,16 +1,19 @@
 #include "hollow/engine.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <string_view>
 
 #include "hollow/legacy_words.h"
 #include "input/grammar.h"
 #include "input/spelling.h"
 #include "input/word_index.h"
+#include "logic/t9.h"
 #include "util/json_lite.h"
 
 namespace suzu::input::hollow {
@@ -95,6 +98,11 @@ std::shared_ptr<Assets> load_assets(const std::string & user_dir, const std::str
     for (size_t i = 0; i < a->words->syllable_count(); i++) syllables.push_back(a->words->syllable(static_cast<uint16_t>(i)));
     RuleSpelling::Options so;
     so.typo_rules = config->get_bool("llm_rerank/typo").value_or(true);
+    if (logic::t9::active(*config)) {             // 数字是拼写的键；一个数字对几个字母不是误触
+        so.keys += "23456789";
+        so.typo_rules = false;
+        so.keypad = 4;
+    }
     a->spelling = std::make_shared<RuleSpelling>(syllables, config->get_list("speller/algebra"), so);
     a->tables = session::Tables::load(config, {user_dir, shared_dir, cache, &seen}, *a->words, files, *a->spelling);
     a->options = session::read_options(*config, a->tables);
@@ -244,6 +252,68 @@ bool Engine::sync(const std::string & sync_dir, const std::string & own_id) {
     return ok && core_.words().saved();
 }
 
+namespace {
+std::optional<std::string> prefix_of(const Engine & e, const std::string & name) {
+    for (const auto & [n, prefix] : e.dicts()) if (n == name) return prefix;
+    return std::nullopt;
+}
+}  // namespace
+
+bool Engine::backup(const std::string & name, const std::string & path, const std::string & own_id) const {
+    const auto prefix = prefix_of(*this, name);
+    auto & self = const_cast<Engine &>(*this);
+    return prefix && write_file(path, write_snapshot(self.core_.words(), name, own_id, *prefix));
+}
+
+int Engine::restore(const std::string & path) {
+    const std::string text = read_file(fs::u8path(path)), key = "#@/db_name\t";
+    const size_t at = text.find(key);
+    if (at == std::string::npos) return -1;
+    std::string name = text.substr(at + key.size(), text.find_first_of("\r\n", at) - at - key.size());
+    const LegacyWords w = parse_snapshot(text, !assets_->english.empty() && name == assets_->english ? "/" : "");
+    if (w.damaged) return -1;
+    core_.words().merge(w.entries, w.tick);
+    return core_.words().saved() ? static_cast<int>(w.entries.size()) : -1;
+}
+
+int Engine::export_text(const std::string & name, const std::string & path) const {
+    const auto prefix = prefix_of(*this, name);
+    if (!prefix) return -1;
+    std::string out = "# Rime user dictionary export\n#@/db_name\t" + name + "\n";
+    int n = 0;
+    const_cast<Engine &>(*this).core_.words().each([&](const WordKey & k, const UserWords::Record & r) {
+        if (r.c <= 0 || (!k.code.empty() && k.code[0] == '/') != !prefix->empty()) return;
+        out += k.text + "\t" + k.code.substr(prefix->size()) + "\t" + std::to_string(r.c) + "\n";
+        n++;
+    });
+    return write_file(path, out) ? n : -1;
+}
+
+int Engine::import_text(const std::string & name, const std::string & path) {
+    const auto prefix = prefix_of(*this, name);
+    std::ifstream in(fs::u8path(path), std::ios::binary);
+    if (!prefix || !in) return -1;
+    std::vector<UserWords::Entry> v;
+    const uint64_t now = core_.words().tick();
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        const size_t a = line.find('\t'), b = a == std::string::npos ? a : line.find('\t', a + 1);
+        if (a == std::string::npos) continue;
+        const int c = b == std::string::npos ? 1 : std::max(1, std::atoi(line.c_str() + b + 1));
+        if (auto e = from_legacy(line.substr(a + 1, b == std::string::npos ? b : b - a - 1) + "\t" + line.substr(0, a), c, c, now, *prefix)) v.push_back(std::move(*e));
+    }
+    core_.words().merge(v, now);
+    return core_.words().saved() ? static_cast<int>(v.size()) : -1;
+}
+
+int Engine::import_old(const std::string & name) {
+    const auto w = read_legacy(assets_->user_dir, name, "");
+    if (!w) return -1;
+    core_.words().merge(w->entries, w->tick);
+    return core_.words().saved() ? static_cast<int>(w->entries.size()) : -1;
+}
+
 std::string Engine::status_fields() const {
     auto & self = const_cast<Engine &>(*this);
     return "\"input_engine\":\"hollow\",\"index_words\":" + std::to_string(assets_->words->word_count()) +
@@ -262,8 +332,9 @@ int32_t utf16_units(const std::string & s) {
     return n;
 }
 
-session::Env env_of(Engine & e) {
+session::Env env_of(Engine & e, bool * late) {
     session::Env v;
+    v.property = [late](const std::string & name, const std::string & value) { if (name == "_suzu_stale") *late = value == "1"; };
     v.schema_id = e.assets().schema_id;
     v.user_dir = e.assets().user_dir;
     v.shared_dir = e.assets().shared_dir;
@@ -275,7 +346,7 @@ session::Env env_of(Engine & e) {
 
 }  // namespace
 
-Session::Session(std::shared_ptr<Engine> engine) : engine_(std::move(engine)), s_(engine_->core(), engine_->state(), env_of(*engine_)) {
+Session::Session(std::shared_ptr<Engine> engine) : engine_(std::move(engine)), s_(engine_->core(), engine_->state(), env_of(*engine_, &late_)) {
     for (const auto & [name, on] : engine_->kept()) s_.set_option(name, on);
     for (const auto & [name, on] : engine_->assets().switches) s_.set_option(name, on);
     last_ = s_.view().view;
@@ -305,9 +376,10 @@ void Session::commit_result(uint64_t id, bool ok) {
     s_.receipt(id, ok);
 }
 
-void Session::key(int code, int mods) { settle(); take(s_.key(code, mods)); }
+void Session::key(int code, int mods) { settle(); late_ = false; take(s_.key(code, mods)); }
 bool Session::select(uint64_t t, int i) { settle(); return take(s_.select(t, i)); }
 bool Session::highlight(uint64_t t, int i) { return take(s_.highlight(t, i)); }
+bool Session::act(uint64_t t, int i, const std::string & action) { settle(); return take(s_.act(t, i, action)); }
 bool Session::forget(uint64_t t, int i) { settle(); return take(s_.forget(t, i)); }
 void Session::page(bool backward) { key(backward ? kPageUp : kPageDown, 0); }
 void Session::leave(Blur how) { settle(); take(s_.blur(how)); }

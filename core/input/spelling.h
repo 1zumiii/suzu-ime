@@ -76,6 +76,9 @@ public:
         bool typo_rules = false;                  // 派生规则里有误触容错（全拼方案）
         bool slips = true;                        // 有误触容错时，拼不通的编码再猜一处手误
         std::string keys = "abcdefghijklmnopqrstuvwxyz";
+        // 一个键对几个声母（九键）：短编码总是带上简拼（96 → 我们），长编码只差末尾没打完时不放开整串的简拼——
+        // 那样每个位置都有上百个音节，既慢又没有用
+        size_t keypad = 0;                        // 几个键以内算短，0 为普通键盘
         SpellingCosts costs;
     };
     RuleSpelling(const std::vector<std::string> & syllables, const std::vector<std::string> & rules, Options opt);
@@ -96,6 +99,7 @@ private:
     SpellingCosts costs_;
     size_t max_len_ = 0;
     bool slips_ = false;
+    size_t keypad_ = 0;
     uint32_t pairs_ = 0;
     std::vector<std::string> skipped_;
 };

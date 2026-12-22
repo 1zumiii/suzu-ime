@@ -14,7 +14,7 @@ void RuleSpelling::add(Readings & v, Match m, float cost, uint32_t pairs, uint16
 }
 
 RuleSpelling::RuleSpelling(const std::vector<std::string> & syllables, const std::vector<std::string> & rules, Options opt)
-    : keys_(std::move(opt.keys)), costs_(opt.costs), slips_(opt.typo_rules && opt.slips) {
+    : keys_(std::move(opt.keys)), costs_(opt.costs), slips_(opt.typo_rules && opt.slips), keypad_(opt.keypad) {
     for (const auto & [text, sources] : logic::spelling::compile(rules, syllables, opt.typo_rules, &skipped_)) {
         max_len_ = std::max(max_len_, text.size());
         for (const auto & s : sources) {
@@ -32,13 +32,16 @@ RuleSpelling::RuleSpelling(const std::vector<std::string> & syllables, const std
 
 std::vector<std::vector<std::string>> RuleSpelling::spellings() const {
     std::vector<std::vector<std::string>> v;
-    for (const auto & [text, readings] : full_)
+    for (const auto & [text, readings] : full_) {
+        // 九键的数字打法只用来拼音节；文字表仍按字母，否则一个词会有一堆字母与数字混着的键
+        if (std::any_of(text.begin(), text.end(), [](char c) { return c >= '0' && c <= '9'; })) continue;
         for (const auto & r : readings)
             for (uint16_t s : r.syllables) {
                 if (r.match != Match::Exact) continue;
                 if (v.size() <= s) v.resize(s + 1u);
                 v[s].push_back(text);
             }
+    }
     for (auto & x : v) std::sort(x.begin(), x.end());
     return v;
 }
@@ -130,6 +133,8 @@ SyllableGraph RuleSpelling::parse(const std::string & raw, uint32_t from, const 
             spelled = seen[n] & (kPinyin | kSure);
             if (seen[n] & kPinyin) for (auto & s : latin) if (!s.sure) s.score += costs_.latin;
         }
+        const bool brief = keypad_ && n - g.start <= keypad_;
+        bool ended = false;                      // 九键：前面拼得通，末尾是一个没打完的音节
         for (const auto & [p, whole] : tails) {
             const auto it = prefix_.find(raw.substr(p));
             if (it == prefix_.end()) continue;
@@ -137,8 +142,9 @@ SyllableGraph RuleSpelling::parse(const std::string & raw, uint32_t from, const 
             if (whole || spelled) for (auto & r : v) r.cost += whole ? costs_.early : costs_.guess;
             put(p, n, v);
             g.reach = n;
+            ended = keypad_ != 0;
         }
-        if (initials || spelled) break;
+        if (initials || ((spelled || ended) && !brief)) break;
         // 全小写的英文，前后要不靠简拼就能一直接到末尾，否则不认
         const auto sure = std::stable_partition(latin.begin(), latin.end(), [](const Latin & s) { return !s.sure; });
         const bool maybe = sure != latin.begin();

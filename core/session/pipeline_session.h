@@ -5,6 +5,8 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "input/session.h"
 #include "logic/ai_backend.h"
@@ -38,6 +40,8 @@ public:
     input::Output highlight(uint64_t page_token, int index);
     input::Output forget(uint64_t page_token, int index);
     input::Output act(uint64_t page_token, int index, const std::string & action);   // 置顶、隐藏等工具动作
+    std::vector<std::pair<std::string, std::string>> list(size_t start, size_t limit);   // 整列候选的文字与注释，见 input::Session
+    uint64_t token_of(size_t index);
     input::Output set_caret(uint32_t pos);
     input::Output blur(input::Blur how = input::Blur::CommitRaw);
     input::Output refresh(uint64_t query_id);                         // 模型结果回来后重排

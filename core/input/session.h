@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "input/lattice.h"
@@ -210,6 +211,9 @@ public:
     Output highlight(uint64_t page_token, int index);
     // 后处理的条件变了（模型结果回来、选项切换）：重新排一遍。令牌随之更新，旧页的点击不会落到新词上
     Output refresh(uint64_t query_id);
+    // 整列候选，给手机上不分页的候选栏与展开面板：第 start 个起最多 limit 个的文字与注释。给出去的同样不再变动
+    std::vector<std::pair<std::string, std::string>> list(size_t start, size_t limit);
+    uint64_t token_of(size_t index);                 // 第 index 个候选所在页的令牌，配页内下标 index % page_size 用；没有这个候选时为 0
     Output set_caret(uint32_t pos);                  // 位置按快照里的 rest 计
     Output commit_text(std::string text, const std::string & rest = {});   // 工具直接上屏：清空组合，把 rest 当作新的编码
     Output set_switches(const Switches & s);         // 组合中切到英文：编码原样上屏

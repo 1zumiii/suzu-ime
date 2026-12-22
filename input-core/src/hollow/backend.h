@@ -19,9 +19,12 @@ namespace suzu::session { class FlatConfig; }
 namespace suzu::input::hollow {
 
 struct Backend;
+class Engine;
+class Session;
 
 // 启用新引擎，开始在后台准备。st->core 要先填好。用户目录里的方案或词典用不了时改用内置的，修好后自动换回来
-void start(RimeCoreState * st);
+// announce：第一次准备好也通知前端。平时只通知之后的变化
+void start(RimeCoreState * st, bool announce = false);
 bool preparing(const RimeCoreState * st);               // 还没有能用的引擎，正在准备
 SuzuDeployState deploy_state(const RimeCoreState * st);
 // 刚启动时等第一次准备完成，免得最先几个键漏给应用。不要持有 rime_mu
@@ -46,6 +49,9 @@ SuzuStatus set_option(RimeCoreState * st, RimeSessionState * ss, const std::stri
 SuzuStatus get_option(RimeCoreState * st, RimeSessionState * ss, const std::string & name, bool * out);
 SuzuStatus select_schema(RimeCoreState * st, RimeSessionState * ss, const std::string & id, SnapshotData & out);
 void destroy_session(RimeCoreState * st, RimeSessionState * ss);
+// 手机端直接用会话与引擎。引擎还没准备好时为空；指针用到放开 rime_mu 为止
+Session * session(RimeCoreState * st, RimeSessionState * ss);
+Engine * engine(RimeCoreState * st);
 
 // 设备同步与小黑屋
 SuzuStatus start_sync(RimeCoreState * st, std::shared_ptr<UserSyncResult> result);   // 在后台做，结果写进 result
