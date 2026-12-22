@@ -126,7 +126,7 @@ public sealed partial class MigrationPage : Page
         // 附近的设备
         SyncHost.Children.Add(SectionTitle("附近的设备"));
         SyncHost.Children.Add(NearbyCard(vm, s));
-        var foot = Caption("请在两台设备上都打开同步页面。");
+        var foot = Caption("两台设备都要打开同步页面。");
         foot.Margin = new Thickness(2, 0, 0, 0);
         SyncHost.Children.Add(foot);
     }
@@ -202,12 +202,12 @@ public sealed partial class MigrationPage : Page
         if (open)
         {
             root.Children.Add(Divider());
-            root.Children.Add(ToggleRow("同步词频", "合并两台设备的用户词典", p.Userdb, on => vm.SetUserdbAsync(p.Id, on)));
+            root.Children.Add(ToggleRow("同步词频", "", p.Userdb, on => vm.SetUserdbAsync(p.Id, on)));
             root.Children.Add(Divider());
-            root.Children.Add(ToggleRow("同步小黑屋", "合并删词、隐藏与置顶记录", p.Cold, on => vm.SetColdAsync(p.Id, on)));
+            root.Children.Add(ToggleRow("同步小黑屋", "包括删词、隐藏与置顶", p.Cold, on => vm.SetColdAsync(p.Id, on)));
             root.Children.Add(Divider());
-            root.Children.Add(ToggleRow("同步最近用词", "合并两台设备的近期用词", p.Recent, on => vm.SetRecentAsync(p.Id, on)));
-            root.Children.Add(ToggleRow("同步候选映射", "双向合并，删除的映射也会同步", p.Mapping, on => vm.SetMappingAsync(p.Id, on)));
+            root.Children.Add(ToggleRow("同步最近用词", "", p.Recent, on => vm.SetRecentAsync(p.Id, on)));
+            root.Children.Add(ToggleRow("同步候选映射", "删除的映射也会同步", p.Mapping, on => vm.SetMappingAsync(p.Id, on)));
             root.Children.Add(Divider());
             if (p.Host)
             {
@@ -348,7 +348,7 @@ public sealed partial class MigrationPage : Page
             HorizontalAlignment = HorizontalAlignment.Center,
             IsTextSelectionEnabled = false,
         });
-        var hint = Caption($"请确认 {p.Name} 上显示的配对码一致。\n两台设备均确认后即可完成配对。");
+        var hint = Caption($"请核对 {p.Name} 上的配对码是否一致，两边都要确认。");
         hint.TextAlignment = TextAlignment.Center;
         hint.HorizontalAlignment = HorizontalAlignment.Center;
         root.Children.Add(hint);
@@ -458,7 +458,7 @@ public sealed partial class MigrationPage : Page
     {
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(new TextBlock { Text = title });
-        text.Children.Add(new TextBlock
+        if (desc.Length > 0) text.Children.Add(new TextBlock
         {
             Text = desc,
             FontSize = 12,

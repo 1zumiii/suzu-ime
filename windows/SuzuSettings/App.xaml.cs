@@ -148,17 +148,17 @@ public partial class App : Application
             new NavSection(
                 "gallery",
                 "方寸画廊",
-                "收藏、切换与管理你的外观作品。",
+                "",
                 gallery),
             new NavSection(
                 "features",
                 "输入功能",
-                "管理输入辅助功能，设置自动保存。",
+                "",
                 new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: true, excludeGroup: ShortcutsGroup, snapshots: snapshots)),
             new NavSection(
                 "shortcuts",
                 "快捷键",
-                "改候选操作的快捷键，查看其他按键和输入工具。改动自动保存，几秒后生效。",
+                "改动几秒后生效。",
                 new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: true, onlyGroup: ShortcutsGroup, snapshots: snapshots)
                 {
                     ReferenceGroups = Models.ShortcutReference.Groups,
@@ -166,7 +166,7 @@ public partial class App : Application
             new NavSection(
                 "mapping",
                 "候选映射",
-                "为常用拼音或词语添加自定义候选。",
+                "",
                 new CandidateMappingViewModel(shell, shell, shell)),
             new NavSection(
                 "workshop",
@@ -180,7 +180,7 @@ public partial class App : Application
             new NavSection(
                 "dicts",
                 "词库",
-                "管理内置词库与自定义词库。",
+                "",
                 new DictsViewModel(new DictService(Program.CustomControlPipe), shell, shell)
                 {
                     PickFile = pickers.PickDictFileAsync,
@@ -189,18 +189,18 @@ public partial class App : Application
             new NavSection(
                 "ai",
                 "AI 与排序",
-                "调整候选排序和生成参数。改动自动保存，几秒后生效。",
+                "改动几秒后生效。",
                 new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: false, snapshots: snapshots)),
             new NavSection(
                 "models",
                 "模型",
-                "管理本地 AI 推理模式与语法模型。",
+                "",
                 WatchSyzygy(new ModelsViewModel(service, shell, shell, pickers, shell, downloader,
                     new PleromaService(Program.CustomControlPipe), launcher))),
             new NavSection(
                 "migration",
                 "同步与迁移",
-                "在局域网里的设备之间同步输入习惯，或从小狼毫导入用户词库。",
+                "",
                 new MigrationViewModel(service, shell, shell, pickers)
                 {
                     Sync = new SyncViewModel(new SyncService(Program.CustomControlPipe)),
@@ -208,7 +208,7 @@ public partial class App : Application
             new NavSection(
                 "status",
                 "高级与诊断",
-                "查看运行状态、网络线路及维护数据。",
+                "",
                 new StatusViewModel(service, shell, shell, shell, launcher)
                 {
                     PickBackupSaveFile = pickers.PickBackupSaveFileAsync,
@@ -217,7 +217,7 @@ public partial class App : Application
             new NavSection(
                 "about",
                 "关于",
-                "版本、更新与项目信息。",
+                "",
                 new AboutViewModel(shell, shell, updater)
                 {
                     UpdateStateChanged = shell.RefreshUpdateBadge,

@@ -286,12 +286,12 @@ public sealed partial class GalleryPage : Page
     {
         (EmptyTitle.Text, EmptySubtitle.Text) = vm.Filter switch
         {
-            GalleryFilter.Official => ("还没有已验证的官方外观", "从在线画廊下载的官方外观会显示在这里。"),
-            GalleryFilter.Scene => ("还没有实时渲染的外观", "在方寸绘境选好场景主题后，保存即可在此管理。"),
-            GalleryFilter.Favorites => ("还没有收藏的外观", "点击卡片上的星标即可收藏常用外观。"),
-            GalleryFilter.Imported => ("还没有导入的外观", "导入的外观包会独立保存在本地，随时切换。"),
-            GalleryFilter.Custom => ("还没有自制外观", "在方寸绘境调整好样式后，保存即可在此管理。"),
-            _ => ("还没有收藏的外观", "导入 ZIP 外观包，或把方寸绘境中调好的样式保存下来。"),
+            GalleryFilter.Official => ("还没有已验证的官方外观", "可从在线画廊下载。"),
+            GalleryFilter.Scene => ("还没有实时渲染的外观", "在方寸绘境选场景主题，再保存到画廊。"),
+            GalleryFilter.Favorites => ("还没有收藏的外观", "点卡片上的星标收藏。"),
+            GalleryFilter.Imported => ("还没有导入的外观", "支持 Suzu 导出的 ZIP 外观包。"),
+            GalleryFilter.Custom => ("还没有自制外观", "在方寸绘境调好样式，再保存到画廊。"),
+            _ => ("还没有收藏的外观", "导入 ZIP 外观包，或保存当前外观。"),
         };
     }
 
@@ -424,7 +424,7 @@ public sealed partial class GalleryPage : Page
         var body = new StackPanel { Spacing = 10 };
         body.Children.Add(previewHost);
         body.Children.Add(MakeInfoBlock(item.Meta.Name, MakeMetaLine(author, isOfficial,
-            isOfficial ? "已通过官方完整性校验" : "未验证作者身份", sourceLabel), tools, leftActions));
+            isOfficial ? "官方外观" : "未验证作者身份", sourceLabel), tools, leftActions));
 
         var card = new Border
         {
@@ -534,7 +534,7 @@ public sealed partial class GalleryPage : Page
         var body = new StackPanel { Spacing = 10 };
         body.Children.Add(previewHost);
         body.Children.Add(MakeInfoBlock(theme.Name, MakeMetaLine(theme.Author, official,
-            official ? "官方外观，下载后会再次校验内容" : "未验证作者身份",
+            official ? "官方外观" : "未验证作者身份",
             $"v{theme.Version}", FormatSize(theme.PackageSize)), null, actions));
 
         return new Border

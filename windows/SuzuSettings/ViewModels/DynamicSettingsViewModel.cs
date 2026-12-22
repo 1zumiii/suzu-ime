@@ -68,7 +68,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
     private ObservableCollection<SettingFieldViewModel> _fields = new();
 
     [ObservableProperty]
-    private string _aiStatusSummary = "使用本地量化模型结合上文优化首选准确率，全程离线不上传。";
+    private string _aiStatusSummary = "全程离线，不上传输入内容";
 
     [ObservableProperty]
     private bool _aiEnabled = true;
@@ -197,7 +197,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
     public void BindAiStatus(ServerStatusInfo? status)
     {
         if (SafeOnly || status == null) return;
-        AiStatusSummary = $"当前本地 AI 状态：{status.AiLabel}。全程本地离线推理，不上传输入内容。";
+        AiStatusSummary = $"{status.AiLabel} · 全程离线，不上传输入内容";
         _suppressAiToggle = true;
         try
         {
@@ -409,13 +409,13 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
             var (ok, error) = await _service.ResetAiBreakerAsync();
             if (ok)
             {
-                Feedback.Show(FeedbackSeverity.Success, "已解除 AI 熔断", "");
+                Feedback.Show(FeedbackSeverity.Success, "已恢复 AI 排序", "");
                 await _status.RefreshStatusAsync();
                 BindAiStatus(_status.CurrentStatus);
             }
             else
             {
-                Feedback.Show(FeedbackSeverity.Error, "解除熔断失败", error ?? "未知错误");
+                Feedback.Show(FeedbackSeverity.Error, "没能恢复 AI 排序", error ?? "未知错误");
             }
         });
 }

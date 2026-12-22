@@ -110,7 +110,7 @@
                 </Grid>
 
                 <TextBlock
-                    Text="自动模式下在原站不可用时切换镜像；手动指定后优先走所选线路，失败时仍自动回退。"
+                    Text="所选线路不可用时自动切换。"
                     Style="{StaticResource CardDescriptionStyle}" />
             </StackPanel>
         </Border>
@@ -149,7 +149,7 @@
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="导出或导入设置" Style="{StaticResource CardTitleStyle}" />
                     <TextBlock
-                        Text="包含输入设置、快捷键、候选映射和外观，不含词库、个人习惯和模型。可用于重装或换电脑。"
+                        Text="包含输入设置、快捷键、候选映射和外观，不含词库、个人习惯和模型。"
                         Style="{StaticResource CardDescriptionStyle}" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -168,7 +168,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="词库索引" Style="{StaticResource CardTitleStyle}" />
-                    <TextBlock Text="重新生成词库索引，保留已学词和设置。" Style="{StaticResource CardDescriptionStyle}" />
+                    <TextBlock Text="重建后，已学的词和设置会保留。" Style="{StaticResource CardDescriptionStyle}" />
                 </StackPanel>
                 <Button Grid.Column="1" Content="重建索引" Command="{x:Bind ViewModel.RebuildIndexCommand}" VerticalAlignment="Center" />
             </Grid>
@@ -189,7 +189,7 @@
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="卸载 Suzu" Style="{StaticResource CardTitleStyle}" />
                     <TextBlock
-                        Text="移除输入法和程序文件。词库、模型和设置保留在本机，重新安装后继续使用。"
+                        Text="词库、模型和设置会保留在本机。"
                         Style="{StaticResource CardDescriptionStyle}" />
                 </StackPanel>
                 <Button Grid.Column="1" Content="卸载…" Command="{x:Bind ViewModel.UninstallCommand}" VerticalAlignment="Center" />

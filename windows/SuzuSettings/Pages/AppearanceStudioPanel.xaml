@@ -34,7 +34,7 @@
                     </StackPanel>
                 </Border>
                 <Button Grid.Column="2" Padding="10,4" MinHeight="28" FontSize="12"
-                        AutomationProperties.Name="添加" ToolTipService.ToolTip="添加灯光、光环、模型或装饰"
+                        AutomationProperties.Name="添加"
                         IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                         <FontIcon Glyph="&#xE710;" FontSize="11" />
@@ -108,7 +108,7 @@
                     <Grid>
                         <TextBlock Text="场景主题" Style="{StaticResource InspectorSectionTitleStyle}" Margin="0" VerticalAlignment="Center" />
                         <Button Padding="10,4" MinHeight="26" FontSize="12" HorizontalAlignment="Right" Click="NewScene_Click"
-                                ToolTipService.ToolTip="从原版候选框开始搭">
+                               >
                             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                                 <FontIcon Glyph="&#xE710;" FontSize="11" />
                                 <TextBlock Text="新建空白场景" VerticalAlignment="Center" />
@@ -140,7 +140,7 @@
                     <FontIcon Glyph="&#xE768;" FontSize="22" Foreground="{ThemeResource TextFillColorTertiaryBrush}" HorizontalAlignment="Center" />
                     <TextBlock Text="当前外观暂无动态效果" FontSize="13" FontWeight="SemiBold"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
-                    <TextBlock Text="可在资源库选择带动画的场景主题，或添加 3D 模型、光环、背景图片。"
+                    <TextBlock Text="可以换带动画的场景主题，或添加光环、3D 模型。"
                                Style="{StaticResource CardDescriptionStyle}" TextAlignment="Center" HorizontalAlignment="Center" />
                 </StackPanel>
 
@@ -229,7 +229,7 @@
                                                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                                                 Click="TrackSelect_Click" Tag="{x:Bind}"
                                                 AutomationProperties.Name="{x:Bind Name}"
-                                                ToolTipService.ToolTip="点击在画布中选中该元素">
+                                               >
                                             <Grid ColumnSpacing="8">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto" />

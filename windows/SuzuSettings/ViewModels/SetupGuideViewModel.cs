@@ -57,7 +57,7 @@ public sealed partial class SetupGuideViewModel : ObservableObject
 
     public string StepSummary => IsInputStep
         ? "添加后，按 Win + 空格就能切换到 Suzu。"
-        : "新增联合推理：两个模型按权重一起打分，可按使用场景选组合。模型都在本机运行，不下载也能输入。";
+        : "模型都在本机运行，不下载也能输入。";
 
     public string PrimaryButtonText => StepIndex == StepCount - 1 ? "完成" : "继续";
 

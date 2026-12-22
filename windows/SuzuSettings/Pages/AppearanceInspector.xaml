@@ -37,7 +37,7 @@
 
                 <!-- 场景 -->
                 <StackPanel Spacing="11" Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Scene'), Mode=OneWay}">
-                    <ui:SettingRow Title="场景主题" Description="由渲染引擎实时绘制底板、光影和动画。">
+                    <ui:SettingRow Title="场景主题">
                         <ComboBox ItemsSource="{x:Bind ViewModel.SceneChoices, Mode=OneWay}"
                                   SelectedIndex="{x:Bind ViewModel.SceneIndex, Mode=TwoWay}" />
                     </ui:SettingRow>
@@ -163,7 +163,6 @@
                                 <Button Content="垂直居中" Padding="10,4" FontSize="12" Click="CenterY_Click" />
                             </StackPanel>
                         </ui:SettingRow>
-                        <TextBlock Text="在画布上拖动可调整位置。" Style="{StaticResource CardDescriptionStyle}" />
                         <ui:SettingGroup Title="动态效果" Summary="{x:Bind ViewModel.PartMotionSummary, Mode=OneWay}" Visibility="{x:Bind local:AppearanceInspector.ShowPart(ViewModel.PartKind, 'Light Model Halo'), Mode=OneWay}">
                             <StackPanel Spacing="11">
                                 <ui:SettingRow Title="明暗呼吸" Visibility="{x:Bind local:AppearanceInspector.ShowPart(ViewModel.PartKind, 'Light Halo'), Mode=OneWay}">
@@ -398,7 +397,7 @@
                     </ui:SettingRow>
                     <StackPanel Spacing="4" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowComment), Mode=OneWay}">
                         <CheckBox MinWidth="0" Content="拼音等文字" IsChecked="{x:Bind ViewModel.ShowCommentText, Mode=TwoWay}" />
-                        <CheckBox MinWidth="0" Content="推理标识 ◇ ❖" IsChecked="{x:Bind ViewModel.ShowModelBadge, Mode=TwoWay}" ToolTipService.ToolTip="表示模型参与了这个候选。" />
+                        <CheckBox MinWidth="0" Content="推理标识 ◇ ❖" IsChecked="{x:Bind ViewModel.ShowModelBadge, Mode=TwoWay}" />
                     </StackPanel>
                     <ui:ColorSwatchButton Title="颜色" Key="comment" ColorPicked="Swatch_ColorPicked" Hex="{x:Bind ViewModel.DisplayColors.Comment, Mode=OneWay}" />
                     <ui:ColorSwatchButton Title="选中时（同高亮文字）" Key="highlight_text" ColorPicked="Swatch_ColorPicked" Hex="{x:Bind ViewModel.DisplayColors.HighlightText, Mode=OneWay}" />
@@ -422,15 +421,14 @@
                         <ui:ColorSwatchButton Title="颜色（同候选文字）" Key="text" ColorPicked="Swatch_ColorPicked" Hex="{x:Bind ViewModel.DisplayColors.Text, Mode=OneWay}" />
                     </StackPanel>
                     <ui:ColorSwatchButton Title="颜色" Key="preedit" ColorPicked="SceneText_ColorPicked" Hex="{x:Bind ViewModel.ScenePreeditColor, Mode=OneWay}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneActive), Mode=OneWay}" />
-                    <TextBlock Text="字号与候选文字相同。" Style="{StaticResource CardDescriptionStyle}" />
                 </StackPanel>
 
                 <!-- AI 状态 -->
                 <StackPanel Spacing="14" Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'AiBadge'), Mode=OneWay}">
-                    <ui:SettingRow Title="显示" Description="在候选框右上角显示 ✦ AI、AI… 或 AI 暂停。">
+                    <ui:SettingRow Title="显示">
                         <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.ShowAiBadge, Mode=TwoWay}" />
                     </ui:SettingRow>
-                    <TextBlock Text="和输入码在同一行，要先显示输入码。" Style="{StaticResource CardDescriptionStyle}"
+                    <TextBlock Text="要先显示输入码。" Style="{StaticResource CardDescriptionStyle}"
                                Visibility="{x:Bind ui:UiConverters.ToCollapsedWhen(ViewModel.ShowPreedit), Mode=OneWay}" />
                     <StackPanel Spacing="8" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowAiBadge), Mode=OneWay}">
                         <ui:ColorSwatchButton Title="颜色" Key="color_ai_badge" ColorPicked="Swatch_ColorPicked" Hex="{x:Bind ViewModel.AiBadgeDisplayColor, Mode=OneWay}" />

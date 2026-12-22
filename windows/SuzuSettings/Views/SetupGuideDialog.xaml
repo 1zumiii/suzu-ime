@@ -75,7 +75,6 @@
                        AutomationProperties.AccessibilityView="Raw" />
                 <TextBlock Text="欢迎使用 Suzu" Margin="0,12,0,0" FontSize="18" FontWeight="SemiBold"
                            AutomationProperties.HeadingLevel="Level1" />
-                <TextBlock Text="完成下面两步就可以开始输入。" Margin="0,4,0,0" Style="{StaticResource BodySecondaryStyle}" />
 
                 <StackPanel Margin="-6,26,0,0" Spacing="4">
                     <!-- 第 1 步 -->
@@ -211,7 +210,6 @@
                         <StackPanel Spacing="12" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.InputListed), Mode=OneWay}">
                             <ui:GuideFactLine Glyph="&#xE765;" Text="按 Win + 空格切换输入法，在列表里选 Suzu。" />
                             <ui:GuideFactLine Glyph="&#xE8D3;" Text="切到 Suzu 后，单按 Shift 切换中文和英文。" />
-                            <ui:GuideFactLine Glyph="&#xE7F4;" Text="也可以点任务栏右侧的输入法图标切换。" />
                         </StackPanel>
 
                         <!-- 没添加：一键添加不成时，手动添加的步骤 -->

@@ -31,7 +31,10 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
     private string _pageTitle = "方寸绘境";
 
     [ObservableProperty]
-    private string _pageSubtitle = "调整候选栏的排列、字号和配色。改动即时生效。";
+    [NotifyPropertyChangedFor(nameof(HasPageSubtitle))]
+    private string _pageSubtitle = "";
+
+    public bool HasPageSubtitle => PageSubtitle.Length > 0;
 
     [ObservableProperty]
     private PageViewModelBase? _currentPage;

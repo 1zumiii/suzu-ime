@@ -16,7 +16,7 @@
             <Expander.Header>
                 <StackPanel Padding="0,8">
                     <TextBlock Text="从小狼毫迁移" />
-                    <TextBlock Text="导入小狼毫的用户词库，保留原有输入习惯。" Style="{StaticResource CardDescriptionStyle}" />
+                    <TextBlock Text="只导入用户词库，不改动小狼毫的文件。" Style="{StaticResource CardDescriptionStyle}" />
                 </StackPanel>
             </Expander.Header>
             <StackPanel Spacing="12">
@@ -50,7 +50,7 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel VerticalAlignment="Center">
                             <TextBlock Text="替换同名词库" />
-                            <TextBlock Text="关闭时保留 Suzu 中已有的同名词库。" Style="{StaticResource CardDescriptionStyle}" />
+                            <TextBlock Text="关闭时跳过同名词库。" Style="{StaticResource CardDescriptionStyle}" />
                         </StackPanel>
                         <ToggleSwitch
                             Grid.Column="1"
@@ -67,9 +67,6 @@
                         Command="{x:Bind ViewModel.ExecuteCommand}" />
                 </StackPanel>
 
-                <TextBlock
-                    Text="仅导入用户词库，不修改原有文件或导入配置。"
-                    Style="{StaticResource CardDescriptionStyle}" />
             </StackPanel>
         </Expander>
     </StackPanel>

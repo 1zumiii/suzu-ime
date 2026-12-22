@@ -282,14 +282,14 @@ public sealed partial class ModelDownloadService : IModelDownloadService
     {
         if (string.IsNullOrWhiteSpace(item.Repo) || string.IsNullOrWhiteSpace(item.Revision))
         {
-            throw new InvalidOperationException("模型名录缺少仓库或修订版本信息，无法在线下载。");
+            throw new InvalidOperationException("这个模型不支持在线下载。");
         }
 
         // 远端词表：名录写了就用它（几个模型共用一份词表），缺省为模型文件名 + ".vocab.txt"
         string vocabRemote = string.IsNullOrEmpty(item.VocabFile) ? item.File + ".vocab.txt" : item.VocabFile;
         if (!IsSafeFileName(item.Id) || !IsSafeFileName(item.File) || !IsSafeFileName(vocabRemote))
         {
-            throw new InvalidOperationException("模型名录里的模型名或文件名不合法，已拒绝下载。");
+            throw new InvalidOperationException("模型信息有误，无法下载。");
         }
 
         string stagingDir = StagingDir;

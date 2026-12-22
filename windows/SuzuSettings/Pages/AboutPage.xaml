@@ -80,9 +80,6 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="自动检查更新" Style="{StaticResource CardTitleStyle}" />
-                        <TextBlock
-                            Text="每 6 小时检查一次并在应用内提示，同一版本系统通知每 3 天最多一次。"
-                            Style="{StaticResource CardDescriptionStyle}" />
                     </StackPanel>
                     <ToggleSwitch
                         Grid.Column="1"

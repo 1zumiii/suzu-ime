@@ -53,7 +53,7 @@
 
         <Border Style="{StaticResource WorkshopCardStyle}" Padding="16,32"
                 Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsEmpty), Mode=OneWay}">
-            <TextBlock Text="还没有构词规则，点右上角「新建规则」开始创建。" HorizontalAlignment="Center"
+            <TextBlock Text="还没有构词规则" HorizontalAlignment="Center"
                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
         </Border>
 
@@ -119,7 +119,6 @@
                     </DataTemplate>
                 </ItemsRepeater.ItemTemplate>
             </ItemsRepeater>
-            <TextBlock Text="规则修改后自动生效。" Style="{StaticResource CardDescriptionStyle}" Margin="2,0,0,0" />
         </StackPanel>
 
         <!-- 底部栏 -->

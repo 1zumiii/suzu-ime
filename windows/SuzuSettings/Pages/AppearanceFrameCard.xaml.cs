@@ -45,10 +45,6 @@ public sealed partial class AppearanceFrameCard : UserControl
             RebuildPieces();
     }
 
-    public string FrameFooter(bool pieces) => pieces
-        ? "放大装饰时，候选框大小保持不变。水平偏移为正时向右移，垂直偏移为正时向上移。"
-        : "导入一张边框图，系统会自动识别四角和四边。四角保持原样，四边可平铺或拉伸。";
-
     public string PieceStatus(bool selected, bool exists) => !selected ? "" : exists ? "已设置" : "未设置";
 
     private void RebuildPieces()

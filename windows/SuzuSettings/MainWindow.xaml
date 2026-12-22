@@ -190,13 +190,14 @@
                             <TextBlock
                                 x:Name="PageSubtitleBlock"
                                 Text="{x:Bind ViewModel.PageSubtitle, Mode=OneWay}"
+                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasPageSubtitle), Mode=OneWay}"
                                 FontSize="13"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                 TextWrapping="Wrap" />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                             <ProgressRing Width="20" Height="20" IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsBusy), Mode=OneWay}" />
-                            <Button Content="刷新" Command="{x:Bind ViewModel.RefreshCommand}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowRefresh), Mode=OneWay}" ToolTipService.ToolTip="重新读取设置和服务状态" />
+                            <Button Content="刷新" Command="{x:Bind ViewModel.RefreshCommand}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowRefresh), Mode=OneWay}" />
                         </StackPanel>
                     </Grid>
 
@@ -254,10 +255,6 @@
                             <TextBlock Text="正在唤醒方寸绘境"
                                        FontSize="13.5"
                                        FontWeight="SemiBold"
-                                       HorizontalAlignment="Center" />
-                            <TextBlock Text="同步输入法服务与实时渲染引擎…"
-                                       FontSize="12"
-                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                        HorizontalAlignment="Center" />
                         </StackPanel>
                     </StackPanel>

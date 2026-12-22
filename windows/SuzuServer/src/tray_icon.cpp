@@ -140,7 +140,7 @@ const wchar_t* AiStatusLabel(const TrayMenuState& ms) noexcept {
       return L"AI 重排：已暂停";
     case SUZU_AI_TRIPPED:
       return ms.trip_reason == SUZU_TRIP_STALLED ? L"AI 重排：推理无响应"
-                                                 : L"AI 重排：已熔断";
+                                                 : L"AI 重排：出错，已暂停";
     case SUZU_AI_NO_MODEL:
     default:
       return L"AI 重排：未加载";

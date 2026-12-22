@@ -50,7 +50,7 @@
                     <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.PackBusy, Mode=OneWay}"
                                   Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.PackBusy), Mode=OneWay}" />
                     <Button Padding="10,3" FontSize="12" Click="OnUpdatePackClick"
-                            ToolTipService.ToolTip="白霜词库有新版本，下载后重新编译词库"
+                            ToolTipService.ToolTip="白霜词库有新版本"
                             IsEnabled="{x:Bind ui:UiConverters.Not(ViewModel.IsBuilding), Mode=OneWay}"
                             Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowPackUpdate), Mode=OneWay}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
@@ -123,7 +123,7 @@
         </Grid>
 
         <TextBlock
-            Text="还没有导入词库。支持 Rime 词库（.dict.yaml）、搜狗细胞词库（.scel）和文本词表（.txt）。"
+            Text="还没有导入词库。支持 Rime（.dict.yaml）、搜狗（.scel）和文本词表（.txt）。"
             Style="{StaticResource CardDescriptionStyle}"
             Margin="2,0,0,0"
             Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasNoImported), Mode=OneWay}" />
@@ -213,7 +213,7 @@
                 </Border>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                     <TextBlock Text="小黑屋" Style="{StaticResource CardTitleStyle}" />
-                    <TextBlock Text="查找并恢复通过快捷键删除的用户词条。" Style="{StaticResource CardDescriptionStyle}" />
+                    <TextBlock Text="找回用快捷键删除的词。" Style="{StaticResource CardDescriptionStyle}" />
                 </StackPanel>
                 <Button Grid.Column="2" Content="查找与恢复" Click="OnOpenDeletedWordsClick"
                         VerticalAlignment="Center" />

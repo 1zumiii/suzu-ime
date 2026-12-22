@@ -86,7 +86,7 @@
                         <Button Content="{x:Bind ViewModel.SelectedPieceButtonText, Mode=OneWay}" Click="PickPiece_Click" />
                         <Button Content="移除" Click="ClearPiece_Click"
                                 Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SelectedPieceExists), Mode=OneWay}" />
-                        <Button Click="ResetPiece_Click" ToolTipService.ToolTip="恢复当前位置的默认设置"
+                        <Button Click="ResetPiece_Click" ToolTipService.ToolTip="恢复默认"
                                 AutomationProperties.Name="恢复当前位置的默认设置"
                                 Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SelectedPieceExists), Mode=OneWay}">
                             <FontIcon Glyph="&#xE777;" FontSize="14" />
@@ -116,7 +116,8 @@
                     </ui:SettingRow>
                 </StackPanel>
             </StackPanel>
-            <TextBlock Style="{StaticResource CardDescriptionStyle}" Margin="0,12,0,0" Text="{x:Bind FrameFooter(ViewModel.IsFramePieces), Mode=OneWay}" />
+            <TextBlock Style="{StaticResource CardDescriptionStyle}" Margin="0,12,0,0" Text="导入一张边框图，自动识别四角和四边。"
+                       Visibility="{x:Bind ui:UiConverters.ToCollapsedWhen(ViewModel.IsFramePieces), Mode=OneWay}" />
         </StackPanel>
     </ContentControl>
 </UserControl>

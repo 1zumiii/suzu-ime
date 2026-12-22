@@ -34,7 +34,7 @@ public sealed partial class ModelDownloadService
                 break;
             }
         }
-        throw new InvalidDataException("GitHub 发布信息里没有语法模型的哈希");
+        throw new InvalidDataException("暂时读不到语法模型的下载信息");
     }
 
     /// <summary>镜像上的 catalog/grammar.json（Sync Catalog Mirror 工作流按 GitHub 发布信息写的）；读不到返回 null。</summary>
@@ -97,7 +97,7 @@ public sealed partial class ModelDownloadService
     {
         if (string.IsNullOrWhiteSpace(userDir))
         {
-            throw new InvalidOperationException("尚未获取到 Suzu 用户目录，请确认 SuzuServer 在线后重试。");
+            throw new InvalidOperationException("没有连上输入法服务，请稍后重试。");
         }
 
         const long knownSize = GrammarKnownSize;
@@ -144,7 +144,7 @@ public sealed partial class ModelDownloadService
                 string actualSha = await ComputeSha256Async(tmpPath, cancellationToken);
                 if (!string.Equals(actualSha, expectedSha256, StringComparison.OrdinalIgnoreCase))
                 {
-                    throw new InvalidOperationException("万象语法模型 SHA-256 校验失败，请重试下载。");
+                    throw new InvalidOperationException("下载的语法模型不完整，请重新下载。");
                 }
             }
             else
@@ -182,7 +182,7 @@ public sealed partial class ModelDownloadService
     {
         if (string.IsNullOrWhiteSpace(userDir))
         {
-            throw new InvalidOperationException("尚未获取到 Suzu 用户目录，请确认 SuzuServer 在线后重试。");
+            throw new InvalidOperationException("没有连上输入法服务，请稍后重试。");
         }
         if (!File.Exists(sourcePath))
         {

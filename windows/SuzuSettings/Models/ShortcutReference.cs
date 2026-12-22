@@ -14,18 +14,18 @@ public static class ShortcutReference
     {
         new ShortcutRefGroup("选词与翻页", new[]
         {
-            new ShortcutRef("选词", "1–9  0", "选当前页对应位置的候选。"),
+            new ShortcutRef("选词", "1–9  0", ""),
             new ShortcutRef("上屏高亮的候选", "空格", ""),
             new ShortcutRef("翻页", "-  =  Page Up  Page Down", "- 与 Page Up 向前，= 与 Page Down 向后。"),
             new ShortcutRef("移动高亮", "↑  ↓", ""),
-            new ShortcutRef("上屏原始输入", "回车", "上屏打出的字母，不转换。"),
+            new ShortcutRef("上屏原始输入", "回车", ""),
             new ShortcutRef("删除一个音节", "Ctrl+退格", ""),
             new ShortcutRef("取消输入", "Esc", ""),
-            new ShortcutRef("撤销刚学的词", "退格", "上屏后紧接着按退格，这次上屏不计入用户词库。"),
+            new ShortcutRef("撤销刚学的词", "退格", "上屏后马上按，这次上屏不计入用户词库。"),
         }),
         new ShortcutRefGroup("光标换词", new[]
         {
-            new ShortcutRef("换成同音词", "1–9  0", "光标停在已输入的文字上时，按数字键换成对应的候选。"),
+            new ShortcutRef("换成同音词", "1–9  0", "光标停在已输入的文字上时可用。"),
             new ShortcutRef("收起替换候选", "Esc", ""),
         }),
         new ShortcutRefGroup("开关", new[]

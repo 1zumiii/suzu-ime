@@ -6,7 +6,7 @@
     xmlns:local="using:SuzuSettings.Pages">
     <!-- 属性栏里的背景图片、小挂件、边缘装饰。关闭个性装饰或正在处理图片时，设置项锁住（DecorationEditable）。 -->
     <StackPanel Spacing="14">
-        <ui:SettingRow Title="启用个性装饰" Description="开启和关闭时各用一套基础样式，图片和参数都会保留。">
+        <ui:SettingRow Title="启用个性装饰" Description="关闭后图片和参数都会保留。">
             <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}"
                           IsOn="{x:Bind ViewModel.DecorationsEnabled, Mode=TwoWay}" />
         </ui:SettingRow>
@@ -62,7 +62,6 @@
                     <ui:SliderRow Title="蒙版不透明度" Minimum="0" Maximum="95" Step="5" Unit="%"
                                   Value="{x:Bind ViewModel.BackgroundMaskPercent, Mode=TwoWay}" />
                 </StackPanel>
-                <TextBlock Style="{StaticResource CardDescriptionStyle}" Margin="0,12,0,0" Text="横向长图可选“适应高度”。开启自动滚动后，图片会向左循环滚动。文字看不清时，可加深或调淡蒙版。" />
             </StackPanel>
         </ContentControl>
 
@@ -108,7 +107,7 @@
                     <ui:SliderRow Title="垂直偏移" Minimum="-160" Maximum="160" Step="1" Unit="px"
                                   Value="{x:Bind ViewModel.WidgetY, Mode=TwoWay}" />
                 </StackPanel>
-                <TextBlock Style="{StaticResource CardDescriptionStyle}" Margin="0,12,0,0" Text="拖动画布上的挂件即可调整位置。挂件只在候选词出现时显示。支持 PNG、GIF 和 APNG，动图会循环播放。" />
+                <TextBlock Style="{StaticResource CardDescriptionStyle}" Margin="0,12,0,0" Text="支持 PNG、GIF 和 APNG。" />
             </StackPanel>
         </ContentControl>
 

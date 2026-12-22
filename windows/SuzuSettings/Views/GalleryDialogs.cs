@@ -23,7 +23,7 @@ public static class GalleryDialogs
         var panel = new StackPanel { Spacing = 12, MinWidth = 320 };
         panel.Children.Add(new TextBlock
         {
-            Text = "将当前样式与引用的图片保存为独立副本，之后修改方寸绘境不会影响已保存的版本。",
+            Text = "之后修改方寸绘境不影响已保存的外观。",
             TextWrapping = TextWrapping.Wrap,
             Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
         });

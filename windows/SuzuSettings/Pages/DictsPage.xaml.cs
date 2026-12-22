@@ -100,8 +100,8 @@ public sealed partial class DictsPage : Page
         modeChoice.Items.Add("常用");
         var modeNote = Caption("");
         void UpdateModeNote() => modeNote.Text = mode == "common"
-            ? "按常用词排序，与内置词库重复的词也会靠前。"
-            : "只加入新词，不改变内置词库已有词的顺序。";
+            ? "与内置词库重复的词也会靠前。"
+            : "只加入新词，不改变已有词的顺序。";
         UpdateModeNote();
         var group1 = new StackPanel { Spacing = 8 };
         group1.Children.Add(nameBox);
@@ -120,9 +120,9 @@ public sealed partial class DictsPage : Page
         if (counts.LowConfidence > 0)
         {
             pendingChoice = new RadioButtons { SelectedIndex = 0 };
-            pendingChoice.Items.Add(Option("跳过待确认词条", "仅导入读音已确定的词条。"));
-            pendingChoice.Items.Add(Option("使用自动推断的读音", "导入全部词条，部分读音可能不准确。"));
-            pendingChoice.Items.Add(Option("手动校对读音", "先导入读音已确定的词条，再逐条校对其余词条。"));
+            pendingChoice.Items.Add("跳过待确认词条");
+            pendingChoice.Items.Add(Option("使用自动推断的读音", "部分读音可能不准确。"));
+            pendingChoice.Items.Add(Option("手动校对读音", "先导入读音已确定的，其余逐条校对。"));
             root.Children.Add(Group("读音处理", pendingChoice));
         }
 
@@ -214,7 +214,7 @@ public sealed partial class DictsPage : Page
         root.Children.Add(header);
         root.Children.Add(scroller);
         root.Children.Add(error);
-        root.Children.Add(Caption("修改读音后按回车确认，音节之间用空格分隔。"));
+        root.Children.Add(Caption("音节用空格分隔，按回车确认。"));
 
         void Render()
         {
@@ -469,7 +469,6 @@ public sealed partial class DictsPage : Page
         var statusRow = IconLabel("", statusText, "SystemFillColorSuccessBrush");
         var errorText = new TextBlock();
         var errorRow = IconLabel("", errorText, "SystemFillColorCriticalBrush");
-        var info = IconLabel("", new TextBlock { Text = "恢复后词条会重新参与候选与学习，顺序按后续使用自然调整。" }, "TextFillColorSecondaryBrush");
 
         var root = new StackPanel { Spacing = 14, Width = 580 };
         root.Children.Add(topBar);
@@ -477,7 +476,6 @@ public sealed partial class DictsPage : Page
         root.Children.Add(table);
         root.Children.Add(statusRow);
         root.Children.Add(errorRow);
-        root.Children.Add(info);
 
         bool busy = false;
         bool loading = true;
@@ -502,8 +500,8 @@ public sealed partial class DictsPage : Page
 
             readonlyRow.Visibility = vm.DeletedReadonly || vm.DeletedAnyReadonly ? Visibility.Visible : Visibility.Collapsed;
             readonlyText.Text = vm.DeletedReadonly
-                ? "当前用户词库为只读，仅可查看，无法恢复词条。"
-                : "部分用户词库为只读，对应词条暂不可恢复。";
+                ? "用户词库为只读，无法恢复。"
+                : "部分用户词库为只读，其中的词无法恢复。";
 
             list.Children.Clear();
             centerState.Visibility = Visibility.Collapsed;
@@ -760,7 +758,7 @@ public sealed partial class DictsPage : Page
     {
         if (ViewModel == null || (sender as FrameworkElement)?.Tag is not DictRowViewModel row) return;
         if (await AppDialog.ConfirmAsync(this, $"删除词库“{row.Name}”？",
-                "只想暂时不用时，关闭开关即可。删除后要用需重新导入原文件。", "删除", danger: true))
+                "再次使用需要重新导入原文件。", "删除", danger: true))
             await ViewModel.DeleteAsync(row.Dict);
     }
 

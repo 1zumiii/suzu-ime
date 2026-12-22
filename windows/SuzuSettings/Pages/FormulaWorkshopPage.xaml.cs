@@ -169,12 +169,6 @@ public sealed partial class FormulaWorkshopPage : Page
     {
         FormulaRuleMode? chosen = null;
         var root = new StackPanel { Spacing = 14, Width = 396 };
-        root.Children.Add(new TextBlock
-        {
-            Text = "选择你想创造的表达方式。",
-            Foreground = Brush("TextFillColorSecondaryBrush"),
-        });
-
         ContentDialog? dialog = null;
         void Add(FormulaRuleMode mode, string description, string example)
         {
@@ -256,7 +250,7 @@ public sealed partial class FormulaWorkshopPage : Page
         if (draft.Mode == FormulaRuleMode.Alias)
         {
             surfaceBox = new TextBox { Text = draft.AliasSurface, PlaceholderText = "输入想要的文字", IsTabStop = false };
-            spellingBox = new TextBox { Text = draft.AliasSpelling, PlaceholderText = "输入空格分隔的拼音", IsTabStop = false };
+            spellingBox = new TextBox { Text = draft.AliasSpelling, PlaceholderText = "音节用空格分隔", IsTabStop = false };
             AutomationPropertiesHelper.SetName(surfaceBox, "输出文字");
             AutomationPropertiesHelper.SetName(spellingBox, "对应拼音");
             surfaceBox.TextChanged += (_, _) => { draft.AliasSurface = surfaceBox.Text; changed?.Invoke(); };
@@ -265,9 +259,6 @@ public sealed partial class FormulaWorkshopPage : Page
             aliasPanel.Children.Add(LabeledRow("输出文字", surfaceBox));
             var spRow = new StackPanel { Spacing = 4 };
             spRow.Children.Add(LabeledRow("对应拼音", spellingBox));
-            var hint = Caption("音节之间使用空格分隔。");
-            hint.Margin = new Thickness(68, 0, 0, 0);
-            spRow.Children.Add(hint);
             aliasPanel.Children.Add(spRow);
             root.Children.Add(aliasPanel);
         }
@@ -281,7 +272,7 @@ public sealed partial class FormulaWorkshopPage : Page
                 setBox = new TextBox
                 {
                     Text = WordSetText.Format(draft.SetEntries, auto),
-                    PlaceholderText = "输入词语，空格或换行分隔（自动识别拼音，多音字可在行内词后附拼音）",
+                    PlaceholderText = "用空格或换行分隔，多音字可在词后附拼音",
                     AcceptsReturn = true,
                     TextWrapping = TextWrapping.Wrap,
                     Height = 72,
@@ -503,7 +494,7 @@ public sealed partial class FormulaWorkshopPage : Page
         tokenPanel = panel;
         var placeholder = new TextBlock
         {
-            Text = "点击下方 + A、+ B 或插入固定文字拼装公式",
+            Text = "用下方按钮拼装公式",
             Foreground = Brush("TextFillColorTertiaryBrush"),
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -735,7 +726,7 @@ public sealed partial class FormulaWorkshopPage : Page
         tools.Children.Add(insert);
         section.Children.Add(tools);
 
-        section.Children.Add(Caption("A、B 分别代表原词的第一、第二个字，支持拖动排序。"));
+        section.Children.Add(Caption("A、B 是原词的第一、第二个字，可拖动排序。"));
 
         RenderTokens();
         litText.Loaded += (_, _) => { litText.IsTabStop = true; litPinyin.IsTabStop = true; };
@@ -747,13 +738,7 @@ public sealed partial class FormulaWorkshopPage : Page
     private async Task ShowTryDialogAsync(IReadOnlyList<WorkshopRule> rules)
     {
         var root = new StackPanel { Spacing = 16, Width = 376 };
-        root.Children.Add(new TextBlock
-        {
-            Text = "切换到 Suzu 输入法后，直接在下方输入框里试打你配置的拼音。",
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = Brush("TextFillColorSecondaryBrush"),
-        });
-        var input = new TextBox { PlaceholderText = "在这里试打拼音…", FontSize = 20, IsTabStop = false };
+        var input = new TextBox { PlaceholderText = "切换到 Suzu 后试打…", FontSize = 20, IsTabStop = false };
         AutomationPropertiesHelper.SetName(input, "试打输入框");
         root.Children.Add(input);
 

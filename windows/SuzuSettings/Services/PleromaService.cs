@@ -311,11 +311,11 @@ public static class PleromaDownloads
         {
             if (m.Sha256.Length > 0 && !string.Equals(await Sha256Async(modelPath), m.Sha256, StringComparison.OrdinalIgnoreCase))
             {
-                throw new InvalidOperationException("文件校验失败。请重新下载。");
+                throw new InvalidOperationException("文件不完整，请重新下载。");
             }
             if (m.VocabSha256.Length > 0 && !string.Equals(await Sha256Async(vocabPath), m.VocabSha256, StringComparison.OrdinalIgnoreCase))
             {
-                throw new InvalidOperationException("词表校验失败。请重新下载。");
+                throw new InvalidOperationException("文件不完整，请重新下载。");
             }
             Directory.CreateDirectory(libraryDir);
             string vocabDst = Path.Combine(libraryDir, m.Vocab);

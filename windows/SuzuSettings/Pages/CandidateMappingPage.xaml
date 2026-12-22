@@ -52,7 +52,7 @@
                     <TextBlock Grid.Column="1" Text="自定义候选" FontSize="12" FontWeight="Medium" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </Grid>
 
-                <TextBlock Text="还没有自定义映射，点击右上角“添加映射”创建。" HorizontalAlignment="Center" Margin="0,28"
+                <TextBlock Text="还没有自定义映射" HorizontalAlignment="Center" Margin="0,28"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsEmpty), Mode=OneWay}" />
 
@@ -129,7 +129,7 @@
             </StackPanel>
         </Border>
 
-        <TextBlock Grid.Row="2" Text="纯字母按拼音匹配，其他内容按候选词匹配。多个候选以空格分隔。"
+        <TextBlock Grid.Row="2" Text="纯字母按拼音匹配，其他内容按候选词匹配。"
                    Style="{StaticResource CardDescriptionStyle}" Margin="2,0,0,0" />
 
         <!-- 底部状态栏 -->

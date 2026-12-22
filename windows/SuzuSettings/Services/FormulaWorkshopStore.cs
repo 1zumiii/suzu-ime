@@ -63,7 +63,7 @@ public static class FormulaWorkshopStore
         {
             return new FormulaValidationResult(
                 false,
-                new List<FormulaDiagnostic> { new(0, "ipc_error", "无法连接输入法核心进行规则校验") },
+                new List<FormulaDiagnostic> { new(0, "ipc_error", "没有连上输入法服务，无法检查规则") },
                 new List<FormulaDiagnostic>(),
                 new List<FormulaPreviewItem>(),
                 0,

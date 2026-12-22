@@ -337,7 +337,7 @@ private func checkFuzzyPenaltySync(in parent: URL) throws {
           let gate = store.fields.first(where: { $0.key == "llm_rerank/unified/top_gate" }),
           ai.isSafe, !penalty.isSafe, penalty.type == .float, penalty.defaultValue == .number(3),
           store.groupedFields.contains(where: { $0.items.contains { $0.key == penalty.key } }),
-          ai.helpText == ai.help, ai.help.contains("3"), penalty.helpText.contains("0") else { throw fail("字段") }
+          ai.helpText == ai.help, !ai.help.isEmpty, penalty.helpText.contains("0") else { throw fail("字段") }
     let disk = { try SettingsBridge.readValues(userDataDir: dir)[penalty.key] }
     func expect(_ shown: Double, saved: Double, dirty: Bool, _ step: String) throws {
         guard store.value(for: penalty) == .number(shown), store.savedValues[penalty.key] == .number(saved),

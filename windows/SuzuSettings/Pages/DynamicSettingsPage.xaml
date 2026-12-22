@@ -327,7 +327,7 @@
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                     <Button
-                        Content="解除熔断"
+                        Content="恢复 AI 排序"
                         Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.CanResetBreaker), Mode=OneWay}"
                         Command="{x:Bind ViewModel.ResetBreakerCommand}" />
                     <ToggleSwitch
@@ -364,15 +364,14 @@
                             <TextBlock Text="注意" FontWeight="SemiBold" Foreground="#8957E5" />
                         </StackPanel>
                         <TextBlock
-                            Text="以下配置已针对模型调优，通常情况下无需手动修改，否则可能会降低准确率或导致部分功能不正常。"
+                            Text="已针对模型调优，改动可能降低准确率。"
                             TextWrapping="Wrap" />
                     </StackPanel>
                     <Button
                         Grid.Column="1"
                         VerticalAlignment="Center"
                         Content="恢复默认"
-                        IsEnabled="{x:Bind ViewModel.CanResetDefaults, Mode=OneWay}"
-                        ToolTipService.ToolTip="把本页参数恢复为默认值">
+                        IsEnabled="{x:Bind ViewModel.CanResetDefaults, Mode=OneWay}">
                         <Button.Flyout>
                             <Flyout x:Name="ResetDefaultsFlyout">
                                 <StackPanel Spacing="12" MaxWidth="280">
