@@ -34,7 +34,8 @@
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.3.2" />
     <!-- 方寸画廊验官方签名用 Ed25519（.NET 8 没有内置） -->
     <PackageReference Include="BouncyCastle.Cryptography" Version="2.4.0" />
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250108002" />
-    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.22621.3233" />
+    <!-- 只引用界面和基础组件。总包 Microsoft.WindowsAppSDK 还会带上用不到的 AI、ONNX 组件 -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="2.7.2" />
   </ItemGroup>
 </Project>
