@@ -294,6 +294,7 @@ class ThemeReader {
       if (it == materials_.end()) return Fail(at + ".material", "undefined material '" + material + "'");
       slot.material = it->second;
       if (name == "selected") t.selected_color = main_colors_[material];
+      if (name == "header") t.header_color = main_colors_[material];
       if (name == "panel" || (name == "item" && all->Find("panel") == nullptr)) t.panel_color = main_colors_[material];
       slot.shape = chamfer ? ShapeKind::kChamferRect : ShapeKind::kRoundedRect;
       slot.enabled = true;
@@ -556,7 +557,8 @@ void SceneTheme::Adjust(const SceneAdjust& a) {
       recolor(panel, panel_color, a.panel);
     } else {
       recolor(item, panel_color, a.panel);
-      recolor(header, panel_color, a.panel);
+      // 跟随用户配色的场景里，输入码底板与卡片颜色不同就是单独挑的，照写的留着
+      if (!user_colors || SameColor(header_color, panel_color)) recolor(header, panel_color, a.panel);
     }
   }
   if (!SameColor(a.selected, selected_color)) recolor(selected, selected_color, a.selected);

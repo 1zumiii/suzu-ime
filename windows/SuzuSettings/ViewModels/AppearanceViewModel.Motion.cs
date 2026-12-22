@@ -252,9 +252,9 @@ public sealed partial class AppearanceViewModel
             };
             foreach (var (slot, name, elem) in outlineSlots)
             {
-                if (!scene.HasSlot(slot) || scene.OutlineColors(slot) is not { } o) continue;
+                if (!scene.HasSlot(slot) || scene.OutlineColors(slot) == null) continue;
                 double speed = scene.OutlineNumber(slot, "speed", 0);
-                if (o.From.Equals(o.To, StringComparison.OrdinalIgnoreCase) && speed == 0) continue;
+                if (!scene.OutlineIsGradient(slot) && speed == 0) continue;
                 string capturedSlot = slot;
                 tracks.Add(new MotionTrack(
                     key: $"outline:{slot}",

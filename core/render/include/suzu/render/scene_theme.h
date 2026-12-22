@@ -110,6 +110,7 @@ struct SceneTheme {
   LinearColor ambient{};
   float glare = 0.0f;
   Rgba panel_color{}, selected_color{};  // 主题自己的底板色与选中色，不透明度在 a
+  Rgba header_color{};
   // 颜色跟随用户的配色和深浅色：平台总是用当前配色调用 Adjust。此时上面两种颜色的 a 恒为 255，
   // 材质的不透明度与用户颜色的不透明度相乘
   bool user_colors = false;

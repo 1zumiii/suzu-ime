@@ -74,6 +74,41 @@ public sealed partial class AppearanceViewModel
         }
     }
 
+    // ---------------------------------------------------------------- 有哪几块底板
+
+    public bool BoardsEditable => SelectedElement == CanvasElement.Panel && SceneEditable;
+
+    public bool HasPanelBoard
+    {
+        get => _scene?.HasSlot(SceneDocument.Panel) == true;
+        set => SetBoard(SceneDocument.Panel, value);
+    }
+
+    /// <summary>每个候选一张卡片，只在“独立卡片”排版里有，打开时一并换过去。</summary>
+    public bool HasItemBoard
+    {
+        get => _scene?.HasSlot(SceneDocument.Item) == true && _scene.Template == CardGrid;
+        set => SetBoard(SceneDocument.Item, value);
+    }
+
+    public bool HasHeaderBoard
+    {
+        get => _scene?.HasSlot(SceneDocument.Header) == true;
+        set => SetBoard(SceneDocument.Header, value);
+    }
+
+    private void SetBoard(string slot, bool on)
+    {
+        if (!BoardsEditable || on == (slot == SceneDocument.Item ? HasItemBoard : _scene!.HasSlot(slot))) return;
+        if (on) _panelSlot = slot;
+        SetWhole(false, s =>
+        {
+            s.SetSlot(slot, on);
+            if (on && slot == SceneDocument.Item) s.Template = CardGrid;
+        });
+        NotifyMaterial();
+    }
+
     private bool HasMaterial => SelectedElement is CanvasElement.Panel or CanvasElement.Highlight &&
         SceneActive && _scene?.HasSlot(MaterialSlot) == true;
 
@@ -201,8 +236,46 @@ public sealed partial class AppearanceViewModel
         }
     }
 
+    /// <summary>
+    /// 候选卡片和输入码底板自己的颜色。整块底板和选中框的颜色在配色里；没有整块底板时，卡片用底板的颜色。
+    /// </summary>
+    public bool MaterialHasOwnColor => HasMaterial && MaterialSlot switch
+    {
+        SceneDocument.Item => HasPanelBoard,
+        SceneDocument.Header => HasPanelBoard || !SceneRecolored,
+        _ => false,
+    };
+
+    public string MaterialColor => HasMaterial ? _scene!.MainColor(MaterialSlot) : "#FFFFFF";
+
+    public bool MaterialHasDots
+    {
+        get => HasMaterial && _scene!.HasDots(MaterialSlot);
+        set => SetShape(value == MaterialHasDots, (s, slot) => s.SetDots(slot, value));
+    }
+
+    public double DotSpacing
+    {
+        get => Dots("spacing");
+        set => SetShape(double.IsNaN(value) || value == DotSpacing, (s, slot) => s.SetDotsNumber(slot, "spacing", value));
+    }
+
+    public double DotRadius
+    {
+        get => Dots("radius");
+        set => SetShape(double.IsNaN(value) || value == DotRadius, (s, slot) => s.SetDotsNumber(slot, "radius", value));
+    }
+
+    public double DotStrength
+    {
+        get => Math.Round(Dots("strength") * 100);
+        set => SetShape(double.IsNaN(value) || value == DotStrength, (s, slot) => s.SetDotsNumber(slot, "strength", Math.Round(value / 100, 4)));
+    }
+
+    private double Dots(string key) => HasMaterial ? _scene!.DotsNumber(MaterialSlot, key) : 0;
+
     /// <summary>发光的颜色。颜色跟随用户配色或已改过配色时，光就是背景颜色，不单独列出。</summary>
-    public bool MaterialGlows => HasMaterial && SceneOwnsColors && RecoloredKey == null && _scene!.GlowColor(MaterialSlot) != null;
+    public bool MaterialGlows => HasMaterial && !MaterialHasOwnColor && SceneOwnsColors && RecoloredKey == null && _scene!.GlowColor(MaterialSlot) != null;
     public string MaterialGlowColor => HasMaterial ? _scene!.GlowColor(MaterialSlot) ?? "#FFFFFF" : "#FFFFFF";
 
     /// <summary>改过场景配色的部位引擎不画渐变。</summary>
@@ -213,7 +286,7 @@ public sealed partial class AppearanceViewModel
         set
         {
             if (!MaterialCanGradient) return;
-            string from = SceneFollowsColors
+            string from = SceneFollowsColors && !MaterialHasOwnColor
                 ? MaterialSlot == SceneDocument.Selected ? DisplayColors.HighlightBackground : DisplayColors.PanelBackground
                 : _scene!.MainColor(MaterialSlot);
             SetShape(value == MaterialHasGradient, (s, slot) => s.SetGradient(slot, value, from[..7]));
@@ -228,11 +301,13 @@ public sealed partial class AppearanceViewModel
         set => SetShape(double.IsNaN(value) || value == MaterialGradientAngle, (s, slot) => s.SetGradientAngle(slot, value));
     }
 
-    public void SetMaterialColor(bool gradient, string hex)
+    /// <summary>key：base 为这块自己的颜色，gradient 为渐变的另一端，glow 为光的颜色。</summary>
+    public void SetMaterialColor(string key, string hex)
     {
         if (Models.AppearanceHex.Normalize(hex) is not { Length: >= 7 } c) return;
         c = c[..7];
-        if (gradient) SetShape(!MaterialHasGradient || c.Equals(MaterialGradientColor, StringComparison.OrdinalIgnoreCase), (s, slot) => s.SetGradientColor(slot, c));
+        if (key == "base") SetShape(!MaterialHasOwnColor || c.Equals(MaterialColor, StringComparison.OrdinalIgnoreCase), (s, slot) => s.SetMainColor(slot, c));
+        else if (key == "gradient") SetShape(!MaterialHasGradient || c.Equals(MaterialGradientColor, StringComparison.OrdinalIgnoreCase), (s, slot) => s.SetGradientColor(slot, c));
         else SetShape(!MaterialGlows || c.Equals(MaterialGlowColor, StringComparison.OrdinalIgnoreCase), (s, slot) => s.SetGlowColor(slot, c));
     }
 
@@ -286,8 +361,37 @@ public sealed partial class AppearanceViewModel
         SetShape(c.Equals(end ? OutlineTo : OutlineFrom, StringComparison.OrdinalIgnoreCase), (s, slot) => s.SetOutlineColor(slot, end, c));
     }
 
-    /// <summary>两端颜色不同时，颜色才能绕着边缘流动。</summary>
-    public bool OutlineCanFlow => Outline is { } o && (!o.From.Equals(o.To, StringComparison.OrdinalIgnoreCase) || OutlineSpeed != 0);
+    /// <summary>有不同的颜色时，才能绕着边缘流动、才有方向。</summary>
+    public bool OutlineCanFlow => HasOutline && (_scene!.OutlineIsGradient(MaterialSlot) || OutlineSpeed != 0);
+
+    public double OutlineAngle
+    {
+        get => HasOutline ? Math.Round(_scene!.OutlineNumber(MaterialSlot, "angle", 0)) : 0;
+        set => SetShape(double.IsNaN(value) || value == OutlineAngle, (s, slot) => s.SetOutlineNumber(slot, "angle", value));
+    }
+
+    private IReadOnlyList<string> OutlineMiddle => HasOutline ? _scene!.OutlineMiddle(MaterialSlot) : Array.Empty<string>();
+    public bool HasOutlineMiddle => OutlineMiddle.Count > 0;
+    public bool HasOutlineMiddle2 => OutlineMiddle.Count > 1;
+    public bool CanAddOutlineMiddle => HasOutline && OutlineMiddle.Count < 2;
+    public string OutlineMiddle1 => HasOutlineMiddle ? OutlineMiddle[0] : "#FFFFFF";
+    public string OutlineMiddle2 => HasOutlineMiddle2 ? OutlineMiddle[1] : "#FFFFFF";
+
+    public void AddOutlineMiddle() =>
+        SetShape(!CanAddOutlineMiddle, (s, slot) => s.SetOutlineMiddle(slot, OutlineMiddle.Append("#FFFFFF").ToList()));
+
+    public void RemoveOutlineMiddle() =>
+        SetShape(!HasOutlineMiddle, (s, slot) => s.SetOutlineMiddle(slot, OutlineMiddle.SkipLast(1).ToList()));
+
+    public void SetOutlineMiddle(int index, string hex)
+    {
+        if (Models.AppearanceHex.Normalize(hex) is not { Length: >= 7 } c || index >= OutlineMiddle.Count) return;
+        c = c[..7];
+        List<string> next = OutlineMiddle.ToList();
+        bool same = c.Equals(next[index], StringComparison.OrdinalIgnoreCase);
+        next[index] = c;
+        SetShape(same, (s, slot) => s.SetOutlineMiddle(slot, next));
+    }
 
     public double OutlineSpeed
     {
@@ -301,6 +405,9 @@ public sealed partial class AppearanceViewModel
         nameof(MaterialDetails), nameof(MaterialIndex), nameof(MaterialSmooth), nameof(MaterialThickness), nameof(MaterialGrain), nameof(MaterialMetal),
         nameof(MaterialGlow), nameof(MaterialGlows), nameof(MaterialGlowColor), nameof(MaterialCanGradient), nameof(MaterialHasGradient),
         nameof(MaterialGradientColor), nameof(MaterialGradientAngle), nameof(MaterialOpacity), nameof(ShapeChamfer), nameof(ShapeElevation), nameof(ShapeCanLift), nameof(ShapeLift),
+        nameof(BoardsEditable), nameof(HasPanelBoard), nameof(HasItemBoard), nameof(HasHeaderBoard), nameof(MaterialHasOwnColor), nameof(MaterialColor),
+        nameof(MaterialHasDots), nameof(DotSpacing), nameof(DotRadius), nameof(DotStrength), nameof(OutlineAngle), nameof(HasOutlineMiddle),
+        nameof(HasOutlineMiddle2), nameof(CanAddOutlineMiddle), nameof(OutlineMiddle1), nameof(OutlineMiddle2),
         nameof(HasOutline), nameof(OutlineWidth), nameof(OutlineOpacity), nameof(OutlineFrom), nameof(OutlineTo), nameof(OutlineCanFlow),
         nameof(OutlineSpeed), nameof(DisplayColors), nameof(SceneMoves), nameof(HasMotionSettings), nameof(NoMotionSettings), nameof(SceneDraft),
     };

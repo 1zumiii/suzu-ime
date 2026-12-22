@@ -164,13 +164,13 @@ public sealed class SceneMaterialTests : IDisposable
         Assert.True(vm.MaterialCanGradient && !vm.MaterialHasGradient && !vm.MaterialGlows);
         vm.MaterialHasGradient = true;
         Assert.Equal(("#212C38", 90), (vm.MaterialGradientColor, vm.MaterialGradientAngle));
-        vm.SetMaterialColor(gradient: true, "#FF8800");
+        vm.SetMaterialColor("gradient", "#FF8800");
         vm.MaterialGradientAngle = 25;
         Assert.Equal(("#FF8800", 25.0), Doc(vm).Gradient("panel")!.Value);
         // 开始发光后，看到的是光的颜色
         vm.MaterialGlow = 100;
         Assert.Equal("#FF8800", vm.MaterialGradientColor);
-        vm.SetMaterialColor(gradient: true, "#A855F7");
+        vm.SetMaterialColor("gradient", "#A855F7");
         vm.MaterialGlow = 0;
         Assert.Equal("#A855F7", vm.MaterialGradientColor);
         vm.MaterialHasGradient = false;
@@ -180,9 +180,9 @@ public sealed class SceneMaterialTests : IDisposable
         vm = await LoadAsync(("scene_theme", "cards"));
         vm.Select(new(CanvasElement.Highlight));
         Assert.Equal((true, "#35CDF7", "#A855F7"), (vm.MaterialGlows, vm.MaterialGlowColor, vm.MaterialGradientColor));
-        vm.SetMaterialColor(gradient: false, "#35cdf7");
+        vm.SetMaterialColor("glow", "#35cdf7");
         Assert.False(vm.SceneIsOwn);
-        vm.SetMaterialColor(gradient: false, "#00FF00");
+        vm.SetMaterialColor("glow", "#00FF00");
         Assert.Equal(("#00FF00", "#A855F7", "#00FF00"), (vm.MaterialGlowColor, vm.MaterialGradientColor, vm.DisplayColors.HighlightBackground));
         vm.SetColor("highlight_bg", "#FF0000");
         Assert.False(vm.MaterialGlows || vm.MaterialCanGradient);
@@ -230,6 +230,82 @@ public sealed class SceneMaterialTests : IDisposable
         Assert.DoesNotContain("emission", vm.SceneDraft.Text);
         Assert.Contains("#35CDF7", vm.SceneDraft.Text);
         Assert.Contains("#A855F7", vm.SceneDraft.Text);
+    }
+
+    [Fact]
+    public async Task Boards_can_be_added_and_removed()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.Select(new(CanvasElement.Panel));
+        Assert.False(vm.BoardsEditable);          // 还没有场景
+        vm.NewScene();
+        vm.Select(new(CanvasElement.Panel));
+        Assert.Equal((true, false, false), (vm.HasPanelBoard, vm.HasItemBoard, vm.HasHeaderBoard));
+
+        // 选“独立卡片”就有卡片；打开卡片也会换成这个排版
+        await vm.PendingSave;                     // 与新建分成两步撤销
+        vm.SceneTemplateIndex = 3;
+        Assert.True(vm.HasItemBoard && Doc(vm).HasSlot("item"));
+        vm.UndoCommand.Execute(null);
+        Assert.True(!vm.HasItemBoard && vm.SceneTemplateIndex == 0);
+        vm.HasItemBoard = true;
+        Assert.Equal((3, "候选卡片"), (vm.SceneTemplateIndex, vm.MaterialSlotNames[vm.MaterialSlotIndex]));
+        Assert.Equal(16, vm.MaterialOpacity);
+        Assert.True(vm.MaterialHasOwnColor);
+        vm.SetMaterialColor("base", "#112233");
+        Assert.Equal("#112233", vm.MaterialColor);
+
+        // 去掉整块底板后，剩下的几块不能还是半透明的
+        vm.HasHeaderBoard = true;
+        vm.HasPanelBoard = false;
+        Assert.Equal((1, 1), (Doc(vm).MaterialNumber("item", "opacity"), Doc(vm).MaterialNumber("header", "opacity")));
+        Assert.Equal(new[] { "候选卡片", "输入码底板" }, vm.MaterialSlotNames);
+        vm.MaterialSlotIndex = 0;
+        Assert.False(vm.MaterialHasOwnColor);     // 卡片用配色里的底板颜色
+        vm.HasPanelBoard = true;
+        Assert.True(vm.HasPanelBoard && Doc(vm).HasSlot("panel"));
+        await vm.PendingSave;
+        Assert.Single(OwnFiles());
+    }
+
+    [Fact]
+    public async Task Marker_and_preedit_have_their_own_colours()
+    {
+        AppearanceViewModel vm = await LoadAsync(("scene_theme", "cards"));
+        vm.SetSceneTextColor("preedit", vm.ScenePreeditColor);
+        vm.SetSceneTextColor("marker", vm.SceneMarkerColor);
+        Assert.False(vm.SceneIsOwn);              // 原值不另存
+        string text = vm.DisplayColors.Text, comment = vm.DisplayColors.Comment;
+        vm.SetSceneTextColor("preedit", "#123456FF");
+        vm.SetSceneTextColor("marker", "#654321");
+        Assert.Equal(("#123456", "#654321", text, comment), (vm.ScenePreeditColor, vm.SceneMarkerColor, vm.DisplayColors.Text, vm.DisplayColors.Comment));
+    }
+
+    [Fact]
+    public async Task Dots_and_middle_outline_colours()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.NewScene();
+        vm.Select(new(CanvasElement.Panel));
+        vm.MaterialHasDots = true;
+        vm.DotSpacing = 20;
+        Assert.Equal((20, 15), (vm.DotSpacing, vm.DotStrength));
+        vm.MaterialHasDots = false;
+        Assert.DoesNotContain("dots", vm.SceneDraft.Text);
+
+        vm.OutlineWidth = 2;
+        Assert.False(vm.OutlineCanFlow);
+        vm.AddOutlineMiddle();
+        vm.AddOutlineMiddle();
+        vm.AddOutlineMiddle();
+        Assert.True(vm.HasOutlineMiddle2 && !vm.CanAddOutlineMiddle);
+        vm.SetOutlineMiddle(1, "#FF0000");
+        vm.OutlineAngle = 45;
+        Assert.True(vm.OutlineCanFlow);           // 两端相同、中间不同，也能流动
+        Assert.Equal(("#FF0000", 45), (vm.OutlineMiddle2, vm.OutlineAngle));
+        vm.RemoveOutlineMiddle();
+        vm.RemoveOutlineMiddle();
+        Assert.False(vm.HasOutlineMiddle);
     }
 
     [Fact]

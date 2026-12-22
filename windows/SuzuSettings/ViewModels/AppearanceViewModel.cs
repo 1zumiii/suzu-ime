@@ -250,6 +250,8 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     private void OnColorsChanged()
     {
         OnPropertyChanged(nameof(DisplayColors));
+        OnPropertyChanged(nameof(ScenePreeditColor));
+        OnPropertyChanged(nameof(SceneMarkerColor));
         RebuildPreview();
     }
 

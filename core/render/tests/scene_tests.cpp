@@ -512,6 +512,20 @@ void TestSceneThemeStrictAndBinding() {
     CHECK(m.emission_end.r == m.emission.r && m.emission_end.g == 0.0f);   // 另一端没写发光，跟着变
   }
 
+  // 没有整块底板：跟随用户配色时，单独挑过颜色的输入码底板不跟着卡片换；其他情况一起换
+  for (const bool user : {true, false}) {
+    for (const bool own : {true, false}) {
+      CHECK(load(std::string(R"({"version":1,"name":"u","colors":")") + (user ? "user" : "theme") +
+                 R"(","materials":{"i":{"base":"#808894"},"h":{"base":")" + (own ? "#0000FF" : "#808894") +
+                 R"("}},"slots":{"item":{"material":"i"},"header":{"material":"h"}}})"));
+      SceneAdjust a{};
+      a.recolor = true;
+      a.panel = Rgba{255, 0, 0, 255};
+      t.Adjust(a);
+      CHECK(t.item.material.base.r == 1.0f && t.header.material.base.r == (user && own ? 0.0f : 1.0f));
+    }
+  }
+
   // 写错的键与取值都指出位置
   const std::pair<const char*, const char*> bad[] = {
       {R"(,"template":"zzz"})", "template"},

@@ -40,6 +40,36 @@ public sealed partial class SceneDocument
 
     public bool HasSlot(string slot) => Slot(slot) != null;
 
+    /// <summary>
+    /// 加上或去掉一块底板。候选卡片和输入码底板先用半透明的中性灰，深浅配色下都看得出来；
+    /// 没有整块底板时它们就是底板，改成不透明。
+    /// </summary>
+    public void SetSlot(string slot, bool on)
+    {
+        if (on == HasSlot(slot) || _root["slots"] is not JsonObject slots) return;
+        if (!on)
+        {
+            slots.Remove(slot);
+            _text = null;
+        }
+        else
+        {
+            if (_root["materials"] is not JsonObject materials) _root["materials"] = materials = new JsonObject();
+            string name = slot;
+            for (int n = 2; materials.ContainsKey(name); n++) name = slot + n;
+            Set(materials, name, slot == Panel
+                ? new JsonObject { ["base"] = "#FCFCFD", ["roughness"] = 1 }
+                : new JsonObject { ["base"] = "#808894", ["opacity"] = 0.16, ["roughness"] = 1 });
+            Set(slots, slot, new JsonObject { ["material"] = name });
+            if (slot != Panel) SetOutline(slot, 0.75, "#808894", 0.35);
+        }
+        if (HasSlot(Panel)) return;
+        foreach (string s in new[] { Item, Header })
+        {
+            if (HasSlot(s) && MaterialNumber(s, "opacity") < 0.5) SetMaterialNumber(s, "opacity", 1);
+        }
+    }
+
     // ---------------------------------------------------------------- 形状
 
     public double SlotNumber(string slot, string key) => Read(Slot(slot), key, 0);
@@ -96,6 +126,20 @@ public sealed partial class SceneDocument
         Set(o, "colors", new JsonArray(all.Select(c => (JsonNode)c).ToArray()));
     }
 
+    /// <summary>描边是渐变：几个颜色里有不同的。</summary>
+    public bool OutlineIsGradient(string slot) =>
+        Colors(slot) is { Count: > 1 } c && c.Select(x => x?.ToString().ToUpperInvariant()).Distinct().Count() > 1;
+
+    /// <summary>描边两端之间的颜色，最多两个。</summary>
+    public IReadOnlyList<string> OutlineMiddle(string slot) =>
+        Colors(slot) is { Count: > 2 } c ? c.Skip(1).Take(c.Count - 2).Select(x => x?.ToString() ?? "#FFFFFF").ToList() : Array.Empty<string>();
+
+    public void SetOutlineMiddle(string slot, IReadOnlyList<string> middle)
+    {
+        if (OutlineColors(slot) is not { } ends || Slot(slot)?["outline"] is not JsonObject o) return;
+        Set(o, "colors", new JsonArray(middle.Take(2).Prepend(ends.From).Append(ends.To).Select(c => (JsonNode)c).ToArray()));
+    }
+
     private JsonArray? Colors(string slot) => (Slot(slot)?["outline"] as JsonObject)?["colors"] as JsonArray;
 
     // ---------------------------------------------------------------- 材质
@@ -137,6 +181,30 @@ public sealed partial class SceneDocument
                 Set(o, "base", Darker(hex));
             }
         }
+    }
+
+    /// <summary>改看上去的主色：发光的材质改光的颜色，底色压暗跟着。</summary>
+    public void SetMainColor(string slot, string hex)
+    {
+        if (OwnMaterial(slot) is not { } m) return;
+        if (m["emission"] is JsonObject e) Set(e, "color", hex);
+        Set(m, "base", m["emission"] is JsonObject ? Darker(hex) : hex);
+    }
+
+    /// <summary>点阵：spacing、radius、strength。</summary>
+    public bool HasDots(string slot) => Material(slot)?["dots"] is JsonObject;
+    public double DotsNumber(string slot, string key) =>
+        Read(Material(slot)?["dots"] as JsonObject, key, key switch { "spacing" => 12, "radius" => 0.75, _ => 0.05 });
+
+    public void SetDots(string slot, bool on)
+    {
+        if (on != HasDots(slot) && OwnMaterial(slot) is { } m)
+            Set(m, "dots", on ? new JsonObject { ["spacing"] = 12, ["radius"] = 1.0, ["strength"] = 0.15 } : null);
+    }
+
+    public void SetDotsNumber(string slot, string key, double value)
+    {
+        if (HasDots(slot) && OwnMaterial(slot)?["dots"] is JsonObject d) Set(d, key, value);
     }
 
     /// <summary>看上去的主色：发光的材质取光的颜色。</summary>
@@ -209,6 +277,20 @@ public sealed partial class SceneDocument
     {
         if (_root["ambient"] is not JsonObject a) _root["ambient"] = a = new JsonObject { ["color"] = "#FFFFFF", ["intensity"] = 0 };
         Set(a, key, value);
+    }
+
+    /// <summary>场景指定的文字颜色，没有指定时为 null。key 是 text 里的键。</summary>
+    public string? TextColor(string key) => Hex(_root["text"] as JsonObject, key);
+
+    public void SetTextColor(string key, string? hex)
+    {
+        if (_root["text"] is not JsonObject t)
+        {
+            if (hex == null) return;
+            _root["text"] = t = new JsonObject();
+        }
+        Set(t, key, hex);
+        if (t.Count == 0) Set(_root, "text", null);
     }
 
     /// <summary>泛光，0～1。</summary>

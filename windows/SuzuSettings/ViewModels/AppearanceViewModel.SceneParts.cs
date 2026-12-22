@@ -275,6 +275,7 @@ public sealed partial class AppearanceViewModel
         nameof(PartSize), nameof(PartTilt), nameof(PartTurn), nameof(PartLayerIndex), nameof(PartScaleX), nameof(PartScaleY),
         nameof(PartFixedSize), nameof(PartProportional), nameof(PartDiameter), nameof(PartLine), nameof(PartOpacity),
         nameof(PartFront), nameof(PartBack), nameof(SceneDraft),
+        nameof(PartLightWidth), nameof(PartLightHeight), nameof(PartIsHalo), nameof(PartPulsePhase), nameof(PartSwayPhaseX), nameof(PartSwayPhaseY),
         nameof(PartRingGlow), nameof(PartCount), nameof(PartStart), nameof(PartTicks), nameof(PartYaw), nameof(PartRoll),
         nameof(PartPulses), nameof(PartPulseAmount), nameof(PartPulsePeriod), nameof(PartSways), nameof(PartSwaysByRatio),
         nameof(PartSwaysByDistance), nameof(PartSwayX), nameof(PartSwayY), nameof(PartSwayPeriod),
@@ -362,6 +363,19 @@ public sealed partial class AppearanceViewModel
         set => SetPartItem(PartHeight, value, "position", 2, 1, 0.5, 0, 60);
     }
 
+    /// <summary>发光面的宽高：越大光越柔，0 为一个点。</summary>
+    public double PartLightWidth
+    {
+        get => PartKind == ScenePartKind.Light ? Math.Round(PartNumber("size", 0, 0)) : 0;
+        set => SetPartItem(PartKind == ScenePartKind.Light ? PartLightWidth : value, value, "size", 0, 1, 0, 0);
+    }
+
+    public double PartLightHeight
+    {
+        get => PartKind == ScenePartKind.Light ? Math.Round(PartNumber("size", 0, 1)) : 0;
+        set => SetPartItem(PartKind == ScenePartKind.Light ? PartLightHeight : value, value, "size", 1, 1, 0, 0);
+    }
+
     public double PartSize
     {
         get => Math.Round(PartNumber("size", 24));
@@ -414,7 +428,17 @@ public sealed partial class AppearanceViewModel
         PartKind is ScenePartKind.Ring or ScenePartKind.Halo ? Math.Round(PartNumber("size", 1, index) * 100) : 100;
 
     /// <summary>光晕是固定大小，不随候选框变。</summary>
-    public bool PartFixedSize => PartKind == ScenePartKind.Halo && _scene?.Has(SelectedPart, "diameter") == true;
+    public bool PartFixedSize
+    {
+        get => PartKind == ScenePartKind.Halo && _scene?.Has(SelectedPart, "diameter") == true;
+        set => SetPart(PartKind != ScenePartKind.Halo || value == PartFixedSize, (s, p) =>
+        {
+            if (value) s.SetNumber(p, "diameter", 60);
+            else s.Remove(p, "diameter");
+        });
+    }
+
+    public bool PartIsHalo => PartKind == ScenePartKind.Halo;
     public bool PartProportional => PartKind is ScenePartKind.Ring or ScenePartKind.Halo && !PartFixedSize;
 
     public double PartDiameter
@@ -513,6 +537,25 @@ public sealed partial class AppearanceViewModel
     {
         get => MoveNumber("pulse", "period");
         set => SetMoveNumber(PartPulsePeriod, value, "pulse", "period", 1);
+    }
+
+    /// <summary>几个部件用同样的周期时，错开起点；一个周期是 360 度。</summary>
+    public double PartPulsePhase
+    {
+        get => Math.Round(MoveNumber("pulse", "phase"));
+        set => SetMoveNumber(PartPulsePhase, value, "pulse", "phase", 1);
+    }
+
+    public double PartSwayPhaseX
+    {
+        get => Math.Round(MoveNumber("motion", "phase", 0));
+        set => SetMoveNumber(PartSwayPhaseX, value, "motion", "phase", 1, 0);
+    }
+
+    public double PartSwayPhaseY
+    {
+        get => Math.Round(MoveNumber("motion", "phase", 1));
+        set => SetMoveNumber(PartSwayPhaseY, value, "motion", "phase", 1, 1);
     }
 
     public bool PartSways

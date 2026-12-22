@@ -137,7 +137,8 @@ public sealed partial class AppearanceViewModel
 
     // ---------------------------------------------------------------- 排版和氛围
 
-    private static readonly string[] SceneTemplates = { "", "classic", "pill", "card_grid", "minimal_inline" };
+    private const string CardGrid = "card_grid";
+    private static readonly string[] SceneTemplates = { "", "classic", "pill", CardGrid, "minimal_inline" };
 
     /// <summary>排版样式：0 默认，1 常规，2 胶囊，3 独立卡片，4 极简。</summary>
     public int SceneTemplateIndex
@@ -145,7 +146,13 @@ public sealed partial class AppearanceViewModel
         get => Math.Max(0, Array.IndexOf(SceneTemplates, _scene?.Template ?? ""));
         set
         {
-            if (value >= 0 && value < SceneTemplates.Length) SetWhole(value == SceneTemplateIndex, s => s.Template = SceneTemplates[value]);
+            if (value < 0 || value >= SceneTemplates.Length || value == SceneTemplateIndex) return;
+            SetWhole(false, s =>
+            {
+                s.Template = SceneTemplates[value];
+                if (s.Template == CardGrid) s.SetSlot(SceneDocument.Item, true);   // 没有卡片时这个排版看不出来
+            });
+            NotifyMaterial();
         }
     }
 
@@ -169,6 +176,30 @@ public sealed partial class AppearanceViewModel
         set => SetWhole(double.IsNaN(value) || value == SceneGlarePercent, s => s.Glare = Math.Round(value / 100, 4));
     }
 
+    // ---------------------------------------------------------------- 输入码和推理标识的颜色
+
+    /// <summary>没有单独设时，输入码同候选文字，推理标识同注释。</summary>
+    public string ScenePreeditColor => _scene?.TextColor("preedit") ?? DisplayColors.Text;
+    public string SceneMarkerColor =>
+        MarkerFollowsComment ? DisplayColors.Comment : _scene?.TextColor("marker") ?? DisplayColors.Comment;
+
+    /// <summary>改过场景的注释颜色后，推理标识跟着注释走（与候选窗 ApplySceneColors 相同）。</summary>
+    private bool MarkerFollowsComment => SceneRecolored && _scene?.TextColor("comment") is { } own &&
+        !own.Equals(DisplayColors.Comment, StringComparison.OrdinalIgnoreCase);
+
+    public void SetSceneTextColor(string key, string hex)
+    {
+        if (AppearanceHex.Normalize(hex) is not { Length: >= 7 } c) return;
+        c = c[..7];
+        string comment = DisplayColors.Comment;
+        bool pin = key == "marker" && MarkerFollowsComment && comment.Length == 7;
+        SetWhole(c.Equals(key == "marker" ? SceneMarkerColor : ScenePreeditColor, StringComparison.OrdinalIgnoreCase), s =>
+        {
+            s.SetTextColor(key, c);
+            if (pin) s.SetTextColor("comment", comment);   // 场景的注释颜色和现在的一致，标识才用得上自己的颜色
+        });
+    }
+
     private void SetWhole(bool same, Action<SceneDocument> change)
     {
         if (same || !SceneEditable) return;
@@ -180,6 +211,8 @@ public sealed partial class AppearanceViewModel
     private void NotifyWhole()
     {
         OnPropertyChanged(nameof(SceneTemplateIndex));
+        OnPropertyChanged(nameof(ScenePreeditColor));
+        OnPropertyChanged(nameof(SceneMarkerColor));
         OnPropertyChanged(nameof(SceneAmbientColor));
         OnPropertyChanged(nameof(SceneAmbientPercent));
         OnPropertyChanged(nameof(SceneGlarePercent));
