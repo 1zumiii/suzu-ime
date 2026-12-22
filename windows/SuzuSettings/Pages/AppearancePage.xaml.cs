@@ -9,7 +9,7 @@ using SuzuSettings.Views;
 
 namespace SuzuSettings.Pages;
 
-/// <summary>方寸绘境：左边是可以点选的画布，右边是选中元素的设置。</summary>
+/// <summary>方寸绘境：左边是可以点选的画布和场景结构，右边是选中元素的设置。</summary>
 public sealed partial class AppearancePage : Page
 {
     private const double SideBySideWidth = 720;   // 比这窄时设置放到画布下面
@@ -18,6 +18,8 @@ public sealed partial class AppearancePage : Page
     {
         InitializeComponent();
         ActualThemeChanged += (_, _) => SyncSystemTheme();
+        Splitter.Moved += MoveSplit;
+        Splitter.ResetRequested += () => SetSplit(6, 5);
     }
 
     public AppearanceViewModel? ViewModel { get; private set; }
@@ -35,6 +37,7 @@ public sealed partial class AppearancePage : Page
         Bindings.Update();
         Inspector.Attach(ViewModel);
         Stage.Attach(ViewModel);
+        Studio.Attach(ViewModel);
     }
 
     // Frame 每次导航都会新建页面，而视图模型是同一个。离开时停掉 x:Bind 的监听，
@@ -42,6 +45,7 @@ public sealed partial class AppearancePage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         if (ViewModel != null) ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        Studio.Detach();
         Stage.Detach();
         Inspector.Detach();
         Bindings.StopTracking();
@@ -64,12 +68,29 @@ public sealed partial class AppearancePage : Page
     {
         bool side = e.NewSize.Width >= SideBySideWidth;
         InspectorColumn.Width = new GridLength(side ? 340 : 0);
-        CanvasRow.Height = new GridLength(side ? 1 : 2, GridUnitType.Star);
-        InspectorRow.Height = side ? new GridLength(0) : new GridLength(3, GridUnitType.Star);
+        InspectorRow.Height = side ? new GridLength(0) : new GridLength(5, GridUnitType.Star);
         Root.ColumnSpacing = side ? 12 : 0;
-        Root.RowSpacing = side ? 0 : 12;
+        InspectorCard.Margin = new Thickness(0, side ? 0 : 12, 0, 0);
         Grid.SetColumn(InspectorCard, side ? 1 : 0);
-        Grid.SetRow(InspectorCard, side ? 0 : 1);
+        Grid.SetRow(InspectorCard, side ? 0 : 3);
+        Grid.SetRowSpan(InspectorCard, side ? 3 : 1);
+    }
+
+    /// <summary>拖分隔条：两块的高度此消彼长，仍用星号比例，窗口变高变矮时一起伸缩。</summary>
+    private void MoveSplit(double dy)
+    {
+        double canvas = CanvasRow.ActualHeight, studio = StudioRow.ActualHeight, total = canvas + studio;
+        if (total <= CanvasRow.MinHeight + StudioRow.MinHeight) return;
+        canvas = Math.Clamp(canvas + dy, CanvasRow.MinHeight, total - StudioRow.MinHeight);
+        // 换算回原来两行的总份数，窄窗口下属性栏那一行的高度不受影响
+        double weight = (CanvasRow.Height.Value + StudioRow.Height.Value) / total;
+        SetSplit(canvas * weight, (total - canvas) * weight);
+    }
+
+    private void SetSplit(double canvas, double studio)
+    {
+        CanvasRow.Height = new GridLength(canvas, GridUnitType.Star);
+        StudioRow.Height = new GridLength(studio, GridUnitType.Star);
     }
 
     private void Zoom_Changed(object sender, SelectionChangedEventArgs e)

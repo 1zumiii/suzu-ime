@@ -19,7 +19,7 @@ namespace SuzuSettings.Views;
 
 /// <summary>
 /// 绘境画布：中间是与候选窗同一套引擎画出的候选框，点哪个元素就选中哪个，挂件可以直接拖。
-/// 同一处再点一次选中下面一层；点空白处选中“整体”，点在场景自己的光影和模型上选中“场景”。
+/// 同一处再点一次选中下面一层；点空白处选中“候选窗”，点在场景自己的光影和模型上选中“场景”。
 /// </summary>
 public sealed class PreviewCanvas : UserControl
 {
@@ -27,6 +27,7 @@ public sealed class PreviewCanvas : UserControl
 
     private readonly Canvas _stage = new() { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
     private readonly Image _image = new() { Stretch = Stretch.Fill };
+    private readonly Microsoft.UI.Xaml.Shapes.Path _dots = new() { IsHitTestVisible = false };
     private readonly Canvas _marks = new() { IsHitTestVisible = false };
     private readonly TextBlock _unavailable = new()
     {
@@ -59,6 +60,7 @@ public sealed class PreviewCanvas : UserControl
 
     public PreviewCanvas()
     {
+        _stage.Children.Add(_dots);
         _stage.Children.Add(_image);
         _stage.Children.Add(_marks);
         var grid = new Grid();
@@ -71,6 +73,7 @@ public sealed class PreviewCanvas : UserControl
         _stage.SizeChanged += (_, e) =>
         {
             _stage.Clip = new RectangleGeometry { Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
+            LayDots(e.NewSize);
             Arrange();
         };
         _stage.PointerPressed += Stage_PointerPressed;
@@ -144,7 +147,21 @@ public sealed class PreviewCanvas : UserControl
                 ? (Brush)Application.Current.Resources["LayerOnMicaBaseAltFillColorDefaultBrush"]
                 : light,
         };
+        bool onLight = _backdrop == 1 || (_backdrop == 0 && !ThemeBrushes.IsDark(this));
+        _dots.Fill = new SolidColorBrush(onLight ? Color.FromArgb(0x1C, 0, 0, 0) : Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF));
         DrawMarks();
+    }
+
+    private void LayDots(Size size)
+    {
+        const double step = 28;
+        var dots = new GeometryGroup();
+        for (double y = step / 2; y < size.Height; y += step)
+        {
+            for (double x = step / 2; x < size.Width; x += step)
+                dots.Children.Add(new EllipseGeometry { Center = new Point(x, y), RadiusX = 1, RadiusY = 1 });
+        }
+        _dots.Data = dots;
     }
 
     // ---------------------------------------------------------------- 出图

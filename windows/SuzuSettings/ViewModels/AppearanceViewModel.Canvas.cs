@@ -10,11 +10,8 @@ public sealed partial class AppearanceViewModel
     // ---------------------------------------------------------------- 选中的元素
 
     /// <summary>元素下拉框的文字，顺序与 <see cref="CanvasElement"/> 相同。</summary>
-    public IReadOnlyList<string> ElementNames { get; } = new[]
-    {
-        "整体", "场景", "候选框", "选中框", "候选文字", "高亮文字", "序号", "注释与标识",
-        "输入码", "AI 状态", "翻页箭头", "背景图片", "小挂件", "边缘装饰",
-    };
+    public IReadOnlyList<string> ElementNames => _elementNames ??= Structure.Select(i => i.Name).ToList();
+    private IReadOnlyList<string>? _elementNames;
 
     /// <summary>右侧正在设置的元素。只在界面里切换，不保存。</summary>
     [ObservableProperty]

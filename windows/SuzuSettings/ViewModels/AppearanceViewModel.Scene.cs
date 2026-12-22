@@ -51,6 +51,9 @@ public sealed partial class AppearanceViewModel
         }
     }
 
+    /// <summary>下拉框和资源库里第 index 项对应的主题，第一项“无”是空串。</summary>
+    public string SceneIdAt(int index) => index > 0 && index <= _scenes.Count ? _scenes[index - 1].Id : "";
+
     public string SceneSummary => SceneChoices[SceneIndex];
 
     /// <summary>选了场景主题但文件缺失或内容有误，候选窗按普通样式显示。由预览的结果得知。</summary>
@@ -114,6 +117,8 @@ public sealed partial class AppearanceViewModel
         OnPropertyChanged(nameof(SceneActive));
         OnPropertyChanged(nameof(SceneInactive));
         OnPropertyChanged(nameof(SceneMoves));
+        OnPropertyChanged(nameof(HasMotionSettings));
+        OnPropertyChanged(nameof(NoMotionSettings));
         OnPropertyChanged(nameof(SceneRecolored));
         OnPropertyChanged(nameof(DisplayColors));
         OnPropertyChanged(nameof(AiBadgeDisplayColor));

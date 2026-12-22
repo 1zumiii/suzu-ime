@@ -5,7 +5,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 namespace SuzuSettings.Views;
 
 /// <summary>
-/// 外观页的一行颜色：左边名称，右边色块和 #RRGGBB（带透明度时 #RRGGBBAA），点开是取色器。
+/// 外观页的一项颜色：上面名称，下面色块和 #RRGGBB（带透明度时 #RRGGBBAA），点开是取色器。
 /// 改色时发出 <see cref="ColorPicked"/>。
 /// </summary>
 public sealed class ColorSwatchButton : UserControl
@@ -62,15 +62,19 @@ public sealed class ColorSwatchButton : UserControl
             if (_syncing) return;
             ColorPicked?.Invoke(this, UiConverters.ColorToHex(e.NewColor));
         };
-        var button = new Button { Content = content, Flyout = flyout, Padding = new Thickness(8, 4, 8, 4) };
+        var button = new Button
+        {
+            Content = content,
+            Flyout = flyout,
+            Padding = new Thickness(10, 7, 10, 7),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+        };
 
-        var grid = new Grid { ColumnSpacing = 12, MinHeight = 36 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.Children.Add(_title);
-        Grid.SetColumn(button, 1);
-        grid.Children.Add(button);
-        Content = grid;
+        var stack = new StackPanel { Spacing = 8 };
+        stack.Children.Add(_title);
+        stack.Children.Add(button);
+        Content = stack;
         Refresh();
     }
 

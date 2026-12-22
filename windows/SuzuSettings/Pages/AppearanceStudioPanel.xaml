@@ -1,0 +1,122 @@
+<UserControl
+    x:Class="SuzuSettings.Pages.AppearanceStudioPanel"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ui="using:SuzuSettings.Views"
+    xmlns:vm="using:SuzuSettings.ViewModels"
+    xmlns:models="using:SuzuSettings.Models"
+    xmlns:local="using:SuzuSettings.Pages">
+    <!-- 绘境画布下面的面板：场景结构（选中、隐藏元素）、资源库（场景主题、配色预设）、动画。 -->
+    <Grid RowSpacing="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" Spacing="4">
+                <RadioButton x:Name="StructureTab" Content="场景结构" GroupName="StudioTabs" IsChecked="True"
+                             Style="{StaticResource SegmentRadioButtonStyle}" Checked="Tab_Checked" />
+                <RadioButton x:Name="LibraryTab" Content="资源库" GroupName="StudioTabs"
+                             Style="{StaticResource SegmentRadioButtonStyle}" Checked="Tab_Checked" />
+                <RadioButton x:Name="MotionTab" Content="动画" GroupName="StudioTabs"
+                             Style="{StaticResource SegmentRadioButtonStyle}" Checked="Tab_Checked" />
+            </StackPanel>
+            <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" Padding="8,6"
+                    AutomationProperties.Name="添加图片" ToolTipService.ToolTip="添加图片"
+                    IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}">
+                <FontIcon Glyph="&#xE710;" FontSize="14" />
+                <Button.Flyout>
+                    <MenuFlyout>
+                        <MenuFlyoutItem Text="背景图片…" Tag="Background" Click="Add_Click" />
+                        <MenuFlyoutItem Text="小挂件…" Tag="Widget" Click="Add_Click" />
+                        <MenuFlyoutItem Text="边缘装饰…" Tag="Frame" Click="Add_Click" />
+                    </MenuFlyout>
+                </Button.Flyout>
+            </Button>
+        </Grid>
+
+        <ListView x:Name="StructureView" Grid.Row="1" SelectionMode="Single" AutomationProperties.Name="场景结构"
+                  ItemsSource="{x:Bind ViewModel.Structure, Mode=OneWay}"
+                  SelectedIndex="{x:Bind ViewModel.SelectedElementIndex, Mode=TwoWay}">
+            <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="MinHeight" Value="32" />
+                    <Setter Property="Padding" Value="8,0,4,0" />
+                </Style>
+            </ListView.ItemContainerStyle>
+            <ListView.ItemTemplate>
+                <DataTemplate x:DataType="vm:StructureItem">
+                    <Grid ColumnSpacing="10" Height="32" Padding="{x:Bind local:AppearanceStudioPanel.Indent(IsGroup)}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="16" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon Glyph="{x:Bind Glyph}" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock Grid.Column="1" Text="{x:Bind Name}" VerticalAlignment="Center"
+                                   FontWeight="{x:Bind ui:UiConverters.Weight(IsGroup)}"
+                                   Opacity="{x:Bind local:AppearanceStudioPanel.Dim(Shown), Mode=OneWay}" />
+                        <TextBlock Grid.Column="2" Text="{x:Bind Detail, Mode=OneWay}" VerticalAlignment="Center" FontSize="12"
+                                   TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <Button Grid.Column="3" Style="{StaticResource SubtleButtonStyle}" Padding="8,4" Click="Eye_Click" Tag="{x:Bind}"
+                                Visibility="{x:Bind ui:UiConverters.ToVisibility(CanHide)}"
+                                AutomationProperties.Name="{x:Bind EyeName, Mode=OneWay}"
+                                ToolTipService.ToolTip="{x:Bind EyeName, Mode=OneWay}">
+                            <FontIcon Glyph="{x:Bind local:AppearanceStudioPanel.Eye(Shown), Mode=OneWay}" FontSize="14" />
+                        </Button>
+                    </Grid>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+
+        <ScrollViewer x:Name="LibraryView" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ContentControl IsTabStop="False" HorizontalContentAlignment="Stretch" IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}">
+                <StackPanel Spacing="8" Padding="4,0,12,8">
+                    <TextBlock Text="场景主题" Style="{StaticResource CardDescriptionStyle}" />
+                    <ui:ScenePicker x:Name="Scenes" />
+                    <TextBlock Text="配色预设（会取消场景）" Style="{StaticResource CardDescriptionStyle}" Margin="0,8,0,0" />
+                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.Presets, Mode=OneWay}">
+                        <ItemsRepeater.Layout>
+                            <UniformGridLayout MinItemWidth="120" MinColumnSpacing="8" MinRowSpacing="8" ItemsStretch="Fill" />
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="models:AppearancePreset">
+                                <Button Content="{x:Bind Name}" Click="Preset_Click" Tag="{x:Bind}" HorizontalAlignment="Stretch" />
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+                </StackPanel>
+            </ContentControl>
+        </ScrollViewer>
+
+        <ScrollViewer x:Name="MotionView" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Spacing="14" Padding="4,0,12,8">
+                <TextBlock Text="当前外观没有动画。可以在资源库里换一个会动的场景，或者添加背景图片后开启自动滚动。"
+                           Style="{StaticResource CardDescriptionStyle}"
+                           Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.NoMotionSettings), Mode=OneWay}" />
+                <ui:SliderRow Title="场景动画速度（0 为静止）" Minimum="0" Maximum="200" Step="5" Unit="%"
+                              Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneMoves), Mode=OneWay}"
+                              Value="{x:Bind ViewModel.SceneSpeedPercent, Mode=TwoWay}" />
+                <ContentControl IsTabStop="False" HorizontalContentAlignment="Stretch"
+                                IsEnabled="{x:Bind ViewModel.DecorationEditable, Mode=OneWay}"
+                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasBackground), Mode=OneWay}">
+                    <StackPanel Spacing="14">
+                        <ui:SettingRow Title="背景图片自动滚动">
+                            <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.BackgroundScroll, Mode=TwoWay}" />
+                        </ui:SettingRow>
+                        <ui:SliderRow Title="滚动速度" Minimum="2" Maximum="80" Step="1" Unit="px/s"
+                                      Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowScrollSpeed), Mode=OneWay}"
+                                      Value="{x:Bind ViewModel.BackgroundScrollSpeed, Mode=TwoWay}" />
+                    </StackPanel>
+                </ContentControl>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

@@ -1,0 +1,78 @@
+using System.ComponentModel;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using SuzuSettings.Models;
+using SuzuSettings.ViewModels;
+
+namespace SuzuSettings.Pages;
+
+/// <summary>绘境画布下面的面板，由 <see cref="AppearancePage"/> 放置。</summary>
+public sealed partial class AppearanceStudioPanel : UserControl
+{
+    public AppearanceStudioPanel()
+    {
+        InitializeComponent();
+    }
+
+    public AppearanceViewModel? ViewModel { get; private set; }
+
+    public static Thickness Indent(bool isGroup) => new(isGroup ? 0 : 20, 0, 0, 0);
+    public static double Dim(bool shown) => shown ? 1 : 0.5;
+    public static string Eye(bool shown) => shown ? "\uE7B3" : "\uED1A";
+
+    public void Attach(AppearanceViewModel? viewModel)
+    {
+        ViewModel = viewModel;
+        Bindings.Update();
+        Scenes.Attach(viewModel);
+        if (viewModel != null) viewModel.PropertyChanged += OnViewModelChanged;
+    }
+
+    public void Detach()
+    {
+        if (ViewModel != null) ViewModel.PropertyChanged -= OnViewModelChanged;
+        Scenes.Detach();
+        Bindings.StopTracking();
+    }
+
+    /// <summary>在画布上点选后，把对应的一行滚到看得见的地方。</summary>
+    private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AppearanceViewModel.SelectedElement) && ViewModel is { } vm)
+            StructureView.ScrollIntoView(vm.Structure[vm.SelectedElementIndex]);
+    }
+
+    private void Tab_Checked(object sender, RoutedEventArgs e)
+    {
+        if (MotionView is null) return;   // 初始化期间
+        StructureView.Visibility = sender == StructureTab ? Visibility.Visible : Visibility.Collapsed;
+        LibraryView.Visibility = sender == LibraryTab ? Visibility.Visible : Visibility.Collapsed;
+        MotionView.Visibility = sender == MotionTab ? Visibility.Visible : Visibility.Collapsed;
+        Scenes.IsOpen = sender == LibraryTab;
+    }
+
+    private void Eye_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: StructureItem item }) item.Toggle();
+    }
+
+    private void Preset_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: AppearancePreset preset }) ViewModel?.ApplyPresetCommand.Execute(preset);
+    }
+
+    private async void Add_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { } vm || sender is not FrameworkElement { Tag: string tag }) return;
+        try
+        {
+            if (await AppearanceDecorForm.PickImageAsync() is string path)
+                await vm.AddImageAsync(Enum.Parse<CanvasElement>(tag), path);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceError($"添加图片失败：{ex}");
+            vm.ReportError("添加失败", ex.Message);
+        }
+    }
+}

@@ -9,7 +9,7 @@
                     IsEnabled="{x:Bind ViewModel.DecorationEditable, Mode=OneWay}">
         <StackPanel Spacing="10">
             <ui:SettingRow Title="导入方式">
-                <ComboBox Width="140" SelectedIndex="{x:Bind ViewModel.FrameModeIndex, Mode=TwoWay}">
+                <ComboBox SelectedIndex="{x:Bind ViewModel.FrameModeIndex, Mode=TwoWay}">
                     <ComboBoxItem Content="整张图" />
                     <ComboBoxItem Content="分块" />
                 </ComboBox>
@@ -43,7 +43,7 @@
                     <ui:SliderRow Title="距底部" Minimum="0" Maximum="128" Step="1" Unit="px" Value="{x:Bind ViewModel.FrameSliceBottom, Mode=TwoWay}" />
                     <ui:SliderRow Title="距左侧" Minimum="0" Maximum="128" Step="1" Unit="px" Value="{x:Bind ViewModel.FrameSliceLeft, Mode=TwoWay}" />
                     <ui:SettingRow Title="铺设方式">
-                        <ComboBox Width="140" SelectedIndex="{x:Bind ViewModel.FrameEdgeIndex, Mode=TwoWay}">
+                        <ComboBox SelectedIndex="{x:Bind ViewModel.FrameEdgeIndex, Mode=TwoWay}">
                             <ComboBoxItem Content="平铺" />
                             <ComboBoxItem Content="拉伸" />
                         </ComboBox>
@@ -95,7 +95,7 @@
                 </ui:SettingRow>
                 <StackPanel Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SelectedPieceExists), Mode=OneWay}">
                     <ui:SettingRow Title="铺设方式" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowPieceEdge), Mode=OneWay}">
-                        <ComboBox Width="140" SelectedIndex="{x:Bind ViewModel.PieceEdgeIndex, Mode=TwoWay}">
+                        <ComboBox SelectedIndex="{x:Bind ViewModel.PieceEdgeIndex, Mode=TwoWay}">
                             <ComboBoxItem Content="平铺" />
                             <ComboBoxItem Content="拉伸" />
                         </ComboBox>

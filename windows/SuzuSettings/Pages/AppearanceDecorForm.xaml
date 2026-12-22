@@ -29,7 +29,7 @@
                 </ui:SettingRow>
                 <StackPanel Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasBackground), Mode=OneWay}">
                     <ui:SettingRow Title="填充方式">
-                        <ComboBox Width="140" SelectedIndex="{x:Bind ViewModel.BackgroundFitIndex, Mode=TwoWay}">
+                        <ComboBox SelectedIndex="{x:Bind ViewModel.BackgroundFitIndex, Mode=TwoWay}">
                             <ComboBoxItem Content="适应高度" />
                             <ComboBoxItem Content="铺满" />
                             <ComboBoxItem Content="完整显示" />
@@ -38,14 +38,14 @@
                     </ui:SettingRow>
                     <StackPanel Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowBackgroundAlign), Mode=OneWay}">
                         <ui:SettingRow Title="对齐">
-                            <ComboBox Width="140" SelectedIndex="{x:Bind ViewModel.BackgroundAlignIndex, Mode=TwoWay}">
+                            <ComboBox SelectedIndex="{x:Bind ViewModel.BackgroundAlignIndex, Mode=TwoWay}">
                                 <ComboBoxItem Content="左对齐" />
                                 <ComboBoxItem Content="居中" />
                                 <ComboBoxItem Content="右对齐" />
                             </ComboBox>
                         </ui:SettingRow>
                         <ui:SettingRow Title="图片宽度不足时">
-                            <ComboBox Width="140" SelectedIndex="{x:Bind ViewModel.BackgroundRepeatIndex, Mode=TwoWay}">
+                            <ComboBox SelectedIndex="{x:Bind ViewModel.BackgroundRepeatIndex, Mode=TwoWay}">
                                 <ComboBoxItem Content="显示底色" />
                                 <ComboBoxItem Content="重复平铺" />
                             </ComboBox>
@@ -94,7 +94,7 @@
                     <ui:SliderRow Title="缩放" Minimum="40" Maximum="400" Step="5" Unit="%"
                                   Value="{x:Bind ViewModel.WidgetScalePercent, Mode=TwoWay}" />
                     <ui:SettingRow Title="对齐方式">
-                        <ComboBox Width="140" SelectedIndex="{x:Bind ViewModel.WidgetAnchorIndex, Mode=TwoWay}">
+                        <ComboBox SelectedIndex="{x:Bind ViewModel.WidgetAnchorIndex, Mode=TwoWay}">
                             <ComboBoxItem Content="左侧" />
                             <ComboBoxItem Content="居中" />
                             <ComboBoxItem Content="右侧" />

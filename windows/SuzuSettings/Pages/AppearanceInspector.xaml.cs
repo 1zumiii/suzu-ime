@@ -1,6 +1,5 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using SuzuSettings.Models;
 using SuzuSettings.ViewModels;
 using SuzuSettings.Views;
 
@@ -37,11 +36,6 @@ public sealed partial class AppearanceInspector : UserControl
     private void Swatch_ColorPicked(object? sender, string hex)
     {
         if (sender is ColorSwatchButton swatch) ViewModel?.SetColor(swatch.Key, hex);
-    }
-
-    private void Preset_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is FrameworkElement { Tag: AppearancePreset preset }) ViewModel?.ApplyPresetCommand.Execute(preset);
     }
 
     private void ResetSceneColors_Click(object sender, RoutedEventArgs e) => ViewModel?.ResetSceneColors();

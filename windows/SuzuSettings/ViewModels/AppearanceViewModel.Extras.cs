@@ -52,6 +52,8 @@ public sealed partial class AppearanceViewModel
             NotifyPieces(cellsChanged: false);
         }
         NotifySummaries();
+        OnPropertyChanged(nameof(HasMotionSettings));
+        OnPropertyChanged(nameof(NoMotionSettings));
     }
 
     /// <summary>整体换了一份外观：所有绑定都重读。</summary>

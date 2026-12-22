@@ -32,6 +32,7 @@ public class CanvasTests
         var vm = new AppearanceViewModel(_service, _feedback, new CountingBusy());
         Assert.Equal(Enum.GetValues<CanvasElement>().Length, vm.ElementNames.Count);
         Assert.Equal("选中框", vm.ElementNames[(int)CanvasElement.Highlight]);
+        Assert.All(vm.Structure.Select((item, i) => (item, i)), p => Assert.Equal(p.i, (int)p.item.Element));
         vm.SelectedElementIndex = -1;   // 下拉框重建时会短暂给 -1
         Assert.Equal(CanvasElement.Overall, vm.SelectedElement);
     }
@@ -78,6 +79,40 @@ public class CanvasTests
         Assert.Equal(new[] { CanvasElement.Background, CanvasElement.Panel }, CanvasHit.At(all, 300, 115, 0));
         Assert.DoesNotContain(CanvasHit.Compose(Native, new CanvasPanel(20, 40, 400, 80, 2), decor with { Enabled = false }),
             r => r.Element is CanvasElement.Widget or CanvasElement.Background);
+    }
+
+    [Fact]
+    public async Task Structure_eyes_hide_and_show_and_follow_undo()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        StructureItem Row(CanvasElement e) => vm.Structure[(int)e];
+        Assert.False(Row(CanvasElement.Panel).CanHide);
+        Assert.Equal("未设置", Row(CanvasElement.Widget).Detail);
+
+        foreach (CanvasElement e in new[] { CanvasElement.Comment, CanvasElement.Preedit, CanvasElement.AiBadge, CanvasElement.Pager, CanvasElement.Decor })
+        {
+            bool shown = Row(e).Shown;
+            Row(e).Toggle();
+            Assert.Equal(!shown, Row(e).Shown);
+            await vm.PendingSave;
+            vm.UndoCommand.Execute(null);
+            Assert.Equal(shown, Row(e).Shown);
+            await vm.PendingSave;
+        }
+
+        vm.ShowPreedit = false;
+        vm.ShowAiBadge = true;
+        Assert.Equal("随输入码显示", Row(CanvasElement.AiBadge).Detail);
+    }
+
+    [Fact]
+    public async Task Failed_image_import_turns_decorations_back_off()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        _service.SkinImporter = _ => new SkinImportResult(false, "坏图");
+        await vm.AddImageAsync(CanvasElement.Widget, "x.png");
+        Assert.False(vm.DecorationsEnabled);
+        Assert.Equal(CanvasElement.Overall, vm.SelectedElement);
     }
 
     [Fact]

@@ -4,15 +4,17 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ui="using:SuzuSettings.Views"
     xmlns:local="using:SuzuSettings.Pages">
-    <!-- 方寸绘境：左边画布，右边是选中元素的设置。窗口窄时设置移到画布下面（Page_SizeChanged）。 -->
+    <!-- 方寸绘境：左上画布，左下场景结构等三个标签，右边是选中元素的设置。窗口窄时设置移到最下面（Root_SizeChanged）。 -->
     <Page.KeyboardAccelerators>
         <KeyboardAccelerator Key="Z" Modifiers="Control" Invoked="Undo_Invoked" />
         <KeyboardAccelerator Key="Y" Modifiers="Control" Invoked="Redo_Invoked" />
         <KeyboardAccelerator Key="Z" Modifiers="Control,Shift" Invoked="Redo_Invoked" />
     </Page.KeyboardAccelerators>
-    <Grid x:Name="Root" ColumnSpacing="12" RowSpacing="12" SizeChanged="Root_SizeChanged">
+    <Grid x:Name="Root" ColumnSpacing="12" SizeChanged="Root_SizeChanged">
         <Grid.RowDefinitions>
-            <RowDefinition x:Name="CanvasRow" Height="*" />
+            <RowDefinition x:Name="CanvasRow" Height="6*" MinHeight="170" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition x:Name="StudioRow" Height="5*" MinHeight="120" />
             <RowDefinition x:Name="InspectorRow" Height="0" />
         </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
@@ -21,11 +23,10 @@
         </Grid.ColumnDefinitions>
 
         <Border Style="{StaticResource SettingsCardStyle}" Padding="12">
-            <Grid RowSpacing="10">
+            <Grid RowSpacing="8">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
-                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
@@ -76,12 +77,19 @@
                     </Button>
                 </Grid>
                 <ui:PreviewCanvas x:Name="Stage" Grid.Row="1" />
-                <TextBlock Grid.Row="2" Style="{StaticResource CardDescriptionStyle}" HorizontalAlignment="Center"
-                           Text="点哪里就设置哪里，同一处再点一次选中下面一层。" />
+                <TextBlock Grid.Row="1" Style="{StaticResource CardDescriptionStyle}" IsHitTestVisible="False" Opacity="0.8"
+                           HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,6"
+                           Text="点击元素进行编辑，再点一次选中下面一层" />
             </Grid>
         </Border>
 
-        <Border x:Name="InspectorCard" Grid.Column="1" Style="{StaticResource SettingsCardStyle}" Padding="0">
+        <ui:RowSplitter x:Name="Splitter" Grid.Row="1" />
+
+        <Border Grid.Row="2" Style="{StaticResource SettingsCardStyle}" Padding="12">
+            <local:AppearanceStudioPanel x:Name="Studio" />
+        </Border>
+
+        <Border x:Name="InspectorCard" Grid.Column="1" Grid.RowSpan="3" Style="{StaticResource SettingsCardStyle}" Padding="0">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />

@@ -6,7 +6,10 @@ using SuzuSettings.Services;
 
 namespace SuzuSettings.Views;
 
-/// <summary>属性栏里的一行：左边标题（可带一行说明），右边控件。</summary>
+/// <summary>
+/// 属性栏里的一项：标题（可带一行说明）和控件。下拉框和数值框放在标题下面、占满宽度，
+/// 开关和按钮放在标题右边。
+/// </summary>
 [ContentProperty(Name = nameof(Control))]
 public sealed class SettingRow : UserControl
 {
@@ -17,24 +20,26 @@ public sealed class SettingRow : UserControl
         nameof(Description), typeof(string), typeof(SettingRow), new PropertyMetadata("", (d, _) => ((SettingRow)d).Refresh()));
 
     public static readonly DependencyProperty ControlProperty = DependencyProperty.Register(
-        nameof(Control), typeof(object), typeof(SettingRow), new PropertyMetadata(null, (d, e) => ((SettingRow)d)._right.Content = e.NewValue));
+        nameof(Control), typeof(object), typeof(SettingRow), new PropertyMetadata(null, (d, _) => ((SettingRow)d).PlaceControl()));
 
     private readonly TextBlock _title = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _description = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
     private readonly ContentPresenter _right = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly Grid _grid = new() { ColumnSpacing = 12 };
 
     public SettingRow()
     {
         var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
         left.Children.Add(_title);
         left.Children.Add(_description);
-        var grid = new Grid { ColumnSpacing = 16, MinHeight = 36 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.Children.Add(left);
-        Grid.SetColumn(_right, 1);
-        grid.Children.Add(_right);
-        Content = grid;
+        _grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _grid.Children.Add(left);
+        _grid.Children.Add(_right);
+        PlaceControl();
+        Content = _grid;
         ApplyBrushes();
         ActualThemeChanged += (_, _) => ApplyBrushes();
         Refresh();
@@ -56,6 +61,25 @@ public sealed class SettingRow : UserControl
     {
         get => GetValue(ControlProperty);
         set => SetValue(ControlProperty, value);
+    }
+
+    private void PlaceControl()
+    {
+        bool below = Control is ComboBox or NumberBox;
+        if (below)
+        {
+            var field = (FrameworkElement)Control!;
+            field.Width = double.NaN;
+            field.HorizontalAlignment = HorizontalAlignment.Stretch;
+        }
+        _right.Content = Control;
+        _right.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        _grid.RowSpacing = below ? 8 : 0;
+        _grid.MinHeight = below ? 0 : 36;
+        Grid.SetRow(_right, below ? 1 : 0);
+        Grid.SetColumn(_right, below ? 0 : 1);
+        Grid.SetColumnSpan(_right, below ? 2 : 1);
+        Refresh();
     }
 
     private void ApplyBrushes() => _description.Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush", ThemeBrushes.ThemeOf(this));

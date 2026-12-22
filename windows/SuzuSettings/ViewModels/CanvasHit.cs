@@ -2,11 +2,10 @@ using SuzuSettings.Models;
 
 namespace SuzuSettings.ViewModels;
 
-/// <summary>绘境画布上可以单独设置的元素。顺序就是元素下拉框的顺序。</summary>
+/// <summary>绘境画布上可以单独设置的元素。顺序就是场景结构和元素下拉框的顺序。</summary>
 public enum CanvasElement
 {
     Overall,
-    Scene,
     Panel,
     Highlight,
     Text,
@@ -16,6 +15,8 @@ public enum CanvasElement
     Preedit,
     AiBadge,
     Pager,
+    Scene,
+    Decor,
     Background,
     Widget,
     Frame,

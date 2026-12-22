@@ -3,35 +3,16 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ui="using:SuzuSettings.Views"
-    xmlns:models="using:SuzuSettings.Models"
     xmlns:local="using:SuzuSettings.Pages">
     <!-- 绘境右侧的属性栏：每个元素一段，只显示选中的那段。背景图片、小挂件、边缘装饰在 AppearanceDecorForm。 -->
     <StackPanel>
         <ContentControl IsTabStop="False" HorizontalContentAlignment="Stretch"
                         IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}">
             <StackPanel>
-                <!-- 整体 -->
+                <!-- 候选窗 -->
                 <StackPanel Spacing="14" Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Overall'), Mode=OneWay}">
-                    <StackPanel Spacing="8">
-                        <TextBlock Text="配色预设" />
-                        <ItemsRepeater ItemsSource="{x:Bind ViewModel.Presets, Mode=OneWay}">
-                            <ItemsRepeater.Layout>
-                                <UniformGridLayout MinItemWidth="140" MinColumnSpacing="8" MinRowSpacing="8" ItemsStretch="Fill" />
-                            </ItemsRepeater.Layout>
-                            <ItemsRepeater.ItemTemplate>
-                                <DataTemplate x:DataType="models:AppearancePreset">
-                                    <Button Content="{x:Bind Name}" Click="Preset_Click" Tag="{x:Bind}" HorizontalAlignment="Stretch" Padding="10,4" FontSize="12" />
-                                </DataTemplate>
-                            </ItemsRepeater.ItemTemplate>
-                        </ItemsRepeater>
-                    </StackPanel>
-                    <ui:SettingRow Title="场景主题">
-                        <ComboBox Width="190"
-                                  ItemsSource="{x:Bind ViewModel.SceneChoices, Mode=OneWay}"
-                                  SelectedIndex="{x:Bind ViewModel.SceneIndex, Mode=TwoWay}" />
-                    </ui:SettingRow>
                     <ui:SettingRow Title="配色方案" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneInactive), Mode=OneWay}">
-                        <ComboBox Width="140" SelectedIndex="{x:Bind ViewModel.ThemeIndex, Mode=TwoWay}">
+                        <ComboBox SelectedIndex="{x:Bind ViewModel.ThemeIndex, Mode=TwoWay}">
                             <ComboBoxItem Content="跟随系统" />
                             <ComboBoxItem Content="浅色" />
                             <ComboBoxItem Content="深色" />
@@ -39,40 +20,25 @@
                         </ComboBox>
                     </ui:SettingRow>
                     <ui:SettingRow Title="字体">
-                        <ComboBox Width="190"
-                                  ItemsSource="{x:Bind ViewModel.FontChoices, Mode=OneWay}"
+                        <ComboBox ItemsSource="{x:Bind ViewModel.FontChoices, Mode=OneWay}"
                                   SelectedItem="{x:Bind ViewModel.SelectedFontChoice, Mode=TwoWay}" />
                     </ui:SettingRow>
                     <ui:SettingRow Title="排列方向">
-                        <ComboBox Width="140" SelectedIndex="{x:Bind ViewModel.LayoutIndex, Mode=TwoWay}">
+                        <ComboBox SelectedIndex="{x:Bind ViewModel.LayoutIndex, Mode=TwoWay}">
                             <ComboBoxItem Content="横排" />
                             <ComboBoxItem Content="竖排" />
                         </ComboBox>
                     </ui:SettingRow>
                     <ui:SettingRow Title="每页候选数">
-                        <NumberBox Minimum="3" Maximum="9" Width="120" SpinButtonPlacementMode="Inline"
+                        <NumberBox Minimum="3" Maximum="9" SpinButtonPlacementMode="Inline"
                                    Value="{x:Bind ViewModel.PageSizeInput, Mode=TwoWay}" />
-                    </ui:SettingRow>
-                    <TextBlock Text="显示内容" Style="{StaticResource SectionTitleStyle}" Margin="0,8,0,0" />
-                    <ui:SettingRow Title="输入码" Description="关闭后拼音只在输入处显示。">
-                        <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.ShowPreedit, Mode=TwoWay}" />
-                    </ui:SettingRow>
-                    <ui:SettingRow Title="注释与标识">
-                        <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.ShowComment, Mode=TwoWay}" />
-                    </ui:SettingRow>
-                    <ui:SettingRow Title="AI 状态">
-                        <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.ShowAiBadge, Mode=TwoWay}" />
-                    </ui:SettingRow>
-                    <ui:SettingRow Title="翻页箭头">
-                        <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.ShowPagination, Mode=TwoWay}" />
                     </ui:SettingRow>
                 </StackPanel>
 
                 <!-- 场景 -->
                 <StackPanel Spacing="14" Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Scene'), Mode=OneWay}">
                     <ui:SettingRow Title="场景主题" Description="由渲染引擎实时绘制底板、光影和动画。">
-                        <ComboBox Width="170"
-                                  ItemsSource="{x:Bind ViewModel.SceneChoices, Mode=OneWay}"
+                        <ComboBox ItemsSource="{x:Bind ViewModel.SceneChoices, Mode=OneWay}"
                                   SelectedIndex="{x:Bind ViewModel.SceneIndex, Mode=TwoWay}" />
                     </ui:SettingRow>
                     <TextBlock Text="场景文件缺失或有误，已按普通样式显示。" TextWrapping="Wrap"
@@ -85,7 +51,7 @@
                     </StackPanel>
                 </StackPanel>
 
-                <!-- 候选框 -->
+                <!-- 底板 -->
                 <StackPanel Spacing="14" Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Panel'), Mode=OneWay}">
                     <ui:ColorSwatchButton Title="背景颜色" Key="panel_bg" ColorPicked="Swatch_ColorPicked" Hex="{x:Bind ViewModel.DisplayColors.PanelBackground, Mode=OneWay}" />
                     <ui:SliderRow Title="圆角半径" Minimum="0" Maximum="16" Step="1" Unit="px" Value="{x:Bind ViewModel.CornerRadius, Mode=TwoWay}" />
@@ -106,7 +72,7 @@
                         </StackPanel>
                         <TextBlock Text="阴影" Style="{StaticResource SectionTitleStyle}" Margin="0,8,0,0" />
                         <ui:SettingRow Title="候选框阴影">
-                            <ComboBox Width="140" SelectedIndex="{x:Bind ViewModel.ShadowModeIndex, Mode=TwoWay}">
+                            <ComboBox SelectedIndex="{x:Bind ViewModel.ShadowModeIndex, Mode=TwoWay}">
                                 <ComboBoxItem Content="系统默认" />
                                 <ComboBoxItem Content="自定义" />
                                 <ComboBoxItem Content="无" />
@@ -158,8 +124,7 @@
                 <StackPanel Spacing="14" Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Text HighlightText'), Mode=OneWay}">
                     <ui:SliderRow Title="字号（全部候选）" Minimum="12" Maximum="24" Step="0.5" Unit="pt" Value="{x:Bind ViewModel.FontSize, Mode=TwoWay}" />
                     <ui:SettingRow Title="字体">
-                        <ComboBox Width="190"
-                                  ItemsSource="{x:Bind ViewModel.FontChoices, Mode=OneWay}"
+                        <ComboBox ItemsSource="{x:Bind ViewModel.FontChoices, Mode=OneWay}"
                                   SelectedItem="{x:Bind ViewModel.SelectedFontChoice, Mode=TwoWay}" />
                     </ui:SettingRow>
                 </StackPanel>
@@ -207,6 +172,8 @@
                     <ui:SettingRow Title="显示" Description="在候选框右上角显示 ✦ AI、AI… 或 AI 暂停。">
                         <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.ShowAiBadge, Mode=TwoWay}" />
                     </ui:SettingRow>
+                    <TextBlock Text="和输入码在同一行，要先显示输入码。" Style="{StaticResource CardDescriptionStyle}"
+                               Visibility="{x:Bind ui:UiConverters.ToCollapsedWhen(ViewModel.ShowPreedit), Mode=OneWay}" />
                     <StackPanel Spacing="8" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowAiBadge), Mode=OneWay}">
                         <ui:ColorSwatchButton Title="颜色" Key="color_ai_badge" ColorPicked="Swatch_ColorPicked" Hex="{x:Bind ViewModel.AiBadgeDisplayColor, Mode=OneWay}" />
                         <Button Content="恢复跟随配色" Padding="10,4" FontSize="12" HorizontalAlignment="Right"
@@ -229,6 +196,6 @@
             </StackPanel>
         </ContentControl>
         <local:AppearanceDecorForm x:Name="DecorForm"
-                                   Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Background Widget Frame'), Mode=OneWay}" />
+                                   Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Decor Background Widget Frame'), Mode=OneWay}" />
     </StackPanel>
 </UserControl>
