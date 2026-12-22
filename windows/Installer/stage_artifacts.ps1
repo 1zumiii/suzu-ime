@@ -142,10 +142,10 @@ if (Test-Path $dictsJson) {
   Copy-Item -Path $dictsJson -Destination (Join-Path $shareDir "dicts.json") -Force
 }
 
-# 场景主题：数据和模型与引擎分开，候选窗和设置预览从 share\scenes 读取
+# 绘境“添加元素”里的 3D 模型，候选窗和设置预览从 share\scenes 读取。概念主题只用于验证渲染，不随包发布
 $scenesDir = Join-Path $shareDir "scenes"
 New-Item -ItemType Directory -Force -Path $scenesDir | Out-Null
-Copy-Item -Path (Join-Path $repoRoot "core\render\themes\*") -Include "*.json", "*.glb" -Destination $scenesDir -Force
+Copy-Item -Path (Join-Path $repoRoot "core\render\themes\*") -Include "*.glb" -Destination $scenesDir -Force
 
 # 内置候选字体：霞鹜新晰黑 v1.309（IPA Font License 1.0，原样再分发须附许可证）。
 # 候选窗和设置预览从 share\fonts 私下加载，不装进系统字体目录。

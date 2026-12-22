@@ -140,7 +140,7 @@
                     <FontIcon Glyph="&#xE768;" FontSize="22" Foreground="{ThemeResource TextFillColorTertiaryBrush}" HorizontalAlignment="Center" />
                     <TextBlock Text="当前外观暂无动态效果" FontSize="13" FontWeight="SemiBold"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
-                    <TextBlock Text="可以换带动画的场景主题，或添加光环、3D 模型。"
+                    <TextBlock Text="可以添加光环或 3D 模型。"
                                Style="{StaticResource CardDescriptionStyle}" TextAlignment="Center" HorizontalAlignment="Center" />
                 </StackPanel>
 

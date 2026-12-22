@@ -44,6 +44,8 @@
 | 用户目录 | `%LOCALAPPDATA%\Suzu\rime\scenes\` | `~/Library/Application Support/Suzu/scenes/` |
 | 安装目录 | `<安装目录>\share\scenes\` | `Suzu.app/Contents/Resources/scenes/` |
 
+本目录的主题是概念稿，用来验证渲染效果，不随安装包发布。安装包只带其中的 `.glb` 模型。
+
 主题引用的模型先在主题文件所在目录查找，找不到时再到安装目录查找。
 
 在设置页里改动场景的灯光、模型、光环或光晕时，会在用户目录另存一份 `my-<原主题>-<编号>.json`，之后都改这一份，原主题不变。这份文件引用安装目录里的模型，因此安装目录里的 `.glb` 不要改名或删除。
