@@ -215,7 +215,7 @@ public sealed class PreviewCanvas : UserControl
         uint dpi = (uint)Math.Max(96, Math.Round(96.0 * scale));
         string json = JsonSerializer.Serialize(AppearanceFormat.ToFlat(vm.ToSettings()));
         NativePreviewRenderer.SetSceneDraft(vm.SceneDraft);
-        bool ok = NativePreviewRenderer.TryRender(json, vm.UserDir, dpi, vm.SystemIsDark, vm.EffectivePageSize, out var frame) &&
+        bool ok = NativePreviewRenderer.TryRender(json, vm.UserDir, dpi, vm.SystemIsDark, vm.EffectivePageSize, out var frame, _frame?.PbgraPixels) &&
                   frame is not null;
         _stage.Visibility = ok ? Visibility.Visible : Visibility.Collapsed;
         _unavailable.Visibility = ok ? Visibility.Collapsed : Visibility.Visible;

@@ -116,13 +116,15 @@ public static class NativePreviewRenderer
         return System.Text.Encoding.UTF8.GetString(error, 0, Math.Max(0, Array.IndexOf(error, (byte)0)));
     }
 
+    /// <param name="reuse">上一帧的像素，大小相同时直接写进去；调用后上一帧不能再用。逐帧重画时免得每帧新建一整张图。</param>
     public static bool TryRender(
         string appearanceJson,
         string? userDir,
         uint dpi,
         bool systemDark,
         int pageSize,
-        out NativePreviewFrame? frame)
+        out NativePreviewFrame? frame,
+        byte[]? reuse = null)
     {
         frame = null;
         var (render, free, _, regions, parts, _, _) = NativeApi.Value;
@@ -143,7 +145,7 @@ public static class NativePreviewRenderer
                 return false;
             }
 
-            byte[] pixels = new byte[res.PbgraSize];
+            byte[] pixels = reuse?.Length == res.PbgraSize ? reuse : new byte[res.PbgraSize];
             Marshal.Copy(res.PbgraPixels, pixels, 0, (int)res.PbgraSize);
             frame = new NativePreviewFrame(
                 res.FullW, res.FullH, res.PanelX, res.PanelY, res.PanelW, res.PanelH, pixels,
