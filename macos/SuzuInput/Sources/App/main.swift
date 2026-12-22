@@ -2,7 +2,7 @@ import AppKit
 import InputMethodKit
 import os
 
-// 自检：不注册输入法，只确认 Swift → C ABI → librime 这条链路能通
+// 自检：不注册输入法，只确认 Swift → C ABI → 输入引擎这条链路能通
 if CommandLine.arguments.contains("--handshake") {
     exit(CoreBridge.runHandshakeCheck() ? 0 : 1)
 }

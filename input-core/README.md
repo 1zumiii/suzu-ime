@@ -1,16 +1,19 @@
 # Suzu Input Core
 
-Suzu 独立客户端的跨平台输入核心。平台前端（macOS 的 IMK、Windows 的 TSF 服务）只通过 [`include/suzu_core.h`](include/suzu_core.h) 的窄 C ABI 调用它。核心封装 librime 会话、原生候选管线、进程内推理、AI 熔断和设置读写，Rime 是唯一数据源。
+Suzu 独立客户端的跨平台输入核心。平台前端（macOS 的 IMK、Windows 的 TSF 服务）只通过 [`include/suzu_core.h`](include/suzu_core.h) 的窄 C ABI 调用它。核心封装输入引擎、候选管线、进程内推理、AI 熔断和设置读写。
+
+输入引擎有两个。新引擎自己合并配置、读词典，不需要 librime，macOS 只用它。旧引擎基于 librime，由 `SUZU_INPUT_CORE_WITH_RIME` 控制是否编译，Windows 目前仍默认使用。
 
 ## 构成
 
 产物是一个动态库，macOS 上是 `libsuzu_input_core.dylib`，Windows 上沿用旧文件名 `rime_llm.dll`，包含：
 
 - C ABI 的实现（`src/`）。
-- 原生候选管线（`src/native/`）：按键先经 Suzu 的处理器，再交给 Rime。候选由 Rime 的菜单经方案工具（`core/addons`）、最近使用和 AI 重排（`core/logic`）得出。方案里 Suzu 的组件与方案工具是占位组件 `suzu_native_*`，由打包脚本从 rime-suzu 的 `lua_*` 组件换成，列表下标不变。
+- 新引擎的接入层（`src/hollow/`）：会话在 `core/session`，配置合并在 `core/config`，词图搜索在 `core/input`。用过的配置与词库变了会在后台重新准备，没有组字时换上。用户目录里的方案或词典用不了时，改用安装包自带的，修好后自动换回来。
+- 旧引擎的候选管线（`src/native/`）：按键先经 Suzu 的处理器，再交给 Rime。候选由 Rime 的菜单经方案工具（`core/addons`）、最近使用和 AI 重排（`core/logic`）得出。方案里 Suzu 的组件与方案工具是占位组件 `suzu_native_*`，由打包脚本从 rime-suzu 的 `lua_*` 组件换成，列表下标不变。
 - 进程内推理核心 `core/runtime`，静态链入，含 llama.cpp。
 
-本库直接链接 librime 和 librime-octagram，不加载 librime-lua。原生管线用到 librime 的 C++ 接口，编译时要 librime 1.18.0 源码与 boost 1.92.0 的头文件。
+编译旧引擎时，本库直接链接 librime 和 librime-octagram，不加载 librime-lua。旧引擎的管线用到 librime 的 C++ 接口，编译时要 librime 1.18.0 源码与 boost 1.92.0 的头文件。
 
 ## 目录结构
 
@@ -18,8 +21,9 @@ Suzu 独立客户端的跨平台输入核心。平台前端（macOS 的 IMK、Wi
 |---|---|
 | `include/suzu_core.h` | 对前端公开的 C ABI，唯一的公开头文件 |
 | `src/api/` | C ABI 的实现（`c_api.cpp`）、核心与会话的内部结构（`core_internal.h`）和事件投递队列 |
-| `src/rime/` | librime 后端：会话与按键（`rime_backend.cpp`）、快照组装、配置转 JSON、候选异常诊断。`rime_state.h` 是这几个文件共用的内部状态 |
-| `src/native/` | 原生候选管线：会话（`session.cpp`）、librime C++ 接口的适配（`rime_cxx.cpp`），Windows 上补 `rime.dll` 没导出的方法（`rime_win_compat.cpp`） |
+| `src/hollow/` | 新引擎的接入层：后台准备与换上（`backend.cpp`）、不带 librime 时的入口（`entry.cpp`）、旧用户词库的导入（`legacy_db.cpp`，用只读的 `level_db.cpp` 读取，不改动原文件） |
+| `src/rime/` | 旧引擎的后端：会话与按键（`rime_backend.cpp`）、配置转 JSON、候选异常诊断；以及两个引擎共用的快照组装、误删词列表与内部状态（`rime_state.h`） |
+| `src/native/` | 旧引擎的候选管线：会话（`session.cpp`）、librime C++ 接口的适配（`rime_cxx.cpp`），Windows 上补 `rime.dll` 没导出的方法（`rime_win_compat.cpp`） |
 | `src/ai/` | AI 熔断（`ai_breaker.cpp`）、推理后端（`inproc_backend.cpp`）和宿主上文推入（`ctxlink_host.cpp`，实现 `core/platform/ctxlink.h`） |
 | `src/settings/` | 设置读写（`suzu_settings_*`） |
 | `src/util/` | 最小 JSON 读写 |
@@ -30,6 +34,8 @@ Suzu 独立客户端的跨平台输入核心。平台前端（macOS 的 IMK、Wi
 源码里的 `#include` 一律从 `src/` 写起，如 `#include "rime/rime_backend.h"`。推理核心的头文件从 `core/` 写起，如 `runtime/engine.h`。
 
 ## 依赖
+
+只构建新引擎时只需要 llama.cpp，其余三项编译旧引擎才用到。
 
 | 依赖 | 版本 | 位置 |
 |---|---|---|
@@ -64,8 +70,9 @@ ctest --test-dir tmp/build-input-core
 
 | 选项 | 默认 | 说明 |
 |---|---|---|
-| `SUZU_INPUT_CORE_WITH_RIME` | `ON` | 链接 librime |
-| `SUZU_INPUT_CORE_WITH_AI` | `ON` | 链入推理核心与原生候选管线，需要 `WITH_RIME` |
+| `SUZU_INPUT_CORE_WITH_AI` | `ON` | 链入新引擎与推理核心 |
+| `SUZU_INPUT_CORE_WITH_RIME` | `ON` | 另外编译旧引擎并链接 librime。macOS 客户端设为 `OFF` |
+| `SUZU_ENGINE_HOLLOW` | `OFF` | 编译了旧引擎时，默认用新引擎 |
 | `SUZU_INPUT_CORE_TESTS` | `ON` | 构建 ABI 冒烟测试、单元测试、熔断故障注入与端到端输入测试 |
 
 macOS 前端工程见 [`macos/`](../macos/README.md)，它用 `add_subdirectory` 引入本目录。

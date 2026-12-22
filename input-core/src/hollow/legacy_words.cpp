@@ -40,11 +40,13 @@ std::string legacy_signature(const std::string & user_dir, const std::string & n
 
 LegacyWords parse_snapshot(const std::string & text, const std::string & prefix) {
     LegacyWords w;
+    w.damaged = true;                            // 看到类型行才算数
     for (size_t at = 0; at < text.size();) {
         const size_t end = std::min(text.find('\n', at), text.size());
         std::string line = text.substr(at, end - at);
         at = end + 1;
         if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line == "#@/db_type\tuserdb") w.damaged = false;
         if (line.compare(0, 8, "#@/tick\t") == 0) w.tick = std::strtoull(line.c_str() + 8, nullptr, 10);
         if (line.empty() || line[0] == '#') continue;
         const size_t a = line.find('\t'), b = a == std::string::npos ? a : line.find('\t', a + 1);

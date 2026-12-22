@@ -72,7 +72,7 @@ typedef struct SuzuBuildInfo {
   const char *core_version;      /* 例如 "0.1.0" */
   const char *git_commit;        /* 构建时的 suzu-ime 提交，可能是 "unknown" */
   const char *librime_version;   /* librime 报告的版本，未链接 librime 时为 NULL */
-  bool has_rime;                 /* 本构建链接了 librime */
+  bool has_rime;                 /* 本构建带旧引擎（链接了 librime）；为 false 时只有新引擎 */
   bool has_ai;                   /* 本构建链接了进程内推理核心（core/runtime） */
 } SuzuBuildInfo;
 

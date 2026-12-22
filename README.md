@@ -287,12 +287,12 @@ Android AI 服务通过本地回环地址与输入法通信，并使用令牌认
 
 ### 平台支持
 
-Android、macOS 和 Windows 共用 `core/` 中的推理、调度、业务层与原生候选管线。Rime 负责拼音切分与词典查询，Suzu 的重排、候选生成和方案工具都由 C++ 实现，不经 Lua。
+Android、macOS 和 Windows 共用 `core/` 中的推理、调度、业务层与原生候选管线。macOS 版的拼音切分、词典查询与配置合并由 Suzu 自己的引擎（`core/input`、`core/session`、`core/config`）完成，沿用 Rime 的方案与词典格式；Android 与 Windows 版仍由 Rime 负责。Suzu 的重排、候选生成和方案工具都由 C++ 实现，不经 Lua。
 
 | 平台 | 输入法前端 | 运行方式 |
 |---|---|---|
 | Android | 改版同文输入法（Trime） | 默认在应用内的独立推理进程中运行，也可改用 Shizuku 或 adb 启动的守护进程 `rimellmd` |
-| macOS | Suzu for macOS | 通过 `input-core` 在进程内运行 librime 和推理核心 |
+| macOS | Suzu for macOS | 通过 `input-core` 在进程内运行 Suzu 的输入引擎和推理核心，不带 librime |
 | Windows | Suzu for Windows | 独立服务进程 `SuzuServer.exe` 运行 `input-core`，TSF 前端经本地命名管道通信 |
 
 macOS 版直接在输入法进程中运行推理核心。Android 版仅将 AI 推理放在独立进程中，推理进程退出后由系统重建，期间仍可用 Rime 原有候选继续输入中文。Windows 原生客户端由 `SuzuServer.exe` 统一承担输入核心与推理，服务不可用或响应超时时，TSF 前端会自动尝试重启服务，并在连接恢复前清空当前组字、将按键直接透传给宿主应用。

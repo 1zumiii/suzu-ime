@@ -36,10 +36,16 @@ struct Assets {
     std::vector<session::FlatConfig> app_options;              // suzu.yaml，macOS 上还有 squirrel.yaml
     std::string yaml;                                          // 合并后的方案
 };
+// 用户目录里的文件用到什么程度
+enum class Overrides {
+    All,             // 与内置同名的文件以用户目录的为准
+    PatchesOnly,     // 与内置同名的以内置的为准；设置、补丁、导入的词库只在用户目录里有，照用
+    None,            // 配置与词典只用内置的
+};
 // 合并配置并准备好资源。watch 收到用过与找过的全部文件，失败时也有：变了就该重新准备。
 // notes 收到不影响使用、但该让用户知道的问题（例如某个补丁文件写错了）
-std::shared_ptr<Assets> load_assets(const std::string & user_dir, const std::string & shared_dir, std::vector<config::Source> * watch,
-                                    std::vector<std::string> * notes, std::string * err);
+std::shared_ptr<Assets> load_assets(const std::string & user_dir, const std::string & shared_dir, Overrides how,
+                                    std::vector<config::Source> * watch, std::vector<std::string> * notes, std::string * err);
 // 先写临时文件再换上
 bool write_file(const std::string & path, const std::string & text);
 // 词典里有没有这个词。code 是不带空格的全拼

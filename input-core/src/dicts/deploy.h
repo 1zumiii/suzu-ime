@@ -1,4 +1,4 @@
-// 用户导入词库（ime-151）在部署前后的流程，三端共用：桌面输入核心（rime_backend.cpp）与安卓 JNI 都只调这里。
+// 用户导入词库（ime-151）在 librime 部署后的验证：旧引擎（rime_backend.cpp）与安卓 JNI 用。部署前的准备在 install.h。
 // 依赖 librime 的 C 接口；纯文件部分在 user_dicts.h，单元测试不链接本文件。
 #pragma once
 #include <mutex>
@@ -6,14 +6,9 @@
 
 #include <rime_api.h>
 
+#include "dicts/install.h"
+
 namespace suzu::input::dicts {
-
-// 部署前：恢复上次中途退出留下的状态；启用状态变了就装上新的一份；上次验证失败回滚过也要求完整检查。
-// 返回 true 时调用方要做完整检查（librime 按秒比较修改时间，同一秒内写的补丁可能检测不到）
-bool prepare(const std::string & user_dir);
-
-// 取走“下次部署做完整检查”的标记（回滚时由 verify_after_deploy 设下）。返回是否有标记
-bool consume_full_check(const std::string & user_dir);
 
 enum class VerifyResult {
     None,          // 没有待验证的合并词库

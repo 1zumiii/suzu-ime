@@ -69,7 +69,6 @@ ditto "$SRC_APP" "$STAGED_APP"
 
 echo "[2/5] 由内到外统一签名（模式：${MODE}，身份：${SIGN_ID}）..."
 # Hardened Runtime 要求所有内嵌 dylib 与主 App 使用同一 Team ID
-# librime 带版本令牌（stage_frameworks.sh），按目录列出全部 dylib
 DYLIBS=()
 while IFS= read -r -d '' dylib; do DYLIBS+=("$dylib"); done \
   < <(find "$STAGED_APP/Contents/Frameworks" -maxdepth 1 -type f -name '*.dylib' -print0)

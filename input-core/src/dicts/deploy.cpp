@@ -2,8 +2,6 @@
 
 #include <atomic>
 #include <chrono>
-#include <filesystem>
-#include <fstream>
 #include <thread>
 
 #include "dicts/user_dicts.h"
@@ -12,13 +10,7 @@ namespace suzu::input::dicts {
 
 namespace {
 
-namespace fs = std::filesystem;
-
 std::atomic<RimeSessionId> g_probe_session{0};
-
-fs::path full_check_marker(const std::string & user_dir) {
-    return fs::u8path(user_dir) / "suzu_dicts" / "full_check.txt";
-}
 
 // 在临时会话里按样例词的全拼查候选，至少查到一个才算能正常加载
 bool probe(RimeApi * api, const Pending & p, const std::string & schema, std::string * why) {
@@ -52,18 +44,6 @@ bool probe(RimeApi * api, const Pending & p, const std::string & schema, std::st
 
 }  // namespace
 
-bool consume_full_check(const std::string & user_dir) {
-    std::error_code ec;
-    return fs::remove(full_check_marker(user_dir), ec);
-}
-
-bool prepare(const std::string & user_dir) {
-    recover(user_dir);
-    const bool installed = install_next(user_dir, nullptr);
-    const bool forced = consume_full_check(user_dir);
-    return installed || forced;
-}
-
 VerifyResult verify_after_deploy(RimeApi * api, const std::string & user_dir, const std::string & schema,
                                  std::mutex * rime_mu) {
     Pending p;
@@ -87,7 +67,7 @@ VerifyResult verify_after_deploy(RimeApi * api, const std::string & user_dir, co
     }
     if (!rollback_pending(user_dir, why)) return VerifyResult::Failed;
     // 回滚后的补丁可能和刚装的那份在同一秒写下：下次部署必须完整检查，才会重编回旧词库
-    std::ofstream(full_check_marker(user_dir), std::ios::binary | std::ios::trunc) << why << "\n";
+    mark_full_check(user_dir, why);
     return VerifyResult::RolledBack;
 }
 

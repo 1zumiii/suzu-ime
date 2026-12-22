@@ -67,9 +67,8 @@ enum CoreBridge {
             print("握手失败：status \(status.rawValue)")
             return false
         }
-        let rimeVersion = info.librime_version.map { String(cString: $0) } ?? "-"
         print("Suzu Input Core \(String(cString: info.core_version)) (\(String(cString: info.git_commit)))，"
-            + "ABI \(info.abi_version)，librime \(rimeVersion)，rime+lua \(info.has_rime)，ai \(info.has_ai)")
+            + "ABI \(info.abi_version)，ai \(info.has_ai)")
 
         let dir = FileManager.default.temporaryDirectory.path
         guard let core = CoreHandle(library: lib, sharedDataDir: dir, userDataDir: dir) else {
@@ -86,7 +85,7 @@ enum CoreBridge {
             return false
         }
         print("快照：serial \(snap.serial) → \(key.serial)，按键已处理 \(key.handled)，候选 \(key.candidateCount)")
-        return info.has_rime && snap.serial == 1 && key.serial == 2 && !key.handled
+        return info.has_ai && snap.serial == 1 && key.serial == 2 && !key.handled
     }
 }
 

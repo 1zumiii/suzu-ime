@@ -1,7 +1,7 @@
-// librime 后端的内部状态，仅供 rime 模块使用。
+// 引擎后端的内部状态，新旧引擎共用；SUZU_HAS_RIME 里的只有旧引擎用。
 #pragma once
 
-#if defined(SUZU_HAS_RIME)
+#if defined(SUZU_HAS_RIME) || defined(SUZU_NATIVE_PIPELINE)
 
 #include <atomic>
 #include <chrono>
@@ -15,11 +15,13 @@
 #include <utility>
 #include <vector>
 
+#if defined(SUZU_HAS_RIME)
 #include <rime_api.h>
+#endif
 
 #include "rime/rime_backend.h"
 #include "rime/snapshot_builder.h"
-#if defined(SUZU_NATIVE_PIPELINE)
+#if defined(SUZU_HAS_RIME) && defined(SUZU_NATIVE_PIPELINE)
 #include "native/session.h"
 #endif
 
@@ -36,14 +38,16 @@ class Session;
 struct RimeCoreState {
     std::shared_ptr<hollow::Backend> hollow;   // 不为空：会话由新引擎处理（hollow/backend.h）
     SuzuCore * core = nullptr;
-    std::mutex rime_mu;  // 串行化全部 librime 调用
+    std::mutex rime_mu;  // 串行化对引擎的全部调用
     // 误删词扫描全程持有（先于 rime_mu）；部署、同步和关闭前先取它，等扫描放下词库句柄
     std::mutex deleted_scan_mu;
     // 部署或同步等待扫描让出锁时递增，扫描回调据此提前退出，避免核心线程干等扫描拖卡按键
     std::atomic<int> deleted_scan_abort_refs{0};
 
+#if defined(SUZU_HAS_RIME)
     std::mutex sessions_mu;  // 保护会话映射，供通知回调快速查询
     std::unordered_map<RimeSessionId, RimeSessionState *> sessions;
+#endif
 
     std::atomic<int> deploy_state{SUZU_DEPLOY_IDLE};
     std::shared_ptr<UserSyncResult> user_sync;
@@ -107,14 +111,20 @@ struct RimeCoreState {
 
 // 维护前清理，调用方持有 deleted_scan_mu 和 rime_mu。
 void release_deleted_words_state_locked(RimeCoreState * state);
+#if defined(SUZU_HAS_RIME)
+// 会话由新引擎处理。两个引擎都编译进来时才需要区分
+inline bool hollow_active(const RimeCoreState * st) { return st && st->hollow; }
 void cleanup_sessions_locked(RimeCoreState * state, RimeApi * api);
+#endif
 
 struct RimeSessionState {
     SuzuSession * owner = nullptr;
     std::shared_ptr<hollow::Session> hollow;
     std::vector<std::pair<std::string, bool>> hollow_options;   // 引擎换新时，这个输入框切换过的开关
+#if defined(SUZU_HAS_RIME)
     RimeSessionId rime_id = 0;
     bool restore_options = false;
+#endif
     bool secure_saved_ai_valid = false;
     bool secure_saved_ai_rerank = true;
     bool secure_saved_no_log = false;
@@ -124,7 +134,7 @@ struct RimeSessionState {
     uint32_t diag_sid = 0;
     int64_t diag_last_key_ms = 0;
     int64_t diag_created_ms = 0;
-#if defined(SUZU_NATIVE_PIPELINE)
+#if defined(SUZU_HAS_RIME) && defined(SUZU_NATIVE_PIPELINE)
     // 原生候选管线（ime-137）
     std::unique_ptr<native::NativeSession> native;
     std::string native_schema;
@@ -132,12 +142,11 @@ struct RimeSessionState {
 #endif
 };
 
-// 新引擎准备不起来时，由 librime 部署并顶上
-void rime_core_legacy_deploy(RimeCoreState * st);
-
 // 新旧引擎共用（session_common.cpp）
 void note_refreshable_locked(RimeCoreState * st, const SuzuSession * owner, bool composing);
 bool claim_refresh_locked(RimeCoreState * st, const SuzuSession * owner, int32_t token);
+
+#if defined(SUZU_HAS_RIME)
 std::vector<std::pair<std::string, bool>> read_app_options(const RimeCoreState * st, RimeApi * api, const std::string & app_id);
 
 // 按键后检查候选是否异常，异常时把最近按键摘要写进用户目录的 suzu_diag.txt（key_diagnostics.cpp）。
@@ -147,7 +156,8 @@ void diag_after_key_locked(RimeCoreState * st, RimeSessionState * ss, RimeApi * 
 
 // 把 Rime 配置节点序列化成 JSON，追加到 out（config_json.cpp）。key 为空时取根节点
 bool serialize_config_node(RimeApi * api, RimeConfig * cfg, const char * key, std::string & out, int depth);
+#endif
 
 }  // namespace suzu::input
 
-#endif  // SUZU_HAS_RIME
+#endif

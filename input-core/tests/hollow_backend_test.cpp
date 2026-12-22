@@ -261,6 +261,30 @@ int count_of(const std::string & text, const std::string & word) {   // 用户�
     return n;
 }
 
+fs::path g_fixtures;
+
+// 导入旧用户词库。样本由真正的 LevelDB 写出，不需要旧引擎
+void test_legacy(const fs::path & shared, const fs::path & user) {
+    fs::create_directories(user);
+    fs::copy(g_fixtures / "mini.userdb", user / "mini.userdb");
+    const fs::path words = user / "suzu" / "mini.words.tsv";
+    {
+        Box b(shared, user);
+        CHECK(b.diag().find("\"imported\":2") != std::string::npos && b.diag().find("\"error\":\"\"") != std::string::npos);
+        CHECK(b.type("gongshi").cands[0] == "攻势");
+        b.key(kEsc);
+        CHECK(b.deleted().find("拟好") != std::string::npos);
+        CHECK(count_of(read_text(words), "攻势") == 3 && count_of(read_text(words), "拟好") == -1);
+        b.pick("gongshi", "攻势");
+    }
+    for (const auto & e : fs::directory_iterator(g_fixtures / "mini.userdb"))                 // 一个字节都没动
+        CHECK(read_text(user / "mini.userdb" / e.path().filename()) == read_text(e.path()));
+    CHECK(std::distance(fs::directory_iterator(user / "mini.userdb"), fs::directory_iterator()) == 4);
+    { Box b(shared, user); CHECK(b.diag().find("\"imported\":0") != std::string::npos); }
+    CHECK(count_of(read_text(words), "攻势") == 4);                                            // 没变过的不重复导入
+}
+
+#if defined(SUZU_TEST_WITH_RIME)
 void test_import(const fs::path & shared, const fs::path & user) {
     use_engine("rime");
     {
@@ -303,6 +327,7 @@ void test_import(const fs::path & shared, const fs::path & user) {
     { Box b(shared, user); }
     CHECK(count_of(read_text(words), "工事") == 2 && count_of(read_text(words), "攻势") == 4);
 }
+#endif
 
 void test_sync(const fs::path & shared, const fs::path & user) {
     Box b(shared, user);
@@ -457,57 +482,86 @@ void test_kept(const fs::path & shared, const fs::path & user) {
     CHECK(opt(b, "ascii_punct") && opt(b, "traditionalization") && !opt(b, "full_shape") && !opt(b, "ascii_mode") && opt(b, "emoji"));
 }
 
-// 刚启动就来的按键不漏；词典读不了时由旧引擎接手，修好后换回来
+// 刚启动就来的按键不漏；用户目录里的方案坏了用内置的，内置的也坏了就放行按键；修好后都会自己恢复
 void test_startup(const fs::path & shared, const fs::path & user) {
-    use_engine("rime");
-    { Box b(shared, user); CHECK(b.type("nihao").cands[0] == "你好"); }
-    use_engine("hollow");
     const std::string sd = shared.u8string(), ud = user.u8string();
-    auto first_key = [&](std::string * engine) {
+    {
         SuzuCoreConfig cfg;
         SUZU_STRUCT_INIT(SuzuCoreConfig, cfg);
         cfg.shared_data_dir = sd.c_str();
         cfg.user_data_dir = ud.c_str();
         cfg.app_name = "rime.suzu.test.hollow";
+        cfg.distribution_code_name = "Suzu";
+        cfg.distribution_version = "1";
         SuzuCore * core = nullptr;
         SuzuSession * s = nullptr;
         const SuzuSnapshot * p = nullptr;
         suzu_core_create(&cfg, &core);
         suzu_session_create(core, &s);
-        SuzuStatus st = suzu_session_process_key(s, 'n', 0, &p);
-        for (int i = 0; engine && i < 1000 && (suzu_core_is_maintaining(core) || !p || !p->handled); i++) {   // 旧引擎要先部署
-            suzu_snapshot_release(p);
-            p = nullptr;
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            st = suzu_session_process_key(s, 'n', 0, &p);
-        }
+        const SuzuStatus st = suzu_session_process_key(s, 'n', 0, &p);
         const Snap v = take(st, p);
-        if (engine) { char * j = nullptr; suzu_core_diagnostics_json(core, &j); *engine = j; suzu_string_free(j); }
+        CHECK(v.raw == "n" && v.token != 0);
         suzu_session_destroy(s);
         suzu_core_destroy(core);
-        return v;
+    }
+    CHECK(read_text(user / "installation.yaml").find("installation_id: ") != std::string::npos);
+
+    const std::string page2 = "patch:\n  menu/page_size: 2\n";
+    auto resumes = [&](Box & b, size_t page) {
+        return b.until([&] { const Snap v = b.type("nihao"); b.key(kEsc); std::this_thread::sleep_for(std::chrono::milliseconds(20)); return v.cands.size() == page; });
     };
-    CHECK(first_key(nullptr).raw == "n");
+    for (const char * bad : {"default.yaml", "mini.schema.yaml", "mini.dict.yaml"}) {   // 用户目录里放了一份坏的
+        g_done = g_bad = 0;
+        write_text(user / "mini.custom.yaml", page2);
+        write_text(user / bad, std::string(bad) == "mini.dict.yaml" ? "---\nname: mini\n...\n" : "schema: [\n");
+        Box b(shared, user, on_event);
+        Snap v = b.type("nihao");
+        CHECK(v.cands.size() == 2 && v.cands[0] == "你好");              // 设置与补丁仍然有效
+        b.key(kEsc);
+        CHECK(b.diag().find("\"fallback\":true") != std::string::npos && suzu_core_deploy_state(b.core) == SUZU_DEPLOY_FAILED);
+        CHECK(b.until([&] { return g_bad == 1; }) && !g_detail.empty() && g_done == 0);
+        write_text(user / "mini.custom.yaml", "patch:\n  menu/page_size: 3\n");      // 这时改设置也生效
+        CHECK(resumes(b, 3));
+        CHECK(b.diag().find("\"fallback\":true") != std::string::npos);
+        fs::remove(user / bad);
+        CHECK(b.until([&] { b.type("nihao"); b.key(kEsc); return b.diag().find("\"fallback\":false") != std::string::npos; }));
+        CHECK(suzu_core_deploy_state(b.core) == SUZU_DEPLOY_IDLE && b.until([&] { return g_done == 1; }));
+    }
+
     const std::string dict = read_text(shared / "mini.dict.yaml");
     fs::remove(shared / "mini.dict.yaml");
-    std::string diag;
-    const Snap v = first_key(&diag);
-    CHECK(v.handled && v.composing && v.token == 0);
-    CHECK(diag.find("\"fallback\":true") != std::string::npos);
+    g_bad = 0;
+    Box b(shared, user, on_event);
+    const auto from = std::chrono::steady_clock::now();
+    for (char c : std::string("nihao")) CHECK(!b.key(c).handled);        // 交给应用，不吞也不卡
+    CHECK(std::chrono::steady_clock::now() - from < std::chrono::seconds(1));
+    CHECK(b.diag().find("\"loading\":false") != std::string::npos && suzu_core_deploy_state(b.core) == SUZU_DEPLOY_FAILED && g_bad >= 1);
+    char * j = nullptr;
+    CHECK(suzu_core_deleted_word_restore_json(b.core, "mini", "ni hao", "你好", &j) == SUZU_E_NOT_READY);
+    suzu_string_free(j);
+    CHECK(suzu_core_sync_user_data(b.core) == SUZU_E_NOT_READY);
     write_text(shared / "mini.dict.yaml", dict);
-    CHECK(first_key(nullptr).token != 0);
+    CHECK(resumes(b, 3));
 }
 
 }  // namespace
 
 int main(int argc, char ** argv) {
-    if (argc < 2) { std::fprintf(stderr, "用法：%s <临时目录>\n", argv[0]); return 2; }
+    if (argc < 3) { std::fprintf(stderr, "用法：%s <临时目录> <样本目录>\n", argv[0]); return 2; }
     const fs::path root = fs::u8path(argv[1]);
+    g_fixtures = fs::u8path(argv[2]);
     std::error_code ec;
     fs::remove_all(root, ec);
     use_engine("hollow");
     struct Case { const char * name; void (*run)(const fs::path &, const fs::path &); };
-    for (const Case & c : {Case{"view", test_view}, {"learning", test_learning}, {"deleted", test_deleted}, {"import", test_import}, {"sync", test_sync}, {"update", test_update}, {"packs", test_packs}, {"kept", test_kept}, {"startup", test_startup}}) {
+    const std::vector<Case> cases = {
+        {"view", test_view}, {"learning", test_learning}, {"deleted", test_deleted}, {"legacy", test_legacy}, {"sync", test_sync},
+        {"update", test_update}, {"packs", test_packs}, {"kept", test_kept}, {"startup", test_startup},
+#if defined(SUZU_TEST_WITH_RIME)
+        {"import", test_import},
+#endif
+    };
+    for (const Case & c : cases) {
         const int before = g_failures;
         write_shared(root / c.name / "shared");
         c.run(root / c.name / "shared", root / c.name / "user");

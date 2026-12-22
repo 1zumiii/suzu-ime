@@ -55,7 +55,18 @@ std::string trim(const std::string & s) {
     return s.substr(a, b - a);
 }
 
-// installation.yaml 顶层的一项（Rime 写的是一层 key: value，值可能带双引号）
+bool valid_id(const std::string & id) {
+    if (id.empty() || id.size() > 128) return false;
+    for (unsigned char c : id)
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'))
+            return false;
+    return true;
+}
+
+bool valid_db_name(const std::string & name) { return valid_id(name); }
+
+}  // namespace
+
 std::string installation_value(const std::string & user_dir, const std::string & key) {
     std::string text;
     if (!read_file(upath(user_dir) / "installation.yaml", &text, 1 << 20)) return {};
@@ -77,18 +88,6 @@ std::string installation_value(const std::string & user_dir, const std::string &
     }
     return {};
 }
-
-bool valid_id(const std::string & id) {
-    if (id.empty() || id.size() > 128) return false;
-    for (unsigned char c : id)
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'))
-            return false;
-    return true;
-}
-
-bool valid_db_name(const std::string & name) { return valid_id(name); }
-
-}  // namespace
 
 std::string installation_id(const std::string & user_dir) { return installation_value(user_dir, "installation_id"); }
 

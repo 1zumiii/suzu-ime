@@ -18,6 +18,8 @@ namespace suzu::input::sync {
 // 快照大小上限：4 万条约 2 MB，留足余量
 inline constexpr int64_t kMaxSnapshotBytes = 64ll << 20;
 
+// installation.yaml 顶层的一项（一层 key: value，值可能带引号）；没有时为空
+std::string installation_value(const std::string & user_dir, const std::string & key);
 // installation.yaml 里的 installation_id；没有时为空（Rime 部署过一次后才有）
 std::string installation_id(const std::string & user_dir);
 // installation.yaml 里的 sync_dir；没有时为 <用户目录>/sync（与 Rime 的默认值相同）

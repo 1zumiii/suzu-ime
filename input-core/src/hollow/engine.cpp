@@ -45,9 +45,12 @@ bool write_file(const std::string & path, const std::string & text) {
     return false;
 }
 
-std::shared_ptr<Assets> load_assets(const std::string & user_dir, const std::string & shared_dir, std::vector<config::Source> * watch,
-                                    std::vector<std::string> * notes, std::string * err) {
-    config::Loader loader({user_dir, shared_dir});
+std::shared_ptr<Assets> load_assets(const std::string & user_dir, const std::string & shared_dir, Overrides how,
+                                    std::vector<config::Source> * watch, std::vector<std::string> * notes, std::string * err) {
+    // 先找 first，再找 second
+    const std::string & first = how == Overrides::All ? user_dir : shared_dir;
+    const std::string & second = how == Overrides::PatchesOnly ? user_dir : shared_dir;
+    config::Loader loader(first == second ? std::vector<std::string>{first} : std::vector<std::string>{first, second});
     std::vector<config::Source> seen;
     struct Report {                              // 中途失败也要交出看过的文件
         ~Report() {
@@ -81,9 +84,9 @@ std::shared_ptr<Assets> load_assets(const std::string & user_dir, const std::str
     a->dict = config->get_string("translator/dictionary").value_or("");
     if (config->get_bool("melt_eng/enable_user_dict").value_or(false)) a->english = config->get_string("melt_eng/dictionary").value_or("");
 
-    std::vector<std::string> files = session::dictionary_files(a->dict, user_dir, shared_dir, &seen);
+    std::vector<std::string> files = session::dictionary_files(a->dict, first, second, &seen);
     for (const auto & pack : config->get_list("translator/packs"))      // 用户导入的词库
-        for (auto & f : session::dictionary_files(pack, user_dir, shared_dir, &seen)) files.push_back(std::move(f));
+        for (auto & f : session::dictionary_files(pack, first, second, &seen)) files.push_back(std::move(f));
     const std::string cache = (fs::u8path(user_dir) / "suzu" / "index").u8string();
     a->words = WordIndex::load(files, cache, err);
     if (!a->words) return nullptr;
@@ -207,6 +210,7 @@ void Engine::import_legacy() {
         if (sig.empty() || done[name] == sig) continue;
         const auto old = read_legacy(assets_->user_dir, name, prefix);
         if (!old) { error_ = "旧用户词库读取失败：" + name; continue; }   // 不记完成，下次启动再试
+        if (old->damaged) error_ = "旧用户词库有损坏，只导入了读得出的部分：" + name;
         core_.words().merge(old->entries, old->tick);
         if (!core_.words().saved()) continue;
         imported_ += old->entries.size();
@@ -232,7 +236,8 @@ bool Engine::sync(const std::string & sync_dir, const std::string & own_id) {
             const fs::path f = d.path() / fs::u8path(leaf);
             if (!fs::is_regular_file(f, ec)) continue;
             const LegacyWords w = parse_snapshot(read_file(f), prefix);
-            core_.words().merge(w.entries, w.tick);
+            if (w.damaged) ok = false;           // 别的设备照常并入，但要让用户知道没有同步完整
+            else core_.words().merge(w.entries, w.tick);
         }
         ok = write_file((root / fs::u8path(own_id) / fs::u8path(leaf)).u8string(), write_snapshot(core_.words(), name, own_id, prefix)) && ok;
     }

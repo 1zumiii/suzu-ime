@@ -16,12 +16,10 @@
 #include <string>
 #include <vector>
 
+#include "native/global_init.h"
 #include "rime/snapshot_builder.h"
 
 namespace suzu::input::native {
-
-// 宿主快照来自任意线程。公式上文由上屏钩子和下一键负责预热，避免原文冲掉语义缓存。
-bool can_prepare_raw_context();
 
 class NativeSession {
 public:
@@ -73,8 +71,5 @@ private:
 
 // 注册过渡期的原生 Rime 组件（suzu_native_slot），在 Rime 初始化之后、创建会话之前调用
 void register_rime_components();
-
-// 进程内初始化一次（推理后端、日志目录）。user_dir 为 Rime 用户目录
-void native_global_init(const std::string & user_dir);
 
 }  // namespace suzu::input::native

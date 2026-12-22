@@ -699,7 +699,7 @@ enum SuzuApp {
             if detail != "auto" { active?.showNotice("部署完成", duration: 1.5) }
         case SUZU_EVENT_DEPLOY_FAILED:
             logger.error("Configuration rejected: \(detail ?? "-")")
-            active?.showNotice(detail.map { "配置有误，仍用原来的：\($0)" } ?? "部署失败，请检查日志", duration: 4)
+            active?.showNotice(detail.map { "配置有误，没有换上：\($0)" } ?? "部署失败，请检查日志", duration: 4)
         case SUZU_EVENT_SYNC_SUCCEEDED:
             active?.showNotice("已同步用户数据", duration: 1.5)
         case SUZU_EVENT_SYNC_FAILED:

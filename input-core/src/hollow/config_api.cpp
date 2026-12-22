@@ -5,6 +5,7 @@
 
 #include "config/loader.h"
 #include "hollow/backend.h"
+#include "logic/shared.h"
 #include "session/flat_config.h"
 #include "util/json_lite.h"
 #include "api/core_internal.h"
@@ -80,6 +81,19 @@ SuzuStatus schema_list(RimeCoreState * st, std::string * out) {
     }
     *out += ']';
     return SUZU_OK;
+}
+
+SuzuStatus config_get(RimeCoreState * st, const std::string & id, const std::string & key, char ** out_json) {
+    *out_json = nullptr;
+    std::string text;
+    SuzuStatus r = SUZU_OK;
+    const std::string & ud = st->core->user_data_dir;
+    const auto over = !key.empty() && !ud.empty() && id == "rime_ice.schema" ? logic::shared().overrides.get_json(ud, key) : std::nullopt;
+    if (over) text = *over;
+    else r = config_json(st, id, key, &text);
+    if (r != SUZU_OK) return r;
+    *out_json = json::dup(text);
+    return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
 }
 
 }  // namespace suzu::input::hollow

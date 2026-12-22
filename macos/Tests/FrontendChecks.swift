@@ -700,7 +700,7 @@ struct FrontendChecks {
         throw Failure(detail: "SIGTERM was not handled")
     }
 
-    /// 进程内换核心：版本信息与判断、版本目录克隆、两个令牌的核心先后在同一进程里运行且各用各的 librime。
+    /// 进程内换核心：版本信息与判断、版本目录克隆、两个令牌的核心先后在同一进程里运行。
     private static func coreSwap(shared: URL, in root: URL) throws {
         let fm = FileManager.default
         let app = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
@@ -710,8 +710,8 @@ struct FrontendChecks {
         try check(info.token.hasPrefix("c") && info.token != info.version.replacingOccurrences(of: ".", with: "_"),
                   "Core token is a content digest, not the release version")
         try check(info.frontendHash?.isEmpty == false, "Bundle carries a frontend hash")
-        try check(fm.fileExists(atPath: app.appendingPathComponent("Contents/Frameworks/librime.\(info.token).dylib").path),
-                  "librime is staged under its versioned name")
+        try check(try fm.contentsOfDirectory(atPath: app.appendingPathComponent("Contents/Frameworks").path) == ["libsuzu_input_core.dylib"],
+                  "The input core is the only bundled library")
 
         // 判断：只看版本信息
         let newer = CoreRuntime.BundleInfo(version: "9.9.9", token: info.token + "_n", frontendABI: info.frontendABI,
@@ -754,35 +754,11 @@ struct FrontendChecks {
         try check(try CoreRuntime.prepare(bundleURL: app, token: info.token, root: runtimeRoot) == a,
                   "Reuse a complete runtime directory")
 
-        // 版本 B：A 的库改成另一个令牌的 install name（与 stage_frameworks.sh 相同）
+        // 版本 B：同一个库放在另一个版本目录里
         let bToken = info.token + "_swaptest"
         let b = CoreRuntime(token: bToken, directory: runtimeRoot.appendingPathComponent(bToken, isDirectory: true))
-        let bFW = b.directory.appendingPathComponent("Frameworks", isDirectory: true)
-        try fm.createDirectory(at: bFW, withIntermediateDirectories: true)
-        let fwA = a.directory.appendingPathComponent("Frameworks")
-        let rimeA = "librime.\(info.token).dylib", octA = "librime-octagram.\(info.token).dylib"
-        let rimeB = "librime.\(bToken).dylib", octB = "librime-octagram.\(bToken).dylib"
-        try fm.copyItem(at: fwA.appendingPathComponent(rimeA), to: bFW.appendingPathComponent(rimeB))
-        try fm.copyItem(at: fwA.appendingPathComponent(octA), to: bFW.appendingPathComponent(octB))
-        try fm.copyItem(at: fwA.appendingPathComponent("libsuzu_input_core.dylib"),
-                        to: bFW.appendingPathComponent("libsuzu_input_core.dylib"))
-        func tool(_ args: [String]) throws {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-            p.arguments = args
-            p.standardError = FileHandle.nullDevice
-            try p.run()
-            p.waitUntilExit()
-            try check(p.terminationStatus == 0, "Run \(args.prefix(2).joined(separator: " "))")
-        }
-        try tool(["install_name_tool", "-id", "@rpath/\(rimeB)", bFW.appendingPathComponent(rimeB).path])
-        try tool(["install_name_tool", "-id", "@rpath/\(octB)", "-change", "@rpath/\(rimeA)", "@rpath/\(rimeB)",
-                  bFW.appendingPathComponent(octB).path])
-        try tool(["install_name_tool", "-change", "@rpath/\(rimeA)", "@rpath/\(rimeB)", "-change", "@rpath/\(octA)",
-                  "@rpath/\(octB)", bFW.appendingPathComponent("libsuzu_input_core.dylib").path])
-        for name in [rimeB, octB, "libsuzu_input_core.dylib"] {
-            try tool(["codesign", "--force", "--sign", "-", bFW.appendingPathComponent(name).path])
-        }
+        try fm.createDirectory(at: b.coreURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.copyItem(at: a.coreURL, to: b.coreURL)
 
         // 在 A 上打字，再放下全部引用：旧核心随最后一个引用销毁，用户词库的锁随之释放
         let user = root.appendingPathComponent("swap-user", isDirectory: true)
@@ -812,9 +788,9 @@ struct FrontendChecks {
         var loadedFromB = false
         for i in 0..<_dyld_image_count() {
             let name = String(cString: _dyld_get_image_name(i))
-            if name.hasSuffix("/\(bToken)/Frameworks/\(rimeB)") { loadedFromB = true }
+            if name.hasSuffix("/\(bToken)/Frameworks/libsuzu_input_core.dylib") { loadedFromB = true }
         }
-        try check(loadedFromB, "Core B loads its own librime instead of reusing A's")
+        try check(loadedFromB, "Core B is loaded from its own directory instead of reusing A's")
         try check(try type(libB) == "你好", "Core B opens the same user data after A released it")
 
         CoreRuntime.cleanup(root: runtimeRoot, keep: [bToken])

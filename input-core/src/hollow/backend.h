@@ -1,5 +1,4 @@
-// 把新引擎接到 rime_backend 的位置上：RimeCoreState::hollow 不为空时，会话操作全部由这里处理，
-// librime 不部署、不建会话、不加载词典，只在新引擎准备不起来时顶上。
+// 把新引擎接到 rime_backend 的位置上：RimeCoreState::hollow 不为空时，全部操作由这里处理，不碰 librime。
 #pragma once
 #include <memory>
 #include <string>
@@ -21,13 +20,10 @@ namespace suzu::input::hollow {
 
 struct Backend;
 
-// 这个用户目录用不用新引擎。构建时给默认值；环境变量 SUZU_ENGINE 或文件 suzu/engine（内容 rime 或 hollow）可以改，供内部回退与测试
-bool wanted(const std::string & user_dir);
-std::shared_ptr<Backend> create();
-
-// 会话是否由新引擎处理。没有启用，或第一次准备就失败了（词典读不了等）时返回 false，由旧引擎接手；之后部署成功会再换回来
-bool active(const RimeCoreState * st);
-bool preparing(const RimeCoreState * st);               // 启动后第一次准备还没完成
+// 启用新引擎，开始在后台准备。st->core 要先填好。用户目录里的方案或词典用不了时改用内置的，修好后自动换回来
+void start(RimeCoreState * st);
+bool preparing(const RimeCoreState * st);               // 还没有能用的引擎，正在准备
+SuzuDeployState deploy_state(const RimeCoreState * st);
 // 刚启动时等第一次准备完成，免得最先几个键漏给应用。不要持有 rime_mu
 void wait_ready(RimeCoreState * st);
 
@@ -61,6 +57,7 @@ SuzuStatus restore_word(RimeCoreState * st, const std::string & dict, const std:
 
 // suzu_core_config_get_json 与 suzu_core_schema_list_json
 SuzuStatus config_json(RimeCoreState * st, const std::string & config_id, const std::string & key, std::string * out);
+SuzuStatus config_get(RimeCoreState * st, const std::string & config_id, const std::string & key, char ** out_json);   // 先看热更新的覆盖值
 SuzuStatus schema_list(RimeCoreState * st, std::string * out);
 std::shared_ptr<const session::FlatConfig> schema_config(RimeCoreState * st, const std::string & id);   // 正在用的方案；不是它时为空
 

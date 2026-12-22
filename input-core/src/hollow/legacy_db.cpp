@@ -1,58 +1,51 @@
-// 读旧引擎的用户词库。只有这个文件包含 Rime 的 C++ 头文件。
-#include <cstdint>
+// 读旧引擎的用户词库（LevelDB，键为“读音 制表符 词”，值为“c=次数 d=权重 t=时刻”）。
+#include <algorithm>
+#include <cstdlib>
 #include <filesystem>
-#include <memory>
+#include <sstream>
 
 #include "hollow/legacy_words.h"
-
-#include <rime/dict/db.h>
-#include <rime/dict/user_db.h>
+#include "hollow/level_db.h"
 
 namespace suzu::input::hollow {
 
-namespace fs = std::filesystem;
+namespace {
+
+struct Value { int commits = 0; double dee = 0; uint64_t tick = 0; };
+
+std::optional<Value> unpack(const std::string & s) {
+    Value v;
+    std::istringstream in(s);
+    for (std::string part; in >> part;) {
+        if (part.size() < 2 || part[1] != '=') continue;
+        const char * at = part.c_str() + 2;
+        char * end = nullptr;
+        if (part[0] == 'c') v.commits = static_cast<int>(std::strtol(at, &end, 10));
+        else if (part[0] == 'd') v.dee = std::min(10000.0, std::strtod(at, &end));
+        else if (part[0] == 't') v.tick = std::strtoull(at, &end, 10);
+        else continue;
+        if (end == at) return std::nullopt;
+    }
+    return v;
+}
+
+}  // namespace
 
 std::optional<LegacyWords> read_legacy(const std::string & user_dir, const std::string & name, const std::string & prefix) {
-    std::error_code ec;
-    const fs::path from = fs::u8path(user_dir) / fs::u8path(name + ".userdb");
-    // LevelDB 打开时会改写目录里的文件，所以只打开副本
-    const std::string copy_name = "suzu/import/" + name;
-    const fs::path dir = fs::u8path(user_dir) / "suzu" / "import", to = dir / fs::u8path(name + ".userdb");
-    fs::remove_all(to, ec);
-    fs::create_directories(to, ec);
-    for (const auto & e : fs::directory_iterator(from, ec)) {
-        if (!e.is_regular_file(ec) || e.path().filename() == "LOCK") continue;
-        fs::copy_file(e.path(), to / e.path().filename(), fs::copy_options::overwrite_existing, ec);
-        if (ec) break;
+    namespace fs = std::filesystem;
+    const auto db = read_level_db((fs::u8path(user_dir) / fs::u8path(name + ".userdb")).u8string());
+    if (!db) return std::nullopt;
+    LegacyWords w;
+    w.damaged = db->damaged;
+    for (const auto & [key, value] : db->rows) {
+        if (key == "\x01/tick") w.tick = std::strtoull(value.c_str(), nullptr, 10);
+        if (key.empty() || key[0] == '\x01') continue;             // 词库自己的信息
+        const auto v = unpack(value);
+        auto e = v ? from_legacy(key, v->commits, v->dee, v->tick, prefix) : std::nullopt;
+        if (e) w.entries.push_back(std::move(*e));
+        else w.skipped++;
     }
-    std::optional<LegacyWords> out;
-    if (!ec) try {
-        auto * component = rime::UserDb::Require("userdb");
-        std::unique_ptr<rime::Db> db(component ? component->Create(copy_name) : nullptr);
-        if (db && db->Open()) {
-            LegacyWords w;
-            std::string tick, key, value;
-            if (db->MetaFetch("/tick", &tick)) w.tick = std::strtoull(tick.c_str(), nullptr, 10);
-            if (auto all = db->QueryAll()) {
-                while (all->GetNextRecord(&key, &value)) {
-                    if (key.empty() || key[0] == '\x01') continue;
-                    rime::UserDbValue v;
-                    std::optional<suzu::input::UserWords::Entry> e;
-                    if (v.Unpack(value)) e = from_legacy(key, v.commits, v.dee, v.tick, prefix);
-                    if (e) w.entries.push_back(std::move(*e));
-                    else w.skipped++;
-                }
-            }
-            out = std::move(w);
-            db->Close();
-        }
-    } catch (...) {
-        out.reset();
-    }
-    std::error_code ignored;
-    fs::remove_all(to, ignored);
-    fs::remove(dir, ignored);
-    return out;
+    return w;
 }
 
 }  // namespace suzu::input::hollow

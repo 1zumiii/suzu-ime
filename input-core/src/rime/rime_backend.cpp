@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -49,58 +50,6 @@
 
 
 namespace suzu::input {
-
-// ------------------------------------------------------------------ UTF-8 -> UTF-16
-
-int32_t utf8_byte_offset_to_utf16(const std::string & utf8, int byte_offset) {
-    if (byte_offset <= 0 || utf8.empty()) return 0;
-    const size_t limit =
-        static_cast<size_t>(byte_offset) < utf8.size() ? static_cast<size_t>(byte_offset) : utf8.size();
-    int32_t utf16 = 0;
-    size_t i = 0;
-    while (i < limit) {
-        const unsigned char b = static_cast<unsigned char>(utf8[i]);
-        if (b < 0x80) {
-            i += 1;
-            utf16 += 1;
-        } else if ((b & 0xE0) == 0xC0) {
-            i += (i + 2 <= utf8.size()) ? 2 : 1;
-            utf16 += 1;
-        } else if ((b & 0xF0) == 0xE0) {
-            i += (i + 3 <= utf8.size()) ? 3 : 1;
-            utf16 += 1;
-        } else if ((b & 0xF8) == 0xF0) {
-            if (i + 4 <= utf8.size()) {
-                i += 4;
-                utf16 += 2;  // 非 BMP 码点在 UTF-16 中占代理对（2 个码元）
-            } else {
-                i += 1;
-                utf16 += 1;
-            }
-        } else {
-            i += 1;
-            utf16 += 1;
-        }
-    }
-    return utf16;
-}
-
-int32_t rime_core_ai_state() {
-#if defined(SUZU_HAS_AI)
-    switch (suzu::shared_engine().state()) {
-        case suzu::EngineState::Disabled: return SUZU_AI_DISABLED;
-        case suzu::EngineState::Loading:  return SUZU_AI_LOADING;
-        case suzu::EngineState::Ready:    return SUZU_AI_READY;
-        case suzu::EngineState::Idle:
-        case suzu::EngineState::Failed:
-        default:                          return SUZU_AI_NO_MODEL;
-    }
-#else
-    return SUZU_AI_DISABLED;
-#endif
-}
-
-#if defined(SUZU_HAS_RIME)
 
 namespace {
 
@@ -159,6 +108,22 @@ bool prepare_user_dicts(RimeCoreState * st) {
     const bool pack_reset = dict_pack::reconcile(ud, st->core->shared_data_dir);
     return dicts::prepare(ud) || pack_reset;
 }
+
+#if defined(SUZU_NATIVE_PIPELINE)
+// 这个用户目录用不用新引擎。构建时给默认值；环境变量 SUZU_ENGINE 或文件 suzu/engine（内容 rime 或 hollow）可以改，供试用期间切换
+bool hollow_wanted(const std::string & user_dir) {
+    std::string v;
+    if (const char * e = std::getenv("SUZU_ENGINE")) v = e;
+    if (v.empty()) std::ifstream(std::filesystem::u8path(user_dir) / "suzu" / "engine") >> v;
+    if (v == "rime") return false;
+    if (v == "hollow") return true;
+#if defined(SUZU_ENGINE_HOLLOW)
+    return true;
+#else
+    return false;
+#endif
+}
+#endif
 
 void wait_hollow(RimeCoreState * st) {
 #if defined(SUZU_NATIVE_PIPELINE)
@@ -454,7 +419,11 @@ SuzuStatus rime_core_init(SuzuCore * core, RimeCoreStatePtr & out_state) {
     RimeCoreStatePtr st(new RimeCoreState());
     st->core = core;
 #if defined(SUZU_NATIVE_PIPELINE)
-    if (hollow::wanted(core->user_data_dir)) st->hollow = hollow::create();
+    if (hollow_wanted(core->user_data_dir)) {   // 由新引擎处理时完全不启动 librime
+        hollow::start(st.get());
+        out_state = std::move(st);
+        return SUZU_OK;
+    }
 #endif
 
     std::error_code ec;
@@ -481,16 +450,6 @@ SuzuStatus rime_core_init(SuzuCore * core, RimeCoreStatePtr & out_state) {
     native::register_rime_components();   // 过渡期的原生 Rime 组件，必须在创建会话之前
 #endif
 
-#if defined(SUZU_NATIVE_PIPELINE)
-    if (st->hollow) {                            // 新引擎自己合并配置，不部署；只让 librime 建好 installation.yaml
-        if (RIME_API_AVAILABLE(api, deployer_initialize)) api->deployer_initialize(&traits);
-        if (RIME_API_AVAILABLE(api, run_task)) api->run_task("installation_update");
-        settings::migrate(core->user_data_dir);
-        hollow::rebuild(st.get());
-        out_state = std::move(st);
-        return SUZU_OK;
-    }
-#endif
     // 后台部署检查，不等待完成；先初始化 deployer 再调度 suzu.yaml（与鼠须管部署 squirrel.yaml 同理）
     st->deploy_state.store(SUZU_DEPLOY_RUNNING, std::memory_order_release);
     if (RIME_API_AVAILABLE(api, deployer_initialize)) {
@@ -517,7 +476,7 @@ SuzuStatus rime_core_init(SuzuCore * core, RimeCoreStatePtr & out_state) {
 void rime_core_shutdown(RimeCoreState * state) {
     if (!state) return;
 #if defined(SUZU_NATIVE_PIPELINE)
-    if (state->hollow) hollow::shutdown(state);
+    if (state->hollow) return hollow::shutdown(state);
 #endif
     RimeApi * api = rime();
     {
@@ -546,15 +505,13 @@ void rime_core_shutdown(RimeCoreState * state) {
     }
 }
 
-void rime_core_legacy_deploy(RimeCoreState * st) { (void)rime_core_deploy(st, true); }
-
 SuzuStatus rime_core_deploy(RimeCoreState * state, bool full_check) {
     if (!state) return SUZU_E_INVALID_ARGUMENT;
     RimeApi * api = rime();
     if (!api) return SUZU_E_INTERNAL;
 
 #if defined(SUZU_NATIVE_PIPELINE)
-    if (hollow::active(state)) {
+    if (hollow_active(state)) {
         hollow::rebuild(state);
         return SUZU_OK;
     }
@@ -593,7 +550,7 @@ SuzuStatus rime_core_deploy(RimeCoreState * state, bool full_check) {
 SuzuDeployState rime_core_deploy_state(const RimeCoreState * state) {
     if (!state) return SUZU_DEPLOY_IDLE;
 #if defined(SUZU_NATIVE_PIPELINE)
-    if (hollow::preparing(state)) return SUZU_DEPLOY_RUNNING;
+    if (state->hollow) return hollow::deploy_state(state);
 #endif
     return static_cast<SuzuDeployState>(state->deploy_state.load(std::memory_order_acquire));
 }
@@ -602,7 +559,7 @@ RimeSessionStatePtr rime_session_create(RimeCoreState * core_state, SuzuSession 
     RimeSessionStatePtr ss(new RimeSessionState());
     ss->owner = owner;
 #if defined(SUZU_NATIVE_PIPELINE)
-    if (hollow::active(core_state)) return ss;   // 激活或按键时再建
+    if (hollow_active(core_state)) return ss;   // 激活或按键时再建
 #endif
     if (core_state) {
         std::lock_guard<std::mutex> lock(core_state->rime_mu);
@@ -642,7 +599,7 @@ SnapshotData rime_session_activate(RimeCoreState * core_state, RimeSessionState 
     wait_hollow(core_state);
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
 #if defined(SUZU_NATIVE_PIPELINE)
-    if (hollow::active(core_state)) return hollow::activate(core_state, session_state, {owner, app_id, secure_input});
+    if (hollow_active(core_state)) return hollow::activate(core_state, session_state, {owner, app_id, secure_input});
 #endif
     session_state->app_id = app_id;
     session_state->secure_input = secure_input;
@@ -658,7 +615,7 @@ SnapshotData rime_session_deactivate(RimeCoreState * core_state, RimeSessionStat
     ctxlink_unbind_session(owner);
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
 #if defined(SUZU_NATIVE_PIPELINE)
-    if (hollow::active(core_state)) return hollow::deactivate(core_state, session_state, owner);
+    if (hollow_active(core_state)) return hollow::deactivate(core_state, session_state, owner);
 #endif
     note_refreshable_locked(core_state, owner, false);
     RimeApi * api = rime();
@@ -679,7 +636,7 @@ SnapshotData rime_session_process_key(RimeCoreState * core_state, RimeSessionSta
     wait_hollow(core_state);
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
 #if defined(SUZU_NATIVE_PIPELINE)
-    if (hollow::active(core_state)) return hollow::process_key(core_state, session_state, {owner, app_id, secure_input}, keycode, modifiers);
+    if (hollow_active(core_state)) return hollow::process_key(core_state, session_state, {owner, app_id, secure_input}, keycode, modifiers);
 #endif
     session_state->app_id = app_id;
     session_state->secure_input = secure_input;
@@ -726,7 +683,7 @@ SuzuStatus rime_session_command(RimeCoreState * core_state, RimeSessionState * s
     ctxlink_bind_session(owner, app_id, secure_input, ctx_source, ctx_text, /*mark_fg_change=*/false);
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
 #if defined(SUZU_NATIVE_PIPELINE)
-    if (hollow::active(core_state)) return hollow::command(core_state, session_state, {owner, app_id, secure_input}, command, page_token, arg, out_data);
+    if (hollow_active(core_state)) return hollow::command(core_state, session_state, {owner, app_id, secure_input}, command, page_token, arg, out_data);
 #else
     (void)page_token;
 #endif
@@ -844,7 +801,7 @@ SuzuStatus rime_session_command(RimeCoreState * core_state, RimeSessionState * s
 SuzuStatus rime_session_commit_result(RimeCoreState * core_state, RimeSessionState * session_state, uint64_t commit_id, bool ok) {
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
 #if defined(SUZU_NATIVE_PIPELINE)
-    if (hollow::active(core_state)) return hollow::commit_result(session_state, commit_id, ok);
+    if (hollow_active(core_state)) return hollow::commit_result(session_state, commit_id, ok);
 #endif
     (void)session_state, (void)commit_id, (void)ok;   // 旧引擎上屏时就已学习
     return SUZU_OK;
@@ -861,7 +818,7 @@ std::string rime_core_status_fields(RimeCoreState * state) {
 SnapshotData rime_session_snapshot(RimeCoreState * core_state, RimeSessionState * session_state) {
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
 #if defined(SUZU_NATIVE_PIPELINE)
-    if (hollow::active(core_state)) return hollow::snapshot(core_state, session_state);
+    if (hollow_active(core_state)) return hollow::snapshot(core_state, session_state);
 #endif
     RimeSessionId id = ensure_session_locked(core_state, session_state);
     return capture_locked(session_state, rime(), id, /*handled=*/false);
@@ -872,7 +829,7 @@ SuzuStatus rime_session_set_option(RimeCoreState * core_state, RimeSessionState 
     if (!option || option[0] == '\0') return SUZU_E_INVALID_ARGUMENT;
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
 #if defined(SUZU_NATIVE_PIPELINE)
-    if (hollow::active(core_state)) return hollow::set_option(core_state, session_state, option, value, out_data);
+    if (hollow_active(core_state)) return hollow::set_option(core_state, session_state, option, value, out_data);
 #endif
     RimeSessionId id = ensure_session_locked(core_state, session_state);
     RimeApi * api = rime();
@@ -899,7 +856,7 @@ SuzuStatus rime_session_get_option(RimeCoreState * core_state, RimeSessionState 
     if (!option || option[0] == '\0' || !out_value) return SUZU_E_INVALID_ARGUMENT;
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
 #if defined(SUZU_NATIVE_PIPELINE)
-    if (hollow::active(core_state)) return hollow::get_option(core_state, session_state, option, out_value);
+    if (hollow_active(core_state)) return hollow::get_option(core_state, session_state, option, out_value);
 #endif
     RimeSessionId id = ensure_session_locked(core_state, session_state);
     RimeApi * api = rime();
@@ -913,7 +870,7 @@ SuzuStatus rime_session_select_schema(RimeCoreState * core_state, RimeSessionSta
     if (!schema_id || schema_id[0] == '\0') return SUZU_E_INVALID_ARGUMENT;
     std::lock_guard<std::mutex> lock(core_state->rime_mu);
 #if defined(SUZU_NATIVE_PIPELINE)
-    if (hollow::active(core_state)) return hollow::select_schema(core_state, session_state, schema_id, out_data);
+    if (hollow_active(core_state)) return hollow::select_schema(core_state, session_state, schema_id, out_data);
 #endif
     RimeSessionId id = ensure_session_locked(core_state, session_state);
     RimeApi * api = rime();
@@ -922,73 +879,5 @@ SuzuStatus rime_session_select_schema(RimeCoreState * core_state, RimeSessionSta
     out_data = capture_locked(session_state, api, id, /*handled=*/true);
     return SUZU_OK;
 }
-
-#else  // !SUZU_HAS_RIME
-
-struct RimeCoreState {};
-struct RimeSessionState {};
-
-SuzuStatus rime_core_init(SuzuCore *, RimeCoreStatePtr & out_state) {
-    out_state.reset(new RimeCoreState());
-    return SUZU_OK;
-}
-void rime_core_shutdown(RimeCoreState *) {}
-void rime_core_on_late_result(RimeCoreState *) {}
-SuzuStatus rime_core_deploy(RimeCoreState *, bool) { return SUZU_E_NOT_IMPLEMENTED; }
-SuzuDeployState rime_core_deploy_state(const RimeCoreState *) { return SUZU_DEPLOY_IDLE; }
-SuzuStatus rime_core_sync_user_data(RimeCoreState *, std::shared_ptr<UserSyncResult>) { return SUZU_E_NOT_IMPLEMENTED; }
-void rime_core_settings_changed(RimeCoreState *) {}
-bool rime_core_is_maintaining(RimeCoreState *) { return false; }
-SuzuStatus rime_core_config_get_json(RimeCoreState *, const char *, const char *, char ** out_json) {
-    if (out_json) *out_json = nullptr;
-    return SUZU_E_NOT_IMPLEMENTED;
-}
-SuzuStatus rime_core_schema_list_json(RimeCoreState *, char ** out_json) {
-    if (out_json) *out_json = nullptr;
-    return SUZU_E_NOT_IMPLEMENTED;
-}
-SuzuStatus rime_core_deleted_words_list_json(RimeCoreState *, const char *, int32_t, int32_t, char ** out_json) {
-    if (out_json) *out_json = nullptr;
-    return SUZU_E_NOT_IMPLEMENTED;
-}
-SuzuStatus rime_core_deleted_word_restore_json(RimeCoreState *, const char *, const char *, const char *,
-                                               char ** out_json) {
-    if (out_json) *out_json = nullptr;
-    return SUZU_E_NOT_IMPLEMENTED;
-}
-RimeSessionStatePtr rime_session_create(RimeCoreState *, SuzuSession *) {
-    return RimeSessionStatePtr(new RimeSessionState());
-}
-void rime_session_destroy(RimeCoreState *, RimeSessionState *) {}
-SnapshotData rime_session_activate(RimeCoreState *, RimeSessionState *, const SuzuSession *, const std::string &, bool,
-                                   int32_t, const std::string &) {
-    return SnapshotData{};
-}
-SnapshotData rime_session_deactivate(RimeCoreState *, RimeSessionState *, const SuzuSession *) { return SnapshotData{}; }
-SnapshotData rime_session_process_key(RimeCoreState *, RimeSessionState *, const SuzuSession *, const std::string &,
-                                      bool, int32_t, const std::string &, int32_t, int32_t) {
-    return SnapshotData{};
-}
-SuzuStatus rime_session_command(RimeCoreState *, RimeSessionState *, const SuzuSession *, const std::string &, bool,
-                                int32_t, const std::string &, int32_t, const uint64_t *, int32_t, SnapshotData &) {
-    return SUZU_E_NOT_IMPLEMENTED;
-}
-SnapshotData rime_session_snapshot(RimeCoreState *, RimeSessionState *) { return SnapshotData{}; }
-SuzuStatus rime_session_commit_result(RimeCoreState *, RimeSessionState *, uint64_t, bool) { return SUZU_OK; }
-std::string rime_core_status_fields(RimeCoreState *) { return "\"input_engine\":\"none\""; }
-SuzuStatus rime_session_set_option(RimeCoreState *, RimeSessionState *, const char *, bool, SnapshotData &) {
-    return SUZU_E_NOT_IMPLEMENTED;
-}
-SuzuStatus rime_session_get_option(RimeCoreState *, RimeSessionState *, const char *, bool *) {
-    return SUZU_E_NOT_IMPLEMENTED;
-}
-SuzuStatus rime_session_select_schema(RimeCoreState *, RimeSessionState *, const char *, SnapshotData &) {
-    return SUZU_E_NOT_IMPLEMENTED;
-}
-
-#endif  // SUZU_HAS_RIME
-
-void RimeCoreStateDeleter::operator()(RimeCoreState * p) const { delete p; }
-void RimeSessionStateDeleter::operator()(RimeSessionState * p) const { delete p; }
 
 }  // namespace suzu::input

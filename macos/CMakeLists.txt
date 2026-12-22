@@ -5,7 +5,7 @@
 #   cmake --build tmp/build-macos
 #   tmp/build-macos/Suzu.app/Contents/MacOS/Suzu --handshake
 #
-# 应用包 Contents/Frameworks/ 里放 libsuzu_input_core.dylib、librime.1.dylib、librime-octagram.dylib，
+# 应用包 Contents/Frameworks/ 里放 libsuzu_input_core.dylib，
 # Contents/Helpers/ 里放按需启动的 SuzuSettings.app 和设置启动器，Contents/SharedSupport/ 里放内置 Suzu 简体方案。
 cmake_minimum_required(VERSION 3.20)
 set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "")
@@ -17,13 +17,13 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 set(SUZU_INPUT_CORE_TESTS OFF CACHE BOOL "" FORCE)
-set(SUZU_ENGINE_HOLLOW ON CACHE BOOL "默认使用新输入引擎（ime-136）")
+set(SUZU_INPUT_CORE_WITH_RIME OFF CACHE BOOL "旧引擎，macOS 不再使用" FORCE)
 add_subdirectory(../input-core input-core)
 add_subdirectory(../core/render suzu_render_core)
 
 set(SUZU_BUNDLE_ID "izumiii.suzu.inputmethod.Suzu" CACHE STRING "应用包 ID（TIS 要求含 .inputmethod.）")
 set(SUZU_SETTINGS_BUNDLE_ID "izumiii.suzu.settings" CACHE STRING "独立设置应用包 ID")
-set(SUZU_MAC_SHARED_DATA_DIR "" CACHE PATH "预备好的只读 Rime 公共数据目录（可选；留空时由 stage_shared_data.sh 组装）")
+set(SUZU_MAC_SHARED_DATA_DIR "" CACHE PATH "预备好的只读公共数据目录（可选；留空时由 stage_shared_data.sh 组装）")
 set(SUZU_RIME_CONFIG_DIR "" CACHE PATH "rime-suzu 仓库（默认同级 rime-suzu）；打包导出 android/trime/rime-suzu.ref 固定的提交")
 set(SUZU_DICT_PACK_DIR "frost" CACHE STRING "词库：frost（按 dicts.json 下载并核对白霜包，默认）或含 cn_dicts 与 rime_ice.dict.yaml 的目录（开发用）")
 
@@ -34,7 +34,7 @@ set(_shared_res "${CMAKE_CURRENT_SOURCE_DIR}/Shared/Resources")
 set(_input_res "${CMAKE_CURRENT_SOURCE_DIR}/SuzuInput/Resources")
 set(_settings_res "${CMAKE_CURRENT_SOURCE_DIR}/SuzuSettings/Resources")
 
-# 核心令牌的占位值。构建最后由 stamp_build_identity.sh 换成内容摘要，版本目录名与 librime 的 install name 后缀都用它。
+# 核心令牌的占位值。构建最后由 stamp_build_identity.sh 换成内容摘要，版本目录名用它。
 # 前端 ABI 号：输入法前端与核心、方案数据之间的约定有不兼容改动时加 1，升级时就不在进程内换核心，改为结束进程。
 string(REPLACE "." "_" SUZU_CORE_TOKEN "${PROJECT_VERSION}")
 set(SUZU_FRONTEND_ABI 1 CACHE STRING "输入法前端 ABI 号")
@@ -293,12 +293,12 @@ else()
   endif()
 endif()
 
-# 最后一步：按核心、librime、方案数据和前端主程序的内容写构建身份，并放好带令牌的 librime（见 stamp_build_identity.sh）
+# 最后一步：按核心、方案数据和前端主程序的内容写构建身份，并放好核心（见 stamp_build_identity.sh）
 add_custom_target(SuzuBuildIdentity ALL
   COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/stamp_build_identity.sh"
-    "$<TARGET_BUNDLE_DIR:SuzuInput>" "$<TARGET_FILE:suzu_input_core>" "${SUZU_RIME_LIB_DIR}"
+    "$<TARGET_BUNDLE_DIR:SuzuInput>" "$<TARGET_FILE:suzu_input_core>"
   DEPENDS SuzuInput SuzuHelpers suzu_input_core
-  COMMENT "写入构建身份并放好带令牌的动态库")
+  COMMENT "写入构建身份并放好输入核心")
 if(TARGET SuzuSharedData)
   add_dependencies(SuzuBuildIdentity SuzuSharedData)
 endif()

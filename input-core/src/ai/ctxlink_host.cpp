@@ -7,7 +7,7 @@
 #include "suzu_core.h"
 
 #if defined(SUZU_NATIVE_PIPELINE)
-#include "native/session.h"
+#include "native/global_init.h"
 #endif
 
 #if defined(SUZU_HAS_AI)

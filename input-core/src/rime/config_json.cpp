@@ -108,6 +108,9 @@ SuzuStatus rime_core_config_get_json(RimeCoreState * state, const char * config_
                                      char ** out_json) {
     if (!state || !config_id || !out_json) return SUZU_E_INVALID_ARGUMENT;
     *out_json = nullptr;
+#if defined(SUZU_NATIVE_PIPELINE)
+    if (hollow_active(state)) return hollow::config_get(state, config_id, key ? key : "", out_json);
+#endif
 #if defined(SUZU_HAS_AI)
     if (key && *key && state->core && !state->core->user_data_dir.empty() &&
         std::strcmp(config_id, "rime_ice.schema") == 0) {
@@ -115,14 +118,6 @@ SuzuStatus rime_core_config_get_json(RimeCoreState * state, const char * config_
             *out_json = json::dup(*over);
             return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
         }
-    }
-#endif
-#if defined(SUZU_NATIVE_PIPELINE)
-    if (hollow::active(state)) {
-        std::string text;
-        const SuzuStatus r = hollow::config_json(state, config_id, key ? key : "", &text);
-        if (r == SUZU_OK) *out_json = json::dup(text);
-        return r != SUZU_OK || *out_json ? r : SUZU_E_INTERNAL;
     }
 #endif
     RimeApi * api = rime_get_api();
@@ -148,7 +143,7 @@ SuzuStatus rime_core_schema_list_json(RimeCoreState * state, char ** out_json) {
     if (!state || !out_json) return SUZU_E_INVALID_ARGUMENT;
     *out_json = nullptr;
 #if defined(SUZU_NATIVE_PIPELINE)
-    if (hollow::active(state)) {
+    if (hollow_active(state)) {
         std::string text;
         (void)hollow::schema_list(state, &text);
         *out_json = json::dup(text);

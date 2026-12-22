@@ -5,8 +5,7 @@ import Foundation
 ///
 /// 输入法进程不直接用应用包里的文件，而是用 APFS 克隆出来的副本（瞬间完成，不额外占空间）。
 /// 安装器之后改应用包时不碰正在运行的代码和数据；换核心失败时，旧版本目录还在，可以回滚。
-/// 令牌写在 Info.plist 的 SuzuCoreToken 里，构建时也用它给 librime 的 install name 加版本号，
-/// 两个版本的核心在同一进程里各用各的依赖。
+/// 令牌写在 Info.plist 的 SuzuCoreToken 里。核心只依赖系统库，两个版本在同一进程里互不影响。
 struct CoreRuntime: Sendable, Equatable {
     let token: String
     let directory: URL

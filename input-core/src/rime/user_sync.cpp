@@ -41,7 +41,7 @@ void cleanup_sessions_locked(RimeCoreState * state, RimeApi * api) {
 SuzuStatus rime_core_sync_user_data(RimeCoreState * state, std::shared_ptr<UserSyncResult> result) {
     if (!state) return SUZU_E_INVALID_ARGUMENT;
 #if defined(SUZU_NATIVE_PIPELINE)
-    if (hollow::active(state)) return hollow::start_sync(state, std::move(result));
+    if (hollow_active(state)) return hollow::start_sync(state, std::move(result));
 #endif
     RimeApi * api = rime_get_api();
     if (!api) return SUZU_E_INTERNAL;
@@ -77,7 +77,7 @@ void rime_core_settings_changed(RimeCoreState * state) {
 bool rime_core_is_maintaining(RimeCoreState * state) {
     if (!state) return false;
 #if defined(SUZU_NATIVE_PIPELINE)
-    if (hollow::active(state)) return hollow::preparing(state) || hollow::syncing(state);
+    if (hollow_active(state)) return hollow::preparing(state) || hollow::syncing(state);
 #endif
     RimeApi * api = rime_get_api();
     if (!api) return false;

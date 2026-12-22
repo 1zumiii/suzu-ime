@@ -18,7 +18,7 @@ Suzu for macOS 是基于 macOS 原生输入法框架开发的独立输入法，�
 
 ## 从源码构建
 
-依赖的 librime、llama.cpp 等的准备方法见 [input-core/README.md](../input-core/README.md)。在仓库根目录执行：
+依赖的 llama.cpp 等的准备方法见 [input-core/README.md](../input-core/README.md)。在仓库根目录执行：
 
 ```bash
 cmake -G Ninja -S macos -B tmp/build-macos
@@ -51,7 +51,7 @@ macos/scripts/install_dev.sh              # 签名后装到 ~/Library/Input Meth
 
 - 输入法从 `~/Library/Application Support/Suzu/runtime/<版本>/` 加载核心和内置方案。这个目录是应用包的 APFS 克隆，安装器改应用包时不影响正在运行的版本。
 - 安装包的 postinstall 通知正在运行的进程换核心。进程在没有组字时换上新核心。新核心启动失败时，退回旧版本。
-- librime 的文件名带版本号（`scripts/stage_frameworks.sh`），新旧两版核心在同一进程里各自加载自己的 librime。
+- 核心只依赖系统库（构建时由 `scripts/stamp_build_identity.sh` 核对），新旧两版在同一进程里互不影响。
 - 以下情况改为结束进程，系统在下次使用时启动新版：
   - 输入法前端与核心或方案数据的约定有不兼容的改动。这时把 `CMakeLists.txt` 里的 `SUZU_FRONTEND_ABI` 加 1。
   - 同一进程已换过 8 次核心。旧核心的库无法卸载，换的次数有上限。

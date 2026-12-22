@@ -1,5 +1,5 @@
 // 用户词库误删词（次数为负的词条）的查询与精确恢复，供设置页的“小黑屋”使用。
-#if defined(SUZU_HAS_RIME)
+#if defined(SUZU_HAS_RIME) || defined(SUZU_NATIVE_PIPELINE)
 
 #include <algorithm>
 #include <cstring>
@@ -15,16 +15,20 @@
 #if defined(SUZU_NATIVE_PIPELINE)
 #include "addons/cold_word_drop.h"
 #include "hollow/backend.h"
+#if defined(SUZU_HAS_RIME)
 #include "native/rime_cxx.h"
+#endif
 #endif
 #include "api/core_internal.h"
 #include "rime/rime_state.h"
 
 namespace suzu::input {
 
+#if defined(SUZU_HAS_RIME)
 namespace {
 [[maybe_unused]] RimeApi * rime() { return rime_get_api(); }
 }  // namespace
+#endif
 
 #if defined(SUZU_NATIVE_PIPELINE)
 namespace {
@@ -73,6 +77,7 @@ std::string trim_spaces(const std::string & s) {
     return s.substr(a, b - a);
 }
 
+#if defined(SUZU_HAS_RIME)
 std::vector<std::string> discover_user_dicts(const std::string & user_data_dir) {
     std::vector<std::string> dicts;
     if (user_data_dir.empty()) return dicts;
@@ -95,6 +100,7 @@ std::vector<std::string> discover_user_dicts(const std::string & user_data_dir) 
     dicts.erase(std::unique(dicts.begin(), dicts.end()), dicts.end());
     return dicts;
 }
+#endif
 
 // 命中优先级：0=精确匹配，1=前缀匹配，2=子串匹配，-1=不匹配
 int match_deleted_entry(const RimeCoreState::DeletedWordCacheItem & e,
@@ -124,6 +130,7 @@ int match_deleted_entry(const RimeCoreState::DeletedWordCacheItem & e,
     return -1;
 }
 
+#if defined(SUZU_HAS_RIME)
 RimeCoreState::DeletedDictCache to_cache_entry(const native::DeletedDictScan & s) {
     RimeCoreState::DeletedDictCache c;
     c.dict = s.dict;
@@ -136,6 +143,7 @@ RimeCoreState::DeletedDictCache to_cache_entry(const native::DeletedDictScan & s
     }
     return c;
 }
+#endif
 
 }  // namespace
 
@@ -143,18 +151,17 @@ SuzuStatus rime_core_deleted_words_list_json(RimeCoreState * state, const char *
                                              int32_t offset, int32_t limit, char ** out_json) {
     if (out_json) *out_json = nullptr;
     if (!state || !state->core || !out_json) return SUZU_E_INVALID_ARGUMENT;
-    if (!hollow::active(state) && rime_core_is_maintaining(state)) return SUZU_E_NOT_READY;
+#if defined(SUZU_HAS_RIME)
+    if (!hollow_active(state) && rime_core_is_maintaining(state)) return SUZU_E_NOT_READY;
+#endif
 
     const int32_t safe_offset = offset < 0 ? 0 : offset;
     const int32_t safe_limit = limit <= 0 ? 200 : (limit > 1000 ? 1000 : limit);
     const std::string user_dir = state->core->user_data_dir;
-    const std::vector<std::string> dict_names = discover_user_dicts(user_dir);
-
     // 1. 仅在词库 /tick 变化或首次扫描时扫盘，扫描按批持 rime_mu；搜索与翻页零扫描。
     // deleted_scan_mu 贯穿整个扫描，部署、同步和关闭前先等它，避免维护期间仍握着词库
     std::vector<RimeCoreState::DeletedDictCache> snapshots;
-    snapshots.reserve(dict_names.size());
-    if (hollow::active(state)) {
+    if (state->hollow) {
         for (auto & d : hollow::deleted_words(state)) {
             RimeCoreState::DeletedDictCache c;
             c.dict = d.name;
@@ -162,7 +169,10 @@ SuzuStatus rime_core_deleted_words_list_json(RimeCoreState * state, const char *
             for (auto & w : d.words) c.entries.push_back({w.dict, w.code, w.raw_code, w.text});
             snapshots.push_back(std::move(c));
         }
-    } else {
+    }
+#if defined(SUZU_HAS_RIME)
+    if (!state->hollow) {
+        const std::vector<std::string> dict_names = discover_user_dicts(user_dir);
         std::lock_guard<std::mutex> scan_lk(state->deleted_scan_mu);
         std::unordered_map<std::string, RimeCoreState::DeletedDictCache> prev_cache;
         {
@@ -205,6 +215,7 @@ SuzuStatus rime_core_deleted_words_list_json(RimeCoreState * state, const char *
             state->deleted_cache = std::move(next_cache);
         }
     }
+#endif
 
     // 1.5 合并 Ctrl+D 强制删词（suzu/cold_word_drop.tsv 中的 drop 行，不含 hide/reduce/pin）
     {
@@ -343,7 +354,7 @@ SuzuStatus rime_core_deleted_word_restore_json(RimeCoreState * state, const char
         return SUZU_OK;
     }
 
-    if (hollow::active(state)) {
+    if (state->hollow) {
         std::string code;
         const SuzuStatus st = hollow::restore_word(state, dict_name, raw_code, text, &code);
         if (st == SUZU_E_NOT_READY || !out_json) return st;
@@ -353,6 +364,9 @@ SuzuStatus rime_core_deleted_word_restore_json(RimeCoreState * state, const char
         return *out_json ? st : SUZU_E_INTERNAL;
     }
 
+#if !defined(SUZU_HAS_RIME)
+    return SUZU_E_NOT_READY;
+#else
     if (rime_core_is_maintaining(state)) return SUZU_E_NOT_READY;
 
     // 扫描发布快照与恢复失效必须串行，否则未加载的词库可能永久复用旧列表。
@@ -411,6 +425,7 @@ SuzuStatus rime_core_deleted_word_restore_json(RimeCoreState * state, const char
             make_err(false, r.error.empty() ? "恢复词条失败" : r.error);
             return SUZU_E_IO;
     }
+#endif
 }
 #else
 SuzuStatus rime_core_deleted_words_list_json(RimeCoreState *, const char *, int32_t, int32_t, char ** out_json) {
@@ -426,4 +441,4 @@ SuzuStatus rime_core_deleted_word_restore_json(RimeCoreState *, const char *, co
 
 }  // namespace suzu::input
 
-#endif  // SUZU_HAS_RIME
+#endif
