@@ -41,10 +41,12 @@ public:
     // whole 是整次上屏的词；parts 是它的各段，多字的段略微加热
     Undo learn(const WordKey & whole, const std::vector<WordKey> & parts);
     void revert(const Undo & u);
-    bool forget(const WordKey & key);    // 没有这条或已删除时返回 false
+    // 删除与恢复都让次数的绝对值加一，这样合并时较新的一次说了算。没有这条或已删除时返回 false
+    bool forget(const WordKey & key);
     bool restore(const WordKey & key);
 
-    // 并入另一份用户词（旧词库、别的设备的快照），tick 是那一份的时刻。同一个词取较大的次数与热度，重复合并不会多算
+    // 并入另一份用户词（旧词库、别的设备的快照），tick 是那一份的时刻。同一个词取较大的次数与热度，次数相同时已删除的优先。
+    // 重复合并次数不会多算，但隔一段时间再并入同一份旧快照会把已经冷下来的热度抬回去，由调用方避免
     struct Entry { WordKey key; Record rec; };
     void merge(const std::vector<Entry> & entries, uint64_t tick);
     uint64_t tick() const { return tick_; }

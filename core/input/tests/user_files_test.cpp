@@ -39,7 +39,7 @@ void test_user_file() {
         CHECK(w.count("星河") == 2 && w.count("你好") == 0);
     }
     const std::string good = slurp(p);
-    { UserWords w; CHECK(w.open(p.u8string(), &err) && w.count("星河") == 2 && w.count("你好") == 0 && w.restore(nh) && w.count("你好") == 1); }
+    { UserWords w; CHECK(w.open(p.u8string(), &err) && w.count("星河") == 2 && w.count("你好") == 0 && w.restore(nh) && w.count("你好") == 3); }
     // 在任意一处断电：能打开，读到的次数不会超过已写入的
     for (size_t n = 0; n < good.size(); n++) {
         spill(p, good.substr(0, n));
@@ -133,6 +133,32 @@ void test_merge() {            // 并入别处的词库：次数取大的，删�
     }
     UserWords w;
     CHECK(w.open(f.u8string(), nullptr) && w.size() == 3 && w.tick() == 100 && get(w, b).c == 4);
+
+    // 两台设备有同样的词：删除、恢复都传得过去，谁先并谁后并结果一样
+    UserWords x, y;
+    auto sync = [&](bool x_first) {
+        std::vector<UserWords::Entry> ex, ey;
+        x.each([&](const WordKey & k, const UserWords::Record & r) { ex.push_back({k, r}); });
+        y.each([&](const WordKey & k, const UserWords::Record & r) { ey.push_back({k, r}); });
+        const uint64_t tx = x.tick(), ty = y.tick();
+        if (x_first) { x.merge(ey, ty); y.merge(ex, tx); } else { y.merge(ex, tx); x.merge(ey, ty); }
+        return get(x, a).c == get(y, a).c ? get(x, a).c : 0;
+    };
+    x.merge(theirs, 100);
+    y.merge(theirs, 100);
+    CHECK(x.forget(a) && sync(true) == -6 && y.count("你好") == 0);
+    CHECK(y.restore(a) && sync(false) == 7);
+    CHECK(x.forget(a));
+    y.learn(a, {});                               // 一边删、一边又用了一次：删除优先
+    CHECK(sync(true) == -8);
+    y.learn(a, {});                               // 之后再用就回来
+    CHECK(sync(false) == 9);
+    UserWords old_x, old_y;                       // 旧版本留下的：次数相同，一边已删除
+    old_x.merge({{a, {-5, 1, 90}}}, 100);
+    old_y.merge({{a, {5, 1, 90}}}, 100);
+    old_y.merge({{a, {-5, 1, 90}}}, 100);
+    old_x.merge({{a, {5, 1, 90}}}, 100);
+    CHECK(get(old_x, a).c == -5 && get(old_y, a).c == -5);
 }
 
 }  // namespace

@@ -202,7 +202,7 @@ bool UserWords::forget(const WordKey & k) {
     if (it == words_.end() || it->second.c < 0) return false;
     Record r = it->second;
     tick_++;
-    r.c = std::min(-1, -r.c);
+    r.c = -(std::abs(r.c) + 1);                  // 次数加一，合并时才压得过别的设备上同次数的旧状态
     r.d = cooled(r.d, tick_, r.t);
     r.t = tick_;
     put(k, r);
@@ -214,7 +214,7 @@ bool UserWords::restore(const WordKey & k) {
     if (it == words_.end() || it->second.c >= 0) return false;
     Record r = it->second;
     tick_++;
-    r.c = -r.c;
+    r.c = std::abs(r.c) + 1;
     r.d = cooled(r.d, tick_, r.t);
     r.t = tick_;
     put(k, r);
@@ -232,7 +232,8 @@ void UserWords::merge(const std::vector<Entry> & entries, uint64_t tick) {
             const auto it = words_.find(e.key);
             Record r = it == words_.end() ? Record{} : it->second;
             const double ours = cooled(r.d, tick_, r.t), theirs = cooled(e.rec.d, tick, e.rec.t);
-            const bool more = std::abs(e.rec.c) > std::abs(r.c), hotter = theirs > ours;
+            // 次数相同而一边已删除：以删除为准。再打一次或恢复，次数会更大，又会回来
+            const bool more = std::abs(e.rec.c) > std::abs(r.c) || (e.rec.c < 0 && e.rec.c == -r.c), hotter = theirs > ours;
             if (it != words_.end() && !more && !hotter && now == tick_) continue;
             if (more) r.c = e.rec.c;             // 次数带着“已删除”的符号一起取
             r.d = std::max(ours, theirs);
