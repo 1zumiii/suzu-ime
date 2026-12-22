@@ -31,11 +31,12 @@ public:
         std::vector<Item> items;
     };
 
-    // path 为空时只存在内存里。文件不可用时返回 false：仍可读写，但不落盘，也不动原文件
+    // path 为空时只存在内存里。文件不可用（读不了，或是更新的版本写的）时返回 false：仍可读写，但不落盘，也不动原文件。
+    // 有坏行时先把原文件另存为 .damaged，再用读得出的部分
     bool open(const std::string & path, std::string * err);
     bool persistent() const { return !path_.empty(); }
     // 学到的都已写进文件。磁盘满、没有权限等写不进去时为 false，内容留在内存里，以后每次改动和退出时再整份重写
-    bool saved() const { return !unsaved_; }
+    bool saved() const { return !unsaved_ && !unavailable_; }
     bool save();
 
     // whole 是整次上屏的词；parts 是它的各段，多字的段略微加热
@@ -70,7 +71,7 @@ private:
     void erase(const WordKey & key);
     void append(const std::string & lines);
     bool compact(std::string * err);
-    bool unsaved_ = false;
+    bool unsaved_ = false, unavailable_ = false;
 
     std::map<WordKey, Record> words_;
     std::string path_;

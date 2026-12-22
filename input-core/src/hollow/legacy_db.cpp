@@ -37,6 +37,7 @@ std::optional<LegacyWords> read_legacy(const std::string & user_dir, const std::
     if (!db) return std::nullopt;
     LegacyWords w;
     w.damaged = db->damaged;
+    w.unreadable = db->unreadable;
     for (const auto & [key, value] : db->rows) {
         if (key == "\x01/tick") w.tick = std::strtoull(value.c_str(), nullptr, 10);
         if (key.empty() || key[0] == '\x01') continue;             // 词库自己的信息

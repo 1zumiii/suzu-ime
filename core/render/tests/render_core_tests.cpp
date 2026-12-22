@@ -489,10 +489,11 @@ void TestCardTextCentered() {
     return TextMetrics{static_cast<float>(s.size()) * px * 0.5f, px * 1.2f, px * 0.9f};
   };
   // 字的中心偏离卡片中心多少，正数为偏右
-  auto offsets = [&](RenderTemplateKind kind, LayoutOrientation dir) {
+  auto offsets = [&](RenderTemplateKind kind, LayoutOrientation dir, bool subpixel = false) {
     RenderSession session;
     Appearance ap;
     ap.orientation = dir;
+    ap.subpixel = subpixel;
     RenderPipelineConfig pipe;
     pipe.render_template.kind = kind;
     std::vector<float> out;
@@ -503,9 +504,11 @@ void TestCardTextCentered() {
     }
     return out;
   };
-  const auto card = offsets(RenderTemplateKind::kCardGrid, LayoutOrientation::kHorizontal);
-  CHECK(card.size() == 3 && std::fabs(card[0]) <= 1.0f && std::fabs(card[2]) <= 1.0f);
-  CHECK(card.size() == 3 && card[1] <= 1.0f);  // 有标志的不会偏右
+  for (const bool subpixel : {false, true}) {  // Mac 用小数坐标
+    const auto card = offsets(RenderTemplateKind::kCardGrid, LayoutOrientation::kHorizontal, subpixel);
+    CHECK(card.size() == 3 && std::fabs(card[0]) <= 1.0f && std::fabs(card[2]) <= 1.0f);
+    CHECK(card.size() == 3 && card[1] <= 1.0f);  // 有标志的不会偏右
+  }
   CHECK(offsets(RenderTemplateKind::kClassicBar, LayoutOrientation::kHorizontal)[0] > 1.0f);
 }
 

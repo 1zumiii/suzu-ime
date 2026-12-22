@@ -300,6 +300,62 @@ void test_legacy(const fs::path & shared, const fs::path & user) {
 }
 
 
+// 用着的时候才出现的旧词库（从别的输入法迁移过来）：重新载入就导入，不必重启
+void test_legacy_late(const fs::path & shared, const fs::path & user) {
+    Box b(shared, user);
+    CHECK(b.type("gongshi").cands[0] == "公式");
+    b.key(kEsc);
+    fs::copy(g_fixtures / "mini.userdb", user / "staging");
+    fs::rename(user / "staging", user / "mini.userdb");
+    CHECK(suzu_core_deploy(b.core, false) == SUZU_OK);
+    CHECK(b.until([&] { const bool now = b.type("gongshi").cands[0] == "攻势"; b.key(kEsc); std::this_thread::sleep_for(std::chrono::milliseconds(20)); return now; }));
+}
+
+// 旧词库有文件被占用：先用读得出的，之后读得到了再补全；期间不反复导入
+void test_legacy_busy(const fs::path & shared, const fs::path & user) {
+    fs::create_directories(user);
+    fs::copy(g_fixtures / "mini.userdb", user / "mini.userdb");
+    std::vector<fs::path> held;
+    for (const auto & e : fs::directory_iterator(user / "mini.userdb")) if (e.path().filename().string().rfind("MANIFEST", 0) == 0) held.push_back(e.path());
+    CHECK(held.size() == 1);
+    write_text(user / "installation.yaml", "installation_id: me\n");                           // 旧引擎留下的快照：缺的从这里补
+    write_text(user / "sync" / "me" / "mini.userdb.txt", "# Rime user dictionary\n#@/db_name\tmini\n#@/db_type\tuserdb\n#@/tick\t1\nni hao \t你号\tc=1 d=1 t=1\n");
+    fs::permissions(held[0], fs::perms::none);
+    if (std::ifstream(held[0])) { fs::permissions(held[0], fs::perms::owner_all); return; }     // Windows 与 root 下不生效
+    { Box b(shared, user); CHECK(b.diag().find("\"error\":\"\"") == std::string::npos && b.type("nihao").has("你号")); }
+    { Box b(shared, user); CHECK(b.diag().find("\"imported\":0") != std::string::npos); }
+    fs::permissions(held[0], fs::perms::owner_all);
+    { Box b(shared, user); CHECK(b.diag().find("\"imported\":2") != std::string::npos && b.diag().find("\"error\":\"\"") != std::string::npos); }
+    { Box b(shared, user); CHECK(b.diag().find("\"imported\":0") != std::string::npos); }
+}
+
+// 旧词库没了、用户词坏了：从同步目录里本机自己的快照补回来，同步时也不拿空的去覆盖它
+void test_own_snapshot(const fs::path & shared, const fs::path & user) {
+    write_text(user / "installation.yaml", "installation_id: me\n");
+    const fs::path own = user / "sync" / "me" / "mini.userdb.txt", words = user / "suzu" / "mini.words.tsv";
+    write_text(own, "# Rime user dictionary\n#@/db_name\tmini\n#@/db_type\tuserdb\n#@/rime_version\t1.11.2\n#@/tick\t40\n#@/user_id\tme\n"
+                    "ni hao \t拟好\tc=7 d=3 t=40\n");
+    auto sync = [&](Box & b) {
+        CHECK(b.until([&] { return suzu_core_sync_user_data(b.core) == SUZU_OK; }));
+        CHECK(b.until([&] { return !suzu_core_is_maintaining(b.core); }));
+    };
+    {
+        Box b(shared, user);
+        CHECK(b.type("nihao").cands[0] == "拟好");
+        b.key(kEsc);
+        b.pick("gongshi", "攻势");
+        sync(b);
+    }
+    CHECK(read_text(own).find("拟好\tc=7 ") != std::string::npos && read_text(own).find("攻势\tc=1 ") != std::string::npos);
+    { Box b(shared, user); CHECK(b.diag().find("\"imported\":0") != std::string::npos); }     // 没丢过就不再并入
+    write_text(words, "");                                                                     // 断电后只剩空文件
+    { Box b(shared, user); CHECK(b.diag().find("\"imported\":2") != std::string::npos && b.type("gongshi").cands[0] == "攻势"); }
+    const std::string kept = read_text(own);
+    write_text(words, "# suzu-user-words 9\n");                                                // 用不了的文件：不同步，快照不动
+    { Box b(shared, user); b.pick("nihao", "你好"); sync(b); }
+    CHECK(read_text(own) == kept);
+}
+
 void test_sync(const fs::path & shared, const fs::path & user) {
     Box b(shared, user);
     b.pick("gongshi", "攻势");
@@ -410,6 +466,22 @@ void test_update(const fs::path & shared, const fs::path & user) {
     CHECK(b.until([&] { return g_done == 3; }));
     CHECK(b.type("nihao").cands.size() == 3);
     b.key(kEsc);
+    // 另一个文件写坏了：挡一次并说明，之后改别的照常生效；再存一次还是坏的，再挡
+    const int bad = g_bad, done = g_done;
+    write_text(user / "suzu.custom.yaml", "patch: [\n");
+    CHECK(suzu_core_reload_settings(b.core) == SUZU_OK);
+    CHECK(b.until([&] { return g_bad == bad + 1; }) && g_detail.rfind("suzu.custom.yaml", 0) == 0);
+    write_text(user / "mini.custom.yaml", "patch:\n  menu/page_size: 2\n");
+    CHECK(suzu_core_reload_settings(b.core) == SUZU_OK);
+    CHECK(b.until([&] { return g_done == done + 1; }) && g_bad == bad + 1);
+    CHECK(b.type("nihao").cands.size() == 2);
+    b.key(kEsc);
+    fs::remove(user / "suzu.custom.yaml");
+    write_text(user / "mini.custom.yaml", "patch:\n  menu/page_size: 3\n");
+    CHECK(suzu_core_reload_settings(b.core) == SUZU_OK);
+    CHECK(b.until([&] { return g_done == done + 2; }));
+    CHECK(b.type("nihao").cands.size() == 3);
+    b.key(kEsc);
     // 什么都没变时连点“重新载入”：每次都有回音，但不换引擎
     auto swaps = [&] {
         char * d = nullptr;
@@ -421,7 +493,7 @@ void test_update(const fs::path & shared, const fs::path & user) {
     };
     const int before = swaps();
     for (int i = 0; i < 20; i++) CHECK(suzu_core_deploy(b.core, i % 2) == SUZU_OK);
-    CHECK(b.until([&] { return g_done >= 4; }));
+    CHECK(b.until([&] { return g_done >= done + 3; }));
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     CHECK(before > 0 && swaps() == before);
     CHECK(suzu_core_rebuild_index(nullptr) == SUZU_E_INVALID_ARGUMENT);
@@ -565,7 +637,8 @@ int main(int argc, char ** argv) {
     fs::remove_all(root, ec);
     struct Case { const char * name; void (*run)(const fs::path &, const fs::path &); };
     const std::vector<Case> cases = {
-        {"view", test_view}, {"traditional", test_traditional}, {"learning", test_learning}, {"deleted", test_deleted}, {"legacy", test_legacy}, {"sync", test_sync}, {"sync_reset", test_sync_after_reset},
+        {"view", test_view}, {"traditional", test_traditional}, {"learning", test_learning}, {"deleted", test_deleted}, {"legacy", test_legacy}, {"legacy_late", test_legacy_late}, {"legacy_busy", test_legacy_busy},
+        {"own_snapshot", test_own_snapshot}, {"sync", test_sync}, {"sync_reset", test_sync_after_reset},
         {"update", test_update}, {"packs", test_packs}, {"kept", test_kept}, {"startup", test_startup},
     };
     for (const Case & c : cases) {

@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 
 namespace suzu::input::hollow {
 
@@ -61,6 +62,13 @@ LegacyWords parse_snapshot(const std::string & text, const std::string & prefix)
     }
     for (const auto & e : w.entries) w.tick = std::max(w.tick, e.rec.t);
     return w;
+}
+
+uint64_t snapshot_tick(const std::string & path) {
+    std::ifstream in(fs::u8path(path), std::ios::binary);
+    for (std::string line; std::getline(in, line) && !line.empty() && line[0] == '#';)
+        if (line.compare(0, 8, "#@/tick\t") == 0) return std::strtoull(line.c_str() + 8, nullptr, 10);
+    return 0;
 }
 
 std::string write_snapshot(const UserWords & words, const std::string & name, const std::string & user_id,

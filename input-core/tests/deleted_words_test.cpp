@@ -523,27 +523,30 @@ int main(int argc, char ** argv) {
         suzu_core_destroy(core);
     }
 
-    // ---------------------------------------------------------------- 阶段 4：只读词库边界（非 root 下生效）
+    // ---------------------------------------------------------------- 阶段 4：用户词写不进去（非 root 下生效）
 #if !defined(_WIN32)
     {
-        const fs::path db_dir = user_dir / "mini_del.userdb";
+        SuzuCore * core = create_core(shared_dir, user_dir);
+        const fs::path db_dir = user_dir / "suzu";
         fs::permissions(db_dir, fs::perms::owner_read | fs::perms::owner_exec, fs::perm_options::replace, ec);
         for (const auto & f : fs::directory_iterator(db_dir, ec)) {
-            fs::permissions(f.path(), fs::perms::owner_read, fs::perm_options::replace, ec);
+            if (f.is_regular_file()) fs::permissions(f.path(), fs::perms::owner_read, fs::perm_options::replace, ec);
         }
-        SuzuCore * core = create_core(shared_dir, user_dir);
         char * r_ro = nullptr;
         const SuzuStatus st = suzu_core_deleted_word_restore_json(core, "mini_del", "chong yao ", "重要", &r_ro);
         CHECK(st == SUZU_E_IO);
         CHECK(r_ro && contains(r_ro, "\"readonly\":true"));
         suzu_string_free(r_ro);
-        suzu_core_destroy(core);
 
-        // 还原权限以便清理
+        // 能写了：再恢复一次就写进去
         fs::permissions(db_dir, fs::perms::owner_all, fs::perm_options::replace, ec);
         for (const auto & f : fs::directory_iterator(db_dir, ec)) {
             fs::permissions(f.path(), fs::perms::owner_all, fs::perm_options::replace, ec);
         }
+        CHECK(suzu_core_deleted_word_restore_json(core, "mini_del", "chong yao ", "重要", &r_ro) == SUZU_OK);
+        CHECK(r_ro && contains(r_ro, "\"restored\":true"));
+        suzu_string_free(r_ro);
+        suzu_core_destroy(core);
     }
 #endif
 

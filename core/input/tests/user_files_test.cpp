@@ -48,11 +48,9 @@ void test_user_file() {
     for (size_t n = 0; n < good.size(); n++) {
         spill(p, good.substr(0, n));
         UserWords w;
-        const bool ok = w.open(p.u8string(), &err);
-        const bool header_cut = n > 0 && n < good.find('\n');
-        CHECK(ok != header_cut);
+        CHECK(w.open(p.u8string(), &err) && w.saved());
         CHECK(w.count("星河") <= 2);
-        if (ok) { w.learn(nh, {}); UserWords again; CHECK(again.open(p.u8string(), &err) && again.count("你好") >= 1 && again.skipped_lines() == 0); }
+        { w.learn(nh, {}); UserWords again; CHECK(again.open(p.u8string(), &err) && again.count("你好") >= 1 && again.skipped_lines() == 0); }
     }
     // 中间坏了一行：其余照读，原文件留底
     std::string bad = good;
@@ -60,9 +58,24 @@ void test_user_file() {
     spill(p, bad);
     { UserWords w; CHECK(w.open(p.u8string(), &err) && w.skipped_lines() == 1 && w.count("星河") == 2); }
     CHECK(slurp(fs::u8path(p.u8string() + ".damaged")) == bad);
+    // 首行坏了：后面的照读，原文件留底
+    bad = good;
+    bad[3] = 'X';
+    spill(p, bad);
+    { UserWords w; CHECK(w.open(p.u8string(), &err) && w.skipped_lines() == 1 && w.count("星河") == 2 && w.saved()); }
+    CHECK(slurp(fs::u8path(p.u8string() + ".damaged")) == bad);
+    { UserWords w; CHECK(w.open(p.u8string(), &err) && w.skipped_lines() == 0 && w.count("星河") == 2); }
+    // 换行被别的工具改成 CRLF：不算损坏，写回原样
+    std::string crlf;
+    for (char c : good) { if (c == '\n') crlf += '\r'; crlf += c; }
+    spill(p, crlf);
+    { UserWords w; CHECK(w.open(p.u8string(), &err) && w.skipped_lines() == 0 && w.count("星河") == 2); }
+    CHECK(slurp(p).find('\r') == std::string::npos);
+    spill(p, std::string(4096, '\0'));           // 断电后整份清零
+    { UserWords w; CHECK(w.open(p.u8string(), &err) && w.skipped_lines() == 1 && w.size() == 0 && w.saved()); }
     // 更新的版本写的文件：不动它，本次只在内存里学习
     spill(p, "# suzu-user-words 9\nwhatever\n");
-    { UserWords w; CHECK(!w.open(p.u8string(), &err) && !w.persistent()); w.learn(nh, {}); CHECK(w.count("你好") == 1); }
+    { UserWords w; CHECK(!w.open(p.u8string(), &err) && !w.persistent()); w.learn(nh, {}); CHECK(!w.saved()); CHECK(w.count("你好") == 1); }
     CHECK(slurp(p) == "# suzu-user-words 9\nwhatever\n");
 }
 
@@ -97,6 +110,22 @@ void test_write_failure() {   // 写不进去时如实报告，内容不丢，�
         w.learn(a, {});
         UserWords again;
         CHECK(again.open(words.u8string(), nullptr) && again.size() == 3);
+    }
+    {
+        // 打开时要整理却写不成：照常读写，如实报告，能写了就补上
+        const std::string half = slurp(words) + "half";
+        spill(words, half);
+        const fs::path next = fs::u8path(words.u8string() + ".new");
+        fs::create_directories(next / "x");
+        UserWords w;
+        CHECK(w.open(words.u8string(), nullptr) && w.persistent() && !w.saved() && w.size() == 3);
+        w.learn({"xin ci", "新词"}, {});
+        CHECK(!w.saved() && slurp(words) == half);
+        fs::remove_all(next);
+        w.learn({"xin ci", "新词"}, {});
+        CHECK(w.saved());
+        UserWords again;
+        CHECK(again.open(words.u8string(), nullptr) && again.size() == 4 && again.count("新词") == 2);
     }
     const Typed t{{"xing"}, {}};
     {

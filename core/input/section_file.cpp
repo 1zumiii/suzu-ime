@@ -1,5 +1,7 @@
 #include "input/section_file.h"
 
+#include "input/flush_file.h"
+
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -106,7 +108,7 @@ bool SectionFile::write(const std::string & path) const {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         out.write(data_, static_cast<std::streamsize>(size_));
         out.close();
-        if (!out) { fs::remove(tmp, ec); return false; }
+        if (!out || !flush_file(tmp)) { fs::remove(tmp, ec); return false; }
     }
     fs::rename(tmp, to, ec);
     if (!ec) return true;

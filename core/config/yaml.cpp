@@ -70,9 +70,9 @@ private:
             p_++;
         }
     }
-    void check_tabs() const {
-        const size_t begin = p_ - static_cast<size_t>(column());
-        if (s_.substr(begin, p_ - begin).find('\t') != std::string::npos) fail("缩进里不能用制表符");
+    void check_tabs() const {                                    // 只管行首的缩进；“键:”后面用制表符隔开是允许的
+        for (size_t i = p_ - static_cast<size_t>(column()); i < p_ && blank(s_[i]); i++)
+            if (s_[i] == '\t') fail("缩进里不能用制表符");
     }
     bool dash() const { return at() == '-' && space(at(1)); }
 

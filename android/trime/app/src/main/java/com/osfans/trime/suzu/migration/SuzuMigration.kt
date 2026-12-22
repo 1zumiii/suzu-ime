@@ -101,6 +101,8 @@ object SuzuMigration {
             save(state)
             return false
         }
+        // 走到这里说明还没按现在的流程做过，记着的失败是旧版本留下的：旧方案马上要删，词必须并进来
+        state -= setOf("failed", "attempts")
         val backup = userDir.resolve(BACKUP_DIR).apply { mkdirs() }
         userDir.resolve("custom_phrase.txt").takeIf { it.isFile && !backup.resolve(it.name).exists() }
             ?.copyTo(backup.resolve("custom_phrase.txt"))

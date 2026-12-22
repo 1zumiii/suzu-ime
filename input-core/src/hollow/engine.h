@@ -78,6 +78,7 @@ public:
 
 private:
     std::string file(const std::string & name) const;
+    void recover(const std::vector<std::string> & lost);      // lost：这次导入的旧词库不全的词典
     std::shared_ptr<const Assets> assets_;
     logic::SessionState & state_;
     logic::AiBackend * ai_;

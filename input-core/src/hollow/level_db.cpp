@@ -65,10 +65,12 @@ uint32_t masked_crc(std::string_view a, std::string_view b) {   // CRC-32C，按
     return ((c >> 15) | (c << 17)) + 0xa282ead8u;
 }
 
-std::string read_file(const fs::path & p, bool * ok) {
+std::string read_file(const fs::path & p, bool * ok, bool * unreadable) {
     std::ifstream in(p, std::ios::binary);
     std::string s{std::istreambuf_iterator<char>(in), {}};
     *ok = in.is_open() && !in.bad();
+    std::error_code ec;
+    if (!*ok && fs::exists(p, ec)) *unreadable = true;
     return s;
 }
 
@@ -252,10 +254,10 @@ std::optional<LevelDbRows> read_level_db(const std::string & dir) {
     LevelDbRows out;
     Version v;
     bool ok = false;
-    std::string current = read_file(root / "CURRENT", &ok);
+    std::string current = read_file(root / "CURRENT", &ok, &out.unreadable);
     while (!current.empty() && (current.back() == '\n' || current.back() == '\r')) current.pop_back();
     if (ok && current.compare(0, 9, "MANIFEST-") == 0 && current.find_first_of("/\\") == std::string::npos) {
-        const std::string manifest = read_file(root / fs::u8path(current), &ok);
+        const std::string manifest = read_file(root / fs::u8path(current), &ok, &out.unreadable);
         ok = ok && read_manifest(manifest, v);
     } else {
         ok = false;
@@ -271,13 +273,13 @@ std::optional<LevelDbRows> read_level_db(const std::string & dir) {
     size_t opened = 0;
     for (const uint64_t n : v.tables) {
         const auto it = tables.find(n);
-        const std::string file = it == tables.end() ? std::string() : read_file(it->second, &ok);
+        const std::string file = it == tables.end() ? std::string() : read_file(it->second, &ok, &out.unreadable);
         if (it != tables.end() && ok) opened++;
         if (it == tables.end() || !ok || !read_table(file, rows)) out.damaged = true;
     }
     for (const auto & [n, path] : logs) {
         if (n < v.log && n != v.prev_log) continue;               // 内容已经进了表
-        const std::string file = read_file(path, &ok);
+        const std::string file = read_file(path, &ok, &out.unreadable);
         if (ok) opened++;
         if (!ok || !read_log(file, rows)) out.damaged = true;
     }

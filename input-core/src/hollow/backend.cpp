@@ -37,6 +37,7 @@ struct Backend {
     std::atomic<bool> rejected{false};          // 磁盘上的配置有误，正在用的是之前的或内置的
     bool builtin = false;                       // 用户目录里的方案或词典用不了，正在用内置的
     std::vector<std::string> notes;             // 正在用的配置里已知的问题
+    std::vector<std::string> refused;           // 上一次因为这些问题没有换上
     std::vector<config::Source> watch;          // 用过与找过的文件：变了就在后台重新准备
     std::chrono::steady_clock::time_point checked;
     bool announce = false;                      // 换上后通知前端
@@ -142,11 +143,21 @@ void prepare(RimeCoreState * st) {
         watch.insert(watch.end(), more.begin(), more.end());
         builtin = a != nullptr;
     }
+    // 旧用户词库只在换上引擎时导入，所以也要看着：从别的输入法迁移过来的词不必重启就能用
+    if (a) for (const std::string & name : {a->dict, a->english})
+        if (!name.empty()) watch.push_back(config::stat_source((std::filesystem::u8path(ud) / std::filesystem::u8path(name + ".userdb") / "CURRENT").u8string()));
     {
         std::lock_guard<std::mutex> lk(st->rime_mu);
-        const auto fresh = std::find_if(notes.begin(), notes.end(), [&](const auto & n) { return std::find(b.notes.begin(), b.notes.end(), n) == b.notes.end(); });
-        // 刚改坏的配置不换上，接着用原来的；一直就有的问题不挡别的改动
-        if (a && b.up && !builtin && fresh != notes.end()) { err = *fresh; a.reset(); }
+        const auto in = [](const std::vector<std::string> & v, const std::string & n) { return std::find(v.begin(), v.end(), n) != v.end(); };
+        const auto touched = [&](const std::string & note) {      // 这次改动的文件里，有没有出问题的那个
+            return std::any_of(watch.begin(), watch.end(), [&](const config::Source & s) {
+                return std::find(b.watch.begin(), b.watch.end(), s) == b.watch.end() &&
+                       note.rfind(std::filesystem::u8path(s.path).filename().u8string() + " ", 0) == 0;
+            });
+        };
+        // 刚改坏的配置不换上，接着用原来的。已经挡过一次、用户转去改别的了，就不再挡着；一直就有的问题也不挡
+        const auto fresh = std::find_if(notes.begin(), notes.end(), [&](const auto & n) { return !in(b.notes, n) && (!in(b.refused, n) || touched(n)); });
+        if (a && b.up && !builtin && fresh != notes.end()) { err = *fresh; a.reset(); b.refused = notes; }
         b.watch = std::move(watch);
         b.checked = std::chrono::steady_clock::now();
         b.error = a && !builtin ? (notes.empty() ? "" : notes[0]) : err;
@@ -158,6 +169,7 @@ void prepare(RimeCoreState * st) {
             if (std::string{std::istreambuf_iterator<char>(in), {}} != a->yaml) { in.close(); write_file(built, a->yaml); }
             a->yaml.clear();
             b.notes = std::move(notes);
+            b.refused.clear();
             b.announce = (b.announce || b.up) && !builtin;
             b.builtin = builtin;
             b.ready = std::move(a);
@@ -486,9 +498,10 @@ SuzuStatus restore_word(RimeCoreState * st, const std::string & dict, const std:
     if (dict == b.engine->assets().english && !key.code.empty() && key.code[0] != '/') key.code = "/" + key.code;
     *code = !key.code.empty() && key.code[0] == '/' ? key.code.substr(1) : key.code;
     UserWords & words = b.engine->core().words();
-    if (words.restore(key)) return SUZU_OK;
+    if (words.restore(key)) return words.saved() ? SUZU_OK : SUZU_E_IO;
     words.each([&](const WordKey & k, const UserWords::Record &) { *already = *already || (k.code == key.code && k.text == key.text); });
-    return *already ? SUZU_OK : SUZU_E_NOT_FOUND;   // 已经恢复过的也算成功
+    if (!*already) return SUZU_E_NOT_FOUND;
+    return words.save() ? SUZU_OK : SUZU_E_IO;      // 已经恢复过的也算成功；上次没写进去的再写一次
 }
 
 std::shared_ptr<const session::FlatConfig> schema_config(RimeCoreState * st, const std::string & id) {

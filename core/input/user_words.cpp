@@ -9,13 +9,15 @@
 #include <fstream>
 #include <iterator>
 
+#include "input/flush_file.h"
+
 namespace suzu::input {
 
 namespace fs = std::filesystem;
 
 namespace {
 
-constexpr char kHeader[] = "# suzu-user-words 1";
+constexpr char kName[] = "# suzu-user-words ", kHeader[] = "# suzu-user-words 1";
 
 uint32_t checksum(std::string_view s) {   // FNV-1a
     uint32_t h = 2166136261u;
@@ -54,20 +56,26 @@ bool UserWords::open(const std::string & path, std::string * err) {
     path_.clear();
     tick_ = 0;
     lines_ = skipped_ = 0;
-    unsaved_ = false;
+    unsaved_ = unavailable_ = false;
     if (path.empty()) return true;
-    auto fail = [&](const char * why) { if (err) *err = why; return false; };
+    auto fail = [&](const char * why) { unavailable_ = true; if (err) *err = why; return false; };
     std::error_code ec;
     const fs::path file = fs::u8path(path);
-    bool damaged_tail = false;
+    bool untidy = false;                         // 末尾有半行，或换行被改成了 CRLF
     if (fs::exists(file, ec)) {
         std::ifstream in(file, std::ios::binary);
         if (!in) return fail("用户词文件无法读取");
         const std::string all((std::istreambuf_iterator<char>(in)), {});
         if (in.bad()) return fail("用户词文件读取中断");
         size_t at = all.find('\n');
-        if (!all.empty() && all.substr(0, at) != kHeader) return fail("用户词文件的格式或版本不受支持");
-        damaged_tail = !all.empty() && all.back() != '\n';
+        std::string head = all.substr(0, at);
+        untidy = !all.empty() && all.back() != '\n';
+        if (!head.empty() && head.back() == '\r') { head.pop_back(); untidy = true; }
+        if (!all.empty() && head != kHeader) {
+            // 更新的版本写的不动它。否则是首行坏了：后面每行自带校验，照样读
+            if (head.rfind(kName, 0) == 0 && std::atoi(head.c_str() + sizeof kName - 1) > 1) return fail("用户词文件的格式或版本不受支持");
+            skipped_++;
+        }
         while (at != std::string::npos && ++at < all.size()) {
             const size_t end = all.find('\n', at);
             const std::string line = all.substr(at, end == std::string::npos ? end : end - at);
@@ -97,9 +105,8 @@ bool UserWords::open(const std::string & path, std::string * err) {
         fs::copy_file(file, fs::u8path(path + ".damaged"), fs::copy_options::overwrite_existing, ec);
         if (ec) { path_.clear(); return fail("用户词文件有损坏，且无法备份"); }
     }
-    if (lines_ == 0 || skipped_ || damaged_tail || lines_ > words_.size() * 2 + 1000) {
-        if (!compact(err)) { path_.clear(); return false; }
-    }
+    // 整理不成（磁盘满、文件正被别的程序占用）：内容已经读进来了，照常使用，以后每次改动再试
+    if (lines_ == 0 || skipped_ || untidy || lines_ > words_.size() * 2 + 1000) unsaved_ = !compact(err);
     return true;
 }
 
@@ -113,7 +120,7 @@ bool UserWords::compact(std::string * err) {
         for (const auto & [k, r] : words_) out << line_of(k, &r);
         out.flush();
         out.close();
-        if (!out) { fs::remove(tmp, ec); if (err) *err = "用户词文件写入失败"; return false; }
+        if (!out || !flush_file(tmp)) { fs::remove(tmp, ec); if (err) *err = "用户词文件写入失败"; return false; }
     }
     fs::rename(tmp, file, ec);
     if (ec) { std::error_code ignored; fs::remove(tmp, ignored); if (err) *err = "用户词文件替换失败"; return false; }
@@ -141,7 +148,7 @@ void UserWords::append(const std::string & lines) {
 
 bool UserWords::save() {
     if (unsaved_ && compact(nullptr)) unsaved_ = false;
-    return !unsaved_;
+    return saved();
 }
 
 void UserWords::put(const WordKey & k, const Record & r) { words_[k] = r; append(line_of(k, &r)); }

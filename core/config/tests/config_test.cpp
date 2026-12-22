@@ -52,6 +52,9 @@ void test_yaml() {
     CHECK(error("a: 'x\n").find("引号") != std::string::npos);
     CHECK(error("a: b: c\n").find("冒号") != std::string::npos);
     CHECK(error("a:\n\t- b\n").find("制表符") != std::string::npos);
+    CHECK(error("a:\n \tb: 1\n").find("制表符") != std::string::npos);
+    CHECK(yaml("a:\t1\n\"b\"\t: 2\t# 注释\nc:\t[1,\t2]\nd:\n  -\tx\n  - y:\t3\n    z:\t\t4\n") ==
+          "{a:'1',b:'2',c:['1','2'],d:['x',{y:'3',z:'4'}]}");   // 分隔用的制表符
     CHECK(!error("a: *none\n").empty() && !error("? a\n: b\n").empty() && !error("a: @x\n").empty());
     CHECK(!error(std::string(5000, '[')).empty() && !error("a: \"\\ud800\"\n").empty());
     // 截断、乱改都不能崩

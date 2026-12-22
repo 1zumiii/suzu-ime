@@ -15,6 +15,7 @@
 #include "input/spelling.h"
 #include "input/word_index.h"
 #include "logic/t9.h"
+#include "sync/userdb_sync.h"
 #include "util/json_lite.h"
 
 namespace suzu::input::hollow {
@@ -174,6 +175,7 @@ Engine::Engine(std::shared_ptr<const Assets> assets, logic::SessionState & state
     : assets_(std::move(assets)), state_(state), ai_(ai), core_(assets_->words, assets_->spelling, assets_->options) {
     core_.set_scorer(assets_->grammar);
     if (!core_.words().open(file(assets_->dict + ".words.tsv"), &error_)) error_ = error_.empty() ? "用户词文件不可用" : error_;
+    else if (core_.words().skipped_lines()) error_ = "用户词文件有损坏，只用了读得出的部分";
     core_.habits().open(file("spelling_habits.tsv"));
     for (const auto & [name, on] : assets_->old_kept) kept_[name] = on;
     std::ifstream in(fs::u8path(file("options.tsv")));
@@ -228,24 +230,51 @@ void Engine::import_legacy() {
     const std::string mark = file("legacy_import.tsv");
     auto done = read_marks(mark);
     bool changed = false;
+    std::vector<std::string> lost;
     for (const auto & [name, prefix] : dicts()) {
         const std::string sig = legacy_signature(assets_->user_dir, name);
         if (sig.empty() || done[name] == sig) continue;
         const auto old = read_legacy(assets_->user_dir, name, prefix);
         if (!old) { error_ = "旧用户词库读取失败：" + name; continue; }   // 不记完成，下次启动再试
         if (old->damaged) error_ = "旧用户词库有损坏，只导入了读得出的部分：" + name;
+        // 有文件正被占用：先用读得出的，另记一笔，下次启动再读。没读全之前不反复并入，免得每次启动都把冷下来的词抬热
+        const std::string now = old->unreadable ? sig + ":partial" : sig;
+        if (done[name] == now) continue;
+        if (old->damaged) lost.push_back(name);
         core_.words().merge(old->entries, old->tick);
         if (!core_.words().saved()) continue;
         imported_ += old->entries.size();
         skipped_ += old->skipped;
-        done[name] = sig;
+        done[name] = now;
         changed = true;
     }
     if (changed) write_marks(mark, done);
+    recover(lost);
+}
+
+// 同步目录里有本机自己的快照（Rime 的同步与备份、本引擎的同步都写在那里）。刚导入的旧词库不全、用户词是空的，
+// 或者快照比用户词还新，说明丢过数据：从快照补回来。平时只看一眼文件头
+void Engine::recover(const std::vector<std::string> & lost) {
+    const std::string id = sync::installation_id(assets_->user_dir);
+    if (id.empty()) return;
+    const uint64_t tick = core_.words().tick();
+    for (const auto & [name, prefix] : dicts()) {
+        const fs::path path = fs::u8path(sync::sync_dir(assets_->user_dir)) / fs::u8path(id) / fs::u8path(name + ".userdb.txt");
+        std::error_code ec;
+        if (!fs::is_regular_file(path, ec)) continue;
+        bool empty = true;
+        core_.words().each([&](const WordKey & k, const UserWords::Record &) { if ((k.code[0] == '/') == !prefix.empty()) empty = false; });
+        if (!empty && snapshot_tick(path.u8string()) <= tick && std::find(lost.begin(), lost.end(), name) == lost.end()) continue;
+        const LegacyWords w = parse_snapshot(read_file(path), prefix);
+        if (w.damaged || w.entries.empty()) continue;
+        core_.words().merge(w.entries, w.tick);
+        imported_ += w.entries.size();
+    }
 }
 
 bool Engine::sync(const std::string & sync_dir, const std::string & own_id) {
-    if (own_id.empty()) return false;
+    // 用户词文件用不了时，内存里的不全：不能拿它覆盖本机的快照
+    if (own_id.empty() || !core_.words().persistent()) return false;
     std::error_code ec;
     const fs::path root = fs::u8path(sync_dir);
     // 别的设备的快照留在同步目录里，每份只并入一次：再并一次会把已经冷下来的词又抬高。

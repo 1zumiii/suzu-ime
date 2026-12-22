@@ -76,6 +76,11 @@ int main(int argc, char ** argv) {
         std::ofstream(l, std::ios::binary) << s.substr(0, s.size() - 5);
     });
     CHECK(cut && !cut->damaged && cut->rows.at("k120") == "log" && !cut->rows.count("z1"));
+    // 日志在、但打不开（正被别的程序占用）：读得出的照给，并说明还能再试
+    const auto busy = broken([&](const fs::path & d) { fs::permissions(named(d, ".log"), fs::perms::none); });
+    if (!std::ifstream(named(root, ".log"))) CHECK(busy && busy->damaged && busy->unreadable);
+    CHECK(db && !db->unreadable && lost && !lost->unreadable && flipped && !flipped->unreadable);
+    fs::permissions(named(root, ".log"), fs::perms::owner_all);
     CHECK(!broken([](const fs::path & d) { for (const auto & e : fs::directory_iterator(d)) fs::remove(e.path()); }));
     CHECK(!read_level_db((root / "没有").u8string()));
 

@@ -94,6 +94,7 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
     float mark_gap = 0.0f;
     float inner_w = 0.0f;
     float total_w = 0.0f;  // 含两侧 cell_pad_x 的完整格子宽度
+    float slack = 0.0f;    // 其中因宽度取整多出来的部分
     float total_h = 0.0f;
     bool selected = false;
   };
@@ -145,7 +146,8 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
     r.inner_w = r.label_m.width + label_gap + r.text_m.width +
                 (r.comment_text.empty() ? 0.0f : (comment_gap + r.comment_m.width)) +
                 (r.marks.empty() ? 0.0f : (comment_gap + r.mark_lead + r.mark_w));
-    r.total_w = (ap.subpixel ? std::ceil(r.inner_w / s - 1e-3f) * s : r.inner_w) + cell_pad_x * 2.0f;
+    r.slack = ap.subpixel ? std::ceil(r.inner_w / s - 1e-3f) * s - r.inner_w : 0.0f;
+    r.total_w = r.inner_w + r.slack + cell_pad_x * 2.0f;
     // 横排卡片：右侧至少空出与序号同样的宽度，字才在卡片中间；AI 标志或注释占用的就是这块位置
     if (card_grid && ap.orientation == LayoutOrientation::kHorizontal) {
       const float lead = r.label_m.width + label_gap;
@@ -509,8 +511,8 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
     }
 
     if (!l_content.visible) return;
-    // 格子宽度取整多出来的部分两侧平分，文字仍居中
-    float tx = ox + cell_x + cell_pad_x + (ap.subpixel ? (r.total_w - cell_pad_x * 2.0f - r.inner_w) * 0.5f : 0.0f);
+    // 格子宽度取整多出来的部分两侧平分，文字仍居中。卡片右侧补的宽度不算在内
+    float tx = ox + cell_x + cell_pad_x + r.slack * 0.5f;
     auto align = [&](const TextMetrics& m) {
       if (!ap.subpixel) return AlignToRow(oy + cell_y, cell_h, rb, m);
       return rb.valid && m.baseline > 0.0f ? rb.baseline_y - m.baseline : oy + cell_y + (cell_h - m.height) * 0.5f;

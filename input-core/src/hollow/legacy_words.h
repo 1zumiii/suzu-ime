@@ -14,6 +14,7 @@ struct LegacyWords {
     uint64_t tick = 0;
     size_t skipped = 0;          // 读音不是普通拼音等，搬不过来的
     bool damaged = false;        // 文件有损坏或不是用户词库的快照，entries 是读得出的部分
+    bool unreadable = false;     // 有文件暂时打不开，entries 不全
 };
 
 // prefix：文字表（英文）的词在读音前加“/”，与拼音分开；拼音词为空串
@@ -27,6 +28,7 @@ std::optional<LegacyWords> read_legacy(const std::string & user_dir, const std::
 
 // Rime 的文本快照（<同步目录>/<设备>/<词典>.userdb.txt）
 LegacyWords parse_snapshot(const std::string & text, const std::string & prefix);
+uint64_t snapshot_tick(const std::string & path);   // 只看文件头；没有这个文件或不是快照时为 0
 std::string write_snapshot(const suzu::input::UserWords & words, const std::string & name, const std::string & user_id,
                            const std::string & prefix);
 
