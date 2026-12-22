@@ -29,14 +29,6 @@ std::string read_text(const fs::path & p) {
     std::ifstream in(p, std::ios::binary);
     return {std::istreambuf_iterator<char>(in), {}};
 }
-void use_engine(const char * name) {
-#if defined(_WIN32)
-    _putenv_s("SUZU_ENGINE", name);
-#else
-    setenv("SUZU_ENGINE", name, 1);
-#endif
-}
-
 void write_shared(const fs::path & dir, const std::string & extra_words = "") {
     write_text(dir / "default.yaml", "config_version: '1.0'\nschema_list:\n  - schema: mini\nmenu:\n  page_size: 5\n"
                "switcher:\n  save_options: [ascii_punct, traditionalization, emoji, full_shape]\n");
@@ -291,50 +283,6 @@ void test_legacy(const fs::path & shared, const fs::path & user) {
     CHECK(count_of(read_text(words), "攻势") == 4);                                            // 没变过的不重复导入
 }
 
-#if defined(SUZU_TEST_WITH_RIME)
-void test_import(const fs::path & shared, const fs::path & user) {
-    use_engine("rime");
-    {
-        Box b(shared, user);
-        CHECK(b.diag().find("\"input_engine\":\"rime\"") != std::string::npos);
-        for (int i = 0; i < 3; i++) b.cmd(SUZU_CMD_SELECT, b.type("gongshi").at("攻势"));
-        b.cmd(SUZU_CMD_SELECT, b.type("nihao").at("拟好"));
-        b.type("nihao");
-        b.cmd(SUZU_CMD_FORGET, 0);
-        b.key(kEsc);
-    }
-    std::string before;
-    for (const auto & e : fs::directory_iterator(user / "mini.userdb")) before += e.path().filename().u8string() + read_text(e.path());
-    use_engine("hollow");
-    const fs::path words = user / "suzu" / "mini.words.tsv";
-    {
-        Box b(shared, user);
-        CHECK(b.diag().find("\"imported\":2") != std::string::npos);
-        CHECK(b.type("gongshi").cands[0] == "攻势");
-        b.key(kEsc);
-        CHECK(b.deleted().find("拟好") != std::string::npos);
-        CHECK(count_of(read_text(words), "攻势") == 3 && count_of(read_text(words), "拟好") < 0);
-        b.pick("gongshi", "攻势");
-    }
-    std::string after;
-    for (const auto & e : fs::directory_iterator(user / "mini.userdb")) after += e.path().filename().u8string() + read_text(e.path());
-    CHECK(before == after);                                        // 旧词库一个字节都没动
-    CHECK(!fs::exists(user / "suzu" / "import"));
-    { Box b(shared, user); CHECK(b.diag().find("\"imported\":0") != std::string::npos); }
-    CHECK(count_of(read_text(words), "攻势") == 4);                 // 没变过的旧词库不重复导入
-    // 回退到旧引擎用一阵再切回来：只补上多出来的
-    use_engine("rime");
-    {
-        Box b(shared, user);
-        CHECK(b.type("gongshi").cands[0] == "攻势");
-        b.key(kEsc);
-        for (int i = 0; i < 2; i++) b.cmd(SUZU_CMD_SELECT, b.type("gongshi").at("工事"));
-    }
-    use_engine("hollow");
-    { Box b(shared, user); }
-    CHECK(count_of(read_text(words), "工事") == 2 && count_of(read_text(words), "攻势") == 4);
-}
-#endif
 
 void test_sync(const fs::path & shared, const fs::path & user) {
     Box b(shared, user);
@@ -559,14 +507,10 @@ int main(int argc, char ** argv) {
     g_fixtures = fs::u8path(argv[2]);
     std::error_code ec;
     fs::remove_all(root, ec);
-    use_engine("hollow");
     struct Case { const char * name; void (*run)(const fs::path &, const fs::path &); };
     const std::vector<Case> cases = {
         {"view", test_view}, {"learning", test_learning}, {"deleted", test_deleted}, {"legacy", test_legacy}, {"sync", test_sync},
         {"update", test_update}, {"packs", test_packs}, {"kept", test_kept}, {"startup", test_startup},
-#if defined(SUZU_TEST_WITH_RIME)
-        {"import", test_import},
-#endif
     };
     for (const Case & c : cases) {
         const int before = g_failures;

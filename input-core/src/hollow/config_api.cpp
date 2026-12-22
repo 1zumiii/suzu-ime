@@ -1,4 +1,4 @@
-// 前端读配置的两个接口，结果与旧引擎的 rime/config_json.cpp 相同。
+// 前端读配置的两个接口，JSON 的写法沿用旧引擎。
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>

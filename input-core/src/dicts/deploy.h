@@ -1,4 +1,4 @@
-// 用户导入词库（ime-151）在 librime 部署后的验证：旧引擎（rime_backend.cpp）与安卓 JNI 用。部署前的准备在 install.h。
+// 用户导入词库（ime-151）在 librime 部署后的验证：只有安卓 JNI 用。部署前的准备在 install.h。
 // 依赖 librime 的 C 接口；纯文件部分在 user_dicts.h，单元测试不链接本文件。
 #pragma once
 #include <mutex>

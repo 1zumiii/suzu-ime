@@ -17,7 +17,6 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 set(SUZU_INPUT_CORE_TESTS OFF CACHE BOOL "" FORCE)
-set(SUZU_INPUT_CORE_WITH_RIME OFF CACHE BOOL "旧引擎，macOS 不再使用" FORCE)
 add_subdirectory(../input-core input-core)
 add_subdirectory(../core/render suzu_render_core)
 

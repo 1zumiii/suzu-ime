@@ -4,7 +4,7 @@
 #   - C ABI 的实现（src/）
 #   - 进程内推理核心 core/runtime（静态链入，含 llama.cpp）
 #   - 新输入引擎的接入层（src/hollow/），桌面客户端只用它
-# 旧引擎（src/native/，基于 librime）默认不编译，只留作对照，见 README。
+# src/native/ 里基于 librime 的旧引擎只有 Android 还在编译，见 README。
 #
 # 依赖位置与 core/ 相同：环境变量 IME_DEPS，其次 ~/Dev/ime-deps。
 #
@@ -27,14 +27,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-option(SUZU_INPUT_CORE_WITH_AI   "链入新输入引擎（ime-136）与进程内推理核心 core/runtime" ON)
-option(SUZU_INPUT_CORE_WITH_RIME "另外编译旧引擎并链接 librime，只用于对照，客户端不用" OFF)
-option(SUZU_ENGINE_HOLLOW        "编译了旧引擎时，默认用新引擎；关闭时默认用旧引擎" OFF)
 option(SUZU_INPUT_CORE_TESTS     "构建 ABI 冒烟测试、单元测试与熔断故障注入测试" ON)
-
-if(NOT SUZU_INPUT_CORE_WITH_AI AND NOT SUZU_INPUT_CORE_WITH_RIME)
-  message(FATAL_ERROR "SUZU_INPUT_CORE_WITH_AI 与 SUZU_INPUT_CORE_WITH_RIME 至少要开一个：输入引擎由它们提供")
-endif()
 
 if(SUZU_INPUT_CORE_TESTS)
   enable_testing()   # 要在引入子目录之前，否则子目录里的测试不会登记
@@ -114,7 +107,7 @@ if(WIN32)
   set_target_properties(suzu_input_core PROPERTIES OUTPUT_NAME "rime_llm")
 endif()
 if(APPLE)
-  # 只带 @loader_path：编译了旧引擎时从同一目录找 librime，不会回头加载开发机上的依赖
+  # 只带 @loader_path，不会回头加载开发机上的依赖
   set_target_properties(suzu_input_core PROPERTIES
     INSTALL_NAME_DIR "@rpath"
     BUILD_WITH_INSTALL_NAME_DIR ON
@@ -122,93 +115,30 @@ if(APPLE)
     BUILD_WITH_INSTALL_RPATH ON)
 endif()
 
-if(SUZU_INPUT_CORE_WITH_RIME)
-  include(cmake/librime.cmake)
-  target_sources(suzu_input_core PRIVATE src/dicts/deploy.cpp
-    src/rime/rime_backend.cpp src/rime/user_sync.cpp src/rime/config_json.cpp src/rime/key_diagnostics.cpp)
-  target_link_libraries(suzu_input_core PRIVATE suzu::librime suzu::librime_octagram)
-  target_compile_definitions(suzu_input_core PRIVATE SUZU_HAS_RIME=1)
-  if(WIN32 AND SUZU_RIME_RUNTIME_DLLS)
-    add_custom_command(TARGET suzu_input_core POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SUZU_RIME_RUNTIME_DLLS} "$<TARGET_FILE_DIR:suzu_input_core>"
-      COMMENT "复制 Windows librime 运行时 DLL 到构建目录")
-  endif()
-endif()
-
-# 旧引擎的原生管线（ime-137 控制反转）：input-core 主导候选管线，Suzu 的组件与方案工具都是 C++ 实现。
-# 用到 librime 的 C++ 接口：头文件取自 librime 1.18.0 源码（与链接的发布包同版本），boost 头文件取自同一棵树里的
-# boost 1.92.0（signals2 等模板的布局要与发布包一致）。默认用 Android 子模块，可用 -D 另行指定。
-if(SUZU_INPUT_CORE_WITH_AI AND SUZU_INPUT_CORE_WITH_RIME)
-  set(SUZU_RIME_SOURCE_DIR "${SUZU_REPO_ROOT}/android/trime/app/src/main/jni/librime"
-      CACHE PATH "librime 1.18.0 源码目录（取 C++ 头文件）")
-  set(SUZU_BOOST_SOURCE_DIR "${SUZU_REPO_ROOT}/android/trime/app/src/main/jni/boost"
-      CACHE PATH "boost 1.92.0 源码目录（superproject 布局或发布包的平铺布局，取头文件）")
-  if(NOT EXISTS "${SUZU_RIME_SOURCE_DIR}/src/rime/engine.h")
-    message(FATAL_ERROR "找不到 librime 源码：${SUZU_RIME_SOURCE_DIR}\n"
-                        "先初始化子模块 android/trime/app/src/main/jni/librime，或用 -DSUZU_RIME_SOURCE_DIR=... 指定")
-  endif()
-  if(EXISTS "${SUZU_BOOST_SOURCE_DIR}/libs/signals2/include/boost/signals2.hpp")
-    file(GLOB _suzu_boost_includes LIST_DIRECTORIES true
-         "${SUZU_BOOST_SOURCE_DIR}/libs/*/include" "${SUZU_BOOST_SOURCE_DIR}/libs/numeric/*/include")
-  elseif(EXISTS "${SUZU_BOOST_SOURCE_DIR}/boost/signals2.hpp")
-    # 发布包（boost_1_92_0.tar.gz）只解出 boost/ 目录即可
-    set(_suzu_boost_includes "${SUZU_BOOST_SOURCE_DIR}")
-  else()
-    message(FATAL_ERROR "找不到 boost 源码：${SUZU_BOOST_SOURCE_DIR}，可用 -DSUZU_BOOST_SOURCE_DIR=... 指定")
-  endif()
-  # build_config.h：不开日志，不需要数据目录宏
-  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/rime_cxx/rime/build_config.h"
-       "#ifndef RIME_BUILD_CONFIG_H_\n#define RIME_BUILD_CONFIG_H_\n#endif\n")
-  target_sources(suzu_input_core PRIVATE src/native/rime_cxx.cpp src/native/rime_ledger.cpp src/native/session.cpp)
-  set(_suzu_rime_cxx_sources src/native/rime_cxx.cpp src/native/rime_ledger.cpp)
-  if(WIN32)
-    # 官方 Windows 版 rime.dll 只导出部分 C++ 方法，缺的在这里照 librime 源码补上
-    target_sources(suzu_input_core PRIVATE src/native/rime_win_compat.cpp)
-    list(APPEND _suzu_rime_cxx_sources src/native/rime_win_compat.cpp)
-  endif()
-  set_source_files_properties(${_suzu_rime_cxx_sources} PROPERTIES
-    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/generated/rime_cxx;${SUZU_RIME_SOURCE_DIR}/src;${SUZU_RIME_SOURCE_DIR}/include;${SUZU_RIME_SOURCE_DIR}/deps/marisa-trie/include;${_suzu_boost_includes}"
-    COMPILE_DEFINITIONS "BOOST_ALL_NO_LIB"
-    # 注册给 librime 的组件要与 librime 共用类型信息（dynamic_cast 在 librime 里做），不能隐藏
-    COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_FRONTEND_VARIANT:MSVC>>:-fvisibility=default>")
-  if(SUZU_ENGINE_HOLLOW)
-    target_compile_definitions(suzu_input_core PRIVATE SUZU_ENGINE_HOLLOW=1)
-  endif()
-endif()
-
 # 新输入引擎（ime-136）：会话由 core/session 处理，自己合并配置、读词典，不需要 librime
-if(SUZU_INPUT_CORE_WITH_AI)
-  target_sources(suzu_input_core PRIVATE src/native/global_init.cpp src/native/ai_link_inproc.cpp src/ai/inproc_backend.cpp
-    src/hollow/backend.cpp src/hollow/config_api.cpp src/hollow/engine.cpp src/hollow/legacy_words.cpp src/hollow/legacy_db.cpp src/hollow/level_db.cpp)
-  if(NOT SUZU_INPUT_CORE_WITH_RIME)
-    target_sources(suzu_input_core PRIVATE src/hollow/entry.cpp)
-  endif()
-  target_compile_definitions(suzu_input_core PRIVATE SUZU_NATIVE_PIPELINE=1)
-  add_subdirectory("${SUZU_REPO_ROOT}/core/pipeline" suzu_pipeline EXCLUDE_FROM_ALL)
-  add_subdirectory("${SUZU_REPO_ROOT}/core/addons" suzu_addons EXCLUDE_FROM_ALL)
-  if(NOT TARGET suzu_input)
-    set(SUZU_INPUT_TESTS ${SUZU_INPUT_CORE_TESTS} CACHE BOOL "" FORCE)
-  endif()
-  add_subdirectory("${SUZU_REPO_ROOT}/core/session" suzu_session)
-  target_link_libraries(suzu_input_core PRIVATE suzu_pipeline suzu_addons suzu_session)
-
-  # 推理核心按 core/ 自己的 CMakeLists 构建，只取静态库
-  set(SUZU_BUILD_DAEMON OFF CACHE BOOL "" FORCE)
-  set(SUZU_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
-  add_subdirectory("${SUZU_REPO_ROOT}/core" suzu_core EXCLUDE_FROM_ALL)
-  # 宿主上文由 src/ai/ctxlink_host.cpp 实现（经 suzu_session_set_host_context 推入）
-  target_link_libraries(suzu_input_core PRIVATE suzu_runtime suzu_logic)
-  target_compile_definitions(suzu_input_core PRIVATE SUZU_HAS_AI=1)
-else()
-  target_sources(suzu_input_core PRIVATE "${SUZU_REPO_ROOT}/core/logic/runtime_overrides.cpp")
+target_sources(suzu_input_core PRIVATE src/native/global_init.cpp src/native/ai_link_inproc.cpp src/ai/inproc_backend.cpp
+  src/hollow/backend.cpp src/hollow/config_api.cpp src/hollow/engine.cpp src/hollow/legacy_words.cpp src/hollow/legacy_db.cpp src/hollow/level_db.cpp
+  src/hollow/entry.cpp)
+target_compile_definitions(suzu_input_core PRIVATE SUZU_NATIVE_PIPELINE=1)
+add_subdirectory("${SUZU_REPO_ROOT}/core/pipeline" suzu_pipeline EXCLUDE_FROM_ALL)
+add_subdirectory("${SUZU_REPO_ROOT}/core/addons" suzu_addons EXCLUDE_FROM_ALL)
+if(NOT TARGET suzu_input)
+  set(SUZU_INPUT_TESTS ${SUZU_INPUT_CORE_TESTS} CACHE BOOL "" FORCE)
 endif()
+add_subdirectory("${SUZU_REPO_ROOT}/core/session" suzu_session)
+target_link_libraries(suzu_input_core PRIVATE suzu_pipeline suzu_addons suzu_session)
+
+# 推理核心按 core/ 自己的 CMakeLists 构建，只取静态库
+set(SUZU_BUILD_DAEMON OFF CACHE BOOL "" FORCE)
+set(SUZU_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+add_subdirectory("${SUZU_REPO_ROOT}/core" suzu_core EXCLUDE_FROM_ALL)
+# 宿主上文由 src/ai/ctxlink_host.cpp 实现（经 suzu_session_set_host_context 推入）
+target_link_libraries(suzu_input_core PRIVATE suzu_runtime suzu_logic)
+target_compile_definitions(suzu_input_core PRIVATE SUZU_HAS_AI=1)
 
 # ---------------------------------------------------------------- 测试
 if(SUZU_INPUT_CORE_TESTS)
   set(_suzu_test_rpath "${CMAKE_CURRENT_BINARY_DIR}")
-  if(SUZU_INPUT_CORE_WITH_RIME)
-    list(APPEND _suzu_test_rpath "${SUZU_RIME_LIB_DIR}" "${SUZU_RIME_LIB_DIR}/rime-plugins")
-  endif()
 
   # 用纯 C（C99、pedantic）编译头文件，保证 ABI 里没有混进 C++
   add_executable(suzu_abi_smoke tests/abi_smoke.c)
@@ -225,10 +155,10 @@ if(SUZU_INPUT_CORE_TESTS)
   endif()
   add_test(NAME suzu_abi_smoke COMMAND suzu_abi_smoke)
 
-  # 输入会话契约（ime-136）：同一份场景分别跑在参考引擎与现有引擎上。参考引擎不依赖 Rime，并注入故障核对场景确实抓得到
+  # 输入会话契约（ime-136）：同一份场景分别跑在参考引擎与 C ABI 上。参考引擎会注入故障核对场景确实抓得到
   set(_suzu_contract_scenarios "${CMAKE_CURRENT_SOURCE_DIR}/tests/contract/scenarios.txt")
   add_executable(suzu_contract_reference_test tests/contract/reference_test.cpp tests/contract/runner.cpp)
-  add_executable(suzu_contract_abi_test EXCLUDE_FROM_ALL tests/contract/abi_test.cpp tests/contract/runner.cpp)
+  add_executable(suzu_contract_abi_test tests/contract/abi_test.cpp tests/contract/runner.cpp)
   foreach(t suzu_contract_reference_test suzu_contract_abi_test)
     suzu_utf8_codepage(${t})
     target_include_directories(${t} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
@@ -237,117 +167,56 @@ if(SUZU_INPUT_CORE_TESTS)
     endif()
   endforeach()
   add_test(NAME suzu_contract_reference_test COMMAND suzu_contract_reference_test "${_suzu_contract_scenarios}")
-  # 不依赖 Rime 的新输入核心：同一份场景加它自己的单元测试
+  # core/input 自己的单元测试与同一份场景
   if(NOT TARGET suzu_input)
     set(SUZU_INPUT_TESTS ON CACHE BOOL "" FORCE)
     add_subdirectory("${SUZU_REPO_ROOT}/core/input" "${CMAKE_CURRENT_BINARY_DIR}/core-input")
   endif()
-  if(SUZU_INPUT_CORE_WITH_AI)
-    set_target_properties(suzu_contract_abi_test PROPERTIES EXCLUDE_FROM_ALL FALSE)
-    target_link_libraries(suzu_contract_abi_test PRIVATE suzu_input_core)
-    if(APPLE)
-      set_target_properties(suzu_contract_abi_test PROPERTIES BUILD_RPATH "${_suzu_test_rpath}")
-    endif()
-    if(SUZU_INPUT_CORE_WITH_RIME)
-      add_test(NAME suzu_contract_abi_test
-        COMMAND suzu_contract_abi_test "${_suzu_contract_scenarios}" "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/contract")
-      set_tests_properties(suzu_contract_abi_test PROPERTIES ENVIRONMENT "SUZU_ENGINE=rime")
-    endif()
-    add_test(NAME suzu_contract_hollow_abi_test
-      COMMAND suzu_contract_abi_test "${_suzu_contract_scenarios}" "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/contract-hollow")
-    set_tests_properties(suzu_contract_hollow_abi_test PROPERTIES ENVIRONMENT "SUZU_ENGINE=hollow")
-    # 新引擎经 C 接口的行为：旧用户词导入、受限输入、小黑屋、同步、重新部署
-    add_executable(suzu_hollow_backend_test tests/hollow_backend_test.cpp)
-    suzu_utf8_codepage(suzu_hollow_backend_test)
-    target_link_libraries(suzu_hollow_backend_test PRIVATE suzu_input_core)
-    if(SUZU_INPUT_CORE_WITH_RIME)
-      target_compile_definitions(suzu_hollow_backend_test PRIVATE SUZU_TEST_WITH_RIME=1)   # 用旧引擎造词库再导入
-    endif()
-    if(MSVC)
-      target_compile_options(suzu_hollow_backend_test PRIVATE /utf-8 /Zc:preprocessor)
-    endif()
-    if(APPLE)
-      set_target_properties(suzu_hollow_backend_test PROPERTIES BUILD_RPATH "${_suzu_test_rpath}")
-    endif()
-    add_test(NAME suzu_hollow_backend_test
-      COMMAND suzu_hollow_backend_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/hollow 用户" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
-    # 只读的 LevelDB 读取：样本由真正的 LevelDB 写出
-    add_executable(suzu_level_db_test tests/level_db_test.cpp src/hollow/level_db.cpp)
-    suzu_utf8_codepage(suzu_level_db_test)
-    target_include_directories(suzu_level_db_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    if(MSVC)
-      target_compile_options(suzu_level_db_test PRIVATE /utf-8 /Zc:preprocessor)
-    endif()
-    add_test(NAME suzu_level_db_test
-      COMMAND suzu_level_db_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/leveldb" "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/leveldb 目录")
-    # 设备同步：两个进程各带一个引擎在本机回环上配对、同步（fork，只在 POSIX 上）
-    if(NOT WIN32)
-      add_executable(suzu_sync_rime_test tests/sync_rime_test.cpp)
-      target_link_libraries(suzu_sync_rime_test PRIVATE suzu_input_core)
-      if(APPLE)
-        set_target_properties(suzu_sync_rime_test PROPERTIES BUILD_RPATH "${_suzu_test_rpath}")
-      endif()
-      if(SUZU_INPUT_CORE_WITH_RIME)
-        add_test(NAME suzu_sync_rime_test
-          COMMAND suzu_sync_rime_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/sync-rime")
-        set_tests_properties(suzu_sync_rime_test PROPERTIES ENVIRONMENT "SUZU_ENGINE=rime")
-      endif()
-      add_test(NAME suzu_sync_hollow_test
-        COMMAND suzu_sync_rime_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/sync-hollow")
-      set_tests_properties(suzu_sync_hollow_test PROPERTIES ENVIRONMENT "SUZU_ENGINE=hollow")
-    endif()
-    add_executable(suzu_replay tests/replay/suzu_replay.cpp)
-    suzu_utf8_codepage(suzu_replay)
-    target_link_libraries(suzu_replay PRIVATE suzu_input_core)
-    if(MSVC)
-      target_compile_options(suzu_replay PRIVATE /utf-8 /Zc:preprocessor)
-    endif()
-    if(APPLE)
-      set_target_properties(suzu_replay PROPERTIES BUILD_RPATH "${_suzu_test_rpath}")
-    endif()
+  target_link_libraries(suzu_contract_abi_test PRIVATE suzu_input_core)
+  if(APPLE)
+    set_target_properties(suzu_contract_abi_test PROPERTIES BUILD_RPATH "${_suzu_test_rpath}")
   endif()
-
-  if(SUZU_INPUT_CORE_WITH_RIME)
-    add_executable(suzu_input_core_test tests/input_core_test.cpp)
-    suzu_utf8_codepage(suzu_input_core_test)
-    target_link_libraries(suzu_input_core_test PRIVATE suzu_input_core suzu::librime)
-    if(MSVC)
-      target_compile_options(suzu_input_core_test PRIVATE /utf-8 /Zc:preprocessor)
-    endif()
+  add_test(NAME suzu_contract_hollow_abi_test
+    COMMAND suzu_contract_abi_test "${_suzu_contract_scenarios}" "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/contract-hollow")
+  # 新引擎经 C 接口的行为：旧用户词导入、受限输入、小黑屋、同步、重新部署
+  add_executable(suzu_hollow_backend_test tests/hollow_backend_test.cpp)
+  suzu_utf8_codepage(suzu_hollow_backend_test)
+  target_link_libraries(suzu_hollow_backend_test PRIVATE suzu_input_core)
+  if(MSVC)
+    target_compile_options(suzu_hollow_backend_test PRIVATE /utf-8 /Zc:preprocessor)
+  endif()
+  if(APPLE)
+    set_target_properties(suzu_hollow_backend_test PROPERTIES BUILD_RPATH "${_suzu_test_rpath}")
+  endif()
+  add_test(NAME suzu_hollow_backend_test
+    COMMAND suzu_hollow_backend_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/hollow 用户" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+  # 只读的 LevelDB 读取：样本由真正的 LevelDB 写出
+  add_executable(suzu_level_db_test tests/level_db_test.cpp src/hollow/level_db.cpp)
+  suzu_utf8_codepage(suzu_level_db_test)
+  target_include_directories(suzu_level_db_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  if(MSVC)
+    target_compile_options(suzu_level_db_test PRIVATE /utf-8 /Zc:preprocessor)
+  endif()
+  add_test(NAME suzu_level_db_test
+    COMMAND suzu_level_db_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/leveldb" "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/leveldb 目录")
+  # 设备同步：两个进程各带一个引擎在本机回环上配对、同步（fork，只在 POSIX 上）
+  if(NOT WIN32)
+    add_executable(suzu_sync_rime_test tests/sync_rime_test.cpp)
+    target_link_libraries(suzu_sync_rime_test PRIVATE suzu_input_core)
     if(APPLE)
-      set_target_properties(suzu_input_core_test PROPERTIES BUILD_RPATH "${_suzu_test_rpath}")
+      set_target_properties(suzu_sync_rime_test PROPERTIES BUILD_RPATH "${_suzu_test_rpath}")
     endif()
-    add_test(NAME suzu_input_core_test COMMAND suzu_input_core_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/core-ascii")
-    add_test(NAME suzu_input_core_test_unicode COMMAND suzu_input_core_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/中文 用户 ไทย 核心")  # 泰文不在 GBK 里：中文系统上也能测出按系统代码页解释路径的问题
-
-    if(SUZU_INPUT_CORE_WITH_AI)
-      add_executable(suzu_deleted_words_test tests/deleted_words_test.cpp)
-      suzu_utf8_codepage(suzu_deleted_words_test)
-      target_link_libraries(suzu_deleted_words_test PRIVATE suzu_input_core)
-      if(MSVC)
-        target_compile_options(suzu_deleted_words_test PRIVATE /utf-8 /Zc:preprocessor)
-      endif()
-      if(APPLE)
-        set_target_properties(suzu_deleted_words_test PROPERTIES BUILD_RPATH "${_suzu_test_rpath}")
-      endif()
-      add_test(NAME suzu_deleted_words_test
-        COMMAND suzu_deleted_words_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/deleted-words")
-      # 分段选词取已选段（ime-229）：真实 librime 会话，用到 librime 的 C++ 接口（官方 Windows 版导出不全，只在 POSIX 上）
-      if(NOT WIN32)
-        add_executable(suzu_confirmed_text_test tests/confirmed_text_test.cpp)
-        target_include_directories(suzu_confirmed_text_test PRIVATE
-          "${CMAKE_CURRENT_SOURCE_DIR}/src" "${SUZU_REPO_ROOT}/core" "${CMAKE_CURRENT_BINARY_DIR}/generated/rime_cxx"
-          "${SUZU_RIME_SOURCE_DIR}/src" "${SUZU_RIME_SOURCE_DIR}/include" "${SUZU_RIME_SOURCE_DIR}/deps/marisa-trie/include"
-          ${_suzu_boost_includes})
-        target_compile_definitions(suzu_confirmed_text_test PRIVATE BOOST_ALL_NO_LIB)
-        target_link_libraries(suzu_confirmed_text_test PRIVATE suzu::librime)
-        if(APPLE)
-          set_target_properties(suzu_confirmed_text_test PROPERTIES BUILD_RPATH "${SUZU_RIME_LIB_DIR};${SUZU_RIME_LIB_DIR}/rime-plugins")
-        endif()
-        add_test(NAME suzu_confirmed_text_test
-          COMMAND suzu_confirmed_text_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/confirmed-text")
-      endif()
-    endif()
+    add_test(NAME suzu_sync_hollow_test
+      COMMAND suzu_sync_rime_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/sync-hollow")
+  endif()
+  add_executable(suzu_replay tests/replay/suzu_replay.cpp)
+  suzu_utf8_codepage(suzu_replay)
+  target_link_libraries(suzu_replay PRIVATE suzu_input_core)
+  if(MSVC)
+    target_compile_options(suzu_replay PRIVATE /utf-8 /Zc:preprocessor)
+  endif()
+  if(APPLE)
+    set_target_properties(suzu_replay PROPERTIES BUILD_RPATH "${_suzu_test_rpath}")
   endif()
 
   # 熔断器、设置读写与 JSON 的单元测试：直接编译源文件，不经过动态库
@@ -418,28 +287,26 @@ if(SUZU_INPUT_CORE_TESTS)
   endif()
   add_test(NAME suzu_skin_unit_tests COMMAND suzu_skin_unit_tests)
 
-  if(SUZU_INPUT_CORE_WITH_AI)
-    add_executable(suzu_engine_reentry_test tests/engine_reentry_test.cpp)
-    if(MSVC)
-      target_compile_options(suzu_engine_reentry_test PRIVATE /utf-8 /Zc:preprocessor)
-    endif()
-    target_link_libraries(suzu_engine_reentry_test PRIVATE suzu_runtime)
-    add_test(NAME suzu_engine_reentry_test COMMAND suzu_engine_reentry_test)
-
-    # 超时熔断接真实推理引擎。需要模型：环境变量 SUZU_TEST_MODEL、SUZU_TEST_VOCAB，没有时跳过
-    add_executable(suzu_breaker_engine_test tests/breaker_engine_test.cpp src/ai/ai_breaker.cpp src/util/json_lite.cpp)
-    suzu_utf8_codepage(suzu_breaker_engine_test)
-    if(MSVC)
-      target_compile_options(suzu_breaker_engine_test PRIVATE /utf-8 /Zc:preprocessor)
-    endif()
-    target_include_directories(suzu_breaker_engine_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    target_link_libraries(suzu_breaker_engine_test PRIVATE suzu_runtime)
-    add_test(NAME suzu_breaker_engine_test
-      COMMAND suzu_breaker_engine_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/engine")
-    set_tests_properties(suzu_breaker_engine_test PROPERTIES SKIP_RETURN_CODE 77)
+  add_executable(suzu_engine_reentry_test tests/engine_reentry_test.cpp)
+  if(MSVC)
+    target_compile_options(suzu_engine_reentry_test PRIVATE /utf-8 /Zc:preprocessor)
   endif()
+  target_link_libraries(suzu_engine_reentry_test PRIVATE suzu_runtime)
+  add_test(NAME suzu_engine_reentry_test COMMAND suzu_engine_reentry_test)
 
-  if(SUZU_INPUT_CORE_WITH_AI AND NOT WIN32)
+  # 超时熔断接真实推理引擎。需要模型：环境变量 SUZU_TEST_MODEL、SUZU_TEST_VOCAB，没有时跳过
+  add_executable(suzu_breaker_engine_test tests/breaker_engine_test.cpp src/ai/ai_breaker.cpp src/util/json_lite.cpp)
+  suzu_utf8_codepage(suzu_breaker_engine_test)
+  if(MSVC)
+    target_compile_options(suzu_breaker_engine_test PRIVATE /utf-8 /Zc:preprocessor)
+  endif()
+  target_include_directories(suzu_breaker_engine_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_link_libraries(suzu_breaker_engine_test PRIVATE suzu_runtime)
+  add_test(NAME suzu_breaker_engine_test
+    COMMAND suzu_breaker_engine_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/engine")
+  set_tests_properties(suzu_breaker_engine_test PROPERTIES SKIP_RETURN_CODE 77)
+
+  if(NOT WIN32)
     if(APPLE AND SUZU_ARM_Q8_R8 AND GGML_CPU_REPACK)
       add_executable(suzu_q8_r8_test tests/q8_r8_test.cpp)
       target_link_libraries(suzu_q8_r8_test PRIVATE ggml)

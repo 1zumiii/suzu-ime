@@ -26,7 +26,6 @@
 #include "settings/settings.h"
 #include "sync/userdb_sync.h"
 #include "util/json_lite.h"
-// 下面几个在编译旧引擎时会带进 rime_api.h，它把 Bool 定义成宏，要放在业务层头文件之后
 #include "api/core_internal.h"
 #include "rime/rime_backend.h"
 #include "rime/rime_state.h"

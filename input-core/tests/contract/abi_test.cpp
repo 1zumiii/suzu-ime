@@ -1,5 +1,4 @@
-// 经 suzu_core.h 跑同一份场景，关闭 AI。环境变量 SUZU_ENGINE 选引擎：rime（默认，Rime 会话与原生管线）或 hollow（新引擎）。
-// 标了 known 的是旧引擎的偏差，它必须仍然失败：哪天做到了，测试会提醒去掉标记；新引擎必须全过。只写参数给出的临时目录。
+// 经 suzu_core.h 跑同一份场景，关闭 AI。只写参数给出的临时目录。
 #include "contract/contract.h"
 
 #include "suzu_core.h"
@@ -194,8 +193,6 @@ private:
 }  // namespace
 
 int main(int argc, char ** argv) {
-    const char * engine = std::getenv("SUZU_ENGINE");
-    const bool strict = engine && std::string(engine) == "hollow";
     if (argc < 3) { std::fprintf(stderr, "用法：%s <scenarios.txt> <临时目录>\n", argv[0]); return 2; }
     Suite suite;
     std::string err;
@@ -206,22 +203,16 @@ int main(int argc, char ** argv) {
     write_shared(root / "shared", suite.words);
     { AbiEngine warm(root / "shared", root / "deployed"); if (!warm.ok()) { std::fprintf(stderr, "核心创建失败\n"); return 1; } }
 
-    int failures = 0, known = 0, n = 0;
+    int failures = 0, n = 0;
     for (const auto & s : suite.scenarios) {
         const fs::path user = root / ("user" + std::to_string(n++));
         fs::create_directories(user);
         fs::copy(root / "deployed" / "build", user / "build", fs::copy_options::recursive, ec);   // 省去重复部署
         std::string why;
         { AbiEngine e(root / "shared", user); why = run_scenario(s, e); }
-        if (strict) {
-            if (!why.empty()) { std::fprintf(stderr, "[失败] %s：%s\n", s.name.c_str(), why.c_str()); failures++; }
-            continue;
-        }
-        if (s.known.empty() && !why.empty()) { std::fprintf(stderr, "[失败] %s：%s\n", s.name.c_str(), why.c_str()); failures++; }
-        if (!s.known.empty() && why.empty()) { std::fprintf(stderr, "[已做到，请去掉 known] %s\n", s.name.c_str()); failures++; }
-        if (!s.known.empty() && !why.empty()) { std::printf("[已知偏差] %s：%s（%s）\n", s.name.c_str(), s.known.c_str(), why.c_str()); known++; }
+        if (!why.empty()) { std::fprintf(stderr, "[失败] %s：%s\n", s.name.c_str(), why.c_str()); failures++; }
     }
     fs::remove_all(root, ec);
-    std::printf("%zu 个场景，%d 个已知偏差，%d 项失败\n", suite.scenarios.size(), known, failures);
+    std::printf("%zu 个场景，%d 项失败\n", suite.scenarios.size(), failures);
     return failures ? 1 : 0;
 }

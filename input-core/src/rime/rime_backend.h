@@ -1,5 +1,4 @@
-// Rime 核心与会话后端：串行封装 librime 生命周期、部署、配置读取、会话管理与快照构建。
-// 独立于 c_api.cpp，便于与 T3（熔断与设置读写）并行开发。
+// C ABI 与输入引擎之间的接口：生命周期、配置读取、会话管理。实现在 hollow/entry.cpp，名字沿用早先的 rime_ 前缀。
 #pragma once
 
 #include <atomic>
@@ -28,14 +27,11 @@ struct RimeSessionStateDeleter {
 using RimeCoreStatePtr = std::unique_ptr<RimeCoreState, RimeCoreStateDeleter>;
 using RimeSessionStatePtr = std::unique_ptr<RimeSessionState, RimeSessionStateDeleter>;
 
-// UTF-8 字节偏移换算为 UTF-16 码元偏移（供测试直接验证）。
-int32_t utf8_byte_offset_to_utf16(const std::string & utf8, int byte_offset);
-
 // 核心生命周期
 SuzuStatus rime_core_init(SuzuCore * core, RimeCoreStatePtr & out_state);
 void rime_core_shutdown(RimeCoreState * state);
 
-// 部署与同步
+// 更新与同步
 SuzuStatus rime_core_deploy(RimeCoreState * state, bool full_check);
 SuzuDeployState rime_core_deploy_state(const RimeCoreState * state);
 // 每次请求独立保存最终结果，避免后一次维护覆盖前一次结果。
@@ -82,7 +78,7 @@ SuzuStatus rime_session_command(RimeCoreState * core_state, RimeSessionState * s
                                 int32_t ctx_source, const std::string & ctx_text, int32_t command,
                                 const uint64_t * page_token, int32_t arg, SnapshotData & out_data);
 SuzuStatus rime_session_commit_result(RimeCoreState * core_state, RimeSessionState * session_state, uint64_t commit_id, bool ok);
-std::string rime_core_status_fields(RimeCoreState * state);   // 诊断 JSON 的字段：哪个引擎在工作
+std::string rime_core_status_fields(RimeCoreState * state);   // 诊断 JSON 里输入引擎的字段
 SnapshotData rime_session_snapshot(RimeCoreState * core_state, RimeSessionState * session_state);
 SuzuStatus rime_session_set_option(RimeCoreState * core_state, RimeSessionState * session_state,
                                    const char * option, bool value, SnapshotData & out_data);

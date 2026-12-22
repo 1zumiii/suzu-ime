@@ -1,4 +1,4 @@
-// 不链接 librime 时 rime/rime_backend.h 的实现：每个入口绑好宿主上文、取锁，再交给新引擎。
+// rime/rime_backend.h 的实现：每个入口绑好宿主上文、取锁，再交给后端。
 #include <cstring>
 
 #include "ai/ctxlink_host.h"

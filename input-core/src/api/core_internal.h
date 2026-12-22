@@ -1,4 +1,4 @@
-// SuzuCore 与 SuzuSession 的内部结构体定义，供 c_api.cpp、rime_backend.cpp 与 T3 模块共享。
+// SuzuCore 与 SuzuSession 的内部结构体定义，供 src/ 各模块共享。
 #pragma once
 
 #include <atomic>

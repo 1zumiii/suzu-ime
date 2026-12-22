@@ -1,8 +1,8 @@
 /*
  * suzu_core.h：Suzu Input Core 的窄 C ABI（ABI 版本 1）。
  *
- * 平台前端（macOS 的 Swift IMK，以后 Windows 的 TSF）只通过本文件调用输入核心。
- * 核心用 C++ 实现，封装 librime 会话、进程内推理、AI 熔断与配置读写，Rime 是唯一数据源。
+ * 平台前端（macOS 的 Swift IMK、Windows 的服务进程）只通过本文件调用输入核心。
+ * 核心用 C++ 实现，封装输入引擎、进程内推理、AI 熔断与配置读写。
  *
  * 约定
  *   - 纯 C：只有不透明句柄、平坦结构体、定宽整数、bool 和 UTF-8 字符串，不出现 C++ 类型。
@@ -17,7 +17,7 @@
  *                     有效期分别为快照释放前、进程生命期、回调返回前。
  *
  * 线程
- *   - SuzuCore 的函数可在任意线程调用，核心内部串行化对 librime 和用户词库的访问。
+ *   - SuzuCore 的函数可在任意线程调用，核心内部串行化对引擎和用户词库的访问。
  *   - 同一个 SuzuSession 同一时刻只能有一个线程调用（通常是前端主线程）。不同会话可以并发。
  *   - suzu_session_process_key 可能为 AI 重排同步等待，等待受配置的时限约束（默认 40/70 ms）。
  *     模型加载、下载和读取宿主上文从不在这条路径上等待。
@@ -71,8 +71,8 @@ typedef struct SuzuBuildInfo {
   uint32_t abi_version;          /* 核心实现的 SUZU_CORE_ABI_VERSION */
   const char *core_version;      /* 例如 "0.1.0" */
   const char *git_commit;        /* 构建时的 suzu-ime 提交，可能是 "unknown" */
-  const char *librime_version;   /* librime 报告的版本，未链接 librime 时为 NULL */
-  bool has_rime;                 /* 本构建带旧引擎（链接了 librime）；为 false 时只有新引擎 */
+  const char *librime_version;   /* 早先带 librime 时的版本，现在总是 NULL */
+  bool has_rime;                 /* 早先带 librime 时为 true，现在总是 false */
   bool has_ai;                   /* 本构建链接了进程内推理核心（core/runtime） */
 } SuzuBuildInfo;
 
@@ -141,9 +141,9 @@ typedef enum SuzuDeployState {
 } SuzuDeployState;
 
 /* 在后台重新读入配置与词库，立即返回。
- * 新引擎平时不必调用：用过的文件变了，它会自己在后台换上，并发 detail 为 "auto" 的 SUZU_EVENT_DEPLOY_SUCCEEDED；
+ * 平时不必调用：用过的文件变了，核心会自己在后台换上，并发 detail 为 "auto" 的 SUZU_EVENT_DEPLOY_SUCCEEDED；
  * 新配置有误时继续用原来的，发 SUZU_EVENT_DEPLOY_FAILED，detail 为文件、行号与原因。
- * 旧引擎由 librime 部署，full_check 为 true 时检查全部方案与词典，进度见事件回调和 suzu_core_deploy_state。 */
+ * full_check 不再起作用。 */
 SUZU_CORE_API SuzuStatus suzu_core_deploy(SuzuCore *core, bool full_check);
 SUZU_CORE_API SuzuDeployState suzu_core_deploy_state(SuzuCore *core);
 

@@ -1,8 +1,7 @@
 // suzu_core.h 的 C ABI 胶水层。
 //
-// Rime 会话、部署、快照与宿主上文拆在 rime_backend.cpp / ctxlink_host.cpp（T2，ime-106），
-// AI 熔断、事件队列与设置读写拆在 ai_breaker.cpp / event_queue.cpp / settings.cpp（T3，ime-107），
-// 本文件只做组装与转发。
+// 输入引擎在 hollow/，宿主上文在 ctxlink_host.cpp，AI 熔断、事件队列与设置读写在 ai_breaker.cpp /
+// event_queue.cpp / settings.cpp，本文件只做组装与转发。
 #include <cstdio>
 #include <atomic>
 #include <chrono>
@@ -31,9 +30,6 @@
 #include "rime/snapshot_builder.h"
 #include "suzu_core.h"
 
-#if defined(SUZU_HAS_RIME)
-#include <rime_api.h>
-#endif
 #if defined(SUZU_HAS_AI)
 #include "logic/runtime_overrides.h"
 #include "runtime/cursor_swap.h"
@@ -51,10 +47,6 @@ std::string copy_str(const char * s) { return s ? std::string(s) : std::string()
 // 结构体至少要包含到 member 为止的字段
 #define SUZU_HAS_FIELD(ptr, Type, member) \
     ((ptr)->struct_size >= offsetof(Type, member) + sizeof(((Type *)nullptr)->member))
-
-#if defined(SUZU_HAS_RIME)
-RimeApi * rime() { return rime_get_api(); }
-#endif
 
 suzu::input::BreakerOutcome to_breaker(int outcome) {
 #if defined(SUZU_HAS_AI)
@@ -82,12 +74,6 @@ extern "C" SuzuStatus suzu_core_handshake(uint32_t client_abi_version, SuzuBuild
         out->git_commit = SUZU_GIT_COMMIT_STRING;
         out->librime_version = nullptr;
         out->has_rime = false;
-#if defined(SUZU_HAS_RIME)
-        if (RimeApi * api = rime()) {
-            if (RIME_API_AVAILABLE(api, get_version)) out->librime_version = api->get_version();
-            out->has_rime = true;
-        }
-#endif
 #if defined(SUZU_HAS_AI)
         out->has_ai = true;
 #else

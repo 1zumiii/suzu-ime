@@ -1,4 +1,4 @@
-// 把新引擎接到 rime_backend 的位置上：RimeCoreState::hollow 不为空时，全部操作由这里处理，不碰 librime。
+// 输入引擎的后端：准备与换上引擎，管理各输入框的会话。
 #pragma once
 #include <memory>
 #include <string>
