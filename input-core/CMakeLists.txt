@@ -383,6 +383,13 @@ if(SUZU_INPUT_CORE_TESTS)
   add_test(NAME suzu_skin_unit_tests COMMAND suzu_skin_unit_tests)
 
   if(SUZU_INPUT_CORE_WITH_AI)
+    add_executable(suzu_engine_reentry_test tests/engine_reentry_test.cpp)
+    if(MSVC)
+      target_compile_options(suzu_engine_reentry_test PRIVATE /utf-8 /Zc:preprocessor)
+    endif()
+    target_link_libraries(suzu_engine_reentry_test PRIVATE suzu_runtime)
+    add_test(NAME suzu_engine_reentry_test COMMAND suzu_engine_reentry_test)
+
     # 超时熔断接真实推理引擎。需要模型：环境变量 SUZU_TEST_MODEL、SUZU_TEST_VOCAB，没有时跳过
     add_executable(suzu_breaker_engine_test tests/breaker_engine_test.cpp src/ai/ai_breaker.cpp src/util/json_lite.cpp)
     suzu_utf8_codepage(suzu_breaker_engine_test)

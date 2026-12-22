@@ -2669,6 +2669,7 @@ TypoResult Engine::typo_decode(const std::string & context, const std::string & 
     const Clock::time_point deadline =
         t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(budget_ms));
     TypoResult res;
+    // 不要拿着 mu_ 调用：观察者（熔断器）会反过来调用引擎
     auto finish = [&](ScoreStatus s) {
         res.status = s;
         const WaitOutcome wo = (policy == WaitPolicy::AsyncRefresh && s == ScoreStatus::Timeout) ? WaitOutcome::Deferred
@@ -2686,20 +2687,20 @@ TypoResult Engine::typo_decode(const std::string & context, const std::string & 
     std::shared_ptr<const Vocab> vocab;
     std::shared_ptr<const LexiconSnapshot> lex;
     int chars = 30;
-    {
-        std::lock_guard<std::mutex> lk(mu_);
-        last_use_ms_ = now_ms();
-        if (!enabled_) return finish(ScoreStatus::Disabled);
-        if (fault_) return finish(ScoreStatus::Fault);
-        if (paused_locked()) return finish(ScoreStatus::Busy);
-        if (state_ != EngineState::Ready) {
-            request_load_locked();
-            return finish(state_ == EngineState::Loading ? ScoreStatus::Loading : ScoreStatus::NoModel);
-        }
-        vocab = vocab_;
-        lex = lexicon_;
-        chars = effective_context_chars(cfg_.context_chars);
+    std::unique_lock<std::mutex> lk(mu_);
+    auto refuse = [&](ScoreStatus s) { lk.unlock(); return finish(s); };
+    last_use_ms_ = now_ms();
+    if (!enabled_) return refuse(ScoreStatus::Disabled);
+    if (fault_) return refuse(ScoreStatus::Fault);
+    if (paused_locked()) return refuse(ScoreStatus::Busy);
+    if (state_ != EngineState::Ready) {
+        request_load_locked();
+        return refuse(state_ == EngineState::Loading ? ScoreStatus::Loading : ScoreStatus::NoModel);
     }
+    vocab = vocab_;
+    lex = lexicon_;
+    chars = effective_context_chars(cfg_.context_chars);
+    lk.unlock();
     if (!lex || !vocab) return finish(ScoreStatus::NoLexicon);
     TokenSeq ctx = vocab->encode(context);
     if (chars > 0 && (int)ctx.size() > chars) ctx.erase(ctx.begin(), ctx.end() - chars);
@@ -2726,28 +2727,21 @@ TypoResult Engine::typo_decode(const std::string & context, const std::string & 
         for (Token t : h) if (t <= kBosToken || vocab->is_unknown(t)) good = false;
         if (good) job->typo_head = std::move(h);
     }
-    {
-        std::lock_guard<std::mutex> lk(mu_);
-        if (state_ != EngineState::Ready || vocab_ != vocab || lexicon_ != lex) return finish(ScoreStatus::Loading);
-        if (fault_) return finish(ScoreStatus::Fault);
-        if (paused_locked()) return finish(ScoreStatus::Busy);
-        job->submitted = Clock::now();
-        job->weight_a = cfg_.weight_a;
-        job->wgen = weights_gen_;
-        push_job_locked(job);
-        cv_.notify_all();
-    }
-    std::unique_lock<std::mutex> lk(mu_);
+    lk.lock();
+    if (state_ != EngineState::Ready || vocab_ != vocab || lexicon_ != lex) return refuse(ScoreStatus::Loading);
+    if (fault_) return refuse(ScoreStatus::Fault);
+    if (paused_locked()) return refuse(ScoreStatus::Busy);
+    job->submitted = Clock::now();
+    job->weight_a = cfg_.weight_a;
+    job->wgen = weights_gen_;
+    push_job_locked(job);
+    cv_.notify_all();
     wait_job(lk, job, deadline, budget_ms);
     if (!job->done) {
         job->abandoned = true;
-        lk.unlock();
-        return finish(ScoreStatus::Timeout);
+        return refuse(ScoreStatus::Timeout);
     }
-    if (!job->ok) {
-        lk.unlock();
-        return finish(ScoreStatus::Error);
-    }
+    if (!job->ok) return refuse(ScoreStatus::Error);
     res = std::move(job->typo_out);
     lk.unlock();
     return finish(ScoreStatus::Ok);
