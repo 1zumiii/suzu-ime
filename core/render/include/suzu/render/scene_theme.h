@@ -1,0 +1,88 @@
+#pragma once
+
+// 场景主题：纯数据（JSON）。把布局器给出的面板、候选格、选中项绑定到材质、灯光和外部模型。
+// 格式说明见 core/render/themes/README.md。
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "suzu/render/display_list.h"
+#include "suzu/render/scene.h"
+
+namespace suzu::render {
+
+enum class SceneAnchor : uint8_t { kPanel = 0, kSelected = 1 };
+
+struct SceneSlot {
+  bool enabled = false;
+  SurfaceMaterial material{};  // thickness 为 dp
+  ShapeKind shape = ShapeKind::kRoundedRect;
+  float elevation = 0.0f;      // dp
+};
+
+struct SceneMotion {
+  float amplitude_u = 0.0f, amplitude_v = 0.0f;
+  float period_s = 0.0f;  // 0 = 静止
+};
+
+struct SceneThemeLight {
+  SceneAnchor anchor = SceneAnchor::kPanel;
+  float u = 0.5f, v = 0.0f;  // 相对锚点矩形的比例位置
+  float z = 60.0f;           // dp
+  float width = 0.0f, height = 0.0f;
+  LinearColor color{1.0f, 1.0f, 1.0f};
+  SceneMotion motion{};
+};
+
+struct SceneThemeModel {
+  std::shared_ptr<const Mesh> mesh;
+  SceneAnchor anchor = SceneAnchor::kPanel;
+  float u = 0.5f, v = 0.0f;
+  float size = 24.0f;    // 直径，dp
+  Vec3 rotation{};       // 弧度
+  Vec3 spin{};           // 弧度/秒
+  bool behind = false;
+};
+
+struct SceneTheme {
+  std::string name;
+  SceneSlot panel, item, selected;
+  std::vector<SceneThemeLight> lights;
+  std::vector<SceneThemeModel> models;
+  LinearColor ambient{};
+  float glare = 0.0f;
+  std::map<std::string, Rgba> text;  // 键同 Palette 里的文字颜色字段
+
+  // 没有任何运动时，平台只需在内容变化时重画，不必开定时器
+  bool Animated() const noexcept;
+  void ApplyTextColors(Palette& palette) const;
+};
+
+// 读取主题引用的模型文件；只会收到不含路径的文件名
+using SceneAssetLoader = std::function<bool(const std::string& name, std::vector<uint8_t>& bytes)>;
+
+// 未知键、越界数值、缺失引用一律报错（error 指明位置），不静默回退。
+bool LoadSceneTheme(std::string_view json, const SceneAssetLoader& loader,
+                    SceneTheme& out, std::string& error);
+
+// 由外部工具建模的 .glb（glTF 2.0 二进制）。支持三角网格、节点变换、
+// baseColorFactor / roughnessFactor / emissiveFactor / KHR_materials_emissive_strength；
+// 贴图、骨骼、压缩扩展等不支持的内容会报错。
+bool LoadGlbMesh(const uint8_t* data, size_t size, Mesh& out, std::string& error);
+
+struct SceneFrame {
+  Scene scene;
+  int origin_x = 0, origin_y = 0;  // DisplayList 画布原点在场景画布中的位置
+};
+
+bool BuildScene(const DisplayList& list, const SceneTheme& theme, float dpi_scale,
+                double elapsed_s, SceneFrame& out);
+
+// 已由场景画掉、平台后端应跳过的指令（底板、描边、阴影）
+bool SceneConsumes(const DrawCommand& cmd) noexcept;
+
+}  // namespace suzu::render

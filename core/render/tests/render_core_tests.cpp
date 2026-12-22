@@ -12,6 +12,7 @@
 #include "suzu/render/comment.h"
 #include "suzu/render/display_list.h"
 #include "suzu/render/image_ops.h"
+#include "suzu/render/scene_theme.h"
 #include "suzu/render/skin_geom.h"
 
 namespace {
@@ -489,6 +490,207 @@ void TestStage4TemplatesMaterialsAndPostProcess() {
   CHECK(!saw_shadow && !saw_border && saw_thin_bar && saw_sel_accent);
 }
 
+// ---- 场景渲染 ----
+
+suzu::render::Scene MakeScene() {
+  using namespace suzu::render;
+  Scene s;
+  s.width = 400;
+  s.height = 160;
+  SceneElement panel{};
+  panel.rect = RectF{20, 20, 380, 140};
+  panel.corner = 16;
+  panel.material.base = LinearColor{0.2f, 0.2f, 0.2f};
+  panel.material.roughness = 1.0f;
+  s.elements.push_back(panel);
+  SceneElement lamp{};
+  lamp.rect = RectF{40, 60, 120, 100};
+  lamp.corner = 20;
+  lamp.material.thickness = 16;
+  lamp.material.emission = LinearColor{0.0f, 0.6f, 0.8f};
+  s.elements.push_back(lamp);
+  return s;
+}
+
+int PixelAt(const suzu::render::Scene& s, const std::vector<uint8_t>& px, int x, int y, int channel) {
+  return px[(static_cast<size_t>(y) * s.width + x) * 4 + channel];
+}
+
+void TestSceneEmitterLightsSurroundings() {
+  using namespace suzu::render;
+  Scene s = MakeScene();
+  SceneRenderer r;
+  std::vector<uint8_t> px;
+  CHECK(r.Render(s, px));
+  // 光从发光形状的边缘向外单调衰减，且只有青色
+  const int near_b = PixelAt(s, px, 124, 80, 0), mid_b = PixelAt(s, px, 140, 80, 0), far_b = PixelAt(s, px, 300, 80, 0);
+  CHECK(near_b > mid_b && mid_b > far_b);
+  CHECK(PixelAt(s, px, 124, 80, 2) <= 1);
+  CHECK(PixelAt(s, px, 2, 2, 3) == 0);
+
+  // 发光体移走，光跟着走
+  s.elements[1].rect = RectF{260, 60, 340, 100};
+  CHECK(r.Render(s, px));
+  CHECK(PixelAt(s, px, 124, 80, 0) < near_b / 2 && PixelAt(s, px, 256, 80, 0) > mid_b);
+
+  // 与闭式解对照：发光面远大于高度时可视为半无限平面
+  Scene big;
+  big.width = 800;
+  big.height = 800;
+  SceneElement floor{};
+  floor.rect = RectF{0, 0, 800, 800};
+  floor.material.base = LinearColor{0.5f, 0.5f, 0.5f};
+  SceneElement half{};
+  half.rect = RectF{0, 0, 400, 800};
+  half.material.thickness = 20;
+  half.material.emission = LinearColor{0.8f, 0.8f, 0.8f};
+  big.elements = {floor, half};
+  CHECK(r.Render(big, px));
+  const float at_edge = ToLinear(Rgba{static_cast<uint8_t>(PixelAt(big, px, 402, 400, 2)), 0, 0, 255}).r;
+  // 半无限朗伯面光源、水平距离 d、高度 h：E = L/2 * (1 - d/sqrt(d²+h²))。
+  // 发光面边缘亮度约为中心的 0.72（见 RasterElement 的厚度衰减）。
+  const float edge_l = 0.8f * 0.72f;
+  const float expect = 0.5f * edge_l * 0.5f * (1.0f - 2.5f / std::sqrt(2.5f * 2.5f + 400.0f));
+  CHECK(std::fabs(at_edge - expect) < expect * 0.12f);
+  const float at_20 = ToLinear(Rgba{static_cast<uint8_t>(PixelAt(big, px, 420, 400, 2)), 0, 0, 255}).r;
+  const float expect_20 = 0.5f * edge_l * 0.5f * (1.0f - 20.5f / std::sqrt(20.5f * 20.5f + 400.0f));
+  std::cout << "area light vs closed form: " << at_edge << "/" << expect << ", " << at_20 << "/" << expect_20 << "\n";
+  CHECK(std::fabs(at_20 - expect_20) < expect_20 * 0.20f);
+}
+
+void TestSceneCacheAndShadow() {
+  using namespace suzu::render;
+  Scene s = MakeScene();
+  s.elements[0].elevation = 10;
+  SceneLight l{};
+  l.position = Vec3{100, -100, 120};
+  l.color = LinearColor{1, 1, 1};
+  s.lights.push_back(l);
+  SceneRenderer r;
+  std::vector<uint8_t> a, b, fresh;
+  CHECK(r.Render(s, a) && r.LastFrameRebaked());
+  s.lights[0].position.x = 300;  // 只动灯：不重算几何，结果与全新渲染一致
+  CHECK(r.Render(s, b) && !r.LastFrameRebaked());
+  SceneRenderer other;
+  CHECK(other.Render(s, fresh) && fresh == b && a != b);
+  // 灯在上方，投影落在下方
+  CHECK(PixelAt(s, b, 200, 143, 3) > PixelAt(s, b, 200, 16, 3));
+  s.elements[0].material.roughness = 0.2f;
+  CHECK(r.Render(s, b) && r.LastFrameRebaked());
+  s.width = 0;
+  CHECK(!r.Render(s, b));
+}
+
+void PutU32(std::string& s, uint32_t v) {
+  for (int i = 0; i < 4; ++i) s += static_cast<char>((v >> (8 * i)) & 0xFF);
+}
+
+// 一个朝向观察者的红色三角形
+std::string MakeGlb(uint32_t count, const std::string& material_extra = "") {
+  std::string bin;
+  for (float f : {-1.0f, -1.0f, 0.0f, 1.0f, -1.0f, 0.0f, 0.0f, 1.0f, 0.0f}) {
+    uint32_t u = 0;
+    std::memcpy(&u, &f, 4);
+    PutU32(bin, u);
+  }
+  std::string js =
+      R"({"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0,"scale":[3,3,3]}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"material":0}]}],)"
+      R"("materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]})" + material_extra +
+      R"(}],"accessors":[{"bufferView":0,"componentType":5126,"type":"VEC3","count":)" + std::to_string(count) +
+      R"(}],"bufferViews":[{"buffer":0,"byteLength":36}],"buffers":[{"byteLength":36}]})";
+  while (js.size() % 4 != 0) js += ' ';
+  std::string out = "glTF";
+  PutU32(out, 2);
+  PutU32(out, static_cast<uint32_t>(28 + js.size() + bin.size()));
+  PutU32(out, static_cast<uint32_t>(js.size()));
+  PutU32(out, 0x4E4F534A);
+  out += js;
+  PutU32(out, static_cast<uint32_t>(bin.size()));
+  PutU32(out, 0x004E4942);
+  return out + bin;
+}
+
+bool LoadGlb(const std::string& s, suzu::render::Mesh& m, std::string& err) {
+  return suzu::render::LoadGlbMesh(reinterpret_cast<const uint8_t*>(s.data()), s.size(), m, err);
+}
+
+void TestGlbImport() {
+  using namespace suzu::render;
+  Mesh m;
+  std::string err;
+  const std::string good = MakeGlb(3);
+  CHECK(LoadGlb(good, m, err));
+  CHECK(m.positions.size() == 3 && m.parts.size() == 1);
+  float r = 0.0f;
+  for (const Vec3& v : m.positions) r = std::max(r, std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
+  CHECK(std::fabs(r - 1.0f) < 1e-4f);
+
+  Scene s;
+  s.width = s.height = 60;
+  s.ambient = LinearColor{0.5f, 0.5f, 0.5f};
+  SceneModel model{};
+  model.mesh = std::make_shared<Mesh>(m);
+  model.x = model.y = 30;
+  model.radius = 25;
+  s.models.push_back(model);
+  SceneRenderer renderer;
+  std::vector<uint8_t> px;
+  CHECK(renderer.Render(s, px));
+  CHECK(PixelAt(s, px, 30, 35, 3) == 255 && PixelAt(s, px, 30, 35, 2) > 150 && PixelAt(s, px, 30, 35, 1) == 0);
+  CHECK(PixelAt(s, px, 12, 14, 3) == 0);  // 三角形尖端朝上，左上角为空
+
+  // 坏文件只报错，不越界
+  CHECK(!LoadGlb(MakeGlb(4), m, err) && err.find("out of bounds") != std::string::npos);
+  CHECK(!LoadGlb(MakeGlb(3, R"(,"emissiveTexture":{"index":0})"), m, err) && err.find("texture") != std::string::npos);
+  for (size_t n = 0; n < good.size(); ++n) CHECK(!LoadGlb(good.substr(0, n), m, err));
+}
+
+void TestSceneThemeStrictAndBinding() {
+  using namespace suzu::render;
+  const std::string head = R"({"version":1,"name":"t","materials":{"a":{"base":"#808080"},"b":{"base":"#000000","emission":{"color":"#00FFFF"}}},)";
+  const std::string slots = R"("slots":{"panel":{"material":"a","elevation":5},"selected":{"material":"b"}})";
+  const SceneAssetLoader glb = [](const std::string& name, std::vector<uint8_t>& out) {
+    const std::string g = MakeGlb(3);
+    out.assign(g.begin(), g.end());
+    return name == "tri.glb";
+  };
+  SceneTheme t;
+  std::string err;
+  auto load = [&](const std::string& js) { return LoadSceneTheme(js, glb, t, err); };
+  CHECK(load(head + slots + "}") && !t.Animated());
+  CHECK(!load(head + slots + R"(,"glow":1})") && err.find("glow") != std::string::npos);
+  CHECK(!load(head + R"("slots":{"panel":{"material":"zzz"}}})") && err.find("zzz") != std::string::npos);
+  CHECK(!load(head + slots + R"(,"glare":2})") && err.find("glare") != std::string::npos);
+  CHECK(!load(head + slots + R"(,"models":[{"file":"../tri.glb","position":[0,0]}]})"));
+  CHECK(!load(head + slots + R"(,"models":[{"file":"none.glb","position":[0,0]}]})"));
+  CHECK(!load(head + slots + "} x"));
+  CHECK(!load(std::string(200, '[')));
+  CHECK(load(head + slots +
+             R"(,"lights":[{"anchor":"selected","position":[0.5,0.5,50]}],"models":[{"file":"tri.glb","position":[0.5,0],"size":40,"spin":[0,90,0]}]})"));
+  CHECK(t.Animated());
+
+  // 换选中项：形状、跟随它的灯一起移动，画布外扩由投影和模型范围得出
+  CandidateSnapshot snap;
+  snap.candidates = {{"1", "aa", ""}, {"2", "bb", ""}};
+  Appearance ap;
+  ap.shadow_mode = ShadowMode::kNone;
+  TextMeasurer measure = [](std::string_view s, TextRole, float px, int) {
+    return TextMetrics{static_cast<float>(s.size()) * px * 0.5f, px * 1.2f, px};
+  };
+  RenderSession session;
+  SceneFrame first, second;
+  CHECK(BuildScene(session.Build(snap, ap, 2.0f, measure), t, 2.0f, 0.0, first));
+  snap.highlighted = 1;
+  CHECK(BuildScene(session.Build(snap, ap, 2.0f, measure), t, 2.0f, 0.0, second));
+  CHECK(first.scene.elements.size() == 2 && first.scene.lights.size() == 1 && first.scene.models.size() == 1);
+  CHECK(first.origin_y >= 40);
+  if (first.scene.elements.size() == 2 && second.scene.elements.size() == 2) {
+    const RectF& r = second.scene.elements[1].rect;
+    CHECK(r.left > first.scene.elements[1].rect.left);
+    CHECK(std::fabs(second.scene.lights[0].position.x - (r.left + r.right) * 0.5f) < 0.01f);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -501,6 +703,10 @@ int main() {
   TestCApiHardening();
   TestHorizontalEmojiBaselineAndWrapAndMarkers();
   TestStage4TemplatesMaterialsAndPostProcess();
+  TestSceneEmitterLightsSurroundings();
+  TestSceneCacheAndShadow();
+  TestGlbImport();
+  TestSceneThemeStrictAndBinding();
   if (g_failed == 0) {
     std::cout << "suzu_render_tests: ALL PASSED\n";
     return 0;

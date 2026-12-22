@@ -1,5 +1,5 @@
 // Headless 离屏渲染与像素回归工具（零平台依赖，直接输出标准 PNG 并支持与参考图逐像素比对）。
-// 用法：suzu_render_headless --out <file.png> [--dpi 1.25] [--vertical] [--template pill] [--diff <ref.png>] [--max-diff 0]
+// 用法：suzu_render_headless --out <file.png> [--dpi 1.25] [--vertical] [--template pill] [--theme <theme.json>] [--time 0] [--diff <ref.png>] [--max-diff 0]
 
 #include <algorithm>
 #include <cmath>
@@ -13,6 +13,7 @@
 
 #include "suzu/render/display_list.h"
 #include "suzu/render/image_ops.h"
+#include "suzu/render/scene_theme.h"
 
 namespace {
 
@@ -461,6 +462,8 @@ int main(int argc, char** argv) {
   std::string out_path = "suzu_headless.png";
   std::string diff_ref;
   std::string preset;
+  std::string theme_path;
+  double elapsed_s = 0.0;
   int max_diff_allowed = 0;
   float dpi_scale = 1.25f;
   bool vertical = false;
@@ -470,6 +473,8 @@ int main(int argc, char** argv) {
     if (arg == "--out" && i + 1 < argc) out_path = argv[++i];
     else if (arg == "--diff" && i + 1 < argc) diff_ref = argv[++i];
     else if (arg == "--preset" && i + 1 < argc) preset = argv[++i];
+    else if (arg == "--theme" && i + 1 < argc) theme_path = argv[++i];
+    else if (arg == "--time" && i + 1 < argc) elapsed_s = std::strtod(argv[++i], nullptr);
     else if (arg == "--max-diff" && i + 1 < argc) max_diff_allowed = std::atoi(argv[++i]);
     else if (arg == "--dpi" && i + 1 < argc) dpi_scale = std::strtof(argv[++i], nullptr);
     else if (arg == "--vertical") vertical = true;
@@ -596,6 +601,30 @@ int main(int argc, char** argv) {
     pipe.render_template.kind = RenderTemplateKind::kMinimalInline;
   }
 
+  SceneTheme theme;
+  if (!theme_path.empty()) {
+    const size_t slash = theme_path.find_last_of("/\\");
+    const std::string dir = slash == std::string::npos ? "" : theme_path.substr(0, slash + 1);
+    auto read = [](const std::string& path, std::vector<uint8_t>& bytes) {
+      std::ifstream f(path, std::ios::binary);
+      if (!f) return false;
+      bytes.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+      return true;
+    };
+    std::vector<uint8_t> text;
+    std::string error = "cannot read file";
+    if (!read(theme_path, text) ||
+        !LoadSceneTheme({reinterpret_cast<const char*>(text.data()), text.size()},
+                        [&](const std::string& name, std::vector<uint8_t>& b) { return read(dir + name, b); },
+                        theme, error)) {
+      std::cerr << "Theme " << theme_path << ": " << error << "\n";
+      return 3;
+    }
+    theme.ApplyTextColors(ap.palette);
+    ap.widget_asset_id = 0;
+    ap.shadow_mode = ShadowMode::kNone;  // 投影由场景灯光决定
+  }
+
   RenderSession session;
   TextMeasurer measurer = [emoji_preset](std::string_view s, TextRole role, float px, int) {
     if (emoji_preset && role == TextRole::kCandidate && s.find("\xF0\x9F") != std::string_view::npos) {
@@ -605,13 +634,32 @@ int main(int argc, char** argv) {
   };
   const DisplayList& dl = session.Build(snap, ap, dpi_scale, measurer, &pipe);
 
-  Canvas canvas(dl.canvas_w, dl.canvas_h);
+  SceneFrame frame;
+  std::vector<uint8_t> lit;
+  if (!theme_path.empty()) {
+    SceneRenderer renderer;
+    if (!BuildScene(dl, theme, dpi_scale, elapsed_s, frame) || !renderer.Render(frame.scene, lit)) {
+      std::cerr << "Scene render failed\n";
+      return 3;
+    }
+  }
+
+  Canvas canvas(lit.empty() ? dl.canvas_w : frame.scene.width, lit.empty() ? dl.canvas_h : frame.scene.height);
+  if (!lit.empty()) {
+    canvas.DrawPbgra(RectF{0, 0, static_cast<float>(canvas.w), static_cast<float>(canvas.h)}, lit, canvas.w, canvas.h, 1.0f);
+  }
   const auto raw_widget = MakeSyntheticWidgetPbgra(ap.widget_img_w, ap.widget_img_h);
   const auto raw_bg = MakeSyntheticBgPbgra(160, 64, dark_preset);
   const auto raw_corner = MakeSyntheticFramePbgra(12, 12, true, dark_preset);
   const auto raw_edge = MakeSyntheticFramePbgra(24, 8, false, dark_preset);
 
-  for (const DrawCommand& c : dl.commands) {
+  for (const DrawCommand& source : dl.commands) {
+    if (!lit.empty() && SceneConsumes(source)) continue;
+    DrawCommand c = source;
+    c.rect.left += frame.origin_x;
+    c.rect.right += frame.origin_x;
+    c.rect.top += frame.origin_y;
+    c.rect.bottom += frame.origin_y;
     switch (c.kind) {
       case DrawOpKind::kPushRoundedClip:
         canvas.has_clip = true;

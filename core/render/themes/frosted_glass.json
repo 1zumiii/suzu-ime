@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "name": "Frosted Glass",
+  "materials": {
+    "glass": { "base": "#3A4150", "roughness": 0.42, "thickness": 5, "grain": 0.35 },
+    "lamp": {
+      "base": "#0E3A48", "roughness": 0.35, "thickness": 9,
+      "emission": { "color": "#35CDF7", "intensity": 1.15 }
+    }
+  },
+  "slots": {
+    "panel": { "material": "glass", "elevation": 7 },
+    "selected": { "material": "lamp", "elevation": 0 }
+  },
+  "lights": [
+    {
+      "position": [0.5, -0.5, 80], "size": [120, 0], "color": "#FFF1DE", "intensity": 0.45,
+      "motion": { "amplitude": [0.45, 0], "period": 12 }
+    }
+  ],
+  "ambient": { "color": "#C9D6F2", "intensity": 0.28 },
+  "glare": 0.16,
+  "text": {
+    "text": "#F2F5FA", "selected": "#041019", "preedit": "#C6D2E4",
+    "label": "#A9B8D0", "comment": "#A9B8D0", "marker": "#8FDCF5", "badge": "#8FDCF5"
+  }
+}

@@ -10,6 +10,10 @@ add_library(suzu_render_core STATIC
   src/image_ops.cpp
   src/layout.cpp
   src/c_api.cpp
+  src/json_reader.cpp
+  src/glb_loader.cpp
+  src/scene_theme.cpp
+  src/scene_renderer.cpp
 )
 
 target_include_directories(suzu_render_core PUBLIC
@@ -70,6 +74,19 @@ if(SUZU_RENDER_BUILD_TESTS)
               --out "${CMAKE_CURRENT_BINARY_DIR}/golden_${_preset}_actual.png"
               --diff "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/${_preset}.png"
               --max-diff 2
+    )
+  endforeach()
+
+  # 场景主题：引擎代码不含主题名，每份主题只是 themes/ 下的数据
+  foreach(_theme IN ITEMS frosted_glass paper_light crystal)
+    add_test(
+      NAME "suzu_render_golden_scene_${_theme}"
+      COMMAND suzu_render_headless
+              --preset pill_light_h
+              --theme "${CMAKE_CURRENT_SOURCE_DIR}/themes/${_theme}.json"
+              --out "${CMAKE_CURRENT_BINARY_DIR}/golden_scene_${_theme}_actual.png"
+              --diff "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/scene_${_theme}.png"
+              --max-diff 3
     )
   endforeach()
 endif()

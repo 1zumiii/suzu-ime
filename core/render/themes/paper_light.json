@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "name": "Washi Paper",
+  "materials": {
+    "paper": { "base": "#FBF6EA", "roughness": 0.95, "thickness": 1.5, "grain": 0.8 },
+    "card": { "base": "#A83F28", "roughness": 0.85, "thickness": 1.5, "grain": 0.5 }
+  },
+  "slots": {
+    "panel": { "material": "paper", "elevation": 6 },
+    "selected": { "material": "card", "elevation": 2.5 }
+  },
+  "lights": [
+    { "position": [0.3, -1.5, 420], "size": [260, 160], "color": "#FFF8EC", "intensity": 0.68 }
+  ],
+  "ambient": { "color": "#EEF3FF", "intensity": 0.36 },
+  "text": {
+    "text": "#2A2622", "selected": "#FFF9F2", "preedit": "#544B42",
+    "label": "#5E554A", "comment": "#5E554A", "marker": "#A8452A", "badge": "#A8452A"
+  }
+}
