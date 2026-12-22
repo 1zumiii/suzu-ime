@@ -63,6 +63,21 @@ public class AppearanceGalleryTests
     }
 
     [Fact]
+    public void Legacy_shader_becomes_scene_theme()
+    {
+        AppearanceSettings s = Parse("""{"experimental_shader":"celestial_orrery","other_style_saved":true,"other_experimental_shader":"liquid_prism"}""");
+        Assert.Equal("celestial_orrery", s.Extras.Text("scene_theme"));
+        Assert.Equal("liquid_prism", s.Extras.Text("other_scene_theme"));
+        Assert.DoesNotContain("experimental_shader", AppearanceFormat.Serialize(s));
+        Assert.Equal("crystal", Parse("""{"experimental_shader":"liquid_prism","scene_theme":"crystal"}""").Extras.Text("scene_theme"));
+        Assert.Equal("", Parse("""{"experimental_shader":""}""").Extras.Text("scene_theme"));
+
+        // 旧外观包
+        using JsonDocument doc = JsonDocument.Parse("""{"experimentalShader":"liquid_prism"}""");
+        Assert.Equal("liquid_prism", AppearanceFormat.FromFlat(AppearanceFormat.FromMac(doc.RootElement)).Extras.Text("scene_theme"));
+    }
+
+    [Fact]
     public void Scene_themes_are_listed_from_files()
     {
         string root = Path.Combine(Path.GetTempPath(), "suzu-scenes-" + Guid.NewGuid().ToString("N"));

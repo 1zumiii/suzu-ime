@@ -102,11 +102,8 @@ class CandidateRenderer {
     return toast_mode_ ? toast_list_ : render_session_.CurrentList();
   }
   bool DrawScene(double elapsed);
-  // 底板自己在动（场景里有运动，或实验光场）
-  bool LiveBackdrop() const {
-    return !toast_mode_ && (scene_ != nullptr ? scene_->Animated()
-                                              : !appearance_.experimental_shader.empty());
-  }
+  // 底板自己在动
+  bool LiveBackdrop() const { return !toast_mode_ && scene_ != nullptr && scene_->Animated(); }
 
   // DirectWrite 测量回调：同步建立并缓存 IDWriteTextLayout，供 Render() 直接复用来画。
   suzu::render::TextMetrics MeasureText(std::string_view utf8,

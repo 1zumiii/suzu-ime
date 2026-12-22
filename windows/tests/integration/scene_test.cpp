@@ -2,12 +2,15 @@
 // 用法：win_scene_test <themes 目录> <临时目录> [导出 BMP 的目录]
 #include "candidate_renderer.h"
 
+#include <suzu/render/scene_theme.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -79,6 +82,29 @@ double Ms(std::chrono::steady_clock::time_point t) {
 
 void WriteText(const fs::path& p, const std::string& s) { std::ofstream(p, std::ios::binary) << s; }
 
+// 主题自带的排版模板；没有时返回空
+std::string ForcedTemplate(const fs::path& json) {
+  auto read = [&](const std::string& name, std::vector<uint8_t>& out) {
+    std::ifstream f(json.parent_path() / name, std::ios::binary);
+    out.assign(std::istreambuf_iterator<char>(f), {});
+    return !out.empty();
+  };
+  std::vector<uint8_t> text;
+  suzu::render::SceneTheme t;
+  std::string error;
+  if (!read(json.filename().string(), text) ||
+      !suzu::render::LoadSceneTheme({reinterpret_cast<const char*>(text.data()), text.size()}, read, t, error) ||
+      !t.has_layout_template) {
+    return "";
+  }
+  switch (t.layout_template) {
+    case suzu::render::RenderTemplateKind::kCardGrid: return "card_grid";
+    case suzu::render::RenderTemplateKind::kFloatingPill: return "pill";
+    case suzu::render::RenderTemplateKind::kMinimalInline: return "minimal_inline";
+    default: return "classic";
+  }
+}
+
 int Run(const fs::path& themes, const fs::path& temp) {
   std::error_code ec;
   fs::remove_all(temp, ec);
@@ -112,6 +138,7 @@ int Run(const fs::path& themes, const fs::path& temp) {
     if (e.path().extension() != ".json") continue;
     ++count;
     const std::string id = e.path().stem().string();
+    const std::string forced = ForcedTemplate(e.path());
     for (const char* tpl : {"classic", "card_grid", "pill", "minimal_inline"}) {
       AppearanceConfig c;
       c.scene_theme = id;
@@ -122,6 +149,7 @@ int Run(const fs::path& themes, const fs::path& temp) {
       CHECK(preview(c, got) && !got.scene_failed);
       AppearanceConfig p = c;
       p.scene_theme.clear();
+      if (!forced.empty()) p.render_template = forced;
       p.border_width = 0;
       Preview flat;
       CHECK(preview(p, flat));
@@ -135,7 +163,7 @@ int Run(const fs::path& themes, const fs::path& temp) {
       Dump(id + "_" + tpl, got.full_w, got.full_h, got.pbgra.data());
     }
   }
-  CHECK(count >= 3);
+  CHECK(count >= 5);
   for (const auto& e : fs::directory_iterator(themes)) {
     if (e.path().extension() != ".json") continue;
     AppearanceConfig c;
@@ -182,7 +210,7 @@ int Run(const fs::path& themes, const fs::path& temp) {
   };
   std::vector<uint8_t> px;
   render::Layout l{};
-  for (const char* id : {"paper_light", "crystal"}) {
+  for (const char* id : {"paper_light", "crystal", "celestial_orrery", "liquid_prism"}) {
     write_config(id);
     CandidateRenderer r(user, cache);
     CHECK(r.Draw(*surface, 9, {144, 1, 3840}, {}) && read(9, px, l));

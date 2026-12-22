@@ -125,13 +125,6 @@ void CandidateRenderer::UpdateCanvas() {
                                                     ap.shadow.offset_x * s,
                                                     ap.shadow.offset_y * s));
   }
-  if (!scene && ap.experimental_shader == "celestial_orrery" && !toast_mode_) {
-    // 给悬浮 3D 八面体晶体与外扩倾斜金属星环留足空间，突破矩形边界
-    const float ox = 36.0f * s;
-    const float ot = 32.0f * s;
-    const float ob = 28.0f * s;
-    canvas = skin::Union(canvas, skin::RectF{-ox, -ot, w + ox, h + ob});
-  }
   if (ap.decorations_enabled && !toast_mode_) {
     if (skin_.HasFrame()) canvas = skin::Union(canvas, skin_.FrameCanvas(ap, w, h, s));
     skin::RectF widget{};
@@ -151,7 +144,7 @@ void CandidateRenderer::UpdateAnimationTimer() {
   if (hwnd_ == nullptr) return;
   UINT ms = 0;
   if (visible_ && LiveBackdrop()) {
-    // 会动的场景 / 实时实验光场，约 32 fps，隐藏即停。系统定时器按 15.6 ms 取整，取两格；
+    // 会动的场景，约 32 fps，隐藏即停。系统定时器按 15.6 ms 取整，取两格；
     // 已在走就不重设：每帧画完再重新计时会多等一格，掉到 20 fps
     if (anim_live_) return;
     SetTimer(hwnd_, kAnimTimerId, 30, nullptr);
@@ -189,14 +182,14 @@ bool CandidateRenderer::HandleSkinMessage(HWND hwnd, UINT msg, WPARAM wparam, LP
   if (msg == WM_TIMER && wparam == kAnimTimerId) {
     if (visible_) {
       const double elapsed = AnimationElapsed();
-      const bool live_shader = LiveBackdrop();
+      const bool live_backdrop = LiveBackdrop();
       const int cur_scroll =
           skin_.ScrollPixelOffset(appearance_, static_cast<float>(width_),
                                   static_cast<float>(height_), elapsed, scale_);
       const bool widget = has_rows_ && !toast_mode_ && skin_.HasWidget();
       const size_t cur_frame = widget ? skin_.WidgetFrameIndex(elapsed) : 0;
-      // 滚动取整后像素位置没变且挂件帧号没变时跳过整窗重画（W4）；实时光场每帧重绘
-      if (live_shader || cur_scroll != last_scroll_px_ || cur_frame != last_widget_frame_) {
+      // 滚动取整后像素位置没变且挂件帧号没变时跳过整窗重画（W4）；会动的场景每帧重绘
+      if (live_backdrop || cur_scroll != last_scroll_px_ || cur_frame != last_widget_frame_) {
         Render();
       }
       UpdateAnimationTimer();

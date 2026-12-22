@@ -621,6 +621,7 @@ int main(int argc, char** argv) {
       return 3;
     }
     theme.ApplyTextColors(ap.palette);
+    if (theme.has_layout_template) pipe.render_template.kind = theme.layout_template;
     ap.widget_asset_id = 0;
     ap.shadow_mode = ShadowMode::kNone;  // 投影由场景灯光决定
   }
@@ -656,6 +657,11 @@ int main(int argc, char** argv) {
   for (const DrawCommand& source : dl.commands) {
     if (!lit.empty() && SceneConsumes(source)) continue;
     DrawCommand c = source;
+    if (!lit.empty()) {
+      const float lift = SceneTextLift(theme, source, dpi_scale);
+      c.rect.top -= lift;
+      c.rect.bottom -= lift;
+    }
     c.rect.left += frame.origin_x;
     c.rect.right += frame.origin_x;
     c.rect.top += frame.origin_y;
@@ -750,7 +756,11 @@ int main(int argc, char** argv) {
     int max_diff = 0;
     double sq_sum = 0.0;
     for (size_t i = 0; i < canvas.rgba.size(); ++i) {
-      const int d = std::abs(static_cast<int>(canvas.rgba[i]) - static_cast<int>(ref_rgba[i]));
+      // 颜色按预乘值比较，否则几乎透明的像素差一级也会被放大
+      auto value = [i](const std::vector<uint8_t>& px) {
+        return i % 4 == 3 ? static_cast<int>(px[i]) : (px[i] * px[i / 4 * 4 + 3] + 127) / 255;
+      };
+      const int d = std::abs(value(canvas.rgba) - value(ref_rgba));
       max_diff = std::max(max_diff, d);
       sq_sum += static_cast<double>(d) * d;
     }

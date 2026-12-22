@@ -9,15 +9,24 @@
 
 | 键 | 内容 |
 |---|---|
-| `materials.<名称>` | `base`（必填）、`opacity`、`roughness`（0 光滑，1 漫射）、`thickness`（0–40）、`grain`（磨砂或纸纹）、`emission`（`color`、`intensity`） |
-| `slots.panel`、`slots.item`、`slots.selected` | `material`（必填）、`shape`（`rounded` 或 `chamfer`）、`elevation`（决定投影）。`item` 仅在卡片模板中生效 |
-| `lights[]`（最多 4 盏） | `anchor`（`panel` 或 `selected`）、`position`（`[u, v, 高度]`，u、v 为锚点矩形内的比例）、`size`、`color`、`intensity`、`motion`（`amplitude`、`period` 秒） |
-| `models[]`（最多 8 个） | `file`、`anchor`、`position`（`[u, v]`）、`offset`（`[x, y]`，再平移的固定距离，不随面板大小变）、`size`（直径）、`rotation`、`spin`（度/秒）、`layer`（`front` 或 `back`） |
+| `template` | 主题要求的排版模板：`classic`、`pill`、`card_grid` 或 `minimal_inline`。省略时使用用户的设置 |
+| `materials.<名称>` | `base`（必填）、`opacity`、`roughness`（0 光滑，1 漫射）、`thickness`（0–40）、`grain`（磨砂或纸纹）、`emission`（`color`、`intensity`）、`gradient`（另一端的 `base`、`emission` 和方向 `angle`）、`dots`（点阵的 `spacing`、`radius`、`strength`） |
+| `slots.panel`、`slots.header`、`slots.item`、`slots.selected` | `material`（必填）、`shape`（`rounded` 或 `chamfer`）、`elevation`（决定投影）、`outline`。`header` 是拼音行的底板；`item` 仅在卡片模板中生效；`selected` 另有 `lift`（上浮距离，文字随之移动）。省略 `panel` 时没有整块底板 |
+| `slots.*.outline` | `width`、`opacity`、`colors`（1–4 个，沿渐变方向排列）、`angle`、`speed`（度/秒，颜色绕边缘流动） |
+| `lights[]`（最多 4 盏） | `anchor`（`panel` 或 `selected`）、`position`（`[u, v, 高度]`，u、v 为锚点矩形内的比例）、`size`、`color`、`intensity`、`motion`、`pulse` |
+| `models[]`（最多 8 个） | `file`、`anchor`、`position`（`[u, v]`）、`offset`（`[x, y]`，再平移的固定距离，不随面板大小变）、`size`（直径）、`rotation`、`spin`（度/秒）、`layer`（`front` 或 `back`）、`motion` |
+| `rings[]`（最多 8 个） | 椭圆环，上半圈在形状之后，下半圈在形状之前。`anchor`、`position`、`size`（均为锚点矩形的比例）、`tilt`、`width`、`color`（必填）、`opacity`（`[后, 前]`）、`count`（等分段数）、`start`、`arc`（每段的角度）、`trail`（渐隐拖尾）、`ticks`（大于 0 时改画此长度的刻度）、`glow`、`speed` |
+| `halos[]`（最多 8 个） | 形状之后的柔光斑。`anchor`、`position`、`offset`、`size`（锚点矩形的比例）或 `diameter`（固定大小）、`color`（必填）、`opacity`、`motion`、`pulse` |
 | `ambient` | `color`、`intensity` |
 | `glare` | 泛光强度，0–1 |
 | `text` | `text`、`selected`、`preedit`、`label`、`comment`、`marker`、`badge` 的颜色 |
 
-带 `emission` 的表面会自动照亮周围，无需另外配置光晕。
+带 `emission` 的表面会自动照亮周围，无需另外配置光晕。描边、环和光斑按指定的颜色显示，不受灯光影响。
+
+- `motion`：来回摆动。`amplitude` 为 `[x, y]` 摆幅，灯光按锚点矩形的比例，模型和光斑按 dp；`period` 为周期（秒）；`phase` 为 `[x, y]` 相位，相差 90 度时沿椭圆移动。
+- `pulse`：明暗呼吸。`amount` 为变化幅度（0–1），另有 `period` 和 `phase`。
+
+会动的主题每秒重画约 32 次。灯光、描边、环、光斑，以及 `front` 层不发光模型的运动开销较小；发光模型或 `back` 层模型转动时需要重画整个场景。
 
 ## 安装位置
 
@@ -27,6 +36,8 @@ Windows 候选窗和设置页从以下目录读取主题，同名时前者优先
 2. `<安装目录>\share\scenes\`
 
 文件名（不含 `.json`）只能使用字母、数字和 `. _ -`，写入 `suzu_appearance.json` 的 `scene_theme`。`name` 是设置页中的显示名称。修改主题或模型后，下次弹出候选窗时生效。文件有误时，设置页会给出提示；具体原因可用下面的预览命令查看。
+
+旧配置中的 `experimental_shader` 会自动改为同名的 `scene_theme`。
 
 启用场景后，背景图、描边、阴影和文字颜色由场景决定，边缘装饰和挂件照常显示。
 

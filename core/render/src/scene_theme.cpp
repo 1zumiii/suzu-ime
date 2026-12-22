@@ -14,6 +14,26 @@ using json::Value;
 constexpr float kDeg = 3.14159265f / 180.0f;
 constexpr size_t kMaxLights = 4;
 constexpr size_t kMaxModels = 8;
+constexpr size_t kMaxRings = 8;
+constexpr size_t kMaxHalos = 8;
+constexpr double kTurn = 6.283185307179586;
+
+bool Moving(const SceneMotion& m) noexcept { return m.period_s > 0.0f && (m.x != 0.0f || m.y != 0.0f); }
+bool Moving(const ScenePulse& p) noexcept { return p.period_s > 0.0f && p.amount > 0.0f; }
+float Wave(double t, float period, float phase) noexcept {
+  return static_cast<float>(std::sin(std::fmod(t / period, 1.0) * kTurn + phase));
+}
+void Sway(const SceneMotion& m, double t, float& x, float& y) noexcept {
+  if (!Moving(m)) return;
+  x += m.x * Wave(t, m.period_s, m.phase_x);
+  y += m.y * Wave(t, m.period_s, m.phase_y);
+}
+float Brightness(const ScenePulse& p, double t) noexcept {
+  return Moving(p) ? 1.0f + p.amount * Wave(t, p.period_s, p.phase) : 1.0f;
+}
+float Turned(float base, float speed, double t) noexcept {
+  return static_cast<float>(std::fmod(base + static_cast<double>(speed) * t, kTurn));
+}
 
 struct TextField {
   const char* key;
@@ -35,15 +55,17 @@ class ThemeReader {
 
   bool Read(const Value& root, SceneTheme& t) {
     float version = 0.0f;
-    if (!Keys(root, "theme", {"version", "name", "materials", "slots", "lights", "models", "ambient", "glare", "text"}) ||
+    if (!Keys(root, "theme", {"version", "name", "template", "materials", "slots", "lights", "models", "rings", "halos",
+                             "ambient", "glare", "text"}) ||
         !Num(root, "theme", "version", 1, 1, version, true) || !Str(root, "theme", "name", t.name, true) ||
+        !Template(root, t) ||
         !Num(root, "theme", "glare", 0, 1, t.glare) || !Materials(root) || !Slots(root, t)) {
       return false;
     }
     if (const Value* a = root.Find("ambient")) {
       if (!Keys(*a, "ambient", {"color", "intensity"}) || !Light(*a, "ambient", t.ambient)) return false;
     }
-    return Lights(root, t) && Models(root, t) && Text(root, t);
+    return Lights(root, t) && Models(root, t) && Rings(root, t) && Halos(root, t) && Text(root, t);
   }
 
  private:
@@ -124,13 +146,86 @@ class ThemeReader {
     return true;
   }
 
+  bool Template(const Value& root, SceneTheme& t) {
+    std::string s;
+    if (root.Find("template") == nullptr) return true;
+    if (!Str(root, "theme", "template", s)) return false;
+    constexpr std::array<std::pair<const char*, RenderTemplateKind>, 4> kinds{{
+        {"classic", RenderTemplateKind::kClassicBar},
+        {"pill", RenderTemplateKind::kFloatingPill},
+        {"card_grid", RenderTemplateKind::kCardGrid},
+        {"minimal_inline", RenderTemplateKind::kMinimalInline},
+    }};
+    for (const auto& [key, kind] : kinds) {
+      if (s != key) continue;
+      t.has_layout_template = true;
+      t.layout_template = kind;
+      return true;
+    }
+    return Fail("theme.template", "unknown template '" + s + "'");
+  }
+
+  bool Color(const Value& o, const std::string& where, const char* key, Rgba& out, bool required = false) {
+    const Value* v = o.Find(key);
+    if (v == nullptr) return !required || Fail(where, std::string("missing '") + key + "'");
+    return Hex(*v, where + "." + key, out);
+  }
+  bool Deg(const Value& o, const std::string& where, const char* key, float& out) {
+    float deg = out / kDeg;
+    if (!Num(o, where, key, -360, 360, deg)) return false;
+    out = deg * kDeg;
+    return true;
+  }
+  bool Motion(const Value& o, const std::string& where, float limit, SceneMotion& out) {
+    const Value* m = o.Find("motion");
+    if (m == nullptr) return true;
+    const std::string at = where + ".motion";
+    if (!Keys(*m, at, {"amplitude", "period", "phase"}) ||
+        !Nums<2>(*m, at, "amplitude", {{{-limit, limit}, {-limit, limit}}}, {&out.x, &out.y}, true) ||
+        !Nums<2>(*m, at, "phase", {{{-360, 360}, {-360, 360}}}, {&out.phase_x, &out.phase_y}) ||
+        !Num(*m, at, "period", 0.5f, 600, out.period_s, true)) {
+      return false;
+    }
+    out.phase_x *= kDeg;
+    out.phase_y *= kDeg;
+    return true;
+  }
+  bool Pulse(const Value& o, const std::string& where, ScenePulse& out) {
+    const Value* p = o.Find("pulse");
+    if (p == nullptr) return true;
+    const std::string at = where + ".pulse";
+    return Keys(*p, at, {"amount", "period", "phase"}) && Num(*p, at, "amount", 0, 1, out.amount, true) &&
+           Num(*p, at, "period", 0.5f, 600, out.period_s, true) && Deg(*p, at, "phase", out.phase);
+  }
+  bool Outline(const Value& o, const std::string& where, SceneSlot& slot) {
+    const Value* v = o.Find("outline");
+    if (v == nullptr) return true;
+    const std::string at = where + ".outline";
+    SceneOutline& line = slot.outline;
+    line.width = 1.0f;
+    const Value* colors = v->Find("colors");
+    if (!Keys(*v, at, {"width", "opacity", "colors", "angle", "speed"}) || !Num(*v, at, "width", 0, 8, line.width) ||
+        !Num(*v, at, "opacity", 0, 1, line.opacity) || !Deg(*v, at, "angle", line.angle) ||
+        !Deg(*v, at, "speed", slot.outline_speed)) {
+      return false;
+    }
+    if (colors == nullptr || !colors->Is(Value::Kind::kArray) || colors->array.empty() ||
+        colors->array.size() > line.colors.size()) {
+      return Fail(at + ".colors", "expected 1 to 4 colors");
+    }
+    for (const Value& c : colors->array) {
+      if (!Hex(c, at + ".colors", line.colors[static_cast<size_t>(line.count++)])) return false;
+    }
+    return true;
+  }
+
   bool Materials(const Value& root) {
     const Value* all = root.Find("materials");
     if (all == nullptr || !all->Is(Value::Kind::kObject)) return Fail("materials", "expected object");
     for (const auto& [name, v] : all->object) {
       const std::string at = "materials." + name;
       SurfaceMaterial m{};
-      if (!Keys(v, at, {"base", "opacity", "roughness", "thickness", "grain", "emission"})) return false;
+      if (!Keys(v, at, {"base", "opacity", "roughness", "thickness", "grain", "emission", "gradient", "dots"})) return false;
       const Value* base = v.Find("base");
       Rgba c{};
       if (base == nullptr) return Fail(at, "missing 'base'");
@@ -143,6 +238,30 @@ class ThemeReader {
       if (const Value* e = v.Find("emission")) {
         if (!Keys(*e, at + ".emission", {"color", "intensity"}) || !Light(*e, at + ".emission", m.emission)) return false;
       }
+      if (const Value* g = v.Find("gradient")) {
+        // 渐变的另一端；省略的部分与起点相同
+        const std::string where = at + ".gradient";
+        Rgba end = c;
+        m.gradient = true;
+        m.emission_end = m.emission;
+        if (!Keys(*g, where, {"angle", "base", "emission"}) || !Deg(*g, where, "angle", m.gradient_angle) ||
+            !Color(*g, where, "base", end)) {
+          return false;
+        }
+        m.base_end = ToLinear(end);
+        if (const Value* e = g->Find("emission")) {
+          if (!Keys(*e, where + ".emission", {"color", "intensity"}) || !Light(*e, where + ".emission", m.emission_end)) return false;
+        }
+      }
+      if (const Value* d = v.Find("dots")) {
+        const std::string where = at + ".dots";
+        m.dot_radius = 0.75f;
+        m.dot_strength = 0.05f;
+        if (!Keys(*d, where, {"spacing", "radius", "strength"}) || !Num(*d, where, "spacing", 4, 64, m.dot_spacing, true) ||
+            !Num(*d, where, "radius", 0.25f, 8, m.dot_radius) || !Num(*d, where, "strength", 0, 1, m.dot_strength)) {
+          return false;
+        }
+      }
       materials_[name] = m;
     }
     return true;
@@ -151,16 +270,18 @@ class ThemeReader {
   bool Slots(const Value& root, SceneTheme& t) {
     const Value* all = root.Find("slots");
     if (all == nullptr) return Fail("theme", "missing 'slots'");
-    if (!Keys(*all, "slots", {"panel", "item", "selected"})) return false;
+    if (!Keys(*all, "slots", {"panel", "header", "item", "selected"})) return false;
     for (const auto& [name, v] : all->object) {
       const std::string at = "slots." + name;
-      SceneSlot& slot = name == "panel" ? t.panel : name == "item" ? t.item : t.selected;
+      SceneSlot& slot = name == "panel" ? t.panel : name == "header" ? t.header : name == "item" ? t.item : t.selected;
       std::string material;
       bool chamfer = false;
-      if (!Keys(v, at, {"material", "shape", "elevation"}) || !Str(v, at, "material", material, true) ||
-          !Choice(v, at, "shape", "rounded", "chamfer", chamfer) || !Num(v, at, "elevation", 0, 40, slot.elevation)) {
+      if (!Keys(v, at, {"material", "shape", "elevation", "lift", "outline"}) || !Str(v, at, "material", material, true) ||
+          !Choice(v, at, "shape", "rounded", "chamfer", chamfer) || !Num(v, at, "elevation", 0, 40, slot.elevation) ||
+          !Num(v, at, "lift", 0, 20, slot.lift) || !Outline(v, at, slot)) {
         return false;
       }
+      if (slot.lift > 0.0f && name != "selected") return Fail(at + ".lift", "only 'selected' can be lifted");
       const auto it = materials_.find(material);
       if (it == materials_.end()) return Fail(at + ".material", "undefined material '" + material + "'");
       slot.material = it->second;
@@ -174,6 +295,14 @@ class ThemeReader {
     bool selected = false;
     if (!Choice(o, at, "anchor", "panel", "selected", selected)) return false;
     out = selected ? SceneAnchor::kSelected : SceneAnchor::kPanel;
+    return true;
+  }
+
+  bool Flag(const Value& o, const std::string& where, const char* key, bool& out) {
+    const Value* v = o.Find(key);
+    if (v == nullptr) return true;
+    if (!v->Is(Value::Kind::kBool)) return Fail(where + "." + key, "expected true or false");
+    out = v->boolean;
     return true;
   }
 
@@ -191,18 +320,11 @@ class ThemeReader {
       const Value& v = all->array[i];
       const std::string at = "lights[" + std::to_string(i) + "]";
       SceneThemeLight l{};
-      if (!Keys(v, at, {"anchor", "position", "size", "color", "intensity", "motion"}) || !Anchor(v, at, l.anchor) ||
+      if (!Keys(v, at, {"anchor", "position", "size", "color", "intensity", "motion", "pulse"}) || !Anchor(v, at, l.anchor) ||
           !Nums<3>(v, at, "position", {{{-4, 5}, {-4, 5}, {1, 1000}}}, {&l.u, &l.v, &l.z}, true) ||
-          !Nums<2>(v, at, "size", {{{0, 2000}, {0, 2000}}}, {&l.width, &l.height}) || !Light(v, at, l.color)) {
+          !Nums<2>(v, at, "size", {{{0, 2000}, {0, 2000}}}, {&l.width, &l.height}) || !Light(v, at, l.color) ||
+          !Motion(v, at, 4, l.motion) || !Pulse(v, at, l.pulse)) {
         return false;
-      }
-      if (const Value* m = v.Find("motion")) {
-        if (!Keys(*m, at + ".motion", {"amplitude", "period"}) ||
-            !Nums<2>(*m, at + ".motion", "amplitude", {{{-4, 4}, {-4, 4}}},
-                     {&l.motion.amplitude_u, &l.motion.amplitude_v}, true) ||
-            !Num(*m, at + ".motion", "period", 0.5f, 600, l.motion.period_s, true)) {
-          return false;
-        }
       }
       t.lights.push_back(l);
     }
@@ -218,7 +340,8 @@ class ThemeReader {
       const std::string at = "models[" + std::to_string(i) + "]";
       SceneThemeModel m{};
       std::string file;
-      if (!Keys(v, at, {"file", "anchor", "position", "offset", "size", "rotation", "spin", "layer"}) ||
+      if (!Keys(v, at, {"file", "anchor", "position", "offset", "size", "rotation", "spin", "layer", "motion"}) ||
+          !Motion(v, at, 100, m.motion) ||
           !Str(v, at, "file", file, true) || !Anchor(v, at, m.anchor) ||
           !Nums<2>(v, at, "position", {{{-1, 2}, {-1, 2}}}, {&m.u, &m.v}, true) ||
           !Nums<2>(v, at, "offset", {{{-200, 200}, {-200, 200}}}, {&m.offset_x, &m.offset_y}) ||
@@ -249,6 +372,59 @@ class ThemeReader {
     return true;
   }
 
+  bool Rings(const Value& root, SceneTheme& t) {
+    const Value* all = nullptr;
+    if (!List(root, "rings", kMaxRings, all)) return false;
+    for (size_t i = 0; all != nullptr && i < all->array.size(); ++i) {
+      const Value& v = all->array[i];
+      const std::string at = "rings[" + std::to_string(i) + "]";
+      SceneThemeRing o{};
+      SceneRing& r = o.ring;
+      float width = 1.0f, height = 1.0f, count = 1.0f, arc = 360.0f;
+      bool trail = false;
+      if (!Keys(v, at, {"anchor", "position", "size", "tilt", "width", "color", "opacity", "count", "start", "arc", "trail",
+                        "ticks", "glow", "speed"}) ||
+          !Anchor(v, at, o.anchor) || !Nums<2>(v, at, "position", {{{-1, 2}, {-1, 2}}}, {&o.u, &o.v}) ||
+          !Nums<2>(v, at, "size", {{{0.05f, 4}, {0.05f, 4}}}, {&width, &height}, true) || !Deg(v, at, "tilt", r.tilt) ||
+          !Num(v, at, "width", 0.25f, 16, r.width) || !Color(v, at, "color", r.color, true) ||
+          !Nums<2>(v, at, "opacity", {{{0, 1}, {0, 1}}}, {&r.back, &r.front}) || !Num(v, at, "count", 1, 120, count) ||
+          !Deg(v, at, "start", r.start) || !Num(v, at, "arc", 1, 360, arc) || !Flag(v, at, "trail", trail) ||
+          !Num(v, at, "ticks", 0, 40, r.radial) || !Num(v, at, "glow", 0, 40, r.glow) || !Deg(v, at, "speed", o.speed)) {
+        return false;
+      }
+      o.half_u = width * 0.5f;
+      o.half_v = height * 0.5f;
+      r.count = static_cast<int>(count);
+      r.arc = arc * kDeg;
+      if (trail) r.trail = o.speed < 0.0f ? -1.0f : 1.0f;  // 拖在运动方向的后面
+      t.rings.push_back(o);
+    }
+    return true;
+  }
+
+  bool Halos(const Value& root, SceneTheme& t) {
+    const Value* all = nullptr;
+    if (!List(root, "halos", kMaxHalos, all)) return false;
+    for (size_t i = 0; all != nullptr && i < all->array.size(); ++i) {
+      const Value& v = all->array[i];
+      const std::string at = "halos[" + std::to_string(i) + "]";
+      SceneThemeHalo h{};
+      float width = 1.0f, height = 1.0f;
+      if (!Keys(v, at, {"anchor", "position", "offset", "size", "diameter", "color", "opacity", "motion", "pulse"}) ||
+          !Anchor(v, at, h.anchor) || !Nums<2>(v, at, "position", {{{-1, 2}, {-1, 2}}}, {&h.u, &h.v}) ||
+          !Nums<2>(v, at, "offset", {{{-200, 200}, {-200, 200}}}, {&h.offset_x, &h.offset_y}) ||
+          !Nums<2>(v, at, "size", {{{0.05f, 4}, {0.05f, 4}}}, {&width, &height}) ||
+          !Num(v, at, "diameter", 1, 400, h.size) || !Color(v, at, "color", h.color, true) ||
+          !Num(v, at, "opacity", 0, 1, h.opacity) || !Motion(v, at, 100, h.motion) || !Pulse(v, at, h.pulse)) {
+        return false;
+      }
+      h.half_u = width * 0.5f;
+      h.half_v = height * 0.5f;
+      t.halos.push_back(h);
+    }
+    return true;
+  }
+
   bool Text(const Value& root, SceneTheme& t) {
     const Value* v = root.Find("text");
     if (v == nullptr) return true;
@@ -271,10 +447,14 @@ class ThemeReader {
 }  // namespace
 
 bool SceneTheme::Animated() const noexcept {
-  return std::any_of(lights.begin(), lights.end(), [](const SceneThemeLight& l) { return l.motion.period_s > 0.0f; }) ||
+  return std::any_of(lights.begin(), lights.end(), [](const SceneThemeLight& l) { return Moving(l.motion) || Moving(l.pulse); }) ||
          std::any_of(models.begin(), models.end(), [](const SceneThemeModel& m) {
-           return m.spin.x != 0.0f || m.spin.y != 0.0f || m.spin.z != 0.0f;
-         });
+           return m.spin.x != 0.0f || m.spin.y != 0.0f || m.spin.z != 0.0f || Moving(m.motion);
+         }) ||
+         std::any_of(rings.begin(), rings.end(), [](const SceneThemeRing& r) { return r.speed != 0.0f; }) ||
+         std::any_of(halos.begin(), halos.end(), [](const SceneThemeHalo& h) { return Moving(h.motion) || Moving(h.pulse); }) ||
+         panel.outline_speed != 0.0f || header.outline_speed != 0.0f || item.outline_speed != 0.0f ||
+         selected.outline_speed != 0.0f;
 }
 
 void SceneTheme::ApplyTextColors(Palette& palette) const {
@@ -299,6 +479,10 @@ bool SceneConsumes(const DrawCommand& cmd) noexcept {
           cmd.layer != RenderLayer::kBackgroundArt);
 }
 
+float SceneTextLift(const SceneTheme& theme, const DrawCommand& cmd, float s) noexcept {
+  return cmd.selected && theme.selected.enabled ? std::round(theme.selected.lift * s) : 0.0f;
+}
+
 bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, double elapsed_s, SceneFrame& out) {
   out = SceneFrame{};
   if (!(s > 0.0f) || list.canvas_w <= 0 || list.canvas_h <= 0) return false;
@@ -308,6 +492,29 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
 
   RectF anchors[2];
   bool has[2] = {false, false};
+  auto add = [&](const SceneSlot& slot, const RectF& rect, float corner) {
+    if (!slot.enabled) return;
+    SceneElement e{};
+    e.shape = slot.shape;
+    e.rect = rect;
+    e.corner = corner;
+    e.elevation = slot.elevation * s;
+    e.material = slot.material;
+    e.material.thickness *= s;
+    e.material.dot_spacing *= s;
+    e.material.dot_radius *= s;
+    e.outline = slot.outline;
+    e.outline.width *= s;
+    e.outline.angle = Turned(slot.outline.angle, slot.outline_speed, elapsed_s);
+    sc.elements.push_back(e);
+  };
+  // 拼音行：左右与面板留边，上下包住文字
+  RectF header{0.0f, 1e9f, 0.0f, -1e9f};
+  for (const DrawCommand& c : list.commands) {
+    if (c.kind != DrawOpKind::kDrawText || (c.text_role != TextRole::kPreedit && c.text_role != TextRole::kAiBadge)) continue;
+    header.top = std::min(header.top, c.rect.top);
+    header.bottom = std::max(header.bottom, c.rect.bottom);
+  }
   for (const DrawCommand& c : list.commands) {
     if (c.kind != DrawOpKind::kFillRoundedRect) continue;
     const bool panel = c.layer == RenderLayer::kPanelFill;
@@ -316,16 +523,22 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
       anchors[panel ? 0 : 1] = c.rect;
       has[panel ? 0 : 1] = true;
     }
-    const SceneSlot& slot = panel ? theme.panel : c.selected ? theme.selected : theme.item;
-    if (!slot.enabled) continue;
-    SceneElement e{};
-    e.shape = slot.shape;
-    e.rect = c.rect;
-    e.corner = c.radius;
-    e.elevation = slot.elevation * s;
-    e.material = slot.material;
-    e.material.thickness *= s;
-    sc.elements.push_back(e);
+    if (panel) {
+      add(theme.panel, c.rect, c.radius);
+      if (header.bottom > header.top) {
+        add(theme.header, RectF{std::round(c.rect.left + 8.0f * s), std::round(header.top - 4.5f * s),
+                                std::round(c.rect.right - 8.0f * s), std::round(header.bottom + 4.5f * s)}, c.radius);
+      }
+      continue;
+    }
+    RectF rect = c.rect;
+    if (c.selected) {
+      const float lift = SceneTextLift(theme, c, s);
+      rect.top -= lift;
+      rect.bottom -= lift;
+      anchors[1] = rect;
+    }
+    add(c.selected ? theme.selected : theme.item, rect, c.radius);
   }
 
   auto place = [&](SceneAnchor a, float u, float v, float& x, float& y) {
@@ -338,31 +551,56 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
   for (const SceneThemeLight& l : theme.lights) {
     SceneLight o{};
     float u = l.u, v = l.v;
-    if (l.motion.period_s > 0.0f) {
-      const float wave = static_cast<float>(std::sin(std::fmod(elapsed_s / l.motion.period_s, 1.0) * 6.283185307179586));
-      u += l.motion.amplitude_u * wave;
-      v += l.motion.amplitude_v * wave;
-    }
+    Sway(l.motion, elapsed_s, u, v);
     if (!place(l.anchor, u, v, o.position.x, o.position.y)) continue;
     o.position.z = l.z * s;
     o.half_w = l.width * s * 0.5f;
     o.half_h = l.height * s * 0.5f;
-    o.color = l.color;
+    const float k = Brightness(l.pulse, elapsed_s);
+    o.color = LinearColor{l.color.r * k, l.color.g * k, l.color.b * k};
     sc.lights.push_back(o);
   }
   for (const SceneThemeModel& m : theme.models) {
     SceneModel o{};
     if (!place(m.anchor, m.u, m.v, o.x, o.y)) continue;
-    o.x += m.offset_x * s;
-    o.y += m.offset_y * s;
-    auto turn = [&](float base, float speed) {
-      return static_cast<float>(std::fmod(base + static_cast<double>(speed) * elapsed_s, 6.283185307179586));
-    };
+    float dx = m.offset_x, dy = m.offset_y;
+    Sway(m.motion, elapsed_s, dx, dy);
+    o.x += dx * s;
+    o.y += dy * s;
+    auto turn = [&](float base, float speed) { return Turned(base, speed, elapsed_s); };
     o.mesh = m.mesh;
     o.radius = m.size * s * 0.5f;
     o.rotation = Vec3{turn(m.rotation.x, m.spin.x), turn(m.rotation.y, m.spin.y), turn(m.rotation.z, m.spin.z)};
     o.behind = m.behind;
     sc.models.push_back(o);
+  }
+
+  for (const SceneThemeRing& t : theme.rings) {
+    SceneRing r = t.ring;
+    if (!place(t.anchor, t.u, t.v, r.x, r.y)) continue;
+    const RectF& a = anchors[static_cast<size_t>(t.anchor)];
+    r.rx = a.Width() * t.half_u;
+    r.ry = a.Height() * t.half_v;
+    r.width *= s;
+    r.radial *= s;
+    r.glow *= s;
+    r.start = Turned(r.start, t.speed, elapsed_s);
+    sc.rings.push_back(r);
+  }
+  for (const SceneThemeHalo& t : theme.halos) {
+    SceneHalo h{};
+    if (!place(t.anchor, t.u, t.v, h.x, h.y)) continue;
+    const RectF& a = anchors[static_cast<size_t>(t.anchor)];
+    float dx = t.offset_x, dy = t.offset_y;
+    Sway(t.motion, elapsed_s, dx, dy);
+    h.x += dx * s;
+    h.y += dy * s;
+    h.rx = t.size > 0.0f ? t.size * 0.5f * s : a.Width() * t.half_u;
+    h.ry = t.size > 0.0f ? t.size * 0.5f * s : a.Height() * t.half_v;
+    h.color = t.color;
+    h.opacity = std::min(1.0f, t.opacity * Brightness(t.pulse, elapsed_s));
+    h.moving = Moving(t.motion) || Moving(t.pulse);
+    sc.halos.push_back(h);
   }
 
   // 画布外扩由投影与模型范围算出，不为具体主题写死
@@ -374,7 +612,28 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     const float m = SceneElementMargin(e, sc.lights);
     include(e.rect.left - m, e.rect.top - m, e.rect.right + m, e.rect.bottom + m);
   }
-  for (const SceneModel& m : sc.models) include(m.x - m.radius, m.y - m.radius, m.x + m.radius, m.y + m.radius);
+  // 会摆动的按最大摆幅留边，画布大小不随时间变化
+  for (const SceneThemeModel& m : theme.models) {
+    float x = 0.0f, y = 0.0f;
+    if (!place(m.anchor, m.u, m.v, x, y)) continue;
+    const float r = m.size * 0.5f, ax = std::fabs(m.motion.x) + r, ay = std::fabs(m.motion.y) + r;
+    include(x + (m.offset_x - ax) * s, y + (m.offset_y - ay) * s, x + (m.offset_x + ax) * s, y + (m.offset_y + ay) * s);
+  }
+  for (const SceneThemeHalo& t : theme.halos) {
+    float x = 0.0f, y = 0.0f;
+    if (!place(t.anchor, t.u, t.v, x, y)) continue;
+    const RectF& a = anchors[static_cast<size_t>(t.anchor)];
+    const float rx = (t.size > 0.0f ? t.size * 0.5f * s : a.Width() * t.half_u) + std::fabs(t.motion.x) * s;
+    const float ry = (t.size > 0.0f ? t.size * 0.5f * s : a.Height() * t.half_v) + std::fabs(t.motion.y) * s;
+    x += t.offset_x * s;
+    y += t.offset_y * s;
+    include(x - rx, y - ry, x + rx, y + ry);
+  }
+  for (const SceneRing& r : sc.rings) {
+    float w = 0.0f, h = 0.0f;
+    SceneRingExtent(r, w, h);
+    include(r.x - w, r.y - h, r.x + w, r.y + h);
+  }
   out.origin_x = static_cast<int>(std::ceil(-box.left));
   out.origin_y = static_cast<int>(std::ceil(-box.top));
   sc.width = out.origin_x + static_cast<int>(std::ceil(box.right));
@@ -390,6 +649,14 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
   for (SceneModel& m : sc.models) {
     m.x += ox;
     m.y += oy;
+  }
+  for (SceneRing& r : sc.rings) {
+    r.x += ox;
+    r.y += oy;
+  }
+  for (SceneHalo& h : sc.halos) {
+    h.x += ox;
+    h.y += oy;
   }
   return true;
 }

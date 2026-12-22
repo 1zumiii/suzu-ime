@@ -132,7 +132,6 @@ struct AppearanceConfig {
 
   // Render Core 实验管线字段（向后兼容，默认关闭）
   std::string render_template;      // "", "classic", "pill", "card_grid", "minimal_inline"
-  std::string experimental_shader;  // "", "liquid_prism"（纯实时动态光场 + 流光边框 + 微点阵）
   bool has_panel_gradient = false;
   uint32_t panel_gradient_end = 0;
   float panel_gradient_angle = 135.0f;

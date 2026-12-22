@@ -107,7 +107,6 @@ constexpr EnumSpec kBasicEnums[] = {
     {"theme", "system", "|system|light|dark|custom|"},
     {"shadow_mode", "system", "|system|custom|none|"},
     {"render_template", "classic", "|classic|pill|card_grid|minimal_inline|"},
-    {"experimental_shader", "", "||liquid_prism|celestial_orrery|"},
 };
 
 // 行为项：不属于基础样式。
@@ -284,8 +283,7 @@ class Writer {
     const std::string key = prefix + e.key;
     std::string value = e.def;
     if (const auto* v = FindField(kv_, key)) {
-      // 空串只在选项表里列出时有效（“||” 开头）
-      const bool ok = v->kind == Value::String &&
+      const bool ok = v->kind == Value::String && !v->str.empty() &&
                       std::string(e.options).find("|" + v->str + "|") != std::string::npos;
       if (!ok) {
         error_ = key + " 的取值无效";
@@ -311,11 +309,15 @@ class Writer {
   }
 
   // 场景主题：scenes 目录下不含扩展名的文件名
-  bool SceneTheme(const std::string& key) {
+  bool SceneTheme(const std::string& prefix) {
+    const std::string key = prefix + "scene_theme";
     std::string value;
-    if (const auto* v = FindField(kv_, key)) {
+    // 旧键 experimental_shader 的取值就是同名的场景主题，新键没有值时沿用
+    for (const std::string& from : {key, prefix + "experimental_shader"}) {
+      const auto* v = FindField(kv_, from);
+      if (v == nullptr || !value.empty()) continue;
       if (v->kind != Value::String || !IsValidFileName(v->str)) {
-        error_ = key + " 必须是场景主题的文件名";
+        error_ = from + " 必须是场景主题的文件名";
         return false;
       }
       value = v->str;
@@ -376,7 +378,7 @@ bool WriteBasic(Writer& w, const std::string& prefix) {
     if (!w.Enum(e, prefix)) return false;
   }
   if (!w.FontFamily(prefix + "font_family")) return false;
-  if (!w.SceneTheme(prefix + "scene_theme")) return false;
+  if (!w.SceneTheme(prefix)) return false;
   for (const NumberSpec& n : kBasicNumbers) {
     if (!w.Number(n, prefix)) return false;
   }

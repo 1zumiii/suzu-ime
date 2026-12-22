@@ -1,6 +1,5 @@
 #include "candidate_renderer.h"
 #include "candidate_window_helpers.h"
-#include "celestial_orrery.h"
 
 #include <d2d1.h>
 #include <dwrite.h>
@@ -216,90 +215,6 @@ ID2D1LinearGradientBrush* CreateLinearGradientBrush(
   }
   col->Release();
   return grad;
-}
-
-// 纯实时 Direct2D 液态棱镜光场（零静态贴图）：3 团呼吸极光径向渐变 + 精密微点阵 + 液态玻璃折射弧
-void DrawLiquidPrismBackdrop(ID2D1Factory* d2d,
-                             ID2D1RenderTarget* rt,
-                             ID2D1SolidColorBrush* brush,
-                             float w, float h, float radius,
-                             double elapsed_s, float scale) {
-  if (d2d == nullptr || rt == nullptr || brush == nullptr || w <= 0.0f || h <= 0.0f) return;
-  PanelClip clip(d2d, rt, w, h, radius);
-
-  const float t = static_cast<float>(elapsed_s);
-  auto draw_orb = [&](float cx, float cy, float rx, float ry, D2D1_COLOR_F center_c) {
-    D2D1_GRADIENT_STOP stops[2] = {
-        {0.0f, center_c},
-        {1.0f, D2D1::ColorF(center_c.r, center_c.g, center_c.b, 0.0f)},
-    };
-    ID2D1GradientStopCollection* col = nullptr;
-    if (FAILED(rt->CreateGradientStopCollection(stops, 2, &col)) || col == nullptr) return;
-    ID2D1RadialGradientBrush* rad = nullptr;
-    const D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES props =
-        D2D1::RadialGradientBrushProperties(D2D1::Point2F(cx, cy), D2D1::Point2F(0, 0), rx, ry);
-    if (SUCCEEDED(rt->CreateRadialGradientBrush(props, col, &rad)) && rad != nullptr) {
-      rt->FillRectangle(D2D1::RectF(0, 0, w, h), rad);
-      rad->Release();
-    }
-    col->Release();
-  };
-
-  // 三团交错缓慢漂移的极光径向光球：冰晶青 / 电光紫 / 柔粉霓虹
-  const float orb1_x = w * (0.22f + 0.18f * std::sin(t * 0.75f));
-  const float orb1_y = h * (0.28f + 0.22f * std::cos(t * 0.55f));
-  draw_orb(orb1_x, orb1_y, w * 0.48f, h * 1.15f, D2D1::ColorF(0.22f, 0.74f, 0.97f, 0.28f));
-
-  const float orb2_x = w * (0.76f + 0.16f * std::cos(t * 0.62f));
-  const float orb2_y = h * (0.74f + 0.20f * std::sin(t * 0.80f));
-  draw_orb(orb2_x, orb2_y, w * 0.46f, h * 1.10f, D2D1::ColorF(0.66f, 0.33f, 0.97f, 0.26f));
-
-  const float orb3_x = w * (0.50f + 0.28f * std::sin(t * 0.45f + 2.0f));
-  const float orb3_y = h * (0.15f + 0.18f * std::cos(t * 0.70f + 1.0f));
-  draw_orb(orb3_x, orb3_y, w * 0.34f, h * 0.85f, D2D1::ColorF(0.96f, 0.45f, 0.71f, 0.14f));
-
-  // 极细精密科技点阵（12dp 步长，低透明度不喧宾夺主）
-  const float step = std::max(8.0f, std::round(12.0f * scale));
-  const float dot_r = std::max(0.6f, 0.75f * scale);
-  brush->SetColor(D2D1::ColorF(0.85f, 0.93f, 1.0f, 0.08f));
-  for (float y = step * 0.5f; y < h; y += step) {
-    for (float x = step * 0.5f; x < w; x += step) {
-      rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), dot_r, dot_r), brush);
-    }
-  }
-}
-
-// 随时间流转的冰晶青 → 柔白高光 → 幻紫实时流光边框
-void DrawLiquidPrismBorder(ID2D1RenderTarget* rt,
-                           float w, float h, float radius,
-                           double elapsed_s, float scale) {
-  if (rt == nullptr || w <= 2.0f || h <= 2.0f) return;
-  const float t = static_cast<float>(elapsed_s) * 0.9f;
-  const float cx = w * 0.5f, cy = h * 0.5f;
-  const float dx = std::cos(t) * cx * 1.15f;
-  const float dy = std::sin(t) * cy * 1.15f;
-  D2D1_GRADIENT_STOP stops[3] = {
-      {0.0f, D2D1::ColorF(0.22f, 0.74f, 0.97f, 0.85f)},
-      {0.5f, D2D1::ColorF(0.95f, 0.98f, 1.00f, 0.65f)},
-      {1.0f, D2D1::ColorF(0.66f, 0.33f, 0.97f, 0.85f)},
-  };
-  ID2D1GradientStopCollection* col = nullptr;
-  if (FAILED(rt->CreateGradientStopCollection(stops, 3, &col)) || col == nullptr) return;
-  ID2D1LinearGradientBrush* grad = nullptr;
-  const D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES props =
-      D2D1::LinearGradientBrushProperties(D2D1::Point2F(cx - dx, cy - dy),
-                                          D2D1::Point2F(cx + dx, cy + dy));
-  if (SUCCEEDED(rt->CreateLinearGradientBrush(props, col, &grad)) && grad != nullptr) {
-    const float sw = std::max(1.0f, std::round(1.25f * scale));
-    const float inset = sw * 0.5f;
-    rt->DrawRoundedRectangle(
-        D2D1::RoundedRect(D2D1::RectF(inset, inset, w - inset, h - inset),
-                          std::max(0.0f, radius - inset),
-                          std::max(0.0f, radius - inset)),
-        grad, sw);
-    grad->Release();
-  }
-  col->Release();
 }
 
 }  // namespace
@@ -558,7 +473,8 @@ void CandidateRenderer::Update(const protocol::SnapshotResponse& snapshot) {
                          float font_size_px, int font_weight) {
     return MeasureText(utf8, role, font_size_px, font_weight);
   };
-  const suzu::render::RenderPipelineConfig pipe = ToRenderPipeline(appearance_, pal);
+  suzu::render::RenderPipelineConfig pipe = ToRenderPipeline(appearance_, pal);
+  if (scene_ != nullptr && scene_->has_layout_template) pipe.render_template.kind = scene_->layout_template;
   const suzu::render::DisplayList& dl =
       render_session_.Build(render_snap, render_ap, scale_, measurer, &pipe);
   width_ = dl.panel_w;
@@ -601,7 +517,9 @@ void CandidateRenderer::ShowModeToast(bool ascii_mode) {
     toast_list_.canvas_w = toast_list_.panel_w = width_;
     toast_list_.canvas_h = toast_list_.panel_h = height_;
     suzu::render::DrawCommand panel{};
-    panel.layer = suzu::render::RenderLayer::kPanelFill;
+    // 没有整块面板的主题用选中框的样式
+    panel.selected = !scene_->panel.enabled;
+    panel.layer = panel.selected ? suzu::render::RenderLayer::kHighlight : suzu::render::RenderLayer::kPanelFill;
     panel.rect = suzu::render::RectF{0, 0, static_cast<float>(width_), static_cast<float>(height_)};
     panel.radius = std::min(std::clamp(appearance_.corner_radius, 0.0f, 16.0f) * s,
                             std::min(panel.rect.right, panel.rect.bottom) * 0.5f);
@@ -824,7 +742,10 @@ void CandidateRenderer::Render() {
   suzu::render::Palette toast_colors{};
   toast_colors.text = ToRgba(pal.text);
   toast_colors.preedit = ToRgba(pal.preedit);
-  if (scene_ != nullptr) scene_->ApplyTextColors(toast_colors);
+  if (scene_ != nullptr) {
+    scene_->ApplyTextColors(toast_colors);
+    if (!scene_->panel.enabled) toast_colors.text = toast_colors.preedit = toast_colors.hl_fg;
+  }
 
   const suzu::render::DisplayList& dl = render_session_.CurrentList();
   const float dl_ox = -static_cast<float>(dl.panel_x);
@@ -921,61 +842,12 @@ void CandidateRenderer::Render() {
                               toast_layout_, brush,
                               D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
         }
-      } else if (!scene && ap.experimental_shader == "celestial_orrery") {
-        // 「天界仪轨 · Celestial Orrery」空间深度分层管线：
-        // 1) 后景星雾 + 旋转双星环后半段 + 36 道香槟金刻度 + Syzygy 后半流光
-        DrawOrreryBackLayer(d2d_, rt_, brush, w, h, elapsed, s);
-
-        // 2) 提取候选晶片槽位与顶部预编辑横梁精确上下边界（保证文字像素级垂直居中）
-        const std::vector<OrreryCrystalSlot> slots = CollectOrrerySlots(dl, dl_ox, dl_oy, s);
-        float header_top = 1e9f;
-        float header_bottom = -1e9f;
-        for (const suzu::render::DrawCommand& cmd : dl.commands) {
-          if (cmd.kind == suzu::render::DrawOpKind::kDrawText &&
-              (cmd.text_role == suzu::render::TextRole::kPreedit ||
-               cmd.text_role == suzu::render::TextRole::kAiBadge)) {
-            header_top = std::min(header_top, cmd.rect.top + dl_oy);
-            header_bottom = std::max(header_bottom, cmd.rect.bottom + dl_oy);
-          }
-        }
-        if (header_bottom > header_top) {
-          DrawOrreryHeaderRail(d2d_, rt_, brush, w, header_top, header_bottom, s);
-        }
-
-        // 3) 独立悬浮八角切面晶质薄片（选中上浮 + 内部香槟金点亮 + 邻近晶片漫射光）
-        DrawOrreryCrystalCards(d2d_, rt_, brush, slots, elapsed, s);
-
-        // 4) 文本与推理标识（选中项随晶片同步上浮）
-        const float sel_lift = std::round(3.5f * s);
-        for (const suzu::render::DrawCommand& cmd : dl.commands) {
-          if (cmd.kind == suzu::render::DrawOpKind::kDrawText) {
-            const std::string_view text = dl.TextOf(cmd);
-            const CachedLayout* cl =
-                FindOrCreateLayout(text, cmd.text_role, cmd.font_size_px, cmd.font_weight);
-            if (cl == nullptr || cl->layout == nullptr) continue;
-            const float lift = cmd.selected ? sel_lift : 0.0f;
-            brush->SetColor(ToD2D(cmd.color));
-            brush->SetOpacity(cmd.opacity);
-            rt_->DrawTextLayout(
-                D2D1::Point2F(std::round(cmd.rect.left + dl_ox),
-                              std::round(cmd.rect.top + dl_oy - lift)),
-                cl->layout, brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
-            brush->SetOpacity(1.0f);
-          } else if (cmd.kind == suzu::render::DrawOpKind::kDrawMarker) {
-            brush->SetColor(ToD2D(cmd.color));
-            const float lift = cmd.selected ? sel_lift : 0.0f;
-            if (cmd.marker_kind != suzu::render::MarkerKind::kCustom) {
-              DrawMarker(cmd, dl_ox, dl_oy - lift, brush);
-            }
-          }
-        }
-
-        // 5) 前景层：星环前半段真实遮挡 + 中央悬浮 3D 旋转八面体晶体
-        DrawOrreryFrontLayer(d2d_, rt_, brush, w, h, elapsed, s);
       } else {
         // 消费 suzu::render::DisplayList 指令流
         for (const suzu::render::DrawCommand& cmd : dl.commands) {
           if (scene && suzu::render::SceneConsumes(cmd)) continue;
+          // 选中框被场景抬起时，框里的文字和标记一起上移
+          const float cmd_oy = dl_oy - (scene ? suzu::render::SceneTextLift(*scene_, cmd, s) : 0.0f);
           switch (cmd.kind) {
             case suzu::render::DrawOpKind::kDrawShadow:
               if (cmd.layer == suzu::render::RenderLayer::kBackdrop) {
@@ -1026,9 +898,6 @@ void CandidateRenderer::Render() {
                 brush->SetOpacity(1.0f);
               }
               if (cmd.layer == suzu::render::RenderLayer::kPanelFill) {
-                if (ap.experimental_shader == "liquid_prism") {
-                  DrawLiquidPrismBackdrop(d2d_, rt_, brush, w, h, cmd.radius, elapsed, s);
-                }
                 if (ap.decorations_enabled && skin_.HasBackground()) {
                   PanelClip clip(d2d_, rt_, w, h, cmd.radius);
                   skin_.DrawBackground(rt_, ap, w, h, elapsed, s);
@@ -1107,7 +976,7 @@ void CandidateRenderer::Render() {
               }
               rt_->DrawTextLayout(
                   D2D1::Point2F(std::round(cmd.rect.left + dl_ox),
-                                std::round(cmd.rect.top + dl_oy)),
+                                std::round(cmd.rect.top + cmd_oy)),
                   cl->layout, brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
               if (dim != nullptr) {
                 for (const DWRITE_TEXT_RANGE& range : cl->dim_ranges) {
@@ -1122,7 +991,7 @@ void CandidateRenderer::Render() {
             case suzu::render::DrawOpKind::kDrawMarker:
               brush->SetColor(ToD2D(cmd.color));
               if (cmd.marker_kind != suzu::render::MarkerKind::kCustom) {
-                DrawMarker(cmd, dl_ox, dl_oy, brush);
+                DrawMarker(cmd, dl_ox, cmd_oy, brush);
               } else {
                 const std::string_view text = dl.TextOf(cmd);
                 const CachedLayout* cl = FindOrCreateLayout(
@@ -1132,7 +1001,7 @@ void CandidateRenderer::Render() {
                   brush->SetOpacity(cmd.opacity);
                   rt_->DrawTextLayout(
                       D2D1::Point2F(std::round(cmd.rect.left + dl_ox),
-                                    std::round(cmd.rect.top + dl_oy)),
+                                    std::round(cmd.rect.top + cmd_oy)),
                       cl->layout, brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
                   brush->SetOpacity(1.0f);
                 }
@@ -1144,12 +1013,8 @@ void CandidateRenderer::Render() {
           }
         }
 
-        // 自上而下：面板描边（或实时流光霓虹边）、九宫格边缘花边、顶层挂件
-        if (scene) {
-          // 边缘由场景的倒角和受光表现，不再描边
-        } else if (ap.experimental_shader == "liquid_prism") {
-          DrawLiquidPrismBorder(rt_, w, h, radius, elapsed, s);
-        } else if (ap.HasBorder()) {
+        // 自上而下：面板描边（场景主题自带边缘）、九宫格边缘花边、顶层挂件
+        if (!scene && ap.HasBorder()) {
           brush->SetColor(Hex(ap.border_color));
           DrawPanelBorder(d2d_, rt_, brush, ap, w, h, radius, s);
         }
@@ -1238,7 +1103,8 @@ bool CandidateRenderer::RenderPreview(const AppearanceConfig& ap,
                          float font_size_px, int font_weight) {
     return MeasureText(utf8, role, font_size_px, font_weight);
   };
-  const suzu::render::RenderPipelineConfig pipe = ToRenderPipeline(appearance_, pal);
+  suzu::render::RenderPipelineConfig pipe = ToRenderPipeline(appearance_, pal);
+  if (scene_ != nullptr && scene_->has_layout_template) pipe.render_template.kind = scene_->layout_template;
   const suzu::render::DisplayList& dl =
       render_session_.Build(render_snap, render_ap, scale_, measurer, &pipe);
   width_ = dl.panel_w;

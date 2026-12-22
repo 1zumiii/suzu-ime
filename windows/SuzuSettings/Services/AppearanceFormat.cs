@@ -62,7 +62,15 @@ public static class AppearanceFormat
     /// <summary>从键值表建外观：缺的键取默认值，越界收进范围。旧文件没有装饰开关时，按有没有装饰图片推断。</summary>
     public static AppearanceSettings FromFlat(IReadOnlyDictionary<string, object?> raw)
     {
-        object Get(AppearanceKey k) => AppearanceSchema.Coerce(k, raw.GetValueOrDefault(k.Key));
+        // 旧键 experimental_shader 的取值就是同名的场景主题，新键没有值时沿用
+        object? Raw(string prefix, AppearanceKey k)
+        {
+            object? v = raw.GetValueOrDefault(prefix + k.Key);
+            return k.Kind == AppearanceKind.SceneTheme && v is not string { Length: > 0 }
+                ? raw.GetValueOrDefault(prefix + "experimental_shader")
+                : v;
+        }
+        object Get(AppearanceKey k) => AppearanceSchema.Coerce(k, Raw("", k));
         var values = new Dictionary<string, object>();
         foreach (AppearanceKey k in AppearanceSchema.Keys) values[k.Key] = Get(k);
 
@@ -90,7 +98,7 @@ public static class AppearanceFormat
             extras.Add(new("other_style_saved", true));
             foreach (AppearanceKey k in AppearanceSchema.BasicKeys)
             {
-                extras.Add(new("other_" + k.Key, AppearanceSchema.Coerce(k, raw.GetValueOrDefault("other_" + k.Key))));
+                extras.Add(new("other_" + k.Key, AppearanceSchema.Coerce(k, Raw("other_", k))));
             }
         }
 
@@ -231,6 +239,7 @@ public static class AppearanceFormat
         {
             if (k.MacKey != null && mac.TryGetProperty(k.MacKey, out JsonElement v)) flat[k.Key] = AppearanceSchema.FromJson(v);
         }
+        if (mac.TryGetProperty("experimentalShader", out JsonElement legacy)) flat["experimental_shader"] = AppearanceSchema.FromJson(legacy);
         flat["theme"] = "custom";
         foreach (var (piece, macPiece) in AppearanceSchema.Pieces)
         {

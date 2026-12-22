@@ -5,6 +5,7 @@
 // （覆盖、法线、底色、粗糙度、自发光），再由同一套光照处理。渲染器不知道候选项，也不知道主题。
 // 坐标与长度均为物理像素，颜色均为线性光，y 向下，z 朝向观察者。
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -30,6 +31,21 @@ struct SurfaceMaterial {
   LinearColor emission{};   // 可大于 1；有自发光的表面自动成为面光源
   float thickness = 0.0f;   // 决定边缘倒角宽度，以及自发光离底面的高度（越厚扩散越远）
   float grain = 0.0f;       // 表面微起伏 [0, 1]：磨砂、纸纹
+  // 线性渐变：沿 gradient_angle 从 base / emission 过渡到 *_end
+  bool gradient = false;
+  float gradient_angle = 0.0f;  // 弧度，0 为从左到右
+  LinearColor base_end{}, emission_end{};
+  // 规则点阵：底色在圆点处提亮。间距为 0 时没有
+  float dot_spacing = 0.0f, dot_radius = 0.0f, dot_strength = 0.0f;
+};
+
+// 沿形状内缘的描边，不受光照影响。颜色按过中心的线性渐变取，旋转 angle 即为流光
+struct SceneOutline {
+  float width = 0.0f;
+  float opacity = 1.0f;
+  float angle = 0.0f;
+  int count = 0;
+  std::array<Rgba, 4> colors{};
 };
 
 enum class ShapeKind : uint8_t {
@@ -43,6 +59,30 @@ struct SceneElement {
   float corner = 0.0f;
   float elevation = 0.0f;  // 高出下方表面的距离，决定投影的偏移与软硬
   SurfaceMaterial material{};
+  SceneOutline outline{};
+};
+
+// 倾斜的椭圆环：上半圈在所有形状之后，下半圈在最前。画法与描边相同，不受光照影响。
+// count 段等分圆周，每段长 arc；radial 大于 0 时改画垂直于环的刻度。
+struct SceneRing {
+  float x = 0.0f, y = 0.0f, rx = 0.0f, ry = 0.0f;
+  float tilt = 0.0f;       // 弧度
+  float width = 1.0f;
+  float radial = 0.0f;     // 刻度长度
+  float glow = 0.0f;       // 向外的柔光宽度
+  Rgba color{};
+  float back = 1.0f, front = 1.0f;  // 两半圈的不透明度
+  int count = 1;
+  float start = 0.0f, arc = 6.2831853f;
+  float trail = 0.0f;      // ±1：从 start 起反向变细变淡的拖尾；0 为均匀
+};
+
+// 形状之后的椭圆柔光斑
+struct SceneHalo {
+  float x = 0.0f, y = 0.0f, rx = 0.0f, ry = 0.0f;
+  Rgba color{};
+  float opacity = 1.0f;
+  bool moving = false;     // 每帧变化，不进缓存
 };
 
 // 外部模型。坐标系与 glTF 一致：y 向上、z 朝观察者。
@@ -77,14 +117,20 @@ struct Scene {
   std::vector<SceneElement> elements;  // 自下而上
   std::vector<SceneModel> models;
   std::vector<SceneLight> lights;
+  std::vector<SceneHalo> halos;        // 由远及近
+  std::vector<SceneRing> rings;
   LinearColor ambient{};
   float glare = 0.0f;  // 强光在镜头里的泛光
 };
 
+// 环（含倾斜、柔光、刻度）的半宽与半高
+void SceneRingExtent(const SceneRing& r, float& half_w, float& half_h) noexcept;
+
 // 投影与模型在形状之外需要的留边
 float SceneElementMargin(const SceneElement& e, const std::vector<SceneLight>& lights) noexcept;
 
-// 长期持有：几何、材质不变时只重算灯光，缓冲区反复使用。
+// 长期持有，缓冲区反复使用。几何、材质不变时只重算灯光；只有不发光的前景模型在动时，
+// 只重画模型所在的一块。环、光斑和描边每帧叠加，不影响缓存。
 class SceneRenderer {
  public:
   // 输出 sRGB 预乘 PBGRA。尺寸非法时返回 false。
@@ -120,7 +166,13 @@ class SceneRenderer {
   void Cover(int x, int y, float k, const LinearColor& base, float nx, float ny, float rough,
              int top) noexcept;
   Emitter& AddEmitter(float height, int x0, int y0, int x1, int y1);
-  void Resolve(const Scene& s);
+  struct Box { int x0 = 0, y0 = 0, x1 = 0, y1 = 0; };
+  void Spread(const Scene& s);
+  void Resolve(const Scene& s, Box area);
+  void SaveBehindModels(const Scene& s);
+  bool RepaintModels(const Scene& s);
+  void DrawOutline(const Scene& s, int index, std::vector<uint8_t>& out) const;
+  void DrawRing(const Scene& s, const SceneRing& r, bool front, std::vector<uint8_t>& out);
 
   Scene baked_;
   bool valid_ = false;
@@ -129,6 +181,19 @@ class SceneRenderer {
   Surface surface_;
   std::vector<float> steady_r_, steady_g_, steady_b_;  // 自发光 + 环境光 + 自发光照到的表面
   std::vector<Emitter> emitters_;
+  // 自发光扩散的结果（1/4 分辨率）和能照到的范围
+  std::vector<LinearColor> irradiance_, glare_;
+  Box reach_;
+  // 不发光的前景模型盖住之前的表面，供模型转动时还原
+  Box under_;
+  std::vector<float> under_surface_;
+  std::vector<int32_t> under_top_;
+  std::vector<LinearColor> under_light_;
+  // 不动的光斑合成好的一层，预乘 BGRA
+  std::vector<uint8_t> halo_layer_;
+  std::vector<SceneHalo> halo_key_;
+  std::vector<float> coverage_;
+  std::vector<uint32_t> touched_;
 };
 
 }  // namespace suzu::render

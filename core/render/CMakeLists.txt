@@ -78,7 +78,7 @@ if(SUZU_RENDER_BUILD_TESTS)
   endforeach()
 
   # 场景主题：引擎代码不含主题名，每份主题只是 themes/ 下的数据
-  foreach(_theme IN ITEMS frosted_glass paper_light crystal)
+  foreach(_theme IN ITEMS frosted_glass paper_light crystal celestial_orrery liquid_prism)
     add_test(
       NAME "suzu_render_golden_scene_${_theme}"
       COMMAND suzu_render_headless

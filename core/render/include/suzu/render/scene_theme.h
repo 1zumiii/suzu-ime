@@ -17,16 +17,28 @@ namespace suzu::render {
 
 enum class SceneAnchor : uint8_t { kPanel = 0, kSelected = 1 };
 
+// 来回摆动。x、y 可以有不同相位，相差 90 度即为椭圆轨迹
+struct SceneMotion {
+  float x = 0.0f, y = 0.0f;
+  float phase_x = 0.0f, phase_y = 0.0f;  // 弧度
+  float period_s = 0.0f;                 // 0 = 静止
+};
+
+// 明暗呼吸：在 1 ± amount 之间变化
+struct ScenePulse {
+  float amount = 0.0f;
+  float phase = 0.0f;
+  float period_s = 0.0f;
+};
+
 struct SceneSlot {
   bool enabled = false;
   SurfaceMaterial material{};  // thickness 为 dp
   ShapeKind shape = ShapeKind::kRoundedRect;
   float elevation = 0.0f;      // dp
-};
-
-struct SceneMotion {
-  float amplitude_u = 0.0f, amplitude_v = 0.0f;
-  float period_s = 0.0f;  // 0 = 静止
+  float lift = 0.0f;           // 向上抬起的距离，dp，文字一起移动
+  SceneOutline outline{};      // width 为 dp
+  float outline_speed = 0.0f;  // 弧度/秒
 };
 
 struct SceneThemeLight {
@@ -35,7 +47,8 @@ struct SceneThemeLight {
   float z = 60.0f;           // dp
   float width = 0.0f, height = 0.0f;
   LinearColor color{1.0f, 1.0f, 1.0f};
-  SceneMotion motion{};
+  SceneMotion motion{};  // 摆幅为锚点矩形的比例
+  ScenePulse pulse{};
 };
 
 struct SceneThemeModel {
@@ -47,13 +60,39 @@ struct SceneThemeModel {
   Vec3 rotation{};       // 弧度
   Vec3 spin{};           // 弧度/秒
   bool behind = false;
+  SceneMotion motion{};  // 摆幅为 dp
+};
+
+// 中心 u、v 与半径均为锚点矩形的比例；ring 里的宽度、刻度、柔光为 dp
+struct SceneThemeRing {
+  SceneAnchor anchor = SceneAnchor::kPanel;
+  float u = 0.5f, v = 0.5f;
+  float half_u = 0.5f, half_v = 0.5f;
+  SceneRing ring{};
+  float speed = 0.0f;  // 弧度/秒
+};
+
+struct SceneThemeHalo {
+  SceneAnchor anchor = SceneAnchor::kPanel;
+  float u = 0.5f, v = 0.5f;
+  float half_u = 0.5f, half_v = 0.5f;
+  float offset_x = 0.0f, offset_y = 0.0f;  // dp
+  float size = 0.0f;                       // 大于 0 时改用固定直径，dp
+  Rgba color{};
+  float opacity = 1.0f;
+  SceneMotion motion{};  // 摆幅为 dp
+  ScenePulse pulse{};
 };
 
 struct SceneTheme {
   std::string name;
-  SceneSlot panel, item, selected;
+  bool has_layout_template = false;  // 主题要求的排版模板，覆盖用户的设置
+  RenderTemplateKind layout_template = RenderTemplateKind::kClassicBar;
+  SceneSlot panel, header, item, selected;
   std::vector<SceneThemeLight> lights;
   std::vector<SceneThemeModel> models;
+  std::vector<SceneThemeRing> rings;
+  std::vector<SceneThemeHalo> halos;
   LinearColor ambient{};
   float glare = 0.0f;
   std::map<std::string, Rgba> text;  // 键同 Palette 里的文字颜色字段
@@ -82,6 +121,9 @@ struct SceneFrame {
 
 bool BuildScene(const DisplayList& list, const SceneTheme& theme, float dpi_scale,
                 double elapsed_s, SceneFrame& out);
+
+// 平台后端画文字、标记前要向上移动的像素数：跟随被抬起的选中框
+float SceneTextLift(const SceneTheme& theme, const DrawCommand& cmd, float dpi_scale) noexcept;
 
 // 已由场景画掉、平台后端应跳过的指令（底板、描边、阴影）
 bool SceneConsumes(const DrawCommand& cmd) noexcept;

@@ -22,6 +22,9 @@ struct F4 {
   F4(__m128 x) noexcept : v(x) {}
   F4(float x) noexcept : v(_mm_set1_ps(x)) {}
   static F4 Load(const float* p) noexcept { return _mm_loadu_ps(p); }
+  static F4 FromInt(const int32_t* p) noexcept {
+    return _mm_cvtepi32_ps(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p)));
+  }
   void Store(float* p) const noexcept { _mm_storeu_ps(p, v); }
   void StoreInt(int32_t* p) const noexcept { _mm_storeu_si128(reinterpret_cast<__m128i*>(p), _mm_cvttps_epi32(v)); }
 };
@@ -44,6 +47,7 @@ struct F4 {
   F4(float32x4_t x) noexcept : v(x) {}
   F4(float x) noexcept : v(vdupq_n_f32(x)) {}
   static F4 Load(const float* p) noexcept { return vld1q_f32(p); }
+  static F4 FromInt(const int32_t* p) noexcept { return vcvtq_f32_s32(vld1q_s32(p)); }
   void Store(float* p) const noexcept { vst1q_f32(p, v); }
   void StoreInt(int32_t* p) const noexcept { vst1q_s32(p, vcvtq_s32_f32(v)); }
 };
@@ -64,6 +68,11 @@ struct F4 {
   static F4 Load(const float* p) noexcept {
     F4 r;
     for (int i = 0; i < 4; ++i) r.v[i] = p[i];
+    return r;
+  }
+  static F4 FromInt(const int32_t* p) noexcept {
+    F4 r;
+    for (int i = 0; i < 4; ++i) r.v[i] = static_cast<float>(p[i]);
     return r;
   }
   void Store(float* p) const noexcept {
@@ -96,6 +105,7 @@ inline bool AnyGt(F4 a, F4 b) noexcept {
 }
 #endif
 
+inline F4 Abs(F4 v) noexcept { return Max(v, F4(0.0f) - v); }
 inline F4 Clamp(F4 v, F4 lo, F4 hi) noexcept { return Min(Max(v, lo), hi); }
 
 }  // namespace suzu::render

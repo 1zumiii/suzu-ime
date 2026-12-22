@@ -105,7 +105,6 @@ public static class AppearanceSchema
         Num("badge_offset_x", S, 0, -8, 8, "badgeOffsetX"),
         Num("badge_offset_y", S, 0, -8, 8, "badgeOffsetY"),
         Pick("render_template", S, "classic", "renderTemplate", "classic", "pill", "card_grid", "minimal_inline"),
-        Pick("experimental_shader", S, "", "experimentalShader", "", "liquid_prism", "celestial_orrery"),
         Col("panel_gradient_end", S, "", "panelGradientEndHex"),
         Num("panel_gradient_angle", S, 135, -360, 360, "panelGradientAngle"),
         Col("highlight_gradient_end", S, "", "highlightGradientEndHex"),

@@ -161,7 +161,7 @@ void TestAppearanceStore(const std::filesystem::path& dir) {
       "{\"font_family\":\"a\\nb\"}",
       "{\"scene_theme\":\"..\\/x\"}",
       "{\"scene_theme\":1}",
-      "{\"experimental_shader\":\"nope\"}",
+      "{\"experimental_shader\":\"../x\"}",
   };
   for (const char* payload : bad) {
     Check(WriteAppearanceJson(user, payload, res) != 0, payload);
@@ -170,13 +170,23 @@ void TestAppearanceStore(const std::filesystem::path& dir) {
   Check(ReadAppearanceJson(user) == saved, "rejected payload leaves file");
 
   // 设置程序每次都发全部键，没启用的可选项是空串
-  Check(WriteAppearanceJson(user, "{\"experimental_shader\":\"\",\"panel_gradient_end\":\"\",\"scene_theme\":\"\"}",
+  Check(WriteAppearanceJson(user, "{\"panel_gradient_end\":\"\",\"scene_theme\":\"\"}",
                             res) == 0, "empty optional values accepted");
   Check(WriteAppearanceJson(user, "{\"scene_theme\":\"frosted_glass\",\"other_style_saved\":true,"
                                   "\"other_scene_theme\":\"crystal\"}", res) == 0, "scene theme accepted");
   saved = ReadAppearanceJson(user);
   Check(saved.find("\"scene_theme\":\"frosted_glass\"") != std::string::npos &&
             saved.find("\"other_scene_theme\":\"crystal\"") != std::string::npos, "scene theme saved");
+
+  // 旧配置里的专用效果迁到同名场景主题，旧键不再写出；新键有值时以新键为准
+  Check(WriteAppearanceJson(user, "{\"experimental_shader\":\"liquid_prism\",\"other_style_saved\":true,"
+                                  "\"other_experimental_shader\":\"celestial_orrery\"}", res) == 0, "legacy shader accepted");
+  saved = ReadAppearanceJson(user);
+  Check(saved.find("\"scene_theme\":\"liquid_prism\"") != std::string::npos &&
+            saved.find("\"other_scene_theme\":\"celestial_orrery\"") != std::string::npos &&
+            saved.find("experimental_shader") == std::string::npos, "legacy shader becomes scene theme");
+  Check(WriteAppearanceJson(user, "{\"experimental_shader\":\"liquid_prism\",\"scene_theme\":\"crystal\"}", res) == 0 &&
+            ReadAppearanceJson(user).find("\"scene_theme\":\"crystal\"") != std::string::npos, "scene theme wins over legacy key");
 
   // 方寸绘境：小数、带透明度的颜色、另一套基础样式、分块边框
   Check(WriteAppearanceJson(user, "{\"font_size\":17.5,\"shadow_mode\":\"custom\",\"shadow_color\":\"#010201a9\","

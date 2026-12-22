@@ -30,7 +30,7 @@ void AddScaled(LinearColor& a, const LinearColor& b, float k) noexcept {
   a.b += b.b * k;
 }
 
-// 像素噪声，[-1, 1]。查表比逐像素算散列快，256 像素的周期在这种幅度下看不出来
+// 像素噪声，[-1, 1)。查表比逐像素算散列快，256 像素的周期在这种幅度下看不出来
 constexpr int kNoiseSide = 256;
 const std::vector<float>& NoiseTable() {
   static const std::vector<float> table = [] {
@@ -39,7 +39,7 @@ const std::vector<float>& NoiseTable() {
       uint32_t h = static_cast<uint32_t>(i % kNoiseSide) * 374761393u + static_cast<uint32_t>(i / kNoiseSide) * 668265263u;
       h = (h ^ (h >> 13)) * 1274126177u;
       h ^= h >> 16;
-      t[i] = static_cast<float>(h & 0xFFFFu) / 32767.5f - 1.0f;
+      t[i] = static_cast<float>(h & 0xFFFFu) / 32768.0f - 1.0f;
     }
     return t;
   }();
@@ -103,10 +103,23 @@ Shadow MakeShadow(const SceneElement& e, const SceneLight& l) noexcept {
   return s;
 }
 
-float ShadowAt(const SceneElement& e, const Shadow& s, float px, float py) noexcept {
-  if (px < s.bounds.left || px > s.bounds.right || py < s.bounds.top || py > s.bounds.bottom) return 0.0f;
-  const float t = Sat(0.5f - ShapeDistance(e, px - s.dx, py - s.dy) / (4.0f * s.sigma));
-  return t * t * (3.0f - 2.0f * t);
+// 同一行上相邻四个像素的投影浓度，式子与 ShapeDistance 相同
+F4 ShadowAt(const SceneElement& e, const Shadow& s, F4 px, float py) noexcept {
+  const float hw = e.rect.Width() * 0.5f, hh = e.rect.Height() * 0.5f;
+  const float c = std::clamp(e.corner, 0.0f, std::min(hw, hh));
+  const F4 ax = Abs(px - (s.dx + e.rect.left + hw));
+  const float ay = std::fabs(py - s.dy - (e.rect.top + hh));
+  F4 d = 0.0f;
+  if (e.shape == ShapeKind::kChamferRect) {
+    d = Max(Max(ax - hw, ay - hh), (ax + (ay - (hw + hh - c))) * 0.70710678f);
+  } else {
+    const F4 qx = ax - (hw - c);
+    const float qy = ay - (hh - c), oy = std::max(qy, 0.0f);
+    const F4 ox = Max(qx, 0.0f);
+    d = Sqrt(ox * ox + oy * oy) + Min(Max(qx, qy), 0.0f) - c;
+  }
+  const F4 t = Clamp(F4(0.5f) - d / (4.0f * s.sigma), 0.0f, 1.0f);
+  return t * t * (F4(3.0f) - t * 2.0f);
 }
 
 void BoxPass(const LinearColor* src, LinearColor* dst, int n, int stride, int r) noexcept {
@@ -164,7 +177,9 @@ bool Same(const LinearColor& a, const LinearColor& b) noexcept {
   return a.r == b.r && a.g == b.g && a.b == b.b;
 }
 bool Same(const SurfaceMaterial& a, const SurfaceMaterial& b) noexcept {
-  return Same(a.base, b.base) && a.opacity == b.opacity && a.roughness == b.roughness &&
+  return a.gradient == b.gradient && a.gradient_angle == b.gradient_angle && Same(a.base_end, b.base_end) &&
+         Same(a.emission_end, b.emission_end) && a.dot_spacing == b.dot_spacing && a.dot_radius == b.dot_radius &&
+         a.dot_strength == b.dot_strength && Same(a.base, b.base) && a.opacity == b.opacity && a.roughness == b.roughness &&
          Same(a.emission, b.emission) && a.thickness == b.thickness && a.grain == b.grain;
 }
 bool Same(const SceneElement& a, const SceneElement& b) noexcept {
@@ -177,10 +192,76 @@ bool Same(const SceneModel& a, const SceneModel& b) noexcept {
          a.rotation.x == b.rotation.x && a.rotation.y == b.rotation.y &&
          a.rotation.z == b.rotation.z && a.behind == b.behind;
 }
+bool Same(const SceneHalo& a, const SceneHalo& b) noexcept {
+  return a.x == b.x && a.y == b.y && a.rx == b.rx && a.ry == b.ry && a.opacity == b.opacity &&
+         a.color.r == b.color.r && a.color.g == b.color.g && a.color.b == b.color.b;
+}
 template <class T>
 bool Same(const std::vector<T>& a, const std::vector<T>& b) noexcept {
   return a.size() == b.size() &&
          std::equal(a.begin(), a.end(), b.begin(), [](const T& x, const T& y) { return Same(x, y); });
+}
+
+bool Glows(const SceneModel& m) noexcept {
+  return m.mesh != nullptr && std::any_of(m.mesh->parts.begin(), m.mesh->parts.end(), [](const Mesh::Part& p) {
+           return Luma(p.material.emission) > 0.0f;
+         });
+}
+// 可以单独重画的模型：在最前面，且不照亮别处
+bool Separable(const SceneModel& m) noexcept { return !m.behind && !Glows(m); }
+
+// 渐变在一点的位置 [0, 1]
+struct Ramp {
+  float ax = 0.0f, ay = 0.0f, c = 0.0f;
+  Ramp(const RectF& r, float angle) noexcept {
+    const float dx = std::cos(angle) * r.Width() * 0.5f, dy = std::sin(angle) * r.Height() * 0.5f;
+    const float k = 0.5f / std::max(1e-3f, dx * dx + dy * dy);
+    ax = dx * k, ay = dy * k;
+    c = 0.5f - ax * (r.left + r.right) * 0.5f - ay * (r.top + r.bottom) * 0.5f;
+  }
+  float At(float x, float y) const noexcept { return Sat(ax * x + ay * y + c); }
+};
+LinearColor Mix(const LinearColor& a, const LinearColor& b, float t) noexcept {
+  return LinearColor{a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
+}
+
+// 叠加层直接在 8 位输出上按显示空间混合，与平台后端画文字的方式一致。bias 为 [0, 1) 抖动
+void BlendOver(uint8_t* o, const Rgba& c, float k, float bias) noexcept {
+  const float keep = 1.0f - k, a = k * 255.0f;
+  o[0] = static_cast<uint8_t>(std::min(255.0f, o[0] * keep + c.b * k + bias));
+  o[1] = static_cast<uint8_t>(std::min(255.0f, o[1] * keep + c.g * k + bias));
+  o[2] = static_cast<uint8_t>(std::min(255.0f, o[2] * keep + c.r * k + bias));
+  o[3] = static_cast<uint8_t>(std::min(255.0f, o[3] * keep + a + bias));
+  for (int i = 0; i < 3; ++i) o[i] = std::min(o[i], o[3]);
+}
+void BlendUnder(uint8_t* o, const Rgba& c, float k, float bias) noexcept {
+  const float room = (255 - o[3]) / 255.0f * k;
+  if (room <= 0.0f) return;
+  o[3] = static_cast<uint8_t>(std::min(255.0f, o[3] + room * 255.0f + bias));
+  o[0] = static_cast<uint8_t>(std::min<float>(o[3], o[0] + c.b * room + bias));
+  o[1] = static_cast<uint8_t>(std::min<float>(o[3], o[1] + c.g * room + bias));
+  o[2] = static_cast<uint8_t>(std::min<float>(o[3], o[2] + c.r * room + bias));
+}
+
+void DrawHalo(const SceneHalo& h, int w, int ht, std::vector<uint8_t>& out, bool under) noexcept {
+  if (!(h.rx > 0.0f) || !(h.ry > 0.0f) || h.opacity <= 0.0f) return;
+  const int y0 = std::max(0, static_cast<int>(h.y - h.ry)), y1 = std::min(ht, static_cast<int>(h.y + h.ry) + 1);
+  for (int y = y0; y < y1; ++y) {
+    const float v = (y + 0.5f - h.y) / h.ry, v2 = v * v;
+    if (v2 >= 1.0f) continue;
+    const float half = h.rx * std::sqrt(1.0f - v2);
+    const int x0 = std::max(0, static_cast<int>(h.x - half)), x1 = std::min(w, static_cast<int>(h.x + half) + 1);
+    const float* noise = NoiseRow(y + 23);
+    for (int x = x0; x < x1; ++x) {
+      const float u = (x + 0.5f - h.x) / h.rx, d = u * u + v2;
+      if (d >= 1.0f) continue;
+      const float k = (1.0f - std::sqrt(d)) * h.opacity;
+      const float bias = noise[x & (kNoiseSide - 1)] * 0.4f + 0.5f;
+      uint8_t* o = &out[(static_cast<size_t>(y) * w + x) * 4];
+      if (under) BlendUnder(o, h.color, k, bias);
+      else BlendOver(o, h.color, k, bias);
+    }
+  }
 }
 
 Vec3 Rotate(Vec3 v, const Vec3& cs_x, const Vec3& cs_y, const Vec3& cs_z) noexcept {
@@ -205,6 +286,13 @@ float SceneElementMargin(const SceneElement& e, const std::vector<SceneLight>& l
     m = std::max(m, e.elevation * kMaxSlope + 2.0f * std::max(0.5f, e.elevation * ShadowSoftness(l)));
   }
   return e.elevation > 0.0f ? std::ceil(m) : 0.0f;
+}
+
+void SceneRingExtent(const SceneRing& r, float& half_w, float& half_h) noexcept {
+  const float c = std::cos(r.tilt), s = std::sin(r.tilt);
+  const float pad = std::max(r.width, r.radial) * 0.5f + r.glow + 1.0f;
+  half_w = std::sqrt(r.rx * c * r.rx * c + r.ry * s * r.ry * s) + pad;
+  half_h = std::sqrt(r.rx * s * r.rx * s + r.ry * c * r.ry * c) + pad;
 }
 
 void SceneRenderer::Surface::Reset(size_t count) {
@@ -249,7 +337,8 @@ void SceneRenderer::RasterElement(const Scene& s, int index) {
   if (e.rect.Empty() || m.opacity <= 0.0f) return;
   const float half_short = std::min(e.rect.Width(), e.rect.Height()) * 0.5f;
   const float bevel = std::clamp(m.thickness, 1.0f, std::max(1.0f, half_short));
-  const bool glows = Luma(m.emission) > 0.0f;
+  const bool glows = Luma(m.emission) > 0.0f || (m.gradient && Luma(m.emission_end) > 0.0f);
+  const Ramp ramp(e.rect, m.gradient_angle);
 
   const int x0 = std::max(0, static_cast<int>(std::floor(e.rect.left - 1.0f)));
   const int y0 = std::max(0, static_cast<int>(std::floor(e.rect.top - 1.0f)));
@@ -264,6 +353,7 @@ void SceneRenderer::RasterElement(const Scene& s, int index) {
   const int fx0 = std::clamp(static_cast<int>(std::ceil(e.rect.left + inset)), x0, x1);
   const int fx1 = std::clamp(static_cast<int>(std::floor(e.rect.right - inset)), fx0, x1);
   const float normal_grain = m.grain * 0.05f, base_grain = m.grain * 0.06f;
+  std::vector<float> mix(m.gradient && flat ? static_cast<size_t>(x1 - x0) : 0);
   auto fill_flat = [&](int y, float row_ny, const float* n0, const float* n1) {
     const size_t row = static_cast<size_t>(y) * stride_;
     std::fill(&surface_.rough[row] + fx0, &surface_.rough[row] + fx1, m.roughness);
@@ -276,9 +366,19 @@ void SceneRenderer::RasterElement(const Scene& s, int index) {
       const float *a = n0 + c0, *b = n1 + c1;
       float *r = &surface_.r[row + x], *g = &surface_.g[row + x], *bl = &surface_.b[row + x];
       float *nx = &surface_.nx[row + x], *ny = &surface_.ny[row + x];
-      for (int i = 0; i < n; ++i) r[i] = m.base.r * (1.0f + a[i] * base_grain);
-      for (int i = 0; i < n; ++i) g[i] = m.base.g * (1.0f + a[i] * base_grain);
-      for (int i = 0; i < n; ++i) bl[i] = m.base.b * (1.0f + a[i] * base_grain);
+      if (m.gradient) {
+        for (int i = 0; i < n; ++i) mix[static_cast<size_t>(i)] = ramp.At(x + i + 0.5f, y + 0.5f);
+        auto blend = [&](float* to, float from, float end) {
+          for (int i = 0; i < n; ++i) to[i] = (from + (end - from) * mix[static_cast<size_t>(i)]) * (1.0f + a[i] * base_grain);
+        };
+        blend(r, m.base.r, m.base_end.r);
+        blend(g, m.base.g, m.base_end.g);
+        blend(bl, m.base.b, m.base_end.b);
+      } else {
+        for (int i = 0; i < n; ++i) r[i] = m.base.r * (1.0f + a[i] * base_grain);
+        for (int i = 0; i < n; ++i) g[i] = m.base.g * (1.0f + a[i] * base_grain);
+        for (int i = 0; i < n; ++i) bl[i] = m.base.b * (1.0f + a[i] * base_grain);
+      }
       for (int i = 0; i < n; ++i) nx[i] = a[i] * normal_grain;
       for (int i = 0; i < n; ++i) ny[i] = row_ny + b[i] * normal_grain;
       x += n;
@@ -307,7 +407,8 @@ void SceneRenderer::RasterElement(const Scene& s, int index) {
         nx = (ShapeDistance(e, px + 0.5f, py) - ShapeDistance(e, px - 0.5f, py)) * tilt;
         ny = (ShapeDistance(e, px, py + 0.5f) - ShapeDistance(e, px, py - 0.5f)) * tilt;
       }
-      LinearColor base = m.base;
+      const float at = m.gradient ? ramp.At(px, py) : 0.0f;
+      LinearColor base = m.gradient ? Mix(m.base, m.base_end, at) : m.base;
       if (m.grain > 0.0f) {
         const float n = n0[x & (kNoiseSide - 1)];
         nx += n * normal_grain;
@@ -317,7 +418,26 @@ void SceneRenderer::RasterElement(const Scene& s, int index) {
       }
       Cover(x, y, k, base, nx, ny, m.roughness, index);
       // 中心的发光路径更长，略亮于边缘
-      if (light != nullptr) AddScaled(light->At(x, y), m.emission, k * (0.7f + 0.3f * Sat(-d / half_short)));
+      if (light != nullptr) {
+        AddScaled(light->At(x, y), m.gradient ? Mix(m.emission, m.emission_end, at) : m.emission,
+                  k * (0.7f + 0.3f * Sat(-d / half_short)));
+      }
+    }
+  }
+
+  if (m.dot_spacing < 2.0f || m.dot_strength <= 0.0f) return;
+  const float r = m.dot_radius + 0.5f;
+  for (float cy = e.rect.top + m.dot_spacing * 0.5f; cy < e.rect.bottom; cy += m.dot_spacing) {
+    for (float cx = e.rect.left + m.dot_spacing * 0.5f; cx < e.rect.right; cx += m.dot_spacing) {
+      for (int y = std::max(y0, static_cast<int>(cy - r)); y < std::min(y1, static_cast<int>(cy + r) + 1); ++y) {
+        for (int x = std::max(x0, static_cast<int>(cx - r)); x < std::min(x1, static_cast<int>(cx + r) + 1); ++x) {
+          const size_t p = static_cast<size_t>(y) * stride_ + x;
+          if (surface_.top[p] != index) continue;
+          const float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
+          const float add = Sat(r - std::sqrt(dx * dx + dy * dy)) * m.dot_strength * surface_.alpha[p];
+          surface_.r[p] += add, surface_.g[p] += add, surface_.b[p] += add;
+        }
+      }
     }
   }
 }
@@ -428,15 +548,93 @@ void SceneRenderer::Bake(const Scene& s) {
   }
   for (size_t i = 0; i < s.elements.size(); ++i) RasterElement(s, static_cast<int>(i));
   for (const SceneModel& m : s.models) {
-    if (!m.behind) RasterModel(s, m);
+    if (!m.behind && !Separable(m)) RasterModel(s, m);
   }
-  Resolve(s);
+  Spread(s);
+  SaveBehindModels(s);
+  for (const SceneModel& m : s.models) {
+    if (Separable(m)) RasterModel(s, m);
+  }
+  Resolve(s, Box{0, 0, stride_, s.height});
 }
 
-// 把自发光扩散到周围，并算好与灯光无关的部分
-void SceneRenderer::Resolve(const Scene& s) {
+// 记下可单独重画的模型盖住之前的表面。四周多留一些，模型轻微浮动时不必重来
+void SceneRenderer::SaveBehindModels(const Scene& s) {
+  under_ = Box{};
+  RectF u{};
+  bool any = false;
+  for (const SceneModel& m : s.models) {
+    if (!Separable(m)) continue;
+    const float r = m.radius * 1.4f + 2.0f;
+    const RectF b{m.x - r, m.y - r, m.x + r, m.y + r};
+    u = any ? RectF{std::min(u.left, b.left), std::min(u.top, b.top), std::max(u.right, b.right),
+                    std::max(u.bottom, b.bottom)}
+            : b;
+    any = true;
+  }
+  if (!any) return;
+  under_ = Box{std::clamp(static_cast<int>(u.left), 0, s.width) / 4 * 4, std::clamp(static_cast<int>(u.top), 0, s.height),
+               (std::clamp(static_cast<int>(u.right) + 1, 0, s.width) + 3) / 4 * 4,
+               std::clamp(static_cast<int>(u.bottom) + 1, 0, s.height)};
+  under_surface_.clear();
+  under_top_.clear();
+  under_light_.clear();
+  for (int y = under_.y0; y < under_.y1; ++y) {
+    const size_t row = static_cast<size_t>(y) * stride_;
+    for (const std::vector<float>* v : {&surface_.r, &surface_.g, &surface_.b, &surface_.nx, &surface_.ny,
+                                        &surface_.rough, &surface_.alpha}) {
+      under_surface_.insert(under_surface_.end(), v->begin() + row + under_.x0, v->begin() + row + under_.x1);
+    }
+    under_top_.insert(under_top_.end(), surface_.top.begin() + row + under_.x0, surface_.top.begin() + row + under_.x1);
+    for (const Emitter& e : emitters_) {
+      for (int x = under_.x0; x < under_.x1; ++x) {
+        if (e.Contains(x, y)) under_light_.push_back(e.At(x, y));
+      }
+    }
+  }
+}
+
+// 只有可单独重画的模型换了姿态：还原它们下面的表面，重画，再只换算这一块。画不了时返回 false
+bool SceneRenderer::RepaintModels(const Scene& s) {
+  for (size_t i = 0; i < s.models.size(); ++i) {
+    const SceneModel &a = s.models[i], &b = baked_.models[i];
+    if (Same(a, b)) continue;
+    if (!Separable(a) || a.mesh != b.mesh || a.radius != b.radius || a.behind != b.behind ||
+        a.x - a.radius < under_.x0 || a.x + a.radius > under_.x1 || a.y - a.radius < under_.y0 ||
+        a.y + a.radius > under_.y1) {
+      return false;
+    }
+  }
+  size_t at = 0, at_top = 0, at_light = 0;
+  const size_t n = static_cast<size_t>(under_.x1 - under_.x0);
+  for (int y = under_.y0; y < under_.y1; ++y) {
+    const size_t row = static_cast<size_t>(y) * stride_ + under_.x0;
+    for (std::vector<float>* v : {&surface_.r, &surface_.g, &surface_.b, &surface_.nx, &surface_.ny, &surface_.rough,
+                                  &surface_.alpha}) {
+      std::copy_n(under_surface_.begin() + at, n, v->begin() + row);
+      at += n;
+    }
+    std::copy_n(under_top_.begin() + at_top, n, surface_.top.begin() + row);
+    at_top += n;
+    for (Emitter& e : emitters_) {
+      for (int x = under_.x0; x < under_.x1; ++x) {
+        if (e.Contains(x, y)) e.At(x, y) = under_light_[at_light++];
+      }
+    }
+  }
+  for (const SceneModel& m : s.models) {
+    if (Separable(m)) RasterModel(s, m);
+  }
+  Resolve(s, under_);
+  return true;
+}
+
+// 把自发光扩散到周围
+void SceneRenderer::Spread(const Scene& s) {
   const int lw = (s.width + kLow - 1) / kLow, lh = (s.height + kLow - 1) / kLow;
-  std::vector<LinearColor> irradiance, glare;
+  std::vector<LinearColor> &irradiance = irradiance_, &glare = glare_;
+  irradiance.clear();
+  glare.clear();
   int reach_x0 = s.width, reach_x1 = 0, reach_y0 = s.height, reach_y1 = 0;  // 自发光能照到的范围
   if (!emitters_.empty()) {
     irradiance.assign(static_cast<size_t>(lw) * lh, LinearColor{});
@@ -475,21 +673,31 @@ void SceneRenderer::Resolve(const Scene& s) {
     for (float k : kLambertSigma) spread(k, 0.25f, irradiance);
     if (s.glare > 0.0f) spread(kGlareSigma, s.glare, glare);
   }
+  reach_ = Box{reach_x0, reach_y0, reach_x1, reach_y1};
+}
 
+// 算好一块范围内与灯光无关的部分。area 的左右边界是 4 的倍数
+void SceneRenderer::Resolve(const Scene& s, Box area) {
+  const int lw = (s.width + kLow - 1) / kLow, lh = (s.height + kLow - 1) / kLow;
   const size_t count = surface_.r.size();
   steady_r_.resize(count);
   steady_g_.resize(count);
   steady_b_.resize(count);
   Surface& f = surface_;
   const F4 amb_r = s.ambient.r, amb_g = s.ambient.g, amb_b = s.ambient.b;
-  for (size_t p = 0; p < count; p += 4) {
-    (F4::Load(&f.r[p]) * amb_r).Store(&steady_r_[p]);
-    (F4::Load(&f.g[p]) * amb_g).Store(&steady_g_[p]);
-    (F4::Load(&f.b[p]) * amb_b).Store(&steady_b_[p]);
+  for (int y = area.y0; y < area.y1; ++y) {
+    const size_t row = static_cast<size_t>(y) * stride_;
+    for (size_t p = row + area.x0; p < row + area.x1; p += 4) {
+      (F4::Load(&f.r[p]) * amb_r).Store(&steady_r_[p]);
+      (F4::Load(&f.g[p]) * amb_g).Store(&steady_g_[p]);
+      (F4::Load(&f.b[p]) * amb_b).Store(&steady_b_[p]);
+    }
   }
 
+  const int reach_x0 = std::max(reach_.x0, area.x0), reach_x1 = std::min(reach_.x1, area.x1);
+  const int reach_y0 = std::max(reach_.y0, area.y0), reach_y1 = std::min(reach_.y1, area.y1);
   if (reach_x1 > reach_x0) {
-    LowRow irr_row(irradiance, lw, lh), glare_row(glare, lw, lh);
+    LowRow irr_row(irradiance_, lw, lh), glare_row(glare_, lw, lh);
     for (int y = reach_y0; y < reach_y1; ++y) {
       irr_row.Seek(y);
       if (s.glare > 0.0f) glare_row.Seek(y);
@@ -513,24 +721,129 @@ void SceneRenderer::Resolve(const Scene& s) {
   }
 
   // 表面数据换算成光照直接可用的形式，之后每帧不再重复
-  for (size_t p = 0; p < count; p += 4) {
-    const F4 a = F4::Load(&f.alpha[p]);
-    const F4 inv = SelectGt(a, 0.0f, F4(1.0f) / Max(a, 1e-6f), 0.0f);
-    const F4 nx = F4::Load(&f.nx[p]) * inv, ny = F4::Load(&f.ny[p]) * inv;
-    const F4 rough = Max(F4::Load(&f.rough[p]) * inv, 0.08f);
-    inv.Store(&f.inv_alpha[p]);
-    nx.Store(&f.nx[p]);
-    ny.Store(&f.ny[p]);
-    Sqrt(Max(F4(1.0f) - nx * nx - ny * ny, 0.05f)).Store(&f.nz[p]);
-    (rough * rough * rough * rough).Store(&f.rough[p]);
+  for (int y = area.y0; y < area.y1; ++y) {
+    const size_t row = static_cast<size_t>(y) * stride_;
+    for (size_t p = row + area.x0; p < row + area.x1; p += 4) {
+      const F4 a = F4::Load(&f.alpha[p]);
+      const F4 inv = SelectGt(a, 0.0f, F4(1.0f) / Max(a, 1e-6f), 0.0f);
+      const F4 nx = F4::Load(&f.nx[p]) * inv, ny = F4::Load(&f.ny[p]) * inv;
+      const F4 rough = Max(F4::Load(&f.rough[p]) * inv, 0.08f);
+      inv.Store(&f.inv_alpha[p]);
+      nx.Store(&f.nx[p]);
+      ny.Store(&f.ny[p]);
+      Sqrt(Max(F4(1.0f) - nx * nx - ny * ny, 0.05f)).Store(&f.nz[p]);
+      (rough * rough * rough * rough).Store(&f.rough[p]);
+    }
   }
+}
+
+// 只走边缘一圈，跳过形状内部
+void SceneRenderer::DrawOutline(const Scene& s, int index, std::vector<uint8_t>& out) const {
+  const SceneElement& e = s.elements[static_cast<size_t>(index)];
+  const SceneOutline& o = e.outline;
+  if (o.width <= 0.0f || o.count <= 0 || o.opacity <= 0.0f || e.rect.Empty()) return;
+  const Ramp ramp(e.rect, o.angle);
+  const float half_short = std::min(e.rect.Width(), e.rect.Height()) * 0.5f;
+  const float corner = std::clamp(e.corner, 0.0f, half_short) + o.width + 1.0f;
+  const int x0 = std::max(0, static_cast<int>(e.rect.left - 1.0f)), x1 = std::min(s.width, static_cast<int>(e.rect.right) + 2);
+  const int y0 = std::max(0, static_cast<int>(e.rect.top - 1.0f)), y1 = std::min(s.height, static_cast<int>(e.rect.bottom) + 2);
+  for (int y = y0; y < y1; ++y) {
+    const float py = y + 0.5f, depth = std::min(py - e.rect.top, e.rect.bottom - py);
+    const float side = depth < o.width + 1.0f ? e.rect.Width() : depth < corner ? corner : o.width + 1.0f;
+    const int left_end = std::min(x1, static_cast<int>(e.rect.left + side) + 1);
+    const int right_begin = std::max(left_end, static_cast<int>(e.rect.right - side));
+    const float* noise = NoiseRow(y + 41);
+    for (int x = x0; x < x1; ++x) {
+      if (x == left_end) x = right_begin;
+      if (x >= x1) break;
+      if (surface_.top[static_cast<size_t>(y) * stride_ + x] > index) continue;  // 被更上层的形状或模型挡住
+      const float px = x + 0.5f, d = ShapeDistance(e, px, py);
+      const float k = (Sat(0.5f - d) - Sat(0.5f - d - o.width)) * o.opacity;
+      if (k <= 0.0f) continue;
+      const float at = ramp.At(px, py) * static_cast<float>(o.count - 1);
+      const int i = std::min(static_cast<int>(at), std::max(0, o.count - 2)), j = std::min(i + 1, o.count - 1);
+      const float t = at - i;
+      const Rgba &a = o.colors[static_cast<size_t>(i)], &b = o.colors[static_cast<size_t>(j)];
+      auto lerp = [t](uint8_t u, uint8_t v) { return static_cast<uint8_t>(u + (v - u) * t + 0.5f); };
+      BlendOver(&out[(static_cast<size_t>(y) * s.width + x) * 4], Rgba{lerp(a.r, b.r), lerp(a.g, b.g), lerp(a.b, b.b), 255}, k,
+                noise[x & (kNoiseSide - 1)] * 0.4f + 0.5f);
+    }
+  }
+}
+
+void SceneRenderer::DrawRing(const Scene& s, const SceneRing& r, bool front, std::vector<uint8_t>& out) {
+  const float opacity = front ? r.front : r.back;
+  if (!(r.rx > 0.0f) || !(r.ry > 0.0f) || r.count <= 0 || opacity <= 0.0f) return;
+  coverage_.resize(static_cast<size_t>(s.width) * s.height, 0.0f);
+  const float ct = std::cos(r.tilt), st = std::sin(r.tilt);
+  auto place = [&](float lx, float ly) { return Vec3{r.x + lx * ct - ly * st, r.y + lx * st + ly * ct, 0.0f}; };
+  // 各段在接头处重叠，取最大值而不是相加，否则接头会变亮
+  auto stroke = [&](const Vec3& a, const Vec3& b, float half, float k) {
+    const float pad = half + 0.5f + r.glow;
+    const int x0 = std::max(0, static_cast<int>(std::min(a.x, b.x) - pad)), x1 = std::min(s.width, static_cast<int>(std::max(a.x, b.x) + pad) + 1);
+    const int y0 = std::max(0, static_cast<int>(std::min(a.y, b.y) - pad)), y1 = std::min(s.height, static_cast<int>(std::max(a.y, b.y) + pad) + 1);
+    const float ux = b.x - a.x, uy = b.y - a.y, len2 = std::max(1e-6f, ux * ux + uy * uy);
+    // 细于一个像素时按宽度减淡
+    const float core = k * std::min(1.0f, half * 2.0f);
+    const float reach = std::max(half, 0.5f);
+    for (int y = y0; y < y1; ++y) {
+      for (int x = x0; x < x1; ++x) {
+        const float vx = x + 0.5f - a.x, vy = y + 0.5f - a.y;
+        const float t = Sat((vx * ux + vy * uy) / len2);
+        const float dx = vx - ux * t, dy = vy - uy * t;
+        const float d = std::sqrt(dx * dx + dy * dy) - reach;
+        float c = Sat(0.5f - d) * core;
+        if (r.glow > 0.0f && d < r.glow) {
+          const float g = 1.0f - std::max(0.0f, d) / r.glow;
+          c = std::max(c, g * g * 0.5f * k);
+        }
+        if (c <= 0.0f) continue;
+        const size_t p = static_cast<size_t>(y) * s.width + x;
+        if (coverage_[p] == 0.0f) touched_.push_back(static_cast<uint32_t>(p));
+        coverage_[p] = std::max(coverage_[p], c);
+      }
+    }
+  };
+
+  const float half = r.width * 0.5f;
+  for (int i = 0; i < r.count; ++i) {
+    const float head = r.start + 6.2831853f * static_cast<float>(i) / static_cast<float>(r.count);
+    if (r.radial > 0.0f) {
+      const float c = std::cos(head), sn = std::sin(head);
+      if ((sn >= 0.0f) != front) continue;
+      const float nx = c * r.ry, ny = sn * r.rx, k = r.radial * 0.5f / std::max(1e-3f, std::sqrt(nx * nx + ny * ny));
+      stroke(place(c * r.rx - nx * k, sn * r.ry - ny * k), place(c * r.rx + nx * k, sn * r.ry + ny * k), half, opacity);
+      continue;
+    }
+    const int steps = std::clamp(static_cast<int>(r.arc * std::max(r.rx, r.ry) / 6.0f) + 1, 1, 256);
+    const float dir = r.trail > 0.0f ? -1.0f : 1.0f;
+    float c0 = std::cos(head), s0 = std::sin(head);
+    for (int j = 0; j < steps; ++j) {
+      const float a1 = head + dir * r.arc * static_cast<float>(j + 1) / static_cast<float>(steps);
+      const float c1 = std::cos(a1), s1 = std::sin(a1);
+      if ((s0 + s1 >= 0.0f) == front) {
+        const float left = r.trail == 0.0f ? 1.0f : 1.0f - static_cast<float>(j) / static_cast<float>(steps);
+        stroke(place(c0 * r.rx, s0 * r.ry), place(c1 * r.rx, s1 * r.ry), half * (0.35f + 0.65f * left), opacity * left * left);
+      }
+      c0 = c1, s0 = s1;
+    }
+  }
+  for (uint32_t p : touched_) {
+    const float bias = NoiseRow(static_cast<int>(p / static_cast<uint32_t>(s.width)))[p % static_cast<uint32_t>(s.width) & (kNoiseSide - 1)] * 0.4f + 0.5f;
+    if (front) BlendOver(&out[static_cast<size_t>(p) * 4], r.color, coverage_[p], bias);
+    else BlendUnder(&out[static_cast<size_t>(p) * 4], r.color, coverage_[p], bias);
+    coverage_[p] = 0.0f;
+  }
+  touched_.clear();
 }
 
 bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
   if (s.width <= 0 || s.height <= 0 || s.width > kMaxSide || s.height > kMaxSide) return false;
-  rebaked_ = !(valid_ && s.width == baked_.width && s.height == baked_.height &&
-               s.glare == baked_.glare && Same(s.ambient, baked_.ambient) &&
-               Same(s.elements, baked_.elements) && Same(s.models, baked_.models));
+  const bool same = valid_ && s.width == baked_.width && s.height == baked_.height &&
+                    s.glare == baked_.glare && Same(s.ambient, baked_.ambient) &&
+                    Same(s.elements, baked_.elements) && s.models.size() == baked_.models.size();
+  rebaked_ = !same || (!Same(s.models, baked_.models) && !RepaintModels(s));
+  if (!rebaked_) baked_.models = s.models;
   if (rebaked_) {
     valid_ = false;
     Bake(s);
@@ -563,14 +876,31 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
         if (py < sh.bounds.top || py > sh.bounds.bottom) continue;
         if (!any) std::fill(cast.begin(), cast.end(), 0.0f);
         any = true;
-        const int x0 = std::max(0, static_cast<int>(sh.bounds.left));
+        const int x0 = std::clamp(static_cast<int>(sh.bounds.left), 0, s.width) / 4 * 4;
         const int x1 = std::min(s.width, static_cast<int>(sh.bounds.right) + 1);
-        for (int x = x0; x < x1; ++x) {
-          const bool above = static_cast<int>(i) > f.top[row + x];
-          if (!above && f.alpha[row + x] >= 1.0f) continue;
-          const float k = ShadowAt(e, sh, x + 0.5f, py) * e.material.opacity;
-          if (above) lit[j * stride + x] = std::min(lit[j * stride + x], 1.0f - k);
-          cast[static_cast<size_t>(x)] = std::max(cast[static_cast<size_t>(x)], k);
+        // 离左右两端够远的中段，浓度只由所在行决定（倒角、圆角都影响不到，或已完全落在影子里）
+        const float inset = std::max(2.0f * sh.sigma, std::min(e.corner, std::min(e.rect.Width(), e.rect.Height()) * 0.5f) + sh.sigma);
+        const int mid0 = static_cast<int>(std::ceil((e.rect.left + sh.dx + inset) / 4.0f)) * 4;
+        const int mid1 = static_cast<int>(std::floor((e.rect.right + sh.dx - inset) / 4.0f)) * 4;
+        const F4 mid = ShadowAt(e, sh, sh.dx + (e.rect.left + e.rect.right) * 0.5f, py) * e.material.opacity;
+        const bool mid_empty = !AnyGt(mid, 0.0f);
+        for (int x = x0; x < x1; x += 4) {
+          const bool flat = x >= mid0 && x < mid1;
+          if (flat && mid_empty) {
+            x = mid1 - 4;
+            continue;
+          }
+          const F4 below = F4(static_cast<float>(i)) - F4::FromInt(&f.top[row + x]);  // 大于 0：表面在这个形状之下
+          if (!AnyGt(below, 0.0f) && !AnyGt(1.0f, F4::Load(&f.alpha[row + x]))) continue;
+          F4 k = mid;
+          if (!flat) {
+            const float xs[4] = {x + 0.5f, x + 1.5f, x + 2.5f, x + 3.5f};
+            k = ShadowAt(e, sh, F4::Load(xs), py) * e.material.opacity;
+          }
+          float* l = &lit[j * stride + x];
+          SelectGt(below, 0.0f, Min(F4::Load(l), F4(1.0f) - k), F4::Load(l)).Store(l);
+          float* to = &cast[static_cast<size_t>(x)];
+          Max(F4::Load(to), k).Store(to);
         }
       }
       if (!any || total <= 0.0f) continue;
@@ -582,6 +912,18 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
     for (int x = 0; x < s.width; x += 4) {
       const size_t p = row + x;
       const F4 alpha = F4::Load(&f.alpha[p]);
+      if (!AnyGt(alpha, 0.0f)) {
+        // 没有表面的地方只有投影：黑色加透明度
+        const F4 d = Min(F4::Load(&drop[static_cast<size_t>(x)]), 1.0f);
+        if (!AnyGt(d, 0.0f)) continue;
+        int32_t a[4];
+        const F4 bias = F4::Load(&dither_row[(x + 12) & (kNoiseSide - 1)]) * 0.5f + 0.5f;
+        SelectGt(d, 0.9995f, 255.0f, SelectGt(d, 0.0f, d * 255.0f + bias, 0.0f)).StoreInt(a);
+        for (int i = 0; i < std::min(4, s.width - x); ++i) {
+          out[(static_cast<size_t>(y) * s.width + x + i) * 4 + 3] = static_cast<uint8_t>(a[i]);
+        }
+        continue;
+      }
       F4 r = F4::Load(&steady_r_[p]), g = F4::Load(&steady_g_[p]), b = F4::Load(&steady_b_[p]);
       const F4 nx = F4::Load(&f.nx[p]), ny = F4::Load(&f.ny[p]), nz = F4::Load(&f.nz[p]);
       const F4 a2 = F4::Load(&f.rough[p]);
@@ -636,6 +978,32 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
       }
     }
   }
+
+  for (size_t i = 0; i < s.elements.size(); ++i) DrawOutline(s, static_cast<int>(i), out);
+  // 垫在后面的由近及远：环的后半圈、会动的光斑、不动的光斑
+  for (auto r = s.rings.rbegin(); r != s.rings.rend(); ++r) DrawRing(s, *r, false, out);
+  std::vector<SceneHalo> still;
+  for (auto h = s.halos.rbegin(); h != s.halos.rend(); ++h) {
+    if (h->moving) DrawHalo(*h, s.width, s.height, out, true);
+  }
+  for (const SceneHalo& h : s.halos) {
+    if (!h.moving) still.push_back(h);
+  }
+  if (!still.empty()) {
+    if (halo_layer_.size() != out.size() || rebaked_ || !Same(still, halo_key_)) {
+      halo_layer_.assign(out.size(), 0);
+      for (const SceneHalo& h : still) DrawHalo(h, s.width, s.height, halo_layer_, false);
+      halo_key_ = still;
+    }
+    uint8_t* o = out.data();
+    const uint8_t* b = halo_layer_.data();
+    for (size_t i = 0; i < out.size(); i += 4) {
+      const uint32_t room = 255u - o[i + 3];
+      if (room == 0 || b[i + 3] == 0) continue;
+      for (size_t c = 0; c < 4; ++c) o[i + c] = static_cast<uint8_t>(o[i + c] + (b[i + c] * room + 127u) / 255u);
+    }
+  }
+  for (const SceneRing& r : s.rings) DrawRing(s, r, true, out);
   return true;
 }
 

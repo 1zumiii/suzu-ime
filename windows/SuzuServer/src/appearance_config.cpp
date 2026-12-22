@@ -463,8 +463,9 @@ bool ParseAppearanceJson(const std::string& json, AppearanceConfig& cfg) {
   ReadFrame(r, cfg);
   // Render Core 实验管线字段（可选，缺省保持经典模式）
   r.Str("scene_theme", cfg.scene_theme);
+  // 旧键：当年的专用效果已改成同名的场景主题
+  if (cfg.scene_theme.empty()) r.Str("experimental_shader", cfg.scene_theme);
   r.Str("render_template", cfg.render_template);
-  r.Str("experimental_shader", cfg.experimental_shader);
   if (r.Has("panel_gradient_end")) {
     uint32_t c = 0;
     const uint32_t sentinel = 0x12345678u;
