@@ -87,8 +87,14 @@ struct InputSourceInstaller {
             if clearedCaches { register() }
             return 0
         }
-        touch(firstEnableURL)
         register()
+        // 刚替换完 Suzu.app 时系统在重建输入源缓存，已启用的 Suzu 会有一小会儿查不到。
+        // 注册后再等一等，仍然没有才按首次安装处理，否则升级会切走用户正在用的输入法。
+        if waitFor({ isEnabledInFreshProcess() }, seconds: 3) {
+            InstallerTasks.log("\(modeID) is in the enabled list after registration; keeping the user's input sources")
+            return 0
+        }
+        touch(firstEnableURL)
         guard waitFor({ Self.source(id: modeID) != nil }) else {
             InstallerTasks.log("\(modeID) did not appear after registration")
             return 1
