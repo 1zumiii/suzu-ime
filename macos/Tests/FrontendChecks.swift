@@ -16,7 +16,7 @@ struct FrontendChecks {
         defer { try? FileManager.default.removeItem(at: root) }
         try keys(); try geometry(); try MirrorChecks.run(); try CaretCommitChecks.run(); try PanelClickChecks.run()
         try SkinChecks.run(in: root.appendingPathComponent("skin"))
-        try composition()
+        try SandboxCacheChecks.run(in: root.appendingPathComponent("sandbox-cache")); try composition()
         try hostEstimate()
         try badges()
         try caretTracker()

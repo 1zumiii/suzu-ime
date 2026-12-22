@@ -80,13 +80,15 @@ struct InputSourceInstaller {
             InstallerTasks.log("Suzu.app not found at \(bundleURL.path)")
             return 1
         }
+        let clearedCaches = clearSandboxCaches()
         if isEnabledInFreshProcess() {
             InstallerTasks.log("\(modeID) is already in the enabled list; keeping the user's input sources")
+            // 重新注册让系统发出变化通知，正在运行的沙盒应用才会重建刚清掉的缓存
+            if clearedCaches { register() }
             return 0
         }
         touch(firstEnableURL)
-        let status = TISRegisterInputSource(bundleURL as CFURL)
-        InstallerTasks.log("register \(bundleURL.path): \(status)")
+        register()
         guard waitFor({ Self.source(id: modeID) != nil }) else {
             InstallerTasks.log("\(modeID) did not appear after registration")
             return 1
@@ -103,6 +105,19 @@ struct InputSourceInstaller {
         }
         InstallerTasks.log("macOS did not add \(modeID) to the enabled list; the setup guide will ask the user to add it")
         return 1
+    }
+
+    private func register() {
+        let status = TISRegisterInputSource(bundleURL as CFURL)
+        InstallerTasks.log("register \(bundleURL.path): \(status)")
+    }
+
+    /// 清掉沙盒应用里没有 Suzu 的输入源缓存，要在注册之前做。返回是否清掉了。
+    private func clearSandboxCaches() -> Bool {
+        guard let root = SandboxInputSourceCache.root else { return false }
+        let result = SandboxInputSourceCache.removeStale(in: root, appPath: bundleURL.path)
+        InstallerTasks.log("cleared stale input source caches of \(result.removed.count) sandboxed apps, \(result.failed) failed")
+        return !result.removed.isEmpty
     }
 
     /// 安装的最后一步。首次安装时切换到 Suzu（已启用时）并打开设置引导；升级时什么都不做。
