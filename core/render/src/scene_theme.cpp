@@ -85,10 +85,12 @@ class ThemeReader {
   }
   bool Range(const Value& v, const std::string& where, float lo, float hi, float& out) {
     if (!v.Is(Value::Kind::kNumber)) return Fail(where, "expected number");
-    if (v.number < lo || v.number > hi) {
+    // 按 float 比较：0.05 写成 double 比 0.05f 小一点点，不该算越界
+    const float n = static_cast<float>(v.number);
+    if (n < lo || n > hi) {
       return Fail(where, "out of range [" + std::to_string(lo) + ", " + std::to_string(hi) + "]");
     }
-    out = static_cast<float>(v.number);
+    out = n;
     return true;
   }
   bool Num(const Value& o, const std::string& where, const char* key, float lo, float hi, float& out,
@@ -510,7 +512,8 @@ void Recolor(SurfaceMaterial& m, const Rgba& from, const Rgba& to, float opacity
     const float k = std::min(limit, peak(old) / std::max(1e-3f, peak(a)));
     return LinearColor{b.r * k, b.g * k, b.b * k};
   };
-  m.base = scaled(m.base, 1.0f);
+  // 主色是黑的就没有比例可言，直接换成新颜色
+  m.base = peak(a) > 1e-3f ? scaled(m.base, 1.0f) : b;
   m.emission = scaled(m.emission, 8.0f);
   m.opacity = opacity * to.a / 255.0f;
   m.gradient = false;
