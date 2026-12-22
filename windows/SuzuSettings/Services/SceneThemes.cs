@@ -38,6 +38,11 @@ public static class SceneThemes
             : Dirs(userDir).Where(d => d.Length > 0).Select(d => Path.Combine(d, id + ".json"))
                 .FirstOrDefault(f => File.Exists(f) && new FileInfo(f).Length <= MaxBytes);
 
+    /// <summary>主题引用的模型在哪里；没有时返回 null。</summary>
+    public static string? FindAsset(string? userDir, string name) =>
+        name.Length == 0 || !AppearanceSchema.IsValidFileName(name) ? null
+            : Dirs(userDir).Where(d => d.Length > 0).Select(d => Path.Combine(d, name)).FirstOrDefault(File.Exists);
+
     public static IReadOnlyList<SceneThemeInfo> List(IEnumerable<string> dirs)
     {
         var found = new Dictionary<string, SceneThemeInfo>(StringComparer.OrdinalIgnoreCase);

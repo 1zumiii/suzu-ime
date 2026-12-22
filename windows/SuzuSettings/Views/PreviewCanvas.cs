@@ -129,6 +129,7 @@ public sealed class PreviewCanvas : UserControl
         _timer?.Stop();
         if (ViewModel != null) ViewModel.PropertyChanged -= OnViewModelChanged;
         ViewModel = null;
+        NativePreviewRenderer.SetSceneDraft(("", ""));   // 画廊里同一编号的场景要按存档画
         NativePreviewRenderer.Release();
     }
 

@@ -178,12 +178,12 @@ public sealed partial class AppearanceViewModel
         if (!_loaded || SkinBusy || SkinsDir is not string skinsDir) return null;
         AppearanceSettings s = ToSettings();
         AppearanceColors colors = DisplayColors;
-        _createdScenes.Remove(s.Extras.Text("scene_theme"));   // 画廊里有一份在用，撤销时不能删
+        Func<PackagedScene?> scene = SceneToPackage();
         return await RunSkinJobAsync(async () =>
         {
             try
             {
-                Dictionary<string, byte[]> package = await Task.Run(() => AppearanceArchive.BuildPackage(s, colors, skinsDir, author));
+                Dictionary<string, byte[]> package = await Task.Run(() => AppearanceArchive.BuildPackage(s, colors, skinsDir, author, scene()));
                 return ((IReadOnlyDictionary<string, byte[]>)package, s);
             }
             catch (Exception ex) when (IsArchiveError(ex))
@@ -224,6 +224,7 @@ public sealed partial class AppearanceViewModel
             // 展示图逐张交给服务端 skin.normalize 按用途缩放重编码（像素画挂件顺便生成 SVG），原图直接写入 skins（C4）
             Dictionary<string, object> flat = AppearanceFormat.ToFlat(next);
             var createdSkins = new List<string>();
+            string? createdScene = null;
             var normalizedByLocal = new Dictionary<string, string>();
             string tempDir = Path.Combine(Path.GetTempPath(), "suzu-theme-" + Guid.NewGuid().ToString("N"));
             try
@@ -267,6 +268,13 @@ public sealed partial class AppearanceViewModel
                     createdSkins.Add(local);
                 }
 
+                if (contents.Scene is { } scene && UserDir is { } userDir)
+                {
+                    await FlushScenesAsync();   // 先写完手头的改动，下面按文件内容认同一个场景
+                    string sceneId = await Task.Run(() => ScenePackage.Install(userDir, scene, out createdScene));
+                    _droppedScenes.Remove(sceneId);   // 刚撤销掉、还没删的那份又用上了
+                    flat["scene_theme"] = sceneId;
+                }
                 next = AppearanceFormat.FromFlat(flat!);
             }
             catch (Exception ex) when (IsArchiveError(ex))
@@ -284,6 +292,7 @@ public sealed partial class AppearanceViewModel
             if (!ok)
             {
                 await _service.RemoveSkinsAsync(createdSkins);
+                if (createdScene != null) DeleteSceneFile(Path.GetFileNameWithoutExtension(createdScene));
                 Feedback.Show(FeedbackSeverity.Error, failTitle, error ?? "外观没有保存");
                 return null;
             }
@@ -340,13 +349,13 @@ public sealed partial class AppearanceViewModel
         if (!_loaded || SkinBusy || SkinsDir is not string skinsDir) return;
         AppearanceSettings s = ToSettings();
         AppearanceColors colors = DisplayColors;
+        Func<PackagedScene?> scene = SceneToPackage();
         await RunSkinJobAsync(async () =>
         {
             try
             {
-                await Task.Run(() => AppearanceArchive.Export(s, colors, skinsDir, zipPath));
-                Feedback.Show(FeedbackSeverity.Success, "外观已导出",
-                    SceneIsOwn ? "你改过的场景没有包含在内，换一台电脑会按普通样式显示。" : Path.GetFileName(zipPath));
+                await Task.Run(() => AppearanceArchive.Export(s, colors, skinsDir, zipPath, scene: scene()));
+                Feedback.Show(FeedbackSeverity.Success, "外观已导出", Path.GetFileName(zipPath));
                 return true;
             }
             catch (Exception ex) when (IsArchiveError(ex))

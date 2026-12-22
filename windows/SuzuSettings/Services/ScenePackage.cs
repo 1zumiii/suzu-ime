@@ -1,0 +1,72 @@
+using SuzuSettings.Models;
+
+namespace SuzuSettings.Services;
+
+/// <summary>外观包里的场景：编号、内容和它用到的模型（文件名到内容）。安装目录自带的模型不打进包。</summary>
+public sealed record PackagedScene(string Id, string Text, IReadOnlyDictionary<string, byte[]> Models);
+
+/// <summary>把用户自己的场景打进外观包，以及从外观包装回来。内置场景每台电脑都有，只记编号。</summary>
+public static class ScenePackage
+{
+    public const long MaxSceneBytes = 256 * 1024;
+
+    /// <summary>
+    /// 收集要打包的场景；内置场景或文件不在时返回 null。unsaved 是还没写进文件的内容，没有时传空串。
+    /// </summary>
+    public static PackagedScene? Collect(string userDir, string id, string unsaved)
+    {
+        if (id.Length == 0 || !AppearanceSchema.IsValidFileName(id)) return null;
+        string dir = Path.Combine(userDir, "scenes"), file = Path.Combine(dir, id + ".json");
+        string text = unsaved;
+        if (text.Length == 0)
+        {
+            if (!File.Exists(file) || new FileInfo(file).Length > MaxSceneBytes) return null;
+            text = File.ReadAllText(file);
+        }
+        if (SceneDocument.Parse(id, text) is not { } scene) return null;
+        var models = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        foreach (string name in scene.ModelFiles())
+        {
+            string path = Path.Combine(dir, name);
+            if (AppearanceSchema.IsValidFileName(name) && File.Exists(path)) models[name] = File.ReadAllBytes(path);
+            else if (SceneThemes.FindAsset(userDir, name) == null) throw new AppearanceArchive.InvalidArchiveException("找不到场景所需的模型：" + name);
+        }
+        return new(id, text, models);
+    }
+
+    /// <summary>
+    /// 把外观包里的场景装进用户目录，返回编号。总是存成自己的一份，不会盖掉内置的或已有的场景；
+    /// 已经有内容相同的（只是改过名也算）就直接用，反复应用同一个外观不会越存越多。
+    /// created 是这次新写的场景文件，没有新写时为 null，供后续步骤失败时清理。
+    /// </summary>
+    public static string Install(string userDir, PackagedScene package, out string? created)
+    {
+        created = null;
+        SceneDocument scene = SceneDocument.Parse(package.Id, package.Text) ?? throw new AppearanceArchive.InvalidArchiveException("外观包里的场景有误");
+        string dir = Path.Combine(userDir, "scenes");
+        foreach (ScenePartId part in scene.Parts.Where(p => p.Kind == ScenePartKind.Model))
+        {
+            string name = scene.String(part, "file", "");
+            if (package.Models.TryGetValue(name, out byte[]? bytes)) scene.SetString(part, "file", SceneModels.Save(dir, bytes));
+            else if (SceneThemes.FindAsset(userDir, name) == null) throw new AppearanceArchive.InvalidArchiveException("外观包缺少场景所需的模型");
+        }
+
+        string content = scene.TextWithoutName();
+        Directory.CreateDirectory(dir);
+        foreach (string file in Directory.EnumerateFiles(dir, $"my-{scene.BaseId}-*.json"))
+        {
+            string id = Path.GetFileNameWithoutExtension(file);
+            if (new FileInfo(file).Length <= MaxSceneBytes && SceneDocument.Parse(id, File.ReadAllText(file)) is { IsOwn: true } have &&
+                have.TextWithoutName() == content)
+            {
+                return id;
+            }
+        }
+
+        SceneDocument own = scene.Copy(SceneThemes.List(userDir).Select(s => s.Name).ToList());
+        created = Path.Combine(dir, own.Id + ".json");
+        File.WriteAllText(created + ".tmp", own.Text);
+        File.Move(created + ".tmp", created, overwrite: true);
+        return own.Id;
+    }
+}

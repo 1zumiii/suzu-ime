@@ -90,12 +90,29 @@ public sealed partial class SceneDocument
     }
 
     /// <summary>另存一份自己的，名称不与已有的重复。</summary>
-    public SceneDocument Fork(IReadOnlyCollection<string> takenNames)
+    public SceneDocument Fork(IReadOnlyCollection<string> takenNames) => CopyAs(Name + "（我的）", "", takenNames);
+
+    /// <summary>从外观包装进来的一份，沿用原来的名称，重名时加序号。</summary>
+    public SceneDocument Copy(IReadOnlyCollection<string> takenNames) => CopyAs(Name, " ", takenNames);
+
+    private SceneDocument CopyAs(string first, string gap, IReadOnlyCollection<string> takenNames)
     {
-        string first = Name + "（我的）", name = first;
-        for (int n = 2; takenNames.Contains(name); n++) name = $"{first}{n}";
-        return new($"my-{BaseId}-{Guid.NewGuid().ToString("N")[..6]}", (JsonObject)_root.DeepClone()) { Name = name };
+        string name = first, from = BaseId.Length > 160 ? BaseId[..160] : BaseId;
+        for (int n = 2; takenNames.Contains(name); n++) name = $"{first}{gap}{n}";
+        return new($"my-{from}-{Guid.NewGuid().ToString("N")[..6]}", (JsonObject)_root.DeepClone()) { Name = name };
     }
+
+    /// <summary>比较两份场景是否只差名称用；排版不同也算相同。</summary>
+    public string TextWithoutName()
+    {
+        var copy = (JsonObject)_root.DeepClone();
+        copy.Remove("name");
+        return copy.ToJsonString();
+    }
+
+    /// <summary>用到的模型文件名，不重复。</summary>
+    public IReadOnlyList<string> ModelFiles() => Parts.Where(p => p.Kind == ScenePartKind.Model)
+        .Select(p => String(p, "file", "")).Where(f => f.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     // ---------------------------------------------------------------- 部件
 

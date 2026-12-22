@@ -73,7 +73,7 @@ public sealed partial class AppearanceInspector : UserControl
     {
         if (ViewModel is not { } vm) return;
         if (await AppDialog.ConfirmAsync(this, "删除场景",
-                $"将删除“{vm.SceneName}”，无法撤销。画廊里用到它的外观会按普通样式显示。", "删除", danger: true))
+                $"将删除“{vm.SceneName}”，无法撤销。已存进画廊的外观不受影响。", "删除", danger: true))
         {
             await vm.DeleteSceneAsync();
         }

@@ -1,0 +1,194 @@
+using System.IO.Compression;
+using SuzuSettings.Models;
+using SuzuSettings.Services;
+using SuzuSettings.ViewModels;
+using Xunit;
+
+namespace SuzuSettings.Tests;
+
+/// <summary>外观包带着自制场景和模型，换一台电脑也能还原。每个 Machine 是一台电脑的用户目录。</summary>
+public sealed class ScenePackageTests : IDisposable
+{
+    private const string Night = """
+        { "version": 1, "name": "夜航", "materials": { "a": { "base": "#202040" } }, "slots": { "panel": { "material": "a" } },
+          "lights": [ { "position": [0.5, -1, 80] } ] }
+        """;
+
+    private readonly string _root = Directory.CreateTempSubdirectory("suzu-pack-").FullName;
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    private sealed class Machine
+    {
+        public string Dir { get; }
+        public string Scenes => Path.Combine(Dir, "scenes");
+        public FakeSettingsService Service { get; } = new();
+        public RecordingFeedback Feedback { get; } = new();
+        public AppearanceViewModel Vm { get; }
+
+        public Machine(string root, string name)
+        {
+            Dir = Path.Combine(root, name);
+            Directory.CreateDirectory(Scenes);
+            Service.Status = (ControlStatus.Ok, FakeSettingsService.Info("writer") with { UserDir = Dir });
+            Service.Appearance = new AppearanceSettings("horizontal", 16, 5, true, "light");
+            Vm = new(Service, Feedback, new CountingBusy()) { SaveDelay = TimeSpan.FromMilliseconds(20) };
+        }
+
+        public string[] Files(string pattern) => Directory.GetFiles(Scenes, pattern).Select(f => Path.GetFileName(f)!).ToArray();
+        public SceneDocument Current() => SceneDocument.Parse(Vm.SceneDraft.Id, Vm.SceneDraft.Text)!;
+    }
+
+    private async Task<Machine> StartAsync(string name, bool withScene = false)
+    {
+        var m = new Machine(_root, name);
+        if (withScene) File.WriteAllText(Path.Combine(m.Scenes, "night.json"), Night);
+        await m.Vm.ActivateAsync(CancellationToken.None);
+        return m;
+    }
+
+    /// <summary>选中夜航，导入一个模型，得到自己的一份。</summary>
+    private async Task<Machine> AuthorAsync()
+    {
+        Machine a = await StartAsync("author", withScene: true);
+        a.Vm.SceneIndex = a.Vm.SceneChoices.ToList().IndexOf("夜航");
+        string glb = Path.Combine(_root, "cat.glb");
+        File.WriteAllBytes(glb, new byte[] { 7, 7, 7 });
+        await a.Vm.ImportModelAsync(glb, _ => null);
+        return a;
+    }
+
+    [Fact]
+    public async Task Exported_look_restores_the_scene_and_model_elsewhere_without_piling_up()
+    {
+        Machine a = await AuthorAsync();
+        string zip = Path.Combine(_root, "look.zip");
+        await a.Vm.ExportThemeAsync(zip);   // 不等自动保存，也要带上最新内容
+        Assert.Equal(FeedbackSeverity.Success, a.Feedback.Last.Severity);
+
+        Machine b = await StartAsync("friend");
+        await b.Vm.ImportThemeAsync(zip);
+        Assert.True(b.Vm.SceneIsOwn);
+        Assert.Equal("夜航（我的）", b.Vm.SceneSummary);
+        Assert.Equal(a.Current().TextWithoutName(), b.Current().TextWithoutName());
+        Assert.Equal(a.Files("*.glb"), b.Files("*.glb"));
+        Assert.Equal(b.Vm.SceneDraft.Id, b.Service.SavedAppearance!.Extras.Text("scene_theme"));
+
+        // 再导入一次、改了名字再导入，都还是这一份
+        await b.Vm.ImportThemeAsync(zip);
+        b.Vm.SceneName = "朋友的夜航";
+        await b.Vm.ImportThemeAsync(zip);
+        Assert.Single(b.Files("my-*.json"));
+        Assert.Equal("朋友的夜航", b.Vm.SceneSummary);
+
+        // 改过内容再导入：改过的那份保留，另存一份原样的
+        b.Vm.AddPart(ScenePartKind.Ring);
+        b.Vm.SceneName = "夜航（我的）";
+        await b.Vm.ImportThemeAsync(zip);
+        Assert.Equal(2, b.Files("my-*.json").Length);
+        Assert.Equal("夜航（我的） 2", b.Vm.SceneSummary);
+        Assert.DoesNotContain(b.Current().Parts, p => p.Kind == ScenePartKind.Ring);
+
+        // 作者自己导回去，用的还是原来那份
+        await a.Vm.ImportThemeAsync(zip);
+        Assert.Single(a.Files("my-*.json"));
+    }
+
+    [Fact]
+    public async Task Gallery_copy_survives_deleting_the_scene()
+    {
+        Machine a = await AuthorAsync();
+        var snapshot = (await a.Vm.SnapshotForGalleryAsync("我"))!.Value;
+        var library = new ThemeLibrary(a.Dir);
+        GalleryThemeItem item = library.SaveCurrent(snapshot.Package, "夜航", "我", snapshot.Current);
+        string id = item.Settings.Extras.Text("scene_theme");
+        Assert.True(File.Exists(Path.Combine(item.Folder, "scenes", id + ".json")));
+
+        await a.Vm.DeleteSceneAsync();
+        Assert.Empty(a.Files("my-*.json"));
+        Assert.Empty(a.Files("model-*.glb"));
+        Assert.NotNull(await a.Vm.ApplyGalleryThemeAsync(item));
+        Assert.True(a.Vm.SceneIsOwn);
+        Assert.Single(a.Files("model-*.glb"));
+
+        // 从画廊导出的包同样完整
+        string zip = Path.Combine(_root, "gallery.zip");
+        library.Export(item, zip);
+        AppearanceArchive.Contents c = AppearanceArchive.Read(zip);
+        Assert.Equal(id, c.Scene!.Id);
+        Assert.Single(c.Scene.Models);
+        Assert.Equal(item.Meta.PackageDigest, c.PackageDigest);
+    }
+
+    [Fact]
+    public async Task Packaged_scenes_never_replace_existing_ones()
+    {
+        Machine a = await StartAsync("author", withScene: true);
+        a.Vm.SceneIndex = 1;
+        string zip = Path.Combine(_root, "look.zip");
+        await a.Vm.ExportThemeAsync(zip);
+
+        Machine b = await StartAsync("friend");
+        string mine = Night.Replace("#202040", "#FFFFFF");
+        File.WriteAllText(Path.Combine(b.Scenes, "night.json"), mine);
+        await b.Vm.ImportThemeAsync(zip);
+        Assert.Equal(mine, File.ReadAllText(Path.Combine(b.Scenes, "night.json")));
+        Assert.StartsWith("my-night-", b.Vm.SceneDraft.Id);
+        Assert.Equal("夜航 2", b.Vm.SceneSummary);
+    }
+
+    [Fact]
+    public async Task Bad_packages_are_refused_and_leave_nothing_behind()
+    {
+        Machine a = await AuthorAsync();
+        string zip = Path.Combine(_root, "look.zip");
+        await a.Vm.ExportThemeAsync(zip);
+        string sceneEntry = $"scenes/{a.Vm.SceneDraft.Id}.json";
+
+        async Task<Machine> Refused(string name, Action<ZipArchive> damage)
+        {
+            string bad = Path.Combine(_root, name + ".zip");
+            File.Copy(zip, bad);
+            using (ZipArchive z = ZipFile.Open(bad, ZipArchiveMode.Update)) damage(z);
+            Machine m = await StartAsync(name);
+            await m.Vm.ImportThemeAsync(bad);
+            Assert.Equal(FeedbackSeverity.Error, m.Feedback.Last.Severity);
+            Assert.Null(m.Service.SavedAppearance);
+            Assert.Empty(m.Files("*.json"));
+            return m;
+        }
+        void Rewrite(ZipArchive z, string text)
+        {
+            z.GetEntry(sceneEntry)!.Delete();
+            using var w = new StreamWriter(z.CreateEntry(sceneEntry).Open());
+            w.Write(text);
+        }
+
+        Machine missing = await Refused("missing", z => z.Entries.Single(e => e.FullName.EndsWith(".glb")).Delete());
+        Assert.Contains("缺少", missing.Feedback.Last.Message);
+        await Refused("broken", z => Rewrite(z, "{"));
+        await Refused("escape", z => Rewrite(z, """{"name":"x","models":[{"file":"../../evil.glb","position":[0,0]}]}"""));
+
+        // 没带场景的旧包照常导入，场景编号原样保留
+        string old = Path.Combine(_root, "old.zip");
+        File.Copy(zip, old);
+        using (ZipArchive z = ZipFile.Open(old, ZipArchiveMode.Update))
+            foreach (ZipArchiveEntry e in z.Entries.Where(e => e.FullName.StartsWith("scenes/")).ToList()) e.Delete();
+        Machine plain = await StartAsync("plain");
+        await plain.Vm.ImportThemeAsync(old);
+        Assert.Equal(FeedbackSeverity.Success, plain.Feedback.Last.Severity);
+        Assert.Equal(a.Vm.SceneDraft.Id, plain.Service.SavedAppearance!.Extras.Text("scene_theme"));
+    }
+
+    [Fact]
+    public async Task Failed_save_removes_the_scene_it_just_wrote()
+    {
+        Machine a = await AuthorAsync();
+        string zip = Path.Combine(_root, "look.zip");
+        await a.Vm.ExportThemeAsync(zip);
+        Machine b = await StartAsync("friend");
+        b.Service.AppearanceSaveResult = (false, "磁盘满");
+        await b.Vm.ImportThemeAsync(zip);
+        Assert.Empty(b.Files("*.json"));
+        Assert.False(b.Vm.SceneIsOwn);
+    }
+}

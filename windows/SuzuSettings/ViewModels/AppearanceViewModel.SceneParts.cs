@@ -107,12 +107,7 @@ public sealed partial class AppearanceViewModel
     {
         try
         {
-            foreach (var (id, text) in _unsavedScenes.ToList())
-            {
-                if (ScenesDir is not { } dir) break;
-                await Task.Run(() => WriteScene(dir, id, text));
-                if (_unsavedScenes.TryGetValue(id, out string? now) && ReferenceEquals(now, text)) _unsavedScenes.Remove(id);
-            }
+            await FlushScenesAsync();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -125,6 +120,23 @@ public sealed partial class AppearanceViewModel
             _droppedScenes.Clear();
         }
         return (ok, error);
+    }
+
+    private async Task FlushScenesAsync()
+    {
+        foreach (var (id, text) in _unsavedScenes.ToList())
+        {
+            if (ScenesDir is not { } dir) break;
+            await Task.Run(() => WriteScene(dir, id, text));
+            if (_unsavedScenes.TryGetValue(id, out string? now) && ReferenceEquals(now, text)) _unsavedScenes.Remove(id);
+        }
+    }
+
+    /// <summary>当前用的自制场景，打进外观包用；内置场景返回 null。</summary>
+    private Func<PackagedScene?> SceneToPackage()
+    {
+        string id = T("scene_theme"), unsaved = SceneDraft.Text;
+        return () => UserDir is { } dir ? ScenePackage.Collect(dir, id, unsaved) : null;
     }
 
     private static void WriteScene(string dir, string id, string text)

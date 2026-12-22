@@ -250,7 +250,7 @@ public sealed class GalleryMiniPreview : Grid
 
     /// <summary>
     /// 外观启用了场景主题时换成引擎画的图并返回 true。主题缺失或引擎不可用时保留手绘的候选框。
-    /// folder 是外观存档目录，其 skins\ 里有这套外观的图片；用户自己放的场景只在 userDir 里。
+    /// folder 是外观存档目录，其 skins\、scenes\ 里有这套外观的图片和自制场景；旧存档没有场景，到 userDir 里找。
     /// </summary>
     public bool ShowScene(AppearanceSettings? settings, string folder, string? userDir, double scale)
     {
@@ -258,7 +258,9 @@ public sealed class GalleryMiniPreview : Grid
         if (scale <= 0) scale = 1;
         uint dpi = (uint)Math.Max(96, Math.Round(96 * scale));
         bool dark = ThemeBrushes.Current == ElementTheme.Dark;
-        string key = $"{folder}|{dpi}|{dark}|{json}";
+        string scene = settings.Extras.Text("scene_theme") + ".json";
+        long Stamp(string? dir) => string.IsNullOrEmpty(dir) ? 0 : File.GetLastWriteTimeUtc(Path.Combine(dir, "scenes", scene)).Ticks;
+        string key = $"{folder}|{Stamp(folder)}|{Stamp(userDir)}|{dpi}|{dark}|{json}";
         if (!s_scenes.TryGetValue(key, out SceneImage? image))
         {
             NativePreviewFrame? frame = null;
