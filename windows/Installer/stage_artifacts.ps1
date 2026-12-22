@@ -142,7 +142,7 @@ if (Test-Path $dictsJson) {
   Copy-Item -Path $dictsJson -Destination (Join-Path $shareDir "dicts.json") -Force
 }
 
-# 绘境“添加元素”里的 3D 模型，候选窗和设置预览从 share\scenes 读取。概念主题只用于验证渲染，不随包发布
+# 绘境“添加元素”里的 3D 模型，候选窗和设置预览从 share\scenes 读取。场景主题不随包自带，从方寸画廊下载
 $scenesDir = Join-Path $shareDir "scenes"
 New-Item -ItemType Directory -Force -Path $scenesDir | Out-Null
 Copy-Item -Path (Join-Path $repoRoot "core\render\themes\*") -Include "*.glb" -Destination $scenesDir -Force

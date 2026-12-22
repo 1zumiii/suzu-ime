@@ -10,7 +10,7 @@ public sealed class OnlineGalleryException : Exception
 }
 
 /// <summary>
-/// 在线画廊索引里的一项（Mac GalleryCatalog.Theme）。PackagePath 和三张预览图是相对索引地址的路径。
+/// 在线画廊索引里的一项（Mac GalleryCatalog.Theme）。PackagePath 和预览图是相对索引地址的路径。
 /// Appearance 是包内外观设置（不含图片），不下载就能画出卡片预览；解不开时为 null，卡片用默认外观。
 /// </summary>
 public sealed record GalleryCatalogTheme(
@@ -30,12 +30,16 @@ public sealed record GalleryCatalogTheme(
     string? PreviewBackground,
     string? PreviewWidget,
     string? PreviewFrameTop,
+    string? PreviewScene,
     bool Animated,
     AppearanceSettings? Appearance)
 {
     /// <summary>索引声称的官方签名能用内置公钥验过（下载安装时还要核对包的实际指纹）。</summary>
     public bool ClaimsOfficial => ThemeVerification.VerifySignature(Signature, PackageDigest);
 }
+
+/// <summary>在线外观的预览图。Scene 是场景外观的整张效果图（2 倍像素）：场景随外观包下载，下载前画不出来。</summary>
+public sealed record OnlinePreviews(byte[]? Background, byte[]? Widget, byte[]? FrameTop, byte[]? Scene);
 
 /// <summary>本地画廊里与某个在线外观的对应关系。</summary>
 public abstract record OnlineThemeStatus
@@ -217,7 +221,7 @@ public sealed class OnlineGallery
         return new GalleryCatalogTheme(
             id, name, ThemeVerification.SanitizedAuthor(author), version, Str(t, "minAppVersion") ?? "0.0.0", tags,
             Str(t, "description") ?? "", path, packageSize, sha, Str(t, "packageDigest"), Str(t, "contentDigest"),
-            Str(t, "signature"), Preview("background"), Preview("widget"), Preview("frameTop"),
+            Str(t, "signature"), Preview("background"), Preview("widget"), Preview("frameTop"), Preview("scene"),
             t.TryGetProperty("animated", out JsonElement an) && an.ValueKind == JsonValueKind.True, appearance);
     }
 
@@ -294,10 +298,10 @@ public sealed class OnlineGallery
     }
 
     /// <summary>
-    /// 下载卡片预览的三张图（背景、挂件、顶边），每张不超过 8 MB；缺的或下载失败的为 null。
+    /// 下载卡片的预览图，每张不超过 8 MB；缺的或下载失败的为 null。
     /// 解码交给界面层（须按卡片尺寸缩小解码）。
     /// </summary>
-    public async Task<(byte[]? Background, byte[]? Widget, byte[]? FrameTop)> FetchPreviewsAsync(
+    public async Task<OnlinePreviews> FetchPreviewsAsync(
         GalleryCatalogTheme theme, CancellationToken ct = default)
     {
         async Task<byte[]?> One(string? path)
@@ -312,7 +316,7 @@ public sealed class OnlineGallery
                 return null;
             }
         }
-        return (await One(theme.PreviewBackground), await One(theme.PreviewWidget), await One(theme.PreviewFrameTop));
+        return new(await One(theme.PreviewBackground), await One(theme.PreviewWidget), await One(theme.PreviewFrameTop), await One(theme.PreviewScene));
     }
 
     /// <summary>相对索引地址解析，只认 http 和 https。</summary>

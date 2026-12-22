@@ -481,7 +481,7 @@ public sealed partial class GalleryPage : Page
         bool official = theme.ClaimsOfficial;
         var preview = new GalleryMiniPreview();
         preview.ApplySettings(theme.Appearance);
-        bool isScene = preview.ShowScene(theme.Appearance, "", vm.UserDir, XamlRoot?.RasterizationScale ?? 1);
+        bool isScene = theme.PreviewScene != null || preview.ShowScene(theme.Appearance, "", vm.UserDir, XamlRoot?.RasterizationScale ?? 1);
 
         var previewHost = new Grid();
         previewHost.Children.Add(preview);
@@ -554,8 +554,7 @@ public sealed partial class GalleryPage : Page
         {
             // 下过的预览图和解码过的图片都有缓存：已缓存时这里同步走完，骨架当帧就撤掉，不闪
             var imgs = await vm.OnlinePreviewsAsync(theme);
-            if (_navigated)
-                await preview.SetOnlineImagesAsync(GalleryViewModel.OnlinePreviewKey(vm.Online, theme), imgs.Background, imgs.Widget, imgs.FrameTop);
+            if (_navigated) await preview.SetOnlineImagesAsync(GalleryViewModel.OnlinePreviewKey(vm.Online, theme), imgs);
         }
         catch (Exception)
         {

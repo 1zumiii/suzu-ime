@@ -280,12 +280,17 @@ public sealed class GalleryMiniPreview : Grid
             image = new SceneImage(bitmap, frame.FullWidth / scale, frame.FullHeight / scale);
             s_scenes[key] = image;
         }
-        _sceneImage.Source = image.Bitmap;
-        _sceneImage.MaxWidth = image.Width;
-        _sceneImage.MaxHeight = image.Height;
+        ShowSceneImage(image.Bitmap, image.Width, image.Height);
+        return true;
+    }
+
+    private void ShowSceneImage(ImageSource source, double width, double height)
+    {
+        _sceneImage.Source = source;
+        _sceneImage.MaxWidth = width;
+        _sceneImage.MaxHeight = height;
         _sceneImage.Visibility = Visibility.Visible;
         _stage.Visibility = Visibility.Collapsed;
-        return true;
     }
 
     public static void ReleaseScenes()
@@ -435,8 +440,18 @@ public sealed class GalleryMiniPreview : Grid
         }
     }
 
-    public async Task SetOnlineImagesAsync(string cacheKey, byte[]? bgBytes, byte[]? widgetBytes, byte[]? frameTopBytes)
+    public async Task SetOnlineImagesAsync(string cacheKey, OnlinePreviews images)
     {
+        if (images.Scene is { Length: > 0 })
+        {
+            var (scene, w, h) = await LoadBytesAsync(cacheKey + "|scene", images.Scene, BackgroundDecodeWidth);
+            if (scene != null && w > 0 && h > 0)
+            {
+                ShowSceneImage(scene, w / 2.0, h / 2.0);
+                return;
+            }
+        }
+        var (bgBytes, widgetBytes, frameTopBytes, _) = images;
         _bgImage.Source = (await LoadBytesAsync(cacheKey + "|bg", bgBytes, BackgroundDecodeWidth)).Image;
 
         if (frameTopBytes is { Length: > 0 })

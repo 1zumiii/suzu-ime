@@ -137,6 +137,18 @@ public sealed class ScenePackageTests : IDisposable
     }
 
     [Fact]
+    public async Task Gallery_scene_theme_works_without_builtin_scenes()
+    {
+        Machine m = await StartAsync("fresh");
+        Assert.Single(m.Vm.SceneChoices);   // 只有“无”
+        await m.Vm.ImportThemeAsync(Path.Combine(AppContext.BaseDirectory, "Resources", "CelestialOrrery.zip"));
+        Assert.StartsWith("my-celestial_orrery-", m.Vm.SceneDraft.Id);
+        Assert.Equal("天界仪轨", m.Vm.SceneSummary);
+        Assert.StartsWith("model-", Assert.Single(m.Files("*.glb")));
+        Assert.Equal(m.Files("*.glb"), m.Current().ModelFiles());
+    }
+
+    [Fact]
     public async Task Bad_packages_are_refused_and_leave_nothing_behind()
     {
         Machine a = await AuthorAsync();

@@ -33,12 +33,12 @@ public sealed partial class GalleryViewModel : PageViewModelBase
 
     // 在线外观的预览图：整个程序运行期间只下一次（同 Mac GalleryOnlineStore.media），切走画廊页再回来不重下。
     // 按“下载源 + id + 版本”记，换源或外观出新版本自然重下；下载失败的不留，下次显示时再试。
-    private readonly Dictionary<string, Task<(byte[]? Background, byte[]? Widget, byte[]? FrameTop)>> _onlinePreviews = new();
+    private readonly Dictionary<string, Task<OnlinePreviews>> _onlinePreviews = new();
 
     public static string OnlinePreviewKey(OnlineGallery online, GalleryCatalogTheme theme) =>
         $"{online.CatalogUrl}|{theme.Id}@{theme.Version}";
 
-    public Task<(byte[]? Background, byte[]? Widget, byte[]? FrameTop)> OnlinePreviewsAsync(GalleryCatalogTheme theme)
+    public Task<OnlinePreviews> OnlinePreviewsAsync(GalleryCatalogTheme theme)
     {
         string key = OnlinePreviewKey(_online, theme);
         if (_onlinePreviews.TryGetValue(key, out var running)) return running;
@@ -47,12 +47,12 @@ public sealed partial class GalleryViewModel : PageViewModelBase
         return task;
     }
 
-    private async Task<(byte[]?, byte[]?, byte[]?)> FetchPreviews(string key, GalleryCatalogTheme theme)
+    private async Task<OnlinePreviews> FetchPreviews(string key, GalleryCatalogTheme theme)
     {
         var r = await _online.FetchPreviewsAsync(theme);
         bool expected(string? path, byte[]? got) => path == null || got != null;
         if (!expected(theme.PreviewBackground, r.Background) || !expected(theme.PreviewWidget, r.Widget)
-            || !expected(theme.PreviewFrameTop, r.FrameTop))
+            || !expected(theme.PreviewFrameTop, r.FrameTop) || !expected(theme.PreviewScene, r.Scene))
         {
             _onlinePreviews.Remove(key);   // 有图没下到：这次先显示已有的，下次再试
         }

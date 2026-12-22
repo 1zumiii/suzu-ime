@@ -327,6 +327,32 @@ public sealed class GalleryTests : IDisposable
     }
 
     [Fact]
+    public async Task Scene_themes_show_their_picture_before_download()
+    {
+        var (h, online) = Online(new
+        {
+            id = "orrery", name = "orrery", author = "1zumiii", version = "1.0.1", minAppVersion = "0.0.0",
+            package = new { path = "packages/x.zip", size = 1, sha256 = "00" }, previews = new { scene = "previews/scene.png" },
+        });
+        h.Files["/suzu/previews/scene.png"] = new byte[] { 1, 2, 3 };
+        await online.LoadAsync();
+        OnlinePreviews images = await online.FetchPreviewsAsync(online.Themes.Single());
+        Assert.Equal(new byte[] { 1, 2, 3 }, images.Scene);
+        Assert.True(images is { Background: null, Widget: null, FrameTop: null });
+    }
+
+    /// <summary>画廊里的天界仪轨原样：场景和模型都在包里，不依赖安装目录。</summary>
+    [Fact]
+    public void Official_scene_package_imports_as_official()
+    {
+        var lib = new ThemeLibrary(_dir);
+        GalleryThemeItem item = lib.Import(Res("CelestialOrrery.zip"));
+        Assert.True(lib.IsVerifiedOfficial(item));
+        Assert.Equal("celestial_orrery", item.Settings.Extras.Text("scene_theme"));
+        Assert.True(File.Exists(Path.Combine(item.Folder, "scenes", "celestial_orrery.json")));
+    }
+
+    [Fact]
     public async Task Official_source_falls_back_to_the_mirror_and_still_checks_the_package()
     {
         byte[] zip = File.ReadAllBytes(Res("SakuraNap.zip"));
@@ -544,7 +570,7 @@ public sealed class GalleryTests : IDisposable
         new(new GalleryThemeMeta { Id = id, Name = id, GalleryId = galleryId }, "", AppearanceFormat.FromFlat(new Dictionary<string, object?>()));
 
     private static GalleryCatalogTheme Remote(string id) =>
-        new(id, id, "", "1.0.0", "0.0.0", Array.Empty<string>(), "", "p.zip", 1, "00", null, null, null, null, null, null, false, null);
+        new(id, id, "", "1.0.0", "0.0.0", Array.Empty<string>(), "", "p.zip", 1, "00", null, null, null, null, null, null, null, false, null);
 
     [Fact]
     public void Merge_keeps_positions_stable_across_download_and_delete()

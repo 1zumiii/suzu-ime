@@ -69,6 +69,7 @@
     <Content Include="..\..\macos\SuzuSettings\Resources\StarlitSnow.zip" Link="Resources\StarlitSnow.zip" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\assets\default-theme\cream-studio.zip" Link="Resources\cream-studio.zip" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\assets\default-theme\cream-studio.json" Link="Resources\cream-studio.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Resources\CelestialOrrery.zip" Link="Resources\CelestialOrrery.zip" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Resources\WinOctopet.zip" Link="Resources\WinOctopet.zip" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
