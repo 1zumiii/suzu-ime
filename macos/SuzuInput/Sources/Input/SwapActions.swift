@@ -44,9 +44,9 @@ extension SuzuInputController {
     }
 
     /// 换词面板收下了这个键。Qt 5 的应用（如微信）只看按键期间有没有上屏或组字，都没有就照样把键写进文字，
-    /// 所以当场送一次空的组字
+    /// 所以当场送一次空的组字。Firefox 不漏键，空组字反而会多触发一次组字结束
     func keepKey(_ offer: CursorSwapper.Offer) {
-        guard !offer.writable else { return }
+        guard !offer.writable, !CursorSwapper.isFirefox(appID) else { return }
         host?.setMarkedText("", selectionRange: NSRange(location: 0, length: 0),
                             replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
     }

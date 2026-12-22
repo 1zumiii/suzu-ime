@@ -54,7 +54,7 @@ final class AXCaretSource: CaretSource {
 
     init(pid: pid_t) {
         self.pid = pid
-        wakesSlowly = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier?.hasPrefix("org.mozilla.") == true
+        wakesSlowly = CursorSwapper.isFirefox(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier)
         app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, Self.timeout)
     }
@@ -189,7 +189,8 @@ final class AXCaretSource: CaretSource {
     }
 
     func canInsert() -> Bool {
-        guard let focused else { return false }
+        // Firefox 自称可写，实际只插入、不删掉选中的原文
+        guard let focused, !wakesSlowly else { return false }
         var settable = DarwinBoolean(false)
         // 问不到时照旧直接写，由写入的结果说明
         return AXUIElementIsAttributeSettable(focused, kAXSelectedTextAttribute as CFString, &settable) != .success || settable.boolValue
@@ -382,11 +383,11 @@ final class CursorSwapper {
 
     private static func nowMs() -> UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
 
-    /// 候选窗内容：替换范围不全相同时在注释里标出各自替换的原文
+    /// 候选窗内容：替换范围不全相同时在注释里写出各自替换的原文
     func page(_ offer: Offer) -> CandidatePage {
         let mixed = Set(offer.ranges.map { "\($0.location):\($0.length)" }).count > 1
         let rows = offer.options.indices.map { i in
-            CandidatePage.Row(text: offer.options[i].text, comment: mixed ? "替 \(offer.originals[i])" : nil,
+            CandidatePage.Row(text: offer.options[i].text, comment: mixed ? offer.originals[i] : nil,
                               label: "\(i + 1)")
         }
         return CandidatePage(rows: rows, highlighted: 0, number: 0, last: true)
@@ -404,6 +405,8 @@ final class CursorSwapper {
                          with: word, typed: offer.writable ? nil : typed) { commit(word) }
         return true
     }
+
+    nonisolated static func isFirefox(_ appID: String?) -> Bool { appID?.hasPrefix("org.mozilla.") == true }
 
     /// 终端：光标与文字不属于可编辑的文本框，替换没有意义，不做光标换词
     static func unsupported(_ appID: String?) -> Bool {
