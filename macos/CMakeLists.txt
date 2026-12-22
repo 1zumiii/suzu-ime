@@ -74,6 +74,7 @@ set(SUZU_INPUT_SOURCES
   SuzuInput/Sources/Input/CaretTracker.swift
   SuzuInput/Sources/Input/CursorSwap.swift
   SuzuInput/Sources/UI/CandidatePanel.swift
+  SuzuInput/Sources/UI/PanelClickArea.swift
   SuzuInput/Sources/UI/BadgeGlyph.swift)
 
 set(SUZU_SETTINGS_SOURCES
@@ -307,6 +308,7 @@ if(SUZU_MAC_FRONTEND_TESTS)
   add_executable(SuzuFrontendChecks
     Tests/FrontendChecks.swift
     Tests/CaretCommitChecks.swift
+    Tests/PanelClickChecks.swift
     SuzuInput/Sources/Core/CoreBridge.swift
     SuzuInput/Sources/Core/CoreRuntime.swift
     SuzuInput/Sources/Core/SuzuCoreApi.c
@@ -316,6 +318,7 @@ if(SUZU_MAC_FRONTEND_TESTS)
     SuzuInput/Sources/Input/HostTextEstimate.swift
     SuzuInput/Sources/Input/CaretTracker.swift
     SuzuInput/Sources/UI/CandidatePanel.swift
+    SuzuInput/Sources/UI/PanelClickArea.swift
     SuzuInput/Sources/UI/BadgeGlyph.swift
     SuzuSettings/Sources/Migration/SquirrelMigrator.swift
     Tests/SkinChecks.swift

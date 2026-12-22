@@ -183,6 +183,7 @@ final class CandidatePanel: NSPanel {
     private var framePieces: SkinFrame.Pieces = [:]
     private let frameView = SkinFrameView()  // 图片边框，盖在候选框上，不裁圆角
     private let list = NSScrollView()
+    private let clicks = PanelClickWindow()  // 只有候选框本体接收点击，挂件与透明处不挡下面的应用
     private let document = CandidateRows()
     private let previous = PanelButton(title: "‹", target: nil, action: nil)
     private let next = PanelButton(title: "›", target: nil, action: nil)
@@ -211,6 +212,9 @@ final class CandidatePanel: NSPanel {
         hidesOnDeactivate = false
         isMovable = false
         isReleasedWhenClosed = false
+        ignoresMouseEvents = true
+        clicks.area.panel = background
+        clicks.area.list = list
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .transient]
 
         container.wantsLayer = true
@@ -427,13 +431,14 @@ final class CandidatePanel: NSPanel {
             document.scrollToVisible(buttons[newPage.highlighted].frame)
             updateHighlightShadow()
         }
-        ignoresMouseEvents = newPage == nil
         if !isVisible { orderFrontRegardless() }
+        if newPage == nil { clicks.orderOut(nil) } else { clicks.cover(box, level: nextLevel) }
         if widgetRect != nil || !framePieces.isEmpty { invalidateShadow() }
     }
 
     func hide() {
         orderOut(nil)
+        clicks.orderOut(nil)
         placement = nil
         onAction = nil
         // A panel outlives the host session. Drop its candidate strings too.
