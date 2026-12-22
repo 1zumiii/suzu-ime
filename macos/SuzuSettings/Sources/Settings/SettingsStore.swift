@@ -653,11 +653,14 @@ final class SettingsStore: ObservableObject {
     }
 
     func finishIndexRebuild(failed: Bool) {
+        let wasRebuilding = isRebuildingIndex
         rebuildTimeoutTask?.cancel()
         rebuildTimeoutTask = nil
         isRebuildingIndex = false
         if failed {
-            AppToast.shared.show("更改未生效，请检查日志", .error)
+            AppToast.shared.show(wasRebuilding ? "词库索引重建失败，请检查日志" : "更改未生效，请检查日志", .error)
+        } else if wasRebuilding {
+            AppToast.shared.show("词库索引已重建", .success)
         }
     }
 

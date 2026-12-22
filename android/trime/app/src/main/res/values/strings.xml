@@ -360,6 +360,7 @@
     <string name="suzu_maintenance">Maintenance</string>
     <string name="suzu_rebuild_index">Rebuild index</string>
     <string name="suzu_rebuild_index_summary">Recreate dictionary indexes without changing learned words or settings.</string>
+    <string name="suzu_rebuild_index_done">Dictionary index rebuilt.</string>
     <string name="suzu_rebuild_index_failed">Could not rebuild the dictionary index.</string>
     <string name="suzu_cat_setup">Setup guide</string>
     <string name="suzu_reopen_setup">Open the setup guide</string>

@@ -221,7 +221,10 @@ public sealed partial class StatusViewModel : PageViewModelBase
         BusyAsync(async () =>
         {
             var (ok, error) = await _service.RebuildIndexAsync();
-            if (!ok) Feedback.Show(FeedbackSeverity.Error, "无法重建词库索引", error ?? "请检查输入法服务是否正在运行。");
+            Feedback.Show(
+                ok ? FeedbackSeverity.Success : FeedbackSeverity.Error,
+                ok ? "已开始重建词库索引" : "无法重建词库索引",
+                ok ? "" : (error ?? "请检查输入法服务是否正在运行。"));
         });
 
     [RelayCommand]

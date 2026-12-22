@@ -39,13 +39,13 @@ public sealed class SettingsBackupTests : IDisposable
     }
 
     [Fact]
-    public async Task Index_rebuild_only_reports_failure()
+    public async Task Index_rebuild_reports_result()
     {
         var (vm, service, feedback) = Create(_home);
         await vm.RebuildIndexCommand.ExecuteAsync(null);
         Assert.Contains("rebuild_index", service.Calls);
         Assert.DoesNotContain("deploy", service.Calls);
-        Assert.Empty(feedback.Items);
+        Assert.Equal(FeedbackSeverity.Success, feedback.Last.Severity);
         service.RebuildError = "offline";
         await vm.RebuildIndexCommand.ExecuteAsync(null);
         Assert.Equal(FeedbackSeverity.Error, feedback.Last.Severity);

@@ -356,6 +356,7 @@
     <string name="suzu_maintenance">維護工具</string>
     <string name="suzu_rebuild_index">重建索引</string>
     <string name="suzu_rebuild_index_summary">重新建立詞庫索引，保留已學詞和設定。</string>
+    <string name="suzu_rebuild_index_done">詞庫索引已重建</string>
     <string name="suzu_rebuild_index_failed">詞庫索引重建失敗</string>
     <string name="suzu_cat_setup">使用引導</string>
     <string name="suzu_reopen_setup">重新開啟使用引導</string>

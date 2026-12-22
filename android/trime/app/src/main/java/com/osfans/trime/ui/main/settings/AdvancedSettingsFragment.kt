@@ -67,7 +67,8 @@ class AdvancedSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInst
                     setOnPreferenceClickListener {
                         val app = context.applicationContext
                         SettingsDeploy.start(viewModel.rime, rebuildIndex = true) { ok ->
-                            if (!ok) app.toast(app.getString(R.string.suzu_rebuild_index_failed))
+                            val msg = if (ok) R.string.suzu_rebuild_index_done else R.string.suzu_rebuild_index_failed
+                            app.toast(app.getString(msg))
                         }
                         true
                     }
