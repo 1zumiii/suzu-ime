@@ -284,7 +284,8 @@ class Writer {
     const std::string key = prefix + e.key;
     std::string value = e.def;
     if (const auto* v = FindField(kv_, key)) {
-      const bool ok = v->kind == Value::String && !v->str.empty() &&
+      // 空串只在选项表里列出时有效（“||” 开头）
+      const bool ok = v->kind == Value::String &&
                       std::string(e.options).find("|" + v->str + "|") != std::string::npos;
       if (!ok) {
         error_ = key + " 的取值无效";

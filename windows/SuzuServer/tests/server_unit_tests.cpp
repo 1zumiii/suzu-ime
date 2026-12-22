@@ -166,6 +166,10 @@ void TestAppearanceStore(const std::filesystem::path& dir) {
   // 校验失败不改文件
   Check(ReadAppearanceJson(user) == saved, "rejected payload leaves file");
 
+  // 设置程序每次都发全部键，没启用的可选项是空串
+  Check(WriteAppearanceJson(user, "{\"experimental_shader\":\"\",\"panel_gradient_end\":\"\",\"scene_theme\":\"\"}",
+                            res) == 0, "empty optional values accepted");
+
   // 方寸绘境：小数、带透明度的颜色、另一套基础样式、分块边框
   Check(WriteAppearanceJson(user, "{\"font_size\":17.5,\"shadow_mode\":\"custom\",\"shadow_color\":\"#010201a9\","
                                   "\"badge_scale\":1.05,\"other_style_saved\":true,\"other_theme\":\"dark\","
