@@ -8,6 +8,7 @@ namespace SuzuSettings.ViewModels;
 public sealed class CanvasView
 {
     public const double Min = 0.25, Max = 4;
+    private const double Keep = 48;  // 平移到头时，候选框至少还露出这么多
     private const double Gap = 20;   // 适合窗口时，画面离边缘至少这么远
 
     public bool IsFit { get; private set; } = true;
@@ -52,7 +53,7 @@ public sealed class CanvasView
 
     /// <summary>
     /// 算出预览图左上角的位置和每像素多少 DIP。width、height 是画布大小，imageW、imageH 是预览图的像素数，
-    /// raster 是屏幕缩放。候选框中心始终留在画布里，不会拖丢。
+    /// raster 是屏幕缩放。平移到头时候选框仍露出一截，不会拖丢，放大后两头也都看得到。
     /// </summary>
     public (double Left, double Top, double Unit) Place(double width, double height, double imageW, double imageH, CanvasPanel panel, double raster)
     {
@@ -69,15 +70,19 @@ public sealed class CanvasView
         }
         else
         {
-            OffsetX = Math.Clamp(OffsetX, -width / 2, width / 2);
-            OffsetY = Math.Clamp(OffsetY, -height / 2, height / 2);
             unit = Zoom / panel.Scale;
+            double maxX = Reach(width, panel.W * unit), maxY = Reach(height, panel.H * unit);
+            OffsetX = Math.Clamp(OffsetX, -maxX, maxX);
+            OffsetY = Math.Clamp(OffsetY, -maxY, maxY);
             left = width / 2 + OffsetX - cx * unit;
             top = height / 2 + OffsetY - cy * unit;
         }
         // 对齐物理像素，文字才不会发虚
         return (Math.Round(left * raster) / raster, Math.Round(top * raster) / raster, unit);
     }
+
+    /// <summary>候选框中心最多能离画布中心多远：整个移出去，只留 Keep 宽的一截。</summary>
+    private static double Reach(double room, double length) => room / 2 + Math.Max(0, length / 2 - Keep);
 
     private static double Within(double room, double center, double length) =>
         Math.Clamp(room / 2 - center, Math.Min(Gap, room - Gap - length), Math.Max(Gap, room - Gap - length));

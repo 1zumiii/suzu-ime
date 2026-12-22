@@ -61,8 +61,20 @@ public class CanvasViewTests
         Assert.Equal(x + 40, Shown(v, 900, 400).X, 0);
         v.PanBy(-5000, 5000);
         var (left, w) = Shown(v, 900, 400);
-        Assert.Equal(0, left + w / 2, 0);
+        Assert.Equal(48, left + w, 0);
         v.PanBy(30, 0);   // 拖过头的部分不攒着
-        Assert.Equal(30, Shown(v, 900, 400).X + 250, 0);
+        Assert.Equal(78, Shown(v, 900, 400).X + 500, 0);
+    }
+
+    [Fact]
+    public void Zoomed_in_view_can_reach_both_ends_of_the_panel()
+    {
+        var v = new CanvasView();
+        v.SetZoom(3.4);   // 候选框 1700 宽，画布只有 640
+        v.PanBy(5000, 0);
+        Assert.True(Shown(v, 640, 380).X > 320);
+        v.PanBy(-9000, 0);
+        var (left, w) = Shown(v, 640, 380);
+        Assert.True(left + w < 320);
     }
 }

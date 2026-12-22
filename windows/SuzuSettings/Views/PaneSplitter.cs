@@ -7,46 +7,43 @@ using Microsoft.UI.Xaml.Media;
 
 namespace SuzuSettings.Views;
 
-/// <summary>上下两块之间的分隔条：拖动或按上下键改高度，双击复位。只报告移动了多少，由页面改行高。</summary>
-public sealed class RowSplitter : UserControl
+/// <summary>两块之间的分隔条：拖动或按方向键改大小，双击复位。只报告移动了多少，由页面改行高或列宽。</summary>
+public sealed class PaneSplitter : UserControl
 {
     private readonly Border _grip = new()
     {
-        Width = 36,
-        Height = 4,
         CornerRadius = new CornerRadius(2),
         Opacity = 0.35,
         HorizontalAlignment = HorizontalAlignment.Center,
         VerticalAlignment = VerticalAlignment.Center,
     };
+    private bool _sideBySide;
     private bool _dragging;
     private double _last;
 
-    public RowSplitter()
+    public PaneSplitter()
     {
-        Height = 12;
         IsTabStop = true;
-        AutomationProperties.SetName(this, "调整画布高度");
-        ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.SizeNorthSouth);
         var area = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
         area.Children.Add(_grip);
         Content = area;
+        Turn();
         ApplyBrush();
         ActualThemeChanged += (_, _) => ApplyBrush();
         PointerEntered += (_, _) => _grip.Opacity = 0.8;
         PointerExited += (_, _) => { if (!_dragging) _grip.Opacity = 0.35; };
         PointerPressed += (_, e) =>
         {
-            _last = e.GetCurrentPoint(null).Position.Y;
+            _last = Along(e);
             _dragging = CapturePointer(e.Pointer);
             e.Handled = true;
         };
         PointerMoved += (_, e) =>
         {
             if (!_dragging) return;
-            double y = e.GetCurrentPoint(null).Position.Y;
-            Moved?.Invoke(y - _last);
-            _last = y;
+            double at = Along(e);
+            Moved?.Invoke(at - _last);
+            _last = at;
         };
         PointerReleased += (_, e) => ReleasePointerCapture(e.Pointer);
         PointerCaptureLost += (_, _) =>
@@ -57,13 +54,42 @@ public sealed class RowSplitter : UserControl
         DoubleTapped += (_, _) => ResetRequested?.Invoke();
         KeyDown += (_, e) =>
         {
-            if (e.Key is not (Windows.System.VirtualKey.Up or Windows.System.VirtualKey.Down)) return;
-            Moved?.Invoke(e.Key == Windows.System.VirtualKey.Up ? -16 : 16);
+            var (back, forward) = _sideBySide
+                ? (Windows.System.VirtualKey.Left, Windows.System.VirtualKey.Right)
+                : (Windows.System.VirtualKey.Up, Windows.System.VirtualKey.Down);
+            if (e.Key != back && e.Key != forward) return;
+            Moved?.Invoke(e.Key == back ? -16 : 16);
             e.Handled = true;
         };
     }
 
-    /// <summary>往下为正，单位 DIP。</summary>
+    /// <summary>隔开的是左右两块，左右拖；默认是上下两块。</summary>
+    public bool SideBySide
+    {
+        get => _sideBySide;
+        set
+        {
+            _sideBySide = value;
+            Turn();
+        }
+    }
+
+    private void Turn()
+    {
+        Width = _sideBySide ? 12 : double.NaN;
+        Height = _sideBySide ? double.NaN : 12;
+        _grip.Width = _sideBySide ? 4 : 36;
+        _grip.Height = _sideBySide ? 36 : 4;
+        ProtectedCursor = InputSystemCursor.Create(_sideBySide ? InputSystemCursorShape.SizeWestEast : InputSystemCursorShape.SizeNorthSouth);
+    }
+
+    private double Along(PointerRoutedEventArgs e)
+    {
+        var p = e.GetCurrentPoint(null).Position;
+        return _sideBySide ? p.X : p.Y;
+    }
+
+    /// <summary>往下、往右为正，单位 DIP。</summary>
     public event Action<double>? Moved;
     public event Action? ResetRequested;
 

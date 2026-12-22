@@ -100,8 +100,8 @@ public sealed partial class MainWindow : Window
             uint dpi = GetDpiForWindow(WindowHandle);
             double scale = dpi >= 48 ? dpi / 96.0 : 1.0;
 
-            int width = (int)Math.Round(1200 * scale);
-            int height = (int)Math.Round(860 * scale);
+            int width = (int)Math.Round(1320 * scale);
+            int height = (int)Math.Round(946 * scale);
 
             DisplayArea? displayArea = DisplayArea.GetFromWindowId(windowId, DisplayAreaFallback.Primary);
             if (displayArea != null)

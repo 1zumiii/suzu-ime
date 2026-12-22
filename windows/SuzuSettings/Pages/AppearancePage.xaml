@@ -14,7 +14,7 @@
         <KeyboardAccelerator Key="Number0" Modifiers="Control" Invoked="FitView_Invoked" />
         <KeyboardAccelerator Key="Delete" Invoked="Delete_Invoked" />
     </Page.KeyboardAccelerators>
-    <Grid x:Name="Root" ColumnSpacing="12" SizeChanged="Root_SizeChanged">
+    <Grid x:Name="Root" SizeChanged="Root_SizeChanged">
         <Grid.RowDefinitions>
             <RowDefinition x:Name="CanvasRow" Height="6*" MinHeight="170" />
             <RowDefinition Height="Auto" />
@@ -23,6 +23,7 @@
         </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
             <ColumnDefinition x:Name="InspectorColumn" Width="340" />
         </Grid.ColumnDefinitions>
 
@@ -95,13 +96,14 @@
             </Grid>
         </Border>
 
-        <ui:RowSplitter x:Name="Splitter" Grid.Row="1" />
+        <ui:PaneSplitter x:Name="Splitter" Grid.Row="1" AutomationProperties.Name="调整画布高度" />
+        <ui:PaneSplitter x:Name="SideSplitter" Grid.Column="1" Grid.RowSpan="3" SideBySide="True" AutomationProperties.Name="调整属性栏宽度" />
 
         <Border Grid.Row="2" Style="{StaticResource SettingsCardStyle}" Padding="12">
             <local:AppearanceStudioPanel x:Name="Studio" />
         </Border>
 
-        <Border x:Name="InspectorCard" Grid.Column="1" Grid.RowSpan="3" Style="{StaticResource SettingsCardStyle}" Padding="0">
+        <Border x:Name="InspectorCard" Grid.Column="2" Grid.RowSpan="3" Style="{StaticResource SettingsCardStyle}" Padding="0">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
