@@ -13,73 +13,14 @@
 
 #include "cursor_swap.h"
 #include "diag_log.h"
+#include "edit_session.h"
 #include "preedit_caret.h"
 #include "key_translator.h"
+#include "range_replace.h"
 
 namespace suzu::win::tip {
 
 namespace {
-
-// 持有一个 COM 引用的小工具，可复制（复制时 AddRef），供编辑会话的回调按值捕获。
-template <typename T>
-class ComRef {
- public:
-  explicit ComRef(T* p) noexcept : p_(p) {
-    if (p_ != nullptr) p_->AddRef();
-  }
-  ComRef(const ComRef& o) noexcept : ComRef(o.p_) {}
-  ComRef& operator=(const ComRef&) = delete;
-  ~ComRef() {
-    if (p_ != nullptr) p_->Release();
-  }
-  T* get() const noexcept { return p_; }
-
- private:
-  T* p_;
-};
-
-// 通用编辑会话：DoEditSession 时调用回调。回调按值持有它要用的一切（快照副本、
-// COM 引用），所以异步执行时也不会引用已经失效的栈变量。从不在编辑锁内做 IPC。
-class LambdaEditSession final : public ITfEditSession {
- public:
-  explicit LambdaEditSession(std::function<void(TfEditCookie)> fn)
-      : fn_(std::move(fn)) {}
-
-  STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
-    if (ppv == nullptr) return E_POINTER;
-    *ppv = nullptr;
-    if (IsEqualIID(riid, IID_IUnknown) ||
-        IsEqualIID(riid, IID_ITfEditSession)) {
-      *ppv = static_cast<ITfEditSession*>(this);
-      AddRef();
-      return S_OK;
-    }
-    return E_NOINTERFACE;
-  }
-
-  STDMETHODIMP_(ULONG) AddRef() override {
-    return ref_count_.fetch_add(1, std::memory_order_relaxed) + 1;
-  }
-
-  STDMETHODIMP_(ULONG) Release() override {
-    const ULONG rem = ref_count_.fetch_sub(1, std::memory_order_acq_rel) - 1;
-    if (rem == 0) delete this;
-    return rem;
-  }
-
-  STDMETHODIMP DoEditSession(TfEditCookie ec) override {
-    try {
-      if (fn_) fn_(ec);
-      return S_OK;
-    } catch (...) {
-      return E_FAIL;
-    }
-  }
-
- private:
-  std::atomic<ULONG> ref_count_{1};
-  std::function<void(TfEditCookie)> fn_;
-};
 
 // Read-only edit session used by ITfTextLayoutSink::OnLayoutChange to
 // reposition the candidate window once hosts like Chromium finish async layout.
@@ -1934,18 +1875,18 @@ bool TextService::ChooseSwapOffer(ITfContext* context, size_t index) {
   const std::wstring replacement = Utf8ToWideStr(opt.text);
   if (replacement.empty() || original.empty() || original.size() >= 30) return false;
 
-  bool replaced = false;
-  auto* session = new (std::nothrow) LambdaEditSession([&](TfEditCookie ec) {
+  // 在编辑会话里找出要换掉的原文。光标必须还在原处、两侧文字与列出候选时一致，否则什么也不改。
+  auto locate = [&](TfEditCookie ec) -> ITfRange* {
     TF_SELECTION sel{};
     ULONG fetched = 0;
     if (FAILED(context->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &fetched)) ||
         fetched != 1 || sel.range == nullptr) {
-      return;
+      return nullptr;
     }
     ITfRange* caret = sel.range;
+    ITfRange* found = nullptr;
     BOOL empty = FALSE;
     std::wstring before, after;
-    // 光标必须还在原处、两侧文字与列出候选时一致，否则什么也不改。
     if (SUCCEEDED(caret->IsEmpty(ec, &empty)) && empty && ReadAroundCaret(ec, caret, before, after)) {
       NormalizeWindow(before, after);
       if (before == want_before && after == want_after) {
@@ -1953,56 +1894,19 @@ bool TextService::ChooseSwapOffer(ITfContext* context, size_t index) {
         ITfRange* range_end = RangeAtOffset(ec, caret, off_end);
         if (range != nullptr && range_end != nullptr &&
             SUCCEEDED(range->ShiftEndToRange(ec, range_end, TF_ANCHOR_END))) {
-          wchar_t buf[32];
-          ULONG got = 0;
-          if (SUCCEEDED(range->GetText(ec, 0, buf, 31, &got)) &&
-              std::wstring(buf, got) == original) {
-            const LONG new_len = static_cast<LONG>(replacement.size());
-            TF_SELECTION ns{};
-            ns.range = range;
-            ns.style.ase = TF_AE_NONE;
-            ns.style.fInterimChar = FALSE;
-            // 先选中要换掉的范围，再在选区处写入：与输入法平时上屏是同一条路径，
-            // 宿主（尤其 Chromium 系）对“直接改任意范围文字”的支持不完整，
-            // 实测只换掉了光标前的一个字。
-            ITfInsertAtSelection* insert = nullptr;
-            if (SUCCEEDED(context->SetSelection(ec, 1, &ns)) &&
-                SUCCEEDED(context->QueryInterface(IID_ITfInsertAtSelection,
-                                                  reinterpret_cast<void**>(&insert))) &&
-                insert != nullptr) {
-              ITfRange* inserted = nullptr;
-              if (SUCCEEDED(insert->InsertTextAtSelection(ec, 0, replacement.c_str(), new_len, &inserted))) {
-                replaced = true;
-                if (inserted != nullptr) {
-                  inserted->Collapse(ec, TF_ANCHOR_END);  // 光标放到新词后面
-                  ns.range = inserted;
-                  context->SetSelection(ec, 1, &ns);
-                }
-              }
-              if (inserted != nullptr) inserted->Release();
-            }
-            if (insert != nullptr) insert->Release();
-            // 后备：宿主不支持在选区处写入时，直接改范围文字。
-            if (!replaced &&
-                SUCCEEDED(range->SetText(ec, 0, replacement.c_str(), new_len))) {
-              range->Collapse(ec, TF_ANCHOR_END);
-              ns.range = range;
-              context->SetSelection(ec, 1, &ns);
-              replaced = true;
-            }
-          }
+          found = range;
+          range = nullptr;
         }
         if (range != nullptr) range->Release();
         if (range_end != nullptr) range_end->Release();
       }
     }
     caret->Release();
-  });
-  if (session == nullptr) return false;
-  HRESULT session_hr = E_FAIL;
-  const HRESULT hr = context->RequestEditSession(client_id_, session, TF_ES_SYNC | TF_ES_READWRITE, &session_hr);
-  session->Release();
-  if (FAILED(hr) || FAILED(session_hr) || !replaced) return false;
+    return found;
+  };
+  last_typing_ms_ = GetTickCount64();  // 替换带来的光标移动不再弹换词候选
+  if (!ReplaceExistingText(context, client_id_, locate, original, replacement)) return false;
+  ipc_client_.NoteHostEdit(kHostEditOther);  // 改的是光标附近的已有文字，核心推算不出来
   PushHostContext(context);  // 替换后更新给 AI 的上文
   return true;
 }
