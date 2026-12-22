@@ -32,7 +32,7 @@ struct AboutView: View {
                                 .font(.callout.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
-                        Text("基于 Rime 的开源本地 AI 拼音输入法。")
+                        Text("开源的本地 AI 拼音输入法。")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -57,7 +57,7 @@ struct AboutView: View {
             } header: {
                 Text("作者与许可")
             } footer: {
-                Text("基于 Rime、llama.cpp 与雾凇拼音等开源项目构建。")
+                Text("感谢 Rime、llama.cpp 与雾凇拼音等开源项目。")
             }
         }
     }

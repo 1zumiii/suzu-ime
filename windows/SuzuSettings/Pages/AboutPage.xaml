@@ -22,7 +22,7 @@
                             VerticalAlignment="Center" />
                     </StackPanel>
                     <TextBlock
-                        Text="基于 Rime 的开源本地 AI 拼音输入法。"
+                        Text="开源的本地 AI 拼音输入法。"
                         Style="{StaticResource CardDescriptionStyle}" />
                 </StackPanel>
             </StackPanel>
@@ -143,7 +143,7 @@
                     <HyperlinkButton Grid.Row="2" Grid.Column="1" Content="NOTICE.md" NavigateUri="https://github.com/1zumiii/suzu-ime/blob/main/NOTICE.md" Padding="0,2" />
                 </Grid>
                 <TextBlock
-                    Text="基于 Rime、llama.cpp 与雾凇拼音等开源项目构建。"
+                    Text="感谢 Rime、llama.cpp 与雾凇拼音等开源项目。"
                     Style="{StaticResource CardDescriptionStyle}" />
             </StackPanel>
         </Border>
