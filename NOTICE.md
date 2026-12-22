@@ -20,9 +20,20 @@
 
 设备同步的密钥交换与加密使用 [Monocypher](https://monocypher.org/) 4.0.3（CC0 或 2-clause BSD，任选其一），源码原样放在 `input-core/third_party/monocypher/`，许可证见同目录的 `LICENCE.md`。
 
-## 输入法配置
+## 输入方案与工具
 
-`core/addons/` 的方案工具移植自雾凇拼音 [rime-ice](https://github.com/iDvel/rime-ice) 的 Lua 脚本（GPL-3.0），文件开头注明了出处。Rime 的配置约定也来自雾凇拼音。
+拼音切分、词典查询与配置合并由 Suzu 自研的输入引擎完成，输入方案与词典格式沿用 [Rime](https://rime.im) 的约定。
+
+- 内置输入方案、英文词库与 Emoji 词表来自雾凇拼音 [rime-ice](https://github.com/iDvel/rime-ice)（GPL-3.0），经改动后随安装包分发。
+- `core/addons/` 的方案工具主要移植自雾凇拼音的 Lua 脚本（GPL-3.0），文件开头注明了出处。
+- 部件拆字的方案、词典与辅码过滤来自 [rime-radical-pinyin](https://github.com/mirtlecn/rime-radical-pinyin)（GPL-3.0）。
+- `shared/opencc/` 的简繁转换词表来自 [OpenCC](https://github.com/BYVoid/OpenCC)（Apache-2.0）。
+
+## 词库与语法模型
+
+- 默认词库来自白霜拼音 [rime-frost](https://github.com/gaboolic/rime-frost)（GPL-3.0），随安装包分发。
+- 可选下载的词库，来源与许可证见 [dicts.json](dicts.json)。
+- 可选下载的万象语法模型来自 [rime-wanxiang-data](https://github.com/amzxyz/rime-wanxiang-data)（作者 amzxyz，CC BY 4.0），未作修改。
 
 ## 模型
 

@@ -367,7 +367,9 @@ Suzu 最初基于 [rime-llm-rerank](https://github.com/zhanghaozhecn/rime-llm-re
 
 Android 前端独立分叉自 [Trime（同文输入法）](https://github.com/osfans/trime)。
 
-感谢 Rime、同文输入法及相关开源项目的开发者与贡献者。
+Suzu 3.0.0 起使用自研输入引擎，输入方案与词典格式沿用 [Rime](https://rime.im) 的约定。内置工具移植自[雾凇拼音](https://github.com/iDvel/rime-ice)，默认词库来自[白霜拼音](https://github.com/gaboolic/rime-frost)，本地推理使用 [llama.cpp](https://github.com/ggml-org/llama.cpp)。
+
+感谢以上项目及 Rime 社区的开发者与贡献者。
 
 完整署名及来源说明见 [NOTICE.md](NOTICE.md)。
 
