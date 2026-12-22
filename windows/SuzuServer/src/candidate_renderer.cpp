@@ -514,10 +514,16 @@ void CandidateRenderer::ShowModeToast(bool ascii_mode) {
   has_rows_ = false;
   const float box_w = std::max(tm.width + pad_x * 2.0f, 36.0f * s);
   const float box_h = std::max(tm.height + pad_y * 2.0f, 32.0f * s);
-  toast_x_ = (box_w - tm.width) * 0.5f;
-  toast_y_ = (box_h - tm.height) * 0.5f;
   width_ = static_cast<int>(std::ceil(box_w));
   height_ = static_cast<int>(std::ceil(box_h));
+  // 只有一个字，按笔画的实际范围居中：字体在字的上下留白不等，按行高居中会偏低
+  toast_x_ = (width_ - tm.width) * 0.5f;
+  toast_y_ = (height_ - tm.height) * 0.5f;
+  DWRITE_OVERHANG_METRICS ink{};
+  if (SUCCEEDED(toast_layout_->GetOverhangMetrics(&ink))) {
+    toast_x_ = (width_ - (toast_layout_->GetMaxWidth() + ink.right - ink.left)) * 0.5f;
+    toast_y_ = (height_ - (toast_layout_->GetMaxHeight() + ink.bottom - ink.top)) * 0.5f;
+  }
   if (scene_ != nullptr) {
     toast_list_ = {};
     toast_list_.canvas_w = toast_list_.panel_w = width_;
