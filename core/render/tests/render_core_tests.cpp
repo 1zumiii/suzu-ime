@@ -681,16 +681,18 @@ void PutU32(std::string& s, uint32_t v) {
   for (int i = 0; i < 4; ++i) s += static_cast<char>((v >> (8 * i)) & 0xFF);
 }
 
-// 一个朝向观察者的红色三角形
-std::string MakeGlb(uint32_t count, const std::string& material_extra = "") {
+// 一个朝向观察者的红色三角形，copies 为叠放几份
+std::string MakeGlb(uint32_t count, const std::string& material_extra = "", int copies = 1) {
   std::string bin;
   for (float f : {-1.0f, -1.0f, 0.0f, 1.0f, -1.0f, 0.0f, 0.0f, 1.0f, 0.0f}) {
     uint32_t u = 0;
     std::memcpy(&u, &f, 4);
     PutU32(bin, u);
   }
+  std::string prims;
+  for (int i = 0; i < copies; ++i) prims += std::string(i > 0 ? "," : "") + R"({"attributes":{"POSITION":0},"material":0})";
   std::string js =
-      R"({"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0,"scale":[3,3,3]}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"material":0}]}],)"
+      R"({"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0,"scale":[3,3,3]}],"meshes":[{"primitives":[)" + prims + R"(]}],)"
       R"("materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]})" + material_extra +
       R"(}],"accessors":[{"bufferView":0,"componentType":5126,"type":"VEC3","count":)" + std::to_string(count) +
       R"(}],"bufferViews":[{"buffer":0,"byteLength":36}],"buffers":[{"byteLength":36}]})";
@@ -778,6 +780,101 @@ void TestSceneModelRepaint() {
   CHECK(r.Render(s, px) && r.LastFrameRebaked() && same_as_fresh());
 }
 
+// 主题可能来自别人：再极端的光环和模型，一帧也要画得完，画布也不超过平台的上限
+void TestSceneLimits() {
+  using namespace suzu::render;
+  // 叠了很多层的模型读取时就拒绝
+  Mesh m;
+  std::string err;
+  CHECK(LoadGlb(MakeGlb(3, "", 50), m, err));
+  CHECK(!LoadGlb(MakeGlb(3, "", 100), m, err) && err.find("overlapping") != std::string::npos);
+
+  // 重复键照样报错，键再多也不慢；值太多直接拒绝
+  auto wrap = [](std::string js) {
+    while (js.size() % 4 != 0) js += ' ';
+    std::string g("glTF", 4);
+    auto u32 = [&](uint32_t v) { for (int i = 0; i < 4; ++i) g += static_cast<char>(v >> (8 * i)); };
+    u32(2), u32(static_cast<uint32_t>(20 + js.size())), u32(static_cast<uint32_t>(js.size())), u32(0x4E4F534Au);
+    return g + js;
+  };
+  std::string keys;
+  for (int i = 0; i < 40; ++i) keys += "\"k" + std::to_string(i) + "\":0,";
+  CHECK(!LoadGlb(wrap("{" + keys + "\"z\":0}"), m, err) && err.find("duplicate") == std::string::npos);
+  for (const char* dup : {"k3", "k15", "k16", "k39"}) {
+    CHECK(!LoadGlb(wrap("{" + keys + "\"" + dup + "\":0}"), m, err) && err.find("duplicate") != std::string::npos);
+  }
+  std::string zeros = "[0";
+  for (int i = 0; i < 200000; ++i) zeros += ",0";
+  CHECK(!LoadGlb(wrap("{\"a\":" + zeros + "]}"), m, err) && err.find("too many values") != std::string::npos);
+
+  // 一段弧长过相邻两段的间隔时，多出来的部分被下一段盖住：画出来与刚好相接的一样
+  Scene s = MakeScene();
+  SceneRing ring{};
+  ring.x = 200, ring.y = 80, ring.rx = 150, ring.ry = 60, ring.width = 3;
+  ring.color = Rgba{255, 255, 255, 255};
+  ring.count = 4, ring.arc = 6.2831853f;
+  s.rings.push_back(ring);
+  SceneRenderer r;
+  std::vector<uint8_t> full, joined;
+  CHECK(r.Render(s, full));
+  s.rings[0].count = 1;
+  CHECK(r.Render(s, joined));
+  int off = 0;  // 前后半圈交界处，折线的分点不同会差几个像素
+  for (size_t i = 1; i < full.size(); i += 4) off += std::abs(int{full[i]} - int{joined[i]}) > 30;
+  CHECK(off < 100);
+
+  // 远超预算的光环：柔光收窄，但线本身还在
+  ring.count = 120, ring.glow = 160, ring.width = 8;
+  s.rings.assign(8, ring);
+  CHECK(r.Render(s, full));
+  CHECK(PixelAt(s, full, 200, 140, 1) > 200);
+
+  // 半透明多少都由形状决定谁在最上面，50% 前后不突变
+  int last = -1;
+  for (float opacity : {0.54f, 0.52f, 0.5f, 0.48f, 0.46f}) {
+    Scene p = MakeScene();
+    p.elements.pop_back();
+    p.elements[0].elevation = 10, p.elements[0].material.opacity = opacity;
+    p.ambient = LinearColor{0.8f, 0.8f, 0.8f};
+    p.lights.push_back(SceneLight{Vec3{200, 80, 100}, 0, 0, LinearColor{0.5f, 0.5f, 0.5f}});
+    CHECK(r.Render(p, full));
+    const int v = PixelAt(p, full, 200, 80, 1) * 255 / PixelAt(p, full, 200, 80, 3);
+    CHECK(last < 0 || std::abs(v - last) <= 4);
+    last = v;
+  }
+
+  // 模型也一样：伸出底板外、底板投影落得到的地方，变透明不会突然变暗
+  auto flat = std::make_shared<Mesh>();
+  CHECK(LoadGlb(MakeGlb(3), *flat, err));
+  last = -1;
+  for (float opacity : {0.54f, 0.52f, 0.5f, 0.48f, 0.46f}) {
+    auto m2 = std::make_shared<Mesh>(*flat);
+    for (auto& p : m2->parts) p.material.opacity = opacity;
+    Scene p = MakeScene();
+    p.elements.pop_back();
+    p.elements[0].elevation = 30;
+    p.ambient = LinearColor{0.8f, 0.8f, 0.8f};
+    p.lights.push_back(SceneLight{Vec3{200, 0, 150}, 0, 0, LinearColor{0.5f, 0.5f, 0.5f}});
+    SceneModel model{};
+    model.mesh = m2, model.x = 200, model.y = p.elements[0].rect.bottom + 4.0f, model.radius = 30;
+    p.models.push_back(model);
+    CHECK(r.Render(p, full));
+    const int at = static_cast<int>(p.elements[0].rect.bottom) + 6;
+    const int v = PixelAt(p, full, 200, at, 2) * 255 / PixelAt(p, full, 200, at, 3);
+    CHECK(last < 0 || std::abs(v - last) <= 6);
+    last = v;
+  }
+
+  CanvasMargins edge{100, 100, 300, 100};
+  CHECK(!FitMargins(400, 300, 400000, edge) && edge.right == 300);
+  CHECK(FitMargins(400, 300, 200000, edge));
+  CHECK((400 + edge.left + edge.right) * (300 + edge.top + edge.bottom) <= 200000);
+  CHECK((400 + edge.left + edge.right) * (300 + edge.top + edge.bottom) > 196000);
+  CHECK(std::abs(edge.right - edge.left * 3) <= 3);
+  edge = {5000, 0, 5000, 0};
+  CHECK(FitMargins(400, 10, 1u << 30, edge) && 400 + edge.left + edge.right <= 8192);
+}
+
 void TestSceneThemeStrictAndBinding() {
   using namespace suzu::render;
   const std::string head = R"({"version":1,"name":"t","materials":{"a":{"base":"#808080"},"b":{"base":"#000000","emission":{"color":"#00FFFF"}}},)";
@@ -822,6 +919,30 @@ void TestSceneThemeStrictAndBinding() {
     CHECK(r.left > first.scene.elements[1].rect.left);
     CHECK(std::fabs(second.scene.lights[0].position.x - (r.left + r.right) * 0.5f) < 0.01f);
   }
+
+  // 纯黑的底板也能换颜色；写成 0.05 的下限不会因为浮点误差被拒绝
+  {
+    SceneTheme black;
+    CHECK(LoadSceneTheme(R"({"version":1,"name":"t","materials":{"a":{"base":"#000000"},"b":{"base":"#808080"}},"slots":{"panel":{"material":"a"},"selected":{"material":"b"}},)"
+                         R"("halos":[{"size":[0.05,0.05],"color":"#FFFFFF"}]})", glb, black, err));
+    SceneAdjust red;
+    red.recolor = true;
+    red.panel = Rgba{255, 64, 64, 255};
+    red.selected = black.selected_color;
+    black.Adjust(red);
+    CHECK(std::fabs(black.panel.material.base.r - 1.0f) < 1e-3f && black.panel.material.base.g < 0.1f);
+  }
+
+  // 画布有上限时裁外扩，候选框还在原来的位置
+  SceneFrame tight;
+  const size_t room = static_cast<size_t>(first.scene.width) * first.scene.height * 3 / 4;
+  snap.highlighted = 0;
+  CHECK(BuildScene(session.Build(snap, ap, 2.0f, measure), t, 2.0f, 0.0, tight, room) && tight.clipped && !first.clipped);
+  CHECK(static_cast<size_t>(tight.scene.width) * tight.scene.height <= room && tight.scene.elements.size() == 2);
+  if (tight.scene.elements.size() == 2) {
+    CHECK(std::fabs((tight.scene.elements[0].rect.top - tight.origin_y) - (first.scene.elements[0].rect.top - first.origin_y)) < 0.01f);
+  }
+  snap.highlighted = 1;
 
   // 用户调整：颜色没变时材质原样；换色保留发光强度；速度为 0 时不再需要动画
   CHECK(t.selected_color.g == 255 && t.selected_color.r == 0 && t.panel_color.r == 0x80 && t.panel_color.a == 255);
@@ -971,6 +1092,7 @@ int main() {
   TestSceneOverlays();
   TestGlbImport();
   TestSceneModelRepaint();
+  TestSceneLimits();
   TestSceneThemeStrictAndBinding();
   TestHitRegions();
   if (g_failed == 0) {

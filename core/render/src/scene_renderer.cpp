@@ -469,7 +469,8 @@ void SceneRenderer::RasterElement(const Scene& s, int index) {
         const float g = 1.0f + n * base_grain;
         base = LinearColor{base.r * g, base.g * g, base.b * g};
       }
-      Cover(x, y, k, base, nx, ny, m.roughness, index, k > 0.5f);
+      // 谁在最上面只看形状盖住多少，与材质透明多少无关：半透明的底板也不该被自己的投影压暗
+      Cover(x, y, k, base, nx, ny, m.roughness, index, shape > 0.5f);
       // 中心的发光路径更长，略亮于边缘
       if (light != nullptr) {
         AddScaled(light->At(x, y), m.gradient ? Mix(m.emission, m.emission_end, at) : m.emission,
@@ -584,6 +585,7 @@ void SceneRenderer::RasterModel(const Scene& s, const SceneModel& model) {
     for (int x = x0; x < x1; ++x) {
       LinearColor base{}, glow{};
       float nx = 0.0f, ny = 0.0f, rough = 0.0f, k = 0.0f;
+      int hits = 0;
       for (int sy = 0; sy < samples; ++sy) {
         for (int sx = 0; sx < samples; ++sx) {
           const Sample& t = tile[static_cast<size_t>((y - y0) * samples + sy) * tw +
@@ -596,13 +598,14 @@ void SceneRenderer::RasterModel(const Scene& s, const SceneModel& model) {
           ny += t.ny * m.opacity;
           rough += m.roughness * m.opacity;
           k += m.opacity;
+          ++hits;
         }
       }
       if (k <= 0.0f) continue;
       const float inv = 1.0f / k;
       const float cover = k / static_cast<float>(samples * samples);
       Cover(x, y, cover, LinearColor{base.r * inv, base.g * inv, base.b * inv}, nx * inv, ny * inv, rough * inv, top,
-            cover > 0.5f);
+            hits * 2 > samples * samples);
       if (light != nullptr) AddScaled(light->At(x, y), glow, 1.0f / static_cast<float>(samples * samples));
     }
   }
