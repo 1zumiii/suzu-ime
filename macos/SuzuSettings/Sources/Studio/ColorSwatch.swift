@@ -1,11 +1,10 @@
 import SwiftUI
 
-/// 圆形取色按钮，点开系统调色板。系统的 ColorPicker 是胶囊形，放进工具条里又多套一层框
+/// 圆形取色按钮，点开系统调色板。系统的 ColorPicker 是胶囊形
 struct HexColorPicker: NSViewRepresentable {
     let title: String
     let hex: String
     let opacity: Bool
-    var size: CGFloat = 18
     let set: (String) -> Void
     @Environment(\.isEnabled) private var enabled
 
@@ -21,7 +20,7 @@ struct HexColorPicker: NSViewRepresentable {
         view.refresh()
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: ColorSwatch, context: Context) -> CGSize? { CGSize(width: size, height: size) }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: ColorSwatch, context: Context) -> CGSize? { CGSize(width: 18, height: 18) }
 }
 
 final class ColorSwatch: NSControl {

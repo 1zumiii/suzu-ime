@@ -5,8 +5,6 @@ import SwiftUI
 @Observable
 final class CanvasState {
     fileprivate(set) var zoom = 1.0
-    /// 选中的元素在画布上的范围，y 向下；没有或正在拖动时为 nil
-    fileprivate(set) var selection: CGRect?
     /// 还没有画出第一帧
     fileprivate(set) var loading = true
     @ObservationIgnored fileprivate weak var view: StudioCanvasView?
@@ -200,17 +198,11 @@ final class StudioCanvasView: NSView {
         if let hover, hover != studio.selected { outline(hover, strong: false) }
         outline(studio.selected, strong: true)
         marks.needsDisplay = true
-        publish()
     }
 
     private func publish() {
-        let mine = shown.filter { $0.target == studio.selected }.map { toStage($0.rect) }
-        let rect = drag != nil || pan != nil ? nil : mine.reduce(nil as CGRect?) { $0?.union($1) ?? $1 }
         let zoom = viewport.zoom
-        DispatchQueue.main.async { [state] in
-            if state.zoom != zoom { state.zoom = zoom }
-            if state.selection != rect { state.selection = rect }
-        }
+        DispatchQueue.main.async { [state] in if state.zoom != zoom { state.zoom = zoom } }
     }
 
     // MARK: 点选和拖动
@@ -250,7 +242,6 @@ final class StudioCanvasView: NSView {
         guard let presented, let r = shown.last(where: { $0.target == target }) else { return }
         let q = toCanvas(p), base = r.part?.center ?? r.rect.origin   // 灯光标记可能被挪到边上，仍按灯的真实位置算，拖起来不会跳
         drag = Drag(target: target, region: r, grab: CGPoint(x: q.x - base.x, y: q.y - base.y), pin: origin, box: presented.box, click: click)
-        publish()
     }
 
     fileprivate func press(at p: CGPoint, time: TimeInterval) {
