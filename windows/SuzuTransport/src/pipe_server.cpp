@@ -148,6 +148,24 @@ TransportStatus PipeConnection::RecvFrame(protocol::Frame& out_frame,
   return st;
 }
 
+TransportStatus PipeConnection::RecvLatestFrame(protocol::Frame& out_frame,
+                                                uint32_t timeout_ms, bool pump_messages) {
+  TransportStatus st = RecvFrame(out_frame, timeout_ms, pump_messages);
+  while (st == TransportStatus::kOk) {
+    if (auto next = decoder_.PopFrame()) {
+      out_frame = std::move(*next);
+      continue;
+    }
+    DWORD avail = 0;
+    if (!PeekNamedPipe(static_cast<HANDLE>(handle_), nullptr, 0, nullptr, &avail, nullptr) ||
+        avail == 0) {
+      break;  // 断开留给随后的发送去发现
+    }
+    st = RecvFrame(out_frame, 250);
+  }
+  return st;
+}
+
 TransportStatus PipeConnection::SendFrame(uint16_t message_type,
                                           uint32_t request_id,
                                           const std::vector<uint8_t>& payload,

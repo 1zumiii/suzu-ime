@@ -19,6 +19,10 @@ constexpr UINT_PTR kPendingTimerId = 1;
 constexpr UINT kPendingTimeoutMs = 150;
 constexpr UINT_PTR kToastTimerId = 2;
 constexpr UINT kToastTimeoutMs = 850;
+constexpr UINT_PTR kReplyTimerId = 4;
+// 这么久没有任何回复才认定服务端失去响应。进程退出会立即得到通知，不等这个时限。
+constexpr UINT kReplyTimeoutMs = 300;
+constexpr UINT kMsgReply = WM_APP + 1;
 
 std::mutex g_wnd_class_mu;
 // DllMain 在加载器锁下写入，不能加锁，所以用原子量。
@@ -113,29 +117,20 @@ void CandidateWindow::Present(const protocol::SnapshotResponse& snapshot, RECT a
   mi.cbSize = sizeof(mi);
   GetMonitorInfoW(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST), &mi);
   render::Request options{DpiForAnchor(anchor), toast, UINT(mi.rcWork.right - mi.rcWork.left)};
-  KillTimer(hwnd_, kFrameTimer);
-  if (!Request(snapshot, options)) {
-    // 服务端无响应时不要让每次按键都再等一次超时。
+  if (pending_show_) SetTimer(hwnd_, kPendingTimerId, kPendingTimeoutMs, nullptr);
+  if (toast_mode_) SetTimer(hwnd_, kToastTimerId, kToastTimeoutMs, nullptr);
+  if (!Submit(snapshot, options)) {
+    // 服务端不在时不要让每次按键都再试一次连接。
     if (retry_after_ <= GetTickCount64()) retry_after_ = GetTickCount64() + 500;
     Disconnect();
-    if (!Fallback(snapshot, options)) return Hide();
-  } else if (!width_) {
-    return Hide();  // 用户关闭了预编辑行，当前没有候选
-  } else if (poll_) {
-    SetTimer(hwnd_, kFrameTimer, 16, nullptr);
+    ShowFallback(snapshot, options);
   }
-  if (pending_show_) {
-    SetTimer(hwnd_, kPendingTimerId, kPendingTimeoutMs, nullptr);
-  } else {
-    SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-  }
-  if (toast_mode_) SetTimer(hwnd_, kToastTimerId, kToastTimeoutMs, nullptr);
 }
 
-bool CandidateWindow::Request(const protocol::SnapshotResponse& snapshot, render::Request options) {
+bool CandidateWindow::Submit(const protocol::SnapshotResponse& snapshot,
+                             const render::Request& options) {
   using transport::TransportStatus;
-  if (view_ && !pipe_.IsPeerAlive()) Disconnect();
+  if (pipe_.IsConnected() && !pipe_.IsPeerAlive()) Disconnect();
   if (!pipe_.IsConnected()) {
     if (GetTickCount64() < retry_after_) return false;
 #ifdef SUZU_RENDER_TEST
@@ -143,7 +138,8 @@ bool CandidateWindow::Request(const protocol::SnapshotResponse& snapshot, render
 #else
     const auto name = transport::BuildDefaultInputPipeName() + render::kSuffix;
 #endif
-    if (pipe_.Connect(name, 8, 0) != TransportStatus::kOk) return false;
+    if (pipe_.Connect(name, 8, 0) != TransportStatus::kOk ||
+        pipe_.StartAsyncRecv(hwnd_, kMsgReply) != TransportStatus::kOk) return false;
   }
   protocol::SnapshotResponse display;
   display.candidates = snapshot.candidates;
@@ -157,18 +153,45 @@ bool CandidateWindow::Request(const protocol::SnapshotResponse& snapshot, render
     return false;
   const auto* bytes = reinterpret_cast<const uint8_t*>(&options);
   payload.insert(payload.end(), bytes, bytes + sizeof(options));
-  protocol::Frame response;
-  ++request_;
-  if (pipe_.SendFrame(render::kDraw, request_, payload, 10) != TransportStatus::kOk ||
-      pipe_.RecvFrame(response, view_ ? 20 : 50) != TransportStatus::kOk ||
-      response.header.message_type != render::kReady ||
-      response.header.request_id != request_ || response.payload.size() != sizeof(render::Reply))
+  // 管道缓冲 64 KB，写入即返回；写不进去说明服务端早已不读。
+  if (pipe_.SendFrame(render::kDraw, ++request_, payload, 10) != TransportStatus::kOk)
     return false;
+  // 已在等待时不重新计时，否则连续打字会让失去响应的服务端永远不被发现。
+  if (!awaiting_) SetTimer(hwnd_, kReplyTimerId, kReplyTimeoutMs, nullptr);
+  awaiting_ = true;
+  display_ = std::move(display);
+  options_ = options;
+  return true;
+}
+
+void CandidateWindow::OnReply() {
+  using transport::TransportStatus;
+  // 不在等待时也可能收到通知（服务端退出、隐藏前投递的消息）：保留现有画面即可。
+  while (awaiting_) {
+    protocol::Frame frame;
+    const TransportStatus st = pipe_.TryRecvFrame(frame);
+    if (st == TransportStatus::kTimeout) return;
+    if (st != TransportStatus::kOk || !Accept(frame)) return GiveUp();
+  }
+}
+
+bool CandidateWindow::Accept(const protocol::Frame& frame) {
+  const uint32_t id = frame.header.request_id;
+  if (frame.header.message_type != render::kReady ||
+      frame.payload.size() != sizeof(render::Reply) ||
+      static_cast<int32_t>(id - shown_) <= 0 || static_cast<int32_t>(request_ - id) < 0)
+    return false;
+  const bool newest = id == request_;
+  if (newest) {
+    awaiting_ = false;
+    KillTimer(hwnd_, kReplyTimerId);
+  } else {
+    SetTimer(hwnd_, kReplyTimerId, kReplyTimeoutMs, nullptr);
+  }
   render::Reply info{};
-  memcpy(&info, response.payload.data(), sizeof(info));
-  poll_ = info.poll != 0;
+  memcpy(&info, frame.payload.data(), sizeof(info));
   if (!info.visible) {
-    width_ = 0;
+    if (newest) Hide();  // 用户关闭了预编辑行，当前没有候选
     return true;
   }
   if (!view_) {
@@ -179,14 +202,37 @@ bool CandidateWindow::Request(const protocol::SnapshotResponse& snapshot, render
     CloseHandle(h);
     if (!view_) return false;
   }
-  // 动画可能恰在拷贝期间翻页，最多再取一次。
-  if (ReadFrame()) return true;
-  return ReadFrame();
+  // 较早的请求画好了也先换上：打字比绘制快时画面仍会前进。服务端已开始画更新的
+  // 内容时取不到，等下一条回复。最新的一帧可能恰在拷贝期间被动画翻页，再取一次。
+  if (!ReadFrame(id) && (!newest || !ReadFrame(id))) return !newest;
+  if (info.poll) SetTimer(hwnd_, kFrameTimer, 16, nullptr);
+  else KillTimer(hwnd_, kFrameTimer);
+  ShowIfPlaced();
+  return true;
 }
 
-bool CandidateWindow::ReadFrame() {
+void CandidateWindow::GiveUp() {
+  retry_after_ = GetTickCount64() + 500;
+  Disconnect();
+  ShowFallback(display_, options_);
+}
+
+void CandidateWindow::ShowFallback(const protocol::SnapshotResponse& snapshot,
+                                   const render::Request& options) {
+  if (!Fallback(snapshot, options)) return Hide();
+  content_ = true;
+  ShowIfPlaced();
+}
+
+void CandidateWindow::ShowIfPlaced() {
+  if (pending_show_) return;  // 还不知道光标在哪，等 Reposition
+  SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
+
+bool CandidateWindow::ReadFrame(uint32_t request) {
   render::Layout l{};
-  if (!render::Copy(*view_, sequence_, request_, l, [&](UINT w, UINT h) {
+  if (!render::Copy(*view_, sequence_, request, l, [&](UINT w, UINT h) {
         return EnsureDib(nullptr, w, h) ? bits_ : nullptr;
       })) return false;
   margin_left_ = l.left;
@@ -195,6 +241,8 @@ bool CandidateWindow::ReadFrame() {
   margin_bottom_ = l.bottom;
   width_ = l.width - l.left - l.right;
   height_ = l.height - l.top - l.bottom;
+  shown_ = request;
+  content_ = true;
   POINT pos = ComputeWindowPos(last_anchor_, width_, height_);
   POINT src{};
   SIZE size{dib_w_, dib_h_};
@@ -253,11 +301,16 @@ bool CandidateWindow::Fallback(const protocol::SnapshotResponse& snapshot, rende
 }
 
 void CandidateWindow::Poll() {
-  if (view_ && sequence_ != view_->sequence) ReadFrame();
+  if (view_ && sequence_ != view_->sequence) ReadFrame(shown_);
 }
 
 void CandidateWindow::Disconnect() {
-  if (hwnd_) KillTimer(hwnd_, kFrameTimer);
+  if (hwnd_) {
+    KillTimer(hwnd_, kFrameTimer);
+    KillTimer(hwnd_, kReplyTimerId);
+  }
+  awaiting_ = false;
+  shown_ = request_;  // 旧连接上的请求全部作废
   if (view_) UnmapViewOfFile(view_);
   view_ = nullptr;
   sequence_ = 0;
@@ -266,7 +319,7 @@ void CandidateWindow::Disconnect() {
 
 void CandidateWindow::Hide() {
   Disconnect();
-  pending_show_ = toast_mode_ = has_last_anchor_ = false;
+  pending_show_ = toast_mode_ = has_last_anchor_ = content_ = false;
   if (hwnd_) {
     KillTimer(hwnd_, kPendingTimerId);
     KillTimer(hwnd_, kToastTimerId);
@@ -276,7 +329,7 @@ void CandidateWindow::Hide() {
 
 void CandidateWindow::Destroy() {
   Disconnect();
-  pending_show_ = toast_mode_ = has_last_anchor_ = false;
+  pending_show_ = toast_mode_ = has_last_anchor_ = content_ = false;
   if (hwnd_) {
     HWND h = hwnd_;
     hwnd_ = nullptr;
@@ -319,6 +372,15 @@ void CandidateWindow::PlaceAt(const RECT& anchor_rect,
 
 void CandidateWindow::Reposition(const RECT& anchor_rect) {
   if (hwnd_ == nullptr) {
+    return;
+  }
+  if (!content_) {
+    if (!awaiting_) return;
+    // 第一帧还在画：记下位置，画好直接显示在这里。
+    last_anchor_ = anchor_rect;
+    has_last_anchor_ = true;
+    pending_show_ = false;
+    KillTimer(hwnd_, kPendingTimerId);
     return;
   }
   const bool visible = IsWindowVisible(hwnd_) != FALSE;
@@ -425,6 +487,16 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd,
     }
     return 0;
   }
+  if (self && msg == kMsgReply) {
+    self->OnReply();
+    return 0;
+  }
+  if (self && msg == WM_TIMER && wparam == kReplyTimerId) {
+    KillTimer(hwnd, kReplyTimerId);
+    self->OnReply();  // 线程自己卡住过时，回复可能已经到了
+    if (self->awaiting_) self->GiveUp();
+    return 0;
+  }
   if (self && msg == WM_TIMER && wparam == kFrameTimer) {
     self->Poll();
     return 0;
@@ -445,6 +517,7 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd,
       self->Disconnect();
       self->pending_show_ = false;
       self->toast_mode_ = false;
+      self->content_ = false;
     }
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
     return DefWindowProcW(hwnd, msg, wparam, lparam);

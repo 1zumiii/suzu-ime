@@ -38,7 +38,8 @@ static void HandleRender(transport::PipeConnection& conn, const std::wstring& us
   std::vector<uint8_t> reply(sizeof(info));
   while (!conn.IsStopRequested()) {
     protocol::Frame msg;
-    if (conn.RecvFrame(msg, frame.view ? INFINITE : 1000, true) != TransportStatus::kOk ||
+    // 输入法不等绘制完成就会发来下一条；积压时只画最新的。
+    if (conn.RecvLatestFrame(msg, frame.view ? INFINITE : 1000, true) != TransportStatus::kOk ||
         msg.header.message_type != render::kDraw ||
         msg.payload.size() < sizeof(render::Request)) return;
     render::Request options{};

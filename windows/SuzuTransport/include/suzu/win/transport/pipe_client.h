@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -33,8 +34,18 @@ class PipeClient {
                             uint32_t timeout_ms);
   TransportStatus RecvFrame(protocol::Frame& out_frame, uint32_t timeout_ms);
 
+  // 异步收帧，供不能等待的界面线程使用：有数据到达或对端断开时向 hwnd 投递 msg，
+  // 收到后调用 TryRecvFrame 直到返回 kTimeout（还没有完整的帧）。
+  // 调用后本连接不能再用 RecvFrame。Close 返回后不会再投递新消息。
+  TransportStatus StartAsyncRecv(void* hwnd, uint32_t msg);
+  TransportStatus TryRecvFrame(protocol::Frame& out_frame);
+
  private:
+  struct AsyncRead;
+  bool ArmRead();
+
   void* handle_ = nullptr;
+  std::unique_ptr<AsyncRead> async_;
   protocol::FrameDecoder decoder_;
 };
 

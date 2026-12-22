@@ -33,6 +33,9 @@ class PipeConnection {
   // signaled. Pass timeout_ms = 0xFFFFFFFFu (INFINITE) for idle wait.
   TransportStatus RecvFrame(protocol::Frame& out_frame, uint32_t timeout_ms,
                             bool pump_messages = false);
+  // 同 RecvFrame，但客户端已连续发来多帧时只返回最后一帧，丢弃过时的。
+  TransportStatus RecvLatestFrame(protocol::Frame& out_frame, uint32_t timeout_ms,
+                                  bool pump_messages = false);
   TransportStatus SendFrame(uint16_t message_type,
                             uint32_t request_id,
                             const std::vector<uint8_t>& payload,
