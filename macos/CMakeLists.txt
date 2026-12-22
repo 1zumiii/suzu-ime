@@ -64,6 +64,8 @@ set(SUZU_INPUT_SOURCES
   SuzuInput/Sources/App/CoreSwap.swift
   SuzuInput/Sources/App/DeviceSync.swift
   SuzuInput/Sources/App/SyncBluetooth.swift
+  SuzuInput/Sources/App/SyncLink.swift
+  SuzuInput/Sources/App/SyncMacFinder.swift
   SuzuInput/Sources/App/Maintenance.swift
   SuzuInput/Sources/Core/CoreBridge.swift
   SuzuInput/Sources/Core/CoreRuntime.swift

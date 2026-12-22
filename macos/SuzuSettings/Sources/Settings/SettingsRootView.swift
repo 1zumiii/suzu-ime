@@ -62,7 +62,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .emojiMapping: return String(localized: "为常用拼音或词语添加自定义候选。")
         case .formulaWorkshop: return String(localized: "自定义构词方式，让 AI 理解你创造的语言。")
         case .dicts: return String(localized: "管理内置词库与自定义词库。")
-        case .sync: return String(localized: "在同一网络里的设备之间同步词频和配置，或从鼠须管导入数据。")
+        case .sync: return String(localized: "用蓝牙在设备之间同步词频和配置，或从鼠须管导入数据。")
         case .status: return String(localized: "查看运行环境和网络线路。")
         case .about: return String(localized: "版本、更新与项目信息。")
         }
