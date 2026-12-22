@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Numerics;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text.Json;
 using Microsoft.UI.Composition;
@@ -8,7 +7,6 @@ using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -41,7 +39,6 @@ public sealed class PreviewCanvas : UserControl
     };
     private readonly Microsoft.UI.Xaml.Shapes.Path _dots = new() { IsHitTestVisible = false };
     private readonly Canvas _marks = new() { IsHitTestVisible = false };
-    private readonly Canvas _overlay = new();
     private readonly StackPanel _loading = new()
     {
         HorizontalAlignment = HorizontalAlignment.Center,
@@ -69,92 +66,6 @@ public sealed class PreviewCanvas : UserControl
     };
     private readonly Border _surface = new() { CornerRadius = new CornerRadius(10) };
 
-    // 跟随选中元素的浮动快捷工具栏（画在画布内，不用独立弹窗）
-    private readonly Border _floatingBar = new()
-    {
-        CornerRadius = new CornerRadius(8),
-        BorderThickness = new Thickness(1),
-        Padding = new Thickness(8, 3, 4, 3),
-        Visibility = Visibility.Collapsed,
-        Translation = new Vector3(0, 0, 24),
-        Shadow = new ThemeShadow(),
-    };
-    private readonly TextBlock _floatLabel = new()
-    {
-        FontSize = 11.5,
-        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-        VerticalAlignment = VerticalAlignment.Center,
-        MaxWidth = 96,
-        TextTrimming = TextTrimming.CharacterEllipsis,
-    };
-    private readonly Border _floatSep = new()
-    {
-        Width = 1,
-        Height = 14,
-        Margin = new Thickness(4, 0, 2, 0),
-        VerticalAlignment = VerticalAlignment.Center,
-    };
-    private readonly Border _floatColorDot = new()
-    {
-        Width = 14,
-        Height = 14,
-        CornerRadius = new CornerRadius(7),
-        BorderThickness = new Thickness(1),
-    };
-    private readonly ColorPicker _floatPicker = new()
-    {
-        IsAlphaEnabled = true,
-        IsAlphaTextInputVisible = true,
-        IsMoreButtonVisible = false,
-        IsColorSliderVisible = true,
-        IsHexInputVisible = true,
-    };
-    private readonly Button _floatColorBtn = new()
-    {
-        Padding = new Thickness(6, 5, 6, 5),
-        MinWidth = 0,
-        MinHeight = 0,
-        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-        BorderThickness = new Thickness(0),
-    };
-    private readonly DropDownButton _floatMatBtn = new()
-    {
-        Padding = new Thickness(7, 3, 6, 3),
-        MinHeight = 0,
-        FontSize = 11.5,
-        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-        BorderThickness = new Thickness(0),
-    };
-    private readonly MenuFlyout _floatMatFlyout = new();
-    private readonly FontIcon _floatEyeIcon = new() { Glyph = "\uE7B3", FontSize = 13 };
-    private readonly Button _floatEyeBtn = new()
-    {
-        Padding = new Thickness(6, 5, 6, 5),
-        MinWidth = 0,
-        MinHeight = 0,
-        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-        BorderThickness = new Thickness(0),
-    };
-    private readonly Button _floatDupBtn = new()
-    {
-        Content = new FontIcon { Glyph = "\uE8C8", FontSize = 13 },
-        Padding = new Thickness(6, 5, 6, 5),
-        MinWidth = 0,
-        MinHeight = 0,
-        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-        BorderThickness = new Thickness(0),
-    };
-    private readonly Button _floatDelBtn = new()
-    {
-        Content = new FontIcon { Glyph = "\uE74D", FontSize = 13 },
-        Padding = new Thickness(6, 5, 6, 5),
-        MinWidth = 0,
-        MinHeight = 0,
-        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-        BorderThickness = new Thickness(0),
-    };
-    private bool _floatSyncingColor;
-    private string? _floatColorKey;
     private bool _loadingPulseActive;
 
     private WriteableBitmap? _bitmap;
@@ -196,14 +107,11 @@ public sealed class PreviewCanvas : UserControl
         _stage.Children.Add(_marks);
 
         BuildLoadingState();
-        BuildFloatingBar();
-        _overlay.Children.Add(_floatingBar);
 
         var grid = new Grid();
         grid.Children.Add(_stage);
         grid.Children.Add(_loading);
         grid.Children.Add(_unavailable);
-        grid.Children.Add(_overlay);
         _surface.Child = grid;
         Content = _surface;
         AutomationProperties.SetName(this, "候选框画布");
@@ -214,7 +122,6 @@ public sealed class PreviewCanvas : UserControl
         {
             var clip = new RectangleGeometry { Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
             _stage.Clip = clip;
-            _overlay.Clip = new RectangleGeometry { Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
             LayDots(e.NewSize);
             Arrange();
         };
@@ -336,63 +243,6 @@ public sealed class PreviewCanvas : UserControl
         }
     }
 
-    private void BuildFloatingBar()
-    {
-        var colorFlyout = new Flyout { Content = _floatPicker, Placement = FlyoutPlacementMode.Bottom };
-        colorFlyout.Opening += (_, _) =>
-        {
-            _floatSyncingColor = true;
-            _floatPicker.Color = UiConverters.HexColor(CurrentFloatColorHex());
-            _floatSyncingColor = false;
-        };
-        _floatPicker.ColorChanged += (_, e) =>
-        {
-            if (_floatSyncingColor || ViewModel is not { } vm) return;
-            string hex = UiConverters.ColorToHex(e.NewColor);
-            if (vm.SelectedElement == CanvasElement.ScenePart) vm.SetPartColor(hex);
-            else if (_floatColorKey is { } key) vm.SetColor(key, hex);
-            _floatColorDot.Background = UiConverters.HexBrush(hex);
-        };
-        _floatColorBtn.Content = _floatColorDot;
-        _floatColorBtn.Flyout = colorFlyout;
-        AutomationProperties.SetName(_floatColorBtn, "快捷换色");
-        ToolTipService.SetToolTip(_floatColorBtn, "快捷换色");
-
-        _floatMatBtn.Flyout = _floatMatFlyout;
-        AutomationProperties.SetName(_floatMatBtn, "快捷换材质");
-        ToolTipService.SetToolTip(_floatMatBtn, "快捷换材质");
-
-        _floatEyeBtn.Content = _floatEyeIcon;
-        _floatEyeBtn.Click += (_, _) =>
-        {
-            if (ViewModel is { SelectedElement: CanvasElement.ScenePart } vm)
-            {
-                vm.PartShown = !vm.PartShown;
-                UpdateFloatingBar();
-            }
-        };
-        AutomationProperties.SetName(_floatEyeBtn, "显示或隐藏部件");
-        ToolTipService.SetToolTip(_floatEyeBtn, "显示/隐藏");
-
-        _floatDupBtn.Click += (_, _) => ViewModel?.DuplicatePart();
-        AutomationProperties.SetName(_floatDupBtn, "复制部件");
-        ToolTipService.SetToolTip(_floatDupBtn, "复制（Ctrl+D）");
-
-        _floatDelBtn.Click += (_, _) => ViewModel?.DeletePart();
-        AutomationProperties.SetName(_floatDelBtn, "删除部件");
-        ToolTipService.SetToolTip(_floatDelBtn, "删除（Delete）");
-
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        bar.Children.Add(_floatLabel);
-        bar.Children.Add(_floatSep);
-        bar.Children.Add(_floatColorBtn);
-        bar.Children.Add(_floatMatBtn);
-        bar.Children.Add(_floatEyeBtn);
-        bar.Children.Add(_floatDupBtn);
-        bar.Children.Add(_floatDelBtn);
-        _floatingBar.Child = bar;
-    }
-
     public void Attach(AppearanceViewModel? viewModel)
     {
         ViewModel = viewModel;
@@ -408,7 +258,6 @@ public sealed class PreviewCanvas : UserControl
     {
         _timer?.Stop();
         SetLoadingVisible(false);
-        _floatingBar.Visibility = Visibility.Collapsed;
         if (ViewModel != null) ViewModel.PropertyChanged -= OnViewModelChanged;
         ViewModel = null;
         Forget();
@@ -459,10 +308,6 @@ public sealed class PreviewCanvas : UserControl
         _loadingSkeleton.Background = ThemeBrushes.Get("StudioBadgeBrush", theme);
         _loadingSkeleton.BorderBrush = ThemeBrushes.Get("StudioDividerBrush", theme);
         _loadingText.Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush", theme);
-        _floatingBar.Background = ThemeBrushes.Get("StudioHudBrush", theme);
-        _floatingBar.BorderBrush = ThemeBrushes.Get("StudioHudStrokeBrush", theme);
-        _floatSep.Background = ThemeBrushes.Get("StudioDividerBrush", theme);
-        _floatColorDot.BorderBrush = ThemeBrushes.Get("StudioHudStrokeBrush", theme);
         DrawMarks();
     }
 
@@ -527,7 +372,6 @@ public sealed class PreviewCanvas : UserControl
         _unavailable.Visibility = ok ? Visibility.Collapsed : Visibility.Visible;
         if (!ok)
         {
-            _floatingBar.Visibility = Visibility.Collapsed;
             _timer?.Stop();
             return;
         }
@@ -629,122 +473,6 @@ public sealed class PreviewCanvas : UserControl
         }
         if (_hover is { } hover && hover != vm.Selected) Outline(hover, 1, 0.65);
         Outline(vm.Selected, 2, 1);
-        UpdateFloatingBar();
-    }
-
-    private string CurrentFloatColorHex()
-    {
-        if (ViewModel is not { } vm) return "#FFFFFF";
-        return vm.SelectedElement switch
-        {
-            CanvasElement.ScenePart => vm.PartColor,
-            CanvasElement.Panel => vm.DisplayColors.PanelBackground,
-            CanvasElement.Highlight => vm.DisplayColors.HighlightBackground,
-            CanvasElement.Text => vm.DisplayColors.Text,
-            CanvasElement.HighlightText => vm.DisplayColors.HighlightText,
-            CanvasElement.Label => vm.DisplayColors.Label,
-            CanvasElement.Comment => vm.DisplayColors.Comment,
-            CanvasElement.AiBadge => vm.AiBadgeDisplayColor,
-            CanvasElement.Pager => vm.PagerDisplayColor,
-            _ => "#FFFFFF",
-        };
-    }
-
-    /// <summary>在画布内为当前选中元素显示跟随浮动快捷栏（换色、换材质、显隐、复制、删除）。</summary>
-    private void UpdateFloatingBar()
-    {
-        if (_frame is null || ViewModel is not { } vm || _dragging || _panning || !vm.CanChangeTheme ||
-            vm.SelectedElement is CanvasElement.Overall or CanvasElement.Scene or CanvasElement.Decor)
-        {
-            _floatingBar.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        double minX = double.PositiveInfinity, minY = double.PositiveInfinity;
-        double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity;
-        foreach (CanvasRegion r in _regions)
-        {
-            if (r.Target != vm.Selected) continue;
-            minX = Math.Min(minX, _left + r.X * _unit);
-            minY = Math.Min(minY, _top + r.Y * _unit);
-            maxX = Math.Max(maxX, _left + (r.X + r.W) * _unit);
-            maxY = Math.Max(maxY, _top + (r.Y + r.H) * _unit);
-        }
-        if (double.IsInfinity(minX))
-        {
-            _floatingBar.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        _floatColorKey = vm.SelectedElement switch
-        {
-            CanvasElement.Panel => "panel_bg",
-            CanvasElement.Highlight => "highlight_bg",
-            CanvasElement.Text => "text",
-            CanvasElement.HighlightText => "highlight_text",
-            CanvasElement.Label => "label",
-            CanvasElement.Comment => "comment",
-            CanvasElement.AiBadge => "color_ai_badge",
-            CanvasElement.Pager => "color_pager",
-            _ => null,
-        };
-
-        bool isPart = vm.SelectedElement == CanvasElement.ScenePart && vm.SceneEditable;
-        bool showColor = (isPart && vm.PartKind is ScenePartKind.Light or ScenePartKind.Ring or ScenePartKind.Halo)
-            || (_floatColorKey != null && (vm.SelectedElement != CanvasElement.AiBadge || vm.ShowAiBadge));
-        bool showMat = vm.SelectedElement is CanvasElement.Panel or CanvasElement.Highlight && vm.MaterialShown && vm.MaterialEditable;
-
-        if (!showColor && !showMat && !isPart)
-        {
-            _floatingBar.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        int idx = vm.SelectedElementIndex;
-        _floatLabel.Text = isPart
-            ? (string.IsNullOrWhiteSpace(vm.PartName) ? "场景部件" : vm.PartName)
-            : (idx >= 0 && idx < vm.ElementNames.Count ? vm.ElementNames[idx] : "");
-
-        _floatColorBtn.Visibility = showColor ? Visibility.Visible : Visibility.Collapsed;
-        if (showColor) _floatColorDot.Background = UiConverters.HexBrush(CurrentFloatColorHex());
-
-        _floatMatBtn.Visibility = showMat ? Visibility.Visible : Visibility.Collapsed;
-        if (showMat)
-        {
-            int mi = vm.MaterialIndex;
-            _floatMatBtn.Content = mi >= 0 && mi < vm.MaterialChoices.Count ? vm.MaterialChoices[mi] : "材质";
-            _floatMatFlyout.Items.Clear();
-            // 最后一项是“自定义”，只用于显示，不放进快捷菜单
-            for (int i = 0; i < vm.MaterialChoices.Count - 1; i++)
-            {
-                int presetIdx = i;
-                var item = new MenuFlyoutItem { Text = vm.MaterialChoices[i] };
-                item.Click += (_, _) =>
-                {
-                    if (ViewModel is { } cur && cur.MaterialIndex != presetIdx) cur.MaterialIndex = presetIdx;
-                };
-                _floatMatFlyout.Items.Add(item);
-            }
-        }
-
-        _floatEyeBtn.Visibility = isPart ? Visibility.Visible : Visibility.Collapsed;
-        _floatDupBtn.Visibility = isPart ? Visibility.Visible : Visibility.Collapsed;
-        _floatDelBtn.Visibility = isPart ? Visibility.Visible : Visibility.Collapsed;
-        if (isPart) _floatEyeIcon.Glyph = vm.PartShown ? "\uE7B3" : "\uED1A";
-
-        _floatingBar.Visibility = Visibility.Visible;
-        _floatingBar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        double bw = Math.Max(80, _floatingBar.DesiredSize.Width);
-        double bh = Math.Max(30, _floatingBar.DesiredSize.Height);
-        double stageW = _stage.ActualWidth, stageH = _stage.ActualHeight;
-        if (!(stageW > 0 && stageH > 0)) return;
-
-        double top = minY - bh - 12;
-        if (top < 50) top = maxY + 12;
-        top = Math.Clamp(top, 50, Math.Max(50, stageH - bh - 30));
-        double left = Math.Clamp((minX + maxX - bw) / 2, 10, Math.Max(10, stageW - bw - 10));
-        Canvas.SetLeft(_floatingBar, left);
-        Canvas.SetTop(_floatingBar, top);
     }
 
     private bool LightsVisible => ViewModel?.SelectedElement is CanvasElement.Scene or CanvasElement.ScenePart;
@@ -866,7 +594,6 @@ public sealed class PreviewCanvas : UserControl
         _panelAnchor = new Point(_left + _panel.X * _unit, _top + _panel.Y * _unit);
         _dragPanel = _panel;
         _dragging = _stage.CapturePointer(e.Pointer);
-        if (_dragging) _floatingBar.Visibility = Visibility.Collapsed;
     }
 
     private bool Painted(Point px)
@@ -916,7 +643,6 @@ public sealed class PreviewCanvas : UserControl
     {
         _panFrom = _lastClick = p;
         _panning = _stage.CapturePointer(e.Pointer);
-        if (_panning) _floatingBar.Visibility = Visibility.Collapsed;
     }
 
     private void Stage_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
@@ -978,7 +704,6 @@ public sealed class PreviewCanvas : UserControl
 
     private void Stage_PointerReleased(object sender, PointerRoutedEventArgs e)
     {
-        bool wasPanning = _panning;
         if (_panning)
         {
             _panning = false;
@@ -986,7 +711,6 @@ public sealed class PreviewCanvas : UserControl
         }
         if (!_dragging)
         {
-            if (wasPanning) UpdateFloatingBar();
             return;
         }
         CanvasTarget? click = _clickTarget;
@@ -998,11 +722,9 @@ public sealed class PreviewCanvas : UserControl
 
     private void EndDrag()
     {
-        bool wasActive = _panning || _dragging;
         _panning = false;
         if (!_dragging)
         {
-            if (wasActive) UpdateFloatingBar();
             return;
         }
         _dragging = false;
