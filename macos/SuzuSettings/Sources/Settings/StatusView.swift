@@ -64,14 +64,12 @@ struct StatusView: View {
 
                 Section("维护工具") {
                     LabeledContent {
-                        Button("重建索引") {
-                            let source = Bundle.main.object(forInfoDictionaryKey: "SuzuInputSourceID") as? String
-                            let id = source.map { String($0.dropLast(".Hans".count)) } ?? "izumiii.suzu.inputmethod.Suzu"
-                            guard !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else {
-                                AppToast.shared.show("请先切换到 Suzu 输入法", .error)
-                                return
+                        HStack(spacing: 8) {
+                            if store.isRebuildingIndex {
+                                ProgressView().controlSize(.small)
                             }
-                            SettingsBridge.notifyDeploy(rebuildIndex: true)
+                            Button("重建索引") { store.triggerRebuildIndex() }
+                                .disabled(store.isRebuildingIndex)
                         }
                     } label: {
                         Text("词库索引")
@@ -99,9 +97,14 @@ struct StatusView: View {
         }
         .onAppear { store.refreshStatus() }
         .onReceive(DistributedNotificationCenter.default().publisher(
+            for: Notification.Name("izumiii.suzu.inputmethod.Suzu.updateFinished")
+        )) { _ in
+            store.finishIndexRebuild(failed: false)
+        }
+        .onReceive(DistributedNotificationCenter.default().publisher(
             for: Notification.Name("izumiii.suzu.inputmethod.Suzu.updateFailed")
         )) { _ in
-            AppToast.shared.show("更改未生效，请检查日志", .error)
+            store.finishIndexRebuild(failed: true)
         }
         .appToastClearance(56)   // 底部按钮栏
     }

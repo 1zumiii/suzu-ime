@@ -695,6 +695,7 @@ enum SuzuApp {
             logger.info("Configuration updated")
             resetSchemaCache()
             active?.syncCursorSwap()
+            notifyUpdateFinished()
         case SUZU_EVENT_DEPLOY_FAILED:
             logger.error("Configuration rejected: \(detail ?? "-")")
             reportUpdateFailure(detail)

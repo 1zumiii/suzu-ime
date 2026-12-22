@@ -59,6 +59,8 @@ final class SettingsStore: ObservableObject {
     @Published var skinFrame: SkinFrame.Pieces = [:]     // 图片边框的八块（见 SkinStore.swift）
     @Published var skinBusy = false
     @Published var themeBusy = false
+    @Published private(set) var isRebuildingIndex = false
+    private var rebuildTimeoutTask: Task<Void, Never>?
     @Published var previousAppearance: AppearanceSettings?
 
     @Published var emojiEntries: [SettingsBridge.EmojiEntry] = []
@@ -630,6 +632,33 @@ final class SettingsStore: ObservableObject {
     func triggerSyncFromStatus() {
         SettingsBridge.notifySync()
         AppToast.shared.show(String(localized: "已通知输入法同步用户数据"), .success)
+    }
+
+    func triggerRebuildIndex() {
+        guard !isRebuildingIndex else { return }
+        let source = Bundle.main.object(forInfoDictionaryKey: "SuzuInputSourceID") as? String
+        let id = source.map { String($0.dropLast(".Hans".count)) } ?? "izumiii.suzu.inputmethod.Suzu"
+        guard !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else {
+            AppToast.shared.show("请先切换到 Suzu 输入法", .error)
+            return
+        }
+        isRebuildingIndex = true
+        rebuildTimeoutTask?.cancel()
+        rebuildTimeoutTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(60))
+            guard !Task.isCancelled else { return }
+            self?.isRebuildingIndex = false
+        }
+        SettingsBridge.notifyDeploy(rebuildIndex: true)
+    }
+
+    func finishIndexRebuild(failed: Bool) {
+        rebuildTimeoutTask?.cancel()
+        rebuildTimeoutTask = nil
+        isRebuildingIndex = false
+        if failed {
+            AppToast.shared.show("更改未生效，请检查日志", .error)
+        }
     }
 
     func runMigration() {

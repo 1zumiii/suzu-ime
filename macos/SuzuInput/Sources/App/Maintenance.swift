@@ -22,6 +22,13 @@ extension SuzuApp {
         }
     }
 
+    static func notifyUpdateFinished() {
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("izumiii.suzu.inputmethod.Suzu.updateFinished"),
+            object: nil, userInfo: nil, deliverImmediately: true
+        )
+    }
+
     static func reportUpdateFailure(_ detail: String?) {
         active?.showNotice(detail ?? "更改未生效，请检查日志", duration: 4)
         DistributedNotificationCenter.default().postNotificationName(
