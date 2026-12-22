@@ -56,6 +56,9 @@ public:
     // 内存里恢复成记之前的值，recent_words.tsv 里删掉那一行。词对与选择由 PersonalPairs::undo_last 撤回
     void undo_last(const std::string & word, int64_t max_age = 3, std::optional<int64_t> now = std::nullopt);
 
+    // 又有新的上屏，它的记录要等回执：先前那次的记录从此不再可撤回
+    void seal();
+
     // 过滤：buf 为前 scan 个候选（调用方只取这么多），code 为 ctx.input。
     // 输入不是普通拼音时返回 false（调用方原样输出，不更新提示）。
     // 否则填 hints，并在 order 里给出 buf 的输出顺序（统一排序时为原顺序）

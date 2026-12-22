@@ -1,0 +1,255 @@
+#include "input/user_words.h"
+
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+
+namespace suzu::input {
+
+namespace fs = std::filesystem;
+
+namespace {
+
+constexpr char kHeader[] = "# suzu-user-words 1";
+
+uint32_t checksum(std::string_view s) {   // FNV-1a
+    uint32_t h = 2166136261u;
+    for (unsigned char c : s) h = (h ^ c) * 16777619u;
+    return h;
+}
+
+std::string line_of(const WordKey & k, const UserWords::Record * r) {   // r 为空：这条已不存在
+    char buf[96];
+    if (r) std::snprintf(buf, sizeof buf, "\t%d\t%.9g\t%llu", r->c, r->d, static_cast<unsigned long long>(r->t));
+    else std::snprintf(buf, sizeof buf, "\t-\t0\t0");
+    std::string s = k.code + "\t" + k.text + buf;
+    std::snprintf(buf, sizeof buf, "\t%08x\n", checksum(s));
+    return s + buf;
+}
+
+double cooled(double d, uint64_t now, uint64_t then) {
+    return now > then ? d * std::exp(-static_cast<double>(now - then) / 200) : d;
+}
+
+double probability(double u, double t, double d) {
+    const double k = 1 / (1 - std::exp(-0.005));
+    const double m = u * std::pow(1 - std::exp(-t / 10000), 10);
+    return d < 20 ? m + (0.5 - m) * (d / k) : m + (1 - m) * (std::pow(4, d / k) - 1) / 3;
+}
+
+bool storable(const WordKey & k) {
+    return !k.text.empty() && !k.code.empty() && k.code[0] != '#' &&
+           (k.code + k.text).find_first_of("\t\r\n") == std::string::npos;
+}
+
+}  // namespace
+
+bool UserWords::open(const std::string & path, std::string * err) {
+    words_.clear();
+    path_.clear();
+    tick_ = 0;
+    lines_ = skipped_ = 0;
+    unsaved_ = false;
+    if (path.empty()) return true;
+    auto fail = [&](const char * why) { if (err) *err = why; return false; };
+    std::error_code ec;
+    const fs::path file = fs::u8path(path);
+    bool damaged_tail = false;
+    if (fs::exists(file, ec)) {
+        std::ifstream in(file, std::ios::binary);
+        if (!in) return fail("用户词文件无法读取");
+        const std::string all((std::istreambuf_iterator<char>(in)), {});
+        if (in.bad()) return fail("用户词文件读取中断");
+        size_t at = all.find('\n');
+        if (!all.empty() && all.substr(0, at) != kHeader) return fail("用户词文件的格式或版本不受支持");
+        damaged_tail = !all.empty() && all.back() != '\n';
+        while (at != std::string::npos && ++at < all.size()) {
+            const size_t end = all.find('\n', at);
+            const std::string line = all.substr(at, end == std::string::npos ? end : end - at);
+            at = end;
+            lines_++;
+            const size_t sum = line.rfind('\t');
+            std::vector<std::string> f;
+            if (sum != std::string::npos && std::strtoul(line.c_str() + sum + 1, nullptr, 16) == checksum(line.substr(0, sum))) {
+                for (size_t b = 0; b <= sum;) {
+                    const size_t e = std::min(line.find('\t', b), sum);
+                    f.push_back(line.substr(b, e - b));
+                    b = e + 1;
+                }
+            }
+            if (f.size() != 5) { skipped_++; continue; }
+            const WordKey k{f[0], f[1]};
+            if (f[2] == "-") { words_.erase(k); continue; }
+            Record r{std::atoi(f[2].c_str()), std::strtod(f[3].c_str(), nullptr), std::strtoull(f[4].c_str(), nullptr, 10)};
+            tick_ = std::max(tick_, r.t);
+            words_[k] = r;
+        }
+    } else if (ec) {
+        return fail("用户词文件无法访问");
+    }
+    path_ = path;
+    if (skipped_) {   // 有坏行：先留一份原样，再整理
+        fs::copy_file(file, fs::u8path(path + ".damaged"), fs::copy_options::overwrite_existing, ec);
+        if (ec) { path_.clear(); return fail("用户词文件有损坏，且无法备份"); }
+    }
+    if (lines_ == 0 || skipped_ || damaged_tail || lines_ > words_.size() * 2 + 1000) {
+        if (!compact(err)) { path_.clear(); return false; }
+    }
+    return true;
+}
+
+bool UserWords::compact(std::string * err) {
+    const fs::path file = fs::u8path(path_), tmp = fs::u8path(path_ + ".new");
+    std::error_code ec;
+    if (file.has_parent_path()) fs::create_directories(file.parent_path(), ec);
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out << kHeader << '\n';
+        for (const auto & [k, r] : words_) out << line_of(k, &r);
+        out.flush();
+        out.close();
+        if (!out) { fs::remove(tmp, ec); if (err) *err = "用户词文件写入失败"; return false; }
+    }
+    fs::rename(tmp, file, ec);
+    if (ec) { std::error_code ignored; fs::remove(tmp, ignored); if (err) *err = "用户词文件替换失败"; return false; }
+    lines_ = words_.size();
+    return true;
+}
+
+void UserWords::append(const std::string & lines) {
+    if (path_.empty()) return;
+    std::error_code ec;
+    const fs::path file = fs::u8path(path_);
+    // 上次没写成，末尾可能留着半行；文件被人删掉时也不能只写新的几行。两种情况都整份重写
+    if (!unsaved_ && fs::file_size(file, ec) > 0 && !ec) {
+        std::ofstream out(file, std::ios::binary | std::ios::app);
+        out << lines;
+        out.close();
+        if (out) {
+            lines_ += static_cast<size_t>(std::count(lines.begin(), lines.end(), '\n'));
+            return;
+        }
+    }
+    unsaved_ = true;
+    save();
+}
+
+bool UserWords::save() {
+    if (unsaved_ && compact(nullptr)) unsaved_ = false;
+    return !unsaved_;
+}
+
+void UserWords::put(const WordKey & k, const Record & r) { words_[k] = r; append(line_of(k, &r)); }
+void UserWords::erase(const WordKey & k) { words_.erase(k); append(line_of(k, nullptr)); }
+
+UserWords::Record UserWords::touch(const WordKey & k, int commits, Undo * u) {
+    auto it = words_.find(k);
+    const bool existed = it != words_.end();
+    const Record before = existed ? it->second : Record{};
+    Record r = before;
+    tick_++;
+    if (commits > 0) r.c = std::abs(r.c) + commits;
+    r.d = (commits > 0 ? commits : 0.1) + cooled(r.d, tick_, r.t);
+    r.t = tick_;
+    if (u) u->items.push_back({k, existed, before, r});
+    return r;
+}
+
+UserWords::Undo UserWords::learn(const WordKey & whole, const std::vector<WordKey> & parts) {
+    Undo u;
+    if (!storable(whole)) return u;
+    const bool warm = parts.size() > 1 && std::any_of(parts.begin(), parts.end(), [](const WordKey & k) {
+        return k.code.find(' ') != std::string::npos;
+    });
+    std::string lines;
+    auto add = [&](const WordKey & k, int commits) {
+        const Record r = touch(k, commits, &u);
+        words_[k] = r;
+        lines += line_of(k, &r);
+    };
+    if (warm) for (const auto & k : parts) if (storable(k)) {
+        auto it = words_.find(k);
+        if (it == words_.end() || it->second.c >= 0) add(k, 0);   // 已删除的词不因出现在长句里而改变
+    }
+    add(whole, 1);
+    append(lines);
+    return u;
+}
+
+void UserWords::revert(const Undo & u) {
+    for (auto i = u.items.rbegin(); i != u.items.rend(); ++i) {
+        auto it = words_.find(i->key);
+        if (it == words_.end()) continue;
+        Record & now = it->second;
+        if (now.t == i->after.t && now.c == i->after.c) {
+            if (i->existed) put(i->key, i->before); else erase(i->key);
+        } else if (now.c > 0 && i->after.c > std::max(i->before.c, 0)) {   // 之后又有别的改动：只扣回这一次
+            Record r = now;
+            r.c -= i->after.c - std::max(i->before.c, 0);
+            r.d = std::max(0.0, r.d - cooled(1, now.t, i->after.t));
+            put(i->key, r);
+        }
+    }
+}
+
+bool UserWords::forget(const WordKey & k) {
+    auto it = words_.find(k);
+    if (it == words_.end() || it->second.c < 0) return false;
+    Record r = it->second;
+    tick_++;
+    r.c = std::min(-1, -r.c);
+    r.d = cooled(r.d, tick_, r.t);
+    r.t = tick_;
+    put(k, r);
+    return true;
+}
+
+bool UserWords::restore(const WordKey & k) {
+    auto it = words_.find(k);
+    if (it == words_.end() || it->second.c >= 0) return false;
+    Record r = it->second;
+    tick_++;
+    r.c = -r.c;
+    r.d = cooled(r.d, tick_, r.t);
+    r.t = tick_;
+    put(k, r);
+    return true;
+}
+
+int UserWords::count(std::string_view text) const {
+    int n = 0;
+    for (const auto & [k, r] : words_) if (k.text == text) n += std::max(r.c, 0);
+    return n;
+}
+
+bool UserWords::has_prefix(const std::string & code) const {
+    auto it = words_.lower_bound({code, ""});
+    if (it != words_.end() && it->first.code == code) return true;
+    const std::string next = code + " ";
+    it = words_.lower_bound({next, ""});
+    return it != words_.end() && it->first.code.compare(0, next.size(), next) == 0;
+}
+
+void UserWords::lookup(const std::string & code, std::vector<Hit> * out) const {
+    for (auto it = words_.lower_bound({code, ""}); it != words_.end() && it->first.code == code; ++it)
+        if (it->second.c >= 0) out->push_back({it->first.text, weight(it->second)});
+}
+
+void UserWords::extend(const std::string & code, const std::function<void(const WordKey &, double)> & f) const {
+    const std::string next = code + " ";
+    for (auto it = words_.lower_bound({next, ""}); it != words_.end() && it->first.code.compare(0, next.size(), next) == 0; ++it)
+        if (it->second.c >= 0) f(it->first, weight(it->second));
+}
+
+double UserWords::weight(const Record & r) const {
+    const double now = static_cast<double>(std::max<uint64_t>(tick_, 1));
+    const double p = probability(r.c / now, now, cooled(r.d, tick_, r.t));
+    return std::log(p > 0 ? p : DBL_EPSILON);
+}
+
+}  // namespace suzu::input

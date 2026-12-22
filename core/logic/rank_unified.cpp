@@ -20,25 +20,19 @@ namespace {
 constexpr double kNegInf = -std::numeric_limits<double>::infinity();
 }
 
-const std::vector<std::string> & UnifiedParams::names() {
-    static const std::vector<std::string> n = {"alpha", "beta", "dw_unknown", "mu", "fb", "pg", "cg", "fp",
-                                               "lam_max", "lam_ctx_full", "lam_short", "top_gate", "short_chars",
-                                               "short_gate", "nc_min_chars", "stick", "qa"};
-    return n;
+const std::vector<UnifiedParams::Field> & UnifiedParams::fields() {
+    using P = UnifiedParams;
+    static const std::vector<Field> f = {
+        {"alpha", &P::alpha}, {"beta", &P::beta}, {"dw_unknown", &P::dw_unknown}, {"mu", &P::mu}, {"fb", &P::fb}, {"pg", &P::pg},
+        {"cg", &P::cg}, {"fp", &P::fp}, {"lam_max", &P::lam_max}, {"lam_ctx_full", &P::lam_ctx_full}, {"lam_short", &P::lam_short},
+        {"top_gate", &P::top_gate}, {"short_chars", &P::short_chars}, {"short_gate", &P::short_gate}, {"nc_min_chars", &P::nc_min_chars},
+        {"stick", &P::stick}, {"qa", &P::qa}, {"ba", &P::ba}, {"bm", &P::bm}, {"bs", &P::bs}, {"bw", &P::bw}};
+    return f;
 }
 
 bool UnifiedParams::set(const std::string & k, double v) {
-    double * t = nullptr;
-    if (k == "alpha") t = &alpha; else if (k == "beta") t = &beta; else if (k == "dw_unknown") t = &dw_unknown;
-    else if (k == "mu") t = &mu; else if (k == "fb") t = &fb; else if (k == "pg") t = &pg; else if (k == "cg") t = &cg;
-    else if (k == "fp") t = &fp; else if (k == "lam_max") t = &lam_max; else if (k == "lam_ctx_full") t = &lam_ctx_full;
-    else if (k == "lam_short") t = &lam_short; else if (k == "top_gate") t = &top_gate;
-    else if (k == "short_chars") t = &short_chars; else if (k == "short_gate") t = &short_gate;
-    else if (k == "nc_min_chars") t = &nc_min_chars; else if (k == "stick") t = &stick;
-    else if (k == "qa") t = &qa;
-    if (!t) return false;
-    *t = v;
-    return true;
+    for (const auto & f : fields()) if (k == f.name) { this->*f.at = v; return true; }
+    return false;
 }
 
 int unified_chars(const std::string & t) {
@@ -89,8 +83,28 @@ double unified_score(const Feat & f, const UnifiedParams & p, double lam, double
     t = t + p.fb * std::log(1 + f.fq) + p.pg * std::log(1 + f.pr) + p.cg * std::log(1 + f.ch) + p.mu * f.rec;
     if (f.fz) { SUZU_EXPLAIN_DO(terms->fuzzy = -p.fp); t = t - p.fp; }
     if (f.stk) { SUZU_EXPLAIN_DO(terms->stick = p.stick); t = t + p.stick; }
+    if (f.base) {
+        SUZU_EXPLAIN_DO(terms->base = (p.ba * (1 - lam) + p.bm * lam) * f.base->total; terms->slip = p.bs * lam * f.base->slip);
+        t = t + (p.ba * (1 - lam) + p.bm * lam) * f.base->total + p.bs * lam * f.base->slip;
+    }
     if (p.qa != 0 && f.q) { SUZU_EXPLAIN_DO(terms->qa = p.qa * *f.q); t = t + p.qa * *f.q; }
     return t;
+}
+
+std::vector<Feat> & fill_base(std::vector<Feat> & feats, const UnifiedParams & p) {
+    std::optional<BaseScore> low;
+    double word = kNegInf;       // 最好的整词
+    for (const auto & f : feats) {
+        if (!f.base) continue;
+        if (!low || f.base->total < low->total) low = BaseScore{f.base->total, 0};
+        if (!f.composed) word = std::max(word, f.base->total);
+    }
+    if (!low) return feats;
+    for (auto & f : feats) {
+        if (!f.base) f.base = low;
+        if (f.composed && f.s && f.base->total < word) *f.s -= p.bw * (word - f.base->total);
+    }
+    return feats;
 }
 
 Ordered unified_order(const std::vector<Feat> & feats, const UnifiedParams & p, double lam) {

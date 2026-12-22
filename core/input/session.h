@@ -1,0 +1,280 @@
+// 输入会话：按键、选词、上屏、学习的唯一入口。不依赖平台、Rime 或推理运行时。
+//
+// 约定：
+//   - 每个事件返回一个 Output，里面是这次要上屏的文字（至多一次）和新的快照。重取快照不会带出文字。
+//   - 选词用快照里的 page_token 加页内下标。组合或查询变了，旧令牌即失效；同一次查询内翻页不失效。
+//   - 已经给出去的页不再变动；晚到的结果只能调整还没给出去的部分。
+//   - 上屏后由宿主回执，成功才学习。上屏后紧接着按退格，撤回这次学习。
+// 同一个 Core 及其全部会话由调用方在同一线程上使用。
+#pragma once
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "input/lattice.h"
+#include "input/punct.h"
+
+namespace suzu::input {
+
+// ---- 按键
+enum : int { kShift = 1 << 0, kLock = 1 << 1, kControl = 1 << 2, kAlt = 1 << 3, kSuper = 1 << 26, kRelease = 1 << 30 };
+enum : int {
+    kSpace = 0x20, kBackspace = 0xff08, kTab = 0xff09, kReturn = 0xff0d, kEscape = 0xff1b, kHome = 0xff50, kLeft = 0xff51,
+    kUp = 0xff52, kRight = 0xff53, kDown = 0xff54, kPageUp = 0xff55, kPageDown = 0xff56, kEnd = 0xff57,
+    kKeypadEnter = 0xff8d, kKeypadMultiply = 0xffaa, kKeypadAdd = 0xffab, kKeypadSubtract = 0xffad, kKeypadDecimal = 0xffae,
+    kKeypadDivide = 0xffaf, kKeypad0 = 0xffb0, kKeypad9 = 0xffb9, kShiftL = 0xffe1, kShiftR = 0xffe2, kCapsLock = 0xffe5,
+    kDelete = 0xffff,
+};
+
+// 判定一个键归不归输入法所需的全部状态，随快照下发。宿主可以在另一个进程里用 decide_key 先作判断
+struct KeyPolicy {
+    uint64_t version = 0;
+    bool composing = false;
+    bool ascii = false;
+    bool wide = false;                    // 全角：没在组合时，可见字符也由输入法转成全角上屏
+    std::string keys;                     // 没在组合时，小写字母之外还归输入法的键（双拼的分号、标点、大写字母）
+    struct Chord { int key = 0, mods = 0; };
+    std::vector<Chord> chords;            // 此刻另外归输入法的快捷键（置顶、删词、切换开关等，键位可由用户改）
+};
+bool decide_key(const KeyPolicy & p, int key, int mods);   // true：输入法吃掉这个键
+
+// ---- 输出
+struct Snapshot {
+    KeyPolicy policy;
+    std::string picked, rest;             // 已选的文字、还没选的编码
+    uint32_t caret = 0;                   // 光标在 rest 的第几个字节后面；候选只对应光标之前的编码
+    std::vector<uint32_t> cuts;           // 按高亮的候选切分，查询的编码里各音节在 rest 里的终点
+    std::vector<std::string> candidates;  // 当前页
+    int highlighted = -1;                 // 页内下标；没有候选时为 -1
+    int page = 0;
+    bool last_page = true;
+    uint64_t page_token = 0;
+    uint64_t query_id = 0;                // 异步结果带着它回来
+};
+
+struct Output {
+    bool handled = false;
+    std::string commit;
+    uint64_t commit_id = 0;               // 没有上屏时为 0
+    Snapshot view;
+};
+
+struct Candidate {
+    // Table：短语、英文等文字表里的词，UserTable 为用过的，TableMore 为还没打完的；Symbol：符号表；Other：工具与后处理新造、对不上读音的
+    enum class Kind { Word, UserWord, Sentence, Completion, Table, UserTable, TableMore, Symbol, Other };
+    std::string text;
+    uint32_t end = 0;                     // 消耗到原码的哪里
+    WordKey word;                         // 学习用的词；code 为空：不学习。文字表的词在 code 前加“/”，与读音分开
+    std::vector<WordKey> parts;
+    Kind kind = Kind::Other;
+    float score = 0, slip = 0;            // slip 是其中模糊音与误触的代价。score 在覆盖同一段编码的候选之间可比；次序与分数一致
+    std::string comment;
+    bool exact = false;                   // 按拼音一字不差地打出来的
+    bool repaired = false;                // 靠猜一处手误得来
+    Typed typed = {};                     // 各音节是怎么打的，选中后用来学习拼写习惯
+    std::string plain = {};               // 展示时换过写法（繁体）的，这里是原来的文字；没换过时为空
+};
+
+// 拼音之外的候选，以及它与覆盖整段编码的拼音候选的先后
+struct Extra {
+    // Front：最前。Exact：在一字不差的拼音词之后、整句之前；用过的提到没用过的拼音词之前。
+    // Tail：在词与通顺的整句之后、勉强拼出的整句之前；用过的与 Exact 相同，但不越过一字不差的拼音词
+    enum class Place { Front, Exact, Tail };
+    Candidate cand;
+    Place place = Place::Front;
+};
+
+// ---- 核心
+struct Switches {
+    bool ascii = false, ascii_punct = false, full_shape = false;
+};
+
+struct Options {
+    int page_size = 5;
+    bool right_shift = false;             // 右 Shift 也切换中英
+    std::string page_keys = "-=";         // 有候选时的上一页、下一页
+    char aux_key = 0;                     // 组合中按它之后的字母是辅码，只用来筛选候选；0 为不用
+    std::string start_keys;               // 小写字母之外能开始组合的键（大写字母）
+    PunctOptions punct;
+    Recognizer recognizer;
+    size_t max_input = 256;               // 一次组合最多多少字节的编码
+    ScoreOptions score;
+    SearchOptions search;
+    // 拼音之外的候选：code 是当前这段编码，tag 是它匹配的识别规则（没有时为空）。end 由会话填
+    std::function<std::vector<Extra>(const std::string & code, const std::string & tag)> extras;
+    // 编码里可能是英文的各段。lower：全小写的词也认，否则只认带大写的
+    std::function<std::vector<Latin>(const std::string & code, uint32_t from, bool lower)> latin;
+    // 模型只给前十来个候选打分。模糊音与误触的词按原价排会全落在外面，所以排队时只算这么多代价，最终排序仍按全价
+    float queue_slip = 0.25f;
+    float extra_score = -10.f;            // 正好打完的英文词相当于多少分的拼音词：比它常用的简拼、没打完的拼音词排在英文前面
+    float extra_more_score = -14.f;       // 同上，还没打完的英文词
+    // 每次查询开始时调用，返回“是否已超时”的判断；为空表示不限时
+    std::function<std::function<bool()>()> deadline;
+};
+
+class Core {
+public:
+    Core(std::shared_ptr<const WordIndex> lex, std::shared_ptr<const Spelling> spelling, Options opt = {});
+
+    UserWords & words() { return words_; }
+    SpellingHabits & habits() { return habits_; }
+    void set_scorer(std::shared_ptr<PathScorer> s) { scorer_ = std::move(s); }   // 下一次查询起生效
+    const WordIndex & lexicon() const { return *lex_; }
+    const Options & options() const { return opt_; }
+
+    void receipt(uint64_t commit_id, bool ok);   // 宿主回执；重复或不认识的提交号忽略
+
+private:
+    friend class Session;
+    struct Commit {
+        enum State { Waiting, Learned, Closed } state = Waiting;
+        WordKey word;                    // text 为空表示不学习
+        std::vector<WordKey> parts;
+        UserWords::Undo undo;
+        Typed typed;
+    };
+    uint64_t record(WordKey word, std::vector<WordKey> parts, Typed typed);
+    void undo(uint64_t commit_id);
+
+    std::shared_ptr<const WordIndex> lex_;
+    std::shared_ptr<const Spelling> spelling_;
+    std::shared_ptr<PathScorer> scorer_;
+    std::string extra_keys_;
+    Options opt_;
+    UserWords words_;
+    SpellingHabits habits_;
+    std::map<uint64_t, Commit> commits_;     // 只留最近若干次
+    uint64_t next_commit_, next_query_ = 0;
+};
+
+// 会话的扩展：候选后处理（工具、最近使用、AI 重排）与选词、上屏通知。没有扩展时基础候选就是最终候选。
+// 回调里可以读会话的状态，不能再按键或选词
+class Extension {
+public:
+    virtual ~Extension() = default;
+    struct Item { Candidate cand; int base = -1; bool derived = false; };   // base：第几个基础候选，-1 为新造的；derived：派生的（Emoji、造词工坊），文字与读音对不上
+    using Base = std::function<const Candidate *(size_t)>;       // 没有第 i 个时返回空；指针用到下一次调用为止
+    virtual int latin() const { return 1; }                      // 中英连写：0 不认，1 只认带大写的，2 大小写都认
+    virtual bool scored() const { return false; }                // 候选之后还要由模型打分
+    virtual void begin(Base base) = 0;                           // 新的一次查询
+    virtual void idle() {}                                       // 组合清空，或转去选标点：上一次查询的候选全部作废
+    virtual void bind(KeyPolicy & p) const { (void)p; }          // 往按键预判里补上扩展自己处理的键
+    virtual void undone(uint64_t commit_id) { (void)commit_id; } // 刚上屏的词被退格撤回，回执可能还没到
+    virtual bool next(Item & out) = 0;                           // 逐个给出最终候选
+    virtual void picking(size_t index, const Candidate & c) { (void)index; (void)c; }   // 即将选中，状态还没变
+    struct Segment { std::string text; Candidate::Kind kind; std::string plain = {}; };   // plain 同 Candidate
+    // 即将上屏，组合还没清空。segments 是依次选中的各段，raw 是跟在后面原样上屏的编码
+    virtual void committing(const std::vector<Segment> & segments, const std::string & raw) { (void)segments; (void)raw; }
+    virtual void committed_punct(const std::string & text) { (void)text; }   // 单独上屏或接在后面的标点
+};
+
+enum class Blur { CommitRaw, Discard };
+
+class Session {
+public:
+    explicit Session(Core & core, Extension * ext = nullptr) : core_(core), ext_(ext) {}
+
+    // ---- 组合的当前状态
+    std::string code() const { return raw_.substr(0, upto()); }   // 参与查询的编码，含已选的部分
+    uint32_t start() const { return picked_.empty() ? 0 : picked_.back().cand.end; }
+    std::string picked_text() const;
+    bool composing() const { return !raw_.empty(); }
+    bool spelling() const { return !raw_.empty() && mode_ == Mode::Spell; }   // 正在拼写，不是在选标点
+    bool at_end() const { return caret_ == raw_.size(); }
+    std::string preview() const;          // 现在按空格再按回车会上屏的文字
+    size_t highlighted_index() const { return hl_; }
+    std::vector<uint32_t> cuts_of(const Candidate & c) const;     // 各音节的终点；没有读音时为空
+    const Candidate * highlighted() const { return hl_ < cands_.size() ? &cands_[hl_] : nullptr; }
+    // 在当前词图上找出 text 的读音与分数；对不上时返回空
+    std::optional<Candidate> resolve(const std::string & text) const;
+    // 另查一段编码（不影响当前组合）：从 from 开始的候选，最多 limit 个，end 按 code 计
+    std::vector<Candidate> lookup(const std::string & code, uint32_t from, size_t limit) const;
+
+    Output key(int code, int mods);
+    Output select(uint64_t page_token, int index);
+    Output forget(uint64_t page_token, int index);   // 删除用户词；系统词不受影响
+    Output blur(Blur how = Blur::CommitRaw);         // 失去焦点
+    Output view() const { return out(false); }
+    // 异步结果：希望把 text 提前。查询已过期则忽略；只调整还没给出去的候选
+    Output promote(uint64_t query_id, const std::string & text);
+    Output highlight(uint64_t page_token, int index);
+    // 后处理的条件变了（模型结果回来、选项切换）：重新排一遍。令牌随之更新，旧页的点击不会落到新词上
+    Output refresh(uint64_t query_id);
+    Output set_caret(uint32_t pos);                  // 位置按快照里的 rest 计
+    Output commit_text(std::string text, const std::string & rest = {});   // 工具直接上屏：清空组合，把 rest 当作新的编码
+    Output set_switches(const Switches & s);         // 组合中切到英文：编码原样上屏
+    const Switches & switches() const { return switches_; }
+    // 关掉后上屏的词都不学习（密码框、无痕窗口）。以上屏那一刻为准，与回执何时到无关
+    void set_learning(bool on);
+    void rekey() { if (raw_.empty()) query(); }      // 归输入法的键变了：换一个版本号
+
+private:
+    struct Picked { Candidate cand; uint32_t begin; };
+
+    // 一次查询的基础候选：先整段（词、整句、没打完的词），再逐个展开更短的前缀
+    struct Query {
+        Lattice lattice;
+        std::vector<Candidate> cands;
+        std::vector<uint32_t> ends;       // 还没展开的前缀的结束位置，从长到短
+        size_t next_end = 0;
+    };
+    SyllableGraph graph(const std::string & code, uint32_t from) const;
+    Query run(const std::string & code, uint32_t from, const std::string & context) const;
+    void place(std::vector<Candidate> & cands, std::vector<Extra> extras) const;
+    size_t spelled() const;               // 编码里辅码之前的长度
+    std::string shape(std::string text) const;   // 全角时把可见字符换成全角
+    bool expand(Query & q, size_t want) const;   // 备好前 want 个基础候选
+    std::vector<Candidate> words_at(const Lattice & lat, uint32_t end) const;
+    void query();
+    bool fill(size_t want);               // 备好前 want 个候选；不够时返回 false
+    const Candidate * at(uint64_t token, int index);
+    size_t page_size() const { return static_cast<size_t>(core_.opt_.page_size); }
+    uint64_t token(size_t page) const { return query_ << 20 | static_cast<uint64_t>(page); }
+    Output pick(size_t index);
+    Output finish(std::string text, WordKey word, std::vector<WordKey> parts, Typed typed = {});
+    Output finish_raw();
+    Output confirm_all();                 // 从高亮的候选起一路选到底
+    Output punct(char c);
+    Output begin(char c, Output committed);   // 接着 committed 的上屏开始新的组合
+    std::string punct_text(char c);           // 这个键现在打出什么；Choose 类取第一个
+    const Punct * punct_of(char c) const;
+    bool choosing() const { return mode_ == Mode::Choose; }
+    KeyPolicy policy() const;
+    void insert(char c);
+    void move(uint32_t caret);
+    bool reopen();                        // 撤销最后一次选词；没选过词时返回 false
+    std::vector<uint32_t> cuts() const;   // 高亮候选的音节终点；没有读音时取代价最小的切法
+    std::vector<uint32_t> split(const std::vector<int> & want, uint32_t end) const;
+    void clear();
+    Output out(bool handled) const;
+    bool goto_candidate(size_t index);
+
+    Core & core_;
+    Extension * ext_ = nullptr;
+    // Hold：raw_ 是数字后面暂存的分隔符。Choose：raw_ 是标点键，候选是它的几种写法
+    enum class Mode { Spell, Hold, Choose } mode_ = Mode::Spell;
+    std::string raw_;
+    uint32_t caret_ = 0;                  // 不小于 start()
+    // 查到光标为止；光标在最前面时查整段，不让候选窗变空
+    uint32_t upto() const { return caret_ > start() ? caret_ : static_cast<uint32_t>(raw_.size()); }
+    std::vector<Picked> picked_;
+    Switches switches_;
+    bool shift_alone_ = false, after_digit_ = false, learning_ = true;
+    std::map<char, bool> second_;         // 成对标点下一次打后一半
+    bool just_picked_ = false;            // 上一个操作是选词：退格先撤销它
+    uint64_t undoable_ = 0;               // 刚上屏的提交号；按过别的键后清零
+
+    uint64_t query_ = 0;
+    Query q_;
+    std::vector<Candidate> cands_;        // 最终候选
+    bool ext_done_ = true;
+    size_t published_ = 0;                // 已经给出去的候选个数
+    size_t hl_ = 0;
+};
+
+}  // namespace suzu::input

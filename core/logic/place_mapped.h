@@ -18,7 +18,14 @@ struct MappedCand {
 // 同文字的候选已排在目标位置之前就不再放，排在之后的去掉（只留映射的这一个）
 inline std::vector<Cand> place_mapped(std::vector<Cand> cap, const std::vector<MappedCand> & mapped) {
     for (const auto & m : mapped) {
+        // 词图认出英文的整句依次往后放；模型给出的那一句已在最前时，排在它后面
+        const bool latin = latin_sentence(m.c);
+        const auto held = [&](const Cand & c) { return latin ? mixes_letters(c.text) : keeps_place(c); };
+        // 置顶的词在最前面；基础候选里取出来的（英文词、中英连写）最早排在它们后面
+        const size_t pins = m.c.base ? static_cast<size_t>(std::find_if(cap.begin(), cap.end(), [](const Cand & c) { return !c.pinned; }) - cap.begin()) : 0;
         size_t pos = cap.size();
+        if (m.anchor.empty() && m.c.base)
+            pos = static_cast<size_t>(std::find_if_not(cap.begin() + static_cast<std::ptrdiff_t>(pins), cap.end(), held) - cap.begin());
         if (m.head) {
             pos = cap.empty() ? 0 : 1;
             while (pos < cap.size() && cap[pos].type == "emoji_custom_head") pos++;
@@ -26,7 +33,7 @@ inline std::vector<Cand> place_mapped(std::vector<Cand> cap, const std::vector<M
             for (size_t i = 0; i < cap.size(); i++) {
                 if (cap[i].text == m.anchor) {
                     pos = i + 1;
-                    while (pos < cap.size() && cap[pos].type == "emoji_custom") pos++;
+                    while (pos < cap.size() && (pos < pins || held(cap[pos]))) pos++;
                     break;
                 }
             }

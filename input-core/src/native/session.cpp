@@ -5,7 +5,6 @@
 #include "suzu_core.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <deque>
 #include <exception>
@@ -13,23 +12,22 @@
 #include <limits>
 #include <mutex>
 #include <regex>
-#include <unordered_map>
 #include <vector>
 
-#include "logic/formula_variants.h"
 #include "logic/recent_words.h"
 #include "logic/rerank_filter.h"
 #include "logic/rerank_processor.h"
 #include "logic/runtime_overrides.h"
 #include "logic/shared.h"
-#include "logic/shuangpin.h"
 #include "logic/t9.h"
 #include "logic/utf8.h"
 #include "addons/addon_util.h"
 #include "addons/cold_word_drop.h"
 #include "native/ai_link.h"
-#include "native/commit_aware_host.h"
+#include "session/commit_aware_host.h"
 #include "native/rime_cxx.h"
+#include "pipeline/formula_step.h"
+#include "pipeline/recent_filter.h"
 #include "pipeline/rerank_ledger.h"
 #include "pipeline/runner.h"
 #include "pipeline/stage.h"
@@ -42,6 +40,7 @@ namespace suzu::input::native {
 namespace {
 
 using logic::Cand;
+using session::CommitAwareHost;
 
 constexpr int kShift = 1 << 0, kControl = 1 << 2, kAlt = 1 << 3, kSuper = 1 << 26, kRelease = 1 << 30;
 
@@ -51,28 +50,6 @@ RimeApi * api() { return rime_get_api(); }
 logic::SessionState & global_state() {
     static logic::SessionState s;
     return s;
-}
-
-bool plain_pinyin(const std::string & s) {   // Lua 的 code:match("^[a-z' ]+$")
-    if (s.empty()) return false;
-    for (char c : s)
-        if (!((c >= 'a' && c <= 'z') || c == '\'' || c == ' ')) return false;
-    return true;
-}
-
-logic::RecentConfig read_recent_config(const logic::ConfigReader & sc, const std::string & ns) {
-    logic::RecentConfig cfg;
-    cfg.window_sec = static_cast<int64_t>(sc.get_int(ns + "/window_hours").value_or(72)) * 3600;
-    // 首位留给词库和 AI 排序：选错的词逃过撤回后若能排首位，按空格又会上屏，越用越靠前。旧设置里的 1 当 2 用
-    cfg.idx = std::max(2, sc.get_int(ns + "/idx").value_or(2));
-    cfg.max_boost = sc.get_int(ns + "/max_boost").value_or(2);
-    cfg.scan = sc.get_int(ns + "/scan").value_or(40);
-    cfg.min_count = sc.get_int(ns + "/min_count").value_or(1);
-    cfg.max_records = sc.get_int(ns + "/max_records").value_or(3000);
-    cfg.unified = sc.get_string("llm_rerank/ranker").value_or("") == "unified";
-    cfg.pairs = sc.get_bool(ns + "/pairs").value_or(true);
-    cfg.min_pair = sc.get_double(ns + "/min_pair").value_or(1.5);
-    return cfg;
 }
 
 using pipeline::Entry;
@@ -181,71 +158,6 @@ struct NativeSession::Impl {
         void send_key(int keycode, int mask) override { s->feed_key(keycode, mask); }
     };
 
-    // 原生管线里的“最近使用”过滤器（原 recent_boost_filter）：
-    // 按 suzu_native_slot@recent 在 engine/filters 里的位置插入（位于 pin/long_word 等工具之前），
-    // 为 AI 重排留下置顶/长词前的名次提示，并重排前 scan 个候选。
-    class RecentFilter final : public pipeline::Filter {
-    public:
-        explicit RecentFilter(Impl * s) : s_(s) {}
-        const char * name() const override { return "recent"; }
-        void configure(pipeline::ToolHost &) override { s_->refresh_recent_config(); }
-        bool active(const pipeline::InputView & in) override {
-            return s_->recent_ok && plain_pinyin(std::string(in.input));
-        }
-        void reset(const pipeline::InputView & in) override {
-            s_->refresh_recent_config();
-            input_.assign(in.input.data(), in.input.size());
-            scan_ = std::max(1, s_->rw.config().scan);
-            buf_.clear();
-            flushed_ = false;
-        }
-        void push(pipeline::Item && it, pipeline::Sink & out) override {
-            if (flushed_) {
-                out.push(std::move(it));
-                return;
-            }
-            buf_.push_back(std::move(it));
-            if (static_cast<int>(buf_.size()) >= scan_) emit_buf(out);
-        }
-        void flush(pipeline::Sink & out) override {
-            if (!flushed_) emit_buf(out);
-        }
-        int cap() const override { return std::max(1, s_->rw.config().scan); }
-
-    private:
-        void emit_buf(pipeline::Sink & out) {
-            flushed_ = true;
-            if (buf_.empty()) return;
-            std::vector<Cand> fields;
-            fields.reserve(buf_.size());
-            for (const auto & it : buf_) {
-                Cand f;
-                f.text = it.cand.text;
-                f.type = it.cand.type;
-                f.start = it.cand.start;
-                f.end = it.cand.end;
-                fields.push_back(std::move(f));
-            }
-            auto order = s_->recent_filter(input_, fields);
-            if (order) {
-                for (int idx : *order) {
-                    if (idx >= 0 && static_cast<size_t>(idx) < buf_.size()) {
-                        out.push(std::move(buf_[static_cast<size_t>(idx)]));
-                    }
-                }
-            } else {
-                for (auto & it : buf_) out.push(std::move(it));
-            }
-            buf_.clear();
-        }
-
-        Impl * s_ = nullptr;
-        std::string input_;
-        int scan_ = 40;
-        std::vector<pipeline::Item> buf_;
-        bool flushed_ = false;
-    };
-
     uintptr_t sid = 0;
     std::unique_ptr<CommitAwareHost> host;
     std::unique_ptr<logic::RerankProcessor> proc;
@@ -253,7 +165,6 @@ struct NativeSession::Impl {
     logic::RecentWords rw;
     bool recent_ok = false;
     std::string search_key;   // 启用原生 search 辅码过滤时的引导符（默认 `），用于选词后截断/上屏
-    uint64_t overrides_ver = 0;
     std::shared_ptr<void> conns;
 
     // 本次 Menu 的管线状态
@@ -288,15 +199,7 @@ struct NativeSession::Impl {
     std::string commit_out;      // 本次由 Suzu 上屏的文字
     std::string pending_prefix;  // 选了只覆盖前一段输入的 Suzu 候选：已选定、还没上屏的文字
 
-    // 造词工坊会话状态：当前组字固定规则快照版本，离开组字后刷新热重载
-    std::shared_ptr<const logic::FormulaSnapshot> composing_formula_snap;
-    logic::FormulaSpanHint active_formula_span;
-    std::string formula_inserted_text;
-    size_t formula_inserted_end = 0;
-    uint64_t compose_gen = 0;
-    std::unordered_set<std::string> formula_submitted;
-    bool was_composing = false;
-    bool last_commit_was_formula = false;
+    pipeline::FormulaStep formula;   // 造词工坊
 
     // ------------------------------------------------------------ 拉取
     bool upstream(pipeline::Item & out) {
@@ -309,32 +212,6 @@ struct NativeSession::Impl {
         if (tools.items().size() <= tools_pos) return false;
         out = std::move(tools.items()[tools_pos++]);
         return true;
-    }
-
-    // 最近使用（原 recent_boost_filter）：普通拼音输入时把前 scan 个候选重排，并给 AI 重排留下名次提示
-    void refresh_recent_config() {
-        logic::Shared & sh = logic::shared();
-        const uint64_t ver = sh.overrides.refresh(host->user_dir());
-        if (ver == overrides_ver) return;
-        logic::OverlayConfigReader overlay(host->config(), sh.overrides.snapshot());
-        rw.update_config(read_recent_config(overlay, "recent_boost_filter"));
-        overrides_ver = ver;
-    }
-
-    // 过渡期：最近使用跑在 Rime 过滤链中间的原生组件 suzu_native_slot@recent 里（见 rime_cxx.h 的 RecentHook）
-    std::optional<std::vector<int>> recent_filter(const std::string & input, const std::vector<Cand> & fields) {
-        std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);
-        refresh_recent_config();
-        logic::PersonalSwitches sw;
-        sw.recent_off = host->get_option("suzu_recent_off");
-        sw.pairs_off = host->get_option("suzu_pairs_off");
-        sw.corr_off = host->get_option("suzu_corr_off");
-        logic::RankHints hints;
-        std::vector<int> order;
-        if (!rw.filter(input, fields, sw, hints, order)) return std::nullopt;
-        hints.valid = true;
-        global_state().rank_hints = std::move(hints);
-        return order;
     }
 
     // 设置应用改了覆盖层（热更新）时，工具按新配置重建表；没变时只是一次限频的检查
@@ -365,34 +242,12 @@ struct NativeSession::Impl {
         hl = 0;
         tools_pos = 0;
         exhausted = true;
-        formula_inserted_text.clear();
-        formula_inserted_end = 0;
         if (!id || !cursor.open(sid)) {
             menu_id = nullptr;
-            if (was_composing) {
-                // 离开组字（取消或普通上屏结束）：仅保留刚通过公式上屏建立的下一段上文映射
-                if (!last_commit_was_formula) {
-                    global_state().formula_ctx.clear();
-                }
-                was_composing = false;
-                last_commit_was_formula = false;
-                formula_submitted.clear();
-                composing_formula_snap.reset();
-                active_formula_span = {};
-            }
-            logic::shared().formulas.refresh(host->user_dir());
+            formula.idle(*host, global_state());
             return;
         }
-        if (!was_composing) {
-            was_composing = true;
-            last_commit_was_formula = false;
-            active_formula_span = {};
-            static std::atomic<uint64_t> next_generation{0};
-            compose_gen = ++next_generation;
-            formula_submitted.clear();
-            logic::shared().formulas.refresh(host->user_dir());
-            composing_formula_snap = logic::shared().formulas.current();
-        }
+        formula.begin(*host);
         exhausted = false;
         refresh_tools();
         input_raw = host->input();
@@ -416,209 +271,12 @@ struct NativeSession::Impl {
         }
         list = pulled.resolve(head);
         addons::drop_cold_generated(list, cold_check, input_compact);
-        apply_formula_candidate();
-    }
-
-    // 造词工坊 v0.3：支持独立词与句内（句首/句中/句末）完整公式片段识别、语义整句构句、区间保护与去重；按全拼切分，双拼和九键下不做
-    void apply_formula_candidate() {
-        if (!composing_formula_snap || composing_formula_snap->empty()) return;
-        if (list.empty() || !pending_prefix.empty() || input_raw.empty() || host->get_option("ascii_mode")) return;
-        if (host->get_option("ai_no_log") || !logic::shuangpin::active_scheme(host->schema_id(), host->config()).empty()) return;
-        if (logic::t9::active(host->config())) return;
         auto * a = api();
-        if (!a || a->get_caret_pos(static_cast<RimeSessionId>(sid)) != input_raw.size()) {
-            // 光标离开末尾时作废当前片段（v0.3 §1）
-            active_formula_span = {};
-            return;
-        }
-        // 要求没有已选前段（菜单起点为 0）
-        if (list[0].cand.start != 0) {
-            active_formula_span = {};
-            return;
-        }
-
-        const bool ai_on = host->get_option("ai_rerank");
-        const bool restricted = host->get_option("ai_no_log");
-        std::string base_ctx;
-        if (ai_on && !restricted) {
-            base_ctx = logic::session_context(*host, global_state(), &ai_backend());
-        }
-
-        const std::string scope = std::to_string(compose_gen) + ":" + std::to_string(composing_formula_snap->version);
-        bool any_pending_async = false;
-        std::unordered_map<std::string, std::vector<std::string>> segment_options;
-        auto translate_segment = [&](const std::string & seg_raw, const std::string & ctx_before) -> std::string {
-            if (seg_raw.empty()) return {};
-            bool ok = false;
-            auto q = host->query(seg_raw, logic::QuerySegment::Abc, 8, ok);
-            if (!ok || q.empty()) return {};
-            std::vector<std::string> full_cands;
-            for (const auto & c : q) {
-                if (c.end == seg_raw.size() && !c.text.empty()) {
-                    if (std::find(full_cands.begin(), full_cands.end(), c.text) == full_cands.end()) {
-                        full_cands.push_back(c.text);
-                    }
-                }
-            }
-            if (full_cands.empty()) return {};
-            segment_options.emplace(seg_raw, full_cands);
-            if (ai_on && !restricted && !ctx_before.empty() && full_cands.size() >= 2 && ai_backend().is_ready()) {
-                std::string key = scope + "|segment|" + seg_raw + "|" + ctx_before;
-                for (const auto & text : full_cands) key += '\x1e' + text;
-                auto ao = ai_backend().score_async(ctx_before, full_cands, key, formula_submitted.insert(key).second);
-                if (ao.state == logic::AsyncScoreOutcome::State::Ready) {
-                    double best_sc = -std::numeric_limits<double>::infinity();
-                    size_t best_idx = 0;
-                    bool has_valid = false;
-                    for (size_t i = 0; i < full_cands.size(); ++i) {
-                        auto it = ao.scores.find(full_cands[i]);
-                        if (it == ao.scores.end()) continue;
-                        if (!std::isfinite(it->second) || it->second <= -1e8) continue;
-                        if (!has_valid || it->second > best_sc) {
-                            best_sc = it->second;
-                            best_idx = i;
-                            has_valid = true;
-                        }
-                    }
-                    if (has_valid) return full_cands[best_idx];
-                } else if (ao.state == logic::AsyncScoreOutcome::State::Pending) {
-                    any_pending_async = true;
-                }
-            }
-            return full_cands[0];
-        };
-
-        std::unordered_map<std::string, std::string> prefix_cache;
-        auto resolve_prefix = [&](const std::string & p_raw) -> std::string {
-            auto it = prefix_cache.find(p_raw);
-            if (it != prefix_cache.end()) return it->second;
-            std::string txt = translate_segment(p_raw, base_ctx);
-            prefix_cache[p_raw] = txt;
-            return txt;
-        };
-
-        logic::FormulaEvalInput eval_in;
-        eval_in.raw_input = input_raw;
-        eval_in.ai_enabled = ai_on;
-        eval_in.restricted = restricted;
-        eval_in.model_context = base_ctx;
-        eval_in.scope = scope;
-        eval_in.submitted = &formula_submitted;
-
-        logic::FormulaMatchResult m;
-        try {
-            m = logic::evaluate_formula_in_sentence(*composing_formula_snap, eval_in, active_formula_span,
-                                                    *host, &ai_backend(), resolve_prefix);
-        } catch (const std::exception &) {
-            return;
-        }
-        if (!m.matched || m.surface.empty()) {
-            active_formula_span = {};
-            return;
-        }
-
-        // 记录当前有效命中区间（供后续续打优先沿用）
-        active_formula_span = {true, m.span_start, m.span_end};
-        if (m.pending_async) any_pending_async = true;
-
-        std::string prefix_text;
-        if (!m.prefix_raw.empty()) {
-            prefix_text = resolve_prefix(m.prefix_raw);
-            if (prefix_text.empty()) return;
-        }
-
-        std::string suffix_text;
-        if (!m.suffix_raw.empty()) {
-            const std::string & span_sem = m.semantic.empty() ? m.surface : m.semantic;
-            const std::string mid_ctx = base_ctx + prefix_text + span_sem;
-            suffix_text = translate_segment(m.suffix_raw, mid_ctx);
-            // 后段暂未闭合（例如末尾是未完成音节 zh）时保留普通候选，不伪造整句，也不清空 active_formula_span
-            if (suffix_text.empty()) {
-                if (any_pending_async) host->set_property("_suzu_stale", "1");
-                return;
-            }
-        }
-
-        if (any_pending_async) {
-            host->set_property("_suzu_stale", "1");
-        }
-
-        const std::string full_surface = prefix_text + m.surface + suffix_text;
-        const std::string full_semantic =
-            (!m.semantic.empty() && m.semantic != m.surface) ? (prefix_text + m.semantic + suffix_text) : std::string();
-
-        // 缺字过滤与隐藏过滤
-        logic::Shared & sh = logic::shared();
-        if (sh.glyph.bad(full_surface)) return;
-        const std::string span_raw_str = input_raw.substr(m.span_start, m.span_end - m.span_start);
-        if (cold_check && (cold_check(full_surface, input_compact) || cold_check(m.surface, span_raw_str))) return;
-
-        // 构造首位判定视图（保留普通候选真实来源）
-        std::vector<logic::FormulaNormalCandView> views;
-        views.reserve(list.size());
-        for (const auto & e : list) {
-            logic::FormulaNormalCandView v;
-            v.text = e.cand.text;
-            v.type = e.cand.type;
-            v.start = e.cand.start;
-            v.end = e.cand.end;
-            v.pinned = e.cand.pinned;
-            v.protected_mapping = (e.origin == pipeline::Origin::Derived || e.cand.type == "emoji");
-            v.confirmed_split = (e.cand.type == "sentence" &&
-                                 (e.origin == pipeline::Origin::Rime || e.origin == pipeline::Origin::Suzu));
-            v.confirmed_whole_word = (e.origin == pipeline::Origin::Rime &&
-                                      (e.cand.type == "phrase" || e.cand.type == "user_phrase"));
-            views.push_back(std::move(v));
-        }
-
-        auto dec = logic::decide_formula_position(views, full_surface, input_raw.size());
-        if (!dec.insert) return;
-
-        // 句内命中时额外在公式区间本身检查自然叠词与词库整词保护，避免加前后文绕过保护（v0.3 §4.1）
-        size_t insert_pos = dec.position;
-        if (insert_pos == 0 && (!m.prefix_raw.empty() || !m.suffix_raw.empty())) {
-            bool span_ok = false;
-            auto span_q = host->query(span_raw_str, logic::QuerySegment::Abc, 8, span_ok);
-            // 独立查询的首选未必是整句采用的文字。只在普通首选能拆成已验证的
-            // 前段、完整散拼片段和后段时允许抢首位，无法对齐时保留普通首选。
-            bool split = false;
-            if (span_ok) {
-                for (const auto & c : span_q) {
-                    if (c.start || c.end != span_raw_str.size() || c.text.empty()) continue;
-                    // 普通句和公式句的前后段可能选中不同同音词，按各段完整候选对齐。
-                    const auto & top = views.front().text;
-                    const auto & left = segment_options[m.prefix_raw];
-                    const auto & right = segment_options[m.suffix_raw];
-                    auto aligns = [&](const std::string & prefix) {
-                        const size_t pos = prefix.size() + c.text.size();
-                        if (top.compare(0, prefix.size(), prefix) != 0 ||
-                            top.compare(prefix.size(), c.text.size(), c.text) != 0) return false;
-                        if (m.suffix_raw.empty()) return top.size() == pos;
-                        return std::find(right.begin(), right.end(), top.substr(pos)) != right.end();
-                    };
-                    if (m.prefix_raw.empty() ? !aligns("") : !std::any_of(left.begin(), left.end(), aligns)) continue;
-                    split = c.type == "sentence" && !logic::is_natural_reduplication(c.text);
-                    if (!split) break;
-                }
-            }
-            if (!split) insert_pos = 1;
-        }
-
-        Entry fe;
-        fe.cand.text = full_surface;
-        fe.cand.type = "formula";
-        fe.cand.start = 0;
-        fe.cand.end = input_raw.size();
-        fe.cand.src = -1;
-        fe.menu_index = -1;
-        fe.origin = pipeline::Origin::Suzu;
-        fe.formula_semantic = full_semantic;
-        fe.formula_rule_id = m.rule_id;
-
-        const size_t pos = std::min(insert_pos, list.size());
-        list.insert(list.begin() + static_cast<std::ptrdiff_t>(pos), std::move(fe));
-        formula_inserted_text = full_surface;
-        formula_inserted_end = input_raw.size();
+        pipeline::FormulaStep::Query q{input_raw, input_compact};
+        q.caret_at_end = a && a->get_caret_pos(static_cast<RimeSessionId>(sid)) == input_raw.size();
+        q.partly_picked = !pending_prefix.empty();
+        q.cold = cold_check;
+        formula.apply(list, q, *host, global_state(), &ai_backend());
     }
 
     // 让列表至少有 n 个候选（或上游已用完）；之后的候选经 keep_tail 过滤
@@ -639,10 +297,7 @@ struct NativeSession::Impl {
                 }
                 if (!keep) continue;
             }
-            if (!formula_inserted_text.empty() && c.text == formula_inserted_text &&
-                c.start == 0 && c.end == formula_inserted_end) {
-                continue;
-            }
+            if (formula.repeats(c)) continue;
             list.push_back({std::move(c), it.cand.src, it.origin, std::move(it.genuine)});
         }
     }
@@ -708,8 +363,7 @@ struct NativeSession::Impl {
         if (proc) proc->on_select(q);
         auto * a = api();
         if (e.menu_index >= 0) {
-            global_state().formula_ctx.clear();
-            last_commit_was_formula = false;
+            formula.committed(nullptr, *host, global_state());
             if (auto t = menu_candidate_text(sid, static_cast<size_t>(e.menu_index)); t && *t != e.cand.text) {
                 commit_fix.emplace_back(*t, e.cand.text);
             }
@@ -721,13 +375,7 @@ struct NativeSession::Impl {
         if (!r.committed.empty()) {
             commit_out += pending_prefix + r.committed;
             pending_prefix.clear();
-            if (is_formula && !e.formula_semantic.empty() && !host->get_option("ai_no_log")) {
-                global_state().formula_ctx = {e.cand.text, e.formula_semantic, true, host.get()};
-                last_commit_was_formula = true;
-            } else {
-                global_state().formula_ctx.clear();
-                last_commit_was_formula = false;
-            }
+            formula.committed(is_formula ? &e : nullptr, *host, global_state());
             host->commit_override = r.committed;
             try {
                 on_commit_hooks(is_formula, r.committed);
@@ -736,8 +384,7 @@ struct NativeSession::Impl {
             host->commit_override.reset();
             if (a) a->clear_composition(static_cast<RimeSessionId>(sid));
         } else if (!r.rest_input.empty()) {
-            global_state().formula_ctx.clear();
-            last_commit_was_formula = false;
+            formula.committed(nullptr, *host, global_state());
             pending_prefix += r.prefix + e.cand.text;
             if (a) a->set_input(static_cast<RimeSessionId>(sid), r.rest_input.c_str());
         }
@@ -1018,9 +665,9 @@ std::unique_ptr<NativeSession> NativeSession::create(uintptr_t rime_id) {
         // 最近使用（原 logic.recent）
         logic::Shared & sh = logic::shared();
         const std::string ud = host.user_dir();
-        impl->overrides_ver = sh.overrides.refresh(ud);
+        sh.overrides.refresh(ud);
         logic::OverlayConfigReader overlay(host.config(), sh.overrides.snapshot());
-        const logic::RecentConfig cfg = read_recent_config(overlay, "recent_boost_filter");
+        const logic::RecentConfig cfg = pipeline::read_recent_config(overlay);
         logic::PersonalPairs * pp = nullptr;
         if (cfg.pairs) {
             sh.pairs.init(ud + "/recent_pairs.tsv");
@@ -1042,7 +689,7 @@ std::unique_ptr<NativeSession> NativeSession::create(uintptr_t rime_id) {
         bool has_search = false;
         for (const auto & n : host.config().get_list("engine/filters")) {
             if (n == "suzu_native_slot@recent") {
-                if (impl->recent_ok) impl->tools.add_filter(std::make_unique<Impl::RecentFilter>(impl.get()));
+                if (impl->recent_ok) impl->tools.add_filter(pipeline::make_recent_filter(*impl->host, global_state(), impl->rw));
                 continue;
             }
             if (!starts_with(n, kToolFilter, rest)) continue;
@@ -1214,7 +861,7 @@ bool NativeSession::untouched() const { return impl_->hl == 0 && impl_->pending_
 
 uint64_t NativeSession::compose_generation() const {
     std::lock_guard<std::recursive_mutex> lk(logic::shared().mu);
-    return impl_->compose_gen;
+    return impl_->formula.generation();
 }
 
 void NativeSession::fill_snapshot(SnapshotData & d) {

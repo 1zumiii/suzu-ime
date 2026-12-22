@@ -45,6 +45,8 @@ public:
     // script_translator@translator 的 query；最多取 max_scan 个候选（end 为覆盖到的字节位置）。
     // 没有段（Current 时组合为空）或翻译器不可用时返回空，ok 为 false
     virtual std::vector<Cand> query(const std::string & input, QuerySegment seg, int max_scan, bool & ok) = 0;
+    // 当前编码打成 text 的基础分（见 Cand::base）；用 Rime 时没有
+    virtual std::optional<BaseScore> base_score(const std::string & text) { (void)text; return std::nullopt; }
     // 按指定方案词典（如 radical_pinyin）以编码前缀查词，返回匹配词条的文字列表（最多 limit 条）
     virtual std::vector<std::string> dict_lookup_texts(const std::string & schema,
                                                        const std::string & code,

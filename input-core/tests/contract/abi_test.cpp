@@ -47,6 +47,12 @@ engine:
   processors: [ascii_composer, speller, selector, navigator, express_editor]
   segmentors: [ascii_segmentor, abc_segmentor, fallback_segmentor]
   translators: ["suzu_native_translator@date_translator", script_translator]
+navigator:
+  bindings:
+    Left: left_by_char_no_loop
+    Right: right_by_char_no_loop
+    Shift+Left: left_by_syllable
+    Shift+Right: right_by_syllable
 ascii_composer:
   switch_key:
     Shift_L: commit_code

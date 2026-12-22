@@ -108,6 +108,11 @@ void RecentWords::undo_last(const std::string & word, int64_t max_age, std::opti
     undo_.reset();
 }
 
+void RecentWords::seal() {
+    undo_.reset();
+    if (pp_) pp_->seal();
+}
+
 bool RecentWords::filter(const std::string & code, const std::vector<Cand> & buf, const PersonalSwitches & sw,
                          RankHints & hints, std::vector<int> & order) const {
     // ^[a-z' ]+$

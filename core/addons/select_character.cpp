@@ -69,6 +69,10 @@ public:
         return pipeline::KeyResult::Accepted;
     }
 
+    void keys(bool, std::vector<pipeline::KeyEvent> & out) const override {
+        for (const KeySpec * k : {&first_key_, &last_key_}) if (k->valid) out.push_back({k->keycode, k->mask});
+    }
+
 private:
     KeySpec first_key_;
     KeySpec last_key_;

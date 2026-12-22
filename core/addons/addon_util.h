@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "logic/files.h"
+#include "logic/us_keys.h"
 #include "pipeline/stage.h"
 
 namespace suzu::addons {
@@ -43,18 +44,7 @@ constexpr int kSuperMask   = 1 << 26;
 constexpr int kReleaseMask = 1 << 30;
 constexpr int kModifierMask = kShiftMask | kControlMask | kAltMask | kSuperMask | kReleaseMask;
 
-// 按住 Shift 时，美式键位上同一个键的两种写法换成不按 Shift 的那个：'#' 与 '3'、'~' 与 '`'、'D' 与 'd'。
-// 前端送来的和设置页录下的写法不一定相同（Windows 的 TIP 送 '#'，设置页录成 3；macOS 录成 numbersign），
-// 带 Shift 的组合键按换算后的键比较，两种写法都认。
-inline int unshift_us(int keycode) {
-    if (keycode >= 'A' && keycode <= 'Z') return keycode - 'A' + 'a';
-    if (keycode < 0x21 || keycode > 0x7e) return keycode;
-    static constexpr char kShifted[] = "!@#$%^&*()_+{}|:\"<>?~";
-    static constexpr char kPlain[] = "1234567890-=[]\\;',./`";
-    for (int i = 0; kShifted[i] != 0; i++)
-        if (kShifted[i] == keycode) return kPlain[i];
-    return keycode;
-}
+using logic::unshift_us;
 
 struct KeySpec {
     int keycode = 0;

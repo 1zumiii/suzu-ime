@@ -33,8 +33,10 @@ import subprocess
 import tempfile
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.dirname(HERE), HERE]
 import corpus_io
+from replay_fields import NOT_IN_RP, RP_FIELDS
 from replay import HEAD_EXCLUSIONS, head_exclusion, evaluate
 
 def json_safe(value):
@@ -49,11 +51,12 @@ def json_safe(value):
 
 
 TOL = 1e-9          # 分项加总与 unified_score 总分的容差（绝对值）；实测见报告 max_abs_diff
-TERM_KEYS = ("prior", "beta", "model", "fb", "pg", "cg", "mu", "fuzzy", "stick", "qa")
+TERM_KEYS = ("prior", "beta", "model", "fb", "pg", "cg", "mu", "fuzzy", "stick", "qa", "base", "slip")
 TERM_NAMES = {
     "prior": "名次先验 −alpha·ln r", "beta": "词典权重 beta·ln(1+dw)", "model": "模型 λ·(s−s_max)",
     "fb": "会话词频 fb·ln(1+fq)", "pg": "个人词对 pg·ln(1+pr)", "cg": "纠错记忆 cg·ln(1+ch)",
     "mu": "最近用过 mu·rec", "fuzzy": "模糊音 −fp", "stick": "沿用上一键 +stick", "qa": "Rime quality qa·q",
+    "base": "基础分 (ba·(1−λ)+bm·λ)·b", "slip": "打错字的代价 bs·λ·slip",
 }
 COEF = {"beta": "beta", "fb": "fb", "pg": "pg", "cg": "cg", "mu": "mu", "fuzzy": "fp", "stick": "stick", "qa": "qa"}
 FEAT_OF = {"fb": "fq", "pg": "pr", "cg": "ch", "mu": "rec", "fuzzy": "fz", "stick": "stk", "qa": "q"}
@@ -79,7 +82,7 @@ def norm_cand(c, input_len):
         c = {"text": c}
     return {"text": c["text"], "type": c.get("type", "phrase"), "start": c.get("start", 0),
             "end": c.get("end", input_len), "pinned": bool(c.get("pinned")), "quality": c.get("quality", 0),
-            "comment": c.get("comment", "")}
+            "comment": c.get("comment", ""), "base": c.get("base"), "slip": c.get("slip", 0)}
 
 
 def clean(x):
@@ -140,7 +143,8 @@ def to_script(case, readings, explain=True):
         L.append("stats\t1")
     for c in cands:
         L.append("cand\t" + "\t".join(clean(x) for x in (c["text"], c["type"], c["start"], c["end"],
-                                                          1 if c["pinned"] else 0, c["quality"], c["comment"])))
+                                                          1 if c["pinned"] else 0, c["quality"], c["comment"],
+                                                          "NA" if c["base"] is None else c["base"], c["slip"])))
     L.append("run")
     return "\n".join(L) + "\n"
 
@@ -239,6 +243,12 @@ def term_state(name, f, p, ex):
         return "未执行（总分已是 −∞）"
     if name == "beta":
         return "未启用（beta=0）" if not t["beta_on"] else "有值"
+    if name in ("base", "slip"):
+        if f["f"]["base"] is None and t["base"] == 0:
+            return "未采集（基于 Rime 的核心没有基础分）"
+        if name == "slip" and not t["model_on"]:
+            return "未执行（λ=0，已含在基础分里）"
+        return "有值" if t[name] != 0 else "零值"
     coef = p[COEF[name]]
     if coef == 0:
         why = ""
@@ -710,26 +720,6 @@ def cmd_compare(a):
 
 
 # ---------------------------------------------------------------- 回放记录（真实或合成）→ 匿名解释
-RP_FIELDS = {
-    "g[].r": "组内原名次（提升前）", "g[].s": "模型分", "g[].fq/pr/ch": "会话词频/词对/纠错记忆", "g[].rec": "最近用过",
-    "g[].fz": "模糊音", "g[].wd": "怪词", "g[].stk": "沿用上一键", "g[].dw": "词典权重", "g[].mr": "模型名次",
-    "g[].o": "候选窗位次", "g[].gen/gr/inr/spl": "生成与拼接来源", "ucfg": "有效统一排序参数（已含开关置 0）",
-    "lam": "当时的 λ", "hn": "上文汉字数", "cc": "组首候选字数", "s2/s2w1/s2win/s2n/s2x/s2cmp": "第二阶段",
-    "pinned": "最终首位是否为置顶候选（存在置顶或映射时记录）",
-    "post_head（顶层）": "打分回填后改首位的来源（0 无，1 混输，2 纠错），置顶另计",
-    "gp1/be/cat": "打分组位置与合并方式",
-}
-NOT_IN_RP = [
-    "各分项数值与总分（可由同一 C++ 函数从特征重算，本工具就是这样做的）",
-    "门控阈值的选择与差值（可由 ucfg+hn+cc 经同一 C++ 函数重算）",
-    "置顶候选数与候选映射（rp 不记 np、mapped）",
-    "候选的覆盖区间 start/end（g 里没有，nat 只有终点 e）",
-    "rank_hints 是否有效、提示里的原始名次 ro（rp 只记换算后的 r）",
-    "第二阶段未执行时是哪一个条件不满足（rp 只在执行后记）",
-    "打分组之后的混输插入、纠错插入、长句与字形删除、置顶放回的完整顺序",
-    "下游 drop_cold_generated 是否删了候选",
-    "s1 结果码（在选词记录顶层，不在 rp 里）、模型是否超时",
-]
 
 
 def anon_replay_case(rid, rec):
@@ -774,7 +764,8 @@ def anon_replay_case(rid, rec):
             return "NA" if v is None else repr(float(v))
         L.append("rfeat\t" + "\t".join([str(int(e.get("r", i + 1))), nv("s", None), nv("fq"), nv("pr"), nv("ch"),
                                          nv("rec"), str(int(e.get("fz", 0) or 0)), str(int(e.get("wd", 0) or 0)),
-                                         str(int(e.get("stk", 0) or 0)), nv("dw", None), nv("q", None)]))
+                                         str(int(e.get("stk", 0) or 0)), nv("dw", None), nv("q", None), nv("b", None), nv("bs"),
+                                         str(int(e.get("ty") == "sentence"))]))
     L.append("rrun")
     # 记录里的结果只换成序号：最终首位、所选词在 g 里的下标（文字不出这个函数）
     texts = [e.get("t") for e in g]

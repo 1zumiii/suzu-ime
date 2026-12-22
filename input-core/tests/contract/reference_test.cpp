@@ -45,8 +45,9 @@ public:
         if (key != kKeyBackspace || !x.raw.empty()) x.fresh = false;
         if (x.ascii) return view(x, false);
         if ((key >= 'a' && key <= 'z') || (key == '\'' && !x.raw.empty())) {
-            x.raw.push_back(static_cast<char>(key));
-            x.keys.push_back(static_cast<char>(key));
+            const bool tail = x.caret == x.raw.size();
+            x.raw.insert(x.raw.begin() + static_cast<std::ptrdiff_t>(x.caret++), static_cast<char>(key));
+            if (tail) x.keys.push_back(static_cast<char>(key)); else x.keys = x.raw;
             x.can_reopen = false;
             query(x);
             return view(x, true);
@@ -63,8 +64,18 @@ public:
         if (key == kKeyEnter) return commit(x, segs(x), picked_text(x) + x.raw.substr(start(x)), {});
         if (key == kKeyBackspace) {
             if (x.can_reopen && !segs(x).empty()) segs(x).pop_back();
-            else { x.raw.pop_back(); x.keys = x.raw; }
+            else if (x.caret > start(x)) { x.raw.erase(--x.caret, 1); x.keys = x.raw; }
             x.can_reopen = !segs(x).empty();
+            query(x);
+            return view(x, true);
+        }
+        if (key == kKeyDelete && x.caret < x.raw.size()) { x.raw.erase(x.caret, 1); x.keys = x.raw; query(x); return view(x, true); }
+        if (key == kKeyHome || key == kKeyEnd || key == kKeyLeft || key == kKeyRight) {
+            const size_t from = start(x), end = x.raw.size();
+            if (key == kKeyHome) x.caret = from;
+            else if (key == kKeyEnd) x.caret = end;
+            else if (!(mods & kShift)) x.caret = key == kKeyLeft ? std::max(from, x.caret - (x.caret > 0)) : std::min(end, x.caret + 1);
+            else x.caret = syllable(x, key == kKeyLeft);
             query(x);
             return view(x, true);
         }
@@ -142,7 +153,7 @@ private:
         std::string raw, keys;     // 编码；短按 Shift 时上屏的按键
         std::vector<Cand> picked;
         std::vector<Cand> cands;
-        size_t page = 0;
+        size_t page = 0, caret = 0;
         uint64_t token = 0, last_id = 0;
         std::string last_text;
         bool can_reopen = false, ascii = false, fresh = false;
@@ -160,6 +171,7 @@ private:
     void clear(S & x) {
         x.raw.clear();
         x.keys.clear();
+        x.caret = 0;
         if (fault_ == Fault::KeepPrefix) { for (auto & c : x.picked) c.end = 0; } else segs(x).clear();
         x.cands.clear();
         x.page = 0;
@@ -177,7 +189,37 @@ private:
         return pos;
     }
 
+    // 按音节移动：断点取整段编码最少词数的切分，到头绕回
+    size_t syllable(S & x, bool left) {
+        const size_t from = start(x), end = x.raw.size();
+        std::map<size_t, size_t> back;       // 断点 → 前一个断点
+        std::vector<size_t> todo{from};
+        for (size_t i = 0; i < todo.size(); i++)
+            for (const auto & w : dict_) {
+                if (w.tool || w.code.find(' ') != std::string::npos) continue;
+                const size_t e = match(x.raw, todo[i], w.code);
+                if (e && back.emplace(e, todo[i]).second) todo.push_back(e);
+            }
+        std::vector<size_t> stops{end};
+        while (back.count(stops.back()) && stops.back() > from) stops.push_back(back[stops.back()]);
+        std::reverse(stops.begin(), stops.end());   // 含两端
+        if (left) {
+            size_t to = end;
+            if (x.caret > from) for (size_t p : stops) if (p < x.caret) to = p;
+            return to;
+        }
+        const size_t at = x.caret == end ? from : x.caret;
+        for (size_t p : stops) if (p > at) return p;
+        return end;
+    }
+
     void query(S & x) {
+        const std::string all = x.raw;
+        x.raw.resize(x.caret);               // 只查光标之前的编码
+        search(x);
+        x.raw = all;
+    }
+    void search(S & x) {
         x.cands.clear();
         x.page = 0;
         x.token = ++next_token_;
@@ -228,6 +270,7 @@ private:
         if (fault_ == Fault::WrongSpan && c.end < x.raw.size()) c.end = std::min(x.raw.size(), start(x) + c.text.size());
         if (fault_ == Fault::LearnOnPick) count_[{c.text, c.code}]++;
         segs(x).push_back(c);
+        if (c.end >= x.caret) x.caret = x.raw.size();
         if (c.end < x.raw.size()) {
             x.can_reopen = true;
             query(x);

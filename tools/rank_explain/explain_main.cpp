@@ -114,10 +114,7 @@ void items_json(J & j, const std::vector<Cand> & v) {
 
 void params_json(J & j, const UnifiedParams & p) {
     j.obj();
-    const double v[] = {p.alpha, p.beta, p.dw_unknown, p.mu, p.fb, p.pg, p.cg, p.fp, p.lam_max, p.lam_ctx_full,
-                        p.lam_short, p.top_gate, p.short_chars, p.short_gate, p.nc_min_chars, p.stick, p.qa};
-    const auto & n = UnifiedParams::names();
-    for (size_t i = 0; i < n.size(); i++) j.k(n[i]).num(v[i]);
+    for (const auto & f : UnifiedParams::fields()) j.k(f.name).num(p.*f.at);
     j.end_obj();
 }
 
@@ -125,6 +122,7 @@ void terms_json(J & j, const UnifiedTerms & t) {
     j.obj();
     j.k("prior").num(t.prior).k("beta").num(t.beta).k("model").num(t.model).k("fb").num(t.fb).k("pg").num(t.pg);
     j.k("cg").num(t.cg).k("mu").num(t.mu).k("fuzzy").num(t.fuzzy).k("stick").num(t.stick).k("qa").num(t.qa);
+    j.k("base").num(t.base).k("slip").num(t.slip);
     j.k("weird").v(t.weird).k("model_on").v(t.model_on).k("model_missing").v(t.model_missing).k("beta_on").v(t.beta_on);
     j.end_obj();
 }
@@ -133,6 +131,9 @@ void feat_json(J & j, const Feat & f) {
     j.obj();
     j.k("r").v(f.r).k("dw").opt(f.dw).k("s").opt(f.s).k("wd").v(f.wd).k("fq").num(f.fq).k("pr").num(f.pr);
     j.k("ch").num(f.ch).k("rec").num(f.rec).k("fz").v(f.fz).k("stk").v(f.stk).k("q").opt(f.q);
+    j.k("base"); if (f.base) j.num(f.base->total); else j.null();
+    j.k("slip"); if (f.base) j.num(f.base->slip); else j.null();
+    j.k("composed").v(f.composed);
     j.end_obj();
 }
 
@@ -358,6 +359,7 @@ void run_replay(const ReplayCase & rc, J & j) {
     const double lam = unified_lam(rc.p, rc.hn, rc.input_len, rc.use_model, rc.cc);
     std::vector<Feat> fv = rc.feats;
     for (size_t i = 0; i < fv.size(); i++) fv[i].id = static_cast<int>(i);
+    fill_base(fv, rc.p);
     const Ordered o = unified_order(fv, rc.p, lam);
     const Ordered o0 = unified_order(fv, rc.p, 0);
     std::vector<int> sorted = o.idx;
@@ -460,6 +462,7 @@ int main(int argc, char ** argv) {
             x.pinned = at(5) == "1";
             x.quality = at(6).empty() ? 0 : std::stod(at(6));
             x.comment = at(7);
+            if (auto b = opt_num(at(8))) x.base = BaseScore{*b, opt_num(at(9)).value_or(0)};
             lc.cands.push_back(x);
         } else if (c == "run") {
             J j;
@@ -473,6 +476,8 @@ int main(int argc, char ** argv) {
             x.r = std::stoi(at(1)); x.s = opt_num(at(2)); x.fq = std::stod(at(3)); x.pr = std::stod(at(4));
             x.ch = std::stod(at(5)); x.rec = std::stod(at(6)); x.fz = at(7) == "1"; x.wd = at(8) == "1";
             x.stk = at(9) == "1"; x.dw = opt_num(at(10)); x.q = opt_num(at(11));
+            if (auto b = opt_num(at(12))) x.base = BaseScore{*b, opt_num(at(13)).value_or(0)};
+            x.composed = at(14) == "1";
             rc.feats.push_back(x);
         } else if (c == "rrun") {
             J j;

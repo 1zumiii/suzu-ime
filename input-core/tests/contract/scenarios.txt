@@ -4,6 +4,7 @@
 # 场景    == 名称                    known 理由（现有引擎达不到，新引擎必须做到）
 # 输入框  use N（切到第 N 个，不触发失焦）  blur  host accept|reject（宿主是否接受上屏）
 # 键盘    type 字母   key space|backspace|enter|esc|pageup|pagedown|shift   digit 词（按它显示的数字）
+#         key left|right|home|end|delete（移动光标、删光标后的字母）   key syl_left|syl_right（按音节移动，到头绕回）
 # 鼠标    click 词   click_first（选中的文字记为 $）   forget 词
 # 时间    delay 毫秒（绘制延迟）   advance 毫秒   late 编码 词（模型为该编码算出的结果现在才回来）
 # 其他    redraw（重取快照）  receipt_again（重复回执）  restart  restore 词 音节…  mark（记下显示的页）
@@ -269,3 +270,66 @@ expect composition
 expect no_cands
 type ni
 expect composition ni
+
+== 光标之前的编码单独选词
+type woxiangqu
+key syl_left
+key syl_left
+expect first 我
+expect composition woxiangqu
+key space
+expect doc
+expect composition 我xiangqu
+expect first 想去
+key space
+expect doc 我想去
+expect commits 1
+
+== 在中间补打和删除字母
+type xiangq
+key home
+type wo
+expect composition woxiangq
+key end
+type u
+expect composition woxiangqu
+key home
+key delete
+key delete
+expect composition xiangqu
+key end
+key space
+expect doc 想去
+
+== 按字母移动光标
+type nihao
+key left
+key left
+key left
+expect first 你
+key right
+key backspace
+expect composition niao
+key left
+type h
+expect composition nhiao
+key esc
+expect composition
+
+== 光标在中间时回车上屏全部编码
+known Rime 只上屏光标之前的编码，后面的丢掉
+type nihao
+key syl_left
+key enter
+expect doc nihao
+expect commits 1
+
+== 按音节移动到头后绕回
+type woxiangqu
+key syl_right
+expect first 我
+key syl_right
+expect first 我想
+key syl_right
+key space
+expect doc 我想去

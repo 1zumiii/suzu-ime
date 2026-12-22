@@ -4,10 +4,9 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <regex>
-#include <set>
 
 #include "logic/host.h"
+#include "logic/spelling_rules.h"
 #include "logic/t9.h"
 #include "logic/utf8.h"
 
@@ -41,86 +40,6 @@ constexpr const char * kSyllables =
 // 同一编码对应多个音节时，罕用读法排后面：lo（咯）让给 luo，nue 让给 nve（雾凇显示为 nve）
 bool rare(const std::string & s) { return s == "lo" || s == "nue" || s == "lue"; }
 
-std::wstring widen(std::string_view s) {
-    std::wstring out;
-    for (size_t i = 0; i < s.size();) {
-        const unsigned char c = static_cast<unsigned char>(s[i]);
-        if (c < 0x80) { out += static_cast<wchar_t>(c); i += 1; }
-        else if ((c >> 5) == 6 && i + 1 < s.size()) {
-            out += static_cast<wchar_t>(((c & 0x1f) << 6) | (s[i + 1] & 0x3f));
-            i += 2;
-        } else if ((c >> 4) == 14 && i + 2 < s.size()) {
-            out += static_cast<wchar_t>(((c & 0x0f) << 12) | ((s[i + 1] & 0x3f) << 6) | (s[i + 2] & 0x3f));
-            i += 3;
-        } else {
-            out += L'?';   // 规则里只有 BMP 字符（带圈字母），其他不会出现
-            i += 1;
-        }
-    }
-    return out;
-}
-
-std::string narrow(const std::wstring & w) {
-    std::string out;
-    for (wchar_t wc : w) {
-        const unsigned v = static_cast<unsigned>(wc);
-        if (v < 0x80) out += static_cast<char>(v);
-        else if (v < 0x800) { out += static_cast<char>(0xc0 | (v >> 6)); out += static_cast<char>(0x80 | (v & 0x3f)); }
-        else {
-            out += static_cast<char>(0xe0 | ((v >> 12) & 0x0f));
-            out += static_cast<char>(0x80 | ((v >> 6) & 0x3f));
-            out += static_cast<char>(0x80 | (v & 0x3f));
-        }
-    }
-    return out;
-}
-
-struct Rule {
-    enum class Op { Xform, Derive, Erase, Xlit, Abbrev } op;
-    std::wregex re;
-    std::wstring a, b;   // xform/derive/abbrev：替换式；xlit：两张字符表
-};
-
-// Rime 拼写运算：op 后的第一个字符是分隔符，如 xform/^zh/Ⓥ/
-std::optional<Rule> parse_rule(const char * text) {
-    const std::wstring w = widen(text);
-    size_t i = 0;
-    while (i < w.size() && w[i] >= L'a' && w[i] <= L'z') i++;
-    if (i == 0 || i >= w.size()) return std::nullopt;
-    const std::wstring op = w.substr(0, i);
-    const wchar_t sep = w[i];
-    std::vector<std::wstring> parts;
-    std::wstring cur;
-    for (size_t j = i + 1; j < w.size(); j++) {
-        if (w[j] == sep) { parts.push_back(cur); cur.clear(); }
-        else cur += w[j];
-    }
-    if (!cur.empty()) parts.push_back(cur);
-    Rule r;
-    try {
-        if (op == L"xform" || op == L"derive" || op == L"abbrev") {
-            if (parts.size() < 2) return std::nullopt;
-            r.op = op == L"xform" ? Rule::Op::Xform : op == L"derive" ? Rule::Op::Derive : Rule::Op::Abbrev;
-            r.re = std::wregex(parts[0], std::regex::ECMAScript);
-            r.a = parts[1];
-        } else if (op == L"erase") {
-            if (parts.empty()) return std::nullopt;
-            r.op = Rule::Op::Erase;
-            r.re = std::wregex(parts[0], std::regex::ECMAScript);
-        } else if (op == L"xlit") {
-            if (parts.size() < 2 || parts[0].size() != parts[1].size()) return std::nullopt;
-            r.op = Rule::Op::Xlit;
-            r.a = parts[0];
-            r.b = parts[1];
-        } else {
-            return std::nullopt;
-        }
-    } catch (const std::regex_error &) {
-        return std::nullopt;
-    }
-    return r;
-}
-
 }  // namespace
 
 const std::vector<std::string> & syllables() {
@@ -143,54 +62,12 @@ const std::vector<std::string> & syllables() {
 
 std::vector<std::pair<std::string, std::vector<std::string>>> apply_algebra(const char * const * rules, size_t n,
                                                                             const std::vector<std::string> & sylls) {
-    // 拼写 → 来源音节（按音节表顺序去重）
-    std::map<std::wstring, std::vector<size_t>> cur;
-    for (size_t i = 0; i < sylls.size(); i++) cur[widen(sylls[i])].push_back(i);
-    auto add = [](std::map<std::wstring, std::vector<size_t>> & m, const std::wstring & sp, const std::vector<size_t> & o) {
-        auto & v = m[sp];
-        for (size_t x : o) if (std::find(v.begin(), v.end(), x) == v.end()) v.push_back(x);
-    };
-    for (size_t k = 0; k < n; k++) {
-        auto rule = parse_rule(rules[k]);
-        if (!rule) continue;   // 认不出的规则跳过：映射只用于模型功能，宁可少映射也不出错
-        std::map<std::wstring, std::vector<size_t>> next;
-        for (const auto & [sp, orig] : cur) {
-            switch (rule->op) {
-            case Rule::Op::Xform:
-            case Rule::Op::Derive:
-            case Rule::Op::Abbrev: {
-                const std::wstring out = std::regex_replace(sp, rule->re, rule->a);
-                if (!out.empty() && out != sp) {
-                    add(next, out, orig);
-                    if (rule->op != Rule::Op::Xform) add(next, sp, orig);
-                } else {
-                    add(next, sp, orig);
-                }
-                break;
-            }
-            case Rule::Op::Erase:
-                if (!std::regex_match(sp, rule->re)) add(next, sp, orig);
-                break;
-            case Rule::Op::Xlit: {
-                std::wstring out = sp;
-                for (auto & ch : out) {
-                    const size_t p = rule->a.find(ch);
-                    if (p != std::wstring::npos) ch = rule->b[p];
-                }
-                add(next, out, orig);
-                break;
-            }
-            }
-        }
-        cur.swap(next);
-    }
+    // 认不出的规则跳过：映射只用于模型功能，宁可少映射也不出错
     std::vector<std::pair<std::string, std::vector<std::string>>> out;
-    for (auto & [sp, orig] : cur) {
-        std::vector<size_t> o = orig;
-        std::sort(o.begin(), o.end());
+    for (const auto & [sp, from] : spelling::compile({rules, rules + n}, sylls, false)) {
         std::vector<std::string> names;
-        for (size_t i : o) names.push_back(sylls[i]);
-        out.emplace_back(narrow(sp), std::move(names));
+        for (const auto & f : from) names.push_back(sylls[f.syllable]);
+        out.emplace_back(sp, std::move(names));
     }
     return out;
 }

@@ -32,6 +32,11 @@ public:
     // 且记下不超过 max_age 秒的那条；内存里恢复成记之前的值，文件里删掉那一行。每条只撤回一次
     void undo_last(const std::string & word, int64_t max_age = 3, std::optional<int64_t> now = std::nullopt);
 
+    // 上屏的回执要等宿主返回时用：选择在选词那一刻就记下了，宿主拒绝或回执前退格时按编号撤回
+    uint64_t choice_seq() const;                      // 最近一次选择的编号，每记一次加一
+    void undo_choice(uint64_t seq);                   // 之后又记过别的就不动
+    void seal();                                      // 又有新的上屏：上一次的词对不再可撤回
+
     std::optional<std::string> prev(std::optional<int64_t> now = std::nullopt) const;
     void reset(bool discard_undo = false);
 
@@ -68,6 +73,7 @@ private:
     std::optional<std::string> prev_text_;
     int64_t prev_ts_ = 0;
     std::optional<Undo> undo_pair_, undo_choice_;
+    uint64_t choice_seq_ = 0;
 };
 
 // 只记含中文、不含 Tab 与换行、不超过 8 个字的词

@@ -1,0 +1,73 @@
+// 用户词：学习、撤回、删除、恢复，以及按读音查找。
+// 存为一个只追加的文本文件，每行是一条词的完整状态加校验，后写的覆盖先写的，所以重放和断电都不会多算。
+// 计数与衰减沿用 Rime 用户词典的语义（c 次数，负数为已删除；d 衰减后的热度；t 最近一次的时刻），便于迁移。
+// 不加锁：由持有它的核心在同一线程上调用。
+#pragma once
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace suzu::input {
+
+struct WordKey {
+    std::string code, text;   // code：音节以空格分隔
+    bool operator<(const WordKey & o) const { return code != o.code ? code < o.code : text < o.text; }
+};
+
+class UserWords {
+public:
+    UserWords() = default;
+    UserWords(const UserWords &) = delete;
+    UserWords & operator=(const UserWords &) = delete;
+    ~UserWords() { save(); }
+
+    struct Record { int32_t c = 0; double d = 0; uint64_t t = 0; };
+    // 一次学习改动过的词的原状，用来撤回
+    struct Undo {
+        struct Item { WordKey key; bool existed; Record before, after; };
+        std::vector<Item> items;
+    };
+
+    // path 为空时只存在内存里。文件不可用时返回 false：仍可读写，但不落盘，也不动原文件
+    bool open(const std::string & path, std::string * err);
+    bool persistent() const { return !path_.empty(); }
+    // 学到的都已写进文件。磁盘满、没有权限等写不进去时为 false，内容留在内存里，以后每次改动和退出时再整份重写
+    bool saved() const { return !unsaved_; }
+    bool save();
+
+    // whole 是整次上屏的词；parts 是它的各段，多字的段略微加热
+    Undo learn(const WordKey & whole, const std::vector<WordKey> & parts);
+    void revert(const Undo & u);
+    bool forget(const WordKey & key);    // 没有这条或已删除时返回 false
+    bool restore(const WordKey & key);
+
+    int count(std::string_view text) const;     // 各读音次数之和
+    size_t size() const { return words_.size(); }
+    size_t skipped_lines() const { return skipped_; }
+
+    // 有没有词的读音以 code 的全部音节开头
+    bool has_prefix(const std::string & code) const;
+    struct Hit { std::string text; double weight; };   // weight 为对数，与系统词同一口径
+    void lookup(const std::string & code, std::vector<Hit> * out) const;
+    // 读音以 code 的全部音节开头、比它更长的词
+    void extend(const std::string & code, const std::function<void(const WordKey &, double weight)> & f) const;
+
+private:
+    double weight(const Record & r) const;
+    Record touch(const WordKey & key, int commits, Undo * u);
+    void put(const WordKey & key, const Record & r);
+    void erase(const WordKey & key);
+    void append(const std::string & lines);
+    bool compact(std::string * err);
+    bool unsaved_ = false;
+
+    std::map<WordKey, Record> words_;
+    std::string path_;
+    uint64_t tick_ = 0;
+    size_t lines_ = 0, skipped_ = 0;
+};
+
+}  // namespace suzu::input

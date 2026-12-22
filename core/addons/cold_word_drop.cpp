@@ -378,7 +378,7 @@ public:
         pin_others_.clear();
         tables_ = store_ ? store_->snapshot() : nullptr;   // 整轮候选只读这份快照；pins_ 指向它里面
         if (tables_) {
-            auto it = tables_->pin_words.find(input_compact_);
+            auto it = tables_->pin_words.find(in.segment_or_input());
             if (it != tables_->pin_words.end() && !it->second.empty()) {
                 pins_ = &it->second;
                 pin_found_.resize(pins_->size());
@@ -515,6 +515,11 @@ public:
         return apply(action, in, host);
     }
 
+    void keys(bool highlighted, std::vector<pipeline::KeyEvent> & out) const override {
+        if (!highlighted || !store_) return;
+        for (const KeySpec * k : {&drop_key_, &hide_key_, &reduce_key_, &pin_key_}) if (k->valid) out.push_back({k->keycode, k->mask});
+    }
+
     // 动作名：drop、hide、reduce、pin，与快捷键 key_binder/*_cand 一一对应
     pipeline::KeyResult action(std::string_view name, const pipeline::InputView & in, pipeline::ToolHost & host) override {
         int action = 0;
@@ -540,7 +545,7 @@ private:
 
         std::string word(word_sv);
         std::string code(code_sv);
-        const std::string input(in.input_compact);
+        const std::string input(in.segment_or_input());
         if (action == 4 && input.empty()) return pipeline::KeyResult::Noop;
         mutate_store(*store_, [&](ColdWordTables & t) {
             if (action == 1) {

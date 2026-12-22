@@ -136,7 +136,9 @@ private:
     std::string named_key(const std::string & n) {
         static const std::map<std::string, int> kKeys = {
             {"space", kKeySpace}, {"backspace", kKeyBackspace}, {"enter", kKeyEnter},
-            {"esc", kKeyEsc},     {"pageup", kKeyPageUp},       {"pagedown", kKeyPageDown}};
+            {"esc", kKeyEsc},     {"pageup", kKeyPageUp},       {"pagedown", kKeyPageDown},
+            {"left", kKeyLeft},   {"right", kKeyRight},         {"home", kKeyHome},   {"end", kKeyEnd}, {"delete", kKeyDelete}};
+        if (n == "syl_left" || n == "syl_right") { key(n == "syl_left" ? kKeyLeft : kKeyRight, kShift); return ""; }
         if (n == "shift") { key(kKeyShift, kShift); key(kKeyShift, kRelease); return ""; }
         const auto it = kKeys.find(n);
         if (it == kKeys.end()) return "未知按键 " + n;

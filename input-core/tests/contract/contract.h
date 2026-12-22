@@ -26,7 +26,8 @@ struct View {
 
 constexpr int kShift = 1 << 0, kRelease = 1 << 30;
 constexpr int kKeySpace = 0x20, kKeyBackspace = 0xff08, kKeyEnter = 0xff0d, kKeyEsc = 0xff1b, kKeyPageUp = 0xff55,
-              kKeyPageDown = 0xff56, kKeyShift = 0xffe1;
+              kKeyPageDown = 0xff56, kKeyShift = 0xffe1, kKeyHome = 0xff50, kKeyLeft = 0xff51, kKeyRight = 0xff53, kKeyEnd = 0xff57,
+              kKeyDelete = 0xffff;
 
 class Engine {
 public:

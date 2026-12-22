@@ -54,9 +54,11 @@ endif()
 include(cmake/deps.cmake)
 
 # ---------------------------------------------------------------- 推理层
+# 词表单独成库：词典索引也要用它，而词典索引不该牵进推理运行时
+add_library(suzu_vocab STATIC model/vocab.cpp)
+target_include_directories(suzu_vocab PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 add_library(suzu_model STATIC
   ${SUZU_LLAMA_DIR}/vendor/hash/sha256/sha256.c
-  model/vocab.cpp
   model/prefix_tree.cpp
   model/suzu_model.cpp
   model/fused_model.cpp
@@ -64,10 +66,10 @@ add_library(suzu_model STATIC
 
 # ---------------------------------------------------------------- 词典索引（候选生成用；只依赖词表）
 add_library(suzu_lexicon STATIC lexicon/lexicon.cpp lexicon/lexicon_sources.cpp lexicon/lexicon_typo.cpp lexicon/lexicon_predict.cpp)
-target_include_directories(suzu_lexicon PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(suzu_lexicon PUBLIC suzu_vocab)
 target_include_directories(suzu_model PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(suzu_model PRIVATE ${SUZU_LLAMA_DIR}/vendor/hash)
-target_link_libraries(suzu_model PUBLIC llama)
+target_link_libraries(suzu_model PUBLIC llama suzu_vocab)
 if(APPLE)
   target_link_libraries(suzu_model PRIVATE "-framework Accelerate")
 endif()

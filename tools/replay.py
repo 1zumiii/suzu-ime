@@ -64,7 +64,8 @@ def stage1(g, inp, p):
 
 U_DEFAULTS = {"alpha": 0.05, "beta": 0, "dw_unknown": 3000, "mu": 0.6, "fb": 0, "pg": 1.5, "cg": 3.0, "fp": 3.0,
               "lam_max": 1.0, "lam_ctx_full": 4, "lam_short": 0.5, "top_gate": 1.5,
-              "short_chars": 3, "short_gate": 2.5, "nc_min_chars": 6, "stick": 1.5, "qa": 5}
+              "short_chars": 3, "short_gate": 2.5, "nc_min_chars": 6, "stick": 1.5, "qa": 5,
+              "ba": 0.2, "bm": 0.02, "bs": 0.5, "bw": 0.15}   # 与 UnifiedParams 的默认值一致，rank_explain/replay_check.py 核对
 
 
 def han_count(t):
@@ -111,6 +112,24 @@ def cand_chars(rp, g):
     return len(first["t"])
 
 
+def u_fill_base(g, p):
+    """与 rank_unified.cpp 的 fill_base 相同。只有不依赖 Rime 的核心才记基础分（b、bs），没有的组原样返回。"""
+    have = [e for e in g if e.get("b") is not None]
+    if not have:
+        return g
+    low = min(e["b"] for e in have)
+    word = max((e["b"] for e in have if e.get("ty") != "sentence"), default=NEG)
+    out = []
+    for e in g:
+        e = dict(e)
+        if e.get("b") is None:
+            e["b"], e["bs"] = low, 0
+        if e.get("ty") == "sentence" and e.get("s") is not None and e["b"] < word:
+            e["s"] -= p["bw"] * (word - e["b"])
+        out.append(e)
+    return out
+
+
 def u_score(e, p, lam, smax):
     if e.get("wd") == 1:
         return NEG
@@ -128,6 +147,8 @@ def u_score(e, p, lam, smax):
         t -= p["fp"]
     if e.get("stk") == 1:
         t += p.get("stick", 0)
+    if e.get("b") is not None:
+        t = t + (p["ba"] * (1 - lam) + p["bm"] * lam) * e["b"] + p["bs"] * lam * e.get("bs", 0)
     if p.get("qa") and e.get("q") is not None:
         t += p["qa"] * e["q"]
     return t
@@ -190,6 +211,7 @@ def unified_top(rec, p):
     cc = cand_chars(rp, g)
     lam = u_lam(p, ctx_han(rp), len(rec["input"]), use_model, cc)
     gate = u_gate(p, ctx_han(rp), cc)
+    g = u_fill_base(g, p)
     smax = max((e["s"] for e in g if e.get("s") is not None), default=NEG)
     top = u_top(g, p, lam, smax)
     if lam > 0 and gate > 0:      # 首位门控，与 rank_unified.gate_top 相同

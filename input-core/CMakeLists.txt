@@ -213,6 +213,11 @@ if(SUZU_INPUT_CORE_TESTS)
     endif()
   endforeach()
   add_test(NAME suzu_contract_reference_test COMMAND suzu_contract_reference_test "${_suzu_contract_scenarios}")
+  # 不依赖 Rime 的新输入核心：同一份场景加它自己的单元测试
+  if(NOT TARGET suzu_input)
+    set(SUZU_INPUT_TESTS ON CACHE BOOL "" FORCE)
+    add_subdirectory("${SUZU_REPO_ROOT}/core/input" "${CMAKE_CURRENT_BINARY_DIR}/core-input")
+  endif()
   if(SUZU_INPUT_CORE_WITH_RIME AND SUZU_INPUT_CORE_WITH_AI)   # 原生管线随 AI 一起编译
     set_target_properties(suzu_contract_abi_test PROPERTIES EXCLUDE_FROM_ALL FALSE)
     target_link_libraries(suzu_contract_abi_test PRIVATE suzu_input_core)

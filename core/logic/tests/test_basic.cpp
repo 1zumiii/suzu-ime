@@ -1,4 +1,5 @@
 // utf8、JSON、统一排序、缺字过滤、归档的单测
+#include <cmath>
 #include "test_util.h"
 
 #include "logic/files.h"
@@ -78,6 +79,40 @@ TCASE("rank_unified") {
         auto sorted = unified_order(f, p, 1).idx;
         unified_gate_top(sorted, unified_order(f, p, 0).idx[0], f, p, 1);
         CHECK_EQ(sorted[0], 1);
+    }
+    {   // 用模型时词频几乎不算，打错字的代价另行计入
+        auto f = feats();
+        f[0].base = BaseScore{-30, 0};
+        f[1].base = BaseScore{-10, 0};
+        const double clean = unified_score(f[1], p, 1, -3);
+        f[1].base = BaseScore{-10, -8};
+        CHECK_NEAR(clean - unified_score(f[1], p, 1, -3), 8 * p.bs, 1e-9);
+        CHECK_EQ(unified_order(f, p, 1).idx[0], 0);
+        CHECK_NEAR(unified_score(f[1], p, 0, 0), -p.alpha * std::log(2.0) - 10 * p.ba, 1e-9);   // 不用模型时已算在基础分里
+        f[0].base.reset();
+        fill_base(f, p);
+        CHECK(f[0].base->total == -10 && f[0].base->slip == 0);
+    }
+    {   // 拼凑句：基础分比整词低多少，模型分就按比例扣多少；没有整词或没有基础分时不扣
+        auto f = feats();
+        f[0].base = BaseScore{-15, 0};
+        f[1].base = BaseScore{-45, 0};
+        f[1].composed = true;
+        CHECK_EQ(unified_order(f, p, 1).idx[0], 1);
+        const auto old = f;
+        fill_base(f, p);
+        CHECK_NEAR(*f[1].s, -3 - 30 * p.bw, 1e-9);
+        CHECK(*f[0].s == -5);
+        CHECK_EQ(unified_order(f, p, 1).idx[0], 0);
+        f = old;
+        f[1].base = BaseScore{-16, 0};           // 拼得不勉强的照样能赢
+        CHECK_EQ(unified_order(fill_base(f, p), p, 1).idx[0], 1);
+        f = old;
+        f[0].composed = true;
+        CHECK(*fill_base(f, p)[1].s == -3);
+        f = old;
+        f[0].base.reset(); f[1].base.reset();
+        CHECK(*fill_base(f, p)[1].s == -3 && !f[1].base);
     }
     auto stick_top = [&](double gap) {
         std::vector<Feat> f(2);

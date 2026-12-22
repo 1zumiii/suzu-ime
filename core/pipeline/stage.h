@@ -43,6 +43,8 @@ struct InputView {
     std::string_view input;          // ctx.input
     std::string_view input_compact;  // 去掉空格后的 input
     uint32_t config_gen = 0;         // 配置代数：热更新（ime-133）后加一，工具据此判断要不要重建表
+    std::string_view segment = {};   // 正在选的这一段，不含前面已选的；宿主不提供时为空，按整段输入处理
+    std::string_view segment_or_input() const { return segment.empty() ? input_compact : segment; }
 };
 
 // 工具看到的会话：logic::SessionHost 的子集，加上处理器需要的动作。
@@ -118,6 +120,8 @@ public:
     virtual void configure(ToolHost & host) = 0;
     // 在 Rime 处理按键之前调用。Noop 表示交给下一个处理器和 Rime
     virtual KeyResult process(const KeyEvent & key, const InputView & in, ToolHost & host) = 0;
+    // 拼写途中 process 此刻会收下的键（highlighted：有没有高亮候选），供宿主预判
+    virtual void keys(bool highlighted, std::vector<KeyEvent> & out) const { (void)highlighted; (void)out; }
     // 前端的显式动作（如手机候选长按菜单的“置顶”），作用于高亮候选。不认识的动作返回 Noop
     virtual KeyResult action(std::string_view name, const InputView & in, ToolHost & host) {
         (void)name; (void)in; (void)host;

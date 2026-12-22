@@ -223,6 +223,7 @@ void PersonalPairs::record_choice(const std::string & prev, const std::string & 
     const std::string key = prev + "\1" + input;
     const std::string line = std::to_string(ts - ts % 60) + "\t" + prev + "\t" + input + "\t" + word + "\t" + fmt_g(w);
     undo_choice_ = Undo{key, word, line, lookup(choices_, key, word), ts};
+    choice_seq_++;
     bump(choices_, key, word, w, ts, kChoiceTau);
     append_text(choice_path_, line + "\n");
 }
@@ -282,6 +283,23 @@ void PersonalPairs::undo_last(const std::string & word, int64_t max_age, std::op
     const int64_t n = now ? *now : now_sec();
     undo_one(tbl_, undo_pair_, path_, word, max_age, n);
     undo_one(choices_, undo_choice_, choice_path_, word, max_age, n);
+}
+
+uint64_t PersonalPairs::choice_seq() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return choice_seq_;
+}
+
+void PersonalPairs::undo_choice(uint64_t seq) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!undo_choice_ || seq != choice_seq_) return;
+    const std::string word = undo_choice_->word;
+    undo_one(choices_, undo_choice_, choice_path_, word, 0, undo_choice_->ts);
+}
+
+void PersonalPairs::seal() {
+    std::lock_guard<std::mutex> lk(mu_);
+    undo_pair_.reset();
 }
 
 std::optional<std::string> PersonalPairs::prev(std::optional<int64_t> now) const {

@@ -10,7 +10,7 @@
 #include "logic/runtime_overrides.h"
 #include "logic/shared.h"
 
-namespace suzu::input::native {
+namespace suzu::session {
 
 using logic::Cand;
 
@@ -54,6 +54,7 @@ public:
     std::vector<Cand> query(const std::string & input, logic::QuerySegment seg, int max_scan, bool & ok) override {
         return in_->query(input, seg, max_scan, ok);
     }
+    std::optional<logic::BaseScore> base_score(const std::string & text) override { return in_->base_score(text); }
     std::vector<std::string> dict_lookup_texts(const std::string & schema,
                                                const std::string & code,
                                                int limit) override {
@@ -85,4 +86,4 @@ private:
     mutable bool personal_read_ = false;
 };
 
-}  // namespace suzu::input::native
+}  // namespace suzu::session

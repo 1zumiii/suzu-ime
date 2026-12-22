@@ -11,7 +11,9 @@
 """
 import argparse
 import json
+import math
 import os
+import random
 import subprocess
 import sys
 
@@ -21,6 +23,47 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, ".."))
 import rank_explain as rx  # noqa: E402
 import replay as rpy        # noqa: E402  tools/replay.py
+
+
+def check_formula(binary, scratch):
+    """两边的参数表与逐项打分是否一致。返回不一致的处数。随机组覆盖有无基础分、拼凑句、打错字与各种 λ。"""
+    rnd = random.Random(136)
+    groups, script = [], []
+    for n in range(400):
+        base = n % 4 != 0
+        g = []
+        for i in range(rnd.randint(2, 8)):
+            e = {"t": str(i), "r": i + 1, "ty": rnd.choice(["phrase", "sentence"]), "fq": rnd.randint(0, 3), "pr": rnd.randint(0, 2),
+                 "ch": rnd.choice([0, 0, 2]), "rec": rnd.randint(0, 1), "fz": rnd.randint(0, 1), "wd": int(rnd.random() < .05),
+                 "stk": rnd.randint(0, 1)}
+            if n % 3 and rnd.random() < .95:
+                e["s"] = round(rnd.uniform(-20, 0), 3)
+            if base and rnd.random() < .9:
+                e["b"], e["bs"] = round(rnd.uniform(-40, -5), 3), round(rnd.choice([0, -4.5, -8.25]), 3)
+            elif not base:
+                e["q"] = round(rnd.random(), 3)
+            g.append(e)
+        groups.append({"input": "a" * rnd.randint(1, 9), "rp": {"g": g, "hn": rnd.randint(0, 6), "cc": rnd.randint(1, 8), "ucfg": {}}})
+    # 审阅时发现的一例：关 AI，基础分 -15 与 -10，漏算基础分时首选正好相反
+    groups.append({"input": "ab", "rp": {"g": [{"t": "A", "r": 1, "ty": "phrase", "b": -15, "bs": 0},
+                                              {"t": "B", "r": 2, "ty": "phrase", "b": -10, "bs": 0}], "hn": 0, "cc": 2, "ucfg": {}}})
+    for i, rec in enumerate(groups):
+        script.append(rx.anon_replay_case(f"f{i}", rec)[0])
+    outs = rx.run_driver(binary, "".join(script), scratch)
+    bad = 0 if outs[0]["p"] == {k: float(v) for k, v in rpy.U_DEFAULTS.items()} else 1
+    for rec, o in zip(groups, outs):
+        p, rp = rpy.U_DEFAULTS, rec["rp"]
+        lam = rpy.u_lam(p, rp["hn"], len(rec["input"]), any("s" in e for e in rp["g"]), rp["cc"])
+        g = rpy.u_fill_base(rp["g"], p)
+        smax = max((e["s"] for e in g if e.get("s") is not None), default=rpy.NEG)
+        same = all(math.isclose(rpy.u_score(e, p, lv, smax), rx.fnum(f[k]), abs_tol=1e-9)
+                   for e, f in zip(g, o["feats"]) for lv, k in ((lam, "total"), (0.0, "total0")))
+        top = rpy.unified_top(rec, p)[0] if rp.setdefault("cat", 1) else None
+        bad += not same or top != rp["g"][o["order_gated"][0]]["t"]
+    last = [rx.fnum(f["total"]) for f in outs[-1]["feats"]]
+    bad += not (abs(last[0] + 3) < 1e-9 and abs(last[1] + 2.0346573590279973) < 1e-9)
+    print(f"参数表与 {len(groups)} 组随机特征：C++ 与 replay.py 不一致 {bad} 处")
+    return bad
 
 
 def main():
@@ -42,6 +85,7 @@ def main():
         recs.append({"v": 1, "id": case["id"], "kind": "anchor", "ar": 1.0, "input": case["input"],
                      "chosen": si.get("ft"), "ft": si.get("ft"), "of": si.get("of"), "s1": si.get("s1"),
                      "gated": si.get("gated"), "post_head": si["post_head"], "rp": rp, "_final0": out["final"][0]["text"]})
+    params = check_formula(a.bin, a.scratch)
     path = os.path.join(a.out, "synthetic_select_replay.jsonl")
     with open(path, "w", encoding="utf-8") as f:
         for r in recs:
@@ -57,7 +101,7 @@ def main():
     # 2) tools/replay.py 当时配置
     if not recs or len(cxx) != len(recs):
         raise RuntimeError("回放记录数量不符")
-    rows, bad = [], 0
+    rows, bad = [], params
     for r, c in zip(recs, cxx):
         outside = rpy.outside_ranked_head(r)
         top_py, known = (None, False) if outside else rpy.evaluate(r, {}, None)

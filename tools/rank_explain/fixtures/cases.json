@@ -686,6 +686,83 @@
      "r": 1
     }
    ]
+  },
+  {
+   "demo": true,
+   "input": "huangse",
+   "ai": false,
+   "cands": [
+    {
+     "text": "簧舌",
+     "type": "phrase",
+     "base": -15,
+     "slip": 0
+    },
+    {
+     "text": "荒蛇",
+     "type": "phrase",
+     "base": -18,
+     "slip": 0
+    },
+    {
+     "text": "黄色",
+     "type": "phrase",
+     "base": -10,
+     "slip": 0
+    }
+   ],
+   "id": "HB-off",
+   "title": "不依赖 Rime 的核心、关 AI：按基础分排",
+   "expect": {
+    "final": [
+     "黄色",
+     "簧舌",
+     "荒蛇"
+    ],
+    "winner": "unified_base"
+   }
+  },
+  {
+   "demo": true,
+   "input": "huangse",
+   "ai": true,
+   "history": [
+    "昨天就让他们把"
+   ],
+   "cands": [
+    {
+     "text": "黄色",
+     "type": "phrase",
+     "base": -12,
+     "slip": 0
+    },
+    {
+     "text": "荒蛇",
+     "type": "phrase",
+     "base": -14,
+     "slip": -8
+    },
+    {
+     "text": "簧舌",
+     "type": "sentence",
+     "base": -40,
+     "slip": 0
+    }
+   ],
+   "scores": {
+    "黄色": -6.0,
+    "荒蛇": -4.0,
+    "簧舌": -3.0
+   },
+   "id": "HB-ai",
+   "title": "不依赖 Rime 的核心、开 AI：拼凑句按基础分扣模型分，打错字的代价另计，整词保持首位",
+   "expect": {
+    "final": [
+     "黄色",
+     "簧舌",
+     "荒蛇"
+    ]
+   }
   }
  ]
 }

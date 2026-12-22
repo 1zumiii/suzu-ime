@@ -32,6 +32,7 @@
 #include "logic/mixed_preedit.h"
 #include "logic/place_mapped.h"
 #include "logic/ascii_match.h"
+#include "logic/rank_params_json.h"
 #include "logic/rank_unified.h"
 #include "logic/stick_anchor.h"
 #include "logic/rerank_text.h"
@@ -154,19 +155,11 @@ JValue feat_json(const RFeat & x) {
     o.set("r", JValue::integer(x.f.r));
     o.set("rec", JValue::integer(static_cast<int64_t>(x.f.rec)));
     if (x.gen) o.set("gen", JValue::integer(1));
+    if (x.f.base) o.set("b", JValue::number(x.f.base->total)), o.set("bs", JValue::number(x.f.base->slip));   // 只有不依赖 Rime 的核心才有
     if (x.gr) o.set("gr", JValue::integer(*x.gr));
     if (x.inr) o.set("inr", JValue::integer(*x.inr));
     if (x.spl) o.set("spl", JValue::integer(1));
     if (x.f.stk) o.set("stk", JValue::integer(1));
-    return o;
-}
-
-JValue params_json(const UnifiedParams & p) {
-    JValue o = JValue::object();
-    const double v[] = {p.alpha, p.beta, p.dw_unknown, p.mu, p.fb, p.pg, p.cg, p.fp, p.lam_max, p.lam_ctx_full,
-                        p.lam_short, p.top_gate, p.short_chars, p.short_gate, p.nc_min_chars, p.stick, p.qa};
-    const auto & n = UnifiedParams::names();
-    for (size_t i = 0; i < n.size(); i++) o.set(n[i], JValue::number(v[i]));
     return o;
 }
 
@@ -214,6 +207,7 @@ struct RerankFilter::Impl {
     } flags;
     bool gen_off = false;
     shuangpin::InputView sp;   // 双拼方案与这一键还原成的全拼；全拼时为空
+    std::vector<Cand> latin;    // 词图里认出英文、排在最前的整句：哪一段是英文听它的，模型只挑两边的汉字
     bool pinned_head = false;   // 最前面有置顶候选：重排后的首位不是最终首位，不挂模型标记
     const std::chrono::steady_clock::time_point t_start = std::chrono::steady_clock::now();
     double ms_since(std::chrono::steady_clock::time_point t) const {
@@ -502,17 +496,17 @@ struct RerankFilter::Impl {
             x.t = c.text;
             x.o = pos[i];
             x.ty = c.type;
-            if (is_finite(c.quality)) x.q = x.f.q = c.quality;
+            if (c.base) x.f.base = c.base;
+            else if (is_finite(c.quality)) x.q = x.f.q = c.quality;
             auto it = scores.find(c.text);
             if (it != scores.end() && valid_score(it->second)) x.f.s = it->second;
             auto mi = mrank.find(c.text);
             if (mi != mrank.end()) x.mr = mi->second;
             x.f.fq = word_freq_eff(c.text);
-            x.dw_int = word_dw(c.text);
-            if (x.dw_int) x.f.dw = *x.dw_int;
+            if ((x.dw_int = word_dw(c.text))) x.f.dw = *x.dw_int;
             x.f.pr = pp_eff(prev_any, c.text);
             x.f.ch = pp_choice(prev_any, input, c.text);
-            x.f.fz = fuzzy_raw(c, input);
+            x.f.fz = !c.base && fuzzy_raw(c, input);
             x.f.wd = weird(c.text);
             x.f.r = rank[i];
             if (hv && st.rank_hints.rec.count(c.text)) x.f.rec = 1;
@@ -531,9 +525,9 @@ struct RerankFilter::Impl {
         x.f.r = r;
         // 上限外的原生候选经生成或词图补入时，沿用原候选的读音和覆盖范围。
         x.inr = native ? 1 : 0;
-        x.f.fz = native && fuzzy_raw(cand, input);
-        x.dw_int = word_dw(w);
-        if (x.dw_int) x.f.dw = *x.dw_int;
+        x.f.base = cand.base ? cand.base : host.base_score(w);
+        x.f.fz = native && !x.f.base && fuzzy_raw(cand, input);
+        if ((x.dw_int = word_dw(w))) x.f.dw = *x.dw_int;
         x.f.fq = word_freq_eff(w);
         x.f.pr = pp_eff(prev_any, w);
         x.f.ch = pp_choice(prev_any, input, w);
@@ -724,9 +718,9 @@ struct RerankFilter::Impl {
             x.ty = "sentence";
             x.f.r = std::max(extra, n + 1);
             x.inr = 0;
-            x.dw_int = word_dw(w);
-            if (x.dw_int) x.f.dw = *x.dw_int;
+            if ((x.dw_int = word_dw(w))) x.f.dw = *x.dw_int;
             x.spl = true;
+            x.f.base = host.base_score(w);
             x.cand = c;
             feats.push_back(std::move(x));
         }
@@ -735,13 +729,13 @@ struct RerankFilter::Impl {
     // ------------------------------------------------ 中英混输
     std::optional<std::vector<Cand>> mixed_insert(const std::vector<Cand> & all, const std::string & input,
                                                   bool lower_only) {
-        if (!(cfg.mixed && llm && llm->has_mixed() && !all.empty())) return std::nullopt;
+        if (!(cfg.mixed && llm && llm->has_mixed() && (!all.empty() || !latin.empty()))) return std::nullopt;
         if (lower_only) {
             if (!(cfg.mixed_lower && lower_alpha_quote(input))) return std::nullopt;
         } else if (!has_upper(input) || !alpha_quote(input)) {
             return std::nullopt;
         }
-        if (all[0].start != 0) return std::nullopt;
+        if (!all.empty() && all[0].start != 0) return std::nullopt;
         const std::string context = strip_spaces(f.context_text());
         int beam = cfg.lattice_beam ? *cfg.lattice_beam : 0;
         if (beam <= 0) beam = llm->is_daemon() ? 1 : 2;
@@ -758,6 +752,8 @@ struct RerankFilter::Impl {
         std::string text;
         int pos;
         double margin;
+        const bool agreed = !latin.empty() && same_latin(best.w, latin.front().text);
+        if (all.empty() && !agreed) return std::nullopt;
         if (lower_only) {
             if (!has_alpha(best.w)) return std::nullopt;
             text = mixed_spaces(best.w);
@@ -780,8 +776,9 @@ struct RerankFilter::Impl {
                 }
             }
             margin = base ? best.s - *base : kInf;
-            if (margin == kInf) pos = 2;
-            else if (margin >= cfg.mixed_lower_first) pos = zh_unscored ? 2 : 1;
+            if (agreed) pos = 1;
+            else if (margin == kInf) pos = 2;
+            else if (margin >= cfg.mixed_lower_first) pos = zh_unscored || !latin.empty() ? 2 : 1;
             else if (margin >= cfg.mixed_lower_show) pos = 2;
             else return std::nullopt;
         } else if (has_alpha(best.w)) {
@@ -796,20 +793,23 @@ struct RerankFilter::Impl {
                 pos = 2;
             } else {
                 margin = r.plain ? best.s - *r.plain : kInf;
-                pos = margin >= cfg.mixed_margin ? 1 : 2;
+                pos = agreed || (latin.empty() && margin >= cfg.mixed_margin) ? 1 : 2;
             }
         } else {
             text = best.w;
             margin = 0;
-            pos = has_alpha(all[0].text) ? 1 : 2;
+            pos = !all.empty() && has_alpha(all[0].text) ? 1 : 2;
         }
         int found = -1;
         for (size_t i = 0; i < all.size(); i++) {
             if (all[i].text == text || all[i].text == best.w) { found = static_cast<int>(i); break; }
         }
         Cand cand;
+        const auto same = std::find_if(latin.begin(), latin.end(), [&](const Cand & c) { return c.text == text || c.text == best.w; });
         if (found >= 0) {
             cand = all[found];
+        } else if (same != latin.end()) {
+            cand = *same;
         } else {
             std::string note;
             if (cfg.mixed_debug) {
@@ -903,7 +903,7 @@ struct RerankFilter::Impl {
         if (all.size() < 2) {
             const std::string in0 = host.input();
             std::optional<std::vector<Cand>> mixed;
-            if (all.size() == 1 && llm && !sp && host.get_option("ai_rerank")) mixed = mixed_insert(all, in0, false);
+            if (all.size() + latin.size() && llm && !sp && host.get_option("ai_rerank")) mixed = mixed_insert(all, in0, false);
             if (!mixed) dbg("skip: <2 candidates");
             SUZU_EX(ex_->skip = mixed ? "lt2_mixed" : "lt2");
             return mixed ? *mixed : all;
@@ -1140,8 +1140,8 @@ struct RerankFilter::Impl {
         rs.scores.clear();
         for (const auto & x : feats) if (x.f.s) rs.scores[x.t] = *x.f.s;
         std::vector<Feat> fv;
-        for (size_t i = 0; i < feats.size(); i++) { fv.push_back(feats[i].f); fv.back().id = static_cast<int>(i); }
-        std::vector<int> sorted = unified_order(fv, p, lam).idx;
+        for (size_t i = 0; i < feats.size(); i++) { fv.push_back(feats[i].f); fv.back().id = static_cast<int>(i); fv.back().composed = feats[i].ty == "sentence"; }
+        std::vector<int> sorted = unified_order(fill_base(fv, p), p, lam).idx;
         const int base_top = lam > 0 ? unified_order(fv, p, 0).idx[0] : sorted[0];
         flags.mtop = feats[sorted[0]].o ? *feats[sorted[0]].o : -1;
 #if SUZU_RANK_EXPLAIN
@@ -1185,12 +1185,11 @@ struct RerankFilter::Impl {
         if (unified_gate_top(sorted, base_top, fv, p, lam, unified_gate_for(p, hn, cc), SUZU_EX_GATE_PTR)) flags.gated = 1;
         SUZU_EX(ex_->order_gated = sorted);
         if (rp) {
-            JValue g = JValue::array();
-            for (auto & x : feats) g.push(feat_json(x));
+            JValue g = JValue::array(); for (auto & x : feats) g.push(feat_json(x));
             rp->set("g", g);
             rp->set("uni", JValue::integer(1));
             rp->set("lam", JValue::number(lam));
-            rp->set("ucfg", params_json(p));
+            rp->set("ucfg", params_json(p, !feats.empty() && feats[0].f.base));
             rp->set("hn", JValue::integer(hn));
             rp->set("cc", JValue::integer(cc));
         }
@@ -1384,7 +1383,9 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
     for (size_t i = np; i < native.size(); i++) {
         const Cand & c = native[i];
         const bool head = c.type == "emoji_custom_head";
-        if (head || c.type == "emoji_custom") {
+        const bool latin = !head && im.llm && host_.get_option("ai_rerank") && latin_sentence(c);   // 模型打不了分
+        if (latin && body.empty()) im.latin.push_back(c);
+        if (head || latin || keeps_place(c)) {
             mapped.push_back({c, body.empty() ? std::string() : body.back().text, head});
         } else {
             body.push_back(c);
@@ -1397,8 +1398,7 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
     st_.in_filter = true;
     bool ok = true;
     std::vector<Cand> cap;
-    try {
-        cap = im.inner(body);
+    try { cap = im.inner(body);
     } catch (const std::exception & e) {
         ok = false;
         if (cfg.debug_latency) im.append_line("llm_errors.txt", now_hms("%H:%M:%S") + " " + e.what());

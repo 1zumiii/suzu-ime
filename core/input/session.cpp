@@ -1,0 +1,628 @@
+#include "input/session.h"
+
+#include <algorithm>
+#include <random>
+#include <unordered_set>
+#include <utility>
+
+#include "logic/us_keys.h"
+
+namespace suzu::input {
+
+namespace {
+constexpr int kModifiers = kControl | kAlt | kSuper;
+constexpr size_t kKeepCommits = 64;
+bool is_letter(int k) { return k >= 'a' && k <= 'z'; }
+bool is_digit(int k) { return k >= '0' && k <= '9'; }
+bool is_shift(int k) { return k == kShiftL || k == kShiftR; }
+bool printable(int k) { return k > 0x20 && k < 0x7f; }
+bool navigation(int k) {
+    return k == kSpace || k == kBackspace || k == kTab || k == kReturn || k == kEscape || k == kDelete || (k >= kHome && k <= kEnd);
+}
+// 组合中的小键盘按主键盘处理
+int plain_key(int k) {
+    if (k >= kKeypad0 && k <= kKeypad9) return '0' + (k - kKeypad0);
+    switch (k) {
+    case kKeypadEnter: return kReturn;
+    case kKeypadMultiply: return '*';
+    case kKeypadAdd: return '+';
+    case kKeypadSubtract: return '-';
+    case kKeypadDecimal: return '.';
+    case kKeypadDivide: return '/';
+    default: return k;
+    }
+}
+// 组合中归输入法的组合键：按音节移动、删一个音节、删除候选、上屏拼音
+bool shortcut(int k, int mods) {
+    switch (mods & kModifiers) {
+    case kControl: return k == kLeft || k == kRight || k == kBackspace || k == kDelete || k == kReturn;
+    case kAlt: return k == kLeft || k == kRight;
+    default: return false;
+    }
+}
+}  // namespace
+
+bool decide_key(const KeyPolicy & p, int key, int mods) {
+    if (mods & kRelease) return false;
+    for (const auto & c : p.chords)
+        if ((mods & (kModifiers | kShift)) == c.mods &&
+            (key == c.key || (c.mods & kShift && logic::unshift_us(key) == logic::unshift_us(c.key)))) return true;
+    if (p.wide && !p.composing && !(mods & kModifiers) && key >= 0x20 && key < 0x7f) return true;
+    if (p.ascii) return false;
+    if (p.composing) {
+        const int k = plain_key(key);
+        return mods & kModifiers ? shortcut(k, mods) : printable(k) || navigation(k) || k == kCapsLock;
+    }
+    if (mods & (kModifiers | kLock)) return false;
+    return (is_letter(key) && !(mods & kShift)) || (key >= 0x20 && key < 0x7f && p.keys.find(static_cast<char>(key)) != std::string::npos);
+}
+
+// ---------------------------------------------------------------- Core
+
+Core::Core(std::shared_ptr<const WordIndex> lex, std::shared_ptr<const Spelling> spelling, Options opt)
+    : lex_(std::move(lex)), spelling_(std::move(spelling)), opt_(std::move(opt)) {
+    std::random_device rd;                       // 重启后旧回执不会对上新的提交号
+    next_commit_ = (uint64_t{rd()} << 32) + 1;
+    opt_.page_size = std::max(1, opt_.page_size);
+    for (int k = '!'; k < 0x7f; k++)
+        if (!is_letter(k) && k != '\'' && spelling_->is_key(static_cast<char>(k))) extra_keys_ += static_cast<char>(k);
+}
+
+uint64_t Core::record(WordKey word, std::vector<WordKey> parts, Typed typed) {
+    const uint64_t id = next_commit_++;
+    Commit & c = commits_[id];
+    c.word = std::move(word);
+    c.parts = std::move(parts);
+    c.typed = std::move(typed);
+    if (commits_.size() > kKeepCommits) commits_.erase(commits_.begin());
+    return id;
+}
+
+void Core::receipt(uint64_t id, bool ok) {
+    auto it = commits_.find(id);
+    if (it == commits_.end() || it->second.state != Commit::Waiting) return;
+    Commit & c = it->second;
+    c.state = Commit::Closed;
+    if (!ok || c.word.text.empty() || c.word.code.empty()) return;
+    c.undo = words_.learn(c.word, c.parts);
+    habits_.learn(c.typed, spelling_->pairs());
+    c.state = Commit::Learned;
+}
+
+void Core::undo(uint64_t id) {
+    auto it = commits_.find(id);
+    if (it == commits_.end()) return;
+    if (it->second.state == Commit::Learned) {
+        words_.revert(it->second.undo);
+        habits_.learn(it->second.typed, spelling_->pairs(), -1);
+    }
+    it->second.state = Commit::Closed;           // 回执还没到的，到了也不再学习
+}
+
+// ---------------------------------------------------------------- Session
+
+size_t Session::spelled() const {
+    const size_t p = core_.opt_.aux_key ? raw_.find(core_.opt_.aux_key, start()) : std::string::npos;
+    return p == std::string::npos ? raw_.size() : p;
+}
+
+std::string Session::preview() const {
+    const Candidate * c = highlighted();
+    const size_t n = c ? spelled() : 0, end = c ? std::min<size_t>(c->end, n) : 0;
+    return picked_text() + (c ? c->text + raw_.substr(end, n - end) : raw_.substr(start()));
+}
+
+std::string Session::shape(std::string text) const {
+    if (!switches_.full_shape) return text;
+    std::string s;
+    for (char c : text) {
+        if (c == ' ') s += "\u3000";
+        else if (c > ' ' && c < 0x7f) {          // U+FF01 起，与 ASCII 的次序相同
+            const unsigned u = 0xFF00u + static_cast<unsigned>(c - 0x20);
+            for (unsigned b : {0xE0u | (u >> 12), 0x80u | ((u >> 6) & 0x3Fu), 0x80u | (u & 0x3Fu)}) s += static_cast<char>(b);
+        } else s += c;
+    }
+    return s;
+}
+
+std::string Session::picked_text() const {
+    std::string s;
+    for (const auto & p : picked_) s += p.cand.text;
+    return s;
+}
+
+void Session::clear() {
+    raw_.clear();
+    caret_ = 0;
+    mode_ = Mode::Spell;
+    picked_.clear();
+    just_picked_ = false;
+    query();
+}
+
+void Session::query() {
+    query_ = ++core_.next_query_;
+    cands_.clear();
+    published_ = hl_ = 0;
+    ext_done_ = true;
+    q_ = {};
+    if (choosing()) {
+        for (const auto & t : punct_of(raw_[0])->text) cands_.push_back({t, 1, {}, {}, Candidate::Kind::Other, 0, {}});
+    } else if (mode_ == Mode::Spell && raw_.size() > start()) {
+        const std::string code = raw_.substr(0, std::min<size_t>(upto(), spelled()));   // 不含辅码
+        const std::string tag = core_.opt_.recognizer.match(code);
+        // 网址、计算式等含有拼写之外的字符：不拿其中的字母去查词
+        const bool special = !tag.empty() && std::any_of(code.begin(), code.end(), [&](char c) { return c != '\'' && !core_.spelling_->is_key(c); });
+        if (!special) q_ = run(code, start(), picked_text());
+        if (core_.opt_.extras && spelled() == raw_.size()) place(q_.cands, core_.opt_.extras(code.substr(start()), start() ? std::string() : tag));
+        if (ext_) {
+            ext_done_ = false;
+            ext_->begin([this](size_t i) { return expand(q_, i + 1) ? &q_.cands[i] : nullptr; });
+        }
+    }
+    if (ext_ && ext_done_) ext_->idle();
+    goto_candidate(0);
+}
+
+bool Session::fill(size_t want) {
+    if (choosing()) return cands_.size() >= want;
+    while (cands_.size() < want) {
+        if (!ext_) {
+            if (!expand(q_, cands_.size() + 1)) return false;
+            cands_.push_back(q_.cands[cands_.size()]);
+            continue;
+        }
+        Extension::Item it;
+        if (ext_done_ || !ext_->next(it)) { ext_done_ = true; return false; }
+        if (it.base >= 0 && static_cast<size_t>(it.base) < q_.cands.size()) {   // 文字与注释可能改过，读音以基础候选为准
+            const Candidate & b = q_.cands[static_cast<size_t>(it.base)];
+            it.cand.end = b.end; it.cand.word = b.word; it.cand.parts = b.parts; it.cand.typed = b.typed; it.cand.kind = it.derived ? Candidate::Kind::Other : b.kind; it.cand.score = b.score; it.cand.slip = b.slip;
+        } else if (!it.derived && it.cand.word.code.empty() && it.cand.end == q_.lattice.graph.reach) {
+            std::string plain = it.cand.text;    // 中英之间的空格不是打出来的
+            if (!q_.lattice.graph.latin.empty()) plain.erase(std::remove(plain.begin(), plain.end(), ' '), plain.end());
+            if (auto r = resolve(plain)) { r->comment = it.cand.comment; r->text = std::move(it.cand.text); it.cand = std::move(*r); }
+        }
+        cands_.push_back(std::move(it.cand));
+    }
+    return true;
+}
+
+// 高亮移到第 index 个候选并给出它所在的页；没有这个候选时不动
+bool Session::goto_candidate(size_t index) {
+    const size_t size = page_size(), begin = index / size * size;
+    fill(begin + size + 1);                      // 多备一个，用来判断是不是末页
+    if (index >= cands_.size()) return false;
+    hl_ = index;
+    published_ = std::max(published_, std::min(begin + size, cands_.size()));
+    return true;
+}
+
+KeyPolicy Session::policy() const {
+    KeyPolicy p{query_, !raw_.empty(), switches_.ascii, switches_.full_shape, core_.extra_keys_ + core_.opt_.start_keys, {}};
+    if (!switches_.ascii_punct)
+        for (const auto & [c, def] : switches_.full_shape ? core_.opt_.punct.full : core_.opt_.punct.half) p.keys += c;
+    if (ext_) ext_->bind(p);
+    return p;
+}
+
+Output Session::out(bool handled) const {
+    Output o;
+    o.handled = handled;
+    Snapshot & v = o.view;
+    v.policy = policy();
+    v.picked = picked_text();
+    v.rest = raw_.substr(start());
+    v.caret = caret_ - start();
+    v.cuts = cuts();
+    for (auto & c : v.cuts) c -= start();
+    const size_t size = page_size(), page = hl_ / size, begin = page * size;
+    for (size_t i = begin; i < cands_.size() && i < begin + size; i++) v.candidates.push_back(cands_[i].text);
+    if (!v.candidates.empty()) v.highlighted = static_cast<int>(hl_ - begin);
+    v.page = static_cast<int>(page);
+    v.last_page = cands_.size() <= begin + size;
+    v.page_token = token(page);
+    v.query_id = query_;
+    return o;
+}
+
+const Candidate * Session::at(uint64_t t, int index) {
+    if (index < 0 || index >= core_.opt_.page_size || t >> 20 != query_) return nullptr;
+    const size_t i = static_cast<size_t>(t & 0xFFFFF) * page_size() + static_cast<size_t>(index);
+    return i < published_ ? &cands_[i] : nullptr;
+}
+
+Output Session::pick(size_t index) {
+    if (index >= published_) return out(true);
+    const Candidate c = cands_[index];
+    if (choosing()) {
+        clear();
+        if (ext_) ext_->committed_punct(c.text);
+        return finish(c.text, {}, {});
+    }
+    if (ext_) ext_->picking(index, c);
+    raw_.resize(spelled());                      // 辅码用完了
+    caret_ = std::min(caret_, static_cast<uint32_t>(raw_.size()));
+    picked_.push_back({c, start()});
+    if (c.end >= caret_) caret_ = static_cast<uint32_t>(raw_.size());   // 光标前选完了，接着选后面的
+    if (c.end < raw_.size()) {
+        just_picked_ = true;
+        query();
+        return out(true);
+    }
+    WordKey whole;
+    std::vector<WordKey> parts;
+    std::vector<Extension::Segment> segments;
+    Typed typed;
+    bool learn = true;
+    std::string text = picked_text();            // 工具可能改写过文字（中英间加空格）；学习用改写前的词
+    for (const auto & p : picked_) {
+        learn = learn && !p.cand.word.code.empty() && p.cand.word.code.find('/', picked_.size() == 1) == std::string::npos;
+        whole.code += (whole.code.empty() ? "" : " ") + p.cand.word.code;
+        whole.text += p.cand.word.text;
+        parts.insert(parts.end(), p.cand.parts.begin(), p.cand.parts.end());
+        typed.add(p.cand.typed);
+        segments.push_back({p.cand.text, p.cand.kind, p.cand.plain});
+    }
+    if (ext_) ext_->committing(segments, {});
+    if (!learn) whole = {};
+    return finish(std::move(text), std::move(whole), std::move(parts), std::move(typed));
+}
+
+Output Session::finish(std::string text, WordKey word, std::vector<WordKey> parts, Typed typed) {
+    if (!learning_) { word = {}; parts.clear(); typed = {}; }
+    const uint64_t id = core_.record(std::move(word), std::move(parts), std::move(typed));
+    clear();
+    undoable_ = id;
+    Output o = out(true);
+    o.commit = shape(std::move(text));
+    o.commit_id = id;
+    return o;
+}
+
+Output Session::finish_raw() {
+    const std::string rest = raw_.substr(start()), text = picked_text() + rest;
+    if (ext_ && !raw_.empty()) {
+        std::vector<Extension::Segment> segments;
+        for (const auto & p : picked_) segments.push_back({p.cand.text, p.cand.kind, p.cand.plain});
+        ext_->committing(segments, rest);
+    }
+    after_digit_ = !text.empty() && is_digit(text.back());
+    return finish(text, {}, {});
+}
+
+Output Session::confirm_all() {
+    if (caret_ < raw_.size() && !choosing()) move(static_cast<uint32_t>(raw_.size()));
+    Output o = cands_.empty() ? finish_raw() : pick(hl_);
+    while (!o.commit_id) o = cands_.empty() ? finish_raw() : pick(0);
+    return o;
+}
+
+Output Session::begin(char c, Output committed) {
+    raw_ = c;
+    caret_ = 1;
+    query();
+    Output o = out(true);
+    o.commit = std::move(committed.commit);
+    o.commit_id = committed.commit_id;
+    return o;
+}
+
+const Punct * Session::punct_of(char c) const {
+    const PunctTable & t = switches_.full_shape ? core_.opt_.punct.full : core_.opt_.punct.half;
+    const auto it = t.find(c);
+    return switches_.ascii_punct || it == t.end() || it->second.text.empty() ? nullptr : &it->second;
+}
+
+std::string Session::punct_text(char c) {
+    const Punct * p = punct_of(c);
+    std::string text(1, c);
+    if (p && (p->kind != Punct::Pair || p->text.size() < 2)) {
+        text = p->text[0];
+    } else if (p) {
+        bool & second = second_[c];
+        second = !second;
+        text = p->text[second ? 0 : 1];
+    }
+    if (ext_) ext_->committed_punct(text);
+    return shape(std::move(text));
+}
+
+Output Session::punct(char c) {
+    const Punct * p = punct_of(c);
+    const bool choose = p && p->kind == Punct::Choose && p->text.size() > 1;
+    if (raw_.empty()) {
+        if (!choose) return finish(punct_text(c), {}, {});
+        mode_ = Mode::Choose;
+        return begin(c, {});
+    }
+    Output o = confirm_all();                    // 先上屏首选，同一次把标点接在后面
+    if (choose) {
+        mode_ = Mode::Choose;
+        return begin(c, std::move(o));
+    }
+    o.commit += punct_text(c);
+    return o;
+}
+
+void Session::insert(char c) {
+    if (raw_.size() >= core_.opt_.max_input) return;
+    raw_.insert(raw_.begin() + static_cast<std::ptrdiff_t>(caret_), c);
+    caret_++;
+    just_picked_ = false;
+    query();
+}
+
+void Session::move(uint32_t caret) {
+    just_picked_ = false;
+    if (caret == caret_) return;
+    caret_ = caret;
+    query();
+}
+
+bool Session::reopen() {
+    just_picked_ = false;
+    if (picked_.empty()) return false;
+    picked_.pop_back();
+    return true;
+}
+
+Output Session::key(int code, int mods) {
+    if (is_shift(code)) {
+        if (!(mods & kRelease)) { shift_alone_ = !(mods & kModifiers); return out(false); }
+        if (!std::exchange(shift_alone_, false) || (code == kShiftR && !core_.opt_.right_shift)) return out(false);
+        Switches s = switches_;
+        s.ascii = !s.ascii;
+        Output o = set_switches(s);
+        o.handled = false;
+        return o;
+    }
+    if (mods & kRelease) return out(false);
+    shift_alone_ = false;
+    const uint64_t undoable = std::exchange(undoable_, 0);
+    const bool after_digit = std::exchange(after_digit_, false);
+    if (!decide_key(policy(), code, mods)) {
+        if (code == kBackspace && !(mods & kModifiers) && undoable) {
+            core_.undo(undoable);
+            if (ext_) ext_->undone(undoable);
+        }
+        after_digit_ = !(mods & kModifiers) && raw_.empty() && (is_digit(code) || (code >= kKeypad0 && code <= kKeypad9));
+        return out(false);
+    }
+    const bool composing = !raw_.empty();
+    const bool keypad = plain_key(code) != code;
+    if (composing) code = plain_key(code);
+    const char c = static_cast<char>(code);
+    const auto & opt = core_.opt_;
+
+    if (!composing) {
+        if (switches_.full_shape && (switches_.ascii || is_digit(code) || code == kSpace)) {
+            after_digit_ = is_digit(code);
+            return finish(std::string(1, c), {}, {});
+        }
+        const bool starts = is_letter(code) || core_.extra_keys_.find(c) != std::string::npos || opt.start_keys.find(c) != std::string::npos;
+        if (starts) return begin(c, {});
+        if (after_digit && !switches_.ascii_punct && opt.punct.digit_separators.find(c) != std::string::npos) {
+            mode_ = Mode::Hold;
+            return begin(c, {});
+        }
+        return punct(c);
+    }
+
+    if (mode_ != Mode::Spell) {
+        const bool same = raw_[0] == c;
+        if (code == kBackspace) { clear(); return out(true); }
+        if (mods & kModifiers || code == kTab || code == kLeft || code == kRight || code == kHome || code == kEnd || code == kDelete) return out(true);
+        if (mode_ == Mode::Hold) {
+            if (is_digit(code) || code == kSpace) {
+                Output o = finish_raw();
+                o.commit += shape(std::string(1, c));
+                after_digit_ = is_digit(code);
+                return o;
+            }
+            if (same || is_letter(code)) {       // 恢复成中文标点；组合先清掉，通知时已不在组合中
+                const char sep = raw_[0];
+                clear();
+                Output o = finish(punct_text(sep), {}, {});
+                return same ? o : begin(c, std::move(o));
+            }
+        } else if (same) {
+            goto_candidate((hl_ + 1) % cands_.size());
+            return out(true);
+        } else if (is_letter(code)) {
+            return begin(c, confirm_all());
+        }
+    }
+
+    if (mods & kModifiers || code == kTab || (mods & kShift && (code == kLeft || code == kRight))) {   // 按音节的操作与其他组合键
+        const bool back = code == kLeft || code == kBackspace || (code == kTab && mods & kShift);
+        if (code == kDelete) {
+            Output o = forget(token(hl_ / page_size()), static_cast<int>(hl_ % page_size()));
+            o.handled = true;                    // 系统词删不掉，这个键也不交给应用
+            return o;
+        }
+        if (code == kReturn && mods & kShift) {   // 上屏高亮候选的注释
+            const Candidate * h = highlighted();
+            const std::string text = h ? h->comment : std::string();
+            if (text.empty()) return out(true);
+            if (ext_) ext_->committing({{text, Candidate::Kind::Other}}, {});
+            return finish(text, {}, {});
+        }
+        const std::vector<uint32_t> ends = cuts();
+        if (code == kReturn) {                   // 上屏分好音节的编码
+            std::string text = picked_text();
+            uint32_t p = start();
+            for (uint32_t e : ends) {
+                text += (p > start() ? " " : "") + raw_.substr(p, e - p);
+                p = e;
+            }
+            if (p < raw_.size()) text += (p > start() ? " " : "") + raw_.substr(p);
+            return finish(std::move(text), {}, {});
+        }
+        const uint32_t size = static_cast<uint32_t>(raw_.size());
+        uint32_t to;
+        if (back) {
+            to = start();
+            for (uint32_t e : ends) if (e < caret_) to = e;
+            if (code == kBackspace) {
+                if (caret_ > start()) { raw_.erase(to, caret_ - to); just_picked_ = false; }
+                else reopen();
+                caret_ = std::max(to, start());
+                query();
+                return out(true);
+            }
+            if (caret_ == start()) to = size;    // 到头后转到另一端
+        } else {
+            // 光标后面的编码还没查过词，按整段重新切分
+            const auto g = graph(raw_, start());
+            to = caret_ == size ? start() : size;
+            const uint32_t from = caret_ == size ? start() : caret_;
+            std::vector<std::pair<float, uint32_t>> best(size + 1, {-1e30f, 0});
+            best[g.start].first = 0;
+            for (uint32_t p = g.start; p < g.reach; p++)
+                for (const auto & e : g.out[p])
+                    if (best[p].first + e.cost - 0.01f > best[e.end].first) best[e.end] = {best[p].first + e.cost - 0.01f, p};
+            to = size;
+            for (uint32_t p = g.reach; p > from && p > g.start; p = best[p].second) to = p;
+        }
+        move(to);
+        return out(true);
+    }
+
+    if (is_letter(code) || (code >= 'A' && code <= 'Z') || code == '\'' || (opt.aux_key && c == opt.aux_key && caret_ > start()) ||
+        (printable(code) && core_.extra_keys_.find(c) != std::string::npos)) {
+        insert(c);
+        return out(true);
+    }
+    if (printable(code)) {
+        std::string next = raw_;
+        next.insert(next.begin() + static_cast<std::ptrdiff_t>(caret_), c);
+        if (picked_.empty() && !opt.recognizer.match(next).empty()) { insert(c); return out(true); }
+        if (code >= '1' && code <= '9') {
+            const size_t i = static_cast<size_t>(code - '1');
+            return i < page_size() ? pick(hl_ / page_size() * page_size() + i) : out(true);
+        }
+    }
+    if (!cands_.empty() && !keypad && opt.page_keys.size() == 2) {   // 小键盘的减号就是减号
+        if (c == opt.page_keys[0] && printable(code)) code = kPageUp;
+        else if (c == opt.page_keys[1] && printable(code)) code = kPageDown;
+    }
+    switch (code) {
+    case kSpace:
+        return cands_.empty() ? finish_raw() : pick(hl_);
+    case kReturn: return finish_raw();
+    case kEscape: case kCapsLock: clear(); return out(true);
+    case kDown: goto_candidate(hl_ + 1); return out(true);
+    case kUp: if (hl_) goto_candidate(hl_ - 1); return out(true);
+    case kPageDown:
+        if (!goto_candidate(hl_ + page_size()) && (hl_ / page_size() + 1) * page_size() < cands_.size()) goto_candidate(cands_.size() - 1);
+        return out(true);
+    case kPageUp: if (hl_ >= page_size()) goto_candidate(hl_ - page_size()); return out(true);
+    case kLeft:
+        if (caret_ > start()) move(caret_ - 1);
+        else if (reopen()) { caret_--; query(); }
+        return out(true);
+    case kRight: if (caret_ < raw_.size()) move(caret_ + 1); return out(true);
+    case kHome:
+        if (caret_ > start()) move(start());
+        else if (!picked_.empty()) { picked_.clear(); caret_ = 0; just_picked_ = false; query(); }
+        return out(true);
+    case kEnd: move(static_cast<uint32_t>(raw_.size())); return out(true);
+    case kDelete:
+        if (caret_ < raw_.size()) { raw_.erase(caret_, 1); just_picked_ = false; }
+        if (raw_.size() == start()) reopen();
+        query();
+        return out(true);
+    case kBackspace:
+        if (just_picked_) {
+            just_picked_ = reopen() && !picked_.empty();   // 刚选完：逐段退回
+        } else if (caret_ == start()) {
+            reopen();                            // 光标前没有编码：也退回上一段
+        } else {
+            raw_.erase(--caret_, 1);
+            if (raw_.size() == start()) reopen();
+        }
+        query();
+        return out(true);
+    default: break;
+    }
+    return printable(code) ? punct(c) : out(true);
+}
+
+Output Session::highlight(uint64_t t, int index) {
+    const Candidate * c = at(t, index);
+    if (c) goto_candidate(static_cast<size_t>(c - cands_.data()));
+    return out(c != nullptr);
+}
+
+Output Session::refresh(uint64_t query_id) {
+    if (query_id != query_ || raw_.empty() || mode_ != Mode::Spell) return out(false);
+    query();
+    return out(true);
+}
+
+Output Session::set_caret(uint32_t pos) {
+    if (raw_.empty() || mode_ != Mode::Spell) return out(false);
+    move(static_cast<uint32_t>(std::min<size_t>(raw_.size(), size_t{start()} + pos)));
+    return out(true);
+}
+
+Output Session::commit_text(std::string text, const std::string & rest) {
+    clear();
+    Output o = finish(std::move(text), {}, {});
+    if (rest.empty()) return o;
+    raw_ = rest;
+    caret_ = static_cast<uint32_t>(raw_.size());
+    query();
+    Output next = out(true);
+    next.commit = std::move(o.commit);
+    next.commit_id = o.commit_id;
+    return next;
+}
+
+Output Session::set_switches(const Switches & s) {
+    const bool commit = s.ascii && !switches_.ascii && !raw_.empty();
+    switches_ = s;
+    if (commit) return finish_raw();
+    if (raw_.empty()) query();                   // 归输入法的键变了，换一个版本号
+    else if (mode_ != Mode::Spell) clear();      // 标点表换了，选到一半的标点作废
+    return out(false);
+}
+
+void Session::set_learning(bool on) {
+    if (on == learning_) return;
+    learning_ = on;
+    undoable_ = 0;                               // 换了输入框，这里的退格不再是撤回那边的词
+}
+
+Output Session::select(uint64_t t, int index) {
+    const Candidate * c = at(t, index);
+    if (!c) return out(false);
+    undoable_ = 0;
+    return pick(static_cast<size_t>(c - cands_.data()));
+}
+
+Output Session::forget(uint64_t t, int index) {
+    const Candidate * c = at(t, index);
+    if (!c || c->word.code.empty() || !core_.words_.forget(c->word)) return out(false);
+    query();
+    return out(true);
+}
+
+Output Session::blur(Blur how) {
+    shift_alone_ = false;
+    undoable_ = 0;
+    if (raw_.empty()) return out(false);
+    if (how == Blur::CommitRaw) return finish_raw();
+    clear();
+    return out(true);
+}
+
+Output Session::promote(uint64_t query_id, const std::string & text) {
+    if (query_id != query_ || raw_.empty()) return out(false);
+    const auto from = cands_.begin() + static_cast<std::ptrdiff_t>(published_);
+    const auto it = std::find_if(from, cands_.end(), [&](const Candidate & c) { return c.text == text; });
+    if (it != cands_.end()) std::rotate(from, it, it + 1);
+    return out(false);
+}
+
+}  // namespace suzu::input
