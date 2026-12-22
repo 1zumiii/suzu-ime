@@ -30,6 +30,7 @@ struct SyncNearby: Identifiable, Sendable {
 struct SyncPrompt: Equatable, Sendable {
     let peer: String
     let name: String
+    let platform: String
     let code: String
     let host: Bool        // 本机在这次配对里是主机
 }
@@ -171,7 +172,8 @@ final class SyncStore: ObservableObject {
         nearbyOn = o["nearby_on"] as? Bool ?? false
         radio = o["radio"] as? String ?? ""
         if let p = o["prompt"] as? [String: Any] {
-            let next = SyncPrompt(peer: p["peer"] as? String ?? "", name: p["name"] as? String ?? "", code: p["code"] as? String ?? "",
+            let next = SyncPrompt(peer: p["peer"] as? String ?? "", name: p["name"] as? String ?? "",
+                                  platform: p["platform"] as? String ?? "", code: p["code"] as? String ?? "",
                                   host: p["role"] as? String == "host")
             if prompt != next { prompt = next }
         } else {
@@ -281,7 +283,9 @@ struct SyncView: View {
         .onAppear { store.appear() }
         .onDisappear { store.disappear() }
         .sheet(isPresented: Binding(get: { store.prompt != nil }, set: { if !$0 { store.confirm(false) } })) {
-            if let p = store.prompt { pairSheet(p) }
+            if let p = store.prompt {
+                PairSheet(code: p.code, peerName: p.name, peerIcon: icon(p.platform), host: p.host) { store.confirm($0) }
+            }
         }
         .confirmationDialog("解除配对", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
                             presenting: forgetting) { p in
@@ -430,37 +434,13 @@ struct SyncView: View {
         return items.isEmpty ? String(localized: "未开启同步项") : items.joined(separator: "、")
     }
 
-    private func pairSheet(_ p: SyncPrompt) -> some View {
-        VStack(spacing: 14) {
-            Image(systemName: "lock.shield").font(.system(size: 32)).foregroundStyle(.tint)
-            HStack(spacing: 8) {
-                Text("确认配对码").font(.title3)
-                roleBadge(host: p.host)
-            }
-            Text(p.code.count == 6 ? "\(p.code.prefix(3)) \(p.code.suffix(3))" : p.code)
-                .font(.system(size: 40, weight: .bold, design: .rounded))
-            Text("请确认 \(p.name) 上显示的配对码一致。\n两台设备均确认后即可完成配对。")
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-            HStack {
-                Button("取消") { store.confirm(false) }
-                    .keyboardShortcut(.cancelAction)
-                Button("确认配对") { store.confirm(true) }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(28)
-        .frame(width: 380)
-    }
-
     private func roleBadge(host: Bool) -> some View {
         Text(host ? "主机" : "连接方")
             .font(.caption.weight(.medium))
-            .foregroundStyle(host ? Color.accentColor : Color.secondary)
+            .foregroundStyle(host ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
             .padding(.horizontal, 8)
             .padding(.vertical, 2)
-            .background((host ? Color.accentColor : Color.secondary).opacity(0.14), in: Capsule())
+            .background(host ? AnyShapeStyle(.tint.opacity(0.14)) : AnyShapeStyle(.secondary.opacity(0.14)), in: Capsule())
     }
 
     private func status(_ p: SyncPeer) -> String {
