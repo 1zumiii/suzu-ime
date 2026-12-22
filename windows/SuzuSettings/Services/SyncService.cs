@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace SuzuSettings.Services;
 
 // 设备同步（ime-201）：同步服务跑在 SuzuServer 里（那里持有 Rime），设置程序经控制通道每秒读一次状态、发操作。
-// 动作与 macOS 相同：sync.state / sync.pair / sync.confirm / sync.now / sync.set_peer / sync.forget，
+// 动作与 macOS 相同：sync.state / sync.nearby / sync.pair / sync.confirm / sync.now / sync.set_peer / sync.forget，
 // 成功时都回整份状态。
 
 /// <summary>已配对的设备。Host 为本机在这对设备里是主机（配置从主机单向覆盖连接方）。</summary>
@@ -41,7 +41,8 @@ public sealed record SyncState(
     IReadOnlyList<SyncNotice> Notices,
     SyncPrompt? Prompt,
     string Bluetooth = "",
-    bool Visible = true)
+    bool Visible = true,
+    bool NearbyOn = false)
 {
     /// <summary>蓝牙关着，打开就能用。</summary>
     public bool BluetoothOff => Bluetooth == "off";
@@ -112,7 +113,7 @@ public static class SyncJson
                 foreach (string id in busy) progress[id] = Str(stages, id);
             return new SyncState(Str(o, "id"), Str(o, "name"), peers, nearby, busy, progress,
                 Bool(o, "pairing", false), Bool(o, "searching", false), notices, prompt, Str(o, "bluetooth"),
-                Bool(o, "visible", true));
+                Bool(o, "visible", true), Bool(o, "nearby_on", false));
         }
         catch (JsonException)
         {

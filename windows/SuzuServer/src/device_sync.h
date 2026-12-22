@@ -4,7 +4,7 @@
 // 照 macOS 的 DeviceSync.swift：
 //
 // - 用到同步功能才启动：已配对过设备，或设置程序打开了同步页。
-// - 只有同步页打开着才查找并连接附近的设备（ble_sync.h）。
+// - 同步页打开着、“发现附近的设备”也开着，才查找并连接附近的设备（ble_sync.h）。
 // - 只读实例（同一账号的另一个登录会话）不启动同步。
 
 #include <windows.h>
@@ -49,6 +49,10 @@ class DeviceSync {
   };
 
   bool EnsureStarted();
+  bool HasPeers() const;
+  // “发现附近的设备”开关，与 macOS 相同：没动过时，配对过设备算开着，否则关着
+  bool NearbyOn() const;
+  void SetNearby(bool on);
   void OnEvent(const std::string& event, const std::string& detail);
   void AddNotice(const std::string& peer, bool ok, const std::string& text, bool pair);
   std::string StateJson();

@@ -47,6 +47,7 @@ public sealed partial class SyncViewModel : ObservableObject
     }
 
     public Task RefreshAsync() => SendAsync("sync.state");
+    public Task SetNearbyAsync(bool on) => SendAsync("sync.nearby", accept: on);
 
     /// <summary>asHost：本机做主机（本机的配置同步给对方），否则对方做主机。</summary>
     public Task PairAsync(string peer, bool asHost) => SendAsync("sync.pair", peer, asHost);
@@ -159,7 +160,7 @@ public sealed partial class SyncViewModel : ObservableObject
             string.Join(";", s.Peers.Select(p => $"{p.Id},{p.Name},{p.Platform},{p.Userdb},{p.Cold},{p.Recent},{p.Mapping},{p.Host},{p.Config},{p.LastMs},{p.LastOk},{p.LastError}")),
             string.Join(";", s.Nearby.Select(n => $"{n.Id},{n.Name},{n.Platform}")),
             string.Join(";", s.Busy.OrderBy(b => b, StringComparer.Ordinal).Select(b => $"{b},{s.Progress.GetValueOrDefault(b)}")),
-            s.Pairing, s.Searching, s.Bluetooth, s.Visible,
+            s.Pairing, s.Searching, s.Bluetooth, s.Visible, s.NearbyOn,
             s.Prompt == null ? "" : $"{s.Prompt.Peer},{s.Prompt.Code},{s.Prompt.Host}");
 
     /// <summary>设备卡片下方的状态说明。</summary>

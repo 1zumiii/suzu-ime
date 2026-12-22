@@ -249,6 +249,15 @@ void BleSync::KeepAlive() {
   cv_.notify_all();
 }
 
+void BleSync::Leave() {
+  {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!active_until_) return;
+    active_until_ = 0;
+  }
+  cv_.notify_all();
+}
+
 std::string BleSync::State() {
   std::lock_guard<std::mutex> lk(mu_);
   return state_;
@@ -330,6 +339,7 @@ void BleSync::Loop() {
       Log("scan_failed", e.code());
     }
     if (server && (!serve || !server->Alive())) {
+      server_after = Now() + kFailedMs;   // 系统停掉的，过一会儿再试
       server->Stop();
       server.reset();
     }

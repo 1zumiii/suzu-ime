@@ -12,7 +12,7 @@ public sealed class SyncTests
           {"id":"sz02","name":"Mac","platform":"macos","userdb":true,"cold":false,"recent":true,"role":"host","config":true,
            "paired_ms":1,"last_ms":0,"last_ok":false,"last_error":""}],
          "nearby":[{"id":"sz03","name":"Pixel","platform":"android"},{"id":"sz02","name":"Mac","platform":"macos"}],
-         "busy":["sz02"],"pairing":false,"searching":true,"bluetooth":"off","visible":false,
+         "busy":["sz02"],"pairing":false,"searching":true,"bluetooth":"off","visible":false,"nearby_on":true,
          "notices":[{"seq":1,"peer":"sz02","ok":true,"text":"","pair":false}],
          "prompt":{"peer":"sz03","name":"Pixel","platform":"android","code":"042137","incoming":true,"role":"client"}}
         """;
@@ -30,7 +30,7 @@ public sealed class SyncTests
         Assert.Contains("候选映射", SyncViewModel.OptionsSummary(p));
         Assert.Equal(new[] { "Mac", "Pixel" }, s.Nearby.Select(n => n.Name));   // 按名称排序
         Assert.Contains("sz02", s.Busy);
-        Assert.True(s.Searching && !s.Pairing);
+        Assert.True(s.Searching && s.NearbyOn && !s.Pairing);
         Assert.True(s.BluetoothOff && !s.BluetoothOn);
         Assert.True(!s.Visible && !s.HiddenFromWindows);   // 蓝牙关着时只提示打开
         Assert.True((s with { Bluetooth = "on" }).HiddenFromWindows);
@@ -99,6 +99,8 @@ public sealed class SyncTests
         Assert.Equal(("sync.set_peer", "sz02", (bool?)null, "{\"cold\":true}"), fake.Calls[^1]);
         await vm.PairAsync("sz03", asHost: false);
         Assert.Equal(("sync.pair", "sz03", (bool?)false, (string?)null), fake.Calls[^1]);
+        await vm.SetNearbyAsync(false);
+        Assert.Equal(("sync.nearby", (string?)null, (bool?)false, (string?)null), fake.Calls[^1]);
         await vm.ConfirmAsync(true);
         Assert.Equal(("sync.confirm", "sz03", (bool?)true, (string?)null), fake.Calls[^1]);
 

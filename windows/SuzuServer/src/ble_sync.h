@@ -31,6 +31,8 @@ class BleSync {
   BleSync& operator=(const BleSync&) = delete;
 
   void KeepAlive();
+  // 不再查找，断开连接。正在同步的先做完
+  void Leave();
   // "on" 可用；"off" 蓝牙关着；"none" 没有可用的蓝牙；空为还没查到
   std::string State();
   // 刚打开同步页的一小段时间，附近有设备的话这时该连上了

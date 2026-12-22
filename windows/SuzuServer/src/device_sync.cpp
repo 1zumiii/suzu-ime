@@ -87,11 +87,29 @@ DeviceSync::DeviceSync(CoreBridge& bridge, std::string user_dir_utf8, std::funct
 
 DeviceSync::~DeviceSync() { Stop(); }
 
-void DeviceSync::StartIfPaired() {
+bool DeviceSync::HasPeers() const {
   std::ifstream in(std::filesystem::u8path(user_dir_) / "suzu_sync" / "peers.tsv", std::ios::binary);
-  if (!in) return;
+  if (!in) return false;
   const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  if (sync_util::HasPairedPeers(text)) EnsureStarted();
+  return sync_util::HasPairedPeers(text);
+}
+
+void DeviceSync::StartIfPaired() {
+  if (HasPeers()) EnsureStarted();
+}
+
+bool DeviceSync::NearbyOn() const {
+  const auto dir = std::filesystem::u8path(user_dir_) / "suzu_sync";
+  std::error_code ec;
+  return std::filesystem::exists(dir / "nearby_on", ec) || (!std::filesystem::exists(dir / "nearby_off", ec) && HasPeers());
+}
+
+void DeviceSync::SetNearby(bool on) {
+  const auto dir = std::filesystem::u8path(user_dir_) / "suzu_sync";
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  std::ofstream(dir / (on ? "nearby_on" : "nearby_off"), std::ios::binary).flush();
+  std::filesystem::remove(dir / (on ? "nearby_off" : "nearby_on"), ec);
 }
 
 bool DeviceSync::EnsureStarted() {
@@ -218,7 +236,11 @@ void DeviceSync::Handle(const std::string& action, const JsonKVList& kv, uint32_
     h = sync_;
     ble = ble_;
   }
-  if (ble) ble->KeepAlive();   // 有请求来就说明同步页开着
+  if (action == "sync.nearby") SetNearby(BoolField(kv, "accept", true));
+  if (ble) {
+    if (NearbyOn()) ble->KeepAlive();   // 有请求来就说明同步页开着
+    else ble->Leave();
+  }
   if (!api || !h) {
     out_status = SUZU_E_NOT_READY;
     out_json = "{\"error\":\"输入核心不支持设备同步或尚未就绪\"}";
@@ -230,8 +252,8 @@ void DeviceSync::Handle(const std::string& action, const JsonKVList& kv, uint32_
     out_json = std::string("{\"error\":") + json::quote(err) + "}";
   };
 
-  if (action == "sync.state") {
-    // 只读状态
+  if (action == "sync.state" || action == "sync.nearby") {
+    // 只读状态；开关上面已经处理
   } else if (action == "sync.pair") {
     {
       std::lock_guard<std::mutex> lk(mu_);
@@ -268,6 +290,8 @@ void DeviceSync::Handle(const std::string& action, const JsonKVList& kv, uint32_
     if (!api->sync_set_peer || api->sync_set_peer(h, peer.c_str(), prefs.empty() ? "{}" : prefs.c_str()) != SUZU_OK)
       return fail("设置没有保存");
   } else if (action == "sync.forget") {
+    // 解除最后一台后开关的默认值会变成关，来不及通知对方就断了，所以先记下它是开着的
+    if (NearbyOn()) SetNearby(true);
     if (!api->sync_forget || api->sync_forget(h, peer.c_str()) != SUZU_OK) return fail("取消配对失败");
   } else {
     out_status = SUZU_E_NOT_FOUND;
@@ -295,6 +319,7 @@ std::string DeviceSync::StateJson() {
   }
   const bool searching = ble && ble->Searching();
   const bool visible = !ble || ble->Visible();
+  const bool nearby_on = NearbyOn();
   std::lock_guard<std::mutex> lk(mu_);
   std::string o = "{\"id\":" + json::quote(my_id_) + ",\"name\":" + json::quote(my_name_) + ",\"peers\":" + peers;
   o += ",\"nearby\":[";
@@ -320,7 +345,8 @@ std::string DeviceSync::StateJson() {
     o += json::quote(b.first);
   }
   o += std::string("],\"pairing\":") + (pairing_ ? "true" : "false") + ",\"searching\":" + (searching ? "true" : "false") +
-       ",\"bluetooth\":" + json::quote(bluetooth) + ",\"visible\":" + (visible ? "true" : "false") + ",\"notices\":[";
+       ",\"bluetooth\":" + json::quote(bluetooth) + ",\"visible\":" + (visible ? "true" : "false") +
+       ",\"nearby_on\":" + (nearby_on ? "true" : "false") + ",\"notices\":[";
   for (size_t i = 0; i < notices_.size(); i++) o += (i ? "," : "") + notices_[i];
   o += "]";
   if (!prompt_.empty()) o += ",\"prompt\":" + prompt_;

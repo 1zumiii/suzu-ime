@@ -126,6 +126,7 @@ public sealed partial class MigrationPage : Page
         // 附近的设备
         SyncHost.Children.Add(SectionTitle("附近的设备"));
         SyncHost.Children.Add(NearbyCard(vm, s));
+        if (!s.NearbyOn) return;
         var foot = Caption("两台设备都要打开同步页面。");
         foot.Margin = new Thickness(2, 0, 0, 0);
         SyncHost.Children.Add(foot);
@@ -243,6 +244,9 @@ public sealed partial class MigrationPage : Page
     private UIElement NearbyCard(SyncViewModel vm, SyncState s)
     {
         var root = new StackPanel { Spacing = 0 };
+        root.Children.Add(ToggleRow("发现附近的设备", "通过蓝牙连接，不需要网络。关闭后本机不会被发现", s.NearbyOn, on => vm.SetNearbyAsync(on), padTop: false));
+        if (!s.NearbyOn) return Card(root);
+        root.Children.Add(Divider(new Thickness(0, 0, 0, 8)));
         var paired = s.Peers.Select(p => p.Id).ToHashSet();
         var others = s.Nearby.Where(n => !paired.Contains(n.Id)).ToList();
         foreach (SyncNearby n in others)
