@@ -458,6 +458,27 @@ void test_sync_habits() {
     CHECK(sy::merge_cold_state(pa.u8string(), sb, &ch_a, &err, 4000));
     CHECK(ch_a);
     CHECK_EQ(slurp(pa / "suzu" / "cold_word_drop.tsv"), std::string("pin\t丙\tjia\npin\t乙\tjia\npin\t甲\tjia\n"));
+    // 改动的时间按文件的修改时间算：A 先恢复、B 后来又删，A 晚一点才同步，不能盖掉 B 的
+    {
+        std::string sa, sb;
+        const fs::path x = fresh_dir("when_a"), y = fresh_dir("when_b");
+        for (const auto & d : {x, y}) spit(d / "suzu" / "cold_word_drop.tsv", "drop\t某词\n");
+        const auto file_now = fs::file_time_type::clock::now();
+        for (const auto & d : {x, y}) fs::last_write_time(d / "suzu" / "cold_word_drop.tsv", file_now - std::chrono::hours(5));
+        CHECK(sy::export_cold_state(x.u8string(), &sa, &err) && sy::export_cold_state(y.u8string(), &sb, &err));
+        CHECK(sy::merge_cold_state(x.u8string(), sb, &ch_a, &err) && sy::merge_cold_state(y.u8string(), sa, &ch_b, &err));
+        spit(x / "suzu" / "cold_word_drop.tsv", "");                       // 3 小时前在 A 恢复
+        fs::last_write_time(x / "suzu" / "cold_word_drop.tsv", file_now - std::chrono::hours(3));
+        spit(y / "suzu" / "cold_word_drop.tsv", "");                       // B 也恢复过，1 小时前又删掉
+        fs::last_write_time(y / "suzu" / "cold_word_drop.tsv", file_now - std::chrono::hours(4));
+        CHECK(sy::export_cold_state(y.u8string(), &sb, &err));
+        spit(y / "suzu" / "cold_word_drop.tsv", "drop\t某词\n");
+        fs::last_write_time(y / "suzu" / "cold_word_drop.tsv", file_now - std::chrono::hours(1));
+        CHECK(sy::export_cold_state(y.u8string(), &sb, &err) && sy::export_cold_state(x.u8string(), &sa, &err));
+        CHECK(sy::merge_cold_state(x.u8string(), sb, &ch_a, &err) && sy::merge_cold_state(y.u8string(), sa, &ch_b, &err));
+        CHECK_EQ(slurp(x / "suzu" / "cold_word_drop.tsv"), std::string("drop\t某词\n"));
+        CHECK_EQ(slurp(y / "suzu" / "cold_word_drop.tsv"), std::string("drop\t某词\n"));
+    }
     // 没有新规则时不重写文件，本机顺序原样保留
     CHECK(sy::export_cold_state(pa.u8string(), &sa, &err, 5000));
     CHECK(sy::merge_cold_state(pa.u8string(), sb, &ch_a, &err, 5000));

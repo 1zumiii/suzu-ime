@@ -196,6 +196,16 @@ std::string serialize_live_cold(const ColdMap & m, const std::vector<ColdKey> & 
     return out;
 }
 
+// 规则是什么时候改的：最晚不过文件的修改时间。不用导出的时刻，否则早先的改动晚一点同步，会盖掉别的设备后来的改动
+int64_t changed_at(const fs::path & file, int64_t now) {
+    std::error_code ec;
+    const auto t = fs::last_write_time(file, ec);
+    if (ec) return now;
+    using namespace std::chrono;
+    const auto age = duration_cast<milliseconds>(fs::file_time_type::clock::now() - t).count();
+    return std::min<int64_t>(now, now_ms() - age);
+}
+
 // 根据当前 suzu/cold_word_drop.tsv 刷新状态表（新增置 alive=1，被删置墓碑 alive=0）。*live 为文件里的规则（按原顺序）
 ColdMap refresh_local_cold_state(const fs::path & user_dir, int64_t ts_now, std::vector<ColdKey> * live_out = nullptr) {
     const fs::path live_path = user_dir / "suzu" / "cold_word_drop.tsv";
@@ -204,16 +214,17 @@ ColdMap refresh_local_cold_state(const fs::path & user_dir, int64_t ts_now, std:
     ColdMap state = read_file_text(state_path, &state_text) ? parse_cold_state(state_text) : ColdMap{};
     const auto live_order = read_live_cold(live_path);
     const std::set<ColdKey> live(live_order.begin(), live_order.end());
+    const int64_t at = changed_at(live_path, ts_now);
 
     for (const auto & k : live) {
         auto it = state.find(k);
         if (it == state.end() || !it->second.alive) {
-            state[k] = ColdEntry{true, ts_now};
+            state[k] = ColdEntry{true, it == state.end() ? at : std::max(at, it->second.ts + 1)};
         }
     }
     for (auto & kv : state) {
         if (kv.second.alive && live.find(kv.first) == live.end()) {
-            kv.second = ColdEntry{false, ts_now};
+            kv.second = ColdEntry{false, std::max(at, kv.second.ts + 1)};   // 总比它自己上一次的状态新
         }
     }
     if (live_out) *live_out = live_order;
